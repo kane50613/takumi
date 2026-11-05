@@ -17,10 +17,10 @@ const flags = [
   "--strip-target-features",
 ];
 
-const [wasmFile] = process.argv.slice(2);
+const [wasmFile, ...extraFlags] = process.argv.slice(2);
 
 if (!wasmFile) {
-  throw new Error("usage: bun scripts/wasm-opt.mts <file.wasm>");
+  throw new Error("usage: bun scripts/wasm-opt.mts <file.wasm> [wasm-opt flags...]");
 }
 
 const version = await $`wasm-opt --version`.nothrow().quiet();
@@ -39,4 +39,4 @@ if (namesFile) {
   await $`wasm-opt -Oz --converge --code-folding -g ${wasmFile} -o ${namesFile}`;
 }
 
-await $`wasm-opt ${flags} ${wasmFile} -o ${wasmFile}`;
+await $`wasm-opt ${flags} ${extraFlags} ${wasmFile} -o ${wasmFile}`;
