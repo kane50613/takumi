@@ -3,6 +3,7 @@ mod directionality;
 mod html_dimension;
 mod image;
 mod input;
+mod table_cell;
 
 pub(crate) use directionality::DirectionStyle;
 
@@ -678,6 +679,10 @@ impl Node {
 
     self.push_image_size_preset(&mut preset);
 
+    let mut presentation = self.metadata.presentation.take();
+
+    self.push_table_cell_presentation(&mut presentation);
+
     let mut inline = self.metadata.style.take();
 
     if let Some(inline) = &mut inline {
@@ -686,7 +691,7 @@ impl Node {
 
     NodeStyleLayers {
       preset,
-      presentation: self.metadata.presentation.take(),
+      presentation,
       inline,
       direction: self.direction_style(),
       lang: self
