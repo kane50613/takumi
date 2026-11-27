@@ -2,6 +2,7 @@
 
 use crate::pixmap::Pixmap;
 use skrifa::{FontRef, MetadataProvider};
+use takumi_core::path::IntRect;
 use takumi_core::{
   geometry::{ComputedLayout as Layout, CoverageMask, Point, Rect, Size},
   layout::{
@@ -19,7 +20,6 @@ use takumi_core::{
   shadow::SizedShadow,
   style::{Color, ImageScalingAlgorithm, PaintPhase},
 };
-use tiny_skia_path::IntRect;
 
 use super::{
   BackgroundTile, BorderProperties, Canvas, CanvasViewport, ColorTile, Fill, PaintSource,
