@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>svg_fe_tile_subregion</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 1200px; height: 630px">
+    <div
+      style="
+        display: flex;
+        width: 100%;
+        height: 100%;
+        align-items: center;
+        justify-content: center;
+        background-color: rgb(16, 32, 64);
+      "
+      ><img
+        width="800"
+        height="400"
+        src="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22800%22 height=%22400%22><filter id=%22stripes%22 filterUnits=%22userSpaceOnUse%22 x=%220%22 y=%220%22 width=%22800%22 height=%22200%22><feFlood flood-color=%22rgb(255,180,84)%22 x=%22-20%22 y=%220%22 width=%2260%22 height=%22200%22 result=%22cut%22/><feTile in=%22cut%22/></filter><filter id=%22empty%22 filterUnits=%22userSpaceOnUse%22 x=%220%22 y=%22200%22 width=%22800%22 height=%22200%22><feFlood flood-color=%22rgb(255,180,84)%22 x=%22-200%22 y=%22200%22 width=%2260%22 height=%22200%22 result=%22outside%22/><feTile in=%22outside%22 result=%22tile%22/><feFlood flood-color=%22rgb(84,160,255)%22 result=%22blue%22/><feMerge><feMergeNode in=%22tile%22/><feMergeNode in=%22blue%22/></feMerge></filter><rect width=%22800%22 height=%22200%22 fill=%22black%22 filter=%22url(%23stripes)%22/><rect y=%22200%22 width=%22800%22 height=%22200%22 fill=%22black%22 filter=%22url(%23empty)%22/></svg>"
+    /></div>
+  </body>
+</html>
