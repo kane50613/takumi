@@ -116,20 +116,16 @@ impl GlyphCache {
     key: u64,
     render: impl Fn() -> CoverageMask,
   ) -> CoverageMask<Arc<Vec<u8>>> {
-    let shared = |mask: CoverageMask| CoverageMask {
-      alpha: Arc::new(mask.alpha),
-      placement: mask.placement,
-    };
     let cached = self.get_or_insert((key, GlyphKind::Mask), || {
       let mask = render();
       let bytes = mask.alpha.capacity() + ENTRY_OVERHEAD;
 
-      Some((CachedGlyph::Mask(shared(mask)), bytes))
+      Some((CachedGlyph::Mask(mask.shared()), bytes))
     });
 
     match cached {
       Some(CachedGlyph::Mask(mask)) => mask,
-      _ => shared(render()),
+      _ => render().shared(),
     }
   }
 }

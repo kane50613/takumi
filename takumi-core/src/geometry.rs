@@ -1,6 +1,9 @@
 //! Transform geometry helpers shared across backends.
 
-use std::ops::{Add, Sub};
+use std::{
+  ops::{Add, Sub},
+  sync::Arc,
+};
 
 use kurbo::PathSeg;
 #[cfg(feature = "svg")]
@@ -760,6 +763,16 @@ pub struct CoverageMask<Alpha = Vec<u8>> {
   pub alpha: Alpha,
   /// Where the mask lies in pixel space.
   pub placement: Placement,
+}
+
+impl CoverageMask {
+  /// The same mask with its alpha behind an [`Arc`], to share without copying.
+  pub fn shared(self) -> CoverageMask<Arc<Vec<u8>>> {
+    CoverageMask {
+      alpha: Arc::new(self.alpha),
+      placement: self.placement,
+    }
+  }
 }
 
 /// Pixel-space placement of a rasterized surface: a glyph mask, a shadow, a filtered layer.

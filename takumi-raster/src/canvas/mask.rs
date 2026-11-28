@@ -613,12 +613,7 @@ pub(crate) fn render_cached_mask(
   let render = || render_mask(paths, Some(transform), None, Some(cull));
 
   if !fits_glyph_cache(glyphs, size, transform) {
-    let mask = render();
-
-    return CoverageMask {
-      alpha: Arc::new(mask.alpha),
-      placement: mask.placement,
-    };
+    return render().shared();
   }
 
   let Affine { a, b, c, d, x, y } = transform;

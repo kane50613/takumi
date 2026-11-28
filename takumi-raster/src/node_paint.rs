@@ -1,7 +1,5 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`] with tiny-skia.
 
-use std::sync::Arc;
-
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
   geometry::{ComputedLayout as Layout, CoverageMask, Point, Rect, Size},
@@ -561,12 +559,8 @@ impl<'c> CanvasDevice<'c> {
             }
           }
           Some(ResolvedGlyph::Bitmap(bitmap)) => {
-            coverages.extend(bitmap_coverage(bitmap, transform, viewport).map(|mask| {
-              CoverageMask {
-                alpha: Arc::new(mask.alpha),
-                placement: mask.placement,
-              }
-            }));
+            coverages
+              .extend(bitmap_coverage(bitmap, transform, viewport).map(CoverageMask::shared));
           }
           None => {}
         }
