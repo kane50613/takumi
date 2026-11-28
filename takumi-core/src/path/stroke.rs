@@ -68,10 +68,8 @@ impl Default for Stroke {
 /// `SkMatrixPriv::ComputeResScaleForStroking`: how finely a stroke drawn under `transform` is
 /// approximated, the longer of its columns.
 pub fn resolution_scale(transform: Affine) -> f32 {
-  let (sx, sy) = (
-    Point::new(transform.a, transform.b).length(),
-    Point::new(transform.c, transform.d).length(),
-  );
+  let sx = Point::new(transform.a, transform.b).length();
+  let sy = Point::new(transform.c, transform.d).length();
 
   if sx.is_finite() && sy.is_finite() {
     let scale = sx.max(sy);
@@ -288,7 +286,8 @@ impl Iterator for Records<'_> {
         Record::Cubic(from, points[0], points[1], points[2])
       }
       PathVerb::Close => {
-        let (last, start) = (self.last, self.move_to);
+        let last = self.last;
+        let start = self.move_to;
 
         if last != start && !last.x.is_nan() && !last.y.is_nan() {
           // `autoClose`: the line back, with the close itself still to come.
@@ -600,7 +599,8 @@ impl Stroker {
   }
 
   fn line_to_both(&mut self, point: Point<f32>, normal: Point<f32>) {
-    let (outer, inner) = (point + normal, point - normal);
+    let outer = point + normal;
+    let inner = point - normal;
 
     self.outer.line_to(outer.x, outer.y);
     self.inner.line_to(inner.x, inner.y);
@@ -1125,7 +1125,8 @@ impl Stroker {
         // `SkPointPriv::RotateCW`.
         let parallel = Point::new(-normal.y, normal.x);
         let center = pivot + parallel;
-        let (first, second) = (center + normal, center - normal);
+        let first = center + normal;
+        let second = center - normal;
 
         let tolerance = self.conic_tolerance;
 
@@ -1390,10 +1391,8 @@ impl PathBuilder {
 
   /// `SkPathBuilder::addRect` from the top left corner.
   fn push_rect(&mut self, rect: Rect<f32>, clockwise: bool) {
-    let (top_right, bottom_left) = (
-      Point::new(rect.right, rect.top),
-      Point::new(rect.left, rect.bottom),
-    );
+    let top_right = Point::new(rect.right, rect.top);
+    let bottom_left = Point::new(rect.left, rect.bottom);
     let (second, fourth) = if clockwise {
       (top_right, bottom_left)
     } else {
@@ -1447,7 +1446,9 @@ impl PathBuilder {
     self.move_to(end(0).x, end(0).y);
 
     for side in 0..4 {
-      let (line_end, corner, conic_end) = (end(2 * side + 1), corner(side + 1), end(2 * side + 2));
+      let line_end = end(2 * side + 1);
+      let corner = corner(side + 1);
+      let conic_end = end(2 * side + 2);
 
       self.line_to(line_end.x, line_end.y);
       self.conic_to_within(
@@ -1465,19 +1466,17 @@ impl PathBuilder {
 
   /// `SkPathBuilder::addCircle`: a clockwise circle of four conics from its right.
   fn push_circle(&mut self, center: Point<f32>, radius: f32, tolerance: f32) {
-    let (left, top, right, bottom) = (
-      center.x - radius,
-      center.y - radius,
-      center.x + radius,
-      center.y + radius,
-    );
-    let (cx, cy) = (left * 0.5 + right * 0.5, top * 0.5 + bottom * 0.5);
+    let left = center.x - radius;
+    let top = center.y - radius;
+    let right = center.x + radius;
+    let bottom = center.y + radius;
+    let middle = Point::new(left * 0.5 + right * 0.5, top * 0.5 + bottom * 0.5);
 
-    self.move_to(right, cy);
-    self.conic_to_within(right, bottom, cx, bottom, ROOT_2_OVER_2, tolerance);
-    self.conic_to_within(left, bottom, left, cy, ROOT_2_OVER_2, tolerance);
-    self.conic_to_within(left, top, cx, top, ROOT_2_OVER_2, tolerance);
-    self.conic_to_within(right, top, right, cy, ROOT_2_OVER_2, tolerance);
+    self.move_to(right, middle.y);
+    self.conic_to_within(right, bottom, middle.x, bottom, ROOT_2_OVER_2, tolerance);
+    self.conic_to_within(left, bottom, left, middle.y, ROOT_2_OVER_2, tolerance);
+    self.conic_to_within(left, top, middle.x, top, ROOT_2_OVER_2, tolerance);
+    self.conic_to_within(right, top, right, middle.y, ROOT_2_OVER_2, tolerance);
     self.close();
   }
 }
@@ -1573,7 +1572,8 @@ fn intersect_quad_ray(line: [Point<f32>; 2], quad: &[Point<f32>; 3]) -> ([f32; 2
 /// `quad_in_line`: whether the quad's middle point lies close to the line between its outer ones.
 fn quad_in_line(quad: &[Point<f32>; 3]) -> bool {
   let mut point_max = -1.0;
-  let (mut outer1, mut outer2) = (0, 0);
+  let mut outer1 = 0;
+  let mut outer2 = 0;
 
   for index in 0..2 {
     for inner in index + 1..3 {
@@ -1595,7 +1595,8 @@ fn quad_in_line(quad: &[Point<f32>; 3]) -> bool {
 /// `cubic_in_line`.
 fn cubic_in_line(cubic: &[Point<f32>; 4]) -> bool {
   let mut point_max = -1.0;
-  let (mut outer1, mut outer2) = (0, 0);
+  let mut outer1 = 0;
+  let mut outer2 = 0;
 
   for index in 0..3 {
     for inner in index + 1..4 {

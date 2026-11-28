@@ -21,14 +21,10 @@ pub(super) fn apply(
   }
 
   let kernel = skia_kernel(matrix);
-  let (columns, rows) = (
-    matrix.kernel.columns() as usize,
-    matrix.kernel.rows() as usize,
-  );
-  let (target_x, target_y) = (
-    matrix.kernel.target_x() as isize,
-    matrix.kernel.target_y() as isize,
-  );
+  let columns = matrix.kernel.columns() as usize;
+  let rows = matrix.kernel.rows() as usize;
+  let target_x = matrix.kernel.target_x() as isize;
+  let target_y = matrix.kernel.target_y() as isize;
   let gain = 1.0 / matrix.divisor;
   let padded_width = span + columns - 1;
   let mut padded = vec![vec![[0.0_f32; 4]; padded_width]; rows];
@@ -136,7 +132,8 @@ fn pad_row(
 ) {
   let height = source.len() / width;
   let tile = |position: isize, start: usize, end: usize| -> Option<usize> {
-    let (start, end) = (start as isize, end as isize);
+    let start = start as isize;
+    let end = end as isize;
 
     match matrix.edge_mode {
       EdgeMode::None => None,

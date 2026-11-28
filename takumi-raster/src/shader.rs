@@ -1,7 +1,7 @@
 //! What a path fill paints with, after Skia's shaders: a solid color, a gradient, or an image as
 //! `SkImageShader` samples one.
 
-use takumi_core::{paint::SpreadMethod, style::Affine};
+use takumi_core::{geometry::Point, paint::SpreadMethod, style::Affine};
 
 use crate::blend::{scale_premultiplied_pixel, unorm_to_byte};
 #[cfg(feature = "svg")]
@@ -97,15 +97,20 @@ impl<'a> ImageShader<'a> {
 
   /// `bilerp_clamp_8888` and its tiled form: the four texels around `(u, v)` weighted by distance.
   fn bilinear(&self, u: f32, v: f32) -> [u8; 4] {
-    let (x0, y0) = (u.floor(), v.floor());
-    let (fx, fy) = (u - x0, v - y0);
-    let (left, right) = (self.column(x0), self.column(x0 + 1.0));
-    let (top, bottom) = (self.row_start(y0), self.row_start(y0 + 1.0));
+    let origin = Point::new(u.floor(), v.floor());
+    let fraction = Point::new(u - origin.x, v - origin.y);
+    let left = self.column(origin.x);
+    let right = self.column(origin.x + 1.0);
+    let top = self.row_start(origin.y);
+    let bottom = self.row_start(origin.y + 1.0);
     let corners = [
-      (self.pixels[top + left], (1.0 - fx) * (1.0 - fy)),
-      (self.pixels[top + right], fx * (1.0 - fy)),
-      (self.pixels[bottom + left], (1.0 - fx) * fy),
-      (self.pixels[bottom + right], fx * fy),
+      (
+        self.pixels[top + left],
+        (1.0 - fraction.x) * (1.0 - fraction.y),
+      ),
+      (self.pixels[top + right], fraction.x * (1.0 - fraction.y)),
+      (self.pixels[bottom + left], (1.0 - fraction.x) * fraction.y),
+      (self.pixels[bottom + right], fraction.x * fraction.y),
     ];
 
     std::array::from_fn(|channel| {
@@ -165,7 +170,8 @@ mod tests {
 
   #[test]
   fn nearest_sampling_on_a_texel_edge_takes_the_texel_before_it() {
-    let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
     let pixels = [red, blue, red, blue];
     let Some(image) = PixmapRef::from_bytes(pixels.as_flattened(), Size::new(4, 1)) else {
       unreachable!("four pixels make a 4 by 1 image");

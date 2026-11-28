@@ -656,8 +656,16 @@ pub(crate) fn render_rect_mask(
 
   checked_area(placement.width, placement.height, 1)?;
 
-  let (dx, dy) = (placement.left as f32, placement.top as f32);
-  let mask = coverage::fill_rect([left - dx, top - dy, right - dx, bottom - dy], mask_size)?;
+  let origin = Point::new(placement.left as f32, placement.top as f32);
+  let mask = coverage::fill_rect(
+    [
+      left - origin.x,
+      top - origin.y,
+      right - origin.x,
+      bottom - origin.y,
+    ],
+    mask_size,
+  )?;
 
   Some(CoverageMask {
     alpha: mask,

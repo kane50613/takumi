@@ -100,7 +100,8 @@ fn clipped_path_matches_its_unclipped_crop() {
 
   for y in 0..80 {
     for x in 0..40 {
-      let (a, b) = (clipped[y * 40 + x], whole[y * 90 + x + 40]);
+      let a = clipped[y * 40 + x];
+      let b = whole[y * 90 + x + 40];
 
       assert!(a.abs_diff(b) < 64, "({x}, {y}): {a} vs {b}");
       total += u32::from(a.abs_diff(b));
@@ -188,10 +189,8 @@ fn aliased_reference(
   } else {
     -1
   };
-  let (mut mask, mut ambiguous) = (
-    vec![0; (width * height) as usize],
-    vec![false; (width * height) as usize],
-  );
+  let mut mask = vec![0; (width * height) as usize];
+  let mut ambiguous = vec![false; (width * height) as usize];
 
   for row in 0..height as i32 {
     let center = f64::from(row) + 0.5;
@@ -227,7 +226,8 @@ fn aliased_reference(
       winding += edge_winding;
 
       if winding & mask_bits == 0 {
-        let (from, to) = ((left + 0.5).floor() as i32, (x + 0.5).floor() as i32);
+        let from = (left + 0.5).floor() as i32;
+        let to = (x + 0.5).floor() as i32;
         let row_start = (row as u32 * width) as usize;
 
         for column in from.max(0)..to.min(width as i32) {

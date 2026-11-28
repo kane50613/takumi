@@ -19,7 +19,8 @@ impl Path {
   /// `SkPath::isRect`: the rect the path traces through collinear and repeated points and an
   /// implicit close, none unless it is one rect of lines.
   pub fn rect_contour(&self) -> Option<RectContour> {
-    let (verbs, points) = (self.verbs(), self.points());
+    let verbs = self.verbs();
+    let points = self.points();
 
     if points.len() < 4
       || verbs.len() < 4
@@ -36,7 +37,8 @@ impl Path {
 
   /// `trivial_rect`: the rect of a move, three lines, and a close.
   fn trivial_rect(&self) -> Option<RectContour> {
-    let (verbs, points) = (self.verbs(), self.points());
+    let verbs = self.verbs();
+    let points = self.points();
 
     if verbs
       != [

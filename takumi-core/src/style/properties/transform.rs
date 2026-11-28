@@ -407,7 +407,8 @@ impl Affine {
     }
 
     let inverse = if b == 0.0 && c == 0.0 {
-      let (inv_x, inv_y) = (1.0 / a, 1.0 / d);
+      let inv_x = 1.0 / a;
+      let inv_y = 1.0 / d;
 
       Affine {
         a: inv_x,
@@ -806,8 +807,10 @@ mod tests {
 
   #[test]
   fn concatenating_sums_the_products_in_doubles_as_skia_does() {
-    let (first, second) = (-1.048_f32, -0.52_f32);
-    let (first_rhs, second_rhs) = (0.177_f32, 0.416_f32);
+    let first = -1.048_f32;
+    let second = -0.52_f32;
+    let first_rhs = 0.177_f32;
+    let second_rhs = 0.416_f32;
     let left = Affine {
       a: first,
       c: second,

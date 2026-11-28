@@ -30,9 +30,9 @@ pub(crate) fn can_normalize(dx: f32, dy: f32) -> bool {
 pub(crate) fn with_length(x: f32, y: f32, length: f32) -> Option<Point<f32>> {
   let magnitude = (f64::from(x) * f64::from(x) + f64::from(y) * f64::from(y)).sqrt();
   let scale = f64::from(length) / magnitude;
-  let (x, y) = ((f64::from(x) * scale) as f32, (f64::from(y) * scale) as f32);
+  let scaled = Point::new((f64::from(x) * scale) as f32, (f64::from(y) * scale) as f32);
 
-  (x.is_finite() && y.is_finite() && (x != 0.0 || y != 0.0)).then_some(Point::new(x, y))
+  (scaled.is_finite() && (scaled.x != 0.0 || scaled.y != 0.0)).then_some(scaled)
 }
 
 /// `SkPointPriv::EqualsWithinTolerance`: each axis within `SK_ScalarNearlyZero`.

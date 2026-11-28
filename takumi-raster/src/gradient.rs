@@ -47,9 +47,14 @@ pub(crate) struct Gradient {
   device_to_unit: Affine,
   kind: Kind,
   spread: SpreadMethod,
-  /// `ts[i]` starts interval `i`, whose colors are `factors[i] * t + biases[i]`, for `i >= 1`.
-  /// Interval 0 holds the color before the first stop.
-  ts: Vec<f32>,
+  intervals: Intervals,
+}
+
+/// `AppendGradientFillStages`' arbitrary-stop equations: `starts[i]` starts interval `i`, whose
+/// colors are `factors[i] * t + biases[i]`, for `i >= 1`. Interval 0 holds the color before the
+/// first stop.
+struct Intervals {
+  starts: Vec<f32>,
   factors: Vec<[f32; 4]>,
   biases: Vec<[f32; 4]>,
 }
@@ -183,8 +188,8 @@ impl Gradient {
     let degenerate = || Err(Some(degenerate_color(stops, spread)));
     let (local_to_unit, kind) = match shape {
       GradientShape::Linear { start, end } => {
-        let (dx, dy) = (end.x - start.x, end.y - start.y);
-        let length = dx.hypot(dy);
+        let delta = end - start;
+        let length = delta.x.hypot(delta.y);
 
         if !length.is_finite() {
           return Err(None);
@@ -332,15 +337,11 @@ impl Gradient {
     stops: &[GradientStop],
     spread: SpreadMethod,
   ) -> Self {
-    let (ts, factors, biases) = interval_equations(stops);
-
     Self {
       device_to_unit,
       kind,
       spread,
-      ts,
-      factors,
-      biases,
+      intervals: Intervals::new(stops),
     }
   }
 
@@ -367,7 +368,7 @@ impl Gradient {
 
       for ((pixel, &t), &defined) in pixels.iter_mut().zip(&*ts).zip(&defined) {
         *pixel = if defined {
-          premultiplied(self.color_at(t))
+          premultiplied(self.intervals.color_at(t))
         } else {
           [0; 4]
         };
@@ -412,14 +413,6 @@ impl Gradient {
         .clamp(0.0, 1.0),
     }
   }
-
-  /// The `gradient` stage: the unpremultiplied color of the interval `t` falls in.
-  fn color_at(&self, t: f32) -> [f32; 4] {
-    let index = self.ts[1..].iter().filter(|&&start| t >= start).count();
-    let (factor, bias) = (self.factors[index], self.biases[index]);
-
-    std::array::from_fn(|channel| t * factor[channel] + bias[channel])
-  }
 }
 
 /// `SkLinearGradient`'s `pts_to_unit_matrix`: `start` to the origin and `end` to `(1, 0)`.
@@ -431,7 +424,8 @@ fn points_to_unit(start: Point<f32>, end: Point<f32>) -> Result<Affine, Option<[
   }
 
   let inverse = 1.0 / length;
-  let (cos, sin) = ((end.x - start.x) * inverse, (end.y - start.y) * inverse);
+  let cos = (end.x - start.x) * inverse;
+  let sin = (end.y - start.y) * inverse;
   let Point { x, y } = start;
   let one_minus_cos = 1.0 - cos;
 
@@ -449,12 +443,12 @@ fn points_to_unit(start: Point<f32>, end: Point<f32>) -> Result<Affine, Option<[
 /// `SkConicalGradient::MapToUnitX`: `start` to the origin and `end` to `(1, 0)`, through
 /// `SkMatrix::PolyToPoly`'s `Poly2Proc` maps of both pairs of points.
 fn map_to_unit_x(start: Point<f32>, end: Point<f32>) -> Result<Affine, Option<[u8; 4]>> {
-  let (dx, dy) = (end.x - start.x, end.y - start.y);
+  let delta = end - start;
   let centers = Affine {
-    a: dy,
-    b: -dx,
-    c: dx,
-    d: dy,
+    a: delta.y,
+    b: -delta.x,
+    c: delta.x,
+    d: delta.y,
     x: start.x,
     y: start.y,
   };
@@ -473,76 +467,93 @@ fn map_to_unit_x(start: Point<f32>, end: Point<f32>) -> Result<Affine, Option<[u
     .ok_or(None)
 }
 
-/// The constructor's stop normalization and `AppendGradientFillStages`' arbitrary-stop equations.
-fn interval_equations(stops: &[GradientStop]) -> (Vec<f32>, Vec<[f32; 4]>, Vec<[f32; 4]>) {
-  let mut positions = Vec::with_capacity(stops.len() + 2);
-  let mut colors = Vec::with_capacity(stops.len() + 2);
+impl Intervals {
+  /// The gradient constructor's stop normalization, then the equations between the stops.
+  fn new(stops: &[GradientStop]) -> Self {
+    let mut positions = Vec::with_capacity(stops.len() + 2);
+    let mut colors = Vec::with_capacity(stops.len() + 2);
 
-  if stops[0].position > 0.0 {
-    positions.push(0.0);
-    colors.push(stops[0].color);
-  }
-
-  let mut previous = 0.0;
-
-  for stop in stops {
-    let position = stop.position.clamp(previous, 1.0);
-
-    positions.push(position);
-    colors.push(stop.color);
-    previous = position;
-  }
-
-  if *positions.last().unwrap_or(&1.0) != 1.0 {
-    positions.push(1.0);
-    colors.push(stops[stops.len() - 1].color);
-  }
-
-  positions[0] = 0.0;
-
-  let count = colors.len();
-  let first = if count > 2 && colors[0] == colors[1] {
-    1
-  } else {
-    0
-  };
-  let last = if count > 2 && colors[count - 2] == colors[count - 1] {
-    count - 2
-  } else {
-    count - 1
-  };
-  let mut ts = vec![0.0];
-  let mut factors = vec![[0.0; 4]];
-  let mut biases = vec![colors[first]];
-  let (mut t_left, mut color_left) = (positions[first], colors[first]);
-
-  for index in first..last {
-    let (t_right, color_right) = (positions[index + 1], colors[index + 1]);
-
-    if t_left < t_right {
-      let scale = 1.0 / (t_right - t_left);
-
-      if scale.is_finite() {
-        let factor: [f32; 4] =
-          std::array::from_fn(|channel| (color_right[channel] - color_left[channel]) * scale);
-
-        ts.push(t_left);
-        factors.push(factor);
-        biases.push(std::array::from_fn(|channel| {
-          color_left[channel] - factor[channel] * t_left
-        }));
-      }
+    if stops[0].position > 0.0 {
+      positions.push(0.0);
+      colors.push(stops[0].color);
     }
 
-    t_left = t_right;
-    color_left = color_right;
+    let mut previous = 0.0;
+
+    for stop in stops {
+      let position = stop.position.clamp(previous, 1.0);
+
+      positions.push(position);
+      colors.push(stop.color);
+      previous = position;
+    }
+
+    if *positions.last().unwrap_or(&1.0) != 1.0 {
+      positions.push(1.0);
+      colors.push(stops[stops.len() - 1].color);
+    }
+
+    positions[0] = 0.0;
+
+    let count = colors.len();
+    let first = if count > 2 && colors[0] == colors[1] {
+      1
+    } else {
+      0
+    };
+    let last = if count > 2 && colors[count - 2] == colors[count - 1] {
+      count - 2
+    } else {
+      count - 1
+    };
+    let mut starts = vec![0.0];
+    let mut factors = vec![[0.0; 4]];
+    let mut biases = vec![colors[first]];
+    let mut t_left = positions[first];
+    let mut color_left = colors[first];
+
+    for index in first..last {
+      let t_right = positions[index + 1];
+      let color_right = colors[index + 1];
+
+      if t_left < t_right {
+        let scale = 1.0 / (t_right - t_left);
+
+        if scale.is_finite() {
+          let factor: [f32; 4] =
+            std::array::from_fn(|channel| (color_right[channel] - color_left[channel]) * scale);
+
+          starts.push(t_left);
+          factors.push(factor);
+          biases.push(std::array::from_fn(|channel| {
+            color_left[channel] - factor[channel] * t_left
+          }));
+        }
+      }
+
+      t_left = t_right;
+      color_left = color_right;
+    }
+
+    starts.push(t_left);
+    factors.push([0.0; 4]);
+    biases.push(color_left);
+
+    Self {
+      starts,
+      factors,
+      biases,
+    }
   }
 
-  ts.push(t_left);
-  factors.push([0.0; 4]);
-  biases.push(color_left);
+  /// The `gradient` stage: the unpremultiplied color of the interval `t` falls in.
+  fn color_at(&self, t: f32) -> [f32; 4] {
+    let index = self.starts[1..].iter().filter(|&&start| t >= start).count();
+    let factor = self.factors[index];
+    let bias = self.biases[index];
 
-  (ts, factors, biases)
+    std::array::from_fn(|channel| t * factor[channel] + bias[channel])
+  }
 }
 
 /// The color `MakeDegenerateGradient` paints for `stops`, the last stop under `Pad` and their
@@ -712,17 +723,15 @@ mod tests {
     else {
       return [0; 4];
     };
-    let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-    let (cx, cy) = (f64::from(start.x), f64::from(start.y));
-    let (dx, dy) = (f64::from(end.x) - cx, f64::from(end.y) - cy);
-    let (r0, dr) = (
-      f64::from(start_radius),
-      f64::from(end_radius - start_radius),
-    );
-    let (qx, qy) = (px - cx, py - cy);
-    let a = dx * dx + dy * dy - dr * dr;
-    let b = qx * dx + qy * dy + r0 * dr;
-    let c = qx * qx + qy * qy - r0 * r0;
+    let pixel = Point::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
+    let center = start.map(f64::from);
+    let delta = end.map(f64::from) - center;
+    let r0 = f64::from(start_radius);
+    let dr = f64::from(end_radius - start_radius);
+    let q = pixel - center;
+    let a = delta.x * delta.x + delta.y * delta.y - dr * dr;
+    let b = q.x * delta.x + q.y * delta.y + r0 * dr;
+    let c = q.x * q.x + q.y * q.y - r0 * r0;
     let radius_at = |t: f64| r0 + t * dr;
     let t = if a.abs() < 1e-9 {
       (b != 0.0)
@@ -734,7 +743,8 @@ mod tests {
       (discriminant >= 0.0)
         .then(|| {
           let root = discriminant.sqrt();
-          let (high, low) = ((b + root) / a, (b - root) / a);
+          let high = (b + root) / a;
+          let low = (b - root) / a;
           let (high, low) = if high >= low {
             (high, low)
           } else {
@@ -756,7 +766,8 @@ mod tests {
     let color = if next == 0 {
       stops[0].color
     } else {
-      let (from, to) = (&stops[next - 1], &stops[next]);
+      let from = &stops[next - 1];
+      let to = &stops[next];
       let span = to.position - from.position;
       let weight = if span > 0.0 {
         (t - from.position) / span

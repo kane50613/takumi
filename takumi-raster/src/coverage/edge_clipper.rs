@@ -40,14 +40,14 @@ fn sect_with_horizontal(p0: Point<f32>, p1: Point<f32>, y: f32) -> f32 {
     return (p0.x + p1.x) * 0.5;
   }
 
-  let (x0, y0, x1, y1) = (
-    f64::from(p0.x),
-    f64::from(p0.y),
-    f64::from(p1.x),
-    f64::from(p1.y),
-  );
+  let start = p0.map(f64::from);
+  let end = p1.map(f64::from);
 
-  pin_unsorted(x0 + (f64::from(y) - y0) * (x1 - x0) / (y1 - y0), x0, x1) as f32
+  pin_unsorted(
+    start.x + (f64::from(y) - start.y) * (end.x - start.x) / (end.y - start.y),
+    start.x,
+    end.x,
+  ) as f32
 }
 
 /// `sect_with_vertical`: the y where `p0`-`p1` crosses `x`.
@@ -56,14 +56,10 @@ fn sect_with_vertical(p0: Point<f32>, p1: Point<f32>, x: f32) -> f32 {
     return (p0.y + p1.y) * 0.5;
   }
 
-  let (x0, y0, x1, y1) = (
-    f64::from(p0.x),
-    f64::from(p0.y),
-    f64::from(p1.x),
-    f64::from(p1.y),
-  );
+  let start = p0.map(f64::from);
+  let end = p1.map(f64::from);
 
-  (y0 + (f64::from(x) - x0) * (y1 - y0) / (x1 - x0)) as f32
+  (start.y + (f64::from(x) - start.x) * (end.y - start.y) / (end.x - start.x)) as f32
 }
 
 /// `sect_clamp_with_vertical`.
@@ -231,7 +227,8 @@ impl EdgeClipper {
       ]);
       reverse = false;
     } else {
-      let (left, right) = (chopped[left_index], chopped[right_index]);
+      let left = chopped[left_index];
+      let right = chopped[right_index];
 
       if left.x < clip.left {
         result.push(Point::new(clip.left, left.y));

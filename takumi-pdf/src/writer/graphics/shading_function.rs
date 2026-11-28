@@ -126,21 +126,31 @@ fn get_expanded_bbox(mut bbox: Rect<f32>, shading_transform: Affine) -> Rect<f32
   bbox
 }
 
-/// When writing a PostScript shading, we assume that both points are on a horizontal
-/// line. Here, we calculate by how much we need to rotate the second point so that it
-/// is horizontal to the first point, as well as the position of the rotated point.
-fn get_point_ts(start: Point<f32>, end: Point<f32>) -> (Affine, f32, f32) {
-  let dist = start.distance(end);
+/// A gradient axis rotated around its start onto a horizontal line, which a PostScript shading
+/// assumes both points lie on.
+struct HorizontalAxis {
+  /// The rotation that maps the horizontal axis onto the authored one.
+  rotation: Affine,
+  /// The x of the start.
+  min: f32,
+  /// The x of the end once rotated.
+  max: f32,
+}
 
-  let dx = end.x - start.x;
-  let dy = end.y - start.y;
-  let angle = dy.atan2(dx).to_degrees();
+impl HorizontalAxis {
+  fn between(start: Point<f32>, end: Point<f32>) -> Self {
+    let dist = start.distance(end);
 
-  (
-    rotation_at(angle, start.x, start.y),
-    start.x,
-    start.x + dist,
-  )
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let angle = dy.atan2(dx).to_degrees();
+
+    Self {
+      rotation: rotation_at(angle, start.x, start.y),
+      min: start.x,
+      max: start.x + dist,
+    }
+  }
 }
 
 impl GradientPropertiesExt for LinearGradient {
@@ -159,13 +169,13 @@ impl GradientPropertiesExt for LinearGradient {
       let p1 = Point::new(self.x1, self.y1);
       let p2 = Point::new(self.x2, self.y2);
 
-      let (ts, min, max) = get_point_ts(p1, p2);
-      let transform = self.transform * ts;
+      let axis = HorizontalAxis::between(p1, p2);
+      let transform = self.transform * axis.rotation;
 
       (
         GradientProperties::PostScriptGradient(PostScriptGradient {
-          min,
-          max,
+          min: axis.min,
+          max: axis.max,
           cx: 0.0,
           cy: 0.0,
           stops: self.stops,

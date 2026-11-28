@@ -20,8 +20,10 @@ pub(super) fn apply(
     ColorChannel::B => 2,
     ColorChannel::A => 3,
   };
-  let (x_channel, y_channel) = (index(displacement.x_channel), index(displacement.y_channel));
-  let (scale_x, scale_y) = (scale[0] * displacement.scale, scale[1] * displacement.scale);
+  let x_channel = index(displacement.x_channel);
+  let y_channel = index(displacement.y_channel);
+  let scale_x = scale[0] * displacement.scale;
+  let scale_y = scale[1] * displacement.scale;
 
   for y in window.top..window.bottom {
     for x in window.left..window.right {
