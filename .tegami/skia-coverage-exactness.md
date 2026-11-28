@@ -11,4 +11,4 @@ Fills in raster output now cover the same pixels Chromium covers in a few more c
 - An anti-aliased fill larger than 8191 pixels keeps its anti-aliasing.
 - A rect drawn with extra points along its sides or without a closing segment fills as a rect.
 - A curve that crosses the canvas edge shades the pixels along that edge as Chromium does.
-- A scaled canvas stroke keeps its round caps and joins round.
+- A canvas stroke drawn under a scale outlines its round caps and joins in as many segments as Chromium does, so they stay smooth.
