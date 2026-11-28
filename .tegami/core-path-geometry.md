@@ -5,9 +5,14 @@ packages:
   takumi-svg: patch
 ---
 
-# takumi-core no longer depends on tiny-skia or tiny-skia-path
+# takumi-core returns its own path and geometry types instead of tiny-skia's
 
-`takumi-core`, `takumi-raster`, and `takumi-svg` no longer pull in tiny-skia or tiny-skia-path. `PathCommand::build_path` returns a `takumi_core::path::Path`, `SvgFilters::region` returns a `takumi_core::geometry::Rect<f32>`, and the colour glyph gradients in `ColorPaint` carry their `transform` as an `Affine`. The conversions between takumi types and tiny-skia's `Transform`, `Pixmap`, `PixmapRef`, `BlendMode`, and `FilterQuality` are gone.
+Code that passes takumi values to tiny-skia needs to convert them itself. `takumi-core` and `takumi-svg` no longer pull in tiny-skia or tiny-skia-path, and `takumi-raster` no longer pulls in tiny-skia. These APIs changed:
+
+- `PathCommand::build_path` returns a `takumi_core::path::Path`.
+- `SvgFilters::region` returns a `takumi_core::geometry::Rect<f32>`.
+- The colour glyph gradients in `ColorPaint` carry their `transform` as an `Affine`.
+- The conversions between takumi types and tiny-skia's `Transform`, `Pixmap`, `PixmapRef`, `BlendMode`, and `FilterQuality` are gone.
 
 #### Migration
 
