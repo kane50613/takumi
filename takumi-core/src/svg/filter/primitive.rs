@@ -377,7 +377,8 @@ pub enum ColorChannel {
   A,
 }
 
-/// `feDropShadow`, which is `feGaussianBlur`, `feOffset`, and `feFlood` joined.
+/// `feDropShadow`: the input's alpha blurred, offset, and filled with the colour, drawn under the
+/// input itself.
 #[derive(Debug)]
 pub struct DropShadow {
   /// The input.

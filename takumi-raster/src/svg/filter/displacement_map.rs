@@ -1,7 +1,9 @@
 use super::{BYTE_TO_FLOAT, ColorChannel, DisplacementMap};
 use takumi_core::geometry::Rect;
 
-/// Blink's `FEDisplacementMap` as Skia's `sk_displacement` runs it.
+/// Blink's `FEDisplacementMap` as Skia's `sk_displacement` runs it. As in Blink, `in` is
+/// converted to the operating colour space, where Filter Effects §9.11 keeps it in its own. Blink
+/// scales both axes by the horizontal scale, and this scales each axis by its own.
 pub(super) fn apply(
   displacement: &DisplacementMap,
   scale: [f32; 2],

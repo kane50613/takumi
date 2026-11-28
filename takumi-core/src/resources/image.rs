@@ -681,8 +681,12 @@ impl ImageSource {
     }
   }
 
-  /// The image as a bitmap, or [`ImageError::SvgParseNotSupported`] for an SVG, which
-  /// [`SvgSource::rasterize_cached`] draws.
+  /// The image as a bitmap, or [`ImageError::SvgParseNotSupported`] for an SVG.
+  #[cfg_attr(
+    feature = "svg-raster",
+    doc = "",
+    doc = "[`SvgSource::rasterize_cached`] draws an SVG instead."
+  )]
   pub fn render_for_layout(
     &self,
     width: u32,
@@ -824,7 +828,7 @@ pub(crate) fn decode_data_uri(src: &str) -> Result<DecodedDataUri, DataUriError>
 }
 
 /// The SVG `<filter>` with `id="{filter_id}"` in `markup`, resolved for a `width` by `height`
-/// layer, or `None` when no such filter exists.
+/// layer, or `None` when no element has that id or the filter does not resolve at that size.
 #[cfg(feature = "svg-raster")]
 pub fn parse_svg_filter(
   markup: &str,
@@ -922,8 +926,8 @@ pub enum ImageError {
   /// An error occurred while parsing an SVG image
   #[error("An error occurred while parsing an SVG image: {0}")]
   SvgParseError(#[source] Box<dyn std::error::Error + Send + Sync + 'static>),
-  /// SVG rendering is not supported in this build
-  #[error("SVG rendering is not supported in this build")]
+  /// The operation, or this build, does not render SVG images
+  #[error("SVG rendering is not supported by this operation or build")]
   SvgParseNotSupported,
   /// The image source is unknown
   #[error("The image source is unknown")]
