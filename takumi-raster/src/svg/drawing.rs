@@ -574,8 +574,7 @@ fn shader_of<'t>(
       height,
     } => {
       let pattern_transform = *pattern_transform;
-      let Affine { a, b, c, d, .. } = transform * pattern_transform;
-      let (scale_x, scale_y) = ((a * a + c * c).sqrt(), (b * b + d * d).sqrt());
+      let (scale_x, scale_y) = (transform * pattern_transform).row_scales();
       let tile_width = (width * scale_x).round() as u32;
       let tile_height = (height * scale_y).round() as u32;
 
