@@ -6,9 +6,12 @@ packages:
 
 # SVG images shade edges and gradients closer to Chromium
 
-SVG images in raster output shade a little differently. A shape edge that falls between pixels can shade a pixel 1 to 2 levels differently from before, a gradient with a hard stop at its start paints the first stop's colour before it, and a `pixelated` image whose texel edges land on pixel centers takes the texel before the edge, as Chromium does.
+SVG images in raster output shade a few pixels differently, as Chromium does:
 
-A `rect` without radii now fills as a rect, as in Chromium, so a rect stretched to a fractional size keeps a solid edge.
+- A shape edge that falls between pixels can shade a pixel 1 to 2 levels differently from before.
+- A gradient with a hard stop at its start paints the first stop's colour before it.
+- A `pixelated` image whose texel edges land on pixel centers takes the texel before the edge.
+- A `rect` without radii fills as a rect, so a rect stretched to a fractional size keeps a solid edge.
 
 #### Migration
 
