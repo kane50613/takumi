@@ -60,13 +60,14 @@ fn a_filter_keeping_thousands_of_results_alive_ends() {
 }
 
 #[test]
-fn a_convolution_of_a_million_cells_is_invalid() {
+fn a_convolution_of_a_million_cells_passes_the_source_graphic_through() {
   let kernel = "0 ".repeat(1_000_000);
-
-  filtered_layer(
+  let layer = filtered_layer(
     &format!(r#"<filter id="f"><feConvolveMatrix order="1000" kernelMatrix="{kernel}"/></filter>"#),
     64,
   );
+
+  assert!(layer.iter().all(|&channel| channel == 255));
 }
 
 #[test]
