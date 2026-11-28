@@ -25,4 +25,11 @@ Build the tiny-skia values you still need yourself. A transform converts field b
 + let pixmap = tiny_skia::PixmapRef::from_bytes(buffer.data(), buffer.width(), buffer.height());
 ```
 
+`SvgFilters::region` returns takumi's rect, whose edges are fields rather than methods.
+
+```diff
+- let left = filters.region().map(|region| region.left());
++ let left = filters.region().map(|region| region.left);
+```
+
 takumi no longer converts `BlendMode` and `ImageScalingAlgorithm` to tiny-skia's `BlendMode` and `FilterQuality`, so match the variants you use. `PlusLighter` maps to `Plus`, and `Pixelated` maps to `Nearest`.
