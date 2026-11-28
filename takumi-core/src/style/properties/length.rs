@@ -397,7 +397,9 @@ impl<'i> FromCss<'i> for Length {
         int_value,
         ..
       } => Ok(Self::Percentage(
-        int_value.map_or(*unit_value * 100.0, |value| value as f32),
+        int_value
+          .filter(|value| *value != i32::MAX && *value != i32::MIN)
+          .map_or(*unit_value * 100.0, |value| value as f32),
       )),
       Token::Number { value, .. } if *value == 0.0 || mode == ParseMode::SvgAttribute => {
         Ok(Self::Px(*value))
@@ -845,6 +847,19 @@ mod tests {
 
     assert_eq!(value, Length::Px(21.0));
     assert_eq!(value.to_px(&sizing, 0.0), 42.0);
+  }
+
+  #[test]
+  fn whole_percentages_past_i32_keep_their_magnitude() {
+    assert_eq!(Length::from_css_str("33%"), Ok(Length::Percentage(33.0)));
+
+    for css in ["3000000000%", "-3000000000%"] {
+      let Ok(Length::Percentage(value)) = Length::from_css_str(css) else {
+        panic!("{css} parses as a percentage");
+      };
+
+      assert!(value.abs() > 2.9e9, "{css} parsed as {value}");
+    }
   }
 
   #[test]
