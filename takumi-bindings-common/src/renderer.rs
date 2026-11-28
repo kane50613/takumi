@@ -146,6 +146,7 @@ mod tests {
   use std::sync::Arc;
 
   use super::*;
+  use takumi_core::geometry::CoverageMask;
 
   fn options(json: &str) -> RendererOptions {
     serde_json::from_str(json).unwrap()
@@ -180,9 +181,10 @@ mod tests {
     let json = r#"{ "cache": { "images": "none", "glyphs": "none" } }"#;
     let cache = options(json).cache();
 
-    cache
-      .glyphs()
-      .glyph_mask(0, || (vec![0; 64], Default::default()));
+    cache.glyphs().glyph_mask(0, || CoverageMask {
+      alpha: vec![0; 64],
+      ..CoverageMask::default()
+    });
 
     assert_eq!(cache.stats().glyphs.current, 0);
     assert!(keeps_stylesheets(json));
