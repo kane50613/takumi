@@ -5,4 +5,10 @@ packages:
 
 # Large and rect-shaped fills cover their pixels as in Chromium
 
-Fills in raster output now cover the same pixels Chromium covers in a few more cases. A shape wider or taller than 8191 pixels fills across its whole width, where an aliased fill used to leave everything past 16383 pixels empty and an anti-aliased one lost its anti-aliasing. A rect drawn with extra points along its sides or without a closing segment fills as a rect, a curve cut at the canvas edge splits where Chromium splits it, and a scaled canvas stroke keeps its round caps and joins round. Edges in these cases can shade a level differently.
+Fills in raster output now cover the same pixels Chromium covers in a few more cases, and their edges can shade a level differently:
+
+- An aliased fill larger than 16383 pixels covers its whole size instead of leaving the rest empty.
+- An anti-aliased fill larger than 8191 pixels keeps its anti-aliasing.
+- A rect drawn with extra points along its sides or without a closing segment fills as a rect.
+- A curve that crosses the canvas edge shades the pixels along that edge as Chromium does.
+- A scaled canvas stroke keeps its round caps and joins round.
