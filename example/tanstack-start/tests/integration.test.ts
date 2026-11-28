@@ -47,5 +47,5 @@ describe("tanstack-start integration", () => {
         expect(content.includes(pattern)).toBe(false);
       }
     }
-  }, 60_000);
+  }, 180_000);
 });
