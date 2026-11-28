@@ -262,9 +262,10 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
 }
 
 /// The `highp` blend stages of Skia's `SkRasterPipeline_opts.h`, on premultiplied bytes loaded as
-/// fractions of 255. Approximate: `rcp_fast` is an exact reciprocal and `mad` an unfused multiply
-/// and add here, where Skia estimates the reciprocal and fuses the add on CPUs that can, so every
-/// platform blends the same.
+/// fractions of 255. Approximate, so every platform blends the same: `rcp_fast` is an exact
+/// reciprocal and `mad` an unfused multiply and add here, where Skia estimates the reciprocal and
+/// fuses the add on CPUs that can, and a half rounds to even, as Skia's SIMD `round` does, where
+/// its scalar `round` rounds it up.
 fn highp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {
   let unit = |pixel: [u8; 4]| pixel.map(|channel| f32::from(channel) * (1.0 / 255.0));
   let [r, g, b, a] = unit(src);
@@ -350,7 +351,7 @@ fn highp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {
     }
   };
 
-  // `store_8888`'s `to_unorm`: clamped, scaled, and rounded to the nearest even.
+  // `store_8888`'s `to_unorm`: clamped, scaled, and rounded.
   blended.map(|value| (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8)
 }
 
@@ -510,7 +511,7 @@ mod tests {
     style::BlendMode,
   };
 
-  /// Every premultiplied pixel whose alpha and channels come from `levels`.
+  /// Premultiplied pixels with alpha, red, and green from `levels`, and blue at half the alpha.
   fn premultiplied_samples(levels: &[u8]) -> Vec<[u8; 4]> {
     let mut samples = Vec::new();
 

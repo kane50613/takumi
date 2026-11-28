@@ -3,16 +3,13 @@ packages:
   takumi-raster: patch
 ---
 
-# Background blend modes on translucent pixels match Chromium
+# Blend modes on translucent pixels shade closer to Chromium
 
-`background-blend-mode`, and `mix-blend-mode: color-dodge` and `color-burn`, now blend translucent pixels the way Chromium's Skia does, so their edges can shade a few levels differently:
-
-- The separable modes, such as `multiply` and `lighten`, keep the dark levels a translucent layer used to round away.
-- `hue`, `saturation`, `color`, and `luminosity` clip out-of-range colours as Chromium does.
+`mix-blend-mode` and `background-blend-mode`, in HTML and in SVG, and `feBlend` now blend translucent pixels closer to Chromium. Their edges can shade a level or a few differently, and dark levels a translucent layer used to round away now stay.
 
 ```css
 /* rgb(64 0 0 / 50%) over rgb(1 0 0) */
 background-blend-mode: multiply;
 /* Before: rgb(0 0 0) */
-/* After: rgb(1 0 0), as in Chromium */
+/* After: rgb(1 0 0) */
 ```
