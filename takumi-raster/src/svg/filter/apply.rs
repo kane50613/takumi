@@ -682,32 +682,31 @@ impl Run<'_> {
     Some(Image::new(pixmap, space))
   }
 
-  /// Blink's `FETile` in `fe_tile.cc`: the data of the input repeated across the region, copied as
-  /// Skia's `SkTileImageFilter` copies it.
+  /// Blink's `FETile` in `fe_tile.cc`, as Skia's `SkImageFilters::Tile` crops the input to its
+  /// subregion and repeats it from the subregion's origin. A repeated pixel past the region is
+  /// transparent, as the region crops the input before the tile reads it.
   fn tile(&self, input: Image) -> Option<Image> {
-    let tile = input
-      .region
-      .translated(-self.region.left, -self.region.top)
-      .intersection(&IntRect::from_size(
-        0,
-        0,
-        input.pixmap.width(),
-        input.pixmap.height(),
-      ))?;
+    let tile = input.region.translated(-self.region.left, -self.region.top);
     let tile_width = tile.width() as i32;
     let tile_height = tile.height() as i32;
     let mut pixmap = self.blank()?;
     let width = pixmap.width() as i32;
+    let readable_width = width.min(input.pixmap.width() as i32);
+    let readable_height = (pixmap.height() as i32).min(input.pixmap.height() as i32);
     let source_width = input.pixmap.width() as i32;
-    let source = input.pixmap.pixels();
-    let target = pixmap.pixels_mut();
 
-    for (index, pixel) in target.iter_mut().enumerate() {
-      let at = Point::new(index as i32 % width, index as i32 / width);
-      let column = tile.left + (at.x - tile.left).rem_euclid(tile_width);
-      let row = tile.top + (at.y - tile.top).rem_euclid(tile_height);
+    if tile_width > 0 && tile_height > 0 {
+      let source = input.pixmap.pixels();
 
-      *pixel = source[(row * source_width + column) as usize];
+      for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
+        let at = Point::new(index as i32 % width, index as i32 / width);
+        let column = tile.left + (at.x - tile.left).rem_euclid(tile_width);
+        let row = tile.top + (at.y - tile.top).rem_euclid(tile_height);
+
+        if (0..readable_width).contains(&column) && (0..readable_height).contains(&row) {
+          *pixel = source[(row * source_width + column) as usize];
+        }
+      }
     }
 
     Some(Image::new(pixmap, input.color_space))
