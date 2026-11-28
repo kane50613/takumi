@@ -668,7 +668,8 @@ impl ImageSource {
     }))
   }
 
-  /// Whether [`render_for_layout`](Self::render_for_layout) can render it at `width` by `height`.
+  /// Whether a backend can draw it at `width` by `height`: a nonzero size, within the raster budget
+  /// for an SVG. An SVG passes without [`render_for_layout`](Self::render_for_layout) rendering it.
   pub fn is_drawable_at(&self, width: u32, height: u32) -> bool {
     if width == 0 || height == 0 {
       return false;
