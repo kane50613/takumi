@@ -3,7 +3,7 @@ use std::{borrow::Cow, sync::Arc};
 use smallvec::SmallVec;
 
 use takumi_core::{
-  geometry::{ComputedLayout as Layout, Point, Size, transformed_rect_extents},
+  geometry::{ComputedLayout as Layout, CoverageMask, Point, Size, transformed_rect_extents},
   paint_property::{ClipKind, ClipNode},
   painter::{BackgroundClipArea, FillShape},
   resources::glyph_cache::GlyphCache,
@@ -206,7 +206,10 @@ impl PlacedMask {
     };
     IntSize::from_wh(viewport.size.width, viewport.size.height)?;
 
-    let (mask, placement) = render_mask(
+    let CoverageMask {
+      alpha: mask,
+      placement,
+    } = render_mask(
       &shape.to_commands(),
       Some(clip.transform),
       Some(Fill::from(shape.rule()).into()),
@@ -236,7 +239,10 @@ fn shape_mask(
   context: &RenderContext,
   viewport: CanvasViewport,
 ) -> NodeMaskAction {
-  let (mask, placement) = render_mask(
+  let CoverageMask {
+    alpha: mask,
+    placement,
+  } = render_mask(
     &shape.to_commands(),
     Some(context.transform),
     Some(Fill::from(shape.rule()).into()),
@@ -326,7 +332,7 @@ pub(crate) fn intersect_alpha_masks(
   lhs_placement: Placement,
   rhs: &[u8],
   rhs_placement: Placement,
-) -> Option<(Vec<u8>, Placement)> {
+) -> Option<CoverageMask> {
   let overlap = AlphaOverlap::new(lhs_placement, rhs_placement)?;
   let width = overlap.placement.width as usize;
   let height = overlap.placement.height as usize;
@@ -347,41 +353,42 @@ pub(crate) fn intersect_alpha_masks(
     }
   }
 
-  Some((mask, overlap.placement))
+  Some(CoverageMask {
+    alpha: mask,
+    placement: overlap.placement,
+  })
 }
 
 /// `masks` drawn over one another, in the placement they span together, or `None` when none
 /// covers anything.
-pub(crate) fn union_alpha_masks(
-  masks: Vec<(Arc<Vec<u8>>, Placement)>,
-) -> Option<(Vec<u8>, Placement)> {
+pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Option<CoverageMask> {
   let mut masks: Vec<_> = masks
     .into_iter()
-    .filter(|(mask, placement)| !mask.is_empty() && placement.width > 0 && placement.height > 0)
+    .filter(|mask| !mask.alpha.is_empty() && mask.placement.width > 0 && mask.placement.height > 0)
     .collect();
-  let placement = masks
-    .iter()
-    .map(|(_, placement)| *placement)
-    .reduce(|lhs, rhs| {
-      Placement::from_bounds(
-        lhs.left.min(rhs.left),
-        lhs.top.min(rhs.top),
-        lhs.right().max(rhs.right()),
-        lhs.bottom().max(rhs.bottom()),
-      )
-      .unwrap_or(lhs)
-    })?;
+  let placement = masks.iter().map(|mask| mask.placement).reduce(|lhs, rhs| {
+    Placement::from_bounds(
+      lhs.left.min(rhs.left),
+      lhs.top.min(rhs.top),
+      lhs.right().max(rhs.right()),
+      lhs.bottom().max(rhs.bottom()),
+    )
+    .unwrap_or(lhs)
+  })?;
 
   if masks.len() == 1 {
-    let (mask, placement) = masks.swap_remove(0);
+    let mask = masks.swap_remove(0);
 
-    return Some((Arc::unwrap_or_clone(mask), placement));
+    return Some(CoverageMask {
+      alpha: Arc::unwrap_or_clone(mask.alpha),
+      placement: mask.placement,
+    });
   }
 
   let mut union = vec![0u8; placement.width as usize * placement.height as usize];
 
-  for (mask, mask_placement) in &masks {
-    let Some(overlap) = AlphaOverlap::new(placement, *mask_placement) else {
+  for mask in &masks {
+    let Some(overlap) = AlphaOverlap::new(placement, mask.placement) else {
       continue;
     };
     let width = overlap.placement.width as usize;
@@ -392,7 +399,7 @@ pub(crate) fn union_alpha_masks(
 
       for (covered, &alpha) in union[union_start..union_start + width]
         .iter_mut()
-        .zip(&mask[mask_start..mask_start + width])
+        .zip(&mask.alpha[mask_start..mask_start + width])
       {
         *covered =
           (u16::from(*covered) + u16::from(alpha) - u16::from(mul_div_255(*covered, alpha))) as u8;
@@ -400,7 +407,10 @@ pub(crate) fn union_alpha_masks(
     }
   }
 
-  Some((union, placement))
+  Some(CoverageMask {
+    alpha: union,
+    placement,
+  })
 }
 
 pub(crate) fn attenuate_alpha_by_mask(
@@ -580,7 +590,7 @@ pub(crate) fn render_mask(
   transform: Option<Affine>,
   style: Option<Style>,
   cull: Option<CanvasViewport>,
-) -> (Vec<u8>, Placement) {
+) -> CoverageMask {
   rasterize_mask(paths, transform, style.unwrap_or_default(), cull).unwrap_or_default()
 }
 
@@ -599,13 +609,16 @@ pub(crate) fn render_cached_mask(
   size: Size<f32>,
   transform: Affine,
   cull: CanvasViewport,
-) -> (Arc<Vec<u8>>, Placement) {
+) -> CoverageMask<Arc<Vec<u8>>> {
   let render = || render_mask(paths, Some(transform), None, Some(cull));
 
   if !fits_glyph_cache(glyphs, size, transform) {
-    let (mask, placement) = render();
+    let mask = render();
 
-    return (Arc::new(mask), placement);
+    return CoverageMask {
+      alpha: Arc::new(mask.alpha),
+      placement: mask.placement,
+    };
   }
 
   let Affine { a, b, c, d, x, y } = transform;
@@ -665,7 +678,7 @@ fn rasterize_mask(
   transform: Option<Affine>,
   style: Style,
   cull: Option<CanvasViewport>,
-) -> Option<(Vec<u8>, Placement)> {
+) -> Option<CoverageMask> {
   let mut path = Command::build_path(paths)?;
 
   if let Some(stroke) = style.stroke() {
@@ -708,15 +721,15 @@ fn rasterize_mask(
     TinyTransform::identity(),
   );
 
-  Some((
-    mask.take(),
-    Placement {
+  Some(CoverageMask {
+    alpha: mask.take(),
+    placement: Placement {
       left,
       top,
       width,
       height,
     },
-  ))
+  })
 }
 
 #[derive(Clone)]
@@ -898,11 +911,14 @@ mod tests {
     };
     let fresh = render_mask(&paths, Some(transform), None, Some(cull));
     let glyphs = Cache::default();
-    let (first, placement) = render_cached_mask(glyphs.glyphs(), &paths, size, transform, cull);
-    let (second, _) = render_cached_mask(glyphs.glyphs(), &paths, size, transform, cull);
+    let first = render_cached_mask(glyphs.glyphs(), &paths, size, transform, cull);
+    let second = render_cached_mask(glyphs.glyphs(), &paths, size, transform, cull);
 
-    assert_eq!((first.as_slice(), placement), (fresh.0.as_slice(), fresh.1));
-    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(
+      (first.alpha.as_slice(), first.placement),
+      (fresh.alpha.as_slice(), fresh.placement)
+    );
+    assert!(Arc::ptr_eq(&first.alpha, &second.alpha));
   }
 
   #[test]
@@ -1002,7 +1018,10 @@ mod tests {
       height: 3,
     };
 
-    let Some((mask, placement)) = intersect_alpha_masks(&lhs, lhs_placement, &rhs, rhs_placement)
+    let Some(CoverageMask {
+      alpha: mask,
+      placement,
+    }) = intersect_alpha_masks(&lhs, lhs_placement, &rhs, rhs_placement)
     else {
       unreachable!("should overlap");
     };

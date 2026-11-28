@@ -7,7 +7,7 @@ use std::sync::{
 };
 
 use crate::{
-  geometry::Placement,
+  geometry::CoverageMask,
   resources::{
     cache::{ENTRY_OVERHEAD, KindStore, Weighed},
     glyph::ResolvedGlyph,
@@ -45,7 +45,7 @@ const GLYPH_BYTES: u64 = 8 << 20;
 #[derive(Clone)]
 pub(crate) enum CachedGlyph {
   Resolved(Arc<ResolvedGlyph>),
-  Mask(Arc<Vec<u8>>, Placement),
+  Mask(CoverageMask<Arc<Vec<u8>>>),
 }
 
 /// Which stage a slot holds. Part of the key rather than a bit folded into it,
@@ -114,22 +114,22 @@ impl GlyphCache {
   pub fn glyph_mask(
     &self,
     key: u64,
-    render: impl Fn() -> (Vec<u8>, Placement),
-  ) -> (Arc<Vec<u8>>, Placement) {
+    render: impl Fn() -> CoverageMask,
+  ) -> CoverageMask<Arc<Vec<u8>>> {
+    let shared = |mask: CoverageMask| CoverageMask {
+      alpha: Arc::new(mask.alpha),
+      placement: mask.placement,
+    };
     let cached = self.get_or_insert((key, GlyphKind::Mask), || {
-      let (mask, placement) = render();
-      let bytes = mask.capacity() + ENTRY_OVERHEAD;
+      let mask = render();
+      let bytes = mask.alpha.capacity() + ENTRY_OVERHEAD;
 
-      Some((CachedGlyph::Mask(Arc::new(mask), placement), bytes))
+      Some((CachedGlyph::Mask(shared(mask)), bytes))
     });
 
     match cached {
-      Some(CachedGlyph::Mask(mask, placement)) => (mask, placement),
-      _ => {
-        let (mask, placement) = render();
-
-        (Arc::new(mask), placement)
-      }
+      Some(CachedGlyph::Mask(mask)) => mask,
+      _ => shared(render()),
     }
   }
 }
@@ -138,7 +138,7 @@ impl GlyphCache {
 #[allow(clippy::unwrap_used)]
 mod tests {
   use super::*;
-  use crate::{Cache, resources::glyph::ResolvedOutlineGlyph};
+  use crate::{Cache, geometry::Placement, resources::glyph::ResolvedOutlineGlyph};
 
   fn outline(cache_signature: u64) -> ResolvedGlyph {
     ResolvedGlyph::Outline(ResolvedOutlineGlyph::Plain {
@@ -156,12 +156,15 @@ mod tests {
     }
   }
 
-  fn placement() -> Placement {
-    Placement {
-      left: 0,
-      top: 0,
-      width: 1,
-      height: 1,
+  fn mask(alpha: Vec<u8>) -> CoverageMask {
+    CoverageMask {
+      alpha,
+      placement: Placement {
+        left: 0,
+        top: 0,
+        width: 1,
+        height: 1,
+      },
     }
   }
 
@@ -175,15 +178,15 @@ mod tests {
     let cache = cache.glyphs();
     let key = 0x5eed_1234_5678_9abc;
 
-    let mask = cache.glyph_mask(key, || (vec![7; 4], placement()));
+    let cached = cache.glyph_mask(key, || mask(vec![7; 4]));
     let resolved = cache.resolved_glyph(key, || Some(outline(42))).unwrap();
 
     // Same raw key, disjoint entries: the mask must survive resolving, and each
     // side must get back its own kind.
-    assert_eq!(*mask.0, vec![7; 4]);
+    assert_eq!(*cached.alpha, vec![7; 4]);
     assert_eq!(signature_of(&resolved), Some(42));
     assert_eq!(
-      *cache.glyph_mask(key, || (vec![0; 4], placement())).0,
+      *cache.glyph_mask(key, || mask(vec![0; 4])).alpha,
       vec![7; 4]
     );
   }

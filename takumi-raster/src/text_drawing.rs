@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use skrifa::color::ColorPalette;
-use takumi_core::geometry::{Point, Size};
+use takumi_core::geometry::{CoverageMask, Point, Size};
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, PixmapRef};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
-  Canvas, CanvasViewport, Command, Placement, Result, SamplingOptions, SizedFontStyle, Stroke,
-  alpha_mask, checked_area, cull_bounds, render_mask,
+  Canvas, CanvasViewport, Command, Result, SamplingOptions, SizedFontStyle, Stroke, alpha_mask,
+  checked_area, cull_bounds, render_mask,
   resources::{
     glyph::{ResolvedBitmapGlyph, ResolvedColorLayer, ResolvedGlyph, ResolvedOutlineGlyph},
     glyph_cache::GlyphCache,
@@ -73,7 +73,7 @@ impl GlyphBucket {
     hasher.digest()
   }
 
-  fn render_mask(self, paths: &[Command], stroke: Option<Stroke>) -> (Vec<u8>, Placement) {
+  fn render_mask(self, paths: &[Command], stroke: Option<Stroke>) -> CoverageMask {
     render_mask(
       paths,
       Some(self.mask_transform),
@@ -106,20 +106,19 @@ fn draw_mask_with_cache(
   let bucket = GlyphBucket::of(transform);
 
   if stroke.is_some_and(|stroke| stroke.dash.is_some()) {
-    let (mask, placement) = render_mask(
+    let mask = render_mask(
       paths,
       Some(bucket.snapped()),
       stroke.map(Into::into),
       Some(canvas.viewport()),
     );
-    canvas.draw_mask(&mask, placement, color, BlendMode::Normal);
+    canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
     return;
   }
 
-  let (mask, placement) =
-    cached_glyph_mask(canvas.glyphs(), glyph_signature, paths, transform, stroke);
+  let mask = cached_glyph_mask(canvas.glyphs(), glyph_signature, paths, transform, stroke);
 
-  canvas.draw_mask(&mask, placement, color, BlendMode::Normal);
+  canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
 }
 
 /// The glyph cache's mask of `paths` drawn under `transform`, placed where the canvas draws it.
@@ -129,13 +128,16 @@ pub(crate) fn cached_glyph_mask(
   paths: &[Command],
   transform: Affine,
   stroke: Option<Stroke>,
-) -> (Arc<Vec<u8>>, Placement) {
+) -> CoverageMask<Arc<Vec<u8>>> {
   let bucket = GlyphBucket::of(transform);
-  let (mask, placement) = glyphs.glyph_mask(bucket.mask_key(glyph_signature, stroke), || {
+  let mask = glyphs.glyph_mask(bucket.mask_key(glyph_signature, stroke), || {
     bucket.render_mask(paths, stroke)
   });
 
-  (mask, placement.translate(bucket.offset.0, bucket.offset.1))
+  CoverageMask {
+    alpha: mask.alpha,
+    placement: mask.placement.translate(bucket.offset.0, bucket.offset.1),
+  }
 }
 
 struct GlyphPaintCtx<'a, 'b> {
@@ -289,9 +291,8 @@ fn draw_color_outline_image(
       continue;
     };
 
-    let (mask, placement) =
-      render_mask(&layer.paths, Some(transform), None, Some(canvas.viewport()));
-    canvas.draw_mask(&mask, placement, color, BlendMode::Normal);
+    let mask = render_mask(&layer.paths, Some(transform), None, Some(canvas.viewport()));
+    canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
   }
 }
 
@@ -300,7 +301,7 @@ pub(crate) fn bitmap_coverage(
   bitmap: &ResolvedBitmapGlyph,
   transform: Affine,
   cull: CanvasViewport,
-) -> Option<(Vec<u8>, Placement)> {
+) -> Option<CoverageMask> {
   let source = PixmapRef::try_from(&bitmap.image).ok()?;
   let transform = transform * bitmap.image_transform();
   let (width, height) = (source.width() as f32, source.height() as f32);
@@ -342,7 +343,10 @@ pub(crate) fn bitmap_coverage(
     None,
   );
 
-  Some((alpha_mask(pixmap.data()), placement))
+  Some(CoverageMask {
+    alpha: alpha_mask(pixmap.data()),
+    placement,
+  })
 }
 
 #[cfg(test)]
@@ -358,12 +362,10 @@ mod tests {
       Command::Close,
     ];
 
-    let (untransformed, untransformed_placement) = render_mask(&paths, None, None, None);
-    let (bucket_zero, bucket_zero_placement) =
-      GlyphBucket::of(Affine::IDENTITY).render_mask(&paths, None);
-
-    assert_eq!(untransformed, bucket_zero);
-    assert_eq!(untransformed_placement, bucket_zero_placement);
+    assert_eq!(
+      render_mask(&paths, None, None, None),
+      GlyphBucket::of(Affine::IDENTITY).render_mask(&paths, None)
+    );
   }
 
   #[test]

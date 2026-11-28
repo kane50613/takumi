@@ -2,7 +2,7 @@
 //! [`DrawTarget`].
 
 use std::{array, ops::Range};
-use takumi_core::geometry::{Point, Size};
+use takumi_core::geometry::{CoverageMask, Point, Size};
 use tiny_skia::{PixmapMut, PixmapRef, PremultipliedColorU8};
 
 use super::{
@@ -614,7 +614,10 @@ fn composite_bordered_source(
     .border
     .append_mask_commands(&mut paths, size.map(|v| v as f32), Point::ZERO);
 
-  let (mask, placement) = render_cached_mask(
+  let CoverageMask {
+    alpha: mask,
+    placement,
+  } = render_cached_mask(
     target.glyphs,
     &paths,
     size.map(|v| v as f32),

@@ -887,7 +887,7 @@ mod tests {
   use std::sync::Arc;
 
   use super::*;
-  use crate::geometry::Placement;
+  use crate::geometry::{CoverageMask, Placement};
   #[cfg(feature = "svg-raster")]
   use crate::{
     Fonts, context::RenderContext, resources::image::RenderedImage, style::SizingContext,
@@ -927,9 +927,10 @@ mod tests {
       height: 1,
     };
 
-    cache
-      .glyphs()
-      .glyph_mask(seed, || (vec![0; bytes - ENTRY_OVERHEAD], placement));
+    cache.glyphs().glyph_mask(seed, || CoverageMask {
+      alpha: vec![0; bytes - ENTRY_OVERHEAD],
+      placement,
+    });
   }
 
   /// What `cache` holds of the kinds no mode covers, such as stylesheets.

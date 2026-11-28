@@ -753,6 +753,15 @@ pub fn transformed_rect_extents(
   Some((min_x, min_y, max_x, max_y))
 }
 
+/// The coverage of a rasterized shape, one alpha byte a pixel, `placement.width` bytes a row.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CoverageMask<Alpha = Vec<u8>> {
+  /// The coverage of each pixel, row by row.
+  pub alpha: Alpha,
+  /// Where the mask lies in pixel space.
+  pub placement: Placement,
+}
+
 /// Pixel-space placement of a rasterized surface: a glyph mask, a shadow, a filtered layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Placement {
