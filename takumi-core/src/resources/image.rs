@@ -136,7 +136,12 @@ impl SvgPicture {
       ..
     } = raster;
 
-    if !within_raster_pixel_budget(width, height) || size.width <= 0.0 || size.height <= 0.0 {
+    if width == 0
+      || height == 0
+      || !within_raster_pixel_budget(width, height)
+      || size.width <= 0.0
+      || size.height <= 0.0
+    {
       return Err(ImageError::InvalidPixmapSize);
     }
 

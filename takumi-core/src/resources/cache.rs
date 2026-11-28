@@ -1042,6 +1042,37 @@ mod tests {
     assert!(!Arc::ptr_eq(&raster(&drawing), &raster(&Cache::default())));
   }
 
+  #[cfg(feature = "svg-raster")]
+  #[test]
+  fn an_svg_raster_without_pixels_is_refused_before_the_rasterizer_runs() {
+    let cache = Cache::default();
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
+    let ImageSource::Svg(source) = cache.decode_image(svg, ImageCacheMode::Auto).unwrap() else {
+      panic!("expected an svg");
+    };
+    let host = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::new((4, 4)))
+          .build(),
+      )
+      .cache(cache.clone())
+      .build();
+    let viewport = Size {
+      width: 4.0,
+      height: 4.0,
+    };
+    let raster = source.rasterize_cached(
+      SvgRaster::whole(viewport, 0, 4),
+      ImageScalingAlgorithm::Auto,
+      &host,
+      &BlankRasterizer,
+    );
+
+    assert!(matches!(raster, Err(ImageError::InvalidPixmapSize)));
+  }
+
   #[test]
   fn a_stylesheet_is_parsed_once() {
     let cache = Cache::default();

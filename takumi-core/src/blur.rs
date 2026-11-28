@@ -113,7 +113,7 @@ fn blur_in_place<const N: usize>(
   height: usize,
   sigma: Point<f32>,
 ) {
-  if width == 0 || height == 0 || pixels.len() != width * height {
+  if width == 0 || height == 0 || width.checked_mul(height) != Some(pixels.len()) {
     return;
   }
 
@@ -894,6 +894,15 @@ mod tests {
     Axis, Layout, Placement, Point, Size, Span, blur_alpha, blur_alpha_region, blur_rgba,
     blur_rgba_axes, reach, spans,
   };
+
+  #[test]
+  fn dimensions_whose_product_overflows_leave_the_pixels_alone() {
+    let mut pixels = [[255u8; 4]];
+
+    blur_rgba_axes(&mut pixels, usize::MAX, 2, Point { x: 2.0, y: 2.0 });
+
+    assert_eq!(pixels, [[255; 4]]);
+  }
 
   #[test]
   fn a_blur_keeps_the_ink_it_spreads() {
