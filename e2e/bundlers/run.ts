@@ -46,7 +46,8 @@ function inspect(out: string): OutputFiles {
   const files: OutputFiles = { native: 0, wasm: 0, inlined: 0, referencesAddon: false };
 
   for (const path of walk(out)) {
-    if (path.endsWith(".node")) {
+    // Next's standalone output ships sharp's addon too, which says nothing about takumi.
+    if (path.endsWith(".node") && path.includes("@takumi-rs")) {
       files.native += 1;
     } else if (path.endsWith(".wasm")) {
       files.wasm += 1;
