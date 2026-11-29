@@ -1,10 +1,8 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`] with tiny-skia.
 
-use std::sync::Arc;
-
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
-  geometry::{ComputedLayout as Layout, Point, Rect, Size},
+  geometry::{ComputedLayout as Layout, CoverageMask, Point, Rect, Size},
   layout::{
     decoration::ClipBox,
     inline::{PositionedGlyph, PositionedInlineRun},
@@ -190,8 +188,7 @@ pub(crate) struct CanvasDevice<'c> {
 
 /// A clip the canvas device holds: a shape's coverage, and whether draws keep to it or avoid it.
 pub(crate) struct CanvasClip {
-  coverage: Vec<u8>,
-  placement: Placement,
+  coverage: CoverageMask,
   out: bool,
   /// Opened inside a text shadow, so it clips what casts the shadow, moved with it, before the
   /// blur, as Blink draws a text shadow's content into a `DropShadowPaintFilter` layer.
@@ -254,7 +251,7 @@ impl<'c> CanvasDevice<'c> {
   }
 
   /// Rasterizes `shape` under `transform`, culled to the canvas.
-  fn coverage(&self, shape: &FillShape, style: Style, transform: Affine) -> (Vec<u8>, Placement) {
+  fn coverage(&self, shape: &FillShape, style: Style, transform: Affine) -> CoverageMask {
     let device = self.transform * transform;
 
     if let FillShape::Rect(size) = shape
@@ -268,10 +265,10 @@ impl<'c> CanvasDevice<'c> {
         .and_then(|bounds| self.canvas.viewport().clamp_bounds(bounds, 0))
         .unwrap_or_default();
 
-      return (
-        vec![u8::MAX; placement.width as usize * placement.height as usize],
+      return CoverageMask {
+        alpha: vec![u8::MAX; placement.width as usize * placement.height as usize],
         placement,
-      );
+      };
     }
 
     render_mask(
@@ -284,23 +281,29 @@ impl<'c> CanvasDevice<'c> {
 
   /// Limits `coverage` to the open clips that `casts_shadow` selects, or `None` when nothing is
   /// left.
-  fn clipped(
-    &self,
-    coverage: (Vec<u8>, Placement),
-    casts_shadow: bool,
-  ) -> Option<(Vec<u8>, Placement)> {
+  fn clipped(&self, coverage: CoverageMask, casts_shadow: bool) -> Option<CoverageMask> {
     self
       .clips
       .iter()
       .filter(|clip| clip.casts_shadow == casts_shadow)
-      .try_fold(coverage, |(mut mask, placement), clip| {
+      .try_fold(coverage, |mut mask, clip| {
         if clip.out {
-          attenuate_alpha_by_mask(&mut mask, placement, &clip.coverage, clip.placement);
+          attenuate_alpha_by_mask(
+            &mut mask.alpha,
+            mask.placement,
+            &clip.coverage.alpha,
+            clip.coverage.placement,
+          );
 
-          return Some((mask, placement));
+          return Some(mask);
         }
 
-        intersect_alpha_masks(&mask, placement, &clip.coverage, clip.placement)
+        intersect_alpha_masks(
+          &mask.alpha,
+          mask.placement,
+          &clip.coverage.alpha,
+          clip.coverage.placement,
+        )
       })
   }
 
@@ -310,34 +313,33 @@ impl<'c> CanvasDevice<'c> {
       Some(shadow) => Affine::translation(shadow.offset_x, shadow.offset_y) * transform,
       None => transform,
     };
-    let (mut coverage, placement) =
-      self.coverage(shape, Fill::from(shape.rule()).into(), transform);
+    let mut coverage = self.coverage(shape, Fill::from(shape.rule()).into(), transform);
 
     if aliased {
       // A straight edge covers at least half a pixel exactly when it covers the pixel's centre.
       coverage
+        .alpha
         .iter_mut()
         .for_each(|alpha| *alpha = if *alpha >= 128 { u8::MAX } else { 0 });
     }
-    self.push_clip_coverage(coverage, placement, out);
+    self.push_clip_coverage(coverage, out);
   }
 
   /// Opens a clip to `coverage` at `placement`, or out of it when `out` is set.
-  fn push_clip_coverage(&mut self, coverage: Vec<u8>, placement: Placement, out: bool) {
+  fn push_clip_coverage(&mut self, coverage: CoverageMask, out: bool) {
     self.clips.push(CanvasClip {
       coverage,
-      placement,
       out,
       casts_shadow: self.shadow.is_some(),
     });
   }
 
   /// Paints `coverage` in `color`, limited to the open clips.
-  fn draw_coverage(&mut self, coverage: (Vec<u8>, Placement), color: Color) {
-    if let Some((mask, placement)) = self.clipped(coverage, false) {
+  fn draw_coverage(&mut self, coverage: CoverageMask, color: Color) {
+    if let Some(mask) = self.clipped(coverage, false) {
       self
         .canvas
-        .draw_mask(&mask, placement, color, BlendMode::Normal);
+        .draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
     }
   }
 
@@ -373,22 +375,22 @@ impl<'c> CanvasDevice<'c> {
   }
 
   /// Paints `coverage` in `color`, blurred as a CSS shadow of `blur_radius` blurs.
-  fn draw_blurred_coverage(
-    &mut self,
-    (mask, placement): (Vec<u8>, Placement),
-    blur_radius: f32,
-    color: Color,
-  ) {
-    let Some((mask, placement)) = self.clipped((mask, placement), true) else {
+  fn draw_blurred_coverage(&mut self, coverage: CoverageMask, blur_radius: f32, color: Color) {
+    let Some(coverage) = self.clipped(coverage, true) else {
       return;
     };
 
-    if mask.is_empty() {
+    if coverage.alpha.is_empty() {
       return;
     }
     if blur_radius <= 0.0 {
-      return self.draw_coverage((mask, placement), color);
+      return self.draw_coverage(coverage, color);
     }
+
+    let CoverageMask {
+      alpha: mask,
+      placement,
+    } = coverage;
 
     let padding = BlurType::Shadow.extent(blur_radius) as u32;
     let width = placement.width.saturating_add(padding * 2);
@@ -426,7 +428,13 @@ impl<'c> CanvasDevice<'c> {
       BlurType::Shadow,
     );
 
-    self.draw_coverage((blurred, overlap.placement), color);
+    self.draw_coverage(
+      CoverageMask {
+        alpha: blurred,
+        placement: overlap.placement,
+      },
+      color,
+    );
   }
 
   /// Paints the shadow the open `shadow` casts from `commands` drawn as `style` under `transform`.
@@ -477,7 +485,13 @@ impl<'c> CanvasDevice<'c> {
 
     let painted = self.canvas.take_subcanvas(subcanvas);
 
-    self.push_clip_coverage(alpha_mask(painted.data()), placement, false);
+    self.push_clip_coverage(
+      CoverageMask {
+        alpha: alpha_mask(painted.data()),
+        placement,
+      },
+      false,
+    );
     content(self);
     self.clips.pop();
   }
@@ -545,17 +559,15 @@ impl<'c> CanvasDevice<'c> {
             }
           }
           Some(ResolvedGlyph::Bitmap(bitmap)) => {
-            coverages.extend(
-              bitmap_coverage(bitmap, transform, viewport)
-                .map(|(mask, placement)| (Arc::new(mask), placement)),
-            );
+            coverages
+              .extend(bitmap_coverage(bitmap, transform, viewport).map(CoverageMask::shared));
           }
           None => {}
         }
       }
 
       // The cached masks are uncropped, so one wholly outside would only widen the union.
-      coverages.retain(|(_, placement)| viewport.overlaps(*placement));
+      coverages.retain(|mask| viewport.overlaps(mask.placement));
 
       if let Some(coverage) = union_alpha_masks(coverages) {
         self.draw_blurred_coverage(coverage, blur_radius, shadow.color);
@@ -615,7 +627,10 @@ impl<'c> CanvasDevice<'c> {
   fn visible_fill(&self, shape: &FillShape, transform: Affine) -> Option<VisibleFill> {
     let canvas_to_box = self.transform.invert()?;
     let coverage = self.coverage(shape, Fill::from(shape.rule()).into(), transform);
-    let (mask, placement) = self.clipped(coverage, false)?;
+    let CoverageMask {
+      alpha: mask,
+      placement,
+    } = self.clipped(coverage, false)?;
 
     Some(VisibleFill {
       mask,

@@ -5,7 +5,7 @@ use smallvec::SmallVec;
 use takumi_core::{Error, resources::image::apply_svg_filter, style::FilterReference};
 use takumi_core::{
   filter::{ColorMatrix, ColorMatrixChain},
-  geometry::{Point, Size},
+  geometry::{CoverageMask, Point, Size},
   paint::compose_transfer_table,
 };
 use tiny_skia::{IntSize, Pixmap, PixmapMut, PixmapPaint, Transform as TinyTransform};
@@ -373,8 +373,10 @@ impl Backdrop {
     let mut paths = Vec::new();
     border.append_mask_commands(&mut paths, layout_size, Point::ZERO);
 
-    let (mask_data, placement) =
-      render_mask(&paths, Some(transform), None, Some(canvas.viewport()));
+    let CoverageMask {
+      alpha: mask_data,
+      placement,
+    } = render_mask(&paths, Some(transform), None, Some(canvas.viewport()));
 
     if placement.width == 0 || placement.height == 0 {
       return Ok(None);

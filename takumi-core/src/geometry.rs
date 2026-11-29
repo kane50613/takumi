@@ -1,6 +1,9 @@
 //! Transform geometry helpers shared across backends.
 
-use std::ops::{Add, Sub};
+use std::{
+  ops::{Add, Sub},
+  sync::Arc,
+};
 
 use kurbo::PathSeg;
 #[cfg(feature = "svg")]
@@ -751,6 +754,25 @@ pub fn transformed_rect_extents(
   }
 
   Some((min_x, min_y, max_x, max_y))
+}
+
+/// The coverage of a rasterized shape, one alpha byte a pixel, `placement.width` bytes a row.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CoverageMask<Alpha = Vec<u8>> {
+  /// The coverage of each pixel, row by row.
+  pub alpha: Alpha,
+  /// Where the mask lies in pixel space.
+  pub placement: Placement,
+}
+
+impl CoverageMask {
+  /// The same mask with its alpha behind an [`Arc`], to share without copying.
+  pub fn shared(self) -> CoverageMask<Arc<Vec<u8>>> {
+    CoverageMask {
+      alpha: Arc::new(self.alpha),
+      placement: self.placement,
+    }
+  }
 }
 
 /// Pixel-space placement of a rasterized surface: a glyph mask, a shadow, a filtered layer.
