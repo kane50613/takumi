@@ -136,8 +136,8 @@ impl SvgLayout<'_> {
       actual_size.fitted_to(target, aspect.slice)
     };
     let (aligned_x, aligned_y) = aspect.aligned_position(
-      rect.x(),
-      rect.y(),
+      rect.left,
+      rect.top,
       rect.width() - aligned_size.width,
       rect.height() - aligned_size.height,
     );
@@ -152,8 +152,8 @@ impl SvgLayout<'_> {
       b: 0.0,
       c: 0.0,
       d: view_box.height() / actual_size.height,
-      x: view_box.x(),
-      y: view_box.y(),
+      x: view_box.left,
+      y: view_box.top,
     };
     let mut group = Container::new(parent.abs_transform * image_transform);
 

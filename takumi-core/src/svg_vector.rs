@@ -214,6 +214,18 @@ pub struct SvgFill {
   pub evenodd: bool,
 }
 
+/// The old name of [`LineCap`].
+#[deprecated(note = "use `takumi_core::style::LineCap`")]
+pub type SvgLineCap = LineCap;
+
+/// The old name of [`LineJoin`].
+#[deprecated(note = "use `takumi_core::style::LineJoin`")]
+pub type SvgLineJoin = LineJoin;
+
+/// The old name of [`SpreadMethod`].
+#[deprecated(note = "use `takumi_core::paint::SpreadMethod`")]
+pub type SvgSpreadMethod = SpreadMethod;
+
 /// Stroke style for [`SvgOp::Draw`].
 #[derive(Debug, Clone)]
 pub struct SvgStrokeStyle {
@@ -233,15 +245,15 @@ pub struct SvgStrokeStyle {
   pub dash: Option<(Vec<f32>, f32)>,
 }
 
-impl SvgStrokeStyle {
-  /// The outline this stroke draws, dashes included.
-  pub fn outline(&self) -> Stroke {
+/// The outline an SVG stroke draws, dashes included.
+impl From<&SvgStrokeStyle> for Stroke {
+  fn from(style: &SvgStrokeStyle) -> Self {
     Stroke {
-      width: self.width,
-      miter_limit: self.miter_limit,
-      line_cap: self.cap,
-      line_join: self.join,
-      dash: self
+      width: style.width,
+      miter_limit: style.miter_limit,
+      line_cap: style.cap,
+      line_join: style.join,
+      dash: style
         .dash
         .as_ref()
         .and_then(|(array, offset)| StrokeDash::new(array.clone(), *offset)),

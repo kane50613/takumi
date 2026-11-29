@@ -1,6 +1,7 @@
 //! Premultiplied RGBA8 pixmaps and A8 coverage masks, owned and borrowed.
 
-use takumi_core::geometry::{Rect, Size};
+use crate::int_rect::IntRect;
+use takumi_core::geometry::Size;
 use takumi_core::resources::image_buffer::ImageBuffer;
 
 /// The byte length of a `size` buffer of `bytes_per_pixel` pixels, none where a row's byte count
@@ -33,9 +34,14 @@ pub(crate) struct PixmapMut<'a> {
 }
 
 impl Pixmap {
+  /// The size of a `width` by `height` pixmap or mask, none where either is zero.
+  pub(crate) fn checked_size(width: u32, height: u32) -> Option<Size<u32>> {
+    (width > 0 && height > 0).then_some(Size::new(width, height))
+  }
+
   /// A transparent `size` pixmap, none where it is empty or too large.
   pub(crate) fn new(size: Size<u32>) -> Option<Self> {
-    let size = Size::checked_new(size.width, size.height)?;
+    let size = Pixmap::checked_size(size.width, size.height)?;
 
     Some(Self {
       data: vec![0; byte_len(size, 4)?],
@@ -92,7 +98,7 @@ impl Pixmap {
   }
 
   /// A copy of the pixels `rect` covers, clipped to the pixmap.
-  pub(crate) fn clone_rect(&self, rect: Rect<i32>) -> Option<Self> {
+  pub(crate) fn clone_rect(&self, rect: IntRect) -> Option<Self> {
     self.as_ref().clone_rect(rect)
   }
 }
@@ -100,7 +106,7 @@ impl Pixmap {
 impl<'a> PixmapRef<'a> {
   /// A `size` pixmap over `data`, none where its length does not match.
   pub(crate) fn from_bytes(data: &'a [u8], size: Size<u32>) -> Option<Self> {
-    let size = Size::checked_new(size.width, size.height)?;
+    let size = Pixmap::checked_size(size.width, size.height)?;
 
     (Some(data.len()) == byte_len(size, 4)).then_some(Self { data, size })
   }
@@ -125,8 +131,9 @@ impl<'a> PixmapRef<'a> {
   }
 
   /// A copy of the pixels `rect` covers, clipped to the pixmap.
-  pub(crate) fn clone_rect(self, rect: Rect<i32>) -> Option<Pixmap> {
-    let rect = Rect::checked_from_size(0, 0, self.width(), self.height())?.intersection(&rect)?;
+  pub(crate) fn clone_rect(self, rect: IntRect) -> Option<Pixmap> {
+    let rect =
+      IntRect::checked_from_size(0, 0, self.width(), self.height())?.intersection(&rect)?;
     let mut copy = Pixmap::new(rect.size())?;
     let row = rect.width() as usize * 4;
 
@@ -143,7 +150,7 @@ impl<'a> PixmapRef<'a> {
 impl<'a> PixmapMut<'a> {
   /// A `size` pixmap over `data`, none where its length does not match.
   pub(crate) fn from_bytes(data: &'a mut [u8], size: Size<u32>) -> Option<Self> {
-    let size = Size::checked_new(size.width, size.height)?;
+    let size = Pixmap::checked_size(size.width, size.height)?;
 
     (Some(data.len()) == byte_len(size, 4)).then_some(Self { data, size })
   }
@@ -198,7 +205,7 @@ pub(crate) struct Mask {
 impl Mask {
   /// An uncovered `size` mask, none where it is empty or too large.
   pub(crate) fn new(size: Size<u32>) -> Option<Self> {
-    let size = Size::checked_new(size.width, size.height)?;
+    let size = Pixmap::checked_size(size.width, size.height)?;
 
     Some(Self {
       data: vec![0; byte_len(size, 1)?],

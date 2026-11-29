@@ -5,7 +5,7 @@
 
 use takumi_core::{
   geometry::Point,
-  path::{Path, PathVerb, chop_quad_at, cubic_split, find_cubic_extrema, find_quad_extrema},
+  path::{Path, PathVerb, chop_cubic_at, chop_quad_at, find_cubic_extrema, find_quad_extrema},
 };
 
 use super::{
@@ -280,26 +280,20 @@ pub(super) fn chop_cubic_at_y_extrema(
   src: [Point<f32>; 4],
 ) -> impl Iterator<Item = [Point<f32>; 4]> {
   let [a, b, c, d] = src.map(|point| point.y);
-  let (roots, count) = find_cubic_extrema(a, b, c, d);
+  let roots = find_cubic_extrema(a, b, c, d);
   let mut dst = [src[3]; 10];
 
   dst[..4].copy_from_slice(&src);
 
-  match count {
-    0 => {}
+  match *roots {
+    [] => {}
     // `SkChopCubicAt(src, dst, t)`.
-    1 => {
-      let [ab, _, cd, abc, bcd, abcd] = cubic_split(&src, roots[0]);
-
-      dst[..7].copy_from_slice(&[src[0], ab, abc, abcd, bcd, cd, src[3]]);
-    }
+    [t] => dst[..7].copy_from_slice(&chop_cubic_at(&src, t)),
     // `SkChopCubicAt(src, dst, t0, t1)`, which chops the original cubic at both roots. The roots
-    // lie in (0, 1), so its `t1 == 1` case never applies.
-    _ => {
-      let [t0, t1] = roots;
-      let [ab0, _, _, abc0, bcd0, abcd0] = cubic_split(&src, t0);
-
-      let [_, _, cd1, abc1, bcd1, abcd1] = cubic_split(&src, t1);
+    // lie in (0, 1), so neither chop takes its `t == 1` case.
+    [t0, t1, ..] => {
+      let [_, ab0, abc0, abcd0, bcd0, _, _] = chop_cubic_at(&src, t0);
+      let [_, _, abc1, abcd1, bcd1, cd1, _] = chop_cubic_at(&src, t1);
 
       dst = [
         src[0],
@@ -317,14 +311,14 @@ pub(super) fn chop_cubic_at_y_extrema(
   }
 
   // `flatten_double_cubic_extrema` at each split point.
-  for split in 0..count {
+  for split in 0..roots.len() {
     let end = 3 * split + 3;
 
     dst[end - 1].y = dst[end].y;
     dst[end + 1].y = dst[end].y;
   }
 
-  (0..=count).map(move |piece| {
+  (0..=roots.len()).map(move |piece| {
     [
       dst[3 * piece],
       dst[3 * piece + 1],

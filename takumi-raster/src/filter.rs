@@ -416,7 +416,7 @@ impl Backdrop {
       .max(0) as usize;
     let visible_width = x_end.saturating_sub(x_start);
 
-    let Some(size) = Size::checked_new(region.width, region.height) else {
+    let Some(size) = Pixmap::checked_size(region.width, region.height) else {
       return Ok(None);
     };
     let Some(len) = checked_area(region.width, region.height, 4) else {

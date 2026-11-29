@@ -8,7 +8,7 @@
 use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
 
 use crate::{
-  geometry::{PathCommand, PathCommandSink, Point, Rect, Size},
+  geometry::{PathBuilder, PathCommand, Point, Rect, Size},
   layout::border::append_shaped_corner,
   style::{Sides, SpacePair, Superellipse},
 };

@@ -669,7 +669,7 @@ mod scaled_rows_tests {
 
 #[cfg(test)]
 mod tests {
-  use crate::pixmap::Mask;
+  use crate::pixmap::{Mask, Pixmap};
   use takumi_core::geometry::{Point, Size};
 
   use super::{DestRegion, MaskView, constant_clipped, constant_general, constant_normal};
@@ -689,7 +689,7 @@ mod tests {
     let canvas = Size::new(23, 17);
     let clip = Mask::from_vec(
       (0..20 * 15).map(|index| coverage(index, 7)).collect(),
-      Size::checked_new(20, 15).unwrap(),
+      Pixmap::checked_size(20, 15).unwrap(),
     )
     .unwrap();
 

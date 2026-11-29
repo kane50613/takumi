@@ -2,7 +2,7 @@ use std::{borrow::Cow, sync::Arc};
 
 use smallvec::SmallVec;
 
-use crate::pixmap::Mask;
+use crate::pixmap::{Mask, Pixmap};
 use takumi_core::{
   geometry::{
     ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size,
@@ -10,7 +10,6 @@ use takumi_core::{
   },
   paint_property::{ClipKind, ClipNode},
   painter::{BackgroundClipArea, FillShape},
-  path::resolution_scale,
   resources::glyph_cache::GlyphCache,
   scene::SceneBounds,
 };
@@ -18,7 +17,10 @@ use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
   BorderProperties, BoxMask, Placement, RenderContext, Result, Style, checked_area, coverage,
-  create_mask, mul_div_255, placement_overlap, style::Affine,
+  create_mask,
+  matrix::{map_rect, resolution_scale},
+  mul_div_255, placement_overlap,
+  style::Affine,
 };
 
 pub(crate) enum NodeMaskAction {
@@ -208,7 +210,7 @@ impl PlacedMask {
     let (ClipKind::Shape(shape) | ClipKind::ClipPath(shape)) = &clip.kind else {
       return None;
     };
-    Size::checked_new(viewport.size.width, viewport.size.height)?;
+    Pixmap::checked_size(viewport.size.width, viewport.size.height)?;
 
     let CoverageMask {
       alpha: mask,
@@ -220,7 +222,7 @@ impl PlacedMask {
       Some(viewport),
     );
     // The mask is culled to the viewport, so its placement starts inside it.
-    let covered = Size::checked_new(placement.width, placement.height)
+    let covered = Pixmap::checked_size(placement.width, placement.height)
       .and_then(|size| Mask::from_vec(mask, size));
 
     Some(match covered {
@@ -482,7 +484,7 @@ fn viewport_mask(
   placement: Placement,
 ) -> Option<Mask> {
   if placement == viewport.placement() {
-    let size = Size::checked_new(placement.width, placement.height)?;
+    let size = Pixmap::checked_size(placement.width, placement.height)?;
 
     return Mask::from_vec(mask.into_owned(), size);
   }
@@ -622,12 +624,15 @@ pub(crate) fn render_rect_mask(
     top,
     right,
     bottom,
-  } = transform.map_rect(Rect {
-    left: 0.0,
-    right: size.width,
-    top: 0.0,
-    bottom: size.height,
-  })?;
+  } = map_rect(
+    transform,
+    Rect {
+      left: 0.0,
+      right: size.width,
+      top: 0.0,
+      bottom: size.height,
+    },
+  )?;
 
   // `SkDraw::drawRect` fills a rect past `SkRectPriv::FitsInFixed` as a path.
   if [left, top, right, bottom]
@@ -647,7 +652,7 @@ pub(crate) fn render_rect_mask(
     cull,
   )
   .unwrap_or_default();
-  let Some(mask_size) = Size::checked_new(placement.width, placement.height) else {
+  let Some(mask_size) = Pixmap::checked_size(placement.width, placement.height) else {
     return Some(CoverageMask {
       alpha: Vec::new(),
       placement,
@@ -779,7 +784,7 @@ fn rasterize_mask(
     ],
     cull,
   )?;
-  let size = Size::checked_new(width, height)?;
+  let size = Pixmap::checked_size(width, height)?;
 
   checked_area(width, height, 1)?;
 
@@ -903,7 +908,7 @@ mod tests {
     style::{Angle, LineCap, Sides, SpacePair},
   };
 
-  use crate::style::FillRule;
+  use crate::{int_rect::IntRect, style::FillRule};
 
   use super::*;
 
@@ -923,7 +928,7 @@ mod tests {
       .and_then(|path| path.stroke(&stroke, 40.0))
       .and_then(|path| path.transform(transform))
       .unwrap();
-    let bounds = outline.compute_tight_bounds().unwrap().round_out().unwrap();
+    let bounds = IntRect::round_out(outline.compute_tight_bounds().unwrap()).unwrap();
     let local = outline
       .transform(Affine::translation(
         -(bounds.left as f32),
@@ -1000,7 +1005,7 @@ mod tests {
 
   #[test]
   fn a_row_covers_only_the_offsets_inside_the_mask() {
-    let mask = Mask::from_vec((0..12).collect(), Size::checked_new(4, 3).unwrap()).unwrap();
+    let mask = Mask::from_vec((0..12).collect(), Pixmap::checked_size(4, 3).unwrap()).unwrap();
     let view = |x: i32| MaskView {
       mask: &mask,
       origin: Point { x, y: 0 },

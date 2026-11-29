@@ -377,23 +377,25 @@ pub struct StrokeStyle {
   pub round_cap: bool,
 }
 
-impl StrokeStyle {
-  /// The outline this stroke draws: its width, its caps, and its dashes from the start.
-  pub fn outline(&self) -> Stroke {
+/// The outline a stroke draws: its width, its caps, and its dashes from the start.
+impl From<&StrokeStyle> for Stroke {
+  fn from(style: &StrokeStyle) -> Self {
     Stroke {
-      width: self.width,
-      line_cap: if self.round_cap {
+      width: style.width,
+      line_cap: if style.round_cap {
         LineCap::Round
       } else {
         LineCap::Butt
       },
-      dash: self
+      dash: style
         .dash
         .and_then(|intervals| StrokeDash::new(intervals.into(), 0.0)),
       ..Stroke::default()
     }
   }
+}
 
+impl StrokeStyle {
   /// A border or outline stroke in `color`, dashed as `dash` says.
   pub fn border(color: Color, width: f32, dash: Option<BorderDash>) -> Self {
     Self {

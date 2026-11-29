@@ -347,8 +347,8 @@ impl<'b> SvgPainter<'b> {
 
       painter.push_clip(
         PathCommand::rectangle(
-          mask.rect.x(),
-          mask.rect.y(),
+          mask.rect.left,
+          mask.rect.top,
           mask.rect.width(),
           mask.rect.height(),
         ),

@@ -10,7 +10,7 @@ use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
   layout_unit::LayoutUnit,
-  path::{Path, PathBuilder},
+  path::{Path, PathBuilder as SkPathBuilder},
   style::Affine,
 };
 
@@ -57,7 +57,7 @@ impl Point<f32> {
   pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
 
   /// Whether both coordinates are finite.
-  pub fn is_finite(self) -> bool {
+  pub(crate) fn is_finite(self) -> bool {
     self.x.is_finite() && self.y.is_finite()
   }
 
@@ -306,50 +306,6 @@ impl Rect<f32> {
   }
 }
 
-impl Rect<i32> {
-  /// The rect at `x`, `y` of `width` by `height` pixels.
-  pub fn from_size(x: i32, y: i32, width: u32, height: u32) -> Self {
-    Self {
-      left: x,
-      top: y,
-      right: x.saturating_add_unsigned(width),
-      bottom: y.saturating_add_unsigned(height),
-    }
-  }
-
-  /// The distance between the left and right edges.
-  pub fn width(&self) -> u32 {
-    self.right.abs_diff(self.left)
-  }
-
-  /// The distance between the top and bottom edges.
-  pub fn height(&self) -> u32 {
-    self.bottom.abs_diff(self.top)
-  }
-
-  /// The pixels both rects cover, none when there are none.
-  pub fn intersection(&self, other: &Self) -> Option<Self> {
-    let rect = Self {
-      left: self.left.max(other.left),
-      top: self.top.max(other.top),
-      right: self.right.min(other.right),
-      bottom: self.bottom.min(other.bottom),
-    };
-
-    (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
-  }
-
-  /// The rect moved by `dx` and `dy`.
-  pub fn translated(&self, dx: i32, dy: i32) -> Self {
-    Self {
-      left: self.left.saturating_add(dx),
-      top: self.top.saturating_add(dy),
-      right: self.right.saturating_add(dx),
-      bottom: self.bottom.saturating_add(dy),
-    }
-  }
-}
-
 impl Rect<f32> {
   /// The rect between the edges, none unless it is finite and not inverted.
   pub fn from_ltrb(left: f32, top: f32, right: f32, bottom: f32) -> Option<Self> {
@@ -369,16 +325,6 @@ impl Rect<f32> {
   /// The rect at `x`, `y` of `width` by `height`, none unless it is finite and not inverted.
   pub fn from_xywh(x: f32, y: f32, width: f32, height: f32) -> Option<Self> {
     Self::from_ltrb(x, y, width + x, height + y)
-  }
-
-  /// The left edge.
-  pub fn x(&self) -> f32 {
-    self.left
-  }
-
-  /// The top edge.
-  pub fn y(&self) -> f32 {
-    self.top
   }
 
   /// The distance between the left and right edges.
@@ -439,8 +385,8 @@ impl Rect<f32> {
   /// The rect with its coordinates read as fractions of `bbox`.
   pub(crate) fn in_bounding_box(&self, bbox: &Self) -> Option<Self> {
     Self::positive_from_xywh(
-      self.x() * bbox.width() + bbox.x(),
-      self.y() * bbox.height() + bbox.y(),
+      self.left * bbox.width() + bbox.left,
+      self.top * bbox.height() + bbox.top,
       self.width() * bbox.width(),
       self.height() * bbox.height(),
     )
@@ -453,8 +399,8 @@ impl Rect<f32> {
       b: 0.0,
       c: 0.0,
       d: self.height(),
-      x: self.x(),
-      y: self.y(),
+      x: self.left,
+      y: self.top,
     }
   }
 }
@@ -605,7 +551,7 @@ pub enum PathCommand {
 impl PathCommand {
   /// `paths` as a [`Path`]; none for one with no segments.
   pub fn build_path(paths: &[Self]) -> Option<Path> {
-    let mut builder = PathBuilder::new();
+    let mut builder = SkPathBuilder::new();
 
     for command in paths {
       match command {
@@ -716,7 +662,7 @@ pub(crate) struct NormalizedPath {
 }
 
 /// Push-style sugar over a [`PathCommand`] list.
-pub trait PathCommandSink {
+pub trait PathBuilder {
   /// Starts a new subpath at the given point.
   fn move_to(&mut self, point: (f32, f32));
   /// Draws a line to the given point.
@@ -727,7 +673,7 @@ pub trait PathCommandSink {
   fn close(&mut self);
 }
 
-impl PathCommandSink for Vec<PathCommand> {
+impl PathBuilder for Vec<PathCommand> {
   fn move_to(&mut self, point: (f32, f32)) {
     self.push(PathCommand::MoveTo(Point::new(point.0, point.1)));
   }

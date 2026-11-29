@@ -47,31 +47,6 @@ impl Rect<f32> {
     }
   }
 
-  /// `SkRect::roundOut`: the pixels the rect touches, at least one each way.
-  pub fn round_out(&self) -> Option<Rect<i32>> {
-    let left = self.left.floor() as i32;
-    let top = self.top.floor() as i32;
-    let right = self.right.ceil() as i32;
-    let bottom = self.bottom.ceil() as i32;
-
-    Rect::checked_from_size(
-      left,
-      top,
-      right.saturating_sub(left).max(1) as u32,
-      bottom.saturating_sub(top).max(1) as u32,
-    )
-  }
-
-  /// The rect grown by `dx` on the left and right and `dy` on the top and bottom.
-  pub fn outset(&self, dx: f32, dy: f32) -> Option<Self> {
-    Self::from_ltrb(
-      self.left - dx,
-      self.top - dy,
-      self.right + dx,
-      self.bottom + dy,
-    )
-  }
-
   /// Whether the rect has no width or no height.
   pub fn is_empty(&self) -> bool {
     self.left == self.right || self.top == self.bottom
@@ -96,46 +71,6 @@ impl Rect<f32> {
   }
 }
 
-impl Rect<i32> {
-  /// [`Self::from_size`], none where it is empty or its far edges overflow.
-  pub fn checked_from_size(x: i32, y: i32, width: u32, height: u32) -> Option<Self> {
-    let right = x.checked_add(i32::try_from(width).ok()?)?;
-    let bottom = y.checked_add(i32::try_from(height).ok()?)?;
-
-    (width > 0 && height > 0).then_some(Self {
-      left: x,
-      top: y,
-      right,
-      bottom,
-    })
-  }
-
-  /// The rect between the edges, none where it is empty.
-  pub fn checked_from_edges(left: i32, top: i32, right: i32, bottom: i32) -> Option<Self> {
-    let width = u32::try_from(right.checked_sub(left)?).ok()?;
-    let height = u32::try_from(bottom.checked_sub(top)?).ok()?;
-
-    Self::checked_from_size(left, top, width, height)
-  }
-
-  /// [`Self::translated`], none where an edge overflows.
-  pub fn checked_translated(&self, dx: i32, dy: i32) -> Option<Self> {
-    let translated = Self {
-      left: self.left.checked_add(dx)?,
-      top: self.top.checked_add(dy)?,
-      right: self.right.checked_add(dx)?,
-      bottom: self.bottom.checked_add(dy)?,
-    };
-
-    (translated.width() > 0 && translated.height() > 0).then_some(translated)
-  }
-
-  /// The width and height.
-  pub fn size(&self) -> Size<u32> {
-    Size::new(self.width(), self.height())
-  }
-}
-
 impl Eq for Rect<f32> {}
 
 impl Hash for Rect<f32> {
@@ -152,12 +87,5 @@ impl Size<f32> {
     let size = Self::new(width, height);
 
     size.has_area().then_some(size)
-  }
-}
-
-impl Size<u32> {
-  /// The size, none where either side is zero.
-  pub fn checked_new(width: u32, height: u32) -> Option<Self> {
-    (width > 0 && height > 0).then_some(Self::new(width, height))
   }
 }

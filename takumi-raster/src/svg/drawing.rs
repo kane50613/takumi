@@ -3,10 +3,12 @@
 
 use std::{ops::Range, slice::Iter};
 
+use crate::int_rect::IntRect;
+use crate::matrix::{map_rect, resolution_scale};
 use crate::pixmap::{Mask, Pixmap, PixmapMut, PixmapRef};
 use crate::style::FillRule;
 use takumi_core::geometry::{Point, Rect, Size};
-use takumi_core::path::{Path, resolution_scale};
+use takumi_core::path::{Path, Stroke};
 
 use super::filter::apply as apply_filter;
 use crate::{
@@ -39,14 +41,14 @@ struct Target<'a, 'b> {
   transform: Affine,
   clip: Option<Mask>,
   /// The root pixmap grown by twice its size on each side, in this pixmap's pixels, as resvg's `max_bbox`.
-  limit: Rect<i32>,
+  limit: IntRect,
 }
 
 impl<'a, 'b> Target<'a, 'b> {
   fn root(pixmap: &'a mut PixmapMut<'b>, transform: Affine) -> Option<Self> {
     let width = pixmap.width();
     let height = pixmap.height();
-    let limit = Rect::checked_from_size(
+    let limit = IntRect::checked_from_size(
       i32::try_from(width).ok()?.checked_mul(-2)?,
       i32::try_from(height).ok()?.checked_mul(-2)?,
       width.checked_mul(5)?,
@@ -66,7 +68,7 @@ impl<'a, 'b> Target<'a, 'b> {
     &self,
     scope: Option<Rect<f32>>,
     filters: Option<&SvgFilters>,
-  ) -> Option<Rect<i32>> {
+  ) -> Option<IntRect> {
     if let Some(scope) = scope
       && let Some(bounds) = self.scope_bounds(scope)
     {
@@ -77,12 +79,12 @@ impl<'a, 'b> Target<'a, 'b> {
     let height = self.pixmap.height();
 
     let Some(filters) = filters else {
-      return Rect::checked_from_size(0, 0, width, height);
+      return IntRect::checked_from_size(0, 0, width, height);
     };
     let region = filters.region()?.transformed(self.transform)?;
-    let region = Rect::checked_from_size(
-      region.x().floor() as i32,
-      region.y().floor() as i32,
+    let region = IntRect::checked_from_size(
+      region.left.floor() as i32,
+      region.top.floor() as i32,
       region.width().ceil().max(1.0) as u32,
       region.height().ceil().max(1.0) as u32,
     )?
@@ -91,7 +93,7 @@ impl<'a, 'b> Target<'a, 'b> {
     if within_raster_pixel_budget(region.width(), region.height()) {
       Some(region)
     } else {
-      Rect::checked_from_size(0, 0, width, height)
+      IntRect::checked_from_size(0, 0, width, height)
     }
   }
 
@@ -308,13 +310,19 @@ impl<'a, 'b> Target<'a, 'b> {
       })
       .collect();
 
-    Mask::from_vec(coverage, Size::checked_new(width, height)?)
+    Mask::from_vec(coverage, Pixmap::checked_size(width, height)?)
   }
 
-  fn scope_bounds(&self, scope: Rect<f32>) -> Option<Rect<i32>> {
+  fn scope_bounds(&self, scope: Rect<f32>) -> Option<IntRect> {
     let bounds = Rect::from_ltrb(scope.left, scope.top, scope.right, scope.bottom)?;
+    let device = bounds.transformed(self.transform)?;
 
-    self.device_bounds(bounds.transformed(self.transform)?.outset(2.0, 2.0)?)
+    self.device_bounds(Rect::from_ltrb(
+      device.left - 2.0,
+      device.top - 2.0,
+      device.right + 2.0,
+      device.bottom + 2.0,
+    )?)
   }
 
   fn draw_path(
@@ -349,7 +357,7 @@ impl<'a, 'b> Target<'a, 'b> {
       // as a hairline of reduced coverage.
       let mut tile = None;
 
-      if let Some(outline) = path.stroke(&stroke.outline(), resolution_scale(self.transform))
+      if let Some(outline) = path.stroke(&Stroke::from(stroke), resolution_scale(self.transform))
         && let Some(shader) = shader_of(&stroke.paint, stroke.opacity, self.transform, &mut tile)
       {
         self.fill(&outline, FillRule::NonZero, &shader, anti_alias);
@@ -387,7 +395,7 @@ impl<'a, 'b> Target<'a, 'b> {
       top,
       right,
       bottom,
-    }) = self.transform.map_rect(path.bounds())
+    }) = map_rect(self.transform, path.bounds())
     else {
       self.fill(path, FillRule::NonZero, shader, true);
       return;
@@ -413,7 +421,7 @@ impl<'a, 'b> Target<'a, 'b> {
   }
 
   /// The target's pixels `device` touches, none where it misses the target.
-  fn device_bounds(&self, device: Rect<f32>) -> Option<Rect<i32>> {
+  fn device_bounds(&self, device: Rect<f32>) -> Option<IntRect> {
     let width = self.pixmap.width();
     let height = self.pixmap.height();
     // An edge far past the target would saturate as it rounds to `i32`.
@@ -424,14 +432,12 @@ impl<'a, 'b> Target<'a, 'b> {
       device.bottom.clamp(-1.0, height as f32 + 1.0),
     )?;
 
-    near_target
-      .round_out()?
-      .intersection(&Rect::checked_from_size(0, 0, width, height)?)
+    IntRect::round_out(near_target)?.intersection(&IntRect::checked_from_size(0, 0, width, height)?)
   }
 
   /// Composites `shader` over the target where `coverage`, a mask over `bounds`, covers it, through
   /// the target's clip.
-  fn blit(&mut self, coverage: &[u8], bounds: Rect<i32>, shader: &Shader) {
+  fn blit(&mut self, coverage: &[u8], bounds: IntRect, shader: &Shader) {
     let canvas_width = self.pixmap.width() as usize;
     let span = bounds.width() as usize;
     let clip = self.clip.as_ref().map(Mask::data);
@@ -571,7 +577,10 @@ fn shader_of<'t>(
       height,
     } => {
       let pattern_transform = *pattern_transform;
-      let (scale_x, scale_y) = (transform * pattern_transform).row_scales();
+      let Point {
+        x: scale_x,
+        y: scale_y,
+      } = (transform * pattern_transform).row_scales();
       let tile_width = (width * scale_x).round() as u32;
       let tile_height = (height * scale_y).round() as u32;
 
@@ -725,7 +734,7 @@ fn draw_blended(
   }
 }
 
-fn copy_from_layer(source: &Pixmap, target: &mut PixmapMut, bounds: Rect<i32>) {
+fn copy_from_layer(source: &Pixmap, target: &mut PixmapMut, bounds: IntRect) {
   let width = bounds.width() as usize;
   let target_width = target.width() as usize;
   let target_x = bounds.left as usize;
@@ -788,7 +797,7 @@ fn clipped(
   target: &Target,
 ) -> Option<Mask> {
   let rule = fill_rule(evenodd);
-  let size = Size::checked_new(target.pixmap.width(), target.pixmap.height())?;
+  let size = Pixmap::checked_size(target.pixmap.width(), target.pixmap.height())?;
   let mut coverage =
     match PathCommand::build_path(commands).and_then(|path| path.transform(target.transform)) {
       Some(path) => coverage::fill_path(&path, rule, size),
@@ -866,7 +875,7 @@ fn to_u8(opacity: f32) -> u8 {
 mod tests {
   use std::sync::Arc;
 
-  use crate::pixmap::Pixmap;
+  use crate::{int_rect::IntRect, pixmap::Pixmap};
   use takumi_core::{geometry::Rect, style::Affine};
 
   use super::{SvgPixmapRasterizer, Target};
@@ -1093,7 +1102,10 @@ mod tests {
     let root_target = Target::root(&mut root_view, Affine::IDENTITY).unwrap();
     let bounds = root_target.layer_bounds(None, Some(filters)).unwrap();
 
-    assert_eq!(bounds, Rect::checked_from_size(-20, -20, 50, 50).unwrap());
+    assert_eq!(
+      bounds,
+      IntRect::checked_from_size(-20, -20, 50, 50).unwrap()
+    );
 
     let mut layer = Pixmap::new(bounds.size()).unwrap();
     let mut layer_view = layer.as_mut();
@@ -1106,7 +1118,7 @@ mod tests {
 
     assert_eq!(
       nested.layer_bounds(None, Some(filters)),
-      Rect::checked_from_size(0, 0, 50, 50)
+      IntRect::checked_from_size(0, 0, 50, 50)
     );
   }
 
@@ -1123,7 +1135,7 @@ mod tests {
         right: 30.0,
         bottom: 50.0,
       }),
-      Rect::checked_from_size(18, 28, 14, 24)
+      IntRect::checked_from_size(18, 28, 14, 24)
     );
   }
 

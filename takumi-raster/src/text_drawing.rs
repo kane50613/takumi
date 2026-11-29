@@ -11,7 +11,7 @@ use xxhash_rust::xxh3::Xxh3;
 use crate::{
   Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
   cull_bounds,
-  pixmap::PixmapRef,
+  pixmap::{Pixmap, PixmapRef},
   render_mask,
   resources::{
     glyph::{ResolvedBitmapGlyph, ResolvedColorLayer, ResolvedGlyph, ResolvedOutlineGlyph},
@@ -340,7 +340,7 @@ pub(crate) fn bitmap_coverage(
 
   // The source rect filled without antialiasing and sampled bilinearly.
   let local = Affine::translation(-placement.left as f32, -placement.top as f32) * transform;
-  let size = Size::checked_new(placement.width, placement.height)?;
+  let size = Pixmap::checked_size(placement.width, placement.height)?;
   let outline = Path::from_rect(Rect::from_xywh(0.0, 0.0, width, height)?).transform(local)?;
   let mut alpha = coverage::fill_path_aliased(&outline, FillRule::NonZero, size);
   let shader = Shader::Image(ImageShader::new(

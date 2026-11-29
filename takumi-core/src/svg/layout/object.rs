@@ -92,8 +92,8 @@ impl Container {
   /// A container that fills `rect` with black, the root of the clip path of a viewport.
   pub(super) fn filled_rectangle(rect: Rect<f32>) -> Option<Self> {
     let outline = PathCommand::normalize(&PathCommand::rectangle(
-      rect.x(),
-      rect.y(),
+      rect.left,
+      rect.top,
       rect.width(),
       rect.height(),
     ))?;
@@ -323,7 +323,7 @@ impl Paint {
       Self::Gradient(gradient) => gradient.to_op(),
       Self::Pattern(pattern) => SvgOpPaint::Pattern {
         ops: tile_ops(&pattern.root),
-        transform: pattern.transform * Affine::translation(pattern.rect.x(), pattern.rect.y()),
+        transform: pattern.transform * Affine::translation(pattern.rect.left, pattern.rect.top),
         width: pattern.rect.width(),
         height: pattern.rect.height(),
       },

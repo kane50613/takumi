@@ -1936,7 +1936,7 @@ impl SurfaceDevice<'_, '_> {
       opacity,
       outline: PathStroke {
         miter_limit: PDF_MITER_LIMIT,
-        ..stroke.outline()
+        ..PathStroke::from(stroke)
       },
     };
 

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
   geometry::{Point, Rect, Size},
-  math::ApproxEq,
+  math::approx_eq,
   paint::SpreadMethod,
   resources::{image::SvgGradientStop, svg_size::ViewBox},
   style::{Affine, Color, FromCssStr, Length, PercentageNumber},
@@ -399,7 +399,7 @@ fn spread_equal_offsets(stops: &mut Vec<SvgGradientStop>) {
       let second = stops[index + 1].offset;
       let third = stops[index + 2].offset;
 
-      if first.approx_eq(second) && second.approx_eq(third) {
+      if approx_eq(first, second) && approx_eq(second, third) {
         stops.remove(index + 1);
       } else {
         index += 1;
@@ -413,7 +413,7 @@ fn spread_equal_offsets(stops: &mut Vec<SvgGradientStop>) {
       let first = stops[index].offset;
       let second = stops[index + 1].offset;
 
-      if first.approx_eq(0.0) && second.approx_eq(0.0) {
+      if approx_eq(first, 0.0) && approx_eq(second, 0.0) {
         stops[index + 1].offset = (first + f32::EPSILON).clamp(0.0, 1.0);
       }
     }
@@ -424,7 +424,7 @@ fn spread_equal_offsets(stops: &mut Vec<SvgGradientStop>) {
     let previous = stops[index - 1].offset;
     let current = stops[index].offset;
 
-    if previous > current || previous.approx_eq(current) {
+    if previous > current || approx_eq(previous, current) {
       stops[index - 1].offset = (previous - f32::EPSILON).clamp(0.0, 1.0);
       stops[index].offset = previous.clamp(0.0, 1.0);
     }

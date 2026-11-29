@@ -1,5 +1,6 @@
+use crate::pixmap::Pixmap;
 use crate::style::FillRule;
-use takumi_core::geometry::{Rect, Size};
+use takumi_core::geometry::Rect;
 use takumi_core::path::{Path, PathBuilder};
 
 use super::{fill_path, fill_path_aliased};
@@ -28,7 +29,11 @@ fn push_circle(builder: &mut PathBuilder, cx: f32, cy: f32, radius: f32) {
 }
 
 fn fill(path: &Path, fill_rule: FillRule, width: u32, height: u32) -> Vec<u8> {
-  fill_path(path, fill_rule, Size::checked_new(width, height).unwrap())
+  fill_path(
+    path,
+    fill_rule,
+    Pixmap::checked_size(width, height).unwrap(),
+  )
 }
 
 #[test]
@@ -78,7 +83,7 @@ fn even_odd_leaves_the_star_center_empty() {
 
 #[test]
 fn rect_fill_rounds_edges_to_256ths() {
-  let mask = super::fill_rect([0.5, 0.25, 3.75, 1.0], Size::checked_new(4, 1).unwrap()).unwrap();
+  let mask = super::fill_rect([0.5, 0.25, 3.75, 1.0], Pixmap::checked_size(4, 1).unwrap()).unwrap();
 
   // `antifilldot8` with T = 64, B = 256: a single scanline of alpha `B - T - 1`.
   assert_eq!(mask, [95, 191, 191, 143]);
@@ -267,7 +272,7 @@ fn aliased_polygons_match_their_winding_at_pixel_centers() {
     let path = polygon(&points);
 
     for fill_rule in [FillRule::NonZero, FillRule::EvenOdd] {
-      let ours = fill_path_aliased(&path, fill_rule, Size::checked_new(64, 48).unwrap());
+      let ours = fill_path_aliased(&path, fill_rule, Pixmap::checked_size(64, 48).unwrap());
       let (reference, ambiguous) = aliased_reference(&points, fill_rule, 64, 48);
 
       assert!(ambiguous.iter().filter(|&&ambiguous| ambiguous).count() < 64 * 48 / 20);
@@ -294,7 +299,7 @@ fn aliased_curves_agree_with_their_antialiased_coverage() {
   builder.close();
 
   let path = builder.finish().unwrap();
-  let size = Size::checked_new(64, 48).unwrap();
+  let size = Pixmap::checked_size(64, 48).unwrap();
 
   for fill_rule in [FillRule::NonZero, FillRule::EvenOdd] {
     let aliased = fill_path_aliased(&path, fill_rule, size);
@@ -328,7 +333,7 @@ fn an_aliased_fill_wider_than_the_clip_limit_fills_every_tile() {
   let mask = fill_path_aliased(
     &path,
     FillRule::NonZero,
-    Size::checked_new(width, 2).unwrap(),
+    Pixmap::checked_size(width, 2).unwrap(),
   );
 
   let row = width as usize;
@@ -349,7 +354,7 @@ fn an_antialiased_fill_wider_than_a_tile_stays_antialiased() {
   let mask = fill_path(
     &path,
     FillRule::NonZero,
-    Size::checked_new(width, 2).unwrap(),
+    Pixmap::checked_size(width, 2).unwrap(),
   );
   let row = width as usize;
 

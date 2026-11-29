@@ -683,7 +683,7 @@ mod tests {
           _ => noise(index, 2),
         })
         .collect(),
-      Size::checked_new(24, 11).unwrap(),
+      Pixmap::checked_size(24, 11).unwrap(),
     )
     .unwrap();
     let view = MaskView {

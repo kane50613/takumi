@@ -125,8 +125,8 @@ impl SvgLayout<'_> {
       };
 
       use_scope.view_box = Rect::positive_from_xywh(
-        use_scope.view_box.x(),
-        use_scope.view_box.y(),
+        use_scope.view_box.left,
+        use_scope.view_box.top,
         width,
         height,
       )

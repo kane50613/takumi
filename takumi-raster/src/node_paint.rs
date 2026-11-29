@@ -1,5 +1,6 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`].
 
+use crate::int_rect::IntRect;
 use crate::pixmap::Pixmap;
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
@@ -719,12 +720,12 @@ impl PaintDevice for CanvasDevice<'_> {
       return self.draw_shadow_of(
         shadow,
         &shape.to_commands(),
-        Style::Stroke(stroke.outline()),
+        Style::Stroke(Stroke::from(stroke)),
         transform,
       );
     }
 
-    let coverage = self.coverage(shape, Style::Stroke(stroke.outline()), transform);
+    let coverage = self.coverage(shape, Style::Stroke(Stroke::from(stroke)), transform);
 
     self.draw_coverage(coverage, stroke.color);
   }
@@ -1100,7 +1101,7 @@ fn blit_background_tiles(
 
   for layer in layers {
     let (width, height) = layer.tile.dimensions();
-    let mut cuts: Vec<(Rect<i32>, Pixmap)> = Vec::new();
+    let mut cuts: Vec<(IntRect, Pixmap)> = Vec::new();
 
     for y in &layer.ys {
       for x in &layer.xs {
@@ -1287,6 +1288,7 @@ mod tests {
     geometry::{Point, Rect, Size},
     layout::border::BorderProperties,
     painter::{BoxBorderPainter, FillShape, PaintDevice, StrokeStyle},
+    path::Stroke,
     style::{Affine, BorderStyle, Color, ImageScalingAlgorithm, Sides, SpacePair},
   };
 
@@ -1503,8 +1505,8 @@ mod tests {
       Color::black(),
       2.0,
       BorderStyle::Dotted.dash_pattern(2.0, 48.0, false),
-    )
-    .outline();
+    );
+    let stroke = Stroke::from(&stroke);
     let Some(dash_pattern) = stroke.dash else {
       unreachable!("thin dotted stroke should produce a dash pattern");
     };

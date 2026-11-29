@@ -36,7 +36,7 @@ use super::{
   length::{LengthAxis, SvgLengthContext},
   style::StyleResolver,
 };
-use crate::math::ApproxEq;
+use crate::math::approx_eq;
 #[cfg(feature = "svg-raster")]
 use crate::svg::filter::SvgFilter;
 use crate::{
@@ -267,8 +267,8 @@ impl<'a> SvgLayout<'a> {
 
     let root_transform = Affine::scale(self.zoom, self.zoom)
       * ViewBox {
-        x: view_box_rect.x(),
-        y: view_box_rect.y(),
+        x: view_box_rect.left,
+        y: view_box_rect.top,
         width: view_box_rect.width(),
         height: view_box_rect.height(),
       }
@@ -704,7 +704,7 @@ impl<'a> SvgLayout<'a> {
     #[cfg(not(feature = "svg-raster"))]
     let filtered = false;
 
-    let required = !opacity.approx_eq(1.0)
+    let required = !approx_eq(opacity, 1.0)
       || filtered
       || clip_path.is_some()
       || mask.is_some()

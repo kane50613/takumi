@@ -82,9 +82,9 @@ fn oriented<const N: usize>(mut points: [Point<f32>; N], reverse: bool) -> [Poin
 
 /// `chopMonoQuadAt`: where a monotonic quad reaches `target` on the axis of `c0`, `c1`, `c2`.
 fn chop_mono_quad_at(c0: f32, c1: f32, c2: f32, target: f32) -> Option<f32> {
-  let (roots, count) = find_unit_quad_roots(c0 - c1 - c1 + c2, 2.0 * (c1 - c0), c0 - target);
-
-  (count > 0).then_some(roots[0])
+  find_unit_quad_roots(c0 - c1 - c1 + c2, 2.0 * (c1 - c0), c0 - target)
+    .first()
+    .copied()
 }
 
 /// `mono_cubic_closestT`, the fallback when the exact chop finds no root.
