@@ -356,7 +356,7 @@ impl<'c> CanvasDevice<'c> {
     &mut self,
     shadow: SizedShadow,
     transform: Affine,
-    cover: impl FnOnce(Affine, CanvasViewport) -> (Vec<u8>, Placement),
+    cover: impl FnOnce(Affine, CanvasViewport) -> CoverageMask,
   ) {
     // Skia's blur mask filter maps its sigma through the CTM (`SkMatrix::mapRadius`). A `text-fit`
     // scale on the run comes from the painter, which scales the shadow it passes.

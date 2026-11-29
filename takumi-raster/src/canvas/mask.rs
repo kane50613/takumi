@@ -601,7 +601,7 @@ pub(crate) fn render_rect_mask(
   size: Size<f32>,
   transform: Affine,
   cull: Option<CanvasViewport>,
-) -> Option<(Vec<u8>, Placement)> {
+) -> Option<CoverageMask> {
   let Affine { a, b, c, d, .. } = transform;
 
   if !(b == 0.0 && c == 0.0 || a == 0.0 && d == 0.0) {
@@ -632,7 +632,10 @@ pub(crate) fn render_rect_mask(
   )
   .unwrap_or_default();
   let Some(mask_size) = IntSize::from_wh(placement.width, placement.height) else {
-    return Some((Vec::new(), placement));
+    return Some(CoverageMask {
+      alpha: Vec::new(),
+      placement,
+    });
   };
 
   checked_area(placement.width, placement.height, 1)?;
@@ -640,7 +643,10 @@ pub(crate) fn render_rect_mask(
   let (dx, dy) = (placement.left as f32, placement.top as f32);
   let mask = coverage::fill_rect([left - dx, top - dy, right - dx, bottom - dy], mask_size)?;
 
-  Some((mask, placement))
+  Some(CoverageMask {
+    alpha: mask,
+    placement,
+  })
 }
 
 /// Whether a fill of `size` at `transform` fits the glyph cache: its rasterized bounds, a byte a
