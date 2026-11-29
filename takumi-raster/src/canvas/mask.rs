@@ -595,7 +595,18 @@ pub(crate) fn render_mask(
   style: Option<Style>,
   cull: Option<CanvasViewport>,
 ) -> CoverageMask {
-  rasterize_mask(paths, transform, style.unwrap_or_default(), cull).unwrap_or_default()
+  rasterize_mask(paths, transform, style.unwrap_or_default(), cull, true).unwrap_or_default()
+}
+
+/// [`render_mask`] without anti-aliasing, as a Skia clip that Blink opens with `antialias: false`
+/// fills its path through `SkScan::FillPath`.
+pub(crate) fn render_aliased_mask(
+  paths: &[PathCommand],
+  transform: Affine,
+  style: Style,
+  cull: CanvasViewport,
+) -> CoverageMask {
+  rasterize_mask(paths, Some(transform), style, Some(cull), false).unwrap_or_default()
 }
 
 /// The coverage of a `size` rect at `transform`, or `None` for the caller to fill as a path when
@@ -733,6 +744,7 @@ fn rasterize_mask(
   transform: Option<Affine>,
   style: Style,
   cull: Option<CanvasViewport>,
+  anti_alias: bool,
 ) -> Option<CoverageMask> {
   let mut path = PathCommand::build_path(paths)?;
 
@@ -765,8 +777,14 @@ fn rasterize_mask(
 
   let local_path = path.transform(Affine::translation(-(left as f32), -(top as f32)))?;
 
+  let fill = if anti_alias {
+    coverage::fill_path
+  } else {
+    coverage::fill_path_aliased
+  };
+
   Some(CoverageMask {
-    alpha: coverage::fill_path(&local_path, style.fill_rule(), size),
+    alpha: fill(&local_path, style.fill_rule(), size),
     placement: Placement {
       left,
       top,

@@ -12,3 +12,4 @@ Fills in raster output now cover the same pixels Chromium covers in a few more c
 - A rect drawn with extra points along its sides or without a closing segment fills as a rect.
 - A curve that crosses the canvas edge shades the pixels along that edge as Chromium does.
 - A canvas stroke drawn under a scale outlines its round caps and joins in as many segments as Chromium does, so they stay smooth.
+- A border side clipped without anti-aliasing keeps a pixel its edge crosses exactly at the centre, where a clip on half pixels used to drop the whole clip.
