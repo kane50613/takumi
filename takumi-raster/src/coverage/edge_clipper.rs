@@ -6,7 +6,7 @@
 use takumi_core::{
   geometry::{Point, Rect},
   math::{NEARLY_ZERO, nearly_zero},
-  path::{chop_quad_at, cubic_split, find_unit_quad_roots},
+  path::{chop_cubic_at, chop_quad_at, find_unit_quad_roots},
 };
 
 use super::cubics;
@@ -141,10 +141,7 @@ fn chop_mono_cubic_at_y(src: [Point<f32>; 4], y: f32) -> [Point<f32>; 7] {
       .map(|(x, y)| Point::new(x as f32, y as f32));
   }
 
-  let t = mono_cubic_closest_t(src.map(|point| point.y), y);
-  let [ab, _, cd, abc, bcd, abcd] = cubic_split(&src, t);
-
-  [src[0], ab, abc, abcd, bcd, cd, src[3]]
+  chop_cubic_at(&src, mono_cubic_closest_t(src.map(|point| point.y), y))
 }
 
 /// `first_axis_intersection` in `SkGeometry.cpp`: the first `t` where the cubic reaches `y` closely
