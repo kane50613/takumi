@@ -467,7 +467,12 @@ impl FragmentItems {
         .get(group_end)
         .map_or(total_advance, |next| next.advance);
 
-      let (first, last) = (group_start == 0, group_end == glyphs.len());
+      let (first, last) = fragment_ends(
+        group_start..group_end,
+        glyphs.len(),
+        start_x..end_x,
+        total_advance,
+      );
 
       group_start = group_end;
 
@@ -874,4 +879,35 @@ pub(in crate::layout::inline) fn line_span_fragments<'s, 'c>(
     (fragment.id, fragment.line_index)
   });
   fragments
+}
+
+/// Whether the glyphs in `group`, spanning `span` of a fragment's `total_advance`, hold its
+/// line-left and line-right ends. A zero-advance group at an end paints no decoration, so the
+/// group beside it holds that end too.
+fn fragment_ends(
+  group: Range<usize>,
+  glyph_count: usize,
+  span: Range<f32>,
+  total_advance: f32,
+) -> (bool, bool) {
+  (
+    group.start == 0 || span.start <= 0.0,
+    group.end == glyph_count || span.end >= total_advance,
+  )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::fragment_ends;
+
+  #[test]
+  fn a_group_before_a_trailing_zero_advance_group_holds_the_end() {
+    assert_eq!(fragment_ends(0..1, 2, 0.0..10.0, 10.0), (true, true));
+    assert_eq!(fragment_ends(1..2, 2, 10.0..10.0, 10.0), (false, true));
+  }
+
+  #[test]
+  fn a_middle_group_holds_neither_end() {
+    assert_eq!(fragment_ends(1..2, 3, 10.0..20.0, 30.0), (false, false));
+  }
 }
