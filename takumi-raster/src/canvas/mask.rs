@@ -905,7 +905,7 @@ mod tests {
       ))
       .unwrap();
     let size = Size::new(bounds.width(), bounds.height());
-    let (mask, _) = render_mask(&paths, Some(transform), Some(Style::Stroke(stroke)), None);
+    let mask = render_mask(&paths, Some(transform), Some(Style::Stroke(stroke)), None).alpha;
 
     assert_eq!(mask, coverage::fill_path(&local, FillRule::NonZero, size));
   }
