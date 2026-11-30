@@ -11,10 +11,8 @@ fn line(from: (f32, f32), to: (f32, f32)) -> Path {
   builder.finish().unwrap()
 }
 
-fn bounds(path: &Path) -> (f32, f32, f32, f32) {
-  let bounds = path.compute_tight_bounds().unwrap();
-
-  (bounds.left, bounds.top, bounds.right, bounds.bottom)
+fn bounds(path: &Path) -> Rect<f32> {
+  path.compute_tight_bounds().unwrap()
 }
 
 #[test]
@@ -27,7 +25,15 @@ fn a_butt_capped_line_strokes_to_its_width() {
     .stroke(&stroke, 1.0)
     .unwrap();
 
-  assert_eq!(bounds(&outline), (10.0, 8.0, 30.0, 12.0));
+  assert_eq!(
+    bounds(&outline),
+    Rect {
+      left: 10.0,
+      top: 8.0,
+      right: 30.0,
+      bottom: 12.0,
+    }
+  );
 }
 
 #[test]
@@ -38,7 +44,12 @@ fn square_and_round_caps_reach_half_the_width_past_the_ends() {
       line_cap,
       ..Stroke::default()
     };
-    let (left, top, right, bottom) = bounds(
+    let Rect {
+      left,
+      top,
+      right,
+      bottom,
+    } = bounds(
       &line((10.0, 10.0), (30.0, 10.0))
         .stroke(&stroke, 1.0)
         .unwrap(),
@@ -70,7 +81,15 @@ fn a_right_angle_miters_to_its_corner() {
   };
   let outline = builder.finish().unwrap().stroke(&stroke, 1.0).unwrap();
 
-  assert_eq!(bounds(&outline), (10.0, 8.0, 32.0, 30.0));
+  assert_eq!(
+    bounds(&outline),
+    Rect {
+      left: 10.0,
+      top: 8.0,
+      right: 32.0,
+      bottom: 30.0,
+    }
+  );
   assert!(outline.points().contains(&Point::new(32.0, 8.0)));
 }
 
@@ -122,7 +141,12 @@ fn a_lone_zero_length_dash_draws_its_round_cap() {
     dash: StrokeDash::new(vec![5.0, 5.0], 0.0),
     ..Stroke::default()
   };
-  let (left, top, right, bottom) = bounds(
+  let Rect {
+    left,
+    top,
+    right,
+    bottom,
+  } = bounds(
     &line((10.0, 10.0), (10.0, 10.0))
       .stroke(&stroke, 1.0)
       .unwrap(),

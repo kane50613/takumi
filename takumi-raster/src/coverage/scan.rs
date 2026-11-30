@@ -437,7 +437,8 @@ impl Target<'_> {
 
 /// `remove_edge` in `SkScanPriv.h`.
 fn remove_edge(edges: &mut [Edge], edge: usize) {
-  let (prev, next) = (edges[edge].prev, edges[edge].next);
+  let prev = edges[edge].prev;
+  let next = edges[edge].next;
 
   edges[prev as usize].next = next;
   edges[next as usize].prev = prev;
@@ -504,7 +505,8 @@ fn are_edges_smooth(
   current: usize,
   stop_y: i32,
 ) -> bool {
-  let (left, right) = (&edges[left], &edges[right]);
+  let left = &edges[left];
+  let right = &edges[right];
   let mut current = current;
 
   if edges[current].upper_y >= left_shift(stop_y, 16) {
@@ -567,7 +569,8 @@ fn walk_convex_edges(
     edges[left_edge].go_y(y);
     edges[right_edge].go_y(y);
 
-    let (left_x, right_x) = (edges[left_edge].x, edges[right_edge].x);
+    let left_x = edges[left_edge].x;
+    let right_x = edges[right_edge].x;
 
     if left_x > right_x || (left_x == right_x && edges[left_edge].dx > edges[right_edge].dx) {
       (left_edge, right_edge) = (right_edge, left_edge);
@@ -710,7 +713,8 @@ fn walk_convex_edges(
 
       let mut count = ceil_to_int(local_bottom) - floor_to_int(y);
       let mut mask_row = is_using_mask.then(|| target.mask_row(y >> 16)).flatten();
-      let (left_dy, right_dy) = (edges[left_edge].dy, edges[right_edge].dy);
+      let left_dy = edges[left_edge].dy;
+      let right_dy = edges[right_edge].dy;
 
       if count > 1 {
         if y & !(FIXED_ONE - 1) != y {
@@ -894,7 +898,8 @@ fn edges_too_close(edges: &[Edge], prev: u32, next: u32, lower_y: Fixed) -> bool
     return false;
   }
 
-  let (prev, next) = (&edges[prev as usize], &edges[next as usize]);
+  let prev = &edges[prev as usize];
+  let next = &edges[next as usize];
 
   next.upper_y < lower_y && prev.x.wrapping_add(FIXED_ONE) >= next.x.wrapping_sub(next.dx.abs())
 }
@@ -1160,7 +1165,8 @@ fn fill_edges(
       .then(a.dx.cmp(&b.dx))
   });
 
-  let (head, tail) = (count, count + 1);
+  let head = count;
+  let tail = count + 1;
 
   edges.push(Edge::sentinel(MIN_S32, MIN_S32));
   edges.push(Edge::sentinel(MAX_S32, MAX_S32));

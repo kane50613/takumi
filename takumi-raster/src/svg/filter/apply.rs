@@ -171,7 +171,8 @@ struct Run<'a> {
 /// Applies the filter to a layer, which `transform` maps the user space of the filter onto. A
 /// filter that cannot run clears the layer.
 pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
-  let (width, height) = (layer.width(), layer.height());
+  let width = layer.width();
+  let height = layer.height();
   let Some(blank) = Pixmap::new(Size::new(width, height)) else {
     return;
   };
@@ -692,7 +693,8 @@ impl Run<'_> {
         input.pixmap.width(),
         input.pixmap.height(),
       ))?;
-    let (tile_width, tile_height) = (tile.width() as i32, tile.height() as i32);
+    let tile_width = tile.width() as i32;
+    let tile_height = tile.height() as i32;
     let mut pixmap = self.blank()?;
     let width = pixmap.width() as i32;
     let source_width = input.pixmap.width() as i32;
@@ -700,9 +702,9 @@ impl Run<'_> {
     let target = pixmap.pixels_mut();
 
     for (index, pixel) in target.iter_mut().enumerate() {
-      let (x, y) = (index as i32 % width, index as i32 / width);
-      let column = tile.left + (x - tile.left).rem_euclid(tile_width);
-      let row = tile.top + (y - tile.top).rem_euclid(tile_height);
+      let at = Point::new(index as i32 % width, index as i32 / width);
+      let column = tile.left + (at.x - tile.left).rem_euclid(tile_width);
+      let row = tile.top + (at.y - tile.top).rem_euclid(tile_height);
 
       *pixel = source[(row * source_width + column) as usize];
     }
@@ -906,7 +908,8 @@ fn draw(target: &mut Pixmap, source: PixmapRef, x: i32, y: i32, layer: Layer) {
   }
 
   let target_width = target.width() as i32;
-  let (source_width, source_height) = (source.width() as i32, source.height() as i32);
+  let source_width = source.width() as i32;
+  let source_height = source.height() as i32;
   let left = x.max(0);
   let right = (x + source_width).min(target_width);
   let top = y.max(0);
@@ -918,7 +921,8 @@ fn draw(target: &mut Pixmap, source: PixmapRef, x: i32, y: i32, layer: Layer) {
     for column in left..right {
       let destination = &mut target_pixels[(row * target_width + column) as usize];
       let source = source_pixels[((row - y) * source_width + column - x) as usize];
-      let (source_alpha, destination_alpha) = (source[3], destination[3]);
+      let source_alpha = source[3];
+      let destination_alpha = destination[3];
 
       *destination = match layer {
         Layer::Over => {

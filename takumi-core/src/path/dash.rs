@@ -538,7 +538,8 @@ impl ContourMeasure {
       .partition_point(|segment| segment.distance < distance);
     let index = index.min(self.segments.len() - 1);
     let segment = &self.segments[index];
-    let (mut start_t, mut start_d) = (0.0, 0.0);
+    let mut start_t = 0.0;
+    let mut start_d = 0.0;
 
     if index > 0 {
       let previous = &self.segments[index - 1];

@@ -802,9 +802,9 @@ mod tests {
         for x in 0..50 {
           let index = (y * 50 + x) as usize * 4;
           let dest = &before.data()[index..index + 4];
-          let (source_x, source_y) = (x - offset.x, y - offset.y);
-          let expected: [u8; 4] = if (0..37).contains(&source_x) && (0..23).contains(&source_y) {
-            let at = (source_y * 37 + source_x) as usize * 4;
+          let from = Point::new(x, y) - offset;
+          let expected: [u8; 4] = if (0..37).contains(&from.x) && (0..23).contains(&from.y) {
+            let at = (from.y * 37 + from.x) as usize * 4;
             let scaled: [u8; 4] =
               std::array::from_fn(|lane| rounded(u32::from(source.data()[at + lane]) * alpha));
 

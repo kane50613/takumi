@@ -69,7 +69,8 @@ pub(super) fn fill_path(path: &Path, fill_rule: FillRule, bounds: IntBounds, mas
     (ir.top.max(clip.top), ir.bottom.min(clip.bottom))
   };
   let mut span = |left: i32, y: i32, right: i32| {
-    let (left, right) = (left.max(clip.left), right.min(clip.right));
+    let left = left.max(clip.left);
+    let right = right.min(clip.right);
 
     if left < right {
       let row = (y - bounds.top) as usize * bounds.width() as usize;
@@ -300,17 +301,17 @@ impl Edge {
 impl BuiltEdge for Edge {
   /// `SkEdge::setLine`.
   fn line(p0: Point<f32>, p1: Point<f32>) -> Option<Self> {
-    let (mut x0, mut y0) = (scalar_to_fdot6(p0.x, 0), scalar_to_fdot6(p0.y, 0));
-    let (mut x1, mut y1) = (scalar_to_fdot6(p1.x, 0), scalar_to_fdot6(p1.y, 0));
+    let mut start = p0.map(|value| scalar_to_fdot6(value, 0));
+    let mut end = p1.map(|value| scalar_to_fdot6(value, 0));
     let mut winding = 1;
 
-    if y0 > y1 {
-      (x0, x1, y0, y1) = (x1, x0, y1, y0);
+    if start.y > end.y {
+      mem::swap(&mut start, &mut end);
       winding = -1;
     }
 
     Some(Self {
-      rows: Rows::new(x0, y0, x1, y1)?,
+      rows: Rows::new(start.x, start.y, end.x, end.y)?,
       winding,
       curve: Curve::Line,
     })
@@ -439,7 +440,8 @@ impl Curve {
 impl Quad {
   /// `SkQuadraticEdge::nextSegment`.
   fn next_segment(&mut self, rows: &mut Rows) -> bool {
-    let (mut x, mut y) = (self.x, self.y);
+    let mut x = self.x;
+    let mut y = self.y;
     let mut success = false;
 
     while self.segments > 0 && !success {
@@ -470,7 +472,8 @@ impl Quad {
 impl Cubic {
   /// `SkCubicEdge::nextSegment`.
   fn next_segment(&mut self, rows: &mut Rows) -> bool {
-    let (mut x, mut y) = (self.x, self.y);
+    let mut x = self.x;
+    let mut y = self.y;
     let mut success = false;
 
     while self.segments > 0 && !success {

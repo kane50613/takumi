@@ -149,7 +149,8 @@ pub(super) fn scalar_to_fdot6(value: f32, shift: u32) -> FDot6 {
 
 /// `cheap_distance` in `SkAnalyticEdge.cpp`.
 const fn cheap_distance(dx: FDot6, dy: FDot6) -> FDot6 {
-  let (dx, dy) = (dx.abs(), dy.abs());
+  let dx = dx.abs();
+  let dy = dy.abs();
 
   if dx > dy {
     dx + (dy >> 1)
@@ -170,7 +171,8 @@ pub(super) const fn cubic_delta_from_line(a: FDot6, b: FDot6, c: FDot6, d: FDot6
   let one_third = ((a * 8 - b * 15 + 6 * c + d) * 19) >> 9;
   let two_third = ((a + 6 * b - c * 15 + d * 8) * 19) >> 9;
 
-  let (one_third, two_third) = (one_third.abs(), two_third.abs());
+  let one_third = one_third.abs();
+  let two_third = two_third.abs();
 
   if one_third > two_third {
     one_third

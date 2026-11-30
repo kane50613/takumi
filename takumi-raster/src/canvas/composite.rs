@@ -193,7 +193,8 @@ fn constant_run_over(dst: &mut [[u8; 4]; MASK_RUN], mask: &[u8; MASK_RUN], color
   });
   let out: [[u16; MASK_RUN]; 4] = std::array::from_fn(|channel| {
     std::array::from_fn(|pixel| {
-      let (alpha, below_alpha) = (source[3][pixel], below[3][pixel]);
+      let alpha = source[3][pixel];
+      let below_alpha = below[3][pixel];
       let over = (source[channel][pixel] + div(below[channel][pixel] * (255 - alpha))).min(255);
       let keep = u16::from(alpha == 0).wrapping_neg();
       let replace = u16::from(alpha != 0 && below_alpha == 0).wrapping_neg();

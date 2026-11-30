@@ -5,7 +5,7 @@ use std::{ops::Range, slice::Iter};
 
 use crate::pixmap::{Mask, Pixmap, PixmapMut, PixmapRef};
 use crate::style::FillRule;
-use takumi_core::geometry::{Rect, Size};
+use takumi_core::geometry::{Point, Rect, Size};
 use takumi_core::path::{Path, resolution_scale};
 
 use super::filter::apply as apply_filter;
@@ -44,7 +44,8 @@ struct Target<'a, 'b> {
 
 impl<'a, 'b> Target<'a, 'b> {
   fn root(pixmap: &'a mut PixmapMut<'b>, transform: Affine) -> Option<Self> {
-    let (width, height) = (pixmap.width(), pixmap.height());
+    let width = pixmap.width();
+    let height = pixmap.height();
     let limit = Rect::checked_from_size(
       i32::try_from(width).ok()?.checked_mul(-2)?,
       i32::try_from(height).ok()?.checked_mul(-2)?,
@@ -72,7 +73,8 @@ impl<'a, 'b> Target<'a, 'b> {
       return Some(bounds);
     }
 
-    let (width, height) = (self.pixmap.width(), self.pixmap.height());
+    let width = self.pixmap.width();
+    let height = self.pixmap.height();
 
     let Some(filters) = filters else {
       return Rect::checked_from_size(0, 0, width, height);
@@ -279,7 +281,8 @@ impl<'a, 'b> Target<'a, 'b> {
   /// The mask `ops` draw, which cuts the layer it is pushed with: their alpha, or the luminance of
   /// their unpremultiplied color times their alpha, rounded up.
   fn mask(&self, ops: &[SvgOp], luminance: bool) -> Option<Mask> {
-    let (width, height) = (self.pixmap.width(), self.pixmap.height());
+    let width = self.pixmap.width();
+    let height = self.pixmap.height();
     let mut drawn = Pixmap::new(Size::new(width, height))?;
 
     draw(ops, self.transform, &mut drawn.as_mut());
@@ -394,10 +397,15 @@ impl<'a, 'b> Target<'a, 'b> {
     else {
       return;
     };
-    let (dx, dy) = (bounds.left as f32, bounds.top as f32);
+    let origin = Point::new(bounds.left as f32, bounds.top as f32);
 
     if let Some(coverage) = coverage::fill_rect(
-      [left - dx, top - dy, right - dx, bottom - dy],
+      [
+        left - origin.x,
+        top - origin.y,
+        right - origin.x,
+        bottom - origin.y,
+      ],
       bounds.size(),
     ) {
       self.blit(&coverage, bounds, shader);
@@ -406,7 +414,8 @@ impl<'a, 'b> Target<'a, 'b> {
 
   /// The target's pixels `device` touches, none where it misses the target.
   fn device_bounds(&self, device: Rect<f32>) -> Option<Rect<i32>> {
-    let (width, height) = (self.pixmap.width(), self.pixmap.height());
+    let width = self.pixmap.width();
+    let height = self.pixmap.height();
     // An edge far past the target would saturate as it rounds to `i32`.
     let near_target = Rect::from_ltrb(
       device.left.clamp(-1.0, width as f32 + 1.0),
@@ -633,7 +642,8 @@ pub(crate) fn draw_over(
   opacity: f32,
   clip: Option<&Mask>,
 ) {
-  let (target_width, target_height) = (target.width() as i32, target.height() as i32);
+  let target_width = target.width() as i32;
+  let target_height = target.height() as i32;
   let source_width = source.width() as i32;
   let left = x.max(0);
   let right = (x + source_width).min(target_width);
