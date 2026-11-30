@@ -265,7 +265,9 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
 /// fractions of 255. Approximate, so every platform blends the same: `rcp_fast` is an exact
 /// reciprocal and `mad` an unfused multiply and add here, where Skia estimates the reciprocal and
 /// fuses the add on CPUs that can, and a half rounds to even, as Skia's SIMD `round` does, where
-/// its scalar `round` rounds it up.
+/// its scalar `round` rounds it up. Skia also runs the 8-bit `lowp` stages instead when a pipeline
+/// has them for every stage, which covers multiply, screen, overlay, darken, lighten, difference,
+/// exclusion, and hard light, and their integer rounding can land a level away from these stages.
 fn highp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {
   let unit = |pixel: [u8; 4]| pixel.map(|channel| f32::from(channel) * (1.0 / 255.0));
   let [r, g, b, a] = unit(src);

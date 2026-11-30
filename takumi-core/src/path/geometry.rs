@@ -22,7 +22,7 @@ pub fn valid_unit_divide(mut numer: f32, mut denom: f32) -> Option<f32> {
 
 /// Up to `N` parameters along a curve, ascending, as Skia's root finders fill a `T values[N]` and
 /// return how many they found.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct CurveRoots<const N: usize> {
   values: [f32; N],
   len: usize,
@@ -45,6 +45,12 @@ impl<const N: usize> CurveRoots<N> {
 impl<const N: usize> Default for CurveRoots<N> {
   fn default() -> Self {
     Self::from_parts([0.0; N], 0)
+  }
+}
+
+impl<const N: usize> PartialEq for CurveRoots<N> {
+  fn eq(&self, other: &Self) -> bool {
+    **self == **other
   }
 }
 
