@@ -1,3 +1,5 @@
+use serde::Deserialize;
+
 use crate::geometry::{AvailableSpace, Size};
 
 /// The default font size in pixels.
@@ -17,7 +19,8 @@ pub enum MediaTarget {
 }
 
 /// The color scheme `prefers-color-scheme` matches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ColorScheme {
   /// A light background with dark text.
   #[default]

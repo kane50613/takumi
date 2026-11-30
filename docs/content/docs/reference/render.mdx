@@ -70,6 +70,13 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
       description: "The BCP-47 language of the root, which nodes without their own `lang` inherit.",
       typeDescriptionLink: "/docs/typography",
     },
+    colorScheme: {
+      type: '"light" | "dark"',
+      default: '"light"',
+      description:
+        "The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose `color-scheme` lists it.",
+      typeDescriptionLink: "/docs/styles#media-queries",
+    },
     css: {
       type: "CssInput | CssInput[]",
       description: "Stylesheet text or rule objects, cascading in order.",

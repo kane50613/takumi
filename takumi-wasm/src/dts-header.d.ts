@@ -136,6 +136,11 @@ export type RenderOptions = {
   fontScope?: FontScope;
   /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
   lang?: string;
+  /**
+   * The color scheme `prefers-color-scheme` and `light-dark()` follow.
+   * @default "light"
+   */
+  colorScheme?: "light" | "dark";
 };
 
 /**
@@ -198,6 +203,11 @@ export type RenderAnimationOptions = {
   fontScope?: FontScope;
   /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
   lang?: string;
+  /**
+   * The color scheme `prefers-color-scheme` and `light-dark()` follow.
+   * @default "light"
+   */
+  colorScheme?: "light" | "dark";
 };
 
 export type FontDetails = {

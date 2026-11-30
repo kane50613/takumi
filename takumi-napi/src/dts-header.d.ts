@@ -171,6 +171,11 @@ export interface RenderAnimationOptions {
   fontScope?: FontScope;
   /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
   lang?: string;
+  /**
+   * The color scheme `prefers-color-scheme` and `light-dark()` follow.
+   * @default "light"
+   */
+  colorScheme?: "light" | "dark";
 }
 
 /** Options for rendering an image. */
@@ -222,6 +227,11 @@ export interface RenderOptions {
   fontScope?: FontScope;
   /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
   lang?: string;
+  /**
+   * The color scheme `prefers-color-scheme` and `light-dark()` follow.
+   * @default "light"
+   */
+  colorScheme?: "light" | "dark";
 }
 
 /**
@@ -256,4 +266,9 @@ export interface SvgRenderOptions {
   fontScope?: FontScope;
   /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
   lang?: string;
+  /**
+   * The color scheme `prefers-color-scheme` and `light-dark()` follow.
+   * @default "light"
+   */
+  colorScheme?: "light" | "dark";
 }
