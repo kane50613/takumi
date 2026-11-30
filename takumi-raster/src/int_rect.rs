@@ -25,7 +25,8 @@ impl IntRect {
     }
   }
 
-  /// [`Self::from_size`], none where it is empty or its far edges overflow.
+  /// The rect at `x`, `y` of `width` by `height` pixels, none where it is empty or its far edges
+  /// overflow.
   pub(crate) fn checked_from_size(x: i32, y: i32, width: u32, height: u32) -> Option<Self> {
     let right = x.checked_add(i32::try_from(width).ok()?)?;
     let bottom = y.checked_add(i32::try_from(height).ok()?)?;

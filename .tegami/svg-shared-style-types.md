@@ -9,9 +9,11 @@ packages:
 
 #### Migration
 
-Import the shared enums before the deprecated aliases go away.
+Import the shared enums and rename their uses before the deprecated aliases go away. The variants keep their names.
 
 ```diff
 - use takumi_core::resources::image::{SvgLineCap, SvgLineJoin, SvgSpreadMethod};
 + use takumi_core::{paint::SpreadMethod, style::{LineCap, LineJoin}};
+- let cap = SvgLineCap::Round;
++ let cap = LineCap::Round;
 ```

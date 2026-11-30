@@ -57,11 +57,25 @@ A `ColorPaint` gradient's `transform` converts the same way as any other `Affine
 + ColorPaint::Linear { transform, .. } => shader.transform(tiny_skia_path::Transform::from_row(transform.a, transform.b, transform.c, transform.d, transform.x, transform.y)),
 ```
 
-An SVG stroke style now converts into takumi's `Stroke`. Build tiny-skia's stroke from the style's fields if you still stroke with tiny-skia.
+An SVG stroke style now converts into takumi's `Stroke`. If you still stroke with tiny-skia, build its stroke from the style's fields.
 
 ```diff
 - let stroke = tiny_skia::Stroke::from(&style);
-+ let stroke = takumi_core::path::Stroke::from(&style);
++ let stroke = tiny_skia::Stroke {
++   width: style.width,
++   miter_limit: style.miter_limit,
++   line_cap: match style.cap {
++     LineCap::Butt => tiny_skia::LineCap::Butt,
++     LineCap::Round => tiny_skia::LineCap::Round,
++     LineCap::Square => tiny_skia::LineCap::Square,
++   },
++   line_join: match style.join {
++     LineJoin::Miter => tiny_skia::LineJoin::Miter,
++     LineJoin::Round => tiny_skia::LineJoin::Round,
++     LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
++   },
++   dash: style.dash.as_ref().and_then(|(array, offset)| tiny_skia::StrokeDash::new(array.clone(), *offset)),
++ };
 ```
 
 takumi no longer converts `BlendMode` and `ImageScalingAlgorithm` to tiny-skia's `BlendMode` and `FilterQuality`, so match the variants you use. `PlusLighter` maps to `Plus`, and `Pixelated` maps to `Nearest`.
