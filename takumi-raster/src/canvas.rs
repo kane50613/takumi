@@ -5,22 +5,24 @@ mod composite;
 mod gradient;
 mod mask;
 mod paint_source;
-mod skia;
 
 use std::{
-  borrow::Cow,
   io,
   mem::{replace, take},
   sync::Arc,
 };
 
-use blit::{blit_paint_source_translation, blit_translucent_translation};
-pub(crate) use blit::{overlay_image, overlay_sampled_paint_source, placement_overlap};
+use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
+use blit::blit_translucent_translation;
+pub(crate) use blit::{
+  blit_paint_source_translation, overlay_image, overlay_sampled_paint_source, placement_overlap,
+};
 pub(crate) use gradient::try_overlay_gradient_tile;
 use mask::MaskStackEntry;
 pub(crate) use mask::{
   CanvasViewport, MaskView, NodeMasks, PlacedMask, alpha_mask, attenuate_alpha_by_mask,
-  cull_bounds, intersect_alpha_masks, render_mask, union_alpha_masks,
+  cull_bounds, intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask,
+  union_alpha_masks,
 };
 pub(crate) use paint_source::{
   BilinearAxis, BilinearColumns, BoxAxis, PaintSource, RowSource, SamplingFootprint,
@@ -31,15 +33,12 @@ use takumi_core::{
   geometry::{Point, Size},
   resources::{glyph_cache::GlyphCache, image_buffer::demultiply_pixel},
 };
-use tiny_skia::{
-  BlendMode as TinyBlendMode, FilterQuality as TinyFilterQuality, Mask as TinyMask, Pixmap,
-  PixmapMut, PixmapPaint, PixmapRef, Transform as TinyTransform,
-};
 
 use crate::{
   BackgroundTile, Bitmap, BorderProperties, Placement, Result,
   blend::*,
   error::Error,
+  mul_div_255,
   simd::Simd,
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
 };
@@ -121,11 +120,6 @@ impl<'a> DrawTarget<'a, '_> {
     }
   }
 
-  pub(crate) fn resolve_combined_mask(&mut self) -> Option<Cow<'a, TinyMask>> {
-    let size = self.size();
-    self.combined_mask.and_then(|mask| mask.resolve(size))
-  }
-
   /// Blit-level coordinates are already localized, so the cull rect is the
   /// pixmap itself.
   pub(crate) fn viewport(&self) -> CanvasViewport {
@@ -162,7 +156,7 @@ impl Canvas {
       return None;
     }
 
-    let image = Pixmap::new(size.width, size.height)?;
+    let image = Pixmap::new(size)?;
     Some(Self {
       image,
       origin: Point { x: 0, y: 0 },
@@ -203,7 +197,7 @@ impl Canvas {
       return Err(Error::InvalidViewport);
     }
 
-    Pixmap::new(size.width, size.height).ok_or_else(dimension_mismatch)
+    Pixmap::new(size).ok_or_else(dimension_mismatch)
   }
 
   /// Keeps the output clip on the parent device, as Skia's `internalSaveLayer` does.
@@ -300,23 +294,7 @@ impl Canvas {
     self.restore_subcanvas_state(origin, constraint_mask_stack);
     self.clip_layer(&mut isolated_image, offset);
 
-    // A fully opaque subcanvas lands whole-pixel over the parent, so it copies
-    // row by row; tiny-skia would take the same draw through its pipeline.
-    if opacity == 1.0 && mode == BlendMode::Normal {
-      blit_paint_source_translation(
-        &mut self.image.as_mut(),
-        PaintSource::Pixmap(isolated_image.as_ref()),
-        Point {
-          x: offset.x as f32,
-          y: offset.y as f32,
-        },
-        mode,
-        None,
-      );
-      return;
-    }
-
-    if mode == BlendMode::Normal {
+    if mode == BlendMode::Normal && opacity != 1.0 {
       blit_translucent_translation(
         &mut self.image.as_mut(),
         isolated_image.as_ref(),
@@ -326,37 +304,23 @@ impl Canvas {
       return;
     }
 
-    let Ok(blend_mode) = TinyBlendMode::try_from(mode) else {
+    if mode != BlendMode::Normal {
       let alpha = (opacity * f32::from(u8::MAX)).round() as u8;
 
-      for pixel in bytemuck::cast_slice_mut::<_, [u8; 4]>(isolated_image.data_mut()) {
+      for pixel in isolated_image.pixels_mut() {
         *pixel = scale_premultiplied_pixel(*pixel, alpha);
       }
+    }
 
-      blit_paint_source_translation(
-        &mut self.image.as_mut(),
-        PaintSource::Pixmap(isolated_image.as_ref()),
-        Point {
-          x: offset.x as f32,
-          y: offset.y as f32,
-        },
-        mode,
-        None,
-      );
-      return;
-    };
-    let paint = PixmapPaint {
-      opacity,
-      blend_mode,
-      quality: TinyFilterQuality::Nearest,
-    };
-
-    self.image.draw_pixmap(
-      offset.x,
-      offset.y,
-      isolated_image.as_ref(),
-      &paint,
-      TinyTransform::identity(),
+    // A fully opaque normal subcanvas lands whole-pixel over the parent, so it copies row by row.
+    blit_paint_source_translation(
+      &mut self.image.as_mut(),
+      PaintSource::Pixmap(isolated_image.as_ref()),
+      Point {
+        x: offset.x as f32,
+        y: offset.y as f32,
+      },
+      mode,
       None,
     );
   }
@@ -373,7 +337,7 @@ impl Canvas {
       canvas_origin: self.origin,
     };
     let width = layer.width() as usize;
-    let pixels = bytemuck::cast_slice_mut::<_, [u8; 4]>(layer.data_mut());
+    let pixels = layer.pixels_mut();
 
     for (y, row) in pixels.chunks_exact_mut(width).enumerate() {
       let (first, alphas) = clip.row(offset.y + y as i32, offset.x).covered(width);
@@ -681,23 +645,20 @@ pub(crate) fn demultiply_rgba_in_place(data: &mut [u8]) {
   });
 }
 
+/// Bytes from a fixed hash of `index`, so every test run sees the same noise.
+#[cfg(test)]
+fn noise(index: usize, salt: u32) -> u8 {
+  ((index as u32 ^ salt).wrapping_mul(2_654_435_761) >> 13) as u8
+}
+
 /// Mask bytes tested at once for a uniformly empty or full run.
 pub(crate) const MASK_RUN: usize = 8;
 
-/// `rights` narrowed to where `lefts` also covers, as two stacked clips keep.
+/// `rights` narrowed to where `lefts` also covers, as `SkAAClip`'s intersect multiplies two
+/// clips' coverage with `SkMulDiv255Round`.
 fn intersect_alphas(rights: &mut [u8], lefts: &[u8]) {
   for (right, &left) in rights.iter_mut().zip(lefts) {
-    if *right == 0 {
-      continue;
-    }
-
-    *right = if left == u8::MAX {
-      *right
-    } else if *right == u8::MAX {
-      left
-    } else {
-      ((left as u16 * *right as u16 + 128) >> 8) as u8
-    };
+    *right = mul_div_255(*right, left);
   }
 }
 
@@ -717,6 +678,16 @@ fn dimension_mismatch() -> Error {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// `SkMulDiv255Round(103, 103)` is 42, where adding 128 and shifting by 8 rounds it to 41.
+  #[test]
+  fn stacked_clips_multiply_their_coverage_as_skia_rounds_it() {
+    let mut rights = [103, 3, 255, 77, 0];
+
+    intersect_alphas(&mut rights, &[103, 213, 9, 255, 200]);
+
+    assert_eq!(rights, [42, 3, 9, 77, 0]);
+  }
 
   #[test]
   fn checked_area_accepts_sane_dimensions() {
@@ -779,33 +750,8 @@ mod tests {
 
 #[cfg(test)]
 mod demultiply_tests {
-  use tiny_skia::PremultipliedColorU8;
 
   use super::demultiply_rgba_in_place;
-
-  /// Integer rounding may differ from tiny-skia's float division, but only
-  /// where the float lands within a rounding step of the true value.
-  #[test]
-  fn stays_within_one_step_of_tiny_skia() {
-    for alpha in 0..=u8::MAX {
-      for channel in 0..=alpha {
-        let mut pixel = [channel, channel, channel, alpha];
-        demultiply_rgba_in_place(&mut pixel);
-
-        let float = PremultipliedColorU8::from_rgba(channel, channel, channel, alpha)
-          .expect("a legal premultiplied colour")
-          .demultiply();
-
-        assert!(
-          pixel[0].abs_diff(float.red()) <= 1,
-          "channel {channel} at alpha {alpha}: {} vs {}",
-          pixel[0],
-          float.red()
-        );
-        assert_eq!(pixel[3], alpha);
-      }
-    }
-  }
 
   fn reference(pixel: [u8; 4]) -> [u8; 4] {
     let alpha = pixel[3] as u32;

@@ -2,14 +2,18 @@
 //! in font units with the y-axis pointing up, as the COLR table defines them. Colors stay palette
 //! indices until a backend draws them, since the text color resolves the foreground index.
 
+use crate::{
+  geometry::{Point, Rect},
+  path::{Path, PathBuilder},
+  style::Affine,
+};
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   color::{Brush, ColorPainter, ColorStop as SkrifaColorStop, CompositeMode, Extend},
   instance::{LocationRef, Size},
-  outline::{DrawSettings, OutlinePen},
+  outline::DrawSettings,
   raw::types::BoundingBox,
 };
-use tiny_skia::{Path, PathBuilder, Point, Rect, Transform};
 
 use crate::resources::glyph::draw_outline;
 
@@ -19,7 +23,7 @@ pub struct ColorGlyph {
   pub instructions: Vec<ColorInstruction>,
   /// The union of the glyph's clips, which a fill without a clip of its own covers, or `None`
   /// when it has no clip and so draws nothing.
-  pub bounds: Option<Rect>,
+  pub bounds: Option<Rect<f32>>,
 }
 
 /// One step of a COLR glyph's drawing.
@@ -71,24 +75,24 @@ pub enum ColorPaint {
   /// A gradient along the line from `p0` to `p1`.
   Linear {
     /// The start point.
-    p0: Point,
+    p0: Point<f32>,
     /// The end point.
-    p1: Point,
+    p1: Point<f32>,
     /// The color stops.
     stops: Vec<ColorStop>,
     /// What the gradient paints past its ends.
     extend: Extend,
     /// The transform the gradient is defined under.
-    transform: Transform,
+    transform: Affine,
   },
   /// A gradient between two circles.
   Radial {
     /// The start circle's center.
-    c0: Point,
+    c0: Point<f32>,
     /// The start circle's radius.
     r0: f32,
     /// The end circle's center.
-    c1: Point,
+    c1: Point<f32>,
     /// The end circle's radius.
     r1: f32,
     /// The color stops.
@@ -96,13 +100,13 @@ pub enum ColorPaint {
     /// What the gradient paints past its ends.
     extend: Extend,
     /// The transform the gradient is defined under.
-    transform: Transform,
+    transform: Affine,
   },
   /// A gradient around `center`, in degrees clockwise from the positive x-axis. skrifa swaps
   /// COLR's counterclockwise angles, and may reverse the stops to do it.
   Sweep {
     /// The center.
-    center: Point,
+    center: Point<f32>,
     /// The angle the gradient starts at.
     start_angle: f32,
     /// The angle the gradient ends at.
@@ -112,7 +116,7 @@ pub enum ColorPaint {
     /// What the gradient paints past its ends.
     extend: Extend,
     /// The transform the gradient is defined under.
-    transform: Transform,
+    transform: Affine,
   },
 }
 
@@ -137,9 +141,9 @@ struct Recorder<'a> {
   clips: Vec<Vec<Path>>,
   /// Each open layer's instructions, and whether every fill in it is bounded.
   stack: Vec<(Vec<ColorInstruction>, bool)>,
-  bounds: Option<Rect>,
+  bounds: Option<Rect<f32>>,
   layers: Vec<CompositeMode>,
-  transforms: Vec<Transform>,
+  transforms: Vec<Affine>,
   error: bool,
 }
 
@@ -158,7 +162,7 @@ impl<'a> Recorder<'a> {
       stack: vec![(vec![], true)],
       bounds: None,
       layers: vec![],
-      transforms: vec![Transform::identity()],
+      transforms: vec![Affine::IDENTITY],
       error: false,
     }
   }
@@ -237,8 +241,8 @@ impl<'a> Recorder<'a> {
         color_stops,
         extend,
       } => ColorPaint::Linear {
-        p0: Point::from_xy(p0.x, p0.y),
-        p1: Point::from_xy(p1.x, p1.y),
+        p0: Point::new(p0.x, p0.y),
+        p1: Point::new(p1.x, p1.y),
         stops: self.stops(color_stops)?,
         extend,
         transform,
@@ -251,9 +255,9 @@ impl<'a> Recorder<'a> {
         color_stops,
         extend,
       } => ColorPaint::Radial {
-        c0: Point::from_xy(c0.x, c0.y),
+        c0: Point::new(c0.x, c0.y),
         r0,
-        c1: Point::from_xy(c1.x, c1.y),
+        c1: Point::new(c1.x, c1.y),
         r1,
         stops: self.stops(color_stops)?,
         extend,
@@ -266,7 +270,7 @@ impl<'a> Recorder<'a> {
         color_stops,
         extend,
       } => ColorPaint::Sweep {
-        center: Point::from_xy(c0.x, c0.y),
+        center: Point::new(c0.x, c0.y),
         start_angle,
         end_angle,
         stops: self.stops(color_stops)?,
@@ -283,14 +287,15 @@ impl ColorPainter for Recorder<'_> {
       self.error = true;
       return;
     };
-    let next = last.pre_concat(Transform::from_row(
-      transform.xx,
-      transform.yx,
-      transform.xy,
-      transform.yy,
-      transform.dx,
-      transform.dy,
-    ));
+    let next = *last
+      * Affine {
+        a: transform.xx,
+        b: transform.yx,
+        c: transform.xy,
+        d: transform.yy,
+        x: transform.dx,
+        y: transform.dy,
+      };
 
     self.transforms.push(next);
   }
@@ -303,7 +308,7 @@ impl ColorPainter for Recorder<'_> {
 
   fn push_clip_glyph(&mut self, glyph_id: GlyphId) {
     let outline_glyphs = self.font.outline_glyphs();
-    let mut builder = PathRecorder(PathBuilder::new());
+    let mut builder = PathBuilder::new();
     let drawn = outline_glyphs.get(glyph_id).is_some_and(|outline| {
       draw_outline(
         &outline,
@@ -312,7 +317,7 @@ impl ColorPainter for Recorder<'_> {
       )
       .is_ok()
     });
-    let path = drawn.then(|| builder.0.finish()).flatten();
+    let path = drawn.then(|| builder.finish()).flatten();
 
     match self.transformed(path) {
       Some(path) => self.push_clip(path),
@@ -400,31 +405,6 @@ impl ColorPainter for Recorder<'_> {
     }
 
     stack.push(ColorInstruction::Layer(composite, instructions));
-  }
-}
-
-/// Records a glyph outline into a tiny-skia path, in font units with the y-axis pointing up.
-struct PathRecorder(PathBuilder);
-
-impl OutlinePen for PathRecorder {
-  fn move_to(&mut self, x: f32, y: f32) {
-    self.0.move_to(x, y);
-  }
-
-  fn line_to(&mut self, x: f32, y: f32) {
-    self.0.line_to(x, y);
-  }
-
-  fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-    self.0.quad_to(cx0, cy0, x, y);
-  }
-
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-    self.0.cubic_to(cx0, cy0, cx1, cy1, x, y);
-  }
-
-  fn close(&mut self) {
-    self.0.close();
   }
 }
 

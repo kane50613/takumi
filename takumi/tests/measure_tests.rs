@@ -3078,3 +3078,13 @@ fn test_measure_text_fit_with_fixed_spacing_skips_an_empty_text_result() {
 
   measure(node, create_test_viewport());
 }
+
+#[test]
+fn a_repeat_count_past_u16_repeats_every_track() {
+  let result = measure_with_css(
+    Node::container([]).with_class_name("grid"),
+    ".grid { display: grid; width: max-content; grid-template-columns: repeat(70000, 1px) }",
+  );
+
+  assert_eq!(result.width, 70000.0);
+}

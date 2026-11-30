@@ -950,11 +950,11 @@ impl<'t> HarfBuzzShaper<'t> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fonts::shaping::{
-    glyph_data::HarfBuzzRunGlyphData,
-    testing::{GEIST, NOTO_SANS_DEVANAGARI, NOTO_SANS_TC, TWEMOJI, font, geist, register},
-  };
   use crate::{
+    fonts::shaping::{
+      glyph_data::HarfBuzzRunGlyphData,
+      testing::{GEIST, NOTO_SANS_DEVANAGARI, NOTO_SANS_TC, TWEMOJI, font, geist, register},
+    },
     resources::font::Fonts,
     style::{FontSynthesic, FontVariantCaps},
   };

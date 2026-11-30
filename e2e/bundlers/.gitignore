@@ -8,3 +8,4 @@ out
 next-env.d.ts
 next-*/tsconfig.json
 .wrangler
+.svelte-kit

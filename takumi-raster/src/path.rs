@@ -1,95 +1,9 @@
-use takumi_core::{geometry::PathCommand, painter::StrokeStyle};
-use tiny_skia::{
-  FillRule as TinyFillRule, LineCap as TinyLineCap, LineJoin as TinyLineJoin, Stroke as TinyStroke,
-  StrokeDash as TinyStrokeDash,
-};
+use takumi_core::path::Stroke;
 
-use crate::style::{FillRule, LineJoin};
+use crate::style::FillRule;
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) enum Fill {
-  #[default]
-  NonZero,
-  EvenOdd,
-}
-
-impl From<FillRule> for Fill {
-  fn from(value: FillRule) -> Self {
-    match value {
-      FillRule::EvenOdd => Fill::EvenOdd,
-      _ => Fill::NonZero,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) enum Join {
-  #[default]
-  Miter,
-  Round,
-  Bevel,
-}
-
-impl From<LineJoin> for Join {
-  fn from(value: LineJoin) -> Self {
-    match value {
-      LineJoin::Miter => Join::Miter,
-      LineJoin::Round => Join::Round,
-      LineJoin::Bevel => Join::Bevel,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) enum Cap {
-  #[default]
-  Butt,
-  Round,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct DashPattern {
-  pub(crate) intervals: [f32; 2],
-  pub(crate) offset: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Stroke {
-  pub(crate) width: f32,
-  pub(crate) join: Join,
-  pub(crate) cap: Cap,
-  pub(crate) dash: Option<DashPattern>,
-}
-
-impl Stroke {
-  pub(crate) fn new(width: f32) -> Self {
-    Self {
-      width,
-      join: Join::Miter,
-      cap: Cap::Butt,
-      dash: None,
-    }
-  }
-}
-
-impl From<&StrokeStyle> for Stroke {
-  fn from(style: &StrokeStyle) -> Self {
-    Self {
-      cap: if style.round_cap {
-        Cap::Round
-      } else {
-        Cap::Butt
-      },
-      dash: style.dash.map(|intervals| DashPattern {
-        intervals,
-        offset: 0.0,
-      }),
-      ..Self::new(style.width)
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// How a mask covers its path: filled by a rule, or stroked.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) enum Style {
   #[default]
   FillNonZero,
@@ -97,11 +11,11 @@ pub(crate) enum Style {
   Stroke(Stroke),
 }
 
-impl From<Fill> for Style {
-  fn from(fill: Fill) -> Self {
-    match fill {
-      Fill::NonZero => Self::FillNonZero,
-      Fill::EvenOdd => Self::FillEvenOdd,
+impl From<FillRule> for Style {
+  fn from(rule: FillRule) -> Self {
+    match rule {
+      FillRule::NonZero => Self::FillNonZero,
+      FillRule::EvenOdd => Self::FillEvenOdd,
     }
   }
 }
@@ -112,85 +26,18 @@ impl From<Stroke> for Style {
   }
 }
 
-impl From<Fill> for TinyFillRule {
-  fn from(fill: Fill) -> Self {
-    match fill {
-      Fill::NonZero => TinyFillRule::Winding,
-      Fill::EvenOdd => TinyFillRule::EvenOdd,
-    }
-  }
-}
-
-impl From<Join> for TinyLineJoin {
-  fn from(join: Join) -> Self {
-    match join {
-      Join::Miter => TinyLineJoin::Miter,
-      Join::Round => TinyLineJoin::Round,
-      Join::Bevel => TinyLineJoin::Bevel,
-    }
-  }
-}
-
-impl From<Cap> for TinyLineCap {
-  fn from(cap: Cap) -> Self {
-    match cap {
-      Cap::Butt => TinyLineCap::Butt,
-      Cap::Round => TinyLineCap::Round,
-    }
-  }
-}
-
-impl From<Stroke> for TinyStroke {
-  fn from(stroke: Stroke) -> Self {
-    Self {
-      width: stroke.width,
-      line_cap: stroke.cap.into(),
-      line_join: stroke.join.into(),
-      dash: stroke
-        .dash
-        .and_then(|pattern| TinyStrokeDash::new(pattern.intervals.into(), pattern.offset)),
-      ..TinyStroke::default()
-    }
-  }
-}
-
 impl Style {
-  pub(crate) fn fill_rule(self) -> TinyFillRule {
+  pub(crate) fn fill_rule(&self) -> FillRule {
     match self {
-      Style::FillEvenOdd => Fill::EvenOdd.into(),
-      Style::FillNonZero | Style::Stroke(_) => Fill::NonZero.into(),
+      Style::FillEvenOdd => FillRule::EvenOdd,
+      Style::FillNonZero | Style::Stroke(_) => FillRule::NonZero,
     }
   }
 
-  pub(crate) fn stroke(self) -> Option<TinyStroke> {
+  pub(crate) fn stroke(&self) -> Option<&Stroke> {
     match self {
-      Style::Stroke(stroke) => Some(stroke.into()),
+      Style::Stroke(stroke) => Some(stroke),
       _ => None,
     }
-  }
-}
-
-pub(crate) type Command = PathCommand;
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn stroke_dash_is_forwarded_to_tiny_skia() {
-    let tiny: TinyStroke = Stroke {
-      width: 4.0,
-      join: Join::Miter,
-      cap: Cap::Round,
-      dash: Some(DashPattern {
-        intervals: [12.0, 8.0],
-        offset: 1.5,
-      }),
-    }
-    .into();
-
-    assert_eq!(tiny.width, 4.0);
-    assert_eq!(tiny.line_cap, TinyLineCap::Round);
-    assert!(tiny.dash.is_some());
   }
 }

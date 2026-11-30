@@ -1,5 +1,6 @@
 use super::{BYTE_TO_FLOAT, DiffuseLighting, LightSource, SpecularLighting};
-use crate::{geometry::Rect, style::Color};
+use crate::blend::unorm_to_byte;
+use takumi_core::{geometry::Rect, style::Color};
 
 /// How far past its cutoff a spotlight fades in, Skia's `kConeAAThreshold`.
 const CONE_FADE: f32 = 0.016;
@@ -32,32 +33,38 @@ enum Light {
   },
 }
 
-impl DiffuseLighting {
-  /// The lighting of this primitive, with its light already in the layer's pixels.
-  pub(super) fn lighting(&self, light: LightSource, color: Color, depth: f32) -> Lighting {
-    Lighting::new(
-      Material::Diffuse,
-      light,
-      color,
-      self.diffuse_constant,
-      self.surface_scale * depth,
-    )
-  }
+/// The lighting of this primitive, with its light already in the layer's pixels.
+pub(super) fn diffuse_lighting(
+  diffuse: &DiffuseLighting,
+  light: LightSource,
+  color: Color,
+  depth: f32,
+) -> Lighting {
+  Lighting::new(
+    Material::Diffuse,
+    light,
+    color,
+    diffuse.diffuse_constant,
+    diffuse.surface_scale * depth,
+  )
 }
 
-impl SpecularLighting {
-  /// The lighting of this primitive, with its light already in the layer's pixels.
-  pub(super) fn lighting(&self, light: LightSource, color: Color, depth: f32) -> Lighting {
-    Lighting::new(
-      Material::Specular {
-        shininess: self.specular_exponent,
-      },
-      light,
-      color,
-      self.specular_constant,
-      self.surface_scale * depth,
-    )
-  }
+/// The lighting of this primitive, with its light already in the layer's pixels.
+pub(super) fn specular_lighting(
+  specular: &SpecularLighting,
+  light: LightSource,
+  color: Color,
+  depth: f32,
+) -> Lighting {
+  Lighting::new(
+    Material::Specular {
+      shininess: specular.specular_exponent,
+    },
+    light,
+    color,
+    specular.specular_constant,
+    specular.surface_scale * depth,
+  )
 }
 
 impl Lighting {
@@ -206,7 +213,7 @@ impl Lighting {
               .color
               .map(|channel| (coefficient * channel).clamp(0.0, 1.0));
 
-            *pixel = to_bytes([red, green, blue, 1.0]);
+            *pixel = [red, green, blue, 1.0].map(unorm_to_byte);
           }
         }
         Material::Specular { shininess } => {
@@ -217,7 +224,7 @@ impl Lighting {
               .color
               .map(|channel| (coefficient * channel).clamp(0.0, 1.0));
 
-            *pixel = to_bytes([red, green, blue, red.max(green).max(blue)]);
+            *pixel = [red, green, blue, red.max(green).max(blue)].map(unorm_to_byte);
           }
         }
       }
@@ -253,10 +260,6 @@ fn alpha_row(
       .and_then(|x| line.get(x))
       .map_or(0.0, |pixel| f32::from(pixel[3]) * BYTE_TO_FLOAT);
   }
-}
-
-fn to_bytes(color: [f32; 4]) -> [u8; 4] {
-  color.map(|channel| (channel * 255.0 + 0.5) as u8)
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {

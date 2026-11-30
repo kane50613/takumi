@@ -1,6 +1,6 @@
 # The WPT reftests expected to pass: `path` is one test and `dir/` every test under it, and
-# a leading `!` expects a failure. The most specific rule decides. `WPT_UPDATE=1 cargo test --test
-# wpt_reftests` rewrites it.
+# a leading `!` expects a failure. The most specific rule decides. `WPT_UPDATE=1 cargo test
+# --profile wpt --test wpt_reftests` rewrites it.
 css/
 !css/CSS2/backgrounds/background-003.xht
 !css/CSS2/backgrounds/background-attachment-applies-to-001.xht
@@ -17,6 +17,7 @@ css/
 !css/CSS2/backgrounds/background-attachment-applies-to-015.xht
 !css/CSS2/backgrounds/background-bg-pos-206.xht
 !css/CSS2/backgrounds/background-body-001.xht
+!css/CSS2/backgrounds/background-intrinsic-004.xht
 !css/CSS2/backgrounds/background-intrinsic-006.xht
 !css/CSS2/backgrounds/background-position-001.xht
 !css/CSS2/backgrounds/background-position-002.xht
@@ -1917,6 +1918,7 @@ css/css-masking/mask-image/mask-size-percent.html
 css/css-masking/mask-image/mask-under-border-radius.html
 css/css-masking/mask-svg-content/
 !css/css-masking/mask-svg-content/mask-invalid-reference.svg
+!css/css-masking/mask-svg-content/mask-with-rotation.svg
 !css/css-overflow/clip-003.html
 !css/css-overflow/clip-008.html
 !css/css-overflow/display-flex-svg-overflow-default.html
@@ -2114,6 +2116,16 @@ css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-004.html
 !css/css-page/layers-003-print.html
 !css/css-page/margin-boxes/auto-margins-002-print.html
 !css/css-page/margin-boxes/content-001-print.html
+!css/css-page/margin-boxes/content-004-print.html
+!css/css-page/margin-boxes/content-005-print.html
+!css/css-page/margin-boxes/content-006-print.html
+!css/css-page/margin-boxes/content-007-print.html
+!css/css-page/margin-boxes/content-008-print.html
+!css/css-page/margin-boxes/content-009-print.html
+!css/css-page/margin-boxes/content-010-print.html
+!css/css-page/margin-boxes/content-011-print.html
+!css/css-page/margin-boxes/content-012-print.html
+!css/css-page/margin-boxes/content-013-print.html
 !css/css-page/margin-boxes/dimensions-004-print.html
 !css/css-page/margin-boxes/dimensions-006-print.html
 !css/css-page/margin-boxes/dimensions-012-print.html
@@ -2394,9 +2406,7 @@ css/css-text-decor/text-decoration-inset-004.html
 css/css-text-decor/text-decoration-inset-005.html
 css/css-text-decor/text-decoration-inset-006.html
 css/css-text-decor/text-decoration-inset-007.html
-css/css-text-decor/text-decoration-inset-008.html
 css/css-text-decor/text-decoration-inset-010.html
-css/css-text-decor/text-decoration-inset-014.html
 css/css-text-decor/text-decoration-inset-017.html
 css/css-text-decor/text-decoration-inset-019.html
 css/css-text-decor/text-decoration-inset-020.html
@@ -2436,6 +2446,7 @@ css/css-text-decor/text-decoration-skip-ink-upright-001.html
 css/css-text-decor/text-decoration-skip-ink-vertical-001.html
 css/css-text-decor/text-decoration-style-multiple.html
 css/css-text-decor/text-decoration-subelements-001.html
+css/css-text-decor/text-decoration-subelements-002.html
 css/css-text-decor/text-decoration-subelements-004.html
 css/css-text-decor/text-decoration-subelements-005.html
 css/css-text-decor/text-decoration-thickness-001.html
@@ -2625,6 +2636,7 @@ css/css-text/text-autospace/text-autospace-vertical-upright-001.html
 !css/css-text/text-encoding/
 !css/css-text/text-fit/grow-per-line-all.html
 !css/css-text/text-indent/below-float3.html
+!css/css-text/text-indent/text-indent-abspos-hanging-001.html
 !css/css-text/text-indent/text-indent-length-002.html
 !css/css-text/text-indent/text-indent-percentage-001.xht
 !css/css-text/text-justify/text-justify-001.html
@@ -2644,6 +2656,7 @@ css/css-text/text-spacing-trim/text-spacing-trim-start-001.html
 !css/css-text/text-transform/text-transform-multiple-001.html
 !css/css-text/text-transform/text-transform-tailoring-001.html
 !css/css-text/text-transform/text-transform-tailoring-001a.html
+!css/css-text/text-transform/text-transform-upperlower-006.html
 !css/css-text/text-transform/text-transform-upperlower-016.html
 !css/css-text/text-transform/text-transform-upperlower-035.html
 !css/css-text/white-space/break-spaces-tab-005.html
@@ -2668,6 +2681,7 @@ css/css-text/text-spacing-trim/text-spacing-trim-start-001.html
 !css/css-text/white-space/text-wrap-balance-line-clamp-002.html
 !css/css-text/white-space/text-wrap-balance-line-clamp-003.html
 !css/css-text/white-space/text-wrap-balance-line-clamp-004.html
+!css/css-text/white-space/text-wrap-balance-line-clamp-005.html
 !css/css-text/white-space/text-wrap-balance-line-clamp-007.html
 !css/css-text/white-space/text-wrap-balance-word-spacing-001.html
 !css/css-text/white-space/textarea-pre-wrap-012.html
@@ -2743,6 +2757,7 @@ css/css-text/word-space-transform/word-space-transform-029.html
 !css/css-text/word-spacing/word-spacing-combining-mark-002.html
 !css/css-text/writing-system/
 css/css-text/writing-system/writing-system-font-001.html
+!css/css-transforms/2d-rotate-001.html
 !css/css-transforms/3d-rendering-context-and-inline.html
 !css/css-transforms/3dtransform-and-filter-no-perspective-001.html
 !css/css-transforms/animation/transform-additive-animation.html
@@ -2787,36 +2802,6 @@ css/css-text/writing-system/writing-system-font-001.html
 !css/css-transforms/individual-transform/individual-transform-3.html
 !css/css-transforms/individual-transform/translate-fill-box.html
 !css/css-transforms/individual-transform/translate-view-box.html
-!css/css-transforms/matrix/
-css/css-transforms/matrix/svg-matrix-001.html
-css/css-transforms/matrix/svg-matrix-002.html
-css/css-transforms/matrix/svg-matrix-003.html
-css/css-transforms/matrix/svg-matrix-004.html
-css/css-transforms/matrix/svg-matrix-009.html
-css/css-transforms/matrix/svg-matrix-011.html
-css/css-transforms/matrix/svg-matrix-013.html
-css/css-transforms/matrix/svg-matrix-014.html
-css/css-transforms/matrix/svg-matrix-036.html
-css/css-transforms/matrix/svg-matrix-039.html
-css/css-transforms/matrix/svg-matrix-041.html
-css/css-transforms/matrix/svg-matrix-042.html
-css/css-transforms/matrix/svg-matrix-043.html
-css/css-transforms/matrix/svg-matrix-044.html
-css/css-transforms/matrix/svg-matrix-045.html
-css/css-transforms/matrix/svg-matrix-046.html
-css/css-transforms/matrix/svg-matrix-048.html
-css/css-transforms/matrix/svg-matrix-058.html
-css/css-transforms/matrix/svg-matrix-059.html
-css/css-transforms/matrix/svg-matrix-060.html
-css/css-transforms/matrix/svg-matrix-061.html
-css/css-transforms/matrix/svg-matrix-062.html
-css/css-transforms/matrix/svg-matrix-063.html
-css/css-transforms/matrix/svg-matrix-064.html
-css/css-transforms/matrix/svg-matrix-065.html
-css/css-transforms/matrix/svg-matrix-066.html
-css/css-transforms/matrix/svg-matrix-067.html
-css/css-transforms/matrix/svg-matrix-068.html
-css/css-transforms/matrix/svg-matrix-069.html
 !css/css-transforms/perspective-origin-001.html
 !css/css-transforms/perspective-origin-002.html
 !css/css-transforms/perspective-origin-003.html
@@ -2907,7 +2892,6 @@ css/css-transforms/transform-origin/svg-origin-relative-length-invalid-011.html
 css/css-transforms/transform-origin/svg-origin-relative-length-invalid-012.html
 !css/css-transforms/transform-overflow-001.html
 !css/css-transforms/transform-overflow-002.html
-!css/css-transforms/transform-percent-008.html
 !css/css-transforms/transform-rounding-001.html
 !css/css-transforms/transform-style-stacking-context.html
 !css/css-transforms/transform-table-001.html
@@ -2983,17 +2967,12 @@ css/css-transforms/transform-origin/svg-origin-relative-length-invalid-012.html
 !css/css-transforms/transformed-preserve-3d-1.html
 !css/css-transforms/transformed-rotateX-3.html
 !css/css-transforms/transformed-rotateY-1.html
-!css/css-transforms/transforms-rotate-degree-45.html
 !css/css-transforms/transforms-rotateY-degree-60.html
-!css/css-transforms/transforms-skewX.html
-!css/css-transforms/transforms-skewY.html
 !css/css-transforms/translate-optional-second-001.html
 !css/css-transforms/translate/translate-and-transform-attribute-in-svg.html
 !css/css-transforms/translate/translate-and-transform-css-property-in-svg.html
 !css/css-transforms/translate/translate-in-svg.html
 !css/css-transforms/ttwf-css-3d-polygon-cycle.html
-!css/css-transforms/ttwf-transform-skewx-001.html
-!css/css-transforms/ttwf-transform-skewy-001.html
 !css/css-values/
 css/css-values/angle-units-001.html
 css/css-values/attr-in-slotted.html
@@ -3176,9 +3155,6 @@ svg/extensibility/foreignObject/compositing-backface-visibility.html
 svg/extensibility/foreignObject/foreign-object-scale-scroll.html
 svg/extensibility/foreignObject/will-change-in-foreign-object-paint-order.html
 svg/geometry/reftests/
-!svg/geometry/reftests/circle-003.svg
-!svg/geometry/reftests/percentage-attribute.svg
-!svg/geometry/reftests/percentage.svg
 svg/layout/svg-intrinsic-size-min-size.html
 svg/layout/svg-use-symbol-width-2-print.html
 svg/layout/svg-use-symbol-width-print.html
@@ -3244,21 +3220,20 @@ svg/path/error-handling/render-until-error.svg
 svg/path/property/
 !svg/path/property/mpath.svg
 svg/print/svg-use-page-break-crash-print.html
-svg/pservers/reftests/fill-fallback-currentcolor-1.svg
-svg/pservers/reftests/fill-fallback-currentcolor-2.svg
-svg/pservers/reftests/fill-fallback-invalid-uri.svg
-svg/pservers/reftests/fill-fallback-none-1.svg
-svg/pservers/reftests/fill-fallback-none-2.svg
-svg/pservers/reftests/fill-fallback-none-3.svg
-svg/pservers/reftests/gradient-inheritance-not-in-rendertree-02.tentative.svg
-svg/pservers/reftests/gradient-objectBoundingBox-absolute-units.svg
-svg/pservers/reftests/pattern-inheritance-not-in-rendertree-02.tentative.svg
-svg/pservers/reftests/pattern-opacity-01.svg
-svg/pservers/reftests/pattern-text-01.svg
-svg/pservers/reftests/pattern-transform-01.svg
-svg/pservers/reftests/pattern-viewbox-01.svg
-svg/pservers/reftests/radialgradient-fully-overlapping.svg
-svg/pservers/reftests/stroke-fallback-invalid-uri.svg
+svg/pservers/reftests/
+!svg/pservers/reftests/css-color-visited-currentcolor-svg-fill.html
+!svg/pservers/reftests/gradient-color-interpolation.svg
+!svg/pservers/reftests/gradient-inheritance-not-in-rendertree-01.tentative.svg
+!svg/pservers/reftests/gradient-transform-01.svg
+!svg/pservers/reftests/gradient-transform-02.svg
+!svg/pservers/reftests/gradient-transform-template-inheritance.svg
+!svg/pservers/reftests/linear-gradient-transform-empty-attr.svg
+!svg/pservers/reftests/pattern-inheritance-not-in-rendertree-01.tentative.svg
+!svg/pservers/reftests/pattern-transform-02.svg
+!svg/pservers/reftests/pattern-transform-empty-attr.svg
+!svg/pservers/reftests/pattern-transform-template-inheritance.svg
+!svg/pservers/reftests/percent-encoded-fragment-fill-stroke.html
+!svg/pservers/reftests/radial-gradient-transform-empty-attr.svg
 svg/render/order/clip-path-filter-order.svg
 svg/render/reftests/
 svg/shapes/
@@ -3319,10 +3294,10 @@ svg/text/reftests/text-bidi-controls-anchors-1.svg
 svg/text/reftests/text-context-fill.svg
 svg/text/reftests/text-font-face-load-image.html
 svg/text/reftests/text-path-transformed-002.html
+svg/text/reftests/text-path-transformed.html
 svg/text/reftests/text-xml-space-001.svg
-svg/text/reftests/textLength-list-x-spacingAndGlyphs.svg
-svg/text/reftests/textLength-list-y-spacingAndGlyphs.svg
 svg/text/reftests/textpath-combining-marks.html
+svg/text/reftests/textpath-letter-spacing-01.svg
 svg/text/reftests/textpath-path-attr-empty-fallback.svg
 svg/text/reftests/textpath-path-attr-invalid-path-fallback.svg
 svg/text/reftests/textpath-path-attr-whitespace-fallback.svg
@@ -3331,5 +3306,4 @@ svg/text/reftests/textpath-pathlength-zero-offset-zero.svg
 svg/text/reftests/textpath-shape-001.svg
 svg/text/reftests/textpath-side-002.svg
 svg/text/reftests/textpath-side-004.svg
-svg/text/reftests/tspan-opacity-mixed-direction.svg
 svg/top-level-document/svg-image-document-svg-xml-mime-type.tentative.html

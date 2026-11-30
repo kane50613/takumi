@@ -1,13 +1,14 @@
-use crate::subsetter::Error::{MalformedFont, SubsetError};
-use crate::subsetter::GlyphRemapper;
-use crate::subsetter::Result;
-use crate::subsetter::cff::dict::font_dict;
-use crate::subsetter::cff::dict::font_dict::FontDict;
-use crate::subsetter::cff::dict::top_dict::TopDictData;
-use crate::subsetter::cff::index::{Index, parse_index};
-use crate::subsetter::cff::remapper::FontDictRemapper;
-use crate::subsetter::read::{LazyArray16, Reader};
-use crate::subsetter::write::Writer;
+use crate::subsetter::{
+  Error::{MalformedFont, SubsetError},
+  GlyphRemapper, Result,
+  cff::{
+    dict::{font_dict, font_dict::FontDict, top_dict::TopDictData},
+    index::{Index, parse_index},
+    remapper::FontDictRemapper,
+  },
+  read::{LazyArray16, Reader},
+  write::Writer,
+};
 
 // The parsing logic was taken from ttf-parser.
 

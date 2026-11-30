@@ -1,4 +1,27 @@
-//! Float math that renders the same on every platform, unlike libm, for finite pixel-scale inputs.
+//! Float helpers shared across the crate: Skia's nearly-zero tolerance, hashing and approximate
+//! comparison of floats, and an angle polynomial that renders the same on every platform.
+
+use std::hash::{Hash, Hasher};
+
+/// `SK_ScalarNearlyZero`: the tolerance Skia treats a float as zero within.
+pub const NEARLY_ZERO: f32 = 1.0 / 4096.0;
+
+/// `SkScalarNearlyZero` with a tolerance.
+pub fn nearly_zero(value: f32, tolerance: f32) -> bool {
+  value.abs() <= tolerance
+}
+
+/// Whether `a` and `b` are equal, any two NaNs included so that [`Eq`] holds.
+pub(crate) fn eq_f32(a: f32, b: f32) -> bool {
+  a == b || (a.is_nan() && b.is_nan())
+}
+
+/// Hashes `value` as [`eq_f32`] equates floats, `-0.0` as `0.0` and every NaN as one.
+pub(crate) fn hash_f32<H: Hasher>(value: f32, state: &mut H) {
+  let value = if value.is_nan() { f32::NAN } else { value };
+
+  (value + 0.0).to_bits().hash(state);
+}
 
 /// The angle of `(x, y)` as a turn in `[0, 1)`, Skia's `xy_to_unit_angle` polynomial.
 #[inline(always)]
@@ -25,6 +48,12 @@ pub(crate) fn xy_to_unit_angle(x: f32, y: f32) -> f32 {
     phi = 1.0 - phi;
   }
   if phi >= 1.0 { 0.0 } else { phi }
+}
+
+/// Whether `a` and `b` are equal or within four ulps of each other with the same sign, as
+/// strict-num's `approx_eq_ulps` and usvg compare floats.
+pub fn approx_eq(a: f32, b: f32) -> bool {
+  a == b || (a.is_sign_negative() == b.is_sign_negative() && a.to_bits().abs_diff(b.to_bits()) <= 4)
 }
 
 #[cfg(test)]

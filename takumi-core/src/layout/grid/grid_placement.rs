@@ -9,16 +9,18 @@ use std::{cmp::Ordering, collections::BinaryHeap};
 
 use rustc_hash::FxHashMap;
 
-use crate::layout::{
-  grid::{
-    grid_area::{GridArea, GridSpan},
-    grid_line_resolver::GridLineResolver,
-    grid_style::{GridPosition, GridStyle, GridTrackSizingDirection},
-    grid_track_collection::GridTrackCollection,
+use crate::{
+  layout::{
+    grid::{
+      grid_area::{GridArea, GridSpan},
+      grid_line_resolver::GridLineResolver,
+      grid_style::{GridPosition, GridStyle, GridTrackSizingDirection},
+      grid_track_collection::GridTrackCollection,
+    },
+    layout_style::LayoutStyle,
   },
-  layout_style::LayoutStyle,
+  sort_key::sort_by_key,
 };
-use crate::sort_key::sort_by_key;
 
 /// Blink's `GridPlacementData`: each item's grid area, and how far placement moved the lines.
 #[derive(Debug, Clone, PartialEq)]

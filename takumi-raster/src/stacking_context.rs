@@ -1,3 +1,4 @@
+use crate::pixmap::PixmapMut;
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Placement, Size},
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
@@ -5,7 +6,6 @@ use takumi_core::{
   painter::{OwnContent, TableDecorations, TextClip, paint_collapsed_borders},
   scene::{NodePaint, Scene, SceneBounds, SceneView},
 };
-use tiny_skia::PixmapMut;
 
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
@@ -367,7 +367,7 @@ fn apply_filters(
   {
     let mut region_raw = canvas.read_region(region);
     let Some(mut region_pixmap) =
-      PixmapMut::from_bytes(&mut region_raw, region.width, region.height)
+      PixmapMut::from_bytes(&mut region_raw, Size::new(region.width, region.height))
     else {
       return Ok(());
     };

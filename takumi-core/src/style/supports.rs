@@ -1,5 +1,4 @@
-use cssparser::ParseError as CssParseError;
-use cssparser::*;
+use cssparser::{ParseError as CssParseError, *};
 
 use crate::{
   error::{StyleSheetParseError, StyleSheetParseErrorKind},

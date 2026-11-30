@@ -1,11 +1,9 @@
 use std::ops::Range;
 
 use skrifa::MetadataProvider;
+use takumi_core::style::Affine;
 
-use crate::writer::color::rgb;
-use crate::writer::geom::Transform;
-use crate::writer::surface::Surface;
-use crate::writer::text::Font;
+use crate::writer::{color::rgb, surface::Surface, text::Font};
 
 #[cfg(feature = "images")]
 pub(crate) mod bitmap;
@@ -37,15 +35,13 @@ pub(crate) fn draw_color_glyph(
   font: Font,
   context_color: rgb::Color,
   glyph: GlyphId,
-  base_transform: Transform,
+  base_transform: Affine,
   surface: &mut Surface,
 ) -> Option<()> {
   surface.push_transform(&base_transform);
-  surface.push_transform(&Transform::from_scale(1.0, -1.0));
+  surface.push_transform(&Affine::scale(1.0, -1.0));
 
-  // Note: See the comment in krilla-svg in `render_svg_glyph` for why we prefer
-  // COLR over SVG. For Noto Color Emoji specifically, using SVG will be slow when
-  // rendering multiple glyphs.
+  // COLR is tried before SVG because drawing SVG glyphs is slow, notably Noto Color Emoji's.
   let drawn = crate::color_glyph::draw(
     font.font_ref(),
     font.location_ref(),
@@ -89,7 +85,7 @@ pub(crate) fn draw_glyph(
   font: Font,
   context_color: rgb::Color,
   glyph: GlyphId,
-  base_transform: Transform,
+  base_transform: Affine,
   surface: &mut Surface,
 ) -> Option<()> {
   draw_color_glyph(font.clone(), context_color, glyph, base_transform, surface)

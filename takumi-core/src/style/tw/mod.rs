@@ -21,9 +21,9 @@ use serde::{Deserialize, Deserializer, de::Error as DeError};
 pub(crate) use variant::{Breakpoint, BreakpointOverrides};
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::sort_key::sort_by;
 use crate::{
   resources::cache::{ENTRY_OVERHEAD, KindStore, Weighed},
+  sort_key::sort_by,
   style::*,
   viewport::Viewport,
 };

@@ -55,7 +55,6 @@ serde_json = "1"
 siphasher = "1"
 thin-vec = "0.2"
 thiserror = "2.0"
-tiny-skia-path = "0.12"
 typed-builder = "0.23"
 wasm-bindgen = "0.2"
 write-fonts = "0.54"
@@ -63,11 +62,6 @@ xmp-writer = "0.3"
 yoke = "0.8"
 zune-core = "0.5"
 zune-jpeg = "0.5"
-
-[workspace.dependencies.tiny-skia]
-version = "0.12"
-default-features = false
-features = ["std", "simd"]
 
 [workspace.dependencies.quick_cache]
 version = "0.7"
@@ -214,6 +208,14 @@ opt-level = "z"
 debug = true
 strip = "debuginfo"
 
+# The WPT reftests render every test at full optimization, but link without the shipped binary's
+# fat LTO and single codegen unit, which would take most of a run.
+[profile.wpt]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 # Crates that run at most once per image (parse/decode/encode), never per pixel.
 # Size-optimizing them is perf-neutral (verified via the napi JS bench). Hot
 # raster/shaping and image-webp (wasm webp encode) stay at opt-level 3, as do
@@ -276,8 +278,6 @@ opt-level = "s"
 [profile.release.package.unicode-bidi]
 opt-level = "z"
 [profile.release.package.kurbo]
-opt-level = "z"
-[profile.release.package.tiny-skia-path]
 opt-level = "z"
 
 

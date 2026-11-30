@@ -6,9 +6,24 @@ use std::sync::Arc;
 use crate::svg::filter::SvgFilter;
 use crate::{
   geometry::{PathCommand, Point, Rect},
+  paint::SpreadMethod,
+  path::{Stroke, StrokeDash},
   resources::{image_buffer::ImageBuffer, image_decoder::decode_image},
-  style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
+  style::{Affine, BlendMode, Color, ImageScalingAlgorithm, LineCap, LineJoin},
 };
+
+/// Draws an SVG's ops into pixels, which only a raster backend can.
+pub trait SvgRasterizer {
+  /// `ops` drawn under `transform` onto a transparent `width` by `height` premultiplied RGBA bitmap,
+  /// or `None` when that bitmap cannot be allocated.
+  fn rasterize(
+    &self,
+    ops: &[SvgOp],
+    transform: Affine,
+    width: u32,
+    height: u32,
+  ) -> Option<ImageBuffer>;
+}
 
 /// One flattened SVG drawing instruction, in SVG canvas coordinates.
 #[derive(Debug, Clone)]
@@ -64,6 +79,9 @@ pub enum SvgOp {
     stroke: Option<SvgStrokeStyle>,
     /// `false` for `shape-rendering: crispEdges` and `optimizeSpeed`.
     anti_alias: bool,
+    /// Whether `path` outlines a `rect` without radii, which a backend fills as a rect, as Blink's
+    /// `SVGShapePainter` does.
+    rect: bool,
   },
   /// Draws a bitmap over `(0, 0, width, height)` in the current coordinate space.
   Image {
@@ -170,22 +188,18 @@ impl SvgFilters {
   }
 
   /// The union of the filter regions in the group's coordinate space.
-  pub fn region(&self) -> Option<tiny_skia::Rect> {
+  pub fn region(&self) -> Option<Rect<f32>> {
     self
       .0
       .iter()
-      .map(|filter| filter.region())
+      .map(|filter| filter.region)
       .reduce(|union, region| union.union(&region))
-      .and_then(|region| {
-        tiny_skia::Rect::from_ltrb(region.left, region.top, region.right, region.bottom)
-      })
+      .and_then(|region| Rect::from_ltrb(region.left, region.top, region.right, region.bottom))
   }
 
-  /// Applies each filter in order to `layer`, drawn under `transform`.
-  pub fn apply(&self, transform: tiny_skia::Transform, layer: &mut tiny_skia::Pixmap) {
-    for filter in &self.0 {
-      filter.apply(transform, layer);
-    }
+  /// The filters, in the order they apply.
+  pub fn filters(&self) -> &[Arc<SvgFilter>] {
+    &self.0
   }
 }
 
@@ -200,6 +214,18 @@ pub struct SvgFill {
   pub evenodd: bool,
 }
 
+/// The old name of [`LineCap`].
+#[deprecated(note = "use `takumi_core::style::LineCap`")]
+pub type SvgLineCap = LineCap;
+
+/// The old name of [`LineJoin`].
+#[deprecated(note = "use `takumi_core::style::LineJoin`")]
+pub type SvgLineJoin = LineJoin;
+
+/// The old name of [`SpreadMethod`].
+#[deprecated(note = "use `takumi_core::paint::SpreadMethod`")]
+pub type SvgSpreadMethod = SpreadMethod;
+
 /// Stroke style for [`SvgOp::Draw`].
 #[derive(Debug, Clone)]
 pub struct SvgStrokeStyle {
@@ -212,33 +238,27 @@ pub struct SvgStrokeStyle {
   /// Miter limit.
   pub miter_limit: f32,
   /// Line cap.
-  pub cap: SvgLineCap,
+  pub cap: LineCap,
   /// Line join.
-  pub join: SvgLineJoin,
+  pub join: LineJoin,
   /// Dash pattern as `(array, offset)`.
   pub dash: Option<(Vec<f32>, f32)>,
 }
 
-/// Line cap for [`SvgStrokeStyle`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SvgLineCap {
-  /// Flat edge at the endpoint.
-  Butt,
-  /// Semicircle past the endpoint.
-  Round,
-  /// Half-square past the endpoint.
-  Square,
-}
-
-/// Line join for [`SvgStrokeStyle`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SvgLineJoin {
-  /// Sharp corner, which becomes a bevel past the miter limit.
-  Miter,
-  /// Rounded corner.
-  Round,
-  /// Beveled corner.
-  Bevel,
+/// The outline an SVG stroke draws, dashes included.
+impl From<&SvgStrokeStyle> for Stroke {
+  fn from(style: &SvgStrokeStyle) -> Self {
+    Stroke {
+      width: style.width,
+      miter_limit: style.miter_limit,
+      line_cap: style.cap,
+      line_join: style.join,
+      dash: style
+        .dash
+        .as_ref()
+        .and_then(|(array, offset)| StrokeDash::new(array.clone(), *offset)),
+    }
+  }
 }
 
 /// Paint for fills and strokes.
@@ -287,20 +307,9 @@ pub struct SvgGradient {
   /// Extra gradient transform.
   pub transform: Affine,
   /// How the gradient extends past its bounds.
-  pub spread: SvgSpreadMethod,
+  pub spread: SpreadMethod,
   /// Color stops, offsets ascending in `0..=1`.
   pub stops: Vec<SvgGradientStop>,
-}
-
-/// Gradient spread method.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SvgSpreadMethod {
-  /// Clamp to the edge stops.
-  Pad,
-  /// Mirror-repeat.
-  Reflect,
-  /// Repeat.
-  Repeat,
 }
 
 /// One gradient color stop.

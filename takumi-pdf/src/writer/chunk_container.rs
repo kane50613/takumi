@@ -3,12 +3,14 @@ use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
 use xmp_writer::{RenditionClass, XmpWriter};
 
-use crate::writer::configure::{PdfVersion, ValidationError};
-use crate::writer::error::WriterResult;
-use crate::writer::interchange::metadata::{Metadata, write_custom_properties};
-use crate::writer::object_stream::{self, ObjectStreams};
-use crate::writer::serialize::SerializeContext;
-use crate::writer::util::{Deferred, stable_hash_base64};
+use crate::writer::{
+  configure::{PdfVersion, ValidationError},
+  error::WriterResult,
+  interchange::metadata::{Metadata, write_custom_properties},
+  object_stream::{self, ObjectStreams},
+  serialize::SerializeContext,
+  util::{Deferred, stable_hash_base64},
+};
 
 type DChunk = Deferred<Chunk>;
 

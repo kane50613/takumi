@@ -47,7 +47,6 @@ pub(crate) mod text_fit_scale;
 pub(crate) mod text_fit_utils;
 pub(crate) mod unpositioned_list_marker;
 
-pub(crate) use self::items::InlineContentKind;
 pub use self::{
   background::{FragmentBackground, InlineBackgroundFragment},
   decorations::DecorationLine,
@@ -63,7 +62,7 @@ pub use self::{
 pub(crate) use self::{
   fragment_items::{ContentBox, InkBox},
   inline_content::InlineContent,
-  items::InlineOutOfFlow,
+  items::{InlineContentKind, InlineOutOfFlow},
   outline::{OutlineIsland, RightAngleContour},
 };
 pub(crate) use cache::InlineLayoutCache;

@@ -1,6 +1,4 @@
-use crate::subsetter::GlyphRemapper;
-use crate::subsetter::Result;
-use crate::subsetter::write::Writer;
+use crate::subsetter::{GlyphRemapper, Result, write::Writer};
 
 /// Rewrite the charset of the font. We do not perserve the CID's from the original font. Instead,
 /// we assign each glyph it's original glyph as the CID. This makes it easier to reference them

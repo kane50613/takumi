@@ -34,8 +34,9 @@ use crate::{
     clip::push_ellipse,
     decoration::{ClipBox, ContourOrigin, OutlineGeometry},
   },
+  path::{Stroke, StrokeDash},
   shadow::SizedShadow,
-  style::{Affine, BackgroundImage, BoxShadow, Color, FillRule, Overflow, SpacePair},
+  style::{Affine, BackgroundImage, BoxShadow, Color, FillRule, LineCap, Overflow, SpacePair},
 };
 
 /// How far a layer's paint can reach: a rectangle of `size` at the origin under `transform`, as
@@ -374,6 +375,24 @@ pub struct StrokeStyle {
   pub dash: Option<[f32; 2]>,
   /// Whether the dashes have round caps, which is how `dotted` draws.
   pub round_cap: bool,
+}
+
+/// The outline a stroke draws: its width, its caps, and its dashes from the start.
+impl From<&StrokeStyle> for Stroke {
+  fn from(style: &StrokeStyle) -> Self {
+    Stroke {
+      width: style.width,
+      line_cap: if style.round_cap {
+        LineCap::Round
+      } else {
+        LineCap::Butt
+      },
+      dash: style
+        .dash
+        .and_then(|intervals| StrokeDash::new(intervals.into(), 0.0)),
+      ..Stroke::default()
+    }
+  }
 }
 
 impl StrokeStyle {

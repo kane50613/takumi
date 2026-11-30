@@ -16,8 +16,7 @@ use super::{
 use crate::{
   fonts::{font::Font, simple_font_data::SimpleFontData},
   layout_unit::{FixedPoint, InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
-  style::Direction as TextDirection,
-  style::TextJustify,
+  style::{Direction as TextDirection, TextJustify},
 };
 
 /// Blink's `ShapeResultCharacterData`.

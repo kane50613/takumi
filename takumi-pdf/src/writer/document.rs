@@ -16,16 +16,15 @@
 
 use pdf_writer::{Filter, XRefFilter};
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::PdfVersion;
-use crate::writer::error::WriterResult;
-use crate::writer::interchange::embed::EmbeddedFile;
-use crate::writer::interchange::metadata::Metadata;
-use crate::writer::interchange::outline::Outline;
-use crate::writer::interchange::tagging::TagTree;
-use crate::writer::page::{Page, PageSettings};
-use crate::writer::serialize::{SerializeContext, SerializeSettings};
-use crate::writer::stream::deflate_encode;
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  configure::PdfVersion,
+  error::WriterResult,
+  interchange::{embed::EmbeddedFile, metadata::Metadata, outline::Outline, tagging::TagTree},
+  page::{Page, PageSettings},
+  serialize::{SerializeContext, SerializeSettings},
+  stream::deflate_encode,
+};
 
 /// A PDF document.
 pub struct Document {

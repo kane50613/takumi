@@ -16,9 +16,9 @@ use std::{
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use flate2::read::ZlibDecoder;
-use takumi_core::html::{FromHtmlOptions, from_html};
 use takumi_core::{
   Fonts,
+  html::{FromHtmlOptions, from_html},
   layout::node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage},
   resources::{
     cache::CacheOptions,

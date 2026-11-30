@@ -1,5 +1,7 @@
-use std::hash::{Hash, Hasher};
-use std::ops::Add;
+use std::{
+  hash::{Hash, Hasher},
+  ops::Add,
+};
 
 use rustc_hash::FxHashMap;
 

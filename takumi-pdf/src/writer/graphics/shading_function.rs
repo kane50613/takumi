@@ -1,24 +1,34 @@
-use std::hash::{Hash, Hasher};
-use std::ops::DerefMut;
-use std::sync::Arc;
+use std::{
+  hash::{Hash, Hasher},
+  ops::DerefMut,
+  sync::Arc,
+};
 
 use bumpalo::Bump;
-use pdf_writer::types::{FunctionShadingType, PostScriptOp};
-use pdf_writer::{Chunk, Finish, Name, Ref};
-use tiny_skia_path::Point;
+use pdf_writer::{
+  Chunk, Finish, Name, Ref,
+  types::{FunctionShadingType, PostScriptOp},
+};
+use takumi_core::{
+  geometry::{Point, Rect},
+  paint::SpreadMethod,
+  style::Affine,
+};
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::ValidationError;
-use crate::writer::geom::{Rect, Transform};
-use crate::writer::graphics::color::luma;
-use crate::writer::graphics::color::{Color, ColorSpace};
-use crate::writer::graphics::paint::{LinearGradient, RadialGradient, SweepGradient};
-use crate::writer::graphics::paint::{SpreadMethod, Stop};
-use crate::writer::num::NormalizedF32;
-use crate::writer::resource;
-use crate::writer::resource::Resourceable;
-use crate::writer::serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext};
-use crate::writer::stream::FilterStreamBuilder;
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  configure::ValidationError,
+  geom::{expand, rotation_at},
+  graphics::{
+    color::{Color, ColorSpace, luma},
+    paint::{LinearGradient, RadialGradient, Stop, SweepGradient},
+  },
+  num::NormalizedF32,
+  resource,
+  resource::Resourceable,
+  serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
+  stream::FilterStreamBuilder,
+};
 
 #[derive(Debug, Hash, Eq, PartialEq, Clone, Copy)]
 pub(crate) enum GradientType {
@@ -57,7 +67,7 @@ pub(crate) struct PostScriptGradient {
   // Only used for sweep gradient
   pub(crate) cy: f32,
   pub(crate) stops: Vec<Stop>,
-  pub(crate) domain: Rect,
+  pub(crate) domain: Rect<f32>,
   pub(crate) spread_method: SpreadMethod,
   pub(crate) gradient_type: GradientType,
   pub(crate) anti_alias: bool,
@@ -104,43 +114,53 @@ impl GradientProperties {
 }
 
 pub(crate) trait GradientPropertiesExt {
-  fn gradient_properties(self, bbox: Rect) -> (GradientProperties, Transform);
+  fn gradient_properties(self, bbox: Rect<f32>) -> (GradientProperties, Affine);
 }
 
-fn get_expanded_bbox(mut bbox: Rect, shading_transform: Transform) -> Rect {
+fn get_expanded_bbox(mut bbox: Rect<f32>, shading_transform: Affine) -> Rect<f32> {
   // We need to make sure the shading covers the whole bbox of the object after
   // the transform as been applied. In order to know that, we need to calculate the
   // resulting bbox from the inverted transform. A singular transform (e.g.
   // `gradientTransform="scale(0)"`) is not invertible; the shading collapses to
   // nothing, so the unexpanded bbox is enough.
   if let Some(expanded) = shading_transform
-    .invert()
-    .and_then(|inverted| bbox.transform(inverted))
+    .skia_invert()
+    .and_then(|inverted| bbox.transformed(inverted))
   {
-    bbox.expand(&expanded);
+    expand(&mut bbox, &expanded);
   }
   bbox
 }
 
-/// When writing a PostScript shading, we assume that both points are on a horizontal
-/// line. Here, we calculate by how much we need to rotate the second point so that it
-/// is horizontal to the first point, as well as the position of the rotated point.
-fn get_point_ts(start: Point, end: Point) -> (Transform, f32, f32) {
-  let dist = start.distance(end);
+/// A gradient axis rotated around its start onto a horizontal line, which a PostScript shading
+/// assumes both points lie on.
+struct HorizontalAxis {
+  /// The rotation that maps the horizontal axis onto the authored one.
+  rotation: Affine,
+  /// The x of the start.
+  min: f32,
+  /// The x of the end once rotated.
+  max: f32,
+}
 
-  let dx = end.x - start.x;
-  let dy = end.y - start.y;
-  let angle = dy.atan2(dx).to_degrees();
+impl HorizontalAxis {
+  fn between(start: Point<f32>, end: Point<f32>) -> Self {
+    let dist = start.distance(end);
 
-  (
-    Transform::from_rotate_at(angle, start.x, start.y),
-    start.x,
-    start.x + dist,
-  )
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let angle = dy.atan2(dx).to_degrees();
+
+    Self {
+      rotation: rotation_at(angle, start.x, start.y),
+      min: start.x,
+      max: start.x + dist,
+    }
+  }
 }
 
 impl GradientPropertiesExt for LinearGradient {
-  fn gradient_properties(self, bbox: Rect) -> (GradientProperties, Transform) {
+  fn gradient_properties(self, bbox: Rect<f32>) -> (GradientProperties, Affine) {
     if self.spread_method == SpreadMethod::Pad {
       (
         GradientProperties::RadialAxialGradient(RadialAxialGradient {
@@ -152,30 +172,32 @@ impl GradientPropertiesExt for LinearGradient {
         self.transform,
       )
     } else {
-      let p1 = Point::from_xy(self.x1, self.y1);
-      let p2 = Point::from_xy(self.x2, self.y2);
+      let p1 = Point::new(self.x1, self.y1);
+      let p2 = Point::new(self.x2, self.y2);
 
-      let (ts, min, max) = get_point_ts(p1, p2);
+      let axis = HorizontalAxis::between(p1, p2);
+      let transform = self.transform * axis.rotation;
+
       (
         GradientProperties::PostScriptGradient(PostScriptGradient {
-          min,
-          max,
+          min: axis.min,
+          max: axis.max,
           cx: 0.0,
           cy: 0.0,
           stops: self.stops,
-          domain: get_expanded_bbox(bbox, self.transform.pre_concat(ts)),
+          domain: get_expanded_bbox(bbox, transform),
           spread_method: self.spread_method,
           gradient_type: GradientType::Linear,
           anti_alias: self.anti_alias,
         }),
-        self.transform.pre_concat(ts),
+        transform,
       )
     }
   }
 }
 
 impl GradientPropertiesExt for SweepGradient {
-  fn gradient_properties(self, bbox: Rect) -> (GradientProperties, Transform) {
+  fn gradient_properties(self, bbox: Rect<f32>) -> (GradientProperties, Affine) {
     let min = self.start_angle;
     let max = self.end_angle;
 
@@ -199,7 +221,7 @@ impl GradientPropertiesExt for SweepGradient {
 }
 
 impl GradientPropertiesExt for RadialGradient {
-  fn gradient_properties(self, _: Rect) -> (GradientProperties, Transform) {
+  fn gradient_properties(self, _: Rect<f32>) -> (GradientProperties, Affine) {
     // TODO: Support other spread methods
     (
       GradientProperties::RadialAxialGradient(RadialAxialGradient {
@@ -313,7 +335,7 @@ fn serialize_postscript_shading(
   shading.anti_alias(post_script_gradient.anti_alias);
   shading.function(function_ref);
 
-  shading.domain([domain.left(), domain.right(), domain.top(), domain.bottom()]);
+  shading.domain([domain.left, domain.right, domain.top, domain.bottom]);
   shading.finish();
 }
 
@@ -536,10 +558,10 @@ fn serialize_sweep_postscript(
   let mut postscript_function = chunk.post_script_function(root_ref, encoded.encoded_data());
   encoded.write_filters(postscript_function.deref_mut().deref_mut());
   postscript_function.domain([
-    properties.domain.left(),
-    properties.domain.right(),
-    properties.domain.top(),
-    properties.domain.bottom(),
+    properties.domain.left,
+    properties.domain.right,
+    properties.domain.top,
+    properties.domain.bottom,
   ]);
 
   if use_opacities {
@@ -602,10 +624,10 @@ fn serialize_linear_postscript(
   let mut postscript_function = chunk.post_script_function(root_ref, encoded.encoded_data());
   encoded.write_filters(postscript_function.deref_mut().deref_mut());
   postscript_function.domain([
-    properties.domain.left(),
-    properties.domain.right(),
-    properties.domain.top(),
-    properties.domain.bottom(),
+    properties.domain.left,
+    properties.domain.right,
+    properties.domain.top,
+    properties.domain.bottom,
   ]);
 
   if use_opacities {

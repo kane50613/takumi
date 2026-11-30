@@ -10,14 +10,14 @@
 //! table for drawing glyphs: All you need to do is to provide the [`Font`] object with
 //! an appropriate index.
 
-use std::collections::HashMap;
-use std::fmt::Debug;
-use std::hash::Hash;
+use std::{collections::HashMap, fmt::Debug, hash::Hash};
 
 use rustc_hash::FxHashMap;
 
-use crate::writer::text::cid::CIDFont;
-use crate::writer::text::type3::{ColoredGlyph, Type3Font, Type3FontMapper, Type3ID};
+use crate::writer::text::{
+  cid::CIDFont,
+  type3::{ColoredGlyph, Type3Font, Type3FontMapper, Type3ID},
+};
 pub(crate) mod cid;
 pub(crate) mod font;
 pub(crate) mod glyph;

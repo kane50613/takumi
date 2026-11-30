@@ -1,18 +1,24 @@
 use std::sync::Arc;
 
 use skrifa::color::ColorPalette;
-use takumi_core::geometry::{Point, Size};
-use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, PixmapRef};
+use takumi_core::{
+  geometry::{CoverageMask, PathCommand, Point, Rect, Size},
+  paint::SpreadMethod,
+  path::{Path, Stroke},
+};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
-  Canvas, CanvasViewport, Command, Placement, Result, SamplingOptions, SizedFontStyle, Stroke,
-  alpha_mask, checked_area, cull_bounds, render_mask,
+  Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
+  cull_bounds,
+  pixmap::{Pixmap, PixmapRef},
+  render_mask,
   resources::{
     glyph::{ResolvedBitmapGlyph, ResolvedColorLayer, ResolvedGlyph, ResolvedOutlineGlyph},
     glyph_cache::GlyphCache,
   },
-  style::{Affine, BlendMode, Color, PaintPhase},
+  shader::{ImageFilter, ImageShader, Shader},
+  style::{Affine, BlendMode, Color, FillRule, PaintPhase, math::mul_div_255},
 };
 
 /// A glyph transform split into the cached mask's transform and the whole pixels it is blitted at.
@@ -24,8 +30,7 @@ struct GlyphBucket {
 
 impl GlyphBucket {
   /// Snaps the origin to a quarter pixel along the baseline and a whole pixel across it, on the
-  /// axis Skia's `computeAxisAlignmentForHText` picks. Approximate: halves round away from zero,
-  /// where Skia rounds up.
+  /// axis Skia's `computeAxisAlignmentForHText` picks.
   fn of(transform: Affine) -> Self {
     let (x_steps, y_steps) = if transform.b == 0.0 {
       (4, 1)
@@ -53,7 +58,7 @@ impl GlyphBucket {
   }
 
   /// Identifies the mask by everything that changes its pixels: outline, transform, and stroke.
-  fn mask_key(self, glyph_signature: u64, stroke: Option<Stroke>) -> u64 {
+  fn mask_key(self, glyph_signature: u64, stroke: Option<&Stroke>) -> u64 {
     let Affine { a, b, c, d, x, y } = self.mask_transform;
     let mut hasher = Xxh3::new();
     hasher.update(&glyph_signature.to_le_bytes());
@@ -64,7 +69,7 @@ impl GlyphBucket {
 
     match stroke {
       Some(stroke) => {
-        hasher.update(&[1, stroke.join as u8, stroke.cap as u8]);
+        hasher.update(&[1, stroke.line_join as u8, stroke.line_cap as u8]);
         hasher.update(&stroke.width.to_le_bytes());
       }
       None => hasher.update(&[0]),
@@ -73,19 +78,21 @@ impl GlyphBucket {
     hasher.digest()
   }
 
-  fn render_mask(self, paths: &[Command], stroke: Option<Stroke>) -> (Vec<u8>, Placement) {
+  fn render_mask(self, paths: &[PathCommand], stroke: Option<&Stroke>) -> CoverageMask {
     render_mask(
       paths,
       Some(self.mask_transform),
-      stroke.map(Into::into),
+      stroke.cloned().map(Style::Stroke),
       None,
     )
   }
 }
 
-/// `value` rounded to `1 / steps` of a pixel, as whole pixels and the remaining fraction.
+/// `value` rounded to `1 / steps` of a pixel, as whole pixels and the remaining fraction: Skia's
+/// `SkGlyphPositionRoundingSpec` adds half a step (`kSubpixelRounding`, or half a pixel off the
+/// subpixel axis) and floors, so halves round up.
 fn split_subpixel(value: f32, steps: i64) -> (i32, f32) {
-  let scaled = (value * steps as f32).round() as i64;
+  let scaled = (value * steps as f32 + 0.5).floor() as i64;
 
   (
     scaled.div_euclid(steps) as i32,
@@ -98,44 +105,46 @@ fn split_subpixel(value: f32, steps: i64) -> (i32, f32) {
 fn draw_mask_with_cache(
   canvas: &mut Canvas,
   glyph_signature: u64,
-  paths: &[Command],
+  paths: &[PathCommand],
   transform: Affine,
-  stroke: Option<Stroke>,
+  stroke: Option<&Stroke>,
   color: Color,
 ) {
   let bucket = GlyphBucket::of(transform);
 
   if stroke.is_some_and(|stroke| stroke.dash.is_some()) {
-    let (mask, placement) = render_mask(
+    let mask = render_mask(
       paths,
       Some(bucket.snapped()),
-      stroke.map(Into::into),
+      stroke.cloned().map(Style::Stroke),
       Some(canvas.viewport()),
     );
-    canvas.draw_mask(&mask, placement, color, BlendMode::Normal);
+    canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
     return;
   }
 
-  let (mask, placement) =
-    cached_glyph_mask(canvas.glyphs(), glyph_signature, paths, transform, stroke);
+  let mask = cached_glyph_mask(canvas.glyphs(), glyph_signature, paths, transform, stroke);
 
-  canvas.draw_mask(&mask, placement, color, BlendMode::Normal);
+  canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
 }
 
 /// The glyph cache's mask of `paths` drawn under `transform`, placed where the canvas draws it.
 pub(crate) fn cached_glyph_mask(
   glyphs: &GlyphCache,
   glyph_signature: u64,
-  paths: &[Command],
+  paths: &[PathCommand],
   transform: Affine,
-  stroke: Option<Stroke>,
-) -> (Arc<Vec<u8>>, Placement) {
+  stroke: Option<&Stroke>,
+) -> CoverageMask<Arc<Vec<u8>>> {
   let bucket = GlyphBucket::of(transform);
-  let (mask, placement) = glyphs.glyph_mask(bucket.mask_key(glyph_signature, stroke), || {
+  let mask = glyphs.glyph_mask(bucket.mask_key(glyph_signature, stroke), || {
     bucket.render_mask(paths, stroke)
   });
 
-  (mask, placement.translate(bucket.offset.0, bucket.offset.1))
+  CoverageMask {
+    alpha: mask.alpha,
+    placement: mask.placement.translate(bucket.offset.0, bucket.offset.1),
+  }
 }
 
 struct GlyphPaintCtx<'a, 'b> {
@@ -144,7 +153,7 @@ struct GlyphPaintCtx<'a, 'b> {
   /// The run's own `-webkit-text-stroke`, which a span may set for itself.
   stroke: (f32, Color),
   transform: Affine,
-  paths: &'b [Command],
+  paths: &'b [PathCommand],
   glyph_signature: u64,
 }
 
@@ -168,9 +177,11 @@ impl<'a, 'b> GlyphPaintCtx<'a, 'b> {
 
   /// A stroke of `width` joined the way the text's `stroke-linejoin` asks.
   fn stroke_of(&self, width: f32) -> Stroke {
-    let mut stroke = Stroke::new(width);
-    stroke.join = self.style.parent.misc_inherited_data.stroke_linejoin.into();
-    stroke
+    Stroke {
+      width,
+      line_join: self.style.parent.misc_inherited_data.stroke_linejoin,
+      ..Stroke::default()
+    }
   }
 
   /// The `-webkit-text-stroke`, in glyph space so transforms and `text-fit` scale it.
@@ -200,7 +211,7 @@ impl<'a, 'b> GlyphPaintCtx<'a, 'b> {
       self.glyph_signature,
       self.paths,
       self.transform,
-      Some(stroke),
+      Some(&stroke),
       color,
     );
   }
@@ -289,9 +300,8 @@ fn draw_color_outline_image(
       continue;
     };
 
-    let (mask, placement) =
-      render_mask(&layer.paths, Some(transform), None, Some(canvas.viewport()));
-    canvas.draw_mask(&mask, placement, color, BlendMode::Normal);
+    let mask = render_mask(&layer.paths, Some(transform), None, Some(canvas.viewport()));
+    canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
   }
 }
 
@@ -300,7 +310,7 @@ pub(crate) fn bitmap_coverage(
   bitmap: &ResolvedBitmapGlyph,
   transform: Affine,
   cull: CanvasViewport,
-) -> Option<(Vec<u8>, Placement)> {
+) -> Option<CoverageMask> {
   let source = PixmapRef::try_from(&bitmap.image).ok()?;
   let transform = transform * bitmap.image_transform();
   let (width, height) = (source.width() as f32, source.height() as f32);
@@ -328,21 +338,30 @@ pub(crate) fn bitmap_coverage(
 
   checked_area(placement.width, placement.height, 4)?;
 
-  let mut pixmap = Pixmap::new(placement.width, placement.height)?;
-
-  pixmap.draw_pixmap(
-    0,
-    0,
+  // The source rect filled without antialiasing and sampled bilinearly.
+  let local = Affine::translation(-placement.left as f32, -placement.top as f32) * transform;
+  let size = Pixmap::checked_size(placement.width, placement.height)?;
+  let outline = Path::from_rect(Rect::from_xywh(0.0, 0.0, width, height)?).transform(local)?;
+  let mut alpha = coverage::fill_path_aliased(&outline, FillRule::NonZero, size);
+  let shader = Shader::Image(ImageShader::new(
     source,
-    &PixmapPaint {
-      quality: FilterQuality::Bilinear,
-      ..PixmapPaint::default()
-    },
-    (Affine::translation(-placement.left as f32, -placement.top as f32) * transform).into(),
-    None,
-  );
+    local,
+    SpreadMethod::Pad,
+    ImageFilter::Linear,
+    1.0,
+  )?);
+  let span = placement.width as usize;
+  let mut row = vec![[0; 4]; span];
 
-  Some((alpha_mask(pixmap.data()), placement))
+  for (y, alpha) in alpha.chunks_exact_mut(span).enumerate() {
+    shader.shade_row(0, y as i32, &mut row);
+
+    for (alpha, pixel) in alpha.iter_mut().zip(&row) {
+      *alpha = mul_div_255(*alpha, pixel[3]);
+    }
+  }
+
+  Some(CoverageMask { alpha, placement })
 }
 
 #[cfg(test)]
@@ -350,20 +369,26 @@ mod tests {
   use super::*;
 
   #[test]
+  fn subpixel_halves_round_up_as_skia_does() {
+    assert_eq!(split_subpixel(-0.125, 4), (0, 0.0));
+    assert_eq!(split_subpixel(-0.5, 1), (0, 0.0));
+    assert_eq!(split_subpixel(0.125, 4), (0, 0.25));
+    assert_eq!(split_subpixel(2.5, 1), (3, 0.0));
+  }
+
+  #[test]
   fn bucket_zero_mask_matches_untransformed_render() {
     let paths = vec![
-      Command::MoveTo(Point::new(1.5, 1.0)),
-      Command::LineTo(Point::new(9.0, 2.25)),
-      Command::QuadTo(Point::new(11.0, 7.0), Point::new(4.0, 10.5)),
-      Command::Close,
+      PathCommand::MoveTo(Point::new(1.5, 1.0)),
+      PathCommand::LineTo(Point::new(9.0, 2.25)),
+      PathCommand::QuadTo(Point::new(11.0, 7.0), Point::new(4.0, 10.5)),
+      PathCommand::Close,
     ];
 
-    let (untransformed, untransformed_placement) = render_mask(&paths, None, None, None);
-    let (bucket_zero, bucket_zero_placement) =
-      GlyphBucket::of(Affine::IDENTITY).render_mask(&paths, None);
-
-    assert_eq!(untransformed, bucket_zero);
-    assert_eq!(untransformed_placement, bucket_zero_placement);
+    assert_eq!(
+      render_mask(&paths, None, None, None),
+      GlyphBucket::of(Affine::IDENTITY).render_mask(&paths, None)
+    );
   }
 
   #[test]

@@ -1,0 +1,544 @@
+//! Path to edge-list conversion for the analytic scan converter: Skia's
+//! `SkEdgeBuilder::build` for `SkAnalyticEdgeBuilder` (`src/core/SkEdgeBuilder.cpp`), with the
+//! y-extrema chopping of `src/core/SkGeometry.cpp` and the convexity and rect tests of
+//! `src/core/SkPathPriv.cpp` that pick the scan converter's fast paths.
+
+use takumi_core::{
+  geometry::Point,
+  path::{Path, PathVerb, chop_cubic_at, chop_quad_at, find_cubic_extrema, find_quad_extrema},
+};
+
+use super::{
+  edge::Edge,
+  edge_clipper::{EdgeClipper, Segment},
+};
+
+/// An edge `SkEdgeBuilder` builds: an analytic edge, or an aliased fill's `SkEdge`.
+pub(super) trait BuiltEdge: Sized {
+  fn line(p0: Point<f32>, p1: Point<f32>) -> Option<Self>;
+  fn quadratic(points: &[Point<f32>; 3]) -> Option<Self>;
+  fn cubic(points: &[Point<f32>; 4]) -> Option<Self>;
+
+  /// `combineVertical`: how this vertical line merges into the edge before it.
+  fn combine_vertical(&self, _last: &mut Self) -> Combine {
+    Combine::No
+  }
+}
+
+/// `SkEdgeBuilder::buildEdges`, walking contours as `SkPathEdgeIter` does and clipping each
+/// segment when `clipper` is given.
+pub(super) fn build_edges<E: BuiltEdge>(path: &Path, clipper: Option<&EdgeClipper>) -> Vec<E> {
+  let mut edges = Vec::with_capacity(path.points().len());
+  let mut builder = Builder {
+    edges: &mut edges,
+    clipper,
+    segments: Vec::new(),
+  };
+  let points = path.points();
+  let mut index = 0;
+  let mut move_to = None;
+  let mut last = Point::ZERO;
+
+  for verb in path.verbs() {
+    match verb {
+      PathVerb::Move => {
+        builder.close_contour(&mut move_to, last);
+        last = points[index];
+        move_to = Some(last);
+        index += 1;
+      }
+      PathVerb::Line => {
+        builder.line(last, points[index]);
+        last = points[index];
+        index += 1;
+      }
+      PathVerb::Quad => {
+        builder.quad([last, points[index], points[index + 1]]);
+        last = points[index + 1];
+        index += 2;
+      }
+      PathVerb::Cubic => {
+        builder.cubic([last, points[index], points[index + 1], points[index + 2]]);
+        last = points[index + 2];
+        index += 3;
+      }
+      PathVerb::Close => {
+        let start = move_to.unwrap_or(last);
+
+        builder.close_contour(&mut move_to, last);
+        move_to = Some(start);
+        last = start;
+      }
+    }
+  }
+  builder.close_contour(&mut move_to, last);
+
+  edges
+}
+
+/// The edge list being built and the clipper its segments pass through, `SkEdgeBuilder::build`.
+struct Builder<'a, E> {
+  edges: &'a mut Vec<E>,
+  clipper: Option<&'a EdgeClipper>,
+  segments: Vec<Segment>,
+}
+
+impl<E: BuiltEdge> Builder<'_, E> {
+  /// The line `SkPathEdgeIter` closes every contour with, back to its start.
+  fn close_contour(&mut self, move_to: &mut Option<Point<f32>>, last: Point<f32>) {
+    if let Some(start) = move_to.take() {
+      self.line(last, start);
+    }
+  }
+
+  fn line(&mut self, p0: Point<f32>, p1: Point<f32>) {
+    match self.clipper {
+      Some(clipper) => {
+        clipper.clip_line(p0, p1, &mut self.segments);
+        self.add_segments();
+      }
+      None => add_line(self.edges, p0, p1),
+    }
+  }
+
+  fn quad(&mut self, quad: [Point<f32>; 3]) {
+    match self.clipper {
+      Some(clipper) => {
+        clipper.clip_quad(quad, &mut self.segments);
+        self.add_segments();
+      }
+      None => {
+        for mono in chop_quad_at_y_extrema(quad) {
+          self.edges.extend(E::quadratic(&mono));
+        }
+      }
+    }
+  }
+
+  fn cubic(&mut self, cubic: [Point<f32>; 4]) {
+    match self.clipper {
+      Some(clipper) => {
+        clipper.clip_cubic(cubic, &mut self.segments);
+        self.add_segments();
+      }
+      None => {
+        for mono in chop_cubic_at_y_extrema(cubic) {
+          self.edges.extend(E::cubic(&mono));
+        }
+      }
+    }
+  }
+
+  /// Adds what the clipper produced, already monotonic in y.
+  fn add_segments(&mut self) {
+    for segment in self.segments.drain(..) {
+      match segment {
+        Segment::Line(p0, p1) => add_line(self.edges, p0, p1),
+        Segment::Quad(quad) => self.edges.extend(E::quadratic(&quad)),
+        Segment::Cubic(cubic) => self.edges.extend(E::cubic(&cubic)),
+      }
+    }
+  }
+}
+
+/// `SkEdgeBuilder::addLine`, merging vertical lines with the previous edge.
+fn add_line<E: BuiltEdge>(edges: &mut Vec<E>, p0: Point<f32>, p1: Point<f32>) {
+  let Some(edge) = E::line(p0, p1) else {
+    return;
+  };
+
+  let combine = match edges.last_mut() {
+    Some(last) => edge.combine_vertical(last),
+    None => Combine::No,
+  };
+
+  match combine {
+    Combine::Total => {
+      edges.pop();
+    }
+    Combine::Partial => {}
+    Combine::No => edges.push(edge),
+  }
+}
+
+/// `SkEdgeBuilder::Combine`.
+pub(super) enum Combine {
+  No,
+  Partial,
+  Total,
+}
+
+/// `SkAnalyticEdgeBuilder::combineVertical`.
+pub(super) fn combine_vertical(edge: &Edge, last: &mut Edge) -> Combine {
+  let approximately_equal = |a: i32, b: i32| (a - b).abs() < 0x100;
+
+  if !last.is_line || last.dx != 0 || edge.x != last.x {
+    return Combine::No;
+  }
+
+  if edge.winding == last.winding {
+    if edge.lower_y == last.upper_y {
+      last.upper_y = edge.upper_y;
+      last.y = last.upper_y;
+      return Combine::Partial;
+    }
+    if approximately_equal(edge.upper_y, last.lower_y) {
+      last.lower_y = edge.lower_y;
+      return Combine::Partial;
+    }
+    return Combine::No;
+  }
+
+  if approximately_equal(edge.upper_y, last.upper_y) {
+    if approximately_equal(edge.lower_y, last.lower_y) {
+      return Combine::Total;
+    }
+    if edge.lower_y < last.lower_y {
+      last.upper_y = edge.lower_y;
+      last.y = last.upper_y;
+      return Combine::Partial;
+    }
+    last.upper_y = last.lower_y;
+    last.y = last.upper_y;
+    last.lower_y = edge.lower_y;
+    last.winding = edge.winding;
+    return Combine::Partial;
+  }
+
+  if approximately_equal(edge.lower_y, last.lower_y) {
+    if edge.upper_y > last.upper_y {
+      last.lower_y = edge.upper_y;
+      return Combine::Partial;
+    }
+    last.lower_y = last.upper_y;
+    last.upper_y = edge.upper_y;
+    last.y = last.upper_y;
+    last.winding = edge.winding;
+    return Combine::Partial;
+  }
+
+  Combine::No
+}
+
+/// `is_not_monotonic` in `SkGeometry.cpp`.
+fn is_not_monotonic(a: f32, b: f32, c: f32) -> bool {
+  let ab = a - b;
+  let bc = if ab < 0.0 { c - b } else { b - c };
+
+  ab == 0.0 || bc < 0.0
+}
+
+/// `SkChopQuadAtYExtrema`: one or two y-monotonic quads.
+pub(super) fn chop_quad_at_y_extrema(
+  src: [Point<f32>; 3],
+) -> impl Iterator<Item = [Point<f32>; 3]> {
+  let [p0, p1, p2] = src;
+  let (a, mut b, c) = (p0.y, p1.y, p2.y);
+
+  if is_not_monotonic(a, b, c) {
+    if let Some(t) = find_quad_extrema(a, b, c) {
+      let [_, p01, mid, p12, _] = chop_quad_at(src, t);
+
+      // `flatten_double_quad_extrema`.
+      return [
+        Some([p0, Point::new(p01.x, mid.y), mid]),
+        Some([mid, Point::new(p12.x, mid.y), p2]),
+      ]
+      .into_iter()
+      .flatten();
+    }
+
+    // The unit divide underflowed, so the control point is forced onto an end point.
+    b = if (a - b).abs() < (b - c).abs() { a } else { c };
+  }
+
+  [Some([p0, Point::new(p1.x, b), p2]), None]
+    .into_iter()
+    .flatten()
+}
+
+pub(super) fn transpose(point: Point<f32>) -> Point<f32> {
+  Point::new(point.y, point.x)
+}
+
+/// `SkChopQuadAtXExtrema`, through [`chop_quad_at_y_extrema`] on the transposed quad.
+pub(super) fn chop_quad_at_x_extrema(
+  src: [Point<f32>; 3],
+) -> impl Iterator<Item = [Point<f32>; 3]> {
+  chop_quad_at_y_extrema(src.map(transpose)).map(|quad| quad.map(transpose))
+}
+
+/// `SkChopCubicAtXExtrema`, through [`chop_cubic_at_y_extrema`] on the transposed cubic.
+pub(super) fn chop_cubic_at_x_extrema(
+  src: [Point<f32>; 4],
+) -> impl Iterator<Item = [Point<f32>; 4]> {
+  chop_cubic_at_y_extrema(src.map(transpose)).map(|cubic| cubic.map(transpose))
+}
+
+/// `SkChopCubicAtYExtrema`: one to three y-monotonic cubics, sharing end points in `dst`.
+pub(super) fn chop_cubic_at_y_extrema(
+  src: [Point<f32>; 4],
+) -> impl Iterator<Item = [Point<f32>; 4]> {
+  let [a, b, c, d] = src.map(|point| point.y);
+  let roots = find_cubic_extrema(a, b, c, d);
+  let mut dst = [src[3]; 10];
+
+  dst[..4].copy_from_slice(&src);
+
+  match *roots {
+    [] => {}
+    // `SkChopCubicAt(src, dst, t)`.
+    [t] => dst[..7].copy_from_slice(&chop_cubic_at(&src, t)),
+    // `SkChopCubicAt(src, dst, t0, t1)`, which chops the original cubic at both roots. The roots
+    // lie in (0, 1), so neither chop takes its `t == 1` case.
+    [t0, t1, ..] => {
+      let [_, ab0, abc0, abcd0, bcd0, _, _] = chop_cubic_at(&src, t0);
+      let [_, _, abc1, abcd1, bcd1, cd1, _] = chop_cubic_at(&src, t1);
+
+      dst = [
+        src[0],
+        ab0,
+        abc0,
+        abcd0,
+        abc0.lerp(bcd0, t1),
+        abc1.lerp(bcd1, t0),
+        abcd1,
+        bcd1,
+        cd1,
+        src[3],
+      ];
+    }
+  }
+
+  // `flatten_double_cubic_extrema` at each split point.
+  for split in 0..roots.len() {
+    let end = 3 * split + 3;
+
+    dst[end - 1].y = dst[end].y;
+    dst[end + 1].y = dst[end].y;
+  }
+
+  (0..=roots.len()).map(move |piece| {
+    [
+      dst[3 * piece],
+      dst[3 * piece + 1],
+      dst[3 * piece + 2],
+      dst[3 * piece + 3],
+    ]
+  })
+}
+
+/// `DirChange` in `SkPathPriv.cpp`.
+#[derive(Clone, Copy, PartialEq)]
+enum DirChange {
+  Unknown,
+  Left,
+  Right,
+  Straight,
+  Backwards,
+  Invalid,
+}
+
+/// `Convexicator` in `SkPathPriv.cpp`, for a single contour.
+struct Convexicator {
+  first_point: Point<f32>,
+  first_vector: Point<f32>,
+  last_point: Point<f32>,
+  last_vector: Point<f32>,
+  expected: DirChange,
+  first_direction_known: bool,
+  reversals: u32,
+}
+
+impl Convexicator {
+  fn new() -> Self {
+    Self {
+      first_point: Point::ZERO,
+      first_vector: Point::ZERO,
+      last_point: Point::ZERO,
+      last_vector: Point::ZERO,
+      expected: DirChange::Invalid,
+      first_direction_known: false,
+      reversals: 0,
+    }
+  }
+
+  fn set_move_point(&mut self, point: Point<f32>) {
+    self.first_point = point;
+    self.last_point = point;
+    self.expected = DirChange::Invalid;
+  }
+
+  fn add_point(&mut self, point: Point<f32>) -> bool {
+    if self.last_point == point {
+      return true;
+    }
+
+    let vector = point - self.last_point;
+
+    if self.first_point == self.last_point
+      && self.expected == DirChange::Invalid
+      && self.last_vector == Point::ZERO
+    {
+      self.last_vector = vector;
+      self.first_vector = vector;
+    } else if !self.add_vector(vector) {
+      return false;
+    }
+    self.last_point = point;
+
+    true
+  }
+
+  fn close(&mut self) -> bool {
+    self.add_point(self.first_point) && self.add_vector(self.first_vector)
+  }
+
+  fn direction_change(&self, vector: Point<f32>) -> DirChange {
+    let cross = self.last_vector.x * vector.y - self.last_vector.y * vector.x;
+
+    if !cross.is_finite() {
+      return DirChange::Unknown;
+    }
+    if cross == 0.0 {
+      let dot = self.last_vector.x * vector.x + self.last_vector.y * vector.y;
+
+      return if dot < 0.0 {
+        DirChange::Backwards
+      } else {
+        DirChange::Straight
+      };
+    }
+    if cross > 0.0 {
+      DirChange::Right
+    } else {
+      DirChange::Left
+    }
+  }
+
+  fn add_vector(&mut self, vector: Point<f32>) -> bool {
+    match self.direction_change(vector) {
+      direction @ (DirChange::Left | DirChange::Right) => {
+        if self.expected == DirChange::Invalid {
+          self.expected = direction;
+          self.first_direction_known = true;
+        } else if direction != self.expected {
+          self.first_direction_known = false;
+          return false;
+        }
+        self.last_vector = vector;
+      }
+      DirChange::Straight => {}
+      DirChange::Backwards => {
+        self.last_vector = vector;
+        self.reversals += 1;
+        return self.reversals < 3;
+      }
+      DirChange::Unknown | DirChange::Invalid => return false,
+    }
+
+    true
+  }
+}
+
+/// `Convexicator::IsConcaveBySign`: whether the points change sign in x or y more than three times.
+fn is_concave_by_sign(points: &[Point<f32>]) -> bool {
+  if points.len() <= 3 {
+    return false;
+  }
+
+  let mut current = points[0];
+  let mut dxes = 0;
+  let mut dyes = 0;
+  let mut last_sx = 2;
+  let mut last_sy = 2;
+
+  for point in points[1..].iter().chain([&points[0]]) {
+    let vector = *point - current;
+
+    if vector != Point::ZERO {
+      if !vector.x.is_finite() || !vector.y.is_finite() {
+        return true;
+      }
+
+      let sx = i32::from(vector.x < 0.0);
+      let sy = i32::from(vector.y < 0.0);
+
+      dxes += i32::from(sx != last_sx);
+      dyes += i32::from(sy != last_sy);
+      if dxes > 3 || dyes > 3 {
+        return true;
+      }
+      last_sx = sx;
+      last_sy = sy;
+    }
+    current = *point;
+  }
+
+  false
+}
+
+/// `SkPathPriv::ComputeConvexity` reduced to whether the path is convex.
+pub(super) fn is_convex(path: &Path) -> bool {
+  let mut verbs = path.verbs();
+  let mut points = path.points();
+
+  while let [rest @ .., PathVerb::Move] = verbs {
+    verbs = rest;
+    points = &points[..points.len() - 1];
+  }
+
+  if verbs.is_empty() {
+    return true;
+  }
+
+  if is_concave_by_sign(points) {
+    return false;
+  }
+
+  let mut contours = 0;
+  let mut needs_close = false;
+  let mut state = Convexicator::new();
+  let mut index = 0;
+
+  for verb in verbs {
+    let count = match verb {
+      PathVerb::Move | PathVerb::Line => 1,
+      PathVerb::Quad => 2,
+      PathVerb::Cubic => 3,
+      PathVerb::Close => 0,
+    };
+    let segment = &points[index.min(points.len())..(index + count).min(points.len())];
+
+    if contours == 0 {
+      if *verb == PathVerb::Move {
+        state.set_move_point(segment[0]);
+      } else {
+        contours += 1;
+        needs_close = true;
+      }
+    }
+
+    if contours == 1 {
+      if matches!(verb, PathVerb::Close | PathVerb::Move) {
+        if !state.close() {
+          return false;
+        }
+        needs_close = false;
+        contours += 1;
+      } else if !segment.iter().all(|point| state.add_point(*point)) {
+        return false;
+      }
+    } else if *verb != PathVerb::Move {
+      return false;
+    }
+
+    index += count;
+  }
+
+  if needs_close && !state.close() {
+    return false;
+  }
+
+  state.first_direction_known || state.reversals < 3
+}

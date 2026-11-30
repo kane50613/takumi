@@ -1,7 +1,9 @@
 use std::{collections::HashMap, mem, rc::Rc, sync::Arc};
 
-pub use takumi_core::layout::measure::{MeasuredNode, MeasuredTextRun};
-pub use takumi_core::layout::needs::RenderNeeds;
+pub use takumi_core::layout::{
+  measure::{MeasuredNode, MeasuredTextRun},
+  needs::RenderNeeds,
+};
 #[cfg(feature = "pages")]
 use takumi_core::{
   layout::page_sizes::PageSizer,

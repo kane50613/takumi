@@ -1,10 +1,13 @@
 use std::{
   fmt,
+  hash::{Hash, Hasher},
   ops::{Deref, DerefMut, Mul, MulAssign},
 };
 
+#[cfg(feature = "svg")]
+use crate::geometry::Point;
+use crate::math::{NEARLY_ZERO, eq_f32, hash_f32};
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
-use tiny_skia::Transform as TinyTransform;
 
 use crate::style::{
   Angle, Animatable, Color, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
@@ -96,7 +99,7 @@ impl Animatable for Transform {
 // | b d y |
 // | 0 0 1 |
 /// An affine transform matrix, representing a combination of translation, rotation, scaling, and skewing.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Affine {
   /// Horizontal scaling / cosine of rotation
   pub a: f32,
@@ -112,28 +115,22 @@ pub struct Affine {
   pub y: f32,
 }
 
-impl From<Affine> for TinyTransform {
-  fn from(transform: Affine) -> Self {
-    TinyTransform::from_row(
-      transform.a,
-      transform.b,
-      transform.c,
-      transform.d,
-      transform.x,
-      transform.y,
-    )
+impl PartialEq for Affine {
+  fn eq(&self, other: &Self) -> bool {
+    self
+      .to_cols_array()
+      .into_iter()
+      .zip(other.to_cols_array())
+      .all(|(a, b)| eq_f32(a, b))
   }
 }
 
-impl From<TinyTransform> for Affine {
-  fn from(transform: TinyTransform) -> Self {
-    Self {
-      a: transform.sx,
-      b: transform.ky,
-      c: transform.kx,
-      d: transform.sy,
-      x: transform.tx,
-      y: transform.ty,
+impl Eq for Affine {}
+
+impl Hash for Affine {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    for value in self.to_cols_array() {
+      hash_f32(value, state);
     }
   }
 }
@@ -141,26 +138,39 @@ impl From<TinyTransform> for Affine {
 impl Mul<Affine> for Affine {
   type Output = Affine;
 
+  /// `SkMatrix::setConcat`: `self` after `rhs`, the scale-and-translate case in floats and the
+  /// rest through `muladdmul`'s doubles.
   fn mul(self, rhs: Affine) -> Self::Output {
-    // A factor that only rounds the linear part is skipped, but never a translation, which a
-    // large scale on the other factor could make visible.
-    let is_noop = |factor: Self| factor.x == 0.0 && factor.y == 0.0 && factor.is_identity();
-
-    if is_noop(self) {
+    if self == Affine::IDENTITY {
       return rhs;
     }
 
-    if is_noop(rhs) {
+    if rhs == Affine::IDENTITY {
       return self;
     }
 
+    if self.b == 0.0 && self.c == 0.0 && rhs.b == 0.0 && rhs.c == 0.0 {
+      return Affine {
+        a: self.a * rhs.a,
+        b: 0.0,
+        c: 0.0,
+        d: self.d * rhs.d,
+        x: self.a * rhs.x + self.x,
+        y: self.d * rhs.y + self.y,
+      };
+    }
+
+    let mul_add_mul = |a: f32, b: f32, c: f32, d: f32| {
+      (f64::from(a) * f64::from(b) + f64::from(c) * f64::from(d)) as f32
+    };
+
     Affine {
-      a: self.a * rhs.a + self.c * rhs.b,
-      b: self.b * rhs.a + self.d * rhs.b,
-      c: self.a * rhs.c + self.c * rhs.d,
-      d: self.b * rhs.c + self.d * rhs.d,
-      x: self.a * rhs.x + self.c * rhs.y + self.x,
-      y: self.b * rhs.x + self.d * rhs.y + self.y,
+      a: mul_add_mul(self.a, rhs.a, self.c, rhs.b),
+      b: mul_add_mul(self.b, rhs.a, self.d, rhs.b),
+      c: mul_add_mul(self.a, rhs.c, self.c, rhs.d),
+      d: mul_add_mul(self.b, rhs.c, self.d, rhs.d),
+      x: mul_add_mul(self.a, rhs.x, self.c, rhs.y) + self.x,
+      y: mul_add_mul(self.b, rhs.x, self.d, rhs.y) + self.y,
     }
   }
 }
@@ -176,17 +186,20 @@ impl Affine {
   /// which `is_invertible` rejects, so it still reaches the paint it transforms.
   #[cfg(feature = "svg")]
   pub(crate) fn is_renderable(self) -> bool {
-    let (scale_x, scale_y) = self.row_scales();
+    let Point {
+      x: scale_x,
+      y: scale_y,
+    } = self.row_scales();
 
     self.to_cols_array().iter().all(|entry| entry.is_finite())
       && scale_x > f32::EPSILON
       && scale_y > f32::EPSILON
   }
 
-  /// The length of each row of the linear part, as tiny-skia's `Transform::get_scale` has them.
+  /// The length of each row of the linear part, the scale the transform gives each axis.
   #[cfg(feature = "svg")]
-  pub(crate) fn row_scales(self) -> (f32, f32) {
-    (self.a.hypot(self.c), self.b.hypot(self.d))
+  pub fn row_scales(self) -> Point<f32> {
+    Point::new(self.a.hypot(self.c), self.b.hypot(self.d))
   }
 
   /// The scale Blink's `LayoutSVGShape::StrokeWidthForMarkerUnits` divides a non-scaling stroke by:
@@ -198,22 +211,26 @@ impl Affine {
     ((x * x + y * y) / 2.0).sqrt()
   }
 
-  /// Blink's `AffineTransform::Inverse` where `IsInvertible` holds: a normal determinant.
+  /// Blink's `AffineTransform::Inverse` where `IsInvertible` holds: a normal determinant. It
+  /// divides in double precision as Blink does. Approximate: the result rounds to `f32`, so a scale
+  /// times its inverse can miss one by an ulp, and the determinant is tested after an `f32` cast
+  /// where Blink tests the double.
   #[cfg(feature = "svg")]
   pub(crate) fn normal_inverse(self) -> Option<Self> {
-    let det = self.determinant();
+    let [a, b, c, d, x, y] = [self.a, self.b, self.c, self.d, self.x, self.y].map(f64::from);
+    let det = a * d - b * c;
 
-    if !det.is_normal() {
+    if !(det as f32).is_normal() {
       return None;
     }
 
     Some(Self {
-      a: self.d / det,
-      b: -self.b / det,
-      c: -self.c / det,
-      d: self.a / det,
-      x: (self.c * self.y - self.d * self.x) / det,
-      y: (self.b * self.x - self.a * self.y) / det,
+      a: (d / det) as f32,
+      b: (-b / det) as f32,
+      c: (-c / det) as f32,
+      d: (a / det) as f32,
+      x: ((c * y - d * x) / det) as f32,
+      y: ((b * x - a * y) / det) as f32,
     })
   }
 
@@ -257,37 +274,10 @@ impl Affine {
       && (self.d - 1.0).abs() < 1e-8
   }
 
-  /// Creates a new rotation transform, exact at whole quarter turns as Chromium's
-  /// [`gfx::SinCosDegrees`](https://source.chromium.org/chromium/chromium/src/+/main:ui/gfx/geometry/sin_cos_degrees.h)
-  /// makes it.
+  /// Creates a new rotation transform, as gfx's `Transform::Rotate` takes the angle's
+  /// [`Angle::sin_cos_degrees`].
   pub fn rotation(angle: Angle) -> Self {
-    let degrees = angle.normalized();
-    let quarter_turns = degrees / 90.0;
-
-    if quarter_turns.fract() != 0.0 {
-      return Self::rotation_radians(degrees.to_radians());
-    }
-
-    let (sin, cos) = match quarter_turns.rem_euclid(4.0) as u8 {
-      0 => (0.0, 1.0),
-      1 => (1.0, 0.0),
-      2 => (0.0, -1.0),
-      _ => (-1.0, 0.0),
-    };
-
-    Self {
-      a: cos,
-      b: sin,
-      c: -sin,
-      d: cos,
-      x: 0.0,
-      y: 0.0,
-    }
-  }
-
-  /// Creates a new rotation transform from an angle in radians
-  pub(crate) fn rotation_radians(radians: f32) -> Self {
-    let (sin, cos) = radians.sin_cos();
+    let (sin, cos) = angle.sin_cos_degrees();
 
     Self {
       a: cos,
@@ -323,8 +313,8 @@ impl Affine {
   /// Transforms a point by the transform
   #[inline(always)]
   pub fn transform_point(self, x: f32, y: f32) -> (f32, f32) {
-    // Fast path: If the transform is only a translation, we can just add the translation to the point
-    if self.only_translation() {
+    // Exact, as Skia's type mask is, so a skew too small for `only_translation` still applies.
+    if self.a == 1.0 && self.b == 0.0 && self.c == 0.0 && self.d == 1.0 {
       return (x + self.x, y + self.y);
     }
 
@@ -345,10 +335,11 @@ impl Affine {
     (self.a.hypot(self.b), self.c.hypot(self.d))
   }
 
-  /// Creates a new skew transform
+  /// Creates a new skew transform, as gfx's `Transform::Skew` takes `TanDegrees` of each angle in
+  /// double precision.
   pub(crate) fn skew(x: Angle, y: Angle) -> Self {
-    let tanx = x.normalized().to_radians().tan();
-    let tany = y.normalized().to_radians().tan();
+    let tan_degrees = |angle: Angle| f64::from(*angle).to_radians().tan() as f32;
+    let (tanx, tany) = (tan_degrees(x), tan_degrees(y));
 
     Self {
       a: 1.0,
@@ -389,6 +380,56 @@ impl Affine {
       x: (self.d * self.x - self.c * self.y) * -inv_det,
       y: (self.b * self.x - self.a * self.y) * inv_det,
     })
+  }
+
+  /// `SkMatrix::invert`: the inverse through doubles, none where the determinant is
+  /// nearly zero or the inverse leaves the finite range.
+  pub fn skia_invert(self) -> Option<Self> {
+    let Affine { a, b, c, d, x, y } = self;
+
+    if self == Affine::IDENTITY {
+      return Some(self);
+    }
+
+    let inverse = if b == 0.0 && c == 0.0 {
+      let inv_x = 1.0 / a;
+      let inv_y = 1.0 / d;
+
+      Affine {
+        a: inv_x,
+        b: 0.0,
+        c: 0.0,
+        d: inv_y,
+        x: -x * inv_x,
+        y: -y * inv_y,
+      }
+    } else {
+      let det = f64::from(a) * f64::from(d) - f64::from(c) * f64::from(b);
+
+      if (det as f32).abs() <= NEARLY_ZERO * NEARLY_ZERO * NEARLY_ZERO {
+        return None;
+      }
+
+      let inv_det = 1.0 / det;
+      let cross_scale = |p: f32, q: f32, r: f32, s: f32| {
+        ((f64::from(p) * f64::from(q) - f64::from(r) * f64::from(s)) * inv_det) as f32
+      };
+
+      Affine {
+        a: (f64::from(d) * inv_det) as f32,
+        b: (-f64::from(b) * inv_det) as f32,
+        c: (-f64::from(c) * inv_det) as f32,
+        d: (f64::from(a) * inv_det) as f32,
+        x: cross_scale(c, y, d, x),
+        y: cross_scale(b, x, a, y),
+      }
+    };
+
+    inverse
+      .to_cols_array()
+      .iter()
+      .all(|value| value.is_finite())
+      .then_some(inverse)
   }
 
   /// The transforms composed left to right into an [`Affine`].
@@ -724,6 +765,55 @@ mod tests {
   use crate::viewport::Viewport;
 
   #[cfg(feature = "svg")]
+  #[test]
+  fn a_scale_and_its_normal_inverse_multiply_back_to_identity() {
+    let scale = Affine::scale(0.2, 0.2);
+    let inverse = scale.normal_inverse().expect("a scale inverts");
+
+    assert_eq!(
+      (scale * inverse).to_cols_array(),
+      Affine::IDENTITY.to_cols_array()
+    );
+  }
+
+  #[test]
+  fn a_zero_scale_has_no_skia_inverse() {
+    assert_eq!(Affine::scale(0.0, 1.0).skia_invert(), None);
+    assert_eq!(
+      Affine {
+        a: 1e-30,
+        x: 1e30,
+        ..Affine::IDENTITY
+      }
+      .skia_invert(),
+      None
+    );
+  }
+
+  #[test]
+  fn concatenating_sums_the_products_in_doubles_as_skia_does() {
+    let first = -1.048_f32;
+    let second = -0.52_f32;
+    let first_rhs = 0.177_f32;
+    let second_rhs = 0.416_f32;
+    let left = Affine {
+      a: first,
+      c: second,
+      ..Affine::IDENTITY
+    };
+    let right = Affine {
+      a: first_rhs,
+      b: second_rhs,
+      ..Affine::IDENTITY
+    };
+    let doubles =
+      (f64::from(first) * f64::from(first_rhs) + f64::from(second) * f64::from(second_rhs)) as f32;
+
+    assert_ne!(doubles, first * first_rhs + second * second_rhs);
+    assert_eq!((left * right).a, doubles);
+  }
+
+  #[cfg(feature = "svg")]
   fn svg_matrix(text: &str) -> Option<[f32; 6]> {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, Some(100))))
@@ -881,6 +971,23 @@ mod tests {
         (cos, sin, -sin, cos),
         "{degrees}deg"
       );
+    }
+  }
+
+  /// gfx's `SinCosDegrees` and `TanDegrees` read the specified degrees in double precision.
+  #[test]
+  fn rotation_and_skew_read_the_specified_degrees() {
+    for degrees in [30.0_f32, 400.0, -330.0, 1000.5, 98765.4] {
+      let radians = f64::from(degrees).to_radians();
+      let rotation = Affine::rotation(Angle::new(degrees));
+      let skew = Affine::skew(Angle::new(degrees), Angle::zero());
+
+      assert_eq!(
+        (rotation.a, rotation.b),
+        (radians.cos() as f32, radians.sin() as f32),
+        "{degrees}deg"
+      );
+      assert_eq!(skew.c, radians.tan() as f32, "{degrees}deg");
     }
   }
 

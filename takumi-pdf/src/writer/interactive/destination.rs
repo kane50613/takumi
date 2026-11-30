@@ -5,17 +5,18 @@
 //! from a link. To achieve this, you can use destinations, which are associated with a page
 //! and a specific location on that page.
 
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::{
+  hash::{Hash, Hasher},
+  sync::Arc,
+};
 
 use pdf_writer::{Obj, Ref};
-use tiny_skia_path::Transform;
+use takumi_core::geometry::Point;
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::error::WriterResult;
-use crate::writer::geom::Point;
-use crate::writer::interchange::tagging::TagId;
-use crate::writer::serialize::SerializeContext;
+use crate::writer::{
+  chunk_container::ChunkContainer, error::WriterResult, interchange::tagging::TagId,
+  page::page_root_transform, serialize::SerializeContext,
+};
 
 /// The type of destination.
 #[derive(Hash)]
@@ -40,7 +41,7 @@ impl Destination {
 #[derive(Debug)]
 struct XyzDestRepr {
   page_index: usize,
-  point: Point,
+  point: Point<f32>,
   /// The structure element the destination targets, if the caller tagged one.
   /// PDF/UA-2 requires an in-document destination to name a structure element
   /// rather than a page position.
@@ -81,7 +82,7 @@ impl XyzDestination {
   /// Create a new XYZ destination. `page_index` should be the index (i.e. number) of the
   /// target page, and point indicates the specific location on that page that should be
   /// targeted. If the `page_index` is out of range, export will panic.
-  pub fn new(page_index: usize, point: Point) -> Self {
+  pub fn new(page_index: usize, point: Point<f32>) -> Self {
     Self(Arc::new(XyzDestRepr {
       page_index,
       point,
@@ -115,12 +116,8 @@ impl XyzDestination {
     };
 
     let page_ref = page_info.ref_();
-    let page_size = page_info.size().height();
-
-    let mut mapped_point = self.0.point.to_tsp();
-    // Convert to PDF coordinates
-    let invert_transform = Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, page_size);
-    invert_transform.map_point(&mut mapped_point);
+    let (x, y) =
+      page_root_transform(page_info.size().height).transform_point(self.0.point.x, self.0.point.y);
 
     let mut destination = chunk_container
       .non_stream
@@ -131,6 +128,6 @@ impl XyzDestination {
       Some(struct_ref) => destination.item(struct_ref),
       None => destination.item(page_ref),
     };
-    destination.xyz(mapped_point.x, mapped_point.y, None);
+    destination.xyz(x, y, None);
   }
 }

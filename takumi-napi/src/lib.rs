@@ -47,8 +47,8 @@ use takumi_bindings_common::{
   source_cache::{ParsedSource, SourceCache, SourceKind},
   stylesheet,
 };
-use takumi_core::html::{FromHtmlOptions, parse_html};
 use takumi_core::{
+  html::{FromHtmlOptions, parse_html},
   layout::node::Node,
   resources::font::{FontResource, Fonts},
   style::{CssSource, KeyframesRule, StyleSheet},

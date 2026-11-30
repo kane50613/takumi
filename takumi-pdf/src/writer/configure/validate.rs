@@ -26,16 +26,17 @@
 use std::fmt::Debug;
 
 use pdf_writer::types::OutputIntentSubtype;
-use xmp_writer::XmpWriter;
-use xmp_writer::pdfa::PdfAExtSchemasWriter;
+use xmp_writer::{XmpWriter, pdfa::PdfAExtSchemasWriter};
 
-use crate::options::XmpSchema;
-use crate::writer::configure::PdfVersion;
-use crate::writer::interchange::embed::EmbedError;
-use crate::writer::interchange::metadata::write_custom_schemas;
-use crate::writer::surface::Location;
-use crate::writer::text::Font;
-use crate::writer::text::GlyphId;
+use crate::{
+  options::XmpSchema,
+  writer::{
+    configure::PdfVersion,
+    interchange::{embed::EmbedError, metadata::write_custom_schemas},
+    surface::Location,
+    text::{Font, GlyphId},
+  },
+};
 
 /// An error that occurred during validation/
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

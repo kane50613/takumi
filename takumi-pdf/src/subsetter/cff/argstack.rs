@@ -1,6 +1,4 @@
-use crate::subsetter::Error::CFFError;
-use crate::subsetter::Result;
-use crate::subsetter::cff::number::Number;
+use crate::subsetter::{Error::CFFError, Result, cff::number::Number};
 
 const MAX_OPERANDS_LEN: usize = 48;
 

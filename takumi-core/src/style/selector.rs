@@ -16,25 +16,23 @@ use selectors::parser::{
   SelectorImpl as SelectorImplTrait, SelectorList,
 };
 
-use crate::style::ContainerQuery;
 #[cfg(feature = "font-face")]
 use crate::style::font_face_rule::FontFaceRule;
 pub use crate::style::media_query::MediaQueryList;
-use crate::style::{
-  DeclarationOrigin, IgnoredDeclaration, IgnoredReason, PageName, PropertySyntax,
-  page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
-};
-use crate::viewport::Viewport;
 use crate::{
   Xxh3HashSet,
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   keyframes::parse_keyframe_prelude,
   matching::RuleIndex,
   style::{
-    BreakpointOverrides, FromCssStr, KeyframeRule, KeyframesRule, Length, RawDeclaration,
+    BreakpointOverrides, ContainerQuery, DeclarationOrigin, FromCssStr, IgnoredDeclaration,
+    IgnoredReason, KeyframeRule, KeyframesRule, Length, PageName, PropertySyntax, RawDeclaration,
     RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock, ThemeKeyframes, expand_apply,
-    is_reserved_custom_ident, supports::parse_supports_condition,
+    is_reserved_custom_ident,
+    page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
+    supports::parse_supports_condition,
   },
+  viewport::Viewport,
 };
 
 /// A registered custom property from an `@property` rule.

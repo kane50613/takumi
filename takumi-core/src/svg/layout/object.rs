@@ -8,14 +8,12 @@ use std::sync::Arc;
 use crate::svg::filter::SvgFilter;
 use crate::{
   geometry::{PathCommand, Point, Rect, Size},
+  paint::SpreadMethod,
   resources::{
-    image::{
-      SvgGradient, SvgGradientStop, SvgImageData, SvgLineCap, SvgLineJoin, SvgOp, SvgOpPaint,
-      SvgSpreadMethod,
-    },
+    image::{SvgGradient, SvgGradientStop, SvgImageData, SvgOp, SvgOpPaint},
     svg_size::ViewBox,
   },
-  style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
+  style::{Affine, BlendMode, Color, ImageScalingAlgorithm, LineCap, LineJoin},
 };
 
 use super::view_box::PreserveAspectRatio;
@@ -94,8 +92,8 @@ impl Container {
   /// A container that fills `rect` with black, the root of the clip path of a viewport.
   pub(super) fn filled_rectangle(rect: Rect<f32>) -> Option<Self> {
     let outline = PathCommand::normalize(&PathCommand::rectangle(
-      rect.x(),
-      rect.y(),
+      rect.left,
+      rect.top,
       rect.width(),
       rect.height(),
     ))?;
@@ -115,6 +113,7 @@ impl Container {
       stroke_first: false,
       anti_alias: true,
       abs_transform: Affine::IDENTITY,
+      rectangle: false,
     })));
     root.finish();
     Some(root)
@@ -324,7 +323,7 @@ impl Paint {
       Self::Gradient(gradient) => gradient.to_op(),
       Self::Pattern(pattern) => SvgOpPaint::Pattern {
         ops: tile_ops(&pattern.root),
-        transform: pattern.transform * Affine::translation(pattern.rect.x(), pattern.rect.y()),
+        transform: pattern.transform * Affine::translation(pattern.rect.left, pattern.rect.top),
         width: pattern.rect.width(),
         height: pattern.rect.height(),
       },
@@ -338,7 +337,7 @@ pub(super) struct GradientPaint {
   pub(super) geometry: GradientGeometry,
   pub(super) units: Units,
   pub(super) transform: Affine,
-  pub(super) spread: SvgSpreadMethod,
+  pub(super) spread: SpreadMethod,
   pub(super) stops: Vec<SvgGradientStop>,
 }
 
@@ -420,8 +419,8 @@ pub(super) struct Stroke {
   pub(super) opacity: f32,
   pub(super) width: f32,
   pub(super) miter_limit: f32,
-  pub(super) cap: SvgLineCap,
-  pub(super) join: SvgLineJoin,
+  pub(super) cap: LineCap,
+  pub(super) join: LineJoin,
   pub(super) dash: Option<Rc<(Vec<f32>, f32)>>,
   pub(super) context: Option<ContextSource>,
   /// The transform and bounds of the user space a non-scaling stroke's paint settles in, while it
@@ -442,6 +441,9 @@ pub(super) struct Shape {
   pub(super) anti_alias: bool,
   /// The transform from the shape's space to the canvas.
   pub(super) abs_transform: Affine,
+  /// Whether the outline is a `rect` without radii, Blink's `GeometryType::kRectangle`, which it
+  /// fills as a rect rather than a path.
+  pub(super) rectangle: bool,
 }
 
 /// Blink's `LayoutSVGImage`: a bitmap or a nested SVG over its natural size.

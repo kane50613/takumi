@@ -365,8 +365,11 @@ impl Paginated {
 mod tests {
   use std::rc::Rc;
 
-  use takumi_core::html::{FromHtmlOptions, from_html};
-  use takumi_core::{Cache, scene::PagedScene};
+  use takumi_core::{
+    Cache,
+    html::{FromHtmlOptions, from_html},
+    scene::PagedScene,
+  };
 
   use super::*;
   use crate::{

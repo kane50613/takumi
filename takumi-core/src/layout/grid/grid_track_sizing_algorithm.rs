@@ -4,7 +4,6 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use crate::sort_key::sort_by;
 use crate::{
   layout::{
     content_alignment::{ContentAlignment, ContentDistribution, ContentPosition},
@@ -17,7 +16,7 @@ use crate::{
     logical_rect::{AvailableLogicalSize, LogicalSize},
   },
   layout_unit::LayoutUnit,
-  sort_key::sort_by_key,
+  sort_key::{sort_by, sort_by_key},
 };
 
 /// Blink's `GridItemContributionType`.

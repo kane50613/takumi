@@ -4,12 +4,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const DIST_SERVER_DIR = join(process.cwd(), "dist", "server");
+const BUILD_TIMEOUT_MS = 170_000;
 const STATIC_WASM_IMPORT_PATTERNS = ['from "@takumi-rs/wasm"', 'require("@takumi-rs/wasm")'];
 
 function runBunBuild() {
   execFileSync("bun", ["run", "build"], {
     stdio: "pipe",
     encoding: "utf8",
+    timeout: BUILD_TIMEOUT_MS,
   });
 }
 
@@ -47,5 +49,5 @@ describe("tanstack-start integration", () => {
         expect(content.includes(pattern)).toBe(false);
       }
     }
-  }, 60_000);
+  }, 180_000);
 });

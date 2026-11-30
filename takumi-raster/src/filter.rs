@@ -1,22 +1,26 @@
 use std::iter::successors;
 
+use crate::pixmap::{Pixmap, PixmapMut};
 use smallvec::SmallVec;
 #[cfg(feature = "svg")]
-use takumi_core::{Error, resources::image::apply_svg_filter, style::FilterReference};
+use takumi_core::{Error, style::FilterReference};
 use takumi_core::{
   filter::{ColorMatrix, ColorMatrixChain},
-  geometry::{Point, Size},
+  geometry::{CoverageMask, Point, Size},
   paint::compose_transfer_table,
 };
-use tiny_skia::{IntSize, Pixmap, PixmapMut, PixmapPaint, Transform as TinyTransform};
 
+#[cfg(feature = "svg")]
+use crate::svg::apply_svg_filter;
 use crate::{
-  BlurType, BorderProperties, Canvas, Placement, RenderContext, Result, SizedShadow,
+  BlurType, BorderProperties, Canvas, PaintSource, Placement, RenderContext, Result, SizedShadow,
   apply_blur_alpha_bytes, apply_blur_rgba_bytes,
-  canvas::demultiply_rgba_in_place,
+  canvas::{blit_paint_source_translation, demultiply_rgba_in_place},
   checked_area, mul_div_255, render_mask,
   resources::image_buffer::premultiply_pixel,
-  style::{Affine, Color, Filter, FilterCategory, SizingContext, TransferChannel, TransferTable},
+  style::{
+    Affine, BlendMode, Color, Filter, FilterCategory, SizingContext, TransferChannel, TransferTable,
+  },
 };
 
 /// Filter prepared for batch execution
@@ -287,19 +291,15 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
     match filter.categorize() {
       FilterCategory::Pixel(f) => pending_pixel_filters.push(f),
       FilterCategory::Complex(f) => {
-        apply_batched_pixel_filters(
-          bytemuck::cast_slice_mut(pixmap.pixels_mut()),
-          &pending_pixel_filters,
-        );
+        apply_batched_pixel_filters(pixmap.data_mut(), &pending_pixel_filters);
         pending_pixel_filters.clear();
 
         match f {
           Filter::Blur(blur) => {
             let width = pixmap.width();
             let height = pixmap.height();
-            let raw: &mut [u8] = bytemuck::cast_slice_mut(pixmap.pixels_mut());
             apply_blur_rgba_bytes(
-              raw,
+              pixmap.data_mut(),
               width,
               height,
               blur.to_px(sizing, 1.0),
@@ -314,8 +314,6 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
             let shadow = SizedShadow::from_text_shadow(drop_shadow, sizing, current_color, size);
             apply_drop_shadow_filter(pixmap, &shadow)?;
           }
-          // Runs the SVG filter pipeline; `apply_svg_filter` hands the
-          // layer over without a base64 / data-URI roundtrip.
           #[cfg(feature = "svg")]
           Filter::Reference(reference) => {
             let (width, height) = (pixmap.width(), pixmap.height());
@@ -336,10 +334,7 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
     }
   }
 
-  apply_batched_pixel_filters(
-    bytemuck::cast_slice_mut(pixmap.pixels_mut()),
-    &pending_pixel_filters,
-  );
+  apply_batched_pixel_filters(pixmap.data_mut(), &pending_pixel_filters);
 
   Ok(())
 }
@@ -373,8 +368,10 @@ impl Backdrop {
     let mut paths = Vec::new();
     border.append_mask_commands(&mut paths, layout_size, Point::ZERO);
 
-    let (mask_data, placement) =
-      render_mask(&paths, Some(transform), None, Some(canvas.viewport()));
+    let CoverageMask {
+      alpha: mask_data,
+      placement,
+    } = render_mask(&paths, Some(transform), None, Some(canvas.viewport()));
 
     if placement.width == 0 || placement.height == 0 {
       return Ok(None);
@@ -399,7 +396,7 @@ impl Backdrop {
       return Ok(None);
     };
     let Some(mut backdrop_pixmap) =
-      PixmapMut::from_bytes(&mut padded.raw, padded.width, padded.height)
+      PixmapMut::from_bytes(&mut padded.raw, Size::new(padded.width, padded.height))
     else {
       return Ok(None);
     };
@@ -419,7 +416,7 @@ impl Backdrop {
       .max(0) as usize;
     let visible_width = x_end.saturating_sub(x_start);
 
-    let Some(size) = IntSize::from_wh(region.width, region.height) else {
+    let Some(size) = Pixmap::checked_size(region.width, region.height) else {
       return Ok(None);
     };
     let Some(len) = checked_area(region.width, region.height, 4) else {
@@ -468,12 +465,14 @@ impl Backdrop {
     let viewport = canvas.viewport();
 
     canvas.with_pixmap(|pixmap| {
-      pixmap.draw_pixmap(
-        self.origin.x - viewport.origin.x,
-        self.origin.y - viewport.origin.y,
-        self.image.as_ref(),
-        &PixmapPaint::default(),
-        TinyTransform::identity(),
+      blit_paint_source_translation(
+        &mut pixmap.as_mut(),
+        PaintSource::Pixmap(self.image.as_ref()),
+        Point {
+          x: (self.origin.x - viewport.origin.x) as f32,
+          y: (self.origin.y - viewport.origin.y) as f32,
+        },
+        BlendMode::Normal,
         None,
       );
     });
@@ -497,9 +496,7 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
   let shadow_rgb = [sr, sg, sb];
   let source_pixels = pixmap.as_ref().pixels();
   let Some(source_bounds) =
-    find_nonzero_bounds(source_pixels, canvas_width, canvas_height, |pixel| {
-      pixel.alpha()
-    })
+    find_nonzero_bounds(source_pixels, canvas_width, canvas_height, |pixel| pixel[3])
   else {
     return Ok(());
   };
@@ -524,7 +521,7 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
     let src_row = (source_bounds.top as u32 + y) as usize * canvas_width as usize;
     let dst_row = (y + padding) as usize * shadow_width as usize + padding as usize;
     for x in 0..source_bounds.width {
-      let alpha = source_pixels[src_row + (source_bounds.left as u32 + x) as usize].alpha();
+      let alpha = source_pixels[src_row + (source_bounds.left as u32 + x) as usize][3];
       shadow_alpha[dst_row + x as usize] = mul_div_255(sa, alpha);
     }
   }
@@ -550,7 +547,7 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
     return Ok(());
   }
 
-  let canvas_data: &mut [u8] = bytemuck::cast_slice_mut(pixmap.pixels_mut());
+  let canvas_data = pixmap.data_mut();
   for y in start_y..end_y {
     let shadow_y = (y - dest_top) as u32;
     for x in start_x..end_x {
@@ -572,8 +569,7 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
 
 #[cfg(test)]
 mod tests {
-  use crate::Bitmap;
-  use tiny_skia::PixmapMut;
+  use crate::{Bitmap, pixmap::PixmapMut};
 
   use super::*;
   use crate::{
@@ -668,7 +664,7 @@ mod tests {
       .build();
     let width = image.width();
     let height = image.height();
-    let mut pixmap = PixmapMut::from_bytes(image.as_raw_mut(), width, height).unwrap();
+    let mut pixmap = PixmapMut::from_bytes(image.as_raw_mut(), Size::new(width, height)).unwrap();
     apply_filters_to_pixmap(&mut pixmap, &sizing, Color::black(), filters.iter())?;
 
     let pixel = image.get_pixel(0, 0);
@@ -710,7 +706,7 @@ mod tests {
     let mut image = Bitmap::new(16, 16);
     let width = image.width();
     let height = image.height();
-    let mut pixmap = PixmapMut::from_bytes(image.as_raw_mut(), width, height).unwrap();
+    let mut pixmap = PixmapMut::from_bytes(image.as_raw_mut(), Size::new(width, height)).unwrap();
 
     let shadow = SizedShadow {
       offset_x: 1.0,

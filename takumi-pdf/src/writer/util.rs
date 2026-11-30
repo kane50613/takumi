@@ -1,16 +1,21 @@
-use std::any::Any;
-use std::fmt;
-use std::fmt::Debug;
-use std::hash::{Hash, Hasher};
-use std::ops::Deref;
+use std::{
+  any::Any,
+  fmt,
+  fmt::Debug,
+  hash::{Hash, Hasher},
+  ops::Deref,
+};
 
-use crate::writer::geom::Rect;
-use crate::writer::graphics::paint::Stroke;
 use base64::Engine;
 pub(crate) use deferred::*;
 use pdf_writer::Name;
 use siphasher::sip128::{Hasher128, SipHasher13};
-use tiny_skia_path::Path;
+use takumi_core::{
+  geometry::Rect,
+  path::{Path, Stroke as PathStroke},
+};
+
+use crate::writer::graphics::paint::Stroke;
 
 pub(crate) trait NameExt {
   fn to_pdf_name(&self) -> Name<'_>;
@@ -28,14 +33,26 @@ impl NameExt for &str {
   }
 }
 
-pub(crate) fn calculate_stroke_bbox(stroke: &Stroke, path: &Path) -> Option<Rect> {
-  let stroke = stroke.clone().into_tiny_skia();
+/// The bounds of `stroke` along `path`, its solid outline joined with its dashes' outline.
+pub(crate) fn calculate_stroke_bbox(stroke: &Stroke, path: &Path) -> Option<Rect<f32>> {
+  let undashed = PathStroke {
+    dash: None,
+    ..stroke.outline.clone()
+  };
+  let solid = path.stroke(&undashed, 1.0)?.compute_tight_bounds()?;
 
-  if let Some(stroked_path) = path.stroke(&stroke, 1.0) {
-    return Some(Rect::from_tsp(stroked_path.compute_tight_bounds()?));
+  if stroke.outline.dash.is_none() {
+    return Some(solid);
   }
 
-  None
+  // A dash's square cap can pass a corner the solid outline bevels, and the viewer dashes it.
+  match path
+    .stroke(&stroke.outline, 1.0)
+    .and_then(|dashed| dashed.compute_tight_bounds())
+  {
+    Some(dashed) => solid.join(&dashed),
+    None => Some(solid),
+  }
 }
 
 pub(crate) struct Prehashed<T: ?Sized> {
@@ -195,9 +212,10 @@ mod deferred {
 
 #[cfg(test)]
 pub(crate) mod test_utils {
-  use std::path::PathBuf;
-  use std::sync::Arc;
-  use std::sync::LazyLock;
+  use std::{
+    path::PathBuf,
+    sync::{Arc, LazyLock},
+  };
 
   use crate::writer::Data;
 
@@ -215,4 +233,53 @@ pub(crate) mod test_utils {
     NOTO_COLOR_EMOJI_COLR,
     FONT_PATH.join("NotoColorEmoji.COLR.subset.ttf")
   );
+}
+
+#[cfg(test)]
+mod tests {
+  use takumi_core::{
+    path::{PathBuilder, StrokeDash},
+    style::{LineCap, LineJoin},
+  };
+
+  use crate::writer::{graphics::color::luma, num::NormalizedF32};
+
+  use super::*;
+
+  #[test]
+  fn a_dashed_stroke_is_bounded_by_its_whole_outline() {
+    let mut builder = PathBuilder::new();
+
+    builder.move_to(0.0, 0.0);
+    builder.line_to(100.0, 0.0);
+
+    let path = builder.finish().unwrap();
+    let mut stroke = Stroke::solid(luma::Color::black().into(), NormalizedF32::ONE, 1.0);
+
+    stroke.outline.dash = StrokeDash::new(vec![5.0, 95.0], 0.0);
+
+    let bounds = calculate_stroke_bbox(&stroke, &path).unwrap();
+
+    assert_eq!((bounds.left, bounds.right), (0.0, 100.0));
+  }
+
+  #[test]
+  fn a_square_capped_dash_past_a_bevel_widens_the_bounds() {
+    let mut builder = PathBuilder::new();
+
+    builder.move_to(0.0, 0.0);
+    builder.line_to(100.0, 0.0);
+    builder.line_to(0.0, 10.0);
+
+    let path = builder.finish().unwrap();
+    let mut stroke = Stroke::solid(luma::Color::black().into(), NormalizedF32::ONE, 10.0);
+
+    stroke.outline.line_cap = LineCap::Square;
+    stroke.outline.line_join = LineJoin::Bevel;
+    stroke.outline.dash = StrokeDash::new(vec![99.0, 1000.0], 0.0);
+
+    let bounds = calculate_stroke_bbox(&stroke, &path).unwrap();
+
+    assert_eq!(bounds.right, 104.0);
+  }
 }

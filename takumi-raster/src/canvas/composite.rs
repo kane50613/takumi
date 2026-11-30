@@ -1,13 +1,13 @@
 use std::ops::Range;
 
+use crate::pixmap::PixmapMut;
 use takumi_core::geometry::{Point, Size};
-use tiny_skia::PixmapMut;
 
 use super::{
   MASK_RUN, MaskSamplingOptions, MaskView, PaintSource, SamplingFootprint,
   blit::{OverlayBounds, apply_mask_row, blend_row_masked, composite_run_over},
   mask::MaskRow,
-  paint_source::{ResolvedSource, ScaledRows, sample_paint_source},
+  paint_source::{ResolvedSource, ScaledRows, interpolate_with_footprint},
   whole_pixel_translation,
 };
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
   blend::{blend_premultiplied_pixel, scale_premultiplied_pixel},
   mul_div_255,
   resources::image_buffer::composite_premultiplied_over_row,
-  style::{Affine, BlendMode, ImageScalingAlgorithm},
+  style::{Affine, BlendMode, ImageScalingAlgorithm, math::div_255},
 };
 
 #[derive(Clone, Copy)]
@@ -86,7 +86,7 @@ pub(super) fn constant(
   let Some(region) = DestRegion::new(Size::new(pixmap.width(), pixmap.height()), placement) else {
     return;
   };
-  let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(pixmap.pixels_mut());
+  let pixels = pixmap.pixels_mut();
   if mode == BlendMode::Normal {
     match combined_mask {
       None => constant_normal(pixels, mask, color, region),
@@ -165,12 +165,49 @@ fn constant_full_over(dst: &mut [[u8; 4]; MASK_RUN], color: [u8; 4]) {
 /// `color` scaled by `mask` over `dst`, both at most a [`MASK_RUN`] long.
 #[inline(always)]
 fn constant_over(dst: &mut [[u8; 4]], mask: &[u8], color: [u8; 4]) {
+  if let (Ok(run), Ok(alphas)) = (
+    <&mut [[u8; 4]; MASK_RUN]>::try_from(&mut *dst),
+    <&[u8; MASK_RUN]>::try_from(mask),
+  ) {
+    return constant_run_over(run, alphas, color);
+  }
+
   composite_run_over(
     dst,
     mask
       .iter()
       .map(|&alpha| scale_premultiplied_pixel(color, alpha)),
   );
+}
+
+/// [`constant_over`] on a whole run, [`scale_premultiplied_pixel`] then
+/// [`composite_premultiplied_over_row`] one channel plane at a time in 16-bit lanes, which
+/// vectorizes.
+#[inline(always)]
+fn constant_run_over(dst: &mut [[u8; 4]; MASK_RUN], mask: &[u8; MASK_RUN], color: [u8; 4]) {
+  let div = |v: u16| u16::from(div_255(v));
+  let below: [[u16; MASK_RUN]; 4] =
+    std::array::from_fn(|channel| std::array::from_fn(|pixel| u16::from(dst[pixel][channel])));
+  let source: [[u16; MASK_RUN]; 4] = std::array::from_fn(|channel| {
+    std::array::from_fn(|pixel| div(u16::from(color[channel]) * u16::from(mask[pixel])))
+  });
+  let out: [[u16; MASK_RUN]; 4] = std::array::from_fn(|channel| {
+    std::array::from_fn(|pixel| {
+      let alpha = source[3][pixel];
+      let below_alpha = below[3][pixel];
+      let over = (source[channel][pixel] + div(below[channel][pixel] * (255 - alpha))).min(255);
+      let keep = u16::from(alpha == 0).wrapping_neg();
+      let replace = u16::from(alpha != 0 && below_alpha == 0).wrapping_neg();
+
+      (below[channel][pixel] & keep)
+        | (source[channel][pixel] & replace)
+        | (over & !(keep | replace))
+    })
+  });
+
+  for (pixel, slot) in dst.iter_mut().enumerate() {
+    *slot = std::array::from_fn(|channel| out[channel][pixel] as u8);
+  }
 }
 
 /// [`constant_general`]'s normal-mode source-over under `clip`, a run of pixels at a time.
@@ -280,8 +317,8 @@ fn try_translation_blit(
   let bounds = region.bounds;
   let source_width = source_pixmap.width() as i32;
   let source_height = source_pixmap.height() as i32;
-  let source_pixels: &[[u8; 4]] = bytemuck::cast_slice(source_pixmap.pixels());
-  let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(pixmap.pixels_mut());
+  let source_pixels = source_pixmap.pixels();
+  let pixels = pixmap.pixels_mut();
   let sample_dx = sample_offset.x as i32;
   let sample_dy = sample_offset.y as i32;
   // The destination columns whose source column lies inside the source.
@@ -354,7 +391,7 @@ fn source_general(
     return;
   }
 
-  let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(pixmap.pixels_mut());
+  let pixels = pixmap.pixels_mut();
 
   PixelSampler {
     resolved,
@@ -415,7 +452,7 @@ impl PixelSampler<'_> {
         let sampled = if mask_alpha == 0 {
           None
         } else {
-          sample_paint_source(self.resolved, self.algorithm, sample_x, sample_y, footprint)
+          interpolate_with_footprint(self.resolved, self.algorithm, sample_x, sample_y, footprint)
         };
 
         sample_x += self.transform.a;
@@ -446,7 +483,7 @@ fn source_scaled_rows(
   let bounds = region.bounds;
   let mut row = vec![[0u8; 4]; region.span()];
   let mut clip_alphas = vec![0u8; region.span()];
-  let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(pixmap.pixels_mut());
+  let pixels = pixmap.pixels_mut();
 
   for dest_y in bounds.y_min..bounds.y_max {
     let combined_row = options
@@ -507,24 +544,23 @@ fn blend_sampled(
 
 #[cfg(test)]
 mod scaled_rows_tests {
-  use tiny_skia::{Pixmap, PremultipliedColorU8};
+  use crate::pixmap::Pixmap;
 
   use super::*;
   use crate::style::ImageScalingAlgorithm;
 
   fn source() -> Pixmap {
-    let mut source = Pixmap::new(7, 5).unwrap();
+    let mut source = Pixmap::new(Size::new(7, 5)).unwrap();
 
     for (i, pixel) in source.pixels_mut().iter_mut().enumerate() {
       let alpha = [255u8, 200, 90, 0, 255][i % 5];
       let channel = |k: usize| ((i * 37 + k * 11) % 256) as u8;
-      *pixel = PremultipliedColorU8::from_rgba(
+      *pixel = [
         channel(1).min(alpha),
         channel(2).min(alpha),
         channel(3).min(alpha),
         alpha,
-      )
-      .unwrap();
+      ];
     }
 
     source
@@ -532,10 +568,10 @@ mod scaled_rows_tests {
 
   fn render(scaled: bool, transform: Affine, mode: BlendMode) -> Vec<u8> {
     let source = source();
-    let mut canvas = Pixmap::new(40, 30).unwrap();
+    let mut canvas = Pixmap::new(Size::new(40, 30)).unwrap();
 
     for (i, pixel) in canvas.pixels_mut().iter_mut().enumerate() {
-      *pixel = PremultipliedColorU8::from_rgba(0, (i % 100) as u8, 20, 120).unwrap();
+      *pixel = [0, (i % 100) as u8, 20, 120];
     }
 
     let mask: Vec<u8> = (0..36 * 26)
@@ -580,7 +616,7 @@ mod scaled_rows_tests {
       .unwrap();
       source_scaled_rows(&mut pixmap, &mask, &rows, &options, region);
     } else {
-      let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(pixmap.pixels_mut());
+      let pixels = pixmap.pixels_mut();
       PixelSampler {
         resolved: PaintSource::Pixmap(source.as_ref()).resolve(),
         transform,
@@ -633,16 +669,11 @@ mod scaled_rows_tests {
 
 #[cfg(test)]
 mod tests {
+  use crate::pixmap::{Mask, Pixmap};
   use takumi_core::geometry::{Point, Size};
-  use tiny_skia::{IntSize, Mask};
 
   use super::{DestRegion, MaskView, constant_clipped, constant_general, constant_normal};
-  use crate::{Placement, style::BlendMode};
-
-  /// Bytes from a fixed hash of `index`, so every run sees the same noise.
-  fn noise(index: usize, salt: u32) -> u8 {
-    ((index as u32 ^ salt).wrapping_mul(2_654_435_761) >> 13) as u8
-  }
+  use crate::{Placement, canvas::noise, style::BlendMode};
 
   /// Coverage that runs empty or full, as glyph and clip masks do.
   fn coverage(index: usize, salt: u32) -> u8 {
@@ -658,7 +689,7 @@ mod tests {
     let canvas = Size::new(23, 17);
     let clip = Mask::from_vec(
       (0..20 * 15).map(|index| coverage(index, 7)).collect(),
-      IntSize::from_wh(20, 15).unwrap(),
+      Pixmap::checked_size(20, 15).unwrap(),
     )
     .unwrap();
 

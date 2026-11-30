@@ -1,38 +1,45 @@
-use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::num::NonZeroU16;
-use std::rc::Rc;
-use std::sync::Arc;
+use std::{
+  cell::{OnceCell, RefCell},
+  collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+  num::NonZeroU16,
+  rc::Rc,
+  sync::Arc,
+};
 
 use indexmap::IndexMap;
-use pdf_writer::types::{StructRole, StructRole2};
-use pdf_writer::writers::{OutputIntent, StructTreeRoot};
-use pdf_writer::{Chunk, Content, Finish, Limits, Name, Obj, Pdf, Ref, Settings, Str, TextStr};
+use pdf_writer::{
+  Chunk, Content, Finish, Limits, Name, Obj, Pdf, Ref, Settings, Str, TextStr,
+  types::{StructRole, StructRole2},
+  writers::{OutputIntent, StructTreeRoot},
+};
 use rustc_hash::FxHashMap;
+use takumi_core::geometry::Size;
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::color::{CieBasedColorSpace, DeviceColorSpace};
-use crate::writer::configure::{Configuration, PdfVersion, ValidationError, Validators};
-use crate::writer::error::{LimitError, WriterError, WriterResult};
-use crate::writer::geom::Size;
-use crate::writer::graphics::color::{ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb};
-use crate::writer::graphics::icc::ICCBasedColorSpace;
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
-use crate::writer::interactive::destination::XyzDestination;
-use crate::writer::interchange::embed::EmbeddedFile;
-use crate::writer::interchange::outline::Outline;
-use crate::writer::interchange::tagging::{
-  AnnotationIdentifier, PageTagIdentifier, TagId, TagTree,
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  color::{CieBasedColorSpace, DeviceColorSpace},
+  configure::{Configuration, PdfVersion, ValidationError, Validators},
+  error::{LimitError, WriterError, WriterResult},
+  graphics::{
+    color::{ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb},
+    icc::ICCBasedColorSpace,
+  },
+  interactive::destination::XyzDestination,
+  interchange::{
+    embed::EmbeddedFile,
+    outline::Outline,
+    tagging::{AnnotationIdentifier, PageTagIdentifier, TagId, TagTree},
+  },
+  object_stream::ObjectStreams,
+  page::InternalPage,
+  resource,
+  resource::{Resource, Resourceable},
+  surface::{Location, Surface},
+  text::{Font, FontContainer, FontIdentifier, GlyphId},
+  util::{NameExt, SipHashable},
 };
-use crate::writer::object_stream::ObjectStreams;
-use crate::writer::page::InternalPage;
-use crate::writer::resource;
-use crate::writer::resource::{Resource, Resourceable};
-use crate::writer::surface::{Location, Surface};
-use crate::writer::text::GlyphId;
-use crate::writer::text::{Font, FontContainer, FontIdentifier};
-use crate::writer::util::{NameExt, SipHashable};
 
 const STR_LEN: usize = 32767;
 const NAME_LEN: usize = 127;
@@ -108,9 +115,7 @@ pub struct SerializeSettings {
   /// Written as `/Producer` and `pdf:Producer`, whether or not the document
   /// carries metadata.
   pub producer: String,
-  /// A function that should be used to render SVG glyphs. If you don't need this, yu can
-  /// just use the default function which doesn't render them at all. If you do want this, it
-  /// is recommended that you use the function provided by the `krilla-svg` crate.
+  /// Draws an SVG glyph. The default draws nothing.
   pub render_svg_glyph_fn: RenderSvgGlyphFn,
 }
 
@@ -150,7 +155,7 @@ impl Default for SerializeSettings {
 
 pub(crate) struct PageInfo {
   ref_: Ref,
-  surface_size: Size,
+  surface_size: Size<f32>,
   annotations: Vec<(Ref, OnceCell<Ref>)>,
 }
 
@@ -159,7 +164,7 @@ impl PageInfo {
     self.ref_
   }
 
-  pub(crate) fn size(&self) -> Size {
+  pub(crate) fn size(&self) -> Size<f32> {
     self.surface_size
   }
 

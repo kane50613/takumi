@@ -1,57 +1,55 @@
 //! A low-level abstraction over a single content stream.
 
-use std::cell::RefCell;
-use std::collections::HashSet;
-use std::rc::Rc;
-use std::slice;
-use std::sync::Arc;
+use std::{cell::RefCell, collections::HashSet, rc::Rc, slice, sync::Arc};
 
 use float_cmp::approx_eq;
-use pdf_writer::types::TextRenderingMode;
-use pdf_writer::{Content, Finish, Name, Str, TextStr};
-use tiny_skia_path::{Path, PathSegment, PathVerb};
-
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::color::rgb;
-use crate::writer::configure::ValidationError;
+use pdf_writer::{Content, Finish, Name, Str, TextStr, types::TextRenderingMode};
 #[cfg(feature = "images")]
-use crate::writer::geom::Size;
-use crate::writer::geom::{Point, Rect, Transform};
-use crate::writer::graphics::color::{Color, ColorSpace};
-use crate::writer::graphics::graphics_state::{ExtGState, GraphicsStates};
+use takumi_core::geometry::Size;
+use takumi_core::{
+  geometry::{PathCommand, Point, Rect},
+  path::{Path, PathVerb},
+  style::{Affine, FillRule, LineCap, LineJoin},
+};
+
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
-use crate::writer::graphics::mask::Mask;
-use crate::writer::graphics::paint::{
-  Fill, FillRule, InnerPaint, LineCap, LineJoin, Paint, Stroke,
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  color::rgb,
+  configure::ValidationError,
+  geom::{UNIT_RECT, expand},
+  graphics::{
+    color::{Color, ColorSpace},
+    graphics_state::{ExtGState, GraphicsStates},
+    mask::Mask,
+    paint::{Fill, InnerPaint, PDF_MITER_LIMIT, Paint, Stroke, line_cap_style, line_join_style},
+    shading_function::{GradientProperties, GradientPropertiesExt, ShadingFunction},
+    shading_pattern::ShadingPattern,
+    tiling_pattern::TilingPattern,
+    xobject::XObject,
+  },
+  interchange::tagging::ContentTag,
+  num::NormalizedF32,
+  resource,
+  resource::{Resource, ResourceDictionaryBuilder},
+  serialize::{MaybeDeviceColorSpace, SerializeContext},
+  stream::Stream,
+  text::{
+    Font, FontContainer, FontIdentifier, Glyph, GlyphId, PDF_UNITS_PER_EM, PdfFont,
+    group::{GlyphGroup, GlyphGrouper, GlyphSpan, GlyphSpanner, use_text_spanner},
+    type3::ColoredGlyph,
+  },
+  util::{NameExt, calculate_stroke_bbox},
 };
-use crate::writer::graphics::shading_function::{
-  GradientProperties, GradientPropertiesExt, ShadingFunction,
-};
-use crate::writer::graphics::shading_pattern::ShadingPattern;
-use crate::writer::graphics::tiling_pattern::TilingPattern;
-use crate::writer::graphics::xobject::XObject;
-use crate::writer::interchange::tagging::ContentTag;
-use crate::writer::num::NormalizedF32;
-use crate::writer::resource;
-use crate::writer::resource::{Resource, ResourceDictionaryBuilder};
-use crate::writer::serialize::{MaybeDeviceColorSpace, SerializeContext};
-use crate::writer::stream::Stream;
-use crate::writer::text::group::{
-  GlyphGroup, GlyphGrouper, GlyphSpan, GlyphSpanner, use_text_spanner,
-};
-use crate::writer::text::type3::ColoredGlyph;
-use crate::writer::text::{Font, FontContainer, FontIdentifier, PDF_UNITS_PER_EM, PdfFont};
-use crate::writer::text::{Glyph, GlyphId};
-use crate::writer::util::{NameExt, calculate_stroke_bbox};
 
 pub(crate) struct ContentBuilder {
   rd_builder: ResourceDictionaryBuilder,
   content: Content,
   validation_errors: HashSet<ValidationError>,
-  root_transform: Transform,
+  root_transform: Affine,
   graphics_states: GraphicsStates,
-  bbox: Option<Rect>,
+  bbox: Option<Rect<f32>>,
   uses_mask: bool,
   // Calculating the bbox of text is expensive, so we should avoid doing it if not needed.
   // The only time we really need it is if we are currently inside of an XObject, where we
@@ -72,11 +70,7 @@ enum ContentColorSpace {
 }
 
 impl ContentBuilder {
-  pub(crate) fn new(
-    root_transform: Transform,
-    bbox_important: bool,
-    sc: &SerializeContext,
-  ) -> Self {
+  pub(crate) fn new(root_transform: Affine, bbox_important: bool, sc: &SerializeContext) -> Self {
     Self {
       rd_builder: ResourceDictionaryBuilder::new(),
       validation_errors: HashSet::new(),
@@ -107,7 +101,7 @@ impl ContentBuilder {
 
     Stream::new(
       buf.into_vec(),
-      self.bbox.unwrap_or_else(Rect::unit),
+      self.bbox.unwrap_or(UNIT_RECT),
       self.validation_errors.into_iter().collect(),
       self.rd_builder.finish(),
       self.uses_mask,
@@ -150,15 +144,15 @@ impl ContentBuilder {
     self.active_marked_content = false;
   }
 
-  pub(crate) fn concat_transform(&mut self, transform: &Transform) {
+  pub(crate) fn concat_transform(&mut self, transform: &Affine) {
     self.graphics_states.transform(*transform);
   }
 
-  fn cur_transform_with_root_transform(&self) -> Transform {
-    self.root_transform.pre_concat(self.cur_transform())
+  fn cur_transform_with_root_transform(&self) -> Affine {
+    self.root_transform * self.cur_transform()
   }
 
-  pub(crate) fn cur_transform(&self) -> Transform {
+  pub(crate) fn cur_transform(&self) -> Affine {
     self.graphics_states.cur().transform()
   }
 
@@ -177,10 +171,10 @@ impl ContentBuilder {
     }
   }
 
-  pub(crate) fn expand_bbox(&mut self, new_bbox: Rect) {
+  pub(crate) fn expand_bbox(&mut self, new_bbox: Rect<f32>) {
     let new_bbox = self.graphics_states.transform_bbox(new_bbox);
     if let Some(bbox) = &mut self.bbox {
-      bbox.expand(&new_bbox);
+      expand(bbox, &new_bbox);
     } else {
       self.bbox = Some(new_bbox);
     }
@@ -203,15 +197,15 @@ impl ContentBuilder {
     // Zero-size geometry, don't draw.
     if bounds.width() == 0.0
       && bounds.height() == 0.0
-      && stroke.is_none_or(|stroke| stroke.width == 0.0 || stroke.line_cap != LineCap::Round)
+      && stroke.is_none_or(|stroke| {
+        stroke.outline.width == 0.0 || stroke.outline.line_cap != LineCap::Round
+      })
     {
       return;
     }
 
     // See issue 199.
-    let is_line = path.verbs().len() == 2
-      && path.verbs()[0] == PathVerb::Move
-      && path.verbs()[1] == PathVerb::Line;
+    let is_line = matches!(path.verbs(), [PathVerb::Move, PathVerb::Line]);
     let dont_fill = bounds.width() == 0.0 || bounds.height() == 0.0 || is_line;
 
     if dont_fill {
@@ -231,16 +225,16 @@ impl ContentBuilder {
 
     let stroke_bbox = |stroke: &Stroke| {
       if calculate_bbox(matches!(&stroke.paint.0, InnerPaint::Color(_))) {
-        calculate_stroke_bbox(stroke, path).unwrap_or(Rect::from_tsp(bounds))
+        calculate_stroke_bbox(stroke, path).unwrap_or(bounds)
       } else {
-        Rect::from_tsp(bounds)
+        bounds
       }
     };
 
     let fill_prep = |sb: &mut ContentBuilder, fill: &Fill| {
       let has_pattern = matches!(fill.paint.0, InnerPaint::Pattern(_));
       let fill_opacity = fill.opacity;
-      sb.expand_bbox(Rect::from_tsp(bounds));
+      sb.expand_bbox(bounds);
 
       // PDF viewers don't show patterns with fill/stroke opacities consistently.
       // Because of this, the opacity is accounted for in the pattern itself.
@@ -249,7 +243,7 @@ impl ContentBuilder {
       }
     };
 
-    let stroke_prep = |sb: &mut ContentBuilder, stroke: &Stroke, stroke_bbox: Rect| {
+    let stroke_prep = |sb: &mut ContentBuilder, stroke: &Stroke, stroke_bbox: Rect<f32>| {
       let is_pattern = matches!(stroke.paint.0, InnerPaint::Pattern(_));
       let stroke_opacity = stroke.opacity;
       sb.expand_bbox(stroke_bbox);
@@ -265,7 +259,7 @@ impl ContentBuilder {
                    chunk_container: &mut ChunkContainer,
                    fill: &Fill| {
       let fill_rule = fill.rule;
-      sb.content_set_fill_properties(Rect::from_tsp(bounds), fill, sc, chunk_container);
+      sb.content_set_fill_properties(bounds, fill, sc, chunk_container);
       sb.content_draw_path(path.segments());
 
       match fill_rule {
@@ -278,7 +272,7 @@ impl ContentBuilder {
                      sc: &mut SerializeContext,
                      chunk_container: &mut ChunkContainer,
                      stroke: &Stroke,
-                     stroke_bbox: Rect| {
+                     stroke_bbox: Rect<f32>| {
       sb.content_set_stroke_properties(stroke_bbox, stroke, sc, chunk_container);
       sb.content_draw_path(path.segments());
       sb.content.stroke();
@@ -289,9 +283,9 @@ impl ContentBuilder {
                           chunk_container: &mut ChunkContainer,
                           fill: &Fill,
                           stroke: &Stroke,
-                          stroke_bbox: Rect| {
+                          stroke_bbox: Rect<f32>| {
       let fill_rule = fill.rule;
-      sb.content_set_fill_properties(Rect::from_tsp(bounds), fill, sc, chunk_container);
+      sb.content_set_fill_properties(bounds, fill, sc, chunk_container);
       sb.content_set_stroke_properties(stroke_bbox, stroke, sc, chunk_container);
       sb.content_draw_path(path.segments());
 
@@ -351,7 +345,7 @@ impl ContentBuilder {
     self.content_save_state();
     match path
       .clone()
-      .transform(self.cur_transform_with_root_transform().to_tsp())
+      .transform(self.cur_transform_with_root_transform())
     {
       Some(path) => self.content_draw_path(path.segments()),
       // A transform that overflows the path leaves nothing inside the clip.
@@ -375,7 +369,7 @@ impl ContentBuilder {
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn draw_glyphs(
     &mut self,
-    start: Point,
+    start: Point<f32>,
     sc: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
     fill: Option<&Fill>,
@@ -407,7 +401,7 @@ impl ContentBuilder {
         sb.expand_bbox(bbox);
         bbox
       } else {
-        Rect::unit()
+        UNIT_RECT
       };
 
       sb.content_set_fill_properties(bbox, fill, sc, chunk_container)
@@ -423,7 +417,7 @@ impl ContentBuilder {
         sb.expand_bbox(bbox);
         bbox
       } else {
-        Rect::unit()
+        UNIT_RECT
       };
 
       sb.content_set_stroke_properties(bbox, stroke, sc, chunk_container);
@@ -538,7 +532,7 @@ impl ContentBuilder {
     self.content.set_font(font_name.to_pdf_name(), size);
     self
       .content
-      .set_text_matrix(Transform::from_row(1.0, 0.0, 0.0, -1.0, *cur_x, cur_y).to_pdf_transform());
+      .set_text_matrix([1.0, 0.0, 0.0, -1.0, *cur_x, cur_y]);
 
     for glyph in glyphs {
       if glyph.glyph_id() == GlyphId::new(0)
@@ -946,17 +940,23 @@ impl ContentBuilder {
   pub(crate) fn draw_image(
     &mut self,
     image: Image,
-    size: Size,
+    size: Size<f32>,
     sc: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
   ) {
     self.apply_isolated_op(
       |sb, _, _| {
         // Scale the image from 1x1 to the actual dimensions.
-        let transform =
-          Transform::from_row(size.width(), 0.0, 0.0, -size.height(), 0.0, size.height());
+        let transform = Affine {
+          a: size.width,
+          b: 0.0,
+          c: 0.0,
+          d: -size.height,
+          x: 0.0,
+          y: size.height,
+        };
         sb.concat_transform(&transform);
-        sb.expand_bbox(Rect::unit());
+        sb.expand_bbox(UNIT_RECT);
       },
       move |sb, sc, chunk_container| {
         let image_name = sb.rd_builder.register_resource(resource::XObject::new(
@@ -1017,8 +1017,8 @@ impl ContentBuilder {
 
     let transform = self.cur_transform_with_root_transform();
 
-    if transform != Transform::identity() {
-      self.content.transform(transform.to_pdf_transform());
+    if transform != Affine::IDENTITY {
+      self.content.transform(transform.to_cols_array());
     }
 
     let state = self.graphics_states.cur().ext_g_state().clone();
@@ -1039,7 +1039,7 @@ impl ContentBuilder {
   #[allow(clippy::too_many_arguments)]
   fn content_set_fill_stroke_properties(
     &mut self,
-    bounds: Rect,
+    bounds: Rect<f32>,
     paint: &Paint,
     opacity: NormalizedF32,
     sc: &mut SerializeContext,
@@ -1047,14 +1047,13 @@ impl ContentBuilder {
     mut set_pattern_fn: impl FnMut(&mut Content, String),
     mut set_solid_fn: impl FnMut(&mut Content, ContentColorSpace, &Color),
   ) {
-    let pattern_transform = |transform: Transform| -> Transform {
-      transform.post_concat(self.cur_transform_with_root_transform())
-    };
+    let pattern_transform =
+      |transform: Affine| -> Affine { self.cur_transform_with_root_transform() * transform };
 
     let mut write_gradient = |gradient_props: GradientProperties,
                               sc: &mut SerializeContext,
                               chunk_container: &mut ChunkContainer,
-                              transform: Transform,
+                              transform: Affine,
                               content_builder: &mut ContentBuilder| {
       if let Some((color, opacity)) = gradient_props.single_stop_color() {
         // Write gradients with one stop as a solid color fill.
@@ -1073,9 +1072,7 @@ impl ContentBuilder {
 
         let shading_pattern = ShadingPattern::new(
           gradient_props,
-          content_builder
-            .cur_transform_with_root_transform()
-            .pre_concat(transform),
+          content_builder.cur_transform_with_root_transform() * transform,
         );
         let color_space = content_builder
           .rd_builder
@@ -1157,7 +1154,7 @@ impl ContentBuilder {
 
   fn content_set_fill_properties(
     &mut self,
-    bounds: Rect,
+    bounds: Rect<f32>,
     fill: &Fill,
     serializer_context: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
@@ -1198,7 +1195,7 @@ impl ContentBuilder {
 
   fn content_set_stroke_properties(
     &mut self,
-    bounds: Rect,
+    bounds: Rect<f32>,
     stroke: &Stroke,
     serializer_context: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
@@ -1238,32 +1235,34 @@ impl ContentBuilder {
 
     // Only write if they don't correspond to the default values as defined in the
     // PDF specification.
-    if stroke.width != 1.0 {
-      self.content.set_line_width(stroke.width);
+    if stroke.outline.width != 1.0 {
+      self.content.set_line_width(stroke.outline.width);
     }
 
-    if stroke.miter_limit != 10.0 {
-      self.content.set_miter_limit(stroke.miter_limit);
+    if stroke.outline.miter_limit != PDF_MITER_LIMIT {
+      self.content.set_miter_limit(stroke.outline.miter_limit);
     }
 
-    if stroke.line_cap != LineCap::Butt {
-      self.content.set_line_cap(stroke.line_cap.to_pdf_line_cap());
-    }
-
-    if stroke.line_join != LineJoin::Miter {
+    if stroke.outline.line_cap != LineCap::Butt {
       self
         .content
-        .set_line_join(stroke.line_join.to_pdf_line_join());
+        .set_line_cap(line_cap_style(stroke.outline.line_cap));
     }
 
-    if let Some(stroke_dash) = &stroke.dash {
+    if stroke.outline.line_join != LineJoin::Miter {
       self
         .content
-        .set_dash_pattern(stroke_dash.array.iter().copied(), stroke_dash.offset);
+        .set_line_join(line_join_style(stroke.outline.line_join));
+    }
+
+    if let Some(dash) = &stroke.outline.dash {
+      self
+        .content
+        .set_dash_pattern(dash.intervals().iter().copied(), dash.phase());
     }
   }
 
-  fn content_draw_path(&mut self, path_data: impl Iterator<Item = PathSegment>) {
+  fn content_draw_path(&mut self, path_data: impl Iterator<Item = PathCommand>) {
     // Taken from resvg
     fn calc(n1: f32, n2: f32) -> f32 {
       (n1 + n2 * 2.0) / 3.0
@@ -1281,15 +1280,15 @@ impl ContentBuilder {
       };
 
       match operation {
-        PathSegment::MoveTo(p) => {
+        PathCommand::MoveTo(p) => {
           self.content.move_to(p.x, p.y);
           p_prev = Some(p);
         }
-        PathSegment::LineTo(p) => {
+        PathCommand::LineTo(p) => {
           self.content.line_to(p.x, p.y);
           p_prev = Some(p);
         }
-        PathSegment::QuadTo(p1, p2) => {
+        PathCommand::QuadTo(p1, p2) => {
           // Since PDF doesn't support quad curves, we need to convert them into
           // cubic.
           let Some(prev) = p_prev else {
@@ -1305,11 +1304,11 @@ impl ContentBuilder {
           );
           p_prev = Some(p2);
         }
-        PathSegment::CubicTo(p1, p2, p3) => {
+        PathCommand::CubicTo(p1, p2, p3) => {
           self.content.cubic_to(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
           p_prev = Some(p3);
         }
-        PathSegment::Close => {
+        PathCommand::Close => {
           self.content.close_path();
         }
       };
@@ -1319,7 +1318,7 @@ impl ContentBuilder {
 
 /// One drawing operation of a simplified path.
 enum PathOp {
-  Segment(PathSegment),
+  Segment(PathCommand),
   /// An axis-aligned rectangle, which `re` writes in four numbers instead of
   /// four operators.
   Rect {
@@ -1336,11 +1335,11 @@ enum PathOp {
 /// point repeated, from the zero-radius arcs, and with the closing edge written
 /// out before the close. Neither paints anything. What is left of a rectangle is
 /// then four points, which `re` states in one operator.
-fn simplify_path(path_data: impl Iterator<Item = PathSegment>) -> Vec<PathOp> {
+fn simplify_path(path_data: impl Iterator<Item = PathCommand>) -> Vec<PathOp> {
   let mut out = Vec::new();
-  let mut subpath: Vec<PathSegment> = Vec::new();
+  let mut subpath: Vec<PathCommand> = Vec::new();
 
-  let flush = |subpath: &mut Vec<PathSegment>, out: &mut Vec<PathOp>, closed: bool| {
+  let flush = |subpath: &mut Vec<PathCommand>, out: &mut Vec<PathOp>, closed: bool| {
     // `re` appends a closed subpath, so it stands in for the close as well.
     if closed && let Some(rect) = as_rect(subpath) {
       subpath.clear();
@@ -1351,24 +1350,24 @@ fn simplify_path(path_data: impl Iterator<Item = PathSegment>) -> Vec<PathOp> {
     out.extend(subpath.drain(..).map(PathOp::Segment));
 
     if closed {
-      out.push(PathOp::Segment(PathSegment::Close));
+      out.push(PathOp::Segment(PathCommand::Close));
     }
   };
 
   for segment in path_data {
     match segment {
-      PathSegment::MoveTo(_) => {
+      PathCommand::MoveTo(_) => {
         flush(&mut subpath, &mut out, false);
         subpath.push(segment);
       }
       // A segment that goes nowhere. One right after the move stays until another segment
       // draws, since a round-capped stroke paints `m` then `l` to the same point as a dot but
       // paints nothing for a bare `m`.
-      PathSegment::LineTo(p)
+      PathCommand::LineTo(p)
         if subpath.len() > 1 && subpath.last().and_then(end_point) == Some(p) => {}
-      PathSegment::Close => {
+      PathCommand::Close => {
         // `h` draws the closing edge itself.
-        if let (Some(PathSegment::MoveTo(start)), Some(PathSegment::LineTo(last))) =
+        if let (Some(PathCommand::MoveTo(start)), Some(PathCommand::LineTo(last))) =
           (subpath.first().copied(), subpath.last().copied())
           && start == last
         {
@@ -1378,7 +1377,7 @@ fn simplify_path(path_data: impl Iterator<Item = PathSegment>) -> Vec<PathOp> {
         flush(&mut subpath, &mut out, true);
       }
       _ => {
-        if let [PathSegment::MoveTo(start), PathSegment::LineTo(end)] = subpath[..]
+        if let [PathCommand::MoveTo(start), PathCommand::LineTo(end)] = subpath[..]
           && start == end
         {
           subpath.pop();
@@ -1393,23 +1392,23 @@ fn simplify_path(path_data: impl Iterator<Item = PathSegment>) -> Vec<PathOp> {
   out
 }
 
-fn end_point(segment: &PathSegment) -> Option<tiny_skia_path::Point> {
+fn end_point(segment: &PathCommand) -> Option<Point<f32>> {
   match *segment {
-    PathSegment::MoveTo(p) | PathSegment::LineTo(p) => Some(p),
-    PathSegment::QuadTo(_, p) | PathSegment::CubicTo(_, _, p) => Some(p),
-    PathSegment::Close => None,
+    PathCommand::MoveTo(p) | PathCommand::LineTo(p) => Some(p),
+    PathCommand::QuadTo(_, p) | PathCommand::CubicTo(_, _, p) => Some(p),
+    PathCommand::Close => None,
   }
 }
 
 /// Matches a subpath that `re` traces point for point: a horizontal edge, then a
 /// vertical one, then a horizontal one back. Any other winding or start point
 /// stays as it is, so the fill rule and the dash phase cannot shift.
-fn as_rect(subpath: &[PathSegment]) -> Option<PathOp> {
+fn as_rect(subpath: &[PathCommand]) -> Option<PathOp> {
   let [
-    PathSegment::MoveTo(p0),
-    PathSegment::LineTo(p1),
-    PathSegment::LineTo(p2),
-    PathSegment::LineTo(p3),
+    PathCommand::MoveTo(p0),
+    PathCommand::LineTo(p1),
+    PathCommand::LineTo(p2),
+    PathCommand::LineTo(p3),
   ] = subpath
   else {
     return None;
@@ -1448,14 +1447,14 @@ fn closing_spacing(glyphs: &[impl Glyph], font: &Font, x: f32, size: f32) -> Opt
 
 // The font's bounding box at every glyph's origin: it can overestimate, but it covers every glyph
 // whatever the advances, which takumi's glyphs leave at zero and carry in their offsets instead.
-fn get_glyphs_bbox(glyphs: &[impl Glyph], x: f32, y: f32, size: f32, font: Font) -> Rect {
+fn get_glyphs_bbox(glyphs: &[impl Glyph], x: f32, y: f32, size: f32, font: Font) -> Rect<f32> {
   let (fl, ft, fr, fb) = font
     .bbox()
-    .transform(Transform::from_scale(
+    .transformed(Affine::scale(
       size / font.units_per_em(),
       -size / font.units_per_em(),
     ))
-    .map(|b| (b.left(), b.top(), b.right(), b.bottom()))
+    .map(|b| (b.left, b.top, b.right, b.bottom))
     .unwrap_or((0.0, 0.0, 1.0, 1.0));
   let (mut bl, mut bt, mut br, mut bb) = (x + fl, y + ft, x + fr, y + fb);
   let mut x = x;
@@ -1473,31 +1472,31 @@ fn get_glyphs_bbox(glyphs: &[impl Glyph], x: f32, y: f32, size: f32, font: Font)
     y -= glyph.y_advance(size);
   }
 
-  Rect::from_ltrb(bl, bt, br, bb).unwrap_or_else(Rect::unit)
+  Rect::from_ltrb(bl, bt, br, bb).unwrap_or(UNIT_RECT)
 }
 
 #[cfg(test)]
 mod tests {
   use super::{PathOp, simplify_path};
 
-  use tiny_skia_path::{PathSegment, Point};
+  use takumi_core::geometry::{PathCommand, Point};
 
-  fn line(x: f32, y: f32) -> PathSegment {
-    PathSegment::LineTo(Point::from_xy(x, y))
+  fn line(x: f32, y: f32) -> PathCommand {
+    PathCommand::LineTo(Point::new(x, y))
   }
 
-  fn start(x: f32, y: f32) -> PathSegment {
-    PathSegment::MoveTo(Point::from_xy(x, y))
+  fn start(x: f32, y: f32) -> PathCommand {
+    PathCommand::MoveTo(Point::new(x, y))
   }
 
-  fn describe(segments: Vec<PathSegment>) -> Vec<String> {
+  fn describe(segments: Vec<PathCommand>) -> Vec<String> {
     simplify_path(segments.into_iter())
       .into_iter()
       .map(|op| match op {
         PathOp::Rect { x, y, w, h } => format!("re {x} {y} {w} {h}"),
-        PathOp::Segment(PathSegment::MoveTo(p)) => format!("m {} {}", p.x, p.y),
-        PathOp::Segment(PathSegment::LineTo(p)) => format!("l {} {}", p.x, p.y),
-        PathOp::Segment(PathSegment::Close) => "h".to_string(),
+        PathOp::Segment(PathCommand::MoveTo(p)) => format!("m {} {}", p.x, p.y),
+        PathOp::Segment(PathCommand::LineTo(p)) => format!("l {} {}", p.x, p.y),
+        PathOp::Segment(PathCommand::Close) => "h".to_string(),
         PathOp::Segment(_) => "curve".to_string(),
       })
       .collect()
@@ -1514,7 +1513,7 @@ mod tests {
       line(36.0, 57.0),
       line(36.0, 57.0),
       line(36.0, 55.0),
-      PathSegment::Close,
+      PathCommand::Close,
     ];
 
     assert_eq!(describe(path), ["re 36 55 323 2"]);
@@ -1527,7 +1526,7 @@ mod tests {
       line(0.0, 10.0),
       line(20.0, 10.0),
       line(20.0, 0.0),
-      PathSegment::Close,
+      PathCommand::Close,
     ];
 
     assert_eq!(

@@ -11,7 +11,6 @@ use super::{
   outlines::Outlines,
   record::Recorder,
 };
-use crate::sort_key::sort_by;
 use crate::{
   context::RenderContext,
   error::{Error, Result},
@@ -32,6 +31,7 @@ use crate::{
   },
   resources::image::{ImageSource as LoadedImage, sniff_mime, to_data_url},
   scene::{NodePaint, Scene},
+  sort_key::sort_by,
   style::{Affine, BackgroundImage, Display, Filter, Isolation, TextAlign, ToCss},
 };
 use rustc_hash::FxHashMap;

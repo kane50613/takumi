@@ -17,13 +17,14 @@ impl Interjector<'_> {
 pub(crate) mod skrifa {
   use crate::subsetter::{MaxpData, Tag};
   use kurbo::{BezPath, CubicBez};
-  use skrifa::instance::{Location, LocationRef};
-  use skrifa::outline::{DrawSettings, OutlinePen};
-  use skrifa::prelude::Size;
-  use skrifa::{FontRef, GlyphId, MetadataProvider};
+  use skrifa::{
+    FontRef, GlyphId, MetadataProvider,
+    instance::{Location, LocationRef},
+    outline::{DrawSettings, OutlinePen},
+    prelude::Size,
+  };
   use takumi_core::resources::glyph::draw_outline;
-  use write_fonts::dump_table;
-  use write_fonts::tables::glyf::SimpleGlyph;
+  use write_fonts::{dump_table, tables::glyf::SimpleGlyph};
 
   pub(crate) struct SkrifaInterjector<'a> {
     font_ref: FontRef<'a>,

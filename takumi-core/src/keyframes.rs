@@ -6,8 +6,10 @@ use serde::{
   de::{self, MapAccess, SeqAccess, Visitor},
 };
 
-use crate::sort_key::sort_by;
-use crate::style::{KeyframeRule, KeyframesRule, StyleDeclarationBlock};
+use crate::{
+  sort_key::sort_by,
+  style::{KeyframeRule, KeyframesRule, StyleDeclarationBlock},
+};
 
 struct StageMap(Vec<(String, StyleDeclarationBlock)>);
 

@@ -18,12 +18,12 @@
 //! [`Document`]: crate::writer::Document
 //! [`Document::set_outline`]: crate::writer::Document::set_outline
 
-use pdf_writer::writers::OutlineItem;
-use pdf_writer::{Chunk, Finish, Name, Ref, TextStr};
+use pdf_writer::{Chunk, Finish, Name, Ref, TextStr, writers::OutlineItem};
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::interactive::destination::XyzDestination;
-use crate::writer::serialize::SerializeContext;
+use crate::writer::{
+  chunk_container::ChunkContainer, interactive::destination::XyzDestination,
+  serialize::SerializeContext,
+};
 
 /// An outline.
 ///

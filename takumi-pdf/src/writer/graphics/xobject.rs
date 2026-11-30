@@ -1,24 +1,26 @@
-use std::ops::DerefMut;
-use std::sync::Arc;
+use std::{ops::DerefMut, sync::Arc};
 
 use pdf_writer::{Finish, Name, Ref};
+use takumi_core::geometry::Rect;
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::ValidationError;
-use crate::writer::geom::Rect;
-use crate::writer::graphics::color::{DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb};
-use crate::writer::resource;
-use crate::writer::resource::{Resource, Resourceable};
-use crate::writer::serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext};
-use crate::writer::stream::{FilterStreamBuilder, Stream};
-use crate::writer::util::{NameExt, Prehashed};
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  configure::ValidationError,
+  geom::pdf_rect,
+  graphics::color::{DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb},
+  resource,
+  resource::{Resource, Resourceable},
+  serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
+  stream::{FilterStreamBuilder, Stream},
+  util::{NameExt, Prehashed},
+};
 
 #[derive(Debug, Hash, Eq, PartialEq)]
 struct Repr {
   stream: Stream,
   isolated: bool,
   transparency_group_color_space: bool,
-  custom_bbox: Option<Rect>,
+  custom_bbox: Option<Rect<f32>>,
 }
 
 #[derive(Debug, Hash, Clone, Eq, PartialEq)]
@@ -29,7 +31,7 @@ impl XObject {
     stream: Stream,
     isolated: bool,
     mut transparency_group_color_space: bool,
-    custom_bbox: Option<Rect>,
+    custom_bbox: Option<Rect<f32>>,
   ) -> Self {
     // In case a mask was invoked in the content stream, we _always_ create
     // a new transparency group. Please see <https://github.com/typst/typst/issues/5509>.
@@ -55,7 +57,7 @@ impl XObject {
     self.0.stream.is_empty()
   }
 
-  pub(crate) fn bbox(&self) -> Rect {
+  pub(crate) fn bbox(&self) -> Rect<f32> {
     self.0.custom_bbox.unwrap_or(self.0.stream.bbox)
   }
 }
@@ -108,13 +110,7 @@ impl Cacheable for XObject {
       sc,
       &mut chunk_container.non_stream.resource_dictionaries,
     );
-    x_object.bbox(
-      self
-        .0
-        .custom_bbox
-        .unwrap_or(self.0.stream.bbox)
-        .to_pdf_rect(),
-    );
+    x_object.bbox(pdf_rect(self.bbox()));
 
     if use_transparency_group {
       let mut group = x_object.group();

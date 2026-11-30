@@ -1163,12 +1163,14 @@ impl LogicalLineItems<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-  use crate::layout::{
-    inline::testing::{read_lines, render_tree, span},
-    node::Node,
-    tree::RenderNode,
+  use crate::{
+    layout::{
+      inline::testing::{read_lines, render_tree, span},
+      node::Node,
+      tree::RenderNode,
+    },
+    layout_unit::LayoutUnit,
   };
-  use crate::layout_unit::LayoutUnit;
 
   /// Each line's line-left offset, top, and inline size, then the text of its items.
   fn layout_lines(block: &RenderNode, available_width: f32) -> Vec<String> {

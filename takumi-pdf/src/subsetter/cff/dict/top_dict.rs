@@ -1,14 +1,17 @@
-use crate::subsetter::Error::SubsetError;
-use crate::subsetter::Result;
-use crate::subsetter::cff::dict::DictionaryParser;
-use crate::subsetter::cff::index::{create_index, parse_index};
-use crate::subsetter::cff::number::{Number, StringId};
-use crate::subsetter::cff::remapper::SidRemapper;
-use crate::subsetter::cff::{DUMMY_VALUE, Offsets};
-use crate::subsetter::read::Reader;
-use crate::subsetter::write::Writer;
-use std::array;
-use std::ops::Range;
+use crate::subsetter::{
+  Error::SubsetError,
+  Result,
+  cff::{
+    DUMMY_VALUE, Offsets,
+    dict::DictionaryParser,
+    index::{create_index, parse_index},
+    number::{Number, StringId},
+    remapper::SidRemapper,
+  },
+  read::Reader,
+  write::Writer,
+};
+use std::{array, ops::Range};
 
 // The parsing logic was adapted from ttf-parser.
 

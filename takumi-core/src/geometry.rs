@@ -1,14 +1,18 @@
 //! Transform geometry helpers shared across backends.
 
-use std::ops::{Add, Sub};
+use std::{
+  ops::{Add, Sub},
+  sync::Arc,
+};
 
 use kurbo::PathSeg;
-#[cfg(feature = "svg")]
-use tiny_skia::PathSegment;
-use tiny_skia::{Path, PathBuilder as TinyPathBuilder};
 use xxhash_rust::xxh3::Xxh3;
 
-use crate::{layout_unit::LayoutUnit, style::Affine};
+use crate::{
+  layout_unit::LayoutUnit,
+  path::{Path, PathBuilder as SkPathBuilder},
+  style::Affine,
+};
 
 /// The smallest difference between two layout values a browser can tell apart:
 /// Blink stores layout in 1/64px fixed point, so anything closer is one value
@@ -51,6 +55,61 @@ impl<T> Point<T> {
 impl Point<f32> {
   /// The origin.
   pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
+
+  /// Whether both coordinates are finite.
+  pub(crate) fn is_finite(self) -> bool {
+    self.x.is_finite() && self.y.is_finite()
+  }
+
+  /// `SkPoint::Length`: the distance from the origin, through doubles only where the floats
+  /// overflow.
+  pub fn length(self) -> f32 {
+    let squared = self.x * self.x + self.y * self.y;
+
+    if squared.is_finite() {
+      squared.sqrt()
+    } else {
+      (f64::from(self.x) * f64::from(self.x) + f64::from(self.y) * f64::from(self.y)).sqrt() as f32
+    }
+  }
+
+  /// Both coordinates times `factor`.
+  pub(crate) fn scale(self, factor: f32) -> Self {
+    Point::new(self.x * factor, self.y * factor)
+  }
+
+  /// Both coordinates negated.
+  pub(crate) fn negate(self) -> Self {
+    Point::new(-self.x, -self.y)
+  }
+
+  /// The dot product with `other`.
+  pub(crate) fn dot(self, other: Self) -> f32 {
+    self.x * other.x + self.y * other.y
+  }
+
+  /// The z component of the cross product with `other`.
+  pub(crate) fn cross(self, other: Self) -> f32 {
+    self.x * other.y - self.y * other.x
+  }
+
+  /// The squared distance from the origin.
+  pub(crate) fn length_squared(self) -> f32 {
+    self.x * self.x + self.y * self.y
+  }
+
+  /// The point `t` of the way from `self` to `other`.
+  pub fn lerp(self, other: Self, t: f32) -> Self {
+    Point::new(
+      self.x + (other.x - self.x) * t,
+      self.y + (other.y - self.y) * t,
+    )
+  }
+
+  /// `SkPoint::Distance`: how far `other` is.
+  pub fn distance(self, other: Self) -> f32 {
+    Point::new(self.x - other.x, self.y - other.y).length()
+  }
 }
 
 impl<U, T: Add<U>> Add<Point<U>> for Point<T> {
@@ -247,70 +306,9 @@ impl Rect<f32> {
   }
 }
 
-#[cfg(feature = "svg-raster")]
-impl Rect<f32> {
-  /// The pixels the rect covers under `transform`, none unless they have area: the floor of the
-  /// origin and the ceiling of the size, as tiny-skia's `NonZeroRect::to_int_rect` rounds.
-  pub(crate) fn pixel_bounds(&self, transform: Affine) -> Option<Rect<i32>> {
-    let bounds = self.transformed(transform).filter(Self::has_area)?;
-    let (left, top) = (bounds.left.floor() as i32, bounds.top.floor() as i32);
-
-    Some(Rect {
-      left,
-      top,
-      right: left.checked_add((bounds.width().ceil() as i32).max(1))?,
-      bottom: top.checked_add((bounds.height().ceil() as i32).max(1))?,
-    })
-  }
-}
-
-#[cfg(feature = "svg-raster")]
-impl Rect<i32> {
-  /// The rect at `x`, `y` of `width` by `height` pixels.
-  pub(crate) fn from_size(x: i32, y: i32, width: u32, height: u32) -> Self {
-    Self {
-      left: x,
-      top: y,
-      right: x.saturating_add_unsigned(width),
-      bottom: y.saturating_add_unsigned(height),
-    }
-  }
-
-  pub(crate) fn width(&self) -> u32 {
-    self.right.abs_diff(self.left)
-  }
-
-  pub(crate) fn height(&self) -> u32 {
-    self.bottom.abs_diff(self.top)
-  }
-
-  /// The pixels both rects cover, none when there are none.
-  pub(crate) fn intersection(&self, other: &Self) -> Option<Self> {
-    let rect = Self {
-      left: self.left.max(other.left),
-      top: self.top.max(other.top),
-      right: self.right.min(other.right),
-      bottom: self.bottom.min(other.bottom),
-    };
-
-    (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
-  }
-
-  /// The rect moved by `dx` and `dy`.
-  pub(crate) fn translated(&self, dx: i32, dy: i32) -> Self {
-    Self {
-      left: self.left.saturating_add(dx),
-      top: self.top.saturating_add(dy),
-      right: self.right.saturating_add(dx),
-      bottom: self.bottom.saturating_add(dy),
-    }
-  }
-}
-
-#[cfg(feature = "svg")]
 impl Rect<f32> {
   /// The rect between the edges, none unless it is finite and not inverted.
-  pub(crate) fn from_ltrb(left: f32, top: f32, right: f32, bottom: f32) -> Option<Self> {
+  pub fn from_ltrb(left: f32, top: f32, right: f32, bottom: f32) -> Option<Self> {
     let rect = Self {
       left,
       right,
@@ -325,29 +323,43 @@ impl Rect<f32> {
   }
 
   /// The rect at `x`, `y` of `width` by `height`, none unless it is finite and not inverted.
-  pub(crate) fn from_xywh(x: f32, y: f32, width: f32, height: f32) -> Option<Self> {
+  pub fn from_xywh(x: f32, y: f32, width: f32, height: f32) -> Option<Self> {
     Self::from_ltrb(x, y, width + x, height + y)
   }
 
-  /// [`Self::from_xywh`], but with both dimensions above zero.
-  pub(crate) fn positive_from_xywh(x: f32, y: f32, width: f32, height: f32) -> Option<Self> {
-    Self::from_xywh(x, y, width, height).filter(Self::has_area)
-  }
-
-  pub(crate) fn x(&self) -> f32 {
-    self.left
-  }
-
-  pub(crate) fn y(&self) -> f32 {
-    self.top
-  }
-
-  pub(crate) fn width(&self) -> f32 {
+  /// The distance between the left and right edges.
+  pub fn width(&self) -> f32 {
     self.right - self.left
   }
 
-  pub(crate) fn height(&self) -> f32 {
+  /// The distance between the top and bottom edges.
+  pub fn height(&self) -> f32 {
     self.bottom - self.top
+  }
+
+  /// `SkMatrix::mapRect`: the bounds of the corners under `transform`, none where not finite.
+  pub fn transformed(&self, transform: Affine) -> Option<Self> {
+    let corners = [
+      (self.left, self.top),
+      (self.right, self.top),
+      (self.right, self.bottom),
+      (self.left, self.bottom),
+    ]
+    .map(|(x, y)| {
+      let (x, y) = transform.transform_point(x, y);
+
+      Point::new(x, y)
+    });
+
+    Self::from_points(&corners)
+  }
+}
+
+#[cfg(feature = "svg")]
+impl Rect<f32> {
+  /// [`Self::from_xywh`], but with both dimensions above zero.
+  pub(crate) fn positive_from_xywh(x: f32, y: f32, width: f32, height: f32) -> Option<Self> {
+    Self::from_xywh(x, y, width, height).filter(Self::has_area)
   }
 
   /// Whether the rect has both dimensions above zero.
@@ -365,17 +377,6 @@ impl Rect<f32> {
     }
   }
 
-  /// The bounds of the rect under `transform`, none when they are not finite.
-  pub(crate) fn transformed(&self, transform: Affine) -> Option<Self> {
-    let (left, top, right, bottom) = transformed_rect_extents(
-      self.top_left(),
-      Size::new(self.width(), self.height()),
-      transform,
-    )?;
-
-    Self::from_ltrb(left, top, right, bottom)
-  }
-
   /// The edges as bits, to key a cache by the rect.
   pub(crate) fn to_bits(self) -> [u32; 4] {
     [self.left, self.top, self.right, self.bottom].map(f32::to_bits)
@@ -384,8 +385,8 @@ impl Rect<f32> {
   /// The rect with its coordinates read as fractions of `bbox`.
   pub(crate) fn in_bounding_box(&self, bbox: &Self) -> Option<Self> {
     Self::positive_from_xywh(
-      self.x() * bbox.width() + bbox.x(),
-      self.y() * bbox.height() + bbox.y(),
+      self.left * bbox.width() + bbox.left,
+      self.top * bbox.height() + bbox.top,
       self.width() * bbox.width(),
       self.height() * bbox.height(),
     )
@@ -398,16 +399,15 @@ impl Rect<f32> {
       b: 0.0,
       c: 0.0,
       d: self.height(),
-      x: self.x(),
-      y: self.y(),
+      x: self.left,
+      y: self.top,
     }
   }
 }
 
 #[cfg(feature = "svg")]
 impl Size<f32> {
-  /// The size scaled to fit inside `target` keeping its ratio, or to cover it when `expand`, after
-  /// tiny-skia's `Size::scale_to` and `Size::expand_to`.
+  /// The size scaled to fit inside `target` keeping its ratio, or to cover it when `expand`.
   pub(crate) fn fitted_to(self, target: Self, expand: bool) -> Self {
     let width = target.height * self.width / self.height;
     let fits_height = if expand {
@@ -549,9 +549,9 @@ pub enum PathCommand {
 }
 
 impl PathCommand {
-  /// `paths` as a tiny-skia path; none for one with no segments.
+  /// `paths` as a [`Path`]; none for one with no segments.
   pub fn build_path(paths: &[Self]) -> Option<Path> {
-    let mut builder = TinyPathBuilder::new();
+    let mut builder = SkPathBuilder::new();
 
     for command in paths {
       match command {
@@ -580,40 +580,15 @@ impl PathCommand {
     ]
   }
 
-  /// The commands of a tiny-skia path.
-  #[cfg(feature = "svg")]
-  pub(crate) fn from_path(path: &Path) -> Vec<Self> {
-    let point = |point: tiny_skia::Point| Point::new(point.x, point.y);
-
-    path
-      .segments()
-      .map(|segment| match segment {
-        PathSegment::MoveTo(to) => Self::MoveTo(point(to)),
-        PathSegment::LineTo(to) => Self::LineTo(point(to)),
-        PathSegment::QuadTo(control, to) => Self::QuadTo(point(control), point(to)),
-        PathSegment::CubicTo(first, second, to) => {
-          Self::CubicTo(point(first), point(second), point(to))
-        }
-        PathSegment::Close => Self::Close,
-      })
-      .collect()
-  }
-
-  /// `paths` as tiny-skia's path builder normalizes them. None for commands that draw nothing.
+  /// `paths` as Skia's path builder normalizes them. None for commands that draw nothing.
   #[cfg(feature = "svg")]
   pub(crate) fn normalize(paths: &[Self]) -> Option<NormalizedPath> {
     let path = Self::build_path(paths)?;
-    let edges = |bounds: tiny_skia::Rect| Rect {
-      left: bounds.left(),
-      right: bounds.right(),
-      top: bounds.top(),
-      bottom: bounds.bottom(),
-    };
 
     Some(NormalizedPath {
-      commands: Self::from_path(&path),
-      bounds: edges(path.compute_tight_bounds()?),
-      control_bounds: edges(path.bounds()),
+      commands: path.segments().collect(),
+      bounds: path.compute_tight_bounds()?,
+      control_bounds: path.bounds(),
     })
   }
 
@@ -676,7 +651,7 @@ impl PathCommand {
   }
 }
 
-/// A path as tiny-skia's builder normalizes it, with its bounds.
+/// A path as Skia's path builder normalizes it, with its bounds.
 #[cfg(feature = "svg")]
 pub(crate) struct NormalizedPath {
   pub(crate) commands: Vec<PathCommand>,
@@ -686,8 +661,7 @@ pub(crate) struct NormalizedPath {
   pub(crate) control_bounds: Rect<f32>,
 }
 
-/// Push-style sugar over a [`PathCommand`] list, shared by the geometry and rasterization path
-/// builders.
+/// Push-style sugar over a [`PathCommand`] list.
 pub trait PathBuilder {
   /// Starts a new subpath at the given point.
   fn move_to(&mut self, point: (f32, f32));
@@ -751,6 +725,25 @@ pub fn transformed_rect_extents(
   }
 
   Some((min_x, min_y, max_x, max_y))
+}
+
+/// The coverage of a rasterized shape, one alpha byte a pixel, `placement.width` bytes a row.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CoverageMask<Alpha = Vec<u8>> {
+  /// The coverage of each pixel, row by row.
+  pub alpha: Alpha,
+  /// Where the mask lies in pixel space.
+  pub placement: Placement,
+}
+
+impl CoverageMask {
+  /// The same mask with its alpha behind an [`Arc`], to share without copying.
+  pub fn shared(self) -> CoverageMask<Arc<Vec<u8>>> {
+    CoverageMask {
+      alpha: Arc::new(self.alpha),
+      placement: self.placement,
+    }
+  }
 }
 
 /// Pixel-space placement of a rasterized surface: a glyph mask, a shadow, a filtered layer.

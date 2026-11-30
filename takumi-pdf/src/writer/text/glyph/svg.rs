@@ -1,9 +1,10 @@
 use skrifa::raw::TableProvider;
 
-use crate::writer::color::rgb;
-use crate::writer::surface::Surface;
-use crate::writer::text::Font;
-use crate::writer::text::GlyphId;
+use crate::writer::{
+  color::rgb,
+  surface::Surface,
+  text::{Font, GlyphId},
+};
 
 pub(crate) fn has_svg_data(font: &Font, glyph: GlyphId) -> bool {
   font

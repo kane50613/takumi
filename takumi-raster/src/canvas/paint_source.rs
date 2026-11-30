@@ -1,11 +1,9 @@
 use std::{array, cell::RefCell};
 
-use tiny_skia::{PixmapRef, PremultipliedColorU8};
+use crate::pixmap::{Pixmap, PixmapRef};
 
 use crate::{
   BackgroundTile, BilinearRows, BoxRows, ColorTile, SampledBitmapView,
-  blend::premultiplied_from_pixel,
-  canvas::checked_area,
   style::{Affine, ImageScalingAlgorithm},
 };
 
@@ -68,13 +66,13 @@ impl<'a> PaintSource<'a> {
     }
   }
 
-  pub(crate) fn get_pixel(self, x: u32, y: u32) -> PremultipliedColorU8 {
+  pub(crate) fn get_pixel(self, x: u32, y: u32) -> [u8; 4] {
     match self {
       Self::Pixmap(pixmap) => {
         let width = pixmap.width();
         let height = pixmap.height();
         if x >= width || y >= height {
-          return PremultipliedColorU8::TRANSPARENT;
+          return [0; 4];
         }
         let index = (y * width + x) as usize;
         pixmap.pixels()[index]
@@ -138,34 +136,10 @@ impl<'a> PaintSource<'a> {
 
   pub(crate) fn premultiplied_constant(self) -> Option<[u8; 4]> {
     match self {
-      Self::ColorTile(tile) => Some(premultiplied_from_pixel(tile.get_pixel(0, 0))),
-      Self::BackgroundTile(BackgroundTile::Color(tile)) => {
-        Some(premultiplied_from_pixel(tile.get_pixel(0, 0)))
-      }
+      Self::ColorTile(tile) => Some(tile.get_pixel(0, 0)),
+      Self::BackgroundTile(BackgroundTile::Color(tile)) => Some(tile.get_pixel(0, 0)),
       _ => None,
     }
-  }
-
-  pub(crate) fn with_pixmap_ref<R>(self, f: impl FnOnce(PixmapRef<'_>) -> R) -> Option<R> {
-    if let Some(source) = self.as_pixmap_ref() {
-      return Some(f(source));
-    }
-
-    let width = self.width();
-    let height = self.height();
-    let source_len = checked_area(width, height, 4)?;
-    let mut premultiplied = vec![0; source_len];
-    let rows = self.rows(0, width);
-    let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(&mut premultiplied);
-    for (y, row) in pixels.chunks_exact_mut(width as usize).enumerate() {
-      rows.fill(y as u32, row);
-    }
-
-    PixmapRef::from_bytes(&premultiplied, width, height).map(f)
-  }
-
-  pub(crate) fn supports_rounded_fill_fast_path(self) -> bool {
-    matches!(self, Self::Pixmap(_))
   }
 }
 
@@ -191,7 +165,7 @@ impl ResolvedSource<'_> {
     }
   }
 
-  pub(crate) fn get_pixel(self, x: u32, y: u32) -> PremultipliedColorU8 {
+  pub(crate) fn get_pixel(self, x: u32, y: u32) -> [u8; 4] {
     match self {
       Self::Direct(source) => source.get_pixel(x, y),
       Self::Bitmap(view) => view.sample(x, y),
@@ -220,16 +194,14 @@ impl RowSource<'_> {
     match self {
       Self::Copy { source, x_start } => {
         let start = y as usize * source.width() as usize + *x_start as usize;
-        dst.copy_from_slice(bytemuck::cast_slice(
-          &source.pixels()[start..start + dst.len()],
-        ));
+        dst.copy_from_slice(&source.pixels()[start..start + dst.len()]);
       }
       Self::Bilinear(rows) => rows.fill(y, dst),
       Self::Box(rows) => rows.fill(y, dst),
       Self::Constant(color) => dst.fill(*color),
       Self::Sampled { source, x_start } => {
         for (i, pixel) in dst.iter_mut().enumerate() {
-          *pixel = premultiplied_from_pixel(source.get_pixel(x_start + i as u32, y));
+          *pixel = source.get_pixel(x_start + i as u32, y);
         }
       }
     }
@@ -248,8 +220,8 @@ impl<'a> From<PixmapRef<'a>> for PaintSource<'a> {
   }
 }
 
-impl<'a> From<&'a tiny_skia::Pixmap> for PaintSource<'a> {
-  fn from(value: &'a tiny_skia::Pixmap) -> Self {
+impl<'a> From<&'a Pixmap> for PaintSource<'a> {
+  fn from(value: &'a Pixmap) -> Self {
     Self::Pixmap(value.as_ref())
   }
 }
@@ -266,17 +238,6 @@ impl<'a> From<&'a ColorTile> for PaintSource<'a> {
   }
 }
 
-#[inline(always)]
-pub(super) fn sample_paint_source(
-  source: ResolvedSource<'_>,
-  algorithm: ImageScalingAlgorithm,
-  x: f32,
-  y: f32,
-  footprint: SamplingFootprint,
-) -> Option<[u8; 4]> {
-  interpolate_with_footprint(source, algorithm, x, y, footprint).map(premultiplied_from_pixel)
-}
-
 /// One axis of a bilinear lookup, casts included, so every sampler matches byte for byte.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BilinearAxis {
@@ -289,8 +250,8 @@ pub(crate) struct BilinearAxis {
 #[derive(Clone, Copy)]
 pub(crate) struct BilinearRow<'p> {
   axis: BilinearAxis,
-  top: &'p [PremultipliedColorU8],
-  bottom: &'p [PremultipliedColorU8],
+  top: &'p [[u8; 4]],
+  bottom: &'p [[u8; 4]],
 }
 
 /// Bilinear magnification one row at a time, each source row lerped once, matching
@@ -352,8 +313,8 @@ impl LerpedRows {
     *row = Some(index);
     lerped.clear();
     lerped.extend(columns.iter().map(|column| {
-      let left = premultiplied_from_pixel(pixels[column.floor]);
-      let right = premultiplied_from_pixel(pixels[column.ceil]);
+      let left = pixels[column.floor];
+      let right = pixels[column.ceil];
       let ratio = column.ratio as u16;
 
       array::from_fn(|channel| {
@@ -420,23 +381,16 @@ impl BilinearAxis {
 }
 
 #[inline(always)]
-fn mix_taps(taps: [PremultipliedColorU8; 4], weights: [u32; 4]) -> [u8; 4] {
-  let channel = |channel: fn(PremultipliedColorU8) -> u8| {
+fn mix_taps(taps: [[u8; 4]; 4], weights: [u32; 4]) -> [u8; 4] {
+  std::array::from_fn(|channel| {
     let sum: u32 = taps
       .iter()
       .zip(weights)
-      .map(|(tap, weight)| channel(*tap) as u32 * weight)
+      .map(|(tap, weight)| tap[channel] as u32 * weight)
       .sum();
 
     (sum >> 16) as u8
-  };
-
-  [
-    channel(PremultipliedColorU8::red),
-    channel(PremultipliedColorU8::green),
-    channel(PremultipliedColorU8::blue),
-    channel(PremultipliedColorU8::alpha),
-  ]
+  })
 }
 
 /// An axis-aligned, non-minifying scale: column taps derived once, row taps once per row.
@@ -537,7 +491,7 @@ impl<'a> ScaledRows<'a> {
       ScaledColumns::Shift { start } => {
         let row = BilinearAxis::new(sample_y, self.source.height());
         let stride = self.source.width() as usize;
-        let source: &[[u8; 4]] = bytemuck::cast_slice(self.source.pixels());
+        let source = self.source.pixels();
 
         if row.ratio == 0 {
           out.copy_from_slice(&source[row.floor * stride + start..][..out.len()]);
@@ -570,7 +524,7 @@ pub(crate) fn interpolate_with_footprint(
   x: f32,
   y: f32,
   footprint: SamplingFootprint,
-) -> Option<PremultipliedColorU8> {
+) -> Option<[u8; 4]> {
   if matches!(algorithm, ImageScalingAlgorithm::Pixelated) {
     return interpolate_nearest(image, x, y);
   }
@@ -583,7 +537,7 @@ pub(crate) fn interpolate_with_footprint(
 }
 
 #[inline(always)]
-fn interpolate_nearest(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<PremultipliedColorU8> {
+fn interpolate_nearest(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<[u8; 4]> {
   let w = image.width();
   let h = image.height();
   if w == 0 || h == 0 {
@@ -599,7 +553,7 @@ fn interpolate_nearest(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<Prem
 }
 
 #[inline(always)]
-fn interpolate_bilinear(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<PremultipliedColorU8> {
+fn interpolate_bilinear(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<[u8; 4]> {
   let w = image.width();
   let h = image.height();
 
@@ -617,7 +571,7 @@ fn interpolate_bilinear(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<Pre
     return Some(p00);
   }
 
-  let [r, g, b, a] = mix_taps(
+  Some(mix_taps(
     [
       p00,
       tap(column.ceil, row.floor),
@@ -625,9 +579,7 @@ fn interpolate_bilinear(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<Pre
       tap(column.ceil, row.ceil),
     ],
     column.weights(row),
-  );
-
-  PremultipliedColorU8::from_rgba(r, g, b, a)
+  ))
 }
 
 fn interpolate_box(
@@ -635,7 +587,7 @@ fn interpolate_box(
   x: f32,
   y: f32,
   footprint: SamplingFootprint,
-) -> Option<PremultipliedColorU8> {
+) -> Option<[u8; 4]> {
   let width = image.width();
   let height = image.height();
   if width == 0 || height == 0 {
@@ -696,7 +648,7 @@ impl BoxAxis {
         pixels[y as usize * stride + x as usize]
       });
 
-      *dst = premultiplied_from_pixel(average.unwrap_or(PremultipliedColorU8::TRANSPARENT));
+      *dst = average.unwrap_or([0; 4]);
     }
   }
 }
@@ -706,8 +658,8 @@ impl BoxAxis {
 fn box_average(
   columns: BoxAxis,
   rows: BoxAxis,
-  pixel: impl Fn(u32, u32) -> PremultipliedColorU8,
-) -> Option<PremultipliedColorU8> {
+  pixel: impl Fn(u32, u32) -> [u8; 4],
+) -> Option<[u8; 4]> {
   let mut sum = [0.0; 4];
   let mut total_weight = 0.0;
 
@@ -725,10 +677,10 @@ fn box_average(
 
       let weight = x_weight * y_weight;
       let pixel = pixel(source_x, source_y);
-      sum[0] += pixel.red() as f32 * weight;
-      sum[1] += pixel.green() as f32 * weight;
-      sum[2] += pixel.blue() as f32 * weight;
-      sum[3] += pixel.alpha() as f32 * weight;
+      sum[0] += pixel[0] as f32 * weight;
+      sum[1] += pixel[1] as f32 * weight;
+      sum[2] += pixel[2] as f32 * weight;
+      sum[3] += pixel[3] as f32 * weight;
       total_weight += weight;
     }
   }
@@ -737,21 +689,17 @@ fn box_average(
     return None;
   }
 
-  PremultipliedColorU8::from_rgba(
-    (sum[0] / total_weight).round() as u8,
-    (sum[1] / total_weight).round() as u8,
-    (sum[2] / total_weight).round() as u8,
-    (sum[3] / total_weight).round() as u8,
-  )
+  Some(sum.map(|channel| (channel / total_weight).round() as u8))
 }
 
 #[cfg(test)]
 mod tests {
-  use tiny_skia::{Pixmap, PremultipliedColorU8};
+  use crate::pixmap::Pixmap;
+  use takumi_core::geometry::Size;
 
   use super::{
     BilinearAxis, BilinearColumns, SamplingFootprint, ScaledColumns, ScaledRows,
-    interpolate_bilinear, interpolate_with_footprint, sample_paint_source,
+    interpolate_bilinear, interpolate_with_footprint,
   };
   use crate::style::{Affine, ImageScalingAlgorithm};
 
@@ -789,19 +737,18 @@ mod tests {
 
   /// A 97x61 pixmap of legal premultiplied noise.
   fn noisy_pixmap() -> Pixmap {
-    let mut pixmap = Pixmap::new(97, 61).unwrap();
+    let mut pixmap = Pixmap::new(Size::new(97, 61)).unwrap();
 
     for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
       let byte = |shift: u32| ((index as u32).wrapping_mul(2_654_435_761) >> shift) as u8;
       let alpha = byte(24);
 
-      *pixel = PremultipliedColorU8::from_rgba(
+      *pixel = [
         byte(3) % (alpha.saturating_add(1)),
         byte(9) % (alpha.saturating_add(1)),
         byte(15) % (alpha.saturating_add(1)),
         alpha,
-      )
-      .unwrap();
+      ];
     }
     pixmap
   }
@@ -831,7 +778,7 @@ mod tests {
 
         rows.fill(y, &mut row);
         for &pixel in &row {
-          let expected = sample_paint_source(
+          let expected = interpolate_with_footprint(
             source,
             ImageScalingAlgorithm::Auto,
             sample_x,
@@ -865,7 +812,7 @@ mod tests {
 
         rows.fill(y as f32 + 0.5, &mut row);
         for &pixel in &row {
-          let expected = sample_paint_source(
+          let expected = interpolate_with_footprint(
             source,
             ImageScalingAlgorithm::Auto,
             sample_x,
@@ -885,20 +832,20 @@ mod tests {
   /// must read a texel exactly, not blend two of them.
   #[test]
   fn sampling_a_pixel_centre_reads_that_pixel() -> Result<(), &'static str> {
-    let mut pixmap = Pixmap::new(2, 1).ok_or("failed to create pixmap")?;
+    let mut pixmap = Pixmap::new(Size::new(2, 1)).ok_or("failed to create pixmap")?;
     let pixels = pixmap.pixels_mut();
-    pixels[0] = PremultipliedColorU8::from_rgba(0, 0, 0, 255).ok_or("black")?;
-    pixels[1] = PremultipliedColorU8::from_rgba(255, 255, 255, 255).ok_or("white")?;
+    pixels[0] = [0, 0, 0, 255];
+    pixels[1] = [255, 255, 255, 255];
 
     let centre = interpolate_bilinear(pixmap.as_ref().into(), 0.5, 0.5).ok_or("sampled")?;
-    assert_eq!(centre.red(), 0, "a pixel centre reads the pixel itself");
+    assert_eq!(centre[0], 0, "a pixel centre reads the pixel itself");
 
     let corner = interpolate_bilinear(pixmap.as_ref().into(), 0.0, 0.5).ok_or("sampled")?;
-    assert_eq!(corner.red(), 0, "clamped at the left edge");
+    assert_eq!(corner[0], 0, "clamped at the left edge");
 
     let between = interpolate_bilinear(pixmap.as_ref().into(), 1.0, 0.5).ok_or("sampled")?;
     assert!(
-      (between.red() as i16 - 128).abs() <= 1,
+      (between[0] as i16 - 128).abs() <= 1,
       "halfway between two pixels blends them"
     );
 
@@ -907,11 +854,10 @@ mod tests {
 
   #[test]
   fn minified_sampling_averages_high_frequency_content() -> Result<(), &'static str> {
-    let mut pixmap = Pixmap::new(8, 1).ok_or("failed to create pixmap")?;
+    let mut pixmap = Pixmap::new(Size::new(8, 1)).ok_or("failed to create pixmap")?;
     for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
       let value = if index % 2 == 0 { 0 } else { 255 };
-      *pixel = PremultipliedColorU8::from_rgba(value, value, value, 255)
-        .ok_or("failed to create opaque grayscale pixel")?;
+      *pixel = [value, value, value, 255];
     }
 
     let sample = interpolate_with_footprint(
@@ -923,10 +869,10 @@ mod tests {
     )
     .ok_or("failed to sample minified image")?;
 
-    assert!((sample.red() as i16 - 128).abs() <= 1);
-    assert!((sample.green() as i16 - 128).abs() <= 1);
-    assert!((sample.blue() as i16 - 128).abs() <= 1);
-    assert_eq!(sample.alpha(), 255);
+    assert!((sample[0] as i16 - 128).abs() <= 1);
+    assert!((sample[1] as i16 - 128).abs() <= 1);
+    assert!((sample[2] as i16 - 128).abs() <= 1);
+    assert_eq!(sample[3], 255);
     Ok(())
   }
 }

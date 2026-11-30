@@ -3,11 +3,11 @@
 
 use std::{fs, path::Path};
 
-use takumi_core::html::{FromHtmlOptions, from_html};
 use takumi_core::{
   Fonts,
   context::RenderContext,
   geometry::Size,
+  html::{FromHtmlOptions, from_html},
   layout::{node::Node, paged_layout::PagedLayout, tree::RenderNode},
   paint_chunk::PaintChunk,
   resources::font::FontResource,

@@ -2,12 +2,13 @@ use std::fmt;
 
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
-use crate::context::RenderContext;
-use crate::style::calc::CalcTerms;
-use crate::style::{
-  Animatable, Color, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
-  ParseResult, SizingContext, SpacePair, ToCss, parse_comma_list, tw::TailwindPropertyParser,
-  unexpected_token,
+use crate::{
+  context::RenderContext,
+  style::{
+    Animatable, Color, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
+    ParseResult, SizingContext, SpacePair, ToCss, calc::CalcTerms, parse_comma_list,
+    tw::TailwindPropertyParser, unexpected_token,
+  },
 };
 
 /// Horizontal keywords for `background-position`.

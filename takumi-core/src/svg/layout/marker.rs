@@ -13,9 +13,9 @@ use super::{
 };
 use crate::{
   geometry::{PathCommand, Point, Rect, Size},
+  math::approx_eq,
   resources::svg_size::ViewBox,
   style::{Affine, Angle, FromCssStr, Length, Overflow, VectorEffect},
-  svg::approx_eq::ApproxEq,
   svg::{element::SvgElementKind, length::LengthAxis},
 };
 
@@ -160,7 +160,7 @@ impl SvgLayout<'_> {
         MarkerOrientation::Angle(angle) => angle,
       };
 
-      if !angle.approx_eq(0.0) {
+      if !approx_eq(angle, 0.0) {
         transform *= Affine::rotation(Angle::new(angle));
       }
 
@@ -188,7 +188,7 @@ impl SvgLayout<'_> {
         transform *= Affine::scale(stroke_scale, stroke_scale);
       }
 
-      transform *= Affine::translation(-rect.x(), -rect.y());
+      transform *= Affine::translation(-rect.left, -rect.top);
 
       let mut group = Container::new(parent.abs_transform * transform);
 
@@ -428,7 +428,7 @@ fn vertex_angle(path: &[Segment], index: usize) -> f32 {
 }
 
 fn approximately_same(left: Point<f32>, right: Point<f32>) -> bool {
-  left.x.approx_eq(right.x) && left.y.approx_eq(right.y)
+  approx_eq(left.x, right.x) && approx_eq(left.y, right.y)
 }
 
 fn line_angle(from: Point<f32>, to: Point<f32>) -> f32 {

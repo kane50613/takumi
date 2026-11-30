@@ -1,25 +1,29 @@
-use crate::subsetter::{GlyphRemapper, Tag as SubsetTag, subset};
-use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap};
-use pdf_writer::writers::WMode;
-use pdf_writer::{Finish, Name, Ref, Str};
+use std::{hash::Hash, ops::DerefMut, sync::Arc};
+
+use pdf_writer::{
+  Finish, Name, Ref, Str,
+  types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap},
+  writers::WMode,
+};
 use rustc_hash::FxHashMap;
-use skrifa::raw::tables::cff::Cff;
-use skrifa::raw::{TableProvider, TopLevelTable};
-use std::hash::Hash;
-use std::ops::DerefMut;
-use std::sync::Arc;
+use skrifa::raw::{TableProvider, TopLevelTable, tables::cff::Cff};
+use takumi_core::geometry::Rect;
 
 use super::{CIDIdentifier, FontIdentifier, PDF_UNITS_PER_EM};
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::ValidationError;
-use crate::writer::error::{WriterError, WriterResult};
-use crate::writer::geom::Rect;
-use crate::writer::serialize::SerializeContext;
-use crate::writer::stream::FilterStreamBuilder;
-use crate::writer::surface::Location;
-use crate::writer::text::Font;
-use crate::writer::text::GlyphId;
-use crate::writer::util::{SliceExt, stable_hash128};
+use crate::{
+  subsetter::{GlyphRemapper, Tag as SubsetTag, subset},
+  writer::{
+    chunk_container::ChunkContainer,
+    configure::ValidationError,
+    error::{WriterError, WriterResult},
+    geom::{UNIT_RECT, pdf_rect},
+    serialize::SerializeContext,
+    stream::FilterStreamBuilder,
+    surface::Location,
+    text::{Font, GlyphId},
+    util::{SliceExt, stable_hash128},
+  },
+};
 
 const SUBSET_TAG_LEN: usize = 6;
 pub(crate) const IDENTITY_H: &str = "Identity-H";
@@ -316,14 +320,15 @@ impl CIDFont {
     flags.insert(FontFlags::SYMBOLIC);
     flags.insert(FontFlags::SMALL_CAP);
 
-    let bbox = Rect::from_ltrb(
-      to_pdf_units(global_bbox.left()),
-      to_pdf_units(global_bbox.top()),
-      to_pdf_units(global_bbox.right()),
-      to_pdf_units(global_bbox.bottom()),
-    )
-    .unwrap_or_else(Rect::unit)
-    .to_pdf_rect();
+    let bbox = pdf_rect(
+      Rect::from_ltrb(
+        to_pdf_units(global_bbox.left),
+        to_pdf_units(global_bbox.top),
+        to_pdf_units(global_bbox.right),
+        to_pdf_units(global_bbox.bottom),
+      )
+      .unwrap_or(UNIT_RECT),
+    );
 
     let italic_angle = self.font.italic_angle();
     let ascender = to_pdf_units(self.font.ascent());
@@ -423,7 +428,7 @@ pub(crate) fn base_font_name<T: Hash>(font: &Font, data: &T) -> String {
   format!("{subset_tag}+{trimmed}")
 }
 
-fn subset_font(font: Font, glyph_remapper: &GlyphRemapper) -> WriterResult<(Font, Rect)> {
+fn subset_font(font: Font, glyph_remapper: &GlyphRemapper) -> WriterResult<(Font, Rect<f32>)> {
   let variation_coordinates = font
     .variation_coordinates()
     .iter()

@@ -1,9 +1,12 @@
-use crate::subsetter::GlyphRemapper;
-use crate::subsetter::cff::dict::private_dict::parse_subr_offset;
-use crate::subsetter::cff::dict::top_dict::TopDictData;
-use crate::subsetter::cff::index::{Index, parse_index};
-use crate::subsetter::read::Reader;
-use crate::subsetter::write::Writer;
+use crate::subsetter::{
+  GlyphRemapper,
+  cff::{
+    dict::{private_dict::parse_subr_offset, top_dict::TopDictData},
+    index::{Index, parse_index},
+  },
+  read::Reader,
+  write::Writer,
+};
 
 /// Metadata required for handling SID-keyed fonts.
 #[derive(Clone, Copy, Default, Debug)]

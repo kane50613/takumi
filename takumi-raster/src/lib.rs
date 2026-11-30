@@ -18,7 +18,7 @@
   )
 )]
 #![deny(missing_docs)]
-//! Raster painting backend for takumi, built on tiny-skia.
+//! Raster painting backend for takumi, built on ports of Chromium's Skia scan converters and shaders.
 //!
 //! [`render`] paints a node tree into a [`Bitmap`], and [`write_image`] encodes it as PNG,
 //! JPEG, WebP, or ICO. [`write_animation`] encodes animated WebP, APNG, or GIF.
@@ -34,24 +34,33 @@ mod background_drawing;
 mod blend;
 mod canvas;
 mod components;
+mod coverage;
 /// Debug drawing utilities
 mod debug_drawing;
 mod dithering;
 /// Filter rasterization (blur, drop-shadow, backdrop, pixel filters)
 mod filter;
+#[cfg(feature = "svg")]
+mod gradient;
 /// Image drawing functions
 mod image_drawing;
 pub(crate) mod inline_drawing;
+mod int_rect;
+mod matrix;
 mod node_paint;
 mod palette;
 mod path;
+mod pixmap;
 /// Main image renderer and viewport management
 mod render;
 #[cfg(all(test, feature = "pages"))]
 mod render_pages_tests;
 mod scanline;
+mod shader;
 mod simd;
 mod stacking_context;
+#[cfg(feature = "svg")]
+mod svg;
 /// Text drawing functions
 mod text_drawing;
 mod webp;
@@ -68,6 +77,8 @@ pub(crate) use image_drawing::*;
 pub(crate) use node_paint::*;
 pub(crate) use path::*;
 pub use render::*;
+#[cfg(feature = "svg")]
+pub use svg::SvgPixmapRasterizer;
 pub(crate) use takumi_core::geometry::Placement;
 pub(crate) use text_drawing::*;
 pub use write::*;

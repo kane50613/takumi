@@ -1,5 +1,10 @@
 use std::sync::Arc;
 
+use crate::{
+  int_rect::IntRect,
+  pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
+  style::FillRule,
+};
 use smallvec::SmallVec;
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Placement, Point, Rect, Size},
@@ -8,20 +13,22 @@ use takumi_core::{
   },
   paint::{ConicGradientTile, GradientOverlayTile, LinearGradientTile, RadialGradientTile},
   painter::{BoxBackground, SnappedBox},
-};
-use tiny_skia::{
-  FillRule as TinyFillRule, IntRect, IntSize, Mask as TinyMask, PathBuilder, Pixmap, PixmapMut,
-  PixmapRef, PremultipliedColorU8, Rect as TinyRect, Transform as TinyTransform,
+  path::Path,
 };
 
-use crate::resources::image::RenderedImage;
 #[cfg(feature = "svg")]
 use crate::resources::image::{ImageSource, SvgRaster};
+#[cfg(feature = "svg")]
+use crate::svg::SvgPixmapRasterizer;
 use crate::{
   BilinearAxis, BilinearColumns, BorderProperties, BoxAxis, DrawTarget, MaskView, OverlayOptions,
-  PaintSource, RenderContext, Result, RowSource, SamplingFootprint, checked_area,
-  interpolate_with_footprint, layout::node::resolve_image, overlay_image,
-  resources::image_buffer::ImageBuffer, style::*, try_overlay_gradient_tile,
+  PaintSource, RenderContext, Result, RowSource, SamplingFootprint, checked_area, coverage,
+  interpolate_with_footprint,
+  layout::node::resolve_image,
+  overlay_image,
+  resources::{image::RenderedImage, image_buffer::ImageBuffer},
+  style::*,
+  try_overlay_gradient_tile,
 };
 
 /// One layer's rendered tile and where its copies land, relative to the border box.
@@ -60,7 +67,7 @@ impl TileLayer {
   pub(crate) fn visible_part(&self, x: f32, y: f32, area: Rect<f32>) -> Option<IntRect> {
     let (width, height) = self.tile.dimensions();
 
-    IntRect::from_ltrb(
+    IntRect::checked_from_edges(
       (area.left - x).max(0.0).round() as i32,
       (area.top - y).max(0.0).round() as i32,
       (area.right - x).min(width as f32).round() as i32,
@@ -97,23 +104,18 @@ impl TileLayer {
   }
 
   /// A mask over a `size` pixmap, `offset` from the border box, keeping only `dest`.
-  fn dest_mask(&self, size: Size<u32>, offset: Point<f32>) -> Option<TinyMask> {
+  fn dest_mask(&self, size: Size<u32>, offset: Point<f32>) -> Option<Mask> {
     let dest = self.dest?;
-    let mut mask = TinyMask::new(size.width, size.height)?;
-    let rect = TinyRect::from_ltrb(
+    let size = Pixmap::checked_size(size.width, size.height)?;
+    let rect = Rect::from_ltrb(
       dest.left + offset.x,
       dest.top + offset.y,
       dest.right + offset.x,
       dest.bottom + offset.y,
     )?;
+    let coverage = coverage::fill_path_aliased(&Path::from_rect(rect), FillRule::NonZero, size);
 
-    mask.fill_path(
-      &PathBuilder::from_rect(rect),
-      TinyFillRule::Winding,
-      false,
-      TinyTransform::identity(),
-    );
-    Some(mask)
+    Mask::from_vec(coverage, size)
   }
 }
 
@@ -143,7 +145,7 @@ fn should_rasterize_repeated_tile(
 
 fn rasterize_tile(tile: BackgroundTile) -> Result<BackgroundTile> {
   let (width, height) = tile.dimensions();
-  let Some(size) = IntSize::from_wh(width, height) else {
+  let Some(size) = Pixmap::checked_size(width, height) else {
     return Ok(tile);
   };
   let Some(len) = checked_area(width, height, 4) else {
@@ -175,14 +177,14 @@ pub(crate) fn rasterize_layers(
     return Ok(None);
   }
 
-  let Some(pixmap_size) = IntSize::from_wh(size.width, size.height) else {
+  let Some(pixmap_size) = Pixmap::checked_size(size.width, size.height) else {
     return Ok(None);
   };
   let Some(composed_len) = checked_area(size.width, size.height, 4) else {
     return Ok(None);
   };
   let mut composed = vec![0; composed_len];
-  let Some(mut pixmap) = PixmapMut::from_bytes(&mut composed, size.width, size.height) else {
+  let Some(mut pixmap) = PixmapMut::from_bytes(&mut composed, size) else {
     return Ok(None);
   };
 
@@ -250,8 +252,7 @@ pub(crate) fn rasterize_layers(
 }
 
 pub(crate) struct ColorTile {
-  color: Color,
-  premultiplied: PremultipliedColorU8,
+  premultiplied: [u8; 4],
   width: u32,
   height: u32,
 }
@@ -259,15 +260,10 @@ pub(crate) struct ColorTile {
 impl ColorTile {
   pub(crate) fn new(color: Color, width: u32, height: u32) -> Self {
     Self {
-      color,
       premultiplied: color.premultiplied(),
       width,
       height,
     }
-  }
-
-  pub(crate) fn color(&self) -> Color {
-    self.color
   }
 
   pub(crate) fn width(&self) -> u32 {
@@ -278,7 +274,7 @@ impl ColorTile {
     self.height
   }
 
-  pub(crate) fn get_pixel(&self, _x: u32, _y: u32) -> PremultipliedColorU8 {
+  pub(crate) fn get_pixel(&self, _x: u32, _y: u32) -> [u8; 4] {
     self.premultiplied
   }
 }
@@ -329,7 +325,7 @@ impl<'a> SampledBitmapView<'a> {
 
   /// Keep the `(x + 0.5) * source / logical` form, casts included.
   #[inline]
-  pub(crate) fn sample(&self, x: u32, y: u32) -> PremultipliedColorU8 {
+  pub(crate) fn sample(&self, x: u32, y: u32) -> [u8; 4] {
     interpolate_with_footprint(
       self.source.into(),
       self.algorithm,
@@ -337,7 +333,7 @@ impl<'a> SampledBitmapView<'a> {
       (y as f32 + 0.5) * self.source.height() as f32 / self.logical_size.height.max(1) as f32,
       self.footprint,
     )
-    .unwrap_or(PremultipliedColorU8::TRANSPARENT)
+    .unwrap_or([0; 4])
   }
 
   /// Column lookups for bilinear sampling of destination columns `x_start..x_start + width`, or
@@ -498,7 +494,7 @@ impl BackgroundTile {
     (self.width(), self.height())
   }
 
-  pub(crate) fn get_pixel(&self, x: u32, y: u32) -> PremultipliedColorU8 {
+  pub(crate) fn get_pixel(&self, x: u32, y: u32) -> [u8; 4] {
     match self {
       Self::Linear(t) => t.sample_pixel(x, y),
       Self::Radial(t) => t.sample_pixel(x, y),
@@ -506,7 +502,7 @@ impl BackgroundTile {
       Self::Pixmap(t) => PaintSource::from(t.as_ref()).get_pixel(x, y),
       Self::SampledBitmap { .. } => self
         .sampled_bitmap_view()
-        .map_or(PremultipliedColorU8::TRANSPARENT, |view| view.sample(x, y)),
+        .map_or([0; 4], |view| view.sample(x, y)),
       Self::Color(t) => t.get_pixel(x, y),
     }
   }
@@ -532,17 +528,17 @@ impl BackgroundTile {
       return pixmap.clone_rect(part);
     }
 
-    let mut cut = Pixmap::new(part.width(), part.height())?;
+    let mut cut = Pixmap::new(part.size())?;
     let rows = self.rows(self.width());
     let mut row = vec![0; self.width() as usize * 4];
-    let start = part.x() as usize * 4;
+    let start = part.left as usize * 4;
 
     for (y, dst) in cut
       .data_mut()
       .chunks_exact_mut(part.width() as usize * 4)
       .enumerate()
     {
-      rows.fill(part.y() as u32 + y as u32, &mut row);
+      rows.fill(part.top as u32 + y as u32, &mut row);
       dst.copy_from_slice(&row[start..start + dst.len()]);
     }
 
@@ -618,6 +614,7 @@ pub(crate) fn render_tile(
             SvgRaster::whole(image_size, tile_w, tile_h),
             context.style.misc_inherited_data.image_rendering,
             context,
+            &SvgPixmapRasterizer,
           )?;
 
           Pixmap::try_from(buffer.as_ref())
@@ -741,7 +738,7 @@ fn rasterize_pattern(
 ) -> Result<Option<Pixmap>> {
   let dest = tiling.dest;
   let (width, height) = (pixels.width, pixels.height);
-  let Some(size) = IntSize::from_wh(width, height) else {
+  let Some(size) = Pixmap::checked_size(width, height) else {
     return Ok(None);
   };
   let Some(len) = checked_area(width, height, 4) else {
@@ -847,11 +844,11 @@ fn rasterize_pattern(
           v * scale.height + 1.0,
           SamplingFootprint::new(scale.width, scale.height),
         )
-        .unwrap_or(PremultipliedColorU8::TRANSPARENT),
-        _ => PremultipliedColorU8::TRANSPARENT,
+        .unwrap_or([0; 4]),
+        _ => [0; 4],
       };
 
-      *pixel = [color.red(), color.green(), color.blue(), color.alpha()];
+      *pixel = color;
     }
   }
 
@@ -862,7 +859,7 @@ fn rasterize_pattern(
 /// as Skia's repeat tiling filters across the seam, and transparent on one with spacing.
 fn padded_tile(source: PixmapRef<'_>, spacing: Size<f32>) -> Option<Pixmap> {
   let (width, height) = (source.width() as usize, source.height() as usize);
-  let mut padded = Pixmap::new(width as u32 + 2, height as u32 + 2)?;
+  let mut padded = Pixmap::new(Size::new(width as u32 + 2, height as u32 + 2))?;
   let pixels = source.pixels();
   let target = padded.pixels_mut();
   let wrap = |index: usize, len: usize, gap: f32| match index {
@@ -903,11 +900,11 @@ fn picture_tile(gradient: &impl GradientOverlayTile, tile: Size<f32>) -> Option<
         (i as u32, j as u32),
       );
 
-      *pixel = [color.red(), color.green(), color.blue(), color.alpha()];
+      *pixel = color;
     }
   }
 
-  Pixmap::from_vec(data, IntSize::from_wh(width, height)?)
+  Pixmap::from_vec(data, Pixmap::checked_size(width, height)?)
 }
 
 /// A box's `mask-image` alpha over its snapped border box, `offset` from the border box.
@@ -980,7 +977,7 @@ pub(crate) fn create_mask(context: &RenderContext, layout: Layout) -> Result<Opt
     let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
 
     for (alpha, (x, y)) in alpha.iter_mut().zip(pixels) {
-      *alpha = tile.get_pixel(x, y).alpha();
+      *alpha = tile.get_pixel(x, y)[3];
     }
   }
 
@@ -1038,7 +1035,6 @@ mod tests {
   use super::*;
   use crate::{
     Fonts, RenderOptions,
-    blend::premultiplied_from_pixel,
     layout::node::Node,
     render,
     resources::image::ImageSource,
@@ -1075,7 +1071,7 @@ mod tests {
         for (x, &pixel) in row.iter().enumerate() {
           assert_eq!(
             pixel,
-            premultiplied_from_pixel(view.sample(x as u32, y)),
+            view.sample(x as u32, y),
             "at {x},{y} drawn {logical_width}x{logical_height}"
           );
         }

@@ -1,21 +1,23 @@
-use std::fmt::{Debug, Formatter};
-use std::hash::{Hash, Hasher};
-use std::ops::Deref;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::{
+  fmt::{Debug, Formatter},
+  hash::{Hash, Hasher},
+  ops::Deref,
+  sync::{
+    Arc, OnceLock,
+    atomic::{AtomicU32, Ordering},
+  },
+};
 
-use skrifa::instance::{Location, LocationRef, Size};
-use skrifa::metrics::GlyphMetrics;
-use skrifa::raw::types::NameId;
-use skrifa::raw::{ReadError, TableProvider};
-use skrifa::{FontRef, MetadataProvider, OutlineGlyphCollection};
-use tiny_skia_path::FiniteF32;
+use skrifa::{
+  FontRef, MetadataProvider, OutlineGlyphCollection,
+  instance::{Location, LocationRef, Size},
+  metrics::GlyphMetrics,
+  raw::{ReadError, TableProvider, types::NameId},
+};
+use takumi_core::geometry::Rect;
 use yoke::{Yoke, Yokeable};
 
-use crate::writer::Data;
-use crate::writer::geom::Rect;
-use crate::writer::text::GlyphId;
-use crate::writer::util::Prehashed;
+use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::Prehashed};
 
 /// An OpenType font. Can be a TrueType, OpenType font or a TrueType collection.
 /// It holds a reference to the underlying data as well as some basic information
@@ -129,7 +131,7 @@ impl Font {
     self.0.font_info.units_per_em as f32
   }
 
-  pub(crate) fn bbox(&self) -> Rect {
+  pub(crate) fn bbox(&self) -> Rect<f32> {
     self.0.font_info.global_bbox
   }
 
@@ -236,7 +238,7 @@ pub(crate) struct FontInfo {
   var_coords: Vec<(Tag, FiniteF32)>,
   location: Location,
   units_per_em: u16,
-  global_bbox: Rect,
+  global_bbox: Rect<f32>,
   num_glyphs: u32,
   postscript_name: Option<String>,
   ascent: FiniteF32,

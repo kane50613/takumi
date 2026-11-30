@@ -5,18 +5,18 @@ use skrifa::{
   color::{ColorPalette, CompositeMode, Extend},
   instance::LocationRef,
 };
-use takumi_core::resources::color_glyph::{
-  ColorGlyph, ColorInstruction, ColorPaint, ColorRef, ColorStop,
+use takumi_core::{
+  paint::SpreadMethod,
+  path::Path,
+  resources::color_glyph::{ColorGlyph, ColorInstruction, ColorPaint, ColorRef, ColorStop},
+  style::{Affine, BlendMode, FillRule, MaskType},
 };
-use tiny_skia_path::{Path, PathBuilder};
 
 use crate::writer::{
-  blend::BlendMode,
   color::rgb,
-  geom::{Path as PdfPath, Transform},
-  mask::{Mask, MaskType},
+  mask::Mask,
   num::NormalizedF32,
-  paint::{Fill, FillRule, LinearGradient, RadialGradient, SpreadMethod, Stop, SweepGradient},
+  paint::{Fill, LinearGradient, RadialGradient, Stop, SweepGradient},
   surface::Surface,
 };
 
@@ -39,9 +39,9 @@ pub(crate) fn draw(
   let Some(bounds) = color_glyph.bounds.filter(|rect| !rect.is_empty()) else {
     return Some(());
   };
-  let bounds = PathBuilder::from_rect(bounds);
+  let bounds = Path::from_rect(bounds);
 
-  surface.push_transform(&Transform::from_scale(1.0, -1.0));
+  surface.push_transform(&Affine::scale(1.0, -1.0));
   interpret(instructions, &bounds, surface);
   surface.pop();
 
@@ -144,7 +144,7 @@ impl Colors<'_> {
           y2: p1.y,
           stops: self.stops(stops)?,
           spread_method: spread_method(extend),
-          transform: Transform::from_tsp(transform),
+          transform,
           anti_alias: false,
         }
         .into(),
@@ -168,7 +168,7 @@ impl Colors<'_> {
           cr: r1,
           stops: self.stops(stops)?,
           spread_method: spread_method(extend),
-          transform: Transform::from_tsp(transform),
+          transform,
           anti_alias: false,
         }
         .into(),
@@ -190,7 +190,7 @@ impl Colors<'_> {
           end_angle,
           stops: self.stops(stops)?,
           spread_method: spread_method(extend),
-          transform: Transform::from_tsp(transform).pre_concat(Transform::from_scale(1.0, -1.0)),
+          transform: transform * Affine::scale(1.0, -1.0),
           anti_alias: false,
         }
         .into(),
@@ -255,10 +255,11 @@ fn interpret(instructions: Vec<Instruction>, bounds: &Path, surface: &mut Surfac
         // Every clip but the last applies, and the last is the filled path, since filling the
         // clipped area whole leaves artifacts in Chrome's PDF viewer when zooming.
         let filled = clips.pop().unwrap_or_else(|| bounds.clone());
+
         let clip_count = clips.len();
 
-        for path in clips {
-          surface.push_clip_path(&PdfPath(path), &FillRule::NonZero);
+        for path in &clips {
+          surface.push_clip_path(path, &FillRule::NonZero);
         }
 
         let old_fill = surface.get_fill().cloned();
@@ -266,7 +267,7 @@ fn interpret(instructions: Vec<Instruction>, bounds: &Path, surface: &mut Surfac
 
         surface.set_fill(Some(*fill));
         surface.set_stroke(None);
-        surface.draw_path(&PdfPath(filled));
+        surface.draw_path(&filled);
         surface.set_fill(old_fill);
         surface.set_stroke(old_stroke);
 

@@ -59,7 +59,6 @@ pub mod keyframes;
 pub(crate) mod layout_unit;
 /// Selector matching against an abstract node tree.
 pub(crate) mod matching;
-/// Deterministic float math shared by the painting paths.
 pub mod math;
 /// A render tree laid out a page at a time, painted from the pages that settle.
 #[cfg(feature = "fragmentation")]
@@ -69,6 +68,7 @@ pub mod paint_property;
 #[cfg(feature = "paint-tree")]
 pub mod paint_tree;
 pub mod painter;
+pub mod path;
 pub mod path_data;
 /// Font and image resource management.
 pub mod resources;
@@ -83,10 +83,13 @@ pub mod viewport;
 /// SVG documents laid out through the CSS cascade.
 #[cfg(feature = "svg")]
 pub(crate) mod svg;
-#[cfg(feature = "svg-raster")]
-mod svg_drawing;
 #[cfg(feature = "svg")]
 mod svg_vector;
+/// The SVG filter primitives a raster backend runs.
+#[cfg(feature = "svg-raster")]
+pub mod svg_filter {
+  pub use crate::svg::filter::*;
+}
 
 /// Backend painting helpers (gradient LUTs, tile positioning, transfer tables) shared with the
 /// raster and SVG renderers.
@@ -94,7 +97,7 @@ pub mod paint {
   pub use crate::style::properties::{
     conic_gradient::ConicGradientTile,
     filter::compose_transfer_table,
-    gradient_utils::{ColorLut, GradientOverlayTile, SrgbStop},
+    gradient_utils::{ColorLut, GradientOverlayTile, SpreadMethod, SrgbStop},
     linear_gradient::{LinearGradientFastPathKind, LinearGradientGeometry, LinearGradientTile},
     radial_gradient::{RadialGradientGeometry, RadialGradientTile},
   };

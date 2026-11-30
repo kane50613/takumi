@@ -123,10 +123,7 @@ fn parse_name_repeat<'i>(input: &mut Parser<'i>) -> ParseResult<'i, GridTemplate
   parse_nested_block(input, |input| {
     let repetition = GridRepetitionCount::from_css(input)?;
 
-    if matches!(
-      repetition,
-      GridRepetitionCount::Count(0) | GridRepetitionCount::Keyword(GridRepetitionKeyword::AutoFit)
-    ) {
+    if repetition == GridRepetitionCount::Keyword(GridRepetitionKeyword::AutoFit) {
       return Err(input.new_error_for_next_token());
     }
     input.expect_comma()?;
@@ -280,6 +277,14 @@ mod tests {
           end_names: Some(vec!["a".to_string(), "b".to_string()])
         }]
       ))
+    );
+  }
+
+  #[test]
+  fn a_repeat_count_can_be_a_math_function() {
+    assert_eq!(
+      GridTemplateComponent::from_css_str("repeat(calc(6 / 2), 10px)"),
+      GridTemplateComponent::from_css_str("repeat(3, 10px)")
     );
   }
 

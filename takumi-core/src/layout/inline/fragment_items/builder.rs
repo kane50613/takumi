@@ -467,6 +467,13 @@ impl FragmentItems {
         .get(group_end)
         .map_or(total_advance, |next| next.advance);
 
+      let (first, last) = fragment_ends(
+        group_start..group_end,
+        glyphs.len(),
+        start_x..end_x,
+        total_advance,
+      );
+
       group_start = group_end;
 
       let Some(font_data) = font_data else {
@@ -535,8 +542,18 @@ impl FragmentItems {
           y: line.content.y + baseline,
         },
       };
+      // A fragment's own ends are its `LayoutUnit` rect's, as Blink decorates the whole fragment;
+      // only a boundary between two of its fonts falls between glyphs. The rect is in the line's
+      // space, which `text-fit` scales the glyphs into.
+      let decorated_start = if first { 0.0 } else { start_x };
+      // A zero `text-fit` scale collapses the fragment to a point, which any finite end maps to.
+      let decorated_end = if last && scale != 0.0 {
+        child.inline_size.to_float() / scale
+      } else {
+        end_x
+      };
       let decoration_placement = DecorationPlacement::for_run(
-        &run,
+        (&run, origin.x + decorated_start..origin.x + decorated_end),
         line_scale.transform(Affine::IDENTITY),
         line.content,
         (text_font, scale),
@@ -545,7 +562,7 @@ impl FragmentItems {
         // The fragment's ends pull in, which its first and last runs hold.
         insets
           .iter()
-          .map(|inset| inset.for_run(start_x <= 0.0, end_x >= total_advance))
+          .map(|inset| inset.for_run(first, last))
           .collect(),
       );
 
@@ -662,7 +679,7 @@ impl DecoratedLeaf {
       line,
       text,
       line_break,
-      width: child.inline_size.to_float(),
+      width: child.inline_size,
       decorations: context
         .map(|context| context.text_decorations.clone())
         .unwrap_or_default(),
@@ -862,4 +879,35 @@ pub(in crate::layout::inline) fn line_span_fragments<'s, 'c>(
     (fragment.id, fragment.line_index)
   });
   fragments
+}
+
+/// Whether the glyphs in `group`, spanning `span` of a fragment's `total_advance`, hold its
+/// line-left and line-right ends. A zero-advance group at an end paints no decoration, so the
+/// group beside it holds that end too.
+fn fragment_ends(
+  group: Range<usize>,
+  glyph_count: usize,
+  span: Range<f32>,
+  total_advance: f32,
+) -> (bool, bool) {
+  (
+    group.start == 0 || span.start <= 0.0,
+    group.end == glyph_count || span.end >= total_advance,
+  )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::fragment_ends;
+
+  #[test]
+  fn a_group_before_a_trailing_zero_advance_group_holds_the_end() {
+    assert_eq!(fragment_ends(0..1, 2, 0.0..10.0, 10.0), (true, true));
+    assert_eq!(fragment_ends(1..2, 2, 10.0..10.0, 10.0), (false, true));
+  }
+
+  #[test]
+  fn a_middle_group_holds_neither_end() {
+    assert_eq!(fragment_ends(1..2, 3, 10.0..20.0, 30.0), (false, false));
+  }
 }
