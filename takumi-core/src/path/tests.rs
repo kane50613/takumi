@@ -1,6 +1,7 @@
 use super::{
   Path, PathBuilder, RectContour, Stroke, StrokeDash,
   conic::{CONIC_TOLERANCE, Conic},
+  find_unit_quad_roots,
 };
 use crate::{
   geometry::{Point, Rect},
@@ -358,4 +359,13 @@ fn a_round_joined_rect_splits_its_corners_at_the_resolution_scale() {
   let points = |scale: f32| rect.stroke(&stroke, scale).unwrap().points().len();
 
   assert!(points(100.0) > points(1.0));
+}
+
+#[test]
+fn curve_roots_compare_only_the_roots_they_hold() {
+  let linear = find_unit_quad_roots(0.0, 2.0, -1.0);
+  let double = find_unit_quad_roots(1.0, -1.0, 0.25);
+
+  assert_eq!(*linear, [0.5]);
+  assert_eq!(linear, double);
 }

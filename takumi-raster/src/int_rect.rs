@@ -1,6 +1,8 @@
 //! Skia's `SkIRect`: the whole pixels a raster draw touches.
 
-use takumi_core::geometry::{Rect, Size};
+#[cfg(any(feature = "svg", test))]
+use takumi_core::geometry::Rect;
+use takumi_core::geometry::Size;
 
 /// A rect of whole pixels, with its far edges exclusive.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -13,6 +15,7 @@ pub(crate) struct IntRect {
 
 impl IntRect {
   /// The rect at `x`, `y` of `width` by `height` pixels, its far edges saturating.
+  #[cfg(feature = "svg")]
   pub(crate) fn from_size(x: i32, y: i32, width: u32, height: u32) -> Self {
     Self {
       left: x,
@@ -22,7 +25,8 @@ impl IntRect {
     }
   }
 
-  /// [`Self::from_size`], none where it is empty or its far edges overflow.
+  /// The rect at `x`, `y` of `width` by `height` pixels, none where it is empty or its far edges
+  /// overflow.
   pub(crate) fn checked_from_size(x: i32, y: i32, width: u32, height: u32) -> Option<Self> {
     let right = x.checked_add(i32::try_from(width).ok()?)?;
     let bottom = y.checked_add(i32::try_from(height).ok()?)?;
@@ -44,6 +48,7 @@ impl IntRect {
   }
 
   /// `SkRect::roundOut`: the pixels `rect` touches, at least one each way.
+  #[cfg(any(feature = "svg", test))]
   pub(crate) fn round_out(rect: Rect<f32>) -> Option<Self> {
     let left = rect.left.floor() as i32;
     let top = rect.top.floor() as i32;
@@ -86,6 +91,7 @@ impl IntRect {
   }
 
   /// The rect moved by `dx` and `dy`, its edges saturating.
+  #[cfg(feature = "svg")]
   pub(crate) fn translated(&self, dx: i32, dy: i32) -> Self {
     Self {
       left: self.left.saturating_add(dx),
@@ -96,6 +102,7 @@ impl IntRect {
   }
 
   /// [`Self::translated`], none where it is empty or an edge overflows.
+  #[cfg(any(feature = "svg", test))]
   pub(crate) fn checked_translated(&self, dx: i32, dy: i32) -> Option<Self> {
     let translated = Self {
       left: self.left.checked_add(dx)?,
