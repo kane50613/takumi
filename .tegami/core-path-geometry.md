@@ -60,6 +60,8 @@ A `ColorPaint` gradient's `transform` converts the same way as any other `Affine
 An SVG stroke style now converts into takumi's `Stroke`. If you still stroke with tiny-skia, build its stroke from the style's fields.
 
 ```diff
++ use takumi_core::style::{LineCap, LineJoin};
++
 - let stroke = tiny_skia::Stroke::from(&style);
 + let stroke = tiny_skia::Stroke {
 +   width: style.width,
