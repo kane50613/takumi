@@ -7,7 +7,6 @@ use takumi_core::{Error, style::FilterReference};
 use takumi_core::{
   filter::{ColorMatrix, ColorMatrixChain},
   geometry::{CoverageMask, Point, Size},
-  paint::compose_transfer_table,
 };
 
 #[cfg(feature = "svg")]
@@ -15,114 +14,67 @@ use crate::svg::apply_svg_filter;
 use crate::{
   BlurType, BorderProperties, Canvas, PaintSource, Placement, RenderContext, Result, SizedShadow,
   apply_blur_alpha_bytes, apply_blur_rgba_bytes,
-  canvas::{blit_paint_source_translation, demultiply_rgba_in_place},
-  checked_area, mul_div_255, render_mask,
-  resources::image_buffer::premultiply_pixel,
-  style::{
-    Affine, BlendMode, Color, Filter, FilterCategory, SizingContext, TransferChannel, TransferTable,
-  },
+  canvas::blit_paint_source_translation,
+  checked_area,
+  color_filter::{ColorFilter, ColorFilters},
+  mul_div_255, render_mask,
+  style::{Affine, BlendMode, Color, Filter, FilterCategory, SizingContext, TransferChannel},
 };
 
-/// Filter prepared for batch execution
-enum PreparedFilter {
-  Matrices(ColorMatrixChain),
-  RgbLut(Box<TransferTable>),
-  AlphaLut(Box<TransferTable>),
-}
-
-/// A plan fusing consecutive transfer tables into one lookup per channel.
-fn prepare_pixel_filters(filters: &[&Filter]) -> SmallVec<[PreparedFilter; 4]> {
-  let mut prepared: SmallVec<[PreparedFilter; 4]> = SmallVec::new();
-  let mut pending_rgb: Option<TransferTable> = None;
-  let mut pending_alpha: Option<TransferTable> = None;
+/// `filters` as Skia's color filters, which Blink's `FilterEffectBuilder` makes of the CSS filter
+/// functions: a transfer function as `SkColorFilters::TableARGB` and the rest as
+/// `SkColorFilters::Matrix`, consecutive matrices sharing a chain.
+fn color_filters(filters: &[&Filter]) -> ColorFilters {
+  let mut color_filters = ColorFilters::default();
+  let mut chain: Option<ColorMatrixChain> = None;
 
   for &filter in filters {
-    match filter.transfer_table() {
-      Some(TransferChannel::Rgb(table)) => match &mut pending_rgb {
-        Some(existing) => compose_transfer_table(existing, &table),
-        slot @ None => *slot = Some(table),
-      },
-      Some(TransferChannel::Alpha(table)) => match &mut pending_alpha {
-        Some(existing) => compose_transfer_table(existing, &table),
-        slot @ None => *slot = Some(table),
-      },
-      None => {
-        if let Some(table) = pending_rgb.take() {
-          prepared.push(PreparedFilter::RgbLut(Box::new(table)));
-        }
-        if let Some(table) = pending_alpha.take() {
-          prepared.push(PreparedFilter::AlphaLut(Box::new(table)));
-        }
-        if let Some(matrix) = ColorMatrix::from_filter(filter) {
-          match prepared.last_mut() {
-            Some(PreparedFilter::Matrices(chain)) => chain.push(matrix),
-            _ => {
-              let mut chain = ColorMatrixChain::default();
+    let table = filter.transfer_table();
 
-              chain.push(matrix);
-              prepared.push(PreparedFilter::Matrices(chain));
-            }
-          }
+    if table.is_some()
+      && let Some(chain) = chain.take()
+    {
+      color_filters.push(ColorFilter::Matrix(chain));
+    }
+
+    match table {
+      Some(TransferChannel::Rgb(table)) => color_filters.push(ColorFilter::Table(Box::new([
+        Some(table),
+        Some(table),
+        Some(table),
+        None,
+      ]))),
+      Some(TransferChannel::Alpha(table)) => {
+        color_filters.push(ColorFilter::Table(Box::new([
+          None,
+          None,
+          None,
+          Some(table),
+        ])));
+      }
+      None => {
+        if let Some(matrix) = ColorMatrix::from_filter(filter) {
+          chain.get_or_insert_default().push(matrix);
         }
       }
     }
   }
 
-  if let Some(table) = pending_rgb {
-    prepared.push(PreparedFilter::RgbLut(Box::new(table)));
-  }
-  if let Some(table) = pending_alpha {
-    prepared.push(PreparedFilter::AlphaLut(Box::new(table)));
+  if let Some(chain) = chain {
+    color_filters.push(ColorFilter::Matrix(chain));
   }
 
-  prepared
+  color_filters
 }
 
-/// Runs `transform` on the pixel's straight-alpha channels, as Filter Effects defines them.
-#[inline(always)]
-fn on_straight_alpha(pixel: &mut [u8; 4], transform: impl FnOnce(&mut [u8; 4])) {
-  let opaque = pixel[3] == u8::MAX;
-
-  if !opaque {
-    demultiply_rgba_in_place(pixel);
-  }
-
-  transform(pixel);
-
-  if !opaque || pixel[3] != u8::MAX {
-    *pixel = premultiply_pixel(*pixel);
-  }
-}
-
-/// Applies batched pixel filters in a single pass over the image
+/// Runs `filters` over premultiplied `data` as one Skia color filter pipeline, in floats on
+/// unpremultiplied colors, storing each pixel once.
 fn apply_batched_pixel_filters(data: &mut [u8], filters: &[&Filter]) {
   if filters.is_empty() {
     return;
   }
 
-  let prepared = prepare_pixel_filters(filters);
-
-  for pixel in bytemuck::cast_slice_mut::<u8, [u8; 4]>(data) {
-    if pixel[3] == 0 {
-      continue;
-    }
-
-    on_straight_alpha(pixel, |pixel| {
-      for p in &prepared {
-        match p {
-          PreparedFilter::Matrices(chain) => *pixel = chain.apply_rgba8(*pixel),
-          PreparedFilter::RgbLut(t) => {
-            pixel[0] = t[pixel[0] as usize];
-            pixel[1] = t[pixel[1] as usize];
-            pixel[2] = t[pixel[2] as usize];
-          }
-          PreparedFilter::AlphaLut(t) => {
-            pixel[3] = t[pixel[3] as usize];
-          }
-        }
-      }
-    });
-  }
+  color_filters(filters).apply(bytemuck::cast_slice_mut::<u8, [u8; 4]>(data));
 }
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
@@ -671,6 +623,18 @@ mod tests {
     assert_eq!(*pixel, [68, 38, 8, 128]);
 
     Ok(())
+  }
+
+  /// Skia runs a color filter on unpremultiplied floats and stores the pixel once, so the luma of
+  /// a premultiplied `[54, 43, 32]` at an alpha of 64 lands on 45, where unpremultiplying to bytes
+  /// first lands on 44.
+  #[test]
+  fn grayscale_runs_on_floats_and_stores_the_pixel_once() {
+    let mut pixel = [54, 43, 32, 64];
+
+    apply_batched_pixel_filters(&mut pixel, &[&Filter::Grayscale(PercentageNumber(1.0))]);
+
+    assert_eq!(pixel, [45, 45, 45, 64]);
   }
 
   #[test]
