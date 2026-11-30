@@ -10,6 +10,7 @@ use takumi_core::{
   },
   paint_property::{ClipKind, ClipNode},
   painter::{BackgroundClipArea, FillShape},
+  path::resolution_scale,
   resources::glyph_cache::GlyphCache,
   scene::SceneBounds,
 };
@@ -594,7 +595,18 @@ pub(crate) fn render_mask(
   style: Option<Style>,
   cull: Option<CanvasViewport>,
 ) -> CoverageMask {
-  rasterize_mask(paths, transform, style.unwrap_or_default(), cull).unwrap_or_default()
+  rasterize_mask(paths, transform, style.unwrap_or_default(), cull, true).unwrap_or_default()
+}
+
+/// [`render_mask`] without anti-aliasing, as a Skia clip that Blink opens with `antialias: false`
+/// fills its path through `SkScan::FillPath`.
+pub(crate) fn render_aliased_mask(
+  paths: &[PathCommand],
+  transform: Affine,
+  style: Style,
+  cull: CanvasViewport,
+) -> CoverageMask {
+  rasterize_mask(paths, Some(transform), style, Some(cull), false).unwrap_or_default()
 }
 
 /// The coverage of a `size` rect at `transform`, or `None` for the caller to fill as a path when
@@ -732,11 +744,12 @@ fn rasterize_mask(
   transform: Option<Affine>,
   style: Style,
   cull: Option<CanvasViewport>,
+  anti_alias: bool,
 ) -> Option<CoverageMask> {
   let mut path = PathCommand::build_path(paths)?;
 
   if let Some(stroke) = style.stroke() {
-    path = path.stroke(stroke, 1.0)?;
+    path = path.stroke(stroke, transform.map_or(1.0, resolution_scale))?;
   }
 
   if let Some(transform) = transform {
@@ -764,8 +777,14 @@ fn rasterize_mask(
 
   let local_path = path.transform(Affine::translation(-(left as f32), -(top as f32)))?;
 
+  let fill = if anti_alias {
+    coverage::fill_path
+  } else {
+    coverage::fill_path_aliased
+  };
+
   Some(CoverageMask {
-    alpha: coverage::fill_path(&local_path, style.fill_rule(), size),
+    alpha: fill(&local_path, style.fill_rule(), size),
     placement: Placement {
       left,
       top,
@@ -872,10 +891,42 @@ mod tests {
   use takumi_core::{
     Cache,
     layout::border::BorderProperties,
-    style::{Angle, Sides, SpacePair},
+    path::Stroke,
+    style::{Angle, LineCap, Sides, SpacePair},
   };
 
+  use crate::style::FillRule;
+
   use super::*;
+
+  #[test]
+  fn a_stroke_under_a_transform_splits_its_caps_at_the_device_scale() {
+    let paths = [
+      PathCommand::MoveTo(Point::new(1.0, 1.0)),
+      PathCommand::LineTo(Point::new(3.0, 1.0)),
+    ];
+    let stroke = Stroke {
+      width: 1.0,
+      line_cap: LineCap::Round,
+      ..Stroke::default()
+    };
+    let transform = Affine::scale(40.0, 40.0);
+    let outline = PathCommand::build_path(&paths)
+      .and_then(|path| path.stroke(&stroke, 40.0))
+      .and_then(|path| path.transform(transform))
+      .unwrap();
+    let bounds = outline.compute_tight_bounds().unwrap().round_out().unwrap();
+    let local = outline
+      .transform(Affine::translation(
+        -(bounds.left as f32),
+        -(bounds.top as f32),
+      ))
+      .unwrap();
+    let size = Size::new(bounds.width(), bounds.height());
+    let mask = render_mask(&paths, Some(transform), Some(Style::Stroke(stroke)), None).alpha;
+
+    assert_eq!(mask, coverage::fill_path(&local, FillRule::NonZero, size));
+  }
 
   #[test]
   fn a_rect_past_the_fixed_point_range_fills_as_a_path() {

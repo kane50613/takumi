@@ -32,7 +32,7 @@ use crate::{
   alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, cached_glyph_mask,
   checked_area, draw_glyph, intersect_alpha_masks,
   layout::node::ImageData,
-  placement_overlap, render_mask, render_rect_mask,
+  placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
   union_alpha_masks,
 };
@@ -310,15 +310,17 @@ impl<'c> CanvasDevice<'c> {
       Some(shadow) => Affine::translation(shadow.offset_x, shadow.offset_y) * transform,
       None => transform,
     };
-    let mut coverage = self.coverage(shape, shape.rule().into(), transform);
+    let coverage = if aliased {
+      render_aliased_mask(
+        &shape.to_commands(),
+        self.transform * transform,
+        shape.rule().into(),
+        self.canvas.viewport(),
+      )
+    } else {
+      self.coverage(shape, shape.rule().into(), transform)
+    };
 
-    if aliased {
-      // A straight edge covers at least half a pixel exactly when it covers the pixel's centre.
-      coverage
-        .alpha
-        .iter_mut()
-        .for_each(|alpha| *alpha = if *alpha >= 128 { u8::MAX } else { 0 });
-    }
     self.push_clip_coverage(coverage, out);
   }
 
@@ -1327,6 +1329,33 @@ mod tests {
       collapsed: false,
       shape: Sides::default(),
     }
+  }
+
+  #[test]
+  fn an_aliased_clip_keeps_the_pixels_whose_centres_it_covers() {
+    let mut canvas = Canvas::new(Size {
+      width: 4,
+      height: 1,
+    });
+    let mut device = CanvasDevice::new(&mut canvas, Affine::IDENTITY, ImageScalingAlgorithm::Auto);
+
+    device.push_aliased_clip(
+      &FillShape::Rect(Size::new(1.0, 1.0)),
+      Affine::translation(0.5, 0.0),
+    );
+    device.fill_shape(
+      &FillShape::Rect(Size::new(4.0, 1.0)),
+      Color::black(),
+      Affine::IDENTITY,
+    );
+    device.pop_clip();
+
+    let image = canvas
+      .into_inner()
+      .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
+    let alpha: Vec<u8> = (0..4).map(|x| image.get_pixel(x, 0)[3]).collect();
+
+    assert_eq!(alpha, [0, 255, 0, 0]);
   }
 
   #[test]
