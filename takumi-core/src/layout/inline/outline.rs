@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 
 use crate::{
   context::RenderContext,
-  geometry::{PathCommand, PathCommandSink, Point, Size},
+  geometry::{PathBuilder, PathCommand, Point, Size},
   layout::corner_shape::KAPPA,
   layout_unit::UnitRect,
   sort_key::sort_by_key,

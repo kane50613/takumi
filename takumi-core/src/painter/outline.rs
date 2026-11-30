@@ -6,7 +6,7 @@ use super::{
   border::StyledLine,
 };
 use crate::{
-  geometry::{PathCommand, PathCommandSink, Point, Size},
+  geometry::{PathBuilder, PathCommand, Point, Size},
   layout::{
     border::BorderProperties,
     decoration::OutlineGeometry,

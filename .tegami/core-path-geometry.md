@@ -13,6 +13,7 @@ Code that passes takumi values to tiny-skia needs to convert them itself. `takum
 - `SvgFilters::region` returns an `Option<takumi_core::geometry::Rect<f32>>`.
 - The colour glyph gradients in `ColorPaint` carry their `transform` as an `Affine`.
 - The conversions between takumi types and tiny-skia's `Transform`, `Pixmap`, `PixmapRef`, `BlendMode`, and `FilterQuality` are gone.
+- `SvgStrokeStyle` converts into `takumi_core::path::Stroke` instead of tiny-skia's `Stroke`.
 
 #### Migration
 

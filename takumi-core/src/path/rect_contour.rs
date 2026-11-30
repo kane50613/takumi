@@ -6,6 +6,7 @@ use crate::geometry::{Point, Rect};
 
 /// The rect a path traces, whether it closes, and which way it turns.
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[non_exhaustive]
 pub struct RectContour {
   /// The rect, sorted.
   pub rect: Rect<f32>,

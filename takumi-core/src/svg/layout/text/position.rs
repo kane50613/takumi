@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
   geometry::{PathCommand, Point, Rect, arclen_accuracy},
-  math::ApproxEq,
+  math::approx_eq,
   style::{Affine, Angle, TextDecorationLines},
 };
 
@@ -235,13 +235,13 @@ impl Text {
       if let (Some(dx), Some(dy)) = (self.dx.get(character), self.dy.get(character)) {
         x += dx;
         y += dy;
-        cluster.has_relative_shift = !dx.approx_eq(0.0) || !dy.approx_eq(0.0);
+        cluster.has_relative_shift = !approx_eq(*dx, 0.0) || !approx_eq(*dy, 0.0);
       }
 
       cluster.transform *= Affine::translation(x, y);
 
       if let Some(angle) = self.rotate.get(character).copied()
-        && !angle.approx_eq(0.0)
+        && !approx_eq(angle, 0.0)
       {
         cluster.transform *= Affine::rotation(Angle::new(angle));
         cluster.has_relative_shift = true;
@@ -303,12 +303,12 @@ impl Text {
         .unwrap_or(0.0);
 
       // The shift is by `dy` alone, as `dx` is in the offset along the path.
-      if !dy.approx_eq(0.0) || !baseline_shift.approx_eq(0.0) {
+      if !approx_eq(dy, 0.0) || !approx_eq(baseline_shift, 0.0) {
         cluster.transform *= Affine::translation(0.0, dy - baseline_shift);
       }
 
       if let Some(angle) = self.rotate.get(character).copied()
-        && !angle.approx_eq(0.0)
+        && !approx_eq(angle, 0.0)
       {
         cluster.transform *= Affine::rotation(Angle::new(angle));
       }

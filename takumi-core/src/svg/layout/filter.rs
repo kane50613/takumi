@@ -391,16 +391,18 @@ impl SvgLayout<'_> {
       let bounding_box = bounding_box?;
 
       return Rect::positive_from_xywh(
-        x.map_or(region.x(), |x| bounding_box.x() + x * bounding_box.width()),
-        y.map_or(region.y(), |y| bounding_box.y() + y * bounding_box.height()),
+        x.map_or(region.left, |x| {
+          bounding_box.left + x * bounding_box.width()
+        }),
+        y.map_or(region.top, |y| bounding_box.top + y * bounding_box.height()),
         width.map_or(region.width(), |width| width * bounding_box.width()),
         height.map_or(region.height(), |height| height * bounding_box.height()),
       );
     }
 
     Rect::positive_from_xywh(
-      x.unwrap_or(region.x()),
-      y.unwrap_or(region.y()),
+      x.unwrap_or(region.left),
+      y.unwrap_or(region.top),
       width.unwrap_or(region.width()),
       height.unwrap_or(region.height()),
     )

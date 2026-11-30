@@ -12,11 +12,12 @@ mod tests;
 
 pub use dash::StrokeDash;
 pub use geometry::{
-  chop_cubic_at, chop_quad_at, cubic_split, eval_cubic_pos_at, eval_quad_at, find_cubic_extrema,
-  find_quad_extrema, find_unit_quad_roots, valid_unit_divide,
+  CurveRoots, chop_cubic_at, chop_quad_at, find_cubic_extrema, find_quad_extrema,
+  find_unit_quad_roots,
 };
+pub(crate) use geometry::{eval_cubic_pos_at, eval_quad_at};
 pub use rect_contour::RectContour;
-pub use stroke::{Stroke, resolution_scale};
+pub use stroke::Stroke;
 
 use skrifa::outline::OutlinePen;
 
@@ -156,10 +157,10 @@ impl Path {
         }
         PathCommand::CubicTo(first, second, to) => {
           let cubic = [last, first, second, to];
-          let (xs, x_count) = find_cubic_extrema(last.x, first.x, second.x, to.x);
-          let (ys, y_count) = find_cubic_extrema(last.y, first.y, second.y, to.y);
+          let xs = find_cubic_extrema(last.x, first.x, second.x, to.x);
+          let ys = find_cubic_extrema(last.y, first.y, second.y, to.y);
 
-          for &t in xs[..x_count].iter().chain(&ys[..y_count]) {
+          for &t in xs.iter().chain(ys.iter()) {
             extend(eval_cubic_pos_at(&cubic, t));
           }
 

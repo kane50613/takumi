@@ -39,6 +39,9 @@ pub use crate::svg_vector::{
   SvgFill, SvgFilters, SvgGradient, SvgGradientStop, SvgImageData, SvgOp, SvgOpPaint,
   SvgRasterizer, SvgStrokeStyle,
 };
+#[cfg(feature = "svg")]
+#[allow(deprecated)]
+pub use crate::svg_vector::{SvgLineCap, SvgLineJoin, SvgSpreadMethod};
 use crate::{
   context::RenderContext,
   resources::{
@@ -118,7 +121,6 @@ impl SvgPicture {
 
   /// The key every picture that draws the same ops shares, none for one laid out in the style of
   /// an inline `svg`'s box or from a source no cache holds.
-  #[doc(hidden)]
   pub fn key(&self) -> Option<u64> {
     self.key
   }

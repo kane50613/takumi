@@ -4,10 +4,9 @@ use std::{
   ops::{Deref, DerefMut, Mul, MulAssign},
 };
 
-use crate::{
-  geometry::Rect,
-  math::{NEARLY_ZERO, eq_f32, hash_f32},
-};
+#[cfg(feature = "svg")]
+use crate::geometry::Point;
+use crate::math::{NEARLY_ZERO, eq_f32, hash_f32};
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
@@ -187,17 +186,20 @@ impl Affine {
   /// which `is_invertible` rejects, so it still reaches the paint it transforms.
   #[cfg(feature = "svg")]
   pub(crate) fn is_renderable(self) -> bool {
-    let (scale_x, scale_y) = self.row_scales();
+    let Point {
+      x: scale_x,
+      y: scale_y,
+    } = self.row_scales();
 
     self.to_cols_array().iter().all(|entry| entry.is_finite())
       && scale_x > f32::EPSILON
       && scale_y > f32::EPSILON
   }
 
-  /// The length of each row of the linear part.
+  /// The length of each row of the linear part, the scale the transform gives each axis.
   #[cfg(feature = "svg")]
-  pub fn row_scales(self) -> (f32, f32) {
-    (self.a.hypot(self.c), self.b.hypot(self.d))
+  pub fn row_scales(self) -> Point<f32> {
+    Point::new(self.a.hypot(self.c), self.b.hypot(self.d))
   }
 
   /// The scale Blink's `LayoutSVGShape::StrokeWidthForMarkerUnits` divides a non-scaling stroke by:
@@ -320,23 +322,6 @@ impl Affine {
       self.a * x + self.c * y + self.x,
       self.b * x + self.d * y + self.y,
     )
-  }
-
-  /// `rect` under the transform where it stays a rect, as `SkMatrix::rectStaysRect` and `mapRect` do.
-  pub fn map_rect(self, rect: Rect<f32>) -> Option<Rect<f32>> {
-    if !(self.b == 0.0 && self.c == 0.0 || self.a == 0.0 && self.d == 0.0) {
-      return None;
-    }
-
-    let (x0, y0) = self.transform_point(rect.left, rect.top);
-    let (x1, y1) = self.transform_point(rect.right, rect.bottom);
-
-    Some(Rect {
-      left: x0.min(x1),
-      right: x0.max(x1),
-      top: y0.min(y1),
-      bottom: y0.max(y1),
-    })
   }
 
   /// Skia's `SkMatrix::mapVector`: `(x, y)` under the linear part alone, translation left out.

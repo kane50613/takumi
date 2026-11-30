@@ -1,5 +1,7 @@
 //! The curve helpers of Skia's `src/core/SkGeometry.cpp` that bound, evaluate, and split paths.
 
+use std::ops::Deref;
+
 use super::Point;
 
 /// `valid_unit_divide`: `numer / denom` where it lies strictly inside 0 to 1.
@@ -18,32 +20,61 @@ pub fn valid_unit_divide(mut numer: f32, mut denom: f32) -> Option<f32> {
   (!ratio.is_nan() && ratio != 0.0).then_some(ratio)
 }
 
-/// `SkFindUnitQuadRoots`: the roots of `a t² + b t + c` strictly inside 0 to 1, ascending.
-pub fn find_unit_quad_roots(a: f32, b: f32, c: f32) -> ([f32; 2], usize) {
-  let mut roots = [0.0; 2];
-  let mut count = 0;
-  let mut push = |root: Option<f32>| {
-    if let Some(root) = root {
-      roots[count] = root;
-      count += 1;
+/// Up to `N` parameters along a curve, ascending, as Skia's root finders fill a `T values[N]` and
+/// return how many they found.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct CurveRoots<const N: usize> {
+  values: [f32; N],
+  len: usize,
+}
+
+impl<const N: usize> CurveRoots<N> {
+  /// The first `len` of `values`.
+  pub(crate) fn from_parts(values: [f32; N], len: usize) -> Self {
+    Self { values, len }
+  }
+
+  fn push(&mut self, value: Option<f32>) {
+    if let Some(value) = value {
+      self.values[self.len] = value;
+      self.len += 1;
     }
-  };
+  }
+}
+
+impl<const N: usize> Default for CurveRoots<N> {
+  fn default() -> Self {
+    Self::from_parts([0.0; N], 0)
+  }
+}
+
+impl<const N: usize> Deref for CurveRoots<N> {
+  type Target = [f32];
+
+  fn deref(&self) -> &[f32] {
+    &self.values[..self.len]
+  }
+}
+
+/// `SkFindUnitQuadRoots`: the roots of `a t² + b t + c` strictly inside 0 to 1, ascending.
+pub fn find_unit_quad_roots(a: f32, b: f32, c: f32) -> CurveRoots<2> {
+  let mut roots = CurveRoots::default();
 
   if a == 0.0 {
-    push(valid_unit_divide(-c, b));
-    return (roots, count);
+    roots.push(valid_unit_divide(-c, b));
+    return roots;
   }
 
   let discriminant = f64::from(b) * f64::from(b) - 4.0 * f64::from(a) * f64::from(c);
 
   if discriminant < 0.0 {
-    return (roots, 0);
+    return roots;
   }
 
   let r = discriminant.sqrt() as f32;
 
   if !r.is_finite() {
-    return (roots, 0);
+    return roots;
   }
 
   let q = if b < 0.0 {
@@ -52,18 +83,18 @@ pub fn find_unit_quad_roots(a: f32, b: f32, c: f32) -> ([f32; 2], usize) {
     -(b + r) / 2.0
   };
 
-  push(valid_unit_divide(q, a));
-  push(valid_unit_divide(c, q));
+  roots.push(valid_unit_divide(q, a));
+  roots.push(valid_unit_divide(c, q));
 
-  if count == 2 {
-    if roots[0] > roots[1] {
-      roots.swap(0, 1);
-    } else if roots[0] == roots[1] {
-      count = 1;
+  if roots.len == 2 {
+    if roots.values[0] > roots.values[1] {
+      roots.values.swap(0, 1);
+    } else if roots.values[0] == roots.values[1] {
+      roots.len = 1;
     }
   }
 
-  (roots, count)
+  roots
 }
 
 /// `SkFindQuadExtrema`: where the quad through `a`, `b`, `c` turns.
@@ -72,7 +103,7 @@ pub fn find_quad_extrema(a: f32, b: f32, c: f32) -> Option<f32> {
 }
 
 /// `SkFindCubicExtrema`: where the cubic through `a` to `d` turns.
-pub fn find_cubic_extrema(a: f32, b: f32, c: f32, d: f32) -> ([f32; 2], usize) {
+pub fn find_cubic_extrema(a: f32, b: f32, c: f32, d: f32) -> CurveRoots<2> {
   find_unit_quad_roots(d - a + 3.0 * (b - c), 2.0 * (a - b - b + c), b - a)
 }
 
@@ -116,7 +147,7 @@ pub fn chop_quad_at(src: [Point<f32>; 3], t: f32) -> [Point<f32>; 5] {
 }
 
 /// The control points `SkChopCubicAt` interpolates at `t`: `ab`, `bc`, `cd`, `abc`, `bcd`, `abcd`.
-pub fn cubic_split(src: &[Point<f32>; 4], t: f32) -> [Point<f32>; 6] {
+fn cubic_split(src: &[Point<f32>; 4], t: f32) -> [Point<f32>; 6] {
   let ab = src[0].lerp(src[1], t);
   let bc = src[1].lerp(src[2], t);
   let cd = src[2].lerp(src[3], t);

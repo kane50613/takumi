@@ -6,6 +6,7 @@
 
 use std::{f32::consts::SQRT_2, rc::Rc};
 
+use crate::int_rect::IntRect;
 use crate::{
   blend::unorm_to_byte,
   pixmap::{Pixmap, PixmapRef},
@@ -22,7 +23,7 @@ use super::{
 use takumi_core::{
   blur::{MIN_SIGMA, blur_rgba_axes},
   geometry::{Point, Rect, Size},
-  math::ApproxEq,
+  math::approx_eq,
   resources::{
     image::{MAX_RASTER_PIXELS, within_raster_pixel_budget},
     image_buffer::premultiply_pixel,
@@ -44,7 +45,7 @@ use crate::{
 struct Image {
   pixmap: Rc<Pixmap>,
   /// The part of the filter region with data, in the layer's pixels. The rest is transparent.
-  region: Rect<i32>,
+  region: IntRect,
   /// The space of the colors after `filters`.
   color_space: ColorSpace,
   filters: ColorFilters,
@@ -53,7 +54,7 @@ struct Image {
 impl Image {
   fn new(pixmap: Pixmap, color_space: ColorSpace) -> Self {
     Self {
-      region: Rect::from_size(0, 0, pixmap.width(), pixmap.height()),
+      region: IntRect::from_size(0, 0, pixmap.width(), pixmap.height()),
       pixmap: Rc::new(pixmap),
       color_space,
       filters: ColorFilters::default(),
@@ -159,7 +160,7 @@ struct FilterResult {
 struct Run<'a> {
   transform: Affine,
   /// The filter region in the pixels of the layer.
-  region: Rect<i32>,
+  region: IntRect,
   /// The layer and its alpha, kept until the last primitive that reads them.
   source_graphic: Option<Image>,
   source_alpha: Option<Image>,
@@ -179,7 +180,7 @@ pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
   let source = std::mem::replace(layer, blank);
 
   if let Some((image, region)) = run(filter, transform, source) {
-    if region == Rect::from_size(0, 0, width, height) {
+    if region == IntRect::from_size(0, 0, width, height) {
       *layer = image.take();
     } else {
       draw(layer, image.view(), region.left, region.top, Layer::Over);
@@ -188,9 +189,9 @@ pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
 }
 
 /// The output of the primitives on the layer, in sRGB, and the part of the layer it covers.
-fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, Rect<i32>)> {
+fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, IntRect)> {
   // The filter region comes straight from the filter, so it can be larger than the layer.
-  let layer = Rect::from_size(0, 0, source.width(), source.height());
+  let layer = IntRect::from_size(0, 0, source.width(), source.height());
   let region = filter
     .region
     .transformed(transform)
@@ -200,7 +201,7 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, 
   let source = if region == layer {
     source
   } else {
-    source.clone_rect(Rect::checked_from_size(
+    source.clone_rect(IntRect::checked_from_size(
       region.left,
       region.top,
       region.width(),
@@ -262,7 +263,7 @@ pub(crate) fn apply_to_layer(
     .region
     .transformed(Affine::translation(-filter.region.left, -filter.region.top))
     .and_then(pixel_bounds)?
-    .intersection(&Rect::from_size(dx, dy, width, height))?;
+    .intersection(&IntRect::from_size(dx, dy, width, height))?;
 
   if !within_raster_pixel_budget(window.width(), window.height()) {
     return None;
@@ -388,7 +389,7 @@ impl Run<'_> {
     });
   }
 
-  fn apply_kind(&mut self, primitive: &Primitive, subregion: Rect<i32>) -> Option<Image> {
+  fn apply_kind(&mut self, primitive: &Primitive, subregion: IntRect) -> Option<Image> {
     let space = primitive.color_space;
     // The part of the result that the subregion keeps, which is all that pointwise primitives run on.
     let window = self.window(subregion);
@@ -460,7 +461,7 @@ impl Run<'_> {
         let input = next()?;
         let offset = self.scaled(*dx, *dy);
 
-        if offset.x.approx_eq(0.0) && offset.y.approx_eq(0.0) {
+        if approx_eq(offset.x, 0.0) && approx_eq(offset.y, 0.0) {
           return Some(input);
         }
 
@@ -523,7 +524,7 @@ impl Run<'_> {
       // `SVGFEImage` in `core/svg/graphics/filters/svg_fe_image.cc`.
       Kind::Image(ops) => {
         let mut pixmap = self.blank()?;
-        let (sx, sy) = self.transform.row_scales();
+        let Point { x: sx, y: sy } = self.transform.row_scales();
 
         draw_svg(
           ops,
@@ -619,7 +620,7 @@ impl Run<'_> {
     }
   }
 
-  fn window(&self, subregion: Rect<i32>) -> Rect<usize> {
+  fn window(&self, subregion: IntRect) -> Rect<usize> {
     let (width, height) = (self.region.width() as i32, self.region.height() as i32);
     let column = |x: i32| (x - self.region.left).clamp(0, width) as usize;
     let row = |y: i32| (y - self.region.top).clamp(0, height) as usize;
@@ -639,7 +640,7 @@ impl Run<'_> {
 
   /// The lengths along the axes of the filter's user space as lengths of the layer.
   fn scaled(&self, x: f32, y: f32) -> Point<f32> {
-    let (sx, sy) = self.transform.row_scales();
+    let Point { x: sx, y: sy } = self.transform.row_scales();
 
     Point {
       x: x * sx,
@@ -687,7 +688,7 @@ impl Run<'_> {
     let tile = input
       .region
       .translated(-self.region.left, -self.region.top)
-      .intersection(&Rect::from_size(
+      .intersection(&IntRect::from_size(
         0,
         0,
         input.pixmap.width(),
@@ -759,7 +760,7 @@ impl Run<'_> {
     let source = source.into_color_space(space);
     let map = map.into_color_space(space);
     let mut pixmap = source.blank_like()?;
-    let (sx, sy) = self.transform.row_scales();
+    let Point { x: sx, y: sy } = self.transform.row_scales();
 
     displacement_map::apply(
       fe,
@@ -781,9 +782,9 @@ impl Run<'_> {
     space: ColorSpace,
   ) -> Option<Image> {
     let mut pixmap = self.blank()?;
-    let (sx, sy) = self.transform.row_scales();
+    let Point { x: sx, y: sy } = self.transform.row_scales();
 
-    if sx.approx_eq(0.0) || sy.approx_eq(0.0) {
+    if approx_eq(sx, 0.0) || approx_eq(sy, 0.0) {
       return Some(Image::new(pixmap, space));
     }
 
@@ -816,12 +817,12 @@ impl Run<'_> {
     lighting_color: Color,
     input: Image,
     space: ColorSpace,
-    subregion: Rect<i32>,
+    subregion: IntRect,
   ) -> Option<Image> {
     let mut pixmap = input.blank_like()?;
     let width = pixmap.width() as usize;
     let window = self.window(subregion);
-    let local = |rect: Rect<i32>| Rect {
+    let local = |rect: IntRect| Rect {
       left: (rect.left - self.region.left) as isize,
       right: (rect.right - self.region.left) as isize,
       top: (rect.top - self.region.top) as isize,
@@ -857,7 +858,10 @@ impl Run<'_> {
 
       (x - self.region.left as f32, y - self.region.top as f32)
     };
-    let (scale_x, scale_y) = self.transform.row_scales();
+    let Point {
+      x: scale_x,
+      y: scale_y,
+    } = self.transform.row_scales();
     let depth = scale_x.hypot(scale_y) / SQRT_2;
 
     let light = match source {
@@ -964,7 +968,7 @@ fn blur(pixmap: &mut Pixmap, sigma: Point<f32>) {
 }
 
 /// Clears the pixels outside `keep`.
-fn clear_outside(pixmap: &mut Pixmap, keep: Rect<i32>) {
+fn clear_outside(pixmap: &mut Pixmap, keep: IntRect) {
   let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
   let column = |x: i32| x.clamp(0, width as i32) as usize;
   let row = |y: i32| y.clamp(0, height as i32) as usize;
@@ -987,8 +991,8 @@ const ROUND_EPSILON: f32 = 1e-3;
 /// The pixels `bounds` covers, none unless it has area, rounded out as Skia's crop image filter
 /// rounds a decal crop rect (`RoundOut` in `SkImageFilterTypes.cpp`). Edges past `i32` saturate, so
 /// a huge region still meets the layer it covers.
-fn pixel_bounds(bounds: Rect<f32>) -> Option<Rect<i32>> {
-  (bounds.left < bounds.right && bounds.top < bounds.bottom).then(|| Rect {
+fn pixel_bounds(bounds: Rect<f32>) -> Option<IntRect> {
+  (bounds.left < bounds.right && bounds.top < bounds.bottom).then(|| IntRect {
     left: (bounds.left + ROUND_EPSILON).floor() as i32,
     top: (bounds.top + ROUND_EPSILON).floor() as i32,
     right: (bounds.right - ROUND_EPSILON).ceil() as i32,
@@ -1005,8 +1009,8 @@ mod tests {
     let bounds = pixel_bounds(Rect::from_ltrb(-100.0, 0.0, 3e9, 16.0).unwrap()).unwrap();
 
     assert_eq!(
-      bounds.intersection(&Rect::from_size(0, 0, 16, 16)),
-      Some(Rect::from_size(0, 0, 16, 16))
+      bounds.intersection(&IntRect::from_size(0, 0, 16, 16)),
+      Some(IntRect::from_size(0, 0, 16, 16))
     );
   }
 
@@ -1014,11 +1018,11 @@ mod tests {
   fn a_near_integer_edge_rounds_to_that_integer() {
     assert_eq!(
       pixel_bounds(Rect::from_ltrb(0.5, -0.0005, 16.0005, 16.0).unwrap()),
-      Some(Rect::from_size(0, 0, 16, 16))
+      Some(IntRect::from_size(0, 0, 16, 16))
     );
     assert_eq!(
       pixel_bounds(Rect::from_ltrb(0.75, 1.75, 1.75, 2.75).unwrap()),
-      Some(Rect::from_size(0, 1, 2, 2))
+      Some(IntRect::from_size(0, 1, 2, 2))
     );
   }
 }

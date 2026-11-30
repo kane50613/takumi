@@ -7,8 +7,8 @@ use super::{
   object::{Container, ContextSource, Fill, LayoutObject, Paint, Shape, Stroke},
 };
 use crate::{
-  geometry::{PathCommand, PathCommandSink, Point, Rect},
-  math::ApproxEq,
+  geometry::{PathBuilder, PathCommand, Point, Rect},
+  math::approx_eq,
   path_data::PathData,
   style::{Affine, Color, Length, PaintPhase, ShapeRendering, Size, VectorEffect, Visibility},
   svg::{element::SvgElementKind, length::LengthAxis},
@@ -21,7 +21,7 @@ fn is_valid_length(length: f32) -> bool {
 impl LayoutObject {
   /// The background of the root as a shape: a rectangle of `color`.
   pub(super) fn background(canvas: Rect<f32>, color: Color) -> Option<Self> {
-    let commands = PathCommand::rectangle(canvas.x(), canvas.y(), canvas.width(), canvas.height());
+    let commands = PathCommand::rectangle(canvas.left, canvas.top, canvas.width(), canvas.height());
     let normalized = PathCommand::normalize(&commands)?;
 
     Some(LayoutObject::Shape(Box::new(Shape {
@@ -92,7 +92,7 @@ impl SvgLayout<'_> {
       ry = height / 2.0;
     }
 
-    if rx.approx_eq(0.0) {
+    if approx_eq(rx, 0.0) {
       Rect::from_xywh(x, y, width, height)?;
 
       return Some(PathCommand::rectangle(x, y, width, height));

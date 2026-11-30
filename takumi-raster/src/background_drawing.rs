@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::int_rect::IntRect;
 use crate::pixmap::{Mask, Pixmap, PixmapMut, PixmapRef};
 use crate::style::FillRule;
 use smallvec::SmallVec;
@@ -58,10 +59,10 @@ impl TileLayer {
   }
 
   /// The part of the tile at `(x, y)` inside `area`, in the tile's pixels, or `None` when no part is.
-  pub(crate) fn visible_part(&self, x: f32, y: f32, area: Rect<f32>) -> Option<Rect<i32>> {
+  pub(crate) fn visible_part(&self, x: f32, y: f32, area: Rect<f32>) -> Option<IntRect> {
     let (width, height) = self.tile.dimensions();
 
-    Rect::checked_from_edges(
+    IntRect::checked_from_edges(
       (area.left - x).max(0.0).round() as i32,
       (area.top - y).max(0.0).round() as i32,
       (area.right - x).min(width as f32).round() as i32,
@@ -100,7 +101,7 @@ impl TileLayer {
   /// A mask over a `size` pixmap, `offset` from the border box, keeping only `dest`.
   fn dest_mask(&self, size: Size<u32>, offset: Point<f32>) -> Option<Mask> {
     let dest = self.dest?;
-    let size = Size::checked_new(size.width, size.height)?;
+    let size = Pixmap::checked_size(size.width, size.height)?;
     let rect = Rect::from_ltrb(
       dest.left + offset.x,
       dest.top + offset.y,
@@ -139,7 +140,7 @@ fn should_rasterize_repeated_tile(
 
 fn rasterize_tile(tile: BackgroundTile) -> Result<BackgroundTile> {
   let (width, height) = tile.dimensions();
-  let Some(size) = Size::checked_new(width, height) else {
+  let Some(size) = Pixmap::checked_size(width, height) else {
     return Ok(tile);
   };
   let Some(len) = checked_area(width, height, 4) else {
@@ -171,7 +172,7 @@ pub(crate) fn rasterize_layers(
     return Ok(None);
   }
 
-  let Some(pixmap_size) = Size::checked_new(size.width, size.height) else {
+  let Some(pixmap_size) = Pixmap::checked_size(size.width, size.height) else {
     return Ok(None);
   };
   let Some(composed_len) = checked_area(size.width, size.height, 4) else {
@@ -517,7 +518,7 @@ impl BackgroundTile {
   }
 
   /// The tile's pixels inside `part`.
-  pub(crate) fn cut(&self, part: Rect<i32>) -> Option<Pixmap> {
+  pub(crate) fn cut(&self, part: IntRect) -> Option<Pixmap> {
     if let Self::Pixmap(pixmap) = self {
       return pixmap.clone_rect(part);
     }
@@ -732,7 +733,7 @@ fn rasterize_pattern(
 ) -> Result<Option<Pixmap>> {
   let dest = tiling.dest;
   let (width, height) = (pixels.width, pixels.height);
-  let Some(size) = Size::checked_new(width, height) else {
+  let Some(size) = Pixmap::checked_size(width, height) else {
     return Ok(None);
   };
   let Some(len) = checked_area(width, height, 4) else {
@@ -898,7 +899,7 @@ fn picture_tile(gradient: &impl GradientOverlayTile, tile: Size<f32>) -> Option<
     }
   }
 
-  Pixmap::from_vec(data, Size::checked_new(width, height)?)
+  Pixmap::from_vec(data, Pixmap::checked_size(width, height)?)
 }
 
 /// A box's `mask-image` alpha over its snapped border box, `offset` from the border box.

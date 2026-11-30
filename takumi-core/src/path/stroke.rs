@@ -8,12 +8,12 @@ use std::{
 };
 
 use super::{
-  Path, PathBuilder, PathVerb, Point, RectContour, StrokeDash, chop_cubic_at,
+  CurveRoots, Path, PathBuilder, PathVerb, Point, RectContour, StrokeDash, chop_cubic_at,
   conic::{CONIC_TOLERANCE, Conic, ROOT_2_OVER_2, can_normalize, with_length},
   eval_cubic_pos_at, eval_quad_at, find_unit_quad_roots,
 };
 use crate::geometry::Rect;
-use crate::style::{Affine, LineCap, LineJoin};
+use crate::style::{LineCap, LineJoin};
 use std::f32::consts::SQRT_2;
 
 /// The stroke of a path: its width, caps, joins, and miter limit.
@@ -63,23 +63,6 @@ impl Default for Stroke {
       dash: None,
     }
   }
-}
-
-/// `SkMatrixPriv::ComputeResScaleForStroking`: how finely a stroke drawn under `transform` is
-/// approximated, the longer of its columns.
-pub fn resolution_scale(transform: Affine) -> f32 {
-  let sx = Point::new(transform.a, transform.b).length();
-  let sy = Point::new(transform.c, transform.d).length();
-
-  if sx.is_finite() && sy.is_finite() {
-    let scale = sx.max(sy);
-
-    if scale > 0.0 {
-      return scale;
-    }
-  }
-
-  1.0
 }
 
 impl RectContour {
@@ -702,10 +685,10 @@ impl Stroker {
       self.line_to(to, None);
       return;
     };
-    let (inflections, count) = find_cubic_inflections(&cubic);
+    let inflections = find_cubic_inflections(&cubic);
     let mut last_t = 0.0;
 
-    for next_t in inflections[..count].iter().copied().chain([1.0]) {
+    for next_t in inflections.iter().copied().chain([1.0]) {
       let mut quad_points = QuadConstruct::default();
 
       self.init(StrokeType::Outer, &mut quad_points, last_t, next_t);
@@ -925,9 +908,9 @@ impl Stroker {
       return ResultType::Split;
     }
 
-    let (roots, count) = intersect_quad_ray(ray, stroke);
+    let roots = intersect_quad_ray(ray, stroke);
 
-    if count != 1 {
+    if roots.len() != 1 {
       return ResultType::Split;
     }
 
@@ -1559,7 +1542,7 @@ fn sharp_angle(quad: &[Point<f32>; 3]) -> bool {
   smaller.dot(larger) > 0.0
 }
 
-fn intersect_quad_ray(line: [Point<f32>; 2], quad: &[Point<f32>; 3]) -> ([f32; 2], usize) {
+fn intersect_quad_ray(line: [Point<f32>; 2], quad: &[Point<f32>; 3]) -> CurveRoots<2> {
   let vector = line[1] - line[0];
   let r = quad.map(|point| vector.cross(point - line[0]));
   let (mut a, mut b, c) = (r[2], r[1], r[0]);
@@ -1665,10 +1648,10 @@ fn check_cubic_linear(cubic: &[Point<f32>; 4]) -> (Reduction, [Point<f32>; 3], P
     return (Reduction::Quad, reduction, tangent);
   }
 
-  let (t_values, count) = find_cubic_max_curvature(cubic);
+  let t_values = find_cubic_max_curvature(cubic);
   let mut found = 0;
 
-  for &t in &t_values[..count] {
+  for &t in t_values.iter() {
     if 0.0 >= t || t >= 1.0 {
       continue;
     }
@@ -1766,7 +1749,7 @@ fn find_quad_max_curvature(quad: &[Point<f32>; 3]) -> f32 {
 }
 
 /// `SkFindCubicInflections`.
-fn find_cubic_inflections(cubic: &[Point<f32>; 4]) -> ([f32; 2], usize) {
+fn find_cubic_inflections(cubic: &[Point<f32>; 4]) -> CurveRoots<2> {
   let ax = cubic[1].x - cubic[0].x;
   let ay = cubic[1].y - cubic[0].y;
   let bx = cubic[2].x - 2.0 * cubic[1].x + cubic[0].x;
@@ -1794,14 +1777,14 @@ fn pin(value: f32, low: f32, high: f32) -> f32 {
 }
 
 /// `solve_cubic_poly`: the roots of the cubic `coeff`, clamped to 0 to 1, ascending and distinct.
-fn solve_cubic_poly(coeff: [f32; 4]) -> ([f32; 3], usize) {
+fn solve_cubic_poly(coeff: [f32; 4]) -> CurveRoots<3> {
   let mut values = [0.0; 3];
 
   if nearly_zero(coeff[0], NEARLY_ZERO) {
-    let (roots, count) = find_unit_quad_roots(coeff[1], coeff[2], coeff[3]);
+    let roots = find_unit_quad_roots(coeff[1], coeff[2], coeff[3]);
 
-    values[..2].copy_from_slice(&roots);
-    return (values, count);
+    values[..roots.len()].copy_from_slice(&roots);
+    return CurveRoots::from_parts(values, roots.len());
   }
 
   let inverse = 1.0 / coeff[0];
@@ -1835,7 +1818,7 @@ fn solve_cubic_poly(coeff: [f32; 4]) -> ([f32; 3], usize) {
       }
     }
 
-    return (values, count);
+    return CurveRoots::from_parts(values, count);
   }
 
   // `SkScalarCubeRoot`.
@@ -1850,11 +1833,11 @@ fn solve_cubic_poly(coeff: [f32; 4]) -> ([f32; 3], usize) {
   }
 
   values[0] = pin(big_a - a_third, 0.0, 1.0);
-  (values, 1)
+  CurveRoots::from_parts(values, 1)
 }
 
 /// `SkFindCubicMaxCurvature`.
-fn find_cubic_max_curvature(cubic: &[Point<f32>; 4]) -> ([f32; 3], usize) {
+fn find_cubic_max_curvature(cubic: &[Point<f32>; 4]) -> CurveRoots<3> {
   let x = f1_dot_f2(cubic[0].x, cubic[1].x, cubic[2].x, cubic[3].x);
   let y = f1_dot_f2(cubic[0].y, cubic[1].y, cubic[2].y, cubic[3].y);
 
@@ -1880,14 +1863,14 @@ fn find_cubic_cusp(cubic: &[Point<f32>; 4]) -> Option<f32> {
     return None;
   }
 
-  let (values, count) = find_cubic_max_curvature(cubic);
+  let values = find_cubic_max_curvature(cubic);
   // `calc_cubic_precision`.
   let precision = (distance_squared(cubic[1], cubic[0])
     + distance_squared(cubic[2], cubic[1])
     + distance_squared(cubic[3], cubic[2]))
     * 1e-8;
 
-  values[..count]
+  values
     .iter()
     .copied()
     .find(|&t| 0.0 < t && t < 1.0 && (eval_cubic_derivative(cubic, t)).length_squared() < precision)

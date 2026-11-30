@@ -120,7 +120,7 @@ impl<'a> SvgPainter<'a> {
     Stroke {
       paint,
       opacity: normalized(opacity),
-      outline: stroke.outline(),
+      outline: stroke.into(),
     }
   }
 

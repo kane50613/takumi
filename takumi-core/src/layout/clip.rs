@@ -4,7 +4,7 @@ use std::f32::consts::SQRT_2;
 
 use crate::{
   context::RenderContext,
-  geometry::{PathCommand, PathCommandSink, Point, Rect, Size},
+  geometry::{PathBuilder, PathCommand, Point, Rect, Size},
   layout::border::BorderProperties,
   painter::FillShape,
   path_data::PathData,
