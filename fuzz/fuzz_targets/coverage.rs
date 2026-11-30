@@ -250,12 +250,15 @@ fuzz_target!(|input: Input| {
 
   check_clipper(&path, input.clip, input.can_cull_to_the_right);
   edge_counts(&path, Some(input.clip));
-  // The scans build edges unclipped only for a path inside a clip that fits their fixed point.
+  // The scans build edges unclipped only for a path within a tile, which their fixed point holds.
   let bounds = path.bounds();
+  const TILE: f32 = 8191.0;
 
   if [bounds.left, bounds.top, bounds.right, bounds.bottom]
     .iter()
-    .all(|side| side.abs() <= 16384.0)
+    .all(|side| side.abs() <= TILE)
+    && bounds.right - bounds.left <= TILE
+    && bounds.bottom - bounds.top <= TILE
   {
     edge_counts(&path, None);
   }
