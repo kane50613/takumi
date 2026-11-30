@@ -638,6 +638,21 @@ mod tests {
   }
 
   #[test]
+  fn a_table_after_a_matrix_rounds_the_channels_it_leaves_alone() {
+    let mut pixel = [54, 43, 32, 255];
+
+    apply_batched_pixel_filters(
+      &mut pixel,
+      &[
+        &Filter::Grayscale(PercentageNumber(1.0)),
+        &Filter::Opacity(PercentageNumber(0.75)),
+      ],
+    );
+
+    assert_eq!(pixel, [34, 34, 34, 191]);
+  }
+
+  #[test]
   fn invert_reads_a_semi_transparent_pixel_as_straight_alpha() {
     let mut pixel = [128, 128, 128, 128];
 

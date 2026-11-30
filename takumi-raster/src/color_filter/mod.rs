@@ -25,7 +25,7 @@ pub(crate) enum ColorFilter {
   Space(ColorSpace),
   /// `SkColorFilters::Matrix`.
   Matrix(ColorMatrixChain),
-  /// `SkColorFilters::TableARGB`, with each channel through its table, if any.
+  /// `SkColorFilters::TableARGB`, with a channel that has no table through the identity table.
   Table(Box<[Option<TransferTable>; 4]>),
 }
 
@@ -193,10 +193,11 @@ impl ColorFilter {
           .into_iter()
           .zip(tables.iter())
         {
-          if let Some(table) = table {
-            for value in channel.iter_mut() {
-              *value = f32::from(table[usize::from(unorm_to_byte(*value))]) * BYTE_TO_FLOAT;
-            }
+          for value in channel.iter_mut() {
+            let byte = unorm_to_byte(*value);
+
+            *value =
+              f32::from(table.map_or(byte, |table| table[usize::from(byte)])) * BYTE_TO_FLOAT;
           }
         }
       }
