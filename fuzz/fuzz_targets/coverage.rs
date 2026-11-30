@@ -56,6 +56,17 @@ fn check_against_winding(
   if !(extent < 1e5) {
     return;
   }
+  // Skia's `chopMonoQuadAt` finds no root where a curve starts a subnormal distance past the
+  // clip, as the division in `SkFindUnitQuadRoots` underflows, and then pins the whole curve to
+  // the clip's edge, which leaves winding behind. Takumi keeps Skia's behaviour.
+  // <https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkEdgeClipper.cpp>
+  if path
+    .points()
+    .iter()
+    .any(|point| point.x.is_subnormal() || point.y.is_subnormal())
+  {
+    return;
+  }
   let margin = 0.5 + extent / 256.0;
   let width = size.width as usize;
   let pixels = anti_aliased.len();
