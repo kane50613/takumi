@@ -366,3 +366,35 @@ fn an_antialiased_fill_wider_than_a_tile_stays_antialiased() {
     );
   }
 }
+
+#[test]
+fn cubic_whose_extrema_overflow_is_clipped() {
+  // The x coefficients overflow to infinities, so the tight bounds miss the far control point.
+  let mut builder = PathBuilder::new();
+
+  builder.move_to(0.0, 0.0);
+  builder.cubic_to(-3.2e38, 2.6, 0.0, 0.0, 0.0, 0.0);
+
+  let path = builder.finish().unwrap();
+
+  assert_eq!(path.compute_tight_bounds().unwrap().left, 0.0);
+  assert_eq!(fill(&path, FillRule::EvenOdd, 1, 61), vec![0; 61]);
+}
+
+#[test]
+fn quad_whose_control_point_leaves_the_tile_is_clipped() {
+  // The quad turns at x = 500, inside the mask, but its control point puts the path's bounds
+  // more than a tile wide.
+  let mut builder = PathBuilder::new();
+
+  builder.move_to(5000.0, 0.5);
+  builder.quad_to(-4000.0, 1.0, 5000.0, 1.5);
+  builder.close();
+
+  let path = builder.finish().unwrap();
+  let mask = fill(&path, FillRule::NonZero, 6000, 2);
+
+  assert!(path.compute_tight_bounds().unwrap().left >= 0.0);
+  assert_eq!(mask[..500], [0; 500]);
+  assert!(mask[1000..5000].iter().all(|&alpha| alpha > 0));
+}
