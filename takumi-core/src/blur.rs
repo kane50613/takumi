@@ -15,7 +15,7 @@ use rayon::prelude::*;
 use crate::geometry::{Placement, Point, Size};
 
 /// Smallest sigma that blurs, Skia's `SkBlurEngine::IsEffectivelyIdentity`.
-pub(crate) const MIN_SIGMA: f32 = 0.03;
+pub const MIN_SIGMA: f32 = 0.03;
 
 /// How many pixels away a blur of `sigma` can carry a pixel's ink: an upper bound, linear so a
 /// transform's scale carries it, past the three deviations Chrome's blur reaches.
@@ -40,12 +40,7 @@ pub fn blur_rgba(pixels: &mut [[u8; 4]], width: usize, height: usize, sigma: f32
 /// Blurs premultiplied RGBA pixels in place with a sigma for each axis, as `feGaussianBlur` has,
 /// capped as Skia's `SkBlurImageFilter` caps every image filter's blur.
 #[inline]
-pub(crate) fn blur_rgba_axes(
-  pixels: &mut [[u8; 4]],
-  width: usize,
-  height: usize,
-  sigma: Point<f32>,
-) {
+pub fn blur_rgba_axes(pixels: &mut [[u8; 4]], width: usize, height: usize, sigma: Point<f32>) {
   let cap = |sigma: f32| {
     if sigma > MAX_IMAGE_FILTER_SIGMA {
       MAX_IMAGE_FILTER_SIGMA
@@ -118,7 +113,7 @@ fn blur_in_place<const N: usize>(
   height: usize,
   sigma: Point<f32>,
 ) {
-  if width == 0 || height == 0 || pixels.len() != width * height {
+  if width == 0 || height == 0 || width.checked_mul(height) != Some(pixels.len()) {
     return;
   }
 
@@ -899,6 +894,15 @@ mod tests {
     Axis, Layout, Placement, Point, Size, Span, blur_alpha, blur_alpha_region, blur_rgba,
     blur_rgba_axes, reach, spans,
   };
+
+  #[test]
+  fn dimensions_whose_product_overflows_leave_the_pixels_alone() {
+    let mut pixels = [[255u8; 4]];
+
+    blur_rgba_axes(&mut pixels, usize::MAX, 2, Point { x: 2.0, y: 2.0 });
+
+    assert_eq!(pixels, [[255; 4]]);
+  }
 
   #[test]
   fn a_blur_keeps_the_ink_it_spreads() {

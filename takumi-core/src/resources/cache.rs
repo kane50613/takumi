@@ -890,7 +890,11 @@ mod tests {
   use crate::geometry::{CoverageMask, Placement};
   #[cfg(feature = "svg-raster")]
   use crate::{
-    Fonts, context::RenderContext, resources::image::RenderedImage, style::SizingContext,
+    Fonts,
+    context::RenderContext,
+    geometry::Size,
+    resources::image::{SvgOp, SvgRaster, SvgRasterizer},
+    style::{Affine, SizingContext},
     viewport::Viewport,
   };
 
@@ -979,6 +983,23 @@ mod tests {
     }
   }
 
+  /// A rasterizer that draws nothing, for tests of what the cache keeps.
+  #[cfg(feature = "svg-raster")]
+  struct BlankRasterizer;
+
+  #[cfg(feature = "svg-raster")]
+  impl SvgRasterizer for BlankRasterizer {
+    fn rasterize(
+      &self,
+      _ops: &[SvgOp],
+      _transform: Affine,
+      width: u32,
+      height: u32,
+    ) -> Option<ImageBuffer> {
+      ImageBuffer::new(width, height)
+    }
+  }
+
   /// The raster an SVG draws is kept in the cache of the render that draws it, not the one that
   /// decoded it.
   #[cfg(feature = "svg-raster")]
@@ -999,17 +1020,57 @@ mod tests {
         .cache(cache.clone())
         .build();
 
-      match source
-        .render_for_layout(4, 4, ImageScalingAlgorithm::Auto, 0, &host)
+      let ImageSource::Svg(svg) = &source else {
+        panic!("expected an svg");
+      };
+      let viewport = Size {
+        width: 4.0,
+        height: 4.0,
+      };
+
+      svg
+        .rasterize_cached(
+          SvgRaster::whole(viewport, 4, 4),
+          ImageScalingAlgorithm::Auto,
+          &host,
+          &BlankRasterizer,
+        )
         .unwrap()
-      {
-        RenderedImage::Rasterized(buffer) => buffer,
-        _ => panic!("expected rasterized"),
-      }
     };
 
     assert!(Arc::ptr_eq(&raster(&drawing), &raster(&drawing)));
     assert!(!Arc::ptr_eq(&raster(&drawing), &raster(&Cache::default())));
+  }
+
+  #[cfg(feature = "svg-raster")]
+  #[test]
+  fn an_svg_raster_without_pixels_is_refused_before_the_rasterizer_runs() {
+    let cache = Cache::default();
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
+    let ImageSource::Svg(source) = cache.decode_image(svg, ImageCacheMode::Auto).unwrap() else {
+      panic!("expected an svg");
+    };
+    let host = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::new((4, 4)))
+          .build(),
+      )
+      .cache(cache.clone())
+      .build();
+    let viewport = Size {
+      width: 4.0,
+      height: 4.0,
+    };
+    let raster = source.rasterize_cached(
+      SvgRaster::whole(viewport, 0, 4),
+      ImageScalingAlgorithm::Auto,
+      &host,
+      &BlankRasterizer,
+    );
+
+    assert!(matches!(raster, Err(ImageError::InvalidPixmapSize)));
   }
 
   #[test]
