@@ -125,20 +125,24 @@
 //! [`Surface`]: crate::writer::surface::Surface
 //! [`Document`]: crate::writer::Document
 
-use std::cell::LazyCell;
-use std::cmp::PartialEq;
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::{
+  cell::LazyCell,
+  cmp::PartialEq,
+  collections::{BTreeMap, HashMap, btree_map::Entry},
+};
 
-use pdf_writer::types::{RoleMapOpts, StructRole, StructRole2};
-use pdf_writer::writers::{PropertyList, StructElement};
-use pdf_writer::{Chunk, Finish, Name, Ref, Str, TextStr};
+use pdf_writer::{
+  Chunk, Finish, Name, Ref, Str, TextStr,
+  types::{RoleMapOpts, StructRole, StructRole2},
+  writers::{PropertyList, StructElement},
+};
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::validate::VersionedFeature;
-use crate::writer::configure::{PdfVersion, ValidationError};
-use crate::writer::error::{WriterError, WriterResult};
-use crate::writer::serialize::SerializeContext;
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  configure::{PdfVersion, ValidationError, validate::VersionedFeature},
+  error::{WriterError, WriterResult},
+  serialize::SerializeContext,
+};
 
 pub use tag::*;
 

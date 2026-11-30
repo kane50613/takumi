@@ -614,8 +614,10 @@ pub(crate) fn overlay_sampled_paint_source(
 
 #[cfg(test)]
 mod tests {
-  use crate::Bitmap;
-  use crate::pixmap::{Mask, Pixmap, PixmapRef};
+  use crate::{
+    Bitmap,
+    pixmap::{Mask, Pixmap, PixmapRef},
+  };
   use takumi_core::geometry::Size;
 
   use super::*;

@@ -11,8 +11,7 @@ use crate::{
     SizingContext, ToCss,
     calc::{CalcFormula, CalcTerms, CalcUnit},
     is_math_function, parse_length,
-    tw::Namespace,
-    tw::{TW_VAR_SPACING, TailwindPropertyParser},
+    tw::{Namespace, TW_VAR_SPACING, TailwindPropertyParser},
     unexpected_token,
   },
 };

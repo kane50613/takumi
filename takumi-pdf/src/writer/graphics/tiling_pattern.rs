@@ -1,19 +1,24 @@
 //! Tiling patterns.
 
-use std::hash::{Hash, Hasher};
-use std::ops::DerefMut;
+use std::{
+  hash::{Hash, Hasher},
+  ops::DerefMut,
+};
 
-use pdf_writer::types::{PaintType, TilingType};
-use pdf_writer::{Finish, Ref};
+use pdf_writer::{
+  Finish, Ref,
+  types::{PaintType, TilingType},
+};
 use takumi_core::style::Affine;
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::num::NormalizedF32;
-use crate::writer::resource;
-use crate::writer::resource::Resourceable;
-use crate::writer::serialize::{Cacheable, SerializeContext};
-use crate::writer::stream::StreamBuilder;
-use crate::writer::stream::{FilterStreamBuilder, Stream};
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  num::NormalizedF32,
+  resource,
+  resource::Resourceable,
+  serialize::{Cacheable, SerializeContext},
+  stream::{FilterStreamBuilder, Stream, StreamBuilder},
+};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct TilingPattern {

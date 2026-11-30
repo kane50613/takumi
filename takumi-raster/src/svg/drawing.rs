@@ -3,12 +3,16 @@
 
 use std::{ops::Range, slice::Iter};
 
-use crate::int_rect::IntRect;
-use crate::matrix::{map_rect, resolution_scale};
-use crate::pixmap::{Mask, Pixmap, PixmapMut, PixmapRef};
-use crate::style::FillRule;
-use takumi_core::geometry::{Point, Rect, Size};
-use takumi_core::path::{Path, Stroke};
+use crate::{
+  int_rect::IntRect,
+  matrix::{map_rect, resolution_scale},
+  pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
+  style::FillRule,
+};
+use takumi_core::{
+  geometry::{Point, Rect, Size},
+  path::{Path, Stroke},
+};
 
 use super::filter::apply as apply_filter;
 use crate::{
@@ -22,15 +26,11 @@ use takumi_core::{
   geometry::PathCommand,
   paint::SpreadMethod,
   resources::{
-    image::within_raster_pixel_budget,
-    image_buffer::{composite_premultiplied_over_row, premultiply_pixel},
-  },
-  resources::{
     image::{
       SvgFill, SvgFilters, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgRasterizer,
-      SvgStrokeStyle,
+      SvgStrokeStyle, within_raster_pixel_budget,
     },
-    image_buffer::ImageBuffer,
+    image_buffer::{ImageBuffer, composite_premultiplied_over_row, premultiply_pixel},
   },
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm, math::mul_div_255},
 };

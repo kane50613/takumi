@@ -1,14 +1,9 @@
 //! A low-level abstraction over a single content stream.
 
-use std::cell::RefCell;
-use std::collections::HashSet;
-use std::rc::Rc;
-use std::slice;
-use std::sync::Arc;
+use std::{cell::RefCell, collections::HashSet, rc::Rc, slice, sync::Arc};
 
 use float_cmp::approx_eq;
-use pdf_writer::types::TextRenderingMode;
-use pdf_writer::{Content, Finish, Name, Str, TextStr};
+use pdf_writer::{Content, Finish, Name, Str, TextStr, types::TextRenderingMode};
 #[cfg(feature = "images")]
 use takumi_core::geometry::Size;
 use takumi_core::{
@@ -17,36 +12,36 @@ use takumi_core::{
   style::{Affine, FillRule, LineCap, LineJoin},
 };
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::color::rgb;
-use crate::writer::configure::ValidationError;
-use crate::writer::geom::{UNIT_RECT, expand};
-use crate::writer::graphics::color::{Color, ColorSpace};
-use crate::writer::graphics::graphics_state::{ExtGState, GraphicsStates};
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
-use crate::writer::graphics::mask::Mask;
-use crate::writer::graphics::paint::{Fill, InnerPaint, PDF_MITER_LIMIT, Paint, Stroke};
-use crate::writer::graphics::paint::{line_cap_style, line_join_style};
-use crate::writer::graphics::shading_function::{
-  GradientProperties, GradientPropertiesExt, ShadingFunction,
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  color::rgb,
+  configure::ValidationError,
+  geom::{UNIT_RECT, expand},
+  graphics::{
+    color::{Color, ColorSpace},
+    graphics_state::{ExtGState, GraphicsStates},
+    mask::Mask,
+    paint::{Fill, InnerPaint, PDF_MITER_LIMIT, Paint, Stroke, line_cap_style, line_join_style},
+    shading_function::{GradientProperties, GradientPropertiesExt, ShadingFunction},
+    shading_pattern::ShadingPattern,
+    tiling_pattern::TilingPattern,
+    xobject::XObject,
+  },
+  interchange::tagging::ContentTag,
+  num::NormalizedF32,
+  resource,
+  resource::{Resource, ResourceDictionaryBuilder},
+  serialize::{MaybeDeviceColorSpace, SerializeContext},
+  stream::Stream,
+  text::{
+    Font, FontContainer, FontIdentifier, Glyph, GlyphId, PDF_UNITS_PER_EM, PdfFont,
+    group::{GlyphGroup, GlyphGrouper, GlyphSpan, GlyphSpanner, use_text_spanner},
+    type3::ColoredGlyph,
+  },
+  util::{NameExt, calculate_stroke_bbox},
 };
-use crate::writer::graphics::shading_pattern::ShadingPattern;
-use crate::writer::graphics::tiling_pattern::TilingPattern;
-use crate::writer::graphics::xobject::XObject;
-use crate::writer::interchange::tagging::ContentTag;
-use crate::writer::num::NormalizedF32;
-use crate::writer::resource;
-use crate::writer::resource::{Resource, ResourceDictionaryBuilder};
-use crate::writer::serialize::{MaybeDeviceColorSpace, SerializeContext};
-use crate::writer::stream::Stream;
-use crate::writer::text::group::{
-  GlyphGroup, GlyphGrouper, GlyphSpan, GlyphSpanner, use_text_spanner,
-};
-use crate::writer::text::type3::ColoredGlyph;
-use crate::writer::text::{Font, FontContainer, FontIdentifier, PDF_UNITS_PER_EM, PdfFont};
-use crate::writer::text::{Glyph, GlyphId};
-use crate::writer::util::{NameExt, calculate_stroke_bbox};
 
 pub(crate) struct ContentBuilder {
   rd_builder: ResourceDictionaryBuilder,

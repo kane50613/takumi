@@ -1,30 +1,31 @@
-use std::collections::HashSet;
-use std::hash::Hash;
-use std::ops::DerefMut;
+use std::{collections::HashSet, hash::Hash, ops::DerefMut};
 
-use pdf_writer::types::{FontFlags, UnicodeCmap};
-use pdf_writer::writers::WMode;
-use pdf_writer::{Finish, Name, Ref, Str};
+use pdf_writer::{
+  Finish, Name, Ref, Str,
+  types::{FontFlags, UnicodeCmap},
+  writers::WMode,
+};
 use rustc_hash::FxHashMap;
 use takumi_core::style::Affine;
 
 use super::{FontIdentifier, Type3Identifier};
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::color::rgb;
-use crate::writer::configure::PdfVersion;
-use crate::writer::geom::{UNIT_RECT, expand, pdf_rect};
-use crate::writer::graphics::paint::Fill;
-use crate::writer::graphics::xobject::XObject;
-use crate::writer::resource::ResourceDictionaryBuilder;
-use crate::writer::serialize::SerializeContext;
-use crate::writer::stream::{FilterStreamBuilder, StreamBuilder};
-use crate::writer::surface::Location;
-use crate::writer::text::GlyphId;
-use crate::writer::text::cid::write_cmap_entry;
-use crate::writer::text::cid::{CMAP_NAME, IDENTITY_H, SYSTEM_INFO};
-use crate::writer::text::outline::glyph_path;
-use crate::writer::text::{self, Font};
-use crate::writer::util::NameExt;
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  color::rgb,
+  configure::PdfVersion,
+  geom::{UNIT_RECT, expand, pdf_rect},
+  graphics::{paint::Fill, xobject::XObject},
+  resource::ResourceDictionaryBuilder,
+  serialize::SerializeContext,
+  stream::{FilterStreamBuilder, StreamBuilder},
+  surface::Location,
+  text::{
+    self, Font, GlyphId,
+    cid::{CMAP_NAME, IDENTITY_H, SYSTEM_INFO, write_cmap_entry},
+    outline::glyph_path,
+  },
+  util::NameExt,
+};
 
 pub(crate) type Gid = u8;
 
@@ -481,11 +482,14 @@ pub(crate) fn base_font_name(font: &Font) -> String {
 
 #[cfg(test)]
 mod tests {
-  use crate::writer::color::rgb;
-  use crate::writer::text::Font;
-  use crate::writer::text::GlyphId;
-  use crate::writer::text::type3::{ColoredGlyph, Type3FontMapper};
-  use crate::writer::util::test_utils::NOTO_COLOR_EMOJI_COLR;
+  use crate::writer::{
+    color::rgb,
+    text::{
+      Font, GlyphId,
+      type3::{ColoredGlyph, Type3FontMapper},
+    },
+    util::test_utils::NOTO_COLOR_EMOJI_COLR,
+  };
 
   #[test]
   fn type3_more_than_256_glyphs() {

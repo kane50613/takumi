@@ -1,7 +1,8 @@
-use crate::subsetter::cff::number::StringId;
-use crate::subsetter::remapper::Remapper;
-use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use crate::subsetter::{cff::number::StringId, remapper::Remapper};
+use std::{
+  borrow::Cow,
+  collections::{BTreeMap, HashMap},
+};
 
 pub type FontDictRemapper = Remapper<u8, u8>;
 
@@ -78,8 +79,7 @@ impl<'a> SidRemapper<'a> {
 
 #[cfg(test)]
 mod tests {
-  use crate::subsetter::cff::number::StringId;
-  use crate::subsetter::cff::remapper::SidRemapper;
+  use crate::subsetter::cff::{number::StringId, remapper::SidRemapper};
   use std::borrow::Cow;
 
   #[test]

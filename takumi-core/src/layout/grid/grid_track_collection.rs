@@ -11,9 +11,11 @@ use bitflags::bitflags;
 
 use crate::{
   layout::{
-    grid::grid_data::GridTrackBaselines,
-    grid::grid_style::{
-      GridStyle, GridTrackList, GridTrackSize, GridTrackSizingDirection, RepeatType, TrackBreadth,
+    grid::{
+      grid_data::GridTrackBaselines,
+      grid_style::{
+        GridStyle, GridTrackList, GridTrackSize, GridTrackSizingDirection, RepeatType, TrackBreadth,
+      },
     },
     layout_style::LayoutLength,
     logical_rect::LogicalBoxStrut,

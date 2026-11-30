@@ -6,9 +6,9 @@
 
 use std::{f32::consts::SQRT_2, rc::Rc};
 
-use crate::int_rect::IntRect;
 use crate::{
   blend::unorm_to_byte,
+  int_rect::IntRect,
   pixmap::{Pixmap, PixmapRef},
 };
 

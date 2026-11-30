@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use crate::int_rect::IntRect;
-use crate::pixmap::{Mask, Pixmap, PixmapMut, PixmapRef};
-use crate::style::FillRule;
+use crate::{
+  int_rect::IntRect,
+  pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
+  style::FillRule,
+};
 use smallvec::SmallVec;
-use takumi_core::path::Path;
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Placement, Point, Rect, Size},
   layout::background_image_geometry::{
@@ -12,9 +13,9 @@ use takumi_core::{
   },
   paint::{ConicGradientTile, GradientOverlayTile, LinearGradientTile, RadialGradientTile},
   painter::{BoxBackground, SnappedBox},
+  path::Path,
 };
 
-use crate::resources::image::RenderedImage;
 #[cfg(feature = "svg")]
 use crate::resources::image::{ImageSource, SvgRaster};
 #[cfg(feature = "svg")]
@@ -22,8 +23,12 @@ use crate::svg::SvgPixmapRasterizer;
 use crate::{
   BilinearAxis, BilinearColumns, BorderProperties, BoxAxis, DrawTarget, MaskView, OverlayOptions,
   PaintSource, RenderContext, Result, RowSource, SamplingFootprint, checked_area, coverage,
-  interpolate_with_footprint, layout::node::resolve_image, overlay_image,
-  resources::image_buffer::ImageBuffer, style::*, try_overlay_gradient_tile,
+  interpolate_with_footprint,
+  layout::node::resolve_image,
+  overlay_image,
+  resources::{image::RenderedImage, image_buffer::ImageBuffer},
+  style::*,
+  try_overlay_gradient_tile,
 };
 
 /// One layer's rendered tile and where its copies land, relative to the border box.

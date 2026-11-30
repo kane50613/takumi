@@ -4,7 +4,8 @@ use cssparser::{Parser, match_ignore_ascii_case};
 
 use crate::style::{
   Animatable, Color, FromCss, FromCssStr, MakeComputed, ParseMode, ParseResult, SizingContext,
-  ToCss, discrete, lerp, tw::Namespace, tw::TailwindPropertyParser,
+  ToCss, discrete, lerp,
+  tw::{Namespace, TailwindPropertyParser},
 };
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]

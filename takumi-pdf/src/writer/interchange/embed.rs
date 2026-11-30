@@ -4,15 +4,17 @@ use std::ops::DerefMut;
 
 use pdf_writer::{Finish, Name, Ref, Str, TextStr};
 
-use crate::writer::Data;
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::{PdfVersion, ValidationError};
-use crate::writer::interchange::metadata::pdf_date;
-use crate::writer::metadata::DateTime;
-use crate::writer::serialize::{Cacheable, SerializeContext};
-use crate::writer::stream::FilterStreamBuilder;
-use crate::writer::surface::Location;
-use crate::writer::util::NameExt;
+use crate::writer::{
+  Data,
+  chunk_container::ChunkContainer,
+  configure::{PdfVersion, ValidationError},
+  interchange::metadata::pdf_date,
+  metadata::DateTime,
+  serialize::{Cacheable, SerializeContext},
+  stream::FilterStreamBuilder,
+  surface::Location,
+  util::NameExt,
+};
 
 /// An error while embedding the file.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -48,7 +48,6 @@ use takumi_core::{
 
 #[cfg(feature = "images")]
 use crate::paint::{RasterizedImages, rasterized_image};
-use crate::writer::geom::rotation_at;
 #[cfg(feature = "images")]
 use crate::writer::image::Image as PdfImage;
 use crate::{
@@ -67,6 +66,7 @@ use crate::{
   window::{LineFrame, Window},
   writer::{
     Data,
+    geom::rotation_at,
     mask::Mask,
     num::NormalizedF32,
     paint::{

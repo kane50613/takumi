@@ -1,14 +1,12 @@
-use std::fmt::Debug;
-use std::hash::Hash;
-use std::marker::PhantomData;
+use std::{fmt::Debug, hash::Hash, marker::PhantomData};
 
-use pdf_writer::types::ProcSet;
-use pdf_writer::writers;
-use pdf_writer::{Chunk, Dict, Finish, Name, Ref};
+use pdf_writer::{Chunk, Dict, Finish, Name, Ref, types::ProcSet, writers};
 use rustc_hash::FxHashMap;
 
-use crate::writer::serialize::{Cacheable, SerializeContext};
-use crate::writer::util::NameExt;
+use crate::writer::{
+  serialize::{Cacheable, SerializeContext},
+  util::NameExt,
+};
 
 pub(crate) trait Resource {
   fn new(ref_: Ref) -> Self;

@@ -9,10 +9,12 @@ use takumi_core::{
   path::{chop_cubic_at, chop_quad_at, find_unit_quad_roots},
 };
 
-use super::cubics;
-use super::edge_builder::{
-  chop_cubic_at_x_extrema, chop_cubic_at_y_extrema, chop_quad_at_x_extrema, chop_quad_at_y_extrema,
-  transpose,
+use super::{
+  cubics,
+  edge_builder::{
+    chop_cubic_at_x_extrema, chop_cubic_at_y_extrema, chop_quad_at_x_extrema,
+    chop_quad_at_y_extrema, transpose,
+  },
 };
 
 /// A clipped segment, as `SkEdgeClipper::next` returns it.

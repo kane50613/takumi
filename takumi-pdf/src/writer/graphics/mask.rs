@@ -6,14 +6,17 @@ use takumi_core::{
   style::{Affine, MaskType},
 };
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::graphics::shading_function::{GradientProperties, ShadingFunction};
-use crate::writer::graphics::xobject::XObject;
-use crate::writer::resource;
-use crate::writer::resource::Resourceable;
-use crate::writer::serialize::{Cacheable, SerializeContext};
-use crate::writer::stream::Stream;
-use crate::writer::stream::StreamBuilder;
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  graphics::{
+    shading_function::{GradientProperties, ShadingFunction},
+    xobject::XObject,
+  },
+  resource,
+  resource::Resourceable,
+  serialize::{Cacheable, SerializeContext},
+  stream::{Stream, StreamBuilder},
+};
 
 /// A mask. Can be a luminance mask or an alpha mask.
 ///

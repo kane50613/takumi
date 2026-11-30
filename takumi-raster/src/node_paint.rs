@@ -1,7 +1,6 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`].
 
-use crate::int_rect::IntRect;
-use crate::pixmap::Pixmap;
+use crate::{int_rect::IntRect, pixmap::Pixmap};
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
   geometry::{ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size},

@@ -1,4 +1,9 @@
-use std::{borrow::Borrow, borrow::Cow, io::Write, mem::MaybeUninit, slice};
+use std::{
+  borrow::{Borrow, Cow},
+  io::Write,
+  mem::MaybeUninit,
+  slice,
+};
 
 use libwebp_sys::*;
 #[cfg(feature = "rayon")]

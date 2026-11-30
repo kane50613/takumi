@@ -24,23 +24,23 @@
 //! [`Pattern`]: crate::writer::graphics::paint::Pattern
 //! [`Mask`]: crate::writer::graphics::mask::Mask
 
-use std::borrow::Cow;
-use std::ops::DerefMut;
+use std::{borrow::Cow, ops::DerefMut};
 
-use flate2::Compression;
-use flate2::write::ZlibEncoder;
+use flate2::{Compression, write::ZlibEncoder};
 use pdf_writer::{Array, Dict, Name};
 #[cfg(feature = "images")]
 use pdf_writer::{Finish, Null};
 use takumi_core::{geometry::Rect, style::Affine};
 
-use crate::writer::SerializeSettings;
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::ValidationError;
-use crate::writer::content::ContentBuilder;
-use crate::writer::resource::{ResourceDictionary, ResourceDictionaryBuilder};
-use crate::writer::serialize::SerializeContext;
-use crate::writer::surface::Surface;
+use crate::writer::{
+  SerializeSettings,
+  chunk_container::ChunkContainer,
+  configure::ValidationError,
+  content::ContentBuilder,
+  resource::{ResourceDictionary, ResourceDictionaryBuilder},
+  serialize::SerializeContext,
+  surface::Surface,
+};
 
 /// A stream.
 ///

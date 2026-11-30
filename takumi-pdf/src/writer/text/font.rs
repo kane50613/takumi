@@ -1,21 +1,23 @@
-use std::fmt::{Debug, Formatter};
-use std::hash::{Hash, Hasher};
-use std::ops::Deref;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::{
+  fmt::{Debug, Formatter},
+  hash::{Hash, Hasher},
+  ops::Deref,
+  sync::{
+    Arc, OnceLock,
+    atomic::{AtomicU32, Ordering},
+  },
+};
 
-use skrifa::instance::{Location, LocationRef, Size};
-use skrifa::metrics::GlyphMetrics;
-use skrifa::raw::types::NameId;
-use skrifa::raw::{ReadError, TableProvider};
-use skrifa::{FontRef, MetadataProvider, OutlineGlyphCollection};
+use skrifa::{
+  FontRef, MetadataProvider, OutlineGlyphCollection,
+  instance::{Location, LocationRef, Size},
+  metrics::GlyphMetrics,
+  raw::{ReadError, TableProvider, types::NameId},
+};
 use takumi_core::geometry::Rect;
 use yoke::{Yoke, Yokeable};
 
-use crate::writer::Data;
-use crate::writer::num::FiniteF32;
-use crate::writer::text::GlyphId;
-use crate::writer::util::Prehashed;
+use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::Prehashed};
 
 /// An OpenType font. Can be a TrueType, OpenType font or a TrueType collection.
 /// It holds a reference to the underlying data as well as some basic information

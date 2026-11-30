@@ -1,11 +1,14 @@
-use skrifa::MetadataProvider;
-use skrifa::bitmap::{BitmapData, BitmapFormat, BitmapGlyph, Origin};
+use skrifa::{
+  MetadataProvider,
+  bitmap::{BitmapData, BitmapFormat, BitmapGlyph, Origin},
+};
 use takumi_core::{geometry::Size, style::Affine};
 
-use crate::writer::graphics::image::Image;
-use crate::writer::surface::Surface;
-use crate::writer::text::Font;
-use crate::writer::text::GlyphId;
+use crate::writer::{
+  graphics::image::Image,
+  surface::Surface,
+  text::{Font, GlyphId},
+};
 
 pub(crate) fn has_bitmap_data(font: &Font, glyph: GlyphId) -> bool {
   // We only support PNG.

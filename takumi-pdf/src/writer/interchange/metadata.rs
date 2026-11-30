@@ -7,13 +7,16 @@
 //! [`Document::set_metadata`]: crate::writer::document::Document::set_metadata
 use pdf_writer::{Finish, Pdf, Ref, TextStr};
 use std::cell::LazyCell;
-use xmp_writer::pdfa::PdfAExtSchemasWriter;
-use xmp_writer::{CustomNamespace, LangId, Namespace, Timezone, XmpWriter};
+use xmp_writer::{
+  CustomNamespace, LangId, Namespace, Timezone, XmpWriter, pdfa::PdfAExtSchemasWriter,
+};
 
 use crate::options::XmpSchema;
 
-use crate::writer::configure::{Configuration, PdfVersion, ValidationError};
-use crate::writer::serialize::SerializeContext;
+use crate::writer::{
+  configure::{Configuration, PdfVersion, ValidationError},
+  serialize::SerializeContext,
+};
 
 /// Metadata for a PDF document.
 #[derive(Default, Clone, Debug)]

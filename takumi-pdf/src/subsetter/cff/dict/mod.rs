@@ -4,9 +4,13 @@ pub(crate) mod top_dict;
 
 // The `DictionaryParser` was taken from ttf-parser.
 
-use crate::subsetter::cff::number::{Number, StringId};
-use crate::subsetter::cff::operator::{Operator, TWO_BYTE_OPERATOR_MARK};
-use crate::subsetter::read::Reader;
+use crate::subsetter::{
+  cff::{
+    number::{Number, StringId},
+    operator::{Operator, TWO_BYTE_OPERATOR_MARK},
+  },
+  read::Reader,
+};
 use std::ops::Range;
 
 pub struct DictionaryParser<'a> {

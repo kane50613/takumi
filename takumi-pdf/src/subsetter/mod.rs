@@ -21,17 +21,21 @@ mod read;
 mod remapper;
 mod write;
 
-use crate::subsetter::Error::{MalformedFont, UnknownKind};
-use crate::subsetter::interjector::Interjector;
-use crate::subsetter::maxp::MaxpData;
-use crate::subsetter::read::{Readable, Reader};
 pub use crate::subsetter::remapper::GlyphRemapper;
-use crate::subsetter::write::{Writeable, Writer};
-use std::array::TryFromSliceError;
-use std::borrow::Cow;
-use std::fmt::{self, Debug, Display, Formatter};
-use std::marker::PhantomData;
-use std::str::FromStr;
+use crate::subsetter::{
+  Error::{MalformedFont, UnknownKind},
+  interjector::Interjector,
+  maxp::MaxpData,
+  read::{Readable, Reader},
+  write::{Writeable, Writer},
+};
+use std::{
+  array::TryFromSliceError,
+  borrow::Cow,
+  fmt::{self, Debug, Display, Formatter},
+  marker::PhantomData,
+  str::FromStr,
+};
 
 /// Subsets the font to the glyphs `mapper` keeps, instanced at `variation_coordinates`. A CFF2
 /// font comes out as TrueType.

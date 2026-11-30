@@ -1,7 +1,11 @@
-use super::conic::{CONIC_TOLERANCE, Conic};
-use super::{Path, PathBuilder, RectContour, Stroke, StrokeDash};
-use crate::geometry::{Point, Rect};
-use crate::style::{Affine, LineCap, LineJoin};
+use super::{
+  Path, PathBuilder, RectContour, Stroke, StrokeDash,
+  conic::{CONIC_TOLERANCE, Conic},
+};
+use crate::{
+  geometry::{Point, Rect},
+  style::{Affine, LineCap, LineJoin},
+};
 
 fn line(from: (f32, f32), to: (f32, f32)) -> Path {
   let mut builder = PathBuilder::new();

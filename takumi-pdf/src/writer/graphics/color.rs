@@ -35,8 +35,7 @@
 //!
 //! [`SerializeSettings`]: crate::writer::SerializeSettings
 
-use std::fmt::Debug;
-use std::hash::Hash;
+use std::{fmt::Debug, hash::Hash};
 
 use crate::writer::serialize::SerializeContext;
 

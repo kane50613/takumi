@@ -2,10 +2,10 @@
 //! in font units with the y-axis pointing up, as the COLR table defines them. Colors stay palette
 //! indices until a backend draws them, since the text color resolves the foreground index.
 
-use crate::style::Affine;
 use crate::{
   geometry::{Point, Rect},
   path::{Path, PathBuilder},
+  style::Affine,
 };
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,

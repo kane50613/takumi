@@ -1,7 +1,8 @@
-use crate::pixmap::Pixmap;
-use crate::style::FillRule;
-use takumi_core::geometry::Rect;
-use takumi_core::path::{Path, PathBuilder};
+use crate::{pixmap::Pixmap, style::FillRule};
+use takumi_core::{
+  geometry::Rect,
+  path::{Path, PathBuilder},
+};
 
 use super::{fill_path, fill_path_aliased};
 

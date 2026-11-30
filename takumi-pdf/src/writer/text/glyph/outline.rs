@@ -5,9 +5,10 @@ use takumi_core::{
   style::Affine,
 };
 
-use crate::writer::surface::Surface;
-use crate::writer::text::Font;
-use crate::writer::text::GlyphId;
+use crate::writer::{
+  surface::Surface,
+  text::{Font, GlyphId},
+};
 
 pub(crate) fn glyph_path(font: Font, glyph: GlyphId) -> Option<Path> {
   let outline_glyphs = font.outline_glyphs();

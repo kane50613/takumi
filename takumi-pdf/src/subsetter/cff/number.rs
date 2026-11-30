@@ -1,5 +1,7 @@
-use crate::subsetter::read::{Readable, Reader};
-use crate::subsetter::write::{Writeable, Writer};
+use crate::subsetter::{
+  read::{Readable, Reader},
+  write::{Writeable, Writer},
+};
 use std::fmt::{Debug, Formatter};
 
 const FLOAT_STACK_LEN: usize = 64;
@@ -408,8 +410,7 @@ mod tests {
     assert!(Number::combine(scale, scale).is_some());
   }
 
-  use crate::subsetter::cff::number::*;
-  use crate::subsetter::read::Reader;
+  use crate::subsetter::{cff::number::*, read::Reader};
 
   #[test]
   fn a_real_number_that_is_not_finite_writes_as_zero() {

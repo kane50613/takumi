@@ -1,8 +1,10 @@
-use std::any::Any;
-use std::fmt;
-use std::fmt::Debug;
-use std::hash::{Hash, Hasher};
-use std::ops::Deref;
+use std::{
+  any::Any,
+  fmt,
+  fmt::Debug,
+  hash::{Hash, Hasher},
+  ops::Deref,
+};
 
 use base64::Engine;
 pub(crate) use deferred::*;
@@ -210,9 +212,10 @@ mod deferred {
 
 #[cfg(test)]
 pub(crate) mod test_utils {
-  use std::path::PathBuf;
-  use std::sync::Arc;
-  use std::sync::LazyLock;
+  use std::{
+    path::PathBuf,
+    sync::{Arc, LazyLock},
+  };
 
   use crate::writer::Data;
 
@@ -239,8 +242,7 @@ mod tests {
     style::{LineCap, LineJoin},
   };
 
-  use crate::writer::graphics::color::luma;
-  use crate::writer::num::NormalizedF32;
+  use crate::writer::{graphics::color::luma, num::NormalizedF32};
 
   use super::*;
 

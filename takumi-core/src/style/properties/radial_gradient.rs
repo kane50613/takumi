@@ -8,11 +8,13 @@ use super::gradient_utils::{
   ColorLut, GradientOverlayTile, LutAxis, gradient_tile_accessors, half_pixel_samples,
   parse_gradient_function, parse_gradient_stops, push_center_clause, write_gradient_css,
 };
-use crate::geometry::Size;
-use crate::style::{
-  Color, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
-  ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
-  impl_css_enum, parse_nested_block, unexpected_token,
+use crate::{
+  geometry::Size,
+  style::{
+    Color, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
+    ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
+    impl_css_enum, parse_nested_block, unexpected_token,
+  },
 };
 
 /// The radii of the ellipse through `corner`, as Blink's `EllipseRadius`.

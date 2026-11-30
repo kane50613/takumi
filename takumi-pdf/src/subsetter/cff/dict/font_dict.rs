@@ -1,15 +1,17 @@
-use crate::subsetter::Error::{MalformedFont, SubsetError};
-use crate::subsetter::Result;
-use crate::subsetter::cff::Offsets;
-use crate::subsetter::cff::cid_font::CIDMetadata;
-use crate::subsetter::cff::dict::DictionaryParser;
-use crate::subsetter::cff::dict::operators::*;
-use crate::subsetter::cff::dict::private_dict::parse_subr_offset;
-use crate::subsetter::cff::index::{Index, create_index, parse_index};
-use crate::subsetter::cff::number::{Number, StringId};
-use crate::subsetter::cff::remapper::{FontDictRemapper, SidRemapper};
-use crate::subsetter::read::Reader;
-use crate::subsetter::write::Writer;
+use crate::subsetter::{
+  Error::{MalformedFont, SubsetError},
+  Result,
+  cff::{
+    Offsets,
+    cid_font::CIDMetadata,
+    dict::{DictionaryParser, operators::*, private_dict::parse_subr_offset},
+    index::{Index, create_index, parse_index},
+    number::{Number, StringId},
+    remapper::{FontDictRemapper, SidRemapper},
+  },
+  read::Reader,
+  write::Writer,
+};
 use std::array;
 
 // The parsing logic was adapted from ttf-parser.

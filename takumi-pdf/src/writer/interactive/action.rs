@@ -1,7 +1,6 @@
 //! PDF actions, which a link annotation performs when activated.
 
-use pdf_writer::Str;
-use pdf_writer::types::ActionType;
+use pdf_writer::{Str, types::ActionType};
 
 /// A link action. Will open a link when clicked.
 pub struct LinkAction {

@@ -1,28 +1,34 @@
-use std::hash::{Hash, Hasher};
-use std::ops::DerefMut;
-use std::sync::Arc;
+use std::{
+  hash::{Hash, Hasher},
+  ops::DerefMut,
+  sync::Arc,
+};
 
 use bumpalo::Bump;
-use pdf_writer::types::{FunctionShadingType, PostScriptOp};
-use pdf_writer::{Chunk, Finish, Name, Ref};
+use pdf_writer::{
+  Chunk, Finish, Name, Ref,
+  types::{FunctionShadingType, PostScriptOp},
+};
 use takumi_core::{
   geometry::{Point, Rect},
   paint::SpreadMethod,
   style::Affine,
 };
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::ValidationError;
-use crate::writer::geom::{expand, rotation_at};
-use crate::writer::graphics::color::luma;
-use crate::writer::graphics::color::{Color, ColorSpace};
-use crate::writer::graphics::paint::Stop;
-use crate::writer::graphics::paint::{LinearGradient, RadialGradient, SweepGradient};
-use crate::writer::num::NormalizedF32;
-use crate::writer::resource;
-use crate::writer::resource::Resourceable;
-use crate::writer::serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext};
-use crate::writer::stream::FilterStreamBuilder;
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  configure::ValidationError,
+  geom::{expand, rotation_at},
+  graphics::{
+    color::{Color, ColorSpace, luma},
+    paint::{LinearGradient, RadialGradient, Stop, SweepGradient},
+  },
+  num::NormalizedF32,
+  resource,
+  resource::Resourceable,
+  serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
+  stream::FilterStreamBuilder,
+};
 
 #[derive(Debug, Hash, Eq, PartialEq, Clone, Copy)]
 pub(crate) enum GradientType {

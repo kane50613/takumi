@@ -1,7 +1,9 @@
 //! Paints that can be used for filling and stroking text or paths.
 
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::{
+  hash::{Hash, Hasher},
+  sync::Arc,
+};
 
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
 use takumi_core::{
@@ -10,9 +12,11 @@ use takumi_core::{
   style::{Affine, FillRule, LineCap, LineJoin},
 };
 
-use crate::writer::graphics::color::{Color, luma, rgb};
-use crate::writer::num::NormalizedF32;
-use crate::writer::stream::Stream;
+use crate::writer::{
+  graphics::color::{Color, luma, rgb},
+  num::NormalizedF32,
+  stream::Stream,
+};
 
 /// A linear gradient.
 #[derive(Debug, Clone, PartialEq)]

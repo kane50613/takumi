@@ -8,11 +8,11 @@ use cssparser::{
   RuleBodyItemParser, RuleBodyParser, Token, match_ignore_ascii_case,
 };
 
-use crate::sort_key::sort_by;
 use crate::{
   context::RenderContext,
   error::StyleSheetParseError,
   geometry::{Rect, Size},
+  sort_key::sort_by,
   style::{
     ContentItem, ContentValue, CustomProperties, Direction, FromCss, Length, MediaQueryList,
     PageName, RawDeclaration, RawDeclarationParser, SizingContext, StyleDeclaration,

@@ -14,24 +14,27 @@ use takumi_core::{
   style::{Affine, BlendMode, FillRule},
 };
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::color::rgb;
-use crate::writer::content::ContentBuilder;
-use crate::writer::graphics::blend::pdf_blend_mode;
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
-use crate::writer::graphics::mask::Mask;
-use crate::writer::graphics::paint::{Fill, Stroke};
-use crate::writer::graphics::shading_function::ShadingFunction;
 #[cfg(all(feature = "svg", feature = "images"))]
 use crate::writer::graphics::{graphics_state::ExtGState, xobject::XObject};
-use crate::writer::interchange::tagging::{ContentTag, Identifier, PageTagIdentifier};
-use crate::writer::num::NormalizedF32;
-use crate::writer::paint::{InnerPaint, Paint};
-use crate::writer::serialize::SerializeContext;
-use crate::writer::stream::{Stream, StreamBuilder};
-use crate::writer::text::Font;
-use crate::writer::text::{Glyph, draw_glyph};
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  color::rgb,
+  content::ContentBuilder,
+  graphics::{
+    blend::pdf_blend_mode,
+    mask::Mask,
+    paint::{Fill, Stroke},
+    shading_function::ShadingFunction,
+  },
+  interchange::tagging::{ContentTag, Identifier, PageTagIdentifier},
+  num::NormalizedF32,
+  paint::{InnerPaint, Paint},
+  serialize::SerializeContext,
+  stream::{Stream, StreamBuilder},
+  text::{Font, Glyph, draw_glyph},
+};
 
 /// Can be used to associate render operations with a unique identifier.
 /// This is useful if you want to backtrack a validation error to a specific
