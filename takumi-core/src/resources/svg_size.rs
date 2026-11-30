@@ -100,10 +100,7 @@ impl SvgSize {
         None,
         font_size,
         None,
-        FontUnits {
-          ch: font_size / 2.0,
-          ex: font_size / 2.0,
-        },
+        FontUnits::unresolved(font_size),
       )
     });
     let view_box = attribute("viewBox")

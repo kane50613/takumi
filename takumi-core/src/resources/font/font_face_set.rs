@@ -18,10 +18,9 @@ use crate::{
   },
   resources::cache::{KindStore, Weighed},
   style::{
-    StyleSheet,
+    MediaValues, StyleSheet,
     font_face_rule::{FontFaceRule, FontFaceSrc},
   },
-  viewport::Viewport,
 };
 
 /// An `@font-face` file the host has loaded, or failed to.
@@ -122,12 +121,12 @@ impl Fonts {
 }
 
 impl FontsSnapshot {
-  /// This snapshot with the faces of the `@font-face` rules in force at `viewport` added, in
+  /// This snapshot with the faces of the `@font-face` rules in force under `media` added, in
   /// Blink's cascade order: by layer, unlayered rules last, then in source order.
   pub(crate) fn with_font_faces(
     self,
     stylesheet: &StyleSheet,
-    viewport: Viewport,
+    media: MediaValues,
     registries: &DocumentRegistries,
   ) -> Self {
     let mut rules: Vec<&FontFaceRule> = stylesheet
@@ -137,7 +136,7 @@ impl FontsSnapshot {
         rule
           .media_queries
           .iter()
-          .all(|media_query| media_query.matches(viewport))
+          .all(|media_query| media_query.matches_in(media))
       })
       .collect();
 

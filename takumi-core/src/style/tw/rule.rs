@@ -16,13 +16,10 @@ use super::{
   utility,
   variant::{VariantOrder, Variants},
 };
-use crate::{
-  style::{
-    ContentItem, ContentValue, PropertyMask, StyleDeclaration, StyleDeclarationBlock,
-    media_query::{ContainerQuery, MediaQueryList},
-    selector::{PseudoElement, SelectorImpl},
-  },
-  viewport::Viewport,
+use crate::style::{
+  ContentItem, ContentValue, PropertyMask, StyleDeclaration, StyleDeclarationBlock,
+  media_query::{ContainerQuery, MediaQueryList, MediaValues},
+  selector::{PseudoElement, SelectorImpl},
 };
 
 /// Tailwind's sort key for a utility. Approximate: it ignores `--tw-sort`.
@@ -203,12 +200,12 @@ impl TwRule {
     })
   }
 
-  /// Whether the rule's breakpoint and media queries, if any, admit the viewport.
-  pub(crate) fn is_active(&self, viewport: Viewport, breakpoints: &BreakpointOverrides) -> bool {
+  /// Whether the rule's breakpoint and media queries, if any, admit `media`.
+  pub(crate) fn is_active(&self, media: MediaValues, breakpoints: &BreakpointOverrides) -> bool {
     self
       .breakpoint
       .iter()
-      .all(|breakpoint| breakpoint.matches(viewport, breakpoints))
-      && self.media.iter().all(|media| media.matches(viewport))
+      .all(|breakpoint| breakpoint.matches(media.viewport, breakpoints))
+      && self.media.iter().all(|queries| queries.matches_in(media))
   }
 }

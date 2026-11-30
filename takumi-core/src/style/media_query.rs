@@ -5,9 +5,28 @@ use cssparser::*;
 use crate::{
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   geometry::{LAYOUT_UNIT_EPSILON, Size},
-  style::{ContainerName, FromCss, Length, SizingContext},
+  style::{ContainerName, DefaultFont, FromCss, Length, SizingContext},
   viewport::{ColorScheme, MediaTarget, Viewport},
 };
+
+/// Blink's `MediaValues`: the viewport a media query reads, and the default font that its
+/// font-relative lengths resolve against.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MediaValues {
+  pub(crate) viewport: Viewport,
+  pub(crate) font: DefaultFont,
+}
+
+impl From<Viewport> for MediaValues {
+  /// The values with no fonts resolved, whose font-relative lengths take
+  /// [`DefaultFont::unresolved`].
+  fn from(viewport: Viewport) -> Self {
+    Self {
+      viewport,
+      font: DefaultFont::unresolved(viewport.font_size),
+    }
+  }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum MediaType {
@@ -819,17 +838,23 @@ impl MediaQueryList {
     }
   }
 
-  /// Whether any query matches the viewport; empty lists always match.
+  /// Whether any query matches the viewport; empty lists always match. With no fonts to read,
+  /// `ex` and `ch` are half an em here, where a render reads them from its initial font.
   pub fn matches(&self, viewport: Viewport) -> bool {
+    self.matches_in(viewport.into())
+  }
+
+  /// Whether any query matches `media`; empty lists always match.
+  pub(crate) fn matches_in(&self, media: MediaValues) -> bool {
     if self.queries.is_empty() {
       return true;
     }
 
-    let sizing = SizingContext::for_media(viewport);
+    let sizing = SizingContext::for_media(media);
 
     self
       .queries
       .iter()
-      .any(|query| query.matches(viewport, &sizing))
+      .any(|query| query.matches(media.viewport, &sizing))
   }
 }
