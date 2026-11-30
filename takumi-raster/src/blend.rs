@@ -27,6 +27,7 @@ fn blend_plus_lighter(bottom: &mut [u8; 4], top: [u8; 4]) {
   bottom[3] = result_alpha;
 }
 
+/// Blends straight-alpha pixels in `normal`, `plus-lighter`, or `plus-darker`.
 pub(crate) fn blend_pixel(bottom: &mut [u8; 4], top: [u8; 4], mode: BlendMode) {
   if top[3] == 0 {
     return;
@@ -63,19 +64,6 @@ pub(crate) fn blend_pixel(bottom: &mut [u8; 4], top: [u8; 4], mode: BlendMode) {
     BlendMode::PlusLighter => {
       blend_plus_lighter(bottom, top);
     }
-    BlendMode::PlusDarker => {
-      blend_with_float(bottom, top, mode);
-    }
-    BlendMode::Multiply
-    | BlendMode::Screen
-    | BlendMode::Darken
-    | BlendMode::Lighten
-    | BlendMode::ColorDodge
-    | BlendMode::ColorBurn
-    | BlendMode::Difference
-    | BlendMode::Exclusion => {
-      blend_with_integer(bottom, top, mode);
-    }
     _ => {
       blend_with_float(bottom, top, mode);
     }
@@ -104,95 +92,6 @@ fn blend_normal_partial_transparency(bottom: &mut [u8; 4], top: [u8; 4]) {
   }
 
   bottom[3] = result_alpha.min(255) as u8;
-}
-
-#[inline(always)]
-fn blend_with_integer(bottom: &mut [u8; 4], top: [u8; 4], mode: BlendMode) {
-  let bottom_alpha = bottom[3] as u32;
-  let top_alpha = top[3] as u32;
-  let result_alpha = composited_alpha(bottom[3], top[3]);
-
-  if result_alpha == 0 {
-    return;
-  }
-  const ROUNDING_OFFSET: u32 = 32512;
-  const ALPHA_DIVISOR: u32 = 65025;
-  const MAX_ALPHA: u32 = u8::MAX as u32;
-
-  for i in 0..3 {
-    let b = bottom[i];
-    let t = top[i];
-    let blended = blend_channel_integer(mode, b, t) as u32;
-    let composited = ((MAX_ALPHA - top_alpha) * bottom_alpha * b as u32
-      + (MAX_ALPHA - bottom_alpha) * top_alpha * t as u32
-      + top_alpha * bottom_alpha * blended
-      + ROUNDING_OFFSET)
-      / ALPHA_DIVISOR;
-    bottom[i] = ((composited * 255 + result_alpha / 2) / result_alpha).min(255) as u8;
-  }
-
-  bottom[3] = result_alpha.min(255) as u8;
-}
-
-#[inline(always)]
-fn blend_channel_integer(mode: BlendMode, bottom: u8, top: u8) -> u8 {
-  match mode {
-    BlendMode::Multiply => mul_div_255(top, bottom),
-    BlendMode::Screen => 255 - mul_div_255(255 - top, 255 - bottom),
-    BlendMode::Darken => top.min(bottom),
-    BlendMode::Lighten => top.max(bottom),
-    BlendMode::ColorDodge => color_dodge_integer(bottom, top),
-    BlendMode::ColorBurn => color_burn_integer(bottom, top),
-    BlendMode::Difference => top.abs_diff(bottom),
-    BlendMode::Exclusion => {
-      (u32::from(bottom) + u32::from(top) - 2 * u32::from(mul_div_255(bottom, top))).min(255) as u8
-    }
-    _ => top,
-  }
-}
-
-#[inline(always)]
-fn color_dodge_integer(bottom: u8, top: u8) -> u8 {
-  if bottom == 0 {
-    return 0;
-  }
-
-  if top == u8::MAX {
-    return u8::MAX;
-  }
-
-  let bottom = u32::from(bottom);
-  let top = u32::from(top);
-  let max = u32::from(u8::MAX);
-
-  if bottom + top >= max {
-    return u8::MAX;
-  }
-
-  let denominator = max - top;
-  ((bottom * max + denominator / 2) / denominator) as u8
-}
-
-#[inline(always)]
-fn color_burn_integer(bottom: u8, top: u8) -> u8 {
-  if bottom == u8::MAX {
-    return u8::MAX;
-  }
-
-  if top == 0 {
-    return 0;
-  }
-
-  let bottom = u32::from(bottom);
-  let top = u32::from(top);
-  let max = u32::from(u8::MAX);
-
-  if bottom + top <= max {
-    return 0;
-  }
-
-  let numerator = (bottom + top - max) * max;
-  ((numerator + top / 2) / top) as u8
 }
 
 #[inline(always)]
@@ -259,41 +158,6 @@ fn compute_blend_float(
   top: &NormalizedColor,
 ) -> [f32; 3] {
   match mode {
-    BlendMode::Overlay => [
-      overlay(bottom.red(), top.red()),
-      overlay(bottom.green(), top.green()),
-      overlay(bottom.blue(), top.blue()),
-    ],
-    BlendMode::ColorDodge => [
-      color_dodge(bottom.red(), top.red()),
-      color_dodge(bottom.green(), top.green()),
-      color_dodge(bottom.blue(), top.blue()),
-    ],
-    BlendMode::ColorBurn => [
-      color_burn(bottom.red(), top.red()),
-      color_burn(bottom.green(), top.green()),
-      color_burn(bottom.blue(), top.blue()),
-    ],
-    BlendMode::HardLight => [
-      overlay(top.red(), bottom.red()),
-      overlay(top.green(), bottom.green()),
-      overlay(top.blue(), bottom.blue()),
-    ],
-    BlendMode::SoftLight => [
-      soft_light(bottom.red(), top.red()),
-      soft_light(bottom.green(), top.green()),
-      soft_light(bottom.blue(), top.blue()),
-    ],
-    BlendMode::Hue => {
-      let color = set_sat(top.channels, sat(bottom.channels));
-      set_lum(color, lum(bottom.channels))
-    }
-    BlendMode::Saturation => {
-      let color = set_sat(bottom.channels, sat(top.channels));
-      set_lum(color, lum(bottom.channels))
-    }
-    BlendMode::Color => set_lum(top.channels, lum(bottom.channels)),
-    BlendMode::Luminosity => set_lum(bottom.channels, lum(top.channels)),
     BlendMode::PlusDarker => [
       (bottom.red() + top.red() - 1.0).max(0.0),
       (bottom.green() + top.green() - 1.0).max(0.0),
@@ -320,104 +184,6 @@ fn composite_float(
       + alpha_product * blended[i];
   }
   result
-}
-
-fn overlay(bottom: f32, top: f32) -> f32 {
-  if bottom <= 0.5 {
-    2.0 * bottom * top
-  } else {
-    1.0 - 2.0 * (1.0 - bottom) * (1.0 - top)
-  }
-}
-
-fn color_dodge(bottom: f32, top: f32) -> f32 {
-  if bottom == 0.0 {
-    0.0
-  } else if top >= 1.0 {
-    1.0
-  } else {
-    (bottom / (1.0 - top)).min(1.0)
-  }
-}
-
-fn color_burn(bottom: f32, top: f32) -> f32 {
-  if bottom >= 1.0 {
-    1.0
-  } else if top <= 0.0 {
-    0.0
-  } else {
-    1.0 - ((1.0 - bottom) / top).min(1.0)
-  }
-}
-
-fn soft_light(bottom: f32, top: f32) -> f32 {
-  if top <= 0.5 {
-    bottom - (1.0 - 2.0 * top) * bottom * (1.0 - bottom)
-  } else {
-    let delta = if bottom <= 0.25 {
-      ((16.0 * bottom - 12.0) * bottom + 4.0) * bottom
-    } else {
-      bottom.sqrt()
-    };
-    bottom + (2.0 * top - 1.0) * (delta - bottom)
-  }
-}
-
-fn lum(color: [f32; 3]) -> f32 {
-  0.3 * color[0] + 0.59 * color[1] + 0.11 * color[2]
-}
-
-fn set_lum(mut color: [f32; 3], luminosity: f32) -> [f32; 3] {
-  let delta = luminosity - lum(color);
-  color[0] += delta;
-  color[1] += delta;
-  color[2] += delta;
-  clip_color(color)
-}
-
-fn clip_color(mut color: [f32; 3]) -> [f32; 3] {
-  let luminosity = lum(color);
-  let min_channel = color[0].min(color[1]).min(color[2]);
-  let max_channel = color[0].max(color[1]).max(color[2]);
-
-  if min_channel < 0.0 && (luminosity - min_channel).abs() > f32::EPSILON {
-    for channel in color.iter_mut() {
-      *channel = luminosity + (((*channel - luminosity) * luminosity) / (luminosity - min_channel));
-    }
-  }
-
-  if max_channel > 1.0 && (max_channel - luminosity).abs() > f32::EPSILON {
-    for channel in color.iter_mut() {
-      *channel =
-        luminosity + (((*channel - luminosity) * (1.0 - luminosity)) / (max_channel - luminosity));
-    }
-  }
-
-  color
-}
-
-fn sat(color: [f32; 3]) -> f32 {
-  color[0].max(color[1]).max(color[2]) - color[0].min(color[1]).min(color[2])
-}
-
-fn set_sat(mut color: [f32; 3], saturation: f32) -> [f32; 3] {
-  let mut indices = [0, 1, 2];
-  indices.sort_by(|&i, &j| color[i].total_cmp(&color[j]));
-
-  let min_idx = indices[0];
-  let mid_idx = indices[1];
-  let max_idx = indices[2];
-
-  if color[max_idx] > color[min_idx] {
-    color[mid_idx] =
-      ((color[mid_idx] - color[min_idx]) * saturation) / (color[max_idx] - color[min_idx]);
-    color[max_idx] = saturation;
-  } else {
-    color[mid_idx] = 0.0;
-    color[max_idx] = 0.0;
-  }
-  color[min_idx] = 0.0;
-  color
 }
 
 const DEMUL: [f32; 256] = {
@@ -483,18 +249,193 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
     return;
   }
 
-  if src[3] == u8::MAX && dst[3] == u8::MAX {
-    let mut current = *dst;
-    let color = src;
-    blend_pixel(&mut current, color, mode);
-    *dst = current;
-    return;
-  }
+  *dst = match mode {
+    // Chromium has no `plus-darker`, so it keeps the straight-alpha formula.
+    BlendMode::PlusDarker => {
+      let mut current = demultiplied(*dst);
 
-  let mut current = demultiplied(*dst);
+      blend_pixel(&mut current, demultiplied(src), mode);
+      premultiply_pixel(current)
+    }
+    _ => highp_blend(*dst, src, mode),
+  };
+}
 
-  blend_pixel(&mut current, demultiplied(src), mode);
-  *dst = premultiply_pixel(current);
+/// The `highp` blend stages of Skia's `SkRasterPipeline_opts.h`, on premultiplied bytes loaded as
+/// fractions of 255. Approximate, so every platform blends the same: `rcp_fast` is an exact
+/// reciprocal and `mad` an unfused multiply and add here, where Skia estimates the reciprocal and
+/// fuses the add on CPUs that can, and a half rounds to even, as Skia's SIMD `round` does, where
+/// its scalar `round` rounds it up.
+fn highp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {
+  let unit = |pixel: [u8; 4]| pixel.map(|channel| f32::from(channel) * (1.0 / 255.0));
+  let [r, g, b, a] = unit(src);
+  let [dr, dg, db, da] = unit(dst);
+  let inv = |value: f32| 1.0 - value;
+  let separable = |s: f32, d: f32, sa: f32, da: f32| match mode {
+    BlendMode::Multiply => s * d + (s * inv(da) + d * inv(sa)),
+    BlendMode::Screen => (s + d) - s * d,
+    BlendMode::Darken => s + d - (s * da).max(d * sa),
+    BlendMode::Lighten => s + d - (s * da).min(d * sa),
+    BlendMode::Difference => s + d - 2.0 * (s * da).min(d * sa),
+    BlendMode::Exclusion => s + d - 2.0 * (s * d),
+    BlendMode::HardLight | BlendMode::Overlay => {
+      let dark = if mode == BlendMode::HardLight {
+        2.0 * s <= sa
+      } else {
+        2.0 * d <= da
+      };
+
+      s * inv(da)
+        + d * inv(sa)
+        + if dark {
+          2.0 * (s * d)
+        } else {
+          sa * da - 2.0 * ((da - d) * (sa - s))
+        }
+    }
+    BlendMode::ColorBurn => {
+      if d == da {
+        d + s * inv(da)
+      } else if s == 0.0 {
+        d * inv(sa)
+      } else {
+        sa * (da - da.min((da - d) * sa * s.recip())) + s * inv(da) + d * inv(sa)
+      }
+    }
+    BlendMode::ColorDodge => {
+      if d == 0.0 {
+        s * inv(da)
+      } else if s == sa {
+        s + d * inv(sa)
+      } else {
+        sa * da.min((d * sa) * (sa - s).recip()) + s * inv(da) + d * inv(sa)
+      }
+    }
+    BlendMode::SoftLight => {
+      let m = if da > 0.0 { d / da } else { 0.0 };
+      let s2 = 2.0 * s;
+      let m4 = 2.0 * (2.0 * m);
+      let dark_src = d * (sa + (s2 - sa) * (1.0 - m));
+      let dark_dst = (m4 * m4 + m4) * (m - 1.0) + 7.0 * m;
+      let lite_dst = m.sqrt() - m;
+      let lite_src = d * sa
+        + da
+          * (s2 - sa)
+          * if 2.0 * (2.0 * d) <= da {
+            dark_dst
+          } else {
+            lite_dst
+          };
+
+      s * inv(da) + d * inv(sa) + if s2 <= sa { dark_src } else { lite_src }
+    }
+    _ => s,
+  };
+  let blended = match mode {
+    BlendMode::Hue | BlendMode::Saturation | BlendMode::Color | BlendMode::Luminosity => {
+      non_separable([r, g, b, a], [dr, dg, db, da], mode)
+    }
+    _ => {
+      // `blend_fn` runs the colour formula on alpha too, and `blend_fn2` composites alpha over.
+      let alpha = match mode {
+        BlendMode::Multiply | BlendMode::Screen => separable(a, da, a, da),
+        _ => da * inv(a) + a,
+      };
+
+      [
+        separable(r, dr, a, da),
+        separable(g, dg, a, da),
+        separable(b, db, a, da),
+        alpha,
+      ]
+    }
+  };
+
+  // `store_8888`'s `to_unorm`: clamped, scaled, and rounded.
+  blended.map(|value| (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8)
+}
+
+/// `highp`'s `hue`, `saturation`, `color`, and `luminosity` stages.
+fn non_separable(source: [f32; 4], destination: [f32; 4], mode: BlendMode) -> [f32; 4] {
+  let [r, g, b, a] = source;
+  let [dr, dg, db, da] = destination;
+  let source_rgb = [r, g, b];
+  let destination_rgb = [dr, dg, db];
+  let scaled = |rgb: [f32; 3], by: f32| rgb.map(|channel| channel * by);
+  let mixed = match mode {
+    BlendMode::Hue => set_lum(
+      set_sat(scaled(source_rgb, a), sat(destination_rgb) * a),
+      lum(destination_rgb) * a,
+    ),
+    BlendMode::Saturation => set_lum(
+      set_sat(scaled(destination_rgb, a), sat(source_rgb) * da),
+      lum(destination_rgb) * a,
+    ),
+    BlendMode::Color => set_lum(scaled(source_rgb, da), lum(destination_rgb) * a),
+    _ => set_lum(scaled(destination_rgb, a), lum(source_rgb) * da),
+  };
+  let [red, green, blue] = clip_color(mixed, a * da);
+  let inv = |value: f32| 1.0 - value;
+  let composite = |s: f32, d: f32, mixed: f32| s * inv(da) + (d * inv(a) + mixed);
+
+  [
+    composite(r, dr, red),
+    composite(g, dg, green),
+    composite(b, db, blue),
+    a + (da - a * da),
+  ]
+}
+
+fn sat([r, g, b]: [f32; 3]) -> f32 {
+  r.max(g.max(b)) - r.min(g.min(b))
+}
+
+fn lum([r, g, b]: [f32; 3]) -> f32 {
+  r * 0.30 + (g * 0.59 + b * 0.11)
+}
+
+/// Maps the smallest channel to 0 and the largest to `saturation`, scaling the middle one.
+fn set_sat(rgb: [f32; 3], saturation: f32) -> [f32; 3] {
+  let [r, g, b] = rgb;
+  let min = r.min(g.min(b));
+  let range = r.max(g.max(b)) - min;
+  let scale = if range == 0.0 {
+    0.0
+  } else {
+    saturation * range.recip()
+  };
+
+  rgb.map(|channel| (channel - min) * scale)
+}
+
+fn set_lum(rgb: [f32; 3], luminosity: f32) -> [f32; 3] {
+  let difference = luminosity - lum(rgb);
+
+  rgb.map(|channel| channel + difference)
+}
+
+fn clip_color(rgb: [f32; 3], alpha: f32) -> [f32; 3] {
+  let [r, g, b] = rgb;
+  let min = r.min(g.min(b));
+  let max = r.max(g.max(b));
+  let l = lum(rgb);
+  let min_scale = l * (l - min).recip();
+  let max_scale = (alpha - l) * (max - l).recip();
+  let clip_low = min < 0.0 && l != min;
+  let clip_high = max > alpha && l != max;
+
+  rgb.map(|mut channel| {
+    if clip_low {
+      channel = min_scale * (channel - l) + l;
+    }
+
+    if clip_high {
+      channel = max_scale * (channel - l) + l;
+    }
+
+    // Sometimes without this the channel dips just below zero.
+    channel.max(0.0)
+  })
 }
 
 /// Straight alpha from a premultiplied pixel, through the `DEMUL` reciprocal table.
@@ -569,6 +510,201 @@ mod tests {
     resources::image_buffer::composite_premultiplied_over_row,
     style::BlendMode,
   };
+
+  /// Premultiplied pixels with alpha, red, and green from `levels`, and blue at half the alpha.
+  fn premultiplied_samples(levels: &[u8]) -> Vec<[u8; 4]> {
+    let mut samples = Vec::new();
+
+    for &alpha in levels {
+      for &red in levels.iter().filter(|&&red| red <= alpha) {
+        for &green in levels.iter().filter(|&&green| green <= alpha) {
+          samples.push([red, green, alpha / 2, alpha]);
+        }
+      }
+    }
+
+    samples
+  }
+
+  /// The W3C compositing formula in doubles, on straight colors.
+  fn compositing_reference(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {
+    let lum = |[r, g, b]: [f64; 3]| 0.3 * r + 0.59 * g + 0.11 * b;
+    let sat = |c: [f64; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+    let clip = |c: [f64; 3]| {
+      let l = lum(c);
+      let n = c[0].min(c[1]).min(c[2]);
+      let x = c[0].max(c[1]).max(c[2]);
+
+      c.map(|mut channel| {
+        if n < 0.0 {
+          channel = l + (channel - l) * l / (l - n);
+        }
+        if x > 1.0 {
+          channel = l + (channel - l) * (1.0 - l) / (x - l);
+        }
+        channel
+      })
+    };
+    let set_lum = |c: [f64; 3], l: f64| {
+      let d = l - lum(c);
+
+      clip(c.map(|channel| channel + d))
+    };
+    let set_sat = |c: [f64; 3], s: f64| {
+      let n = c[0].min(c[1]).min(c[2]);
+      let range = sat(c);
+
+      c.map(|channel| {
+        if range > 0.0 {
+          (channel - n) * s / range
+        } else {
+          0.0
+        }
+      })
+    };
+    let alpha = |pixel: [u8; 4]| f64::from(pixel[3]) / 255.0;
+    let straight = |pixel: [u8; 4]| {
+      let a = f64::from(pixel[3]);
+
+      [0, 1, 2].map(|channel| {
+        if a > 0.0 {
+          f64::from(pixel[channel]) / a
+        } else {
+          0.0
+        }
+      })
+    };
+    let sa = alpha(src);
+    let da = alpha(dst);
+    let cs = straight(src);
+    let cb = straight(dst);
+    let hard_light = |cb: f64, cs: f64| {
+      if cs <= 0.5 {
+        cb * 2.0 * cs
+      } else {
+        let screened = 2.0 * cs - 1.0;
+
+        cb + screened - cb * screened
+      }
+    };
+    let separable = |cb: f64, cs: f64| match mode {
+      BlendMode::Multiply => cb * cs,
+      BlendMode::Screen => cb + cs - cb * cs,
+      BlendMode::Overlay => hard_light(cs, cb),
+      BlendMode::Darken => cb.min(cs),
+      BlendMode::Lighten => cb.max(cs),
+      BlendMode::ColorDodge => {
+        if cb == 0.0 {
+          0.0
+        } else if cs == 1.0 {
+          1.0
+        } else {
+          (cb / (1.0 - cs)).min(1.0)
+        }
+      }
+      BlendMode::ColorBurn => {
+        if cb == 1.0 {
+          1.0
+        } else if cs == 0.0 {
+          0.0
+        } else {
+          1.0 - ((1.0 - cb) / cs).min(1.0)
+        }
+      }
+      BlendMode::HardLight => hard_light(cb, cs),
+      BlendMode::SoftLight => {
+        if cs <= 0.5 {
+          cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb)
+        } else {
+          let d = if cb <= 0.25 {
+            ((16.0 * cb - 12.0) * cb + 4.0) * cb
+          } else {
+            cb.sqrt()
+          };
+
+          cb + (2.0 * cs - 1.0) * (d - cb)
+        }
+      }
+      BlendMode::Difference => (cb - cs).abs(),
+      _ => cb + cs - 2.0 * cb * cs,
+    };
+    let blended = match mode {
+      BlendMode::Hue => set_lum(set_sat(cs, sat(cb)), lum(cb)),
+      BlendMode::Saturation => set_lum(set_sat(cb, sat(cs)), lum(cb)),
+      BlendMode::Color => set_lum(cs, lum(cb)),
+      BlendMode::Luminosity => set_lum(cb, lum(cs)),
+      _ => [0, 1, 2].map(|index| separable(cb[index], cs[index])),
+    };
+    let channel = |index: usize| {
+      (1.0 - da) * sa * cs[index] + (1.0 - sa) * da * cb[index] + sa * da * blended[index]
+    };
+
+    [channel(0), channel(1), channel(2), sa + da - sa * da]
+      .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+  }
+
+  /// Skia's stages match the formula on every sample, and within a level for the non-separable
+  /// modes, whose `clip_color` runs on premultiplied floats.
+  #[test]
+  fn non_normal_modes_follow_the_compositing_formula() {
+    let mut samples = premultiplied_samples(&[0, 1, 32, 77, 128, 200, 254, 255]);
+
+    samples.extend([
+      [0, 0, 255, 255],
+      [255, 255, 0, 255],
+      [0, 0, 128, 128],
+      [128, 128, 0, 128],
+    ]);
+
+    let modes = [
+      (BlendMode::Multiply, 0),
+      (BlendMode::Screen, 0),
+      (BlendMode::Overlay, 0),
+      (BlendMode::Darken, 0),
+      (BlendMode::Lighten, 0),
+      (BlendMode::ColorDodge, 0),
+      (BlendMode::ColorBurn, 0),
+      (BlendMode::HardLight, 0),
+      (BlendMode::SoftLight, 0),
+      (BlendMode::Difference, 0),
+      (BlendMode::Exclusion, 0),
+      (BlendMode::Hue, 1),
+      (BlendMode::Saturation, 1),
+      (BlendMode::Color, 1),
+      (BlendMode::Luminosity, 1),
+    ];
+
+    for (mode, tolerance) in modes {
+      for &src in &samples {
+        for &dst in &samples {
+          let mut actual = dst;
+
+          blend_premultiplied_pixel(&mut actual, src, mode);
+
+          let expected = compositing_reference(dst, src, mode);
+          let off = actual
+            .iter()
+            .zip(expected)
+            .map(|(&actual, expected)| actual.abs_diff(expected))
+            .max();
+
+          assert!(
+            off <= Some(tolerance),
+            "{mode:?}: {src:?} over {dst:?} gave {actual:?}, the formula {expected:?}"
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn multiply_keeps_a_dark_level_under_a_translucent_source() {
+    let mut dst = [1, 0, 0, 255];
+
+    blend_premultiplied_pixel(&mut dst, [32, 0, 0, 128], BlendMode::Multiply);
+
+    assert_eq!(dst, [1, 0, 0, 255]);
+  }
 
   #[test]
   fn plus_lighter_adds_translucent_premultiplied_pixels() {
