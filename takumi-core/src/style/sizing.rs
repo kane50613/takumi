@@ -3,7 +3,11 @@ use std::{cell::Cell, rc::Rc};
 use typed_builder::TypedBuilder;
 
 use crate::{
+  font_style::ExpandedFontFamily,
+  fonts::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList},
   geometry::Size,
+  resources::font::{Fonts, PrimaryFontMetrics},
+  style::{ComputedStyle, MediaValues},
   viewport::{ColorScheme, Viewport},
 };
 
@@ -12,6 +16,10 @@ use crate::{
 pub struct SizingContext {
   /// The viewport for the image renderer.
   pub viewport: Viewport,
+  /// The render's default font metrics, which media queries and a tree without a document root
+  /// read. A render sets them from its fonts.
+  #[builder(default = DefaultFont::unresolved(viewport.font_size), setter(skip))]
+  pub(crate) default_font: DefaultFont,
   /// The nearest query container size (content box) in device pixels.
   #[builder(default, setter(skip))]
   pub(crate) container_size: Size<Option<f32>>,
@@ -38,29 +46,130 @@ pub struct SizingContext {
   #[builder(default)]
   pub root_font_size: Option<f32>,
   /// Pixel basis for the `lh` unit.
-  #[builder(default = viewport.to_device(viewport.font_size))]
+  #[builder(default = viewport.to_device(default_font.line_height))]
   pub line_height: f32,
   /// Pixel basis for the `rlh` unit, set alongside [`Self::root_font_size`].
   #[builder(default)]
   pub root_line_height: Option<f32>,
   /// Pixel basis for the `ch` unit: the advance of the `0` glyph, as Blink's
   /// `FontSizes::Ch` reads it from `PrimaryFontWithDigitZero`.
-  #[builder(default = viewport.to_device(viewport.font_size) / 2.0)]
+  #[builder(default = viewport.to_device(default_font.units.ch))]
   pub(crate) ch: f32,
   /// Pixel basis for the `ex` unit: the x-height of the primary font, or half the font size when
   /// it has none, as Blink's `FontSizes::Ex`.
-  #[builder(default = viewport.to_device(viewport.font_size) / 2.0)]
+  #[builder(default = viewport.to_device(default_font.units.ex))]
   pub(crate) ex: f32,
+  /// Pixel basis for the `cap` unit: the cap height of the primary font, as Blink's
+  /// `FontSizes::Cap`.
+  #[builder(default = viewport.to_device(default_font.units.cap))]
+  pub(crate) cap: f32,
+  /// Pixel basis for the `rcap` unit, set alongside [`Self::root_font_size`].
+  #[builder(default)]
+  pub(crate) root_cap: Option<f32>,
   /// The used color scheme of the element, which `light-dark()` picks a colour by.
   #[builder(default, setter(skip))]
   pub(crate) color_scheme: ColorScheme,
 }
 
-/// The pixel bases the `ch` and `ex` units read from the primary font.
+/// The cap height, as a fraction of the font size, that `cap` reads where takumi resolves no font.
+pub(crate) const UNRESOLVED_CAP_HEIGHT: f32 = 0.7;
+
+/// The pixel bases the `ch`, `ex`, and `cap` units read from the primary font.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FontUnits {
   pub(crate) ch: f32,
   pub(crate) ex: f32,
+  pub(crate) cap: f32,
+}
+
+impl FontUnits {
+  /// The bases of `fonts` at `font_size`, as Blink's `FontSizes` reads them: `ch` from
+  /// `PrimaryFontWithDigitZero`, or 0 without one, `ex` from the primary font's x-height, or half
+  /// an em without one, and `cap` from its cap height, or 0 without a primary font.
+  pub(crate) fn of(fonts: &FontFallbackList, font_size: f32) -> Self {
+    let metrics = fonts
+      .primary_simple_font_data()
+      .and_then(|font| font.font_metrics());
+
+    Self {
+      ch: fonts
+        .primary_simple_font_data_with_digit_zero()
+        .and_then(|font| font.font_metrics())
+        .map_or(0.0, |metrics| metrics.zero_width),
+      ex: metrics
+        .and_then(|metrics| metrics.x_height)
+        .unwrap_or(font_size / 2.0),
+      cap: metrics.map_or(0.0, |metrics| metrics.cap_height),
+    }
+  }
+
+  /// The bases where takumi resolves no font, at `font_size`: half an em for `ch` and `ex`, as CSS
+  /// Values assumes where the font cannot tell, and [`UNRESOLVED_CAP_HEIGHT`] of it for `cap`.
+  pub(crate) fn unresolved(font_size: f32) -> Self {
+    Self {
+      ch: font_size / 2.0,
+      ex: font_size / 2.0,
+      cap: font_size * UNRESOLVED_CAP_HEIGHT,
+    }
+  }
+}
+
+/// The font units and `normal` line height of the style a render's root inherits, its default
+/// font at the viewport's font size, in CSS pixels, as Blink's `MediaValues` reads them from the
+/// `LayoutView`'s style.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DefaultFont {
+  pub(crate) units: FontUnits,
+  pub(crate) line_height: f32,
+}
+
+impl DefaultFont {
+  /// The metrics of `style`, the style a render's root inherits, in `fonts` at the font size of
+  /// `sizing`'s viewport.
+  pub(crate) fn in_fonts(fonts: &Fonts, style: &ComputedStyle, sizing: &SizingContext) -> Self {
+    let font_size = sizing.to_device(sizing.viewport.font_size);
+    let list = FontFallbackList::new(
+      fonts,
+      &FontFallbackKey {
+        family: Rc::new(ExpandedFontFamily::expand(
+          &style.inherited_data.font_family,
+        )),
+        selection: style.font_selection_description(sizing),
+        computed_size: font_size,
+        specified_size: font_size,
+      },
+    );
+
+    // Blink reads the metrics of the zoomed font and unzooms them, as `FontSizes` does.
+    Self {
+      units: FontUnits::of(&list, font_size),
+      line_height: list
+        .primary_simple_font_data()
+        .and_then(|font| font.font_metrics())
+        .map_or(font_size, PrimaryFontMetrics::line_spacing),
+    }
+    .map(|length| sizing.to_css(length))
+  }
+
+  /// These metrics with each length mapped by `map`.
+  pub(crate) fn map(self, map: impl Fn(f32) -> f32) -> Self {
+    Self {
+      units: FontUnits {
+        ch: map(self.units.ch),
+        ex: map(self.units.ex),
+        cap: map(self.units.cap),
+      },
+      line_height: map(self.line_height),
+    }
+  }
+
+  /// The metrics where takumi resolves no font, at `font_size`.
+  pub(crate) fn unresolved(font_size: f32) -> Self {
+    Self {
+      units: FontUnits::unresolved(font_size),
+      line_height: font_size,
+    }
+  }
 }
 
 impl SizingContext {
@@ -100,6 +209,7 @@ impl SizingContext {
       container_size: self
         .container_size
         .map(|size| size.map(|size| self.to_css(size))),
+      default_font: self.default_font,
       container_read: Cell::new(false),
       font_read: self.font_read.clone(),
       current_color_read: self.current_color_read.clone(),
@@ -109,6 +219,8 @@ impl SizingContext {
       root_line_height: self.root_line_height.map(|size| self.to_css(size)),
       ch: self.to_css(self.ch),
       ex: self.to_css(self.ex),
+      cap: self.to_css(self.cap),
+      root_cap: self.root_cap.map(|size| self.to_css(size)),
       color_scheme: self.color_scheme,
     }
   }
@@ -116,6 +228,7 @@ impl SizingContext {
   /// Whether lengths and `light-dark()` resolve the same against both, whatever either read of a query container.
   pub(crate) fn resolves_like(&self, other: &Self) -> bool {
     self.viewport == other.viewport
+      && self.default_font == other.default_font
       && self.container_size == other.container_size
       && self.font_size == other.font_size
       && self.root_font_size == other.root_font_size
@@ -123,6 +236,8 @@ impl SizingContext {
       && self.root_line_height == other.root_line_height
       && self.ch == other.ch
       && self.ex == other.ex
+      && self.cap == other.cap
+      && self.root_cap == other.root_cap
       && self.color_scheme == other.color_scheme
   }
 
@@ -143,25 +258,52 @@ impl SizingContext {
       root_line_height,
       ch: units.ch,
       ex: units.ex,
+      cap: units.cap,
       container_read: Cell::new(false),
       ..self.clone()
     }
   }
 
-  /// The sizing a media or container query resolves its lengths in: the viewport's font.
-  pub(crate) fn for_media(viewport: Viewport) -> Self {
+  /// A copy whose default font, and the root's parent that has it, has the metrics `font`.
+  pub(crate) fn with_default_font(self, font: DefaultFont) -> Self {
+    Self {
+      default_font: font,
+      line_height: self.to_device(font.line_height),
+      ch: self.to_device(font.units.ch),
+      ex: self.to_device(font.units.ex),
+      cap: self.to_device(font.units.cap),
+      ..self
+    }
+  }
+
+  /// What a media query reads under this context.
+  pub(crate) fn media_values(&self) -> MediaValues {
+    MediaValues {
+      viewport: self.viewport,
+      font: self.default_font,
+    }
+  }
+
+  /// The sizing a media or container query resolves its lengths in: the default font, in
+  /// CSS pixels, as Blink's `MediaValues` reads it.
+  pub(crate) fn for_media(media: MediaValues) -> Self {
+    let MediaValues { viewport, font } = media;
+
     Self {
       viewport,
+      default_font: font,
       container_size: Size::NONE,
       container_read: Default::default(),
       font_read: None,
       current_color_read: None,
       font_size: viewport.font_size,
       root_font_size: None,
-      line_height: viewport.font_size,
-      root_line_height: Some(viewport.font_size),
-      ch: viewport.font_size / 2.0,
-      ex: viewport.font_size / 2.0,
+      line_height: font.line_height,
+      root_line_height: Some(font.line_height),
+      ch: font.units.ch,
+      ex: font.units.ex,
+      cap: font.units.cap,
+      root_cap: Some(font.units.cap),
       color_scheme: viewport.color_scheme,
     }
   }
@@ -225,7 +367,7 @@ impl SizingContext {
     self.note_font_read();
     self
       .root_line_height
-      .unwrap_or(self.to_device(self.viewport.font_size))
+      .unwrap_or(self.to_device(self.default_font.line_height))
   }
 
   /// Device-pixel basis for the `ch` unit.
@@ -238,6 +380,20 @@ impl SizingContext {
   pub(crate) fn ex_basis(&self) -> f32 {
     self.note_font_read();
     self.ex
+  }
+
+  /// Device-pixel basis for the `cap` unit.
+  pub(crate) fn cap_basis(&self) -> f32 {
+    self.note_font_read();
+    self.cap
+  }
+
+  /// Device-pixel basis for the `rcap` unit.
+  pub(crate) fn root_cap_basis(&self) -> f32 {
+    self.note_font_read();
+    self
+      .root_cap
+      .unwrap_or(self.to_device(self.default_font.units.cap))
   }
 
   /// Sets the nearest query container size (content box), in device pixels.

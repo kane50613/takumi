@@ -11,7 +11,6 @@ use crate::{
     selector::{MediaQueryList, StyleSheet},
     *,
   },
-  viewport::Viewport,
 };
 
 #[derive(Debug, Clone, Deserialize, PartialEq, TypedBuilder)]
@@ -53,10 +52,10 @@ impl<'s> ElementAnimations<'s> {
     base_style: &ComputedStyle,
     stylesheet: &'s StyleSheet,
     time: u64,
-    viewport: Viewport,
+    media: MediaValues,
   ) -> Option<Self> {
     let animations: Vec<ActiveAnimation> =
-      active_animations(base_style, stylesheet, time, viewport).collect();
+      active_animations(base_style, stylesheet, time, media).collect();
 
     (!animations.is_empty()).then_some(Self { animations })
   }
@@ -179,7 +178,7 @@ fn active_animations<'s>(
   base_style: &ComputedStyle,
   stylesheet: &'s StyleSheet,
   time: u64,
-  viewport: Viewport,
+  media: MediaValues,
 ) -> impl Iterator<Item = ActiveAnimation<'s>> {
   let animation = &base_style.misc1_data;
 
@@ -188,7 +187,7 @@ fn active_animations<'s>(
     .iter()
     .enumerate()
     .filter_map(move |(index, name)| {
-      let keyframes = find_keyframes(stylesheet, name.as_ref()?, viewport)?;
+      let keyframes = find_keyframes(stylesheet, name.as_ref()?, media)?;
       let duration: AnimationTime = repeated_list_value(&animation.animation_duration, index);
       let delay: AnimationTime = repeated_list_value(&animation.animation_delay, index);
       // Blink pauses a paused CSS animation as it creates it, holding its current time at 0.
@@ -218,7 +217,7 @@ fn active_animations<'s>(
 pub(crate) fn find_keyframes<'a>(
   stylesheet: &'a StyleSheet,
   name: &str,
-  viewport: Viewport,
+  media: MediaValues,
 ) -> Option<Cow<'a, KeyframesRule>> {
   stylesheet
     .keyframes
@@ -229,7 +228,7 @@ pub(crate) fn find_keyframes<'a>(
         && rule
           .media_queries
           .iter()
-          .all(|media_query| media_query.matches(viewport))
+          .all(|media_query| media_query.matches_in(media))
     })
     .map(Cow::Borrowed)
     .or_else(|| tailwind_animation_keyframes(name).map(Cow::Owned))
@@ -1020,7 +1019,7 @@ mod tests {
 
   /// `style` with every animation it runs at `time` applied.
   fn animate(style: ComputedStyle, stylesheet: &StyleSheet, time: u64) -> ComputedStyle {
-    let animations = ElementAnimations::new(&style, stylesheet, time, sizing().viewport)
+    let animations = ElementAnimations::new(&style, stylesheet, time, sizing().media_values())
       .expect("an animation runs");
     let longhands = animations.longhands();
 
@@ -1587,11 +1586,11 @@ mod tests {
   #[test]
   fn a_keyframes_name_matches_case_sensitively() {
     let stylesheet = StyleSheet::parse("@keyframes Fade { from { opacity: 0 } }").unwrap();
-    let viewport = sizing().viewport;
+    let media = sizing().media_values();
 
-    assert!(find_keyframes(&stylesheet, "Fade", viewport).is_some());
-    assert!(find_keyframes(&stylesheet, "fade", viewport).is_none());
-    assert!(find_keyframes(&stylesheet, "Spin", viewport).is_none());
+    assert!(find_keyframes(&stylesheet, "Fade", media).is_some());
+    assert!(find_keyframes(&stylesheet, "fade", media).is_none());
+    assert!(find_keyframes(&stylesheet, "Spin", media).is_none());
   }
 
   #[test]

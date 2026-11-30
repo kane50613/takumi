@@ -2065,7 +2065,7 @@ fn media_variants_follow_the_viewport() {
   let active = |token: &str, viewport: Viewport| {
     TwRule::parse(token)
       .expect("compiles")
-      .is_active(viewport, &Default::default())
+      .is_active(viewport.into(), &Default::default())
   };
   let dark = Viewport {
     color_scheme: ColorScheme::Dark,
@@ -2125,7 +2125,7 @@ fn test_min_and_max_breakpoints_stack() {
   let at = |width: u32, token: &str| {
     TwRule::parse(token)
       .unwrap()
-      .is_active(Viewport::new((width, 1000)), &Default::default())
+      .is_active(Viewport::new((width, 1000)).into(), &Default::default())
   };
 
   assert!(at(700, "max-md:flex"));

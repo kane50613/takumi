@@ -1735,7 +1735,20 @@ fn test_measure_rlh_resolves_against_the_document_root_line_height() {
     )
   }
 
-  assert_close(measure_inner_height(tree()), 16.0);
+  // Without a document root, `rlh` reads the `normal` line height of the default font at the
+  // viewport's font size, as `lh` reads it in a box of that font.
+  let normal_line_height = measure_inner_height(
+    Node::container([Node::container([]).with_style(
+      Style::default()
+        .with(StyleDeclaration::display(Display::Flex))
+        .with(StyleDeclaration::width(Px(40.0)))
+        .with(StyleDeclaration::height(Lh(1.0))),
+    )])
+    .with_style(Style::default().with(StyleDeclaration::display(Display::Flex))),
+  );
+
+  assert!(normal_line_height > 16.0);
+  assert_close(measure_inner_height(tree()), normal_line_height);
   assert_close(measure_inner_height(tree().with_tag_name("html")), 48.0);
 }
 
@@ -3116,4 +3129,16 @@ fn a_repeat_count_past_u16_repeats_every_track() {
   );
 
   assert_eq!(result.width, 70000.0);
+}
+
+/// Geist Mono's OS/2 table sets `sCapHeight` to 710 of its 1000 units.
+#[test]
+fn cap_is_the_cap_height_of_the_primary_font() {
+  let result = measure_with_css(
+    Node::container([]).with_class_name("box"),
+    ".box { font-family: 'Geist Mono'; font-size: 100px; width: 1cap; height: 1rcap }",
+  );
+
+  assert_eq!(result.width, 71.0);
+  assert!(result.height > 0.0);
 }

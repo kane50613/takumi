@@ -34,6 +34,8 @@ pub struct CalcFormula {
   pub(crate) rlh: f32,
   pub(crate) ch: f32,
   pub(crate) ex: f32,
+  pub(crate) cap: f32,
+  pub(crate) rcap: f32,
   pub(crate) vh: f32,
   pub(crate) vw: f32,
   pub(crate) cqh: f32,
@@ -62,6 +64,8 @@ pub(crate) enum CalcUnit {
   Rlh,
   Ch,
   Ex,
+  Cap,
+  Rcap,
   Vh,
   Vw,
   Cqh,
@@ -83,6 +87,8 @@ impl CalcUnit {
       Self::Rlh => "rlh",
       Self::Ch => "ch",
       Self::Ex => "ex",
+      Self::Cap => "cap",
+      Self::Rcap => "rcap",
       Self::Vh => "vh",
       Self::Vw => "vw",
       Self::Cqh => "cqh",
@@ -198,6 +204,8 @@ impl CalcTerms {
         CalcUnit::Rlh => px += value * sizing.root_line_height_basis(),
         CalcUnit::Ch => px += value * sizing.ch_basis(),
         CalcUnit::Ex => px += value * sizing.ex_basis(),
+        CalcUnit::Cap => px += value * sizing.cap_basis(),
+        CalcUnit::Rcap => px += value * sizing.root_cap_basis(),
         CalcUnit::Vh => px += value * viewport_height / 100.0,
         CalcUnit::Vw => px += value * viewport_width / 100.0,
         CalcUnit::Cqh => px += value * container_height() / 100.0,
@@ -220,8 +228,8 @@ impl CalcTerms {
 macro_rules! for_each_unit {
   ($callback:ident) => {
     $callback!(
-      px, percent, rem, em, lh, rlh, ch, ex, vh, vw, cqh, cqw, cqmin, cqmax, vmin, vmax, cm, mm,
-      inch, q, pt, pc
+      px, percent, rem, em, lh, rlh, ch, ex, cap, rcap, vh, vw, cqh, cqw, cqmin, cqmax, vmin, vmax,
+      cm, mm, inch, q, pt, pc
     );
   };
 }
@@ -310,6 +318,8 @@ impl CalcFormula {
       Length::Rlh(v) => Self::rlh(v),
       Length::Ch(v) => Self::ch(v),
       Length::Ex(v) => Self::ex(v),
+      Length::Cap(v) => Self::cap(v),
+      Length::Rcap(v) => Self::rcap(v),
       Length::Vw(v) => Self::vw(v),
       Length::CqW(v) => Self::cqw(v),
       Length::Vh(v) => Self::vh(v),
@@ -346,6 +356,8 @@ impl CalcFormula {
       (CalcUnit::Rlh, self.rlh),
       (CalcUnit::Ch, self.ch),
       (CalcUnit::Ex, self.ex),
+      (CalcUnit::Cap, self.cap),
+      (CalcUnit::Rcap, self.rcap),
       (CalcUnit::Vh, self.vh),
       (CalcUnit::Vw, self.vw),
       (CalcUnit::Cqh, self.cqh),

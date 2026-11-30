@@ -37,7 +37,7 @@ pub(crate) use custom_properties::Registrations;
 pub use ignored::{DeclarationOrigin, IgnoredDeclaration, IgnoredReason};
 pub(crate) use matched_style_cache::{MatchedStyleCache, MatchedStyleKey};
 pub(crate) use math::lerp;
-pub(crate) use media_query::ContainerQuery;
+pub(crate) use media_query::{ContainerQuery, MediaValues};
 pub(crate) use properties::unexpected_token;
 pub use properties::*;
 pub(crate) use raw_declaration::{RawDeclaration, RawDeclarationParser};
@@ -48,7 +48,7 @@ pub(crate) use math_expression::{
 };
 pub use property_syntax::PropertySyntax;
 pub use selector::{MediaQueryList, PropertyRule, StyleSheet};
-pub(crate) use sizing::FontUnits;
 pub use sizing::SizingContext;
+pub(crate) use sizing::{DefaultFont, FontUnits};
 pub use stylesheets::*;
 pub use tw::*;

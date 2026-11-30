@@ -87,7 +87,7 @@ impl<'a> StyleResolver<'a> {
         let matched = match_stylesheets_in_containers(
           &document.root,
           &[&document.stylesheet],
-          viewport,
+          root_context.sizing.media_values(),
           root_context.cache().tailwind(),
           None,
           None,
@@ -116,7 +116,7 @@ impl<'a> StyleResolver<'a> {
         let matched = match_stylesheets_in_containers(
           &document.root,
           &[page, &document.stylesheet],
-          host.sizing.viewport,
+          root_context.sizing.media_values(),
           root_context.cache().tailwind(),
           None,
           host.style.inherited_language(),

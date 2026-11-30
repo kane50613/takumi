@@ -15,6 +15,8 @@ use selectors::{
 };
 use smallvec::SmallVec;
 
+#[cfg(test)]
+use crate::viewport::Viewport;
 use crate::{
   form_control::{
     InputType, has_attribute, is_disableable_form_control, is_element, is_mutable_text_control,
@@ -25,13 +27,12 @@ use crate::{
   sort_key::{sort_by, sort_by_key},
   style::{
     BreakpointOverrides, ContainerName, ContainerQuery, ContainerType, Direction, FontUnits,
-    LonghandId, MediaQueryList, SizingContext, StyleDeclarationBlock, TwRule,
+    LonghandId, MediaQueryList, MediaValues, SizingContext, StyleDeclarationBlock, TwRule,
     selector::{
       CssRule, FormState, Ident, PseudoClass, PseudoElement, Scope, SelectorImpl, StyleSheet,
     },
     tw::TailwindCache,
   },
-  viewport::Viewport,
 };
 
 struct StyleArena<'a> {
@@ -977,12 +978,12 @@ impl RuleIndex {
     self.media.len() - 1
   }
 
-  /// Whether each distinct media query list in `media` matches `viewport`.
-  fn matching_media(&self, viewport: Viewport) -> Vec<bool> {
+  /// Whether each distinct media query list in [`Self::media`] matches `media`.
+  fn matching_media(&self, media: MediaValues) -> Vec<bool> {
     self
       .media
       .iter()
-      .map(|media| media.iter().all(|list| list.matches(viewport)))
+      .map(|lists| lists.iter().all(|list| list.matches_in(media)))
       .collect()
   }
 
@@ -1049,7 +1050,7 @@ pub(crate) fn match_stylesheets_view<'a>(
   viewport: Viewport,
   tailwind: &TailwindCache,
 ) -> Vec<NodeMatchedDeclarations<'a>> {
-  match_stylesheets_in_containers(root, stylesheets, viewport, tailwind, None, None)
+  match_stylesheets_in_containers(root, stylesheets, viewport.into(), tailwind, None, None)
 }
 
 /// The declaration blocks of `stylesheets` that apply to each node under `root`, in tree order, in a
@@ -1059,7 +1060,7 @@ pub(crate) fn match_stylesheets_view<'a>(
 pub(crate) fn match_stylesheets_in_containers<'a>(
   root: &Node,
   stylesheets: &[&'a StyleSheet],
-  viewport: Viewport,
+  media: MediaValues,
   tailwind: &TailwindCache,
   containers: Option<&QueryContainers>,
   document_lang: Option<&str>,
@@ -1070,7 +1071,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   for &sheet in stylesheets {
     placements.push(SheetPlacement {
       sheet,
-      matching_media: sheet.rule_index().matching_media(viewport),
+      matching_media: sheet.rule_index().matching_media(media),
       rule_offset,
       layer_offset,
     });
@@ -1159,7 +1160,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
         // A container query asks the element's ancestors, and a pseudo-element's its originating
         // element and up, as Blink's `ContainerQueryEvaluator` starts from each.
         let holds = |start: Option<ArenaElement<'_>>| {
-          container_queries_hold(&rule.container_queries, start, containers, viewport)
+          container_queries_hold(&rule.container_queries, start, containers, media)
         };
         let element_holds = holds(element.parent_element());
         let pseudo_holds = rule.container_queries.is_empty() || holds(Some(element));
@@ -1249,8 +1250,8 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
         _ => Some(element),
       };
       let applies = (!is_replaced || target == SelectorTarget::Element)
-        && rule.is_active(viewport, breakpoints)
-        && container_queries_hold(&rule.container, container_start, containers, viewport)
+        && rule.is_active(media, breakpoints)
+        && container_queries_hold(&rule.container, container_start, containers, media)
         && rule
           .condition
           .as_ref()
@@ -1323,6 +1324,7 @@ pub(crate) struct QueryFont {
   pub(crate) root_font_size: Option<f32>,
   pub(crate) line_height: f32,
   pub(crate) root_line_height: Option<f32>,
+  pub(crate) root_cap: Option<f32>,
   pub(crate) units: FontUnits,
 }
 
@@ -1334,22 +1336,27 @@ impl QueryFont {
       root_font_size: sizing.root_font_size,
       line_height: sizing.line_height,
       root_line_height: sizing.root_line_height,
+      root_cap: sizing.root_cap,
       units: FontUnits {
         ch: sizing.ch,
         ex: sizing.ex,
+        cap: sizing.cap,
       },
     }
   }
 
-  /// A query's sizing at `viewport` in these metrics.
-  fn sizing(self, viewport: Viewport) -> SizingContext {
-    SizingContext::for_media(viewport).with_font_metrics(
+  /// A query's sizing under `media` in these metrics.
+  fn sizing(self, media: MediaValues) -> SizingContext {
+    let mut sizing = SizingContext::for_media(media).with_font_metrics(
       self.font_size,
       self.root_font_size,
       self.line_height,
       self.root_line_height,
       self.units,
-    )
+    );
+
+    sizing.root_cap = self.root_cap;
+    sizing
   }
 }
 
@@ -1361,11 +1368,11 @@ fn container_queries_hold<Q: Borrow<ContainerQuery>>(
   queries: &[Q],
   start: Option<ArenaElement<'_>>,
   containers: Option<&QueryContainers>,
-  viewport: Viewport,
+  media: MediaValues,
 ) -> bool {
   queries
     .iter()
-    .all(|query| container_query_holds(query.borrow(), start, containers, viewport))
+    .all(|query| container_query_holds(query.borrow(), start, containers, media))
 }
 
 /// Whether a condition of `query` holds of its query container: the nearest of `start` and its
@@ -1375,7 +1382,7 @@ fn container_query_holds(
   query: &ContainerQuery,
   start: Option<ArenaElement<'_>>,
   containers: Option<&QueryContainers>,
-  viewport: Viewport,
+  media: MediaValues,
 ) -> bool {
   let Some(containers) = containers else {
     return false;
@@ -1402,7 +1409,7 @@ fn container_query_holds(
     });
 
     found.is_some_and(|(element, container)| {
-      let mut sizing = container.font.sizing(viewport);
+      let mut sizing = container.font.sizing(media);
 
       // A container unit in the query reads the container's own query containers, as Blink's
       // `CSSContainerValues` starts from the container's parent and `FindSizeForContainerAxis`
@@ -1419,7 +1426,7 @@ fn container_query_holds(
         width: outer_size(|size| size.width),
         height: outer_size(|size| size.height),
       };
-      condition.matches(container.contained_size(), viewport, &sizing)
+      condition.matches(container.contained_size(), media.viewport, &sizing)
     })
   })
 }
@@ -1798,7 +1805,11 @@ mod tests {
     let index = stylesheet.rule_index();
     let mut out = Vec::new();
 
-    index.candidates(node, &index.matching_media(Viewport::default()), &mut out);
+    index.candidates(
+      node,
+      &index.matching_media(Viewport::default().into()),
+      &mut out,
+    );
     out
   }
 
