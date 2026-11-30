@@ -1241,7 +1241,7 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
         let mut baseline_shift = (box_state.metrics.ascent - box_state.metrics.descent) / 2;
 
         if let Some(metrics) = parent_box.font.primary_font_metrics() {
-          baseline_shift -= LayoutUnit::from_float_round(metrics.x_height.unwrap_or(0.0) / 2.0);
+          baseline_shift -= LayoutUnit::from_float_round(metrics.float_x_height() / 2.0);
         }
 
         baseline_shift
