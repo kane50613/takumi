@@ -12,11 +12,12 @@ use crate::{
   pixmap::{Pixmap, PixmapRef},
 };
 
+use crate::color_filter::{ColorFilter, ColorFilters, convert_color};
+
 use super::{
   ColorSpace, CompositeOperator, ConvolveMatrix, DisplacementMap, DropShadow, Input, Kind,
-  LightSource, MorphologyOperator, Primitive, SpotLight, SvgFilter, Turbulence,
-  color_filter::{ColorFilter, ColorFilters, convert_color},
-  composite, convolve_matrix, displacement_map,
+  LightSource, MorphologyOperator, Primitive, SpotLight, SvgFilter, Turbulence, composite,
+  convolve_matrix, displacement_map,
   lighting::{self, Lighting},
   morphology, turbulence,
 };
