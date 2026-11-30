@@ -272,6 +272,14 @@ pub(crate) struct GridTrackRepeater {
 /// Blink's `kGridMaxTracks`.
 pub(crate) const GRID_MAX_TRACKS: usize = 10_000_000;
 
+/// Blink's `CSSGridIntegerRepeatValue::ClampRepetitions`: `repetitions` of `repeated` tracks or
+/// line name sets, at most [`GRID_MAX_TRACKS`] of them in all.
+fn clamp_repetitions(repetitions: u32, repeated: usize) -> usize {
+  usize::try_from(repetitions)
+    .unwrap_or(usize::MAX)
+    .min(GRID_MAX_TRACKS / repeated)
+}
+
 /// Blink's `GridTrackList`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct GridTrackList {
@@ -465,7 +473,7 @@ impl ComputedGridTrackList {
           current_named_grid_line += 1;
         }
         GridTemplateComponent::NameRepeat(GridRepetitionCount::Count(repetitions), line_names) => {
-          let repetitions = usize::from(*repetitions);
+          let repetitions = clamp_repetitions(*repetitions, line_names.len());
 
           for _ in 0..repetitions {
             for names in line_names {
@@ -514,7 +522,7 @@ impl ComputedGridTrackList {
           current_named_grid_line += 1;
         }
         GridTemplateComponent::Repeat(GridRepetitionCount::Count(repetitions), tracks) => {
-          let repetitions = usize::from(*repetitions);
+          let repetitions = clamp_repetitions(*repetitions, tracks.len());
 
           for _ in 0..repetitions {
             for track in tracks {
