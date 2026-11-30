@@ -707,7 +707,7 @@ mod tests {
   }
 
   fn pixels(canvas: &mut Canvas) -> Vec<[u8; 4]> {
-    canvas.with_pixmap(|pixmap| pixmap.pixels().to_vec())
+    canvas.with_pixmap(|pixmap| pixmap.as_ref().pixels().to_vec())
   }
 
   /// A shape's coverage of 3 under a clip of 43 is `SkMulDiv255Round(3, 43)`, 1, which takes a red
