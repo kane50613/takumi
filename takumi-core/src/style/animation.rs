@@ -123,11 +123,13 @@ impl<'s> ElementAnimations<'s> {
 
   /// The custom properties the animations set on `style`, each after the earlier animations that
   /// set it: a registered one interpolated as its syntax types it, any other switching half way,
-  /// as css-variables-1 animates one.
+  /// as css-variables-1 animates one. A CSS-wide keyword resolves against `parent` first, as Blink
+  /// resolves one before it interpolates.
   /// <https://drafts.css-houdini.org/css-properties-values-api-1/#animation-behavior-of-custom-properties>
   pub(crate) fn custom_properties(
     &self,
     style: &ComputedStyle,
+    parent: Option<&CustomProperties>,
     sizing: &SizingContext,
     current_color: Color,
   ) -> Vec<(String, String)> {
@@ -146,10 +148,17 @@ impl<'s> ElementAnimations<'s> {
             .keyframes
             .custom_property_segment(name, underlying, animation.sample.progress);
         let resolve = |value: Option<&str>| {
-          value.map(|value| {
+          let value = value.map(|value| {
             resolve_var_references(value, &style.custom_properties)
               .unwrap_or_else(|| value.to_owned())
-          })
+          })?;
+
+          match CssWideKeyword::from_css_str(&value) {
+            Ok(keyword) if !keyword.reverts() => {
+              style.custom_properties.keyword_value(name, keyword, parent)
+            }
+            _ => Some(value),
+          }
         };
         let (from, to) = (resolve(from), resolve(to));
         let progress = timing_function
@@ -856,12 +865,13 @@ fn resolve_length_with_sizing(value: Length, sizing: &SizingContext) -> Option<f
 
 #[cfg(test)]
 mod tests {
-  use std::rc::Rc;
+  use std::{collections::HashMap, rc::Rc, sync::Arc};
 
   use crate::{
     style::{
       SizingContext,
       animation::{find_keyframes, sample_animation_progress, tailwind_theme_keyframes},
+      selector::PropertyRule,
       *,
     },
     viewport::Viewport,
@@ -1085,9 +1095,48 @@ mod tests {
     };
     let animations = ElementAnimations::new(&style, &stylesheet, &[], 250, sizing().viewport)
       .expect("an animation runs");
-    let animated = animations.custom_properties(&style, &sizing(), current_color());
+    let animated = animations.custom_properties(&style, None, &sizing(), current_color());
 
     assert_eq!(animated.last(), Some(&("--x".to_owned(), "red".to_owned())));
+  }
+
+  /// An earlier animation's `initial` is the registered initial value to a later one, which
+  /// interpolates from it.
+  #[test]
+  fn a_keyword_an_earlier_animation_leaves_interpolates_as_its_value() {
+    let stylesheet = StyleSheet::parse(
+      "@keyframes a { from, to { --x: initial } } @keyframes b { to { --x: 100px } }",
+    )
+    .unwrap();
+    let rule = PropertyRule {
+      name: "--x".to_owned(),
+      syntax: "<length>".parse().unwrap(),
+      inherits: false,
+      initial_value: Some("0px".to_owned()),
+      media_queries: Vec::new(),
+    };
+    let mut style = ComputedStyle {
+      misc1_data: Rc::new(StyleMisc1Data {
+        animation_name: AnimationNames::from_css_str("a, b").unwrap(),
+        animation_duration: AnimationDurations::from_css_str("1s").unwrap(),
+        animation_timing_function: AnimationTimingFunctions::from_css_str("linear").unwrap(),
+        ..Default::default()
+      }),
+      ..Default::default()
+    };
+
+    style
+      .custom_properties
+      .register_in_scope(&Arc::new(HashMap::from([(rule.name.clone(), rule)])));
+
+    let animations = ElementAnimations::new(&style, &stylesheet, &[], 250, sizing().viewport)
+      .expect("an animation runs");
+    let animated = animations.custom_properties(&style, None, &sizing(), current_color());
+
+    assert_eq!(
+      animated.last(),
+      Some(&("--x".to_owned(), "25px".to_owned()))
+    );
   }
 
   /// `style` with every animation it runs at `time` applied.

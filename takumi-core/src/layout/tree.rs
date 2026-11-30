@@ -3649,7 +3649,7 @@ impl RenderContext {
         Some(&origin),
       )
     };
-    let sampled = self.sampled_custom_properties(&preview, animations);
+    let sampled = self.sampled_custom_properties(&preview, inherited_parent, animations);
     let mut style = if sampled.is_empty() {
       cascade(declarations, sampled)
     } else {
@@ -3662,7 +3662,7 @@ impl RenderContext {
 
       reference.custom_properties = preview.custom_properties.clone();
 
-      let resampled = self.sampled_custom_properties(&reference, animations);
+      let resampled = self.sampled_custom_properties(&reference, inherited_parent, animations);
 
       if resampled == sampled {
         style
@@ -3696,11 +3696,17 @@ impl RenderContext {
   fn sampled_custom_properties(
     &self,
     style: &ComputedStyle,
+    parent: &ComputedStyle,
     animations: &ElementAnimations<'_>,
   ) -> Vec<(String, String)> {
     let sizing = self.child_sizing(style, &self.sizing, false);
 
-    animations.custom_properties(style, &sizing, self.child_current_color(style, &sizing))
+    animations.custom_properties(
+      style,
+      Some(&parent.custom_properties),
+      &sizing,
+      self.child_current_color(style, &sizing),
+    )
   }
 
   /// Applies the animations of `longhands` to `style` in `phase` of the cascade: `color-scheme`
