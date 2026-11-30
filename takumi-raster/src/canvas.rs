@@ -37,6 +37,7 @@ use crate::{
   BackgroundTile, Bitmap, BorderProperties, Placement, Result,
   blend::*,
   error::Error,
+  mul_div_255,
   simd::Simd,
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
 };
@@ -652,20 +653,11 @@ fn noise(index: usize, salt: u32) -> u8 {
 /// Mask bytes tested at once for a uniformly empty or full run.
 pub(crate) const MASK_RUN: usize = 8;
 
-/// `rights` narrowed to where `lefts` also covers, as two stacked clips keep.
+/// `rights` narrowed to where `lefts` also covers, as `SkAAClip`'s intersect multiplies two
+/// clips' coverage with `SkMulDiv255Round`.
 fn intersect_alphas(rights: &mut [u8], lefts: &[u8]) {
   for (right, &left) in rights.iter_mut().zip(lefts) {
-    if *right == 0 {
-      continue;
-    }
-
-    *right = if left == u8::MAX {
-      *right
-    } else if *right == u8::MAX {
-      left
-    } else {
-      ((left as u16 * *right as u16 + 128) >> 8) as u8
-    };
+    *right = mul_div_255(*right, left);
   }
 }
 
@@ -685,6 +677,16 @@ fn dimension_mismatch() -> Error {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// `SkMulDiv255Round(103, 103)` is 42, where adding 128 and shifting by 8 rounds it to 41.
+  #[test]
+  fn stacked_clips_multiply_their_coverage_as_skia_rounds_it() {
+    let mut rights = [103, 3, 255, 77, 0];
+
+    intersect_alphas(&mut rights, &[103, 213, 9, 255, 200]);
+
+    assert_eq!(rights, [42, 3, 9, 77, 0]);
+  }
 
   #[test]
   fn checked_area_accepts_sane_dimensions() {
