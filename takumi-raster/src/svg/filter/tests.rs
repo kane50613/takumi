@@ -131,6 +131,46 @@ fn a_tiled_linear_rgb_result_converts_back_to_srgb() {
 }
 
 #[test]
+fn a_tile_cut_by_the_filter_region_repeats_its_whole_subregion() {
+  let layer = filtered_layer(
+    r#"<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="8" height="8"><feFlood flood-color="lime" x="-1" y="0" width="3" height="8" result="a"/><feTile in="a"/></filter>"#,
+    8,
+  );
+  let row: Vec<u8> = (0..8).map(|x| pixel(&layer, 8, x, 4)[3]).collect();
+
+  assert_eq!(row, [255, 255, 0, 255, 255, 0, 255, 255]);
+}
+
+#[test]
+fn a_tile_past_the_layer_but_inside_the_filter_region_repeats_its_pixels() {
+  let layer = filtered_layer(
+    r#"<filter id="f" filterUnits="userSpaceOnUse" x="-1" y="0" width="9" height="8"><feFlood flood-color="lime" x="-1" y="0" width="3" height="8" result="a"/><feTile in="a"/></filter>"#,
+    8,
+  );
+  let row: Vec<u8> = (0..8).map(|x| pixel(&layer, 8, x, 4)[3]).collect();
+
+  assert_eq!(row, [255; 8]);
+}
+
+#[test]
+fn a_tile_at_the_edge_of_i32_does_not_overflow() {
+  filtered_layer(
+    r#"<filter id="f"><feFlood flood-color="lime" x="-2147483648" width="256" result="a"/><feTile in="a"/></filter>"#,
+    8,
+  );
+}
+
+#[test]
+fn a_tile_of_nothing_is_transparent_and_the_filter_goes_on() {
+  let layer = filtered_layer(
+    r#"<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="8" height="8"><feFlood flood-color="lime" x="-20" y="0" width="3" height="8" result="a"/><feTile in="a" result="t"/><feFlood flood-color="blue" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="t"/></feMerge></filter>"#,
+    8,
+  );
+
+  assert_eq!(pixel(&layer, 8, 4, 4), [0, 0, 255, 255]);
+}
+
+#[test]
 fn a_lighting_color_lights_in_its_own_color() {
   let layer = filtered_layer(
     r#"<filter id="f"><feDiffuseLighting lighting-color="rgb(200, 100, 50)"><feDistantLight elevation="90"/></feDiffuseLighting></filter>"#,

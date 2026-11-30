@@ -159,8 +159,10 @@ struct FilterResult {
 /// What running a filter keeps between its primitives.
 struct Run<'a> {
   transform: Affine,
-  /// The filter region in the pixels of the layer.
+  /// The filter region in the pixels of the layer, cut to the layer.
   region: IntRect,
+  /// The whole filter region in the pixels of the layer.
+  filter_bounds: IntRect,
   /// The layer and its alpha, kept until the last primitive that reads them.
   source_graphic: Option<Image>,
   source_alpha: Option<Image>,
@@ -192,11 +194,11 @@ pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
 fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, IntRect)> {
   // The filter region comes straight from the filter, so it can be larger than the layer.
   let layer = IntRect::from_size(0, 0, source.width(), source.height());
-  let region = filter
+  let filter_bounds = filter
     .region
     .transformed(transform)
-    .and_then(pixel_bounds)?
-    .intersection(&layer)?;
+    .and_then(pixel_bounds)?;
+  let region = filter_bounds.intersection(&layer)?;
   // Every input of a primitive is as large as the region.
   let source = if region == layer {
     source
@@ -220,6 +222,7 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, 
   let mut run = Run {
     transform,
     region,
+    filter_bounds,
     source_graphic: Some(graphic),
     source_alpha: alpha,
     results: Vec::new(),
@@ -682,32 +685,44 @@ impl Run<'_> {
     Some(Image::new(pixmap, space))
   }
 
-  /// Blink's `FETile` in `fe_tile.cc`: the data of the input repeated across the region, copied as
-  /// Skia's `SkTileImageFilter` copies it.
+  /// Blink's `FETile` in `fe_tile.cc`, as Skia's `SkImageFilters::Tile` crops the input to its
+  /// subregion and repeats it from the subregion's origin, transparent where it reads past the
+  /// filter region. Approximate: the input holds only the part of the filter region the layer
+  /// covers, so a read inside the filter region but past the layer takes the nearest pixel the
+  /// input holds.
   fn tile(&self, input: Image) -> Option<Image> {
-    let tile = input
-      .region
-      .translated(-self.region.left, -self.region.top)
-      .intersection(&IntRect::from_size(
-        0,
-        0,
-        input.pixmap.width(),
-        input.pixmap.height(),
-      ))?;
-    let tile_width = tile.width() as i32;
-    let tile_height = tile.height() as i32;
+    let local = |rect: IntRect| Rect {
+      left: i64::from(rect.left) - i64::from(self.region.left),
+      right: i64::from(rect.right) - i64::from(self.region.left),
+      top: i64::from(rect.top) - i64::from(self.region.top),
+      bottom: i64::from(rect.bottom) - i64::from(self.region.top),
+    };
+    let tile = local(input.region);
+    let filter = local(self.filter_bounds);
     let mut pixmap = self.blank()?;
-    let width = pixmap.width() as i32;
-    let source_width = input.pixmap.width() as i32;
-    let source = input.pixmap.pixels();
-    let target = pixmap.pixels_mut();
+    let width = i64::from(pixmap.width());
+    let source_width = i64::from(input.pixmap.width());
+    let source_height = i64::from(input.pixmap.height());
+    let tile_width = tile.right - tile.left;
+    let tile_height = tile.bottom - tile.top;
 
-    for (index, pixel) in target.iter_mut().enumerate() {
-      let at = Point::new(index as i32 % width, index as i32 / width);
-      let column = tile.left + (at.x - tile.left).rem_euclid(tile_width);
-      let row = tile.top + (at.y - tile.top).rem_euclid(tile_height);
+    if tile_width > 0 && tile_height > 0 && source_width > 0 && source_height > 0 {
+      let source = input.pixmap.pixels();
 
-      *pixel = source[(row * source_width + column) as usize];
+      for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
+        let index = index as i64;
+        let column = tile.left + (index % width - tile.left).rem_euclid(tile_width);
+        let row = tile.top + (index / width - tile.top).rem_euclid(tile_height);
+        let inside_filter = (filter.left..filter.right).contains(&column)
+          && (filter.top..filter.bottom).contains(&row);
+
+        if inside_filter {
+          let column = column.clamp(0, source_width - 1);
+          let row = row.clamp(0, source_height - 1);
+
+          *pixel = source[(row * source_width + column) as usize];
+        }
+      }
     }
 
     Some(Image::new(pixmap, input.color_space))
