@@ -857,7 +857,8 @@ pub(crate) struct PrimaryFontMetrics {
   pub(crate) ascent: f32,
   pub(crate) descent: f32,
   pub(crate) line_gap: f32,
-  /// Unrounded, as Blink's `FontMetrics::XHeight`.
+  /// Skia's `fXHeight`, unrounded, or `None` where it is 0, as Blink's
+  /// `FontMetrics::HasXHeight` tells.
   pub(crate) x_height: Option<f32>,
   /// Skia's `fCapHeight`, which Blink's `FontMetrics::CapHeight` reads: the OS/2 table's, else the
   /// height of the `H` outline, else the font's own ascent, as `SkFontationsScalerContext`
@@ -937,6 +938,10 @@ pub(crate) struct ExactFontMetrics {
   pub(crate) descent: f32,
 }
 
+/// The x-height, as a fraction of the ascent, that Blink's `SimpleFontData::PlatformInit` guesses
+/// for a font without one, "from Windows font metrics".
+const GUESSED_X_HEIGHT: f32 = 0.56;
+
 /// Skia's `getContourHeightForLetter`: the height of the bounds of `letter`'s unhinted outline at
 /// `font_size`, 0 for an empty outline, or `None` where the font draws no outline for it.
 fn letter_height(
@@ -986,12 +991,22 @@ impl PrimaryFontMetrics {
     let line_gap = metrics_override
       .line_gap
       .map_or(metrics.leading, |line_gap| font_size * line_gap);
+    // Skia's `fXHeight`, synthesized as `SkFontationsScalerContext` does, which Blink takes as
+    // none when it is 0.
+    let x_height = Some(
+      metrics
+        .x_height
+        .filter(|x_height| *x_height != 0.0)
+        .or_else(|| letter_height(font_ref, 'x', font_size, location))
+        .unwrap_or(metrics.ascent),
+    )
+    .filter(|x_height| *x_height != 0.0);
 
     Self {
       ascent: ascent.round(),
       descent: descent.round(),
       line_gap: line_gap.round(),
-      x_height: metrics.x_height,
+      x_height,
       cap_height: metrics
         .cap_height
         .filter(|cap_height| *cap_height != 0.0)
@@ -1015,8 +1030,7 @@ impl PrimaryFontMetrics {
             .glyph_metrics(Size::new(font_size), location)
             .advance_width(glyph)
         })
-        .or(metrics.x_height)
-        .unwrap_or(0.0),
+        .unwrap_or_else(|| x_height.unwrap_or(ascent.round() * GUESSED_X_HEIGHT)),
       max_char_width: metrics
         .bounds
         .map_or(0.0, |bounds| (bounds.x_max - bounds.x_min).round()),
@@ -1058,12 +1072,8 @@ impl PrimaryFontMetrics {
 
   /// Blink's `FontMetrics::XHeight`: the font's x-height, or 56% of the ascent, as Blink's
   /// `SimpleFontData::PlatformInit` guesses for a font without one.
-  #[cfg(feature = "svg")]
   pub(crate) fn float_x_height(self) -> f32 {
-    self
-      .x_height
-      .filter(|x_height| *x_height > 0.0)
-      .unwrap_or(self.ascent * 0.56)
+    self.x_height.unwrap_or(self.ascent * GUESSED_X_HEIGHT)
   }
 
   /// Blink's `FontMetrics::FloatAscent`: how far `baseline` sits below the top of the text.
@@ -1585,7 +1595,7 @@ mod tests {
     bytes
   }
 
-  /// `bytes` with its OS/2 table at version 1, which has no `sCapHeight`.
+  /// `bytes` with its OS/2 table at version 1, which has no `sxHeight` or `sCapHeight`.
   fn without_os2_cap_height(mut bytes: Vec<u8>) -> Vec<u8> {
     let table_count = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
 
@@ -1630,6 +1640,36 @@ mod tests {
       (cap_height("../assets/fonts/noto-sans/noto-sans-arabic-space-kern.subset.ttf") - 137.4)
         .abs()
         < 0.001
+    );
+  }
+
+  /// Geist's `x` stands 530 of its 1000 units tall, and the Arabic subset has no `x` and an
+  /// ascent of 1374.
+  #[test]
+  fn x_height_without_os2_reads_the_x_outline_then_the_ascent() {
+    let metrics = |relative: &str| {
+      let bytes = without_os2_cap_height(read_font_asset(relative));
+      let font = FontRef::new(&bytes).unwrap();
+
+      PrimaryFontMetrics::of(
+        &font,
+        100.0,
+        LocationRef::default(),
+        FontMetricsOverride::default(),
+      )
+    };
+    let geist = metrics("../assets/fonts/geist/geist-latin-wght-300-800.ttf");
+    let arabic = metrics("../assets/fonts/noto-sans/noto-sans-arabic-space-kern.subset.ttf");
+
+    assert_eq!(geist.x_height, Some(53.0));
+    assert!((arabic.x_height.unwrap() - 137.4).abs() < 0.001);
+    assert_eq!(
+      PrimaryFontMetrics {
+        x_height: None,
+        ..arabic
+      }
+      .float_x_height(),
+      arabic.ascent * GUESSED_X_HEIGHT
     );
   }
 
