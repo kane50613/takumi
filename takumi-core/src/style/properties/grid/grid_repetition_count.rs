@@ -2,7 +2,7 @@ use std::fmt;
 
 use cssparser::{ParseError as CssParseError, Parser, Token};
 
-use crate::style::{FromCss, ParseMode, ParseResult, ToCss, unexpected_token};
+use crate::style::{FromCss, ParseMode, ParseResult, ToCss, parse_integer_value, unexpected_token};
 
 /// Represents grid track repetition keywords
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,8 +20,8 @@ pub enum GridRepetitionKeyword {
 pub enum GridRepetitionCount {
   /// Keywords for auto-fill and auto-fit
   Keyword(GridRepetitionKeyword),
-  /// Specifies an exact number of track repetitions
-  Count(u16),
+  /// Specifies an exact number of track repetitions, at least 1
+  Count(u32),
 }
 
 impl GridRepetitionCount {}
@@ -40,23 +40,18 @@ impl<'i> FromCss<'i> for GridRepetitionCount {
       return Err(unexpected_token!(&Token::Ident(ident)));
     }
 
-    let token = input.next()?;
-    match *token {
-      Token::Number {
-        int_value, value, ..
-      } => {
-        let count = int_value.map_or(value as i64, i64::from);
+    // Blink's `ConsumePositiveInteger`: an integer of at least 1, or a math function rounded to
+    // an integer and clamped to at least 1, as `ComputeInteger` clamps it to `kPositiveInteger`.
+    let count = match input.try_parse(Parser::expect_integer) {
+      Ok(count) if count < 1 => return Err(CssParseError::unexpected_token()),
+      Ok(count) => count,
+      Err(_) => parse_integer_value(input)?.max(1),
+    };
 
-        if count < 0 {
-          return Err(CssParseError::unexpected_token());
-        }
-        Ok(GridRepetitionCount::Count(count as u16))
-      }
-      _ => Err(unexpected_token!(token)),
-    }
+    Ok(GridRepetitionCount::Count(count.unsigned_abs()))
   }
 
-  const VALID_TOKENS: &'static [&'static str] = &["auto-fill", "auto-fit", "<number>"];
+  const VALID_TOKENS: &'static [&'static str] = &["auto-fill", "auto-fit", "<integer>"];
 }
 
 impl ToCss for GridRepetitionKeyword {
@@ -99,6 +94,33 @@ mod tests {
     assert_eq!(
       GridRepetitionCount::from_css_str("3"),
       Ok(GridRepetitionCount::Count(3))
+    );
+  }
+
+  #[test]
+  fn a_repetition_count_is_a_positive_integer_or_a_math_function_clamped_to_one() {
+    assert_eq!(
+      GridRepetitionCount::from_css_str("calc(6 / 2)"),
+      Ok(GridRepetitionCount::Count(3))
+    );
+    assert_eq!(
+      GridRepetitionCount::from_css_str("calc(2.5)"),
+      Ok(GridRepetitionCount::Count(3))
+    );
+    assert_eq!(
+      GridRepetitionCount::from_css_str("70000"),
+      Ok(GridRepetitionCount::Count(70000))
+    );
+    assert!(GridRepetitionCount::from_css_str("0").is_err());
+    assert!(GridRepetitionCount::from_css_str("2.5").is_err());
+    assert!(GridRepetitionCount::from_css_str("-1").is_err());
+    assert_eq!(
+      GridRepetitionCount::from_css_str("calc(0.2)"),
+      Ok(GridRepetitionCount::Count(1))
+    );
+    assert_eq!(
+      GridRepetitionCount::from_css_str("calc(-5)"),
+      Ok(GridRepetitionCount::Count(1))
     );
   }
 }
