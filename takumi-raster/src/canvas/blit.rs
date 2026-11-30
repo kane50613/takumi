@@ -18,6 +18,9 @@ use crate::{
   resources::image_buffer::{
     composite_premultiplied_over_row, premultiplied_or_transparent, premultiply_pixel,
   },
+  source_over::{
+    composite_premultiplied_over_color, composite_premultiplied_over_run, scale_premultiplied_pixel,
+  },
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 
@@ -270,7 +273,7 @@ pub(super) fn blend_row_masked(
 
 fn blend_masked(dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8], mode: BlendMode) {
   if mode == BlendMode::Normal {
-    composite_run_over(
+    composite_premultiplied_over_run(
       dst,
       row
         .iter()
@@ -285,18 +288,6 @@ fn blend_masked(dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8], mode: Blend
       blend_premultiplied_pixel(dst, scale_premultiplied_pixel(src, alpha), mode);
     }
   }
-}
-
-/// `sources` over `dst`, at most a [`MASK_RUN`] long, gathered first so the compositing
-/// vectorizes.
-#[inline(always)]
-pub(super) fn composite_run_over(dst: &mut [[u8; 4]], sources: impl Iterator<Item = [u8; 4]>) {
-  let mut run = [[0; 4]; MASK_RUN];
-
-  for (slot, source) in run.iter_mut().zip(sources) {
-    *slot = source;
-  }
-  composite_premultiplied_over_row(dst, &run[..dst.len()]);
 }
 
 /// Whether every pixel of `row` is opaque, which makes source-over of it a copy.
@@ -363,7 +354,7 @@ pub(crate) fn blit_paint_source_translation(
       for dest_y in bounds.y_min..bounds.y_max {
         let src_start = (dest_y - bounds.offset_y) as usize * source_width + x_start as usize;
         let dst_start = (dest_y as u32 * canvas_width + bounds.x_min as u32) as usize;
-        composite_premultiplied_over_span(
+        composite_premultiplied_over_row(
           &mut pixels[dst_start..dst_start + copy_width],
           &source_pixels[src_start..src_start + copy_width],
         );
@@ -412,7 +403,7 @@ pub(super) fn blit_translucent_translation(
       .chunks_mut(MASK_RUN)
       .zip(source_pixels[source_start..source_start + width].chunks(MASK_RUN))
     {
-      composite_run_over(
+      composite_premultiplied_over_run(
         dest,
         source
           .iter()
@@ -453,7 +444,7 @@ fn blit_solid_translation(
       if color[3] == u8::MAX {
         row.fill(color);
       } else {
-        blend_repeated_premultiplied_pixel(row, premultiplied_or_transparent(color));
+        composite_premultiplied_over_color(row, premultiplied_or_transparent(color));
       }
     }
     return;
@@ -623,7 +614,8 @@ mod tests {
   use super::*;
   use crate::{
     BorderProperties, Canvas, PaintSource, PlacedMask, Result, canvas::noise,
-    resources::image_buffer::ImageBuffer, style::ImageScalingAlgorithm,
+    resources::image_buffer::ImageBuffer, source_over::composite_premultiplied_over,
+    style::ImageScalingAlgorithm,
   };
 
   #[test]

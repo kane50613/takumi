@@ -36,10 +36,10 @@ use takumi_core::{
 
 use crate::{
   BackgroundTile, Bitmap, BorderProperties, Placement, Result,
-  blend::*,
   error::Error,
   mul_div_255,
   simd::Simd,
+  source_over::scale_premultiplied_pixel,
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
 };
 

@@ -17,10 +17,11 @@ use takumi_core::{
 use super::filter::apply as apply_filter;
 use crate::{
   MASK_RUN,
-  blend::{blend_premultiplied_pixel, scale_premultiplied_pixel},
+  blend::blend_premultiplied_pixel,
   coverage,
   gradient::{Gradient, GradientShape, GradientStop},
   shader::{ImageFilter, ImageShader, Shader},
+  source_over::scale_premultiplied_pixel,
 };
 use takumi_core::{
   geometry::PathCommand,

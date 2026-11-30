@@ -18,6 +18,7 @@ use crate::{
   canvas::{blit_paint_source_translation, demultiply_rgba_in_place},
   checked_area, mul_div_255, render_mask,
   resources::image_buffer::premultiply_pixel,
+  source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{
     Affine, BlendMode, Color, Filter, FilterCategory, SizingContext, TransferChannel, TransferTable,
   },
@@ -133,14 +134,11 @@ fn composite_pixel_under(dst: &mut [u8], under_rgb: [u8; 3], under_alpha: u8) {
     return;
   }
 
-  let uncovered = 255 - dst[3];
+  let [red, green, blue] = under_rgb;
+  let mut under = scale_premultiplied_pixel([red, green, blue, u8::MAX], under_alpha);
 
-  for (channel, color) in dst.iter_mut().zip(under_rgb) {
-    let under = mul_div_255(color, under_alpha);
-
-    *channel = channel.saturating_add(mul_div_255(under, uncovered));
-  }
-  dst[3] = dst[3].saturating_add(mul_div_255(under_alpha, uncovered));
+  composite_premultiplied_over(&mut under, [dst[0], dst[1], dst[2], dst[3]]);
+  dst.copy_from_slice(&under);
 }
 
 fn find_nonzero_bounds<T>(
