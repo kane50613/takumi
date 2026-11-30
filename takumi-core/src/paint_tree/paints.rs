@@ -18,10 +18,10 @@ use crate::{
   painter::{FillShape, UNBOUNDED},
   path_data::path_data,
   shadow::SizedShadow,
-  style::properties::gradient_utils::LutAxis,
   style::{
     Affine, BackgroundImage, BlendMode, ColorInterpolationMethod, ConicGradient, FillRule, Filter,
     ImageScalingAlgorithm, LinearGradient, RadialGradient, ResolvedGradientStop, ToCss,
+    properties::gradient_utils::LutAxis,
   },
 };
 

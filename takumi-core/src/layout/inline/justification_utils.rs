@@ -14,8 +14,7 @@ use crate::{
     shape_result_view::ShapeResultView,
   },
   layout_unit::{FixedPoint, InlineLayoutUnit, LayoutUnit, TextRunLayoutUnit},
-  style::Direction as TextDirection,
-  style::TextJustify,
+  style::{Direction as TextDirection, TextJustify},
   text::character::OBJECT_REPLACEMENT_CHARACTER,
 };
 

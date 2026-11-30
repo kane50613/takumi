@@ -1,10 +1,11 @@
 //! `unicode-bidi` data source backed by the icu_properties tables takumi already links, in place
 //! of the crate's `hardcoded-data` feature.
 
-use icu_properties::CodePointMapData;
-use icu_properties::props::{BidiMirroringGlyph, BidiPairedBracketType};
-use unicode_bidi::data_source::BidiMatchedOpeningBracket;
-use unicode_bidi::{BidiClass, BidiDataSource};
+use icu_properties::{
+  CodePointMapData,
+  props::{BidiMirroringGlyph, BidiPairedBracketType},
+};
+use unicode_bidi::{BidiClass, BidiDataSource, data_source::BidiMatchedOpeningBracket};
 
 pub(crate) struct IcuBidiData;
 

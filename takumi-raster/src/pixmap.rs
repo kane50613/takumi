@@ -1,8 +1,7 @@
 //! Premultiplied RGBA8 pixmaps and A8 coverage masks, owned and borrowed.
 
 use crate::int_rect::IntRect;
-use takumi_core::geometry::Size;
-use takumi_core::resources::image_buffer::ImageBuffer;
+use takumi_core::{geometry::Size, resources::image_buffer::ImageBuffer};
 
 /// The byte length of a `size` buffer of `bytes_per_pixel` pixels, none where a row's byte count
 /// leaves `i32`, as Skia's `SkImageInfo::validRowBytes` requires.

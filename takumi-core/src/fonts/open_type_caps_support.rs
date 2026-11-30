@@ -3,8 +3,10 @@
 use std::cell::Cell;
 
 use harfrust::{Script, Tag};
-use skrifa::FontRef;
-use skrifa::raw::{FontRead, TableProvider, tables::gsub::Gsub};
+use skrifa::{
+  FontRef,
+  raw::{FontRead, TableProvider, tables::gsub::Gsub},
+};
 use smallvec::SmallVec;
 
 use crate::{

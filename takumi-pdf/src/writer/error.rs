@@ -3,15 +3,19 @@
 //! There are a lot of things that can go wrong when writing a PDF, like for example when
 //! invalid fonts are provided. This module provides the basic error types the writer uses.
 
-use std::error::Error;
-use std::fmt::{self, Display, Formatter};
+use std::{
+  error::Error,
+  fmt::{self, Display, Formatter},
+};
 
-use crate::writer::configure::{ValidationError, Validators};
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
-use crate::writer::surface::Location;
-use crate::writer::tagging::TagId;
-use crate::writer::text::Font;
+use crate::writer::{
+  configure::{ValidationError, Validators},
+  surface::Location,
+  tagging::TagId,
+  text::Font,
+};
 
 /// A wrapper type for writer errors.
 pub type WriterResult<T> = Result<T, WriterError>;

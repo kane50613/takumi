@@ -11,23 +11,26 @@ mod sid_font;
 mod subroutines;
 
 use super::*;
-use crate::subsetter::Error::{OverflowError, SubsetError};
-use crate::subsetter::cff::charset::rewrite_charset;
-use crate::subsetter::cff::charstring::Decompiler;
-use crate::subsetter::cff::cid_font::{CIDMetadata, rewrite_fd_index};
-use crate::subsetter::cff::dict::font_dict::{generate_font_dict_index, rewrite_font_dict_index};
-use crate::subsetter::cff::dict::private_dict::{rewrite_cid_private_dicts, rewrite_private_dict};
-use crate::subsetter::cff::dict::top_dict::{
-  TopDictData, parse_top_dict_index, rewrite_top_dict_index,
+use crate::subsetter::{
+  Error::{OverflowError, SubsetError},
+  cff::{
+    charset::rewrite_charset,
+    charstring::Decompiler,
+    cid_font::{CIDMetadata, rewrite_fd_index},
+    dict::{
+      font_dict::{generate_font_dict_index, rewrite_font_dict_index},
+      private_dict::{rewrite_cid_private_dicts, rewrite_private_dict},
+      top_dict::{TopDictData, parse_top_dict_index, rewrite_top_dict_index},
+    },
+    index::{Index, OwnedIndex, create_index, parse_index, skip_index},
+    remapper::{FontDictRemapper, SidRemapper},
+    sid_font::SIDMetadata,
+    subroutines::{SubroutineCollection, SubroutineContainer},
+  },
 };
-use crate::subsetter::cff::index::{Index, OwnedIndex, create_index, parse_index, skip_index};
-use crate::subsetter::cff::remapper::{FontDictRemapper, SidRemapper};
-use crate::subsetter::cff::sid_font::SIDMetadata;
-use crate::subsetter::cff::subroutines::{SubroutineCollection, SubroutineContainer};
 use number::{IntegerNumber, StringId};
 use sid_font::generate_fd_index;
-use std::cmp::PartialEq;
-use std::collections::BTreeSet;
+use std::{cmp::PartialEq, collections::BTreeSet};
 
 #[derive(Clone, Debug)]
 pub(crate) enum FontKind<'a> {

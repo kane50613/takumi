@@ -1,17 +1,20 @@
 //! Using ICC profiles.
 
-use std::ops::Deref;
-use std::ops::DerefMut;
-use std::sync::Arc;
+use std::{
+  ops::{Deref, DerefMut},
+  sync::Arc,
+};
 
 use pdf_writer::{Finish, Name, Ref};
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::resource;
-use crate::writer::resource::Resourceable;
-use crate::writer::serialize::{Cacheable, SerializeContext};
-use crate::writer::stream::{FilterStreamBuilder, deflate_encode};
-use crate::writer::util::Prehashed;
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  resource,
+  resource::Resourceable,
+  serialize::{Cacheable, SerializeContext},
+  stream::{FilterStreamBuilder, deflate_encode},
+  util::Prehashed,
+};
 
 /// An ICC profile.
 #[derive(Debug, Eq, PartialEq, Hash, Clone)]

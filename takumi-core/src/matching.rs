@@ -15,7 +15,6 @@ use selectors::{
 };
 use smallvec::SmallVec;
 
-use crate::sort_key::sort_by;
 use crate::{
   form_control::{
     InputType, has_attribute, is_disableable_form_control, is_element, is_mutable_text_control,
@@ -23,7 +22,7 @@ use crate::{
   },
   geometry::Size,
   layout::node::{Node, NodeKind},
-  sort_key::sort_by_key,
+  sort_key::{sort_by, sort_by_key},
   style::{
     BreakpointOverrides, ContainerName, ContainerQuery, ContainerType, Direction, FontUnits,
     LonghandId, MediaQueryList, SizingContext, StyleDeclarationBlock, TwRule,

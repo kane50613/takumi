@@ -569,8 +569,7 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
 
 #[cfg(test)]
 mod tests {
-  use crate::Bitmap;
-  use crate::pixmap::PixmapMut;
+  use crate::{Bitmap, pixmap::PixmapMut};
 
   use super::*;
   use crate::{

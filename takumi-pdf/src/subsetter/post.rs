@@ -5,8 +5,7 @@
 //! given order.
 
 use super::*;
-use crate::subsetter::Error::OverflowError;
-use crate::subsetter::read::LazyArray16;
+use crate::subsetter::{Error::OverflowError, read::LazyArray16};
 
 pub fn subset(ctx: &mut Context) -> Result<()> {
   let post = ctx.expect_table(Tag::POST).ok_or(MalformedFont)?;

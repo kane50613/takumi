@@ -1,18 +1,19 @@
-use std::ops::DerefMut;
-use std::sync::Arc;
+use std::{ops::DerefMut, sync::Arc};
 
 use pdf_writer::{Finish, Name, Ref};
 use takumi_core::geometry::Rect;
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::ValidationError;
-use crate::writer::geom::pdf_rect;
-use crate::writer::graphics::color::{DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb};
-use crate::writer::resource;
-use crate::writer::resource::{Resource, Resourceable};
-use crate::writer::serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext};
-use crate::writer::stream::{FilterStreamBuilder, Stream};
-use crate::writer::util::{NameExt, Prehashed};
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  configure::ValidationError,
+  geom::pdf_rect,
+  graphics::color::{DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb},
+  resource,
+  resource::{Resource, Resourceable},
+  serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
+  stream::{FilterStreamBuilder, Stream},
+  util::{NameExt, Prehashed},
+};
 
 #[derive(Debug, Hash, Eq, PartialEq)]
 struct Repr {

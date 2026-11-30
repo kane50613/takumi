@@ -5,17 +5,18 @@
 //! from a link. To achieve this, you can use destinations, which are associated with a page
 //! and a specific location on that page.
 
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::{
+  hash::{Hash, Hasher},
+  sync::Arc,
+};
 
 use pdf_writer::{Obj, Ref};
 use takumi_core::geometry::Point;
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::error::WriterResult;
-use crate::writer::interchange::tagging::TagId;
-use crate::writer::page::page_root_transform;
-use crate::writer::serialize::SerializeContext;
+use crate::writer::{
+  chunk_container::ChunkContainer, error::WriterResult, interchange::tagging::TagId,
+  page::page_root_transform, serialize::SerializeContext,
+};
 
 /// The type of destination.
 #[derive(Hash)]

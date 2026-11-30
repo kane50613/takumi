@@ -13,9 +13,7 @@ mod rect;
 mod scan;
 
 use crate::style::FillRule;
-use takumi_core::geometry::Size;
-use takumi_core::path::Path;
-use takumi_core::style::Affine;
+use takumi_core::{geometry::Size, path::Path, style::Affine};
 
 use blitter::{Coverage, IntBounds, round_out};
 

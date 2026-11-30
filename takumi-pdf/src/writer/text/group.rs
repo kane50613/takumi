@@ -1,13 +1,15 @@
-use std::cell::{RefCell, RefMut};
-use std::ops::Range;
-use std::rc::Rc;
+use std::{
+  cell::{RefCell, RefMut},
+  ops::Range,
+  rc::Rc,
+};
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
 
-use crate::writer::color::rgb;
-use crate::writer::text::Glyph;
-use crate::writer::text::type3::ColoredGlyph;
-use crate::writer::text::{Font, FontContainer, FontIdentifier};
+use crate::writer::{
+  color::rgb,
+  text::{Font, FontContainer, FontIdentifier, Glyph, type3::ColoredGlyph},
+};
 
 pub(crate) enum GlyphSpan<'a, T>
 where

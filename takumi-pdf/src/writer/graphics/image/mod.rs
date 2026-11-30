@@ -3,27 +3,31 @@
 
 mod png;
 
-use std::fmt::{Debug, Formatter};
-use std::hash::{Hash, Hasher};
-use std::io::Cursor;
-use std::ops::DerefMut;
-use std::sync::Arc;
+use std::{
+  fmt::{Debug, Formatter},
+  hash::{Hash, Hasher},
+  io::Cursor,
+  ops::DerefMut,
+  sync::Arc,
+};
 
 use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Finish, Name, Ref, Str};
-use zune_jpeg::JpegDecoder;
-use zune_jpeg::zune_core::colorspace::ColorSpace;
+use zune_jpeg::{JpegDecoder, zune_core::colorspace::ColorSpace};
 
-use crate::writer::Data;
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::ValidationError;
-use crate::writer::error::WriterError;
-use crate::writer::graphics::color::DEVICE_GRAY;
-use crate::writer::graphics::color::{DeviceColorSpace, luma, rgb};
-use crate::writer::graphics::icc::{GenericICCProfile, ICCBasedColorSpace, ICCProfile};
-use crate::writer::serialize::{MaybeDeviceColorSpace, SerializeContext};
-use crate::writer::stream::{FilterStreamBuilder, deflate_encode};
-use crate::writer::util::{Deferred, NameExt, SipHashable};
+use crate::writer::{
+  Data,
+  chunk_container::ChunkContainer,
+  configure::ValidationError,
+  error::WriterError,
+  graphics::{
+    color::{DEVICE_GRAY, DeviceColorSpace, luma, rgb},
+    icc::{GenericICCProfile, ICCBasedColorSpace, ICCProfile},
+  },
+  serialize::{MaybeDeviceColorSpace, SerializeContext},
+  stream::{FilterStreamBuilder, deflate_encode},
+  util::{Deferred, NameExt, SipHashable},
+};
 
 /// The number of bits per color component.
 #[derive(Debug, Hash, Eq, PartialEq, Copy, Clone)]

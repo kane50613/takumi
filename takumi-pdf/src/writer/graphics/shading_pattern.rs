@@ -1,14 +1,15 @@
-use std::hash::Hash;
-use std::sync::Arc;
+use std::{hash::Hash, sync::Arc};
 
 use pdf_writer::{Finish, Name, Ref};
 use takumi_core::style::Affine;
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::graphics::shading_function::{GradientProperties, ShadingFunction};
-use crate::writer::resource;
-use crate::writer::resource::Resourceable;
-use crate::writer::serialize::{Cacheable, SerializeContext};
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  graphics::shading_function::{GradientProperties, ShadingFunction},
+  resource,
+  resource::Resourceable,
+  serialize::{Cacheable, SerializeContext},
+};
 
 #[derive(Debug, PartialEq)]
 struct Repr {

@@ -6,8 +6,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
   context::RenderContext,
+  font_style::SizedFontStyle,
   fonts::{
     font::Font,
+    font_description::FontDescription,
     font_face::PendingSource,
     font_face_cache::fold_family_name,
     font_fallback_list::{FontFallbackList, ReachedFace},
@@ -26,7 +28,6 @@ use crate::{
   style::{BackgroundImage, Display, Float, FontVariantCaps, IgnoredDeclaration, find_keyframes},
   text::character::{treat_as_space, treat_as_zero_width_space},
 };
-use crate::{font_style::SizedFontStyle, fonts::font_description::FontDescription};
 
 /// The images a render tree looks up by URL and the pending fonts its text loads.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

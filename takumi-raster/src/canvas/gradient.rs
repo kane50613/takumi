@@ -458,8 +458,7 @@ pub(crate) fn overlay_radial_gradient_tile(
 
 #[cfg(test)]
 mod tests {
-  use crate::Bitmap;
-  use crate::pixmap::PixmapMut;
+  use crate::{Bitmap, pixmap::PixmapMut};
   use takumi_core::paint::{ConicGradientTile, LinearGradientTile, RadialGradientTile};
 
   use super::*;

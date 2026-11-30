@@ -1,29 +1,27 @@
 //! Working with pages of a PDF document.
 
-use std::cell::OnceCell;
-use std::ops::DerefMut;
+use std::{cell::OnceCell, ops::DerefMut};
 
-use pdf_writer::types::TabOrder;
-use pdf_writer::{Chunk, Finish, Ref};
+use pdf_writer::{Chunk, Finish, Ref, types::TabOrder};
 use takumi_core::{
   geometry::{Rect, Size},
   style::Affine,
 };
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::ValidationError;
-use crate::writer::configure::validate::VersionedFeature;
-use crate::writer::content::ContentBuilder;
-use crate::writer::error::WriterResult;
-use crate::writer::geom::UNIT_RECT;
-use crate::writer::geom::pdf_rect;
-use crate::writer::interactive::annotation::Annotation;
-use crate::writer::interchange::tagging::{AnnotationIdentifier, Identifier, PageTagIdentifier};
-use crate::writer::resource::ResourceDictionary;
-use crate::writer::serialize::SerializeContext;
-use crate::writer::stream::{FilterStreamBuilder, Stream};
-use crate::writer::surface::Surface;
-use crate::writer::util::Deferred;
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  configure::{ValidationError, validate::VersionedFeature},
+  content::ContentBuilder,
+  error::WriterResult,
+  geom::{UNIT_RECT, pdf_rect},
+  interactive::annotation::Annotation,
+  interchange::tagging::{AnnotationIdentifier, Identifier, PageTagIdentifier},
+  resource::ResourceDictionary,
+  serialize::SerializeContext,
+  stream::{FilterStreamBuilder, Stream},
+  surface::Surface,
+  util::Deferred,
+};
 
 /// The settings of a page.
 #[derive(Clone, Debug)]

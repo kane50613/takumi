@@ -56,8 +56,7 @@ use crate::{
   },
   painter::OwnContent,
   resources::font::PrimaryFontMetrics,
-  sort_key::sort_by,
-  sort_key::sort_by_key,
+  sort_key::{sort_by, sort_by_key},
   style::{
     Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin, CascadeSource,
     Color, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem, ContentValue,
@@ -3924,10 +3923,9 @@ mod tests {
     NodeId, NodeOrigin, RecentStyles, RenderNode, active_registrations,
     registered_custom_property_parent_style, sort_children_by_order,
   };
-  use crate::layout::floats_utils::Float as LayoutFloat;
   use crate::{
     context::RenderContext,
-    layout::node::Node,
+    layout::{floats_utils::Float as LayoutFloat, node::Node},
     resources::font::Fonts,
     style::{
       ComputedStyle, Direction, Display, Float, Length, LineHeight, PageName, PropertyRule,

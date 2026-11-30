@@ -1,17 +1,17 @@
-use std::hash::Hash;
-use std::sync::Arc;
+use std::{hash::Hash, sync::Arc};
 
-use pdf_writer::types::BlendMode;
-use pdf_writer::{Finish, Name, Ref};
+use pdf_writer::{Finish, Name, Ref, types::BlendMode};
 use takumi_core::{geometry::Rect, style::Affine};
 
-use crate::writer::chunk_container::ChunkContainer;
-use crate::writer::configure::ValidationError;
-use crate::writer::graphics::mask::Mask;
-use crate::writer::num::NormalizedF32;
-use crate::writer::resource;
-use crate::writer::resource::Resourceable;
-use crate::writer::serialize::{Cacheable, SerializeContext};
+use crate::writer::{
+  chunk_container::ChunkContainer,
+  configure::ValidationError,
+  graphics::mask::Mask,
+  num::NormalizedF32,
+  resource,
+  resource::Resourceable,
+  serialize::{Cacheable, SerializeContext},
+};
 
 /// The inner representation of an external graphics state.
 #[derive(Debug, Hash, PartialEq, Eq, Default, Clone)]

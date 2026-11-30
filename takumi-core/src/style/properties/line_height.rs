@@ -4,7 +4,8 @@ use cssparser::{Parser, match_ignore_ascii_case};
 
 use crate::style::{
   FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  parse_calc_number_expression, tw::Namespace, tw::TailwindPropertyParser,
+  parse_calc_number_expression,
+  tw::{Namespace, TailwindPropertyParser},
 };
 
 /// Represents a line height value.

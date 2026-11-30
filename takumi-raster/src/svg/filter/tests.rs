@@ -1,7 +1,5 @@
 use crate::pixmap::Pixmap;
-use takumi_core::geometry::Size;
-use takumi_core::resources::image::parse_svg_filter;
-use takumi_core::style::Affine;
+use takumi_core::{geometry::Size, resources::image::parse_svg_filter, style::Affine};
 
 use super::apply;
 use crate::svg::apply_svg_filter;

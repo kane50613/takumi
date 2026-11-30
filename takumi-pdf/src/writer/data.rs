@@ -1,6 +1,8 @@
-use std::fmt::{Debug, Formatter};
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::{
+  fmt::{Debug, Formatter},
+  hash::{Hash, Hasher},
+  sync::Arc,
+};
 
 /// A type that holds some bytes.
 #[derive(Clone)]

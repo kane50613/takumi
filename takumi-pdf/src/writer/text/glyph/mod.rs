@@ -3,9 +3,7 @@ use std::ops::Range;
 use skrifa::MetadataProvider;
 use takumi_core::style::Affine;
 
-use crate::writer::color::rgb;
-use crate::writer::surface::Surface;
-use crate::writer::text::Font;
+use crate::writer::{color::rgb, surface::Surface, text::Font};
 
 #[cfg(feature = "images")]
 pub(crate) mod bitmap;

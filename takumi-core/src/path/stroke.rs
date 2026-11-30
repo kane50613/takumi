@@ -12,8 +12,10 @@ use super::{
   conic::{CONIC_TOLERANCE, Conic, ROOT_2_OVER_2, can_normalize, with_length},
   eval_cubic_pos_at, eval_quad_at, find_unit_quad_roots,
 };
-use crate::geometry::Rect;
-use crate::style::{LineCap, LineJoin};
+use crate::{
+  geometry::Rect,
+  style::{LineCap, LineJoin},
+};
 use std::f32::consts::SQRT_2;
 
 /// The stroke of a path: its width, caps, joins, and miter limit.

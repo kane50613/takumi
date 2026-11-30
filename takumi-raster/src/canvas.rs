@@ -13,9 +13,10 @@ use std::{
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
-pub(crate) use blit::blit_paint_source_translation;
 use blit::blit_translucent_translation;
-pub(crate) use blit::{overlay_image, overlay_sampled_paint_source, placement_overlap};
+pub(crate) use blit::{
+  blit_paint_source_translation, overlay_image, overlay_sampled_paint_source, placement_overlap,
+};
 pub(crate) use gradient::try_overlay_gradient_tile;
 use mask::MaskStackEntry;
 pub(crate) use mask::{

@@ -1,7 +1,10 @@
 use std::{error::Error, fs, time::Instant};
 
-use takumi_core::html::{FromHtmlOptions, from_html};
-use takumi_core::{Fonts, resources::font::FontResource};
+use takumi_core::{
+  Fonts,
+  html::{FromHtmlOptions, from_html},
+  resources::font::FontResource,
+};
 use takumi_pdf::{PageMargins, PageOptions, PdfOptions, render};
 
 fn main() -> Result<(), Box<dyn Error>> {

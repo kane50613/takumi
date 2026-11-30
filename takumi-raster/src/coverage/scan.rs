@@ -5,8 +5,7 @@
 
 use crate::style::FillRule;
 use smallvec::SmallVec;
-use takumi_core::geometry::Rect;
-use takumi_core::path::Path;
+use takumi_core::{geometry::Rect, path::Path};
 
 use super::{
   blitter::{

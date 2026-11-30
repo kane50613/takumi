@@ -8,10 +8,10 @@ use std::{
   sync::Arc,
 };
 
-use takumi_core::html::{FromHtmlOptions, from_html};
 use takumi_core::{
   Fonts,
   geometry::Size,
+  html::{FromHtmlOptions, from_html},
   layout::{
     node::Node,
     page_sizes::{PageSizer, PageSizes},

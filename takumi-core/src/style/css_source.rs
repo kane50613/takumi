@@ -10,12 +10,14 @@ use serde::{
   de::{MapAccess, Visitor},
 };
 
-use crate::error::StyleSheetParseError;
-use crate::style::{
-  CssInput, CssUnexpected, CssValueSeed, ParseMode, PropertyId,
-  media_query::MediaQueryList,
-  selector::{SelectorImpl, TakumiSelectorParser, parse_layer_name},
-  supports::parse_supports_condition,
+use crate::{
+  error::StyleSheetParseError,
+  style::{
+    CssInput, CssUnexpected, CssValueSeed, ParseMode, PropertyId,
+    media_query::MediaQueryList,
+    selector::{SelectorImpl, TakumiSelectorParser, parse_layer_name},
+    supports::parse_supports_condition,
+  },
 };
 
 /// A declaration as written. Kept in source order, because a shorthand and the

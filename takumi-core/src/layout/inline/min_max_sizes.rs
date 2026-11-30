@@ -195,12 +195,12 @@ fn float_inline_margins(node: &RenderNode, direction: TextDirection) -> LayoutUn
 
 #[cfg(test)]
 mod tests {
-  use crate::layout::min_max_sizes::MinMaxSizes;
   use crate::layout::{
     inline::{
       inline_node::InlineNode,
       testing::{TestAtomicInline, render_tree, span},
     },
+    min_max_sizes::MinMaxSizes,
     node::Node,
   };
 

@@ -23,8 +23,7 @@ use crate::{
   },
   painter::OwnContent,
   shadow::SizedShadow,
-  sort_key::sort_by,
-  sort_key::sort_by_key,
+  sort_key::{sort_by, sort_by_key},
   style::{Affine, BlurType, ComputedStyle, Display, Float},
   viewport::Viewport,
 };

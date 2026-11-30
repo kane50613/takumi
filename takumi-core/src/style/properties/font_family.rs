@@ -10,7 +10,8 @@ use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case, se
 
 use crate::style::{
   FromCss, MakeComputed, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
-  parse_comma_separated, tw::Namespace, tw::TailwindPropertyParser,
+  parse_comma_separated,
+  tw::{Namespace, TailwindPropertyParser},
 };
 
 /// Blink's `FontDescription::GenericFamilyType`: a CSS generic font family.

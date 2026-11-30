@@ -4,7 +4,9 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
   Animatable, Color, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, lerp,
-  parse_calc_number_expression, tw::Namespace, tw::TailwindPropertyParser, unexpected_token,
+  parse_calc_number_expression,
+  tw::{Namespace, TailwindPropertyParser},
+  unexpected_token,
 };
 
 /// Represents font weight value.

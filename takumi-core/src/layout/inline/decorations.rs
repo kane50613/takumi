@@ -1,8 +1,7 @@
 //! Text decoration lines and where skip-ink cuts them.
 
 use crate::{
-  context::BoxId,
-  context::RenderContext,
+  context::{BoxId, RenderContext},
   geometry::{ComputedLayout, Point},
   layout::intercept::{Spans, skip_ink_ranges},
   layout_unit::LayoutUnit,

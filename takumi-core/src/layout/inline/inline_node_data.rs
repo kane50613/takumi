@@ -16,8 +16,7 @@ use super::{
   inline_item_segment::InlineItemSegments,
 };
 use crate::{
-  context::BoxId,
-  context::RenderContext,
+  context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
   fonts::{font::Font, font_description::FontDescription},
   layout::min_max_sizes::MinMaxSizes,

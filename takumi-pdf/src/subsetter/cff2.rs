@@ -1,6 +1,4 @@
-use crate::subsetter::Error::MalformedFont;
-use crate::subsetter::interjector::Interjector;
-use crate::subsetter::{Context, MaxpData, glyf};
+use crate::subsetter::{Context, Error::MalformedFont, MaxpData, glyf, interjector::Interjector};
 use std::borrow::Cow;
 
 /// CFF2 fonts will currently be converted into TTF fonts.

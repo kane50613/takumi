@@ -13,11 +13,13 @@ use super::gradient_utils::{
   ColorLut, GradientOverlayTile, LutAxis, gradient_tile_accessors, half_pixel_samples,
   parse_gradient_function, parse_gradient_stops, write_gradient_css,
 };
-use crate::geometry::Size;
-use crate::style::{
-  Animatable, Color, ColorInput, ColorInterpolationMethod, FromCss, Length, MakeComputed,
-  ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, is_math_function, lerp, parse_angle,
-  parse_nested_block, tw::TailwindPropertyParser, unexpected_token,
+use crate::{
+  geometry::Size,
+  style::{
+    Animatable, Color, ColorInput, ColorInterpolationMethod, FromCss, Length, MakeComputed,
+    ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, is_math_function, lerp,
+    parse_angle, parse_nested_block, tw::TailwindPropertyParser, unexpected_token,
+  },
 };
 
 /// Represents a linear gradient.

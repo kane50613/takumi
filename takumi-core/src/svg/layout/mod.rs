@@ -36,12 +36,12 @@ use super::{
   length::{LengthAxis, SvgLengthContext},
   style::StyleResolver,
 };
-use crate::math::approx_eq;
 #[cfg(feature = "svg-raster")]
 use crate::svg::filter::SvgFilter;
 use crate::{
   context::RenderContext,
   geometry::{Rect, Size},
+  math::approx_eq,
   resources::{font::FontsSnapshot, image::SvgOp, svg_size::ViewBox},
   style::{
     Affine, BackgroundImage, BasicShape, BlendMode, Color, ColorInput, ComputedStyle, Display,

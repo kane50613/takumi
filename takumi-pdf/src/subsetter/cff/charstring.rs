@@ -1,11 +1,13 @@
-use crate::subsetter::Error::{CFFError, Unimplemented};
-use crate::subsetter::cff::argstack::ArgumentsStack;
-use crate::subsetter::cff::number::Number;
-use crate::subsetter::cff::operator::Operator;
-use crate::subsetter::cff::subroutines::SubroutineHandler;
-use crate::subsetter::read::Reader;
-use crate::subsetter::write::Writer;
-use crate::subsetter::{Error, Result};
+use crate::subsetter::{
+  Error,
+  Error::{CFFError, Unimplemented},
+  Result,
+  cff::{
+    argstack::ArgumentsStack, number::Number, operator::Operator, subroutines::SubroutineHandler,
+  },
+  read::Reader,
+  write::Writer,
+};
 use operators::*;
 use std::fmt::{Debug, Formatter};
 

@@ -1,8 +1,10 @@
-use crate::subsetter::Error::OverflowError;
-use crate::subsetter::Result;
-use crate::subsetter::cff::number::U24;
-use crate::subsetter::read::{Readable, Reader};
-use crate::subsetter::write::{Writeable, Writer};
+use crate::subsetter::{
+  Error::OverflowError,
+  Result,
+  cff::number::U24,
+  read::{Readable, Reader},
+  write::{Writeable, Writer},
+};
 
 // Taken from ttf-parser.
 
