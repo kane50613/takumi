@@ -1,15 +1,20 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use takumi_core::geometry::Point;
-use takumi_core::path::{chop_cubic_at, chop_quad_at, find_cubic_extrema, find_unit_quad_roots};
+use takumi_core::{
+  geometry::Point,
+  path::{chop_cubic_at, chop_quad_at, find_cubic_extrema, find_unit_quad_roots},
+};
 use takumi_fuzz::Coord;
 use tiny_skia_path::path_geometry;
 
 fn check_roots(roots: &[f32], what: &str) {
   assert!(roots.len() <= 2, "{what}: {roots:?}");
   for &t in roots {
-    assert!(t > 0.0 && t < 1.0, "{what}: root {t} outside (0, 1) in {roots:?}");
+    assert!(
+      t > 0.0 && t < 1.0,
+      "{what}: root {t} outside (0, 1) in {roots:?}"
+    );
   }
   if let [t0, t1] = *roots {
     assert!(t0 < t1, "{what}: roots {roots:?} not ascending");
@@ -29,13 +34,19 @@ fuzz_target!(|input: ([Coord; 8], Coord, u16)| {
   let (a, b, c, d) = (a.0, b.0, c.0, d.0);
 
   let roots = find_unit_quad_roots(a, b, c);
-  check_roots(&roots, &format!("find_unit_quad_roots({a:?}, {b:?}, {c:?})"));
+  check_roots(
+    &roots,
+    &format!("find_unit_quad_roots({a:?}, {b:?}, {c:?})"),
+  );
 
   let mut reference = path_geometry::new_t_values();
   let count = path_geometry::find_unit_quad_roots(a, b, c, &mut reference);
   let reference: Vec<f32> = reference[..count].iter().map(|t| t.get()).collect();
   assert!(
-    roots.iter().map(|t| t.to_bits()).eq(reference.iter().map(|t| t.to_bits())),
+    roots
+      .iter()
+      .map(|t| t.to_bits())
+      .eq(reference.iter().map(|t| t.to_bits())),
     "find_unit_quad_roots({a:?}, {b:?}, {c:?}) is {roots:?}, tiny-skia {reference:?}"
   );
 

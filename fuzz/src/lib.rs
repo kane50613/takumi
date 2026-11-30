@@ -1,9 +1,11 @@
 //! Structured inputs the Skia port targets share: coordinates, paths, and transforms.
 
 use arbitrary::{Arbitrary, Unstructured};
-use takumi_core::geometry::Rect;
-use takumi_core::path::{Path, PathBuilder};
-use takumi_core::style::Affine;
+use takumi_core::{
+  geometry::Rect,
+  path::{Path, PathBuilder},
+  style::Affine,
+};
 
 /// A coordinate: mostly a small value on a 1/64 grid, sometimes any bit pattern.
 #[derive(Clone, Copy, Debug)]

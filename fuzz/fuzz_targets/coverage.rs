@@ -2,9 +2,11 @@
 
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
-use takumi_core::geometry::{Point, Rect, Size};
-use takumi_core::path::{Path, PathVerb};
-use takumi_core::style::FillRule;
+use takumi_core::{
+  geometry::{Point, Rect, Size},
+  path::{Path, PathVerb},
+  style::FillRule,
+};
 use takumi_fuzz::{Ops, Transform, arbitrary_clip};
 use takumi_raster::fuzzing::{clip_segment, edge_counts, fill_path, fill_path_aliased};
 
@@ -39,7 +41,13 @@ impl<'a> Arbitrary<'a> for Input {
 
 /// Checks pixels far enough from the outline against the winding at their centres: the aliased
 /// fill samples centres, and the anti-aliased fill covers a pixel wholly inside fully.
-fn check_against_winding(path: &Path, even_odd: bool, size: Size<u32>, anti_aliased: &[u8], aliased: &[u8]) {
+fn check_against_winding(
+  path: &Path,
+  even_odd: bool,
+  size: Size<u32>,
+  anti_aliased: &[u8],
+  aliased: &[u8],
+) {
   let outline = Outline::new(path);
   let bounds = path.bounds();
   let extent = f64::from((bounds.right - bounds.left).max(bounds.bottom - bounds.top));
@@ -62,7 +70,11 @@ fn check_against_winding(path: &Path, even_odd: bool, size: Size<u32>, anti_alia
     }
 
     let winding = outline.winding(x, y);
-    let inside = if even_odd { winding % 2 != 0 } else { winding != 0 };
+    let inside = if even_odd {
+      winding % 2 != 0
+    } else {
+      winding != 0
+    };
     let expected = if inside { 255 } else { 0 };
 
     assert_eq!(
@@ -89,7 +101,10 @@ impl Outline {
     let mut lines = Vec::new();
     let mut start = (0.0, 0.0);
     let mut last = (0.0, 0.0);
-    let mut points = path.points().iter().map(|p| (f64::from(p.x), f64::from(p.y)));
+    let mut points = path
+      .points()
+      .iter()
+      .map(|p| (f64::from(p.x), f64::from(p.y)));
     let mut next = || points.next().unwrap_or_default();
     let push_curve = |lines: &mut Vec<_>, last: (f64, f64), eval: &dyn Fn(f64) -> (f64, f64)| {
       let mut previous = last;
@@ -201,7 +216,11 @@ fn check_clipper(path: &Path, clip: Rect<f32>, can_cull_to_the_right: bool) {
         continue;
       }
       PathVerb::Line => vec![last, points.next().unwrap_or_default()],
-      PathVerb::Quad => vec![last, points.next().unwrap_or_default(), points.next().unwrap_or_default()],
+      PathVerb::Quad => vec![
+        last,
+        points.next().unwrap_or_default(),
+        points.next().unwrap_or_default(),
+      ],
       PathVerb::Cubic => vec![
         last,
         points.next().unwrap_or_default(),
@@ -220,11 +239,13 @@ fn check_clipper(path: &Path, clip: Rect<f32>, can_cull_to_the_right: bool) {
           "clipped {segment:?} to {clip:?} into a non-finite {piece:?}"
         );
         assert!(
-          point.y >= clip.top - tolerance(clip.top) && point.y <= clip.bottom + tolerance(clip.bottom),
+          point.y >= clip.top - tolerance(clip.top)
+            && point.y <= clip.bottom + tolerance(clip.bottom),
           "clipped {segment:?} to {clip:?} into {piece:?}, above or below the clip"
         );
         assert!(
-          point.x >= clip.left - tolerance(clip.left) && point.x <= clip.right + tolerance(clip.right),
+          point.x >= clip.left - tolerance(clip.left)
+            && point.x <= clip.right + tolerance(clip.right),
           "clipped {segment:?} to {clip:?} into {piece:?}, left or right of the clip"
         );
       }

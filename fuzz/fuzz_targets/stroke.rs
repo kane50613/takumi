@@ -2,8 +2,10 @@
 
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
-use takumi_core::path::{Path, PathVerb, Stroke, StrokeDash};
-use takumi_core::style::{LineCap, LineJoin};
+use takumi_core::{
+  path::{Path, PathVerb, Stroke, StrokeDash},
+  style::{LineCap, LineJoin},
+};
 use takumi_fuzz::{Coord, Ops};
 
 #[derive(Debug)]
@@ -96,7 +98,12 @@ const SIZE: u32 = 96;
 fn coverage(path: &tiny_skia::Path) -> Vec<u8> {
   let mut mask = tiny_skia::Mask::new(SIZE, SIZE).unwrap_or_else(|| unreachable!());
 
-  mask.fill_path(path, tiny_skia::FillRule::Winding, true, tiny_skia::Transform::identity());
+  mask.fill_path(
+    path,
+    tiny_skia::FillRule::Winding,
+    true,
+    tiny_skia::Transform::identity(),
+  );
   mask.data().to_vec()
 }
 
@@ -140,7 +147,12 @@ fuzz_target!(|input: Input| {
   let outline = path.stroke(&stroke, input.resolution_scale);
 
   if let Some(outline) = &outline {
-    assert!(outline.points().iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+    assert!(
+      outline
+        .points()
+        .iter()
+        .all(|p| p.x.is_finite() && p.y.is_finite())
+    );
   }
 
   // Compare with tiny-skia's older port of the same stroker, both outlines filled by tiny-skia.
@@ -148,7 +160,10 @@ fuzz_target!(|input: Input| {
     && input.width <= 32.0
     && (1.0..=16.0).contains(&input.miter_limit)
     && input.resolution_scale == 1.0
-    && path.points().iter().all(|p| (-16.0..=112.0).contains(&p.x) && (-16.0..=112.0).contains(&p.y));
+    && path
+      .points()
+      .iter()
+      .all(|p| (-16.0..=112.0).contains(&p.x) && (-16.0..=112.0).contains(&p.y));
 
   if !moderate {
     return;
@@ -180,18 +195,33 @@ fuzz_target!(|input: Input| {
     None => Some(ts_path),
   }
   .and_then(|path| path.stroke(&ts_stroke, 1.0));
-  let ours = outline.as_ref().map(|outline| coverage(&to_tiny_skia(outline).unwrap_or_else(|| unreachable!())));
+  let ours = outline
+    .as_ref()
+    .map(|outline| coverage(&to_tiny_skia(outline).unwrap_or_else(|| unreachable!())));
   let reference = reference.map(|outline| coverage(&outline));
 
   match (ours, reference) {
     (Some(ours), Some(reference)) => {
-      let opposite = ours.iter().zip(&reference).filter(|&(&a, &b)| a.abs_diff(b) >= 192).count();
+      let opposite = ours
+        .iter()
+        .zip(&reference)
+        .filter(|&(&a, &b)| a.abs_diff(b) >= 192)
+        .count();
 
-      assert!(opposite == 0, "stroke outline coverage differs from tiny-skia by 192+ in {opposite} pixels");
+      assert!(
+        opposite == 0,
+        "stroke outline coverage differs from tiny-skia by 192+ in {opposite} pixels"
+      );
     }
-    (Some(ours), None) => assert!(ours.iter().all(|&a| a == 0), "stroked where tiny-skia draws nothing"),
+    (Some(ours), None) => assert!(
+      ours.iter().all(|&a| a == 0),
+      "stroked where tiny-skia draws nothing"
+    ),
     (None, Some(reference)) => {
-      assert!(reference.iter().all(|&a| a == 0), "drew nothing where tiny-skia strokes")
+      assert!(
+        reference.iter().all(|&a| a == 0),
+        "drew nothing where tiny-skia strokes"
+      )
     }
     (None, None) => {}
   }
