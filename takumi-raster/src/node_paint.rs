@@ -1,6 +1,8 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`] with tiny-skia.
 
+use crate::pixmap::Pixmap;
 use skrifa::{FontRef, MetadataProvider};
+use takumi_core::path::IntRect;
 use takumi_core::{
   geometry::{ComputedLayout as Layout, CoverageMask, Point, Rect, Size},
   layout::{
@@ -18,7 +20,6 @@ use takumi_core::{
   shadow::SizedShadow,
   style::{Color, ImageScalingAlgorithm, PaintPhase},
 };
-use tiny_skia::{IntRect, Pixmap};
 
 use super::{
   BackgroundTile, BorderProperties, Canvas, CanvasViewport, ColorTile, Fill, PaintSource,
