@@ -37,79 +37,156 @@ impl<'a> Arbitrary<'a> for Input {
   }
 }
 
-/// `path` as a tiny-skia path, point for point.
-fn to_tiny_skia(path: &Path) -> Option<tiny_skia::Path> {
-  let mut builder = tiny_skia::PathBuilder::new();
-  let mut points = path.points().iter();
-  let mut next = || points.next().copied().unwrap_or_default();
+/// Checks pixels far enough from the outline against the winding at their centres: the aliased
+/// fill samples centres, and the anti-aliased fill covers a pixel wholly inside fully.
+fn check_against_winding(path: &Path, even_odd: bool, size: Size<u32>, anti_aliased: &[u8], aliased: &[u8]) {
+  let outline = Outline::new(path);
+  let bounds = path.bounds();
+  let extent = f64::from((bounds.right - bounds.left).max(bounds.bottom - bounds.top));
 
-  for verb in path.verbs() {
-    match verb {
-      PathVerb::Move => {
-        let p = next();
-        builder.move_to(p.x, p.y);
-      }
-      PathVerb::Line => {
-        let p = next();
-        builder.line_to(p.x, p.y);
-      }
-      PathVerb::Quad => {
-        let (p1, p2) = (next(), next());
-        builder.quad_to(p1.x, p1.y, p2.x, p2.y);
-      }
-      PathVerb::Cubic => {
-        let (p1, p2, p3) = (next(), next(), next());
-        builder.cubic_to(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
-      }
-      PathVerb::Close => builder.close(),
+  // Skia steps a curve's edge in at most 64 lines of fixed point, so allow for their sag.
+  if !(extent < 1e5) {
+    return;
+  }
+  let margin = 0.5 + extent / 256.0;
+  let width = size.width as usize;
+  let pixels = anti_aliased.len();
+  let step = (pixels / 512).max(1);
+
+  for index in (0..pixels).step_by(step) {
+    let (x, y) = ((index % width) as f64 + 0.5, (index / width) as f64 + 0.5);
+    let distance = outline.distance(x, y);
+
+    if distance <= margin {
+      continue;
+    }
+
+    let winding = outline.winding(x, y);
+    let inside = if even_odd { winding % 2 != 0 } else { winding != 0 };
+    let expected = if inside { 255 } else { 0 };
+
+    assert_eq!(
+      aliased[index], expected,
+      "aliased fill of {path:?} at ({x}, {y}), {distance} from the outline with winding {winding}"
+    );
+
+    if distance > margin + 0.71 {
+      assert_eq!(
+        anti_aliased[index], expected,
+        "anti-aliased fill of {path:?} at ({x}, {y}), {distance} from the outline with winding {winding}"
+      );
     }
   }
-
-  builder.finish()
 }
 
-fn tiny_skia_mask(path: &Path, even_odd: bool, size: Size<u32>, anti_alias: bool) -> Option<Vec<u8>> {
-  let path = to_tiny_skia(path)?;
-  let mut mask = tiny_skia::Mask::new(size.width, size.height)?;
-  let rule = if even_odd {
-    tiny_skia::FillRule::EvenOdd
-  } else {
-    tiny_skia::FillRule::Winding
-  };
+/// A path's closed contours flattened finely in double precision.
+struct Outline(Vec<[(f64, f64); 2]>);
 
-  mask.fill_path(&path, rule, anti_alias, tiny_skia::Transform::identity());
-  Some(mask.data().to_vec())
-}
+impl Outline {
+  fn new(path: &Path) -> Self {
+    const STEPS: usize = 256;
 
-/// Whether the pixel at `index` differs from a neighbour in `mask`.
-fn on_boundary(mask: &[u8], width: usize, index: usize) -> bool {
-  let height = mask.len() / width;
-  let (x, y) = (index % width, index / width);
+    let mut lines = Vec::new();
+    let mut start = (0.0, 0.0);
+    let mut last = (0.0, 0.0);
+    let mut points = path.points().iter().map(|p| (f64::from(p.x), f64::from(p.y)));
+    let mut next = || points.next().unwrap_or_default();
+    let push_curve = |lines: &mut Vec<_>, last: (f64, f64), eval: &dyn Fn(f64) -> (f64, f64)| {
+      let mut previous = last;
 
-  (y.saturating_sub(1)..=(y + 1).min(height - 1)).any(|ny| {
-    (x.saturating_sub(1)..=(x + 1).min(width - 1)).any(|nx| mask[ny * width + nx] != mask[index])
-  })
-}
+      for step in 1..=STEPS {
+        let point = eval(step as f64 / STEPS as f64);
 
-/// Up to eight `(x, y, ours, reference)` where `differ` holds away from either mask's boundary.
-/// Skia changed its edge stepping since the version tiny-skia ports, so a pixel along an edge may
-/// fall either way.
-fn differing(
-  ours: &[u8],
-  reference: &[u8],
-  width: usize,
-  differ: impl Fn(u8, u8) -> bool,
-) -> Vec<(usize, usize, u8, u8)> {
-  ours
-    .iter()
-    .zip(reference)
-    .enumerate()
-    .filter(|&(index, (&a, &b))| {
-      differ(a, b) && !on_boundary(ours, width, index) && !on_boundary(reference, width, index)
-    })
-    .map(|(index, (&a, &b))| (index % width, index / width, a, b))
-    .take(8)
-    .collect()
+        lines.push([previous, point]);
+        previous = point;
+      }
+    };
+
+    for verb in path.verbs() {
+      match verb {
+        PathVerb::Move => {
+          if last != start {
+            lines.push([last, start]);
+          }
+          start = next();
+          last = start;
+        }
+        PathVerb::Line => {
+          let to = next();
+
+          lines.push([last, to]);
+          last = to;
+        }
+        PathVerb::Quad => {
+          let (p0, p1, p2) = (last, next(), next());
+
+          push_curve(&mut lines, p0, &|t| {
+            let u = 1.0 - t;
+
+            (
+              u * u * p0.0 + 2.0 * u * t * p1.0 + t * t * p2.0,
+              u * u * p0.1 + 2.0 * u * t * p1.1 + t * t * p2.1,
+            )
+          });
+          last = p2;
+        }
+        PathVerb::Cubic => {
+          let (p0, p1, p2, p3) = (last, next(), next(), next());
+
+          push_curve(&mut lines, p0, &|t| {
+            let u = 1.0 - t;
+
+            (
+              u * u * u * p0.0 + 3.0 * u * u * t * p1.0 + 3.0 * u * t * t * p2.0 + t * t * t * p3.0,
+              u * u * u * p0.1 + 3.0 * u * u * t * p1.1 + 3.0 * u * t * t * p2.1 + t * t * t * p3.1,
+            )
+          });
+          last = p3;
+        }
+        PathVerb::Close => {
+          if last != start {
+            lines.push([last, start]);
+          }
+          last = start;
+        }
+      }
+    }
+    if last != start {
+      lines.push([last, start]);
+    }
+
+    Outline(lines)
+  }
+
+  fn winding(&self, x: f64, y: f64) -> i32 {
+    let mut winding = 0;
+
+    for &[(x0, y0), (x1, y1)] in &self.0 {
+      if (y0 <= y) != (y1 <= y) && x0 + (y - y0) * (x1 - x0) / (y1 - y0) > x {
+        winding += if y1 > y0 { 1 } else { -1 };
+      }
+    }
+
+    winding
+  }
+
+  fn distance(&self, x: f64, y: f64) -> f64 {
+    self
+      .0
+      .iter()
+      .map(|&[(x0, y0), (x1, y1)]| {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let length = dx * dx + dy * dy;
+        let t = if length > 0.0 {
+          (((x - x0) * dx + (y - y0) * dy) / length).clamp(0.0, 1.0)
+        } else {
+          0.0
+        };
+
+        (x0 + t * dx - x).hypot(y0 + t * dy - y)
+      })
+      .fold(f64::INFINITY, f64::min)
+  }
 }
 
 fn check_clipper(path: &Path, clip: Rect<f32>, can_cull_to_the_right: bool) {
@@ -206,24 +283,5 @@ fuzz_target!(|input: Input| {
     );
   }
 
-  // Compare with tiny-skia, also a Skia port, where its fixed point holds the path.
-  let moderate = path.points().iter().all(|p| p.x.abs() < 4096.0 && p.y.abs() < 4096.0);
-
-  if !moderate || input.size.width > 1024 {
-    return;
-  }
-
-  if let Some(reference) = tiny_skia_mask(&path, input.even_odd, input.size, false) {
-    let differ: Vec<_> = differing(&aliased, &reference, width, |a, b| a != b);
-
-    assert!(differ.is_empty(), "aliased fill of {path:?} differs from tiny-skia at {differ:?}");
-  }
-
-  if let Some(reference) = tiny_skia_mask(&path, input.even_odd, input.size, true) {
-    // tiny-skia supersamples where Skia's analytic scan computes areas, so only a full pixel
-    // against an empty one is a disagreement.
-    let opposite = differing(&anti_aliased, &reference, width, |a, b| a.abs_diff(b) == 255);
-
-    assert!(opposite.is_empty(), "anti-aliased fill of {path:?} is opposite tiny-skia at {opposite:?}");
-  }
+  check_against_winding(&path, input.even_odd, input.size, &anti_aliased, &aliased);
 });

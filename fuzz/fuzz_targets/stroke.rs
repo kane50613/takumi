@@ -104,6 +104,13 @@ fuzz_target!(|input: Input| {
   let Some(path) = input.ops.build(1.0, (48.0, 48.0)) else {
     return;
   };
+  let bounds = path.bounds();
+
+  // Skia's stroker gives up on a span only at a recursion depth of 24, so a curve this far past
+  // the resolution emits up to 2^24 lines and times the target out.
+  if (bounds.right - bounds.left).max(bounds.bottom - bounds.top) > 1e6 {
+    return;
+  }
   let (line_cap, ts_cap) = match input.cap {
     0 => (LineCap::Butt, tiny_skia::LineCap::Butt),
     1 => (LineCap::Round, tiny_skia::LineCap::Round),
@@ -167,7 +174,12 @@ fuzz_target!(|input: Input| {
     input.dash
   );
 
-  let reference = ts_path.stroke(&ts_stroke, 1.0);
+  // tiny-skia's `Path::stroke` leaves dashing to its caller.
+  let reference = match &ts_stroke.dash {
+    Some(dash) => ts_path.dash(dash, 1.0),
+    None => Some(ts_path),
+  }
+  .and_then(|path| path.stroke(&ts_stroke, 1.0));
   let ours = outline.as_ref().map(|outline| coverage(&to_tiny_skia(outline).unwrap_or_else(|| unreachable!())));
   let reference = reference.map(|outline| coverage(&outline));
 
