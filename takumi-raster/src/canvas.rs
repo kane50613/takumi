@@ -36,6 +36,7 @@ use takumi_core::{
 
 use crate::{
   BackgroundTile, Bitmap, BorderProperties, Placement, Result,
+  blend::unorm_to_byte,
   error::Error,
   mul_div_255,
   simd::Simd,
@@ -292,9 +293,10 @@ impl Canvas {
 
     let mut isolated_image = replace(&mut self.image, image);
     self.restore_subcanvas_state(origin, constraint_mask_stack);
-    self.clip_layer(&mut isolated_image, offset);
 
-    if mode == BlendMode::Normal && opacity != 1.0 {
+    let alpha = unorm_to_byte(opacity);
+
+    if mode == BlendMode::Normal && alpha != u8::MAX && self.constraint_mask_stack.is_empty() {
       blit_translucent_translation(
         &mut self.image.as_mut(),
         isolated_image.as_ref(),
@@ -304,15 +306,9 @@ impl Canvas {
       return;
     }
 
-    if mode != BlendMode::Normal {
-      let alpha = (opacity * f32::from(u8::MAX)).round() as u8;
+    self.clip_layer(&mut isolated_image, offset, alpha);
 
-      for pixel in isolated_image.pixels_mut() {
-        *pixel = scale_premultiplied_pixel(*pixel, alpha);
-      }
-    }
-
-    // A fully opaque normal subcanvas lands whole-pixel over the parent, so it copies row by row.
+    // The layer lands whole-pixel over the parent, so it composites row by row.
     blit_paint_source_translation(
       &mut self.image.as_mut(),
       PaintSource::Pixmap(isolated_image.as_ref()),
@@ -325,9 +321,13 @@ impl Canvas {
     );
   }
 
-  /// Keeps only what the current clips let through of a layer placed at `offset`, as Skia's
-  /// `restore` draws a layer through the clip it was saved in.
-  fn clip_layer(&self, layer: &mut Pixmap, offset: Point<i32>) {
+  /// A layer placed at `offset` scaled by `alpha`, then by what the current clips let through, as
+  /// Skia's `restore` draws a layer with its paint's alpha through the clip it was saved in.
+  fn clip_layer(&self, layer: &mut Pixmap, offset: Point<i32>, alpha: u8) {
+    if alpha != u8::MAX {
+      scale_by_alpha(layer.pixels_mut(), alpha);
+    }
+
     let Some(entry) = self.constraint_mask_stack.last() else {
       return;
     };
@@ -662,6 +662,12 @@ fn intersect_alphas(rights: &mut [u8], lefts: &[u8]) {
   }
 }
 
+fn scale_by_alpha(pixels: &mut [[u8; 4]], alpha: u8) {
+  for pixel in pixels {
+    *pixel = scale_premultiplied_pixel(*pixel, alpha);
+  }
+}
+
 fn scale_by_alphas(pixels: &mut [[u8; 4]], alphas: &[u8]) {
   for (pixel, &alpha) in pixels.iter_mut().zip(alphas) {
     *pixel = scale_premultiplied_pixel(*pixel, alpha);
@@ -678,6 +684,7 @@ fn dimension_mismatch() -> Error {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::pixmap::Mask;
 
   /// `SkMulDiv255Round(103, 103)` is 42, where adding 128 and shifting by 8 rounds it to 41.
   #[test]
@@ -687,6 +694,65 @@ mod tests {
     intersect_alphas(&mut rights, &[103, 213, 9, 255, 200]);
 
     assert_eq!(rights, [42, 3, 9, 77, 0]);
+  }
+
+  /// The canvas pixels of a `width` by 1 canvas clipped to `clip` everywhere.
+  fn clipped_canvas(width: u32, clip: u8) -> Canvas {
+    let mut canvas = Canvas::new(Size { width, height: 1 });
+    let mut mask = Mask::new(Size::new(width, 1)).unwrap();
+
+    mask.data_mut().fill(clip);
+    canvas.push_mask(PlacedMask::covering(canvas.viewport(), mask));
+    canvas
+  }
+
+  fn pixels(canvas: &mut Canvas) -> Vec<[u8; 4]> {
+    canvas.with_pixmap(|pixmap| pixmap.pixels().to_vec())
+  }
+
+  /// A shape's coverage of 3 under a clip of 43 is `SkMulDiv255Round(3, 43)`, 1, which takes a red
+  /// of 200 to 1, where scaling by each in turn rounds it to 0.
+  #[test]
+  fn a_clipped_fill_multiplies_its_coverage_by_the_clip_before_rounding() {
+    for mode in [BlendMode::Normal, BlendMode::Multiply] {
+      let mut canvas = clipped_canvas(13, 43);
+      let placement = Placement {
+        left: 0,
+        top: 0,
+        width: 13,
+        height: 1,
+      };
+
+      canvas.draw_mask(&[3; 13], placement, Color([200, 100, 150, 255]), mode);
+
+      assert_eq!(pixels(&mut canvas), vec![[1, 0, 1, 1]; 13], "{mode:?}");
+    }
+  }
+
+  /// Skia's `restore` scales a layer by its paint's alpha before the clip's coverage, so a red of
+  /// 200 at half opacity under a clip of 1 rounds to 0, where clipping first leaves 1. The layer
+  /// leaves its clip to its output, so the clip applies once.
+  #[test]
+  fn a_clipped_translucent_layer_takes_its_opacity_before_the_clip() -> Result<()> {
+    let mut canvas = clipped_canvas(4, 1);
+    let placement = Placement {
+      left: 0,
+      top: 0,
+      width: 4,
+      height: 1,
+    };
+    let subcanvas = canvas.begin_effect_subcanvas(placement)?;
+
+    canvas.draw_mask(
+      &[255; 4],
+      placement,
+      Color([200, 0, 0, 255]),
+      BlendMode::Normal,
+    );
+    canvas.composite_subcanvas(subcanvas, BlendMode::Normal, 0.5);
+
+    assert_eq!(pixels(&mut canvas), vec![[0, 0, 0, 1]; 4]);
+    Ok(())
   }
 
   #[test]

@@ -5,7 +5,7 @@ use takumi_core::geometry::{Point, Size};
 
 use super::{
   MASK_RUN, MaskSamplingOptions, MaskView, PaintSource, SamplingFootprint,
-  blit::{OverlayBounds, apply_mask_row, blend_row_masked},
+  blit::{OverlayBounds, blend_row_masked},
   mask::MaskRow,
   paint_source::{ResolvedSource, ScaledRows, interpolate_with_footprint},
   whole_pixel_translation,
@@ -211,14 +211,16 @@ fn constant_clipped(
   }
 }
 
-/// `color` scaled by `mask`, then by `clip`, over `dst`, all at most a [`MASK_RUN`] long.
+/// `color` scaled by `mask` and `clip` together over `dst`, all at most a [`MASK_RUN`] long, as
+/// `SkAAClipBlitter::blitAntiH` multiplies a shape's coverage by the clip's before one rounding.
 #[inline(always)]
 fn constant_clipped_over(dst: &mut [[u8; 4]], mask: &[u8], clip: &[u8], color: [u8; 4]) {
   composite_premultiplied_over_run(
     dst,
-    mask.iter().zip(clip).map(|(&alpha, &clip)| {
-      scale_premultiplied_pixel(scale_premultiplied_pixel(color, alpha), clip)
-    }),
+    mask
+      .iter()
+      .zip(clip)
+      .map(|(&alpha, &clip)| scale_premultiplied_pixel(color, mul_div_255(alpha, clip))),
   );
 }
 
@@ -251,19 +253,10 @@ fn constant_general(
       if alpha == 0 {
         continue;
       }
-      let mut src = scale_premultiplied_pixel(color, alpha);
+      let coverage = combined_row.map_or(alpha, |row| mul_div_255(alpha, row.alpha_at_offset(i)));
+      let src = scale_premultiplied_pixel(color, coverage);
       if src[3] == 0 {
         continue;
-      }
-      if let Some(row) = combined_row {
-        let extra = row.alpha_at_offset(i);
-        if extra == 0 {
-          continue;
-        }
-        src = scale_premultiplied_pixel(src, extra);
-        if src[3] == 0 {
-          continue;
-        }
       }
       blend_premultiplied_pixel(&mut pixels[dst_row + dest_x as usize], src, mode);
     }
@@ -476,10 +469,9 @@ fn source_scaled_rows(
       continue;
     };
 
-    // The shape's alpha scales first and the clip's second, each rounding once.
     clip_row.write_alphas(0, &mut clip_alphas);
     for ((pixel, &mask_alpha), &clip_alpha) in row.iter_mut().zip(mask_row).zip(&clip_alphas) {
-      *pixel = scale_premultiplied_pixel(scale_premultiplied_pixel(*pixel, mask_alpha), clip_alpha);
+      *pixel = scale_premultiplied_pixel(*pixel, mul_div_255(mask_alpha, clip_alpha));
     }
 
     if options.mode == BlendMode::Normal {
@@ -502,15 +494,14 @@ fn blend_sampled(
   offset: usize,
   mode: BlendMode,
 ) {
-  let src = scale_premultiplied_pixel(src, mask_alpha);
+  let coverage = combined_row.map_or(mask_alpha, |row| {
+    mul_div_255(mask_alpha, row.alpha_at_offset(offset))
+  });
+  let src = scale_premultiplied_pixel(src, coverage);
 
   if src[3] == 0 {
     return;
   }
-
-  let Some(src) = apply_mask_row(src, combined_row, offset) else {
-    return;
-  };
 
   blend_premultiplied_pixel(dst, src, mode);
 }
