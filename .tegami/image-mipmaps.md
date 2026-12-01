@@ -3,8 +3,12 @@ packages:
   takumi-raster: patch
 ---
 
-# Downscaled images render as in Chrome
+# Downscaled images and bitmap glyphs render as in Chrome
 
-An image drawn at half its size or less on both axes now downscales the way Chrome does. This covers `<img>`, background and mask images, and SVG `<image>`. The image is first reduced by a power of two, and that smaller copy is then sampled bilinearly. Before, takumi averaged every source pixel under each output pixel, so edges and fine detail came out slightly different from Chrome.
+These draws now scale down the way Chrome does.
 
-An image drawn between half and full size now samples the original bilinearly, as in Chrome. `image-rendering: pixelated` still picks the nearest pixel.
+- `<img>`, background and mask images, and SVG `<image>` drawn at about half their size or less on both axes come out with the detail and edge softness Chrome gives them. takumi used to average every source pixel under each output pixel, which looked slightly different.
+- The same images drawn between about half and full size sample the original bilinearly, as in Chrome, so they are a little sharper than before.
+- Emoji and other bitmap glyphs drawn smaller than their strike scale as Chrome scales them, so their edges can change.
+
+`image-rendering: pixelated` still picks the nearest pixel.

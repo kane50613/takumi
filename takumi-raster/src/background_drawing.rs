@@ -760,7 +760,10 @@ fn rasterize_pattern(
       tile
     }
   };
-  // The tile decodes for its whole-pixel size, so a bitmap decodes here for the fractional one.
+  // Blink's `Image::DrawPattern` decodes a repeated bitmap for the pattern's scale, so a tile that
+  // lands off whole pixels decodes here for its fractional size. Approximate: Blink decodes at the
+  // device scale through the pattern shader, where this decodes at the tile's scale before the
+  // box's transform applies.
   let decoded = match &content {
     BackgroundTile::SampledBitmap { source, algo, .. } => {
       PixmapRef::try_from(source.as_ref()).ok().map(|image| {
