@@ -235,6 +235,15 @@ pub struct ResolvedGradientStop {
   pub position: f32,
 }
 
+/// A gradient's color stop or color hint, resolved to pixels along its axis.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResolvedGradientItem {
+  /// A color stop.
+  Stop(ResolvedGradientStop),
+  /// A color hint at this position, always between two color stops.
+  Hint(f32),
+}
+
 impl<'i> FromCss<'i> for StopPosition {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, StopPosition> {
     if let Ok(unit_value) = input.try_parse(Parser::expect_percentage) {

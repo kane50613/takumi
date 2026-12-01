@@ -1106,6 +1106,43 @@ mod tests {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
   }
 
+  /// Blink drops a color hint midway between its stops, which leaves the stops' own interpolation.
+  #[test]
+  fn a_centered_color_hint_changes_nothing() {
+    for space in ["", " in srgb-linear", " in oklch"] {
+      assert_eq!(
+        render_gradient(
+          &format!("linear-gradient(to right{space}, black, 50%, white)"),
+          (64, 1)
+        ),
+        render_gradient(
+          &format!("linear-gradient(to right{space}, black, white)"),
+          (64, 1)
+        ),
+        "{space}"
+      );
+    }
+  }
+
+  /// Pixels of the nine stops Blink's `ReplaceColorHintsWithColorStops` puts in place of a hint.
+  #[test]
+  fn an_off_center_color_hint_curves_through_nine_stops() {
+    let cases = [
+      ("25%", [49, 115, 162, 198, 227, 249]),
+      ("75%", [4, 15, 29, 76, 152, 229]),
+    ];
+
+    for (hint, expected) in cases {
+      let pixels = render_gradient(
+        &format!("linear-gradient(to right, black, {hint}, white)"),
+        (100, 1),
+      );
+      let actual = [5, 20, 40, 60, 80, 95].map(|x| pixels[x][0]);
+
+      assert_eq!(actual, expected, "{hint}");
+    }
+  }
+
   /// A gradient tile too large to rasterize whole is still sampled where the box shows it.
   #[test]
   fn an_opaque_gradient_mask_larger_than_a_raster_keeps_the_box() {

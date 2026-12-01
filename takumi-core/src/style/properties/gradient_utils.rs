@@ -9,7 +9,8 @@ use crate::{
   sort_key::sort_by_key,
   style::{
     Color, ColorInput, ColorInterpolationMethod, FromCss, GradientStop, ParseResult, PositionValue,
-    ResolvedGradientStop, SizingContext, StopPosition, ToCss, parse_nested_block, unexpected_token,
+    ResolvedGradientItem, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
+    parse_nested_block, unexpected_token,
   },
 };
 
@@ -606,14 +607,63 @@ impl LutAxis {
 }
 
 impl ResolvedGradientStop {
-  /// Resolves stop positions to pixels along the axis, filling unspecified ones.
+  /// Resolves stop positions to pixels along the axis, filling unspecified ones, with each color
+  /// hint as a stop of its neighbours' premultiplied midpoint.
   pub fn resolve(
     stops: &[GradientStop],
     axis_size_px: f32,
     sizing: &SizingContext,
     current_color: Color,
   ) -> SmallVec<[Self; 4]> {
-    let mut resolved: SmallVec<[ResolvedGradientStop; 4]> = SmallVec::new();
+    let items = ResolvedGradientItem::resolve(stops, axis_size_px, sizing, current_color);
+    let color_at = |index: Option<usize>| match index.and_then(|index| items.get(index)) {
+      Some(ResolvedGradientItem::Stop(stop)) => Some(stop.color),
+      _ => None,
+    };
+
+    items
+      .iter()
+      .enumerate()
+      .filter_map(|(index, item)| match item {
+        ResolvedGradientItem::Stop(stop) => Some(stop.clone()),
+        &ResolvedGradientItem::Hint(position) => {
+          let before = color_at(index.checked_sub(1))?;
+          let after = color_at(Some(index + 1))?;
+
+          Some(ResolvedGradientStop {
+            color: before.lerp_premultiplied(after, 0.5),
+            position,
+          })
+        }
+      })
+      .collect()
+  }
+}
+
+impl ResolvedGradientItem {
+  /// The position in pixels from the start of the axis.
+  pub fn position(&self) -> f32 {
+    match self {
+      Self::Stop(stop) => stop.position,
+      Self::Hint(position) => *position,
+    }
+  }
+
+  fn position_mut(&mut self) -> &mut f32 {
+    match self {
+      Self::Stop(stop) => &mut stop.position,
+      Self::Hint(position) => position,
+    }
+  }
+
+  /// Resolves the positions of `stops` to pixels along the axis, filling unspecified ones.
+  pub fn resolve(
+    stops: &[GradientStop],
+    axis_size_px: f32,
+    sizing: &SizingContext,
+    current_color: Color,
+  ) -> SmallVec<[Self; 4]> {
+    let mut resolved: SmallVec<[Self; 4]> = SmallVec::new();
     let mut last_position = 0.0;
 
     for (i, step) in stops.iter().enumerate() {
@@ -626,38 +676,28 @@ impl ResolvedGradientStop {
 
           last_position = position;
 
-          resolved.push(ResolvedGradientStop {
+          resolved.push(Self::Stop(ResolvedGradientStop {
             color: color.resolve(current_color),
             position,
-          });
+          }));
         }
         GradientStop::ColorHint { color, hint: None } => {
-          resolved.push(ResolvedGradientStop {
+          resolved.push(Self::Stop(ResolvedGradientStop {
             color: color.resolve(current_color),
             position: UNDEFINED_POSITION,
-          });
+          }));
         }
         GradientStop::Hint(hint) => {
-          let Some(before) = resolved.last() else {
-            continue;
-          };
+          let follows_a_stop = matches!(resolved.last(), Some(Self::Stop(_)));
+          let precedes_a_stop = matches!(stops.get(i + 1), Some(GradientStop::ColorHint { .. }));
 
-          let Some(after_color) = stops.get(i + 1).and_then(|stop| match stop {
-            GradientStop::ColorHint { color, hint: _ } => Some(color.resolve(current_color)),
-            GradientStop::Hint(_) => None,
-          }) else {
+          if !follows_a_stop || !precedes_a_stop {
             continue;
-          };
-
-          let interpolated_color = before.color.lerp_premultiplied(after_color, 0.5);
+          }
 
           let position = hint.0.to_px(sizing, axis_size_px).max(last_position);
 
-          resolved.push(ResolvedGradientStop {
-            color: interpolated_color,
-            position,
-          });
-
+          resolved.push(Self::Hint(position));
           last_position = position;
         }
       }
@@ -669,49 +709,49 @@ impl ResolvedGradientStop {
 
     if resolved.len() == 1 {
       if let Some(first_stop) = resolved.first_mut() {
-        first_stop.position = axis_size_px;
+        *first_stop.position_mut() = axis_size_px;
       }
 
       return resolved;
     }
 
     if let Some(first_stop) = resolved.first_mut()
-      && first_stop.position == UNDEFINED_POSITION
+      && first_stop.position() == UNDEFINED_POSITION
     {
-      first_stop.position = 0.0;
+      *first_stop.position_mut() = 0.0;
     }
 
     if let Some(last_stop) = resolved.last_mut()
-      && last_stop.position == UNDEFINED_POSITION
+      && last_stop.position() == UNDEFINED_POSITION
     {
-      last_stop.position = axis_size_px;
+      *last_stop.position_mut() = axis_size_px;
     }
 
     // Distribute unspecified or non-increasing positions in pixel domain
     let mut i = 1usize;
     while i < resolved.len() - 1 {
-      if resolved[i].position != UNDEFINED_POSITION {
+      if resolved[i].position() != UNDEFINED_POSITION {
         i += 1;
         continue;
       }
 
-      let last_defined_position = resolved.get(i - 1).map(|s| s.position).unwrap_or(0.0);
+      let last_defined_position = resolved.get(i - 1).map(Self::position).unwrap_or(0.0);
 
       let next_index = resolved
         .iter()
         .skip(i + 1)
-        .position(|s| s.position != UNDEFINED_POSITION)
+        .position(|s| s.position() != UNDEFINED_POSITION)
         .map(|idx| i + 1 + idx)
         .unwrap_or(resolved.len() - 1);
 
-      let next_position = resolved[next_index].position;
+      let next_position = resolved[next_index].position();
 
       let segments_count = (next_index - i + 1) as f32;
       let step_for_each_segment = (next_position - last_defined_position) / segments_count;
 
       for j in i..next_index {
         let offset = (j - i + 1) as f32;
-        resolved[j].position = last_defined_position + step_for_each_segment * offset;
+        *resolved[j].position_mut() = last_defined_position + step_for_each_segment * offset;
       }
 
       i = next_index + 1;
