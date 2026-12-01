@@ -858,7 +858,7 @@ pub(crate) struct PrimaryFontMetrics {
   pub(crate) descent: f32,
   pub(crate) line_gap: f32,
   /// Skia's `fXHeight`, unrounded, or `None` where it is 0, as Blink's
-  /// `FontMetrics::HasXHeight` tells.
+  /// `SimpleFontData::PlatformInit` takes it.
   pub(crate) x_height: Option<f32>,
   /// Skia's `fCapHeight`, which Blink's `FontMetrics::CapHeight` reads: the OS/2 table's, else the
   /// height of the `H` outline, else the font's own ascent, as `SkFontationsScalerContext`
@@ -1074,6 +1074,15 @@ impl PrimaryFontMetrics {
   /// `SimpleFontData::PlatformInit` guesses for a font without one.
   pub(crate) fn float_x_height(self) -> f32 {
     self.x_height.unwrap_or(self.ascent * GUESSED_X_HEIGHT)
+  }
+
+  /// Blink's `FontSizes::Ex` at `font_size`: the x-height when `FontMetrics::HasXHeight`, which
+  /// takes only a positive one, and half the font size otherwise.
+  pub(crate) fn ex(self, font_size: f32) -> f32 {
+    self
+      .x_height
+      .filter(|x_height| *x_height > 0.0)
+      .unwrap_or(font_size / 2.0)
   }
 
   /// Blink's `FontMetrics::FloatAscent`: how far `baseline` sits below the top of the text.
@@ -1671,6 +1680,25 @@ mod tests {
       .float_x_height(),
       arabic.ascent * GUESSED_X_HEIGHT
     );
+  }
+
+  /// A font can synthesize a negative x-height from a negative ascent, which `ex` passes over
+  /// and `vertical-align: middle` still reads.
+  #[test]
+  fn ex_reads_only_a_positive_x_height() {
+    let bytes = read_font_asset("../assets/fonts/geist/geist-latin-wght-300-800.ttf");
+    let metrics = PrimaryFontMetrics {
+      x_height: Some(-20.0),
+      ..PrimaryFontMetrics::of(
+        &FontRef::new(&bytes).unwrap(),
+        100.0,
+        LocationRef::default(),
+        FontMetricsOverride::default(),
+      )
+    };
+
+    assert_eq!(metrics.ex(100.0), 50.0);
+    assert_eq!(metrics.float_x_height(), -20.0);
   }
 
   /// The bytes `source` registers, and their id.
