@@ -3897,7 +3897,7 @@ impl PageContext {
     );
 
     if style.base_data.display == Display::None {
-      return Self::of_hidden_root();
+      return Self::of_hidden_root(&context.sizing);
     }
 
     Self::of_root_context(RenderContext::from_parent(
@@ -4011,6 +4011,29 @@ mod tests {
 
       assert!(Rc::ptr_eq(&first, &styles.share(0)), "row {row}");
     }
+  }
+
+  /// A `display: none` root applies no page property, but page `@media` still reads the render's
+  /// default font, whose cap height is 0 without fonts.
+  #[test]
+  fn a_hidden_root_keeps_the_default_font_for_page_media() {
+    let stylesheet = Arc::new(parse_stylesheet(
+      "@media (min-width: 10cap) { @page { margin: 9px } } .root { display: none }",
+    ));
+    let viewport = Viewport::new((100, 100));
+    let context = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(SizingContext::builder().viewport(viewport).build())
+      .stylesheet(Arc::clone(&stylesheet))
+      .build();
+    let roots = Node::container([Node::container([]).with_class_name("root")]);
+    let page = PageContext::from_initial_containing_block(&context, &roots);
+    let margin = stylesheet
+      .page_descriptors(viewport, PageKind::First, &PageName::default(), &page)
+      .margin
+      .top;
+
+    assert_eq!(margin, Some(Length::Px(9.0)));
   }
 
   #[test]

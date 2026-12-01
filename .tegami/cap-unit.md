@@ -24,4 +24,4 @@ Font-relative lengths in `@media` now read the render's default font, the one it
 }
 ```
 
-The root of an SVG image with a `font-size` attribute now reads `rem`, `rlh`, and `rcap` from that font size, as its `em` and `cap` do. `width="2rem"` with `font-size="20"` used to resolve against 12px and now gives 40px.
+The root of an SVG image with a `font-size` attribute now reads `rem`, `rlh`, and `rcap` from that font size, as its `em` and `cap` do. `width="2rem"` with `font-size="20"` used to resolve against 12px and now gives 40px. An SVG image's root sizes itself before takumi loads any font, so there `cap` and `rcap` read 70% of the font size rather than a font's cap height, as `ex` and `ch` read half of it.

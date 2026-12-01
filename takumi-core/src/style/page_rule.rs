@@ -99,9 +99,11 @@ impl PageContext {
     }
   }
 
-  /// The context of a document whose root element is `display: none`.
-  pub(crate) fn of_hidden_root() -> Self {
+  /// The context of a document whose root element is `display: none` in a render whose root
+  /// inherits `initial`, whose default font page `@media` still reads.
+  pub(crate) fn of_hidden_root(initial: &SizingContext) -> Self {
     Self {
+      sizing: initial.clone(),
       root_is_hidden: true,
       ..Self::default()
     }
