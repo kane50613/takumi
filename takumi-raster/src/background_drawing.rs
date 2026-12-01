@@ -8,12 +8,10 @@ use crate::{
 };
 use smallvec::SmallVec;
 use takumi_core::{
-  geometry::{ComputedLayout as Layout, Placement, Point, Rect, Size},
-  layout::background_image_geometry::{
-    BackgroundLayer, BoxBackgroundPaintContext, FillLayers, ImageTiling,
-  },
+  geometry::{Placement, Point, Rect, Size},
+  layout::background_image_geometry::{BackgroundLayer, ImageTiling},
   paint::{ConicGradientTile, GradientOverlayTile, LinearGradientTile, RadialGradientTile},
-  painter::{BoxBackground, SnappedBox},
+  painter::BoxBackground,
   path::Path,
 };
 
@@ -512,13 +510,6 @@ impl BackgroundTile {
       _ => TileRows::Source(PaintSource::from(self).rows(0, width)),
     }
   }
-
-  pub(crate) fn as_raw(&self) -> Option<&[u8]> {
-    match self {
-      Self::Pixmap(pixmap) => Some(pixmap.data()),
-      _ => None,
-    }
-  }
 }
 
 /// Builds one tile of a background layer over `tile_w` by `tile_h` pixels, of an image rendered at
@@ -886,87 +877,6 @@ fn picture_tile(gradient: &impl GradientOverlayTile, tile: Size<f32>) -> Option<
   }
 
   Pixmap::from_vec(data, Pixmap::checked_size(width, height)?)
-}
-
-/// A box's `mask-image` alpha over its snapped border box, `offset` from the border box.
-pub(crate) struct BoxMask {
-  pub(crate) alpha: Vec<u8>,
-  pub(crate) offset: Point<f32>,
-  pub(crate) size: Size<u32>,
-}
-
-pub(crate) fn create_mask(context: &RenderContext, layout: Layout) -> Result<Option<BoxMask>> {
-  let paint_offset = context.box_paint_offset(layout);
-  let snapped = SnappedBox::new(paint_offset, layout.size);
-  let offset = snapped.offset();
-  let size = snapped.size().map(|x| x as u32);
-  let mask_box = Rect {
-    left: offset.x,
-    top: offset.y,
-    right: offset.x + snapped.size().width,
-    bottom: offset.y + snapped.size().height,
-  };
-  let layers = tile_layers(
-    &FillLayers::mask(&context.style).resolve(
-      context
-        .style
-        .misc2_data
-        .mask_image
-        .as_deref()
-        .unwrap_or(&[]),
-      &BoxBackgroundPaintContext::mask(layout.size, paint_offset),
-      context,
-    ),
-    mask_box,
-    mask_box,
-    context,
-  )?;
-
-  if layers.is_empty() {
-    return Ok(None);
-  }
-
-  let empty = BoxMask {
-    alpha: Vec::new(),
-    offset,
-    size,
-  };
-  // An empty mask hides the node. A mask this size cannot be rasterized, and
-  // dropping it would paint the node unmasked instead.
-  let Some(tile) = rasterize_layers(
-    layers,
-    size,
-    context,
-    BorderProperties::default(),
-    Affine::translation(-offset.x, -offset.y),
-  )?
-  else {
-    return Ok(Some(empty));
-  };
-
-  let (width, height) = tile.dimensions();
-  let Some(len) = checked_area(width, height, 1) else {
-    return Ok(Some(empty));
-  };
-  let mut alpha = vec![0; len];
-
-  if let Some(raw) = tile.as_raw() {
-    for (alpha, pixel) in alpha.iter_mut().zip(raw.as_chunks::<4>().0) {
-      *alpha = pixel[3];
-    }
-  } else {
-    let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
-
-    for (alpha, (x, y)) in alpha.iter_mut().zip(pixels) {
-      *alpha = tile.get_pixel(x, y)[3];
-    }
-  }
-
-  Ok(Some(BoxMask {
-    alpha,
-    offset,
-    size,
-  }))
 }
 
 /// The `background-image` layers only, rendered where they cover `visible`, a part of the border
