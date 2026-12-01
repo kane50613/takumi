@@ -202,7 +202,13 @@ impl ConicGradient {
     sizing: &SizingContext,
     current_color: Color,
   ) -> SmallVec<[ResolvedGradientStop; 4]> {
-    ResolvedGradientStop::resolve(&self.stops, FULL_TURN_DEGREES, sizing, current_color)
+    ResolvedGradientStop::resolve(
+      &self.stops,
+      FULL_TURN_DEGREES,
+      sizing,
+      current_color,
+      self.interpolation,
+    )
   }
 }
 

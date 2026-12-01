@@ -1,10 +1,11 @@
-use std::fmt;
+use std::{array::from_fn, fmt};
 
-use color::{ColorSpaceTag, HueDirection};
+use color::{AlphaColor, ColorSpaceTag, HueDirection, Srgb};
 use cssparser::{Parser, Token};
 use smallvec::{SmallVec, smallvec};
 
 use crate::{
+  math::{NEARLY_ZERO, nearly_zero},
   resources::image_buffer::demultiplied,
   sort_key::sort_by_key,
   style::{
@@ -608,33 +609,21 @@ impl LutAxis {
 
 impl ResolvedGradientStop {
   /// Resolves stop positions to pixels along the axis, filling unspecified ones, with each color
-  /// hint as a stop of its neighbours' premultiplied midpoint.
+  /// hint replaced as [`ResolvedGradientItem::replace_hints`] replaces it.
   pub fn resolve(
     stops: &[GradientStop],
     axis_size_px: f32,
     sizing: &SizingContext,
     current_color: Color,
+    interpolation: ColorInterpolationMethod,
   ) -> SmallVec<[Self; 4]> {
     let items = ResolvedGradientItem::resolve(stops, axis_size_px, sizing, current_color);
-    let color_at = |index: Option<usize>| match index.and_then(|index| items.get(index)) {
-      Some(ResolvedGradientItem::Stop(stop)) => Some(stop.color),
-      _ => None,
-    };
 
-    items
-      .iter()
-      .enumerate()
-      .filter_map(|(index, item)| match item {
-        ResolvedGradientItem::Stop(stop) => Some(stop.clone()),
-        &ResolvedGradientItem::Hint(position) => {
-          let before = color_at(index.checked_sub(1))?;
-          let after = color_at(Some(index + 1))?;
-
-          Some(ResolvedGradientStop {
-            color: before.lerp_premultiplied(after, 0.5),
-            position,
-          })
-        }
+    ResolvedGradientItem::replace_hints(&items, axis_size_px, interpolation)
+      .into_iter()
+      .map(|(position, color)| ResolvedGradientStop {
+        color: Color::from_alpha_color(color),
+        position,
       })
       .collect()
   }
@@ -759,6 +748,91 @@ impl ResolvedGradientItem {
 
     resolved
   }
+
+  /// Blink's `ReplaceColorHintsWithColorStops`: `items` along an axis of `length` as color stops
+  /// alone, at the same positions. A hint midway between its stops goes, one on either stop takes
+  /// the other's color, and any other becomes nine stops along the curve `p^(ln 0.5 / ln h)` from
+  /// its left stop's color to its right's, mixed in `interpolation`.
+  pub fn replace_hints(
+    items: &[Self],
+    length: f32,
+    interpolation: ColorInterpolationMethod,
+  ) -> SmallVec<[(f32, AlphaColor<Srgb>); 4]> {
+    // `WebCoreFloatNearlyEqual`, on distances as Blink's fractions of the gradient line.
+    let nearly_equal = |a: f32, b: f32| {
+      let fraction = |distance: f32| {
+        let fraction = if length > 0.0 { distance / length } else { 0.0 };
+
+        if fraction.is_finite() { fraction } else { 0.0 }
+      };
+
+      nearly_zero(fraction(a) - fraction(b), NEARLY_ZERO)
+    };
+    let stop_at = |index: Option<usize>| match index.and_then(|index| items.get(index)) {
+      Some(Self::Stop(stop)) => Some((stop.position, stop.color.to_alpha_color())),
+      _ => None,
+    };
+    let mut stops = SmallVec::with_capacity(items.len());
+
+    for (index, item) in items.iter().enumerate() {
+      let offset = match item {
+        Self::Stop(stop) => {
+          stops.push((stop.position, stop.color.to_alpha_color()));
+          continue;
+        }
+        &Self::Hint(offset) => offset,
+      };
+      let (Some((offset_left, left)), Some((offset_right, right))) =
+        (stop_at(index.checked_sub(1)), stop_at(Some(index + 1)))
+      else {
+        continue;
+      };
+      let left_dist = offset - offset_left;
+      let right_dist = offset_right - offset;
+      let total_dist = offset_right - offset_left;
+
+      if nearly_equal(left_dist, right_dist) {
+        continue;
+      }
+      if nearly_equal(left_dist, 0.0) {
+        stops.push((offset, right));
+        continue;
+      }
+      if nearly_equal(right_dist, 0.0) {
+        stops.push((offset, left));
+        continue;
+      }
+
+      // Two stops on the shorter side and seven from the middle of the longer one.
+      let offsets: [f32; 9] = if left_dist > right_dist {
+        from_fn(|y| match y {
+          0..7 => offset_left + left_dist * ((7.0 + y as f32) / 13.0),
+          _ => offset + right_dist * ((y - 6) as f32 / 3.0),
+        })
+      } else {
+        from_fn(|y| match y {
+          0..2 => offset_left + left_dist * ((y + 1) as f32 / 3.0),
+          _ => offset + right_dist * ((y - 2) as f32 / 13.0),
+        })
+      };
+      let hint_relative_offset = left_dist / total_dist;
+
+      for new_offset in offsets {
+        let point_relative_offset = (new_offset - offset_left) / total_dist;
+        let weighting = point_relative_offset.powf(0.5_f32.ln() / hint_relative_offset.ln());
+        // Blink leaves such a stop its default color, transparent black.
+        let color = if weighting.is_finite() {
+          interpolation.mix(left, right, weighting)
+        } else {
+          AlphaColor::TRANSPARENT
+        };
+
+        stops.push((new_offset, color));
+      }
+    }
+
+    stops
+  }
 }
 
 const UNDEFINED_POSITION: f32 = -1.0;
@@ -767,7 +841,7 @@ const UNDEFINED_POSITION: f32 = -1.0;
 mod tests {
   use super::*;
   use crate::{
-    style::{Color, Length, StopPosition},
+    style::{Color, FromCssStr, Length, LinearGradient, StopPosition},
     viewport::Viewport,
   };
 
@@ -801,6 +875,7 @@ mod tests {
       width.unwrap_or_default() as f32,
       &sizing,
       Color::black(),
+      ColorInterpolationMethod::LEGACY,
     );
 
     assert_eq!(
@@ -854,6 +929,7 @@ mod tests {
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
       Color::black(),
+      ColorInterpolationMethod::LEGACY,
     );
 
     assert_eq!(
@@ -875,53 +951,100 @@ mod tests {
     );
   }
 
-  #[test]
-  fn test_hint_only() {
-    let stops = vec![
-      GradientStop::ColorHint {
-        color: Color([255, 0, 0, 255]).into(),
-        hint: None,
-      },
-      GradientStop::Hint(StopPosition(Length::Percentage(10.0))),
-      GradientStop::ColorHint {
-        color: Color([0, 0, 255, 255]).into(),
-        hint: None,
-      },
-    ];
-
+  fn resolve_on_100px(css: &str) -> SmallVec<[ResolvedGradientStop; 4]> {
+    let gradient = LinearGradient::from_css_str(css).unwrap_or_else(|_| panic!("{css}"));
     let sizing = SizingContext::builder()
-      .viewport(Viewport::new((40, 40)))
+      .viewport(Viewport::new((100, 100)))
       .build();
 
-    let resolved = ResolvedGradientStop::resolve(
-      &stops,
-      sizing.viewport.size.width.unwrap_or_default() as f32,
+    ResolvedGradientStop::resolve(
+      &gradient.stops,
+      100.0,
       &sizing,
       Color::black(),
-    );
+      gradient.interpolation,
+    )
+  }
 
-    assert_eq!(
-      resolved[0],
-      ResolvedGradientStop {
-        color: Color([255, 0, 0, 255]),
-        position: 0.0,
-      },
-    );
+  fn grays(stops: &[ResolvedGradientStop]) -> Vec<(f32, u8)> {
+    stops
+      .iter()
+      .map(|stop| ((stop.position * 1000.0).round() / 1000.0, stop.color.0[0]))
+      .collect()
+  }
 
+  /// Blink's `ReplaceColorHintsWithColorStops` puts nine stops along `p^(ln 0.5 / ln h)` in place
+  /// of a hint, two on its shorter side and seven from the middle of the longer one.
+  #[test]
+  fn an_off_center_hint_becomes_nine_stops_along_its_curve() {
     assert_eq!(
-      resolved[1],
-      ResolvedGradientStop {
-        color: Color([255, 0, 0, 255]).lerp_premultiplied(Color([0, 0, 255, 255]), 0.5),
-        position: sizing.viewport.size.width.unwrap_or_default() as f32 * 0.1,
-      },
+      grays(&resolve_on_100px("linear-gradient(black, 25%, white)")),
+      [
+        (0.0, 0),
+        (8.333, 74),
+        (16.667, 104),
+        (25.0, 128),
+        (30.769, 141),
+        (36.538, 154),
+        (42.308, 166),
+        (48.077, 177),
+        (53.846, 187),
+        (59.615, 197),
+        (100.0, 255),
+      ]
     );
-
     assert_eq!(
-      resolved[2],
-      ResolvedGradientStop {
-        color: Color([0, 0, 255, 255]),
-        position: sizing.viewport.size.width.unwrap_or_default() as f32,
-      },
+      grays(&resolve_on_100px("linear-gradient(black, 75%, white)")),
+      [
+        (0.0, 0),
+        (40.385, 29),
+        (46.154, 40),
+        (51.923, 53),
+        (57.692, 68),
+        (63.462, 85),
+        (69.231, 105),
+        (75.0, 128),
+        (83.333, 164),
+        (91.667, 207),
+        (100.0, 255),
+      ]
+    );
+  }
+
+  #[test]
+  fn a_centered_hint_goes_and_one_on_a_stop_makes_a_hard_edge() {
+    assert_eq!(
+      grays(&resolve_on_100px(
+        "linear-gradient(in srgb-linear, black, 50%, white)"
+      )),
+      [(0.0, 0), (100.0, 255)]
+    );
+    assert_eq!(
+      grays(&resolve_on_100px(
+        "linear-gradient(black, white 40%, 40%, black)"
+      )),
+      [(0.0, 0), (40.0, 255), (40.0, 0), (100.0, 0)]
+    );
+  }
+
+  /// The nine stops mix in the gradient's interpolation space, not in sRGB.
+  #[test]
+  fn hint_stops_mix_in_the_interpolation_space() {
+    let srgb = resolve_on_100px("linear-gradient(red, 25%, blue)");
+    let oklch = resolve_on_100px("linear-gradient(in oklch, red, 25%, blue)");
+
+    assert_eq!(srgb.len(), 11);
+    assert_eq!(oklch.len(), 11);
+    assert_eq!(srgb[3].color, Color([128, 0, 128, 255]));
+    assert_ne!(oklch[3].color, srgb[3].color);
+    assert_eq!(
+      oklch[3].color,
+      Color([255, 0, 0, 255]).interpolate(
+        Color([0, 0, 255, 255]),
+        0.5,
+        ColorSpaceTag::Oklch,
+        HueDirection::Shorter
+      )
     );
   }
 

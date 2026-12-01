@@ -82,6 +82,27 @@ impl ColorInterpolationMethod {
       Self::LEGACY
     }
   }
+
+  /// Blink's `Color::InterpolateColors`: `from` mixed toward `to` by `weight` in this space,
+  /// premultiplied.
+  ///
+  /// Approximate: the `color` crate decides which hues are powerless, where Blink takes a chroma of
+  /// `kAchromaticChromaThreshold` or less.
+  pub(crate) fn mix(
+    self,
+    from: AlphaColor<Srgb>,
+    to: AlphaColor<Srgb>,
+    weight: f32,
+  ) -> AlphaColor<Srgb> {
+    DynamicColor::from_alpha_color(from)
+      .interpolate(
+        DynamicColor::from_alpha_color(to),
+        self.color_space,
+        self.hue_direction,
+      )
+      .eval(weight)
+      .to_alpha_color()
+  }
 }
 
 impl<'i> FromCss<'i> for ColorInterpolationMethod {
@@ -592,7 +613,17 @@ impl Color {
   }
 
   fn from_dynamic(color: DynamicColor) -> Self {
-    Color(color.to_alpha_color::<Srgb>().to_rgba8().to_u8_array())
+    Self::from_alpha_color(color.to_alpha_color())
+  }
+
+  /// The colour with each channel divided by 255, which rounds unlike `Rgba8`'s `x * (1 / 255)`.
+  pub(crate) fn to_alpha_color(self) -> AlphaColor<Srgb> {
+    AlphaColor::new(self.0.map(|channel| f32::from(channel) / 255.0))
+  }
+
+  /// `color` rounded to 8 bits a channel, clamped to sRGB.
+  pub(crate) fn from_alpha_color(color: AlphaColor<Srgb>) -> Self {
+    Color(color.to_rgba8().to_u8_array())
   }
 
   /// The colour with its channels premultiplied by its alpha.

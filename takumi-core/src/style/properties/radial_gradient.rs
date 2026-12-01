@@ -219,6 +219,7 @@ impl RadialGradient {
         radius_scale.max(1e-6),
         sizing,
         current_color,
+        self.interpolation,
       ),
     }
   }

@@ -7,16 +7,13 @@
 //! which clamps colors outside its gamut first and resolves a missing (`none`) component to 0 as it
 //! parses, where Blink's `Gradient::FillSkiaStops` takes the component from the neighbouring stops.
 
-use std::array::from_fn;
-
 use color::HueDirection;
 use takumi_core::{
   geometry::{Point, Size},
-  math::{NEARLY_ZERO, nearly_zero},
   paint::SpreadMethod,
   style::{
-    Affine, Angle, ConicGradient, GradientStop as CssGradientStop, LinearGradient, RadialGradient,
-    ResolvedGradientItem,
+    Affine, Angle, ColorInterpolationMethod, ConicGradient, GradientStop as CssGradientStop,
+    LinearGradient, RadialGradient, ResolvedGradientItem,
   },
 };
 
@@ -56,7 +53,7 @@ impl Gradient {
       &gradient.stops,
       start.distance(end),
       spread,
-      interpolation,
+      gradient.interpolation,
       context,
     );
     let (start, end) = match css.normalized {
@@ -92,7 +89,13 @@ impl Gradient {
     let radius = if degenerate { 0.0 } else { geometry.radius_x };
     let spread = spread_method(gradient.repeating);
     let interpolation = Interpolation::css(gradient.interpolation);
-    let css = CssStops::new(&gradient.stops, radius, spread, interpolation, context);
+    let css = CssStops::new(
+      &gradient.stops,
+      radius,
+      spread,
+      gradient.interpolation,
+      context,
+    );
     // `AdjustGradientRadiiForOffsetRange`.
     let (start_radius, end_radius) = match css.normalized {
       Some(range) if range.spread || !gradient.repeating => {
@@ -149,7 +152,13 @@ impl Gradient {
     let (cx, cy) = gradient.resolve_center(size.width, size.height, &context.sizing);
     let spread = spread_method(gradient.repeating);
     let interpolation = Interpolation::css(gradient.interpolation);
-    let css = CssStops::new(&gradient.stops, FULL_TURN, spread, interpolation, context);
+    let css = CssStops::new(
+      &gradient.stops,
+      FULL_TURN,
+      spread,
+      gradient.interpolation,
+      context,
+    );
     let (start_angle, end_angle) = match css.normalized {
       Some(range) if range.spread => (FULL_TURN * range.first, FULL_TURN * range.last),
       _ => (0.0, FULL_TURN),
@@ -196,27 +205,23 @@ impl CssStops {
     stops: &[CssGradientStop],
     length: f32,
     spread: SpreadMethod,
-    interpolation: Interpolation,
+    interpolation: ColorInterpolationMethod,
     context: &RenderContext,
   ) -> Self {
-    let fraction = |position: f32| {
-      if length > 0.0 { position / length } else { 0.0 }
-    };
-    let items: Vec<(f32, Option<[f32; 4]>)> =
-      ResolvedGradientItem::resolve(stops, length, &context.sizing, context.current_color)
-        .iter()
-        .map(|item| match item {
-          ResolvedGradientItem::Stop(stop) => (
-            fraction(stop.position),
-            Some(stop.color.0.map(|channel| f32::from(channel) / 255.0)),
-          ),
-          &ResolvedGradientItem::Hint(position) => (fraction(position), None),
+    let items =
+      ResolvedGradientItem::resolve(stops, length, &context.sizing, context.current_color);
+    let mut offsets: Vec<(f32, [f32; 4])> =
+      ResolvedGradientItem::replace_hints(&items, length, interpolation)
+        .into_iter()
+        .map(|(position, color)| {
+          let offset = if length > 0.0 { position / length } else { 0.0 };
+
+          (offset, color.components)
         })
         .collect();
-    let mut offsets = replace_color_hints(&items, interpolation);
     let normalized = Self::normalize(&mut offsets, spread);
     // A longer hue would turn a whole revolution across a padded stop.
-    let pads = interpolation.hue_direction != HueDirection::Longer;
+    let pads = interpolation.hue_direction() != HueDirection::Longer;
 
     if let (true, Some(&(first, color))) = (pads, offsets.first())
       && first > 0.0
@@ -277,80 +282,4 @@ impl CssStops {
       spread: true,
     })
   }
-}
-
-/// Blink's `ReplaceColorHintsWithColorStops`: `items`, stops with their colors and hints without,
-/// at offsets along the gradient line, as stops alone. A hint midway between its stops goes, one on
-/// either stop takes the other's color, and any other becomes nine stops along the curve
-/// `p^(ln 0.5 / ln h)` from its left stop's color to its right's, mixed in `interpolation`.
-fn replace_color_hints(
-  items: &[(f32, Option<[f32; 4]>)],
-  interpolation: Interpolation,
-) -> Vec<(f32, [f32; 4])> {
-  // `WebCoreFloatNearlyEqual`.
-  let nearly_equal = |a: f32, b: f32| {
-    let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
-
-    nearly_zero(finite(a) - finite(b), NEARLY_ZERO)
-  };
-  let mut stops = Vec::with_capacity(items.len());
-
-  for (index, &(offset, color)) in items.iter().enumerate() {
-    if let Some(color) = color {
-      stops.push((offset, color));
-      continue;
-    }
-
-    let neighbors = (
-      index.checked_sub(1).and_then(|index| items.get(index)),
-      items.get(index + 1),
-    );
-    let (Some(&(offset_left, Some(left))), Some(&(offset_right, Some(right)))) = neighbors else {
-      continue;
-    };
-    let left_dist = offset - offset_left;
-    let right_dist = offset_right - offset;
-    let total_dist = offset_right - offset_left;
-
-    if nearly_equal(left_dist, right_dist) {
-      continue;
-    }
-    if nearly_equal(left_dist, 0.0) {
-      stops.push((offset, right));
-      continue;
-    }
-    if nearly_equal(right_dist, 0.0) {
-      stops.push((offset, left));
-      continue;
-    }
-
-    // Two stops on the shorter side and seven from the middle of the longer one.
-    let offsets: [f32; 9] = if left_dist > right_dist {
-      from_fn(|y| match y {
-        0..7 => offset_left + left_dist * ((7.0 + y as f32) / 13.0),
-        _ => offset + right_dist * ((y - 6) as f32 / 3.0),
-      })
-    } else {
-      from_fn(|y| match y {
-        0..2 => offset_left + left_dist * ((y + 1) as f32 / 3.0),
-        _ => offset + right_dist * ((y - 2) as f32 / 13.0),
-      })
-    };
-    let hint_relative_offset = left_dist / total_dist;
-
-    for new_offset in offsets {
-      let point_relative_offset = (new_offset - offset_left) / total_dist;
-      let weighting = point_relative_offset.powf(0.5_f32.ln() / hint_relative_offset.ln());
-      // Blink leaves such a stop its default color, transparent black.
-      let color = if weighting.is_finite() {
-        interpolation.mix(left, right, weighting)
-      } else {
-        [0.0; 4]
-      };
-
-      stops.push((new_offset, color));
-    }
-  }
-
-  stops
 }

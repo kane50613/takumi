@@ -124,6 +124,7 @@ impl LinearGradient {
         axis_length.max(1e-6),
         sizing,
         current_color,
+        self.interpolation,
       ),
     }
   }
@@ -1266,6 +1267,7 @@ mod tests {
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
       Color::black(),
+      gradient.interpolation,
     );
     assert_eq!(resolved.len(), 3);
     assert!((resolved[0].position - 0.0).abs() < 1e-3);
@@ -1297,6 +1299,7 @@ mod tests {
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
       Color::black(),
+      gradient.interpolation,
     );
     assert_eq!(resolved.len(), 2);
     assert!((resolved[0].position - 0.0).abs() < 1e-3);

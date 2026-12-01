@@ -157,26 +157,6 @@ impl Interpolation {
     }
   }
 
-  /// Blink's `Color::InterpolateColors`: unpremultiplied sRGB `from` and `to` mixed by `weight` in
-  /// this space, as unpremultiplied sRGB.
-  ///
-  /// Approximate: a powerless hue takes the other color's as Skia's stop conversion lends it, where
-  /// Blink marks it missing by its own thresholds, and a fully transparent mix loses its hue.
-  pub(super) fn mix(self, from: [f32; 4], to: [f32; 4], weight: f32) -> [f32; 4] {
-    let mut positions = vec![0.0, 1.0];
-    let mut colors = vec![from, to];
-
-    self.convert_stops(&mut positions, &mut colors, (false, false));
-
-    let (first, last) = (colors[0], colors[colors.len() - 1]);
-    let mixed = from_fn(|channel| first[channel] + (last[channel] - first[channel]) * weight);
-    let opaque = from[3] == 1.0 && to[3] == 1.0;
-    let [red, green, blue, alpha] = self.to_premultiplied_srgb(mixed, opaque);
-    let scale = unpremultiply_scale(alpha);
-
-    [red * scale, green * scale, blue * scale, alpha]
-  }
-
   /// Step 4: each hue moved by whole turns to follow `hue_direction` from the one before, a
   /// running total carrying every move on to the stops after it.
   fn fix_up_hues(self, colors: &mut [[f32; 4]], (first_implicit, last_implicit): (bool, bool)) {
