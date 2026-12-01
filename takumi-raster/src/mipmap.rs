@@ -156,21 +156,8 @@ fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
   // takes the scale back out of.
   let inverse_x = 1.0 / (size.width as f32 / image.width() as f32);
   let inverse_y = 1.0 / (size.height as f32 / image.height() as f32);
-  let level = mip_level(1.0 / inverse_x, 1.0 / inverse_y);
-  // Past the mipmap's last level, `SkMipmapAccessor` samples the image itself.
-  let level = if level > image.width().max(image.height()).ilog2() {
-    0
-  } else {
-    level
-  };
-  let mut upper = None;
-
-  for _ in 0..level {
-    let next = downsample(upper.as_ref().map_or(image, Pixmap::as_ref))?;
-
-    upper = Some(next);
-  }
-
+  let level = accessor_level(image, 1.0 / inverse_x, 1.0 / inverse_y);
+  let upper = mipmap_level_pixels(image, level)?;
   let upper = upper.as_ref().map_or(image, Pixmap::as_ref);
   // `fUpperInv` concatenated after the shader's inverse matrix.
   let to_upper_x = upper.width() as f32 / image.width() as f32 * inverse_x;
@@ -207,6 +194,52 @@ fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
   }
 
   Some(scaled)
+}
+
+/// The level of `image`'s mipmap that `SkMipmapAccessor` samples for a draw under
+/// `image_to_device` with `SkMipmapMode::kNearest`, as Skia's font scalers draw a bitmap glyph, and
+/// the map from `image`'s pixels onto it. `None` where it samples the image itself.
+pub(crate) fn mipmap_level(
+  image: PixmapRef<'_>,
+  image_to_device: Affine,
+) -> Option<(Pixmap, Affine)> {
+  let inverse = image_to_device.skia_invert()?;
+  // `SkMatrix::decomposeScale` of the inverse, which `SkMipmapAccessor` takes the scale out of.
+  let inverse_x = (inverse.a * inverse.a + inverse.b * inverse.b).sqrt();
+  let inverse_y = (inverse.c * inverse.c + inverse.d * inverse.d).sqrt();
+  let level = mipmap_level_pixels(
+    image,
+    accessor_level(image, 1.0 / inverse_x, 1.0 / inverse_y),
+  )??;
+  let image_to_level = Affine::scale(
+    level.width() as f32 / image.width() as f32,
+    level.height() as f32 / image.height() as f32,
+  );
+
+  Some((level, image_to_level))
+}
+
+/// [`mip_level`] for `image`, or 0 past its mipmap's last level, where `SkMipmapAccessor` samples
+/// the image itself.
+fn accessor_level(image: PixmapRef<'_>, scale_x: f32, scale_y: f32) -> u32 {
+  let level = mip_level(scale_x, scale_y);
+
+  if level > image.width().max(image.height()).ilog2() {
+    0
+  } else {
+    level
+  }
+}
+
+/// Level `level` of `image`'s mipmap, `Some(None)` for level 0, the image itself.
+fn mipmap_level_pixels(image: PixmapRef<'_>, level: u32) -> Option<Option<Pixmap>> {
+  let mut upper = None;
+
+  for _ in 0..level {
+    upper = Some(downsample(upper.as_ref().map_or(image, Pixmap::as_ref))?);
+  }
+
+  Some(upper)
 }
 
 /// The mipmap level `SkMipmapAccessor` samples under `SkMipmapMode::kNearest` for a scale of
@@ -370,5 +403,16 @@ mod tests {
       decoded.pixmap(image.as_ref()).unwrap().pixels(),
       &[[127, 127, 127, 255]]
     );
+  }
+
+  /// A glyph drawn at a quarter samples level 2 of Skia's mipmap, and one at 0.8 the bitmap itself.
+  #[test]
+  fn a_quarter_scale_draw_samples_the_second_mipmap_level() {
+    let image = pixmap(16, 16, &[[255; 4]; 256]);
+    let (level, image_to_level) = mipmap_level(image.as_ref(), Affine::scale(0.25, 0.25)).unwrap();
+
+    assert_eq!((level.width(), level.height()), (4, 4));
+    assert_eq!(image_to_level, Affine::scale(0.25, 0.25));
+    assert!(mipmap_level(image.as_ref(), Affine::scale(0.8, 0.8)).is_none());
   }
 }
