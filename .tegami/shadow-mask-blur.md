@@ -15,10 +15,24 @@ Raster `box-shadow` and `text-shadow` now blur the way Chrome's software rendere
 
 #### Migration
 
-`takumi_core::blur::blur_alpha_region` is gone. Blur the whole mask with `blur_alpha` and read the pixels you need from it.
+`takumi_core::blur::blur_alpha_region` is gone. Draw the mask into a transparent buffer the size of the image, blur that buffer with `blur_alpha`, and copy the region out of it. The part of the region past the image stays transparent, as it did before.
 
 ```diff
 - let pixels = blur_alpha_region(&mask, mask_at, image, region, sigma);
-+ // `pixels` holds `mask` drawn at `mask_at` into a transparent `image`
-+ blur_alpha(&mut pixels, image.width as usize, image.height as usize, sigma);
++ let (width, height) = (image.width as usize, image.height as usize);
++ let mut image_pixels = vec![0u8; width * height];
++ for y in mask_at.top.max(0)..mask_at.bottom().min(height as i32) {
++   for x in mask_at.left.max(0)..mask_at.right().min(width as i32) {
++     let from = (y - mask_at.top) as usize * mask_at.width as usize + (x - mask_at.left) as usize;
++     image_pixels[y as usize * width + x as usize] = mask[from];
++   }
++ }
++ blur_alpha(&mut image_pixels, width, height, sigma);
++ let mut pixels = vec![0u8; region.width as usize * region.height as usize];
++ for y in region.top.max(0)..region.bottom().min(height as i32) {
++   for x in region.left.max(0)..region.right().min(width as i32) {
++     let to = (y - region.top) as usize * region.width as usize + (x - region.left) as usize;
++     pixels[to] = image_pixels[y as usize * width + x as usize];
++   }
++ }
 ```
