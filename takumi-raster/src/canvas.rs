@@ -25,8 +25,8 @@ pub(crate) use mask::{
   union_alpha_masks,
 };
 pub(crate) use paint_source::{
-  BilinearAxis, BilinearColumns, BoxAxis, PaintSource, RowSource, SamplingFootprint,
-  interpolate_with_footprint,
+  BilinearAxis, BilinearColumns, BoxAxis, PaddedTile, PaintSource, ResolvedSource, RowSource,
+  SamplingFootprint, interpolate_with_footprint,
 };
 use takumi_core::{
   Cache,

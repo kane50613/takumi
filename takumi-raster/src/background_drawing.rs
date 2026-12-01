@@ -21,8 +21,8 @@ use crate::resources::image::{ImageSource, SvgRaster};
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
   BilinearAxis, BilinearColumns, BorderProperties, BoxAxis, DrawTarget, GradientRows, GradientTile,
-  MaskView, OverlayOptions, PaintSource, RenderContext, Result, RowSource, SamplingFootprint,
-  checked_area, coverage, interpolate_with_footprint,
+  MaskView, OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result,
+  RowSource, SamplingFootprint, checked_area, coverage, interpolate_with_footprint,
   layout::node::resolve_image,
   overlay_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
@@ -722,24 +722,29 @@ fn rasterize_pattern(
       tile
     }
   };
-  let source = match &content {
-    BackgroundTile::SampledBitmap { source, algo, .. } => PixmapRef::try_from(source.as_ref())
-      .ok()
-      .map(|source| (source, *algo)),
-    BackgroundTile::Pixmap(pixmap) => Some((
-      pixmap.as_ref().as_ref(),
-      context.style.misc_inherited_data.image_rendering,
-    )),
-    _ => None,
+  let image_rendering = context.style.misc_inherited_data.image_rendering;
+  let (source, algorithm) = match &content {
+    BackgroundTile::SampledBitmap { source, algo, .. } => (
+      PixmapRef::try_from(source.as_ref())
+        .ok()
+        .map(PaintSource::Pixmap),
+      *algo,
+    ),
+    BackgroundTile::Pixmap(pixmap) => (Some(PaintSource::from(pixmap.as_ref())), image_rendering),
+    BackgroundTile::Gradient(_) => (Some(PaintSource::BackgroundTile(&content)), image_rendering),
+    BackgroundTile::Color(_) => (None, image_rendering),
   };
-  let source_per_tile = source.map(|(source, _)| Size {
+  let source_per_tile = source.map(|source| Size {
     width: source.width() as f32 / tiling.tile.width,
     height: source.height() as f32 / tiling.tile.height,
   });
-  let padded = source.and_then(|(source, _)| padded_tile(source, tiling.spacing));
-  let source = source
-    .zip(padded.as_ref())
-    .map(|((_, algorithm), padded)| (padded.as_ref(), algorithm));
+  let padded = source.map(|source| PaddedTile::new(source, tiling.spacing));
+  // A tile too large to copy into a pixmap, as a gradient can be, is sampled where it shows.
+  let padded_pixmap = padded.and_then(PaddedTile::to_pixmap);
+  let source = match &padded_pixmap {
+    Some(pixmap) => Some(ResolvedSource::from(pixmap.as_ref())),
+    None => padded.map(ResolvedSource::Padded),
+  };
   let step = tiling.step();
   let mut data = vec![0; len];
 
@@ -759,8 +764,8 @@ fn rasterize_pattern(
       }
       let color = match (&content, source, source_per_tile) {
         (BackgroundTile::Color(tile), ..) => tile.get_pixel(0, 0),
-        (_, Some((source, algorithm)), Some(scale)) => interpolate_with_footprint(
-          source.into(),
+        (_, Some(source), Some(scale)) => interpolate_with_footprint(
+          source,
           algorithm,
           u * scale.width + 1.0,
           v * scale.height + 1.0,
@@ -775,36 +780,6 @@ fn rasterize_pattern(
   }
 
   Ok(Pixmap::from_vec(data, size))
-}
-
-/// `source` inside a one-pixel border: on an axis without spacing, the neighbouring tile's edge,
-/// as Skia's repeat tiling filters across the seam, and transparent on one with spacing.
-fn padded_tile(source: PixmapRef<'_>, spacing: Size<f32>) -> Option<Pixmap> {
-  let (width, height) = (source.width() as usize, source.height() as usize);
-  let mut padded = Pixmap::new(Size::new(width as u32 + 2, height as u32 + 2))?;
-  let pixels = source.pixels();
-  let target = padded.pixels_mut();
-  let wrap = |index: usize, len: usize, gap: f32| match index {
-    0 if gap == 0.0 => Some(len - 1),
-    0 => None,
-    index if index == len + 1 && gap == 0.0 => Some(0),
-    index if index == len + 1 => None,
-    index => Some(index - 1),
-  };
-
-  for y in 0..height + 2 {
-    let Some(source_y) = wrap(y, height, spacing.height) else {
-      continue;
-    };
-
-    for x in 0..width + 2 {
-      if let Some(source_x) = wrap(x, width, spacing.width) {
-        target[y * (width + 2) + x] = pixels[source_y * width + source_x];
-      }
-    }
-  }
-
-  Some(padded)
 }
 
 /// A box's `mask-image` alpha over its snapped border box, `offset` from the border box.
@@ -939,8 +914,8 @@ mod tests {
     render,
     resources::image::ImageSource,
     style::{
-      BackgroundImages, BackgroundRepeats, BackgroundSizes, FromCssStr, ImageScalingAlgorithm,
-      Length::Percentage, Style, StyleDeclaration,
+      BackgroundImages, BackgroundRepeats, BackgroundSizes, Color, ColorInput, FromCssStr,
+      ImageScalingAlgorithm, Length::Percentage, Style, StyleDeclaration,
     },
     viewport::Viewport,
   };
@@ -1129,6 +1104,43 @@ mod tests {
       .collect();
 
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+  }
+
+  /// A gradient tile too large to rasterize whole is still sampled where the box shows it.
+  #[test]
+  fn an_opaque_gradient_mask_larger_than_a_raster_keeps_the_box() {
+    let fonts = Fonts::default();
+    let node = Node::container([]).with_style(
+      Style::default()
+        .with(StyleDeclaration::width(Percentage(100.0)))
+        .with(StyleDeclaration::height(Percentage(100.0)))
+        .with(StyleDeclaration::background_color(ColorInput::Value(
+          Color::from_rgb(0xff0000),
+        )))
+        .with(StyleDeclaration::mask_image(Some(
+          BackgroundImages::from_css_str("linear-gradient(to right, red, blue)")
+            .expect("mask gradient"),
+        )))
+        .with(StyleDeclaration::mask_size(
+          BackgroundSizes::from_css_str("20000.5px 20000px").expect("mask size"),
+        )),
+    );
+    let options = RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new((64, 64)))
+      .node(node)
+      .build();
+    let pixels = render(options).expect("render masked box").into_raw();
+
+    assert!(
+      pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|&pixel| pixel == [255, 0, 0, 255]),
+      "{:?}",
+      &pixels[..4]
+    );
   }
 
   /// The fast path must not swallow `image-rendering` for a genuinely scaled background: nearest
