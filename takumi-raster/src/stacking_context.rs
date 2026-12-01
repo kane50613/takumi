@@ -9,7 +9,7 @@ use takumi_core::{
 
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
-  DeferredOutline, Error, NodeMasks, PlacedMask, RenderContext, Result, apply_filters_to_pixmap,
+  DeferredOutline, Error, NodeMask, PlacedMask, RenderContext, Result, apply_filters_to_pixmap,
   draw_debug_border, draw_table_box_shell,
   inline_drawing::draw_own_content,
   layout::tree::RenderNode,
@@ -186,12 +186,13 @@ impl ScenePainter<'_, '_> {
     let mut count = 0;
 
     if effect.kind == EffectKind::Group {
-      let Some(masks) = NodeMasks::of(&context, layout, paint.transform, viewport)? else {
-        return Ok(OpenEffect::Hidden);
-      };
-      count = masks.len();
-      for mask in masks.shell {
-        canvas.push_mask(PlacedMask::covering(viewport, mask));
+      match NodeMask::of(&context, layout, canvas)? {
+        Some(NodeMask::Hidden) => return Ok(OpenEffect::Hidden),
+        Some(NodeMask::Masked(mask)) => {
+          canvas.push_mask(mask);
+          count = 1;
+        }
+        None => {}
       }
     }
 
@@ -477,7 +478,9 @@ fn draw_node_content(
 mod tests {
   use std::error::Error;
 
-  use crate::{Bitmap, Fonts, RenderOptions, layout::node::Node, render, viewport::Viewport};
+  use crate::{
+    Bitmap, Fonts, RenderOptions, layout::node::Node, mul_div_255, render, viewport::Viewport,
+  };
 
   type TestResult = Result<(), Box<dyn Error>>;
 
@@ -510,6 +513,65 @@ mod tests {
     )?;
 
     assert_eq!(image.dimensions(), (100, 100));
+    Ok(())
+  }
+
+  fn transformed_box(transform: &str, fill: &str) -> String {
+    format!(
+      r##"{{
+        "type": "container",
+        "style": {{"display": "flex", "position": "relative", "width": "100%", "height": "100%"}},
+        "children": [{{
+          "type": "container",
+          "style": {{
+            "position": "absolute", "left": "10px", "top": "10px", "width": "20px",
+            "height": "20px", "transform": "{transform}", "transformOrigin": "0 0", {fill}
+          }},
+          "children": []
+        }}]
+      }}"##
+    )
+  }
+
+  fn alphas(image: &Bitmap) -> Vec<u8> {
+    image
+      .as_raw()
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .map(|pixel| pixel[3])
+      .collect()
+  }
+
+  #[test]
+  fn a_transformed_mask_image_samples_like_a_background_image() -> TestResult {
+    let gradient = "linear-gradient(to right, black, transparent)";
+
+    for transform in ["scale(3)", "scale(2.5) rotate(20deg)"] {
+      let render_fill = |fill: &str| -> Result<Vec<u8>, Box<dyn Error>> {
+        Ok(alphas(&render_json(&transformed_box(transform, fill))?))
+      };
+      let masked = render_fill(&format!(
+        r#""backgroundColor": "white", "maskImage": "{gradient}""#
+      ))?;
+      let painted = render_fill(&format!(r#""backgroundImage": "{gradient}""#))?;
+      let coverage = render_fill(r#""backgroundColor": "white""#)?;
+      // The content's edge and the mask's edge each cover a pixel of the box's edge.
+      let diffs: Vec<u8> = masked
+        .iter()
+        .zip(painted.iter().zip(&coverage))
+        .map(|(&masked, (&painted, &coverage))| masked.abs_diff(mul_div_255(painted, coverage)))
+        .collect();
+      let differing = diffs.iter().filter(|&&diff| diff > 1).count();
+
+      assert_eq!(
+        differing,
+        0,
+        "{transform}: max diff {:?}",
+        diffs.iter().max()
+      );
+    }
+
     Ok(())
   }
 
