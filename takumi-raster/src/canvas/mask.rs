@@ -112,7 +112,7 @@ impl CanvasViewport {
     )
   }
 
-  /// Grows the viewport for masks that move before landing, capped so `i32` math cannot wrap.
+  /// Grows the viewport on every side, past its origin too, capped so `i32` math cannot wrap.
   pub(crate) fn inflate(self, margin_x: f32, margin_y: f32) -> Self {
     const MAX_MARGIN: f32 = (1 << 20) as f32;
     let margin_x = margin_x.ceil().clamp(0.0, MAX_MARGIN) as u32;
@@ -120,8 +120,8 @@ impl CanvasViewport {
 
     Self {
       origin: Point {
-        x: (self.origin.x - margin_x as i32).max(0),
-        y: (self.origin.y - margin_y as i32).max(0),
+        x: self.origin.x - margin_x as i32,
+        y: self.origin.y - margin_y as i32,
       },
       size: Size {
         width: self.size.width.saturating_add(margin_x * 2),

@@ -2001,4 +2001,26 @@ mod tests {
       ]
     );
   }
+
+  // A shape left of the canvas, too small for the nine-patch, still blurs onto it as it would one
+  // further in.
+  #[test]
+  fn an_off_canvas_shadow_blurs_onto_the_canvas() {
+    let off = shadow_alpha(
+      30,
+      30,
+      ShadowShape::Inside(rect_box(-6.0, -5.0, -2.0, -2.0)),
+      8.0,
+    );
+    let inside = shadow_alpha(
+      50,
+      50,
+      ShadowShape::Inside(rect_box(14.0, 15.0, 18.0, 18.0)),
+      8.0,
+    );
+    let shifted: Vec<Vec<u8>> = inside[20..].iter().map(|row| row[20..].to_vec()).collect();
+
+    assert!(off[0][0] > 0, "the shadow loses its off-canvas source");
+    assert_eq!(off, shifted);
+  }
 }
