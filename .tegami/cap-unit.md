@@ -23,3 +23,5 @@ Font-relative lengths in `@media` now read the render's default font, the one it
   /* After: matches from 100 times the default font's x-height */
 }
 ```
+
+The root of an SVG image with a `font-size` attribute now reads `rem`, `rlh`, and `rcap` from that font size, as its `em` and `cap` do. `width="2rem"` with `font-size="20"` used to resolve against 12px and now gives 40px.

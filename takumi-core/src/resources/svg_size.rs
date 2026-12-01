@@ -94,14 +94,19 @@ impl SvgSize {
       .build();
     let sizing = length("font-size").map_or(sizing.clone(), |size| {
       let font_size = size.to_px(&sizing, FONT_SIZE);
+      let units = FontUnits::unresolved(font_size);
 
-      sizing.with_font_metrics(
-        font_size,
-        None,
-        font_size,
-        None,
-        FontUnits::unresolved(font_size),
-      )
+      // The root element is the document root, so its root units read its own font.
+      SizingContext {
+        root_cap: Some(units.cap),
+        ..sizing.with_font_metrics(
+          font_size,
+          Some(font_size),
+          font_size,
+          Some(font_size),
+          units,
+        )
+      }
     });
     let view_box = attribute("viewBox")
       .and_then(ViewBox::parse)
@@ -191,6 +196,17 @@ mod tests {
     assert_eq!(size(r#"width="2em" height="1em""#).width, 24.0);
     assert_eq!(
       size(r#"font-size="20" width="2em" height="1em""#).width,
+      40.0
+    );
+  }
+
+  #[test]
+  fn root_units_follow_the_root_font_size() {
+    let svg = size(r#"font-size="20" width="1rcap" height="1cap""#);
+
+    assert_eq!(svg.width, svg.height);
+    assert_eq!(
+      size(r#"font-size="20" width="2rem" height="1rlh""#).width,
       40.0
     );
   }

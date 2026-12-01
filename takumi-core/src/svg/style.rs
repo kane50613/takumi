@@ -116,7 +116,7 @@ impl<'a> StyleResolver<'a> {
         let matched = match_stylesheets_in_containers(
           &document.root,
           &[page, &document.stylesheet],
-          root_context.sizing.media_values(),
+          host.sizing.media_values(),
           root_context.cache().tailwind(),
           None,
           host.style.inherited_language(),
