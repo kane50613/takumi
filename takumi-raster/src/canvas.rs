@@ -323,6 +323,8 @@ impl Canvas {
 
   /// A layer placed at `offset` scaled by `alpha`, then by what the current clips let through, as
   /// Skia's `restore` draws a layer with its paint's alpha through the clip it was saved in.
+  /// Approximate: each scale rounds to nearest, as Skia's lowp `div255` does only on NEON, where
+  /// elsewhere its `(v + 255) / 256` can come out one higher.
   fn clip_layer(&self, layer: &mut Pixmap, offset: Point<i32>, alpha: u8) {
     if alpha != u8::MAX {
       scale_by_alpha(layer.pixels_mut(), alpha);
@@ -731,7 +733,8 @@ mod tests {
 
   /// Skia's `restore` scales a layer by its paint's alpha before the clip's coverage, so a red of
   /// 200 at half opacity under a clip of 1 rounds to 0, where clipping first leaves 1. The layer
-  /// leaves its clip to its output, so the clip applies once.
+  /// leaves its clip to its output, so the clip applies once. The 0 is NEON's exact `div255`,
+  /// which takumi uses on every target, where x86's `(v + 255) / 256` gives 1.
   #[test]
   fn a_clipped_translucent_layer_takes_its_opacity_before_the_clip() -> Result<()> {
     let mut canvas = clipped_canvas(4, 1);
