@@ -45,8 +45,15 @@ impl<'a> Arbitrary<'a> for Input {
     } else {
       None
     };
+    // `SkStroke::setResScale` asserts a positive finite scale, as takumi's callers guarantee.
     let resolution_scale = if u.ratio(1u8, 4)? {
-      u.arbitrary::<Coord>()?.0
+      let scale = u.arbitrary::<Coord>()?.0.abs();
+
+      if scale.is_finite() && scale > 0.0 {
+        scale
+      } else {
+        1.0
+      }
     } else {
       1.0
     };
