@@ -1,9 +1,11 @@
 //! CSS gradient images as the shaders Blink's `CSSGradientValue::CreateGradient` builds for them.
 //!
 //! Approximate: a color hint becomes one stop of the midpoint color, where Blink's
-//! `ReplaceColorHintsWithColorStops` curves the transition through nine, a stop before the gradient
-//! line's start moves to it keeping its color, where Blink's `ClampNegativeOffsets` interpolates the
-//! color there, and stop colors are 8-bit sRGB, which clamps colors outside its gamut first.
+//! `ReplaceColorHintsWithColorStops` curves the transition through nine. A stop before the start of
+//! the gradient line moves onto it keeping its color, where Blink keeps its offset and extends the
+//! line, shifts a repeating radial gradient's radii, or interpolates the color at the start in
+//! `ClampNegativeOffsets`. A percentage stop of a radial gradient with no area resolves to 0, where
+//! Blink keeps its fraction. Stop colors are 8-bit sRGB, which clamps colors outside its gamut first.
 
 use color::HueDirection;
 use takumi_core::{

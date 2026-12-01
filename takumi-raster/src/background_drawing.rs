@@ -1046,6 +1046,91 @@ mod tests {
     assert_eq!(pixelated, expected);
   }
 
+  /// The pixels of a `viewport` box with `css` as its background image.
+  fn render_gradient(css: &str, viewport: (u32, u32)) -> Vec<[u8; 4]> {
+    let fonts = Fonts::default();
+    let node = Node::container([]).with_style(
+      Style::default()
+        .with(StyleDeclaration::width(Percentage(100.0)))
+        .with(StyleDeclaration::height(Percentage(100.0)))
+        .with(StyleDeclaration::background_image(Some(
+          BackgroundImages::from_css_str(css).expect("background gradient"),
+        ))),
+    );
+    let options = RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new(viewport))
+      .node(node)
+      .build();
+
+    render(options)
+      .expect("render gradient")
+      .into_raw()
+      .as_chunks()
+      .0
+      .to_vec()
+  }
+
+  /// Pixels of Skia's gradient shaders, as Chrome paints these backgrounds.
+  #[test]
+  fn css_gradients_paint_as_chrome_does() {
+    let cases = [
+      (
+        "linear-gradient(33deg, red, blue)",
+        (37, 23),
+        (6, 0),
+        [110, 0, 145, 255],
+      ),
+      (
+        "radial-gradient(circle, red, lime 30%, blue)",
+        (41, 29),
+        (3, 0),
+        [0, 45, 210, 255],
+      ),
+      (
+        "linear-gradient(to right, red 37%, blue 37%, lime)",
+        (10, 1),
+        (3, 0),
+        [255, 0, 0, 255],
+      ),
+      (
+        "linear-gradient(to right, red 37%, blue 37%, lime)",
+        (10, 1),
+        (4, 0),
+        [0, 32, 223, 255],
+      ),
+      (
+        "radial-gradient(ellipse 10px 40px at 0 0, red 5px, blue)",
+        (12, 12),
+        (4, 0),
+        [255, 0, 0, 255],
+      ),
+      (
+        "conic-gradient(from 90deg, red, lime, blue)",
+        (32, 32),
+        (31, 15),
+        [0, 3, 252, 255],
+      ),
+      (
+        "linear-gradient(to right in oklch, red, blue)",
+        (16, 1),
+        (8, 0),
+        [179, 0, 202, 255],
+      ),
+    ];
+
+    let mismatches: Vec<String> = cases
+      .into_iter()
+      .filter_map(|(css, viewport, (x, y), expected)| {
+        let actual = render_gradient(css, viewport)[(y * viewport.0 + x) as usize];
+
+        (actual != expected).then(|| format!("{css} at ({x}, {y}): {actual:?}"))
+      })
+      .collect();
+
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+  }
+
   /// The fast path must not swallow `image-rendering` for a genuinely scaled background: nearest
   /// and the smooth samplers disagree there.
   #[test]

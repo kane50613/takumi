@@ -190,8 +190,8 @@ impl Interpolation {
     }
   }
 
-  /// The stages from the interpolated `color` to the destination: back into premultiplied sRGB,
-  /// alpha clamped to 0 to 1 and each channel to 0 to alpha. `opaque` says whether every stop is.
+  /// The stages from the interpolated `color` to the destination: back into premultiplied sRGB with
+  /// alpha clamped to 0 to 1, each channel left unclamped. `opaque` says whether every stop is.
   #[inline]
   pub(super) fn to_premultiplied_srgb(self, color: [f32; 4], opaque: bool) -> [f32; 4] {
     let [mut first, mut second, mut third, alpha] = color;
@@ -243,12 +243,7 @@ impl Interpolation {
       blue *= alpha;
     }
 
-    [
-      red.max(0.0).min(alpha),
-      green.max(0.0).min(alpha),
-      blue.max(0.0).min(alpha),
-      alpha,
-    ]
+    [red, green, blue, alpha]
   }
 }
 

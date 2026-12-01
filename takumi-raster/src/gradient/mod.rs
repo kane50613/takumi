@@ -481,7 +481,7 @@ impl Gradient {
         if self.dither {
           dither(&mut color, first + offset as i32, y);
         }
-        *pixel = color.map(unorm_to_byte);
+        *pixel = clamp_to_alpha(color).map(unorm_to_byte);
       }
     }
   }
@@ -527,8 +527,8 @@ impl Gradient {
 }
 
 /// The `dither` stage at an 8-bit destination's rate: device pixel `(x, y)`'s entry of an 8x8
-/// ordered pattern, within half a step either way, added to each color channel, which then clamps
-/// to the alpha.
+/// ordered pattern, within half a step either way, added to each color channel. The stage's clamp
+/// is [`clamp_to_alpha`].
 fn dither(color: &mut [f32; 4], x: i32, y: i32) {
   const RATE: f32 = 1.0 / 255.0;
 
@@ -537,11 +537,17 @@ fn dither(color: &mut [f32; 4], x: i32, y: i32) {
   let entry =
     (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
   let offset = (entry as f32 * (2.0 / 128.0) - 63.0 / 128.0) * RATE;
-  let alpha = color[3];
 
   for channel in &mut color[..3] {
-    *channel = (*channel + offset).min(alpha).max(0.0);
+    *channel += offset;
   }
+}
+
+/// Each color channel clamped to 0 to the alpha, as the `dither` stage ends.
+fn clamp_to_alpha([red, green, blue, alpha]: [f32; 4]) -> [f32; 4] {
+  let clamp = |channel: f32| channel.min(alpha).max(0.0);
+
+  [clamp(red), clamp(green), clamp(blue), alpha]
 }
 
 /// The stops Skia's degenerate cases paint with: the first color up to the end and the last after
@@ -937,6 +943,16 @@ mod tests {
     assert_eq!(halfway, 32);
     assert_eq!(dithered(3, 5, 1.0), 255);
     assert_eq!(dithered(3, 5, 0.0), 0);
+  }
+
+  /// A channel past its alpha takes the dither before it clamps, so pixel `(0, 0)`'s negative
+  /// offset leaves it at the alpha.
+  #[test]
+  fn dithering_comes_before_the_clamp_to_alpha() {
+    let mut color = [0.6, 0.0, 0.0, 0.5];
+
+    dither(&mut color, 0, 0);
+    assert_eq!(clamp_to_alpha(color).map(unorm_to_byte), [128, 0, 0, 128]);
   }
 
   /// The two-point conical gradient at the center of pixel `(x, y)`, solved in doubles for the
