@@ -57,7 +57,8 @@ pub struct RenderOptions {
   pub font_scope: FontScope,
   /// The BCP-47 language of the root.
   pub lang: Option<String>,
-  /// The color scheme `prefers-color-scheme` and `light-dark()` follow.
+  /// The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose
+  /// `color-scheme` lists it.
   #[serde(default)]
   pub color_scheme: ColorScheme,
 }
@@ -154,7 +155,8 @@ pub struct RenderAnimationOptions<S> {
   pub font_scope: FontScope,
   /// The BCP-47 language of the root.
   pub lang: Option<String>,
-  /// The color scheme `prefers-color-scheme` and `light-dark()` follow.
+  /// The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose
+  /// `color-scheme` lists it.
   #[serde(default)]
   pub color_scheme: ColorScheme,
 }

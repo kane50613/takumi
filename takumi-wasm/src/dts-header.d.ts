@@ -137,7 +137,8 @@ export type RenderOptions = {
   /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
   lang?: string;
   /**
-   * The color scheme `prefers-color-scheme` and `light-dark()` follow.
+   * The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements
+   * whose `color-scheme` lists it.
    * @default "light"
    */
   colorScheme?: "light" | "dark";
@@ -204,7 +205,8 @@ export type RenderAnimationOptions = {
   /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
   lang?: string;
   /**
-   * The color scheme `prefers-color-scheme` and `light-dark()` follow.
+   * The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements
+   * whose `color-scheme` lists it.
    * @default "light"
    */
   colorScheme?: "light" | "dark";

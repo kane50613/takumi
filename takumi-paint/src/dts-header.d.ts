@@ -87,7 +87,8 @@ export type PaintOptions = {
   /** Default BCP-47 language tag applied to the root. */
   lang?: string;
   /**
-   * The color scheme `prefers-color-scheme` and `light-dark()` follow.
+   * The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements
+   * whose `color-scheme` lists it.
    * @default "light"
    */
   colorScheme?: "light" | "dark";
