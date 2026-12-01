@@ -17,7 +17,7 @@ use blit::blit_translucent_translation;
 pub(crate) use blit::{
   blit_paint_source_translation, overlay_image, overlay_sampled_paint_source, placement_overlap,
 };
-pub(crate) use gradient::try_overlay_gradient_tile;
+pub(crate) use gradient::{GradientRows, GradientTile, try_overlay_gradient_tile};
 use mask::MaskStackEntry;
 pub(crate) use mask::{
   CanvasViewport, MaskView, NodeMasks, PlacedMask, alpha_mask, attenuate_alpha_by_mask,

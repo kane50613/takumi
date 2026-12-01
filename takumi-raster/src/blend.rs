@@ -491,19 +491,6 @@ pub(crate) fn blend_repeated_premultiplied_pixel(dst: &mut [[u8; 4]], pixel: [u8
   }
 }
 
-pub(crate) fn composite_repeated_premultiplied_pixel_normal(dst: &mut [[u8; 4]], pixel: [u8; 4]) {
-  let alpha = pixel[3];
-  if alpha == 0 {
-    return;
-  }
-
-  if alpha == u8::MAX {
-    dst.fill(pixel);
-  } else {
-    blend_repeated_premultiplied_pixel(dst, pixel);
-  }
-}
-
 #[cfg(test)]
 mod tests {
 

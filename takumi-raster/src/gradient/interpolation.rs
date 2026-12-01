@@ -9,6 +9,7 @@
 use std::array::from_fn;
 
 use color::{ColorSpaceTag, HueDirection};
+use takumi_core::style::ColorInterpolationMethod;
 
 /// How a gradient interpolates between its stops, Skia's `SkGradient::Interpolation`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,11 +40,21 @@ impl Special {
 
 impl Interpolation {
   /// SVG's: unpremultiplied sRGB.
+  #[cfg(any(feature = "svg", test))]
   pub(crate) const UNPREMULTIPLIED_SRGB: Self = Self {
     color_space: ColorSpaceTag::Srgb,
     hue_direction: HueDirection::Shorter,
     premultiplied: false,
   };
+
+  /// A CSS gradient's, which Blink interpolates premultiplied.
+  pub(crate) fn css(method: ColorInterpolationMethod) -> Self {
+    Self {
+      color_space: method.color_space(),
+      hue_direction: method.hue_direction(),
+      premultiplied: true,
+    }
+  }
 
   fn special(self) -> Option<Special> {
     match self.color_space {

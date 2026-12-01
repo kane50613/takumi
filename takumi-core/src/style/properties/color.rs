@@ -65,6 +65,16 @@ impl ColorInterpolationMethod {
     hue_direction: HueDirection::Shorter,
   };
 
+  /// The color space colors interpolate in.
+  pub fn color_space(self) -> ColorSpaceTag {
+    self.color_space
+  }
+
+  /// How hues interpolate in a cylindrical color space.
+  pub fn hue_direction(self) -> HueDirection {
+    self.hue_direction
+  }
+
   pub(crate) const fn gradient_default(has_modern_stop: bool) -> Self {
     if has_modern_stop {
       Self::MODERN

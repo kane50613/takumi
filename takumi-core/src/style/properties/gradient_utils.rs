@@ -5,34 +5,16 @@ use cssparser::{Parser, Token};
 use smallvec::{SmallVec, smallvec};
 
 use crate::{
-  geometry::Point,
-  resources::image_buffer::{demultiplied, premultiplied_or_transparent},
+  resources::image_buffer::demultiplied,
   sort_key::sort_by_key,
   style::{
     Color, ColorInput, ColorInterpolationMethod, FromCss, GradientStop, ParseResult, PositionValue,
-    ResolvedGradientStop, SizingContext, StopPosition, ToCss, math::mul_div_255,
-    parse_nested_block, unexpected_token,
+    ResolvedGradientStop, SizingContext, StopPosition, ToCss, parse_nested_block, unexpected_token,
   },
 };
 
 const MIN_GRADIENT_LUT_SIZE: usize = 2;
 const MAX_GRADIENT_LUT_SIZE: usize = 8193;
-
-/// 8x8 Bayer thresholds in 8.8 fixed point, as Blink dithers every gradient.
-#[rustfmt::skip]
-const DITHER_NOISE_88: [[i16; 8]; 8] = [
-  [-128,    0,  -96,   32, -120,    8,  -88,   40],
-  [  64,  -64,   96,  -32,   72,  -56,  104,  -24],
-  [ -80,   48, -112,   16,  -72,   56, -104,   24],
-  [ 112,  -16,   80,  -48,  120,   -8,   88,  -40],
-  [-116,   12,  -84,   44, -124,    4,  -92,   36],
-  [  76,  -52,  108,  -20,   68,  -60,  100,  -28],
-  [ -68,   60, -100,   28,  -76,   52, -108,   20],
-  [ 124,   -4,   92,  -36,  116,  -12,   84,  -44],
-];
-
-/// A gradient LUT entry in premultiplied 8.8 fixed point.
-pub(crate) type GradientLutHiEntry = [u16; 4];
 
 #[cfg(test)]
 pub(crate) fn red_blue_stops(
@@ -50,48 +32,6 @@ pub(crate) fn red_blue_stops(
     },
   ]
 }
-
-/// Emits the field-backed `GradientOverlayTile` accessors shared by every tile type.
-macro_rules! gradient_tile_accessors {
-  () => {
-    #[inline(always)]
-    fn width(&self) -> u32 {
-      self.width
-    }
-
-    #[inline(always)]
-    fn height(&self) -> u32 {
-      self.height
-    }
-
-    #[inline(always)]
-    fn lut_len(&self) -> usize {
-      self.lut.len()
-    }
-
-    #[inline(always)]
-    fn sample_at(&self, lut_idx: usize) -> [u8; 4] {
-      self.lut.sample(lut_idx)
-    }
-
-    #[inline(always)]
-    fn sample_dithered_at(&self, lut_idx: usize, x: u32, y: u32) -> [u8; 4] {
-      self.lut.sample_dithered(lut_idx, x, y)
-    }
-
-    #[inline(always)]
-    fn dither_active(&self) -> bool {
-      self.lut.dither_active()
-    }
-
-    #[inline(always)]
-    fn fully_opaque(&self) -> bool {
-      self.fully_opaque
-    }
-  };
-}
-
-pub(crate) use gradient_tile_accessors;
 
 /// Color functions whose presence flips an unspecified gradient interpolation space from sRGB to
 /// Oklab; every other stop syntax is a legacy sRGB form.
@@ -270,193 +210,6 @@ pub(crate) fn interpolate_rgba_premultiplied(c1: [u8; 4], c2: [u8; 4], t: f32) -
   ]
 }
 
-/// A precomputed gradient that overlays its samples onto a destination buffer.
-pub trait GradientOverlayTile {
-  /// Per-row state carried across a horizontal scan.
-  type RowState;
-
-  /// Tile width in pixels.
-  fn width(&self) -> u32;
-  /// Tile height in pixels.
-  fn height(&self) -> u32;
-  /// Number of LUT entries.
-  fn lut_len(&self) -> usize;
-  /// LUT entry at `lut_idx`.
-  fn sample_at(&self, lut_idx: usize) -> [u8; 4];
-  /// Dithered color for LUT entry `lut_idx` painted at `(x, y)`.
-  fn sample_dithered_at(&self, lut_idx: usize, _x: u32, _y: u32) -> [u8; 4] {
-    self.sample_at(lut_idx)
-  }
-  /// Whether any LUT entry carries a fraction dithering can move.
-  fn dither_active(&self) -> bool {
-    false
-  }
-  /// LUT index of the point `(x, y)` in tile space, where pixel `(x, y)` samples its centre.
-  fn point_lut_index(&self, x: f32, y: f32) -> usize;
-  /// Color at the point `(x, y)` in tile space, dithered as pixel `dither` would be.
-  fn sample_point(&self, x: f32, y: f32, dither: (u32, u32)) -> [u8; 4] {
-    let index = match self.lut_len() {
-      0 => return [0; 4],
-      1 => 0,
-      _ => self.point_lut_index(x, y),
-    };
-
-    if self.dither_active() {
-      return self.sample_dithered_at(index, dither.0, dither.1);
-    }
-
-    self.sample_at(index)
-  }
-  /// Color at pixel `(x, y)`.
-  fn sample_pixel(&self, x: u32, y: u32) -> [u8; 4];
-  /// Color at pixel `(x, y)` with gradient dithering applied.
-  fn sample_pixel_dithered(&self, x: u32, y: u32) -> [u8; 4] {
-    self.sample_pixel(x, y)
-  }
-  /// Initializes row state at the given row start.
-  fn begin_row(&self, src_x_start: u32, src_y: u32, lut_len: usize) -> Self::RowState;
-  /// Returns an index in `0..lut_len` where `lut_len` is the value passed to `begin_row`.
-  fn next_lut_index(&self, row_state: &mut Self::RowState) -> usize;
-  /// Writes the premultiplied pixels of row `y` from `x_start` on into `out`, stepping the LUT
-  /// index along the row.
-  fn fill_row(&self, x_start: u32, y: u32, out: &mut [[u8; 4]]) {
-    let lut_len = self.lut_len();
-
-    if lut_len == 0 {
-      out.fill([0; 4]);
-      return;
-    }
-
-    let mut row_state = self.begin_row(x_start, y, lut_len);
-
-    if self.dither_active() {
-      for (x, pixel) in (x_start..).zip(out) {
-        *pixel = self.sample_dithered_at(self.next_lut_index(&mut row_state), x, y);
-      }
-    } else {
-      for pixel in out {
-        *pixel = self.sample_at(self.next_lut_index(&mut row_state));
-      }
-    }
-  }
-  /// Returns true when every LUT entry has alpha = 255; allows the overlay loop to skip blending.
-  fn fully_opaque(&self) -> bool {
-    false
-  }
-
-  /// Overlays the tile onto `pixels` with source-over blending, no clip.
-  fn overlay_unconstrained(
-    &self,
-    pixels: &mut [[u8; 4]],
-    bottom_width: u32,
-    bottom_height: u32,
-    offset: Point<f32>,
-  ) {
-    let Some((offset_x, offset_y, dest_x_min, dest_x_max, dest_y_min, dest_y_max)) =
-      compute_overlay_bounds_raw(
-        bottom_width,
-        bottom_height,
-        offset,
-        self.width(),
-        self.height(),
-      )
-    else {
-      return;
-    };
-
-    let lut_len = self.lut_len();
-    if lut_len == 0 {
-      return;
-    }
-
-    let row_pixels = bottom_width as usize;
-    let dest_x_min_usize = dest_x_min as usize;
-    let dest_x_max_usize = dest_x_max as usize;
-    let fully_opaque = self.fully_opaque();
-    let dither = self.dither_active();
-    let sample = |lut_idx: usize, src_x: u32, src_y: u32| {
-      if dither {
-        self.sample_dithered_at(lut_idx, src_x, src_y)
-      } else {
-        self.sample_at(lut_idx)
-      }
-    };
-
-    for dest_y in dest_y_min..dest_y_max {
-      let src_y = (dest_y - offset_y) as u32;
-      let src_x_start = (dest_x_min - offset_x) as u32;
-      let mut row_state = self.begin_row(src_x_start, src_y, lut_len);
-      let row_start = dest_y as usize * row_pixels;
-      let row = &mut pixels[row_start + dest_x_min_usize..row_start + dest_x_max_usize];
-
-      if fully_opaque {
-        for (i, dst) in row.iter_mut().enumerate() {
-          let lut_idx = self.next_lut_index(&mut row_state);
-          debug_assert!(lut_idx < lut_len);
-          *dst = sample(lut_idx, src_x_start + i as u32, src_y);
-        }
-      } else {
-        const CHUNK: usize = 256;
-        let mut buf = [[0u8; 4]; CHUNK];
-        let mut remaining = row;
-        let mut src_x = src_x_start;
-        while !remaining.is_empty() {
-          let n = remaining.len().min(CHUNK);
-          let (chunk, rest) = remaining.split_at_mut(n);
-          remaining = rest;
-          for slot in buf.iter_mut().take(n) {
-            let lut_idx = self.next_lut_index(&mut row_state);
-            debug_assert!(lut_idx < lut_len);
-            *slot = sample(lut_idx, src_x, src_y);
-            src_x += 1;
-          }
-          for (dst, &src) in chunk.iter_mut().zip(buf[..n].iter()) {
-            let src_a = src[3];
-            let inv_src_a = u8::MAX - src_a;
-            dst[0] = src[0].saturating_add(mul_div_255(dst[0], inv_src_a));
-            dst[1] = src[1].saturating_add(mul_div_255(dst[1], inv_src_a));
-            dst[2] = src[2].saturating_add(mul_div_255(dst[2], inv_src_a));
-            dst[3] = src_a.saturating_add(mul_div_255(dst[3], inv_src_a));
-          }
-        }
-      }
-    }
-  }
-}
-
-#[inline(always)]
-fn compute_overlay_bounds_raw(
-  bottom_width: u32,
-  bottom_height: u32,
-  offset: Point<f32>,
-  width: u32,
-  height: u32,
-) -> Option<(i32, i32, i32, i32, i32, i32)> {
-  if width == 0 || height == 0 {
-    return None;
-  }
-
-  let offset_x = offset.x.trunc() as i32;
-  let offset_y = offset.y.trunc() as i32;
-  let bottom_width = bottom_width as i32;
-  let bottom_height = bottom_height as i32;
-  let dest_y_min = offset_y.max(0);
-  let dest_y_max = (offset_y + height as i32).min(bottom_height);
-  if dest_y_min >= dest_y_max {
-    return None;
-  }
-
-  let dest_x_min = offset_x.max(0);
-  let dest_x_max = (offset_x + width as i32).min(bottom_width);
-  if dest_x_min >= dest_x_max {
-    return None;
-  }
-
-  Some((
-    offset_x, offset_y, dest_x_min, dest_x_max, dest_y_min, dest_y_max,
-  ))
-}
-
 #[inline(always)]
 fn position_to_sample_index(position: f32, axis_length: f32, lut_size: usize) -> usize {
   if lut_size <= 1 || axis_length.abs() <= f32::EPSILON {
@@ -533,16 +286,14 @@ fn interpolation_position(left_position: f32, right_position: f32, sample_positi
   ((sample_position - left_position) / denominator).clamp(0.0, 1.0)
 }
 
-/// Builds a gradient LUT in `T`, sampling stops along the axis and snapping the stop positions onto
-/// exact entries.
-fn build_lut<T: Copy>(
+/// Builds a premultiplied gradient LUT, sampling stops along the axis and snapping the stop
+/// positions onto exact entries.
+fn build_lut(
   resolved_stops: &[ResolvedGradientStop],
   axis_length: f32,
   lut_size: usize,
   interpolation: ColorInterpolationMethod,
-  from_color: impl Fn(Color) -> T,
-  interpolate_srgb: impl Fn(T, T, f32) -> T,
-) -> Vec<T> {
+) -> Vec<[u8; 4]> {
   if lut_size == 0 {
     return Vec::new();
   }
@@ -553,7 +304,7 @@ fn build_lut<T: Copy>(
       .map(|s| s.color)
       .unwrap_or(Color::transparent());
 
-    return vec![from_color(color)];
+    return vec![color.premultiplied()];
   }
 
   let mut left_index = 0usize;
@@ -564,7 +315,7 @@ fn build_lut<T: Copy>(
     axis_length / (lut_size - 1) as f32
   };
 
-  let mut write_sample = |sample_index: usize| -> T {
+  let mut write_sample = |sample_index: usize| -> [u8; 4] {
     let position_px = sample_index as f32 * sample_step;
 
     while right_index < resolved_stops.len() && resolved_stops[right_index].position <= position_px
@@ -574,61 +325,44 @@ fn build_lut<T: Copy>(
     }
 
     if right_index >= resolved_stops.len() {
-      return from_color(resolved_stops[left_index].color);
+      return resolved_stops[left_index].color.premultiplied();
     }
 
     let left_stop = &resolved_stops[left_index];
     let right_stop = &resolved_stops[right_index];
     if left_stop.color == right_stop.color {
-      return from_color(left_stop.color);
+      return left_stop.color.premultiplied();
     }
 
     let t = interpolation_position(left_stop.position, right_stop.position, position_px);
     if interpolation.color_space == ColorSpaceTag::Srgb
       && interpolation.hue_direction == HueDirection::Shorter
     {
-      return interpolate_srgb(from_color(left_stop.color), from_color(right_stop.color), t);
+      return interpolate_rgba_premultiplied(
+        left_stop.color.premultiplied(),
+        right_stop.color.premultiplied(),
+        t,
+      );
     }
 
-    from_color(left_stop.color.interpolate(
-      right_stop.color,
-      t,
-      interpolation.color_space,
-      interpolation.hue_direction,
-    ))
+    left_stop
+      .color
+      .interpolate(
+        right_stop.color,
+        t,
+        interpolation.color_space,
+        interpolation.hue_direction,
+      )
+      .premultiplied()
   };
 
-  let mut lut: Vec<T> = (0..lut_size).map(&mut write_sample).collect();
+  let mut lut: Vec<[u8; 4]> = (0..lut_size).map(&mut write_sample).collect();
   let stop_indices = assign_stop_sample_indices(resolved_stops, axis_length, lut.len());
   for (stop, &sample_index) in resolved_stops.iter().zip(&stop_indices) {
-    lut[sample_index] = from_color(stop.color);
+    lut[sample_index] = stop.color.premultiplied();
   }
 
   lut
-}
-
-fn color_to_premultiplied_hi(color: Color) -> GradientLutHiEntry {
-  let [r, g, b, a] = color.0;
-  let scale = a as f32 / 255.0 * 256.0;
-
-  [
-    (r as f32 * scale).round() as u16,
-    (g as f32 * scale).round() as u16,
-    (b as f32 * scale).round() as u16,
-    (a as u16) << 8,
-  ]
-}
-
-fn interpolate_hi(
-  left: GradientLutHiEntry,
-  right: GradientLutHiEntry,
-  t: f32,
-) -> GradientLutHiEntry {
-  let mut entry = [0u16; 4];
-  for (slot, (l, r)) in entry.iter_mut().zip(left.iter().zip(right.iter())) {
-    *slot = (*l as f32 * (1.0 - t) + *r as f32 * t).round() as u16;
-  }
-  entry
 }
 
 /// Stops sampled from a gradient's colour LUT, enough that a consumer interpolating in sRGB
@@ -681,7 +415,6 @@ impl SrgbStop {
       axis_length.max(1e-6),
       SRGB_SAMPLED_STOPS,
       interpolation,
-      false,
     );
     let lut = lut.colors();
 
@@ -734,13 +467,10 @@ impl SrgbStop {
   }
 }
 
-/// Precomputed gradient samples: 8-bit for plain reads and, when dithering, premultiplied 8.8 for
-/// dithered ones.
+/// Precomputed premultiplied gradient samples.
 #[derive(Debug, Clone, Default)]
 pub struct ColorLut {
   colors: Vec<[u8; 4]>,
-  hi: Vec<GradientLutHiEntry>,
-  dither_active: bool,
 }
 
 impl ColorLut {
@@ -751,41 +481,13 @@ impl ColorLut {
     axis_length: f32,
     size: usize,
     interpolation: ColorInterpolationMethod,
-    dither: bool,
   ) -> Self {
-    let colors = build_lut(
-      stops,
-      axis_length,
-      size,
-      interpolation,
-      Color::premultiplied,
-      interpolate_rgba_premultiplied,
-    );
-    let hi = if dither {
-      build_lut(
-        stops,
-        axis_length,
-        size,
-        interpolation,
-        color_to_premultiplied_hi,
-        interpolate_hi,
-      )
-    } else {
-      Vec::new()
-    };
-    let dither_active = stops.len() > 1
-      && hi
-        .iter()
-        .any(|entry| entry.iter().any(|channel| channel & 0xFF != 0));
-
     Self {
-      colors,
-      hi,
-      dither_active,
+      colors: build_lut(stops, axis_length, size, interpolation),
     }
   }
 
-  /// The 8-bit entries.
+  /// The entries.
   pub fn colors(&self) -> &[[u8; 4]] {
     &self.colors
   }
@@ -800,30 +502,10 @@ impl ColorLut {
     self.colors.is_empty()
   }
 
-  /// Whether any entry carries a fraction dithering can move.
-  pub fn dither_active(&self) -> bool {
-    self.dither_active
-  }
-
   /// The entry at `index`.
   #[inline(always)]
   pub fn sample(&self, index: usize) -> [u8; 4] {
     self.colors[index]
-  }
-
-  /// The entry at `index` quantized with the Bayer noise for pixel `(x, y)`.
-  #[inline(always)]
-  pub(crate) fn sample_dithered(&self, index: usize, x: u32, y: u32) -> [u8; 4] {
-    let entry = self.hi[index];
-    let bias = (128 + DITHER_NOISE_88[(y & 7) as usize][(x & 7) as usize] as i32) as u32;
-    let channel = |value: u16| ((value as u32 + bias) >> 8) as u8;
-
-    premultiplied_or_transparent([
-      channel(entry[0]),
-      channel(entry[1]),
-      channel(entry[2]),
-      channel(entry[3]),
-    ])
   }
 }
 
@@ -887,20 +569,6 @@ impl LutAxis {
     }
   }
 
-  /// Scale from an axis position in pixels to an index into a LUT of `lut_len` entries.
-  pub(crate) fn position_to_lut_scale(&self, lut_len: usize) -> f32 {
-    if self.length.abs() <= f32::EPSILON || lut_len <= 1 {
-      0.0
-    } else {
-      (lut_len - 1) as f32 / self.length
-    }
-  }
-
-  /// A LUT size with an entry per half pixel of the axis, so pixel centres land on entries.
-  pub(crate) fn lut_size(&self) -> usize {
-    self.lut_size_covering(half_pixel_samples(self.length.ceil() as usize))
-  }
-
   /// A LUT size that covers `visible_samples` and the tightest stop interval.
   pub(crate) fn lut_size_covering(&self, visible_samples: usize) -> usize {
     let visible_samples = visible_samples.max(MIN_GRADIENT_LUT_SIZE);
@@ -932,19 +600,9 @@ impl LutAxis {
     size.min(MAX_GRADIENT_LUT_SIZE)
   }
 
-  pub(crate) fn lut(
-    &self,
-    size: usize,
-    interpolation: ColorInterpolationMethod,
-    dither: bool,
-  ) -> ColorLut {
-    ColorLut::new(&self.stops, self.length, size, interpolation, dither)
+  pub(crate) fn lut(&self, size: usize, interpolation: ColorInterpolationMethod) -> ColorLut {
+    ColorLut::new(&self.stops, self.length, size, interpolation)
   }
-}
-
-/// The LUT entries a run of `pixels` needs for an entry at every pixel's edge and centre.
-pub(crate) fn half_pixel_samples(pixels: usize) -> usize {
-  pixels.saturating_mul(2).saturating_add(1)
 }
 
 impl ResolvedGradientStop {
@@ -1244,7 +902,8 @@ mod tests {
       },
     ];
 
-    let size = LutAxis::new(false, resolved.iter().cloned().collect(), 256.0).lut_size();
+    let size =
+      LutAxis::new(false, resolved.iter().cloned().collect(), 256.0).lut_size_covering(513);
 
     assert!(size > 1025);
     assert!(size <= MAX_GRADIENT_LUT_SIZE);
@@ -1279,13 +938,12 @@ mod tests {
         color_space: ColorSpaceTag::Srgb,
         hue_direction: HueDirection::Shorter,
       },
-      false,
     )
     .colors()
     .to_vec();
 
-    assert_eq!(lut[7], Color::premultiplied(Color([255, 0, 0, 255])));
-    assert_eq!(lut[8], Color::premultiplied(Color([0, 0, 255, 255])));
+    assert_eq!(lut[7], Color([255, 0, 0, 255]).premultiplied());
+    assert_eq!(lut[8], Color([0, 0, 255, 255]).premultiplied());
   }
 
   #[test]
@@ -1305,7 +963,8 @@ mod tests {
       },
     ];
 
-    let lut_size = LutAxis::new(false, resolved.iter().cloned().collect(), 32.0).lut_size();
+    let lut_size =
+      LutAxis::new(false, resolved.iter().cloned().collect(), 32.0).lut_size_covering(65);
     let lut = ColorLut::new(
       &resolved,
       32.0,
@@ -1314,21 +973,14 @@ mod tests {
         color_space: ColorSpaceTag::Srgb,
         hue_direction: HueDirection::Shorter,
       },
-      false,
     )
     .colors()
     .to_vec();
     let stop_indices = assign_stop_sample_indices(&resolved, 32.0, lut.len());
 
     assert!(stop_indices[0] < stop_indices[1]);
-    assert_eq!(
-      lut[stop_indices[0]],
-      Color::premultiplied(resolved[0].color)
-    );
-    assert_eq!(
-      lut[stop_indices[1]],
-      Color::premultiplied(resolved[1].color)
-    );
+    assert_eq!(lut[stop_indices[0]], resolved[0].color.premultiplied());
+    assert_eq!(lut[stop_indices[1]], resolved[1].color.premultiplied());
   }
 
   #[test]
@@ -1352,7 +1004,6 @@ mod tests {
         color_space: ColorSpaceTag::Srgb,
         hue_direction: HueDirection::Shorter,
       },
-      false,
     )
     .colors()
     .to_vec();
@@ -1393,15 +1044,9 @@ mod tests {
   #[test]
   fn stop_snapping_survives_more_stops_than_lut() {
     let stops = evenly_spaced_stops(9000, 256.0);
-    let lut = ColorLut::new(
-      &stops,
-      256.0,
-      8193,
-      ColorInterpolationMethod::default(),
-      false,
-    )
-    .colors()
-    .to_vec();
+    let lut = ColorLut::new(&stops, 256.0, 8193, ColorInterpolationMethod::default())
+      .colors()
+      .to_vec();
 
     assert_eq!(lut.len(), 8193);
   }

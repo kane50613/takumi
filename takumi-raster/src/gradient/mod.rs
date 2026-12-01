@@ -1,11 +1,12 @@
-//! The linear and two-point conical gradients of Skia's `SkGradientBaseShader`, as its
-//! high-precision raster pipeline runs them.
+//! The linear, two-point conical and sweep gradients of Skia's `SkGradientBaseShader`, as its
+//! high-precision raster pipeline runs them, and the CSS gradients Blink builds on them.
 //!
 //! Approximate: a shaded pixel rounds to 8 bits before it blends, where Skia blends a gradient's
 //! pixels in floats, so a color outside the sRGB gamut clamps to its alpha first. Stops Skia would
 //! treat as evenly spaced, or dedupe, go through the general `gradient` stage, which gives the same
 //! colors up to float rounding.
 
+mod css;
 mod interpolation;
 
 pub(crate) use interpolation::Interpolation;
@@ -15,7 +16,7 @@ use std::array::from_fn;
 use crate::blend::unorm_to_byte;
 use takumi_core::{
   geometry::Point,
-  math::{NEARLY_ZERO, nearly_zero},
+  math::{NEARLY_ZERO, nearly_zero, xy_to_unit_angle},
   paint::SpreadMethod,
   style::Affine,
 };
@@ -25,6 +26,9 @@ const SHADE_CHUNK: usize = 64;
 
 /// Skia's `SkGradientBaseShader::kDegenerateThreshold`.
 const DEGENERATE_THRESHOLD: f32 = 1.0 / (1 << 15) as f32;
+
+/// The period of the `dither` stage's pattern along each axis.
+const DITHER_PERIOD: usize = 8;
 
 /// A gradient color stop: a position along the gradient and an unpremultiplied RGBA color.
 #[derive(Clone, Copy, Debug)]
@@ -46,10 +50,26 @@ pub(crate) enum GradientShape {
     end: Point<f32>,
     end_radius: f32,
   },
+  /// Around `center` from `start_angle` (t = 0) to `end_angle` (t = 1), in degrees clockwise from
+  /// the x axis, Skia's `SkSweepGradient`.
+  Sweep {
+    center: Point<f32>,
+    start_angle: f32,
+    end_angle: f32,
+  },
 }
 
-/// A gradient shader, built as `SkShaders::LinearGradient` and `SkShaders::TwoPointConicalGradient`
-/// build theirs.
+/// The axis along which a shader's colors stay constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConstantAxis {
+  /// Down each column: the rows repeat.
+  Vertical,
+  /// Along each row: a row repeats its pixels.
+  Horizontal,
+}
+
+/// A gradient shader, built as `SkShaders::LinearGradient`, `SkShaders::TwoPointConicalGradient` and
+/// `SkShaders::SweepGradient` build theirs.
 pub(crate) struct Gradient {
   /// Maps a device pixel center into the space `kind` reads `t` from.
   device_to_unit: Affine,
@@ -83,6 +103,8 @@ enum Kind {
   Strip { r0_squared: f32 },
   /// The focal stages of `SkConicalGradient::appendGradientStages`.
   Focal(Focal),
+  /// `xy_to_unit_angle`, then `(t + bias) * scale`.
+  Sweep { scale: f32, bias: f32 },
 }
 
 /// Skia's `SkConicalGradient::FocalData`.
@@ -285,6 +307,51 @@ impl Gradient {
 
         build(local_to_unit, kind, spread)
       }
+      GradientShape::Sweep {
+        center,
+        start_angle,
+        end_angle,
+      } => {
+        if !start_angle.is_finite() || !end_angle.is_finite() || start_angle > end_angle {
+          return Err(None);
+        }
+        if nearly_zero(end_angle - start_angle, DEGENERATE_THRESHOLD) {
+          // The first color from 0 to the angle and the last after it, under `Pad`.
+          if spread != SpreadMethod::Pad || end_angle <= DEGENERATE_THRESHOLD {
+            return degenerate();
+          }
+
+          return Self::new(
+            GradientShape::Sweep {
+              center,
+              start_angle: 0.0,
+              end_angle,
+            },
+            &hard_stop_at_end(stops),
+            spread,
+            interpolation,
+            transform,
+            dither,
+          );
+        }
+
+        // A range of `t` that covers the whole turn needs no tiling.
+        let spread = if start_angle <= 0.0 && end_angle >= 360.0 {
+          SpreadMethod::Pad
+        } else {
+          spread
+        };
+        let (t0, t1) = (start_angle / 360.0, end_angle / 360.0);
+
+        build(
+          Affine::translation(-center.x, -center.y),
+          Kind::Sweep {
+            scale: 1.0 / (t1 - t0),
+            bias: -t0,
+          },
+          spread,
+        )
+      }
     }
   }
 
@@ -359,6 +426,24 @@ impl Gradient {
     }
   }
 
+  /// The axis along which the gradient's colors stay constant, if any, with the period they repeat
+  /// at there: 1, or the dither pattern's.
+  pub(crate) fn constant_axis(&self) -> Option<(ConstantAxis, usize)> {
+    let Kind::Linear = self.kind else {
+      return None;
+    };
+    let period = if self.dither { DITHER_PERIOD } else { 1 };
+
+    // `t` is the unit space's `x`, which `c` steps per device row and `a` per device column.
+    if self.device_to_unit.c == 0.0 {
+      Some((ConstantAxis::Vertical, period))
+    } else if self.device_to_unit.a == 0.0 {
+      Some((ConstantAxis::Horizontal, period))
+    } else {
+      None
+    }
+  }
+
   /// The premultiplied colors of the `out.len()` pixels that start at device pixel `(x, y)` along
   /// a row.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
@@ -424,6 +509,7 @@ impl Gradient {
         (!t.is_nan()).then_some(t)
       }
       Kind::Focal(focal) => focal.t(x, y),
+      Kind::Sweep { scale, bias } => Some((xy_to_unit_angle(x, y) + bias) * scale),
     }
   }
 
@@ -458,7 +544,7 @@ fn dither(color: &mut [f32; 4], x: i32, y: i32) {
   }
 }
 
-/// The stops Skia's degenerate ring paints with: the first color up to the end and the last after
+/// The stops Skia's degenerate cases paint with: the first color up to the end and the last after
 /// it.
 fn hard_stop_at_end(stops: &[GradientStop]) -> [GradientStop; 3] {
   let first = stops[0].color;

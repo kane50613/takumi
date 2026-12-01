@@ -5,17 +5,13 @@ use smallvec::SmallVec;
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{
-  ColorLut, GradientOverlayTile, LutAxis, gradient_tile_accessors, parse_gradient_function,
-  parse_gradient_stops, push_center_clause, write_gradient_css,
+  ColorLut, LutAxis, parse_gradient_function, parse_gradient_stops, push_center_clause,
+  write_gradient_css,
 };
-use crate::{
-  geometry::Size,
-  math,
-  style::{
-    Angle, Color, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
-    ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
-    parse_nested_block, unexpected_token,
-  },
+use crate::style::{
+  Angle, Color, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
+  ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
+  parse_nested_block, unexpected_token,
 };
 
 const LUT_INDEX_BOUNDARY_EPSILON: f32 = 0.001;
@@ -50,23 +46,16 @@ impl MakeComputed for ConicGradient {
   }
 }
 
-/// Precomputed data for repeated sampling of a `ConicGradient`.
+/// A conic gradient's colors sampled around the turn, for backends that approximate it with
+/// wedges or a sweep of stops.
 #[derive(Debug, Clone)]
 pub struct ConicGradientTile {
-  /// Target width in pixels.
-  pub width: u32,
-  /// Target height in pixels.
-  pub height: u32,
   /// Center X coordinate in pixels.
   pub cx: f32,
   /// Center Y coordinate in pixels.
   pub cy: f32,
   /// Starting angle in radians (CSS 0deg = from top, clockwise).
   pub start_rad: f32,
-  /// Starting angle as a fraction of a full turn.
-  start_turns: f32,
-  /// Scale converting adjusted turns to a LUT index on the non-repeating path.
-  turns_to_lut_scale: f32,
   /// Whether this gradient repeats.
   pub repeating: bool,
   /// First resolved stop position in degrees, used as repeating origin.
@@ -75,18 +64,8 @@ pub struct ConicGradientTile {
   pub repeat_period_deg: f32,
   /// Scale converting an adjusted angle in radians to LUT index.
   pub angle_to_lut_scale: f32,
-  /// Whether every LUT entry has alpha = 255.
-  pub fully_opaque: bool,
   /// Pre-computed colour samples around the turn.
   pub lut: ColorLut,
-}
-
-/// Per-row sampling state for incremental angle stepping.
-#[derive(Debug, Clone, Copy)]
-pub struct ConicGradientRowState {
-  dx: f32,
-  dy: f32,
-  lut_len: usize,
 }
 
 impl ConicGradientTile {
@@ -94,19 +73,6 @@ impl ConicGradientTile {
     let max_dx = cx.max(width as f32 - cx);
     let max_dy = cy.max(height as f32 - cy);
     (max_dx.hypot(max_dy) * TAU).ceil() as usize + 1
-  }
-
-  /// Adjusted angle at `(dx, dy)` as a fraction of a full turn, measured from the gradient's start
-  /// angle (CSS 0deg = from top, clockwise).
-  #[inline(always)]
-  fn adjusted_turns(&self, dx: f32, dy: f32) -> f32 {
-    let turns = math::xy_to_unit_angle(-dy, dx);
-    let adjusted = turns - self.start_turns;
-    if adjusted < 0.0 {
-      adjusted + 1.0
-    } else {
-      adjusted
-    }
   }
 
   #[inline(always)]
@@ -132,22 +98,6 @@ impl ConicGradientTile {
     (sample as usize).min(max_index)
   }
 
-  #[inline(always)]
-  fn lut_index_for_adjusted_turns(&self, adjusted_turns: f32, lut_len: usize) -> usize {
-    if lut_len <= 1 {
-      return 0;
-    }
-
-    let max_index = lut_len - 1;
-    if self.repeating && self.repeat_period_deg > 1e-6 {
-      let degrees = adjusted_turns * 360.0;
-      let wrapped = (degrees - self.repeat_start_deg).rem_euclid(self.repeat_period_deg);
-      Self::stable_round_index(wrapped * self.angle_to_lut_scale, max_index)
-    } else {
-      Self::stable_floor_index(adjusted_turns * self.turns_to_lut_scale, max_index)
-    }
-  }
-
   /// Maps an adjusted angle in radians to a LUT index for a LUT of `lut_len`.
   #[inline(always)]
   pub fn lut_index_for_adjusted_angle_with_len(
@@ -169,49 +119,24 @@ impl ConicGradientTile {
     }
   }
 
-  /// Builds a drawing context from a conic gradient and a target viewport.
+  /// Samples a conic gradient around a `width` by `height` box.
   pub fn new(
     gradient: &ConicGradient,
     width: u32,
     height: u32,
     sizing: &SizingContext,
     current_color: Color,
-    dither: bool,
   ) -> Self {
-    Self::sized(
-      gradient,
-      Size {
-        width: width as f32,
-        height: height as f32,
-      },
-      sizing,
-      current_color,
-      dither,
-    )
-  }
-
-  /// Builds a drawing context from a gradient over a tile of `size`, its pixel grid covering it.
-  pub fn sized(
-    gradient: &ConicGradient,
-    size: Size<f32>,
-    sizing: &SizingContext,
-    current_color: Color,
-    dither: bool,
-  ) -> Self {
-    let (width, height) = (size.width.ceil() as u32, size.height.ceil() as u32);
-    let (cx, cy) = gradient.resolve_center(size.width, size.height, sizing);
-
+    let (cx, cy) = gradient.resolve_center(width as f32, height as f32, sizing);
     let start_rad = gradient
       .from_angle
       .normalized()
       .to_radians()
       .rem_euclid(TAU);
-    let start_turns = start_rad / TAU;
-
     let resolved_stops = gradient.resolve_stops(sizing, current_color);
     let axis = LutAxis::new(gradient.repeating, resolved_stops, FULL_TURN_DEGREES);
     let lut_size = axis.lut_size_covering(Self::visible_angle_samples(width, height, cx, cy));
-    let lut = axis.lut(lut_size, gradient.interpolation, dither);
+    let lut = axis.lut(lut_size, gradient.interpolation);
     let lut_len = lut.len();
     let angle_to_lut_scale = if axis.repeating && axis.repeat_period > 1e-6 && lut_len > 1 {
       (lut_len - 1) as f32 / axis.repeat_period
@@ -221,90 +146,16 @@ impl ConicGradientTile {
       lut_len as f32 / TAU
     };
 
-    let fully_opaque = lut.colors().iter().all(|p| p[3] == u8::MAX);
-
     ConicGradientTile {
-      width,
-      height,
       cx,
       cy,
       start_rad,
-      start_turns,
-      turns_to_lut_scale: lut_len as f32,
       repeating: axis.repeating,
       repeat_start_deg: axis.repeat_start,
       repeat_period_deg: axis.repeat_period,
       angle_to_lut_scale,
-      fully_opaque,
       lut,
     }
-  }
-
-  #[inline(always)]
-  fn pixel_lut_index(&self, x: u32, y: u32) -> usize {
-    self.point_index(x as f32 + 0.5, y as f32 + 0.5)
-  }
-
-  #[inline(always)]
-  fn point_index(&self, x: f32, y: f32) -> usize {
-    let dx = x - self.cx;
-    let dy = y - self.cy;
-    if dx.abs() <= f32::EPSILON && dy.abs() <= f32::EPSILON {
-      return 0;
-    }
-
-    let adjusted = self.adjusted_turns(dx, dy);
-    self.lut_index_for_adjusted_turns(adjusted, self.lut.len())
-  }
-}
-
-impl GradientOverlayTile for ConicGradientTile {
-  type RowState = ConicGradientRowState;
-
-  gradient_tile_accessors!();
-
-  #[inline(always)]
-  fn point_lut_index(&self, x: f32, y: f32) -> usize {
-    self.point_index(x, y)
-  }
-
-  #[inline(always)]
-  fn sample_pixel(&self, x: u32, y: u32) -> [u8; 4] {
-    match self.lut.len() {
-      0 => [0; 4],
-      1 => self.lut.sample(0),
-      _ => self.lut.sample(self.pixel_lut_index(x, y)),
-    }
-  }
-
-  #[inline(always)]
-  fn sample_pixel_dithered(&self, x: u32, y: u32) -> [u8; 4] {
-    if !self.lut.dither_active() {
-      return self.sample_pixel(x, y);
-    }
-
-    self.lut.sample_dithered(self.pixel_lut_index(x, y), x, y)
-  }
-
-  #[inline(always)]
-  fn begin_row(&self, src_x_start: u32, src_y: u32, lut_len: usize) -> Self::RowState {
-    ConicGradientRowState {
-      dx: src_x_start as f32 + 0.5 - self.cx,
-      dy: src_y as f32 + 0.5 - self.cy,
-      lut_len,
-    }
-  }
-
-  #[inline(always)]
-  fn next_lut_index(&self, row_state: &mut Self::RowState) -> usize {
-    let lut_idx = if row_state.dx.abs() <= f32::EPSILON && row_state.dy.abs() <= f32::EPSILON {
-      0
-    } else {
-      let adjusted_turns = self.adjusted_turns(row_state.dx, row_state.dy);
-      self.lut_index_for_adjusted_turns(adjusted_turns, row_state.lut_len)
-    };
-    row_state.dx += 1.0;
-    lut_idx
   }
 }
 
@@ -419,14 +270,10 @@ mod tests {
   use color::{ColorSpaceTag, HueDirection};
 
   use super::*;
-  use crate::{
-    resources::image_buffer::demultiplied,
-    style::{
-      Color, FromCssStr, Length, SpacePair, StopPosition,
-      properties::gradient_utils::red_blue_stops,
-    },
-    viewport::Viewport,
+  use crate::style::{
+    Color, FromCssStr, Length, SpacePair, StopPosition, properties::gradient_utils::red_blue_stops,
   };
+
   #[test]
   fn test_parse_conic_gradient_basic_variants() {
     fn stop(color: Color, pct: Option<f32>) -> GradientStop {
@@ -534,114 +381,6 @@ mod tests {
         interpolation: ColorInterpolationMethod::LEGACY,
         stops: red_blue_stops(None, None).into(),
       })
-    );
-  }
-
-  #[test]
-  fn test_conic_gradient_top_pixel_is_first_color() {
-    let gradient = ConicGradient::builder()
-      .stops(red_blue_stops(
-        Some(StopPosition(Length::Percentage(0.0))),
-        Some(StopPosition(Length::Percentage(100.0))),
-      ))
-      .build();
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-    let tile = ConicGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
-
-    let color_top = demultiplied(tile.sample_pixel(50, 0));
-    assert_eq!(color_top, [255, 0, 0, 255]);
-  }
-
-  #[test]
-  fn test_conic_gradient_hard_stops() {
-    let gradient = ConicGradient::builder()
-      .stops([
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(0.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(33.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 255, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(33.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 255, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(66.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(66.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(100.0))),
-        },
-      ])
-      .build();
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-    let tile = ConicGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
-
-    // Top-center should be red
-    let top = demultiplied(tile.sample_pixel(50, 0));
-    assert_eq!(top, [255, 0, 0, 255]);
-
-    // Bottom should be green (roughly 180deg = 50% of turn, within the 33%–66% green zone)
-    let bottom = demultiplied(tile.sample_pixel(50, 99));
-    assert_eq!(bottom, [0, 255, 0, 255]);
-  }
-
-  #[test]
-  fn test_repeating_conic_gradient_quadrants() {
-    let gradient = ConicGradient::builder()
-      .repeating(true)
-      .stops([
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(0.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(25.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(25.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(50.0))),
-        },
-      ])
-      .build();
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((40, 40)))
-      .build();
-    let tile = ConicGradientTile::new(&gradient, 40, 40, &sizing, Color::black(), false);
-
-    assert_eq!(
-      [
-        demultiplied(tile.sample_pixel(25, 15)),
-        demultiplied(tile.sample_pixel(25, 25)),
-        demultiplied(tile.sample_pixel(15, 25)),
-        demultiplied(tile.sample_pixel(15, 15)),
-      ],
-      [
-        [255, 0, 0, 255],
-        [0, 0, 255, 255],
-        [255, 0, 0, 255],
-        [0, 0, 255, 255],
-      ]
     );
   }
 
