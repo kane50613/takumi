@@ -720,7 +720,8 @@ impl Intervals {
 
   /// The `gradient` stage: the color of the interval `t` falls in.
   fn color_at(&self, t: f32) -> [f32; 4] {
-    let index = self.starts[1..].iter().filter(|&&start| t >= start).count();
+    // The starts rise, as the stops' positions do.
+    let index = self.starts[1..].partition_point(|&start| start <= t);
     let factor = self.factors[index];
     let bias = self.biases[index];
 
