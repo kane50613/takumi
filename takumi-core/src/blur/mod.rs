@@ -14,6 +14,10 @@ use rayon::prelude::*;
 
 use crate::geometry::Point;
 
+mod triple_box;
+
+pub use self::triple_box::TripleBox;
+
 /// Smallest sigma that blurs, Skia's `SkBlurEngine::IsEffectivelyIdentity`.
 pub const MIN_SIGMA: f32 = 0.03;
 
