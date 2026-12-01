@@ -1,8 +1,16 @@
 //! The linear and two-point conical gradients of Skia's `SkGradientBaseShader`, as its
-//! high-precision raster pipeline runs them. Approximate: a shaded pixel rounds to 8 bits before it
-//! blends, where Skia blends a gradient's pixels in floats.
-//! Gradients are not dithered, where Blink requests dithering (`gradient.cc`), so a shallow ramp can
-//! band.
+//! high-precision raster pipeline runs them.
+//!
+//! Approximate: a shaded pixel rounds to 8 bits before it blends, where Skia blends a gradient's
+//! pixels in floats, so a color outside the sRGB gamut clamps to its alpha first. Stops Skia would
+//! treat as evenly spaced, or dedupe, go through the general `gradient` stage, which gives the same
+//! colors up to float rounding.
+
+mod interpolation;
+
+pub(crate) use interpolation::Interpolation;
+
+use std::array::from_fn;
 
 use crate::blend::unorm_to_byte;
 use takumi_core::{
@@ -48,6 +56,11 @@ pub(crate) struct Gradient {
   kind: Kind,
   spread: SpreadMethod,
   intervals: Intervals,
+  interpolation: Interpolation,
+  /// Whether every stop is opaque, Skia's `fColorsAreOpaque`.
+  colors_are_opaque: bool,
+  /// Whether the `dither` stage follows the shader, as Blink's `Gradient::ApplyToFlags` asks.
+  dither: bool,
 }
 
 /// `AppendGradientFillStages`' arbitrary-stop equations: `starts[i]` starts interval `i`, whose
@@ -165,14 +178,17 @@ impl Focal {
 }
 
 impl Gradient {
-  /// A gradient of `shape` through `stops` spreading as `spread`, drawn under `transform` from its
-  /// own space to device pixels. `Err` carries the solid color a degenerate gradient paints, and
-  /// `Err(None)` paints nothing.
+  /// A gradient of `shape` through `stops` spreading as `spread` and interpolating as
+  /// `interpolation`, drawn under `transform` from its own space to device pixels and dithered when
+  /// `dither` is set. `Err` carries the solid color a degenerate gradient paints, and `Err(None)`
+  /// paints nothing.
   pub(crate) fn new(
     shape: GradientShape,
     stops: &[GradientStop],
     spread: SpreadMethod,
+    interpolation: Interpolation,
     transform: Affine,
+    dither: bool,
   ) -> Result<Self, Option<[u8; 4]>> {
     let Some(&last) = stops.last() else {
       return Err(None);
@@ -186,7 +202,18 @@ impl Gradient {
       return Err(None);
     };
     let degenerate = || Err(Some(degenerate_color(stops, spread)));
-    let (local_to_unit, kind) = match shape {
+    let build = |local_to_unit: Affine, kind, spread| {
+      Ok(Self::from_parts(
+        local_to_unit * device_to_local,
+        kind,
+        stops,
+        spread,
+        interpolation,
+        dither,
+      ))
+    };
+
+    match shape {
       GradientShape::Linear { start, end } => {
         let delta = end - start;
         let length = delta.x.hypot(delta.y);
@@ -199,7 +226,7 @@ impl Gradient {
           return degenerate();
         }
 
-        (points_to_unit(start, end)?, Kind::Linear)
+        build(points_to_unit(start, end)?, Kind::Linear, spread)
       }
       GradientShape::Conical {
         start,
@@ -223,64 +250,42 @@ impl Gradient {
             return degenerate();
           }
 
-          let first = stops[0].color;
-          let ring = [
-            GradientStop {
-              position: 0.0,
-              color: first,
+          return Self::new(
+            GradientShape::Conical {
+              start,
+              start_radius: 0.0,
+              end: start,
+              end_radius,
             },
-            GradientStop {
-              position: 1.0,
-              color: first,
-            },
-            GradientStop {
-              position: 1.0,
-              color: last.color,
-            },
-          ];
-
-          return Self::radial(start, end_radius, &ring, spread, device_to_local);
+            &hard_stop_at_end(stops),
+            spread,
+            interpolation,
+            transform,
+            dither,
+          );
         }
         if concentric && nearly_zero(start_radius, DEGENERATE_THRESHOLD) {
-          return Self::radial(start, end_radius, stops, spread, device_to_local);
+          // `SkShaders::RadialGradient` around `start` of `end_radius`.
+          if nearly_zero(end_radius, DEGENERATE_THRESHOLD) {
+            return degenerate();
+          }
+
+          return build(
+            Affine::scale(1.0 / end_radius, 1.0 / end_radius)
+              * Affine::translation(-start.x, -start.y),
+            Kind::Radial {
+              scale: 1.0,
+              bias: 0.0,
+            },
+            spread,
+          );
         }
 
-        Self::conical(start, start_radius, end, end_radius)?
+        let (local_to_unit, kind) = Self::conical(start, start_radius, end, end_radius)?;
+
+        build(local_to_unit, kind, spread)
       }
-    };
-
-    Ok(Self::from_parts(
-      local_to_unit * device_to_local,
-      kind,
-      stops,
-      spread,
-    ))
-  }
-
-  /// `SkShaders::RadialGradient` around `center` of `radius`.
-  fn radial(
-    center: Point<f32>,
-    radius: f32,
-    stops: &[GradientStop],
-    spread: SpreadMethod,
-    device_to_local: Affine,
-  ) -> Result<Self, Option<[u8; 4]>> {
-    if nearly_zero(radius, DEGENERATE_THRESHOLD) {
-      return Err(Some(degenerate_color(stops, spread)));
     }
-
-    let local_to_unit =
-      Affine::scale(1.0 / radius, 1.0 / radius) * Affine::translation(-center.x, -center.y);
-
-    Ok(Self::from_parts(
-      local_to_unit * device_to_local,
-      Kind::Radial {
-        scale: 1.0,
-        bias: 0.0,
-      },
-      stops,
-      spread,
-    ))
   }
 
   /// `SkConicalGradient::Create` for centers that differ or radii that are not degenerate.
@@ -336,18 +341,29 @@ impl Gradient {
     kind: Kind,
     stops: &[GradientStop],
     spread: SpreadMethod,
+    interpolation: Interpolation,
+    dither: bool,
   ) -> Self {
+    let (mut positions, mut colors, implicit) = normalized_stops(stops);
+
+    interpolation.convert_stops(&mut positions, &mut colors, implicit);
+
     Self {
       device_to_unit,
       kind,
       spread,
-      intervals: Intervals::new(stops),
+      intervals: Intervals::new(&positions, &colors),
+      interpolation,
+      colors_are_opaque: stops.iter().all(|stop| stop.color[3] == 1.0),
+      dither,
     }
   }
 
+  /// The premultiplied colors of the `out.len()` pixels that start at device pixel `(x, y)` along
+  /// a row.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     for (chunk, pixels) in out.chunks_mut(SHADE_CHUNK).enumerate() {
-      let first = chunk * SHADE_CHUNK;
+      let first = x + (chunk * SHADE_CHUNK) as i32;
       let mut ts = [0.0; SHADE_CHUNK];
       let mut defined = [true; SHADE_CHUNK];
       let ts = &mut ts[..pixels.len()];
@@ -356,7 +372,7 @@ impl Gradient {
       for (offset, (t, defined)) in ts.iter_mut().zip(&mut defined).enumerate() {
         let (ux, uy) = self
           .device_to_unit
-          .transform_point(x as f32 + (first + offset) as f32 + 0.5, y as f32 + 0.5);
+          .transform_point(first as f32 + offset as f32 + 0.5, y as f32 + 0.5);
 
         match self.t(ux, uy) {
           Some(value) => *t = value,
@@ -366,12 +382,21 @@ impl Gradient {
 
       self.tile_all(ts);
 
-      for ((pixel, &t), &defined) in pixels.iter_mut().zip(&*ts).zip(&defined) {
-        *pixel = if defined {
-          premultiplied(self.intervals.color_at(t))
-        } else {
-          [0; 4]
-        };
+      for (offset, ((pixel, &t), &defined)) in pixels.iter_mut().zip(&*ts).zip(&defined).enumerate()
+      {
+        if !defined {
+          *pixel = [0; 4];
+          continue;
+        }
+
+        let mut color = self
+          .interpolation
+          .to_premultiplied_srgb(self.intervals.color_at(t), self.colors_are_opaque);
+
+        if self.dither {
+          dither(&mut color, first + offset as i32, y);
+        }
+        *pixel = color.map(unorm_to_byte);
       }
     }
   }
@@ -413,6 +438,86 @@ impl Gradient {
         .clamp(0.0, 1.0),
     }
   }
+}
+
+/// The `dither` stage at an 8-bit destination's rate: device pixel `(x, y)`'s entry of an 8x8
+/// ordered pattern, within half a step either way, added to each color channel, which then clamps
+/// to the alpha.
+fn dither(color: &mut [f32; 4], x: i32, y: i32) {
+  const RATE: f32 = 1.0 / 255.0;
+
+  let x = x as u32;
+  let y = y as u32 ^ x;
+  let entry =
+    (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
+  let offset = (entry as f32 * (2.0 / 128.0) - 63.0 / 128.0) * RATE;
+  let alpha = color[3];
+
+  for channel in &mut color[..3] {
+    *channel = (*channel + offset).min(alpha).max(0.0);
+  }
+}
+
+/// The stops Skia's degenerate ring paints with: the first color up to the end and the last after
+/// it.
+fn hard_stop_at_end(stops: &[GradientStop]) -> [GradientStop; 3] {
+  let first = stops[0].color;
+  let last = stops[stops.len() - 1].color;
+
+  [
+    GradientStop {
+      position: 0.0,
+      color: first,
+    },
+    GradientStop {
+      position: 1.0,
+      color: first,
+    },
+    GradientStop {
+      position: 1.0,
+      color: last,
+    },
+  ]
+}
+
+/// The `SkGradientBaseShader` constructor's stop normalization: positions from 0 to 1, rising, with
+/// the first and the last stops padded on where they fall short, and whether each was.
+fn normalized_stops(stops: &[GradientStop]) -> (Vec<f32>, Vec<[f32; 4]>, (bool, bool)) {
+  let first_implicit = stops[0].position > 0.0;
+  let mut last_implicit = stops[stops.len() - 1].position != 1.0;
+  let mut colors = Vec::with_capacity(stops.len() + 2);
+  let mut positions = Vec::with_capacity(stops.len() + 2);
+
+  if first_implicit {
+    colors.push(stops[0].color);
+  }
+  colors.extend(stops.iter().map(|stop| stop.color));
+  if last_implicit {
+    colors.push(stops[stops.len() - 1].color);
+  }
+
+  let mut previous = 0.0;
+
+  positions.push(previous);
+  for index in usize::from(!first_implicit)..stops.len() + usize::from(last_implicit) {
+    let current = match stops.get(index) {
+      Some(stop) => {
+        let current = stop.position.clamp(previous, 1.0);
+
+        // A stop pinned to 1 before the last makes the padded last one explicit.
+        if current == 1.0 {
+          last_implicit = false;
+        }
+        current
+      }
+      None => 1.0,
+    };
+
+    positions.push(current);
+    previous = current;
+  }
+
+  (positions, colors, (first_implicit, last_implicit))
 }
 
 /// `SkLinearGradient`'s `pts_to_unit_matrix`: `start` to the origin and `end` to `(1, 0)`.
@@ -468,33 +573,8 @@ fn map_to_unit_x(start: Point<f32>, end: Point<f32>) -> Result<Affine, Option<[u
 }
 
 impl Intervals {
-  /// The gradient constructor's stop normalization, then the equations between the stops.
-  fn new(stops: &[GradientStop]) -> Self {
-    let mut positions = Vec::with_capacity(stops.len() + 2);
-    let mut colors = Vec::with_capacity(stops.len() + 2);
-
-    if stops[0].position > 0.0 {
-      positions.push(0.0);
-      colors.push(stops[0].color);
-    }
-
-    let mut previous = 0.0;
-
-    for stop in stops {
-      let position = stop.position.clamp(previous, 1.0);
-
-      positions.push(position);
-      colors.push(stop.color);
-      previous = position;
-    }
-
-    if *positions.last().unwrap_or(&1.0) != 1.0 {
-      positions.push(1.0);
-      colors.push(stops[stops.len() - 1].color);
-    }
-
-    positions[0] = 0.0;
-
+  /// The equations between the stops at `positions` of `colors`.
+  fn new(positions: &[f32], colors: &[[f32; 4]]) -> Self {
     let count = colors.len();
     let first = if count > 2 && colors[0] == colors[1] {
       1
@@ -521,11 +601,11 @@ impl Intervals {
 
         if scale.is_finite() {
           let factor: [f32; 4] =
-            std::array::from_fn(|channel| (color_right[channel] - color_left[channel]) * scale);
+            from_fn(|channel| (color_right[channel] - color_left[channel]) * scale);
 
           starts.push(t_left);
           factors.push(factor);
-          biases.push(std::array::from_fn(|channel| {
+          biases.push(from_fn(|channel| {
             color_left[channel] - factor[channel] * t_left
           }));
         }
@@ -546,13 +626,13 @@ impl Intervals {
     }
   }
 
-  /// The `gradient` stage: the unpremultiplied color of the interval `t` falls in.
+  /// The `gradient` stage: the color of the interval `t` falls in.
   fn color_at(&self, t: f32) -> [f32; 4] {
     let index = self.starts[1..].iter().filter(|&&start| t >= start).count();
     let factor = self.factors[index];
     let bias = self.biases[index];
 
-    std::array::from_fn(|channel| t * factor[channel] + bias[channel])
+    from_fn(|channel| t * factor[channel] + bias[channel])
   }
 }
 
@@ -606,6 +686,8 @@ fn nearly_equal(a: f32, b: f32) -> bool {
 mod tests {
   use super::*;
 
+  const SVG: Interpolation = Interpolation::UNPREMULTIPLIED_SRGB;
+
   fn stop(position: f32, color: [f32; 4]) -> GradientStop {
     GradientStop { position, color }
   }
@@ -629,7 +711,9 @@ mod tests {
       },
       &[stop(0.0, RED), stop(1.0, BLUE)],
       SpreadMethod::Pad,
+      SVG,
       Affine::IDENTITY,
+      false,
     )
     .unwrap();
     let pixels = row(&gradient, 0, 10);
@@ -648,7 +732,9 @@ mod tests {
       },
       &[stop(0.0, RED), stop(0.0, BLUE), stop(1.0, BLUE)],
       SpreadMethod::Pad,
+      SVG,
       Affine::IDENTITY,
+      false,
     )
     .unwrap();
     let pixels = row(&gradient, 0, 10);
@@ -664,8 +750,24 @@ mod tests {
       end: Point::new(4.0, 0.0),
     };
     let stops = [stop(0.0, RED), stop(1.0, BLUE)];
-    let repeat = Gradient::new(shape, &stops, SpreadMethod::Repeat, Affine::IDENTITY).unwrap();
-    let reflect = Gradient::new(shape, &stops, SpreadMethod::Reflect, Affine::IDENTITY).unwrap();
+    let repeat = Gradient::new(
+      shape,
+      &stops,
+      SpreadMethod::Repeat,
+      SVG,
+      Affine::IDENTITY,
+      false,
+    )
+    .unwrap();
+    let reflect = Gradient::new(
+      shape,
+      &stops,
+      SpreadMethod::Reflect,
+      SVG,
+      Affine::IDENTITY,
+      false,
+    )
+    .unwrap();
 
     assert_eq!(row(&repeat, 0, 8)[4], row(&repeat, 0, 8)[0]);
     assert_eq!(row(&reflect, 0, 8)[4], row(&reflect, 0, 8)[3]);
@@ -680,11 +782,27 @@ mod tests {
     let stops = [stop(0.0, RED), stop(1.0, BLUE)];
 
     assert_eq!(
-      Gradient::new(shape, &stops, SpreadMethod::Pad, Affine::IDENTITY).err(),
+      Gradient::new(
+        shape,
+        &stops,
+        SpreadMethod::Pad,
+        SVG,
+        Affine::IDENTITY,
+        false
+      )
+      .err(),
       Some(Some([0, 0, 255, 255]))
     );
     assert_eq!(
-      Gradient::new(shape, &stops, SpreadMethod::Repeat, Affine::IDENTITY).err(),
+      Gradient::new(
+        shape,
+        &stops,
+        SpreadMethod::Repeat,
+        SVG,
+        Affine::IDENTITY,
+        false
+      )
+      .err(),
       Some(Some([128, 0, 128, 255]))
     );
   }
@@ -700,7 +818,9 @@ mod tests {
       },
       &[stop(0.0, RED), stop(1.0, BLUE)],
       SpreadMethod::Pad,
+      SVG,
       Affine::IDENTITY,
+      false,
     )
     .unwrap();
     let pixels = row(&gradient, 4, 10);
@@ -708,6 +828,29 @@ mod tests {
     assert_eq!(pixels[4], pixels[5]);
     assert_eq!(pixels[0][3], 255);
     assert!(pixels[4][0] > pixels[0][0]);
+  }
+
+  /// Skia's 8x8 ordered pattern, `1/64 x [0 48 12 60 3 51 15 63]` along the first row, rounds a
+  /// value halfway between two bytes up at half the pixels.
+  #[test]
+  fn dithering_follows_skias_pattern() {
+    let dithered = |x: i32, y: i32, value: f32| {
+      let mut color = [value, value, value, 1.0];
+
+      dither(&mut color, x, y);
+      unorm_to_byte(color[0])
+    };
+    let first_row: Vec<u8> = (0..8).map(|x| dithered(x, 0, 0.5 / 255.0)).collect();
+    let halfway = (0..8)
+      .flat_map(|y| (0..8).map(move |x| (x, y)))
+      .filter(|&(x, y)| dithered(x, y, 100.5 / 255.0) == 101)
+      .count();
+
+    // Entries 0, 12, 3 and 15 sit below the middle of the pattern and round down.
+    assert_eq!(first_row, [0, 1, 0, 1, 0, 1, 0, 1]);
+    assert_eq!(halfway, 32);
+    assert_eq!(dithered(3, 5, 1.0), 255);
+    assert_eq!(dithered(3, 5, 0.0), 0);
   }
 
   /// The two-point conical gradient at the center of pixel `(x, y)`, solved in doubles for the
@@ -810,7 +953,15 @@ mod tests {
         end,
         end_radius,
       };
-      let gradient = Gradient::new(shape, &stops, SpreadMethod::Pad, Affine::IDENTITY).unwrap();
+      let gradient = Gradient::new(
+        shape,
+        &stops,
+        SpreadMethod::Pad,
+        SVG,
+        Affine::IDENTITY,
+        false,
+      )
+      .unwrap();
 
       for y in 0..32 {
         let ours = row(&gradient, y, 32);
