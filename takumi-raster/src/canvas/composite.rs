@@ -4,10 +4,10 @@ use crate::pixmap::PixmapMut;
 use takumi_core::geometry::{Point, Size};
 
 use super::{
-  MASK_RUN, MaskSamplingOptions, MaskView, PaintSource, SamplingFootprint,
+  MASK_RUN, MaskSamplingOptions, MaskView, PaintSource,
   blit::{OverlayBounds, apply_mask_row, blend_row_masked, composite_run_over},
   mask::MaskRow,
-  paint_source::{ResolvedSource, ScaledRows, interpolate_with_footprint},
+  paint_source::{ResolvedSource, ScaledRows, interpolate},
   whole_pixel_translation,
 };
 use crate::{
@@ -434,8 +434,6 @@ impl PixelSampler<'_> {
     row_start: impl Fn(i32) -> (f32, f32),
     mask_alpha: impl Fn(i32, i32) -> u8,
   ) {
-    let footprint = SamplingFootprint::of(self.transform);
-
     for dest_y in bounds.y_min..bounds.y_max {
       let combined_row = self
         .combined_mask
@@ -452,7 +450,7 @@ impl PixelSampler<'_> {
         let sampled = if mask_alpha == 0 {
           None
         } else {
-          interpolate_with_footprint(self.resolved, self.algorithm, sample_x, sample_y, footprint)
+          interpolate(self.resolved, self.algorithm, sample_x, sample_y)
         };
 
         sample_x += self.transform.a;
