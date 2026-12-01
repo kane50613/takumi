@@ -823,7 +823,7 @@ impl PageRule {
   ) -> Vec<(bool, &'r Self)> {
     let media = MediaValues {
       viewport,
-      font: context.sizing.default_font,
+      font: context.sizing.default_font(),
     };
     let mut ranked: Vec<(u64, bool, &Self)> = Vec::new();
 

@@ -3113,3 +3113,16 @@ fn cap_is_the_cap_height_of_the_primary_font() {
   assert_eq!(result.width, 71.0);
   assert!(result.height > 0.0);
 }
+
+/// The root's own `line-height` reads `rcap` from the root's font, as `cap` does.
+#[test]
+fn a_root_line_height_in_rcap_reads_the_root_cap_height() {
+  let result = measure_with_css(
+    Node::container([Node::container([]).with_class_name("box")])
+      .with_tag_name("html")
+      .with_class_name("root"),
+    ".root { display: flex; font-family: 'Geist Mono'; font-size: 100px; line-height: 1rcap } .box { width: 1px; height: 1lh }",
+  );
+
+  assert_eq!(result.children[0].height, 71.0);
+}

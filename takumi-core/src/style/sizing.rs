@@ -17,9 +17,9 @@ pub struct SizingContext {
   /// The viewport for the image renderer.
   pub viewport: Viewport,
   /// The render's default font metrics, which media queries and a tree without a document root
-  /// read. A render sets them from its fonts.
-  #[builder(default = DefaultFont::unresolved(viewport.font_size), setter(skip))]
-  pub(crate) default_font: DefaultFont,
+  /// read. A render that starts without them resolves them from its fonts.
+  #[builder(default, setter(skip))]
+  pub(crate) default_font: Option<DefaultFont>,
   /// The nearest query container size (content box) in device pixels.
   #[builder(default, setter(skip))]
   pub(crate) container_size: Size<Option<f32>>,
@@ -45,23 +45,25 @@ pub struct SizingContext {
   /// <https://www.w3.org/TR/css-values-4/#rem>
   #[builder(default)]
   pub root_font_size: Option<f32>,
-  /// Pixel basis for the `lh` unit.
-  #[builder(default = viewport.to_device(default_font.line_height))]
+  /// Pixel basis for the `lh` unit. A render started from this context replaces it with the
+  /// `normal` line height of its default font, which the root inherits, as it does `ch`, `ex`, and
+  /// `cap`.
+  #[builder(default = viewport.to_device(DefaultFont::unresolved(viewport.font_size).line_height))]
   pub line_height: f32,
   /// Pixel basis for the `rlh` unit, set alongside [`Self::root_font_size`].
   #[builder(default)]
   pub root_line_height: Option<f32>,
   /// Pixel basis for the `ch` unit: the advance of the `0` glyph, as Blink's
   /// `FontSizes::Ch` reads it from `PrimaryFontWithDigitZero`.
-  #[builder(default = viewport.to_device(default_font.units.ch))]
+  #[builder(default = viewport.to_device(DefaultFont::unresolved(viewport.font_size).units.ch))]
   pub(crate) ch: f32,
   /// Pixel basis for the `ex` unit: the x-height of the primary font, or half the font size when
   /// it has none, as Blink's `FontSizes::Ex`.
-  #[builder(default = viewport.to_device(default_font.units.ex))]
+  #[builder(default = viewport.to_device(DefaultFont::unresolved(viewport.font_size).units.ex))]
   pub(crate) ex: f32,
   /// Pixel basis for the `cap` unit: the cap height of the primary font, as Blink's
   /// `FontSizes::Cap`.
-  #[builder(default = viewport.to_device(default_font.units.cap))]
+  #[builder(default = viewport.to_device(DefaultFont::unresolved(viewport.font_size).units.cap))]
   pub(crate) cap: f32,
   /// Pixel basis for the `rcap` unit, set alongside [`Self::root_font_size`].
   #[builder(default)]
@@ -267,7 +269,7 @@ impl SizingContext {
   /// A copy whose default font, and the root's parent that has it, has the metrics `font`.
   pub(crate) fn with_default_font(self, font: DefaultFont) -> Self {
     Self {
-      default_font: font,
+      default_font: Some(font),
       line_height: self.to_device(font.line_height),
       ch: self.to_device(font.units.ch),
       ex: self.to_device(font.units.ex),
@@ -276,11 +278,18 @@ impl SizingContext {
     }
   }
 
+  /// The render's default font, or the one where takumi resolves no font before a render sets it.
+  pub(crate) fn default_font(&self) -> DefaultFont {
+    self
+      .default_font
+      .unwrap_or_else(|| DefaultFont::unresolved(self.viewport.font_size))
+  }
+
   /// What a media query reads under this context.
   pub(crate) fn media_values(&self) -> MediaValues {
     MediaValues {
       viewport: self.viewport,
-      font: self.default_font,
+      font: self.default_font(),
     }
   }
 
@@ -291,7 +300,7 @@ impl SizingContext {
 
     Self {
       viewport,
-      default_font: font,
+      default_font: Some(font),
       container_size: Size::NONE,
       container_read: Default::default(),
       font_read: None,
@@ -367,7 +376,7 @@ impl SizingContext {
     self.note_font_read();
     self
       .root_line_height
-      .unwrap_or(self.to_device(self.default_font.line_height))
+      .unwrap_or_else(|| self.to_device(self.default_font().line_height))
   }
 
   /// Device-pixel basis for the `ch` unit.
@@ -393,7 +402,7 @@ impl SizingContext {
     self.note_font_read();
     self
       .root_cap
-      .unwrap_or(self.to_device(self.default_font.units.cap))
+      .unwrap_or_else(|| self.to_device(self.default_font().units.cap))
   }
 
   /// Sets the nearest query container size (content box), in device pixels.

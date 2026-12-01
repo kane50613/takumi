@@ -3779,6 +3779,9 @@ impl RenderContext {
       self.sizing.root_line_height,
       FontUnits::of(&fallback_list, font_size),
     );
+    sizing.root_cap = sizing
+      .root_cap
+      .or_else(|| is_document_root.then_some(sizing.cap));
     // Blink's `CSSToLengthConversionData::LineHeightSize`: `lh` reads the element's own line
     // height, which resolves against its own font size.
     let line_height = style
@@ -3790,9 +3793,6 @@ impl RenderContext {
     sizing.root_line_height = sizing
       .root_line_height
       .or_else(|| is_document_root.then_some(line_height));
-    sizing.root_cap = sizing
-      .root_cap
-      .or_else(|| is_document_root.then_some(sizing.cap));
     sizing.with_color_scheme(self.used_color_scheme(style))
   }
 }
