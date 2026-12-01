@@ -1,9 +1,18 @@
 use crate::{div_255, mul_div_255, resources::image_buffer::premultiply_pixel, style::BlendMode};
 
-/// A unit-range value as a byte, rounded and saturating, with NaN as 0, as Skia's `store_8888` does.
+/// A unit-range value as a byte, rounded half up and saturating, with NaN as 0, as Skia's lowp
+/// `from_float` turns a paint value into a byte.
 #[inline(always)]
 pub(crate) fn unorm_to_byte(value: f32) -> u8 {
   (value * 255.0 + 0.5) as u8
+}
+
+/// A unit-range value as a byte, rounded with ties to even and saturating, with NaN as 0, as
+/// Skia's highp `to_unorm` stores a pixel on the SIMD targets Chrome ships, where `round` is
+/// `_mm_cvtps_epi32` or `vcvtnq_u32_f32`.
+#[inline(always)]
+pub(crate) fn unorm_to_stored_byte(value: f32) -> u8 {
+  (value * 255.0).round_ties_even() as u8
 }
 
 #[inline(always)]
