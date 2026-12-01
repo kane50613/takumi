@@ -122,6 +122,11 @@ impl<'a> PixmapRef<'a> {
     self.data.as_chunks().0
   }
 
+  /// The rect of every pixel.
+  pub(crate) fn bounds(self) -> IntRect {
+    IntRect::from_size(0, 0, self.width(), self.height())
+  }
+
   pub(crate) fn to_owned(self) -> Pixmap {
     Pixmap {
       data: self.data.to_vec(),
@@ -131,8 +136,7 @@ impl<'a> PixmapRef<'a> {
 
   /// A copy of the pixels `rect` covers, clipped to the pixmap.
   pub(crate) fn clone_rect(self, rect: IntRect) -> Option<Pixmap> {
-    let rect =
-      IntRect::checked_from_size(0, 0, self.width(), self.height())?.intersection(&rect)?;
+    let rect = self.bounds().intersection(&rect)?;
     let mut copy = Pixmap::new(rect.size())?;
     let row = rect.width() as usize * 4;
 
