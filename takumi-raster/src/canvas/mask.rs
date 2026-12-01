@@ -131,12 +131,16 @@ impl CanvasViewport {
 }
 
 impl NodeMask {
-  /// The node's mask, `None` when it has no `mask-image`, hidden when its transform cannot invert.
+  /// The node's mask, `None` when it has no `mask-image`, hidden when its transform cannot invert
+  /// or no layer paints.
   ///
   /// Blink's `BoxPainterBase::PaintMaskImages` paints the mask layers as it paints background
   /// layers, under the box's transform, into the effect `PaintPropertyTreeBuilder` composites over
   /// the content with `SkBlendMode::kDstIn`. The layer's alpha becomes a mask that scales the
-  /// content as `kDstIn` does.
+  /// content as `kDstIn` does. A layer whose image fails to load or lands outside the box paints
+  /// nothing, the transparent black CSS Masking gives such a layer. Approximate where
+  /// `draw_border_box_layers` rasterizes a layer before the transform, for rounded corners, a
+  /// clipped `dest`, or tiles that cannot blit, where Blink paints at device resolution.
   pub(crate) fn of(
     context: &RenderContext,
     layout: Layout,
@@ -151,7 +155,7 @@ impl NodeMask {
     let layers = background_image_layers(&mask, mask.border_box(), context)?;
 
     if layers.is_empty() {
-      return Ok(None);
+      return Ok((!mask.layers.is_empty()).then_some(Self::Hidden));
     }
 
     let viewport = canvas.viewport();

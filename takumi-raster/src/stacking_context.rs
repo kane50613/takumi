@@ -575,6 +575,26 @@ mod tests {
     Ok(())
   }
 
+  /// A `mask-image` that fails to load is a transparent black layer, which hides the box, while
+  /// `none` leaves it unmasked.
+  #[test]
+  fn a_mask_image_that_fails_to_load_hides_the_box() -> TestResult {
+    let render_mask = |mask: &str| -> Result<Vec<u8>, Box<dyn Error>> {
+      Ok(alphas(&render_json(&transformed_box(
+        "none",
+        &format!(r#""backgroundColor": "white", "maskImage": "{mask}""#),
+      ))?))
+    };
+
+    assert!(
+      render_mask("url(missing.png)")?
+        .iter()
+        .all(|&alpha| alpha == 0)
+    );
+    assert!(render_mask("none")?.contains(&u8::MAX));
+    Ok(())
+  }
+
   #[test]
   fn zero_sized_opacity_node_does_not_change_output() -> TestResult {
     let bar = r##"{"type": "container", "style": {"width": "20px", "height": "50px", "backgroundColor": "#3b82f6", "opacity": 0.9}, "children": []}"##;
