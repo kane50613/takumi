@@ -75,7 +75,8 @@ impl DecodedImage {
         .clone_rect(subset)
         .and_then(|cropped| scale_pixels(cropped.as_ref(), size))
     };
-    // A level that cannot be allocated leaves the image to draw itself.
+    // A level whose byte length overflows, or a subset that comes out empty, leaves the image to
+    // draw itself.
     let Some(pixmap) = pixmap else {
       return Self::Original;
     };
