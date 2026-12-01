@@ -38,6 +38,7 @@ mod coverage;
 /// Debug drawing utilities
 mod debug_drawing;
 mod dithering;
+mod drop_shadow;
 /// Filter rasterization (blur, drop-shadow, backdrop, pixel filters)
 mod filter;
 #[cfg(feature = "svg")]
