@@ -98,9 +98,7 @@ impl FontUnits {
         .primary_simple_font_data_with_digit_zero()
         .and_then(|font| font.font_metrics())
         .map_or(0.0, |metrics| metrics.zero_width),
-      ex: metrics
-        .and_then(|metrics| metrics.x_height)
-        .unwrap_or(font_size / 2.0),
+      ex: metrics.map_or(font_size / 2.0, |metrics| metrics.ex(font_size)),
       cap: metrics.map_or(0.0, |metrics| metrics.cap_height),
     }
   }
