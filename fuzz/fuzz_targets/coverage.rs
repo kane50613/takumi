@@ -3,8 +3,8 @@
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
 use takumi_core::{
-  geometry::{Point, Rect, Size},
-  path::{Path, PathVerb},
+  geometry::{PathCommand, Point, Rect, Size},
+  path::Path,
   style::FillRule,
 };
 use takumi_fuzz::{Ops, Transform, arbitrary_clip};
@@ -53,7 +53,7 @@ fn check_against_winding(
   let extent = f64::from((bounds.right - bounds.left).max(bounds.bottom - bounds.top));
 
   // Skia steps a curve's edge in at most 64 lines of fixed point, so allow for their sag.
-  if !(extent < 1e5) {
+  if extent.is_nan() || extent >= 1e5 {
     return;
   }
   // Skia's `chopMonoQuadAt` finds no root where a curve starts a subnormal distance past the
@@ -112,11 +112,7 @@ impl Outline {
     let mut lines = Vec::new();
     let mut start = (0.0, 0.0);
     let mut last = (0.0, 0.0);
-    let mut points = path
-      .points()
-      .iter()
-      .map(|p| (f64::from(p.x), f64::from(p.y)));
-    let mut next = || points.next().unwrap_or_default();
+    let double = |p: Point<f32>| (f64::from(p.x), f64::from(p.y));
     let push_curve = |lines: &mut Vec<_>, last: (f64, f64), eval: &dyn Fn(f64) -> (f64, f64)| {
       let mut previous = last;
 
@@ -128,23 +124,23 @@ impl Outline {
       }
     };
 
-    for verb in path.verbs() {
-      match verb {
-        PathVerb::Move => {
+    for segment in path.segments() {
+      match segment {
+        PathCommand::MoveTo(to) => {
           if last != start {
             lines.push([last, start]);
           }
-          start = next();
+          start = double(to);
           last = start;
         }
-        PathVerb::Line => {
-          let to = next();
+        PathCommand::LineTo(to) => {
+          let to = double(to);
 
           lines.push([last, to]);
           last = to;
         }
-        PathVerb::Quad => {
-          let (p0, p1, p2) = (last, next(), next());
+        PathCommand::QuadTo(p1, p2) => {
+          let (p0, p1, p2) = (last, double(p1), double(p2));
 
           push_curve(&mut lines, p0, &|t| {
             let u = 1.0 - t;
@@ -156,8 +152,8 @@ impl Outline {
           });
           last = p2;
         }
-        PathVerb::Cubic => {
-          let (p0, p1, p2, p3) = (last, next(), next(), next());
+        PathCommand::CubicTo(p1, p2, p3) => {
+          let (p0, p1, p2, p3) = (last, double(p1), double(p2), double(p3));
 
           push_curve(&mut lines, p0, &|t| {
             let u = 1.0 - t;
@@ -169,7 +165,7 @@ impl Outline {
           });
           last = p3;
         }
-        PathVerb::Close => {
+        PathCommand::Close => {
           if last != start {
             lines.push([last, start]);
           }
@@ -218,27 +214,17 @@ impl Outline {
 fn check_clipper(path: &Path, clip: Rect<f32>, can_cull_to_the_right: bool) {
   let tolerance = |value: f32| value.abs().max(1.0) * 1e-3;
   let mut last = Point::ZERO;
-  let mut points = path.points().iter().copied();
 
-  for verb in path.verbs() {
-    let segment: Vec<Point<f32>> = match verb {
-      PathVerb::Move => {
-        last = points.next().unwrap_or_default();
+  for command in path.segments() {
+    let segment = match command {
+      PathCommand::MoveTo(to) => {
+        last = to;
         continue;
       }
-      PathVerb::Line => vec![last, points.next().unwrap_or_default()],
-      PathVerb::Quad => vec![
-        last,
-        points.next().unwrap_or_default(),
-        points.next().unwrap_or_default(),
-      ],
-      PathVerb::Cubic => vec![
-        last,
-        points.next().unwrap_or_default(),
-        points.next().unwrap_or_default(),
-        points.next().unwrap_or_default(),
-      ],
-      PathVerb::Close => continue,
+      PathCommand::LineTo(to) => vec![last, to],
+      PathCommand::QuadTo(p1, p2) => vec![last, p1, p2],
+      PathCommand::CubicTo(p1, p2, p3) => vec![last, p1, p2, p3],
+      PathCommand::Close => continue,
     };
 
     last = *segment.last().unwrap_or(&last);

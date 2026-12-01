@@ -189,9 +189,28 @@ fuzz_target!(|input: Input| {
     input.dash
   );
 
-  // tiny-skia's `Path::stroke` leaves dashing to its caller.
+  // tiny-skia's `Path::stroke` leaves dashing to its caller. Its dashing differs from Skia's
+  // `SkDashPath` in two places, which takumi follows: a lone zero-length line is not lengthened by
+  // `adjust_zero_length_line` so its caps draw, and past `kMaxDashCount` tiny-skia draws nothing
+  // where Skia strokes the path undashed. Neither is compared.
+  // <https://skia.googlesource.com/skia/+/refs/heads/main/src/utils/SkDashPath.cpp>
   let reference = match &ts_stroke.dash {
-    Some(dash) => ts_path.dash(dash, 1.0),
+    Some(dash) => {
+      let zero_length_line = matches!(
+        (path.verbs(), path.points()),
+        ([PathVerb::Move, PathVerb::Line], [start, end]) if start == end
+      );
+
+      if zero_length_line {
+        return;
+      }
+
+      let Some(dashed) = ts_path.dash(dash, 1.0) else {
+        return;
+      };
+
+      Some(dashed)
+    }
     None => Some(ts_path),
   }
   .and_then(|path| path.stroke(&ts_stroke, 1.0));
