@@ -1,6 +1,7 @@
 //! Premultiplied 8-bit source-over and coverage scaling: one formula, the per-pixel and row forms
 //! of [`composite_premultiplied_over_row`], and the vectorized runs the canvas blits, each checked
-//! against a per-pixel reference in the tests.
+//! against a per-pixel reference in the tests. [`composite_scaled_color_over_run`] restates the
+//! formula in 16-bit lanes, so those tests are what keep it equal to the row form.
 
 use std::{array, slice};
 
@@ -38,19 +39,20 @@ pub(crate) fn composite_premultiplied_over_color(dst: &mut [[u8; 4]], color: [u8
   }
 }
 
-/// `sources` over `dst`, at most a [`MASK_RUN`] long, gathered first so the compositing
-/// vectorizes.
+/// `sources` over `dst`, gathered a [`MASK_RUN`] at a time so the compositing vectorizes.
 #[inline(always)]
 pub(crate) fn composite_premultiplied_over_run(
   dst: &mut [[u8; 4]],
-  sources: impl Iterator<Item = [u8; 4]>,
+  mut sources: impl Iterator<Item = [u8; 4]>,
 ) {
   let mut run = [[0; 4]; MASK_RUN];
 
-  for (slot, source) in run.iter_mut().zip(sources) {
-    *slot = source;
+  for chunk in dst.chunks_mut(MASK_RUN) {
+    for (slot, source) in run.iter_mut().zip(sources.by_ref().take(chunk.len())) {
+      *slot = source;
+    }
+    composite_premultiplied_over_row(chunk, &run[..chunk.len()]);
   }
-  composite_premultiplied_over_row(dst, &run[..dst.len()]);
 }
 
 /// `color` scaled by `mask` over a whole run, [`scale_premultiplied_pixel`] then
@@ -89,6 +91,8 @@ pub(crate) fn composite_scaled_color_over_run(
 
 #[cfg(test)]
 pub(crate) mod tests {
+  use std::iter;
+
   use super::*;
 
   /// Premultiplied pixels with alpha, red, and green from `levels`, and blue at half the alpha.
@@ -193,5 +197,15 @@ pub(crate) mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn a_run_longer_than_a_mask_run_composites_every_pixel() {
+    let color = [10, 20, 30, 40];
+    let mut dst = vec![[0; 4]; MASK_RUN * 2 + 3];
+
+    composite_premultiplied_over_run(&mut dst, iter::repeat(color));
+
+    assert!(dst.iter().all(|&pixel| pixel == color));
   }
 }
