@@ -60,17 +60,7 @@ impl LinearGradient {
     let angle = match self.direction {
       LinearGradientDirection::Angle(angle) => angle,
       LinearGradientDirection::Keyword(keyword_direction) => {
-        if let (Some(horizontal), Some(vertical)) =
-          (keyword_direction.horizontal, keyword_direction.vertical)
-        {
-          let dir_x = match horizontal {
-            HorizontalKeyword::Left => -height,
-            HorizontalKeyword::Right => height,
-          };
-          let dir_y = match vertical {
-            VerticalKeyword::Top => -width,
-            VerticalKeyword::Bottom => width,
-          };
+        if let Some((dir_x, dir_y)) = keyword_direction.corner_direction(width, height) {
           let magnitude = dir_x.hypot(dir_y);
 
           if magnitude > f32::EPSILON {
@@ -104,23 +94,11 @@ impl LinearGradient {
   pub fn end_points(&self, width: f32, height: f32) -> (Point<f32>, Point<f32>) {
     let angle = match self.direction {
       LinearGradientDirection::Angle(angle) => *angle,
-      LinearGradientDirection::Keyword(GradientKeywordDirection {
-        horizontal: Some(horizontal),
-        vertical: Some(vertical),
-      }) => {
-        // The corner keywords take the angle whose 50% line touches the other two corners.
-        let run = match horizontal {
-          HorizontalKeyword::Left => -height,
-          HorizontalKeyword::Right => height,
-        };
-        let rise = match vertical {
-          VerticalKeyword::Top => width,
-          VerticalKeyword::Bottom => -width,
-        };
-
-        90.0 - rise.atan2(run).to_degrees()
-      }
-      LinearGradientDirection::Keyword(keyword) => *keyword.to_angle(),
+      LinearGradientDirection::Keyword(keyword) => match keyword.corner_direction(width, height) {
+        // A bearing turns clockwise from north, where `atan2` turns counterclockwise from east.
+        Some((x, y)) => 90.0 - (-y).atan2(x).to_degrees(),
+        None => *keyword.to_angle(),
+      },
     };
 
     end_points_from_angle(angle, width, height)
@@ -510,6 +488,24 @@ impl VerticalKeyword {
 }
 
 impl GradientKeywordDirection {
+  /// For a corner, the direction from the center whose 50% line touches the other two corners of a
+  /// `width` by `height` box, `+y` down and unnormalized.
+  fn corner_direction(self, width: f32, height: f32) -> Option<(f32, f32)> {
+    let (Some(horizontal), Some(vertical)) = (self.horizontal, self.vertical) else {
+      return None;
+    };
+    let x = match horizontal {
+      HorizontalKeyword::Left => -height,
+      HorizontalKeyword::Right => height,
+    };
+    let y = match vertical {
+      VerticalKeyword::Top => -width,
+      VerticalKeyword::Bottom => width,
+    };
+
+    Some((x, y))
+  }
+
   /// Converts a side-or-corner direction into the matching CSS angle.
   pub(crate) fn to_angle(self) -> Angle {
     match (self.horizontal, self.vertical) {
