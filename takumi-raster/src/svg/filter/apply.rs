@@ -8,30 +8,28 @@ use std::{f32::consts::SQRT_2, rc::Rc};
 
 use crate::{
   blend::unorm_to_byte,
+  drop_shadow::DropShadow as DropShadowFilter,
   int_rect::IntRect,
   pixmap::{Pixmap, PixmapRef},
 };
 
 use super::{
-  ColorSpace, CompositeOperator, ConvolveMatrix, DisplacementMap, DropShadow, Input, Kind,
-  LightSource, MorphologyOperator, Primitive, SpotLight, SvgFilter, Turbulence,
+  BYTE_TO_FLOAT, ColorSpace, CompositeOperator, ConvolveMatrix, DisplacementMap, DropShadow, Input,
+  Kind, LightSource, MorphologyOperator, Primitive, SpotLight, SvgFilter, Turbulence,
   color_filter::{ColorFilter, ColorFilters, convert_color},
   composite, convolve_matrix, displacement_map,
   lighting::{self, Lighting},
   morphology, turbulence,
 };
 use takumi_core::{
-  blur::{MIN_SIGMA, blur_rgba_axes},
+  blur::ImageBlur,
   geometry::{Point, Rect, Size},
   math::approx_eq,
   resources::{
     image::{MAX_RASTER_PIXELS, within_raster_pixel_budget},
     image_buffer::premultiply_pixel,
   },
-  style::{
-    Affine, BlendMode, Color,
-    math::{div_255, mul_div_255},
-  },
+  style::{Affine, BlendMode, Color, math::div_255},
 };
 
 use crate::{
@@ -448,15 +446,13 @@ impl Run<'_> {
         ..
       } => {
         let input = next()?;
-        let sigma = self.scaled(*std_dev_x, *std_dev_y);
-
-        if sigma.x.max(sigma.y) <= MIN_SIGMA {
+        let Some(blur) = ImageBlur::new(self.scaled(*std_dev_x, *std_dev_y)) else {
           return Some(input);
-        }
-
+        };
         let mut pixmap = input.into_color_space(space).take();
+        let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
 
-        blur(&mut pixmap, sigma);
+        blur.blur(pixmap.pixels_mut(), width, height);
         Some(Image::new(pixmap, space))
       }
       // `FEOffset` in `fe_offset.cc`.
@@ -651,37 +647,28 @@ impl Run<'_> {
     }
   }
 
+  /// `FEDropShadow` in `fe_drop_shadow.cc`, its colour adapted to the operating `space`.
+  /// Approximate: the offset truncates to whole pixels.
   fn drop_shadow(&self, shadow: &DropShadow, input: Image, space: ColorSpace) -> Option<Image> {
     let offset = self.scaled(shadow.dx, shadow.dy);
-    let sigma = self.scaled(shadow.std_dev_x, shadow.std_dev_y);
-    let input = input.into_color_space(space).take();
-    let mut shadow_pixmap = input.clone();
-
-    blur(&mut shadow_pixmap, sigma);
-
-    let Color([red, green, blue, _]) = shadow.color;
-    let opacity = unorm_to_byte(shadow.opacity);
-
-    for pixel in shadow_pixmap.pixels_mut() {
-      *pixel = premultiply_pixel([red, green, blue, mul_div_255(pixel[3], opacity)]);
-    }
-
-    // The shadow color is defined in sRGB, so only a linearRGB interpolation space needs a
-    // conversion.
-    let shadow_pixmap = Image::new(shadow_pixmap, ColorSpace::Srgb)
-      .into_color_space(space)
-      .take();
-
-    let mut pixmap = self.blank()?;
-
-    draw(
-      &mut pixmap,
-      shadow_pixmap.as_ref(),
-      offset.x as i32,
-      offset.y as i32,
-      Layer::Over,
+    let Color([red, green, blue, _]) = convert_color(space, shadow.color);
+    let filter = DropShadowFilter::new(
+      self.scaled(shadow.std_dev_x, shadow.std_dev_y),
+      Point {
+        x: offset.x as i64,
+        y: offset.y as i64,
+      },
+      [
+        f32::from(red) * BYTE_TO_FLOAT,
+        f32::from(green) * BYTE_TO_FLOAT,
+        f32::from(blue) * BYTE_TO_FLOAT,
+        shadow.opacity,
+      ],
     );
-    draw(&mut pixmap, input.as_ref(), 0, 0, Layer::Over);
+    let mut pixmap = input.into_color_space(space).take();
+    let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
+
+    filter.apply(pixmap.pixels_mut(), width, height);
     Some(Image::new(pixmap, space))
   }
 
@@ -973,13 +960,6 @@ fn draw(target: &mut Pixmap, source: PixmapRef, x: i32, y: i32, layer: Layer) {
       };
     }
   }
-}
-
-/// Blurs premultiplied pixels by a sigma for each axis.
-fn blur(pixmap: &mut Pixmap, sigma: Point<f32>) {
-  let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
-
-  blur_rgba_axes(pixmap.pixels_mut(), width, height, sigma);
 }
 
 /// Clears the pixels outside `keep`.

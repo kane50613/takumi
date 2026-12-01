@@ -1,10 +1,11 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`].
 
-use std::sync::Arc;
+use std::{mem, sync::Arc};
 
 use crate::{int_rect::IntRect, pixmap::Pixmap};
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
+  blur::ImageBlur,
   geometry::{ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size},
   layout::{
     decoration::ClipBox,
@@ -20,7 +21,7 @@ use takumi_core::{
   resources::{font::FontError, glyph::ResolvedGlyph},
   scene::SceneBounds,
   shadow::SizedShadow,
-  style::{Color, ImageScalingAlgorithm, PaintPhase},
+  style::{BlurType, Color, ImageScalingAlgorithm, PaintPhase},
 };
 
 use super::{
@@ -35,7 +36,7 @@ use crate::{
   intersect_alpha_masks,
   layout::node::ImageData,
   mask_filter::{BlurMaskFilter, MaskBlur, NinePatch},
-  placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
+  mul_div_255, placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
 };
 
@@ -184,6 +185,8 @@ pub(crate) struct CanvasDevice<'c> {
   layers: Vec<Option<(CanvasSubcanvas, f32)>>,
   /// The shadow every draw becomes while one is open.
   shadow: Option<SizedShadow>,
+  /// What the open shadow's decoration lines cover, the layer Blink paints them into.
+  decoration_shadow: Vec<CoverageMask>,
   /// The span background strips already rasterized, reused on every line.
   strip_tiles: Vec<(StripTileKey, Option<BackgroundTile>)>,
   /// The first error a draw hit.
@@ -212,6 +215,7 @@ impl<'c> CanvasDevice<'c> {
       clips: Vec::new(),
       layers: Vec::new(),
       shadow: None,
+      decoration_shadow: Vec::new(),
       strip_tiles: Vec::new(),
       error: None,
     }
@@ -447,6 +451,129 @@ impl<'c> CanvasDevice<'c> {
       },
       color,
     );
+  }
+
+  /// The image filter blur `shadow` sets on the decoration lines it casts, its sigma mapped through
+  /// the CTM. Approximate: a CTM that scales the axes apart takes their mean scale.
+  fn decoration_blur(&self, shadow: &SizedShadow) -> Option<ImageBlur> {
+    let sigma = BlurType::Shadow.to_sigma(shadow.blur_radius) * self.transform.uniform_scale();
+
+    ImageBlur::new(Point { x: sigma, y: sigma })
+  }
+
+  /// Gathers what `cover` rasterizes under a device transform within a cull viewport into the open
+  /// shadow's decoration layer, moved by the shadow's offset.
+  fn cast_decoration(
+    &mut self,
+    shadow: SizedShadow,
+    transform: Affine,
+    cover: impl FnOnce(Affine, CanvasViewport) -> CoverageMask,
+  ) {
+    let outset = self
+      .decoration_blur(&shadow)
+      .map_or(Point::new(0, 0), ImageBlur::outset);
+    let coverage = cover(
+      self.shadow_device(&shadow, transform),
+      self
+        .canvas
+        .viewport()
+        .inflate(outset.x as f32, outset.y as f32),
+    );
+
+    if let Some(coverage) = self.clipped(coverage, true)
+      && !coverage.alpha.is_empty()
+    {
+      self.decoration_shadow.push(coverage);
+    }
+  }
+
+  /// Paints the open shadow's decoration layer as Blink's text shadow `DropShadowPaintFilter` in
+  /// `kDrawShadowOnly` does: the lines drawn black over each other, blurred, and filled with the
+  /// shadow's colour. Approximate: the offset moves the lines before they rasterize, where Skia
+  /// moves the blurred layer, so a fractional offset shifts their antialiasing instead.
+  fn paint_decoration_shadow(&mut self, shadow: &SizedShadow) {
+    let masks = mem::take(&mut self.decoration_shadow);
+    let Some(bounds) = masks.iter().map(|mask| mask.placement).reduce(|a, b| {
+      Placement::from_bounds(
+        a.left.min(b.left),
+        a.top.min(b.top),
+        a.right().max(b.right()),
+        a.bottom().max(b.bottom()),
+      )
+      .unwrap_or(a)
+    }) else {
+      return;
+    };
+
+    if checked_area(bounds.width, bounds.height, 1).is_none() {
+      return;
+    }
+
+    let mut layer = vec![[0u8]; bounds.width as usize * bounds.height as usize];
+
+    for mask in &masks {
+      let Some(overlap) = placement_overlap(bounds, mask.placement) else {
+        continue;
+      };
+      let (into, from, width) = (
+        overlap.lhs_offset,
+        overlap.rhs_offset,
+        overlap.placement.width as usize,
+      );
+
+      for row in 0..overlap.placement.height as usize {
+        let target = (into.y as usize + row) * bounds.width as usize + into.x as usize;
+        let source = (from.y as usize + row) * mask.placement.width as usize + from.x as usize;
+
+        // Each line is drawn black over those before it, `srcover`.
+        for (pixel, &alpha) in layer[target..target + width]
+          .iter_mut()
+          .zip(&mask.alpha[source..source + width])
+        {
+          pixel[0] = alpha.saturating_add(mul_div_255(pixel[0], u8::MAX - alpha));
+        }
+      }
+    }
+
+    let coverage = match self.decoration_blur(shadow) {
+      None => CoverageMask {
+        alpha: layer.into_iter().map(|[alpha]| alpha).collect(),
+        placement: bounds,
+      },
+      Some(blur) => {
+        let outset = blur.outset();
+        let Some(region) = Placement::from_bounds(
+          bounds.left - outset.x as i32,
+          bounds.top - outset.y as i32,
+          bounds.right() + outset.x as i32,
+          bounds.bottom() + outset.y as i32,
+        )
+        .and_then(|grown| placement_overlap(grown, self.canvas.viewport().placement()))
+        .map(|overlap| overlap.placement) else {
+          return;
+        };
+        let Some(blurred) = blur.blur_region(
+          &layer,
+          bounds.width as usize,
+          bounds.height as usize,
+          Rect {
+            left: i64::from(region.left - bounds.left),
+            right: i64::from(region.right() - bounds.left),
+            top: i64::from(region.top - bounds.top),
+            bottom: i64::from(region.bottom() - bounds.top),
+          },
+        ) else {
+          return;
+        };
+
+        CoverageMask {
+          alpha: blurred.into_iter().map(|[alpha]| alpha).collect(),
+          placement: region,
+        }
+      }
+    };
+
+    self.draw_coverage(coverage, shadow.color);
   }
 
   /// Paints `patch` in `color` within the viewport, as `draw_nine` blits it through the clips.
@@ -701,7 +828,7 @@ impl PaintDevice for CanvasDevice<'_> {
 
   fn fill_shape(&mut self, shape: &FillShape, color: Color, transform: Affine) {
     if let Some(shadow) = self.shadow {
-      return self.draw_blurred(shadow, transform, |device, cull| {
+      return self.cast_decoration(shadow, transform, |device, cull| {
         shape_coverage(shape, shape.rule().into(), device, cull)
       });
     }
@@ -742,12 +869,11 @@ impl PaintDevice for CanvasDevice<'_> {
 
   fn stroke_shape(&mut self, shape: &FillShape, stroke: &StrokeStyle, transform: Affine) {
     if let Some(shadow) = self.shadow {
-      return self.draw_shadow_of(
-        shadow,
-        &shape.to_commands(),
-        Style::Stroke(Stroke::from(stroke)),
-        transform,
-      );
+      let style = Style::Stroke(Stroke::from(stroke));
+
+      return self.cast_decoration(shadow, transform, |device, cull| {
+        render_mask(&shape.to_commands(), Some(device), Some(style), Some(cull))
+      });
     }
 
     let coverage = self.coverage(shape, Style::Stroke(Stroke::from(stroke)), transform);
@@ -977,7 +1103,9 @@ impl GlyphDevice for CanvasDevice<'_> {
   }
 
   fn end_shadow(&mut self) {
-    self.shadow = None;
+    if let Some(shadow) = self.shadow.take() {
+      self.paint_decoration_shadow(&shadow);
+    }
   }
 
   fn draw_glyph_run(

@@ -1,22 +1,41 @@
-//! Three box blurs in a row, the Gaussian approximation Skia's
+//! Three box blurs in a row, the Gaussian approximation Skia runs on masks in
 //! [`SkMaskBlurFilter`](https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkMaskBlurFilter.cpp)
-//! runs on masks.
+//! and on images in
+//! [`SkBlurEngine`](https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkBlurEngine.cpp).
 
-use std::f64::consts::PI;
+use std::{f32::consts::PI as SINGLE_PI, f64::consts::PI};
 
-/// Skia's `PlanGauss`: three box passes of `window`, `window`, and `window` or `window + 1`
-/// pixels, scaled by a 32-bit reciprocal of their product.
+/// Three box passes of `window`, `window`, and `window` or `window + 1` pixels, scaled by a
+/// 32-bit reciprocal of their product.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TripleBox {
   widths: [u32; 3],
   border: u32,
   weight: u64,
+  /// What each scaled sum adds before the fraction drops, to round it.
+  bias: u64,
 }
 
 impl TripleBox {
-  /// The boxes `SkMaskBlurFilter` blurs a mask of `sigma` with.
+  /// The boxes `SkMaskBlurFilter`'s `PlanGauss` blurs a mask of `sigma` with.
   pub fn new(sigma: f64) -> Self {
     let window = ((sigma * 3.0 * (2.0 * PI).sqrt() / 4.0 + 0.5).floor() as u32).max(1);
+
+    Self::of_window(window, |_, _| 1 << 31)
+  }
+
+  /// The boxes `SkBlurEngine`'s `ThreeBoxApproxPass` blurs an image of `sigma` with, none where
+  /// its window of one pixel leaves the image as it is. Its sums start from half the divisor,
+  /// `skvx::ScaledDividerU32::half`, rather than rounding the scaled sum.
+  pub(crate) fn of_image_filter(sigma: f32) -> Option<Self> {
+    let window = box_blur_window(sigma);
+
+    (window > 1).then(|| Self::of_window(window, |divisor, weight| divisor.div_ceil(2) * weight))
+  }
+
+  /// The boxes of `window`, whose scaled sums add what `bias` makes of the divisor and its
+  /// reciprocal.
+  fn of_window(window: u32, bias: impl FnOnce(u64, u64) -> u64) -> Self {
     let odd = window & 1 == 1;
     let border = if odd {
       3 * ((window - 1) / 2)
@@ -24,11 +43,13 @@ impl TripleBox {
       3 * (window / 2) - 1
     };
     let divisor = u64::from(window).pow(3) + if odd { 0 } else { u64::from(window).pow(2) };
+    let weight = (1.0 / divisor as f64 * (1u64 << 32) as f64).round() as u64;
 
     Self {
       widths: [window, window, if odd { window } else { window + 1 }],
       border,
-      weight: (1.0 / divisor as f64 * (1u64 << 32) as f64).round() as u64,
+      weight,
+      bias: bias(divisor, weight),
     }
   }
 
@@ -81,7 +102,12 @@ impl TripleBox {
     for (index, value) in out.iter_mut().enumerate() {
       let sum = sums[index + 2 * self.border as usize];
 
-      *value = ((self.weight * u64::from(sum) + (1 << 31)) >> 32) as u8;
+      *value = ((self.weight * u64::from(sum) + self.bias) >> 32) as u8;
     }
   }
+}
+
+/// `SkBlurEngine::BoxBlurWindow` in single precision, as Skia computes it.
+fn box_blur_window(sigma: f32) -> u32 {
+  ((sigma * 3.0 * (2.0 * SINGLE_PI).sqrt() / 4.0 + 0.5).floor() as u32).max(1)
 }
