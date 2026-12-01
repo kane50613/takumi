@@ -9,7 +9,7 @@ use super::{
   DrawTarget, MASK_RUN, MaskSamplingOptions, MaskView, OverlayOptions, PaintSource,
   SamplingOptions, composite,
   composite::PixelSampler,
-  mask::{MaskRow, render_cached_mask},
+  mask::render_cached_mask,
   paint_source::{RowSource, ScaledRows},
 };
 use crate::{
@@ -106,26 +106,6 @@ impl OverlayBounds {
       y_max: clipped.bottom(),
     })
   }
-}
-
-#[inline(always)]
-pub(crate) fn apply_mask_row(
-  src: [u8; 4],
-  row: Option<MaskRow<'_>>,
-  offset: usize,
-) -> Option<[u8; 4]> {
-  let Some(row) = row else {
-    return Some(src);
-  };
-  let alpha = row.alpha_at_offset(offset);
-  if alpha == 0 {
-    return None;
-  }
-  let src = scale_premultiplied_pixel(src, alpha);
-  if src[3] == 0 {
-    return None;
-  }
-  Some(src)
 }
 
 fn blit_sampled_paint_source_translation(
