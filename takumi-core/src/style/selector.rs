@@ -3451,7 +3451,6 @@ mod tests {
         @property --wide { syntax: "inherit"; inherits: false; initial-value: inherit }
         @property --var { syntax: "<length>"; inherits: false; initial-value: var(--fallback) }
         @property --em { syntax: "<length>"; inherits: false; initial-value: 1em }
-        @property --vw { syntax: "<length>"; inherits: false; initial-value: 10vw }
         @property --off { syntax: "<length>"; inherits: false; initial-value: red }
         @property --bare { syntax: <length>; inherits: false; initial-value: 1px }
         @property --escaped { syntax: "\3c length\3e"; inherits: false; initial-value: 2px }
@@ -3465,6 +3464,21 @@ mod tests {
       .collect();
 
     assert_eq!(kept, [("--escaped", Some("2px")), ("--kept", Some("1in"))]);
+  }
+
+  /// Viewport units read only the viewport, so an initial value in them computes without the
+  /// element, as Chromium's `CSSNumericLiteralValue::IsComputationallyIndependent` has it and
+  /// WPT's `at-property-viewport-units.html` expects.
+  #[test]
+  fn test_property_rule_keeps_a_viewport_initial_value() {
+    let sheet = parse_stylesheet_loosy(
+      r#"@property --vw { syntax: "<length>"; inherits: false; initial-value: 10vw }"#,
+    );
+
+    assert_eq!(
+      sheet.property_rules[0].initial_value.as_deref(),
+      Some("10vw")
+    );
   }
 
   #[test]
