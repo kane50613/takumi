@@ -12,7 +12,7 @@ use std::{array, mem};
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
-use crate::geometry::{Placement, Point, Size};
+use crate::geometry::Point;
 
 /// Smallest sigma that blurs, Skia's `SkBlurEngine::IsEffectivelyIdentity`.
 pub const MIN_SIGMA: f32 = 0.03;
@@ -66,45 +66,6 @@ pub fn blur_alpha(alpha: &mut [u8], width: usize, height: usize, sigma: f32) {
   );
 }
 
-/// The pixels of `region` that [`blur_alpha`] leaves of `mask` at `mask_at`, blurring nothing else.
-#[inline]
-pub fn blur_alpha_region(
-  mask: &[u8],
-  mask_at: Placement,
-  image: Size<u32>,
-  region: Placement,
-  sigma: f32,
-) -> Vec<u8> {
-  let mut pixels = vec![[0u8; 1]; region.width as usize * region.height as usize];
-
-  if mask.len() != mask_at.width as usize * mask_at.height as usize {
-    return pixels.into_flattened();
-  }
-
-  let image = spans(Placement {
-    left: 0,
-    top: 0,
-    width: image.width,
-    height: image.height,
-  });
-  let region = spans(region);
-  let reach = reach(sigma).ceil() as i64;
-  // The image clips the mask, as it would once drawn into it, and no pixel past the blur's reach
-  // of the region touches it.
-  let footprint = intersect(image, region.map(|span| span.grow(reach)));
-  let Some(source) = Image::new(mask.as_chunks::<1>().0, spans(mask_at)).within(footprint) else {
-    return pixels.into_flattened();
-  };
-  let blur = Blur::new(
-    Point { x: sigma, y: sigma },
-    source.spans,
-    intersect(region, image),
-  );
-
-  blur.run(source, &mut pixels, region);
-  pixels.into_flattened()
-}
-
 /// Blurs `width` × `height` pixels of `N` channels in place with a sigma for each axis.
 #[inline(always)]
 fn blur_in_place<const N: usize>(
@@ -145,24 +106,6 @@ impl<'a, const N: usize> Image<'a, N> {
       spans,
       stride: spans[0].len(),
     }
-  }
-
-  /// The part of the image inside `rect`, if any.
-  fn within(self, rect: [Span; 2]) -> Option<Self> {
-    let spans = intersect(self.spans, rect);
-
-    if spans.iter().any(|span| span.is_empty()) {
-      return None;
-    }
-
-    let offset = (spans[1].0 - self.spans[1].0) as usize * self.stride
-      + (spans[0].0 - self.spans[0].0) as usize;
-
-    Some(Self {
-      pixels: &self.pixels[offset..],
-      spans,
-      stride: self.stride,
-    })
   }
 
   /// Row `y`, if the image has it.
@@ -358,7 +301,7 @@ impl Pass {
 /// Rows of a pass a thread computes at once.
 const BAND_ROWS: usize = 64;
 
-/// Smallest pass, in channels, worth spreading across threads; a glyph's shadow mask stays on one.
+/// Smallest pass, in channels, worth spreading across threads. A smaller one stays on one thread.
 const PARALLEL_CHANNELS: usize = 1 << 18;
 
 /// Runs `work` on each item with scratch state from `init`, across threads when `parallel` and
@@ -774,20 +717,6 @@ impl Span {
   }
 }
 
-/// The columns and rows of `placement`.
-fn spans(placement: Placement) -> [Span; 2] {
-  let span = |start: i32, len: u32| Span::new(start.into(), i64::from(start) + i64::from(len));
-
-  [
-    span(placement.left, placement.width),
-    span(placement.top, placement.height),
-  ]
-}
-
-fn intersect(a: [Span; 2], b: [Span; 2]) -> [Span; 2] {
-  [a[0].intersect(b[0]), a[1].intersect(b[1])]
-}
-
 /// One axis of a blur.
 struct Axis {
   halvings: usize,
@@ -890,10 +819,7 @@ impl Layout {
 
 #[cfg(test)]
 mod tests {
-  use super::{
-    Axis, Layout, Placement, Point, Size, Span, blur_alpha, blur_alpha_region, blur_rgba,
-    blur_rgba_axes, reach, spans,
-  };
+  use super::{Axis, Layout, Point, Span, blur_alpha, blur_rgba, blur_rgba_axes, reach};
 
   #[test]
   fn dimensions_whose_product_overflows_leave_the_pixels_alone() {
@@ -1036,100 +962,11 @@ mod tests {
     assert!(pixels[4][3] > pixels[3][3]);
   }
 
-  /// A mask that does not fill its placement blurs to a transparent region, as `blur` leaves
-  /// pixels of the wrong length alone.
-  #[test]
-  fn a_short_mask_blurs_to_a_transparent_region() {
-    let mask_at = Placement {
-      left: 2,
-      top: 2,
-      width: 4,
-      height: 4,
-    };
-    let region = Placement {
-      left: 0,
-      top: 0,
-      width: 8,
-      height: 8,
-    };
-    let image = Size {
-      width: 8,
-      height: 8,
-    };
-
-    for sigma in [2.0, 200.0] {
-      assert_eq!(
-        blur_alpha_region(&[255; 3], mask_at, image, region, sigma),
-        [0; 64]
-      );
-    }
-  }
-
-  /// A mask beside the image on one axis and across it on the other blurs to a transparent region.
-  #[test]
-  fn a_mask_beside_the_image_blurs_to_a_transparent_region() {
-    let image = Size {
-      width: 8,
-      height: 8,
-    };
-    let region = Placement {
-      left: 0,
-      top: 0,
-      width: 8,
-      height: 8,
-    };
-
-    for (left, top) in [(9, 2), (2, 9), (-3, 2), (2, -3)] {
-      let mask_at = Placement {
-        left,
-        top,
-        width: 1,
-        height: 1,
-      };
-
-      assert_eq!(
-        blur_alpha_region(&[255], mask_at, image, region, 2.0),
-        [0; 64],
-        "mask at ({left}, {top})"
-      );
-    }
-  }
-
-  #[test]
-  fn a_placement_past_i32_keeps_its_far_edge() {
-    let wide = Placement {
-      left: 0,
-      top: -5,
-      width: 1 << 31,
-      height: u32::MAX,
-    };
-
-    assert_eq!(
-      spans(wide),
-      [Span(0, 1 << 31), Span(-5, i64::from(u32::MAX) - 5)]
-    );
-  }
-
   #[test]
   fn a_sigma_past_any_image_blurs_without_overflow() {
-    let at = Placement {
-      left: 0,
-      top: 0,
-      width: 4,
-      height: 4,
-    };
-    let blurred = blur_alpha_region(
-      &[255; 16],
-      at,
-      Size {
-        width: 4,
-        height: 4,
-      },
-      at,
-      1e30,
-    );
+    let mut alpha = [255; 16];
 
-    assert_eq!(blurred.len(), 16);
+    blur_alpha(&mut alpha, 4, 4, 1e30);
   }
 
   /// An image filter blurs no wider than Skia's `SkBlurImageFilter` lets it.
@@ -1146,177 +983,5 @@ mod tests {
 
     assert!(blurred(1000.0) == blurred(532.0));
     assert!(blurred(500.0) != blurred(532.0));
-  }
-
-  /// The coverage of a box with rounded corners, antialiased, as a shadow's mask is.
-  fn rounded_box(width: u32, height: u32, radius: f32) -> Vec<u8> {
-    (0..height)
-      .flat_map(|row| (0..width).map(move |column| (column, row)))
-      .map(|(column, row)| {
-        let (x, y) = (column as f32 + 0.5, row as f32 + 0.5);
-        let inside_x = (radius - x).max(x - (width as f32 - radius)).max(0.0);
-        let inside_y = (radius - y).max(y - (height as f32 - radius)).max(0.0);
-        let distance = (inside_x * inside_x + inside_y * inside_y).sqrt();
-
-        ((radius - distance + 0.5).clamp(0.0, 1.0) * 255.0) as u8
-      })
-      .collect()
-  }
-
-  /// The pixels of `region` that blurring the whole `image` with `mask` at `mask_at` leaves.
-  fn whole_image_region(
-    mask: &[u8],
-    mask_at: Placement,
-    image: Size<u32>,
-    region: Placement,
-    sigma: f32,
-  ) -> Vec<u8> {
-    let mut whole = vec![0u8; (image.width * image.height) as usize];
-
-    for (row, source) in mask.chunks_exact(mask_at.width as usize).enumerate() {
-      let top = mask_at.top + row as i32;
-
-      if !(0..image.height as i32).contains(&top) {
-        continue;
-      }
-      for (column, value) in source.iter().enumerate() {
-        let left = mask_at.left + column as i32;
-
-        if (0..image.width as i32).contains(&left) {
-          whole[top as usize * image.width as usize + left as usize] = *value;
-        }
-      }
-    }
-    blur_alpha(
-      &mut whole,
-      image.width as usize,
-      image.height as usize,
-      sigma,
-    );
-
-    (region.top..region.bottom())
-      .flat_map(|row| {
-        let start = row as usize * image.width as usize + region.left as usize;
-
-        whole[start..start + region.width as usize].iter().copied()
-      })
-      .collect()
-  }
-
-  /// A box's mask blurs to the pixels the whole image blurs to, whichever part the region reaches.
-  #[test]
-  fn a_box_region_blurs_as_the_whole_image_does() {
-    for (width, height, radius) in [
-      (300, 220, 0.0),
-      (300, 220, 24.0),
-      (411, 97, 40.0),
-      (64, 400, 9.0),
-      (173, 181, 3.5),
-    ] {
-      let mask = rounded_box(width, height, radius);
-
-      for sigma in [0.6, 2.0, 7.5, 12.5, 30.0] {
-        let reach = (3.0_f32 * sigma).ceil() as u32 + 4;
-        let image = Size {
-          width: width + 2 * reach + 11,
-          height: height + 2 * reach + 9,
-        };
-        let mask_at = Placement {
-          left: reach as i32 + 6,
-          top: reach as i32 + 4,
-          width,
-          height,
-        };
-        let regions = [
-          (0, 0, image.width, image.height),
-          (0, 0, image.width / 2 + 3, image.height),
-          (
-            mask_at.left as u32 + width / 3,
-            mask_at.top as u32 + height / 3,
-            width / 3,
-            height / 3,
-          ),
-          (0, image.height / 2 - 2, image.width, 5),
-          (image.width / 2 - 2, 0, 5, image.height),
-          (image.width - 40, image.height - 30, 40, 30),
-        ];
-
-        for (left, top, region_width, region_height) in regions {
-          let region = Placement {
-            left: left as i32,
-            top: top as i32,
-            width: region_width,
-            height: region_height,
-          };
-
-          assert_eq!(
-            blur_alpha_region(&mask, mask_at, image, region, sigma),
-            whole_image_region(&mask, mask_at, image, region, sigma),
-            "box {width}x{height} radius {radius} sigma {sigma} region {region:?}"
-          );
-        }
-      }
-    }
-  }
-
-  /// A region blurs to the pixels the whole image blurs to, for any sigma and a mask the image
-  /// clips.
-  #[test]
-  fn a_region_blurs_as_the_whole_image_does() {
-    let image = Size {
-      width: 360,
-      height: 280,
-    };
-    let regions = [
-      Placement {
-        left: 0,
-        top: 0,
-        width: 360,
-        height: 280,
-      },
-      Placement {
-        left: 17,
-        top: 203,
-        width: 150,
-        height: 77,
-      },
-      Placement {
-        left: 330,
-        top: 3,
-        width: 30,
-        height: 40,
-      },
-    ];
-
-    for mask_at in [
-      Placement {
-        left: 90,
-        top: 70,
-        width: 113,
-        height: 61,
-      },
-      Placement {
-        left: -40,
-        top: 250,
-        width: 113,
-        height: 61,
-      },
-    ] {
-      let mask: Vec<u8> = (0..mask_at.width * mask_at.height)
-        .map(|index| (index.wrapping_mul(2_654_435_761) >> 13) as u8)
-        .collect();
-
-      for sigma in [
-        -1e30, -50.0, 0.0, 0.02, 0.5, 1.7, 3.0, 11.0, 40.0, 134.0, 190.0, 400.0,
-      ] {
-        for region in regions {
-          assert_eq!(
-            blur_alpha_region(&mask, mask_at, image, region, sigma),
-            whole_image_region(&mask, mask_at, image, region, sigma),
-            "mask {mask_at:?} sigma {sigma} region {region:?}"
-          );
-        }
-      }
-    }
   }
 }

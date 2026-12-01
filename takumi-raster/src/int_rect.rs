@@ -2,6 +2,8 @@
 
 use takumi_core::geometry::{Rect, Size};
 
+use crate::Placement;
+
 /// A rect of whole pixels, with its far edges exclusive.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) struct IntRect {
@@ -59,6 +61,16 @@ impl IntRect {
     )
   }
 
+  /// `SkRect::roundIn`: the pixels `rect` covers whole, none where it covers none.
+  pub(crate) fn round_in(rect: Rect<f32>) -> Option<Self> {
+    Self::checked_from_edges(
+      rect.left.ceil() as i32,
+      rect.top.ceil() as i32,
+      rect.right.floor() as i32,
+      rect.bottom.floor() as i32,
+    )
+  }
+
   /// The distance between the left and right edges.
   pub(crate) fn width(&self) -> u32 {
     self.right.abs_diff(self.left)
@@ -72,6 +84,21 @@ impl IntRect {
   /// The width and height.
   pub(crate) fn size(&self) -> Size<u32> {
     Size::new(self.width(), self.height())
+  }
+
+  /// The rect grown by `by` on every side.
+  pub(crate) fn outset(&self, by: i32) -> Self {
+    Self {
+      left: self.left - by,
+      top: self.top - by,
+      right: self.right + by,
+      bottom: self.bottom + by,
+    }
+  }
+
+  /// The same pixels as a placement, none where the rect is empty.
+  pub(crate) fn placement(&self) -> Option<Placement> {
+    Placement::from_bounds(self.left, self.top, self.right, self.bottom)
   }
 
   /// The pixels both rects cover, none when there are none.
