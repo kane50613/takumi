@@ -1,8 +1,8 @@
 //! Skia's `SkIRect`: the whole pixels a raster draw touches.
 
-#[cfg(any(feature = "svg", test))]
-use takumi_core::geometry::Rect;
-use takumi_core::geometry::Size;
+use takumi_core::geometry::{Rect, Size};
+
+use crate::Placement;
 
 /// A rect of whole pixels, with its far edges exclusive.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -48,7 +48,6 @@ impl IntRect {
   }
 
   /// `SkRect::roundOut`: the pixels `rect` touches, at least one each way.
-  #[cfg(any(feature = "svg", test))]
   pub(crate) fn round_out(rect: Rect<f32>) -> Option<Self> {
     let left = rect.left.floor() as i32;
     let top = rect.top.floor() as i32;
@@ -60,6 +59,16 @@ impl IntRect {
       top,
       right.saturating_sub(left).max(1) as u32,
       bottom.saturating_sub(top).max(1) as u32,
+    )
+  }
+
+  /// `SkRect::roundIn`: the pixels `rect` covers whole, none where it covers none.
+  pub(crate) fn round_in(rect: Rect<f32>) -> Option<Self> {
+    Self::checked_from_edges(
+      rect.left.ceil() as i32,
+      rect.top.ceil() as i32,
+      rect.right.floor() as i32,
+      rect.bottom.floor() as i32,
     )
   }
 
@@ -76,6 +85,21 @@ impl IntRect {
   /// The width and height.
   pub(crate) fn size(&self) -> Size<u32> {
     Size::new(self.width(), self.height())
+  }
+
+  /// The rect grown by `by` on every side.
+  pub(crate) fn outset(&self, by: i32) -> Self {
+    Self {
+      left: self.left - by,
+      top: self.top - by,
+      right: self.right + by,
+      bottom: self.bottom + by,
+    }
+  }
+
+  /// The same pixels as a placement, none where the rect is empty.
+  pub(crate) fn placement(&self) -> Option<Placement> {
+    Placement::from_bounds(self.left, self.top, self.right, self.bottom)
   }
 
   /// The pixels both rects cover, none when there are none.

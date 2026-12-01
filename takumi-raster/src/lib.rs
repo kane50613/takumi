@@ -46,6 +46,7 @@ mod gradient;
 mod image_drawing;
 pub(crate) mod inline_drawing;
 mod int_rect;
+mod mask_filter;
 mod matrix;
 mod node_paint;
 mod palette;
