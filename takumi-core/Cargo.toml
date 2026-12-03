@@ -61,6 +61,10 @@ features = ["rc"]
 workspace = true
 features = ["png", "jpeg", "webp", "gif"]
 
+[dependencies.fdeflate]
+workspace = true
+optional = true
+
 [dependencies.png]
 workspace = true
 optional = true
@@ -115,7 +119,7 @@ html-svg-nodes = ["svg"]
 # Rasterizing an SVG: the filter pipeline and `SvgSource::rasterize_cached`. A backend that does not rasterize goes without.
 svg-raster = ["svg"]
 woff2 = ["dep:wuff", "wuff/brotli"]
-woff = ["dep:wuff", "wuff/z"]
+woff = ["dep:fdeflate"]
 rayon = ["dep:rayon"]
 # The paint tree: what the backends paint, as data. Off by default; `takumi-paint` turns it on.
 paint-tree = []
@@ -127,6 +131,7 @@ font-face = []
 fragmentation = []
 
 [dev-dependencies]
+flate2.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies.unicode-bidi]

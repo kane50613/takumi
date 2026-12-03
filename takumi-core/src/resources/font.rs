@@ -486,10 +486,14 @@ pub struct FontsSnapshot(Fonts);
 
 #[cfg(feature = "font-face")]
 mod font_face_set;
+#[cfg(feature = "woff")]
+mod woff;
 #[cfg(feature = "font-face")]
 use font_face_set::FontFile;
 #[cfg(feature = "font-face")]
 pub(crate) use font_face_set::{DocumentKey, DocumentRegistries};
+#[cfg(feature = "woff")]
+use woff::Woff;
 
 impl Deref for FontsSnapshot {
   type Target = Fonts;
@@ -1058,9 +1062,9 @@ impl FontBytes<'_> {
         wuff::decompress_woff2(self.as_ref()).map_err(|e| FontError::Woff(Box::new(e)))
       }
       #[cfg(feature = "woff")]
-      FontFormat::Woff => {
-        wuff::decompress_woff1(self.as_ref()).map_err(|e| FontError::Woff(Box::new(e)))
-      }
+      FontFormat::Woff => Woff::parse(self.as_ref())
+        .and_then(Woff::into_sfnt)
+        .map_err(|e| FontError::Woff(Box::new(e))),
     }
   }
 }
