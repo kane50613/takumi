@@ -225,7 +225,6 @@ fn read_u16(bytes: &[u8], at: usize) -> Result<u16, WoffError> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
   use std::{fs, io::Write, path::Path};
 
