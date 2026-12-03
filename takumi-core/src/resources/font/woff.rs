@@ -1,6 +1,7 @@
 //! WOFF 1.0 decoding into the sfnt it wraps, per <https://www.w3.org/TR/WOFF/>. Lenient where the
-//! spec requires rejection: overlapping or unaligned tables, duplicate tags, and a wrong
-//! `totalSfntSize` still decode, and the sfnt's `checksumAdjustment` is left as the font had it.
+//! spec requires rejection: unaligned tables, duplicate tags, a wrong `totalSfntSize`, and
+//! overlapping tables whose compressed lengths still fit in the file all decode, and the sfnt's
+//! `checksumAdjustment` is left as the font had it.
 
 use fdeflate::Decompressor;
 use thiserror::Error;
@@ -73,7 +74,7 @@ impl WoffTable {
   }
 }
 
-/// A WOFF 1.0 file whose table directory fits its data and decodes to at most 128 MiB.
+/// A WOFF 1.0 file whose tables fit its data and decode to at most 1032 times its size and 128 MiB.
 pub(crate) struct Woff<'a> {
   data: &'a [u8],
   flavor: [u8; 4],
@@ -106,6 +107,16 @@ impl<'a> Woff<'a> {
 
     for table in &tables {
       table.check(data.len())?;
+    }
+
+    // Overlapping tables would otherwise each expand the same compressed bytes.
+    if tables
+      .iter()
+      .map(|table| u64::from(table.compressed_len))
+      .sum::<u64>()
+      > data.len() as u64
+    {
+      return Err(WoffError::TooLarge);
     }
 
     tables.sort_unstable_by_key(|table| table.tag);
@@ -333,6 +344,32 @@ mod tests {
       0x00, 0x94, 0x8a, 0x8d, 0xff, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x77, 0x4f, 0x46, 0x34,
       0x00, 0x00,
     ];
+
+    assert!(matches!(Woff::parse(&woff), Err(WoffError::TooLarge)));
+  }
+
+  #[test]
+  fn rejects_tables_that_expand_the_same_compressed_bytes() {
+    let tables = 3;
+    let data_start = HEADER_LEN + TABLE_ENTRY_LEN * tables;
+    let compressed_len = 100;
+    let len = data_start + compressed_len;
+    let mut woff = Vec::new();
+
+    woff.extend(b"wOFF\0\x01\0\0");
+    woff.extend((len as u32).to_be_bytes());
+    woff.extend((tables as u16).to_be_bytes());
+    woff.extend([0; 30]);
+
+    for tag in [*b"cmap", *b"glyf", *b"head"] {
+      woff.extend(tag);
+      woff.extend((data_start as u32).to_be_bytes());
+      woff.extend((compressed_len as u32).to_be_bytes());
+      woff.extend((compressed_len as u32 * 1032).to_be_bytes());
+      woff.extend([0; 4]);
+    }
+
+    woff.resize(len, 0);
 
     assert!(matches!(Woff::parse(&woff), Err(WoffError::TooLarge)));
   }
