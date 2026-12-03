@@ -1872,6 +1872,8 @@ dependencies = [
  "color",
  "cssparser",
  "data-url",
+ "fdeflate",
+ "flate2",
  "gif",
  "harfrust",
  "icu_casemap",
@@ -2367,7 +2369,6 @@ checksum = "f6a992b57b3d1ee972b2e3fd9225e44793104d49818836dd812d5459187712dd"
 dependencies = [
  "brotli-decompressor",
  "bytes",
- "flate2",
 ]
 
 [[package]]

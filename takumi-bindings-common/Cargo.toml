@@ -16,7 +16,7 @@ workspace = true
 [dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["woff2", "font-face"]
+features = ["woff2", "woff", "font-face"]
 
 [dependencies.takumi-raster]
 path = "../takumi-raster"
