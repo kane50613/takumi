@@ -95,6 +95,16 @@ impl<'a> Woff<'a> {
       return Err(WoffError::Malformed);
     }
 
+    // The metadata and private blocks, which decoding drops but the spec still bounds.
+    for at in [24, 36] {
+      let offset = u64::from(read_u32(data, at)?);
+      let len = u64::from(read_u32(data, at + 4)?);
+
+      if len != 0 && offset + len > data.len() as u64 {
+        return Err(WoffError::Malformed);
+      }
+    }
+
     let directory = data
       .get(HEADER_LEN..HEADER_LEN + TABLE_ENTRY_LEN * num_tables)
       .ok_or(WoffError::Malformed)?;
@@ -371,6 +381,17 @@ mod tests {
     woff.resize(len, 0);
 
     assert!(matches!(Woff::parse(&woff), Err(WoffError::TooLarge)));
+  }
+
+  #[test]
+  fn rejects_a_metadata_block_past_the_file() {
+    let mut woff = encode(&geist(), true);
+    let metadata_offset = (woff.len() - 4) as u32;
+
+    woff[24..28].copy_from_slice(&metadata_offset.to_be_bytes());
+    woff[28..32].copy_from_slice(&100u32.to_be_bytes());
+
+    assert!(matches!(Woff::parse(&woff), Err(WoffError::Malformed)));
   }
 
   #[test]
