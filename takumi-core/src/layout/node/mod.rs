@@ -26,7 +26,7 @@ use crate::{
   },
   style::{
     Direction, IgnoredDeclaration, Lang, LangAttribute, Style, StyleDeclaration, TailwindValues,
-    ToCss, TwRule, tw::TailwindCache,
+    TextAlign, ToCss, TwRule, tw::TailwindCache,
   },
   viewport::Viewport,
 };
@@ -677,6 +677,10 @@ impl Node {
 
     self.push_image_size_preset(&mut preset);
 
+    let centered_table_header = self
+      .tag_name()
+      .is_some_and(|tag| tag.eq_ignore_ascii_case("th"))
+      && preset.as_deref().and_then(Style::declared_text_align) == Some(TextAlign::Center);
     let mut inline = self.metadata.style.take();
 
     if let Some(inline) = &mut inline {
@@ -684,6 +688,7 @@ impl Node {
     }
 
     NodeStyleLayers {
+      centered_table_header,
       preset,
       presentation: self.metadata.presentation.take(),
       inline,
@@ -810,6 +815,10 @@ impl Node {
 /// Style layers contributed by a node before cascade/inheritance assembly.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct NodeStyleLayers {
+  /// Whether the element is a `th` whose preset centers it, as Blink's
+  /// `th { text-align: -internal-center }`. Approximate: a preset's `center` stands in for
+  /// `-internal-center`, so a custom preset that means `center` gets the parent's value too.
+  pub(crate) centered_table_header: bool,
   /// UA/default style preset for the element.
   pub(crate) preset: Option<Arc<Style>>,
   /// Presentation attributes, which author rules outrank.
@@ -825,7 +834,8 @@ impl NodeStyleLayers {
   /// Whether nothing but the preset and its tag's bidi isolation style the element beyond its
   /// matched rules.
   pub(crate) fn is_preset_only(&self) -> bool {
-    self.presentation.is_none()
+    !self.centered_table_header
+      && self.presentation.is_none()
       && self.inline.is_none()
       // A valid `dir` also sets `direction`, so `isolate` alone comes from the tag, which
       // `MatchedStyleKey` holds.

@@ -2455,3 +2455,20 @@ fn a_css_wide_keyword_is_one_only_as_the_whole_value() {
     )]
   );
 }
+
+#[test]
+fn declared_text_align_stops_at_a_later_var() {
+  let declared =
+    |css: &str| Style::from(StyleDeclarationBlock::parse_loosy(css)).declared_text_align();
+
+  assert_eq!(declared("text-align: center"), Some(TextAlign::Center));
+  assert_eq!(
+    declared("text-align: center; color: var(--ink)"),
+    Some(TextAlign::Center)
+  );
+  assert_eq!(
+    declared("text-align: center; text-align: var(--align, left)"),
+    None
+  );
+  assert_eq!(declared("text-align: center; text-align: inherit"), None);
+}

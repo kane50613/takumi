@@ -2873,6 +2873,32 @@ impl ComputedStyle {
   }
 }
 
+impl Style {
+  /// The keyword its last `text-align` declaration sets, none when that declaration is a CSS-wide
+  /// keyword or waits for `var()`.
+  pub(crate) fn declared_text_align(&self) -> Option<TextAlign> {
+    self
+      .declarations
+      .declarations
+      .iter()
+      .rev()
+      .find_map(|declaration| match declaration {
+        StyleDeclaration::TextAlign(text_align) => Some(Some(*text_align)),
+        StyleDeclaration::CssWideKeyword(LonghandId::TextAlign, _) => Some(None),
+        declaration => declaration
+          .deferred()
+          .is_some_and(|deferred| {
+            deferred
+              .property
+              .target_longhands()
+              .contains(&LonghandId::TextAlign)
+          })
+          .then_some(None),
+      })
+      .flatten()
+  }
+}
+
 /// Declares each custom property its winning declaration among `declarations` in cascade order,
 /// a revert keyword rolling back to the weaker one it names, or the value `rolled_back` gives it,
 /// and returns their names.
