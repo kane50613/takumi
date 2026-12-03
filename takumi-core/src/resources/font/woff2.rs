@@ -117,22 +117,29 @@ impl<'a> Woff2<'a> {
       [metadata, private_data],
     )?;
 
-    let stream_len: u64 = tables.iter().map(|table| u64::from(table.stream_len)).sum();
-    let sfnt_len: u64 = tables
+    let woff2 = Self {
+      collection,
+      fonts,
+      tables,
+      compressed,
+    };
+    let stream_len: u64 = woff2
+      .tables
       .iter()
-      .map(|table| u64::from(table.original_len).next_multiple_of(4))
+      .map(|table| u64::from(table.stream_len))
       .sum();
+    let sfnt_len: u64 = woff2.headers_len()
+      + woff2
+        .tables
+        .iter()
+        .map(|table| u64::from(table.original_len).next_multiple_of(4))
+        .sum::<u64>();
 
     if stream_len.max(sfnt_len) > MAX_SFNT_LEN.min(data.len() as u64 * MAX_COMPRESSION_RATIO) {
       return Err(TooLarge);
     }
 
-    Ok(Self {
-      collection,
-      fonts,
-      tables,
-      compressed,
-    })
+    Ok(woff2)
   }
 
   pub(crate) fn into_sfnt(self) -> Result<Vec<u8>, Woff2Error> {
@@ -184,7 +191,10 @@ impl<'a> Woff2<'a> {
           *capacity = (*capacity * 2).max(1024);
         }
 
-        sfnt.resize(layout.total_len()?, 0);
+        let len = layout.total_len()?;
+
+        sfnt.reserve_exact(len - sfnt.len());
+        sfnt.resize(len, 0);
 
         match layout.rebuild_glyph_tables(&transformed, &mut sfnt[layout.fixed_end..]) {
           Err(TooLarge) => {}
@@ -195,14 +205,20 @@ impl<'a> Woff2<'a> {
     };
     let x_mins = layout.close_gaps(&mut sfnt, rebuilt);
 
-    for hmtx in (0..self.tables.len())
-      .filter(|&index| self.tables[index].transformed && &self.tables[index].tag == b"hmtx")
-    {
-      let font = self
-        .fonts
-        .iter()
-        .find(|font| font.tables.contains(&hmtx))
-        .ok_or(Malformed)?;
+    let mut rebuilt_hmtx = vec![false; self.tables.len()];
+
+    for font in &self.fonts {
+      let Some(hmtx) = font
+        .find(&self.tables, b"hmtx")
+        .filter(|&hmtx| self.tables[hmtx].transformed)
+      else {
+        continue;
+      };
+
+      if mem::replace(&mut rebuilt_hmtx[hmtx], true) {
+        continue;
+      }
+
       let hhea = font.find(&self.tables, b"hhea").ok_or(Malformed)?;
       let glyf = font.find(&self.tables, b"glyf").ok_or(Malformed)?;
       let num_h_metrics = u16::from_be_bytes([
@@ -216,6 +232,13 @@ impl<'a> Woff2<'a> {
         &x_mins[glyf],
         &mut sfnt[layout.offsets[hmtx]..][..layout.lengths[hmtx]],
       )?;
+    }
+
+    // A transformed `hmtx` no font uses has no `glyf` to rebuild it from.
+    if (0..self.tables.len()).any(|index| {
+      self.tables[index].transformed && &self.tables[index].tag == b"hmtx" && !rebuilt_hmtx[index]
+    }) {
+      return Err(Malformed);
     }
 
     self.write_directories(&mut sfnt, &layout);
@@ -232,6 +255,8 @@ impl<'a> Woff2<'a> {
   /// order.
   fn glyph_tables(&self) -> Result<Vec<GlyphTables>, Woff2Error> {
     let mut pairs: Vec<GlyphTables> = Vec::new();
+    // The `loca` of each paired `glyf`, and the `glyf` of each paired `loca`.
+    let mut partners: Vec<Option<usize>> = vec![None; self.tables.len()];
 
     // Shorter `head` and `hhea` tables lack the fields this decoder writes and reads.
     let too_short = |table: &Table| match &table.tag {
@@ -274,13 +299,14 @@ impl<'a> Woff2<'a> {
         continue;
       }
 
-      match pairs
-        .iter()
-        .find(|pair| pair.glyf == glyf || pair.loca == loca)
-      {
-        Some(pair) if pair.glyf != glyf || pair.loca != loca => return Err(Malformed),
-        Some(_) => {}
-        None => pairs.push(GlyphTables { glyf, loca }),
+      match (partners[glyf], partners[loca]) {
+        (None, None) => {
+          partners[glyf] = Some(loca);
+          partners[loca] = Some(glyf);
+          pairs.push(GlyphTables { glyf, loca });
+        }
+        (Some(paired_loca), Some(paired_glyf)) if paired_loca == loca && paired_glyf == glyf => {}
+        _ => return Err(Malformed),
       }
     }
 
@@ -297,14 +323,27 @@ impl<'a> Woff2<'a> {
     }
   }
 
+  /// The length of the TTC header and every font's table directory, which can pass `u32` in a
+  /// collection.
+  fn headers_len(&self) -> u64 {
+    self.collection_header_len() as u64
+      + self
+        .fonts
+        .iter()
+        .map(|font| (SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * font.tables.len()) as u64)
+        .sum::<u64>()
+  }
+
   /// Places each table that keeps its original length after the headers, in tag order, then
   /// sets aside each rebuilt `loca` and `glyf`, `glyf` with room for its original length.
   fn layout(&self, pairs: Vec<GlyphTables>) -> Layout {
-    let rebuilt = |index: usize| {
-      pairs
-        .iter()
-        .any(|pair| pair.glyf == index || pair.loca == index)
-    };
+    let mut rebuilt = vec![false; self.tables.len()];
+
+    for pair in &pairs {
+      rebuilt[pair.glyf] = true;
+      rebuilt[pair.loca] = true;
+    }
+
     let mut offsets = vec![0; self.tables.len()];
     let lengths: Vec<usize> = self
       .tables
@@ -312,14 +351,9 @@ impl<'a> Woff2<'a> {
       .map(|table| table.original_len as usize)
       .collect();
     let mut order: Vec<usize> = (0..self.tables.len())
-      .filter(|&index| !rebuilt(index))
+      .filter(|&index| !rebuilt[index])
       .collect();
-    let mut end = self.collection_header_len()
-      + self
-        .fonts
-        .iter()
-        .map(|font| SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * font.tables.len())
-        .sum::<usize>();
+    let mut end = self.headers_len() as usize;
 
     order.sort_unstable_by_key(|&index| self.tables[index].tag);
 
@@ -645,10 +679,11 @@ impl Layout {
         let loca_room = self.loca_room(pair);
         let (region, rest) = mem::take(&mut out).split_at_mut(loca_room + capacity);
         let (loca, glyf) = region.split_at_mut(loca_room);
+        let (loca, padding) = loca.split_at_mut(self.lengths[pair.loca]);
 
         out = rest;
-        Glyphs::parse(&transformed[pair.glyf])?
-          .rebuild(GlyfWriter::new(glyf), &mut loca[..self.lengths[pair.loca]])
+        padding.fill(0);
+        Glyphs::parse(&transformed[pair.glyf])?.rebuild(GlyfWriter::new(glyf), loca)
       })
       .collect()
   }
@@ -1142,6 +1177,60 @@ mod tests {
       .unwrap()
       .original_len = 4;
     assert_matches_google_decoder(&parts.encode());
+  }
+
+  #[test]
+  fn zeroes_the_padding_after_a_rebuilt_loca() {
+    let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
+    let glyf = parts
+      .tables
+      .iter()
+      .position(|table| &table.tag == b"glyf")
+      .unwrap();
+    let glyf_start: usize = parts.tables[..glyf]
+      .iter()
+      .map(|table| table.stream_len as usize)
+      .sum();
+    let num_glyphs =
+      u16::from_be_bytes([parts.stream[glyf_start + 4], parts.stream[glyf_start + 5]]) - 1;
+
+    // A short `loca` for an even number of glyphs leaves two bytes of padding.
+    parts.stream[glyf_start + 4..glyf_start + 6].copy_from_slice(&num_glyphs.to_be_bytes());
+    parts.stream[glyf_start + 6..glyf_start + 8].fill(0);
+    parts
+      .tables
+      .iter_mut()
+      .find(|table| &table.tag == b"loca")
+      .unwrap()
+      .original_len = (u32::from(num_glyphs) + 1) * 2;
+
+    let woff2 = parts.encode();
+    let parsed = Woff2::parse(&woff2).unwrap();
+    let layout = parsed.layout(parsed.glyph_tables().unwrap());
+    let mut transformed = vec![Vec::new(); parsed.tables.len()];
+    let mut fixed = vec![0; layout.fixed_end];
+
+    parsed
+      .decode_tables(
+        &mut Stream::new(parsed.compressed),
+        0..parsed.tables.len(),
+        &mut fixed,
+        &layout.offsets,
+        &mut transformed,
+      )
+      .unwrap();
+
+    let mut out = vec![0xFF; layout.total_len().unwrap() - layout.fixed_end];
+    let pair = layout.pairs[0];
+    let loca_len = layout.lengths[pair.loca];
+
+    layout.rebuild_glyph_tables(&transformed, &mut out).unwrap();
+    assert_ne!(loca_len % 4, 0);
+    assert!(
+      out[loca_len..layout.loca_room(&pair)]
+        .iter()
+        .all(|&byte| byte == 0)
+    );
   }
 
   #[test]
