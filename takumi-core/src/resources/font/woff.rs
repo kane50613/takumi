@@ -38,7 +38,7 @@ struct WoffTable {
 }
 
 impl WoffTable {
-  fn parse(entry: &[u8]) -> Result<Self, WoffError> {
+  fn parse(entry: &[u8; TABLE_ENTRY_LEN]) -> Result<Self, WoffError> {
     Ok(Self {
       tag: read(entry, 0)?,
       offset: read_u32(entry, 4)?,
@@ -98,7 +98,9 @@ impl<'a> Woff<'a> {
       .get(HEADER_LEN..HEADER_LEN + TABLE_ENTRY_LEN * num_tables)
       .ok_or(WoffError::Malformed)?;
     let mut tables = directory
-      .chunks_exact(TABLE_ENTRY_LEN)
+      .as_chunks::<TABLE_ENTRY_LEN>()
+      .0
+      .iter()
       .map(WoffTable::parse)
       .collect::<Result<Vec<_>, _>>()?;
 
@@ -217,7 +219,7 @@ mod tests {
   use std::{fs, io::Write, path::Path};
 
   use flate2::{Compression, write::ZlibEncoder};
-  use skrifa::{FontRef, raw::FontData};
+  use skrifa::FontRef;
 
   use super::*;
   use crate::resources::font::{FontResource, Fonts};
@@ -285,8 +287,8 @@ mod tests {
       let tag = record.tag();
 
       assert_eq!(
-        decoded.table_data(tag).map(FontData::as_bytes),
-        original.table_data(tag).map(FontData::as_bytes),
+        decoded.table_data(tag).map(|data| data.as_bytes()),
+        original.table_data(tag).map(|data| data.as_bytes()),
         "{tag}"
       );
     }
