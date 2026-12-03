@@ -17,6 +17,9 @@ use glyf::{GlyfWriter, Glyphs};
 const MAX_DECODED_LEN: u64 = 128 << 20;
 /// The largest decompressed-to-file size ratio, as Google's decoder allows.
 const MAX_COMPRESSION_RATIO: u64 = 100;
+/// A rebuilt `glyf` takes at most about 3.4 times its transformed data, 20 bytes for a one-point
+/// glyph from 6.
+const MAX_GLYF_EXPANSION: u64 = 4;
 const SFNT_HEADER_LEN: usize = 12;
 const SFNT_TABLE_RECORD_LEN: usize = 16;
 const CHECKSUM_MAGIC: u32 = 0xB1B0_AFBA;
@@ -137,7 +140,7 @@ impl<'a> Woff2<'a> {
       + woff2
         .tables
         .iter()
-        .map(|table| u64::from(table.original_len).next_multiple_of(4))
+        .map(|table| u64::from(table.sfnt_len()).next_multiple_of(4))
         .sum::<u64>();
     let max_sfnt_len = MAX_DECODED_LEN
       .min(data.len() as u64 * MAX_COMPRESSION_RATIO)
@@ -351,7 +354,7 @@ impl<'a> Woff2<'a> {
     let lengths: Vec<usize> = self
       .tables
       .iter()
-      .map(|table| table.original_len as usize)
+      .map(|table| table.sfnt_len() as usize)
       .collect();
     let mut order: Vec<usize> = (0..self.tables.len())
       .filter(|&index| !rebuilt[index])
@@ -607,6 +610,20 @@ impl Table {
       original_len,
       stream_len,
     })
+  }
+
+  /// The room the table takes in the sfnt. A transformed `glyf`'s `origLength` is advisory, so
+  /// its room never passes what its transformed data can rebuild to.
+  fn sfnt_len(&self) -> u32 {
+    if self.transformed && &self.tag == b"glyf" {
+      let rebuilt = u64::from(self.stream_len) * MAX_GLYF_EXPANSION;
+
+      self
+        .original_len
+        .min(u32::try_from(rebuilt).unwrap_or(u32::MAX))
+    } else {
+      self.original_len
+    }
   }
 }
 
@@ -1278,7 +1295,7 @@ mod tests {
   }
 
   #[test]
-  fn rejects_a_transformed_glyf_claiming_more_than_a_hundred_times_the_file() {
+  fn decodes_a_transformed_glyf_claiming_more_than_a_hundred_times_the_file() {
     let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
     let woff2_len = parts.encode().len() as u32;
 
@@ -1288,20 +1305,20 @@ mod tests {
       .find(|table| &table.tag == b"glyf")
       .unwrap()
       .original_len = woff2_len * 100;
-    assert!(matches!(Woff2::parse(&parts.encode()), Err(TooLarge)));
+    assert_matches_google_decoder(&parts.encode());
   }
 
   #[test]
   fn counts_transformed_tables_against_the_hundred_times_limit() {
     let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
-    let glyf = parts
+    let loca = parts
       .tables
       .iter()
-      .position(|table| &table.tag == b"glyf")
+      .position(|table| &table.tag == b"loca")
       .unwrap();
 
     // Any value from 2^21 to 2^28 encodes in four base128 bytes, so the file keeps its length.
-    parts.tables[glyf].original_len = 1 << 21;
+    parts.tables[loca].original_len = 1 << 21;
 
     let limit = parts.encode().len() as u64 * MAX_COMPRESSION_RATIO;
     let others: u64 = (SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * parts.tables.len()) as u64
@@ -1309,11 +1326,11 @@ mod tests {
         .tables
         .iter()
         .enumerate()
-        .filter(|&(index, _)| index != glyf)
-        .map(|(_, table)| u64::from(table.original_len).next_multiple_of(4))
+        .filter(|&(index, _)| index != loca)
+        .map(|(_, table)| u64::from(table.sfnt_len()).next_multiple_of(4))
         .sum::<u64>();
 
-    parts.tables[glyf].original_len = ((limit - others) / 4 * 4) as u32;
+    parts.tables[loca].original_len = ((limit - others) / 4 * 4) as u32;
     assert!(matches!(Woff2::parse(&parts.encode()), Err(TooLarge)));
   }
 
