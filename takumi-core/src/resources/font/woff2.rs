@@ -13,8 +13,8 @@ use thiserror::Error;
 
 use glyf::{GlyfWriter, Glyphs};
 
-/// The largest sfnt a WOFF2 file decodes to.
-const MAX_SFNT_LEN: u64 = 128 << 20;
+/// The most memory a WOFF2 file's sfnt and transformed tables take.
+const MAX_DECODED_LEN: u64 = 128 << 20;
 /// The largest decompressed-to-file size ratio, as Google's decoder allows.
 const MAX_COMPRESSION_RATIO: u64 = 100;
 const SFNT_HEADER_LEN: usize = 12;
@@ -40,7 +40,7 @@ pub(crate) enum Woff2Error {
   /// The header, a directory, or a transformed table breaks the WOFF 2.0 format.
   #[error("malformed WOFF2 header, table directory, or transformed table")]
   Malformed,
-  /// The tables claim more than 100 times the file's size, or the sfnt passes 128 MiB.
+  /// The sfnt and transformed tables would take more than 100 times the file's size or 128 MiB.
   #[error("WOFF2 tables claim more decompressed bytes than their data allows")]
   TooLarge,
   /// The brotli stream is invalid or does not hold exactly the tables.
@@ -59,7 +59,7 @@ fn join<A, B>(a: impl FnOnce() -> A, b: impl FnOnce() -> B) -> (A, B) {
   (a(), b())
 }
 
-/// A WOFF 2.0 file whose tables decompress to at most 100 times its size and 128 MiB.
+/// A WOFF 2.0 file whose sfnt and transformed tables take at most 100 times its size and 128 MiB.
 pub(crate) struct Woff2<'a> {
   /// The TTC header version, for a collection.
   collection: Option<u32>,
@@ -67,6 +67,8 @@ pub(crate) struct Woff2<'a> {
   /// In stream order.
   tables: Vec<Table>,
   compressed: &'a [u8],
+  /// The room left for the sfnt, including any rebuilt `glyf` that outgrows its original length.
+  max_sfnt_len: usize,
 }
 
 impl<'a> Woff2<'a> {
@@ -104,7 +106,7 @@ impl<'a> Woff2<'a> {
         None,
         vec![Font {
           flavor,
-          tables: (0..tables.len()).collect(),
+          tables: (0..num_tables).collect(),
         }],
       )
     };
@@ -117,15 +119,18 @@ impl<'a> Woff2<'a> {
       [metadata, private_data],
     )?;
 
-    let woff2 = Self {
+    let mut woff2 = Self {
       collection,
       fonts,
       tables,
       compressed,
+      max_sfnt_len: 0,
     };
-    let stream_len: u64 = woff2
+    // Untransformed tables stream into the sfnt, so this also bounds the stream's length.
+    let transformed_len: u64 = woff2
       .tables
       .iter()
+      .filter(|table| table.transformed)
       .map(|table| u64::from(table.stream_len))
       .sum();
     let sfnt_len: u64 = woff2.headers_len()
@@ -134,11 +139,13 @@ impl<'a> Woff2<'a> {
         .iter()
         .map(|table| u64::from(table.original_len).next_multiple_of(4))
         .sum::<u64>();
+    let max_sfnt_len = MAX_DECODED_LEN
+      .min(data.len() as u64 * MAX_COMPRESSION_RATIO)
+      .checked_sub(transformed_len)
+      .filter(|&max_sfnt_len| sfnt_len <= max_sfnt_len)
+      .ok_or(TooLarge)?;
 
-    if stream_len.max(sfnt_len) > MAX_SFNT_LEN.min(data.len() as u64 * MAX_COMPRESSION_RATIO) {
-      return Err(TooLarge);
-    }
-
+    woff2.max_sfnt_len = max_sfnt_len as usize;
     Ok(woff2)
   }
 
@@ -270,11 +277,7 @@ impl<'a> Woff2<'a> {
     }
 
     for font in &self.fonts {
-      let mut tags: Vec<[u8; 4]> = font
-        .tables
-        .iter()
-        .map(|&index| self.tables[index].tag)
-        .collect();
+      let mut tags: Vec<[u8; 4]> = font.indices().map(|index| self.tables[index].tag).collect();
 
       tags.sort_unstable();
 
@@ -373,6 +376,7 @@ impl<'a> Woff2<'a> {
       fixed_end: end,
       pairs,
       capacities,
+      max_len: self.max_sfnt_len,
     }
   }
 
@@ -436,7 +440,7 @@ impl<'a> Woff2<'a> {
     let mut start = header_len;
 
     for font in &self.fonts {
-      let mut order = font.tables.clone();
+      let mut order: Vec<usize> = font.indices().collect();
 
       order.sort_unstable_by_key(|&index| self.tables[index].tag);
 
@@ -609,17 +613,17 @@ impl Table {
 /// One font of the file: its sfnt version and the tables it uses.
 struct Font {
   flavor: [u8; 4],
-  /// Indices into the table directory.
-  tables: Vec<usize>,
+  /// Indices into the table directory, kept narrow since a collection can list millions.
+  tables: Vec<u16>,
 }
 
 impl Font {
+  fn indices(&self) -> impl Iterator<Item = usize> {
+    self.tables.iter().map(|&index| usize::from(index))
+  }
+
   fn find(&self, tables: &[Table], tag: &[u8; 4]) -> Option<usize> {
-    self
-      .tables
-      .iter()
-      .copied()
-      .find(|&index| &tables[index].tag == tag)
+    self.indices().find(|&index| &tables[index].tag == tag)
   }
 }
 
@@ -640,6 +644,7 @@ struct Layout {
   pairs: Vec<GlyphTables>,
   /// The room set aside for each rebuilt `glyf`.
   capacities: Vec<usize>,
+  max_len: usize,
 }
 
 impl Layout {
@@ -657,7 +662,7 @@ impl Layout {
       .sum();
     let len = self.fixed_end + rebuilt;
 
-    if len as u64 > MAX_SFNT_LEN {
+    if len > self.max_len {
       return Err(TooLarge);
     }
 
@@ -737,9 +742,9 @@ fn parse_collection(
 
       let indices = (0..num_tables)
         .map(|_| {
-          let index = usize::from(cursor.u255()?);
+          let index = cursor.u255()?;
 
-          if index < tables.len() {
+          if usize::from(index) < tables.len() {
             Ok(index)
           } else {
             Err(Malformed)
@@ -1284,6 +1289,51 @@ mod tests {
       .unwrap()
       .original_len = woff2_len * 100;
     assert!(matches!(Woff2::parse(&parts.encode()), Err(TooLarge)));
+  }
+
+  #[test]
+  fn counts_transformed_tables_against_the_hundred_times_limit() {
+    let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
+    let glyf = parts
+      .tables
+      .iter()
+      .position(|table| &table.tag == b"glyf")
+      .unwrap();
+
+    // Any value from 2^21 to 2^28 encodes in four base128 bytes, so the file keeps its length.
+    parts.tables[glyf].original_len = 1 << 21;
+
+    let limit = parts.encode().len() as u64 * MAX_COMPRESSION_RATIO;
+    let others: u64 = (SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * parts.tables.len()) as u64
+      + parts
+        .tables
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| index != glyf)
+        .map(|(_, table)| u64::from(table.original_len).next_multiple_of(4))
+        .sum::<u64>();
+
+    parts.tables[glyf].original_len = ((limit - others) / 4 * 4) as u32;
+    assert!(matches!(Woff2::parse(&parts.encode()), Err(TooLarge)));
+  }
+
+  #[test]
+  fn stops_a_regrown_glyf_at_the_size_limit() {
+    let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
+
+    parts
+      .tables
+      .iter_mut()
+      .find(|table| &table.tag == b"glyf")
+      .unwrap()
+      .original_len = 4;
+
+    let woff2 = parts.encode();
+    let sfnt_len = decode(&woff2).unwrap().len();
+    let mut parsed = Woff2::parse(&woff2).unwrap();
+
+    parsed.max_sfnt_len = sfnt_len - 1;
+    assert!(matches!(parsed.into_sfnt(), Err(TooLarge)));
   }
 
   #[test]
