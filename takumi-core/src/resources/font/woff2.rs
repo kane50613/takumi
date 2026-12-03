@@ -541,6 +541,7 @@ impl Table {
       None => cursor.array()?,
     };
     let version = flags >> 6;
+    // Versions 1 and 2 of `glyf` and `loca` read as untransformed, as in Google's decoder.
     let transformed = match &tag {
       b"glyf" | b"loca" => version == 0,
       _ => version != 0,
@@ -727,7 +728,7 @@ fn parse_collection(
 }
 
 /// Checks that the compressed data, then the metadata and private data blocks if present, each
-/// start 4-byte aligned and end the file, as Google's decoder requires.
+/// start 4-byte aligned, fit in the file, and end it, as Google's decoder requires.
 fn check_blocks(
   file_len: usize,
   compressed_end: usize,
@@ -744,7 +745,7 @@ fn check_blocks(
       continue;
     }
 
-    if offset as usize != end {
+    if offset as usize != end || end >= file_len || file_len - end < len as usize {
       return Err(Malformed);
     }
 
@@ -1154,6 +1155,21 @@ mod tests {
     let len = woff2.len() as u32;
 
     woff2[8..12].copy_from_slice(&len.to_be_bytes());
+    assert!(matches!(Woff2::parse(&woff2), Err(Malformed)));
+  }
+
+  #[test]
+  fn rejects_a_private_block_past_the_end_of_the_file() {
+    let mut woff2 = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2")).encode();
+    let private_offset = woff2.len() as u32;
+
+    woff2.push(0);
+
+    let len = woff2.len() as u32;
+
+    woff2[8..12].copy_from_slice(&len.to_be_bytes());
+    woff2[40..44].copy_from_slice(&private_offset.to_be_bytes());
+    woff2[44..48].copy_from_slice(&2u32.to_be_bytes());
     assert!(matches!(Woff2::parse(&woff2), Err(Malformed)));
   }
 
