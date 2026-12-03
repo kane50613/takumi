@@ -15,24 +15,25 @@ Raster `box-shadow` and `text-shadow` now blur the way Chrome's software rendere
 
 #### Migration
 
-`takumi_core::blur::blur_alpha_region` is gone. Draw the mask into a transparent buffer the size of the image, blur that buffer with `blur_alpha`, and copy the region out of it. The part of the region past the image stays transparent, as it did before.
+`takumi_core::blur::blur_alpha_region` is gone. Draw the mask into a transparent buffer the size of the image, then read the region from it with `ImageBlur::blur_region`. `ImageBlur::new` returns `None` for a deviation too small to blur, so `pixels` is `None` there. The part of the region past the image now holds the blur that spreads past the image's edge, where `blur_alpha_region` left it transparent.
 
 ```diff
 - let pixels = blur_alpha_region(&mask, mask_at, image, region, sigma);
 + let (width, height) = (image.width as usize, image.height as usize);
-+ let mut image_pixels = vec![0u8; width * height];
++ let mut image_pixels = vec![[0u8]; width * height];
 + for y in mask_at.top.max(0)..mask_at.bottom().min(height as i32) {
 +   for x in mask_at.left.max(0)..mask_at.right().min(width as i32) {
 +     let from = (y - mask_at.top) as usize * mask_at.width as usize + (x - mask_at.left) as usize;
-+     image_pixels[y as usize * width + x as usize] = mask[from];
++     image_pixels[y as usize * width + x as usize] = [mask[from]];
 +   }
 + }
-+ blur_alpha(&mut image_pixels, width, height, sigma);
-+ let mut pixels = vec![0u8; region.width as usize * region.height as usize];
-+ for y in region.top.max(0)..region.bottom().min(height as i32) {
-+   for x in region.left.max(0)..region.right().min(width as i32) {
-+     let to = (y - region.top) as usize * region.width as usize + (x - region.left) as usize;
-+     pixels[to] = image_pixels[y as usize * width + x as usize];
-+   }
-+ }
++ let bounds = Rect {
++   left: i64::from(region.left),
++   right: i64::from(region.right()),
++   top: i64::from(region.top),
++   bottom: i64::from(region.bottom()),
++ };
++ let pixels = ImageBlur::new(Point { x: sigma, y: sigma })
++   .and_then(|blur| blur.blur_region(&image_pixels, width, height, bounds))
++   .map(Vec::into_flattened);
 ```

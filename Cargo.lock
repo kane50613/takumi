@@ -1888,7 +1888,6 @@ dependencies = [
  "png",
  "precomputed-hash",
  "quick_cache",
- "rayon",
  "rustc-hash",
  "selectors",
  "serde",
