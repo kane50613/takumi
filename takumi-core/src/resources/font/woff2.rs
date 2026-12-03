@@ -118,8 +118,12 @@ impl<'a> Woff2<'a> {
     )?;
 
     let stream_len: u64 = tables.iter().map(|table| u64::from(table.stream_len)).sum();
+    let sfnt_len: u64 = tables
+      .iter()
+      .map(|table| u64::from(table.original_len).next_multiple_of(4))
+      .sum();
 
-    if stream_len > MAX_SFNT_LEN || stream_len > data.len() as u64 * MAX_COMPRESSION_RATIO {
+    if stream_len.max(sfnt_len) > MAX_SFNT_LEN.min(data.len() as u64 * MAX_COMPRESSION_RATIO) {
       return Err(TooLarge);
     }
 
@@ -1160,6 +1164,20 @@ mod tests {
 
     parts.tables[0].original_len = woff2_len * 100;
     parts.tables[0].stream_len = woff2_len * 100;
+    assert!(matches!(Woff2::parse(&parts.encode()), Err(TooLarge)));
+  }
+
+  #[test]
+  fn rejects_a_transformed_glyf_claiming_more_than_a_hundred_times_the_file() {
+    let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
+    let woff2_len = parts.encode().len() as u32;
+
+    parts
+      .tables
+      .iter_mut()
+      .find(|table| &table.tag == b"glyf")
+      .unwrap()
+      .original_len = woff2_len * 100;
     assert!(matches!(Woff2::parse(&parts.encode()), Err(TooLarge)));
   }
 
