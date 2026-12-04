@@ -1,3 +1,216 @@
+## takumi-raster@0.10.0
+
+### takumi-core returns its own path and geometry types instead of tiny-skia's
+
+Code that passes takumi values to tiny-skia needs to convert them itself. `takumi-core` and `takumi-svg` no longer pull in tiny-skia or tiny-skia-path, and `takumi-raster` no longer pulls in tiny-skia. These APIs changed:
+
+- `PathCommand::build_path` returns an `Option<takumi_core::path::Path>`, still `None` for a path with no segments.
+- `SvgFilters::region` returns an `Option<takumi_core::geometry::Rect<f32>>`.
+- The colour glyph gradients in `ColorPaint` carry their `transform` as an `Affine`.
+- The conversions between takumi types and tiny-skia's `Transform`, `Pixmap`, `PixmapRef`, `BlendMode`, and `FilterQuality` are gone.
+- `SvgStrokeStyle` converts into `takumi_core::path::Stroke` instead of tiny-skia's `Stroke`.
+
+### Migration
+
+Build the tiny-skia values you still need yourself. A transform converts field by field, and a pixmap reads the buffer's premultiplied RGBA bytes.
+
+```diff
+- let transform = tiny_skia_path::Transform::from(affine);
++ let transform = tiny_skia_path::Transform::from_row(affine.a, affine.b, affine.c, affine.d, affine.x, affine.y);
+- let pixmap = tiny_skia::PixmapRef::try_from(&buffer).ok();
++ let pixmap = tiny_skia::PixmapRef::from_bytes(buffer.data(), buffer.width(), buffer.height());
+```
+
+`SvgFilters::region` returns takumi's rect, whose edges are fields rather than methods.
+
+```diff
+- let left = filters.region().map(|region| region.left());
++ let left = filters.region().map(|region| region.left);
+```
+
+`build_path` hands back takumi's path, which walks as `PathCommand` segments. Rebuild a tiny-skia path from them.
+
+```diff
+- let path = PathCommand::build_path(&commands)?;
++ let mut builder = tiny_skia_path::PathBuilder::new();
++ for segment in PathCommand::build_path(&commands)?.segments() {
++   match segment {
++     PathCommand::MoveTo(p) => builder.move_to(p.x, p.y),
++     PathCommand::LineTo(p) => builder.line_to(p.x, p.y),
++     PathCommand::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
++     PathCommand::CubicTo(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
++     PathCommand::Close => builder.close(),
++   }
++ }
++ let path = builder.finish()?;
+```
+
+A `ColorPaint` gradient's `transform` converts the same way as any other `Affine`, field by field.
+
+```diff
+- ColorPaint::Linear { transform, .. } => shader.transform(transform),
++ ColorPaint::Linear { transform, .. } => shader.transform(tiny_skia_path::Transform::from_row(transform.a, transform.b, transform.c, transform.d, transform.x, transform.y)),
+```
+
+An SVG stroke style now converts into takumi's `Stroke`. If you still stroke with tiny-skia, build its stroke from the style's fields.
+
+```diff
++ use takumi_core::style::{LineCap, LineJoin};
++
+- let stroke = tiny_skia::Stroke::from(&style);
++ let stroke = tiny_skia::Stroke {
++   width: style.width,
++   miter_limit: style.miter_limit,
++   line_cap: match style.cap {
++     LineCap::Butt => tiny_skia::LineCap::Butt,
++     LineCap::Round => tiny_skia::LineCap::Round,
++     LineCap::Square => tiny_skia::LineCap::Square,
++   },
++   line_join: match style.join {
++     LineJoin::Miter => tiny_skia::LineJoin::Miter,
++     LineJoin::Round => tiny_skia::LineJoin::Round,
++     LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
++   },
++   dash: style.dash.as_ref().and_then(|(array, offset)| tiny_skia::StrokeDash::new(array.clone(), *offset)),
++ };
+```
+
+takumi no longer converts `BlendMode` and `ImageScalingAlgorithm` to tiny-skia's `BlendMode` and `FilterQuality`, so match the variants you use. `PlusLighter` maps to `Plus`, and `Pixelated` maps to `Nearest`.
+
+### SVG images shade edges and gradients closer to Chromium
+
+SVG images in raster output shade a few pixels differently, as Chromium does:
+
+- A shape edge that falls between pixels can shade a pixel 1 to 2 levels differently from before.
+- A padded gradient with a hard stop at its start paints the first stop's colour before it.
+- A `pixelated` image whose texel edges land on pixel centers takes the texel before the edge.
+- A `rect` without radii fills as a rect, so a fractional edge shades its pixel by the area the rect covers.
+
+### Migration
+
+`SvgOp::Draw` has a new `rect` field. Set it to `true` only when `path` outlines a `rect` without radii, which then fills as a rect. Set it to `false` for any other path.
+
+```diff
+  SvgOp::Draw {
+    path,
+    fill,
+    stroke,
+    anti_alias,
++   rect: false,
+  }
+```
+
+### `feTile` repeats an input that reaches past the filter region
+
+An SVG filter's `feTile` now tiles its input as Chromium does in two cases:
+
+- An input whose subregion reaches past the filter region repeats at the width and height of its whole subregion, with the part past the region transparent, instead of at the size of the part inside.
+- An input wholly outside the filter region tiles as transparent, and the rest of the filter still draws, instead of the element disappearing.
+
+### Blend modes on translucent pixels shade closer to Chromium
+
+`mix-blend-mode` and `background-blend-mode`, in HTML and in SVG, and `feBlend` now blend translucent pixels closer to Chromium. Their edges can shade a level or a few differently, and dark levels a translucent layer used to round away now stay.
+
+```css
+background-color: rgb(1 0 0);
+background-image: linear-gradient(rgb(64 0 0 / 50%), rgb(64 0 0 / 50%));
+background-blend-mode: multiply;
+/* Before: rgb(0 0 0) */
+/* After: rgb(1 0 0) */
+```
+
+### Stop a box at the top of a page from painting a line on the page before
+
+A box that starts a page no longer paints a thin line along the bottom of the page before it when the page area is not a whole number of pixels, such as an A4 page of 793.7 × 1122.52 px.
+
+The page area now rounds up to whole pixels, as in Chromium:
+
+- Content lays out on the rounded area, and PDF pages clip to it. The PDF page size does not change.
+- Page images take the rounded size, so they can be a pixel larger.
+- Viewport units take the rounded area too, so `vh` can be a pixel taller than in Chromium.
+
+### Transformed images and gradients sample as in Chromium
+
+Transformed images, gradients, and SVG filter regions in raster output now sample as Chromium samples them:
+
+- A few pixels of a transformed image or gradient can shade a level differently.
+- An image or gradient scaled down so far that it used to disappear now draws, such as a gradient in an SVG whose `viewBox` is 100,000 units wide drawn at 20 px.
+- An SVG filter region or primitive subregion with a fractional edge keeps the pixel that edge cuts.
+
+### Nested clips round their edges as Chrome does
+
+Where two clips overlap, such as `overflow: hidden` with rounded corners inside a `clip-path`, an anti-aliased edge pixel now takes the coverage Chrome gives it. It used to come out one step lighter in some pixels along the edge.
+
+### Strokes and dashes are outlined closer to Chromium
+
+Strokes, dashed and dotted borders, and SVG strokes now follow Chromium's outlines more closely. A curve that doubles back on itself gets a rounded point where it turns, a dashed line of no length whose pattern starts in a dash draws its round or square cap, and the edges of round caps and joins can shift by a few colour levels. `takumi_core::path` gains `Path::stroke`, `Path::dash`, `Stroke`, and `StrokeDash`, which outline a path for any backend to fill.
+
+```rust
+use takumi_core::{
+  path::{PathBuilder, Stroke, StrokeDash},
+  style::LineCap,
+};
+
+let mut builder = PathBuilder::new();
+
+builder.move_to(0.0, 10.0);
+builder.line_to(100.0, 10.0);
+
+let stroke = Stroke {
+  width: 4.0,
+  line_cap: LineCap::Round,
+  ..Stroke::default()
+};
+let outline = builder
+  .finish()
+  .zip(StrokeDash::new(vec![8.0, 4.0], 0.0))
+  .and_then(|(path, dash)| path.dash(&dash, 1.0))
+  .and_then(|dashed| dashed.stroke(&stroke, 1.0));
+```
+
+### Large and rect-shaped fills cover their pixels as in Chromium
+
+Fills in raster output now cover the same pixels Chromium covers in a few more cases, and their edges can shade a level differently:
+
+- An aliased fill larger than 16383 pixels covers its whole size instead of leaving the rest empty.
+- An anti-aliased fill larger than 8191 pixels keeps its anti-aliasing.
+- A rect drawn with extra points along its sides or without a closing segment fills as a rect.
+- A curve that crosses the canvas edge shades the pixels along that edge as Chromium does.
+- A canvas stroke drawn under a scale outlines its round caps and joins in as many segments as Chromium does, so they stay smooth.
+- A border side clipped without anti-aliasing keeps a pixel its edge crosses exactly at the centre, where a clip on half pixels used to drop the whole clip.
+
+### Rasterizing an SVG image through `takumi-core` takes an `SvgRasterizer`
+
+Code that turns an SVG `ImageSource` into pixels through `takumi-core` now passes an `SvgRasterizer`, such as `takumi_raster::SvgPixmapRasterizer`. Rendering through `takumi-raster` needs no change. A backend that runs SVG filters itself reads them from `takumi_core::svg_filter`.
+
+- `SvgSource::rasterize_cached` takes the rasterizer that draws a picture the cache does not hold yet.
+- `ImageSource::render_for_layout` returns `ImageError::SvgParseNotSupported` for an SVG.
+- `apply_svg_filter` is gone from `takumi_core::resources::image`, and nothing public replaces it. `takumi-raster` applies a referenced SVG filter itself when it draws the element.
+
+### Migration
+
+```diff
+- let rendered = image.render_for_layout(width, height, algorithm, 0, &host)?;
++ let rendered = if let ImageSource::Svg(svg) = &image {
++   let viewport = Size::new(width as f32, height as f32);
++
++   RenderedImage::Rasterized(svg.rasterize_cached(
++     SvgRaster::whole(viewport, width, height),
++     algorithm,
++     &host,
++     &takumi_raster::SvgPixmapRasterizer,
++   )?)
++ } else {
++   image.render_for_layout(width, height, algorithm, 0, &host)?
++ };
+```
+
+### Rotated and skewed boxes draw with antialiased edges
+
+A rotated or skewed image, gradient, or color box now draws with antialiased edges, as in Chromium. Previously, some rotated or skewed boxes had jagged edges.
+
+A `background-clip: text` background on a box at a fractional position now lines up with the device pixel grid, so the top row of its text no longer fades. A translucent `plus-lighter` layer now adds its colours as Chromium does, where it used to come out too dark.
+
 ## takumi-raster@0.9.0
 
 ### `takumi image --selector` renders one element at its own size
