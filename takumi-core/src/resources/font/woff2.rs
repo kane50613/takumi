@@ -1015,6 +1015,21 @@ mod tests {
       }
     }
 
+    /// The index of the table tagged `tag`, and its range in the stream.
+    fn table(&self, tag: &[u8; 4]) -> (usize, Range<usize>) {
+      let index = self
+        .tables
+        .iter()
+        .position(|table| &table.tag == tag)
+        .unwrap();
+      let start: usize = self.tables[..index]
+        .iter()
+        .map(|table| table.stream_len as usize)
+        .sum();
+
+      (index, start..start + self.tables[index].stream_len as usize)
+    }
+
     /// Moves `loca`, and its part of the stream, to directly after `glyf`, as a collection needs.
     fn move_loca_after_glyf(mut self) -> Self {
       let position = |tables: &[Table], tag: &[u8; 4]| {
@@ -1202,17 +1217,36 @@ mod tests {
   }
 
   #[test]
+  fn takes_omitted_bearings_from_composite_glyphs_too() {
+    let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
+    let (_, hhea) = parts.table(b"hhea");
+    let num_h_metrics = usize::from(u16::from_be_bytes([
+      parts.stream[hhea.start + 34],
+      parts.stream[hhea.start + 35],
+    ]));
+    let (hmtx_index, hmtx) = parts.table(b"hmtx");
+
+    // Flags 3 omit every left side bearing, leaving only the advance widths.
+    let transformed: Vec<u8> = [3]
+      .into_iter()
+      .chain(
+        parts.stream[hmtx.clone()]
+          .chunks(4)
+          .take(num_h_metrics)
+          .flat_map(|metric| [metric[0], metric[1]]),
+      )
+      .collect();
+
+    parts.tables[hmtx_index].transformed = true;
+    parts.tables[hmtx_index].stream_len = transformed.len() as u32;
+    parts.stream.splice(hmtx, transformed);
+    assert_matches_google_decoder(&parts.encode());
+  }
+
+  #[test]
   fn zeroes_the_padding_after_a_rebuilt_loca() {
     let mut parts = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
-    let glyf = parts
-      .tables
-      .iter()
-      .position(|table| &table.tag == b"glyf")
-      .unwrap();
-    let glyf_start: usize = parts.tables[..glyf]
-      .iter()
-      .map(|table| table.stream_len as usize)
-      .sum();
+    let glyf_start = parts.table(b"glyf").1.start;
     let num_glyphs =
       u16::from_be_bytes([parts.stream[glyf_start + 4], parts.stream[glyf_start + 5]]) - 1;
 

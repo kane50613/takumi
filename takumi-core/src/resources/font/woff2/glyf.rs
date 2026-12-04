@@ -184,7 +184,7 @@ impl<'a> Glyphs<'a> {
           return Err(Malformed);
         }
 
-        self.rebuild_composite(&mut glyf)?;
+        *x_min = self.rebuild_composite(&mut glyf)?;
       } else if contours > 0 {
         let overlaps = self.overlap_bitmap.is_some_and(|bitmap| bit(bitmap, glyph));
 
@@ -201,7 +201,8 @@ impl<'a> Glyphs<'a> {
     Ok((x_mins, glyf.len()))
   }
 
-  fn rebuild_composite(&mut self, glyf: &mut GlyfWriter<'_>) -> Result<(), Woff2Error> {
+  /// Rebuilds a composite glyph, returning its `xMin`.
+  fn rebuild_composite(&mut self, glyf: &mut GlyfWriter<'_>) -> Result<i16, Woff2Error> {
     let mut scan = Cursor {
       data: self.composites.data,
     };
@@ -231,8 +232,10 @@ impl<'a> Glyphs<'a> {
       size += 2 + args;
     }
 
+    let bbox = self.bboxes.bytes(8)?;
+
     glyf.extend_from_slice(&(-1i16).to_be_bytes())?;
-    glyf.extend_from_slice(self.bboxes.bytes(8)?)?;
+    glyf.extend_from_slice(bbox)?;
     glyf.extend_from_slice(self.composites.bytes(size)?)?;
 
     if has_instructions {
@@ -242,7 +245,7 @@ impl<'a> Glyphs<'a> {
       glyf.extend_from_slice(self.instructions.bytes(usize::from(instruction_len))?)?;
     }
 
-    Ok(())
+    Ok(i16::from_be_bytes([bbox[0], bbox[1]]))
   }
 
   /// Rebuilds a simple glyph, returning its `xMin`.
