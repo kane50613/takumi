@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "nitro": "3.0.260903-beta",
-    "nuxt": "4.6.4",
+    "nuxt": "4.7.0",
     "takumi-pdf": "file:.packs/takumi-pdf.tgz"
   },
   "overrides": {
