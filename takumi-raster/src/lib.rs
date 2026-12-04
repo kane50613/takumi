@@ -58,6 +58,7 @@ mod render_pages_tests;
 mod scanline;
 mod shader;
 mod simd;
+mod source_over;
 mod stacking_context;
 #[cfg(feature = "svg")]
 mod svg;

@@ -35,7 +35,8 @@ use takumi_core::{
 };
 
 use crate::{
-  blend::{blend_premultiplied_pixel, composite_premultiplied_over, scale_premultiplied_pixel},
+  blend::blend_premultiplied_pixel,
+  source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   svg::drawing::{draw as draw_svg, draw_over},
 };
 

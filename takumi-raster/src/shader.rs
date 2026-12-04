@@ -5,10 +5,7 @@ use takumi_core::{geometry::Point, paint::SpreadMethod, style::Affine};
 
 #[cfg(feature = "svg")]
 use crate::gradient::Gradient;
-use crate::{
-  blend::{scale_premultiplied_pixel, unorm_to_byte},
-  pixmap::PixmapRef,
-};
+use crate::{blend::unorm_to_byte, pixmap::PixmapRef, source_over::scale_premultiplied_pixel};
 
 /// What a fill paints each pixel with.
 pub(crate) enum Shader<'a> {

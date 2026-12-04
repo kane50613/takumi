@@ -13,7 +13,13 @@ use super::{
   blit::{OverlayBounds, blit_rows},
 };
 
-use crate::{BackgroundTile, blend::*, simd, style::BlendMode};
+use crate::{
+  BackgroundTile,
+  resources::image_buffer::composite_premultiplied_over_row,
+  simd,
+  source_over::{composite_premultiplied_over, composite_premultiplied_over_color},
+  style::BlendMode,
+};
 
 /// Overlays a gradient-shaped [`BackgroundTile`] at a plain translation, reporting whether the tile
 /// was one. Non-gradient tiles are left for the caller's generic overlay path.
@@ -154,7 +160,7 @@ fn try_overlay_linear_gradient_tile_fast_normal_unconstrained(
         }
       } else {
         for (row_offset, row) in rows.chunks_mut(row_stride).enumerate() {
-          composite_premultiplied_over_span(
+          composite_premultiplied_over_row(
             &mut row[dest_start..dest_end],
             variant(src_y_start + row_offset),
           );
@@ -175,7 +181,7 @@ fn try_overlay_linear_gradient_tile_fast_normal_unconstrained(
             if fast_path.fully_opaque {
               *dst = pixel;
             } else {
-              blend_premultiplied_pixel_normal(dst, pixel);
+              composite_premultiplied_over(dst, pixel);
             }
           }
         }
@@ -188,7 +194,7 @@ fn try_overlay_linear_gradient_tile_fast_normal_unconstrained(
           if fast_path.fully_opaque {
             row_segment.fill(pixel);
           } else {
-            blend_repeated_premultiplied_pixel(row_segment, pixel);
+            composite_premultiplied_over_color(row_segment, pixel);
           }
         }
       }
@@ -388,10 +394,10 @@ fn try_overlay_radial_gradient_tile_fast_normal_unconstrained(
     if dither {
       for (i, pixel) in span.iter_mut().enumerate() {
         let src = gradient.sample_dithered_at(lut_len - 1, span_x_start + i as u32, src_y);
-        blend_premultiplied_pixel_normal(pixel, src);
+        composite_premultiplied_over(pixel, src);
       }
     } else {
-      composite_repeated_premultiplied_pixel_normal(span, outer_pixel);
+      composite_premultiplied_over_color(span, outer_pixel);
     }
   };
 
@@ -425,7 +431,7 @@ fn try_overlay_radial_gradient_tile_fast_normal_unconstrained(
         } else {
           gradient.sample_at(lut_idx)
         };
-        blend_premultiplied_pixel_normal(pixel, src);
+        composite_premultiplied_over(pixel, src);
       }
     }
 
