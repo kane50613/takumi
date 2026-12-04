@@ -58,6 +58,8 @@ gif = ["takumi-core/gif"]
 webp = ["takumi-core/webp"]
 rayon = ["dep:rayon", "takumi-core/rayon"]
 pages = ["takumi-core/fragmentation"]
+# The coverage scan converters and edge clipper as `fuzzing`, for the fuzz targets. Not a stable API.
+fuzzing = []
 
 [dev-dependencies]
 serde_json.workspace = true

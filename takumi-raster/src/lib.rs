@@ -35,6 +35,8 @@ mod blend;
 mod canvas;
 mod components;
 mod coverage;
+#[cfg(feature = "fuzzing")]
+pub use coverage::fuzzing;
 /// Debug drawing utilities
 mod debug_drawing;
 mod dithering;
