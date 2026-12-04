@@ -488,12 +488,16 @@ pub struct FontsSnapshot(Fonts);
 mod font_face_set;
 #[cfg(feature = "woff")]
 mod woff;
+#[cfg(feature = "woff2")]
+mod woff2;
 #[cfg(feature = "font-face")]
 use font_face_set::FontFile;
 #[cfg(feature = "font-face")]
 pub(crate) use font_face_set::{DocumentKey, DocumentRegistries};
 #[cfg(feature = "woff")]
 use woff::Woff;
+#[cfg(feature = "woff2")]
+use woff2::Woff2;
 
 impl Deref for FontsSnapshot {
   type Target = Fonts;
@@ -1058,9 +1062,9 @@ impl FontBytes<'_> {
     match guess_font_format(self.as_ref())? {
       FontFormat::Ttf | FontFormat::Otf | FontFormat::Ttc => Ok(self.into_owned()),
       #[cfg(feature = "woff2")]
-      FontFormat::Woff2 => {
-        wuff::decompress_woff2(self.as_ref()).map_err(|e| FontError::Woff(Box::new(e)))
-      }
+      FontFormat::Woff2 => Woff2::parse(self.as_ref())
+        .and_then(Woff2::into_sfnt)
+        .map_err(|e| FontError::Woff(Box::new(e))),
       #[cfg(feature = "woff")]
       FontFormat::Woff => Woff::parse(self.as_ref())
         .and_then(Woff::into_sfnt)

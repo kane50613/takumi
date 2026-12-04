@@ -99,7 +99,7 @@ workspace = true
 [dependencies.unicode-bidi]
 workspace = true
 
-[dependencies.wuff]
+[dependencies.brotli-decompressor]
 workspace = true
 optional = true
 
@@ -118,7 +118,7 @@ svg = ["svg-sizing"]
 html-svg-nodes = ["svg"]
 # Rasterizing an SVG: the filter pipeline and `SvgSource::rasterize_cached`. A backend that does not rasterize goes without.
 svg-raster = ["svg"]
-woff2 = ["dep:wuff", "wuff/brotli"]
+woff2 = ["dep:brotli-decompressor"]
 woff = ["dep:fdeflate"]
 rayon = ["dep:rayon"]
 # The paint tree: what the backends paint, as data. Off by default; `takumi-paint` turns it on.
@@ -133,6 +133,10 @@ fragmentation = []
 [dev-dependencies]
 flate2.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies.wuff]
+workspace = true
+features = ["brotli"]
 
 [dev-dependencies.unicode-bidi]
 workspace = true
