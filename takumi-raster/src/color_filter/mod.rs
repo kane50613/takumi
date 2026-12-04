@@ -4,7 +4,7 @@
 #[cfg(feature = "svg")]
 mod space;
 
-use crate::blend::unorm_to_byte;
+use crate::blend::unorm_to_stored_byte;
 #[cfg(feature = "svg")]
 use takumi_core::svg_filter::ColorSpace;
 use takumi_core::{filter::ColorMatrixChain, style::TransferTable};
@@ -25,7 +25,7 @@ pub(crate) enum ColorFilter {
   Space(ColorSpace),
   /// `SkColorFilters::Matrix`.
   Matrix(ColorMatrixChain),
-  /// `SkColorFilters::TableARGB`, with each channel through its table, if any.
+  /// `SkColorFilters::TableARGB`, with a channel that has no table through the identity table.
   Table(Box<[Option<TransferTable>; 4]>),
 }
 
@@ -137,7 +137,7 @@ impl Lanes {
 
   fn store(&self, pixels: &mut [[u8; 4]]) {
     for (index, pixel) in pixels.iter_mut().enumerate() {
-      *pixel = std::array::from_fn(|channel| unorm_to_byte(self.channels[channel][index]));
+      *pixel = std::array::from_fn(|channel| unorm_to_stored_byte(self.channels[channel][index]));
     }
   }
 }
@@ -193,10 +193,11 @@ impl ColorFilter {
           .into_iter()
           .zip(tables.iter())
         {
-          if let Some(table) = table {
-            for value in channel.iter_mut() {
-              *value = f32::from(table[usize::from(unorm_to_byte(*value))]) * BYTE_TO_FLOAT;
-            }
+          for value in channel.iter_mut() {
+            let byte = unorm_to_stored_byte(*value);
+
+            *value =
+              f32::from(table.map_or(byte, |table| table[usize::from(byte)])) * BYTE_TO_FLOAT;
           }
         }
       }
@@ -212,5 +213,27 @@ impl ColorFilter {
       *green *= *alpha;
       *blue *= *alpha;
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::array;
+
+  use super::*;
+
+  /// 0.3 is 76.5 of 255 in floats, which `to_unorm` rounds to the even 76 before the lookup, where
+  /// rounding half up would take 77.
+  #[test]
+  fn a_table_lookup_rounds_its_index_with_ties_to_even() {
+    let identity: TransferTable = array::from_fn(|index| index as u8);
+    let mut lanes = Lanes::default();
+
+    lanes.channels[0][0] = 0.3;
+    lanes.channels[3][0] = 1.0;
+    lanes.len = 1;
+    ColorFilter::Table(Box::new([None, None, None, Some(identity)])).apply(&mut lanes);
+
+    assert_eq!(lanes.channels[0][0], 76.0 * BYTE_TO_FLOAT);
   }
 }

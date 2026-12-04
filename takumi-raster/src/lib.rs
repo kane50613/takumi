@@ -33,7 +33,6 @@ use takumi_core::*;
 mod background_drawing;
 mod blend;
 mod canvas;
-#[cfg(feature = "svg")]
 mod color_filter;
 mod components;
 mod coverage;
