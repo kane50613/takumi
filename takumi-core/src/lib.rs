@@ -97,9 +97,9 @@ pub mod paint {
   pub use crate::style::properties::{
     conic_gradient::ConicGradientTile,
     filter::compose_transfer_table,
-    gradient_utils::{ColorLut, GradientOverlayTile, SpreadMethod, SrgbStop},
-    linear_gradient::{LinearGradientFastPathKind, LinearGradientGeometry, LinearGradientTile},
-    radial_gradient::{RadialGradientGeometry, RadialGradientTile},
+    gradient_utils::{ColorLut, SpreadMethod, SrgbStop},
+    linear_gradient::LinearGradientGeometry,
+    radial_gradient::RadialGradientGeometry,
   };
 }
 

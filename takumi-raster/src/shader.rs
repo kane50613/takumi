@@ -3,20 +3,17 @@
 
 use takumi_core::{geometry::Point, paint::SpreadMethod, style::Affine};
 
-#[cfg(feature = "svg")]
-use crate::gradient::Gradient;
 use crate::{
   blend::{scale_premultiplied_pixel, unorm_to_byte},
+  gradient::{ConstantAxis, Gradient},
   pixmap::PixmapRef,
 };
 
 /// What a fill paints each pixel with.
 pub(crate) enum Shader<'a> {
   /// One premultiplied color.
-  #[cfg(feature = "svg")]
   Solid([u8; 4]),
   /// A gradient.
-  #[cfg(feature = "svg")]
   Gradient(Gradient),
   /// An image.
   Image(ImageShader<'a>),
@@ -26,11 +23,18 @@ impl Shader<'_> {
   /// The premultiplied colors of the `out.len()` pixels that start at `(x, y)` along a row.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     match self {
-      #[cfg(feature = "svg")]
       Self::Solid(color) => out.fill(*color),
-      #[cfg(feature = "svg")]
       Self::Gradient(gradient) => gradient.shade_row(x, y, out),
       Self::Image(image) => image.shade_row(x, y, out),
+    }
+  }
+
+  /// The axis along which the colors stay constant, if any, with the period they repeat at there.
+  pub(crate) fn constant_axis(&self) -> Option<(ConstantAxis, usize)> {
+    match self {
+      Self::Solid(_) => Some((ConstantAxis::Vertical, 1)),
+      Self::Gradient(gradient) => gradient.constant_axis(),
+      Self::Image(_) => None,
     }
   }
 }

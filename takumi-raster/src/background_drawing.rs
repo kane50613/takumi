@@ -11,7 +11,6 @@ use takumi_core::{
   layout::background_image_geometry::{
     BackgroundLayer, BoxBackgroundPaintContext, FillLayers, ImageTiling,
   },
-  paint::{ConicGradientTile, GradientOverlayTile, LinearGradientTile, RadialGradientTile},
   painter::{BoxBackground, SnappedBox},
   path::Path,
 };
@@ -21,9 +20,9 @@ use crate::resources::image::{ImageSource, SvgRaster};
 #[cfg(feature = "svg")]
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
-  BilinearAxis, BilinearColumns, BorderProperties, BoxAxis, DrawTarget, MaskView, OverlayOptions,
-  PaintSource, RenderContext, Result, RowSource, SamplingFootprint, checked_area, coverage,
-  interpolate_with_footprint,
+  BilinearAxis, BilinearColumns, BorderProperties, BoxAxis, DrawTarget, GradientRows, GradientTile,
+  MaskView, OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result,
+  RowSource, SamplingFootprint, checked_area, coverage, interpolate_with_footprint,
   layout::node::resolve_image,
   overlay_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
@@ -136,10 +135,7 @@ fn should_rasterize_repeated_tile(
   xs.len().saturating_mul(ys.len()) > 1
     && matches!(
       tile,
-      BackgroundTile::Linear(_)
-        | BackgroundTile::Radial(_)
-        | BackgroundTile::Conic(_)
-        | BackgroundTile::SampledBitmap { .. }
+      BackgroundTile::Gradient(_) | BackgroundTile::SampledBitmap { .. }
     )
 }
 
@@ -433,9 +429,7 @@ impl BilinearRows<'_> {
 }
 
 pub(crate) enum BackgroundTile {
-  Linear(LinearGradientTile),
-  Radial(RadialGradientTile),
-  Conic(ConicGradientTile),
+  Gradient(GradientTile),
   Pixmap(Arc<Pixmap>),
   SampledBitmap {
     source: Arc<ImageBuffer>,
@@ -448,9 +442,7 @@ pub(crate) enum BackgroundTile {
 
 /// Row producer for a tile, resolved once so a full rasterization reuses its state.
 pub(crate) enum TileRows<'a> {
-  Linear(&'a LinearGradientTile),
-  Radial(&'a RadialGradientTile),
-  Conic(&'a ConicGradientTile),
+  Gradient(GradientRows<'a>),
   Source(RowSource<'a>),
 }
 
@@ -459,9 +451,7 @@ impl TileRows<'_> {
     let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(dst);
 
     match self {
-      Self::Linear(t) => t.fill_row(0, y, pixels),
-      Self::Radial(t) => t.fill_row(0, y, pixels),
-      Self::Conic(t) => t.fill_row(0, y, pixels),
+      Self::Gradient(rows) => rows.fill(y, 0, pixels),
       Self::Source(rows) => rows.fill(y, pixels),
     }
   }
@@ -470,9 +460,7 @@ impl TileRows<'_> {
 impl BackgroundTile {
   pub(crate) fn width(&self) -> u32 {
     match self {
-      Self::Linear(t) => t.width(),
-      Self::Radial(t) => t.width(),
-      Self::Conic(t) => t.width(),
+      Self::Gradient(t) => t.width(),
       Self::Pixmap(t) => t.width(),
       Self::SampledBitmap { width, .. } => *width,
       Self::Color(t) => t.width(),
@@ -481,9 +469,7 @@ impl BackgroundTile {
 
   pub(crate) fn height(&self) -> u32 {
     match self {
-      Self::Linear(t) => t.height(),
-      Self::Radial(t) => t.height(),
-      Self::Conic(t) => t.height(),
+      Self::Gradient(t) => t.height(),
       Self::Pixmap(t) => t.height(),
       Self::SampledBitmap { height, .. } => *height,
       Self::Color(t) => t.height(),
@@ -496,9 +482,7 @@ impl BackgroundTile {
 
   pub(crate) fn get_pixel(&self, x: u32, y: u32) -> [u8; 4] {
     match self {
-      Self::Linear(t) => t.sample_pixel(x, y),
-      Self::Radial(t) => t.sample_pixel(x, y),
-      Self::Conic(t) => t.sample_pixel(x, y),
+      Self::Gradient(t) => t.get_pixel(x, y),
       Self::Pixmap(t) => PaintSource::from(t.as_ref()).get_pixel(x, y),
       Self::SampledBitmap { .. } => self
         .sampled_bitmap_view()
@@ -547,9 +531,7 @@ impl BackgroundTile {
 
   pub(crate) fn rows(&self, width: u32) -> TileRows<'_> {
     match self {
-      Self::Linear(t) => TileRows::Linear(t),
-      Self::Radial(t) => TileRows::Radial(t),
-      Self::Conic(t) => TileRows::Conic(t),
+      Self::Gradient(t) => TileRows::Gradient(t.rows(0, width)),
       _ => TileRows::Source(PaintSource::from(self).rows(0, width)),
     }
   }
@@ -573,30 +555,10 @@ pub(crate) fn render_tile(
 ) -> Result<Option<BackgroundTile>> {
   Ok(match image {
     BackgroundImage::None => None,
-    BackgroundImage::Linear(gradient) => Some(BackgroundTile::Linear(LinearGradientTile::new(
-      gradient,
-      tile_w,
-      tile_h,
-      &context.sizing,
-      context.current_color,
-      context.dither_gradients(),
-    ))),
-    BackgroundImage::Radial(gradient) => Some(BackgroundTile::Radial(RadialGradientTile::new(
-      gradient,
-      tile_w,
-      tile_h,
-      &context.sizing,
-      context.current_color,
-      context.dither_gradients(),
-    ))),
-    BackgroundImage::Conic(gradient) => Some(BackgroundTile::Conic(ConicGradientTile::new(
-      gradient,
-      tile_w,
-      tile_h,
-      &context.sizing,
-      context.current_color,
-      context.dither_gradients(),
-    ))),
+    BackgroundImage::Linear(_) | BackgroundImage::Radial(_) | BackgroundImage::Conic(_) => {
+      GradientTile::new(image, Size::new(tile_w as f32, tile_h as f32), context)
+        .map(BackgroundTile::Gradient)
+    }
     BackgroundImage::Url(url) => {
       let Ok(source) = resolve_image(url, context) else {
         return Ok(None);
@@ -744,49 +706,9 @@ fn rasterize_pattern(
   let Some(len) = checked_area(width, height, 4) else {
     return Ok(None);
   };
-  let dither = context.dither_gradients();
-  let picture = match image {
-    BackgroundImage::Linear(gradient) => Some(picture_tile(
-      &LinearGradientTile::sized(
-        gradient,
-        tiling.tile,
-        &context.sizing,
-        context.current_color,
-        dither,
-      ),
-      tiling.tile,
-    )),
-    BackgroundImage::Radial(gradient) => Some(picture_tile(
-      &RadialGradientTile::sized(
-        gradient,
-        tiling.tile,
-        &context.sizing,
-        context.current_color,
-        dither,
-      ),
-      tiling.tile,
-    )),
-    BackgroundImage::Conic(gradient) => Some(picture_tile(
-      &ConicGradientTile::sized(
-        gradient,
-        tiling.tile,
-        &context.sizing,
-        context.current_color,
-        dither,
-      ),
-      tiling.tile,
-    )),
-    _ => None,
-  };
-  let content = match (picture, image) {
-    (Some(picture), _) => {
-      let Some(picture) = picture else {
-        return Ok(None);
-      };
-
-      BackgroundTile::Pixmap(Arc::new(picture))
-    }
-    (None, image) => {
+  let content = match GradientTile::new(image, tiling.tile, context) {
+    Some(gradient) => rasterize_tile(BackgroundTile::Gradient(gradient))?,
+    None => {
       let Some(tile) = render_tile(
         image,
         tiling.image_size,
@@ -800,24 +722,29 @@ fn rasterize_pattern(
       tile
     }
   };
-  let source = match &content {
-    BackgroundTile::SampledBitmap { source, algo, .. } => PixmapRef::try_from(source.as_ref())
-      .ok()
-      .map(|source| (source, *algo)),
-    BackgroundTile::Pixmap(pixmap) => Some((
-      pixmap.as_ref().as_ref(),
-      context.style.misc_inherited_data.image_rendering,
-    )),
-    _ => None,
+  let image_rendering = context.style.misc_inherited_data.image_rendering;
+  let (source, algorithm) = match &content {
+    BackgroundTile::SampledBitmap { source, algo, .. } => (
+      PixmapRef::try_from(source.as_ref())
+        .ok()
+        .map(PaintSource::Pixmap),
+      *algo,
+    ),
+    BackgroundTile::Pixmap(pixmap) => (Some(PaintSource::from(pixmap.as_ref())), image_rendering),
+    BackgroundTile::Gradient(_) => (Some(PaintSource::BackgroundTile(&content)), image_rendering),
+    BackgroundTile::Color(_) => (None, image_rendering),
   };
-  let source_per_tile = source.map(|(source, _)| Size {
+  let source_per_tile = source.map(|source| Size {
     width: source.width() as f32 / tiling.tile.width,
     height: source.height() as f32 / tiling.tile.height,
   });
-  let padded = source.and_then(|(source, _)| padded_tile(source, tiling.spacing));
-  let source = source
-    .zip(padded.as_ref())
-    .map(|((_, algorithm), padded)| (padded.as_ref(), algorithm));
+  let padded = source.map(|source| PaddedTile::new(source, tiling.spacing));
+  // A tile too large to copy into a pixmap, as a gradient can be, is sampled where it shows.
+  let padded_pixmap = padded.and_then(PaddedTile::to_pixmap);
+  let source = match &padded_pixmap {
+    Some(pixmap) => Some(ResolvedSource::from(pixmap.as_ref())),
+    None => padded.map(ResolvedSource::Padded),
+  };
   let step = tiling.step();
   let mut data = vec![0; len];
 
@@ -837,8 +764,8 @@ fn rasterize_pattern(
       }
       let color = match (&content, source, source_per_tile) {
         (BackgroundTile::Color(tile), ..) => tile.get_pixel(0, 0),
-        (_, Some((source, algorithm)), Some(scale)) => interpolate_with_footprint(
-          source.into(),
+        (_, Some(source), Some(scale)) => interpolate_with_footprint(
+          source,
           algorithm,
           u * scale.width + 1.0,
           v * scale.height + 1.0,
@@ -853,58 +780,6 @@ fn rasterize_pattern(
   }
 
   Ok(Pixmap::from_vec(data, size))
-}
-
-/// `source` inside a one-pixel border: on an axis without spacing, the neighbouring tile's edge,
-/// as Skia's repeat tiling filters across the seam, and transparent on one with spacing.
-fn padded_tile(source: PixmapRef<'_>, spacing: Size<f32>) -> Option<Pixmap> {
-  let (width, height) = (source.width() as usize, source.height() as usize);
-  let mut padded = Pixmap::new(Size::new(width as u32 + 2, height as u32 + 2))?;
-  let pixels = source.pixels();
-  let target = padded.pixels_mut();
-  let wrap = |index: usize, len: usize, gap: f32| match index {
-    0 if gap == 0.0 => Some(len - 1),
-    0 => None,
-    index if index == len + 1 && gap == 0.0 => Some(0),
-    index if index == len + 1 => None,
-    index => Some(index - 1),
-  };
-
-  for y in 0..height + 2 {
-    let Some(source_y) = wrap(y, height, spacing.height) else {
-      continue;
-    };
-
-    for x in 0..width + 2 {
-      if let Some(source_x) = wrap(x, width, spacing.width) {
-        target[y * (width + 2) + x] = pixels[source_y * width + source_x];
-      }
-    }
-  }
-
-  Some(padded)
-}
-
-/// `gradient`'s `tile` rasterized as Skia's picture shader rasterizes a recorded tile: into a
-/// bitmap of whole pixels with the tile stretched to fill it.
-fn picture_tile(gradient: &impl GradientOverlayTile, tile: Size<f32>) -> Option<Pixmap> {
-  let (width, height) = (tile.width.ceil() as u32, tile.height.ceil() as u32);
-  let (scale_x, scale_y) = (tile.width / width as f32, tile.height / height as f32);
-  let mut data = vec![0; checked_area(width, height, 4)?];
-
-  for (j, row) in data.chunks_exact_mut(width as usize * 4).enumerate() {
-    for (i, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-      let color = gradient.sample_point(
-        (i as f32 + 0.5) * scale_x,
-        (j as f32 + 0.5) * scale_y,
-        (i as u32, j as u32),
-      );
-
-      *pixel = color;
-    }
-  }
-
-  Pixmap::from_vec(data, Pixmap::checked_size(width, height)?)
 }
 
 /// A box's `mask-image` alpha over its snapped border box, `offset` from the border box.
@@ -1039,8 +914,8 @@ mod tests {
     render,
     resources::image::ImageSource,
     style::{
-      BackgroundImages, BackgroundRepeats, BackgroundSizes, FromCssStr, ImageScalingAlgorithm,
-      Length::Percentage, Style, StyleDeclaration,
+      BackgroundImages, BackgroundRepeats, BackgroundSizes, Color, ColorInput, FromCssStr,
+      ImageScalingAlgorithm, Length::Percentage, Style, StyleDeclaration,
     },
     viewport::Viewport,
   };
@@ -1078,50 +953,6 @@ mod tests {
       }
     }
   }
-  #[test]
-  fn repeated_gradient_tiles_dither_when_active() {
-    use crate::{
-      RenderContext,
-      style::{FromCssStr, LinearGradient, SizingContext},
-    };
-
-    let gradient =
-      LinearGradient::from_css_str("linear-gradient(to right, #101010, #131313)").unwrap();
-    let fonts = Fonts::default();
-    let render_context = RenderContext::builder()
-      .fonts(fonts.snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((64, 16)))
-          .build(),
-      )
-      .build();
-    let make_row = |dither: bool| {
-      let tile = BackgroundTile::Linear(LinearGradientTile::new(
-        &gradient,
-        64,
-        16,
-        &render_context.sizing,
-        render_context.current_color,
-        dither,
-      ));
-      let tile_rows = tile.rows(64);
-      let mut rows = Vec::new();
-      for y in [0, 1] {
-        let mut row = vec![0u8; 64 * 4];
-        tile_rows.fill(y, &mut row);
-        rows.push(row);
-      }
-      rows
-    };
-
-    let plain = make_row(false);
-    assert_eq!(plain[0], plain[1]);
-
-    let dithered = make_row(true);
-    assert_ne!(dithered[0], dithered[1]);
-  }
-
   /// Opaque so the premultiplied round-trip through the canvas is lossless and the rendered bytes
   /// can be compared against the source directly.
   fn opaque_source(width: u32, height: u32) -> (Vec<u8>, ImageSource) {
@@ -1188,6 +1019,165 @@ mod tests {
     assert_eq!(auto, expected);
     assert_eq!(smooth, expected);
     assert_eq!(pixelated, expected);
+  }
+
+  /// The pixels of a `viewport` box with `css` as its background image.
+  fn render_gradient(css: &str, viewport: (u32, u32)) -> Vec<[u8; 4]> {
+    let fonts = Fonts::default();
+    let node = Node::container([]).with_style(
+      Style::default()
+        .with(StyleDeclaration::width(Percentage(100.0)))
+        .with(StyleDeclaration::height(Percentage(100.0)))
+        .with(StyleDeclaration::background_image(Some(
+          BackgroundImages::from_css_str(css).expect("background gradient"),
+        ))),
+    );
+    let options = RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new(viewport))
+      .node(node)
+      .build();
+
+    render(options)
+      .expect("render gradient")
+      .into_raw()
+      .as_chunks()
+      .0
+      .to_vec()
+  }
+
+  /// Pixels of Skia's gradient shaders, as Chrome paints these backgrounds.
+  #[test]
+  fn css_gradients_paint_as_chrome_does() {
+    let cases = [
+      (
+        "linear-gradient(33deg, red, blue)",
+        (37, 23),
+        (6, 0),
+        [110, 0, 145, 255],
+      ),
+      (
+        "radial-gradient(circle, red, lime 30%, blue)",
+        (41, 29),
+        (3, 0),
+        [0, 45, 210, 255],
+      ),
+      (
+        "linear-gradient(to right, red 37%, blue 37%, lime)",
+        (10, 1),
+        (3, 0),
+        [255, 0, 0, 255],
+      ),
+      (
+        "linear-gradient(to right, red 37%, blue 37%, lime)",
+        (10, 1),
+        (4, 0),
+        [0, 32, 223, 255],
+      ),
+      (
+        "radial-gradient(ellipse 10px 40px at 0 0, red 5px, blue)",
+        (12, 12),
+        (4, 0),
+        [255, 0, 0, 255],
+      ),
+      (
+        "conic-gradient(from 90deg, red, lime, blue)",
+        (32, 32),
+        (31, 15),
+        [0, 3, 252, 255],
+      ),
+      (
+        "linear-gradient(to right in oklch, red, blue)",
+        (16, 1),
+        (8, 0),
+        [179, 0, 202, 255],
+      ),
+    ];
+
+    let mismatches: Vec<String> = cases
+      .into_iter()
+      .filter_map(|(css, viewport, (x, y), expected)| {
+        let actual = render_gradient(css, viewport)[(y * viewport.0 + x) as usize];
+
+        (actual != expected).then(|| format!("{css} at ({x}, {y}): {actual:?}"))
+      })
+      .collect();
+
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+  }
+
+  /// Blink drops a color hint midway between its stops, which leaves the stops' own interpolation.
+  #[test]
+  fn a_centered_color_hint_changes_nothing() {
+    for space in ["", " in srgb-linear", " in oklch"] {
+      assert_eq!(
+        render_gradient(
+          &format!("linear-gradient(to right{space}, black, 50%, white)"),
+          (64, 1)
+        ),
+        render_gradient(
+          &format!("linear-gradient(to right{space}, black, white)"),
+          (64, 1)
+        ),
+        "{space}"
+      );
+    }
+  }
+
+  /// Pixels of the nine stops Blink's `ReplaceColorHintsWithColorStops` puts in place of a hint.
+  #[test]
+  fn an_off_center_color_hint_curves_through_nine_stops() {
+    let cases = [
+      ("25%", [49, 115, 162, 198, 227, 249]),
+      ("75%", [4, 15, 29, 76, 152, 229]),
+    ];
+
+    for (hint, expected) in cases {
+      let pixels = render_gradient(
+        &format!("linear-gradient(to right, black, {hint}, white)"),
+        (100, 1),
+      );
+      let actual = [5, 20, 40, 60, 80, 95].map(|x| pixels[x][0]);
+
+      assert_eq!(actual, expected, "{hint}");
+    }
+  }
+
+  /// A gradient tile too large to rasterize whole is still sampled where the box shows it.
+  #[test]
+  fn an_opaque_gradient_mask_larger_than_a_raster_keeps_the_box() {
+    let fonts = Fonts::default();
+    let node = Node::container([]).with_style(
+      Style::default()
+        .with(StyleDeclaration::width(Percentage(100.0)))
+        .with(StyleDeclaration::height(Percentage(100.0)))
+        .with(StyleDeclaration::background_color(ColorInput::Value(
+          Color::from_rgb(0xff0000),
+        )))
+        .with(StyleDeclaration::mask_image(Some(
+          BackgroundImages::from_css_str("linear-gradient(to right, red, blue)")
+            .expect("mask gradient"),
+        )))
+        .with(StyleDeclaration::mask_size(
+          BackgroundSizes::from_css_str("20000.5px 20000px").expect("mask size"),
+        )),
+    );
+    let options = RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new((64, 64)))
+      .node(node)
+      .build();
+    let pixels = render(options).expect("render masked box").into_raw();
+
+    assert!(
+      pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|&pixel| pixel == [255, 0, 0, 255]),
+      "{:?}",
+      &pixels[..4]
+    );
   }
 
   /// The fast path must not swallow `image-rendering` for a genuinely scaled background: nearest

@@ -138,7 +138,8 @@ pub use line_height::*;
 pub use linear_easing::LinearEasing;
 pub use linear_gradient::{
   Angle, GradientKeywordDirection, GradientStop, HorizontalKeyword, LinearGradient,
-  LinearGradientDirection, ResolvedGradientStop, StopPosition, VerticalKeyword,
+  LinearGradientDirection, ResolvedGradientItem, ResolvedGradientStop, StopPosition,
+  VerticalKeyword,
 };
 pub use list_style::*;
 pub use max_size::*;
