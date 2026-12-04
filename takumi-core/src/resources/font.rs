@@ -20,6 +20,7 @@ use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   attribute::Style,
   instance::{LocationRef, Size},
+  outline::DrawSettings,
   raw::{
     TableProvider,
     types::{F2Dot14, Tag},
@@ -44,8 +45,9 @@ use crate::{
     system_fonts::SystemFonts,
   },
   layout_unit::LayoutUnit,
+  path::PathBuilder,
   resources::{
-    glyph::{GlyphResolveContext, ResolvedGlyphs},
+    glyph::{GlyphResolveContext, ResolvedGlyphs, draw_outline},
     glyph_cache::GlyphCache,
     unicode_range::UnicodeRangeSet,
   },
@@ -857,6 +859,10 @@ pub(crate) struct PrimaryFontMetrics {
   pub(crate) line_gap: f32,
   /// Unrounded, as Blink's `FontMetrics::XHeight`.
   pub(crate) x_height: Option<f32>,
+  /// Skia's `fCapHeight`, which Blink's `FontMetrics::CapHeight` reads: the OS/2 table's, else the
+  /// height of the `H` outline, else the font's own ascent, as `SkFontationsScalerContext`
+  /// synthesizes it.
+  pub(crate) cap_height: f32,
   /// The ascent, descent and line gap before rounding, which a scaled font rounds anew.
   pub(crate) exact: ExactFontMetrics,
   /// The `post` table's underline, when the font has one.
@@ -931,6 +937,35 @@ pub(crate) struct ExactFontMetrics {
   pub(crate) descent: f32,
 }
 
+/// Skia's `getContourHeightForLetter`: the height of the bounds of `letter`'s unhinted outline at
+/// `font_size`, 0 for an empty outline, or `None` where the font draws no outline for it.
+fn letter_height(
+  font_ref: &FontRef,
+  letter: char,
+  font_size: f32,
+  location: LocationRef<'_>,
+) -> Option<f32> {
+  let glyph = font_ref
+    .charmap()
+    .map(letter)
+    .filter(|glyph| *glyph != GlyphId::NOTDEF)?;
+  let outline = font_ref.outline_glyphs().get(glyph)?;
+  let mut path = PathBuilder::new();
+
+  draw_outline(
+    &outline,
+    DrawSettings::unhinted(Size::new(font_size), location),
+    &mut path,
+  )
+  .ok()?;
+
+  Some(path.finish().map_or(0.0, |path| {
+    let bounds = path.bounds();
+
+    bounds.bottom - bounds.top
+  }))
+}
+
 impl PrimaryFontMetrics {
   /// The metrics of `font_ref` at `font_size` and `location`, with those `metrics_override`
   /// replaces, rounded as Blink's `SimpleFontData::PlatformInit` rounds Skia's.
@@ -957,6 +992,11 @@ impl PrimaryFontMetrics {
       descent: descent.round(),
       line_gap: line_gap.round(),
       x_height: metrics.x_height,
+      cap_height: metrics
+        .cap_height
+        .filter(|cap_height| *cap_height != 0.0)
+        .or_else(|| letter_height(font_ref, 'H', font_size, location))
+        .unwrap_or(metrics.ascent),
       exact: ExactFontMetrics { ascent, descent },
       underline: metrics.underline.map(|underline| FontUnderline {
         position: -underline.offset,
@@ -1543,6 +1583,54 @@ mod tests {
       .read_to_end(&mut bytes)
       .unwrap_or_else(|error| panic!("failed to read test font {}: {error}", path.display()));
     bytes
+  }
+
+  /// `bytes` with its OS/2 table at version 1, which has no `sCapHeight`.
+  fn without_os2_cap_height(mut bytes: Vec<u8>) -> Vec<u8> {
+    let table_count = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+
+    for record in (0..table_count).map(|index| 12 + index * 16) {
+      if &bytes[record..record + 4] == b"OS/2" {
+        let offset = u32::from_be_bytes([
+          bytes[record + 8],
+          bytes[record + 9],
+          bytes[record + 10],
+          bytes[record + 11],
+        ]) as usize;
+
+        bytes[offset..offset + 2].copy_from_slice(&1_u16.to_be_bytes());
+      }
+    }
+
+    bytes
+  }
+
+  /// Geist's `H` reaches 710 of its 1000 units, and the Arabic subset has no `H` and an ascent of
+  /// 1374.
+  #[test]
+  fn cap_height_without_os2_reads_the_h_glyph_then_the_ascent() {
+    let cap_height = |relative: &str| {
+      let bytes = without_os2_cap_height(read_font_asset(relative));
+      let font = FontRef::new(&bytes).unwrap();
+
+      PrimaryFontMetrics::of(
+        &font,
+        100.0,
+        LocationRef::default(),
+        FontMetricsOverride::default(),
+      )
+      .cap_height
+    };
+
+    assert_eq!(
+      cap_height("../assets/fonts/geist/geist-latin-wght-300-800.ttf"),
+      71.0
+    );
+    assert!(
+      (cap_height("../assets/fonts/noto-sans/noto-sans-arabic-space-kern.subset.ttf") - 137.4)
+        .abs()
+        < 0.001
+    );
   }
 
   /// The bytes `source` registers, and their id.

@@ -31,6 +31,8 @@ pub(crate) fn length_from_dimension_unit(unit: &str, value: f32) -> Option<Lengt
     "rlh" => Length::Rlh(value),
     "ch" => Length::Ch(value),
     "ex" => Length::Ex(value),
+    "cap" => Length::Cap(value),
+    "rcap" => Length::Rcap(value),
     "vw" => Length::Vw(value),
     "dvw" => Length::Vw(value),
     "svw" => Length::Vw(value),
@@ -115,6 +117,10 @@ pub enum Length {
   Ch(f32),
   /// Ex value relative to the x-height of the element's font
   Ex(f32),
+  /// Cap value relative to the cap height of the element's font
+  Cap(f32),
+  /// Rcap value relative to the cap height of the root element's font
+  Rcap(f32),
   /// Vh value relative to the viewport height (0-100)
   Vh(f32),
   /// Vw value relative to the viewport width (0-100)
@@ -236,6 +242,8 @@ impl ToCss for Length {
       Self::Rlh(v) => write!(dest, "{v}rlh"),
       Self::Ch(v) => write!(dest, "{v}ch"),
       Self::Ex(v) => write!(dest, "{v}ex"),
+      Self::Cap(v) => write!(dest, "{v}cap"),
+      Self::Rcap(v) => write!(dest, "{v}rcap"),
       Self::Vh(v) => write!(dest, "{v}vh"),
       Self::Vw(v) => write!(dest, "{v}vw"),
       Self::CqH(v) => write!(dest, "{v}cqh"),
@@ -316,6 +324,8 @@ impl Length {
       | Self::Rlh(value)
       | Self::Ch(value)
       | Self::Ex(value)
+      | Self::Cap(value)
+      | Self::Rcap(value)
       | Self::Vh(value)
       | Self::Vw(value)
       | Self::CqH(value)
@@ -346,6 +356,8 @@ impl Length {
       Length::Rlh(v) => Length::Rlh(-v),
       Length::Ch(v) => Length::Ch(-v),
       Length::Ex(v) => Length::Ex(-v),
+      Length::Cap(v) => Length::Cap(-v),
+      Length::Rcap(v) => Length::Rcap(-v),
       Length::Vh(v) => Length::Vh(-v),
       Length::Vw(v) => Length::Vw(-v),
       Length::CqH(v) => Length::CqH(-v),
@@ -460,6 +472,8 @@ impl Length {
       Length::Rlh(value) => value * sizing.root_line_height_basis(),
       Length::Ch(value) => value * sizing.ch_basis(),
       Length::Ex(value) => value * sizing.ex_basis(),
+      Length::Cap(value) => value * sizing.cap_basis(),
+      Length::Rcap(value) => value * sizing.root_cap_basis(),
       Length::Vh(value) => value * sizing.viewport.unit_height() / 100.0,
       Length::Vw(value) => value * sizing.viewport.unit_width() / 100.0,
       Length::CqH(value) => value * sizing.query_container_height() / 100.0,
@@ -518,6 +532,8 @@ impl Length {
       | Length::Rlh(_)
       | Length::Ch(_)
       | Length::Ex(_)
+      | Length::Cap(_)
+      | Length::Rcap(_)
       | Length::Vh(_)
       | Length::Vw(_)
       | Length::CqH(_)
@@ -620,6 +636,16 @@ impl MakeComputed for Length {
 
     if let Self::Ex(ex) = *self {
       *self = Self::Px(ex * sizing.to_css(sizing.ex_basis()));
+      return;
+    }
+
+    if let Self::Cap(cap) = *self {
+      *self = Self::Px(cap * sizing.to_css(sizing.cap_basis()));
+      return;
+    }
+
+    if let Self::Rcap(rcap) = *self {
+      *self = Self::Px(rcap * sizing.to_css(sizing.root_cap_basis()));
       return;
     }
 
@@ -730,12 +756,31 @@ mod tests {
       .root_line_height(Some(40.0))
       .ch(7.0)
       .ex(7.0)
+      .cap(6.0)
+      .root_cap(Some(9.0))
       .build()
   }
 
   fn assert_near(lhs: f32, rhs: f32) {
     let diff = (lhs - rhs).abs();
     assert!(diff < 0.0001, "lhs={lhs}, rhs={rhs}, diff={diff}");
+  }
+
+  #[test]
+  fn cap_and_rcap_are_the_cap_heights_of_the_font_and_the_root_font() {
+    assert_eq!(Length::from_css_str("2cap"), Ok(Length::Cap(2.0)));
+    assert_eq!(Length::from_css_str("2RCAP"), Ok(Length::Rcap(2.0)));
+
+    let sizing = sizing();
+
+    assert_near(Length::Cap(2.0).to_px(&sizing, 0.0), 12.0);
+    assert_near(Length::Rcap(2.0).to_px(&sizing, 0.0), 18.0);
+    assert_near(
+      Length::from_css_str("calc(1cap + 1rcap)")
+        .unwrap()
+        .to_px(&sizing, 0.0),
+      15.0,
+    );
   }
 
   #[test]

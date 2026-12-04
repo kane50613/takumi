@@ -13,6 +13,8 @@ use typed_builder::TypedBuilder;
 #[cfg(test)]
 use crate::{resources::font::Fonts, viewport::Viewport};
 
+#[cfg(feature = "font-face")]
+use crate::style::MediaValues;
 use crate::{
   font_style::ExpandedFamilies,
   fonts::{
@@ -25,8 +27,8 @@ use crate::{
   layout::inline::InlineLayoutCache,
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
-    Affine, AppliedTextDecorations, Color, ComputedStyle, MatchedStyleCache, SizingContext,
-    StyleSheet,
+    Affine, AppliedTextDecorations, Color, ComputedStyle, DefaultFont, MatchedStyleCache,
+    SizingContext, StyleSheet,
   },
 };
 
@@ -79,16 +81,36 @@ pub struct RenderContextInit {
 
 impl From<RenderContextInit> for RenderContext {
   fn from(init: RenderContextInit) -> Self {
+    // `@font-face` rules' media read the default font before the faces they add load, as Blink
+    // collects the rules before it loads any.
+    #[cfg(feature = "font-face")]
+    let media = MediaValues {
+      viewport: init.sizing.viewport,
+      font: init
+        .sizing
+        .default_font
+        .unwrap_or_else(|| DefaultFont::in_fonts(&init.fonts, &init.style, &init.sizing)),
+    };
+    #[cfg(feature = "font-face")]
+    let fonts = init
+      .fonts
+      .with_font_faces(&init.stylesheet, media, init.cache.font_faces());
+    #[cfg(not(feature = "font-face"))]
+    let fonts = init.fonts;
+    // A context drawing inside a render, such as an inline SVG's, keeps the render's default font
+    // and the metrics its host passes down.
+    let sizing = match init.sizing.default_font {
+      Some(_) => init.sizing,
+      None => {
+        let default_font = DefaultFont::in_fonts(&fonts, &init.style, &init.sizing);
+
+        init.sizing.with_default_font(default_font)
+      }
+    };
+
     Self {
       shared: Rc::new(RenderShared {
-        #[cfg(feature = "font-face")]
-        fonts: init.fonts.with_font_faces(
-          &init.stylesheet,
-          init.sizing.viewport,
-          init.cache.font_faces(),
-        ),
-        #[cfg(not(feature = "font-face"))]
-        fonts: init.fonts,
+        fonts,
         images: init.images,
         cache: init.cache,
         stylesheet: init.stylesheet,
@@ -100,7 +122,7 @@ impl From<RenderContextInit> for RenderContext {
         draw_debug_border: init.draw_debug_border,
         dither_gradients: init.dither_gradients,
       }),
-      sizing: init.sizing,
+      sizing,
       transform: init.transform,
       paint_offset: Cell::new(Point::ZERO),
       fragment_index: Cell::new(0),

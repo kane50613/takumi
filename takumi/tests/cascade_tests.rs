@@ -866,6 +866,22 @@ fn font_size_breaks_a_cycle_with_a_font_relative_registered_length() {
   assert_eq!(size("font-size: var(--prefix--x, 25px)"), (50.0, 25.0));
 }
 
+/// An inline SVG's `@media` reads the page's device pixel ratio, though the SVG lays out in CSS
+/// pixels.
+#[test]
+fn inline_svg_media_reads_the_device_pixel_ratio() {
+  use crate::test_utils::render_node;
+
+  let page = Node::from_html(
+    r#"<svg width="2" height="2"><style>@media (min-resolution: 2dppx) { rect { fill: rgb(0, 0, 255) } }</style><rect width="2" height="2" fill="rgb(255, 0, 0)"/></svg>"#,
+    FromHtmlOptions::default(),
+  )
+  .expect("parses");
+  let image = render_node(page, Viewport::new((2, 2)).with_device_pixel_ratio(2.0));
+
+  assert_eq!(image.as_raw()[..4], [0, 0, 255, 255]);
+}
+
 /// `light-dark()` follows the used color scheme, which the viewport's preference picks among the
 /// schemes `color-scheme` lists.
 #[test]

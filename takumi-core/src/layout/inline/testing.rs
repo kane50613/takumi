@@ -85,13 +85,14 @@ pub(crate) fn render_root(path: &str, family: &str, root: Node, css: &str) -> Re
 
 /// `root` styled with `css` and `fonts`.
 pub(crate) fn render_with_fonts(fonts: &Fonts, root: Node, css: &str) -> RenderNode {
+  render_in(fonts, Viewport::default(), root, css)
+}
+
+/// `root` styled with `css` and `fonts` in `viewport`.
+fn render_in(fonts: &Fonts, viewport: Viewport, root: Node, css: &str) -> RenderNode {
   let context = RenderContext::builder()
     .fonts(fonts.snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::default())
-        .build(),
-    )
+    .sizing(SizingContext::builder().viewport(viewport).build())
     .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
     .build();
 
@@ -100,9 +101,21 @@ pub(crate) fn render_with_fonts(fonts: &Fonts, root: Node, css: &str) -> RenderN
 
 /// `children` in a block of Geist Mono.
 pub(crate) fn render_tree(children: impl Into<Vec<Node>>, css: &str) -> RenderNode {
-  render_root(
-    GEIST_MONO,
-    "Geist Mono",
+  render_tree_in(Viewport::default(), children, css)
+}
+
+/// [`render_tree`] in `viewport`, where Geist Mono is the default font too.
+pub(crate) fn render_tree_in(
+  viewport: Viewport,
+  children: impl Into<Vec<Node>>,
+  css: &str,
+) -> RenderNode {
+  let mut fonts = Fonts::default();
+
+  register(&mut fonts, GEIST_MONO, "Geist Mono");
+  render_in(
+    &fonts,
+    viewport,
     Node::container(children).with_class_name("container"),
     &format!("{CSS} {css}"),
   )

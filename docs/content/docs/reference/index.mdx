@@ -104,7 +104,9 @@ Displays a rasterized image or SVG. Adds:
 
 ## Units
 
-Font-relative units resolve the way they do in a browser. `em` and `lh` follow the element's own font size and line height, except on `fontSize` itself, where `em` follows the parent. `rem` and `rlh` follow the root, and a node tree has no `<html>` element to be one. They resolve against the viewport's font size, which is 16px. In Rust, `Viewport::with_font_size` changes it. The JS render options do not expose it yet. A `fontSize` on the outermost node does not rescale the `rem` and `rlh` lengths below it, so `text-2xl` on a root container leaves the Tailwind spacing scale where it is. Descendants still inherit that font size, and their `em` and `lh` lengths follow it.
+Font-relative units resolve the way they do in a browser. `em` and `lh` follow the element's own font size and line height, except on `fontSize` itself, where `em` follows the parent. `rem` and `rlh` follow the root, and a node tree has no `<html>` element to be one. `rem` then resolves against the viewport's font size, which is 16px, and `rlh` against the `normal` line height of the render's default font at that size. In Rust, `Viewport::with_font_size` changes it. The JS render options do not expose it yet. A `fontSize` on the outermost node does not rescale the `rem` and `rlh` lengths below it, so `text-2xl` on a root container leaves the Tailwind spacing scale where it is. Descendants still inherit that font size, and their `em` and `lh` lengths follow it.
+
+`ch`, `ex`, and `cap` read the element's primary font: the advance of its `0`, its x-height, and its cap height. `rcap` reads the root's cap height, or without a root, the default font's at the viewport's font size. In `@media`, these units read the default font too.
 
 The exception is a tree whose outermost node is an `<html>` element, which CSS does make the root. `fromHtml` keeps that element when the source is a full document, so `<html style="font-size: 62.5%">` sets the `rem` basis for everything under it.
 

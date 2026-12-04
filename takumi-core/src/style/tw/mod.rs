@@ -179,7 +179,7 @@ impl TailwindValues {
     self
       .rules(None)
       .iter()
-      .filter(|rule| rule.is_active(viewport, breakpoints))
+      .filter(|rule| rule.is_active(viewport.into(), breakpoints))
       .flat_map(|rule| rule.declarations.image_urls())
       .collect::<Vec<_>>()
       .into_iter()
@@ -198,7 +198,7 @@ impl TailwindValues {
         .rules(None)
         .iter()
         .map(Arc::as_ref)
-        .filter(|rule| rule.is_active(viewport, breakpoints)),
+        .filter(|rule| rule.is_active(viewport.into(), breakpoints)),
     )
   }
 }

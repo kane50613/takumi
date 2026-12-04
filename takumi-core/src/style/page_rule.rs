@@ -15,7 +15,7 @@ use crate::{
   sort_key::sort_by,
   style::{
     ContentItem, ContentValue, CustomProperties, Direction, FromCss, Length, MediaQueryList,
-    PageName, RawDeclaration, RawDeclarationParser, SizingContext, StyleDeclaration,
+    MediaValues, PageName, RawDeclaration, RawDeclarationParser, SizingContext, StyleDeclaration,
     StyleDeclarationBlock, contains_var_references, resolve_var_references, selector::LayerPath,
   },
   units::{ONE_IN_PX, ONE_MM_IN_PX},
@@ -99,9 +99,11 @@ impl PageContext {
     }
   }
 
-  /// The context of a document whose root element is `display: none`.
-  pub(crate) fn of_hidden_root() -> Self {
+  /// The context of a document whose root element is `display: none` in a render whose root
+  /// inherits `initial`, whose default font page `@media` still reads.
+  pub(crate) fn of_hidden_root(initial: &SizingContext) -> Self {
     Self {
+      sizing: initial.clone(),
       root_is_hidden: true,
       ..Self::default()
     }
@@ -821,6 +823,10 @@ impl PageRule {
     name: &PageName,
     context: &PageContext,
   ) -> Vec<(bool, &'r Self)> {
+    let media = MediaValues {
+      viewport,
+      font: context.sizing.default_font(),
+    };
     let mut ranked: Vec<(u64, bool, &Self)> = Vec::new();
 
     for (order, rule) in rules.into_iter().enumerate() {
@@ -828,7 +834,7 @@ impl PageRule {
         || !rule
           .media_queries
           .iter()
-          .all(|queries| queries.matches(viewport))
+          .all(|queries| queries.matches_in(media))
       {
         continue;
       }

@@ -61,11 +61,11 @@ use crate::{
     Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin, CascadeSource,
     Color, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem, ContentValue,
     Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length, LineHeight,
-    LonghandId, MatchedStyleKey, Position, PropertyMask, Registrations, SizingContext,
+    LonghandId, MatchedStyleKey, MediaValues, Position, PropertyMask, Registrations, SizingContext,
     Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet, UnicodeBidi,
     WhiteSpaceCollapse, page_rule::PageContext,
   },
-  viewport::{ColorScheme, Viewport},
+  viewport::ColorScheme,
 };
 
 /// Where each of an element's declarations cascades from, in cascade order.
@@ -871,8 +871,8 @@ fn registered_custom_property_parent_style<'a>(
   Cow::Owned(adjusted_parent)
 }
 
-/// The `@property` rules in force at `viewport`, a later rule for a name replacing an earlier one.
-fn active_registrations(stylesheets: &[StyleSheet], viewport: Viewport) -> Registrations {
+/// The `@property` rules in force under `media`, a later rule for a name replacing an earlier one.
+fn active_registrations(stylesheets: &[StyleSheet], media: MediaValues) -> Registrations {
   Arc::new(
     stylesheets
       .iter()
@@ -881,7 +881,7 @@ fn active_registrations(stylesheets: &[StyleSheet], viewport: Viewport) -> Regis
         rule
           .media_queries
           .iter()
-          .all(|media_query| media_query.matches(viewport))
+          .all(|media_query| media_query.matches_in(media))
       })
       .map(|rule| (rule.name.clone(), rule.clone()))
       .collect(),
@@ -2459,7 +2459,7 @@ impl RenderNode {
     let matched_styles = match_stylesheets_in_containers(
       &node,
       &[parent_context.stylesheet()],
-      parent_context.sizing.viewport,
+      parent_context.sizing.media_values(),
       parent_context.cache().tailwind(),
       containers,
       parent_context.style.inherited_language(),
@@ -3450,7 +3450,7 @@ impl RenderContext {
   fn registered_inherited_style(&self) -> Cow<'_, ComputedStyle> {
     let registrations = active_registrations(
       slice::from_ref(self.stylesheet().as_ref()),
-      self.sizing.viewport,
+      self.sizing.media_values(),
     );
 
     registered_custom_property_parent_style(&self.style, &registrations)
@@ -3572,7 +3572,7 @@ impl RenderContext {
       &base,
       self.stylesheet(),
       self.time_ms(),
-      self.sizing.viewport,
+      self.sizing.media_values(),
     )) {
       Some((declarations, animations)) => self.animated_style(
         declarations,
@@ -3765,15 +3765,6 @@ impl RenderContext {
     let metrics = fallback_list
       .primary_simple_font_data()
       .and_then(|font| font.font_metrics());
-    // Blink's `ComputedStyleUtils::ZeroInlineSize`: `ch` reads `PrimaryFontWithDigitZero`.
-    let ch = fallback_list
-      .primary_simple_font_data_with_digit_zero()
-      .and_then(|font| font.font_metrics())
-      .map_or(0.0, |metrics| metrics.zero_width);
-    // Blink's `FontSizes::Ex`: the x-height of the primary font, or half an em when it has none.
-    let ex = metrics
-      .and_then(|metrics| metrics.x_height)
-      .unwrap_or(font_size / 2.0);
     let normal_basis = match style.inherited_data.line_height {
       LineHeight::Normal => metrics.map_or(font_size, PrimaryFontMetrics::line_spacing),
       _ => 0.0,
@@ -3786,8 +3777,11 @@ impl RenderContext {
         .or_else(|| is_document_root.then_some(font_size)),
       self.sizing.line_height,
       self.sizing.root_line_height,
-      FontUnits { ch, ex },
+      FontUnits::of(&fallback_list, font_size),
     );
+    sizing.root_cap = sizing
+      .root_cap
+      .or_else(|| is_document_root.then_some(sizing.cap));
     // Blink's `CSSToLengthConversionData::LineHeightSize`: `lh` reads the element's own line
     // height, which resolves against its own font size.
     let line_height = style
@@ -3880,7 +3874,7 @@ impl PageContext {
       match_stylesheets_in_containers(
         tree,
         &[stylesheet],
-        parent_context.sizing.viewport,
+        parent_context.sizing.media_values(),
         parent_context.cache().tailwind(),
         None,
         parent_context.style.inherited_language(),
@@ -3903,7 +3897,7 @@ impl PageContext {
     );
 
     if style.base_data.display == Display::None {
-      return Self::of_hidden_root();
+      return Self::of_hidden_root(&context.sizing);
     }
 
     Self::of_root_context(RenderContext::from_parent(
@@ -3925,7 +3919,11 @@ mod tests {
   };
   use crate::{
     context::RenderContext,
-    layout::{floats_utils::Float as LayoutFloat, node::Node},
+    layout::{
+      floats_utils::Float as LayoutFloat,
+      inline::testing::{render_tree, render_tree_in},
+      node::Node,
+    },
     resources::font::Fonts,
     style::{
       ComputedStyle, Direction, Display, Float, Length, LineHeight, PageName, PropertyRule,
@@ -3941,6 +3939,65 @@ mod tests {
     result.unwrap_or_default()
   }
 
+  /// Geist Mono's OS/2 table sets `sCapHeight` to 710 and `sxHeight` to 530 of its 1000 units.
+  #[test]
+  fn cap_reads_the_cap_height_of_the_primary_font() {
+    let root = render_tree(
+      [Node::container([]).with_class_name("cap")],
+      ".container { font-size: 100px } .cap { padding-top: 1cap; padding-left: 1ex }",
+    );
+    let style = &root.children.as_deref().unwrap_or_default()[0]
+      .context
+      .style;
+
+    assert_eq!(style.box_data.padding_top, Length::Px(71.0));
+    assert_eq!(style.box_data.padding_left, Length::Px(53.0));
+  }
+
+  /// A media query reads the default font, Geist Mono here, whose x-height is 530 and cap height
+  /// 710 of its 1000 units, as Blink's `MediaValues` reads the `LayoutView`'s font.
+  #[test]
+  fn media_queries_read_the_default_font() {
+    let matches = |width: u32, query: &str| {
+      let root = render_tree_in(
+        Viewport::new((width, 100)),
+        [Node::container([]).with_class_name("box")],
+        &format!("@media {query} {{ .box {{ padding-top: 1px }} }}"),
+      );
+
+      root.children.as_deref().unwrap_or_default()[0]
+        .context
+        .style
+        .box_data
+        .padding_top
+        == Length::Px(1.0)
+    };
+
+    assert!(!matches(840, "(min-width: 100ex)"));
+    assert!(matches(860, "(min-width: 100ex)"));
+    assert!(!matches(1125, "(min-width: 100cap)"));
+    assert!(matches(1145, "(min-width: 100cap)"));
+    assert!(!matches(810, "(min-width: 50lh)"));
+  }
+
+  /// A tree without a document root reads `rcap` and `rlh` from the default font.
+  #[test]
+  fn root_units_without_a_document_root_read_the_default_font() {
+    let root = render_tree(
+      [Node::container([]).with_class_name("box")],
+      ".box { font-size: 16px; line-height: normal; padding-top: 1rcap; padding-left: 1rlh; padding-right: 1lh }",
+    );
+    let style = &root.children.as_deref().unwrap_or_default()[0]
+      .context
+      .style;
+    let Length::Px(rcap) = style.box_data.padding_top else {
+      panic!("rcap computes to pixels");
+    };
+
+    assert!((rcap - 11.36).abs() < 0.01, "rcap = {rcap}");
+    assert_eq!(style.box_data.padding_left, style.box_data.padding_right);
+  }
+
   /// A style every row repeats stays shared while the rows' other styles come and go.
   #[test]
   fn a_style_repeated_among_many_others_stays_shared() {
@@ -3954,6 +4011,29 @@ mod tests {
 
       assert!(Rc::ptr_eq(&first, &styles.share(0)), "row {row}");
     }
+  }
+
+  /// A `display: none` root applies no page property, but page `@media` still reads the render's
+  /// default font, whose cap height is 0 without fonts.
+  #[test]
+  fn a_hidden_root_keeps_the_default_font_for_page_media() {
+    let stylesheet = Arc::new(parse_stylesheet(
+      "@media (min-width: 10cap) { @page { margin: 9px } } .root { display: none }",
+    ));
+    let viewport = Viewport::new((100, 100));
+    let context = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(SizingContext::builder().viewport(viewport).build())
+      .stylesheet(Arc::clone(&stylesheet))
+      .build();
+    let roots = Node::container([Node::container([]).with_class_name("root")]);
+    let page = PageContext::from_initial_containing_block(&context, &roots);
+    let margin = stylesheet
+      .page_descriptors(viewport, PageKind::First, &PageName::default(), &page)
+      .margin
+      .top;
+
+    assert_eq!(margin, Some(Length::Px(9.0)));
   }
 
   #[test]
@@ -4360,7 +4440,7 @@ mod tests {
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &active_registrations(&stylesheets, Viewport::default().into()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4383,7 +4463,7 @@ mod tests {
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &active_registrations(&stylesheets, Viewport::default().into()),
     );
     let child = ComputedStyle::from_parent(&adjusted_parent);
 
@@ -4410,7 +4490,7 @@ mod tests {
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &active_registrations(&stylesheets, Viewport::default().into()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4432,7 +4512,7 @@ mod tests {
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &active_registrations(&stylesheets, Viewport::default().into()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4463,7 +4543,7 @@ mod tests {
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &active_registrations(&stylesheets, Viewport::default().into()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4497,7 +4577,7 @@ mod tests {
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &active_registrations(&stylesheets, Viewport::default().into()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4529,7 +4609,7 @@ mod tests {
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &active_registrations(&stylesheets, Viewport::default().into()),
     );
     assert_eq!(adjusted_parent.custom_properties.get("--box-size"), None);
   }
@@ -4548,7 +4628,7 @@ mod tests {
     );
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&[stylesheet], Viewport::default()),
+      &active_registrations(&[stylesheet], Viewport::default().into()),
     );
     let style = Style::default().with(StyleDeclaration::CustomProperty(
       "--box-size".to_owned(),
@@ -4584,7 +4664,7 @@ mod tests {
     );
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&[stylesheet], Viewport::default()),
+      &active_registrations(&[stylesheet], Viewport::default().into()),
     );
     let style = Style::default()
       .with(StyleDeclaration::CustomProperty(
@@ -4629,7 +4709,7 @@ mod tests {
     );
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&[stylesheet], Viewport::default()),
+      &active_registrations(&[stylesheet], Viewport::default().into()),
     );
     let declarations = StyleDeclarationBlock::from_str("width: var(--box-size)");
     assert!(

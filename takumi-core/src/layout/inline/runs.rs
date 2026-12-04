@@ -188,6 +188,7 @@ impl ShapedRun {
       descent: descent.round(),
       line_gap: 0.0,
       x_height: None,
+      cap_height: 0.0,
       exact: ExactFontMetrics { ascent, descent },
       underline: Some(FontUnderline {
         position: -underline_offset,
