@@ -28,7 +28,7 @@ use takumi_core::{
   paint_tree::{PaintTree, PaintTreeOptions, paint_tree, paint_tree_needs},
   resources::cache::Cache,
   style::{CssSource, FontFamily, Lang},
-  viewport::{DEFAULT_DEVICE_PIXEL_RATIO, Viewport},
+  viewport::{ColorScheme, DEFAULT_DEVICE_PIXEL_RATIO, Viewport},
 };
 use wasm_bindgen::prelude::*;
 
@@ -89,6 +89,8 @@ struct RenderOptions {
   #[serde(default)]
   font_scope: FontScope,
   lang: Option<String>,
+  #[serde(default)]
+  color_scheme: ColorScheme,
 }
 
 impl RenderOptions {
@@ -141,11 +143,13 @@ impl Painter {
     Ok(run(
       PaintTreeOptions::builder()
         .viewport(
-          Viewport::new((options.width, options.height)).with_device_pixel_ratio(
-            options
-              .device_pixel_ratio
-              .unwrap_or(DEFAULT_DEVICE_PIXEL_RATIO),
-          ),
+          Viewport::new((options.width, options.height))
+            .with_device_pixel_ratio(
+              options
+                .device_pixel_ratio
+                .unwrap_or(DEFAULT_DEVICE_PIXEL_RATIO),
+            )
+            .with_color_scheme(options.color_scheme),
         )
         .fonts(&fonts)
         .node(node)

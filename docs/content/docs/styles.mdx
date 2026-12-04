@@ -139,14 +139,14 @@ A number, an angle, and the arguments of the trigonometric and exponential funct
 
 `@media` reads the render's viewport and output:
 
-| Feature                  | Reads                                                               |
-| ------------------------ | ------------------------------------------------------------------- |
-| `width`, `height`        | the viewport size                                                   |
-| `aspect-ratio`           | the viewport ratio, as `16/9` or a number                           |
-| `orientation`            | `portrait` or `landscape`                                           |
-| `resolution`             | the device pixel ratio, in `dppx`, `x`, `dpi`, or `dpcm`            |
-| `screen`, `print`, `all` | the media type: image renders are `screen`, PDF renders are `print` |
-| `prefers-color-scheme`   | `light`, unless the CLI's `--color-scheme dark` sets `dark`         |
+| Feature                  | Reads                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------- |
+| `width`, `height`        | the viewport size                                                                                   |
+| `aspect-ratio`           | the viewport ratio, as `16/9` or a number                                                           |
+| `orientation`            | `portrait` or `landscape`                                                                           |
+| `resolution`             | the device pixel ratio, in `dppx`, `x`, `dpi`, or `dpcm`                                            |
+| `screen`, `print`, `all` | the media type: image renders are `screen`, PDF renders are `print`                                 |
+| `prefers-color-scheme`   | `dark` under the `colorScheme: "dark"` option or the CLI's `--color-scheme dark`, otherwise `light` |
 
 `width`, `height`, `aspect-ratio`, and `resolution` take `min-` and `max-` prefixes and the range syntax. Both `(min-width: 768px)` and `(400px < width <= 700px)` work. Combine queries with `and`, `or`, `not`, and parentheses.
 

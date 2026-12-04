@@ -30,10 +30,14 @@ description: Look up paint options, tree methods, and the fields of nodes, runs,
 | `css`              | `CssInput \| readonly CssInput[]` | Stylesheets applied before layout                    |
 | `fontFamilies`     | `string[]`                        | Fallback family chain for this call                  |
 | `lang`             | `string`                          | Default BCP 47 language tag on the root              |
+| `colorScheme`      | `"light" \| "dark"`               | Scheme `prefers-color-scheme` matches <sup>3</sup>   |
 
 <sup>1</sup> An omitted dimension follows the content.
 
 <sup>2</sup> `devicePixelRatio` defaults to `1`.
+
+<sup>3</sup> `colorScheme` defaults to `"light"`. `light-dark()` follows it on elements whose
+`color-scheme` lists it.
 
 ## PaintTree
 

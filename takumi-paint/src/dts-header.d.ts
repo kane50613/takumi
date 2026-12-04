@@ -86,6 +86,12 @@ export type PaintOptions = {
   fontScope?: FontScope;
   /** Default BCP-47 language tag applied to the root. */
   lang?: string;
+  /**
+   * The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements
+   * whose `color-scheme` lists it.
+   * @default "light"
+   */
+  colorScheme?: "light" | "dark";
 };
 
 /** `[r, g, b, a]`, each `0..=255`, in sRGB. */
