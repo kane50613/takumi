@@ -7,7 +7,7 @@ use crate::{
     border::BorderProperties,
     contoured_rect::{Corner, append_inset_contour, has_round_curvature},
   },
-  style::Sides,
+  style::{Sides, SpacePair},
 };
 
 /// A rounded-rect clip region: its corner geometry (radii after any inset or
@@ -118,6 +118,16 @@ impl ClipBox {
         bottom: origin.offset.y + origin.size.height,
       })
       && !has_round_curvature(&radii, Corner::curvatures(&radii, &origin.border.shape))
+  }
+
+  /// The used corner radii, top-left first, where Blink fills the region as a rounded rectangle
+  /// (`ContouredRect::HasRoundCurvature`), or none where it fills the region's path.
+  pub fn round_radii(&self) -> Option<Sides<SpacePair<f32>>> {
+    let radii = self.border.scaled_corner_radii(self.size);
+
+    (!self.follows_origin()
+      && has_round_curvature(&radii, Corner::curvatures(&radii, &self.border.shape)))
+    .then_some(radii)
   }
 
   /// Appends the region's contour, its corners aligned to its origin's, as Blink's

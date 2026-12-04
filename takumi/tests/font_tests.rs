@@ -199,6 +199,25 @@ fn a_bitmap_glyph_casts_a_text_shadow() {
   );
 }
 
+/// `text` in `fonts` at 64px on a 120 by 80 viewport, casting `shadow`.
+fn render_text_shadow(fonts: &Fonts, text: &str, shadow: &str) -> Bitmap {
+  let stylesheet: Arc<StyleSheet> = StyleSheet::parse(&format!(
+    ".text {{ font-size: 64px; line-height: 1; text-shadow: {shadow}; }}"
+  ))
+  .unwrap()
+  .into();
+
+  render(
+    RenderOptions::builder()
+      .viewport(Viewport::new((120, 80)))
+      .node(Node::text(text.to_string()).with_class_name("text"))
+      .fonts(fonts)
+      .stylesheet(stylesheet)
+      .build(),
+  )
+  .unwrap()
+}
+
 #[test]
 fn an_off_canvas_bitmap_glyph_blurs_its_shadow_onto_the_canvas() {
   let mut fonts = Fonts::default();
@@ -207,37 +226,33 @@ fn an_off_canvas_bitmap_glyph_blurs_its_shadow_onto_the_canvas() {
     .register(FontResource::new(read_font("noto-sans/NotoColorEmoji.ttf")))
     .unwrap();
 
-  let paint = |shadow: &str| {
-    let stylesheet: Arc<StyleSheet> = StyleSheet::parse(&format!(
-      ".emoji {{ font-size: 64px; line-height: 1; text-shadow: {shadow}; }}"
-    ))
-    .unwrap()
-    .into();
-
-    render(
-      RenderOptions::builder()
-        .viewport(Viewport::new((120, 80)))
-        .node(Node::text("😀".to_string()).with_class_name("emoji"))
-        .fonts(&fonts)
-        .stylesheet(stylesheet)
-        .build(),
-    )
-    .unwrap()
-  };
-  let shadowed = paint("-72px 0 16px rgb(255, 0, 0)");
-  let plain = paint("none");
-  let changed = shadowed
-    .as_raw()
-    .as_chunks::<4>()
-    .0
-    .iter()
-    .zip(plain.as_raw().as_chunks::<4>().0)
-    .filter(|(shadowed, plain)| shadowed != plain)
-    .count();
+  let changed = pixel_diff(
+    &render_text_shadow(&fonts, "😀", "-72px 0 16px rgb(255, 0, 0)"),
+    &render_text_shadow(&fonts, "😀", "none"),
+  );
 
   assert!(
     changed > 500,
     "the shadow loses its off-canvas part before the blur: {changed} pixels"
+  );
+}
+
+#[test]
+fn a_glyph_shadow_left_of_the_canvas_blurs_onto_it() {
+  let mut fonts = Fonts::default();
+
+  fonts
+    .register(FontResource::new(read_font("geist/Geist[wght].woff2")))
+    .unwrap();
+
+  let changed = pixel_diff(
+    &render_text_shadow(&fonts, "I", "-40px 0 40px rgb(255, 0, 0)"),
+    &render_text_shadow(&fonts, "I", "none"),
+  );
+
+  assert!(
+    changed > 500,
+    "the shadow drops a glyph left of the canvas before the blur: {changed} pixels"
   );
 }
 
