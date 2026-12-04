@@ -157,6 +157,25 @@ impl Length {
   pub(crate) fn from_spacing(units: f32) -> Self {
     Length::Rem(units * TW_VAR_SPACING)
   }
+
+  /// Whether this length, a single dimension, resolves without the element, as Blink's
+  /// `CSSNumericLiteralValue::IsComputationallyIndependent` tells: viewport units read only the
+  /// viewport, and units of the font or a query container read the element.
+  pub(crate) fn is_computationally_independent(&self) -> bool {
+    !matches!(
+      self,
+      Self::Em(_)
+        | Self::Rem(_)
+        | Self::Lh(_)
+        | Self::Rlh(_)
+        | Self::Ch(_)
+        | Self::Ex(_)
+        | Self::CqH(_)
+        | Self::CqW(_)
+        | Self::CqMin(_)
+        | Self::CqMax(_)
+    )
+  }
 }
 
 impl Length {

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use cssparser::{Parser, Token, TokenSerializationType};
+use cssparser::{ParseError, Parser, Token, TokenSerializationType};
 
 use super::DeferredDeclaration;
 use crate::style::{ComputedStyle, CssWideKeyword, CustomProperties, FromCssStr, PropertySyntax};
@@ -559,30 +559,10 @@ fn set_resolved(
 
 /// Whether `value` holds a dimension in one of `units`, at any depth.
 fn has_unit(value: &str, units: &[&str]) -> bool {
-  fn walk(input: &mut Parser<'_>, units: &[&str]) -> bool {
-    while let Ok(token) = input.next() {
-      match token {
-        Token::Dimension { unit, .. }
-          if units.iter().any(|known| unit.eq_ignore_ascii_case(known)) =>
-        {
-          return true;
-        }
-        Token::Function(_) | Token::ParenthesisBlock => {
-          let nested = input
-            .parse_nested_block(|input| Ok::<_, cssparser::ParseError<()>>(walk(input, units)))
-            .unwrap_or(false);
-
-          if nested {
-            return true;
-          }
-        }
-        _ => {}
-      }
-    }
-    false
-  }
-
-  walk(&mut Parser::new(value), units)
+  contains_token(
+    value,
+    |token| matches!(token, Token::Dimension { unit, .. } if units.iter().any(|known| unit.eq_ignore_ascii_case(known))),
+  )
 }
 
 pub(crate) fn contains_var_references(value: &str) -> bool {
@@ -597,34 +577,46 @@ pub(crate) fn contains_var_references(value: &str) -> bool {
     return false;
   }
 
-  let mut input = Parser::new(value);
-
-  contains_var_references_in(&mut input).unwrap_or(true)
+  contains_token(value, is_var_function)
 }
 
-fn contains_var_references_in(input: &mut Parser<'_>) -> Result<bool, ()> {
+fn is_var_function(token: &Token<'_>) -> bool {
+  matches!(token, Token::Function(name) if name.eq_ignore_ascii_case("var"))
+}
+
+/// Whether any token of `value`, at any depth of its blocks and functions, `matches`.
+pub(crate) fn contains_token(value: &str, matches: impl Fn(&Token<'_>) -> bool) -> bool {
+  contains_token_in(&mut Parser::new(value), &matches)
+}
+
+fn contains_token_in(input: &mut Parser<'_>, matches: &impl Fn(&Token<'_>) -> bool) -> bool {
   while let Ok(token) = input.next_including_whitespace_and_comments() {
-    match token {
-      Token::Function(name) if name.eq_ignore_ascii_case("var") => return Ok(true),
+    if matches(token) {
+      return true;
+    }
+    if matches!(
+      token,
       Token::Function(_)
-      | Token::ParenthesisBlock
-      | Token::SquareBracketBlock
-      | Token::CurlyBracketBlock => {
-        let contains_var = input
-          .parse_nested_block(|input| {
-            contains_var_references_in(input).map_err(|_| input.new_error_for_next_token::<()>())
-          })
-          .map_err(|_| ())?;
-        if contains_var {
-          return Ok(true);
-        }
-      }
-      _ => {}
+        | Token::ParenthesisBlock
+        | Token::SquareBracketBlock
+        | Token::CurlyBracketBlock
+    ) && input
+      .parse_nested_block(|input| {
+        let found = contains_token_in(input, matches);
+
+        // `parse_nested_block` fails a block its closure leaves unread.
+        while input.next_including_whitespace_and_comments().is_ok() {}
+        Ok::<_, ParseError<()>>(found)
+      })
+      .unwrap_or(false)
+    {
+      return true;
     }
   }
 
-  Ok(false)
+  false
 }
+
 pub(crate) fn resolve_var_references(
   specified_value: &str,
   custom_properties: &CustomProperties,
@@ -653,10 +645,11 @@ pub(crate) fn apply_deferred_declaration(
 
 #[cfg(test)]
 mod tests {
-  use cssparser::Parser;
+  use cssparser::Token;
 
   use super::{
-    contains_var_references, contains_var_references_in, strip_trailing_whitespace_and_comments,
+    contains_token, contains_var_references, is_var_function,
+    strip_trailing_whitespace_and_comments,
   };
 
   #[test]
@@ -672,10 +665,19 @@ mod tests {
     ] {
       assert_eq!(
         contains_var_references(value),
-        contains_var_references_in(&mut Parser::new(value)).unwrap_or(true),
+        contains_token(value, is_var_function),
         "{value}"
       );
     }
+  }
+
+  #[test]
+  fn finds_a_token_with_more_of_its_block_after_it() {
+    let is_em = |token: &Token<'_>| matches!(token, Token::Dimension { unit, .. } if unit.eq_ignore_ascii_case("em"));
+
+    assert!(contains_token("calc(1em + 1px)", is_em));
+    assert!(contains_token("max(1px, calc(2em * 3)) 4px", is_em));
+    assert!(!contains_token("calc(1px + 1rem)", is_em));
   }
 
   #[test]

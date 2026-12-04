@@ -10,13 +10,12 @@ use std::{
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, serialize_string};
 
 use crate::{
-  geometry::Size,
   layout::layout_style::LayoutLength,
   style::{
     Animatable, AnimationTime, BackgroundImage, Color, ColorInput, CssWideKeyword, FromCss,
-    FromCssStr, Length, MakeComputed, SizingContext, ToCss, Transform, Transforms,
-    contains_var_references, is_math_function, lerp, parse_angle, parse_calc_number_expression,
-    parse_percentage_value,
+    FromCssStr, Length, MakeComputed, SizingContext, ToCss, Transform, Transforms, contains_token,
+    contains_var_references, is_math_function, length_from_dimension_unit, lerp, parse_angle,
+    parse_calc_number_expression, parse_percentage_value,
   },
   viewport::Viewport,
 };
@@ -170,8 +169,9 @@ impl PropertySyntax {
     Some(component.serialize(&items))
   }
 
-  /// Whether `value` computes without the element: no `var()`, and nothing relative to its font,
-  /// its viewport, or a query container.
+  /// Whether `value` computes without the element: no `var()`, and no length in a unit relative to
+  /// its font or a query container, as Blink's `CSSValue::IsComputationallyIndependent` tells
+  /// literal by literal, so such units count even where a `calc()` cancels them.
   /// <https://drafts.css-houdini.org/css-properties-values-api-1/#computationally-independent>
   pub(crate) fn is_computationally_independent(&self, value: &str) -> bool {
     if *self == Self::Universal {
@@ -181,10 +181,15 @@ impl PropertySyntax {
       return false;
     }
 
-    let [small, large] = [probe_sizing(100, 10.0), probe_sizing(300, 30.0)];
-    let computed = self.compute(value, Some(&small));
-
-    computed.is_some() && computed == self.compute(value, Some(&large))
+    self.compute(value, None).is_some()
+      && !contains_token(value, |token| {
+        matches!(
+          token,
+          Token::Dimension { value, unit, .. }
+            if length_from_dimension_unit(unit, *value)
+              .is_some_and(|length| !length.is_computationally_independent())
+        )
+      })
   }
 
   /// `progress` of the way from `from` to `to`, item by item, when both take the same component
@@ -220,26 +225,6 @@ impl PropertySyntax {
 
     Some(components[from_index].serialize(&items))
   }
-}
-
-/// A sizing whose font, viewport and container sizes all differ from another's, so a value that
-/// reads any of them computes differently against each.
-fn probe_sizing(size: u32, font_size: f32) -> SizingContext {
-  let mut sizing = SizingContext::builder()
-    .viewport(Viewport::new((size, size)))
-    .build();
-
-  sizing.font_size = font_size;
-  sizing.root_font_size = Some(font_size);
-  sizing.line_height = font_size;
-  sizing.root_line_height = Some(font_size);
-  sizing.ch = font_size;
-  sizing.ex = font_size;
-  sizing.container_size = Size {
-    width: Some(size as f32),
-    height: Some(size as f32),
-  };
-  sizing
 }
 
 /// `value` rounded to the nearest integer, a half up toward positive infinity, as CSS rounds an
@@ -517,7 +502,11 @@ fn is_length(length: &Length, percentage: bool) -> bool {
     Length::Auto => false,
     Length::Percentage(_) => percentage,
     Length::Calc(formula) => {
-      percentage || formula.resolve(&probe_sizing(100, 10.0)).components().1 == 0.0
+      let sizing = SizingContext::builder()
+        .viewport(Viewport::new((100, 100)))
+        .build();
+
+      percentage || formula.resolve(&sizing).components().1 == 0.0
     }
     Length::Math(expr) => percentage || !expr.has_percent(),
     _ => true,
@@ -764,8 +753,8 @@ mod tests {
     assert!("REVERT-LAYER | <length>".parse::<PropertySyntax>().is_err());
   }
 
-  /// Math with absolute lengths computes without the element, and a gradient stop in `em` does
-  /// not.
+  /// Math with absolute or viewport lengths computes without the element, and a gradient stop in
+  /// `em`, or font units that cancel, do not.
   #[test]
   fn tells_which_values_compute_without_the_element() {
     let independent = |syntax: &str, value: &str| {
@@ -779,6 +768,10 @@ mod tests {
     assert!(independent("<image>", "linear-gradient(red 10px, blue)"));
     assert!(!independent("<image>", "linear-gradient(red 1em, blue)"));
     assert!(!independent("<length>", "10cqw"));
+    assert!(independent("<length>", "100vw"));
+    assert!(independent("<length-percentage>", "calc(10% + 1vmin)"));
+    assert!(!independent("<length>", "calc(1ex - 1em + 1px)"));
+    assert!(!independent("<length>", "calc(1cqw - 1cqw)"));
   }
 
   /// A registered value takes the math functions, computed as Chromium computes them.
