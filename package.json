@@ -16,6 +16,7 @@
     "example/*"
   ],
   "scripts": {
+    "bench": "bun scripts/bench.mts",
     "test": "bun --filter '*' test --silent",
     "build": "bun --filter '*' run build",
     "fmt": "cargo fmt --all && oxfmt --write",
