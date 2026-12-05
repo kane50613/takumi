@@ -2,11 +2,11 @@
 //! fonts the render registered instead of whatever the viewer falls back to.
 
 use std::{
-  borrow::Cow,
-  hash::{DefaultHasher, Hash, Hasher},
+  hash::{Hash, Hasher},
   io,
 };
 
+use rustc_hash::FxHasher;
 use takumi_core::{
   paint::SpreadMethod,
   path_data::path_data,
@@ -16,7 +16,7 @@ use takumi_core::{
   style::{Affine, FillRule, ImageScalingAlgorithm, LineCap, LineJoin, ToCss},
 };
 
-use crate::{Frame, GradientStop, ImageKey, Rgba, SvgDocument, matrix_attr, num, push_opacity};
+use crate::{Frame, GradientStop, ImageKey, Rgba, SvgDocument};
 
 /// Whether SVG elements can express all of `ops`, which leaves out filters.
 pub(crate) fn is_vector(ops: &[SvgOp]) -> bool {
@@ -76,23 +76,31 @@ impl SvgDocument {
         SvgOp::Draw {
           path, fill, stroke, ..
         } => {
-          let mut attrs: Vec<(&str, Cow<'_, str>)> =
-            vec![("d", path_data(path, Affine::IDENTITY).into())];
+          let fill_paint = match fill {
+            Some(fill) => Some((self.svg_paint(&fill.paint)?, fill.opacity, fill.evenodd)),
+            None => None,
+          };
+          let stroke_paint = match stroke {
+            Some(stroke) => Some((self.svg_paint(&stroke.paint)?, stroke)),
+            None => None,
+          };
 
-          match fill {
-            Some(fill) => {
-              attrs.push(("fill", self.svg_paint(&fill.paint)?.into()));
-              push_opacity(&mut attrs, "fill-opacity", fill.opacity);
-              if fill.evenodd {
-                attrs.push(("fill-rule", "evenodd".into()));
+          self.start_tag("path");
+          self.attr_raw("d", &path_data(path, Affine::IDENTITY));
+          match fill_paint {
+            Some((paint, opacity, evenodd)) => {
+              self.attr_raw("fill", &paint);
+              self.attr_opacity("fill-opacity", opacity);
+              if evenodd {
+                self.attr_raw("fill-rule", "evenodd");
               }
             }
-            None => attrs.push(("fill", "none".into())),
+            None => self.attr_raw("fill", "none"),
           }
-          if let Some(stroke) = stroke {
-            self.push_stroke(&mut attrs, stroke)?;
+          if let Some((paint, stroke)) = stroke_paint {
+            self.write_stroke_attrs(&paint, stroke);
           }
-          self.empty("path", &attrs)?;
+          self.finish_empty_tag();
         }
         // `is_vector` keeps filters out, but the matching `Pop` still closes a group.
         SvgOp::PushFilter(_) => {
@@ -111,11 +119,11 @@ impl SvgDocument {
           let rect = Frame::new(0.0, 0.0, *width, *height);
 
           if *rendering == ImageScalingAlgorithm::Pixelated {
-            let mut attrs = rect.attrs();
-
-            attrs.push(("href", href.as_ref().into()));
-            attrs.push(("image-rendering", "pixelated".into()));
-            self.empty("image", &attrs)?;
+            self.start_tag("image");
+            self.attr_frame(rect);
+            self.attr_escaped("href", &href);
+            self.attr_raw("image-rendering", "pixelated");
+            self.finish_empty_tag();
           } else {
             self.image_use(&key, &href, (*width, *height), rect)?;
           }
@@ -126,35 +134,27 @@ impl SvgDocument {
     Ok(())
   }
 
-  fn push_stroke<'a>(
-    &mut self,
-    attrs: &mut Vec<(&'a str, Cow<'a, str>)>,
-    stroke: &'a SvgStrokeStyle,
-  ) -> io::Result<()> {
-    attrs.push(("stroke", self.svg_paint(&stroke.paint)?.into()));
-    push_opacity(attrs, "stroke-opacity", stroke.opacity);
-    attrs.push(("stroke-width", num(stroke.width).into()));
+  fn write_stroke_attrs(&mut self, paint: &str, stroke: &SvgStrokeStyle) {
+    self.attr_raw("stroke", paint);
+    self.attr_opacity("stroke-opacity", stroke.opacity);
+    self.attr_num("stroke-width", stroke.width);
     if stroke.miter_limit != 4.0 {
-      attrs.push(("stroke-miterlimit", num(stroke.miter_limit).into()));
+      self.attr_num("stroke-miterlimit", stroke.miter_limit);
     }
     match stroke.cap {
       LineCap::Butt => {}
-      LineCap::Round => attrs.push(("stroke-linecap", "round".into())),
-      LineCap::Square => attrs.push(("stroke-linecap", "square".into())),
+      LineCap::Round => self.attr_raw("stroke-linecap", "round"),
+      LineCap::Square => self.attr_raw("stroke-linecap", "square"),
     }
     match stroke.join {
       LineJoin::Miter => {}
-      LineJoin::Round => attrs.push(("stroke-linejoin", "round".into())),
-      LineJoin::Bevel => attrs.push(("stroke-linejoin", "bevel".into())),
+      LineJoin::Round => self.attr_raw("stroke-linejoin", "round"),
+      LineJoin::Bevel => self.attr_raw("stroke-linejoin", "bevel"),
     }
     if let Some((array, offset)) = &stroke.dash {
-      let array: Vec<String> = array.iter().copied().map(num).collect();
-
-      attrs.push(("stroke-dasharray", array.join(" ").into()));
-      attrs.push(("stroke-dashoffset", num(*offset).into()));
+      self.attr_num_list("stroke-dasharray", array);
+      self.attr_num("stroke-dashoffset", *offset);
     }
-
-    Ok(())
   }
 
   /// The `fill` or `stroke` value for `paint`, defining its gradient or pattern first.
@@ -165,37 +165,28 @@ impl SvgDocument {
         start,
         end,
         gradient,
-      } => self.svg_gradient(
-        "linearGradient",
-        "lg",
-        vec![
-          ("x1", num(start.x).into()),
-          ("y1", num(start.y).into()),
-          ("x2", num(end.x).into()),
-          ("y2", num(end.y).into()),
-        ],
-        gradient,
-      ),
+      } => self.svg_gradient("linearGradient", "lg", gradient, |doc| {
+        doc.attr_num("x1", start.x);
+        doc.attr_num("y1", start.y);
+        doc.attr_num("x2", end.x);
+        doc.attr_num("y2", end.y);
+      }),
       SvgOpPaint::Radial {
         center,
         radius,
         focal,
         focal_radius,
         gradient,
-      } => {
-        let mut geometry = vec![
-          ("cx", num(center.x).into()),
-          ("cy", num(center.y).into()),
-          ("r", num(*radius).into()),
-          ("fx", num(focal.x).into()),
-          ("fy", num(focal.y).into()),
-        ];
-
+      } => self.svg_gradient("radialGradient", "rg", gradient, |doc| {
+        doc.attr_num("cx", center.x);
+        doc.attr_num("cy", center.y);
+        doc.attr_num("r", *radius);
+        doc.attr_num("fx", focal.x);
+        doc.attr_num("fy", focal.y);
         if *focal_radius != 0.0 {
-          geometry.push(("fr", num(*focal_radius).into()));
+          doc.attr_num("fr", *focal_radius);
         }
-        self.svg_gradient("radialGradient", "rg", geometry, gradient)
-      }
+      }),
       SvgOpPaint::Pattern {
         ops,
         transform,
@@ -204,18 +195,15 @@ impl SvgDocument {
       } => {
         let (id, reference) = self.alloc_id("pat");
 
-        self.open(
-          "pattern",
-          &[
-            ("id", id.into()),
-            ("patternUnits", "userSpaceOnUse".into()),
-            ("patternTransform", matrix_attr(*transform).into()),
-            ("width", num(*width).into()),
-            ("height", num(*height).into()),
-          ],
-        )?;
+        self.start_tag("pattern");
+        self.attr_raw("id", &id);
+        self.attr_raw("patternUnits", "userSpaceOnUse");
+        self.attr_matrix("patternTransform", *transform);
+        self.attr_num("width", *width);
+        self.attr_num("height", *height);
+        self.finish_open_tag();
         self.svg_ops(ops)?;
-        self.close("pattern")?;
+        self.close_tag("pattern");
 
         Ok(reference)
       }
@@ -227,8 +215,8 @@ impl SvgDocument {
     &mut self,
     name: &str,
     id_prefix: &str,
-    mut geometry: Vec<(&str, Cow<'_, str>)>,
     gradient: &SvgGradient,
+    geometry: impl FnOnce(&mut Self),
   ) -> io::Result<String> {
     let transform = gradient.transform;
     let stops: Vec<GradientStop> = gradient
@@ -244,19 +232,20 @@ impl SvgDocument {
       })
       .collect();
 
-    if !transform.is_identity() {
-      geometry.push(("gradientTransform", matrix_attr(transform).into()));
-    }
-    if gradient.spread == SpreadMethod::Reflect {
-      geometry.push(("spreadMethod", "reflect".into()));
-    }
-
-    self.gradient(
+    self.write_gradient(
       name,
       id_prefix,
       gradient.spread == SpreadMethod::Repeat,
-      geometry,
       &stops,
+      |doc| {
+        geometry(doc);
+        if !transform.is_identity() {
+          doc.attr_matrix("gradientTransform", transform);
+        }
+        if gradient.spread == SpreadMethod::Reflect {
+          doc.attr_raw("spreadMethod", "reflect");
+        }
+      },
     )
   }
 }
@@ -264,7 +253,7 @@ impl SvgDocument {
 /// The `data:` URL of an image op's pixels.
 /// A digest of `data`'s bytes or pixels, which keys its one encoding.
 fn digest(data: &SvgImageData) -> u64 {
-  let mut hasher = DefaultHasher::new();
+  let mut hasher = FxHasher::default();
 
   match data {
     SvgImageData::Encoded(bytes) => bytes.hash(&mut hasher),

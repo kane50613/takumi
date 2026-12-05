@@ -308,13 +308,20 @@ pub const APPROX_CHARS_PER_NUMBER: usize = 8;
 pub struct Num(pub f32);
 
 /// Stack buffer for one formatted number. 48 bytes holds any `f32` Display.
-struct NumBuf {
+pub struct NumBuf {
   bytes: [u8; 48],
   len: usize,
 }
 
+impl Default for NumBuf {
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
 impl NumBuf {
-  const fn new() -> Self {
+  /// Creates an empty stack buffer for formatting a [`Num`].
+  pub const fn new() -> Self {
     Self {
       bytes: [0; 48],
       len: 0,
@@ -352,7 +359,8 @@ impl fmt::Write for NumBuf {
 
 impl Num {
   /// Formats the number into `buf` and returns its text.
-  fn format<'b>(&self, buf: &'b mut NumBuf) -> &'b str {
+  pub fn format<'b>(&self, buf: &'b mut NumBuf) -> &'b str {
+    buf.len = 0;
     if !self.0.is_finite() {
       return "0";
     }
