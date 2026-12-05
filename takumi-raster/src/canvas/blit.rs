@@ -218,28 +218,19 @@ fn blit_rows_sync(
         return;
       }
 
-      let span = mask_row.map_or(0..row.len(), |mask_row| {
-        let (first, alphas) = mask_row.covered(row.len());
-        let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
-        let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
-        let leading = runs.iter().take_while(is_clear).count();
-        let end = if tail.iter().any(|&alpha| alpha != 0) {
-          alphas.len()
-        } else {
-          (runs.len() - runs[leading..].iter().rev().take_while(is_clear).count()) * MASK_RUN
-        };
-
-        first + leading * MASK_RUN..first + end
-      });
+      let trimmed = mask_row.map(|mask_row| mask_row.trimmed_covered(row.len()));
+      let span = trimmed.map_or(0..row.len(), |(first, alphas)| first..first + alphas.len());
+      if span.is_empty() {
+        return;
+      }
 
       fill((dest_y - bounds.offset_y) as u32, span, scratch, row);
 
       let dst = &mut dst_row[bounds.x_min as usize..bounds.x_min as usize + row.len()];
-      let Some(mask_row) = mask_row else {
+      let Some((first, alphas)) = trimmed else {
         blend_row(dst, row, mode);
         return;
       };
-      let (first, alphas) = mask_row.covered(row.len());
       blend_row_masked(
         &mut dst[first..first + alphas.len()],
         &row[first..first + alphas.len()],
@@ -299,30 +290,21 @@ pub(super) fn blit_rows(
 
     // Only pixels under a nonzero mask alpha read the row, so runs of zero at either end need no
     // fill.
-    let span = mask_row.map_or(0..row.len(), |mask_row| {
-      let (first, alphas) = mask_row.covered(row.len());
-      let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
-      let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
-      let leading = runs.iter().take_while(is_clear).count();
-      let end = if tail.iter().any(|&alpha| alpha != 0) {
-        alphas.len()
-      } else {
-        (runs.len() - runs[leading..].iter().rev().take_while(is_clear).count()) * MASK_RUN
-      };
-
-      first + leading * MASK_RUN..first + end
-    });
+    let trimmed = mask_row.map(|mask_row| mask_row.trimmed_covered(row.len()));
+    let span = trimmed.map_or(0..row.len(), |(first, alphas)| first..first + alphas.len());
+    if span.is_empty() {
+      continue;
+    }
 
     fill((dest_y - bounds.offset_y) as u32, span, &mut row);
 
     let dst_start = dest_y as usize * canvas_width as usize + bounds.x_min as usize;
     let dst = &mut pixels[dst_start..dst_start + row.len()];
 
-    let Some(mask_row) = mask_row else {
+    let Some((first, alphas)) = trimmed else {
       blend_row(dst, &row, mode);
       continue;
     };
-    let (first, alphas) = mask_row.covered(row.len());
 
     blend_row_masked(
       &mut dst[first..first + alphas.len()],

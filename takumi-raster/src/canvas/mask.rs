@@ -15,6 +15,7 @@ use takumi_core::{
 };
 use xxhash_rust::xxh3::xxh3_64;
 
+use super::MASK_RUN;
 use crate::{
   BorderProperties, BoxMask, Placement, RenderContext, Result, Style, checked_area, coverage,
   create_mask,
@@ -934,6 +935,26 @@ impl<'a> MaskRow<'a> {
       (start - self.local_x_start) as usize,
       &self.data[self.row_offset + start as usize..self.row_offset + end as usize],
     )
+  }
+
+  /// Like [`Self::covered`], with leading and trailing [`MASK_RUN`]-aligned zero runs trimmed off.
+  #[inline(always)]
+  pub(crate) fn trimmed_covered(&self, len: usize) -> (usize, &'a [u8]) {
+    let (first, alphas) = self.covered(len);
+    let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
+    let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
+    let leading = runs.iter().take_while(is_clear).count();
+    let start = leading * MASK_RUN;
+    let end = if tail.iter().any(|&alpha| alpha != 0) {
+      alphas.len()
+    } else {
+      (runs.len() - runs[leading..].iter().rev().take_while(is_clear).count()) * MASK_RUN
+    };
+    if start >= end {
+      (0, &[])
+    } else {
+      (first + start, &alphas[start..end])
+    }
   }
 }
 

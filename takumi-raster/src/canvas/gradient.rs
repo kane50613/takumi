@@ -14,7 +14,7 @@ use takumi_core::{
 };
 
 use super::{
-  MASK_RUN, MaskView,
+  MaskView,
   blit::{OverlayBounds, blend_row_masked, blit_rows},
 };
 
@@ -454,30 +454,6 @@ fn blend_masked_chunk(
 }
 
 #[inline(always)]
-fn trimmed_covered(
-  mask_view: MaskView<'_>,
-  dest_y: i32,
-  x_min: i32,
-  span: usize,
-) -> (usize, &[u8]) {
-  let (first, alphas) = mask_view.row(dest_y, x_min).covered(span);
-  let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
-  let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
-  let leading = runs.iter().take_while(is_clear).count();
-  let start = leading * MASK_RUN;
-  let end = if tail.iter().any(|&alpha| alpha != 0) {
-    alphas.len()
-  } else {
-    (runs.len() - runs[leading..].iter().rev().take_while(is_clear).count()) * MASK_RUN
-  };
-  if start >= end {
-    (0, &[])
-  } else {
-    (first + start, &alphas[start..end])
-  }
-}
-
-#[inline(always)]
 fn blend_oblique_masked_row(
   dst: &mut [[u8; 4]],
   alphas: &[u8],
@@ -570,7 +546,7 @@ fn overlay_linear_gradient_masked(
         let mut row_buf = Vec::new();
         for (r, dst_full) in rows_slice.chunks_exact_mut(row_pixels).enumerate() {
           let dest_y = bounds.y_min + r as i32;
-          let (first, alphas) = trimmed_covered(mask_view, dest_y, bounds.x_min, span);
+          let (first, alphas) = mask_view.row(dest_y, bounds.x_min).trimmed_covered(span);
           if alphas.is_empty() {
             continue;
           }
@@ -609,10 +585,16 @@ fn overlay_linear_gradient_masked(
 
   while row_idx + ROW_LANES <= total_rows {
     let dest_y = bounds.y_min + row_idx as i32;
-    let (f0, a0) = trimmed_covered(mask_view, dest_y, bounds.x_min, span);
-    let (f1, a1) = trimmed_covered(mask_view, dest_y + 1, bounds.x_min, span);
-    let (f2, a2) = trimmed_covered(mask_view, dest_y + 2, bounds.x_min, span);
-    let (f3, a3) = trimmed_covered(mask_view, dest_y + 3, bounds.x_min, span);
+    let (f0, a0) = mask_view.row(dest_y, bounds.x_min).trimmed_covered(span);
+    let (f1, a1) = mask_view
+      .row(dest_y + 1, bounds.x_min)
+      .trimmed_covered(span);
+    let (f2, a2) = mask_view
+      .row(dest_y + 2, bounds.x_min)
+      .trimmed_covered(span);
+    let (f3, a3) = mask_view
+      .row(dest_y + 3, bounds.x_min)
+      .trimmed_covered(span);
     let covered_total = a0.len() + a1.len() + a2.len() + a3.len();
     if covered_total == 0 {
       row_idx += ROW_LANES;
@@ -724,7 +706,7 @@ fn overlay_linear_gradient_masked(
 
   for r in row_idx..total_rows {
     let dest_y = bounds.y_min + r as i32;
-    let (first, alphas) = trimmed_covered(mask_view, dest_y, bounds.x_min, span);
+    let (first, alphas) = mask_view.row(dest_y, bounds.x_min).trimmed_covered(span);
     if alphas.is_empty() {
       continue;
     }
@@ -813,14 +795,6 @@ impl RadialDx2Stepper {
   }
 
   #[inline(always)]
-  fn advance(&mut self, steps: usize) {
-    for _ in 0..steps {
-      self.dx2 += self.dx2_step;
-      self.dx2_step += self.dx2_step_delta;
-    }
-  }
-
-  #[inline(always)]
   fn next(&mut self) -> f32 {
     let value = self.dx2;
     self.dx2 += self.dx2_step;
@@ -865,8 +839,7 @@ fn fill_radial_row_undithered(
     let center = &mut out[left_pixels..left_pixels + center_pixels];
     let dy = (src_y as f32 + 0.5 - gradient.cy) * gradient.inv_radius_y;
     let dy2 = dy * dy;
-    let mut stepper = RadialDx2Stepper::new(gradient, src_x_start);
-    stepper.advance(left_pixels);
+    let mut stepper = RadialDx2Stepper::new(gradient, active_x_start);
     let (chunks, tail) = center.as_chunks_mut::<4>();
     for chunk in chunks {
       let [i0, i1, i2, i3] = simd::radial_lut_indices(
@@ -1192,24 +1165,11 @@ pub(crate) fn overlay_radial_gradient_tile(
             let y0 = bounds.y_min + (band * GRADIENT_BAND_ROWS) as i32;
             for (row_off, dst_full) in band_pixels.chunks_exact_mut(row_stride).enumerate() {
               let dest_y = y0 + row_off as i32;
-              let mask_row = mask_view.row(dest_y, bounds.x_min);
-              if mask_row.is_empty() {
+              let (fill_start, alphas) = mask_view.row(dest_y, bounds.x_min).trimmed_covered(span);
+              if alphas.is_empty() {
                 continue;
               }
-              let (first, alphas) = mask_row.covered(span);
-              let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
-              let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
-              let leading = runs.iter().take_while(is_clear).count();
-              let end = if tail.iter().any(|&alpha| alpha != 0) {
-                alphas.len()
-              } else {
-                (runs.len() - runs[leading..].iter().rev().take_while(is_clear).count()) * MASK_RUN
-              };
-              let fill_start = first + leading * MASK_RUN;
-              let fill_end = first + end;
-              if fill_start >= fill_end {
-                continue;
-              }
+              let fill_end = fill_start + alphas.len();
               let src_y = (dest_y - bounds.offset_y) as u32;
               fill_radial_row_undithered(
                 gradient,
@@ -1221,7 +1181,7 @@ pub(crate) fn overlay_radial_gradient_tile(
               blend_row_masked(
                 &mut dst_row[fill_start..fill_end],
                 &row_buf[fill_start..fill_end],
-                &alphas[fill_start - first..fill_end - first],
+                alphas,
                 mode,
               );
             }
