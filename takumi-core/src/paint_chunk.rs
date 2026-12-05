@@ -4,6 +4,8 @@
 
 // `ConversionContext` follows Blink, under the notice in LICENSE-CHROMIUM.
 
+use smallvec::SmallVec;
+
 use crate::{
   paint_property::{ClipId, ClipNode, EffectId, EffectNode, PropertyState, PropertyTrees},
   scene::{BoxPart, NodePaint, PaintItemKind, PaintPhase, SceneBounds, StackingContextNode},
@@ -200,7 +202,7 @@ impl<'t> ConversionContext<'t> {
       return;
     }
 
-    let pending: Vec<ClipId> = self
+    let pending: SmallVec<[ClipId; 8]> = self
       .trees
       .clip_chain(target)
       .take_while(|&id| Some(id) != self.clip)
@@ -234,7 +236,7 @@ impl<'t> ConversionContext<'t> {
       self.end_effect(sink);
     }
 
-    let pending: Vec<EffectId> = self
+    let pending: SmallVec<[EffectId; 8]> = self
       .trees
       .effect_chain(target)
       .take_while(|&id| Some(id) != common)

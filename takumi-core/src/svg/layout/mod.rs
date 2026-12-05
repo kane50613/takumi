@@ -324,28 +324,12 @@ impl<'a> SvgLayout<'a> {
     )
   }
 
-  /// Whether the canvas is sized in percentages of a viewport nothing gives, so it takes the extent
-  /// of the content.
-  fn takes_content_extent(&self) -> bool {
-    let relative = |name| {
-      self
-        .length_attribute(0, name)
-        .is_none_or(|length| matches!(length, Length::Percentage(_)))
-    };
-
-    (relative("width") || relative("height"))
-      && self
-        .attribute(0, "viewBox")
-        .and_then(ViewBox::parse)
-        .is_none()
-  }
-
   /// The size of the canvas, which the extent of the content gives when the root does not.
   pub(super) fn canvas_size(mut self) -> Size<f32> {
     let size = self.document.size;
     let declared = Size::new(size.width, size.height);
 
-    if !self.takes_content_extent() {
+    if !takes_content_extent(self.document) {
       return declared;
     }
 
@@ -750,4 +734,23 @@ impl Scope {
       use_size: (None, None),
     }
   }
+}
+
+/// Whether the canvas is sized in percentages of a viewport nothing gives, so it takes the extent
+/// of the content.
+pub(super) fn takes_content_extent(document: &SvgDocument) -> bool {
+  let relative = |name| {
+    document
+      .root
+      .attribute(name)
+      .and_then(Length::from_svg_attribute)
+      .is_none_or(|length| matches!(length, Length::Percentage(_)))
+  };
+
+  (relative("width") || relative("height"))
+    && document
+      .root
+      .attribute("viewBox")
+      .and_then(ViewBox::parse)
+      .is_none()
 }

@@ -162,19 +162,22 @@ impl LayoutCache {
     push_tight(measures, (space.clone(), Rc::clone(result)));
   }
 
-  /// The measures kept from a space that differs from `space` only in its sizes, the latest first.
-  fn measures_sized_apart(
-    &self,
-    space: &ConstraintSpace,
-  ) -> Vec<(ConstraintSpace, Rc<LayoutResult>)> {
+  fn measures_len(&self) -> usize {
     self
       .entries
       .as_deref()
-      .into_iter()
-      .flat_map(|entries| entries.measures.iter().rev())
-      .filter(|(cached, _)| cached.differs_only_in_size(space))
-      .cloned()
-      .collect()
+      .map_or(0, |entries| entries.measures.len())
+  }
+
+  fn measure_sized_apart_at(
+    &self,
+    index: usize,
+    space: &ConstraintSpace,
+  ) -> Option<(ConstraintSpace, Rc<LayoutResult>)> {
+    let (cached, result) = self.entries.as_deref()?.measures.get(index)?;
+    cached
+      .differs_only_in_size(space)
+      .then(|| (cached.clone(), Rc::clone(result)))
   }
 
   fn store_min_max_sizes(&mut self, key: (MinMaxKey, SizeType), sizes: MinMaxSizesResult) {
@@ -403,16 +406,24 @@ impl<'r> LayoutTree<'r> {
       return None;
     }
 
+    let count = self.node_state(node).cache.measures_len();
+    if count == 0 {
+      return None;
+    }
+
     let measure_space = ConstraintSpace {
       cache_slot: CacheSlot::Measure,
       ..space.clone()
     };
-    let measures = self
-      .node_state(node)
-      .cache
-      .measures_sized_apart(&measure_space);
 
-    for (cached, result) in measures {
+    for index in (0..count).rev() {
+      let Some((cached, result)) = self
+        .node_state(node)
+        .cache
+        .measure_sized_apart_at(index, &measure_space)
+      else {
+        continue;
+      };
       if self.size_matches(node, &cached, &result, &measure_space) {
         return Some(result);
       }
