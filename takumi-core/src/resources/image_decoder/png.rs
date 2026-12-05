@@ -1,11 +1,12 @@
 //! PNG stills, streamed downscaling, and APNG timelines.
 
-use std::{io::Cursor, sync::Arc};
+use std::{io::Cursor, mem::take, sync::Arc};
 
 use png::{
   BitDepth, BlendOp, ColorType, Decoder as PngRowDecoder, DisposeOp, FrameControl,
   Reader as PngReader, Transformations,
 };
+use smallvec::SmallVec;
 
 use super::{
   DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
@@ -119,7 +120,20 @@ pub(super) fn decode_png_scaled(
 
 /// Whether the PNG carries an `acTL` animation control chunk.
 pub(crate) fn is_apng(bytes: &[u8]) -> bool {
-  bytes.starts_with(&PNG_SIGNATURE) && png_chunks(bytes).any(|(id, _)| &id == b"acTL")
+  if !bytes.starts_with(&PNG_SIGNATURE) {
+    return false;
+  }
+
+  for (id, _) in png_chunks(bytes) {
+    if &id == b"acTL" {
+      return true;
+    }
+    if &id == b"IDAT" {
+      return false;
+    }
+  }
+
+  false
 }
 
 /// Chunks of a PNG stream, as `(type, data)` pairs.
@@ -133,6 +147,368 @@ fn png_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
     offset = start.checked_add(length)?.checked_add(4)?;
     Some(([header[4], header[5], header[6], header[7]], data))
   })
+}
+
+/// Byte offsets of one frame's chunks inside an APNG stream, keeping no decoded pixels.
+#[derive(Debug, Clone, Copy)]
+struct ApngFrameSpan {
+  width: u32,
+  height: u32,
+  x_offset: u32,
+  y_offset: u32,
+  dispose_op: DisposeOp,
+  blend_op: BlendOp,
+  chunks_start: u32,
+  chunks_len: u16,
+}
+
+impl ApngFrameSpan {
+  fn control(self) -> FrameControl {
+    FrameControl {
+      sequence_number: 0,
+      width: self.width,
+      height: self.height,
+      x_offset: self.x_offset,
+      y_offset: self.y_offset,
+      delay_num: 0,
+      delay_den: 0,
+      dispose_op: self.dispose_op,
+      blend_op: self.blend_op,
+    }
+  }
+
+  fn clamped_rect(self, canvas_width: u32, canvas_height: u32) -> (u32, u32, u32, u32) {
+    let x = self.x_offset.min(canvas_width);
+    let y = self.y_offset.min(canvas_height);
+    let w = self.width.min(canvas_width.saturating_sub(x));
+    let h = self.height.min(canvas_height.saturating_sub(y));
+    (x, y, w, h)
+  }
+}
+
+/// Lightweight byte-offset index of an APNG's chunks, built once alongside timing metadata.
+#[derive(Debug)]
+pub(crate) struct ApngIndex {
+  canvas_width: u32,
+  canvas_height: u32,
+  ihdr_tail: [u8; 5],
+  ancillary: Box<[(usize, usize)]>,
+  frames: Box<[ApngFrameSpan]>,
+  data_chunks: Box<[(usize, usize)]>,
+}
+
+impl ApngIndex {
+  pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
+    if !bytes.starts_with(&PNG_SIGNATURE) {
+      return None;
+    }
+
+    let mut offset = PNG_SIGNATURE.len();
+    let mut canvas_dims = None;
+    let mut ihdr_tail = [0_u8; 5];
+    let mut seen_actl = false;
+    let mut seen_idat = false;
+    let mut ancillary = Vec::new();
+    let mut frames: Vec<ApngFrameSpan> = Vec::new();
+    let mut data_chunks: Vec<(usize, usize)> = Vec::new();
+    let mut current_frame: Option<usize> = None;
+    let mut total_pixels = 0_u64;
+    let mut capped = false;
+
+    while let Some(header) = bytes.get(offset..offset.checked_add(8)?) {
+      let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+      let id = [header[4], header[5], header[6], header[7]];
+      let data_start = offset + 8;
+      let data_end = data_start.checked_add(length)?;
+      let chunk_end = data_end.checked_add(4)?;
+      let data = bytes.get(data_start..data_end)?;
+      if chunk_end > bytes.len() {
+        return None;
+      }
+
+      match &id {
+        b"IHDR" => {
+          if data.len() != 13 || canvas_dims.is_some() {
+            return None;
+          }
+          let width = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+          let height = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+          check_dimensions(width, height).ok()?;
+          canvas_dims = Some((width, height));
+          ihdr_tail.copy_from_slice(&data[8..13]);
+        }
+        b"acTL" => {
+          seen_actl = true;
+        }
+        b"PLTE" | b"tRNS" if !seen_idat => {
+          ancillary.push((offset, chunk_end));
+        }
+        b"fcTL" if !capped => {
+          let (canvas_width, canvas_height) = canvas_dims?;
+          if frames.len() >= MAX_ANIMATION_FRAMES {
+            capped = true;
+            current_frame = None;
+          } else {
+            total_pixels += canvas_width as u64 * canvas_height as u64;
+            if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
+              capped = true;
+              current_frame = None;
+            } else {
+              if data.len() < 26 {
+                return None;
+              }
+              let read_32 = |pos: usize| {
+                u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]])
+              };
+              let width = read_32(4);
+              let height = read_32(8);
+              if width == 0 || height == 0 || check_dimensions(width, height).is_err() {
+                return None;
+              }
+              let dispose_op = match data[24] {
+                0 => DisposeOp::None,
+                1 => DisposeOp::Background,
+                2 => DisposeOp::Previous,
+                _ => return None,
+              };
+              let blend_op = match data[25] {
+                0 => BlendOp::Source,
+                1 => BlendOp::Over,
+                _ => return None,
+              };
+              frames.push(ApngFrameSpan {
+                width,
+                height,
+                x_offset: read_32(12),
+                y_offset: read_32(16),
+                dispose_op,
+                blend_op,
+                chunks_start: u32::try_from(data_chunks.len()).ok()?,
+                chunks_len: 0,
+              });
+              current_frame = Some(frames.len() - 1);
+            }
+          }
+        }
+        b"IDAT" => {
+          seen_idat = true;
+          if current_frame == Some(0)
+            && frames[0].chunks_start as usize + frames[0].chunks_len as usize == data_chunks.len()
+          {
+            let next_len = frames[0].chunks_len.checked_add(1)?;
+            frames[0].chunks_len = next_len;
+            data_chunks.push((data_start, data_end));
+          }
+        }
+        b"fdAT" => {
+          if let Some(frame_idx) = current_frame {
+            if length < 4 {
+              return None;
+            }
+            let span = &mut frames[frame_idx];
+            if span.chunks_start as usize + span.chunks_len as usize != data_chunks.len() {
+              return None;
+            }
+            span.chunks_len = span.chunks_len.checked_add(1)?;
+            data_chunks.push((data_start + 4, data_end));
+          }
+        }
+        b"IEND" => break,
+        _ => {}
+      }
+
+      offset = chunk_end;
+    }
+
+    let (canvas_width, canvas_height) = canvas_dims?;
+    if !seen_actl || frames.is_empty() || frames.iter().any(|frame| frame.chunks_len == 0) {
+      return None;
+    }
+
+    Some(Self {
+      canvas_width,
+      canvas_height,
+      ihdr_tail,
+      ancillary: ancillary.into(),
+      frames: frames.into(),
+      data_chunks: data_chunks.into(),
+    })
+  }
+}
+
+fn decode_indexed_subframe(
+  bytes: &[u8],
+  index: &ApngIndex,
+  frame_idx: usize,
+  scratch_png: &mut Vec<u8>,
+  subframe: &mut Vec<u8>,
+) -> Option<usize> {
+  let span = index.frames.get(frame_idx)?;
+  let chunks_start = span.chunks_start as usize;
+  let chunks = &index.data_chunks[chunks_start..chunks_start + span.chunks_len as usize];
+  let ancillary_len: usize = index.ancillary.iter().map(|&(s, e)| e - s).sum();
+  let idat_len: usize = chunks.iter().map(|&(s, e)| 12 + (e - s)).sum();
+
+  scratch_png.clear();
+  scratch_png.reserve(8 + 25 + ancillary_len + idat_len + 12);
+  scratch_png.extend_from_slice(&PNG_SIGNATURE);
+  scratch_png.extend_from_slice(&13_u32.to_be_bytes());
+  scratch_png.extend_from_slice(b"IHDR");
+  scratch_png.extend_from_slice(&span.width.to_be_bytes());
+  scratch_png.extend_from_slice(&span.height.to_be_bytes());
+  scratch_png.extend_from_slice(&index.ihdr_tail);
+  scratch_png.extend_from_slice(&[0; 4]);
+
+  for &(start, end) in &index.ancillary {
+    scratch_png.extend_from_slice(&bytes[start..end]);
+  }
+  for &(start, end) in chunks {
+    scratch_png.extend_from_slice(&((end - start) as u32).to_be_bytes());
+    scratch_png.extend_from_slice(b"IDAT");
+    scratch_png.extend_from_slice(&bytes[start..end]);
+    scratch_png.extend_from_slice(&[0; 4]);
+  }
+  scratch_png.extend_from_slice(&0_u32.to_be_bytes());
+  scratch_png.extend_from_slice(b"IEND");
+  scratch_png.extend_from_slice(&[0; 4]);
+
+  let mut decoder = row_decoder(scratch_png);
+  decoder.ignore_checksums(true);
+  let mut reader = decoder.read_info().ok()?;
+  let channels = output_channels(&reader)?;
+  let size = reader.output_buffer_size()?;
+  subframe.resize(size, 0);
+  reader.next_frame(subframe).ok()?;
+  Some(channels)
+}
+
+fn subframe_is_fully_opaque(subframe: &[u8], channels: usize) -> bool {
+  if channels == 4 {
+    subframe
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .all(|px| px[3] == u8::MAX)
+  } else {
+    subframe
+      .as_chunks::<2>()
+      .0
+      .iter()
+      .all(|px| px[1] == u8::MAX)
+  }
+}
+
+fn rect_contained_in(
+  (ax, ay, aw, ah): (u32, u32, u32, u32),
+  (bx, by, bw, bh): (u32, u32, u32, u32),
+) -> bool {
+  ax >= bx && ay >= by && ax + aw <= bx + bw && ay + ah <= by + bh
+}
+
+/// Decodes frame `target_index` directly via `index`, skipping earlier frames proven not to affect
+/// any pixel visible after `target_index` is composited.
+pub(crate) fn decode_apng_frame_indexed(
+  bytes: &[u8],
+  index: &ApngIndex,
+  target_index: usize,
+  stands_alone: bool,
+  target: Option<DecodeTarget>,
+) -> Option<ImageBuffer> {
+  let target_span = *index.frames.get(target_index)?;
+  let (canvas_width, canvas_height) = (index.canvas_width, index.canvas_height);
+  let target_opt = target.filter(|t| t.shrinks(canvas_width, canvas_height));
+
+  let mut scratch_png = Vec::new();
+  let mut target_subframe = Vec::new();
+  let target_channels = decode_indexed_subframe(
+    bytes,
+    index,
+    target_index,
+    &mut scratch_png,
+    &mut target_subframe,
+  )?;
+
+  if stands_alone || target_index == 0 {
+    let buffer = if target_channels == 4
+      && target_span.blend_op == BlendOp::Source
+      && covers_canvas(
+        (
+          target_span.x_offset,
+          target_span.y_offset,
+          target_span.width,
+          target_span.height,
+        ),
+        (canvas_width, canvas_height),
+      ) {
+      premultiply_rgba_in_place(&mut target_subframe);
+      ImageBuffer::from_premultiplied_rgba(target_subframe, canvas_width, canvas_height)?
+    } else {
+      let mut canvas = ApngCanvas::new(canvas_width, canvas_height);
+      canvas.composite(target_span.control(), &target_subframe, target_channels);
+      return canvas.into_buffer(target_opt).ok();
+    };
+    return fit_to_target(buffer, target_opt).ok();
+  }
+
+  let target_rect = target_span.clamped_rect(canvas_width, canvas_height);
+  let target_occludes = target_span.blend_op == BlendOp::Source
+    || subframe_is_fully_opaque(&target_subframe, target_channels);
+
+  if target_occludes && target_rect == (0, 0, canvas_width, canvas_height) {
+    let buffer = if target_channels == 4
+      && covers_canvas(
+        (
+          target_span.x_offset,
+          target_span.y_offset,
+          target_span.width,
+          target_span.height,
+        ),
+        (canvas_width, canvas_height),
+      ) {
+      premultiply_rgba_in_place(&mut target_subframe);
+      ImageBuffer::from_premultiplied_rgba(target_subframe, canvas_width, canvas_height)?
+    } else {
+      let mut canvas = ApngCanvas::new(canvas_width, canvas_height);
+      canvas.composite(target_span.control(), &target_subframe, target_channels);
+      return canvas.into_buffer(target_opt).ok();
+    };
+    return fit_to_target(buffer, target_opt).ok();
+  }
+
+  let canvas_rect = (0, 0, canvas_width, canvas_height);
+  let mut needed: SmallVec<[usize; 16]> = SmallVec::new();
+  for k in 0..target_index {
+    let span = index.frames[k];
+    if span.dispose_op == DisposeOp::Previous {
+      continue;
+    }
+    let rect = span.clamped_rect(canvas_width, canvas_height);
+    if span.dispose_op == DisposeOp::Background && rect == canvas_rect {
+      needed.clear();
+      continue;
+    }
+    if span.dispose_op == DisposeOp::None && span.blend_op == BlendOp::Source && rect == canvas_rect
+    {
+      needed.clear();
+    }
+    if target_occludes && rect_contained_in(rect, target_rect) {
+      continue;
+    }
+    needed.push(k);
+  }
+
+  let mut canvas = ApngCanvas::new(canvas_width, canvas_height);
+  let mut subframe = Vec::new();
+  for k in needed {
+    let span = index.frames[k];
+    let channels = decode_indexed_subframe(bytes, index, k, &mut scratch_png, &mut subframe)?;
+    let control = span.control();
+    canvas.composite(control, &subframe, channels);
+    canvas.dispose(control);
+  }
+
+  canvas.composite(target_span.control(), &target_subframe, target_channels);
+  canvas.into_buffer(target_opt).ok()
 }
 
 pub(crate) fn apng_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
@@ -302,6 +678,21 @@ pub(crate) fn decode_apng_frames(
       break;
     }
 
+    // The default image sits outside the animation unless an `fcTL` claims it.
+    let frame = reader.info().frame_control;
+    if let Some(frame) = frame {
+      total_pixels += width as u64 * height as u64;
+      if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
+        return Ok(true);
+      }
+
+      // A skipped `DisposeOp::Previous` frame restores the canvas immediately, so decoding it is a no-op.
+      if index < skip && frame.dispose_op == DisposeOp::Previous {
+        index += 1;
+        continue;
+      }
+    }
+
     let Some(size) = reader.output_buffer_size() else {
       return Ok(read > 0);
     };
@@ -313,23 +704,26 @@ pub(crate) fn decode_apng_frames(
       return Ok(true);
     }
 
-    // The default image sits outside the animation unless an `fcTL` claims it.
-    let Some(frame) = reader.info().frame_control else {
+    let Some(frame) = frame else {
       continue;
     };
-
-    total_pixels += width as u64 * height as u64;
-    if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
-      return Ok(true);
-    }
 
     canvas.composite(frame, &subframe, channels);
 
     let current = index;
     index += 1;
     if current >= skip {
-      push(Arc::new(canvas.to_buffer(target)?));
+      let last_needed = limit.is_some_and(|limit| pushed + 1 >= limit);
+      let buffer = if last_needed {
+        canvas.take_buffer(target)?
+      } else {
+        canvas.to_buffer(target)?
+      };
+      push(Arc::new(buffer));
       pushed += 1;
+      if last_needed {
+        return Ok(false);
+      }
     }
 
     canvas.dispose(frame);
@@ -384,22 +778,38 @@ impl ApngCanvas {
         continue;
       }
 
+      if channels == 4 {
+        let span = columns as usize * 4;
+        let src_slice = &subframe[source_row..source_row + span];
+        let dst_slice = &mut self.pixels[target_row..target_row + span];
+        if src_slice
+          .as_chunks::<4>()
+          .0
+          .iter()
+          .all(|px| px[3] == u8::MAX)
+        {
+          dst_slice.copy_from_slice(src_slice);
+        } else {
+          for (dst, &src) in dst_slice
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src_slice.as_chunks::<4>().0)
+          {
+            blend_over(dst, src);
+          }
+        }
+        continue;
+      }
+
       for column in 0..columns {
         let source = source_row + column as usize * channels;
-        let pixel = match channels {
-          4 => [
-            subframe[source],
-            subframe[source + 1],
-            subframe[source + 2],
-            subframe[source + 3],
-          ],
-          _ => [
-            subframe[source],
-            subframe[source],
-            subframe[source],
-            subframe[source + 1],
-          ],
-        };
+        let pixel = [
+          subframe[source],
+          subframe[source],
+          subframe[source],
+          subframe[source + 1],
+        ];
 
         let target = target_row + column as usize * 4;
         match frame.blend_op {
@@ -434,6 +844,21 @@ impl ApngCanvas {
       None => ImageBuffer::from_premultiplied_rgba(premultiplied, self.width, self.height),
     }
     .ok_or(DecodeError::InvalidBuffer)
+  }
+
+  fn take_buffer(&mut self, target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
+    let mut premultiplied = take(&mut self.pixels);
+    premultiply_rgba_in_place(&mut premultiplied);
+
+    match target {
+      Some(target) => target.resample(&premultiplied, (self.width, self.height)),
+      None => ImageBuffer::from_premultiplied_rgba(premultiplied, self.width, self.height),
+    }
+    .ok_or(DecodeError::InvalidBuffer)
+  }
+
+  fn into_buffer(mut self, target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
+    self.take_buffer(target)
   }
 }
 
@@ -538,5 +963,77 @@ mod tests {
     let bytes = include_bytes!("../../../../assets/images/yeecord.png");
     let full = decode_image(bytes).unwrap();
     assert_streamed_matches_full(bytes, full.width() / 3, full.height() / 3);
+  }
+
+  #[test]
+  fn indexed_apng_matches_full_replay() {
+    let (width, height) = (16_u32, 16_u32);
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(ColorType::Rgba);
+    encoder.set_depth(BitDepth::Eight);
+    encoder.set_animated(6, 0).unwrap();
+
+    let mut writer = encoder.write_header().unwrap();
+    // Frame 0: full canvas red.
+    writer.set_frame_delay(100, 1000).unwrap();
+    writer
+      .write_image_data(&[220, 40, 30, 255].repeat((width * height) as usize))
+      .unwrap();
+    // Frame 1: opaque 8x8 green subframe at (0,0) with BlendOp::Over.
+    writer.set_frame_delay(100, 1000).unwrap();
+    writer.set_frame_dimension(8, 8).unwrap();
+    writer.set_frame_position(0, 0).unwrap();
+    writer.set_blend_op(BlendOp::Over).unwrap();
+    writer
+      .write_image_data(&[20, 200, 40, 255].repeat(64))
+      .unwrap();
+    // Frame 2: DisposeOp::Previous translucent blue subframe at (4,4).
+    writer.set_frame_delay(100, 1000).unwrap();
+    writer.set_frame_dimension(8, 8).unwrap();
+    writer.set_frame_position(4, 4).unwrap();
+    writer.set_dispose_op(DisposeOp::Previous).unwrap();
+    writer.set_blend_op(BlendOp::Over).unwrap();
+    writer
+      .write_image_data(&[30, 60, 240, 128].repeat(64))
+      .unwrap();
+    // Frame 3: translucent yellow subframe at (8,8), DisposeOp::Background.
+    writer.set_frame_delay(100, 1000).unwrap();
+    writer.set_frame_dimension(8, 8).unwrap();
+    writer.set_frame_position(8, 8).unwrap();
+    writer.set_dispose_op(DisposeOp::Background).unwrap();
+    writer.set_blend_op(BlendOp::Over).unwrap();
+    writer
+      .write_image_data(&[240, 220, 10, 160].repeat(64))
+      .unwrap();
+    // Frame 4: translucent cyan subframe at (0,0), DisposeOp::None.
+    writer.set_frame_delay(100, 1000).unwrap();
+    writer.set_frame_dimension(8, 8).unwrap();
+    writer.set_frame_position(0, 0).unwrap();
+    writer.set_dispose_op(DisposeOp::None).unwrap();
+    writer.set_blend_op(BlendOp::Over).unwrap();
+    writer
+      .write_image_data(&[10, 200, 230, 140].repeat(64))
+      .unwrap();
+    // Frame 5: opaque magenta subframe at (0,0), BlendOp::Over (occludes frames 1 and 4!).
+    writer.set_frame_delay(100, 1000).unwrap();
+    writer.set_frame_dimension(8, 8).unwrap();
+    writer.set_frame_position(0, 0).unwrap();
+    writer.set_dispose_op(DisposeOp::None).unwrap();
+    writer.set_blend_op(BlendOp::Over).unwrap();
+    writer
+      .write_image_data(&[200, 10, 200, 255].repeat(64))
+      .unwrap();
+    writer.finish().unwrap();
+
+    let index = ApngIndex::parse(&bytes).expect("apng index");
+    for frame in 0..6 {
+      let mut replayed = None;
+      decode_apng_frames(&bytes, frame, Some(1), None, |buf| replayed = Some(buf)).unwrap();
+      let replayed = replayed.expect("replayed frame");
+      let indexed =
+        decode_apng_frame_indexed(&bytes, &index, frame, false, None).expect("indexed frame");
+      assert_eq!(indexed.data(), replayed.data(), "mismatch on frame {frame}");
+    }
   }
 }

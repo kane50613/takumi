@@ -5,7 +5,8 @@ use std::sync::{Arc, OnceLock};
 
 #[cfg(feature = "png")]
 use super::image_decoder::{
-  apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frames, is_apng,
+  ApngIndex, apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frame_indexed,
+  decode_apng_frames, is_apng,
 };
 #[cfg(feature = "gif")]
 use super::image_decoder::{
@@ -138,6 +139,9 @@ struct AnimationTiming {
   frames: Box<[FrameInfo]>,
   /// Duration of the whole loop.
   total_ms: u64,
+  /// Byte-offset chunk index for APNG direct frame decoding (stores no decoded pixels).
+  #[cfg(feature = "png")]
+  apng_index: Option<ApngIndex>,
 }
 
 impl AnimationTiming {
@@ -202,8 +206,17 @@ impl AnimatedSource {
         .filter(|frames| !frames.is_empty())
         .unwrap_or_else(|| Box::from([FrameInfo::still()]));
       let total_ms = frames.iter().map(|frame| frame.duration_ms as u64).sum();
+      #[cfg(feature = "png")]
+      let apng_index = matches!(self.inner.format, AnimatedFormat::Apng)
+        .then(|| ApngIndex::parse(&self.inner.bytes))
+        .flatten();
 
-      AnimationTiming { frames, total_ms }
+      AnimationTiming {
+        frames,
+        total_ms,
+        #[cfg(feature = "png")]
+        apng_index,
+      }
     })
   }
 
@@ -256,7 +269,22 @@ impl AnimatedSource {
 
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.
   fn decode_frame(&self, index: usize, target: DecodeTarget) -> Option<Arc<ImageBuffer>> {
-    if self.stands_alone(index)
+    let stands_alone = self.stands_alone(index);
+
+    #[cfg(feature = "png")]
+    if let Some(apng_index) = self.timing().apng_index.as_ref()
+      && let Some(frame) = decode_apng_frame_indexed(
+        &self.inner.bytes,
+        apng_index,
+        index,
+        stands_alone,
+        Some(target),
+      )
+    {
+      return Some(Arc::new(frame));
+    }
+
+    if stands_alone
       && let Some(frame) = self
         .inner
         .format
