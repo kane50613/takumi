@@ -364,17 +364,26 @@ function printSummary(entries: BenchEntry[], baselineName: string | null): void 
 function compileReportFilter(pattern: string): RegExp {
   let source = pattern;
   let flags = "";
-  const leadingFlags = /^\(\?([imsx-]+)\)/.exec(source);
-  if (leadingFlags) {
+  let leadingFlags = /^\(\?([a-zA-Z-]+)\)/.exec(source);
+  while (leadingFlags) {
     source = source.slice(leadingFlags[0].length);
     let enabled = true;
     for (const ch of leadingFlags[1] ?? "") {
       if (ch === "-") {
         enabled = false;
-      } else if (enabled && (ch === "i" || ch === "m" || ch === "s") && !flags.includes(ch)) {
-        flags += ch;
+      } else if (ch === "i" || ch === "m" || ch === "s") {
+        if (enabled) {
+          if (!flags.includes(ch)) flags += ch;
+        } else {
+          flags = flags.replaceAll(ch, "");
+        }
+      } else if (enabled || ch !== "x") {
+        throw new Error(
+          `Unsupported inline regex flag "${enabled ? "" : "-"}${ch}" in --report --filter "${pattern}"`,
+        );
       }
     }
+    leadingFlags = /^\(\?([a-zA-Z-]+)\)/.exec(source);
   }
   return new RegExp(source, flags);
 }
