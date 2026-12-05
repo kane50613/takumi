@@ -26,7 +26,7 @@ use crate::writer::{
   },
   serialize::{MaybeDeviceColorSpace, SerializeContext},
   stream::{FilterStreamBuilder, deflate_encode},
-  util::{Deferred, NameExt, SipHashable},
+  util::{Deferred, NameExt, SipHashable, stable_hash128},
 };
 
 /// The number of bits per color component.
@@ -201,10 +201,16 @@ impl Image {
   /// Create a new bitmap image from a `.jpg` file.
   pub fn from_jpeg(data: Data, interpolate: bool) -> Result<Image, String> {
     let hash = data.as_ref().sip_hash();
-    let metadata = jpeg_metadata(data.as_ref())?;
+    let (metadata, invert_cmyk) = jpeg_metadata(data.as_ref())?;
 
     Ok(Self(Arc::new(ImageRepr {
-      inner: Deferred::new(move || decode_jpeg(data)),
+      inner: Deferred::new(move || {
+        Ok(Repr::Jpeg(JpegRepr {
+          data,
+          bits_per_component: BitsPerComponent::Eight,
+          invert_cmyk,
+        }))
+      }),
       metadata,
       sip: hash,
       interpolate,
@@ -223,6 +229,40 @@ impl Image {
       sip: hash,
       interpolate,
     })))
+  }
+
+  /// Create a new RGB image from pre-split straight 8-bit RGB bytes and an optional alpha channel
+  /// (omitted when all pixels are opaque).
+  pub(crate) fn from_rgb8_and_alpha(
+    rgb: &[u8],
+    alpha: Option<&[u8]>,
+    width: u32,
+    height: u32,
+  ) -> Self {
+    let color_channel = deflate_encode(rgb);
+    let alpha_channel = alpha.map(deflate_encode);
+    let has_alpha = alpha_channel.is_some();
+    let hash = stable_hash128(&(width, height, &color_channel, &alpha_channel));
+    let metadata = ImageMetadata {
+      has_alpha,
+      size: (width, height),
+      bits_per_component: BitsPerComponent::Eight,
+      color_space: ImageColorspace::Rgb,
+      icc: None,
+    };
+
+    Self(Arc::new(ImageRepr {
+      inner: Deferred::new(move || {
+        Ok(Repr::Sampled(SampledRepr {
+          color_channel,
+          alpha_channel,
+          bits_per_component: BitsPerComponent::Eight,
+        }))
+      }),
+      metadata,
+      sip: hash,
+      interpolate: false,
+    }))
   }
 
   /// Create a new RGB image from raw RGBA pixels.
@@ -482,13 +522,6 @@ fn png_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
 }
 
 fn decode_png(data: &[u8]) -> Result<Repr, String> {
-  let cursor = Cursor::new(data);
-  let mut decoder = ::png::Decoder::new(cursor);
-  decoder.set_transformations(PNG_TRANSFORMATIONS);
-  let mut reader = decoder
-    .read_info()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-
   if let Some(png_data) = png::PngData::new(data) {
     return Ok(Repr::Png(PngRepr {
       data: png_data.idat,
@@ -497,6 +530,13 @@ fn decode_png(data: &[u8]) -> Result<Repr, String> {
       palette: png_data.palette,
     }));
   }
+
+  let cursor = Cursor::new(data);
+  let mut decoder = ::png::Decoder::new(cursor);
+  decoder.set_transformations(PNG_TRANSFORMATIONS);
+  let mut reader = decoder
+    .read_info()
+    .map_err(|e| e.to_string().to_ascii_lowercase())?;
 
   let mut img_data = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
   let _ = reader
@@ -545,7 +585,7 @@ fn set_indexed_colorspace(
   color_space.finish();
 }
 
-fn jpeg_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
+fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
   let reader = Cursor::new(data);
   let mut decoder = JpegDecoder::new(reader);
   decoder
@@ -559,48 +599,35 @@ fn jpeg_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
     (dimensions.0 as u32, dimensions.1 as u32)
   };
 
-  let image_color_space = decoder
+  let input_color_space = decoder
     .input_colorspace()
-    .and_then(|c| c.try_into().ok())
     .ok_or("failed to read image colorspace".to_string())?;
+  if !matches!(
+    input_color_space,
+    ColorSpace::Luma | ColorSpace::YCbCr | ColorSpace::RGB | ColorSpace::CMYK | ColorSpace::YCCK
+  ) {
+    return Err("image has an unknown color space".to_string());
+  }
+
+  let image_color_space: ImageColorspace = input_color_space
+    .try_into()
+    .map_err(|()| "failed to read image colorspace".to_string())?;
+  let invert_cmyk = matches!(input_color_space, ColorSpace::YCCK | ColorSpace::CMYK);
 
   let icc = decoder
     .icc_profile()
     .and_then(|d| get_icc_profile_type(&d, image_color_space));
 
-  Ok(ImageMetadata {
-    has_alpha: false,
-    size,
-    bits_per_component: BitsPerComponent::Eight,
-    color_space: image_color_space,
-    icc,
-  })
-}
-
-fn decode_jpeg(data: Data) -> Result<Repr, String> {
-  let reader = Cursor::new(data.as_ref());
-  let mut decoder = JpegDecoder::new(reader);
-  decoder
-    .decode_headers()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-
-  let input_color_space = decoder
-    .input_colorspace()
-    .ok_or("failed to read image colorspace".to_string())?;
-
-  if matches!(
-    input_color_space,
-    ColorSpace::Luma | ColorSpace::YCbCr | ColorSpace::RGB | ColorSpace::CMYK | ColorSpace::YCCK
-  ) {
-    Ok(Repr::Jpeg(JpegRepr {
-      data,
+  Ok((
+    ImageMetadata {
+      has_alpha: false,
+      size,
       bits_per_component: BitsPerComponent::Eight,
-      invert_cmyk: matches!(input_color_space, ColorSpace::YCCK | ColorSpace::CMYK),
-    }))
-  } else {
-    // JPEGs shouldn't be able to have a different color space?
-    Err("image has an unknown color space".to_string())
-  }
+      color_space: image_color_space,
+      icc,
+    },
+    invert_cmyk,
+  ))
 }
 
 fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {

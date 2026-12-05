@@ -55,6 +55,13 @@ impl ColorFilter {
     self.functions.apply_rgba8(rgba)
   }
 
+  /// Applies every filter in order to a chunk of 8-bit straight RGBA pixels.
+  #[cfg(feature = "images")]
+  #[inline]
+  pub(crate) fn apply_chunk(&self, pixels: &mut [[u8; 4]]) {
+    self.functions.apply_rgba8_chunk(pixels);
+  }
+
   /// Applies the filter to a color value.
   pub(crate) fn apply_color(&self, color: Color) -> Color {
     Color(self.apply(color.0))

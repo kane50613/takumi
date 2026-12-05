@@ -1,6 +1,6 @@
 use std::{
   cell::{OnceCell, RefCell},
-  collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+  collections::{BTreeMap, BTreeSet, HashSet},
   num::NonZeroU16,
   rc::Rc,
   sync::Arc,
@@ -12,7 +12,7 @@ use pdf_writer::{
   types::{StructRole, StructRole2},
   writers::{OutputIntent, StructTreeRoot},
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use takumi_core::geometry::Size;
 
 #[cfg(feature = "images")]
@@ -367,12 +367,12 @@ impl SerializeContext {
   }
 
   pub(crate) fn register_font_container(&mut self, font: Font) -> Rc<RefCell<FontContainer>> {
-    self
-      .global_objects
-      .font_map
-      .entry(font.clone())
-      .or_insert_with(|| Rc::new(RefCell::new(FontContainer::new(font.clone()))))
-      .clone()
+    if let Some(container) = self.global_objects.font_map.get(&font) {
+      return container.clone();
+    }
+    let container = Rc::new(RefCell::new(FontContainer::new(font.clone())));
+    self.global_objects.font_map.insert(font, container.clone());
+    container
   }
 
   pub(crate) fn finish(
@@ -543,7 +543,7 @@ impl SerializeContext {
     })
   }
 
-  pub(crate) fn register_font_identifier(&mut self, f: FontIdentifier) -> resource::Font {
+  pub(crate) fn register_font_identifier(&mut self, f: &FontIdentifier) -> resource::Font {
     let hash = f.sip_hash();
     if let Some(_ref) = self.cached_mappings.get(&hash) {
       resource::Font::new(*_ref)
@@ -632,13 +632,13 @@ impl SerializeContext {
 
       if !borrowed.type3_mapper().is_empty() {
         for t3_font in borrowed.type3_mapper().fonts() {
-          let f = self.register_font_identifier(t3_font.identifier());
+          let f = self.register_font_identifier(&t3_font.identifier());
           t3_font.serialize(self, chunk_container, f.get_ref());
         }
       }
 
       if !borrowed.cid_font().is_empty() {
-        let f = self.register_font_identifier(borrowed.cid_font().identifier());
+        let f = self.register_font_identifier(&borrowed.cid_font().identifier());
         borrowed
           .cid_font()
           .serialize(self, chunk_container, f.get_ref())?;
@@ -682,7 +682,7 @@ impl SerializeContext {
     let tag_tree = self.global_objects.tag_tree.take();
     let struct_parents = std::mem::take(&mut self.global_objects.struct_parents);
     if let Some(root) = &tag_tree {
-      let mut parent_tree_map = HashMap::new();
+      let mut parent_tree_map = FxHashMap::default();
       let mut id_tree_map = BTreeMap::new();
       let struct_tree_root_ref = self.new_ref();
       let document_ref = root.serialize(
@@ -696,11 +696,10 @@ impl SerializeContext {
       self.tag_refs = id_tree_map.clone();
 
       let mut chunk = self.new_chunk();
+      let mut sub_chunk = self.new_chunk();
       let mut tree = chunk
         .indirect(struct_tree_root_ref)
         .start::<StructTreeRoot>();
-
-      let mut sub_chunks = vec![];
 
       if self.serialize_settings.pdf_version() < PdfVersion::Pdf20 {
         let mut role_map = tree.role_map();
@@ -716,15 +715,13 @@ impl SerializeContext {
 
         // PDF 2.0 standard structure namespace
         namespaces.item(self.ssn_ref);
-        let mut ns_chunk = self.new_chunk();
         // TODO: restore `pdf_2_ns()` once pdf-writer > 0.15.0 ships the fix. It
         // writes `https://www.iso.org/pdf2/ssn`, while ISO 32000-2:2020, 14.8.6
         // defines the identifier below.
         // https://github.com/typst/pdf-writer/pull/85
-        ns_chunk
+        sub_chunk
           .namespace(self.ssn_ref)
           .ns(TextStr("http://iso.org/pdf2/ssn"));
-        sub_chunks.push(ns_chunk);
       }
       tree.children().item(document_ref);
 
@@ -735,10 +732,9 @@ impl SerializeContext {
         for (index, struct_parent) in struct_parents.iter().enumerate() {
           match *struct_parent {
             StructParentElement::Page(page_index, num_mcids) => {
-              let mut list_chunk = self.new_chunk();
               let list_ref = self.new_ref();
 
-              let mut refs = list_chunk.indirect(list_ref).array();
+              let mut refs = sub_chunk.indirect(list_ref).array();
 
               for mcid in 0..num_mcids {
                 let rci = PageTagIdentifier::new(page_index, mcid);
@@ -751,7 +747,6 @@ impl SerializeContext {
 
               refs.finish();
 
-              sub_chunks.push(list_chunk);
               tree_nums.insert(index as i32, list_ref);
             }
             StructParentElement::Annotation(ai) => {
@@ -789,7 +784,7 @@ impl SerializeContext {
       }
       tree.finish();
 
-      for sub_chunk in sub_chunks {
+      if sub_chunk.len() != 0 {
         chunk.extend(&sub_chunk);
       }
 
@@ -851,7 +846,7 @@ impl SerializeContext {
 #[derive(Default)]
 pub(crate) struct GlobalObjects {
   /// A map from fonts to font container.
-  font_map: IndexMap<Font, Rc<RefCell<FontContainer>>>,
+  font_map: IndexMap<Font, Rc<RefCell<FontContainer>>, FxBuildHasher>,
   /// All XYZ destinations used in the document. The reason we need to store them
   /// separately is that we can only serialize them in the very end, once all pages
   /// have been written, so that we know the Ref of the page they belong to.

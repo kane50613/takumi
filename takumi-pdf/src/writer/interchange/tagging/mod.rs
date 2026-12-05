@@ -128,7 +128,7 @@
 use std::{
   cell::LazyCell,
   cmp::PartialEq,
-  collections::{BTreeMap, HashMap, btree_map::Entry},
+  collections::{BTreeMap, btree_map::Entry},
 };
 
 use pdf_writer::{
@@ -136,6 +136,8 @@ use pdf_writer::{
   types::{RoleMapOpts, StructRole, StructRole2},
   writers::{PropertyList, StructElement},
 };
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 use crate::writer::{
   chunk_container::ChunkContainer,
@@ -386,7 +388,7 @@ impl Node {
   pub(crate) fn serialize(
     &self,
     sc: &mut SerializeContext,
-    parent_tree_map: &mut HashMap<IdentifierType, Ref>,
+    parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
     id_tree: &mut BTreeMap<TagId, Ref>,
     parent: Ref,
     struct_elems: &mut Chunk,
@@ -456,13 +458,13 @@ impl TagGroup {
   pub(crate) fn serialize(
     &self,
     sc: &mut SerializeContext,
-    parent_tree_map: &mut HashMap<IdentifierType, Ref>,
+    parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
     id_tree: &mut BTreeMap<TagId, Ref>,
     parent_ref: Ref,
     struct_elems: &mut Chunk,
   ) -> WriterResult<Reference> {
     let elem_ref = sc.new_ref();
-    let mut children_refs = vec![];
+    let mut children_refs: SmallVec<[Reference; 4]> = SmallVec::with_capacity(self.children.len());
 
     for child in &self.children {
       let serialized = child.serialize(sc, parent_tree_map, id_tree, elem_ref, struct_elems)?;
@@ -567,7 +569,7 @@ impl TagGroup {
     serialize_children(
       sc,
       elem_ref,
-      children_refs,
+      &children_refs,
       parent_tree_map,
       &mut struct_elem,
     )?;
@@ -623,14 +625,14 @@ impl TagTree {
     &self,
     sc: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
-    parent_tree_map: &mut HashMap<IdentifierType, Ref>,
+    parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
     id_tree_map: &mut BTreeMap<TagId, Ref>,
     struct_tree_ref: Ref,
   ) -> WriterResult<Ref> {
     let root_ref = sc.new_ref();
     let mut struct_elems = sc.new_chunk();
 
-    let mut children_refs = vec![];
+    let mut children_refs = Vec::with_capacity(self.children.len());
 
     for child in &self.children {
       let serialized = child.serialize(
@@ -657,7 +659,7 @@ impl TagTree {
     serialize_children(
       sc,
       root_ref,
-      children_refs,
+      &children_refs,
       parent_tree_map,
       &mut struct_elem,
     )?;
@@ -672,8 +674,8 @@ impl TagTree {
 fn serialize_children(
   sc: &mut SerializeContext,
   parent_ref: Ref,
-  children_refs: Vec<Reference>,
-  parent_tree_map: &mut HashMap<IdentifierType, Ref>,
+  children_refs: &[Reference],
+  parent_tree_map: &mut FxHashMap<IdentifierType, Ref>,
   struct_elem: &mut StructElement,
 ) -> WriterResult<()> {
   // We can define a /Pg element on the struct element. If a marked content reference
@@ -684,7 +686,7 @@ fn serialize_children(
   let mut struct_page_ref = None;
   let mut struct_children = struct_elem.children();
 
-  for child in children_refs {
+  for &child in children_refs {
     match child {
       Reference::Ref(r) => {
         struct_children.struct_element(r);
@@ -707,13 +709,11 @@ fn serialize_children(
             struct_page_ref = Some(page_ref);
           }
 
-          if parent_tree_map.contains_key(&pi.into()) {
+          if parent_tree_map.insert(pi.into(), parent_ref).is_some() {
             return Err(WriterError::TagTree(format!(
               "the identifier {pi:?} appears twice in the tag tree"
             )));
           }
-
-          parent_tree_map.insert(pi.into(), parent_ref);
 
           if struct_page_ref == Some(page_ref) {
             struct_children.marked_content_id(pi.mcid);
@@ -745,12 +745,11 @@ fn serialize_children(
             )));
           };
 
-          if parent_tree_map.contains_key(&ai.into()) {
+          if parent_tree_map.insert(ai.into(), *annotation_ref).is_some() {
             return Err(WriterError::TagTree(format!(
               "identifier {ai:?} appears twice in the tag tree"
             )));
           }
-          parent_tree_map.insert(ai.into(), *annotation_ref);
 
           // The duplicate check above keeps each annotation to one parent.
           let _ = struct_parent.set(parent_ref);

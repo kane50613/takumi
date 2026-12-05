@@ -191,6 +191,7 @@ pub use crate::options::{
   PdfOptions, PdfStandard, Tagging, UncoveredText, XmpProperty, XmpSchema,
 };
 use crate::{
+  chunks::SceneChunks,
   counters::substitute_counter_characters,
   emitter::{DocumentState, Emitter},
   glyph::Uncovered,
@@ -473,7 +474,8 @@ impl SinglePage {
       content.scene.size.height * PT_PER_PX,
     )
     .ok_or(PdfError::InvalidPageSize)?;
-    let text_boxes = TextBox::collect(content.view());
+    let chunks = SceneChunks::new(content.view());
+    let text_boxes = TextBox::collect_from_chunks(content.view(), &chunks);
     let inline = InlineCache::new(&text_boxes);
     let mut page = pdf.start_page_with(PageSettings::new(page_size));
     let mut surface = page.surface();
@@ -481,7 +483,7 @@ impl SinglePage {
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));
     paint_page_background(background, content.scene.size, &mut surface);
 
-    let mut emitter = Emitter::new(content.view(), state, Some(&inline), None, true);
+    let mut emitter = Emitter::new(content.view(), state, Some(&inline), Some(&chunks), true);
 
     emitter.emit(&mut surface)?;
     surface.pop();

@@ -1,4 +1,4 @@
-use std::{hash::Hash, ops::DerefMut, sync::Arc};
+use std::{hash::Hash, ops::DerefMut};
 
 use pdf_writer::{
   Finish, Name, Ref, Str,
@@ -6,7 +6,11 @@ use pdf_writer::{
   writers::WMode,
 };
 use rustc_hash::FxHashMap;
-use skrifa::raw::{TableProvider, TopLevelTable, tables::cff::Cff};
+use skrifa::{
+  MetadataProvider,
+  instance::{LocationRef, Size},
+  raw::{TableProvider, TopLevelTable, tables::cff::Cff},
+};
 use takumi_core::geometry::Rect;
 
 use super::{CIDIdentifier, FontIdentifier, PDF_UNITS_PER_EM};
@@ -109,8 +113,8 @@ pub(crate) struct CIDFont {
   /// instead of having to distinguish according to the underlying font. See section
   /// 9.7.4.2 for more information on how glyphs are indexed in a CID-keyed font.
   glyph_remapper: GlyphRemapper,
-  /// A mapping from CIDs to their string in the original text.
-  cmap_entries: FxHashMap<u16, (String, Option<Location>)>,
+  /// A mapping from CIDs to their string in the original text, indexed directly by CID.
+  cmap_entries: Vec<Option<(String, Option<Location>)>>,
   /// The widths of the glyphs, _indexed by their CID_.
   widths: Vec<f32>,
   is_empty: bool,
@@ -125,7 +129,7 @@ impl CIDFont {
 
     Self {
       glyph_remapper: GlyphRemapper::new(),
-      cmap_entries: FxHashMap::default(),
+      cmap_entries: Vec::new(),
       widths,
       font,
       is_empty: true,
@@ -138,6 +142,11 @@ impl CIDFont {
 
   pub(crate) fn font(&self) -> Font {
     self.font.clone()
+  }
+
+  #[inline]
+  pub(crate) fn font_borrow(&self) -> &Font {
+    &self.font
   }
 
   // Note that this refers to the units per em in PDF (which is always 1000), and not the
@@ -173,12 +182,20 @@ impl CIDFont {
 
   #[inline]
   pub(crate) fn get_codepoints(&self, cid: Cid) -> Option<&str> {
-    self.cmap_entries.get(&cid).map(|s| s.0.as_str())
+    self
+      .cmap_entries
+      .get(cid as usize)
+      .and_then(|entry| entry.as_ref())
+      .map(|s| s.0.as_str())
   }
 
   #[inline]
   pub(crate) fn set_codepoints(&mut self, cid: Cid, text: String, location: Option<Location>) {
-    self.cmap_entries.insert(cid, (text, location));
+    let idx = cid as usize;
+    if idx >= self.cmap_entries.len() {
+      self.cmap_entries.resize_with(idx + 1, || None);
+    }
+    self.cmap_entries[idx] = Some((text, location));
   }
 
   #[inline]
@@ -235,20 +252,13 @@ impl CIDFont {
       sc.register_validation_error(ValidationError::RestrictedLicense(self.font.clone()));
     }
 
-    let (subsetted, global_bbox) = subset_font(self.font.clone(), glyph_remapper)?;
-    let subsetted_data = subsetted.font_data().0;
+    let (subsetted_data, global_bbox, cff_range) = subset_font(&self.font, glyph_remapper)?;
 
     let font_stream = {
-      let mut data = subsetted_data.as_ref().as_ref();
-
-      // If we have a CFF font, only embed the standalone CFF program.
-      let subsetted_ref = skrifa::FontRef::new(data).map_err(|_| {
-        WriterError::Font(self.font.clone(), "failed to read font subset".to_string())
-      })?;
-
-      if let Some(cff) = subsetted_ref.data_for_tag(Cff::TAG) {
-        data = cff.as_bytes();
-      }
+      let data = match cff_range {
+        Some((start, end)) => &subsetted_data[start..end],
+        None => subsetted_data.as_slice(),
+      };
 
       FilterStreamBuilder::new_from_binary_data(data).finish(&sc.serialize_settings())
     };
@@ -361,7 +371,7 @@ impl CIDFont {
       // For the .notdef glyph, it's fine if no mapping exists, since it is included
       // even if it was not referenced in the text.
       for g in 1..self.glyph_remapper.num_gids() {
-        let entry = self.cmap_entries.get(&g);
+        let entry = self.cmap_entries.get(g as usize).and_then(Option::as_ref);
         write_cmap_entry(&self.font, entry, sc, &mut cmap, g);
       }
 
@@ -428,29 +438,43 @@ pub(crate) fn base_font_name<T: Hash>(font: &Font, data: &T) -> String {
   format!("{subset_tag}+{trimmed}")
 }
 
-fn subset_font(font: Font, glyph_remapper: &GlyphRemapper) -> WriterResult<(Font, Rect<f32>)> {
+fn subset_font(
+  font: &Font,
+  glyph_remapper: &GlyphRemapper,
+) -> WriterResult<(Vec<u8>, Rect<f32>, Option<(usize, usize)>)> {
   let variation_coordinates = font
     .variation_coordinates()
     .iter()
     .map(|v| (SubsetTag::new(v.0.get()), v.1.get()))
     .collect::<Vec<_>>();
-  let font = subset(
+  let data = subset(
     font.font_data().as_ref(),
     font.index(),
     &variation_coordinates,
     glyph_remapper,
   )
-  .map_err(|e| WriterError::Font(font.clone(), format!("failed to subset font: {e}")))
-  .and_then(|data| {
-    Font::new(Arc::new(data).into(), 0).ok_or(WriterError::Font(
-      font.clone(),
-      "failed to subset font".to_string(),
-    ))
-  })?;
+  .map_err(|e| WriterError::Font(font.clone(), format!("failed to subset font: {e}")))?;
+
+  let subsetted_ref = skrifa::FontRef::new(&data)
+    .map_err(|_| WriterError::Font(font.clone(), "failed to subset font".to_string()))?;
+  let metrics = subsetted_ref.metrics(Size::unscaled(), LocationRef::default());
+  let units_per_em = metrics.units_per_em as f32;
   // `/FontBBox` has to enclose every glyph in the font, which the font's own
   // box already does. Tracing each outline to tighten it costs a full pass over
   // the subset per render and buys nothing a reader looks at.
-  let bbox = font.bbox();
+  let bbox = metrics
+    .bounds
+    .and_then(|b| Rect::from_ltrb(b.x_min, b.y_min, b.x_max, b.y_max))
+    .or_else(|| Rect::from_xywh(0.0, 0.0, units_per_em, units_per_em))
+    .ok_or_else(|| WriterError::Font(font.clone(), "failed to subset font".to_string()))?;
 
-  Ok((font, bbox))
+  // If we have a CFF font, locate the standalone CFF table byte range inside `data`
+  // without re-parsing the subsetted font a second time.
+  let cff_range = subsetted_ref.data_for_tag(Cff::TAG).map(|cff| {
+    let slice = cff.as_bytes();
+    let offset = slice.as_ptr() as usize - data.as_ptr() as usize;
+    (offset, offset + slice.len())
+  });
+
+  Ok((data, bbox, cff_range))
 }

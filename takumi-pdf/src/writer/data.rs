@@ -44,6 +44,20 @@ impl From<Arc<Vec<u8>>> for Data {
   }
 }
 
+impl From<Arc<[u8]>> for Data {
+  fn from(value: Arc<[u8]>) -> Self {
+    struct SharedBytes(Arc<[u8]>);
+
+    impl AsRef<[u8]> for SharedBytes {
+      fn as_ref(&self) -> &[u8] {
+        &self.0
+      }
+    }
+
+    Self(Arc::new(SharedBytes(value)))
+  }
+}
+
 impl Debug for Data {
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     write!(f, "Data {{..}}")

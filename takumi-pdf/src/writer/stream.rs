@@ -24,9 +24,9 @@
 //! [`Pattern`]: crate::writer::graphics::paint::Pattern
 //! [`Mask`]: crate::writer::graphics::mask::Mask
 
-use std::{borrow::Cow, ops::DerefMut};
+use std::{borrow::Cow, cell::RefCell, ops::DerefMut};
 
-use flate2::{Compression, write::ZlibEncoder};
+use flate2::{Compress, Compression, FlushCompress, Status};
 use pdf_writer::{Array, Dict, Name};
 #[cfg(feature = "images")]
 use pdf_writer::{Finish, Null};
@@ -433,13 +433,66 @@ fn deflate_encode_memoized(data: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {
+  const COMPRESSION_LEVEL: u32 = 6;
+  thread_local! {
+    static COMPRESS: RefCell<Compress> =
+      RefCell::new(Compress::new(Compression::new(COMPRESSION_LEVEL), true));
+  }
+
+  COMPRESS.with(|cell| {
+    let mut compress = cell.borrow_mut();
+    compress.reset();
+    let mut out = Vec::with_capacity((data.len() / 2).max(64));
+    let mut read = 0;
+
+    loop {
+      if out.len() == out.capacity() {
+        out.reserve(out.len().max(4096));
+      }
+      let before_in = compress.total_in();
+      let status = compress.compress_vec(&data[read..], &mut out, FlushCompress::Finish);
+      read += (compress.total_in() - before_in) as usize;
+
+      match status {
+        Ok(Status::StreamEnd) => break,
+        Ok(Status::Ok | Status::BufError) => {
+          if out.len() == out.capacity() {
+            out.reserve(out.len().max(4096));
+          }
+        }
+        Err(_) => return Vec::new(),
+      }
+    }
+
+    out
+  })
+}
+
+#[cfg(test)]
+mod tests {
   use std::io::Write;
 
-  const COMPRESSION_LEVEL: u8 = 6;
-  let mut e = ZlibEncoder::new(Vec::new(), Compression::new(COMPRESSION_LEVEL as u32));
-  // Writing into a `Vec` cannot fail.
-  let _ = e.write_all(data);
-  e.finish().unwrap_or_default()
+  use flate2::{Compression, write::ZlibEncoder};
+
+  use super::deflate_encode;
+
+  #[test]
+  fn reused_compress_matches_fresh_zlib_encoder() {
+    let inputs: [&[u8]; 4] = [
+      b"",
+      b"hello world",
+      &b"0 0 100 100 re f\n".repeat(500),
+      &(0u8..=255).cycle().take(70_000).collect::<Vec<_>>(),
+    ];
+
+    for input in inputs {
+      let mut expected = ZlibEncoder::new(Vec::new(), Compression::new(6));
+      expected.write_all(input).unwrap();
+      let expected = expected.finish().unwrap();
+
+      assert_eq!(deflate_encode(input), expected);
+    }
+  }
 }
 
 fn hex_encode(data: &[u8]) -> Vec<u8> {

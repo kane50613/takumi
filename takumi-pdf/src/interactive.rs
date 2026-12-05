@@ -1,11 +1,8 @@
 //! Collection of link, heading and anchor targets, and emission of link
 //! annotations and the outline.
 
-use std::{
-  cell::RefCell,
-  collections::{HashMap, hash_map::Entry},
-  str::from_utf8,
-};
+use std::cell::RefCell;
+use std::{collections::hash_map::Entry, str::from_utf8};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use takumi_core::{
@@ -52,8 +49,9 @@ pub(crate) struct Interactive {
 #[derive(Debug, PartialEq)]
 pub(crate) struct PageSummary {
   /// Element ids to the box they name, for `href="#id"`.
-  pub(crate) anchors: HashMap<Box<str>, AnchorTarget>,
+  pub(crate) anchors: FxHashMap<Box<str>, AnchorTarget>,
   pub(crate) headings: Vec<HeadingTarget>,
+  seen_headings: FxHashSet<Vec<usize>>,
   /// Where every box sits, by its node's source order, when asked for.
   pub(crate) extents: Option<FxHashMap<usize, BoxExtent>>,
 }
@@ -141,9 +139,14 @@ impl Interactive {
   /// Collects hyperlinks and headings from the prepared scene, in paint order.
   pub(crate) fn collect(tree: &PreparedTree) -> Self {
     let scene = tree.view();
+    let links = if render_node_has_links(scene.root) {
+      collect_links(scene)
+    } else {
+      Vec::new()
+    };
 
     Self {
-      links: collect_links(scene),
+      links,
       summary: PageSummary::collect(scene, false).finished(),
     }
   }
@@ -153,8 +156,9 @@ impl PageSummary {
   /// A summary of no page, which pages are added to with [`Self::absorb`].
   pub(crate) fn new(extents: bool) -> Self {
     Self {
-      anchors: HashMap::new(),
+      anchors: FxHashMap::default(),
       headings: Vec::new(),
+      seen_headings: FxHashSet::default(),
       extents: extents.then(FxHashMap::default),
     }
   }
@@ -209,11 +213,7 @@ impl PageSummary {
       self.anchors.entry(id).or_insert(anchor);
     }
     for heading in page.headings {
-      if !self
-        .headings
-        .iter()
-        .any(|collected| collected.path == heading.path)
-      {
+      if self.seen_headings.insert(heading.path.clone()) {
         self.headings.push(heading);
       }
     }
@@ -292,12 +292,13 @@ impl PageSummary {
       return;
     };
 
-    if self.headings.iter().any(|collected| collected.path == path) {
+    if self.seen_headings.contains(&path) {
       return;
     }
     let text = text_content(heading);
 
     if !text.is_empty() {
+      self.seen_headings.insert(path.clone());
       self.headings.push(HeadingTarget {
         level,
         text,
@@ -411,7 +412,7 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
       node: painted.node.context.box_id(),
       repeated: painted.repeated,
     }),
-    None if painted.node.should_create_inline_layout() => {
+    None if painted.node.should_create_inline_layout() && render_node_has_links(painted.node) => {
       collect_inline_links(
         painted.node,
         painted.layout,
@@ -429,17 +430,48 @@ fn heading_ancestor<'s>(
   scene: SceneView<'s>,
   path: &[usize],
 ) -> Option<(Vec<usize>, &'s RenderNode, u8)> {
-  for length in (0..=path.len()).rev() {
-    let ancestor = scene.root.node_at_path(&path[..length])?;
-    let Some(source) = ancestor.node.as_ref() else {
-      continue;
-    };
+  let mut node = scene.root;
+  let mut nearest: Option<(usize, &'s RenderNode, u8)> = None;
 
-    if let Some(level) = source.tag_name().and_then(heading_level) {
-      return Some((path[..length].to_vec(), ancestor, level));
+  if let Some(level) = node
+    .node
+    .as_ref()
+    .and_then(Node::tag_name)
+    .and_then(heading_level)
+  {
+    nearest = Some((0, node, level));
+  }
+
+  for (depth, &index) in path.iter().enumerate() {
+    node = node.children.as_deref()?.get(index)?;
+    if let Some(level) = node
+      .node
+      .as_ref()
+      .and_then(Node::tag_name)
+      .and_then(heading_level)
+    {
+      nearest = Some((depth + 1, node, level));
     }
   }
-  None
+
+  nearest.map(|(length, ancestor, level)| (path[..length].to_vec(), ancestor, level))
+}
+
+/// Whether a source tree contains any element with an `href`.
+pub(crate) fn has_any_links(node: &Node) -> bool {
+  any_node(node, &|node| node.href().is_some())
+}
+
+/// Whether a render subtree contains any node with an `href`.
+fn render_node_has_links(node: &RenderNode) -> bool {
+  if node.node.as_ref().and_then(Node::href).is_some() {
+    return true;
+  }
+
+  node
+    .children
+    .as_deref()
+    .is_some_and(|children| children.iter().any(render_node_has_links))
 }
 
 /// Whether a tree links to an element inside the document, whose page the link needs to know.
