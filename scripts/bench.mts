@@ -143,9 +143,7 @@ function discoverSuitesFromDisk(): Map<string, string> {
   return suites;
 }
 
-function buildBenchBinaries(
-  selected: Map<string, string>,
-): Map<string, string> {
+function buildBenchBinaries(selected: Map<string, string>): Map<string, string> {
   const packages = new Set(selected.values());
   const args = ["bench", "--locked", "--no-run", "--message-format=json"];
 
@@ -286,10 +284,7 @@ function printSummary(entries: BenchEntry[], baselineName: string | null): void 
     console.log("=== Summary ===");
   }
 
-  const width = Math.max(
-    40,
-    ...entries.map((entry) => entry.id.length),
-  );
+  const width = Math.max(40, ...entries.map((entry) => entry.id.length));
   let logSpeedupSum = 0;
   let comparedCount = 0;
 
@@ -347,9 +342,7 @@ function main(): void {
     for (const name of options.suites) {
       const pkg = allSuites.get(name);
       if (!pkg) {
-        throw new Error(
-          `Unknown suite "${name}". Available: ${[...allSuites.keys()].join(", ")}`,
-        );
+        throw new Error(`Unknown suite "${name}". Available: ${[...allSuites.keys()].join(", ")}`);
       }
       selected.set(name, pkg);
     }
