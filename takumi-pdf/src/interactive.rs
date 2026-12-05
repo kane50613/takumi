@@ -464,14 +464,9 @@ pub(crate) fn has_any_links(node: &Node) -> bool {
 
 /// Whether a render subtree contains any node with an `href`.
 fn render_node_has_links(node: &RenderNode) -> bool {
-  if node.node.as_ref().and_then(Node::href).is_some() {
-    return true;
-  }
-
   node
-    .children
-    .as_deref()
-    .is_some_and(|children| children.iter().any(render_node_has_links))
+    .path_where(|candidate| candidate.node.as_ref().and_then(Node::href).is_some())
+    .is_some()
 }
 
 /// Whether a tree links to an element inside the document, whose page the link needs to know.
