@@ -41,28 +41,42 @@ pub(super) fn apply(
 ) {
   let noise = Noise::new(turbulence, tile);
   let rows = &mut dest[window.top * width..window.bottom * width];
+  let octaves = turbulence.num_octaves;
+  let fractal = turbulence.fractal_noise;
+  let has_stitch = noise.stitch.is_some();
+  let inv_scale_x = 1.0 / canvas.scale.0;
+  let inv_scale_y = 1.0 / canvas.scale.1;
+
   let fill_row = |(row, line): (usize, &mut [[u8; 4]])| {
     // The shader reads each pixel at its center, in user space.
-    let y = ((window.top + row) as f32 + 0.5 - canvas.offset.1) / canvas.scale.1;
+    let y = ((window.top + row) as f32 + 0.5 - canvas.offset.1) * inv_scale_y;
+    let slice = &mut line[window.left..window.right];
 
-    for (x, pixel) in line[window.left..window.right]
-      .iter_mut()
-      .enumerate()
-      .map(|(column, pixel)| (window.left + column, pixel))
-    {
-      let x = (x as f32 + 0.5 - canvas.offset.0) / canvas.scale.0;
-
-      *pixel = noise.sample(turbulence, x, y);
+    match (has_stitch, fractal) {
+      (false, false) => {
+        noise.fill_row::<false, false>(octaves, window.left, canvas.offset.0, inv_scale_x, y, slice)
+      }
+      (false, true) => {
+        noise.fill_row::<false, true>(octaves, window.left, canvas.offset.0, inv_scale_x, y, slice)
+      }
+      (true, false) => {
+        noise.fill_row::<true, false>(octaves, window.left, canvas.offset.0, inv_scale_x, y, slice)
+      }
+      (true, true) => {
+        noise.fill_row::<true, true>(octaves, window.left, canvas.offset.0, inv_scale_x, y, slice)
+      }
     }
   };
 
   #[cfg(feature = "rayon")]
-  rows
-    .par_chunks_mut(width)
-    .with_min_len(16)
-    .enumerate()
-    .for_each(fill_row);
-  #[cfg(not(feature = "rayon"))]
+  if rows.len() >= 65_536 {
+    rows
+      .par_chunks_mut(width)
+      .with_min_len(16)
+      .enumerate()
+      .for_each(fill_row);
+    return;
+  }
   rows.chunks_mut(width).enumerate().for_each(fill_row);
 }
 
@@ -146,88 +160,197 @@ impl Noise {
     }
   }
 
+  fn fill_row<const STITCH: bool, const FRACTAL: bool>(
+    &self,
+    num_octaves: u32,
+    left: usize,
+    offset_x: f32,
+    inv_scale_x: f32,
+    y: f32,
+    out: &mut [[u8; 4]],
+  ) {
+    let base_y = (y + 0.5) * self.frequency.1;
+
+    for (col, pixel) in out.iter_mut().enumerate() {
+      let x = ((left + col) as f32 + 0.5 - offset_x) * inv_scale_x;
+      *pixel = self.sample_specialized::<STITCH, FRACTAL>(
+        num_octaves,
+        (x + 0.5) * self.frequency.0,
+        base_y,
+      );
+    }
+  }
+
   /// The `perlin_noise` stage at user space point `x`, `y`, as premultiplied bytes.
-  fn sample(&self, turbulence: &Turbulence, x: f32, y: f32) -> [u8; 4] {
-    let mut vector = ((x + 0.5) * self.frequency.0, (y + 0.5) * self.frequency.1);
+  #[inline(always)]
+  fn sample_specialized<const STITCH: bool, const FRACTAL: bool>(
+    &self,
+    num_octaves: u32,
+    mut vx: f32,
+    mut vy: f32,
+  ) -> [u8; 4] {
     let mut stitch = self.stitch;
-    let mut ratio = 1.0;
+    let mut ratio = 1.0_f32;
     let mut sum = [0.0_f32; 4];
 
-    for _ in 0..turbulence.num_octaves {
-      let (floor_x, floor_y) = (vector.0.floor(), vector.1.floor());
-      let (fract_x, fract_y) = (vector.0 - floor_x, vector.1 - floor_y);
-      let (mut floor_x, mut floor_y) = (floor_x, floor_y);
-      let (mut ceil_x, mut ceil_y) = (floor_x + 1.0, floor_y + 1.0);
+    for _ in 0..num_octaves {
+      let mut floor_x = vx.floor();
+      let mut floor_y = vy.floor();
+      let fract_x = vx - floor_x;
+      let fract_y = vy - floor_y;
+      let mut ceil_x = floor_x + 1.0;
+      let mut ceil_y = floor_y + 1.0;
 
-      if let Some((width, height)) = stitch {
-        let wrap = |value: f32, at: f32| if value >= at { value - at } else { value };
-
-        floor_x = wrap(floor_x, width);
-        floor_y = wrap(floor_y, height);
-        ceil_x = wrap(ceil_x, width);
-        ceil_y = wrap(ceil_y, height);
+      if STITCH && let Some((width, height)) = stitch {
+        if floor_x >= width {
+          floor_x -= width;
+        }
+        if floor_y >= height {
+          floor_y -= height;
+        }
+        if ceil_x >= width {
+          ceil_x -= width;
+        }
+        if ceil_y >= height {
+          ceil_y -= height;
+        }
       }
 
-      let byte = |value: f32| (value as i32 as u32 & 0xFF) as usize;
-      let lattice_x = f32::from(self.lattice[byte(floor_x)]);
-      let lattice_y = f32::from(self.lattice[byte(ceil_x)]);
-      let corners = [
-        byte(lattice_x + floor_y),
-        byte(lattice_y + floor_y),
-        byte(lattice_x + ceil_y),
-        byte(lattice_y + ceil_y),
-      ];
+      let fx = floor_x as i32;
+      let fy = floor_y as i32;
+      let cx = ceil_x as i32;
+      let cy = ceil_y as i32;
+      let lx = self.lattice[(fx as u32 & 0xFF) as usize];
+      let ly = self.lattice[(cx as u32 & 0xFF) as usize];
+      let c0 = lx.wrapping_add(fy as u8) as usize;
+      let c1 = ly.wrapping_add(fy as u8) as usize;
+      let c2 = lx.wrapping_add(cy as u8) as usize;
+      let c3 = ly.wrapping_add(cy as u8) as usize;
+
       let smooth_x = fract_x * fract_x * (3.0 - 2.0 * fract_x);
       let smooth_y = fract_y * fract_y * (3.0 - 2.0 * fract_y);
 
-      let dot = |corner: usize, x: f32, y: f32| -> [f32; 4] {
-        let [gradient_x, gradient_y] = &self.gradients[corners[corner]];
+      let value = self.bilerp_gradients(c0, c1, c2, c3, fract_x, fract_y, smooth_x, smooth_y);
 
-        std::array::from_fn(|channel| gradient_x[channel] * x + gradient_y[channel] * y)
-      };
-      let lerp = |from: [f32; 4], to: [f32; 4], t: f32| -> [f32; 4] {
-        std::array::from_fn(|channel| (to[channel] - from[channel]) * t + from[channel])
-      };
-      let top = lerp(
-        dot(0, fract_x, fract_y),
-        dot(1, fract_x - 1.0, fract_y),
-        smooth_x,
-      );
-      let bottom = lerp(
-        dot(2, fract_x, fract_y - 1.0),
-        dot(3, fract_x - 1.0, fract_y - 1.0),
-        smooth_x,
-      );
-      let value = lerp(top, bottom, smooth_y);
-
-      for (sum, value) in sum.iter_mut().zip(value) {
-        let value = if turbulence.fractal_noise {
-          value
-        } else {
-          value.abs()
-        };
-
-        *sum += value * ratio;
+      if FRACTAL {
+        sum[0] += value[0] * ratio;
+        sum[1] += value[1] * ratio;
+        sum[2] += value[2] * ratio;
+        sum[3] += value[3] * ratio;
+      } else {
+        sum[0] += value[0].abs() * ratio;
+        sum[1] += value[1].abs() * ratio;
+        sum[2] += value[2].abs() * ratio;
+        sum[3] += value[3].abs() * ratio;
       }
 
-      vector = (vector.0 * 2.0, vector.1 * 2.0);
-      stitch = stitch.map(|(width, height)| (width * 2.0, height * 2.0));
+      vx *= 2.0;
+      vy *= 2.0;
+      if STITCH {
+        stitch = stitch.map(|(width, height)| (width * 2.0, height * 2.0));
+      }
       ratio *= 0.5;
     }
 
-    if turbulence.fractal_noise {
-      sum = sum.map(|channel| channel * 0.5 + 0.5);
+    if FRACTAL {
+      sum[0] = sum[0] * 0.5 + 0.5;
+      sum[1] = sum[1] * 0.5 + 0.5;
+      sum[2] = sum[2] * 0.5 + 0.5;
+      sum[3] = sum[3] * 0.5 + 0.5;
     }
 
     let alpha = sum[3].clamp(0.0, 1.0);
 
     [
-      sum[0].clamp(0.0, 1.0) * alpha,
-      sum[1].clamp(0.0, 1.0) * alpha,
-      sum[2].clamp(0.0, 1.0) * alpha,
-      alpha,
+      unorm_to_byte(sum[0].clamp(0.0, 1.0) * alpha),
+      unorm_to_byte(sum[1].clamp(0.0, 1.0) * alpha),
+      unorm_to_byte(sum[2].clamp(0.0, 1.0) * alpha),
+      unorm_to_byte(alpha),
     ]
-    .map(unorm_to_byte)
+  }
+
+  #[inline(always)]
+  #[allow(clippy::too_many_arguments)]
+  fn bilerp_gradients(
+    &self,
+    c0: usize,
+    c1: usize,
+    c2: usize,
+    c3: usize,
+    fx: f32,
+    fy: f32,
+    sx: f32,
+    sy: f32,
+  ) -> [f32; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+      use std::arch::aarch64::*;
+
+      let g0 = &self.gradients[c0];
+      let g1 = &self.gradients[c1];
+      let g2 = &self.gradients[c2];
+      let g3 = &self.gradients[c3];
+
+      // SAFETY: Every `[f32; 4]` has 4 contiguous `f32` lanes. Using separate `vmulq_f32` and
+      // `vaddq_f32` (not FMA) preserves exact IEEE-754 rounding parity with the scalar expression.
+      unsafe {
+        let vfx = vdupq_n_f32(fx);
+        let vfy = vdupq_n_f32(fy);
+        let vfx1 = vdupq_n_f32(fx - 1.0);
+        let vfy1 = vdupq_n_f32(fy - 1.0);
+        let vsx = vdupq_n_f32(sx);
+        let vsy = vdupq_n_f32(sy);
+
+        let d0 = vaddq_f32(
+          vmulq_f32(vld1q_f32(g0[0].as_ptr()), vfx),
+          vmulq_f32(vld1q_f32(g0[1].as_ptr()), vfy),
+        );
+        let d1 = vaddq_f32(
+          vmulq_f32(vld1q_f32(g1[0].as_ptr()), vfx1),
+          vmulq_f32(vld1q_f32(g1[1].as_ptr()), vfy),
+        );
+        let d2 = vaddq_f32(
+          vmulq_f32(vld1q_f32(g2[0].as_ptr()), vfx),
+          vmulq_f32(vld1q_f32(g2[1].as_ptr()), vfy1),
+        );
+        let d3 = vaddq_f32(
+          vmulq_f32(vld1q_f32(g3[0].as_ptr()), vfx1),
+          vmulq_f32(vld1q_f32(g3[1].as_ptr()), vfy1),
+        );
+
+        let top = vaddq_f32(vmulq_f32(vsubq_f32(d1, d0), vsx), d0);
+        let bot = vaddq_f32(vmulq_f32(vsubq_f32(d3, d2), vsx), d2);
+        let val = vaddq_f32(vmulq_f32(vsubq_f32(bot, top), vsy), top);
+
+        let mut out = [0.0f32; 4];
+        vst1q_f32(out.as_mut_ptr(), val);
+        out
+      }
+    }
+
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+      let dot = |corner: usize, x: f32, y: f32| -> [f32; 4] {
+        let [gx, gy] = &self.gradients[corner];
+        [
+          gx[0] * x + gy[0] * y,
+          gx[1] * x + gy[1] * y,
+          gx[2] * x + gy[2] * y,
+          gx[3] * x + gy[3] * y,
+        ]
+      };
+      let lerp = |from: [f32; 4], to: [f32; 4], t: f32| -> [f32; 4] {
+        [
+          (to[0] - from[0]) * t + from[0],
+          (to[1] - from[1]) * t + from[1],
+          (to[2] - from[2]) * t + from[2],
+          (to[3] - from[3]) * t + from[3],
+        ]
+      };
+      let top = lerp(dot(c0, fx, fy), dot(c1, fx - 1.0, fy), sx);
+      let bot = lerp(dot(c2, fx, fy - 1.0), dot(c3, fx - 1.0, fy - 1.0), sx);
+      lerp(top, bot, sy)
+    }
   }
 }
 

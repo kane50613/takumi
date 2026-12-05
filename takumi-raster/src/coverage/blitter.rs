@@ -131,20 +131,43 @@ impl Coverage {
     self.span(x, y, width).0.fill(0xFF);
   }
 
+  /// Stores a constant non-zero `alpha` across `width` pixels at `(x, y)` without allocating.
+  pub(super) fn blit_h_alpha(&mut self, x: i32, y: i32, width: i32, alpha: u8) {
+    if alpha != 0 {
+      self.span(x, y, width).0.fill(alpha);
+    }
+  }
+
   /// `SkA8_Coverage_Blitter::blitV`.
   pub(super) fn blit_v(&mut self, x: i32, y: i32, height: i32, alpha: u8) {
-    if alpha == 0 {
+    if alpha == 0 || x < 0 || x >= self.width {
       return;
     }
-    for row in y..y + height {
-      self.span(x, row, 1).0.fill(alpha);
+    let y_start = y.max(0);
+    let y_end = (y + height).min(self.height);
+    if y_start >= y_end {
+      return;
+    }
+    let stride = self.width as usize;
+    let col = x as usize;
+    for row in y_start as usize..y_end as usize {
+      self.data[row * stride + col] = alpha;
     }
   }
 
   /// `SkA8_Coverage_Blitter::blitRect`.
   pub(super) fn blit_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
-    for row in y..y + height {
-      self.blit_h(x, row, width);
+    let x_start = x.max(0);
+    let x_end = (x + width).min(self.width);
+    let y_start = y.max(0);
+    let y_end = (y + height).min(self.height);
+    if x_start >= x_end || y_start >= y_end {
+      return;
+    }
+    let stride = self.width as usize;
+    let (x_start, x_end) = (x_start as usize, x_end as usize);
+    for row in y_start as usize..y_end as usize {
+      self.data[row * stride + x_start..row * stride + x_end].fill(0xFF);
     }
   }
 
@@ -189,12 +212,18 @@ impl Coverage {
       partial_top = rect.bottom - rect.top;
     }
 
-    let mut alphas = vec![0; width];
-    let mut edge_row = |coverage: &mut Self, y: i32, partial: f32| {
-      alphas.fill(scalar_to_alpha(partial));
-      alphas[0] = scalar_to_alpha(partial_left * partial);
-      alphas[width - 1] = scalar_to_alpha(partial_right * partial);
-      coverage.blit_anti_h(bounds.left, y, &alphas);
+    let edge_row = |coverage: &mut Self, y: i32, partial: f32| {
+      let left_a = scalar_to_alpha(partial_left * partial);
+      let mid_a = scalar_to_alpha(partial);
+      let right_a = scalar_to_alpha(partial_right * partial);
+
+      coverage.blit_v(bounds.left, y, 1, left_a);
+      if width > 2 {
+        coverage.blit_h_alpha(bounds.left + 1, y, (width - 2) as i32, mid_a);
+      }
+      if width > 1 {
+        coverage.blit_v(bounds.left + width as i32 - 1, y, 1, right_a);
+      }
     };
 
     edge_row(self, bounds.top, partial_top);
@@ -400,15 +429,22 @@ impl RunBlitter {
     let (start, end) = self.dirty;
 
     if start < end {
-      for alpha in &mut self.row[start..end] {
-        *alpha = snap_alpha(*alpha);
-      }
-      coverage.blit_anti_h(
+      let (span, skip) = coverage.span(
         self.left + start as i32,
         self.current_y,
-        &self.row[start..end],
+        (end - start) as i32,
       );
-      self.row[start..end].fill(0);
+      let dirty = &mut self.row[start..end];
+
+      if !span.is_empty() {
+        for (pixel, raw) in span.iter_mut().zip(&dirty[skip..]) {
+          let snapped = snap_alpha(*raw);
+          if snapped != 0 {
+            *pixel = snapped;
+          }
+        }
+      }
+      dirty.fill(0);
     }
     self.dirty = (usize::MAX, 0);
     self.current_y = self.top - 1;

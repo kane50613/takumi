@@ -17,11 +17,15 @@ use takumi_core::{
 use super::filter::apply as apply_filter;
 use crate::{
   MASK_RUN,
-  blend::{blend_premultiplied_pixel, scale_premultiplied_pixel},
+  blend::{blend_premultiplied_pixel, composite_premultiplied_over, scale_premultiplied_pixel},
+  canvas::blend_row_masked,
   coverage,
   gradient::{Gradient, GradientShape, GradientStop},
   shader::{ImageFilter, ImageShader, Shader},
+  simd,
 };
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 use takumi_core::{
   geometry::PathCommand,
   paint::SpreadMethod,
@@ -30,7 +34,7 @@ use takumi_core::{
       SvgFill, SvgFilters, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgRasterizer,
       SvgStrokeStyle, within_raster_pixel_budget,
     },
-    image_buffer::{ImageBuffer, composite_premultiplied_over_row, premultiply_pixel},
+    image_buffer::{ImageBuffer, premultiply_pixel},
   },
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm, math::mul_div_255},
 };
@@ -440,38 +444,184 @@ impl<'a, 'b> Target<'a, 'b> {
   fn blit(&mut self, coverage: &[u8], bounds: IntRect, shader: &Shader) {
     let canvas_width = self.pixmap.width() as usize;
     let span = bounds.width() as usize;
+    #[cfg(feature = "rayon")]
+    let rows = bounds.height() as usize;
     let clip = self.clip.as_ref().map(Mask::data);
     let pixels = self.pixmap.pixels_mut();
-    let mut row = vec![[0; 4]; span];
 
-    for (index, y) in (bounds.top..bounds.bottom).enumerate() {
-      let start = y as usize * canvas_width + bounds.left as usize;
-      let alphas = &coverage[index * span..][..span];
-
-      // A pixel the coverage leaves out keeps its color, so only the covered spans shade.
-      for covered in covered_spans(alphas) {
-        let row = &mut row[covered.clone()];
-        let dst = &mut pixels[start + covered.start..start + covered.end];
-
-        shader.shade_row(bounds.left + covered.start as i32, y, row);
-        match clip {
-          Some(clip) => {
-            for ((pixel, &alpha), &clip) in row
-              .iter_mut()
-              .zip(&alphas[covered.clone()])
-              .zip(&clip[start + covered.start..start + covered.end])
-            {
-              *pixel = scale_premultiplied_pixel(*pixel, mul_div_255(alpha, clip));
+    if let Shader::Solid(color) = *shader {
+      if color[3] == 0 {
+        return;
+      }
+      for (index, y) in (bounds.top..bounds.bottom).enumerate() {
+        let start = y as usize * canvas_width + bounds.left as usize;
+        let alphas = &coverage[index * span..][..span];
+        for covered in covered_spans(alphas) {
+          let dst = &mut pixels[start + covered.start..start + covered.end];
+          let cov = &alphas[covered.clone()];
+          match clip {
+            Some(clip_data) => {
+              let clip_slice = &clip_data[start + covered.start..start + covered.end];
+              let (dst_runs, dst_tail) = dst.as_chunks_mut::<8>();
+              let (cov_runs, cov_tail) = cov.as_chunks::<8>();
+              let (clip_runs, clip_tail) = clip_slice.as_chunks::<8>();
+              for ((d, m), c) in dst_runs.iter_mut().zip(cov_runs).zip(clip_runs) {
+                match (u64::from_ne_bytes(*m), u64::from_ne_bytes(*c)) {
+                  (0, _) | (_, 0) => {}
+                  (u64::MAX, u64::MAX) if color[3] == u8::MAX => d.fill(color),
+                  (u64::MAX, u64::MAX) => simd::blend_repeated_premultiplied(d, color),
+                  (_, u64::MAX) => simd::constant_run_over(d, m, color),
+                  (u64::MAX, _) => simd::constant_run_over(d, c, color),
+                  _ => {
+                    let mut combined = *m;
+                    simd::intersect_bytes(&mut combined, c);
+                    simd::constant_run_over(d, &combined, color);
+                  }
+                }
+              }
+              for ((d, &m), &c) in dst_tail.iter_mut().zip(cov_tail).zip(clip_tail) {
+                let a = mul_div_255(m, c);
+                if a != 0 {
+                  composite_premultiplied_over(d, scale_premultiplied_pixel(color, a));
+                }
+              }
             }
-          }
-          None => {
-            for (pixel, &alpha) in row.iter_mut().zip(&alphas[covered.clone()]) {
-              *pixel = scale_premultiplied_pixel(*pixel, alpha);
+            None => {
+              let (dst_runs, dst_tail) = dst.as_chunks_mut::<8>();
+              let (cov_runs, cov_tail) = cov.as_chunks::<8>();
+              for (d, m) in dst_runs.iter_mut().zip(cov_runs) {
+                match u64::from_ne_bytes(*m) {
+                  0 => {}
+                  u64::MAX if color[3] == u8::MAX => d.fill(color),
+                  u64::MAX => simd::blend_repeated_premultiplied(d, color),
+                  _ => simd::constant_run_over(d, m, color),
+                }
+              }
+              for (d, &m) in dst_tail.iter_mut().zip(cov_tail) {
+                if m != 0 {
+                  composite_premultiplied_over(d, scale_premultiplied_pixel(color, m));
+                }
+              }
             }
           }
         }
-        composite_premultiplied_over_row(dst, row);
       }
+      return;
+    }
+
+    let shade_and_composite_row = |y: i32,
+                                   alphas: &[u8],
+                                   dst_row: &mut [[u8; 4]],
+                                   clip_row: Option<&[u8]>,
+                                   row: &mut [[u8; 4]]| {
+      for covered in covered_spans(alphas) {
+        let row = &mut row[covered.clone()];
+        let dst = &mut dst_row[covered.clone()];
+        let cov = &alphas[covered.clone()];
+
+        shader.shade_row(bounds.left + covered.start as i32, y, row);
+        match clip_row {
+          Some(clip_slice) => {
+            let clip_slice = &clip_slice[covered.clone()];
+            let (dst_runs, dst_tail) = dst.as_chunks_mut::<8>();
+            let (row_runs, row_tail) = row.as_chunks::<8>();
+            let (cov_runs, cov_tail) = cov.as_chunks::<8>();
+            let (clip_runs, clip_tail) = clip_slice.as_chunks::<8>();
+            for (((d, r), m), c) in dst_runs
+              .iter_mut()
+              .zip(row_runs)
+              .zip(cov_runs)
+              .zip(clip_runs)
+            {
+              match (u64::from_ne_bytes(*m), u64::from_ne_bytes(*c)) {
+                (0, _) | (_, 0) => {}
+                (u64::MAX, u64::MAX) => simd::composite_over_row(d, r),
+                (_, u64::MAX) => simd::blend_masked_over_run(d, r, m),
+                (u64::MAX, _) => simd::blend_masked_over_run(d, r, c),
+                _ => {
+                  let mut combined = *m;
+                  simd::intersect_bytes(&mut combined, c);
+                  simd::blend_masked_over_run(d, r, &combined);
+                }
+              }
+            }
+            for (((d, &r), &m), &c) in dst_tail
+              .iter_mut()
+              .zip(row_tail)
+              .zip(cov_tail)
+              .zip(clip_tail)
+            {
+              let a = mul_div_255(m, c);
+              if a != 0 {
+                composite_premultiplied_over(d, scale_premultiplied_pixel(r, a));
+              }
+            }
+          }
+          None => {
+            let (dst_runs, dst_tail) = dst.as_chunks_mut::<8>();
+            let (row_runs, row_tail) = row.as_chunks::<8>();
+            let (cov_runs, cov_tail) = cov.as_chunks::<8>();
+            for ((d, r), m) in dst_runs.iter_mut().zip(row_runs).zip(cov_runs) {
+              match u64::from_ne_bytes(*m) {
+                0 => {}
+                u64::MAX => simd::composite_over_row(d, r),
+                _ => simd::blend_masked_over_run(d, r, m),
+              }
+            }
+            for ((d, &r), &m) in dst_tail.iter_mut().zip(row_tail).zip(cov_tail) {
+              if m != 0 {
+                composite_premultiplied_over(d, scale_premultiplied_pixel(r, m));
+              }
+            }
+          }
+        }
+      }
+    };
+
+    let rows_slice =
+      &mut pixels[bounds.top as usize * canvas_width..bounds.bottom as usize * canvas_width];
+    let left = bounds.left as usize;
+
+    #[cfg(feature = "rayon")]
+    if rows * span >= 131_072 {
+      const BAND: usize = 32;
+      rows_slice
+        .par_chunks_mut(BAND * canvas_width)
+        .enumerate()
+        .for_each_init(
+          || vec![[0; 4]; span],
+          |row, (band, band_pixels)| {
+            let band_row0 = band * BAND;
+            for (r, dst_full) in band_pixels.chunks_exact_mut(canvas_width).enumerate() {
+              let index = band_row0 + r;
+              let y = bounds.top + index as i32;
+              let alphas = &coverage[index * span..][..span];
+              let clip_row = clip.map(|c| {
+                let start = y as usize * canvas_width + left;
+                &c[start..start + span]
+              });
+              shade_and_composite_row(y, alphas, &mut dst_full[left..left + span], clip_row, row);
+            }
+          },
+        );
+      return;
+    }
+
+    let mut row = vec![[0; 4]; span];
+    for (index, dst_full) in rows_slice.chunks_exact_mut(canvas_width).enumerate() {
+      let y = bounds.top + index as i32;
+      let alphas = &coverage[index * span..][..span];
+      let clip_row = clip.map(|c| {
+        let start = y as usize * canvas_width + left;
+        &c[start..start + span]
+      });
+      shade_and_composite_row(
+        y,
+        alphas,
+        &mut dst_full[left..left + span],
+        clip_row,
+        &mut row,
+      );
     }
   }
 
@@ -667,34 +817,28 @@ pub(crate) fn draw_over(
   let span = (right - left) as usize;
   let target_pixels = target.pixels_mut();
   let source_pixels = source.pixels();
-  let mut covered = Vec::new();
+  let mut scaled_coverage = Vec::new();
 
   for row in top..bottom {
     let target_start = (row * target_width + left) as usize;
+    let dst_row = &mut target_pixels[target_start..][..span];
     let source_row = &source_pixels[((row - y) * source_width + left - x) as usize..][..span];
-    let source_row = match (clip, alpha) {
-      (None, u8::MAX) => source_row,
-      (None, alpha) => {
-        covered.clear();
-        covered.extend(
-          source_row
-            .iter()
-            .map(|&pixel| scale_premultiplied_pixel(pixel, alpha)),
-        );
-        &covered
+
+    match (clip, alpha) {
+      (None, u8::MAX) => simd::composite_over_row(dst_row, source_row),
+      (None, alpha) => simd::composite_scaled_over_row(dst_row, source_row, alpha),
+      (Some(clip), u8::MAX) => {
+        let coverage = &clip.data()[target_start..][..span];
+        blend_row_masked(dst_row, source_row, coverage, BlendMode::Normal);
       }
       (Some(clip), alpha) => {
         let coverage = &clip.data()[target_start..][..span];
 
-        covered.clear();
-        covered.extend(source_row.iter().zip(coverage).map(|(&pixel, &coverage)| {
-          scale_premultiplied_pixel(pixel, mul_div_255(coverage, alpha))
-        }));
-        &covered
+        scaled_coverage.clear();
+        scaled_coverage.extend(coverage.iter().map(|&c| mul_div_255(c, alpha)));
+        blend_row_masked(dst_row, source_row, &scaled_coverage, BlendMode::Normal);
       }
-    };
-
-    composite_premultiplied_over_row(&mut target_pixels[target_start..][..span], source_row);
+    }
   }
 }
 
