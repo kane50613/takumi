@@ -15,10 +15,11 @@ use std::{
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
+#[cfg(feature = "svg")]
+pub(crate) use blit::blend_row_masked;
 use blit::blit_translucent_translation;
 pub(crate) use blit::{
-  blend_row_masked, blit_paint_source_translation, overlay_image, overlay_sampled_paint_source,
-  placement_overlap,
+  blit_paint_source_translation, overlay_image, overlay_sampled_paint_source, placement_overlap,
 };
 pub(crate) use gradient::try_overlay_gradient_tile;
 use mask::MaskStackEntry;

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::writer::{Data, image::Image as PdfImage};
 
+#[cfg(feature = "svg")]
 pub(crate) fn embedded_image(bytes: &[u8]) -> Option<PdfImage> {
   let embed = image_decoder(bytes)?;
 
