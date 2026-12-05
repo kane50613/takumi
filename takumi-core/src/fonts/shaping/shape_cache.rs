@@ -68,10 +68,11 @@ impl ShapeCache {
     description: &FontDescription,
     shape: impl FnOnce() -> ShapeResult,
   ) -> Rc<ShapeResult> {
+    if text.len() > Self::MAX_TEXT_LENGTH_OF_ENTRIES * 3 {
+      return Rc::new(shape());
+    }
     let utf16_len = if text.is_ascii() {
       text.len()
-    } else if text.len() > Self::MAX_TEXT_LENGTH_OF_ENTRIES * 3 {
-      return Rc::new(shape());
     } else {
       text.encode_utf16().count()
     };

@@ -265,6 +265,17 @@ impl ApngIndex {
               if width == 0 || height == 0 || check_dimensions(width, height).is_err() {
                 return None;
               }
+              let x_offset = read_32(12);
+              let y_offset = read_32(16);
+              if x_offset
+                .checked_add(width)
+                .is_none_or(|end| end > canvas_width)
+                || y_offset
+                  .checked_add(height)
+                  .is_none_or(|end| end > canvas_height)
+              {
+                return None;
+              }
               let dispose_op = match data[24] {
                 0 => DisposeOp::None,
                 1 => DisposeOp::Background,
@@ -279,8 +290,8 @@ impl ApngIndex {
               frames.push(ApngFrameSpan {
                 width,
                 height,
-                x_offset: read_32(12),
-                y_offset: read_32(16),
+                x_offset,
+                y_offset,
                 dispose_op,
                 blend_op,
                 chunks_start: u32::try_from(data_chunks.len()).ok()?,
@@ -333,6 +344,14 @@ impl ApngIndex {
       frames: frames.into(),
       data_chunks: data_chunks.into(),
     })
+  }
+
+  /// Approximate heap bytes retained by this APNG chunk index.
+  pub(crate) fn estimated_bytes(&self) -> usize {
+    size_of::<Self>()
+      + self.ancillary.len() * size_of::<(usize, usize)>()
+      + self.frames.len() * size_of::<ApngFrameSpan>()
+      + self.data_chunks.len() * size_of::<(usize, usize)>()
   }
 }
 
@@ -1027,13 +1046,38 @@ mod tests {
     writer.finish().unwrap();
 
     let index = ApngIndex::parse(&bytes).expect("apng index");
-    for frame in 0..6 {
-      let mut replayed = None;
-      decode_apng_frames(&bytes, frame, Some(1), None, |buf| replayed = Some(buf)).unwrap();
-      let replayed = replayed.expect("replayed frame");
+    let mut replayed = Vec::new();
+    decode_apng_frames(&bytes, 0, None, None, |buf| replayed.push(buf)).unwrap();
+    assert_eq!(replayed.len(), 6);
+    for (frame, expected) in replayed.iter().enumerate() {
       let indexed =
         decode_apng_frame_indexed(&bytes, &index, frame, false, None).expect("indexed frame");
-      assert_eq!(indexed.data(), replayed.data(), "mismatch on frame {frame}");
+      assert_eq!(indexed.data(), expected.data(), "mismatch on frame {frame}");
     }
+  }
+
+  #[test]
+  fn apng_index_rejects_out_of_canvas_frame_rectangle() {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 16, 16);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_animated(1, 0).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    writer.set_frame_delay(100, 1000).unwrap();
+    writer.write_image_data(&vec![255; 16 * 16 * 4]).unwrap();
+    writer.finish().unwrap();
+
+    // Patch the first fcTL chunk's x_offset so x_offset + width overflows u32 and exceeds canvas.
+    let fctl_pos = bytes
+      .windows(4)
+      .position(|w| w == b"fcTL")
+      .expect("fcTL chunk");
+    bytes[fctl_pos + 16..fctl_pos + 20].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(ApngIndex::parse(&bytes).is_none());
+
+    // Also reject a non-overflowing x_offset whose right edge exceeds canvas_width.
+    bytes[fctl_pos + 16..fctl_pos + 20].copy_from_slice(&1_u32.to_be_bytes());
+    assert!(ApngIndex::parse(&bytes).is_none());
   }
 }

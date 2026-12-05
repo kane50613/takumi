@@ -925,8 +925,18 @@ impl Node {
     self
       .metadata
       .style
-      .as_ref()
+      .as_deref()
       .is_some_and(|style| style.declarations.sets_container_property())
+      || self
+        .metadata
+        .preset
+        .as_deref()
+        .is_some_and(|style| style.declarations.sets_container_property())
+      || self
+        .metadata
+        .presentation
+        .as_deref()
+        .is_some_and(|style| style.declarations.sets_container_property())
       || self
         .tw_rules(cache)
         .any(|rule| !rule.container.is_empty() || rule.declarations.sets_container_property())

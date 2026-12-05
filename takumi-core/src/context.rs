@@ -43,6 +43,9 @@ use crate::{
   svg::HostReads,
 };
 
+#[cfg(feature = "svg-raster")]
+use std::sync::Weak;
+
 #[cfg(any(feature = "svg", feature = "svg-raster"))]
 use crate::resources::cache::Kind;
 #[cfg(feature = "svg-raster")]
@@ -61,7 +64,7 @@ struct RenderShared {
   #[cfg(feature = "svg")]
   host_reads_l1: RefCell<FxHashMap<HostReadsKey, HostReads>>,
   #[cfg(feature = "svg-raster")]
-  sized_images_l1: RefCell<FxHashMap<(u64, SizedKey), Arc<ImageBuffer>>>,
+  sized_images_l1: RefCell<FxHashMap<(u64, SizedKey), Weak<ImageBuffer>>>,
   resolved_glyphs_l1: RefCell<FxHashMap<u64, Option<Arc<ResolvedGlyph>>>>,
   time_ms: u64,
   draw_debug_border: bool,
@@ -344,9 +347,15 @@ impl RenderContext {
     }
 
     let key = (source_key, sized);
-    if let Some(buffer) = self.shared.sized_images_l1.borrow().get(&key) {
+    if let Some(buffer) = self
+      .shared
+      .sized_images_l1
+      .borrow()
+      .get(&key)
+      .and_then(Weak::upgrade)
+    {
       self.shared.cache.record_hit(Kind::Images);
-      return Ok(Arc::clone(buffer));
+      return Ok(buffer);
     }
 
     let buffer = self.shared.cache.sized(Some(source_key), sized, compute)?;
@@ -354,7 +363,7 @@ impl RenderContext {
       .shared
       .sized_images_l1
       .borrow_mut()
-      .insert(key, Arc::clone(&buffer));
+      .insert(key, Arc::downgrade(&buffer));
     Ok(buffer)
   }
 

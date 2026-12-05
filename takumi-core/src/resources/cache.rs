@@ -71,7 +71,10 @@ struct Caches {
 #[non_exhaustive]
 #[builder(build_method(into = Cache))]
 pub struct CacheOptions {
-  /// The bytes every kind of data shares. Approximate: entries are weighed by estimated size.
+  /// The bytes every shared cache kind (decoded and sized images, glyphs and masks, held fonts,
+  /// SVG pictures, stylesheets, Tailwind classes, decoration intercepts, and `@font-face`
+  /// registries) shares across renders. Render-local L1 caches hold weak handles into this pool and
+  /// retain no raster or mask bytes outside it. Approximate: entries are weighed by estimated size.
   #[builder(default = CacheOptions::DEFAULT_MAX_BYTES)]
   pub max_bytes: u64,
   /// Whether to keep decoded images, and the SVG rasters and downscaled bitmaps drawn from them.
@@ -491,15 +494,9 @@ impl Pool {
     }
   }
 
-  /// Records the bytes held after an entry of `bytes` was kept without locking every shard.
-  fn kept_one(&self, bytes: u64) {
-    let approx = self
-      .lifecycle
-      .approx_bytes
-      .fetch_add(bytes, Ordering::Relaxed)
-      .saturating_add(bytes)
-      .min(self.max_bytes);
-    self.high.fetch_max(approx, Ordering::Relaxed);
+  /// Records the bytes held after an entry was kept.
+  fn kept_one(&self) {
+    self.high.fetch_max(self.store.weight(), Ordering::Relaxed);
   }
 
   fn stats(&self) -> CacheStats {
@@ -619,9 +616,8 @@ impl<V: Kept> KindStore<V> {
       return;
     }
 
-    let bytes = (value.bytes as u64).max(1);
     self.pool.store.insert(V::pool_key(key), value.into_entry());
-    self.pool.kept_one(bytes);
+    self.pool.kept_one();
   }
 
   /// The value kept under `key`, `compute`d once across concurrent misses and kept unless it fails.
@@ -647,11 +643,10 @@ impl<V: Kept> KindStore<V> {
       },
       GuardResult::Guard(guard) => {
         let weighed = compute()?;
-        let bytes = (weighed.bytes as u64).max(1);
         let value = weighed.value.clone();
         let _ = guard.insert(weighed.into_entry());
 
-        self.pool.kept_one(bytes);
+        self.pool.kept_one();
         Ok(value)
       }
       // `None` timeout never times out.
@@ -695,7 +690,6 @@ impl KindStore<Arc<HeldFont>> {
 #[derive(Clone)]
 struct PoolLifecycle {
   counts: Arc<PerKind<KindCounts>>,
-  approx_bytes: Arc<AtomicU64>,
   evicted_fonts: Arc<EvictedFonts>,
   release: DefaultLifecycle<PoolKey, Weighed<PoolEntry>>,
 }
@@ -737,7 +731,6 @@ impl Default for PoolLifecycle {
   fn default() -> Self {
     Self {
       counts: Arc::new(PerKind::from_fn(|_| KindCounts::default())),
-      approx_bytes: Arc::new(AtomicU64::new(0)),
       evicted_fonts: Arc::default(),
       release: DefaultLifecycle::default(),
     }
@@ -755,16 +748,6 @@ impl Lifecycle<PoolKey, Weighed<PoolEntry>> for PoolLifecycle {
   }
 
   fn on_evict(&self, state: &mut Self::RequestState, key: PoolKey, entry: Weighed<PoolEntry>) {
-    let bytes = (entry.bytes as u64).max(1);
-    let mut current = self.approx_bytes.load(Ordering::Relaxed);
-    while let Err(next) = self.approx_bytes.compare_exchange_weak(
-      current,
-      current.saturating_sub(bytes),
-      Ordering::Relaxed,
-      Ordering::Relaxed,
-    ) {
-      current = next;
-    }
     self.counts[key.kind()]
       .evictions
       .fetch_add(1, Ordering::Relaxed);

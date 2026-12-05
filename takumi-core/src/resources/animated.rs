@@ -129,6 +129,9 @@ struct AnimatedInner {
   bytes: Box<[u8]>,
   width: u32,
   height: u32,
+  /// Byte-offset chunk index for APNG direct frame decoding (stores no decoded pixels).
+  #[cfg(feature = "png")]
+  apng_index: Option<ApngIndex>,
   timing: OnceLock<AnimationTiming>,
 }
 
@@ -139,9 +142,6 @@ struct AnimationTiming {
   frames: Box<[FrameInfo]>,
   /// Duration of the whole loop.
   total_ms: u64,
-  /// Byte-offset chunk index for APNG direct frame decoding (stores no decoded pixels).
-  #[cfg(feature = "png")]
-  apng_index: Option<ApngIndex>,
 }
 
 impl AnimationTiming {
@@ -178,12 +178,19 @@ impl AnimatedSource {
       return Err(ImageError::InvalidAnimation);
     }
 
+    #[cfg(feature = "png")]
+    let apng_index = matches!(format, AnimatedFormat::Apng)
+      .then(|| ApngIndex::parse(bytes))
+      .flatten();
+
     Ok(Self {
       inner: Arc::new(AnimatedInner {
         format,
         bytes: bytes.into(),
         width,
         height,
+        #[cfg(feature = "png")]
+        apng_index,
         timing: OnceLock::new(),
       }),
     })
@@ -206,17 +213,8 @@ impl AnimatedSource {
         .filter(|frames| !frames.is_empty())
         .unwrap_or_else(|| Box::from([FrameInfo::still()]));
       let total_ms = frames.iter().map(|frame| frame.duration_ms as u64).sum();
-      #[cfg(feature = "png")]
-      let apng_index = matches!(self.inner.format, AnimatedFormat::Apng)
-        .then(|| ApngIndex::parse(&self.inner.bytes))
-        .flatten();
 
-      AnimationTiming {
-        frames,
-        total_ms,
-        #[cfg(feature = "png")]
-        apng_index,
-      }
+      AnimationTiming { frames, total_ms }
     })
   }
 
@@ -272,7 +270,7 @@ impl AnimatedSource {
     let stands_alone = self.stands_alone(index);
 
     #[cfg(feature = "png")]
-    if let Some(apng_index) = self.timing().apng_index.as_ref()
+    if let Some(apng_index) = self.inner.apng_index.as_ref()
       && let Some(frame) = decode_apng_frame_indexed(
         &self.inner.bytes,
         apng_index,
@@ -308,8 +306,18 @@ impl AnimatedSource {
     frame
   }
 
-  /// Bytes retained for cache budgeting: decoded frames are never held.
+  /// Bytes retained for cache budgeting: decoded frames are never held, while an APNG chunk index
+  /// is weighed alongside the encoded bytes.
   pub(crate) fn decoded_bytes(&self) -> usize {
-    self.inner.bytes.len()
+    #[cfg(feature = "png")]
+    let index_bytes = self
+      .inner
+      .apng_index
+      .as_ref()
+      .map_or(0, ApngIndex::estimated_bytes);
+    #[cfg(not(feature = "png"))]
+    let index_bytes = 0;
+
+    self.inner.bytes.len() + index_bytes
   }
 }

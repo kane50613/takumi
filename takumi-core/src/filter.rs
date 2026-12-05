@@ -73,27 +73,7 @@ impl ColorMatrixChain {
         a[i] = f32::from(chunk[i][3]) * INV_255;
       }
 
-      for matrix in &self.0 {
-        let [m0, m1, m2, m3] = matrix.rows;
-        let preserves_a = m3 == [0.0, 0.0, 0.0, 1.0, 0.0];
-
-        if preserves_a {
-          for i in 0..n {
-            let (ri, gi, bi, ai) = (r[i], g[i], b[i], a[i]);
-            r[i] = (m0[0] * ri + m0[1] * gi + m0[2] * bi + m0[3] * ai + m0[4]).clamp(0.0, 1.0);
-            g[i] = (m1[0] * ri + m1[1] * gi + m1[2] * bi + m1[3] * ai + m1[4]).clamp(0.0, 1.0);
-            b[i] = (m2[0] * ri + m2[1] * gi + m2[2] * bi + m2[3] * ai + m2[4]).clamp(0.0, 1.0);
-          }
-        } else {
-          for i in 0..n {
-            let (ri, gi, bi, ai) = (r[i], g[i], b[i], a[i]);
-            r[i] = (m0[0] * ri + m0[1] * gi + m0[2] * bi + m0[3] * ai + m0[4]).clamp(0.0, 1.0);
-            g[i] = (m1[0] * ri + m1[1] * gi + m1[2] * bi + m1[3] * ai + m1[4]).clamp(0.0, 1.0);
-            b[i] = (m2[0] * ri + m2[1] * gi + m2[2] * bi + m2[3] * ai + m2[4]).clamp(0.0, 1.0);
-            a[i] = (m3[0] * ri + m3[1] * gi + m3[2] * bi + m3[3] * ai + m3[4]).clamp(0.0, 1.0);
-          }
-        }
-      }
+      self.apply_soa(&mut r[..n], &mut g[..n], &mut b[..n], &mut a[..n]);
 
       for i in 0..n {
         chunk[i] = [
