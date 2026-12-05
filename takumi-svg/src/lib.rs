@@ -188,7 +188,7 @@ pub(crate) struct GradientStop {
 pub(crate) struct SvgDocument {
   out: String,
   depth: usize,
-  last_was_start: bool,
+  should_line_break: bool,
   next_id: u32,
   /// Interned glyph outlines in glyph space, emitted as `<defs>` by [`Self::finish`].
   glyph_defs: Vec<Rc<str>>,
@@ -217,7 +217,7 @@ impl SvgDocument {
     let mut doc = Self {
       out: String::with_capacity(4096),
       depth: 0,
-      last_was_start: false,
+      should_line_break: false,
       next_id: 0,
       glyph_defs: Vec::new(),
       glyph_ids: FxHashMap::default(),
@@ -253,9 +253,6 @@ impl SvgDocument {
   }
 
   fn push_indent(&mut self) {
-    if self.out.is_empty() {
-      return;
-    }
     self.out.push('\n');
     let mut spaces = self.depth * 2;
     while spaces > 0 {
@@ -266,7 +263,9 @@ impl SvgDocument {
   }
 
   pub(crate) fn start_tag(&mut self, name: &str) {
-    self.push_indent();
+    if self.should_line_break {
+      self.push_indent();
+    }
     self.out.push('<');
     self.out.push_str(name);
   }
@@ -274,23 +273,23 @@ impl SvgDocument {
   pub(crate) fn finish_open_tag(&mut self) {
     self.out.push('>');
     self.depth += 1;
-    self.last_was_start = true;
+    self.should_line_break = true;
   }
 
   pub(crate) fn finish_empty_tag(&mut self) {
     self.out.push_str("/>");
-    self.last_was_start = false;
+    self.should_line_break = true;
   }
 
   pub(crate) fn close_tag(&mut self, name: &str) {
     self.depth -= 1;
-    if !self.last_was_start {
+    if self.should_line_break {
       self.push_indent();
     }
     self.out.push_str("</");
     self.out.push_str(name);
     self.out.push('>');
-    self.last_was_start = false;
+    self.should_line_break = true;
   }
 
   fn push_num(&mut self, value: f32) {
@@ -1045,7 +1044,7 @@ impl SvgDocument {
     } else {
       self.out.push_str(&reference.markup);
     }
-    self.last_was_start = false;
+    self.should_line_break = false;
     Ok(filter_reference)
   }
 
