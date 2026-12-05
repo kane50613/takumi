@@ -2024,6 +2024,15 @@ impl StyleSheet {
       .any(|rule| !rule.container_queries.is_empty())
   }
 
+  /// Whether any rule in this sheet uses `@container` or declares `container-type`/`container-name`.
+  pub(crate) fn has_container_queries_or_types(&self) -> bool {
+    self.rules.iter().any(|rule| {
+      !rule.container_queries.is_empty()
+        || rule.normal_declarations.sets_container_property()
+        || rule.important_declarations.sets_container_property()
+    })
+  }
+
   /// Collects unique resource URLs referenced by the declarations of its rules, keyframes, and
   /// page-margin rules.
   pub fn image_urls(&self) -> impl Iterator<Item = &str> {

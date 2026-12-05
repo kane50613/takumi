@@ -1,5 +1,5 @@
 use std::{
-  borrow::Cow, cell::RefCell, collections::VecDeque, mem::take, rc::Rc, slice, sync::Arc,
+  borrow::Cow, cell::RefCell, collections::VecDeque, mem::take, ptr, rc::Rc, slice, sync::Arc,
   vec::IntoIter,
 };
 #[cfg(feature = "fragmentation")]
@@ -60,8 +60,8 @@ use crate::{
   style::{
     Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin, CascadeSource,
     Color, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem, ContentValue,
-    Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length, LineHeight,
-    LonghandId, MatchedStyleKey, Position, PropertyMask, Registrations, SizingContext,
+    Direction, Display, ElementAnimations, Float, FontSize, FontUnits, LangAttribute, Length,
+    LineHeight, LonghandId, MatchedStyleKey, Position, PropertyMask, Registrations, SizingContext,
     Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet, UnicodeBidi,
     WhiteSpaceCollapse, page_rule::PageContext,
   },
@@ -2410,11 +2410,19 @@ impl RenderNode {
   }
 
   fn build(parent_context: &RenderContext, node: Node, blockifies_children: bool) -> Self {
+    let tailwind = parent_context.cache().tailwind();
+    let might_have_containers = parent_context.stylesheet().has_container_queries_or_types()
+      || node.has_container_setup(tailwind);
+
+    if !might_have_containers {
+      return Self::build_in_containers(parent_context, node, blockifies_children, None);
+    }
+
     let mut tree =
       Self::build_in_containers(parent_context, node.clone(), blockifies_children, None);
 
     if !parent_context.stylesheet().has_container_queries()
-      && !node.has_tw_container_queries(parent_context.cache().tailwind())
+      && !node.has_tw_container_queries(tailwind)
       && !(tree.holds_query_container() && tree.reads_query_container())
     {
       return tree;
@@ -2668,16 +2676,16 @@ impl RenderNode {
         parent.list_ordinals = finished.list_ordinals;
       }
 
-      let boxes = finished.finish(&mut walk.counters);
-
       let Some(parent) = stack.last_mut() else {
-        return boxes
+        let mut root_boxes = Vec::with_capacity(1);
+        finished.finish(&mut walk.counters, &mut root_boxes);
+        return root_boxes
           .into_iter()
           .next()
           .unwrap_or_else(|| RenderNode::empty(parent_context));
       };
 
-      parent.rendered_children.extend(boxes);
+      finished.finish(&mut walk.counters, &mut parent.rendered_children);
     }
   }
 
@@ -3099,7 +3107,11 @@ impl PendingRenderNode {
 
     let has_generated_children =
       marker_ordinal.is_some() || pseudo_before.is_some() || pseudo_after.is_some();
-    let mut rendered_children = Vec::with_capacity(children.len() + 3);
+    let mut rendered_children = Vec::with_capacity(if has_generated_children {
+      children.len() + 3
+    } else {
+      children.len()
+    });
     rendered_children.extend(pseudo_before.into_iter().flatten());
 
     // As Blink's `CanHaveWhitespaceChildren` does, a flex or grid container drops white-space-only
@@ -3135,9 +3147,10 @@ impl PendingRenderNode {
     }
   }
 
-  /// Closes the node once every child is rendered, leaving it in `counters`. It gives the boxes
-  /// that take its place in its parent: itself, or its children when it is `display: contents`.
-  fn finish(mut self, counters: &mut CountersAttachmentContext) -> Vec<RenderNode> {
+  /// Closes the node once every child is rendered, leaving it in `counters`. Appends the boxes
+  /// that take its place in its parent directly to `out`: itself, or its children when it is
+  /// `display: contents`.
+  fn finish(mut self, counters: &mut CountersAttachmentContext, out: &mut Vec<RenderNode>) {
     let control = TextControl::of(&self.node);
 
     if control.is_none()
@@ -3153,11 +3166,16 @@ impl PendingRenderNode {
     }
 
     if self.context.style.base_data.display == Display::Contents {
-      return self.finish_contents();
+      if let Some(text) = self.node.take_text() {
+        out.push(RenderNode::generated_sibling_text(&self.context, text));
+      }
+      out.extend(self.rendered_children);
+      return;
     }
 
     if let Some(control) = control {
-      return vec![self.finish_text_control(control)];
+      out.push(self.finish_text_control(control));
+      return;
     }
 
     // Text a table part holds itself goes into an anonymous child, as a run of text would. White
@@ -3205,19 +3223,7 @@ impl PendingRenderNode {
       render_node.attach_marker(marker);
     }
 
-    vec![render_node]
-  }
-
-  /// Closes a `display: contents` element, whose own text becomes an anonymous inline of its
-  /// parent. Generated content took that text already.
-  fn finish_contents(mut self) -> Vec<RenderNode> {
-    if let Some(text) = self.node.take_text() {
-      self
-        .rendered_children
-        .insert(0, RenderNode::generated_sibling_text(&self.context, text));
-    }
-
-    self.rendered_children
+    out.push(render_node);
   }
 
   /// Closes a text control, which Blink lays out as a block container whatever its `display`, and
@@ -3464,7 +3470,7 @@ impl RenderContext {
       inline: Some(Box::new(NodeStyle::from(declarations))),
       ..NodeStyleLayers::default()
     };
-    let (style, sizing, current_color) =
+    let (style, sizing, current_color, _) =
       self.resolve_uncached_child_style(layers, &MatchedDeclarationsView::default(), false);
 
     Self::from_parent(self, style, sizing, current_color)
@@ -3475,7 +3481,10 @@ impl RenderContext {
     &self,
     pseudo_matched: &MatchedDeclarationsView<'_>,
   ) -> (ComputedStyle, SizingContext, Color) {
-    self.resolve_uncached_child_style(NodeStyleLayers::default(), pseudo_matched, false)
+    let (style, sizing, current_color, _) =
+      self.resolve_uncached_child_style(NodeStyleLayers::default(), pseudo_matched, false);
+
+    (style, sizing, current_color)
   }
 
   /// Resolves a child's style and sizing from its matched declarations, sharing the style a box
@@ -3519,7 +3528,7 @@ impl RenderContext {
     }
 
     let preset = key.as_ref().and(layers.preset.clone());
-    let (style, sizing, current_color) =
+    let (style, sizing, current_color, inherits_explicitly) =
       self.resolve_uncached_child_style(layers, matched, is_document_root);
     let style = Rc::new(style);
 
@@ -3528,11 +3537,6 @@ impl RenderContext {
       && style.misc1_data.animation_name.is_empty()
       && !sizing.container_read.get()
     {
-      let inherits_explicitly = matched.inherits_explicitly()
-        || preset
-          .as_ref()
-          .is_some_and(|preset| preset.declarations.inherits_explicitly());
-
       cache.insert(
         key,
         Rc::clone(&self.style),
@@ -3552,7 +3556,7 @@ impl RenderContext {
     layers: NodeStyleLayers,
     matched: &MatchedDeclarationsView<'_>,
     is_document_root: bool,
-  ) -> (ComputedStyle, SizingContext, Color) {
+  ) -> (ComputedStyle, SizingContext, Color, bool) {
     let lang = layers.lang.clone();
     // What reads the container through the parent's sizing while the child resolves is the
     // child's read.
@@ -3561,7 +3565,7 @@ impl RenderContext {
     let (declarations, sources) = self.cascade(layers, matched);
     let inherited_parent = self.inherited_style();
     let animating = declarations.may_animate().then(|| declarations.clone());
-    let base = declarations.inherit_element(
+    let (base, inherits_explicitly) = declarations.inherit_element_tracking(
       &inherited_parent,
       lang.as_ref(),
       is_document_root,
@@ -3606,7 +3610,7 @@ impl RenderContext {
       self.sizing.note_current_color_read();
       style.inherited_data_mut().color = ColorInput::Value(current_color);
     }
-    (style, sizing, current_color)
+    (style, sizing, current_color, inherits_explicitly)
   }
 
   /// The style `declarations` cascade to with `animations`, as Blink's `ApplyAnimatedStyle`
@@ -3757,6 +3761,25 @@ impl RenderContext {
     font_size_basis: &SizingContext,
     is_document_root: bool,
   ) -> SizingContext {
+    if !is_document_root
+      && self.sizing.font_metrics_resolved
+      && Rc::ptr_eq(&style.inherited_data, &self.style.inherited_data)
+      && ptr::eq(font_size_basis, &self.sizing)
+      && matches!(
+        style.inherited_data.font_size,
+        FontSize::Length(Length::Px(px))
+          if (px * self.sizing.viewport.device_pixel_ratio).max(0.0) == self.sizing.font_size
+      )
+      && !matches!(
+        style.inherited_data.line_height,
+        LineHeight::Length(length) if !matches!(length, Length::Px(_))
+      )
+    {
+      let sizing = self.sizing.clone();
+      sizing.container_read.set(false);
+      return sizing.with_color_scheme(self.used_color_scheme(style));
+    }
+
     let font_size = style
       .inherited_data
       .font_size

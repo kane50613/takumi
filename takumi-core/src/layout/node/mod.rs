@@ -918,6 +918,24 @@ impl Node {
           .any(|child| child.has_tw_container_queries(cache))
       })
   }
+
+  /// Whether anything in this subtree sets `container-type`/`container-name` or uses a Tailwind
+  /// container query, meaning a second layout pass might be needed after measuring containers.
+  pub(crate) fn has_container_setup(&self, cache: &TailwindCache) -> bool {
+    self
+      .metadata
+      .style
+      .as_ref()
+      .is_some_and(|style| style.declarations.sets_container_property())
+      || self
+        .tw_rules(cache)
+        .any(|rule| !rule.container.is_empty() || rule.declarations.sets_container_property())
+      || self.children().is_some_and(|children| {
+        children
+          .iter()
+          .any(|child| child.has_container_setup(cache))
+      })
+  }
 }
 
 #[cfg(test)]

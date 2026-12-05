@@ -70,6 +70,42 @@ macro_rules! define_anonymous_default {
   };
 }
 
+/// Whether a longhand declared `where inherit = true` or `where anonymous = true` copies from
+/// its parent onto an anonymous box.
+macro_rules! longhand_anonymous_from_parent {
+  (inherit $inherit:tt $(, anonymous $anonymous:tt)?) => {
+    true
+  };
+  ($(,)? anonymous $anonymous:tt) => {
+    true
+  };
+  () => {
+    false
+  };
+}
+
+const fn all_true(fields: &[bool]) -> bool {
+  let mut i = 0;
+  while i < fields.len() {
+    if !fields[i] {
+      return false;
+    }
+    i += 1;
+  }
+  true
+}
+
+const fn all_false(fields: &[bool]) -> bool {
+  let mut i = 0;
+  while i < fields.len() {
+    if fields[i] {
+      return false;
+    }
+    i += 1;
+  }
+  true
+}
+
 /// Whether a style group's fields inherit; a group holds only inherited or only non-inherited
 /// fields, like Blink's.
 const fn group_inherits(fields: &[bool]) -> bool {
@@ -1070,6 +1106,27 @@ macro_rules! define_style {
         }
 
         /// Resolves an element's style against its parent, each declaration cascading from its
+        /// place in `sources`, or from an author rule beyond it. Also reports whether any winning
+        /// declaration explicitly inherited a non-inherited property from `parent`.
+        pub(crate) fn inherit_element_tracking(
+          self,
+          parent: &ComputedStyle,
+          lang: Option<&LangAttribute>,
+          is_document_root: bool,
+          sources: &[CascadeSource],
+          animations: Option<&dyn AnimationOrigin>,
+        ) -> (ComputedStyle, bool) {
+          let (mut style, inherits_explicitly) =
+            self.cascade(parent, is_document_root, sources, animations);
+
+          if let Some(LangAttribute { lang, text }) = lang {
+            style.lang = *lang;
+            style.lang_text = text.clone();
+          }
+          (style, inherits_explicitly)
+        }
+
+        /// Resolves an element's style against its parent, each declaration cascading from its
         /// place in `sources`, or from an author rule beyond it.
         pub(crate) fn inherit_element(
           self,
@@ -1079,19 +1136,15 @@ macro_rules! define_style {
           sources: &[CascadeSource],
           animations: Option<&dyn AnimationOrigin>,
         ) -> ComputedStyle {
-          let mut style = self.cascade(parent, is_document_root, sources, animations);
-
-          if let Some(LangAttribute { lang, text }) = lang {
-            style.lang = *lang;
-            style.lang_text = text.clone();
-          }
-          style
+          self
+            .inherit_element_tracking(parent, lang, is_document_root, sources, animations)
+            .0
         }
 
         /// Resolves this style against a parent into a computed style.
         #[cfg(test)]
         pub(crate) fn inherit(self, parent: &ComputedStyle) -> ComputedStyle {
-          self.cascade(parent, false, &[], None)
+          self.cascade(parent, false, &[], None).0
         }
 
         /// The longhands a declaration important in `sources` sets.
@@ -1122,7 +1175,7 @@ macro_rules! define_style {
           is_document_root: bool,
           sources: &[CascadeSource],
           animations: Option<&dyn AnimationOrigin>,
-        ) -> ComputedStyle {
+        ) -> (ComputedStyle, bool) {
           let mut style = ComputedStyle::from_parent(parent);
           let mut declarations: SmallVec<[(StyleDeclaration, CascadeSource); 8]> = SmallVec::new();
           let mut custom_properties: SmallVec<[(String, String, CascadeSource); 4]> = SmallVec::new();
@@ -1230,8 +1283,9 @@ macro_rules! define_style {
               .collect();
           }
 
-          apply_winning_declarations(&mut style, parent, declarations, animations);
-          style
+          let inherits_explicitly =
+            apply_winning_declarations(&mut style, parent, declarations, animations);
+          (style, inherits_explicitly)
         }
       }
 
@@ -1268,6 +1322,10 @@ macro_rules! define_style {
         impl $group_ty {
           /// Whether this group's fields inherit.
           const INHERITED: bool = group_inherits(&[$(longhand_inherits!($($longhand_inherit)?)),*]);
+          /// Whether every field in this group copies from the parent on an anonymous box.
+          const ANONYMOUS_ALL_PARENT: bool = all_true(&[$(longhand_anonymous_from_parent!($(inherit $longhand_inherit)? $(, anonymous $longhand_anonymous)?)),*]);
+          /// Whether no field in this group copies from the parent on an anonymous box.
+          const ANONYMOUS_NONE_PARENT: bool = all_false(&[$(longhand_anonymous_from_parent!($(inherit $longhand_inherit)? $(, anonymous $longhand_anonymous)?)),*]);
 
           /// Resolves relative units against the sizing context.
           fn make_computed(&mut self, sizing: &SizingContext) {
@@ -1364,11 +1422,13 @@ macro_rules! define_style {
         /// shares.
         fn share_computed_initial_groups(&mut self) {
           INITIAL_STYLE.with(|initial| {
-            $(
-              if Rc::ptr_eq(&self.$group, &initial.$group) {
-                self.$group = COMPUTED_INITIAL_STYLE.with(|computed| Rc::clone(&computed.$group));
-              }
-            )*
+            COMPUTED_INITIAL_STYLE.with(|computed| {
+              $(
+                if Rc::ptr_eq(&self.$group, &initial.$group) {
+                  self.$group = Rc::clone(&computed.$group);
+                }
+              )*
+            });
           });
         }
 
@@ -1455,13 +1515,19 @@ macro_rules! define_style {
             lang_text: parent.lang_text.clone(),
             original_display: Display::default(),
             $(
-              $group: share_group(
-                $group_ty {
-                  $($longhand: define_anonymous_default!(parent.$group.$longhand, define_style!(@default $($longhand_default)?) $(, inherit $longhand_inherit)? $(, anonymous $longhand_anonymous)?),)*
-                },
-                &parent.$group,
-                &initial.$group,
-              ),
+              $group: if $group_ty::ANONYMOUS_ALL_PARENT {
+                Rc::clone(&parent.$group)
+              } else if $group_ty::ANONYMOUS_NONE_PARENT || Rc::ptr_eq(&parent.$group, &initial.$group) {
+                Rc::clone(&initial.$group)
+              } else {
+                share_group(
+                  $group_ty {
+                    $($longhand: define_anonymous_default!(parent.$group.$longhand, define_style!(@default $($longhand_default)?) $(, inherit $longhand_inherit)? $(, anonymous $longhand_anonymous)?),)*
+                  },
+                  &parent.$group,
+                  &initial.$group,
+                )
+              },
             )*
           });
 
@@ -1582,18 +1648,6 @@ macro_rules! define_style {
                 define_style!(@non_negative value $(, $transient_non_negative)?)
               }
             )*
-            _ => false,
-          }
-        }
-
-        /// Whether applying it may copy a non-inherited value from the parent, which Blink's
-        /// `HasExplicitInheritance` tracks.
-        pub(crate) fn inherits_explicitly(&self) -> bool {
-          match self {
-            Self::CssWideKeyword(property, CssWideKeyword::Inherit) => {
-              !LonghandId::INHERITED[property.index()]
-            }
-            Self::Deferred(..) | Self::VarRef(..) => true,
             _ => false,
           }
         }
@@ -3001,8 +3055,9 @@ fn apply_winning_declarations(
   parent: &ComputedStyle,
   declarations: SmallVec<[(StyleDeclaration, CascadeSource); 8]>,
   animations: Option<&dyn AnimationOrigin>,
-) {
+) -> bool {
   static HIGH_PRIORITY: LazyLock<[PropertyMask; 2]> = LazyLock::new(LonghandId::high_priority);
+  let mut inherits_explicitly = false;
 
   let custom_properties = style.custom_properties.clone();
   // The longhand declarations the one at `index` stands for once `var()` substitutes into it, each
@@ -3136,6 +3191,12 @@ fn apply_winning_declarations(
         continue;
       }
 
+      if let StyleDeclaration::CssWideKeyword(property, CssWideKeyword::Inherit) = declaration
+        && !LonghandId::INHERITED[property.index()]
+      {
+        inherits_explicitly = true;
+      }
+
       if let StyleDeclaration::FontWeight(weight) = &mut declaration {
         *weight = weight.resolve_against(parent_font_weight);
       }
@@ -3158,6 +3219,7 @@ fn apply_winning_declarations(
       animations.apply(style, &longhands, animation_phase);
     }
   }
+  inherits_explicitly
 }
 
 /// Ordered specified declarations plus the set of important properties.
@@ -3342,12 +3404,12 @@ impl StyleDeclarationBlock {
     self.declarations.iter()
   }
 
-  /// Whether a declaration may copy a non-inherited value from the parent.
-  pub(crate) fn inherits_explicitly(&self) -> bool {
-    self
-      .declarations
-      .iter()
-      .any(StyleDeclaration::inherits_explicitly)
+  /// Whether any declaration in this block targets `container-type` or `container-name`.
+  pub(crate) fn sets_container_property(&self) -> bool {
+    self.declarations.iter().any(|declaration| {
+      let mask = declaration.affected_longhands();
+      mask.contains(&LonghandId::ContainerType) || mask.contains(&LonghandId::ContainerName)
+    })
   }
 
   /// The number of declarations in this block.
