@@ -196,6 +196,15 @@ impl<'a> LayoutView<'a> {
     }
   }
 
+  /// Whether any node positioned an out-of-flow box hoisted from a descendant.
+  pub(crate) fn has_hoisted_children(self) -> bool {
+    match self {
+      Self::Final(results) => results.has_hoisted,
+      #[cfg(feature = "fragmentation")]
+      Self::Live(_) => true,
+    }
+  }
+
   /// The boxes `node_id` positioned as their containing block, parent or not.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn hoisted_children(self, node_id: NodeId) -> impl Iterator<Item = NodeId> + 'a {

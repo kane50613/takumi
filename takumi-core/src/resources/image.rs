@@ -6,6 +6,8 @@ use super::animated::AnimatedFormat;
 pub use super::animated::AnimatedSource;
 #[cfg(feature = "svg")]
 use std::borrow::Cow;
+#[cfg(feature = "svg-raster")]
+use std::rc::Rc;
 #[cfg(feature = "svg-sizing")]
 use std::str::FromStr;
 use std::{str::from_utf8, sync::Arc};
@@ -174,6 +176,18 @@ impl SvgPicture {
   /// The key of the source `source` laid out at `viewport` in `host`, from the host state `reads`
   /// names.
   fn key_of(source: u64, viewport: Size<f32>, reads: HostReads, host: &RenderContext) -> u64 {
+    if !reads.fonts {
+      let mut buf = [0u8; 20];
+      buf[0..8].copy_from_slice(&source.to_le_bytes());
+      buf[8..12].copy_from_slice(&viewport.width.to_bits().to_le_bytes());
+      buf[12..16].copy_from_slice(&viewport.height.to_bits().to_le_bytes());
+      if reads.color {
+        buf[16..20].copy_from_slice(&host.current_color.0);
+        return xxh3_64(&buf);
+      }
+      return xxh3_64(&buf[..16]);
+    }
+
     let mut hasher = Xxh3::new();
 
     hasher.update(&source.to_le_bytes());
@@ -184,9 +198,7 @@ impl SvgPicture {
       hasher.update(&host.current_color.0);
     }
 
-    if reads.fonts {
-      host.fonts().hash_selection(&mut hasher);
-    }
+    host.fonts().hash_selection(&mut hasher);
 
     hasher.digest()
   }
@@ -406,6 +418,34 @@ impl SvgSource {
   }
 
   /// The pixels of `raster`, from the cache when an image drew them before, `rasterizer` drawing
+  /// them otherwise. Returns a render-local `Rc<Arc<ImageBuffer>>` so repeated draws avoid
+  /// cross-thread `Arc` refcount bouncing.
+  #[cfg(feature = "svg-raster")]
+  #[allow(clippy::redundant_allocation)]
+  pub fn rasterize_cached_rc(
+    &self,
+    raster: SvgRaster,
+    image_rendering: ImageScalingAlgorithm,
+    host: &RenderContext,
+    rasterizer: &dyn SvgRasterizer,
+  ) -> Result<Rc<Arc<ImageBuffer>>, ImageError> {
+    let sized = SizedKey::new(raster.hash(), raster.width, raster.height, image_rendering);
+    let known = self.known(host, raster.viewport);
+    let picture = || self.laid_out(host, raster.viewport, known).0;
+
+    // A known key finds a kept raster without laying the document out again.
+    if let Some((_, key)) = known {
+      return host.cached_sized_rc(Some(key), sized, || picture().rasterize(raster, rasterizer));
+    }
+
+    let picture = picture();
+
+    host.cached_sized_rc(picture.key(), sized, || {
+      picture.rasterize(raster, rasterizer)
+    })
+  }
+
+  /// The pixels of `raster`, from the cache when an image drew them before, `rasterizer` drawing
   /// them otherwise.
   #[cfg(feature = "svg-raster")]
   pub fn rasterize_cached(
@@ -415,20 +455,9 @@ impl SvgSource {
     host: &RenderContext,
     rasterizer: &dyn SvgRasterizer,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
-    let sized = SizedKey::new(raster.hash(), raster.width, raster.height, image_rendering);
-    let known = self.known(host, raster.viewport);
-    let picture = || self.laid_out(host, raster.viewport, known).0;
-
-    // A known key finds a kept raster without laying the document out again.
-    if let Some((_, key)) = known {
-      return host.cached_sized(Some(key), sized, || picture().rasterize(raster, rasterizer));
-    }
-
-    let picture = picture();
-
-    host.cached_sized(picture.key(), sized, || {
-      picture.rasterize(raster, rasterizer)
-    })
+    self
+      .rasterize_cached_rc(raster, image_rendering, host, rasterizer)
+      .map(|buffer| Arc::clone(&*buffer))
   }
 }
 
@@ -477,19 +506,14 @@ impl SvgRaster {
 
   /// What sets it apart from another raster of the same bitmap size.
   fn hash(self) -> u64 {
-    xxh3_64(
-      &[
-        self.viewport.width,
-        self.viewport.height,
-        self.origin.x,
-        self.origin.y,
-        self.size.width,
-        self.size.height,
-      ]
-      .map(f32::to_bits)
-      .map(u32::to_le_bytes)
-      .concat(),
-    )
+    let mut buf = [0u8; 24];
+    buf[0..4].copy_from_slice(&self.viewport.width.to_bits().to_le_bytes());
+    buf[4..8].copy_from_slice(&self.viewport.height.to_bits().to_le_bytes());
+    buf[8..12].copy_from_slice(&self.origin.x.to_bits().to_le_bytes());
+    buf[12..16].copy_from_slice(&self.origin.y.to_bits().to_le_bytes());
+    buf[16..20].copy_from_slice(&self.size.width.to_bits().to_le_bytes());
+    buf[20..24].copy_from_slice(&self.size.height.to_bits().to_le_bytes());
+    xxh3_64(&buf)
   }
 }
 

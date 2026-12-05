@@ -96,11 +96,21 @@ impl ColorMatrixChain {
       let preserves_a = m3 == [0.0, 0.0, 0.0, 1.0, 0.0];
 
       if preserves_a {
-        for i in 0..n {
-          let (ri, gi, bi, ai) = (r[i], g[i], b[i], a[i]);
-          r[i] = (m0[0] * ri + m0[1] * gi + m0[2] * bi + m0[3] * ai + m0[4]).clamp(0.0, 1.0);
-          g[i] = (m1[0] * ri + m1[1] * gi + m1[2] * bi + m1[3] * ai + m1[4]).clamp(0.0, 1.0);
-          b[i] = (m2[0] * ri + m2[1] * gi + m2[2] * bi + m2[3] * ai + m2[4]).clamp(0.0, 1.0);
+        if m0 == m1 && m0 == m2 {
+          for i in 0..n {
+            let v =
+              (m0[0] * r[i] + m0[1] * g[i] + m0[2] * b[i] + m0[3] * a[i] + m0[4]).clamp(0.0, 1.0);
+            r[i] = v;
+            g[i] = v;
+            b[i] = v;
+          }
+        } else {
+          for i in 0..n {
+            let (ri, gi, bi, ai) = (r[i], g[i], b[i], a[i]);
+            r[i] = (m0[0] * ri + m0[1] * gi + m0[2] * bi + m0[3] * ai + m0[4]).clamp(0.0, 1.0);
+            g[i] = (m1[0] * ri + m1[1] * gi + m1[2] * bi + m1[3] * ai + m1[4]).clamp(0.0, 1.0);
+            b[i] = (m2[0] * ri + m2[1] * gi + m2[2] * bi + m2[3] * ai + m2[4]).clamp(0.0, 1.0);
+          }
         }
       } else {
         for i in 0..n {

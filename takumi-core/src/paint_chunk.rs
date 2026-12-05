@@ -47,7 +47,11 @@ impl<'s> PaintChunk<'s> {
 
   /// The box that owns each effect of `trees`, by effect index.
   pub fn effect_owners(chunks: &[Self], trees: &PropertyTrees) -> Vec<Option<&'s NodePaint>> {
-    let mut owners = vec![None; trees.effect_count()];
+    let effect_count = trees.effect_count();
+    if effect_count == 0 {
+      return Vec::new();
+    }
+    let mut owners = vec![None; effect_count];
 
     for chunk in chunks {
       for id in trees.effect_chain(chunk.node.properties.border_box.effect) {
@@ -431,6 +435,7 @@ mod tests {
       output_clip,
       owner: Vec::new(),
       bounds: None,
+      content_bounds: None,
     })
   }
 

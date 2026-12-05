@@ -1519,11 +1519,12 @@ impl GlyphCache {
       skew,
     );
     let keeps = self.keeps();
+    let mut l1_hits = 0u64;
     for glyph_id in glyph_ids {
       if let Entry::Vacant(slot) = resolved.entry(glyph_id) {
         let key = resolved_glyph_cache_key(key_prefix, glyph_id);
         if keeps && let Some(cached) = l1.get(&key) {
-          self.record_hit();
+          l1_hits += 1;
           if let Some(glyph) = cached {
             slot.insert(Arc::clone(glyph));
           }
@@ -1538,6 +1539,7 @@ impl GlyphCache {
         }
       }
     }
+    self.record_hits(l1_hits);
   }
 }
 

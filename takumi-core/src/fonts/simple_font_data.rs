@@ -4,17 +4,14 @@ use std::{
   cell::{OnceCell, RefCell},
   fmt::{self, Debug, Formatter},
   rc::Rc,
+  sync::Arc,
 };
 
 use harfrust::{
   Direction, Feature, Language, Script, ShapePlan, ShapePlanKey,
   font::{Font as ShapingFont, Variation},
 };
-use skrifa::{
-  FontRef, GlyphId, MetadataProvider,
-  instance::Size,
-  raw::{TableProvider, types::F2Dot14},
-};
+use skrifa::{FontRef, GlyphId, MetadataProvider, instance::Size, raw::types::F2Dot14};
 
 use crate::{
   fonts::{font_description::FontDescription, font_face::FontMetricsOverride},
@@ -43,8 +40,9 @@ pub(crate) struct SimpleFontData {
   /// Blink's `SpaceGlyph`.
   pub(crate) space_glyph: u16,
   font_metrics: OnceCell<Option<PrimaryFontMetrics>>,
-  shaping_font: OnceCell<Option<ShapingFont>>,
-  shape_plans: RefCell<Vec<Rc<ShapePlan>>>,
+  normalized_coords: OnceCell<Vec<F2Dot14>>,
+  shaping_font: OnceCell<Option<Arc<ShapingFont>>>,
+  shape_plans: RefCell<Vec<Arc<ShapePlan>>>,
   small_caps: OnceCell<Rc<SimpleFontData>>,
 }
 
@@ -54,13 +52,10 @@ impl SimpleFontData {
     let size = face
       .size_adjust
       .map_or(size, |size_adjust| size * size_adjust);
-    let font = face.typeface.font_ref()?;
-    let units_per_em = font.head().ok()?.units_per_em();
-    let space_glyph = font
-      .charmap()
-      .map(' ')
-      .map_or(0, |glyph| glyph.to_u32() as u16);
-    let axes = font.axes();
+    let typeface = &face.typeface;
+    let units_per_em = typeface.units_per_em;
+    let space_glyph = typeface.space_glyph;
+    let axes = &typeface.axes;
     let mut variations: Vec<Variation> = Vec::new();
 
     // A setting on an axis the face lacks does nothing, and a later one on an axis replaces an
@@ -68,7 +63,7 @@ impl SimpleFontData {
     for &variation in face
       .variations
       .iter()
-      .filter(|variation| axes.iter().any(|axis| axis.tag() == variation.tag))
+      .filter(|variation| axes.iter().any(|axis| axis.tag == variation.tag))
     {
       match variations
         .iter_mut()
@@ -83,8 +78,8 @@ impl SimpleFontData {
     variations.retain(|variation| {
       axes
         .iter()
-        .find(|axis| axis.tag() == variation.tag)
-        .is_some_and(|axis| axis.default_value() != variation.value)
+        .find(|axis| axis.tag == variation.tag)
+        .is_some_and(|axis| axis.default != variation.value)
     });
 
     Some(Self {
@@ -95,6 +90,7 @@ impl SimpleFontData {
       units_per_em,
       space_glyph,
       font_metrics: OnceCell::new(),
+      normalized_coords: OnceCell::new(),
       shaping_font: OnceCell::new(),
       shape_plans: RefCell::default(),
       small_caps: OnceCell::new(),
@@ -122,6 +118,7 @@ impl SimpleFontData {
       units_per_em: self.units_per_em,
       space_glyph: self.space_glyph,
       font_metrics: OnceCell::new(),
+      normalized_coords: OnceCell::new(),
       shaping_font: OnceCell::new(),
       shape_plans: RefCell::default(),
       small_caps: OnceCell::new(),
@@ -149,22 +146,30 @@ impl SimpleFontData {
       .collect()
   }
 
-  /// The face's variation coordinates, normalized.
+  /// The face's variation coordinates, normalized and cached once per instance.
   pub(crate) fn normalized_coords(&self) -> Vec<F2Dot14> {
-    let Some(font) = self.font_ref() else {
-      return Vec::new();
-    };
+    self
+      .normalized_coords
+      .get_or_init(|| {
+        if self.variations.is_empty() && self.face.typeface.axes.is_empty() {
+          return Vec::new();
+        }
+        let Some(font) = self.font_ref() else {
+          return Vec::new();
+        };
 
-    font
-      .axes()
-      .location(
-        self
-          .variations
-          .iter()
-          .map(|variation| (variation.tag, variation.value)),
-      )
-      .coords()
-      .to_vec()
+        font
+          .axes()
+          .location(
+            self
+              .variations
+              .iter()
+              .map(|variation| (variation.tag, variation.value)),
+          )
+          .coords()
+          .to_vec()
+      })
+      .clone()
   }
 
   /// Blink's `SpaceWidth`: the space glyph's advance.
@@ -218,34 +223,23 @@ impl SimpleFontData {
       .is_some_and(|font| self.face.glyph(&font, ch).is_some())
   }
 
-  /// The face at its variation coordinates, as harfrust shapes with it, read once.
+  /// The face at its variation coordinates, as harfrust shapes with it, shared across sizes and renders.
   pub(crate) fn shaping_font(&self) -> Option<&ShapingFont> {
     self
       .shaping_font
-      .get_or_init(|| {
-        let font = self.face.typeface.shaping_font()?;
-
-        Some(if self.variations.is_empty() {
-          font.clone()
-        } else {
-          font
-            .instance_builder()
-            .variations(self.variations.iter().copied())
-            .build()
-        })
-      })
-      .as_ref()
+      .get_or_init(|| self.face.typeface.instanced_shaping_font(&self.variations))
+      .as_deref()
   }
 
-  /// The harfrust plan for a segment's direction, script, language, and features, compiled once
-  /// per font, as HarfBuzz's `hb_shape_plan_create_cached` keeps plans on the face for Blink.
+  /// The harfrust plan for a segment's direction, script, language, and features, cached locally
+  /// and backed by the cross-size/cross-render plan cache on `FontCustomPlatformData`.
   pub(crate) fn shape_plan(
     &self,
     direction: Direction,
     script: Script,
     language: Option<&Language>,
     features: &[Feature],
-  ) -> Option<Rc<ShapePlan>> {
+  ) -> Option<Arc<ShapePlan>> {
     let font = self.shaping_font()?;
     let key = ShapePlanKey::new(font, Some(script), direction)
       .language(language)
@@ -253,18 +247,19 @@ impl SimpleFontData {
     let mut plans = self.shape_plans.borrow_mut();
 
     if let Some(plan) = plans.iter().find(|plan| key.matches(plan)) {
-      return Some(Rc::clone(plan));
+      return Some(Arc::clone(plan));
     }
 
-    let plan = Rc::new(ShapePlan::new(
+    let plan = self.face.typeface.shape_plan(
+      &self.variations,
       font,
       direction,
-      Some(script),
+      script,
       language,
       features,
-    ));
+    );
 
-    plans.push(Rc::clone(&plan));
+    plans.push(Arc::clone(&plan));
     Some(plan)
   }
 }

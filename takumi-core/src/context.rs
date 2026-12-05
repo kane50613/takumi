@@ -43,7 +43,7 @@ use crate::{
   svg::HostReads,
 };
 
-#[cfg(any(feature = "svg", feature = "svg-raster"))]
+#[cfg(feature = "svg-raster")]
 use crate::resources::cache::Kind;
 #[cfg(feature = "svg-raster")]
 use crate::resources::{cache::SizedKey, image::ImageError, image_buffer::ImageBuffer};
@@ -55,7 +55,8 @@ const SIZED_IMAGES_L1_MAX_BYTES: u64 = 16 << 20;
 #[cfg(feature = "svg-raster")]
 #[derive(Default)]
 struct SizedImagesL1 {
-  entries: FxHashMap<(u64, SizedKey), Arc<ImageBuffer>>,
+  #[allow(clippy::redundant_allocation)]
+  entries: FxHashMap<(u64, SizedKey), Rc<Arc<ImageBuffer>>>,
   bytes: u64,
 }
 
@@ -73,10 +74,21 @@ struct RenderShared {
   host_reads_l1: RefCell<FxHashMap<HostReadsKey, HostReads>>,
   #[cfg(feature = "svg-raster")]
   sized_images_l1: RefCell<SizedImagesL1>,
+  #[cfg(feature = "svg-raster")]
+  sized_image_hits: Cell<u64>,
   resolved_glyphs_l1: RefCell<FxHashMap<u64, Option<Arc<ResolvedGlyph>>>>,
   time_ms: u64,
   draw_debug_border: bool,
   dither_gradients: bool,
+}
+
+#[cfg(feature = "svg-raster")]
+impl Drop for RenderShared {
+  fn drop(&mut self) {
+    self
+      .cache
+      .record_hits(Kind::Images, self.sized_image_hits.get());
+  }
 }
 
 /// The values a render starts from, collected by [`RenderContext::builder`].
@@ -134,6 +146,8 @@ impl From<RenderContextInit> for RenderContext {
         host_reads_l1: RefCell::new(FxHashMap::default()),
         #[cfg(feature = "svg-raster")]
         sized_images_l1: RefCell::new(SizedImagesL1::default()),
+        #[cfg(feature = "svg-raster")]
+        sized_image_hits: Cell::new(0),
         resolved_glyphs_l1: RefCell::new(FxHashMap::default()),
         time_ms: init.time_ms,
         draw_debug_border: init.draw_debug_border,
@@ -306,7 +320,6 @@ impl RenderContext {
   ) -> Option<HostReads> {
     let key = host_reads_key(source, viewport, svg_element);
     if let Some(&reads) = self.shared.host_reads_l1.borrow().get(&key) {
-      self.shared.cache.record_hit(Kind::Other);
       return Some(reads);
     }
 
@@ -338,38 +351,47 @@ impl RenderContext {
       .insert(host_reads_key(source, viewport, svg_element), reads);
   }
 
-  /// Render-local L1 lookup backed by [`Cache::sized`], avoiding shared cache lock contention and
-  /// repeated `Arc` bouncing when the same image draws many times in one render.
+  /// Render-local L1 lookup backed by [`Cache::sized`], returning an `Rc<Arc<ImageBuffer>>` so
+  /// repeated draws in one render avoid both shared cache locks and cross-thread `Arc` refcount
+  /// bouncing.
   #[cfg(feature = "svg-raster")]
-  pub(crate) fn cached_sized(
+  #[allow(clippy::redundant_allocation)]
+  pub(crate) fn cached_sized_rc(
     &self,
     source: Option<u64>,
     sized: SizedKey,
     compute: impl FnOnce() -> Result<Arc<ImageBuffer>, ImageError>,
-  ) -> Result<Arc<ImageBuffer>, ImageError> {
+  ) -> Result<Rc<Arc<ImageBuffer>>, ImageError> {
     let Some(source_key) = source else {
-      return compute();
+      return compute().map(Rc::new);
     };
     if !self.shared.cache.keeps(Kind::Images) {
-      return compute();
+      return compute().map(Rc::new);
     }
 
     let budget = self.shared.cache.max_bytes().min(SIZED_IMAGES_L1_MAX_BYTES);
     if budget == 0 {
-      return self.shared.cache.sized(Some(source_key), sized, compute);
+      return self
+        .shared
+        .cache
+        .sized(Some(source_key), sized, compute)
+        .map(Rc::new);
     }
 
     let key = (source_key, sized);
     if let Some(buffer) = self.shared.sized_images_l1.borrow().entries.get(&key) {
-      self.shared.cache.record_hit(Kind::Images);
-      return Ok(Arc::clone(buffer));
+      self
+        .shared
+        .sized_image_hits
+        .set(self.shared.sized_image_hits.get() + 1);
+      return Ok(Rc::clone(buffer));
     }
 
-    let buffer = self.shared.cache.sized(Some(source_key), sized, compute)?;
+    let buffer = Rc::new(self.shared.cache.sized(Some(source_key), sized, compute)?);
     let entry_bytes = (buffer.data().len() as u64).max(1);
     let mut l1 = self.shared.sized_images_l1.borrow_mut();
     if l1.bytes.saturating_add(entry_bytes) <= budget
-      && l1.entries.insert(key, Arc::clone(&buffer)).is_none()
+      && l1.entries.insert(key, Rc::clone(&buffer)).is_none()
     {
       l1.bytes += entry_bytes;
     }

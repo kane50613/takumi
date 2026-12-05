@@ -17,6 +17,7 @@ use std::{
 
 pub(crate) use namespace::Namespace;
 pub(crate) use rule::TwRule;
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer, de::Error as DeError};
 pub(crate) use variant::{Breakpoint, BreakpointOverrides};
 use xxhash_rust::xxh3::xxh3_64;
@@ -80,11 +81,11 @@ fn cascaded_block<'r>(rules: impl IntoIterator<Item = &'r TwRule>) -> StyleDecla
 #[derive(Debug, Clone)]
 pub struct TailwindValues {
   source: Arc<str>,
-  compiled: OnceLock<Rules>,
+  compiled: OnceLock<TailwindRules>,
 }
 
 /// The rules a class list compiles to, in the order they were written.
-type Rules = Arc<Vec<Arc<TwRule>>>;
+pub(crate) type TailwindRules = Arc<Vec<Arc<TwRule>>>;
 
 /// The rules a [`Cache`](crate::Cache) keeps, by the class list they compile from.
 pub(crate) type TailwindCache = KindStore<CompiledClasses>;
@@ -93,12 +94,12 @@ pub(crate) type TailwindCache = KindStore<CompiledClasses>;
 pub(crate) struct CompiledClasses {
   /// The class list, which a lookup by its hash compares.
   source: Box<str>,
-  rules: Rules,
+  rules: TailwindRules,
 }
 
 impl TailwindCache {
   /// The rules `source` compiles to, compiled once across the renders that send it.
-  pub(crate) fn compile(&self, source: &str) -> Rules {
+  pub(crate) fn compile(&self, source: &str) -> TailwindRules {
     let compiled = self
       .get_or_insert_with(xxh3_64(source.as_bytes()), || {
         let rules = compile(source);
@@ -167,6 +168,23 @@ impl TailwindValues {
     self.compiled.get_or_init(|| match cache {
       Some(cache) => cache.compile(&self.source),
       None => Arc::new(compile(&self.source)),
+    })
+  }
+
+  /// Like [`Self::rules`], checking a render-local `l1` map before hitting the shared
+  /// `TailwindCache` so repeated identical `tw` strings across cloned nodes take one shared lookup.
+  pub(crate) fn rules_with_l1<'a>(
+    &'a self,
+    cache: &TailwindCache,
+    l1: &mut FxHashMap<&'a str, TailwindRules>,
+  ) -> &'a [Arc<TwRule>] {
+    self.compiled.get_or_init(|| {
+      if let Some(rules) = l1.get(self.source.as_ref()) {
+        return Arc::clone(rules);
+      }
+      let rules = cache.compile(&self.source);
+      l1.insert(self.source.as_ref(), Arc::clone(&rules));
+      rules
     })
   }
 

@@ -377,7 +377,7 @@ impl FragmentItems {
       }
       _ => return,
     };
-    let mut decorating: Vec<(BoxFont, f32)> = chain
+    let mut decorating: smallvec::SmallVec<[(BoxFont, f32); 2]> = chain
       .into_iter()
       .flat_map(DecorationLink::ancestors)
       .filter(|link| {
@@ -403,6 +403,8 @@ impl FragmentItems {
       .collect();
 
     decorating.reverse();
+    let has_decorations =
+      !decorating.is_empty() || !object.context().text_decorations.as_slice().is_empty();
 
     let text_font = chain.map_or(line.root_font, |link| link.decoration.font);
     let scale = child
@@ -544,7 +546,7 @@ impl FragmentItems {
           id: u32::from(glyph.glyph),
           x: origin.x + glyph.x,
           y: baseline + glyph.y,
-          skips_ink: !is_color && glyph_skips_ink(&self.text, cluster.clone()),
+          skips_ink: !is_color && has_decorations && glyph_skips_ink(&self.text, cluster.clone()),
         })
         .collect();
       let metrics = font_data.font_metrics();

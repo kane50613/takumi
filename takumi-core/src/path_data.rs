@@ -73,14 +73,14 @@ impl PathData {
   /// Writes a number.
   pub fn number(&mut self, value: f32) {
     let mut buf = NumBuf::new();
-    let text = Num(value).format(&mut buf);
+    let (text, has_dot) = Num(value).format_with_dot(&mut buf);
     let first = text.as_bytes()[0];
     if self.prev_was_number && first != b'-' && !(first == b'.' && self.prev_had_dot) {
       self.out.push(' ');
     }
     self.out.push_str(text);
     self.prev_was_number = true;
-    self.prev_had_dot = text.contains('.');
+    self.prev_had_dot = has_dot;
   }
 
   /// Writes a coordinate pair.
@@ -113,12 +113,17 @@ pub fn quantize_path(value: f32) -> f32 {
   (value * PATH_COORD_FACTOR).round() / PATH_COORD_FACTOR
 }
 
-/// Serializes `commands` under `transform` to relative path data, carrying rounding error forward
-/// so contours stay closed, as SVGO's `convertPathData` does.
-pub fn path_data(commands: &[PathCommand], transform: Affine) -> String {
+/// Appends relative path data for `commands` under `transform` directly into `out`, carrying
+/// rounding error forward so contours stay closed, as SVGO's `convertPathData` does.
+pub fn write_path_data(out: &mut String, commands: &[PathCommand], transform: Affine) {
   let [a, b, c, d, e, f] = transform.to_cols_array();
-  let path =
-    PathData::with_capacity(commands.len() * NUMBERS_PER_COMMAND * APPROX_CHARS_PER_NUMBER);
+  out.reserve(commands.len() * NUMBERS_PER_COMMAND * APPROX_CHARS_PER_NUMBER);
+  let path = PathData {
+    out: std::mem::take(out),
+    prev_was_number: false,
+    prev_had_dot: false,
+    last_command: None,
+  };
   let map = |p: Point<f32>| (a * p.x + c * p.y + e, b * p.x + d * p.y + f);
   let mut emit = RelEmit::new(path);
   for command in commands {
@@ -145,7 +150,15 @@ pub fn path_data(commands: &[PathCommand], transform: Affine) -> String {
       PathCommand::Close => emit.close(),
     }
   }
-  emit.finish()
+  *out = emit.finish();
+}
+
+/// Serializes `commands` under `transform` to relative path data, carrying rounding error forward
+/// so contours stay closed, as SVGO's `convertPathData` does.
+pub fn path_data(commands: &[PathCommand], transform: Affine) -> String {
+  let mut out = String::new();
+  write_path_data(&mut out, commands, transform);
+  out
 }
 
 /// The control point of the previous curve (reconstructed in absolute space),
@@ -334,10 +347,16 @@ impl NumBuf {
   }
 
   /// Writes `digits` decimal digits of `value`, zero-padded on the left.
-  fn push_digits(&mut self, value: u32, digits: usize) {
-    for place in (0..digits).rev() {
-      self.push(b'0' + (value / 10u32.pow(place as u32) % 10) as u8);
+  fn push_digits(&mut self, mut value: u32, digits: usize) {
+    let start = self.len;
+    let end = start + digits;
+    let mut pos = end;
+    while pos > start {
+      pos -= 1;
+      self.bytes[pos] = b'0' + (value % 10) as u8;
+      value /= 10;
     }
+    self.len = end;
   }
 
   fn as_str(&self) -> &str {
@@ -358,15 +377,15 @@ impl fmt::Write for NumBuf {
 }
 
 impl Num {
-  /// Formats the number into `buf` and returns its text.
-  pub fn format<'b>(&self, buf: &'b mut NumBuf) -> &'b str {
+  /// Formats the number into `buf` and returns its text alongside whether it contains `'.'`.
+  pub fn format_with_dot<'b>(&self, buf: &'b mut NumBuf) -> (&'b str, bool) {
     buf.len = 0;
     if !self.0.is_finite() {
-      return "0";
+      return ("0", false);
     }
     let units = (self.0 * COORD_FACTOR).round();
     if units == 0.0 {
-      return "0";
+      return ("0", false);
     }
     // An `f32` round-trips every decimal of up to six significant digits, so the shortest
     // representation of `units / COORD_FACTOR` is that decimal as written.
@@ -381,7 +400,8 @@ impl Num {
       if whole > 0 {
         buf.push_digits(whole, whole.ilog10() as usize + 1);
       }
-      if fraction > 0 {
+      let has_dot = fraction > 0;
+      if has_dot {
         let mut digits = 3;
 
         while fraction % 10 == 0 {
@@ -391,10 +411,16 @@ impl Num {
         buf.push(b'.');
         buf.push_digits(fraction, digits);
       }
-      return buf.as_str();
+      return (buf.as_str(), has_dot);
     }
     let _ = write!(buf, "{}", units / COORD_FACTOR);
-    buf.as_str()
+    let text = buf.as_str();
+    (text, text.contains('.'))
+  }
+
+  /// Formats the number into `buf` and returns its text.
+  pub fn format<'b>(&self, buf: &'b mut NumBuf) -> &'b str {
+    self.format_with_dot(buf).0
   }
 }
 

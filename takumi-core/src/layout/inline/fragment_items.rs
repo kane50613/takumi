@@ -11,7 +11,7 @@ use std::{mem::take, ops::Range, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use skrifa::FontRef;
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
 use super::{
   background::BackgroundItem,
@@ -380,7 +380,12 @@ impl FragmentItems {
     });
     let resolved = Rc::make_mut(&mut self.face_glyphs[face]);
 
-    if let Ok(font) = FontRef::from_index(run.font_data(), run.font_index) {
+    if run
+      .glyphs
+      .iter()
+      .any(|glyph| !resolved.contains_key(&glyph.id))
+      && let Ok(font) = FontRef::from_index(run.font_data(), run.font_index)
+    {
       context.resolve_glyphs_into(
         resolved,
         run.face(),
@@ -434,6 +439,22 @@ impl FragmentItems {
   /// The text layout shaped.
   pub fn text(&self) -> &str {
     &self.text
+  }
+
+  /// Whether every face in these items belongs to a single plain span (`source_span_id == Some(0)`)
+  /// with no inline boxes, backgrounds, layers, outlines, or generated ellipsis/hyphen text.
+  pub(crate) fn is_plain_single_span(&self) -> bool {
+    !self.ellipsized
+      && self.generated_text_start == self.text.len()
+      && !self.text.is_empty()
+      && self.backgrounds.is_empty()
+      && self.inline_boxes.is_empty()
+      && self.layers.is_empty()
+      && self.outline_rects.is_empty()
+      && self
+        .faces
+        .iter()
+        .all(|face| face.brush.source_span_id == Some(0))
   }
 
   /// Each line box's top and bottom, below the content box's top.
@@ -545,7 +566,6 @@ impl FragmentItems {
       layer.is_none_or(|layer| link.and_then(DecorationLink::layer) == Some(layer))
     };
     let mut runs = Vec::with_capacity(self.text_items.len());
-    let mut validated: SmallVec<[bool; 8]> = smallvec![false; self.faces.len()];
 
     for (index, item) in self.text_items.iter().enumerate() {
       let face_index = item.face as usize;
@@ -554,13 +574,6 @@ impl FragmentItems {
 
       if !in_layer(chain) {
         continue;
-      }
-
-      if !validated[face_index] {
-        let face = &self.faces[face_index];
-        FontRef::from_index(face.font_data(), face.font_index)
-          .map_err(|_| FontError::InvalidFontIndex)?;
-        validated[face_index] = true;
       }
 
       let (glyphs, cluster_ranges) = self.glyphs.get(&item.glyphs);

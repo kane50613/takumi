@@ -65,6 +65,9 @@ pub(crate) struct CellPart {
 pub(crate) struct RowPart {
   pub(crate) node: NodeId,
   pub(crate) cells: Vec<CellPart>,
+  /// Each cell's node, in row order, reused by [`TableRowLayoutAlgorithm::cell_entries`].
+  #[cfg(feature = "fragmentation")]
+  pub(crate) cell_nodes: Rc<[NodeId]>,
 }
 
 pub(crate) struct SectionPart {
@@ -202,7 +205,14 @@ impl<'r> LayoutTree<'r> {
           tabulator.process_cell(colspan, rowspan);
         }
         tabulator.end_row();
-        rows.push(RowPart { node: row, cells });
+        #[cfg(feature = "fragmentation")]
+        let cell_nodes: Rc<[NodeId]> = cells.iter().map(|cell| cell.node).collect();
+        rows.push(RowPart {
+          node: row,
+          cells,
+          #[cfg(feature = "fragmentation")]
+          cell_nodes,
+        });
         row_index += 1;
       }
 
@@ -253,13 +263,17 @@ impl<'r> LayoutTree<'r> {
       }
     }
 
-    let cell_columns = sections
-      .iter()
-      .flat_map(|section| &section.rows)
-      .flat_map(|row| &row.cells)
-      .map(|cell| (cell.node, cell.column))
-      .collect::<FxHashMap<_, _>>()
-      .into();
+    let cell_columns = if grouped.columns.is_empty() {
+      Rc::new(FxHashMap::default())
+    } else {
+      sections
+        .iter()
+        .flat_map(|section| &section.rows)
+        .flat_map(|row| &row.cells)
+        .map(|cell| (cell.node, cell.column))
+        .collect::<FxHashMap<_, _>>()
+        .into()
+    };
 
     TableStructure {
       captions: grouped

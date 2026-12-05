@@ -53,6 +53,7 @@ struct Caches {
   pool: Arc<Pool>,
   images: KindStore<ImageSource>,
   sized_images: KindStore<Arc<ImageBuffer>>,
+  encoded_images: KindStore<Arc<EncodedImage>>,
   #[cfg(feature = "svg")]
   pictures: KindStore<Arc<SvgPicture>>,
   #[cfg(feature = "svg")]
@@ -129,6 +130,7 @@ impl From<CacheOptions> for Cache {
     Self(Arc::new(Caches {
       images: KindStore::new(&pool),
       sized_images: KindStore::new(&pool),
+      encoded_images: KindStore::new(&pool),
       #[cfg(feature = "svg")]
       pictures: KindStore::new(&pool),
       #[cfg(feature = "svg")]
@@ -283,11 +285,11 @@ impl Cache {
     &self.0.fonts
   }
 
-  /// Records a hit served from a render-local L1 cache backed by this pool.
-  #[cfg(any(feature = "svg", feature = "svg-raster"))]
-  pub(crate) fn record_hit(&self, kind: Kind) {
-    if self.0.pool.kept[kind] {
-      self.0.pool.lifecycle.counts[kind].looked_up(true);
+  /// Records `count` hits served from a render-local L1 cache backed by this pool.
+  #[cfg(feature = "svg-raster")]
+  pub(crate) fn record_hits(&self, kind: Kind, count: u64) {
+    if count > 0 && self.0.pool.kept[kind] {
+      self.0.pool.lifecycle.counts[kind].record_hits(count);
     }
   }
 
@@ -321,6 +323,26 @@ impl Cache {
 
       Ok(Weighed::new(buffer, bytes))
     })
+  }
+
+  /// An encoded backend representation of a decoded bitmap (deflated PDF channels or an SVG PNG
+  /// data URL), computed once across renders sharing this cache.
+  #[doc(hidden)]
+  pub fn encoded_image(
+    &self,
+    key: EncodedImageKey,
+    compute: impl FnOnce() -> Option<EncodedImage>,
+  ) -> Option<Arc<EncodedImage>> {
+    self
+      .0
+      .encoded_images
+      .get_or_insert_with(key, || {
+        let encoded = compute().ok_or(())?;
+        let bytes = encoded.estimated_bytes();
+
+        Ok::<_, ()>(Weighed::new(Arc::new(encoded), bytes))
+      })
+      .ok()
   }
 }
 
@@ -450,6 +472,14 @@ impl KindCounts {
     }
   }
 
+  fn record_hits(&self, count: u64) {
+    if count > 0 {
+      self.hits[counter_stripe()]
+        .0
+        .fetch_add(count, Ordering::Relaxed);
+    }
+  }
+
   fn stats(&self, current: u64) -> CacheKindStats {
     let hits = self
       .hits
@@ -571,9 +601,9 @@ impl<V: Kept> KindStore<V> {
     self.kept()
   }
 
-  /// Records a hit served from a render-local L1 cache for this kind.
-  pub(crate) fn record_hit(&self) {
-    self.counts().looked_up(true);
+  /// Records `count` hits served from a render-local L1 cache for this kind.
+  pub(crate) fn record_hits(&self, count: u64) {
+    self.counts().record_hits(count);
   }
 
   /// The bytes the whole cache keeps.
@@ -854,9 +884,49 @@ macro_rules! kinds {
   };
 }
 
+/// Identifies a cached backend-encoded representation of a decoded [`ImageBuffer`].
+#[doc(hidden)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum EncodedImageKey {
+  /// Deflated RGB (+ optional alpha) image streams for PDF, keyed by buffer identity and filter
+  /// matrix coefficients.
+  PdfRgb {
+    buffer_id: u64,
+    filter: Option<Box<[u32]>>,
+  },
+  /// Base64 PNG `data:` URL for SVG, keyed by buffer identity.
+  SvgPngDataUrl(u64),
+}
+
+/// Cached backend-encoded representation of a decoded [`ImageBuffer`].
+#[doc(hidden)]
+#[derive(Clone)]
+pub enum EncodedImage {
+  /// Pre-deflated PDF RGB + optional alpha channels and their content hash.
+  PdfRgb {
+    color: Arc<[u8]>,
+    alpha: Option<Arc<[u8]>>,
+    hash: u128,
+  },
+  /// Encoded `data:image/png;base64,...` string for SVG `<image>`.
+  SvgPngDataUrl(Arc<str>),
+}
+
+impl EncodedImage {
+  fn estimated_bytes(&self) -> usize {
+    match self {
+      Self::PdfRgb { color, alpha, .. } => {
+        color.len() + alpha.as_ref().map_or(0, |a| a.len()) + ENTRY_OVERHEAD
+      }
+      Self::SvgPngDataUrl(url) => url.len() + ENTRY_OVERHEAD,
+    }
+  }
+}
+
 kinds! {
   Image(u64) => ImageSource, Images;
   SizedImage((u64, SizedKey)) => Arc<ImageBuffer>, Images;
+  EncodedImage(EncodedImageKey) => Arc<EncodedImage>, Images;
   #[cfg(feature = "svg")]
   Picture(u64) => Arc<SvgPicture>, Other;
   #[cfg(feature = "svg")]

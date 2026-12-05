@@ -120,9 +120,9 @@ impl GlyphCache {
     self.store.max_bytes()
   }
 
-  /// Notes a hit served from a render-local L1 glyph or mask cache.
-  pub fn record_hit(&self) {
-    self.store.record_hit();
+  /// Notes `count` hits served from a render-local L1 glyph or mask cache.
+  pub fn record_hits(&self, count: u64) {
+    self.store.record_hits(count);
   }
 
   /// The rasterized mask for `key`, rendered once across concurrent misses.

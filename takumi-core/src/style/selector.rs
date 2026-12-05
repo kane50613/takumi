@@ -27,8 +27,9 @@ use crate::{
   style::{
     BreakpointOverrides, ContainerQuery, DeclarationOrigin, FromCssStr, IgnoredDeclaration,
     IgnoredReason, KeyframeRule, KeyframesRule, Length, PageName, PropertySyntax, RawDeclaration,
-    RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock, expand_apply,
-    is_reserved_custom_ident,
+    RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock,
+    custom_properties::Registrations,
+    expand_apply, is_reserved_custom_ident,
     page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
     supports::parse_supports_condition,
   },
@@ -1891,6 +1892,8 @@ pub struct StyleSheet {
   pub(crate) keyframes: Vec<KeyframesRule>,
   /// `@property` rules.
   pub(crate) property_rules: Vec<PropertyRule>,
+  /// Prebuilt registration map when all `@property` rules are unconditional (no `@media` gate).
+  unconditional_registrations: Option<Registrations>,
   /// `@font-face` rules that make a face, in source order.
   #[cfg(feature = "font-face")]
   pub(crate) font_faces: Vec<FontFaceRule>,
@@ -1916,11 +1919,29 @@ impl From<Vec<KeyframesRule>> for StyleSheet {
 
 impl From<Vec<PropertyRule>> for StyleSheet {
   fn from(property_rules: Vec<PropertyRule>) -> Self {
+    let unconditional_registrations = build_unconditional_registrations(&property_rules);
     Self {
       property_rules,
+      unconditional_registrations,
       ..Default::default()
     }
   }
+}
+
+fn build_unconditional_registrations(property_rules: &[PropertyRule]) -> Option<Registrations> {
+  if property_rules.is_empty()
+    || property_rules
+      .iter()
+      .any(|rule| !rule.media_queries.is_empty())
+  {
+    return None;
+  }
+  Some(Arc::new(
+    property_rules
+      .iter()
+      .map(|rule| (rule.name.clone(), rule.clone()))
+      .collect(),
+  ))
 }
 
 /// [Tailwind's Preflight](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/preflight.css),
@@ -2018,19 +2039,33 @@ impl StyleSheet {
 
   /// Whether a rule is in an `@container` rule.
   pub(crate) fn has_container_queries(&self) -> bool {
-    self
-      .rules
-      .iter()
-      .any(|rule| !rule.container_queries.is_empty())
+    self.rule_index.has_container_queries()
   }
 
   /// Whether any rule in this sheet uses `@container` or declares `container-type`/`container-name`.
   pub(crate) fn has_container_queries_or_types(&self) -> bool {
-    self.rules.iter().any(|rule| {
-      !rule.container_queries.is_empty()
-        || rule.normal_declarations.sets_container_property()
-        || rule.important_declarations.sets_container_property()
-    })
+    self.rule_index.has_container_queries_or_types()
+  }
+
+  /// The `@property` registrations active at `viewport`, reusing the prebuilt map when none are
+  /// gated by `@media`.
+  pub(crate) fn active_registrations(&self, viewport: Viewport) -> Registrations {
+    if let Some(registrations) = &self.unconditional_registrations {
+      return Arc::clone(registrations);
+    }
+    Arc::new(
+      self
+        .property_rules
+        .iter()
+        .filter(|rule| {
+          rule
+            .media_queries
+            .iter()
+            .all(|media_query| media_query.matches(viewport))
+        })
+        .map(|rule| (rule.name.clone(), rule.clone()))
+        .collect(),
+    )
   }
 
   /// Collects unique resource URLs referenced by the declarations of its rules, keyframes, and
@@ -2272,12 +2307,14 @@ impl StyleSheet {
         || !rule.important_declarations.declarations.is_empty()
     });
 
+    let unconditional_registrations = build_unconditional_registrations(&property_rules);
     Ok(Self {
       breakpoints: collect_breakpoints(&rules),
       rule_index: Arc::new(RuleIndex::build(&rules)),
       rules: rules.into(),
       keyframes,
       property_rules,
+      unconditional_registrations,
       #[cfg(feature = "font-face")]
       font_faces,
       page_rules,

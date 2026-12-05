@@ -110,6 +110,9 @@ pub(crate) struct ConstraintSpace {
   pub(crate) is_pushed_by_floats: bool,
   pub(crate) baseline_algorithm: BaselineAlgorithmType,
   pub(crate) cache_slot: CacheSlot,
+  /// When true on a `CacheSlot::Measure` space, a flex container does not need baselines from the
+  /// measurement and can skip the final item-positioning pass.
+  pub(crate) skip_measure_baselines: bool,
   /// Blink's `IgnoreMarginsForStretch` on the block start and end.
   pub(crate) ignore_block_margins_for_stretch: (bool, bool),
   /// The table section or row the space lays out, with the grid its table computed.
@@ -181,6 +184,7 @@ impl ConstraintSpace {
       is_pushed_by_floats: false,
       baseline_algorithm: BaselineAlgorithmType::Default,
       cache_slot: CacheSlot::Layout,
+      skip_measure_baselines: false,
       ignore_block_margins_for_stretch: (false, false),
       table_part: None,
       grid_layout_subtree: None,
@@ -273,6 +277,7 @@ impl ConstraintSpace {
       is_pushed_by_floats,
       baseline_algorithm,
       cache_slot: _,
+      skip_measure_baselines: _,
       ignore_block_margins_for_stretch,
       table_part,
       grid_layout_subtree,
@@ -364,6 +369,7 @@ impl ConstraintSpace {
       is_pushed_by_floats,
       baseline_algorithm,
       cache_slot,
+      skip_measure_baselines,
       ignore_block_margins_for_stretch,
       table_part,
       grid_layout_subtree,
@@ -377,6 +383,7 @@ impl ConstraintSpace {
     } = self;
 
     *cache_slot == other.cache_slot
+      && *skip_measure_baselines == other.skip_measure_baselines
       && *bfc_offset == other.bfc_offset
       && *direction == other.direction
       && *is_new_formatting_context == other.is_new_formatting_context

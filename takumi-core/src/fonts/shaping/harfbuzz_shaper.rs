@@ -372,6 +372,41 @@ fn queue_characters(
   ));
 }
 
+/// True when every character in `slice` is a non-decomposing CJK/Arabic/Emoji codepoint that
+/// `font` does not map in its `cmap` (or `unicode-range`), so HarfBuzz would emit 100% `.notdef`.
+fn is_definitely_unmapped_segment(
+  font: &SimpleFontData,
+  font_ref: &skrifa::FontRef<'_>,
+  slice: &str,
+) -> bool {
+  let charmap = font_ref.charmap();
+  let unicode_range = font.face.unicode_range.as_ref();
+  let mut saw_base = false;
+
+  for ch in slice.chars() {
+    if matches!(ch, '\u{FE0F}' | '\u{200D}') {
+      continue;
+    }
+    let non_decomposing = matches!(
+      ch,
+      '\u{0621}'..='\u{064A}'
+        | '\u{2600}'..='\u{27BF}'
+        | '\u{4E00}'..='\u{9FFF}'
+        | '\u{1F300}'..='\u{1FAFF}'
+    );
+    if !non_decomposing {
+      return false;
+    }
+    let in_range = unicode_range.is_none_or(|range| range.contains(u32::from(ch)));
+    if in_range && charmap.map(ch).is_some() {
+      return false;
+    }
+    saw_base = true;
+  }
+
+  saw_base
+}
+
 /// Blink's `HarfBuzzGetGlyph`, which maps no glyph for a codepoint outside a face's `unicode-range`.
 struct UnicodeRangeFuncs<'a>(&'a UnicodeRangeSet);
 
@@ -463,6 +498,7 @@ impl<'t> HarfBuzzShaper<'t> {
 
     let mut result = ShapeResult::new(start as u32, (end - start) as u32, direction);
     let mut range_data = RangeContext::new(font, direction, start, end);
+    let mut pooled_buffer = PooledBuffer::take();
 
     // Blink keeps text that fits Latin-1 in 8 bits, and shapes it as one Latin segment.
     if is_8bit(self.text) {
@@ -473,13 +509,23 @@ impl<'t> HarfBuzzShaper<'t> {
         font_fallback_priority: FontFallbackPriority::Text,
       };
 
-      self.shape_segment(&mut range_data, &segment_range, &mut result);
+      self.shape_segment(
+        &mut range_data,
+        &segment_range,
+        &mut pooled_buffer,
+        &mut result,
+      );
     } else {
       let mut run_segmenter = RunSegmenter::new(self.text);
 
       while let Some(segment_range) = run_segmenter.consume() {
         if start < segment_range.end && end > segment_range.start {
-          self.shape_segment(&mut range_data, &segment_range, &mut result);
+          self.shape_segment(
+            &mut range_data,
+            &segment_range,
+            &mut pooled_buffer,
+            &mut result,
+          );
         }
 
         if segment_range.end >= end {
@@ -507,11 +553,17 @@ impl<'t> HarfBuzzShaper<'t> {
 
     let mut result = ShapeResult::new(start as u32, (end - start) as u32, direction);
     let mut range_data = RangeContext::new(font, direction, start, end);
+    let mut pooled_buffer = PooledBuffer::take();
 
     for segmented_range in ranges {
       debug_assert!(segmented_range.start >= start && segmented_range.end <= end);
 
-      self.shape_segment(&mut range_data, segmented_range, &mut result);
+      self.shape_segment(
+        &mut range_data,
+        segmented_range,
+        &mut pooled_buffer,
+        &mut result,
+      );
     }
 
     result
@@ -532,8 +584,14 @@ impl<'t> HarfBuzzShaper<'t> {
 
     let mut result = ShapeResult::new(start as u32, (end - start) as u32, direction);
     let mut range_data = RangeContext::new(font, direction, start, end);
+    let mut pooled_buffer = PooledBuffer::take();
 
-    self.shape_segment(&mut range_data, pre_segmented, &mut result);
+    self.shape_segment(
+      &mut range_data,
+      pre_segmented,
+      &mut pooled_buffer,
+      &mut result,
+    );
 
     result
   }
@@ -548,6 +606,7 @@ impl<'t> HarfBuzzShaper<'t> {
     &self,
     range_data: &mut RangeContext<'_>,
     segment: &RunSegmenterRange,
+    pooled_buffer: &mut PooledBuffer,
     result: &mut ShapeResult,
   ) {
     let font = range_data.font;
@@ -570,7 +629,6 @@ impl<'t> HarfBuzzShaper<'t> {
     let mut current_font_data_for_range_set = FontDataForRangeSet::default();
     let mut fallback_stage = FallbackFontStage::Intermediate;
     let mut ignore_variation_selectors = false;
-    let mut pooled_buffer = PooledBuffer::take();
 
     while let Some(mut current_queue_item) = range_data.reshape_queue.pop_front() {
       if current_queue_item.action != ReshapeQueueItemAction::Range {
@@ -618,7 +676,7 @@ impl<'t> HarfBuzzShaper<'t> {
       let mut caps_support = OpenTypeCapsSupport::default();
       let mut small_caps_behavior = SmallCapsBehavior::SameCase;
 
-      if needs_caps_handling && let Some(font_ref) = font_ref {
+      if needs_caps_handling && let Some(font_ref) = font_ref.clone() {
         caps_support = OpenTypeCapsSupport::new(
           font_ref,
           font.description.variant_caps,
@@ -655,6 +713,30 @@ impl<'t> HarfBuzzShaper<'t> {
         if caps_support.needs_synthetic_font(small_caps_behavior) {
           adjusted_font = font_data.small_caps_font_data(&font.description);
         }
+      }
+
+      if !fallback_stage.is_last_font_to_shape()
+        && !ignore_variation_selectors
+        && !needs_caps_handling
+        && let Some(ref font_ref) = font_ref
+        && is_definitely_unmapped_segment(
+          &adjusted_font,
+          font_ref,
+          &self.text[shape_start..shape_end],
+        )
+      {
+        queue_characters(
+          range_data,
+          &mut font_cycle_queued,
+          &BufferSlice {
+            start_character_index: shape_start,
+            num_characters: shape_end - shape_start,
+            start_glyph_index: 0,
+            num_glyphs: 0,
+          },
+          fallback_stage,
+        );
+        continue;
       }
 
       let buffer = pooled_buffer.get_mut();

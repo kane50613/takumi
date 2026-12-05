@@ -33,6 +33,8 @@ use crate::{
 
 struct StyleArena<'a> {
   nodes: Vec<StyleNode<'a>>,
+  /// Flat storage for every node's split class names, avoiding one heap allocation per node.
+  classes_buf: Vec<&'a str>,
   /// Built on the first form state query, so a match pass reads the tree for it once.
   form_controls: OnceCell<FormControls>,
   /// Each node's directionality, built on the first `:dir()` query, as Blink caches it on the node.
@@ -119,8 +121,9 @@ impl FormControls {
 }
 struct StyleNode<'a> {
   node: &'a Node,
-  /// The node's classes, split once for every selector that reads them.
-  classes: Box<[&'a str]>,
+  /// Range into `StyleArena::classes_buf` holding this node's split classes.
+  classes_start: u32,
+  classes_len: u32,
   parent: Option<usize>,
   prev_sibling: Option<usize>,
   next_sibling: Option<usize>,
@@ -165,12 +168,20 @@ impl<'a> StyleArena<'a> {
   fn new(root: &'a Node, document_lang: Option<&'a str>) -> Self {
     let mut arena = StyleArena {
       nodes: Vec::new(),
+      classes_buf: Vec::new(),
       form_controls: OnceCell::new(),
       directionality: OnceCell::new(),
       document_lang,
     };
     arena.add_node(root, None, None);
     arena
+  }
+
+  #[inline]
+  fn classes(&self, index: usize) -> &[&'a str] {
+    let node = &self.nodes[index];
+    let start = node.classes_start as usize;
+    &self.classes_buf[start..start + node.classes_len as usize]
   }
 
   fn add_node(
@@ -234,9 +245,13 @@ impl<'a> StyleArena<'a> {
     prev_sibling: Option<usize>,
   ) -> usize {
     let index = self.nodes.len();
+    let classes_start = self.classes_buf.len() as u32;
+    self.classes_buf.extend(node.classes());
+    let classes_len = self.classes_buf.len() as u32 - classes_start;
     self.nodes.push(StyleNode {
       node,
-      classes: node.classes().collect(),
+      classes_start,
+      classes_len,
       parent,
       prev_sibling,
       next_sibling: None,
@@ -590,8 +605,8 @@ impl Element for ArenaElement<'_> {
 
   fn has_class(&self, name: &Ident, _case_sensitivity: CaseSensitivity) -> bool {
     self
-      .style_node()
-      .classes
+      .tree
+      .classes(self.index)
       .iter()
       .any(|class| *class == &**name)
   }
@@ -809,6 +824,7 @@ impl<'a> NodeMatchedDeclarations<'a> {
 #[derive(Debug, Clone)]
 struct MatchedRule<'a> {
   important: bool,
+  sets_content: bool,
   layer_order: usize,
   specificity: u32,
   /// How many generations up its `@scope` root is, `u32::MAX` without one.
@@ -903,19 +919,69 @@ pub(crate) struct RuleIndex {
   media: Vec<Vec<MediaQueryList>>,
   /// The position in `media` of each rule's `media_queries`.
   rule_media: Vec<usize>,
+  /// Per-rule flags for whether its normal or important declarations affect `content`.
+  normal_sets_content: Vec<bool>,
+  important_sets_content: Vec<bool>,
+  /// Whether any rule in this stylesheet sets `content` on `::before` or `::after`.
+  has_before_content: bool,
+  has_after_content: bool,
+  /// Precomputed container-query and container-property presence flags.
+  has_container_queries: bool,
+  has_container_queries_or_types: bool,
+}
+
+fn block_sets_content(block: &StyleDeclarationBlock) -> bool {
+  block.declarations.iter().any(|declaration| {
+    declaration
+      .affected_longhands()
+      .contains(&LonghandId::Content)
+  })
 }
 
 impl RuleIndex {
+  pub(crate) fn has_container_queries(&self) -> bool {
+    self.has_container_queries
+  }
+
+  pub(crate) fn has_container_queries_or_types(&self) -> bool {
+    self.has_container_queries_or_types
+  }
+
   pub(crate) fn build(rules: &[CssRule]) -> Self {
     let mut index = Self {
       rule_media: Vec::with_capacity(rules.len()),
       ancestor_hashes: Vec::with_capacity(rules.len()),
+      normal_sets_content: Vec::with_capacity(rules.len()),
+      important_sets_content: Vec::with_capacity(rules.len()),
       ..Self::default()
     };
 
     for (position, rule) in rules.iter().enumerate() {
       let media = index.media_id(&rule.media_queries);
       index.rule_media.push(media);
+      let normal_content = block_sets_content(&rule.normal_declarations);
+      let important_content = block_sets_content(&rule.important_declarations);
+      index.normal_sets_content.push(normal_content);
+      index.important_sets_content.push(important_content);
+      if normal_content || important_content {
+        for selector in rule.selectors.slice() {
+          match selector_target(selector) {
+            Some(SelectorTarget::Before) => index.has_before_content = true,
+            Some(SelectorTarget::After) => index.has_after_content = true,
+            _ => {}
+          }
+        }
+      }
+      if !rule.container_queries.is_empty() {
+        index.has_container_queries = true;
+        index.has_container_queries_or_types = true;
+      } else if !index.has_container_queries_or_types
+        && (rule.normal_declarations.sets_container_property()
+          || rule.important_declarations.sets_container_property())
+      {
+        index.has_container_queries_or_types = true;
+      }
+
       index.ancestor_hashes.push(
         rule
           .selectors
@@ -974,11 +1040,16 @@ impl RuleIndex {
       .collect()
   }
 
-  /// Rules that could match `style_node` and whose media queries match, in source order.
-  fn candidates(&self, style_node: &StyleNode<'_>, matching_media: &[bool], out: &mut Vec<usize>) {
+  /// Rules that could match `node` (with split `classes`) and whose media queries match, in source order.
+  fn candidates(
+    &self,
+    node: &Node,
+    classes: &[&str],
+    matching_media: &[bool],
+    out: &mut Vec<usize>,
+  ) {
     out.clear();
     let mut bucket_count = 0usize;
-    let node = style_node.node;
 
     if !self.unindexed.is_empty() {
       out.extend_from_slice(&self.unindexed);
@@ -994,7 +1065,7 @@ impl RuleIndex {
     }
 
     if !self.by_class.is_empty() {
-      for &class in &style_node.classes {
+      for &class in classes {
         if let Some(rules) = self.by_class.get(class) {
           out.extend_from_slice(rules);
           bucket_count += 1;
@@ -1090,22 +1161,86 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   let arena = StyleArena::new(root, document_lang);
   let node_count = arena.nodes.len();
   let mut per_node = vec![NodeMatchedDeclarations::default(); node_count];
-  let tw_order = tw_rule_order(&arena, tailwind);
+  let tw_info = tw_rule_order(&arena, tailwind);
   // The named layers, then the `tw` layer, declared last.
   let layers = layer_offset + 1;
 
+  let has_sheet_rules = placements
+    .iter()
+    .any(|placement| placement.matching_media.contains(&true));
+
   // Every distinct media query list gates some rule, so none matching means no
   // stylesheet rule applies. Without utilities either, skip the matching walk.
-  if placements
-    .iter()
-    .all(|placement| !placement.matching_media.contains(&true))
-    && tw_order.is_empty()
-  {
+  if !has_sheet_rules && tw_info.order.is_empty() {
     return per_node;
   }
 
+  let any_before_content = tw_info.has_before_content
+    || placements
+      .iter()
+      .any(|placement| placement.sheet.rule_index().has_before_content);
+  let any_after_content = tw_info.has_after_content
+    || placements
+      .iter()
+      .any(|placement| placement.sheet.rule_index().has_after_content);
+
   // Indexed by `SelectorTarget`, each emptied into the node's view once it is matched.
   let mut node_rules: [Vec<MatchedRule<'a>>; 3] = Default::default();
+
+  // Fast path: no active stylesheet rules and no selector-conditioned Tailwind rules, so no
+  // ancestor bloom filter or `MatchingContext` is needed.
+  if !has_sheet_rules && !tw_info.has_conditions {
+    for (i, matched) in per_node.iter_mut().enumerate() {
+      let element = ArenaElement {
+        tree: &arena,
+        index: i,
+      };
+      let is_replaced = arena.nodes[i].node.is_replaced_element();
+
+      for rule in arena.nodes[i].node.tw_rules(tailwind) {
+        let target = match &rule.pseudo_element {
+          None => SelectorTarget::Element,
+          Some(PseudoElement::Before) => {
+            if !any_before_content {
+              continue;
+            }
+            SelectorTarget::Before
+          }
+          Some(_) => {
+            if !any_after_content {
+              continue;
+            }
+            SelectorTarget::After
+          }
+        };
+        let container_start = match target {
+          SelectorTarget::Element => element.parent_element(),
+          _ => Some(element),
+        };
+        let applies = (!is_replaced || target == SelectorTarget::Element)
+          && rule.is_active(viewport, breakpoints)
+          && container_queries_hold(&rule.container, container_start, containers, viewport);
+
+        if applies {
+          let &(source_order, sets_content) = &tw_info.order[&rule.id];
+          record_tw_match(
+            rule,
+            source_order,
+            sets_content,
+            layers,
+            &mut node_rules[target as usize],
+          );
+        }
+      }
+
+      let [element_rules, before, after] = &mut node_rules;
+      finalize_bucket(element_rules, layers, &mut matched.element);
+      matched.before = take_pseudo_bucket(before, layers).map(Box::new);
+      matched.after = take_pseudo_bucket(after, layers).map(Box::new);
+    }
+
+    return per_node;
+  }
 
   let mut ancestor_bloom_filter = BloomFilter::new();
   let mut ancestor_stack: Vec<usize> = Vec::new();
@@ -1150,7 +1285,12 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     for placement in &placements {
       let rule_index = placement.sheet.rule_index();
 
-      rule_index.candidates(&arena.nodes[i], &placement.matching_media, &mut candidates);
+      rule_index.candidates(
+        arena.nodes[i].node,
+        arena.classes(i),
+        &placement.matching_media,
+        &mut candidates,
+      );
 
       for &position in &candidates {
         let rule = &placement.sheet.rules()[position];
@@ -1162,7 +1302,8 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
           container_queries_hold(&rule.container_queries, start, containers, viewport)
         };
         let element_holds = holds(element.parent_element());
-        let pseudo_holds = rule.container_queries.is_empty() || holds(Some(element));
+        let pseudo_holds = (any_before_content || any_after_content)
+          && (rule.container_queries.is_empty() || holds(Some(element)));
 
         if !element_holds && !pseudo_holds {
           continue;
@@ -1185,8 +1326,10 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
             let Some(target) = selector_target(selector) else {
               continue;
             };
-            if is_replaced && target != SelectorTarget::Element {
-              continue;
+            match target {
+              SelectorTarget::Before if !any_before_content || is_replaced => continue,
+              SelectorTarget::After if !any_after_content || is_replaced => continue,
+              _ => {}
             }
             let (holds, ctx) = if target == SelectorTarget::Element {
               (element_holds, &mut element_ctx)
@@ -1223,10 +1366,14 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
         element_ctx.scope_element = None;
         pseudo_ctx.scope_element = None;
 
+        let normal_sets_content = rule_index.normal_sets_content[position];
+        let important_sets_content = rule_index.important_sets_content[position];
         for (best, bucket) in best.into_iter().zip(node_rules.iter_mut()) {
           record_matches(
             rule,
             source_order,
+            normal_sets_content,
+            important_sets_content,
             placement.layer_offset,
             layers,
             best,
@@ -1239,8 +1386,18 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     for rule in arena.nodes[i].node.tw_rules(tailwind) {
       let target = match &rule.pseudo_element {
         None => SelectorTarget::Element,
-        Some(PseudoElement::Before) => SelectorTarget::Before,
-        Some(_) => SelectorTarget::After,
+        Some(PseudoElement::Before) => {
+          if !any_before_content {
+            continue;
+          }
+          SelectorTarget::Before
+        }
+        Some(_) => {
+          if !any_after_content {
+            continue;
+          }
+          SelectorTarget::After
+        }
       };
       // A container query asks from the element's parent, or a pseudo-element's originating
       // element, as for a stylesheet rule.
@@ -1257,9 +1414,11 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
           .is_none_or(|condition| matches_selector(condition, 0, None, element, &mut element_ctx));
 
       if applies {
+        let &(source_order, sets_content) = &tw_info.order[&rule.id];
         record_tw_match(
           rule,
-          tw_order[&rule.id],
+          source_order,
+          sets_content,
           layers,
           &mut node_rules[target as usize],
         );
@@ -1508,9 +1667,12 @@ fn selector_target(selector: &Selector<SelectorImpl>) -> Option<SelectorTarget> 
 
 /// Records `rule`'s blocks in `bucket` at the specificity and scope proximity it matched with,
 /// when one of its selectors matched.
+#[allow(clippy::too_many_arguments)]
 fn record_matches<'a>(
   rule: &'a CssRule,
   source_order: usize,
+  normal_sets_content: bool,
+  important_sets_content: bool,
   layer_offset: usize,
   layers: usize,
   best_specificity: Option<(u32, u32)>,
@@ -1524,6 +1686,7 @@ fn record_matches<'a>(
   if !rule.normal_declarations.is_empty() {
     bucket.push(MatchedRule {
       important: false,
+      sets_content: normal_sets_content,
       layer_order: layer_order(layer, false, layers),
       specificity,
       proximity,
@@ -1535,6 +1698,7 @@ fn record_matches<'a>(
   if !rule.important_declarations.is_empty() {
     bucket.push(MatchedRule {
       important: true,
+      sets_content: important_sets_content,
       layer_order: layer_order(layer, true, layers),
       specificity,
       proximity,
@@ -1560,11 +1724,13 @@ fn layer_order(layer: Option<usize>, important: bool, layers: usize) -> usize {
 fn record_tw_match<'a>(
   tw_rule: &Arc<TwRule>,
   source_order: usize,
+  sets_content: bool,
   layers: usize,
   bucket: &mut Vec<MatchedRule<'a>>,
 ) {
   bucket.push(MatchedRule {
     important: tw_rule.important,
+    sets_content,
     layer_order: layer_order(Some(layers - 1), tw_rule.important, layers),
     specificity: tw_rule.specificity,
     proximity: u32::MAX,
@@ -1621,15 +1787,7 @@ fn take_pseudo_bucket<'a>(
   layers: usize,
 ) -> Option<MatchedDeclarationsView<'a>> {
   // `content` does not inherit, and its initial `normal` computes to `none` on these pseudo-elements.
-  let sets_content = rules.iter().any(|rule| {
-    rule.declarations.iter().any(|declaration| {
-      declaration
-        .affected_longhands()
-        .contains(&LonghandId::Content)
-    })
-  });
-
-  if !sets_content {
+  if !rules.iter().any(|rule| rule.sets_content) {
     rules.clear();
     return None;
   }
@@ -1638,25 +1796,53 @@ fn take_pseudo_bucket<'a>(
   Some(view)
 }
 
+struct TwRuleOrder {
+  /// Maps `rule.id` -> `(sorted_order, sets_content)`.
+  order: FxHashMap<u64, (usize, bool)>,
+  has_conditions: bool,
+  has_before_content: bool,
+  has_after_content: bool,
+}
+
 /// The places of the rules `tw` utilities in `arena` compile to, in Tailwind's sort of them: the
 /// stylesheet a render's utilities would compile to.
-fn tw_rule_order(arena: &StyleArena<'_>, tailwind: &TailwindCache) -> FxHashMap<u64, usize> {
+fn tw_rule_order(arena: &StyleArena<'_>, tailwind: &TailwindCache) -> TwRuleOrder {
   let mut rules: FxHashMap<u64, &TwRule> = FxHashMap::default();
+  let mut l1 = FxHashMap::default();
 
   for style_node in &arena.nodes {
-    for rule in style_node.node.tw_rules(tailwind) {
+    for rule in style_node.node.tw_rules_l1(tailwind, &mut l1) {
       rules.entry(rule.id).or_insert(rule);
     }
   }
 
   let mut sorted: Vec<&TwRule> = rules.into_values().collect();
-
   sort_by(&mut sorted, |left, right| left.order.cmp(&right.order));
-  sorted
-    .into_iter()
-    .enumerate()
-    .map(|(place, rule)| (rule.id, place))
-    .collect()
+
+  let mut has_conditions = false;
+  let mut has_before_content = false;
+  let mut has_after_content = false;
+  let mut order = FxHashMap::with_capacity_and_hasher(sorted.len(), Default::default());
+
+  for (place, rule) in sorted.into_iter().enumerate() {
+    has_conditions |= rule.condition.is_some();
+    let sets_content = block_sets_content(&rule.declarations);
+    if sets_content {
+      match &rule.pseudo_element {
+        Some(PseudoElement::Before) => has_before_content = true,
+        Some(_) => has_after_content = true,
+        None => {}
+      }
+    }
+    order.insert(rule.id, (place, sets_content));
+  }
+
+  TwRuleOrder {
+    order,
+    has_conditions,
+    has_before_content,
+    has_after_content,
+  }
 }
 
 /// Whether the language `lang` matches `range`, as stable Blink's `SelectorChecker` matches
@@ -1693,7 +1879,7 @@ mod tests {
   use crate::{
     context::RenderContext,
     layout::{node::Node, tree::RenderNode},
-    matching::{StyleNode, lang_matches},
+    matching::lang_matches,
     resources::font::Fonts,
     style::{SizingContext, StyleSheet},
     viewport::Viewport,
@@ -1798,18 +1984,12 @@ mod tests {
   fn candidates(css: &str, node: &Node) -> Vec<usize> {
     let stylesheet = StyleSheet::parse(css).expect("stylesheet parses");
     let index = stylesheet.rule_index();
-    let style_node = StyleNode {
-      node,
-      classes: node.classes().collect(),
-      parent: None,
-      prev_sibling: None,
-      next_sibling: None,
-      first_child: None,
-    };
+    let classes: Vec<&str> = node.classes().collect();
     let mut out = Vec::new();
 
     index.candidates(
-      &style_node,
+      node,
+      &classes,
       &index.matching_media(Viewport::default()),
       &mut out,
     );

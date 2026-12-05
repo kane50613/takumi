@@ -5,15 +5,16 @@ mod input;
 
 pub(crate) use directionality::DirectionStyle;
 
-use std::{cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
 
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use thin_vec::ThinVec;
 
 pub(crate) use self::image::is_image_reference;
-pub use self::image::resolve_image;
 #[cfg(feature = "html")]
 pub(crate) use self::image::size_attribute;
+pub use self::image::{resolve_image, resolve_image_ref};
 use cssparser::match_ignore_ascii_case;
 
 use crate::{
@@ -26,7 +27,8 @@ use crate::{
   },
   style::{
     Direction, IgnoredDeclaration, Lang, LangAttribute, Style, StyleDeclaration, TailwindValues,
-    ToCss, TwRule, tw::TailwindCache,
+    ToCss, TwRule,
+    tw::{TailwindCache, TailwindRules},
   },
   viewport::Viewport,
 };
@@ -176,14 +178,26 @@ impl TryFrom<RgbaImageData> for RgbaImage {
 }
 
 impl ImageSourceInput {
+  /// Resolve this input to an image source, borrowing from `self` or `context` when possible to
+  /// avoid cloning shared `Arc` handles across threads.
+  pub fn resolve_ref<'a>(
+    &'a self,
+    context: &'a RenderContext,
+  ) -> Result<Cow<'a, ImageSource>, ImageError> {
+    match self {
+      Self::Url(src) => resolve_image_ref(src, context),
+      Self::Buffer(data) => context
+        .cache()
+        .decode_image(data, ImageCacheMode::Auto)
+        .map(Cow::Owned),
+      Self::Rgba(raw) => Ok(Cow::Borrowed(&raw.source)),
+      Self::Loaded(source) => Ok(Cow::Borrowed(source)),
+    }
+  }
+
   /// Resolve this input to image bytes using the render context.
   pub fn resolve(&self, context: &RenderContext) -> ImageResult {
-    match self {
-      Self::Url(src) => resolve_image(src, context),
-      Self::Buffer(data) => context.cache().decode_image(data, ImageCacheMode::Auto),
-      Self::Rgba(raw) => Ok(raw.source.clone()),
-      Self::Loaded(source) => Ok(source.clone()),
-    }
+    self.resolve_ref(context).map(Cow::into_owned)
   }
 }
 
@@ -909,19 +923,52 @@ impl Node {
       .flat_map(move |tw| tw.rules(Some(cache)).iter())
   }
 
+  /// Like [`Self::tw_rules`], using a render-local L1 map to avoid repeated shared cache lookups.
+  pub(crate) fn tw_rules_l1<'n>(
+    &'n self,
+    cache: &TailwindCache,
+    l1: &mut FxHashMap<&'n str, TailwindRules>,
+  ) -> &'n [Arc<TwRule>] {
+    match &self.metadata.tw {
+      Some(tw) => tw.rules_with_l1(cache, l1),
+      None => &[],
+    }
+  }
+
   /// Whether a `tw` utility in the subtree asks a container query.
   pub(crate) fn has_tw_container_queries(&self, cache: &TailwindCache) -> bool {
-    self.tw_rules(cache).any(|rule| !rule.container.is_empty())
+    let mut l1 = FxHashMap::default();
+    self.has_tw_container_queries_inner(cache, &mut l1)
+  }
+
+  fn has_tw_container_queries_inner<'n>(
+    &'n self,
+    cache: &TailwindCache,
+    l1: &mut FxHashMap<&'n str, TailwindRules>,
+  ) -> bool {
+    self
+      .tw_rules_l1(cache, l1)
+      .iter()
+      .any(|rule| !rule.container.is_empty())
       || self.children().is_some_and(|children| {
         children
           .iter()
-          .any(|child| child.has_tw_container_queries(cache))
+          .any(|child| child.has_tw_container_queries_inner(cache, l1))
       })
   }
 
   /// Whether anything in this subtree sets `container-type`/`container-name` or uses a Tailwind
   /// container query, meaning a second layout pass might be needed after measuring containers.
   pub(crate) fn has_container_setup(&self, cache: &TailwindCache) -> bool {
+    let mut l1 = FxHashMap::default();
+    self.has_container_setup_inner(cache, &mut l1)
+  }
+
+  fn has_container_setup_inner<'n>(
+    &'n self,
+    cache: &TailwindCache,
+    l1: &mut FxHashMap<&'n str, TailwindRules>,
+  ) -> bool {
     self
       .metadata
       .style
@@ -938,12 +985,13 @@ impl Node {
         .as_deref()
         .is_some_and(|style| style.declarations.sets_container_property())
       || self
-        .tw_rules(cache)
+        .tw_rules_l1(cache, l1)
+        .iter()
         .any(|rule| !rule.container.is_empty() || rule.declarations.sets_container_property())
       || self.children().is_some_and(|children| {
         children
           .iter()
-          .any(|child| child.has_container_setup(cache))
+          .any(|child| child.has_container_setup_inner(cache, l1))
       })
   }
 }

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use cssparser::{Parser, Token, TokenSerializationType};
 use rustc_hash::FxHashMap;
 
@@ -61,7 +63,12 @@ impl TokenSequence {
       return Ok(());
     }
 
-    self.append(text, budget)?;
+    if self.text.is_empty() {
+      charge(budget, text.len())?;
+      self.text.push_str(text);
+    } else {
+      self.append(text, budget)?;
+    }
     self.last_token = if fallback {
       other.last_non_whitespace_token
     } else {
@@ -624,12 +631,52 @@ fn contains_var_references_in(input: &mut Parser<'_>) -> Result<bool, ()> {
 
   Ok(false)
 }
+/// Extracts `--ident` from a bare `var(--ident)` with no surrounding tokens, fallback, escapes,
+/// or comments.
+fn bare_var_name(specified_value: &str) -> Option<&str> {
+  let bytes = specified_value.as_bytes();
+  if bytes.len() < 7 || !bytes[..4].eq_ignore_ascii_case(b"var(") || bytes[bytes.len() - 1] != b')'
+  {
+    return None;
+  }
+  let inner =
+    specified_value[4..specified_value.len() - 1].trim_matches([' ', '\t', '\n', '\r', '\u{0C}']);
+  if inner.starts_with("--")
+    && inner
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+  {
+    Some(inner)
+  } else {
+    None
+  }
+}
+
+/// Resolves `var()` references in `specified_value`, borrowing directly from `custom_properties`
+/// without allocation or `cssparser` tokenization for a bare `var(--ident)` whose value is plain.
+pub(crate) fn resolve_var_references_cow<'a>(
+  specified_value: &str,
+  custom_properties: &'a CustomProperties,
+) -> Option<Cow<'a, str>> {
+  if let Some(name) = bare_var_name(specified_value) {
+    let raw = custom_properties.get(name)?;
+    if raw.len() <= MAX_VAR_OUTPUT_BYTES
+      && !raw
+        .bytes()
+        .any(|b| matches!(b, b'(' | b'[' | b'{' | b'\\' | b'/'))
+    {
+      return Some(Cow::Borrowed(raw));
+    }
+  }
+  let mut resolver = Resolver::new(custom_properties, None);
+  resolver.resolve_value(specified_value, 0).map(Cow::Owned)
+}
+
 pub(crate) fn resolve_var_references(
   specified_value: &str,
   custom_properties: &CustomProperties,
 ) -> Option<String> {
-  let mut resolver = Resolver::new(custom_properties, None);
-  resolver.resolve_value(specified_value, 0)
+  resolve_var_references_cow(specified_value, custom_properties).map(Cow::into_owned)
 }
 
 /// Applies a deferred declaration, reporting whether substitution produced a

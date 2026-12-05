@@ -133,9 +133,34 @@ impl<'a, 'c> LineInfo<'a, 'c> {
   ) {
   }
 
-  /// Blink's `Reset`.
+  /// Blink's `Reset`, keeping `self.results`'s heap capacity for reuse across lines.
   pub(crate) fn reset(&mut self) {
-    *self = Self::new(self.items_data, self.line_style);
+    self.results.clear();
+    self.bfc_offset = BfcOffset::default();
+    self.break_token = None;
+    #[cfg(feature = "fragmentation")]
+    self.parallel_flow_break_tokens.clear();
+    self.available_width = LayoutUnit::ZERO;
+    self.width = LayoutUnit::ZERO;
+    self.hang_width = LayoutUnit::ZERO;
+    self.text_indent = LayoutUnit::ZERO;
+    self.text_fit_scale = 1.0;
+    self.start = InlineItemTextIndex::default();
+    self.end_item_index = 0;
+    self.end_offset_for_justify = 0;
+    self.text_align = TextAlign::default();
+    self.base_direction = TextDirection::default();
+    self.is_first_formatted_line = false;
+    self.is_start_of_paragraph = false;
+    self.is_last_line = false;
+    self.has_forced_break = false;
+    self.is_block_in_inline = false;
+    self.is_empty_line = false;
+    self.has_line_even_if_empty = false;
+    self.has_overflow = false;
+    self.has_trailing_spaces = false;
+    self.needs_accurate_end_position = false;
+    self.allow_hang_for_alignment = false;
   }
 
   /// Blink's `SetLineStyle`.

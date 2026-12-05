@@ -44,7 +44,7 @@ use self::{
 pub(crate) use self::{
   stylesheets_mask::PropertyMask,
   stylesheets_values::ParsedValues,
-  stylesheets_vars::{contains_var_references, resolve_var_references},
+  stylesheets_vars::{contains_var_references, resolve_var_references, resolve_var_references_cow},
 };
 
 /// Whether a longhand declared `where inherit = true` inherits.
@@ -184,13 +184,13 @@ impl DeferredDeclaration {
     &self,
     custom_properties: &CustomProperties,
   ) -> Option<ParsedDeclarations> {
-    let resolved_value = resolve_var_references(&self.specified_value, custom_properties)?;
+    let resolved_value = resolve_var_references_cow(&self.specified_value, custom_properties)?;
 
     // A presentation attribute's substituted value parses as CSS text too, as WPT
     // svg/styling/css-var-on-length-attributes-02.svg expects.
     self
       .property
-      .parse_css_input_declarations(CssInput::Str(Cow::Owned(resolved_value)), ParseMode::Css)
+      .parse_css_input_declarations(CssInput::Str(resolved_value), ParseMode::Css)
       .ok()
   }
 
@@ -1494,16 +1494,22 @@ macro_rules! define_style {
         /// Whether a child that inherits nothing explicitly resolves the same against both, as
         /// Blink's `InheritedEqualIncludingInheritedVariables`.
         pub(crate) fn inherited_equal(&self, other: &Self) -> bool {
+          if std::ptr::eq(self, other) {
+            return true;
+          }
           self.custom_properties == other.custom_properties
             && self.lang == other.lang
             && self.lang_text == other.lang_text
-            $(&& (!$group_ty::INHERITED || self.$group == other.$group))*
+            $(&& (!$group_ty::INHERITED || Rc::ptr_eq(&self.$group, &other.$group) || self.$group == other.$group))*
         }
 
         /// Whether the values only explicit inheritance reads match, as Blink's `NonInheritedEqual`.
         pub(crate) fn non_inherited_equal(&self, other: &Self) -> bool {
+          if std::ptr::eq(self, other) {
+            return true;
+          }
           self.original_display == other.original_display
-            $(&& ($group_ty::INHERITED || self.$group == other.$group))*
+            $(&& ($group_ty::INHERITED || Rc::ptr_eq(&self.$group, &other.$group) || self.$group == other.$group))*
         }
 
         /// Builds the style of an anonymous block box generated inside `parent`,

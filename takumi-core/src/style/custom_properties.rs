@@ -170,16 +170,25 @@ impl CustomProperties {
   /// A copy with each registered value computed against `sizing`, if any changes.
   /// <https://drafts.css-houdini.org/css-properties-values-api-1/#calculation-of-computed-values>
   pub(crate) fn with_computed_values(&self, sizing: &SizingContext) -> Option<Self> {
+    if self.inherited.is_empty() && self.non_inherited.is_empty() {
+      return None;
+    }
     let registrations = self.registrations.as_ref()?;
     let mut computed: Option<Self> = None;
 
-    for rule in registrations
-      .values()
-      .filter(|rule| rule.syntax != PropertySyntax::Universal)
-    {
-      let Some(value) = self.get(&rule.name) else {
+    // Registered `initial-value`s are already validated as computationally independent and
+    // normalized at `@property` parse time, so only explicitly stored entries can change with
+    // `sizing`.
+    for (name, value) in self.inherited.iter().chain(self.non_inherited.iter()) {
+      let Some(value) = value.as_deref() else {
         continue;
       };
+      let Some(rule) = registrations.get(name) else {
+        continue;
+      };
+      if rule.syntax == PropertySyntax::Universal {
+        continue;
+      }
       let Some(computed_value) = rule.syntax.compute(value, Some(sizing)) else {
         continue;
       };
@@ -213,12 +222,16 @@ impl CustomProperties {
       }) {
         continue;
       }
-      if let Some(computed) = value.and_then(|value| rule.syntax.compute(value, None)) {
-        self.set(name.clone(), computed);
+      if rule.syntax == PropertySyntax::Universal {
+        if value.is_none() {
+          self.remove(name);
+        }
         continue;
       }
-      if rule.syntax == PropertySyntax::Universal {
-        self.remove(name);
+      if let Some(computed) = value.and_then(|value| rule.syntax.compute(value, None)) {
+        if Some(computed.as_str()) != value {
+          self.set(name.clone(), computed);
+        }
         continue;
       }
 

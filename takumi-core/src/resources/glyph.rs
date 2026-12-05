@@ -236,7 +236,7 @@ impl ResolvedGlyph {
   }
 
   /// Ink extents from the pen origin in device pixels, never smaller than the ink.
-  pub(crate) fn ink_extents(&self) -> InkExtents {
+  pub fn ink_extents(&self) -> InkExtents {
     match self {
       Self::Bitmap(bitmap) => {
         let placement = bitmap.placement;

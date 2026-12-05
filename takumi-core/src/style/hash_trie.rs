@@ -8,6 +8,7 @@ use std::{
 };
 
 use rustc_hash::FxBuildHasher;
+use smallvec::{SmallVec, smallvec};
 
 /// The hash bits each level of the trie consumes.
 const BITS: u32 = 4;
@@ -22,9 +23,12 @@ pub(crate) struct HashTrie<K, V> {
 
 #[derive(Debug, Clone)]
 enum Node<K, V> {
-  Branch([Option<Arc<Node<K, V>>>; WIDTH]),
+  Branch {
+    bitmap: u16,
+    children: Box<[Arc<Node<K, V>>]>,
+  },
   /// The entries whose keys hash alike, usually one.
-  Leaf(u64, Vec<(K, V)>),
+  Leaf(u64, SmallVec<[(K, V); 1]>),
 }
 
 impl<K, V> Default for HashTrie<K, V> {
@@ -43,6 +47,10 @@ fn slot(hash: u64, depth: u32) -> usize {
 }
 
 impl<K: Clone + Eq + Hash, V: Clone> HashTrie<K, V> {
+  pub(crate) fn is_empty(&self) -> bool {
+    self.len == 0
+  }
+
   pub(crate) fn get<Q>(&self, key: &Q) -> Option<&V>
   where
     K: Borrow<Q>,
@@ -54,8 +62,13 @@ impl<K: Clone + Eq + Hash, V: Clone> HashTrie<K, V> {
 
     loop {
       match node {
-        Node::Branch(slots) => {
-          node = slots[slot(hash, depth)].as_deref()?;
+        Node::Branch { bitmap, children } => {
+          let bit = 1u16 << slot(hash, depth);
+          if bitmap & bit == 0 {
+            return None;
+          }
+          let index = (bitmap & (bit - 1)).count_ones() as usize;
+          node = &children[index];
           depth += 1;
         }
         Node::Leaf(leaf_hash, entries) => {
@@ -99,7 +112,7 @@ impl<K: Clone + Eq + Hash, V: Clone> HashTrie<K, V> {
           return Some((key, value));
         }
         match pending.pop()? {
-          Node::Branch(slots) => pending.extend(slots.iter().flatten().map(Arc::as_ref)),
+          Node::Branch { children, .. } => pending.extend(children.iter().map(Arc::as_ref)),
           Node::Leaf(_, leaf) => entries = leaf.iter(),
         }
       }
@@ -117,14 +130,37 @@ fn insert<K: Clone + Eq, V: Clone>(
   depth: u32,
 ) -> bool {
   let Some(node) = node else {
-    *node = Some(Arc::new(Node::Leaf(hash, vec![(key, value)])));
+    *node = Some(Arc::new(Node::Leaf(hash, smallvec![(key, value)])));
     return true;
   };
+  insert_node(node, hash, key, value, depth)
+}
 
+fn insert_node<K: Clone + Eq, V: Clone>(
+  node: &mut Arc<Node<K, V>>,
+  hash: u64,
+  key: K,
+  value: V,
+  depth: u32,
+) -> bool {
   let node = Arc::make_mut(node);
 
   match node {
-    Node::Branch(slots) => insert(&mut slots[slot(hash, depth)], hash, key, value, depth + 1),
+    Node::Branch { bitmap, children } => {
+      let bit = 1u16 << slot(hash, depth);
+      let index = (*bitmap & (bit - 1)).count_ones() as usize;
+      if *bitmap & bit != 0 {
+        return insert_node(&mut children[index], hash, key, value, depth + 1);
+      }
+      let new_leaf = Arc::new(Node::Leaf(hash, smallvec![(key, value)]));
+      let mut next = Vec::with_capacity(children.len() + 1);
+      next.extend_from_slice(&children[..index]);
+      next.push(new_leaf);
+      next.extend_from_slice(&children[index..]);
+      *bitmap |= bit;
+      *children = next.into_boxed_slice();
+      true
+    }
     Node::Leaf(leaf_hash, entries) if *leaf_hash == hash => {
       if let Some(entry) = entries.iter_mut().find(|(entry, _)| *entry == key) {
         entry.1 = value;
@@ -135,15 +171,32 @@ fn insert<K: Clone + Eq, V: Clone>(
     }
     // Another hash: the leaf moves a level down, under a branch both keys share.
     Node::Leaf(leaf_hash, entries) => {
-      let mut slots: [Option<Arc<Node<K, V>>>; WIDTH] = Default::default();
+      let old_hash = *leaf_hash;
+      let old_slot = slot(old_hash, depth);
+      let new_slot = slot(hash, depth);
+      let old_leaf = Arc::new(Node::Leaf(old_hash, std::mem::take(entries)));
 
-      slots[slot(*leaf_hash, depth)] =
-        Some(Arc::new(Node::Leaf(*leaf_hash, std::mem::take(entries))));
-
-      let added = insert(&mut slots[slot(hash, depth)], hash, key, value, depth + 1);
-
-      *node = Node::Branch(slots);
-      added
+      if old_slot == new_slot {
+        let mut child = old_leaf;
+        let added = insert_node(&mut child, hash, key, value, depth + 1);
+        *node = Node::Branch {
+          bitmap: 1u16 << old_slot,
+          children: Box::new([child]),
+        };
+        added
+      } else {
+        let new_leaf = Arc::new(Node::Leaf(hash, smallvec![(key, value)]));
+        let children: Box<[Arc<Node<K, V>>]> = if old_slot < new_slot {
+          Box::new([old_leaf, new_leaf])
+        } else {
+          Box::new([new_leaf, old_leaf])
+        };
+        *node = Node::Branch {
+          bitmap: (1u16 << old_slot) | (1u16 << new_slot),
+          children,
+        };
+        true
+      }
     }
   }
 }
@@ -164,17 +217,33 @@ where
         return None;
       }
     }
-    Node::Branch(slots) => {
-      slots[slot(hash, depth)].as_ref()?;
+    Node::Branch { bitmap, .. } => {
+      let bit = 1u16 << slot(hash, depth);
+      if bitmap & bit == 0 {
+        return None;
+      }
     }
   }
 
   let removed = match Arc::make_mut(node.as_mut()?) {
-    Node::Branch(slots) => {
-      let removed = remove(&mut slots[slot(hash, depth)], hash, key, depth + 1)?;
-
-      if slots.iter().all(Option::is_none) {
-        *node = None;
+    Node::Branch { bitmap, children } => {
+      let bit = 1u16 << slot(hash, depth);
+      let index = (*bitmap & (bit - 1)).count_ones() as usize;
+      let mut slot_opt = Some(Arc::clone(&children[index]));
+      let removed = remove(&mut slot_opt, hash, key, depth + 1)?;
+      match slot_opt {
+        Some(updated) => children[index] = updated,
+        None => {
+          *bitmap &= !bit;
+          if *bitmap == 0 {
+            *node = None;
+          } else {
+            let mut next = Vec::with_capacity(children.len() - 1);
+            next.extend_from_slice(&children[..index]);
+            next.extend_from_slice(&children[index + 1..]);
+            *children = next.into_boxed_slice();
+          }
+        }
       }
       return Some(removed);
     }

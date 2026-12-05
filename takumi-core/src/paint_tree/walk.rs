@@ -680,6 +680,7 @@ impl Walker {
       return;
     }
 
+    let mut cluster_units = Vec::new();
     let text_runs = runs
       .iter()
       .map(|run| {
@@ -707,7 +708,7 @@ impl Walker {
           glyphs: shaped
             .glyphs
             .iter()
-            .zip(run.glyph_clusters(text, spans))
+            .zip(run.glyph_clusters(text, spans, &mut cluster_units))
             .map(|(glyph, cluster)| PaintGlyph {
               id: glyph.id,
               x: glyph.x - shaped.offset,
