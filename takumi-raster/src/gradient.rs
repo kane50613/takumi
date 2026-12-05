@@ -609,13 +609,15 @@ impl Intervals {
   fn shade_defined(&self, ts: &[f32], out: &mut [[u8; 4]]) {
     match self.starts.as_slice() {
       [_, s1, s2] => {
-        let [f0, f1, f2] = [self.factors[0], self.factors[1], self.factors[2]];
+        let f1 = self.factors[1];
         let [b0, b1, b2] = [self.biases[0], self.biases[1], self.biases[2]];
         let c0 = premultiplied(b0);
         let c2 = premultiplied(b2);
         let (s1, s2) = (*s1, *s2);
         for (pixel, &t) in out.iter_mut().zip(ts) {
-          *pixel = if t < s1 {
+          *pixel = if !t.is_finite() {
+            premultiplied(self.color_at(t))
+          } else if t < s1 {
             c0
           } else if t >= s2 {
             c2
@@ -628,8 +630,6 @@ impl Intervals {
             ])
           };
         }
-        let _ = f0;
-        let _ = f2;
       }
       [_, s1, s2, s3] => {
         let [f1, f2] = [self.factors[1], self.factors[2]];
@@ -643,7 +643,9 @@ impl Intervals {
         let c3 = premultiplied(b3);
         let (s1, s2, s3) = (*s1, *s2, *s3);
         for (pixel, &t) in out.iter_mut().zip(ts) {
-          *pixel = if t < s1 {
+          *pixel = if !t.is_finite() {
+            premultiplied(self.color_at(t))
+          } else if t < s1 {
             c0
           } else if t < s2 {
             premultiplied([
@@ -940,6 +942,44 @@ mod tests {
             "{shape:?} at ({x}, {y}): {a:?} against {b:?}"
           );
         }
+      }
+    }
+  }
+
+  #[test]
+  fn shade_defined_matches_generic_color_at_including_non_finite_t() {
+    let ts = [
+      f32::NAN,
+      f32::INFINITY,
+      f32::NEG_INFINITY,
+      -0.25,
+      0.0,
+      0.25,
+      0.5,
+      0.75,
+      1.0,
+      1.5,
+    ];
+    let stop_sets: [&[GradientStop]; 2] = [
+      &[stop(0.0, RED), stop(1.0, BLUE)],
+      &[
+        stop(0.0, RED),
+        stop(0.4, [0.0, 1.0, 0.0, 0.5]),
+        stop(1.0, BLUE),
+      ],
+    ];
+
+    for stops in stop_sets {
+      let intervals = Intervals::new(stops);
+      let mut shaded = [[0u8; 4]; 10];
+      intervals.shade_defined(&ts, &mut shaded);
+      for (i, &t) in ts.iter().enumerate() {
+        assert_eq!(
+          shaded[i],
+          premultiplied(intervals.color_at(t)),
+          "mismatch for {} stops at t={t}",
+          stops.len()
+        );
       }
     }
   }

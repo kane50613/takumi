@@ -13,10 +13,8 @@ use takumi_core::{
   },
 };
 
-#[cfg(feature = "rayon")]
-use super::MASK_RUN;
 use super::{
-  MaskView,
+  MASK_RUN, MaskView,
   blit::{OverlayBounds, blend_row_masked, blit_rows},
 };
 
@@ -455,6 +453,64 @@ fn blend_masked_chunk(
   );
 }
 
+#[inline(always)]
+fn trimmed_covered(
+  mask_view: MaskView<'_>,
+  dest_y: i32,
+  x_min: i32,
+  span: usize,
+) -> (usize, &[u8]) {
+  let (first, alphas) = mask_view.row(dest_y, x_min).covered(span);
+  let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
+  let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
+  let leading = runs.iter().take_while(is_clear).count();
+  let start = leading * MASK_RUN;
+  let end = if tail.iter().any(|&alpha| alpha != 0) {
+    alphas.len()
+  } else {
+    (runs.len() - runs[leading..].iter().rev().take_while(is_clear).count()) * MASK_RUN
+  };
+  if start >= end {
+    (0, &[])
+  } else {
+    (first + start, &alphas[start..end])
+  }
+}
+
+#[inline(always)]
+fn blend_oblique_masked_row(
+  dst: &mut [[u8; 4]],
+  alphas: &[u8],
+  mut projection: f32,
+  gradient: &LinearGradientTile,
+  mode: BlendMode,
+  buf: &mut [[u8; 4]],
+) {
+  let lut = gradient.lut.colors();
+  let max_index = (lut.len() - 1) as u32;
+  let mut off = 0usize;
+  while off < alphas.len() {
+    let n = (alphas.len() - off).min(buf.len());
+    for slot in &mut buf[..n] {
+      let index = simd::scalar::lut_index(
+        projection,
+        gradient.axis_length,
+        gradient.position_to_lut_scale,
+        max_index,
+      );
+      *slot = lut[index as usize];
+      projection += gradient.dir_x;
+    }
+    blend_row_masked(
+      &mut dst[off..off + n],
+      &buf[..n],
+      &alphas[off..off + n],
+      mode,
+    );
+    off += n;
+  }
+}
+
 fn overlay_linear_gradient_masked(
   pixmap: &mut PixmapMut<'_>,
   gradient: &LinearGradientTile,
@@ -514,18 +570,16 @@ fn overlay_linear_gradient_masked(
         let mut row_buf = Vec::new();
         for (r, dst_full) in rows_slice.chunks_exact_mut(row_pixels).enumerate() {
           let dest_y = bounds.y_min + r as i32;
-          let mask_row = mask_view.row(dest_y, bounds.x_min);
-          if mask_row.is_empty() {
+          let (first, alphas) = trimmed_covered(mask_view, dest_y, bounds.x_min, span);
+          if alphas.is_empty() {
             continue;
           }
           let src_y = (dest_y - bounds.offset_y) as usize;
           let color = fast_path.axis_samples[src_y];
-          let (first, alphas) = mask_row.covered(span);
           if row_buf.len() < alphas.len() {
-            row_buf.resize(alphas.len(), color);
-          } else {
-            row_buf[..alphas.len()].fill(color);
+            row_buf.resize(alphas.len(), [0; 4]);
           }
+          row_buf[..alphas.len()].fill(color);
           blend_row_masked(
             &mut dst_full[x_min + first..x_min + first + alphas.len()],
             &row_buf[..alphas.len()],
@@ -539,10 +593,11 @@ fn overlay_linear_gradient_masked(
   }
 
   let max_index = (lut.len() - 1) as u32;
-  let src_x_start = (bounds.x_min - bounds.offset_x) as f32 + 0.5;
-  let row_projection = |dest_y: i32| {
+  let src_x_base = bounds.x_min - bounds.offset_x;
+  let row_projection = |dest_y: i32, col: usize| {
+    let src_x = (src_x_base + col as i32) as f32 + 0.5;
     let src_y = (dest_y - bounds.offset_y) as f32 + 0.5;
-    src_x_start * gradient.dir_x + src_y * gradient.dir_y + gradient.projection_bias
+    src_x * gradient.dir_x + src_y * gradient.dir_y + gradient.projection_bias
   };
   let direct_opaque_ok = gradient.fully_opaque && mode == BlendMode::Normal;
   const CHUNK: usize = 64;
@@ -554,11 +609,12 @@ fn overlay_linear_gradient_masked(
 
   while row_idx + ROW_LANES <= total_rows {
     let dest_y = bounds.y_min + row_idx as i32;
-    let (f0, a0) = mask_view.row(dest_y, bounds.x_min).covered(span);
-    let (f1, a1) = mask_view.row(dest_y + 1, bounds.x_min).covered(span);
-    let (f2, a2) = mask_view.row(dest_y + 2, bounds.x_min).covered(span);
-    let (f3, a3) = mask_view.row(dest_y + 3, bounds.x_min).covered(span);
-    if a0.is_empty() && a1.is_empty() && a2.is_empty() && a3.is_empty() {
+    let (f0, a0) = trimmed_covered(mask_view, dest_y, bounds.x_min, span);
+    let (f1, a1) = trimmed_covered(mask_view, dest_y + 1, bounds.x_min, span);
+    let (f2, a2) = trimmed_covered(mask_view, dest_y + 2, bounds.x_min, span);
+    let (f3, a3) = trimmed_covered(mask_view, dest_y + 3, bounds.x_min, span);
+    let covered_total = a0.len() + a1.len() + a2.len() + a3.len();
+    if covered_total == 0 {
       row_idx += ROW_LANES;
       continue;
     }
@@ -572,12 +628,47 @@ fn overlay_linear_gradient_masked(
     let r2 = &mut r2[x_min..x_min + span];
     let r3 = &mut r3[x_min..x_min + span];
 
-    let mut projections: [f32; ROW_LANES] =
-      std::array::from_fn(|lane| row_projection(dest_y + lane as i32));
-    let mut col = 0usize;
+    let mut col_start = span;
+    let mut col_end = 0usize;
+    for (first, alphas) in [(f0, a0), (f1, a1), (f2, a2), (f3, a3)] {
+      if !alphas.is_empty() {
+        col_start = col_start.min(first);
+        col_end = col_end.max(first + alphas.len());
+      }
+    }
 
-    while col < span {
-      let n = (span - col).min(CHUNK);
+    // Route sparse 4-row bands through per-row covered spans so uncovered columns are not sampled.
+    if ROW_LANES * (col_end - col_start) > 2 * covered_total {
+      for (lane, (dst, (first, alphas))) in [
+        (r0, (f0, a0)),
+        (r1, (f1, a1)),
+        (r2, (f2, a2)),
+        (r3, (f3, a3)),
+      ]
+      .into_iter()
+      .enumerate()
+      {
+        if !alphas.is_empty() {
+          blend_oblique_masked_row(
+            &mut dst[first..first + alphas.len()],
+            alphas,
+            row_projection(dest_y + lane as i32, first),
+            gradient,
+            mode,
+            &mut c0,
+          );
+        }
+      }
+      row_idx += ROW_LANES;
+      continue;
+    }
+
+    let mut projections: [f32; ROW_LANES] =
+      std::array::from_fn(|lane| row_projection(dest_y + lane as i32, col_start));
+    let mut col = col_start;
+
+    while col < col_end {
+      let n = (col_end - col).min(CHUNK);
       if direct_opaque_ok
         && mask_chunk_all_opaque(f0, a0, col, n)
         && mask_chunk_all_opaque(f1, a1, col, n)
@@ -633,28 +724,19 @@ fn overlay_linear_gradient_masked(
 
   for r in row_idx..total_rows {
     let dest_y = bounds.y_min + r as i32;
-    let (first, alphas) = mask_view.row(dest_y, bounds.x_min).covered(span);
+    let (first, alphas) = trimmed_covered(mask_view, dest_y, bounds.x_min, span);
     if alphas.is_empty() {
       continue;
     }
     let dst = &mut rows_slice[r * row_pixels + x_min..r * row_pixels + x_min + span];
-    let mut projection = row_projection(dest_y);
-    let mut col = 0usize;
-    while col < span {
-      let n = (span - col).min(CHUNK);
-      for slot in &mut c0[..n] {
-        let index = simd::scalar::lut_index(
-          projection,
-          gradient.axis_length,
-          gradient.position_to_lut_scale,
-          max_index,
-        );
-        *slot = lut[index as usize];
-        projection += gradient.dir_x;
-      }
-      blend_masked_chunk(dst, &c0[..n], col, first, alphas, mode);
-      col += n;
-    }
+    blend_oblique_masked_row(
+      &mut dst[first..first + alphas.len()],
+      alphas,
+      row_projection(dest_y, first),
+      gradient,
+      mode,
+      &mut c0,
+    );
   }
 
   true
@@ -731,6 +813,14 @@ impl RadialDx2Stepper {
   }
 
   #[inline(always)]
+  fn advance(&mut self, steps: usize) {
+    for _ in 0..steps {
+      self.dx2 += self.dx2_step;
+      self.dx2_step += self.dx2_step_delta;
+    }
+  }
+
+  #[inline(always)]
   fn next(&mut self) -> f32 {
     let value = self.dx2;
     self.dx2 += self.dx2_step;
@@ -775,7 +865,8 @@ fn fill_radial_row_undithered(
     let center = &mut out[left_pixels..left_pixels + center_pixels];
     let dy = (src_y as f32 + 0.5 - gradient.cy) * gradient.inv_radius_y;
     let dy2 = dy * dy;
-    let mut stepper = RadialDx2Stepper::new(gradient, active_x_start);
+    let mut stepper = RadialDx2Stepper::new(gradient, src_x_start);
+    stepper.advance(left_pixels);
     let (chunks, tail) = center.as_chunks_mut::<4>();
     for chunk in chunks {
       let [i0, i1, i2, i3] = simd::radial_lut_indices(
@@ -1996,6 +2087,73 @@ mod tests {
       },
       Point { x: 4.0, y: 3.0 },
     )?;
+    Ok(())
+  }
+
+  #[test]
+  fn vertical_masked_linear_gradient_matches_generic_when_mask_widens() -> Result<()> {
+    let gradient = LinearGradient::from_css_str("linear-gradient(to bottom, red, blue)")?;
+    let global_context = Fonts::default();
+    let render_context = RenderContext::builder()
+      .fonts(global_context.snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::new((32, 16)))
+          .build(),
+      )
+      .build();
+    let tile = LinearGradientTile::new(
+      &gradient,
+      32,
+      16,
+      &render_context.sizing,
+      render_context.current_color,
+      false,
+    );
+
+    // Mask widens from 1 pixel on row 0 to 16 pixels on row 15 so `row_buf` grows on every row.
+    let mut mask = vec![0u8; 32 * 16];
+    for y in 0..16usize {
+      let width = y + 1;
+      for x in 0..width {
+        mask[y * 32 + x] = 255;
+      }
+    }
+    let mask_view = MaskView {
+      data: &mask,
+      size: Size {
+        width: 32,
+        height: 16,
+      },
+      origin: Point { x: 0, y: 0 },
+      canvas_origin: Point { x: 0, y: 0 },
+    };
+
+    let mut fast = crate::pixmap::Pixmap::new(Size {
+      width: 32,
+      height: 16,
+    })
+    .unwrap();
+    let mut generic = crate::pixmap::Pixmap::new(Size {
+      width: 32,
+      height: 16,
+    })
+    .unwrap();
+    overlay_linear_gradient_tile(
+      &mut fast.as_mut(),
+      &tile,
+      Point { x: 0.0, y: 0.0 },
+      BlendMode::Normal,
+      Some(mask_view),
+    );
+    overlay_gradient_tile(
+      &mut generic.as_mut(),
+      &tile,
+      Point { x: 0.0, y: 0.0 },
+      BlendMode::Normal,
+      Some(mask_view),
+    );
+    assert_eq!(fast.data(), generic.data());
     Ok(())
   }
 }

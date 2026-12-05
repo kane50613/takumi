@@ -4,6 +4,7 @@
 //! slopes, so no supersampling is involved.
 
 use crate::style::FillRule;
+use smallvec::SmallVec;
 use takumi_core::{geometry::Rect, path::Path};
 
 use super::{
@@ -126,8 +127,8 @@ fn compute_alpha_below_line(alphas: &mut [u8], l: Fixed, r: Fixed, dy: Fixed, fu
 struct Target<'a> {
   additive: Additive,
   coverage: &'a mut Coverage,
-  alphas: Vec<u8>,
-  temp: Vec<u8>,
+  alphas: SmallVec<[u8; 32]>,
+  temp: SmallVec<[u8; 32]>,
 }
 
 impl Target<'_> {
@@ -1127,8 +1128,8 @@ pub(super) fn fill_path(
   let mut target = Target {
     additive,
     coverage,
-    alphas: Vec::new(),
-    temp: Vec::new(),
+    alphas: SmallVec::new(),
+    temp: SmallVec::new(),
   };
 
   fill_edges(

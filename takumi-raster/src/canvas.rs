@@ -11,7 +11,7 @@ use std::{
   hash::{BuildHasherDefault, Hasher},
   io,
   mem::{replace, take},
-  sync::Arc,
+  sync::{Arc, Weak},
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
@@ -159,8 +159,9 @@ pub(crate) struct Canvas {
   constraint_mask_stack: Vec<MaskStackEntry>,
   /// Reusable offscreen pixmaps so consecutive layers avoid OS mmap/munmap page faults.
   offscreen_pool: Vec<Pixmap>,
-  /// Per-render L1 mask cache avoiding shared pool locks and Arc refcount bouncing on repeated glyphs.
-  mask_l1: HashMap<u64, CoverageMask<Arc<Vec<u8>>>, BuildHasherDefault<IdentityHasher>>,
+  /// Per-render L1 weak mask cache avoiding shared pool locks and `Arc` refcount bouncing on
+  /// repeated glyphs without retaining alpha bytes past the shared cache's `max_bytes` pool.
+  mask_l1: HashMap<u64, (Placement, Weak<Vec<u8>>), BuildHasherDefault<IdentityHasher>>,
   /// The cache of the render painting it, which keeps its glyph and shape masks.
   cache: Cache,
 }
@@ -243,9 +244,25 @@ impl Canvas {
 
   fn recycle_offscreen(&mut self, pixmap: Pixmap) {
     const MAX_POOLED_OFFSCREENS: usize = 2;
-    if self.offscreen_pool.len() < MAX_POOLED_OFFSCREENS {
-      self.offscreen_pool.push(pixmap);
+    const MAX_POOLED_OFFSCREEN_BYTES: usize = 16 << 20;
+
+    let bytes = pixmap.data().len();
+    if bytes > MAX_POOLED_OFFSCREEN_BYTES {
+      return;
     }
+
+    let mut pooled_bytes: usize = self.offscreen_pool.iter().map(|p| p.data().len()).sum();
+    while self.offscreen_pool.len() >= MAX_POOLED_OFFSCREENS
+      || pooled_bytes.saturating_add(bytes) > MAX_POOLED_OFFSCREEN_BYTES
+    {
+      if self.offscreen_pool.is_empty() {
+        return;
+      }
+      let evicted = self.offscreen_pool.remove(0);
+      pooled_bytes -= evicted.data().len();
+    }
+
+    self.offscreen_pool.push(pixmap);
   }
 
   /// Keeps the output clip on the parent device, as Skia's `internalSaveLayer` does.
@@ -493,9 +510,9 @@ impl Canvas {
     });
   }
 
-  /// Draws a mask keyed by `key` through the per-render L1 cache backed by the shared glyph cache,
-  /// borrowing the mask alpha in place so repeated glyphs avoid both pool locks and `Arc` refcount
-  /// traffic across threads.
+  /// Draws a mask keyed by `key` through the per-render weak L1 cache backed by the shared glyph
+  /// cache, avoiding shared-pool lock contention on repeated glyphs while letting the shared
+  /// `max_bytes` pool evict masks freely.
   pub(crate) fn draw_cached_mask(
     &mut self,
     key: u64,
@@ -505,17 +522,22 @@ impl Canvas {
     render: impl Fn() -> CoverageMask,
   ) {
     let glyphs = self.cache.glyphs();
-    let mask = if let Some(entry) = self.mask_l1.get(&key) {
+    let mask = if let Some((placement, weak)) = self.mask_l1.get(&key)
+      && let Some(alpha) = weak.upgrade()
+    {
       glyphs.record_hit();
-      entry
+      CoverageMask {
+        alpha,
+        placement: *placement,
+      }
     } else {
       let fresh = glyphs.glyph_mask(key, render);
-      if !glyphs.keeps() {
-        let placement = fresh.placement.translate(offset.0, offset.1);
-        self.draw_mask(&fresh.alpha, placement, color, mode);
-        return;
+      if glyphs.keeps() {
+        self
+          .mask_l1
+          .insert(key, (fresh.placement, Arc::downgrade(&fresh.alpha)));
       }
-      self.mask_l1.entry(key).or_insert(fresh)
+      fresh
     };
     let placement = Placement {
       left: mask.placement.left + offset.0 - self.origin.x,

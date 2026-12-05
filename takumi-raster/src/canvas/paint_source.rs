@@ -746,8 +746,16 @@ fn interpolate_box(
   )
 }
 
+/// Maximum interior rows summed in `u32` without overflow (`u32::MAX / 255`).
+const MAX_U32_BOX_TAPS: u32 = u32::MAX / u8::MAX as u32;
+
 /// One axis of a box filter: the source span a destination pixel covers, casts included, so
 /// every sampler matches byte for byte.
+///
+/// Approximate: Chromium/Skia minifies bitmaps through mipmaps (`SkMipmap`) and linear/cubic
+/// resampling, whereas Takumi uses a separable vertical-then-horizontal box average. Factoring
+/// the 2D box integral into exact integer interior vertical sums followed by horizontal weighting
+/// can differ by at most 1 LSB from a naive 2D `f32` sum on values near a half-integer boundary.
 #[derive(Clone, Copy)]
 pub(crate) struct BoxAxis {
   low: f32,
@@ -845,7 +853,7 @@ impl BoxAxis {
       let top_row = &pixels[self.start as usize * stride + min_x as usize..][..span_w];
       let bot_row = &pixels[mid_end as usize * stride + min_x as usize..][..span_w];
       combine_two_rgba_rows_to_f32(top_row, first_wy, bot_row, last_wy, vert);
-    } else {
+    } else if mid_end - mid_start <= MAX_U32_BOX_TAPS {
       let int_sum = &mut scratch.box_int;
       int_sum.clear();
       int_sum.resize(span_w, [0u32; 4]);
@@ -858,6 +866,28 @@ impl BoxAxis {
       let top_row = &pixels[self.start as usize * stride + min_x as usize..][..span_w];
       let bot_row = &pixels[mid_end as usize * stride + min_x as usize..][..span_w];
       finalize_vertical_box_rows(int_sum, top_row, first_wy, bot_row, last_wy, vert);
+    } else {
+      let mut wide_sum = vec![[0u64; 4]; span_w];
+      for sy in mid_start..mid_end {
+        let src_row = &pixels[sy as usize * stride + min_x as usize..][..span_w];
+        for (dst, px) in wide_sum.iter_mut().zip(src_row) {
+          dst[0] += u64::from(px[0]);
+          dst[1] += u64::from(px[1]);
+          dst[2] += u64::from(px[2]);
+          dst[3] += u64::from(px[3]);
+        }
+      }
+
+      let top_row = &pixels[self.start as usize * stride + min_x as usize..][..span_w];
+      let bot_row = &pixels[mid_end as usize * stride + min_x as usize..][..span_w];
+      for (((dst, mid), t), b) in vert.iter_mut().zip(&wide_sum).zip(top_row).zip(bot_row) {
+        *dst = [
+          (mid[0] as f32 + f32::from(t[0]) * first_wy) + f32::from(b[0]) * last_wy,
+          (mid[1] as f32 + f32::from(t[1]) * first_wy) + f32::from(b[1]) * last_wy,
+          (mid[2] as f32 + f32::from(t[2]) * first_wy) + f32::from(b[2]) * last_wy,
+          (mid[3] as f32 + f32::from(t[3]) * first_wy) + f32::from(b[3]) * last_wy,
+        ];
+      }
     }
 
     for (dst, col) in out[..len].iter_mut().zip(&columns[..len]) {
@@ -1177,7 +1207,7 @@ fn box_average(
         f32::from(t[2]) * first_wy + f32::from(b[2]) * last_wy,
         f32::from(t[3]) * first_wy + f32::from(b[3]) * last_wy,
       ]
-    } else {
+    } else if mid_end - mid_start <= MAX_U32_BOX_TAPS {
       let mut mid = [0u32; 4];
       for sy in mid_start..mid_end {
         let p = pixel(sx, sy);
@@ -1185,6 +1215,23 @@ fn box_average(
         mid[1] += u32::from(p[1]);
         mid[2] += u32::from(p[2]);
         mid[3] += u32::from(p[3]);
+      }
+      let t = pixel(sx, rows.start);
+      let b = pixel(sx, mid_end);
+      [
+        (mid[0] as f32 + f32::from(t[0]) * first_wy) + f32::from(b[0]) * last_wy,
+        (mid[1] as f32 + f32::from(t[1]) * first_wy) + f32::from(b[1]) * last_wy,
+        (mid[2] as f32 + f32::from(t[2]) * first_wy) + f32::from(b[2]) * last_wy,
+        (mid[3] as f32 + f32::from(t[3]) * first_wy) + f32::from(b[3]) * last_wy,
+      ]
+    } else {
+      let mut mid = [0u64; 4];
+      for sy in mid_start..mid_end {
+        let p = pixel(sx, sy);
+        mid[0] += u64::from(p[0]);
+        mid[1] += u64::from(p[1]);
+        mid[2] += u64::from(p[2]);
+        mid[3] += u64::from(p[3]);
       }
       let t = pixel(sx, rows.start);
       let b = pixel(sx, mid_end);

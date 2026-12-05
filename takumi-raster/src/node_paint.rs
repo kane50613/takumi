@@ -1024,9 +1024,14 @@ pub(crate) fn draw_background(
 
       if border_radius.is_zero() && layers.iter().all(TileLayer::blits) {
         blit_background_tiles(&layers, background.border_box(), context, canvas);
-      } else if let Some(layer) =
-        single_direct_layer(&layers, background.border_box(), offset, size, canvas)
-      {
+      } else if let Some(layer) = single_direct_layer(
+        &layers,
+        background.border_box(),
+        offset,
+        size,
+        context.transform,
+        canvas,
+      ) {
         let transform = context.transform * Affine::translation(layer.x, layer.y);
         canvas.overlay_image(
           layer.tile,
@@ -1261,6 +1266,7 @@ fn single_direct_layer<'a>(
   area: Rect<f32>,
   offset: Point<f32>,
   size: Size<u32>,
+  context_transform: Affine,
   canvas: &Canvas,
 ) -> Option<DirectLayer<'a>> {
   let [layer] = layers else {
@@ -1291,6 +1297,23 @@ fn single_direct_layer<'a>(
     || layer.tile.dimensions() != (size.width, size.height)
   {
     return None;
+  }
+
+  // Minified bitmaps only avoid per-pixel box sampling when the overlay can take the whole-pixel
+  // translation row path; otherwise materialize the downscaled tile once via `rasterize_layers`.
+  if let BackgroundTile::SampledBitmap {
+    source,
+    width,
+    height,
+    algo,
+  } = &layer.tile
+    && !matches!(algo, ImageScalingAlgorithm::Pixelated)
+    && (source.width() > *width || source.height() > *height)
+  {
+    let transform = context_transform * Affine::translation(x, y);
+    if !(transform.only_translation() && transform.x.fract() == 0.0 && transform.y.fract() == 0.0) {
+      return None;
+    }
   }
 
   Some(DirectLayer {

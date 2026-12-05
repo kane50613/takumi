@@ -217,15 +217,30 @@ impl Noise {
       }
 
       let fx = floor_x as i32;
-      let fy = floor_y as i32;
       let cx = ceil_x as i32;
-      let cy = ceil_y as i32;
       let lx = self.lattice[(fx as u32 & 0xFF) as usize];
       let ly = self.lattice[(cx as u32 & 0xFF) as usize];
-      let c0 = lx.wrapping_add(fy as u8) as usize;
-      let c1 = ly.wrapping_add(fy as u8) as usize;
-      let c2 = lx.wrapping_add(cy as u8) as usize;
-      let c3 = ly.wrapping_add(cy as u8) as usize;
+      // For `|floor_y| <= 2^24 - 256`, `f32::from(lx) + floor_y` and `+ ceil_y` are exact integers
+      // in `[-2^24, 2^24]`, matching Skia's float addition before `(value as i32 as u32) & 0xFF`.
+      let (c0, c1, c2, c3) = if floor_y.abs() <= 16_776_960.0 {
+        let fy = floor_y as i32 as u8;
+        let cy = ceil_y as i32 as u8;
+        (
+          lx.wrapping_add(fy) as usize,
+          ly.wrapping_add(fy) as usize,
+          lx.wrapping_add(cy) as usize,
+          ly.wrapping_add(cy) as usize,
+        )
+      } else {
+        let lx_f = f32::from(lx);
+        let ly_f = f32::from(ly);
+        (
+          ((lx_f + floor_y) as i32 as u32 & 0xFF) as usize,
+          ((ly_f + floor_y) as i32 as u32 & 0xFF) as usize,
+          ((lx_f + ceil_y) as i32 as u32 & 0xFF) as usize,
+          ((ly_f + ceil_y) as i32 as u32 & 0xFF) as usize,
+        )
+      };
 
       let smooth_x = fract_x * fract_x * (3.0 - 2.0 * fract_x);
       let smooth_y = fract_y * fract_y * (3.0 - 2.0 * fract_y);
