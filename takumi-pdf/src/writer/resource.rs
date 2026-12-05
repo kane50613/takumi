@@ -145,7 +145,7 @@ impl Resource for Pattern {
   }
 }
 
-#[derive(Debug, Eq, PartialEq, Hash, Clone)]
+#[derive(Debug, Eq, PartialEq, Hash, Clone, Copy)]
 pub(crate) struct Font(Ref);
 
 impl Resource for Font {

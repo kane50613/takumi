@@ -6,11 +6,14 @@ use std::{cell::RefCell, sync::Arc};
 #[cfg(feature = "images")]
 use rustc_hash::FxHashMap;
 #[cfg(feature = "images")]
+use smallvec::SmallVec;
+#[cfg(feature = "images")]
 use takumi_core::{
   context::RenderContext,
   resources::{
+    cache::{EncodedImage, EncodedImageKey},
     image::{ImageError, ImageSource, RenderedImage},
-    image_buffer::{ImageBuffer, demultiply_pixel},
+    image_buffer::{ImageBuffer, demultiply_pixel, has_opaque_alpha},
   },
 };
 use takumi_core::{
@@ -119,28 +122,78 @@ pub(crate) fn rasterized_image(
     RenderedImage::Sampled { source, .. } => source.as_ref(),
   };
 
-  Ok(Some(bitmap_image(buffer, filter)))
+  Ok(Some(bitmap_image_cached(buffer, filter, context)))
 }
 
-/// A decoded bitmap as a straight-alpha PDF image, recolored by `filter`.
+/// A decoded bitmap as a straight-alpha PDF image, recolored by `filter`, reusing the deflated
+/// streams across renders sharing `context.cache()`.
 #[cfg(feature = "images")]
-pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -> PdfImage {
+fn bitmap_image_cached(
+  buffer: &ImageBuffer,
+  filter: Option<&ColorFilter>,
+  context: &RenderContext,
+) -> PdfImage {
+  let key = EncodedImageKey::PdfRgb {
+    buffer_id: buffer.id(),
+    filter: filter.map(|f| f.key().into_boxed_slice()),
+  };
+  let encoded = context.cache().encoded_image(key, || {
+    let (color, alpha, hash) = deflate_bitmap(buffer, filter);
+    Some(EncodedImage::PdfRgb { color, alpha, hash })
+  });
+
+  if let Some(entry) = encoded
+    && let EncodedImage::PdfRgb { color, alpha, hash } = entry.as_ref()
+  {
+    return PdfImage::from_deflated_rgb8_and_alpha(
+      Arc::clone(color),
+      alpha.as_ref().map(Arc::clone),
+      *hash,
+      buffer.width(),
+      buffer.height(),
+    );
+  }
+
+  bitmap_image(buffer, filter)
+}
+
+/// Deflated RGB channel, optional deflated alpha channel, and their 128-bit content hash.
+#[cfg(feature = "images")]
+type DeflatedBitmap = (Arc<[u8]>, Option<Arc<[u8]>>, u128);
+
+/// Splits and deflates `buffer` (optionally recolored by `filter`) into PDF RGB + alpha streams.
+#[cfg(feature = "images")]
+fn deflate_bitmap(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -> DeflatedBitmap {
   const TILE: usize = 64;
-  let pixels = buffer.data().as_chunks::<4>().0;
+  let raw = buffer.data();
+  let pixels = raw.as_chunks::<4>().0;
   let pixel_count = pixels.len();
   let mut rgb = Vec::with_capacity(pixel_count * 3);
+  let opaque = has_opaque_alpha(raw);
+
+  if opaque && filter.is_none() {
+    for px in pixels {
+      rgb.extend_from_slice(&px[..3]);
+    }
+    return PdfImage::deflate_rgb8_and_alpha(&rgb, None, buffer.width(), buffer.height());
+  }
+
   let mut alpha: Option<Vec<u8>> = None;
   let mut tile = [[0u8; 4]; TILE];
   let mut seen = 0usize;
 
   for chunk in pixels.chunks(TILE) {
     let n = chunk.len();
-    for (dst, &src) in tile[..n].iter_mut().zip(chunk) {
-      let mut px = src;
-      if px[3] != 0 && px[3] != 255 {
-        demultiply_pixel(&mut px);
+    if opaque {
+      tile[..n].copy_from_slice(chunk);
+    } else {
+      for (dst, &src) in tile[..n].iter_mut().zip(chunk) {
+        let mut px = src;
+        if px[3] != 0 && px[3] != 255 {
+          demultiply_pixel(&mut px);
+        }
+        *dst = px;
       }
-      *dst = px;
     }
 
     if let Some(filter) = filter {
@@ -161,7 +214,15 @@ pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -
     }
   }
 
-  PdfImage::from_rgb8_and_alpha(&rgb, alpha.as_deref(), buffer.width(), buffer.height())
+  PdfImage::deflate_rgb8_and_alpha(&rgb, alpha.as_deref(), buffer.width(), buffer.height())
+}
+
+/// A decoded bitmap as a straight-alpha PDF image, recolored by `filter`.
+#[cfg(feature = "images")]
+pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -> PdfImage {
+  let (color, alpha, hash) = deflate_bitmap(buffer, filter);
+
+  PdfImage::from_deflated_rgb8_and_alpha(color, alpha, hash, buffer.width(), buffer.height())
 }
 
 /// What a rasterized image depends on: the `src` it resolved from and the filter.
@@ -169,7 +230,7 @@ pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -
 #[derive(Hash, PartialEq, Eq)]
 struct RasterKey {
   src: Arc<str>,
-  filter: Vec<u32>,
+  filter: SmallVec<[u32; 20]>,
 }
 
 /// Images [`rasterized_image`] made for one document, so an image drawn again from the same `src`
@@ -193,7 +254,9 @@ impl RasterizedImages {
   ) -> Result<Option<PdfImage>, String> {
     let key = RasterKey {
       src: Arc::clone(src),
-      filter: filter.map(ColorFilter::key).unwrap_or_default(),
+      filter: filter
+        .map(|f| SmallVec::from_vec(f.key()))
+        .unwrap_or_default(),
     };
 
     if let Some(image) = self.images.borrow().get(&key) {

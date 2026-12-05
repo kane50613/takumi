@@ -36,7 +36,7 @@ use crate::writer::{
   serialize::{MaybeDeviceColorSpace, SerializeContext},
   stream::Stream,
   text::{
-    Font, FontContainer, FontIdentifier, Glyph, GlyphId, PDF_UNITS_PER_EM, PdfFont,
+    Font, FontContainer, Glyph, GlyphId, PDF_UNITS_PER_EM, PdfFont,
     group::{GlyphGroup, GlyphGrouper, GlyphSpan, GlyphSpanner, use_text_spanner},
     type3::ColoredGlyph,
   },
@@ -519,16 +519,14 @@ impl ContentBuilder {
     sc: &mut SerializeContext,
     cur_x: &mut f32,
     cur_y: f32,
-    font_identifier: &FontIdentifier,
+    font_resource: crate::writer::resource::Font,
     pdf_font: &dyn PdfFont,
     size: f32,
     context_color: rgb::Color,
     glyphs: &[impl Glyph],
     text: &str,
   ) {
-    let font_name = self
-      .rd_builder
-      .register_resource(sc.register_font_identifier(font_identifier));
+    let font_name = self.rd_builder.register_resource(font_resource);
     self.content.set_font(font_name.to_pdf_name(), size);
     self
       .content
@@ -815,11 +813,13 @@ impl ContentBuilder {
     font_size: f32,
     closing: Option<f32>,
   ) {
+    let font_resource = font_container
+      .borrow_mut()
+      .slot_resource(glyph_group.font_slot, sc);
     let borrowed = font_container.borrow();
     let Some(pdf_font) = borrowed.get_slot(glyph_group.font_slot) else {
       return;
     };
-    let font_identifier = borrowed.slot_identifier(glyph_group.font_slot);
 
     if fill_render_mode == TextRenderingMode::Fill || pdf_font.force_fill() {
       self
@@ -846,7 +846,7 @@ impl ContentBuilder {
         sc,
         cur_x,
         y,
-        &font_identifier,
+        font_resource,
         pdf_font,
         font_size,
         context_color,
@@ -861,7 +861,7 @@ impl ContentBuilder {
         sc,
         cur_x,
         y,
-        &font_identifier,
+        font_resource,
         pdf_font,
         font_size,
         context_color,

@@ -108,6 +108,8 @@ where
   }
 }
 
+const UNMAPPED_GID: u32 = u32::MAX;
+
 /// A remapper that allows to assign a new ordering to a subset of glyphs.
 ///
 /// For example, let's say that we want to subset a font that only contains the
@@ -121,15 +123,38 @@ where
 /// This is necessary because a font needs to have a contiguous sequence of
 /// glyph IDs that start from 0, so we cannot just reuse the old ones, but we
 /// need to define a mapping.
-#[derive(Debug, Clone, Eq, PartialEq, Hash)]
-pub struct GlyphRemapper(Remapper<u16, u16>);
+#[derive(Debug, Clone)]
+pub struct GlyphRemapper {
+  counter: u16,
+  /// Direct lookup from original GID to remapped CID (`UNMAPPED_GID` when absent).
+  forward: Vec<u32>,
+  backward: Vec<u16>,
+}
+
+impl Hash for GlyphRemapper {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.backward.hash(state);
+  }
+}
+
+impl PartialEq for GlyphRemapper {
+  fn eq(&self, other: &Self) -> bool {
+    self.backward == other.backward
+  }
+}
+
+impl Eq for GlyphRemapper {}
 
 impl Default for GlyphRemapper {
   fn default() -> Self {
-    let mut remapper = Remapper::new();
+    let mut remapper = Self {
+      counter: 0,
+      forward: Vec::new(),
+      backward: Vec::new(),
+    };
     // .notdef is always a part of a subset.
     remapper.remap(0);
-    Self(remapper)
+    remapper
   }
 }
 
@@ -142,20 +167,39 @@ impl GlyphRemapper {
 
   /// Get the number of gids that have been remapped.
   pub fn num_gids(&self) -> u16 {
-    self.0.len()
+    self.counter
   }
 
   /// Remap a glyph ID, or return the existing mapping if the
   /// glyph ID has already been remapped before.
   #[inline]
   pub fn remap(&mut self, old: u16) -> u16 {
-    self.0.remap(old)
+    let idx = usize::from(old);
+    if let Some(&mapped) = self.forward.get(idx)
+      && mapped != UNMAPPED_GID
+    {
+      return mapped as u16;
+    }
+
+    if idx >= self.forward.len() {
+      self.forward.resize(idx + 1, UNMAPPED_GID);
+    }
+    let value = self.counter;
+    self.forward[idx] = u32::from(value);
+    self.backward.push(old);
+    // A font holds at most 65,535 glyphs, so only ids it cannot have reach the end and share
+    // the last number.
+    if let Some(next) = self.counter.checked_add(1) {
+      self.counter = next;
+    }
+    value
   }
 
   /// Get the mapping of a glyph ID, if it has been remapped before.
   #[inline]
   pub fn get(&self, old: u16) -> Option<u16> {
-    self.0.get(old)
+    let mapped = *self.forward.get(usize::from(old))?;
+    (mapped != UNMAPPED_GID).then_some(mapped as u16)
   }
 
   /// Return an iterator that yields the old glyphs, in ascending order that
@@ -167,7 +211,7 @@ impl GlyphRemapper {
   ///
   /// 0 (0), 3 (1), 39 (2), 8 (3), 10 (4), 2 (5)
   pub fn remapped_gids(&self) -> impl Iterator<Item = u16> + '_ {
-    self.0.backward.iter().copied()
+    self.backward.iter().copied()
   }
 }
 

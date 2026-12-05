@@ -1,18 +1,113 @@
+use std::{
+  ops::DerefMut,
+  sync::{Arc, OnceLock},
+};
+
 use pdf_writer::{Chunk, Finish, Name, Pdf, Ref, Str, TextStr};
 use rustc_hash::FxHashMap;
-use std::sync::OnceLock;
 use xmp_writer::{RenditionClass, XmpWriter};
 
 use crate::writer::{
+  SerializeSettings,
   configure::{PdfVersion, ValidationError},
   error::WriterResult,
   interchange::metadata::{Metadata, write_custom_properties},
   object_stream::{self, ObjectStreams},
   serialize::SerializeContext,
+  stream::FilterStreamBuilder,
   util::{Deferred, stable_hash_base64},
 };
 
-type DChunk = Deferred<Chunk>;
+/// A page content stream chunk whose deflate compression can be deferred and run in parallel
+/// across pages during [`ChunkContainer::finish`].
+pub(crate) enum PageStreamChunk {
+  Pending {
+    stream_ref: Ref,
+    content: Vec<u8>,
+    serialize_settings: Arc<SerializeSettings>,
+    chunk: Chunk,
+  },
+  Ready(Chunk),
+}
+
+impl PageStreamChunk {
+  pub(crate) fn pending(
+    stream_ref: Ref,
+    content: Vec<u8>,
+    serialize_settings: Arc<SerializeSettings>,
+    chunk: Chunk,
+  ) -> Self {
+    Self::Pending {
+      stream_ref,
+      content,
+      serialize_settings,
+      chunk,
+    }
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  fn pending_bytes(&self) -> usize {
+    match self {
+      Self::Pending { content, .. } => content.len(),
+      Self::Ready(_) => 0,
+    }
+  }
+
+  fn materialize(&mut self) {
+    let Self::Pending {
+      stream_ref,
+      content,
+      serialize_settings,
+      chunk,
+    } = self
+    else {
+      return;
+    };
+
+    let page_stream = FilterStreamBuilder::new_from_content_stream(content, serialize_settings)
+      .finish(serialize_settings);
+    let mut stream = chunk.stream(*stream_ref, page_stream.encoded_data());
+    page_stream.write_filters(stream.deref_mut());
+    stream.finish();
+
+    let finished = std::mem::replace(chunk, Chunk::new());
+    *self = Self::Ready(finished);
+  }
+}
+
+/// Flat array mapping old object [`Ref`] numbers to remapped [`Ref`] numbers, avoiding hash
+/// lookups during chunk renumbering.
+struct RefRemapper {
+  slots: Vec<Option<Ref>>,
+}
+
+impl RefRemapper {
+  fn with_capacity(max_ref: i32) -> Self {
+    let len = usize::try_from(max_ref).unwrap_or(0).saturating_add(1);
+    Self {
+      slots: vec![None; len],
+    }
+  }
+
+  #[inline]
+  fn insert(&mut self, old: Ref, new: Ref) -> Option<Ref> {
+    let idx = old.get() as usize;
+    if idx >= self.slots.len() {
+      self.slots.resize(idx + 1, None);
+    }
+    self.slots[idx].replace(new)
+  }
+
+  #[inline]
+  fn get(&self, old: Ref) -> Ref {
+    self
+      .slots
+      .get(old.get() as usize)
+      .copied()
+      .flatten()
+      .unwrap_or(old)
+  }
+}
 
 /// Collects all chunks that we create while building
 /// the PDF and then writes them out in an orderly manner.
@@ -27,7 +122,7 @@ pub(crate) struct StreamChunks {
   pub(crate) fonts: Vec<Chunk>,
   pub(crate) shading_functions: Vec<Chunk>,
   pub(crate) patterns: Vec<Chunk>,
-  pub(crate) pages: Vec<DChunk>,
+  pub(crate) pages: Vec<PageStreamChunk>,
   pub(crate) embedded_files: Vec<Chunk>,
   pub(crate) icc_profiles: Vec<Chunk>,
   pub(crate) x_objects: Vec<Chunk>,
@@ -99,8 +194,10 @@ impl ChunkContainer {
     mut self,
     sc: &mut SerializeContext,
   ) -> WriterResult<(Pdf, Ref, Option<ObjectStreams>)> {
+    materialize_page_streams(&mut self.streams.pages);
+
     let mut remapped_ref = Ref::new(1);
-    let mut remapper = FxHashMap::default();
+    let mut remapper = RefRemapper::with_capacity(sc.cur_ref.get());
 
     // Allows us to estimate the capacity we will need for the new PDF.
     let mut chunks_byte_len = 0;
@@ -143,7 +240,7 @@ impl ChunkContainer {
     // point at them.
     let object_stream = if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf15 {
       self.non_stream.struct_elements.take().and_then(|chunk| {
-        let renumbered = chunk.renumber(|old| remapper[&old]);
+        let renumbered = chunk.renumber(|old| remapper.get(old));
         let packed = object_stream::pack(&renumbered, &mut remapped_ref, &mut pdf);
 
         // Put the chunk back for the visit below to write as it stands.
@@ -159,7 +256,7 @@ impl ChunkContainer {
 
     // Write the chunks in all the fields.
     self.visit(sc, &mut |chunk| {
-      chunk.renumber_into(&mut pdf, |old| remapper[&old]);
+      chunk.renumber_into(&mut pdf, |old| remapper.get(old));
     })?;
 
     let missing_title = self.metadata.as_ref().is_none_or(|m| m.title.is_none());
@@ -248,7 +345,7 @@ impl ChunkContainer {
       let mut catalog = pdf.catalog(catalog_ref);
 
       if let Some(pt) = &self.non_stream.page_tree {
-        catalog.pages(remapper[&pt.0]);
+        catalog.pages(remapper.get(pt.0));
       }
 
       if let Some(meta_ref) = meta_ref {
@@ -256,7 +353,7 @@ impl ChunkContainer {
       }
 
       if let Some(oi) = &self.non_stream.destination_profiles {
-        catalog.pair(Name(b"OutputIntents"), remapper[&oi.0]);
+        catalog.pair(Name(b"OutputIntents"), remapper.get(oi.0));
       }
 
       if let Some(lang) = self.metadata.as_ref().and_then(|m| m.language.as_ref()) {
@@ -266,7 +363,7 @@ impl ChunkContainer {
       }
 
       if let Some(st) = &self.non_stream.struct_tree_root {
-        catalog.pair(Name(b"StructTreeRoot"), remapper[&st.0]);
+        catalog.pair(Name(b"StructTreeRoot"), remapper.get(st.0));
         let mut mark_info = catalog.mark_info();
         mark_info.marked(true);
         if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf16
@@ -288,7 +385,7 @@ impl ChunkContainer {
       }
 
       if let Some(ol) = &self.non_stream.outline {
-        catalog.outlines(remapper[&ol.0]);
+        catalog.outlines(remapper.get(ol.0));
       }
 
       let settings = sc.serialize_settings();
@@ -302,14 +399,14 @@ impl ChunkContainer {
         let mut embedded_name_entries = embedded_files_name_tree.names();
 
         for (name, _ref) in &embedded_files {
-          embedded_name_entries.insert(Str(name.as_bytes()), remapper[_ref]);
+          embedded_name_entries.insert(Str(name.as_bytes()), remapper.get(*_ref));
         }
       }
 
       if !embedded_files.is_empty() && settings.supports_associated_files() {
         let mut associated_files = catalog.insert(Name(b"AF")).array().typed();
         for _ref in embedded_files.values() {
-          associated_files.item(remapper[_ref]).finish();
+          associated_files.item(remapper.get(*_ref)).finish();
         }
       }
 
@@ -410,6 +507,45 @@ impl Visit for NonStreamChunks {
     self.embedded_files.visit(sc, f)?;
 
     Ok(())
+  }
+}
+
+impl Visit for PageStreamChunk {
+  fn visit(&self, _: &mut SerializeContext, f: &mut impl FnMut(&Chunk)) -> WriterResult<()> {
+    debug_assert!(matches!(self, Self::Ready(_)));
+    if let Self::Ready(chunk) = self {
+      f(chunk);
+    }
+    Ok(())
+  }
+}
+
+fn materialize_page_streams(pages: &mut [PageStreamChunk]) {
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    const MIN_PARALLEL_BYTES: usize = 16 * 1024;
+    let total_bytes: usize = pages.iter().map(PageStreamChunk::pending_bytes).sum();
+    let threads = std::thread::available_parallelism()
+      .map_or(1, std::num::NonZeroUsize::get)
+      .min(pages.len());
+
+    if pages.len() >= 2 && total_bytes >= MIN_PARALLEL_BYTES && threads > 1 {
+      let chunk_size = pages.len().div_ceil(threads);
+      std::thread::scope(|scope| {
+        for slice in pages.chunks_mut(chunk_size) {
+          scope.spawn(move || {
+            for page in slice {
+              page.materialize();
+            }
+          });
+        }
+      });
+      return;
+    }
+  }
+
+  for page in pages {
+    page.materialize();
   }
 }
 

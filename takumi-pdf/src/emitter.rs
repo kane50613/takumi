@@ -14,7 +14,7 @@ use takumi_core::resources::image::{ImageSource, SvgSource};
 use takumi_core::{
   blur::blur_alpha,
   context::RenderContext,
-  layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
+  layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image_ref},
   resources::glyph::ResolvedBitmapGlyph,
   style::BlurType,
 };
@@ -115,6 +115,8 @@ struct RenderIssues {
 /// What every page of one document shares while it is emitted.
 pub(crate) struct DocumentState<'a> {
   fonts: RefCell<FontMap>,
+  /// One-entry MRU cache for static (no variation coordinates) runs, avoiding repeated hash probes.
+  last_static_font: RefCell<Option<(u64, u32, Font)>>,
   /// Present when the document is tagged.
   pub(crate) tags: Option<RefCell<TagCollector>>,
   /// What the pages could not draw.
@@ -147,6 +149,7 @@ impl<'a> DocumentState<'a> {
   pub(crate) fn new(tagged: bool, lang: Option<&'a str>, uncovered: Uncovered) -> Self {
     Self {
       fonts: RefCell::new(FontMap::default()),
+      last_static_font: RefCell::new(None),
       tags: tagged.then(RefCell::default),
       issues: RefCell::new(RenderIssues {
         uncovered,
@@ -588,20 +591,22 @@ impl Emitter<'_> {
 
     #[cfg(feature = "images")]
     if let BackgroundImage::Url(url) = image {
-      let Ok(source) = resolve_image(url, &node.context) else {
+      let Ok(source) = resolve_image_ref(url, &node.context) else {
         return;
       };
       #[cfg(feature = "svg")]
-      if let ImageSource::Svg(svg) = &source {
+      if let ImageSource::Svg(svg) = source.as_ref() {
         self.draw_svg(svg, &node.context, at, tiling.image_size, size, surface);
         return;
       }
       let Some(pdf_image) = self.drawable(
         url,
-        self
-          .document
-          .images
-          .get(url, &source, &node.context, self.color_filter.as_deref()),
+        self.document.images.get(
+          url,
+          source.as_ref(),
+          &node.context,
+          self.color_filter.as_deref(),
+        ),
       ) else {
         return;
       };
@@ -939,7 +944,7 @@ impl Emitter<'_> {
     if w <= 0.0 || h <= 0.0 {
       return;
     }
-    let Ok(source) = image.src.resolve(context) else {
+    let Ok(source) = image.src.resolve_ref(context) else {
       return;
     };
     let (iw, ih) = source.size(&context.sizing);
@@ -954,7 +959,7 @@ impl Emitter<'_> {
     let placement = replaced.placement;
     let (dw, dh) = (placement.size.width, placement.size.height);
     #[cfg(feature = "svg")]
-    let svg = match &source {
+    let svg = match source.as_ref() {
       ImageSource::Svg(svg) => Some(svg),
       _ => None,
     };
@@ -969,9 +974,9 @@ impl Emitter<'_> {
             self
               .document
               .images
-              .get(src, &source, context, self.color_filter.as_deref())
+              .get(src, source.as_ref(), context, self.color_filter.as_deref())
           }
-          _ => rasterized_image(&source, context, self.color_filter.as_deref()),
+          _ => rasterized_image(source.as_ref(), context, self.color_filter.as_deref()),
         },
       ) else {
         return;
@@ -1496,9 +1501,20 @@ impl Emitter<'_> {
   /// A writer font for a run's backing blob, instanced at the run's variation
   /// coordinates, sharing the blob's bytes.
   fn cached_font(&self, shaped: &ShapedRun) -> Option<Font> {
+    let font_id = shaped.font_id();
+    let font_index = shaped.font_index;
+
+    if shaped.variations.is_empty()
+      && let Some((last_id, last_index, ref font)) = *self.document.last_static_font.borrow()
+      && last_id == font_id
+      && last_index == font_index
+    {
+      return Some(font.clone());
+    }
+
     let key = (
-      shaped.font_id(),
-      shaped.font_index,
+      font_id,
+      font_index,
       shaped
         .variations
         .iter()
@@ -1507,6 +1523,9 @@ impl Emitter<'_> {
     );
 
     if let Some(font) = self.document.fonts.borrow().get(&key) {
+      if shaped.variations.is_empty() {
+        *self.document.last_static_font.borrow_mut() = Some((font_id, font_index, font.clone()));
+      }
       return Some(font.clone());
     }
     let variations: Vec<(Tag, f32)> = shaped
@@ -1516,10 +1535,13 @@ impl Emitter<'_> {
       .collect();
     let font = Font::new_variable(
       Data::from(shaped.font_blob().shared_data()),
-      shaped.font_index,
+      font_index,
       &variations,
     )?;
 
+    if shaped.variations.is_empty() {
+      *self.document.last_static_font.borrow_mut() = Some((font_id, font_index, font.clone()));
+    }
     self.document.fonts.borrow_mut().insert(key, font.clone());
     Some(font)
   }

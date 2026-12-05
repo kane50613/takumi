@@ -410,19 +410,38 @@ where
 
       let first = get_glyph_props(first_glyph, self.context_color, &mut font_container);
 
-      for next in iter {
-        let temp_glyph = get_glyph_props(next, self.context_color, &mut font_container);
-
-        // If either of those is different, we need to start a new subrun.
-        if first.font_slot != temp_glyph.font_slot
-          || first.y_offset != temp_glyph.y_offset
-          || first.y_advance != 0.0
-          || temp_glyph.y_advance != 0.0
-        {
-          break;
+      if !font_container.has_type3() && first.font_slot == FontSlot::Cid && first.y_advance == 0.0 {
+        for next in iter {
+          let y_offset = next.y_offset(1.0);
+          let y_advance = next.y_advance(1.0);
+          if first.y_offset != y_offset || y_advance != 0.0 {
+            break;
+          }
+          if !font_container.is_cached_cid(next.glyph_id()) {
+            let temp_slot = font_container
+              .add_glyph_slot(ColoredGlyph::new(next.glyph_id(), self.context_color))
+              .0;
+            if temp_slot != FontSlot::Cid {
+              break;
+            }
+          }
+          count += 1;
         }
+      } else {
+        for next in iter {
+          let temp_glyph = get_glyph_props(next, self.context_color, &mut font_container);
 
-        count += 1;
+          // If either of those is different, we need to start a new subrun.
+          if first.font_slot != temp_glyph.font_slot
+            || first.y_offset != temp_glyph.y_offset
+            || first.y_advance != 0.0
+            || temp_glyph.y_advance != 0.0
+          {
+            break;
+          }
+
+          count += 1;
+        }
       }
 
       let (head, tail) = self.slice.split_at(count);
@@ -498,9 +517,14 @@ pub fn use_text_spanner(
     let next = &glyphs[1];
 
     // If two glyphs are part of the same cluster, we definitely need a text span.
-    do_text_span |= prev.text_range() == next.text_range();
+    if prev.text_range() == next.text_range() {
+      return true;
+    }
 
     check_single(prev, &mut do_text_span);
+    if do_text_span {
+      return true;
+    }
   }
 
   // Since windows checks groups of two, we need to manually check the last glyph

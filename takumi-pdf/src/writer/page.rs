@@ -1,15 +1,15 @@
 //! Working with pages of a PDF document.
 
-use std::{cell::OnceCell, ops::DerefMut};
+use std::cell::OnceCell;
 
-use pdf_writer::{Chunk, Finish, Ref, types::TabOrder};
+use pdf_writer::{Finish, Ref, types::TabOrder};
 use takumi_core::{
   geometry::{Rect, Size},
   style::Affine,
 };
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
+  chunk_container::{ChunkContainer, PageStreamChunk},
   configure::{ValidationError, validate::VersionedFeature},
   content::ContentBuilder,
   error::WriterResult,
@@ -18,9 +18,8 @@ use crate::writer::{
   interchange::tagging::{AnnotationIdentifier, Identifier, PageTagIdentifier},
   resource::ResourceDictionary,
   serialize::SerializeContext,
-  stream::{FilterStreamBuilder, Stream},
+  stream::Stream,
   surface::Surface,
-  util::Deferred,
 };
 
 /// The settings of a page.
@@ -183,7 +182,7 @@ impl Drop for Page<'_> {
 pub(crate) struct InternalPage {
   pub stream_ref: Ref,
   pub stream_resources: ResourceDictionary,
-  pub stream_chunk: Deferred<Chunk>,
+  pub stream_chunk: PageStreamChunk,
   pub page_settings: PageSettings,
   pub page_index: usize,
   pub struct_parent: Option<i32>,
@@ -204,21 +203,12 @@ impl InternalPage {
     }
 
     let stream_ref = sc.new_ref();
-    let serialize_settings = sc.serialize_settings().clone();
+    let serialize_settings = sc.serialize_settings();
     let stream_resources = std::mem::take(&mut stream.resource_dictionary);
-    let mut chunk = sc.new_chunk();
+    let chunk = sc.new_chunk();
 
-    let stream_chunk = Deferred::new(move || {
-      let page_stream =
-        FilterStreamBuilder::new_from_content_stream(&stream.content, &serialize_settings)
-          .finish(&serialize_settings.clone());
-
-      let mut stream = chunk.stream(stream_ref, page_stream.encoded_data());
-      page_stream.write_filters(stream.deref_mut());
-
-      stream.finish();
-      chunk
-    });
+    let stream_chunk =
+      PageStreamChunk::pending(stream_ref, stream.content, serialize_settings, chunk);
 
     Self {
       stream_resources,

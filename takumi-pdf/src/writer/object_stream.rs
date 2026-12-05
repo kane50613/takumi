@@ -230,13 +230,15 @@ fn find_endobj(haystack: &[u8]) -> Option<usize> {
   if haystack.len() < NEEDLE.len() {
     return None;
   }
-  let limit = haystack.len() - NEEDLE.len();
-  let mut i = 0;
-  while i <= limit {
-    if haystack[i] == b'e' && &haystack[i..i + 6] == NEEDLE {
-      return Some(i);
+  let mut pos = 0;
+  // Scan for the rare terminal `'j'` so LLVM auto-vectorizes across 16 bytes/step and avoids
+  // matching frequent `'e'` bytes in PDF names (`/Type`, `/Parent`, ...).
+  while let Some(offset) = haystack[pos + 5..].iter().position(|&b| b == b'j') {
+    let start = pos + offset;
+    if &haystack[start..start + 6] == NEEDLE {
+      return Some(start);
     }
-    i += 1;
+    pos = start + 1;
   }
   None
 }

@@ -94,8 +94,8 @@ impl TryFrom<ColorSpace> for ImageColorspace {
 }
 
 struct SampledRepr {
-  color_channel: Vec<u8>,
-  alpha_channel: Option<Vec<u8>>,
+  color_channel: Arc<[u8]>,
+  alpha_channel: Option<Arc<[u8]>>,
   bits_per_component: BitsPerComponent,
 }
 
@@ -239,10 +239,36 @@ impl Image {
     width: u32,
     height: u32,
   ) -> Self {
-    let color_channel = deflate_encode(rgb);
-    let alpha_channel = alpha.map(deflate_encode);
-    let has_alpha = alpha_channel.is_some();
+    let (color_channel, alpha_channel, hash) =
+      Self::deflate_rgb8_and_alpha(rgb, alpha, width, height);
+
+    Self::from_deflated_rgb8_and_alpha(color_channel, alpha_channel, hash, width, height)
+  }
+
+  /// Deflates straight 8-bit RGB bytes and an optional alpha channel, returning the compressed
+  /// streams and their content hash so callers can cache and reuse them across renders.
+  pub(crate) fn deflate_rgb8_and_alpha(
+    rgb: &[u8],
+    alpha: Option<&[u8]>,
+    width: u32,
+    height: u32,
+  ) -> (Arc<[u8]>, Option<Arc<[u8]>>, u128) {
+    let color_channel: Arc<[u8]> = deflate_encode(rgb).into();
+    let alpha_channel: Option<Arc<[u8]>> = alpha.map(|a| deflate_encode(a).into());
     let hash = stable_hash128(&(width, height, &color_channel, &alpha_channel));
+
+    (color_channel, alpha_channel, hash)
+  }
+
+  /// Create a new RGB image from pre-deflated 8-bit RGB + optional alpha streams and their hash.
+  pub(crate) fn from_deflated_rgb8_and_alpha(
+    color_channel: Arc<[u8]>,
+    alpha_channel: Option<Arc<[u8]>>,
+    hash: u128,
+    width: u32,
+    height: u32,
+  ) -> Self {
+    let has_alpha = alpha_channel.is_some();
     let metadata = ImageMetadata {
       has_alpha,
       size: (width, height),
@@ -282,8 +308,8 @@ impl Image {
           handle_u8_image(&data, ColorSpace::RGBA);
 
         Ok(Repr::Sampled(SampledRepr {
-          color_channel,
-          alpha_channel,
+          color_channel: color_channel.into(),
+          alpha_channel: alpha_channel.map(Into::into),
           bits_per_component,
         }))
       }),
@@ -559,8 +585,8 @@ fn decode_png(data: &[u8]) -> Result<Repr, String> {
   };
 
   Ok(Repr::Sampled(SampledRepr {
-    color_channel,
-    alpha_channel,
+    color_channel: color_channel.into(),
+    alpha_channel: alpha_channel.map(Into::into),
     bits_per_component,
   }))
 }
@@ -667,8 +693,8 @@ fn decode_webp(data: Data) -> Result<Repr, String> {
     handle_u8_image(&first_frame, color_space);
 
   Ok(Repr::Sampled(SampledRepr {
-    color_channel,
-    alpha_channel,
+    color_channel: color_channel.into(),
+    alpha_channel: alpha_channel.map(Into::into),
     bits_per_component,
   }))
 }
