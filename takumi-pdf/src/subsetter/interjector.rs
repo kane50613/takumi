@@ -18,7 +18,7 @@ pub(crate) mod skrifa {
   use crate::subsetter::{MaxpData, Tag};
   use kurbo::{BezPath, CubicBez};
   use skrifa::{
-    FontRef, GlyphId, MetadataProvider,
+    FontRef, GlyphId, MetadataProvider, OutlineGlyphCollection,
     instance::{Location, LocationRef},
     outline::{DrawSettings, OutlinePen},
     prelude::Size,
@@ -28,17 +28,23 @@ pub(crate) mod skrifa {
 
   pub(crate) struct SkrifaInterjector<'a> {
     font_ref: FontRef<'a>,
+    outlines: OutlineGlyphCollection<'a>,
     location: Location,
   }
 
   impl<'a> SkrifaInterjector<'a> {
     pub(crate) fn new(data: &'a [u8], index: u32, location: &[(Tag, f32)]) -> Option<Self> {
       let font_ref = FontRef::from_index(data, index).ok()?;
+      let outlines = font_ref.outline_glyphs();
       let location = font_ref
         .axes()
         .location(location.iter().map(|i| (skrifa::Tag::new(i.0.get()), i.1)));
 
-      Some(Self { font_ref, location })
+      Some(Self {
+        font_ref,
+        outlines,
+        location,
+      })
     }
 
     pub(crate) fn is_default_location(&self) -> bool {
@@ -53,7 +59,6 @@ pub(crate) mod skrifa {
       maxp_data: &'b mut MaxpData,
       glyph: u16,
     ) -> Option<(u16, i16, Vec<u8>)> {
-      let outlines = self.font_ref.outline_glyphs();
       let metrics = self
         .font_ref
         .glyph_metrics(Size::unscaled(), &self.location);
@@ -61,7 +66,7 @@ pub(crate) mod skrifa {
       let mut outline_builder = OutlinePath::new();
       let glyph_id = GlyphId::new(glyph as u32);
 
-      if let Some(outline_glyph) = outlines.get(glyph_id) {
+      if let Some(outline_glyph) = self.outlines.get(glyph_id) {
         draw_outline(
           &outline_glyph,
           DrawSettings::unhinted(Size::unscaled(), &self.location),

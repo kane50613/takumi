@@ -157,11 +157,16 @@ where
 {
   let shared = node.as_ref()?;
 
-  // Look before copying, so that a key not here copies nothing.
-  if let Node::Leaf(leaf_hash, entries) = shared.as_ref()
-    && (*leaf_hash != hash || !entries.iter().any(|(entry, _)| entry.borrow() == key))
-  {
-    return None;
+  // Look before copying, so that a key not here copies nothing along the branch path either.
+  match shared.as_ref() {
+    Node::Leaf(leaf_hash, entries) => {
+      if *leaf_hash != hash || !entries.iter().any(|(entry, _)| entry.borrow() == key) {
+        return None;
+      }
+    }
+    Node::Branch(slots) => {
+      slots[slot(hash, depth)].as_ref()?;
+    }
   }
 
   let removed = match Arc::make_mut(node.as_mut()?) {

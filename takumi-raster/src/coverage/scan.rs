@@ -127,6 +127,8 @@ fn compute_alpha_below_line(alphas: &mut [u8], l: Fixed, r: Fixed, dy: Fixed, fu
 struct Target<'a> {
   additive: Additive,
   coverage: &'a mut Coverage,
+  alphas: SmallVec<[u8; 32]>,
+  temp: SmallVec<[u8; 32]>,
 }
 
 impl Target<'_> {
@@ -253,8 +255,10 @@ impl Target<'_> {
     }
 
     let len = len.max(0) as usize;
-    let mut alphas: SmallVec<[u8; 32]> = SmallVec::from_elem(full_alpha, len);
-    let mut temp: SmallVec<[u8; 32]> = SmallVec::from_elem(0, len + 1);
+    self.alphas.clear();
+    self.alphas.resize(len, full_alpha);
+    self.temp.clear();
+    self.temp.resize(len + 1, 0);
     let subtract = |alphas: &mut [u8], index: usize, value: u8| {
       alphas[index] = alphas[index].saturating_sub(value);
     };
@@ -267,16 +271,16 @@ impl Target<'_> {
       let second = ll - ul - first;
 
       subtract(
-        &mut alphas,
+        &mut self.alphas,
         0,
         full_alpha.wrapping_sub(partial_triangle_to_alpha(first, l_dy)),
       );
-      subtract(&mut alphas, 1, partial_triangle_to_alpha(second, l_dy));
+      subtract(&mut self.alphas, 1, partial_triangle_to_alpha(second, l_dy));
     } else {
       let offset = (upper_left - left) as usize;
 
       compute_alpha_below_line(
-        &mut temp[offset..],
+        &mut self.temp[offset..],
         ul - int_to_fixed(upper_left),
         ll - int_to_fixed(upper_left),
         l_dy,
@@ -285,7 +289,7 @@ impl Target<'_> {
       for index in upper_left..lower_left {
         let index = (index - left) as usize;
 
-        subtract(&mut alphas, index, temp[index]);
+        subtract(&mut self.alphas, index, self.temp[index]);
       }
     }
 
@@ -296,9 +300,13 @@ impl Target<'_> {
       let first = int_to_fixed(upper_right) + FIXED_ONE - ur;
       let second = lr - ur - first;
 
-      subtract(&mut alphas, len - 2, partial_triangle_to_alpha(first, r_dy));
       subtract(
-        &mut alphas,
+        &mut self.alphas,
+        len - 2,
+        partial_triangle_to_alpha(first, r_dy),
+      );
+      subtract(
+        &mut self.alphas,
         len - 1,
         full_alpha.wrapping_sub(partial_triangle_to_alpha(second, r_dy)),
       );
@@ -306,7 +314,7 @@ impl Target<'_> {
       let offset = (upper_right - left) as usize;
 
       compute_alpha_above_line(
-        &mut temp[offset..],
+        &mut self.temp[offset..],
         ur - int_to_fixed(upper_right),
         lr - int_to_fixed(upper_right),
         r_dy,
@@ -315,22 +323,22 @@ impl Target<'_> {
       for index in upper_right..lower_right {
         let index = (index - left) as usize;
 
-        subtract(&mut alphas, index, temp[index]);
+        subtract(&mut self.alphas, index, self.temp[index]);
       }
     }
 
     match mask_row {
       Some(row) => {
-        for (offset, alpha) in alphas.iter().enumerate() {
-          self.mask_update(row, left + offset as i32, |pixel| {
-            safely_add_alpha(pixel, *alpha)
-          });
+        if let Additive::Mask(mask) = &mut self.additive {
+          for (offset, &alpha) in self.alphas.iter().enumerate() {
+            safely_add_alpha(mask.at(row, left + offset as i32), alpha);
+          }
         }
       }
-      None if full_alpha == 0xFF && !no_real => self.coverage.blit_anti_h(left, y, &alphas),
+      None if full_alpha == 0xFF && !no_real => self.coverage.blit_anti_h(left, y, &self.alphas),
       None => self
         .additive
-        .blit_anti_h_alphas(self.coverage, left, y, &alphas),
+        .blit_anti_h_alphas(self.coverage, left, y, &self.alphas),
     }
   }
 
@@ -1117,7 +1125,12 @@ pub(super) fn fill_path(
   };
 
   let is_using_mask = matches!(additive, Additive::Mask(_));
-  let mut target = Target { additive, coverage };
+  let mut target = Target {
+    additive,
+    coverage,
+    alphas: SmallVec::new(),
+    temp: SmallVec::new(),
+  };
 
   fill_edges(
     path,

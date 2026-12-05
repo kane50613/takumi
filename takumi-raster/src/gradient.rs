@@ -75,9 +75,13 @@ enum Kind {
 /// Skia's `SkConicalGradient::FocalData`.
 #[derive(Clone, Copy, Debug)]
 struct Focal {
-  r1: f32,
+  inverse_r1: f32,
   focal_x: f32,
   swapped: bool,
+  focal_on_circle: bool,
+  well_behaved: bool,
+  natively_focal: bool,
+  negate_t: bool,
 }
 
 impl Focal {
@@ -104,13 +108,20 @@ impl Focal {
     *matrix = Affine::scale(1.0 / span, 1.0 / span) * Affine::translation(-focal_x, 0.0) * *matrix;
 
     let r1 = r1 / span.abs();
+    let focal_on_circle = nearly_zero(1.0 - r1, NEARLY_ZERO);
+    let well_behaved = !focal_on_circle && r1 > 1.0;
+    let natively_focal = nearly_zero(focal_x, NEARLY_ZERO);
     let focal = Self {
-      r1,
+      inverse_r1: 1.0 / r1,
       focal_x,
       swapped,
+      focal_on_circle,
+      well_behaved,
+      natively_focal,
+      negate_t: span < 0.0,
     };
 
-    *matrix = if focal.is_focal_on_circle() {
+    *matrix = if focal.focal_on_circle {
       Affine::scale(0.5, 0.5) * *matrix
     } else {
       Affine::scale(r1 / (r1 * r1 - 1.0), 1.0 / (r1 * r1 - 1.0).abs().sqrt()) * *matrix
@@ -120,40 +131,28 @@ impl Focal {
     Some(focal)
   }
 
-  fn is_focal_on_circle(self) -> bool {
-    nearly_zero(1.0 - self.r1, NEARLY_ZERO)
-  }
-
-  fn is_well_behaved(self) -> bool {
-    !self.is_focal_on_circle() && self.r1 > 1.0
-  }
-
-  fn is_natively_focal(self) -> bool {
-    nearly_zero(self.focal_x, NEARLY_ZERO)
-  }
-
   /// The stages from `xy_to_2pt_conical_*` to `alter_2pt_conical_unswap`: `t` at `(x, y)`, or
   /// `None` where the gradient is undefined.
+  #[inline(always)]
   fn t(self, x: f32, y: f32) -> Option<f32> {
-    let inverse_r1 = 1.0 / self.r1;
-    let mut t = if self.is_focal_on_circle() {
+    let mut t = if self.focal_on_circle {
       x + y * y / x
-    } else if self.is_well_behaved() {
-      (x * x + y * y).sqrt() - x * inverse_r1
-    } else if self.swapped || 1.0 - self.focal_x < 0.0 {
-      -(x * x - y * y).sqrt() - x * inverse_r1
+    } else if self.well_behaved {
+      (x * x + y * y).sqrt() - x * self.inverse_r1
+    } else if self.swapped || self.negate_t {
+      -(x * x - y * y).sqrt() - x * self.inverse_r1
     } else {
-      (x * x - y * y).sqrt() - x * inverse_r1
+      (x * x - y * y).sqrt() - x * self.inverse_r1
     };
 
     // `mask_2pt_conical_degenerates`.
-    if !self.is_well_behaved() && (t <= 0.0 || t.is_nan()) {
+    if !self.well_behaved && (t <= 0.0 || t.is_nan()) {
       return None;
     }
-    if 1.0 - self.focal_x < 0.0 {
+    if self.negate_t {
       t = -t;
     }
-    if !self.is_natively_focal() {
+    if !self.natively_focal {
       t += self.focal_x;
     }
     if self.swapped {
@@ -346,32 +345,92 @@ impl Gradient {
   }
 
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
+    let m = self.device_to_unit;
+    let py = y as f32 + 0.5;
+    let c_py = m.c * py;
+    let d_py = m.d * py;
+
     for (chunk, pixels) in out.chunks_mut(SHADE_CHUNK).enumerate() {
       let first = chunk * SHADE_CHUNK;
-      let mut ts = [0.0; SHADE_CHUNK];
+      let mut ts = [0.0f32; SHADE_CHUNK];
       let mut defined = [true; SHADE_CHUNK];
       let ts = &mut ts[..pixels.len()];
+      let mut all_defined = true;
 
-      // Each stage runs over the whole chunk, so its kind and spread are matched once.
-      for (offset, (t, defined)) in ts.iter_mut().zip(&mut defined).enumerate() {
-        let (ux, uy) = self
-          .device_to_unit
-          .transform_point(x as f32 + (first + offset) as f32 + 0.5, y as f32 + 0.5);
-
-        match self.t(ux, uy) {
-          Some(value) => *t = value,
-          None => *defined = false,
+      match self.kind {
+        Kind::Linear => {
+          for (offset, t) in ts.iter_mut().enumerate() {
+            let px = x as f32 + (first + offset) as f32 + 0.5;
+            *t = (m.a * px + c_py) + m.x;
+          }
+        }
+        Kind::Radial { scale, bias } => {
+          for (offset, t) in ts.iter_mut().enumerate() {
+            let px = x as f32 + (first + offset) as f32 + 0.5;
+            let ux = (m.a * px + c_py) + m.x;
+            let uy = (m.b * px + d_py) + m.y;
+            *t = (ux * ux + uy * uy).sqrt() * scale + bias;
+          }
+        }
+        Kind::Strip { r0_squared } => {
+          all_defined = false;
+          for (offset, (t, def)) in ts.iter_mut().zip(&mut defined).enumerate() {
+            let px = x as f32 + (first + offset) as f32 + 0.5;
+            let ux = (m.a * px + c_py) + m.x;
+            let uy = (m.b * px + d_py) + m.y;
+            let v = ux + (r0_squared - uy * uy).sqrt();
+            if v.is_nan() {
+              *def = false;
+            } else {
+              *t = v;
+            }
+          }
+        }
+        Kind::Focal(focal) => {
+          if focal.well_behaved {
+            for (offset, t) in ts.iter_mut().enumerate() {
+              let px = x as f32 + (first + offset) as f32 + 0.5;
+              let ux = (m.a * px + c_py) + m.x;
+              let uy = (m.b * px + d_py) + m.y;
+              let mut v = (ux * ux + uy * uy).sqrt() - ux * focal.inverse_r1;
+              if focal.negate_t {
+                v = -v;
+              }
+              if !focal.natively_focal {
+                v += focal.focal_x;
+              }
+              if focal.swapped {
+                v = 1.0 - v;
+              }
+              *t = v;
+            }
+          } else {
+            all_defined = false;
+            for (offset, (t, def)) in ts.iter_mut().zip(&mut defined).enumerate() {
+              let px = x as f32 + (first + offset) as f32 + 0.5;
+              let ux = (m.a * px + c_py) + m.x;
+              let uy = (m.b * px + d_py) + m.y;
+              match focal.t(ux, uy) {
+                Some(value) => *t = value,
+                None => *def = false,
+              }
+            }
+          }
         }
       }
 
       self.tile_all(ts);
 
-      for ((pixel, &t), &defined) in pixels.iter_mut().zip(&*ts).zip(&defined) {
-        *pixel = if defined {
-          premultiplied(self.intervals.color_at(t))
-        } else {
-          [0; 4]
-        };
+      if all_defined {
+        self.intervals.shade_defined(ts, pixels);
+      } else {
+        for ((pixel, &t), &def) in pixels.iter_mut().zip(&*ts).zip(&defined) {
+          *pixel = if def {
+            premultiplied(self.intervals.color_at(t))
+          } else {
+            [0; 4]
+          };
+        }
       }
     }
   }
@@ -380,37 +439,19 @@ impl Gradient {
   fn tile_all(&self, ts: &mut [f32]) {
     match self.spread {
       SpreadMethod::Pad => {}
-      SpreadMethod::Repeat | SpreadMethod::Reflect => {
+      SpreadMethod::Repeat => {
         for t in ts {
-          *t = self.tile(*t);
+          *t = (*t - t.floor()).clamp(0.0, 1.0);
         }
       }
-    }
-  }
-
-  /// The gradient's `t` at `(x, y)` of its unit space, `None` where a conical gradient is undefined.
-  fn t(&self, x: f32, y: f32) -> Option<f32> {
-    match self.kind {
-      Kind::Linear => Some(x),
-      Kind::Radial { scale, bias } => Some((x * x + y * y).sqrt() * scale + bias),
-      Kind::Strip { r0_squared } => {
-        let t = x + (r0_squared - y * y).sqrt();
-
-        (!t.is_nan()).then_some(t)
+      SpreadMethod::Reflect => {
+        for t in ts {
+          let shifted = *t - 1.0;
+          *t = ((shifted - 2.0 * (shifted * 0.5).floor()) - 1.0)
+            .abs()
+            .clamp(0.0, 1.0);
+        }
       }
-      Kind::Focal(focal) => focal.t(x, y),
-    }
-  }
-
-  /// `repeat_x_1` or `mirror_x_1`. `Pad` leaves `t` as it is, as Skia does for stops that may be
-  /// hard, since the outer intervals hold the end colors.
-  fn tile(&self, t: f32) -> f32 {
-    match self.spread {
-      SpreadMethod::Pad => t,
-      SpreadMethod::Repeat => (t - t.floor()).clamp(0.0, 1.0),
-      SpreadMethod::Reflect => (((t - 1.0) - 2.0 * ((t - 1.0) * 0.5).floor()) - 1.0)
-        .abs()
-        .clamp(0.0, 1.0),
     }
   }
 }
@@ -547,12 +588,90 @@ impl Intervals {
   }
 
   /// The `gradient` stage: the unpremultiplied color of the interval `t` falls in.
+  #[inline(always)]
   fn color_at(&self, t: f32) -> [f32; 4] {
-    let index = self.starts[1..].iter().filter(|&&start| t >= start).count();
+    let mut index = 0usize;
+    for &start in &self.starts[1..] {
+      index += usize::from(t >= start);
+    }
     let factor = self.factors[index];
     let bias = self.biases[index];
 
-    std::array::from_fn(|channel| t * factor[channel] + bias[channel])
+    [
+      t * factor[0] + bias[0],
+      t * factor[1] + bias[1],
+      t * factor[2] + bias[2],
+      t * factor[3] + bias[3],
+    ]
+  }
+
+  /// Shades a chunk of defined `t` values, specializing common 2- and 3-stop gradients.
+  fn shade_defined(&self, ts: &[f32], out: &mut [[u8; 4]]) {
+    match self.starts.as_slice() {
+      [_, s1, s2] => {
+        let f1 = self.factors[1];
+        let [b0, b1, b2] = [self.biases[0], self.biases[1], self.biases[2]];
+        let c0 = premultiplied(b0);
+        let c2 = premultiplied(b2);
+        let (s1, s2) = (*s1, *s2);
+        for (pixel, &t) in out.iter_mut().zip(ts) {
+          *pixel = if t >= s1 && t < s2 {
+            premultiplied([
+              t * f1[0] + b1[0],
+              t * f1[1] + b1[1],
+              t * f1[2] + b1[2],
+              t * f1[3] + b1[3],
+            ])
+          } else if t < s1 && t > f32::NEG_INFINITY {
+            c0
+          } else if t >= s2 && t < f32::INFINITY {
+            c2
+          } else {
+            premultiplied(self.color_at(t))
+          };
+        }
+      }
+      [_, s1, s2, s3] => {
+        let [f1, f2] = [self.factors[1], self.factors[2]];
+        let [b0, b1, b2, b3] = [
+          self.biases[0],
+          self.biases[1],
+          self.biases[2],
+          self.biases[3],
+        ];
+        let c0 = premultiplied(b0);
+        let c3 = premultiplied(b3);
+        let (s1, s2, s3) = (*s1, *s2, *s3);
+        for (pixel, &t) in out.iter_mut().zip(ts) {
+          *pixel = if t >= s1 && t < s2 {
+            premultiplied([
+              t * f1[0] + b1[0],
+              t * f1[1] + b1[1],
+              t * f1[2] + b1[2],
+              t * f1[3] + b1[3],
+            ])
+          } else if t >= s2 && t < s3 {
+            premultiplied([
+              t * f2[0] + b2[0],
+              t * f2[1] + b2[1],
+              t * f2[2] + b2[2],
+              t * f2[3] + b2[3],
+            ])
+          } else if t < s1 && t > f32::NEG_INFINITY {
+            c0
+          } else if t >= s3 && t < f32::INFINITY {
+            c3
+          } else {
+            premultiplied(self.color_at(t))
+          };
+        }
+      }
+      _ => {
+        for (pixel, &t) in out.iter_mut().zip(ts) {
+          *pixel = premultiplied(self.color_at(t));
+        }
+      }
+    }
   }
 }
 
@@ -823,6 +942,44 @@ mod tests {
             "{shape:?} at ({x}, {y}): {a:?} against {b:?}"
           );
         }
+      }
+    }
+  }
+
+  #[test]
+  fn shade_defined_matches_generic_color_at_including_non_finite_t() {
+    let ts = [
+      f32::NAN,
+      f32::INFINITY,
+      f32::NEG_INFINITY,
+      -0.25,
+      0.0,
+      0.25,
+      0.5,
+      0.75,
+      1.0,
+      1.5,
+    ];
+    let stop_sets: [&[GradientStop]; 2] = [
+      &[stop(0.0, RED), stop(1.0, BLUE)],
+      &[
+        stop(0.0, RED),
+        stop(0.4, [0.0, 1.0, 0.0, 0.5]),
+        stop(1.0, BLUE),
+      ],
+    ];
+
+    for stops in stop_sets {
+      let intervals = Intervals::new(stops);
+      let mut shaded = [[0u8; 4]; 10];
+      intervals.shade_defined(&ts, &mut shaded);
+      for (i, &t) in ts.iter().enumerate() {
+        assert_eq!(
+          shaded[i],
+          premultiplied(intervals.color_at(t)),
+          "mismatch for {} stops at t={t}",
+          stops.len()
+        );
       }
     }
   }

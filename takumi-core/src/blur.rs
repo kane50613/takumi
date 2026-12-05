@@ -66,6 +66,20 @@ pub fn blur_alpha(alpha: &mut [u8], width: usize, height: usize, sigma: f32) {
   );
 }
 
+/// Blurs an alpha mask in place with a sigma for each axis, capped as [`blur_rgba_axes`] does.
+#[inline]
+pub fn blur_alpha_axes(alpha: &mut [u8], width: usize, height: usize, sigma: Point<f32>) {
+  let cap = |sigma: f32| {
+    if sigma > MAX_IMAGE_FILTER_SIGMA {
+      MAX_IMAGE_FILTER_SIGMA
+    } else {
+      sigma
+    }
+  };
+
+  blur_in_place(alpha.as_chunks_mut::<1>().0, width, height, sigma.map(cap));
+}
+
 /// The pixels of `region` that [`blur_alpha`] leaves of `mask` at `mask_at`, blurring nothing else.
 #[inline]
 pub fn blur_alpha_region(
@@ -75,10 +89,40 @@ pub fn blur_alpha_region(
   region: Placement,
   sigma: f32,
 ) -> Vec<u8> {
-  let mut pixels = vec![[0u8; 1]; region.width as usize * region.height as usize];
+  blur_region(mask.as_chunks::<1>().0, mask_at, image, region, sigma).into_flattened()
+}
 
-  if mask.len() != mask_at.width as usize * mask_at.height as usize {
-    return pixels.into_flattened();
+/// The pixels of `region` that [`blur_rgba`] leaves of `source` at `source_at`, blurring nothing
+/// else.
+#[inline]
+pub fn blur_rgba_region(
+  source: &[[u8; 4]],
+  source_at: Placement,
+  image: Size<u32>,
+  region: Placement,
+  sigma: f32,
+) -> Vec<[u8; 4]> {
+  let sigma = if sigma > MAX_IMAGE_FILTER_SIGMA {
+    MAX_IMAGE_FILTER_SIGMA
+  } else {
+    sigma
+  };
+
+  blur_region(source, source_at, image, region, sigma)
+}
+
+#[inline(always)]
+fn blur_region<const N: usize>(
+  source_pixels: &[[u8; N]],
+  source_at: Placement,
+  image: Size<u32>,
+  region: Placement,
+  sigma: f32,
+) -> Vec<[u8; N]> {
+  let mut pixels = vec![[0u8; N]; region.width as usize * region.height as usize];
+
+  if source_pixels.len() != source_at.width as usize * source_at.height as usize {
+    return pixels;
   }
 
   let image = spans(Placement {
@@ -89,11 +133,11 @@ pub fn blur_alpha_region(
   });
   let region = spans(region);
   let reach = reach(sigma).ceil() as i64;
-  // The image clips the mask, as it would once drawn into it, and no pixel past the blur's reach
+  // The image clips the source, as it would once drawn into it, and no pixel past the blur's reach
   // of the region touches it.
   let footprint = intersect(image, region.map(|span| span.grow(reach)));
-  let Some(source) = Image::new(mask.as_chunks::<1>().0, spans(mask_at)).within(footprint) else {
-    return pixels.into_flattened();
+  let Some(source) = Image::new(source_pixels, spans(source_at)).within(footprint) else {
+    return pixels;
   };
   let blur = Blur::new(
     Point { x: sigma, y: sigma },
@@ -102,7 +146,7 @@ pub fn blur_alpha_region(
   );
 
   blur.run(source, &mut pixels, region);
-  pixels.into_flattened()
+  pixels
 }
 
 /// Blurs `width` × `height` pixels of `N` channels in place with a sigma for each axis.
@@ -120,13 +164,7 @@ fn blur_in_place<const N: usize>(
   let rect = [Span(0, width as i64), Span(0, height as i64)];
   let blur = Blur::new(sigma, rect, rect);
 
-  if blur == Blur::Unchanged {
-    return;
-  }
-
-  let source = pixels.to_vec();
-
-  blur.run(Image::new(&source, rect), pixels, rect);
+  blur.run_in_place(pixels, rect);
 }
 
 /// Pixels of `N` channels on a rectangle, row by row, `stride` pixels apart.
@@ -266,6 +304,48 @@ impl Blur {
     }
   }
 
+  /// Blurs `pixels` in place over `rect`, avoiding an upfront full-image copy when there are at
+  /// least two passes (pass 0 reads `pixels` into an intermediate plane, and the final pass writes
+  /// back into `pixels`).
+  fn run_in_place<const N: usize>(&self, pixels: &mut [[u8; N]], rect: [Span; 2]) {
+    let (passes, weights) = match self {
+      Self::Unchanged => return,
+      Self::Transparent => return pixels.fill([0; N]),
+      Self::Decimated { passes, weights } => (passes, weights.each_ref().map(Vec::as_slice)),
+    };
+    let Some((last, passes)) = passes.split_last() else {
+      return;
+    };
+    let Some((first, rest)) = passes.split_first() else {
+      let source = pixels.to_vec();
+      last.fill(Image::new(&source, rect), weights, pixels, rect);
+      return;
+    };
+
+    let mut plane = vec![[0; N]; first.spans[0].len() * first.spans[1].len()];
+    first.fill(Image::new(pixels, rect), weights, &mut plane, first.spans);
+
+    let mut current = (plane, first.spans);
+    let mut spare = Vec::new();
+
+    for pass in rest {
+      let mut next = mem::take(&mut spare);
+
+      next.clear();
+      next.resize(pass.spans[0].len() * pass.spans[1].len(), [0; N]);
+      pass.fill(
+        Image::new(&current.0, current.1),
+        weights,
+        &mut next,
+        pass.spans,
+      );
+      spare = mem::replace(&mut current.0, next);
+      current.1 = pass.spans;
+    }
+
+    last.fill(Image::new(&current.0, current.1), weights, pixels, rect);
+  }
+
   /// Blurs `source` into `target`, the pixels of `rect`.
   fn run<const N: usize>(&self, source: Image<'_, N>, target: &mut [[u8; N]], rect: [Span; 2]) {
     let (passes, weights) = match self {
@@ -333,6 +413,22 @@ impl Pass {
     let columns = (x.0 - rect[0].0) as usize..(x.1 - rect[0].0) as usize;
     let parallel = out.len() * N >= PARALLEL_CHANNELS;
 
+    if !parallel {
+      let mut rows = Rows::new(input, self.ops, weights, x);
+
+      for (row_y, row) in (rect[1].0..).zip(out.chunks_exact_mut(width)) {
+        if x.is_empty() || !y.contains(row_y) {
+          row.fill([0; N]);
+          continue;
+        }
+
+        row[..columns.start].fill([0; N]);
+        rows.row(row_y, &mut row[columns.clone()]);
+        row[columns.end..].fill([0; N]);
+      }
+      return;
+    }
+
     for_each_with(
       out.chunks_mut(BAND_ROWS * width).enumerate().collect(),
       parallel,
@@ -356,10 +452,10 @@ impl Pass {
 }
 
 /// Rows of a pass a thread computes at once.
-const BAND_ROWS: usize = 64;
+const BAND_ROWS: usize = 32;
 
 /// Smallest pass, in channels, worth spreading across threads; a glyph's shadow mask stays on one.
-const PARALLEL_CHANNELS: usize = 1 << 18;
+const PARALLEL_CHANNELS: usize = 1 << 16;
 
 /// Runs `work` on each item with scratch state from `init`, across threads when `parallel` and
 /// built with `rayon`.
@@ -563,6 +659,25 @@ fn horizontal<const N: usize>(
   out: &mut [u16],
   split: &mut Split<N>,
 ) {
+  #[cfg(target_arch = "aarch64")]
+  {
+    neon::horizontal(op, weights, row, out, split);
+  }
+  #[cfg(not(target_arch = "aarch64"))]
+  {
+    horizontal_scalar(op, weights, row, out, split);
+  }
+}
+
+#[cfg(any(not(target_arch = "aarch64"), test))]
+#[inline(always)]
+fn horizontal_scalar<const N: usize>(
+  op: Op,
+  weights: &[u16],
+  row: &[[u8; N]],
+  out: &mut [u16],
+  split: &mut Split<N>,
+) {
   match op {
     Op::Copy => {
       for (out, channel) in out.iter_mut().zip(row.as_flattened()) {
@@ -612,20 +727,25 @@ fn horizontal<const N: usize>(
       }
     }
     Op::Gauss => {
-      // The taps run outermost over contiguous channels, so each is one vectorized sweep.
       let radius = weights.len() - 1;
       let row = row.as_flattened();
       let len = out.len();
       let tap = |offset: usize| &row[offset * N..][..len];
 
-      for (out, centre) in out.iter_mut().zip(tap(radius)) {
-        *out = mul_q15(u16::from(*centre) << GAUSS_FRACTION, weights[0]);
-      }
-      for (distance, &weight) in weights.iter().enumerate().skip(1) {
-        let pairs = tap(radius + distance).iter().zip(tap(radius - distance));
+      for (start, out_chunk) in (0..).step_by(GAUSS_LANES).zip(out.chunks_mut(GAUSS_LANES)) {
+        let count = out_chunk.len();
+        let centre = &tap(radius)[start..start + count];
 
-        for (out, (a, b)) in out.iter_mut().zip(pairs) {
-          *out += mul_q15((u16::from(*a) + u16::from(*b)) << GAUSS_FRACTION, weight);
+        for (out, &c) in out_chunk.iter_mut().zip(centre) {
+          *out = mul_q15(u16::from(c) << GAUSS_FRACTION, weights[0]);
+        }
+        for (distance, &weight) in weights.iter().enumerate().skip(1) {
+          let right = &tap(radius + distance)[start..start + count];
+          let left = &tap(radius - distance)[start..start + count];
+
+          for (out, (&a, &b)) in out_chunk.iter_mut().zip(right.iter().zip(left)) {
+            *out += mul_q15((u16::from(a) + u16::from(b)) << GAUSS_FRACTION, weight);
+          }
         }
       }
     }
@@ -635,14 +755,37 @@ fn horizontal<const N: usize>(
 /// Scratch rows that resampling splits a row into.
 #[derive(Default)]
 struct Split<const N: usize> {
+  #[cfg(any(not(target_arch = "aarch64"), test))]
   even: Vec<[u8; N]>,
+  #[cfg(any(not(target_arch = "aarch64"), test))]
   odd: Vec<[u8; N]>,
+  #[cfg(any(not(target_arch = "aarch64"), test))]
   halves: [Vec<u16>; 2],
 }
 
 /// The vertical step into `out` from horizontal results with `fraction` fractional bits.
 #[inline(always)]
 fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, out: &mut [u8]) {
+  #[cfg(target_arch = "aarch64")]
+  {
+    neon::vertical(op, weights, fraction, rows, odd, out);
+  }
+  #[cfg(not(target_arch = "aarch64"))]
+  {
+    vertical_scalar(op, weights, fraction, rows, odd, out);
+  }
+}
+
+#[cfg(any(not(target_arch = "aarch64"), test))]
+#[inline(always)]
+fn vertical_scalar(
+  op: Op,
+  weights: &[u16],
+  fraction: u32,
+  rows: &[&[u16]],
+  odd: bool,
+  out: &mut [u8],
+) {
   match op {
     Op::Copy => {
       for (out, a) in out.iter_mut().zip(rows[0]) {
@@ -693,7 +836,685 @@ fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, 
   }
 }
 
+#[cfg(target_arch = "aarch64")]
+mod neon {
+  use std::arch::aarch64::*;
+
+  use super::{GAUSS_FRACTION, Op, Split, mul_q15, round, times3};
+
+  #[inline(always)]
+  pub(super) fn horizontal<const N: usize>(
+    op: Op,
+    weights: &[u16],
+    row: &[[u8; N]],
+    out: &mut [u16],
+    _split: &mut Split<N>,
+  ) {
+    match op {
+      Op::Copy => {
+        let src = row.as_flattened();
+        let len = out.len().min(src.len());
+        let mut i = 0;
+
+        // SAFETY: `i + 16 <= len` guarantees valid 16-byte reads from `src` and 16-u16 writes to `out`.
+        unsafe {
+          let src_ptr = src.as_ptr();
+          let out_ptr = out.as_mut_ptr();
+
+          while i + 16 <= len {
+            let v = vld1q_u8(src_ptr.add(i));
+            vst1q_u16(out_ptr.add(i), vmovl_u8(vget_low_u8(v)));
+            vst1q_u16(out_ptr.add(i + 8), vmovl_high_u8(v));
+            i += 16;
+          }
+        }
+        for (dst, &channel) in out[i..len].iter_mut().zip(&src[i..len]) {
+          *dst = u16::from(channel);
+        }
+      }
+      Op::Halve => {
+        if N == 4 {
+          horizontal_halve_n4(row.as_flattened(), out);
+        } else if N == 1 {
+          horizontal_halve_n1(row.as_flattened(), out);
+        } else {
+          let pixels = out.len() / N;
+          for k in 0..pixels {
+            for ch in 0..N {
+              let a = u16::from(row[2 * k][ch]);
+              let b = u16::from(row[2 * k + 1][ch]);
+              let c = u16::from(row[2 * k + 2][ch]);
+              let d = u16::from(row[2 * k + 3][ch]);
+              out[k * N + ch] = a + d + times3(b + c);
+            }
+          }
+        }
+      }
+      Op::Double => {
+        if N == 4 {
+          horizontal_double_n4(row.as_flattened(), out);
+        } else if N == 1 {
+          horizontal_double_n1(row.as_flattened(), out);
+        } else {
+          let input_pixels = out.len() / (2 * N);
+          for k in 0..input_pixels {
+            for ch in 0..N {
+              let c3 = times3(u16::from(row[k + 1][ch]));
+              out[(2 * k) * N + ch] = u16::from(row[k][ch]) + c3;
+              out[(2 * k + 1) * N + ch] = u16::from(row[k + 2][ch]) + c3;
+            }
+          }
+        }
+      }
+      Op::Gauss => {
+        horizontal_gauss::<N>(weights, row.as_flattened(), out);
+      }
+    }
+  }
+
+  #[inline(always)]
+  unsafe fn halve_16_channels(
+    a: uint8x16_t,
+    b: uint8x16_t,
+    c: uint8x16_t,
+    d: uint8x16_t,
+    out_ptr: *mut u16,
+  ) {
+    // SAFETY: Caller guarantees `out_ptr` is valid for 16 contiguous `u16` writes.
+    unsafe {
+      let ad_lo = vaddl_u8(vget_low_u8(a), vget_low_u8(d));
+      let bc_lo = vaddl_u8(vget_low_u8(b), vget_low_u8(c));
+      let res_lo = vmlaq_n_u16(ad_lo, bc_lo, 3);
+
+      let ad_hi = vaddl_high_u8(a, d);
+      let bc_hi = vaddl_high_u8(b, c);
+      let res_hi = vmlaq_n_u16(ad_hi, bc_hi, 3);
+
+      vst1q_u16(out_ptr, res_lo);
+      vst1q_u16(out_ptr.add(8), res_hi);
+    }
+  }
+
+  fn horizontal_halve_n4(src: &[u8], out: &mut [u16]) {
+    let out_pixels = out.len() / 4;
+    let mut i = 0;
+
+    if out_pixels >= 8 && src.len() >= 4 * (2 * out_pixels + 2) {
+      // SAFETY: `2 * i + 16 <= 2 * out_pixels + 2` (since `i + 7 <= out_pixels`) ensures
+      // every 32-byte load at `4 * (2 * i + 8)` is strictly inside `src`, and `4 * i + 16 <= out.len()`.
+      unsafe {
+        let src_ptr = src.as_ptr();
+        let out_ptr = out.as_mut_ptr();
+        let v0 = vreinterpretq_u32_u8(vld1q_u8(src_ptr));
+        let v1 = vreinterpretq_u32_u8(vld1q_u8(src_ptr.add(16)));
+        let mut cur_even = vuzp1q_u32(v0, v1);
+        let mut cur_odd = vuzp2q_u32(v0, v1);
+
+        while i + 7 <= out_pixels {
+          let next_off = (2 * i + 8) * 4;
+          let nv0 = vreinterpretq_u32_u8(vld1q_u8(src_ptr.add(next_off)));
+          let nv1 = vreinterpretq_u32_u8(vld1q_u8(src_ptr.add(next_off + 16)));
+          let next_even = vuzp1q_u32(nv0, nv1);
+          let next_odd = vuzp2q_u32(nv0, nv1);
+
+          let c = vextq_u32::<1>(cur_even, next_even);
+          let d = vextq_u32::<1>(cur_odd, next_odd);
+
+          halve_16_channels(
+            vreinterpretq_u8_u32(cur_even),
+            vreinterpretq_u8_u32(cur_odd),
+            vreinterpretq_u8_u32(c),
+            vreinterpretq_u8_u32(d),
+            out_ptr.add(i * 4),
+          );
+
+          cur_even = next_even;
+          cur_odd = next_odd;
+          i += 4;
+        }
+      }
+    }
+
+    for k in i..out_pixels {
+      let base = 8 * k;
+      for ch in 0..4 {
+        let a = u16::from(src[base + ch]);
+        let b = u16::from(src[base + 4 + ch]);
+        let c = u16::from(src[base + 8 + ch]);
+        let d = u16::from(src[base + 12 + ch]);
+        out[4 * k + ch] = a + d + times3(b + c);
+      }
+    }
+  }
+
+  fn horizontal_halve_n1(src: &[u8], out: &mut [u16]) {
+    let out_pixels = out.len();
+    let mut i = 0;
+
+    if out_pixels >= 31 && src.len() >= 2 * out_pixels + 2 {
+      // SAFETY: `i + 31 <= out_pixels` implies `2 * i + 64 <= 2 * out_pixels + 2 <= src.len()`,
+      // and `i + 16 <= out_pixels == out.len()`.
+      unsafe {
+        let src_ptr = src.as_ptr();
+        let out_ptr = out.as_mut_ptr();
+        let mut cur = vld2q_u8(src_ptr);
+
+        while i + 31 <= out_pixels {
+          let next = vld2q_u8(src_ptr.add(2 * i + 32));
+          let c = vextq_u8::<1>(cur.0, next.0);
+          let d = vextq_u8::<1>(cur.1, next.1);
+
+          halve_16_channels(cur.0, cur.1, c, d, out_ptr.add(i));
+
+          cur = next;
+          i += 16;
+        }
+      }
+    }
+
+    if i + 16 <= out_pixels && src.len() >= 2 * out_pixels + 2 {
+      // SAFETY: `2 * i + 34 <= 2 * out_pixels + 2 <= src.len()` and `i + 16 <= out.len()`.
+      unsafe {
+        let src_ptr = src.as_ptr();
+        let cur = vld2q_u8(src_ptr.add(2 * i));
+        let shifted = vld2q_u8(src_ptr.add(2 * i + 2));
+
+        halve_16_channels(cur.0, cur.1, shifted.0, shifted.1, out.as_mut_ptr().add(i));
+        i += 16;
+      }
+    }
+
+    for (offset, dst) in out[i..out_pixels].iter_mut().enumerate() {
+      let base = 2 * (i + offset);
+      let a = u16::from(src[base]);
+      let b = u16::from(src[base + 1]);
+      let c = u16::from(src[base + 2]);
+      let d = u16::from(src[base + 3]);
+      *dst = a + d + times3(b + c);
+    }
+  }
+
+  fn horizontal_double_n4(src: &[u8], out: &mut [u16]) {
+    let input_pixels = out.len() / 8;
+    let mut k = 0;
+
+    if src.len() >= 4 * (input_pixels + 2) {
+      // SAFETY: `k + 2 <= input_pixels` implies `4 * (k + 2) + 8 = 4 * (k + 4) <= 4 * (input_pixels + 2) <= src.len()`,
+      // and `8 * k + 16 <= 8 * input_pixels <= out.len()`.
+      unsafe {
+        let src_ptr = src.as_ptr();
+        let out_ptr = out.as_mut_ptr();
+        let three = vdup_n_u8(3);
+
+        while k + 2 <= input_pixels {
+          let outer0 = vld1_u8(src_ptr.add(4 * k));
+          let centre = vld1_u8(src_ptr.add(4 * (k + 1)));
+          let outer2 = vld1_u8(src_ptr.add(4 * (k + 2)));
+
+          let c3 = vmull_u8(centre, three);
+          let even = vreinterpretq_u64_u16(vaddw_u8(c3, outer0));
+          let odd = vreinterpretq_u64_u16(vaddw_u8(c3, outer2));
+
+          let pair0 = vreinterpretq_u16_u64(vzip1q_u64(even, odd));
+          let pair1 = vreinterpretq_u16_u64(vzip2q_u64(even, odd));
+
+          vst1q_u16(out_ptr.add(8 * k), pair0);
+          vst1q_u16(out_ptr.add(8 * k + 8), pair1);
+          k += 2;
+        }
+      }
+    }
+
+    for k in k..input_pixels {
+      for ch in 0..4 {
+        let c3 = times3(u16::from(src[4 * (k + 1) + ch]));
+        out[8 * k + ch] = u16::from(src[4 * k + ch]) + c3;
+        out[8 * k + 4 + ch] = u16::from(src[4 * (k + 2) + ch]) + c3;
+      }
+    }
+  }
+
+  fn horizontal_double_n1(src: &[u8], out: &mut [u16]) {
+    let input_pixels = out.len() / 2;
+    let mut k = 0;
+
+    if src.len() >= input_pixels + 2 {
+      // SAFETY: `k + 16 <= input_pixels` implies `k + 18 <= input_pixels + 2 <= src.len()`
+      // and `2 * k + 32 <= 2 * input_pixels <= out.len()`.
+      unsafe {
+        let src_ptr = src.as_ptr();
+        let out_ptr = out.as_mut_ptr();
+        let three = vdup_n_u8(3);
+
+        while k + 16 <= input_pixels {
+          let o0 = vld1q_u8(src_ptr.add(k));
+          let ct = vld1q_u8(src_ptr.add(k + 1));
+          let o2 = vld1q_u8(src_ptr.add(k + 2));
+
+          let c3_lo = vmull_u8(vget_low_u8(ct), three);
+          let even_lo = vaddw_u8(c3_lo, vget_low_u8(o0));
+          let odd_lo = vaddw_u8(c3_lo, vget_low_u8(o2));
+          vst2q_u16(out_ptr.add(2 * k), uint16x8x2_t(even_lo, odd_lo));
+
+          let c3_hi = vmull_u8(vget_high_u8(ct), three);
+          let even_hi = vaddw_u8(c3_hi, vget_high_u8(o0));
+          let odd_hi = vaddw_u8(c3_hi, vget_high_u8(o2));
+          vst2q_u16(out_ptr.add(2 * k + 16), uint16x8x2_t(even_hi, odd_hi));
+
+          k += 16;
+        }
+
+        while k + 8 <= input_pixels {
+          let o0 = vld1_u8(src_ptr.add(k));
+          let ct = vld1_u8(src_ptr.add(k + 1));
+          let o2 = vld1_u8(src_ptr.add(k + 2));
+
+          let c3 = vmull_u8(ct, three);
+          let even = vaddw_u8(c3, o0);
+          let odd = vaddw_u8(c3, o2);
+          vst2q_u16(out_ptr.add(2 * k), uint16x8x2_t(even, odd));
+          k += 8;
+        }
+      }
+    }
+
+    for k in k..input_pixels {
+      let c3 = times3(u16::from(src[k + 1]));
+      out[2 * k] = u16::from(src[k]) + c3;
+      out[2 * k + 1] = u16::from(src[k + 2]) + c3;
+    }
+  }
+
+  fn horizontal_gauss<const N: usize>(weights: &[u16], src: &[u8], out: &mut [u16]) {
+    let radius = weights.len() - 1;
+    let len = out.len();
+    let centre_base = radius * N;
+    let mut start = 0;
+
+    if src.len() >= (2 * radius) * N + len {
+      // SAFETY: All tap offsets are in `0..=2 * radius`, so `offset * N + start + chunk <= src.len()`
+      // and `start + chunk <= out.len()`. Every shifted input `(<= 510 << 6 = 32640)` and every weight
+      // `(<= 32767)` fits non-negatively in `i16`, so `vqrdmulhq_s16` is bit-exact with `mul_q15`.
+      unsafe {
+        let src_ptr = src.as_ptr();
+        let out_ptr = out.as_mut_ptr();
+        let w0 = vdupq_n_s16(weights[0] as i16);
+
+        while start + 32 <= len {
+          let c01 = vld1q_u8(src_ptr.add(centre_base + start));
+          let c23 = vld1q_u8(src_ptr.add(centre_base + start + 16));
+
+          let mut acc0 = vqrdmulhq_s16(
+            vshlq_n_s16::<6>(vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(c01)))),
+            w0,
+          );
+          let mut acc1 = vqrdmulhq_s16(
+            vshlq_n_s16::<6>(vreinterpretq_s16_u16(vmovl_high_u8(c01))),
+            w0,
+          );
+          let mut acc2 = vqrdmulhq_s16(
+            vshlq_n_s16::<6>(vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(c23)))),
+            w0,
+          );
+          let mut acc3 = vqrdmulhq_s16(
+            vshlq_n_s16::<6>(vreinterpretq_s16_u16(vmovl_high_u8(c23))),
+            w0,
+          );
+
+          for (distance, &weight) in weights.iter().enumerate().skip(1) {
+            let w = vdupq_n_s16(weight as i16);
+            let r_off = (radius + distance) * N + start;
+            let l_off = (radius - distance) * N + start;
+
+            let r01 = vld1q_u8(src_ptr.add(r_off));
+            let l01 = vld1q_u8(src_ptr.add(l_off));
+            let r23 = vld1q_u8(src_ptr.add(r_off + 16));
+            let l23 = vld1q_u8(src_ptr.add(l_off + 16));
+
+            let s0 = vreinterpretq_s16_u16(vaddl_u8(vget_low_u8(r01), vget_low_u8(l01)));
+            let s1 = vreinterpretq_s16_u16(vaddl_high_u8(r01, l01));
+            let s2 = vreinterpretq_s16_u16(vaddl_u8(vget_low_u8(r23), vget_low_u8(l23)));
+            let s3 = vreinterpretq_s16_u16(vaddl_high_u8(r23, l23));
+
+            acc0 = vaddq_s16(acc0, vqrdmulhq_s16(vshlq_n_s16::<6>(s0), w));
+            acc1 = vaddq_s16(acc1, vqrdmulhq_s16(vshlq_n_s16::<6>(s1), w));
+            acc2 = vaddq_s16(acc2, vqrdmulhq_s16(vshlq_n_s16::<6>(s2), w));
+            acc3 = vaddq_s16(acc3, vqrdmulhq_s16(vshlq_n_s16::<6>(s3), w));
+          }
+
+          vst1q_u16(out_ptr.add(start), vreinterpretq_u16_s16(acc0));
+          vst1q_u16(out_ptr.add(start + 8), vreinterpretq_u16_s16(acc1));
+          vst1q_u16(out_ptr.add(start + 16), vreinterpretq_u16_s16(acc2));
+          vst1q_u16(out_ptr.add(start + 24), vreinterpretq_u16_s16(acc3));
+          start += 32;
+        }
+
+        while start + 8 <= len {
+          let c = vld1_u8(src_ptr.add(centre_base + start));
+          let mut acc = vqrdmulhq_s16(vshlq_n_s16::<6>(vreinterpretq_s16_u16(vmovl_u8(c))), w0);
+
+          for (distance, &weight) in weights.iter().enumerate().skip(1) {
+            let w = vdupq_n_s16(weight as i16);
+            let r = vld1_u8(src_ptr.add((radius + distance) * N + start));
+            let l = vld1_u8(src_ptr.add((radius - distance) * N + start));
+            let s = vreinterpretq_s16_u16(vaddl_u8(r, l));
+            acc = vaddq_s16(acc, vqrdmulhq_s16(vshlq_n_s16::<6>(s), w));
+          }
+
+          vst1q_u16(out_ptr.add(start), vreinterpretq_u16_s16(acc));
+          start += 8;
+        }
+      }
+    }
+
+    for i in start..len {
+      let mut acc = mul_q15(
+        u16::from(src[centre_base + i]) << GAUSS_FRACTION,
+        weights[0],
+      );
+      for (distance, &weight) in weights.iter().enumerate().skip(1) {
+        let a = u16::from(src[(radius + distance) * N + i]);
+        let b = u16::from(src[(radius - distance) * N + i]);
+        acc += mul_q15((a + b) << GAUSS_FRACTION, weight);
+      }
+      out[i] = acc;
+    }
+  }
+
+  #[inline(always)]
+  pub(super) fn vertical(
+    op: Op,
+    weights: &[u16],
+    fraction: u32,
+    rows: &[&[u16]],
+    odd: bool,
+    out: &mut [u8],
+  ) {
+    match op {
+      Op::Copy => match fraction {
+        0 => vertical_copy_0(rows[0], out),
+        2 => vertical_copy::<2>(rows[0], out),
+        3 => vertical_copy::<3>(rows[0], out),
+        6 => vertical_copy::<6>(rows[0], out),
+        _ => {
+          for (out, &a) in out.iter_mut().zip(rows[0]) {
+            *out = round(a, fraction);
+          }
+        }
+      },
+      Op::Halve => match fraction + 3 {
+        3 => vertical_halve::<3>(rows[0], rows[1], rows[2], rows[3], out),
+        5 => vertical_halve::<5>(rows[0], rows[1], rows[2], rows[3], out),
+        6 => vertical_halve::<6>(rows[0], rows[1], rows[2], rows[3], out),
+        bits => {
+          let taps = rows[0].iter().zip(rows[1]).zip(rows[2].iter().zip(rows[3]));
+          for (out, ((&a, &b), (&c, &d))) in out.iter_mut().zip(taps) {
+            *out = round(a + d + times3(b + c), bits);
+          }
+        }
+      },
+      Op::Double => {
+        let outer = if odd { rows[2] } else { rows[0] };
+        match fraction + 2 {
+          2 => vertical_double::<2>(outer, rows[1], out),
+          4 => vertical_double::<4>(outer, rows[1], out),
+          bits => {
+            for (out, (&a, &b)) in out.iter_mut().zip(outer.iter().zip(rows[1])) {
+              *out = round(a + times3(b), bits);
+            }
+          }
+        }
+      }
+      Op::Gauss => match GAUSS_FRACTION - fraction {
+        0 => vertical_gauss::<0>(weights, rows, out),
+        3 => vertical_gauss::<3>(weights, rows, out),
+        4 => vertical_gauss::<4>(weights, rows, out),
+        6 => vertical_gauss::<6>(weights, rows, out),
+        scale => {
+          let radius = weights.len() - 1;
+          for (i, out_px) in out.iter_mut().enumerate() {
+            let mut sum = mul_q15(rows[radius][i] << scale, weights[0]);
+            for (distance, &weight) in weights.iter().enumerate().skip(1) {
+              sum += mul_q15(
+                (rows[radius - distance][i] + rows[radius + distance][i]) << scale,
+                weight,
+              );
+            }
+            *out_px = round(sum, GAUSS_FRACTION);
+          }
+        }
+      },
+    }
+  }
+
+  fn vertical_copy_0(src: &[u16], out: &mut [u8]) {
+    let len = out.len().min(src.len());
+    let mut i = 0;
+
+    // SAFETY: `i + 16 <= len` ensures valid 16-u16 reads and 16-u8 writes.
+    unsafe {
+      let src_ptr = src.as_ptr();
+      let out_ptr = out.as_mut_ptr();
+
+      while i + 16 <= len {
+        let lo = vqmovn_u16(vld1q_u16(src_ptr.add(i)));
+        let hi = vqmovn_u16(vld1q_u16(src_ptr.add(i + 8)));
+        vst1q_u8(out_ptr.add(i), vcombine_u8(lo, hi));
+        i += 16;
+      }
+    }
+    for (dst, &a) in out[i..len].iter_mut().zip(&src[i..len]) {
+      *dst = a.min(255) as u8;
+    }
+  }
+
+  fn vertical_copy<const BITS: i32>(src: &[u16], out: &mut [u8]) {
+    let len = out.len().min(src.len());
+    let mut i = 0;
+
+    // SAFETY: `i + 16 <= len` ensures valid 16-u16 reads and 16-u8 writes.
+    unsafe {
+      let src_ptr = src.as_ptr();
+      let out_ptr = out.as_mut_ptr();
+
+      while i + 16 <= len {
+        let lo = vqrshrn_n_u16::<BITS>(vld1q_u16(src_ptr.add(i)));
+        let hi = vqrshrn_n_u16::<BITS>(vld1q_u16(src_ptr.add(i + 8)));
+        vst1q_u8(out_ptr.add(i), vcombine_u8(lo, hi));
+        i += 16;
+      }
+    }
+    for (dst, &a) in out[i..len].iter_mut().zip(&src[i..len]) {
+      *dst = round(a, BITS as u32);
+    }
+  }
+
+  fn vertical_halve<const BITS: i32>(
+    r0: &[u16],
+    r1: &[u16],
+    r2: &[u16],
+    r3: &[u16],
+    out: &mut [u8],
+  ) {
+    let len = out
+      .len()
+      .min(r0.len())
+      .min(r1.len())
+      .min(r2.len())
+      .min(r3.len());
+    let mut i = 0;
+
+    // SAFETY: `i + 16 <= len` ensures valid 16-u16 reads from `r0..r3` and 16-u8 writes to `out`.
+    unsafe {
+      let (p0, p1, p2, p3) = (r0.as_ptr(), r1.as_ptr(), r2.as_ptr(), r3.as_ptr());
+      let out_ptr = out.as_mut_ptr();
+
+      while i + 16 <= len {
+        let ad0 = vaddq_u16(vld1q_u16(p0.add(i)), vld1q_u16(p3.add(i)));
+        let bc0 = vaddq_u16(vld1q_u16(p1.add(i)), vld1q_u16(p2.add(i)));
+        let lo = vqrshrn_n_u16::<BITS>(vmlaq_n_u16(ad0, bc0, 3));
+
+        let ad1 = vaddq_u16(vld1q_u16(p0.add(i + 8)), vld1q_u16(p3.add(i + 8)));
+        let bc1 = vaddq_u16(vld1q_u16(p1.add(i + 8)), vld1q_u16(p2.add(i + 8)));
+        let hi = vqrshrn_n_u16::<BITS>(vmlaq_n_u16(ad1, bc1, 3));
+
+        vst1q_u8(out_ptr.add(i), vcombine_u8(lo, hi));
+        i += 16;
+      }
+    }
+
+    for k in i..len {
+      out[k] = round(r0[k] + r3[k] + times3(r1[k] + r2[k]), BITS as u32);
+    }
+  }
+
+  fn vertical_double<const BITS: i32>(outer: &[u16], centre: &[u16], out: &mut [u8]) {
+    let len = out.len().min(outer.len()).min(centre.len());
+    let mut i = 0;
+
+    // SAFETY: `i + 16 <= len` ensures valid 16-u16 reads from `outer`/`centre` and 16-u8 writes to `out`.
+    unsafe {
+      let (po, pc) = (outer.as_ptr(), centre.as_ptr());
+      let out_ptr = out.as_mut_ptr();
+
+      while i + 16 <= len {
+        let lo = vqrshrn_n_u16::<BITS>(vmlaq_n_u16(vld1q_u16(po.add(i)), vld1q_u16(pc.add(i)), 3));
+        let hi = vqrshrn_n_u16::<BITS>(vmlaq_n_u16(
+          vld1q_u16(po.add(i + 8)),
+          vld1q_u16(pc.add(i + 8)),
+          3,
+        ));
+        vst1q_u8(out_ptr.add(i), vcombine_u8(lo, hi));
+        i += 16;
+      }
+    }
+
+    for k in i..len {
+      out[k] = round(outer[k] + times3(centre[k]), BITS as u32);
+    }
+  }
+
+  #[inline(always)]
+  unsafe fn shl_opt<const SCALE: i32>(v: int16x8_t) -> int16x8_t {
+    if SCALE == 0 {
+      v
+    } else {
+      // SAFETY: `SCALE` is in `1..=6` when called.
+      unsafe { vshlq_n_s16::<SCALE>(v) }
+    }
+  }
+
+  fn vertical_gauss<const SCALE: i32>(weights: &[u16], rows: &[&[u16]], out: &mut [u8]) {
+    let radius = weights.len() - 1;
+    let len = out.len();
+    let mut start = 0;
+
+    if rows.iter().take(2 * radius + 1).all(|r| r.len() >= len) {
+      // SAFETY: Every tap row has length >= `len`, so `start + chunk <= len` guarantees valid
+      // reads from `rows[0..=2*radius]` and writes to `out`. Shifted inputs (`<= 32648`) and
+      // weights (`<= 32767`) fit non-negatively in `i16`, so `vqrdmulhq_s16` matches `mul_q15`.
+      unsafe {
+        let out_ptr = out.as_mut_ptr();
+        let w0 = vdupq_n_s16(weights[0] as i16);
+        let centre_ptr = rows[radius].as_ptr();
+
+        while start + 32 <= len {
+          let mut acc0 = vqrdmulhq_s16(
+            shl_opt::<SCALE>(vreinterpretq_s16_u16(vld1q_u16(centre_ptr.add(start)))),
+            w0,
+          );
+          let mut acc1 = vqrdmulhq_s16(
+            shl_opt::<SCALE>(vreinterpretq_s16_u16(vld1q_u16(centre_ptr.add(start + 8)))),
+            w0,
+          );
+          let mut acc2 = vqrdmulhq_s16(
+            shl_opt::<SCALE>(vreinterpretq_s16_u16(vld1q_u16(centre_ptr.add(start + 16)))),
+            w0,
+          );
+          let mut acc3 = vqrdmulhq_s16(
+            shl_opt::<SCALE>(vreinterpretq_s16_u16(vld1q_u16(centre_ptr.add(start + 24)))),
+            w0,
+          );
+
+          for (distance, &weight) in weights.iter().enumerate().skip(1) {
+            let w = vdupq_n_s16(weight as i16);
+            let above = rows[radius - distance].as_ptr().add(start);
+            let below = rows[radius + distance].as_ptr().add(start);
+
+            let s0 = vaddq_s16(
+              vreinterpretq_s16_u16(vld1q_u16(above)),
+              vreinterpretq_s16_u16(vld1q_u16(below)),
+            );
+            let s1 = vaddq_s16(
+              vreinterpretq_s16_u16(vld1q_u16(above.add(8))),
+              vreinterpretq_s16_u16(vld1q_u16(below.add(8))),
+            );
+            let s2 = vaddq_s16(
+              vreinterpretq_s16_u16(vld1q_u16(above.add(16))),
+              vreinterpretq_s16_u16(vld1q_u16(below.add(16))),
+            );
+            let s3 = vaddq_s16(
+              vreinterpretq_s16_u16(vld1q_u16(above.add(24))),
+              vreinterpretq_s16_u16(vld1q_u16(below.add(24))),
+            );
+
+            acc0 = vaddq_s16(acc0, vqrdmulhq_s16(shl_opt::<SCALE>(s0), w));
+            acc1 = vaddq_s16(acc1, vqrdmulhq_s16(shl_opt::<SCALE>(s1), w));
+            acc2 = vaddq_s16(acc2, vqrdmulhq_s16(shl_opt::<SCALE>(s2), w));
+            acc3 = vaddq_s16(acc3, vqrdmulhq_s16(shl_opt::<SCALE>(s3), w));
+          }
+
+          let o0 = vqrshrn_n_u16::<6>(vreinterpretq_u16_s16(acc0));
+          let o1 = vqrshrn_n_u16::<6>(vreinterpretq_u16_s16(acc1));
+          let o2 = vqrshrn_n_u16::<6>(vreinterpretq_u16_s16(acc2));
+          let o3 = vqrshrn_n_u16::<6>(vreinterpretq_u16_s16(acc3));
+
+          vst1q_u8(out_ptr.add(start), vcombine_u8(o0, o1));
+          vst1q_u8(out_ptr.add(start + 16), vcombine_u8(o2, o3));
+          start += 32;
+        }
+
+        while start + 8 <= len {
+          let mut acc = vqrdmulhq_s16(
+            shl_opt::<SCALE>(vreinterpretq_s16_u16(vld1q_u16(centre_ptr.add(start)))),
+            w0,
+          );
+          for (distance, &weight) in weights.iter().enumerate().skip(1) {
+            let w = vdupq_n_s16(weight as i16);
+            let above =
+              vreinterpretq_s16_u16(vld1q_u16(rows[radius - distance].as_ptr().add(start)));
+            let below =
+              vreinterpretq_s16_u16(vld1q_u16(rows[radius + distance].as_ptr().add(start)));
+            acc = vaddq_s16(
+              acc,
+              vqrdmulhq_s16(shl_opt::<SCALE>(vaddq_s16(above, below)), w),
+            );
+          }
+          vst1_u8(
+            out_ptr.add(start),
+            vqrshrn_n_u16::<6>(vreinterpretq_u16_s16(acc)),
+          );
+          start += 8;
+        }
+      }
+    }
+
+    for (i, out_px) in out[start..len].iter_mut().enumerate() {
+      let col = start + i;
+      let mut sum = mul_q15(rows[radius][col] << (SCALE as u32), weights[0]);
+      for (distance, &weight) in weights.iter().enumerate().skip(1) {
+        sum += mul_q15(
+          (rows[radius - distance][col] + rows[radius + distance][col]) << (SCALE as u32),
+          weight,
+        );
+      }
+      *out_px = round(sum, GAUSS_FRACTION);
+    }
+  }
+}
+
 /// Channels a vertical Gaussian sums at once.
+#[cfg(any(not(target_arch = "aarch64"), test))]
 const GAUSS_LANES: usize = 64;
 
 /// `value` times the Q15 `weight`, rounded, as Arm's `vqrdmulh` and x86's `pmulhrsw` compute it.
@@ -1315,6 +2136,162 @@ mod tests {
             whole_image_region(&mask, mask_at, image, region, sigma),
             "mask {mask_at:?} sigma {sigma} region {region:?}"
           );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn blur_rgba_region_matches_full_blur_crop() {
+    use super::blur_rgba_region;
+
+    let (w, h) = (183u32, 137u32);
+    let source: Vec<[u8; 4]> = (0..w * h)
+      .map(|i| {
+        [
+          (i.wrapping_mul(2_654_435_761) >> 24) as u8,
+          (i.wrapping_mul(2_246_822_519) >> 24) as u8,
+          (i.wrapping_mul(3_266_489_917) >> 24) as u8,
+          ((i & 7) * 36).min(255) as u8,
+        ]
+      })
+      .collect();
+    let full_placement = Placement {
+      left: 0,
+      top: 0,
+      width: w,
+      height: h,
+    };
+    let image = Size {
+      width: w,
+      height: h,
+    };
+    let region = Placement {
+      left: 31,
+      top: 23,
+      width: 97,
+      height: 67,
+    };
+
+    for sigma in [0.0, 0.5, 1.8, 2.5, 7.0, 16.0, 40.0] {
+      let mut full = source.clone();
+      blur_rgba(&mut full, w as usize, h as usize, sigma);
+      let mut cropped = Vec::with_capacity((region.width * region.height) as usize);
+      for y in region.top..region.bottom() {
+        let start = y as usize * w as usize + region.left as usize;
+        cropped.extend_from_slice(&full[start..start + region.width as usize]);
+      }
+
+      let got = blur_rgba_region(&source, full_placement, image, region, sigma);
+      assert_eq!(got, cropped, "sigma {sigma}");
+    }
+  }
+
+  #[cfg(target_arch = "aarch64")]
+  #[test]
+  fn neon_kernels_match_scalar_bit_for_bit() {
+    use super::{Op, Split, horizontal_scalar, neon, vertical_scalar};
+
+    let sigmas = [0.5f32, 1.2, 2.0, 3.5, 11.0, 40.0];
+    let widths = [1usize, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 97];
+
+    for &sigma in &sigmas {
+      let axis = Axis::new(sigma);
+      let weights = &axis.weights;
+
+      for &w in &widths {
+        // Test N = 4 and N = 1 for Copy, Halve, Double, Gauss horizontal
+        for op in [Op::Copy, Op::Halve, Op::Double, Op::Gauss] {
+          let w_out = if op == Op::Double { w * 2 } else { w };
+          let reads = op.reads(0, w_out as i64, weights);
+          let in_len = reads.len();
+
+          let row4: Vec<[u8; 4]> = (0..in_len)
+            .map(|i| {
+              if i % 11 == 0 {
+                [255; 4]
+              } else if i % 13 == 0 {
+                [0; 4]
+              } else {
+                [
+                  (i.wrapping_mul(37) & 255) as u8,
+                  (i.wrapping_mul(73) & 255) as u8,
+                  (i.wrapping_mul(113) & 255) as u8,
+                  (i.wrapping_mul(191) & 255) as u8,
+                ]
+              }
+            })
+            .collect();
+          let mut out_scalar4 = vec![0u16; w_out * 4];
+          let mut out_neon4 = vec![0u16; w_out * 4];
+          let mut split = Split::default();
+          horizontal_scalar(op, weights, &row4, &mut out_scalar4, &mut split);
+          neon::horizontal(op, weights, &row4, &mut out_neon4, &mut split);
+          assert_eq!(out_neon4, out_scalar4, "horiz N=4 {op:?} w={w} s={sigma}");
+
+          let row1: Vec<[u8; 1]> = (0..in_len)
+            .map(|i| {
+              [if i % 7 == 0 {
+                255
+              } else {
+                (i.wrapping_mul(53) & 255) as u8
+              }]
+            })
+            .collect();
+          let mut out_scalar1 = vec![0u16; w_out];
+          let mut out_neon1 = vec![0u16; w_out];
+          let mut split1 = Split::default();
+          horizontal_scalar(op, weights, &row1, &mut out_scalar1, &mut split1);
+          neon::horizontal(op, weights, &row1, &mut out_neon1, &mut split1);
+          assert_eq!(out_neon1, out_scalar1, "horiz N=1 {op:?} w={w} s={sigma}");
+        }
+
+        // Test vertical for all ops and fractions
+        for op in [Op::Copy, Op::Halve, Op::Double, Op::Gauss] {
+          let (_, count) = op.rows(0, weights);
+          for fraction in [0u32, 2, 3, 6] {
+            if op == Op::Gauss && fraction > 6 {
+              continue;
+            }
+            if op == Op::Halve && fraction > 3 {
+              continue;
+            }
+            if op == Op::Double && fraction > 2 {
+              continue;
+            }
+            let max_val: u16 = match fraction {
+              0 => 255,
+              2 => 1020,
+              3 => 2040,
+              6 => 16320,
+              _ => 255,
+            };
+            let rows_buf: Vec<Vec<u16>> = (0..count)
+              .map(|r| {
+                (0..w * 4)
+                  .map(|c| {
+                    if (r + c) % 9 == 0 {
+                      max_val
+                    } else {
+                      ((r * 997 + c * 313) as u16) % (max_val + 1)
+                    }
+                  })
+                  .collect()
+              })
+              .collect();
+            let row_refs: Vec<&[u16]> = rows_buf.iter().map(Vec::as_slice).collect();
+
+            for odd in [false, true] {
+              let mut out_s = vec![0u8; w * 4];
+              let mut out_n = vec![0u8; w * 4];
+              vertical_scalar(op, weights, fraction, &row_refs, odd, &mut out_s);
+              neon::vertical(op, weights, fraction, &row_refs, odd, &mut out_n);
+              assert_eq!(
+                out_n, out_s,
+                "vert {op:?} frac={fraction} odd={odd} w={w} s={sigma}"
+              );
+            }
+          }
         }
       }
     }

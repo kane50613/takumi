@@ -23,7 +23,7 @@ use crate::webp::write_webp_lossy;
 use crate::{
   Result,
   error::Error,
-  palette::Palette,
+  palette::{Palette, PaletteOutcome},
   render::{FrameSpan, SequentialScene, frame_spans, prepare_scenes, render_frame},
   scanline::{Pixels, Scanlines},
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
@@ -250,14 +250,11 @@ impl Bitmap {
   /// [`Self::crop`] of a region known to fit.
   pub(crate) fn crop_inside(&self, x: u32, y: u32, width: u32, height: u32) -> Self {
     let row_bytes = width as usize * 4;
-    let data = (y..y + height)
-      .flat_map(|row| {
-        let start = self.index(x, row) * 4;
-
-        &self.data[start..start + row_bytes]
-      })
-      .copied()
-      .collect();
+    let mut data = Vec::with_capacity(row_bytes * height as usize);
+    for row in y..y + height {
+      let start = self.index(x, row) * 4;
+      data.extend_from_slice(&self.data[start..start + row_bytes]);
+    }
 
     Self {
       width,
@@ -395,7 +392,15 @@ impl PngEncoding {
     let Some(band) = RowSample::rgba(rgba, width) else {
       return FLAT_PNG;
     };
-    let (encoding, sample) = match (band.encoded_len(FLAT_PNG), band.encoded_len(PHOTO_PNG)) {
+    #[cfg(feature = "rayon")]
+    let (flat_len, photo_len) = rayon::join(
+      || band.encoded_len(FLAT_PNG),
+      || band.encoded_len(PHOTO_PNG),
+    );
+    #[cfg(not(feature = "rayon"))]
+    let (flat_len, photo_len) = (band.encoded_len(FLAT_PNG), band.encoded_len(PHOTO_PNG));
+
+    let (encoding, sample) = match (flat_len, photo_len) {
       (Some(flat), Some(photo)) if photo < flat => (PHOTO_PNG, photo),
       (Some(flat), _) => (FLAT_PNG, flat),
       _ => return FLAT_PNG,
@@ -430,7 +435,7 @@ impl PngEncoding {
       scanlines.len(),
       u32::from(self.level),
       self.segments,
-      |rows, out| scanlines.append(rows, out),
+      |rows, scratch, out| scanlines.append_with_scratch(rows, scratch, out),
     )
   }
 }
@@ -494,14 +499,17 @@ fn sample_rows(data: &[u8], row_bytes: usize) -> Option<Vec<u8>> {
     return None;
   }
 
-  let band: Vec<u8> = data
-    .chunks_exact(row_bytes)
-    .step_by(ROW_STRIDE)
-    .flatten()
-    .copied()
-    .collect();
+  let total_rows = data.len() / row_bytes;
+  let sampled_rows = total_rows.div_ceil(ROW_STRIDE);
+  if sampled_rows < 2 {
+    return None;
+  }
 
-  (band.len() >= 2 * row_bytes).then_some(band)
+  let mut band = Vec::with_capacity(sampled_rows * row_bytes);
+  for row in data.chunks_exact(row_bytes).step_by(ROW_STRIDE) {
+    band.extend_from_slice(row);
+  }
+  Some(band)
 }
 
 /// Longest chunk payload PNG allows.
@@ -548,9 +556,9 @@ pub fn write_image<T: Write>(
     }
     OutputFormat::Png => {
       let mut encoder = png::Encoder::new(destination, image.width(), image.height());
-      let palette = Palette::of(image);
-      let (encoding, pixels) = match &palette {
-        Some(palette) => {
+      let outcome = Palette::scan(image);
+      let (encoding, pixels) = match &outcome {
+        PaletteOutcome::Palette(palette) => {
           encoder.set_color(ColorType::Indexed);
           encoder.set_palette(palette.rgb());
           if let Some(alphas) = palette.alphas() {
@@ -564,8 +572,8 @@ pub fn write_image<T: Write>(
             },
           )
         }
-        None => {
-          let keep_alpha = has_any_alpha_pixel(image);
+        PaletteOutcome::TooManyColors { saw_alpha } => {
+          let keep_alpha = *saw_alpha || has_any_alpha_pixel(image);
 
           encoder.set_color(if keep_alpha {
             ColorType::Rgba
@@ -951,35 +959,70 @@ impl FrameRegion {
     same: impl Fn(&[u8; 4], &[u8; 4]) -> bool,
   ) -> Option<Self> {
     let mut rows: Option<(u32, u32)> = None;
-    let (mut left, mut right) = (current.width(), 0);
+    let width = current.width() as usize;
+    let (mut left, mut right) = (width, 0usize);
 
     for (row, (before, after)) in previous.rows().zip(current.rows()).enumerate() {
       if before == after {
         continue;
       }
 
-      let mut differing = before
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(after.as_chunks::<4>().0)
-        .enumerate()
-        .filter(|(_, (before, after))| !same(before, after))
-        .map(|(column, _)| column as u32);
-      let Some(first) = differing.next() else {
-        continue;
-      };
-      let last = differing.next_back().unwrap_or(first);
+      let before_px = before.as_chunks::<4>().0;
+      let after_px = after.as_chunks::<4>().0;
 
-      rows = Some((rows.map_or(row as u32, |(top, _)| top), row as u32));
-      left = left.min(first);
-      right = right.max(last);
+      if let Some((top, _)) = rows {
+        // Check left of current `left` and right of current `right` first; if neither differs,
+        // confirm at least one interior pixel differs (needed when `same` ignores transparent RGB).
+        let mut found = false;
+        if let Some(first) = before_px[..left]
+          .iter()
+          .zip(&after_px[..left])
+          .position(|(b, a)| !same(b, a))
+        {
+          left = first;
+          found = true;
+        }
+        if right + 1 < width
+          && let Some(offset) = before_px[right + 1..]
+            .iter()
+            .zip(&after_px[right + 1..])
+            .rposition(|(b, a)| !same(b, a))
+        {
+          right = right + 1 + offset;
+          found = true;
+        }
+        if !found
+          && !before_px[left..=right]
+            .iter()
+            .zip(&after_px[left..=right])
+            .any(|(b, a)| !same(b, a))
+        {
+          continue;
+        }
+        rows = Some((top, row as u32));
+      } else {
+        let Some(first) = before_px
+          .iter()
+          .zip(after_px)
+          .position(|(b, a)| !same(b, a))
+        else {
+          continue;
+        };
+        let last = before_px[first..]
+          .iter()
+          .zip(&after_px[first..])
+          .rposition(|(b, a)| !same(b, a))
+          .map_or(first, |offset| first + offset);
+        rows = Some((row as u32, row as u32));
+        left = first;
+        right = last;
+      }
     }
 
     rows.map(|(top, bottom)| Self {
-      x: left,
+      x: left as u32,
       y: top,
-      width: right + 1 - left,
+      width: (right + 1 - left) as u32,
       height: bottom + 1 - top,
     })
   }

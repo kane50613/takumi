@@ -11,7 +11,7 @@ use std::{mem::take, ops::Range, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use skrifa::FontRef;
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
 
 use super::{
   background::BackgroundItem,
@@ -59,7 +59,7 @@ pub struct FragmentItems {
   /// The indices in [`Self::faces`], in order, of the faces sharing each key.
   face_indices: FxHashMap<FaceKey, SmallVec<[u32; 1]>>,
   /// The outlines of the glyphs each of [`Self::faces`] draws, resolved once for ink and paint.
-  face_glyphs: Vec<ResolvedGlyphs>,
+  face_glyphs: Vec<Rc<ResolvedGlyphs>>,
   glyphs: GlyphStore,
   /// In-flow and out-of-flow inline boxes, sorted by id.
   inline_boxes: Vec<VisualInlineBox>,
@@ -375,13 +375,13 @@ impl FragmentItems {
         .find(|&index| self.faces[index].same_face(&run))
     });
     let face = existing.unwrap_or_else(|| {
-      self.face_glyphs.push(ResolvedGlyphs::default());
+      self.face_glyphs.push(Rc::new(ResolvedGlyphs::default()));
       self.face_glyphs.len() - 1
     });
-    let resolved = &mut self.face_glyphs[face];
+    let resolved = Rc::make_mut(&mut self.face_glyphs[face]);
 
     if let Ok(font) = FontRef::from_index(run.font_data(), run.font_index) {
-      context.cache().glyphs().resolve_into(
+      context.resolve_glyphs_into(
         resolved,
         run.face(),
         font,
@@ -545,13 +545,22 @@ impl FragmentItems {
       layer.is_none_or(|layer| link.and_then(DecorationLink::layer) == Some(layer))
     };
     let mut runs = Vec::with_capacity(self.text_items.len());
+    let mut validated: SmallVec<[bool; 8]> = smallvec![false; self.faces.len()];
 
     for (index, item) in self.text_items.iter().enumerate() {
-      let span = self.faces[item.face as usize].brush.source_span_id;
+      let face_index = item.face as usize;
+      let span = self.faces[face_index].brush.source_span_id;
       let chain = span.and_then(|span| spans.spans.get(span as usize)?.chain());
 
       if !in_layer(chain) {
         continue;
+      }
+
+      if !validated[face_index] {
+        let face = &self.faces[face_index];
+        FontRef::from_index(face.font_data(), face.font_index)
+          .map_err(|_| FontError::InvalidFontIndex)?;
+        validated[face_index] = true;
       }
 
       let (glyphs, cluster_ranges) = self.glyphs.get(&item.glyphs);
@@ -562,14 +571,12 @@ impl FragmentItems {
         baseline: item.baseline,
         advance: item.advance,
         text_range: item.text_range.clone(),
-        ..ShapedRun::clone(&self.faces[item.face as usize])
+        ..ShapedRun::clone(&self.faces[face_index])
       };
-      FontRef::from_index(glyph_run.font_data(), glyph_run.font_index)
-        .map_err(|_| FontError::InvalidFontIndex)?;
 
       runs.push(PositionedInlineRun {
         glyph_run,
-        resolved_glyphs: self.face_glyphs[item.face as usize].clone(),
+        resolved_glyphs: Rc::clone(&self.face_glyphs[face_index]),
         line_scale: item.placement.line_scale,
         decoration_placement: item.placement.decoration_placement.clone(),
         paint_offset,

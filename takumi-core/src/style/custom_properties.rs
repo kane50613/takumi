@@ -1,10 +1,9 @@
 //! The custom properties in scope on an element: their specified values and the
 //! `@property` rules that govern them.
 
-use std::{
-  collections::{HashMap, HashSet},
-  sync::Arc,
-};
+use std::sync::Arc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::hash_trie::HashTrie;
 use crate::style::{
@@ -13,18 +12,38 @@ use crate::style::{
 };
 
 /// The `@property` rules in force, by name, shared by every element they reach.
-pub(crate) type Registrations = Arc<HashMap<String, PropertyRule>>;
+pub(crate) type Registrations = Arc<FxHashMap<String, PropertyRule>>;
 
 /// Blink's `StyleInheritedVariables` and `StyleNonInheritedVariables`, with their registrations.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct CustomProperties {
   inherited: HashTrie<String, Option<String>>,
   /// Registered properties that do not inherit, and the element state below.
   non_inherited: HashTrie<String, Option<String>>,
-  registrations: Registrations,
+  registrations: Option<Registrations>,
   /// Names a utility engine wrote as this element's own composition state.
   /// Unlike a registration, this does not reach the children.
-  element_state: Arc<HashSet<String>>,
+  element_state: Option<Arc<FxHashSet<String>>>,
+}
+
+impl PartialEq for CustomProperties {
+  fn eq(&self, other: &Self) -> bool {
+    let regs_eq = match (&self.registrations, &other.registrations) {
+      (None, None) => true,
+      (Some(a), Some(b)) => Arc::ptr_eq(a, b) || *a == *b,
+      (Some(a), None) | (None, Some(a)) => a.is_empty(),
+    };
+    let state_eq = match (&self.element_state, &other.element_state) {
+      (None, None) => true,
+      (Some(a), Some(b)) => Arc::ptr_eq(a, b) || *a == *b,
+      (Some(a), None) | (None, Some(a)) => a.is_empty(),
+    };
+
+    self.inherited == other.inherited
+      && self.non_inherited == other.non_inherited
+      && regs_eq
+      && state_eq
+  }
 }
 
 impl CustomProperties {
@@ -52,7 +71,11 @@ impl CustomProperties {
 
   /// Whether `name`'s value stops at this element instead of reaching its children.
   fn stops_here(&self, name: &str) -> bool {
-    self.element_state.contains(name) || self.registration(name).is_some_and(|rule| !rule.inherits)
+    self
+      .element_state
+      .as_ref()
+      .is_some_and(|state| state.contains(name))
+      || self.registration(name).is_some_and(|rule| !rule.inherits)
   }
 
   fn values_of(&self, name: &str) -> &HashTrie<String, Option<String>> {
@@ -122,32 +145,35 @@ impl CustomProperties {
 
   /// The `@property` rule governing `name`, if one registered it.
   pub(crate) fn registration(&self, name: &str) -> Option<&PropertyRule> {
-    self.registrations.get(name)
+    self.registrations.as_ref()?.get(name)
   }
 
   /// Whether any `@property` registration is in scope here.
   pub(crate) fn has_registrations(&self) -> bool {
-    !self.registrations.is_empty()
+    self.registrations.as_ref().is_some_and(|r| !r.is_empty())
   }
 
   /// Whether `registrations` are the ones in scope here.
   pub(crate) fn registers(&self, registrations: &Registrations) -> bool {
-    Arc::ptr_eq(&self.registrations, registrations) || self.registrations == *registrations
+    match &self.registrations {
+      Some(existing) => Arc::ptr_eq(existing, registrations) || *existing == *registrations,
+      None => registrations.is_empty(),
+    }
   }
 
   /// Puts `registrations` in scope. A registered property reads the value already here when it
   /// inherits, and its initial value otherwise.
   pub(crate) fn register_in_scope(&mut self, registrations: &Registrations) {
-    self.registrations = Arc::clone(registrations);
+    self.registrations = (!registrations.is_empty()).then(|| Arc::clone(registrations));
   }
 
   /// A copy with each registered value computed against `sizing`, if any changes.
   /// <https://drafts.css-houdini.org/css-properties-values-api-1/#calculation-of-computed-values>
   pub(crate) fn with_computed_values(&self, sizing: &SizingContext) -> Option<Self> {
+    let registrations = self.registrations.as_ref()?;
     let mut computed: Option<Self> = None;
 
-    for rule in self
-      .registrations
+    for rule in registrations
       .values()
       .filter(|rule| rule.syntax != PropertySyntax::Universal)
     {
@@ -170,7 +196,9 @@ impl CustomProperties {
   /// Computes each `declared` value its registered syntax takes and makes the rest invalid.
   /// <https://drafts.csswg.org/css-variables-1/#invalid-at-computed-value-time>
   pub(crate) fn enforce_syntax(&mut self, declared: &[String], parent: &Self) {
-    let registrations = Arc::clone(&self.registrations);
+    let Some(registrations) = self.registrations.as_ref().map(Arc::clone) else {
+      return;
+    };
 
     for name in declared {
       let Some(rule) = registrations.get(name) else {
@@ -208,13 +236,23 @@ impl CustomProperties {
 
   /// Records state a utility engine wrote for this element alone, as Tailwind's `@property` does.
   pub(crate) fn register_element_state(&mut self, name: &str) {
-    if self.registration(name).is_some() || self.element_state.contains(name) {
+    if self.registration(name).is_some()
+      || self
+        .element_state
+        .as_ref()
+        .is_some_and(|state| state.contains(name))
+    {
       return;
     }
 
     let inherited = self.inherited.remove(name);
 
-    Arc::make_mut(&mut self.element_state).insert(name.to_owned());
+    Arc::make_mut(
+      self
+        .element_state
+        .get_or_insert_with(|| Arc::new(FxHashSet::default())),
+    )
+    .insert(name.to_owned());
     if let Some(value) = inherited {
       self.values_of_mut(name).insert(name.to_owned(), value);
     }
@@ -227,7 +265,7 @@ impl CustomProperties {
       inherited: self.inherited.clone(),
       non_inherited: Default::default(),
       registrations: self.registrations.clone(),
-      element_state: Default::default(),
+      element_state: None,
     }
   }
 }

@@ -5,7 +5,7 @@ use std::ops::Range;
 use indexmap::IndexSet;
 use takumi_core::{
   geometry::{PathCommand, Point},
-  layout::inline::{PositionedInlineRun, ShapedRun},
+  layout::inline::{PositionedGlyph, PositionedInlineRun, ShapedRun},
   path::Path,
   resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
 };
@@ -152,94 +152,104 @@ pub(crate) fn run_glyphs(
   run_text: &str,
   uncovered: &mut Uncovered,
 ) -> Vec<PdfGlyph> {
-  let clusters = cluster_spans(shaped, run_text);
-
-  if let Some(clusters) = &clusters {
-    collect_uncovered(shaped, run_text, clusters, uncovered);
-  }
-
-  let mut spans = clusters
-    // Alignment unknown: map every glyph to the whole run.
-    .unwrap_or_else(|| vec![0..run_text.len(); shaped.glyphs.len()]);
-
-  merge_overlapping_spans(&mut spans);
-  shaped
-    .glyphs
-    .iter()
-    .zip(spans)
-    .filter(|(glyph, _)| glyph.id != 0 || uncovered.draws_placeholder())
-    .map(|(glyph, range)| PdfGlyph {
-      id: GlyphId::new(glyph.id),
-      x_offset: glyph.x / shaped.font_size,
-      y_offset: -glyph.y / shaped.font_size,
-      range,
-    })
-    .collect()
+  build_run_glyphs(
+    &shaped.glyphs,
+    &shaped.cluster_ranges,
+    shaped.text_range.start,
+    shaped.font_size,
+    run_text,
+    uncovered,
+  )
 }
 
-/// Adds the characters that came out as `.notdef`, from the shaper's unmerged clusters.
-fn collect_uncovered(
-  shaped: &ShapedRun,
-  run_text: &str,
-  clusters: &[Range<usize>],
-  uncovered: &mut Uncovered,
-) {
-  for (glyph, cluster) in shaped.glyphs.iter().zip(clusters) {
-    if glyph.id != 0 {
-      continue;
-    }
-    for character in run_text.get(cluster.clone()).unwrap_or_default().chars() {
-      uncovered.record(character);
-    }
-  }
-}
-
-/// Each glyph's bytes in `run_text`, `None` when the clusters do not line up.
-fn cluster_spans(shaped: &ShapedRun, run_text: &str) -> Option<Vec<Range<usize>>> {
-  if shaped.cluster_ranges.len() != shaped.glyphs.len() {
-    return None;
-  }
-
-  run_cluster_spans(&shaped.cluster_ranges, shaped.text_range.start, run_text)
-}
-
-/// `clusters` rebased onto `run_text`, or `None` when one falls inside a character.
-fn run_cluster_spans(
-  clusters: &[Range<usize>],
+fn build_run_glyphs(
+  glyphs: &[PositionedGlyph],
+  cluster_ranges: &[Range<usize>],
   base: usize,
+  font_size: f32,
   run_text: &str,
-) -> Option<Vec<Range<usize>>> {
-  let spans: Vec<Range<usize>> = clusters
-    .iter()
-    .map(|range| {
-      let start = range.start.saturating_sub(base).min(run_text.len());
-      let end = range.end.saturating_sub(base).min(run_text.len());
+  uncovered: &mut Uncovered,
+) -> Vec<PdfGlyph> {
+  let text_len = run_text.len();
+  let aligned = cluster_ranges.len() == glyphs.len()
+    && cluster_ranges.iter().all(|range| {
+      let (start, end) = rebase_cluster(range, base, text_len);
+      run_text.is_char_boundary(start) && run_text.is_char_boundary(end)
+    });
 
-      if start <= end { start..end } else { 0..0 }
-    })
-    .collect();
-
-  spans
-    .iter()
-    .all(|span| run_text.is_char_boundary(span.start) && run_text.is_char_boundary(span.end))
-    .then_some(spans)
-}
-
-/// Merges overlapping glyph ranges, so the writer emits them under one `/ActualText`.
-fn merge_overlapping_spans(spans: &mut [Range<usize>]) {
-  let mut group = 0;
-
-  for index in 1..spans.len() {
-    if !spans_overlap(&spans[group], &spans[index]) {
-      group = index;
-      continue;
-    }
-    let union = spans[group].start.min(spans[index].start)..spans[group].end.max(spans[index].end);
-
-    for span in &mut spans[group..=index] {
-      *span = union.clone();
+  if aligned {
+    for (glyph, range) in glyphs.iter().zip(cluster_ranges) {
+      if glyph.id != 0 {
+        continue;
+      }
+      let (start, end) = rebase_cluster(range, base, text_len);
+      for character in run_text.get(start..end).unwrap_or_default().chars() {
+        uncovered.record(character);
+      }
     }
   }
+
+  let draw_placeholder = uncovered.draws_placeholder();
+  let mut result: Vec<PdfGlyph> = Vec::with_capacity(glyphs.len());
+
+  if aligned {
+    let mut prev_group_start = 0usize;
+    let mut prev_group_range: Option<Range<usize>> = None;
+
+    for (glyph, cluster) in glyphs.iter().zip(cluster_ranges) {
+      let (start, end) = rebase_cluster(cluster, base, text_len);
+      let mut range = start..end;
+
+      // Merge overlapping spans before filtering `.notdef` so merged ranges match even when a
+      // `.notdef` glyph is dropped between retained glyphs.
+      if let Some(group_range) = &mut prev_group_range {
+        if spans_overlap(group_range, &range) {
+          let union = group_range.start.min(range.start)..group_range.end.max(range.end);
+          *group_range = union.clone();
+          range = union.clone();
+          for prev in &mut result[prev_group_start..] {
+            prev.range = union.clone();
+          }
+        } else {
+          prev_group_start = result.len();
+          *group_range = range.clone();
+        }
+      } else {
+        prev_group_start = 0;
+        prev_group_range = Some(range.clone());
+      }
+
+      if glyph.id != 0 || draw_placeholder {
+        result.push(PdfGlyph {
+          id: GlyphId::new(glyph.id),
+          x_offset: glyph.x / font_size,
+          y_offset: -glyph.y / font_size,
+          range,
+        });
+      }
+    }
+  } else {
+    for glyph in glyphs {
+      if glyph.id != 0 || draw_placeholder {
+        result.push(PdfGlyph {
+          id: GlyphId::new(glyph.id),
+          x_offset: glyph.x / font_size,
+          y_offset: -glyph.y / font_size,
+          range: 0..text_len,
+        });
+      }
+    }
+  }
+
+  result
+}
+
+#[inline]
+fn rebase_cluster(range: &Range<usize>, base: usize, text_len: usize) -> (usize, usize) {
+  let start = range.start.saturating_sub(base).min(text_len);
+  let end = range.end.saturating_sub(base).min(text_len);
+
+  if start <= end { (start, end) } else { (0, 0) }
 }
 
 fn spans_overlap(left: &Range<usize>, right: &Range<usize>) -> bool {
@@ -289,44 +299,90 @@ impl Glyph for PdfGlyph {
 mod tests {
   use super::*;
 
+  fn positioned(ids: &[u32]) -> Vec<PositionedGlyph> {
+    ids
+      .iter()
+      .map(|&id| PositionedGlyph {
+        id,
+        x: 0.0,
+        y: 0.0,
+        skips_ink: false,
+      })
+      .collect()
+  }
+
+  fn ranges_of(
+    ids: &[u32],
+    clusters: &[Range<usize>],
+    base: usize,
+    run_text: &str,
+    policy: UncoveredText,
+  ) -> Vec<Range<usize>> {
+    let glyphs = positioned(ids);
+    let mut uncovered = Uncovered::new(policy, None);
+    build_run_glyphs(&glyphs, clusters, base, 16.0, run_text, &mut uncovered)
+      .into_iter()
+      .map(|glyph| glyph.range)
+      .collect()
+  }
+
   #[test]
   fn overlapping_spans_share_one_range() {
     // A consonant and its matra, twice, around a space.
-    let mut spans = vec![0..3, 0..6, 6..9, 6..12, 12..13];
+    let run_text = "abcdefghijklm";
+    let clusters = [0..3, 0..6, 6..9, 6..12, 12..13];
+    let ranges = ranges_of(
+      &[1, 2, 3, 4, 5],
+      &clusters,
+      0,
+      run_text,
+      UncoveredText::Blank,
+    );
 
-    merge_overlapping_spans(&mut spans);
-    assert_eq!(spans, vec![0..6, 0..6, 6..12, 6..12, 12..13]);
+    assert_eq!(ranges, vec![0..6, 0..6, 6..12, 6..12, 12..13]);
+  }
+
+  #[test]
+  fn dropped_notdef_between_overlapping_glyphs_merges_ranges() {
+    let run_text = "abcdefgh";
+    let clusters = [0..3, 2..6, 4..8];
+    let ranges = ranges_of(&[1, 0, 2], &clusters, 0, run_text, UncoveredText::Blank);
+
+    assert_eq!(ranges, vec![0..8, 0..8]);
   }
 
   #[test]
   fn clusters_inside_a_character_do_not_line_up() {
     let run_text = "يحب الناس القهوة";
     let skewed = [26..28, 24..26, 22..24, 21..22, 49..51];
+    let ranges = ranges_of(
+      &[1, 2, 3, 4, 5],
+      &skewed,
+      21,
+      run_text,
+      UncoveredText::Blank,
+    );
 
-    assert_eq!(run_cluster_spans(&skewed, 21, run_text), None);
+    assert_eq!(ranges, vec![0..run_text.len(); 5]);
   }
 
   #[test]
   fn clusters_on_character_boundaries_are_rebased() {
     let run_text = "الو";
     let clusters = [25..27, 23..25, 21..23];
+    let ranges = ranges_of(&[1, 2, 3], &clusters, 21, run_text, UncoveredText::Blank);
 
-    assert_eq!(
-      run_cluster_spans(&clusters, 21, run_text),
-      Some(vec![4..6, 2..4, 0..2])
-    );
+    assert_eq!(ranges, vec![4..6, 2..4, 0..2]);
   }
 
   #[test]
   fn disjoint_spans_stay_apart() {
-    let ascending = vec![0..1, 1..2, 2..3];
-    let descending = vec![4..6, 2..4, 0..2];
+    let ascending = ([0..1, 1..2, 2..3], "abc");
+    let descending = ([4..6, 2..4, 0..2], "الو");
 
-    for original in [ascending, descending] {
-      let mut spans = original.clone();
-
-      merge_overlapping_spans(&mut spans);
-      assert_eq!(spans, original);
+    for (clusters, run_text) in [ascending, descending] {
+      let ranges = ranges_of(&[1, 2, 3], &clusters, 0, run_text, UncoveredText::Blank);
+      assert_eq!(ranges, clusters.to_vec());
     }
   }
 }

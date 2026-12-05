@@ -160,7 +160,7 @@ fn within_cell(
     kind: ClipKind::Shape(FillShape::Rect(cell.size)),
     owner: Vec::new(),
   };
-  let Some(mask) = PlacedMask::of_clip(&clip, canvas.viewport()) else {
+  let Some(mask) = PlacedMask::of_clip(&clip, canvas.viewport(), canvas.glyphs()) else {
     return Ok(());
   };
 
@@ -565,10 +565,22 @@ impl<'c> CanvasDevice<'c> {
     }
 
     let transform = self.transform * local;
-    let font = FontRef::from_index(glyph_run.font_data(), glyph_run.font_index)
-      .map_err(|_| FontError::InvalidFontIndex)?;
-    let palettes = font.color_palettes();
-    let palette = palettes.get(0);
+    let has_color_layers = glyph_run.glyphs.iter().any(|glyph| {
+      matches!(
+        run.resolved_glyphs.get(&glyph.id).map(std::ops::Deref::deref),
+        Some(ResolvedGlyph::Outline(outline)) if outline.color_layers().is_some()
+      )
+    });
+    let font_ref = if has_color_layers {
+      Some(
+        FontRef::from_index(glyph_run.font_data(), glyph_run.font_index)
+          .map_err(|_| FontError::InvalidFontIndex)?,
+      )
+    } else {
+      None
+    };
+    let palettes = font_ref.as_ref().map(MetadataProvider::color_palettes);
+    let palette = palettes.as_ref().and_then(|palettes| palettes.get(0));
 
     for phase in glyph_run.brush.paint_order.text_phases() {
       if phase == PaintPhase::Stroke && stroke.0 <= 0.0 {
@@ -1012,8 +1024,14 @@ pub(crate) fn draw_background(
 
       if border_radius.is_zero() && layers.iter().all(TileLayer::blits) {
         blit_background_tiles(&layers, background.border_box(), context, canvas);
-      } else if let Some(layer) = single_solid_color_layer(&layers, background.border_box(), canvas)
-      {
+      } else if let Some(layer) = single_direct_layer(
+        &layers,
+        background.border_box(),
+        offset,
+        size,
+        context.transform,
+        canvas,
+      ) {
         let transform = context.transform * Affine::translation(layer.x, layer.y);
         canvas.overlay_image(
           layer.tile,
@@ -1236,34 +1254,72 @@ impl DeferredOutline {
   }
 }
 
-struct SolidColorLayer<'a> {
+struct DirectLayer<'a> {
   tile: &'a BackgroundTile,
   x: f32,
   y: f32,
   blend_mode: BlendMode,
 }
 
-fn single_solid_color_layer<'a>(
+fn single_direct_layer<'a>(
   layers: &'a [TileLayer],
   area: Rect<f32>,
+  offset: Point<f32>,
+  size: Size<u32>,
+  context_transform: Affine,
   canvas: &Canvas,
-) -> Option<SolidColorLayer<'a>> {
-  if !canvas.has_no_constraint_mask() {
-    return None;
-  }
+) -> Option<DirectLayer<'a>> {
   let [layer] = layers else {
     return None;
   };
-  if !matches!(layer.tile, BackgroundTile::Color(_)) {
-    return None;
-  }
   if layer.xs.len() != 1 || layer.ys.len() != 1 || !layer.blits() || !layer.fits(area) {
     return None;
   }
-  Some(SolidColorLayer {
+
+  let (x, y) = (layer.xs[0], layer.ys[0]);
+  if matches!(layer.tile, BackgroundTile::Color(_)) {
+    if !canvas.has_no_constraint_mask() {
+      return None;
+    }
+    return Some(DirectLayer {
+      tile: &layer.tile,
+      x,
+      y,
+      blend_mode: layer.blend_mode,
+    });
+  }
+
+  // Only bypass `rasterize_layers` when this single tile covers the exact border box frame, so
+  // `border_radius` aligns identically with `frame_transform`.
+  if layer.blend_mode != BlendMode::Normal
+    || x != offset.x
+    || y != offset.y
+    || layer.tile.dimensions() != (size.width, size.height)
+  {
+    return None;
+  }
+
+  // Minified bitmaps only avoid per-pixel box sampling when the overlay can take the whole-pixel
+  // translation row path; otherwise materialize the downscaled tile once via `rasterize_layers`.
+  if let BackgroundTile::SampledBitmap {
+    source,
+    width,
+    height,
+    algo,
+  } = &layer.tile
+    && !matches!(algo, ImageScalingAlgorithm::Pixelated)
+    && (source.width() > *width || source.height() > *height)
+  {
+    let transform = context_transform * Affine::translation(x, y);
+    if !(transform.only_translation() && transform.x.fract() == 0.0 && transform.y.fract() == 0.0) {
+      return None;
+    }
+  }
+
+  Some(DirectLayer {
     tile: &layer.tile,
-    x: layer.xs[0],
-    y: layer.ys[0],
+    x,
+    y,
     blend_mode: layer.blend_mode,
   })
 }

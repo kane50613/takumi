@@ -273,6 +273,15 @@ fn without_leading_underscores(mut normalized: String) -> Cow<'static, str> {
 }
 
 pub(crate) fn contains_var_function(specified_value: &str) -> bool {
+  let bytes = specified_value.as_bytes();
+  if !bytes.contains(&b'\\')
+    && !bytes
+      .windows(4)
+      .any(|w| w[3] == b'(' && w[..3].eq_ignore_ascii_case(b"var"))
+  {
+    return false;
+  }
+
   fn contains_in_parser(input: &mut Parser<'_>) -> bool {
     loop {
       let should_check_nested_block = match input.next_including_whitespace_and_comments() {

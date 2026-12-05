@@ -17,7 +17,7 @@ use libz_rs_sys::{
 use rayon::prelude::*;
 use zlib_rs::adler32::{adler32, adler32_combine};
 
-use crate::{Result, error::Error};
+use crate::{Result, error::Error, scanline::ScanlineScratch};
 
 /// Bytes of history a segment is primed with: the whole DEFLATE window.
 const WINDOW: usize = 32 * 1024;
@@ -42,7 +42,7 @@ pub(crate) fn compress_segmented(
   row_len: usize,
   level: u32,
   segments: usize,
-  scanlines: impl Fn(Range<usize>, &mut Vec<u8>) + Sync,
+  scanlines: impl Fn(Range<usize>, &mut ScanlineScratch, &mut Vec<u8>) + Sync,
 ) -> Result<Vec<u8>> {
   let per_segment = rows.div_ceil(segments.max(1)).max(1);
   let starts: Vec<usize> = (0..rows).step_by(per_segment).collect();
@@ -61,10 +61,25 @@ pub(crate) fn compress_segmented(
   };
 
   #[cfg(feature = "rayon")]
-  let starts = starts.par_iter();
+  let segments: Vec<Segment> = if starts.len() > 1 {
+    starts
+      .par_iter()
+      .enumerate()
+      .map(segment)
+      .collect::<Result<_>>()?
+  } else {
+    starts
+      .iter()
+      .enumerate()
+      .map(segment)
+      .collect::<Result<_>>()?
+  };
   #[cfg(not(feature = "rayon"))]
-  let starts = starts.iter();
-  let segments: Vec<Segment> = starts.enumerate().map(segment).collect::<Result<_>>()?;
+  let segments: Vec<Segment> = starts
+    .iter()
+    .enumerate()
+    .map(segment)
+    .collect::<Result<_>>()?;
 
   let adler = segments
     .iter()
@@ -89,7 +104,7 @@ pub(crate) fn compress_segmented(
 
 /// Raw DEFLATE of `rows` primed with the rows before, ending on a sync flush unless `last`.
 fn deflate_segment(
-  scanlines: &impl Fn(Range<usize>, &mut Vec<u8>),
+  scanlines: &impl Fn(Range<usize>, &mut ScanlineScratch, &mut Vec<u8>),
   primed: Range<usize>,
   rows: Range<usize>,
   row_len: usize,
@@ -97,18 +112,23 @@ fn deflate_segment(
   last: bool,
 ) -> Result<Segment> {
   let mut deflater = RawDeflate::new(level)?;
-  let mut batch = Vec::new();
+  let batch_rows = (BATCH / row_len).max(1);
+  let mut batch = Vec::with_capacity((batch_rows * row_len).max(primed.len() * row_len));
+  let mut scratch = ScanlineScratch::default();
   let mut body = Vec::with_capacity(4096);
   let mut adler = 1;
-  let batch_rows = (BATCH / row_len).max(1);
 
   if !primed.is_empty() {
-    scanlines(primed, &mut batch);
+    scanlines(primed, &mut scratch, &mut batch);
     deflater.set_dictionary(&batch[batch.len().saturating_sub(WINDOW)..])?;
   }
   for start in rows.clone().step_by(batch_rows) {
     batch.clear();
-    scanlines(start..(start + batch_rows).min(rows.end), &mut batch);
+    scanlines(
+      start..(start + batch_rows).min(rows.end),
+      &mut scratch,
+      &mut batch,
+    );
     adler = adler32(adler, &batch);
     deflater.feed(&batch, Z_NO_FLUSH, &mut body)?;
   }
@@ -248,7 +268,7 @@ mod tests {
   #[test]
   fn more_segments_than_rows_still_inflate() {
     let data = [9u8; 30];
-    let stream = compress_segmented(3, 10, 7, 8, |rows, out| {
+    let stream = compress_segmented(3, 10, 7, 8, |rows, _scratch, out| {
       out.extend_from_slice(&data[rows.start * 10..rows.end * 10]);
     })
     .unwrap();

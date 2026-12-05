@@ -7,12 +7,16 @@ mod mask;
 mod paint_source;
 
 use std::{
+  collections::HashMap,
+  hash::{BuildHasherDefault, Hasher},
   io,
   mem::{replace, take},
   sync::Arc,
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
+#[cfg(feature = "svg")]
+pub(crate) use blit::blend_row_masked;
 use blit::blit_translucent_translation;
 pub(crate) use blit::{
   blit_paint_source_translation, overlay_image, overlay_sampled_paint_source, placement_overlap,
@@ -21,16 +25,16 @@ pub(crate) use gradient::try_overlay_gradient_tile;
 use mask::MaskStackEntry;
 pub(crate) use mask::{
   CanvasViewport, MaskView, NodeMasks, PlacedMask, alpha_mask, attenuate_alpha_by_mask,
-  cull_bounds, intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask,
-  union_alpha_masks,
+  cull_bounds, intersect_alpha_masks, render_aliased_mask, render_cached_mask, render_mask,
+  render_rect_mask, union_alpha_masks,
 };
 pub(crate) use paint_source::{
-  BilinearAxis, BilinearColumns, BoxAxis, PaintSource, RowSource, SamplingFootprint,
+  BilinearAxis, BilinearColumns, BoxAxis, PaintSource, RowScratch, RowSource, SamplingFootprint,
   interpolate_with_footprint,
 };
 use takumi_core::{
   Cache,
-  geometry::{Point, Size},
+  geometry::{CoverageMask, Point, Size},
   resources::{glyph_cache::GlyphCache, image_buffer::demultiply_pixel},
 };
 
@@ -38,10 +42,11 @@ use crate::{
   BackgroundTile, Bitmap, BorderProperties, Placement, Result,
   blend::*,
   error::Error,
-  mul_div_255,
-  simd::Simd,
+  simd::{self, Simd},
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
 };
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 
 /// The largest pixel buffer allocated, 1 GiB, which fits wasm's 32-bit `usize`.
 const MAX_BUFFER_PIXELS: u64 = 1 << 28;
@@ -127,11 +132,41 @@ impl<'a> DrawTarget<'a, '_> {
   }
 }
 
+/// Identity hasher for pre-hashed `u64` xxh3 mask keys in the per-render L1 cache.
+#[derive(Default)]
+struct IdentityHasher(u64);
+
+impl Hasher for IdentityHasher {
+  fn finish(&self) -> u64 {
+    self.0
+  }
+
+  fn write(&mut self, bytes: &[u8]) {
+    for &byte in bytes {
+      self.0 = self.0.wrapping_mul(0x100).wrapping_add(u64::from(byte));
+    }
+  }
+
+  fn write_u64(&mut self, value: u64) {
+    self.0 = value;
+  }
+}
+
+/// Hard per-render cap on bytes retained in `Canvas::mask_l1` (also clamped to `cache.max_bytes`).
+const MASK_L1_MAX_BYTES: u64 = 8 << 20;
+const MASK_L1_ENTRY_OVERHEAD: u64 = 64;
+
 /// A canvas that can be used to draw images onto.
 pub(crate) struct Canvas {
   image: Pixmap,
   origin: Point<i32>,
   constraint_mask_stack: Vec<MaskStackEntry>,
+  /// Reusable offscreen pixmaps so consecutive layers avoid OS mmap/munmap page faults.
+  offscreen_pool: Vec<Pixmap>,
+  /// Per-render L1 mask cache avoiding shared pool locks and `Arc` refcount bouncing on repeated
+  /// glyphs, bounded by `min(cache.max_bytes, MASK_L1_MAX_BYTES)`.
+  mask_l1: HashMap<u64, CoverageMask<Arc<Vec<u8>>>, BuildHasherDefault<IdentityHasher>>,
+  mask_l1_bytes: u64,
   /// The cache of the render painting it, which keeps its glyph and shape masks.
   cache: Cache,
 }
@@ -161,6 +196,9 @@ impl Canvas {
       image,
       origin: Point { x: 0, y: 0 },
       constraint_mask_stack: Vec::new(),
+      offscreen_pool: Vec::new(),
+      mask_l1: HashMap::default(),
+      mask_l1_bytes: 0,
       cache,
     })
   }
@@ -192,12 +230,45 @@ impl Canvas {
     })
   }
 
-  fn acquire_offscreen(size: Size<u32>) -> Result<Pixmap> {
+  fn acquire_offscreen(&mut self, size: Size<u32>) -> Result<Pixmap> {
     if !within_pixmap_pixel_budget(size) {
       return Err(Error::InvalidViewport);
     }
 
+    if let Some(index) = self
+      .offscreen_pool
+      .iter()
+      .position(|pixmap| pixmap.width() == size.width && pixmap.height() == size.height)
+    {
+      let mut pixmap = self.offscreen_pool.swap_remove(index);
+      pixmap.data_mut().fill(0);
+      return Ok(pixmap);
+    }
+
     Pixmap::new(size).ok_or_else(dimension_mismatch)
+  }
+
+  fn recycle_offscreen(&mut self, pixmap: Pixmap) {
+    const MAX_POOLED_OFFSCREENS: usize = 2;
+    const MAX_POOLED_OFFSCREEN_BYTES: usize = 16 << 20;
+
+    let bytes = pixmap.data().len();
+    if bytes > MAX_POOLED_OFFSCREEN_BYTES {
+      return;
+    }
+
+    let mut pooled_bytes: usize = self.offscreen_pool.iter().map(|p| p.data().len()).sum();
+    while self.offscreen_pool.len() >= MAX_POOLED_OFFSCREENS
+      || pooled_bytes.saturating_add(bytes) > MAX_POOLED_OFFSCREEN_BYTES
+    {
+      if self.offscreen_pool.is_empty() {
+        return;
+      }
+      let evicted = self.offscreen_pool.remove(0);
+      pooled_bytes -= evicted.data().len();
+    }
+
+    self.offscreen_pool.push(pixmap);
   }
 
   /// Keeps the output clip on the parent device, as Skia's `internalSaveLayer` does.
@@ -214,7 +285,7 @@ impl Canvas {
     bounds: Placement,
     clips: SubcanvasClips,
   ) -> Result<CanvasSubcanvas> {
-    let image = Self::acquire_offscreen(Size {
+    let image = self.acquire_offscreen(Size {
       width: bounds.width,
       height: bounds.height,
     })?;
@@ -285,7 +356,8 @@ impl Canvas {
     if opacity <= 0.0 {
       // `image` is the parent pixmap the subcanvas replaced, so it goes back even
       // when nothing the group painted is kept.
-      self.image = image;
+      let discarded = replace(&mut self.image, image);
+      self.recycle_offscreen(discarded);
       self.restore_subcanvas_state(origin, constraint_mask_stack);
       return;
     }
@@ -301,14 +373,16 @@ impl Canvas {
         offset,
         opacity,
       );
+      self.recycle_offscreen(isolated_image);
       return;
     }
 
     if mode != BlendMode::Normal {
       let alpha = (opacity * f32::from(u8::MAX)).round() as u8;
-
-      for pixel in isolated_image.pixels_mut() {
-        *pixel = scale_premultiplied_pixel(*pixel, alpha);
+      if alpha != u8::MAX {
+        for pixel in isolated_image.pixels_mut() {
+          *pixel = scale_premultiplied_pixel(*pixel, alpha);
+        }
       }
     }
 
@@ -323,6 +397,7 @@ impl Canvas {
       mode,
       None,
     );
+    self.recycle_offscreen(isolated_image);
   }
 
   /// Keeps only what the current clips let through of a layer placed at `offset`, as Skia's
@@ -332,7 +407,8 @@ impl Canvas {
       return;
     };
     let clip = MaskView {
-      mask: &entry.mask,
+      data: &entry.data,
+      size: entry.size,
       origin: entry.origin,
       canvas_origin: self.origin,
     };
@@ -366,12 +442,11 @@ impl Canvas {
   }
 
   pub(crate) fn push_mask(&mut self, mask: PlacedMask) {
-    let PlacedMask { mask, origin } = self.intersect_with_constraint_mask(mask);
+    let PlacedMask { data, size, origin } = self.intersect_with_constraint_mask(mask);
 
-    self.constraint_mask_stack.push(MaskStackEntry {
-      mask: Arc::new(mask),
-      origin,
-    });
+    self
+      .constraint_mask_stack
+      .push(MaskStackEntry { data, size, origin });
   }
 
   pub(crate) fn pop_mask(&mut self) {
@@ -384,6 +459,10 @@ impl Canvas {
     demultiply_rgba_in_place(&mut data);
 
     Bitmap::from_raw(width, height, data).ok_or_else(dimension_mismatch)
+  }
+
+  pub(crate) fn image_ref(&self) -> PixmapRef<'_> {
+    self.image.as_ref()
   }
 
   pub(crate) fn with_pixmap<R>(&mut self, f: impl FnOnce(&mut Pixmap) -> R) -> R {
@@ -435,6 +514,62 @@ impl Canvas {
         target.combined_mask,
       );
     });
+  }
+
+  /// Draws a mask keyed by `key` through the byte-bounded per-render L1 cache backed by the
+  /// shared glyph cache, borrowing the mask alpha in place so repeated glyphs avoid both pool
+  /// locks and `Arc` refcount traffic across threads.
+  pub(crate) fn draw_cached_mask(
+    &mut self,
+    key: u64,
+    offset: (i32, i32),
+    color: Color,
+    mode: BlendMode,
+    render: impl Fn() -> CoverageMask,
+  ) {
+    let glyphs = self.cache.glyphs();
+    let budget = if glyphs.keeps() {
+      glyphs.max_bytes().min(MASK_L1_MAX_BYTES)
+    } else {
+      0
+    };
+    let fresh;
+    let mask = if budget > 0
+      && let Some(entry) = self.mask_l1.get(&key)
+    {
+      glyphs.record_hit();
+      entry
+    } else {
+      fresh = glyphs.glyph_mask(key, render);
+      let entry_bytes = (fresh.alpha.capacity() as u64).saturating_add(MASK_L1_ENTRY_OVERHEAD);
+      if budget > 0 && self.mask_l1_bytes.saturating_add(entry_bytes) <= budget {
+        self.mask_l1_bytes += entry_bytes;
+        self.mask_l1.entry(key).or_insert(fresh)
+      } else {
+        &fresh
+      }
+    };
+    let placement = Placement {
+      left: mask.placement.left + offset.0 - self.origin.x,
+      top: mask.placement.top + offset.1 - self.origin.y,
+      width: mask.placement.width,
+      height: mask.placement.height,
+    };
+    let combined_mask = self.constraint_mask_stack.last().map(|entry| MaskView {
+      data: &entry.data,
+      size: entry.size,
+      origin: entry.origin,
+      canvas_origin: self.origin,
+    });
+    let mut pixmap = self.image.as_mut();
+    blit::draw_mask(
+      &mut pixmap,
+      &mask.alpha,
+      placement,
+      color.0,
+      mode,
+      combined_mask,
+    );
   }
 
   pub(crate) fn composite_mask_source(
@@ -551,7 +686,8 @@ impl Canvas {
   fn with_overlay_state<R>(&mut self, f: impl FnOnce(&mut DrawTarget<'_, '_>) -> R) -> R {
     let combined_mask = self.constraint_mask_stack.last();
     let combined_mask = combined_mask.map(|entry| MaskView {
-      mask: entry.mask.as_ref(),
+      data: &entry.data,
+      size: entry.size,
       origin: entry.origin,
       canvas_origin: self.origin,
     });
@@ -570,20 +706,17 @@ impl Canvas {
     };
 
     let previous = MaskView {
-      mask: previous.mask.as_ref(),
+      data: &previous.data,
+      size: previous.size,
       origin: previous.origin,
       canvas_origin: self.origin,
     };
-    let mask_width = placed.mask.width() as usize;
+    let mask_width = placed.size.width as usize;
     let left = placed.origin.x - self.origin.x;
     let top = placed.origin.y - self.origin.y;
+    let data = Arc::make_mut(&mut placed.data);
 
-    for (y, row) in placed
-      .mask
-      .data_mut()
-      .chunks_exact_mut(mask_width)
-      .enumerate()
-    {
+    for (y, row) in data.chunks_exact_mut(mask_width).enumerate() {
       let (first, lefts) = previous.row(top + y as i32, left).covered(mask_width);
       let (outside, rest) = row.split_at_mut(first);
       let (inside, past) = rest.split_at_mut(lefts.len());
@@ -640,7 +773,19 @@ impl Canvas {
 
 /// Undoes premultiplication in place, skipping runs whose alpha is uniform.
 pub(crate) fn demultiply_rgba_in_place(data: &mut [u8]) {
-  Simd::detect().edit_mixed_alpha_runs(data, |pixels| {
+  let simd = Simd::detect();
+
+  #[cfg(feature = "rayon")]
+  if data.len() >= 4 * 1024 * 1024 * 4 {
+    data.par_chunks_mut(256 * 1024).for_each(|chunk| {
+      simd.edit_mixed_alpha_runs(chunk, |pixels| {
+        pixels.iter_mut().for_each(demultiply_pixel);
+      });
+    });
+    return;
+  }
+
+  simd.edit_mixed_alpha_runs(data, |pixels| {
     pixels.iter_mut().for_each(demultiply_pixel);
   });
 }
@@ -657,15 +802,11 @@ pub(crate) const MASK_RUN: usize = 8;
 /// `rights` narrowed to where `lefts` also covers, as `SkAAClip`'s intersect multiplies two
 /// clips' coverage with `SkMulDiv255Round`.
 fn intersect_alphas(rights: &mut [u8], lefts: &[u8]) {
-  for (right, &left) in rights.iter_mut().zip(lefts) {
-    *right = mul_div_255(*right, left);
-  }
+  simd::intersect_bytes(rights, lefts);
 }
 
 fn scale_by_alphas(pixels: &mut [[u8; 4]], alphas: &[u8]) {
-  for (pixel, &alpha) in pixels.iter_mut().zip(alphas) {
-    *pixel = scale_premultiplied_pixel(*pixel, alpha);
-  }
+  simd::scale_pixels_by_alphas(pixels, alphas);
 }
 
 fn dimension_mismatch() -> Error {

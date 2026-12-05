@@ -40,11 +40,15 @@ pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<O
 
   for batch in objects.chunks(STREAM_CAPACITY) {
     let stream_ref = next_ref.bump();
-    let mut header = Vec::new();
-    let mut bodies = Vec::new();
+    let bodies_cap: usize = batch.iter().map(|(_, body)| body.len() + 1).sum();
+    let mut header = Vec::with_capacity(batch.len() * 14 + bodies_cap);
+    let mut bodies = Vec::with_capacity(bodies_cap);
 
     for (index, (id, body)) in batch.iter().enumerate() {
-      header.extend_from_slice(format!("{} {} ", id.get(), bodies.len()).as_bytes());
+      push_i32_ascii(&mut header, id.get());
+      header.push(b' ');
+      push_usize_ascii(&mut header, bodies.len());
+      header.push(b' ');
       bodies.extend_from_slice(body);
       bodies.push(b'\n');
       entries.push((id.get(), stream_ref.get(), index as u16));
@@ -122,25 +126,27 @@ fn split(chunk: &Chunk) -> Option<Vec<(Ref, &[u8])>> {
   let ids = chunk.refs().collect::<Vec<_>>();
   let mut objects = Vec::with_capacity(ids.len());
   let mut pos = 0;
+  let mut header_buf = [0u8; 20];
+  let mut next_header_buf = [0u8; 20];
 
   for (i, id) in ids.iter().enumerate() {
-    let header = format!("{} 0 obj", id.get());
+    let header = format_obj_header(id.get(), &mut header_buf);
 
-    if !bytes[pos..].starts_with(header.as_bytes()) {
+    if !bytes[pos..].starts_with(header) {
       return None;
     }
 
     let next_header = ids
       .get(i + 1)
-      .map(|next| format!("{} 0 obj", next.get()).into_bytes());
+      .map(|next| format_obj_header(next.get(), &mut next_header_buf));
     let body_start = pos + header.len();
     let mut search = body_start;
 
     let (end, next) = loop {
-      let found = search + find(&bytes[search..], b"endobj")?;
+      let found = search + find_endobj(&bytes[search..])?;
       let after = skip_whitespace(bytes, found + b"endobj".len());
 
-      let matches = match &next_header {
+      let matches = match next_header {
         Some(next_header) => bytes[after..].starts_with(next_header),
         None => after == bytes.len(),
       };
@@ -159,10 +165,80 @@ fn split(chunk: &Chunk) -> Option<Vec<(Ref, &[u8])>> {
   Some(objects)
 }
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-  haystack
-    .windows(needle.len())
-    .position(|window| window == needle)
+fn push_usize_ascii(out: &mut Vec<u8>, mut value: usize) {
+  if value == 0 {
+    out.push(b'0');
+    return;
+  }
+  let mut digits = [0u8; 20];
+  let mut count = 0;
+  while value > 0 {
+    digits[count] = b'0' + (value % 10) as u8;
+    value /= 10;
+    count += 1;
+  }
+  while count > 0 {
+    count -= 1;
+    out.push(digits[count]);
+  }
+}
+
+fn push_i32_ascii(out: &mut Vec<u8>, value: i32) {
+  if value < 0 {
+    out.push(b'-');
+    push_usize_ascii(out, value.unsigned_abs() as usize);
+  } else {
+    push_usize_ascii(out, value as usize);
+  }
+}
+
+fn format_obj_header(id: i32, buf: &mut [u8; 20]) -> &[u8] {
+  let mut len = 0;
+  let mut v = if id < 0 {
+    buf[len] = b'-';
+    len += 1;
+    id.unsigned_abs()
+  } else {
+    id as u32
+  };
+
+  if v == 0 {
+    buf[len] = b'0';
+    len += 1;
+  } else {
+    let mut digits = [0u8; 10];
+    let mut count = 0;
+    while v > 0 {
+      digits[count] = b'0' + (v % 10) as u8;
+      v /= 10;
+      count += 1;
+    }
+    while count > 0 {
+      count -= 1;
+      buf[len] = digits[count];
+      len += 1;
+    }
+  }
+
+  buf[len..len + 6].copy_from_slice(b" 0 obj");
+  len += 6;
+  &buf[..len]
+}
+
+fn find_endobj(haystack: &[u8]) -> Option<usize> {
+  const NEEDLE: &[u8; 6] = b"endobj";
+  if haystack.len() < NEEDLE.len() {
+    return None;
+  }
+  let limit = haystack.len() - NEEDLE.len();
+  let mut i = 0;
+  while i <= limit {
+    if haystack[i] == b'e' && &haystack[i..i + 6] == NEEDLE {
+      return Some(i);
+    }
+    i += 1;
+  }
+  None
 }
 
 fn skip_whitespace(bytes: &[u8], from: usize) -> usize {

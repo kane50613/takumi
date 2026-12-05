@@ -54,6 +54,9 @@ pub struct SizingContext {
   /// The used color scheme of the element, which `light-dark()` picks a colour by.
   #[builder(default, setter(skip))]
   pub(crate) color_scheme: ColorScheme,
+  /// Whether `ch`, `ex`, and `line_height` were resolved from actual primary font metrics.
+  #[builder(default, setter(skip))]
+  pub(crate) font_metrics_resolved: bool,
 }
 
 /// The pixel bases the `ch` and `ex` units read from the primary font.
@@ -110,6 +113,7 @@ impl SizingContext {
       ch: self.to_css(self.ch),
       ex: self.to_css(self.ex),
       color_scheme: self.color_scheme,
+      font_metrics_resolved: self.font_metrics_resolved,
     }
   }
 
@@ -144,6 +148,7 @@ impl SizingContext {
       ch: units.ch,
       ex: units.ex,
       container_read: Cell::new(false),
+      font_metrics_resolved: true,
       ..self.clone()
     }
   }
@@ -163,6 +168,7 @@ impl SizingContext {
       ch: viewport.font_size / 2.0,
       ex: viewport.font_size / 2.0,
       color_scheme: viewport.color_scheme,
+      font_metrics_resolved: false,
     }
   }
 

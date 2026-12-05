@@ -208,6 +208,51 @@ impl<'a> LineBreakIterator<'a> {
     let BreakOptions {
       break_type,
       break_space,
+      ..
+    } = options;
+    let bytes = text.as_bytes();
+    if bytes.iter().all(|&b| matches!(b, b' '..=b'~' | b'\n')) {
+      let mut breakable = vec![false; bytes.len() + 1];
+
+      if break_type == LineBreakType::BreakCharacter {
+        if bytes.len() > 1 {
+          breakable[1..bytes.len()].fill(true);
+        }
+        breakable[bytes.len()] = true;
+        return breakable.into();
+      }
+
+      if matches!(break_type, LineBreakType::Normal | LineBreakType::KeepAll) {
+        let after_every_space = break_space == BreakSpaceType::AfterEverySpace;
+
+        for position in 1..bytes.len() {
+          let before = bytes[position - 1];
+          let after = bytes[position];
+          breakable[position] = if before == b'\n' || after == b'\n' {
+            false
+          } else if before == b' ' {
+            after != b' ' || after_every_space
+          } else if after == b' ' {
+            false
+          } else if before == b'-' && after.is_ascii_digit() {
+            position >= 2 && bytes[position - 2].is_ascii_alphanumeric()
+          } else {
+            CHROMIUM_LINE_BREAK_TABLE.allow[before as usize] & (1_u128 << after) != 0
+          };
+        }
+
+        breakable[bytes.len()] = true;
+        return breakable.into();
+      }
+    }
+
+    Self::opportunities_icu(text, options)
+  }
+
+  fn opportunities_icu(text: &str, options: BreakOptions) -> Rc<[bool]> {
+    let BreakOptions {
+      break_type,
+      break_space,
       strictness,
       disable_soft_hyphen,
     } = options;
@@ -356,5 +401,60 @@ mod tests {
       ),
       [7]
     );
+  }
+
+  #[test]
+  fn ascii_fast_path_matches_icu_segmenter() {
+    use super::{BreakSpaceType, LineBreakType};
+
+    let mut ascii_chars: Vec<u8> = (b' '..=b'~').collect();
+    ascii_chars.push(b'\n');
+
+    let mut all_pairs = String::with_capacity(ascii_chars.len() * ascii_chars.len() * 3);
+    for &a in &ascii_chars {
+      for &b in &ascii_chars {
+        all_pairs.push(a as char);
+        all_pairs.push(b as char);
+        all_pairs.push(' ');
+      }
+    }
+
+    let samples = [
+      all_pairs.as_str(),
+      "a-1 -1 1-1 a--1 (-1)   \n\nfoo-bar?\"'baz(qux)[0]{1}/path/to/file$100",
+      "The quick brown fox jumps over the lazy dog.\nSecond line!  Double space.",
+    ];
+
+    for break_type in [
+      LineBreakType::Normal,
+      LineBreakType::KeepAll,
+      LineBreakType::BreakCharacter,
+    ] {
+      for break_space in [
+        BreakSpaceType::AfterSpaceRun,
+        BreakSpaceType::AfterEverySpace,
+      ] {
+        for strictness in [
+          LineBreakStrictness::Default,
+          LineBreakStrictness::Normal,
+          LineBreakStrictness::Strict,
+          LineBreakStrictness::Loose,
+        ] {
+          let options = BreakOptions {
+            break_type,
+            break_space,
+            strictness,
+            disable_soft_hyphen: false,
+          };
+          for sample in samples {
+            assert_eq!(
+              LineBreakIterator::opportunities(sample, options),
+              LineBreakIterator::opportunities_icu(sample, options),
+              "mismatch for {break_type:?} / {break_space:?} / {strictness:?}"
+            );
+          }
+        }
+      }
+    }
   }
 }

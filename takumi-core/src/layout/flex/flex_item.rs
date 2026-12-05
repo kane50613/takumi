@@ -22,7 +22,7 @@ pub(crate) enum FlexerState {
 }
 
 /// Blink's `FlexItem`: an item's sizes as flexing reads and writes them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct FlexItem {
   pub(crate) node: NodeId,
   pub(crate) flex_grow: f32,
@@ -142,7 +142,9 @@ pub(crate) struct FlexItemData {
 /// Blink's `FlexLine`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct FlexLine {
-  pub(crate) item_indices: Vec<usize>,
+  pub(crate) item_start: usize,
+  pub(crate) item_end: usize,
+  pub(crate) reversed: bool,
   pub(crate) main_axis_free_space: LayoutUnit,
   pub(crate) line_cross_size: LayoutUnit,
   pub(crate) major_baseline: LayoutUnit,
@@ -158,9 +160,27 @@ pub(crate) struct FlexLine {
   pub(crate) line_items_data: Vec<FlexItemData>,
 }
 
-#[cfg(feature = "fragmentation")]
 impl FlexLine {
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn first_item(&self) -> Option<usize> {
+    (self.item_start < self.item_end).then_some(if self.reversed {
+      self.item_end - 1
+    } else {
+      self.item_start
+    })
+  }
+
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn last_item(&self) -> Option<usize> {
+    (self.item_start < self.item_end).then_some(if self.reversed {
+      self.item_start
+    } else {
+      self.item_end - 1
+    })
+  }
+
   /// Blink's `LineCrossEnd`.
+  #[cfg(feature = "fragmentation")]
   pub(crate) fn line_cross_end(&self) -> LayoutUnit {
     self.line_cross_size + self.cross_axis_offset + self.item_offset_adjustment
   }

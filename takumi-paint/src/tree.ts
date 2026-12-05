@@ -237,28 +237,34 @@ export class PaintTreeView implements PaintTree {
   }
 
   get steps(): readonly PaintStep[] {
-    this.#steps ??= this.#raw.steps.flatMap((step): PaintStep[] => {
-      const node = this.#listing.at(step.node);
+    if (!this.#steps) {
+      const steps: PaintStep[] = [];
 
-      if (step.type === "draw") {
-        return [
-          {
+      for (const step of this.#raw.steps) {
+        const node = this.#listing.at(step.node);
+
+        if (step.type === "draw") {
+          steps.push({
             type: "draw",
             node,
             drawables:
               step.part === "outline" && node.type === "box" ? node.outline : node.drawables,
-          },
-        ];
+          });
+          continue;
+        }
+        if (node.type !== "box") continue;
+        if (step.type === "begin-group") {
+          if (node.effects) steps.push({ type: step.type, node, effects: node.effects });
+          continue;
+        }
+        if (step.type === "begin-clip") {
+          if (node.overflowClip) steps.push({ type: step.type, node, clip: node.overflowClip });
+          continue;
+        }
+        steps.push({ type: step.type, node });
       }
-      if (node.type !== "box") return [];
-      if (step.type === "begin-group") {
-        return node.effects ? [{ type: step.type, node, effects: node.effects }] : [];
-      }
-      if (step.type === "begin-clip") {
-        return node.overflowClip ? [{ type: step.type, node, clip: node.overflowClip }] : [];
-      }
-      return [{ type: step.type, node }];
-    });
+      this.#steps = steps;
+    }
     return this.#steps;
   }
 

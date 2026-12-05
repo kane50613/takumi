@@ -367,9 +367,23 @@ pub fn render_animation<'g>(
   scenes: &[SequentialScene<'g>],
   fps: u32,
 ) -> Result<Vec<AnimationFrame>> {
-  let prepared = prepare_scenes(scenes);
+  let spans = frame_spans(scenes, fps);
 
-  frame_spans(scenes, fps)
+  #[cfg(feature = "rayon")]
+  if spans.len() > 1 {
+    use rayon::prelude::*;
+
+    return spans
+      .par_iter()
+      .map_init(
+        || prepare_scenes(scenes),
+        |prepared, &span| render_frame(prepared, span),
+      )
+      .collect();
+  }
+
+  let prepared = prepare_scenes(scenes);
+  spans
     .into_iter()
     .map(|span| render_frame(&prepared, span))
     .collect()

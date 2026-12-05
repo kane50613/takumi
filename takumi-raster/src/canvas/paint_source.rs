@@ -1,5 +1,3 @@
-use std::{array, cell::RefCell};
-
 use crate::pixmap::{Pixmap, PixmapRef};
 
 use crate::{
@@ -188,16 +186,24 @@ pub(crate) enum RowSource<'a> {
   },
 }
 
+/// Reusable per-thread scratch space for row-wise bilinear and box sampling.
+#[derive(Default)]
+pub(crate) struct RowScratch {
+  lerped: LerpedRows,
+  box_vert: Vec<[f32; 4]>,
+  box_int: Vec<[u32; 4]>,
+}
+
 impl RowSource<'_> {
-  /// Fills `dst` with source row `y`, one pixel per destination column.
-  pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
+  /// Fills `dst` with source row `y`, reusing `scratch` across rows.
+  pub(crate) fn fill_with_scratch(&self, y: u32, scratch: &mut RowScratch, dst: &mut [[u8; 4]]) {
     match self {
       Self::Copy { source, x_start } => {
         let start = y as usize * source.width() as usize + *x_start as usize;
         dst.copy_from_slice(&source.pixels()[start..start + dst.len()]);
       }
-      Self::Bilinear(rows) => rows.fill(y, dst),
-      Self::Box(rows) => rows.fill(y, dst),
+      Self::Bilinear(rows) => rows.fill_with_scratch(y, scratch, dst),
+      Self::Box(rows) => rows.fill_with_scratch(y, scratch, dst),
       Self::Constant(color) => dst.fill(*color),
       Self::Sampled { source, x_start } => {
         for (i, pixel) in dst.iter_mut().enumerate() {
@@ -247,6 +253,7 @@ pub(crate) struct BilinearAxis {
 }
 
 /// The two source rows a vertical axis reads.
+#[cfg(test)]
 #[derive(Clone, Copy)]
 pub(crate) struct BilinearRow<'p> {
   axis: BilinearAxis,
@@ -258,7 +265,6 @@ pub(crate) struct BilinearRow<'p> {
 /// [`BilinearAxis::mix`].
 pub(crate) struct BilinearColumns {
   columns: Vec<BilinearAxis>,
-  lerped: RefCell<LerpedRows>,
 }
 
 /// The last two source rows lerped across the columns, each by its row index.
@@ -267,27 +273,149 @@ struct LerpedRows([(Option<usize>, Vec<[u16; 4]>); 2]);
 
 impl BilinearColumns {
   pub(crate) fn new(columns: Vec<BilinearAxis>) -> Self {
-    Self {
-      columns,
-      lerped: RefCell::default(),
-    }
+    Self { columns }
   }
 
-  /// [`BilinearAxis::mix`] of each column at source rows `row` into `out`.
-  pub(crate) fn fill(&self, source: PixmapRef<'_>, row: BilinearAxis, out: &mut [[u8; 4]]) {
-    let mut lerped = self.lerped.borrow_mut();
+  /// [`BilinearAxis::mix`] of each column at source rows `row` into `out`, reusing `scratch`.
+  pub(crate) fn fill_with_scratch(
+    &self,
+    source: PixmapRef<'_>,
+    row: BilinearAxis,
+    scratch: &mut RowScratch,
+    out: &mut [[u8; 4]],
+  ) {
+    let lerped = &mut scratch.lerped;
+    if row.ratio == 0 || row.floor == row.ceil {
+      let slot = lerped.slot(source, &self.columns, row.floor, row.floor);
+      let top = &lerped.0[slot].1;
+      for (dst, top) in out.iter_mut().zip(top) {
+        *dst = [
+          (top[0] >> 8) as u8,
+          (top[1] >> 8) as u8,
+          (top[2] >> 8) as u8,
+          (top[3] >> 8) as u8,
+        ];
+      }
+      return;
+    }
+
     let top = lerped.slot(source, &self.columns, row.floor, row.ceil);
     let bottom = lerped.slot(source, &self.columns, row.ceil, row.floor);
     let [top, bottom] = [top, bottom].map(|slot| &lerped.0[slot].1);
-    let weight = row.ratio;
 
-    // A row's lerp peaks at 255 * 256, inside 16 bits; the column lerp needs 32.
-    for ((out, top), bottom) in out.iter_mut().zip(top).zip(bottom) {
-      *out = array::from_fn(|channel| {
-        ((u32::from(top[channel]) * (256 - weight) + u32::from(bottom[channel]) * weight) >> 16)
-          as u8
-      });
+    bilinear_vertical_lerp(top, bottom, row.ratio, out);
+  }
+}
+
+#[inline]
+fn bilinear_vertical_lerp(top: &[[u16; 4]], bottom: &[[u16; 4]], weight: u32, out: &mut [[u8; 4]]) {
+  let len = out.len().min(top.len()).min(bottom.len());
+  let inv = 256 - weight;
+  #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
+  let mut i = 0;
+
+  #[cfg(target_arch = "aarch64")]
+  {
+    use std::arch::aarch64::*;
+
+    // SAFETY: `i + 4 <= len` ensures 16-u16 reads from `top`/`bottom` and 16-u8 writes to `out`.
+    unsafe {
+      let tp = top.as_ptr() as *const u16;
+      let bp = bottom.as_ptr() as *const u16;
+      let op = out.as_mut_ptr() as *mut u8;
+      let inv_u16 = inv as u16;
+      let w_u16 = weight as u16;
+
+      while i + 4 <= len {
+        let t0 = vld1q_u16(tp.add(i * 4));
+        let b0 = vld1q_u16(bp.add(i * 4));
+        let lo0 = vmlal_n_u16(
+          vmull_n_u16(vget_low_u16(t0), inv_u16),
+          vget_low_u16(b0),
+          w_u16,
+        );
+        let hi0 = vmlal_high_n_u16(vmull_high_n_u16(t0, inv_u16), b0, w_u16);
+        let p0 = vcombine_u16(vshrn_n_u32::<16>(lo0), vshrn_n_u32::<16>(hi0));
+
+        let t1 = vld1q_u16(tp.add((i + 2) * 4));
+        let b1 = vld1q_u16(bp.add((i + 2) * 4));
+        let lo1 = vmlal_n_u16(
+          vmull_n_u16(vget_low_u16(t1), inv_u16),
+          vget_low_u16(b1),
+          w_u16,
+        );
+        let hi1 = vmlal_high_n_u16(vmull_high_n_u16(t1, inv_u16), b1, w_u16);
+        let p1 = vcombine_u16(vshrn_n_u32::<16>(lo1), vshrn_n_u32::<16>(hi1));
+
+        vst1q_u8(op.add(i * 4), vcombine_u8(vmovn_u16(p0), vmovn_u16(p1)));
+        i += 4;
+      }
     }
+  }
+
+  for ((dst, top), bottom) in out[i..len]
+    .iter_mut()
+    .zip(&top[i..len])
+    .zip(&bottom[i..len])
+  {
+    *dst = [
+      ((u32::from(top[0]) * inv + u32::from(bottom[0]) * weight) >> 16) as u8,
+      ((u32::from(top[1]) * inv + u32::from(bottom[1]) * weight) >> 16) as u8,
+      ((u32::from(top[2]) * inv + u32::from(bottom[2]) * weight) >> 16) as u8,
+      ((u32::from(top[3]) * inv + u32::from(bottom[3]) * weight) >> 16) as u8,
+    ];
+  }
+}
+
+#[inline]
+fn shift_vertical_lerp(top: &[[u8; 4]], bottom: &[[u8; 4]], ratio: u32, out: &mut [[u8; 4]]) {
+  let len = out.len().min(top.len()).min(bottom.len());
+  let inv = (256 - ratio) as u16;
+  let w = ratio as u16;
+  #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
+  let mut i = 0;
+
+  #[cfg(target_arch = "aarch64")]
+  {
+    use std::arch::aarch64::*;
+
+    // SAFETY: `i + 4 <= len` ensures 16-byte reads from `top`/`bottom` and 16-byte writes to `out`.
+    unsafe {
+      let tp = top.as_ptr() as *const u8;
+      let bp = bottom.as_ptr() as *const u8;
+      let op = out.as_mut_ptr() as *mut u8;
+
+      while i + 4 <= len {
+        let t = vld1q_u8(tp.add(i * 4));
+        let b = vld1q_u8(bp.add(i * 4));
+
+        let lo = vmlaq_n_u16(
+          vmulq_n_u16(vmovl_u8(vget_low_u8(t)), inv),
+          vmovl_u8(vget_low_u8(b)),
+          w,
+        );
+        let hi = vmlaq_n_u16(vmulq_n_u16(vmovl_high_u8(t), inv), vmovl_high_u8(b), w);
+
+        vst1q_u8(
+          op.add(i * 4),
+          vcombine_u8(vshrn_n_u16::<8>(lo), vshrn_n_u16::<8>(hi)),
+        );
+        i += 4;
+      }
+    }
+  }
+
+  for ((dst, t), b) in out[i..len]
+    .iter_mut()
+    .zip(&top[i..len])
+    .zip(&bottom[i..len])
+  {
+    *dst = [
+      ((u16::from(t[0]) * inv + u16::from(b[0]) * w) >> 8) as u8,
+      ((u16::from(t[1]) * inv + u16::from(b[1]) * w) >> 8) as u8,
+      ((u16::from(t[2]) * inv + u16::from(b[2]) * w) >> 8) as u8,
+      ((u16::from(t[3]) * inv + u16::from(b[3]) * w) >> 8) as u8,
+    ];
   }
 }
 
@@ -312,15 +440,20 @@ impl LerpedRows {
 
     *row = Some(index);
     lerped.clear();
-    lerped.extend(columns.iter().map(|column| {
+    lerped.reserve(columns.len());
+    for column in columns {
       let left = pixels[column.floor];
       let right = pixels[column.ceil];
       let ratio = column.ratio as u16;
+      let inv = 256 - ratio;
 
-      array::from_fn(|channel| {
-        u16::from(left[channel]) * (256 - ratio) + u16::from(right[channel]) * ratio
-      })
-    }));
+      lerped.push([
+        u16::from(left[0]) * inv + u16::from(right[0]) * ratio,
+        u16::from(left[1]) * inv + u16::from(right[1]) * ratio,
+        u16::from(left[2]) * inv + u16::from(right[2]) * ratio,
+        u16::from(left[3]) * inv + u16::from(right[3]) * ratio,
+      ]);
+    }
 
     slot
   }
@@ -339,6 +472,7 @@ impl BilinearAxis {
     }
   }
 
+  #[cfg(test)]
   pub(crate) fn rows(self, source: PixmapRef<'_>) -> BilinearRow<'_> {
     let stride = source.width() as usize;
     let pixels = source.pixels();
@@ -366,6 +500,7 @@ impl BilinearAxis {
 
   /// Legal premultiplied taps average to a legal premultiplied colour; measured 4% faster
   /// on a full-canvas image when force-inlined.
+  #[cfg(test)]
   #[inline(always)]
   pub(crate) fn mix(self, row: BilinearRow<'_>) -> [u8; 4] {
     mix_taps(
@@ -484,7 +619,13 @@ impl<'a> ScaledRows<'a> {
     })
   }
 
+  #[cfg(test)]
   pub(crate) fn fill(&self, y: f32, out: &mut [[u8; 4]]) {
+    let mut scratch = RowScratch::default();
+    self.fill_with_scratch(y, &mut scratch, out);
+  }
+
+  pub(crate) fn fill_with_scratch(&self, y: f32, scratch: &mut RowScratch, out: &mut [[u8; 4]]) {
     let (_, sample_y) = self.transform.transform_point(self.x_start, y);
 
     match &self.columns {
@@ -493,26 +634,30 @@ impl<'a> ScaledRows<'a> {
         let stride = self.source.width() as usize;
         let source = self.source.pixels();
 
-        if row.ratio == 0 {
+        if row.ratio == 0 || row.floor == row.ceil {
           out.copy_from_slice(&source[row.floor * stride + start..][..out.len()]);
           return;
         }
 
-        let rows = row.rows(self.source);
-
-        for (index, dst) in out.iter_mut().enumerate() {
-          *dst = BilinearAxis::new((start + index) as f32 + 0.5, stride as u32).mix(rows);
-        }
+        let top = &source[row.floor * stride + start..][..out.len()];
+        let bottom = &source[row.ceil * stride + start..][..out.len()];
+        shift_vertical_lerp(top, bottom, row.ratio, out);
       }
       ScaledColumns::Bilinear(columns) => {
-        columns.fill(
+        columns.fill_with_scratch(
           self.source,
           BilinearAxis::new(sample_y, self.source.height()),
+          scratch,
           out,
         );
       }
       ScaledColumns::Box { columns, span_y } => {
-        BoxAxis::new(sample_y, *span_y, self.source.height()).fill_row(self.source, columns, out);
+        BoxAxis::new(sample_y, *span_y, self.source.height()).fill_row_with_scratch(
+          self.source,
+          columns,
+          scratch,
+          out,
+        );
       }
     }
   }
@@ -601,8 +746,16 @@ fn interpolate_box(
   )
 }
 
+/// Maximum interior rows summed in `u32` without overflow (`u32::MAX / 255`).
+const MAX_U32_BOX_TAPS: u32 = u32::MAX / u8::MAX as u32;
+
 /// One axis of a box filter: the source span a destination pixel covers, casts included, so
 /// every sampler matches byte for byte.
+///
+/// Approximate: Chromium/Skia minifies bitmaps through mipmaps (`SkMipmap`) and linear/cubic
+/// resampling, whereas Takumi uses a separable vertical-then-horizontal box average. Factoring
+/// the 2D box integral into exact integer interior vertical sums followed by horizontal weighting
+/// can differ by at most 1 LSB from a naive 2D `f32` sum on values near a half-integer boundary.
 #[derive(Clone, Copy)]
 pub(crate) struct BoxAxis {
   low: f32,
@@ -638,58 +791,501 @@ impl BoxAxis {
     (self.high.min(edge + 1.0) - self.low.max(edge)).max(0.0)
   }
 
-  /// Box-averages `source` across this row span under each of `columns`, into `out`.
-  pub(crate) fn fill_row(self, source: PixmapRef<'_>, columns: &[BoxAxis], out: &mut [[u8; 4]]) {
+  /// Box-averages `source` across this row span under each of `columns`, into `out`, reusing
+  /// `scratch` for the separable vertical collapse.
+  pub(crate) fn fill_row_with_scratch(
+    self,
+    source: PixmapRef<'_>,
+    columns: &[BoxAxis],
+    scratch: &mut RowScratch,
+    out: &mut [[u8; 4]],
+  ) {
+    let len = out.len().min(columns.len());
+    if len == 0 || self.start >= self.end {
+      out[..len].fill([0; 4]);
+      return;
+    }
+
+    let row_count = self.end - self.start;
+    let first_wy = self.weight(self.start);
+    let (mid_start, mid_end, last_wy, y_total) = if row_count == 1 {
+      (self.end, self.end, 0.0f32, first_wy)
+    } else {
+      let mid_start = self.start + 1;
+      let mid_end = self.end - 1;
+      let last_wy = self.weight(mid_end);
+      (
+        mid_start,
+        mid_end,
+        last_wy,
+        first_wy + (mid_end - mid_start) as f32 + last_wy,
+      )
+    };
+
+    if y_total == 0.0 {
+      out[..len].fill([0; 4]);
+      return;
+    }
+
+    let mut min_x = u32::MAX;
+    let mut max_x = 0u32;
+    for col in &columns[..len] {
+      if col.start < col.end {
+        min_x = min_x.min(col.start);
+        max_x = max_x.max(col.end);
+      }
+    }
+    if min_x >= max_x {
+      out[..len].fill([0; 4]);
+      return;
+    }
+
+    let span_w = (max_x - min_x) as usize;
     let stride = source.width() as usize;
     let pixels = source.pixels();
+    let vert = &mut scratch.box_vert;
+    vert.resize(span_w, [0.0; 4]);
 
-    for (dst, &column) in out.iter_mut().zip(columns) {
-      let average = box_average(column, self, |x, y| {
-        pixels[y as usize * stride + x as usize]
-      });
+    if row_count == 1 {
+      let src_row = &pixels[self.start as usize * stride + min_x as usize..][..span_w];
+      scale_rgba_row_to_f32(src_row, first_wy, vert);
+    } else if mid_start == mid_end {
+      let top_row = &pixels[self.start as usize * stride + min_x as usize..][..span_w];
+      let bot_row = &pixels[mid_end as usize * stride + min_x as usize..][..span_w];
+      combine_two_rgba_rows_to_f32(top_row, first_wy, bot_row, last_wy, vert);
+    } else if mid_end - mid_start <= MAX_U32_BOX_TAPS {
+      let int_sum = &mut scratch.box_int;
+      int_sum.clear();
+      int_sum.resize(span_w, [0u32; 4]);
 
-      *dst = average.unwrap_or([0; 4]);
+      for sy in mid_start..mid_end {
+        let src_row = &pixels[sy as usize * stride + min_x as usize..][..span_w];
+        accumulate_rgba_row_u32(src_row, int_sum);
+      }
+
+      let top_row = &pixels[self.start as usize * stride + min_x as usize..][..span_w];
+      let bot_row = &pixels[mid_end as usize * stride + min_x as usize..][..span_w];
+      finalize_vertical_box_rows(int_sum, top_row, first_wy, bot_row, last_wy, vert);
+    } else {
+      let mut wide_sum = vec![[0u64; 4]; span_w];
+      for sy in mid_start..mid_end {
+        let src_row = &pixels[sy as usize * stride + min_x as usize..][..span_w];
+        for (dst, px) in wide_sum.iter_mut().zip(src_row) {
+          dst[0] += u64::from(px[0]);
+          dst[1] += u64::from(px[1]);
+          dst[2] += u64::from(px[2]);
+          dst[3] += u64::from(px[3]);
+        }
+      }
+
+      let top_row = &pixels[self.start as usize * stride + min_x as usize..][..span_w];
+      let bot_row = &pixels[mid_end as usize * stride + min_x as usize..][..span_w];
+      for (((dst, mid), t), b) in vert.iter_mut().zip(&wide_sum).zip(top_row).zip(bot_row) {
+        *dst = [
+          (mid[0] as f32 + f32::from(t[0]) * first_wy) + f32::from(b[0]) * last_wy,
+          (mid[1] as f32 + f32::from(t[1]) * first_wy) + f32::from(b[1]) * last_wy,
+          (mid[2] as f32 + f32::from(t[2]) * first_wy) + f32::from(b[2]) * last_wy,
+          (mid[3] as f32 + f32::from(t[3]) * first_wy) + f32::from(b[3]) * last_wy,
+        ];
+      }
+    }
+
+    for (dst, col) in out[..len].iter_mut().zip(&columns[..len]) {
+      if col.start >= col.end {
+        *dst = [0; 4];
+        continue;
+      }
+
+      let s = (col.start - min_x) as usize;
+      let e = (col.end - min_x) as usize;
+      let col_count = e - s;
+      let first_wx = col.weight(col.start);
+
+      let (sum, x_total) = if col_count == 1 {
+        if first_wx == 0.0 {
+          *dst = [0; 4];
+          continue;
+        }
+        (scale_f32x4(vert[s], first_wx), first_wx)
+      } else {
+        let last_wx = col.weight(col.end - 1);
+        let x_total = first_wx + (col_count - 2) as f32 + last_wx;
+        if x_total == 0.0 {
+          *dst = [0; 4];
+          continue;
+        }
+        let mut acc = if first_wx != 0.0 {
+          scale_f32x4(vert[s], first_wx)
+        } else {
+          [0.0; 4]
+        };
+        for v in &vert[s + 1..e - 1] {
+          acc[0] += v[0];
+          acc[1] += v[1];
+          acc[2] += v[2];
+          acc[3] += v[3];
+        }
+        if last_wx != 0.0 {
+          let last = vert[e - 1];
+          acc[0] += last[0] * last_wx;
+          acc[1] += last[1] * last_wx;
+          acc[2] += last[2] * last_wx;
+          acc[3] += last[3] * last_wx;
+        }
+        (acc, x_total)
+      };
+
+      let total_weight = x_total * y_total;
+      *dst = [
+        (sum[0] / total_weight).round() as u8,
+        (sum[1] / total_weight).round() as u8,
+        (sum[2] / total_weight).round() as u8,
+        (sum[3] / total_weight).round() as u8,
+      ];
     }
   }
 }
 
-/// The box average of the source pixels `columns` and `rows` cover, read through `pixel`.
+#[inline(always)]
+fn scale_f32x4(v: [f32; 4], w: f32) -> [f32; 4] {
+  [v[0] * w, v[1] * w, v[2] * w, v[3] * w]
+}
+
+fn scale_rgba_row_to_f32(src: &[[u8; 4]], weight: f32, out: &mut [[f32; 4]]) {
+  for (dst, px) in out.iter_mut().zip(src) {
+    *dst = [
+      f32::from(px[0]) * weight,
+      f32::from(px[1]) * weight,
+      f32::from(px[2]) * weight,
+      f32::from(px[3]) * weight,
+    ];
+  }
+}
+
+fn combine_two_rgba_rows_to_f32(
+  top: &[[u8; 4]],
+  first_w: f32,
+  bot: &[[u8; 4]],
+  last_w: f32,
+  out: &mut [[f32; 4]],
+) {
+  let len = out.len().min(top.len()).min(bot.len());
+  #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
+  let mut i = 0;
+
+  #[cfg(target_arch = "aarch64")]
+  {
+    use std::arch::aarch64::*;
+
+    // SAFETY: `i + 4 <= len` guarantees 16-byte loads from `top`/`bot` and 16-f32 stores to `out`.
+    unsafe {
+      let tp = top.as_ptr() as *const u8;
+      let bp = bot.as_ptr() as *const u8;
+      let op = out.as_mut_ptr() as *mut f32;
+      let wf = vdupq_n_f32(first_w);
+      let wl = vdupq_n_f32(last_w);
+
+      while i + 4 <= len {
+        let t = vld1q_u8(tp.add(i * 4));
+        let b = vld1q_u8(bp.add(i * 4));
+
+        let t_lo16 = vmovl_u8(vget_low_u8(t));
+        let t_hi16 = vmovl_high_u8(t);
+        let b_lo16 = vmovl_u8(vget_low_u8(b));
+        let b_hi16 = vmovl_high_u8(b);
+
+        let r0 = vaddq_f32(
+          vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(t_lo16))), wf),
+          vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(b_lo16))), wl),
+        );
+        let r1 = vaddq_f32(
+          vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(t_lo16)), wf),
+          vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(b_lo16)), wl),
+        );
+        let r2 = vaddq_f32(
+          vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(t_hi16))), wf),
+          vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(b_hi16))), wl),
+        );
+        let r3 = vaddq_f32(
+          vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(t_hi16)), wf),
+          vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(b_hi16)), wl),
+        );
+
+        vst1q_f32(op.add(i * 4), r0);
+        vst1q_f32(op.add(i * 4 + 4), r1);
+        vst1q_f32(op.add(i * 4 + 8), r2);
+        vst1q_f32(op.add(i * 4 + 12), r3);
+        i += 4;
+      }
+    }
+  }
+
+  for ((dst, t), b) in out[i..len].iter_mut().zip(&top[i..len]).zip(&bot[i..len]) {
+    *dst = [
+      f32::from(t[0]) * first_w + f32::from(b[0]) * last_w,
+      f32::from(t[1]) * first_w + f32::from(b[1]) * last_w,
+      f32::from(t[2]) * first_w + f32::from(b[2]) * last_w,
+      f32::from(t[3]) * first_w + f32::from(b[3]) * last_w,
+    ];
+  }
+}
+
+fn accumulate_rgba_row_u32(src: &[[u8; 4]], acc: &mut [[u32; 4]]) {
+  let len = acc.len().min(src.len());
+  #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
+  let mut i = 0;
+
+  #[cfg(target_arch = "aarch64")]
+  {
+    use std::arch::aarch64::*;
+
+    // SAFETY: `i + 4 <= len` guarantees 16-byte loads from `src` and 16-u32 read/writes on `acc`.
+    unsafe {
+      let sp = src.as_ptr() as *const u8;
+      let ap = acc.as_mut_ptr() as *mut u32;
+
+      while i + 4 <= len {
+        let v = vld1q_u8(sp.add(i * 4));
+        let lo16 = vmovl_u8(vget_low_u8(v));
+        let hi16 = vmovl_high_u8(v);
+
+        let a0 = vaddw_u16(vld1q_u32(ap.add(i * 4)), vget_low_u16(lo16));
+        let a1 = vaddw_high_u16(vld1q_u32(ap.add(i * 4 + 4)), lo16);
+        let a2 = vaddw_u16(vld1q_u32(ap.add(i * 4 + 8)), vget_low_u16(hi16));
+        let a3 = vaddw_high_u16(vld1q_u32(ap.add(i * 4 + 12)), hi16);
+
+        vst1q_u32(ap.add(i * 4), a0);
+        vst1q_u32(ap.add(i * 4 + 4), a1);
+        vst1q_u32(ap.add(i * 4 + 8), a2);
+        vst1q_u32(ap.add(i * 4 + 12), a3);
+        i += 4;
+      }
+    }
+  }
+
+  for (dst, px) in acc[i..len].iter_mut().zip(&src[i..len]) {
+    dst[0] += u32::from(px[0]);
+    dst[1] += u32::from(px[1]);
+    dst[2] += u32::from(px[2]);
+    dst[3] += u32::from(px[3]);
+  }
+}
+
+fn finalize_vertical_box_rows(
+  int_sum: &[[u32; 4]],
+  top: &[[u8; 4]],
+  first_w: f32,
+  bot: &[[u8; 4]],
+  last_w: f32,
+  out: &mut [[f32; 4]],
+) {
+  let len = out.len().min(int_sum.len()).min(top.len()).min(bot.len());
+  #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
+  let mut i = 0;
+
+  #[cfg(target_arch = "aarch64")]
+  {
+    use std::arch::aarch64::*;
+
+    // SAFETY: `i + 4 <= len` guarantees 16-u32 loads from `int_sum`, 16-u8 loads from `top`/`bot`,
+    // and 16-f32 stores to `out`.
+    unsafe {
+      let ip = int_sum.as_ptr() as *const u32;
+      let tp = top.as_ptr() as *const u8;
+      let bp = bot.as_ptr() as *const u8;
+      let op = out.as_mut_ptr() as *mut f32;
+      let wf = vdupq_n_f32(first_w);
+      let wl = vdupq_n_f32(last_w);
+
+      while i + 4 <= len {
+        let t = vld1q_u8(tp.add(i * 4));
+        let b = vld1q_u8(bp.add(i * 4));
+        let t_lo16 = vmovl_u8(vget_low_u8(t));
+        let t_hi16 = vmovl_high_u8(t);
+        let b_lo16 = vmovl_u8(vget_low_u8(b));
+        let b_hi16 = vmovl_high_u8(b);
+
+        let m0 = vcvtq_f32_u32(vld1q_u32(ip.add(i * 4)));
+        let m1 = vcvtq_f32_u32(vld1q_u32(ip.add(i * 4 + 4)));
+        let m2 = vcvtq_f32_u32(vld1q_u32(ip.add(i * 4 + 8)));
+        let m3 = vcvtq_f32_u32(vld1q_u32(ip.add(i * 4 + 12)));
+
+        let r0 = vaddq_f32(
+          vaddq_f32(
+            m0,
+            vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(t_lo16))), wf),
+          ),
+          vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(b_lo16))), wl),
+        );
+        let r1 = vaddq_f32(
+          vaddq_f32(m1, vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(t_lo16)), wf)),
+          vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(b_lo16)), wl),
+        );
+        let r2 = vaddq_f32(
+          vaddq_f32(
+            m2,
+            vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(t_hi16))), wf),
+          ),
+          vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(b_hi16))), wl),
+        );
+        let r3 = vaddq_f32(
+          vaddq_f32(m3, vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(t_hi16)), wf)),
+          vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(b_hi16)), wl),
+        );
+
+        vst1q_f32(op.add(i * 4), r0);
+        vst1q_f32(op.add(i * 4 + 4), r1);
+        vst1q_f32(op.add(i * 4 + 8), r2);
+        vst1q_f32(op.add(i * 4 + 12), r3);
+        i += 4;
+      }
+    }
+  }
+
+  for (((dst, mid), t), b) in out[i..len]
+    .iter_mut()
+    .zip(&int_sum[i..len])
+    .zip(&top[i..len])
+    .zip(&bot[i..len])
+  {
+    *dst = [
+      (mid[0] as f32 + f32::from(t[0]) * first_w) + f32::from(b[0]) * last_w,
+      (mid[1] as f32 + f32::from(t[1]) * first_w) + f32::from(b[1]) * last_w,
+      (mid[2] as f32 + f32::from(t[2]) * first_w) + f32::from(b[2]) * last_w,
+      (mid[3] as f32 + f32::from(t[3]) * first_w) + f32::from(b[3]) * last_w,
+    ];
+  }
+}
+
+/// The box average of the source pixels `columns` and `rows` cover, read through `pixel`, using
+/// the same separable vertical-then-horizontal order as [`BoxAxis::fill_row_with_scratch`].
 #[inline(always)]
 fn box_average(
   columns: BoxAxis,
   rows: BoxAxis,
   pixel: impl Fn(u32, u32) -> [u8; 4],
 ) -> Option<[u8; 4]> {
-  let mut sum = [0.0; 4];
-  let mut total_weight = 0.0;
-
-  for source_y in rows.start..rows.end {
-    let y_weight = rows.weight(source_y);
-    if y_weight == 0.0 {
-      continue;
-    }
-
-    for source_x in columns.start..columns.end {
-      let x_weight = columns.weight(source_x);
-      if x_weight == 0.0 {
-        continue;
-      }
-
-      let weight = x_weight * y_weight;
-      let pixel = pixel(source_x, source_y);
-      sum[0] += pixel[0] as f32 * weight;
-      sum[1] += pixel[1] as f32 * weight;
-      sum[2] += pixel[2] as f32 * weight;
-      sum[3] += pixel[3] as f32 * weight;
-      total_weight += weight;
-    }
-  }
-
-  if total_weight == 0.0 {
+  if rows.start >= rows.end || columns.start >= columns.end {
     return None;
   }
 
-  Some(sum.map(|channel| (channel / total_weight).round() as u8))
+  let row_count = rows.end - rows.start;
+  let first_wy = rows.weight(rows.start);
+  let (mid_start, mid_end, last_wy, y_total) = if row_count == 1 {
+    (rows.end, rows.end, 0.0f32, first_wy)
+  } else {
+    let mid_start = rows.start + 1;
+    let mid_end = rows.end - 1;
+    let last_wy = rows.weight(mid_end);
+    (
+      mid_start,
+      mid_end,
+      last_wy,
+      first_wy + (mid_end - mid_start) as f32 + last_wy,
+    )
+  };
+
+  if y_total == 0.0 {
+    return None;
+  }
+
+  let col_sum = |sx: u32| -> [f32; 4] {
+    if row_count == 1 {
+      let p = pixel(sx, rows.start);
+      [
+        f32::from(p[0]) * first_wy,
+        f32::from(p[1]) * first_wy,
+        f32::from(p[2]) * first_wy,
+        f32::from(p[3]) * first_wy,
+      ]
+    } else if mid_start == mid_end {
+      let t = pixel(sx, rows.start);
+      let b = pixel(sx, mid_end);
+      [
+        f32::from(t[0]) * first_wy + f32::from(b[0]) * last_wy,
+        f32::from(t[1]) * first_wy + f32::from(b[1]) * last_wy,
+        f32::from(t[2]) * first_wy + f32::from(b[2]) * last_wy,
+        f32::from(t[3]) * first_wy + f32::from(b[3]) * last_wy,
+      ]
+    } else if mid_end - mid_start <= MAX_U32_BOX_TAPS {
+      let mut mid = [0u32; 4];
+      for sy in mid_start..mid_end {
+        let p = pixel(sx, sy);
+        mid[0] += u32::from(p[0]);
+        mid[1] += u32::from(p[1]);
+        mid[2] += u32::from(p[2]);
+        mid[3] += u32::from(p[3]);
+      }
+      let t = pixel(sx, rows.start);
+      let b = pixel(sx, mid_end);
+      [
+        (mid[0] as f32 + f32::from(t[0]) * first_wy) + f32::from(b[0]) * last_wy,
+        (mid[1] as f32 + f32::from(t[1]) * first_wy) + f32::from(b[1]) * last_wy,
+        (mid[2] as f32 + f32::from(t[2]) * first_wy) + f32::from(b[2]) * last_wy,
+        (mid[3] as f32 + f32::from(t[3]) * first_wy) + f32::from(b[3]) * last_wy,
+      ]
+    } else {
+      let mut mid = [0u64; 4];
+      for sy in mid_start..mid_end {
+        let p = pixel(sx, sy);
+        mid[0] += u64::from(p[0]);
+        mid[1] += u64::from(p[1]);
+        mid[2] += u64::from(p[2]);
+        mid[3] += u64::from(p[3]);
+      }
+      let t = pixel(sx, rows.start);
+      let b = pixel(sx, mid_end);
+      [
+        (mid[0] as f32 + f32::from(t[0]) * first_wy) + f32::from(b[0]) * last_wy,
+        (mid[1] as f32 + f32::from(t[1]) * first_wy) + f32::from(b[1]) * last_wy,
+        (mid[2] as f32 + f32::from(t[2]) * first_wy) + f32::from(b[2]) * last_wy,
+        (mid[3] as f32 + f32::from(t[3]) * first_wy) + f32::from(b[3]) * last_wy,
+      ]
+    }
+  };
+
+  let col_count = columns.end - columns.start;
+  let first_wx = columns.weight(columns.start);
+  let (sum, x_total) = if col_count == 1 {
+    if first_wx == 0.0 {
+      return None;
+    }
+    (scale_f32x4(col_sum(columns.start), first_wx), first_wx)
+  } else {
+    let last_wx = columns.weight(columns.end - 1);
+    let x_total = first_wx + (col_count - 2) as f32 + last_wx;
+    if x_total == 0.0 {
+      return None;
+    }
+    let mut acc = if first_wx != 0.0 {
+      scale_f32x4(col_sum(columns.start), first_wx)
+    } else {
+      [0.0; 4]
+    };
+    for sx in columns.start + 1..columns.end - 1 {
+      let v = col_sum(sx);
+      acc[0] += v[0];
+      acc[1] += v[1];
+      acc[2] += v[2];
+      acc[3] += v[3];
+    }
+    if last_wx != 0.0 {
+      let last = col_sum(columns.end - 1);
+      acc[0] += last[0] * last_wx;
+      acc[1] += last[1] * last_wx;
+      acc[2] += last[2] * last_wx;
+      acc[3] += last[3] * last_wx;
+    }
+    (acc, x_total)
+  };
+
+  let total_weight = x_total * y_total;
+  Some([
+    (sum[0] / total_weight).round() as u8,
+    (sum[1] / total_weight).round() as u8,
+    (sum[2] / total_weight).round() as u8,
+    (sum[3] / total_weight).round() as u8,
+  ])
 }
 
 #[cfg(test)]
@@ -718,12 +1314,13 @@ mod tests {
         .map(|index| BilinearAxis::new(index as f32 * step + 0.1 * case as f32, 97))
         .collect();
       let filler = BilinearColumns::new(columns.clone());
+      let mut scratch = super::RowScratch::default();
 
       for sample_y in sample_ys {
         let row = BilinearAxis::new(sample_y + case as f32 * 0.3, 61);
         let mut filled = vec![[0; 4]; width];
 
-        filler.fill(pixmap.as_ref(), row, &mut filled);
+        filler.fill_with_scratch(pixmap.as_ref(), row, &mut scratch, &mut filled);
         for (column, filled) in columns.iter().zip(&filled) {
           assert_eq!(
             *filled,

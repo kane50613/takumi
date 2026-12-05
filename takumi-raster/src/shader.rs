@@ -1,7 +1,7 @@
 //! What a path fill paints with, after Skia's shaders: a solid color, a gradient, or an image as
 //! `SkImageShader` samples one.
 
-use takumi_core::{geometry::Point, paint::SpreadMethod, style::Affine};
+use takumi_core::{paint::SpreadMethod, style::Affine};
 
 #[cfg(feature = "svg")]
 use crate::gradient::Gradient;
@@ -78,51 +78,138 @@ impl<'a> ImageShader<'a> {
   }
 
   fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
-    match self.filter {
+    match (self.filter, self.spread) {
       #[cfg(feature = "svg")]
-      ImageFilter::Nearest => self.sample_row(x, y, out, |u, v| self.nearest(u, v)),
-      ImageFilter::Linear => self.sample_row(x, y, out, |u, v| self.bilinear(u - 0.5, v - 0.5)),
+      (ImageFilter::Nearest, SpreadMethod::Repeat) => {
+        self.sample_row(x, y, out, |u, v| self.nearest(u, v))
+      }
+      #[cfg(feature = "svg")]
+      (ImageFilter::Nearest, _) => self.sample_row(x, y, out, |u, v| self.nearest(u, v)),
+      (ImageFilter::Linear, SpreadMethod::Repeat) => self.sample_bilinear_repeat(x, y, out),
+      (ImageFilter::Linear, _) => self.sample_bilinear_pad(x, y, out),
     }
   }
 
   /// `sample` at each pixel center of the row from `(x, y)`, mapped onto the image.
+  #[cfg(feature = "svg")]
   #[inline(always)]
   fn sample_row(&self, x: i32, y: i32, out: &mut [[u8; 4]], sample: impl Fn(f32, f32) -> [u8; 4]) {
-    for (offset, pixel) in out.iter_mut().enumerate() {
-      let (u, v) = self
-        .device_to_image
-        .transform_point(x as f32 + offset as f32 + 0.5, y as f32 + 0.5);
+    let m = self.device_to_image;
+    let py = y as f32 + 0.5;
+    let c_py = m.c * py;
+    let d_py = m.d * py;
 
-      *pixel = scale_premultiplied_pixel(sample(u, v), self.alpha);
+    if self.alpha == u8::MAX {
+      for (offset, pixel) in out.iter_mut().enumerate() {
+        let px = x as f32 + offset as f32 + 0.5;
+        *pixel = sample((m.a * px + c_py) + m.x, (m.b * px + d_py) + m.y);
+      }
+    } else {
+      for (offset, pixel) in out.iter_mut().enumerate() {
+        let px = x as f32 + offset as f32 + 0.5;
+        *pixel = scale_premultiplied_pixel(
+          sample((m.a * px + c_py) + m.x, (m.b * px + d_py) + m.y),
+          self.alpha,
+        );
+      }
     }
   }
 
-  /// `bilerp_clamp_8888` and its tiled form: the four texels around `(u, v)` weighted by distance.
-  fn bilinear(&self, u: f32, v: f32) -> [u8; 4] {
-    let origin = Point::new(u.floor(), v.floor());
-    let fraction = Point::new(u - origin.x, v - origin.y);
-    let left = self.column(origin.x);
-    let right = self.column(origin.x + 1.0);
-    let top = self.row_start(origin.y);
-    let bottom = self.row_start(origin.y + 1.0);
-    let corners = [
-      (
-        self.pixels[top + left],
-        (1.0 - fraction.x) * (1.0 - fraction.y),
-      ),
-      (self.pixels[top + right], fraction.x * (1.0 - fraction.y)),
-      (self.pixels[bottom + left], (1.0 - fraction.x) * fraction.y),
-      (self.pixels[bottom + right], fraction.x * fraction.y),
-    ];
+  fn sample_bilinear_repeat(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
+    let m = self.device_to_image;
+    let py = y as f32 + 0.5;
+    let c_py = m.c * py;
+    let d_py = m.d * py;
+    let w = self.width as i32;
+    let h = self.height as i32;
+    let w_usize = self.width as usize;
+    let pixels = self.pixels;
+    let alpha = self.alpha;
 
-    std::array::from_fn(|channel| {
-      let value: f32 = corners
-        .iter()
-        .map(|(texel, weight)| f32::from(texel[channel]) * weight)
-        .sum();
+    for (offset, pixel) in out.iter_mut().enumerate() {
+      let px = x as f32 + offset as f32 + 0.5;
+      let u = ((m.a * px + c_py) + m.x) - 0.5;
+      let v = ((m.b * px + d_py) + m.y) - 0.5;
+      let ox = u.floor();
+      let oy = v.floor();
+      let fx = u - ox;
+      let fy = v - oy;
 
-      (value + 0.5) as u8
-    })
+      let (left, right) = if ox.abs() < 8_388_608.0 {
+        let l = (ox as i32).rem_euclid(w) as usize;
+        let r = if l + 1 == w_usize { 0 } else { l + 1 };
+        (l, r)
+      } else {
+        (self.column(ox), self.column(ox + 1.0))
+      };
+      let (top, bottom) = if oy.abs() < 8_388_608.0 {
+        let t = (oy as i32).rem_euclid(h) as usize;
+        let b = if t + 1 == self.height as usize {
+          0
+        } else {
+          t + 1
+        };
+        (t * w_usize, b * w_usize)
+      } else {
+        (self.row_start(oy), self.row_start(oy + 1.0))
+      };
+
+      let sampled = bilerp_4(
+        pixels[top + left],
+        pixels[top + right],
+        pixels[bottom + left],
+        pixels[bottom + right],
+        fx,
+        fy,
+      );
+      *pixel = if alpha == u8::MAX {
+        sampled
+      } else {
+        scale_premultiplied_pixel(sampled, alpha)
+      };
+    }
+  }
+
+  fn sample_bilinear_pad(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
+    let m = self.device_to_image;
+    let py = y as f32 + 0.5;
+    let c_py = m.c * py;
+    let d_py = m.d * py;
+    let max_x = self.width as i32 - 1;
+    let max_y = self.height as i32 - 1;
+    let w_usize = self.width as usize;
+    let pixels = self.pixels;
+    let alpha = self.alpha;
+
+    for (offset, pixel) in out.iter_mut().enumerate() {
+      let px = x as f32 + offset as f32 + 0.5;
+      let u = ((m.a * px + c_py) + m.x) - 0.5;
+      let v = ((m.b * px + d_py) + m.y) - 0.5;
+      let ox = u.floor();
+      let oy = v.floor();
+      let fx = u - ox;
+      let fy = v - oy;
+      let ox_i = ox as i32;
+      let oy_i = oy as i32;
+      let left = ox_i.clamp(0, max_x) as usize;
+      let right = ox_i.saturating_add(1).clamp(0, max_x) as usize;
+      let top = oy_i.clamp(0, max_y) as usize * w_usize;
+      let bottom = oy_i.saturating_add(1).clamp(0, max_y) as usize * w_usize;
+
+      let sampled = bilerp_4(
+        pixels[top + left],
+        pixels[top + right],
+        pixels[bottom + left],
+        pixels[bottom + right],
+        fx,
+        fy,
+      );
+      *pixel = if alpha == u8::MAX {
+        sampled
+      } else {
+        scale_premultiplied_pixel(sampled, alpha)
+      };
+    }
   }
 
   /// The column of the pixel grid at `x`, tiled as `spread` has it.
@@ -162,6 +249,60 @@ impl<'a> ImageShader<'a> {
       SpreadMethod::Repeat => coordinate - (coordinate / size as f32).floor() * size as f32,
       SpreadMethod::Pad | SpreadMethod::Reflect => coordinate,
     }
+  }
+}
+
+#[inline(always)]
+fn bilerp_4(tl: [u8; 4], tr: [u8; 4], bl: [u8; 4], br: [u8; 4], fx: f32, fy: f32) -> [u8; 4] {
+  let inv_fx = 1.0 - fx;
+  let inv_fy = 1.0 - fy;
+  let w00 = inv_fx * inv_fy;
+  let w10 = fx * inv_fy;
+  let w01 = inv_fx * fy;
+  let w11 = fx * fy;
+
+  #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+  // SAFETY: NEON is baseline on aarch64.
+  unsafe {
+    use std::arch::aarch64::*;
+    let load_f32 = |px: [u8; 4]| {
+      let u8x8 = vreinterpret_u8_u32(vdup_n_u32(u32::from_ne_bytes(px)));
+      let u16x8 = vmovl_u8(u8x8);
+      vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16x8)))
+    };
+    let s0 = vmulq_n_f32(load_f32(tl), w00);
+    let s1 = vaddq_f32(s0, vmulq_n_f32(load_f32(tr), w10));
+    let s2 = vaddq_f32(s1, vmulq_n_f32(load_f32(bl), w01));
+    let sum = vaddq_f32(s2, vmulq_n_f32(load_f32(br), w11));
+    let rounded = vcvtq_u32_f32(vaddq_f32(sum, vdupq_n_f32(0.5)));
+    let narrowed = vmovn_u16(vcombine_u16(vmovn_u32(rounded), vdup_n_u16(0)));
+    u32::to_ne_bytes(vget_lane_u32::<0>(vreinterpret_u32_u8(narrowed)))
+  }
+
+  #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+  {
+    [
+      (f32::from(tl[0]) * w00
+        + f32::from(tr[0]) * w10
+        + f32::from(bl[0]) * w01
+        + f32::from(br[0]) * w11
+        + 0.5) as u8,
+      (f32::from(tl[1]) * w00
+        + f32::from(tr[1]) * w10
+        + f32::from(bl[1]) * w01
+        + f32::from(br[1]) * w11
+        + 0.5) as u8,
+      (f32::from(tl[2]) * w00
+        + f32::from(tr[2]) * w10
+        + f32::from(bl[2]) * w01
+        + f32::from(br[2]) * w11
+        + 0.5) as u8,
+      (f32::from(tl[3]) * w00
+        + f32::from(tr[3]) * w10
+        + f32::from(bl[3]) * w01
+        + f32::from(br[3]) * w11
+        + 0.5) as u8,
+    ]
   }
 }
 

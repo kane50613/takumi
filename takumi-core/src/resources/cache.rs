@@ -14,9 +14,10 @@ use std::{
 };
 
 use quick_cache::{
-  DefaultHashBuilder, Lifecycle, OptionsBuilder, Weighter,
+  Lifecycle, OptionsBuilder, Weighter,
   sync::{Cache as Store, DefaultLifecycle, GuardResult},
 };
+use rustc_hash::FxBuildHasher;
 use typed_builder::TypedBuilder;
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
@@ -70,7 +71,11 @@ struct Caches {
 #[non_exhaustive]
 #[builder(build_method(into = Cache))]
 pub struct CacheOptions {
-  /// The bytes every kind of data shares. Approximate: entries are weighed by estimated size.
+  /// The bytes every shared cache kind (decoded and sized images, glyphs and masks, held fonts,
+  /// SVG pictures, stylesheets, Tailwind classes, decoration intercepts, and `@font-face`
+  /// registries) shares across renders. Per-render L1 caches for sized images and masks are each
+  /// bounded by this same limit (retaining nothing when `0`) and dropped when the render finishes.
+  /// Approximate: entries are weighed by estimated size.
   #[builder(default = CacheOptions::DEFAULT_MAX_BYTES)]
   pub max_bytes: u64,
   /// Whether to keep decoded images, and the SVG rasters and downscaled bitmaps drawn from them.
@@ -278,6 +283,26 @@ impl Cache {
     &self.0.fonts
   }
 
+  /// Records a hit served from a render-local L1 cache backed by this pool.
+  #[cfg(any(feature = "svg", feature = "svg-raster"))]
+  pub(crate) fn record_hit(&self, kind: Kind) {
+    if self.0.pool.kept[kind] {
+      self.0.pool.lifecycle.counts[kind].looked_up(true);
+    }
+  }
+
+  /// Whether `kind` is cached by this pool.
+  #[cfg(feature = "svg-raster")]
+  pub(crate) fn keeps(&self, kind: Kind) -> bool {
+    self.0.pool.kept[kind]
+  }
+
+  /// The byte limit of the shared cache pool.
+  #[cfg(feature = "svg-raster")]
+  pub(crate) fn max_bytes(&self) -> u64 {
+    self.0.pool.max_bytes
+  }
+
   /// The buffer an image with the cache key `source` draws at a size, `compute`d once across
   /// concurrent misses. A source with no key computes on every call.
   pub(crate) fn sized(
@@ -378,32 +403,70 @@ impl<T> IndexMut<Kind> for PerKind<T> {
   }
 }
 
-/// How lookups of one kind went, and how many of its entries were evicted.
+const COUNTER_STRIPES: usize = 16;
+
+#[repr(align(128))]
 #[derive(Default)]
+struct PaddedAtomicU64(AtomicU64);
+
+fn counter_stripe() -> usize {
+  thread_local! {
+    static STRIPE: usize = {
+      static NEXT: AtomicU64 = AtomicU64::new(0);
+      (NEXT.fetch_add(1, Ordering::Relaxed) as usize) & (COUNTER_STRIPES - 1)
+    };
+  }
+
+  STRIPE.with(|&stripe| stripe)
+}
+
+/// How lookups of one kind went, and how many of its entries were evicted.
+/// `hits` is striped across 128-byte-aligned slots so concurrent readers never bounce a cache line.
+#[repr(align(128))]
 struct KindCounts {
-  hits: AtomicU64,
+  hits: [PaddedAtomicU64; COUNTER_STRIPES],
   misses: AtomicU64,
   evictions: AtomicU64,
 }
 
+impl Default for KindCounts {
+  fn default() -> Self {
+    Self {
+      hits: array::from_fn(|_| PaddedAtomicU64::default()),
+      misses: AtomicU64::new(0),
+      evictions: AtomicU64::new(0),
+    }
+  }
+}
+
 impl KindCounts {
   fn looked_up(&self, found: bool) {
-    let counter = if found { &self.hits } else { &self.misses };
-
-    counter.fetch_add(1, Ordering::Relaxed);
+    if found {
+      self.hits[counter_stripe()]
+        .0
+        .fetch_add(1, Ordering::Relaxed);
+    } else {
+      self.misses.fetch_add(1, Ordering::Relaxed);
+    }
   }
 
   fn stats(&self, current: u64) -> CacheKindStats {
+    let hits = self
+      .hits
+      .iter()
+      .map(|stripe| stripe.0.load(Ordering::Relaxed))
+      .sum();
+
     CacheKindStats {
       current,
-      hits: self.hits.load(Ordering::Relaxed),
+      hits,
       misses: self.misses.load(Ordering::Relaxed),
       evictions: self.evictions.load(Ordering::Relaxed),
     }
   }
 }
 
-type PoolStore = Store<PoolKey, Weighed<PoolEntry>, ByBytes, DefaultHashBuilder, PoolLifecycle>;
+type PoolStore = Store<PoolKey, Weighed<PoolEntry>, ByBytes, FxBuildHasher, PoolLifecycle>;
 
 /// The bytes every kind shares, in one store keyed by kind.
 struct Pool {
@@ -501,6 +564,16 @@ impl<V: Kept> KindStore<V> {
 
   fn counts(&self) -> &KindCounts {
     &self.pool.lifecycle.counts[V::KIND]
+  }
+
+  /// Whether the cache keeps this kind.
+  pub(crate) fn keeps(&self) -> bool {
+    self.kept()
+  }
+
+  /// Records a hit served from a render-local L1 cache for this kind.
+  pub(crate) fn record_hit(&self) {
+    self.counts().looked_up(true);
   }
 
   /// The bytes the whole cache keeps.
@@ -711,17 +784,12 @@ fn store(max_bytes: u64, lifecycle: &PoolLifecycle) -> PoolStore {
     .shards(shards)
     .build();
   match options {
-    Ok(options) => Store::with_options(
-      options,
-      ByBytes,
-      DefaultHashBuilder::default(),
-      lifecycle.clone(),
-    ),
+    Ok(options) => Store::with_options(options, ByBytes, FxBuildHasher, lifecycle.clone()),
     Err(_) => Store::with(
       estimated_items,
       max_bytes,
       ByBytes,
-      DefaultHashBuilder::default(),
+      FxBuildHasher,
       lifecycle.clone(),
     ),
   }
@@ -809,10 +877,10 @@ const HOST_READS_BYTES: usize = size_of::<(HostReadsKey, HostReads)>() + ENTRY_O
 /// An SVG source, the bits of the width and height of a viewport it is laid out at, and whether it
 /// is the content of an `svg` element, which passes the host's `color` in.
 #[cfg(feature = "svg")]
-type HostReadsKey = (u64, u32, u32, bool);
+pub(crate) type HostReadsKey = (u64, u32, u32, bool);
 
 #[cfg(feature = "svg")]
-fn host_reads_key(source: u64, viewport: Size<f32>, svg_element: bool) -> HostReadsKey {
+pub(crate) fn host_reads_key(source: u64, viewport: Size<f32>, svg_element: bool) -> HostReadsKey {
   (
     source,
     viewport.width.to_bits(),

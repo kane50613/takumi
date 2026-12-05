@@ -32,6 +32,8 @@ use std::{
   sync::{Arc, LazyLock},
 };
 
+use rustc_hash::FxHashMap;
+
 #[cfg(feature = "html-svg-nodes")]
 use crate::resources::image::SvgSource;
 use crate::{
@@ -224,7 +226,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("textarea[wrap=off]", "white-space:pre;overflow-wrap:normal"),
 ];
 
-static DEFAULT_STYLE_PRESETS: LazyLock<HashMap<Box<str>, Arc<Style>>> = LazyLock::new(|| {
+static DEFAULT_STYLE_PRESETS: LazyLock<FxHashMap<Box<str>, Arc<Style>>> = LazyLock::new(|| {
   DEFAULT_PRESETS
     .iter()
     .map(|&(tag, css)| {
@@ -251,7 +253,7 @@ pub enum HtmlError {
 /// static at no allocation cost. Supply your own with [`From`]; disable presets
 /// with [`StylePresets::empty`].
 #[derive(Debug, Clone)]
-pub struct StylePresets(Cow<'static, HashMap<Box<str>, Arc<Style>>>);
+pub struct StylePresets(Cow<'static, FxHashMap<Box<str>, Arc<Style>>>);
 
 impl StylePresets {
   /// Built-in Chromium element presets.
@@ -261,7 +263,7 @@ impl StylePresets {
 
   /// Empty presets — every element keeps its bare style.
   pub fn empty() -> Self {
-    Self(Cow::Owned(HashMap::new()))
+    Self(Cow::Owned(FxHashMap::default()))
   }
 
   /// The preset of `tag`, shared until an element changes its copy.
@@ -704,7 +706,7 @@ struct NodeBuilder<'a> {
   tw_property: &'a str,
   max_depth: usize,
   /// Parsed `style` attributes, by source text.
-  styles: RefCell<HashMap<Box<str>, Style>>,
+  styles: RefCell<FxHashMap<Box<str>, Style>>,
   /// The element and attribute names built so far.
   names: Names,
   /// How many `<fieldset disabled>` hold the element being built outside their first `<legend>`.

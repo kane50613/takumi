@@ -10,6 +10,8 @@ use crate::text::{
 
 /// Blink's `SymbolsIterator`.
 pub(crate) struct SymbolsIterator {
+  /// Fast path for pure-ASCII text, which never contains emoji or variation selectors.
+  ascii_pending: Option<usize>,
   /// The byte offset of each character, then of the end.
   offsets: Vec<usize>,
   characters: Vec<char>,
@@ -24,6 +26,20 @@ pub(crate) struct SymbolsIterator {
 
 impl SymbolsIterator {
   pub(crate) fn new(text: &str) -> Self {
+    if text.is_ascii() {
+      return Self {
+        ascii_pending: (!text.is_empty()).then_some(text.len()),
+        offsets: Vec::new(),
+        characters: Vec::new(),
+        categories: Vec::new(),
+        buffer_iterator: 0,
+        cursor: 0,
+        next_token_end: 0,
+        next_token_emoji: false,
+        next_token_has_vs: false,
+      };
+    }
+
     let (mut offsets, characters): (Vec<usize>, Vec<char>) = text.char_indices().unzip();
 
     offsets.push(text.len());
@@ -33,6 +49,7 @@ impl SymbolsIterator {
       .map(|&ch| EmojiSegmentationCategory::of(ch))
       .collect();
     let mut iterator = Self {
+      ascii_pending: None,
       offsets,
       characters,
       categories,
@@ -52,6 +69,10 @@ impl SymbolsIterator {
 
   /// Blink's `Consume`.
   pub(crate) fn consume(&mut self) -> Option<(usize, FontFallbackPriority)> {
+    if let Some(len) = self.ascii_pending.take() {
+      return Some((len, FontFallbackPriority::Text));
+    }
+
     let end = self.characters.len();
 
     if self.cursor >= end {

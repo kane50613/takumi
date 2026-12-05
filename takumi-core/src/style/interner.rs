@@ -3,10 +3,9 @@
 //! as a tree's nodes or a curve's points, across all its values, and a stream of distinct
 //! stylesheets cannot grow it past a few megabytes.
 
-use std::{
-  collections::HashMap,
-  sync::{PoisonError, RwLock},
-};
+use std::sync::{PoisonError, RwLock};
+
+use rustc_hash::FxHashMap;
 
 /// How many parts one value may have.
 pub(crate) const MAX_PARTS: usize = 1 << 10;
@@ -17,7 +16,7 @@ const MAX_TOTAL_PARTS: usize = 1 << 20;
 /// Values, each at the index its serialization keys.
 pub(crate) struct Interner<T> {
   values: Vec<T>,
-  indices: HashMap<String, u32>,
+  indices: FxHashMap<String, u32>,
   /// The parts of every value held.
   parts: usize,
 }
@@ -26,7 +25,7 @@ impl<T> Default for Interner<T> {
   fn default() -> Self {
     Self {
       values: Vec::new(),
-      indices: HashMap::new(),
+      indices: FxHashMap::default(),
       parts: 0,
     }
   }

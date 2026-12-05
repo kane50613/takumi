@@ -1,6 +1,5 @@
-use std::collections::HashMap;
-
 use cssparser::{Parser, Token, TokenSerializationType};
+use rustc_hash::FxHashMap;
 
 use super::DeferredDeclaration;
 use crate::style::{ComputedStyle, CssWideKeyword, CustomProperties, FromCssStr, PropertySyntax};
@@ -197,7 +196,7 @@ struct Resolver<'a> {
   specified: &'a CustomProperties,
   /// The inherited custom properties a substituted CSS-wide keyword reads, if it resolves.
   parent: Option<&'a CustomProperties>,
-  resolved: HashMap<String, Resolution>,
+  resolved: FxHashMap<String, Resolution>,
   cycles: CycleResolver,
   budget: usize,
   fonts: Option<FontDependencies<'a>>,
@@ -212,7 +211,7 @@ impl<'a> Resolver<'a> {
     Self {
       specified,
       parent,
-      resolved: HashMap::new(),
+      resolved: FxHashMap::default(),
       cycles: CycleResolver::default(),
       budget: MAX_VAR_OUTPUT_BYTES,
       fonts: None,

@@ -1,8 +1,9 @@
 //! A scene's paint chunks, resolved once and indexed by height for each page window.
 
+use rustc_hash::FxHashMap;
 use takumi_core::{
   layout::tree::RenderNode,
-  paint_chunk::{HeightIndex, PaintChunk},
+  paint_chunk::{ChunkPart, HeightIndex, PaintChunk},
   painter::OwnContent,
   scene::{NodePaint, SceneView},
 };
@@ -25,28 +26,35 @@ pub(crate) struct SceneChunks<'s> {
 
 impl<'s> SceneChunks<'s> {
   pub(crate) fn new(scene: SceneView<'s>) -> Self {
-    let chunks = PaintChunk::in_paint_order(scene.contexts);
-    let owners = PaintChunk::effect_owners(&chunks, scene.properties);
-    let chunks = chunks
-      .into_iter()
-      .map(|chunk| {
-        let node = scene.root.node_at_path(&chunk.node.path);
+    let raw_chunks = PaintChunk::in_paint_order(scene.contexts);
+    let owners = PaintChunk::effect_owners(&raw_chunks, scene.properties);
+    let mut resolved_nodes: FxHashMap<*const NodePaint, Option<&'s RenderNode>> =
+      FxHashMap::with_capacity_and_hasher(raw_chunks.len() / 2, Default::default());
+    let mut bounds = Vec::with_capacity(raw_chunks.len());
+    let mut chunks = Vec::with_capacity(raw_chunks.len());
 
-        ResolvedChunk {
-          chunk,
-          node,
-          content: node.map_or(OwnContent::None, |node| {
-            OwnContent::of_paint(scene.root, node, chunk.node)
-          }),
-        }
-      })
-      .collect::<Vec<_>>();
-    let index = HeightIndex::new(
-      &chunks
-        .iter()
-        .map(|resolved| resolved.chunk.node.paint_bounds)
-        .collect::<Vec<_>>(),
-    );
+    for chunk in raw_chunks {
+      let ptr = chunk.node as *const NodePaint;
+      let node = *resolved_nodes
+        .entry(ptr)
+        .or_insert_with(|| scene.root.node_at_path(&chunk.node.path));
+      let content = if chunk.part == ChunkPart::Content {
+        node.map_or(OwnContent::None, |node| {
+          OwnContent::of_paint(scene.root, node, chunk.node)
+        })
+      } else {
+        OwnContent::None
+      };
+
+      bounds.push(chunk.node.paint_bounds);
+      chunks.push(ResolvedChunk {
+        chunk,
+        node,
+        content,
+      });
+    }
+
+    let index = HeightIndex::new(&bounds);
 
     Self {
       chunks,

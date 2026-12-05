@@ -535,21 +535,19 @@ fn track_sizes_in_range(
   track_collection: &GridTrackCollection,
   range_begin_set_index: usize,
   range_set_count: usize,
-) -> Vec<(i32, i32)> {
-  (range_begin_set_index..range_begin_set_index + range_set_count)
-    .map(|index| {
-      let set_track_count = track_collection.set_track_count(index) as i32;
-      let set_size = (track_collection.set_offset(index + 1)
-        - track_collection.set_offset(index)
-        - track_collection.gutter_size * set_track_count)
-        .clamp_negative_to_zero();
+) -> impl Iterator<Item = (i32, i32)> + '_ {
+  (range_begin_set_index..range_begin_set_index + range_set_count).map(|index| {
+    let set_track_count = track_collection.set_track_count(index) as i32;
+    let set_size = (track_collection.set_offset(index + 1)
+      - track_collection.set_offset(index)
+      - track_collection.gutter_size * set_track_count)
+      .clamp_negative_to_zero();
 
-      (
-        set_size.raw_value() / set_track_count,
-        set_size.raw_value() % set_track_count,
-      )
-    })
-    .collect()
+    (
+      set_size.raw_value() / set_track_count,
+      set_size.raw_value() % set_track_count,
+    )
+  })
 }
 
 /// Blink's `ComputeTrackOffsetInRange`.
@@ -568,9 +566,7 @@ fn track_offset_in_range(
   let mut index_offset = track_collection.gutter_size * offset_in_range as i32;
 
   for (index, (quotient, remainder)) in
-    track_sizes_in_range(track_collection, range_begin_set_index, range_set_count)
-      .into_iter()
-      .enumerate()
+    track_sizes_in_range(track_collection, range_begin_set_index, range_set_count).enumerate()
   {
     let set_count = (floor_set_track_count + usize::from(remaining_track_count > index)) as i32;
 

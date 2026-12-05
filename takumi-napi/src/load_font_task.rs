@@ -22,12 +22,12 @@ impl Task for LoadFontTask {
 
   /// Decompresses the font off the JS thread, the costly part of loading it.
   fn compute(&mut self) -> Result<Self::Output> {
-    self
+    let resource = self
       .resource
       .take()
-      .ok_or_else(|| Error::from_reason("The font was already loaded"))?
-      .into_resolved()
-      .map_err(map_error)
+      .ok_or_else(|| Error::from_reason("The font was already loaded"))?;
+
+    crate::pool::install(move || resource.into_resolved().map_err(map_error))
   }
 
   /// Registers the font on the JS thread, where every font change runs, then unregisters the

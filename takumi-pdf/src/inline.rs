@@ -8,11 +8,12 @@ use takumi_core::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout as Layout, NodeId},
   layout::tree::RenderNode,
+  paint_chunk::ChunkPart,
   painter::{OwnContent, PaintedInline},
-  scene::{NodePaint, SceneView},
+  scene::SceneView,
 };
 
-use crate::options::PdfError;
+use crate::{chunks::SceneChunks, options::PdfError};
 
 /// A box and which of its fragments.
 type FragmentKey = (NodeId, usize);
@@ -40,25 +41,25 @@ pub(crate) struct TextBox<'t> {
 }
 
 impl<'t> TextBox<'t> {
-  pub(crate) fn collect(scene: SceneView<'t>) -> Vec<Self> {
+  /// Collects text boxes from already-resolved scene chunks without re-walking the scene tree.
+  pub(crate) fn collect_from_chunks(scene: SceneView<'t>, chunks: &SceneChunks<'t>) -> Vec<Self> {
     let mut boxes = Vec::new();
 
-    scene.for_each_paint(|paint| Self::collect_paint(scene, paint, &mut boxes));
-    boxes
-  }
+    for resolved in &chunks.chunks {
+      if resolved.chunk.part != ChunkPart::Content {
+        continue;
+      }
+      if !matches!(resolved.content, OwnContent::Inline(_)) {
+        continue;
+      }
+      let Some(node) = resolved.node else {
+        continue;
+      };
+      let paint = resolved.chunk.node;
+      let Ok(layout) = scene.enter(paint) else {
+        continue;
+      };
 
-  fn collect_paint(scene: SceneView<'t>, paint: &NodePaint, boxes: &mut Vec<Self>) {
-    let Some(node) = scene.root.node_at_path(&paint.path) else {
-      return;
-    };
-    let Ok(layout) = scene.enter(paint) else {
-      return;
-    };
-    // An inline layer shares its block's key, and lays out on its own when it paints.
-    if matches!(
-      OwnContent::of_paint(scene.root, node, paint),
-      OwnContent::Inline(_)
-    ) {
       boxes.push(Self {
         node,
         key: (paint.node_id, paint.fragment_index),
@@ -66,16 +67,21 @@ impl<'t> TextBox<'t> {
         font_style: SizedFontStyle::from_style(&node.context.style, &node.context),
       });
     }
+
+    boxes
   }
 }
 
 impl<'c> InlineCache<'c> {
   pub(crate) fn new(boxes: &'c [TextBox<'c>]) -> Self {
+    let mut map = FxHashMap::with_capacity_and_hasher(boxes.len(), Default::default());
+
+    for text_box in boxes {
+      map.insert(text_box.key, text_box);
+    }
+
     Self {
-      boxes: boxes
-        .iter()
-        .map(|text_box| (text_box.key, text_box))
-        .collect(),
+      boxes: map,
       built: RefCell::default(),
     }
   }

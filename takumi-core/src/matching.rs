@@ -1,9 +1,6 @@
 //! Selector matching over the [`Node`] tree, keeping the `selectors` crate out of the public API.
 
-use std::{
-  borrow::Borrow, cell::OnceCell, collections::HashMap, fmt, iter::successors, ops::Deref,
-  sync::Arc,
-};
+use std::{borrow::Borrow, cell::OnceCell, fmt, iter::successors, ops::Deref, sync::Arc};
 
 use rustc_hash::FxHashMap;
 use selectors::{
@@ -780,15 +777,6 @@ impl<'a> MatchedDeclarationsView<'a> {
   pub(crate) fn layers(&self) -> &[usize] {
     &self.layers
   }
-
-  /// Whether a matched declaration may copy a non-inherited value from the parent.
-  pub(crate) fn inherits_explicitly(&self) -> bool {
-    self
-      .normal
-      .iter()
-      .chain(&self.important)
-      .any(|block| block.inherits_explicitly())
-  }
 }
 
 /// Per-node matching result: the element's own declarations plus declarations
@@ -904,10 +892,10 @@ fn selector_key(selector: &Selector<SelectorImpl>) -> SelectorKey {
 /// requires, so a node visits only the rules that could match it.
 #[derive(Debug, Default)]
 pub(crate) struct RuleIndex {
-  by_id: HashMap<String, Vec<usize>>,
-  by_class: HashMap<String, Vec<usize>>,
-  by_attribute: HashMap<String, Vec<usize>>,
-  by_tag: HashMap<String, Vec<usize>>,
+  by_id: FxHashMap<String, Vec<usize>>,
+  by_class: FxHashMap<String, Vec<usize>>,
+  by_attribute: FxHashMap<String, Vec<usize>>,
+  by_tag: FxHashMap<String, Vec<usize>>,
   unindexed: Vec<usize>,
   /// The bloom filter hashes of each rule's selectors, as Blink's `RuleData` keeps them.
   ancestor_hashes: Vec<Box<[AncestorHashes]>>,
@@ -986,20 +974,31 @@ impl RuleIndex {
       .collect()
   }
 
-  /// Rules that could match `node` and whose media queries match, in source order.
-  fn candidates(&self, node: &Node, matching_media: &[bool], out: &mut Vec<usize>) {
+  /// Rules that could match `style_node` and whose media queries match, in source order.
+  fn candidates(&self, style_node: &StyleNode<'_>, matching_media: &[bool], out: &mut Vec<usize>) {
     out.clear();
-    out.extend_from_slice(&self.unindexed);
+    let mut bucket_count = 0usize;
+    let node = style_node.node;
 
-    if let Some(id) = node.id()
+    if !self.unindexed.is_empty() {
+      out.extend_from_slice(&self.unindexed);
+      bucket_count += 1;
+    }
+
+    if !self.by_id.is_empty()
+      && let Some(id) = node.id()
       && let Some(rules) = self.by_id.get(id)
     {
       out.extend_from_slice(rules);
+      bucket_count += 1;
     }
 
-    for class in node.classes() {
-      if let Some(rules) = self.by_class.get(class) {
-        out.extend_from_slice(rules);
+    if !self.by_class.is_empty() {
+      for &class in &style_node.classes {
+        if let Some(rules) = self.by_class.get(class) {
+          out.extend_from_slice(rules);
+          bucket_count += 1;
+        }
       }
     }
 
@@ -1013,11 +1012,13 @@ impl RuleIndex {
 
         if let Some(rules) = rules {
           out.extend_from_slice(rules);
+          bucket_count += 1;
         }
       }
     }
 
-    if let Some(tag) = node.tag_name()
+    if !self.by_tag.is_empty()
+      && let Some(tag) = node.tag_name()
       && let Some(rules) = if tag.bytes().any(|byte| byte.is_ascii_uppercase()) {
         self.by_tag.get(&tag.to_ascii_lowercase())
       } else {
@@ -1025,11 +1026,14 @@ impl RuleIndex {
       }
     {
       out.extend_from_slice(rules);
+      bucket_count += 1;
     }
 
     out.retain(|&rule| matching_media[self.rule_media[rule]]);
-    out.sort_unstable();
-    out.dedup();
+    if bucket_count > 1 {
+      out.sort_unstable();
+      out.dedup();
+    }
   }
 }
 
@@ -1146,11 +1150,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     for placement in &placements {
       let rule_index = placement.sheet.rule_index();
 
-      rule_index.candidates(
-        arena.nodes[i].node,
-        &placement.matching_media,
-        &mut candidates,
-      );
+      rule_index.candidates(&arena.nodes[i], &placement.matching_media, &mut candidates);
 
       for &position in &candidates {
         let rule = &placement.sheet.rules()[position];
@@ -1271,8 +1271,10 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     finalize_bucket(element_rules, layers, &mut matched.element);
     matched.before = take_pseudo_bucket(before, layers).map(Box::new);
     matched.after = take_pseudo_bucket(after, layers).map(Box::new);
-    ancestor_stack.push(i);
-    add_node_unique_hashes_to_filter(arena.nodes[i].node, &mut ancestor_bloom_filter);
+    if arena.nodes[i].first_child.is_some() {
+      ancestor_stack.push(i);
+      add_node_unique_hashes_to_filter(arena.nodes[i].node, &mut ancestor_bloom_filter);
+    }
   }
 
   per_node
@@ -1691,7 +1693,7 @@ mod tests {
   use crate::{
     context::RenderContext,
     layout::{node::Node, tree::RenderNode},
-    matching::lang_matches,
+    matching::{StyleNode, lang_matches},
     resources::font::Fonts,
     style::{SizingContext, StyleSheet},
     viewport::Viewport,
@@ -1796,9 +1798,21 @@ mod tests {
   fn candidates(css: &str, node: &Node) -> Vec<usize> {
     let stylesheet = StyleSheet::parse(css).expect("stylesheet parses");
     let index = stylesheet.rule_index();
+    let style_node = StyleNode {
+      node,
+      classes: node.classes().collect(),
+      parent: None,
+      prev_sibling: None,
+      next_sibling: None,
+      first_child: None,
+    };
     let mut out = Vec::new();
 
-    index.candidates(node, &index.matching_media(Viewport::default()), &mut out);
+    index.candidates(
+      &style_node,
+      &index.matching_media(Viewport::default()),
+      &mut out,
+    );
     out
   }
 

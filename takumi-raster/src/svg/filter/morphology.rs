@@ -29,17 +29,27 @@ fn morph(
   pixels: &mut [[u8; 4]],
   width: usize,
 ) {
+  if ry == 0 && rx == 0 {
+    return;
+  }
+
   let height = pixels.len() / width;
   let mut swept = vec![[0; 4]; pixels.len()];
+
+  if ry > 0 && rx > 0 {
+    sweep_columns(pick, pixels, &mut swept, width, ry);
+    let mut transposed = vec![[0; 4]; pixels.len()];
+    transpose(&swept, &mut transposed, width, height);
+    sweep_columns(pick, &transposed, &mut swept, height, rx);
+    transpose(&swept, pixels, height, width);
+    return;
+  }
 
   if ry > 0 {
     sweep_columns(pick, pixels, &mut swept, width, ry);
     pixels.copy_from_slice(&swept);
-  }
-
-  if rx > 0 {
+  } else {
     let mut transposed = vec![[0; 4]; pixels.len()];
-
     transpose(pixels, &mut transposed, width, height);
     sweep_columns(pick, &transposed, &mut swept, height, rx);
     transpose(&swept, pixels, height, width);
@@ -76,11 +86,12 @@ fn sweep_columns(
       }
     };
 
+    let mut phase = 0usize;
     for padded_row in 0..padded {
       let (before, rest) = prefix.split_at_mut(padded_row * strip_bytes);
       let target = &mut rest[..bytes];
 
-      if padded_row % window == 0 {
+      if phase == 0 {
         target.copy_from_slice(row(padded_row));
       } else {
         pick_into(
@@ -89,16 +100,26 @@ fn sweep_columns(
           row(padded_row),
         );
       }
+      phase += 1;
+      if phase == window {
+        phase = 0;
+      }
     }
 
+    let mut rev_phase = (padded - 1) % window;
     for padded_row in (0..padded).rev() {
       let (head, after) = suffix.split_at_mut((padded_row + 1) * strip_bytes);
       let target = &mut head[padded_row * strip_bytes..][..bytes];
 
-      if padded_row % window == window - 1 || padded_row == padded - 1 {
+      if rev_phase == window - 1 || padded_row == padded - 1 {
         target.copy_from_slice(row(padded_row));
       } else {
         pick_into(target, &after[..bytes], row(padded_row));
+      }
+      if rev_phase == 0 {
+        rev_phase = window - 1;
+      } else {
+        rev_phase -= 1;
       }
     }
 

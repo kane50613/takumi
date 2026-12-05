@@ -1,23 +1,30 @@
-use std::iter::successors;
+use std::{iter::successors, sync::Arc};
 
-use crate::pixmap::{Pixmap, PixmapMut};
+use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 use smallvec::SmallVec;
 #[cfg(feature = "svg")]
 use takumi_core::{Error, style::FilterReference};
 use takumi_core::{
   filter::{ColorMatrix, ColorMatrixChain},
-  geometry::{CoverageMask, Point, Size},
+  geometry::{CoverageMask, Point, Rect, Size},
   paint::compose_transfer_table,
 };
 
 #[cfg(feature = "svg")]
 use crate::svg::apply_svg_filter;
 use crate::{
-  BlurType, BorderProperties, Canvas, PaintSource, Placement, RenderContext, Result, SizedShadow,
-  apply_blur_alpha_bytes, apply_blur_rgba_bytes,
-  canvas::{blit_paint_source_translation, demultiply_rgba_in_place},
-  checked_area, mul_div_255, render_mask,
-  resources::image_buffer::premultiply_pixel,
+  BlurType, BorderProperties, Canvas, MASK_RUN, PaintSource, Placement, RenderContext, Result,
+  SizedShadow, apply_blur_rgba_bytes, blur_alpha_region_bytes, blur_rgba_region_bytes,
+  canvas::{
+    blit_paint_source_translation, cull_bounds, render_cached_mask, render_mask, render_rect_mask,
+  },
+  checked_area,
+  matrix::map_rect,
+  mul_div_255,
+  resources::image_buffer::{demultiply_pixel, premultiply_pixel},
+  simd,
   style::{
     Affine, BlendMode, Color, Filter, FilterCategory, SizingContext, TransferChannel, TransferTable,
   },
@@ -78,19 +85,80 @@ fn prepare_pixel_filters(filters: &[&Filter]) -> SmallVec<[PreparedFilter; 4]> {
   prepared
 }
 
-/// Runs `transform` on the pixel's straight-alpha channels, as Filter Effects defines them.
-#[inline(always)]
-fn on_straight_alpha(pixel: &mut [u8; 4], transform: impl FnOnce(&mut [u8; 4])) {
-  let opaque = pixel[3] == u8::MAX;
-
-  if !opaque {
-    demultiply_rgba_in_place(pixel);
+/// Runs `prepared` pixel filters over a chunk of up to 64 straight-alpha pixels.
+#[inline]
+fn apply_prepared_straight(chunk: &mut [[u8; 4]], prepared: &[PreparedFilter]) {
+  for p in prepared {
+    match p {
+      PreparedFilter::Matrices(chain) => chain.apply_rgba8_chunk(chunk),
+      PreparedFilter::RgbLut(t) => {
+        for pixel in chunk.iter_mut() {
+          pixel[0] = t[pixel[0] as usize];
+          pixel[1] = t[pixel[1] as usize];
+          pixel[2] = t[pixel[2] as usize];
+        }
+      }
+      PreparedFilter::AlphaLut(t) => {
+        for pixel in chunk.iter_mut() {
+          pixel[3] = t[pixel[3] as usize];
+        }
+      }
+    }
   }
+}
 
-  transform(pixel);
+/// Applies `prepared` pixel filters over a slice of premultiplied RGBA pixels in 64-pixel chunks.
+fn apply_prepared_slice(
+  pixels: &mut [[u8; 4]],
+  prepared: &[PreparedFilter],
+  preserves_alpha: bool,
+) {
+  for chunk in pixels.chunks_mut(64) {
+    let mut or_a = 0u8;
+    let mut and_a = u8::MAX;
+    for px in chunk.iter() {
+      or_a |= px[3];
+      and_a &= px[3];
+    }
 
-  if !opaque || pixel[3] != u8::MAX {
-    *pixel = premultiply_pixel(*pixel);
+    if or_a == 0 {
+      continue;
+    }
+
+    if and_a == u8::MAX {
+      apply_prepared_straight(chunk, prepared);
+      if !preserves_alpha {
+        for px in chunk.iter_mut() {
+          if px[3] != u8::MAX {
+            *px = premultiply_pixel(*px);
+          }
+        }
+      }
+      continue;
+    }
+
+    // Mixed alpha chunk: track which lanes were originally transparent so we leave them untouched.
+    let mut zero_mask = 0u64;
+    let mut saved_zeros = [[0u8; 4]; 64];
+    for (i, px) in chunk.iter_mut().enumerate() {
+      let a = px[3];
+      if a == 0 {
+        zero_mask |= 1u64 << i;
+        saved_zeros[i] = *px;
+      } else if a != u8::MAX {
+        demultiply_pixel(px);
+      }
+    }
+
+    apply_prepared_straight(chunk, prepared);
+
+    for (i, px) in chunk.iter_mut().enumerate() {
+      if (zero_mask & (1u64 << i)) != 0 {
+        *px = saved_zeros[i];
+      } else if px[3] != u8::MAX {
+        *px = premultiply_pixel(*px);
+      }
+    }
   }
 }
 
@@ -101,28 +169,27 @@ fn apply_batched_pixel_filters(data: &mut [u8], filters: &[&Filter]) {
   }
 
   let prepared = prepare_pixel_filters(filters);
-
-  for pixel in bytemuck::cast_slice_mut::<u8, [u8; 4]>(data) {
-    if pixel[3] == 0 {
-      continue;
-    }
-
-    on_straight_alpha(pixel, |pixel| {
-      for p in &prepared {
-        match p {
-          PreparedFilter::Matrices(chain) => *pixel = chain.apply_rgba8(*pixel),
-          PreparedFilter::RgbLut(t) => {
-            pixel[0] = t[pixel[0] as usize];
-            pixel[1] = t[pixel[1] as usize];
-            pixel[2] = t[pixel[2] as usize];
-          }
-          PreparedFilter::AlphaLut(t) => {
-            pixel[3] = t[pixel[3] as usize];
-          }
-        }
-      }
-    });
+  if prepared.is_empty() {
+    return;
   }
+
+  let preserves_alpha = prepared.iter().all(|p| match p {
+    PreparedFilter::Matrices(chain) => chain.preserves_alpha(),
+    PreparedFilter::RgbLut(_) => true,
+    PreparedFilter::AlphaLut(_) => false,
+  });
+
+  let pixels = bytemuck::cast_slice_mut::<u8, [u8; 4]>(data);
+
+  #[cfg(feature = "rayon")]
+  if pixels.len() >= 65_536 {
+    pixels.par_chunks_mut(16_384).for_each(|band| {
+      apply_prepared_slice(band, &prepared, preserves_alpha);
+    });
+    return;
+  }
+
+  apply_prepared_slice(pixels, &prepared, preserves_alpha);
 }
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
@@ -143,12 +210,7 @@ fn composite_pixel_under(dst: &mut [u8], under_rgb: [u8; 3], under_alpha: u8) {
   dst[3] = dst[3].saturating_add(mul_div_255(under_alpha, uncovered));
 }
 
-fn find_nonzero_bounds<T>(
-  pixels: &[T],
-  width: u32,
-  height: u32,
-  mut alpha_of: impl FnMut(&T) -> u8,
-) -> Option<Placement> {
+fn find_nonzero_rgba_bounds(pixels: &[[u8; 4]], width: u32, height: u32) -> Option<Placement> {
   let mut min_x = width;
   let mut min_y = height;
   let mut max_x = 0;
@@ -159,14 +221,11 @@ fn find_nonzero_bounds<T>(
     .take(height as usize)
     .enumerate()
   {
-    let Some(first) = row.iter().position(|pixel| alpha_of(pixel) != 0) else {
+    let Some(first) = row.iter().position(|pixel| pixel[3] != 0) else {
       continue;
     };
 
-    let last = row
-      .iter()
-      .rposition(|pixel| alpha_of(pixel) != 0)
-      .unwrap_or(first);
+    let last = row.iter().rposition(|pixel| pixel[3] != 0).unwrap_or(first);
     min_x = min_x.min(first as u32);
     max_x = max_x.max(last as u32);
     min_y = min_y.min(y as u32);
@@ -182,7 +241,45 @@ fn find_nonzero_bounds<T>(
 }
 
 fn mask_bounds(mask: &[u8], width: u32, height: u32) -> Option<Placement> {
-  find_nonzero_bounds(mask, width, height, |alpha| *alpha)
+  let mut min_x = width;
+  let mut min_y = height;
+  let mut max_x = 0;
+  let mut max_y = 0;
+
+  for (y, row) in mask
+    .chunks_exact(width as usize)
+    .take(height as usize)
+    .enumerate()
+  {
+    let (runs, tail) = row.as_chunks::<MASK_RUN>();
+    let first = if let Some(run_idx) = runs.iter().position(|run| u64::from_ne_bytes(*run) != 0) {
+      run_idx * MASK_RUN + runs[run_idx].iter().position(|&a| a != 0).unwrap_or(0)
+    } else if let Some(tail_idx) = tail.iter().position(|&a| a != 0) {
+      runs.len() * MASK_RUN + tail_idx
+    } else {
+      continue;
+    };
+
+    let last = if let Some(tail_idx) = tail.iter().rposition(|&a| a != 0) {
+      runs.len() * MASK_RUN + tail_idx
+    } else if let Some(run_idx) = runs.iter().rposition(|run| u64::from_ne_bytes(*run) != 0) {
+      run_idx * MASK_RUN + runs[run_idx].iter().rposition(|&a| a != 0).unwrap_or(0)
+    } else {
+      first
+    };
+
+    min_x = min_x.min(first as u32);
+    max_x = max_x.max(last as u32);
+    min_y = min_y.min(y as u32);
+    max_y = y as u32;
+  }
+
+  (min_x < width).then(|| Placement {
+    left: min_x as i32,
+    top: min_y as i32,
+    width: max_x - min_x + 1,
+    height: max_y - min_y + 1,
+  })
 }
 
 fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext) -> i32 {
@@ -204,8 +301,12 @@ struct MirroredRegion {
 }
 
 impl MirroredRegion {
-  /// Halves `padding` until the grown region fits the pixel budget.
-  fn of(raw: &[u8], region: Placement, padding: u32) -> Option<Self> {
+  /// Halves `padding` until the grown region fits the pixel budget, reading rows via `row_fn`.
+  fn build<'a>(
+    region: Placement,
+    padding: u32,
+    row_fn: impl Fn(usize) -> &'a [[u8; 4]],
+  ) -> Option<Self> {
     let (width, height, capacity, padding) = successors(Some(padding), |&padding| {
       (padding > 0).then_some(padding / 2)
     })
@@ -225,15 +326,13 @@ impl MirroredRegion {
         offset
       }) as usize
     };
-    let source_rows = raw.as_chunks::<4>().0;
     let columns: Vec<usize> = (0..width).map(|x| mirror(x, region.width)).collect();
     // The columns a row copies straight across, without mirroring.
     let straight = padding.min(width) as usize..(padding + region.width).min(width) as usize;
     let mut padded = vec![[0; 4]; capacity / 4];
 
     for (y, row) in padded.chunks_exact_mut(width as usize).enumerate() {
-      let source = &source_rows[mirror(y as u32, region.height) * region.width as usize..]
-        [..region.width as usize];
+      let source = row_fn(mirror(y as u32, region.height));
 
       let (left, rest) = row.split_at_mut(straight.start);
       let (middle, right) = rest.split_at_mut(straight.len());
@@ -258,6 +357,29 @@ impl MirroredRegion {
     })
   }
 
+  /// Mirrors packed RGBA `raw` of `region` dimensions.
+  fn of(raw: &[u8], region: Placement, padding: u32) -> Option<Self> {
+    let source_rows = raw.as_chunks::<4>().0;
+    let row_len = region.width as usize;
+
+    Self::build(region, padding, |src_y| {
+      &source_rows[src_y * row_len..][..row_len]
+    })
+  }
+
+  /// Mirrors `region` directly from `pixmap` without copying `region` into a temporary buffer.
+  fn from_pixmap(pixmap: PixmapRef<'_>, region: Placement, padding: u32) -> Option<Self> {
+    let canvas_pixels = pixmap.pixels();
+    let canvas_width = pixmap.width() as usize;
+    let left = region.left as usize;
+    let top = region.top as usize;
+    let row_len = region.width as usize;
+
+    Self::build(region, padding, |src_y| {
+      &canvas_pixels[(top + src_y) * canvas_width + left..][..row_len]
+    })
+  }
+
   /// The bytes of the original region's row `y`.
   fn inner_row(&self, y: u32) -> &[u8] {
     let start = ((y + self.padding) * self.width + self.padding) as usize * 4;
@@ -266,17 +388,39 @@ impl MirroredRegion {
   }
 }
 
-fn mask_backdrop_row(output_row: &mut [u8], backdrop_row: &[u8], mask_row: &[u8]) {
-  let pixels = output_row
-    .as_chunks_mut::<4>()
-    .0
-    .iter_mut()
-    .zip(backdrop_row.as_chunks::<4>().0)
-    .zip(mask_row);
+fn mask_backdrop_row_in_place(pixels: &mut [[u8; 4]], mask_row: &[u8]) {
+  let (pixel_runs, pixel_tail) = pixels.as_chunks_mut::<MASK_RUN>();
+  let (alpha_runs, alpha_tail) = mask_row.as_chunks::<MASK_RUN>();
 
-  for ((dst, src), &alpha) in pixels {
-    *dst = (*src).map(|channel| mul_div_255(channel, alpha));
+  for (run, alphas) in pixel_runs.iter_mut().zip(alpha_runs) {
+    match u64::from_ne_bytes(*alphas) {
+      u64::MAX => {}
+      0 => run.fill([0; 4]),
+      _ => simd::scale_pixels_by_alphas(run, alphas),
+    }
   }
+  simd::scale_pixels_by_alphas(pixel_tail, alpha_tail);
+}
+
+fn mask_backdrop_row(output_row: &mut [u8], backdrop_row: &[u8], mask_row: &[u8]) {
+  let dst_pixels = output_row.as_chunks_mut::<4>().0;
+  let src_pixels = backdrop_row.as_chunks::<4>().0;
+  let (dst_runs, dst_tail) = dst_pixels.as_chunks_mut::<MASK_RUN>();
+  let (src_runs, src_tail) = src_pixels.as_chunks::<MASK_RUN>();
+  let (alpha_runs, alpha_tail) = mask_row.as_chunks::<MASK_RUN>();
+
+  for ((dst, src), alphas) in dst_runs.iter_mut().zip(src_runs).zip(alpha_runs) {
+    match u64::from_ne_bytes(*alphas) {
+      0 => dst.fill([0; 4]),
+      u64::MAX => dst.copy_from_slice(src),
+      _ => {
+        dst.copy_from_slice(src);
+        simd::scale_pixels_by_alphas(dst, alphas);
+      }
+    }
+  }
+  dst_tail.copy_from_slice(src_tail);
+  simd::scale_pixels_by_alphas(dst_tail, alpha_tail);
 }
 
 pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
@@ -345,6 +489,23 @@ pub(crate) struct Backdrop {
   origin: Point<i32>,
 }
 
+enum BackdropMask {
+  /// Whole-pixel axis-aligned rectangle where every pixel inside `region` has alpha 255.
+  OpaqueRect,
+  Owned(CoverageMask),
+  Shared(CoverageMask<Arc<Vec<u8>>>),
+}
+
+impl BackdropMask {
+  fn as_slice(&self) -> Option<(&[u8], Placement)> {
+    match self {
+      Self::OpaqueRect => None,
+      Self::Owned(mask) => Some((&mask.alpha, mask.placement)),
+      Self::Shared(mask) => Some((&mask.alpha, mask.placement)),
+    }
+  }
+}
+
 impl Backdrop {
   /// Filters the parent canvas through the element's border box.
   pub(crate) fn new(
@@ -354,9 +515,15 @@ impl Backdrop {
     transform: Affine,
     context: &RenderContext,
   ) -> Result<Option<Self>> {
-    let filters = &context.style.misc1_data.backdrop_filter;
+    let active_filters: SmallVec<[&Filter; 8]> = context
+      .style
+      .misc1_data
+      .backdrop_filter
+      .iter()
+      .filter(|filter| !filter.is_drop_shadow())
+      .collect();
 
-    if filters.iter().all(Filter::is_drop_shadow) {
+    if active_filters.is_empty() {
       return Ok(None);
     }
 
@@ -365,56 +532,87 @@ impl Backdrop {
       return Ok(None);
     }
 
-    let mut paths = Vec::new();
-    border.append_mask_commands(&mut paths, layout_size, Point::ZERO);
-
-    let CoverageMask {
-      alpha: mask_data,
-      placement,
-    } = render_mask(&paths, Some(transform), None, Some(canvas.viewport()));
-
-    if placement.width == 0 || placement.height == 0 {
-      return Ok(None);
-    }
-
-    let Some(mask_bounds) = mask_bounds(&mask_data, placement.width, placement.height) else {
-      return Ok(None);
+    let (backdrop_mask, region) = if border.is_zero()
+      && let Some(rect) = map_rect(
+        transform,
+        Rect {
+          left: 0.0,
+          top: 0.0,
+          right: layout_size.width,
+          bottom: layout_size.height,
+        },
+      )
+      && [rect.left, rect.top, rect.right, rect.bottom]
+        .iter()
+        .all(|v| v.abs() <= 32767.0)
+      && rect.left == rect.left.floor()
+      && rect.top == rect.top.floor()
+      && rect.right == rect.right.ceil()
+      && rect.bottom == rect.bottom.ceil()
+      && rect.left < rect.right
+      && rect.top < rect.bottom
+    {
+      let Some(placement) = cull_bounds(
+        [
+          rect.left as i32,
+          rect.top as i32,
+          rect.right as i32,
+          rect.bottom as i32,
+        ],
+        Some(canvas.viewport()),
+      ) else {
+        return Ok(None);
+      };
+      let Some(region) = placement.clamp_to(canvas_size) else {
+        return Ok(None);
+      };
+      (BackdropMask::OpaqueRect, region)
+    } else if border.is_zero() {
+      let mask =
+        render_rect_mask(layout_size, transform, Some(canvas.viewport())).unwrap_or_else(|| {
+          let mut paths = Vec::new();
+          border.append_mask_commands(&mut paths, layout_size, Point::ZERO);
+          render_mask(&paths, Some(transform), None, Some(canvas.viewport()))
+        });
+      if mask.placement.width == 0 || mask.placement.height == 0 {
+        return Ok(None);
+      }
+      let Some(bounds) = mask_bounds(&mask.alpha, mask.placement.width, mask.placement.height)
+      else {
+        return Ok(None);
+      };
+      let Some(region) = bounds
+        .translate(mask.placement.left, mask.placement.top)
+        .clamp_to(canvas_size)
+      else {
+        return Ok(None);
+      };
+      (BackdropMask::Owned(mask), region)
+    } else {
+      let mut paths = Vec::new();
+      border.append_mask_commands(&mut paths, layout_size, Point::ZERO);
+      let mask = render_cached_mask(
+        canvas.glyphs(),
+        &paths,
+        layout_size,
+        transform,
+        canvas.viewport(),
+      );
+      if mask.placement.width == 0 || mask.placement.height == 0 {
+        return Ok(None);
+      }
+      let Some(bounds) = mask_bounds(&mask.alpha, mask.placement.width, mask.placement.height)
+      else {
+        return Ok(None);
+      };
+      let Some(region) = bounds
+        .translate(mask.placement.left, mask.placement.top)
+        .clamp_to(canvas_size)
+      else {
+        return Ok(None);
+      };
+      (BackdropMask::Shared(mask), region)
     };
-
-    let Some(region) = mask_bounds
-      .translate(placement.left, placement.top)
-      .clamp_to(canvas_size)
-    else {
-      return Ok(None);
-    };
-
-    let region_row_bytes = region.width as usize * 4;
-    // Padding past the canvas only mirrors the same pixels again, as reading past it used to stop.
-    let padding = backdrop_filter_padding(filters, &context.sizing)
-      .clamp(0, canvas_size.width.max(canvas_size.height) as i32) as u32;
-    let Some(mut padded) = MirroredRegion::of(&canvas.read_region(region), region, padding) else {
-      return Ok(None);
-    };
-    let Some(mut backdrop_pixmap) =
-      PixmapMut::from_bytes(&mut padded.raw, Size::new(padded.width, padded.height))
-    else {
-      return Ok(None);
-    };
-
-    apply_filters_to_pixmap(
-      &mut backdrop_pixmap,
-      &context.sizing,
-      context.current_color,
-      filters.iter().filter(|filter| !filter.is_drop_shadow()),
-    )?;
-
-    let mask_offset_x = region.left - placement.left;
-    let mask_offset_y = region.top - placement.top;
-    let x_start = (-mask_offset_x).max(0) as usize;
-    let x_end = (placement.width as i32 - mask_offset_x)
-      .min(region.width as i32)
-      .max(0) as usize;
-    let visible_width = x_end.saturating_sub(x_start);
 
     let Some(size) = Pixmap::checked_size(region.width, region.height) else {
       return Ok(None);
@@ -422,30 +620,110 @@ impl Backdrop {
     let Some(len) = checked_area(region.width, region.height, 4) else {
       return Ok(None);
     };
-    let mut raw = vec![0; len];
 
-    for y in 0..region.height {
-      let mask_y = mask_offset_y + y as i32;
-      if mask_y < 0 {
-        continue;
+    // Fast path: pixel-only filters or a single blur surrounded by optional pixel filters.
+    let mut complex_count = 0usize;
+    let mut single_blur_index = None;
+    for (idx, filter) in active_filters.iter().enumerate() {
+      if matches!(filter.categorize(), FilterCategory::Complex(_)) {
+        complex_count += 1;
+        if matches!(filter, Filter::Blur(_)) {
+          single_blur_index = Some(idx);
+        }
       }
-      if mask_y >= placement.height as i32 {
-        break;
-      }
-
-      let start = y as usize * region_row_bytes;
-      let output_row = &mut raw[start..start + region_row_bytes];
-
-      let backdrop_row = padded.inner_row(y);
-      let mask_row_start = mask_y as usize * placement.width as usize;
-      let mask_start = mask_row_start + (mask_offset_x + x_start as i32) as usize;
-
-      mask_backdrop_row(
-        &mut output_row[x_start * 4..(x_start + visible_width) * 4],
-        &backdrop_row[x_start * 4..(x_start + visible_width) * 4],
-        &mask_data[mask_start..mask_start + visible_width],
-      );
     }
+
+    let raw = if complex_count == 0 {
+      let mut raw = canvas.read_region(region);
+      apply_batched_pixel_filters(&mut raw, &active_filters);
+      Self::apply_mask_in_place(&mut raw, region, &backdrop_mask);
+      raw
+    } else if complex_count == 1
+      && let Some(blur_idx) = single_blur_index
+      && let Filter::Blur(blur) = active_filters[blur_idx]
+    {
+      let padding =
+        backdrop_filter_padding(&context.style.misc1_data.backdrop_filter, &context.sizing)
+          .clamp(0, canvas_size.width.max(canvas_size.height) as i32) as u32;
+      let pre = &active_filters[..blur_idx];
+      let post = &active_filters[blur_idx + 1..];
+
+      let Some(padded) = (if pre.is_empty() {
+        MirroredRegion::from_pixmap(canvas.image_ref(), region, padding)
+      } else {
+        let mut base = canvas.read_region(region);
+        apply_batched_pixel_filters(&mut base, pre);
+        MirroredRegion::of(&base, region, padding)
+      }) else {
+        return Ok(None);
+      };
+
+      let mut raw = blur_rgba_region_bytes(
+        padded.raw.as_chunks::<4>().0,
+        Placement {
+          left: 0,
+          top: 0,
+          width: padded.width,
+          height: padded.height,
+        },
+        Size::new(padded.width, padded.height),
+        Placement {
+          left: padded.padding as i32,
+          top: padded.padding as i32,
+          width: region.width,
+          height: region.height,
+        },
+        blur.to_px(&context.sizing, 1.0),
+        BlurType::Filter,
+      );
+
+      if !post.is_empty() {
+        apply_batched_pixel_filters(&mut raw, post);
+      }
+
+      Self::apply_mask_in_place(&mut raw, region, &backdrop_mask);
+      raw
+    } else {
+      // Padding past the canvas only mirrors the same pixels again, as reading past it used to stop.
+      let padding =
+        backdrop_filter_padding(&context.style.misc1_data.backdrop_filter, &context.sizing)
+          .clamp(0, canvas_size.width.max(canvas_size.height) as i32) as u32;
+      let Some(mut padded) = MirroredRegion::from_pixmap(canvas.image_ref(), region, padding)
+      else {
+        return Ok(None);
+      };
+      let Some(mut backdrop_pixmap) =
+        PixmapMut::from_bytes(&mut padded.raw, Size::new(padded.width, padded.height))
+      else {
+        return Ok(None);
+      };
+
+      apply_filters_to_pixmap(
+        &mut backdrop_pixmap,
+        &context.sizing,
+        context.current_color,
+        active_filters.into_iter(),
+      )?;
+
+      let region_row_bytes = region.width as usize * 4;
+      let mut raw = vec![0; len];
+      match &backdrop_mask {
+        BackdropMask::OpaqueRect => {
+          for y in 0..region.height {
+            let start = y as usize * region_row_bytes;
+            raw[start..start + region_row_bytes].copy_from_slice(padded.inner_row(y));
+          }
+        }
+        BackdropMask::Owned(mask) => {
+          Self::copy_masked_rows(&mut raw, &padded, region, &mask.alpha, mask.placement);
+        }
+        BackdropMask::Shared(mask) => {
+          Self::copy_masked_rows(&mut raw, &padded, region, &mask.alpha, mask.placement);
+        }
+      }
+      raw
+    };
+
     let Some(image) = Pixmap::from_vec(raw, size) else {
       return Ok(None);
     };
@@ -458,6 +736,78 @@ impl Backdrop {
         y: viewport.origin.y + region.top,
       },
     }))
+  }
+
+  fn apply_mask_in_place(raw: &mut [u8], region: Placement, mask: &BackdropMask) {
+    let Some((mask_data, placement)) = mask.as_slice() else {
+      return;
+    };
+    let mask_offset_x = region.left - placement.left;
+    let mask_offset_y = region.top - placement.top;
+    let x_start = (-mask_offset_x).max(0) as usize;
+    let x_end = (placement.width as i32 - mask_offset_x)
+      .min(region.width as i32)
+      .max(0) as usize;
+    let visible_width = x_end.saturating_sub(x_start);
+    let pixels = raw.as_chunks_mut::<4>().0;
+    let row_len = region.width as usize;
+
+    for (y, row) in pixels.chunks_exact_mut(row_len).enumerate() {
+      let mask_y = mask_offset_y + y as i32;
+      if mask_y < 0 || mask_y >= placement.height as i32 {
+        row.fill([0; 4]);
+        continue;
+      }
+
+      row[..x_start].fill([0; 4]);
+      row[x_start + visible_width..].fill([0; 4]);
+
+      let mask_row_start = mask_y as usize * placement.width as usize;
+      let mask_start = mask_row_start + (mask_offset_x + x_start as i32) as usize;
+      mask_backdrop_row_in_place(
+        &mut row[x_start..x_start + visible_width],
+        &mask_data[mask_start..mask_start + visible_width],
+      );
+    }
+  }
+
+  fn copy_masked_rows(
+    raw: &mut [u8],
+    padded: &MirroredRegion,
+    region: Placement,
+    mask_data: &[u8],
+    placement: Placement,
+  ) {
+    let region_row_bytes = region.width as usize * 4;
+    let mask_offset_x = region.left - placement.left;
+    let mask_offset_y = region.top - placement.top;
+    let x_start = (-mask_offset_x).max(0) as usize;
+    let x_end = (placement.width as i32 - mask_offset_x)
+      .min(region.width as i32)
+      .max(0) as usize;
+    let visible_width = x_end.saturating_sub(x_start);
+
+    for y in 0..region.height {
+      let mask_y = mask_offset_y + y as i32;
+      if mask_y < 0 {
+        continue;
+      }
+      if mask_y >= placement.height as i32 {
+        break;
+      }
+
+      let start = y as usize * region_row_bytes;
+      let output_row = &mut raw[start..start + region_row_bytes];
+      let backdrop_row = padded.inner_row(y);
+      let mask_row_start = mask_y as usize * placement.width as usize;
+      let mask_start = mask_row_start + (mask_offset_x + x_start as i32) as usize;
+
+      mask_backdrop_row(
+        &mut output_row[x_start * 4..(x_start + visible_width) * 4],
+        &backdrop_row[x_start * 4..(x_start + visible_width) * 4],
+        &mask_data[mask_start..mask_start + visible_width],
+      );
+    }
   }
 
   /// Paints the filtered backdrop into its source layer.
@@ -487,23 +837,21 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
     return Ok(());
   }
 
-  let padding = BlurType::Filter.extent(shadow.blur_radius).ceil() as u32;
-
-  let offset_x = shadow.offset_x.floor() as i32;
-  let offset_y = shadow.offset_y.floor() as i32;
-
   let [sr, sg, sb, sa] = shadow.color.0;
-  let shadow_rgb = [sr, sg, sb];
-  let source_pixels = pixmap.as_ref().pixels();
-  let Some(source_bounds) =
-    find_nonzero_bounds(source_pixels, canvas_width, canvas_height, |pixel| pixel[3])
-  else {
-    return Ok(());
-  };
-
   if sa == 0 {
     return Ok(());
   }
+
+  let padding = BlurType::Filter.extent(shadow.blur_radius).ceil() as u32;
+  let offset_x = shadow.offset_x.floor() as i32;
+  let offset_y = shadow.offset_y.floor() as i32;
+  let shadow_rgb = [sr, sg, sb];
+
+  let source_pixels = pixmap.as_ref().pixels();
+  let Some(source_bounds) = find_nonzero_rgba_bounds(source_pixels, canvas_width, canvas_height)
+  else {
+    return Ok(());
+  };
 
   let shadow_width = source_bounds
     .width
@@ -512,27 +860,9 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
     .height
     .saturating_add(padding.saturating_mul(2));
 
-  let Some(area) = checked_area(shadow_width, shadow_height, 1) else {
+  if checked_area(shadow_width, shadow_height, 1).is_none() {
     return Ok(());
-  };
-  let mut shadow_alpha = vec![0; area];
-
-  for y in 0..source_bounds.height {
-    let src_row = (source_bounds.top as u32 + y) as usize * canvas_width as usize;
-    let dst_row = (y + padding) as usize * shadow_width as usize + padding as usize;
-    for x in 0..source_bounds.width {
-      let alpha = source_pixels[src_row + (source_bounds.left as u32 + x) as usize][3];
-      shadow_alpha[dst_row + x as usize] = mul_div_255(sa, alpha);
-    }
   }
-
-  apply_blur_alpha_bytes(
-    &mut shadow_alpha,
-    shadow_width,
-    shadow_height,
-    shadow.blur_radius,
-    BlurType::Filter,
-  )?;
 
   let dest_left = source_bounds.left + offset_x - padding as i32;
   let dest_top = source_bounds.top + offset_y - padding as i32;
@@ -547,19 +877,76 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
     return Ok(());
   }
 
-  let canvas_data = pixmap.data_mut();
-  for y in start_y..end_y {
-    let shadow_y = (y - dest_top) as u32;
-    for x in start_x..end_x {
-      let shadow_x = (x - dest_left) as u32;
-      let sa_px = shadow_alpha[(shadow_y * shadow_width + shadow_x) as usize];
+  let src_w = source_bounds.width as usize;
+  let src_h = source_bounds.height as usize;
+  let mut source_alpha = vec![0u8; src_w * src_h];
+  let cw = canvas_width as usize;
+  let left = source_bounds.left as usize;
+  let top = source_bounds.top as usize;
+
+  if sa == u8::MAX {
+    let raw_bytes = source_pixels.as_flattened();
+    for y in 0..src_h {
+      let src_start = ((top + y) * cw + left) * 4;
+      simd::extract_alpha_channel(
+        &raw_bytes[src_start..src_start + src_w * 4],
+        &mut source_alpha[y * src_w..(y + 1) * src_w],
+      );
+    }
+  } else {
+    for y in 0..src_h {
+      let src_row = &source_pixels[(top + y) * cw + left..][..src_w];
+      let dst_row = &mut source_alpha[y * src_w..(y + 1) * src_w];
+      for (dst, pixel) in dst_row.iter_mut().zip(src_row) {
+        *dst = mul_div_255(sa, pixel[3]);
+      }
+    }
+  }
+
+  let visible_w = (end_x - start_x) as u32;
+  let visible_h = (end_y - start_y) as u32;
+  let shadow_alpha = blur_alpha_region_bytes(
+    &source_alpha,
+    Placement {
+      left: padding as i32,
+      top: padding as i32,
+      width: source_bounds.width,
+      height: source_bounds.height,
+    },
+    Size::new(shadow_width, shadow_height),
+    Placement {
+      left: start_x - dest_left,
+      top: start_y - dest_top,
+      width: visible_w,
+      height: visible_h,
+    },
+    shadow.blur_radius,
+    BlurType::Filter,
+  );
+
+  let canvas_pixels = pixmap.pixels_mut();
+  let vis_w = visible_w as usize;
+  for (row_idx, y) in (start_y..end_y).enumerate() {
+    let dst_start = y as usize * cw + start_x as usize;
+    let dst_row = &mut canvas_pixels[dst_start..dst_start + vis_w];
+    let alpha_row = &shadow_alpha[row_idx * vis_w..(row_idx + 1) * vis_w];
+
+    let (dst_runs, dst_tail) = dst_row.as_chunks_mut::<MASK_RUN>();
+    let (alpha_runs, alpha_tail) = alpha_row.as_chunks::<MASK_RUN>();
+
+    for (dst_run, alpha_run) in dst_runs.iter_mut().zip(alpha_runs) {
+      if u64::from_ne_bytes(*alpha_run) == 0 {
+        continue;
+      }
+      for (dst, &sa_px) in dst_run.iter_mut().zip(alpha_run) {
+        if sa_px > 0 {
+          composite_pixel_under(dst, shadow_rgb, sa_px);
+        }
+      }
+    }
+    for (dst, &sa_px) in dst_tail.iter_mut().zip(alpha_tail) {
       if sa_px > 0 {
-        let pixel_index = ((y as u32 * canvas_width + x as u32) * 4) as usize;
-        composite_pixel_under(
-          &mut canvas_data[pixel_index..pixel_index + 4],
-          shadow_rgb,
-          sa_px,
-        );
+        composite_pixel_under(dst, shadow_rgb, sa_px);
       }
     }
   }

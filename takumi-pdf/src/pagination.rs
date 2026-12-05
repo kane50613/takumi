@@ -1,8 +1,7 @@
 //! The content laid out across pages, which takumi-core's block fragmentation breaks, and the
 //! page counters filled in from where it put each box.
 
-use std::collections::HashMap;
-
+use rustc_hash::FxHashMap;
 use takumi_core::{
   layout::{
     node::Node,
@@ -19,7 +18,9 @@ use crate::{
   counters::{
     BoxPages, FlowCounters, has_page_counters, has_target_counters, substitute_target_counters,
   },
-  interactive::{AnchorTarget, PageSummary, has_internal_links, has_summary_targets},
+  interactive::{
+    AnchorTarget, PageSummary, has_any_links, has_internal_links, has_summary_targets,
+  },
   options::PdfError,
   page::PageFrames,
   tree::{PagedContent, TreeInputs},
@@ -67,6 +68,8 @@ pub(crate) struct Prepared {
   pub(crate) repeated: RepeatedBoxes,
   /// Whether the tree holds an anchor or a heading, which its pages are summarized for.
   pub(crate) reads_summary: bool,
+  /// Whether the tree holds any hyperlink (`href`), so pages without links skip link collection.
+  pub(crate) has_links: bool,
 }
 
 impl Prepared {
@@ -76,12 +79,14 @@ impl Prepared {
     frames: &PageFrames,
   ) -> Result<Self, PdfError> {
     let reads_summary = has_summary_targets(&node);
+    let has_links = has_any_links(&node);
     let (root, repeated) = inputs.prepare_root(node, frames)?;
 
     Ok(Self {
       root,
       repeated,
       reads_summary,
+      has_links,
     })
   }
 }
@@ -90,7 +95,7 @@ impl Prepared {
 pub(crate) struct Counts {
   pub(crate) sizes: PageSizes,
   /// Where the elements with an `id` are, when a link to one reads them.
-  pub(crate) anchors: HashMap<Box<str>, AnchorTarget>,
+  pub(crate) anchors: FxHashMap<Box<str>, AnchorTarget>,
 }
 
 /// The content once the passes that count its pages are done.
@@ -277,6 +282,8 @@ pub(crate) struct Paginated {
   /// Which of the content's root fragments paint on each page.
   pub(crate) windows: PageWindows,
   pub(crate) repeated: RepeatedBoxes,
+  /// Whether the tree holds any hyperlink (`href`).
+  pub(crate) has_links: bool,
 }
 
 /// One page's window into the content.
@@ -327,6 +334,7 @@ impl PageSlice {
 
 impl Paginated {
   fn lay_out(node: Node, inputs: &TreeInputs<'_>, frames: &PageFrames) -> Result<Self, PdfError> {
+    let has_links = has_any_links(&node);
     let (content, repeated) = inputs.prepare_paged(node, frames)?;
     let mut windows = PageWindows::default();
 
@@ -341,6 +349,7 @@ impl Paginated {
       content,
       windows,
       repeated,
+      has_links,
     })
   }
 

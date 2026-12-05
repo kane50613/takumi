@@ -29,7 +29,7 @@ use crate::writer::{
   surface::Surface,
 };
 #[cfg(feature = "images")]
-use crate::{filter::ColorFilter, raster::embedded_image, writer::image::Image as PdfImage};
+use crate::{filter::ColorFilter, raster::embedded_image_shared, writer::image::Image as PdfImage};
 
 /// A degenerate path, for a clip that must hide everything: an empty region is
 /// what CSS asks for when a shape resolves to no area.
@@ -91,7 +91,7 @@ pub(crate) fn rasterized_image(
 ) -> Result<Option<PdfImage>, String> {
   if filter.is_none()
     && let ImageSource::Encoded(encoded) = source
-    && let Some(image) = embedded_image(encoded.bytes())
+    && let Some(image) = embedded_image_shared(encoded.shared_bytes())
   {
     return Ok(Some(image));
   }
@@ -125,20 +125,43 @@ pub(crate) fn rasterized_image(
 /// A decoded bitmap as a straight-alpha PDF image, recolored by `filter`.
 #[cfg(feature = "images")]
 pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -> PdfImage {
-  let mut data = buffer.data().to_vec();
+  const TILE: usize = 64;
+  let pixels = buffer.data().as_chunks::<4>().0;
+  let pixel_count = pixels.len();
+  let mut rgb = Vec::with_capacity(pixel_count * 3);
+  let mut alpha: Option<Vec<u8>> = None;
+  let mut tile = [[0u8; 4]; TILE];
+  let mut seen = 0usize;
 
-  data
-    .as_chunks_mut::<4>()
-    .0
-    .iter_mut()
-    .for_each(demultiply_pixel);
-  if let Some(filter) = filter {
-    for pixel in data.as_chunks_mut::<4>().0 {
-      *pixel = filter.apply(*pixel);
+  for chunk in pixels.chunks(TILE) {
+    let n = chunk.len();
+    for (dst, &src) in tile[..n].iter_mut().zip(chunk) {
+      let mut px = src;
+      if px[3] != 0 && px[3] != 255 {
+        demultiply_pixel(&mut px);
+      }
+      *dst = px;
+    }
+
+    if let Some(filter) = filter {
+      filter.apply_chunk(&mut tile[..n]);
+    }
+
+    for &px in &tile[..n] {
+      rgb.extend_from_slice(&px[..3]);
+      if let Some(alphas) = alpha.as_mut() {
+        alphas.push(px[3]);
+      } else if px[3] != 255 {
+        let mut alphas = Vec::with_capacity(pixel_count);
+        alphas.resize(seen, 255);
+        alphas.push(px[3]);
+        alpha = Some(alphas);
+      }
+      seen += 1;
     }
   }
 
-  PdfImage::from_rgba8(data, buffer.width(), buffer.height())
+  PdfImage::from_rgb8_and_alpha(&rgb, alpha.as_deref(), buffer.width(), buffer.height())
 }
 
 /// What a rasterized image depends on: the `src` it resolved from and the filter.

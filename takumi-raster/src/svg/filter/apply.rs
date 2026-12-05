@@ -21,7 +21,7 @@ use super::{
   morphology, turbulence,
 };
 use takumi_core::{
-  blur::{MIN_SIGMA, blur_rgba_axes},
+  blur::{MIN_SIGMA, blur_alpha_axes, blur_rgba_axes},
   geometry::{Point, Rect, Size},
   math::approx_eq,
   resources::{
@@ -36,6 +36,7 @@ use takumi_core::{
 
 use crate::{
   blend::{blend_premultiplied_pixel, composite_premultiplied_over, scale_premultiplied_pixel},
+  simd,
   svg::drawing::{draw as draw_svg, draw_over},
 };
 
@@ -278,25 +279,49 @@ pub(crate) fn apply_to_layer(
     -filter.region.top - window.top as f32,
   );
 
-  draw(
-    &mut sub,
-    PixmapRef::from_bytes(layer, Size::new(width, height))?,
-    dx - window.left,
-    dy - window.top,
-    Layer::Over,
-  );
+  // Copy overlapping rows directly into transparent `sub` instead of source-over compositing.
+  let sub_w = window.width() as i32;
+  let sub_h = window.height() as i32;
+  let src_w = width as i32;
+  let src_h = height as i32;
+  let off_x = dx - window.left;
+  let off_y = dy - window.top;
+  let left = off_x.max(0);
+  let right = (off_x + src_w).min(sub_w);
+  let top = off_y.max(0);
+  let bottom = (off_y + src_h).min(sub_h);
+  if left < right && top < bottom {
+    let span_bytes = (right - left) as usize * 4;
+    let sub_bytes = sub.data_mut();
+    for row in top..bottom {
+      let dst_start = (row * sub_w + left) as usize * 4;
+      let src_start = ((row - off_y) * src_w + (left - off_x)) as usize * 4;
+      sub_bytes[dst_start..dst_start + span_bytes]
+        .copy_from_slice(&layer[src_start..src_start + span_bytes]);
+    }
+  }
+
   apply(filter, transform, &mut sub);
 
-  let mut out = Pixmap::new(Size::new(width, height))?;
-
-  draw(
-    &mut out,
-    sub.as_ref(),
-    window.left - dx,
-    window.top - dy,
-    Layer::Over,
-  );
-  layer.copy_from_slice(out.data());
+  // Write filtered `sub` directly back into `layer`, zeroing any uncovered pixels without a
+  // full-size temporary `out` pixmap.
+  layer.fill(0);
+  let dst_x = window.left - dx;
+  let dst_y = window.top - dy;
+  let out_left = dst_x.max(0);
+  let out_right = (dst_x + sub_w).min(src_w);
+  let out_top = dst_y.max(0);
+  let out_bottom = (dst_y + sub_h).min(src_h);
+  if out_left < out_right && out_top < out_bottom {
+    let span_bytes = (out_right - out_left) as usize * 4;
+    let sub_bytes = sub.data();
+    for row in out_top..out_bottom {
+      let dst_start = (row * src_w + out_left) as usize * 4;
+      let src_start = ((row - dst_y) * sub_w + (out_left - dst_x)) as usize * 4;
+      layer[dst_start..dst_start + span_bytes]
+        .copy_from_slice(&sub_bytes[src_start..src_start + span_bytes]);
+    }
+  }
 
   Some(())
 }
@@ -655,15 +680,21 @@ impl Run<'_> {
     let offset = self.scaled(shadow.dx, shadow.dy);
     let sigma = self.scaled(shadow.std_dev_x, shadow.std_dev_y);
     let input = input.into_color_space(space).take();
-    let mut shadow_pixmap = input.clone();
+    let (width, height) = (input.width() as usize, input.height() as usize);
+    let mut alpha = vec![0u8; width * height];
 
-    blur(&mut shadow_pixmap, sigma);
+    simd::extract_alpha_channel(input.data(), &mut alpha);
+    blur_alpha_axes(&mut alpha, width, height, sigma);
 
     let Color([red, green, blue, _]) = shadow.color;
     let opacity = unorm_to_byte(shadow.opacity);
+    let mut shadow_pixmap = Pixmap::new(Size::new(input.width(), input.height()))?;
 
-    for pixel in shadow_pixmap.pixels_mut() {
-      *pixel = premultiply_pixel([red, green, blue, mul_div_255(pixel[3], opacity)]);
+    for (pixel, &a) in shadow_pixmap.pixels_mut().iter_mut().zip(&alpha) {
+      let sa = mul_div_255(a, opacity);
+      if sa != 0 {
+        *pixel = premultiply_pixel([red, green, blue, sa]);
+      }
     }
 
     // The shadow color is defined in sRGB, so only a linearRGB interpolation space needs a
@@ -708,19 +739,27 @@ impl Run<'_> {
 
     if tile_width > 0 && tile_height > 0 && source_width > 0 && source_height > 0 {
       let source = input.pixmap.pixels();
+      let dst_w = width as usize;
+      let col_map: Vec<Option<usize>> = (0..width)
+        .map(|x| {
+          let column = tile.left + (x - tile.left).rem_euclid(tile_width);
+          (filter.left..filter.right)
+            .contains(&column)
+            .then(|| column.clamp(0, source_width - 1) as usize)
+        })
+        .collect();
 
-      for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
-        let index = index as i64;
-        let column = tile.left + (index % width - tile.left).rem_euclid(tile_width);
-        let row = tile.top + (index / width - tile.top).rem_euclid(tile_height);
-        let inside_filter = (filter.left..filter.right).contains(&column)
-          && (filter.top..filter.bottom).contains(&row);
-
-        if inside_filter {
-          let column = column.clamp(0, source_width - 1);
-          let row = row.clamp(0, source_height - 1);
-
-          *pixel = source[(row * source_width + column) as usize];
+      for (y, dst_row) in pixmap.pixels_mut().chunks_exact_mut(dst_w).enumerate() {
+        let row = tile.top + (y as i64 - tile.top).rem_euclid(tile_height);
+        if !(filter.top..filter.bottom).contains(&row) {
+          continue;
+        }
+        let src_row = &source[(row.clamp(0, source_height - 1) * source_width) as usize..]
+          [..source_width as usize];
+        for (pixel, &col) in dst_row.iter_mut().zip(&col_map) {
+          if let Some(c) = col {
+            *pixel = src_row[c];
+          }
         }
       }
     }
@@ -933,44 +972,81 @@ fn draw(target: &mut Pixmap, source: PixmapRef, x: i32, y: i32, layer: Layer) {
   let right = (x + source_width).min(target_width);
   let top = y.max(0);
   let bottom = (y + source_height).min(target.height() as i32);
+  let span = (right - left).max(0) as usize;
+  if span == 0 || top >= bottom {
+    return;
+  }
   let target_pixels = target.pixels_mut();
   let source_pixels = source.pixels();
 
-  for row in top..bottom {
-    for column in left..right {
-      let destination = &mut target_pixels[(row * target_width + column) as usize];
-      let source = source_pixels[((row - y) * source_width + column - x) as usize];
-      let source_alpha = source[3];
-      let destination_alpha = destination[3];
-
-      *destination = match layer {
-        Layer::Over => {
-          let mut over = *destination;
-
-          composite_premultiplied_over(&mut over, source);
-          over
+  match layer {
+    Layer::Over => {
+      for row in top..bottom {
+        let dst = &mut target_pixels[(row * target_width + left) as usize..][..span];
+        let src = &source_pixels[((row - y) * source_width + left - x) as usize..][..span];
+        for (d, &s) in dst.iter_mut().zip(src) {
+          composite_premultiplied_over(d, s);
         }
-        Layer::In => scale_premultiplied_pixel(source, destination_alpha),
-        Layer::Out => scale_premultiplied_pixel(source, 255 - destination_alpha),
-        Layer::Atop => std::array::from_fn(|lane| {
-          div_255(
-            u16::from(source[lane]) * u16::from(destination_alpha)
-              + u16::from(destination[lane]) * u16::from(255 - source_alpha),
-          )
-        }),
-        Layer::Xor => std::array::from_fn(|lane| {
-          div_255(
-            u16::from(source[lane]) * u16::from(255 - destination_alpha)
-              + u16::from(destination[lane]) * u16::from(255 - source_alpha),
-          )
-        }),
-        Layer::Blend(mode) => {
-          let mut blended = *destination;
-
-          blend_premultiplied_pixel(&mut blended, source, mode);
-          blended
+      }
+    }
+    Layer::In => {
+      for row in top..bottom {
+        let dst = &mut target_pixels[(row * target_width + left) as usize..][..span];
+        let src = &source_pixels[((row - y) * source_width + left - x) as usize..][..span];
+        for (d, &s) in dst.iter_mut().zip(src) {
+          *d = scale_premultiplied_pixel(s, d[3]);
         }
-      };
+      }
+    }
+    Layer::Out => {
+      for row in top..bottom {
+        let dst = &mut target_pixels[(row * target_width + left) as usize..][..span];
+        let src = &source_pixels[((row - y) * source_width + left - x) as usize..][..span];
+        for (d, &s) in dst.iter_mut().zip(src) {
+          *d = scale_premultiplied_pixel(s, 255 - d[3]);
+        }
+      }
+    }
+    Layer::Atop => {
+      for row in top..bottom {
+        let dst = &mut target_pixels[(row * target_width + left) as usize..][..span];
+        let src = &source_pixels[((row - y) * source_width + left - x) as usize..][..span];
+        for (d, &s) in dst.iter_mut().zip(src) {
+          let sa = u16::from(255 - s[3]);
+          let da = u16::from(d[3]);
+          *d = [
+            div_255(u16::from(s[0]) * da + u16::from(d[0]) * sa),
+            div_255(u16::from(s[1]) * da + u16::from(d[1]) * sa),
+            div_255(u16::from(s[2]) * da + u16::from(d[2]) * sa),
+            div_255(u16::from(s[3]) * da + u16::from(d[3]) * sa),
+          ];
+        }
+      }
+    }
+    Layer::Xor => {
+      for row in top..bottom {
+        let dst = &mut target_pixels[(row * target_width + left) as usize..][..span];
+        let src = &source_pixels[((row - y) * source_width + left - x) as usize..][..span];
+        for (d, &s) in dst.iter_mut().zip(src) {
+          let sa = u16::from(255 - s[3]);
+          let da = u16::from(255 - d[3]);
+          *d = [
+            div_255(u16::from(s[0]) * da + u16::from(d[0]) * sa),
+            div_255(u16::from(s[1]) * da + u16::from(d[1]) * sa),
+            div_255(u16::from(s[2]) * da + u16::from(d[2]) * sa),
+            div_255(u16::from(s[3]) * da + u16::from(d[3]) * sa),
+          ];
+        }
+      }
+    }
+    Layer::Blend(mode) => {
+      for row in top..bottom {
+        let dst = &mut target_pixels[(row * target_width + left) as usize..][..span];
+        let src = &source_pixels[((row - y) * source_width + left - x) as usize..][..span];
+        for (d, &s) in dst.iter_mut().zip(src) {
+          blend_premultiplied_pixel(d, s, mode);
+        }
+      }
     }
   }
 }

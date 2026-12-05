@@ -34,7 +34,7 @@ fn scanline(left: FDot8, top: i32, right: FDot8, alpha: i32, coverage: &mut Cove
   let rite = right >> 8;
 
   if rite > x {
-    coverage.blit_anti_h(x, top, &vec![alpha as u8; (rite - x) as usize]);
+    coverage.blit_h_alpha(x, top, rite - x, alpha as u8);
   }
   if right & 0xFF != 0 {
     coverage.blit_v(rite, top, 1, alpha_mul(alpha, right & 0xFF));

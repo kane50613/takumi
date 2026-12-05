@@ -242,6 +242,7 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
       .fold(0.0_f32, f32::max);
 
     let group = self.doc.begin_clipped_group(&rect.path_data())?;
+    let mut prev_sc = (0.0_f32).sin_cos();
     for i in 0..CONIC_WEDGES {
       let a0 = i as f32 / CONIC_WEDGES as f32 * TAU;
       let a1 = (i + 1) as f32 / CONIC_WEDGES as f32 * TAU;
@@ -249,21 +250,23 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
       let adjusted = (mid - tile.start_rad).rem_euclid(TAU);
       let idx = tile.lut_index_for_adjusted_angle_with_len(adjusted, lut_len);
       let fill = Rgba(demultiplied(tile.lut.sample(idx)));
+      let next_sc = a1.sin_cos();
       if fill.0[3] == 0 {
+        prev_sc = next_sc;
         continue;
       }
-      let (x0, y0) = (ccx + radius * a0.sin(), ccy - radius * a0.cos());
-      let (x1, y1) = (ccx + radius * a1.sin(), ccy - radius * a1.cos());
+
       let mut wedge = PathData::with_capacity(6 * APPROX_CHARS_PER_NUMBER);
       wedge.command(b'M');
       wedge.pair(ccx, ccy);
       wedge.command(b'L');
-      wedge.pair(x0, y0);
-      wedge.pair(x1, y1);
+      wedge.pair(ccx + radius * prev_sc.0, ccy - radius * prev_sc.1);
+      wedge.pair(ccx + radius * next_sc.0, ccy - radius * next_sc.1);
       wedge.close();
       self
         .doc
         .fill_path(&wedge.into_string(), fill, FillRule::NonZero)?;
+      prev_sc = next_sc;
     }
     self.doc.end_group(group)
   }

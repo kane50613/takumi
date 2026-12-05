@@ -1,6 +1,8 @@
 //! Backend-agnostic paint scene: the stacking-context tree that decides paint order, grouping, and
 //! bounds.
 
+use std::{iter, ops, slice};
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cfg(feature = "fragmentation")]
@@ -736,9 +738,25 @@ fn build_layers(
         .or_insert_with(|| FragmentChildren::of(layout_results, visit.node_id, layout_children))
         .in_fragment(visit.fragment_index)
     });
-    let positions: Box<dyn Iterator<Item = usize>> = match &held {
-      Some(positions) => Box::new(positions.iter().rev().copied()),
-      None => Box::new((0..layout_children.len()).rev()),
+    enum ChildPositions<'a> {
+      Held(iter::Copied<iter::Rev<slice::Iter<'a, usize>>>),
+      All(iter::Rev<ops::Range<usize>>),
+    }
+
+    impl Iterator for ChildPositions<'_> {
+      type Item = usize;
+
+      fn next(&mut self) -> Option<usize> {
+        match self {
+          Self::Held(iter) => iter.next(),
+          Self::All(iter) => iter.next(),
+        }
+      }
+    }
+
+    let positions = match &held {
+      Some(positions) => ChildPositions::Held(positions.iter().rev().copied()),
+      None => ChildPositions::All((0..layout_children.len()).rev()),
     };
     let child_container_size = Size {
       width: Some(layout.content_box_width()),
@@ -1572,18 +1590,9 @@ impl SceneLayers {
     let mut reach = PageReach::Empty;
 
     for chunk in PaintChunk::in_paint_order(&self.contexts) {
-      let mut effect = chunk.state().effect;
-      let mut bounds = vec![chunk.node.paint_bounds];
-
-      while let Some(id) = effect {
-        let node = self.properties.effect(id);
-
-        bounds.push(node.bounds);
-        effect = node.parent;
-      }
-      for bounds in bounds {
+      let mut include = |bounds: Option<SceneBounds>| -> bool {
         match bounds {
-          None => return PageReach::Unbounded,
+          None => return false,
           Some(bounds) if bounds.is_empty() => {}
           Some(bounds) => {
             reach = reach.union(PageReach::Span {
@@ -1592,6 +1601,20 @@ impl SceneLayers {
             });
           }
         }
+        true
+      };
+
+      if !include(chunk.node.paint_bounds) {
+        return PageReach::Unbounded;
+      }
+
+      let mut effect = chunk.state().effect;
+      while let Some(id) = effect {
+        let node = self.properties.effect(id);
+        if !include(node.bounds) {
+          return PageReach::Unbounded;
+        }
+        effect = node.parent;
       }
     }
     reach

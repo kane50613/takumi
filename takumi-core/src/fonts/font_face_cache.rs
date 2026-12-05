@@ -7,7 +7,9 @@
 //! equally good buckets wins; and Blink's `FontSelectionQueryCache` is left out, as the
 //! registry is shared immutably across renders.
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
 
 use super::{
   css_segmented_font_face::{CssSegmentedFontFace, FontPlatformDataForRangeSet},
@@ -43,7 +45,7 @@ pub(crate) struct FontFaceCache {
 /// Blink's `FontFaceCache::SegmentedFacesByFamily`.
 #[derive(Clone, Debug, Default)]
 struct SegmentedFacesByFamily {
-  map: HashMap<String, CapabilitiesSet>,
+  map: FxHashMap<String, CapabilitiesSet>,
 }
 
 /// Blink's `FontFaceCache::CapabilitiesSet`.

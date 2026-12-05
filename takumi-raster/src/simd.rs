@@ -37,7 +37,12 @@ impl Simd {
 
 /// Four gradient projections to LUT indices; `axis_length` and `scale` are finite and
 /// non-negative and the scaled index stays below 2^31, which every gradient LUT satisfies.
-pub(crate) use baseline::linear_lut_indices;
+pub(crate) use baseline::{
+  attenuate_bytes, blend_masked_over_run, blend_repeated_premultiplied, composite_over_row,
+  composite_scaled_over_row, conic_unit_angles, constant_clipped_run_over, constant_run_over,
+  extract_alpha_channel, intersect_bytes, linear_lut_indices, radial_lut_indices,
+  scale_pixels_by_alphas, strip_alpha_row, union_bytes,
+};
 
 #[inline(always)]
 fn edit_runs_unless(
@@ -76,7 +81,13 @@ use sse2 as baseline;
   reason = "the reference every SIMD backend is tested against"
 )]
 pub(crate) mod scalar {
+  use std::array;
+
   use super::PixelRun;
+  use crate::{
+    blend::{composite_premultiplied_over, scale_premultiplied_pixel},
+    mul_div_255,
+  };
 
   /// True when every pixel's alpha is 255, or every pixel's alpha is 0.
   #[inline(always)]
@@ -109,13 +120,205 @@ pub(crate) mod scalar {
   ) -> [u32; 4] {
     projections.map(|projection| lut_index(projection, axis_length, scale, max_index))
   }
+
+  #[inline(always)]
+  pub(crate) fn radial_lut_indices(
+    dx2: [f32; 4],
+    dy2: f32,
+    radius_scale: f32,
+    scale: f32,
+    max_index: u32,
+  ) -> [u32; 4] {
+    dx2.map(|dx2| {
+      let distance = (dx2 + dy2).sqrt() * radius_scale;
+      lut_index(distance, radius_scale, scale, max_index)
+    })
+  }
+
+  #[inline(always)]
+  pub(crate) fn unit_angle(x: f32, y: f32) -> f32 {
+    let x_abs = x.abs();
+    let y_abs = y.abs();
+    let max = x_abs.max(y_abs);
+    if max == 0.0 {
+      return 0.0;
+    }
+
+    let slope = x_abs.min(y_abs) / max;
+    let s = slope * slope;
+    let mut phi =
+      slope * (1.591_211_7e-1 + s * (-5.185_397e-2 + s * (2.476_102e-2 + s * -7.054_738e-3)));
+
+    if x_abs < y_abs {
+      phi = 0.25 - phi;
+    }
+    if x < 0.0 {
+      phi = 0.5 - phi;
+    }
+    if y < 0.0 {
+      phi = 1.0 - phi;
+    }
+    if phi >= 1.0 { 0.0 } else { phi }
+  }
+
+  #[inline(always)]
+  pub(crate) fn conic_unit_angles(x: f32, y: [f32; 4]) -> [f32; 4] {
+    y.map(|y| unit_angle(x, y))
+  }
+
+  #[inline(always)]
+  pub(crate) fn composite_over_row(dst: &mut [[u8; 4]], src: &[[u8; 4]]) {
+    for (dst, &src) in dst.iter_mut().zip(src) {
+      composite_premultiplied_over(dst, src);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn composite_scaled_over_row(dst: &mut [[u8; 4]], src: &[[u8; 4]], alpha: u8) {
+    for (dst, &src) in dst.iter_mut().zip(src) {
+      composite_premultiplied_over(dst, scale_premultiplied_pixel(src, alpha));
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn blend_repeated_premultiplied(dst: &mut [[u8; 4]], color: [u8; 4]) {
+    let alpha = color[3];
+    if alpha == 0 {
+      return;
+    }
+    if alpha == u8::MAX {
+      dst.fill(color);
+      return;
+    }
+
+    let inv_alpha = u8::MAX - alpha;
+    for pixel in dst {
+      *pixel =
+        array::from_fn(|lane| color[lane].saturating_add(mul_div_255(pixel[lane], inv_alpha)));
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn constant_run_over(dst: &mut [[u8; 4]; 8], mask: &[u8; 8], color: [u8; 4]) {
+    for (dst, &alpha) in dst.iter_mut().zip(mask) {
+      composite_premultiplied_over(dst, scale_premultiplied_pixel(color, alpha));
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn constant_clipped_run_over(
+    dst: &mut [[u8; 4]; 8],
+    mask: &[u8; 8],
+    clip: &[u8; 8],
+    color: [u8; 4],
+  ) {
+    for ((dst, &alpha), &clip_alpha) in dst.iter_mut().zip(mask).zip(clip) {
+      let scaled = scale_premultiplied_pixel(scale_premultiplied_pixel(color, alpha), clip_alpha);
+      composite_premultiplied_over(dst, scaled);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn blend_masked_over_run(
+    dst: &mut [[u8; 4]; 8],
+    src: &[[u8; 4]; 8],
+    alphas: &[u8; 8],
+  ) {
+    for ((dst, &src), &alpha) in dst.iter_mut().zip(src).zip(alphas) {
+      composite_premultiplied_over(dst, scale_premultiplied_pixel(src, alpha));
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn intersect_bytes(dst: &mut [u8], rhs: &[u8]) {
+    for (dst, &rhs) in dst.iter_mut().zip(rhs) {
+      *dst = mul_div_255(*dst, rhs);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn attenuate_bytes(dst: &mut [u8], mask: &[u8]) {
+    for (dst, &mask) in dst.iter_mut().zip(mask) {
+      *dst = mul_div_255(*dst, u8::MAX - mask);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn union_bytes(dst: &mut [u8], rhs: &[u8]) {
+    for (dst, &rhs) in dst.iter_mut().zip(rhs) {
+      *dst = *dst + (rhs - mul_div_255(*dst, rhs));
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn scale_pixels_by_alphas(pixels: &mut [[u8; 4]], alphas: &[u8]) {
+    for (pixel, &alpha) in pixels.iter_mut().zip(alphas) {
+      *pixel = scale_premultiplied_pixel(*pixel, alpha);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn extract_alpha_channel(rgba: &[u8], out: &mut [u8]) {
+    for (dst, pixel) in out.iter_mut().zip(rgba.as_chunks::<4>().0) {
+      *dst = pixel[3];
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn strip_alpha_row(rgba: &[u8], rgb: &mut [u8]) {
+    for (dst, pixel) in rgb
+      .as_chunks_mut::<3>()
+      .0
+      .iter_mut()
+      .zip(rgba.as_chunks::<4>().0)
+    {
+      *dst = [pixel[0], pixel[1], pixel[2]];
+    }
+  }
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 pub(crate) mod neon {
   use std::arch::aarch64::*;
 
-  use super::PixelRun;
+  use super::{PixelRun, scalar};
+
+  const ALPHA_BROADCAST: [u8; 16] = [3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15];
+  const MASK_EXPAND: [u8; 16] = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+
+  #[inline(always)]
+  unsafe fn mul_div_255_u8x16(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
+    // SAFETY: NEON is baseline on aarch64.
+    unsafe {
+      let lo = vmull_u8(vget_low_u8(a), vget_low_u8(b));
+      let hi = vmull_high_u8(a, b);
+      let lo_r = vrshrn_n_u16::<8>(vrsraq_n_u16::<8>(lo, lo));
+      vrshrn_high_n_u16::<8>(lo_r, vrsraq_n_u16::<8>(hi, hi))
+    }
+  }
+
+  #[inline(always)]
+  unsafe fn source_over_u8x16(d: uint8x16_t, s: uint8x16_t, alpha_shuf: uint8x16_t) -> uint8x16_t {
+    // SAFETY: NEON is baseline on aarch64.
+    unsafe {
+      let sa = vqtbl1q_u8(s, alpha_shuf);
+      let da = vqtbl1q_u8(d, alpha_shuf);
+      let inv_sa = vmvnq_u8(sa);
+      let over = vqaddq_u8(s, mul_div_255_u8x16(d, inv_sa));
+      let src_zero = vceqzq_u8(sa);
+      let dst_zero = vceqzq_u8(da);
+      vbslq_u8(src_zero, d, vbslq_u8(dst_zero, s, over))
+    }
+  }
+
+  #[inline(always)]
+  unsafe fn expand_4_alphas(alphas: [u8; 4], expand_shuf: uint8x16_t) -> uint8x16_t {
+    // SAFETY: NEON is baseline on aarch64.
+    unsafe {
+      let raw = vreinterpretq_u8_u32(vdupq_n_u32(u32::from_ne_bytes(alphas)));
+      vqtbl1q_u8(raw, expand_shuf)
+    }
+  }
 
   #[inline(always)]
   pub(crate) fn alpha_is_uniform(run: &PixelRun) -> bool {
@@ -156,13 +359,407 @@ pub(crate) mod neon {
       out
     }
   }
+
+  #[inline(always)]
+  pub(crate) fn radial_lut_indices(
+    dx2: [f32; 4],
+    dy2: f32,
+    radius_scale: f32,
+    scale: f32,
+    max_index: u32,
+  ) -> [u32; 4] {
+    // SAFETY: NEON is baseline on aarch64; loads and stores use owned arrays.
+    unsafe {
+      let vdx2 = vld1q_f32(dx2.as_ptr());
+      let dist = vmulq_n_f32(vsqrtq_f32(vaddq_f32(vdx2, vdupq_n_f32(dy2))), radius_scale);
+      let position = vminq_f32(vmaxq_f32(dist, vdupq_n_f32(0.0)), vdupq_n_f32(radius_scale));
+      let rounded = vrndaq_f32(vmulq_n_f32(position, scale));
+      let indices = vminq_u32(vcvtq_u32_f32(rounded), vdupq_n_u32(max_index));
+      let mut out = [0u32; 4];
+      vst1q_u32(out.as_mut_ptr(), indices);
+      out
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn conic_unit_angles(x: f32, y: [f32; 4]) -> [f32; 4] {
+    // SAFETY: NEON is baseline on aarch64; loads and stores use owned arrays.
+    unsafe {
+      let vx = vdupq_n_f32(x);
+      let vy = vld1q_f32(y.as_ptr());
+      let x_abs = vabsq_f32(vx);
+      let y_abs = vabsq_f32(vy);
+      let max = vmaxq_f32(x_abs, y_abs);
+      let min = vminq_f32(x_abs, y_abs);
+      let zero_max = vceqzq_f32(max);
+      let safe_max = vbslq_f32(zero_max, vdupq_n_f32(1.0), max);
+      let slope = vdivq_f32(min, safe_max);
+      let s = vmulq_f32(slope, slope);
+      let p = vaddq_f32(
+        vdupq_n_f32(2.476_102e-2),
+        vmulq_f32(s, vdupq_n_f32(-7.054_738e-3)),
+      );
+      let p = vaddq_f32(vdupq_n_f32(-5.185_397e-2), vmulq_f32(s, p));
+      let p = vaddq_f32(vdupq_n_f32(1.591_211_7e-1), vmulq_f32(s, p));
+      let mut phi = vmulq_f32(slope, p);
+
+      phi = vbslq_f32(
+        vcltq_f32(x_abs, y_abs),
+        vsubq_f32(vdupq_n_f32(0.25), phi),
+        phi,
+      );
+      if x < 0.0 {
+        phi = vsubq_f32(vdupq_n_f32(0.5), phi);
+      }
+      phi = vbslq_f32(vcltzq_f32(vy), vsubq_f32(vdupq_n_f32(1.0), phi), phi);
+      let zero = vdupq_n_f32(0.0);
+      phi = vbslq_f32(vcgeq_f32(phi, vdupq_n_f32(1.0)), zero, phi);
+      phi = vbslq_f32(zero_max, zero, phi);
+
+      let mut out = [0.0f32; 4];
+      vst1q_f32(out.as_mut_ptr(), phi);
+      out
+    }
+  }
+
+  pub(crate) fn composite_over_row(dst: &mut [[u8; 4]], src: &[[u8; 4]]) {
+    let len = dst.len().min(src.len());
+    let dst = &mut dst[..len];
+    let src = &src[..len];
+    let (dst_16, dst_rem) = dst.as_chunks_mut::<16>();
+    let (src_16, src_rem) = src.as_chunks::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 64 bytes (16 RGBA pixels).
+    unsafe {
+      let alpha_shuf = vld1q_u8(ALPHA_BROADCAST.as_ptr());
+
+      for (d_chunk, s_chunk) in dst_16.iter_mut().zip(src_16) {
+        let sp = s_chunk.as_ptr().cast::<u8>();
+        let (s0, s1, s2, s3) = (
+          vld1q_u8(sp),
+          vld1q_u8(sp.add(16)),
+          vld1q_u8(sp.add(32)),
+          vld1q_u8(sp.add(48)),
+        );
+        let all = vandq_u8(vandq_u8(s0, s1), vandq_u8(s2, s3));
+        let any = vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3));
+        let dp = d_chunk.as_mut_ptr().cast::<u8>();
+
+        if vminvq_u32(vshrq_n_u32::<24>(vreinterpretq_u32_u8(all))) == 0xFF {
+          vst1q_u8(dp, s0);
+          vst1q_u8(dp.add(16), s1);
+          vst1q_u8(dp.add(32), s2);
+          vst1q_u8(dp.add(48), s3);
+          continue;
+        }
+        if vmaxvq_u32(vshrq_n_u32::<24>(vreinterpretq_u32_u8(any))) == 0 {
+          continue;
+        }
+
+        let (d0, d1, d2, d3) = (
+          vld1q_u8(dp),
+          vld1q_u8(dp.add(16)),
+          vld1q_u8(dp.add(32)),
+          vld1q_u8(dp.add(48)),
+        );
+        vst1q_u8(dp, source_over_u8x16(d0, s0, alpha_shuf));
+        vst1q_u8(dp.add(16), source_over_u8x16(d1, s1, alpha_shuf));
+        vst1q_u8(dp.add(32), source_over_u8x16(d2, s2, alpha_shuf));
+        vst1q_u8(dp.add(48), source_over_u8x16(d3, s3, alpha_shuf));
+      }
+
+      let (dst_4, dst_tail) = dst_rem.as_chunks_mut::<4>();
+      let (src_4, src_tail) = src_rem.as_chunks::<4>();
+      for (d_chunk, s_chunk) in dst_4.iter_mut().zip(src_4) {
+        let dp = d_chunk.as_mut_ptr().cast::<u8>();
+        let sp = s_chunk.as_ptr().cast::<u8>();
+        let d = vld1q_u8(dp);
+        let s = vld1q_u8(sp);
+        vst1q_u8(dp, source_over_u8x16(d, s, alpha_shuf));
+      }
+      scalar::composite_over_row(dst_tail, src_tail);
+    }
+  }
+
+  pub(crate) fn composite_scaled_over_row(dst: &mut [[u8; 4]], src: &[[u8; 4]], alpha: u8) {
+    if alpha == 0 {
+      return;
+    }
+    if alpha == u8::MAX {
+      composite_over_row(dst, src);
+      return;
+    }
+
+    let len = dst.len().min(src.len());
+    let dst = &mut dst[..len];
+    let src = &src[..len];
+    let (dst_16, dst_rem) = dst.as_chunks_mut::<16>();
+    let (src_16, src_rem) = src.as_chunks::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 64 bytes (16 RGBA pixels).
+    unsafe {
+      let alpha_shuf = vld1q_u8(ALPHA_BROADCAST.as_ptr());
+      let v_alpha = vdupq_n_u8(alpha);
+
+      for (d_chunk, s_chunk) in dst_16.iter_mut().zip(src_16) {
+        let sp = s_chunk.as_ptr().cast::<u8>();
+        let (s0, s1, s2, s3) = (
+          vld1q_u8(sp),
+          vld1q_u8(sp.add(16)),
+          vld1q_u8(sp.add(32)),
+          vld1q_u8(sp.add(48)),
+        );
+        let any = vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3));
+        if vmaxvq_u32(vshrq_n_u32::<24>(vreinterpretq_u32_u8(any))) == 0 {
+          continue;
+        }
+
+        let dp = d_chunk.as_mut_ptr().cast::<u8>();
+        let (d0, d1, d2, d3) = (
+          vld1q_u8(dp),
+          vld1q_u8(dp.add(16)),
+          vld1q_u8(dp.add(32)),
+          vld1q_u8(dp.add(48)),
+        );
+        let s0 = mul_div_255_u8x16(s0, v_alpha);
+        let s1 = mul_div_255_u8x16(s1, v_alpha);
+        let s2 = mul_div_255_u8x16(s2, v_alpha);
+        let s3 = mul_div_255_u8x16(s3, v_alpha);
+        vst1q_u8(dp, source_over_u8x16(d0, s0, alpha_shuf));
+        vst1q_u8(dp.add(16), source_over_u8x16(d1, s1, alpha_shuf));
+        vst1q_u8(dp.add(32), source_over_u8x16(d2, s2, alpha_shuf));
+        vst1q_u8(dp.add(48), source_over_u8x16(d3, s3, alpha_shuf));
+      }
+
+      let (dst_4, dst_tail) = dst_rem.as_chunks_mut::<4>();
+      let (src_4, src_tail) = src_rem.as_chunks::<4>();
+      for (d_chunk, s_chunk) in dst_4.iter_mut().zip(src_4) {
+        let dp = d_chunk.as_mut_ptr().cast::<u8>();
+        let sp = s_chunk.as_ptr().cast::<u8>();
+        let d = vld1q_u8(dp);
+        let s = mul_div_255_u8x16(vld1q_u8(sp), v_alpha);
+        vst1q_u8(dp, source_over_u8x16(d, s, alpha_shuf));
+      }
+      scalar::composite_scaled_over_row(dst_tail, src_tail, alpha);
+    }
+  }
+
+  pub(crate) fn blend_repeated_premultiplied(dst: &mut [[u8; 4]], color: [u8; 4]) {
+    let alpha = color[3];
+    if alpha == 0 {
+      return;
+    }
+    if alpha == u8::MAX {
+      dst.fill(color);
+      return;
+    }
+
+    let inv_alpha = u8::MAX - alpha;
+    let (dst_16, dst_rem) = dst.as_chunks_mut::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 64 bytes.
+    unsafe {
+      let v_color = vreinterpretq_u8_u32(vdupq_n_u32(u32::from_ne_bytes(color)));
+      let v_inv = vdupq_n_u8(inv_alpha);
+
+      for d_chunk in dst_16 {
+        let dp = d_chunk.as_mut_ptr().cast::<u8>();
+        let (d0, d1, d2, d3) = (
+          vld1q_u8(dp),
+          vld1q_u8(dp.add(16)),
+          vld1q_u8(dp.add(32)),
+          vld1q_u8(dp.add(48)),
+        );
+        vst1q_u8(dp, vqaddq_u8(v_color, mul_div_255_u8x16(d0, v_inv)));
+        vst1q_u8(dp.add(16), vqaddq_u8(v_color, mul_div_255_u8x16(d1, v_inv)));
+        vst1q_u8(dp.add(32), vqaddq_u8(v_color, mul_div_255_u8x16(d2, v_inv)));
+        vst1q_u8(dp.add(48), vqaddq_u8(v_color, mul_div_255_u8x16(d3, v_inv)));
+      }
+
+      let (dst_4, dst_tail) = dst_rem.as_chunks_mut::<4>();
+      for d_chunk in dst_4 {
+        let dp = d_chunk.as_mut_ptr().cast::<u8>();
+        let d = vld1q_u8(dp);
+        vst1q_u8(dp, vqaddq_u8(v_color, mul_div_255_u8x16(d, v_inv)));
+      }
+      scalar::blend_repeated_premultiplied(dst_tail, color);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn constant_run_over(dst: &mut [[u8; 4]; 8], mask: &[u8; 8], color: [u8; 4]) {
+    // SAFETY: NEON is baseline on aarch64 and `dst` holds 32 bytes.
+    unsafe {
+      let alpha_shuf = vld1q_u8(ALPHA_BROADCAST.as_ptr());
+      let expand_shuf = vld1q_u8(MASK_EXPAND.as_ptr());
+      let v_color = vreinterpretq_u8_u32(vdupq_n_u32(u32::from_ne_bytes(color)));
+      let m0 = expand_4_alphas([mask[0], mask[1], mask[2], mask[3]], expand_shuf);
+      let m1 = expand_4_alphas([mask[4], mask[5], mask[6], mask[7]], expand_shuf);
+      let s0 = mul_div_255_u8x16(v_color, m0);
+      let s1 = mul_div_255_u8x16(v_color, m1);
+      let dp = dst.as_mut_ptr().cast::<u8>();
+      let d0 = vld1q_u8(dp);
+      let d1 = vld1q_u8(dp.add(16));
+      vst1q_u8(dp, source_over_u8x16(d0, s0, alpha_shuf));
+      vst1q_u8(dp.add(16), source_over_u8x16(d1, s1, alpha_shuf));
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn constant_clipped_run_over(
+    dst: &mut [[u8; 4]; 8],
+    mask: &[u8; 8],
+    clip: &[u8; 8],
+    color: [u8; 4],
+  ) {
+    // SAFETY: NEON is baseline on aarch64 and `dst` holds 32 bytes.
+    unsafe {
+      let alpha_shuf = vld1q_u8(ALPHA_BROADCAST.as_ptr());
+      let expand_shuf = vld1q_u8(MASK_EXPAND.as_ptr());
+      let v_color = vreinterpretq_u8_u32(vdupq_n_u32(u32::from_ne_bytes(color)));
+      let m0 = expand_4_alphas([mask[0], mask[1], mask[2], mask[3]], expand_shuf);
+      let m1 = expand_4_alphas([mask[4], mask[5], mask[6], mask[7]], expand_shuf);
+      let c0 = expand_4_alphas([clip[0], clip[1], clip[2], clip[3]], expand_shuf);
+      let c1 = expand_4_alphas([clip[4], clip[5], clip[6], clip[7]], expand_shuf);
+      let s0 = mul_div_255_u8x16(mul_div_255_u8x16(v_color, m0), c0);
+      let s1 = mul_div_255_u8x16(mul_div_255_u8x16(v_color, m1), c1);
+      let dp = dst.as_mut_ptr().cast::<u8>();
+      let d0 = vld1q_u8(dp);
+      let d1 = vld1q_u8(dp.add(16));
+      vst1q_u8(dp, source_over_u8x16(d0, s0, alpha_shuf));
+      vst1q_u8(dp.add(16), source_over_u8x16(d1, s1, alpha_shuf));
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn blend_masked_over_run(
+    dst: &mut [[u8; 4]; 8],
+    src: &[[u8; 4]; 8],
+    alphas: &[u8; 8],
+  ) {
+    // SAFETY: NEON is baseline on aarch64 and `dst`/`src` hold 32 bytes.
+    unsafe {
+      let alpha_shuf = vld1q_u8(ALPHA_BROADCAST.as_ptr());
+      let expand_shuf = vld1q_u8(MASK_EXPAND.as_ptr());
+      let m0 = expand_4_alphas([alphas[0], alphas[1], alphas[2], alphas[3]], expand_shuf);
+      let m1 = expand_4_alphas([alphas[4], alphas[5], alphas[6], alphas[7]], expand_shuf);
+      let sp = src.as_ptr().cast::<u8>();
+      let dp = dst.as_mut_ptr().cast::<u8>();
+      let s0 = mul_div_255_u8x16(vld1q_u8(sp), m0);
+      let s1 = mul_div_255_u8x16(vld1q_u8(sp.add(16)), m1);
+      let d0 = vld1q_u8(dp);
+      let d1 = vld1q_u8(dp.add(16));
+      vst1q_u8(dp, source_over_u8x16(d0, s0, alpha_shuf));
+      vst1q_u8(dp.add(16), source_over_u8x16(d1, s1, alpha_shuf));
+    }
+  }
+
+  pub(crate) fn intersect_bytes(dst: &mut [u8], rhs: &[u8]) {
+    let len = dst.len().min(rhs.len());
+    let (dst_16, dst_tail) = dst[..len].as_chunks_mut::<16>();
+    let (rhs_16, rhs_tail) = rhs[..len].as_chunks::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 16 bytes.
+    unsafe {
+      for (d, r) in dst_16.iter_mut().zip(rhs_16) {
+        let dp = d.as_mut_ptr();
+        let dv = vld1q_u8(dp);
+        let rv = vld1q_u8(r.as_ptr());
+        vst1q_u8(dp, mul_div_255_u8x16(dv, rv));
+      }
+    }
+    scalar::intersect_bytes(dst_tail, rhs_tail);
+  }
+
+  pub(crate) fn attenuate_bytes(dst: &mut [u8], mask: &[u8]) {
+    let len = dst.len().min(mask.len());
+    let (dst_16, dst_tail) = dst[..len].as_chunks_mut::<16>();
+    let (mask_16, mask_tail) = mask[..len].as_chunks::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 16 bytes.
+    unsafe {
+      for (d, m) in dst_16.iter_mut().zip(mask_16) {
+        let dp = d.as_mut_ptr();
+        let dv = vld1q_u8(dp);
+        let mv = vld1q_u8(m.as_ptr());
+        vst1q_u8(dp, mul_div_255_u8x16(dv, vmvnq_u8(mv)));
+      }
+    }
+    scalar::attenuate_bytes(dst_tail, mask_tail);
+  }
+
+  pub(crate) fn union_bytes(dst: &mut [u8], rhs: &[u8]) {
+    let len = dst.len().min(rhs.len());
+    let (dst_16, dst_tail) = dst[..len].as_chunks_mut::<16>();
+    let (rhs_16, rhs_tail) = rhs[..len].as_chunks::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 16 bytes.
+    unsafe {
+      for (d, r) in dst_16.iter_mut().zip(rhs_16) {
+        let dp = d.as_mut_ptr();
+        let dv = vld1q_u8(dp);
+        let rv = vld1q_u8(r.as_ptr());
+        let prod = mul_div_255_u8x16(dv, rv);
+        vst1q_u8(dp, vaddq_u8(dv, vsubq_u8(rv, prod)));
+      }
+    }
+    scalar::union_bytes(dst_tail, rhs_tail);
+  }
+
+  pub(crate) fn scale_pixels_by_alphas(pixels: &mut [[u8; 4]], alphas: &[u8]) {
+    let len = pixels.len().min(alphas.len());
+    let (px_4, px_tail) = pixels[..len].as_chunks_mut::<4>();
+    let (al_4, al_tail) = alphas[..len].as_chunks::<4>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 16 bytes / 4 alphas.
+    unsafe {
+      let expand_shuf = vld1q_u8(MASK_EXPAND.as_ptr());
+      for (p, a) in px_4.iter_mut().zip(al_4) {
+        let dp = p.as_mut_ptr().cast::<u8>();
+        let m = expand_4_alphas(*a, expand_shuf);
+        vst1q_u8(dp, mul_div_255_u8x16(vld1q_u8(dp), m));
+      }
+    }
+    scalar::scale_pixels_by_alphas(px_tail, al_tail);
+  }
+
+  pub(crate) fn extract_alpha_channel(rgba: &[u8], out: &mut [u8]) {
+    let (rgba_64, rgba_tail) = rgba.as_chunks::<64>();
+    let (out_16, out_tail) = out.as_chunks_mut::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 64 / 16 bytes.
+    unsafe {
+      for (dst, src) in out_16.iter_mut().zip(rgba_64) {
+        let channels = vld4q_u8(src.as_ptr());
+        vst1q_u8(dst.as_mut_ptr(), channels.3);
+      }
+    }
+    scalar::extract_alpha_channel(rgba_tail, out_tail);
+  }
+
+  pub(crate) fn strip_alpha_row(rgba: &[u8], rgb: &mut [u8]) {
+    let (rgba_64, rgba_tail) = rgba.as_chunks::<64>();
+    let (rgb_48, rgb_tail) = rgb.as_chunks_mut::<48>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 64 / 48 bytes.
+    unsafe {
+      for (dst, src) in rgb_48.iter_mut().zip(rgba_64) {
+        let channels = vld4q_u8(src.as_ptr());
+        vst3q_u8(
+          dst.as_mut_ptr(),
+          uint8x16x3_t(channels.0, channels.1, channels.2),
+        );
+      }
+    }
+    scalar::strip_alpha_row(rgba_tail, rgb_tail);
+  }
 }
 
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 pub(crate) mod simd128 {
   use std::arch::wasm32::*;
 
-  use super::PixelRun;
+  use super::{PixelRun, scalar};
 
   #[inline(always)]
   pub(crate) fn alpha_is_uniform(run: &PixelRun) -> bool {
@@ -213,13 +810,40 @@ pub(crate) mod simd128 {
       out
     }
   }
+
+  #[inline(always)]
+  pub(crate) fn radial_lut_indices(
+    dx2: [f32; 4],
+    dy2: f32,
+    radius_scale: f32,
+    scale: f32,
+    max_index: u32,
+  ) -> [u32; 4] {
+    // SAFETY: loads and stores use owned arrays.
+    unsafe {
+      let vdx2 = v128_load(dx2.as_ptr() as *const v128);
+      let dist = f32x4_mul(
+        f32x4_sqrt(f32x4_add(vdx2, f32x4_splat(dy2))),
+        f32x4_splat(radius_scale),
+      );
+      let mut arr = [0.0f32; 4];
+      v128_store(arr.as_mut_ptr() as *mut v128, dist);
+      linear_lut_indices(arr, radius_scale, scale, max_index)
+    }
+  }
+
+  pub(crate) use scalar::{
+    attenuate_bytes, blend_masked_over_run, blend_repeated_premultiplied, composite_over_row,
+    composite_scaled_over_row, conic_unit_angles, constant_clipped_run_over, constant_run_over,
+    extract_alpha_channel, intersect_bytes, scale_pixels_by_alphas, strip_alpha_row, union_bytes,
+  };
 }
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod sse2 {
   use std::arch::x86_64::*;
 
-  use super::PixelRun;
+  use super::{PixelRun, scalar};
 
   /// Movemask bits of the alpha byte in each of 4 pixels.
   const ALPHA_LANES: i32 = 0x8888;
@@ -265,11 +889,41 @@ pub(crate) mod sse2 {
         _mm_cmpge_ps(_mm_sub_ps(scaled, truncated), _mm_set1_ps(0.5)),
         _mm_set1_ps(1.0),
       );
-      let mut rounded = [0f32; 4];
-      _mm_storeu_ps(rounded.as_mut_ptr(), _mm_add_ps(truncated, round_up));
+      let mut rounded = [0i32; 4];
+      _mm_storeu_si128(
+        rounded.as_mut_ptr().cast(),
+        _mm_cvttps_epi32(_mm_add_ps(truncated, round_up)),
+      );
       rounded.map(|value| (value as u32).min(max_index))
     }
   }
+
+  #[inline(always)]
+  pub(crate) fn radial_lut_indices(
+    dx2: [f32; 4],
+    dy2: f32,
+    radius_scale: f32,
+    scale: f32,
+    max_index: u32,
+  ) -> [u32; 4] {
+    // SAFETY: SSE2 is baseline on x86_64; loads and stores use owned arrays.
+    unsafe {
+      let vdx2 = _mm_loadu_ps(dx2.as_ptr());
+      let dist = _mm_mul_ps(
+        _mm_sqrt_ps(_mm_add_ps(vdx2, _mm_set1_ps(dy2))),
+        _mm_set1_ps(radius_scale),
+      );
+      let mut arr = [0.0f32; 4];
+      _mm_storeu_ps(arr.as_mut_ptr(), dist);
+      linear_lut_indices(arr, radius_scale, scale, max_index)
+    }
+  }
+
+  pub(crate) use scalar::{
+    attenuate_bytes, blend_masked_over_run, blend_repeated_premultiplied, composite_over_row,
+    composite_scaled_over_row, conic_unit_angles, constant_clipped_run_over, constant_run_over,
+    extract_alpha_channel, intersect_bytes, scale_pixels_by_alphas, strip_alpha_row, union_bytes,
+  };
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -433,5 +1087,166 @@ mod tests {
     let mut edited = Vec::new();
     Simd::detect().edit_mixed_alpha_runs(&mut pixels, |run| edited.push(run.len()));
     assert_eq!(edited, [16, 2]);
+  }
+
+  fn noisy_pixels(count: usize, salt: u32) -> Vec<[u8; 4]> {
+    (0..count)
+      .map(|i| {
+        let mut h = (i as u32).wrapping_mul(2_654_435_761) ^ salt;
+        h ^= h >> 13;
+        let alpha = match i % 7 {
+          0 => 0,
+          1 => 255,
+          _ => (h >> 24) as u8,
+        };
+        [h as u8, (h >> 8) as u8, (h >> 16) as u8, alpha]
+      })
+      .collect()
+  }
+
+  #[test]
+  fn baseline_compositors_match_scalar() {
+    for count in [0, 1, 3, 4, 7, 8, 15, 16, 17, 33, 64, 97] {
+      let dst = noisy_pixels(count, 11);
+      let src = noisy_pixels(count, 29);
+
+      let mut expected = dst.clone();
+      let mut actual = dst.clone();
+      scalar::composite_over_row(&mut expected, &src);
+      baseline::composite_over_row(&mut actual, &src);
+      assert_eq!(actual, expected, "composite_over_row count={count}");
+
+      for alpha in [0u8, 1, 128, 254, 255] {
+        let mut expected = dst.clone();
+        let mut actual = dst.clone();
+        scalar::composite_scaled_over_row(&mut expected, &src, alpha);
+        baseline::composite_scaled_over_row(&mut actual, &src, alpha);
+        assert_eq!(
+          actual, expected,
+          "composite_scaled_over_row count={count} alpha={alpha}"
+        );
+      }
+
+      for color in [[0, 0, 0, 0], [100, 50, 25, 128], [10, 20, 30, 255]] {
+        let mut expected = dst.clone();
+        let mut actual = dst.clone();
+        scalar::blend_repeated_premultiplied(&mut expected, color);
+        baseline::blend_repeated_premultiplied(&mut actual, color);
+        assert_eq!(
+          actual, expected,
+          "blend_repeated_premultiplied count={count} color={color:?}"
+        );
+      }
+
+      let alphas: Vec<u8> = (0..count).map(|i| ((i * 73 + 17) % 256) as u8).collect();
+      let mut expected = dst.clone();
+      let mut actual = dst.clone();
+      scalar::scale_pixels_by_alphas(&mut expected, &alphas);
+      baseline::scale_pixels_by_alphas(&mut actual, &alphas);
+      assert_eq!(actual, expected, "scale_pixels_by_alphas count={count}");
+
+      let rgba: Vec<u8> = src.iter().flatten().copied().collect();
+      let mut expected_a = vec![0u8; count];
+      let mut actual_a = vec![0u8; count];
+      scalar::extract_alpha_channel(&rgba, &mut expected_a);
+      baseline::extract_alpha_channel(&rgba, &mut actual_a);
+      assert_eq!(actual_a, expected_a, "extract_alpha_channel count={count}");
+
+      let mut expected_rgb = vec![0u8; count * 3];
+      let mut actual_rgb = vec![0u8; count * 3];
+      scalar::strip_alpha_row(&rgba, &mut expected_rgb);
+      baseline::strip_alpha_row(&rgba, &mut actual_rgb);
+      assert_eq!(actual_rgb, expected_rgb, "strip_alpha_row count={count}");
+    }
+  }
+
+  #[test]
+  fn baseline_mask_runs_and_bytes_match_scalar() {
+    let dst_vec = noisy_pixels(8, 5);
+    let src_vec = noisy_pixels(8, 19);
+    let dst: [[u8; 4]; 8] = dst_vec.try_into().unwrap();
+    let src: [[u8; 4]; 8] = src_vec.try_into().unwrap();
+    let mask = [0, 1, 77, 128, 200, 254, 255, 13];
+    let clip = [255, 0, 128, 255, 77, 1, 254, 199];
+
+    for color in [[0, 0, 0, 0], [100, 50, 25, 128], [255, 10, 20, 255]] {
+      let mut expected = dst;
+      let mut actual = dst;
+      scalar::constant_run_over(&mut expected, &mask, color);
+      baseline::constant_run_over(&mut actual, &mask, color);
+      assert_eq!(actual, expected, "constant_run_over {color:?}");
+
+      let mut expected = dst;
+      let mut actual = dst;
+      scalar::constant_clipped_run_over(&mut expected, &mask, &clip, color);
+      baseline::constant_clipped_run_over(&mut actual, &mask, &clip, color);
+      assert_eq!(actual, expected, "constant_clipped_run_over {color:?}");
+    }
+
+    let mut expected = dst;
+    let mut actual = dst;
+    scalar::blend_masked_over_run(&mut expected, &src, &mask);
+    baseline::blend_masked_over_run(&mut actual, &src, &mask);
+    assert_eq!(actual, expected, "blend_masked_over_run");
+
+    for len in [0, 1, 7, 16, 17, 63, 64] {
+      let a: Vec<u8> = (0..len).map(|i| ((i * 53 + 7) % 256) as u8).collect();
+      let b: Vec<u8> = (0..len).map(|i| ((i * 97 + 19) % 256) as u8).collect();
+
+      let (mut e, mut r) = (a.clone(), a.clone());
+      scalar::intersect_bytes(&mut e, &b);
+      baseline::intersect_bytes(&mut r, &b);
+      assert_eq!(r, e, "intersect_bytes len={len}");
+
+      let (mut e, mut r) = (a.clone(), a.clone());
+      scalar::attenuate_bytes(&mut e, &b);
+      baseline::attenuate_bytes(&mut r, &b);
+      assert_eq!(r, e, "attenuate_bytes len={len}");
+
+      let (mut e, mut r) = (a.clone(), a.clone());
+      scalar::union_bytes(&mut e, &b);
+      baseline::union_bytes(&mut r, &b);
+      assert_eq!(r, e, "union_bytes len={len}");
+    }
+  }
+
+  #[test]
+  fn baseline_radial_and_conic_match_scalar() {
+    for dy in [-1.5f32, -0.5, 0.0, 0.25, 0.75, 1.2] {
+      let dy2 = dy * dy;
+      for step in -20..20 {
+        let base = step as f32 * 0.13;
+        let dx2 = [
+          base * base,
+          (base + 0.05) * (base + 0.05),
+          (base + 0.1) * (base + 0.1),
+          (base + 0.15) * (base + 0.15),
+        ];
+        assert_eq!(
+          baseline::radial_lut_indices(dx2, dy2, 400.0, 1023.0 / 400.0, 1023),
+          scalar::radial_lut_indices(dx2, dy2, 400.0, 1023.0 / 400.0, 1023),
+          "radial dy={dy} dx2={dx2:?}"
+        );
+      }
+    }
+
+    for x in [-10.0f32, -0.5, -0.0, 0.0, 0.5, 10.0] {
+      for step in -20..20 {
+        let base = step as f32 * 0.37;
+        let y = [base, base + 0.25, 0.0, -base];
+        let actual = baseline::conic_unit_angles(x, y);
+        let expected = scalar::conic_unit_angles(x, y);
+        for i in 0..4 {
+          assert_eq!(
+            actual[i].to_bits(),
+            expected[i].to_bits(),
+            "conic x={x} y={} actual={} expected={}",
+            y[i],
+            actual[i],
+            expected[i]
+          );
+        }
+      }
+    }
   }
 }
