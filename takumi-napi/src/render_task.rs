@@ -15,15 +15,18 @@ impl Task for RenderTask {
       .format
       .unwrap_or_default()
       .raster(options.quality, options.lossless);
-    let image = render(self.0.raster()?).map_err(map_error)?;
-    let Some(format) = format else {
-      return Ok(image.into_raw());
-    };
-    let mut buffer = Vec::new();
 
-    write_image(&image, &mut buffer, format).map_err(map_error)?;
+    crate::pool::install(|| {
+      let image = render(self.0.raster()?).map_err(map_error)?;
+      let Some(format) = format else {
+        return Ok(image.into_raw());
+      };
+      let mut buffer = Vec::new();
 
-    Ok(buffer)
+      write_image(&image, &mut buffer, format).map_err(map_error)?;
+
+      Ok(buffer)
+    })
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

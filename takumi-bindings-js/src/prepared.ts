@@ -380,9 +380,12 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   };
   const loaded = fetchMissing ? await loadImages((await read()).images) : provided;
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
+  // Only SVGs can reference text or `@font-face` files inside `needs`; skipping known binary
+  // raster formats avoids copying large buffers across the binding and repeating `needs`.
+  const svgEntries = entries.filter((entry) => !isKnownBinaryRaster(entry.data));
   // The images go into the read, so text and `@font-face` files inside a downloaded SVG count.
   const readWithImages = () =>
-    entries.length > 0 ? needs({ ...request, images: entries }) : read();
+    svgEntries.length > 0 ? needs({ ...request, images: svgEntries }) : read();
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
 
   const tried = new Set<string>();
@@ -394,7 +397,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     needs({
       ...request,
       fonts: listedWithout(listed, failed),
-      images: entries,
+      images: svgEntries,
       fontScope: fontScope(listedKeys, failed),
     });
   /** Loads every font of `fonts` as the render does, then calls `use` with the families it falls back through. */
@@ -426,7 +429,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       families,
       (resolved, keys) =>
         needs({
-          images: entries,
+          images: svgEntries,
           fontFamilies: resolved,
           fontScope: fontScope(keys, failedFontFiles),
         }),
@@ -642,4 +645,57 @@ export function renderPrepared<
       { files, implicitFamilies: state.implicitFamilies },
     )
     .finally(() => registry.dropUnkept(state.loadedFonts));
+}
+
+function isKnownBinaryRaster(data: ImageSource["data"]): boolean {
+  const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+  const len = bytes.byteLength;
+
+  if (len >= 8) {
+    // PNG
+    if (
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    ) {
+      return true;
+    }
+  }
+  if (len >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    // JPEG
+    return true;
+  }
+  if (
+    len >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    // WebP
+    return true;
+  }
+  if (
+    len >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    // GIF87a / GIF89a
+    return true;
+  }
+
+  return false;
 }
