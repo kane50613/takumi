@@ -287,7 +287,7 @@ impl PropertySink for ScenePainter<'_, '_> {
     }
     let viewport = self.canvas.viewport();
 
-    match PlacedMask::of_clip(clip, viewport) {
+    match PlacedMask::of_clip(clip, viewport, self.canvas.glyphs()) {
       Some(mask) => {
         self.canvas.push_mask(mask);
       }

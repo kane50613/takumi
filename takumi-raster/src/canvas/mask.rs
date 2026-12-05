@@ -13,14 +13,14 @@ use takumi_core::{
   resources::glyph_cache::GlyphCache,
   scene::SceneBounds,
 };
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
   BorderProperties, BoxMask, Placement, RenderContext, Result, Style, checked_area, coverage,
   create_mask,
   matrix::{map_rect, resolution_scale},
-  mul_div_255, placement_overlap,
-  style::Affine,
+  placement_overlap, simd,
+  style::{Affine, FillRule},
 };
 
 pub(crate) enum NodeMaskAction {
@@ -192,21 +192,28 @@ impl NodeMasks {
 /// A mask over part of the canvas: `mask`'s pixels from `origin`, in the coordinates of the
 /// viewport origin. Everything outside it is masked out.
 pub(crate) struct PlacedMask {
-  pub(crate) mask: Mask,
+  pub(crate) data: Arc<Vec<u8>>,
+  pub(crate) size: Size<u32>,
   pub(crate) origin: Point<i32>,
 }
 
 impl PlacedMask {
   /// `mask` over the whole of `viewport`.
   pub(crate) fn covering(viewport: CanvasViewport, mask: Mask) -> Self {
+    let size = Size::new(mask.width(), mask.height());
     Self {
-      mask,
+      data: Arc::new(mask.take()),
+      size,
       origin: viewport.origin,
     }
   }
 
   /// The region `clip` keeps, over the pixels it covers alone, or `None` for an empty viewport.
-  pub(crate) fn of_clip(clip: &ClipNode, viewport: CanvasViewport) -> Option<Self> {
+  pub(crate) fn of_clip(
+    clip: &ClipNode,
+    viewport: CanvasViewport,
+    glyphs: &GlyphCache,
+  ) -> Option<Self> {
     let (ClipKind::Shape(shape) | ClipKind::ClipPath(shape)) = &clip.kind else {
       return None;
     };
@@ -215,19 +222,40 @@ impl PlacedMask {
     let CoverageMask {
       alpha: mask,
       placement,
-    } = render_mask(
-      &shape.to_commands(),
-      Some(clip.transform),
-      Some(shape.rule().into()),
-      Some(viewport),
-    );
+    } = if let FillShape::Rect(size) = shape
+      && let Some(rect_mask) = render_rect_mask(*size, clip.transform, Some(viewport))
+    {
+      rect_mask.shared()
+    } else if let FillShape::RoundedRect { size, offset, .. } = shape
+      && *offset == Point::ZERO
+    {
+      let commands = shape.to_commands();
+      render_cached_mask_with_rule(
+        glyphs,
+        &commands,
+        *size,
+        clip.transform,
+        shape.rule(),
+        viewport,
+      )
+    } else {
+      render_mask(
+        &shape.to_commands(),
+        Some(clip.transform),
+        Some(shape.rule().into()),
+        Some(viewport),
+      )
+      .shared()
+    };
+
     // The mask is culled to the viewport, so its placement starts inside it.
     let covered = Pixmap::checked_size(placement.width, placement.height)
-      .and_then(|size| Mask::from_vec(mask, size));
+      .filter(|size| mask.len() == size.width as usize * size.height as usize);
 
     Some(match covered {
-      Some(mask) => Self {
-        mask,
+      Some(size) => Self {
+        data: mask,
+        size,
         origin: Point {
           x: placement.left,
           y: placement.top,
@@ -350,13 +378,8 @@ pub(crate) fn intersect_alpha_masks(
     let lhs_row = &lhs[lhs_row_start..lhs_row_start + width];
     let rhs_row = &rhs[rhs_row_start..rhs_row_start + width];
 
-    if lhs_row.iter().all(|&alpha| alpha == 0) || rhs_row.iter().all(|&alpha| alpha == 0) {
-      continue;
-    }
-
-    for index in 0..width {
-      mask_row[index] = mul_div_255(lhs_row[index], rhs_row[index]);
-    }
+    mask_row.copy_from_slice(lhs_row);
+    simd::intersect_bytes(mask_row, rhs_row);
   }
 
   Some(CoverageMask {
@@ -403,13 +426,10 @@ pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Optio
       let union_start = overlap.lhs_origin + row_index * overlap.lhs_stride;
       let mask_start = overlap.rhs_origin + row_index * overlap.rhs_stride;
 
-      for (covered, &alpha) in union[union_start..union_start + width]
-        .iter_mut()
-        .zip(&mask.alpha[mask_start..mask_start + width])
-      {
-        *covered =
-          (u16::from(*covered) + u16::from(alpha) - u16::from(mul_div_255(*covered, alpha))) as u8;
-      }
+      simd::union_bytes(
+        &mut union[union_start..union_start + width],
+        &mask.alpha[mask_start..mask_start + width],
+      );
     }
   }
 
@@ -436,13 +456,7 @@ pub(crate) fn attenuate_alpha_by_mask(
     let dst_row = &mut dst[dst_row_start..dst_row_start + width];
     let mask_row = &mask[mask_row_start..mask_row_start + width];
 
-    if mask_row.iter().all(|&alpha| alpha == 0) {
-      continue;
-    }
-
-    for (alpha, &mask_alpha) in dst_row.iter_mut().zip(mask_row) {
-      *alpha = mul_div_255(*alpha, 255 - mask_alpha);
-    }
+    simd::attenuate_bytes(dst_row, mask_row);
   }
 }
 
@@ -581,12 +595,9 @@ fn transformed_mask_point(
 
 /// The alpha channel of RGBA `pixels`, as an 8-bit mask.
 pub(crate) fn alpha_mask(pixels: &[u8]) -> Vec<u8> {
-  pixels
-    .as_chunks::<4>()
-    .0
-    .iter()
-    .map(|pixel| pixel[3])
-    .collect()
+  let mut out = vec![0u8; pixels.len() / 4];
+  simd::extract_alpha_channel(pixels, &mut out);
+  out
 }
 
 /// `cull` rejects a mask outside it and cuts an oversized one to it with a halo, as Blink's
@@ -681,6 +692,9 @@ pub(crate) fn render_rect_mask(
 /// Whether a fill of `size` at `transform` fits the glyph cache: its rasterized bounds, a byte a
 /// pixel, within [`GlyphCache::max_entry_bytes`].
 fn fits_glyph_cache(glyphs: &GlyphCache, size: Size<f32>, transform: Affine) -> bool {
+  if !glyphs.keeps() {
+    return false;
+  }
   transformed_placement(Point::ZERO, size, transform).is_some_and(|placement| {
     u64::from(placement.width) * u64::from(placement.height) <= glyphs.max_entry_bytes()
   })
@@ -694,28 +708,50 @@ pub(crate) fn render_cached_mask(
   transform: Affine,
   cull: CanvasViewport,
 ) -> CoverageMask<Arc<Vec<u8>>> {
-  let render = || render_mask(paths, Some(transform), None, Some(cull));
+  render_cached_mask_with_rule(glyphs, paths, size, transform, FillRule::NonZero, cull)
+}
 
+/// [`render_cached_mask`] with an explicit fill rule, keying on the fractional translation so
+/// identical shapes at different integer positions share one cached mask.
+fn render_cached_mask_with_rule(
+  glyphs: &GlyphCache,
+  paths: &[PathCommand],
+  size: Size<f32>,
+  transform: Affine,
+  fill_rule: FillRule,
+  cull: CanvasViewport,
+) -> CoverageMask<Arc<Vec<u8>>> {
   if !fits_glyph_cache(glyphs, size, transform) {
-    return render().shared();
+    return render_mask(paths, Some(transform), Some(fill_rule.into()), Some(cull)).shared();
   }
 
-  let Affine { a, b, c, d, x, y } = transform;
+  if let Some(placement) = transformed_placement(Point::ZERO, size, transform)
+    && !cull.overlaps(placement)
+  {
+    return CoverageMask::default().shared();
+  }
 
-  let mut hasher = Xxh3::new();
+  let (local_transform, shift) = (transform, (0, 0));
 
-  hasher.update(b"filled-shape");
-  hasher.update(&PathCommand::digest(paths).to_le_bytes());
-  for value in [a, b, c, d, x, y] {
-    hasher.update(&value.to_bits().to_le_bytes());
+  let mut key_bytes = [0u8; 34];
+  key_bytes[0] = b'F';
+  key_bytes[1] = fill_rule as u8;
+  key_bytes[2..10].copy_from_slice(&PathCommand::digest(paths).to_le_bytes());
+  key_bytes[10..14].copy_from_slice(&local_transform.a.to_bits().to_le_bytes());
+  key_bytes[14..18].copy_from_slice(&local_transform.b.to_bits().to_le_bytes());
+  key_bytes[18..22].copy_from_slice(&local_transform.c.to_bits().to_le_bytes());
+  key_bytes[22..26].copy_from_slice(&local_transform.d.to_bits().to_le_bytes());
+  key_bytes[26..30].copy_from_slice(&local_transform.x.to_bits().to_le_bytes());
+  key_bytes[30..34].copy_from_slice(&local_transform.y.to_bits().to_le_bytes());
+
+  let cached = glyphs.glyph_mask(xxh3_64(&key_bytes), || {
+    render_mask(paths, Some(local_transform), Some(fill_rule.into()), None)
+  });
+
+  CoverageMask {
+    alpha: cached.alpha,
+    placement: cached.placement.translate(shift.0, shift.1),
   }
-  for value in [cull.origin.x, cull.origin.y] {
-    hasher.update(&value.to_le_bytes());
-  }
-  for value in [cull.size.width, cull.size.height] {
-    hasher.update(&value.to_le_bytes());
-  }
-  glyphs.glyph_mask(hasher.digest(), render)
 }
 
 /// `[left, top, right, bottom]` cut to `cull` once they cover too many pixels to rasterize whole,
@@ -809,13 +845,15 @@ fn rasterize_mask(
 
 #[derive(Clone)]
 pub(crate) struct MaskStackEntry {
-  pub(crate) mask: Arc<Mask>,
+  pub(crate) data: Arc<Vec<u8>>,
+  pub(crate) size: Size<u32>,
   pub(crate) origin: Point<i32>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct MaskView<'a> {
-  pub(crate) mask: &'a Mask,
+  pub(crate) data: &'a [u8],
+  pub(crate) size: Size<u32>,
   pub(crate) origin: Point<i32>,
   pub(crate) canvas_origin: Point<i32>,
 }
@@ -824,15 +862,15 @@ impl<'a> MaskView<'a> {
   #[inline]
   pub(crate) fn row(&self, canvas_y: i32, canvas_x_start: i32) -> MaskRow<'a> {
     let local_y = canvas_y + self.canvas_origin.y - self.origin.y;
-    let mask_width = self.mask.width() as i32;
-    let mask_height = self.mask.height() as i32;
+    let mask_width = self.size.width as i32;
+    let mask_height = self.size.height as i32;
     if local_y < 0 || local_y >= mask_height {
       return MaskRow::EMPTY;
     }
     let local_x_start = canvas_x_start + self.canvas_origin.x - self.origin.x;
-    let row_offset = local_y as usize * self.mask.width() as usize;
+    let row_offset = local_y as usize * self.size.width as usize;
     MaskRow {
-      data: self.mask.data(),
+      data: self.data,
       row_offset,
       local_x_start,
       mask_width,
@@ -908,7 +946,7 @@ mod tests {
     style::{Angle, LineCap, Sides, SpacePair},
   };
 
-  use crate::{int_rect::IntRect, style::FillRule};
+  use crate::{int_rect::IntRect, mul_div_255, style::FillRule};
 
   use super::*;
 
@@ -1007,7 +1045,8 @@ mod tests {
   fn a_row_covers_only_the_offsets_inside_the_mask() {
     let mask = Mask::from_vec((0..12).collect(), Pixmap::checked_size(4, 3).unwrap()).unwrap();
     let view = |x: i32| MaskView {
-      mask: &mask,
+      data: mask.data(),
+      size: Size::new(mask.width(), mask.height()),
       origin: Point { x, y: 0 },
       canvas_origin: Point { x: 0, y: 0 },
     };

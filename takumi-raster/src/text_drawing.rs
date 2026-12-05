@@ -6,7 +6,7 @@ use takumi_core::{
   paint::SpreadMethod,
   path::{Path, Stroke},
 };
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
   Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
@@ -60,22 +60,28 @@ impl GlyphBucket {
   /// Identifies the mask by everything that changes its pixels: outline, transform, and stroke.
   fn mask_key(self, glyph_signature: u64, stroke: Option<&Stroke>) -> u64 {
     let Affine { a, b, c, d, x, y } = self.mask_transform;
-    let mut hasher = Xxh3::new();
-    hasher.update(&glyph_signature.to_le_bytes());
-
-    for value in [a, b, c, d, x, y] {
-      hasher.update(&value.to_bits().to_le_bytes());
-    }
+    let mut buf = [0u8; 39];
+    buf[0..8].copy_from_slice(&glyph_signature.to_le_bytes());
+    buf[8..12].copy_from_slice(&a.to_bits().to_le_bytes());
+    buf[12..16].copy_from_slice(&b.to_bits().to_le_bytes());
+    buf[16..20].copy_from_slice(&c.to_bits().to_le_bytes());
+    buf[20..24].copy_from_slice(&d.to_bits().to_le_bytes());
+    buf[24..28].copy_from_slice(&x.to_bits().to_le_bytes());
+    buf[28..32].copy_from_slice(&y.to_bits().to_le_bytes());
 
     match stroke {
       Some(stroke) => {
-        hasher.update(&[1, stroke.line_join as u8, stroke.line_cap as u8]);
-        hasher.update(&stroke.width.to_le_bytes());
+        buf[32] = 1;
+        buf[33] = stroke.line_join as u8;
+        buf[34] = stroke.line_cap as u8;
+        buf[35..39].copy_from_slice(&stroke.width.to_le_bytes());
+        xxh3_64(&buf)
       }
-      None => hasher.update(&[0]),
+      None => {
+        buf[32] = 0;
+        xxh3_64(&buf[..33])
+      }
     }
-
-    hasher.digest()
   }
 
   fn render_mask(self, paths: &[PathCommand], stroke: Option<&Stroke>) -> CoverageMask {
@@ -123,9 +129,13 @@ fn draw_mask_with_cache(
     return;
   }
 
-  let mask = cached_glyph_mask(canvas.glyphs(), glyph_signature, paths, transform, stroke);
-
-  canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
+  canvas.draw_cached_mask(
+    bucket.mask_key(glyph_signature, stroke),
+    bucket.offset,
+    color,
+    BlendMode::Normal,
+    || bucket.render_mask(paths, stroke),
+  );
 }
 
 /// The glyph cache's mask of `paths` drawn under `transform`, placed where the canvas draws it.
