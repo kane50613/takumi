@@ -712,6 +712,38 @@ fn overlay_gradient_tile_with_fast_path<T>(
   overlay_gradient_tile(pixmap, gradient, offset, mode, combined_mask);
 }
 
+struct RadialDx2Stepper {
+  dx2: f32,
+  dx2_step: f32,
+  dx2_step_delta: f32,
+}
+
+impl RadialDx2Stepper {
+  #[inline(always)]
+  fn new(gradient: &RadialGradientTile, src_x_start: u32) -> Self {
+    let dx = (src_x_start as f32 + 0.5 - gradient.cx) * gradient.inv_radius_x;
+    let dx_step = gradient.inv_radius_x;
+    Self {
+      dx2: dx * dx,
+      dx2_step: 2.0 * dx * dx_step + dx_step * dx_step,
+      dx2_step_delta: 2.0 * dx_step * dx_step,
+    }
+  }
+
+  #[inline(always)]
+  fn next(&mut self) -> f32 {
+    let value = self.dx2;
+    self.dx2 += self.dx2_step;
+    self.dx2_step += self.dx2_step_delta;
+    value
+  }
+
+  #[inline(always)]
+  fn next4(&mut self) -> [f32; 4] {
+    [self.next(), self.next(), self.next(), self.next()]
+  }
+}
+
 #[inline(always)]
 fn fill_radial_row_undithered(
   gradient: &RadialGradientTile,
@@ -743,17 +775,11 @@ fn fill_radial_row_undithered(
     let center = &mut out[left_pixels..left_pixels + center_pixels];
     let dy = (src_y as f32 + 0.5 - gradient.cy) * gradient.inv_radius_y;
     let dy2 = dy * dy;
+    let mut stepper = RadialDx2Stepper::new(gradient, active_x_start);
     let (chunks, tail) = center.as_chunks_mut::<4>();
-    let mut x = active_x_start as f32 + 0.5;
     for chunk in chunks {
-      let dx = [
-        (x - gradient.cx) * gradient.inv_radius_x,
-        (x + 1.0 - gradient.cx) * gradient.inv_radius_x,
-        (x + 2.0 - gradient.cx) * gradient.inv_radius_x,
-        (x + 3.0 - gradient.cx) * gradient.inv_radius_x,
-      ];
       let [i0, i1, i2, i3] = simd::radial_lut_indices(
-        dx,
+        stepper.next4(),
         dy2,
         gradient.radius_scale,
         gradient.position_to_lut_scale,
@@ -763,11 +789,9 @@ fn fill_radial_row_undithered(
       chunk[1] = lut[i1 as usize];
       chunk[2] = lut[i2 as usize];
       chunk[3] = lut[i3 as usize];
-      x += 4.0;
     }
     for pixel in tail {
-      let dx = (x - gradient.cx) * gradient.inv_radius_x;
-      let dist = (dx * dx + dy2).sqrt() * gradient.radius_scale;
+      let dist = (stepper.next() + dy2).sqrt() * gradient.radius_scale;
       let idx = simd::scalar::lut_index(
         dist,
         gradient.radius_scale,
@@ -775,7 +799,6 @@ fn fill_radial_row_undithered(
         max_index,
       );
       *pixel = lut[idx as usize];
-      x += 1.0;
     }
   }
 
@@ -836,19 +859,13 @@ fn overlay_radial_row(
     let center_row = &mut row[left_pixels..left_pixels + center_pixels];
     let dy = (src_y as f32 + 0.5 - gradient.cy) * gradient.inv_radius_y;
     let dy2 = dy * dy;
+    let mut stepper = RadialDx2Stepper::new(gradient, active_x_start);
 
     if !dither && gradient.fully_opaque {
       let (chunks, tail) = center_row.as_chunks_mut::<4>();
-      let mut x = active_x_start as f32 + 0.5;
       for chunk in chunks {
-        let dx = [
-          (x - gradient.cx) * gradient.inv_radius_x,
-          (x + 1.0 - gradient.cx) * gradient.inv_radius_x,
-          (x + 2.0 - gradient.cx) * gradient.inv_radius_x,
-          (x + 3.0 - gradient.cx) * gradient.inv_radius_x,
-        ];
         let [i0, i1, i2, i3] = simd::radial_lut_indices(
-          dx,
+          stepper.next4(),
           dy2,
           gradient.radius_scale,
           gradient.position_to_lut_scale,
@@ -858,11 +875,9 @@ fn overlay_radial_row(
         chunk[1] = lut[i1 as usize];
         chunk[2] = lut[i2 as usize];
         chunk[3] = lut[i3 as usize];
-        x += 4.0;
       }
       for pixel in tail {
-        let dx = (x - gradient.cx) * gradient.inv_radius_x;
-        let dist = (dx * dx + dy2).sqrt() * gradient.radius_scale;
+        let dist = (stepper.next() + dy2).sqrt() * gradient.radius_scale;
         let idx = simd::scalar::lut_index(
           dist,
           gradient.radius_scale,
@@ -870,24 +885,16 @@ fn overlay_radial_row(
           max_index,
         );
         *pixel = lut[idx as usize];
-        x += 1.0;
       }
     } else if !dither {
       const CHUNK: usize = 64;
       let mut buf = [[0u8; 4]; CHUNK];
-      let mut x = active_x_start as f32 + 0.5;
       for dst_chunk in center_row.chunks_mut(CHUNK) {
         let n = dst_chunk.len();
         let (buf4, buf_tail) = buf[..n].as_chunks_mut::<4>();
         for chunk in buf4 {
-          let dx = [
-            (x - gradient.cx) * gradient.inv_radius_x,
-            (x + 1.0 - gradient.cx) * gradient.inv_radius_x,
-            (x + 2.0 - gradient.cx) * gradient.inv_radius_x,
-            (x + 3.0 - gradient.cx) * gradient.inv_radius_x,
-          ];
           let [i0, i1, i2, i3] = simd::radial_lut_indices(
-            dx,
+            stepper.next4(),
             dy2,
             gradient.radius_scale,
             gradient.position_to_lut_scale,
@@ -897,11 +904,9 @@ fn overlay_radial_row(
           chunk[1] = lut[i1 as usize];
           chunk[2] = lut[i2 as usize];
           chunk[3] = lut[i3 as usize];
-          x += 4.0;
         }
         for slot in buf_tail {
-          let dx = (x - gradient.cx) * gradient.inv_radius_x;
-          let dist = (dx * dx + dy2).sqrt() * gradient.radius_scale;
+          let dist = (stepper.next() + dy2).sqrt() * gradient.radius_scale;
           let idx = simd::scalar::lut_index(
             dist,
             gradient.radius_scale,
@@ -909,7 +914,6 @@ fn overlay_radial_row(
             max_index,
           );
           *slot = lut[idx as usize];
-          x += 1.0;
         }
         simd::composite_over_row(dst_chunk, &buf[..n]);
       }
@@ -917,15 +921,8 @@ fn overlay_radial_row(
       let (chunks, tail) = center_row.as_chunks_mut::<4>();
       let mut x_u = active_x_start;
       for chunk in chunks {
-        let x = x_u as f32 + 0.5;
-        let dx = [
-          (x - gradient.cx) * gradient.inv_radius_x,
-          (x + 1.0 - gradient.cx) * gradient.inv_radius_x,
-          (x + 2.0 - gradient.cx) * gradient.inv_radius_x,
-          (x + 3.0 - gradient.cx) * gradient.inv_radius_x,
-        ];
         let indices = simd::radial_lut_indices(
-          dx,
+          stepper.next4(),
           dy2,
           gradient.radius_scale,
           gradient.position_to_lut_scale,
@@ -945,9 +942,7 @@ fn overlay_radial_row(
         x_u += 4;
       }
       for pixel in tail {
-        let x = x_u as f32 + 0.5;
-        let dx = (x - gradient.cx) * gradient.inv_radius_x;
-        let dist = (dx * dx + dy2).sqrt() * gradient.radius_scale;
+        let dist = (stepper.next() + dy2).sqrt() * gradient.radius_scale;
         let idx = simd::scalar::lut_index(
           dist,
           gradient.radius_scale,

@@ -123,14 +123,14 @@ pub(crate) mod scalar {
 
   #[inline(always)]
   pub(crate) fn radial_lut_indices(
-    dx: [f32; 4],
+    dx2: [f32; 4],
     dy2: f32,
     radius_scale: f32,
     scale: f32,
     max_index: u32,
   ) -> [u32; 4] {
-    dx.map(|dx| {
-      let distance = (dx * dx + dy2).sqrt() * radius_scale;
+    dx2.map(|dx2| {
+      let distance = (dx2 + dy2).sqrt() * radius_scale;
       lut_index(distance, radius_scale, scale, max_index)
     })
   }
@@ -362,7 +362,7 @@ pub(crate) mod neon {
 
   #[inline(always)]
   pub(crate) fn radial_lut_indices(
-    dx: [f32; 4],
+    dx2: [f32; 4],
     dy2: f32,
     radius_scale: f32,
     scale: f32,
@@ -370,11 +370,8 @@ pub(crate) mod neon {
   ) -> [u32; 4] {
     // SAFETY: NEON is baseline on aarch64; loads and stores use owned arrays.
     unsafe {
-      let vdx = vld1q_f32(dx.as_ptr());
-      let dist = vmulq_n_f32(
-        vsqrtq_f32(vaddq_f32(vmulq_f32(vdx, vdx), vdupq_n_f32(dy2))),
-        radius_scale,
-      );
+      let vdx2 = vld1q_f32(dx2.as_ptr());
+      let dist = vmulq_n_f32(vsqrtq_f32(vaddq_f32(vdx2, vdupq_n_f32(dy2))), radius_scale);
       let position = vminq_f32(vmaxq_f32(dist, vdupq_n_f32(0.0)), vdupq_n_f32(radius_scale));
       let rounded = vrndaq_f32(vmulq_n_f32(position, scale));
       let indices = vminq_u32(vcvtq_u32_f32(rounded), vdupq_n_u32(max_index));
@@ -816,7 +813,7 @@ pub(crate) mod simd128 {
 
   #[inline(always)]
   pub(crate) fn radial_lut_indices(
-    dx: [f32; 4],
+    dx2: [f32; 4],
     dy2: f32,
     radius_scale: f32,
     scale: f32,
@@ -824,9 +821,9 @@ pub(crate) mod simd128 {
   ) -> [u32; 4] {
     // SAFETY: loads and stores use owned arrays.
     unsafe {
-      let vdx = v128_load(dx.as_ptr() as *const v128);
+      let vdx2 = v128_load(dx2.as_ptr() as *const v128);
       let dist = f32x4_mul(
-        f32x4_sqrt(f32x4_add(f32x4_mul(vdx, vdx), f32x4_splat(dy2))),
+        f32x4_sqrt(f32x4_add(vdx2, f32x4_splat(dy2))),
         f32x4_splat(radius_scale),
       );
       let mut arr = [0.0f32; 4];
@@ -903,7 +900,7 @@ pub(crate) mod sse2 {
 
   #[inline(always)]
   pub(crate) fn radial_lut_indices(
-    dx: [f32; 4],
+    dx2: [f32; 4],
     dy2: f32,
     radius_scale: f32,
     scale: f32,
@@ -911,9 +908,9 @@ pub(crate) mod sse2 {
   ) -> [u32; 4] {
     // SAFETY: SSE2 is baseline on x86_64; loads and stores use owned arrays.
     unsafe {
-      let vdx = _mm_loadu_ps(dx.as_ptr());
+      let vdx2 = _mm_loadu_ps(dx2.as_ptr());
       let dist = _mm_mul_ps(
-        _mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(vdx, vdx), _mm_set1_ps(dy2))),
+        _mm_sqrt_ps(_mm_add_ps(vdx2, _mm_set1_ps(dy2))),
         _mm_set1_ps(radius_scale),
       );
       let mut arr = [0.0f32; 4];
@@ -1219,11 +1216,16 @@ mod tests {
       let dy2 = dy * dy;
       for step in -20..20 {
         let base = step as f32 * 0.13;
-        let dx = [base, base + 0.05, base + 0.1, base + 0.15];
+        let dx2 = [
+          base * base,
+          (base + 0.05) * (base + 0.05),
+          (base + 0.1) * (base + 0.1),
+          (base + 0.15) * (base + 0.15),
+        ];
         assert_eq!(
-          baseline::radial_lut_indices(dx, dy2, 400.0, 1023.0 / 400.0, 1023),
-          scalar::radial_lut_indices(dx, dy2, 400.0, 1023.0 / 400.0, 1023),
-          "radial dy={dy} dx={dx:?}"
+          baseline::radial_lut_indices(dx2, dy2, 400.0, 1023.0 / 400.0, 1023),
+          scalar::radial_lut_indices(dx2, dy2, 400.0, 1023.0 / 400.0, 1023),
+          "radial dy={dy} dx2={dx2:?}"
         );
       }
     }
