@@ -379,8 +379,7 @@ pub(crate) fn intersect_alpha_masks(
     let lhs_row = &lhs[lhs_row_start..lhs_row_start + width];
     let rhs_row = &rhs[rhs_row_start..rhs_row_start + width];
 
-    mask_row.copy_from_slice(lhs_row);
-    simd::intersect_bytes(mask_row, rhs_row);
+    simd::intersect_bytes_into(mask_row, lhs_row, rhs_row);
   }
 
   Some(CoverageMask {

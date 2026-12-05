@@ -7,14 +7,17 @@ use takumi_core::geometry::{Point, Size};
 
 use super::{
   MASK_RUN, MaskSamplingOptions, MaskView, PaintSource, SamplingFootprint,
-  blit::{OverlayBounds, apply_mask_row, blend_row_masked, composite_run_over},
+  blit::{OverlayBounds, apply_mask_row, blend_row_masked},
   mask::MaskRow,
   paint_source::{ResolvedSource, RowScratch, RowSource, ScaledRows, interpolate_with_footprint},
   whole_pixel_translation,
 };
 use crate::{
   Placement,
-  blend::{blend_premultiplied_pixel, blend_premultiplied_row_slow, scale_premultiplied_pixel},
+  blend::{
+    blend_premultiplied_pixel, blend_premultiplied_row_slow, composite_premultiplied_over,
+    scale_premultiplied_pixel,
+  },
   simd,
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
@@ -145,40 +148,47 @@ fn constant_normal(pixels: &mut [[u8; 4]], mask: &[u8], color: [u8; 4], region: 
     let (dst_runs, dst_tail) = dst.as_chunks_mut::<MASK_RUN>();
     let (mask_runs, mask_tail) = mask_row.as_chunks::<MASK_RUN>();
 
-    for (dst, mask) in dst_runs.iter_mut().zip(mask_runs) {
-      match u64::from_ne_bytes(*mask) {
-        0 => {}
-        u64::MAX if color[3] == u8::MAX => dst.fill(color),
-        u64::MAX => constant_full_over(dst, color),
-        _ => constant_over(dst, mask, color),
+    let mut i = 0;
+    let n = mask_runs.len();
+    while i < n {
+      match u64::from_ne_bytes(mask_runs[i]) {
+        0 => {
+          i += 1;
+        }
+        u64::MAX => {
+          let start = i;
+          i += 1;
+          while i < n && u64::from_ne_bytes(mask_runs[i]) == u64::MAX {
+            i += 1;
+          }
+          let span = dst_runs[start..i].as_flattened_mut();
+          if color[3] == u8::MAX {
+            span.fill(color);
+          } else {
+            simd::blend_repeated_premultiplied(span, color);
+          }
+        }
+        _ => {
+          simd::constant_run_over(&mut dst_runs[i], &mask_runs[i], color);
+          i += 1;
+        }
       }
     }
-    constant_over(dst_tail, mask_tail, color);
+    if !dst_tail.is_empty() {
+      constant_over_tail(dst_tail, mask_tail, color);
+    }
   }
 }
 
-/// `color` over a run of `dst` it covers whole, [`constant_over`] without scaling by a full mask.
+/// `color` scaled by `mask` over `dst` for tails shorter than [`MASK_RUN`], skipping zero alphas
+/// without spilling through a stack buffer.
 #[inline(always)]
-fn constant_full_over(dst: &mut [[u8; 4]; MASK_RUN], color: [u8; 4]) {
-  simd::composite_over_row(dst, &[color; MASK_RUN]);
-}
-
-/// `color` scaled by `mask` over `dst`, both at most a [`MASK_RUN`] long.
-#[inline(always)]
-fn constant_over(dst: &mut [[u8; 4]], mask: &[u8], color: [u8; 4]) {
-  if let (Ok(run), Ok(alphas)) = (
-    <&mut [[u8; 4]; MASK_RUN]>::try_from(&mut *dst),
-    <&[u8; MASK_RUN]>::try_from(mask),
-  ) {
-    return simd::constant_run_over(run, alphas, color);
+fn constant_over_tail(dst: &mut [[u8; 4]], mask: &[u8], color: [u8; 4]) {
+  for (dst, &alpha) in dst.iter_mut().zip(mask) {
+    if alpha != 0 {
+      composite_premultiplied_over(dst, scale_premultiplied_pixel(color, alpha));
+    }
   }
-
-  composite_run_over(
-    dst,
-    mask
-      .iter()
-      .map(|&alpha| scale_premultiplied_pixel(color, alpha)),
-  );
 }
 
 /// [`constant_general`]'s normal-mode source-over under `clip`, a run of pixels at a time.
@@ -191,6 +201,9 @@ fn constant_clipped(
 ) {
   for dest_y in region.bounds.y_min..region.bounds.y_max {
     let (first, clip_row) = clip.row(dest_y, region.bounds.x_min).covered(region.span());
+    if clip_row.is_empty() {
+      continue;
+    }
     let dst = &mut pixels[region.dst_row(dest_y)][first..][..clip_row.len()];
     let mask_row = &mask[region.mask_row(dest_y)][first..][..clip_row.len()];
     let (dst_runs, dst_tail) = dst.as_chunks_mut::<MASK_RUN>();
@@ -201,25 +214,27 @@ fn constant_clipped(
       match (u64::from_ne_bytes(*mask), u64::from_ne_bytes(*clip)) {
         (0, _) | (_, 0) => {}
         (u64::MAX, u64::MAX) if color[3] == u8::MAX => dst.fill(color),
-        (u64::MAX, u64::MAX) => constant_full_over(dst, color),
+        (u64::MAX, u64::MAX) => simd::blend_repeated_premultiplied(dst, color),
         (_, u64::MAX) => simd::constant_run_over(dst, mask, color),
         (u64::MAX, _) => simd::constant_run_over(dst, clip, color),
         _ => simd::constant_clipped_run_over(dst, mask, clip, color),
       }
     }
-    constant_clipped_over(dst_tail, mask_tail, clip_tail, color);
+    if !dst_tail.is_empty() {
+      constant_clipped_over_tail(dst_tail, mask_tail, clip_tail, color);
+    }
   }
 }
 
-/// `color` scaled by `mask`, then by `clip`, over `dst`, all at most a [`MASK_RUN`] long.
+/// `color` scaled by `mask`, then by `clip`, over `dst` for tails shorter than [`MASK_RUN`].
 #[inline(always)]
-fn constant_clipped_over(dst: &mut [[u8; 4]], mask: &[u8], clip: &[u8], color: [u8; 4]) {
-  composite_run_over(
-    dst,
-    mask.iter().zip(clip).map(|(&alpha, &clip)| {
-      scale_premultiplied_pixel(scale_premultiplied_pixel(color, alpha), clip)
-    }),
-  );
+fn constant_clipped_over_tail(dst: &mut [[u8; 4]], mask: &[u8], clip: &[u8], color: [u8; 4]) {
+  for ((dst, &alpha), &clip_alpha) in dst.iter_mut().zip(mask).zip(clip) {
+    if alpha != 0 && clip_alpha != 0 {
+      let scaled = scale_premultiplied_pixel(scale_premultiplied_pixel(color, alpha), clip_alpha);
+      composite_premultiplied_over(dst, scaled);
+    }
+  }
 }
 
 #[inline]

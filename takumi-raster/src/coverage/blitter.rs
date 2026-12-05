@@ -302,7 +302,7 @@ pub(super) fn safely_add_alpha(alpha: &mut u8, delta: u8) {
 pub(super) struct MaskBlitter {
   bounds: IntBounds,
   /// One spare byte at either end takes the writes precision error puts one pixel outside.
-  storage: Vec<u8>,
+  storage: [u8; Self::MAX_STORAGE as usize + 2],
 }
 
 impl MaskBlitter {
@@ -322,7 +322,7 @@ impl MaskBlitter {
   pub(super) fn new(bounds: IntBounds) -> Self {
     Self {
       bounds,
-      storage: vec![0; (bounds.width() * bounds.height()) as usize + 2],
+      storage: [0; Self::MAX_STORAGE as usize + 2],
     }
   }
 
@@ -482,6 +482,7 @@ impl RunBlitter {
 }
 
 /// `AdditiveBlitter`: where partial coverage accumulates before it reaches the mask.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Additive {
   Mask(MaskBlitter),
   Runs(RunBlitter),

@@ -128,29 +128,37 @@ pub(crate) fn apply_mask_row(
 }
 
 fn blit_sampled_paint_source_translation(
-  pixmap: &mut PixmapMut<'_>,
+  target: &mut DrawTarget,
   source: PaintSource<'_>,
   size: Size<u32>,
   offset: Point<f32>,
   sampling: SamplingOptions,
   mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) {
+) -> bool {
   if sampling.logical_to_source.is_identity()
     && size.width == source.width()
     && size.height == source.height()
   {
-    blit_paint_source_translation(pixmap, source, offset, mode, combined_mask);
-    return;
+    return blit_paint_source_translation_inner(
+      target.pixmap,
+      source,
+      offset,
+      mode,
+      target.combined_mask,
+      target.clear_dst,
+    );
   }
 
-  let canvas_width = pixmap.width();
-  let Some(bounds) = OverlayBounds::new(Size::new(canvas_width, pixmap.height()), offset, size)
-  else {
-    return;
+  let canvas_width = target.pixmap.width();
+  let Some(bounds) = OverlayBounds::new(
+    Size::new(canvas_width, target.pixmap.height()),
+    offset,
+    size,
+  ) else {
+    return false;
   };
 
-  let pixels = pixmap.pixels_mut();
+  let pixels = target.pixmap.pixels_mut();
   let resolved = source.resolve();
 
   if let Some(rows) = ScaledRows::new(
@@ -165,13 +173,13 @@ fn blit_sampled_paint_source_translation(
       canvas_width,
       bounds,
       mode,
-      combined_mask,
+      target.combined_mask,
       |src_y, _, scratch, row| {
         rows.fill_with_scratch(src_y as f32 + 0.5, scratch, row);
       },
     );
 
-    return;
+    return false;
   }
 
   PixelSampler {
@@ -179,7 +187,7 @@ fn blit_sampled_paint_source_translation(
     transform: sampling.logical_to_source,
     algorithm: sampling.algorithm,
     mode,
-    combined_mask,
+    combined_mask: target.combined_mask,
   }
   .sample_into(
     pixels,
@@ -193,6 +201,7 @@ fn blit_sampled_paint_source_translation(
     },
     |_, _| u8::MAX,
   );
+  false
 }
 
 /// Blends `bounds` row by row in parallel when large enough, giving each worker thread its own
@@ -315,8 +324,9 @@ pub(super) fn blit_rows(
   }
 }
 
-/// `row` blended over `dst` in `mode` under `alphas`, a [`MASK_RUN`] at a time: a clear run
-/// skips, an opaque run blends unscaled, and only the rest scale by their alphas.
+/// `row` blended over `dst` in `mode` under `alphas`, a [`MASK_RUN`] at a time: clear runs skip,
+/// contiguous opaque runs coalesce into a single unmasked `blend_row` call so wide interior spans
+/// hit the 16-pixel SIMD fast path, and only partial runs scale by their alphas.
 pub(crate) fn blend_row_masked(
   dst: &mut [[u8; 4]],
   row: &[[u8; 4]],
@@ -327,14 +337,34 @@ pub(crate) fn blend_row_masked(
   let (row_runs, row_tail) = row.as_chunks::<MASK_RUN>();
   let (alpha_runs, alpha_tail) = alphas.as_chunks::<MASK_RUN>();
 
-  for ((dst, row), alphas) in dst_runs.iter_mut().zip(row_runs).zip(alpha_runs) {
-    match u64::from_ne_bytes(*alphas) {
-      0 => {}
-      u64::MAX => blend_row(dst, row, mode),
-      _ => blend_masked(dst, row, alphas, mode),
+  let mut i = 0;
+  let n = alpha_runs.len();
+  while i < n {
+    match u64::from_ne_bytes(alpha_runs[i]) {
+      0 => {
+        i += 1;
+      }
+      u64::MAX => {
+        let start = i;
+        i += 1;
+        while i < n && u64::from_ne_bytes(alpha_runs[i]) == u64::MAX {
+          i += 1;
+        }
+        blend_row(
+          dst_runs[start..i].as_flattened_mut(),
+          row_runs[start..i].as_flattened(),
+          mode,
+        );
+      }
+      _ => {
+        blend_masked(&mut dst_runs[i], &row_runs[i], &alpha_runs[i], mode);
+        i += 1;
+      }
     }
   }
-  blend_masked(dst_tail, row_tail, alpha_tail, mode);
+  if !dst_tail.is_empty() {
+    blend_masked(dst_tail, row_tail, alpha_tail, mode);
+  }
 }
 
 fn blend_masked(dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8], mode: BlendMode) {
@@ -401,8 +431,21 @@ pub(crate) fn blit_paint_source_translation(
   mode: BlendMode,
   combined_mask: Option<MaskView<'_>>,
 ) {
+  blit_paint_source_translation_inner(pixmap, source, offset, mode, combined_mask, false);
+}
+
+/// Like [`blit_paint_source_translation`], additionally knowing whether `pixmap` is currently all
+/// zeroes (`clear_dst`) and returning whether the operation filled the entire pixmap opaquely.
+pub(super) fn blit_paint_source_translation_inner(
+  pixmap: &mut PixmapMut<'_>,
+  source: PaintSource<'_>,
+  offset: Point<f32>,
+  mode: BlendMode,
+  combined_mask: Option<MaskView<'_>>,
+  clear_dst: bool,
+) -> bool {
   if let Some(color) = source.premultiplied_constant() {
-    blit_solid_translation(
+    return blit_solid_translation(
       pixmap,
       source.width(),
       source.height(),
@@ -411,16 +454,16 @@ pub(crate) fn blit_paint_source_translation(
       mode,
       combined_mask,
     );
-    return;
   }
 
   let canvas_width = pixmap.width();
+  let canvas_height = pixmap.height();
   let Some(bounds) = OverlayBounds::new(
-    Size::new(canvas_width, pixmap.height()),
+    Size::new(canvas_width, canvas_height),
     offset,
     Size::new(source.width(), source.height()),
   ) else {
-    return;
+    return false;
   };
 
   let pixels = pixmap.pixels_mut();
@@ -443,6 +486,12 @@ pub(crate) fn blit_paint_source_translation(
       let y_end = bounds.y_max as usize;
 
       if mode == BlendMode::Normal {
+        let composite_row: fn(&mut [[u8; 4]], &[[u8; 4]]) = if clear_dst {
+          simd::composite_over_clear_row
+        } else {
+          simd::composite_over_row
+        };
+
         #[cfg(feature = "rayon")]
         if copy_width * height >= 1_048_576 && height >= 32 {
           const BAND_ROWS: usize = 32;
@@ -455,19 +504,19 @@ pub(crate) fn blit_paint_source_translation(
                 let dest_y = band_y + dy as i32;
                 let src_start =
                   (dest_y - bounds.offset_y) as usize * source_width + x_start as usize;
-                simd::composite_over_row(
+                composite_row(
                   &mut dst_row[bounds.x_min as usize..bounds.x_min as usize + copy_width],
                   &source_pixels[src_start..src_start + copy_width],
                 );
               }
             });
-          return;
+          return false;
         }
 
         for dest_y in bounds.y_min..bounds.y_max {
           let src_start = (dest_y - bounds.offset_y) as usize * source_width + x_start as usize;
           let dst_start = (dest_y as u32 * canvas_width + bounds.x_min as u32) as usize;
-          simd::composite_over_row(
+          composite_row(
             &mut pixels[dst_start..dst_start + copy_width],
             &source_pixels[src_start..src_start + copy_width],
           );
@@ -489,7 +538,7 @@ pub(crate) fn blit_paint_source_translation(
       let source_width = source.width() as usize;
       let copy_width = (bounds.x_max - bounds.x_min) as usize;
       let Some(mask_view) = combined_mask else {
-        return;
+        return false;
       };
       for dest_y in bounds.y_min..bounds.y_max {
         let mask_row = mask_view.row(dest_y, bounds.x_min);
@@ -517,6 +566,7 @@ pub(crate) fn blit_paint_source_translation(
       |src_y, _, scratch, row| rows.fill_with_scratch(src_y, scratch, row),
     ),
   }
+  false
 }
 
 /// Composites `source` at `offset` and `opacity` as Skia's 8-bit pipeline draws an image under a
@@ -588,24 +638,33 @@ fn blit_solid_translation(
   offset: Point<f32>,
   mode: BlendMode,
   combined_mask: Option<MaskView<'_>>,
-) {
+) -> bool {
   if color[3] == 0 {
-    return;
+    return false;
   }
 
   let canvas_width = pixmap.width();
+  let canvas_height = pixmap.height();
   let Some(bounds) = OverlayBounds::new(
-    Size::new(canvas_width, pixmap.height()),
+    Size::new(canvas_width, canvas_height),
     offset,
     Size::new(source_width, source_height),
   ) else {
-    return;
+    return false;
   };
 
   let pixels = pixmap.pixels_mut();
 
   if mode == BlendMode::Normal && combined_mask.is_none() {
+    let covers_all = bounds.x_min == 0
+      && bounds.y_min == 0
+      && bounds.x_max == canvas_width as i32
+      && bounds.y_max == canvas_height as i32;
     if color[3] == u8::MAX {
+      if covers_all {
+        pixels.fill(color);
+        return true;
+      }
       for dest_y in bounds.y_min..bounds.y_max {
         let row_start = dest_y as usize * canvas_width as usize;
         pixels[row_start + bounds.x_min as usize..row_start + bounds.x_max as usize].fill(color);
@@ -618,7 +677,7 @@ fn blit_solid_translation(
         simd::blend_repeated_premultiplied(row, premul);
       }
     }
-    return;
+    return false;
   }
 
   blit_rows(
@@ -629,6 +688,7 @@ fn blit_solid_translation(
     combined_mask,
     |_, span, row| row[span].fill(color),
   );
+  false
 }
 
 pub(crate) fn draw_mask(
@@ -670,13 +730,16 @@ pub(crate) fn overlay_image<'a, I: Into<PaintSource<'a>>>(
   };
 
   if let Some(offset) = options.whole_pixel_translation() {
-    blit_paint_source_translation(
+    if blit_paint_source_translation_inner(
       target.pixmap,
       image,
       offset,
       options.mode,
       target.combined_mask,
-    );
+      target.clear_dst,
+    ) {
+      target.became_opaque = true;
+    }
     return;
   }
 
@@ -825,15 +888,9 @@ pub(crate) fn overlay_sampled_paint_source(
 ) {
   // A whole-pixel translation copies row spans directly.
   if let Some(offset) = options.whole_pixel_translation() {
-    blit_sampled_paint_source_translation(
-      target.pixmap,
-      source,
-      size,
-      offset,
-      sampling,
-      options.mode,
-      target.combined_mask,
-    );
+    if blit_sampled_paint_source_translation(target, source, size, offset, sampling, options.mode) {
+      target.became_opaque = true;
+    }
     return;
   }
 

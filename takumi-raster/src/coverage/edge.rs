@@ -112,27 +112,10 @@ const fn snap_y(y: Fixed) -> Fixed {
 /// `kInverseTableSize` in `SkAnalyticEdge.cpp`.
 const INVERSE_TABLE_SIZE: i32 = 1024;
 
-/// Precomputed `(1 << 22) / i` for `1..1024`, eliminating integer division on every edge slope.
-const INVERSE_TABLE: [Fixed; INVERSE_TABLE_SIZE as usize] = {
-  let mut table = [0; INVERSE_TABLE_SIZE as usize];
-  let mut i = 1usize;
-  while i < INVERSE_TABLE_SIZE as usize {
-    table[i] = (1 << 22) / i as i32;
-    i += 1;
-  }
-  table
-};
-
 /// `quick_inverse` in `SkAnalyticEdge.cpp`, whose table holds `(1 << 22) / x` truncated.
 #[inline(always)]
 const fn quick_inverse(x: FDot6) -> Fixed {
-  let abs_x = x.abs();
-  if abs_x < INVERSE_TABLE_SIZE {
-    let inv = INVERSE_TABLE[abs_x as usize];
-    if x < 0 { -inv } else { inv }
-  } else {
-    (1 << 22) / x
-  }
+  if x == 0 { 0 } else { (1 << 22) / x }
 }
 
 /// `quick_div` in `SkAnalyticEdge.cpp`.

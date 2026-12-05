@@ -202,6 +202,16 @@ impl PathBuilder {
     }
   }
 
+  /// An empty builder pre-allocated for `verbs` verbs and `points` points.
+  pub fn with_capacity(verbs: usize, points: usize) -> Self {
+    Self {
+      verbs: Vec::with_capacity(verbs),
+      points: Vec::with_capacity(points),
+      last_move_to_index: 0,
+      move_to_required: true,
+    }
+  }
+
   /// Whether nothing has been added.
   pub fn is_empty(&self) -> bool {
     self.verbs.is_empty()

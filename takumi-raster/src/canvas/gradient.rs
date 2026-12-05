@@ -33,6 +33,40 @@ const PARALLEL_LINEAR_GRADIENT_PIXELS: usize = 2_097_152;
 #[cfg(feature = "rayon")]
 const GRADIENT_BAND_ROWS: usize = 32;
 
+/// Whether `tile` at `offset` is a fully-opaque gradient that covers the whole `canvas` with no
+/// transparent stops.
+pub(super) fn gradient_covers_canvas_opaquely(
+  tile: &BackgroundTile,
+  offset: Point<f32>,
+  canvas: Size<u32>,
+) -> bool {
+  let (fully_opaque, tile_size) = match tile {
+    BackgroundTile::Linear(g) => (
+      g.fully_opaque && !g.lut.colors().is_empty(),
+      Size::new(g.width(), g.height()),
+    ),
+    BackgroundTile::Radial(g) => (
+      g.fully_opaque && !g.lut.colors().is_empty(),
+      Size::new(g.width(), g.height()),
+    ),
+    BackgroundTile::Conic(g) => (
+      g.fully_opaque && !g.lut.colors().is_empty(),
+      Size::new(g.width(), g.height()),
+    ),
+    _ => return false,
+  };
+  if !fully_opaque {
+    return false;
+  }
+
+  OverlayBounds::new(canvas, offset, tile_size).is_some_and(|b| {
+    b.x_min == 0
+      && b.y_min == 0
+      && b.x_max == canvas.width as i32
+      && b.y_max == canvas.height as i32
+  })
+}
+
 /// Overlays a gradient-shaped [`BackgroundTile`] at a plain translation, reporting whether the tile
 /// was one. Non-gradient tiles are left for the caller's generic overlay path.
 pub(crate) fn try_overlay_gradient_tile(
@@ -1538,10 +1572,9 @@ mod tests {
     let mut canvas = Canvas::new(canvas_size);
     let mut reference = Bitmap::from_pixel(canvas_size.width, canvas_size.height, [0, 0, 0, 0]);
 
-    {
-      let mut pixmap = canvas.image.as_mut();
-      overlay(&mut pixmap, tile, offset);
-    }
+    canvas.with_pixmap(|pixmap| {
+      overlay(&mut pixmap.as_mut(), tile, offset);
+    });
 
     overlay_area_reference(
       &mut reference,

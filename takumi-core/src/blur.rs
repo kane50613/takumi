@@ -111,6 +111,77 @@ pub fn blur_rgba_region(
   blur_region(source, source_at, image, region, sigma)
 }
 
+/// Blurs `region` from `canvas` (with row stride `canvas_width`) as if `region` were grown by
+/// `padding` pixels on every side by mirroring its own pixels across its edges, without allocating
+/// the padded intermediate buffer.
+#[inline]
+pub fn blur_rgba_mirrored_region(
+  canvas: &[[u8; 4]],
+  canvas_width: usize,
+  region: Placement,
+  padding: u32,
+  sigma: f32,
+) -> Vec<[u8; 4]> {
+  let sigma = if sigma > MAX_IMAGE_FILTER_SIGMA {
+    MAX_IMAGE_FILTER_SIGMA
+  } else {
+    sigma
+  };
+  let mut pixels = vec![[0u8; 4]; region.width as usize * region.height as usize];
+  if region.width == 0 || region.height == 0 || region.left < 0 || region.top < 0 {
+    return pixels;
+  }
+
+  let Some(padded_width) = region.width.checked_add(padding.saturating_mul(2)) else {
+    return pixels;
+  };
+  let Some(padded_height) = region.height.checked_add(padding.saturating_mul(2)) else {
+    return pixels;
+  };
+  let start_offset = region.top as usize * canvas_width + region.left as usize;
+  let last_row_end = (region.top as usize + region.height as usize - 1) * canvas_width
+    + region.left as usize
+    + region.width as usize;
+  if last_row_end > canvas.len() {
+    return pixels;
+  }
+
+  let virtual_spans = [
+    Span(0, i64::from(padded_width)),
+    Span(0, i64::from(padded_height)),
+  ];
+  let target = [
+    Span(
+      i64::from(padding),
+      i64::from(padding) + i64::from(region.width),
+    ),
+    Span(
+      i64::from(padding),
+      i64::from(padding) + i64::from(region.height),
+    ),
+  ];
+  let reach = reach(sigma).ceil() as i64;
+  let footprint = intersect(virtual_spans, target.map(|span| span.grow(reach)));
+  if footprint.iter().any(|span| span.is_empty()) {
+    return pixels;
+  }
+
+  let source = Image {
+    pixels: &canvas[start_offset..],
+    spans: footprint,
+    stride: canvas_width,
+    mirror: Some(Mirror {
+      src_width: region.width as usize,
+      src_height: region.height as usize,
+      padding: i64::from(padding),
+    }),
+  };
+  let blur = Blur::new(Point { x: sigma, y: sigma }, source.spans, target);
+
+  blur.run(source, &mut pixels, target);
+  pixels
+}
+
 #[inline(always)]
 fn blur_region<const N: usize>(
   source_pixels: &[[u8; N]],
@@ -167,12 +238,33 @@ fn blur_in_place<const N: usize>(
   blur.run_in_place(pixels, rect);
 }
 
+/// Virtual mirror-padded geometry over a source region inside a larger pixel slice.
+#[derive(Clone, Copy)]
+struct Mirror {
+  src_width: usize,
+  src_height: usize,
+  padding: i64,
+}
+
+#[inline(always)]
+fn mirror_coord(index: i64, padding: i64, size: usize) -> usize {
+  let period = size as i64 * 2;
+  let offset = (index - padding).rem_euclid(period);
+
+  (if offset >= size as i64 {
+    period - 1 - offset
+  } else {
+    offset
+  }) as usize
+}
+
 /// Pixels of `N` channels on a rectangle, row by row, `stride` pixels apart.
 #[derive(Clone, Copy)]
 struct Image<'a, const N: usize> {
   pixels: &'a [[u8; N]],
   spans: [Span; 2],
   stride: usize,
+  mirror: Option<Mirror>,
 }
 
 impl<'a, const N: usize> Image<'a, N> {
@@ -182,6 +274,7 @@ impl<'a, const N: usize> Image<'a, N> {
       pixels,
       spans,
       stride: spans[0].len(),
+      mirror: None,
     }
   }
 
@@ -200,17 +293,25 @@ impl<'a, const N: usize> Image<'a, N> {
       pixels: &self.pixels[offset..],
       spans,
       stride: self.stride,
+      mirror: None,
     })
   }
 
-  /// Row `y`, if the image has it.
+  /// Row `y`, if the image has it. For a mirrored image, returns the underlying unmirrored
+  /// source row (`src_width` pixels long).
   fn row(&self, y: i64) -> Option<&'a [[u8; N]]> {
     let [x, rows] = self.spans;
 
-    rows.contains(y).then(|| {
-      let start = (y - rows.0) as usize * self.stride;
-
-      &self.pixels[start..start + x.len()]
+    rows.contains(y).then(|| match self.mirror {
+      Some(m) => {
+        let src_y = mirror_coord(y, m.padding, m.src_height);
+        let start = src_y * self.stride;
+        &self.pixels[start..start + m.src_width]
+      }
+      None => {
+        let start = (y - rows.0) as usize * self.stride;
+        &self.pixels[start..start + x.len()]
+      }
     })
   }
 
@@ -220,6 +321,24 @@ impl<'a, const N: usize> Image<'a, N> {
 
     target.fill([0; N]);
     if overlap.is_empty() {
+      return;
+    }
+
+    if let Some(m) = self.mirror {
+      let columns: Vec<usize> = (overlap.0..overlap.1)
+        .map(|col| mirror_coord(col, m.padding, m.src_width))
+        .collect();
+      let dst_start = (overlap.0 - rect[0].0) as usize;
+      for (y, out) in (rect[1].0..).zip(target.chunks_exact_mut(rect[0].len())) {
+        if let Some(row) = self.row(y) {
+          for (dst, &src_col) in out[dst_start..dst_start + columns.len()]
+            .iter_mut()
+            .zip(&columns)
+          {
+            *dst = row[src_col];
+          }
+        }
+      }
       return;
     }
 
@@ -330,9 +449,13 @@ impl Blur {
 
     for pass in rest {
       let mut next = mem::take(&mut spare);
+      let needed = pass.spans[0].len() * pass.spans[1].len();
 
-      next.clear();
-      next.resize(pass.spans[0].len() * pass.spans[1].len(), [0; N]);
+      if next.len() > needed {
+        next.truncate(needed);
+      } else if next.len() < needed {
+        next.resize(needed, [0; N]);
+      }
       pass.fill(
         Image::new(&current.0, current.1),
         weights,
@@ -363,9 +486,13 @@ impl Blur {
 
     for pass in passes {
       let mut plane = mem::take(&mut spare);
+      let needed = pass.spans[0].len() * pass.spans[1].len();
 
-      plane.clear();
-      plane.resize(pass.spans[0].len() * pass.spans[1].len(), [0; N]);
+      if plane.len() > needed {
+        plane.truncate(needed);
+      } else if plane.len() < needed {
+        plane.resize(needed, [0; N]);
+      }
 
       let input = current
         .as_ref()
@@ -412,20 +539,46 @@ impl Pass {
 
     let columns = (x.0 - rect[0].0) as usize..(x.1 - rect[0].0) as usize;
     let parallel = out.len() * N >= PARALLEL_CHANNELS;
+    let fuse_double = self.ops[1] == Op::Double;
 
-    if !parallel {
-      let mut rows = Rows::new(input, self.ops, weights, x);
+    let fill_band = |rows: &mut Rows<'_, N>, top: i64, pixels: &mut [[u8; N]]| {
+      let row_count = pixels.len() / width;
+      let mut idx = 0;
 
-      for (row_y, row) in (rect[1].0..).zip(out.chunks_exact_mut(width)) {
+      while idx < row_count {
+        let row_y = top + idx as i64;
         if x.is_empty() || !y.contains(row_y) {
-          row.fill([0; N]);
+          pixels[idx * width..(idx + 1) * width].fill([0; N]);
+          idx += 1;
           continue;
         }
 
+        if fuse_double && row_y.rem_euclid(2) == 0 && idx + 1 < row_count && y.contains(row_y + 1) {
+          let (even_row, odd_row) = pixels[idx * width..(idx + 2) * width].split_at_mut(width);
+          even_row[..columns.start].fill([0; N]);
+          odd_row[..columns.start].fill([0; N]);
+          rows.row_double_pair(
+            row_y,
+            &mut even_row[columns.clone()],
+            &mut odd_row[columns.clone()],
+          );
+          even_row[columns.end..].fill([0; N]);
+          odd_row[columns.end..].fill([0; N]);
+          idx += 2;
+          continue;
+        }
+
+        let row = &mut pixels[idx * width..(idx + 1) * width];
         row[..columns.start].fill([0; N]);
         rows.row(row_y, &mut row[columns.clone()]);
         row[columns.end..].fill([0; N]);
+        idx += 1;
       }
+    };
+
+    if !parallel {
+      let mut rows = Rows::new(input, self.ops, weights, x);
+      fill_band(&mut rows, rect[1].0, out);
       return;
     }
 
@@ -435,27 +588,17 @@ impl Pass {
       || Rows::new(input, self.ops, weights, x),
       |rows, (band, pixels)| {
         let top = rect[1].0 + (band * BAND_ROWS) as i64;
-
-        for (row_y, row) in (top..).zip(pixels.chunks_exact_mut(width)) {
-          if x.is_empty() || !y.contains(row_y) {
-            row.fill([0; N]);
-            continue;
-          }
-
-          row[..columns.start].fill([0; N]);
-          rows.row(row_y, &mut row[columns.clone()]);
-          row[columns.end..].fill([0; N]);
-        }
+        fill_band(rows, top, pixels);
       },
     );
   }
 }
 
 /// Rows of a pass a thread computes at once.
-const BAND_ROWS: usize = 32;
+const BAND_ROWS: usize = 64;
 
-/// Smallest pass, in channels, worth spreading across threads; a glyph's shadow mask stays on one.
-const PARALLEL_CHANNELS: usize = 1 << 16;
+/// Smallest pass, in channels, worth spreading across threads; medium shadows stay on one thread.
+const PARALLEL_CHANNELS: usize = 1 << 18;
 
 /// Runs `work` on each item with scratch state from `init`, across threads when `parallel` and
 /// built with `rayon`.
@@ -531,6 +674,19 @@ const GAUSS_FRACTION: u32 = 6;
 /// The most rows a vertical step reads: a Gaussian of variance 4 reaches 6 pixels each way.
 const MAX_TAPS: usize = 13;
 
+/// Precomputed column mapping for a mirrored pass row.
+struct MirrorRowMap {
+  /// Offset inside `padded` where `overlap = reads.intersect(input.spans[0])` begins.
+  overlap_dst: usize,
+  /// Precomputed source columns for the mirrored left wing.
+  left: Vec<usize>,
+  /// Straight-copy range in source row `(src_start, len)`.
+  straight_src: usize,
+  straight_len: usize,
+  /// Precomputed source columns for the mirrored right wing.
+  right: Vec<usize>,
+}
+
 /// A pass's rows: a horizontal step of each input row into 16-bit rows, then a vertical step that
 /// combines them.
 struct Rows<'a, const N: usize> {
@@ -542,11 +698,14 @@ struct Rows<'a, const N: usize> {
   skip: usize,
   /// The input columns that the horizontal step reads.
   reads: Span,
-  /// An input row over `reads`, transparent outside the input.
+  /// Scratch input row over `reads`, allocated only for mirrored passes (non-mirrored passes
+  /// operate zero-copy on interior input slices).
   padded: Vec<[u8; N]>,
+  mirror_map: Option<MirrorRowMap>,
   /// Horizontal results in a ring, with the input row each one holds.
   ring: Vec<Vec<u16>>,
   held: Vec<Option<i64>>,
+  is_zero: Vec<bool>,
   split: Split<N>,
 }
 
@@ -562,6 +721,47 @@ impl<'a, const N: usize> Rows<'a, N> {
     };
     let reads = ops[0].reads(first, end, weights[0]);
     let ring = ops[1].rows(0, weights[1]).1;
+    let (padded, mirror_map) = if let Some(m) = input.mirror {
+      let overlap = reads.intersect(input.spans[0]);
+      let overlap_dst = if overlap.is_empty() {
+        0
+      } else {
+        (overlap.0 - reads.0) as usize
+      };
+      let straight = overlap.intersect(Span(m.padding, m.padding + m.src_width as i64));
+      let left_end = if straight.is_empty() {
+        overlap.1
+      } else {
+        straight.0
+      };
+      let left: Vec<usize> = (overlap.0..left_end)
+        .map(|col| mirror_coord(col, m.padding, m.src_width))
+        .collect();
+      let (straight_src, straight_len, right_start) = if straight.is_empty() {
+        (0, 0, overlap.1)
+      } else {
+        (
+          (straight.0 - m.padding) as usize,
+          straight.len(),
+          straight.1,
+        )
+      };
+      let right: Vec<usize> = (right_start..overlap.1)
+        .map(|col| mirror_coord(col, m.padding, m.src_width))
+        .collect();
+      (
+        vec![[0; N]; reads.len()],
+        Some(MirrorRowMap {
+          overlap_dst,
+          left,
+          straight_src,
+          straight_len,
+          right,
+        }),
+      )
+    } else {
+      (Vec::new(), None)
+    };
 
     Self {
       input,
@@ -569,9 +769,11 @@ impl<'a, const N: usize> Rows<'a, N> {
       weights,
       skip: (x.0 - first) as usize * N,
       reads,
-      padded: vec![[0; N]; reads.len()],
+      padded,
+      mirror_map,
       ring: vec![vec![0; (end - first) as usize * N]; ring],
       held: vec![None; ring],
+      is_zero: vec![true; ring],
       split: Split::default(),
     }
   }
@@ -580,9 +782,17 @@ impl<'a, const N: usize> Rows<'a, N> {
   fn row(&mut self, y: i64, out: &mut [[u8; N]]) {
     let (top, count) = self.ops[1].rows(y, self.weights[1]);
     let mut slots = [0; MAX_TAPS];
+    let mut all_zero = true;
 
     for (offset, slot) in slots.iter_mut().take(count).enumerate() {
-      *slot = self.horizontal(top + offset as i64);
+      let s = self.horizontal(top + offset as i64);
+      *slot = s;
+      all_zero &= self.is_zero[s];
+    }
+
+    if all_zero {
+      out.fill([0; N]);
+      return;
     }
 
     let rows: [&[u16]; MAX_TAPS] = array::from_fn(|index| {
@@ -603,6 +813,35 @@ impl<'a, const N: usize> Rows<'a, N> {
     );
   }
 
+  /// Computes a consecutive even/odd pair of rows `(even_y, even_y + 1)` for `Op::Double`,
+  /// reading their shared centre row once.
+  fn row_double_pair(&mut self, even_y: i64, out_even: &mut [[u8; N]], out_odd: &mut [[u8; N]]) {
+    let (top, _) = Op::Double.rows(even_y, self.weights[1]);
+    let s0 = self.horizontal(top);
+    let s1 = self.horizontal(top + 1);
+    let s2 = self.horizontal(top + 2);
+
+    if self.is_zero[s0] && self.is_zero[s1] && self.is_zero[s2] {
+      out_even.fill([0; N]);
+      out_odd.fill([0; N]);
+      return;
+    }
+
+    let len = out_even.len() * N;
+    let r0 = &self.ring[s0][self.skip..][..len];
+    let r1 = &self.ring[s1][self.skip..][..len];
+    let r2 = &self.ring[s2][self.skip..][..len];
+
+    vertical_double_pair(
+      self.ops[0].fraction(),
+      r0,
+      r1,
+      r2,
+      out_even.as_flattened_mut(),
+      out_odd.as_flattened_mut(),
+    );
+  }
+
   /// The ring slot that holds the horizontal result of input row `y`.
   fn horizontal(&mut self, y: i64) -> usize {
     let slot = y.rem_euclid(self.ring.len() as i64) as usize;
@@ -617,36 +856,215 @@ impl<'a, const N: usize> Rows<'a, N> {
       weights,
       reads,
       padded,
+      mirror_map,
       ring,
       held,
+      is_zero,
       split,
       ..
     } = self;
     let out = &mut ring[slot];
 
     match input.row(y) {
-      None => out.fill(0),
+      None => {
+        if !is_zero[slot] {
+          out.fill(0);
+          is_zero[slot] = true;
+        }
+      }
       Some(row) => {
-        let x = input.spans[0];
-        let row: &[[u8; N]] = if x.0 <= reads.0 && reads.1 <= x.1 {
-          &row[(reads.0 - x.0) as usize..(reads.1 - x.0) as usize]
-        } else {
-          let overlap = reads.intersect(x);
-
-          padded.fill([0; N]);
-          if !overlap.is_empty() {
-            padded[(overlap.0 - reads.0) as usize..(overlap.1 - reads.0) as usize]
-              .copy_from_slice(&row[(overlap.0 - x.0) as usize..(overlap.1 - x.0) as usize]);
+        is_zero[slot] = false;
+        if let Some(map) = mirror_map {
+          let dst = &mut padded[map.overlap_dst..];
+          let (left_dst, rest) = dst.split_at_mut(map.left.len());
+          for (p, &col) in left_dst.iter_mut().zip(&map.left) {
+            *p = row[col];
           }
-          padded
-        };
-
-        horizontal(ops[0], weights[0], row, out, split);
+          let (mid_dst, right_dst) = rest.split_at_mut(map.straight_len);
+          if map.straight_len > 0 {
+            mid_dst.copy_from_slice(&row[map.straight_src..map.straight_src + map.straight_len]);
+          }
+          for (p, &col) in right_dst.iter_mut().zip(&map.right) {
+            *p = row[col];
+          }
+          horizontal(ops[0], weights[0], padded, out, split);
+        } else {
+          let x = input.spans[0];
+          if x.0 <= reads.0 && reads.1 <= x.1 {
+            let slice = &row[(reads.0 - x.0) as usize..(reads.1 - x.0) as usize];
+            horizontal(ops[0], weights[0], slice, out, split);
+          } else {
+            horizontal_zero_padded(ops[0], weights[0], row, x, *reads, out, split);
+          }
+        }
       }
     }
 
     held[slot] = Some(y);
     slot
+  }
+}
+
+/// Runs the horizontal step over `row` (covering columns `x`) for input span `reads`, treating
+/// columns outside `x` as zero without copying the interior of `row`.
+#[inline(always)]
+fn horizontal_zero_padded<const N: usize>(
+  op: Op,
+  weights: &[u16],
+  row: &[[u8; N]],
+  x: Span,
+  reads: Span,
+  out: &mut [u16],
+  split: &mut Split<N>,
+) {
+  let get = |col: i64| -> [u8; N] {
+    if x.contains(col) {
+      row[(col - x.0) as usize]
+    } else {
+      [0; N]
+    }
+  };
+
+  match op {
+    Op::Copy => {
+      let overlap = reads.intersect(x);
+      if overlap.is_empty() {
+        out.fill(0);
+        return;
+      }
+      let dst_lo = (overlap.0 - reads.0) as usize * N;
+      let dst_hi = (overlap.1 - reads.0) as usize * N;
+      out[..dst_lo].fill(0);
+      horizontal(
+        Op::Copy,
+        weights,
+        &row[(overlap.0 - x.0) as usize..(overlap.1 - x.0) as usize],
+        &mut out[dst_lo..dst_hi],
+        split,
+      );
+      out[dst_hi..].fill(0);
+    }
+    Op::Halve => {
+      let out_pixels = out.len() / N;
+      let k_lo = ((x.0 - reads.0).max(0) as usize)
+        .div_ceil(2)
+        .min(out_pixels);
+      let k_hi = if x.1 >= reads.0 + 2 {
+        ((x.1 - reads.0 - 2) as usize / 2).min(out_pixels)
+      } else {
+        0
+      }
+      .max(k_lo);
+
+      for k in 0..k_lo {
+        let base = reads.0 + 2 * k as i64;
+        let (a, b, c, d) = (get(base), get(base + 1), get(base + 2), get(base + 3));
+        for ch in 0..N {
+          out[k * N + ch] =
+            u16::from(a[ch]) + u16::from(d[ch]) + times3(u16::from(b[ch]) + u16::from(c[ch]));
+        }
+      }
+
+      if k_lo < k_hi {
+        let src_lo = (reads.0 + 2 * k_lo as i64 - x.0) as usize;
+        let src_hi = (reads.0 + 2 * k_hi as i64 + 2 - x.0) as usize;
+        horizontal(
+          Op::Halve,
+          weights,
+          &row[src_lo..src_hi],
+          &mut out[k_lo * N..k_hi * N],
+          split,
+        );
+      }
+
+      for k in k_hi..out_pixels {
+        let base = reads.0 + 2 * k as i64;
+        let (a, b, c, d) = (get(base), get(base + 1), get(base + 2), get(base + 3));
+        for ch in 0..N {
+          out[k * N + ch] =
+            u16::from(a[ch]) + u16::from(d[ch]) + times3(u16::from(b[ch]) + u16::from(c[ch]));
+        }
+      }
+    }
+    Op::Double => {
+      let out_pairs = out.len() / (2 * N);
+      let k_lo = (x.0 - reads.0).max(0).min(out_pairs as i64) as usize;
+      let k_hi = (x.1 - reads.0 - 2).clamp(k_lo as i64, out_pairs as i64) as usize;
+
+      for k in 0..k_lo {
+        let base = reads.0 + k as i64;
+        let (o0, ct, o2) = (get(base), get(base + 1), get(base + 2));
+        for ch in 0..N {
+          let c3 = times3(u16::from(ct[ch]));
+          out[2 * k * N + ch] = u16::from(o0[ch]) + c3;
+          out[(2 * k + 1) * N + ch] = u16::from(o2[ch]) + c3;
+        }
+      }
+
+      if k_lo < k_hi {
+        let src_lo = (reads.0 + k_lo as i64 - x.0) as usize;
+        let src_hi = (reads.0 + k_hi as i64 + 2 - x.0) as usize;
+        horizontal(
+          Op::Double,
+          weights,
+          &row[src_lo..src_hi],
+          &mut out[2 * k_lo * N..2 * k_hi * N],
+          split,
+        );
+      }
+
+      for k in k_hi..out_pairs {
+        let base = reads.0 + k as i64;
+        let (o0, ct, o2) = (get(base), get(base + 1), get(base + 2));
+        for ch in 0..N {
+          let c3 = times3(u16::from(ct[ch]));
+          out[2 * k * N + ch] = u16::from(o0[ch]) + c3;
+          out[(2 * k + 1) * N + ch] = u16::from(o2[ch]) + c3;
+        }
+      }
+    }
+    Op::Gauss => {
+      let radius = weights.len() - 1;
+      let out_pixels = out.len() / N;
+      let k_lo = (x.0 - reads.0).max(0).min(out_pixels as i64) as usize;
+      let k_hi =
+        (x.1 - reads.0 - (2 * radius) as i64).clamp(k_lo as i64, out_pixels as i64) as usize;
+
+      let eval_edge = |k: usize, out_px: &mut [u16]| {
+        let centre_col = reads.0 + k as i64 + radius as i64;
+        let centre = get(centre_col);
+        for ch in 0..N {
+          let mut acc = mul_q15(u16::from(centre[ch]) << GAUSS_FRACTION, weights[0]);
+          for (distance, &weight) in weights.iter().enumerate().skip(1) {
+            let d = distance as i64;
+            let a = u16::from(get(centre_col + d)[ch]);
+            let b = u16::from(get(centre_col - d)[ch]);
+            acc += mul_q15((a + b) << GAUSS_FRACTION, weight);
+          }
+          out_px[ch] = acc;
+        }
+      };
+
+      for k in 0..k_lo {
+        eval_edge(k, &mut out[k * N..(k + 1) * N]);
+      }
+
+      if k_lo < k_hi {
+        let src_lo = (reads.0 + k_lo as i64 - x.0) as usize;
+        let src_hi = (reads.0 + k_hi as i64 + (2 * radius) as i64 - x.0) as usize;
+        horizontal(
+          Op::Gauss,
+          weights,
+          &row[src_lo..src_hi],
+          &mut out[k_lo * N..k_hi * N],
+          split,
+        );
+      }
+
+      for k in k_hi..out_pixels {
+        eval_edge(k, &mut out[k * N..(k + 1) * N]);
+      }
+    }
   }
 }
 
@@ -773,6 +1191,37 @@ fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, 
   #[cfg(not(target_arch = "aarch64"))]
   {
     vertical_scalar(op, weights, fraction, rows, odd, out);
+  }
+}
+
+/// Fused vertical doubling for an even/odd output row pair sharing centre row `r1`.
+#[inline(always)]
+fn vertical_double_pair(
+  fraction: u32,
+  r0: &[u16],
+  r1: &[u16],
+  r2: &[u16],
+  out_even: &mut [u8],
+  out_odd: &mut [u8],
+) {
+  #[cfg(target_arch = "aarch64")]
+  {
+    neon::vertical_double_pair(fraction, r0, r1, r2, out_even, out_odd);
+  }
+  #[cfg(not(target_arch = "aarch64"))]
+  {
+    let bits = fraction + 2;
+    for ((((oe, oo), &a), &b), &c) in out_even
+      .iter_mut()
+      .zip(out_odd.iter_mut())
+      .zip(r0)
+      .zip(r1)
+      .zip(r2)
+    {
+      let b3 = times3(b);
+      *oe = round(a + b3, bits);
+      *oo = round(c + b3, bits);
+    }
   }
 }
 
@@ -975,6 +1424,27 @@ mod neon {
       }
     }
 
+    if i + 4 <= out_pixels && src.len() >= 4 * (2 * out_pixels + 2) {
+      // SAFETY: `4 * (2 * i + 10) <= 4 * (2 * out_pixels + 2) <= src.len()` and `4 * i + 16 <= out.len()`.
+      unsafe {
+        let src_ptr = src.as_ptr();
+        let out_ptr = out.as_mut_ptr();
+        let base = 8 * i;
+        let v0 = vreinterpretq_u32_u8(vld1q_u8(src_ptr.add(base)));
+        let v1 = vreinterpretq_u32_u8(vld1q_u8(src_ptr.add(base + 16)));
+        let s0 = vreinterpretq_u32_u8(vld1q_u8(src_ptr.add(base + 8)));
+        let s1 = vreinterpretq_u32_u8(vld1q_u8(src_ptr.add(base + 24)));
+        halve_16_channels(
+          vreinterpretq_u8_u32(vuzp1q_u32(v0, v1)),
+          vreinterpretq_u8_u32(vuzp2q_u32(v0, v1)),
+          vreinterpretq_u8_u32(vuzp1q_u32(s0, s1)),
+          vreinterpretq_u8_u32(vuzp2q_u32(s0, s1)),
+          out_ptr.add(i * 4),
+        );
+        i += 4;
+      }
+    }
+
     for k in i..out_pixels {
       let base = 8 * k;
       for ch in 0..4 {
@@ -1039,12 +1509,45 @@ mod neon {
     let mut k = 0;
 
     if src.len() >= 4 * (input_pixels + 2) {
-      // SAFETY: `k + 2 <= input_pixels` implies `4 * (k + 2) + 8 = 4 * (k + 4) <= 4 * (input_pixels + 2) <= src.len()`,
-      // and `8 * k + 16 <= 8 * input_pixels <= out.len()`.
+      // SAFETY: `k + 4 <= input_pixels` implies `4 * (k + 2) + 16 = 4 * (k + 6) <= 4 * (input_pixels + 2) <= src.len()`,
+      // and `8 * k + 32 <= 8 * input_pixels <= out.len()`.
       unsafe {
         let src_ptr = src.as_ptr();
         let out_ptr = out.as_mut_ptr();
-        let three = vdup_n_u8(3);
+        let three_q = vdupq_n_u8(3);
+        let three = vget_low_u8(three_q);
+
+        while k + 4 <= input_pixels {
+          let outer0 = vld1q_u8(src_ptr.add(4 * k));
+          let centre = vld1q_u8(src_ptr.add(4 * (k + 1)));
+          let outer2 = vld1q_u8(src_ptr.add(4 * (k + 2)));
+
+          let c3_lo = vmull_u8(vget_low_u8(centre), three);
+          let even_lo = vreinterpretq_u64_u16(vaddw_u8(c3_lo, vget_low_u8(outer0)));
+          let odd_lo = vreinterpretq_u64_u16(vaddw_u8(c3_lo, vget_low_u8(outer2)));
+
+          let c3_hi = vmull_high_u8(centre, three_q);
+          let even_hi = vreinterpretq_u64_u16(vaddw_high_u8(c3_hi, outer0));
+          let odd_hi = vreinterpretq_u64_u16(vaddw_high_u8(c3_hi, outer2));
+
+          vst1q_u16(
+            out_ptr.add(8 * k),
+            vreinterpretq_u16_u64(vzip1q_u64(even_lo, odd_lo)),
+          );
+          vst1q_u16(
+            out_ptr.add(8 * k + 8),
+            vreinterpretq_u16_u64(vzip2q_u64(even_lo, odd_lo)),
+          );
+          vst1q_u16(
+            out_ptr.add(8 * k + 16),
+            vreinterpretq_u16_u64(vzip1q_u64(even_hi, odd_hi)),
+          );
+          vst1q_u16(
+            out_ptr.add(8 * k + 24),
+            vreinterpretq_u16_u64(vzip2q_u64(even_hi, odd_hi)),
+          );
+          k += 4;
+        }
 
         while k + 2 <= input_pixels {
           let outer0 = vld1_u8(src_ptr.add(4 * k));
@@ -1055,11 +1558,14 @@ mod neon {
           let even = vreinterpretq_u64_u16(vaddw_u8(c3, outer0));
           let odd = vreinterpretq_u64_u16(vaddw_u8(c3, outer2));
 
-          let pair0 = vreinterpretq_u16_u64(vzip1q_u64(even, odd));
-          let pair1 = vreinterpretq_u16_u64(vzip2q_u64(even, odd));
-
-          vst1q_u16(out_ptr.add(8 * k), pair0);
-          vst1q_u16(out_ptr.add(8 * k + 8), pair1);
+          vst1q_u16(
+            out_ptr.add(8 * k),
+            vreinterpretq_u16_u64(vzip1q_u64(even, odd)),
+          );
+          vst1q_u16(
+            out_ptr.add(8 * k + 8),
+            vreinterpretq_u16_u64(vzip2q_u64(even, odd)),
+          );
           k += 2;
         }
       }
@@ -1391,6 +1897,78 @@ mod neon {
 
     for k in i..len {
       out[k] = round(outer[k] + times3(centre[k]), BITS as u32);
+    }
+  }
+
+  #[inline(always)]
+  pub(super) fn vertical_double_pair(
+    fraction: u32,
+    r0: &[u16],
+    r1: &[u16],
+    r2: &[u16],
+    out_even: &mut [u8],
+    out_odd: &mut [u8],
+  ) {
+    match fraction + 2 {
+      2 => vertical_double_pair_bits::<2>(r0, r1, r2, out_even, out_odd),
+      4 => vertical_double_pair_bits::<4>(r0, r1, r2, out_even, out_odd),
+      bits => {
+        for ((((oe, oo), &a), &b), &c) in out_even
+          .iter_mut()
+          .zip(out_odd.iter_mut())
+          .zip(r0)
+          .zip(r1)
+          .zip(r2)
+        {
+          let b3 = times3(b);
+          *oe = round(a + b3, bits);
+          *oo = round(c + b3, bits);
+        }
+      }
+    }
+  }
+
+  fn vertical_double_pair_bits<const BITS: i32>(
+    r0: &[u16],
+    r1: &[u16],
+    r2: &[u16],
+    out_even: &mut [u8],
+    out_odd: &mut [u8],
+  ) {
+    let len = out_even
+      .len()
+      .min(out_odd.len())
+      .min(r0.len())
+      .min(r1.len())
+      .min(r2.len());
+    let mut i = 0;
+
+    // SAFETY: `i + 16 <= len` ensures valid 16-u16 reads from `r0..=r2` and 16-u8 writes to both outputs.
+    unsafe {
+      let (p0, p1, p2) = (r0.as_ptr(), r1.as_ptr(), r2.as_ptr());
+      let (pe, po) = (out_even.as_mut_ptr(), out_odd.as_mut_ptr());
+
+      while i + 16 <= len {
+        let c0 = vld1q_u16(p1.add(i));
+        let c3_0 = vaddq_u16(c0, vshlq_n_u16::<1>(c0));
+        let e_lo = vqrshrn_n_u16::<BITS>(vaddq_u16(vld1q_u16(p0.add(i)), c3_0));
+        let o_lo = vqrshrn_n_u16::<BITS>(vaddq_u16(vld1q_u16(p2.add(i)), c3_0));
+
+        let c1 = vld1q_u16(p1.add(i + 8));
+        let c3_1 = vaddq_u16(c1, vshlq_n_u16::<1>(c1));
+        let e_hi = vqrshrn_n_u16::<BITS>(vaddq_u16(vld1q_u16(p0.add(i + 8)), c3_1));
+        let o_hi = vqrshrn_n_u16::<BITS>(vaddq_u16(vld1q_u16(p2.add(i + 8)), c3_1));
+
+        vst1q_u8(pe.add(i), vcombine_u8(e_lo, e_hi));
+        vst1q_u8(po.add(i), vcombine_u8(o_lo, o_hi));
+        i += 16;
+      }
+    }
+
+    for k in i..len {
+      let b3 = times3(r1[k]);
+      out_even[k] = round(r0[k] + b3, BITS as u32);
+      out_odd[k] = round(r2[k] + b3, BITS as u32);
     }
   }
 
@@ -2184,6 +2762,68 @@ mod tests {
 
       let got = blur_rgba_region(&source, full_placement, image, region, sigma);
       assert_eq!(got, cropped, "sigma {sigma}");
+    }
+  }
+
+  #[test]
+  fn blur_rgba_mirrored_region_matches_explicit_mirrored_buffer() {
+    use super::{blur_rgba_mirrored_region, blur_rgba_region, mirror_coord};
+
+    let (cw, ch) = (210u32, 160u32);
+    let canvas: Vec<[u8; 4]> = (0..cw * ch)
+      .map(|i| {
+        [
+          (i.wrapping_mul(2_654_435_761) >> 24) as u8,
+          (i.wrapping_mul(2_246_822_519) >> 24) as u8,
+          (i.wrapping_mul(3_266_489_917) >> 24) as u8,
+          255,
+        ]
+      })
+      .collect();
+    let region = Placement {
+      left: 23,
+      top: 19,
+      width: 97,
+      height: 67,
+    };
+
+    for padding in [0u32, 1, 7, 32, 121] {
+      let pw = region.width + padding * 2;
+      let ph = region.height + padding * 2;
+      let mut padded = vec![[0u8; 4]; (pw * ph) as usize];
+      for y in 0..ph {
+        let sy = mirror_coord(i64::from(y), i64::from(padding), region.height as usize);
+        for x in 0..pw {
+          let sx = mirror_coord(i64::from(x), i64::from(padding), region.width as usize);
+          padded[(y * pw + x) as usize] =
+            canvas[(region.top as usize + sy) * cw as usize + (region.left as usize + sx)];
+        }
+      }
+
+      for sigma in [0.0, 0.5, 1.8, 3.0, 12.0, 40.0] {
+        let expected = blur_rgba_region(
+          &padded,
+          Placement {
+            left: 0,
+            top: 0,
+            width: pw,
+            height: ph,
+          },
+          Size {
+            width: pw,
+            height: ph,
+          },
+          Placement {
+            left: padding as i32,
+            top: padding as i32,
+            width: region.width,
+            height: region.height,
+          },
+          sigma,
+        );
+        let actual = blur_rgba_mirrored_region(&canvas, cw as usize, region, padding, sigma);
+        assert_eq!(actual, expected, "padding={padding} sigma={sigma}");
+      }
     }
   }
 

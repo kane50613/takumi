@@ -884,8 +884,8 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
   let left = source_bounds.left as usize;
   let top = source_bounds.top as usize;
 
+  let raw_bytes = source_pixels.as_flattened();
   if sa == u8::MAX {
-    let raw_bytes = source_pixels.as_flattened();
     for y in 0..src_h {
       let src_start = ((top + y) * cw + left) * 4;
       simd::extract_alpha_channel(
@@ -895,11 +895,12 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
     }
   } else {
     for y in 0..src_h {
-      let src_row = &source_pixels[(top + y) * cw + left..][..src_w];
-      let dst_row = &mut source_alpha[y * src_w..(y + 1) * src_w];
-      for (dst, pixel) in dst_row.iter_mut().zip(src_row) {
-        *dst = mul_div_255(sa, pixel[3]);
-      }
+      let src_start = ((top + y) * cw + left) * 4;
+      simd::extract_scaled_alpha_channel(
+        &raw_bytes[src_start..src_start + src_w * 4],
+        sa,
+        &mut source_alpha[y * src_w..(y + 1) * src_w],
+      );
     }
   }
 
