@@ -73,8 +73,9 @@ struct Caches {
 pub struct CacheOptions {
   /// The bytes every shared cache kind (decoded and sized images, glyphs and masks, held fonts,
   /// SVG pictures, stylesheets, Tailwind classes, decoration intercepts, and `@font-face`
-  /// registries) shares across renders. Render-local L1 caches hold weak handles into this pool and
-  /// retain no raster or mask bytes outside it. Approximate: entries are weighed by estimated size.
+  /// registries) shares across renders. Per-render L1 caches for sized images and masks are each
+  /// bounded by this same limit (retaining nothing when `0`) and dropped when the render finishes.
+  /// Approximate: entries are weighed by estimated size.
   #[builder(default = CacheOptions::DEFAULT_MAX_BYTES)]
   pub max_bytes: u64,
   /// Whether to keep decoded images, and the SVG rasters and downscaled bitmaps drawn from them.
@@ -294,6 +295,12 @@ impl Cache {
   #[cfg(feature = "svg-raster")]
   pub(crate) fn keeps(&self, kind: Kind) -> bool {
     self.0.pool.kept[kind]
+  }
+
+  /// The byte limit of the shared cache pool.
+  #[cfg(feature = "svg-raster")]
+  pub(crate) fn max_bytes(&self) -> u64 {
+    self.0.pool.max_bytes
   }
 
   /// The buffer an image with the cache key `source` draws at a size, `compute`d once across

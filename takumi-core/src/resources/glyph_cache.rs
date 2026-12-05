@@ -115,6 +115,11 @@ impl GlyphCache {
     self.store.keeps()
   }
 
+  /// The byte limit of the shared cache pool backing this glyph cache.
+  pub fn max_bytes(&self) -> u64 {
+    self.store.max_bytes()
+  }
+
   /// Notes a hit served from a render-local L1 glyph or mask cache.
   pub fn record_hit(&self) {
     self.store.record_hit();

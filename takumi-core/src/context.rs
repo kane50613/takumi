@@ -43,13 +43,21 @@ use crate::{
   svg::HostReads,
 };
 
-#[cfg(feature = "svg-raster")]
-use std::sync::Weak;
-
 #[cfg(any(feature = "svg", feature = "svg-raster"))]
 use crate::resources::cache::Kind;
 #[cfg(feature = "svg-raster")]
 use crate::resources::{cache::SizedKey, image::ImageError, image_buffer::ImageBuffer};
+
+/// Hard per-render cap on bytes retained in the sized-image L1 map (also clamped to `cache.max_bytes`).
+#[cfg(feature = "svg-raster")]
+const SIZED_IMAGES_L1_MAX_BYTES: u64 = 16 << 20;
+
+#[cfg(feature = "svg-raster")]
+#[derive(Default)]
+struct SizedImagesL1 {
+  entries: FxHashMap<(u64, SizedKey), Arc<ImageBuffer>>,
+  bytes: u64,
+}
 
 /// What every context of one render shares.
 struct RenderShared {
@@ -64,7 +72,7 @@ struct RenderShared {
   #[cfg(feature = "svg")]
   host_reads_l1: RefCell<FxHashMap<HostReadsKey, HostReads>>,
   #[cfg(feature = "svg-raster")]
-  sized_images_l1: RefCell<FxHashMap<(u64, SizedKey), Weak<ImageBuffer>>>,
+  sized_images_l1: RefCell<SizedImagesL1>,
   resolved_glyphs_l1: RefCell<FxHashMap<u64, Option<Arc<ResolvedGlyph>>>>,
   time_ms: u64,
   draw_debug_border: bool,
@@ -125,7 +133,7 @@ impl From<RenderContextInit> for RenderContext {
         #[cfg(feature = "svg")]
         host_reads_l1: RefCell::new(FxHashMap::default()),
         #[cfg(feature = "svg-raster")]
-        sized_images_l1: RefCell::new(FxHashMap::default()),
+        sized_images_l1: RefCell::new(SizedImagesL1::default()),
         resolved_glyphs_l1: RefCell::new(FxHashMap::default()),
         time_ms: init.time_ms,
         draw_debug_border: init.draw_debug_border,
@@ -346,24 +354,25 @@ impl RenderContext {
       return compute();
     }
 
+    let budget = self.shared.cache.max_bytes().min(SIZED_IMAGES_L1_MAX_BYTES);
+    if budget == 0 {
+      return self.shared.cache.sized(Some(source_key), sized, compute);
+    }
+
     let key = (source_key, sized);
-    if let Some(buffer) = self
-      .shared
-      .sized_images_l1
-      .borrow()
-      .get(&key)
-      .and_then(Weak::upgrade)
-    {
+    if let Some(buffer) = self.shared.sized_images_l1.borrow().entries.get(&key) {
       self.shared.cache.record_hit(Kind::Images);
-      return Ok(buffer);
+      return Ok(Arc::clone(buffer));
     }
 
     let buffer = self.shared.cache.sized(Some(source_key), sized, compute)?;
-    self
-      .shared
-      .sized_images_l1
-      .borrow_mut()
-      .insert(key, Arc::downgrade(&buffer));
+    let entry_bytes = (buffer.data().len() as u64).max(1);
+    let mut l1 = self.shared.sized_images_l1.borrow_mut();
+    if l1.bytes.saturating_add(entry_bytes) <= budget
+      && l1.entries.insert(key, Arc::clone(&buffer)).is_none()
+    {
+      l1.bytes += entry_bytes;
+    }
     Ok(buffer)
   }
 
