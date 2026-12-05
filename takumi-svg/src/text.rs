@@ -183,7 +183,7 @@ pub(crate) fn emit_run_glyphs(
           bitmap
             .image
             .encode_png()
-            .map(|png| to_data_url("image/png", &png))
+            .map(|png| std::sync::Arc::from(to_data_url("image/png", &png)))
         }) else {
           continue;
         };

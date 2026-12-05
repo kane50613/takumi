@@ -55,9 +55,9 @@ use rustc_hash::FxHashMap;
 use takumi_core::{
   context::RenderContext,
   filter::ColorMatrix,
-  geometry::{Rect, Size},
+  geometry::{PathCommand, Rect, Size},
   painter::{BoxFrame, FillShape, StrokeStyle},
-  path_data::{Num, NumBuf, edges_path_data, path_data, quantize_path},
+  path_data::{Num, NumBuf, edges_path_data, path_data, quantize_path, write_path_data},
   resources::glyph::ResolvedOutlineGlyph,
   shadow::SizedShadow,
   style::{Affine, FillRule, Filter, FilterReference, LineJoin, ToCss},
@@ -197,7 +197,7 @@ pub(crate) struct SvgDocument {
   /// formatting its path. `None` for an outline that draws nothing.
   glyph_keys: FxHashMap<(u64, [u32; 4]), Option<u32>>,
   /// `data:` URLs by what they encode, `None` for an image that would not encode.
-  image_hrefs: FxHashMap<ImageKey, Option<Rc<str>>>,
+  image_hrefs: FxHashMap<ImageKey, Option<Arc<str>>>,
   /// Images drawn at their own pixel size, emitted as `<defs>` by [`Self::finish`].
   image_defs: Vec<ImageDef>,
   image_ids: FxHashMap<ImageKey, u32>,
@@ -322,6 +322,14 @@ impl SvgDocument {
     self.out.push('"');
   }
 
+  pub(crate) fn attr_path_data(&mut self, key: &str, commands: &[PathCommand], transform: Affine) {
+    self.out.push(' ');
+    self.out.push_str(key);
+    self.out.push_str("=\"");
+    write_path_data(&mut self.out, commands, transform);
+    self.out.push('"');
+  }
+
   pub(crate) fn attr_escaped(&mut self, key: &str, value: &str) {
     self.out.push(' ');
     self.out.push_str(key);
@@ -430,6 +438,25 @@ impl SvgDocument {
   pub(crate) fn fill_path(&mut self, data: &str, fill: Rgba, rule: FillRule) -> io::Result<()> {
     self.start_tag("path");
     self.attr_raw("d", data);
+    self.attr_hex("fill", fill);
+    self.attr_opacity("fill-opacity", fill.opacity());
+    if rule == FillRule::EvenOdd {
+      self.attr_raw("fill-rule", "evenodd");
+    }
+    self.finish_empty_tag();
+    Ok(())
+  }
+
+  /// Appends a filled path by streaming `commands` directly into the document buffer.
+  pub(crate) fn fill_path_commands(
+    &mut self,
+    commands: &[PathCommand],
+    transform: Affine,
+    fill: Rgba,
+    rule: FillRule,
+  ) -> io::Result<()> {
+    self.start_tag("path");
+    self.attr_path_data("d", commands, transform);
     self.attr_hex("fill", fill);
     self.attr_opacity("fill-opacity", fill.opacity());
     if rule == FillRule::EvenOdd {
@@ -674,13 +701,13 @@ impl SvgDocument {
   pub(crate) fn image_href(
     &mut self,
     key: &ImageKey,
-    encode: impl FnOnce() -> Option<String>,
-  ) -> Option<Rc<str>> {
+    encode: impl FnOnce() -> Option<Arc<str>>,
+  ) -> Option<Arc<str>> {
     if let Some(href) = self.image_hrefs.get(key) {
       return href.clone();
     }
 
-    let href = encode().map(Rc::from);
+    let href = encode();
 
     self.image_hrefs.insert(key.clone(), href.clone());
     href
@@ -691,7 +718,7 @@ impl SvgDocument {
   pub(crate) fn image_use(
     &mut self,
     key: &ImageKey,
-    href: &Rc<str>,
+    href: &Arc<str>,
     natural: (f32, f32),
     rect: Frame,
   ) -> io::Result<()> {
@@ -701,7 +728,7 @@ impl SvgDocument {
         let id = self.image_defs.len() as u32;
 
         self.image_defs.push(ImageDef {
-          href: Rc::clone(href),
+          href: Arc::clone(href),
           width: natural.0,
           height: natural.1,
         });
@@ -1224,11 +1251,16 @@ impl SvgDocument {
     self.finish_empty_tag();
   }
 
-  /// Strokes a path, dashed when the stroke carries a dash pattern.
-  pub(crate) fn stroke_path(&mut self, data: &str, stroke: &StrokeStyle) -> io::Result<()> {
+  /// Strokes a path by streaming `commands` directly into the document buffer.
+  pub(crate) fn stroke_path_commands(
+    &mut self,
+    commands: &[PathCommand],
+    transform: Affine,
+    stroke: &StrokeStyle,
+  ) -> io::Result<()> {
     let color = Rgba(stroke.color.0);
     self.start_tag("path");
-    self.attr_raw("d", data);
+    self.attr_path_data("d", commands, transform);
     self.attr_raw("fill", "none");
     self.attr_hex("stroke", color);
     self.attr_opacity("stroke-opacity", color.opacity());
@@ -1310,7 +1342,7 @@ pub(crate) enum ImageKey {
 
 /// An image written once into `<defs>` at its own pixel size.
 struct ImageDef {
-  href: Rc<str>,
+  href: Arc<str>,
   width: f32,
   height: f32,
 }

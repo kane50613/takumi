@@ -4,6 +4,7 @@
 use std::{
   hash::{Hash, Hasher},
   io,
+  sync::Arc,
 };
 
 use rustc_hash::FxHasher;
@@ -86,7 +87,7 @@ impl SvgDocument {
           };
 
           self.start_tag("path");
-          self.attr_raw("d", &path_data(path, Affine::IDENTITY));
+          self.attr_path_data("d", path, Affine::IDENTITY);
           match fill_paint {
             Some((paint, opacity, evenodd)) => {
               self.attr_raw("fill", &paint);
@@ -113,7 +114,7 @@ impl SvgDocument {
           rendering,
         } => {
           let key = ImageKey::SvgBitmap(digest(data));
-          let Some(href) = self.image_href(&key, || image_href(data)) else {
+          let Some(href) = self.image_href(&key, || image_href(data).map(Arc::from)) else {
             continue;
           };
           let rect = Frame::new(0.0, 0.0, *width, *height);
