@@ -196,6 +196,8 @@ pub(crate) struct PlacedMask {
   pub(crate) data: Arc<Vec<u8>>,
   pub(crate) size: Size<u32>,
   pub(crate) origin: Point<i32>,
+  /// World-space rectangle guaranteed to have alpha 255 everywhere inside this mask.
+  pub(crate) opaque_rect: Option<Placement>,
 }
 
 impl PlacedMask {
@@ -206,6 +208,7 @@ impl PlacedMask {
       data: Arc::new(mask.take()),
       size,
       origin: viewport.origin,
+      opaque_rect: None,
     }
   }
 
@@ -214,12 +217,14 @@ impl PlacedMask {
     clip: &ClipNode,
     viewport: CanvasViewport,
     glyphs: &GlyphCache,
+    mask_l1: &mut super::MaskL1,
   ) -> Option<Self> {
     let (ClipKind::Shape(shape) | ClipKind::ClipPath(shape)) = &clip.kind else {
       return None;
     };
     Pixmap::checked_size(viewport.size.width, viewport.size.height)?;
 
+    let opaque_rect = shape_opaque_rect(shape, clip.transform);
     let CoverageMask {
       alpha: mask,
       placement,
@@ -227,12 +232,26 @@ impl PlacedMask {
       && let Some(rect_mask) = render_rect_mask(*size, clip.transform, Some(viewport))
     {
       rect_mask.shared()
+    } else if let FillShape::RoundedRect {
+      border,
+      size,
+      offset,
+    } = shape
+      && border.is_zero()
+      && let Some(rect_mask) = render_rect_mask(
+        *size,
+        clip.transform * Affine::translation(offset.x, offset.y),
+        Some(viewport),
+      )
+    {
+      rect_mask.shared()
     } else if let FillShape::RoundedRect { size, offset, .. } = shape
       && *offset == Point::ZERO
     {
       let commands = shape.to_commands();
-      render_cached_mask_with_rule(
+      render_cached_mask_l1(
         glyphs,
+        mask_l1,
         &commands,
         *size,
         clip.transform,
@@ -254,17 +273,72 @@ impl PlacedMask {
       .filter(|size| mask.len() == size.width as usize * size.height as usize);
 
     Some(match covered {
-      Some(size) => Self {
-        data: mask,
-        size,
-        origin: Point {
-          x: placement.left,
-          y: placement.top,
-        },
-      },
+      Some(size) => {
+        let mask_placement = Placement {
+          left: placement.left,
+          top: placement.top,
+          width: size.width,
+          height: size.height,
+        };
+        Self {
+          data: mask,
+          size,
+          origin: Point {
+            x: placement.left,
+            y: placement.top,
+          },
+          opaque_rect: opaque_rect
+            .and_then(|rect| placement_overlap(rect, mask_placement).map(|o| o.placement)),
+        }
+      }
       // A clip that covers no pixel masks out everything.
       None => Self::covering(viewport, Mask::new(Size::new(1, 1))?),
     })
+  }
+}
+
+/// A conservative world-space rectangle strictly covered with alpha 255 by `shape` at `transform`.
+fn shape_opaque_rect(shape: &FillShape, transform: Affine) -> Option<Placement> {
+  if !transform.only_translation() || transform.x.fract() != 0.0 || transform.y.fract() != 0.0 {
+    return None;
+  }
+  match shape {
+    FillShape::Rect(size) if size.width.fract() == 0.0 && size.height.fract() == 0.0 => {
+      Placement::from_bounds(
+        transform.x as i32,
+        transform.y as i32,
+        transform.x as i32 + size.width as i32,
+        transform.y as i32 + size.height as i32,
+      )
+    }
+    FillShape::RoundedRect {
+      border,
+      size,
+      offset,
+    } if size.width.fract() == 0.0
+      && size.height.fract() == 0.0
+      && offset.x.fract() == 0.0
+      && offset.y.fract() == 0.0 =>
+    {
+      let left = (transform.x + offset.x) as i32;
+      let top = (transform.y + offset.y) as i32;
+      let right = left + size.width as i32;
+      let bottom = top + size.height as i32;
+      if border.is_zero() {
+        return Placement::from_bounds(left, top, right, bottom);
+      }
+      let max_rx = border.radius.0.iter().map(|r| r.x).fold(0.0f32, f32::max);
+      let max_ry = border.radius.0.iter().map(|r| r.y).fold(0.0f32, f32::max);
+      let inset_x = max_rx.ceil() as i32 + 1;
+      let inset_y = max_ry.ceil() as i32 + 1;
+      Placement::from_bounds(
+        left + inset_x,
+        top + inset_y,
+        right - inset_x,
+        bottom - inset_y,
+      )
+    }
+    _ => None,
   }
 }
 
@@ -711,8 +785,60 @@ pub(crate) fn render_cached_mask(
   render_cached_mask_with_rule(glyphs, paths, size, transform, FillRule::NonZero, cull)
 }
 
-/// [`render_cached_mask`] with an explicit fill rule, keying on the fractional translation so
-/// identical shapes at different integer positions share one cached mask.
+fn shape_mask_key(paths: &[PathCommand], transform: Affine, fill_rule: FillRule) -> u64 {
+  let mut key_bytes = [0u8; 34];
+  key_bytes[0] = b'F';
+  key_bytes[1] = fill_rule as u8;
+  key_bytes[2..10].copy_from_slice(&PathCommand::digest(paths).to_le_bytes());
+  key_bytes[10..14].copy_from_slice(&transform.a.to_bits().to_le_bytes());
+  key_bytes[14..18].copy_from_slice(&transform.b.to_bits().to_le_bytes());
+  key_bytes[18..22].copy_from_slice(&transform.c.to_bits().to_le_bytes());
+  key_bytes[22..26].copy_from_slice(&transform.d.to_bits().to_le_bytes());
+  key_bytes[26..30].copy_from_slice(&transform.x.to_bits().to_le_bytes());
+  key_bytes[30..34].copy_from_slice(&transform.y.to_bits().to_le_bytes());
+  xxh3_64(&key_bytes)
+}
+
+/// [`render_cached_mask`] backed by the render-local [`MaskL1`] as well as the shared
+/// [`GlyphCache`], so large shape masks (`> 256 KiB`, e.g. rounded card clips and backgrounds)
+/// are rasterized once per render instead of once for the background and again for the clip.
+pub(crate) fn render_cached_mask_l1(
+  glyphs: &GlyphCache,
+  mask_l1: &mut super::MaskL1,
+  paths: &[PathCommand],
+  size: Size<f32>,
+  transform: Affine,
+  fill_rule: FillRule,
+  cull: CanvasViewport,
+) -> CoverageMask<Arc<Vec<u8>>> {
+  if let Some(placement) = transformed_placement(Point::ZERO, size, transform)
+    && !cull.overlaps(placement)
+  {
+    return CoverageMask::default().shared();
+  }
+
+  let fits_shared = fits_glyph_cache(glyphs, size, transform);
+  let key = shape_mask_key(paths, transform, fill_rule);
+
+  if let Some(cached) = mask_l1.get(glyphs, key, fits_shared) {
+    return cached;
+  }
+
+  let fresh = if fits_shared {
+    glyphs.glyph_mask(key, || {
+      render_mask(paths, Some(transform), Some(fill_rule.into()), None)
+    })
+  } else {
+    render_mask(paths, Some(transform), Some(fill_rule.into()), Some(cull)).shared()
+  };
+
+  if !fresh.alpha.is_empty() {
+    mask_l1.insert(glyphs, key, fresh.clone());
+  }
+  fresh
+}
+
+/// [`render_cached_mask`] with an explicit fill rule, keying on the transform.
 fn render_cached_mask_with_rule(
   glyphs: &GlyphCache,
   paths: &[PathCommand],
@@ -731,27 +857,10 @@ fn render_cached_mask_with_rule(
     return CoverageMask::default().shared();
   }
 
-  let (local_transform, shift) = (transform, (0, 0));
-
-  let mut key_bytes = [0u8; 34];
-  key_bytes[0] = b'F';
-  key_bytes[1] = fill_rule as u8;
-  key_bytes[2..10].copy_from_slice(&PathCommand::digest(paths).to_le_bytes());
-  key_bytes[10..14].copy_from_slice(&local_transform.a.to_bits().to_le_bytes());
-  key_bytes[14..18].copy_from_slice(&local_transform.b.to_bits().to_le_bytes());
-  key_bytes[18..22].copy_from_slice(&local_transform.c.to_bits().to_le_bytes());
-  key_bytes[22..26].copy_from_slice(&local_transform.d.to_bits().to_le_bytes());
-  key_bytes[26..30].copy_from_slice(&local_transform.x.to_bits().to_le_bytes());
-  key_bytes[30..34].copy_from_slice(&local_transform.y.to_bits().to_le_bytes());
-
-  let cached = glyphs.glyph_mask(xxh3_64(&key_bytes), || {
-    render_mask(paths, Some(local_transform), Some(fill_rule.into()), None)
-  });
-
-  CoverageMask {
-    alpha: cached.alpha,
-    placement: cached.placement.translate(shift.0, shift.1),
-  }
+  let key = shape_mask_key(paths, transform, fill_rule);
+  glyphs.glyph_mask(key, || {
+    render_mask(paths, Some(transform), Some(fill_rule.into()), None)
+  })
 }
 
 /// `[left, top, right, bottom]` cut to `cull` once they cover too many pixels to rasterize whole,
@@ -848,6 +957,7 @@ pub(crate) struct MaskStackEntry {
   pub(crate) data: Arc<Vec<u8>>,
   pub(crate) size: Size<u32>,
   pub(crate) origin: Point<i32>,
+  pub(crate) opaque_rect: Option<Placement>,
 }
 
 #[derive(Clone, Copy)]

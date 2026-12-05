@@ -274,6 +274,7 @@ pub(crate) fn rasterize_layers(
             pixmap: &mut pixmap,
             combined_mask: mask_view(),
             glyphs: context.cache().glyphs(),
+            mask_l1: None,
             clear_dst: false,
             became_opaque: false,
           },

@@ -20,6 +20,7 @@ use takumi_core::{
   shadow::SizedShadow,
   style::{Color, ImageScalingAlgorithm, PaintPhase},
 };
+use xxhash_rust::xxh3::xxh3_64;
 
 use super::{
   BackgroundTile, BorderProperties, Canvas, CanvasViewport, ColorTile, PaintSource, RenderContext,
@@ -28,8 +29,8 @@ use super::{
 };
 
 use crate::{
-  BlurType, CanvasSubcanvas, Error, MaskSamplingOptions, PlacedMask, Placement, Result, Style,
-  alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, cached_glyph_mask,
+  BlurType, CanvasSubcanvas, Error, MaskSamplingOptions, Placement, Result, Style, alpha_mask,
+  attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, cached_glyph_mask,
   checked_area, draw_glyph, intersect_alpha_masks,
   layout::node::ImageData,
   placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
@@ -160,7 +161,7 @@ fn within_cell(
     kind: ClipKind::Shape(FillShape::Rect(cell.size)),
     owner: Vec::new(),
   };
-  let Some(mask) = PlacedMask::of_clip(&clip, canvas.viewport(), canvas.glyphs()) else {
+  let Some(mask) = canvas.clip_mask(&clip) else {
     return Ok(());
   };
 
@@ -252,28 +253,80 @@ impl<'c> CanvasDevice<'c> {
     device.finish()
   }
 
-  /// Rasterizes `shape` under `transform`, culled to the canvas.
-  fn coverage(&self, shape: &FillShape, style: Style, transform: Affine) -> CoverageMask {
-    let device = self.transform * transform;
-
-    if let FillShape::Rect(size) = shape
-      && style.stroke().is_none()
-      && device.only_translation()
-      && [size.width, size.height, device.x, device.y]
+  /// If `shape` is a whole-pixel axis-aligned fill rectangle under `transform`, returns its
+  /// viewport-clamped placement without allocating an all-255 coverage mask.
+  fn whole_pixel_rect_placement(
+    &self,
+    shape: &FillShape,
+    style: &Style,
+    transform: Affine,
+  ) -> Option<Placement> {
+    if style.stroke().is_some() {
+      return None;
+    }
+    let (size, offset) = match shape {
+      FillShape::Rect(size) => (*size, Point::ZERO),
+      FillShape::RoundedRect {
+        border,
+        size,
+        offset,
+      } if border.is_zero() => (*size, *offset),
+      _ => return None,
+    };
+    let device = self.transform * transform * Affine::translation(offset.x, offset.y);
+    if !device.only_translation()
+      || ![size.width, size.height, device.x, device.y]
         .iter()
         .all(|value| value.fract() == 0.0)
     {
-      let placement = SceneBounds::of_rect(*size, device)
-        .and_then(|bounds| self.canvas.viewport().clamp_bounds(bounds, 0))
-        .unwrap_or_default();
+      return None;
+    }
 
+    Some(
+      SceneBounds::of_rect(size, device)
+        .and_then(|bounds| self.canvas.viewport().clamp_bounds(bounds, 0))
+        .unwrap_or_default(),
+    )
+  }
+
+  /// Rasterizes `shape` under `transform`, culled to the canvas.
+  fn coverage(&self, shape: &FillShape, style: Style, transform: Affine) -> CoverageMask {
+    if let Some(placement) = self.whole_pixel_rect_placement(shape, &style, transform) {
       return CoverageMask {
         alpha: vec![u8::MAX; placement.width as usize * placement.height as usize],
         placement,
       };
     }
 
-    shape_coverage(shape, style, device, self.canvas.viewport())
+    shape_coverage(
+      shape,
+      style,
+      self.transform * transform,
+      self.canvas.viewport(),
+    )
+  }
+
+  /// Crops `src` to `placement` without allocating an intermediate all-255 mask.
+  fn crop_mask_to_placement(src: &CoverageMask, placement: Placement) -> Option<CoverageMask> {
+    let overlap = placement_overlap(placement, src.placement)?;
+    let width = overlap.placement.width as usize;
+    let height = overlap.placement.height as usize;
+    let src_stride = src.placement.width as usize;
+    let src_origin = overlap.rhs_offset.y as usize * src_stride + overlap.rhs_offset.x as usize;
+
+    if overlap.placement == src.placement {
+      return Some(src.clone());
+    }
+
+    let mut alpha = vec![0u8; width * height];
+    for (row_idx, dst_row) in alpha.chunks_exact_mut(width).enumerate() {
+      let src_start = src_origin + row_idx * src_stride;
+      dst_row.copy_from_slice(&src.alpha[src_start..src_start + width]);
+    }
+    Some(CoverageMask {
+      alpha,
+      placement: overlap.placement,
+    })
   }
 
   /// Limits `coverage` to the open clips that `casts_shadow` selects, or `None` when nothing is
@@ -340,6 +393,183 @@ impl<'c> CanvasDevice<'c> {
         .canvas
         .draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
     }
+  }
+
+  /// Caches blurred rect / rounded-rect shadow masks by `(shape geometry, blur_radius)` when the
+  /// shadow lies wholly inside the viewport at an exact integer translation and has no
+  /// shadow-casting clip, avoiding redundant rasterization and 2D blur across repeated cards.
+  fn try_draw_cached_shadow_shape(
+    &mut self,
+    shadow_shape: &FillShape,
+    shadow: SizedShadow,
+    transform: Affine,
+  ) -> bool {
+    let blur_radius = shadow.blur_radius * self.transform.uniform_scale();
+    if blur_radius <= 0.0 || !self.canvas.glyphs().keeps() {
+      return false;
+    }
+    if self.clips.iter().any(|clip| clip.casts_shadow) {
+      return false;
+    }
+    let device =
+      self.transform * (Affine::translation(shadow.offset_x, shadow.offset_y) * transform);
+    if !device.only_translation() {
+      return false;
+    }
+    let (size, offset, border) = match shadow_shape {
+      FillShape::Rect(size) => (*size, Point::ZERO, None),
+      FillShape::RoundedRect {
+        border,
+        size,
+        offset,
+      } => (*size, *offset, (!border.is_zero()).then_some(*border)),
+      _ => return false,
+    };
+    let origin_x = device.x + offset.x;
+    let origin_y = device.y + offset.y;
+    if origin_x.fract() != 0.0
+      || origin_y.fract() != 0.0
+      || origin_x.abs() > 16_777_216.0
+      || origin_y.abs() > 16_777_216.0
+    {
+      return false;
+    }
+    let shift_x = origin_x as i32;
+    let shift_y = origin_y as i32;
+    if !size.width.is_finite()
+      || !size.height.is_finite()
+      || size.width <= 0.0
+      || size.height <= 0.0
+      || size.width > 16_777_216.0
+      || size.height > 16_777_216.0
+    {
+      return false;
+    }
+    let base_bounds = Placement {
+      left: 0,
+      top: 0,
+      width: size.width.ceil() as u32,
+      height: size.height.ceil() as u32,
+    };
+    let padding = BlurType::Shadow.extent(blur_radius) as u32;
+    let padded_w = base_bounds.width.saturating_add(padding * 2);
+    let padded_h = base_bounds.height.saturating_add(padding * 2);
+    if checked_area(padded_w, padded_h, 1).is_none()
+      || u64::from(padded_w) * u64::from(padded_h) > self.canvas.glyphs().max_entry_bytes()
+    {
+      return false;
+    }
+    let padded = Placement {
+      left: base_bounds.left + shift_x - padding as i32,
+      top: base_bounds.top + shift_y - padding as i32,
+      width: padded_w,
+      height: padded_h,
+    };
+    let Some(overlap) = placement_overlap(padded, self.canvas.viewport().placement()) else {
+      return true;
+    };
+    if overlap.placement != padded {
+      return false;
+    }
+
+    let mut key_buf = [0u8; 62];
+    key_buf[0] = b'S';
+    key_buf[1] = u8::from(border.is_some());
+    key_buf[2..6].copy_from_slice(&size.width.to_bits().to_le_bytes());
+    key_buf[6..10].copy_from_slice(&size.height.to_bits().to_le_bytes());
+    key_buf[10..14].copy_from_slice(&blur_radius.to_bits().to_le_bytes());
+    if let Some(border) = border {
+      for (i, radius) in border.radius.0.iter().enumerate() {
+        let base = 14 + i * 8;
+        key_buf[base..base + 4].copy_from_slice(&radius.x.to_bits().to_le_bytes());
+        key_buf[base + 4..base + 8].copy_from_slice(&radius.y.to_bits().to_le_bytes());
+      }
+      for (i, shape) in border.shape.0.iter().enumerate() {
+        let base = 46 + i * 4;
+        key_buf[base..base + 4].copy_from_slice(&shape.0.to_bits().to_le_bytes());
+      }
+    }
+    let key = xxh3_64(&key_buf);
+    let unshifted_shape = match border {
+      Some(border) => FillShape::RoundedRect {
+        border,
+        size,
+        offset: Point::ZERO,
+      },
+      None => FillShape::Rect(size),
+    };
+    let local_cull = CanvasViewport::local(Size {
+      width: base_bounds.width,
+      height: base_bounds.height,
+    })
+    .inflate(padding as f32, padding as f32);
+    let mask = self.canvas.cached_mask(key, || {
+      let base = shape_coverage(
+        &unshifted_shape,
+        unshifted_shape.rule().into(),
+        Affine::IDENTITY,
+        local_cull,
+      );
+      if base.alpha.is_empty() {
+        return CoverageMask::default();
+      }
+      let width = base.placement.width.saturating_add(padding * 2);
+      let height = base.placement.height.saturating_add(padding * 2);
+      if checked_area(width, height, 1).is_none() {
+        return CoverageMask::default();
+      }
+      let source = Placement {
+        left: padding as i32,
+        top: padding as i32,
+        ..base.placement
+      };
+      let region = Placement {
+        left: 0,
+        top: 0,
+        width,
+        height,
+      };
+      let blurred = blur_alpha_region_bytes(
+        &base.alpha,
+        source,
+        Size { width, height },
+        region,
+        blur_radius,
+        BlurType::Shadow,
+      );
+      CoverageMask {
+        alpha: blurred,
+        placement: Placement {
+          left: base.placement.left - padding as i32,
+          top: base.placement.top - padding as i32,
+          width,
+          height,
+        },
+      }
+    });
+    if mask.alpha.is_empty() {
+      return true;
+    }
+    let placement = Placement {
+      left: mask.placement.left + shift_x,
+      top: mask.placement.top + shift_y,
+      width: mask.placement.width,
+      height: mask.placement.height,
+    };
+    if self.clips.is_empty() {
+      self
+        .canvas
+        .draw_mask(&mask.alpha, placement, shadow.color, BlendMode::Normal);
+    } else {
+      self.draw_coverage(
+        CoverageMask {
+          alpha: (*mask.alpha).clone(),
+          placement,
+        },
+        shadow.color,
+      );
+    }
+    true
   }
 
   /// Paints the shadow `shadow` casts from what `cover` rasterizes under a device transform within
@@ -565,6 +795,40 @@ impl<'c> CanvasDevice<'c> {
     }
 
     let transform = self.transform * local;
+
+    // Cull completely off-screen runs before scanning palettes or looking up glyph masks.
+    if stroke.0 <= 0.0
+      && transform.only_translation()
+      && !glyph_run.glyphs.is_empty()
+      && run
+        .resolved_glyphs
+        .values()
+        .all(|glyph| matches!(**glyph, ResolvedGlyph::Outline(_)))
+    {
+      let mut ink_min_y = f32::INFINITY;
+      let mut ink_max_y = f32::NEG_INFINITY;
+      for glyph in run.resolved_glyphs.values() {
+        if let Some((_, min_y, _, max_y)) = glyph.ink_extents() {
+          ink_min_y = ink_min_y.min(min_y);
+          ink_max_y = ink_max_y.max(max_y);
+        }
+      }
+      if !ink_min_y.is_finite() {
+        return Ok(());
+      }
+      let viewport = self.canvas.viewport();
+      let vp_top = viewport.origin.y as f32 - 2.0;
+      let vp_bottom = viewport.bottom() as f32 + 2.0;
+      let base_y = transform.y + offset.y;
+      let any_visible_y = glyph_run.glyphs.iter().any(|glyph| {
+        let gy = base_y + glyph.y;
+        gy + ink_max_y >= vp_top && gy + ink_min_y <= vp_bottom
+      });
+      if !any_visible_y {
+        return Ok(());
+      }
+    }
+
     let has_color_layers = glyph_run.glyphs.iter().any(|glyph| {
       matches!(
         run.resolved_glyphs.get(&glyph.id).map(std::ops::Deref::deref),
@@ -626,11 +890,46 @@ impl<'c> CanvasDevice<'c> {
   /// covers, or none when nothing of it shows.
   fn visible_fill(&self, shape: &FillShape, transform: Affine) -> Option<VisibleFill> {
     let canvas_to_box = self.transform.invert()?;
-    let coverage = self.coverage(shape, shape.rule().into(), transform);
+    let style: Style = shape.rule().into();
+    let coverage = if let Some(rect_placement) =
+      self.whole_pixel_rect_placement(shape, &style, transform)
+      && let Some(first_pos_idx) = self
+        .clips
+        .iter()
+        .position(|clip| !clip.casts_shadow && !clip.out)
+    {
+      let initial =
+        Self::crop_mask_to_placement(&self.clips[first_pos_idx].coverage, rect_placement)?;
+      self
+        .clips
+        .iter()
+        .enumerate()
+        .filter(|&(idx, clip)| idx != first_pos_idx && !clip.casts_shadow)
+        .try_fold(initial, |mut mask, (_, clip)| {
+          if clip.out {
+            attenuate_alpha_by_mask(
+              &mut mask.alpha,
+              mask.placement,
+              &clip.coverage.alpha,
+              clip.coverage.placement,
+            );
+            return Some(mask);
+          }
+          intersect_alpha_masks(
+            &mask.alpha,
+            mask.placement,
+            &clip.coverage.alpha,
+            clip.coverage.placement,
+          )
+        })?
+    } else {
+      let coverage = self.coverage(shape, style, transform);
+      self.clipped(coverage, false)?
+    };
     let CoverageMask {
       alpha: mask,
       placement,
-    } = self.clipped(coverage, false)?;
+    } = coverage;
 
     Some(VisibleFill {
       mask,
@@ -670,11 +969,28 @@ fn shape_coverage(
   device: Affine,
   cull: CanvasViewport,
 ) -> CoverageMask {
-  if let FillShape::Rect(size) = shape
-    && style.stroke().is_none()
-    && let Some(coverage) = render_rect_mask(*size, device, Some(cull))
-  {
-    return coverage;
+  if style.stroke().is_none() {
+    match shape {
+      FillShape::Rect(size) => {
+        if let Some(coverage) = render_rect_mask(*size, device, Some(cull)) {
+          return coverage;
+        }
+      }
+      FillShape::RoundedRect {
+        border,
+        size,
+        offset,
+      } if border.is_zero() => {
+        if let Some(coverage) = render_rect_mask(
+          *size,
+          device * Affine::translation(offset.x, offset.y),
+          Some(cull),
+        ) {
+          return coverage;
+        }
+      }
+      _ => {}
+    }
   }
 
   render_mask(&shape.to_commands(), Some(device), Some(style), Some(cull))
@@ -687,6 +1003,9 @@ impl PaintDevice for CanvasDevice<'_> {
 
   fn fill_shape(&mut self, shape: &FillShape, color: Color, transform: Affine) {
     if let Some(shadow) = self.shadow {
+      if self.try_draw_cached_shadow_shape(shape, shadow, transform) {
+        return;
+      }
       return self.draw_blurred(shadow, transform, |device, cull| {
         shape_coverage(shape, shape.rule().into(), device, cull)
       });
@@ -1330,7 +1649,7 @@ pub(crate) fn draw_image_node_content(
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let Ok(image_source) = image.src.resolve(context) else {
+  let Ok(image_source) = image.src.resolve_ref(context) else {
     return Ok(());
   };
 

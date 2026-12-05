@@ -16,7 +16,7 @@ use takumi_core::{
 use crate::svg::apply_svg_filter;
 use crate::{
   BlurType, BorderProperties, Canvas, MASK_RUN, PaintSource, Placement, RenderContext, Result,
-  SizedShadow, apply_blur_rgba_bytes, blur_alpha_region_bytes, blur_rgba_region_bytes,
+  SizedShadow, apply_blur_rgba_bytes, blur_alpha_region_bytes, blur_rgba_mirrored_region_bytes,
   canvas::{
     blit_paint_source_translation, cull_bounds, render_cached_mask, render_mask, render_rect_mask,
   },
@@ -301,13 +301,9 @@ struct MirroredRegion {
 }
 
 impl MirroredRegion {
-  /// Halves `padding` until the grown region fits the pixel budget, reading rows via `row_fn`.
-  fn build<'a>(
-    region: Placement,
-    padding: u32,
-    row_fn: impl Fn(usize) -> &'a [[u8; 4]],
-  ) -> Option<Self> {
-    let (width, height, capacity, padding) = successors(Some(padding), |&padding| {
+  /// Halves `padding` until `region` grown by `padding` on every side fits the pixel budget.
+  fn fit_padding(region: Placement, padding: u32) -> Option<(u32, u32, usize, u32)> {
+    successors(Some(padding), |&padding| {
       (padding > 0).then_some(padding / 2)
     })
     .find_map(|padding| {
@@ -315,7 +311,16 @@ impl MirroredRegion {
       let height = region.height.checked_add(padding.checked_mul(2)?)?;
 
       Some((width, height, checked_area(width, height, 4)?, padding))
-    })?;
+    })
+  }
+
+  /// Halves `padding` until the grown region fits the pixel budget, reading rows via `row_fn`.
+  fn build<'a>(
+    region: Placement,
+    padding: u32,
+    row_fn: impl Fn(usize) -> &'a [[u8; 4]],
+  ) -> Option<Self> {
+    let (width, height, capacity, padding) = Self::fit_padding(region, padding)?;
     let mirror = |index: u32, size: u32| {
       let period = size as i64 * 2;
       let offset = (index as i64 - padding as i64).rem_euclid(period);
@@ -354,16 +359,6 @@ impl MirroredRegion {
       width,
       height,
       padding,
-    })
-  }
-
-  /// Mirrors packed RGBA `raw` of `region` dimensions.
-  fn of(raw: &[u8], region: Placement, padding: u32) -> Option<Self> {
-    let source_rows = raw.as_chunks::<4>().0;
-    let row_len = region.width as usize;
-
-    Self::build(region, padding, |src_y| {
-      &source_rows[src_y * row_len..][..row_len]
     })
   }
 
@@ -642,40 +637,43 @@ impl Backdrop {
       && let Some(blur_idx) = single_blur_index
       && let Filter::Blur(blur) = active_filters[blur_idx]
     {
-      let padding =
+      let requested_padding =
         backdrop_filter_padding(&context.style.misc1_data.backdrop_filter, &context.sizing)
           .clamp(0, canvas_size.width.max(canvas_size.height) as i32) as u32;
+      let Some((_, _, _, padding)) = MirroredRegion::fit_padding(region, requested_padding) else {
+        return Ok(None);
+      };
       let pre = &active_filters[..blur_idx];
       let post = &active_filters[blur_idx + 1..];
+      let radius = blur.to_px(&context.sizing, 1.0);
 
-      let Some(padded) = (if pre.is_empty() {
-        MirroredRegion::from_pixmap(canvas.image_ref(), region, padding)
+      let mut raw = if pre.is_empty() {
+        let pixmap = canvas.image_ref();
+        blur_rgba_mirrored_region_bytes(
+          pixmap.pixels(),
+          pixmap.width() as usize,
+          region,
+          padding,
+          radius,
+          BlurType::Filter,
+        )
       } else {
         let mut base = canvas.read_region(region);
         apply_batched_pixel_filters(&mut base, pre);
-        MirroredRegion::of(&base, region, padding)
-      }) else {
-        return Ok(None);
+        blur_rgba_mirrored_region_bytes(
+          base.as_chunks::<4>().0,
+          region.width as usize,
+          Placement {
+            left: 0,
+            top: 0,
+            width: region.width,
+            height: region.height,
+          },
+          padding,
+          radius,
+          BlurType::Filter,
+        )
       };
-
-      let mut raw = blur_rgba_region_bytes(
-        padded.raw.as_chunks::<4>().0,
-        Placement {
-          left: 0,
-          top: 0,
-          width: padded.width,
-          height: padded.height,
-        },
-        Size::new(padded.width, padded.height),
-        Placement {
-          left: padded.padding as i32,
-          top: padded.padding as i32,
-          width: region.width,
-          height: region.height,
-        },
-        blur.to_px(&context.sizing, 1.0),
-        BlurType::Filter,
-      );
 
       if !post.is_empty() {
         apply_batched_pixel_filters(&mut raw, post);
@@ -940,13 +938,13 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
         continue;
       }
       for (dst, &sa_px) in dst_run.iter_mut().zip(alpha_run) {
-        if sa_px > 0 {
+        if sa_px > 0 && dst[3] != u8::MAX {
           composite_pixel_under(dst, shadow_rgb, sa_px);
         }
       }
     }
     for (dst, &sa_px) in dst_tail.iter_mut().zip(alpha_tail) {
-      if sa_px > 0 {
+      if sa_px > 0 && dst[3] != u8::MAX {
         composite_pixel_under(dst, shadow_rgb, sa_px);
       }
     }

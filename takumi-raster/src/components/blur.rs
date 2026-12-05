@@ -1,5 +1,5 @@
 use takumi_core::{
-  blur::{blur_alpha_region, blur_rgba, blur_rgba_region},
+  blur::{blur_alpha_region, blur_rgba, blur_rgba_mirrored_region, blur_rgba_region},
   geometry::{Placement, Size},
 };
 
@@ -31,6 +31,27 @@ pub(crate) fn blur_rgba_region_bytes(
   blur_type: BlurType,
 ) -> Vec<u8> {
   blur_rgba_region(source, source_at, image, region, blur_type.to_sigma(radius)).into_flattened()
+}
+
+/// The pixels of `region` once a CSS blur `radius` blurs `region` from `canvas` (stride
+/// `canvas_width`) as if mirrored by `padding` pixels on every side, without allocating the
+/// padded intermediate buffer.
+pub(crate) fn blur_rgba_mirrored_region_bytes(
+  canvas: &[[u8; 4]],
+  canvas_width: usize,
+  region: Placement,
+  padding: u32,
+  radius: f32,
+  blur_type: BlurType,
+) -> Vec<u8> {
+  blur_rgba_mirrored_region(
+    canvas,
+    canvas_width,
+    region,
+    padding,
+    blur_type.to_sigma(radius),
+  )
+  .into_flattened()
 }
 
 /// Blurs premultiplied RGBA pixels in place by a CSS blur `radius`.

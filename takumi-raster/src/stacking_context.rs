@@ -1,6 +1,6 @@
-use crate::pixmap::PixmapMut;
+use crate::pixmap::{Pixmap, PixmapMut};
 use takumi_core::{
-  geometry::{ComputedLayout as Layout, Placement, Size},
+  geometry::{ComputedLayout as Layout, Placement, Point, Size},
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{OwnContent, TableDecorations, TextClip, paint_collapsed_borders},
@@ -8,11 +8,12 @@ use takumi_core::{
 };
 
 use crate::{
-  Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
+  Backdrop, BlurType, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
   DeferredOutline, Error, NodeMasks, PlacedMask, RenderContext, Result, apply_filters_to_pixmap,
-  draw_debug_border, draw_table_box_shell,
+  blur_rgba_region_bytes, draw_debug_border, draw_table_box_shell,
   inline_drawing::draw_own_content,
   layout::tree::RenderNode,
+  placement_overlap,
   style::{Affine, BlendMode, Filter, SizingContext, expand_filter_bounds},
   within_pixmap_pixel_budget,
 };
@@ -67,6 +68,14 @@ enum OpenEffect {
   Group(Box<EffectGroup>),
 }
 
+struct SingleBlurPlan {
+  radius: f32,
+  full_placement: Placement,
+  content_placement: Placement,
+  visible_placement: Placement,
+  parent_origin: Point<i32>,
+}
+
 struct EffectGroup {
   layer: CanvasSubcanvas,
   /// Keeps nested effects from sampling the already filtered backdrop.
@@ -75,6 +84,7 @@ struct EffectGroup {
   context: RenderContext,
   kind: EffectKind,
   filter_bounds: Option<SceneBounds>,
+  single_blur: Option<SingleBlurPlan>,
 }
 
 /// Paints chunks and enters their clips and effects on one canvas.
@@ -173,7 +183,7 @@ impl ScenePainter<'_, '_> {
       };
 
     let viewport = canvas.viewport();
-    let placement = effect
+    let full_placement = effect
       .bounds
       .and_then(|bounds| {
         if effect.kind == EffectKind::Filter {
@@ -183,6 +193,41 @@ impl ScenePainter<'_, '_> {
         }
       })
       .unwrap_or_else(|| viewport.placement());
+
+    let single_blur = if effect.kind == EffectKind::Filter
+      && style.misc1_data.filter.len() == 1
+      && let Filter::Blur(blur) = style.misc1_data.filter[0]
+      && let (Some(grown_bounds), Some(content_bounds)) = (effect.bounds, effect.content_bounds)
+      && let Some(full_viewport) = CanvasViewport::covering(SceneBounds {
+        left: full_placement.left,
+        top: full_placement.top,
+        right: full_placement.right(),
+        bottom: full_placement.bottom(),
+      })
+      && let Some(content_placement) = full_viewport.clamp_bounds(content_bounds, 2)
+      && let Some(visible_overlap) = placement_overlap(full_placement, viewport.placement())
+      && {
+        let padding = filter_padding(&style.misc1_data.filter, &context.sizing, paint.transform);
+        let filter_region = full_viewport
+          .clamp_bounds(grown_bounds, padding)
+          .map(|region| region.translate(-full_placement.left, -full_placement.top));
+        filter_region == Some(CanvasViewport::local(full_viewport.size).placement())
+          && (content_placement != full_placement || visible_overlap.placement != full_placement)
+      } {
+      Some(SingleBlurPlan {
+        radius: blur.to_px(&context.sizing, 1.0),
+        full_placement,
+        content_placement,
+        visible_placement: visible_overlap.placement,
+        parent_origin: viewport.origin,
+      })
+    } else {
+      None
+    };
+
+    let placement = single_blur
+      .as_ref()
+      .map_or(full_placement, |plan| plan.content_placement);
     let mut count = 0;
 
     if effect.kind == EffectKind::Group {
@@ -231,6 +276,7 @@ impl ScenePainter<'_, '_> {
       context,
       kind: effect.kind,
       filter_bounds: effect.bounds,
+      single_blur,
     })))
   }
 
@@ -248,10 +294,52 @@ impl ScenePainter<'_, '_> {
       context,
       kind,
       filter_bounds,
+      single_blur,
     } = *group;
     if let Some(content) = content_layer {
       canvas.composite_subcanvas(content, BlendMode::Normal, 1.0);
     }
+
+    if let Some(plan) = single_blur {
+      let painted = canvas.take_subcanvas(layer);
+      let source_at = Placement {
+        left: plan.content_placement.left - plan.full_placement.left,
+        top: plan.content_placement.top - plan.full_placement.top,
+        width: plan.content_placement.width,
+        height: plan.content_placement.height,
+      };
+      let region = Placement {
+        left: plan.visible_placement.left - plan.full_placement.left,
+        top: plan.visible_placement.top - plan.full_placement.top,
+        width: plan.visible_placement.width,
+        height: plan.visible_placement.height,
+      };
+      let blurred = blur_rgba_region_bytes(
+        painted.pixels(),
+        source_at,
+        Size::new(plan.full_placement.width, plan.full_placement.height),
+        region,
+        plan.radius,
+        BlurType::Filter,
+      );
+      canvas.recycle_offscreen(painted);
+      if let Some(size) = Pixmap::checked_size(region.width, region.height)
+        && let Some(pixmap) = Pixmap::from_vec(blurred, size)
+      {
+        canvas.composite_filtered_pixmap(
+          pixmap,
+          Point {
+            x: plan.visible_placement.left - plan.parent_origin.x,
+            y: plan.visible_placement.top - plan.parent_origin.y,
+          },
+        );
+      }
+      for _ in 0..masks {
+        canvas.pop_mask();
+      }
+      return Ok(());
+    }
+
     let result = if kind == EffectKind::Filter {
       apply_filters(canvas, &context, filter_bounds)
     } else {
@@ -285,9 +373,8 @@ impl PropertySink for ScenePainter<'_, '_> {
     if matches!(clip.kind, ClipKind::PixelMovingFilter(_)) {
       return;
     }
-    let viewport = self.canvas.viewport();
 
-    match PlacedMask::of_clip(clip, viewport, self.canvas.glyphs()) {
+    match self.canvas.clip_mask(clip) {
       Some(mask) => {
         self.canvas.push_mask(mask);
       }

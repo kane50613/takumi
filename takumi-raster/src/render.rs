@@ -47,15 +47,15 @@ pub struct RenderOptions<'g> {
   pub(crate) images: HashMap<Arc<str>, ImageSource>,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(
-    via_mutators(init = Cache::shared()),
+    via_mutators(init = None),
     mutators(
       /// Keeps what the render reuses in `cache` instead of [`Cache::shared`].
       pub fn cache(&mut self, cache: Cache) {
-        self.cache = cache;
+        self.cache = Some(cache);
       }
     )
   )]
-  pub(crate) cache: Cache,
+  pub(crate) cache: Option<Cache>,
   /// CSS stylesheets to apply before layout/rendering.
   #[builder(default)]
   pub(crate) stylesheet: Arc<StyleSheet>,
@@ -137,7 +137,7 @@ impl RenderOptions<'_> {
       .fonts(fonts)
       .sizing(SizingContext::builder().viewport(self.viewport).build())
       .images(images)
-      .cache(self.cache.clone())
+      .cache(self.cache.clone().unwrap_or_else(Cache::shared))
       .stylesheet(self.stylesheet.clone())
       .time_ms(time_ms)
       .draw_debug_border(self.draw_debug_border)

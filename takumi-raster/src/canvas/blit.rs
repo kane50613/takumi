@@ -10,7 +10,7 @@ use super::{
   SamplingOptions, composite,
   composite::PixelSampler,
   gradient::try_overlay_gradient_tile,
-  mask::{MaskRow, render_cached_mask},
+  mask::{MaskRow, render_cached_mask, render_cached_mask_l1},
   paint_source::{RowScratch, RowSource, ScaledRows},
 };
 use crate::{
@@ -767,16 +767,29 @@ fn composite_bordered_source(
     .border
     .append_mask_commands(&mut paths, size.map(|v| v as f32), Point::ZERO);
 
+  let viewport = target.viewport();
   let CoverageMask {
     alpha: mask,
     placement,
-  } = render_cached_mask(
-    target.glyphs,
-    &paths,
-    size.map(|v| v as f32),
-    options.transform,
-    target.viewport(),
-  );
+  } = if let Some(mask_l1) = target.mask_l1.as_deref_mut() {
+    render_cached_mask_l1(
+      target.glyphs,
+      mask_l1,
+      &paths,
+      size.map(|v| v as f32),
+      options.transform,
+      crate::style::FillRule::NonZero,
+      viewport,
+    )
+  } else {
+    render_cached_mask(
+      target.glyphs,
+      &paths,
+      size.map(|v| v as f32),
+      options.transform,
+      viewport,
+    )
+  };
   if let Some(color) = source.premultiplied_constant() {
     composite::constant(
       target.pixmap,

@@ -171,6 +171,57 @@ impl Noise {
   ) {
     let base_y = (y + 0.5) * self.frequency.1;
 
+    // Precompute the row-invariant Y coordinates, stitch wrap, smoothstep, and ratio once per
+    // octave instead of once per pixel.
+    const MAX_STACK_OCTAVES: usize = 16;
+    let octaves = num_octaves as usize;
+    if octaves <= MAX_STACK_OCTAVES {
+      let mut y_octaves = [OctaveY::ZERO; MAX_STACK_OCTAVES];
+      let mut vy = base_y;
+      let mut stitch = self.stitch;
+      let mut ratio = 1.0_f32;
+      for slot in &mut y_octaves[..octaves] {
+        let mut floor_y = vy.floor();
+        let fract_y = vy - floor_y;
+        let mut ceil_y = floor_y + 1.0;
+        let stitch_w = if STITCH && let Some((width, height)) = stitch {
+          if floor_y >= height {
+            floor_y -= height;
+          }
+          if ceil_y >= height {
+            ceil_y -= height;
+          }
+          width
+        } else {
+          0.0
+        };
+        let fast_y = floor_y.abs() <= 16_776_960.0;
+        *slot = OctaveY {
+          floor_y,
+          ceil_y,
+          fract_y,
+          smooth_y: fract_y * fract_y * (3.0 - 2.0 * fract_y),
+          ratio,
+          stitch_w,
+          fy_u8: floor_y as i32 as u8,
+          cy_u8: ceil_y as i32 as u8,
+          fast_y,
+        };
+        vy *= 2.0;
+        if STITCH {
+          stitch = stitch.map(|(w, h)| (w * 2.0, h * 2.0));
+        }
+        ratio *= 0.5;
+      }
+
+      let pre = &y_octaves[..octaves];
+      for (col, pixel) in out.iter_mut().enumerate() {
+        let x = ((left + col) as f32 + 0.5 - offset_x) * inv_scale_x;
+        *pixel = self.sample_with_row_y::<STITCH, FRACTAL>(pre, (x + 0.5) * self.frequency.0);
+      }
+      return;
+    }
+
     for (col, pixel) in out.iter_mut().enumerate() {
       let x = ((left + col) as f32 + 0.5 - offset_x) * inv_scale_x;
       *pixel = self.sample_specialized::<STITCH, FRACTAL>(
@@ -178,6 +229,150 @@ impl Noise {
         (x + 0.5) * self.frequency.0,
         base_y,
       );
+    }
+  }
+
+  #[inline(always)]
+  fn sample_with_row_y<const STITCH: bool, const FRACTAL: bool>(
+    &self,
+    y_octaves: &[OctaveY],
+    mut vx: f32,
+  ) -> [u8; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+      use std::arch::aarch64::*;
+      // SAFETY: NEON is baseline on aarch64; separate `vmulq_f32` and `vaddq_f32` preserve exact
+      // IEEE-754 rounding parity with the scalar expression.
+      unsafe {
+        let mut sum = vdupq_n_f32(0.0);
+
+        for oy in y_octaves {
+          let mut floor_x = vx.floor();
+          let fract_x = vx - floor_x;
+          let mut ceil_x = floor_x + 1.0;
+
+          if STITCH {
+            if floor_x >= oy.stitch_w {
+              floor_x -= oy.stitch_w;
+            }
+            if ceil_x >= oy.stitch_w {
+              ceil_x -= oy.stitch_w;
+            }
+          }
+
+          let fx = floor_x as i32;
+          let cx = ceil_x as i32;
+          let lx = self.lattice[(fx as u32 & 0xFF) as usize];
+          let ly = self.lattice[(cx as u32 & 0xFF) as usize];
+          let (c0, c1, c2, c3) = if oy.fast_y {
+            (
+              lx.wrapping_add(oy.fy_u8) as usize,
+              ly.wrapping_add(oy.fy_u8) as usize,
+              lx.wrapping_add(oy.cy_u8) as usize,
+              ly.wrapping_add(oy.cy_u8) as usize,
+            )
+          } else {
+            let lx_f = f32::from(lx);
+            let ly_f = f32::from(ly);
+            (
+              ((lx_f + oy.floor_y) as i32 as u32 & 0xFF) as usize,
+              ((ly_f + oy.floor_y) as i32 as u32 & 0xFF) as usize,
+              ((lx_f + oy.ceil_y) as i32 as u32 & 0xFF) as usize,
+              ((ly_f + oy.ceil_y) as i32 as u32 & 0xFF) as usize,
+            )
+          };
+
+          let smooth_x = fract_x * fract_x * (3.0 - 2.0 * fract_x);
+          let val =
+            self.bilerp_gradients_neon(c0, c1, c2, c3, fract_x, oy.fract_y, smooth_x, oy.smooth_y);
+          let contrib = if FRACTAL { val } else { vabsq_f32(val) };
+          sum = vaddq_f32(sum, vmulq_f32(contrib, vdupq_n_f32(oy.ratio)));
+          vx *= 2.0;
+        }
+
+        if FRACTAL {
+          let half = vdupq_n_f32(0.5);
+          sum = vaddq_f32(vmulq_f32(sum, half), half);
+        }
+
+        let mut out = [0.0f32; 4];
+        vst1q_f32(out.as_mut_ptr(), sum);
+        let alpha = out[3].clamp(0.0, 1.0);
+        [
+          unorm_to_byte(out[0].clamp(0.0, 1.0) * alpha),
+          unorm_to_byte(out[1].clamp(0.0, 1.0) * alpha),
+          unorm_to_byte(out[2].clamp(0.0, 1.0) * alpha),
+          unorm_to_byte(alpha),
+        ]
+      }
+    }
+
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+      let mut sum = [0.0_f32; 4];
+      for oy in y_octaves {
+        let mut floor_x = vx.floor();
+        let fract_x = vx - floor_x;
+        let mut ceil_x = floor_x + 1.0;
+
+        if STITCH {
+          if floor_x >= oy.stitch_w {
+            floor_x -= oy.stitch_w;
+          }
+          if ceil_x >= oy.stitch_w {
+            ceil_x -= oy.stitch_w;
+          }
+        }
+
+        let fx = floor_x as i32;
+        let cx = ceil_x as i32;
+        let lx = self.lattice[(fx as u32 & 0xFF) as usize];
+        let ly = self.lattice[(cx as u32 & 0xFF) as usize];
+        let (c0, c1, c2, c3) = if oy.fast_y {
+          (
+            lx.wrapping_add(oy.fy_u8) as usize,
+            ly.wrapping_add(oy.fy_u8) as usize,
+            lx.wrapping_add(oy.cy_u8) as usize,
+            ly.wrapping_add(oy.cy_u8) as usize,
+          )
+        } else {
+          let lx_f = f32::from(lx);
+          let ly_f = f32::from(ly);
+          (
+            ((lx_f + oy.floor_y) as i32 as u32 & 0xFF) as usize,
+            ((ly_f + oy.floor_y) as i32 as u32 & 0xFF) as usize,
+            ((lx_f + oy.ceil_y) as i32 as u32 & 0xFF) as usize,
+            ((ly_f + oy.ceil_y) as i32 as u32 & 0xFF) as usize,
+          )
+        };
+
+        let smooth_x = fract_x * fract_x * (3.0 - 2.0 * fract_x);
+        let value =
+          self.bilerp_gradients(c0, c1, c2, c3, fract_x, oy.fract_y, smooth_x, oy.smooth_y);
+        if FRACTAL {
+          for i in 0..4 {
+            sum[i] += value[i] * oy.ratio;
+          }
+        } else {
+          for i in 0..4 {
+            sum[i] += value[i].abs() * oy.ratio;
+          }
+        }
+        vx *= 2.0;
+      }
+
+      if FRACTAL {
+        for slot in &mut sum {
+          *slot = *slot * 0.5 + 0.5;
+        }
+      }
+      let alpha = sum[3].clamp(0.0, 1.0);
+      [
+        unorm_to_byte(sum[0].clamp(0.0, 1.0) * alpha),
+        unorm_to_byte(sum[1].clamp(0.0, 1.0) * alpha),
+        unorm_to_byte(sum[2].clamp(0.0, 1.0) * alpha),
+        unorm_to_byte(alpha),
+      ]
     }
   }
 
@@ -284,6 +479,60 @@ impl Noise {
     ]
   }
 
+  #[cfg(target_arch = "aarch64")]
+  #[inline(always)]
+  #[allow(clippy::too_many_arguments)]
+  unsafe fn bilerp_gradients_neon(
+    &self,
+    c0: usize,
+    c1: usize,
+    c2: usize,
+    c3: usize,
+    fx: f32,
+    fy: f32,
+    sx: f32,
+    sy: f32,
+  ) -> std::arch::aarch64::float32x4_t {
+    use std::arch::aarch64::*;
+
+    let g0 = &self.gradients[c0];
+    let g1 = &self.gradients[c1];
+    let g2 = &self.gradients[c2];
+    let g3 = &self.gradients[c3];
+
+    // SAFETY: Every `[f32; 4]` has 4 contiguous `f32` lanes. Using separate `vmulq_f32` and
+    // `vaddq_f32` (not FMA) preserves exact IEEE-754 rounding parity with the scalar expression.
+    unsafe {
+      let vfx = vdupq_n_f32(fx);
+      let vfy = vdupq_n_f32(fy);
+      let vfx1 = vdupq_n_f32(fx - 1.0);
+      let vfy1 = vdupq_n_f32(fy - 1.0);
+      let vsx = vdupq_n_f32(sx);
+      let vsy = vdupq_n_f32(sy);
+
+      let d0 = vaddq_f32(
+        vmulq_f32(vld1q_f32(g0[0].as_ptr()), vfx),
+        vmulq_f32(vld1q_f32(g0[1].as_ptr()), vfy),
+      );
+      let d1 = vaddq_f32(
+        vmulq_f32(vld1q_f32(g1[0].as_ptr()), vfx1),
+        vmulq_f32(vld1q_f32(g1[1].as_ptr()), vfy),
+      );
+      let d2 = vaddq_f32(
+        vmulq_f32(vld1q_f32(g2[0].as_ptr()), vfx),
+        vmulq_f32(vld1q_f32(g2[1].as_ptr()), vfy1),
+      );
+      let d3 = vaddq_f32(
+        vmulq_f32(vld1q_f32(g3[0].as_ptr()), vfx1),
+        vmulq_f32(vld1q_f32(g3[1].as_ptr()), vfy1),
+      );
+
+      let top = vaddq_f32(vmulq_f32(vsubq_f32(d1, d0), vsx), d0);
+      let bot = vaddq_f32(vmulq_f32(vsubq_f32(d3, d2), vsx), d2);
+      vaddq_f32(vmulq_f32(vsubq_f32(bot, top), vsy), top)
+    }
+  }
+
   #[inline(always)]
   #[allow(clippy::too_many_arguments)]
   fn bilerp_gradients(
@@ -300,43 +549,9 @@ impl Noise {
     #[cfg(target_arch = "aarch64")]
     {
       use std::arch::aarch64::*;
-
-      let g0 = &self.gradients[c0];
-      let g1 = &self.gradients[c1];
-      let g2 = &self.gradients[c2];
-      let g3 = &self.gradients[c3];
-
-      // SAFETY: Every `[f32; 4]` has 4 contiguous `f32` lanes. Using separate `vmulq_f32` and
-      // `vaddq_f32` (not FMA) preserves exact IEEE-754 rounding parity with the scalar expression.
+      // SAFETY: NEON is baseline on aarch64.
       unsafe {
-        let vfx = vdupq_n_f32(fx);
-        let vfy = vdupq_n_f32(fy);
-        let vfx1 = vdupq_n_f32(fx - 1.0);
-        let vfy1 = vdupq_n_f32(fy - 1.0);
-        let vsx = vdupq_n_f32(sx);
-        let vsy = vdupq_n_f32(sy);
-
-        let d0 = vaddq_f32(
-          vmulq_f32(vld1q_f32(g0[0].as_ptr()), vfx),
-          vmulq_f32(vld1q_f32(g0[1].as_ptr()), vfy),
-        );
-        let d1 = vaddq_f32(
-          vmulq_f32(vld1q_f32(g1[0].as_ptr()), vfx1),
-          vmulq_f32(vld1q_f32(g1[1].as_ptr()), vfy),
-        );
-        let d2 = vaddq_f32(
-          vmulq_f32(vld1q_f32(g2[0].as_ptr()), vfx),
-          vmulq_f32(vld1q_f32(g2[1].as_ptr()), vfy1),
-        );
-        let d3 = vaddq_f32(
-          vmulq_f32(vld1q_f32(g3[0].as_ptr()), vfx1),
-          vmulq_f32(vld1q_f32(g3[1].as_ptr()), vfy1),
-        );
-
-        let top = vaddq_f32(vmulq_f32(vsubq_f32(d1, d0), vsx), d0);
-        let bot = vaddq_f32(vmulq_f32(vsubq_f32(d3, d2), vsx), d2);
-        let val = vaddq_f32(vmulq_f32(vsubq_f32(bot, top), vsy), top);
-
+        let val = self.bilerp_gradients_neon(c0, c1, c2, c3, fx, fy, sx, sy);
         let mut out = [0.0f32; 4];
         vst1q_f32(out.as_mut_ptr(), val);
         out
@@ -367,6 +582,33 @@ impl Noise {
       lerp(top, bot, sy)
     }
   }
+}
+
+#[derive(Clone, Copy)]
+struct OctaveY {
+  floor_y: f32,
+  ceil_y: f32,
+  fract_y: f32,
+  smooth_y: f32,
+  ratio: f32,
+  stitch_w: f32,
+  fy_u8: u8,
+  cy_u8: u8,
+  fast_y: bool,
+}
+
+impl OctaveY {
+  const ZERO: Self = Self {
+    floor_y: 0.0,
+    ceil_y: 0.0,
+    fract_y: 0.0,
+    smooth_y: 0.0,
+    ratio: 0.0,
+    stitch_w: 0.0,
+    fy_u8: 0,
+    cy_u8: 0,
+    fast_y: true,
+  };
 }
 
 /// The frequency nearest `frequency` that repeats a whole number of times across `tile`, as

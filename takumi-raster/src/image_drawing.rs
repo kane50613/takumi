@@ -1,4 +1,9 @@
+#[cfg(feature = "svg")]
+use std::{rc::Rc, sync::Arc};
+
 use crate::pixmap::PixmapRef;
+#[cfg(feature = "svg")]
+use takumi_core::resources::image_buffer::ImageBuffer;
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Point, Size},
   layout::{decoration::ClipBox, replaced::ReplacedPlacement},
@@ -16,8 +21,15 @@ use crate::{
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 
+enum PreparedImageKind {
+  Owned(RenderedImage),
+  #[cfg(feature = "svg")]
+  #[allow(clippy::redundant_allocation)]
+  RasterizedRc(Rc<Arc<ImageBuffer>>),
+}
+
 struct PreparedImage {
-  image: RenderedImage,
+  image: PreparedImageKind,
   logical_to_source: Affine,
   offset: Point<f32>,
 }
@@ -67,7 +79,7 @@ fn process_image_for_object_fit(
     );
 
     return Ok(Some(PreparedImage {
-      image: RenderedImage::Rasterized(svg.rasterize_cached(
+      image: PreparedImageKind::RasterizedRc(svg.rasterize_cached_rc(
         raster,
         context.style.misc_inherited_data.image_rendering,
         context,
@@ -122,7 +134,7 @@ fn process_image_for_object_fit(
   };
 
   Ok(Some(PreparedImage {
-    image: rendered,
+    image: PreparedImageKind::Owned(rendered),
     logical_to_source,
     offset: crop_origin + clipped.origin,
   }))
@@ -158,46 +170,90 @@ pub(crate) fn draw_image(
   let image_to_box = Affine::translation(offset.x, offset.y);
   let rounded_clip = replaced.clip.filter(|clip| !clip.border.is_zero());
 
-  match prepared.image {
-    RenderedImage::Rasterized(rendered) => {
-      let Ok(pixmap) = PixmapRef::try_from(rendered.as_ref()) else {
-        return Ok(());
-      };
+  let draw_rasterized = |buffer: &takumi_core::resources::image_buffer::ImageBuffer,
+                         canvas: &mut Canvas|
+   -> Result<()> {
+    let Ok(pixmap) = PixmapRef::try_from(buffer) else {
+      return Ok(());
+    };
 
-      if let Some(clip) = rounded_clip {
-        ImageRect::new(offset, pixmap.width() as f32, pixmap.height() as f32).draw_clipped(
-          canvas,
-          context,
-          clip,
-          pixmap.into(),
-          Affine::IDENTITY,
+    if let Some(clip) = rounded_clip {
+      let image_size = Size {
+        width: pixmap.width() as f32,
+        height: pixmap.height() as f32,
+      };
+      if context.transform.only_translation() && clip.offset == offset && clip.size == image_size {
+        canvas.overlay_image(
+          pixmap,
+          clip.border,
+          context.transform * image_to_box,
           context.style.misc_inherited_data.image_rendering,
-        )?;
+          BlendMode::Normal,
+        );
         return Ok(());
       }
-
-      canvas.overlay_image(
-        pixmap,
-        BorderProperties::default(),
-        context.transform * image_to_box,
+      ImageRect::new(offset, image_size.width, image_size.height).draw_clipped(
+        canvas,
+        context,
+        clip,
+        pixmap.into(),
+        Affine::IDENTITY,
         context.style.misc_inherited_data.image_rendering,
-        // The node's blend mode applies when its layer composites.
-        BlendMode::Normal,
-      );
+      )?;
+      return Ok(());
     }
-    RenderedImage::Sampled {
+
+    canvas.overlay_image(
+      pixmap,
+      BorderProperties::default(),
+      context.transform * image_to_box,
+      context.style.misc_inherited_data.image_rendering,
+      // The node's blend mode applies when its layer composites.
+      BlendMode::Normal,
+    );
+    Ok(())
+  };
+
+  match prepared.image {
+    #[cfg(feature = "svg")]
+    PreparedImageKind::RasterizedRc(rendered) => {
+      draw_rasterized(rendered.as_ref().as_ref(), canvas)?
+    }
+    PreparedImageKind::Owned(RenderedImage::Rasterized(rendered)) => {
+      draw_rasterized(rendered.as_ref(), canvas)?;
+    }
+    PreparedImageKind::Owned(RenderedImage::Sampled {
       source,
       width,
       height,
       algorithm,
       ..
-    } => {
+    }) => {
       let Ok(pixmap) = PixmapRef::try_from(source.as_ref()) else {
         return Ok(());
       };
 
       if let Some(clip) = rounded_clip {
-        ImageRect::new(offset, width as f32, height as f32).draw_clipped(
+        let image_size = Size {
+          width: width as f32,
+          height: height as f32,
+        };
+        if context.transform.only_translation() && clip.offset == offset && clip.size == image_size
+        {
+          canvas.overlay_sampled_pixmap(
+            pixmap,
+            Size { width, height },
+            clip.border,
+            context.transform * image_to_box,
+            SamplingOptions {
+              logical_to_source: prepared.logical_to_source,
+              algorithm,
+            },
+            BlendMode::Normal,
+          );
+          return Ok(());
+        }
+        ImageRect::new(offset, image_size.width, image_size.height).draw_clipped(
           canvas,
           context,
           clip,

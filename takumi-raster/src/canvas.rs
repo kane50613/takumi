@@ -7,6 +7,7 @@ mod mask;
 mod paint_source;
 
 use std::{
+  cell::Cell,
   collections::HashMap,
   hash::{BuildHasherDefault, Hasher},
   io,
@@ -116,6 +117,8 @@ pub(crate) struct DrawTarget<'a, 'p> {
   pub combined_mask: Option<MaskView<'a>>,
   /// The cache masks drawn here are kept in.
   pub glyphs: &'a GlyphCache,
+  /// Render-local byte-bounded mask cache shared across draws and clips on the same canvas.
+  pub mask_l1: Option<&'a mut MaskL1>,
   /// True when every pixel of `pixmap` is currently `[0, 0, 0, 0]`.
   pub clear_dst: bool,
   /// Set to true when the draw fills every pixel of `pixmap` with alpha 255.
@@ -161,6 +164,69 @@ impl Hasher for IdentityHasher {
 const MASK_L1_MAX_BYTES: u64 = 8 << 20;
 const MASK_L1_ENTRY_OVERHEAD: u64 = 64;
 
+/// Byte-bounded render-local mask cache avoiding shared pool locks, `Arc` refcount traffic, and
+/// duplicate rasterization of large shape/clip masks.
+#[derive(Default)]
+pub(crate) struct MaskL1 {
+  entries: HashMap<u64, CoverageMask<Arc<Vec<u8>>>, BuildHasherDefault<IdentityHasher>>,
+  bytes: u64,
+  hits: Cell<u64>,
+}
+
+impl MaskL1 {
+  #[inline]
+  fn budget(glyphs: &GlyphCache) -> u64 {
+    if glyphs.keeps() {
+      glyphs.max_bytes().min(MASK_L1_MAX_BYTES)
+    } else {
+      0
+    }
+  }
+
+  #[inline]
+  pub(crate) fn get(
+    &self,
+    glyphs: &GlyphCache,
+    key: u64,
+    record_shared_hit: bool,
+  ) -> Option<CoverageMask<Arc<Vec<u8>>>> {
+    if Self::budget(glyphs) == 0 {
+      return None;
+    }
+    let entry = self.entries.get(&key)?;
+    if record_shared_hit {
+      self.hits.set(self.hits.get() + 1);
+    }
+    Some(entry.clone())
+  }
+
+  #[inline]
+  pub(crate) fn insert(&mut self, glyphs: &GlyphCache, key: u64, mask: CoverageMask<Arc<Vec<u8>>>) {
+    let budget = Self::budget(glyphs);
+    if budget == 0 || self.entries.contains_key(&key) {
+      return;
+    }
+    let entry_bytes = (mask.alpha.capacity() as u64).saturating_add(MASK_L1_ENTRY_OVERHEAD);
+    if self.bytes.saturating_add(entry_bytes) <= budget {
+      self.bytes += entry_bytes;
+      self.entries.insert(key, mask);
+    }
+  }
+}
+
+/// Pairs the canvas's shared cache with its render-local `MaskL1` so batched L1 hits flush
+/// automatically on drop without preventing `Canvas::into_inner` from moving `self.image`.
+struct CanvasCache {
+  cache: Cache,
+  mask_l1: MaskL1,
+}
+
+impl Drop for CanvasCache {
+  fn drop(&mut self) {
+    self.cache.glyphs().record_hits(self.mask_l1.hits.get());
+  }
+}
+
 /// A canvas that can be used to draw images onto.
 pub(crate) struct Canvas {
   image: Pixmap,
@@ -173,12 +239,8 @@ pub(crate) struct Canvas {
   constraint_mask_stack: Vec<MaskStackEntry>,
   /// Reusable offscreen pixmaps so consecutive layers avoid OS mmap/munmap page faults.
   offscreen_pool: Vec<Pixmap>,
-  /// Per-render L1 mask cache avoiding shared pool locks and `Arc` refcount bouncing on repeated
-  /// glyphs, bounded by `min(cache.max_bytes, MASK_L1_MAX_BYTES)`.
-  mask_l1: HashMap<u64, CoverageMask<Arc<Vec<u8>>>, BuildHasherDefault<IdentityHasher>>,
-  mask_l1_bytes: u64,
-  /// The cache of the render painting it, which keeps its glyph and shape masks.
-  cache: Cache,
+  /// Shared cache and byte-bounded per-render L1 mask cache.
+  caches: CanvasCache,
 }
 
 pub(crate) struct CanvasSubcanvas {
@@ -211,15 +273,30 @@ impl Canvas {
       is_opaque: false,
       constraint_mask_stack: Vec::new(),
       offscreen_pool: Vec::new(),
-      mask_l1: HashMap::default(),
-      mask_l1_bytes: 0,
-      cache,
+      caches: CanvasCache {
+        cache,
+        mask_l1: MaskL1::default(),
+      },
     })
   }
 
   /// The glyphs and masks the canvas draws through.
   pub(crate) fn glyphs(&self) -> &GlyphCache {
-    self.cache.glyphs()
+    self.caches.cache.glyphs()
+  }
+
+  /// Rasterizes a clip node into a [`PlacedMask`], reusing `mask_l1` across clips and fills.
+  pub(crate) fn clip_mask(
+    &mut self,
+    clip: &takumi_core::paint_property::ClipNode,
+  ) -> Option<PlacedMask> {
+    let viewport = self.viewport();
+    PlacedMask::of_clip(
+      clip,
+      viewport,
+      self.caches.cache.glyphs(),
+      &mut self.caches.mask_l1,
+    )
   }
 
   /// The canvas painting the area of a scene that starts at `origin`.
@@ -262,7 +339,7 @@ impl Canvas {
     Pixmap::new(size).ok_or_else(dimension_mismatch)
   }
 
-  fn recycle_offscreen(&mut self, pixmap: Pixmap) {
+  pub(crate) fn recycle_offscreen(&mut self, pixmap: Pixmap) {
     const MAX_POOLED_OFFSCREENS: usize = 2;
     const MAX_POOLED_OFFSCREEN_BYTES: usize = 16 << 20;
 
@@ -439,6 +516,24 @@ impl Canvas {
     self.recycle_offscreen(isolated_image);
   }
 
+  /// Composites a freshly filtered pixmap at `offset` (relative to `self.origin`) through the
+  /// canvas's current constraint mask stack, in `BlendMode::Normal` at full opacity.
+  pub(crate) fn composite_filtered_pixmap(&mut self, mut filtered: Pixmap, offset: Point<i32>) {
+    self.clip_layer(&mut filtered, offset);
+    blit_paint_source_translation_inner(
+      &mut self.image.as_mut(),
+      PaintSource::Pixmap(filtered.as_ref()),
+      Point {
+        x: offset.x as f32,
+        y: offset.y as f32,
+      },
+      BlendMode::Normal,
+      None,
+      self.is_clear,
+    );
+    self.is_clear = false;
+  }
+
   /// Keeps only what the current clips let through of a layer placed at `offset`, as Skia's
   /// `restore` draws a layer through the clip it was saved in.
   fn clip_layer(&self, layer: &mut Pixmap, offset: Point<i32>) {
@@ -481,11 +576,19 @@ impl Canvas {
   }
 
   pub(crate) fn push_mask(&mut self, mask: PlacedMask) {
-    let PlacedMask { data, size, origin } = self.intersect_with_constraint_mask(mask);
+    let PlacedMask {
+      data,
+      size,
+      origin,
+      opaque_rect,
+    } = self.intersect_with_constraint_mask(mask);
 
-    self
-      .constraint_mask_stack
-      .push(MaskStackEntry { data, size, origin });
+    self.constraint_mask_stack.push(MaskStackEntry {
+      data,
+      size,
+      origin,
+      opaque_rect,
+    });
   }
 
   pub(crate) fn pop_mask(&mut self) {
@@ -561,6 +664,24 @@ impl Canvas {
     });
   }
 
+  /// Looks up or computes a cached mask through `mask_l1` and the shared glyph cache.
+  pub(crate) fn cached_mask(
+    &mut self,
+    key: u64,
+    render: impl Fn() -> CoverageMask,
+  ) -> CoverageMask<Arc<Vec<u8>>> {
+    let glyphs = self.caches.cache.glyphs();
+    let mask_l1 = &mut self.caches.mask_l1;
+    if let Some(entry) = mask_l1.get(glyphs, key, true) {
+      return entry;
+    }
+    let fresh = glyphs.glyph_mask(key, render);
+    if !fresh.alpha.is_empty() {
+      mask_l1.insert(glyphs, key, fresh.clone());
+    }
+    fresh
+  }
+
   /// Draws a mask keyed by `key` through the byte-bounded per-render L1 cache backed by the
   /// shared glyph cache, borrowing the mask alpha in place so repeated glyphs avoid both pool
   /// locks and `Arc` refcount traffic across threads.
@@ -572,24 +693,21 @@ impl Canvas {
     mode: BlendMode,
     render: impl Fn() -> CoverageMask,
   ) {
-    let glyphs = self.cache.glyphs();
-    let budget = if glyphs.keeps() {
-      glyphs.max_bytes().min(MASK_L1_MAX_BYTES)
-    } else {
-      0
-    };
+    let glyphs = self.caches.cache.glyphs();
+    let mask_l1 = &mut self.caches.mask_l1;
+    let budget = MaskL1::budget(glyphs);
     let fresh;
     let mask = if budget > 0
-      && let Some(entry) = self.mask_l1.get(&key)
+      && let Some(entry) = mask_l1.entries.get(&key)
     {
-      glyphs.record_hit();
+      mask_l1.hits.set(mask_l1.hits.get() + 1);
       entry
     } else {
       fresh = glyphs.glyph_mask(key, render);
       let entry_bytes = (fresh.alpha.capacity() as u64).saturating_add(MASK_L1_ENTRY_OVERHEAD);
-      if budget > 0 && self.mask_l1_bytes.saturating_add(entry_bytes) <= budget {
-        self.mask_l1_bytes += entry_bytes;
-        self.mask_l1.entry(key).or_insert(fresh)
+      if budget > 0 && mask_l1.bytes.saturating_add(entry_bytes) <= budget {
+        mask_l1.bytes += entry_bytes;
+        mask_l1.entries.entry(key).or_insert(fresh)
       } else {
         &fresh
       }
@@ -766,7 +884,8 @@ impl Canvas {
     let mut target = DrawTarget {
       pixmap: &mut pixmap,
       combined_mask,
-      glyphs: self.cache.glyphs(),
+      glyphs: self.caches.cache.glyphs(),
+      mask_l1: Some(&mut self.caches.mask_l1),
       clear_dst,
       became_opaque: false,
     };
@@ -782,14 +901,29 @@ impl Canvas {
   }
 
   fn intersect_with_constraint_mask(&self, mut placed: PlacedMask) -> PlacedMask {
-    let Some(previous) = self.constraint_mask_stack.last() else {
+    let Some(previous_entry) = self.constraint_mask_stack.last() else {
       return placed;
     };
 
+    let placed_bounds = Placement {
+      left: placed.origin.x,
+      top: placed.origin.y,
+      width: placed.size.width,
+      height: placed.size.height,
+    };
+    if let Some(prev_opaque) = previous_entry.opaque_rect
+      && prev_opaque.left <= placed_bounds.left
+      && prev_opaque.top <= placed_bounds.top
+      && prev_opaque.right() >= placed_bounds.right()
+      && prev_opaque.bottom() >= placed_bounds.bottom()
+    {
+      return placed;
+    }
+
     let previous = MaskView {
-      data: &previous.data,
-      size: previous.size,
-      origin: previous.origin,
+      data: &previous_entry.data,
+      size: previous_entry.size,
+      origin: previous_entry.origin,
       canvas_origin: self.origin,
     };
     let mask_width = placed.size.width as usize;
@@ -809,12 +943,19 @@ impl Canvas {
       let (left_runs, left_tail) = lefts.as_chunks::<MASK_RUN>();
 
       for (rights, lefts) in right_runs.iter_mut().zip(left_runs) {
-        if u64::from_ne_bytes(*rights) != 0 && u64::from_ne_bytes(*lefts) != u64::MAX {
-          intersect_alphas(rights, lefts);
+        match u64::from_ne_bytes(*lefts) {
+          u64::MAX => {}
+          0 => rights.fill(0),
+          _ if u64::from_ne_bytes(*rights) != 0 => intersect_alphas(rights, lefts),
+          _ => {}
         }
       }
       intersect_alphas(right_tail, left_tail);
     }
+    placed.opaque_rect = previous_entry
+      .opaque_rect
+      .zip(placed.opaque_rect)
+      .and_then(|(a, b)| placement_overlap(a, b).map(|o| o.placement));
     placed
   }
 

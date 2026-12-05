@@ -24,10 +24,9 @@ use crate::{BackgroundTile, blend::*, simd, style::BlendMode};
 #[cfg(feature = "rayon")]
 const PARALLEL_GRADIENT_PIXELS: usize = 131_072;
 
-/// Pixel count above which linear gradient overlays fan out across rayon (single-threaded NEON
-/// already saturates memory bandwidth on standard canvas sizes).
+/// Pixel count above which oblique linear gradient overlays fan out across rayon.
 #[cfg(feature = "rayon")]
-const PARALLEL_LINEAR_GRADIENT_PIXELS: usize = 2_097_152;
+const PARALLEL_LINEAR_GRADIENT_PIXELS: usize = 262_144;
 
 /// Rows per rayon band for gradient overlays.
 #[cfg(feature = "rayon")]
@@ -343,27 +342,60 @@ fn fill_linear_gradient_band(
       let (r0, rest) = band.split_at_mut(row_pixels);
       let (r1, rest) = rest.split_at_mut(row_pixels);
       let (r2, r3) = rest.split_at_mut(row_pixels);
-      let mut projections: [f32; ROW_LANES] =
+      let projections: [f32; ROW_LANES] =
         std::array::from_fn(|lane| row_projection(dest_y + lane as i32));
 
-      for (((p0, p1), p2), p3) in r0[x_min..x_max]
-        .iter_mut()
-        .zip(&mut r1[x_min..x_max])
-        .zip(&mut r2[x_min..x_max])
-        .zip(&mut r3[x_min..x_max])
+      #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
       {
-        let [i0, i1, i2, i3] = simd::linear_lut_indices(
-          projections,
-          gradient.axis_length,
-          gradient.position_to_lut_scale,
-          max_index,
-        );
-        *p0 = lut[i0 as usize];
-        *p1 = lut[i1 as usize];
-        *p2 = lut[i2 as usize];
-        *p3 = lut[i3 as usize];
-        for projection in &mut projections {
-          *projection += gradient.dir_x;
+        // SAFETY: NEON is baseline on aarch64 and every index is clamped to `<= max_index < lut.len()`.
+        unsafe {
+          use std::arch::aarch64::*;
+          let mut vproj = vld1q_f32(projections.as_ptr());
+          let vdx = vdupq_n_f32(gradient.dir_x);
+          let vzero = vdupq_n_f32(0.0);
+          let vaxis = vdupq_n_f32(gradient.axis_length);
+          let vscale = vdupq_n_f32(gradient.position_to_lut_scale);
+          let vmax = vdupq_n_u32(max_index);
+
+          for (((p0, p1), p2), p3) in r0[x_min..x_max]
+            .iter_mut()
+            .zip(&mut r1[x_min..x_max])
+            .zip(&mut r2[x_min..x_max])
+            .zip(&mut r3[x_min..x_max])
+          {
+            let pos = vminq_f32(vmaxq_f32(vproj, vzero), vaxis);
+            let idx = vminq_u32(vcvtq_u32_f32(vrndaq_f32(vmulq_f32(pos, vscale))), vmax);
+            *p0 = lut[vgetq_lane_u32::<0>(idx) as usize];
+            *p1 = lut[vgetq_lane_u32::<1>(idx) as usize];
+            *p2 = lut[vgetq_lane_u32::<2>(idx) as usize];
+            *p3 = lut[vgetq_lane_u32::<3>(idx) as usize];
+            vproj = vaddq_f32(vproj, vdx);
+          }
+        }
+      }
+
+      #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+      {
+        let mut projections = projections;
+        for (((p0, p1), p2), p3) in r0[x_min..x_max]
+          .iter_mut()
+          .zip(&mut r1[x_min..x_max])
+          .zip(&mut r2[x_min..x_max])
+          .zip(&mut r3[x_min..x_max])
+        {
+          let [i0, i1, i2, i3] = simd::linear_lut_indices(
+            projections,
+            gradient.axis_length,
+            gradient.position_to_lut_scale,
+            max_index,
+          );
+          *p0 = lut[i0 as usize];
+          *p1 = lut[i1 as usize];
+          *p2 = lut[i2 as usize];
+          *p3 = lut[i3 as usize];
+          for projection in &mut projections {
+            *projection += gradient.dir_x;
+          }
         }
       }
       row_idx += ROW_LANES;
