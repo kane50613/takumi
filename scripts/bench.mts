@@ -361,6 +361,24 @@ function printSummary(entries: BenchEntry[], baselineName: string | null): void 
   }
 }
 
+function compileReportFilter(pattern: string): RegExp {
+  let source = pattern;
+  let flags = "";
+  const leadingFlags = /^\(\?([imsx-]+)\)/.exec(source);
+  if (leadingFlags) {
+    source = source.slice(leadingFlags[0].length);
+    let enabled = true;
+    for (const ch of leadingFlags[1] ?? "") {
+      if (ch === "-") {
+        enabled = false;
+      } else if (enabled && (ch === "i" || ch === "m" || ch === "s") && !flags.includes(ch)) {
+        flags += ch;
+      }
+    }
+  }
+  return new RegExp(source, flags);
+}
+
 function main(): void {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
@@ -376,9 +394,8 @@ function main(): void {
     return;
   }
 
-  const filterPattern = options.filter ? new RegExp(options.filter) : null;
-
   if (options.reportBaseline) {
+    const filterPattern = options.filter ? compileReportFilter(options.filter) : null;
     const entries = collectCriterionResults(
       "new",
       options.reportBaseline,
@@ -440,7 +457,7 @@ function main(): void {
     currentSlot,
     options.baseline,
     suiteGroupFilter(options.suites),
-    filterPattern,
+    null,
     beforeMtimes,
   );
   printSummary(entries, options.baseline);
