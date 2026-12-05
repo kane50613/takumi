@@ -29,10 +29,7 @@ use thiserror::Error;
 use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 
 #[cfg(feature = "svg")]
-use std::iter::once;
-
-#[cfg(feature = "svg")]
-use crate::{fonts::font_baseline::FontBaseline, resources::glyph::ResolvedGlyph};
+use crate::fonts::font_baseline::FontBaseline;
 use crate::{
   fonts::{
     css_font_selector::CssFontSelector,
@@ -45,7 +42,7 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   resources::{
-    glyph::{GlyphResolveContext, ResolvedGlyphs},
+    glyph::{GlyphResolveContext, ResolvedGlyph, ResolvedGlyphs},
     glyph_cache::GlyphCache,
     unicode_range::UnicodeRangeSet,
   },
@@ -1465,15 +1462,43 @@ impl GlyphCache {
     font_ref: FontRef,
     glyph_id: u32,
   ) -> Option<Arc<ResolvedGlyph>> {
-    let mut resolved = ResolvedGlyphs::default();
+    let RunFace {
+      font_id,
+      font_index,
+      font_size,
+      normalized_coords,
+      synthesis: RunSynthesis { embolden, skew },
+    } = face;
+    let key_prefix = glyph_cache_key_prefix(
+      font_id,
+      font_index,
+      font_size,
+      normalized_coords,
+      embolden,
+      skew,
+    );
+    let key = resolved_glyph_cache_key(key_prefix, glyph_id);
 
-    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id));
-    resolved.remove(&glyph_id)
+    self.resolved_glyph(key, || {
+      GlyphResolveContext {
+        outline_glyphs: font_ref.outline_glyphs(),
+        color_glyphs: font_ref.color_glyphs(),
+        bitmap_strikes: font_ref.bitmap_strikes(),
+        font_size,
+        size: Size::new(font_size),
+        location: LocationRef::new(normalized_coords),
+        embolden,
+        skew,
+      }
+      .resolve_glyph(glyph_id)
+    })
   }
 
-  /// Adds the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`.
-  pub(crate) fn resolve_into(
+  /// Adds the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`, consulting `l1`
+  /// first so repeated text boxes in a render avoid shared-pool locking.
+  pub(crate) fn resolve_into_with_l1(
     &self,
+    l1: &mut FxHashMap<u64, Option<Arc<ResolvedGlyph>>>,
     resolved: &mut ResolvedGlyphs,
     face: RunFace<'_>,
     font_ref: FontRef,
@@ -1509,10 +1534,22 @@ impl GlyphCache {
       embolden,
       skew,
     );
+    let keeps = self.keeps();
     for glyph_id in glyph_ids {
       if let Entry::Vacant(slot) = resolved.entry(glyph_id) {
         let key = resolved_glyph_cache_key(key_prefix, glyph_id);
-        if let Some(glyph) = self.resolved_glyph(key, || resolver().resolve_glyph(glyph_id)) {
+        if keeps && let Some(cached) = l1.get(&key) {
+          self.record_hit();
+          if let Some(glyph) = cached {
+            slot.insert(Arc::clone(glyph));
+          }
+          continue;
+        }
+        let glyph = self.resolved_glyph(key, || resolver().resolve_glyph(glyph_id));
+        if keeps {
+          l1.insert(key, glyph.clone());
+        }
+        if let Some(glyph) = glyph {
           slot.insert(glyph);
         }
       }

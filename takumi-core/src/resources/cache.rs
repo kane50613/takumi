@@ -14,9 +14,10 @@ use std::{
 };
 
 use quick_cache::{
-  DefaultHashBuilder, Lifecycle, OptionsBuilder, Weighter,
+  Lifecycle, OptionsBuilder, Weighter,
   sync::{Cache as Store, DefaultLifecycle, GuardResult},
 };
+use rustc_hash::FxBuildHasher;
 use typed_builder::TypedBuilder;
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
@@ -278,6 +279,20 @@ impl Cache {
     &self.0.fonts
   }
 
+  /// Records a hit served from a render-local L1 cache backed by this pool.
+  #[cfg(any(feature = "svg", feature = "svg-raster"))]
+  pub(crate) fn record_hit(&self, kind: Kind) {
+    if self.0.pool.kept[kind] {
+      self.0.pool.lifecycle.counts[kind].looked_up(true);
+    }
+  }
+
+  /// Whether `kind` is cached by this pool.
+  #[cfg(feature = "svg-raster")]
+  pub(crate) fn keeps(&self, kind: Kind) -> bool {
+    self.0.pool.kept[kind]
+  }
+
   /// The buffer an image with the cache key `source` draws at a size, `compute`d once across
   /// concurrent misses. A source with no key computes on every call.
   pub(crate) fn sized(
@@ -378,32 +393,70 @@ impl<T> IndexMut<Kind> for PerKind<T> {
   }
 }
 
-/// How lookups of one kind went, and how many of its entries were evicted.
+const COUNTER_STRIPES: usize = 16;
+
+#[repr(align(128))]
 #[derive(Default)]
+struct PaddedAtomicU64(AtomicU64);
+
+fn counter_stripe() -> usize {
+  thread_local! {
+    static STRIPE: usize = {
+      static NEXT: AtomicU64 = AtomicU64::new(0);
+      (NEXT.fetch_add(1, Ordering::Relaxed) as usize) & (COUNTER_STRIPES - 1)
+    };
+  }
+
+  STRIPE.with(|&stripe| stripe)
+}
+
+/// How lookups of one kind went, and how many of its entries were evicted.
+/// `hits` is striped across 128-byte-aligned slots so concurrent readers never bounce a cache line.
+#[repr(align(128))]
 struct KindCounts {
-  hits: AtomicU64,
+  hits: [PaddedAtomicU64; COUNTER_STRIPES],
   misses: AtomicU64,
   evictions: AtomicU64,
 }
 
+impl Default for KindCounts {
+  fn default() -> Self {
+    Self {
+      hits: array::from_fn(|_| PaddedAtomicU64::default()),
+      misses: AtomicU64::new(0),
+      evictions: AtomicU64::new(0),
+    }
+  }
+}
+
 impl KindCounts {
   fn looked_up(&self, found: bool) {
-    let counter = if found { &self.hits } else { &self.misses };
-
-    counter.fetch_add(1, Ordering::Relaxed);
+    if found {
+      self.hits[counter_stripe()]
+        .0
+        .fetch_add(1, Ordering::Relaxed);
+    } else {
+      self.misses.fetch_add(1, Ordering::Relaxed);
+    }
   }
 
   fn stats(&self, current: u64) -> CacheKindStats {
+    let hits = self
+      .hits
+      .iter()
+      .map(|stripe| stripe.0.load(Ordering::Relaxed))
+      .sum();
+
     CacheKindStats {
       current,
-      hits: self.hits.load(Ordering::Relaxed),
+      hits,
       misses: self.misses.load(Ordering::Relaxed),
       evictions: self.evictions.load(Ordering::Relaxed),
     }
   }
 }
 
-type PoolStore = Store<PoolKey, Weighed<PoolEntry>, ByBytes, DefaultHashBuilder, PoolLifecycle>;
+type PoolStore = Store<PoolKey, Weighed<PoolEntry>, ByBytes, FxBuildHasher, PoolLifecycle>;
 
 /// The bytes every kind shares, in one store keyed by kind.
 struct Pool {
@@ -438,9 +491,15 @@ impl Pool {
     }
   }
 
-  /// Records the bytes held after an entry was kept.
-  fn kept_one(&self) {
-    self.high.fetch_max(self.store.weight(), Ordering::Relaxed);
+  /// Records the bytes held after an entry of `bytes` was kept without locking every shard.
+  fn kept_one(&self, bytes: u64) {
+    let approx = self
+      .lifecycle
+      .approx_bytes
+      .fetch_add(bytes, Ordering::Relaxed)
+      .saturating_add(bytes)
+      .min(self.max_bytes);
+    self.high.fetch_max(approx, Ordering::Relaxed);
   }
 
   fn stats(&self) -> CacheStats {
@@ -503,6 +562,16 @@ impl<V: Kept> KindStore<V> {
     &self.pool.lifecycle.counts[V::KIND]
   }
 
+  /// Whether the cache keeps this kind.
+  pub(crate) fn keeps(&self) -> bool {
+    self.kept()
+  }
+
+  /// Records a hit served from a render-local L1 cache for this kind.
+  pub(crate) fn record_hit(&self) {
+    self.counts().looked_up(true);
+  }
+
   /// The bytes the whole cache keeps.
   pub(crate) fn max_bytes(&self) -> u64 {
     self.pool.max_bytes
@@ -550,8 +619,9 @@ impl<V: Kept> KindStore<V> {
       return;
     }
 
+    let bytes = (value.bytes as u64).max(1);
     self.pool.store.insert(V::pool_key(key), value.into_entry());
-    self.pool.kept_one();
+    self.pool.kept_one(bytes);
   }
 
   /// The value kept under `key`, `compute`d once across concurrent misses and kept unless it fails.
@@ -577,10 +647,11 @@ impl<V: Kept> KindStore<V> {
       },
       GuardResult::Guard(guard) => {
         let weighed = compute()?;
+        let bytes = (weighed.bytes as u64).max(1);
         let value = weighed.value.clone();
         let _ = guard.insert(weighed.into_entry());
 
-        self.pool.kept_one();
+        self.pool.kept_one(bytes);
         Ok(value)
       }
       // `None` timeout never times out.
@@ -624,6 +695,7 @@ impl KindStore<Arc<HeldFont>> {
 #[derive(Clone)]
 struct PoolLifecycle {
   counts: Arc<PerKind<KindCounts>>,
+  approx_bytes: Arc<AtomicU64>,
   evicted_fonts: Arc<EvictedFonts>,
   release: DefaultLifecycle<PoolKey, Weighed<PoolEntry>>,
 }
@@ -665,6 +737,7 @@ impl Default for PoolLifecycle {
   fn default() -> Self {
     Self {
       counts: Arc::new(PerKind::from_fn(|_| KindCounts::default())),
+      approx_bytes: Arc::new(AtomicU64::new(0)),
       evicted_fonts: Arc::default(),
       release: DefaultLifecycle::default(),
     }
@@ -682,6 +755,16 @@ impl Lifecycle<PoolKey, Weighed<PoolEntry>> for PoolLifecycle {
   }
 
   fn on_evict(&self, state: &mut Self::RequestState, key: PoolKey, entry: Weighed<PoolEntry>) {
+    let bytes = (entry.bytes as u64).max(1);
+    let mut current = self.approx_bytes.load(Ordering::Relaxed);
+    while let Err(next) = self.approx_bytes.compare_exchange_weak(
+      current,
+      current.saturating_sub(bytes),
+      Ordering::Relaxed,
+      Ordering::Relaxed,
+    ) {
+      current = next;
+    }
     self.counts[key.kind()]
       .evictions
       .fetch_add(1, Ordering::Relaxed);
@@ -711,17 +794,12 @@ fn store(max_bytes: u64, lifecycle: &PoolLifecycle) -> PoolStore {
     .shards(shards)
     .build();
   match options {
-    Ok(options) => Store::with_options(
-      options,
-      ByBytes,
-      DefaultHashBuilder::default(),
-      lifecycle.clone(),
-    ),
+    Ok(options) => Store::with_options(options, ByBytes, FxBuildHasher, lifecycle.clone()),
     Err(_) => Store::with(
       estimated_items,
       max_bytes,
       ByBytes,
-      DefaultHashBuilder::default(),
+      FxBuildHasher,
       lifecycle.clone(),
     ),
   }
@@ -809,10 +887,10 @@ const HOST_READS_BYTES: usize = size_of::<(HostReadsKey, HostReads)>() + ENTRY_O
 /// An SVG source, the bits of the width and height of a viewport it is laid out at, and whether it
 /// is the content of an `svg` element, which passes the host's `color` in.
 #[cfg(feature = "svg")]
-type HostReadsKey = (u64, u32, u32, bool);
+pub(crate) type HostReadsKey = (u64, u32, u32, bool);
 
 #[cfg(feature = "svg")]
-fn host_reads_key(source: u64, viewport: Size<f32>, svg_element: bool) -> HostReadsKey {
+pub(crate) fn host_reads_key(source: u64, viewport: Size<f32>, svg_element: bool) -> HostReadsKey {
   (
     source,
     viewport.width.to_bits(),

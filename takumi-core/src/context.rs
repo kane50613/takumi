@@ -1,5 +1,5 @@
 use std::{
-  cell::Cell,
+  cell::{Cell, RefCell},
   collections::HashMap,
   rc::Rc,
   sync::{
@@ -8,6 +8,8 @@ use std::{
   },
 };
 
+use rustc_hash::FxHashMap;
+use skrifa::FontRef;
 use typed_builder::TypedBuilder;
 
 #[cfg(test)]
@@ -23,12 +25,28 @@ use crate::{
   },
   geometry::{ComputedLayout, Point},
   layout::inline::InlineLayoutCache,
-  resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
+  resources::{
+    cache::Cache,
+    font::{FontsSnapshot, RunFace},
+    glyph::{ResolvedGlyph, ResolvedGlyphs},
+    image::ImageSource,
+  },
   style::{
     Affine, AppliedTextDecorations, Color, ComputedStyle, MatchedStyleCache, SizingContext,
     StyleSheet,
   },
 };
+#[cfg(feature = "svg")]
+use crate::{
+  geometry::Size,
+  resources::cache::{HostReadsKey, host_reads_key},
+  svg::HostReads,
+};
+
+#[cfg(any(feature = "svg", feature = "svg-raster"))]
+use crate::resources::cache::Kind;
+#[cfg(feature = "svg-raster")]
+use crate::resources::{cache::SizedKey, image::ImageError, image_buffer::ImageBuffer};
 
 /// What every context of one render shares.
 struct RenderShared {
@@ -40,6 +58,11 @@ struct RenderShared {
   font_fallback_map: FontFallbackMap,
   inline_cache: InlineLayoutCache,
   matched_styles: MatchedStyleCache,
+  #[cfg(feature = "svg")]
+  host_reads_l1: RefCell<FxHashMap<HostReadsKey, HostReads>>,
+  #[cfg(feature = "svg-raster")]
+  sized_images_l1: RefCell<FxHashMap<(u64, SizedKey), Arc<ImageBuffer>>>,
+  resolved_glyphs_l1: RefCell<FxHashMap<u64, Option<Arc<ResolvedGlyph>>>>,
   time_ms: u64,
   draw_debug_border: bool,
   dither_gradients: bool,
@@ -96,6 +119,11 @@ impl From<RenderContextInit> for RenderContext {
         font_fallback_map: FontFallbackMap::default(),
         inline_cache: InlineLayoutCache::default(),
         matched_styles: MatchedStyleCache::default(),
+        #[cfg(feature = "svg")]
+        host_reads_l1: RefCell::new(FxHashMap::default()),
+        #[cfg(feature = "svg-raster")]
+        sized_images_l1: RefCell::new(FxHashMap::default()),
+        resolved_glyphs_l1: RefCell::new(FxHashMap::default()),
         time_ms: init.time_ms,
         draw_debug_border: init.draw_debug_border,
         dither_gradients: init.dither_gradients,
@@ -126,9 +154,23 @@ struct BoxIdentity(BoxId);
 
 impl BoxIdentity {
   fn new() -> Self {
+    const BATCH: u64 = 4096;
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    thread_local! {
+      static RANGE: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    }
 
-    Self(BoxId(NEXT.fetch_add(1, Ordering::Relaxed)))
+    let id = RANGE.with(|range| {
+      let (mut next, mut end) = range.get();
+      if next == end {
+        next = NEXT.fetch_add(BATCH, Ordering::Relaxed);
+        end = next + BATCH;
+      }
+      range.set((next + 1, end));
+      next
+    });
+
+    Self(BoxId(id))
   }
 }
 
@@ -223,6 +265,97 @@ impl RenderContext {
   /// The font snapshot this render draws with.
   pub fn fonts(&self) -> &FontsSnapshot {
     &self.shared.fonts
+  }
+
+  /// Resolves glyphs through this render's L1 cache backed by the shared glyph pool.
+  pub(crate) fn resolve_glyphs_into(
+    &self,
+    resolved: &mut ResolvedGlyphs,
+    face: RunFace<'_>,
+    font_ref: FontRef<'_>,
+    glyph_ids: impl Iterator<Item = u32>,
+  ) {
+    self.shared.cache.glyphs().resolve_into_with_l1(
+      &mut self.shared.resolved_glyphs_l1.borrow_mut(),
+      resolved,
+      face,
+      font_ref,
+      glyph_ids,
+    );
+  }
+
+  /// Render-local L1 lookup backed by [`Cache::host_reads`], avoiding shared cache lock contention
+  /// when the same SVG draws many times in one render.
+  #[cfg(feature = "svg")]
+  pub(crate) fn cached_host_reads(
+    &self,
+    source: u64,
+    viewport: Size<f32>,
+    svg_element: bool,
+  ) -> Option<HostReads> {
+    let key = host_reads_key(source, viewport, svg_element);
+    if let Some(&reads) = self.shared.host_reads_l1.borrow().get(&key) {
+      self.shared.cache.record_hit(Kind::Other);
+      return Some(reads);
+    }
+
+    let reads = self
+      .shared
+      .cache
+      .host_reads(source, viewport, svg_element)?;
+    self.shared.host_reads_l1.borrow_mut().insert(key, reads);
+    Some(reads)
+  }
+
+  /// Records `reads` in both the shared cache and this render's L1 cache.
+  #[cfg(feature = "svg")]
+  pub(crate) fn keep_cached_host_reads(
+    &self,
+    source: u64,
+    viewport: Size<f32>,
+    svg_element: bool,
+    reads: HostReads,
+  ) {
+    self
+      .shared
+      .cache
+      .keep_host_reads(source, viewport, svg_element, reads);
+    self
+      .shared
+      .host_reads_l1
+      .borrow_mut()
+      .insert(host_reads_key(source, viewport, svg_element), reads);
+  }
+
+  /// Render-local L1 lookup backed by [`Cache::sized`], avoiding shared cache lock contention and
+  /// repeated `Arc` bouncing when the same image draws many times in one render.
+  #[cfg(feature = "svg-raster")]
+  pub(crate) fn cached_sized(
+    &self,
+    source: Option<u64>,
+    sized: SizedKey,
+    compute: impl FnOnce() -> Result<Arc<ImageBuffer>, ImageError>,
+  ) -> Result<Arc<ImageBuffer>, ImageError> {
+    let Some(source_key) = source else {
+      return compute();
+    };
+    if !self.shared.cache.keeps(Kind::Images) {
+      return compute();
+    }
+
+    let key = (source_key, sized);
+    if let Some(buffer) = self.shared.sized_images_l1.borrow().get(&key) {
+      self.shared.cache.record_hit(Kind::Images);
+      return Ok(Arc::clone(buffer));
+    }
+
+    let buffer = self.shared.cache.sized(Some(source_key), sized, compute)?;
+    self
+      .shared
+      .sized_images_l1
+      .borrow_mut()
+      .insert(key, Arc::clone(&buffer));
+    Ok(buffer)
   }
 
   /// The active time for animation sampling.

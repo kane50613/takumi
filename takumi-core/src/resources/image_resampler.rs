@@ -75,9 +75,11 @@ fn sample_window(
   (left, right)
 }
 
+#[derive(Clone, Copy)]
 struct HorizontalWindow {
   left: u32,
-  weights: Box<[f32]>,
+  weights_start: u32,
+  weights_len: u32,
 }
 
 /// Takes premultiplied source rows in order and yields each target row once its window is full.
@@ -91,11 +93,13 @@ pub(crate) struct StreamResampler {
   vertical_ratio: f32,
   vertical_sratio: f32,
   horizontal: Box<[HorizontalWindow]>,
+  horizontal_weights: Box<[f32]>,
   ring: VecDeque<Box<[u8]>>,
   spare: Vec<Box<[u8]>>,
   ring_start: u32,
   rows_pushed: u32,
   next_target_row: u32,
+  current_vertical: Option<(u32, u32)>,
   intermediate: Box<[f32]>,
   weights: Vec<f32>,
   output: Vec<u8>,
@@ -112,6 +116,9 @@ impl StreamResampler {
     let horizontal_ratio = native_width as f32 / target_width as f32;
     let horizontal_sratio = horizontal_ratio.max(1.0);
     let mut weights = Vec::new();
+    let approx_taps = ((support * horizontal_sratio * 2.0).ceil() as usize + 2)
+      .saturating_mul(target_width as usize);
+    let mut horizontal_weights = Vec::with_capacity(approx_taps);
     let horizontal = (0..target_width)
       .map(|out_x| {
         let (left, _) = sample_window(
@@ -123,9 +130,13 @@ impl StreamResampler {
           kernel,
           &mut weights,
         );
+        let weights_start = horizontal_weights.len() as u32;
+        let weights_len = weights.len() as u32;
+        horizontal_weights.extend_from_slice(&weights);
         HorizontalWindow {
           left,
-          weights: weights.as_slice().into(),
+          weights_start,
+          weights_len,
         }
       })
       .collect();
@@ -142,11 +153,13 @@ impl StreamResampler {
       vertical_ratio,
       vertical_sratio: vertical_ratio.max(1.0),
       horizontal,
+      horizontal_weights: horizontal_weights.into(),
       ring: VecDeque::new(),
       spare: Vec::new(),
       ring_start: 0,
       rows_pushed: 0,
       next_target_row: 0,
+      current_vertical: None,
       intermediate: vec![0.0; native_width as usize * 4].into(),
       weights,
       output: vec![0; target_width as usize * target_height as usize * 4],
@@ -178,16 +191,26 @@ impl StreamResampler {
     self.rows_pushed += 1;
 
     while self.next_target_row < self.target_height {
-      let (left, right) = self.vertical_window(self.next_target_row);
+      let (left, right) = match self.current_vertical {
+        Some(window) => window,
+        None => {
+          let window = self.vertical_window(self.next_target_row);
+          self.current_vertical = Some(window);
+          window
+        }
+      };
       if right > self.rows_pushed {
         break;
       }
 
       self.emit(left);
       self.next_target_row += 1;
+      self.current_vertical = None;
 
       if self.next_target_row < self.target_height {
-        let (next_left, _) = self.vertical_window(self.next_target_row);
+        let next_window = self.vertical_window(self.next_target_row);
+        self.current_vertical = Some(next_window);
+        let next_left = next_window.0;
         while self.ring_start < next_left {
           let Some(row) = self.ring.pop_front() else {
             break;
@@ -202,19 +225,21 @@ impl StreamResampler {
   /// Resamples the current target row vertically, then horizontally, rounding as `imageops` does.
   fn emit(&mut self, left: u32) {
     self.intermediate.fill(0.0);
-    for (offset, weight) in self.weights.iter().enumerate() {
+    for (offset, &weight) in self.weights.iter().enumerate() {
       let row = &self.ring[(left - self.ring_start) as usize + offset];
-      for (accumulator, value) in self.intermediate.iter_mut().zip(row.iter()) {
-        *accumulator += *value as f32 * weight;
+      for (accumulator, &value) in self.intermediate.iter_mut().zip(row.iter()) {
+        *accumulator += value as f32 * weight;
       }
     }
 
     let out_row = self.next_target_row as usize * self.target_width as usize * 4;
     for (out_x, window) in self.horizontal.iter().enumerate() {
       let mut t = [0.0_f32; 4];
-      for (offset, weight) in window.weights.iter().enumerate() {
+      let w_start = window.weights_start as usize;
+      let weights = &self.horizontal_weights[w_start..w_start + window.weights_len as usize];
+      for (offset, &weight) in weights.iter().enumerate() {
         let src = (window.left as usize + offset) * 4;
-        for (accumulator, value) in t.iter_mut().zip(&self.intermediate[src..src + 4]) {
+        for (accumulator, &value) in t.iter_mut().zip(&self.intermediate[src..src + 4]) {
           *accumulator += value * weight;
         }
       }
