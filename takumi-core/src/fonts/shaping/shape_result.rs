@@ -859,12 +859,12 @@ impl ShapeResult {
     mut run: ShapeResultRun,
     start_glyph: usize,
     num_glyphs: usize,
-    buffer: &HarfBuzzBuffer,
+    buffer: &HarfBuzzBuffer<'_>,
   ) -> (usize, u32) {
     debug_assert!(num_glyphs > 0);
 
     let (num_glyphs, num_glyphs_removed) =
-      run.limit_num_glyphs(start_glyph, num_glyphs, buffer.is_forward(), &buffer.infos);
+      run.limit_num_glyphs(start_glyph, num_glyphs, buffer.is_forward(), buffer.infos);
     let next_start_glyph = start_glyph + run.num_glyphs() as usize + num_glyphs_removed;
 
     self.compute_glyph_positions(&mut run, start_glyph, num_glyphs, buffer);
@@ -883,7 +883,7 @@ impl ShapeResult {
     run: &mut ShapeResultRun,
     start_glyph: usize,
     num_glyphs: usize,
-    buffer: &HarfBuzzBuffer,
+    buffer: &HarfBuzzBuffer<'_>,
   ) {
     let start_cluster = run.start_index;
     let glyph_infos = &buffer.infos[start_glyph..start_glyph + num_glyphs];
