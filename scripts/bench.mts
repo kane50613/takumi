@@ -165,7 +165,7 @@ function buildBenchBinaries(selected: Map<string, string>): Map<string, string> 
   });
 
   if (proc.exitCode !== 0) {
-    process.exit(proc.exitCode);
+    process.exit(proc.exitCode ?? 1);
   }
 
   const binaries = new Map<string, string>();
@@ -224,10 +224,49 @@ function readEstimateNs(estimatesPath: string): number | null {
   return null;
 }
 
+function readBenchmarkId(benchmarkPath: string): string | null {
+  if (!existsSync(benchmarkPath)) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(benchmarkPath, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  return typeof parsed.full_id === "string" && parsed.full_id.length > 0 ? parsed.full_id : null;
+}
+
+function snapshotEstimateMtimes(slot: string): Map<string, bigint> {
+  const mtimes = new Map<string, bigint>();
+  if (!existsSync(CRITERION_DIR)) return mtimes;
+
+  const walk = (dir: string): void => {
+    const items = readdirSync(dir);
+    const estimatePath = join(dir, slot, "estimates.json");
+    if (existsSync(estimatePath)) {
+      mtimes.set(estimatePath, statSync(estimatePath, { bigint: true }).mtimeNs);
+      return;
+    }
+
+    for (const item of items) {
+      if (item === "report" || item === "change") continue;
+      const child = join(dir, item);
+      if (statSync(child).isDirectory()) {
+        walk(child);
+      }
+    }
+  };
+
+  walk(CRITERION_DIR);
+  return mtimes;
+}
+
 function collectCriterionResults(
   currentSlot: string,
   baselineSlot: string | null,
   suitePrefixFilter: Set<string> | null,
+  filterPattern: RegExp | null,
+  beforeMtimes: Map<string, bigint> | null,
 ): BenchEntry[] {
   if (!existsSync(CRITERION_DIR)) return [];
   const entries: BenchEntry[] = [];
@@ -236,15 +275,25 @@ function collectCriterionResults(
     const items = readdirSync(dir);
     const currentPath = join(dir, currentSlot, "estimates.json");
     if (existsSync(currentPath)) {
+      if (beforeMtimes !== null) {
+        const afterMtime = statSync(currentPath, { bigint: true }).mtimeNs;
+        if (beforeMtimes.get(currentPath) === afterMtime) {
+          return;
+        }
+      }
       const rel = relative(CRITERION_DIR, dir).split("\\").join("/");
-      const group = rel.split("/")[0] ?? rel;
-      if (!suitePrefixFilter || suitePrefixFilter.has(group)) {
+      const id = readBenchmarkId(join(dir, currentSlot, "benchmark.json")) ?? rel;
+      const group = id.split("/")[0] ?? id;
+      if (
+        (!suitePrefixFilter || suitePrefixFilter.has(group)) &&
+        (!filterPattern || filterPattern.test(id))
+      ) {
         const currentNs = readEstimateNs(currentPath);
         if (currentNs !== null) {
           const baselineNs = baselineSlot
             ? readEstimateNs(join(dir, baselineSlot, "estimates.json"))
             : null;
-          entries.push({ id: rel, currentNs, baselineNs });
+          entries.push({ id, currentNs, baselineNs });
         }
       }
       return;
@@ -327,11 +376,15 @@ function main(): void {
     return;
   }
 
+  const filterPattern = options.filter ? new RegExp(options.filter) : null;
+
   if (options.reportBaseline) {
     const entries = collectCriterionResults(
       "new",
       options.reportBaseline,
       suiteGroupFilter(options.suites),
+      filterPattern,
+      null,
     );
     printSummary(entries, options.reportBaseline);
     return;
@@ -366,23 +419,29 @@ function main(): void {
     criterionArgs.push(options.filter);
   }
 
+  const currentSlot = options.saveBaseline ?? "new";
+  const beforeMtimes = snapshotEstimateMtimes(currentSlot);
+  const benchEnv = { ...process.env, CRITERION_HOME: CRITERION_DIR };
+
   for (const [name, binary] of binaries) {
     console.log(`\n=== ${name} ===`);
     const result = Bun.spawnSync([binary, ...criterionArgs], {
       cwd: ROOT_DIR,
+      env: benchEnv,
       stdout: "inherit",
       stderr: "inherit",
     });
     if (result.exitCode !== 0) {
-      process.exit(result.exitCode);
+      process.exit(result.exitCode ?? 1);
     }
   }
 
-  const currentSlot = options.saveBaseline ?? "new";
   const entries = collectCriterionResults(
     currentSlot,
     options.baseline,
     suiteGroupFilter(options.suites),
+    filterPattern,
+    beforeMtimes,
   );
   printSummary(entries, options.baseline);
 
@@ -394,7 +453,7 @@ function main(): void {
       stderr: "inherit",
     });
     if (napi.exitCode !== 0) {
-      process.exit(napi.exitCode);
+      process.exit(napi.exitCode ?? 1);
     }
   }
 }
