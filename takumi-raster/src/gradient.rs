@@ -615,19 +615,19 @@ impl Intervals {
         let c2 = premultiplied(b2);
         let (s1, s2) = (*s1, *s2);
         for (pixel, &t) in out.iter_mut().zip(ts) {
-          *pixel = if !t.is_finite() {
-            premultiplied(self.color_at(t))
-          } else if t < s1 {
-            c0
-          } else if t >= s2 {
-            c2
-          } else {
+          *pixel = if t >= s1 && t < s2 {
             premultiplied([
               t * f1[0] + b1[0],
               t * f1[1] + b1[1],
               t * f1[2] + b1[2],
               t * f1[3] + b1[3],
             ])
+          } else if t < s1 && t > f32::NEG_INFINITY {
+            c0
+          } else if t >= s2 && t < f32::INFINITY {
+            c2
+          } else {
+            premultiplied(self.color_at(t))
           };
         }
       }
@@ -643,26 +643,26 @@ impl Intervals {
         let c3 = premultiplied(b3);
         let (s1, s2, s3) = (*s1, *s2, *s3);
         for (pixel, &t) in out.iter_mut().zip(ts) {
-          *pixel = if !t.is_finite() {
-            premultiplied(self.color_at(t))
-          } else if t < s1 {
-            c0
-          } else if t < s2 {
+          *pixel = if t >= s1 && t < s2 {
             premultiplied([
               t * f1[0] + b1[0],
               t * f1[1] + b1[1],
               t * f1[2] + b1[2],
               t * f1[3] + b1[3],
             ])
-          } else if t < s3 {
+          } else if t >= s2 && t < s3 {
             premultiplied([
               t * f2[0] + b2[0],
               t * f2[1] + b2[1],
               t * f2[2] + b2[2],
               t * f2[3] + b2[3],
             ])
-          } else {
+          } else if t < s1 && t > f32::NEG_INFINITY {
+            c0
+          } else if t >= s3 && t < f32::INFINITY {
             c3
+          } else {
+            premultiplied(self.color_at(t))
           };
         }
       }
