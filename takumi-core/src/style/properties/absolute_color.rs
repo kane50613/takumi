@@ -203,6 +203,126 @@ impl AbsoluteColor {
     )
   }
 
+  /// Blink's `Color::FromColorSpace` of this colour's space and parameters with `alpha`, as
+  /// `BoxBorderPainter::PaintSide` repaints a side inside its opacity layers.
+  pub(crate) fn with_alpha(self, alpha: f32) -> Self {
+    Self::from_color_space(self.color_space, self.params.map(Some), Some(alpha))
+  }
+
+  /// Blink's `Color::MakeOpaque`.
+  pub(crate) fn opaque(mut self) -> Self {
+    self.alpha = 1.0;
+    self
+  }
+
+  /// Blink's `Color::Light`, which lightens the lit edge of a 3D border.
+  pub(crate) fn light(self) -> Self {
+    const LIGHTENED_BLACK: AbsoluteColor = AbsoluteColor::from_rgba8(Color([84, 84, 84, 255]));
+
+    if self == Self::BLACK {
+      return LIGHTENED_BLACK;
+    }
+
+    let mut srgb = self;
+
+    srgb.convert_to(ColorSpace::Srgb);
+
+    let v = srgb.max_param();
+
+    if v == 0.0 {
+      return Self {
+        alpha: srgb.alpha,
+        ..LIGHTENED_BLACK
+      };
+    }
+
+    srgb.scale_params_to_8_bit(1.0f32.min(v + 0.33) / v);
+    srgb
+  }
+
+  /// Blink's `Color::Dark`, which darkens the shaded edge of a 3D border.
+  pub(crate) fn dark(self) -> Self {
+    const DARKENED_WHITE: AbsoluteColor = AbsoluteColor::from_rgba8(Color([171, 171, 171, 255]));
+
+    if self == Self::WHITE {
+      return DARKENED_WHITE;
+    }
+
+    let mut srgb = self;
+
+    srgb.convert_to(ColorSpace::Srgb);
+
+    let v = srgb.max_param();
+
+    srgb.scale_params_to_8_bit(if v == 0.0 {
+      0.0
+    } else {
+      0.0f32.max((v - 0.33) / v)
+    });
+    srgb
+  }
+
+  /// Blink's `BoxBorderPainter::CalculateInsetOutsetColor`: the colour of one edge of an `inset`,
+  /// `outset`, `groove` or `ridge` border, where `darken` picks the shaded edge.
+  pub(crate) fn inset_outset(self, darken: bool) -> Self {
+    /// The relative luminance of rgb(32, 32, 32).
+    const DARK_LUMINANCE: f32 = 0.014_443_844;
+    /// The relative luminance of rgb(235, 235, 235).
+    const LIGHT_LUMINANCE: f32 = 0.830_77;
+
+    let luminance = self.relative_luminance();
+
+    if luminance <= DARK_LUMINANCE {
+      return if darken {
+        self.light()
+      } else {
+        self.light().light()
+      };
+    }
+
+    if darken {
+      return self.dark();
+    }
+
+    if luminance > LIGHT_LUMINANCE {
+      self
+    } else {
+      self.light()
+    }
+  }
+
+  /// The relative luminance `color_utils::GetRelativeLuminance4f` takes of
+  /// [`Self::to_srgb_float`].
+  fn relative_luminance(self) -> f32 {
+    let linearize = |component: f32| {
+      if component <= 0.040_45 {
+        component / 12.92
+      } else {
+        ((component + 0.055) / 1.055).powf(2.4)
+      }
+    };
+    let [r, g, b, _] = self.to_srgb_float();
+
+    0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+  }
+
+  /// The largest parameter, as `std::max` picks it.
+  fn max_param(&self) -> f32 {
+    let [p0, p1, p2] = self.params;
+
+    p0.max(p1).max(p2)
+  }
+
+  /// Every parameter multiplied by `factor` and truncated to a multiple of 1/255, as Blink's
+  /// `QuantizeTo8Bit` does.
+  fn scale_params_to_8_bit(&mut self, factor: f32) {
+    let scale = 256.0f32.next_down();
+
+    self.params = self
+      .params
+      .map(|param| ((param * factor * scale) as i32) as f32 / 255.0);
+  }
+
   /// Blink's `Color::ResolveMissingComponents`: missing parameters become zero.
   fn resolve_missing_components(&mut self) {
     for index in 0..3 {
@@ -753,6 +873,48 @@ mod tests {
 
     assert!(r < 0.0 && g > 1.0, "{:?}", p3_green.to_srgb_float());
     assert_eq!(p3_green.to_rgba8(), Color([0, 255, 0, 255]));
+  }
+
+  #[test]
+  fn dark_and_light_follow_blink() {
+    let rgb = |r, g, b| AbsoluteColor::from(Color([r, g, b, 255]));
+
+    assert_eq!(
+      AbsoluteColor::WHITE.dark().to_rgba8(),
+      Color([171, 171, 171, 255])
+    );
+    assert_eq!(
+      AbsoluteColor::BLACK.light().to_rgba8(),
+      Color([84, 84, 84, 255])
+    );
+    assert_eq!(
+      rgb(100, 116, 139).dark().to_rgba8(),
+      Color([39, 45, 55, 255])
+    );
+  }
+
+  #[test]
+  fn a_very_dark_3d_border_lightens_both_edges() {
+    assert_eq!(
+      AbsoluteColor::BLACK.inset_outset(true).to_rgba8(),
+      Color([84, 84, 84, 255])
+    );
+    assert_eq!(
+      AbsoluteColor::BLACK.inset_outset(false).to_rgba8(),
+      Color([168, 168, 168, 255])
+    );
+  }
+
+  #[test]
+  fn a_very_light_3d_border_keeps_its_lit_edge() {
+    assert_eq!(
+      AbsoluteColor::WHITE.inset_outset(false),
+      AbsoluteColor::WHITE
+    );
+    assert_eq!(
+      AbsoluteColor::WHITE.inset_outset(true).to_rgba8(),
+      Color([171, 171, 171, 255])
+    );
   }
 
   #[test]

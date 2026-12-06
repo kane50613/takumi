@@ -10,7 +10,7 @@ use crate::{
     decoration::{ClipBox, ContourOrigin},
   },
   painter::{FillShape, SnappedBox},
-  style::{BackgroundClip, BorderStyle, Color, Sides},
+  style::{AbsoluteColor, BackgroundClip, BorderStyle, Color, Sides},
 };
 
 /// The area a background paints into, from `background-clip`.
@@ -89,7 +89,7 @@ impl BackgroundClipArea {
     });
 
     gaps.then(|| BorderProperties {
-      color: Sides([Color::black(); 4]).into(),
+      color: Sides([AbsoluteColor::BLACK; 4]).into(),
       ..*border
     })
   }

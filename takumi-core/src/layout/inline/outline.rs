@@ -8,7 +8,7 @@ use crate::{
   layout::corner_shape::KAPPA,
   layout_unit::UnitRect,
   sort_key::sort_by_key,
-  style::{BorderStyle, Color, Sides, SpacePair},
+  style::{AbsoluteColor, BorderStyle, Sides, SpacePair},
 };
 
 /// How an inline element draws its outline.
@@ -19,7 +19,7 @@ pub(crate) struct InlineOutline {
   /// `outline-offset`, in pixels.
   pub offset: f32,
   /// `outline-color`.
-  pub color: Color,
+  pub color: AbsoluteColor,
   /// `outline-style`.
   pub style: BorderStyle,
 }
@@ -36,18 +36,18 @@ impl InlineOutline {
     let color = style
       .misc3_data
       .outline_color
-      .resolve(context.current_color)
-      .to_rgba8();
+      .resolve(context.current_color);
 
-    (width > 0.0 && style.misc_data.outline_style.is_rendered() && color.0[3] != 0).then(|| Self {
-      width,
-      offset: style
-        .misc3_data
-        .outline_offset
-        .to_border_px(&context.sizing, 0.0),
-      color,
-      style: style.misc_data.outline_style,
-    })
+    (width > 0.0 && style.misc_data.outline_style.is_rendered() && !color.is_fully_transparent())
+      .then(|| Self {
+        width,
+        offset: style
+          .misc3_data
+          .outline_offset
+          .to_border_px(&context.sizing, 0.0),
+        color,
+        style: style.misc_data.outline_style,
+      })
   }
 
   /// How far the outline's outer edge reaches past the element's border box.

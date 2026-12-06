@@ -240,8 +240,7 @@ impl OutlineGeometry {
           [style
             .misc3_data
             .outline_color
-            .resolve(context.current_color)
-            .to_rgba8(); 4],
+            .resolve(context.current_color); 4],
         )
         .into(),
         style: Sides([style.misc_data.outline_style; 4]).into(),

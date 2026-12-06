@@ -15,9 +15,9 @@ use crate::{
     BoxStrut, LayoutUnit, UnitOffset, UnitRect, UnitSize, snap_size_to_pixel_allowing_zero,
   },
   style::{
-    BackgroundClip, BackgroundImage, BackgroundOrigin, BackgroundRepeat, BackgroundRepeatStyle,
-    BackgroundSize, BlendMode, BorderCollapse, BorderStyle, ComputedStyle, IntrinsicSizing, Length,
-    PositionComponent, PositionValue, SizingContext,
+    AbsoluteColor, BackgroundClip, BackgroundImage, BackgroundOrigin, BackgroundRepeat,
+    BackgroundRepeatStyle, BackgroundSize, BlendMode, BorderCollapse, BorderStyle, ComputedStyle,
+    IntrinsicSizing, Length, PositionComponent, PositionValue, SizingContext,
   },
 };
 
@@ -288,8 +288,8 @@ impl BoxBackgroundPaintContext {
       bottom: LayoutUnit::from_float(sides.bottom),
       left: LayoutUnit::from_float(sides.left),
     };
-    let obscures = |width: f32, color: [u8; 4], style: BorderStyle| {
-      obscures_background(width as i32, color[3] == u8::MAX, style)
+    let obscures = |width: f32, color: AbsoluteColor, style: BorderStyle| {
+      obscures_background(width as i32, color.is_opaque(), style)
     };
 
     Self {
@@ -298,14 +298,14 @@ impl BoxBackgroundPaintContext {
       border: strut(layout.border),
       padding: strut(layout.padding),
       obscuring: Rect {
-        top: obscures(border.width.top, border.color.top.0, border.style.top),
-        right: obscures(border.width.right, border.color.right.0, border.style.right),
+        top: obscures(border.width.top, border.color.top, border.style.top),
+        right: obscures(border.width.right, border.color.right, border.style.right),
         bottom: obscures(
           border.width.bottom,
-          border.color.bottom.0,
+          border.color.bottom,
           border.style.bottom,
         ),
-        left: obscures(border.width.left, border.color.left.0, border.style.left),
+        left: obscures(border.width.left, border.color.left, border.style.left),
       },
       disallow_border_derived_adjustment: style.inherited_data.border_collapse
         == BorderCollapse::Collapse,
