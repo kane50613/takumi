@@ -1,15 +1,13 @@
 //! The color spaces a gradient interpolates in: its stops converted as Skia's `SkColor4fXformer`
 //! converts them, and each interpolated color converted back as
 //! `SkGradientBaseShader::AppendInterpolatedToDstStages` appends its stages.
-//!
-//! Approximate: the RGB spaces other than sRGB (the linear and XYZ ones, Display P3, Rec. 2020,
-//! ProPhoto and A98) and the XYZ D50 that Lab passes through convert with the `color` crate's
-//! transfer functions and matrices, where Skia uses skcms', so they differ in float rounding.
 
-use std::array::from_fn;
+use std::{array::from_fn, f32::consts::PI};
 
 use color::{ColorSpaceTag, HueDirection};
 use takumi_core::style::ColorInterpolationMethod;
+
+use super::color_space::{ColorSpace, XformSteps};
 
 /// How a gradient interpolates between its stops, Skia's `SkGradient::Interpolation`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,13 +90,14 @@ impl Interpolation {
     colors: &mut Vec<[f32; 4]>,
     implicit: (bool, bool),
   ) {
-    let intermediate = self.intermediate();
+    // `SkConvertPixels` from the stops' sRGB.
+    let to_intermediate = XformSteps::new(ColorSpace::SRGB, ColorSpace::new(self.intermediate()));
     let special = self.special();
     let mut powerless = vec![false; colors.len()];
 
     for (color, powerless) in colors.iter_mut().zip(&mut powerless) {
       let [red, green, blue, alpha] = *color;
-      let [x, y, z] = ColorSpaceTag::Srgb.convert(intermediate, [red, green, blue]);
+      let [x, y, z] = to_intermediate.apply([red, green, blue]);
 
       *color = match special {
         None => [x, y, z, alpha],
@@ -190,10 +189,22 @@ impl Interpolation {
     }
   }
 
+  /// The color steps from the intermediate space back to sRGB, for
+  /// [`Self::to_premultiplied_srgb`].
+  pub(super) fn steps_to_srgb(self) -> XformSteps {
+    XformSteps::new(ColorSpace::new(self.intermediate()), ColorSpace::SRGB)
+  }
+
   /// The stages from the interpolated `color` to the destination: back into premultiplied sRGB with
-  /// alpha clamped to 0 to 1, each channel left unclamped. `opaque` says whether every stop is.
+  /// alpha clamped to 0 to 1, each channel left unclamped. `opaque` says whether every stop is, and
+  /// `steps_to_srgb` is [`Self::steps_to_srgb`].
   #[inline]
-  pub(super) fn to_premultiplied_srgb(self, color: [f32; 4], opaque: bool) -> [f32; 4] {
+  pub(super) fn to_premultiplied_srgb(
+    self,
+    color: [f32; 4],
+    opaque: bool,
+    steps_to_srgb: &XformSteps,
+  ) -> [f32; 4] {
     let [mut first, mut second, mut third, alpha] = color;
     let mut premultiplied = self.premultiplied && !opaque;
     let special = self.special();
@@ -232,7 +243,7 @@ impl Interpolation {
         premultiplied = false;
       }
 
-      [red, green, blue] = intermediate.convert(ColorSpaceTag::Srgb, [red, green, blue]);
+      [red, green, blue] = steps_to_srgb.apply([red, green, blue]);
     }
 
     let alpha = alpha.clamp(0.0, 1.0);
@@ -401,9 +412,40 @@ fn css_oklab_to_linear_srgb([lightness, a, b]: [f32; 3]) -> [f32; 3] {
 
 /// The `css_hcl_to_lab` stage.
 fn css_hcl_to_lab([hue, chroma, lightness]: [f32; 3]) -> [f32; 3] {
-  let (sin, cos) = hue.to_radians().sin_cos();
+  let radians = hue * (PI / 180.0);
 
-  [lightness, chroma * cos, chroma * sin]
+  [
+    lightness,
+    chroma * approx_cos(radians),
+    chroma * approx_sin(radians),
+  ]
+}
+
+/// The raster pipeline's `sin_`.
+fn approx_sin(x: f32) -> f32 {
+  let x = x * -(1.0 / (2.0 * PI)) + 0.25;
+
+  sin5q(0.25 - (x - (x + 0.5).floor()).abs())
+}
+
+/// The raster pipeline's `cos_`.
+fn approx_cos(x: f32) -> f32 {
+  let x = x * (1.0 / (2.0 * PI));
+
+  sin5q(0.25 - (x - (x + 0.5).floor()).abs())
+}
+
+/// The raster pipeline's `sin5q_`: `sin(2 pi x)` for `x` within a quarter turn of 0, exact at
+/// multiples of a twelfth.
+#[allow(clippy::excessive_precision)]
+fn sin5q(x: f32) -> f32 {
+  const A: f32 = 6.282_308_58;
+  const B: f32 = -41.169_368_7;
+  const C: f32 = 74.438_888_5;
+
+  let x2 = x * x;
+
+  x * ((x2 * C + B) * x2 + A)
 }
 
 /// `css_hsl_to_srgb_`: hue in degrees, saturation and lightness in percent.
@@ -475,7 +517,11 @@ mod tests {
       // White's hue is powerless in the polar spaces, and as the last stop it only takes the hue
       // before it, which keeps three stops.
       for (index, color) in colors.iter().enumerate() {
-        let back = interpolation.to_premultiplied_srgb(converted[index], false);
+        let back = interpolation.to_premultiplied_srgb(
+          converted[index],
+          false,
+          &interpolation.steps_to_srgb(),
+        );
         let expected = color.map(|channel| channel * color[3]);
 
         for channel in 0..3 {

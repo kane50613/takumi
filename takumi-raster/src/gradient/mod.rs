@@ -6,6 +6,7 @@
 //! treat as evenly spaced, or dedupe, go through the general `gradient` stage, which gives the same
 //! colors up to float rounding.
 
+mod color_space;
 mod css;
 mod interpolation;
 
@@ -14,6 +15,7 @@ pub(crate) use interpolation::Interpolation;
 use std::array::from_fn;
 
 use crate::blend::unorm_to_byte;
+use color_space::XformSteps;
 use takumi_core::{
   geometry::Point,
   math::{NEARLY_ZERO, nearly_zero, xy_to_unit_angle},
@@ -77,6 +79,8 @@ pub(crate) struct Gradient {
   spread: SpreadMethod,
   intervals: Intervals,
   interpolation: Interpolation,
+  /// The color steps out of `interpolation`'s intermediate space.
+  steps_to_srgb: Box<XformSteps>,
   /// Whether every stop is opaque, Skia's `fColorsAreOpaque`.
   colors_are_opaque: bool,
   /// Whether the `dither` stage follows the shader, as Blink's `Gradient::ApplyToFlags` asks.
@@ -421,6 +425,7 @@ impl Gradient {
       spread,
       intervals: Intervals::new(&positions, &colors),
       interpolation,
+      steps_to_srgb: Box::new(interpolation.steps_to_srgb()),
       colors_are_opaque: stops.iter().all(|stop| stop.color[3] == 1.0),
       dither,
     }
@@ -474,9 +479,11 @@ impl Gradient {
           continue;
         }
 
-        let mut color = self
-          .interpolation
-          .to_premultiplied_srgb(self.intervals.color_at(t), self.colors_are_opaque);
+        let mut color = self.interpolation.to_premultiplied_srgb(
+          self.intervals.color_at(t),
+          self.colors_are_opaque,
+          &self.steps_to_srgb,
+        );
 
         if self.dither {
           dither(&mut color, first + offset as i32, y);
