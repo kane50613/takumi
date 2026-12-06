@@ -146,7 +146,13 @@ impl ColorMatrix {
   #[inline]
   pub fn apply(&self, color: [f32; 4]) -> [f32; 4] {
     self.rows.map(|[r, g, b, a, offset]| {
-      (r * color[0] + g * color[1] + b * color[2] + a * color[3] + offset).clamp(0.0, 1.0)
+      // Skia's `matrix_4x5`, whose `mad` fuses in its float pipeline.
+      color[0]
+        .mul_add(
+          r,
+          color[1].mul_add(g, color[2].mul_add(b, color[3].mul_add(a, offset))),
+        )
+        .clamp(0.0, 1.0)
     })
   }
 

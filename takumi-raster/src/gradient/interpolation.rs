@@ -438,7 +438,7 @@ fn css_hcl_to_lab([hue, chroma, lightness]: [f32; 3]) -> [f32; 3] {
 
 /// The raster pipeline's `sin_`.
 fn approx_sin(x: f32) -> f32 {
-  let x = x * -(1.0 / (2.0 * PI)) + 0.25;
+  let x = x.mul_add(-(1.0 / (2.0 * PI)), 0.25);
 
   sin5q(0.25 - (x - (x + 0.5).floor()).abs())
 }
@@ -460,12 +460,12 @@ fn sin5q(x: f32) -> f32 {
 
   let x2 = x * x;
 
-  x * ((x2 * C + B) * x2 + A)
+  x * x2.mul_add(C, B).mul_add(x2, A)
 }
 
 /// `css_hsl_to_srgb_`: hue in degrees, saturation and lightness in percent.
 fn css_hsl_to_srgb([hue, saturation, lightness]: [f32; 3]) -> [f32; 3] {
-  let modulo = |x: f32, y: f32| x - y * (x * (1.0 / y)).floor();
+  let modulo = |x: f32, y: f32| (-y).mul_add((x * (1.0 / y)).floor(), x);
   let hue = modulo(hue, 360.0);
   let saturation = saturation * 0.01;
   let lightness = lightness * 0.01;

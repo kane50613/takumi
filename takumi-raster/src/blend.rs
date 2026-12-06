@@ -333,7 +333,9 @@ pub(crate) fn blend_highp_pixel(
     let blended = highp_blend(destination, src, mode);
 
     // `lerp_1_float`.
-    from_fn(|channel| (blended[channel] - destination[channel]) * coverage + destination[channel])
+    from_fn(|channel| {
+      (blended[channel] - destination[channel]).mul_add(coverage, destination[channel])
+    })
   };
 
   *dst = store_unorm(blended);
@@ -353,11 +355,12 @@ pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8;
 
   if dithered {
     store_unorm(from_fn(|channel| {
-      f32::from(dst[channel]) * (1.0 / 255.0) * inverse_alpha + src[channel]
+      (f32::from(dst[channel]) * (1.0 / 255.0)).mul_add(inverse_alpha, src[channel])
     }))
   } else {
     from_fn(|channel| {
-      (f32::from(dst[channel]) * inverse_alpha + src[channel] * 255.0)
+      f32::from(dst[channel])
+        .mul_add(inverse_alpha, src[channel] * 255.0)
         .clamp(0.0, 255.0)
         .round_ties_even() as u8
     })
@@ -365,22 +368,22 @@ pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8;
 }
 
 /// The `highp` blend stages of Skia's `SkRasterPipeline_opts.h`, on premultiplied colors in
-/// fractions of 1, before `store_8888` clamps them. Approximate, so every platform blends the same:
-/// `rcp_fast` is an exact reciprocal and `mad` an unfused multiply and add here, where Skia
-/// estimates the reciprocal and fuses the add on CPUs that can, and a half rounds to even, as
-/// Skia's SIMD `round` does, where its scalar `round` rounds it up. Skia also runs the 8-bit `lowp`
-/// stages instead when a pipeline has them for every stage, which covers multiply, screen, overlay,
-/// darken, lighten, difference, exclusion, and hard light, and their integer rounding can land a
-/// level away from these stages.
+/// fractions of 1, before `store_8888` clamps them, with `mad` fused as
+/// [`Pipeline::mad`](crate::pipeline::Pipeline::mad) has it. Approximate, so every platform blends
+/// the same: `rcp_fast` is an exact reciprocal here, where Skia estimates it on CPUs that can, and a
+/// half rounds to even, as Skia's SIMD `round` does, where its scalar `round` rounds it up. Skia
+/// also runs the 8-bit `lowp` stages instead when a pipeline has them for every stage, which covers
+/// multiply, screen, overlay, darken, lighten, difference, exclusion, and hard light, and their
+/// integer rounding can land a level away from these stages.
 fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
   let [r, g, b, a] = src;
   let [dr, dg, db, da] = dst;
   let inv = |value: f32| 1.0 - value;
   let separable = |s: f32, d: f32, sa: f32, da: f32| match mode {
-    BlendMode::Normal => d * inv(sa) + s,
+    BlendMode::Normal => d.mul_add(inv(sa), s),
     BlendMode::PlusLighter => (s + d).min(1.0),
-    BlendMode::Multiply => s * d + (s * inv(da) + d * inv(sa)),
-    BlendMode::Screen => (s + d) - s * d,
+    BlendMode::Multiply => s.mul_add(d, s.mul_add(inv(da), d * inv(sa))),
+    BlendMode::Screen => (-s).mul_add(d, s + d),
     BlendMode::Darken => s + d - (s * da).max(d * sa),
     BlendMode::Lighten => s + d - (s * da).min(d * sa),
     BlendMode::Difference => s + d - 2.0 * (s * da).min(d * sa),
@@ -448,7 +451,7 @@ fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
         BlendMode::Normal | BlendMode::PlusLighter | BlendMode::Multiply | BlendMode::Screen => {
           separable(a, da, a, da)
         }
-        _ => da * inv(a) + a,
+        _ => da.mul_add(inv(a), a),
       };
 
       [
@@ -482,13 +485,13 @@ fn non_separable(source: [f32; 4], destination: [f32; 4], mode: BlendMode) -> [f
   };
   let [red, green, blue] = clip_color(mixed, a * da);
   let inv = |value: f32| 1.0 - value;
-  let composite = |s: f32, d: f32, mixed: f32| s * inv(da) + (d * inv(a) + mixed);
+  let composite = |s: f32, d: f32, mixed: f32| s.mul_add(inv(da), d.mul_add(inv(a), mixed));
 
   [
     composite(r, dr, red),
     composite(g, dg, green),
     composite(b, db, blue),
-    a + (da - a * da),
+    a + (-a).mul_add(da, da),
   ]
 }
 
@@ -497,7 +500,7 @@ fn sat([r, g, b]: [f32; 3]) -> f32 {
 }
 
 fn lum([r, g, b]: [f32; 3]) -> f32 {
-  r * 0.30 + (g * 0.59 + b * 0.11)
+  r.mul_add(0.30, g.mul_add(0.59, b * 0.11))
 }
 
 /// Maps the smallest channel to 0 and the largest to `saturation`, scaling the middle one.
@@ -532,11 +535,11 @@ fn clip_color(rgb: [f32; 3], alpha: f32) -> [f32; 3] {
 
   rgb.map(|mut channel| {
     if clip_low {
-      channel = min_scale * (channel - l) + l;
+      channel = min_scale.mul_add(channel - l, l);
     }
 
     if clip_high {
-      channel = max_scale * (channel - l) + l;
+      channel = max_scale.mul_add(channel - l, l);
     }
 
     // Sometimes without this the channel dips just below zero.

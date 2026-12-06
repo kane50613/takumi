@@ -121,9 +121,9 @@ impl XformSteps {
     if let Some(m) = &self.gamut {
       // `matrix_3x3`.
       [red, green, blue] = [
-        red * m[0] + (green * m[3] + blue * m[6]),
-        red * m[1] + (green * m[4] + blue * m[7]),
-        red * m[2] + (green * m[5] + blue * m[8]),
+        red.mul_add(m[0], green.mul_add(m[3], blue * m[6])),
+        red.mul_add(m[1], green.mul_add(m[4], blue * m[7])),
+        red.mul_add(m[2], green.mul_add(m[5], blue * m[8])),
       ];
     }
     if let Some(transfer_fn) = &self.encode {
