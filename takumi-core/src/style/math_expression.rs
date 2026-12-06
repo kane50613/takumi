@@ -154,7 +154,7 @@ impl Unit {
   }
 
   /// Blink's `UnitTypeToString`.
-  fn name(self) -> &'static str {
+  pub(crate) fn name(self) -> &'static str {
     match self {
       Self::Number | Self::Integer => "",
       Self::Percent => "%",
@@ -2641,7 +2641,7 @@ impl MathExpr {
     let mut offset = match offset {
       Length::Math(expr) => Node::clone(&expr.node),
       length => {
-        let (value, unit) = length_literal(length)?;
+        let (value, unit) = length.literal()?;
 
         Node::literal(f64::from(value), unit)
       }
@@ -2664,35 +2664,6 @@ enum Converted {
   /// Percent, 50 for 50%.
   Percent(f32),
   Calculated(CalculationNode),
-}
-
-/// The value and unit of a single-unit `length`.
-fn length_literal(length: Length) -> Option<(f32, Unit)> {
-  Some(match length {
-    Length::Percentage(value) => (value, Unit::Percent),
-    Length::Px(value) => (value, Unit::Px),
-    Length::Rem(value) => (value, Unit::Rem),
-    Length::Em(value) => (value, Unit::Em),
-    Length::Lh(value) => (value, Unit::Lh),
-    Length::Rlh(value) => (value, Unit::Rlh),
-    Length::Ch(value) => (value, Unit::Ch),
-    Length::Ex(value) => (value, Unit::Ex),
-    Length::Vh(value) => (value, Unit::Vh),
-    Length::Vw(value) => (value, Unit::Vw),
-    Length::CqH(value) => (value, Unit::Cqh),
-    Length::CqW(value) => (value, Unit::Cqw),
-    Length::CqMin(value) => (value, Unit::Cqmin),
-    Length::CqMax(value) => (value, Unit::Cqmax),
-    Length::VMin(value) => (value, Unit::Vmin),
-    Length::VMax(value) => (value, Unit::Vmax),
-    Length::Cm(value) => (value, Unit::Cm),
-    Length::Mm(value) => (value, Unit::Mm),
-    Length::In(value) => (value, Unit::In),
-    Length::Q(value) => (value, Unit::Q),
-    Length::Pt(value) => (value, Unit::Pt),
-    Length::Pc(value) => (value, Unit::Pc),
-    Length::Auto | Length::Math(_) | Length::Calculated(_) => return None,
-  })
 }
 
 impl ToCss for MathExpr {

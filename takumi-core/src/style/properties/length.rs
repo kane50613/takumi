@@ -9,6 +9,7 @@ use crate::{
   style::{
     AspectRatio, CalculationValue, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode,
     ParseResult, SizingContext, ToCss, is_math_function,
+    math_expression::Unit,
     number::NumericLiteral,
     parse_length,
     tw::{Namespace, TW_VAR_SPACING, TailwindPropertyParser},
@@ -225,28 +226,6 @@ impl ToCss for Length {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     match self {
       Self::Auto => dest.write_str("auto"),
-      Self::Percentage(v) => write!(dest, "{v}%"),
-      Self::Rem(v) => write!(dest, "{v}rem"),
-      Self::Em(v) => write!(dest, "{v}em"),
-      Self::Lh(v) => write!(dest, "{v}lh"),
-      Self::Rlh(v) => write!(dest, "{v}rlh"),
-      Self::Ch(v) => write!(dest, "{v}ch"),
-      Self::Ex(v) => write!(dest, "{v}ex"),
-      Self::Vh(v) => write!(dest, "{v}vh"),
-      Self::Vw(v) => write!(dest, "{v}vw"),
-      Self::CqH(v) => write!(dest, "{v}cqh"),
-      Self::CqW(v) => write!(dest, "{v}cqw"),
-      Self::CqMin(v) => write!(dest, "{v}cqmin"),
-      Self::CqMax(v) => write!(dest, "{v}cqmax"),
-      Self::VMin(v) => write!(dest, "{v}vmin"),
-      Self::VMax(v) => write!(dest, "{v}vmax"),
-      Self::Cm(v) => write!(dest, "{v}cm"),
-      Self::Mm(v) => write!(dest, "{v}mm"),
-      Self::In(v) => write!(dest, "{v}in"),
-      Self::Q(v) => write!(dest, "{v}q"),
-      Self::Pt(v) => write!(dest, "{v}pt"),
-      Self::Pc(v) => write!(dest, "{v}pc"),
-      Self::Px(v) => write!(dest, "{v}px"),
       Self::Math(expr) => expr.to_css(dest),
       // Blink's `CSSPrimitiveValue::CreateFromLength` writes a calculation without px as its
       // percentage.
@@ -260,6 +239,14 @@ impl ToCss for Length {
         }
         _ => value.to_css(dest),
       },
+      length => match length.literal() {
+        Some((value, unit)) => write!(
+          dest,
+          "{}",
+          NumericLiteral::new(f64::from(value), unit.name())
+        ),
+        None => Ok(()),
+      },
     }
   }
 }
@@ -269,6 +256,37 @@ impl Neg for Length {
 
   fn neg(self) -> Self::Output {
     self.negative()
+  }
+}
+
+impl Length {
+  /// The value and unit of a length of one unit, Blink's `CSSNumericLiteralValue`.
+  pub(crate) fn literal(&self) -> Option<(f32, Unit)> {
+    Some(match *self {
+      Self::Percentage(value) => (value, Unit::Percent),
+      Self::Px(value) => (value, Unit::Px),
+      Self::Rem(value) => (value, Unit::Rem),
+      Self::Em(value) => (value, Unit::Em),
+      Self::Lh(value) => (value, Unit::Lh),
+      Self::Rlh(value) => (value, Unit::Rlh),
+      Self::Ch(value) => (value, Unit::Ch),
+      Self::Ex(value) => (value, Unit::Ex),
+      Self::Vh(value) => (value, Unit::Vh),
+      Self::Vw(value) => (value, Unit::Vw),
+      Self::CqH(value) => (value, Unit::Cqh),
+      Self::CqW(value) => (value, Unit::Cqw),
+      Self::CqMin(value) => (value, Unit::Cqmin),
+      Self::CqMax(value) => (value, Unit::Cqmax),
+      Self::VMin(value) => (value, Unit::Vmin),
+      Self::VMax(value) => (value, Unit::Vmax),
+      Self::Cm(value) => (value, Unit::Cm),
+      Self::Mm(value) => (value, Unit::Mm),
+      Self::In(value) => (value, Unit::In),
+      Self::Q(value) => (value, Unit::Q),
+      Self::Pt(value) => (value, Unit::Pt),
+      Self::Pc(value) => (value, Unit::Pc),
+      Self::Auto | Self::Math(_) | Self::Calculated(_) => return None,
+    })
   }
 }
 
@@ -694,6 +712,30 @@ mod tests {
   fn assert_near(lhs: f32, rhs: f32) {
     let diff = (lhs - rhs).abs();
     assert!(diff < 0.0001, "lhs={lhs}, rhs={rhs}, diff={diff}");
+  }
+
+  /// A length writes its number as Chromium 158 writes a `CSSNumericLiteralValue`.
+  #[test]
+  fn a_length_serializes_its_number_as_chrome_does() {
+    for (source, expected) in [
+      ("1.23456789px", "1.23457px"),
+      ("10000000px", "1e+07px"),
+      ("1e7px", "1e+07px"),
+      ("123456.7px", "123457px"),
+      ("0.0000001px", "1e-07px"),
+      ("12.5%", "12.5%"),
+      ("33.333333%", "33.3333%"),
+      ("1.5em", "1.5em"),
+      ("1234567em", "1.23457e+06em"),
+      ("-0.5px", "-0.5px"),
+      ("1e-7%", "1e-07%"),
+    ] {
+      assert_eq!(
+        Length::from_css_str(source).map(|length| length.to_css_string()),
+        Ok(expected.to_string()),
+        "{source}"
+      );
+    }
   }
 
   #[test]

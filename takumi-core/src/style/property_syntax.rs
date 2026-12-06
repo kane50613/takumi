@@ -18,6 +18,7 @@ use crate::{
     calculation::{CalculationNode, PixelsAndPercent},
     contains_var_references, is_math_function, lerp,
     math_expression::write_calculation,
+    number::NumericLiteral,
     parse_angle, parse_calc_number_expression, parse_percentage_value,
   },
   viewport::Viewport,
@@ -594,15 +595,19 @@ impl ToCss for Item {
       value.to_css(dest)?;
       dest.write_str(unit)
     };
+    // Blink's `CSSPrimitiveValue::CreateFromLength`.
+    let length = |dest: &mut W, value: f32, unit: &str| {
+      write!(dest, "{}", NumericLiteral::new(f64::from(value), unit))
+    };
 
     match self {
-      Self::Length(px) => number(dest, *px, "px"),
+      Self::Length(px) => length(dest, *px, "px"),
       Self::LengthPercentage(value) if !value.has_explicit_percent => {
-        number(dest, value.pixels, "px")
+        length(dest, value.pixels, "px")
       }
-      // Blink's `CreateFromLength` writes a calculation without px as its percentage.
+      // A calculation without px writes its percentage alone.
       Self::LengthPercentage(value) if !value.has_explicit_pixels || value.pixels == 0.0 => {
-        number(dest, value.percent, "%")
+        length(dest, value.percent, "%")
       }
       Self::LengthPercentage(value) => {
         write_calculation(&CalculationNode::PixelsAndPercent(*value), dest)
