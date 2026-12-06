@@ -236,6 +236,9 @@ fn probe_sizing(size: u32, font_size: f32) -> SizingContext {
   sizing.root_line_height = Some(font_size);
   sizing.ch = font_size;
   sizing.ex = font_size;
+  sizing.ic = font_size;
+  sizing.cap = font_size;
+  sizing.root_units = Some(sizing.units());
   sizing.container_size = Size {
     width: Some(size as f32),
     height: Some(size as f32),

@@ -2958,6 +2958,95 @@ fn ex_is_the_x_height_of_the_font() {
   assert!((width - 53.0).abs() < 0.5, "1ex is {width}px");
 }
 
+/// The font-relative units read the element's font, and the root-relative ones the `<html>`
+/// element's, and Twemoji Mozilla, with neither an x-height nor a cap height, falls back to its
+/// ascent for both. Linux Chrome computes each `1<unit>` width below at 100px under an Inter root
+/// at 40px, with `text-rendering: geometricPrecision` for the subpixel glyph advances takumi
+/// shapes with.
+#[test]
+fn font_relative_units_read_the_font_metrics_chrome_does() {
+  let cases = [
+    ("Geist", "ex", 53.0),
+    ("Geist", "ch", 66.296875),
+    ("Geist", "ic", 100.0),
+    ("Geist", "cap", 71.0),
+    ("Geist", "rex", 20.625),
+    ("Geist", "rch", 24.53125),
+    ("Geist", "ric", 40.0),
+    ("Geist", "rcap", 29.09375),
+    ("Noto Sans TC", "ex", 54.296875),
+    ("Noto Sans TC", "ch", 55.484375),
+    ("Noto Sans TC", "ic", 99.984375),
+    ("Noto Sans TC", "cap", 73.296875),
+    ("Noto Sans TC", "rex", 20.625),
+    ("Noto Sans TC", "rch", 24.53125),
+    ("Noto Sans TC", "ric", 40.0),
+    ("Noto Sans TC", "rcap", 29.09375),
+    ("Inter", "ex", 51.5625),
+    ("Inter", "ch", 61.328125),
+    ("Inter", "ic", 100.0),
+    ("Inter", "cap", 72.75),
+    ("Inter", "rex", 20.625),
+    ("Inter", "rch", 24.53125),
+    ("Inter", "ric", 40.0),
+    ("Inter", "rcap", 29.09375),
+    ("Archivo", "ex", 52.59375),
+    ("Archivo", "ch", 57.296875),
+    ("Archivo", "ic", 100.0),
+    ("Archivo", "cap", 68.59375),
+    ("Archivo", "rex", 20.625),
+    ("Archivo", "rch", 24.53125),
+    ("Archivo", "ric", 40.0),
+    ("Archivo", "rcap", 29.09375),
+    ("Manrope", "ex", 54.0),
+    ("Manrope", "ch", 60.984375),
+    ("Manrope", "ic", 100.0),
+    ("Manrope", "cap", 72.0),
+    ("Manrope", "rex", 20.625),
+    ("Manrope", "rch", 24.53125),
+    ("Manrope", "ric", 40.0),
+    ("Manrope", "rcap", 29.09375),
+    ("Twemoji Mozilla", "ex", 87.5),
+    ("Twemoji Mozilla", "ch", 100.0),
+    ("Twemoji Mozilla", "ic", 100.0),
+    ("Twemoji Mozilla", "cap", 87.5),
+  ];
+  let boxes: String = cases
+    .iter()
+    .map(|(family, unit, _)| {
+      format!(r#"<div style="font: 100px '{family}'; width: 1{unit}; height: 1px"></div>"#)
+    })
+    .collect();
+  let result = measure_html(&format!(
+    r#"<html style="font: 40px Inter"><body style="margin: 0">{boxes}<div style="font: 100px Geist; width: calc(1ic + 1cap + 1rex + 1rch + 1ric + 1rcap + 1px); height: 1px"></div></body></html>"#
+  ));
+  let body = &result.children[0];
+
+  for ((family, unit, expected), measured) in cases.iter().zip(&body.children) {
+    assert_eq!(
+      measured.width, *expected,
+      "1{unit} in {family} is {}px, Chrome {expected}px",
+      measured.width
+    );
+  }
+
+  assert_eq!(body.children[cases.len()].width, 286.25);
+}
+
+/// `vertical-align: middle` lifts a box by half the parent font's x-height, which Twemoji Mozilla,
+/// with none in `OS/2`, takes from its ascent. Linux Chrome places the box 88.25px down.
+#[test]
+fn vertical_align_middle_reads_the_synthesized_x_height() {
+  let result = measure_html(
+    r#"<html><body style="margin: 0"><div style="font: 100px 'Twemoji Mozilla'; line-height: 200px"><span style="display: inline-block; width: 10px; height: 10px; vertical-align: middle"></span></div></body></html>"#,
+  );
+
+  assert_eq!(
+    result.children[0].children[0].children[0].transform[5],
+    88.25
+  );
+}
+
 #[test]
 fn test_measure_default_object_size_scales_with_device_pixel_ratio() {
   // An SVG with no size and no viewBox has no natural size, so it takes the 300x150 default

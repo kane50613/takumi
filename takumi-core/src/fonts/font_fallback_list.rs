@@ -71,6 +71,8 @@ pub(crate) struct FontFallbackList {
   primary_with_space: OnceCell<Option<Rc<SimpleFontData>>>,
   /// Blink's `cached_primary_simple_font_data_with_digit_zero_`.
   primary_with_digit_zero: OnceCell<Option<Rc<SimpleFontData>>>,
+  /// Blink's `cached_primary_simple_font_data_with_cjk_water_`.
+  primary_with_cjk_water: OnceCell<Option<Rc<SimpleFontData>>>,
   /// Whether the registry the list resolved from holds a pending face.
   has_pending_faces: bool,
 }
@@ -128,6 +130,7 @@ impl FontFallbackList {
       shape_cache: ShapeCache::default(),
       primary_with_space: OnceCell::new(),
       primary_with_digit_zero: OnceCell::new(),
+      primary_with_cjk_water: OnceCell::new(),
       has_pending_faces: fonts.has_pending_faces(),
     };
 
@@ -206,6 +209,14 @@ impl FontFallbackList {
     self
       .primary_with_digit_zero
       .get_or_init(|| self.determine_primary_simple_font_data('0'))
+      .clone()
+  }
+
+  /// Blink's `PrimarySimpleFontDataWithCjkWater`: the font `ic` measures.
+  pub(crate) fn primary_simple_font_data_with_cjk_water(&self) -> Option<Rc<SimpleFontData>> {
+    self
+      .primary_with_cjk_water
+      .get_or_init(|| self.determine_primary_simple_font_data('\u{6C34}'))
       .clone()
   }
 

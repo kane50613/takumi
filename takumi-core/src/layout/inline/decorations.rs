@@ -633,7 +633,8 @@ mod tests {
         ascent: 40.0,
         descent: 10.0,
         line_gap: 0.0,
-        x_height: None,
+        x_height: 22.4,
+        has_x_height: false,
         exact: ExactFontMetrics {
           ascent: 40.0,
           descent: 10.0,
@@ -645,6 +646,8 @@ mod tests {
         em_descent: 20.0,
         zero_width: 25.0,
         has_zero_width: true,
+        cap_height: 0.0,
+        ideographic_inline_size: None,
         avg_char_width: 0.0,
         max_char_width: 0.0,
       },

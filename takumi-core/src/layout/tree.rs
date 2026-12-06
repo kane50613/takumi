@@ -3772,8 +3772,18 @@ impl RenderContext {
       .map_or(0.0, |metrics| metrics.zero_width);
     // Blink's `FontSizes::Ex`: the x-height of the primary font, or half an em when it has none.
     let ex = metrics
-      .and_then(|metrics| metrics.x_height)
-      .unwrap_or(font_size / 2.0);
+      .filter(|metrics| metrics.has_x_height)
+      .map_or(font_size / 2.0, |metrics| metrics.x_height);
+    // Blink's `FontSizes::Ic`: the advance of `水` in `PrimaryFontWithCjkWater`, or an em when it
+    // has none.
+    let ic = fallback_list
+      .primary_simple_font_data_with_cjk_water()
+      .and_then(|font| font.font_metrics())
+      .and_then(|metrics| metrics.ideographic_inline_size)
+      .unwrap_or(font_size);
+    // Blink's `FontSizes::Cap`: the cap height of the primary font, or 0 without one.
+    let cap = metrics.map_or(0.0, |metrics| metrics.cap_height);
+    let units = FontUnits { ch, ex, ic, cap };
     let normal_basis = match style.inherited_data.line_height {
       LineHeight::Normal => metrics.map_or(font_size, PrimaryFontMetrics::line_spacing),
       _ => 0.0,
@@ -3786,7 +3796,11 @@ impl RenderContext {
         .or_else(|| is_document_root.then_some(font_size)),
       self.sizing.line_height,
       self.sizing.root_line_height,
-      FontUnits { ch, ex },
+      units,
+      self
+        .sizing
+        .root_units
+        .or_else(|| is_document_root.then_some(units)),
     );
     // Blink's `CSSToLengthConversionData::LineHeightSize`: `lh` reads the element's own line
     // height, which resolves against its own font size.

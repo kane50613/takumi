@@ -1324,6 +1324,7 @@ pub(crate) struct QueryFont {
   pub(crate) line_height: f32,
   pub(crate) root_line_height: Option<f32>,
   pub(crate) units: FontUnits,
+  pub(crate) root_units: Option<FontUnits>,
 }
 
 impl QueryFont {
@@ -1334,10 +1335,8 @@ impl QueryFont {
       root_font_size: sizing.root_font_size,
       line_height: sizing.line_height,
       root_line_height: sizing.root_line_height,
-      units: FontUnits {
-        ch: sizing.ch,
-        ex: sizing.ex,
-      },
+      units: sizing.units(),
+      root_units: sizing.root_units,
     }
   }
 
@@ -1349,6 +1348,7 @@ impl QueryFont {
       self.line_height,
       self.root_line_height,
       self.units,
+      self.root_units,
     )
   }
 }

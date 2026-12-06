@@ -20,6 +20,7 @@ use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   attribute::Style,
   instance::{LocationRef, Size},
+  outline::DrawSettings,
   raw::{
     TableProvider,
     types::{F2Dot14, Tag},
@@ -44,8 +45,9 @@ use crate::{
     system_fonts::SystemFonts,
   },
   layout_unit::LayoutUnit,
+  path::PathBuilder,
   resources::{
-    glyph::{GlyphResolveContext, ResolvedGlyphs},
+    glyph::{GlyphResolveContext, ResolvedGlyphs, draw_outline},
     glyph_cache::GlyphCache,
     unicode_range::UnicodeRangeSet,
   },
@@ -855,8 +857,11 @@ pub(crate) struct PrimaryFontMetrics {
   pub(crate) ascent: f32,
   pub(crate) descent: f32,
   pub(crate) line_gap: f32,
-  /// Unrounded, as Blink's `FontMetrics::XHeight`.
-  pub(crate) x_height: Option<f32>,
+  /// Blink's `FontMetrics::XHeight`, unrounded: the font's x-height, or 56% of the ascent for a
+  /// font without one.
+  pub(crate) x_height: f32,
+  /// Blink's `FontMetrics::HasXHeight`.
+  pub(crate) has_x_height: bool,
   /// The ascent, descent and line gap before rounding, which a scaled font rounds anew.
   pub(crate) exact: ExactFontMetrics,
   /// The `post` table's underline, when the font has one.
@@ -867,6 +872,11 @@ pub(crate) struct PrimaryFontMetrics {
   pub(crate) zero_width: f32,
   /// Blink's `FontMetrics::HasZeroWidth`: whether the font maps `0` to a glyph.
   pub(crate) has_zero_width: bool,
+  /// Blink's `FontMetrics::CapHeight`, the `cap` unit's basis.
+  pub(crate) cap_height: f32,
+  /// Blink's `SimpleFontData::IdeographicInlineSize` in horizontal text: the advance of `水`, the
+  /// `ic` unit's basis, when the font maps it to a glyph.
+  pub(crate) ideographic_inline_size: Option<f32>,
   /// Blink's `SimpleFontData::AvgCharWidth` as `PlatformInit` reads it off FreeType outside Apple
   /// platforms: the `OS/2` average width, else the `x` glyph's advance, else the x-height.
   pub(crate) avg_char_width: f32,
@@ -897,6 +907,27 @@ pub(crate) fn zero_inline_size(
         .advance_width(glyph)
     })
     .unwrap_or(font_size / 2.0)
+}
+
+/// Skia's `SkScalerContext_Fontations::getContourHeightForLetter`: the height of the bounds of
+/// `letter`'s unhinted outline, control points included.
+fn contour_height(
+  font: &FontRef,
+  letter: char,
+  font_size: f32,
+  location: LocationRef<'_>,
+) -> Option<f32> {
+  let glyph = font.outline_glyphs().get(font.charmap().map(letter)?)?;
+  let mut path = PathBuilder::new();
+
+  draw_outline(
+    &glyph,
+    DrawSettings::unhinted(Size::new(font_size), location),
+    &mut path,
+  )
+  .ok()?;
+
+  Some(path.finish().map_or(0.0, |path| path.bounds().height()))
 }
 
 /// How far the [em box](https://drafts.csswg.org/css-inline-3/#ascent-descent) reaches below the baseline.
@@ -951,12 +982,30 @@ impl PrimaryFontMetrics {
     let line_gap = metrics_override
       .line_gap
       .map_or(metrics.leading, |line_gap| font_size * line_gap);
+    // Skia's `SkScalerContext_Fontations::generateFontMetrics`, which Linux Chrome reads off every
+    // web font, takes `height` when it is non-zero, else the height of `letter`'s outline, else
+    // the ascent.
+    // <https://github.com/google/skia/blob/main/src/ports/SkTypeface_fontations.cpp>
+    let synthesized_height = |height: Option<f32>, letter| {
+      height
+        .filter(|height| *height != 0.0)
+        .or_else(|| contour_height(font_ref, letter, font_size, location))
+        .unwrap_or(metrics.ascent)
+    };
+    let skia_x_height = synthesized_height(metrics.x_height, 'x');
+    // Blink's `SimpleFontData::PlatformInit` guesses 56% of the ascent for a font without one.
+    let x_height = if skia_x_height == 0.0 {
+      ascent.round() * 0.56
+    } else {
+      skia_x_height
+    };
 
     Self {
       ascent: ascent.round(),
       descent: descent.round(),
       line_gap: line_gap.round(),
-      x_height: metrics.x_height,
+      x_height,
+      has_x_height: skia_x_height != 0.0,
       exact: ExactFontMetrics { ascent, descent },
       underline: metrics.underline.map(|underline| FontUnderline {
         position: -underline.offset,
@@ -965,6 +1014,12 @@ impl PrimaryFontMetrics {
       em_descent: em_box_descent(Some(font_ref), font_size, ascent, descent),
       zero_width: zero_inline_size(font_ref, zero, font_size, location),
       has_zero_width: zero.is_some(),
+      cap_height: synthesized_height(metrics.cap_height, 'H'),
+      ideographic_inline_size: font_ref.charmap().map('\u{6C34}').and_then(|glyph| {
+        font_ref
+          .glyph_metrics(Size::new(font_size), location)
+          .advance_width(glyph)
+      }),
       avg_char_width: metrics
         .average_width
         .filter(|&width| width != 0.0)
@@ -975,8 +1030,7 @@ impl PrimaryFontMetrics {
             .glyph_metrics(Size::new(font_size), location)
             .advance_width(glyph)
         })
-        .or(metrics.x_height)
-        .unwrap_or(0.0),
+        .unwrap_or(x_height),
       max_char_width: metrics
         .bounds
         .map_or(0.0, |bounds| (bounds.x_max - bounds.x_min).round()),
@@ -1016,16 +1070,6 @@ impl PrimaryFontMetrics {
     self.ascent + self.descent
   }
 
-  /// Blink's `FontMetrics::XHeight`: the font's x-height, or 56% of the ascent, as Blink's
-  /// `SimpleFontData::PlatformInit` guesses for a font without one.
-  #[cfg(feature = "svg")]
-  pub(crate) fn float_x_height(self) -> f32 {
-    self
-      .x_height
-      .filter(|x_height| *x_height > 0.0)
-      .unwrap_or(self.ascent * 0.56)
-  }
-
   /// Blink's `FontMetrics::FloatAscent`: how far `baseline` sits below the top of the text.
   #[cfg(feature = "svg")]
   pub(crate) fn float_ascent(self, baseline: FontBaseline) -> f32 {
@@ -1033,7 +1077,7 @@ impl PrimaryFontMetrics {
       FontBaseline::Alphabetic => self.ascent,
       FontBaseline::Central => self.float_height() / 2.0,
       FontBaseline::TextUnder | FontBaseline::IdeographicUnder => self.float_height(),
-      FontBaseline::XMiddle => self.ascent - self.float_x_height() / 2.0,
+      FontBaseline::XMiddle => self.ascent - self.x_height / 2.0,
       FontBaseline::Math => self.ascent * 0.5,
       FontBaseline::Hanging => self.ascent * 0.2,
       FontBaseline::TextOver => 0.0,

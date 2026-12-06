@@ -51,16 +51,53 @@ pub struct SizingContext {
   /// it has none, as Blink's `FontSizes::Ex`.
   #[builder(default = viewport.to_device(viewport.font_size) / 2.0)]
   pub(crate) ex: f32,
+  /// Pixel basis for the `ic` unit: the advance of `水` in `PrimaryFontWithCjkWater`, or the font
+  /// size when it has none, as Blink's `FontSizes::Ic`.
+  #[builder(default = viewport.to_device(viewport.font_size))]
+  pub(crate) ic: f32,
+  /// Pixel basis for the `cap` unit: the cap height of the primary font, or 0 without one, as
+  /// Blink's `FontSizes::Cap`.
+  #[builder(default)]
+  pub(crate) cap: f32,
+  /// The bases of the `rex`, `rch`, `ric` and `rcap` units: the root element's, set alongside
+  /// [`Self::root_font_size`], or this context's own without a root, as Blink's `FontSizes`
+  /// reads the element's font when there is no root style.
+  #[builder(default, setter(skip))]
+  pub(crate) root_units: Option<FontUnits>,
   /// The used color scheme of the element, which `light-dark()` picks a colour by.
   #[builder(default, setter(skip))]
   pub(crate) color_scheme: ColorScheme,
 }
 
-/// The pixel bases the `ch` and `ex` units read from the primary font.
+/// The pixel bases the `ch`, `ex`, `ic` and `cap` units read from the primary font.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FontUnits {
   pub(crate) ch: f32,
   pub(crate) ex: f32,
+  pub(crate) ic: f32,
+  pub(crate) cap: f32,
+}
+
+impl FontUnits {
+  /// The bases a font of `font_size` gives without its metrics, as Blink's `FontSizes` falls back.
+  pub(crate) fn without_metrics(font_size: f32) -> Self {
+    Self {
+      ch: font_size / 2.0,
+      ex: font_size / 2.0,
+      ic: font_size,
+      cap: 0.0,
+    }
+  }
+
+  #[cfg(feature = "svg")]
+  fn map(self, f: impl Fn(f32) -> f32) -> Self {
+    Self {
+      ch: f(self.ch),
+      ex: f(self.ex),
+      ic: f(self.ic),
+      cap: f(self.cap),
+    }
+  }
 }
 
 impl SizingContext {
@@ -109,6 +146,11 @@ impl SizingContext {
       root_line_height: self.root_line_height.map(|size| self.to_css(size)),
       ch: self.to_css(self.ch),
       ex: self.to_css(self.ex),
+      ic: self.to_css(self.ic),
+      cap: self.to_css(self.cap),
+      root_units: self
+        .root_units
+        .map(|units| units.map(|size| self.to_css(size))),
       color_scheme: self.color_scheme,
     }
   }
@@ -123,6 +165,9 @@ impl SizingContext {
       && self.root_line_height == other.root_line_height
       && self.ch == other.ch
       && self.ex == other.ex
+      && self.ic == other.ic
+      && self.cap == other.cap
+      && self.root_units == other.root_units
       && self.color_scheme == other.color_scheme
   }
 
@@ -135,6 +180,7 @@ impl SizingContext {
     line_height: f32,
     root_line_height: Option<f32>,
     units: FontUnits,
+    root_units: Option<FontUnits>,
   ) -> Self {
     Self {
       font_size,
@@ -143,6 +189,9 @@ impl SizingContext {
       root_line_height,
       ch: units.ch,
       ex: units.ex,
+      ic: units.ic,
+      cap: units.cap,
+      root_units,
       container_read: Cell::new(false),
       ..self.clone()
     }
@@ -151,6 +200,7 @@ impl SizingContext {
   /// The sizing a media or container query resolves its lengths in: the viewport's font.
   pub(crate) fn for_media(viewport: Viewport) -> Self {
     let font_size = viewport.to_device(viewport.font_size);
+    let units = FontUnits::without_metrics(font_size);
 
     Self {
       viewport,
@@ -162,8 +212,11 @@ impl SizingContext {
       root_font_size: None,
       line_height: font_size,
       root_line_height: Some(font_size),
-      ch: font_size / 2.0,
-      ex: font_size / 2.0,
+      ch: units.ch,
+      ex: units.ex,
+      ic: units.ic,
+      cap: units.cap,
+      root_units: None,
       color_scheme: viewport.color_scheme,
     }
   }
@@ -240,6 +293,34 @@ impl SizingContext {
   pub(crate) fn ex_basis(&self) -> f32 {
     self.note_font_read();
     self.ex
+  }
+
+  /// Device-pixel basis for the `ic` unit.
+  pub(crate) fn ic_basis(&self) -> f32 {
+    self.note_font_read();
+    self.ic
+  }
+
+  /// Device-pixel basis for the `cap` unit.
+  pub(crate) fn cap_basis(&self) -> f32 {
+    self.note_font_read();
+    self.cap
+  }
+
+  /// The bases this context's own font gives the units.
+  pub(crate) fn units(&self) -> FontUnits {
+    FontUnits {
+      ch: self.ch,
+      ex: self.ex,
+      ic: self.ic,
+      cap: self.cap,
+    }
+  }
+
+  /// The bases of the root-relative units, Blink's `FontSizes` of the root style.
+  pub(crate) fn root_units_basis(&self) -> FontUnits {
+    self.note_font_read();
+    self.root_units.unwrap_or_else(|| self.units())
   }
 
   /// Sets the nearest query container size (content box), in device pixels.

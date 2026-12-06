@@ -69,6 +69,18 @@ pub enum Length {
   Lh(f32),
   /// Rlh value relative to the root element's computed line-height
   Rlh(f32),
+  /// Rex value relative to the root element's x-height
+  Rex(f32),
+  /// Rch value relative to the advance of the root element's `0` glyph
+  Rch(f32),
+  /// Ic value relative to the advance of the element's `水` glyph
+  Ic(f32),
+  /// Ric value relative to the advance of the root element's `水` glyph
+  Ric(f32),
+  /// Cap value relative to the cap height of the element's font
+  Cap(f32),
+  /// Rcap value relative to the cap height of the root element's font
+  Rcap(f32),
   /// Ch value relative to the advance of the element's `0` glyph
   Ch(f32),
   /// Ex value relative to the x-height of the element's font
@@ -285,6 +297,12 @@ impl Length {
       Self::Em(value) => (value, Unit::Em),
       Self::Lh(value) => (value, Unit::Lh),
       Self::Rlh(value) => (value, Unit::Rlh),
+      Self::Rex(value) => (value, Unit::Rex),
+      Self::Rch(value) => (value, Unit::Rch),
+      Self::Ic(value) => (value, Unit::Ic),
+      Self::Ric(value) => (value, Unit::Ric),
+      Self::Cap(value) => (value, Unit::Cap),
+      Self::Rcap(value) => (value, Unit::Rcap),
       Self::Ch(value) => (value, Unit::Ch),
       Self::Ex(value) => (value, Unit::Ex),
       Self::Vh(value) => (value, Unit::Vh),
@@ -345,6 +363,12 @@ impl Length {
       Unit::Ch => Self::Ch(value),
       Unit::Lh => Self::Lh(value),
       Unit::Rlh => Self::Rlh(value),
+      Unit::Rex => Self::Rex(value),
+      Unit::Rch => Self::Rch(value),
+      Unit::Ic => Self::Ic(value),
+      Unit::Ric => Self::Ric(value),
+      Unit::Cap => Self::Cap(value),
+      Unit::Rcap => Self::Rcap(value),
       Unit::Vw => Self::Vw(value),
       Unit::Vh => Self::Vh(value),
       Unit::Vmin => Self::VMin(value),
@@ -503,6 +527,12 @@ impl Length {
       Length::Em(value) => value * sizing.font_size,
       Length::Lh(value) => value * sizing.lh_basis(),
       Length::Rlh(value) => value * sizing.root_line_height_basis(),
+      Length::Rex(value) => value * sizing.root_units_basis().ex,
+      Length::Rch(value) => value * sizing.root_units_basis().ch,
+      Length::Ic(value) => value * sizing.ic_basis(),
+      Length::Ric(value) => value * sizing.root_units_basis().ic,
+      Length::Cap(value) => value * sizing.cap_basis(),
+      Length::Rcap(value) => value * sizing.root_units_basis().cap,
       Length::Ch(value) => value * sizing.ch_basis(),
       Length::Ex(value) => value * sizing.ex_basis(),
       // A render has no retractable UA chrome, so Blink's small, large and dynamic viewports are
@@ -580,6 +610,12 @@ impl Length {
       | Length::Em(_)
       | Length::Lh(_)
       | Length::Rlh(_)
+      | Length::Rex(_)
+      | Length::Rch(_)
+      | Length::Ic(_)
+      | Length::Ric(_)
+      | Length::Cap(_)
+      | Length::Rcap(_)
       | Length::Ch(_)
       | Length::Ex(_)
       | Length::Vh(_)
@@ -698,6 +734,13 @@ impl MakeComputed for Length {
 
     if let Self::Ex(ex) = *self {
       *self = Self::Px(ex * sizing.to_css(sizing.ex_basis()));
+      return;
+    }
+
+    if let Self::Rex(_) | Self::Rch(_) | Self::Ic(_) | Self::Ric(_) | Self::Cap(_) | Self::Rcap(_) =
+      *self
+    {
+      *self = Self::Px(sizing.to_css(self.to_px_pre_dpr(sizing, 0.0)));
       return;
     }
 
