@@ -2837,6 +2837,27 @@ mod tests {
     }
   }
 
+  /// An `em` in a media query is the initial 16px in CSS px, whatever the device pixel ratio, as
+  /// Chromium 158 matches it in a viewport 500px wide at a ratio of 2.
+  #[test]
+  fn a_media_query_em_is_in_css_px() {
+    let viewport = Viewport::new((1000, 600)).with_device_pixel_ratio(2.0);
+
+    for (query, chromium) in [
+      ("(max-width: 31.25em)", true),
+      ("(width: 31.25em)", true),
+      ("(min-width: 31.3em)", false),
+    ] {
+      let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
+
+      assert_eq!(
+        sheet.rules[0].media_queries[0].matches(viewport),
+        chromium,
+        "{query}"
+      );
+    }
+  }
+
   #[test]
   fn test_parse_media_rule_with_resolution_and_aspect_ratio() {
     let dpr = |dpr: f32| Viewport::new((800, 400)).with_device_pixel_ratio(dpr);
