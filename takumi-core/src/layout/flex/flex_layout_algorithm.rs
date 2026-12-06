@@ -611,9 +611,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     }
 
     let (overflow, min) = if self.is_horizontal_flow {
-      (child_style.overflow.x, child_style.min_size.width.clone())
+      (child_style.overflow.x, &child_style.min_size.width)
     } else {
-      (child_style.overflow.y, child_style.min_size.height.clone())
+      (child_style.overflow.y, &child_style.min_size.height)
     };
 
     overflow.is_clip_or_visible() && min.is_auto()
@@ -889,7 +889,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       let physical_child_margins = {
         let margins = child_style
           .margin
-          .clone()
+          .as_ref()
           .map(|margin| margin.resolve_or_zero(flex_basis_space.percentage_resolution_inline_size));
 
         BoxStrut {
@@ -969,9 +969,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         };
 
       let specified_length_in_main_axis = if self.is_horizontal_flow {
-        child_style.size.width.clone()
+        &child_style.size.width
       } else {
-        child_style.size.height.clone()
+        &child_style.size.height
       };
 
       // An `auto` flex basis takes the main size, an `auto` one of which is its max-content size,
@@ -988,11 +988,8 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         } else {
           LayoutLength::MaxContent
         };
-        let mut size = resolve_main_length(
-          self,
-          &specified_length_in_main_axis,
-          Some(&auto_size_length),
-        );
+        let mut size =
+          resolve_main_length(self, specified_length_in_main_axis, Some(&auto_size_length));
 
         if child_style.box_sizing == BoxSizing::ContentBox {
           size -= main_axis_border_padding;
@@ -1019,7 +1016,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
           resolver
             .resolve_main_inline_length(
               &mut |size_type| tree.min_max_sizes(child, &child_space, size_type),
-              &specified_length_in_main_axis,
+              specified_length_in_main_axis,
               None,
               None,
             )
@@ -1027,7 +1024,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         } else {
           resolver
             .resolve_main_block_length(
-              &specified_length_in_main_axis,
+              specified_length_in_main_axis,
               None,
               &mut |size_type| {
                 self.child_block_size(

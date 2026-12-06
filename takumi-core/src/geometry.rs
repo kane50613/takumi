@@ -267,6 +267,16 @@ impl<T> Rect<T> {
       bottom: f(self.bottom),
     }
   }
+
+  /// A rect of references to its edges.
+  pub(crate) fn as_ref(&self) -> Rect<&T> {
+    Rect {
+      left: &self.left,
+      right: &self.right,
+      top: &self.top,
+      bottom: &self.bottom,
+    }
+  }
 }
 
 impl<T: Add<Output = T> + Copy> Rect<T> {

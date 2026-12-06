@@ -1697,7 +1697,7 @@ impl LayoutTree<'_> {
     self
       .layout_style(node)
       .padding
-      .clone()
+      .as_ref()
       .map(|padding| padding.resolve_or_zero(basis).max(LayoutUnit::ZERO))
       .into()
   }
@@ -1706,7 +1706,7 @@ impl LayoutTree<'_> {
     self
       .layout_style(node)
       .margin
-      .clone()
+      .as_ref()
       .map(|margin| margin.resolve_or_zero(basis))
       .into()
   }

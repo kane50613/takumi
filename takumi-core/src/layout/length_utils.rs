@@ -195,7 +195,7 @@ pub(crate) fn margins_for(
   LogicalBoxStrut::from_physical(
     style
       .margin
-      .clone()
+      .as_ref()
       .map(|margin| margin.resolve_or_zero(percentage_inline_size)),
     direction,
   )
@@ -210,7 +210,7 @@ pub(crate) fn borders(style: &LayoutStyle) -> LogicalBoxStrut {
 /// indefinite. A `calc()` that comes out negative is clamped to zero.
 pub(crate) fn padding(space: &ConstraintSpace, style: &LayoutStyle) -> LogicalBoxStrut {
   LogicalBoxStrut::from_physical(
-    style.padding.clone().map(|padding| {
+    style.padding.as_ref().map(|padding| {
       padding
         .resolve_or_zero(space.percentage_resolution_inline_size)
         .max(LayoutUnit::ZERO)

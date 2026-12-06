@@ -455,7 +455,7 @@ impl LayoutResult {
 
     Self {
       border: style.border,
-      padding: style.padding.clone().map(|padding| {
+      padding: style.padding.as_ref().map(|padding| {
         padding
           .resolve_or_zero(percentage_inline_size)
           .max(LayoutUnit::ZERO)

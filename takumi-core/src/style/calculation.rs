@@ -47,6 +47,11 @@ impl PixelsAndPercent {
     }
   }
 
+  /// The px plus the percentage of `basis`.
+  fn evaluate(self, basis: f32) -> f32 {
+    self.pixels + self.percent / 100.0 * basis
+  }
+
   /// Blink's `Zoom` of a `CalculationExpressionPixelsAndPercentNode`.
   fn zoom(self, factor: f64) -> Self {
     Self {
@@ -221,7 +226,7 @@ impl CalculationNode {
   fn evaluate(&self, basis: f32, channels: &[Option<f32>]) -> f32 {
     let operation = match self {
       Self::Number(value) => return *value,
-      Self::PixelsAndPercent(value) => return value.pixels + value.percent / 100.0 * basis,
+      Self::PixelsAndPercent(value) => return value.evaluate(basis),
       // A channel without a value, or without an origin colour, is 0.
       Self::ColorChannel(index, _) => {
         return channels.get(*index).copied().flatten().unwrap_or(0.0);
@@ -325,10 +330,13 @@ impl CalculationNode {
   /// Blink's `CalculationValue::Evaluate` of the node: `basis` as 100%, NaN as 0, and the result
   /// within the float range.
   pub(crate) fn evaluate_value(&self, basis: f32, channels: &[Option<f32>]) -> f32 {
-    let value = self.evaluate(basis, channels);
-
-    if value.is_nan() { 0.0 } else { value }
+    censor_nan(self.evaluate(basis, channels))
   }
+}
+
+/// NaN as 0, as Blink's `CalculationValue::Evaluate` censors it.
+fn censor_nan(value: f32) -> f32 {
+  if value.is_nan() { 0.0 } else { value }
 }
 
 /// `std::min()`, which keeps its first argument unless the second is less.
@@ -380,7 +388,10 @@ impl CalculationValue {
 
   /// Blink's `Evaluate`, `basis` as 100%.
   pub(crate) fn evaluate(&self, basis: f32) -> f32 {
-    self.with(|node| node.evaluate_value(basis, &[]))
+    match &self.0 {
+      Calculation::PixelsAndPercent(value) => censor_nan(value.evaluate(basis)),
+      Calculation::Expression(node) => node.evaluate_value(basis, &[]),
+    }
   }
 
   /// [`Self::evaluate`] of [`Self::zoom`], without holding the zoomed tree.
@@ -390,7 +401,10 @@ impl CalculationValue {
 
   /// Blink's `HasPercent`.
   pub(crate) fn has_percent(&self) -> bool {
-    self.with(CalculationNode::has_percent)
+    match &self.0 {
+      Calculation::PixelsAndPercent(value) => value.has_explicit_percent,
+      Calculation::Expression(node) => node.has_percent(),
+    }
   }
 
   /// Blink's `Zoom`: px scaled by `factor`.
