@@ -261,8 +261,67 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
       blend_pixel(&mut current, demultiplied(src), mode);
       premultiply_pixel(current)
     }
-    _ => store_unorm(highp_blend(unit_pixel(*dst), unit_pixel(src), mode)),
+    _ => lowp_blend(*dst, src, mode)
+      .unwrap_or_else(|| store_unorm(highp_blend(unit_pixel(*dst), unit_pixel(src), mode))),
   };
+}
+
+/// Skia's `lowp` blend stage for `mode`, on premultiplied bytes held in 16-bit lanes, or `None`
+/// for a mode `lowp` lacks. Chromium leaves `SK_USE_INACCURATE_DIV255_IN_BLEND` undefined, and
+/// `div255_accurate` is NEON's `div255`.
+/// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
+fn lowp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> Option<[u8; 4]> {
+  let channel: fn(u16, u16, u16, u16) -> u16 = match mode {
+    BlendMode::Multiply => |s, d, sa, da| lowp_div(s * inv(da) + d * inv(sa) + s * d),
+    BlendMode::Screen => |s, d, _, _| s + d - lowp_div(s * d),
+    BlendMode::Darken => |s, d, sa, da| s + d - lowp_div((s * da).max(d * sa)),
+    BlendMode::Lighten => |s, d, sa, da| s + d - lowp_div((s * da).min(d * sa)),
+    BlendMode::Difference => |s, d, sa, da| s + d - 2 * lowp_div((s * da).min(d * sa)),
+    BlendMode::Exclusion => |s, d, _, _| s + d - 2 * lowp_div(s * d),
+    BlendMode::HardLight => |s, d, sa, da| lowp_light(s, d, sa, da, 2 * s <= sa),
+    BlendMode::Overlay => |s, d, sa, da| lowp_light(s, d, sa, da, 2 * d <= da),
+    _ => return None,
+  };
+  let [sa, da] = [src[3], dst[3]].map(u16::from);
+  // `multiply` and `screen` blend alpha as they blend color, and the rest as `srcover`.
+  let alpha = match mode {
+    BlendMode::Multiply | BlendMode::Screen => channel(sa, da, sa, da),
+    _ => sa + lowp_div(da * inv(sa)),
+  };
+
+  Some(
+    [
+      channel(u16::from(src[0]), u16::from(dst[0]), sa, da),
+      channel(u16::from(src[1]), u16::from(dst[1]), sa, da),
+      channel(u16::from(src[2]), u16::from(dst[2]), sa, da),
+      alpha,
+    ]
+    .map(|value| value as u8),
+  )
+}
+
+/// `lowp`'s `div255` in a 16-bit lane.
+#[inline(always)]
+fn lowp_div(value: u16) -> u16 {
+  u16::from(div_255(value))
+}
+
+/// `lowp`'s `inv`.
+#[inline(always)]
+fn inv(value: u16) -> u16 {
+  255 - value
+}
+
+/// `lowp`'s `hardlight` and `overlay`, which multiply where `multiplies` holds and screen elsewhere.
+#[inline(always)]
+fn lowp_light(s: u16, d: u16, sa: u16, da: u16, multiplies: bool) -> u16 {
+  let mixed = if multiplies {
+    2 * s * d
+  } else {
+    sa * da - 2 * (sa - s) * (da - d)
+  };
+
+  lowp_div(s * inv(da) + d * inv(sa) + mixed)
 }
 
 /// Whether Skia's 8-bit `lowp` pipeline has a stage for `mode`. `plus-darker`, which Skia lacks,
@@ -754,8 +813,21 @@ mod tests {
       .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
   }
 
-  /// Skia's stages match the formula on every sample, and within a level for the non-separable
-  /// modes, whose `clip_color` runs on premultiplied floats.
+  /// Skia's stages come within a level of the formula on every sample: the `lowp` ones divide
+  /// their 16-bit sums by 255 once, and the non-separable modes run `clip_color` on premultiplied
+  /// floats.
+  #[test]
+  fn lowp_modes_divide_their_sums_once() {
+    let mut difference = [0, 77, 38, 77];
+    let mut multiply = [40, 90, 10, 200];
+
+    blend_premultiplied_pixel(&mut difference, [0, 1, 0, 1], BlendMode::Difference);
+    blend_premultiplied_pixel(&mut multiply, [60, 20, 100, 128], BlendMode::Multiply);
+
+    assert_eq!(difference, [0, 78, 38, 78]);
+    assert_eq!(multiply, [42, 56, 30, 228]);
+  }
+
   #[test]
   fn non_normal_modes_follow_the_compositing_formula() {
     let mut samples = premultiplied_samples(&[0, 1, 32, 77, 128, 200, 254, 255]);
@@ -768,17 +840,17 @@ mod tests {
     ]);
 
     let modes = [
-      (BlendMode::Multiply, 0),
-      (BlendMode::Screen, 0),
-      (BlendMode::Overlay, 0),
-      (BlendMode::Darken, 0),
-      (BlendMode::Lighten, 0),
+      (BlendMode::Multiply, 1),
+      (BlendMode::Screen, 1),
+      (BlendMode::Overlay, 1),
+      (BlendMode::Darken, 1),
+      (BlendMode::Lighten, 1),
       (BlendMode::ColorDodge, 0),
       (BlendMode::ColorBurn, 0),
-      (BlendMode::HardLight, 0),
+      (BlendMode::HardLight, 1),
       (BlendMode::SoftLight, 0),
-      (BlendMode::Difference, 0),
-      (BlendMode::Exclusion, 0),
+      (BlendMode::Difference, 1),
+      (BlendMode::Exclusion, 1),
       (BlendMode::Hue, 1),
       (BlendMode::Saturation, 1),
       (BlendMode::Color, 1),
