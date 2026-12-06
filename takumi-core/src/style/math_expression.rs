@@ -135,7 +135,7 @@ enum UnitCategory {
 
 impl Unit {
   /// The unit a dimension token names.
-  fn from_dimension(name: &str) -> Option<Self> {
+  pub(crate) fn from_dimension(name: &str) -> Option<Self> {
     Some(match_ignore_ascii_case! { name,
       "px" => Self::Px,
       "cm" => Self::Cm,

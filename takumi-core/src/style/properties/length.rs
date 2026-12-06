@@ -21,44 +21,6 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 const SAFE_INT_MIN_PX: f32 = i32::MIN as f32;
 const SAFE_INT_MAX_PX: f32 = i32::MAX as f32;
 
-/// Maps a CSS dimension unit (incl. aliases like `dvw`/`cqi`) to its canonical `Length` variant.
-pub(crate) fn length_from_dimension_unit(unit: &str, value: f32) -> Option<Length> {
-  Some(match_ignore_ascii_case! {unit,
-    "px" => Length::Px(value),
-    "em" => Length::Em(value),
-    "rem" => Length::Rem(value),
-    "lh" => Length::Lh(value),
-    "rlh" => Length::Rlh(value),
-    "ch" => Length::Ch(value),
-    "ex" => Length::Ex(value),
-    "vw" => Length::Vw(value),
-    "dvw" => Length::Vw(value),
-    "svw" => Length::Vw(value),
-    "lvw" => Length::Vw(value),
-    "cqw" => Length::CqW(value),
-    "cqi" => Length::CqW(value),
-    "vi" => Length::Vw(value),
-    "vh" => Length::Vh(value),
-    "dvh" => Length::Vh(value),
-    "svh" => Length::Vh(value),
-    "lvh" => Length::Vh(value),
-    "cqh" => Length::CqH(value),
-    "cqb" => Length::CqH(value),
-    "vb" => Length::Vh(value),
-    "vmin" => Length::VMin(value),
-    "cqmin" => Length::CqMin(value),
-    "vmax" => Length::VMax(value),
-    "cqmax" => Length::CqMax(value),
-    "cm" => Length::Cm(value),
-    "mm" => Length::Mm(value),
-    "in" => Length::In(value),
-    "q" => Length::Q(value),
-    "pt" => Length::Pt(value),
-    "pc" => Length::Pc(value),
-    _ => return None,
-  })
-}
-
 /// CSS Values 4 [snap a length as a border width]: a whole number of device
 /// pixels stays put, anything thinner rounds away from zero to one, and the
 /// rest rounds toward zero.
@@ -298,6 +260,38 @@ impl Length {
       Self::Auto | Self::Math(_) | Self::Calculated(_) => return None,
     })
   }
+
+  /// The length of `value` of `unit`, the inverse of [`Self::literal`], or `None` for a unit that
+  /// is not a length or percentage.
+  pub(crate) fn from_literal(value: f32, unit: Unit) -> Option<Self> {
+    Some(match unit {
+      Unit::Percent => Self::Percentage(value),
+      Unit::Px => Self::Px(value),
+      Unit::Cm => Self::Cm(value),
+      Unit::Mm => Self::Mm(value),
+      Unit::Q => Self::Q(value),
+      Unit::In => Self::In(value),
+      Unit::Pt => Self::Pt(value),
+      Unit::Pc => Self::Pc(value),
+      Unit::Em => Self::Em(value),
+      Unit::Rem => Self::Rem(value),
+      Unit::Ex => Self::Ex(value),
+      Unit::Ch => Self::Ch(value),
+      Unit::Lh => Self::Lh(value),
+      Unit::Rlh => Self::Rlh(value),
+      Unit::Vw | Unit::Vi | Unit::Svw | Unit::Lvw | Unit::Dvw => Self::Vw(value),
+      Unit::Vh | Unit::Vb | Unit::Svh | Unit::Lvh | Unit::Dvh => Self::Vh(value),
+      Unit::Vmin => Self::VMin(value),
+      Unit::Vmax => Self::VMax(value),
+      Unit::Cqw | Unit::Cqi => Self::CqW(value),
+      Unit::Cqh | Unit::Cqb => Self::CqH(value),
+      Unit::Cqmin => Self::CqMin(value),
+      Unit::Cqmax => Self::CqMax(value),
+      Unit::Number | Unit::Integer | Unit::Deg | Unit::Rad | Unit::Grad | Unit::Turn => {
+        return None;
+      }
+    })
+  }
 }
 
 impl Length {
@@ -320,30 +314,12 @@ impl Length {
   pub fn negative(self) -> Self {
     match self {
       Length::Auto => Length::Auto,
-      Length::Percentage(v) => Length::Percentage(-v),
-      Length::Rem(v) => Length::Rem(-v),
-      Length::Em(v) => Length::Em(-v),
-      Length::Lh(v) => Length::Lh(-v),
-      Length::Rlh(v) => Length::Rlh(-v),
-      Length::Ch(v) => Length::Ch(-v),
-      Length::Ex(v) => Length::Ex(-v),
-      Length::Vh(v) => Length::Vh(-v),
-      Length::Vw(v) => Length::Vw(-v),
-      Length::CqH(v) => Length::CqH(-v),
-      Length::CqW(v) => Length::CqW(-v),
-      Length::CqMin(v) => Length::CqMin(-v),
-      Length::CqMax(v) => Length::CqMax(-v),
-      Length::VMin(v) => Length::VMin(-v),
-      Length::VMax(v) => Length::VMax(-v),
-      Length::Cm(v) => Length::Cm(-v),
-      Length::Mm(v) => Length::Mm(-v),
-      Length::In(v) => Length::In(-v),
-      Length::Q(v) => Length::Q(-v),
-      Length::Pt(v) => Length::Pt(-v),
-      Length::Pc(v) => Length::Pc(-v),
-      Length::Px(v) => Length::Px(-v),
       Length::Calculated(value) => Length::Calculated(value.negate()),
       Length::Math(expr) => expr.negate(),
+      length => length
+        .literal()
+        .and_then(|(value, unit)| Self::from_literal(-value, unit))
+        .unwrap_or(length),
     }
   }
 }
@@ -368,9 +344,9 @@ impl<'i> FromCss<'i> for Length {
 
         parse_length(&function, input, mode)
       }
-      Token::Dimension { value, unit, .. } => {
-        length_from_dimension_unit(unit.as_ref(), *value).ok_or_else(|| unexpected_token!(token))
-      }
+      Token::Dimension { value, unit, .. } => Unit::from_dimension(unit)
+        .and_then(|unit| Self::from_literal(*value, unit))
+        .ok_or_else(|| unexpected_token!(token)),
       // cssparser keeps a hundredth of the number, which `* 100` cannot always undo exactly.
       Token::Percentage {
         unit_value,
@@ -687,35 +663,6 @@ impl<T: NonNegative> NonNegative for Option<T> {
 }
 
 impl Length {
-  /// The number of a length written in one unit.
-  fn unit_value_mut(&mut self) -> Option<&mut f32> {
-    match self {
-      Self::Percentage(value)
-      | Self::Rem(value)
-      | Self::Em(value)
-      | Self::Lh(value)
-      | Self::Rlh(value)
-      | Self::Ch(value)
-      | Self::Ex(value)
-      | Self::Vh(value)
-      | Self::Vw(value)
-      | Self::CqH(value)
-      | Self::CqW(value)
-      | Self::CqMin(value)
-      | Self::CqMax(value)
-      | Self::VMin(value)
-      | Self::VMax(value)
-      | Self::Cm(value)
-      | Self::Mm(value)
-      | Self::In(value)
-      | Self::Q(value)
-      | Self::Pt(value)
-      | Self::Pc(value)
-      | Self::Px(value) => Some(value),
-      Self::Auto | Self::Math(_) | Self::Calculated(_) => None,
-    }
-  }
-
   /// The length with its math function's range lifted, as Blink's `InterpolableLength` reads an
   /// endpoint before the property's range applies to the result.
   pub(crate) fn without_range(&self) -> Self {
@@ -728,15 +675,12 @@ impl Length {
 }
 
 impl NonNegative for Length {
-  fn non_negative(mut self) -> Option<Self> {
-    if self.unit_value_mut().is_some_and(|value| *value < 0.0) {
-      return None;
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
+      length if length.literal().is_some_and(|(value, _)| value < 0.0) => None,
+      length => Some(length),
     }
-
-    Some(match self {
-      Self::Math(expr) => Self::Math(expr.in_range(ValueRange::NonNegative)),
-      length => length,
-    })
   }
 
   fn clamp_interpolated(&mut self) {
@@ -744,8 +688,10 @@ impl NonNegative for Length {
       Self::Math(expr) => *expr = expr.clone().in_range(ValueRange::NonNegative),
       Self::Calculated(value) => *value = value.clone().in_range(ValueRange::NonNegative),
       length => {
-        if let Some(value) = length.unit_value_mut() {
-          *value = value.max(0.0);
+        if let Some((value, unit)) = length.literal()
+          && let Some(clamped) = Self::from_literal(value.max(0.0), unit)
+        {
+          *length = clamped;
         }
       }
     }
