@@ -10,9 +10,9 @@ use takumi_core::{
   },
   paint_property::{ClipKind, ClipNode},
   painter::{
-    BackgroundClipArea, BoxBorderPainter, BoxFrame, BoxPainter, CellArea, CellBackground,
-    FillShape, GlyphDevice, GlyphFill, LayerBounds, PaintDevice, PendingOutline, ShadowShape,
-    StripBackground, StrokeStyle, TableDecorations, TextClip,
+    BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
+    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, PaintDevice, PendingOutline,
+    ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
   },
   path::Stroke,
   resources::{font::FontError, glyph::ResolvedGlyph},
@@ -154,10 +154,25 @@ fn within_cell(
   cell: CellArea,
   paint: impl FnOnce(&mut Canvas) -> Result<()>,
 ) -> Result<()> {
+  within_shape(
+    canvas,
+    transform * Affine::translation(cell.offset.x, cell.offset.y),
+    FillShape::Rect(cell.size),
+    paint,
+  )
+}
+
+/// Runs `paint` with the canvas masked to `shape`, placed under `transform`.
+fn within_shape(
+  canvas: &mut Canvas,
+  transform: Affine,
+  shape: FillShape,
+  paint: impl FnOnce(&mut Canvas) -> Result<()>,
+) -> Result<()> {
   let clip = ClipNode {
     parent: None,
-    transform: transform * Affine::translation(cell.offset.x, cell.offset.y),
-    kind: ClipKind::Shape(FillShape::Rect(cell.size)),
+    transform,
+    kind: ClipKind::Shape(shape),
     owner: Vec::new(),
   };
   let Some(mask) = PlacedMask::of_clip(&clip, canvas.viewport()) else {
@@ -976,10 +991,11 @@ pub(crate) fn draw_background(
     .iter()
     .any(|layer| layer.blend_mode != BlendMode::Normal);
 
-  // Approximate: the color paints even under an opaque image layer, and the color and each layer
-  // antialias their own rounded edge, where Blink skips a color the top layer occludes and, under
-  // `kBackgroundBleedClipLayer`, clips them all in one layer so the edge blends once.
-  if !isolated && !matches!(background.clip, BackgroundClipArea::BorderArea(_)) {
+  // Approximate: the color paints even under an opaque image layer, where Blink skips it.
+  if !isolated
+    && !background.clips_in_layer
+    && !matches!(background.clip, BackgroundClipArea::BorderArea(_))
+  {
     painter.background_color(Point::ZERO, &mut device);
   }
 
@@ -1008,11 +1024,15 @@ pub(crate) fn draw_background(
       }
     }
     BackgroundClipArea::BorderBox(border_radius) => {
-      let layers = background_image_layers(&background, background.border_box(), context)?;
-
-      if border_radius.is_zero() && layers.iter().all(TileLayer::blits) {
-        blit_background_tiles(&layers, background.border_box(), context, canvas);
-      } else if let Some(layer) = single_solid_color_layer(&layers, background.border_box(), canvas)
+      let layers = if background.clips_in_layer {
+        collect_background_layers(&background, context)?
+      } else {
+        background_image_layers(&background, background.border_box(), context)?
+      };
+      if border_radius.is_zero() {
+        draw_border_box_layers(layers, &background, frame_transform, context, canvas)?;
+      } else if !background.clips_in_layer
+        && let Some(layer) = single_solid_color_layer(&layers, background.border_box(), canvas)
       {
         let transform = context.transform * Affine::translation(layer.x, layer.y);
         canvas.overlay_image(
@@ -1022,30 +1042,42 @@ pub(crate) fn draw_background(
           context.style.misc_inherited_data.image_rendering,
           layer.blend_mode,
         );
-      } else if let Some(tile) = rasterize_layers(
-        layers,
-        size,
-        context,
-        BorderProperties::default(),
-        into_frame,
-      )? {
-        canvas.overlay_image(
-          &tile,
-          border_radius,
-          frame_transform,
-          context.style.misc_inherited_data.image_rendering,
-          BlendMode::Normal,
-        );
+      } else {
+        let rounded = FillShape::RoundedRect {
+          border: border_radius,
+          size: background.size,
+          offset: Point::ZERO,
+        };
+
+        within_shape(canvas, frame_transform, rounded, |canvas| {
+          if !background.clips_in_layer {
+            return draw_border_box_layers(layers, &background, frame_transform, context, canvas);
+          }
+          let Some(placement) = SceneBounds::of_rect(background.size, frame_transform)
+            .and_then(|bounds| canvas.viewport().clamp_bounds(bounds, 1))
+          else {
+            return Ok(());
+          };
+          let layer = canvas.begin_effect_subcanvas(placement)?;
+          let result =
+            draw_border_box_layers(layers, &background, frame_transform, context, canvas);
+
+          canvas.composite_subcanvas(layer, BlendMode::Normal, 1.0);
+          result
+        })?;
       }
     }
-    BackgroundClipArea::Inner(clip) => {
-      let layers = if isolated {
-        collect_background_layers(&background, context)?
-      } else {
-        background_image_layers(&background, background.border_box(), context)?
-      };
+    BackgroundClipArea::Inner(clip) if isolated => {
+      let layers = collect_background_layers(&background, context)?;
 
       draw_clipped_background(clip, offset, layers, context, canvas)?;
+    }
+    BackgroundClipArea::Inner(clip) => {
+      let layers = background_image_layers(&background, background.border_box(), context)?;
+
+      within_shape(canvas, frame_transform, clip.into(), |canvas| {
+        draw_border_box_layers(layers, &background, frame_transform, context, canvas)
+      })?;
     }
     BackgroundClipArea::BorderArea(_) => {
       let tile = rasterize_layers(
@@ -1090,6 +1122,40 @@ pub(crate) fn draw_background(
 }
 
 /// Blits each tile of `layers`, cutting the ones that cross the edge of `border_box` to it.
+/// Draws `layers` over the snapped border box of `background`, at `frame_transform`.
+fn draw_border_box_layers(
+  layers: TileLayers,
+  background: &BoxBackground<'_>,
+  frame_transform: Affine,
+  context: &RenderContext,
+  canvas: &mut Canvas,
+) -> Result<()> {
+  if layers.iter().all(TileLayer::blits) {
+    blit_background_tiles(&layers, background.border_box(), context, canvas);
+    return Ok(());
+  }
+  let size = background.size.map(|size| size as u32);
+  let into_frame = Affine::translation(-background.offset.x, -background.offset.y);
+
+  if let Some(tile) = rasterize_layers(
+    layers,
+    size,
+    context,
+    BorderProperties::default(),
+    into_frame,
+  )? {
+    canvas.overlay_image(
+      &tile,
+      BorderProperties::default(),
+      frame_transform,
+      context.style.misc_inherited_data.image_rendering,
+      BlendMode::Normal,
+    );
+  }
+
+  Ok(())
+}
+
 fn blit_background_tiles(
   layers: &[TileLayer],
   border_box: Rect<f32>,

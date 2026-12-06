@@ -79,6 +79,11 @@ impl ImageBuffer {
     &self.data
   }
 
+  /// Whether every pixel is opaque, as Blink's decoders leave a frame without alpha.
+  pub fn is_opaque(&self) -> bool {
+    has_opaque_alpha(&self.data)
+  }
+
   /// Mutable access to the premultiplied RGBA bytes.
   pub fn data_mut(&mut self) -> &mut [u8] {
     &mut self.data

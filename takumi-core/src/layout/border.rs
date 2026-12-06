@@ -214,6 +214,12 @@ impl BorderProperties {
       .filter(|side| side.is_visible() && side.color.0[3] != 0)
   }
 
+  /// Blink's `BoxDecorationData::ShouldPaintBorder`: a collapsed table and its cells paint no
+  /// border of their own.
+  pub(crate) fn paints(&self) -> bool {
+    !self.collapsed && self.has_visible_sides()
+  }
+
   /// True if any side is rendered with nonzero width.
   pub fn has_visible_sides(&self) -> bool {
     self.sides().iter().any(PaintedSide::is_visible)
@@ -493,11 +499,8 @@ impl BorderProperties {
           BorderStyle::Hidden | BorderStyle::Dotted | BorderStyle::Dashed
         )
     });
-    let has_border = sides.iter().any(|side| {
-      side.width > 0.0 && !matches!(side.style, BorderStyle::None | BorderStyle::Hidden)
-    });
 
-    if self.collapsed || self.is_zero() || !obscures_edge || !has_border {
+    if self.is_zero() || !obscures_edge || !self.paints() {
       return None;
     }
 
