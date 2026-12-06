@@ -4,7 +4,7 @@
 use std::{borrow::Cow, cmp::Ordering, collections::HashMap, sync::Arc};
 
 use cssparser::Parser;
-use selectors::parser::{ParseRelative, Selector, SelectorList};
+use selectors::parser::{ParseRelative, SelectorList};
 
 use super::{decode_arbitrary_value, extract_arbitrary_value, is_ident};
 use crate::{
@@ -362,11 +362,11 @@ impl ContainerWidth {
 }
 
 /// A variant Tailwind registers after its container queries: a media query the viewport meets,
-/// or a selector the element matches.
+/// or a selector, which names the element as `&`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum LateCondition {
   Media(&'static str),
-  PseudoClass(&'static str),
+  Selector(&'static str),
 }
 
 /// The variant roots takumi supports, in the order Tailwind's `createVariants` registers them.
@@ -430,12 +430,12 @@ const LATE: [(&str, Root, LateCondition); 8] = [
   (
     "ltr",
     Root::Ltr,
-    LateCondition::PseudoClass(r#":where(:dir(ltr), [dir="ltr"], [dir="ltr"] *)"#),
+    LateCondition::Selector(r#"&:where(:dir(ltr), [dir="ltr"], [dir="ltr"] *)"#),
   ),
   (
     "rtl",
     Root::Rtl,
-    LateCondition::PseudoClass(r#":where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)"#),
+    LateCondition::Selector(r#"&:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)"#),
   ),
   (
     "dark",
@@ -479,17 +479,17 @@ const PREFERENCES: [(&str, Root, &str); 4] = [
   ),
 ];
 
-/// The structural variants with no value, each with the pseudo-class it compiles to.
+/// The structural variants with no value, each with the selector it compiles to.
 const STRUCTURAL: [(&str, Root, &str); 9] = [
-  ("first", Root::First, ":first-child"),
-  ("last", Root::Last, ":last-child"),
-  ("only", Root::Only, ":only-child"),
-  ("odd", Root::Odd, ":nth-child(odd)"),
-  ("even", Root::Even, ":nth-child(even)"),
-  ("first-of-type", Root::FirstOfType, ":first-of-type"),
-  ("last-of-type", Root::LastOfType, ":last-of-type"),
-  ("only-of-type", Root::OnlyOfType, ":only-of-type"),
-  ("empty", Root::Empty, ":empty"),
+  ("first", Root::First, "&:first-child"),
+  ("last", Root::Last, "&:last-child"),
+  ("only", Root::Only, "&:only-child"),
+  ("odd", Root::Odd, "&:nth-child(odd)"),
+  ("even", Root::Even, "&:nth-child(even)"),
+  ("first-of-type", Root::FirstOfType, "&:first-of-type"),
+  ("last-of-type", Root::LastOfType, "&:last-of-type"),
+  ("only-of-type", Root::OnlyOfType, "&:only-of-type"),
+  ("empty", Root::Empty, "&:empty"),
 ];
 
 /// The structural variants with a value, each with the pseudo-class function it compiles to,
@@ -585,12 +585,13 @@ enum Variant {
     query: &'static str,
     root: Root,
   },
-  /// A pseudo-class on the element itself, such as `:first-child` for `first:`.
+  /// A structural variant's selector, such as `&:first-child` for `first:`.
   Structural {
-    pseudo_class: String,
+    selector: String,
     key: VariantKey,
   },
-  /// An arbitrary variant's selector, `&:nth-child(4)` for `[&:nth-child(4)]`.
+  /// An arbitrary variant's selector, `&:nth-child(4)` for `[&:nth-child(4)]` and `& p` for
+  /// `[&_p]`.
   Arbitrary(String),
   /// An arbitrary at-rule variant, such as `[@media(print)]`: its text and what it asks.
   AtRule {
@@ -641,8 +642,8 @@ impl Variant {
       return Some(Self::Arbitrary(selector));
     }
 
-    if let Some((pseudo_class, key)) = structural(token) {
-      return Some(Self::Structural { pseudo_class, key });
+    if let Some((selector, key)) = structural(token) {
+      return Some(Self::Structural { selector, key });
     }
 
     Breakpoint::parse(token).map(Self::Breakpoint)
@@ -700,8 +701,8 @@ impl Variant {
   }
 }
 
-/// The variants of one utility: its breakpoints, at most one pseudo-element, and the
-/// pseudo-classes they put on the element.
+/// The variants of one utility: its breakpoints, at most one pseudo-element, and the selectors
+/// Tailwind nests the utility's rule in.
 #[derive(Debug, Default)]
 pub(super) struct Variants {
   /// The breakpoints, every one of which must hold.
@@ -711,7 +712,9 @@ pub(super) struct Variants {
   /// The media queries the late and preference variants require of the viewport.
   pub(super) media: Vec<MediaQueryList>,
   pub(super) pseudo_element: Option<PseudoElement>,
-  pseudo_classes: String,
+  /// Each variant's selector, which names the element its rule matches as `&`, in the order the
+  /// variants were written.
+  pub(super) selectors: Vec<SelectorList<SelectorImpl>>,
   /// The keys of the variants other than the breakpoints and containers.
   pub(super) keys: VariantKeys,
 }
@@ -730,7 +733,7 @@ impl Variants {
     Some((variants, token))
   }
 
-  /// Adds `variant`, or `None` for a second pseudo-element.
+  /// Adds `variant`, or `None` for a second pseudo-element or a selector that cannot nest.
   fn push(&mut self, variant: Variant) -> Option<()> {
     self.keys.0.extend(variant.key());
 
@@ -741,13 +744,14 @@ impl Variants {
         LateCondition::Media(query) => self
           .media
           .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?),
-        LateCondition::PseudoClass(pseudo_class) => self.pseudo_classes.push_str(pseudo_class),
+        LateCondition::Selector(selector) => self.push_selector(selector)?,
       },
       Variant::Preference { query, .. } => self
         .media
         .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?),
-      Variant::Structural { pseudo_class, .. } => self.pseudo_classes.push_str(&pseudo_class),
-      Variant::Arbitrary(selector) => self.pseudo_classes.push_str(&selector[1..]),
+      Variant::Structural { selector, .. } | Variant::Arbitrary(selector) => {
+        self.push_selector(&selector)?;
+      }
       Variant::AtRule { condition, .. } => match condition {
         AtRuleCondition::Media(query) => self.media.push(query),
         AtRuleCondition::Container(query) => self.container.push(ContainerVariant::Query(query)),
@@ -763,14 +767,22 @@ impl Variants {
     Some(())
   }
 
-  /// The selector the pseudo-classes form on the element, `Some(None)` without any, or `None`
-  /// when they do not parse or reach past the element.
-  pub(super) fn condition(&self) -> Option<Option<Selector<SelectorImpl>>> {
-    if self.pseudo_classes.is_empty() {
-      return Some(None);
+  /// Nests `selector`, a CSS nesting rule's selector, inside the variants before it, or `None`
+  /// when it does not parse or follows a pseudo-element, which `&` cannot stand for.
+  fn push_selector(&mut self, selector: &str) -> Option<()> {
+    if self.pseudo_element.is_some() {
+      return None;
     }
 
-    condition(&self.pseudo_classes).map(Some)
+    self.selectors.push(
+      SelectorList::parse(
+        &TakumiSelectorParser::default(),
+        &mut Parser::new(selector),
+        ParseRelative::ForNesting,
+      )
+      .ok()?,
+    );
+    Some(())
   }
 }
 
@@ -813,27 +825,29 @@ impl VariantOrder {
   }
 }
 
-/// The pseudo-class a structural variant compiles to and where it sorts, or `None` for any other
+/// The selector a structural variant compiles to and where it sorts, or `None` for any other
 /// variant.
 fn structural(variant: &str) -> Option<(String, VariantKey)> {
-  if let Some(&(_, root, pseudo_class)) = STRUCTURAL.iter().find(|(name, ..)| *name == variant) {
-    return Some((pseudo_class.to_owned(), VariantKey::fixed(root)));
+  if let Some(&(_, root, selector)) = STRUCTURAL.iter().find(|(name, ..)| *name == variant) {
+    return Some((selector.to_owned(), VariantKey::fixed(root)));
   }
 
   if let Some(negated) = variant.strip_prefix("not-") {
-    let (pseudo_class, key) = match UNREACHED_STATES.iter().find(|(name, _)| *name == negated) {
-      Some(&(name, root)) => (format!(":{name}"), VariantKey::fixed(root)),
+    let (selector, key) = match UNREACHED_STATES.iter().find(|(name, _)| *name == negated) {
+      Some(&(name, root)) => (format!("&:{name}"), VariantKey::fixed(root)),
       None => structural(negated)?,
     };
 
     return Some((
-      format!(":not({pseudo_class})"),
+      negate_selector(&selector)?,
       VariantKey::Registered(Root::Not, Detail::Not(Box::new(key))),
     ));
   }
 
   if let Some(selector) = arbitrary_selector(variant) {
-    return Some((selector[1..].to_owned(), VariantKey::arbitrary(&selector)));
+    let key = VariantKey::arbitrary(&selector);
+
+    return Some((selector, key));
   }
 
   for &(prefix, root, function) in &FUNCTIONAL {
@@ -851,11 +865,11 @@ fn structural(variant: &str) -> Option<(String, VariantKey)> {
         false,
       ),
     };
-    let pseudo_class = format!(":{function}({argument})");
+    let selector = format!("&:{function}({argument})");
     let text = JsString(argument.into());
 
     return Some((
-      pseudo_class,
+      selector,
       VariantKey::Registered(root, Detail::Value { arbitrary, text }),
     ));
   }
@@ -863,38 +877,32 @@ fn structural(variant: &str) -> Option<(String, VariantKey)> {
   None
 }
 
-/// The selector of an arbitrary variant, such as `&:nth-child(3)` for `[&:nth-child(3)]`, decoded
-/// as Tailwind's `parseVariant` decodes it. Approximate: one that reaches past the element,
-/// `[&_p]`, is unsupported.
+/// The selector of an arbitrary variant, such as `&:nth-child(3)` for `[&:nth-child(3)]` and
+/// `&:is(p)` for `[p]`, as Tailwind's `parseVariant` reads it, or `None` for an at-rule, which
+/// [`Variant::at_rule`] reads, or a relative selector, which Tailwind takes only inside a compound
+/// variant such as `has-`.
 fn arbitrary_selector(variant: &str) -> Option<String> {
-  let selector = variant.strip_prefix('[')?.strip_suffix(']')?;
+  let selector = decode_arbitrary_value(variant.strip_prefix('[')?.strip_suffix(']')?);
 
-  selector
-    .strip_prefix('&')?
-    .starts_with([':', '.', '#', '['])
-    .then(|| decode_arbitrary_value(selector).into_owned())
+  if selector.trim().is_empty() || selector.starts_with(['>', '+', '~', '@']) {
+    return None;
+  }
+
+  if selector.contains('&') {
+    return Some(selector.into_owned());
+  }
+
+  Some(format!("&:is({selector})"))
 }
 
-/// The selector `pseudo_classes` form on the element itself, or `None` when they do not parse or
-/// reach past it through a combinator.
-fn condition(pseudo_classes: &str) -> Option<Selector<SelectorImpl>> {
-  let list = SelectorList::parse(
-    &TakumiSelectorParser::default(),
-    &mut Parser::new(pseudo_classes),
-    ParseRelative::No,
-  )
-  .ok()?;
-  let [selector] = list.slice() else {
+/// Tailwind's `negateSelector`: the selector `not-` makes of the one it negates, or `None` for one
+/// with a pseudo-element.
+fn negate_selector(selector: &str) -> Option<String> {
+  if selector.contains("::") {
     return None;
-  };
-  let mut components = selector.iter();
+  }
 
-  components.by_ref().for_each(drop);
-
-  components
-    .next_sequence()
-    .is_none()
-    .then(|| selector.clone())
+  Some(format!("&:not({})", selector.replace('&', "*")))
 }
 
 /// Splits a token at the first top-level variant `:`.
@@ -941,7 +949,7 @@ mod tests {
 
   use super::{
     Breakpoint, ThemeWidth, ThemeWidths, Variant, VariantOrder, Variants, compare_breakpoints,
-    condition, split_variant, structural,
+    split_variant, structural,
   };
   use crate::{style::selector::PseudoElement, viewport::Viewport};
 
@@ -953,25 +961,34 @@ mod tests {
     );
   }
 
+  /// Tailwind's selector for each variant, with `&` for the element its rule matches.
   #[test]
-  fn structural_variants_compile_to_pseudo_classes() {
+  fn structural_variants_compile_to_tailwind_selectors() {
     for (variant, expected) in [
-      ("first", Some(":first-child")),
-      ("odd", Some(":nth-child(odd)")),
-      ("nth-3", Some(":nth-child(3)")),
-      ("nth-last-of-type-2", Some(":nth-last-of-type(2)")),
-      ("nth-[2n_+_1]", Some(":nth-child(2n + 1)")),
-      ("not-first", Some(":not(:first-child)")),
-      ("not-hover", Some(":not(:hover)")),
-      ("not-focus-within", Some(":not(:focus-within)")),
+      ("first", Some("&:first-child")),
+      ("odd", Some("&:nth-child(odd)")),
+      ("nth-3", Some("&:nth-child(3)")),
+      ("nth-last-of-type-2", Some("&:nth-last-of-type(2)")),
+      ("nth-[2n_+_1]", Some("&:nth-child(2n + 1)")),
+      ("not-first", Some("&:not(*:first-child)")),
+      ("not-hover", Some("&:not(*:hover)")),
+      ("not-focus-within", Some("&:not(*:focus-within)")),
       ("not-enabled", None),
-      ("[&:nth-child(4)]", Some(":nth-child(4)")),
-      ("[&.active]", Some(".active")),
-      ("[&[data-x]]", Some("[data-x]")),
-      ("[&_p]", None),
+      ("[&:nth-child(4)]", Some("&:nth-child(4)")),
+      ("[&.active]", Some("&.active")),
+      ("[&[data-x]]", Some("&[data-x]")),
+      ("[&_p]", Some("& p")),
+      ("[.dark_&]", Some(".dark &")),
+      ("[p]", Some("&:is(p)")),
+      ("[>img]", None),
+      ("[_]", None),
+      ("not-[&_p]", Some("&:not(* p)")),
+      ("not-[p]", Some("&:not(*:is(p))")),
+      ("not-[&::before]", None),
+      ("not-[>img]", None),
       (
         "[&:is([data-state=foo\\_bar])]",
-        Some(":is([data-state=foo_bar])"),
+        Some("&:is([data-state=foo_bar])"),
       ),
       ("nth-x", None),
       ("nth-007", None),
@@ -980,9 +997,7 @@ mod tests {
       ("md", None),
     ] {
       assert_eq!(
-        structural(variant)
-          .map(|(pseudo_class, _)| pseudo_class)
-          .as_deref(),
+        structural(variant).map(|(selector, _)| selector).as_deref(),
         expected,
         "{variant}"
       );
@@ -1036,11 +1051,13 @@ mod tests {
     assert!(unsized_container("@max-LG"));
   }
 
+  /// `&` cannot stand for a pseudo-element, so no selector variant follows one.
   #[test]
-  fn a_condition_stays_on_the_element() {
-    assert!(condition(":first-child:nth-child(odd)").is_some());
-    assert!(condition(":first-child > span").is_none());
-    assert!(condition(":first-child, :last-child").is_none());
+  fn a_selector_cannot_follow_a_pseudo_element() {
+    assert!(Variants::parse("first:before:flex").is_some());
+    assert!(Variants::parse("before:first:flex").is_none());
+    assert!(Variants::parse("after:[&_p]:flex").is_none());
+    assert!(Variants::parse("before:md:flex").is_some());
   }
 
   #[test]

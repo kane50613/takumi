@@ -42,7 +42,7 @@ pub(crate) fn expand_apply(source: &str) -> Option<StyleDeclarationBlock> {
     !rule.breakpoint.is_empty()
       || !rule.container.is_empty()
       || !rule.media.is_empty()
-      || rule.condition.is_some()
+      || rule.selector.is_some()
       || rule.pseudo_element.is_some()
   }) {
     return None;

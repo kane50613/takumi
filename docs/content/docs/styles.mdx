@@ -258,7 +258,9 @@ const rows = ["Plan", "Seats", "Total"];
 </div>;
 ```
 
-The structural variants are `first:`, `last:`, `only:`, `odd:`, `even:`, `first-of-type:`, `last-of-type:`, `only-of-type:`, `empty:`, `nth-3:` and its `nth-last-`, `nth-of-type-`, and `nth-last-of-type-` forms, `nth-[2n+1]:`, `not-first:` for any of them, and an arbitrary variant on the element itself such as `[&:nth-child(3)]:`. Variants combine, as in `md:first:mt-0`. When two structural variants set the same property, the one Tailwind lists later wins, so `odd:` beats `first:` whatever their class order. Interactive ones such as `hover:` never apply to a static frame.
+The structural variants are `first:`, `last:`, `only:`, `odd:`, `even:`, `first-of-type:`, `last-of-type:`, `only-of-type:`, `empty:`, `nth-3:` and its `nth-last-`, `nth-of-type-`, and `nth-last-of-type-` forms, `nth-[2n+1]:`, `not-first:` for any of them, and an arbitrary variant such as `[&:nth-child(3)]:`. Variants combine, as in `md:first:mt-0`. When two structural variants set the same property, the one Tailwind lists later wins, so `odd:` beats `first:` whatever their class order. Interactive ones such as `hover:` never apply to a static frame.
+
+An arbitrary variant can also style other elements. `[&_p]:text-sm` styles the element's descendant paragraphs, `[&>*]:mt-2` its children, and `[.dark_&]:bg-black` the element itself inside a `.dark` ancestor. As in Tailwind, the selector keeps its specificity, so `[&_p]:` outweighs a plain utility on the paragraph.
 
 An arbitrary at-rule variant applies while its condition holds: `[@media(min-width:900px)]:`, `[@container(width>=300px)]:`, or `[@supports(display:grid)]:`. Other at-rules, such as `@scope` and `@starting-style`, are not supported.
 
@@ -270,7 +272,7 @@ An arbitrary at-rule variant applies while its condition holds: `[@media(min-wid
 </h2>
 ```
 
-As in Tailwind, the box exists without `content-*`, so `before:` utilities alone can draw a decoration such as a dot. Replaced elements such as `<img>` get no `::before` or `::after`.
+As in Tailwind, the box exists without `content-*`, so `before:` utilities alone can draw a decoration such as a dot. Replaced elements such as `<img>` get no `::before` or `::after`. Write `before:` and `after:` after any selector variant, as in `first:before:` or `[&_li]:before:`. A selector variant written after them matches nothing, as in Tailwind.
 
 ### Preflight
 

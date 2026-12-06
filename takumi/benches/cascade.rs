@@ -186,6 +186,46 @@ fn bench_cascade(c: &mut Criterion) {
     })
   });
 
+  // Utilities whose variants Tailwind compiles to selectors: on the element itself, and on a root
+  // whose selectors reach every element below it.
+  let structural = |root_classes: &str| {
+    Node::container(
+      (0..400)
+        .map(|_| {
+          Node::container([]).with_tw(
+            "w-1 h-1 first:w-2 odd:h-2 not-first:mt-px"
+              .parse()
+              .expect("valid classes"),
+          )
+        })
+        .collect::<Vec<_>>(),
+    )
+    .with_tw(root_classes.parse().expect("valid classes"))
+  };
+
+  for (name, node) in [
+    ("400x_structural", structural("flex")),
+    (
+      "400x_descendant",
+      structural("flex [&>div]:h-2 [&_div:nth-child(3n)]:w-2"),
+    ),
+  ] {
+    group.bench_function(BenchmarkId::from_parameter(name), |b| {
+      b.iter(|| {
+        black_box(
+          render(
+            RenderOptions::builder()
+              .viewport(Viewport::new((64, 64)))
+              .node(node.clone())
+              .fonts(&fonts)
+              .build(),
+          )
+          .expect("renders"),
+        )
+      })
+    });
+  }
+
   group.finish();
 }
 

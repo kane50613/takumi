@@ -3,9 +3,12 @@
 //! sorts them.
 
 use crate::sort_key::sort_by_key;
-use std::cmp::{Ordering, Reverse};
+use std::{
+  cmp::{Ordering, Reverse},
+  slice,
+};
 
-use selectors::parser::Selector;
+use selectors::parser::{Component, Selector, SelectorList};
 use smallvec::SmallVec;
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -20,7 +23,7 @@ use crate::{
   style::{
     ContentItem, ContentValue, PropertyMask, StyleDeclaration, StyleDeclarationBlock,
     media_query::MediaQueryList,
-    selector::{PseudoElement, SelectorImpl},
+    selector::{PseudoClass, PseudoElement, SelectorImpl, TakumiSelectorParser},
   },
   viewport::Viewport,
 };
@@ -143,11 +146,11 @@ pub(crate) struct TwRule {
   pub(crate) container: Vec<ContainerVariant>,
   /// The media queries the late variants require of the viewport.
   pub(crate) media: Vec<MediaQueryList>,
-  /// The pseudo-classes the utility's structural and direction variants require of the element.
-  pub(crate) condition: Option<Selector<SelectorImpl>>,
+  /// Tailwind's selector for the utility, `None` for its class alone, which matches the rule's
+  /// owner.
+  pub(crate) selector: Option<TwSelector>,
+  /// The pseudo-element the rule styles on each element its selector matches.
   pub(crate) pseudo_element: Option<PseudoElement>,
-  /// A class's specificity with its variants', as Tailwind's selector for the utility has.
-  pub(crate) specificity: u32,
   variant_keys: VariantKeys,
   utility_order: UtilityOrder,
   /// A digest of the utility's token, which names the rule among the ones a box matched.
@@ -178,19 +181,18 @@ impl TwRule {
     Self::new(source, builder.finish(), important, variants)
   }
 
-  /// The rule `token` compiles to, or `None` when its variants form no selector.
+  /// The rule `token` compiles to.
   fn new(
     token: &str,
     declarations: StyleDeclarationBlock,
     important: bool,
     variants: Variants,
   ) -> Option<Self> {
-    const CLASS_SPECIFICITY: u32 = 1 << 10;
-
-    let condition = variants.condition()?;
-    let specificity = CLASS_SPECIFICITY
-      + condition.as_ref().map_or(0, Selector::specificity)
-      + u32::from(variants.pseudo_element.is_some());
+    let id = xxh3_64(token.as_bytes());
+    let selector = match variants.selectors.as_slice() {
+      [] => None,
+      selectors => Some(TwSelector::new(id, selectors)?),
+    };
 
     Some(Self {
       utility_order: UtilityOrder::new(token, &declarations),
@@ -200,11 +202,19 @@ impl TwRule {
       container: variants.container,
       variant_keys: variants.keys,
       media: variants.media,
-      condition,
+      selector,
       pseudo_element: variants.pseudo_element,
-      specificity,
-      id: xxh3_64(token.as_bytes()),
+      id,
     })
+  }
+
+  /// The specificity of Tailwind's selector for the rule, given the one of `self.selector` that
+  /// matched, or `None` for the utility's class alone.
+  pub(crate) fn specificity(&self, matched: Option<&Selector<SelectorImpl>>) -> u32 {
+    const CLASS_SPECIFICITY: u32 = 1 << 10;
+
+    matched.map_or(CLASS_SPECIFICITY, Selector::specificity)
+      + u32::from(self.pseudo_element.is_some())
   }
 
   /// Where Tailwind sorts the rule, its variants' widths read from `theme`.
@@ -223,4 +233,71 @@ impl TwRule {
       .all(|breakpoint| breakpoint.matches(viewport, theme))
       && self.media.iter().all(|media| media.matches(viewport))
   }
+}
+
+/// The selector Tailwind builds for a utility with selector variants, `:-takumi-utility` standing
+/// for its class.
+#[derive(Debug, PartialEq)]
+pub(crate) struct TwSelector {
+  pub(crate) list: SelectorList<SelectorImpl>,
+  /// Whether every selector's subject is the utility's class, so only the rule's owner can match.
+  pub(crate) owned: bool,
+}
+
+/// The most components a utility's selector may expand to, `&` written out as the selector it
+/// stands for, past which the utility is dropped. A resource bound: each variant with two `&`s
+/// doubles the expansion, and matching a selector walks it.
+const MAX_SELECTOR_COMPONENTS: usize = 256;
+
+impl TwSelector {
+  /// The variants' `selectors`, each nested inside the ones before it around the class of the
+  /// `tw` rule `id`, as Tailwind's `applyVariant` wraps the rule in each variant in turn, or
+  /// `None` past [`MAX_SELECTOR_COMPONENTS`].
+  fn new(id: u64, selectors: &[SelectorList<SelectorImpl>]) -> Option<Self> {
+    let mut list = TakumiSelectorParser::utility(id)?;
+    let mut components = 1;
+
+    for selector in selectors {
+      components = expanded_components(selector.slice(), components);
+
+      if components > MAX_SELECTOR_COMPONENTS {
+        return None;
+      }
+
+      list = selector.replace_parent_selector(&list);
+    }
+
+    let owned = list.slice().iter().all(is_utility_subject);
+
+    Some(Self { list, owned })
+  }
+}
+
+/// How many components `selectors` hold with each `&` written out as `parent` components.
+fn expanded_components(selectors: &[Selector<SelectorImpl>], parent: usize) -> usize {
+  selectors
+    .iter()
+    .flat_map(Selector::iter_raw_match_order)
+    .map(|component| match component {
+      Component::ParentSelector => parent,
+      Component::Is(list) | Component::Where(list) | Component::Negation(list) => {
+        expanded_components(list.slice(), parent)
+      }
+      Component::NthOf(nth) => expanded_components(nth.selectors(), parent),
+      Component::Has(relative) => relative
+        .iter()
+        .map(|relative| expanded_components(slice::from_ref(&relative.selector), parent))
+        .fold(0, usize::saturating_add),
+      _ => 1,
+    })
+    .fold(0, usize::saturating_add)
+}
+
+/// Whether `selector`'s subject compound requires the utility's class.
+fn is_utility_subject(selector: &Selector<SelectorImpl>) -> bool {
+  selector.iter().any(|component| match component {
+    Component::NonTSPseudoClass(PseudoClass::Utility(_)) => true,
+    Component::Is(list) | Component::Where(list) => list.slice().iter().all(is_utility_subject),
+    _ => false,
+  })
 }

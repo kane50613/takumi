@@ -210,8 +210,15 @@ pub(crate) enum PseudoClass {
   Dir(Ident),
   /// A form control state, such as `:disabled`.
   FormState(FormState),
+  /// An element that owns the `tw` rule with this id, which stands in for the utility's class in
+  /// the selector Tailwind builds around it.
+  Utility(u64),
   /// Any other pseudo-class, parsed but never matched.
   Other(Ident),
+}
+
+impl PseudoClass {
+  const UTILITY: &str = "-takumi-utility";
 }
 
 impl ToCss for PseudoClass {
@@ -233,6 +240,10 @@ impl ToCss for PseudoClass {
       Self::FormState(state) => {
         dest.write_char(':')?;
         dest.write_str(state.name())
+      }
+      Self::Utility(_) => {
+        dest.write_char(':')?;
+        dest.write_str(Self::UTILITY)
       }
       Self::Other(name) => {
         dest.write_char(':')?;
@@ -350,8 +361,12 @@ impl SelectorImplTrait for SelectorImpl {
   type PseudoElement = PseudoElement;
 }
 
+/// Parses selectors as an author writes them, or, given a `tw` rule, the selector Tailwind builds
+/// around its utility's class.
 #[derive(Default)]
 pub(crate) struct TakumiSelectorParser {
+  /// The `tw` rule `:-takumi-utility` names, which only a `tw` rule's own selector can write.
+  utility: Option<u64>,
   /// Whether the selector is `@supports selector()`'s, where `:is()` and `:where()` reject an
   /// invalid selector instead of forgiving it, as Blink's `in_supports_parsing_` does.
   in_supports: bool,
@@ -360,7 +375,26 @@ pub(crate) struct TakumiSelectorParser {
 impl TakumiSelectorParser {
   /// The parser for `@supports selector()`.
   pub(crate) fn in_supports() -> Self {
-    Self { in_supports: true }
+    Self {
+      in_supports: true,
+      ..Self::default()
+    }
+  }
+
+  /// The selector that matches the elements owning the `tw` rule `id`, as Tailwind's
+  /// `.class` does.
+  pub(crate) fn utility(id: u64) -> Option<SelectorList<SelectorImpl>> {
+    let parser = Self {
+      utility: Some(id),
+      ..Self::default()
+    };
+
+    SelectorList::parse(
+      &parser,
+      &mut Parser::new(&format!(":{}", PseudoClass::UTILITY)),
+      ParseRelative::No,
+    )
+    .ok()
   }
 }
 
@@ -392,6 +426,12 @@ impl<'i> selectors::Parser<'i> for TakumiSelectorParser {
     &self,
     name: &str,
   ) -> Result<<Self::Impl as SelectorImplTrait>::NonTSPseudoClass, ParseError<Self::Error>> {
+    if let Some(id) = self.utility
+      && name == PseudoClass::UTILITY
+    {
+      return Ok(PseudoClass::Utility(id));
+    }
+
     Ok(FormState::from_name(name).map_or_else(
       || PseudoClass::Other(Ident::from(name)),
       PseudoClass::FormState,
