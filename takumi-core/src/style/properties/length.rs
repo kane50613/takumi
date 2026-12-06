@@ -375,9 +375,20 @@ impl Length {
       Unit::Cqb => Self::CqB(value),
       Unit::Cqmin => Self::CqMin(value),
       Unit::Cqmax => Self::CqMax(value),
-      Unit::Number | Unit::Integer | Unit::Deg | Unit::Rad | Unit::Grad | Unit::Turn => {
-        return None;
-      }
+      Unit::Number
+      | Unit::Integer
+      | Unit::Deg
+      | Unit::Rad
+      | Unit::Grad
+      | Unit::Turn
+      | Unit::S
+      | Unit::Ms
+      | Unit::Hz
+      | Unit::Khz
+      | Unit::Dppx
+      | Unit::X
+      | Unit::Dpi
+      | Unit::Dpcm => return None,
     })
   }
 }

@@ -19,7 +19,7 @@ use crate::{
     contains_var_references, is_math_function, lerp,
     math_expression::write_calculation,
     number::NumericLiteral,
-    parse_angle, parse_calc_number_expression, parse_percentage_value,
+    parse_angle, parse_calc_number_expression, parse_percentage_value, parse_resolution,
   },
   viewport::Viewport,
 };
@@ -105,9 +105,9 @@ enum Item {
   /// Degrees.
   Angle(f32),
   /// Seconds.
-  Time(f32),
+  Time(f64),
   /// Dots per CSS px.
-  Resolution(f32),
+  Resolution(f64),
   Color(ColorInput),
   Transforms(Transforms),
   Specified(String),
@@ -401,19 +401,36 @@ impl DataType {
         }
         _ => None,
       },
-      Self::Time => AnimationTime::from_css(input)
-        .ok()
-        .map(|time| Item::Time(time.milliseconds / 1000.0)),
-      Self::Resolution => match input.next().ok()? {
-        Token::Dimension { value, unit, .. } if *value >= 0.0 => {
-          let dppx = match_ignore_ascii_case! { unit,
-            "dppx" | "x" => *value,
+      Self::Time => match AnimationTime::from_css(input).ok()? {
+        AnimationTime::Milliseconds(milliseconds) => {
+          Some(Item::Time(f64::from(milliseconds) / 1000.0))
+        }
+        // Without an element, a function that reads its lengths stays as specified.
+        AnimationTime::Math(expr) => Some(
+          expr
+            .compute_canonical(sizing)
+            .map_or_else(|| specified(input), Item::Time),
+        ),
+      },
+      Self::Resolution => match input.next().ok()?.clone() {
+        Token::Dimension { value, unit, .. } if value >= 0.0 => {
+          let dppx = match_ignore_ascii_case! { &unit,
+            "dppx" | "x" => value,
             "dpi" => value / 96.0,
             "dpcm" => value * 2.54 / 96.0,
             _ => return None,
           };
 
-          Some(Item::Resolution(dppx))
+          Some(Item::Resolution(f64::from(dppx)))
+        }
+        Token::Function(name) if is_math_function(&name) => {
+          let expr = parse_resolution(&name, input).ok()?;
+
+          Some(
+            expr
+              .compute_canonical(sizing)
+              .map_or_else(|| specified(input), Item::Resolution),
+          )
         }
         _ => None,
       },
@@ -552,6 +569,7 @@ impl Item {
     current_color: AbsoluteColor,
   ) -> Option<Self> {
     let mix = |from: f32, to: f32| lerp(from, to, progress);
+    let mix_f64 = |from: f64, to: f64| from + (to - from) * f64::from(progress);
 
     Some(match (self, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(mix(*from, *to)),
@@ -568,8 +586,8 @@ impl Item {
       (Self::Integer(from), Self::Integer(to)) => Self::Integer(round_integer(mix(*from, *to))),
       (Self::Percentage(from), Self::Percentage(to)) => Self::Percentage(mix(*from, *to)),
       (Self::Angle(from), Self::Angle(to)) => Self::Angle(mix(*from, *to)),
-      (Self::Time(from), Self::Time(to)) => Self::Time(mix(*from, *to)),
-      (Self::Resolution(from), Self::Resolution(to)) => Self::Resolution(mix(*from, *to)),
+      (Self::Time(from), Self::Time(to)) => Self::Time(mix_f64(*from, *to)),
+      (Self::Resolution(from), Self::Resolution(to)) => Self::Resolution(mix_f64(*from, *to)),
       (Self::Color(from), Self::Color(to)) => Self::Color(ColorInput::interpolated(
         from,
         to,
@@ -615,8 +633,8 @@ impl ToCss for Item {
       Self::Number(value) | Self::Integer(value) => number(dest, *value, ""),
       Self::Percentage(value) => number(dest, *value, "%"),
       Self::Angle(degrees) => number(dest, *degrees, "deg"),
-      Self::Time(seconds) => number(dest, *seconds, "s"),
-      Self::Resolution(dppx) => number(dest, *dppx, "dppx"),
+      Self::Time(seconds) => write!(dest, "{}", NumericLiteral::new(*seconds, "s")),
+      Self::Resolution(dppx) => write!(dest, "{}", NumericLiteral::new(*dppx, "dppx")),
       Self::Color(color) => color.to_css(dest),
       Self::Transforms(transforms) => transforms.to_css(dest),
       Self::Specified(text) => dest.write_str(text),
@@ -790,6 +808,44 @@ mod tests {
       compute("<integer>", "max(2, 3)", 16.0).as_deref(),
       Some("3")
     );
+    for (syntax, value, chromium) in [
+      ("<time>", "calc(1s + 500ms)", "1.5s"),
+      ("<time>", "calc(1.5ms)", "0.0015s"),
+      ("<time>", "clamp(100ms, 2s, 1s)", "1s"),
+      ("<time>", "calc(1s - 2s)", "-1s"),
+      ("<time>", "calc(1s * 1em / 1px)", "20s"),
+      ("<time>", "calc(1ms * 1e40)", "3.40282e+35s"),
+      ("<time>", "calc(infinity * 1s)", "1.79769e+308s"),
+      ("<time>", "calc(nan * 1s)", "0s"),
+      ("<time>#", "calc(1s + 1ms), 2s", "1.001s, 2s"),
+      ("<resolution>", "calc(1dppx + 1x)", "2dppx"),
+      ("<resolution>", "calc(96dpi)", "1dppx"),
+      ("<resolution>", "calc(1dpcm)", "0.0264583dppx"),
+      ("<resolution>", "calc(1dpi + 1dpcm)", "0.036875dppx"),
+      ("<resolution>", "calc(2dpcm * 3)", "0.15875dppx"),
+      ("<resolution>", "min(2x, 1dppx)", "1dppx"),
+      ("<resolution>", "clamp(1x, 3dppx, 2x)", "2dppx"),
+      ("<resolution>", "calc(-1x)", "0dppx"),
+      ("<resolution>", "calc(1x - 2x)", "0dppx"),
+      ("<resolution>", "calc(1DPPX)", "1dppx"),
+      ("<resolution>", "calc(1dppx * 1em / 1px)", "20dppx"),
+    ] {
+      assert_eq!(
+        compute(syntax, value, 20.0).as_deref(),
+        Some(chromium),
+        "{syntax} {value}"
+      );
+    }
+
+    for (syntax, value) in [
+      ("<time>", "calc(1s + 1hz)"),
+      ("<time>", "calc(1s + 0)"),
+      ("<time>", "calc(1s + 10%)"),
+      ("<resolution>", "calc(1dppx + 0)"),
+      ("<resolution>", "calc(1s)"),
+    ] {
+      assert_eq!(compute(syntax, value, 20.0), None, "{syntax} {value}");
+    }
   }
 
   /// A turn and more interpolates through every angle on the way, as Chromium animates it.

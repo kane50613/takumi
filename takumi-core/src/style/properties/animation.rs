@@ -7,26 +7,48 @@ use cssparser::{
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  FromCss, FromCssStr, LinearEasing, MakeComputed, ParseMode, ParseResult, ToCss,
-  impl_comma_list_from_css, impl_css_enum, next_is_comma, parse_nested_block,
-  tw::TailwindPropertyParser, unexpected_token,
+  FromCss, FromCssStr, LinearEasing, MakeComputed, MathExpr, ParseMode, ParseResult, SizingContext,
+  ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function, next_is_comma,
+  parse_nested_block, parse_time, tw::TailwindPropertyParser, unexpected_token,
 };
 
-/// Represents a CSS animation time value stored in milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct AnimationTime {
-  /// Milliseconds represented by this time value.
-  pub milliseconds: f32,
+/// A CSS `<time>` of an animation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnimationTime {
+  /// A time in milliseconds.
+  Milliseconds(f32),
+  /// A math function, which computes against the element's lengths.
+  Math(MathExpr),
+}
+
+impl Default for AnimationTime {
+  fn default() -> Self {
+    Self::Milliseconds(0.0)
+  }
 }
 
 impl AnimationTime {
   /// Creates a time value from milliseconds.
   pub const fn from_milliseconds(milliseconds: f32) -> Self {
-    Self { milliseconds }
+    Self::Milliseconds(milliseconds)
+  }
+
+  /// The time in milliseconds against `sizing`, as Blink's `ComputeSeconds` computes it.
+  pub(crate) fn milliseconds(&self, sizing: &SizingContext) -> f32 {
+    match self {
+      Self::Milliseconds(milliseconds) => *milliseconds,
+      Self::Math(expr) => (expr.compute_canonical(Some(sizing)).unwrap_or(0.0) * 1000.0) as f32,
+    }
   }
 }
 
-impl MakeComputed for AnimationTime {}
+impl MakeComputed for AnimationTime {
+  fn make_computed(&mut self, sizing: &SizingContext) {
+    if let Self::Math(_) = self {
+      *self = Self::Milliseconds(self.milliseconds(sizing));
+    }
+  }
+}
 
 impl<'i> FromCss<'i> for AnimationTime {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
@@ -39,6 +61,11 @@ impl<'i> FromCss<'i> for AnimationTime {
         _ => Err(unexpected_token!(token)),
       },
       Token::Number { value, .. } if *value == 0.0 => Ok(Self::from_milliseconds(0.0)),
+      Token::Function(name) if is_math_function(name) => {
+        let name = name.clone();
+
+        parse_time(&name, input).map(Self::Math)
+      }
       _ => Err(unexpected_token!(token)),
     }
   }
@@ -597,7 +624,10 @@ impl AnimationTimingFunction {
 
 impl ToCss for AnimationTime {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    write!(dest, "{milliseconds}ms", milliseconds = self.milliseconds)
+    match self {
+      Self::Milliseconds(milliseconds) => write!(dest, "{milliseconds}ms"),
+      Self::Math(expr) => expr.to_css(dest),
+    }
   }
 }
 

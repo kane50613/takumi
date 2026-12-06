@@ -2880,6 +2880,30 @@ mod tests {
       assert!(!media.matches(non_matching), "{query} should not match");
     }
 
+    // Chromium 158 at a device pixel ratio of 1 and of 2.
+    for (query, at_1, at_2) in [
+      ("(resolution: calc(1dppx + 0x))", true, false),
+      ("(min-resolution: calc(0.5dppx))", true, true),
+      ("(resolution: calc(96dpi))", true, false),
+      ("(resolution: calc(48dpi * 2))", true, false),
+      ("(max-resolution: calc(1x * 2))", true, true),
+      ("(resolution: min(1x, 2x))", true, false),
+      ("(min-resolution: calc(-1x))", true, true),
+      ("(resolution > calc(0.5x))", true, true),
+      ("(min-resolution: calc(1x + 1dpi))", false, true),
+      ("(resolution: calc(1dppx * 1em / 8px))", false, true),
+      ("(resolution: calc(1dppx * 1em / 16px))", true, false),
+      ("(resolution: calc(2dppx * 1rem / 16px))", false, true),
+      ("(resolution: calc(1s))", false, false),
+      ("(resolution: calc(1dppx + 1))", false, false),
+    ] {
+      let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
+      let media = &sheet.rules[0].media_queries[0];
+
+      assert_eq!(media.matches(dpr(1.0)), at_1, "{query} at 1dppx");
+      assert_eq!(media.matches(dpr(2.0)), at_2, "{query} at 2dppx");
+    }
+
     let negative = parse_stylesheet("@media (min-resolution: -1dppx) { .card { width: 1px; } }");
     assert!(
       negative.rules[0].media_queries[0].matches(dpr(1.0)),

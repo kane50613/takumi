@@ -2140,8 +2140,8 @@ define_style! {
       target.push(StyleDeclaration::offset_anchor(value.anchor));
     },
     animation: Animations => [AnimationName, AnimationDuration, AnimationDelay, AnimationTimingFunction, AnimationIterationCount, AnimationDirection, AnimationFillMode, AnimationPlayState] |value, target| {
-      target.push(StyleDeclaration::animation_duration(value.iter().map(|animation| animation.duration).collect()));
-      target.push(StyleDeclaration::animation_delay(value.iter().map(|animation| animation.delay).collect()));
+      target.push(StyleDeclaration::animation_duration(value.iter().map(|animation| animation.duration.clone()).collect()));
+      target.push(StyleDeclaration::animation_delay(value.iter().map(|animation| animation.delay.clone()).collect()));
       target.push(StyleDeclaration::animation_timing_function(
         value
           .iter()

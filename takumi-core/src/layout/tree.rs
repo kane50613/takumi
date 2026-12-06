@@ -3568,12 +3568,14 @@ impl RenderContext {
       &sources,
       None,
     );
-    let mut style = match animating.zip(ElementAnimations::new(
-      &base,
-      self.stylesheet(),
-      self.time_ms(),
-      self.sizing.viewport,
-    )) {
+    // Blink computes an animation's times against the element's base style.
+    let animations = animating.and_then(|declarations| {
+      let base_sizing = self.child_sizing(&base, &self.sizing, is_document_root);
+
+      ElementAnimations::new(&base, self.stylesheet(), self.time_ms(), &base_sizing)
+        .map(|animations| (declarations, animations))
+    });
+    let mut style = match animations {
       Some((declarations, animations)) => self.animated_style(
         declarations,
         &sources,

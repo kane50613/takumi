@@ -61,9 +61,9 @@ pub(crate) enum ValueRange {
 impl ValueRange {
   /// Blink's `ClampToPermittedRange` of a value with NaN already censored: a negative value as 0
   /// in a non-negative range.
-  pub(crate) fn clamp(self, value: f32) -> f32 {
+  pub(crate) fn clamp<T: Precision>(self, value: T) -> T {
     match self {
-      Self::NonNegative if value < 0.0 => 0.0,
+      Self::NonNegative if value < T::ZERO => T::ZERO,
       _ => value,
     }
   }
@@ -133,15 +133,27 @@ pub(crate) enum Unit {
   Rad,
   Grad,
   Turn,
+  S,
+  Ms,
+  Hz,
+  Khz,
+  Dppx,
+  X,
+  Dpi,
+  Dpcm,
 }
 
-/// Blink's `CSSPrimitiveValue::UnitCategory`, which converts only absolute lengths and angles.
+/// Blink's `CSSPrimitiveValue::UnitCategory`, which converts only absolute lengths and the
+/// dimensions other than length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UnitCategory {
   Number,
   Percent,
   Length,
   Angle,
+  Time,
+  Frequency,
+  Resolution,
   Other,
 }
 
@@ -196,6 +208,14 @@ impl Unit {
       "rad" => Self::Rad,
       "grad" => Self::Grad,
       "turn" => Self::Turn,
+      "s" => Self::S,
+      "ms" => Self::Ms,
+      "hz" => Self::Hz,
+      "khz" => Self::Khz,
+      "dppx" => Self::Dppx,
+      "x" => Self::X,
+      "dpi" => Self::Dpi,
+      "dpcm" => Self::Dpcm,
       _ => return None,
     })
   }
@@ -252,6 +272,14 @@ impl Unit {
       Self::Rad => "rad",
       Self::Grad => "grad",
       Self::Turn => "turn",
+      Self::S => "s",
+      Self::Ms => "ms",
+      Self::Hz => "hz",
+      Self::Khz => "khz",
+      Self::Dppx => "dppx",
+      Self::X => "x",
+      Self::Dpi => "dpi",
+      Self::Dpcm => "dpcm",
     }
   }
 
@@ -261,6 +289,9 @@ impl Unit {
       UnitCategory::Number => Category::Number,
       UnitCategory::Percent => Category::Percent,
       UnitCategory::Angle => Category::Angle,
+      UnitCategory::Time => Category::Time,
+      UnitCategory::Frequency => Category::Frequency,
+      UnitCategory::Resolution => Category::Resolution,
       UnitCategory::Length | UnitCategory::Other => Category::Length,
     }
   }
@@ -274,6 +305,9 @@ impl Unit {
         UnitCategory::Length
       }
       Self::Deg | Self::Rad | Self::Grad | Self::Turn => UnitCategory::Angle,
+      Self::S | Self::Ms => UnitCategory::Time,
+      Self::Hz | Self::Khz => UnitCategory::Frequency,
+      Self::Dppx | Self::X | Self::Dpi | Self::Dpcm => UnitCategory::Resolution,
       _ => UnitCategory::Other,
     }
   }
@@ -302,6 +336,9 @@ impl Unit {
       UnitCategory::Number => Some(Self::Number),
       UnitCategory::Length => Some(Self::Px),
       UnitCategory::Angle => Some(Self::Deg),
+      UnitCategory::Time => Some(Self::S),
+      UnitCategory::Frequency => Some(Self::Hz),
+      UnitCategory::Resolution => Some(Self::Dppx),
       UnitCategory::Percent | UnitCategory::Other => None,
     }
   }
@@ -318,6 +355,10 @@ impl Unit {
       Self::Rad => 180.0 / PI,
       Self::Grad => 0.9,
       Self::Turn => 360.0,
+      Self::Ms => 0.001,
+      Self::Khz => 1000.0,
+      Self::Dpi => 1.0 / PX_PER_IN,
+      Self::Dpcm => 1.0 / PX_PER_CM,
       _ => 1.0,
     }
   }
@@ -437,6 +478,9 @@ pub(crate) enum Category {
   Angle,
   /// An angle and a percentage of one.
   PercentAngle,
+  Time,
+  Frequency,
+  Resolution,
   /// The `none` of a `clamp()` bound.
   Ident,
   /// A product of types no property takes, such as `1px * 1px`.
@@ -445,21 +489,41 @@ pub(crate) enum Category {
 }
 
 /// A base type of [`MathType`], percentages last as Blink's `CSSMathType::BaseType` orders them.
+/// Blink's `kFlex` is left out, since no math function takes a flex.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum BaseType {
   Length,
   Angle,
+  Time,
+  Frequency,
+  Resolution,
   Percent,
 }
 
-const BASE_TYPES: [BaseType; 3] = [BaseType::Length, BaseType::Angle, BaseType::Percent];
+const BASE_TYPES: [BaseType; 6] = [
+  BaseType::Length,
+  BaseType::Angle,
+  BaseType::Time,
+  BaseType::Frequency,
+  BaseType::Resolution,
+  BaseType::Percent,
+];
+
+/// The base types a percentage may resolve against, in the order Blink tries them as hints.
+const NON_PERCENT_BASE_TYPES: [BaseType; 5] = [
+  BaseType::Length,
+  BaseType::Angle,
+  BaseType::Time,
+  BaseType::Frequency,
+  BaseType::Resolution,
+];
 
 /// The power of each base type a calculation has, and the type its percentages resolve against,
 /// Blink's `CSSMathType`.
 /// <https://drafts.csswg.org/css-values-4/#determine-the-type-of-a-calculation>
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 struct MathType {
-  powers: [i8; 3],
+  powers: [i8; 6],
   percent_hint: Option<BaseType>,
 }
 
@@ -472,6 +536,9 @@ impl MathType {
       Category::Length | Category::LengthFunction => BaseType::Length,
       Category::Percent => BaseType::Percent,
       Category::Angle | Category::PercentAngle => BaseType::Angle,
+      Category::Time => BaseType::Time,
+      Category::Frequency => BaseType::Frequency,
+      Category::Resolution => BaseType::Resolution,
       Category::Ident | Category::Intermediate | Category::Other => return None,
     };
 
@@ -560,6 +627,9 @@ impl MathType {
     match base {
       Some(BaseType::Length) => Category::Length,
       Some(BaseType::Angle) => Category::Angle,
+      Some(BaseType::Time) => Category::Time,
+      Some(BaseType::Frequency) => Category::Frequency,
+      Some(BaseType::Resolution) => Category::Resolution,
       Some(BaseType::Percent) => Category::Percent,
       None => Category::Number,
     }
@@ -584,7 +654,7 @@ impl MathType {
 
     let mut hint = None;
 
-    for base in [BaseType::Length, BaseType::Angle] {
+    for base in NON_PERCENT_BASE_TYPES {
       if self.power(base) == 0 {
         continue;
       }
@@ -631,21 +701,23 @@ impl MathType {
     }
 
     let has_percent = |ty: Self| ty.power(BaseType::Percent) != 0;
-    let has_other = |ty: Self| ty.power(BaseType::Length) != 0 || ty.power(BaseType::Angle) != 0;
+    let has_other = |ty: Self| {
+      NON_PERCENT_BASE_TYPES
+        .iter()
+        .any(|&base| ty.power(base) != 0)
+    };
 
     if !((has_percent(first) || has_percent(second)) && (has_other(first) || has_other(second))) {
       return None;
     }
 
-    [BaseType::Length, BaseType::Angle]
-      .into_iter()
-      .find_map(|hint| {
-        let (mut first, mut second) = (first, second);
+    NON_PERCENT_BASE_TYPES.into_iter().find_map(|hint| {
+      let (mut first, mut second) = (first, second);
 
-        first.apply_hint(hint);
-        second.apply_hint(hint);
-        (first == second).then_some(first)
-      })
+      first.apply_hint(hint);
+      second.apply_hint(hint);
+      (first == second).then_some(first)
+    })
   }
 
   /// The type of a product, Blink's `operator*`.
@@ -903,7 +975,11 @@ impl Literal {
   /// Blink's `CanEagerlySimplify` of a literal.
   fn can_eagerly_simplify(self) -> bool {
     match self.category() {
-      Category::Number | Category::Angle => true,
+      Category::Number
+      | Category::Angle
+      | Category::Time
+      | Category::Frequency
+      | Category::Resolution => true,
       Category::Length => !self.unit.is_relative(),
       _ => false,
     }
@@ -933,7 +1009,8 @@ impl Literal {
         (f64::from(clamp_to_f32(clamp_double(self.value))) * lengths.zoom()) as f32,
       ),
       // An angle takes the place of px, so a relative colour's hue converts.
-      _ => PixelsAndPercent::pixels(clamp_to_f32(clamp_double(self.value))),
+      Category::Angle => PixelsAndPercent::pixels(clamp_to_f32(clamp_double(self.value))),
+      _ => return None,
     })
   }
 }
@@ -1550,6 +1627,14 @@ impl Node {
       Self::Literal(literal) if literal.category() == Category::Number => {
         return Some(CalculationNode::Number(literal.value as f32));
       }
+      Self::Literal(literal)
+        if matches!(
+          literal.category(),
+          Category::Time | Category::Frequency | Category::Resolution
+        ) =>
+      {
+        return Some(CalculationNode::Number(literal.canonical_value()? as f32));
+      }
       Self::Literal(literal) => {
         return literal
           .to_pixels_and_percent(lengths)
@@ -1562,8 +1647,9 @@ impl Node {
       Self::Operation(operation) => operation,
     };
 
-    // Pure arithmetic on an angle collapses to its value before its children lower.
-    if let Some(true) = self.arithmetic_with_angle() {
+    // Pure arithmetic on a dimension other than length collapses to its value before its
+    // children lower.
+    if let Some(true) = self.arithmetic_with_typed_literal() {
       let value = || self.compute(lengths, &|_| None);
 
       match self.category() {
@@ -1606,19 +1692,23 @@ impl Node {
     Some(CalculationNode::simplified(children, operation.operator))
   }
 
-  /// Blink's `CheckArithmeticTreeConstraints`: `Some(true)` for pure arithmetic with an angle
-  /// literal, `Some(false)` for pure arithmetic without one, and `None` otherwise.
-  fn arithmetic_with_angle(&self) -> Option<bool> {
+  /// Blink's `CheckArithmeticTreeConstraints`: `Some(true)` for pure arithmetic with a literal of
+  /// a dimension other than length, `Some(false)` for pure arithmetic without one, and `None`
+  /// otherwise.
+  fn arithmetic_with_typed_literal(&self) -> Option<bool> {
     match self {
-      Self::Literal(literal) => Some(literal.category() == Category::Angle),
+      Self::Literal(literal) => Some(matches!(
+        literal.category(),
+        Category::Angle | Category::Time | Category::Frequency | Category::Resolution
+      )),
       Self::Keyword(_) => None,
       Self::Operation(operation) => {
         if !operation.operator.is_arithmetic() {
           return None;
         }
 
-        operation.operands.iter().try_fold(false, |angle, operand| {
-          Some(angle | operand.arithmetic_with_angle()?)
+        operation.operands.iter().try_fold(false, |typed, operand| {
+          Some(typed | operand.arithmetic_with_typed_literal()?)
         })
       }
     }
@@ -2715,6 +2805,17 @@ impl MathExpr {
     }
   }
 
+  /// The value in the canonical unit of its category, against `sizing` or without an element,
+  /// clamped to its range as Blink's `ComputeSeconds` and `ComputeDotsPerPixel` clamp it. `None`
+  /// for a relative length without an element.
+  pub(crate) fn compute_canonical(&self, sizing: Option<&SizingContext>) -> Option<f64> {
+    let lengths = sizing.map_or(Lengths::Absolute, Lengths::Css);
+    let value = self.node.compute(lengths, &|_| None)?;
+    let value = if value.is_nan() { 0.0 } else { value };
+
+    Some(clamp_double(self.range.clamp(value)))
+  }
+
   /// The expression in the range of the property it sets, which Blink's property parser passes to
   /// `CSSMathFunctionValue::Create`.
   pub(crate) fn in_range(self, range: ValueRange) -> Self {
@@ -2841,6 +2942,42 @@ fn parse_constant<'i>(
   Ok(clamp_length(value as f32))
 }
 
+/// The math function `name` of `category` read from `input`, its value computed where the
+/// element's lengths are known, as Blink's `ConsumeTime` and `ConsumeResolution` keep a
+/// `CSSMathFunctionValue`.
+fn parse_dimension<'i>(
+  name: &str,
+  input: &mut Parser<'i>,
+  category: Category,
+) -> ParseResult<'i, MathExpr> {
+  let node = ExpressionParser {
+    allow_percent: false,
+    channels: &[],
+  }
+  .parse(name, input)?;
+
+  if node.category() != category {
+    return Err(CssParseError::unexpected_token());
+  }
+
+  Ok(MathExpr::new(node))
+}
+
+/// The `<time>` the math function `name` reads from `input`.
+pub(crate) fn parse_time<'i>(name: &str, input: &mut Parser<'i>) -> ParseResult<'i, MathExpr> {
+  parse_dimension(name, input, Category::Time)
+}
+
+/// The `<resolution>` the math function `name` reads from `input`, which is never negative.
+/// <https://drafts.csswg.org/css-values-4/#resolution-value>
+pub(crate) fn parse_resolution<'i>(
+  name: &str,
+  input: &mut Parser<'i>,
+) -> ParseResult<'i, MathExpr> {
+  parse_dimension(name, input, Category::Resolution)
+    .map(|expr| expr.in_range(ValueRange::NonNegative))
+}
+
 /// The number the math function `name` reads from `input`.
 pub(crate) fn parse_number<'i>(name: &str, input: &mut Parser<'i>) -> ParseResult<'i, f32> {
   parse_constant(name, input, Category::Number)
@@ -2885,9 +3022,12 @@ pub(crate) fn parse_color_math<'i>(
 
 #[cfg(test)]
 mod tests {
-  use crate::style::{
-    Angle, FlexGrow, FontWeight, FromCssStr, Length, NonNegative, Order, PercentageNumber, ToCss,
-    ZIndex, parse_calc_number_expression,
+  use crate::{
+    style::{
+      Angle, AnimationTime, FlexGrow, FontWeight, FromCssStr, Length, NonNegative, Order,
+      PercentageNumber, SizingContext, ToCss, ZIndex, parse_calc_number_expression,
+    },
+    viewport::Viewport,
   };
   use cssparser::Parser;
 
@@ -3062,5 +3202,101 @@ mod tests {
     }
 
     assert_eq!(specified("calc(1px * 2 * 3em / 4)"), None);
+  }
+
+  /// A `<time>` math function serializes as Chromium 158 writes `animation-delay`, and computes
+  /// as it computes there at a 20px font size.
+  #[test]
+  fn times_serialize_and_compute_as_chromium() {
+    let mut sizing = SizingContext::builder()
+      .viewport(Viewport::new((1000, 800)))
+      .build();
+
+    sizing.font_size = 20.0;
+
+    for (source, specified, seconds) in [
+      ("calc(1s + 500ms)", "calc(1.5s)", 1.5),
+      ("calc(500ms + 1s)", "calc(1.5s)", 1.5),
+      ("calc(1000ms)", "calc(1s)", 1.0),
+      ("calc(1.5ms)", "calc(0.0015s)", 0.0015),
+      ("min(1s, 200ms)", "calc(0.2s)", 0.2),
+      ("clamp(100ms, 2s, 1s)", "calc(1s)", 1.0),
+      ("calc(2s * 3)", "calc(6s)", 6.0),
+      ("calc(1s / 4)", "calc(0.25s)", 0.25),
+      ("calc(1s - 2s)", "calc(-1s)", -1.0),
+      ("calc(1s * 1em / 1px)", "calc((1s * 1em) / 1px)", 20.0),
+      ("calc(1s * 10px / 1em)", "calc((1s * 10px) / 1em)", 0.5),
+      ("calc(1s * 1s / 1s)", "calc((1s * 1s) / 1s)", 1.0),
+      ("round(1.4s, 1s)", "calc(1s)", 1.0),
+      ("calc(1s * sign(-1s))", "calc(-1s)", -1.0),
+      ("mod(7s, 2s)", "calc(1s)", 1.0),
+      ("hypot(3s, 4s)", "calc(5s)", 5.0),
+      ("calc(1S + 1MS)", "calc(1.001s)", 1.001),
+      ("calc(nan * 1s)", "calc(NaN * 1s)", 0.0),
+      ("calc(1s / 1ms * 1s)", "calc((1s / 0.001s) * 1s)", 1000.0),
+      ("min(1s, 1s * 1em / 1px)", "min(1s, (1s * 1em) / 1px)", 1.0),
+    ] {
+      let time = AnimationTime::from_css_str(source).expect(source);
+
+      assert_eq!(time.to_css_string(), specified, "{source}");
+      assert_eq!(
+        time.milliseconds(&sizing),
+        (seconds * 1000.0) as f32,
+        "{source}"
+      );
+    }
+
+    for (source, specified) in [
+      ("calc(infinity * 1s)", "calc(infinity * 1s)"),
+      ("calc(1ms * 1e40)", "calc(3.40282e+35s)"),
+    ] {
+      assert_eq!(
+        AnimationTime::from_css_str(source).map(|time| time.to_css_string()),
+        Ok(specified.to_string()),
+        "{source}"
+      );
+    }
+
+    for source in [
+      "calc(1s * 1hz)",
+      "calc(1s + 1hz)",
+      "calc(1s + 0)",
+      "calc(1s + 10%)",
+      "calc(1s + 1px)",
+    ] {
+      assert!(AnimationTime::from_css_str(source).is_err(), "{source}");
+    }
+  }
+
+  /// A number context takes a quotient of times, frequencies or resolutions, as Chromium 158
+  /// computes `z-index` and `flex-grow`.
+  #[test]
+  fn quotients_of_dimensions_are_numbers() {
+    assert_eq!(
+      ZIndex::from_css_str("calc(1s / 1ms)"),
+      Ok(ZIndex::Integer(1000))
+    );
+    assert_eq!(
+      ZIndex::from_css_str("calc(2000ms / 4s)"),
+      Ok(ZIndex::Integer(1))
+    );
+    assert_eq!(
+      FlexGrow::from_css_str("calc(2000ms / 4s)"),
+      Ok(FlexGrow(0.5))
+    );
+    assert_eq!(
+      FlexGrow::from_css_str("calc(1khz / 1hz)"),
+      Ok(FlexGrow(1000.0))
+    );
+    assert_eq!(
+      FlexGrow::from_css_str("calc(1dppx / 1x)"),
+      Ok(FlexGrow(1.0))
+    );
+    assert_eq!(
+      FlexGrow::from_css_str("calc(96dpi / 1dppx)"),
+      Ok(FlexGrow(1.0))
+    );
+    assert!(FlexGrow::from_css_str("calc(1s * 1hz)").is_err());
+    assert!(FlexGrow::from_css_str("calc(1hz * 1s)").is_err());
   }
 }

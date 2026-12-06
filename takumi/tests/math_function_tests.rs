@@ -181,3 +181,23 @@ fn a_negative_line_height_calculation_clamps_to_zero() {
     assert_eq!(layout(line_height), zero, "{line_height}");
   }
 }
+
+/// An animation's time computes against the element's own font, as Chromium 158 samples a paused
+/// `grow` from 0px to 100px wide at its delay.
+#[test]
+fn animation_times_compute_against_the_element() {
+  for (animation, chromium) in [
+    ("grow calc(1s * 1em / 1px) linear -5s paused", 50.0),
+    ("grow 10s linear calc(-1s * 1em / 2px) paused", 50.0),
+  ] {
+    let css = format!(
+      "@keyframes grow {{ from {{ width: 0px }} to {{ width: 100px }} }} .a {{ display: block; height: 1px; font-size: 10px; animation: {animation} }}"
+    );
+    let measured = measure_with_css(
+      Node::container([Node::container([]).with_class_name("a")]),
+      &css,
+    );
+
+    assert_eq!(measured.children[0].width, chromium, "{animation}");
+  }
+}

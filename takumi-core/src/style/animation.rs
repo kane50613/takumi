@@ -48,15 +48,16 @@ pub(crate) struct ElementAnimations<'s> {
 }
 
 impl<'s> ElementAnimations<'s> {
-  /// The animations `base_style` runs at `time`, or `None` when it runs none.
+  /// The animations `base_style` runs at `time`, its times computed against `sizing`, or `None`
+  /// when it runs none.
   pub(crate) fn new(
     base_style: &ComputedStyle,
     stylesheet: &'s StyleSheet,
     time: u64,
-    viewport: Viewport,
+    sizing: &SizingContext,
   ) -> Option<Self> {
     let animations: Vec<ActiveAnimation> =
-      active_animations(base_style, stylesheet, time, viewport).collect();
+      active_animations(base_style, stylesheet, time, sizing).collect();
 
     (!animations.is_empty()).then_some(Self { animations })
   }
@@ -179,7 +180,7 @@ fn active_animations<'s>(
   base_style: &ComputedStyle,
   stylesheet: &'s StyleSheet,
   time: u64,
-  viewport: Viewport,
+  sizing: &SizingContext,
 ) -> impl Iterator<Item = ActiveAnimation<'s>> {
   let animation = &base_style.misc1_data;
 
@@ -188,7 +189,7 @@ fn active_animations<'s>(
     .iter()
     .enumerate()
     .filter_map(move |(index, name)| {
-      let keyframes = find_keyframes(stylesheet, name.as_ref()?, viewport)?;
+      let keyframes = find_keyframes(stylesheet, name.as_ref()?, sizing.viewport)?;
       let duration: AnimationTime = repeated_list_value(&animation.animation_duration, index);
       let delay: AnimationTime = repeated_list_value(&animation.animation_delay, index);
       // Blink pauses a paused CSS animation as it creates it, holding its current time at 0.
@@ -199,8 +200,8 @@ fn active_animations<'s>(
       };
       let sample = sample_animation_progress(
         current_time,
-        duration.milliseconds,
-        delay.milliseconds,
+        duration.milliseconds(sizing),
+        delay.milliseconds(sizing),
         repeated_list_value(&animation.animation_iteration_count, index),
         repeated_list_value(&animation.animation_direction, index),
         repeated_list_value(&animation.animation_fill_mode, index),
@@ -1022,8 +1023,8 @@ mod tests {
 
   /// `style` with every animation it runs at `time` applied.
   fn animate(style: ComputedStyle, stylesheet: &StyleSheet, time: u64) -> ComputedStyle {
-    let animations = ElementAnimations::new(&style, stylesheet, time, sizing().viewport)
-      .expect("an animation runs");
+    let animations =
+      ElementAnimations::new(&style, stylesheet, time, &sizing()).expect("an animation runs");
     let longhands = animations.longhands();
 
     let mut style = style;
