@@ -6,9 +6,9 @@ use crate::{
   geometry::{Point, Size},
   path_data::PathData,
   style::{
-    FromCss, Length, MakeComputed, ParseMode, ParseResult, Sides, SizingContext, SpacePair,
-    SvgResource, ToCss, ValueError, impl_css_enum, parse_comma_separated, parse_nested_block,
-    unexpected_token,
+    FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult, Sides, SizingContext,
+    SpacePair, SvgResource, ToCss, ValueError, impl_css_enum, parse_comma_separated,
+    parse_nested_block, unexpected_token,
   },
 };
 
@@ -201,7 +201,7 @@ impl BasicShape {
 
 impl<'i> FromCss<'i> for ShapeRadius {
   fn from_css_in(parser: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(length) = parser.try_parse(|input| Length::from_css_in(input, mode)) {
+    if let Ok(length) = parser.try_parse(|input| Length::from_css_non_negative(input, mode)) {
       return Ok(ShapeRadius::Length(length));
     }
 
@@ -270,7 +270,11 @@ impl<'i> FromCss<'i> for BasicShape {
           "inset" => parse_nested_block(parser, |input| {
             let inset = Sides::from_css_in(input, mode)?;
             let border_radius = if input.try_parse(|input| input.expect_ident_matching("round")).is_ok() {
-              Some(Sides::from_css_in(input, mode)?)
+              Some(
+                Sides::<Length>::from_css_in(input, mode)?
+                  .non_negative()
+                  .ok_or_else(|| ValueError::invalid("a negative radius is invalid"))?,
+              )
             } else {
               None
             };

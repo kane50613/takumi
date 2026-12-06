@@ -5,8 +5,8 @@ use cssparser::Parser;
 use crate::{
   geometry::Rect,
   style::{
-    AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, ParseMode,
-    ParseResult, SizingContext, ToCss,
+    AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, NonNegative,
+    ParseMode, ParseResult, SizingContext, ToCss,
   },
 };
 
@@ -128,6 +128,25 @@ impl<T: ToCss> ToCss for Sides<T> {
     self.0[2].to_css(dest)?;
     dest.write_str(" ")?;
     self.0[3].to_css(dest)
+  }
+}
+
+impl<T: NonNegative> NonNegative for Sides<T> {
+  fn non_negative(self) -> Option<Self> {
+    let [top, right, bottom, left] = self.0;
+
+    Some(Self([
+      top.non_negative()?,
+      right.non_negative()?,
+      bottom.non_negative()?,
+      left.non_negative()?,
+    ]))
+  }
+
+  fn clamp_interpolated(&mut self) {
+    for side in &mut self.0 {
+      side.clamp_interpolated();
+    }
   }
 }
 

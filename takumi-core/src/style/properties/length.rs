@@ -8,7 +8,7 @@ use crate::{
   layout_unit::LayoutUnit,
   style::{
     AspectRatio, CalculationValue, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode,
-    ParseResult, SizingContext, ToCss, is_math_function,
+    ParseResult, SizingContext, ToCss, ValueError, is_math_function,
     math_expression::{Unit, ValueRange},
     number::NumericLiteral,
     parse_length,
@@ -149,6 +149,16 @@ pub enum Length {
 }
 
 impl Length {
+  /// A length in Blink's `kNonNegative` range, as `ConsumeLengthOrPercent` consumes it.
+  pub(crate) fn from_css_non_negative<'i>(
+    input: &mut Parser<'i>,
+    mode: ParseMode,
+  ) -> ParseResult<'i, Self> {
+    Self::from_css_in(input, mode)?
+      .non_negative()
+      .ok_or_else(|| ValueError::invalid("a negative length is invalid here"))
+  }
+
   /// Construct a length from a Tailwind spacing-scale multiplier.
   #[inline]
   pub(crate) fn from_spacing(units: f32) -> Self {
@@ -659,6 +669,21 @@ pub(crate) trait NonNegative: Sized {
   /// An interpolated value brought into the range, as Blink's interpolation types create the
   /// result with the property's `kNonNegative`.
   fn clamp_interpolated(&mut self);
+}
+
+impl<T: NonNegative> NonNegative for Option<T> {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Some(value) => value.non_negative().map(Some),
+      None => Some(None),
+    }
+  }
+
+  fn clamp_interpolated(&mut self) {
+    if let Some(value) = self {
+      value.clamp_interpolated();
+    }
+  }
 }
 
 impl Length {

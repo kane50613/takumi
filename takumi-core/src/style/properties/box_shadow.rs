@@ -5,8 +5,8 @@ use typed_builder::TypedBuilder;
 
 use crate::style::{
   AbsoluteColor, Animatable, Color, ColorInput, FromCss, Length, ListInterpolationStrategy,
-  MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, discrete, impl_comma_list_from_css,
-  next_is_comma, tw::TailwindPropertyParser,
+  MakeComputed, NonNegative, ParseMode, ParseResult, SizingContext, ToCss, ValueError, discrete,
+  impl_comma_list_from_css, next_is_comma, tw::TailwindPropertyParser,
 };
 
 /// Represents a box shadow with all its properties.
@@ -66,15 +66,22 @@ fn parse_non_percentage_length<'i>(
   Ok(length)
 }
 
+/// The offsets and the blur radius of Blink's `ParseSingleShadow`, the blur absent when it is not
+/// a non-negative length.
 pub(super) fn parse_offsets_blur<'i>(
   input: &mut Parser<'i>,
   mode: ParseMode,
-) -> ParseResult<'i, (Length, Length, Length)> {
+) -> ParseResult<'i, (Length, Length, Option<Length>)> {
   let horizontal = Length::from_css_in(input, mode)?;
   let vertical = Length::from_css_in(input, mode)?;
   let blur = input
-    .try_parse(|input| parse_non_percentage_length(input, mode))
-    .unwrap_or(Length::zero());
+    .try_parse(|input| {
+      parse_non_percentage_length(input, mode)?
+        .non_negative()
+        .ok_or_else(|| ValueError::invalid("a negative blur radius is invalid"))
+    })
+    .ok();
+
   Ok((horizontal, vertical, blur))
 }
 
@@ -97,11 +104,14 @@ impl<'i> FromCss<'i> for BoxShadow {
       if lengths.is_none()
         && let Ok(value) = input.try_parse(|input| -> ParseResult<'i, _> {
           let (horizontal, vertical, blur) = parse_offsets_blur(input, mode)?;
-          let spread = input
-            .try_parse(|input| parse_non_percentage_length(input, mode))
-            .unwrap_or(Length::zero());
+          let spread = match blur {
+            Some(_) => input
+              .try_parse(|input| parse_non_percentage_length(input, mode))
+              .unwrap_or(Length::zero()),
+            None => Length::zero(),
+          };
 
-          Ok((horizontal, vertical, blur, spread))
+          Ok((horizontal, vertical, blur.unwrap_or(Length::zero()), spread))
         })
       {
         lengths = Some(value);

@@ -55,7 +55,7 @@ impl<'i> FromCss<'i> for Gap {
       return Ok(Self::Normal);
     }
 
-    Length::from_css_in(input, mode).map(Self::Length)
+    Length::from_css_non_negative(input, mode).map(Self::Length)
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["normal", "<length>"];

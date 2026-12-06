@@ -2488,3 +2488,56 @@ fn a_math_function_computes_into_its_property_range() {
   );
   assert_eq!(style.box_data.margin_left, Length::Px(-5.0));
 }
+
+/// A negative literal is invalid in a property Blink keeps non-negative, as Chrome 158 drops each
+/// of these declarations, and a math function is kept to that range instead.
+#[test]
+fn a_non_negative_property_rejects_a_negative_literal() {
+  for (name, value) in [
+    ("row-gap", "-1px"),
+    ("column-gap", "-1px"),
+    ("gap", "-1px"),
+    ("border-top-left-radius", "-1px"),
+    ("border-start-end-radius", "1px -1px"),
+    ("border-radius", "1px / -1px"),
+    ("flex-basis", "-1px"),
+    ("flex", "1 1 -1px"),
+    ("outline-width", "-1px"),
+    ("outline", "-1px solid"),
+    ("border-inline-start-width", "-1px"),
+    ("-webkit-text-stroke-width", "-1px"),
+    ("background-size", "-1px"),
+    ("background-size", "1px -1px"),
+    ("mask-size", "-1px"),
+    ("box-shadow", "1px 1px -1px red"),
+    ("text-shadow", "1px 1px -1px red"),
+    ("filter", "blur(-1px)"),
+    ("backdrop-filter", "blur(-1px)"),
+    ("filter", "drop-shadow(1px 1px -1px red)"),
+    ("clip-path", "circle(-1px)"),
+    ("clip-path", "ellipse(1px -1px)"),
+    ("clip-path", "inset(1px round -1px)"),
+  ] {
+    assert!(
+      StyleDeclarationBlock::parse_loosy(&format!("{name}: {value}"))
+        .declarations
+        .is_empty(),
+      "{name}: {value}"
+    );
+  }
+
+  for (name, value) in [
+    ("row-gap", "calc(-1px)"),
+    ("border-top-left-radius", "calc(-1px)"),
+    ("flex-basis", "calc(-1px)"),
+    ("box-shadow", "1px 1px 0 -1px red"),
+    ("margin-left", "-1px"),
+  ] {
+    assert!(
+      !StyleDeclarationBlock::parse_loosy(&format!("{name}: {value}"))
+        .declarations
+        .is_empty(),
+      "{name}: {value}"
+    );
+  }
+}

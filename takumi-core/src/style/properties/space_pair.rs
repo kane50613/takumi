@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, Overflow,
-  ParseMode, ParseResult, SizingContext, ToCss,
+  AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, NonNegative,
+  Overflow, ParseMode, ParseResult, SizingContext, ToCss,
 };
 use cssparser::Parser;
 
@@ -106,6 +106,20 @@ impl<T: ToCss> ToCss for SpacePair<T> {
     self.x.to_css(dest)?;
     dest.write_str(" ")?;
     self.y.to_css(dest)
+  }
+}
+
+impl<T: NonNegative> NonNegative for SpacePair<T> {
+  fn non_negative(self) -> Option<Self> {
+    Some(Self::from_pair(
+      self.x.non_negative()?,
+      self.y.non_negative()?,
+    ))
+  }
+
+  fn clamp_interpolated(&mut self) {
+    self.x.clamp_interpolated();
+    self.y.clamp_interpolated();
   }
 }
 

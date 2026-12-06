@@ -6,8 +6,8 @@ use cssparser::{
 
 use crate::style::{
   AbsoluteColor, Animatable, AspectRatio, FlexDirection, FromCss, FromCssStr, Length, MakeComputed,
-  ParseMode, ParseResult, Size, SizingContext, ToCss, discrete, merge_token_lists,
-  merged_token_len,
+  NonNegative, ParseMode, ParseResult, Size, SizingContext, ToCss, ValueError, discrete,
+  merge_token_lists, merged_token_len,
   tw::{Namespace, TailwindPropertyParser},
   unexpected_token,
 };
@@ -101,7 +101,10 @@ impl<'i> FromCss<'i> for FlexBasis {
       return Ok(Self::Content);
     }
 
-    Size::from_css_in(input, mode).map(Self::Size)
+    Size::from_css_in(input, mode)?
+      .non_negative()
+      .map(Self::Size)
+      .ok_or_else(|| ValueError::invalid("a negative flex basis is invalid"))
   }
 }
 
