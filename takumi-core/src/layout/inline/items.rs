@@ -6,8 +6,11 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use super::{
-  decorations::BoxFont, inline_item::InlineItemType, inline_node_data::InlineNodeData,
-  metrics::InlineBoxKind, outline::InlineOutline,
+  decorations::BoxFont,
+  inline_item::InlineItemType,
+  inline_node_data::InlineNodeData,
+  metrics::{InlineBoxKind, VisualInlineBox},
+  outline::InlineOutline,
 };
 use crate::{
   context::BoxId,
@@ -356,6 +359,29 @@ impl InlineBoxItem<'_> {
     Size {
       width: self.paint_width,
       height: self.paint_height,
+    }
+  }
+}
+
+impl InlineBoxItem<'_> {
+  /// The box's border box, its margin box where `positioned` places it among the lines of the
+  /// container laid out at `container`, in the container's border box.
+  pub(crate) fn placed_border_box(
+    &self,
+    positioned: &VisualInlineBox,
+    container: ComputedLayout,
+  ) -> ComputedLayout {
+    // The line advances by the margin box, but the box itself is its border box inside it, as
+    // Blink's `LogicalLineBuilder::PlaceAtomicInline` places the fragment past its start margin.
+    let location = container.content_box_offset()
+      + Point {
+        x: positioned.x + self.margin.left,
+        y: positioned.y + self.margin.top,
+      };
+
+    ComputedLayout {
+      location,
+      ..ComputedLayout::from(self)
     }
   }
 }

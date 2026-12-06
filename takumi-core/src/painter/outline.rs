@@ -10,7 +10,7 @@ use crate::{
   layout::{
     border::BorderProperties,
     decoration::OutlineGeometry,
-    inline::{OutlineIsland, RightAngleContour},
+    inline::{ElementOutlineRects, RightAngleContour, RightAnglePath},
   },
   style::{Affine, BorderStyle, Color, FillRule, Sides, SpacePair},
 };
@@ -49,8 +49,8 @@ impl BoxPainter<'_> {
   }
 }
 
-impl OutlineIsland {
-  /// Paints the island's outline, as Blink's `PaintSingleRectOutline` or `ComplexOutlinePainter`.
+impl ElementOutlineRects {
+  /// Paints the element's outline, as Blink's `PaintSingleRectOutline` or `ComplexOutlinePainter`.
   pub fn paint(&self, origin: Point<f32>, device: &mut dyn PaintDevice) {
     let outline = self.outline();
     let (width, offset) = outline.painted();
@@ -101,8 +101,8 @@ impl OutlineIsland {
 /// Blink's `ComplexOutlinePainter`, for an outline around several rects. Follows Blink under the
 /// notice in LICENSE-CHROMIUM.
 struct ComplexOutline {
-  /// The contour of the outline's outer edge.
-  outer: RightAngleContour,
+  /// The contours of the outline's outer edge.
+  outer: RightAnglePath,
   width: f32,
   offset: f32,
   style: BorderStyle,
@@ -113,7 +113,7 @@ struct ComplexOutline {
 
 impl ComplexOutline {
   fn new(
-    outer: RightAngleContour,
+    outer: RightAnglePath,
     width: f32,
     offset: f32,
     style: BorderStyle,
@@ -154,12 +154,16 @@ impl ComplexOutline {
     border.radius
   }
 
-  /// `contour` as a path, its corners rounded, when the element has radii, by the radii grown to
-  /// `convex` on its convex corners and to `concave` on its concave ones.
-  fn path(&self, contour: &RightAngleContour, convex: f32, concave: f32) -> Vec<PathCommand> {
-    match self.radius {
-      Some(radius) => contour.rounded(self.radii(radius, convex), self.radii(radius, concave)),
-      None => contour.path(),
+  /// `path` as a path, its corners rounded, when the element has radii, by the radii grown to
+  /// `convex` on its convex corners and to `concave` on its concave ones. A path shrunk to nothing
+  /// draws nothing.
+  fn path(&self, path: Option<&RightAnglePath>, convex: f32, concave: f32) -> Vec<PathCommand> {
+    match (path, self.radius) {
+      (None, _) => Vec::new(),
+      (Some(path), Some(radius)) => {
+        path.rounded(self.radii(radius, convex), self.radii(radius, concave))
+      }
+      (Some(path), None) => path.path(),
     }
   }
 
@@ -195,7 +199,7 @@ impl ComplexOutline {
 
   /// Blink's `CenterPath`: the contour down the outline's middle, a pixel nearer the outer edge
   /// when `prefer_outer` and the width is odd.
-  fn center(&self, prefer_outer: bool) -> (RightAngleContour, f32) {
+  fn center(&self, prefer_outer: bool) -> (Option<RightAnglePath>, f32) {
     let width = self.width as i32;
     let from_inner = if prefer_outer {
       width / 2
@@ -240,12 +244,15 @@ impl ComplexOutline {
 
     device.push_clip(
       &FillShape::Path {
-        commands: self.path(&self.outer, self.width, 0.0),
+        commands: self.path(Some(&self.outer), self.width, 0.0),
         rule: FillRule::NonZero,
       },
       at,
     );
-    device.push_clip(&self.clip_out(self.path(&inner, 0.0, self.width)), at);
+    device.push_clip(
+      &self.clip_out(self.path(inner.as_ref(), 0.0, self.width)),
+      at,
+    );
 
     match self.style {
       BorderStyle::Double => {
@@ -255,14 +262,14 @@ impl ComplexOutline {
 
         device.fill_shape(
           &FillShape::Path {
-            commands: self.path(&inner_third, third, self.width - third),
+            commands: self.path(inner_third.as_ref(), third, self.width - third),
             rule: FillRule::NonZero,
           },
           color,
           at,
         );
         device.push_clip(
-          &self.clip_out(self.path(&outer_third, self.width - third, third)),
+          &self.clip_out(self.path(outer_third.as_ref(), self.width - third, third)),
           at,
         );
         self.fill_bounds(color, at, device);
@@ -276,7 +283,7 @@ impl ComplexOutline {
         self.paint_inset_or_outset(groove, color, at, device);
         device.push_clip(
           &FillShape::Path {
-            commands: self.path(&center, from_inner, from_inner),
+            commands: self.path(center.as_ref(), from_inner, from_inner),
             rule: FillRule::NonZero,
           },
           at,
@@ -290,7 +297,7 @@ impl ComplexOutline {
 
           device.push_clip(
             &FillShape::Path {
-              commands: self.path(&center, from_inner, from_inner),
+              commands: self.path(center.as_ref(), from_inner, from_inner),
               rule: FillRule::NonZero,
             },
             at,
@@ -323,7 +330,7 @@ impl ComplexOutline {
     let (center, from_inner) = self.center(false);
 
     if self.radius.is_some() {
-      let path = self.path(&center, from_inner, from_inner);
+      let path = self.path(center.as_ref(), from_inner, from_inner);
       let length = path_length(&path).trunc();
 
       device.stroke_shape(
@@ -341,7 +348,11 @@ impl ComplexOutline {
       return;
     }
 
-    for (start, end) in center.lines() {
+    for (start, end) in center
+      .iter()
+      .flat_map(RightAnglePath::contours)
+      .flat_map(RightAngleContour::lines)
+    {
       self
         .straight_edge(start, end, thickness, self.style, color)
         .paint(at, device);
@@ -371,45 +382,57 @@ impl ComplexOutline {
   ) {
     let thickness = self.stroke_width(true);
     let (center, from_inner) = self.center(false);
-    let rounded_edges = self.radius.map(|radius| {
+    // Blink's `RoundedEdgePathIterator` hands out the centre's edges one after another, across
+    // its contours, as the outer path's lines ask for them.
+    let mut rounded_edges = self.radius.map(|radius| {
       let radii = self.radii(radius, from_inner);
 
-      center.rounded_edges(radii, radii, ((self.width as i32 + 1) / 2) as f32)
+      center
+        .iter()
+        .flat_map(RightAnglePath::contours)
+        .flat_map(move |contour| {
+          contour.rounded_edges(radii, radii, ((self.width as i32 + 1) / 2) as f32)
+        })
     });
-    let lines: Vec<_> = if rounded_edges.is_some() {
-      self.outer.lines().collect()
+    let contours = if rounded_edges.is_some() {
+      Some(&self.outer)
     } else {
-      center.lines().collect()
+      center.as_ref()
     };
-    let count = lines.len();
 
-    for (index, &(start, end)) in lines.iter().enumerate() {
-      let is_top_or_left = start.x < end.x || start.y > end.y;
+    for contour in contours.iter().flat_map(|path| path.contours()) {
+      let lines: Vec<_> = contour.lines().collect();
+      let count = lines.len();
 
-      if is_top_or_left != top_left {
-        continue;
-      }
+      for (index, &(start, end)) in lines.iter().enumerate() {
+        let rounded_edge = rounded_edges.as_mut().map(Iterator::next);
+        let is_top_or_left = start.x < end.x || start.y > end.y;
 
-      let previous = lines[(index + count - 1) % count].0;
-      let next = lines[(index + 1) % count].1;
-
-      device.push_aliased_clip(&self.miter_clip(previous, start, end, next), at);
-      match &rounded_edges {
-        Some(edges) => device.stroke_shape(
-          &FillShape::Path {
-            commands: edges[index].clone(),
-            rule: FillRule::NonZero,
-          },
-          &StrokeStyle::border(color, thickness, None),
-          at,
-        ),
-        None => {
-          self
-            .straight_edge(start, end, thickness, BorderStyle::Solid, color)
-            .paint(at, device);
+        if is_top_or_left != top_left {
+          continue;
         }
+
+        let previous = lines[(index + count - 1) % count].0;
+        let next = lines[(index + 1) % count].1;
+
+        device.push_aliased_clip(&self.miter_clip(previous, start, end, next), at);
+        match rounded_edge {
+          Some(edge) => device.stroke_shape(
+            &FillShape::Path {
+              commands: edge.unwrap_or_default(),
+              rule: FillRule::NonZero,
+            },
+            &StrokeStyle::border(color, thickness, None),
+            at,
+          ),
+          None => {
+            self
+              .straight_edge(start, end, thickness, BorderStyle::Solid, color)
+              .paint(at, device);
+          }
+        }
+        device.pop_clip();
       }
-      device.pop_clip();
     }
   }
 

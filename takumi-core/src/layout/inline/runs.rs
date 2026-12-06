@@ -295,7 +295,8 @@ pub struct InlineRunLayout<'c> {
   pub runs: Vec<PositionedInlineRun>,
   /// In-flow and out-of-flow inline boxes, positioned, sorted by id.
   pub inline_boxes: Vec<VisualInlineBox>,
-  /// Outlined spans' line fragments, sorted by span then line.
+  /// The outline rects of outlined spans, grouped by span, each line fragment followed by the boxes
+  /// inside it.
   pub outline_rects: Vec<InlineOutlineRect>,
   /// Inline-span background fragments, in paint order (outer spans first).
   pub background_fragments: Vec<InlineBackgroundFragment<'c>>,

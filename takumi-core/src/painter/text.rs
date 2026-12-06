@@ -13,8 +13,9 @@ use crate::{
   geometry::{ComputedLayout, Point, Size},
   layout::{
     inline::{
-      DecorationLine, DecorationLink, FragmentBackground, InlineBackgroundFragment,
-      InlineOutlineRect, InlineRunLayout, OutlineIsland, PositionedInlineRun, ProcessedInlineSpan,
+      DecorationLine, DecorationLink, ElementOutlineRects, FragmentBackground,
+      InlineBackgroundFragment, InlineOutlineRect, InlineRunLayout, PositionedInlineRun,
+      ProcessedInlineSpan,
     },
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
     tree::RenderNode,
@@ -333,7 +334,7 @@ impl InlineLines<'_> {
     Self::paint_runs(&self.outline_rects, &runs, frame, device);
   }
 
-  /// Paints `runs`' shadows, then their glyphs, then the outline islands of `outline_rects`.
+  /// Paints `runs`' shadows, then their glyphs, then the outline of each element among `outline_rects`.
   fn paint_runs(
     outline_rects: &[InlineOutlineRect],
     runs: &[PaintedRun],
@@ -384,8 +385,8 @@ impl InlineLines<'_> {
       painted.paint(GlyphFill::Text, frame, RunPass::Proper, device);
     }
 
-    for island in OutlineIsland::of(outline_rects) {
-      island.paint(frame.origin, device);
+    for element in ElementOutlineRects::of(outline_rects) {
+      element.paint(frame.origin, device);
     }
   }
 }
