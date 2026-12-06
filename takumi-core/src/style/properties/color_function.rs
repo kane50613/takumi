@@ -549,7 +549,7 @@ impl RelativeColorValue {
   /// Blink's `ResolveColorValueImpl` for a `CSSRelativeColorValue`.
   pub(crate) fn resolve_color_value(&self, color_scheme: ColorScheme) -> ColorInput {
     let relative_color = Self {
-      origin_color: self.origin_color.resolve_color_value(color_scheme),
+      origin_color: self.origin_color.resolve_color_value_impl(color_scheme),
       ..self.clone()
     };
 

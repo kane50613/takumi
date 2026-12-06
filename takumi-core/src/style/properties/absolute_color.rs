@@ -339,7 +339,7 @@ impl AbsoluteColor {
   }
 
   /// Blink's `Color::ConvertToColorSpace`.
-  fn convert(&mut self, destination: ColorSpace, resolve_missing_components: bool) {
+  pub(crate) fn convert(&mut self, destination: ColorSpace, resolve_missing_components: bool) {
     if self.color_space == destination {
       return;
     }

@@ -427,8 +427,30 @@ impl ColorInput {
   }
 
   /// Blink's `ResolveColorValue`: the computed value in `color_scheme`, a colour unless it depends
-  /// on `currentColor`.
+  /// on `currentColor`. A `color-mix()` or relative colour that resolves to a legacy colour
+  /// computes to sRGB.
   pub(crate) fn resolve_color_value(&self, color_scheme: ColorScheme) -> Self {
+    if let ColorInput::LightDark(pair) = self {
+      return pair.resolve(color_scheme).resolve_color_value(color_scheme);
+    }
+
+    let mut result = self.resolve_color_value_impl(color_scheme);
+
+    if let ColorInput::Value(color) = &mut result
+      && self.is_unresolved_color_function()
+      && color.is_legacy()
+    {
+      // Missing components carry forward only from `rgb()`, whose components are analogous.
+      let resolve_missing_components = color.color_space() != ColorSpace::SrgbLegacy;
+
+      color.convert(ColorSpace::Srgb, resolve_missing_components);
+    }
+
+    result
+  }
+
+  /// Blink's `ResolveColorValueImpl`: the computed value of a colour at any depth.
+  pub(crate) fn resolve_color_value_impl(&self, color_scheme: ColorScheme) -> Self {
     match self {
       ColorInput::CurrentColor => ColorInput::CurrentColor,
       ColorInput::Value(color) => {
@@ -440,7 +462,9 @@ impl ColorInput {
       ColorInput::System(system_color) => {
         ColorInput::Value(system_color.color(color_scheme).into())
       }
-      ColorInput::LightDark(pair) => pair.resolve(color_scheme).resolve_color_value(color_scheme),
+      ColorInput::LightDark(pair) => pair
+        .resolve(color_scheme)
+        .resolve_color_value_impl(color_scheme),
       ColorInput::ColorMix(color_mix) => color_mix.resolve_color_value(color_scheme),
       ColorInput::RelativeColor(relative_color) => relative_color.resolve_color_value(color_scheme),
     }
@@ -452,7 +476,8 @@ impl ColorInput {
     *self == ColorInput::CurrentColor || self.is_unresolved_color_function()
   }
 
-  /// Blink's `StyleColor::IsUnresolvedColorFunction`, for a computed value.
+  /// Blink's `StyleColor::IsUnresolvedColorFunction` for a computed value, and
+  /// `ShouldConvertLegacyColorSpaceToSRGB` for a specified one.
   pub(crate) fn is_unresolved_color_function(&self) -> bool {
     matches!(self, ColorInput::ColorMix(_) | ColorInput::RelativeColor(_))
   }
@@ -1087,8 +1112,8 @@ impl ColorMixValue {
   /// Blink's `ResolveColorValueImpl` for a `CSSColorMixValue`.
   fn resolve_color_value(&self, color_scheme: ColorScheme) -> ColorInput {
     let color_mix = Self {
-      color1: self.color1.resolve_color_value(color_scheme),
-      color2: self.color2.resolve_color_value(color_scheme),
+      color1: self.color1.resolve_color_value_impl(color_scheme),
+      color2: self.color2.resolve_color_value_impl(color_scheme),
       percentage1: self.percentage1,
       percentage2: self.percentage2,
       interpolation: self.interpolation,
@@ -1630,6 +1655,55 @@ mod tests {
   }
 
   #[test]
+  fn animating_a_colour_function_of_legacy_colours_interpolates_in_oklab() {
+    // The expected values are Chrome's `getComputedStyle` halfway through the animation.
+    for from in [
+      "rgb(from red r g b)",
+      "color-mix(in hsl, red, red)",
+      "light-dark(rgb(from red r g b), red)",
+    ] {
+      let (Ok(from), Ok(to)) = (
+        ColorInput::from_css_str(from),
+        ColorInput::from_css_str("blue"),
+      ) else {
+        panic!("{from} did not parse");
+      };
+      let mut result = ColorInput::default();
+
+      result.interpolate(&from, &to, 0.5, &sizing(), Color::black().into());
+
+      assert_eq!(
+        result.to_css_string(),
+        "oklab(0.539974 0.0962087 -0.0928316)",
+        "{from:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_colour_function_computing_to_a_legacy_colour_computes_to_srgb() {
+    // The expected values are Chrome's `getComputedStyle`.
+    for (css, expected) in [
+      ("rgb(from #336699 r g b)", "color(srgb 0.2 0.4 0.6)"),
+      ("color-mix(in hsl, red, blue)", "color(srgb 1 0 1)"),
+      ("color-mix(in hwb, red 30%, blue)", "color(srgb 0.6 0 1)"),
+      (
+        "color-mix(in srgb, rgb(from red r g b), blue)",
+        "color(srgb 0.5 0 0.5)",
+      ),
+      ("hsl(from rgb(from red r g b) h s l)", "color(srgb 1 0 0)"),
+      ("light-dark(rgb(from red r g b), blue)", "color(srgb 1 0 0)"),
+      ("hwb(from red h w b)", "color(srgb 1 0 0)"),
+      ("rgb(from red r g b / 0.5)", "color(srgb 1 0 0 / 0.5)"),
+      ("hsl(from red none s l)", "hsl(none 100% 50%)"),
+      ("rgb(from red none g b)", "color(srgb none 0 0)"),
+      ("hsl(120 50% 50%)", "rgb(64, 191, 64)"),
+    ] {
+      assert_eq!(computed_style(css).as_deref(), Some(expected), "{css}");
+    }
+  }
+
+  #[test]
   fn animating_a_transparent_colour_premultiplies() {
     let mut result = ColorInput::default();
 
@@ -2024,8 +2098,8 @@ mod tests {
   #[test]
   fn test_parse_relative_rgb_keywords_only_scales_to_255() {
     assert_eq!(
-      computed("rgb(from #336699 r g b)"),
-      computed("rgb(51 102 153)"),
+      painted("rgb(from #336699 r g b)"),
+      painted("rgb(51 102 153)"),
     );
   }
 
@@ -2079,16 +2153,9 @@ mod tests {
     );
   }
 
-  /// `css` computed and serialized, a relative colour in legacy sRGB converted to sRGB as Blink's
-  /// top-level `ResolveColorValue` converts it for `getComputedStyle`.
+  /// `css` computed in the light color scheme and serialized, as `getComputedStyle` gives it.
   fn computed_style(css: &str) -> Option<String> {
-    computed(css).map(|color| match color {
-      ColorInput::Value(mut color) if color.is_legacy() && css.contains("from ") => {
-        color.convert_to(ColorSpace::Srgb);
-        color.to_css_string()
-      }
-      color => color.to_css_string(),
-    })
+    computed(css).map(|color| color.to_css_string())
   }
 
   // Chrome serializes both as `rgba(255, 0, 0, 0)`, specified and computed.
