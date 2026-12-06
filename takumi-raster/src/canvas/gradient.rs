@@ -16,18 +16,19 @@ use crate::{
 };
 
 /// A CSS gradient over a tile of whole pixels: its shader, or the solid color a degenerate gradient
-/// paints.
-///
-/// Approximate: it dithers on the tile's pixel grid, where Chrome dithers a tile it draws once on
-/// the device's, so the pattern can shift by the tile's offset.
+/// paints, shaded and dithered on the device pixels the tile lands on.
 pub(crate) struct GradientTile {
   size: Size<u32>,
+  /// The device pixel the tile's top-left pixel lands on.
+  origin: Point<i32>,
   shader: Shader<'static>,
 }
 
 /// A gradient tile's rows over columns `x_start..x_start + width`.
 pub(crate) struct GradientRows<'a> {
   shader: &'a Shader<'static>,
+  /// The device pixel the tile's top-left pixel lands on.
+  origin: Point<i32>,
   x_start: u32,
   repeat: RowRepeat,
 }
@@ -44,10 +45,12 @@ enum RowRepeat {
 
 impl GradientTile {
   /// `image`'s gradient over a tile of `size`, stretched over the whole pixels that cover it as
-  /// Skia's picture shader rasterizes a recorded tile. `None` for an image that is not a gradient.
+  /// Skia's picture shader rasterizes a recorded tile, with its top-left pixel on device pixel
+  /// `origin`. `None` for an image that is not a gradient.
   pub(crate) fn new(
     image: &BackgroundImage,
     size: Size<f32>,
+    origin: Point<i32>,
     context: &RenderContext,
   ) -> Option<Self> {
     let pixels = Size::new(size.width.ceil() as u32, size.height.ceil() as u32);
@@ -58,10 +61,11 @@ impl GradientTile {
         1.0
       }
     };
-    let transform = Affine::scale(
-      scale(pixels.width, size.width),
-      scale(pixels.height, size.height),
-    );
+    let transform = Affine::translation(origin.x as f32, origin.y as f32)
+      * Affine::scale(
+        scale(pixels.width, size.width),
+        scale(pixels.height, size.height),
+      );
     let gradient = match image {
       BackgroundImage::Linear(gradient) => Gradient::css_linear(gradient, size, transform, context),
       BackgroundImage::Radial(gradient) => Gradient::css_radial(gradient, size, transform, context),
@@ -71,6 +75,7 @@ impl GradientTile {
 
     Some(Self {
       size: pixels,
+      origin,
       shader: match gradient {
         Ok(gradient) => Shader::Gradient(gradient),
         Err(color) => Shader::Solid(color.unwrap_or([0; 4])),
@@ -89,7 +94,11 @@ impl GradientTile {
   pub(crate) fn get_pixel(&self, x: u32, y: u32) -> [u8; 4] {
     let mut pixel = [[0; 4]];
 
-    self.shader.shade_row(x as i32, y as i32, &mut pixel);
+    self.shader.shade_row(
+      self.origin.x + x as i32,
+      self.origin.y + y as i32,
+      &mut pixel,
+    );
     pixel[0]
   }
 
@@ -101,7 +110,11 @@ impl GradientTile {
         let mut rows = vec![[0; 4]; period * width];
 
         for (y, row) in rows.chunks_exact_mut(width.max(1)).enumerate() {
-          self.shader.shade_row(x_start as i32, y as i32, row);
+          self.shader.shade_row(
+            self.origin.x + x_start as i32,
+            self.origin.y + y as i32,
+            row,
+          );
         }
         RowRepeat::Rows { period, rows }
       }
@@ -111,6 +124,7 @@ impl GradientTile {
 
     GradientRows {
       shader: &self.shader,
+      origin: self.origin,
       x_start,
       repeat,
     }
@@ -148,11 +162,13 @@ impl GradientTile {
 impl GradientRows<'_> {
   /// Fills `out` with row `y` from column `x_start + offset` on.
   pub(crate) fn fill(&self, y: u32, offset: usize, out: &mut [[u8; 4]]) {
-    let x = self.x_start as i32 + offset as i32;
+    let x = self.origin.x + self.x_start as i32 + offset as i32;
+    let device_y = self.origin.y + y as i32;
 
     match &self.repeat {
       RowRepeat::Rows { period, rows } => {
         let width = rows.len() / period;
+        // The cached rows start at the tile's top, on device row `origin.y`.
         let row = &rows[y as usize % period * width..][..width];
 
         out.copy_from_slice(&row[offset..offset + out.len()]);
@@ -160,12 +176,12 @@ impl GradientRows<'_> {
       RowRepeat::Pixels { period } => {
         let shaded = (*period).min(out.len());
 
-        self.shader.shade_row(x, y as i32, &mut out[..shaded]);
+        self.shader.shade_row(x, device_y, &mut out[..shaded]);
         for index in shaded..out.len() {
           out[index] = out[index - period];
         }
       }
-      RowRepeat::None => self.shader.shade_row(x, y as i32, out),
+      RowRepeat::None => self.shader.shade_row(x, device_y, out),
     }
   }
 }
@@ -213,11 +229,16 @@ mod tests {
   }
 
   fn tile(css: &str, size: Size<u32>, dither: bool) -> GradientTile {
+    placed_tile(css, size, Point::default(), dither)
+  }
+
+  fn placed_tile(css: &str, size: Size<u32>, origin: Point<i32>, dither: bool) -> GradientTile {
     let image = BackgroundImage::from_css_str(css).unwrap();
 
     GradientTile::new(
       &image,
       Size::new(size.width as f32, size.height as f32),
+      origin,
       &context(size, dither),
     )
     .unwrap()
@@ -475,6 +496,23 @@ mod tests {
     assert_eq!(plain[..64], plain[64..128]);
     assert_ne!(dithered[..64], dithered[64..128]);
     assert_eq!(dithered[..64], dithered[8 * 64..9 * 64]);
+  }
+
+  /// A horizontal gradient's colors stay the same down each column, so only the dither tells the
+  /// rows apart: a tile three device rows down starts on the pattern's fourth row.
+  #[test]
+  fn dithering_follows_the_device_pixels() {
+    let size = Size::new(64, 16);
+    let css = "linear-gradient(to right, #101010, #131313)";
+    let at_top = tile_pixels(&tile(css, size, true));
+    let lower = tile_pixels(&placed_tile(css, size, Point::new(0, 3), true));
+
+    assert_ne!(at_top[..64], at_top[3 * 64..4 * 64]);
+    assert_eq!(lower[..64], at_top[3 * 64..4 * 64]);
+    assert_eq!(
+      lower[..64],
+      tile_pixels(&placed_tile(css, size, Point::new(0, 11), true))[..64]
+    );
   }
 
   /// The overlay, masked or not, against blending each pixel on its own.

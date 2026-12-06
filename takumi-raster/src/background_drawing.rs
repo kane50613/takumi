@@ -127,6 +127,18 @@ pub(crate) fn whole_pixel(value: f32) -> Option<f32> {
   ((value - rounded).abs() < 1e-3).then_some(rounded)
 }
 
+/// The device pixel `transform` moves the origin onto, when it is a translation by whole pixels.
+fn device_pixel(transform: Affine) -> Option<Point<i32>> {
+  if !transform.only_translation() {
+    return None;
+  }
+
+  Some(Point::new(
+    whole_pixel(transform.x)? as i32,
+    whole_pixel(transform.y)? as i32,
+  ))
+}
+
 fn should_rasterize_repeated_tile(
   tile: &BackgroundTile,
   xs: &SmallVec<[f32; 1]>,
@@ -545,19 +557,25 @@ impl BackgroundTile {
 }
 
 /// Builds one tile of a background layer over `tile_w` by `tile_h` pixels, of an image rendered at
-/// `image_size`.
+/// `image_size`, with its top-left pixel on device pixel `origin`.
 pub(crate) fn render_tile(
   image: &BackgroundImage,
   #[cfg_attr(not(feature = "svg"), allow(unused_variables))] image_size: Size<f32>,
   tile_w: u32,
   tile_h: u32,
+  origin: Point<i32>,
   context: &RenderContext,
 ) -> Result<Option<BackgroundTile>> {
   Ok(match image {
     BackgroundImage::None => None,
     BackgroundImage::Linear(_) | BackgroundImage::Radial(_) | BackgroundImage::Conic(_) => {
-      GradientTile::new(image, Size::new(tile_w as f32, tile_h as f32), context)
-        .map(BackgroundTile::Gradient)
+      GradientTile::new(
+        image,
+        Size::new(tile_w as f32, tile_h as f32),
+        origin,
+        context,
+      )
+      .map(BackgroundTile::Gradient)
     }
     BackgroundImage::Url(url) => {
       let Ok(source) = resolve_image(url, context) else {
@@ -633,17 +651,24 @@ pub(crate) fn tile_layers(
       continue;
     }
 
+    let (xs, ys) = tiling.origins();
+    // A tile drawn once shades on the device's pixels, and a repeated one on its own, as Skia's
+    // picture shader rasterizes it.
+    let origin = match (xs.as_slice(), ys.as_slice()) {
+      (&[x], &[y]) => device_pixel(context.transform * Affine::translation(x, y)),
+      _ => None,
+    };
     let Some(tile) = render_tile(
       layer.image,
       tiling.image_size,
       tiling.tile.width as u32,
       tiling.tile.height as u32,
+      origin.unwrap_or_default(),
       context,
     )?
     else {
       continue;
     };
-    let (xs, ys) = tiling.origins();
     let tile = if should_rasterize_repeated_tile(&tile, &xs, &ys) {
       rasterize_tile(tile)?
     } else {
@@ -706,7 +731,7 @@ fn rasterize_pattern(
   let Some(len) = checked_area(width, height, 4) else {
     return Ok(None);
   };
-  let content = match GradientTile::new(image, tiling.tile, context) {
+  let content = match GradientTile::new(image, tiling.tile, Point::default(), context) {
     Some(gradient) => rasterize_tile(BackgroundTile::Gradient(gradient))?,
     None => {
       let Some(tile) = render_tile(
@@ -714,6 +739,7 @@ fn rasterize_pattern(
         tiling.image_size,
         tiling.tile.width.ceil() as u32,
         tiling.tile.height.ceil() as u32,
+        Point::default(),
         context,
       )?
       else {
