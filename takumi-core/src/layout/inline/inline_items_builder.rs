@@ -93,17 +93,14 @@ impl<'c> BoxInfo<'c> {
 impl RenderNode {
   /// Whether this inline box paints, offsets, or contains something of its own, so it needs a
   /// fragment whatever it holds, as Blink's `LayoutInline::ComputeInitialShouldCreateBoxFragment`
-  /// decides for the properties takumi has.
+  /// decides for the properties takumi has. Containment does not apply to an inline box.
   fn needs_own_box_fragment(&self) -> bool {
-    let style = &self.context.style;
-
-    self.has_box_decoration_background()
+    self.context.style.paints_inline_layer()
+      || self.contains_absolute_as_inline()
+      || self.has_box_decoration_background()
       || self.may_have_padding()
       || self.may_have_margin()
       || InlineOutline::of(&self.context).is_some()
-      || style.base_data.position.is_positioned()
-      || style.creates_stacking_context(false)
-      || style.contains_fixed_descendants()
   }
 
   /// Blink's `MayHaveMargin`.
