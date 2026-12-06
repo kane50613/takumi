@@ -16,8 +16,6 @@
   </g>
   <g transform="matrix(2 0 0 2 20 20)">
   </g>
-  <g transform="matrix(2 0 0 2 20 20)">
-  </g>
   <g transform="matrix(2 0 0 2 180 20)">
     <rect x="0" y="0" width="60" height="40" fill="#fff"/>
     <clipPath id="cp2">
@@ -31,8 +29,6 @@
         <path d="M-22-22h104v84h-104v-84Zm24 24h56v36h-56v-36Z" fill="#dc2626" fill-rule="evenodd"/>
       </g>
     </g>
-  </g>
-  <g transform="matrix(2 0 0 2 180 20)">
   </g>
   <g transform="matrix(2 0 0 2 180 20)">
   </g>
@@ -56,8 +52,6 @@
       <use href="#g2" x="14.83" y="16"/>
       <use href="#g3" x="24.03" y="16"/>
     </g>
-  </g>
-  <g transform="matrix(1.5 0 0 3 340 20)">
   </g>
   <clipPath id="cp5">
     <path d="M-1000000-1000000H1000000V1000000H-1000000ZM21 151h58v38h-58v-38Z" clip-rule="evenodd"/>
@@ -84,8 +78,6 @@
       </g>
     </g>
     <rect x="0" y="0" width="60" height="40" fill="#fff"/>
-  </g>
-  <g transform="matrix(1.299 .75 -.75 1.299 180 150)">
   </g>
   <g transform="matrix(1.299 .75 -.75 1.299 180 150)">
   </g>

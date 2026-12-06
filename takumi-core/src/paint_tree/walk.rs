@@ -23,7 +23,7 @@ use crate::{
     node::{ImageData, ImageSourceInput},
     tree::RenderNode,
   },
-  paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
+  paint_chunk::{ChunkPart, ConversionContext, OutlineRange, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{
     BackgroundClipArea, BoxFrame, BoxPainter, CellBackground, FillShape, InlineLines, OverflowClip,
@@ -526,8 +526,59 @@ impl Walker {
     Some(id)
   }
 
-  /// Records a text node of the runs `inline` paints under the box `parent`, with the outlines,
-  /// and draws it.
+  /// Records the outlines in `range` of the elements in the inline `content` the box `node` paints
+  /// at `layout` as the outline of a node under the box `parent`, and draws it.
+  fn inline_outlines(
+    &mut self,
+    content: OwnContent<'_>,
+    (node, layout, range): (&RenderNode, ComputedLayout, OutlineRange),
+    transform: Affine,
+    parent: usize,
+  ) {
+    let font_style = content.font_style(&node.context);
+    let Some(outlines) = content.inline_outlines(&font_style, layout, range) else {
+      return;
+    };
+    let mut recorder = Recorder::new(transform);
+
+    outlines.paint(Point::ZERO, |_| true, &mut recorder);
+
+    let outline = recorder.finish();
+
+    if outline.is_empty() {
+      return;
+    }
+
+    let id = self.nodes.len();
+    let size = layout.size;
+
+    self.add(
+      PaintNode {
+        id,
+        parent: Some(parent),
+        element: self.nodes[parent].element.clone(),
+        transform: transform.to_cols_array(),
+        width: size.width,
+        height: size.height,
+        bounds: PaintRect::bounding(size.width, size.height, transform),
+        drawables: Vec::new(),
+        children: Vec::new(),
+        kind: NodeKind::Box {
+          content_box: PaintRect::sized(Point::ZERO, size),
+          outline,
+          effects: None,
+          overflow_clip: None,
+        },
+      },
+      None,
+    );
+    self.steps.push(PaintStep::Draw {
+      node: id,
+      part: DrawPart::Outline,
+    });
+  }
+
+  /// Records a text node of the runs `inline` paints under the box `parent`, and draws it.
   fn text_node(&mut self, inline: &InlineText<'_>, parent: usize) {
     let InlineText {
       block,
@@ -862,6 +913,24 @@ impl StepWriter<'_, '_> {
             drawables,
             [self.prefix, &chunk.node.path].concat(),
           );
+        }
+      }
+      ChunkPart::InlineOutlines(range) => {
+        let result = recorded(self.scene, chunk.node).map(|recorded| {
+          let Some((render_node, layout)) = recorded else {
+            return;
+          };
+
+          walker.inline_outlines(
+            OwnContent::of_paint(&self.scene.root, render_node, chunk.node),
+            (render_node, layout, range),
+            chunk.node.transform,
+            node,
+          );
+        });
+
+        if let Err(error) = result {
+          self.error.get_or_insert(error);
         }
       }
       ChunkPart::Outline => {

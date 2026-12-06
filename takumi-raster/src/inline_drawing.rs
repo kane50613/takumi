@@ -1,6 +1,7 @@
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Point},
   layout::inline_box::{ReplacedInlineBox, resolve_inline_box},
+  paint_chunk::OutlineRange,
 };
 
 use crate::{
@@ -78,6 +79,24 @@ pub(crate) fn draw_own_content(
     }
   }
   Ok(())
+}
+
+/// Draws the outlines in `range` of the elements in `content`, a node's inline content laid out
+/// at `layout`, in `context`.
+pub(crate) fn draw_inline_outlines(
+  (content, range): (OwnContent<'_>, OutlineRange),
+  context: &RenderContext,
+  canvas: &mut Canvas,
+  layout: Layout,
+) -> Result<()> {
+  let font_style = content.font_style(context);
+  let Some(outlines) = content.inline_outlines(&font_style, layout, range) else {
+    return Ok(());
+  };
+
+  CanvasDevice::paint(canvas, context, |device| {
+    outlines.paint(Point::ZERO, |_| true, device);
+  })
 }
 
 pub(crate) fn draw_inline_layout(

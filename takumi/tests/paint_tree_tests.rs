@@ -738,8 +738,8 @@ fn a_translucent_spans_outline_paints_inside_its_group() {
     .children
     .iter()
     .map(|&child| &document.nodes[child])
-    .find(|node| roles(node).contains(&Role::Outline))
-    .expect("the group's text, with the outline");
+    .find(|node| matches!(&node.kind, NodeKind::Box { outline, .. } if !outline.is_empty()))
+    .expect("the group's inline outlines");
   let position = |wanted: &PaintStep| {
     document
       .steps
@@ -749,7 +749,7 @@ fn a_translucent_spans_outline_paints_inside_its_group() {
   };
   let drawn = position(&PaintStep::Draw {
     node: outlined.id,
-    part: DrawPart::Drawables,
+    part: DrawPart::Outline,
   });
 
   assert!(position(&PaintStep::BeginGroup { node: group.id }) < drawn);

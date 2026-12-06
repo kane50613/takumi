@@ -125,6 +125,13 @@
     <use href="#g0" x="319.3" y="278"/>
   </g>
   <use href="#g2" x="332.14" y="278" fill="#0f172a"/>
+  <rect x="65" y="30" width="60" height="50" fill="#cbd5e1"/>
+  <rect x="243" y="30" width="40" height="44" fill="#cbd5e1"/>
+  <rect x="322" y="89" width="40" height="44" fill="#cbd5e1"/>
+  <rect x="24" y="142" width="30" height="30" fill="#cbd5e1"/>
+  <rect x="64" y="181" width="40" height="44" fill="#cbd5e1"/>
+  <rect x="168" y="181" width="40" height="44" fill="#cbd5e1"/>
+  <rect x="325" y="181" width="40" height="44" fill="#cbd5e1"/>
   <clipPath id="cp0">
     <path d="M21 89v-32h41v-30h66v30h49v32Z"/>
   </clipPath>
@@ -210,18 +217,9 @@
       <rect x="283" y="232" width="295" height="54" fill="#0d9488"/>
     </g>
   </g>
-  <rect x="65" y="30" width="60" height="50" fill="#cbd5e1"/>
-  <rect x="243" y="30" width="40" height="44" fill="#cbd5e1"/>
-  <rect x="322" y="89" width="40" height="44" fill="#cbd5e1"/>
-  <rect x="24" y="142" width="30" height="30" fill="#cbd5e1"/>
-  <rect x="64" y="181" width="40" height="44" fill="#cbd5e1"/>
-  <rect x="168" y="181" width="40" height="44" fill="#cbd5e1"/>
-  <rect x="325" y="181" width="40" height="44" fill="#cbd5e1"/>
   <rect x="90" y="248" width="40" height="44" fill="#cbd5e1"/>
   <g transform="matrix(.866 .5 -.5 .866 214.383 226.947)">
     <rect x="0" y="0" width="40" height="44" fill="#cbd5e1"/>
-  </g>
-  <g transform="matrix(.866 .5 -.5 .866 214.383 226.947)">
   </g>
   <g transform="matrix(.866 .5 -.5 .866 214.383 226.947)">
   </g>

@@ -17,7 +17,7 @@ pub use self::{
   background::{BackgroundClipArea, BoxBackground},
   border::BoxBorderPainter,
   content::{OwnContent, PaintedInline},
-  outline::PendingOutline,
+  outline::{InlineOutlines, PendingOutline},
   replaced::ReplacedContent,
   shadow::ShadowShape,
   snapped_box::SnappedBox,

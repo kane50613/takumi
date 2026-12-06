@@ -18,7 +18,7 @@ use super::{
   decorations::DecorationPlacement,
   items::{DecorationLink, InlineSpans, ProcessedInlineSpan},
   metrics::VisualInlineBox,
-  outline::InlineOutlineRect,
+  outline::{InlineOutlineRect, OutlineOrder},
   runs::{
     FaceKey, InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph,
     PositionedInlineRun, ShapedRun, slice_text_at_char_boundaries,
@@ -26,7 +26,7 @@ use super::{
   text_fit::LineScaleState,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxId, RenderContext},
   geometry::{ComputedLayout, Point, Size},
   layout::tree::RenderNode,
   resources::{font::FontError, glyph::ResolvedGlyphs},
@@ -64,6 +64,9 @@ pub struct FragmentItems {
   /// In-flow and out-of-flow inline boxes, sorted by id.
   inline_boxes: Vec<VisualInlineBox>,
   outline_rects: Vec<InlineOutlineRect>,
+  /// Each block-in-inline, with where the outline phase paints its outline among the
+  /// outline rects' elements.
+  block_in_inline_outlines: Vec<(BoxId, OutlineOrder)>,
   backgrounds: Vec<BackgroundItem>,
   layers: Vec<InlineLayerRect>,
 }
@@ -354,6 +357,7 @@ impl FragmentItems {
     self.glyphs.full.shrink_to_fit();
     self.inline_boxes.shrink_to_fit();
     self.outline_rects.shrink_to_fit();
+    self.block_in_inline_outlines.shrink_to_fit();
     self.backgrounds.shrink_to_fit();
     self.layers.shrink_to_fit();
   }
@@ -453,6 +457,25 @@ impl FragmentItems {
     sort_by_key(&mut baselines, |&baseline| baseline);
     baselines.dedup_by(|a, b| (*a - *b).abs() < 0.01);
     baselines
+  }
+
+  /// The outline rects of the outlined elements on these lines whose outlines the layer of the
+  /// span `layer` paints, or the block for `None`, grouped by element in the order Blink paints
+  /// them.
+  pub(crate) fn outline_rects_in(
+    &self,
+    layer: Option<usize>,
+  ) -> impl Iterator<Item = &InlineOutlineRect> {
+    self
+      .outline_rects
+      .iter()
+      .filter(move |rect| rect.layer == layer)
+  }
+
+  /// Each block-in-inline on these lines, with where Blink's outline phase paints its outline
+  /// among those of the outlined elements.
+  pub(crate) fn block_in_inline_outlines(&self) -> &[(BoxId, OutlineOrder)] {
+    &self.block_in_inline_outlines
   }
 
   /// The spans on these lines painting as layers of their own, in the order they open.
@@ -601,12 +624,6 @@ impl FragmentItems {
         Some(_) => Vec::new(),
         None => self.inline_boxes.clone(),
       },
-      outline_rects: self
-        .outline_rects
-        .iter()
-        .copied()
-        .filter(|rect| layer.is_none_or(|layer| rect.layer == Some(layer)))
-        .collect(),
       background_fragments,
       cache: context.cache().clone(),
     })

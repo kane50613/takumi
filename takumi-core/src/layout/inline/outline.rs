@@ -1,7 +1,7 @@
 //! Outlines of inline elements: the rects of each element's line fragments and the boxes inside
 //! them, and the right-angle path around their union.
 
-use std::{collections::VecDeque, ops::Range};
+use std::{cmp::Reverse, collections::VecDeque, ops::Range};
 
 use rustc_hash::FxHashMap;
 
@@ -10,11 +10,11 @@ use super::{
   inline_layout_algorithm::LineBoxFragment, items::InlineSpans, logical_line_item::LineFragment,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxId, RenderContext},
   geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
   layout::corner_shape::KAPPA,
   layout_unit::UnitRect,
-  sort_key::sort_by_key,
+  sort_key::{sort_by, sort_by_key},
   style::{Affine, BorderStyle, Color, Sides, SpacePair},
 };
 
@@ -90,6 +90,51 @@ pub struct InlineOutlineRect {
   pub(crate) outline: InlineOutline,
   /// The span whose layer paints the outline, none for the block's own content.
   pub(crate) layer: Option<usize>,
+  /// Where the outline phase paints the element's outline.
+  pub(crate) order: OutlineOrder,
+}
+
+/// Where Blink's outline phase reaches an item of an inline formatting context as
+/// `BoxFragmentPainter::PaintInlineItems` walks the lines: after the items before it, and after
+/// the items inside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OutlineOrder {
+  line: u32,
+  /// The index past the item's last descendant on its line.
+  end: u32,
+  start: Reverse<u32>,
+}
+
+impl OutlineOrder {
+  /// The item at `index` on line `line`, holding `count` items with itself.
+  fn new(line: usize, index: usize, count: usize) -> Self {
+    Self {
+      line: line as u32,
+      end: (index + count.max(1)) as u32,
+      start: Reverse(index as u32),
+    }
+  }
+
+  /// Each block-in-inline among `lines`, with where the outline phase paints its outline.
+  pub(super) fn of_block_in_inlines(lines: &[LineBoxFragment<'_, '_>]) -> Vec<(BoxId, Self)> {
+    lines
+      .iter()
+      .enumerate()
+      .flat_map(|(line_index, line)| {
+        line
+          .items
+          .children
+          .iter()
+          .enumerate()
+          .filter_map(move |(index, child)| match &child.layout_result {
+            Some(LineFragment::BlockInInline { node, .. }) => {
+              Some((node.context.box_id(), Self::new(line_index, index, 1)))
+            }
+            _ => None,
+          })
+      })
+      .collect()
+  }
 }
 
 /// An atomic inline or float, the item at `child_index` on line `line_index`, with the rect it adds
@@ -132,9 +177,9 @@ impl InlineBoxItem<'_> {
 
 impl InlineOutlineRect {
   /// The rects of every outlined span among `lines`, laid out in the content box at `content`,
-  /// grouped by span in source order, in the order Blink's
-  /// `PhysicalBoxFragment::AddOutlineRectsForInlineBox` collects them: each line fragment of the
-  /// span unless it has no size at all, then the items inside it through
+  /// grouped by span in the order Blink's outline phase paints them, each span's rects in the
+  /// order Blink's `PhysicalBoxFragment::AddOutlineRectsForInlineBox` collects them: each line
+  /// fragment of the span unless it has no size at all, then the items inside it through
   /// `AddOutlineRectsForCursor`. An atomic inline or float among them adds its rect, and a nested
   /// span, at its first fragment, adds the rects of every box inside it on any line, in source
   /// order, as `LayoutBoxModelObject::AddOutlineRectsForNormalChildren` walks them.
@@ -189,6 +234,7 @@ impl InlineOutlineRect {
       inside
     };
     let mut first_fragments: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
+    let mut paint_order: FxHashMap<usize, OutlineOrder> = FxHashMap::default();
     let mut rects: FxHashMap<usize, Vec<Self>> = FxHashMap::default();
 
     // An empty line has no block offset, so its fragments add no rect of their own, but the first
@@ -209,9 +255,18 @@ impl InlineOutlineRect {
         };
         let decoration = &link.decoration;
 
-        first_fragments
+        let first_fragment = *first_fragments
           .entry(decoration.id)
           .or_insert((line_index, child_index));
+
+        // Blink paints an element's outline from its first fragment.
+        if first_fragment == (line_index, child_index) {
+          paint_order.insert(
+            decoration.id,
+            OutlineOrder::new(line_index, child_index, child.children_count),
+          );
+        }
+        let order = paint_order[&decoration.id];
 
         let Some(outline) = decoration.outline.filter(|_| decoration.paints) else {
           continue;
@@ -235,6 +290,7 @@ impl InlineOutlineRect {
             rounded,
             outline,
             layer,
+            order,
           }
         };
         let unit_rect = |unit: UnitRect| {
@@ -296,7 +352,9 @@ impl InlineOutlineRect {
 
     let mut rects: Vec<(usize, Vec<Self>)> = rects.into_iter().collect();
 
-    sort_by_key(&mut rects, |(owner, _)| *owner);
+    sort_by(&mut rects, |(a, _), (b, _)| {
+      paint_order[a].cmp(&paint_order[b])
+    });
     rects.into_iter().flat_map(|(_, rects)| rects).collect()
   }
 

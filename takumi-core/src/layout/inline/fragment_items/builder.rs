@@ -24,7 +24,7 @@ use crate::{
       items::{DecorationLink, InlineSpans, ProcessedInlineSpan},
       logical_line_item::{LineFragment, LogicalLineItem},
       metrics::VisualInlineBox,
-      outline::{InlineOutlineRect, OutlineBox},
+      outline::{InlineOutlineRect, OutlineBox, OutlineOrder},
       runs::{PositionedGlyph, RunMetrics, ShapedRun, glyph_skips_ink},
       text_fit::LineScaleState,
       unpositioned_list_marker::UnpositionedListMarker,
@@ -97,6 +97,7 @@ impl FragmentItems {
       glyphs: GlyphStore::default(),
       inline_boxes: Vec::new(),
       outline_rects: Vec::new(),
+      block_in_inline_outlines: Vec::new(),
       backgrounds: Vec::new(),
       layers: Vec::new(),
     };
@@ -332,6 +333,8 @@ impl FragmentItems {
 
     items.backgrounds = backgrounds;
     items.outline_rects = outline_rects;
+    items.block_in_inline_outlines = OutlineOrder::of_block_in_inlines(lines);
+
     items.span_ink_reach = spans
       .spans
       .iter()

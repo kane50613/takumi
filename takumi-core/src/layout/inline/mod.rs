@@ -53,7 +53,7 @@ pub use self::{
   fragment_items::FragmentItems,
   items::{DecorationLink, InlineBoxItem, ProcessedInlineSpan},
   metrics::{InlineBoxKind, VisualInlineBox},
-  outline::InlineOutlineRect,
+  outline::{InlineOutlineRect, OutlineOrder},
   runs::{
     InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, PositionedInlineRun,
     RunMetrics, ShapedRun,

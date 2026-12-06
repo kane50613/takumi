@@ -11,7 +11,7 @@ use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
   DeferredOutline, Error, NodeMask, PlacedMask, RenderContext, Result, apply_filters_to_pixmap,
   draw_debug_border, draw_table_box_shell,
-  inline_drawing::draw_own_content,
+  inline_drawing::{draw_inline_outlines, draw_own_content},
   layout::tree::RenderNode,
   style::{Affine, BlendMode, Filter, SizingContext, expand_filter_bounds},
   within_pixmap_pixel_budget,
@@ -143,6 +143,12 @@ impl ScenePainter<'_, '_> {
         canvas,
         layout,
         chunk.node.transform,
+      ),
+      ChunkPart::InlineOutlines(range) => draw_inline_outlines(
+        (OwnContent::of_paint(root, node, chunk.node), range),
+        context,
+        canvas,
+        layout,
       ),
       ChunkPart::Outline => {
         DeferredOutline::of(context, layout).map_or(Ok(()), |outline| outline.paint(canvas))

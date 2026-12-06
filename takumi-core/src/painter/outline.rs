@@ -2,15 +2,15 @@
 //! [`OutlinePainter`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/outline_painter.cc).
 
 use super::{
-  BoxBorderPainter, BoxPainter, FillShape, LayerBounds, PaintDevice, PaintRole, StrokeStyle,
-  border::StyledLine,
+  BoxBorderPainter, BoxPainter, FillShape, LayerBounds, LineItem, PaintDevice, PaintRole,
+  StrokeStyle, border::StyledLine,
 };
 use crate::{
   geometry::{PathBuilder, PathCommand, Point, Size},
   layout::{
     border::BorderProperties,
     decoration::OutlineGeometry,
-    inline::{ElementOutlineRects, RightAngleContour, RightAnglePath},
+    inline::{ElementOutlineRects, InlineOutlineRect, RightAngleContour, RightAnglePath},
   },
   style::{Affine, BorderStyle, Color, FillRule, Sides, SpacePair},
 };
@@ -46,6 +46,52 @@ impl BoxPainter<'_> {
       outline: self.outline()?,
       origin: origin + self.snapped.offset(),
     })
+  }
+}
+
+/// The outlines of the elements in a box's inline content, which Blink paints in the box's outline
+/// phase, after every atomic inline among them.
+pub struct InlineOutlines {
+  rects: Vec<InlineOutlineRect>,
+  /// Where the block's border box sits in the box that paints them.
+  origin: Point<f32>,
+}
+
+impl InlineOutlines {
+  /// The outlines of `rects`, grouped by element in paint order, or `None` for no rect.
+  pub(crate) fn new(rects: Vec<InlineOutlineRect>, origin: Point<f32>) -> Option<Self> {
+    (!rects.is_empty()).then_some(Self { rects, origin })
+  }
+
+  /// Where the block's border box sits when the box painting the outlines is at `origin`.
+  pub fn block_origin(&self, origin: Point<f32>) -> Point<f32> {
+    origin + self.origin
+  }
+
+  /// Paints the outline of each element on the lines `keep` accepts, each rect an item of the
+  /// block's border box, the painting box at `origin`.
+  pub fn paint(
+    &self,
+    origin: Point<f32>,
+    keep: impl Fn(LineItem) -> bool,
+    device: &mut dyn PaintDevice,
+  ) {
+    let rects: Vec<_> = self
+      .rects
+      .iter()
+      .copied()
+      .filter(|rect| {
+        keep(LineItem::spanning(
+          rect.y + rect.height / 2.0,
+          rect.y,
+          rect.y + rect.height,
+        ))
+      })
+      .collect();
+
+    for element in ElementOutlineRects::of(&rects) {
+      element.paint(self.block_origin(origin), device);
+    }
   }
 }
 
