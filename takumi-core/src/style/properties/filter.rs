@@ -560,7 +560,7 @@ mod tests {
 
   use super::*;
   use crate::{
-    style::{Color, ColorInput, FromCssStr, Length::Px},
+    style::{ColorInput, FromCssStr, Length::Px},
     viewport::Viewport,
   };
 
@@ -721,7 +721,7 @@ mod tests {
         offset_x: Px(2.0),
         offset_y: Px(4.0),
         blur_radius: Px(6.0),
-        color: ColorInput::from(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       }))
     );
   }
@@ -734,7 +734,7 @@ mod tests {
         offset_x: Px(2.0),
         offset_y: Px(4.0),
         blur_radius: Length::zero(),
-        color: ColorInput::from(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       }))
     );
   }

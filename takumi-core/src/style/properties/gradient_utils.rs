@@ -33,6 +33,24 @@ const DITHER_NOISE_88: [[i16; 8]; 8] = [
 /// A gradient LUT entry in premultiplied 8.8 fixed point.
 pub(crate) type GradientLutHiEntry = [u16; 4];
 
+/// [`red_blue_stops`] written as the keywords `red` and `blue`.
+#[cfg(test)]
+pub(crate) fn named_red_blue_stops(
+  red_hint: Option<StopPosition>,
+  blue_hint: Option<StopPosition>,
+) -> [GradientStop; 2] {
+  [
+    GradientStop::ColorHint {
+      color: ColorInput::named("red"),
+      hint: red_hint,
+    },
+    GradientStop::ColorHint {
+      color: ColorInput::named("blue"),
+      hint: blue_hint,
+    },
+  ]
+}
+
 #[cfg(test)]
 pub(crate) fn red_blue_stops(
   red_hint: Option<StopPosition>,

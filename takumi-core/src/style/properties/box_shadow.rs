@@ -242,7 +242,7 @@ mod tests {
   };
 
   fn red() -> ColorInput {
-    ColorInput::from(Color([255, 0, 0, 255]))
+    ColorInput::named("red")
   }
 
   fn transparent() -> ColorInput {
@@ -325,7 +325,7 @@ mod tests {
         BoxShadow {
           offset_x: Px(2.0),
           offset_y: Px(4.0),
-          color: red(),
+          color: Color([255, 0, 0, 255]).into(),
           ..Default::default()
         },
       ),

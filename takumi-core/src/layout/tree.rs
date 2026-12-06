@@ -4611,7 +4611,7 @@ mod tests {
     );
     assert_eq!(
       resolved.custom_properties.get("--bg"),
-      Some("url(hero.png)")
+      Some("url(\"hero.png\")")
     );
   }
 

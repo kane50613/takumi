@@ -276,12 +276,6 @@ impl ColorChannel {
     match self {
       Self::None => dest.write_str("none"),
       Self::Keyword(keyword) => dest.write_str(channel_keywords(space)[keyword]),
-      // Blink's `CSSMathFunctionValue::CustomCSSText` keeps the `calc()` of a lone value.
-      Self::Math(expr, _) if expr.is_literal() || expr.channel_keyword().is_some() => {
-        dest.write_str("calc(")?;
-        expr.to_css(dest)?;
-        dest.write_char(')')
-      }
       Self::Math(expr, _) => expr.to_css(dest),
       Self::Number(value) => write!(dest, "{}", NumericLiteral::new(value, "")),
       Self::Percentage(value) => write!(dest, "{}", NumericLiteral::new(value, "%")),

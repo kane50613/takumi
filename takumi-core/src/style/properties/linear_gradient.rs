@@ -1186,11 +1186,11 @@ mod tests {
         },
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::from(Color::from_rgb(0xff0000)),
+            color: ColorInput::named("red"),
             hint: None,
           },
           GradientStop::ColorHint {
-            color: ColorInput::from(Color::from_rgb(0x0000ff)),
+            color: ColorInput::named("blue"),
             hint: None,
           },
         ]
@@ -1238,15 +1238,15 @@ mod tests {
         interpolation: ColorInterpolationMethod::LEGACY,
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::from(Color::from_rgb(0xff0000)),
+            color: ColorInput::named("red"),
             hint: Some(StopPosition(Length::Percentage(10.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::from(Color::from_rgb(0xff0000)),
+            color: ColorInput::named("red"),
             hint: Some(StopPosition(Length::Percentage(20.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::from(Color::from_rgb(0x0000ff)),
+            color: ColorInput::named("blue"),
             hint: None,
           },
         ]

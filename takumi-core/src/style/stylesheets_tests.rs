@@ -948,7 +948,7 @@ fn parse_style_declaration_expands_border_side_shorthands() {
     vec![
       &StyleDeclaration::border_top_width(LineWidth::Length(Length::Px(2.0))),
       &StyleDeclaration::border_top_style(BorderStyle::Solid),
-      &StyleDeclaration::border_top_color(ColorInput::from(Color([255, 0, 0, 255]))),
+      &StyleDeclaration::border_top_color(ColorInput::named("red")),
     ]
   );
 
@@ -1020,10 +1020,10 @@ fn parse_style_declaration_expands_border_style_and_color_shorthands() {
   assert_eq!(
     border_color.iter().collect::<Vec<_>>(),
     vec![
-      &StyleDeclaration::border_top_color(ColorInput::from(Color([255, 0, 0, 255]))),
-      &StyleDeclaration::border_right_color(ColorInput::from(Color([0, 128, 0, 255]))),
-      &StyleDeclaration::border_bottom_color(ColorInput::from(Color([0, 0, 255, 255]))),
-      &StyleDeclaration::border_left_color(ColorInput::from(Color([255, 255, 0, 255]))),
+      &StyleDeclaration::border_top_color(ColorInput::named("red")),
+      &StyleDeclaration::border_right_color(ColorInput::named("green")),
+      &StyleDeclaration::border_bottom_color(ColorInput::named("blue")),
+      &StyleDeclaration::border_left_color(ColorInput::named("yellow")),
     ]
   );
 }
@@ -2228,7 +2228,7 @@ fn svg_properties_start_at_their_initial_values() {
 
 #[test]
 fn svg_paint_parses_urls_with_fallbacks_and_context_keywords() {
-  let red = ColorInput::from(Color([255, 0, 0, 255]));
+  let red = ColorInput::named("red");
 
   assert_eq!(
     svg_style("fill", "url(#g) red").svg_fill_data.fill,

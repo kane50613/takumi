@@ -367,8 +367,17 @@ impl MathExpr {
 }
 
 impl ToCss for MathExpr {
+  /// Blink's `CSSMathFunctionValue::CustomCSSText`, which keeps the `calc()` of a lone value.
   fn to_css<W: Write>(&self, dest: &mut W) -> fmt::Result {
-    self.with(|node| node.to_css(dest))
+    self.with(|node| {
+      if !node.is_leaf() {
+        return node.to_css(dest);
+      }
+
+      dest.write_str("calc(")?;
+      node.to_css(dest)?;
+      dest.write_char(')')
+    })
   }
 }
 
@@ -484,18 +493,6 @@ pub(crate) fn parse_color_math<'i>(
   MathExpr::intern(node)
     .map(|expr| (expr, kind))
     .ok_or_else(CssParseError::unexpected_token)
-}
-
-/// A `color-mix()` percentage's math function `name`, computed as it parses, in percent, without
-/// interning a tree the mix does not hold.
-pub(crate) fn parse_color_mix_math<'i>(name: &str, input: &mut Parser<'i>) -> ParseResult<'i, f64> {
-  let (node, kind) = parse_color_node(name, input, &[])?;
-
-  if kind != ColorMathKind::Percent {
-    return Err(CssParseError::unexpected_token());
-  }
-
-  Ok(node.color_argument())
 }
 
 /// The type-checked tree of [`parse_color_math`], within the size an interned tree may take.
@@ -1373,16 +1370,16 @@ fn finite(value: f32) -> f32 {
   }
 }
 
-/// A number in single precision, its constants as their keywords and a finite value past the
-/// float range as the largest float, as Blink's `CSSNumericLiteralValue` writes one.
-fn write_number<W: Write>(dest: &mut W, value: f64) -> fmt::Result {
+/// A number in `unit` in single precision, its constants as their keywords and a finite value past
+/// the float range as the largest float, as Blink's `CSSNumericLiteralValue` writes one.
+fn write_number<W: Write>(dest: &mut W, value: f64, unit: &str) -> fmt::Result {
   let value = if value.is_finite() {
     f64::from(value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32)
   } else {
     value
   };
 
-  write!(dest, "{}", NumericLiteral::new(value, ""))
+  write!(dest, "{}", NumericLiteral::new(value, unit))
 }
 
 impl ToCss for Node {
@@ -1406,18 +1403,15 @@ impl ToCss for Node {
     };
 
     match self {
-      Self::Number(value) => write_number(dest, *value),
+      Self::Number(value) => write_number(dest, *value, ""),
       Self::Angle(degrees) if !degrees.is_finite() => {
         dest.write_char('(')?;
-        write_number(dest, *degrees)?;
+        write_number(dest, *degrees, "")?;
         dest.write_str(" * 1deg)")
       }
-      Self::Angle(degrees) => {
-        write_number(dest, *degrees)?;
-        dest.write_str("deg")
-      }
+      Self::Angle(degrees) => write_number(dest, *degrees, "deg"),
       Self::ChannelKeyword(_, name) => dest.write_str(name),
-      Self::Percent(percent) => Self::Length(Self::percent_formula(*percent)).to_css(dest),
+      Self::Percent(percent) => write_number(dest, *percent, "%"),
       Self::Length(formula) => {
         let Some(terms) = formula.compress() else {
           return dest.write_str("0px");
@@ -1461,8 +1455,8 @@ impl ToCss for Node {
 #[cfg(test)]
 mod tests {
   use crate::style::{
-    Angle, ColorInput, FlexGrow, FontWeight, FromCssStr, Length, Order, PercentageNumber, ToCss,
-    ZIndex, parse_calc_number_expression,
+    Angle, FlexGrow, FontWeight, FromCssStr, Length, Order, PercentageNumber, ToCss, ZIndex,
+    parse_calc_number_expression,
   };
   use cssparser::Parser;
 
@@ -1521,21 +1515,6 @@ mod tests {
     assert!(!length.is_negative());
     assert_eq!(length.to_css_string(), "calc(-20px)");
     assert!(Length::from_css_str("max(200px, 20%)").is_ok_and(Length::has_percentage));
-  }
-
-  /// A `color-mix()` weight computes as it parses, so it leaves no tree in the table.
-  #[test]
-  fn a_colour_mix_weight_does_not_intern() {
-    let mix = "color-mix(in srgb, red calc(17.0390625%), blue)";
-
-    assert!(ColorInput::from_css_str(mix).is_ok());
-    assert!(
-      !super::TREES
-        .read()
-        .expect("the table is readable")
-        .keys()
-        .any(|key| key.contains("17.0390625"))
-    );
   }
 
   /// A tree past the size limit does not intern, however shallow.

@@ -430,23 +430,10 @@ impl DataType {
           return None;
         }
 
-        let image = BackgroundImage::from_css(input).ok()?;
-        let Some(sizing) = sizing else {
-          return Some(specified(input));
-        };
-        let (mut computed, mut before, mut after) = (image.clone(), String::new(), String::new());
-
-        computed.make_computed(sizing);
-        image.to_css(&mut before).ok()?;
-        computed.to_css(&mut after).ok()?;
-
-        // Only a relative length changes in computing, and the rest stays as written, as Chromium
-        // keeps it.
-        Some(if before == after {
-          specified(input)
-        } else {
-          Item::Specified(after)
-        })
+        // Blink's `ComputeRegisteredPropertyValue` keeps an image as specified.
+        BackgroundImage::from_css(input)
+          .ok()
+          .map(|image| Item::Specified(image.to_css_string()))
       }
       Self::Url => {
         let url = match input.next().ok()? {
@@ -633,7 +620,6 @@ impl ToCss for Item {
       Self::Angle(degrees) => number(dest, *degrees, "deg"),
       Self::Time(seconds) => number(dest, *seconds, "s"),
       Self::Resolution(dppx) => number(dest, *dppx, "dppx"),
-      Self::Color(ColorInput::CurrentColor) => dest.write_str("currentcolor"),
       Self::Color(color) => color.to_css(dest),
       Self::Transforms(transforms) => transforms.to_css(dest),
       Self::Specified(text) => dest.write_str(text),
@@ -746,8 +732,8 @@ mod tests {
     assert!("REVERT-LAYER | <length>".parse::<PropertySyntax>().is_err());
   }
 
-  /// Math with absolute lengths computes without the element, and a gradient stop in `em` does
-  /// not.
+  /// Math with absolute lengths computes without the element, and so does any image, which Blink
+  /// keeps as specified.
   #[test]
   fn tells_which_values_compute_without_the_element() {
     let independent = |syntax: &str, value: &str| {
@@ -759,7 +745,7 @@ mod tests {
 
     assert!(independent("<length>", "calc(1px + 1px)"));
     assert!(independent("<image>", "linear-gradient(red 10px, blue)"));
-    assert!(!independent("<image>", "linear-gradient(red 1em, blue)"));
+    assert!(independent("<image>", "linear-gradient(red 1em, blue)"));
     assert!(!independent("<length>", "10cqw"));
   }
 

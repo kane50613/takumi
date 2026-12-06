@@ -7,7 +7,7 @@ use std::{
 use color::{AlphaColor, DynamicColor, HueDirection, Rgba8, Srgb};
 use cssparser::{
   Parser, Token,
-  color::{parse_hash_color, parse_named_color},
+  color::{all_named_colors, parse_hash_color},
   match_ignore_ascii_case,
 };
 
@@ -21,10 +21,10 @@ use super::{
 use crate::{
   resources::image_buffer::{demultiplied, premultiply_pixel},
   style::{
-    Animatable, FromCss, FromCssStr, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-    impl_css_enum,
+    Animatable, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode, ParseResult, SizingContext,
+    ToCss, impl_css_enum,
     math::mul_div_255,
-    math_expression::{is_math_function, numeric_value, parse_color_mix_math},
+    math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
     number::NumericLiteral,
     parse_nested_block,
     tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
@@ -164,6 +164,8 @@ pub enum ColorInput {
   CurrentColor,
   /// A colour, in the space it was written in.
   Value(AbsoluteColor),
+  /// A named colour or `transparent`, computing to its colour.
+  Named(NamedColor),
   /// A system colour keyword, computing to its colour in the used color scheme.
   System(SystemColor),
   /// A `light-dark()` pair, computing to one of its colours by the used color scheme.
@@ -409,6 +411,7 @@ impl ColorInput {
     let mut resolved = match self {
       ColorInput::CurrentColor => return current_color,
       ColorInput::Value(color) => return *color,
+      ColorInput::Named(named) => return named.color(),
       ColorInput::ColorMix(color_mix) => color_mix.resolve(current_color),
       ColorInput::RelativeColor(relative_color) => relative_color.resolve(current_color),
       // Unlike Blink, which resolves only computed values, a value never computed resolves in the
@@ -460,6 +463,7 @@ impl ColorInput {
         color.resolve_non_finite_values();
         ColorInput::Value(color)
       }
+      ColorInput::Named(named) => ColorInput::Value(named.color()),
       ColorInput::System(system_color) => {
         ColorInput::Value(system_color.color(color_scheme).into())
       }
@@ -745,8 +749,9 @@ impl ToCss for Color {
 impl ToCss for ColorInput {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     match self {
-      Self::CurrentColor => dest.write_str("currentColor"),
+      Self::CurrentColor => dest.write_str("currentcolor"),
       Self::Value(color) => color.to_css(dest),
+      Self::Named(named) => dest.write_str(named.name),
       Self::System(system_color) => system_color.to_css(dest),
       Self::LightDark(pair) => pair.to_css(dest),
       Self::ColorMix(color_mix) => color_mix.to_css(dest),
@@ -851,6 +856,44 @@ impl Color {
       (rgb & 0xFF) as u8,
       255,
     ])
+  }
+}
+
+/// A named colour or `transparent`, which Blink keeps as a `CSSIdentifierValue` until it computes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamedColor {
+  /// The keyword in lowercase, as Blink's `getValueName` writes it.
+  name: &'static str,
+  rgba: [u8; 4],
+}
+
+impl NamedColor {
+  fn from_keyword(ident: &str) -> Option<Self> {
+    if ident.eq_ignore_ascii_case("transparent") {
+      return Some(Self {
+        name: "transparent",
+        rgba: [0, 0, 0, 0],
+      });
+    }
+
+    all_named_colors()
+      .find(|(name, _)| ident.eq_ignore_ascii_case(name))
+      .map(|(name, (r, g, b))| Self {
+        name,
+        rgba: [r, g, b, 255],
+      })
+  }
+
+  fn color(self) -> AbsoluteColor {
+    Color(self.rgba).into()
+  }
+}
+
+#[cfg(test)]
+impl ColorInput {
+  /// The named colour `keyword`.
+  pub(crate) fn named(keyword: &str) -> Self {
+    NamedColor::from_keyword(keyword).map_or(ColorInput::CurrentColor, ColorInput::Named)
   }
 }
 
@@ -1073,9 +1116,8 @@ impl ToCss for LightDarkValuePair {
 pub struct ColorMixValue {
   color1: ColorInput,
   color2: ColorInput,
-  /// The percentages in double precision, 50 for 50%, as Blink's `ComputePercentage` gives them.
-  percentage1: Option<f64>,
-  percentage2: Option<f64>,
+  percentage1: Option<MixPercentage>,
+  percentage2: Option<MixPercentage>,
   interpolation: ColorInterpolationMethod,
 }
 
@@ -1085,22 +1127,14 @@ impl ColorMixValue {
   fn normalize_percentages(&self) -> ([f64; 2], f32) {
     // Blink's `ResolvePercentage`, which clamps what a math function computes to.
     let percentages = [self.percentage1, self.percentage2]
-      .map(|percentage| percentage.map(|percentage| percentage.clamp(0.0, 100.0) / 100.0));
-    let specified_sum: f64 = percentages.iter().flatten().sum();
-    let omitted_count = percentages
-      .iter()
-      .filter(|percentage| percentage.is_none())
-      .count();
-    let omitted_percentage = if omitted_count == 0 {
-      0.0
-    } else {
-      (1.0 - specified_sum).max(0.0) / omitted_count as f64
-    };
+      .map(|percentage| percentage.map(|percentage| percentage.value().clamp(0.0, 100.0) / 100.0));
+    let specified = SpecifiedPercentages::new(&percentages);
+    let omitted_percentage = specified.omitted_share(1.0);
     // Omitted percentages fill any gap up to 1, so the alpha multiplier stays exactly 1.
-    let total = if omitted_count == 0 {
-      specified_sum
+    let total = if specified.omitted_count == 0 {
+      specified.specified_sum
     } else {
-      specified_sum.max(1.0)
+      specified.specified_sum.max(1.0)
     };
     let divisor = total.max(1.0);
 
@@ -1151,11 +1185,77 @@ impl ColorMixValue {
   }
 }
 
+/// The sum of a `color-mix()`'s specified percentages and how many it omits, Blink's
+/// `SpecifiedPercentages`.
+struct SpecifiedPercentages {
+  specified_sum: f64,
+  omitted_count: usize,
+}
+
+impl SpecifiedPercentages {
+  fn new(percentages: &[Option<f64>]) -> Self {
+    Self {
+      specified_sum: percentages.iter().flatten().sum(),
+      omitted_count: percentages
+        .iter()
+        .filter(|percentage| percentage.is_none())
+        .count(),
+    }
+  }
+
+  /// Each omitted percentage's share of what the specified ones leave of `target_sum`.
+  /// <https://drafts.csswg.org/css-values-5/#normalize-mix-percentages>
+  fn omitted_share(&self, target_sum: f64) -> f64 {
+    if self.omitted_count == 0 {
+      0.0
+    } else {
+      (target_sum - self.specified_sum).max(0.0) / self.omitted_count as f64
+    }
+  }
+}
+
+/// A `color-mix()` percentage as written, Blink's `CSSPrimitiveValue` of a `CSSColorMixItem`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MixPercentage {
+  /// A literal from 0 to 100.
+  Literal(f64),
+  /// A math function that computes to a percentage.
+  Math(MathExpr),
+}
+
+impl MixPercentage {
+  /// Blink's `ComputePercentage`, 50 for 50%, a math function's NaN as 0 and an infinity as the
+  /// largest double.
+  fn value(self) -> f64 {
+    match self {
+      Self::Literal(percent) => percent,
+      Self::Math(expr) => {
+        let percent = expr.compute_color_argument();
+
+        if percent.is_nan() {
+          0.0
+        } else {
+          percent.clamp(f64::MIN, f64::MAX)
+        }
+      }
+    }
+  }
+}
+
+impl ToCss for MixPercentage {
+  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    match self {
+      Self::Literal(percent) => write!(dest, "{}", NumericLiteral::new(*percent, "%")),
+      Self::Math(expr) => expr.to_css(dest),
+    }
+  }
+}
+
 /// A `color-mix()` colour and its percentage, which can come before it, as Blink's
 /// `ConsumeColorMixFunction` reads them.
 fn parse_color_mix_operand<'i>(
   input: &mut Parser<'i>,
-) -> ParseResult<'i, (ColorInput, Option<f64>)> {
+) -> ParseResult<'i, (ColorInput, Option<MixPercentage>)> {
   if let Ok(color) = input.try_parse(ColorInput::from_css) {
     return Ok((color, input.try_parse(parse_color_mix_percentage).ok()));
   }
@@ -1165,10 +1265,9 @@ fn parse_color_mix_operand<'i>(
   Ok((ColorInput::from_css(input)?, Some(percentage)))
 }
 
-/// A `color-mix()` percentage, 50 for 50%, as Blink's `ConsumeColorMixItem` reads it: a literal
-/// outside 0% to 100% is invalid, and a math function, its NaN as 0 and an infinity the largest
-/// double, clamps when the mix resolves.
-fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, f64> {
+/// A `color-mix()` percentage as Blink's `ConsumeColorMixItem` reads it: a literal outside 0% to
+/// 100% is invalid, and a math function clamps when the mix resolves.
+fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, MixPercentage> {
   input.skip_whitespace();
 
   let start = input.position();
@@ -1179,19 +1278,19 @@ fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, f64
       let percent = numeric_value(input.slice_from(start));
 
       if (0.0..=100.0).contains(&percent) {
-        Ok(percent)
+        Ok(MixPercentage::Literal(percent))
       } else {
         Err(input.new_error_for_next_token())
       }
     }
     Token::Function(name) if is_math_function(&name) => {
-      let percent = parse_color_mix_math(&name, input)?;
+      let (expr, kind) = parse_color_math(&name, input, &[])?;
 
-      Ok(if percent.is_nan() {
-        0.0
-      } else {
-        percent.clamp(f64::MIN, f64::MAX)
-      })
+      if kind != ColorMathKind::Percent {
+        return Err(input.new_error_for_next_token());
+      }
+
+      Ok(MixPercentage::Math(expr))
     }
     _ => Err(unexpected_token!(ColorInput, &token)),
   }
@@ -1224,19 +1323,20 @@ impl<'i> FromCss<'i> for ColorMixValue {
 }
 
 impl ToCss for ColorMixValue {
+  /// Blink's `CSSColorMixValue::CustomCSSText`.
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let write_operand = |dest: &mut W, color: &ColorInput, percentage: Option<f64>| {
+    let write_operand = |dest: &mut W, color: &ColorInput, percentage: Option<MixPercentage>| {
       color.to_css(dest)?;
 
       match percentage {
-        // Only a math function holds a percentage outside 0% to 100%, and it reparses as one.
-        Some(percentage) if !(0.0..=100.0).contains(&percentage) => {
-          write!(dest, " calc({})", NumericLiteral::new(percentage, "%"))
+        Some(percentage) => {
+          dest.write_char(' ')?;
+          percentage.to_css(dest)
         }
-        Some(value) => write!(dest, " {}", NumericLiteral::new(value, "%")),
         None => Ok(()),
       }
     };
+    let [percentage1, percentage2] = self.serialized_percentages();
 
     dest.write_str("color-mix(")?;
 
@@ -1245,10 +1345,44 @@ impl ToCss for ColorMixValue {
       dest.write_str(", ")?;
     }
 
-    write_operand(dest, &self.color1, self.percentage1)?;
+    write_operand(dest, &self.color1, percentage1)?;
     dest.write_str(", ")?;
-    write_operand(dest, &self.color2, self.percentage2)?;
+    write_operand(dest, &self.color2, percentage2)?;
     dest.write_str(")")
+  }
+}
+
+impl ColorMixValue {
+  /// Blink's `CSSColorMixValue::PercentageValuesForSerialization`: as specified when a math
+  /// function takes part, none when each is an equal share, and otherwise each, an omitted one as
+  /// its share of what is left.
+  fn serialized_percentages(&self) -> [Option<MixPercentage>; 2] {
+    let percentages = [self.percentage1, self.percentage2];
+    let mut literals = [None; 2];
+
+    for (literal, percentage) in literals.iter_mut().zip(percentages) {
+      match percentage {
+        None => {}
+        Some(MixPercentage::Literal(percent)) => *literal = Some(percent),
+        Some(MixPercentage::Math(_)) => return percentages,
+      }
+    }
+
+    let omitted_percentage = SpecifiedPercentages::new(&literals).omitted_share(100.0);
+    let equal_share = 100.0 / literals.len() as f64;
+
+    if literals
+      .iter()
+      .all(|literal| literal.unwrap_or(omitted_percentage) == equal_share)
+    {
+      return [None; 2];
+    }
+
+    literals.map(|literal| {
+      Some(MixPercentage::Literal(
+        literal.unwrap_or(omitted_percentage),
+      ))
+    })
   }
 }
 
@@ -1263,12 +1397,8 @@ impl<'i> FromCss<'i> for ColorInput {
           return Ok(ColorInput::CurrentColor);
         }
 
-        if ident.eq_ignore_ascii_case("transparent") {
-          return Ok(ColorInput::transparent());
-        }
-
-        if let Ok((r, g, b)) = parse_named_color(ident) {
-          return Ok(Color([r, g, b, 255]).into());
+        if let Some(named) = NamedColor::from_keyword(ident) {
+          return Ok(ColorInput::Named(named));
         }
 
         SystemColor::from_keyword(ident)
@@ -1582,34 +1712,119 @@ mod tests {
     assert!(ColorInput::from_css_str("Highlight").is_err());
   }
 
+  /// The expected values are Chrome's specified values.
   #[test]
-  fn specified_colours_serialize_as_written() {
-    for css in [
-      "currentColor",
-      "light-dark(rgb(255, 0, 0), currentColor)",
-      "color-mix(in srgb, currentColor 25%, rgb(255, 255, 255))",
-      "color-mix(in lch longer hue, rgb(255, 0, 0), rgb(0, 0, 255) 40%)",
-      "color-mix(light-dark(rgb(255, 255, 255), rgb(0, 0, 0)), rgb(255, 0, 0))",
-      "rgb(from currentColor b g r / alpha)",
-      "hsl(from light-dark(rgb(255, 0, 0), rgb(0, 0, 255)) 120deg s 50%)",
-      "oklch(from rgb(255, 0, 0) l c none / 0.5)",
-      "color(from rgb(255, 0, 0) display-p3 r g b)",
-      "color(from currentColor xyz-d65 x 0.5 z)",
-      "color-mix(in srgb, rgb(255, 255, 255), rgb(0, 0, 0) 30%)",
-      "color-mix(in srgb, canvas, buttontext 30%)",
-      "oklch(0.7 0.15 none)",
-      "color(display-p3 0 1 0)",
-      "rgba(255, 0, 153, 0.5)",
-      "hsl(120 50% none / 0.25)",
+  fn specified_colours_serialize_as_chrome_writes_them() {
+    for (css, chrome) in [
+      ("currentColor", "currentcolor"),
+      (
+        "light-dark(rgb(255, 0, 0), currentColor)",
+        "light-dark(rgb(255, 0, 0), currentcolor)",
+      ),
+      (
+        "color-mix(in srgb, currentColor 25%, rgb(255, 255, 255))",
+        "color-mix(in srgb, currentcolor 25%, rgb(255, 255, 255) 75%)",
+      ),
+      (
+        "color-mix(in lch longer hue, rgb(255, 0, 0), rgb(0, 0, 255) 40%)",
+        "color-mix(in lch longer hue, rgb(255, 0, 0) 60%, rgb(0, 0, 255) 40%)",
+      ),
+      (
+        "color-mix(light-dark(rgb(255, 255, 255), rgb(0, 0, 0)), rgb(255, 0, 0))",
+        "color-mix(light-dark(rgb(255, 255, 255), rgb(0, 0, 0)), rgb(255, 0, 0))",
+      ),
+      (
+        "rgb(from currentColor b g r / alpha)",
+        "rgb(from currentcolor b g r / alpha)",
+      ),
+      (
+        "hsl(from light-dark(rgb(255, 0, 0), rgb(0, 0, 255)) 120deg s 50%)",
+        "hsl(from light-dark(rgb(255, 0, 0), rgb(0, 0, 255)) 120deg s 50%)",
+      ),
+      (
+        "oklch(from rgb(255, 0, 0) l c none / 0.5)",
+        "oklch(from rgb(255, 0, 0) l c none / 0.5)",
+      ),
+      (
+        "color(from rgb(255, 0, 0) display-p3 r g b)",
+        "color(from rgb(255, 0, 0) display-p3 r g b)",
+      ),
+      (
+        "color(from currentColor xyz-d65 x 0.5 z)",
+        "color(from currentcolor xyz-d65 x 0.5 z)",
+      ),
+      (
+        "color-mix(in srgb, rgb(255, 255, 255), rgb(0, 0, 0) 30%)",
+        "color-mix(in srgb, rgb(255, 255, 255) 70%, rgb(0, 0, 0) 30%)",
+      ),
+      (
+        "color-mix(in srgb, canvas, buttontext 30%)",
+        "color-mix(in srgb, canvas 70%, buttontext 30%)",
+      ),
+      ("oklch(0.7 0.15 none)", "oklch(0.7 0.15 none)"),
+      ("color(display-p3 0 1 0)", "color(display-p3 0 1 0)"),
+      ("rgba(255, 0, 153, 0.5)", "rgba(255, 0, 153, 0.5)"),
+      ("hsl(120 50% none / 0.25)", "hsl(120 50% none / 0.25)"),
+      (
+        "color-mix(in srgb, red 50%, blue 50%)",
+        "color-mix(in srgb, red, blue)",
+      ),
+      (
+        "color-mix(in srgb, red 30%, blue)",
+        "color-mix(in srgb, red 30%, blue 70%)",
+      ),
+      (
+        "color-mix(in srgb, red 30%, blue 30%)",
+        "color-mix(in srgb, red 30%, blue 30%)",
+      ),
+      (
+        "color-mix(in srgb, red calc(50%), blue)",
+        "color-mix(in srgb, red calc(50%), blue)",
+      ),
+      (
+        "color-mix(in srgb, red, blue min(10%, 20%))",
+        "color-mix(in srgb, red, blue min(10%, 20%))",
+      ),
+      (
+        "color-mix(in srgb, red 0%, blue)",
+        "color-mix(in srgb, red 0%, blue 100%)",
+      ),
+      (
+        "color-mix(in srgb, red 60%, blue 60%)",
+        "color-mix(in srgb, red 60%, blue 60%)",
+      ),
+      (
+        "color-mix(in srgb, red 70%, blue)",
+        "color-mix(in srgb, red 70%, blue 30%)",
+      ),
+      (
+        "color-mix(in srgb, red calc(150%), blue)",
+        "color-mix(in srgb, red calc(150%), blue)",
+      ),
+      (
+        "color-mix(in srgb, transparent, Lime 25%)",
+        "color-mix(in srgb, transparent 75%, lime 25%)",
+      ),
+      (
+        "color-mix(in srgb, red 50%, blue)",
+        "color-mix(in srgb, red, blue)",
+      ),
+      (
+        "color-mix(in srgb, red 30%, blue 80%)",
+        "color-mix(in srgb, red 30%, blue 80%)",
+      ),
     ] {
       let Ok(color) = ColorInput::from_css_str(css) else {
         panic!("{css} did not parse");
       };
       let serialized = color.to_css_string();
+      let reparsed = ColorInput::from_css_str(&serialized).map(|color| color.to_css_string());
 
-      assert_eq!(serialized, css);
-      assert_eq!(ColorInput::from_css_str(&serialized), Ok(color), "{css}");
+      assert_eq!(serialized, chrome, "{css}");
+      assert_eq!(reparsed.as_deref(), Ok(chrome), "{css}");
     }
+
+    assert!(ColorInput::from_css_str("color-mix(in srgb, red 120%, blue)").is_err());
   }
 
   #[test]
@@ -1745,7 +1960,7 @@ mod tests {
       ("deepskyblue", Color([0, 191, 255, 255])),
     ] {
       assert_eq!(
-        ColorInput::from_css_str(css),
+        ColorInput::from_css_str(css).map(|color| color.resolve(AbsoluteColor::BLACK)),
         Ok(expected.into()),
         "failed for {css}",
       );
@@ -2430,7 +2645,7 @@ mod tests {
         .map(|color| color.to_css_string())
         .ok()
         .as_deref(),
-      Some("rgb(from currentColor calc(r * 3.40282e+38) g b)")
+      Some("rgb(from currentcolor calc(r * 3.40282e+38) g b)")
     );
   }
 }

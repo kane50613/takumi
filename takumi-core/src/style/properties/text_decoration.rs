@@ -793,7 +793,7 @@ mod tests {
         TextDecoration::builder()
           .line(TextDecorationLines::LINE_THROUGH)
           .style(TextDecorationStyle::Solid)
-          .color(ColorInput::from(Color([255, 0, 0, 255])))
+          .color(ColorInput::named("red"))
           .build()
       )
     );
@@ -806,7 +806,7 @@ mod tests {
       Ok(
         TextDecoration::builder()
           .line(TextDecorationLines::OVERLINE)
-          .color(ColorInput::from(Color([255, 0, 0, 255])))
+          .color(ColorInput::named("red"))
           .thickness(TextDecorationThickness::Length(Length::Px(12.0)))
           .build()
       )
@@ -841,7 +841,7 @@ mod tests {
         TextDecoration::builder()
           .line(TextDecorationLines::UNDERLINE | TextDecorationLines::LINE_THROUGH)
           .style(TextDecorationStyle::Solid)
-          .color(ColorInput::from(Color([255, 0, 0, 255])))
+          .color(ColorInput::named("red"))
           .build()
       )
     );

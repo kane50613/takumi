@@ -276,7 +276,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::default(),
         style: BorderStyle::None,
-        color: ColorInput::from(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }
@@ -300,7 +300,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(2.0)),
         style: BorderStyle::Solid,
-        color: ColorInput::from(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }
@@ -312,7 +312,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(2.0)),
         style: BorderStyle::Solid,
-        color: ColorInput::from(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }
@@ -324,7 +324,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(2.0)),
         style: BorderStyle::Solid,
-        color: ColorInput::from(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }
@@ -336,7 +336,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Rem(1.5)),
         style: BorderStyle::Solid,
-        color: ColorInput::from(Color([0, 0, 255, 255])),
+        color: ColorInput::named("blue"),
       })
     );
   }
@@ -372,7 +372,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(2.0)),
         style: BorderStyle::Dashed,
-        color: ColorInput::from(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }

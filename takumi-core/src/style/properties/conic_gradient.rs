@@ -423,14 +423,14 @@ mod tests {
   use crate::{
     resources::image_buffer::demultiplied,
     style::{
-      Color, FromCssStr, Length, SpacePair, StopPosition,
-      properties::gradient_utils::red_blue_stops,
+      Color, ColorInput, FromCssStr, Length, SpacePair, StopPosition,
+      properties::gradient_utils::{named_red_blue_stops, red_blue_stops},
     },
     viewport::Viewport,
   };
   #[test]
   fn test_parse_conic_gradient_basic_variants() {
-    fn stop(color: Color, pct: Option<f32>) -> GradientStop {
+    fn stop(color: impl Into<ColorInput>, pct: Option<f32>) -> GradientStop {
       GradientStop::ColorHint {
         color: color.into(),
         hint: pct.map(|p| StopPosition(Length::Percentage(p))),
@@ -439,6 +439,7 @@ mod tests {
     let red = Color::from_rgb(0xff0000);
     let green = Color::from_rgb(0x00ff00);
     let blue = Color::from_rgb(0x0000ff);
+    let [named_red, named_lime, named_blue] = ["red", "lime", "blue"].map(ColorInput::named);
 
     for (input, stops) in [
       (
@@ -456,25 +457,25 @@ mod tests {
       (
         "conic-gradient(red 0deg, lime 180deg, blue 1turn)",
         vec![
-          stop(red, Some(0.0)),
-          stop(green, Some(50.0)),
-          stop(blue, Some(100.0)),
+          stop(named_red.clone(), Some(0.0)),
+          stop(named_lime, Some(50.0)),
+          stop(named_blue.clone(), Some(100.0)),
         ],
       ),
       (
         "conic-gradient(red 10% 20%, blue)",
         vec![
-          stop(red, Some(10.0)),
-          stop(red, Some(20.0)),
-          stop(blue, None),
+          stop(named_red.clone(), Some(10.0)),
+          stop(named_red.clone(), Some(20.0)),
+          stop(named_blue.clone(), None),
         ],
       ),
       (
         "conic-gradient(red 0deg 90deg, blue)",
         vec![
-          stop(red, Some(0.0)),
-          stop(red, Some(25.0)),
-          stop(blue, None),
+          stop(named_red.clone(), Some(0.0)),
+          stop(named_red, Some(25.0)),
+          stop(named_blue, None),
         ],
       ),
     ] {
@@ -506,11 +507,11 @@ mod tests {
         },
         stops: [
           GradientStop::ColorHint {
-            color: Color::from_rgb(0xff0000).into(),
+            color: ColorInput::named("red"),
             hint: None,
           },
           GradientStop::ColorHint {
-            color: Color::from_rgb(0x0000ff).into(),
+            color: ColorInput::named("blue"),
             hint: None,
           },
         ]
@@ -533,7 +534,7 @@ mod tests {
           Length::Percentage(75.0).into()
         )),
         interpolation: ColorInterpolationMethod::LEGACY,
-        stops: red_blue_stops(None, None).into(),
+        stops: named_red_blue_stops(None, None).into(),
       })
     );
   }
