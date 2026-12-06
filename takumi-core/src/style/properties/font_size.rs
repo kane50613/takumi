@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
-  ToCss, impl_css_enum, unexpected_token,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
+  SizingContext, ToCss, impl_css_enum, unexpected_token,
 };
 
 /// Absolute `font-size` keywords.
@@ -116,11 +116,6 @@ impl FontSize {
     }
   }
 
-  /// Whether the size is authored as a negative length, which `font-size` rejects.
-  pub(crate) fn is_negative(&self) -> bool {
-    matches!(self, Self::Length(length) if length.is_negative())
-  }
-
   fn parse_relative<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self> {
     let token = input.next()?;
 
@@ -131,6 +126,15 @@ impl FontSize {
         _ => Err(unexpected_token!(token)),
       },
       _ => Err(unexpected_token!(token)),
+    }
+  }
+}
+
+impl NonNegative for FontSize {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Length(length) => length.non_negative().map(Self::Length),
+      value => Some(value),
     }
   }
 }

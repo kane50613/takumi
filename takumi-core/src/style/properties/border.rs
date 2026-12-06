@@ -3,8 +3,9 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, BorderStyle, ColorInput, FromCss, Length, MakeComputed, ParseMode,
-  ParseResult, SizingContext, ToCss, impl_css_enum, tw::TailwindPropertyParser, unexpected_token,
+  AbsoluteColor, Animatable, BorderStyle, ColorInput, FromCss, Length, MakeComputed, NonNegative,
+  ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, tw::TailwindPropertyParser,
+  unexpected_token,
 };
 
 /// CSSWG `<line-width>` keyword (`thin | medium | thick`).
@@ -92,16 +93,20 @@ impl<'i> FromCss<'i> for LineWidth {
 }
 
 impl LineWidth {
-  /// Whether the width is authored as a negative length.
-  pub(crate) fn is_negative(&self) -> bool {
-    matches!(self, Self::Length(length) if length.is_negative())
-  }
-
   /// The used width in device pixels, snapped as a border width.
   pub(crate) fn to_used_px(&self, sizing: &SizingContext) -> f32 {
     match self {
       Self::Keyword(keyword) => Length::from(*keyword).to_border_px(sizing, 0.0),
       Self::Length(length) => length.to_border_px(sizing, 0.0),
+    }
+  }
+}
+
+impl NonNegative for LineWidth {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Length(length) => length.non_negative().map(Self::Length),
+      value => Some(value),
     }
   }
 }

@@ -12,7 +12,8 @@ use crate::{
   style::{
     ComputedStyle, CssInput, CustomProperties, DeferredDeclaration, IgnoredDeclaration,
     IgnoredReason, SizingContext, Style, StyleBaseData, StyleBoxData, StyleDeclaration,
-    StyleSvgData, properties::*,
+    StyleSvgData,
+    properties::{Size as SizeValue, *},
   },
   viewport::Viewport,
 };
@@ -2456,4 +2457,34 @@ fn a_css_wide_keyword_is_one_only_as_the_whole_value() {
       CssWideKeyword::Inherit
     )]
   );
+}
+
+/// A math function computes into the range of the property it sets, as Chrome 158 computes
+/// `width: calc(1px * -infinity)` to `0px` and `margin-left: calc(-5px)` to `-5px`.
+#[test]
+fn a_math_function_computes_into_its_property_range() {
+  let mut style = computed_from_text(
+    "width: calc(1px * -infinity); min-width: calc(-5px); padding-left: calc(10% - 100px); \
+     padding-right: calc(-10%); border-left-width: calc(-5px); margin-left: calc(-5px)",
+  );
+  let sizing = SizingContext::builder()
+    .viewport(Viewport::new((1200, 630)))
+    .font_size(16.0)
+    .line_height(0.0)
+    .ch(16.0 / 2.0)
+    .ex(16.0 / 2.0)
+    .build();
+
+  style.make_computed(&sizing);
+
+  assert_eq!(style.box_data.width, SizeValue::Length(Length::Px(0.0)));
+  assert_eq!(style.box_data.min_width, Length::Px(0.0));
+  assert!(matches!(style.box_data.padding_left, Length::Calculated(_)));
+  assert_eq!(style.box_data.padding_left.to_px(&sizing, 200.0), 0.0);
+  assert_eq!(style.box_data.padding_right, Length::Percentage(0.0));
+  assert_eq!(
+    style.box_data.border_left_width,
+    LineWidth::Length(Length::Px(0.0))
+  );
+  assert_eq!(style.box_data.margin_left, Length::Px(-5.0));
 }

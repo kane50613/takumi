@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
-  ToCss, discrete,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
+  SizingContext, ToCss, discrete,
 };
 use cssparser::Parser;
 
@@ -17,16 +17,20 @@ pub enum MaxSize {
 }
 
 impl MaxSize {
-  /// Whether it is a negative length, which a sizing property rejects.
-  pub(crate) fn is_negative(&self) -> bool {
-    matches!(self, Self::Length(length) if length.is_negative())
-  }
-
   /// The maximum as a [`Length`], or `None` for `none`.
   pub(crate) fn as_length(&self) -> Option<Length> {
     match self {
       Self::Length(length) => Some(length.clone()),
       Self::None => None,
+    }
+  }
+}
+
+impl NonNegative for MaxSize {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Length(length) => length.non_negative().map(Self::Length),
+      value => Some(value),
     }
   }
 }

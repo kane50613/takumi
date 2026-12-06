@@ -45,6 +45,28 @@ pub struct MathExpr {
   /// Blink's `AllowsNegativePercentageReference`: a percentage may resolve against a negative
   /// basis, as `background-position` has it, so `min(10%, 20%)` stays a function.
   allows_negative_percentage_reference: bool,
+  /// Blink's `value_range_in_target_context_`: the range of the property it sets, which what it
+  /// computes to is clamped to.
+  range: ValueRange,
+}
+
+/// The values a property takes a length in, Blink's `CSSPrimitiveValue::ValueRange` and the
+/// `Length::ValueRange` its lengths convert to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ValueRange {
+  All,
+  NonNegative,
+}
+
+impl ValueRange {
+  /// Blink's `ClampToPermittedRange` of a value with NaN already censored: a negative value as 0
+  /// in a non-negative range.
+  pub(crate) fn clamp(self, value: f32) -> f32 {
+    match self {
+      Self::NonNegative if value < 0.0 => 0.0,
+      _ => value,
+    }
+  }
 }
 
 impl PartialEq for MathExpr {
@@ -52,6 +74,7 @@ impl PartialEq for MathExpr {
   fn eq(&self, other: &Self) -> bool {
     (Arc::ptr_eq(&self.node, &other.node) || self.node == other.node)
       && self.allows_negative_percentage_reference == other.allows_negative_percentage_reference
+      && self.range == other.range
   }
 }
 
@@ -2511,6 +2534,7 @@ impl MathExpr {
     Self {
       node: Arc::new(node),
       allows_negative_percentage_reference: false,
+      range: ValueRange::All,
     }
   }
 
@@ -2568,7 +2592,7 @@ impl MathExpr {
     match self.convert(Lengths::Device(sizing)) {
       Converted::Fixed(px) => LayoutLength::Fixed(px),
       Converted::Percent(percent) => LayoutLength::Percent(percent / 100.0),
-      Converted::Calculated(node) => LayoutLength::Calculated(CalculationValue::new(node)),
+      Converted::Calculated(value) => LayoutLength::Calculated(value),
     }
   }
 
@@ -2577,7 +2601,7 @@ impl MathExpr {
     match self.convert(Lengths::Css(sizing)) {
       Converted::Fixed(px) => Length::Px(px),
       Converted::Percent(percent) => Length::Percentage(percent),
-      Converted::Calculated(node) => Length::Calculated(CalculationValue::new(node)),
+      Converted::Calculated(value) => Length::Calculated(value),
     }
   }
 
@@ -2587,31 +2611,44 @@ impl MathExpr {
     match self.convert(Lengths::Device(sizing)) {
       Converted::Fixed(px) => px,
       Converted::Percent(percent) => basis * percent / 100.0,
-      Converted::Calculated(node) => CalculationNode::evaluate_value(&node, basis, &[]),
+      Converted::Calculated(value) => value.evaluate(basis),
     }
   }
 
-  /// Blink's `CSSPrimitiveValue::ConvertToLength` of the math function.
+  /// Blink's `CSSPrimitiveValue::ConvertToLength` of the math function, clamped to its range by
+  /// `ComputeLengthPx`, `ComputePercentage` and `ToCalcValue`.
   fn convert(&self, lengths: Lengths<'_>) -> Converted {
     let node = &*self.node;
+    let computed = || {
+      clamp_length(
+        self
+          .range
+          .clamp(node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32),
+      )
+    };
 
     match node.category() {
       // Blink's `IsResolvableLength`: a percentage anywhere in the tree, even inside `sign()`,
       // waits for its basis.
-      Category::Length if !node.involves_layout() => Converted::Fixed(clamp_length(
-        node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32,
-      )),
-      Category::Percent if !self.allows_negative_percentage_reference => Converted::Percent(
-        clamp_length(node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32),
-      ),
-      _ => Converted::Calculated(
+      Category::Length if !node.involves_layout() => Converted::Fixed(computed()),
+      Category::Percent if !self.allows_negative_percentage_reference => {
+        Converted::Percent(computed())
+      }
+      _ => Converted::Calculated(CalculationValue::new(
         node
           .to_calc_value(lengths, self.allows_negative_percentage_reference)
           .unwrap_or(CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(
             0.0,
           ))),
-      ),
+        self.range,
+      )),
     }
+  }
+
+  /// The expression in the range of the property it sets, which Blink's property parser passes to
+  /// `CSSMathFunctionValue::Create`.
+  pub(crate) fn in_range(self, range: ValueRange) -> Self {
+    Self { range, ..self }
   }
 
   /// The expression with Blink's `SetAllowsNegativePercentageReference`.
@@ -2663,7 +2700,7 @@ enum Converted {
   Fixed(f32),
   /// Percent, 50 for 50%.
   Percent(f32),
-  Calculated(CalculationNode),
+  Calculated(CalculationValue),
 }
 
 impl ToCss for MathExpr {
@@ -2782,8 +2819,8 @@ pub(crate) fn parse_color_math<'i>(
 #[cfg(test)]
 mod tests {
   use crate::style::{
-    Angle, FlexGrow, FontWeight, FromCssStr, Length, Order, PercentageNumber, ToCss, ZIndex,
-    parse_calc_number_expression,
+    Angle, FlexGrow, FontWeight, FromCssStr, Length, NonNegative, Order, PercentageNumber, ToCss,
+    ZIndex, parse_calc_number_expression,
   };
   use cssparser::Parser;
 
@@ -2845,7 +2882,7 @@ mod tests {
   fn a_negative_calculation_is_not_a_negative_literal() {
     let length = Length::from_css_str("min(-10px, -20px)").expect("the length parses");
 
-    assert!(!length.is_negative());
+    assert!(length.clone().non_negative().is_some());
     assert_eq!(length.to_css_string(), "calc(-20px)");
     assert!(Length::from_css_str("max(200px, 20%)").is_ok_and(|length| length.has_percentage()));
   }

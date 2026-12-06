@@ -9,7 +9,7 @@ use crate::{
   style::{
     AspectRatio, CalculationValue, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode,
     ParseResult, SizingContext, ToCss, is_math_function,
-    math_expression::Unit,
+    math_expression::{Unit, ValueRange},
     number::NumericLiteral,
     parse_length,
     tw::{Namespace, TW_VAR_SPACING, TailwindPropertyParser},
@@ -304,36 +304,6 @@ impl Length {
   /// Returns a zero pixel length unit.
   pub const fn zero() -> Self {
     Self::Px(0.0)
-  }
-
-  /// Whether the length is authored as a negative value. A `calc()` result is
-  /// not known before it resolves, so it counts as non-negative here.
-  pub(crate) fn is_negative(&self) -> bool {
-    match *self {
-      Self::Percentage(value)
-      | Self::Rem(value)
-      | Self::Em(value)
-      | Self::Lh(value)
-      | Self::Rlh(value)
-      | Self::Ch(value)
-      | Self::Ex(value)
-      | Self::Vh(value)
-      | Self::Vw(value)
-      | Self::CqH(value)
-      | Self::CqW(value)
-      | Self::CqMin(value)
-      | Self::CqMax(value)
-      | Self::VMin(value)
-      | Self::VMax(value)
-      | Self::Cm(value)
-      | Self::Mm(value)
-      | Self::In(value)
-      | Self::Q(value)
-      | Self::Pt(value)
-      | Self::Pc(value)
-      | Self::Px(value) => value < 0.0,
-      Self::Auto | Self::Math(_) | Self::Calculated(_) => false,
-    }
   }
 
   /// Returns a negative length unit.
@@ -677,6 +647,48 @@ impl LengthUnit for f32 {
 
   fn vh(self) -> Length {
     Length::Vh(self)
+  }
+}
+
+/// A value of a property Blink keeps in `kNonNegative`, as its parser consumes it.
+pub(crate) trait NonNegative: Sized {
+  /// The value in the range, `None` for a negative literal, and a math function clamped where it
+  /// computes.
+  fn non_negative(self) -> Option<Self>;
+}
+
+impl NonNegative for Length {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Percentage(value)
+      | Self::Rem(value)
+      | Self::Em(value)
+      | Self::Lh(value)
+      | Self::Rlh(value)
+      | Self::Ch(value)
+      | Self::Ex(value)
+      | Self::Vh(value)
+      | Self::Vw(value)
+      | Self::CqH(value)
+      | Self::CqW(value)
+      | Self::CqMin(value)
+      | Self::CqMax(value)
+      | Self::VMin(value)
+      | Self::VMax(value)
+      | Self::Cm(value)
+      | Self::Mm(value)
+      | Self::In(value)
+      | Self::Q(value)
+      | Self::Pt(value)
+      | Self::Pc(value)
+      | Self::Px(value)
+        if value < 0.0 =>
+      {
+        None
+      }
+      Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
+      length => Some(length),
+    }
   }
 }
 

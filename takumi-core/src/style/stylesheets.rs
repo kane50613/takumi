@@ -434,17 +434,16 @@ fn log_unsupported_property(name: &str, location: SourceLocation) {
   );
 }
 
-fn reject_negative<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, ParsedDeclarations> {
-  if declarations
-    .iter()
-    .any(StyleDeclaration::is_negative_where_non_negative)
-  {
-    return Err(cssparser::ParseError::custom(ValueError::from(
-      Cow::Borrowed("a negative value is invalid here"),
-    )));
-  }
-
-  Ok(declarations)
+fn restrict_to_range<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, ParsedDeclarations> {
+  declarations
+    .into_iter()
+    .map(StyleDeclaration::in_property_range)
+    .collect::<Option<_>>()
+    .ok_or_else(|| {
+      cssparser::ParseError::custom(ValueError::from(Cow::Borrowed(
+        "a negative value is invalid here",
+      )))
+    })
 }
 
 macro_rules! define_style {
@@ -453,12 +452,9 @@ macro_rules! define_style {
   (@default) => { ::core::default::Default::default() };
   // `where builder = manual` keeps the generated constructor out of the way of a
   // hand-written one.
-  // `where non_negative = true` makes a negative value invalid, as Blink's `kNonNegative`.
-  (@non_negative $value:ident, true) => { $value.is_negative() };
-  (@non_negative $value:ident) => {{
-    let _ = $value;
-    false
-  }};
+  // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
+  (@non_negative $value:ident, true) => { NonNegative::non_negative($value) };
+  (@non_negative $value:ident) => { Some($value) };
   // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
   (@parse $ty:ty, $input:ident, $mode:expr, $parse:path) => { $parse($input, $mode) };
   (@parse $ty:ty, $input:ident, $mode:expr) => { <$ty as FromCss>::from_css_in($input, $mode) };
@@ -678,7 +674,7 @@ macro_rules! define_style {
             )*
           };
 
-          reject_negative(smallvec![declaration])
+          restrict_to_range(smallvec![declaration])
         }
 
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]); Self::COUNT] = [
@@ -699,7 +695,7 @@ macro_rules! define_style {
         ) -> ParseResult<'i, ParsedDeclarations> {
           match self {
             $(
-              Self::[<$shorthand:camel>] => reject_negative(StyleDeclaration::[<expand_ $shorthand>](
+              Self::[<$shorthand:camel>] => restrict_to_range(StyleDeclaration::[<expand_ $shorthand>](
                 <$shorthand_ty as FromCss>::from_css_in(input, mode)?,
               )),
             )*
@@ -1568,21 +1564,23 @@ macro_rules! define_style {
       }
 
       impl StyleDeclaration {
-        /// Whether it sets a property CSS keeps non-negative to a negative value, which makes the
-        /// declaration invalid.
-        pub(crate) fn is_negative_where_non_negative(&self) -> bool {
+        /// The declaration in the range of the property it sets, `None` when the value is a
+        /// literal outside it.
+        fn in_property_range(self) -> Option<Self> {
           match self {
             $($(
               Self::[<$longhand:camel>](value) => {
                 define_style!(@non_negative value $(, $longhand_non_negative)?)
+                  .map(Self::[<$longhand:camel>])
               }
             )*)*
             $(
               Self::[<$transient:camel>](value) => {
                 define_style!(@non_negative value $(, $transient_non_negative)?)
+                  .map(Self::[<$transient:camel>])
               }
             )*
-            _ => false,
+            declaration => Some(declaration),
           }
         }
 

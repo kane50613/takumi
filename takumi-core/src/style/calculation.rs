@@ -10,7 +10,7 @@ use std::{
 
 use crate::style::{
   ToCss,
-  math_expression::{Operator, write_calculation},
+  math_expression::{Operator, ValueRange, write_calculation},
   math_functions::{
     Trigonometric, clamp_length, equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg,
     sign,
@@ -348,7 +348,10 @@ fn std_max(a: f32, b: f32) -> f32 {
 /// A computed math function, Blink's `CalculationValue`: px and a percentage, or a tree of
 /// operations that needs its basis to compute, shared as Blink's garbage-collected tree is.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CalculationValue(Calculation);
+pub struct CalculationValue {
+  calculation: Calculation,
+  range: ValueRange,
+}
 
 /// Blink's `value_` and `expression_`, of which a value holds one.
 #[derive(Debug, Clone, PartialEq)]
@@ -359,16 +362,18 @@ enum Calculation {
 
 impl CalculationValue {
   /// Blink's `CalculationValue::CreateSimplified`.
-  pub(crate) fn new(node: CalculationNode) -> Self {
-    match node {
-      CalculationNode::PixelsAndPercent(value) => Self(Calculation::PixelsAndPercent(value)),
-      node => Self(Calculation::Expression(Arc::new(node))),
-    }
+  pub(crate) fn new(node: CalculationNode, range: ValueRange) -> Self {
+    let calculation = match node {
+      CalculationNode::PixelsAndPercent(value) => Calculation::PixelsAndPercent(value),
+      node => Calculation::Expression(Arc::new(node)),
+    };
+
+    Self { calculation, range }
   }
 
   /// What `read` makes of the tree, Blink's `GetOrCreateExpression`.
   fn with<R>(&self, read: impl FnOnce(&CalculationNode) -> R) -> R {
-    match &self.0 {
+    match &self.calculation {
       Calculation::PixelsAndPercent(value) => read(&CalculationNode::PixelsAndPercent(*value)),
       Calculation::Expression(node) => read(node),
     }
@@ -376,28 +381,32 @@ impl CalculationValue {
 
   /// px and a percentage, when they make the value up.
   pub(crate) fn pixels_and_percent(&self) -> Option<PixelsAndPercent> {
-    match self.0 {
+    match self.calculation {
       Calculation::PixelsAndPercent(value) => Some(value),
       Calculation::Expression(_) => None,
     }
   }
 
-  /// Blink's `Evaluate`, `basis` as 100%.
+  /// Blink's `Evaluate`, `basis` as 100%, a negative result as 0 in a non-negative range.
   pub(crate) fn evaluate(&self, basis: f32) -> f32 {
-    match &self.0 {
+    let value = match &self.calculation {
       Calculation::PixelsAndPercent(value) => clamp_length(value.evaluate(basis)),
       Calculation::Expression(node) => node.evaluate_value(basis, &[]),
-    }
+    };
+
+    self.range.clamp(value)
   }
 
   /// [`Self::evaluate`] of [`Self::zoom`], without holding the zoomed tree.
   pub(crate) fn evaluate_zoomed(&self, basis: f32, factor: f64) -> f32 {
-    self.with(|node| node.zoom(factor).evaluate_value(basis, &[]))
+    self
+      .range
+      .clamp(self.with(|node| node.zoom(factor).evaluate_value(basis, &[])))
   }
 
   /// Blink's `HasPercent`.
   pub(crate) fn has_percent(&self) -> bool {
-    match &self.0 {
+    match &self.calculation {
       Calculation::PixelsAndPercent(value) => value.has_explicit_percent,
       Calculation::Expression(node) => node.has_percent(),
     }
@@ -405,22 +414,26 @@ impl CalculationValue {
 
   /// Blink's `Zoom`: px scaled by `factor`.
   pub(crate) fn zoom(&self, factor: f64) -> Self {
-    match &self.0 {
-      Calculation::PixelsAndPercent(value) => {
-        Self(Calculation::PixelsAndPercent(value.zoom(factor)))
-      }
-      Calculation::Expression(node) => Self::new(node.zoom(factor)),
+    match &self.calculation {
+      Calculation::PixelsAndPercent(value) => Self {
+        calculation: Calculation::PixelsAndPercent(value.zoom(factor)),
+        range: self.range,
+      },
+      Calculation::Expression(node) => Self::new(node.zoom(factor), self.range),
     }
   }
 
-  /// The value with its sign flipped, Blink's `CreateSimplified` of a product by -1.
+  /// The value with its sign flipped, Blink's `CreateSimplified` of a product by -1, in the range
+  /// of every value.
   pub(crate) fn negate(&self) -> Self {
-    Self::new(self.with(|node| {
+    let negated = self.with(|node| {
       CalculationNode::simplified(
         vec![node.clone(), CalculationNode::Number(-1.0)],
         Operator::Multiply,
       )
-    }))
+    });
+
+    Self::new(negated, ValueRange::All)
   }
 }
 

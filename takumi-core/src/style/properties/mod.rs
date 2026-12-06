@@ -693,16 +693,17 @@ impl<'i> FromCss<'i> for BorderSpacing {
   const EXPECT_MESSAGE: CssExpectedMessage = CssExpectedMessage::OneOrTwoValues;
 
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let pair = SpacePair::<Length>::from_css_in(input, mode)?;
+    let SpacePair { x, y } = SpacePair::<Length>::from_css_in(input, mode)?;
+    let spacing = |length: Length| {
+      length
+        .non_negative()
+        .filter(|length| !matches!(length, Length::Auto | Length::Percentage(_)))
+    };
 
-    if [&pair.x, &pair.y]
-      .into_iter()
-      .any(|length| matches!(length, Length::Auto | Length::Percentage(_)) || length.is_negative())
-    {
-      return Err(CssParseError::unexpected_token());
-    }
-
-    Ok(Self(pair))
+    spacing(x)
+      .zip(spacing(y))
+      .map(|(x, y)| Self(SpacePair::from_pair(x, y)))
+      .ok_or_else(CssParseError::unexpected_token)
   }
 }
 

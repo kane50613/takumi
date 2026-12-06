@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
-  ToCss, ValueError, discrete, lerp,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
+  SizingContext, ToCss, ValueError, discrete, lerp,
 };
 
 /// `tab-size`, as Blink's `TabSize`: tab stops a number of space advances, or a length, apart.
@@ -81,15 +81,11 @@ impl<'i> FromCss<'i> for TabSize {
       return Ok(Self::Spaces(spaces));
     }
 
-    let length = Length::from_css_in(input, mode)?;
-
-    if matches!(length, Length::Auto) || length.has_percentage() || length.is_negative() {
-      return Err(ValueError::invalid(
-        "tab-size takes a non-negative number or length",
-      ));
-    }
-
-    Ok(Self::Length(length))
+    Length::from_css_in(input, mode)?
+      .non_negative()
+      .filter(|length| !matches!(length, Length::Auto) && !length.has_percentage())
+      .map(Self::Length)
+      .ok_or_else(|| ValueError::invalid("tab-size takes a non-negative number or length"))
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<number>", "<length>"];

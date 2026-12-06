@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, match_ignore_ascii_case};
 
 use crate::style::{
-  FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
+  FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult, SizingContext, ToCss,
   parse_calc_number_expression,
   tw::{Namespace, TailwindPropertyParser},
 };
@@ -78,22 +78,23 @@ impl<'i> FromCss<'i> for LineHeight {
 }
 
 impl LineHeight {
-  /// Whether the line height is authored as a negative number or length, which Blink's
-  /// `ConsumeLineHeight` rejects.
-  pub(crate) fn is_negative(&self) -> bool {
-    match self {
-      Self::Normal => false,
-      Self::Unitless(value) => *value < 0.0,
-      Self::Length(length) => length.is_negative(),
-    }
-  }
-
   /// Resolves to pixels, using `normal_basis` for `normal`, a negative calculation clamped to zero.
   pub fn to_px(&self, sizing: &SizingContext, normal_basis: f32) -> f32 {
     match self {
       Self::Normal => normal_basis,
       Self::Unitless(value) => value * sizing.font_size,
       Self::Length(length) => length.to_px(sizing, sizing.font_size).max(0.0),
+    }
+  }
+}
+
+impl NonNegative for LineHeight {
+  /// Blink's `ConsumeLineHeight`, which takes a non-negative number or length.
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Unitless(value) if value < 0.0 => None,
+      Self::Length(length) => length.non_negative().map(Self::Length),
+      value => Some(value),
     }
   }
 }

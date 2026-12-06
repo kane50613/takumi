@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
-  ToCss, discrete,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
+  SizingContext, ToCss, discrete,
   tw::{Namespace, TailwindPropertyParser},
   unexpected_token,
 };
@@ -32,11 +32,6 @@ impl Default for Size {
 }
 
 impl Size {
-  /// Whether it is a negative length, which a sizing property rejects.
-  pub(crate) fn is_negative(&self) -> bool {
-    matches!(self, Self::Length(length) if length.is_negative())
-  }
-
   /// An automatic size.
   pub const fn auto() -> Self {
     Self::Length(Length::Auto)
@@ -57,6 +52,15 @@ impl Size {
     match self {
       Self::Length(length) => Some(length.clone()),
       _ => None,
+    }
+  }
+}
+
+impl NonNegative for Size {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Length(length) => length.non_negative().map(Self::Length),
+      value => Some(value),
     }
   }
 }
