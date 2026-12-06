@@ -24,7 +24,9 @@ use crate::{
       items::{DecorationLink, InlineSpans, ProcessedInlineSpan},
       logical_line_item::{LineFragment, LogicalLineItem},
       metrics::VisualInlineBox,
-      outline::{InlineContentOutline, InlineOutlineRect, OutlineBox, OutlineOrder},
+      outline::{
+        InlineContentOutline, InlineOutlineOwner, OutlineBox, OutlineLineItem, OutlineOrder,
+      },
       runs::{PositionedGlyph, RunMetrics, ShapedRun, glyph_skips_ink},
       text_fit::LineScaleState,
       unpositioned_list_marker::UnpositionedListMarker,
@@ -96,8 +98,8 @@ impl FragmentItems {
       face_glyphs: Vec::new(),
       glyphs: GlyphStore::default(),
       inline_boxes: Vec::new(),
-      outline_rects: Vec::new(),
-      focus_ring_boxes: Vec::new(),
+      outline_owners: Vec::new(),
+      outline_items: Vec::new(),
       content_outline: InlineContentOutline::default(),
       block_in_inline_outlines: Vec::new(),
       backgrounds: Vec::new(),
@@ -309,35 +311,29 @@ impl FragmentItems {
     items.layers = InlineLayerRect::of(&span_fragments);
 
     let backgrounds = resolve_span_fragments(&span_fragments);
-    let (outline_rects, focus_ring_boxes) =
-      InlineOutlineRect::collect(lines, spans, content, &outline_boxes);
-    let outline_extents = outline_rects
-      .iter()
-      .map(|rect| (rect.x, rect.y, rect.width, rect.height));
+    let outline_items = OutlineLineItem::collect(lines, spans, content, &outline_boxes);
+    let include = |ink: &mut Option<InkBox>, at: Point<f32>, size: Size<f32>| {
+      InkBox::include(ink, Point::new(at.x - content.x, at.y - content.y), size);
+    };
 
-    for (x, y, width, height) in backgrounds
-      .iter()
-      .map(|background| {
-        (
-          background.x,
-          background.y,
-          background.width,
-          background.height,
-        )
-      })
-      .chain(outline_extents)
-    {
-      InkBox::include(
+    for background in &backgrounds {
+      include(
         &mut ink.content,
-        Point::new(x - content.x, y - content.y),
-        Size::new(width, height),
+        Point::new(background.x, background.y),
+        Size::new(background.width, background.height),
       );
     }
 
+    let outline_owners = InlineOutlineOwner::collect(&outline_items, spans, &mut |at, size| {
+      include(&mut ink.content, at, size);
+    });
+
     items.backgrounds = backgrounds;
-    items.outline_rects = outline_rects;
-    items.focus_ring_boxes = focus_ring_boxes;
-    items.content_outline = InlineContentOutline::collect(lines, spans, content);
+    items.content_outline = InlineContentOutline::collect(&outline_items);
+    if !outline_owners.is_empty() {
+      items.outline_items = outline_items;
+    }
+    items.outline_owners = outline_owners;
     items.block_in_inline_outlines = OutlineOrder::of_block_in_inlines(lines);
 
     items.span_ink_reach = spans

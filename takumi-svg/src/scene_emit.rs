@@ -9,6 +9,7 @@ use std::io;
 
 use takumi_core::{
   geometry::Point,
+  layout::outline::{InlineFocusRing, OutlineRects},
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{BoxFrame, OwnContent, TableDecorations, TextClip, paint_collapsed_borders},
@@ -167,14 +168,24 @@ impl ChunkWriter<'_, '_, '_> {
           OwnContent::of_paint(&self.emitter.scene.root, placed.node, chunk.node),
           doc,
         )?,
-        ChunkPart::InlineOutlines(range) => placed.emit_inline_outlines(
-          OwnContent::of_paint(&self.emitter.scene.root, placed.node, chunk.node),
-          (range, chunk.node.inline_focus_rings()),
-          doc,
-        )?,
+        ChunkPart::InlineOutlines(range) => {
+          let scene = self.emitter.scene;
+          let focus_rings = InlineFocusRing::of(&scene.root, scene.results.view(), chunk.node)
+            .map_err(io::Error::other)?;
+
+          placed.emit_inline_outlines(
+            OwnContent::of_paint(&scene.root, placed.node, chunk.node),
+            (range, &focus_rings),
+            doc,
+          )?;
+        }
         ChunkPart::Outline => {
-          if let Some(rects) = &chunk.node.outline {
-            placed.emit_outline(rects, doc)?;
+          let scene = self.emitter.scene;
+          let outline = OutlineRects::of(&scene.root, scene.results.view(), chunk.node)
+            .map_err(io::Error::other)?;
+
+          if let Some(rects) = outline {
+            placed.emit_outline(&rects, doc)?;
           }
         }
       }

@@ -18,7 +18,10 @@ use super::{
   decorations::DecorationPlacement,
   items::{DecorationLink, InlineSpans, ProcessedInlineSpan},
   metrics::VisualInlineBox,
-  outline::{FocusRingBox, InlineContentOutline, InlineOutlineRect, OutlineOrder},
+  outline::{
+    InlineContentOutline, InlineOutlineOwner, InlineOutlineRect, OutlineLineItem, OutlineOrder,
+    OutlinePath,
+  },
   runs::{
     FaceKey, InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph,
     PositionedInlineRun, ShapedRun, slice_text_at_char_boundaries,
@@ -63,9 +66,10 @@ pub struct FragmentItems {
   glyphs: GlyphStore,
   /// In-flow and out-of-flow inline boxes, sorted by id.
   inline_boxes: Vec<VisualInlineBox>,
-  outline_rects: Vec<InlineOutlineRect>,
-  /// The boxes inside the elements with a focus ring.
-  focus_ring_boxes: Vec<FocusRingBox>,
+  /// The outlined elements, in the order Blink's outline phase paints them.
+  outline_owners: Vec<InlineOutlineOwner>,
+  /// The line items their outlines collect their rects from, none without them.
+  outline_items: Vec<OutlineLineItem>,
   /// What the content adds to a focus ring around the block or a box around it.
   content_outline: InlineContentOutline,
   /// Each block-in-inline, with where the outline phase paints its outline among the
@@ -360,8 +364,8 @@ impl FragmentItems {
     self.glyphs.simple.shrink_to_fit();
     self.glyphs.full.shrink_to_fit();
     self.inline_boxes.shrink_to_fit();
-    self.outline_rects.shrink_to_fit();
-    self.focus_ring_boxes.shrink_to_fit();
+    self.outline_owners.shrink_to_fit();
+    self.outline_items.shrink_to_fit();
     self.block_in_inline_outlines.shrink_to_fit();
     self.backgrounds.shrink_to_fit();
     self.layers.shrink_to_fit();
@@ -464,23 +468,27 @@ impl FragmentItems {
     baselines
   }
 
-  /// The outline rects of the outlined elements on these lines whose outlines the layer of the
-  /// span `layer` paints, or the block for `None`, grouped by element in the order Blink paints
-  /// them.
-  pub(crate) fn outline_rects_in(&self, layer: Option<usize>) -> &[InlineOutlineRect] {
+  /// The outlined elements on these lines whose outlines the layer of the span `layer` paints, or
+  /// the block for `None`, in the order Blink paints them.
+  pub(crate) fn outline_owners_in(&self, layer: Option<usize>) -> &[InlineOutlineOwner] {
     let start = self
-      .outline_rects
-      .partition_point(|rect| rect.layer < layer);
+      .outline_owners
+      .partition_point(|owner| owner.layer < layer);
     let end = self
-      .outline_rects
-      .partition_point(|rect| rect.layer <= layer);
+      .outline_owners
+      .partition_point(|owner| owner.layer <= layer);
 
-    &self.outline_rects[start..end]
+    &self.outline_owners[start..end]
   }
 
-  /// The boxes inside the elements with a focus ring.
-  pub(crate) fn focus_ring_boxes(&self) -> &[FocusRingBox] {
-    &self.focus_ring_boxes
+  /// The rects of `owner`'s outline, collected to paint it.
+  pub(crate) fn outline_rects(&self, owner: &InlineOutlineOwner) -> Vec<InlineOutlineRect> {
+    owner.rects(&self.outline_items)
+  }
+
+  /// The boxes inside `owner`, each with how the walk reaches it.
+  pub(crate) fn outline_boxes(&self, owner: &InlineOutlineOwner) -> Vec<(BoxId, OutlinePath)> {
+    owner.boxes(&self.outline_items)
   }
 
   /// What the content adds to a focus ring around the block or a box around it.

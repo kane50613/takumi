@@ -7,7 +7,7 @@
 use std::mem;
 
 use crate::{
-  layout::inline::{InlineOutlineRect, OutlineOrder},
+  layout::inline::{InlineOutlineOwner, OutlineOrder},
   paint_property::{ClipId, ClipNode, EffectId, EffectNode, PropertyState, PropertyTrees},
   scene::{BoxPart, NodePaint, PaintItemKind, PaintPhase, SceneBounds, StackingContextNode},
 };
@@ -141,12 +141,13 @@ pub struct OutlineRange {
 }
 
 impl OutlineRange {
-  /// The rects among `rects`, sorted by paint order, whose outlines paint in the range.
-  pub(crate) fn of(self, rects: &[InlineOutlineRect]) -> &[InlineOutlineRect] {
-    let start = rects.partition_point(|rect| self.after.is_some_and(|after| rect.order <= after));
-    let end = rects.partition_point(|rect| self.before.is_none_or(|before| rect.order < before));
+  /// The elements among `owners`, sorted by paint order, whose outlines paint in the range.
+  pub(crate) fn of(self, owners: &[InlineOutlineOwner]) -> &[InlineOutlineOwner] {
+    let start =
+      owners.partition_point(|owner| self.after.is_some_and(|after| owner.order <= after));
+    let end = owners.partition_point(|owner| self.before.is_none_or(|before| owner.order < before));
 
-    &rects[start..end]
+    &owners[start..end]
   }
 }
 
@@ -170,7 +171,6 @@ impl<'s> OpenBox<'s> {
   fn split_at(&mut self, child: &NodePaint, chunks: &mut Vec<PaintChunk<'s>>) -> bool {
     let Some(order) = self.node.inline_outlines.as_ref().and_then(|outlines| {
       outlines
-        .block_in_inlines
         .iter()
         .find(|(path, _)| *path == child.path)
         .map(|&(_, order)| order)
@@ -198,7 +198,7 @@ impl<'s> OpenBox<'s> {
   /// Pushes the rest of the box's outline phase: its remaining inline outlines, then its own.
   fn close(self, chunks: &mut Vec<PaintChunk<'s>>) {
     self.push_inline_outlines(None, chunks);
-    if self.node.outline.is_some() {
+    if self.node.outline {
       chunks.push(PaintChunk {
         node: self.node,
         part: ChunkPart::Outline,

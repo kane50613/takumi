@@ -13,10 +13,7 @@ use takumi_core::resources::image::{ImageSource, SvgSource};
 use takumi_core::{
   blur::blur_rgba,
   context::RenderContext,
-  layout::{
-    node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
-    outline::OutlineRects,
-  },
+  layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
   resources::glyph::ResolvedBitmapGlyph,
   style::BlurType,
 };
@@ -28,6 +25,7 @@ use takumi_core::{
     border::BorderProperties,
     inline::{InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
     inline_box::resolve_inline_box,
+    outline::{InlineFocusRing, OutlineRects},
     tree::{NodeOrigin, RenderNode},
   },
   paint::{ConicGradientTile, SpreadMethod},
@@ -1659,25 +1657,33 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
         emitter.emit_tagged_content(node, &resolved.content, chunk.node, frame, surface)
       }
       ChunkPart::InlineOutlines(range) => {
+        let scene = emitter.scene;
         let font_style = resolved.content.font_style(&node.context);
 
-        if let Some(outlines) = resolved.content.inline_outlines(
-          &font_style,
-          frame.layout,
-          range,
-          chunk.node.inline_focus_rings(),
-        ) {
-          emitter.paint_inline_outlines(&outlines, frame, surface);
-        }
-        Ok(())
+        InlineFocusRing::of(scene.root, scene.results, chunk.node)
+          .map(|focus_rings| {
+            if let Some(outlines) =
+              resolved
+                .content
+                .inline_outlines(&font_style, frame.layout, range, &focus_rings)
+            {
+              emitter.paint_inline_outlines(&outlines, frame, surface);
+            }
+          })
+          .map_err(PdfError::from)
       }
       ChunkPart::Outline => {
-        let outline = chunk.node.outline.as_ref().and_then(|rects| {
-          BoxPainter::new(&node.context, frame.layout).pending_outline(frame.origin, rects)
-        });
+        let scene = emitter.scene;
 
-        emitter.paint_outline(outline.as_ref(), surface);
-        Ok(())
+        OutlineRects::of(scene.root, scene.results, chunk.node)
+          .map(|rects| {
+            let outline = rects.and_then(|rects| {
+              BoxPainter::new(&node.context, frame.layout).pending_outline(frame.origin, &rects)
+            });
+
+            emitter.paint_outline(outline.as_ref(), surface);
+          })
+          .map_err(PdfError::from)
       }
     };
 

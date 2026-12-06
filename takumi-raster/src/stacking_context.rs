@@ -1,6 +1,7 @@
 use crate::pixmap::PixmapMut;
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Placement, Size},
+  layout::outline::{InlineFocusRing, OutlineRects},
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{OwnContent, TableDecorations, TextClip, paint_collapsed_borders},
@@ -148,17 +149,14 @@ impl ScenePainter<'_, '_> {
         (
           OwnContent::of_paint(root, node, chunk.node),
           range,
-          chunk.node.inline_focus_rings(),
+          &InlineFocusRing::of(root, results, chunk.node)?,
         ),
         context,
         canvas,
         layout,
       ),
-      ChunkPart::Outline => chunk
-        .node
-        .outline
-        .as_ref()
-        .and_then(|rects| DeferredOutline::of(context, layout, rects))
+      ChunkPart::Outline => OutlineRects::of(root, results, chunk.node)?
+        .and_then(|rects| DeferredOutline::of(context, layout, &rects))
         .map_or(Ok(()), |outline| outline.paint(canvas)),
     }
   }

@@ -823,12 +823,13 @@ impl StepWriter<'_, '_> {
         };
         let text_clip = TextClip::of(&scene.root, scene.results.view(), paint, &node.context)?;
         let table = TableDecorations::of(&scene.root, scene.results.view(), paint)?;
+        let outline = OutlineRects::of(&scene.root, scene.results.view(), paint)?;
 
         self
           .walker
           .record_box(
             node,
-            (layout, paint.inline_layer.is_some(), paint.outline.as_ref()),
+            (layout, paint.inline_layer.is_some(), outline.as_ref()),
             paint.transform,
             [self.prefix, &paint.path].concat(),
             text_clip.as_ref(),
@@ -917,18 +918,21 @@ impl StepWriter<'_, '_> {
         }
       }
       ChunkPart::InlineOutlines(range) => {
-        let result = recorded(self.scene, chunk.node).map(|recorded| {
+        let result = recorded(self.scene, chunk.node).and_then(|recorded| {
           let Some((render_node, layout)) = recorded else {
-            return;
+            return Ok(());
           };
+          let focus_rings =
+            InlineFocusRing::of(&self.scene.root, self.scene.results.view(), chunk.node)?;
 
           walker.inline_outlines(
             OwnContent::of_paint(&self.scene.root, render_node, chunk.node),
             (render_node, layout, range),
-            chunk.node.inline_focus_rings(),
+            &focus_rings,
             chunk.node.transform,
             node,
           );
+          Ok(())
         });
 
         if let Err(error) = result {

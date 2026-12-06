@@ -190,7 +190,11 @@ impl<'n> OwnContent<'n> {
 
     InlineOutlines::new(
       InlineOutlineRect::with_focus_rings(
-        range.of(items.outline_rects_in(layer)).to_vec(),
+        range
+          .of(items.outline_owners_in(layer))
+          .iter()
+          .flat_map(|owner| items.outline_rects(owner))
+          .collect(),
         focus_rings,
       ),
       origin,

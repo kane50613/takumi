@@ -7,10 +7,12 @@ mod test_utils;
 use std::{
   alloc::{GlobalAlloc, Layout, System},
   collections::HashMap,
+  iter,
   sync::{
     Arc, Mutex,
     atomic::{AtomicIsize, Ordering},
   },
+  thread,
 };
 
 use takumi::{
@@ -27,11 +29,19 @@ use test_utils::{CONTEXT, create_test_viewport};
 struct CountingAllocator;
 
 static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
+static PEAK_BYTES: AtomicIsize = AtomicIsize::new(0);
+
+/// Adds `bytes` to the live bytes and raises the peak to match.
+fn count(bytes: isize) {
+  let live = LIVE_BYTES.fetch_add(bytes, Ordering::Relaxed) + bytes;
+
+  PEAK_BYTES.fetch_max(live, Ordering::Relaxed);
+}
 
 // SAFETY: every method forwards to `System` with the caller's arguments, only counting bytes.
 unsafe impl GlobalAlloc for CountingAllocator {
   unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-    LIVE_BYTES.fetch_add(layout.size() as isize, Ordering::Relaxed);
+    count(layout.size() as isize);
     // SAFETY: the caller meets `GlobalAlloc::alloc`'s contract, which `System` shares.
     unsafe { System.alloc(layout) }
   }
@@ -43,16 +53,13 @@ unsafe impl GlobalAlloc for CountingAllocator {
   }
 
   unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-    LIVE_BYTES.fetch_add(
-      new_size as isize - layout.size() as isize,
-      Ordering::Relaxed,
-    );
+    count(new_size as isize - layout.size() as isize);
     // SAFETY: `ptr` came from `System` with `layout`, and the caller meets `realloc`'s contract.
     unsafe { System.realloc(ptr, layout, new_size) }
   }
 
   unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-    LIVE_BYTES.fetch_add(layout.size() as isize, Ordering::Relaxed);
+    count(layout.size() as isize);
     // SAFETY: the caller meets `GlobalAlloc::alloc_zeroed`'s contract, which `System` shares.
     unsafe { System.alloc_zeroed(layout) }
   }
@@ -240,4 +247,97 @@ fn a_streamed_document_keeps_live_bytes_flat_across_pages() {
     late <= early + early / 20,
     "live bytes grew from {early} after page {EARLY_PAGE} to {late} after page {LATE_PAGE}"
   );
+}
+
+/// `depth` blocks nested in each other, each also holding `leaves` empty blocks, all with
+/// `outline_style`.
+fn nested_blocks(depth: usize, leaves: usize, outline_style: OutlineStyle) -> Node {
+  let block = |children: Vec<Node>| {
+    Node::container(children).with_style(
+      Style::default()
+        .with(StyleDeclaration::display(Display::Block))
+        .with(StyleDeclaration::outline_style(outline_style)),
+    )
+  };
+
+  (0..depth).fold(Node::text("Focus"), |child, _| {
+    block(
+      iter::once(child)
+        .chain((0..leaves).map(|_| block(Vec::new())))
+        .collect(),
+    )
+  })
+}
+
+/// The most heap bytes rendering `node` holds at once, past those live before it.
+fn peak_render_bytes(node: Node) -> isize {
+  let options = RenderOptions::builder()
+    .viewport(create_test_viewport())
+    .node(node)
+    .fonts(&CONTEXT)
+    .build();
+  let before = LIVE_BYTES.load(Ordering::Relaxed);
+
+  PEAK_BYTES.store(before, Ordering::Relaxed);
+  // Layout recurses once per nesting level, deeper than a test thread's stack allows.
+  thread::Builder::new()
+    .stack_size(256 << 20)
+    .spawn(move || render(options).unwrap())
+    .unwrap()
+    .join()
+    .unwrap();
+  PEAK_BYTES.load(Ordering::Relaxed) - before
+}
+
+/// `depth` relatively positioned spans nested in each other, each with some text before the next,
+/// all with `outline_style`.
+fn nested_positioned_spans(depth: usize, outline_style: OutlineStyle) -> Node {
+  let spans = (0..depth).fold(Node::text("Focus"), |child, _| {
+    Node::container([Node::text("ab "), child]).with_style(
+      Style::default()
+        .with(StyleDeclaration::position(Position::Relative))
+        .with(StyleDeclaration::outline_style(outline_style)),
+    )
+  });
+
+  Node::container([spans])
+    .with_style(Style::default().with(StyleDeclaration::display(Display::Block)))
+}
+
+/// The most heap bytes `build` adds to a render once its boxes have focus rings.
+fn focus_ring_bytes(build: impl Fn(OutlineStyle) -> Node) -> (isize, isize) {
+  peak_render_bytes(build(OutlineStyle::None));
+
+  let plain = peak_render_bytes(build(OutlineStyle::None));
+  let focused = peak_render_bytes(build(OutlineStyle::Auto));
+
+  (plain, focused)
+}
+
+/// A focus ring's rects take in every box and, through positioned spans, every text item inside
+/// its element. Holding them for each element would cost the elements times their nesting depth,
+/// where collecting them as each ring paints costs at most the rects of one ring at a time.
+#[test]
+fn nested_focus_rings_hold_their_rects_only_while_painting() {
+  const DEPTH: usize = 200;
+  const LEAVES: usize = 10;
+  const SLACK_BYTES: isize = 1 << 20;
+
+  let _guard = MEASURE_LOCK.lock().unwrap();
+
+  for (shape, (plain, focused)) in [
+    (
+      "blocks",
+      focus_ring_bytes(|style| nested_blocks(DEPTH, LEAVES, style)),
+    ),
+    (
+      "positioned spans",
+      focus_ring_bytes(|style| nested_positioned_spans(DEPTH, style)),
+    ),
+  ] {
+    assert!(
+      focused <= plain + SLACK_BYTES,
+      "focus rings on nested {shape} raised the peak from {plain} to {focused} bytes"
+    );
+  }
 }
