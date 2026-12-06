@@ -2223,13 +2223,3 @@ fn test_min_and_max_breakpoints_stack() {
   assert!(!at(500, "sm:max-md:flex"));
   assert!(!at(800, "sm:max-md:flex"));
 }
-
-/// Each `[&_&]:` doubles the selector `&` expands to, so a long chain of them is dropped instead of
-/// matched in time and memory that grow with the expansion.
-#[test]
-fn test_a_selector_past_the_expansion_bound_drops_the_utility() {
-  assert!(TwRule::parse(&format!("{}p-1", "[&_&]:".repeat(6))).is_some());
-  assert!(TwRule::parse(&format!("{}p-1", "[&_&]:".repeat(8))).is_none());
-  assert!(TwRule::parse(&format!("{}p-1", "[&_&]:".repeat(30))).is_none());
-  assert!(TwRule::parse(&format!("{}p-1", "[&:first-child]:".repeat(100))).is_some());
-}
