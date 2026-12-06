@@ -7,17 +7,16 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    AspectRatio, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode, ParseResult,
-    SizingContext, ToCss,
-    calc::{CalcFormula, CalcTerms, CalcUnit},
-    is_math_function, parse_length,
+    AspectRatio, CalculationValue, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode,
+    ParseResult, SizingContext, ToCss, is_math_function,
+    number::NumericLiteral,
+    parse_length,
     tw::{Namespace, TW_VAR_SPACING, TailwindPropertyParser},
     unexpected_token,
   },
 };
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
-const CALC_ZERO_EPSILON: f32 = 1e-6;
 const SAFE_INT_MIN_PX: f32 = i32::MIN as f32;
 const SAFE_INT_MAX_PX: f32 = i32::MAX as f32;
 
@@ -57,10 +56,6 @@ pub(crate) fn length_from_dimension_unit(unit: &str, value: f32) -> Option<Lengt
     "pc" => Length::Pc(value),
     _ => return None,
   })
-}
-
-fn is_near_zero(value: f32) -> bool {
-  value.abs() <= CALC_ZERO_EPSILON
 }
 
 /// CSS Values 4 [snap a length as a border width]: a whole number of device
@@ -145,10 +140,11 @@ pub enum Length {
   Pc(f32),
   /// Specific pixel value
   Px(f32),
-  /// calc(...) expression
-  Calc(CalcTerms),
-  /// A math function that needs the percentage basis to resolve, such as `min(10px, 20%)`
+  /// A specified math function, such as `calc(10px + 2em)`
   Math(MathExpr),
+  /// A computed math function that needs the percentage basis to resolve, such as
+  /// `calc(10% + 20px)`, in CSS px
+  Calculated(CalculationValue),
 }
 
 impl Length {
@@ -252,31 +248,18 @@ impl ToCss for Length {
       Self::Pc(v) => write!(dest, "{v}pc"),
       Self::Px(v) => write!(dest, "{v}px"),
       Self::Math(expr) => expr.to_css(dest),
-      Self::Calc(f) => {
-        if f.terms().next().is_none() {
-          return dest.write_str("0px");
+      // Blink's `CSSPrimitiveValue::CreateFromLength` writes a calculation without px as its
+      // percentage.
+      Self::Calculated(value) => match value.pixels_and_percent() {
+        Some(value) if value.pixels == 0.0 => {
+          write!(
+            dest,
+            "{}",
+            NumericLiteral::new(f64::from(value.percent), "%")
+          )
         }
-        dest.write_str("calc(")?;
-        let mut first = true;
-        for (unit, value) in f
-          .terms()
-          .map(|term| (term.unit.suffix(), term.display_value()))
-        {
-          if first {
-            if value < 0.0 {
-              write!(dest, "-{magnitude}{unit}", magnitude = -value)?;
-            } else {
-              write!(dest, "{value}{unit}")?;
-            }
-          } else if value < 0.0 {
-            write!(dest, " - {magnitude}{unit}", magnitude = -value)?;
-          } else {
-            write!(dest, " + {value}{unit}")?;
-          }
-          first = false;
-        }
-        dest.write_str(")")
-      }
+        _ => value.to_css(dest),
+      },
     }
   }
 }
@@ -294,7 +277,7 @@ impl Length {
   pub(crate) fn has_percentage(self) -> bool {
     match self {
       Self::Percentage(_) => true,
-      Self::Calc(terms) => terms.terms().any(|term| term.unit == CalcUnit::Percent),
+      Self::Calculated(value) => value.has_percent(),
       Self::Math(expr) => expr.has_percent(),
       _ => false,
     }
@@ -331,7 +314,7 @@ impl Length {
       | Self::Pt(value)
       | Self::Pc(value)
       | Self::Px(value) => value < 0.0,
-      Self::Auto | Self::Calc(_) | Self::Math(_) => false,
+      Self::Auto | Self::Math(_) | Self::Calculated(_) => false,
     }
   }
 
@@ -361,7 +344,7 @@ impl Length {
       Length::Pt(v) => Length::Pt(-v),
       Length::Pc(v) => Length::Pc(-v),
       Length::Px(v) => Length::Px(-v),
-      Length::Calc(formula) => Length::Calc(formula.neg()),
+      Length::Calculated(value) => Length::Calculated(value.negate()),
       Length::Math(expr) => expr.negate(),
     }
   }
@@ -500,8 +483,10 @@ impl Length {
       Length::Q(value) => value * ONE_Q_IN_PX,
       Length::Pt(value) => value * ONE_PT_IN_PX,
       Length::Pc(value) => value * ONE_PC_IN_PX,
-      // Calc linear values are already in device pixels.
-      Length::Calc(formula) => formula.resolve(sizing).resolve(percentage_full_px),
+      Length::Calculated(value) => value.evaluate_zoomed(
+        percentage_full_px,
+        f64::from(sizing.viewport.effective_dpr()),
+      ),
       Length::Math(expr) => expr.to_px(sizing, percentage_full_px),
     }
   }
@@ -526,20 +511,8 @@ impl Length {
       | Length::CqMax(_)
       | Length::VMin(_)
       | Length::VMax(_) => LayoutLength::Fixed(self.to_px_pre_dpr(sizing, 0.0)),
-      Length::Calc(formula) => {
-        let linear = formula.resolve(sizing);
-        let px = clamp_px_for_integer_cast(linear.px);
-        let percent = clamp_px_for_integer_cast(linear.percent);
-
-        if is_near_zero(percent) {
-          return LayoutLength::Fixed(px);
-        }
-
-        if is_near_zero(px) {
-          return LayoutLength::Percent(percent);
-        }
-
-        LayoutLength::Calc { px, percent }
+      Length::Calculated(value) => {
+        LayoutLength::Calculated(value.zoom(f64::from(sizing.viewport.effective_dpr())))
       }
       _ => LayoutLength::Fixed(self.to_px(
         sizing,
@@ -630,29 +603,10 @@ impl MakeComputed for Length {
       return;
     }
 
+    // Blink's `CSSMathFunctionValue::ToCalcValue` resolves every unit but the percentage, so the
+    // boxes that inherit `calc(10% + 2em)` inherit `calc(10% + 40px)`.
     if let Self::Math(expr) = *self {
       *self = expr.make_computed(sizing);
-      return;
-    }
-
-    // Blink's `CSSMathFunctionValue::ToCalcValue` resolves every unit but the percentage, so the boxes that inherit `calc(10% + 2em)` inherit `calc(10% + 40px)`.
-    if let Self::Calc(formula) = *self {
-      let linear = formula.resolve(sizing);
-
-      if is_near_zero(linear.percent) {
-        *self = Self::Px(sizing.to_css(linear.px));
-        return;
-      }
-
-      if is_near_zero(linear.px) {
-        *self = Self::Percentage(linear.percent * 100.0);
-        return;
-      }
-
-      if let Some(terms) = CalcFormula::linear(sizing.to_css(linear.px), linear.percent).compress()
-      {
-        *self = Self::Calc(terms);
-      }
     }
   }
 }
@@ -749,9 +703,14 @@ mod tests {
     assert_near(Length::Ex(2.0).to_px(&sizing, 0.0), 12.0);
   }
 
+  /// Each unit stays a term of its own, sorted by name as Chromium serializes them.
   #[test]
-  fn parse_calc_more_than_four_units_fails() {
-    assert!(Length::from_css_str("calc(1px + 1em + 1rem + 1vh + 1vw)").is_err());
+  fn parse_calc_keeps_every_unit() {
+    assert_eq!(
+      Length::from_css_str("calc(1px + 1em + 1rem + 1vh + 1vw)")
+        .map(|length| length.to_css_string()),
+      Ok("calc(1em + 1px + 1rem + 1vh + 1vw)".to_string())
+    );
   }
 
   #[test]
@@ -760,7 +719,7 @@ mod tests {
 
     assert_eq!(
       parsed.map(|length| length.to_css_string()),
-      Ok("calc(156.85301px + 1em)".to_string())
+      Ok("calc(1em + 156.853px)".to_string())
     );
     assert_eq!(
       Length::from_css_str("calc(1in + 1px)").map(|length| length.to_css_string()),
@@ -769,19 +728,14 @@ mod tests {
   }
 
   #[test]
-  fn parse_calc_mixed_returns_formula() {
-    assert_eq!(
-      Length::from_css_str("calc(100% - 12px)"),
-      Ok(Length::Calc(
-        CalcFormula {
-          percent: 1.0,
-          px: -12.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      ))
-    );
+  fn parse_calc_mixed_computes_to_px_and_a_percentage() {
+    let mut length = Length::from_css_str("calc(100% - 12px)").expect("parses");
+
+    assert_eq!(length.to_css_string(), "calc(100% - 12px)");
+
+    length.make_computed(&sizing());
+    assert_eq!(length.to_css_string(), "calc(100% - 12px)");
+    assert_near(length.to_px(&sizing(), 200.0), 176.0);
   }
 
   #[test]
@@ -803,14 +757,12 @@ mod tests {
   /// css-values-4 has it.
   #[test]
   fn calc_division_by_zero_clamps_to_the_largest_length() {
-    assert_eq!(
-      Length::from_css_str("calc(10px / 0)"),
-      Ok(Length::Calc(
-        CalcFormula::linear(f32::MAX, 0.0)
-          .compress()
-          .expect("one term compresses")
-      ))
-    );
+    let mut length = Length::from_css_str("calc(10px / 0)").expect("parses");
+
+    assert_eq!(length.to_css_string(), "calc(infinity * 1px)");
+
+    length.make_computed(&sizing());
+    assert_eq!(length, Length::Px(f32::MAX));
   }
 
   /// A percentage past the float range divides to its fraction before it narrows, so it stays
@@ -824,33 +776,22 @@ mod tests {
 
   #[test]
   fn negative_calc_keeps_value_sign_consistent() {
-    let value: Length = Length::Calc(
-      CalcFormula {
-        percent: 0.5,
-        px: 10.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let value = Length::from_css_str("calc(50% + 10px)").expect("parses");
     let negated = -value;
     let sizing = sizing();
+
+    assert_eq!(negated.to_css_string(), "calc(-50% - 10px)");
     assert_near(value.to_px(&sizing, 200.0), 120.0);
     assert_near(negated.to_px(&sizing, 200.0), -120.0);
   }
 
   #[test]
   fn make_computed_collapsed_px_applies_dpr_only_once_in_to_px() {
-    let mut value: Length = Length::Calc(
-      CalcFormula {
-        rem: 1.0,
-        px: 5.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let mut value = Length::from_css_str("calc(1rem + 5px)").expect("parses");
     let sizing = sizing();
+
+    assert_eq!(value.to_css_string(), "calc(5px + 1rem)");
+
     value.make_computed(&sizing);
 
     assert_eq!(value, Length::Px(21.0));
@@ -872,61 +813,60 @@ mod tests {
 
   #[test]
   fn make_computed_collapses_formula_with_only_percent_to_percentage() {
-    let mut value: Length = Length::Calc(
-      CalcFormula {
-        percent: 0.5,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let mut value = Length::from_css_str("calc(25% * 2)").expect("parses");
+
+    assert_eq!(value.to_css_string(), "calc(50%)");
+
     value.make_computed(&sizing());
     assert_eq!(value, Length::Percentage(50.0));
   }
 
   #[test]
   fn make_computed_keeps_mixed_formula_as_calc() {
-    let mut value: Length = Length::Calc(
-      CalcFormula {
-        percent: 0.5,
-        px: 10.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
-    value.make_computed(&sizing());
-    assert_eq!(
-      value,
-      Length::Calc(
-        CalcFormula {
-          percent: 0.5,
-          px: 10.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      )
-    );
+    for (css, computed) in [
+      ("calc(50% + 10px)", "calc(50% + 10px)"),
+      ("calc(10px - 20px + 5%)", "calc(5% - 10px)"),
+      ("calc(-5px + 0%)", "calc(0% - 5px)"),
+      // A calculation without px writes its percentage alone.
+      ("calc(0px - 0%)", "0%"),
+    ] {
+      let mut value = Length::from_css_str(css).expect("parses");
+
+      value.make_computed(&sizing());
+      assert_eq!(value.to_css_string(), computed, "{css}");
+    }
   }
 
   #[test]
   fn make_computed_resolves_the_font_relative_terms_of_a_mixed_formula() {
-    let mut value = Length::Calc(
-      CalcFormula {
-        percent: 0.1,
-        em: 2.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    for (css, specified, computed) in [
+      ("calc(10% + 2em)", "calc(10% + 2em)", "calc(10% + 10px)"),
+      (
+        "calc(100% - (1em + 10%))",
+        "calc(90% - 1em)",
+        "calc(90% - 5px)",
+      ),
+      ("max(10%, 1em)", "max(10%, 1em)", "max(10%, 5px)"),
+      (
+        "calc(2 * min(10%, 1em))",
+        "calc(2 * min(10%, 1em))",
+        "calc(2 * min(10%, 5px))",
+      ),
+      ("clamp(none, 10%, 1em)", "min(10%, 1em)", "min(10%, 5px)"),
+      (
+        "round(up, 10%, 3px)",
+        "round(up, 10%, 3px)",
+        "round(up, 10%, 3px)",
+      ),
+      ("hypot(3%, 4px)", "hypot(3%, 4px)", "hypot(3%, 4px)"),
+    ] {
+      let mut value = Length::from_css_str(css).expect("parses");
 
-    value.make_computed(&sizing());
-    assert_eq!(
-      value,
-      Length::Calc(CalcFormula::linear(10.0, 0.1).compress().unwrap())
-    );
+      assert_eq!(value.to_css_string(), specified, "{css}");
+
+      value.make_computed(&sizing());
+      assert_eq!(value.to_css_string(), computed, "{css}");
+    }
   }
 
   #[test]
@@ -970,14 +910,8 @@ mod tests {
   #[test]
   fn calc_with_rem_does_not_double_apply_dpr_when_root_font_size_set() {
     let sizing = descendant_sizing();
-    let value: Length = Length::Calc(
-      CalcFormula {
-        rem: 1.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let value = Length::from_css_str("calc(1rem)").expect("parses");
+
     assert_near(value.to_px(&sizing, 0.0), 32.0);
   }
 
@@ -998,30 +932,16 @@ mod tests {
   #[test]
   fn calc_with_rem_and_px_does_not_double_apply_dpr_when_root_font_size_set() {
     let sizing = descendant_sizing();
-    let value: Length = Length::Calc(
-      CalcFormula {
-        rem: 1.0,
-        px: 5.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let value = Length::from_css_str("calc(1rem + 5px)").expect("parses");
+
     assert_near(value.to_px(&sizing, 0.0), 42.0);
   }
 
   #[test]
   fn make_computed_calc_with_rem_collapses_correctly_when_root_font_size_set() {
-    let mut value: Length = Length::Calc(
-      CalcFormula {
-        rem: 1.0,
-        px: 5.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let mut value = Length::from_css_str("calc(1rem + 5px)").expect("parses");
     let sizing = descendant_sizing();
+
     value.make_computed(&sizing);
     assert_eq!(value, Length::Px(21.0));
     assert_near(value.to_px(&sizing, 0.0), 42.0);
@@ -1094,41 +1014,18 @@ mod tests {
 
   #[test]
   fn parse_calc_supports_lh_and_rlh() {
-    let parsed = Length::from_css_str("calc(1lh + 2rlh - 3px)");
     assert_eq!(
-      parsed,
-      Ok(Length::Calc(
-        CalcFormula {
-          lh: 1.0,
-          rlh: 2.0,
-          px: -3.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      ))
+      Length::from_css_str("calc(1lh + 2rlh - 3px)").map(|length| length.to_css_string()),
+      Ok("calc(1lh - 3px + 2rlh)".to_string())
     );
   }
 
   #[test]
   fn calc_lh_resolves_through_line_height_basis() {
-    let sizing = sizing();
-    let parsed = Length::from_css_str("calc(1lh + 2px)");
-    assert_eq!(
-      parsed,
-      Ok(Length::Calc(
-        CalcFormula {
-          lh: 1.0,
-          px: 2.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      ))
-    );
-    if let Ok(value) = parsed {
-      assert_near(value.to_px(&sizing, 0.0), 34.0);
-    }
+    let value = Length::from_css_str("calc(1lh + 2px)").expect("parses");
+
+    assert_eq!(value.to_css_string(), "calc(1lh + 2px)");
+    assert_near(value.to_px(&sizing(), 0.0), 34.0);
   }
 
   #[test]
@@ -1142,19 +1039,9 @@ mod tests {
 
   #[test]
   fn parse_calc_supports_modern_viewport_and_container_units() {
-    let parsed = Length::from_css_str("calc(20cqmax + 5px - 2cqb)");
     assert_eq!(
-      parsed,
-      Ok(Length::Calc(
-        CalcFormula {
-          cqmax: 20.0,
-          cqh: -2.0,
-          px: 5.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      ))
+      Length::from_css_str("calc(20cqmax + 5px - 2cqb)").map(|length| length.to_css_string()),
+      Ok("calc(-2cqb + 20cqmax + 5px)".to_string())
     );
   }
 
@@ -1259,7 +1146,7 @@ mod tests {
       let finite = match length.to_layout_length(&sizing) {
         LayoutLength::Fixed(px) => px.is_finite(),
         LayoutLength::Percent(percent) => percent.is_finite(),
-        LayoutLength::Calc { px, percent } => px.is_finite() && percent.is_finite(),
+        LayoutLength::Calculated(value) => value.evaluate(200.0).is_finite(),
         _ => true,
       };
 

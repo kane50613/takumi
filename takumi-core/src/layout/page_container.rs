@@ -205,7 +205,7 @@ fn px(length: LayoutLength, basis: f32) -> f32 {
   match length {
     LayoutLength::Fixed(px) => px,
     LayoutLength::Percent(fraction) => fraction * basis,
-    LayoutLength::Calc { px, percent } => px + percent * basis,
+    LayoutLength::Calculated(value) => value.evaluate(basis),
     length => length
       .resolve_or_zero(Some(LayoutUnit::from_float(basis)))
       .to_float(),

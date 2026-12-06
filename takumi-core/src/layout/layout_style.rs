@@ -13,8 +13,8 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   style::{
-    AlignItems, BaselineSource, BoxSizing, ComputedStyle, Contain, ContainerType, Direction,
-    Display, FlexBasis, FlexDirection, FlexWrap, Gap, JustifyContent, Length, MathExpr, MaxSize,
+    AlignItems, BaselineSource, BoxSizing, CalculationValue, ComputedStyle, Contain, ContainerType,
+    Direction, Display, FlexBasis, FlexDirection, FlexWrap, Gap, JustifyContent, Length, MaxSize,
     Overflow, Position, Size as SizeValue, SizingContext,
   },
 };
@@ -27,13 +27,8 @@ pub(crate) enum LayoutLength {
   Fixed(f32),
   /// A fraction of the percentage basis.
   Percent(f32),
-  /// A math function of device px and the percentage basis, such as `min(10px, 20%)`.
-  Math(MathExpr),
-  /// `px` plus a fraction of the percentage basis.
-  Calc {
-    px: f32,
-    percent: f32,
-  },
+  /// A math function of device px and the percentage basis, such as `calc(10px + 20%)`.
+  Calculated(CalculationValue),
   MinContent,
   MaxContent,
   FitContent,
@@ -70,15 +65,14 @@ impl LayoutLength {
   pub(crate) fn has_percent(self) -> bool {
     match self {
       Self::Percent(_) => true,
-      Self::Calc { percent, .. } => percent != 0.0,
-      Self::Math(expr) => expr.has_percent(),
+      Self::Calculated(value) => value.has_percent(),
       _ => false,
     }
   }
 
   /// Blink's `MayHavePercentDependence`: a percentage, or a `calc()` that may hold one.
   pub(crate) fn may_have_percent_dependence(self) -> bool {
-    matches!(self, Self::Percent(_) | Self::Calc { .. } | Self::Math(_))
+    matches!(self, Self::Percent(_) | Self::Calculated(_))
   }
 
   /// Blink's `HasPercentOrStretch`.
@@ -99,12 +93,9 @@ impl LayoutLength {
       Self::Percent(percent) => {
         basis.map(|basis| LayoutUnit::from_float(basis.to_float() * percent))
       }
-      Self::Calc { px, percent } => {
-        basis.map(|basis| LayoutUnit::from_float(px + basis.to_float() * percent))
-      }
-      Self::Math(expr) => basis
-        .or_else(|| (!expr.has_percent()).then_some(LayoutUnit::ZERO))
-        .map(|basis| LayoutUnit::from_float(expr.resolve(basis.to_float()))),
+      Self::Calculated(value) => basis
+        .or_else(|| (!value.has_percent()).then_some(LayoutUnit::ZERO))
+        .map(|basis| LayoutUnit::from_float(value.evaluate(basis.to_float()))),
       _ => None,
     }
   }

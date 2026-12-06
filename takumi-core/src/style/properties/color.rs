@@ -2645,7 +2645,7 @@ mod tests {
         .map(|color| color.to_css_string())
         .ok()
         .as_deref(),
-      Some("rgb(from currentcolor calc(r * 3.40282e+38) g b)")
+      Some("rgb(from currentcolor calc(3.40282e+38 * r) g b)")
     );
   }
 }

@@ -306,7 +306,10 @@ fn held_displacement(styles: &[LayoutStyle; 2]) -> f32 {
     styles
       .iter()
       .map(|style| match length(style) {
-        LayoutLength::Fixed(px) | LayoutLength::Calc { px, .. } => px,
+        LayoutLength::Fixed(px) => px,
+        LayoutLength::Calculated(value) => {
+          value.pixels_and_percent().map_or(0.0, |value| value.pixels)
+        }
         _ => 0.0,
       })
       .fold(0.0_f32, |most, px| most.max(px.abs()))
@@ -316,7 +319,10 @@ fn held_displacement(styles: &[LayoutStyle; 2]) -> f32 {
     return styles
       .iter()
       .map(|style| match style.inset.top {
-        LayoutLength::Fixed(px) | LayoutLength::Calc { px, .. } => (-px).max(0.0),
+        LayoutLength::Fixed(px) => (-px).max(0.0),
+        LayoutLength::Calculated(value) => value
+          .pixels_and_percent()
+          .map_or(0.0, |value| (-value.pixels).max(0.0)),
         _ => 0.0,
       })
       .fold(0.0, f32::max);

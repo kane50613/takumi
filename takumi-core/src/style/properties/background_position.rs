@@ -5,8 +5,8 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use crate::{
   context::RenderContext,
   style::{
-    AbsoluteColor, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
-    ParseResult, SizingContext, SpacePair, ToCss, calc::CalcTerms, parse_comma_list,
+    AbsoluteColor, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed, MathExpr,
+    ParseMode, ParseResult, SizingContext, SpacePair, ToCss, parse_comma_list,
     tw::TailwindPropertyParser, unexpected_token,
   },
 };
@@ -351,7 +351,7 @@ impl PositionValue {
         Some(Length::Percentage(percent)) => {
           PositionComponent::Length(Length::Percentage(100.0 - percent))
         }
-        Some(offset) => PositionComponent::Length(Length::Calc(CalcTerms::from_far_edge(offset)?)),
+        Some(offset) => PositionComponent::Length(MathExpr::from_far_edge(offset)?),
       };
 
       if keyword.is_horizontal_side() {
