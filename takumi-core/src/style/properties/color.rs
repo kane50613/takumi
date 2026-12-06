@@ -24,7 +24,8 @@ use crate::{
     Animatable, FromCss, FromCssStr, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
     impl_css_enum,
     math::mul_div_255,
-    parse_nested_block, parse_percentage_value, significant,
+    math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
+    parse_nested_block, significant,
     tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
     unexpected_token,
   },
@@ -1046,8 +1047,9 @@ impl ToCss for LightDarkValuePair {
 pub struct ColorMixValue {
   color1: ColorInput,
   color2: ColorInput,
-  percentage1: Option<f32>,
-  percentage2: Option<f32>,
+  /// The percentages in double precision, 50 for 50%, as Blink's `ComputePercentage` gives them.
+  percentage1: Option<f64>,
+  percentage2: Option<f64>,
   interpolation: ColorInterpolationMethod,
 }
 
@@ -1055,8 +1057,9 @@ impl ColorMixValue {
   /// Blink's `CSSColorMixValue::NormalizeMixPercentages`: each colour's share, and the alpha
   /// multiplier.
   fn normalize_percentages(&self) -> ([f64; 2], f32) {
+    // Blink's `ResolvePercentage`, which clamps what a math function computes to.
     let percentages = [self.percentage1, self.percentage2]
-      .map(|percentage| percentage.map(|percentage| f64::from(percentage).clamp(0.0, 1.0)));
+      .map(|percentage| percentage.map(|percentage| percentage.clamp(0.0, 100.0) / 100.0));
     let specified_sum: f64 = percentages.iter().flatten().sum();
     let omitted_count = percentages
       .iter()
@@ -1126,7 +1129,7 @@ impl ColorMixValue {
 /// `ConsumeColorMixFunction` reads them.
 fn parse_color_mix_operand<'i>(
   input: &mut Parser<'i>,
-) -> ParseResult<'i, (ColorInput, Option<f32>)> {
+) -> ParseResult<'i, (ColorInput, Option<f64>)> {
   if let Ok(color) = input.try_parse(ColorInput::from_css) {
     return Ok((color, input.try_parse(parse_color_mix_percentage).ok()));
   }
@@ -1136,21 +1139,42 @@ fn parse_color_mix_operand<'i>(
   Ok((ColorInput::from_css(input)?, Some(percentage)))
 }
 
-/// A `color-mix()` percentage as a fraction, as Blink's `ConsumeColorMixFunction` reads it: a
-/// literal outside 0% to 100% is invalid, and a math function clamps when the mix resolves.
-fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, f32> {
-  let start = input.state();
+/// A `color-mix()` percentage, 50 for 50%, as Blink's `ConsumeColorMixItem` reads it: a literal
+/// outside 0% to 100% is invalid, and a math function, its NaN as 0 and an infinity the largest
+/// double, clamps when the mix resolves.
+fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, f64> {
+  input.skip_whitespace();
 
-  if let Ok(&Token::Percentage { unit_value, .. }) = input.next() {
-    if (0.0..=1.0).contains(&unit_value) {
-      return Ok(unit_value);
+  let start = input.position();
+  let token = input.next()?.clone();
+
+  match token {
+    Token::Percentage { .. } => {
+      let percent = numeric_value(input.slice_from(start));
+
+      if (0.0..=100.0).contains(&percent) {
+        Ok(percent)
+      } else {
+        Err(input.new_error_for_next_token())
+      }
     }
+    Token::Function(name) if is_math_function(&name) => {
+      let (expr, kind) = parse_color_math(&name, input, &[])?;
 
-    return Err(input.new_error_for_next_token());
+      if kind != ColorMathKind::Percent {
+        return Err(input.new_error_for_next_token());
+      }
+
+      let percent = expr.compute_color_argument();
+
+      Ok(if percent.is_nan() {
+        0.0
+      } else {
+        percent.clamp(f64::MIN, f64::MAX)
+      })
+    }
+    _ => Err(unexpected_token!(ColorInput, &token)),
   }
-
-  input.reset(&start);
-  parse_percentage_value(input)
 }
 
 impl<'i> FromCss<'i> for ColorMixValue {
@@ -1181,15 +1205,15 @@ impl<'i> FromCss<'i> for ColorMixValue {
 
 impl ToCss for ColorMixValue {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let write_operand = |dest: &mut W, color: &ColorInput, percentage: Option<f32>| {
+    let write_operand = |dest: &mut W, color: &ColorInput, percentage: Option<f64>| {
       color.to_css(dest)?;
 
       match percentage {
         // Only a math function holds a percentage outside 0% to 100%, and it reparses as one.
-        Some(percentage) if !(0.0..=1.0).contains(&percentage) => {
-          write!(dest, " calc({}%)", significant(percentage * 100.0))
+        Some(percentage) if !(0.0..=100.0).contains(&percentage) => {
+          write!(dest, " calc({}%)", significant(percentage as f32))
         }
-        Some(percentage) => write!(dest, " {}%", significant(percentage * 100.0)),
+        Some(percentage) => write!(dest, " {}%", significant(percentage as f32)),
         None => Ok(()),
       }
     };
@@ -2058,6 +2082,205 @@ mod tests {
         "linear-gradient(to right, color-mix(in srgb, red, blue), white)"
       )
       .is_ok()
+    );
+  }
+
+  /// `css` computed and serialized, a relative colour in legacy sRGB converted to sRGB as Blink's
+  /// top-level `ResolveColorValue` converts it for `getComputedStyle`.
+  fn computed_style(css: &str) -> Option<String> {
+    computed(css).map(|color| match color {
+      ColorInput::Value(mut color) if color.is_legacy() && css.contains("from ") => {
+        color.convert_to(ColorSpace::Srgb);
+        color.to_css_string()
+      }
+      color => color.to_css_string(),
+    })
+  }
+
+  #[test]
+  fn math_functions_in_colour_channels_compute_as_chrome_does() {
+    // The expected values are Chrome's `getComputedStyle`.
+    for (css, expected) in [
+      ("rgb(calc(255 / 3) 0 0)", "rgb(85, 0, 0)"),
+      ("rgb(calc(100% / 3) 0 0)", "rgb(85, 0, 0)"),
+      ("rgb(from red calc(r / 3) g b)", "color(srgb 0.333333 0 0)"),
+      (
+        "rgb(from rgb(10 20 30) calc(r + g + b) calc(g * 1.5) calc(b / 7))",
+        "color(srgb 0.235294 0.117647 0.0168067)",
+      ),
+      (
+        "hsl(from red calc(h + 33.3) calc(s - 10) l)",
+        "color(srgb 0.95 0.5495 0.05)",
+      ),
+      (
+        "oklch(from red calc(l * 0.9) c calc(h + 120))",
+        "oklch(0.56517 0.257704 149.235)",
+      ),
+      (
+        "lab(calc(50 + 0.123) calc(20 * 1.1) -30)",
+        "lab(50.123 22 -30)",
+      ),
+      (
+        "color(from red srgb calc(r / 2) 0 0)",
+        "color(srgb 0.5 0 0)",
+      ),
+      (
+        "color(display-p3 calc(1 / 3) calc(2 / 3) 0.1)",
+        "color(display-p3 0.333333 0.666667 0.1)",
+      ),
+      (
+        "rgb(from red r g b / calc(alpha / 3))",
+        "color(srgb 1 0 0 / 0.333333)",
+      ),
+      ("hsl(calc(1turn / 3) 50% 50%)", "rgb(64, 191, 64)"),
+      (
+        "rgb(calc(infinity) calc(-infinity) calc(NaN))",
+        "rgb(255, 0, 0)",
+      ),
+      ("oklch(0.7 0.1 calc(infinity))", "oklch(0.7 0.1 0)"),
+      (
+        "color-mix(in srgb, red 33.3%, blue)",
+        "color(srgb 0.333 0 0.667)",
+      ),
+      (
+        "color-mix(in oklab, red calc(100% / 3), blue)",
+        "oklab(0.510643 0.0533183 -0.165729)",
+      ),
+      (
+        "lch(from blue l c calc(h + sin(30deg) * 10))",
+        "lch(29.5653 131.213 306.368)",
+      ),
+      (
+        "lab(from color(display-p3 0 1 0) calc(l / 3) calc(a * 0.7) b)",
+        "lab(28.8716 -74.5836 102.87)",
+      ),
+      (
+        "color(from color(display-p3 0.2 0.4 0.6) srgb calc(r * 1.01) g calc(b - 0.001))",
+        "color(srgb 0.104933 0.405955 0.616041)",
+      ),
+      (
+        "hwb(calc(120deg + 0.5turn) calc(10% * 2) 30%)",
+        "rgb(179, 51, 179)",
+      ),
+      (
+        "oklab(calc(0.5 + 1 / 3) calc(-0.1 * 3) 0.05 / calc(1 / 3))",
+        "oklab(0.833333 -0.3 0.05 / 0.333333)",
+      ),
+      (
+        "rgb(from hsl(200 60% 40%) calc(r / 1.7) calc(g / 1.3) calc(b / 1.1))",
+        "color(srgb 0.0941176 0.369231 0.581818)",
+      ),
+      (
+        "oklch(from oklch(0.6 0.2 30) l c calc(h * 2 + 1 / 3))",
+        "oklch(0.6 0.2 60.3333)",
+      ),
+      ("rgb(min(50%, 60%) 0% 0% / 0.7)", "rgba(128, 0, 0, 0.7)"),
+      (
+        "color-mix(in srgb, red calc(10% * 3.33), blue 20.7%)",
+        "color(srgb 0.616667 0 0.383333 / 0.54)",
+      ),
+      ("oklch(calc(50% * 0.333) 0.1 30)", "oklch(0.1665 0.1 30)"),
+      (
+        "color(srgb calc(1 / 3 * 0.999999) 0.2 0.3)",
+        "color(srgb 0.333333 0.2 0.3)",
+      ),
+      ("lch(50 50 calc(1e20deg))", "lch(50 50 0)"),
+      ("oklab(calc(infinity) 0 0)", "oklab(1 0 0)"),
+      ("rgb(calc(50% + 0.5%) 0 0)", "rgb(129, 0, 0)"),
+      ("hwb(calc(infinity * 1deg) 0% 0%)", "rgb(255, 0, 0)"),
+      ("rgb(from red r g b / calc(infinity))", "color(srgb 1 0 0)"),
+      ("color(srgb calc(nan) 0 0)", "color(srgb 0 0 0)"),
+      (
+        "lab(from red calc(l + 12.3456789) a b)",
+        "lab(66.6357 80.8198 69.8997)",
+      ),
+      (
+        "oklch(from red l c calc(h + 1e10))",
+        "oklch(0.627966 0.257704 280)",
+      ),
+      (
+        "color-mix(in srgb, red calc(150%), blue)",
+        "color(srgb 1 0 0)",
+      ),
+      (
+        "color-mix(in srgb, red calc(-10%), blue 30%)",
+        "color(srgb 0 0 1 / 0.3)",
+      ),
+      (
+        "color-mix(in srgb, red calc(33.33333333%), blue)",
+        "color(srgb 0.333333 0 0.666667)",
+      ),
+      (
+        "color(display-p3 calc(0.1 + 0.2) calc(0.7 * 3 / 7) calc(1e-7 + 0.5))",
+        "color(display-p3 0.3 0.3 0.5)",
+      ),
+      (
+        "oklch(calc(0.62 + 0.0000001) calc(0.15 / 3) calc(360deg / 7))",
+        "oklch(0.62 0.05 51.4286)",
+      ),
+      (
+        "color(from lab(50 30 -40) xyz-d65 calc(x * 1.1) calc(y + 0.01) z)",
+        "color(xyz-d65 0.273584 0.197115 0.498225)",
+      ),
+      (
+        "rgb(calc(127.5) calc(63.75) calc(191.25))",
+        "rgb(128, 64, 191)",
+      ),
+      (
+        "rgb(from red calc(r - 0.5) calc(r / 2) 0 / calc(alpha * 0.4))",
+        "color(srgb 0.998039 0.5 0 / 0.4)",
+      ),
+      ("lab(calc(150) 0 0)", "lab(100 0 0)"),
+      (
+        "oklch(from red calc(l + 1) c h)",
+        "oklch(1 0.257704 29.2346)",
+      ),
+      (
+        "rgb(from red round(r / 3, 7) mod(r, 100) clamp(10, r, 20))",
+        "color(srgb 0.329412 0.215686 0.0784314)",
+      ),
+      (
+        "lch(from red l c calc(h * pi))",
+        "lch(54.29 106.854 128.353)",
+      ),
+    ] {
+      assert_eq!(computed_style(css).as_deref(), Some(expected), "{css}");
+    }
+  }
+
+  #[test]
+  fn a_percentage_added_to_a_channel_keyword_is_invalid() {
+    assert!(ColorInput::from_css_str("rgb(from red calc(r * 0.3) calc(g + 33.3%) b)").is_err());
+  }
+
+  #[test]
+  fn a_channel_math_function_serializes_to_reparse_as_itself() {
+    for css in [
+      "rgb(from currentcolor calc(r * infinity) g b / calc(alpha * NaN))",
+      "lch(from currentcolor l c calc(infinity * 1deg))",
+      "rgb(from currentcolor calc(r * -infinity) g b)",
+    ] {
+      let Ok(color) = ColorInput::from_css_str(css) else {
+        panic!("{css} did not parse");
+      };
+      let serialized = color.to_css_string();
+
+      assert_eq!(
+        ColorInput::from_css_str(&serialized).ok(),
+        Some(color),
+        "{serialized}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_channel_number_past_the_float_range_serializes_as_the_largest_float() {
+    assert_eq!(
+      ColorInput::from_css_str("rgb(from currentcolor calc(r * 1e39) g b)")
+        .map(|color| color.to_css_string())
+        .ok()
+        .as_deref(),
+      Some("rgb(from currentColor calc(r * 340282350000000000000000000000000000000) g b)")
     );
   }
 }

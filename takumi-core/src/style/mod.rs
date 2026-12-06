@@ -10,7 +10,7 @@ mod ignored;
 mod interner;
 mod matched_style_cache;
 pub mod math;
-mod math_expression;
+pub(crate) mod math_expression;
 mod media_query;
 pub mod page_rule;
 pub(crate) mod properties;
