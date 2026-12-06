@@ -11,6 +11,17 @@ pub fn nearly_zero(value: f32, tolerance: f32) -> bool {
   value.abs() <= tolerance
 }
 
+/// `value` with NaN as 0 and the infinities as the largest finite floats, as Blink's
+/// `ClampTo<float>` and a top-level calculation take it.
+/// <https://drafts.csswg.org/css-values-4/#top-level-calculation>
+pub fn clamp_to_finite(value: f32) -> f32 {
+  if value.is_nan() {
+    0.0
+  } else {
+    value.clamp(f32::MIN, f32::MAX)
+  }
+}
+
 /// Whether `a` and `b` are equal, any two NaNs included so that [`Eq`] holds.
 pub(crate) fn eq_f32(a: f32, b: f32) -> bool {
   a == b || (a.is_nan() && b.is_nan())

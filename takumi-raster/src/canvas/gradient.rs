@@ -446,6 +446,37 @@ mod tests {
     assert_eq!(css, expected);
   }
 
+  /// Blink's `ClampNegativeOffsets` gives a stop before the center of a non-repeating radial
+  /// gradient the color halfway to the next stop, where Chrome paints `rgb(118, 0, 136)` at the
+  /// center.
+  #[test]
+  fn a_radial_stop_before_the_center_takes_the_color_there() {
+    let size = Size::new(40, 40);
+    let css = tile_pixels(&tile(
+      "radial-gradient(circle 20px, red -50%, blue 50%)",
+      size,
+      false,
+    ));
+    let center = css[20 * 40 + 20];
+
+    for (channel, chrome) in center.into_iter().zip([118, 0, 136, 255]) {
+      assert!(channel.abs_diff(chrome) <= 1, "{center:?}");
+    }
+  }
+
+  /// A percentage stop keeps its fraction in a radial gradient with no area, so a repeating one
+  /// averages its stops as Skia's degenerate gradient does.
+  #[test]
+  fn a_radial_gradient_with_no_area_keeps_its_percentages() {
+    let css = tile_pixels(&tile(
+      "repeating-radial-gradient(circle 0px, red 0%, blue 50%)",
+      Size::new(8, 8),
+      false,
+    ));
+
+    assert!(css.iter().all(|&pixel| pixel == [128, 0, 128, 255]));
+  }
+
   /// The constant-axis rows, filled once and copied, against shading every pixel.
   #[test]
   fn repeated_rows_match_a_full_shade() {

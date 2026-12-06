@@ -236,12 +236,18 @@ pub struct ResolvedGradientStop {
   pub position: f32,
 }
 
-/// A gradient's color stop or color hint, resolved to pixels along its axis.
+/// A gradient's color stop or color hint at its offset along the gradient line, as a fraction of
+/// the line's length.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResolvedGradientItem {
   /// A color stop.
-  Stop(ResolvedGradientStop),
-  /// A color hint at this position, always between two color stops.
+  Stop {
+    /// The offset along the gradient line.
+    offset: f32,
+    /// The stop's color.
+    color: Color,
+  },
+  /// A color hint at this offset, always between two color stops.
   Hint(f32),
 }
 
@@ -911,6 +917,7 @@ mod tests {
         interpolation: ColorInterpolationMethod {
           color_space: ColorSpaceTag::Oklab,
           hue_direction: HueDirection::Shorter,
+          specified: true,
         },
         stops: red_blue_stops(None, None).into(),
       })
@@ -949,6 +956,7 @@ mod tests {
         interpolation: ColorInterpolationMethod {
           color_space: ColorSpaceTag::Oklch,
           hue_direction: HueDirection::Longer,
+          specified: true,
         },
         stops: [
           GradientStop::ColorHint {

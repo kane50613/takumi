@@ -42,6 +42,9 @@ pub struct ColorInterpolationMethod {
   pub(crate) color_space: ColorSpaceTag,
   /// Optional hue interpolation strategy for cylindrical color spaces.
   pub(crate) hue_direction: HueDirection,
+  /// Whether the author wrote the method, where Blink's `color_interpolation_space_` is not
+  /// `kNone`.
+  pub(crate) specified: bool,
 }
 
 impl Default for ColorInterpolationMethod {
@@ -58,12 +61,20 @@ impl ColorInterpolationMethod {
   pub(crate) const LEGACY: Self = Self {
     color_space: ColorSpaceTag::Srgb,
     hue_direction: HueDirection::Shorter,
+    specified: false,
   };
   /// Gradient default once any stop uses a modern color function.
   pub(crate) const MODERN: Self = Self {
     color_space: ColorSpaceTag::Oklab,
     hue_direction: HueDirection::Shorter,
+    specified: false,
   };
+
+  /// The method Blink mixes a gradient's stop colors in, for its color hints and its stops before
+  /// the start of a radial gradient: sRGB unless the author wrote one.
+  pub(crate) fn stop_mixing(self) -> Self {
+    if self.specified { self } else { Self::LEGACY }
+  }
 
   /// The color space colors interpolate in.
   pub fn color_space(self) -> ColorSpaceTag {
@@ -160,6 +171,7 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
     Ok(Self {
       color_space,
       hue_direction: hue_direction.unwrap_or(HueDirection::Shorter),
+      specified: true,
     })
   }
 

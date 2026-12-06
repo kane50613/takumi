@@ -5,12 +5,12 @@ use cssparser::{Parser, Token};
 use smallvec::{SmallVec, smallvec};
 
 use crate::{
-  math::{NEARLY_ZERO, nearly_zero},
+  math::{NEARLY_ZERO, clamp_to_finite, nearly_zero},
   resources::image_buffer::demultiplied,
   sort_key::sort_by_key,
   style::{
-    Color, ColorInput, ColorInterpolationMethod, FromCss, GradientStop, ParseResult, PositionValue,
-    ResolvedGradientItem, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
+    Color, ColorInput, ColorInterpolationMethod, FromCss, GradientStop, Length, ParseResult,
+    PositionValue, ResolvedGradientItem, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
     parse_nested_block, unexpected_token,
   },
 };
@@ -619,165 +619,178 @@ impl ResolvedGradientStop {
   ) -> SmallVec<[Self; 4]> {
     let items = ResolvedGradientItem::resolve(stops, axis_size_px, sizing, current_color);
 
-    ResolvedGradientItem::replace_hints(&items, axis_size_px, interpolation)
+    ResolvedGradientItem::replace_hints(&items, interpolation)
       .into_iter()
-      .map(|(position, color)| ResolvedGradientStop {
+      .map(|(offset, color)| ResolvedGradientStop {
         color: Color::from_alpha_color(color),
-        position,
+        position: offset * axis_size_px,
       })
       .collect()
   }
 }
 
+impl StopPosition {
+  /// The offset along a gradient line of `length`, as a fraction of it, as Blink's `AddStops`
+  /// resolves it: a percentage as it is, and any other length divided by `length`, or 0 for a line
+  /// of no length. Each first clamps to finite floats, as `ComputePercentage<float>` and
+  /// `ComputeLength<float>` do.
+  fn offset(self, sizing: &SizingContext, length: f32) -> f32 {
+    match self.0 {
+      Length::Percentage(percentage) => clamp_to_finite(percentage) / 100.0,
+      position => {
+        if length > 0.0 {
+          clamp_to_finite(position.to_px_unclamped(sizing, length)) / length
+        } else {
+          0.0
+        }
+      }
+    }
+  }
+}
+
 impl ResolvedGradientItem {
-  /// The position in pixels from the start of the axis.
-  pub fn position(&self) -> f32 {
+  /// The offset along the gradient line, as a fraction of its length.
+  pub fn offset(&self) -> f32 {
     match self {
-      Self::Stop(stop) => stop.position,
-      Self::Hint(position) => *position,
+      Self::Stop { offset, .. } | Self::Hint(offset) => *offset,
     }
   }
 
-  fn position_mut(&mut self) -> &mut f32 {
+  fn offset_mut(&mut self) -> &mut f32 {
     match self {
-      Self::Stop(stop) => &mut stop.position,
-      Self::Hint(position) => position,
+      Self::Stop { offset, .. } | Self::Hint(offset) => offset,
     }
   }
 
-  /// Resolves the positions of `stops` to pixels along the axis, filling unspecified ones.
+  /// Blink's `AddStops`: the offsets of `stops` along a gradient line of `length`. The first and
+  /// the last stop default to the ends, a position before the largest one ahead of it moves up to
+  /// it, and each run of stops without a position spreads evenly between its neighbors.
   pub fn resolve(
     stops: &[GradientStop],
-    axis_size_px: f32,
+    length: f32,
     sizing: &SizingContext,
     current_color: Color,
   ) -> SmallVec<[Self; 4]> {
-    let mut resolved: SmallVec<[Self; 4]> = SmallVec::new();
-    let mut last_position = 0.0;
+    let mut resolved: SmallVec<[(Self, bool); 4]> = SmallVec::with_capacity(stops.len());
+    let mut largest: Option<f32> = None;
 
-    for (i, step) in stops.iter().enumerate() {
-      match step {
-        GradientStop::ColorHint {
-          color,
-          hint: Some(hint),
-        } => {
-          let position = hint.0.to_px(sizing, axis_size_px).max(last_position);
-
-          last_position = position;
-
-          resolved.push(Self::Stop(ResolvedGradientStop {
+    for (index, stop) in stops.iter().enumerate() {
+      let (mut item, position) = match stop {
+        GradientStop::ColorHint { color, hint } => (
+          Self::Stop {
+            offset: 0.0,
             color: color.resolve(current_color),
-            position,
-          }));
-        }
-        GradientStop::ColorHint { color, hint: None } => {
-          resolved.push(Self::Stop(ResolvedGradientStop {
-            color: color.resolve(current_color),
-            position: UNDEFINED_POSITION,
-          }));
-        }
+          },
+          *hint,
+        ),
         GradientStop::Hint(hint) => {
-          let follows_a_stop = matches!(resolved.last(), Some(Self::Stop(_)));
-          let precedes_a_stop = matches!(stops.get(i + 1), Some(GradientStop::ColorHint { .. }));
+          let follows_a_stop = matches!(resolved.last(), Some((Self::Stop { .. }, _)));
+          let precedes_a_stop =
+            matches!(stops.get(index + 1), Some(GradientStop::ColorHint { .. }));
 
           if !follows_a_stop || !precedes_a_stop {
             continue;
           }
 
-          let position = hint.0.to_px(sizing, axis_size_px).max(last_position);
-
-          resolved.push(Self::Hint(position));
-          last_position = position;
+          (Self::Hint(0.0), Some(*hint))
         }
+      };
+      let offset = match position {
+        Some(position) => Some(position.offset(sizing, length)),
+        None if resolved.is_empty() => Some(0.0),
+        None if index == stops.len() - 1 => Some(1.0),
+        None => None,
+      };
+
+      if let Some(mut offset) = offset {
+        if let Some(largest) = largest {
+          offset = offset.max(largest);
+        }
+        largest = Some(offset);
+        *item.offset_mut() = offset;
       }
+      resolved.push((item, offset.is_some()));
     }
 
-    if resolved.is_empty() {
-      return resolved;
-    }
+    // A run of stops without positions spreads evenly between the stops on either side.
+    let mut index = 0;
 
-    if resolved.len() == 1 {
-      if let Some(first_stop) = resolved.first_mut() {
-        *first_stop.position_mut() = axis_size_px;
-      }
-
-      return resolved;
-    }
-
-    if let Some(first_stop) = resolved.first_mut()
-      && first_stop.position() == UNDEFINED_POSITION
-    {
-      *first_stop.position_mut() = 0.0;
-    }
-
-    if let Some(last_stop) = resolved.last_mut()
-      && last_stop.position() == UNDEFINED_POSITION
-    {
-      *last_stop.position_mut() = axis_size_px;
-    }
-
-    // Distribute unspecified or non-increasing positions in pixel domain
-    let mut i = 1usize;
-    while i < resolved.len() - 1 {
-      if resolved[i].position() != UNDEFINED_POSITION {
-        i += 1;
+    while index < resolved.len() {
+      if resolved[index].1 {
+        index += 1;
         continue;
       }
 
-      let last_defined_position = resolved.get(i - 1).map(Self::position).unwrap_or(0.0);
+      let run_start = index;
+      let run_end = (run_start..resolved.len())
+        .find(|&end| resolved[end].1)
+        .unwrap_or(resolved.len());
 
-      let next_index = resolved
-        .iter()
-        .skip(i + 1)
-        .position(|s| s.position() != UNDEFINED_POSITION)
-        .map(|idx| i + 1 + idx)
-        .unwrap_or(resolved.len() - 1);
-
-      let next_position = resolved[next_index].position();
-
-      let segments_count = (next_index - i + 1) as f32;
-      let step_for_each_segment = (next_position - last_defined_position) / segments_count;
-
-      for j in i..next_index {
-        let offset = (j - i + 1) as f32;
-        *resolved[j].position_mut() = last_defined_position + step_for_each_segment * offset;
+      if run_end == resolved.len() {
+        break;
       }
 
-      i = next_index + 1;
+      let before = resolved[run_start - 1].0.offset();
+      let after = resolved[run_end].0.offset();
+      let delta = (after - before) / (run_end - run_start + 1) as f32;
+
+      for (step, (item, _)) in resolved[run_start..run_end].iter_mut().enumerate() {
+        *item.offset_mut() = before + (step + 1) as f32 * delta;
+      }
+      index = run_end;
     }
 
-    resolved
+    resolved.into_iter().map(|(item, _)| item).collect()
   }
 
-  /// Blink's `ReplaceColorHintsWithColorStops`: `items` along an axis of `length` as color stops
-  /// alone, at the same positions. A hint midway between its stops goes, one on either stop takes
-  /// the other's color, and any other becomes nine stops along the curve `p^(ln 0.5 / ln h)` from
-  /// its left stop's color to its right's, mixed in `interpolation`.
+  /// Blink's `ClampNegativeOffsets`: the stops before 0 moved onto it, the last of them taking the
+  /// color the gradient passes through at 0. The color mixes in `interpolation` if the author wrote
+  /// it, and in sRGB otherwise.
+  pub fn clamp_negative_offsets(
+    stops: &mut [(f32, AlphaColor<Srgb>)],
+    interpolation: ColorInterpolationMethod,
+  ) {
+    let interpolation = interpolation.stop_mixing();
+    let mut last_negative = 0.0;
+
+    for index in 0..stops.len() {
+      let (offset, color) = stops[index];
+
+      if offset >= 0.0 {
+        if index > 0 {
+          let ratio = -last_negative / (offset - last_negative);
+
+          stops[index - 1].1 = interpolation.mix(stops[index - 1].1, color, ratio);
+        }
+        break;
+      }
+
+      stops[index].0 = 0.0;
+      last_negative = offset;
+    }
+  }
+
+  /// Blink's `ReplaceColorHintsWithColorStops`: `items` as color stops alone, at the same offsets.
+  /// A hint midway between its stops goes, one on either stop takes the other's color, and any
+  /// other becomes nine stops along the curve `p^(ln 0.5 / ln h)` from its left stop's color to its
+  /// right's. The colors mix in `interpolation` if the author wrote it, and in sRGB otherwise.
   pub fn replace_hints(
     items: &[Self],
-    length: f32,
     interpolation: ColorInterpolationMethod,
   ) -> SmallVec<[(f32, AlphaColor<Srgb>); 4]> {
-    // `WebCoreFloatNearlyEqual`, on distances as Blink's fractions of the gradient line.
-    let nearly_equal = |a: f32, b: f32| {
-      let fraction = |distance: f32| {
-        let fraction = if length > 0.0 { distance / length } else { 0.0 };
-
-        if fraction.is_finite() { fraction } else { 0.0 }
-      };
-
-      nearly_zero(fraction(a) - fraction(b), NEARLY_ZERO)
-    };
+    let interpolation = interpolation.stop_mixing();
+    // `WebCoreFloatNearlyEqual`.
+    let nearly_equal = |a: f32, b: f32| nearly_zero(a - b, NEARLY_ZERO);
     let stop_at = |index: Option<usize>| match index.and_then(|index| items.get(index)) {
-      Some(Self::Stop(stop)) => Some((stop.position, stop.color.to_alpha_color())),
+      Some(Self::Stop { offset, color }) => Some((*offset, color.to_alpha_color())),
       _ => None,
     };
     let mut stops = SmallVec::with_capacity(items.len());
 
     for (index, item) in items.iter().enumerate() {
       let offset = match item {
-        Self::Stop(stop) => {
-          stops.push((stop.position, stop.color.to_alpha_color()));
+        Self::Stop { offset, color } => {
+          stops.push((*offset, color.to_alpha_color()));
           continue;
         }
         &Self::Hint(offset) => offset,
@@ -834,8 +847,6 @@ impl ResolvedGradientItem {
     stops
   }
 }
-
-const UNDEFINED_POSITION: f32 = -1.0;
 
 #[cfg(test)]
 mod tests {
@@ -964,6 +975,40 @@ mod tests {
       Color::black(),
       gradient.interpolation,
     )
+  }
+
+  /// Blink mixes a hint's stops in sRGB unless the author wrote a method, even where modern colors
+  /// make the gradient itself interpolate in Oklab.
+  #[test]
+  fn a_hint_mixes_in_srgb_unless_a_method_is_written() {
+    let stops = "oklch(0.6 0.1 30), 20%, oklch(0.6 0.1 250)";
+    let unspecified = resolve_on_100px(&format!("linear-gradient({stops})"));
+
+    assert_eq!(
+      unspecified,
+      resolve_on_100px(&format!("linear-gradient(in srgb, {stops})"))
+    );
+    assert_ne!(
+      unspecified,
+      resolve_on_100px(&format!("linear-gradient(in oklab, {stops})"))
+    );
+  }
+
+  /// Blink's `AddStops` keeps a stop before the start where it is, and only moves a later one up to
+  /// the largest position ahead of it.
+  #[test]
+  fn a_stop_keeps_its_place_before_the_start() {
+    let positions = |css: &str| {
+      resolve_on_100px(css)
+        .iter()
+        .map(|stop| stop.position)
+        .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+      positions("linear-gradient(red -20px, lime, blue -40px, white)"),
+      [-20.0, -20.0, -20.0, 100.0]
+    );
   }
 
   fn grays(stops: &[ResolvedGradientStop]) -> Vec<(f32, u8)> {
@@ -1100,6 +1145,7 @@ mod tests {
       ColorInterpolationMethod {
         color_space: ColorSpaceTag::Srgb,
         hue_direction: HueDirection::Shorter,
+        specified: true,
       },
     )
     .colors()
@@ -1135,6 +1181,7 @@ mod tests {
       ColorInterpolationMethod {
         color_space: ColorSpaceTag::Srgb,
         hue_direction: HueDirection::Shorter,
+        specified: true,
       },
     )
     .colors()
@@ -1166,6 +1213,7 @@ mod tests {
       ColorInterpolationMethod {
         color_space: ColorSpaceTag::Srgb,
         hue_direction: HueDirection::Shorter,
+        specified: true,
       },
     )
     .colors()
