@@ -31,7 +31,8 @@ pub(crate) enum DecodedImage {
     /// Maps the image's pixels onto `pixmap`'s.
     image_to_level: Affine,
   },
-  /// Nothing, for a draw that rounds to no pixels.
+  /// Nothing, for a draw that rounds to no pixels, as cc's software cache skips it. cc's GPU
+  /// cache rounds the size up instead and draws the 1×1 level.
   Empty,
 }
 
