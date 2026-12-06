@@ -18,7 +18,7 @@ use std::{
 pub(crate) use namespace::Namespace;
 pub(crate) use rule::TwRule;
 use serde::{Deserialize, Deserializer, de::Error as DeError};
-pub(crate) use variant::{Breakpoint, BreakpointOverrides};
+pub(crate) use variant::{Breakpoint, ThemeWidth, ThemeWidths};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
@@ -48,25 +48,32 @@ pub(crate) fn expand_apply(source: &str) -> Option<StyleDeclarationBlock> {
     return None;
   }
 
-  Some(cascaded_block(&rules))
+  Some(cascaded_block(&rules, &ThemeWidths::default()))
 }
 
 /// `rules` in the order the cascade applies them: the normal ones, then the `!important` ones,
-/// each in Tailwind's sort.
-fn cascade_order<'r>(rules: impl IntoIterator<Item = &'r TwRule>) -> Vec<&'r TwRule> {
-  let mut rules: Vec<&TwRule> = rules.into_iter().collect();
+/// each in Tailwind's sort with `theme`'s widths.
+fn cascade_order<'r>(
+  rules: impl IntoIterator<Item = &'r TwRule>,
+  theme: &ThemeWidths,
+) -> Vec<&'r TwRule> {
+  let mut rules: Vec<_> = rules
+    .into_iter()
+    .map(|rule| ((rule.important, rule.order(theme)), rule))
+    .collect();
 
-  sort_by(&mut rules, |left, right| {
-    (left.important, &left.order).cmp(&(right.important, &right.order))
-  });
-  rules
+  sort_by(&mut rules, |(left, _), (right, _)| left.cmp(right));
+  rules.into_iter().map(|(_, rule)| rule).collect()
 }
 
 /// The declarations of `rules`, in the order the cascade applies them.
-fn cascaded_block<'r>(rules: impl IntoIterator<Item = &'r TwRule>) -> StyleDeclarationBlock {
+fn cascaded_block<'r>(
+  rules: impl IntoIterator<Item = &'r TwRule>,
+  theme: &ThemeWidths,
+) -> StyleDeclarationBlock {
   let mut block = StyleDeclarationBlock::default();
 
-  for rule in cascade_order(rules) {
+  for rule in cascade_order(rules, theme) {
     block.extend_element_state(rule.declarations.element_state.iter().map(Box::as_ref));
     for declaration in rule.declarations.iter() {
       block.push(declaration.clone(), rule.important);
@@ -174,12 +181,12 @@ impl TailwindValues {
   pub(crate) fn image_urls(
     &self,
     viewport: Viewport,
-    breakpoints: &BreakpointOverrides,
+    theme: &ThemeWidths,
   ) -> impl Iterator<Item = &str> {
     self
       .rules(None)
       .iter()
-      .filter(|rule| rule.is_active(viewport, breakpoints))
+      .filter(|rule| rule.is_active(viewport, theme))
       .flat_map(|rule| rule.declarations.image_urls())
       .collect::<Vec<_>>()
       .into_iter()
@@ -191,14 +198,15 @@ impl TailwindValues {
   pub(crate) fn into_declaration_block(
     self,
     viewport: Viewport,
-    breakpoints: &BreakpointOverrides,
+    theme: &ThemeWidths,
   ) -> StyleDeclarationBlock {
     cascaded_block(
       self
         .rules(None)
         .iter()
         .map(Arc::as_ref)
-        .filter(|rule| rule.is_active(viewport, breakpoints)),
+        .filter(|rule| rule.is_active(viewport, theme)),
+      theme,
     )
   }
 }

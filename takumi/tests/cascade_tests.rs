@@ -2104,6 +2104,39 @@ fn tailwind_container_variants_ask_their_container() {
   );
 }
 
+/// A stylesheet's `--breakpoint-*` and `--container-*` re-size Tailwind's width variants, as
+/// Tailwind's theme does, and a variant sorts by the width the theme gives it.
+#[test]
+fn tailwind_width_variants_read_the_theme() {
+  let width = |html: &str, css: &str| {
+    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+
+    measure_with_css(Node::container([node]), css).children[0].children[0].width
+  };
+  let breakpoints = r#"<div><p tw="w-10 md:w-20 lg:w-30">x</p></div>"#;
+
+  assert_eq!(width(breakpoints, ""), 120.0);
+  assert_eq!(
+    width(breakpoints, ":root { --breakpoint-md: 70rem; }"),
+    80.0
+  );
+
+  let container = |variant: &str| {
+    format!(r#"<div tw="@container w-[400px]"><p tw="w-10 {variant}:w-20">x</p></div>"#)
+  };
+
+  assert_eq!(width(&container("@sm"), ""), 80.0);
+  assert_eq!(
+    width(&container("@sm"), ":root { --container-sm: 30rem; }"),
+    40.0
+  );
+  assert_eq!(width(&container("@8xl"), ""), 40.0);
+  assert_eq!(
+    width(&container("@8xl"), ":root { --container-8xl: 10rem; }"),
+    80.0
+  );
+}
+
 /// Tailwind's `rtl:` and `ltr:` compile to `:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)`, which
 /// also matches under an `rtl` ancestor through a `dir="ltr"` one.
 #[test]

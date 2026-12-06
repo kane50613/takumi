@@ -10,25 +10,32 @@ use smallvec::SmallVec;
 use xxhash_rust::xxh3::xxh3_64;
 
 use super::{
-  Breakpoint, BreakpointOverrides,
+  Breakpoint, ThemeWidths,
   builder::TailwindDeclarationBuilder,
   property_order::{property_index, property_indices},
   utility,
-  variant::{VariantOrder, Variants},
+  variant::{ContainerVariant, VariantKeys, VariantOrder, Variants},
 };
 use crate::{
   style::{
     ContentItem, ContentValue, PropertyMask, StyleDeclaration, StyleDeclarationBlock,
-    media_query::{ContainerQuery, MediaQueryList},
+    media_query::MediaQueryList,
     selector::{PseudoElement, SelectorImpl},
   },
   viewport::Viewport,
 };
 
-/// Tailwind's sort key for a utility. Approximate: it ignores `--tw-sort`.
+/// Tailwind's sort key for a utility: its variants', then its own.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct TwOrder {
+pub(crate) struct TwOrder<'r> {
   variants: VariantOrder,
+  utility: &'r UtilityOrder,
+}
+
+/// Tailwind's sort key for a utility's declarations and name. Approximate: it ignores
+/// `--tw-sort`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct UtilityOrder {
   /// The properties' indices, ascending, and then `u16::MAX`, so a list that runs out sorts after
   /// a longer one sharing its start, as Tailwind reads a missing index as infinite.
   properties: SmallVec<[u16; 4]>,
@@ -36,8 +43,8 @@ pub(crate) struct TwOrder {
   name: NaturalName,
 }
 
-impl TwOrder {
-  fn new(name: &str, declarations: &StyleDeclarationBlock, variants: VariantOrder) -> Self {
+impl UtilityOrder {
+  fn new(name: &str, declarations: &StyleDeclarationBlock) -> Self {
     let mut properties = SmallVec::<[u16; 4]>::new();
     let mut longhands = PropertyMask::default();
 
@@ -54,7 +61,6 @@ impl TwOrder {
     properties.push(u16::MAX);
 
     Self {
-      variants,
       properties,
       count: Reverse(declarations.iter().count()),
       name: NaturalName(name.into()),
@@ -133,8 +139,8 @@ pub(crate) struct TwRule {
   pub(crate) declarations: StyleDeclarationBlock,
   pub(crate) important: bool,
   pub(crate) breakpoint: Vec<Breakpoint>,
-  /// The container queries `@` variants ask of the element's containers.
-  pub(crate) container: Vec<ContainerQuery>,
+  /// The `@` variants, which query the element's containers.
+  pub(crate) container: Vec<ContainerVariant>,
   /// The media queries the late variants require of the viewport.
   pub(crate) media: Vec<MediaQueryList>,
   /// The pseudo-classes the utility's structural and direction variants require of the element.
@@ -142,7 +148,8 @@ pub(crate) struct TwRule {
   pub(crate) pseudo_element: Option<PseudoElement>,
   /// A class's specificity with its variants', as Tailwind's selector for the utility has.
   pub(crate) specificity: u32,
-  pub(crate) order: TwOrder,
+  variant_keys: VariantKeys,
+  utility_order: UtilityOrder,
   /// A digest of the utility's token, which names the rule among the ones a box matched.
   pub(crate) id: u64,
 }
@@ -186,15 +193,12 @@ impl TwRule {
       + u32::from(variants.pseudo_element.is_some());
 
     Some(Self {
-      order: TwOrder::new(token, &declarations, variants.order()),
+      utility_order: UtilityOrder::new(token, &declarations),
       declarations,
       important,
       breakpoint: variants.breakpoint,
-      container: variants
-        .container
-        .into_iter()
-        .map(|container| container.query)
-        .collect(),
+      container: variants.container,
+      variant_keys: variants.keys,
       media: variants.media,
       condition,
       pseudo_element: variants.pseudo_element,
@@ -203,12 +207,20 @@ impl TwRule {
     })
   }
 
+  /// Where Tailwind sorts the rule, its variants' widths read from `theme`.
+  pub(crate) fn order(&self, theme: &ThemeWidths) -> TwOrder<'_> {
+    TwOrder {
+      variants: VariantOrder::new(&self.variant_keys, &self.breakpoint, &self.container, theme),
+      utility: &self.utility_order,
+    }
+  }
+
   /// Whether the rule's breakpoint and media queries, if any, admit the viewport.
-  pub(crate) fn is_active(&self, viewport: Viewport, breakpoints: &BreakpointOverrides) -> bool {
+  pub(crate) fn is_active(&self, viewport: Viewport, theme: &ThemeWidths) -> bool {
     self
       .breakpoint
       .iter()
-      .all(|breakpoint| breakpoint.matches(viewport, breakpoints))
+      .all(|breakpoint| breakpoint.matches(viewport, theme))
       && self.media.iter().all(|media| media.matches(viewport))
   }
 }

@@ -1,7 +1,7 @@
 //! Tailwind's variants, such as `md:`, `first:`, and `before:`: the conditions a utility applies
 //! under, and where they sort it.
 
-use std::{cmp::Ordering, collections::HashMap, sync::Arc};
+use std::{borrow::Cow, cmp::Ordering, collections::HashMap, sync::Arc};
 
 use cssparser::Parser;
 use selectors::parser::{ParseRelative, Selector, SelectorList};
@@ -16,14 +16,39 @@ use crate::{
   viewport::Viewport,
 };
 
-/// Widths a stylesheet's `--breakpoint-*` variables assign, keyed by token.
-pub(crate) type BreakpointOverrides = HashMap<String, Length>;
+/// The widths a stylesheet's theme variables give Tailwind's width variants, by token.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ThemeWidths {
+  /// From `--breakpoint-*`, which `md:`, `min-*`, and `max-*` read.
+  pub(crate) breakpoints: HashMap<String, ThemeWidth>,
+  /// From `--container-*`, which `@md:`, `@min-*`, and `@max-*` read.
+  pub(crate) containers: HashMap<String, ThemeWidth>,
+}
+
+/// A theme variable's width, with the text Tailwind's `compareBreakpoints` reads.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ThemeWidth {
+  pub(crate) length: Length,
+  pub(crate) text: Box<str>,
+}
+
+impl ThemeWidth {
+  /// The width `value` writes, or `None` when it is not a length.
+  pub(crate) fn parse(value: &str) -> Option<Self> {
+    let text = value.trim();
+
+    Some(Self {
+      length: Length::from_css_str(text).ok()?,
+      text: text.into(),
+    })
+  }
+}
 
 /// A breakpoint variant, `md:`, `min-md:`, or `max-[600px]:`, which applies from a viewport width
 /// on, or below one.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Breakpoint {
-  /// Built-in width; `None` for a token only a `--breakpoint-*` variable defines.
+  /// The arbitrary or built-in width; `None` for a token only a `--breakpoint-*` variable defines.
   pub width: Option<Length>,
   /// The variant token, which a `--breakpoint-<token>` variable re-sizes.
   pub token: Arc<str>,
@@ -76,12 +101,21 @@ impl Breakpoint {
     })
   }
 
+  /// The width the theme gives the breakpoint's token, if it gives one.
+  fn theme_width<'t>(&self, theme: &'t ThemeWidths) -> Option<&'t ThemeWidth> {
+    theme.breakpoints.get(&*self.token)
+  }
+
   /// Check if the breakpoint matches the viewport width.
-  pub fn matches(&self, viewport: Viewport, overrides: &BreakpointOverrides) -> bool {
+  pub fn matches(&self, viewport: Viewport, theme: &ThemeWidths) -> bool {
     let Some(viewport_width) = viewport.size.width else {
       return false;
     };
-    let Some(width) = overrides.get(&*self.token).copied().or(self.width) else {
+    let Some(width) = self
+      .theme_width(theme)
+      .map(|width| width.length)
+      .or(self.width)
+    else {
       return false;
     };
 
@@ -100,12 +134,14 @@ impl Breakpoint {
   }
 
   /// The width Tailwind's `compareBreakpoints` sorts the breakpoint by: an arbitrary one's text,
-  /// or the built-in width its token names. Approximate: Tailwind compares the widths a theme
-  /// gives.
-  fn width_order(&self) -> WidthOrder {
+  /// or the width the theme, else Tailwind's default theme, gives its token.
+  fn width_order(&self, theme: &ThemeWidths) -> WidthOrder {
     let value = match extract_arbitrary_value(&self.token) {
       Some(arbitrary) => Some(arbitrary.into()),
-      None => self.width.map(|width| width.to_css_string().into()),
+      None => match self.theme_width(theme) {
+        Some(width) => Some(width.text.clone()),
+        None => self.width.map(|width| width.to_css_string().into()),
+      },
     };
 
     WidthOrder {
@@ -116,12 +152,21 @@ impl Breakpoint {
 }
 
 /// A container query variant, `@md:` or `@max-[400px]/sidebar:`, which applies while the nearest
-/// inline-size container, or the one it names, meets a width. Approximate: a named width is
-/// Tailwind's default, which a stylesheet's `--container-*` does not re-size.
+/// inline-size container, or the one it names, meets a width.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ContainerVariant {
-  pub(crate) query: ContainerQuery,
-  order: WidthOrder,
+  /// The container the `/name` modifier names, empty for the nearest.
+  name: Box<str>,
+  /// Whether the variant applies from its width on, rather than below it as `@max-*` does.
+  at_least: bool,
+  width: ContainerWidth,
+}
+
+/// A container variant's width: an arbitrary one, or a token a `--container-*` variable sizes.
+#[derive(Debug, Clone, PartialEq)]
+enum ContainerWidth {
+  Arbitrary(Box<str>),
+  Named(Box<str>),
 }
 
 /// Where a breakpoint or container variant sorts among its group, as Tailwind's
@@ -245,20 +290,49 @@ impl ContainerVariant {
     };
     let width = match extract_arbitrary_value(value) {
       Some(arbitrary) if arbitrary.contains("var(") => return None,
-      Some(arbitrary) => arbitrary.into_owned(),
-      None => Length::container_width(value)?.to_css_string(),
+      Some(arbitrary) => ContainerWidth::Arbitrary(arbitrary.into()),
+      None if is_ident(value) => ContainerWidth::Named(value.into()),
+      None => return None,
     };
-    let operator = if at_least { ">=" } else { "<" };
-    let text = format!("{name} (width {operator} {width})");
-    let query = ContainerQuery::parse(&mut Parser::new(&text)).ok()?;
+    let variant = Self {
+      name: name.into(),
+      at_least,
+      width,
+    };
 
-    Some(Self {
-      query,
-      order: WidthOrder {
-        ascending: at_least,
-        value: Some(width.into()),
+    if let ContainerWidth::Arbitrary(_) = variant.width {
+      variant.query(&ThemeWidths::default())?;
+    }
+
+    Some(variant)
+  }
+
+  /// The width the variant queries: an arbitrary one's text, or the width the theme, else
+  /// Tailwind's default theme, gives its token.
+  fn value<'v>(&'v self, theme: &'v ThemeWidths) -> Option<Cow<'v, str>> {
+    match &self.width {
+      ContainerWidth::Arbitrary(text) => Some(Cow::Borrowed(text)),
+      ContainerWidth::Named(token) => match theme.containers.get(&**token) {
+        Some(width) => Some(Cow::Borrowed(&width.text)),
+        None => Some(Cow::Owned(Length::container_width(token)?.to_css_string())),
       },
-    })
+    }
+  }
+
+  /// The query the variant asks of its container, or `None` when no width is known for its
+  /// token.
+  pub(crate) fn query(&self, theme: &ThemeWidths) -> Option<ContainerQuery> {
+    let operator = if self.at_least { ">=" } else { "<" };
+    let text = format!("{} (width {operator} {})", self.name, self.value(theme)?);
+
+    ContainerQuery::parse(&mut Parser::new(&text)).ok()
+  }
+
+  fn width_order(&self, theme: &ThemeWidths) -> WidthOrder {
+    WidthOrder {
+      ascending: self.at_least,
+      value: self.value(theme).map(Box::from),
+    }
   }
 }
 
@@ -528,22 +602,16 @@ impl Variant {
     Breakpoint::parse(token).map(Self::Breakpoint)
   }
 
-  /// Where the variant sorts among the others.
-  fn key(&self) -> VariantKey {
+  /// Where the variant sorts among the others, or `None` for a breakpoint or container variant,
+  /// whose width a theme decides.
+  fn key(&self) -> Option<VariantKey> {
     match self {
-      Self::Breakpoint(breakpoint) => {
-        VariantKey::width(Root::Max, Root::Min, breakpoint.width_order())
-      }
-      Self::Container(container) => VariantKey::width(
-        Root::ContainerMax,
-        Root::ContainerMin,
-        container.order.clone(),
-      ),
-      Self::Late { root, .. } | Self::Preference { root, .. } => VariantKey::fixed(*root),
-      Self::Structural { key, .. } => key.clone(),
-      Self::Arbitrary(selector) => VariantKey::arbitrary(selector),
-      Self::PseudoElement(PseudoElement::Before) => VariantKey::fixed(Root::Before),
-      Self::PseudoElement(_) => VariantKey::fixed(Root::After),
+      Self::Breakpoint(_) | Self::Container(_) => None,
+      Self::Late { root, .. } | Self::Preference { root, .. } => Some(VariantKey::fixed(*root)),
+      Self::Structural { key, .. } => Some(key.clone()),
+      Self::Arbitrary(selector) => Some(VariantKey::arbitrary(selector)),
+      Self::PseudoElement(PseudoElement::Before) => Some(VariantKey::fixed(Root::Before)),
+      Self::PseudoElement(_) => Some(VariantKey::fixed(Root::After)),
     }
   }
 }
@@ -560,7 +628,8 @@ pub(super) struct Variants {
   pub(super) media: Vec<MediaQueryList>,
   pub(super) pseudo_element: Option<PseudoElement>,
   pseudo_classes: String,
-  keys: Vec<VariantKey>,
+  /// The keys of the variants other than the breakpoints and containers.
+  pub(super) keys: VariantKeys,
 }
 
 impl Variants {
@@ -579,7 +648,7 @@ impl Variants {
 
   /// Adds `variant`, or `None` for a second pseudo-element.
   fn push(&mut self, variant: Variant) -> Option<()> {
-    self.keys.push(variant.key());
+    self.keys.0.extend(variant.key());
 
     match variant {
       Variant::Breakpoint(breakpoint) => self.breakpoint.push(breakpoint),
@@ -614,22 +683,44 @@ impl Variants {
 
     condition(&self.pseudo_classes).map(Some)
   }
-
-  /// The variants' sort key: their keys, the greatest first and each once.
-  pub(super) fn order(&self) -> VariantOrder {
-    let mut keys = self.keys.clone();
-
-    keys.sort_unstable_by(|left, right| right.cmp(left));
-    keys.dedup();
-    VariantOrder(keys)
-  }
 }
+
+/// The keys of a utility's variants other than its breakpoints and containers.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct VariantKeys(Vec<VariantKey>);
 
 /// Tailwind's variant order for one utility. Its variant bit set gives each group of equal
 /// variants one bit, by their place in `Variants.compare`, so comparing two sets compares their
 /// greatest variants first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct VariantOrder(Vec<VariantKey>);
+
+impl VariantOrder {
+  /// The order of a utility's variants: `keys` and the keys of its breakpoints and containers,
+  /// their widths read from `theme`, the greatest first and each once.
+  pub(crate) fn new(
+    keys: &VariantKeys,
+    breakpoints: &[Breakpoint],
+    containers: &[ContainerVariant],
+    theme: &ThemeWidths,
+  ) -> Self {
+    let widths = breakpoints
+      .iter()
+      .map(|breakpoint| VariantKey::width(Root::Max, Root::Min, breakpoint.width_order(theme)))
+      .chain(containers.iter().map(|container| {
+        VariantKey::width(
+          Root::ContainerMax,
+          Root::ContainerMin,
+          container.width_order(theme),
+        )
+      }));
+    let mut keys: Vec<VariantKey> = keys.0.iter().cloned().chain(widths).collect();
+
+    keys.sort_unstable_by(|left, right| right.cmp(left));
+    keys.dedup();
+    Self(keys)
+  }
+}
 
 /// The pseudo-class a structural variant compiles to and where it sorts, or `None` for any other
 /// variant.
@@ -755,7 +846,12 @@ fn split_top_level(token: &str, separator: u8) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-  use super::{Breakpoint, Variant, VariantOrder, Variants, condition, split_variant, structural};
+  use std::collections::HashMap;
+
+  use super::{
+    Breakpoint, ThemeWidth, ThemeWidths, Variant, VariantOrder, Variants, condition, split_variant,
+    structural,
+  };
   use crate::{style::selector::PseudoElement, viewport::Viewport};
 
   #[test]
@@ -800,8 +896,14 @@ mod tests {
       Breakpoint::parse("SM").map(|breakpoint| breakpoint.width),
       Some(None)
     );
-    assert!(Variant::parse("@MD").is_none());
-    assert!(Variant::parse("@max-LG").is_none());
+    let theme = ThemeWidths::default();
+    let unsized_container = |token: &str| match Variant::parse(token) {
+      Some(Variant::Container(container)) => container.query(&theme).is_none(),
+      _ => false,
+    };
+
+    assert!(unsized_container("@MD"));
+    assert!(unsized_container("@max-LG"));
   }
 
   #[test]
@@ -837,12 +939,39 @@ mod tests {
     assert!(variants.push(Variant::parse("after").unwrap()).is_none());
   }
 
+  /// The sort key of the variants `variants` names, colon-separated, with `theme`'s widths.
+  fn order_in(variants: &str, theme: &ThemeWidths) -> VariantOrder {
+    let (variants, _) = Variants::parse(&format!("{variants}:flex")).unwrap();
+
+    VariantOrder::new(
+      &variants.keys,
+      &variants.breakpoint,
+      &variants.container,
+      theme,
+    )
+  }
+
   /// The sort key of the variants `variants` names, colon-separated.
   fn order(variants: &str) -> VariantOrder {
-    Variants::parse(&format!("{variants}:flex"))
-      .unwrap()
-      .0
-      .order()
+    order_in(variants, &ThemeWidths::default())
+  }
+
+  /// Tailwind sorts a breakpoint or container variant by the width its theme gives it.
+  #[test]
+  fn width_variants_order_by_the_theme() {
+    let theme = ThemeWidths {
+      breakpoints: HashMap::from([("md".to_owned(), ThemeWidth::parse("70rem").unwrap())]),
+      containers: HashMap::from([
+        ("sm".to_owned(), ThemeWidth::parse("40rem").unwrap()),
+        ("8xl".to_owned(), ThemeWidth::parse("10rem").unwrap()),
+      ]),
+    };
+
+    assert!(order_in("lg", &theme) < order_in("md", &theme));
+    assert!(order_in("max-md", &theme) < order_in("max-lg", &theme));
+    assert_eq!(order_in("min-[70rem]", &theme), order_in("md", &theme));
+    assert!(order_in("@lg", &theme) < order_in("@sm", &theme));
+    assert!(order_in("@8xl", &theme) < order_in("@xs", &theme));
   }
 
   #[test]

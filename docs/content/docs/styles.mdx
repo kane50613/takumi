@@ -380,23 +380,23 @@ const image = await render(<div tw="bg-brand-500 p-gutter">Hello</div>, {
 
 The token's namespace decides which utilities read it:
 
-| Namespace                                           | Utilities                                                                  |
-| --------------------------------------------------- | -------------------------------------------------------------------------- |
-| `--color-*`                                         | color utilities: `bg-*`, `text-*`, `border-*`, `outline-*`, `decoration-*` |
-| `--spacing`, `--spacing-*`                          | length utilities: `p-*`, `m-*`, `w-*`, `gap-*`, `inset-*` <sup>1</sup>     |
-| `--container-*`                                     | `max-w-*`                                                                  |
-| `--text-*`                                          | `--text-xl` sets `text-xl`, `--text-xl--line-height` sets its leading      |
-| `--font-*`                                          | font families, such as `font-sans`                                         |
-| `--font-weight-*`                                   | font weights, such as `font-bold`                                          |
-| `--tracking-*`                                      | `tracking-*`                                                               |
-| `--leading-*`                                       | `leading-*`                                                                |
-| `--radius-*`                                        | `rounded-*`, including corners and sides                                   |
-| `--aspect-*`                                        | `aspect-*`                                                                 |
-| `--blur-*`                                          | `blur-*` and `backdrop-blur-*` presets                                     |
-| `--drop-shadow-*`                                   | `drop-shadow-*` presets                                                    |
-| `--shadow-*`, `--inset-shadow-*`, `--text-shadow-*` | shadow preset shapes <sup>2</sup>                                          |
-| `--animate-*`                                       | `animate-*` <sup>3</sup>                                                   |
-| `--breakpoint-*`                                    | the `sm:` to `2xl:` variants, and new ones such as `3xl:` <sup>4</sup>     |
+| Namespace                                           | Utilities                                                                                 |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `--color-*`                                         | color utilities: `bg-*`, `text-*`, `border-*`, `outline-*`, `decoration-*`                |
+| `--spacing`, `--spacing-*`                          | length utilities: `p-*`, `m-*`, `w-*`, `gap-*`, `inset-*` <sup>1</sup>                    |
+| `--container-*`                                     | `max-w-*`, and the `@3xs:` to `@7xl:` variants with new ones such as `@8xl:` <sup>4</sup> |
+| `--text-*`                                          | `--text-xl` sets `text-xl`, `--text-xl--line-height` sets its leading                     |
+| `--font-*`                                          | font families, such as `font-sans`                                                        |
+| `--font-weight-*`                                   | font weights, such as `font-bold`                                                         |
+| `--tracking-*`                                      | `tracking-*`                                                                              |
+| `--leading-*`                                       | `leading-*`                                                                               |
+| `--radius-*`                                        | `rounded-*`, including corners and sides                                                  |
+| `--aspect-*`                                        | `aspect-*`                                                                                |
+| `--blur-*`                                          | `blur-*` and `backdrop-blur-*` presets                                                    |
+| `--drop-shadow-*`                                   | `drop-shadow-*` presets                                                                   |
+| `--shadow-*`, `--inset-shadow-*`, `--text-shadow-*` | shadow preset shapes <sup>2</sup>                                                         |
+| `--animate-*`                                       | `animate-*` <sup>3</sup>                                                                  |
+| `--breakpoint-*`                                    | the `sm:` to `2xl:` variants, and new ones such as `3xl:` <sup>4</sup>                    |
 
 <sup>1</sup> `p-4` reads `calc(var(--spacing) * 4)`, and `p-gutter` reads `var(--spacing-gutter)`.
 

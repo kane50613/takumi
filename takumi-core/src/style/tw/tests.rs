@@ -636,25 +636,28 @@ fn test_value_parsing() {
 fn test_values_sorting() {
   let values = TailwindValues::from_str("md:!mt-4 sm:mt-8 !mt-12 mt-16")
     .expect("tailwind values should parse");
-  let order = cascade_order(values.rules(None).iter().map(Arc::as_ref))
-    .into_iter()
-    .map(|rule| {
-      let declarations = rule
-        .declarations
-        .iter()
-        .map(|declaration| match declaration {
-          StyleDeclaration::VarRef(var_ref) => *var_ref.fallback.clone().unwrap(),
-          declaration => declaration.clone(),
-        })
-        .collect::<Vec<_>>();
+  let order = cascade_order(
+    values.rules(None).iter().map(Arc::as_ref),
+    &ThemeWidths::default(),
+  )
+  .into_iter()
+  .map(|rule| {
+    let declarations = rule
+      .declarations
+      .iter()
+      .map(|declaration| match declaration {
+        StyleDeclaration::VarRef(var_ref) => *var_ref.fallback.clone().unwrap(),
+        declaration => declaration.clone(),
+      })
+      .collect::<Vec<_>>();
 
-      (
-        declarations,
-        rule.breakpoint.first().cloned(),
-        rule.important,
-      )
-    })
-    .collect::<Vec<_>>();
+    (
+      declarations,
+      rule.breakpoint.first().cloned(),
+      rule.important,
+    )
+  })
+  .collect::<Vec<_>>();
 
   assert_eq!(
     order,
@@ -1426,9 +1429,17 @@ fn test_text_shadow_preset_shape_reads_a_css_variable() {
   );
 }
 
+/// A theme whose `--breakpoint-<token>` is `width`.
+fn breakpoint_theme(token: &str, width: &str) -> ThemeWidths {
+  ThemeWidths {
+    breakpoints: HashMap::from([(token.to_owned(), ThemeWidth::parse(width).unwrap())]),
+    ..ThemeWidths::default()
+  }
+}
+
 #[test]
 fn test_breakpoint_reads_a_css_variable() {
-  let overrides = BreakpointOverrides::from([("md".to_owned(), Length::Px(400.0))]);
+  let overrides = breakpoint_theme("md", "400px");
   let viewport = Viewport::new((500, 500));
   let values = TailwindValues::from_str("md:mt-4").expect("tailwind values should parse");
 
@@ -1448,7 +1459,7 @@ fn test_breakpoint_reads_a_css_variable() {
 
 #[test]
 fn test_unknown_breakpoint_token_reads_a_css_variable() {
-  let overrides = BreakpointOverrides::from([("3xl".to_owned(), Length::Px(400.0))]);
+  let overrides = breakpoint_theme("3xl", "400px");
   let viewport = Viewport::new((500, 500));
   let values = TailwindValues::from_str("3xl:mt-4").expect("tailwind values should parse");
 
@@ -1939,7 +1950,7 @@ fn a_cache_compiles_a_class_list_once() {
 fn test_breakpoints_follow_the_viewport_and_theme() {
   let values: TailwindValues = "w-1 sm:w-2".parse().unwrap();
   let viewport = Viewport::new((800, 100));
-  let breakpoints = BreakpointOverrides::default();
+  let breakpoints = ThemeWidths::default();
   let active = values
     .clone()
     .into_declaration_block(viewport, &breakpoints);
@@ -1955,10 +1966,7 @@ fn test_breakpoints_follow_the_viewport_and_theme() {
     assert_ne!(active, inactive);
   }
 
-  let themed = values.into_declaration_block(
-    viewport,
-    &HashMap::from([("sm".to_owned(), Length::Px(900.0))]),
-  );
+  let themed = values.into_declaration_block(viewport, &breakpoint_theme("sm", "900px"));
   assert_ne!(active, themed);
 }
 
@@ -2033,19 +2041,25 @@ fn structural_variants_cascade_as_tailwind_registers_them() {
   let order = |classes: &str| {
     let values = TailwindValues::from_str(classes).unwrap();
 
-    cascade_order(values.rules(None).iter().map(Arc::as_ref))
-      .into_iter()
-      .map(|rule| rule.order.clone())
-      .collect::<Vec<_>>()
+    cascade_order(
+      values.rules(None).iter().map(Arc::as_ref),
+      &ThemeWidths::default(),
+    )
+    .into_iter()
+    .map(|rule| rule.id)
+    .collect::<Vec<_>>()
   };
 
   assert_eq!(order("odd:mt-2 first:mt-4"), order("first:mt-4 odd:mt-2"));
 
   let values = TailwindValues::from_str("odd:mt-2 first:mt-4").unwrap();
-  let last = cascade_order(values.rules(None).iter().map(Arc::as_ref))
-    .pop()
-    .unwrap()
-    .id;
+  let last = cascade_order(
+    values.rules(None).iter().map(Arc::as_ref),
+    &ThemeWidths::default(),
+  )
+  .pop()
+  .unwrap()
+  .id;
 
   assert_eq!(last, TwRule::parse("odd:mt-2").unwrap().id);
 }
@@ -2057,10 +2071,13 @@ fn values_of_one_variant_cascade_as_tailwind_sorts_them() {
   let order = |classes: &str| {
     let values = TailwindValues::from_str(classes).unwrap();
 
-    cascade_order(values.rules(None).iter().map(Arc::as_ref))
-      .into_iter()
-      .map(|rule| rule.id)
-      .collect::<Vec<_>>()
+    cascade_order(
+      values.rules(None).iter().map(Arc::as_ref),
+      &ThemeWidths::default(),
+    )
+    .into_iter()
+    .map(|rule| rule.id)
+    .collect::<Vec<_>>()
   };
   let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
 
@@ -2139,10 +2156,13 @@ fn media_variants_follow_the_viewport() {
 #[test]
 fn test_equal_utilities_sort_by_name_with_numbers_by_value() {
   let values = TailwindValues::from_str("p-10 p-2 p-1/2").expect("tailwind values should parse");
-  let names = cascade_order(values.rules(None).iter().map(Arc::as_ref))
-    .into_iter()
-    .map(|rule| rule.id)
-    .collect::<Vec<_>>();
+  let names = cascade_order(
+    values.rules(None).iter().map(Arc::as_ref),
+    &ThemeWidths::default(),
+  )
+  .into_iter()
+  .map(|rule| rule.id)
+  .collect::<Vec<_>>();
   let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
 
   assert_eq!(names, vec![id("p-1/2"), id("p-2"), id("p-10")]);

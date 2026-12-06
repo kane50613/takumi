@@ -24,8 +24,8 @@ use crate::{
   layout::node::{Node, NodeKind},
   sort_key::{sort_by, sort_by_key},
   style::{
-    BreakpointOverrides, ContainerName, ContainerQuery, ContainerType, Direction, FontUnits,
-    LonghandId, MediaQueryList, SizingContext, StyleDeclarationBlock, TwRule,
+    ContainerName, ContainerQuery, ContainerType, Direction, FontUnits, LonghandId, MediaQueryList,
+    SizingContext, StyleDeclarationBlock, ThemeWidths, TwRule,
     selector::{
       CssRule, FormState, Ident, PseudoClass, PseudoElement, Scope, SelectorImpl, StyleSheet,
     },
@@ -1078,15 +1078,15 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     layer_offset += sheet.layer_count;
   }
 
-  let no_breakpoints = BreakpointOverrides::default();
-  let breakpoints = stylesheets
+  let no_theme_widths = ThemeWidths::default();
+  let theme_widths = stylesheets
     .last()
-    .map_or(&no_breakpoints, |sheet| &sheet.breakpoints);
+    .map_or(&no_theme_widths, |sheet| &sheet.theme_widths);
 
   let arena = StyleArena::new(root, document_lang);
   let node_count = arena.nodes.len();
   let mut per_node = vec![NodeMatchedDeclarations::default(); node_count];
-  let tw_order = tw_rule_order(&arena, tailwind);
+  let tw_placements = tw_placements(&arena, tailwind, theme_widths);
   // The named layers, then the `tw` layer, declared last.
   let layers = layer_offset + 1;
 
@@ -1095,7 +1095,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   if placements
     .iter()
     .all(|placement| !placement.matching_media.contains(&true))
-    && tw_order.is_empty()
+    && tw_placements.is_empty()
   {
     return per_node;
   }
@@ -1248,9 +1248,12 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
         SelectorTarget::Element => element.parent_element(),
         _ => Some(element),
       };
+      let placement = &tw_placements[&rule.id];
       let applies = (!is_replaced || target == SelectorTarget::Element)
-        && rule.is_active(viewport, breakpoints)
-        && container_queries_hold(&rule.container, container_start, containers, viewport)
+        && rule.is_active(viewport, theme_widths)
+        && placement.container.as_ref().is_some_and(|queries| {
+          container_queries_hold(queries, container_start, containers, viewport)
+        })
         && rule
           .condition
           .as_ref()
@@ -1259,7 +1262,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
       if applies {
         record_tw_match(
           rule,
-          tw_order[&rule.id],
+          placement.place,
           layers,
           &mut node_rules[target as usize],
         );
@@ -1636,9 +1639,21 @@ fn take_pseudo_bucket<'a>(
   Some(view)
 }
 
-/// The places of the rules `tw` utilities in `arena` compile to, in Tailwind's sort of them: the
-/// stylesheet a render's utilities would compile to.
-fn tw_rule_order(arena: &StyleArena<'_>, tailwind: &TailwindCache) -> FxHashMap<u64, usize> {
+/// Where a `tw` rule sorts in a render, and what its `@` variants ask of its containers with the
+/// render's theme widths.
+struct TwPlacement {
+  place: usize,
+  /// `None` when the theme gives no width to an `@` variant's token, so the rule never applies.
+  container: Option<Vec<ContainerQuery>>,
+}
+
+/// The placements of the rules `tw` utilities in `arena` compile to, in Tailwind's sort of them
+/// with `theme`'s widths: the stylesheet a render's utilities would compile to.
+fn tw_placements(
+  arena: &StyleArena<'_>,
+  tailwind: &TailwindCache,
+  theme: &ThemeWidths,
+) -> FxHashMap<u64, TwPlacement> {
   let mut rules: FxHashMap<u64, &TwRule> = FxHashMap::default();
 
   for style_node in &arena.nodes {
@@ -1647,13 +1662,24 @@ fn tw_rule_order(arena: &StyleArena<'_>, tailwind: &TailwindCache) -> FxHashMap<
     }
   }
 
-  let mut sorted: Vec<&TwRule> = rules.into_values().collect();
+  let mut sorted: Vec<_> = rules
+    .into_values()
+    .map(|rule| (rule.order(theme), rule))
+    .collect();
 
-  sort_by(&mut sorted, |left, right| left.order.cmp(&right.order));
+  sort_by(&mut sorted, |(left, _), (right, _)| left.cmp(right));
   sorted
     .into_iter()
     .enumerate()
-    .map(|(place, rule)| (rule.id, place))
+    .map(|(place, (_, rule))| {
+      let container = rule
+        .container
+        .iter()
+        .map(|variant| variant.query(theme))
+        .collect();
+
+      (rule.id, TwPlacement { place, container })
+    })
     .collect()
 }
 

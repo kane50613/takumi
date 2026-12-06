@@ -25,9 +25,9 @@ use crate::{
   keyframes::parse_keyframe_prelude,
   matching::RuleIndex,
   style::{
-    BreakpointOverrides, ContainerQuery, DeclarationOrigin, FromCssStr, IgnoredDeclaration,
-    IgnoredReason, KeyframeRule, KeyframesRule, Length, PageName, PropertySyntax, RawDeclaration,
-    RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock, expand_apply,
+    ContainerQuery, DeclarationOrigin, IgnoredDeclaration, IgnoredReason, KeyframeRule,
+    KeyframesRule, Length, PageName, PropertySyntax, RawDeclaration, RawDeclarationParser,
+    StyleDeclaration, StyleDeclarationBlock, ThemeWidth, ThemeWidths, expand_apply,
     is_reserved_custom_ident,
     page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
     supports::parse_supports_condition,
@@ -1898,9 +1898,10 @@ pub struct StyleSheet {
   pub(crate) page_rules: Vec<PageRule>,
   /// Number of distinct cascade layers.
   pub(crate) layer_count: usize,
-  /// Widths from unconditional `:root` `--breakpoint-*` declarations, which
-  /// gate `tw` variants before the cascade runs and so resolve at parse time.
-  pub(crate) breakpoints: BreakpointOverrides,
+  /// Widths from unconditional `:root` `--breakpoint-*` and `--container-*`
+  /// declarations, which gate `tw` variants before the cascade runs and so
+  /// resolve at parse time.
+  pub(crate) theme_widths: ThemeWidths,
   /// The declarations and at-rules parsing dropped, each once.
   ignored: Box<[IgnoredDeclaration]>,
 }
@@ -2264,7 +2265,7 @@ impl StyleSheet {
     });
 
     Ok(Self {
-      breakpoints: collect_breakpoints(&rules),
+      theme_widths: collect_theme_widths(&rules),
       rule_index: Arc::new(RuleIndex::build(&rules)),
       rules: rules.into(),
       keyframes,
@@ -2278,11 +2279,12 @@ impl StyleSheet {
   }
 }
 
-/// `--breakpoint-*` widths from unconditional `:root` rules. Variants gate at
-/// parse time, so only statically-known declarations can re-size them.
-fn collect_breakpoints(rules: &[CssRule]) -> BreakpointOverrides {
-  let mut breakpoints = BreakpointOverrides::default();
-  let mut winners = HashMap::<String, usize>::new();
+/// `--breakpoint-*` and `--container-*` widths from unconditional `:root` rules.
+/// Variants gate at parse time, so only statically-known declarations can
+/// re-size them.
+fn collect_theme_widths(rules: &[CssRule]) -> ThemeWidths {
+  let mut theme = ThemeWidths::default();
+  let mut winners = HashMap::<&str, usize>::new();
 
   for rule in rules {
     if !rule.media_queries.is_empty() || rule.selectors.to_css_string() != ":root" {
@@ -2294,21 +2296,34 @@ fn collect_breakpoints(rules: &[CssRule]) -> BreakpointOverrides {
     let precedence = rule.layer_order.unwrap_or(usize::MAX);
 
     for declaration in rule.normal_declarations.declarations.iter() {
-      if let StyleDeclaration::CustomProperty(name, value) = declaration
-        && let Some(token) = name.strip_prefix("--breakpoint-")
-        && let Ok(width) = Length::from_css_str(value)
+      let StyleDeclaration::CustomProperty(name, value) = declaration else {
+        continue;
+      };
+      let (widths, token, width) = if let Some(token) = name.strip_prefix("--breakpoint-") {
         // Only units `Breakpoint::matches` resolves; anything else would
         // shadow the built-in width with a dead one.
-        && matches!(width, Length::Rem(_) | Length::Px(_) | Length::Vw(_))
-        && winners.get(token).is_none_or(|winner| precedence >= *winner)
+        let width = ThemeWidth::parse(value)
+          .filter(|width| matches!(width.length, Length::Rem(_) | Length::Px(_) | Length::Vw(_)));
+
+        (&mut theme.breakpoints, token, width)
+      } else if let Some(token) = name.strip_prefix("--container-") {
+        (&mut theme.containers, token, ThemeWidth::parse(value))
+      } else {
+        continue;
+      };
+
+      if let Some(width) = width
+        && winners
+          .get(name.as_str())
+          .is_none_or(|winner| precedence >= *winner)
       {
-        winners.insert(token.to_owned(), precedence);
-        breakpoints.insert(token.to_owned(), width);
+        winners.insert(name, precedence);
+        widths.insert(token.to_owned(), width);
       }
     }
   }
 
-  breakpoints
+  theme
 }
 
 #[cfg(test)]
@@ -3915,6 +3930,15 @@ mod tests {
     assert_eq!(selector_text(&sheet.rules[0]), ":root");
   }
 
+  /// The length the stylesheet's theme gives the `token` breakpoint.
+  fn breakpoint(sheet: &StyleSheet, token: &str) -> Option<Length> {
+    sheet
+      .theme_widths
+      .breakpoints
+      .get(token)
+      .map(|width| width.length)
+  }
+
   #[test]
   fn test_breakpoint_variables_are_collected() {
     let sheet = parse_stylesheet(
@@ -3926,10 +3950,10 @@ mod tests {
       "#,
     );
 
-    assert_eq!(sheet.breakpoints.get("3xl"), Some(&Length::Rem(120.0)));
-    assert_eq!(sheet.breakpoints.get("md"), Some(&Length::Rem(30.0)));
-    assert_eq!(sheet.breakpoints.get("lg"), None);
-    assert_eq!(sheet.breakpoints.get("xl"), None);
+    assert_eq!(breakpoint(&sheet, "3xl"), Some(Length::Rem(120.0)));
+    assert_eq!(breakpoint(&sheet, "md"), Some(Length::Rem(30.0)));
+    assert_eq!(breakpoint(&sheet, "lg"), None);
+    assert_eq!(breakpoint(&sheet, "xl"), None);
   }
 
   #[test]
@@ -3943,8 +3967,8 @@ mod tests {
       "#,
     );
 
-    assert_eq!(sheet.breakpoints.get("md"), Some(&Length::Rem(30.0)));
-    assert_eq!(sheet.breakpoints.get("lg"), Some(&Length::Rem(70.0)));
+    assert_eq!(breakpoint(&sheet, "md"), Some(Length::Rem(30.0)));
+    assert_eq!(breakpoint(&sheet, "lg"), Some(Length::Rem(70.0)));
   }
 
   /// A width `Breakpoint::matches` cannot resolve stays out of the overrides,
@@ -3953,7 +3977,7 @@ mod tests {
   fn test_breakpoint_with_unresolvable_unit_is_ignored() {
     let sheet = parse_stylesheet(":root { --breakpoint-md: 48em; }");
 
-    assert_eq!(sheet.breakpoints.get("md"), None);
+    assert_eq!(breakpoint(&sheet, "md"), None);
   }
 
   #[test]
