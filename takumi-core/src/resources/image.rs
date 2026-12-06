@@ -4,10 +4,10 @@
 use super::animated::AnimatedFormat;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 pub use super::animated::AnimatedSource;
-#[cfg(feature = "svg")]
-use std::borrow::Cow;
 #[cfg(feature = "svg-sizing")]
 use std::str::FromStr;
+#[cfg(feature = "svg")]
+use std::{borrow::Cow, hash::Hash};
 use std::{str::from_utf8, sync::Arc};
 
 use serde::Deserialize;
@@ -181,7 +181,7 @@ impl SvgPicture {
     hasher.update(&viewport.height.to_bits().to_le_bytes());
 
     if reads.color {
-      hasher.update(&host.current_color.0);
+      host.current_color.key().hash(&mut hasher);
     }
 
     if reads.fonts {
@@ -250,7 +250,7 @@ impl SvgSource {
       return Cow::Borrowed(&self.source);
     }
 
-    self.with_color_attribute(host.current_color)
+    self.with_color_attribute(host.current_color.to_rgba8())
   }
 
   /// Whether the layout at `viewport` in `host` reads the host's color, from the reads a cached
@@ -1022,7 +1022,7 @@ mod encoded_tests {
         height,
         ImageScalingAlgorithm::Auto,
         0,
-        &RenderContext::with_current_color(Color::black()),
+        &RenderContext::with_current_color(Color::black().into()),
       )
       .unwrap()
     {
@@ -1707,7 +1707,7 @@ mod tests {
 
     source
       .picture(
-        &RenderContext::with_current_color(color).for_svg_element(),
+        &RenderContext::with_current_color(color.into()).for_svg_element(),
         Size {
           width: 4.0,
           height: 4.0,
@@ -1813,7 +1813,7 @@ mod tests {
     Ok(
       source
         .picture(
-          &RenderContext::with_current_color(Color([0, 0, 0, 255])),
+          &RenderContext::with_current_color(Color([0, 0, 0, 255]).into()),
           Size {
             width: 4.0,
             height: 4.0,
@@ -1885,7 +1885,7 @@ mod tests {
   fn svg_embedded_source_injects_the_host_color_it_reads() -> Result<(), ImageError> {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="currentColor"/></svg>"#;
     let source: SvgSource = svg.parse()?;
-    let image = RenderContext::with_current_color(Color([255, 0, 0, 255]));
+    let image = RenderContext::with_current_color(Color([255, 0, 0, 255]).into());
     let red = image.for_svg_element();
     let small = Size::new(4.0, 4.0);
 
@@ -1963,7 +1963,7 @@ mod tests {
       2,
       ImageScalingAlgorithm::Auto,
       0,
-      &RenderContext::with_current_color(Color::black()),
+      &RenderContext::with_current_color(Color::black().into()),
     )?;
 
     assert!(matches!(rendered, RenderedImage::Sampled { .. }));
@@ -1987,7 +1987,7 @@ mod tests {
       4,
       ImageScalingAlgorithm::Pixelated,
       0,
-      &RenderContext::with_current_color(Color::black()),
+      &RenderContext::with_current_color(Color::black().into()),
     )?;
     let RenderedImage::Sampled {
       width,

@@ -36,7 +36,8 @@ impl InlineOutline {
     let color = style
       .misc3_data
       .outline_color
-      .resolve(context.current_color);
+      .resolve(context.current_color)
+      .to_rgba8();
 
     (width > 0.0 && style.misc_data.outline_style.is_rendered() && color.0[3] != 0).then(|| Self {
       width,

@@ -140,22 +140,26 @@ impl BorderProperties {
           .style
           .surround_data
           .border_top_color
-          .resolve(context.current_color),
+          .resolve(context.current_color)
+          .to_rgba8(),
         right: context
           .style
           .surround_data
           .border_right_color
-          .resolve(context.current_color),
+          .resolve(context.current_color)
+          .to_rgba8(),
         bottom: context
           .style
           .surround_data
           .border_bottom_color
-          .resolve(context.current_color),
+          .resolve(context.current_color)
+          .to_rgba8(),
         left: context
           .style
           .surround_data
           .border_left_color
-          .resolve(context.current_color),
+          .resolve(context.current_color)
+          .to_rgba8(),
       },
       radius: Self::resolve_radius_part(context, border_box),
       shape: Self::resolve_shape_part(context),

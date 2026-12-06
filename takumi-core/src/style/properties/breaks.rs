@@ -5,7 +5,7 @@ use std::{fmt, sync::Arc};
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_identifier};
 
 use crate::style::{
-  Animatable, Color, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
+  AbsoluteColor, Animatable, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
   impl_css_enum, lerp,
 };
 
@@ -128,7 +128,7 @@ impl Animatable for MinLines {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     self.0 = lerp(from.0 as f32, to.0 as f32, progress).round() as u32;
   }

@@ -1,7 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  Animatable, Color, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
+  ToCss,
 };
 use cssparser::Parser;
 
@@ -30,7 +31,7 @@ impl Animatable for Gap {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Self::Normal, Self::Normal) => Self::Normal,

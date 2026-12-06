@@ -60,7 +60,7 @@ fn base_style() -> Style {
     .display(Display::Flex)
     .width(100.0.percent())
     .height(100.0.percent())
-    .background_color(ColorInput::Value(Color([18, 18, 22, 255])))
+    .background_color(ColorInput::from(Color([18, 18, 22, 255])))
 }
 
 fn background_style(algorithm: ImageScalingAlgorithm) -> Style {

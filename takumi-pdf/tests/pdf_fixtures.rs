@@ -138,7 +138,7 @@ fn run_pdf_fixture_with(
 fn text(content: &str, size: f32) -> Node {
   Node::text(content.to_string()).with_style(
     Style::default()
-      .with(StyleDeclaration::color(ColorInput::Value(Color([
+      .with(StyleDeclaration::color(ColorInput::from(Color([
         20, 20, 20, 255,
       ]))))
       .with(StyleDeclaration::font_size(FontSize::Length(Px(size)))),
@@ -164,9 +164,9 @@ fn text_basic() {
             .with(StyleDeclaration::display(Display::Flex))
             .with(StyleDeclaration::width(Percentage(100.0)))
             .with(StyleDeclaration::height(Percentage(100.0)))
-            .with(StyleDeclaration::background_color(ColorInput::Value(
-              Color([235, 244, 255, 255]),
-            ))),
+            .with(StyleDeclaration::background_color(ColorInput::from(Color(
+              [235, 244, 255, 255],
+            )))),
         ),
       )
       .viewport(Viewport::new((600, 300)))
@@ -1297,7 +1297,7 @@ fn paged_widow_orphan_control() {
     )
     .with_style(
       Style::default()
-        .with(StyleDeclaration::color(ColorInput::Value(Color([
+        .with(StyleDeclaration::color(ColorInput::from(Color([
           20, 20, 20, 255,
         ]))))
         .with(StyleDeclaration::font_size(FontSize::Length(Px(16.0))))

@@ -8,7 +8,7 @@ use crate::{
   geometry::{PathCommand, Point},
   path_data::PathData,
   style::{
-    Animatable, Color, ColorInput, FromCss, Length, MakeComputed, ParseMode, ParseResult,
+    AbsoluteColor, Animatable, ColorInput, FromCss, Length, MakeComputed, ParseMode, ParseResult,
     SizingContext, ToCss, ValueError, discrete, impl_css_enum, lerp, parse_nested_block,
     properties::interpolate_repeated_list, unexpected_token,
   },
@@ -102,7 +102,7 @@ impl Animatable for SvgPaint {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Self::Color(from), Self::Color(to)) => Self::Color(ColorInput::interpolated(
@@ -212,7 +212,7 @@ impl Animatable for StrokeDasharray {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = interpolate_repeated_list(&from.0, &to.0, progress, sizing, current_color).map_or_else(
       || discrete(from, to, progress),
@@ -277,7 +277,7 @@ impl Animatable for StrokeMiterlimit {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     self.0 = lerp(from.0, to.0, progress);
   }
@@ -726,7 +726,7 @@ impl Animatable for BaselineShift {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(Length::interpolated(
@@ -851,7 +851,7 @@ impl Animatable for SvgPath {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     *self = from
       .lerped(to, progress)

@@ -1145,7 +1145,7 @@ const fn bs(inset: bool, oy: f32, blur: f32, spread: f32, alpha: u8) -> BoxShado
     offset_y: Length::Px(oy),
     blur_radius: Length::Px(blur),
     spread_radius: Length::Px(spread),
-    color: ColorInput::Value(Color([0, 0, 0, alpha])),
+    color: ColorInput::Value(AbsoluteColor::from_rgba8(Color([0, 0, 0, alpha]))),
   }
 }
 const fn dsp(token: &'static str, shadow: TextShadow) -> TwDropShadow {
@@ -1159,7 +1159,7 @@ const fn ts(oy: f32, blur: f32, alpha: u8) -> TextShadow {
     offset_x: Length::Px(0.0),
     offset_y: Length::Px(oy),
     blur_radius: Length::Px(blur),
-    color: ColorInput::Value(Color([0, 0, 0, alpha])),
+    color: ColorInput::Value(AbsoluteColor::from_rgba8(Color([0, 0, 0, alpha]))),
   }
 }
 

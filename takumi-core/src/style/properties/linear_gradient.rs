@@ -16,9 +16,9 @@ use super::gradient_utils::{
 use crate::{
   geometry::Size,
   style::{
-    Animatable, Color, ColorInput, ColorInterpolationMethod, FromCss, Length, MakeComputed,
-    ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, is_math_function, lerp,
-    parse_angle, parse_nested_block, tw::TailwindPropertyParser, unexpected_token,
+    AbsoluteColor, Animatable, Color, ColorInput, ColorInterpolationMethod, FromCss, Length,
+    MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, is_math_function,
+    lerp, parse_angle, parse_nested_block, tw::TailwindPropertyParser, unexpected_token,
   },
 };
 
@@ -109,7 +109,7 @@ impl LinearGradient {
     width: f32,
     height: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> LinearGradientGeometry {
     let (dir_x, dir_y) = self.direction_components(width, height);
     let cx = width / 2.0;
@@ -306,7 +306,7 @@ impl LinearGradientTile {
     width: u32,
     height: u32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
     dither: bool,
   ) -> Self {
     Self::sized(
@@ -326,7 +326,7 @@ impl LinearGradientTile {
     gradient: &LinearGradient,
     size: Size<f32>,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
     dither: bool,
   ) -> Self {
     let (width, height) = (size.width.ceil() as u32, size.height.ceil() as u32);
@@ -533,7 +533,7 @@ impl Animatable for Angle {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     *self = Angle::new(lerp(**from, **to, progress));
   }
@@ -1065,7 +1065,7 @@ mod tests {
         &Angle::new(to),
         progress,
         &sizing(),
-        Color::transparent(),
+        Color::transparent().into(),
       );
 
       assert_eq!(
@@ -1168,11 +1168,11 @@ mod tests {
         },
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color::from_rgb(0xff0000)),
+            color: ColorInput::from(Color::from_rgb(0xff0000)),
             hint: None,
           },
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color::from_rgb(0x0000ff)),
+            color: ColorInput::from(Color::from_rgb(0x0000ff)),
             hint: None,
           },
         ]
@@ -1220,15 +1220,15 @@ mod tests {
         interpolation: ColorInterpolationMethod::LEGACY,
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color::from_rgb(0xff0000)),
+            color: ColorInput::from(Color::from_rgb(0xff0000)),
             hint: Some(StopPosition(Length::Percentage(10.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color::from_rgb(0xff0000)),
+            color: ColorInput::from(Color::from_rgb(0xff0000)),
             hint: Some(StopPosition(Length::Percentage(20.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color::from_rgb(0x0000ff)),
+            color: ColorInput::from(Color::from_rgb(0x0000ff)),
             hint: None,
           },
         ]
@@ -1250,12 +1250,12 @@ mod tests {
         interpolation: ColorInterpolationMethod::LEGACY,
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color([255, 0, 0, 255])),
+            color: ColorInput::from(Color([255, 0, 0, 255])),
             hint: None,
           },
           GradientStop::Hint(StopPosition(Length::Percentage(50.0))),
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color([0, 0, 255, 255])),
+            color: ColorInput::from(Color([0, 0, 255, 255])),
             hint: None,
           },
         ]
@@ -1276,7 +1276,7 @@ mod tests {
         }),
         interpolation: ColorInterpolationMethod::LEGACY,
         stops: [GradientStop::ColorHint {
-          color: ColorInput::Value(Color([255, 0, 0, 255])),
+          color: ColorInput::from(Color([255, 0, 0, 255])),
           hint: None,
         }]
         .into(),
@@ -1295,11 +1295,11 @@ mod tests {
         interpolation: ColorInterpolationMethod::LEGACY,
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color::from_rgb(0xff0000)),
+            color: ColorInput::from(Color::from_rgb(0xff0000)),
             hint: None,
           },
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color::from_rgb(0x0000ff)),
+            color: ColorInput::from(Color::from_rgb(0x0000ff)),
             hint: None,
           },
         ]
@@ -1432,7 +1432,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
+    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
 
     // Pixels sample at their centres, as Skia's shaders do, so the first row is half a pixel in.
     let color_top = demultiplied(tile.sample_pixel(50, 0));
@@ -1462,7 +1462,7 @@ mod tests {
       .viewport(Viewport::new((100, 100)))
       .build();
 
-    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
+    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
     let color_left = demultiplied(tile.sample_pixel(0, 50));
     assert_eq!(color_left, [254, 0, 1, 255]);
 
@@ -1489,7 +1489,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((200, 100)))
       .build();
-    let tile = LinearGradientTile::new(&gradient, 200, 100, &sizing, Color::black(), false);
+    let tile = LinearGradientTile::new(&gradient, 200, 100, &sizing, Color::black().into(), false);
 
     assert!((tile.dir_x - 0.4472136).abs() < 0.001);
     assert!((tile.dir_y - 0.8944272).abs() < 0.001);
@@ -1511,7 +1511,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
+    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
     let color = demultiplied(tile.sample_pixel(50, 50));
     assert_eq!(color, [255, 0, 0, 255]);
   }
@@ -1528,7 +1528,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
+    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
     let color = demultiplied(tile.sample_pixel(50, 50));
     assert_eq!(color, [0, 0, 0, 0]);
   }
@@ -1561,7 +1561,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((40, 1)))
       .build();
-    let tile = LinearGradientTile::new(&gradient, 40, 1, &sizing, Color::black(), false);
+    let tile = LinearGradientTile::new(&gradient, 40, 1, &sizing, Color::black().into(), false);
 
     assert_eq!(
       [
@@ -1587,7 +1587,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((40, 40)))
       .build();
-    let tile = LinearGradientTile::new(&gradient, 40, 40, &sizing, Color::black(), false);
+    let tile = LinearGradientTile::new(&gradient, 40, 40, &sizing, Color::black().into(), false);
 
     let c0 = demultiplied(tile.sample_pixel(0, 0));
     assert_eq!(c0, [128, 128, 128, 255]);
@@ -1608,7 +1608,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((40, 40)))
       .build();
-    let tile = LinearGradientTile::new(&gradient, 40, 40, &sizing, Color::black(), false);
+    let tile = LinearGradientTile::new(&gradient, 40, 40, &sizing, Color::black().into(), false);
 
     // color at top-left (0, 0) should be grey (1px hard stop)
     assert_eq!(demultiplied(tile.sample_pixel(0, 0)), [128, 128, 128, 255]);
@@ -1660,7 +1660,7 @@ mod tests {
       &gradient.stops,
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
-      Color::black(),
+      Color::black().into(),
     );
     assert_eq!(resolved.len(), 3);
     assert!((resolved[0].position - 0.0).abs() < 1e-3);
@@ -1691,7 +1691,7 @@ mod tests {
       &gradient.stops,
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
-      Color::black(),
+      Color::black().into(),
     );
     assert_eq!(resolved.len(), 2);
     assert!((resolved[0].position - 0.0).abs() < 1e-3);

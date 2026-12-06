@@ -5,7 +5,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use crate::{
   context::RenderContext,
   style::{
-    Animatable, Color, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
+    AbsoluteColor, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
     ParseResult, SizingContext, SpacePair, ToCss, calc::CalcTerms, parse_comma_list,
     tw::TailwindPropertyParser, unexpected_token,
   },
@@ -69,7 +69,7 @@ impl Animatable for PositionComponent {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = PositionComponent::Length(Length::interpolated(
       &Length::from(*from),
@@ -126,7 +126,7 @@ impl Animatable for PositionValue {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     self
       .0

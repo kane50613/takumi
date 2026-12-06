@@ -37,9 +37,9 @@ fn bouncing_text_node(y_offset: f32) -> Node {
   .with_style(
     Style::default()
       .with(StyleDeclaration::display(Display::Flex))
-      .with(StyleDeclaration::background_color(ColorInput::Value(
-        Color([240, 240, 240, 255]),
-      )))
+      .with(StyleDeclaration::background_color(ColorInput::from(Color(
+        [240, 240, 240, 255],
+      ))))
       .with(StyleDeclaration::width(Percentage(100.0)))
       .with(StyleDeclaration::height(Percentage(100.0)))
       .with(StyleDeclaration::flex_direction(FlexDirection::Column))
@@ -57,7 +57,7 @@ fn bouncing_text_label() -> Node {
         FontFamily::from_css_str("monospace").expect("valid generic family"),
       ))
       .with(StyleDeclaration::font_weight(FontWeight::from(700.0)))
-      .with(StyleDeclaration::color(ColorInput::Value(Color([
+      .with(StyleDeclaration::color(ColorInput::from(Color([
         10, 10, 10, 255,
       ])))),
   )
@@ -98,9 +98,9 @@ fn keyframe_interpolation_node() -> Node {
       .with(StyleDeclaration::display(Display::Flex))
       .with(StyleDeclaration::justify_content(JustifyContent::Center))
       .with(StyleDeclaration::align_items(AlignItems::Center))
-      .with(StyleDeclaration::background_color(ColorInput::Value(
-        Color([242, 244, 247, 255]),
-      ))),
+      .with(StyleDeclaration::background_color(ColorInput::from(Color(
+        [242, 244, 247, 255],
+      )))),
   )
 }
 

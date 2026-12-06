@@ -160,7 +160,7 @@ impl<'c> BoxBackground<'c> {
     let snapped = SnappedBox::new(paint_offset, layout.size);
 
     Self {
-      color: (color.0[3] != 0).then_some(color),
+      color: (!color.is_fully_transparent()).then(|| color.to_rgba8()),
       clip: BackgroundClipArea::new(context, layout, border, &snapped),
       offset: snapped.offset(),
       size: snapped.size(),

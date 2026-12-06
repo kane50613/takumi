@@ -11,9 +11,9 @@ use super::gradient_utils::{
 use crate::{
   geometry::Size,
   style::{
-    Color, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
-    ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
-    impl_css_enum, parse_nested_block, unexpected_token,
+    AbsoluteColor, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed,
+    ParseMode, ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition,
+    ToCss, impl_css_enum, parse_nested_block, unexpected_token,
   },
 };
 
@@ -147,7 +147,7 @@ impl RadialGradient {
     width: f32,
     height: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> RadialGradientGeometry {
     let cx = Length::from(self.center.0.x).to_px(sizing, width);
     let cy = Length::from(self.center.0.y).to_px(sizing, height);
@@ -335,7 +335,7 @@ impl RadialGradientTile {
     width: u32,
     height: u32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
     dither: bool,
   ) -> Self {
     Self::sized(
@@ -355,7 +355,7 @@ impl RadialGradientTile {
     gradient: &RadialGradient,
     size: Size<f32>,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
     dither: bool,
   ) -> Self {
     let (width, height) = (size.width.ceil() as u32, size.height.ceil() as u32);
@@ -811,7 +811,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = RadialGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
+    let tile = RadialGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
 
     // The pixel at (50, 50) samples its centre, half a pixel each way off the gradient's.
     let color_center = demultiplied(tile.sample_pixel(50, 50));
@@ -854,7 +854,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((40, 40)))
       .build();
-    let tile = RadialGradientTile::new(&gradient, 40, 40, &sizing, Color::black(), false);
+    let tile = RadialGradientTile::new(&gradient, 40, 40, &sizing, Color::black().into(), false);
 
     assert_eq!(
       [
@@ -895,7 +895,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = RadialGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
+    let tile = RadialGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
 
     // Closest corner (20, 20) with the closest-side aspect ratio 20/20 = 1:
     // the ellipse through the corner is the circle of radius 20 * sqrt(2).
@@ -927,7 +927,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = RadialGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
+    let tile = RadialGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
 
     // Center (-50, 50): closest corner offset (50, 50), side aspect 50/50 = 1
     // (Blink RadiusToSide takes absolute distances): rx = ry = 50 * sqrt(2).
@@ -958,7 +958,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((1200, 630)))
       .build();
-    let tile = RadialGradientTile::new(&gradient, 1200, 630, &sizing, Color::black(), false);
+    let tile = RadialGradientTile::new(&gradient, 1200, 630, &sizing, Color::black().into(), false);
 
     // Farthest corner offset (600, 630), farthest-side aspect 600/630
     // (Blink `EllipseRadius`): rx = sqrt(600^2 + 630^2 * (600/630)^2) = 600 * sqrt(2).

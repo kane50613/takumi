@@ -154,7 +154,7 @@ mod tests {
     assert_eq!(
       Background::from_css_str("red"),
       Ok(Background {
-        color: Some(ColorInput::Value(Color([255, 0, 0, 255]))),
+        color: Some(ColorInput::from(Color([255, 0, 0, 255]))),
         ..Default::default()
       })
     );
@@ -166,7 +166,7 @@ mod tests {
     assert_eq!(
       Background::from_css_str("red border-box"),
       Ok(Background {
-        color: Some(ColorInput::Value(Color([255, 0, 0, 255]))),
+        color: Some(ColorInput::from(Color([255, 0, 0, 255]))),
         clip: BackgroundClip::BorderBox,
         origin: BackgroundOrigin::BorderBox,
         ..Default::default()

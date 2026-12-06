@@ -204,7 +204,7 @@ impl<'a> SvgLayout<'a> {
       });
     }
 
-    color.resolve(styled.context.current_color)
+    color.resolve(styled.context.current_color).to_rgba8()
   }
 
   fn read(&self, reads: HostReads) {

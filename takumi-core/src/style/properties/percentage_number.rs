@@ -6,7 +6,7 @@ use std::{
 use cssparser::Parser;
 
 use crate::style::{
-  Animatable, Color, MakeComputed, SizingContext, ToCss, lerp, parse_number_value,
+  AbsoluteColor, Animatable, MakeComputed, SizingContext, ToCss, lerp, parse_number_value,
   parse_percentage_value,
   properties::{FromCss, ParseMode, ParseResult},
   tw::TailwindPropertyParser,
@@ -30,7 +30,7 @@ impl Animatable for PercentageNumber {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     self.0 = lerp(from.0, to.0, progress);
   }

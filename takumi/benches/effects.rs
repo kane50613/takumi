@@ -47,7 +47,7 @@ fn backdrop_blur_cards() -> Node {
         .margin_left(4.0.px())
         .border_radius(BorderRadius::from_css_str("24px").unwrap())
         .backdrop_filter(Filters::from_css_str("blur(10px)").unwrap())
-        .background_color(ColorInput::Value(Color([255, 255, 255, 80]))),
+        .background_color(ColorInput::from(Color([255, 255, 255, 80]))),
     )
   });
 

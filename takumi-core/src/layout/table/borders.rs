@@ -92,7 +92,7 @@ impl BorderSource {
         &surround.border_bottom_color,
         &surround.border_left_color,
       ]
-      .map(|color| color.resolve(context.current_color)),
+      .map(|color| color.resolve(context.current_color).to_rgba8()),
     }
   }
 

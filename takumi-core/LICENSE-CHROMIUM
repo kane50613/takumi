@@ -48,7 +48,8 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-2. `Color::dark` and `Color::light` in src/style/properties/color.rs, from
+2. `Color::dark` and `Color::light` in src/style/properties/color.rs and
+   `AbsoluteColor` in src/style/properties/absolute_color.rs, from
    third_party/blink/renderer/platform/graphics/color.cc, and
    `FontDataForRangeSet` in src/fonts/font_data_for_range_set.rs, from
    third_party/blink/renderer/platform/fonts/font_data_for_range_set.h, and
@@ -241,6 +242,17 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    third_party/blink/renderer/core/layout/inline/text_fit_utils.cc,
    third_party/blink/renderer/core/layout/inline/text_fit_scale.h, and
    third_party/blink/renderer/core/css/white_space.h;
+   and `ColorSpace` and its conversions in src/style/properties/color_space.rs,
+   the colour functions in src/style/properties/color_function.rs, and
+   `color-mix()`, the colour interpolation, and the colour resolution in
+   src/style/properties/color.rs, from
+   ui/gfx/color_conversions.cc,
+   skia/ext/skcms_ext.cc,
+   third_party/blink/renderer/core/css/properties/css_color_function_parser.cc,
+   third_party/blink/renderer/core/css/css_color_mix_value.cc,
+   third_party/blink/renderer/core/css/style_color.cc,
+   third_party/blink/renderer/core/animation/interpolable_color.cc, and
+   third_party/blink/renderer/core/animation/css_color_interpolation_type.cc;
    and `VariableFontSubType::probe_variable_font` in
    src/fonts/font_custom_platform_data.rs and the tests in
    src/fonts/font_selection_types.rs and src/fonts/font_face_cache.rs, from
@@ -248,7 +260,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    third_party/blink/renderer/platform/fonts/font_selection_types_test.cc, and
    third_party/blink/renderer/core/css/font_face_cache_test.cc.
 
-Copyright 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2023, 2024, 2025 The Chromium Authors
+Copyright 2012, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2022, 2023, 2024, 2025 The Chromium Authors
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -441,6 +453,42 @@ distribution.
    * Neither the name of Google LLC nor the names of its
 contributors may be used to endorse or promote products derived from
 this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+9. The transfer functions, matrices, and `powf` in
+   src/style/properties/color_space.rs, from skcms in
+   third_party/skia/modules/skcms/skcms.cc and
+   third_party/skia/include/core/SkColorSpace.h.
+
+Copyright (c) 2011, 2018 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
 "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT

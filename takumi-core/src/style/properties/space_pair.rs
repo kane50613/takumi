@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  Animatable, Color, CssExpectedMessage, FromCss, Length, MakeComputed, Overflow, ParseMode,
-  ParseResult, SizingContext, ToCss,
+  AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, Overflow,
+  ParseMode, ParseResult, SizingContext, ToCss,
 };
 use cssparser::Parser;
 
@@ -70,7 +70,7 @@ impl<T: Animatable> Animatable for SpacePair<T> {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     self
       .x

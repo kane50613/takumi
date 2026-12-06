@@ -58,10 +58,10 @@ use crate::{
   resources::font::PrimaryFontMetrics,
   sort_key::{sort_by, sort_by_key},
   style::{
-    Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin, CascadeSource,
-    Color, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem, ContentValue,
-    Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length, LineHeight,
-    LonghandId, MatchedStyleKey, Position, PropertyMask, Registrations, SizingContext,
+    AbsoluteColor, Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin,
+    CascadeSource, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem,
+    ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
+    LineHeight, LonghandId, MatchedStyleKey, Position, PropertyMask, Registrations, SizingContext,
     Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet, UnicodeBidi,
     WhiteSpaceCollapse, page_rule::PageContext,
   },
@@ -3474,7 +3474,7 @@ impl RenderContext {
   pub(super) fn resolve_pseudo_style(
     &self,
     pseudo_matched: &MatchedDeclarationsView<'_>,
-  ) -> (ComputedStyle, SizingContext, Color) {
+  ) -> (ComputedStyle, SizingContext, AbsoluteColor) {
     self.resolve_uncached_child_style(NodeStyleLayers::default(), pseudo_matched, false)
   }
 
@@ -3485,7 +3485,7 @@ impl RenderContext {
     node: &mut Node,
     source_order: usize,
     matched_declarations: &[NodeMatchedDeclarations<'_>],
-  ) -> (Rc<ComputedStyle>, SizingContext, Color) {
+  ) -> (Rc<ComputedStyle>, SizingContext, AbsoluteColor) {
     let default_matched = MatchedDeclarationsView::default();
     let matched = matched_declarations
       .get(source_order)
@@ -3552,7 +3552,7 @@ impl RenderContext {
     layers: NodeStyleLayers,
     matched: &MatchedDeclarationsView<'_>,
     is_document_root: bool,
-  ) -> (ComputedStyle, SizingContext, Color) {
+  ) -> (ComputedStyle, SizingContext, AbsoluteColor) {
     let lang = layers.lang.clone();
     // What reads the container through the parent's sizing while the child resolves is the
     // child's read.
@@ -3741,7 +3741,7 @@ impl RenderContext {
   }
 
   /// The `currentColor` of a child with `style` resolving against `sizing`.
-  fn child_current_color(&self, style: &ComputedStyle, sizing: &SizingContext) -> Color {
+  fn child_current_color(&self, style: &ComputedStyle, sizing: &SizingContext) -> AbsoluteColor {
     style
       .inherited_data
       .color

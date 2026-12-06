@@ -108,7 +108,7 @@ fn test_parse_width() {
 fn test_parse_color() {
   assert_eq!(
     parse_property("text-black/30"),
-    expect(vec![StyleDeclaration::color(ColorInput::Value(Color([
+    expect(vec![StyleDeclaration::color(ColorInput::from(Color([
       0,
       0,
       0,
@@ -142,15 +142,15 @@ fn test_parse_red_500_color_utilities() {
     ),
     (
       "decoration-red-500",
-      vec![StyleDeclaration::text_decoration_color(ColorInput::Value(
+      vec![StyleDeclaration::text_decoration_color(ColorInput::from(
         Color([251, 44, 54, 255]),
       ))],
     ),
     (
       "bg-red-500",
-      vec![StyleDeclaration::background_color(ColorInput::Value(
-        Color([251, 44, 54, 255]),
-      ))],
+      vec![StyleDeclaration::background_color(ColorInput::from(Color(
+        [251, 44, 54, 255],
+      )))],
     ),
   ];
   for (input, expected) in cases {
@@ -178,7 +178,7 @@ fn test_parse_text_decoration_lines() {
 fn test_parse_arbitrary_color() {
   assert_eq!(
     parse_property("text-[rgb(0, 191, 255)]"),
-    expect(vec![StyleDeclaration::color(ColorInput::Value(Color([
+    expect(vec![StyleDeclaration::color(ColorInput::from(Color([
       0, 191, 255, 255
     ])))])
   );
@@ -394,7 +394,7 @@ fn test_parse_outline() {
   );
   assert_eq!(
     parse_property("outline-red-500"),
-    expect(vec![StyleDeclaration::outline_color(ColorInput::Value(
+    expect(vec![StyleDeclaration::outline_color(ColorInput::from(
       Color([251, 44, 54, 255])
     ))])
   );
@@ -835,15 +835,15 @@ fn test_linear_gradient_apply() {
         interpolation: ColorInterpolationMethod::default(),
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
             hint: Some(StopPosition(Length::Percentage(0.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color([0, 201, 80, 255])),
+            color: ColorInput::from(Color([0, 201, 80, 255])),
             hint: Some(StopPosition(Length::Percentage(50.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color([43, 127, 255, 255])),
+            color: ColorInput::from(Color([43, 127, 255, 255])),
             hint: Some(StopPosition(Length::Percentage(100.0))),
           },
         ]
@@ -874,7 +874,7 @@ fn test_shadow_color_overrides_shadow_preset_in_any_order() {
             offset_y: Length::Px(4.0),
             blur_radius: Length::Px(6.0),
             spread_radius: Length::Px(-1.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
           BoxShadow {
             inset: false,
@@ -882,7 +882,7 @@ fn test_shadow_color_overrides_shadow_preset_in_any_order() {
             offset_y: Length::Px(2.0),
             blur_radius: Length::Px(4.0),
             spread_radius: Length::Px(-2.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
         ]
         .into()
@@ -912,19 +912,19 @@ fn test_text_shadow_color_overrides_preset_in_any_order() {
             offset_x: Length::Px(0.0),
             offset_y: Length::Px(1.0),
             blur_radius: Length::Px(0.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
           TextShadow {
             offset_x: Length::Px(0.0),
             offset_y: Length::Px(1.0),
             blur_radius: Length::Px(1.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
           TextShadow {
             offset_x: Length::Px(0.0),
             offset_y: Length::Px(2.0),
             blur_radius: Length::Px(2.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
         ]
         .into()
@@ -1191,9 +1191,9 @@ fn test_border_width_implies_solid_and_per_side_color() {
 
   assert_eq!(
     parse_property("border-t-blue-500"),
-    expect([StyleDeclaration::border_top_color(ColorInput::Value(
-      Color([43, 127, 255, 255])
-    ))])
+    expect([StyleDeclaration::border_top_color(ColorInput::from(Color(
+      [43, 127, 255, 255]
+    )))])
   );
 
   let bar = computed("border-t-8 border-t-blue-500");
@@ -1204,7 +1204,7 @@ fn test_border_width_implies_solid_and_per_side_color() {
   assert_eq!(bar.box_data.border_top_style, BorderStyle::Solid);
   assert_eq!(
     bar.surround_data.border_top_color,
-    ColorInput::Value(Color([43, 127, 255, 255]))
+    ColorInput::from(Color([43, 127, 255, 255]))
   );
 }
 
@@ -1385,7 +1385,7 @@ fn test_shadow_preset_shape_reads_a_css_variable() {
         offset_y: Length::Px(5.0),
         blur_radius: Length::Px(5.0),
         spread_radius: Length::Px(0.0),
-        color: ColorInput::Value(Color::from_rgb(0xff0000)),
+        color: ColorInput::from(Color::from_rgb(0xff0000)),
       }][..]
     )
   );
@@ -1408,7 +1408,7 @@ fn test_text_shadow_preset_shape_reads_a_css_variable() {
         offset_x: Length::Px(1.0),
         offset_y: Length::Px(1.0),
         blur_radius: Length::Px(0.0),
-        color: ColorInput::Value(Color::from_rgb(0x00ff00)),
+        color: ColorInput::from(Color::from_rgb(0x00ff00)),
       }][..]
     )
   );
@@ -1567,7 +1567,7 @@ fn test_drop_shadow_preset_reads_a_css_variable() {
       offset_x: Length::Px(0.0),
       offset_y: Length::Px(5.0),
       blur_radius: Length::Px(5.0),
-      color: ColorInput::Value(Color::from_rgb(0xff0000)),
+      color: ColorInput::from(Color::from_rgb(0xff0000)),
     })]
   );
 }
@@ -1584,7 +1584,7 @@ fn test_builtin_token_is_overridable() {
 
   assert_eq!(
     computed.inherited_data.color,
-    ColorInput::Value(Color::from_rgb(0x00a63e))
+    ColorInput::from(Color::from_rgb(0x00a63e))
   );
 }
 
@@ -1622,7 +1622,7 @@ fn test_overloaded_prefix_reads_either_namespace() {
   );
   assert_eq!(
     coloured.inherited_data.color,
-    ColorInput::Value(Color::from_rgb(0x5b21b6))
+    ColorInput::from(Color::from_rgb(0x5b21b6))
   );
 }
 
@@ -1640,7 +1640,8 @@ fn test_opacity_modifier_mixes_the_variable() {
     computed
       .background_data
       .background_color
-      .resolve(Color::black()),
+      .resolve(Color::black().into())
+      .to_rgba8(),
     Color([91, 33, 182, 128])
   );
 }
@@ -1763,8 +1764,8 @@ fn test_gradient_reads_css_variables() {
   assert_eq!(
     colors,
     vec![
-      ColorInput::Value(Color::from_rgb(0x5b21b6)),
-      ColorInput::Value(Color::from_rgb(0x00a63e)),
+      ColorInput::from(Color::from_rgb(0x5b21b6)),
+      ColorInput::from(Color::from_rgb(0x00a63e)),
     ]
   );
 }
@@ -1866,7 +1867,7 @@ fn test_shadow_color_reads_css_variables() {
   assert_eq!(shadows.len(), 2);
 
   for shadow in shadows {
-    assert_eq!(shadow.color, ColorInput::Value(Color::from_rgb(0x5b21b6)));
+    assert_eq!(shadow.color, ColorInput::from(Color::from_rgb(0x5b21b6)));
   }
 }
 

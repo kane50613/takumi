@@ -19,7 +19,8 @@ use crate::{
   checked_area, mul_div_255, render_mask,
   resources::image_buffer::premultiply_pixel,
   style::{
-    Affine, BlendMode, Color, Filter, FilterCategory, SizingContext, TransferChannel, TransferTable,
+    AbsoluteColor, Affine, BlendMode, Filter, FilterCategory, SizingContext, TransferChannel,
+    TransferTable,
   },
 };
 
@@ -282,7 +283,7 @@ fn mask_backdrop_row(output_row: &mut [u8], backdrop_row: &[u8], mask_row: &[u8]
 pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
   pixmap: &mut PixmapMut<'_>,
   sizing: &SizingContext,
-  current_color: Color,
+  current_color: AbsoluteColor,
   filters: F,
 ) -> Result<()> {
   let mut pending_pixel_filters: SmallVec<[&Filter; 8]> = SmallVec::new();
@@ -576,7 +577,7 @@ mod tests {
     Fonts, RenderOptions,
     layout::node::Node,
     render,
-    style::{Angle, PercentageNumber},
+    style::{Angle, Color, PercentageNumber},
     viewport::Viewport,
   };
 
@@ -665,7 +666,7 @@ mod tests {
     let width = image.width();
     let height = image.height();
     let mut pixmap = PixmapMut::from_bytes(image.as_raw_mut(), Size::new(width, height)).unwrap();
-    apply_filters_to_pixmap(&mut pixmap, &sizing, Color::black(), filters.iter())?;
+    apply_filters_to_pixmap(&mut pixmap, &sizing, AbsoluteColor::BLACK, filters.iter())?;
 
     let pixel = image.get_pixel(0, 0);
     assert_eq!(*pixel, [68, 38, 8, 128]);

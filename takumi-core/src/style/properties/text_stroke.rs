@@ -50,7 +50,7 @@ mod tests {
         "2px red",
         TextStroke {
           width: Length::Px(2.0),
-          color: Some(ColorInput::Value(Color::from_rgb(0xff0000))),
+          color: Some(ColorInput::from(Color::from_rgb(0xff0000))),
         },
       ),
       (

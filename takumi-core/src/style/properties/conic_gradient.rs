@@ -12,9 +12,9 @@ use crate::{
   geometry::Size,
   math,
   style::{
-    Angle, Color, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
-    ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
-    parse_nested_block, unexpected_token,
+    AbsoluteColor, Angle, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed,
+    ParseMode, ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition,
+    ToCss, parse_nested_block, unexpected_token,
   },
 };
 
@@ -175,7 +175,7 @@ impl ConicGradientTile {
     width: u32,
     height: u32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
     dither: bool,
   ) -> Self {
     Self::sized(
@@ -195,7 +195,7 @@ impl ConicGradientTile {
     gradient: &ConicGradient,
     size: Size<f32>,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
     dither: bool,
   ) -> Self {
     let (width, height) = (size.width.ceil() as u32, size.height.ceil() as u32);
@@ -349,7 +349,7 @@ impl ConicGradient {
   pub(crate) fn resolve_stops(
     &self,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> SmallVec<[ResolvedGradientStop; 4]> {
     ResolvedGradientStop::resolve(&self.stops, FULL_TURN_DEGREES, sizing, current_color)
   }
@@ -549,7 +549,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = ConicGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
+    let tile = ConicGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
 
     let color_top = demultiplied(tile.sample_pixel(50, 0));
     assert_eq!(color_top, [255, 0, 0, 255]);
@@ -589,7 +589,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = ConicGradientTile::new(&gradient, 100, 100, &sizing, Color::black(), false);
+    let tile = ConicGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
 
     // Top-center should be red
     let top = demultiplied(tile.sample_pixel(50, 0));
@@ -627,7 +627,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((40, 40)))
       .build();
-    let tile = ConicGradientTile::new(&gradient, 40, 40, &sizing, Color::black(), false);
+    let tile = ConicGradientTile::new(&gradient, 40, 40, &sizing, Color::black().into(), false);
 
     assert_eq!(
       [

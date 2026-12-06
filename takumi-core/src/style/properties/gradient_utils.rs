@@ -9,8 +9,8 @@ use crate::{
   resources::image_buffer::{demultiplied, premultiplied_or_transparent},
   sort_key::sort_by_key,
   style::{
-    Color, ColorInput, ColorInterpolationMethod, FromCss, GradientStop, ParseResult, PositionValue,
-    ResolvedGradientStop, SizingContext, StopPosition, ToCss, math::mul_div_255,
+    AbsoluteColor, Color, ColorInput, ColorInterpolationMethod, FromCss, GradientStop, ParseResult,
+    PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss, math::mul_div_255,
     parse_nested_block, unexpected_token,
   },
 };
@@ -953,7 +953,7 @@ impl ResolvedGradientStop {
     stops: &[GradientStop],
     axis_size_px: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> SmallVec<[Self; 4]> {
     let mut resolved: SmallVec<[ResolvedGradientStop; 4]> = SmallVec::new();
     let mut last_position = 0.0;
@@ -969,13 +969,13 @@ impl ResolvedGradientStop {
           last_position = position;
 
           resolved.push(ResolvedGradientStop {
-            color: color.resolve(current_color),
+            color: color.resolve(current_color).to_rgba8(),
             position,
           });
         }
         GradientStop::ColorHint { color, hint: None } => {
           resolved.push(ResolvedGradientStop {
-            color: color.resolve(current_color),
+            color: color.resolve(current_color).to_rgba8(),
             position: UNDEFINED_POSITION,
           });
         }
@@ -985,7 +985,9 @@ impl ResolvedGradientStop {
           };
 
           let Some(after_color) = stops.get(i + 1).and_then(|stop| match stop {
-            GradientStop::ColorHint { color, hint: _ } => Some(color.resolve(current_color)),
+            GradientStop::ColorHint { color, hint: _ } => {
+              Some(color.resolve(current_color).to_rgba8())
+            }
             GradientStop::Hint(_) => None,
           }) else {
             continue;
@@ -1102,7 +1104,7 @@ mod tests {
       &stops,
       width.unwrap_or_default() as f32,
       &sizing,
-      Color::black(),
+      Color::black().into(),
     );
 
     assert_eq!(
@@ -1155,7 +1157,7 @@ mod tests {
       &stops,
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
-      Color::black(),
+      Color::black().into(),
     );
 
     assert_eq!(
@@ -1199,7 +1201,7 @@ mod tests {
       &stops,
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
-      Color::black(),
+      Color::black().into(),
     );
 
     assert_eq!(

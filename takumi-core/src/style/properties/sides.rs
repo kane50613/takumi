@@ -5,8 +5,8 @@ use cssparser::Parser;
 use crate::{
   geometry::Rect,
   style::{
-    Animatable, Color, CssExpectedMessage, FromCss, Length, MakeComputed, ParseMode, ParseResult,
-    SizingContext, ToCss,
+    AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, ParseMode,
+    ParseResult, SizingContext, ToCss,
   },
 };
 
@@ -95,7 +95,7 @@ impl<T: Animatable> Animatable for Sides<T> {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     for ((value, from), to) in self.0.iter_mut().zip(&from.0).zip(&to.0) {
       value.interpolate(from, to, progress, sizing, current_color);

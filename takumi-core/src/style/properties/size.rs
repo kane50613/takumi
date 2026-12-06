@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  Animatable, Color, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
+  ToCss, discrete,
   tw::{Namespace, TailwindPropertyParser},
   unexpected_token,
 };
@@ -82,7 +82,7 @@ impl Animatable for Size {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(Length::interpolated(

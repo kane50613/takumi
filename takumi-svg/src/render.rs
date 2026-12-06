@@ -984,7 +984,7 @@ mod tests {
       height: Some(16.0),
     })
     .with_tag_name("svg");
-    let blue = Style::default().with(StyleDeclaration::color(ColorInput::Value(Color([
+    let blue = Style::default().with(StyleDeclaration::color(ColorInput::from(Color([
       0, 0, 255, 255,
     ]))));
     let fonts = Fonts::default();
@@ -1037,7 +1037,7 @@ mod tests {
     let markup = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><filter id="f"><feGaussianBlur stdDeviation="1"/></filter><rect width="4" height="4" fill="currentColor" filter="url(#f)"/></svg>"#;
     let url = to_data_url("image/svg+xml", markup.as_bytes());
     let image = || Node::image(url.as_str());
-    let red = Style::default().with(StyleDeclaration::color(ColorInput::Value(Color([
+    let red = Style::default().with(StyleDeclaration::color(ColorInput::from(Color([
       255, 0, 0, 255,
     ]))));
     let fonts = Fonts::default();
