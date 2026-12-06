@@ -82,8 +82,16 @@ impl InlineSizes {
       .fixed()
       .map(with_border_padding)
       .map(|max| min_inline_size.map_or(max, |min| min.max(max)));
+    // Blink reads a calculation of a percentage and 0px as the percentage, crbug.com/1154376.
     let percent = width
       .percent()
+      .or_else(|| match box_data.width.as_length() {
+        Some(Length::Calculated(value)) => value
+          .pixels_and_percent()
+          .filter(|value| value.pixels == 0.0)
+          .map(|value| value.percent),
+        _ => None,
+      })
       .map(|percent| max_length.percent().map_or(percent, |max| percent.min(max)));
 
     Self {

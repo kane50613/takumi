@@ -39,9 +39,14 @@ const PX_PER_Q: f64 = PX_PER_MM / 4.0;
 const PX_PER_PT: f64 = PX_PER_IN / 72.0;
 const PX_PER_PC: f64 = PX_PER_IN / 6.0;
 
-/// A math expression, by its index among the interned trees.
+/// A math expression, by its index among the interned trees, Blink's `CSSMathFunctionValue`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MathExpr(u32);
+pub struct MathExpr {
+  index: u32,
+  /// Blink's `AllowsNegativePercentageReference`: a percentage may resolve against a negative
+  /// basis, as `background-position` has it, so `min(10%, 20%)` stays a function.
+  allows_negative_percentage_reference: bool,
+}
 
 /// The unit of a numeric literal, Blink's `CSSPrimitiveValue::UnitType` among the units a math
 /// expression takes.
@@ -1518,9 +1523,16 @@ impl Node {
   }
 
   /// Blink's `ToCalcValue`: the computed value, px and a percentage when they make it up.
-  fn to_calc_value(&self, lengths: Lengths<'_>) -> Option<CalculationNode> {
+  fn to_calc_value(
+    &self,
+    lengths: Lengths<'_>,
+    allows_negative_percentage_reference: bool,
+  ) -> Option<CalculationNode> {
     if let Some(mut pixels_and_percent) = self.to_pixels_and_percent(lengths) {
-      if (pixels_and_percent.pixels + pixels_and_percent.percent).is_nan() {
+      // Blink's `IsNaN`: an infinite percentage of a negative basis can sum to NaN.
+      if (pixels_and_percent.pixels + pixels_and_percent.percent).is_nan()
+        || (allows_negative_percentage_reference && pixels_and_percent.percent.is_infinite())
+      {
         pixels_and_percent = PixelsAndPercent {
           pixels: 0.0,
           percent: 0.0,
@@ -2482,11 +2494,14 @@ impl MathExpr {
     // The key holds each number exactly, which its CSS rounds.
     let key = format!("{node:?}");
 
-    interner::intern(&TREES, key, node, size).map(Self)
+    interner::intern(&TREES, key, node, size).map(|index| Self {
+      index,
+      allows_negative_percentage_reference: false,
+    })
   }
 
   fn with<R>(self, read: impl FnOnce(&Node) -> R) -> R {
-    interner::with(&TREES, self.0, read)
+    interner::with(&TREES, self.index, read)
   }
 
   /// Whether the tree is a length without a percentage, Blink's `kCalcLength`.
@@ -2529,7 +2544,7 @@ impl MathExpr {
   /// percentage of `max`.
   pub(crate) fn evaluate_channel(self, keywords: [Option<f32>; 4], max: f32) -> f32 {
     self
-      .with(|node| node.to_calc_value(Lengths::Absolute))
+      .with(|node| node.to_calc_value(Lengths::Absolute, false))
       .map_or(0.0, |calculation| {
         calculation.evaluate_value(max, &keywords)
       })
@@ -2575,13 +2590,25 @@ impl MathExpr {
       Category::Length => Converted::Fixed(clamp_length(
         node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32,
       )),
-      Category::Percent => Converted::Percent(clamp_length(
-        node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32,
-      )),
-      _ => Converted::Calculated(node.to_calc_value(lengths).unwrap_or(
-        CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(0.0)),
-      )),
+      Category::Percent if !self.allows_negative_percentage_reference => Converted::Percent(
+        clamp_length(node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32),
+      ),
+      _ => Converted::Calculated(
+        node
+          .to_calc_value(lengths, self.allows_negative_percentage_reference)
+          .unwrap_or(CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(
+            0.0,
+          ))),
+      ),
     })
+  }
+
+  /// The expression with Blink's `SetAllowsNegativePercentageReference`.
+  pub(crate) fn allowing_negative_percentage_reference(self) -> Self {
+    Self {
+      allows_negative_percentage_reference: true,
+      ..self
+    }
   }
 
   /// The length with its sign flipped, as `calc(-1 * (length))` parses.

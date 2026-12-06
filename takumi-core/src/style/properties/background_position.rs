@@ -445,6 +445,18 @@ impl PositionComponent {
   }
 }
 
+impl PositionComponent {
+  /// The component with a math function that may resolve against a negative basis.
+  fn allowing_negative_percentage_reference(self) -> Self {
+    match self {
+      Self::Length(Length::Math(expr)) => {
+        Self::Length(Length::Math(expr.allowing_negative_percentage_reference()))
+      }
+      component => component,
+    }
+  }
+}
+
 impl<'i> FromCss<'i> for PositionComponent {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
     if let Ok(v) = input.try_parse(|input| Length::from_css_in(input, mode)) {
@@ -476,8 +488,14 @@ pub type PositionValues = Box<[PositionValue]>;
 
 impl<'i> FromCss<'i> for PositionValues {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+    // Blink's `ConsumeBackgroundPosition` lets a math function resolve against a negative basis.
     parse_comma_list(input, |input| {
-      PositionValue::parse(input, PositionSyntax::Background, mode)
+      let SpacePair { x, y } = PositionValue::parse(input, PositionSyntax::Background, mode)?.0;
+
+      Ok(PositionValue(SpacePair::from_pair(
+        x.allowing_negative_percentage_reference(),
+        y.allowing_negative_percentage_reference(),
+      )))
     })
   }
 
