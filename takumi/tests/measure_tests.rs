@@ -1235,7 +1235,7 @@ fn test_measure_inline_layout_preserves_text_span_boundaries() {
         .with(StyleDeclaration::display(Display::Flex))
         .with(StyleDeclaration::display(Display::Inline))
         .with(StyleDeclaration::outline_width(Px(2.0).into()))
-        .with(StyleDeclaration::outline_style(BorderStyle::Solid))
+        .with(StyleDeclaration::outline_style(OutlineStyle::Solid))
         .with(StyleDeclaration::outline_color(ColorInput::Value(Color([
           255, 0, 0, 255,
         ])))),

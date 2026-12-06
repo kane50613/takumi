@@ -2,8 +2,10 @@
 //! paths, its float and integer rects, and the `SkGeometry` curve helpers that bound them.
 
 mod conic;
+mod corner;
 mod dash;
 mod geometry;
+mod record;
 mod rect;
 mod rect_contour;
 mod stroke;

@@ -21,7 +21,7 @@ use crate::{
     font_fallback_list::FontFallbackList,
     font_fallback_map::FontFallbackMap,
   },
-  geometry::{ComputedLayout, Point},
+  geometry::{ComputedLayout, Point, Rect},
   layout::inline::InlineLayoutCache,
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
@@ -213,6 +213,19 @@ impl RenderContext {
   pub(crate) fn enter_fragment(&self, paint_offset: Point<f32>, fragment_index: usize) {
     self.paint_offset.set(paint_offset);
     self.fragment_index.set(fragment_index);
+  }
+
+  /// Used border widths in pixels.
+  pub(crate) fn border_px(&self) -> Rect<f32> {
+    let style = &self.style;
+
+    Rect {
+      top: style.box_data.border_top_width,
+      right: style.box_data.border_right_width,
+      bottom: style.box_data.border_bottom_width,
+      left: style.box_data.border_left_width,
+    }
+    .map(|width| width.to_used_px(&self.sizing))
   }
 
   /// Blink's paint offset of the border box at `layout`, the box this context styles.

@@ -12,7 +12,7 @@ use super::{
 use crate::{
   context::{BoxId, RenderContext},
   geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
-  layout::corner_shape::KAPPA,
+  layout::{corner_shape::KAPPA, decoration::FocusRing},
   layout_unit::UnitRect,
   sort_key::{sort_by, sort_by_key},
   style::{Affine, BorderStyle, Color, Sides, SpacePair},
@@ -27,8 +27,10 @@ pub(crate) struct InlineOutline {
   pub offset: f32,
   /// `outline-color`.
   pub color: Color,
-  /// `outline-style`.
+  /// The border style its lines draw in.
   pub style: BorderStyle,
+  /// The focus ring it draws instead, for `outline-style: auto`.
+  pub focus_ring: Option<FocusRing>,
 }
 
 impl InlineOutline {
@@ -45,20 +47,28 @@ impl InlineOutline {
       .outline_color
       .resolve(context.current_color);
 
-    (width > 0.0 && style.misc_data.outline_style.is_rendered() && color.0[3] != 0).then(|| Self {
-      width,
-      offset: style
-        .misc3_data
-        .outline_offset
-        .to_border_px(&context.sizing, 0.0),
-      color,
-      style: style.misc_data.outline_style,
-    })
+    let focus_ring = FocusRing::of(context);
+    let line_style = style.misc_data.outline_style.line_style();
+
+    (focus_ring.is_some() || (width > 0.0 && line_style.is_rendered() && color.0[3] != 0)).then(
+      || Self {
+        width,
+        offset: style
+          .misc3_data
+          .outline_offset
+          .to_border_px(&context.sizing, 0.0),
+        color,
+        style: line_style,
+        focus_ring,
+      },
+    )
   }
 
   /// How far the outline's outer edge reaches past the element's border box.
   pub(crate) fn reach(self) -> f32 {
-    self.offset + self.width
+    self
+      .focus_ring
+      .map_or(self.offset + self.width, |ring| ring.reach())
   }
 
   /// The width and offset it paints with, in whole pixels as Blink's `OutlineInfo` holds them.
@@ -358,21 +368,6 @@ impl InlineOutlineRect {
     rects
   }
 
-  /// The pixel-snapped rect grown by `offset`, no further in than half its size, then by
-  /// `outset`, as Blink's `ComputeRightAnglePath` grows it: left, top, right, bottom.
-  pub(super) fn grown(self, offset: f32, outset: f32) -> [f32; 4] {
-    let [left, top, right, bottom] = self.pixel_snapped();
-    let horizontal = offset.max(-((right - left) / 2.0).trunc()) + outset;
-    let vertical = offset.max(-((bottom - top) / 2.0).trunc()) + outset;
-
-    [
-      left - horizontal,
-      top - vertical,
-      right + horizontal,
-      bottom + vertical,
-    ]
-  }
-
   /// The rect as Blink's `ToPixelSnappedRect` snaps it: left, top, right, bottom.
   pub(crate) fn pixel_snapped(self) -> [f32; 4] {
     let rect = UnitRect::nearest(
@@ -433,17 +428,14 @@ impl ElementOutlineRects {
     self.rects[0].outline
   }
 
-  /// Blink's `ComputeRightAnglePath`: the pixel-snapped rects, each grown by `offset` (no further
-  /// in than half its size) and `outset`, united.
+  /// Blink's `ComputeRightAnglePath` around the pixel-snapped rects.
   pub(crate) fn right_angle_path(&self, offset: f32, outset: f32) -> Option<RightAnglePath> {
-    let grown: Vec<[i32; 4]> = self
-      .rects
-      .iter()
-      .map(|rect| rect.grown(offset, outset).map(|edge| edge as i32))
-      .filter(|[left, top, right, bottom]| left < right && top < bottom)
-      .collect();
+    RightAnglePath::of(right_angle_region(&self.snapped_rects(), offset, outset))
+  }
 
-    RightAnglePath::of(region_boundary(&grown))
+  /// The rects as Blink's `ToPixelSnappedRect` snaps them: left, top, right, bottom.
+  pub(crate) fn snapped_rects(&self) -> Vec<[f32; 4]> {
+    self.rects.iter().map(|rect| rect.pixel_snapped()).collect()
   }
 
   /// The element's corner radii, resolved against its first rect.
@@ -455,6 +447,34 @@ impl ElementOutlineRects {
   pub(crate) fn rounded_radius(&self) -> Option<Sides<SpacePair<f32>>> {
     self.rects[0].rounded.then(|| self.radius())
   }
+}
+
+/// Blink's `ComputeRightAnglePath`: each pixel-snapped rect (left, top, right, bottom) grown by
+/// `offset`, no further in than half its size, then by `outset`, and their union traced as
+/// `SkRegion::getBoundaryPath` traces it.
+pub(crate) fn right_angle_region(
+  rects: &[[f32; 4]],
+  offset: f32,
+  outset: f32,
+) -> Vec<Vec<Point<f32>>> {
+  let grown: Vec<[i32; 4]> = rects
+    .iter()
+    .map(|&[left, top, right, bottom]| {
+      let horizontal = offset.max(-((right - left) / 2.0).trunc()) + outset;
+      let vertical = offset.max(-((bottom - top) / 2.0).trunc()) + outset;
+
+      [
+        left - horizontal,
+        top - vertical,
+        right + horizontal,
+        bottom + vertical,
+      ]
+      .map(|edge| edge as i32)
+    })
+    .filter(|[left, top, right, bottom]| left < right && top < bottom)
+    .collect();
+
+  region_boundary(&grown)
 }
 
 /// A band of a region: the rows from `top` to `bottom`, and the runs they cover, left to right.

@@ -1308,7 +1308,7 @@ fn test_position_absolute_blockifies_inline_display() {
 
 #[test]
 fn test_outline_style_alone_keeps_the_initial_outline_width() {
-  let mut style = style_with([StyleDeclaration::outline_style(BorderStyle::Solid)])
+  let mut style = style_with([StyleDeclaration::outline_style(OutlineStyle::Solid)])
     .inherit(&ComputedStyle::default());
 
   let sizing = SizingContext::builder()

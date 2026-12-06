@@ -1617,6 +1617,85 @@ impl_css_enum!(
   "outset" => BorderStyle::Outset,
 );
 
+/// `outline-style`: a border style, or `auto` for the platform's focus ring.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum OutlineStyle {
+  /// No outline.
+  #[default]
+  None,
+  /// No outline, as a border hides.
+  Hidden,
+  /// Dotted outline.
+  Dotted,
+  /// Dashed outline.
+  Dashed,
+  /// Solid outline.
+  Solid,
+  /// Double outline.
+  Double,
+  /// Groove outline.
+  Groove,
+  /// Ridge outline.
+  Ridge,
+  /// Inset outline.
+  Inset,
+  /// Outset outline.
+  Outset,
+  /// The focus ring.
+  Auto,
+}
+
+impl OutlineStyle {
+  /// The border style the outline draws its lines in, `dotted` for `auto` as Blink's
+  /// `ComputedStyle::OutlineStyle` holds it.
+  pub const fn line_style(self) -> BorderStyle {
+    match self {
+      Self::None => BorderStyle::None,
+      Self::Hidden => BorderStyle::Hidden,
+      Self::Dotted | Self::Auto => BorderStyle::Dotted,
+      Self::Dashed => BorderStyle::Dashed,
+      Self::Solid => BorderStyle::Solid,
+      Self::Double => BorderStyle::Double,
+      Self::Groove => BorderStyle::Groove,
+      Self::Ridge => BorderStyle::Ridge,
+      Self::Inset => BorderStyle::Inset,
+      Self::Outset => BorderStyle::Outset,
+    }
+  }
+}
+
+impl From<BorderStyle> for OutlineStyle {
+  fn from(style: BorderStyle) -> Self {
+    match style {
+      BorderStyle::None => Self::None,
+      BorderStyle::Hidden => Self::Hidden,
+      BorderStyle::Dotted => Self::Dotted,
+      BorderStyle::Dashed => Self::Dashed,
+      BorderStyle::Solid => Self::Solid,
+      BorderStyle::Double => Self::Double,
+      BorderStyle::Groove => Self::Groove,
+      BorderStyle::Ridge => Self::Ridge,
+      BorderStyle::Inset => Self::Inset,
+      BorderStyle::Outset => Self::Outset,
+    }
+  }
+}
+
+impl_css_enum!(
+  OutlineStyle,
+  "auto" => OutlineStyle::Auto,
+  "none" => OutlineStyle::None,
+  "hidden" => OutlineStyle::Hidden,
+  "dotted" => OutlineStyle::Dotted,
+  "dashed" => OutlineStyle::Dashed,
+  "solid" => OutlineStyle::Solid,
+  "double" => OutlineStyle::Double,
+  "groove" => OutlineStyle::Groove,
+  "ridge" => OutlineStyle::Ridge,
+  "inset" => OutlineStyle::Inset,
+  "outset" => OutlineStyle::Outset,
+);
+
 #[cfg(test)]
 mod display_tests {
   use crate::style::{Display, FromCssStr};

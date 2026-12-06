@@ -5,9 +5,10 @@ use crate::{
   geometry::{ComputedLayout as Layout, PathCommand, Point, Rect, Size},
   layout::{
     border::BorderProperties,
-    contoured_rect::{Corner, append_inset_contour, has_round_curvature},
+    contoured_rect::{Corner, append_inset_contour, has_round_curvature, inset_radii},
   },
-  style::Sides,
+  style::{Color, OutlineStyle, Sides, SpacePair, Superellipse},
+  viewport::ColorScheme,
 };
 
 /// A rounded-rect clip region: its corner geometry (radii after any inset or
@@ -129,13 +130,17 @@ impl ClipBox {
         .append_mask_commands(path, self.size, self.offset);
     };
     let radii = origin.border.scaled_corner_radii(origin.size);
+    let target = self.edges();
 
     append_inset_contour(
       origin.offset,
       origin.size,
       &radii,
       Corner::curvatures(&radii, &origin.border.shape),
-      self.edges(),
+      (
+        target,
+        &inset_radii(origin.offset, origin.size, &radii, target),
+      ),
       path,
     );
   }
@@ -201,9 +206,33 @@ pub struct OutlineGeometry {
   pub grow: f32,
 }
 
-impl OutlineGeometry {
-  /// The outline a box paints, decided as Blink's `ComputedStyle::HasOutline`.
+/// The outline a box paints: a ring of `outline-style` lines, or the focus ring `auto` draws.
+#[derive(Debug, Clone, Copy)]
+pub enum BoxOutline {
+  /// A ring of lines.
+  Lines(OutlineGeometry),
+  /// A focus ring around the border box.
+  FocusRing {
+    /// How the ring draws.
+    ring: FocusRing,
+    /// The border box's size.
+    size: Size<f32>,
+    /// The element's corner radii, fitted to the border box.
+    radius: Sides<SpacePair<f32>>,
+  },
+}
+
+impl BoxOutline {
+  /// The outline a box of `size` paints, decided as Blink's `ComputedStyle::HasOutline`.
   pub(crate) fn painted(context: &RenderContext, size: Size<f32>) -> Option<Self> {
+    if let Some(ring) = FocusRing::of(context) {
+      return Some(Self::FocusRing {
+        ring,
+        size,
+        radius: ring.fitted_radius(context, size),
+      });
+    }
+
     let style = &context.style;
     let width = style
       .misc3_data
@@ -211,12 +240,152 @@ impl OutlineGeometry {
       .to_used_px(&context.sizing)
       .max(0.0);
 
-    if width <= 0.0 || !style.misc_data.outline_style.is_rendered() {
+    if width <= 0.0 || !style.misc_data.outline_style.line_style().is_rendered() {
       return None;
     }
-    Some(Self::of(context, size))
+    Some(Self::Lines(OutlineGeometry::of(context, size)))
   }
 
+  /// How far the outline reaches past the border box, as Blink's `OutlineOutsetExtent`.
+  pub(crate) fn reach(&self) -> f32 {
+    match self {
+      Self::Lines(geometry) => geometry.grow,
+      Self::FocusRing { ring, .. } => ring.reach(),
+    }
+  }
+
+  /// Whether it draws in a colour that shows: a focus ring always does.
+  pub(crate) fn is_visible(&self) -> bool {
+    match self {
+      Self::Lines(geometry) => geometry.border.color.top.0[3] != 0,
+      Self::FocusRing { .. } => true,
+    }
+  }
+}
+
+/// How `outline-style: auto` draws its focus ring, decided from the element's style as Blink's
+/// `PaintFocusRing` decides it.
+#[derive(Debug, Clone, Copy)]
+pub struct FocusRing {
+  /// Blink's `FocusRingOffset`: `outline-offset`, less up to a pixel of border.
+  pub(crate) offset: f32,
+  /// Blink's `FocusRingStrokeWidth`: the inner and outer rings together.
+  pub(crate) stroke_width: f32,
+  /// Blink's `DefaultFocusRingCornerRadius`.
+  pub(crate) default_radius: f32,
+  /// The outline colour, which the inner ring draws in.
+  pub(crate) inner_color: Color,
+  /// White, or near black in a dark colour scheme, which the outer ring draws in.
+  pub(crate) outer_color: Color,
+  /// The element's `corner-shape`.
+  pub(crate) shape: Sides<Superellipse>,
+}
+
+impl FocusRing {
+  /// The focus ring an element in `context` draws, `None` unless its `outline-style` is `auto`.
+  pub(crate) fn of(context: &RenderContext) -> Option<Self> {
+    let style = &context.style;
+
+    if style.misc_data.outline_style != OutlineStyle::Auto {
+      return None;
+    }
+
+    // `ui::NativeTheme::AdjustBorderWidthByZoom`, the zoom being the device pixel ratio.
+    let zoom = context.sizing.viewport.effective_dpr();
+    let by_zoom = |width: f32| (width * zoom).floor().max(1.0);
+    let widths = context.border_px();
+    let min_border_width = widths
+      .top
+      .min(widths.right)
+      .min(widths.bottom)
+      .min(widths.left);
+    // `LayoutObject::OutlineInfo` holds the offset in whole pixels.
+    let offset = style
+      .misc3_data
+      .outline_offset
+      .to_border_px(&context.sizing, 0.0)
+      .trunc();
+    Some(Self {
+      offset: (offset - min_border_width.min(by_zoom(1.0))).trunc(),
+      stroke_width: if zoom >= 1.0 { by_zoom(3.0) } else { 3.0 },
+      default_radius: by_zoom(3.0),
+      inner_color: style
+        .misc3_data
+        .outline_color
+        .resolve(context.current_color),
+      outer_color: match context.sizing.color_scheme {
+        ColorScheme::Dark => Color([0x10, 0x10, 0x10, 0xff]),
+        ColorScheme::Light => Color::white(),
+      },
+      shape: BorderProperties::resolve_shape_part(context),
+    })
+  }
+
+  /// The element's corner radii fitted to its border box of `size`, as Blink's
+  /// `PixelSnappedContouredBorder` constrains them: a `square` corner keeps its radius.
+  pub(crate) fn fitted_radius(
+    &self,
+    context: &RenderContext,
+    size: Size<f32>,
+  ) -> Sides<SpacePair<f32>> {
+    BorderProperties {
+      radius: BorderProperties::resolve_radius_part(context, size),
+      shape: Sides(self.shape.0.map(|shape| {
+        if shape.is_degenerate() {
+          Superellipse::ROUND
+        } else {
+          shape
+        }
+      })),
+      ..BorderProperties::default()
+    }
+    .scaled_corner_radii(size)
+  }
+
+  /// Blink's `GetFocusRingCornerRadii`: the element's `radius` grown by `offset`, each no smaller
+  /// than the default radius.
+  pub(crate) fn corner_radii(
+    &self,
+    radius: Sides<SpacePair<f32>>,
+    offset: f32,
+  ) -> Sides<SpacePair<f32>> {
+    let mut border = BorderProperties {
+      radius,
+      ..BorderProperties::default()
+    };
+
+    border.expand_by(Sides::from(offset).into());
+    Sides(border.radius.0.map(|corner| SpacePair {
+      x: corner.x.max(self.default_radius),
+      y: corner.y.max(self.default_radius),
+    }))
+  }
+
+  /// Blink's `FocusRingOuterCornerRadii`: `inner` grown by up to `outset`, by no more than a
+  /// corner's smaller radius exceeds the default radius.
+  pub(crate) fn outer_corner_radii(
+    &self,
+    inner: Sides<SpacePair<f32>>,
+    outset: f32,
+  ) -> Sides<SpacePair<f32>> {
+    Sides(inner.0.map(|corner| {
+      let grow = (corner.x.min(corner.y) - self.default_radius).clamp(0.0, outset);
+
+      SpacePair {
+        x: corner.x + grow,
+        y: corner.y + grow,
+      }
+    }))
+  }
+
+  /// How far the rings reach past the outline rects, Blink's `OutlineOutsetExtent` for a focus
+  /// ring.
+  pub(crate) fn reach(&self) -> f32 {
+    self.offset + (self.stroke_width / 3.0).ceil() * 2.0
+  }
+}
+
+impl OutlineGeometry {
   /// The outline ring's border geometry and how far it grows past the border box, whether or not
   /// it paints.
   fn of(context: &RenderContext, size: Size<f32>) -> Self {
@@ -243,7 +412,7 @@ impl OutlineGeometry {
             .resolve(context.current_color); 4],
         )
         .into(),
-        style: Sides([style.misc_data.outline_style; 4]).into(),
+        style: Sides([style.misc_data.outline_style.line_style(); 4]).into(),
         image_rendering: style.misc_inherited_data.image_rendering,
         radius: BorderProperties::resolve_radius_part(context, size),
         shape: BorderProperties::resolve_shape_part(context),

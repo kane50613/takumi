@@ -11,7 +11,7 @@ use crate::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, NodeId, Point, Size, transformed_rect_extents},
   layout::{
-    decoration::OutlineGeometry,
+    decoration::BoxOutline,
     inline::{InkBox, OutlineOrder},
     layout_view::LayoutView,
     tree::{ContainingBlocks, LayoutResults, OrderedChild, RenderNode, StitchedFragment},
@@ -1929,7 +1929,7 @@ pub(crate) fn box_ink_reach(context: &RenderContext, size: Size<f32>) -> f32 {
     })
     .fold(0.0_f32, f32::max);
   let outline_reach =
-    OutlineGeometry::painted(context, size).map_or(0.0, |outline| outline.grow.max(0.0));
+    BoxOutline::painted(context, size).map_or(0.0, |outline| outline.reach().max(0.0));
 
   shadow_reach.max(outline_reach)
 }

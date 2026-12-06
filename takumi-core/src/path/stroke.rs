@@ -11,6 +11,7 @@ use super::{
   CurveRoots, Path, PathBuilder, PathVerb, Point, RectContour, StrokeDash, chop_cubic_at,
   conic::{CONIC_TOLERANCE, Conic, ROOT_2_OVER_2, can_normalize, with_length},
   eval_cubic_pos_at, eval_quad_at, find_unit_quad_roots,
+  record::{Record, Records},
 };
 use crate::{
   geometry::Rect,
@@ -194,97 +195,6 @@ impl Path {
 
     stroker.finish_contour(false, last_segment == PathVerb::Line);
     stroker.outer.finish()
-  }
-}
-
-/// A segment as `SkPath::Iter` walks it without forcing contours closed: a close after a
-/// contour that ends away from its start comes first as the line back.
-#[derive(Copy, Clone)]
-enum Record {
-  Move(Point<f32>),
-  Line(Point<f32>, Point<f32>),
-  Quad(Point<f32>, Point<f32>, Point<f32>),
-  Cubic(Point<f32>, Point<f32>, Point<f32>, Point<f32>),
-  Close,
-}
-
-/// `SkPath::Iter` over a path.
-#[derive(Clone)]
-struct Records<'a> {
-  path: &'a Path,
-  verb: usize,
-  point: usize,
-  move_to: Point<f32>,
-  last: Point<f32>,
-}
-
-impl<'a> Records<'a> {
-  fn new(path: &'a Path) -> Self {
-    Self {
-      path,
-      verb: 0,
-      point: 0,
-      move_to: Point::ZERO,
-      last: Point::ZERO,
-    }
-  }
-
-  fn take(&mut self, count: usize) -> &'a [Point<f32>] {
-    let points = &self.path.points()[self.point..self.point + count];
-
-    self.point += count;
-    points
-  }
-}
-
-impl Iterator for Records<'_> {
-  type Item = Record;
-
-  fn next(&mut self) -> Option<Record> {
-    let verb = *self.path.verbs().get(self.verb)?;
-
-    self.verb += 1;
-
-    Some(match verb {
-      PathVerb::Move => {
-        let point = self.take(1)[0];
-
-        (self.move_to, self.last) = (point, point);
-        Record::Move(point)
-      }
-      PathVerb::Line => {
-        let to = self.take(1)[0];
-        let from = std::mem::replace(&mut self.last, to);
-
-        Record::Line(from, to)
-      }
-      PathVerb::Quad => {
-        let points = self.take(2);
-        let from = std::mem::replace(&mut self.last, points[1]);
-
-        Record::Quad(from, points[0], points[1])
-      }
-      PathVerb::Cubic => {
-        let points = self.take(3);
-        let from = std::mem::replace(&mut self.last, points[2]);
-
-        Record::Cubic(from, points[0], points[1], points[2])
-      }
-      PathVerb::Close => {
-        let last = self.last;
-        let start = self.move_to;
-
-        if last != start && !last.x.is_nan() && !last.y.is_nan() {
-          // `autoClose`: the line back, with the close itself still to come.
-          self.verb -= 1;
-          self.last = start;
-          Record::Line(last, start)
-        } else {
-          self.last = start;
-          Record::Close
-        }
-      }
-    })
   }
 }
 

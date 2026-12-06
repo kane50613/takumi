@@ -383,7 +383,7 @@ fn test_parse_outline() {
     parse_property("outline"),
     expect(vec![
       StyleDeclaration::outline_width(LineWidth::Length(Length::Px(1.0))),
-      StyleDeclaration::outline_style(BorderStyle::Solid)
+      StyleDeclaration::outline_style(OutlineStyle::Solid)
     ])
   );
   assert_eq!(
@@ -400,11 +400,11 @@ fn test_parse_outline() {
   );
   assert_eq!(
     parse_property("outline-solid"),
-    expect(vec![StyleDeclaration::outline_style(BorderStyle::Solid)])
+    expect(vec![StyleDeclaration::outline_style(OutlineStyle::Solid)])
   );
   assert_eq!(
     parse_property("outline-dashed"),
-    expect(vec![StyleDeclaration::outline_style(BorderStyle::Dashed)])
+    expect(vec![StyleDeclaration::outline_style(OutlineStyle::Dashed)])
   );
   assert_eq!(
     parse_property("outline-offset-4"),
@@ -414,7 +414,7 @@ fn test_parse_outline() {
   );
   assert_eq!(
     parse_property("outline-none"),
-    expect(vec![StyleDeclaration::outline_style(BorderStyle::None)])
+    expect(vec![StyleDeclaration::outline_style(OutlineStyle::None)])
   );
 }
 

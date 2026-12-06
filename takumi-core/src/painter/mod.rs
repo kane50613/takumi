@@ -32,7 +32,7 @@ use crate::{
   layout::{
     border::{BorderDash, BorderProperties},
     clip::push_ellipse,
-    decoration::{ClipBox, ContourOrigin, OutlineGeometry},
+    decoration::{BoxOutline, ClipBox, ContourOrigin},
   },
   path::{Stroke, StrokeDash},
   shadow::SizedShadow,
@@ -554,12 +554,12 @@ impl<'c> BoxPainter<'c> {
   }
 
   /// The outline the box paints, or `None` when it paints none.
-  pub fn outline(&self) -> Option<OutlineGeometry> {
+  pub fn outline(&self) -> Option<BoxOutline> {
     if !self.context.style.is_visible() {
       return None;
     }
 
-    OutlineGeometry::painted(self.context, self.snapped.size())
+    BoxOutline::painted(self.context, self.snapped.size())
   }
 
   /// Whether the box paints a background, border, shadow or outline.
@@ -583,7 +583,6 @@ impl<'c> BoxPainter<'c> {
       || self.border.has_visible_sides()
       || !shadows.inset.is_empty()
       || !shadows.outer.is_empty()
-      || (style.misc3_data.outline_color.resolve(current_color).0[3] != 0
-        && self.outline().is_some())
+      || self.outline().is_some_and(|outline| outline.is_visible())
   }
 }

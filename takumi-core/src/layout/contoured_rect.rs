@@ -390,6 +390,35 @@ fn intersection(a: Point<f32>, b: Point<f32>, c: Point<f32>, d: Point<f32>) -> O
   })
 }
 
+/// Blink's `SegmentLineIntersection`: where the segment `a0`–`a1` meets the line through `b0`–`b1`,
+/// or else where the segment `b0`–`b1` meets the line through `a0`–`a1`.
+fn segment_line_intersection(
+  a0: Point<f32>,
+  a1: Point<f32>,
+  b0: Point<f32>,
+  b1: Point<f32>,
+) -> Option<Point<f32>> {
+  let (a_length, b_length) = (a1 - a0, b1 - b0);
+  let denominator = f64::from(a_length.cross(b_length));
+
+  if denominator.abs() < 1e-6 {
+    return None;
+  }
+
+  let offset = b0 - a0;
+  let a_scale = f64::from(offset.cross(b_length)) / denominator;
+
+  if (0.0..=1.0).contains(&a_scale) {
+    return Some(a0 + a_length.scale(a_scale as f32));
+  }
+
+  let b_scale = f64::from(offset.cross(a_length)) / denominator;
+
+  (0.0..=1.0)
+    .contains(&b_scale)
+    .then(|| b0 + b_length.scale(b_scale as f32))
+}
+
 /// gfx's `QuadF::IntersectsQuad` for convex quads.
 fn quads_intersect(a: &[Point<f32>; 4], b: &[Point<f32>; 4]) -> bool {
   !fully_outside_one_edge(a, b) && !fully_outside_one_edge(b, a)
@@ -603,18 +632,71 @@ fn inset_corner(
   let aligned = target.aligned_to_origin(origin, edge_inset_start, edge_inset_end);
   let along_start = normalize(origin.v1());
   let along_end = normalize(origin.v2());
+  let back_along_start = normalize(origin.v3());
   // Past the start edge while this grows through zero, and still inside the end edge while this
   // stays below zero.
   let past_start = |point: Point<f32>| (point - target.outer).dot(along_end);
   let before_end = |point: Point<f32>| (point - target.outer).dot(along_start);
-  let segments = if origin.curvature <= NOTCH {
-    vec![
-      Segment::Line(aligned.start, aligned.center),
-      Segment::Line(aligned.center, aligned.end),
-    ]
-  } else {
-    aligned.segments()
+  // A concave corner grown outward meets its edges along the tangents at its ends.
+  let concave = origin.curvature < 1.0;
+  let original_outer =
+    target.outer - back_along_start.scale(end_inset) - along_end.scale(start_inset);
+  let miter = |point: Point<f32>, original: Point<f32>, inset: f32, sign: f32, edge: Point<f32>| {
+    let normal = normalize((point - original).scale(1.0 / inset));
+    let tangent = Point {
+      x: -normal.y * sign,
+      y: normal.x * sign,
+    };
+
+    intersection(point, point + tangent, target.outer + edge, target.outer).unwrap_or(point)
   };
+  let miter_start = if concave && start_inset < 0.0 {
+    miter(
+      aligned.start,
+      original_outer + back_along_start.scale(end_radius),
+      start_inset,
+      -1.0,
+      back_along_start,
+    )
+  } else {
+    aligned.start
+  };
+  let miter_end = if concave && end_inset < 0.0 {
+    miter(
+      aligned.end,
+      original_outer + along_end.scale(start_radius),
+      end_inset,
+      1.0,
+      along_end,
+    )
+  } else {
+    aligned.end
+  };
+  let self_intersection = (concave
+    && start_inset < 0.0
+    && end_inset < 0.0
+    && (-end_inset >= start_radius || -start_inset >= end_radius))
+    .then(|| segment_line_intersection(miter_start, aligned.start, miter_end, aligned.end))
+    .flatten();
+  let mut segments = match self_intersection {
+    Some(crossing) => vec![
+      Segment::Line(miter_start, crossing),
+      Segment::Line(crossing, miter_end),
+    ],
+    None if origin.curvature <= NOTCH => vec![
+      Segment::Line(miter_start, aligned.center),
+      Segment::Line(aligned.center, miter_end),
+    ],
+    None => {
+      let mut segments = vec![Segment::Line(miter_start, aligned.start)];
+
+      segments.extend(aligned.segments());
+      segments.push(Segment::Line(aligned.end, miter_end));
+      segments
+    }
+  };
+
+  segments.retain(|segment| !matches!(segment, Segment::Line(start, end) if start == end));
   let pieces: Vec<Segment> = segments
     .iter()
     .filter_map(|segment| {
@@ -628,16 +710,14 @@ fn inset_corner(
   (!pieces.is_empty()).then_some(pieces)
 }
 
-/// An inset contoured rectangle, as Blink's `AddContouredRect` draws it.
-pub(crate) fn append_inset_contour(
+/// The corner radii of the rectangle `target` inset from the origin rectangle at `origin_offset`
+/// of `origin_size` and corners `radii`, each shrunk by the insets it spans.
+pub(crate) fn inset_radii(
   origin_offset: Point<f32>,
   origin_size: Size<f32>,
   radii: &Sides<SpacePair<f32>>,
-  curvatures: [f32; 4],
   target: Rect<f32>,
-  path: &mut Vec<PathCommand>,
-) {
-  let origin_corners = Corner::of_box(origin_offset, origin_size, radii, curvatures);
+) -> Sides<SpacePair<f32>> {
   let insets = Rect {
     left: target.left - origin_offset.x,
     top: target.top - origin_offset.y,
@@ -652,7 +732,8 @@ pub(crate) fn append_inset_contour(
     }
   };
   let [top_left, top_right, bottom_right, bottom_left] = radii.0;
-  let target_radii = Sides([
+
+  Sides([
     SpacePair {
       x: shrink(top_left.x, insets.left),
       y: shrink(top_left.y, insets.top),
@@ -669,7 +750,26 @@ pub(crate) fn append_inset_contour(
       x: shrink(bottom_left.x, insets.left),
       y: shrink(bottom_left.y, insets.bottom),
     },
-  ]);
+  ])
+}
+
+/// The contoured rectangle `target` with corners `target_radii` aligned to the origin rectangle
+/// at `origin_offset` of `origin_size` and corners `radii`, as Blink's `AddContouredRect` draws it.
+pub(crate) fn append_inset_contour(
+  origin_offset: Point<f32>,
+  origin_size: Size<f32>,
+  radii: &Sides<SpacePair<f32>>,
+  curvatures: [f32; 4],
+  (target, target_radii): (Rect<f32>, &Sides<SpacePair<f32>>),
+  path: &mut Vec<PathCommand>,
+) {
+  let origin_corners = Corner::of_box(origin_offset, origin_size, radii, curvatures);
+  let insets = Rect {
+    left: target.left - origin_offset.x,
+    top: target.top - origin_offset.y,
+    right: origin_offset.x + origin_size.width - target.right,
+    bottom: origin_offset.y + origin_size.height - target.bottom,
+  };
   let size = Size {
     width: (target.right - target.left).max(0.0),
     height: (target.bottom - target.top).max(0.0),
@@ -680,7 +780,7 @@ pub(crate) fn append_inset_contour(
       y: target.top,
     },
     size,
-    &target_radii,
+    target_radii,
     curvatures,
   );
   let edge_insets = [
@@ -698,6 +798,18 @@ pub(crate) fn append_inset_contour(
       started = true;
     }
   };
+
+  // The identity case needs no corner clipping, so each corner draws as it is.
+  if insets == Rect::ZERO && target_radii == radii {
+    for corner in &target_corners {
+      visit(corner.start, path);
+      for segment in corner.segments() {
+        segment.append(path);
+      }
+    }
+    path.close();
+    return;
+  }
 
   for ((origin, target), (start, end)) in
     origin_corners.iter().zip(&target_corners).zip(edge_insets)

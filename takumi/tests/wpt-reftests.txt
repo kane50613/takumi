@@ -2995,11 +2995,16 @@ css/css-transforms/transform-origin/svg-origin-relative-length-invalid-012.html
 !css/css-ui/outline-014.html
 !css/css-ui/outline-015.html
 !css/css-ui/outline-021.html
+!css/css-ui/outline-color-002.html
+!css/css-ui/outline-color-003.html
+!css/css-ui/outline-color-004.html
 !css/css-ui/outline-offset-inset-001.html
 !css/css-ui/outline-offset-inset-002.html
 !css/css-ui/outline-offset-inset-003.html
 !css/css-ui/outline-offset-inset-004.html
+!css/css-ui/outline-offset-inset-005.html
 !css/css-ui/outline-offset-inset-006.html
+!css/css-ui/outline-with-padding-001.html
 !css/css-ui/webkit-appearance-menulist-button-002.tentative.html
 !css/css-values/
 css/css-values/angle-units-001.html

@@ -1915,7 +1915,7 @@ define_style! {
       justify_items: AlignItems,
       align_self: AlignItems,
       flex_wrap: FlexWrap,
-      outline_style: BorderStyle,
+      outline_style: OutlineStyle,
       object_fit: ObjectFit where anonymous = true,
       r#continue: Continue where anonymous = true,
       unicode_bidi: UnicodeBidi,
@@ -2494,7 +2494,7 @@ define_style! {
         border_left_color
       );
     },
-    outline: Border => [OutlineWidth, OutlineStyle, OutlineColor] |value, target| {
+    outline: Border<OutlineStyle> => [OutlineWidth, OutlineStyle, OutlineColor] |value, target| {
       target.push(StyleDeclaration::outline_width(value.width));
       target.push(StyleDeclaration::outline_style(value.style));
       target.push(StyleDeclaration::outline_color(value.color));

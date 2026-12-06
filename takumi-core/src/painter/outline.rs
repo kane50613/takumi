@@ -6,36 +6,204 @@ use super::{
   StrokeStyle, border::StyledLine,
 };
 use crate::{
-  geometry::{PathBuilder, PathCommand, Point, Size},
+  geometry::{PathBuilder, PathCommand, Point, Rect, Size},
   layout::{
     border::BorderProperties,
-    decoration::OutlineGeometry,
-    inline::{ElementOutlineRects, InlineOutlineRect, RightAngleContour, RightAnglePath},
+    contoured_rect::append_inset_contour,
+    decoration::{BoxOutline, FocusRing, OutlineGeometry},
+    inline::{
+      ElementOutlineRects, InlineOutlineRect, RightAngleContour, RightAnglePath, right_angle_region,
+    },
   },
-  style::{Affine, BorderStyle, Color, FillRule, Sides, SpacePair},
+  style::{Affine, BorderStyle, Color, FillRule, Sides, SpacePair, Superellipse},
 };
 
 /// A box's outline, held until the box's content has painted, as CSS 2 Appendix E orders them.
 #[derive(Debug, Clone, Copy)]
 pub struct PendingOutline {
-  outline: OutlineGeometry,
+  outline: BoxOutline,
   origin: Point<f32>,
 }
 
 impl PendingOutline {
-  /// Paints the outline as a ring around the border box, grown by
-  /// `outline-offset + outline-width`.
+  /// Paints the outline around the border box: a ring grown by `outline-offset + outline-width`,
+  /// or a focus ring.
   pub fn paint(&self, device: &mut dyn PaintDevice) {
-    let OutlineGeometry { border, size, grow } = self.outline;
+    match self.outline {
+      BoxOutline::Lines(geometry) => geometry.paint(self.origin, device),
+      BoxOutline::FocusRing { ring, size, radius } => ring.paint(
+        &[[0.0, 0.0, size.width.round(), size.height.round()]],
+        radius,
+        Affine::translation(self.origin.x, self.origin.y),
+        device,
+      ),
+    }
+  }
+}
+
+impl OutlineGeometry {
+  /// Paints the ring around the border box at `origin`.
+  fn paint(self, origin: Point<f32>, device: &mut dyn PaintDevice) {
+    let OutlineGeometry { border, size, grow } = self;
 
     device.set_role(PaintRole::Outline);
     BoxBorderPainter::new(&border, size).paint(
       Point {
-        x: self.origin.x - grow,
-        y: self.origin.y - grow,
+        x: origin.x - grow,
+        y: origin.y - grow,
       },
       device,
     );
+  }
+}
+
+impl FocusRing {
+  /// Blink's `PaintFocusRing`: the outer ring, then the inner ring over it, around the
+  /// pixel-snapped `rects` (left, top, right, bottom), the first being the border box whose
+  /// corners are `radius`.
+  pub fn paint(
+    &self,
+    rects: &[[f32; 4]],
+    radius: Sides<SpacePair<f32>>,
+    at: Affine,
+    device: &mut dyn PaintDevice,
+  ) {
+    let inner_width = self.stroke_width / 3.0;
+    // The outer ring sits past the inner one by the inner ring's width, both drawn at the outer
+    // ring's width so the inner one covers the seam.
+    let gap = inner_width.ceil();
+    let width = inner_width * 2.0;
+    let corner_radii = self.corner_radii(radius, self.offset);
+    let origin_radii = self.corner_radii(radius, 0.0);
+
+    device.set_role(PaintRole::Outline);
+    for (offset, radii, color) in [
+      (
+        self.offset + gap,
+        self.outer_corner_radii(corner_radii, gap),
+        self.outer_color,
+      ),
+      (self.offset, corner_radii, self.inner_color),
+    ] {
+      self.paint_single(
+        rects,
+        offset,
+        (radii, origin_radii),
+        &StrokeStyle::border(color, width, None),
+        at,
+        device,
+      );
+    }
+  }
+
+  /// Blink's `PaintSingleFocusRing`: strokes the outline of `rects` grown by `offset`, a rect with
+  /// its corners `radii` and the rest of `origin_radii` at the border box, any other shape with
+  /// its corners rounded.
+  fn paint_single(
+    &self,
+    rects: &[[f32; 4]],
+    offset: f32,
+    (radii, origin_radii): (Sides<SpacePair<f32>>, Sides<SpacePair<f32>>),
+    stroke: &StrokeStyle,
+    at: Affine,
+    device: &mut dyn PaintDevice,
+  ) {
+    let contours = right_angle_region(rects, offset, 0.0);
+
+    if let [contour] = &contours[..]
+      && let [top_left, _, bottom_right, _] = contour[..]
+    {
+      let size = Size {
+        width: bottom_right.x - top_left.x,
+        height: bottom_right.y - top_left.y,
+      };
+      let shape = if self.shape.0.iter().all(|shape| shape.is_round()) {
+        FillShape::RoundedRect {
+          border: BorderProperties {
+            radius: radii,
+            ..BorderProperties::default()
+          },
+          size,
+          offset: top_left,
+        }
+      } else {
+        FillShape::Path {
+          commands: self.contoured_rect(top_left, size, offset, (radii, origin_radii)),
+          rule: FillRule::NonZero,
+        }
+      };
+
+      return device.stroke_shape(&shape, stroke, at);
+    }
+
+    let mut path = Vec::new();
+
+    for contour in &contours {
+      path.move_to((contour[0].x, contour[0].y));
+      for point in &contour[1..] {
+        path.line_to((point.x, point.y));
+      }
+      path.close();
+    }
+
+    let [first, ..] = radii.0;
+    let commands = if radii.0.iter().all(|&corner| corner == first) && first.x == first.y {
+      PathCommand::build_path(&path)
+        .and_then(|path| path.round_corners(first.x))
+        .map_or(path, |rounded| rounded.segments().collect())
+    } else {
+      let Some(path) = RightAnglePath::of(contours) else {
+        return;
+      };
+
+      path.rounded(radii, radii)
+    };
+
+    device.stroke_shape(
+      &FillShape::Path {
+        commands,
+        rule: FillRule::NonZero,
+      },
+      stroke,
+      at,
+    );
+  }
+
+  /// Blink's `ContouredRect` with its corners `radii` following the element's `corner-shape`, the
+  /// rect at `top_left` inset by `offset` being its origin with corners `origin_radii`.
+  fn contoured_rect(
+    &self,
+    top_left: Point<f32>,
+    size: Size<f32>,
+    offset: f32,
+    (radii, origin_radii): (Sides<SpacePair<f32>>, Sides<SpacePair<f32>>),
+  ) -> Vec<PathCommand> {
+    let curvatures = self.shape.0.map(Superellipse::exponent);
+    let mut path = Vec::new();
+
+    append_inset_contour(
+      Point {
+        x: top_left.x + offset,
+        y: top_left.y + offset,
+      },
+      Size {
+        width: size.width - 2.0 * offset,
+        height: size.height - 2.0 * offset,
+      },
+      &origin_radii,
+      curvatures,
+      (
+        Rect {
+          left: top_left.x,
+          top: top_left.y,
+          right: top_left.x + size.width,
+          bottom: top_left.y + size.height,
+        },
+        &radii,
+      ),
+      &mut path,
+    );
+    path
   }
 }
 
@@ -96,9 +264,29 @@ impl InlineOutlines {
 }
 
 impl ElementOutlineRects {
-  /// Paints the element's outline, as Blink's `PaintSingleRectOutline` or `ComplexOutlinePainter`.
+  /// Paints the element's outline, as Blink's `PaintFocusRing`, `PaintSingleRectOutline` or
+  /// `ComplexOutlinePainter`.
   pub fn paint(&self, origin: Point<f32>, device: &mut dyn PaintDevice) {
     let outline = self.outline();
+
+    if let Some(ring) = outline.focus_ring {
+      let rects: Vec<_> = self
+        .snapped_rects()
+        .into_iter()
+        .filter(|[left, top, right, bottom]| left < right && top < bottom)
+        .collect();
+
+      if !rects.is_empty() {
+        ring.paint(
+          &rects,
+          self.radius(),
+          Affine::translation(origin.x, origin.y),
+          device,
+        );
+      }
+      return;
+    }
+
     let (width, offset) = outline.painted();
 
     if width <= 0.0 {
@@ -126,11 +314,7 @@ impl ElementOutlineRects {
         y: origin.y + top,
       };
 
-      return PendingOutline {
-        outline: geometry,
-        origin,
-      }
-      .paint(device);
+      return geometry.paint(origin, device);
     }
 
     let Some(outer) = self.right_angle_path(offset, width) else {

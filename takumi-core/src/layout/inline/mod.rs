@@ -63,7 +63,7 @@ pub(crate) use self::{
   fragment_items::{ContentBox, InkBox},
   inline_content::InlineContent,
   items::{InlineContentKind, InlineOutOfFlow},
-  outline::{ElementOutlineRects, RightAngleContour, RightAnglePath},
+  outline::{ElementOutlineRects, RightAngleContour, RightAnglePath, right_angle_region},
 };
 pub(crate) use cache::InlineLayoutCache;
 

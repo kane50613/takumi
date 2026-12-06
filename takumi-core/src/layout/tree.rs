@@ -2860,15 +2860,7 @@ impl RenderNode {
 
   /// Used border widths in pixels.
   pub(crate) fn border_px(&self) -> Rect<f32> {
-    let style = &self.context.style;
-
-    Rect {
-      top: style.box_data.border_top_width,
-      right: style.box_data.border_right_width,
-      bottom: style.box_data.border_bottom_width,
-      left: style.box_data.border_left_width,
-    }
-    .map(|width| width.to_used_px(&self.context.sizing))
+    self.context.border_px()
   }
 
   /// Margins in pixels, with a percentage resolving to zero.

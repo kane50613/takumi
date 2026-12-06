@@ -85,7 +85,15 @@ impl<'i> FromCss<'i> for LineWidth {
       return Ok(Self::Keyword(keyword));
     }
 
-    Ok(Self::Length(Length::from_css_in(input, mode)?))
+    let start = input.state();
+
+    match Length::from_css_in(input, mode)? {
+      Length::Auto => {
+        input.reset(&start);
+        Err(unexpected_token!(input.next()?,))
+      }
+      length => Ok(Self::Length(length)),
+    }
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["thin", "medium", "thick", "<length>"];
@@ -148,19 +156,19 @@ impl ToCss for LineWidth {
   }
 }
 
-/// Parsed `border` value.
+/// Parsed `border` value, or `outline` with `style` an [`OutlineStyle`](super::OutlineStyle).
 #[derive(Debug, Default, Clone, PartialEq)]
 #[non_exhaustive]
-pub struct Border {
+pub struct Border<Style = BorderStyle> {
   /// Border width.
   pub width: LineWidth,
   /// Border style.
-  pub style: BorderStyle,
+  pub style: Style,
   /// Border color.
   pub color: ColorInput,
 }
 
-impl<'i> FromCss<'i> for Border {
+impl<'i, Style: FromCss<'i> + Default> FromCss<'i> for Border<Style> {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
     let mut width = None;
     let mut style = None;
@@ -172,7 +180,7 @@ impl<'i> FromCss<'i> for Border {
         continue;
       }
 
-      if let Ok(value) = input.try_parse(BorderStyle::from_css) {
+      if let Ok(value) = input.try_parse(Style::from_css) {
         style = Some(value);
         continue;
       }
@@ -195,7 +203,7 @@ impl<'i> FromCss<'i> for Border {
   const VALID_TOKENS: &'static [&'static str] = &["<length>", "<border-style>", "<color>"];
 }
 
-impl MakeComputed for Border {
+impl<Style> MakeComputed for Border<Style> {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.width.make_computed(sizing);
   }
@@ -205,7 +213,7 @@ impl MakeComputed for Border {
 mod tests {
   use super::*;
   use crate::{
-    style::{Color, FromCssStr},
+    style::{Color, FromCssStr, OutlineStyle},
     viewport::Viewport,
   };
 
@@ -243,6 +251,18 @@ mod tests {
     assert_eq!(used("thin"), 1.0);
     assert_eq!(used("medium"), 3.0);
     assert_eq!(used("thick"), 5.0);
+  }
+
+  #[test]
+  fn test_line_width_rejects_auto() {
+    assert!(LineWidth::from_css_str("auto").is_err());
+    assert_eq!(
+      <Border<OutlineStyle>>::from_css_str("auto"),
+      Ok(Border {
+        style: OutlineStyle::Auto,
+        ..Border::default()
+      })
+    );
   }
 
   #[test]
@@ -379,12 +399,12 @@ mod tests {
 
   #[test]
   fn test_parse_border_invalid_color() {
-    assert!(Border::from_css_str("2px solid invalid-color").is_err());
+    assert!(<Border>::from_css_str("2px solid invalid-color").is_err());
   }
 
   #[test]
   fn test_parse_border_empty() {
-    assert_eq!(Border::from_css_str(""), Ok(Border::default()));
+    assert_eq!(<Border>::from_css_str(""), Ok(Border::default()));
   }
 
   #[test]

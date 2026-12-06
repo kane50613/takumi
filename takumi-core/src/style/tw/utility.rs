@@ -579,12 +579,13 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   .theme(&[(Namespace::Color, &[LonghandId::BorderTopColor, LonghandId::BorderBottomColor])]),
   "outline" => Utility::functional(&[
     value!(ColorInput: outline_color),
-    value!(BorderStyle: outline_style),
+    value!(BorderStyle, |style, builder| builder
+      .push(StyleDeclaration::outline_style(style.into()))),
     value!(LineWidth: outline_width),
   ])
   .bare(|builder| {
     builder.push(StyleDeclaration::outline_width(HAIRLINE));
-    builder.push(StyleDeclaration::outline_style(BorderStyle::Solid));
+    builder.push(StyleDeclaration::outline_style(OutlineStyle::Solid));
   })
   .theme(&[(Namespace::Color, &[LonghandId::OutlineColor])]),
   "outline-offset" => Utility::functional(&[value!(LineWidth, |offset, builder| builder
