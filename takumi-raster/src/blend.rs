@@ -439,10 +439,8 @@ pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8;
 /// fractions of 1, before `store_8888` clamps them, with `mad` fused as
 /// [`Pipeline::mad`](crate::pipeline::Pipeline::mad) has it. Approximate, so every platform blends
 /// the same: `rcp_fast` is an exact reciprocal here, where Skia estimates it on CPUs that can, and a
-/// half rounds to even, as Skia's SIMD `round` does, where its scalar `round` rounds it up. Skia
-/// also runs the 8-bit `lowp` stages instead when a pipeline has them for every stage, which covers
-/// multiply, screen, overlay, darken, lighten, difference, exclusion, and hard light, and their
-/// integer rounding can land a level away from these stages.
+/// half rounds to even, as Skia's SIMD `round` does, where its scalar `round` rounds it up. An 8-bit
+/// source in a mode `lowp` has blends with [`lowp_blend`] instead.
 fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
   let [r, g, b, a] = src;
   let [dr, dg, db, da] = dst;
