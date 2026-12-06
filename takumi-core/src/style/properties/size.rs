@@ -10,7 +10,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 /// Represents a `width`/`height` value: a `<length-percentage>`, `auto`, or a CSS Sizing Level 3
 /// keyword. `fit-content(<length-percentage>)` is invalid here, as Chrome leaves it to grid tracks.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Size {
   /// A `<length-percentage>` or `auto`.
@@ -33,7 +33,7 @@ impl Default for Size {
 
 impl Size {
   /// Whether it is a negative length, which a sizing property rejects.
-  pub(crate) fn is_negative(self) -> bool {
+  pub(crate) fn is_negative(&self) -> bool {
     matches!(self, Self::Length(length) if length.is_negative())
   }
 
@@ -48,14 +48,14 @@ impl Size {
   }
 
   /// Whether the value leaves the size to the layout algorithm.
-  pub fn is_auto(self) -> bool {
+  pub fn is_auto(&self) -> bool {
     matches!(self, Self::Length(Length::Auto))
   }
 
   /// The length this value carries, if it is one.
-  pub fn as_length(self) -> Option<Length> {
+  pub fn as_length(&self) -> Option<Length> {
     match self {
-      Self::Length(length) => Some(length),
+      Self::Length(length) => Some(length.clone()),
       _ => None,
     }
   }

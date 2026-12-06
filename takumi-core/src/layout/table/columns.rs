@@ -75,7 +75,7 @@ impl InlineSizes {
     };
     let width = TableLength::of(box_data.width.as_length(), sizing);
     let max_length = TableLength::of(box_data.max_width.as_length(), sizing);
-    let min_inline_size = TableLength::of(Some(box_data.min_width), sizing)
+    let min_inline_size = TableLength::of(Some(box_data.min_width.clone()), sizing)
       .fixed()
       .map(with_border_padding);
     let max_inline_size = max_length

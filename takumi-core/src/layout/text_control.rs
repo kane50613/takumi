@@ -164,7 +164,7 @@ impl TextControl {
     if let Self::SingleLine { .. } = self {
       let host_line_height = computed_line_height(host).to_float().trunc();
       let removes_line_height = sizing.font_size >= host_line_height
-        || match host.style.box_data.height {
+        || match &host.style.box_data.height {
           Size::Length(length) if length.has_percentage() => true,
           Size::Length(Length::Auto | Length::Calculated(_)) => false,
           Size::Length(length) => length.to_px(&host.sizing, 0.0) > host_line_height,

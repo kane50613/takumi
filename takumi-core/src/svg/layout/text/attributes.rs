@@ -78,7 +78,7 @@ impl TextTree {
       let mut assign =
         |lengths: &[Length], axis: LengthAxis, set: fn(&mut CharacterPosition, f32)| {
           for (position, length) in positions[offset..].iter_mut().zip(lengths).take(characters) {
-            set(position, layout.px(styled, scope, *length, axis));
+            set(position, layout.px(styled, scope, length, axis));
           }
         };
 

@@ -1126,8 +1126,11 @@ impl ColorMixValue {
   /// multiplier.
   fn normalize_percentages(&self) -> ([f64; 2], f32) {
     // Blink's `ResolvePercentage`, which clamps what a math function computes to.
-    let percentages = [self.percentage1, self.percentage2]
-      .map(|percentage| percentage.map(|percentage| percentage.value().clamp(0.0, 100.0) / 100.0));
+    let percentages = [&self.percentage1, &self.percentage2].map(|percentage| {
+      percentage
+        .as_ref()
+        .map(|percentage| percentage.value().clamp(0.0, 100.0) / 100.0)
+    });
     let specified = SpecifiedPercentages::new(&percentages);
     let omitted_percentage = specified.omitted_share(1.0);
     // Omitted percentages fill any gap up to 1, so the alpha multiplier stays exactly 1.
@@ -1149,8 +1152,8 @@ impl ColorMixValue {
     let color_mix = Self {
       color1: self.color1.resolve_color_value_impl(color_scheme),
       color2: self.color2.resolve_color_value_impl(color_scheme),
-      percentage1: self.percentage1,
-      percentage2: self.percentage2,
+      percentage1: self.percentage1.clone(),
+      percentage2: self.percentage2.clone(),
       interpolation: self.interpolation,
     };
 
@@ -1215,7 +1218,7 @@ impl SpecifiedPercentages {
 }
 
 /// A `color-mix()` percentage as written, Blink's `CSSPrimitiveValue` of a `CSSColorMixItem`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum MixPercentage {
   /// A literal from 0 to 100.
   Literal(f64),
@@ -1226,10 +1229,10 @@ enum MixPercentage {
 impl MixPercentage {
   /// Blink's `ComputePercentage`, 50 for 50%, a math function's NaN as 0 and an infinity as the
   /// largest double.
-  fn value(self) -> f64 {
-    match self {
+  fn value(&self) -> f64 {
+    match *self {
       Self::Literal(percent) => percent,
-      Self::Math(expr) => {
+      Self::Math(ref expr) => {
         let percent = expr.compute_color_argument();
 
         if percent.is_nan() {
@@ -1357,11 +1360,11 @@ impl ColorMixValue {
   /// function takes part, none when each is an equal share, and otherwise each, an omitted one as
   /// its share of what is left.
   fn serialized_percentages(&self) -> [Option<MixPercentage>; 2] {
-    let percentages = [self.percentage1, self.percentage2];
+    let percentages = [self.percentage1.clone(), self.percentage2.clone()];
     let mut literals = [None; 2];
 
-    for (literal, percentage) in literals.iter_mut().zip(percentages) {
-      match percentage {
+    for (literal, percentage) in literals.iter_mut().zip(&percentages) {
+      match *percentage {
         None => {}
         Some(MixPercentage::Literal(percent)) => *literal = Some(percent),
         Some(MixPercentage::Math(_)) => return percentages,
@@ -1375,7 +1378,7 @@ impl ColorMixValue {
       .iter()
       .all(|literal| literal.unwrap_or(omitted_percentage) == equal_share)
     {
-      return [None; 2];
+      return [const { None }; 2];
     }
 
     literals.map(|literal| {
@@ -2618,6 +2621,8 @@ mod tests {
     assert!(ColorInput::from_css_str("rgb(from red calc(r * 0.3) calc(g + 33.3%) b)").is_err());
   }
 
+  /// Blink's `operator==` holds no NaN equal to itself, so the reparsed value is compared by
+  /// what it serializes to.
   #[test]
   fn a_channel_math_function_serializes_to_reparse_as_itself() {
     for css in [
@@ -2631,8 +2636,10 @@ mod tests {
       let serialized = color.to_css_string();
 
       assert_eq!(
-        ColorInput::from_css_str(&serialized).ok(),
-        Some(color),
+        ColorInput::from_css_str(&serialized)
+          .ok()
+          .map(|color| color.to_css_string()),
+        Some(serialized.clone()),
         "{serialized}"
       );
     }

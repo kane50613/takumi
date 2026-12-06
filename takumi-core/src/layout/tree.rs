@@ -2807,10 +2807,10 @@ impl RenderNode {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.padding_top,
-      right: style.box_data.padding_right,
-      bottom: style.box_data.padding_bottom,
-      left: style.box_data.padding_left,
+      top: style.box_data.padding_top.clone(),
+      right: style.box_data.padding_right.clone(),
+      bottom: style.box_data.padding_bottom.clone(),
+      left: style.box_data.padding_left.clone(),
     }
     // Blink's `MinimumValueForLength`.
     .map(|length| {
@@ -2863,10 +2863,10 @@ impl RenderNode {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.border_top_width,
-      right: style.box_data.border_right_width,
-      bottom: style.box_data.border_bottom_width,
-      left: style.box_data.border_left_width,
+      top: style.box_data.border_top_width.clone(),
+      right: style.box_data.border_right_width.clone(),
+      bottom: style.box_data.border_bottom_width.clone(),
+      left: style.box_data.border_left_width.clone(),
     }
     .map(|width| width.to_used_px(&self.context.sizing))
   }
@@ -2876,10 +2876,10 @@ impl RenderNode {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.margin_top,
-      right: style.box_data.margin_right,
-      bottom: style.box_data.margin_bottom,
-      left: style.box_data.margin_left,
+      top: style.box_data.margin_top.clone(),
+      right: style.box_data.margin_right.clone(),
+      bottom: style.box_data.margin_bottom.clone(),
+      left: style.box_data.margin_left.clone(),
     }
     .map(|length| length.to_px(&self.context.sizing, 0.0))
   }
@@ -3588,7 +3588,7 @@ impl RenderContext {
 
     // `sizing` makes the element's own line height the `lh` basis, against which its specified
     // line height would resolve again.
-    if let LineHeight::Length(length) = style.inherited_data.line_height
+    if let LineHeight::Length(length) = &style.inherited_data.line_height
       && !matches!(length, Length::Px(_))
     {
       style.inherited_data_mut().line_height =
@@ -4182,9 +4182,18 @@ mod tests {
       child.context.style.custom_properties.get("--g"),
       Some("10px")
     );
-    assert_eq!(margin(child.context.style.box_data.margin_top), 10.0);
-    assert_eq!(margin(child.context.style.box_data.margin_bottom), 3.0);
-    assert_eq!(margin(child.context.style.box_data.margin_left), 20.0);
+    assert_eq!(
+      margin(child.context.style.box_data.margin_top.clone()),
+      10.0
+    );
+    assert_eq!(
+      margin(child.context.style.box_data.margin_bottom.clone()),
+      3.0
+    );
+    assert_eq!(
+      margin(child.context.style.box_data.margin_left.clone()),
+      20.0
+    );
   }
 
   #[test]

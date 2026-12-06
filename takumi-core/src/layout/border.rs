@@ -108,10 +108,10 @@ impl BorderProperties {
 
     Sides(
       [
-        style.surround_data.border_top_left_radius,
-        style.surround_data.border_top_right_radius,
-        style.surround_data.border_bottom_right_radius,
-        style.surround_data.border_bottom_left_radius,
+        style.surround_data.border_top_left_radius.clone(),
+        style.surround_data.border_top_right_radius.clone(),
+        style.surround_data.border_bottom_right_radius.clone(),
+        style.surround_data.border_bottom_left_radius.clone(),
       ]
       .map(|radius| radius.to_px(&context.sizing, border_box.width, border_box.height)),
     )
@@ -518,7 +518,7 @@ impl BorderProperties {
   /// Returns true if all corner radii are zero.
   #[inline]
   pub fn is_zero(&self) -> bool {
-    const ZERO: Sides<SpacePair<f32>> = Sides([SpacePair::from_single(0.0); 4]);
+    const ZERO: Sides<SpacePair<f32>> = Sides([SpacePair::from_pair(0.0, 0.0); 4]);
 
     self.radius == ZERO
   }

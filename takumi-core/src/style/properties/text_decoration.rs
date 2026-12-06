@@ -68,7 +68,7 @@ impl<'i> FromCss<'i> for TextDecorationLines {
 impl MakeComputed for TextDecorationLines {}
 
 /// Represents text decoration thickness options.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum TextDecorationThickness {
   /// Use the font's default thickness, fallback to `auto` if not available.
@@ -100,7 +100,7 @@ impl Animatable for TextDecorationThickness {
     sizing: &SizingContext,
     current_color: AbsoluteColor,
   ) {
-    *self = match (*from, *to) {
+    *self = match (from.clone(), to.clone()) {
       (TextDecorationThickness::Length(from), TextDecorationThickness::Length(to)) => {
         TextDecorationThickness::Length(Length::interpolated(
           &from,
@@ -117,7 +117,7 @@ impl Animatable for TextDecorationThickness {
 
 /// `text-decoration-inset`: how far each end of a decoration line pulls in from its text.
 /// <https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property>
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TextDecorationInset {
   /// A small inset from the line's thickness that keeps adjacent lines apart.
   Auto,
@@ -149,7 +149,7 @@ impl Animatable for TextDecorationInset {
     sizing: &SizingContext,
     current_color: AbsoluteColor,
   ) {
-    *self = match (*from, *to) {
+    *self = match (from.clone(), to.clone()) {
       (Self::Edges(from_start, from_end), Self::Edges(to_start, to_end)) => Self::Edges(
         Length::interpolated(&from_start, &to_start, progress, sizing, current_color),
         Length::interpolated(&from_end, &to_end, progress, sizing, current_color),
@@ -171,7 +171,7 @@ impl<'i> FromCss<'i> for TextDecorationInset {
     let start = Length::from_css_in(input, mode)?;
     let end = input
       .try_parse(|input| Length::from_css_in(input, mode))
-      .unwrap_or(start);
+      .unwrap_or(start.clone());
 
     if matches!(start, Length::Auto) || matches!(end, Length::Auto) {
       return Err(input.new_error_for_next_token());
@@ -220,7 +220,7 @@ pub struct SizedInsetLength {
 
 impl SizedInsetLength {
   /// `length` resolved against `sizing`, its percentage kept.
-  fn new(length: Length, sizing: &SizingContext) -> Self {
+  fn new(length: &Length, sizing: &SizingContext) -> Self {
     let fixed = length.to_px(sizing, 0.0);
 
     Self {
@@ -254,7 +254,7 @@ impl SizedTextDecorationInset {
 
 impl TextDecorationInset {
   /// The inset resolved against `sizing`.
-  pub(crate) fn sized(self, sizing: &SizingContext) -> SizedTextDecorationInset {
+  pub(crate) fn sized(&self, sizing: &SizingContext) -> SizedTextDecorationInset {
     match self {
       Self::Auto => SizedTextDecorationInset::Auto,
       Self::Edges(start, end) => SizedTextDecorationInset::Edges(
@@ -373,6 +373,7 @@ fn decoration_color(
   let text = &style.misc_inherited1_data;
   let strokes = text
     .webkit_text_stroke_width
+    .clone()
     .unwrap_or_default()
     .to_px(sizing, sizing.font_size)
     > 0.0;
@@ -450,7 +451,7 @@ impl ToCss for TextDecorationThickness {
 
 /// Represents the `text-underline-offset` value, shifting the underline away from
 /// the text. Positive lengths move it further from the text.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub enum TextUnderlineOffset {
   /// Use the font's default underline position.
@@ -487,7 +488,7 @@ impl Animatable for TextUnderlineOffset {
     sizing: &SizingContext,
     current_color: AbsoluteColor,
   ) {
-    *self = match (*from, *to) {
+    *self = match (from.clone(), to.clone()) {
       (TextUnderlineOffset::Length(from), TextUnderlineOffset::Length(to)) => {
         TextUnderlineOffset::Length(Length::interpolated(
           &from,

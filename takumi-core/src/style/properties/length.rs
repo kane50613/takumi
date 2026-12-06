@@ -90,7 +90,7 @@ fn clamp_px_for_integer_cast(value: f32) -> f32 {
 }
 
 /// Represents a value that can be a specific length, percentage, or automatic.
-#[derive(Debug, Clone, PartialEq, Copy, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub enum Length {
   /// Automatic sizing based on content
@@ -274,7 +274,7 @@ impl Neg for Length {
 
 impl Length {
   /// Whether the length refers to a percentage, which Blink's `Length::IsFixed` rules out.
-  pub(crate) fn has_percentage(self) -> bool {
+  pub(crate) fn has_percentage(&self) -> bool {
     match self {
       Self::Percentage(_) => true,
       Self::Calculated(value) => value.has_percent(),
@@ -290,8 +290,8 @@ impl Length {
 
   /// Whether the length is authored as a negative value. A `calc()` result is
   /// not known before it resolves, so it counts as non-negative here.
-  pub(crate) fn is_negative(self) -> bool {
-    match self {
+  pub(crate) fn is_negative(&self) -> bool {
+    match *self {
       Self::Percentage(value)
       | Self::Rem(value)
       | Self::Em(value)
@@ -432,8 +432,8 @@ impl Length {
     Self::from_css_in(&mut Parser::new(text), ParseMode::SvgAttribute).ok()
   }
 
-  fn to_px_pre_dpr(self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
-    match self {
+  fn to_px_pre_dpr(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
+    match *self {
       Length::Auto => 0.0,
       Length::Px(value) => value,
       Length::Percentage(value) => (value / 100.0) * percentage_full_px,
@@ -483,18 +483,18 @@ impl Length {
       Length::Q(value) => value * ONE_Q_IN_PX,
       Length::Pt(value) => value * ONE_PT_IN_PX,
       Length::Pc(value) => value * ONE_PC_IN_PX,
-      Length::Calculated(value) => value.evaluate_zoomed(
+      Length::Calculated(ref value) => value.evaluate_zoomed(
         percentage_full_px,
         f64::from(sizing.viewport.effective_dpr()),
       ),
-      Length::Math(expr) => expr.to_px(sizing, percentage_full_px),
+      Length::Math(ref expr) => expr.to_px(sizing, percentage_full_px),
     }
   }
 
   /// Resolves to a layout length, keeping percent and calc unresolved.
-  pub(crate) fn to_layout_length(self, sizing: &SizingContext) -> LayoutLength {
-    match self {
-      Length::Math(expr) => expr.to_layout_length(sizing),
+  pub(crate) fn to_layout_length(&self, sizing: &SizingContext) -> LayoutLength {
+    match *self {
+      Length::Math(ref expr) => expr.to_layout_length(sizing),
       Length::Auto => LayoutLength::Auto,
       Length::Percentage(value) => LayoutLength::Percent(clamp_px_for_integer_cast(value / 100.0)),
       Length::Rem(_)
@@ -511,7 +511,7 @@ impl Length {
       | Length::CqMax(_)
       | Length::VMin(_)
       | Length::VMax(_) => LayoutLength::Fixed(self.to_px_pre_dpr(sizing, 0.0)),
-      Length::Calculated(value) => {
+      Length::Calculated(ref value) => {
         LayoutLength::Calculated(value.zoom(f64::from(sizing.viewport.effective_dpr())))
       }
       _ => LayoutLength::Fixed(self.to_px(
@@ -522,18 +522,18 @@ impl Length {
   }
 
   /// Resolves to device pixels, applying the device-pixel ratio to absolute units.
-  pub fn to_px(self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
+  pub fn to_px(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
     clamp_px_for_integer_cast(self.to_px_unclamped(sizing, percentage_full_px))
   }
 
   /// [`Self::to_px`] without the clamp to what layout's integer pixels hold, Blink's
   /// `FloatValueForLength`.
-  pub(crate) fn to_px_unclamped(self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
+  pub(crate) fn to_px_unclamped(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
     let value = self.to_px_pre_dpr(sizing, percentage_full_px);
 
     // Only absolute units carry a device-pixel-ratio factor; relative units
     // already resolve against device-pixel bases.
-    match self {
+    match *self {
       Length::Px(_)
       | Length::Cm(_)
       | Length::Mm(_)
@@ -547,16 +547,20 @@ impl Length {
 
   /// Blink's `MinimumValueForLength`: this length in layout units against `maximum`, `auto` as
   /// zero.
-  pub(crate) fn minimum_value_for(self, sizing: &SizingContext, maximum: LayoutUnit) -> LayoutUnit {
-    match self {
+  pub(crate) fn minimum_value_for(
+    &self,
+    sizing: &SizingContext,
+    maximum: LayoutUnit,
+  ) -> LayoutUnit {
+    match *self {
       Length::Auto => LayoutUnit::ZERO,
       Length::Percentage(percent) => LayoutUnit::from_float(maximum.to_float() * percent / 100.0),
-      length => LayoutUnit::from_float(length.to_px(sizing, maximum.to_float())),
+      _ => LayoutUnit::from_float(self.to_px(sizing, maximum.to_float())),
     }
   }
 
   /// Blink's `ValueForLength`: this length in layout units against `maximum`, `auto` as all of it.
-  pub(crate) fn value_for(self, sizing: &SizingContext, maximum: LayoutUnit) -> LayoutUnit {
+  pub(crate) fn value_for(&self, sizing: &SizingContext, maximum: LayoutUnit) -> LayoutUnit {
     match self {
       Length::Auto => maximum,
       length => length.minimum_value_for(sizing, maximum),
@@ -564,7 +568,7 @@ impl Length {
   }
 
   /// Resolves to device pixels, then snaps the result as a border width.
-  pub(crate) fn to_border_px(self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
+  pub(crate) fn to_border_px(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
     snap_as_border_width(self.to_px(sizing, percentage_full_px))
   }
 }
@@ -605,7 +609,7 @@ impl MakeComputed for Length {
 
     // Blink's `CSSMathFunctionValue::ToCalcValue` resolves every unit but the percentage, so the
     // boxes that inherit `calc(10% + 2em)` inherit `calc(10% + 40px)`.
-    if let Self::Math(expr) = *self {
+    if let Self::Math(expr) = self {
       *self = expr.make_computed(sizing);
     }
   }
@@ -777,7 +781,7 @@ mod tests {
   #[test]
   fn negative_calc_keeps_value_sign_consistent() {
     let value = Length::from_css_str("calc(50% + 10px)").expect("parses");
-    let negated = -value;
+    let negated = -value.clone();
     let sizing = sizing();
 
     assert_eq!(negated.to_css_string(), "calc(-50% - 10px)");

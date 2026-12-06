@@ -1947,14 +1947,14 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       || (item.is_spanning_flexible_track(direction) && item.span_size(direction) > 1);
     let (main_length, min_length, overflow) = if is_for_columns {
       (
-        item_style.size.width,
-        item_style.min_size.width,
+        item_style.size.width.clone(),
+        item_style.min_size.width.clone(),
         item_style.overflow.x,
       )
     } else {
       (
-        item_style.size.height,
-        item_style.min_size.height,
+        item_style.size.height.clone(),
+        item_style.min_size.height.clone(),
         item_style.overflow.y,
       )
     };
@@ -1981,7 +1981,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
     if !min_length.is_auto() || !overflow.is_clip_or_visible() || special_spanning_criteria {
       if !is_for_columns {
-        return resolver.resolve_initial_min_block_length(min_length, None);
+        return resolver.resolve_initial_min_block_length(&min_length, None);
       }
 
       let subgrid_min_max_sizes = if item.is_subgrid() {
@@ -2012,7 +2012,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
           subgrid_min_max_sizes
             .unwrap_or_else(|| tree.min_max_sizes(item.node, &measure.space, size_type))
         },
-        min_length,
+        &min_length,
         None,
         None,
         FitContentMode::Normal,

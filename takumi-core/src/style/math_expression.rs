@@ -1,6 +1,5 @@
 //! CSS math functions, as Blink's `CSSMathExpressionNode` parses, simplifies and serializes them,
-//! and as its `ToCalcValue` computes them into a [`CalculationValue`]. A tree is
-//! [interned](super::interner), so a `Length` that names one stays `Copy`.
+//! and as its `ToCalcValue` computes them into a [`CalculationValue`].
 //! <https://drafts.csswg.org/css-values-4/#math>
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/css_math_expression_node.cc>
 
@@ -8,7 +7,7 @@ use std::{
   collections::HashMap,
   f64::consts::{E, PI},
   fmt::{self, Write},
-  sync::{LazyLock, RwLock},
+  sync::Arc,
 };
 
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
@@ -18,10 +17,9 @@ use crate::{
   style::{
     Length, ParseMode, ParseResult, SizingContext, ToCss,
     calculation::{CalculationNode, CalculationValue, PixelsAndPercent},
-    interner::{self, Interner},
     math_functions::{
-      Precision, Rounding, Step, Trigonometric, clamp_length, clamp_to_f32, hypot_step, log, pow,
-      rad_to_deg, sign,
+      Precision, Rounding, Step, Trigonometric, clamp_length, clamp_to_f32,
+      equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg, sign,
     },
     number::NumericLiteral,
     parse_nested_block,
@@ -39,13 +37,22 @@ const PX_PER_Q: f64 = PX_PER_MM / 4.0;
 const PX_PER_PT: f64 = PX_PER_IN / 72.0;
 const PX_PER_PC: f64 = PX_PER_IN / 6.0;
 
-/// A math expression, by its index among the interned trees, Blink's `CSSMathFunctionValue`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A math expression, Blink's `CSSMathFunctionValue`, sharing its tree as Blink's garbage-collected
+/// value does.
+#[derive(Debug, Clone)]
 pub struct MathExpr {
-  index: u32,
+  node: Arc<Node>,
   /// Blink's `AllowsNegativePercentageReference`: a percentage may resolve against a negative
   /// basis, as `background-position` has it, so `min(10%, 20%)` stays a function.
   allows_negative_percentage_reference: bool,
+}
+
+impl PartialEq for MathExpr {
+  /// Blink's `CSSMathFunctionValue::Equals`: the same tree, or one equal node by node.
+  fn eq(&self, other: &Self) -> bool {
+    (Arc::ptr_eq(&self.node, &other.node) || self.node == other.node)
+      && self.allows_negative_percentage_reference == other.allows_negative_percentage_reference
+  }
 }
 
 /// The unit of a numeric literal, Blink's `CSSPrimitiveValue::UnitType` among the units a math
@@ -740,10 +747,17 @@ enum Node {
 }
 
 /// A number in a unit.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 struct Literal {
   value: f64,
   unit: Unit,
+}
+
+impl PartialEq for Literal {
+  /// Blink's `CSSNumericLiteralValue::Equals`.
+  fn eq(&self, other: &Self) -> bool {
+    self.unit == other.unit && equals_preserving_zero_sign(self.value, other.value)
+  }
 }
 
 /// A keyword a math expression takes.
@@ -756,7 +770,7 @@ enum Keyword {
 }
 
 /// An operator and its operands.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct Operation {
   operator: Operator,
   operands: Vec<Node>,
@@ -769,6 +783,13 @@ struct Operation {
   /// Blink's `has_nested_intermediate_result_`: the operation, or an arithmetic operand, has a
   /// type no property takes, so its terms do not combine.
   has_nested_intermediate: bool,
+}
+
+impl PartialEq for Operation {
+  /// Blink's `CSSMathExpressionOperation::operator==`.
+  fn eq(&self, other: &Self) -> bool {
+    self.operator == other.operator && self.operands == other.operands
+  }
 }
 
 impl Literal {
@@ -983,13 +1004,6 @@ impl Node {
     self
       .as_operation()
       .is_some_and(|operation| operation.operator.is_math_function())
-  }
-
-  /// How many nodes the tree has.
-  fn size(&self) -> usize {
-    1 + self.as_operation().map_or(0, |operation| {
-      operation.operands.iter().map(Self::size).sum()
-    })
   }
 
   /// `left operator right` as an expression parses it: simplified, then its terms combined.
@@ -2480,71 +2494,55 @@ pub(crate) enum ColorMathKind {
   Angle,
 }
 
-static TREES: LazyLock<RwLock<Interner<Node>>> = LazyLock::new(RwLock::default);
-
 impl MathExpr {
-  fn intern(node: Node) -> Option<Self> {
-    let size = node.size();
-
-    // A tree past the limit would take long to serialize as a key, so it stops first.
-    if size > interner::MAX_PARTS {
-      return None;
-    }
-
-    // The key holds each number exactly, which its CSS rounds.
-    let key = format!("{node:?}");
-
-    interner::intern(&TREES, key, node, size).map(|index| Self {
-      index,
+  fn new(node: Node) -> Self {
+    Self {
+      node: Arc::new(node),
       allows_negative_percentage_reference: false,
-    })
-  }
-
-  fn with<R>(self, read: impl FnOnce(&Node) -> R) -> R {
-    interner::with(&TREES, self.index, read)
+    }
   }
 
   /// Whether the tree is a length without a percentage, Blink's `kCalcLength`.
-  pub(crate) fn is_length(self) -> bool {
-    self.with(|node| node.category() == Category::Length)
+  pub(crate) fn is_length(&self) -> bool {
+    self.node.category() == Category::Length
   }
 
   /// Whether a percentage takes part, Blink's `HasPercentage`.
-  pub(crate) fn has_percent(self) -> bool {
-    self.with(Node::has_percentage)
+  pub(crate) fn has_percent(&self) -> bool {
+    self.node.has_percentage()
   }
 
   /// Blink's `IsNumericLiteral`: the tree is one number, angle or percentage.
-  pub(crate) fn is_literal(self) -> bool {
-    self.with(|node| matches!(node, Node::Literal(_)))
+  pub(crate) fn is_literal(&self) -> bool {
+    matches!(*self.node, Node::Literal(_))
   }
 
   /// The index of the channel keyword the tree is alone, which Blink's `ToChannelValue` looks up
   /// as it looks up the bare keyword.
-  pub(crate) fn channel_keyword(self) -> Option<usize> {
-    self.with(|node| match node {
-      Node::Keyword(Keyword::Channel(index, _)) => Some(*index),
+  pub(crate) fn channel_keyword(&self) -> Option<usize> {
+    match *self.node {
+      Node::Keyword(Keyword::Channel(index, _)) => Some(index),
       _ => None,
-    })
+    }
   }
 
   /// What a colour argument without channel keywords computes to, in double precision as
   /// Blink's `CSSMathExpressionNode::ComputeNumber`: degrees for an angle, and percent for a
   /// percentage.
-  pub(crate) fn compute_color_argument(self) -> f64 {
-    self.with(|node| {
-      node
-        .compute(Lengths::Absolute, &|_| None)
-        .unwrap_or(f64::NAN)
-    })
+  pub(crate) fn compute_color_argument(&self) -> f64 {
+    self
+      .node
+      .compute(Lengths::Absolute, &|_| None)
+      .unwrap_or(f64::NAN)
   }
 
   /// Blink's `CalculationValue::Evaluate` of a relative colour's channel, in single precision:
   /// each channel keyword the origin's value in `keywords`, 0 when it is missing, and a
   /// percentage of `max`.
-  pub(crate) fn evaluate_channel(self, keywords: [Option<f32>; 4], max: f32) -> f32 {
+  pub(crate) fn evaluate_channel(&self, keywords: [Option<f32>; 4], max: f32) -> f32 {
     self
-      .with(|node| node.to_calc_value(Lengths::Absolute, false))
+      .node
+      .to_calc_value(Lengths::Absolute, false)
       .map_or(0.0, |calculation| {
         calculation.evaluate_value(max, &keywords)
       })
@@ -2553,30 +2551,26 @@ impl MathExpr {
   /// The length layout resolves against `sizing`, Blink's `ConvertToLength`: device px without a
   /// percentage, a fraction of the basis for a percentage alone, and a computed calculation
   /// otherwise.
-  pub(crate) fn to_layout_length(self, sizing: &SizingContext) -> LayoutLength {
+  pub(crate) fn to_layout_length(&self, sizing: &SizingContext) -> LayoutLength {
     match self.convert(Lengths::Device(sizing)) {
       Converted::Fixed(px) => LayoutLength::Fixed(px),
       Converted::Percent(percent) => LayoutLength::Percent(percent / 100.0),
-      Converted::Calculated(node) => {
-        CalculationValue::new(node).map_or(LayoutLength::Auto, LayoutLength::Calculated)
-      }
+      Converted::Calculated(node) => LayoutLength::Calculated(CalculationValue::new(node)),
     }
   }
 
   /// The computed length against `sizing`, as [`Self::to_layout_length`] in CSS px.
-  pub(crate) fn make_computed(self, sizing: &SizingContext) -> Length {
+  pub(crate) fn make_computed(&self, sizing: &SizingContext) -> Length {
     match self.convert(Lengths::Css(sizing)) {
       Converted::Fixed(px) => Length::Px(px),
       Converted::Percent(percent) => Length::Percentage(percent),
-      Converted::Calculated(node) => {
-        CalculationValue::new(node).map_or(Length::Auto, Length::Calculated)
-      }
+      Converted::Calculated(node) => Length::Calculated(CalculationValue::new(node)),
     }
   }
 
   /// The length in device px against `sizing`, a percentage taking `basis`, Blink's
   /// `FloatValueForLength` of its `ConvertToLength`.
-  pub(crate) fn to_px(self, sizing: &SizingContext, basis: f32) -> f32 {
+  pub(crate) fn to_px(&self, sizing: &SizingContext, basis: f32) -> f32 {
     match self.convert(Lengths::Device(sizing)) {
       Converted::Fixed(px) => px,
       Converted::Percent(percent) => basis * percent / 100.0,
@@ -2585,8 +2579,10 @@ impl MathExpr {
   }
 
   /// Blink's `CSSPrimitiveValue::ConvertToLength` of the math function.
-  fn convert(self, lengths: Lengths<'_>) -> Converted {
-    self.with(|node| match node.category() {
+  fn convert(&self, lengths: Lengths<'_>) -> Converted {
+    let node = &*self.node;
+
+    match node.category() {
       Category::Length => Converted::Fixed(clamp_length(
         node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32,
       )),
@@ -2600,7 +2596,7 @@ impl MathExpr {
             0.0,
           ))),
       ),
-    })
+    }
   }
 
   /// The expression with Blink's `SetAllowsNegativePercentageReference`.
@@ -2612,27 +2608,23 @@ impl MathExpr {
   }
 
   /// The length with its sign flipped, as `calc(-1 * (length))` parses.
-  pub(crate) fn negate(self) -> Length {
-    self
-      .with(|node| {
-        let mut nested = node.clone();
+  pub(crate) fn negate(&self) -> Length {
+    let mut nested = Node::clone(&self.node);
 
-        nested.set_nested();
-        Node::parsed(
-          Node::literal(-1.0, Unit::Integer),
-          nested,
-          Operator::Multiply,
-        )
-      })
-      .and_then(Self::intern)
-      .map_or(Length::Px(0.0), Length::Math)
+    nested.set_nested();
+    Node::parsed(
+      Node::literal(-1.0, Unit::Integer),
+      nested,
+      Operator::Multiply,
+    )
+    .map_or(Length::Px(0.0), |node| Length::Math(Self::new(node)))
   }
 
   /// A position `offset` from the far edge measured from the near one, as `calc(100% - offset)`
   /// parses.
   pub(crate) fn from_far_edge(offset: Length) -> Option<Length> {
     let mut offset = match offset {
-      Length::Math(expr) => expr.with(Node::clone),
+      Length::Math(expr) => Node::clone(&expr.node),
       length => {
         let (value, unit) = length_literal(length)?;
 
@@ -2646,8 +2638,7 @@ impl MathExpr {
       offset,
       Operator::Subtract,
     )
-    .and_then(Self::intern)
-    .map(Length::Math)
+    .map(|node| Length::Math(Self::new(node)))
   }
 }
 
@@ -2691,7 +2682,7 @@ fn length_literal(length: Length) -> Option<(f32, Unit)> {
 
 impl ToCss for MathExpr {
   fn to_css<W: Write>(&self, dest: &mut W) -> fmt::Result {
-    self.with(|node| node.write_function(dest))
+    self.node.write_function(dest)
   }
 }
 
@@ -2719,9 +2710,9 @@ pub(crate) fn parse_length<'i>(
   .parse(name, input)?;
 
   match node.category() {
-    Category::Length | Category::Percent | Category::LengthFunction => MathExpr::intern(node)
-      .map(Length::Math)
-      .ok_or_else(CssParseError::unexpected_token),
+    Category::Length | Category::Percent | Category::LengthFunction => {
+      Ok(Length::Math(MathExpr::new(node)))
+    }
     Category::Number if mode == ParseMode::SvgAttribute => Ok(Length::Px(
       node
         .compute(Lengths::Absolute, &|_| None)
@@ -2799,9 +2790,7 @@ pub(crate) fn parse_color_math<'i>(
     return Err(CssParseError::unexpected_token());
   }
 
-  MathExpr::intern(node)
-    .map(|expr| (expr, kind))
-    .ok_or_else(CssParseError::unexpected_token)
+  Ok((MathExpr::new(node), kind))
 }
 
 #[cfg(test)]
@@ -2872,19 +2861,15 @@ mod tests {
 
     assert!(!length.is_negative());
     assert_eq!(length.to_css_string(), "calc(-20px)");
-    assert!(Length::from_css_str("max(200px, 20%)").is_ok_and(Length::has_percentage));
+    assert!(Length::from_css_str("max(200px, 20%)").is_ok_and(|length| length.has_percentage()));
   }
 
-  /// A tree past the size limit does not intern, however shallow.
+  /// A function takes any number of arguments, as Chromium 158 does.
   #[test]
-  fn a_wide_tree_stops_at_the_size_limit() {
-    let wide = |terms: usize| format!("min({}, 20%)", vec!["1px"; terms].join(", "));
+  fn a_wide_tree_parses() {
+    let wide = format!("min({}, 20%)", vec!["1px"; 5_000].join(", "));
 
-    assert!(matches!(
-      Length::from_css_str(&wide(100)),
-      Ok(Length::Math(_))
-    ));
-    assert!(Length::from_css_str(&wide(5_000)).is_err());
+    assert!(matches!(Length::from_css_str(&wide), Ok(Length::Math(_))));
   }
 
   /// Each operation a chain of terms that do not combine adds a level, and Chromium stops one

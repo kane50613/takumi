@@ -22,10 +22,10 @@ pub enum Axis {
   Vertical,
 }
 
-impl<T: Copy> Sides<T> {
+impl<T> Sides<T> {
   /// Maps each side to a new value, passing its axis.
-  pub fn map_axis<R: Copy, F: Fn(T, Axis) -> R>(&self, func: F) -> Sides<R> {
-    let [top, right, bottom, left] = self.0;
+  pub fn map_axis<R, F: Fn(&T, Axis) -> R>(&self, func: F) -> Sides<R> {
+    let [top, right, bottom, left] = &self.0;
 
     Sides([
       func(top, Axis::Vertical),
@@ -106,12 +106,16 @@ impl<T: Animatable> Animatable for Sides<T> {
 impl Sides<Length> {
   /// Creates a new zeroable Sides.
   pub const fn zero() -> Self {
-    Self([Length::zero(); 4])
+    const ZERO: Length = Length::zero();
+
+    Self([ZERO; 4])
   }
 
   /// Creates a new autoable Sides.
   pub const fn auto() -> Self {
-    Self([Length::Auto; 4])
+    const AUTO: Length = Length::Auto;
+
+    Self([AUTO; 4])
   }
 }
 
@@ -149,7 +153,7 @@ mod tests {
   fn deserialize_css_single_value() {
     assert_eq!(
       Sides::<Length>::from_css_str("10px"),
-      Ok(Sides([Length::Px(10.0); 4]))
+      Ok(Sides([const { Length::Px(10.0) }; 4]))
     );
   }
 

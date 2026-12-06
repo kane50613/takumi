@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// A box-model length, its absolute and font-relative units resolved to device px.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) enum LayoutLength {
   #[default]
   Auto,
@@ -39,7 +39,7 @@ pub(crate) enum LayoutLength {
 
 impl LayoutLength {
   /// A `width` or `height`.
-  pub(crate) fn from_size(size: SizeValue, sizing: &SizingContext) -> Self {
+  pub(crate) fn from_size(size: &SizeValue, sizing: &SizingContext) -> Self {
     match size {
       SizeValue::Length(length) => length.to_layout_length(sizing),
       SizeValue::MinContent => Self::MinContent,
@@ -50,19 +50,19 @@ impl LayoutLength {
   }
 
   /// A `max-width` or `max-height`, `none` as `auto`.
-  pub(crate) fn from_max_size(size: MaxSize, sizing: &SizingContext) -> Self {
+  pub(crate) fn from_max_size(size: &MaxSize, sizing: &SizingContext) -> Self {
     match size {
       MaxSize::None => Self::Auto,
       MaxSize::Length(length) => length.to_layout_length(sizing),
     }
   }
 
-  pub(crate) fn is_auto(self) -> bool {
-    self == Self::Auto
+  pub(crate) fn is_auto(&self) -> bool {
+    *self == Self::Auto
   }
 
   /// Blink's `HasPercent`.
-  pub(crate) fn has_percent(self) -> bool {
+  pub(crate) fn has_percent(&self) -> bool {
     match self {
       Self::Percent(_) => true,
       Self::Calculated(value) => value.has_percent(),
@@ -71,25 +71,25 @@ impl LayoutLength {
   }
 
   /// Blink's `MayHavePercentDependence`: a percentage, or a `calc()` that may hold one.
-  pub(crate) fn may_have_percent_dependence(self) -> bool {
+  pub(crate) fn may_have_percent_dependence(&self) -> bool {
     matches!(self, Self::Percent(_) | Self::Calculated(_))
   }
 
   /// Blink's `HasPercentOrStretch`.
-  pub(crate) fn has_percent_or_stretch(self) -> bool {
-    self.has_percent() || self == Self::Stretch
+  pub(crate) fn has_percent_or_stretch(&self) -> bool {
+    self.has_percent() || *self == Self::Stretch
   }
 
   /// Blink's `HasContentOrIntrinsic`.
-  pub(crate) fn is_content_or_intrinsic(self) -> bool {
+  pub(crate) fn is_content_or_intrinsic(&self) -> bool {
     matches!(self, Self::MinContent | Self::MaxContent | Self::FitContent)
   }
 
   /// Blink's `ValueForLength`: a length or percentage against `basis`, `None` for a keyword or a
   /// percentage of an indefinite basis.
-  pub(crate) fn resolve(self, basis: Option<LayoutUnit>) -> Option<LayoutUnit> {
+  pub(crate) fn resolve(&self, basis: Option<LayoutUnit>) -> Option<LayoutUnit> {
     match self {
-      Self::Fixed(px) => Some(LayoutUnit::from_float(px)),
+      Self::Fixed(px) => Some(LayoutUnit::from_float(*px)),
       Self::Percent(percent) => {
         basis.map(|basis| LayoutUnit::from_float(basis.to_float() * percent))
       }
@@ -102,7 +102,7 @@ impl LayoutLength {
 
   /// Blink's `MinimumValueForLength`: as [`Self::resolve`], a keyword as zero and an indefinite
   /// basis as zero.
-  pub(crate) fn resolve_or_zero(self, basis: Option<LayoutUnit>) -> LayoutUnit {
+  pub(crate) fn resolve_or_zero(&self, basis: Option<LayoutUnit>) -> LayoutUnit {
     self
       .resolve(Some(basis.unwrap_or(LayoutUnit::ZERO)))
       .unwrap_or(LayoutUnit::ZERO)
@@ -263,8 +263,8 @@ impl LayoutStyle {
     sizing: &SizingContext,
     is_replaced: bool,
   ) -> Self {
-    let length = |length: Length| length.to_layout_length(sizing);
-    let gap = |gap: Gap| match gap {
+    let length = |length: &Length| length.to_layout_length(sizing);
+    let gap = |gap: &Gap| match gap {
       Gap::Normal => LayoutLength::Fixed(0.0),
       Gap::Length(gap) => length(gap),
     };
@@ -276,37 +276,37 @@ impl LayoutStyle {
       display: style.base_data.display,
       position: style.base_data.position,
       inset: Rect {
-        top: length(style.surround_data.top),
-        right: length(style.surround_data.right),
-        bottom: length(style.surround_data.bottom),
-        left: length(style.surround_data.left),
+        top: length(&style.surround_data.top),
+        right: length(&style.surround_data.right),
+        bottom: length(&style.surround_data.bottom),
+        left: length(&style.surround_data.left),
       },
       size: Size {
-        width: LayoutLength::from_size(box_data.width, sizing),
-        height: LayoutLength::from_size(box_data.height, sizing),
+        width: LayoutLength::from_size(&box_data.width, sizing),
+        height: LayoutLength::from_size(&box_data.height, sizing),
       },
       min_size: Size {
-        width: length(box_data.min_width),
-        height: length(box_data.min_height),
+        width: length(&box_data.min_width),
+        height: length(&box_data.min_height),
       },
       max_size: Size {
-        width: LayoutLength::from_max_size(box_data.max_width, sizing),
-        height: LayoutLength::from_max_size(box_data.max_height, sizing),
+        width: LayoutLength::from_max_size(&box_data.max_width, sizing),
+        height: LayoutLength::from_max_size(&box_data.max_height, sizing),
       },
       aspect_ratio: style.surround_data.aspect_ratio.into(),
       box_sizing: box_data.box_sizing,
       baseline_source: box_data.baseline_source,
       margin: Rect {
-        top: length(box_data.margin_top),
-        right: length(box_data.margin_right),
-        bottom: length(box_data.margin_bottom),
-        left: length(box_data.margin_left),
+        top: length(&box_data.margin_top),
+        right: length(&box_data.margin_right),
+        bottom: length(&box_data.margin_bottom),
+        left: length(&box_data.margin_left),
       },
       padding: Rect {
-        top: length(box_data.padding_top),
-        right: length(box_data.padding_right),
-        bottom: length(box_data.padding_bottom),
-        left: length(box_data.padding_left),
+        top: length(&box_data.padding_top),
+        right: length(&box_data.padding_right),
+        bottom: length(&box_data.padding_bottom),
+        left: length(&box_data.padding_left),
       },
       // Used widths are already zeroed for non-rendered styles in `make_computed`.
       border: Rect {
@@ -336,12 +336,12 @@ impl LayoutStyle {
       align_items: style.box_data.align_items,
       flex_grow: style.misc1_data.flex_grow.map_or(0.0, |grow| grow.0),
       flex_shrink: style.misc2_data.flex_shrink.map_or(1.0, |shrink| shrink.0),
-      flex_basis: match style.misc1_data.flex_basis.unwrap_or_default() {
+      flex_basis: match style.misc1_data.flex_basis.clone().unwrap_or_default() {
         FlexBasis::Content => LayoutLength::MaxContent,
-        FlexBasis::Size(size) => LayoutLength::from_size(size, sizing),
+        FlexBasis::Size(size) => LayoutLength::from_size(&size, sizing),
       },
-      row_gap: gap(style.misc3_data.row_gap),
-      column_gap: gap(style.misc1_data.column_gap),
+      row_gap: gap(&style.misc3_data.row_gap),
+      column_gap: gap(&style.misc1_data.column_gap),
       justify_items: style.misc_data.justify_items,
       grid_row_start: GridPosition::of(&style.misc2_data.grid_row_start),
       grid_row_end: GridPosition::of(&style.misc2_data.grid_row_end),

@@ -283,11 +283,11 @@ impl MediaFeature {
 
   fn new(name: &str, comparison: MediaFeatureComparison, value: MediaFeatureValue) -> Option<Self> {
     // A size feature takes a `<length>`, which neither `auto` nor a percentage is.
-    let length = match value {
-      MediaFeatureValue::Length(length) if length != Length::Auto && !length.has_percentage() => {
-        Some(length)
+    let length = match &value {
+      MediaFeatureValue::Length(length) if *length != Length::Auto && !length.has_percentage() => {
+        Some(length.clone())
       }
-      MediaFeatureValue::Number(number) => Some(Length::Px(number)),
+      MediaFeatureValue::Number(number) => Some(Length::Px(*number)),
       _ => None,
     };
 

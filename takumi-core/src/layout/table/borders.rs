@@ -71,10 +71,10 @@ impl BorderSource {
       box_data.border_left_style,
     ];
     let widths = [
-      box_data.border_top_width,
-      box_data.border_right_width,
-      box_data.border_bottom_width,
-      box_data.border_left_width,
+      box_data.border_top_width.clone(),
+      box_data.border_right_width.clone(),
+      box_data.border_bottom_width.clone(),
+      box_data.border_left_width.clone(),
     ];
 
     Self {

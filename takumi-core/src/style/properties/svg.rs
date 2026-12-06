@@ -695,7 +695,7 @@ impl_css_enum!(
 );
 
 /// Blink's `baseline-shift`: a length, or `sub`/`super`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BaselineShift {
   /// Raises the baseline by the length, lowers it when negative.
   Length(Length),

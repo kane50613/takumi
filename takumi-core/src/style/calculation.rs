@@ -1,19 +1,19 @@
 //! A computed math function, Blink's `CalculationValue` and the `CalculationExpressionNode` tree
-//! it holds when px and a percentage do not make it up. A tree is [interned](super::interner), so
-//! a computed `Length` that holds one stays `Copy`.
+//! it holds when px and a percentage do not make it up.
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/geometry/calculation_expression_node.cc>
 
 use std::{
   fmt::{self, Write},
   ops::{Add, Sub},
-  sync::{LazyLock, RwLock},
+  sync::Arc,
 };
 
 use crate::style::{
   ToCss,
-  interner::{self, Interner},
   math_expression::{Operator, write_calculation},
-  math_functions::{Trigonometric, hypot_step, log, pow, rad_to_deg, sign},
+  math_functions::{
+    Trigonometric, equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg, sign,
+  },
 };
 
 /// px and a percentage, Blink's `PixelsAndPercent`. A flag records each part a term wrote, so
@@ -56,11 +56,6 @@ impl PixelsAndPercent {
   }
 }
 
-/// Blink's `EqualsPreservingZeroSign`.
-fn equals_preserving_zero_sign(a: f32, b: f32) -> bool {
-  a == b && a.is_sign_negative() == b.is_sign_negative()
-}
-
 impl PartialEq for PixelsAndPercent {
   fn eq(&self, other: &Self) -> bool {
     equals_preserving_zero_sign(self.pixels, other.pixels)
@@ -97,13 +92,28 @@ impl Sub for PixelsAndPercent {
 }
 
 /// A node of a computed calculation, Blink's `CalculationExpressionNode`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) enum CalculationNode {
   Number(f32),
   PixelsAndPercent(PixelsAndPercent),
   /// A relative colour's channel: its index among the channels, alpha last, and its name.
   ColorChannel(usize, &'static str),
   Operation(Operator, Vec<CalculationNode>),
+}
+
+impl PartialEq for CalculationNode {
+  /// Blink's `CalculationExpressionNode::Equals`.
+  fn eq(&self, other: &Self) -> bool {
+    match (self, other) {
+      (Self::Number(a), Self::Number(b)) => equals_preserving_zero_sign(*a, *b),
+      (Self::PixelsAndPercent(a), Self::PixelsAndPercent(b)) => a == b,
+      (Self::ColorChannel(a, _), Self::ColorChannel(b, _)) => a == b,
+      (Self::Operation(a, a_children), Self::Operation(b, b_children)) => {
+        a == b && a_children == b_children
+      }
+      _ => false,
+    }
+  }
 }
 
 impl CalculationNode {
@@ -312,14 +322,6 @@ impl CalculationNode {
     }
   }
 
-  /// How many nodes the tree has.
-  fn size(&self) -> usize {
-    match self {
-      Self::Operation(_, children) => 1 + children.iter().map(Self::size).sum::<usize>(),
-      _ => 1,
-    }
-  }
-
   /// Blink's `CalculationValue::Evaluate` of the node: `basis` as 100%, NaN as 0, and the result
   /// within the float range.
   pub(crate) fn evaluate_value(&self, basis: f32, channels: &[Option<f32>]) -> f32 {
@@ -339,44 +341,37 @@ fn std_max(a: f32, b: f32) -> f32 {
   if a < b { b } else { a }
 }
 
-static CALCULATIONS: LazyLock<RwLock<Interner<CalculationNode>>> = LazyLock::new(RwLock::default);
-
 /// A computed math function, Blink's `CalculationValue`: px and a percentage, or a tree of
-/// operations that needs its basis to compute.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// operations that needs its basis to compute, shared as Blink's garbage-collected tree is.
+#[derive(Debug, Clone, PartialEq)]
 pub struct CalculationValue(Calculation);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Blink's `value_` and `expression_`, of which a value holds one.
+#[derive(Debug, Clone, PartialEq)]
 enum Calculation {
   PixelsAndPercent(PixelsAndPercent),
-  /// The index of an interned tree.
-  Expression(u32),
+  Expression(Arc<CalculationNode>),
 }
 
 impl CalculationValue {
-  /// Blink's `CalculationValue::CreateSimplified`, or `None` when the tree is too large to hold.
-  pub(crate) fn new(node: CalculationNode) -> Option<Self> {
-    if let CalculationNode::PixelsAndPercent(value) = node {
-      return Some(Self(Calculation::PixelsAndPercent(value)));
+  /// Blink's `CalculationValue::CreateSimplified`.
+  pub(crate) fn new(node: CalculationNode) -> Self {
+    match node {
+      CalculationNode::PixelsAndPercent(value) => Self(Calculation::PixelsAndPercent(value)),
+      node => Self(Calculation::Expression(Arc::new(node))),
     }
-
-    let size = node.size();
-    let key = format!("{node:?}");
-
-    interner::intern(&CALCULATIONS, key, node, size)
-      .map(|index| Self(Calculation::Expression(index)))
   }
 
   /// What `read` makes of the tree, Blink's `GetOrCreateExpression`.
-  fn with<R>(self, read: impl FnOnce(&CalculationNode) -> R) -> R {
-    match self.0 {
-      Calculation::PixelsAndPercent(value) => read(&CalculationNode::PixelsAndPercent(value)),
-      Calculation::Expression(index) => interner::with(&CALCULATIONS, index, read),
+  fn with<R>(&self, read: impl FnOnce(&CalculationNode) -> R) -> R {
+    match &self.0 {
+      Calculation::PixelsAndPercent(value) => read(&CalculationNode::PixelsAndPercent(*value)),
+      Calculation::Expression(node) => read(node),
     }
   }
 
   /// px and a percentage, when they make the value up.
-  pub(crate) fn pixels_and_percent(self) -> Option<PixelsAndPercent> {
+  pub(crate) fn pixels_and_percent(&self) -> Option<PixelsAndPercent> {
     match self.0 {
       Calculation::PixelsAndPercent(value) => Some(value),
       Calculation::Expression(_) => None,
@@ -384,44 +379,38 @@ impl CalculationValue {
   }
 
   /// Blink's `Evaluate`, `basis` as 100%.
-  pub(crate) fn evaluate(self, basis: f32) -> f32 {
+  pub(crate) fn evaluate(&self, basis: f32) -> f32 {
     self.with(|node| node.evaluate_value(basis, &[]))
   }
 
   /// [`Self::evaluate`] of [`Self::zoom`], without holding the zoomed tree.
-  pub(crate) fn evaluate_zoomed(self, basis: f32, factor: f64) -> f32 {
+  pub(crate) fn evaluate_zoomed(&self, basis: f32, factor: f64) -> f32 {
     self.with(|node| node.zoom(factor).evaluate_value(basis, &[]))
   }
 
   /// Blink's `HasPercent`.
-  pub(crate) fn has_percent(self) -> bool {
+  pub(crate) fn has_percent(&self) -> bool {
     self.with(CalculationNode::has_percent)
   }
 
   /// Blink's `Zoom`: px scaled by `factor`.
-  pub(crate) fn zoom(self, factor: f64) -> Self {
-    match self.0 {
+  pub(crate) fn zoom(&self, factor: f64) -> Self {
+    match &self.0 {
       Calculation::PixelsAndPercent(value) => {
         Self(Calculation::PixelsAndPercent(value.zoom(factor)))
       }
-      Calculation::Expression(_) => {
-        let zoomed = self.with(|node| node.zoom(factor));
-
-        Self::new(zoomed).unwrap_or(self)
-      }
+      Calculation::Expression(node) => Self::new(node.zoom(factor)),
     }
   }
 
   /// The value with its sign flipped, Blink's `CreateSimplified` of a product by -1.
-  pub(crate) fn negate(self) -> Self {
-    let negated = self.with(|node| {
+  pub(crate) fn negate(&self) -> Self {
+    Self::new(self.with(|node| {
       CalculationNode::simplified(
         vec![node.clone(), CalculationNode::Number(-1.0)],
         Operator::Multiply,
       )
-    });
-
-    Self::new(negated).unwrap_or(self)
+    }))
   }
 }
 

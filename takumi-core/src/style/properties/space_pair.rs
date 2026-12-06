@@ -36,11 +36,11 @@ impl<'i, T: Clone + FromCss<'i>> FromCss<'i> for SpacePair<T> {
   const VALID_TOKENS: &'static [&'static str] = T::VALID_TOKENS;
 }
 
-impl<T: Copy> SpacePair<T> {
+impl<T: Clone> SpacePair<T> {
   /// Create a new [`SpacePair`] from a single value.
   #[inline]
-  pub const fn from_single(value: T) -> Self {
-    Self::from_pair(value, value)
+  pub fn from_single(value: T) -> Self {
+    Self::from_pair(value.clone(), value)
   }
 }
 

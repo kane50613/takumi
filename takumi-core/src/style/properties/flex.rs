@@ -13,7 +13,7 @@ use crate::style::{
 };
 
 /// Represents a `flex-basis` value: `content` or a sizing value.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum FlexBasis {
   /// `content`: size the item from its content, ignoring its main size property.
@@ -254,7 +254,7 @@ impl ToCss for FlexLineCount {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 /// Represents a flex shorthand property for flex-grow, flex-shrink, and flex-basis.
 pub struct Flex {
   /// The flex-grow value.

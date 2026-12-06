@@ -158,7 +158,7 @@ fn an_invalid_unitless_length_drops_the_whole_declaration() {
   let margins = computed_from_text("margin-inline: 1px 2px; margin-inline: 10px 20").box_data;
 
   assert_eq!(
-    (margins.margin_left, margins.margin_right),
+    (margins.margin_left.clone(), margins.margin_right.clone()),
     (Length::Px(1.0), Length::Px(2.0))
   );
 }
@@ -1375,7 +1375,7 @@ fn test_inherited_em_text_lengths_are_computed_once() {
     .to_px(&child_sizing, child_sizing.font_size);
   assert_eq!(inherited_letter_spacing, 32.0);
 
-  let inherited_line_height = match child_with_own_font_size.inherited_data.line_height {
+  let inherited_line_height = match &child_with_own_font_size.inherited_data.line_height {
     LineHeight::Length(length) => length.to_px(&child_sizing, child_sizing.font_size),
     _ => 0.0,
   };
@@ -2034,6 +2034,7 @@ fn font_size_rejects_a_negative_length_and_auto() {
       .inherit(&ComputedStyle::default())
       .inherited_data
       .font_size
+      .clone()
   };
   let twenty = FontSize::from(Length::Px(20.0));
 
@@ -2059,6 +2060,7 @@ fn line_height_rejects_a_negative_value() {
       .inherit(&ComputedStyle::default())
       .inherited_data
       .line_height
+      .clone()
   };
 
   for css in [

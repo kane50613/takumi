@@ -170,7 +170,7 @@ pub(crate) fn resolve_inline_auto_margins(
 ) {
   let used_space = inline_size + margins.inline_sum();
   let available_space = available_inline_size - used_space;
-  let (start, end) = container_direction.inline_sides(style.margin.left, style.margin.right);
+  let (start, end) = container_direction.inline_sides(&style.margin.left, &style.margin.right);
 
   match (start.is_auto(), end.is_auto()) {
     (true, true) => {
@@ -195,6 +195,7 @@ pub(crate) fn margins_for(
   LogicalBoxStrut::from_physical(
     style
       .margin
+      .clone()
       .map(|margin| margin.resolve_or_zero(percentage_inline_size)),
     direction,
   )
@@ -209,7 +210,7 @@ pub(crate) fn borders(style: &LayoutStyle) -> LogicalBoxStrut {
 /// indefinite. A `calc()` that comes out negative is clamped to zero.
 pub(crate) fn padding(space: &ConstraintSpace, style: &LayoutStyle) -> LogicalBoxStrut {
   LogicalBoxStrut::from_physical(
-    style.padding.map(|padding| {
+    style.padding.clone().map(|padding| {
       padding
         .resolve_or_zero(space.percentage_resolution_inline_size)
         .max(LayoutUnit::ZERO)
@@ -250,8 +251,8 @@ impl<'a> LengthResolver<'a> {
   pub(crate) fn resolve_inline_length(
     &self,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
-    original_length: LayoutLength,
-    auto_length: Option<LayoutLength>,
+    original_length: &LayoutLength,
+    auto_length: Option<&LayoutLength>,
     length_type: LengthType,
     fit_content_mode: FitContentMode,
     override_available_size: Option<LayoutUnit>,
@@ -319,8 +320,8 @@ impl<'a> LengthResolver<'a> {
   pub(crate) fn resolve_min_inline_length(
     &self,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
-    length: LayoutLength,
-    auto_length: Option<LayoutLength>,
+    length: &LayoutLength,
+    auto_length: Option<&LayoutLength>,
     override_available_size: Option<LayoutUnit>,
     fit_content_mode: FitContentMode,
   ) -> LayoutUnit {
@@ -340,7 +341,7 @@ impl<'a> LengthResolver<'a> {
   pub(crate) fn resolve_max_inline_length(
     &self,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
-    length: LayoutLength,
+    length: &LayoutLength,
     override_available_size: Option<LayoutUnit>,
     fit_content_mode: FitContentMode,
   ) -> LayoutUnit {
@@ -360,8 +361,8 @@ impl<'a> LengthResolver<'a> {
   pub(crate) fn resolve_main_inline_length(
     &self,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
-    length: LayoutLength,
-    auto_length: Option<LayoutLength>,
+    length: &LayoutLength,
+    auto_length: Option<&LayoutLength>,
     override_available_size: Option<LayoutUnit>,
   ) -> Option<LayoutUnit> {
     self.resolve_inline_length(
@@ -377,8 +378,8 @@ impl<'a> LengthResolver<'a> {
   /// Blink's `ResolveBlockLengthInternal`.
   pub(crate) fn resolve_block_length(
     &self,
-    original_length: LayoutLength,
-    auto_length: Option<LayoutLength>,
+    original_length: &LayoutLength,
+    auto_length: Option<&LayoutLength>,
     length_type: LengthType,
     override_available_size: Option<LayoutUnit>,
     override_percentage_resolution_size: Option<Option<LayoutUnit>>,
@@ -445,13 +446,13 @@ impl<'a> LengthResolver<'a> {
   /// Blink's `ResolveInitialMinBlockLength`.
   pub(crate) fn resolve_initial_min_block_length(
     &self,
-    length: LayoutLength,
+    length: &LayoutLength,
     override_available_size: Option<LayoutUnit>,
   ) -> LayoutUnit {
     self
       .resolve_block_length(
         length,
-        Some(LayoutLength::Auto),
+        Some(&LayoutLength::Auto),
         LengthType::Min,
         override_available_size,
         None,
@@ -464,8 +465,8 @@ impl<'a> LengthResolver<'a> {
   pub(crate) fn resolve_min_block_length(
     &self,
     block_size: &mut BlockSizeFn<'_>,
-    length: LayoutLength,
-    auto_length: Option<LayoutLength>,
+    length: &LayoutLength,
+    auto_length: Option<&LayoutLength>,
     override_available_size: Option<LayoutUnit>,
     override_percentage_resolution_size: Option<Option<LayoutUnit>>,
   ) -> LayoutUnit {
@@ -484,13 +485,13 @@ impl<'a> LengthResolver<'a> {
   /// Blink's `ResolveInitialMaxBlockLength`.
   pub(crate) fn resolve_initial_max_block_length(
     &self,
-    length: LayoutLength,
+    length: &LayoutLength,
     override_available_size: Option<LayoutUnit>,
   ) -> LayoutUnit {
     self
       .resolve_block_length(
         length,
-        Some(LayoutLength::Auto),
+        Some(&LayoutLength::Auto),
         LengthType::Max,
         override_available_size,
         None,
@@ -502,7 +503,7 @@ impl<'a> LengthResolver<'a> {
   /// Blink's `ResolveMaxBlockLength`.
   pub(crate) fn resolve_max_block_length(
     &self,
-    length: LayoutLength,
+    length: &LayoutLength,
     block_size: &mut BlockSizeFn<'_>,
     override_available_size: Option<LayoutUnit>,
     override_percentage_resolution_size: Option<Option<LayoutUnit>>,
@@ -510,7 +511,7 @@ impl<'a> LengthResolver<'a> {
     self
       .resolve_block_length(
         length,
-        Some(LayoutLength::Auto),
+        Some(&LayoutLength::Auto),
         LengthType::Max,
         override_available_size,
         override_percentage_resolution_size,
@@ -522,8 +523,8 @@ impl<'a> LengthResolver<'a> {
   /// Blink's `ResolveMainBlockLength`.
   pub(crate) fn resolve_main_block_length(
     &self,
-    length: LayoutLength,
-    auto_length: Option<LayoutLength>,
+    length: &LayoutLength,
+    auto_length: Option<&LayoutLength>,
     block_size: &mut BlockSizeFn<'_>,
     override_available_size: Option<LayoutUnit>,
   ) -> Option<LayoutUnit> {
@@ -544,9 +545,9 @@ impl<'a> LengthResolver<'a> {
   ) -> MinMaxSizes {
     let mut sizes = MinMaxSizes {
       min_size: self
-        .resolve_initial_min_block_length(self.style.min_size.height, override_available_size),
+        .resolve_initial_min_block_length(&self.style.min_size.height, override_available_size),
       max_size: self
-        .resolve_initial_max_block_length(self.style.max_size.height, override_available_size),
+        .resolve_initial_max_block_length(&self.style.max_size.height, override_available_size),
     };
 
     sizes.max_size = sizes.max_size.max(sizes.min_size);
@@ -556,20 +557,20 @@ impl<'a> LengthResolver<'a> {
   /// Blink's `ComputeMinMaxBlockSizes`.
   pub(crate) fn min_max_block_sizes(
     &self,
-    auto_min_length: Option<LayoutLength>,
+    auto_min_length: Option<&LayoutLength>,
     block_size: &mut BlockSizeFn<'_>,
     override_available_size: Option<LayoutUnit>,
   ) -> MinMaxSizes {
     let mut sizes = MinMaxSizes {
       min_size: self.resolve_min_block_length(
         block_size,
-        self.style.min_size.height,
+        &self.style.min_size.height,
         auto_min_length,
         override_available_size,
         None,
       ),
       max_size: self.resolve_max_block_length(
-        self.style.max_size.height,
+        &self.style.max_size.height,
         block_size,
         override_available_size,
         None,
@@ -598,7 +599,7 @@ impl<'a> LengthResolver<'a> {
   /// Blink's `ComputeMinMaxInlineSizes`.
   pub(crate) fn min_max_inline_sizes(
     &self,
-    auto_min_length: Option<LayoutLength>,
+    auto_min_length: Option<&LayoutLength>,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
     transfers_sizes: bool,
     fit_content_mode: FitContentMode,
@@ -608,14 +609,14 @@ impl<'a> LengthResolver<'a> {
     let mut sizes = MinMaxSizes {
       min_size: self.resolve_min_inline_length(
         min_max_sizes,
-        style.min_size.width,
+        &style.min_size.width,
         auto_min_length,
         override_available_size,
         fit_content_mode,
       ),
       max_size: self.resolve_max_inline_length(
         min_max_sizes,
-        style.max_size.width,
+        &style.max_size.width,
         override_available_size,
         fit_content_mode,
       ),
@@ -658,7 +659,7 @@ impl<'a> LengthResolver<'a> {
     min_max_sizes: &mut MinMaxSizesFn<'_>,
   ) -> LayoutUnit {
     let style = self.style;
-    let width = style.size.width;
+    let width = &style.size.width;
     let may_apply_aspect_ratio = style.aspect_ratio.is_some()
       && !(style.size.height.is_auto()
         && self.space.block_auto_behavior != AutoSizeBehavior::StretchExplicit)
@@ -679,9 +680,9 @@ impl<'a> LengthResolver<'a> {
       && may_apply_aspect_ratio
       && (width.is_content_or_intrinsic()
         || (width.is_auto() && auto_length.is_content_or_intrinsic()));
-    let extent = self.resolve_main_inline_length(min_max_sizes, width, Some(auto_length), None);
+    let extent = self.resolve_main_inline_length(min_max_sizes, width, Some(&auto_length), None);
     let min_max = self.min_max_inline_sizes(
-      applies_automatic_min_size.then_some(LayoutLength::MinIntrinsic),
+      applies_automatic_min_size.then_some(&LayoutLength::MinIntrinsic),
       min_max_sizes,
       true,
       FitContentMode::Normal,
@@ -711,7 +712,7 @@ impl<'a> LengthResolver<'a> {
     override_available_size: Option<LayoutUnit>,
   ) -> Option<LayoutUnit> {
     let style = self.style;
-    let height = style.size.height;
+    let height = &style.size.height;
     let may_apply_aspect_ratio = style.aspect_ratio.is_some() && inline_size.is_some();
     let auto_length = if self.space.available_block_size.is_none() {
       LayoutLength::FitContent
@@ -743,12 +744,12 @@ impl<'a> LengthResolver<'a> {
     };
     let extent = self.resolve_main_block_length(
       height,
-      Some(auto_length),
+      Some(&auto_length),
       &mut block_size,
       override_available_size,
     )?;
     let mut min_max = self.min_max_block_sizes(
-      applies_automatic_min_size.then_some(LayoutLength::MinIntrinsic),
+      applies_automatic_min_size.then_some(&LayoutLength::MinIntrinsic),
       &mut block_size,
       override_available_size,
     );
@@ -878,13 +879,13 @@ impl<'a> LengthResolver<'a> {
       let mut sizes = MinMaxSizes {
         min_size: self.resolve_min_block_length(
           &mut block_size_fn,
-          style.min_size.height,
+          &style.min_size.height,
           None,
           None,
           None,
         ),
         max_size: self.resolve_max_block_length(
-          style.max_size.height,
+          &style.max_size.height,
           &mut block_size_fn,
           None,
           None,
@@ -904,8 +905,8 @@ impl<'a> LengthResolver<'a> {
 
         replaced_block = self
           .resolve_main_block_length(
-            style.size.height,
-            Some(auto_block_length),
+            &style.size.height,
+            Some(&auto_block_length),
             &mut block_size_fn,
             None,
           )
@@ -958,14 +959,14 @@ impl<'a> LengthResolver<'a> {
       let mut sizes = MinMaxSizes {
         min_size: self.resolve_min_inline_length(
           &mut min_max_sizes_fn,
-          style.min_size.width,
+          &style.min_size.width,
           None,
           None,
           FitContentMode::Normal,
         ),
         max_size: self.resolve_max_inline_length(
           &mut min_max_sizes_fn,
-          style.max_size.width,
+          &style.max_size.width,
           None,
           FitContentMode::Normal,
         ),
@@ -985,8 +986,8 @@ impl<'a> LengthResolver<'a> {
         replaced_inline = self
           .resolve_main_inline_length(
             &mut min_max_sizes_fn,
-            style.size.width,
-            Some(auto_length),
+            &style.size.width,
+            Some(&auto_length),
             None,
           )
           .filter(|size| *size >= LayoutUnit::ZERO)
@@ -1081,8 +1082,8 @@ impl<'a> LengthResolver<'a> {
     };
     let extent = self.resolve_main_inline_length(
       &mut sizes_fn,
-      style.size.width,
-      Some(LayoutLength::FitContent),
+      &style.size.width,
+      Some(&LayoutLength::FitContent),
       None,
     );
     let mut sizes = match extent {
@@ -1099,7 +1100,7 @@ impl<'a> LengthResolver<'a> {
       || style.max_size.width == LayoutLength::FitContent
     {
       let mut clamp =
-        |mode| self.min_max_inline_sizes(auto_min_length, &mut sizes_fn, true, mode, None);
+        |mode| self.min_max_inline_sizes(auto_min_length.as_ref(), &mut sizes_fn, true, mode, None);
       let min_sizes = clamp(FitContentMode::MinContribution);
       let max_sizes = clamp(FitContentMode::MaxContribution);
 
@@ -1107,7 +1108,7 @@ impl<'a> LengthResolver<'a> {
       sizes.max_size = max_sizes.clamp_size_to_min_and_max(sizes.max_size);
     } else {
       let min_max_sizes = self.min_max_inline_sizes(
-        auto_min_length,
+        auto_min_length.as_ref(),
         &mut sizes_fn,
         true,
         FitContentMode::Normal,
@@ -1138,7 +1139,7 @@ impl<'a> LengthResolver<'a> {
 
       sizes.min_size = self.resolve_min_inline_length(
         &mut |_| MinMaxSizesResult::new(MinMaxSizes::both(border_padding), false),
-        style.min_size.width,
+        &style.min_size.width,
         None,
         None,
         FitContentMode::Normal,

@@ -340,8 +340,8 @@ impl ConicGradient {
   /// The centre in a `width` × `height` box.
   pub fn resolve_center(&self, width: f32, height: f32, sizing: &SizingContext) -> (f32, f32) {
     (
-      Length::from(self.center.0.x).to_px(sizing, width),
-      Length::from(self.center.0.y).to_px(sizing, height),
+      Length::from(self.center.0.x.clone()).to_px(sizing, width),
+      Length::from(self.center.0.y.clone()).to_px(sizing, height),
     )
   }
 

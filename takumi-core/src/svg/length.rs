@@ -32,7 +32,7 @@ impl SvgLengthContext {
   }
 
   /// `length` in user units, with `em` and `rem` read from `sizing` at a device pixel ratio of one.
-  pub(super) fn resolve(self, length: Length, axis: LengthAxis, sizing: &SizingContext) -> f32 {
+  pub(super) fn resolve(self, length: &Length, axis: LengthAxis, sizing: &SizingContext) -> f32 {
     let base = match axis {
       LengthAxis::X => self.width,
       LengthAxis::Y => self.height,
@@ -46,7 +46,7 @@ impl SvgLengthContext {
   }
 
   /// `length` in the fractions of a bounding box, where a percentage is a hundredth.
-  pub(super) fn resolve_in_bounding_box(length: Length, sizing: &SizingContext) -> f32 {
+  pub(super) fn resolve_in_bounding_box(length: &Length, sizing: &SizingContext) -> f32 {
     match length {
       Length::Percentage(percent) => percent / 100.0,
       length => length.to_px(sizing, 0.0),

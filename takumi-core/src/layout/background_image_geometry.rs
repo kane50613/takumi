@@ -22,11 +22,11 @@ use crate::{
 };
 
 /// The value for one layer: CSS cycles the shorter list over the layers.
-fn cycled<T: Copy + Default>(values: &[T], index: usize) -> T {
+fn cycled<T: Clone + Default>(values: &[T], index: usize) -> T {
   if values.is_empty() {
     return T::default();
   }
-  values[index % values.len()]
+  values[index % values.len()].clone()
 }
 
 /// One `background-image` or `mask-image` layer, resolved.
@@ -177,26 +177,26 @@ struct FillLayer {
 impl FillLayer {
   /// Blink's `PositionX` as a length.
   fn position_x(&self) -> Length {
-    position_length(self.position.0.x)
+    position_length(&self.position.0.x)
   }
 
   /// Blink's `PositionY` as a length.
   fn position_y(&self) -> Length {
-    position_length(self.position.0.y)
+    position_length(&self.position.0.y)
   }
 
   /// Blink's `SizeLength`, `auto` on both axes for `cover` and `contain`.
   fn size_length(&self) -> (Length, Length) {
-    match self.size {
-      BackgroundSize::Explicit { width, height } => (width, height),
+    match &self.size {
+      BackgroundSize::Explicit { width, height } => (width.clone(), height.clone()),
       BackgroundSize::Cover | BackgroundSize::Contain => (Length::Auto, Length::Auto),
     }
   }
 }
 
 /// A position component as the length Blink stores, keywords as the percentages they compute to.
-fn position_length(component: PositionComponent) -> Length {
-  match Length::from(component) {
+fn position_length(component: &PositionComponent) -> Length {
+  match Length::from(component.clone()) {
     Length::Auto => Length::Percentage(50.0),
     length => length,
   }
@@ -646,21 +646,21 @@ impl BackgroundImageGeometry {
       unsnapped_positioning_area_size
     };
 
-    match fill_layer.size {
+    match &fill_layer.size {
       BackgroundSize::Explicit {
         width: layer_width,
         height: layer_height,
       } => {
         self.tile_size = positioning_area_size;
 
-        if layer_width != Length::Auto {
+        if *layer_width != Length::Auto {
           self.tile_size.width = layer_width.value_for(sizing, positioning_area_size.width);
         }
-        if layer_height != Length::Auto {
+        if *layer_height != Length::Auto {
           self.tile_size.height = layer_height.value_for(sizing, positioning_area_size.height);
         }
 
-        match (layer_width == Length::Auto, layer_height == Length::Auto) {
+        match (*layer_width == Length::Auto, *layer_height == Length::Auto) {
           (true, false) => {
             self.tile_size.width = if !image_aspect_ratio.is_empty() {
               resolve_clamped_width_for_ratio(self.tile_size.height, image_aspect_ratio)
@@ -1130,8 +1130,8 @@ mod tests {
         natural,
         bitmap_size: None,
       },
-      size: BackgroundSizes::from_css_str(size).unwrap()[0],
-      position: PositionValues::from_css_str(position).unwrap()[0],
+      size: BackgroundSizes::from_css_str(size).unwrap()[0].clone(),
+      position: PositionValues::from_css_str(position).unwrap()[0].clone(),
       repeat: BackgroundRepeats::from_css_str(repeat).unwrap()[0],
       clip: FillBox::Border,
       origin: FillBox::Padding,

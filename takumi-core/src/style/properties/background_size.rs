@@ -9,7 +9,7 @@ use crate::style::{
 };
 
 /// Parsed `background-size` for one layer.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum BackgroundSize {
   /// Scale the image to cover the container (may crop).
@@ -93,7 +93,7 @@ impl Animatable for BackgroundSize {
     sizing: &SizingContext,
     current_color: AbsoluteColor,
   ) {
-    *self = match (*from, *to) {
+    *self = match (from.clone(), to.clone()) {
       (
         BackgroundSize::Explicit {
           width: from_width,

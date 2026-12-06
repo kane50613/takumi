@@ -728,7 +728,7 @@ impl TextTree {
     };
     let text_length = layout
       .length_attribute(styled.index, "textLength")
-      .map(|length| layout.px(styled, scope, length, LengthAxis::X))
+      .map(|length| layout.px(styled, scope, &length, LengthAxis::X))
       .filter(|length| *length >= 0.0);
 
     Some(Rc::new(SpanStyle {
@@ -821,7 +821,7 @@ impl<'a> SvgLayout<'a> {
     let start_offset = match self.length_attribute(text_path.index, "startOffset") {
       // A percentage is a distance along the whole path.
       Some(Length::Percentage(percent)) => (path.length() * f64::from(percent) / 100.0) as f32,
-      Some(length) => self.px(text_path, scope, length, LengthAxis::X),
+      Some(length) => self.px(text_path, scope, &length, LengthAxis::X),
       None => 0.0,
     };
 

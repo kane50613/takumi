@@ -370,7 +370,7 @@ impl DataType {
           return None;
         }
 
-        Some(length_item(length, percentage, sizing).unwrap_or_else(|| specified(input)))
+        Some(length_item(&length, percentage, sizing).unwrap_or_else(|| specified(input)))
       }
       Self::Number => number(input).map(Item::Number),
       Self::Integer => match input.try_parse(Parser::expect_integer) {
@@ -511,7 +511,7 @@ fn is_length(length: &Length, percentage: bool) -> bool {
 
 /// `length` in CSS px, with any percentage kept beside it, or `None` without a `sizing` it
 /// resolves against.
-fn length_item(length: Length, percentage: bool, sizing: Option<&SizingContext>) -> Option<Item> {
+fn length_item(length: &Length, percentage: bool, sizing: Option<&SizingContext>) -> Option<Item> {
   let sizing = sizing?;
 
   // Blink's `ConvertToLength` against unzoomed sizes, a math function's units but the percentage
@@ -534,7 +534,7 @@ fn length_item(length: Length, percentage: bool, sizing: Option<&SizingContext>)
       has_explicit_pixels: false,
       has_explicit_percent: true,
     })),
-    Length::Calculated(value) if percentage => Some(match value.pixels_and_percent() {
+    Length::Calculated(ref value) if percentage => Some(match value.pixels_and_percent() {
       Some(value) => Item::LengthPercentage(value),
       None => Item::Specified(computed.to_css_string()),
     }),

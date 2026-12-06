@@ -2242,10 +2242,10 @@ define_style! {
     },
     mask: Backgrounds => [MaskImage, MaskPosition, MaskSize, MaskRepeat] |value, target| {
       target.push(StyleDeclaration::mask_position(
-        value.iter().map(|background| background.position).collect(),
+        value.iter().map(|background| background.position.clone()).collect(),
       ));
       target.push(StyleDeclaration::mask_size(
-        value.iter().map(|background| background.size).collect(),
+        value.iter().map(|background| background.size.clone()).collect(),
       ));
       target.push(StyleDeclaration::mask_repeat(
         value.iter().map(|background| background.repeat).collect(),
@@ -2405,9 +2405,9 @@ define_style! {
       );
     },
     border: Border => [BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth, BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle, BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor] |value, target| {
-      target.push(StyleDeclaration::border_top_width(value.width));
-      target.push(StyleDeclaration::border_right_width(value.width));
-      target.push(StyleDeclaration::border_bottom_width(value.width));
+      target.push(StyleDeclaration::border_top_width(value.width.clone()));
+      target.push(StyleDeclaration::border_right_width(value.width.clone()));
+      target.push(StyleDeclaration::border_bottom_width(value.width.clone()));
       target.push(StyleDeclaration::border_left_width(value.width));
       target.push(StyleDeclaration::border_top_style(value.style));
       target.push(StyleDeclaration::border_right_style(value.style));
@@ -2439,7 +2439,7 @@ define_style! {
       target.push(StyleDeclaration::border_left_color(value.color));
     },
     border_inline: Border => [BorderInlineStartWidth, BorderInlineEndWidth, BorderInlineStartStyle, BorderInlineEndStyle, BorderInlineStartColor, BorderInlineEndColor] |value, target| {
-      target.push(StyleDeclaration::border_inline_start_width(value.width));
+      target.push(StyleDeclaration::border_inline_start_width(value.width.clone()));
       target.push(StyleDeclaration::border_inline_end_width(value.width));
       target.push(StyleDeclaration::border_inline_start_style(value.style));
       target.push(StyleDeclaration::border_inline_end_style(value.style));
@@ -2457,7 +2457,7 @@ define_style! {
       target.push(StyleDeclaration::border_inline_end_color(value.color));
     },
     border_block: Border => [BorderTopWidth, BorderBottomWidth, BorderTopStyle, BorderBottomStyle, BorderTopColor, BorderBottomColor] |value, target| {
-      target.push(StyleDeclaration::border_top_width(value.width));
+      target.push(StyleDeclaration::border_top_width(value.width.clone()));
       target.push(StyleDeclaration::border_bottom_width(value.width));
       target.push(StyleDeclaration::border_top_style(value.style));
       target.push(StyleDeclaration::border_bottom_style(value.style));
@@ -2510,10 +2510,10 @@ define_style! {
     },
     background: Backgrounds => [BackgroundImage, BackgroundPosition, BackgroundSize, BackgroundRepeat, BackgroundColor, BackgroundClip, BackgroundOrigin] |value, target| {
       target.push(StyleDeclaration::background_position(
-        value.iter().map(|background| background.position).collect(),
+        value.iter().map(|background| background.position.clone()).collect(),
       ));
       target.push(StyleDeclaration::background_size(
-        value.iter().map(|background| background.size).collect(),
+        value.iter().map(|background| background.size.clone()).collect(),
       ));
       target.push(StyleDeclaration::background_repeat(
         value.iter().map(|background| background.repeat).collect(),
@@ -2576,7 +2576,7 @@ define_style! {
     },
     webkit_text_stroke: Option<TextStroke> => [WebkitTextStrokeWidth, WebkitTextStrokeColor] |value, target| {
       target.push(StyleDeclaration::webkit_text_stroke_width(
-        value.as_ref().map(|value| value.width),
+        value.as_ref().map(|value| value.width.clone()),
       ));
       target.push(StyleDeclaration::webkit_text_stroke_color(
         value.and_then(|value| value.color),

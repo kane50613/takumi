@@ -18,7 +18,7 @@ use crate::style::{
 const DEFAULT_SCALE: f32 = 1.0;
 
 /// Represents a single CSS transform operation
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Transform {
   /// Translates an element along the X-axis and Y-axis by the specified lengths
@@ -65,7 +65,7 @@ impl Animatable for Transform {
     sizing: &SizingContext,
     current_color: AbsoluteColor,
   ) {
-    *self = match (*from, *to) {
+    *self = match (from.clone(), to.clone()) {
       (Transform::Translate(from_x, from_y), Transform::Translate(to_x, to_y)) => {
         Transform::Translate(
           Animatable::interpolated(&from_x, &to_x, progress, sizing, current_color),
@@ -443,7 +443,7 @@ impl Affine {
 
     for transform in transforms {
       instance *= match *transform {
-        Transform::Translate(x_length, y_length) => Affine::translation(
+        Transform::Translate(ref x_length, ref y_length) => Affine::translation(
           x_length.to_px(sizing, width),
           y_length.to_px(sizing, height),
         ),

@@ -8,7 +8,7 @@ use crate::style::{
 };
 
 /// `tab-size`, as Blink's `TabSize`: tab stops a number of space advances, or a length, apart.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TabSize {
   /// A multiple of the space advance, including letter and word spacing.
   Spaces(f32),
@@ -31,10 +31,10 @@ impl From<f32> for TabSize {
 
 impl TabSize {
   /// Blink's `TabSize::GetPixelSize`: the distance between tab stops, in device pixels.
-  pub(crate) fn to_px(self, sizing: &SizingContext, space_advance: f32) -> f32 {
-    match self {
+  pub(crate) fn to_px(&self, sizing: &SizingContext, space_advance: f32) -> f32 {
+    match *self {
       Self::Spaces(spaces) => spaces.max(0.0) * space_advance,
-      Self::Length(length) => length.to_px(sizing, 0.0).max(0.0),
+      Self::Length(ref length) => length.to_px(sizing, 0.0).max(0.0),
     }
   }
 }

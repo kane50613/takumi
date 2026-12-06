@@ -44,7 +44,7 @@ impl_css_enum!(
 );
 
 /// The `ray()` offset-path function: a line from a start point at a given angle.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RayShape {
   /// Direction; `0deg` points up, increasing clockwise.
   pub angle: Angle,
@@ -200,7 +200,7 @@ impl ToCss for OffsetPath {
 }
 
 /// CSS `offset-anchor`: the box point that is placed on the path.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum OffsetAnchor {
   /// `auto`: use `transform-origin`.
   #[default]
@@ -219,7 +219,7 @@ impl MakeComputed for OffsetAnchor {
 
 impl OffsetAnchor {
   /// The explicit anchor point, or `None` when it defaults to transform-origin.
-  pub fn resolve(self, sizing: &SizingContext, width: f32, height: f32) -> Option<(f32, f32)> {
+  pub fn resolve(&self, sizing: &SizingContext, width: f32, height: f32) -> Option<(f32, f32)> {
     match self {
       OffsetAnchor::Auto => None,
       OffsetAnchor::Position(position) => {
@@ -256,7 +256,7 @@ impl ToCss for OffsetAnchor {
 }
 
 /// CSS `offset-position`: the path's starting position for `ray()`/shapes.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum OffsetPosition {
   /// `normal`: behaves as `at center` for the path's start.
   #[default]
@@ -276,7 +276,7 @@ impl MakeComputed for OffsetPosition {
 }
 
 impl OffsetPosition {
-  fn resolve(self, sizing: &SizingContext, border_box: Size<f32>) -> Option<Point<f32>> {
+  fn resolve(&self, sizing: &SizingContext, border_box: Size<f32>) -> Option<Point<f32>> {
     match self {
       OffsetPosition::Position(position) => Some(position.to_point(sizing, border_box)),
       _ => None,
@@ -531,7 +531,7 @@ fn basic_shape_to_bezpath(
   sizing: &SizingContext,
   size: Size<f32>,
 ) -> Option<BezPath> {
-  let px = |length: Length, full: f32| f64::from(length.to_px(sizing, full));
+  let px = |length: &Length, full: f32| f64::from(length.to_px(sizing, full));
 
   match shape {
     BasicShape::Path(path_shape) => {
@@ -544,9 +544,12 @@ fn basic_shape_to_bezpath(
       let mut coordinates = polygon.coordinates.iter();
       let first = coordinates.next()?;
       let mut path = BezPath::new();
-      path.move_to((px(first.x, size.width), px(first.y, size.height)));
+      path.move_to((px(&first.x, size.width), px(&first.y, size.height)));
       for coordinate in coordinates {
-        path.line_to((px(coordinate.x, size.width), px(coordinate.y, size.height)));
+        path.line_to((
+          px(&coordinate.x, size.width),
+          px(&coordinate.y, size.height),
+        ));
       }
       path.close_path();
       Some(path)
@@ -564,7 +567,7 @@ fn basic_shape_to_bezpath(
     BasicShape::Url(_) => None,
     BasicShape::Inset(inset) => {
       // ponytail: rounded-inset corners ignored for offset-path sampling.
-      let [top, right, bottom, left] = inset.inset.0;
+      let [top, right, bottom, left] = &inset.inset.0;
       let rect = Rect::new(
         px(left, size.width),
         px(top, size.height),

@@ -764,10 +764,10 @@ impl Animatable for Length {
     sizing: &SizingContext,
     _current_color: AbsoluteColor,
   ) {
-    *self = interpolate_length(*from, *to, progress)
+    *self = interpolate_length(from, to, progress)
       .or_else(|| {
-        resolve_length_with_sizing(*from, sizing).and_then(|resolved_from| {
-          resolve_length_with_sizing(*to, sizing)
+        resolve_length_with_sizing(from, sizing).and_then(|resolved_from| {
+          resolve_length_with_sizing(to, sizing)
             .map(|resolved_to| Length::Px(lerp(resolved_from, resolved_to, progress)))
         })
       })
@@ -775,13 +775,13 @@ impl Animatable for Length {
   }
 }
 
-fn interpolate_length(from: Length, to: Length, progress: f32) -> Option<Length> {
+fn interpolate_length(from: &Length, to: &Length, progress: f32) -> Option<Length> {
   macro_rules! lerp_variants {
     ($($variant:ident),+ $(,)?) => {
       match (from, to) {
         $(
           (Length::$variant(lhs), Length::$variant(rhs)) => {
-            Some(Length::$variant(lerp(lhs, rhs, progress)))
+            Some(Length::$variant(lerp(*lhs, *rhs, progress)))
           }
         )+
         (Length::Auto, Length::Auto) => Some(Length::Auto),
@@ -794,7 +794,7 @@ fn interpolate_length(from: Length, to: Length, progress: f32) -> Option<Length>
   )
 }
 
-fn resolve_length_with_sizing(value: Length, sizing: &SizingContext) -> Option<f32> {
+fn resolve_length_with_sizing(value: &Length, sizing: &SizingContext) -> Option<f32> {
   if matches!(value, Length::Auto) {
     return None;
   }

@@ -49,7 +49,7 @@ impl From<LineWidthKeyword> for Length {
 }
 
 /// A `<line-width>`: `thin`, `medium`, `thick`, or a `<length>`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum LineWidth {
   /// A `thin | medium | thick` keyword.
@@ -93,13 +93,16 @@ impl<'i> FromCss<'i> for LineWidth {
 
 impl LineWidth {
   /// Whether the width is authored as a negative length.
-  pub(crate) fn is_negative(self) -> bool {
+  pub(crate) fn is_negative(&self) -> bool {
     matches!(self, Self::Length(length) if length.is_negative())
   }
 
   /// The used width in device pixels, snapped as a border width.
-  pub(crate) fn to_used_px(self, sizing: &SizingContext) -> f32 {
-    Length::from(self).to_border_px(sizing, 0.0)
+  pub(crate) fn to_used_px(&self, sizing: &SizingContext) -> f32 {
+    match self {
+      Self::Keyword(keyword) => Length::from(*keyword).to_border_px(sizing, 0.0),
+      Self::Length(length) => length.to_border_px(sizing, 0.0),
+    }
   }
 }
 
@@ -121,8 +124,8 @@ impl Animatable for LineWidth {
     current_color: AbsoluteColor,
   ) {
     *self = Self::Length(Length::interpolated(
-      &Length::from(*from),
-      &Length::from(*to),
+      &Length::from(from.clone()),
+      &Length::from(to.clone()),
       progress,
       sizing,
       current_color,

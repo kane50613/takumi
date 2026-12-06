@@ -432,7 +432,7 @@ impl GradientOverlayTile for LinearGradientTile {
 }
 
 /// Represents a gradient stop position.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StopPosition(pub Length);
 
 impl MakeComputed for StopPosition {

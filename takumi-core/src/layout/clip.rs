@@ -43,8 +43,9 @@ impl BasicShape {
           // vertical one against the height, like `border-radius`.
           radius: shape
             .border_radius
+            .as_ref()
             .map(|radius| {
-              Sides(radius.0.map(|corner| SpacePair {
+              Sides(radius.0.each_ref().map(|corner| SpacePair {
                 x: corner.to_px(&context.sizing, size.width),
                 y: corner.to_px(&context.sizing, size.height),
               }))
@@ -150,7 +151,7 @@ impl CircleShape {
     let center = self.position.to_point(sizing, size);
     let [left, right] = side_distances(center.x, size.width);
     let [top, bottom] = side_distances(center.y, size.height);
-    let radius = match self.radius {
+    let radius = match &self.radius {
       ShapeRadius::ClosestSide => left.min(right).min(top).min(bottom),
       ShapeRadius::FarthestSide => left.max(right).max(top).max(bottom),
       ShapeRadius::Length(length) => length.to_px(sizing, size.width.hypot(size.height) / SQRT_2),
@@ -173,8 +174,8 @@ impl EllipseShape {
     (
       center,
       SpacePair {
-        x: resolve_radius(self.radius_x, center.x, sizing, size.width),
-        y: resolve_radius(self.radius_y, center.y, sizing, size.height),
+        x: resolve_radius(&self.radius_x, center.x, sizing, size.width),
+        y: resolve_radius(&self.radius_y, center.y, sizing, size.height),
       },
     )
   }
@@ -222,7 +223,7 @@ pub(crate) fn push_ellipse(
 }
 
 /// One radius of an ellipse centred at `center` on an axis `full` long.
-fn resolve_radius(radius: ShapeRadius, center: f32, sizing: &SizingContext, full: f32) -> f32 {
+fn resolve_radius(radius: &ShapeRadius, center: f32, sizing: &SizingContext, full: f32) -> f32 {
   let [near, far] = side_distances(center, full);
 
   match radius {
@@ -292,15 +293,15 @@ mod tests {
     // A 110px axis with the center at 10px: the near side is 10 away, the far
     // side 100.
     assert_eq!(
-      resolve_radius(ShapeRadius::ClosestSide, 10.0, &sizing, 110.0),
+      resolve_radius(&ShapeRadius::ClosestSide, 10.0, &sizing, 110.0),
       10.0
     );
     assert_eq!(
-      resolve_radius(ShapeRadius::FarthestSide, 10.0, &sizing, 110.0),
+      resolve_radius(&ShapeRadius::FarthestSide, 10.0, &sizing, 110.0),
       100.0
     );
     assert_eq!(
-      resolve_radius(ShapeRadius::Length(Length::Px(25.0)), 10.0, &sizing, 110.0),
+      resolve_radius(&ShapeRadius::Length(Length::Px(25.0)), 10.0, &sizing, 110.0),
       25.0
     );
   }

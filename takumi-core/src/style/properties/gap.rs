@@ -7,7 +7,7 @@ use crate::style::{
 use cssparser::Parser;
 
 /// Represents the `column-gap`/`row-gap` value: either `normal` (computes to `0`) or a [`Length`].
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Gap {
   /// No explicit gap; computes to `0`.
   #[default]
@@ -69,10 +69,10 @@ impl From<Length> for Gap {
 
 impl Gap {
   /// The gap as a length, with `normal` as `0`.
-  fn to_length(self) -> Length {
+  fn to_length(&self) -> Length {
     match self {
       Self::Normal => Length::zero(),
-      Self::Length(length) => length,
+      Self::Length(length) => length.clone(),
     }
   }
 }

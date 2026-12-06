@@ -132,6 +132,11 @@ macro_rules! precision {
 
 precision!(f32, f64);
 
+/// Blink's `EqualsPreservingZeroSign`, from math_extras.h.
+pub(crate) fn equals_preserving_zero_sign<T: Precision>(a: T, b: T) -> bool {
+  a == b && a.is_sign_negative() == b.is_sign_negative()
+}
+
 /// The rounding strategy of `round()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Rounding {

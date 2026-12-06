@@ -121,7 +121,7 @@ impl BaselineOffset {
   fn new(styled: &Styled, around: Self) -> Self {
     let font_size = styled.sizing().font_size;
 
-    match styled.style().svg_misc_data.baseline_shift {
+    match &styled.style().svg_misc_data.baseline_shift {
       BaselineShift::Sub => Self {
         superscripts: around.superscripts - 1,
         ..around
