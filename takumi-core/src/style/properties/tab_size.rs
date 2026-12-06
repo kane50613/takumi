@@ -30,12 +30,10 @@ impl From<f32> for TabSize {
 }
 
 impl TabSize {
-  const MAX_SPACES: f32 = 512.0;
-
   /// Blink's `TabSize::GetPixelSize`: the distance between tab stops, in device pixels.
   pub(crate) fn to_px(self, sizing: &SizingContext, space_advance: f32) -> f32 {
     match self {
-      Self::Spaces(spaces) => spaces.clamp(0.0, Self::MAX_SPACES) * space_advance,
+      Self::Spaces(spaces) => spaces.max(0.0) * space_advance,
       Self::Length(length) => length.to_px(sizing, 0.0).max(0.0),
     }
   }
@@ -154,10 +152,6 @@ mod tests {
     let sizing = sizing();
 
     assert_eq!(TabSize::Spaces(2.5).to_px(&sizing, 10.0), 25.0);
-    assert_eq!(
-      TabSize::Spaces(1e9).to_px(&sizing, 1.0),
-      TabSize::MAX_SPACES
-    );
     assert_eq!(TabSize::from(f32::NAN).to_px(&sizing, 1.0), 0.0);
     assert_eq!(TabSize::Length(Length::Px(40.0)).to_px(&sizing, 10.0), 80.0);
   }
