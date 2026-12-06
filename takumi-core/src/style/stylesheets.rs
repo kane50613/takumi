@@ -1936,7 +1936,7 @@ define_style! {
     misc1_data: StyleMisc1Data {
       animation_delay: AnimationDurations,
       animation_direction: AnimationDirections,
-      animation_duration: AnimationDurations,
+      animation_duration: AnimationDurations where non_negative = true,
       animation_fill_mode: AnimationFillModes,
       animation_iteration_count: AnimationIterationCounts,
       animation_name: AnimationNames,

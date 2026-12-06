@@ -7,9 +7,10 @@ use cssparser::{
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  FromCss, FromCssStr, LinearEasing, MakeComputed, MathExpr, ParseMode, ParseResult, SizingContext,
-  ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function, next_is_comma,
-  parse_nested_block, parse_time, tw::TailwindPropertyParser, unexpected_token,
+  FromCss, FromCssStr, LinearEasing, MakeComputed, MathExpr, NonNegative, ParseMode, ParseResult,
+  SizingContext, ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function,
+  math_expression::ValueRange, next_is_comma, parse_nested_block, parse_time,
+  tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// A CSS `<time>` of an animation.
@@ -38,6 +39,23 @@ impl AnimationTime {
     match self {
       Self::Milliseconds(milliseconds) => *milliseconds,
       Self::Math(expr) => (expr.compute_canonical(Some(sizing)).unwrap_or(0.0) * 1000.0) as f32,
+    }
+  }
+}
+
+impl NonNegative for AnimationTime {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
+      Self::Milliseconds(milliseconds) if milliseconds < 0.0 => None,
+      time => Some(time),
+    }
+  }
+
+  fn clamp_interpolated(&mut self) {
+    match self {
+      Self::Math(expr) => *expr = expr.clone().in_range(ValueRange::NonNegative),
+      Self::Milliseconds(milliseconds) => *milliseconds = milliseconds.max(0.0),
     }
   }
 }
@@ -343,16 +361,21 @@ impl MakeComputed for Animation {}
 impl<'i> FromCss<'i> for Animation {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     let mut animation = Self::default();
-    let mut time_count = 0;
+    let (mut has_duration, mut has_delay) = (false, false);
 
     while !input.is_exhausted() && !next_is_comma(input) {
       if let Ok(value) = input.try_parse(AnimationTime::from_css) {
-        match time_count {
-          0 => animation.duration = value,
-          1 => animation.delay = value,
-          _ => return Err(input.new_error_for_next_token()),
+        // Blink's `ConsumeAnimationShorthand` offers a time to `animation-duration`, which takes
+        // no negative literal, before `animation-delay`.
+        if !has_duration && let Some(duration) = value.clone().non_negative() {
+          animation.duration = duration;
+          has_duration = true;
+        } else if !has_delay {
+          animation.delay = value;
+          has_delay = true;
+        } else {
+          return Err(input.new_error_for_next_token());
         }
-        time_count += 1;
         continue;
       }
 

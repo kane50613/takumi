@@ -791,6 +791,18 @@ pub(crate) trait NonNegative: Sized {
   fn clamp_interpolated(&mut self);
 }
 
+impl<T: NonNegative> NonNegative for Box<[T]> {
+  fn non_negative(self) -> Option<Self> {
+    self.into_iter().map(NonNegative::non_negative).collect()
+  }
+
+  fn clamp_interpolated(&mut self) {
+    for value in self.iter_mut() {
+      value.clamp_interpolated();
+    }
+  }
+}
+
 impl<T: NonNegative> NonNegative for Option<T> {
   fn non_negative(self) -> Option<Self> {
     match self {

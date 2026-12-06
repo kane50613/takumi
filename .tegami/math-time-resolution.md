@@ -17,6 +17,8 @@ animation-delay: calc(1s * 1em / 1px);
 z-index: calc(1s / 1ms); /* 1000 */
 ```
 
+`animation-duration: -1s` is now invalid, as in Chrome, and `animation: -1s fade` takes the negative time as its delay instead of its duration. A math function in `animation-duration` computes to 0 or more.
+
 A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pixel ratio, so `(max-width: 40em)` means 640 CSS px as in Chrome.
 
 #### Migration
