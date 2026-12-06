@@ -145,14 +145,21 @@ impl ScenePainter<'_, '_> {
         chunk.node.transform,
       ),
       ChunkPart::InlineOutlines(range) => draw_inline_outlines(
-        (OwnContent::of_paint(root, node, chunk.node), range),
+        (
+          OwnContent::of_paint(root, node, chunk.node),
+          range,
+          chunk.node.inline_focus_rings(),
+        ),
         context,
         canvas,
         layout,
       ),
-      ChunkPart::Outline => {
-        DeferredOutline::of(context, layout).map_or(Ok(()), |outline| outline.paint(canvas))
-      }
+      ChunkPart::Outline => chunk
+        .node
+        .outline
+        .as_ref()
+        .and_then(|rects| DeferredOutline::of(context, layout, rects))
+        .map_or(Ok(()), |outline| outline.paint(canvas)),
     }
   }
 

@@ -13,7 +13,10 @@ use takumi_core::resources::image::{ImageSource, SvgSource};
 use takumi_core::{
   blur::blur_rgba,
   context::RenderContext,
-  layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
+  layout::{
+    node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
+    outline::OutlineRects,
+  },
   resources::glyph::ResolvedBitmapGlyph,
   style::BlurType,
 };
@@ -1274,7 +1277,7 @@ impl Emitter<'_> {
     }
     self.paint_outline(
       BoxPainter::new(&node.context, frame.layout)
-        .pending_outline(frame.origin)
+        .pending_outline(frame.origin, &OutlineRects::border_box(frame.layout.size))
         .as_ref(),
       surface,
     );
@@ -1658,16 +1661,20 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
       ChunkPart::InlineOutlines(range) => {
         let font_style = resolved.content.font_style(&node.context);
 
-        if let Some(outlines) = resolved
-          .content
-          .inline_outlines(&font_style, frame.layout, range)
-        {
+        if let Some(outlines) = resolved.content.inline_outlines(
+          &font_style,
+          frame.layout,
+          range,
+          chunk.node.inline_focus_rings(),
+        ) {
           emitter.paint_inline_outlines(&outlines, frame, surface);
         }
         Ok(())
       }
       ChunkPart::Outline => {
-        let outline = BoxPainter::new(&node.context, frame.layout).pending_outline(frame.origin);
+        let outline = chunk.node.outline.as_ref().and_then(|rects| {
+          BoxPainter::new(&node.context, frame.layout).pending_outline(frame.origin, rects)
+        });
 
         emitter.paint_outline(outline.as_ref(), surface);
         Ok(())

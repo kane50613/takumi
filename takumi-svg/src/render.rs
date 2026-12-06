@@ -14,6 +14,7 @@ use takumi_core::{
     inline::{InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
+    outline::{InlineFocusRing, OutlineRects},
     tree::RenderNode,
   },
   paint_chunk::OutlineRange,
@@ -324,24 +325,25 @@ impl<'n> PlacedBox<'n> {
     })
   }
 
-  /// Emits the box's outline.
-  pub(crate) fn emit_outline(&self, doc: &mut SvgDocument) -> io::Result<()> {
-    match self.painter.pending_outline(self.frame.origin) {
+  /// Emits the box's outline around `rects`.
+  pub(crate) fn emit_outline(&self, rects: &OutlineRects, doc: &mut SvgDocument) -> io::Result<()> {
+    match self.painter.pending_outline(self.frame.origin, rects) {
       Some(outline) => DocumentDevice::paint(doc, |device| outline.paint(device)),
       None => Ok(()),
     }
   }
 
-  /// Emits the outlines in `range` of the elements in `content`, the box's inline content.
+  /// Emits the outlines in `range` of the elements in `content`, the box's inline content, their
+  /// focus rings taking in `focus_rings` too.
   pub(crate) fn emit_inline_outlines(
     &self,
     content: OwnContent<'_>,
-    range: OutlineRange,
+    (range, focus_rings): (OutlineRange, &[InlineFocusRing]),
     doc: &mut SvgDocument,
   ) -> io::Result<()> {
     let font_style = content.font_style(&self.node.context);
 
-    match content.inline_outlines(&font_style, self.frame.layout, range) {
+    match content.inline_outlines(&font_style, self.frame.layout, range, focus_rings) {
       Some(outlines) => DocumentDevice::paint(doc, |device| {
         outlines.paint(self.frame.origin, |_| true, device);
       }),
@@ -820,7 +822,7 @@ pub(crate) fn emit_inline_box(
   if let Some(group) = content_clip {
     doc.end_group(group)?;
   }
-  placed.emit_outline(doc)?;
+  placed.emit_outline(&OutlineRects::border_box(layout.size), doc)?;
   groups.close(doc)
 }
 

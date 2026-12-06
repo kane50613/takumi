@@ -1,18 +1,22 @@
-//! Outlines of inline elements: the rects of each element's line fragments and the boxes inside
-//! them, and the right-angle path around their union.
+//! Outlines of inline elements: the rects of each element's line fragments and of the boxes and,
+//! for a focus ring, the text inside them, the right-angle path around their union, and what a
+//! block's inline content adds to a focus ring around the block.
 
 use std::{cmp::Reverse, collections::VecDeque, ops::Range};
 
 use rustc_hash::FxHashMap;
 
 use super::{
-  InlineBoxItem, VisualInlineBox, background::fitted_radii,
-  inline_layout_algorithm::LineBoxFragment, items::InlineSpans, logical_line_item::LineFragment,
+  InlineBoxItem, VisualInlineBox,
+  background::fitted_radii,
+  inline_layout_algorithm::LineBoxFragment,
+  items::InlineSpans,
+  logical_line_item::{LineFragment, LogicalLineItem},
 };
 use crate::{
   context::{BoxId, RenderContext},
   geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
-  layout::{corner_shape::KAPPA, decoration::FocusRing},
+  layout::{corner_shape::KAPPA, decoration::FocusRing, outline::InlineFocusRing},
   layout_unit::UnitRect,
   sort_key::{sort_by, sort_by_key},
   style::{Affine, BorderStyle, Color, Sides, SpacePair},
@@ -157,6 +161,198 @@ pub(super) struct OutlineBox {
   pub(super) rect: UnitRect,
 }
 
+/// How Blink reaches an item of an inline formatting context as it collects outline rects:
+/// through the fragment items, as `AddOutlineRectsForCursor` walks them, or through the children of
+/// an inline box without a layer of its own, as `LayoutInline::AddOutlineRectsForNormalChildren`
+/// walks them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OutlinePath {
+  Fragments,
+  Children,
+}
+
+/// An item of a line that adds to the outline of a box or element holding it, at a point with a
+/// size in border-box space.
+enum OutlineItem {
+  /// A text item, which only the fragment items reach.
+  Text(Point<f32>, Size<f32>),
+  /// A fragment of an inline box with a layer of its own.
+  Layer(Point<f32>, Size<f32>),
+  /// A fragment of an inline box without one, the item at `index`, whose children the walk
+  /// reaches from here on: the decoration id of the inline box.
+  Children { index: usize, id: usize },
+  /// An atomic inline, a float, or a block-in-inline: the item at `index`.
+  Box { index: usize, id: BoxId },
+}
+
+/// Blink's `AddOutlineRectsForCursor` over `children[range]`, items of a line at `origin` reached
+/// through `path`, handing each item that adds a rect or holds a box to `visit` with its path. An
+/// inline box with a layer of its own adds its fragment, as `AddOutlineRectsForInlineBox` adds it
+/// unless it has no size or is opaque, or as `LayoutInline::CollectLineBoxRects` adds it, and its
+/// items keep the path. Past an inline box without one, its items are its children.
+fn visit_outline_items(
+  children: &[LogicalLineItem<'_, '_>],
+  range: Range<usize>,
+  origin: Point<f32>,
+  spans: &InlineSpans<'_>,
+  path: OutlinePath,
+  visit: &mut impl FnMut(OutlineItem, OutlinePath),
+) {
+  let mut index = range.start;
+
+  while index < range.end {
+    let child = &children[index];
+    let at = Point {
+      x: origin.x + child.rect.offset.inline_offset.to_float(),
+      y: origin.y + child.rect.offset.block_offset.to_float(),
+    };
+
+    match &child.layout_result {
+      Some(LineFragment::InlineBox(fragment)) => {
+        let end = (index + child.children_count.max(1)).min(range.end);
+        let link = spans.decoration_of(fragment.node);
+        let layer = link.is_some_and(|link| link.decoration.layer);
+        let size = Size {
+          width: fragment.size.inline_size.to_float(),
+          height: fragment.size.block_size.to_float(),
+        };
+
+        if layer
+          && (path == OutlinePath::Children
+            || ((size.width != 0.0 || size.height != 0.0) && !fragment.is_opaque))
+        {
+          visit(OutlineItem::Layer(at, size), path);
+        }
+        if let Some(link) = link
+          && !layer
+          && path == OutlinePath::Fragments
+        {
+          visit(
+            OutlineItem::Children {
+              index,
+              id: link.decoration.id,
+            },
+            path,
+          );
+        }
+        visit_outline_items(
+          children,
+          index + 1..end,
+          origin,
+          spans,
+          if layer { path } else { OutlinePath::Children },
+          visit,
+        );
+        index = end;
+        continue;
+      }
+      Some(
+        LineFragment::AtomicInline { node, .. }
+        | LineFragment::BlockInInline { node, .. }
+        | LineFragment::Float { node, .. },
+      ) => visit(
+        OutlineItem::Box {
+          index,
+          id: node.context.box_id(),
+        },
+        path,
+      ),
+      None if child.shape_result.is_some() && path == OutlinePath::Fragments => visit(
+        OutlineItem::Text(
+          at,
+          Size {
+            width: child.inline_size.to_float(),
+            height: child.rect.size.block_size.to_float(),
+          },
+        ),
+        path,
+      ),
+      None => {}
+    }
+    index += 1;
+  }
+}
+
+/// A box inside an element whose focus ring takes in the box's descendants, which only the finished
+/// layout places.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FocusRingBox {
+  /// The element, by its decoration id.
+  pub(crate) owner: usize,
+  pub(crate) id: BoxId,
+  /// How the element reaches the box.
+  pub(crate) path: OutlinePath,
+}
+
+/// What a block's inline content adds to the focus ring around the block or a box around it, past
+/// the boxes in it, which only the finished layout places.
+#[derive(Default)]
+pub(crate) struct InlineContentOutline {
+  /// The rects the block's `AddOutlineRectsForCursor` adds, in border-box space: its text items and
+  /// the fragments of its inline boxes with a layer of their own. A rect that continues the one
+  /// before it on its line joins it, which leaves their union as it was.
+  pub(crate) rects: Vec<UnitRect>,
+  /// The boxes it reaches through `LayoutInline::AddOutlineRectsForNormalChildren`; the fragment
+  /// items reach the rest.
+  pub(crate) children_boxes: Vec<BoxId>,
+}
+
+impl InlineContentOutline {
+  /// What the inline content among `lines`, laid out in the content box at `content`, adds.
+  pub(super) fn collect(
+    lines: &[LineBoxFragment<'_, '_>],
+    spans: &InlineSpans<'_>,
+    content: Point<f32>,
+  ) -> Self {
+    let mut outline = Self::default();
+
+    for line in lines {
+      let Some(line_top) = line.line_box_bfc_block_offset else {
+        continue;
+      };
+      let origin = Point {
+        x: content.x + line.bfc_line_offset.to_float(),
+        y: content.y + line_top.to_float(),
+      };
+      let children = &line.items.children;
+
+      visit_outline_items(
+        children,
+        0..children.len(),
+        origin,
+        spans,
+        OutlinePath::Fragments,
+        &mut |item, path| match item {
+          OutlineItem::Text(at, size) | OutlineItem::Layer(at, size) => {
+            outline.push(UnitRect::nearest(at, size));
+          }
+          OutlineItem::Children { .. } => {}
+          OutlineItem::Box { id, .. } => {
+            if path == OutlinePath::Children {
+              outline.children_boxes.push(id);
+            }
+          }
+        },
+      );
+    }
+    outline.rects.shrink_to_fit();
+    outline.children_boxes.shrink_to_fit();
+    outline
+  }
+
+  fn push(&mut self, rect: UnitRect) {
+    if let Some(last) = self.rects.last_mut()
+      && last.y() == rect.y()
+      && last.height() == rect.height()
+      && last.right() == rect.x()
+    {
+      last.size.width += rect.width();
+      return;
+    }
+    self.rects.push(rect);
+  }
+}
+
 impl InlineBoxItem<'_> {
   /// The rect the box adds to the outlines of the spans around it: its border box, where
   /// `positioned` places its margin box in the container laid out at `container`, mapped through
@@ -190,15 +386,15 @@ impl InlineOutlineRect {
   /// grouped by span in the order Blink's outline phase paints them, each span's rects in the
   /// order Blink's `PhysicalBoxFragment::AddOutlineRectsForInlineBox` collects them: each line
   /// fragment of the span unless it has no size at all, then the items inside it through
-  /// `AddOutlineRectsForCursor`. An atomic inline or float among them adds its rect, and a nested
-  /// span, at its first fragment, adds the rects of every box inside it on any line, in source
-  /// order, as `LayoutBoxModelObject::AddOutlineRectsForNormalChildren` walks them.
+  /// `AddOutlineRectsForCursor`. An atomic inline or float among them adds its rect, and under a
+  /// focus ring a text item the fragment items reach adds its own. With them, each box inside a
+  /// span with a focus ring, whose descendants the ring takes in too.
   pub(super) fn collect(
     lines: &[LineBoxFragment<'_, '_>],
     spans: &InlineSpans<'_>,
     content: Point<f32>,
     boxes: &[OutlineBox],
-  ) -> Vec<Self> {
+  ) -> (Vec<Self>, Vec<FocusRingBox>) {
     let box_rects: FxHashMap<(usize, usize), &OutlineBox> = boxes
       .iter()
       .map(|outline_box| {
@@ -246,6 +442,7 @@ impl InlineOutlineRect {
     let mut first_fragments: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
     let mut paint_order: FxHashMap<usize, OutlineOrder> = FxHashMap::default();
     let mut rects: FxHashMap<usize, Vec<Self>> = FxHashMap::default();
+    let mut focus_ring_boxes = Vec::new();
 
     // An empty line has no block offset, so its fragments add no rect of their own, but the first
     // fragment of a span may sit on one and add the boxes inside the span there.
@@ -331,16 +528,29 @@ impl InlineOutlineRect {
           ));
         }
 
+        let focus_ring = outline.focus_ring.is_some();
         let end = (child_index + child.children_count).min(children.len());
-        let mut index = child_index + 1;
 
-        while index < end {
-          let item = &children[index];
-
-          if let Some(LineFragment::InlineBox(nested)) = &item.layout_result {
-            if let Some(nested) = spans.decoration_of(nested.node) {
-              let id = nested.decoration.id;
-
+        visit_outline_items(
+          children,
+          child_index + 1..end,
+          origin.unwrap_or_default(),
+          spans,
+          OutlinePath::Fragments,
+          &mut |item, path| match item {
+            OutlineItem::Text(at, size) => {
+              if focus_ring && origin.is_some() {
+                owned.push(rect(at.x, at.y, size.width, size.height));
+              }
+            }
+            OutlineItem::Layer(at, size) => {
+              if origin.is_some() {
+                owned.push(rect(at.x, at.y, size.width, size.height));
+              }
+            }
+            // `LayoutInline::AddOutlineRectsForNormalChildren` adds the boxes inside an inline box
+            // once, at its first fragment, in source order.
+            OutlineItem::Children { index, id } => {
               if *first_fragments.entry(id).or_insert((line_index, index)) == (line_index, index) {
                 owned.extend(
                   boxes_inside(id)
@@ -349,14 +559,22 @@ impl InlineOutlineRect {
                 );
               }
             }
-            index += item.children_count.max(1);
-            continue;
-          }
-          if let Some(outline_box) = box_rects.get(&(line_index, index)) {
-            owned.push(unit_rect(outline_box.rect));
-          }
-          index += 1;
-        }
+            OutlineItem::Box { index, id } => {
+              if path == OutlinePath::Fragments
+                && let Some(outline_box) = box_rects.get(&(line_index, index))
+              {
+                owned.push(unit_rect(outline_box.rect));
+              }
+              if focus_ring {
+                focus_ring_boxes.push(FocusRingBox {
+                  owner: decoration.id,
+                  id,
+                  path,
+                });
+              }
+            }
+          },
+        );
       }
     }
 
@@ -365,6 +583,42 @@ impl InlineOutlineRect {
     sort_by(&mut rects, |a, b| {
       (a.layer, a.order).cmp(&(b.layer, b.order))
     });
+    (rects, focus_ring_boxes)
+  }
+
+  /// `rects`, grouped by element, with what each element's focus ring among `focus_rings` takes
+  /// in after its own.
+  pub(crate) fn with_focus_rings(
+    mut rects: Vec<Self>,
+    focus_rings: &[InlineFocusRing],
+  ) -> Vec<Self> {
+    for focus_ring in focus_rings {
+      let Some(last) = rects
+        .iter()
+        .rposition(|rect| rect.owner == focus_ring.owner)
+      else {
+        continue;
+      };
+      let owned = rects[last];
+      let taken_in = focus_ring.rects.rects().iter().map(|rect| {
+        let Rect {
+          left,
+          top,
+          right,
+          bottom,
+        } = rect.to_rect();
+
+        Self {
+          x: left,
+          y: top,
+          width: right - left,
+          height: bottom - top,
+          ..owned
+        }
+      });
+
+      rects.splice(last + 1..last + 1, taken_in);
+    }
     rects
   }
 

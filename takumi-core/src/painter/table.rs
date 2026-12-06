@@ -403,13 +403,6 @@ impl RenderNode {
     self.context.style.is_visible()
   }
 
-  /// Whether the box paints in a layer of its own, as Blink's `LayoutObject::HasLayer`.
-  fn has_layer(&self) -> bool {
-    let style = &self.context.style;
-
-    style.participates_in_positioned_paint_bucket(false) || style.creates_stacking_context(false)
-  }
-
   /// Blink's `TableCellBackgroundClipper`.
   fn background_clip(
     &self,

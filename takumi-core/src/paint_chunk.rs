@@ -170,6 +170,7 @@ impl<'s> OpenBox<'s> {
   fn split_at(&mut self, child: &NodePaint, chunks: &mut Vec<PaintChunk<'s>>) -> bool {
     let Some(order) = self.node.inline_outlines.as_ref().and_then(|outlines| {
       outlines
+        .block_in_inlines
         .iter()
         .find(|(path, _)| *path == child.path)
         .map(|&(_, order)| order)
@@ -197,7 +198,7 @@ impl<'s> OpenBox<'s> {
   /// Pushes the rest of the box's outline phase: its remaining inline outlines, then its own.
   fn close(self, chunks: &mut Vec<PaintChunk<'s>>) {
     self.push_inline_outlines(None, chunks);
-    if self.node.outline {
+    if self.node.outline.is_some() {
       chunks.push(PaintChunk {
         node: self.node,
         part: ChunkPart::Outline,

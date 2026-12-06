@@ -539,6 +539,11 @@ impl<'c> InlineSpans<'c> {
     }
   }
 
+  /// The decoration of each inline box among the spans.
+  pub(crate) fn decorations(&self) -> impl Iterator<Item = &InlineDecoration<'c>> {
+    self.node_decorations.values().map(|link| &link.decoration)
+  }
+
   /// The decoration the inline box `node` opens.
   pub(crate) fn decoration_of(&self, node: &RenderNode) -> Option<&DecorationLink<'c>> {
     self

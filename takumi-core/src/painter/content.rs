@@ -8,8 +8,9 @@ use crate::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point},
   layout::{
-    inline::{FragmentItems, InlineRunLayout, ProcessedInlineSpan},
+    inline::{FragmentItems, InlineOutlineRect, InlineRunLayout, ProcessedInlineSpan},
     node::{ImageData, NodeKind},
+    outline::InlineFocusRing,
     tree::RenderNode,
   },
   paint_chunk::OutlineRange,
@@ -182,11 +183,18 @@ impl<'n> OwnContent<'n> {
     font_style: &SizedFontStyle<'_>,
     layout: ComputedLayout,
     range: OutlineRange,
+    focus_rings: &[InlineFocusRing],
   ) -> Option<InlineOutlines> {
     let items = self.fragment_items(font_style, layout)?;
     let (layer, origin) = self.layer_placement();
 
-    InlineOutlines::new(range.of(items.outline_rects_in(layer)).to_vec(), origin)
+    InlineOutlines::new(
+      InlineOutlineRect::with_focus_rings(
+        range.of(items.outline_rects_in(layer)).to_vec(),
+        focus_rings,
+      ),
+      origin,
+    )
   }
 
   /// The block whose inline content it paints, and the block's layout given the box's `layout`.

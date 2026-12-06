@@ -169,10 +169,14 @@ impl ChunkWriter<'_, '_, '_> {
         )?,
         ChunkPart::InlineOutlines(range) => placed.emit_inline_outlines(
           OwnContent::of_paint(&self.emitter.scene.root, placed.node, chunk.node),
-          range,
+          (range, chunk.node.inline_focus_rings()),
           doc,
         )?,
-        ChunkPart::Outline => placed.emit_outline(doc)?,
+        ChunkPart::Outline => {
+          if let Some(rects) = &chunk.node.outline {
+            placed.emit_outline(rects, doc)?;
+          }
+        }
       }
 
       match group {

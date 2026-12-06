@@ -1,6 +1,9 @@
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Point},
-  layout::inline_box::{ReplacedInlineBox, resolve_inline_box},
+  layout::{
+    inline_box::{ReplacedInlineBox, resolve_inline_box},
+    outline::{InlineFocusRing, OutlineRects},
+  },
   paint_chunk::OutlineRange,
 };
 
@@ -38,7 +41,9 @@ pub(crate) fn draw_inline_box(
     canvas,
     layout,
   )?;
-  if let Some(outline) = DeferredOutline::of(&context, layout) {
+  if let Some(outline) =
+    DeferredOutline::of(&context, layout, &OutlineRects::border_box(layout.size))
+  {
     outline.paint(canvas)?;
   }
   Ok(())
@@ -82,15 +87,15 @@ pub(crate) fn draw_own_content(
 }
 
 /// Draws the outlines in `range` of the elements in `content`, a node's inline content laid out
-/// at `layout`, in `context`.
+/// at `layout`, in `context`, their focus rings taking in `focus_rings` too.
 pub(crate) fn draw_inline_outlines(
-  (content, range): (OwnContent<'_>, OutlineRange),
+  (content, range, focus_rings): (OwnContent<'_>, OutlineRange, &[InlineFocusRing]),
   context: &RenderContext,
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
   let font_style = content.font_style(context);
-  let Some(outlines) = content.inline_outlines(&font_style, layout, range) else {
+  let Some(outlines) = content.inline_outlines(&font_style, layout, range, focus_rings) else {
     return Ok(());
   };
 

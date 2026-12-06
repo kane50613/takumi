@@ -11,9 +11,10 @@ use crate::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, NodeId, Point, Size, transformed_rect_extents},
   layout::{
-    decoration::BoxOutline,
+    decoration::{BoxOutline, FocusRing},
     inline::{InkBox, OutlineOrder},
     layout_view::LayoutView,
+    outline::{InlineFocusRing, OutlineFragment, OutlineRects, inline_focus_rings},
     tree::{ContainingBlocks, LayoutResults, OrderedChild, RenderNode, StitchedFragment},
   },
   paint_chunk::PaintChunk,
@@ -52,13 +53,22 @@ pub struct NodePaint {
   /// What it paints of its block's inline content when it is a `display: inline` element painting
   /// as a layer of its own; `node_id` and `fragment_index` then name its block's fragment.
   pub inline_layer: Option<InlineLayer>,
-  /// When the inline content it paints holds an outlined element, the path of each
-  /// block-in-inline in the content and where the outline phase paints its outline among the
-  /// elements'.
-  pub inline_outlines: Option<Vec<(Vec<usize>, OutlineOrder)>>,
-  /// Whether it paints an outline of its own, which an inline layer paints among its inline
+  /// What the outline phase paints of the inline content it paints, when that holds an outlined
+  /// element.
+  pub inline_outlines: Option<InlineOutlinePaint>,
+  /// The rects of the outline it paints of its own, which an inline layer paints among its inline
   /// content's.
-  pub outline: bool,
+  pub outline: Option<OutlineRects>,
+}
+
+/// The outlined elements of the inline content a box paints, as the outline phase reaches them.
+#[derive(Clone)]
+pub struct InlineOutlinePaint {
+  /// The path of each block-in-inline in the content and where the outline phase paints its
+  /// outline among the elements'.
+  pub block_in_inlines: Vec<(Vec<usize>, OutlineOrder)>,
+  /// The rects each element with a focus ring takes in past those its lines gave it.
+  pub focus_rings: Vec<InlineFocusRing>,
 }
 
 /// A `display: inline` element painting as a layer of its own, as Blink paints the self-painting
@@ -79,6 +89,15 @@ pub struct InlineLayer {
 }
 
 impl NodePaint {
+  /// What the focus rings of the elements in the inline content it paints take in past their
+  /// lines.
+  pub fn inline_focus_rings(&self) -> &[InlineFocusRing] {
+    self
+      .inline_outlines
+      .as_ref()
+      .map_or(&[], |outlines| &outlines.focus_rings)
+  }
+
   /// The layout of the box it paints, from `results`.
   pub fn layout(&self, results: LayoutView<'_>) -> Result<ComputedLayout> {
     match &self.inline_layer {
@@ -620,6 +639,39 @@ fn build_layers(
         .push((visit.node_id, visit.fragment_index));
     }
 
+    let fragment = OutlineFragment {
+      node: current,
+      node_id: visit.node_id,
+      fragment_index: visit.fragment_index,
+      layout,
+      results: layout_results,
+    };
+    let outline = (layer.is_none()
+      && BoxPainter::new(&current.context, layout)
+        .outline()
+        .is_some())
+    .then(|| OutlineRects::of_box(fragment));
+    let inline_outlines = inline_outlines(
+      root,
+      (fragment, &visit.path),
+      layer.map(|layer| &layer.layer),
+    );
+    let outline_bounds = paint_bounds
+      .then(|| {
+        let block_transform = if layer.is_some() {
+          visit.base.transform
+        } else {
+          current_transform
+        };
+
+        outline_ink_bounds(
+          &current.context,
+          outline.as_ref(),
+          inline_outlines.as_ref(),
+          block_transform,
+        )
+      })
+      .flatten();
     let node_paint = NodePaint {
       path: visit.path.clone(),
       node_id: visit.node_id,
@@ -634,20 +686,12 @@ fn build_layers(
             compute_node_paint_bounds(current, visit.fragment_index, layout, current_transform)
           })
           .flatten(),
-      },
+      }
+      .and_then(|bounds| merge_bounds(Some(bounds), outline_bounds)),
       properties: node_properties,
       inline_layer: layer.map(|layer| layer.layer),
-      inline_outlines: inline_outlines(
-        root,
-        (current, &visit.path),
-        visit.fragment_index,
-        layout,
-        layer.map(|layer| &layer.layer),
-      ),
-      outline: layer.is_none()
-        && BoxPainter::new(&current.context, layout)
-          .outline()
-          .is_some(),
+      inline_outlines,
+      outline,
     };
     let block_bounds = node_paint.paint_bounds;
     let table_borders = (layer.is_none()
@@ -2114,31 +2158,33 @@ pub(crate) fn has_inline_paint_content(node: &RenderNode) -> bool {
   matches!(OwnContent::of(node), OwnContent::Inline(_))
 }
 
-/// [`NodePaint::inline_outlines`] for the box `node` at `path`, which paints its own inline
-/// content at its fragment `fragment_index` laid out at `layout`, or the part `layer` paints of
-/// its block's.
+/// [`NodePaint::inline_outlines`] for the box `fragment` at `path`, which paints its own inline
+/// content, or the part `layer` paints of its block's.
 fn inline_outlines(
   root: &RenderNode,
-  (node, path): (&RenderNode, &[usize]),
-  fragment_index: usize,
-  layout: ComputedLayout,
+  (fragment, path): (OutlineFragment<'_>, &[usize]),
   layer: Option<&InlineLayer>,
-) -> Option<Vec<(Vec<usize>, OutlineOrder)>> {
-  let (block, block_path, layout, span) = match layer {
+) -> Option<InlineOutlinePaint> {
+  let (block, block_path, span) = match layer {
     Some(layer) => {
       let block_path = &path[..path.len() - layer.span_depth];
 
       (
-        root.node_at_path(block_path)?,
+        OutlineFragment {
+          node: root.node_at_path(block_path)?,
+          layout: layer.block,
+          ..fragment
+        },
         block_path,
-        layer.block,
         Some(layer.span),
       )
     }
-    None if has_inline_paint_content(node) => (node, path, layout, None),
+    None if has_inline_paint_content(fragment.node) => (fragment, path, None),
     None => return None,
   };
-  let items = block.fragment_items_of(fragment_index, layout)?;
+  let items = block
+    .node
+    .fragment_items_of(block.fragment_index, block.layout)?;
 
   items.outline_rects_in(span).first()?;
 
@@ -2146,11 +2192,11 @@ fn inline_outlines(
   let paths = if block_in_inlines.is_empty() {
     FxHashMap::default()
   } else {
-    block.inline_child_paths()
+    block.node.inline_child_paths()
   };
 
-  Some(
-    block_in_inlines
+  Some(InlineOutlinePaint {
+    block_in_inlines: block_in_inlines
       .iter()
       .filter_map(|(id, order)| {
         let relative = paths.get(id)?;
@@ -2158,7 +2204,41 @@ fn inline_outlines(
         Some(([block_path, relative.as_slice()].concat(), *order))
       })
       .collect(),
-  )
+    focus_rings: inline_focus_rings(block, &items, span),
+  })
+}
+
+/// How far past the box's own ink its outline reaches: around the rects of its focus ring, and
+/// around those its inline content's focus rings take in, the block at `transform`. Blink's
+/// `ComputeSelfInkOverflow` unites them as `UnionOutlineRectCollector` does.
+fn outline_ink_bounds(
+  context: &RenderContext,
+  outline: Option<&OutlineRects>,
+  inline_outlines: Option<&InlineOutlinePaint>,
+  transform: Affine,
+) -> Option<SceneBounds> {
+  let placed = |rects: &OutlineRects, reach: f32| {
+    let rect = rects.union()?;
+
+    outset_bounds(
+      bounds_for_placed_rect(
+        Point::new(rect.left, rect.top),
+        Size::new(rect.right - rect.left, rect.bottom - rect.top),
+        transform,
+      ),
+      reach.max(0.0),
+      transform,
+    )
+  };
+  let own = outline
+    .zip(FocusRing::of(context))
+    .and_then(|(rects, ring)| placed(rects, ring.reach()));
+
+  inline_outlines
+    .into_iter()
+    .flat_map(|outlines| &outlines.focus_rings)
+    .filter_map(|ring| placed(&ring.rects, ring.reach))
+    .fold(own, |bounds, rects| merge_bounds(bounds, Some(rects)))
 }
 
 /// [`SceneBounds::of_rect`] for a rect at `origin` in `transform`'s space.

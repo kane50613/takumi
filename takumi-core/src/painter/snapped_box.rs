@@ -81,6 +81,17 @@ impl SnappedBox {
     self.relative_rect(UnitRect::nearest(self.paint_offset + offset, size).pixel_snapped())
   }
 
+  /// Blink's `ToPixelSnappedRect` of `rect`, in border-box space, relative to the snapped box.
+  pub(crate) fn snap_rect(&self, rect: UnitRect) -> (Point<f32>, Size<f32>) {
+    self.relative_rect(
+      UnitRect {
+        offset: self.unsnapped.offset + rect.offset,
+        size: rect.size,
+      }
+      .pixel_snapped(),
+    )
+  }
+
   /// `rect`, in paint-offset space, relative to the snapped box.
   fn relative_rect(&self, rect: UnitRect) -> (Point<f32>, Size<f32>) {
     (

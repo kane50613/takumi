@@ -14,29 +14,34 @@ use crate::{
     inline::{
       ElementOutlineRects, InlineOutlineRect, RightAngleContour, RightAnglePath, right_angle_region,
     },
+    outline::OutlineRects,
   },
   style::{Affine, BorderStyle, Color, FillRule, Sides, SpacePair, Superellipse},
 };
 
 /// A box's outline, held until the box's content has painted, as CSS 2 Appendix E orders them.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct PendingOutline {
   outline: BoxOutline,
   origin: Point<f32>,
+  /// The pixel-snapped rects a focus ring encloses (left, top, right, bottom), relative to the
+  /// snapped border box at `origin`, the empty ones left out.
+  rects: Vec<[f32; 4]>,
 }
 
 impl PendingOutline {
   /// Paints the outline around the border box: a ring grown by `outline-offset + outline-width`,
-  /// or a focus ring.
+  /// or a focus ring around its rects.
   pub fn paint(&self, device: &mut dyn PaintDevice) {
     match self.outline {
       BoxOutline::Lines(geometry) => geometry.paint(self.origin, device),
-      BoxOutline::FocusRing { ring, size, radius } => ring.paint(
-        &[[0.0, 0.0, size.width.round(), size.height.round()]],
+      BoxOutline::FocusRing { ring, radius } if !self.rects.is_empty() => ring.paint(
+        &self.rects,
         radius,
         Affine::translation(self.origin.x, self.origin.y),
         device,
       ),
+      BoxOutline::FocusRing { .. } => {}
     }
   }
 }
@@ -219,11 +224,37 @@ impl FocusRing {
 }
 
 impl BoxPainter<'_> {
-  /// The outline of the box with its border box at `origin`, or `None` when it paints none.
-  pub fn pending_outline(&self, origin: Point<f32>) -> Option<PendingOutline> {
+  /// The outline of the box with its border box at `origin`, enclosing `rects` in border-box
+  /// space, or `None` when it paints none. Blink's `PaintOutlineRects` pixel-snaps the rects where
+  /// they sit and drops the empty ones before it draws a focus ring.
+  pub fn pending_outline(
+    &self,
+    origin: Point<f32>,
+    rects: &OutlineRects,
+  ) -> Option<PendingOutline> {
+    let outline = self.outline()?;
+    let rects = match outline {
+      BoxOutline::Lines(_) => Vec::new(),
+      BoxOutline::FocusRing { .. } => rects
+        .rects()
+        .iter()
+        .map(|&rect| self.snapped.snap_rect(rect))
+        .filter(|(_, size)| size.width > 0.0 && size.height > 0.0)
+        .map(|(offset, size)| {
+          [
+            offset.x,
+            offset.y,
+            offset.x + size.width,
+            offset.y + size.height,
+          ]
+        })
+        .collect(),
+    };
+
     Some(PendingOutline {
-      outline: self.outline()?,
+      outline,
       origin: origin + self.snapped.offset(),
+      rects,
     })
   }
 }

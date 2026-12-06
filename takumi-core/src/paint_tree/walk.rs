@@ -21,6 +21,7 @@ use crate::{
     inline::{InlineBackgroundFragment, InlineBoxKind, ProcessedInlineSpan},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::{ImageData, ImageSourceInput},
+    outline::{InlineFocusRing, OutlineRects},
     tree::RenderNode,
   },
   paint_chunk::{ChunkPart, ConversionContext, OutlineRange, PaintChunk, PropertySink},
@@ -120,11 +121,11 @@ impl Walker {
   }
 
   /// Records a box as a node without steps, its background shown through `text_clip` when it has
-  /// one, and returns the node.
+  /// one and its outline around the `outline` rects, and returns the node.
   fn record_box(
     &mut self,
     node: &RenderNode,
-    (layout, inline_layer): (ComputedLayout, bool),
+    (layout, inline_layer, outline): (ComputedLayout, bool, Option<&OutlineRects>),
     transform: Affine,
     path: Vec<usize>,
     text_clip: Option<&TextClip>,
@@ -140,9 +141,8 @@ impl Walker {
     } else {
       Vec::new()
     };
-    let outline = painter
-      .pending_outline(Point::ZERO)
-      .filter(|_| !inline_layer)
+    let outline = outline
+      .and_then(|rects| painter.pending_outline(Point::ZERO, rects))
       .map(|pending| {
         let mut recorder = Recorder::new(transform);
 
@@ -350,7 +350,7 @@ impl Walker {
       let placed = transform * Affine::translation(layout.location.x, layout.location.y) * local;
       let id = self.record_box(
         node,
-        (layout, false),
+        (layout, false, Some(&OutlineRects::border_box(layout.size))),
         placed,
         box_path.clone(),
         None,
@@ -532,11 +532,12 @@ impl Walker {
     &mut self,
     content: OwnContent<'_>,
     (node, layout, range): (&RenderNode, ComputedLayout, OutlineRange),
+    focus_rings: &[InlineFocusRing],
     transform: Affine,
     parent: usize,
   ) {
     let font_style = content.font_style(&node.context);
-    let Some(outlines) = content.inline_outlines(&font_style, layout, range) else {
+    let Some(outlines) = content.inline_outlines(&font_style, layout, range, focus_rings) else {
       return;
     };
     let mut recorder = Recorder::new(transform);
@@ -827,7 +828,7 @@ impl StepWriter<'_, '_> {
           .walker
           .record_box(
             node,
-            (layout, paint.inline_layer.is_some()),
+            (layout, paint.inline_layer.is_some(), paint.outline.as_ref()),
             paint.transform,
             [self.prefix, &paint.path].concat(),
             text_clip.as_ref(),
@@ -924,6 +925,7 @@ impl StepWriter<'_, '_> {
           walker.inline_outlines(
             OwnContent::of_paint(&self.scene.root, render_node, chunk.node),
             (render_node, layout, range),
+            chunk.node.inline_focus_rings(),
             chunk.node.transform,
             node,
           );

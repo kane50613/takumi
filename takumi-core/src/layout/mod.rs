@@ -58,6 +58,7 @@ pub mod needs;
 /// Node Tree
 pub mod node;
 pub(crate) mod out_of_flow;
+pub mod outline;
 #[cfg(feature = "fragmentation")]
 pub(crate) mod page_area;
 /// The boxes of a page around its page area.

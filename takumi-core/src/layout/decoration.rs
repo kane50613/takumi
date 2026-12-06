@@ -211,12 +211,10 @@ pub struct OutlineGeometry {
 pub enum BoxOutline {
   /// A ring of lines.
   Lines(OutlineGeometry),
-  /// A focus ring around the border box.
+  /// A focus ring around the outline rects.
   FocusRing {
     /// How the ring draws.
     ring: FocusRing,
-    /// The border box's size.
-    size: Size<f32>,
     /// The element's corner radii, fitted to the border box.
     radius: Sides<SpacePair<f32>>,
   },
@@ -228,7 +226,6 @@ impl BoxOutline {
     if let Some(ring) = FocusRing::of(context) {
       return Some(Self::FocusRing {
         ring,
-        size,
         radius: ring.fitted_radius(BorderProperties::resolve_radius_part(context, size), size),
       });
     }

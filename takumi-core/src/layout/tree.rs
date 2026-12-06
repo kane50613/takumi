@@ -90,6 +90,15 @@ impl OrderedChild {
     path.push(self.render_index);
     path.extend(self.inline_path.iter().flatten());
   }
+
+  /// The child's render node, under its parent `parent`.
+  pub(crate) fn node_in<'n>(&self, parent: &'n RenderNode) -> Option<&'n RenderNode> {
+    parent
+      .children
+      .as_deref()?
+      .get(self.render_index)?
+      .node_at_path(self.inline_path.as_deref().unwrap_or_default())
+  }
 }
 
 /// Each visited node's placement and content box, so a hoisted out-of-flow child resolves against
@@ -2317,6 +2326,28 @@ impl RenderNode {
       NodeOrigin::Authored { source_order } => Some(source_order),
       _ => None,
     }
+  }
+
+  /// Whether the box paints in a layer of its own, as Blink's `LayoutObject::HasLayer`.
+  pub(crate) fn has_layer(&self) -> bool {
+    let style = &self.context.style;
+
+    style.participates_in_positioned_paint_bucket(false) || style.creates_stacking_context(false)
+  }
+
+  /// Blink's `IsAnonymousBlockFlow`: an anonymous block container laid out as a block.
+  pub(crate) fn is_anonymous_block_flow(&self) -> bool {
+    self.origin == NodeOrigin::Anonymous
+      && self
+        .layout_style_override
+        .as_deref()
+        .map_or(self.context.style.base_data.display, |style| style.display)
+        == Display::Block
+  }
+
+  /// Whether it is an HTML `<a>` element, as Blink's `IsA<HTMLAnchorElement>`.
+  pub(crate) fn is_anchor(&self) -> bool {
+    self.node.as_ref().and_then(Node::tag_name) == Some("a")
   }
 
   /// Resolves the descendant at `path` (child indices from this node).

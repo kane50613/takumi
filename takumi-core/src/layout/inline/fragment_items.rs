@@ -18,7 +18,7 @@ use super::{
   decorations::DecorationPlacement,
   items::{DecorationLink, InlineSpans, ProcessedInlineSpan},
   metrics::VisualInlineBox,
-  outline::{InlineOutlineRect, OutlineOrder},
+  outline::{FocusRingBox, InlineContentOutline, InlineOutlineRect, OutlineOrder},
   runs::{
     FaceKey, InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph,
     PositionedInlineRun, ShapedRun, slice_text_at_char_boundaries,
@@ -64,6 +64,10 @@ pub struct FragmentItems {
   /// In-flow and out-of-flow inline boxes, sorted by id.
   inline_boxes: Vec<VisualInlineBox>,
   outline_rects: Vec<InlineOutlineRect>,
+  /// The boxes inside the elements with a focus ring.
+  focus_ring_boxes: Vec<FocusRingBox>,
+  /// What the content adds to a focus ring around the block or a box around it.
+  content_outline: InlineContentOutline,
   /// Each block-in-inline, with where the outline phase paints its outline among the
   /// outline rects' elements.
   block_in_inline_outlines: Vec<(BoxId, OutlineOrder)>,
@@ -357,6 +361,7 @@ impl FragmentItems {
     self.glyphs.full.shrink_to_fit();
     self.inline_boxes.shrink_to_fit();
     self.outline_rects.shrink_to_fit();
+    self.focus_ring_boxes.shrink_to_fit();
     self.block_in_inline_outlines.shrink_to_fit();
     self.backgrounds.shrink_to_fit();
     self.layers.shrink_to_fit();
@@ -471,6 +476,16 @@ impl FragmentItems {
       .partition_point(|rect| rect.layer <= layer);
 
     &self.outline_rects[start..end]
+  }
+
+  /// The boxes inside the elements with a focus ring.
+  pub(crate) fn focus_ring_boxes(&self) -> &[FocusRingBox] {
+    &self.focus_ring_boxes
+  }
+
+  /// What the content adds to a focus ring around the block or a box around it.
+  pub(crate) fn content_outline(&self) -> &InlineContentOutline {
+    &self.content_outline
   }
 
   /// Each block-in-inline on these lines, with where Blink's outline phase paints its outline

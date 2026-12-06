@@ -7,6 +7,7 @@ use takumi_core::{
   layout::{
     decoration::ClipBox,
     inline::{PositionedGlyph, PositionedInlineRun},
+    outline::OutlineRects,
   },
   paint_property::{ClipKind, ClipNode},
   painter::{
@@ -1231,10 +1232,11 @@ pub(crate) struct DeferredOutline {
 }
 
 impl DeferredOutline {
-  /// The outline of the box `context` paints at `layout`, or `None` when it paints none.
-  pub(crate) fn of(context: &RenderContext, layout: Layout) -> Option<Self> {
+  /// The outline around `rects` of the box `context` paints at `layout`, or `None` when it paints
+  /// none.
+  pub(crate) fn of(context: &RenderContext, layout: Layout, rects: &OutlineRects) -> Option<Self> {
     Some(Self {
-      outline: BoxPainter::new(context, layout).pending_outline(Point::ZERO)?,
+      outline: BoxPainter::new(context, layout).pending_outline(Point::ZERO, rects)?,
       transform: context.transform,
       algorithm: context.style.misc_inherited_data.image_rendering,
     })

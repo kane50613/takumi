@@ -24,7 +24,7 @@ use crate::{
       items::{DecorationLink, InlineSpans, ProcessedInlineSpan},
       logical_line_item::{LineFragment, LogicalLineItem},
       metrics::VisualInlineBox,
-      outline::{InlineOutlineRect, OutlineBox, OutlineOrder},
+      outline::{InlineContentOutline, InlineOutlineRect, OutlineBox, OutlineOrder},
       runs::{PositionedGlyph, RunMetrics, ShapedRun, glyph_skips_ink},
       text_fit::LineScaleState,
       unpositioned_list_marker::UnpositionedListMarker,
@@ -97,6 +97,8 @@ impl FragmentItems {
       glyphs: GlyphStore::default(),
       inline_boxes: Vec::new(),
       outline_rects: Vec::new(),
+      focus_ring_boxes: Vec::new(),
+      content_outline: InlineContentOutline::default(),
       block_in_inline_outlines: Vec::new(),
       backgrounds: Vec::new(),
       layers: Vec::new(),
@@ -307,7 +309,8 @@ impl FragmentItems {
     items.layers = InlineLayerRect::of(&span_fragments);
 
     let backgrounds = resolve_span_fragments(&span_fragments);
-    let outline_rects = InlineOutlineRect::collect(lines, spans, content, &outline_boxes);
+    let (outline_rects, focus_ring_boxes) =
+      InlineOutlineRect::collect(lines, spans, content, &outline_boxes);
     let outline_extents = outline_rects
       .iter()
       .map(|rect| (rect.x, rect.y, rect.width, rect.height));
@@ -333,6 +336,8 @@ impl FragmentItems {
 
     items.backgrounds = backgrounds;
     items.outline_rects = outline_rects;
+    items.focus_ring_boxes = focus_ring_boxes;
+    items.content_outline = InlineContentOutline::collect(lines, spans, content);
     items.block_in_inline_outlines = OutlineOrder::of_block_in_inlines(lines);
 
     items.span_ink_reach = spans
