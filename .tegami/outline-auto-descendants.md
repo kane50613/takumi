@@ -19,9 +19,10 @@ A focus ring now encloses the text, child boxes, and transformed descendants tha
 
 #### Migration
 
-`BoxPainter::pending_outline` takes the rects the outline encloses, which `NodePaint::outline` now holds instead of a `bool`. `OwnContent::inline_outlines` takes the focus rings from `NodePaint::inline_focus_rings`.
+`BoxPainter::pending_outline` and `OwnContent::inline_outlines` take the rects an outline encloses. `OutlineRects::of` and `InlineFocusRing::of` collect them for a `NodePaint` as it paints.
 
 ```diff
 - painter.pending_outline(origin)
-+ painter.pending_outline(origin, &OutlineRects::border_box(layout.size))
++ let rects = OutlineRects::of(&scene.root, scene.results.view(), paint)?;
++ rects.and_then(|rects| painter.pending_outline(origin, &rects))
 ```
