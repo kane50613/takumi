@@ -3,8 +3,8 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 use takumi::{
   prelude::{
-    BackgroundImages, DitheringAlgorithm, Fonts, FromCssStr, Length, Node, RenderOptions, Style,
-    Viewport,
+    BackgroundImages, ColorInput, DitheringAlgorithm, Fonts, FromCssStr, Length, Node,
+    RenderOptions, Style, Viewport,
   },
   render,
 };
@@ -18,6 +18,16 @@ fn gradient_node(background_image: &str) -> Node {
       .width(Length::Px(BENCH_WIDTH as f32))
       .height(Length::Px(BENCH_HEIGHT as f32))
       .background_image(BackgroundImages::from_css_str(background_image).ok()),
+  )
+}
+
+/// A box of one color, the floor a gradient's draw sits on.
+fn solid_node(color: &str) -> Node {
+  Node::container([]).with_style(
+    Style::default()
+      .width(Length::Px(BENCH_WIDTH as f32))
+      .height(Length::Px(BENCH_HEIGHT as f32))
+      .background_color(ColorInput::from_css_str(color).unwrap()),
   )
 }
 
@@ -40,6 +50,14 @@ fn bench_gradients(c: &mut Criterion) {
   let fonts = Fonts::default();
   let mut group = c.benchmark_group("gradient");
 
+  for (name, color) in [
+    ("solid", "red"),
+    ("solid_translucent", "rgba(255, 0, 0, 0.5)"),
+  ] {
+    group.bench_function(format!("{name}_1200x630"), |b| {
+      b.iter(|| render_node(&fonts, solid_node(black_box(color))))
+    });
+  }
   group.bench_function("linear_2_stops_1200x630", |b| {
     b.iter(|| {
       render_node(

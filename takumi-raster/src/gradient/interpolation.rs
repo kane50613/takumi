@@ -8,7 +8,10 @@ use color::{ColorSpaceTag, HueDirection};
 use takumi_core::style::ColorInterpolationMethod;
 
 use super::color_space::{ColorSpace, XformSteps};
-use crate::fused_mul_add;
+use crate::{
+  fused_mul_add,
+  pipeline::{F, Rgba, lanes},
+};
 
 /// How a gradient interpolates between its stops, Skia's `SkGradient::Interpolation`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -214,63 +217,60 @@ impl Interpolation {
   /// The stages from the interpolated `color` to the destination: back into premultiplied sRGB with
   /// alpha clamped to 0 to 1, each channel left unclamped. `opaque` says whether every stop is, and
   /// `steps_to_srgb` is [`Self::steps_to_srgb`].
-  #[inline]
+  #[inline(always)]
   pub(super) fn to_premultiplied_srgb(
     self,
-    color: [f32; 4],
+    color: &mut Rgba,
     opaque: bool,
     steps_to_srgb: &XformSteps,
-  ) -> [f32; 4] {
-    let [mut first, mut second, mut third, alpha] = color;
+  ) {
     let mut premultiplied = self.premultiplied && !opaque;
     let special = self.special();
 
     if let Some(special) = special
       && premultiplied
     {
-      let scale = unpremultiply_scale(alpha);
+      let scale = lanes(|lane| unpremultiply_scale(color.a[lane]));
+      let unpremultiply = |channel: &mut F| {
+        for (value, scale) in channel.iter_mut().zip(scale) {
+          *value *= scale;
+        }
+      };
 
       if !special.is_polar() {
-        first *= scale;
+        unpremultiply(&mut color.r);
       }
-      second *= scale;
-      third *= scale;
+      unpremultiply(&mut color.g);
+      unpremultiply(&mut color.b);
       premultiplied = false;
     }
 
-    let [mut red, mut green, mut blue] = match special {
-      None => [first, second, third],
-      Some(Special::Lab) => css_lab_to_xyz([first, second, third]),
-      Some(Special::Lch) => css_lab_to_xyz(css_hcl_to_lab([first, second, third])),
-      Some(Special::Oklab) => css_oklab_to_linear_srgb([first, second, third]),
-      Some(Special::Oklch) => css_oklab_to_linear_srgb(css_hcl_to_lab([first, second, third])),
-      Some(Special::Hsl) => css_hsl_to_srgb([first, second, third]),
-      Some(Special::Hwb) => css_hwb_to_srgb([first, second, third]),
-    };
-    let intermediate = self.intermediate();
+    match special {
+      None => {}
+      Some(Special::Lab) => color.convert_rgb(css_lab_to_xyz),
+      Some(Special::Lch) => color.convert_rgb(|lch| css_lab_to_xyz(css_hcl_to_lab(lch))),
+      Some(Special::Oklab) => color.convert_rgb(css_oklab_to_linear_srgb),
+      Some(Special::Oklch) => {
+        color.convert_rgb(|lch| css_oklab_to_linear_srgb(css_hcl_to_lab(lch)));
+      }
+      Some(Special::Hsl) => color.convert_rgb(css_hsl_to_srgb),
+      Some(Special::Hwb) => color.convert_rgb(css_hwb_to_srgb),
+    }
 
-    if intermediate != ColorSpaceTag::Srgb {
+    if self.intermediate() != ColorSpaceTag::Srgb {
       if premultiplied {
-        let scale = unpremultiply_scale(alpha);
-
-        red *= scale;
-        green *= scale;
-        blue *= scale;
+        color.map_rgb(|channel, alpha| channel * unpremultiply_scale(alpha));
         premultiplied = false;
       }
 
-      [red, green, blue] = steps_to_srgb.apply([red, green, blue]);
+      steps_to_srgb.apply_to(color);
     }
 
-    let alpha = alpha.clamp(0.0, 1.0);
+    color.a = lanes(|lane| color.a[lane].clamp(0.0, 1.0));
 
     if !premultiplied {
-      red *= alpha;
-      green *= alpha;
-      blue *= alpha;
+      color.map_rgb(|channel, alpha| channel * alpha);
     }
-
-    [red, green, blue, alpha]
   }
 }
 
@@ -534,11 +534,11 @@ mod tests {
       // White's hue is powerless in the polar spaces, and as the last stop it only takes the hue
       // before it, which keeps three stops.
       for (index, color) in colors.iter().enumerate() {
-        let back = interpolation.to_premultiplied_srgb(
-          converted[index],
-          false,
-          &interpolation.steps_to_srgb(),
-        );
+        let mut back = Rgba::splat(converted[index]);
+
+        interpolation.to_premultiplied_srgb(&mut back, false, &interpolation.steps_to_srgb());
+
+        let back = back.lane(0);
         let expected = color.map(|channel| channel * color[3]);
 
         for channel in 0..3 {

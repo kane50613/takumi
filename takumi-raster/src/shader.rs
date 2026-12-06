@@ -74,6 +74,16 @@ impl Shader<'_> {
     shader_needs_highp || !blends_in_lowp(mode)
   }
 
+  /// Whether every pixel the shader paints is opaque, Skia's `isOpaque`. An image never counts,
+  /// as Skia's does only for an image whose alpha type is opaque.
+  pub(crate) fn is_opaque(&self) -> bool {
+    match self {
+      Self::Solid(color) => color[3] == u8::MAX,
+      Self::Gradient(gradient) => gradient.is_opaque(),
+      Self::Image(_) => false,
+    }
+  }
+
   /// Whether the `dither` stage follows the shader.
   pub(crate) fn dithers(&self) -> bool {
     matches!(self, Self::Gradient(gradient) if gradient.dithers())
