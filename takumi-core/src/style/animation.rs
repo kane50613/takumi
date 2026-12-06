@@ -790,7 +790,9 @@ fn interpolate_length(from: &Length, to: &Length, progress: f32) -> Option<Lengt
     };
   }
   lerp_variants!(
-    Percentage, Rem, Em, Vh, Vw, CqH, CqW, CqMin, CqMax, VMin, VMax, Cm, Mm, In, Q, Pt, Pc, Px,
+    Percentage, Rem, Em, Vh, Vw, CqH, CqW, CqMin, CqMax, VMin, VMax, Cm, Mm, In, Q, Pt, Pc, Px, Vi,
+    Vb, Svw, Svh, Svi, Svb, SvMin, SvMax, Lvw, Lvh, Lvi, Lvb, LvMin, LvMax, Dvw, Dvh, Dvi, Dvb,
+    DvMin, DvMax, CqI, CqB,
   )
 }
 

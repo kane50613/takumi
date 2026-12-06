@@ -107,10 +107,22 @@ pub(crate) enum Unit {
   Vmax,
   Svw,
   Svh,
+  Svi,
+  Svb,
+  Svmin,
+  Svmax,
   Lvw,
   Lvh,
+  Lvi,
+  Lvb,
+  Lvmin,
+  Lvmax,
   Dvw,
   Dvh,
+  Dvi,
+  Dvb,
+  Dvmin,
+  Dvmax,
   Cqw,
   Cqh,
   Cqi,
@@ -158,10 +170,22 @@ impl Unit {
       "vmax" => Self::Vmax,
       "svw" => Self::Svw,
       "svh" => Self::Svh,
+      "svi" => Self::Svi,
+      "svb" => Self::Svb,
+      "svmin" => Self::Svmin,
+      "svmax" => Self::Svmax,
       "lvw" => Self::Lvw,
       "lvh" => Self::Lvh,
+      "lvi" => Self::Lvi,
+      "lvb" => Self::Lvb,
+      "lvmin" => Self::Lvmin,
+      "lvmax" => Self::Lvmax,
       "dvw" => Self::Dvw,
       "dvh" => Self::Dvh,
+      "dvi" => Self::Dvi,
+      "dvb" => Self::Dvb,
+      "dvmin" => Self::Dvmin,
+      "dvmax" => Self::Dvmax,
       "cqw" => Self::Cqw,
       "cqh" => Self::Cqh,
       "cqi" => Self::Cqi,
@@ -202,10 +226,22 @@ impl Unit {
       Self::Vmax => "vmax",
       Self::Svw => "svw",
       Self::Svh => "svh",
+      Self::Svi => "svi",
+      Self::Svb => "svb",
+      Self::Svmin => "svmin",
+      Self::Svmax => "svmax",
       Self::Lvw => "lvw",
       Self::Lvh => "lvh",
+      Self::Lvi => "lvi",
+      Self::Lvb => "lvb",
+      Self::Lvmin => "lvmin",
+      Self::Lvmax => "lvmax",
       Self::Dvw => "dvw",
       Self::Dvh => "dvh",
+      Self::Dvi => "dvi",
+      Self::Dvb => "dvb",
+      Self::Dvmin => "dvmin",
+      Self::Dvmax => "dvmax",
       Self::Cqw => "cqw",
       Self::Cqh => "cqh",
       Self::Cqi => "cqi",
@@ -355,10 +391,31 @@ impl Lengths<'_> {
           Unit::Ch => basis(sizing.ch_basis()),
           Unit::Lh => basis(sizing.lh_basis()),
           Unit::Rlh => basis(sizing.root_line_height_basis()),
-          Unit::Vw | Unit::Vi | Unit::Svw | Unit::Lvw | Unit::Dvw => viewport_width(),
-          Unit::Vh | Unit::Vb | Unit::Svh | Unit::Lvh | Unit::Dvh => viewport_height(),
-          Unit::Vmin => viewport_width().min(viewport_height()),
-          Unit::Vmax => viewport_width().max(viewport_height()),
+          // A render has no retractable UA chrome, so Blink's small, large and dynamic viewports
+          // are one size, and horizontal-tb, the only writing mode takumi lays out, puts the
+          // inline axis across.
+          Unit::Vw
+          | Unit::Vi
+          | Unit::Svw
+          | Unit::Svi
+          | Unit::Lvw
+          | Unit::Lvi
+          | Unit::Dvw
+          | Unit::Dvi => viewport_width(),
+          Unit::Vh
+          | Unit::Vb
+          | Unit::Svh
+          | Unit::Svb
+          | Unit::Lvh
+          | Unit::Lvb
+          | Unit::Dvh
+          | Unit::Dvb => viewport_height(),
+          Unit::Vmin | Unit::Svmin | Unit::Lvmin | Unit::Dvmin => {
+            viewport_width().min(viewport_height())
+          }
+          Unit::Vmax | Unit::Svmax | Unit::Lvmax | Unit::Dvmax => {
+            viewport_width().max(viewport_height())
+          }
           Unit::Cqw | Unit::Cqi => container_width(),
           Unit::Cqh | Unit::Cqb => container_height(),
           Unit::Cqmin => container_width().min(container_height()),
