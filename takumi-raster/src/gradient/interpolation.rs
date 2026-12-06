@@ -354,7 +354,8 @@ fn lab_to_hcl(
   max_powerless_chroma: f32,
   powerless: &mut bool,
 ) -> [f32; 4] {
-  let hue = b.atan2(a).to_degrees();
+  // `sk_float_radians_to_degrees`, whose float factor lies an ulp below `f32::to_degrees`'.
+  let hue = b.atan2(a) * (180.0 / PI);
   let chroma = (a * a + b * b).sqrt();
 
   if chroma <= max_powerless_chroma {
