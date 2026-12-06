@@ -87,12 +87,13 @@ impl Interpolation {
     }
   }
 
-  /// `SkColor4fXformer`'s steps 2 to 5: `colors`, unpremultiplied sRGB at `positions`, as the
-  /// interpolation space's colors, with a stop added beside each powerless hue and every hue set
-  /// for `hue_direction`. `implicit` says whether the first and the last stops were padded on.
+  /// `SkColor4fXformer`'s steps 2 to 5: `colors`, unpremultiplied sRGB at `positions`, or evenly
+  /// spaced at `None`, as the interpolation space's colors, with a stop added beside each powerless
+  /// hue, which makes every position explicit, and every hue set for `hue_direction`. `implicit`
+  /// says whether the first and the last stops were padded on.
   pub(super) fn convert_stops(
     self,
-    positions: &mut Vec<f32>,
+    positions: &mut Option<Vec<f32>>,
     colors: &mut Vec<[f32; 4]>,
     implicit: (bool, bool),
   ) {
@@ -118,6 +119,14 @@ impl Interpolation {
 
     if powerless.contains(&true) {
       let count = colors.len();
+      // `getPos`.
+      let position = |index: usize| {
+        positions
+          .as_ref()
+          .map_or(index as f32 / (count - 1) as f32, |positions| {
+            positions[index]
+          })
+      };
       let mut new_positions = Vec::with_capacity(count * 2);
       let mut new_colors = Vec::with_capacity(count * 2);
 
@@ -125,7 +134,7 @@ impl Interpolation {
         let [_, second, third, alpha] = colors[index];
 
         if !powerless[index] {
-          new_positions.push(positions[index]);
+          new_positions.push(position(index));
           new_colors.push(colors[index]);
           continue;
         }
@@ -137,12 +146,12 @@ impl Interpolation {
         .into_iter()
         .flatten()
         {
-          new_positions.push(positions[index]);
+          new_positions.push(position(index));
           new_colors.push([colors[neighbor][0], second, third, alpha]);
         }
       }
 
-      *positions = new_positions;
+      *positions = Some(new_positions);
       *colors = new_colors;
     }
 
@@ -515,7 +524,7 @@ mod tests {
       ColorSpaceTag::XyzD65,
     ] {
       let interpolation = interpolation(color_space, HueDirection::Shorter);
-      let mut positions = vec![0.0, 0.5, 1.0];
+      let mut positions = Some(vec![0.0, 0.5, 1.0]);
       let mut converted = colors.to_vec();
 
       interpolation.convert_stops(&mut positions, &mut converted, (false, false));
@@ -544,7 +553,7 @@ mod tests {
   fn hues_follow_the_hue_direction() {
     let hues = |hue_direction| {
       // Red at 0deg and blue at 240deg in HSL.
-      let mut positions = vec![0.0, 1.0];
+      let mut positions = Some(vec![0.0, 1.0]);
       let mut colors = vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
 
       interpolation(ColorSpaceTag::Hsl, hue_direction).convert_stops(
@@ -563,7 +572,7 @@ mod tests {
 
   #[test]
   fn a_powerless_hue_takes_its_neighbors() {
-    let mut positions = vec![0.0, 0.5, 1.0];
+    let mut positions = None;
     let mut colors = vec![
       [1.0, 0.0, 0.0, 1.0],
       [0.5, 0.5, 0.5, 1.0],
@@ -576,7 +585,7 @@ mod tests {
       (false, false),
     );
 
-    assert_eq!(positions, [0.0, 0.5, 0.5, 1.0]);
+    assert_eq!(positions, Some(vec![0.0, 0.5, 0.5, 1.0]));
     assert_eq!(
       colors.iter().map(|color| color[0]).collect::<Vec<_>>(),
       [0.0, 0.0, 240.0, 240.0]

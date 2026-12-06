@@ -2,9 +2,6 @@
 //! pipeline runs them, and the CSS gradients Blink builds on them. A gradient whose stages all have
 //! a `lowp` form rounds each color to 8 bits, and the rest, dithered ones included, carry floats to
 //! the blend.
-//!
-//! Approximate: stops Skia would treat as evenly spaced, or dedupe, go through the general
-//! `gradient` stage, which gives the same colors up to float rounding.
 
 mod color_space;
 mod css;
@@ -80,7 +77,10 @@ pub(crate) struct Gradient {
   device_to_unit: Affine,
   kind: Kind,
   spread: SpreadMethod,
-  intervals: Intervals,
+  /// Whether `clamp_x_1` pins `t` to the gradient under `Pad`, which Skia does for evenly spaced
+  /// stops alone, since a clamp would cut a hard stop at either end.
+  clamps: bool,
+  fill: Fill,
   interpolation: Interpolation,
   /// The color steps out of `interpolation`'s intermediate space.
   steps_to_srgb: Box<XformSteps>,
@@ -88,6 +88,20 @@ pub(crate) struct Gradient {
   colors_are_opaque: bool,
   /// Whether the `dither` stage follows the shader, as Blink's `Gradient::ApplyToFlags` asks.
   dither: bool,
+}
+
+/// The stage `AppendGradientFillStages` appends for a gradient's stops.
+enum Fill {
+  /// `evenly_spaced_2_stop_gradient`: the colors `factor * t + bias`.
+  TwoStops { factor: [f32; 4], bias: [f32; 4] },
+  /// `evenly_spaced_gradient`: interval `i` of the evenly spaced ones holds the colors
+  /// `factors[i] * t + biases[i]`, and the last entry the color at 1.
+  EvenlySpaced {
+    factors: Vec<[f32; 4]>,
+    biases: Vec<[f32; 4]>,
+  },
+  /// `gradient`.
+  Stops(Intervals),
 }
 
 /// `AppendGradientFillStages`' arbitrary-stop equations: `starts[i]` starts interval `i`, whose
@@ -418,7 +432,12 @@ impl Gradient {
     interpolation: Interpolation,
     dither: bool,
   ) -> Self {
-    let (mut positions, mut colors, implicit) = normalized_stops(stops);
+    let NormalizedStops {
+      mut positions,
+      mut colors,
+      implicit,
+    } = NormalizedStops::new(stops, spread);
+    let clamps = spread == SpreadMethod::Pad && positions.is_none();
 
     interpolation.convert_stops(&mut positions, &mut colors, implicit);
 
@@ -426,7 +445,8 @@ impl Gradient {
       device_to_unit,
       kind,
       spread,
-      intervals: Intervals::new(&positions, &colors),
+      clamps,
+      fill: Fill::new(positions.as_deref(), &colors),
       interpolation,
       steps_to_srgb: Box::new(interpolation.steps_to_srgb()),
       colors_are_opaque: stops.iter().all(|stop| stop.color[3] == 1.0),
@@ -555,7 +575,7 @@ impl Gradient {
 
       for (offset, ((out, &t), &defined)) in pixels.iter_mut().zip(&*ts).zip(&defined).enumerate() {
         *out = if defined {
-          pixel(self.intervals.color_at(t), first + offset as i32)
+          pixel(self.fill.color_at(t), first + offset as i32)
         } else {
           P::default()
         };
@@ -566,8 +586,8 @@ impl Gradient {
   /// [`Self::tile`] of every `t`, with the spread matched once.
   fn tile_all(&self, ts: &mut [f32]) {
     match self.spread {
-      SpreadMethod::Pad => {}
-      SpreadMethod::Repeat | SpreadMethod::Reflect => {
+      SpreadMethod::Pad if !self.clamps => {}
+      SpreadMethod::Pad | SpreadMethod::Repeat | SpreadMethod::Reflect => {
         for t in ts {
           *t = self.tile(*t);
         }
@@ -590,10 +610,11 @@ impl Gradient {
     }
   }
 
-  /// `repeat_x_1` or `mirror_x_1`. `Pad` leaves `t` as it is, as Skia does for stops that may be
-  /// hard, since the outer intervals hold the end colors.
+  /// `clamp_x_1`, `repeat_x_1` or `mirror_x_1`. `Pad` leaves `t` as it is unless the gradient
+  /// [`clamps`](Self::clamps), since the outer intervals hold the end colors.
   fn tile(&self, t: f32) -> f32 {
     match self.spread {
+      SpreadMethod::Pad if self.clamps => t.clamp(0.0, 1.0),
       SpreadMethod::Pad => t,
       SpreadMethod::Repeat => (t - t.floor()).clamp(0.0, 1.0),
       SpreadMethod::Reflect => (((t - 1.0) - 2.0 * ((t - 1.0) * 0.5).floor()) - 1.0)
@@ -649,44 +670,101 @@ fn hard_stop_at_end(stops: &[GradientStop]) -> [GradientStop; 3] {
   ]
 }
 
-/// The `SkGradientBaseShader` constructor's stop normalization: positions from 0 to 1, rising, with
-/// the first and the last stops padded on where they fall short, and whether each was.
-fn normalized_stops(stops: &[GradientStop]) -> (Vec<f32>, Vec<[f32; 4]>, (bool, bool)) {
-  let first_implicit = stops[0].position > 0.0;
-  let mut last_implicit = stops[stops.len() - 1].position != 1.0;
-  let mut colors = Vec::with_capacity(stops.len() + 2);
-  let mut positions = Vec::with_capacity(stops.len() + 2);
+/// A gradient's stops as the `SkGradientBaseShader` constructor keeps them.
+struct NormalizedStops {
+  /// From 0 to 1, rising, or `None` for evenly spaced stops.
+  positions: Option<Vec<f32>>,
+  colors: Vec<[f32; 4]>,
+  /// Whether the first and the last stops were padded on.
+  implicit: (bool, bool),
+}
 
-  if first_implicit {
-    colors.push(stops[0].color);
-  }
-  colors.extend(stops.iter().map(|stop| stop.color));
-  if last_implicit {
-    colors.push(stops[stops.len() - 1].color);
-  }
+impl NormalizedStops {
+  /// The constructor's normalization of `stops`: the first and the last padded on where they fall
+  /// short of 0 and 1. Positions that step evenly, within `SkScalarNearlyEqual`'s tolerance, drop
+  /// out, and otherwise a run of stops at one position keeps only its outer two, as `spread` has
+  /// them.
+  fn new(stops: &[GradientStop], spread: SpreadMethod) -> Self {
+    let first_implicit = stops[0].position > 0.0;
+    let mut last_implicit = stops[stops.len() - 1].position != 1.0;
+    let mut colors = Vec::with_capacity(stops.len() + 2);
+    let mut positions = Vec::with_capacity(stops.len() + 2);
 
-  let mut previous = 0.0;
+    if first_implicit {
+      colors.push(stops[0].color);
+    }
+    colors.extend(stops.iter().map(|stop| stop.color));
+    if last_implicit {
+      colors.push(stops[stops.len() - 1].color);
+    }
 
-  positions.push(previous);
-  for index in usize::from(!first_implicit)..stops.len() + usize::from(last_implicit) {
-    let current = match stops.get(index) {
-      Some(stop) => {
-        let current = stop.position.clamp(previous, 1.0);
+    let mut previous = 0.0;
+    let start = usize::from(!first_implicit);
+    let uniform_step = stops[start].position - previous;
+    let mut uniform = true;
 
-        // A stop pinned to 1 before the last makes the padded last one explicit.
-        if current == 1.0 {
-          last_implicit = false;
+    positions.push(previous);
+    for index in start..stops.len() + usize::from(last_implicit) {
+      let current = match stops.get(index) {
+        Some(stop) => {
+          let current = stop.position.clamp(previous, 1.0);
+
+          // A stop pinned to 1 before the last makes the padded last one explicit.
+          if current == 1.0 {
+            last_implicit = false;
+          }
+          current
         }
-        current
-      }
-      None => 1.0,
+        None => 1.0,
+      };
+
+      uniform &= nearly_equal(uniform_step, current - previous);
+      positions.push(current);
+      previous = current;
+    }
+
+    let mut normalized = Self {
+      positions: None,
+      colors,
+      implicit: (first_implicit, last_implicit),
     };
 
-    positions.push(current);
-    previous = current;
+    if !uniform {
+      normalized.keep_outer_duplicates(positions, spread);
+    }
+    normalized
   }
 
-  (positions, colors, (first_implicit, last_implicit))
+  /// The constructor's removal of duplicate stops at `positions`: of each run at one position, the
+  /// leftmost and the rightmost, except that a spread other than `Pad` drops a run's leftmost at 0
+  /// and rightmost at 1.
+  fn keep_outer_duplicates(&mut self, positions: Vec<f32>, spread: SpreadMethod) {
+    let clamp = spread == SpreadMethod::Pad;
+    let mut kept_positions = Vec::with_capacity(positions.len());
+    let mut kept_colors = Vec::with_capacity(positions.len());
+    let mut start = 0;
+
+    for end in 1..=positions.len() {
+      if end < positions.len() && positions[start] == positions[end] {
+        continue;
+      }
+
+      let duplicated = end - start > 1;
+
+      if !(duplicated && !clamp && positions[start] == 0.0) {
+        kept_positions.push(positions[start]);
+        kept_colors.push(self.colors[start]);
+      }
+      if duplicated && !(!clamp && positions[end - 1] == 1.0) {
+        kept_positions.push(positions[end - 1]);
+        kept_colors.push(self.colors[end - 1]);
+      }
+      start = end;
+    }
+
+    self.positions = Some(kept_positions);
+    self.colors = kept_colors;
+  }
 }
 
 /// `SkLinearGradient`'s `pts_to_unit_matrix`: `start` to the origin and `end` to `(1, 0)`.
@@ -739,6 +817,61 @@ fn map_to_unit_x(start: Point<f32>, end: Point<f32>) -> Result<Affine, Option<[u
     .skia_invert()
     .map(|inverse| unit * inverse)
     .ok_or(None)
+}
+
+impl Fill {
+  /// The stage for `colors` at `positions`, or evenly spaced at `None`.
+  fn new(positions: Option<&[f32]>, colors: &[[f32; 4]]) -> Self {
+    let Some(positions) = positions else {
+      return Self::evenly_spaced(colors);
+    };
+
+    Self::Stops(Intervals::new(positions, colors))
+  }
+
+  /// `init_stop_evenly` between each pair of `colors`, or the two-stop stage for two.
+  fn evenly_spaced(colors: &[[f32; 4]]) -> Self {
+    if let [left, right] = colors {
+      return Self::TwoStops {
+        factor: from_fn(|channel| right[channel] - left[channel]),
+        bias: *left,
+      };
+    }
+
+    let gaps = (colors.len() - 1) as f32;
+    let mut factors = Vec::with_capacity(colors.len());
+    let mut biases = Vec::with_capacity(colors.len());
+
+    for (stop, pair) in colors.windows(2).enumerate() {
+      let factor: [f32; 4] = from_fn(|channel| (pair[1][channel] - pair[0][channel]) * gaps);
+
+      factors.push(factor);
+      biases.push(from_fn(|channel| {
+        pair[0][channel] - factor[channel] * (stop as f32 / gaps)
+      }));
+    }
+    // `add_const_color`.
+    factors.push([0.0; 4]);
+    biases.push(colors[colors.len() - 1]);
+
+    Self::EvenlySpaced { factors, biases }
+  }
+
+  /// The stage's color at `t`.
+  fn color_at(&self, t: f32) -> [f32; 4] {
+    let (factor, bias) = match self {
+      Self::TwoStops { factor, bias } => (*factor, *bias),
+      Self::EvenlySpaced { factors, biases } => {
+        // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
+        let index = ((t * (factors.len() - 1) as f32) as usize).min(factors.len() - 1);
+
+        (factors[index], biases[index])
+      }
+      Self::Stops(intervals) => return intervals.color_at(t),
+    };
+
+    from_fn(|channel| t * factor[channel] + bias[channel])
+  }
 }
 
 impl Intervals {
@@ -1032,6 +1165,49 @@ mod tests {
 
     dither(&mut color, 0, 0);
     assert_eq!(clamp_to_alpha(color).map(unorm_to_byte), [128, 0, 0, 128]);
+  }
+
+  #[test]
+  fn stops_a_step_apart_within_the_tolerance_count_as_evenly_spaced() {
+    let colors = [RED, BLUE, RED, BLUE];
+    let at = |positions: [f32; 4]| {
+      let stops: Vec<_> = positions
+        .into_iter()
+        .zip(colors)
+        .map(|(position, color)| stop(position, color))
+        .collect();
+
+      NormalizedStops::new(&stops, SpreadMethod::Pad).positions
+    };
+
+    assert_eq!(at([0.0, 0.3334, 0.6667, 1.0]), None);
+    assert_eq!(
+      at([0.0, 0.335, 0.6667, 1.0]),
+      Some(vec![0.0, 0.335, 0.6667, 1.0])
+    );
+  }
+
+  /// A run of stops at one position keeps its outer two, and a spread other than `Pad` drops the
+  /// leftmost of a run at 0 and the rightmost of one at 1.
+  #[test]
+  fn duplicate_stops_keep_their_outer_two() {
+    let green = [0.0, 1.0, 0.0, 1.0];
+    let stops = [
+      stop(0.0, RED),
+      stop(0.0, green),
+      stop(0.5, BLUE),
+      stop(0.5, RED),
+      stop(0.5, green),
+      stop(1.0, BLUE),
+      stop(1.0, RED),
+    ];
+    let pad = NormalizedStops::new(&stops, SpreadMethod::Pad);
+    let repeat = NormalizedStops::new(&stops, SpreadMethod::Repeat);
+
+    assert_eq!(pad.positions, Some(vec![0.0, 0.0, 0.5, 0.5, 1.0, 1.0]));
+    assert_eq!(pad.colors, [RED, green, BLUE, green, BLUE, RED]);
+    assert_eq!(repeat.positions, Some(vec![0.0, 0.5, 0.5, 1.0]));
+    assert_eq!(repeat.colors, [green, BLUE, green, BLUE]);
   }
 
   /// `lowp` rounds a color past its alpha unclamped, where the `dither` stage of a `highp`

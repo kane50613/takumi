@@ -676,6 +676,39 @@ mod tests {
     }
   }
 
+  /// Stops a step apart to within Skia's tolerance interpolate as evenly spaced ones, which matches
+  /// pixels Chrome paints, where their written positions missed 34 of these 1024 pixels by a level.
+  #[test]
+  fn nearly_even_stops_interpolate_evenly() {
+    let size = Size::new(128, 8);
+    let tile = tile(
+      "linear-gradient(to right, rgba(255, 0, 0, 0.7) 0%, rgba(0, 255, 0, 0.4) 33.34%, \
+       rgba(0, 0, 255, 0.8) 66.67%, rgba(255, 255, 0, 0.5) 100%)",
+      size,
+      true,
+    );
+    let mut pixmap = Pixmap::new(size).unwrap();
+
+    pixmap.pixels_mut().fill([40, 40, 120, 255]);
+    tile.overlay(
+      &mut pixmap.as_mut(),
+      Point::default(),
+      BlendMode::Normal,
+      None,
+    );
+
+    for (x, chrome) in [
+      (19, [115, 65, 53, 255]),
+      (35, [52, 107, 66, 255]),
+      (44, [23, 120, 78, 255]),
+      (52, [20, 98, 108, 255]),
+      (70, [14, 49, 174, 255]),
+      (84, [8, 10, 225, 255]),
+    ] {
+      assert_eq!(pixmap.pixels()[x], chrome, "{x}");
+    }
+  }
+
   /// The overlay against blending each pixel on its own: the stored bytes in `lowp`, and the
   /// unrounded colors in `highp`, which a dithered gradient runs in.
   #[test]
