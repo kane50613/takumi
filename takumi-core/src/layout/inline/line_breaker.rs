@@ -2332,12 +2332,12 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
         }
 
         let font = self.items_data.fonts.get(self.block_context());
-        let tab_size = object.style().misc_inherited1_data.tab_size.spaces();
         // Tab stops count from the container's edge, not from the floats beside the line.
         let shape_result = Rc::new(ShapeResult::create_for_tabulation_characters(
           &font,
           item.direction(),
-          tab_size,
+          object.style().misc_inherited1_data.tab_size,
+          &line_info.line_style.sizing,
           (self.position + self.compute_float_offset()).to_float(),
           item.start_offset() as u32,
           item.length() as u32,

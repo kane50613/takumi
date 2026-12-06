@@ -1660,11 +1660,25 @@ fn test_measure_text_node_rem_font_size_matches_px_when_dpr_is_below_one() {
 }
 
 #[test]
-fn test_measure_fractional_tab_size() {
-  for (spaces, expected_width) in [(0.0, 24.0), (0.5, 36.0), (2.5, 84.0), (3.0, 96.0)] {
+fn test_measure_tab_size() {
+  // Widths Chromium 158 gives the same markup.
+  for (tab_size, expected_width) in [
+    ("0", 24.0),
+    ("0.5", 36.0),
+    ("2.5", 84.0),
+    ("3", 96.0),
+    ("100000", 32792.0),
+    ("40px", 64.0),
+    ("10px", 44.0),
+    ("11px", 46.0),
+    ("12px", 36.0),
+    ("2em", 104.0),
+    ("calc(20px + 1em)", 84.0),
+    ("0px", 24.0),
+  ] {
     let node = Node::from_html(
       &format!(
-        "<div style='display: flex'><span style='white-space: pre; font-family: Geist Mono; font-size: 40px; tab-size: {spaces}'>&#9;X</span></div>"
+        "<div style='display: flex'><span style='white-space: pre; font-family: Geist Mono; font-size: 40px; tab-size: {tab_size}'>&#9;X</span></div>"
       ),
       FromHtmlOptions::default(),
     )
