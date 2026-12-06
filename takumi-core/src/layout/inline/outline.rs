@@ -1,13 +1,22 @@
 //! Outlines of inline elements: the rects of each element's line fragments and the boxes inside
 //! them, and the right-angle path around their union.
 
+use rustc_hash::FxHashMap;
+
+use super::{
+  InlineBoxItem, VisualInlineBox,
+  background::fitted_radii,
+  inline_layout_algorithm::LineBoxFragment,
+  items::{DecorationLink, InlineSpans},
+  logical_line_item::LineFragment,
+};
 use crate::{
   context::RenderContext,
-  geometry::{PathBuilder, PathCommand, Point, Size},
+  geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
   layout::corner_shape::KAPPA,
   layout_unit::UnitRect,
   sort_key::sort_by_key,
-  style::{BorderStyle, Color, Sides, SpacePair},
+  style::{Affine, BorderStyle, Color, Sides, SpacePair},
 };
 
 /// How an inline element draws its outline.
@@ -82,7 +91,187 @@ pub struct InlineOutlineRect {
   pub(crate) layer: Option<usize>,
 }
 
+/// An atomic inline or float, the item at `child_index` on line `line_index`, with the rect it adds
+/// to the outlines of the spans around it.
+pub(super) struct OutlineBox {
+  pub(super) line_index: usize,
+  pub(super) child_index: usize,
+  /// Its span, whose index follows the source order.
+  pub(super) span: usize,
+  pub(super) rect: UnitRect,
+}
+
+impl InlineBoxItem<'_> {
+  /// The rect the box adds to the outlines of the spans around it: its border box, where
+  /// `positioned` places its margin box in the container laid out at `container`, mapped through
+  /// its transform as Blink's `LocalToAncestorRect` maps it.
+  pub(super) fn outline_rect(
+    &self,
+    positioned: &VisualInlineBox,
+    container: ComputedLayout,
+  ) -> Option<UnitRect> {
+    let border_box = self.placed_border_box(positioned, container);
+    let Size { width, height } = border_box.size;
+    let context = &self.render_node.context;
+    let placed = Affine::translation(border_box.location.x, border_box.location.y)
+      * context
+        .style
+        .local_transform(width, height, &context.sizing);
+    let rect = Rect {
+      left: 0.0,
+      top: 0.0,
+      right: width,
+      bottom: height,
+    }
+    .transformed(placed)?;
+
+    Some(UnitRect::enclosing(rect))
+  }
+}
+
 impl InlineOutlineRect {
+  /// The rects of every outlined span among `lines`, laid out in the content box at `content`,
+  /// grouped by span in source order, in the order Blink's
+  /// `PhysicalBoxFragment::AddOutlineRectsForInlineBox` collects them: each line fragment of the
+  /// span unless it has no size at all, then the items inside it through
+  /// `AddOutlineRectsForCursor`. An atomic inline or float among them adds its rect, and a nested
+  /// span, at its first fragment, adds the rects of every box inside it on any line, in source
+  /// order, as `LayoutBoxModelObject::AddOutlineRectsForNormalChildren` walks them.
+  pub(super) fn collect(
+    lines: &[LineBoxFragment<'_, '_>],
+    spans: &InlineSpans<'_>,
+    content: Point<f32>,
+    boxes: &[OutlineBox],
+  ) -> Vec<Self> {
+    let box_rects: FxHashMap<(usize, usize), UnitRect> = boxes
+      .iter()
+      .map(|outline_box| {
+        (
+          (outline_box.line_index, outline_box.child_index),
+          outline_box.rect,
+        )
+      })
+      .collect();
+    let mut boxes_by_order: Vec<&OutlineBox> = boxes.iter().collect();
+
+    sort_by_key(&mut boxes_by_order, |outline_box| outline_box.span);
+
+    // The rects of the boxes inside a span, in source order.
+    let boxes_inside = |span: usize| {
+      boxes_by_order.iter().filter(move |outline_box| {
+        spans
+          .spans
+          .get(outline_box.span)
+          .and_then(|item| item.chain())
+          .is_some_and(|chain: &DecorationLink<'_>| {
+            chain.ancestors().any(|link| link.decoration.id == span)
+          })
+      })
+    };
+    let mut first_fragments: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
+    let mut rects: FxHashMap<usize, Vec<Self>> = FxHashMap::default();
+
+    for (line_index, line) in lines.iter().enumerate() {
+      let Some(line_top) = line.line_box_bfc_block_offset else {
+        continue;
+      };
+      let origin = Point {
+        x: content.x + line.bfc_line_offset.to_float(),
+        y: content.y + line_top.to_float(),
+      };
+      let children = &line.items.children;
+
+      for (child_index, child) in children.iter().enumerate() {
+        let Some(LineFragment::InlineBox(fragment)) = &child.layout_result else {
+          continue;
+        };
+        let Some(link) = spans.decoration_of(fragment.node) else {
+          continue;
+        };
+        let decoration = &link.decoration;
+
+        first_fragments
+          .entry(decoration.id)
+          .or_insert((line_index, child_index));
+
+        let Some(outline) = decoration.outline.filter(|_| decoration.paints) else {
+          continue;
+        };
+        let layer = link.layer();
+        let rect = |x: f32, y: f32, width: f32, height: f32| {
+          let radii = decoration.radius.0.map(|radius| {
+            let radius = radius.to_px(&decoration.sizing, width, height);
+
+            (radius.x, radius.y)
+          });
+
+          Self {
+            owner: decoration.id,
+            x,
+            y,
+            width,
+            height,
+            radius: fitted_radii(radii, width, height),
+            outline,
+            layer,
+          }
+        };
+        let unit_rect = |unit: UnitRect| {
+          let Rect {
+            left,
+            top,
+            right,
+            bottom,
+          } = unit.to_rect();
+
+          rect(left, top, right - left, bottom - top)
+        };
+        let owned = rects.entry(decoration.id).or_default();
+        let (width, height) = (
+          fragment.size.inline_size.to_float(),
+          fragment.size.block_size.to_float(),
+        );
+
+        if (width != 0.0 || height != 0.0) && !fragment.is_opaque {
+          owned.push(rect(
+            origin.x + child.rect.offset.inline_offset.to_float(),
+            origin.y + child.rect.offset.block_offset.to_float(),
+            width,
+            height,
+          ));
+        }
+
+        let end = (child_index + child.children_count).min(children.len());
+        let mut index = child_index + 1;
+
+        while index < end {
+          let item = &children[index];
+
+          if let Some(LineFragment::InlineBox(nested)) = &item.layout_result {
+            if let Some(nested) = spans.decoration_of(nested.node) {
+              let id = nested.decoration.id;
+
+              if *first_fragments.entry(id).or_insert((line_index, index)) == (line_index, index) {
+                owned.extend(boxes_inside(id).map(|outline_box| unit_rect(outline_box.rect)));
+              }
+            }
+            index += item.children_count.max(1);
+            continue;
+          }
+          if let Some(&box_rect) = box_rects.get(&(line_index, index)) {
+            owned.push(unit_rect(box_rect));
+          }
+          index += 1;
+        }
+      }
+    }
+
+    let mut rects: Vec<(usize, Vec<Self>)> = rects.into_iter().collect();
+
+    sort_by_key(&mut rects, |(owner, _)| *owner);
+    rects.into_iter().flat_map(|(_, rects)| rects).collect()
+  }
+
   /// The pixel-snapped rect grown by `offset`, no further in than half its size, then by
   /// `outset`, as Blink's `ComputeRightAnglePath` grows it: left, top, right, bottom.
   pub(super) fn grown(self, offset: f32, outset: f32) -> [f32; 4] {

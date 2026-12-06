@@ -96,10 +96,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    `Miter`, `StyledLine` and the side order in src/painter/border.rs,
    `BoxSideRect` in src/painter/box_side.rs, `ElementOutlineRects::paint`
    and `ComplexOutline` in src/painter/outline.rs, `ElementOutlineRects`,
-   `RightAnglePath`, and `RightAngleContour` in src/layout/inline/outline.rs,
-   the outline rects of inline boxes in src/layout/inline/background.rs, the
-   decoration lines in src/painter/decoration.rs, the property rules in
-   src/paint_property.rs, `ConversionContext` in src/paint_chunk.rs, the
+   `RightAnglePath`, `RightAngleContour`, and `InlineOutlineRect::collect` in
+   src/layout/inline/outline.rs, the decoration lines in
+   src/painter/decoration.rs, the property rules in src/paint_property.rs, `ConversionContext` in src/paint_chunk.rs, the
    corners and side clips in src/layout/contoured_rect.rs, the table layout
    in src/layout/table/,
    the table painting in src/painter/table.rs, the background layer geometry in

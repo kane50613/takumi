@@ -14,7 +14,7 @@ use crate::{
   layout::{
     inline::{
       atomic_inline::BoxAtomicInline,
-      background::{OutlineDescendant, SpanFragment, resolve_span_fragments},
+      background::{SpanFragment, resolve_span_fragments},
       decorations::{
         BoxFont, DecoratedLeaf, DecoratedLeaves, DecorationInset, DecorationPlacement,
       },
@@ -24,6 +24,7 @@ use crate::{
       items::{DecorationLink, InlineSpans, ProcessedInlineSpan},
       logical_line_item::{LineFragment, LogicalLineItem},
       metrics::VisualInlineBox,
+      outline::{InlineOutlineRect, OutlineBox},
       runs::{PositionedGlyph, RunMetrics, ShapedRun, glyph_skips_ink},
       text_fit::LineScaleState,
       unpositioned_list_marker::UnpositionedListMarker,
@@ -104,7 +105,6 @@ impl FragmentItems {
     let mut last_baseline = None;
     let content = layout.content_box_offset();
     let root_font = BoxFont::of(context);
-    // The line, span and outline rect of each atomic inline and float.
     let mut outline_boxes = Vec::new();
     let (leaves, leaf_indices) = DecoratedLeaves::of_lines(lines);
     let insets = leaves.insets();
@@ -207,7 +207,12 @@ impl FragmentItems {
             if matches!(child.layout_result, Some(LineFragment::AtomicInline { .. }))
               && let Some(rect) = item.outline_rect(&visual, layout)
             {
-              outline_boxes.push((line_index, span, rect));
+              outline_boxes.push(OutlineBox {
+                line_index,
+                child_index,
+                span,
+                rect,
+              });
             }
             items.push_inline_box(&mut ink.content, visual);
           }
@@ -235,7 +240,12 @@ impl FragmentItems {
             };
 
             if let Some(rect) = item.outline_rect(&visual, layout) {
-              outline_boxes.push((line_index, span, rect));
+              outline_boxes.push(OutlineBox {
+                line_index,
+                child_index,
+                span,
+                rect,
+              });
             }
             items.push_inline_box(&mut ink.content, visual);
           }
@@ -295,18 +305,8 @@ impl FragmentItems {
 
     items.layers = InlineLayerRect::of(&span_fragments);
 
-    let outline_descendants: Vec<OutlineDescendant> = outline_boxes
-      .into_iter()
-      .filter_map(|(line_index, span, rect)| {
-        Some(OutlineDescendant {
-          line_index,
-          chain: spans.spans.get(span)?.chain()?,
-          rect,
-        })
-      })
-      .collect();
-    let (backgrounds, outline_rects) =
-      resolve_span_fragments(&span_fragments, &outline_descendants);
+    let backgrounds = resolve_span_fragments(&span_fragments);
+    let outline_rects = InlineOutlineRect::collect(lines, spans, content, &outline_boxes);
     let outline_extents = outline_rects
       .iter()
       .map(|rect| (rect.x, rect.y, rect.width, rect.height));

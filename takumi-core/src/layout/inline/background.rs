@@ -1,15 +1,14 @@
-//! Per-line fragments of inline spans, which paint their backgrounds, borders and outlines.
+//! Per-line fragments of inline spans, which paint their backgrounds and borders.
 
 use crate::{
   geometry::{ComputedLayout, PathCommand, Point, Rect, Size},
   layout::{border::BorderProperties, corner_shape::KAPPA, tree::RenderNode},
-  layout_unit::UnitRect,
-  style::{Affine, BackgroundClip, BoxDecorationBreak, Direction, Sides, SpacePair},
+  style::{BackgroundClip, BoxDecorationBreak, Direction, Sides, SpacePair},
 };
 
 use std::rc::Rc;
 
-use super::{InlineBoxItem, VisualInlineBox, items::DecorationLink, outline::InlineOutlineRect};
+use super::items::DecorationLink;
 
 /// A resolved inline background fragment: one rounded rect a decorated span
 /// fills on one line, in border-box space, in paint order (outer spans first).
@@ -52,96 +51,39 @@ pub struct FragmentBackground<'c> {
   pub fragment: ComputedLayout,
 }
 
-/// An atomic inline or float on a line, which the outlines of the spans around it reach around.
-pub(super) struct OutlineDescendant<'s, 'c> {
-  pub(super) line_index: usize,
-  /// The spans around the box, innermost first.
-  pub(super) chain: &'s DecorationLink<'c>,
-  /// The box's border box in border-box space, as Blink's `LocalToAncestorRect` maps it through
-  /// the box's transform.
-  pub(super) rect: UnitRect,
-}
-
-impl InlineBoxItem<'_> {
-  /// The rect the box adds to the outlines of the spans around it, its margin box where
-  /// `positioned` places it in the container laid out at `container`.
-  pub(super) fn outline_rect(
-    &self,
-    positioned: &VisualInlineBox,
-    container: ComputedLayout,
-  ) -> Option<UnitRect> {
-    let border_box = self.placed_border_box(positioned, container);
-    let Size { width, height } = border_box.size;
-    let context = &self.render_node.context;
-    let placed = Affine::translation(border_box.location.x, border_box.location.y)
-      * context
-        .style
-        .local_transform(width, height, &context.sizing);
-    let rect = Rect {
-      left: 0.0,
-      top: 0.0,
-      right: width,
-      bottom: height,
-    }
-    .transformed(placed)?;
-
-    Some(UnitRect::enclosing(rect))
-  }
-}
-
-/// The background and outline fragments of each span's line fragments, which come grouped by span
-/// in line order, the outline of each fragment taking in the `descendants` inside it.
+/// The background fragments of each span's line fragments, which come grouped by span in line
+/// order.
 pub(super) fn resolve_span_fragments(
   fragments: &[(&DecorationLink<'_>, SpanFragment)],
-  descendants: &[OutlineDescendant<'_, '_>],
-) -> (Vec<BackgroundItem>, Vec<InlineOutlineRect>) {
+) -> Vec<BackgroundItem> {
   let mut backgrounds = Vec::new();
-  let mut outlines = Vec::new();
 
   for span in fragments.chunk_by(|(_, a), (_, b)| a.id == b.id) {
     let strip_width: f32 = span.iter().map(|(_, fragment)| fragment.width).sum();
     let mut before = 0.0;
-    let mut previous_line = None;
 
     for (link, fragment) in span {
       let strip_offset = before;
-      // The boxes inside a span on a line go with its first fragment there, which bidi
-      // reordering can split it into several of.
-      let inside = if previous_line == Some(fragment.line_index) {
-        &[][..]
-      } else {
-        descendants
-      };
 
       before += fragment.width;
-      previous_line = Some(fragment.line_index);
-      resolve_fragment(
-        link,
-        *fragment,
-        (strip_offset, strip_width),
-        inside,
-        &mut backgrounds,
-        &mut outlines,
-      );
+      resolve_fragment(link, *fragment, strip_offset, strip_width, &mut backgrounds);
     }
   }
 
-  (backgrounds, outlines)
+  backgrounds
 }
 
-/// Resolves `fragment`, at an offset along its span's strip of a width, into its background and
-/// outline fragments, the outline taking in those of `descendants` inside it.
+/// Resolves `fragment`, `strip_offset` along its span's strip of `strip_width`, into its
+/// background fragment.
 fn resolve_fragment(
   link: &DecorationLink<'_>,
   fragment: SpanFragment,
-  (strip_offset, strip_width): (f32, f32),
-  descendants: &[OutlineDescendant<'_, '_>],
+  strip_offset: f32,
+  strip_width: f32,
   backgrounds: &mut Vec<BackgroundItem>,
-  outlines: &mut Vec<InlineOutlineRect>,
 ) {
   let SpanFragment {
     id,
-    line_index,
     x,
     y,
     width,
@@ -149,6 +91,7 @@ fn resolve_fragment(
     baseline,
     has_start,
     has_end,
+    ..
   } = fragment;
   let decoration = &link.decoration;
 
@@ -174,48 +117,6 @@ fn resolve_fragment(
   ];
 
   border.radius = fitted_radii(sliced, width, height);
-
-  // Blink's `PhysicalBoxFragment::AddOutlineRectsForInlineBox`: the fragment unless it has no
-  // size at all, then the boxes inside it. `OutlinePainter` keeps an empty rect for a normal
-  // outline, so an inline box with no content still draws one around where it sits.
-  if let Some(outline) = decoration.outline {
-    let radius = fitted_radii(radii, width, height);
-    let rect = |x, y, width, height| InlineOutlineRect {
-      owner: id,
-      x,
-      y,
-      width,
-      height,
-      radius,
-      outline,
-      layer: link.layer(),
-    };
-
-    if width != 0.0 || height != 0.0 {
-      outlines.push(rect(x, y, width, height));
-    }
-    outlines.extend(
-      descendants
-        .iter()
-        .filter(|descendant| {
-          descendant.line_index == line_index
-            && descendant
-              .chain
-              .ancestors()
-              .any(|span| span.decoration.id == id)
-        })
-        .map(|descendant| {
-          let Rect {
-            left,
-            top,
-            right,
-            bottom,
-          } = descendant.rect.to_rect();
-
-          rect(left, top, right - left, bottom - top)
-        }),
-    );
-  }
 
   if !has_left {
     border.width.left = 0.0;
@@ -379,7 +280,11 @@ impl PaddingBox {
 
 /// `radii` shrunk by one uniform factor so adjacent corners never cross, as css-backgrounds-3's
 /// corner overlap rule asks.
-fn fitted_radii(radii: [(f32, f32); 4], width: f32, height: f32) -> Sides<SpacePair<f32>> {
+pub(super) fn fitted_radii(
+  radii: [(f32, f32); 4],
+  width: f32,
+  height: f32,
+) -> Sides<SpacePair<f32>> {
   let [tl, tr, br, bl] = radii;
   let factor = [
     width / (tl.0 + tr.0),
