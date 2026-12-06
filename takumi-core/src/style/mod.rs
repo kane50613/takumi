@@ -12,6 +12,7 @@ mod matched_style_cache;
 pub mod math;
 pub(crate) mod math_expression;
 mod media_query;
+pub(crate) mod number;
 pub mod page_rule;
 pub(crate) mod properties;
 mod property_syntax;

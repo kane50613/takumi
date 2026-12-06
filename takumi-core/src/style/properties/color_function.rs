@@ -16,7 +16,8 @@ use crate::{
     math_expression::{
       ColorMathKind, clamp_double, is_math_function, numeric_value, parse_color_math,
     },
-    significant, unexpected_token,
+    number::NumericLiteral,
+    unexpected_token,
   },
   viewport::ColorScheme,
 };
@@ -282,9 +283,9 @@ impl ColorChannel {
         dest.write_char(')')
       }
       Self::Math(expr, _) => expr.to_css(dest),
-      Self::Number(value) => write!(dest, "{}", significant(value as f32)),
-      Self::Percentage(percent) => write!(dest, "{}%", significant(percent as f32)),
-      Self::Angle(degrees) => write!(dest, "{}deg", significant(degrees as f32)),
+      Self::Number(value) => write!(dest, "{}", NumericLiteral::new(value, "")),
+      Self::Percentage(value) => write!(dest, "{}", NumericLiteral::new(value, "%")),
+      Self::Angle(value) => write!(dest, "{}", NumericLiteral::new(value, "deg")),
     }
   }
 }

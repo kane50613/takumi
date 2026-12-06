@@ -11,7 +11,10 @@ use super::color_space::{
   rgb_to_xyz_d50, srgb_legacy_to_srgb, srgb_linear_to_srgb, srgb_to_hsl, srgb_to_hwb,
   srgb_to_srgb_legacy, xyz_d50_to_lab, xyz_d50_to_oklab, xyz_d50_to_rgb,
 };
-use crate::style::{Color, ToCss, significant};
+use crate::style::{
+  Color, ToCss,
+  number::{DEFAULT_PRECISION, FixedPrecision},
+};
 
 /// Blink's `kAchromaticChromaThresholdLch`.
 const ACHROMATIC_CHROMA_THRESHOLD_LCH: f32 = 0.02;
@@ -683,11 +686,19 @@ impl AbsoluteColor {
       let two_decimal_alpha = ((int_alpha * 100.0 / 255.0).round() / 100.0) as f32;
 
       if (two_decimal_alpha * 255.0).round() == int_alpha as f32 {
-        write!(dest, ", {two_decimal_alpha}")?;
+        write!(
+          dest,
+          ", {}",
+          FixedPrecision::new(f64::from(two_decimal_alpha), 2)
+        )?;
       } else {
         let three_decimal_alpha = ((int_alpha * 1000.0 / 255.0).round() / 1000.0) as f32;
 
-        write!(dest, ", {three_decimal_alpha}")?;
+        write!(
+          dest,
+          ", {}",
+          FixedPrecision::new(f64::from(three_decimal_alpha), 3)
+        )?;
       }
     }
 
@@ -724,7 +735,11 @@ impl AbsoluteColor {
       if self.missing[3] {
         dest.write_str("none")?;
       } else {
-        write!(dest, "{}", significant(self.alpha))?;
+        write!(
+          dest,
+          "{}",
+          FixedPrecision::new(f64::from(self.alpha), DEFAULT_PRECISION)
+        )?;
       }
     }
 
@@ -754,7 +769,11 @@ impl ToCss for AbsoluteColor {
 /// Blink's `ColorParamToString`: a parameter with up to six significant digits, `unit` after it.
 fn write_param<W: fmt::Write>(dest: &mut W, param: f32, unit: &str) -> fmt::Result {
   if param.is_finite() {
-    return write!(dest, "{}{unit}", significant(param));
+    return write!(
+      dest,
+      "{}{unit}",
+      FixedPrecision::new(f64::from(param), DEFAULT_PRECISION)
+    );
   }
 
   // https://www.w3.org/TR/css-values-4/#calc-serialize

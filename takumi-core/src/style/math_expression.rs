@@ -20,7 +20,9 @@ use crate::{
     Length, ParseMode, ParseResult, SizingContext, ToCss,
     calc::{CalcFormula, CalcUnit, CalcValue},
     interner::{self, Interner},
-    length_from_dimension_unit, parse_comma_separated, parse_nested_block,
+    length_from_dimension_unit,
+    number::NumericLiteral,
+    parse_comma_separated, parse_nested_block,
     properties::linear_gradient::sin_cos_degrees,
   },
 };
@@ -1374,13 +1376,13 @@ fn finite(value: f32) -> f32 {
 /// A number in single precision, its constants as their keywords and a finite value past the
 /// float range as the largest float, as Blink's `CSSNumericLiteralValue` writes one.
 fn write_number<W: Write>(dest: &mut W, value: f64) -> fmt::Result {
-  if value.is_nan() {
-    dest.write_str("NaN")
-  } else if value.is_infinite() {
-    dest.write_str(if value > 0.0 { "infinity" } else { "-infinity" })
+  let value = if value.is_finite() {
+    f64::from(value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32)
   } else {
-    (value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32).to_css(dest)
-  }
+    value
+  };
+
+  write!(dest, "{}", NumericLiteral::new(value, ""))
 }
 
 impl ToCss for Node {

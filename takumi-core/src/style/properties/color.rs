@@ -25,7 +25,8 @@ use crate::{
     impl_css_enum,
     math::mul_div_255,
     math_expression::{is_math_function, numeric_value, parse_color_mix_math},
-    parse_nested_block, significant,
+    number::NumericLiteral,
+    parse_nested_block,
     tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
     unexpected_token,
   },
@@ -1230,9 +1231,9 @@ impl ToCss for ColorMixValue {
       match percentage {
         // Only a math function holds a percentage outside 0% to 100%, and it reparses as one.
         Some(percentage) if !(0.0..=100.0).contains(&percentage) => {
-          write!(dest, " calc({}%)", significant(percentage as f32))
+          write!(dest, " calc({})", NumericLiteral::new(percentage, "%"))
         }
-        Some(percentage) => write!(dest, " {}%", significant(percentage as f32)),
+        Some(value) => write!(dest, " {}", NumericLiteral::new(value, "%")),
         None => Ok(()),
       }
     };
@@ -2347,6 +2348,57 @@ mod tests {
   }
 
   #[test]
+  fn numbers_serialize_as_chrome_writes_them() {
+    // The expected values are Chrome's `getComputedStyle`.
+    for (css, expected) in [
+      (
+        "color(srgb 1234567 0.0000001 0.00001234)",
+        "color(srgb 1.23457e+6 1.00000e-7 0.00001234)",
+      ),
+      ("lab(50 1e30 0)", "lab(50 1.00000e+30 0)"),
+      (
+        "color(srgb 0.5 0 0 / 0.0000001)",
+        "color(srgb 0.5 0 0 / 1.00000e-7)",
+      ),
+      (
+        "hsl(from red h calc(s * 1e10) l)",
+        "color(srgb 5.00000e+9 -5.00000e+9 -5.00000e+9)",
+      ),
+      (
+        "color(srgb 100000 999999.5 0.0000125)",
+        "color(srgb 100000 1.00000e+6 0.0000125)",
+      ),
+    ] {
+      assert_eq!(computed_style(css).as_deref(), Some(expected), "{css}");
+    }
+
+    // The expected values are Chrome's specified values.
+    for (css, expected) in [
+      (
+        "color-mix(in srgb, rgb(255, 0, 0) calc(1234567%), rgb(0, 0, 255))",
+        "color-mix(in srgb, rgb(255, 0, 0) calc(1.23457e+06%), rgb(0, 0, 255))",
+      ),
+      (
+        "rgb(from rgb(255, 0, 0) 0.0000001 g b)",
+        "rgb(from rgb(255, 0, 0) 1e-07 g b)",
+      ),
+      (
+        "rgb(from rgb(255, 0, 0) 123456.5 g b)",
+        "rgb(from rgb(255, 0, 0) 123456 g b)",
+      ),
+    ] {
+      assert_eq!(
+        ColorInput::from_css_str(css)
+          .map(|color| color.to_css_string())
+          .ok()
+          .as_deref(),
+        Some(expected),
+        "{css}"
+      );
+    }
+  }
+
+  #[test]
   fn a_percentage_added_to_a_channel_keyword_is_invalid() {
     assert!(ColorInput::from_css_str("rgb(from red calc(r * 0.3) calc(g + 33.3%) b)").is_err());
   }
@@ -2378,7 +2430,7 @@ mod tests {
         .map(|color| color.to_css_string())
         .ok()
         .as_deref(),
-      Some("rgb(from currentColor calc(r * 340282350000000000000000000000000000000) g b)")
+      Some("rgb(from currentColor calc(r * 3.40282e+38) g b)")
     );
   }
 }
