@@ -2038,6 +2038,30 @@ fn structural_variants_cascade_as_tailwind_registers_them() {
   assert_eq!(last, TwRule::parse("odd:mt-2").unwrap().id);
 }
 
+/// Tailwind sorts the values of one variant, a named one by its text and before an arbitrary one,
+/// and a `not-*` variant by the one it negates.
+#[test]
+fn values_of_one_variant_cascade_as_tailwind_sorts_them() {
+  let order = |classes: &str| {
+    let values = TailwindValues::from_str(classes).unwrap();
+
+    cascade_order(values.rules(None).iter().map(Arc::as_ref))
+      .into_iter()
+      .map(|rule| rule.id)
+      .collect::<Vec<_>>()
+  };
+  let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
+
+  assert_eq!(
+    order("nth-[3]:mt-1 nth-3:mt-2 nth-10:mt-4"),
+    vec![id("nth-10:mt-4"), id("nth-3:mt-2"), id("nth-[3]:mt-1")]
+  );
+  assert_eq!(
+    order("not-odd:mt-2 not-only:mt-4"),
+    vec![id("not-only:mt-4"), id("not-odd:mt-2")]
+  );
+}
+
 #[test]
 fn the_container_utility_sets_container_type_and_name() {
   assert_eq!(

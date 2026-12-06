@@ -6,7 +6,7 @@ use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 use cssparser::Parser;
 use selectors::parser::{ParseRelative, Selector, SelectorList};
 
-use super::{extract_arbitrary_value, is_ident};
+use super::{decode_arbitrary_value, extract_arbitrary_value, is_ident};
 use crate::{
   style::{
     FromCssStr, Length, ToCss,
@@ -99,22 +99,21 @@ impl Breakpoint {
     viewport_width as f32 >= breakpoint_width
   }
 
-  /// Where the breakpoint sorts among others: `max-*` first, then the rest, each by its built-in
-  /// width as Tailwind's `compareBreakpoints` compares it, then its token. Approximate: Tailwind
-  /// compares the widths a theme gives.
-  fn order(&self) -> BreakpointOrder {
-    let at_least = !self.below;
-    let width = self
-      .width
-      .map(|width| width.to_css_string().into())
-      .unwrap_or_default();
+  /// The width Tailwind's `compareBreakpoints` sorts the breakpoint by: an arbitrary one's text,
+  /// or the built-in width its token names. Approximate: Tailwind compares the widths a theme
+  /// gives.
+  fn width_order(&self) -> WidthOrder {
+    let value = match extract_arbitrary_value(&self.token) {
+      Some(arbitrary) => Some(arbitrary.into()),
+      None => self.width.map(|width| width.to_css_string().into()),
+    };
 
-    (WidthOrder::new(at_least, width), Arc::clone(&self.token))
+    WidthOrder {
+      ascending: !self.below,
+      value,
+    }
   }
 }
-
-/// A breakpoint's sort key, from `Breakpoint::order`.
-type BreakpointOrder = (WidthOrder, Arc<str>);
 
 /// A container query variant, `@md:` or `@max-[400px]/sidebar:`, which applies while the nearest
 /// inline-size container, or the one it names, meets a width. Approximate: a named width is
@@ -125,26 +124,29 @@ pub(crate) struct ContainerVariant {
   order: WidthOrder,
 }
 
-/// Where a breakpoint or container variant sorts: `max-*` first, then the rest, each by its width
-/// as Tailwind's `compareBreakpoints` compares them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Where a breakpoint or container variant sorts among its group, as Tailwind's
+/// `compareBreakpointVariants` compares them: one without a width first in an ascending group and
+/// last in a descending one, then by width.
+#[derive(Debug, Clone)]
 struct WidthOrder {
-  at_least: bool,
-  width: Box<str>,
-}
-
-impl WidthOrder {
-  fn new(at_least: bool, width: Box<str>) -> Self {
-    Self { at_least, width }
-  }
+  ascending: bool,
+  value: Option<Box<str>>,
 }
 
 impl Ord for WidthOrder {
   fn cmp(&self, other: &Self) -> Ordering {
-    self
-      .at_least
-      .cmp(&other.at_least)
-      .then_with(|| compare_breakpoints(&self.width, &other.width, self.at_least))
+    let missing = if self.ascending {
+      Ordering::Less
+    } else {
+      Ordering::Greater
+    };
+
+    match (&self.value, &other.value) {
+      (None, None) => Ordering::Equal,
+      (None, Some(_)) => missing,
+      (Some(_), None) => missing.reverse(),
+      (Some(a), Some(z)) => compare_breakpoints(a, z, self.ascending),
+    }
   }
 }
 
@@ -153,6 +155,14 @@ impl PartialOrd for WidthOrder {
     Some(self.cmp(other))
   }
 }
+
+impl PartialEq for WidthOrder {
+  fn eq(&self, other: &Self) -> bool {
+    self.cmp(other) == Ordering::Equal
+  }
+}
+
+impl Eq for WidthOrder {}
 
 /// Tailwind's `compareBreakpoints`: by unit, or by function name for a CSS function, then by the
 /// number the width starts with, then by text when no number decides.
@@ -174,7 +184,7 @@ fn compare_breakpoints(a: &str, z: &str, ascending: bool) -> Ordering {
     .then_with(|| match leading_number(a).partial_cmp(&leading_number(z)) {
       Some(order) if ascending => order,
       Some(order) => order.reverse(),
-      None => a.cmp(z),
+      None => js_cmp(a, z),
     })
 }
 
@@ -190,6 +200,11 @@ fn leading_number(text: &str) -> f64 {
     .map_or(text.len(), |(index, _)| index);
 
   text[..end].parse().unwrap_or(f64::NAN)
+}
+
+/// JavaScript's string order, by UTF-16 code unit.
+fn js_cmp(a: &str, z: &str) -> Ordering {
+  a.encode_utf16().cmp(z.encode_utf16())
 }
 
 impl ContainerVariant {
@@ -217,7 +232,10 @@ impl ContainerVariant {
 
     Some(Self {
       query,
-      order: WidthOrder::new(at_least, width.into()),
+      order: WidthOrder {
+        ascending: at_least,
+        value: Some(width.into()),
+      },
     })
   }
 }
@@ -225,100 +243,236 @@ impl ContainerVariant {
 /// A variant Tailwind registers after its container queries: a media query the viewport meets,
 /// or a selector the element matches.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum LateCondition {
+enum LateCondition {
   Media(&'static str),
   PseudoClass(&'static str),
 }
 
-/// The late variants in the order Tailwind registers them.
-const LATE: [(&str, LateCondition); 8] = [
-  ("portrait", LateCondition::Media("(orientation: portrait)")),
+/// The variant roots takumi supports, in the order Tailwind's `createVariants` registers them.
+/// Roots Tailwind registers as one group share one: `sm:` through `2xl:` with `min-*`, and `@*`
+/// with `@min-*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Root {
+  Not,
+  Before,
+  After,
+  First,
+  Last,
+  Only,
+  Odd,
+  Even,
+  FirstOfType,
+  LastOfType,
+  OnlyOfType,
+  Visited,
+  Target,
+  Empty,
+  FocusWithin,
+  Hover,
+  Focus,
+  FocusVisible,
+  Active,
+  Nth,
+  NthLast,
+  NthOfType,
+  NthLastOfType,
+  MotionSafe,
+  MotionReduce,
+  ContrastMore,
+  ContrastLess,
+  Max,
+  Min,
+  ContainerMax,
+  ContainerMin,
+  Portrait,
+  Landscape,
+  Ltr,
+  Rtl,
+  Dark,
+  Print,
+  ForcedColors,
+  InvertedColors,
+}
+
+/// The variants Tailwind registers after its container queries.
+const LATE: [(&str, Root, LateCondition); 8] = [
+  (
+    "portrait",
+    Root::Portrait,
+    LateCondition::Media("(orientation: portrait)"),
+  ),
   (
     "landscape",
+    Root::Landscape,
     LateCondition::Media("(orientation: landscape)"),
   ),
   (
     "ltr",
+    Root::Ltr,
     LateCondition::PseudoClass(r#":where(:dir(ltr), [dir="ltr"], [dir="ltr"] *)"#),
   ),
   (
     "rtl",
+    Root::Rtl,
     LateCondition::PseudoClass(r#":where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)"#),
   ),
-  ("dark", LateCondition::Media("(prefers-color-scheme: dark)")),
-  ("print", LateCondition::Media("print")),
+  (
+    "dark",
+    Root::Dark,
+    LateCondition::Media("(prefers-color-scheme: dark)"),
+  ),
+  ("print", Root::Print, LateCondition::Media("print")),
   (
     "forced-colors",
+    Root::ForcedColors,
     LateCondition::Media("(forced-colors: active)"),
   ),
   (
     "inverted-colors",
+    Root::InvertedColors,
     LateCondition::Media("(inverted-colors: inverted)"),
   ),
 ];
 
-/// The preference variants in the order Tailwind registers them, ahead of its breakpoints.
-const PREFERENCES: [(&str, &str); 4] = [
-  ("motion-safe", "(prefers-reduced-motion: no-preference)"),
-  ("motion-reduce", "(prefers-reduced-motion: reduce)"),
-  ("contrast-more", "(prefers-contrast: more)"),
-  ("contrast-less", "(prefers-contrast: less)"),
+/// The preference variants, which Tailwind registers ahead of its breakpoints.
+const PREFERENCES: [(&str, Root, &str); 4] = [
+  (
+    "motion-safe",
+    Root::MotionSafe,
+    "(prefers-reduced-motion: no-preference)",
+  ),
+  (
+    "motion-reduce",
+    Root::MotionReduce,
+    "(prefers-reduced-motion: reduce)",
+  ),
+  (
+    "contrast-more",
+    Root::ContrastMore,
+    "(prefers-contrast: more)",
+  ),
+  (
+    "contrast-less",
+    Root::ContrastLess,
+    "(prefers-contrast: less)",
+  ),
+];
+
+/// The structural variants with no value, each with the pseudo-class it compiles to.
+const STRUCTURAL: [(&str, Root, &str); 9] = [
+  ("first", Root::First, ":first-child"),
+  ("last", Root::Last, ":last-child"),
+  ("only", Root::Only, ":only-child"),
+  ("odd", Root::Odd, ":nth-child(odd)"),
+  ("even", Root::Even, ":nth-child(even)"),
+  ("first-of-type", Root::FirstOfType, ":first-of-type"),
+  ("last-of-type", Root::LastOfType, ":last-of-type"),
+  ("only-of-type", Root::OnlyOfType, ":only-of-type"),
+  ("empty", Root::Empty, ":empty"),
+];
+
+/// The structural variants with a value, each with the pseudo-class function it compiles to,
+/// the longest prefix first.
+const FUNCTIONAL: [(&str, Root, &str); 4] = [
+  ("nth-last-of-type-", Root::NthLastOfType, "nth-last-of-type"),
+  ("nth-of-type-", Root::NthOfType, "nth-of-type"),
+  ("nth-last-", Root::NthLast, "nth-last-child"),
+  ("nth-", Root::Nth, "nth-child"),
 ];
 
 /// The states of an element no static render is in, whose `not-` variants always apply.
-const UNREACHED_STATES: [&str; 7] = [
-  "focus-within",
-  "hover",
-  "focus",
-  "focus-visible",
-  "active",
-  "visited",
-  "target",
+const UNREACHED_STATES: [(&str, Root); 7] = [
+  ("focus-within", Root::FocusWithin),
+  ("hover", Root::Hover),
+  ("focus", Root::Focus),
+  ("focus-visible", Root::FocusVisible),
+  ("active", Root::Active),
+  ("visited", Root::Visited),
+  ("target", Root::Target),
 ];
+
+/// A variant as Tailwind's `Variants.compare` orders it: an arbitrary one after every registered
+/// one, by its selector, and a registered one by its root, then by what tells apart the variants
+/// of one root.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum VariantKey {
+  Registered(Root, Detail),
+  Arbitrary(JsString),
+}
+
+/// What tells apart the variants of one root.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Detail {
+  /// A static variant, the only one of its root.
+  Static,
+  /// The variant `not-*` negates.
+  Not(Box<VariantKey>),
+  /// A functional variant's value: a named one before an arbitrary one, then by text.
+  Value { arbitrary: bool, text: JsString },
+  /// A breakpoint or container variant's width.
+  Width(WidthOrder),
+}
+
+/// Text ordered as JavaScript compares strings, by UTF-16 code unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct JsString(Box<str>);
+
+impl Ord for JsString {
+  fn cmp(&self, other: &Self) -> Ordering {
+    js_cmp(&self.0, &other.0)
+  }
+}
+
+impl PartialOrd for JsString {
+  fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    Some(self.cmp(other))
+  }
+}
+
+impl VariantKey {
+  fn fixed(root: Root) -> Self {
+    Self::Registered(root, Detail::Static)
+  }
+
+  fn arbitrary(selector: &str) -> Self {
+    Self::Arbitrary(JsString(selector.into()))
+  }
+
+  /// A breakpoint or container variant's key, in the `max-*` group or the ascending one.
+  fn width(descending: Root, ascending: Root, order: WidthOrder) -> Self {
+    let root = if order.ascending {
+      ascending
+    } else {
+      descending
+    };
+
+    Self::Registered(root, Detail::Width(order))
+  }
+}
 
 /// One variant of a utility, as Tailwind's `parseVariant` reads it.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Variant {
+enum Variant {
   Breakpoint(Breakpoint),
   Container(ContainerVariant),
   Late {
     condition: LateCondition,
-    rank: u8,
+    root: Root,
   },
   /// A preference media query, `motion-safe:` or `contrast-more:`.
   Preference {
     query: &'static str,
-    rank: u8,
+    root: Root,
   },
   /// A pseudo-class on the element itself, such as `:first-child` for `first:`.
   Structural {
     pseudo_class: String,
-    rank: u8,
+    key: VariantKey,
   },
-  /// An arbitrary variant, `[&:nth-child(4)]`, which sorts after every registered one.
+  /// An arbitrary variant's selector, `&:nth-child(4)` for `[&:nth-child(4)]`.
   Arbitrary(String),
   PseudoElement(PseudoElement),
 }
-
-/// Where Tailwind registers `before:` and `after:`, after `not-*` and ahead of every structural
-/// variant.
-const BEFORE_RANK: u8 = 1;
-const AFTER_RANK: u8 = 2;
-
-/// The structural variants in the order Tailwind registers them, from `STRUCTURAL_RANK` on.
-const REGISTERED: [&str; 9] = [
-  "first",
-  "last",
-  "only",
-  "odd",
-  "even",
-  "first-of-type",
-  "last-of-type",
-  "only-of-type",
-  "empty",
-];
-const STRUCTURAL_RANK: u8 = 3;
-const FUNCTIONAL: [&str; 4] = ["nth-", "nth-last-", "nth-of-type-", "nth-last-of-type-"];
 
 impl Variant {
   /// The variant `token` names, or `None` for one takumi does not support.
@@ -329,55 +483,47 @@ impl Variant {
       _ => {}
     }
 
-    if let Some(rank) = LATE.iter().position(|(name, _)| *name == token) {
-      return Some(Self::Late {
-        condition: LATE[rank].1,
-        rank: rank as u8,
-      });
+    if let Some(&(_, root, condition)) = LATE.iter().find(|(name, ..)| *name == token) {
+      return Some(Self::Late { condition, root });
     }
 
-    if let Some(rank) = PREFERENCES.iter().position(|(name, _)| *name == token) {
-      return Some(Self::Preference {
-        query: PREFERENCES[rank].1,
-        rank: rank as u8,
-      });
+    if let Some(&(_, root, query)) = PREFERENCES.iter().find(|(name, ..)| *name == token) {
+      return Some(Self::Preference { query, root });
     }
 
     if token.starts_with('@') {
       return ContainerVariant::parse(token).map(Self::Container);
     }
 
-    if let Some(compound) = arbitrary_compound(token) {
-      return Some(Self::Arbitrary(compound));
+    if let Some(selector) = arbitrary_selector(token) {
+      return Some(Self::Arbitrary(selector));
     }
 
-    if let Some(pseudo_class) = pseudo_class(token) {
-      return Some(Self::Structural {
-        rank: structural_rank(token),
-        pseudo_class,
-      });
+    if let Some((pseudo_class, key)) = structural(token) {
+      return Some(Self::Structural { pseudo_class, key });
     }
 
     Breakpoint::parse(token).map(Self::Breakpoint)
   }
-}
 
-/// Where a structural variant sorts. Approximate: values of one variant keep their order.
-fn structural_rank(token: &str) -> u8 {
-  if token.starts_with("not-") {
-    return 0;
+  /// Where the variant sorts among the others.
+  fn key(&self) -> VariantKey {
+    match self {
+      Self::Breakpoint(breakpoint) => {
+        VariantKey::width(Root::Max, Root::Min, breakpoint.width_order())
+      }
+      Self::Container(container) => VariantKey::width(
+        Root::ContainerMax,
+        Root::ContainerMin,
+        container.order.clone(),
+      ),
+      Self::Late { root, .. } | Self::Preference { root, .. } => VariantKey::fixed(*root),
+      Self::Structural { key, .. } => key.clone(),
+      Self::Arbitrary(selector) => VariantKey::arbitrary(selector),
+      Self::PseudoElement(PseudoElement::Before) => VariantKey::fixed(Root::Before),
+      Self::PseudoElement(_) => VariantKey::fixed(Root::After),
+    }
   }
-
-  if let Some(index) = REGISTERED.iter().position(|name| *name == token) {
-    return STRUCTURAL_RANK + index as u8;
-  }
-
-  let functional = FUNCTIONAL
-    .iter()
-    .rposition(|prefix| token.starts_with(prefix))
-    .unwrap_or(FUNCTIONAL.len());
-
-  STRUCTURAL_RANK + REGISTERED.len() as u8 + functional as u8
 }
 
 /// The variants of one utility: its breakpoints, at most one pseudo-element, and the
@@ -392,14 +538,7 @@ pub(super) struct Variants {
   pub(super) media: Vec<MediaQueryList>,
   pub(super) pseudo_element: Option<PseudoElement>,
   pseudo_classes: String,
-  /// The compounds of the arbitrary variants.
-  arbitrary: Vec<String>,
-  /// A bit per variant rank, so comparing two sorts them as Tailwind's variant bit sets do.
-  ranks: u32,
-  /// A bit per late variant, which outranks every other variant.
-  late: u8,
-  /// A bit per preference variant, which outranks the structural ones but no breakpoint.
-  preference: u8,
+  keys: Vec<VariantKey>,
 }
 
 impl Variants {
@@ -417,43 +556,27 @@ impl Variants {
   }
 
   /// Adds `variant`, or `None` for a second pseudo-element.
-  pub(super) fn push(&mut self, variant: Variant) -> Option<()> {
+  fn push(&mut self, variant: Variant) -> Option<()> {
+    self.keys.push(variant.key());
+
     match variant {
       Variant::Breakpoint(breakpoint) => self.breakpoint.push(breakpoint),
       Variant::Container(container) => self.container.push(container),
-      Variant::Late { condition, rank } => {
-        match condition {
-          LateCondition::Media(query) => self
-            .media
-            .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?),
-          LateCondition::PseudoClass(pseudo_class) => self.pseudo_classes.push_str(pseudo_class),
-        }
-        self.late |= 1 << rank;
-      }
-      Variant::Preference { query, rank } => {
-        self
+      Variant::Late { condition, .. } => match condition {
+        LateCondition::Media(query) => self
           .media
-          .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?);
-        self.preference |= 1 << rank;
-      }
-      Variant::Structural { pseudo_class, rank } => {
-        self.pseudo_classes.push_str(&pseudo_class);
-        self.ranks |= 1 << rank;
-      }
-      Variant::Arbitrary(compound) => {
-        self.pseudo_classes.push_str(&compound);
-        self.arbitrary.push(compound);
-      }
+          .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?),
+        LateCondition::PseudoClass(pseudo_class) => self.pseudo_classes.push_str(pseudo_class),
+      },
+      Variant::Preference { query, .. } => self
+        .media
+        .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?),
+      Variant::Structural { pseudo_class, .. } => self.pseudo_classes.push_str(&pseudo_class),
+      Variant::Arbitrary(selector) => self.pseudo_classes.push_str(&selector[1..]),
       Variant::PseudoElement(pseudo_element) => {
-        let rank = match pseudo_element {
-          PseudoElement::Before => BEFORE_RANK,
-          _ => AFTER_RANK,
-        };
-
         if self.pseudo_element.replace(pseudo_element).is_some() {
           return None;
         }
-        self.ranks |= 1 << rank;
       }
     }
 
@@ -470,137 +593,82 @@ impl Variants {
     condition(&self.pseudo_classes).map(Some)
   }
 
-  /// The variants' sort key, the latest Tailwind registers first: the arbitrary variants, the late variants, a container
-  /// query, a breakpoint, the preference variants, then the structural variant bits.
+  /// The variants' sort key: their keys, the greatest first and each once.
   pub(super) fn order(&self) -> VariantOrder {
-    VariantOrder {
-      arbitrary: descending(self.arbitrary.iter().cloned()),
-      late: self.late,
-      container: descending(
-        self
-          .container
-          .iter()
-          .map(|container| container.order.clone()),
-      ),
-      breakpoint: descending(self.breakpoint.iter().map(Breakpoint::order)),
-      preference: self.preference,
-      ranks: self.ranks,
-    }
+    let mut keys = self.keys.clone();
+
+    keys.sort_unstable_by(|left, right| right.cmp(left));
+    keys.dedup();
+    VariantOrder(keys)
   }
 }
 
-/// `orders`, the greatest first.
-fn descending<T: Ord>(orders: impl Iterator<Item = T>) -> Vec<T> {
-  let mut orders: Vec<T> = orders.collect();
-
-  orders.sort_unstable_by(|left, right| right.cmp(left));
-  orders
-}
-
-/// Tailwind's variant order for one utility.
+/// Tailwind's variant order for one utility. Its variant bit set gives each group of equal
+/// variants one bit, by their place in `Variants.compare`, so comparing two sets compares their
+/// greatest variants first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct VariantOrder {
-  /// Approximate: Tailwind gives each arbitrary variant a bit by its selector's text, where this
-  /// compares the compound's text without the `&`.
-  arbitrary: Vec<String>,
-  late: u8,
-  /// Approximate: several container variants sort by their latest first, where Tailwind's variant
-  /// bit set gives each group one bit.
-  container: Vec<WidthOrder>,
-  breakpoint: Vec<BreakpointOrder>,
-  preference: u8,
-  ranks: u32,
-}
+pub(crate) struct VariantOrder(Vec<VariantKey>);
 
-/// The pseudo-class a structural variant compiles to, or `None` for any other variant.
-fn pseudo_class(variant: &str) -> Option<String> {
-  let fixed = match variant {
-    "first" => ":first-child",
-    "last" => ":last-child",
-    "only" => ":only-child",
-    "odd" => ":nth-child(odd)",
-    "even" => ":nth-child(even)",
-    "first-of-type" => ":first-of-type",
-    "last-of-type" => ":last-of-type",
-    "only-of-type" => ":only-of-type",
-    "empty" => ":empty",
-    _ => "",
-  };
-
-  if !fixed.is_empty() {
-    return Some(fixed.to_owned());
+/// The pseudo-class a structural variant compiles to and where it sorts, or `None` for any other
+/// variant.
+fn structural(variant: &str) -> Option<(String, VariantKey)> {
+  if let Some(&(_, root, pseudo_class)) = STRUCTURAL.iter().find(|(name, ..)| *name == variant) {
+    return Some((pseudo_class.to_owned(), VariantKey::fixed(root)));
   }
 
   if let Some(negated) = variant.strip_prefix("not-") {
-    if UNREACHED_STATES.contains(&negated) {
-      return Some(format!(":not(:{negated})"));
-    }
+    let (pseudo_class, key) = match UNREACHED_STATES.iter().find(|(name, _)| *name == negated) {
+      Some(&(name, root)) => (format!(":{name}"), VariantKey::fixed(root)),
+      None => structural(negated)?,
+    };
 
-    return Some(format!(":not({})", pseudo_class(negated)?));
+    return Some((
+      format!(":not({pseudo_class})"),
+      VariantKey::Registered(Root::Not, Detail::Not(Box::new(key))),
+    ));
   }
 
-  if let Some(compound) = arbitrary_compound(variant) {
-    return Some(compound);
+  if let Some(selector) = arbitrary_selector(variant) {
+    return Some((selector[1..].to_owned(), VariantKey::arbitrary(&selector)));
   }
 
-  for (prefix, function) in [
-    ("nth-last-of-type-", "nth-last-of-type"),
-    ("nth-of-type-", "nth-of-type"),
-    ("nth-last-", "nth-last-child"),
-    ("nth-", "nth-child"),
-  ] {
+  for &(prefix, root, function) in &FUNCTIONAL {
     let Some(argument) = variant.strip_prefix(prefix) else {
       continue;
     };
-    let argument = match argument
-      .strip_prefix('[')
-      .and_then(|rest| rest.strip_suffix(']'))
-    {
-      Some(bracketed) => arbitrary(bracketed),
-      None => argument
-        .parse::<u32>()
-        .ok()
-        .filter(|number| number.to_string() == argument)?
-        .to_string(),
+    let (argument, arbitrary) = match extract_arbitrary_value(argument) {
+      Some(decoded) => (decoded.into_owned(), true),
+      None => (
+        argument
+          .parse::<u32>()
+          .ok()
+          .filter(|number| number.to_string() == argument)?
+          .to_string(),
+        false,
+      ),
     };
+    let pseudo_class = format!(":{function}({argument})");
+    let text = JsString(argument.into());
 
-    return Some(format!(":{function}({argument})"));
+    return Some((
+      pseudo_class,
+      VariantKey::Registered(root, Detail::Value { arbitrary, text }),
+    ));
   }
 
   None
 }
 
-/// The compound an arbitrary variant such as `[&:nth-child(3)]` or `[&.active]` adds to the
-/// element itself. Approximate: one that reaches past the element, `[&_p]`, and an at-rule one,
-/// `[@media(…)]`, are unsupported.
-fn arbitrary_compound(variant: &str) -> Option<String> {
-  let compound = variant
-    .strip_prefix("[&")
-    .and_then(|rest| rest.strip_suffix(']'))?;
+/// The selector of an arbitrary variant, such as `&:nth-child(3)` for `[&:nth-child(3)]`, decoded
+/// as Tailwind's `parseVariant` decodes it. Approximate: one that reaches past the element,
+/// `[&_p]`, and an at-rule one, `[@media(…)]`, are unsupported.
+fn arbitrary_selector(variant: &str) -> Option<String> {
+  let selector = variant.strip_prefix('[')?.strip_suffix(']')?;
 
-  compound
+  selector
+    .strip_prefix('&')?
     .starts_with([':', '.', '#', '['])
-    .then(|| arbitrary(compound))
-}
-
-/// An arbitrary value, which Tailwind writes with underscores for spaces and `\_` for an
-/// underscore.
-fn arbitrary(value: &str) -> String {
-  let mut decoded = String::with_capacity(value.len());
-  let mut chars = value.chars();
-
-  while let Some(character) = chars.next() {
-    match character {
-      '\\' if chars.as_str().starts_with('_') => {
-        decoded.push('_');
-        chars.next();
-      }
-      '_' => decoded.push(' '),
-      character => decoded.push(character),
-    }
-  }
-
-  decoded
+    .then(|| decode_arbitrary_value(selector).into_owned())
 }
 
 /// The selector `pseudo_classes` form on the element itself, or `None` when they do not parse or
@@ -665,7 +733,7 @@ fn split_top_level(token: &str, separator: u8) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-  use super::{Breakpoint, Variant, Variants, condition, pseudo_class, split_variant};
+  use super::{Breakpoint, Variant, VariantOrder, Variants, condition, split_variant, structural};
   use crate::{style::selector::PseudoElement, viewport::Viewport};
 
   #[test]
@@ -694,7 +762,13 @@ mod tests {
       ("hover", None),
       ("md", None),
     ] {
-      assert_eq!(pseudo_class(variant).as_deref(), expected, "{variant}");
+      assert_eq!(
+        structural(variant)
+          .map(|(pseudo_class, _)| pseudo_class)
+          .as_deref(),
+        expected,
+        "{variant}"
+      );
     }
   }
 
@@ -741,16 +815,31 @@ mod tests {
     assert!(variants.push(Variant::parse("after").unwrap()).is_none());
   }
 
+  /// The sort key of the variants `variants` names, colon-separated.
+  fn order(variants: &str) -> VariantOrder {
+    Variants::parse(&format!("{variants}:flex"))
+      .unwrap()
+      .0
+      .order()
+  }
+
   #[test]
   fn variants_order_as_tailwind_registers_them() {
     let ordered = [
       "not-first",
+      "not-last",
+      "not-only",
+      "not-odd",
+      "not-nth-3",
+      "not-[&.a]",
       "before",
       "after",
       "first",
       "odd",
       "empty",
+      "nth-10",
       "nth-3",
+      "nth-[2n_+_1]",
       "nth-last-of-type-2",
       "motion-safe",
       "motion-reduce",
@@ -774,13 +863,9 @@ mod tests {
       "inverted-colors",
       "[&:nth-child(4)]",
       "[&:nth-child(5)]",
+      "[&[data-x=😀]]",
+      "[&[data-x=～]]",
     ];
-    let order = |token: &str| {
-      let mut variants = Variants::default();
-
-      variants.push(Variant::parse(token).unwrap()).unwrap();
-      variants.order()
-    };
 
     for pair in ordered.windows(2) {
       assert!(order(pair[0]) < order(pair[1]), "{pair:?}");
@@ -788,15 +873,19 @@ mod tests {
     assert_eq!(order("@md/sidebar"), order("@min-md"));
   }
 
+  /// Tailwind gives variants that compare equal one bit, so a utility's set holds each once.
+  #[test]
+  fn equal_variants_share_a_place() {
+    assert_eq!(order("@md:@min-md"), order("@md"));
+    assert_eq!(order("@[28rem]"), order("@md"));
+    assert_eq!(order("min-[48rem]"), order("md"));
+    assert_eq!(order("[&.a]:[&.a]"), order("[&.a]"));
+    assert!(order("first:sm") < order("md"));
+    assert!(order("md:first") < order("md:last"));
+  }
+
   #[test]
   fn breakpoints_order_max_widest_first_then_min_narrowest_first() {
-    let order = |token: &str| {
-      let mut variants = Variants::default();
-
-      variants.push(Variant::parse(token).unwrap()).unwrap();
-      variants.order()
-    };
-
     for pair in [
       "max-[600px]",
       "max-lg",
