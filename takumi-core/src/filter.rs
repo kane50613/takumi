@@ -2,7 +2,9 @@
 
 use smallvec::SmallVec;
 
-use crate::style::{Angle, Filter, LUMA_WEIGHTS, PercentageNumber, SEPIA_WEIGHTS, TransferTable};
+use crate::style::{
+  Angle, Filter, LUMA_WEIGHTS, PercentageNumber, SEPIA_WEIGHTS, TransferTable, math::fused_mul_add,
+};
 
 /// Four rows of `[r, g, b, a, offset]`, one per output channel, as `feColorMatrix` takes them.
 /// Colors are transformed in the 0..1 range.
@@ -147,12 +149,16 @@ impl ColorMatrix {
   pub fn apply(&self, color: [f32; 4]) -> [f32; 4] {
     self.rows.map(|[r, g, b, a, offset]| {
       // Skia's `matrix_4x5`, whose `mad` fuses in its float pipeline.
-      color[0]
-        .mul_add(
-          r,
-          color[1].mul_add(g, color[2].mul_add(b, color[3].mul_add(a, offset))),
-        )
-        .clamp(0.0, 1.0)
+      fused_mul_add(
+        color[0],
+        r,
+        fused_mul_add(
+          color[1],
+          g,
+          fused_mul_add(color[2], b, fused_mul_add(color[3], a, offset)),
+        ),
+      )
+      .clamp(0.0, 1.0)
     })
   }
 

@@ -1,6 +1,8 @@
 use std::array::from_fn;
 
-use crate::{div_255, mul_div_255, resources::image_buffer::premultiply_pixel, style::BlendMode};
+use crate::{
+  div_255, fused_mul_add, mul_div_255, resources::image_buffer::premultiply_pixel, style::BlendMode,
+};
 
 /// A unit-range value as a byte, rounded and saturating, with NaN as 0, as Skia's `store_8888` does.
 #[inline(always)]
@@ -334,7 +336,11 @@ pub(crate) fn blend_highp_pixel(
 
     // `lerp_1_float`.
     from_fn(|channel| {
-      (blended[channel] - destination[channel]).mul_add(coverage, destination[channel])
+      fused_mul_add(
+        blended[channel] - destination[channel],
+        coverage,
+        destination[channel],
+      )
     })
   };
 
@@ -355,12 +361,15 @@ pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8;
 
   if dithered {
     store_unorm(from_fn(|channel| {
-      (f32::from(dst[channel]) * (1.0 / 255.0)).mul_add(inverse_alpha, src[channel])
+      fused_mul_add(
+        f32::from(dst[channel]) * (1.0 / 255.0),
+        inverse_alpha,
+        src[channel],
+      )
     }))
   } else {
     from_fn(|channel| {
-      f32::from(dst[channel])
-        .mul_add(inverse_alpha, src[channel] * 255.0)
+      fused_mul_add(f32::from(dst[channel]), inverse_alpha, src[channel] * 255.0)
         .clamp(0.0, 255.0)
         .round_ties_even() as u8
     })
@@ -380,10 +389,10 @@ fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
   let [dr, dg, db, da] = dst;
   let inv = |value: f32| 1.0 - value;
   let separable = |s: f32, d: f32, sa: f32, da: f32| match mode {
-    BlendMode::Normal => d.mul_add(inv(sa), s),
+    BlendMode::Normal => fused_mul_add(d, inv(sa), s),
     BlendMode::PlusLighter => (s + d).min(1.0),
-    BlendMode::Multiply => s.mul_add(d, s.mul_add(inv(da), d * inv(sa))),
-    BlendMode::Screen => (-s).mul_add(d, s + d),
+    BlendMode::Multiply => fused_mul_add(s, d, fused_mul_add(s, inv(da), d * inv(sa))),
+    BlendMode::Screen => fused_mul_add(-s, d, s + d),
     BlendMode::Darken => s + d - (s * da).max(d * sa),
     BlendMode::Lighten => s + d - (s * da).min(d * sa),
     BlendMode::Difference => s + d - 2.0 * (s * da).min(d * sa),
@@ -451,7 +460,7 @@ fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
         BlendMode::Normal | BlendMode::PlusLighter | BlendMode::Multiply | BlendMode::Screen => {
           separable(a, da, a, da)
         }
-        _ => da.mul_add(inv(a), a),
+        _ => fused_mul_add(da, inv(a), a),
       };
 
       [
@@ -485,13 +494,14 @@ fn non_separable(source: [f32; 4], destination: [f32; 4], mode: BlendMode) -> [f
   };
   let [red, green, blue] = clip_color(mixed, a * da);
   let inv = |value: f32| 1.0 - value;
-  let composite = |s: f32, d: f32, mixed: f32| s.mul_add(inv(da), d.mul_add(inv(a), mixed));
+  let composite =
+    |s: f32, d: f32, mixed: f32| fused_mul_add(s, inv(da), fused_mul_add(d, inv(a), mixed));
 
   [
     composite(r, dr, red),
     composite(g, dg, green),
     composite(b, db, blue),
-    a + (-a).mul_add(da, da),
+    a + fused_mul_add(-a, da, da),
   ]
 }
 
@@ -500,7 +510,7 @@ fn sat([r, g, b]: [f32; 3]) -> f32 {
 }
 
 fn lum([r, g, b]: [f32; 3]) -> f32 {
-  r.mul_add(0.30, g.mul_add(0.59, b * 0.11))
+  fused_mul_add(r, 0.30, fused_mul_add(g, 0.59, b * 0.11))
 }
 
 /// Maps the smallest channel to 0 and the largest to `saturation`, scaling the middle one.
@@ -535,11 +545,11 @@ fn clip_color(rgb: [f32; 3], alpha: f32) -> [f32; 3] {
 
   rgb.map(|mut channel| {
     if clip_low {
-      channel = min_scale.mul_add(channel - l, l);
+      channel = fused_mul_add(min_scale, channel - l, l);
     }
 
     if clip_high {
-      channel = max_scale.mul_add(channel - l, l);
+      channel = fused_mul_add(max_scale, channel - l, l);
     }
 
     // Sometimes without this the channel dips just below zero.

@@ -13,7 +13,7 @@ use std::array::from_fn;
 
 use crate::{
   blend::{store_unorm, unorm_to_byte},
-  mul_div_255,
+  fused_mul_add, mul_div_255,
   pipeline::Pipeline,
 };
 use color_space::XformSteps;
@@ -642,10 +642,10 @@ fn dither(color: &mut [f32; 4], x: i32, y: i32) {
   let y = y as u32 ^ x;
   let entry =
     (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
-  let offset = (entry as f32).mul_add(2.0 / 128.0, -63.0 / 128.0);
+  let offset = fused_mul_add(entry as f32, 2.0 / 128.0, -63.0 / 128.0);
 
   for channel in &mut color[..3] {
-    *channel = offset.mul_add(RATE, *channel);
+    *channel = fused_mul_add(offset, RATE, *channel);
   }
 }
 

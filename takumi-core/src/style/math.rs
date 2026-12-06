@@ -15,6 +15,54 @@ pub fn mul_div_255(a: u8, b: u8) -> u8 {
   div_255(u16::from(a) * u16::from(b))
 }
 
+/// `f * m + a` rounded once, as [`f32::mul_add`] has it.
+#[inline(always)]
+pub fn fused_mul_add(f: f32, m: f32, a: f32) -> f32 {
+  #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
+  {
+    f.mul_add(m, a)
+  }
+  #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
+  {
+    fused_mul_add_wide(f, m, a)
+  }
+}
+
+/// [`fused_mul_add`] in `f64`, where the product is exact and only a sum that lands halfway
+/// between two `f32` values rounds twice: libm's `fma_wide_round`, inlined where no FMA
+/// instruction exists so the stages that call it keep vectorizing.
+/// <https://github.com/rust-lang/compiler-builtins/blob/main/libm/src/math/generic/fma_wide.rs>
+#[cfg_attr(any(target_arch = "aarch64", target_feature = "fma"), allow(dead_code))]
+#[inline(always)]
+fn fused_mul_add_wide(f: f32, m: f32, a: f32) -> f32 {
+  const HALFWAY: u64 = 1 << 28;
+
+  let product = f64::from(f) * f64::from(m);
+  let addend = f64::from(a);
+  let sum = product + addend;
+  let bits = sum.to_bits();
+
+  if bits & (2 * HALFWAY - 1) != HALFWAY
+    || sum.is_nan()
+    || (sum - product == addend && sum - addend == product)
+  {
+    return sum as f32;
+  }
+  let negative = sum.is_sign_negative();
+  let error = if negative == (addend > product) {
+    product - sum + addend
+  } else {
+    addend - sum + product
+  };
+  let toward_error = if negative == (error < 0.0) {
+    bits + 1
+  } else {
+    bits - 1
+  };
+
+  f64::from_bits(toward_error) as f32
+}
+
 pub(crate) fn lerp(lhs: f32, rhs: f32, progress: f32) -> f32 {
   lhs + (rhs - lhs) * progress
 }
@@ -37,7 +85,7 @@ pub(crate) fn lcm(lhs: usize, rhs: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-  use super::{div_255, mul_div_255};
+  use super::{div_255, fused_mul_add_wide, mul_div_255};
 
   /// `v / 255` rounded to nearest, which no tie can reach since 255 is odd.
   fn rounded_div_255(v: u32) -> u8 {
@@ -56,6 +104,53 @@ mod tests {
           rounded_div_255(u32::from(a) * u32::from(b))
         );
       }
+    }
+  }
+
+  #[test]
+  fn rounds_a_multiply_add_once_in_f64() {
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = || {
+      state ^= state << 13;
+      state ^= state >> 7;
+      state ^= state << 17;
+      state
+    };
+    let unit = |bits: u64| (bits >> 40) as f32 / (1 << 24) as f32;
+
+    for _ in 0..2_000_000 {
+      let (f, m) = (unit(next()) * 2.0 - 1.0, unit(next()) * 4.0);
+      let spread = unit(next());
+      // An addend near `-f * m` cancels the product's leading bits, where double rounding bites.
+      let a = if next() & 1 == 0 {
+        spread
+      } else {
+        -(f * m) * spread.mul_add(1e-6, 1.0)
+      };
+
+      assert_eq!(
+        fused_mul_add_wide(f, m, a).to_bits(),
+        f.mul_add(m, a).to_bits(),
+        "{f} * {m} + {a}"
+      );
+    }
+    for (f, m, a) in [
+      (1.0 + f32::EPSILON, 1.0 + f32::EPSILON, -1.0),
+      (0.1, 10.0, -1.0),
+      (f32::MAX, 2.0, -f32::MAX),
+      (f32::MIN_POSITIVE, 0.5, f32::from_bits(1)),
+      (f32::NAN, 1.0, 1.0),
+      // Lands an ulp of `f64` below halfway, which `f64` rounds up to the tie.
+      (
+        8.0 + 8.0 * f32::EPSILON,
+        8.0 - 8.0 * f32::EPSILON,
+        1_073_741_952.0,
+      ),
+    ] {
+      assert_eq!(
+        fused_mul_add_wide(f, m, a).to_bits(),
+        f.mul_add(m, a).to_bits()
+      );
     }
   }
 }

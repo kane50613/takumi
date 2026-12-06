@@ -87,5 +87,5 @@ pub use write::*;
 pub(crate) use crate::{
   context::RenderContext,
   font_style::*,
-  style::math::{div_255, mul_div_255},
+  style::math::{div_255, fused_mul_add, mul_div_255},
 };
