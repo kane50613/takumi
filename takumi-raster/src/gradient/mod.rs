@@ -1,10 +1,10 @@
-//! The linear, two-point conical and sweep gradients of Skia's `SkGradientBaseShader`, as its
-//! high-precision raster pipeline runs them, and the CSS gradients Blink builds on them.
+//! The linear, two-point conical and sweep gradients of Skia's `SkGradientBaseShader`, as its raster
+//! pipeline runs them, and the CSS gradients Blink builds on them. A gradient whose stages all have
+//! a `lowp` form rounds each color to 8 bits, and the rest, dithered ones included, carry floats to
+//! the blend.
 //!
-//! Approximate: a shaded pixel rounds to 8 bits before it blends, where Skia blends a gradient's
-//! pixels in floats, so a color outside the sRGB gamut clamps to its alpha first. Stops Skia would
-//! treat as evenly spaced, or dedupe, go through the general `gradient` stage, which gives the same
-//! colors up to float rounding.
+//! Approximate: stops Skia would treat as evenly spaced, or dedupe, go through the general
+//! `gradient` stage, which gives the same colors up to float rounding.
 
 mod color_space;
 mod css;
@@ -14,7 +14,10 @@ pub(crate) use interpolation::Interpolation;
 
 use std::array::from_fn;
 
-use crate::blend::unorm_to_byte;
+use crate::{
+  blend::{store_unorm, unorm_to_byte},
+  mul_div_255,
+};
 use color_space::XformSteps;
 use takumi_core::{
   geometry::Point,
@@ -449,9 +452,87 @@ impl Gradient {
     }
   }
 
+  /// Whether a stage has no `lowp` form: `dither`, the two-point conical stages other than the
+  /// radial one, or the steps out of an interpolation space other than sRGB's.
+  pub(crate) fn needs_highp(&self) -> bool {
+    self.dither
+      || matches!(self.kind, Kind::Strip { .. } | Kind::Focal(_))
+      || !self.interpolation.converts_in_lowp()
+  }
+
+  pub(crate) fn dithers(&self) -> bool {
+    self.dither
+  }
+
   /// The premultiplied colors of the `out.len()` pixels that start at device pixel `(x, y)` along
-  /// a row.
+  /// a row, as a draw onto transparent pixels stores them: rounded by the `lowp` stages, or by
+  /// `store_8888` after the `highp` ones.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
+    if self.needs_highp() {
+      self.shade(x, y, out, |color, x| {
+        store_unorm(self.highp_color(color, x, y))
+      });
+      return;
+    }
+
+    let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
+
+    self.shade(x, y, out, |[red, green, blue, alpha], _| {
+      // `round_F_to_U16`, which takes the alpha to be in range already.
+      let clamped = |channel: f32| unorm_to_byte(channel.clamp(0.0, 1.0));
+      let pixel = [
+        clamped(red),
+        clamped(green),
+        clamped(blue),
+        unorm_to_byte(alpha),
+      ];
+
+      if premul {
+        // `lowp`'s `premul`.
+        let [red, green, blue, alpha] = pixel;
+
+        [
+          mul_div_255(red, alpha),
+          mul_div_255(green, alpha),
+          mul_div_255(blue, alpha),
+          alpha,
+        ]
+      } else {
+        pixel
+      }
+    });
+  }
+
+  /// [`Self::shade_row`] as the `highp` stages carry the colors to the blend, unrounded.
+  pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
+    self.shade(x, y, out, |color, x| self.highp_color(color, x, y));
+  }
+
+  /// The `highp` stages after the `gradient` stage on `color`, at device pixel `(x, y)`.
+  fn highp_color(&self, color: [f32; 4], x: i32, y: i32) -> [f32; 4] {
+    let mut color =
+      self
+        .interpolation
+        .to_premultiplied_srgb(color, self.colors_are_opaque, &self.steps_to_srgb);
+
+    if self.dither {
+      dither(&mut color, x, y);
+      color = clamp_to_alpha(color);
+    }
+    color
+  }
+
+  /// Fills `out` from device pixel `(x, y)` on with `pixel` of the interpolated color at each
+  /// pixel and the pixel's device column, and with transparent pixels where the gradient is
+  /// undefined.
+  #[inline(always)]
+  fn shade<P: Copy + Default>(
+    &self,
+    x: i32,
+    y: i32,
+    out: &mut [P],
+    pixel: impl Fn([f32; 4], i32) -> P,
+  ) {
     for (chunk, pixels) in out.chunks_mut(SHADE_CHUNK).enumerate() {
       let first = x + (chunk * SHADE_CHUNK) as i32;
       let mut ts = [0.0; SHADE_CHUNK];
@@ -472,23 +553,12 @@ impl Gradient {
 
       self.tile_all(ts);
 
-      for (offset, ((pixel, &t), &defined)) in pixels.iter_mut().zip(&*ts).zip(&defined).enumerate()
-      {
-        if !defined {
-          *pixel = [0; 4];
-          continue;
-        }
-
-        let mut color = self.interpolation.to_premultiplied_srgb(
-          self.intervals.color_at(t),
-          self.colors_are_opaque,
-          &self.steps_to_srgb,
-        );
-
-        if self.dither {
-          dither(&mut color, first + offset as i32, y);
-        }
-        *pixel = clamp_to_alpha(color).map(unorm_to_byte);
+      for (offset, ((out, &t), &defined)) in pixels.iter_mut().zip(&*ts).zip(&defined).enumerate() {
+        *out = if defined {
+          pixel(self.intervals.color_at(t), first + offset as i32)
+        } else {
+          P::default()
+        };
       }
     }
   }
@@ -785,6 +855,7 @@ fn nearly_equal(a: f32, b: f32) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use color::{ColorSpaceTag, HueDirection};
 
   const SVG: Interpolation = Interpolation::UNPREMULTIPLIED_SRGB;
 
@@ -961,6 +1032,35 @@ mod tests {
 
     dither(&mut color, 0, 0);
     assert_eq!(clamp_to_alpha(color).map(unorm_to_byte), [128, 0, 0, 128]);
+  }
+
+  /// `lowp` rounds a color past its alpha unclamped, where the `dither` stage of a `highp`
+  /// pipeline clamps it to the alpha.
+  #[test]
+  fn only_dithering_clamps_a_color_to_its_alpha() {
+    let past_gamut = [1.2, 0.0, 0.0, 0.5];
+    let gradient = |dither| {
+      Gradient::new(
+        GradientShape::Linear {
+          start: Point::new(0.0, 0.0),
+          end: Point::new(4.0, 0.0),
+        },
+        &[stop(0.0, past_gamut), stop(1.0, past_gamut)],
+        SpreadMethod::Pad,
+        Interpolation {
+          color_space: ColorSpaceTag::Srgb,
+          hue_direction: HueDirection::Shorter,
+          premultiplied: true,
+        },
+        Affine::IDENTITY,
+        dither,
+      )
+      .unwrap()
+    };
+
+    assert!(!gradient(false).needs_highp());
+    assert_eq!(row(&gradient(false), 0, 4)[0], [153, 0, 0, 128]);
+    assert_eq!(row(&gradient(true), 0, 4)[0], [128, 0, 0, 128]);
   }
 
   /// The two-point conical gradient at the center of pixel `(x, y)`, solved in doubles for the

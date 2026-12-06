@@ -18,9 +18,10 @@ use super::filter::apply as apply_filter;
 use crate::{
   MASK_RUN,
   blend::{blend_premultiplied_pixel, scale_premultiplied_pixel},
+  canvas::{HighpBlend, RowBlend},
   coverage,
   gradient::{Gradient, GradientShape, GradientStop, Interpolation},
-  shader::{ImageFilter, ImageShader, Shader},
+  shader::{ImageFilter, ImageShader, ShadedPixel, Shader},
 };
 use takumi_core::{
   geometry::PathCommand,
@@ -438,11 +439,29 @@ impl<'a, 'b> Target<'a, 'b> {
   /// Composites `shader` over the target where `coverage`, a mask over `bounds`, covers it, through
   /// the target's clip.
   fn blit(&mut self, coverage: &[u8], bounds: IntRect, shader: &Shader) {
+    if shader.draws_in_highp(BlendMode::Normal) {
+      let blend = HighpBlend {
+        mode: BlendMode::Normal,
+        dithered: shader.dithers(),
+      };
+
+      self.blit_rows(coverage, bounds, shader, blend);
+    } else {
+      self.blit_rows(coverage, bounds, shader, BlendMode::Normal);
+    }
+  }
+
+  /// [`Self::blit`] with the shader's rows of `B::Pixel` blended as `blend` has them.
+  fn blit_rows<B: RowBlend>(&mut self, coverage: &[u8], bounds: IntRect, shader: &Shader, blend: B)
+  where
+    B::Pixel: ShadedPixel,
+  {
     let canvas_width = self.pixmap.width() as usize;
     let span = bounds.width() as usize;
     let clip = self.clip.as_ref().map(Mask::data);
     let pixels = self.pixmap.pixels_mut();
-    let mut row = vec![[0; 4]; span];
+    let mut row = vec![B::Pixel::default(); span];
+    let mut clipped = vec![0; span];
 
     for (index, y) in (bounds.top..bounds.bottom).enumerate() {
       let start = y as usize * canvas_width + bounds.left as usize;
@@ -452,25 +471,24 @@ impl<'a, 'b> Target<'a, 'b> {
       for covered in covered_spans(alphas) {
         let row = &mut row[covered.clone()];
         let dst = &mut pixels[start + covered.start..start + covered.end];
-
-        shader.shade_row(bounds.left + covered.start as i32, y, row);
-        match clip {
+        let alphas = match clip {
           Some(clip) => {
-            for ((pixel, &alpha), &clip) in row
+            let clipped = &mut clipped[covered.clone()];
+
+            for ((clipped, &alpha), &clip) in clipped
               .iter_mut()
               .zip(&alphas[covered.clone()])
               .zip(&clip[start + covered.start..start + covered.end])
             {
-              *pixel = scale_premultiplied_pixel(*pixel, mul_div_255(alpha, clip));
+              *clipped = mul_div_255(alpha, clip);
             }
+            &*clipped
           }
-          None => {
-            for (pixel, &alpha) in row.iter_mut().zip(&alphas[covered.clone()]) {
-              *pixel = scale_premultiplied_pixel(*pixel, alpha);
-            }
-          }
-        }
-        composite_premultiplied_over_row(dst, row);
+          None => &alphas[covered.clone()],
+        };
+
+        B::Pixel::shade_row(shader, bounds.left + covered.start as i32, y, row);
+        blend.blend_row_masked(dst, row, alphas);
       }
     }
   }

@@ -193,16 +193,71 @@ fn blit_sampled_paint_source_translation(
   );
 }
 
+/// How a row of premultiplied source pixels blends over the destination's bytes.
+pub(crate) trait RowBlend {
+  type Pixel: Copy + Default;
+
+  /// `row` over `dst`.
+  fn blend_row(&self, dst: &mut [[u8; 4]], row: &[Self::Pixel]);
+
+  /// `row` over `dst` under the coverage `alphas`.
+  fn blend_row_masked(&self, dst: &mut [[u8; 4]], row: &[Self::Pixel], alphas: &[u8]);
+}
+
+/// Byte sources, blended as Skia's `lowp` pipeline does in this mode.
+impl RowBlend for BlendMode {
+  type Pixel = [u8; 4];
+
+  fn blend_row(&self, dst: &mut [[u8; 4]], row: &[[u8; 4]]) {
+    blend_row(dst, row, *self);
+  }
+
+  fn blend_row_masked(&self, dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8]) {
+    blend_row_masked(dst, row, alphas, *self);
+  }
+}
+
+/// Float sources from a shader, blitted as Skia's `highp` pipeline does: [`blend_highp_pixel`].
+#[derive(Clone, Copy)]
+pub(crate) struct HighpBlend {
+  pub(crate) mode: BlendMode,
+  /// Whether the `dither` stage follows the shader.
+  pub(crate) dithered: bool,
+}
+
+impl RowBlend for HighpBlend {
+  type Pixel = [f32; 4];
+
+  fn blend_row(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]]) {
+    if self.mode == BlendMode::Normal {
+      for (dst, &src) in dst.iter_mut().zip(row) {
+        *dst = srcover_highp(*dst, clamp_01(src), self.dithered);
+      }
+      return;
+    }
+
+    for (dst, &src) in dst.iter_mut().zip(row) {
+      blend_highp_pixel(dst, src, u8::MAX, self.mode, self.dithered);
+    }
+  }
+
+  fn blend_row_masked(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]], alphas: &[u8]) {
+    for ((dst, &src), &alpha) in dst.iter_mut().zip(row).zip(alphas) {
+      blend_highp_pixel(dst, src, alpha, self.mode, self.dithered);
+    }
+  }
+}
+
 /// Blends `bounds` row by row; `fill` produces each source-local row, premultiplied.
-pub(super) fn blit_rows(
+pub(super) fn blit_rows<B: RowBlend>(
   pixels: &mut [[u8; 4]],
   canvas_width: u32,
   bounds: OverlayBounds,
-  mode: BlendMode,
+  blend: B,
   combined_mask: Option<MaskView<'_>>,
-  mut fill: impl FnMut(u32, Range<usize>, &mut [[u8; 4]]),
+  mut fill: impl FnMut(u32, Range<usize>, &mut [B::Pixel]),
 ) {
-  let mut row = vec![[0u8; 4]; (bounds.x_max - bounds.x_min).max(0) as usize];
+  let mut row = vec![B::Pixel::default(); (bounds.x_max - bounds.x_min).max(0) as usize];
 
   for dest_y in bounds.y_min..bounds.y_max {
     let mask_row = combined_mask.map(|view| view.row(dest_y, bounds.x_min));
@@ -232,16 +287,15 @@ pub(super) fn blit_rows(
     let dst = &mut pixels[dst_start..dst_start + row.len()];
 
     let Some(mask_row) = mask_row else {
-      blend_row(dst, &row, mode);
+      blend.blend_row(dst, &row);
       continue;
     };
     let (first, alphas) = mask_row.covered(row.len());
 
-    blend_row_masked(
+    blend.blend_row_masked(
       &mut dst[first..first + alphas.len()],
       &row[first..first + alphas.len()],
       alphas,
-      mode,
     );
   }
 }

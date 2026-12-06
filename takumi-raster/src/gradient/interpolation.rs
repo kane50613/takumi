@@ -66,6 +66,12 @@ impl Interpolation {
     }
   }
 
+  /// Whether `AppendInterpolatedToDstStages` appends no stage past `premul`, the one it has in
+  /// `lowp`: the interpolation runs in sRGB itself.
+  pub(super) fn converts_in_lowp(self) -> bool {
+    self.special().is_none() && self.intermediate() == ColorSpaceTag::Srgb
+  }
+
   /// `intermediate_color_space`: the RGB space colors pass through on their way into the
   /// interpolation space, which Blink's `ResolveSkInterpolation` maps every linear space onto.
   fn intermediate(self) -> ColorSpaceTag {
