@@ -62,6 +62,7 @@ mod stacking_context;
 mod svg;
 /// Text drawing functions
 mod text_drawing;
+mod transfer_fn;
 mod webp;
 mod write;
 mod zlib;
