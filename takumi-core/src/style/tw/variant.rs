@@ -12,6 +12,7 @@ use crate::{
     FromCssStr, Length, ToCss,
     media_query::{ContainerQuery, MediaQueryList},
     selector::{PseudoElement, SelectorImpl, TakumiSelectorParser},
+    supports::parse_supports_condition,
   },
   viewport::Viewport,
 };
@@ -151,20 +152,25 @@ impl Breakpoint {
   }
 }
 
-/// A container query variant, `@md:` or `@max-[400px]/sidebar:`, which applies while the nearest
-/// inline-size container, or the one it names, meets a width.
+/// A container query variant, which applies while its query holds of the element's containers.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ContainerVariant {
-  /// The container the `/name` modifier names, empty for the nearest.
-  name: Box<str>,
-  /// Whether the variant applies from its width on, rather than below it as `@max-*` does.
-  at_least: bool,
-  width: ContainerWidth,
+pub(crate) enum ContainerVariant {
+  /// `@md:` or `@max-[400px]/sidebar:`, which asks the nearest inline-size container, or the one
+  /// it names, for a width.
+  Width {
+    /// The container the `/name` modifier names, empty for the nearest.
+    name: Box<str>,
+    /// Whether the variant applies from its width on, rather than below it as `@max-*` does.
+    at_least: bool,
+    width: ContainerWidth,
+  },
+  /// An arbitrary `[@container(…)]` variant's query.
+  Query(ContainerQuery),
 }
 
 /// A container variant's width: an arbitrary one, or a token a `--container-*` variable sizes.
 #[derive(Debug, Clone, PartialEq)]
-enum ContainerWidth {
+pub(crate) enum ContainerWidth {
   Arbitrary(Box<str>),
   Named(Box<str>),
 }
@@ -294,44 +300,63 @@ impl ContainerVariant {
       None if is_ident(value) => ContainerWidth::Named(value.into()),
       None => return None,
     };
-    let variant = Self {
+    let arbitrary = matches!(width, ContainerWidth::Arbitrary(_));
+    let variant = Self::Width {
       name: name.into(),
       at_least,
       width,
     };
 
-    if let ContainerWidth::Arbitrary(_) = variant.width {
+    if arbitrary {
       variant.query(&ThemeWidths::default())?;
     }
 
     Some(variant)
   }
 
-  /// The width the variant queries: an arbitrary one's text, or the width the theme, else
-  /// Tailwind's default theme, gives its token.
-  fn value<'v>(&'v self, theme: &'v ThemeWidths) -> Option<Cow<'v, str>> {
-    match &self.width {
-      ContainerWidth::Arbitrary(text) => Some(Cow::Borrowed(text)),
-      ContainerWidth::Named(token) => match theme.containers.get(&**token) {
-        Some(width) => Some(Cow::Borrowed(&width.text)),
-        None => Some(Cow::Owned(Length::container_width(token)?.to_css_string())),
-      },
-    }
-  }
-
   /// The query the variant asks of its container, or `None` when no width is known for its
   /// token.
   pub(crate) fn query(&self, theme: &ThemeWidths) -> Option<ContainerQuery> {
-    let operator = if self.at_least { ">=" } else { "<" };
-    let text = format!("{} (width {operator} {})", self.name, self.value(theme)?);
+    match self {
+      Self::Width {
+        name,
+        at_least,
+        width,
+      } => {
+        let operator = if *at_least { ">=" } else { "<" };
+        let text = format!("{name} (width {operator} {})", width.value(theme)?);
 
-    ContainerQuery::parse(&mut Parser::new(&text)).ok()
+        ContainerQuery::parse(&mut Parser::new(&text)).ok()
+      }
+      Self::Query(query) => Some(query.clone()),
+    }
   }
 
-  fn width_order(&self, theme: &ThemeWidths) -> WidthOrder {
-    WidthOrder {
-      ascending: self.at_least,
-      value: self.value(theme).map(Box::from),
+  /// Where a width variant sorts among its group, `None` for an arbitrary query, which sorts by
+  /// its text.
+  fn width_order(&self, theme: &ThemeWidths) -> Option<WidthOrder> {
+    match self {
+      Self::Width {
+        at_least, width, ..
+      } => Some(WidthOrder {
+        ascending: *at_least,
+        value: width.value(theme).map(Box::from),
+      }),
+      Self::Query(_) => None,
+    }
+  }
+}
+
+impl ContainerWidth {
+  /// The width a variant queries: an arbitrary one's text, or the width the theme, else
+  /// Tailwind's default theme, gives its token.
+  fn value<'v>(&'v self, theme: &'v ThemeWidths) -> Option<Cow<'v, str>> {
+    match self {
+      Self::Arbitrary(text) => Some(Cow::Borrowed(text)),
+      Self::Named(token) => match theme.containers.get(&**token) {
+        Some(width) => Some(Cow::Borrowed(&width.text)),
+        None => Some(Cow::Owned(Length::container_width(token)?.to_css_string())),
+      },
     }
   }
 }
@@ -567,7 +592,21 @@ enum Variant {
   },
   /// An arbitrary variant's selector, `&:nth-child(4)` for `[&:nth-child(4)]`.
   Arbitrary(String),
+  /// An arbitrary at-rule variant, such as `[@media(print)]`: its text and what it asks.
+  AtRule {
+    text: String,
+    condition: AtRuleCondition,
+  },
   PseudoElement(PseudoElement),
+}
+
+/// What an arbitrary at-rule variant asks.
+#[derive(Debug, Clone, PartialEq)]
+enum AtRuleCondition {
+  Media(MediaQueryList),
+  Container(ContainerQuery),
+  /// An `@supports` condition that holds, which asks nothing more.
+  Supports,
 }
 
 impl Variant {
@@ -591,6 +630,13 @@ impl Variant {
       return ContainerVariant::parse(token).map(Self::Container);
     }
 
+    if let Some(rule) = token
+      .strip_prefix("[@")
+      .and_then(|rule| rule.strip_suffix(']'))
+    {
+      return Self::at_rule(rule);
+    }
+
     if let Some(selector) = arbitrary_selector(token) {
       return Some(Self::Arbitrary(selector));
     }
@@ -602,6 +648,42 @@ impl Variant {
     Breakpoint::parse(token).map(Self::Breakpoint)
   }
 
+  /// The arbitrary at-rule variant `@rule` writes, split into a name and its parameters as
+  /// Tailwind's `parseAtRule` splits it, or `None` for one with a selector, an at-rule takumi does
+  /// not evaluate, or an `@supports` condition that fails, which never applies.
+  fn at_rule(rule: &str) -> Option<Self> {
+    if rule.contains('&') {
+      return None;
+    }
+
+    let text = format!("@{}", decode_arbitrary_value(rule));
+    let split = text
+      .char_indices()
+      .skip("@page".len())
+      .find(|&(_, character)| matches!(character, ' ' | '\t' | '('))
+      .map_or(text.len(), |(index, _)| index);
+    let condition = {
+      let (name, params) = (text[..split].trim(), text[split..].trim());
+      let mut params = Parser::new(params);
+      let condition = if name.eq_ignore_ascii_case("@media") {
+        AtRuleCondition::Media(MediaQueryList::parse(&mut params).ok()?)
+      } else if name.eq_ignore_ascii_case("@container") {
+        AtRuleCondition::Container(ContainerQuery::parse(&mut params).ok()?)
+      } else if name.eq_ignore_ascii_case("@supports") {
+        parse_supports_condition(&mut params)
+          .ok()?
+          .then_some(AtRuleCondition::Supports)?
+      } else {
+        return None;
+      };
+
+      params.expect_exhausted().ok()?;
+      condition
+    };
+
+    Some(Self::AtRule { text, condition })
+  }
+
   /// Where the variant sorts among the others, or `None` for a breakpoint or container variant,
   /// whose width a theme decides.
   fn key(&self) -> Option<VariantKey> {
@@ -609,7 +691,9 @@ impl Variant {
       Self::Breakpoint(_) | Self::Container(_) => None,
       Self::Late { root, .. } | Self::Preference { root, .. } => Some(VariantKey::fixed(*root)),
       Self::Structural { key, .. } => Some(key.clone()),
-      Self::Arbitrary(selector) => Some(VariantKey::arbitrary(selector)),
+      Self::Arbitrary(selector) | Self::AtRule { text: selector, .. } => {
+        Some(VariantKey::arbitrary(selector))
+      }
       Self::PseudoElement(PseudoElement::Before) => Some(VariantKey::fixed(Root::Before)),
       Self::PseudoElement(_) => Some(VariantKey::fixed(Root::After)),
     }
@@ -664,6 +748,11 @@ impl Variants {
         .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?),
       Variant::Structural { pseudo_class, .. } => self.pseudo_classes.push_str(&pseudo_class),
       Variant::Arbitrary(selector) => self.pseudo_classes.push_str(&selector[1..]),
+      Variant::AtRule { condition, .. } => match condition {
+        AtRuleCondition::Media(query) => self.media.push(query),
+        AtRuleCondition::Container(query) => self.container.push(ContainerVariant::Query(query)),
+        AtRuleCondition::Supports => {}
+      },
       Variant::PseudoElement(pseudo_element) => {
         if self.pseudo_element.replace(pseudo_element).is_some() {
           return None;
@@ -707,12 +796,14 @@ impl VariantOrder {
     let widths = breakpoints
       .iter()
       .map(|breakpoint| VariantKey::width(Root::Max, Root::Min, breakpoint.width_order(theme)))
-      .chain(containers.iter().map(|container| {
-        VariantKey::width(
+      .chain(containers.iter().filter_map(|container| {
+        let order = container.width_order(theme)?;
+
+        Some(VariantKey::width(
           Root::ContainerMax,
           Root::ContainerMin,
-          container.width_order(theme),
-        )
+          order,
+        ))
       }));
     let mut keys: Vec<VariantKey> = keys.0.iter().cloned().chain(widths).collect();
 
@@ -774,7 +865,7 @@ fn structural(variant: &str) -> Option<(String, VariantKey)> {
 
 /// The selector of an arbitrary variant, such as `&:nth-child(3)` for `[&:nth-child(3)]`, decoded
 /// as Tailwind's `parseVariant` decodes it. Approximate: one that reaches past the element,
-/// `[&_p]`, and an at-rule one, `[@media(…)]`, are unsupported.
+/// `[&_p]`, is unsupported.
 fn arbitrary_selector(variant: &str) -> Option<String> {
   let selector = variant.strip_prefix('[')?.strip_suffix(']')?;
 
@@ -895,6 +986,25 @@ mod tests {
         expected,
         "{variant}"
       );
+    }
+  }
+
+  /// Tailwind compiles an arbitrary at-rule variant to that at-rule around the utility.
+  #[test]
+  fn arbitrary_at_rules_parse_by_name() {
+    for (token, parses) in [
+      ("[@media(print)]", true),
+      ("[@media_(min-width:_900px)]", true),
+      ("[@MEDIA(print)]", true),
+      ("[@container(width>=300px)]", true),
+      ("[@container_sidebar_(width>=300px)]", true),
+      ("[@supports(display:grid)]", true),
+      ("[@supports(display:no-such-value)]", false),
+      ("[@media(print){&:hover}]", false),
+      ("[@scope(.card)]", false),
+      ("[@starting-style]", false),
+    ] {
+      assert_eq!(Variant::parse(token).is_some(), parses, "{token}");
     }
   }
 
@@ -1024,6 +1134,9 @@ mod tests {
       "[&:nth-child(5)]",
       "[&[data-x=😀]]",
       "[&[data-x=～]]",
+      "[@container(width>=1px)]",
+      "[@media(print)]",
+      "[@supports(display:grid)]",
     ];
 
     for pair in ordered.windows(2) {

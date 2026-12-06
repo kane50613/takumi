@@ -260,6 +260,8 @@ const rows = ["Plan", "Seats", "Total"];
 
 The structural variants are `first:`, `last:`, `only:`, `odd:`, `even:`, `first-of-type:`, `last-of-type:`, `only-of-type:`, `empty:`, `nth-3:` and its `nth-last-`, `nth-of-type-`, and `nth-last-of-type-` forms, `nth-[2n+1]:`, `not-first:` for any of them, and an arbitrary variant on the element itself such as `[&:nth-child(3)]:`. Variants combine, as in `md:first:mt-0`. When two structural variants set the same property, the one Tailwind lists later wins, so `odd:` beats `first:` whatever their class order. Interactive ones such as `hover:` never apply to a static frame.
 
+An arbitrary at-rule variant applies while its condition holds: `[@media(min-width:900px)]:`, `[@container(width>=300px)]:`, or `[@supports(display:grid)]:`. Other at-rules, such as `@scope` and `@starting-style`, are not supported.
+
 `before:` and `after:` style the element's `::before` and `::after`, and `content-['…']` gives them their content. Write spaces in the string as underscores:
 
 ```tsx twoslash title="Add a badge after a title"

@@ -2137,6 +2137,25 @@ fn tailwind_width_variants_read_the_theme() {
   );
 }
 
+/// An arbitrary at-rule variant applies while its media query, container query, or `@supports`
+/// condition holds, as the at-rule Tailwind wraps the utility in does.
+#[test]
+fn tailwind_arbitrary_at_rule_variants_apply_while_they_hold() {
+  let width = |variant: &str| {
+    let html = format!(r#"<div tw="@container w-[400px]"><p tw="w-10 {variant}:w-20">x</p></div>"#);
+    let node = Node::from_html(&html, FromHtmlOptions::default()).expect("parses");
+
+    measure_with_css(Node::container([node]), "").children[0].children[0].width
+  };
+
+  assert_eq!(width("[@media(min-width:900px)]"), 80.0);
+  assert_eq!(width("[@media(min-width:1300px)]"), 40.0);
+  assert_eq!(width("[@container(width>=300px)]"), 80.0);
+  assert_eq!(width("[@container(width>=500px)]"), 40.0);
+  assert_eq!(width("[@supports(display:grid)]"), 80.0);
+  assert_eq!(width("[@supports(display:no-such-value)]"), 40.0);
+}
+
 /// Tailwind's `rtl:` and `ltr:` compile to `:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)`, which
 /// also matches under an `rtl` ancestor through a `dir="ltr"` one.
 #[test]
