@@ -24,10 +24,7 @@ pub(crate) use mask::{
   cull_bounds, intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask,
   union_alpha_masks,
 };
-pub(crate) use paint_source::{
-  BilinearAxis, BilinearColumns, BoxAxis, PaintSource, RowSource, SamplingFootprint,
-  interpolate_with_footprint,
-};
+pub(crate) use paint_source::{BilinearAxis, BilinearColumns, PaintSource, RowSource, interpolate};
 use takumi_core::{
   Cache,
   geometry::{Point, Size},
