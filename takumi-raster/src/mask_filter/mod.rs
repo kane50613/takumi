@@ -52,14 +52,13 @@ impl BlurMaskFilter {
   ///
   /// Blink fills an outer shadow's rect with `drawRect` and its rounded rect with `drawRRect`, and
   /// an inset shadow's area around a rounded hole with `drawDRRect`, which is two nested rects
-  /// when the hole is square. Approximate: a rounded rect flipped or turned by a quarter blurs its
-  /// mask, where `SkRRect::transform` swaps its corners and keeps the nine-patch.
+  /// when the hole is square.
   pub(crate) fn shadow_nine_patch(self, shape: &ShadowShape, device: Affine) -> Option<NinePatch> {
     match *shape {
       ShadowShape::Inside(clip) => {
         let rrect = DeviceRRect::new(&clip, device)?;
 
-        if rrect.is_rect() {
+        if rrect.drawn_as_rect {
           return self.filter_rects(rrect.rect, None);
         }
 
@@ -68,7 +67,7 @@ impl BlurMaskFilter {
       ShadowShape::Outside { hole, bounds } => {
         let hole = DeviceRRect::new(&hole, device)?;
 
-        if !hole.is_rect() {
+        if !hole.drawn_as_rect {
           return None;
         }
 
@@ -175,7 +174,7 @@ impl BlurMaskFilter {
   /// rect just wide enough for its corners and their blur, or none where `rrect` is an oval or
   /// too small for one.
   fn filter_rrect(self, rrect: &DeviceRRect) -> Option<NinePatch> {
-    if rrect.is_oval() || exceeds_nine_patch(rrect.rect) {
+    if rrect.is_rect() || rrect.oval || exceeds_nine_patch(rrect.rect) {
       return None;
     }
 
@@ -315,53 +314,215 @@ impl Stretch {
   }
 }
 
+/// One radius of a rounded rect: its corner's index, and whether it is the x radius.
+type RadiusAt = (usize, bool);
+
 /// A rounded rect in device pixels, its radii top-left, top-right, bottom-right, bottom-left.
 struct DeviceRRect {
   rect: Rect<f32>,
   radii: [SpacePair<f32>; 4],
+  /// Whether every corner was square before the transform, `SkRRect::kRect_Type`, which Blink
+  /// fills as a rect.
+  drawn_as_rect: bool,
+  /// Whether the corners are all one radius reaching the middle of each side,
+  /// `SkRRect::kOval_Type`.
+  oval: bool,
 }
 
 impl DeviceRRect {
-  /// `clip` under `device`, or none where Blink fills `clip` as a path, `device` turns it off the
-  /// axes, or a rounded `clip` is flipped or turned.
+  /// `SkRRect::transform` of `clip` under `device`, or none where Blink fills `clip` as a path or
+  /// `device` turns it off the axes. The corners map through `device` as `DeduceRRectFromContour`
+  /// reads them back from the transformed contour, so a flip or a quarter turn swaps them.
   fn new(clip: &ClipBox, device: Affine) -> Option<Self> {
     let corners = clip.round_radii()?;
-    let rect = map_rect(device, clip.edges())?;
-    // `SkRRect` squares a corner with either radius zero.
-    let rounded = |corner: &SpacePair<f32>| corner.x > 0.0 && corner.y > 0.0;
+    let edges = clip.edges();
+    let rect = map_rect(device, edges)?;
 
-    if corners.0.iter().any(rounded) && (device.a <= 0.0 || device.d <= 0.0) {
+    if !(rect.left < rect.right && rect.top < rect.bottom)
+      || ![rect.left, rect.top, rect.right, rect.bottom]
+        .iter()
+        .all(|edge| edge.is_finite())
+    {
       return None;
     }
 
-    Some(Self {
-      rect,
-      radii: corners.0.map(|corner| {
-        if rounded(&corner) {
-          SpacePair {
-            x: corner.x * device.a,
-            y: corner.y * device.d,
-          }
-        } else {
-          SpacePair::from_single(0.0)
+    // `SkRRect` squares a corner with either radius zero.
+    let rounded = |corner: &SpacePair<f32>| corner.x > 0.0 && corner.y > 0.0;
+    let drawn_as_rect = !corners.0.iter().any(rounded);
+    let mut radii = [SpacePair::from_single(0.0); 4];
+
+    if !drawn_as_rect {
+      // Each corner, and which way its curve runs from it along x and y.
+      let at = [
+        (edges.left, edges.top, 1.0, 1.0),
+        (edges.right, edges.top, -1.0, 1.0),
+        (edges.right, edges.bottom, -1.0, -1.0),
+        (edges.left, edges.bottom, 1.0, -1.0),
+      ];
+
+      for ((x, y, along_x, along_y), corner) in at.into_iter().zip(corners.0) {
+        if !rounded(&corner) {
+          continue;
         }
-      }),
-    })
+
+        let point = device.transform_point(x, y);
+        let ends = [
+          device.transform_point(x + along_x * corner.x, y),
+          device.transform_point(x, y + along_y * corner.y),
+        ];
+        // An axis-aligned map leaves one end level with the corner and the other plumb, so one
+        // term of each sum is zero.
+        let radius = SpacePair {
+          x: ends.iter().map(|end| (end.0 - point.0).abs()).sum::<f32>(),
+          y: ends.iter().map(|end| (end.1 - point.1).abs()).sum::<f32>(),
+        };
+        let index = match (point.0 == rect.left, point.1 == rect.top) {
+          (true, true) => 0,
+          (false, true) => 1,
+          (false, false) => 2,
+          (true, false) => 3,
+        };
+
+        radii[index] = radius;
+      }
+    }
+
+    let mut rrect = Self {
+      rect,
+      radii,
+      drawn_as_rect,
+      oval: false,
+    };
+
+    rrect.set_radii();
+    Some(rrect)
+  }
+
+  /// `SkRRect::setRectRadii` past its rect checks: square corners zeroed, the radii scaled down
+  /// to fit as `scaleRadii` does, and an oval's radii set to half its sides as `computeType`
+  /// sets them.
+  fn set_radii(&mut self) {
+    if !self
+      .radii
+      .iter()
+      .all(|radius| radius.x.is_finite() && radius.y.is_finite())
+    {
+      self.radii = [SpacePair::from_single(0.0); 4];
+      return;
+    }
+
+    self.clamp_to_zero();
+
+    let width = f64::from(self.rect.right) - f64::from(self.rect.left);
+    let height = f64::from(self.rect.bottom) - f64::from(self.rect.top);
+    // Each side's two radii, top, right, bottom, then left, as `scaleRadii` pairs them.
+    let sides: [(RadiusAt, RadiusAt, f64); 4] = [
+      ((0, true), (1, true), width),
+      ((1, false), (2, false), height),
+      ((2, true), (3, true), width),
+      ((3, false), (0, false), height),
+    ];
+    let scale = sides.iter().fold(1.0, |scale: f64, &(a, b, limit)| {
+      let sum = f64::from(self.radius(a)) + f64::from(self.radius(b));
+
+      if sum > limit {
+        scale.min(limit / sum)
+      } else {
+        scale
+      }
+    });
+
+    for &(a, b, _) in &sides {
+      let (first, second) = (self.radius(a), self.radius(b));
+
+      // `flush_to_zero`
+      if first + second == first {
+        *self.radius_mut(b) = 0.0;
+      } else if first + second == second {
+        *self.radius_mut(a) = 0.0;
+      }
+    }
+
+    if scale < 1.0 {
+      for &(a, b, limit) in &sides {
+        self.adjust_radii(a, b, limit, scale);
+      }
+    }
+
+    self.clamp_to_zero();
+
+    // `computeType`
+    let [first, ..] = self.radii;
+
+    self.oval = !self.is_rect()
+      && self.radii.iter().all(|radius| *radius == first)
+      && first.x >= (self.rect.right - self.rect.left) / 2.0
+      && first.y >= (self.rect.bottom - self.rect.top) / 2.0;
+
+    if self.oval {
+      // `SkRectPriv::HalfWidth` and `HalfHeight`, `sk_float_midpoint` in double precision.
+      let half = |start: f32, end: f32| (0.5 * (-f64::from(start) + f64::from(end))) as f32;
+
+      self.radii = [SpacePair {
+        x: half(self.rect.left, self.rect.right),
+        y: half(self.rect.top, self.rect.bottom),
+      }; 4];
+    }
+  }
+
+  /// The x radius of corner `index` when `x`, else its y radius.
+  fn radius(&self, (index, x): RadiusAt) -> f32 {
+    if x {
+      self.radii[index].x
+    } else {
+      self.radii[index].y
+    }
+  }
+
+  fn radius_mut(&mut self, (index, x): RadiusAt) -> &mut f32 {
+    if x {
+      &mut self.radii[index].x
+    } else {
+      &mut self.radii[index].y
+    }
+  }
+
+  /// `SkScaleToSides::AdjustRadii`: radii `a` and `b` of a side `limit` long scaled by `scale`,
+  /// the larger then cut an ulp at a time until the two fit.
+  fn adjust_radii(&mut self, a: RadiusAt, b: RadiusAt, limit: f64, scale: f64) {
+    let scaled = |radius: f32| (f64::from(radius) * scale) as f32;
+    let (first, second) = (scaled(self.radius(a)), scaled(self.radius(b)));
+
+    *self.radius_mut(a) = first;
+    *self.radius_mut(b) = second;
+
+    if f64::from(first + second) > limit {
+      let (min, max) = if first > second { (b, a) } else { (a, b) };
+      let min_radius = self.radius(min);
+      let mut max_radius = (limit - f64::from(min_radius)) as f32;
+
+      while f64::from(max_radius + min_radius) > limit {
+        max_radius = max_radius.next_down();
+      }
+      *self.radius_mut(max) = max_radius;
+    }
+  }
+
+  /// `clamp_to_zero` in `SkRRect.cpp`: a corner with either radius at or below zero made square.
+  fn clamp_to_zero(&mut self) {
+    for radius in &mut self.radii {
+      if radius.x <= 0.0 || radius.y <= 0.0 {
+        *radius = SpacePair::from_single(0.0);
+      }
+    }
   }
 
   /// Whether every corner is square, `SkRRect::kRect_Type`.
   fn is_rect(&self) -> bool {
-    self.radii.iter().all(|radius| radius.x == 0.0)
-  }
-
-  /// Whether the corners are all one radius reaching the middle of each side,
-  /// `SkRRect::kOval_Type`.
-  fn is_oval(&self) -> bool {
-    let [first, ..] = self.radii;
-
-    self.radii.iter().all(|radius| *radius == first)
-      && first.x >= (self.rect.right - self.rect.left) / 2.0
-      && first.y >= (self.rect.bottom - self.rect.top) / 2.0
+    self
+      .radii
+      .iter()
+      .all(|radius| radius.x == 0.0 || radius.y == 0.0)
   }
 }
 
@@ -401,10 +562,21 @@ mod tests {
     }
   }
 
-  /// `shape` blurred whole as `filterPath` blurs a mask, over the nine-patch's pixels.
-  fn blurred_whole(filter: BlurMaskFilter, shape: &ShadowShape, patch: &NinePatch) -> Vec<u8> {
+  /// `shape` under `device` blurred whole as `filterPath` blurs a mask, over the nine-patch's
+  /// pixels.
+  fn blurred_whole(
+    filter: BlurMaskFilter,
+    shape: &ShadowShape,
+    device: Affine,
+    patch: &NinePatch,
+  ) -> Vec<u8> {
     let fill = shape.fill_shape();
-    let coverage = render_mask(&fill.to_commands(), None, Some(fill.rule().into()), None);
+    let coverage = render_mask(
+      &fill.to_commands(),
+      Some(device),
+      Some(fill.rule().into()),
+      None,
+    );
     let blur = filter
       .mask_blur()
       .unwrap_or_else(|| unreachable!("the test sigmas blur"));
@@ -421,6 +593,20 @@ mod tests {
     )
   }
 
+  /// `shape`'s nine-patch under `device`, rendered over its own pixels.
+  fn rendered(filter: BlurMaskFilter, shape: &ShadowShape, device: Affine) -> (NinePatch, Vec<u8>) {
+    let patch = filter
+      .shadow_nine_patch(shape, device)
+      .unwrap_or_else(|| unreachable!("the shape is wide enough for a nine-patch"));
+    let region = patch
+      .outer
+      .placement()
+      .unwrap_or_else(|| unreachable!("the patch covers pixels"));
+    let alpha = patch.render(region);
+
+    (patch, alpha)
+  }
+
   /// A whole-pixel shape's nine-patch stretches only rows and columns its blur leaves the same, so
   /// it matches the whole mask blurred, joins included.
   #[test]
@@ -433,16 +619,10 @@ mod tests {
         Size::new(120.0, 90.0),
         radius,
       ));
-      let patch = filter
-        .shadow_nine_patch(&shape, Affine::IDENTITY)
-        .unwrap_or_else(|| unreachable!("the box is wide enough for a nine-patch"));
-      let region = patch
-        .outer
-        .placement()
-        .unwrap_or_else(|| unreachable!("the patch covers pixels"));
+      let (patch, alpha) = rendered(filter, &shape, Affine::IDENTITY);
 
       assert!(
-        patch.render(region) == blurred_whole(filter, &shape, &patch),
+        alpha == blurred_whole(filter, &shape, Affine::IDENTITY, &patch),
         "blur radius {blur_radius}, corner radius {radius}"
       );
     }
@@ -462,36 +642,125 @@ mod tests {
           bottom: 120.0,
         },
       };
-      let patch = filter
-        .shadow_nine_patch(&shape, Affine::IDENTITY)
-        .unwrap_or_else(|| unreachable!("the hole is wide enough for a nine-patch"));
-      let region = patch
-        .outer
-        .placement()
-        .unwrap_or_else(|| unreachable!("the patch covers pixels"));
+      let (patch, alpha) = rendered(filter, &shape, Affine::IDENTITY);
 
       assert!(
-        patch.render(region) == blurred_whole(filter, &shape, &patch),
+        alpha == blurred_whole(filter, &shape, Affine::IDENTITY, &patch),
         "blur radius {blur_radius}"
       );
     }
   }
 
   #[test]
-  fn an_oval_or_a_flipped_rounded_rect_blurs_its_mask() {
+  fn an_oval_blurs_its_mask() {
     let filter = BlurMaskFilter::of_shadow(6.0).unwrap_or_else(|| unreachable!("6 blurs"));
     let oval = ShadowShape::Inside(rounded_box(Point::ZERO, Size::new(40.0, 40.0), 20.0));
-    let rounded = ShadowShape::Inside(rounded_box(Point::ZERO, Size::new(80.0, 60.0), 6.0));
-    let square = ShadowShape::Inside(rounded_box(Point::ZERO, Size::new(80.0, 60.0), 0.0));
     let flip = Affine::scale(-1.0, 1.0);
 
     assert!(filter.shadow_nine_patch(&oval, Affine::IDENTITY).is_none());
-    assert!(filter.shadow_nine_patch(&rounded, flip).is_none());
+    assert!(filter.shadow_nine_patch(&oval, flip).is_none());
+  }
+
+  /// `SkRRect::transform` carries each corner's radii to the corner a flip or a quarter turn
+  /// moves it to, so the nine-patch still matches the turned shape blurred whole.
+  #[test]
+  fn a_flipped_or_turned_rounded_rect_keeps_its_nine_patch() {
+    let filter = BlurMaskFilter::of_shadow(8.0).unwrap_or_else(|| unreachable!("8 blurs"));
+    let clip = ClipBox {
+      border: BorderProperties {
+        radius: Sides([
+          SpacePair { x: 4.0, y: 9.0 },
+          SpacePair { x: 14.0, y: 6.0 },
+          SpacePair { x: 7.0, y: 12.0 },
+          SpacePair { x: 10.0, y: 5.0 },
+        ]),
+        ..BorderProperties::default()
+      },
+      size: Size::new(120.0, 80.0),
+      offset: Point::new(10.0, 20.0),
+      origin: None,
+    };
+    let shape = ShadowShape::Inside(clip);
+    let quarter = |b: f32, c: f32| Affine {
+      a: 0.0,
+      b,
+      c,
+      d: 0.0,
+      x: 200.0,
+      y: 200.0,
+    };
+
+    for device in [
+      Affine::scale(-1.0, 1.0) * Affine::translation(-200.0, 0.0),
+      Affine::scale(1.0, -2.0) * Affine::translation(0.0, -150.0),
+      Affine::scale(-1.5, -1.0) * Affine::translation(-180.0, -140.0),
+      quarter(1.0, -1.0),
+      quarter(-1.0, 1.0),
+      quarter(2.0, 1.0),
+    ] {
+      let (patch, alpha) = rendered(filter, &shape, device);
+
+      assert!(
+        alpha == blurred_whole(filter, &shape, device, &patch),
+        "{device:?}"
+      );
+    }
+  }
+
+  /// `filterRectsToNine` and `filterRRectToNine` leave a rect past `rect_exceeds(rect, 32767)` to
+  /// the mask blur.
+  #[test]
+  fn a_shape_past_32767_px_blurs_its_mask() {
+    let filter = BlurMaskFilter::of_shadow(10.0).unwrap_or_else(|| unreachable!("10 blurs"));
+
+    for radius in [0.0, 8.0] {
+      let within = rounded_box(Point::new(-32000.0, 0.0), Size::new(32767.0, 80.0), radius);
+      let past = rounded_box(Point::new(-32000.0, 0.0), Size::new(32768.0, 80.0), radius);
+      let left = rounded_box(Point::new(-32768.0, 0.0), Size::new(100.0, 80.0), radius);
+
+      assert!(
+        filter
+          .shadow_nine_patch(&ShadowShape::Inside(within), Affine::IDENTITY)
+          .is_some()
+      );
+      for clip in [past, left] {
+        assert!(
+          filter
+            .shadow_nine_patch(&ShadowShape::Inside(clip), Affine::IDENTITY)
+            .is_none()
+        );
+      }
+    }
+  }
+
+  /// An inset shadow's hole narrower or shorter than the patch it would stretch leaves
+  /// `filterRectsToNine` with a negative `dx` or `dy`, and the mask blur.
+  #[test]
+  fn a_hole_smaller_than_its_nine_patch_blurs_its_mask() {
+    let filter = BlurMaskFilter::of_shadow(18.0).unwrap_or_else(|| unreachable!("18 blurs"));
+    let bounds = Rect {
+      left: 0.0,
+      top: 0.0,
+      right: 300.0,
+      bottom: 300.0,
+    };
+    let shape = |size: Size<f32>| ShadowShape::Outside {
+      hole: rounded_box(Point::new(100.5, 100.75), size, 0.0),
+      bounds,
+    };
+
     assert!(
       filter
-        .shadow_nine_patch(&rounded, Affine::IDENTITY)
+        .shadow_nine_patch(&shape(Size::new(80.0, 80.0)), Affine::IDENTITY)
         .is_some()
     );
-    assert!(filter.shadow_nine_patch(&square, flip).is_some());
+    for size in [Size::new(30.5, 80.0), Size::new(80.0, 24.25)] {
+      assert!(
+        filter
+          .shadow_nine_patch(&shape(size), Affine::IDENTITY)
+          .is_none(),
+        "{size:?}"
+      );
+    }
   }
 }
