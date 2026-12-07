@@ -15,7 +15,9 @@ pub fn mul_div_255(a: u8, b: u8) -> u8 {
   div_255(u16::from(a) * u16::from(b))
 }
 
-/// `f * m + a` rounded once, as [`f32::mul_add`] has it.
+/// `f * m + a` rounded once, as [`f32::mul_add`] has it, on every target. Skia's `highp` `mad`
+/// fuses only in its NEON and AVX2 builds and rounds twice in the others. A target without FMA
+/// fuses here where Chromium would round twice, so every target paints the same bits.
 #[inline(always)]
 pub fn fused_mul_add(f: f32, m: f32, a: f32) -> f32 {
   #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
