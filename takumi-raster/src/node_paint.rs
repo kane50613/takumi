@@ -521,8 +521,8 @@ impl<'c> CanvasDevice<'c> {
     self.clips.pop();
   }
 
-  /// Draws `run`'s glyphs filled as `fill` says, or their shadow while one is open. The fill and
-  /// the stroke each cover the whole run, in the order `paint-order` gives.
+  /// Draws `run`'s glyphs filled as `fill` says, or the shadow of their fill while one is open. The
+  /// fill and the stroke each cover the whole run, in the order `paint-order` gives.
   fn draw_glyphs(
     &mut self,
     run: &PositionedInlineRun,
@@ -544,52 +544,39 @@ impl<'c> CanvasDevice<'c> {
       y: offset.y + glyph.y,
     };
 
-    // Blink sets the shadow's blur mask filter on the run's draws (`CreateDrawLooper`), so Skia
-    // blurs each glyph's mask on its own and blends them, the fills, then the strokes, as
-    // `paint-order` gives them.
+    // Blink sets the shadow's blur mask filter on the fill pass only (`DrawTextPasses` clears the
+    // stroke pass's looper when the fill runs), so Skia blurs each glyph's mask on its own and
+    // blends them.
     if let Some(shadow) = self.shadow {
       let filter = self.shadow_filter(&shadow);
       let viewport = self.shadow_viewport(filter);
       let cast = self.shadow_device(&shadow, Affine::IDENTITY);
-      let text_stroke = Stroke {
-        width: stroke.0,
-        line_join: style.parent.misc_inherited_data.stroke_linejoin,
-        ..Stroke::default()
-      };
 
-      for phase in glyph_run.brush.paint_order.text_phases() {
-        let stroke = match phase {
-          PaintPhase::Fill => None,
-          PaintPhase::Stroke if stroke.0 > 0.0 => Some(&text_stroke),
-          _ => continue,
+      for glyph in &glyph_run.glyphs {
+        let at = placed(glyph);
+        let transform = cast * local * Affine::translation(at.x, at.y);
+        let coverage = match run.resolved_glyphs.get(&glyph.id).map(AsRef::as_ref) {
+          Some(ResolvedGlyph::Outline(outline)) => Some(cached_glyph_mask(
+            self.canvas.glyphs(),
+            outline.cache_signature(),
+            outline.paths(),
+            transform,
+            None,
+          )),
+          Some(ResolvedGlyph::Bitmap(bitmap)) => {
+            bitmap_coverage(bitmap, transform, viewport).map(CoverageMask::shared)
+          }
+          _ => None,
         };
 
-        for glyph in &glyph_run.glyphs {
-          let at = placed(glyph);
-          let transform = cast * local * Affine::translation(at.x, at.y);
-          let coverage = match run.resolved_glyphs.get(&glyph.id).map(AsRef::as_ref) {
-            Some(ResolvedGlyph::Outline(outline)) => Some(cached_glyph_mask(
-              self.canvas.glyphs(),
-              outline.cache_signature(),
-              outline.paths(),
-              transform,
-              stroke,
-            )),
-            Some(ResolvedGlyph::Bitmap(bitmap)) if stroke.is_none() => {
-              bitmap_coverage(bitmap, transform, viewport).map(CoverageMask::shared)
-            }
-            _ => None,
+        // The cached masks are uncropped, so one wholly outside blurs nothing onto the canvas.
+        if let Some(coverage) = coverage.filter(|mask| viewport.overlaps(mask.placement)) {
+          let coverage = CoverageMask {
+            alpha: Arc::unwrap_or_clone(coverage.alpha),
+            placement: coverage.placement,
           };
 
-          // The cached masks are uncropped, so one wholly outside blurs nothing onto the canvas.
-          if let Some(coverage) = coverage.filter(|mask| viewport.overlaps(mask.placement)) {
-            let coverage = CoverageMask {
-              alpha: Arc::unwrap_or_clone(coverage.alpha),
-              placement: coverage.placement,
-            };
-
-            self.draw_blurred_coverage(coverage, filter, shadow.color);
-          }
+          self.draw_blurred_coverage(coverage, filter, shadow.color);
         }
       }
 
