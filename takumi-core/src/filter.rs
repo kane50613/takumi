@@ -146,8 +146,8 @@ impl ColorMatrix {
   #[inline]
   pub fn apply(&self, color: [f32; 4]) -> [f32; 4] {
     self.rows.map(|[r, g, b, a, offset]| {
-      // Skia's `matrix_4x5`, in the order of its `mad`s. Approximate: each `mad` rounds its product
-      // first, as Skia's portable stages do, where Chromium's NEON and AVX2 builds fuse it.
+      // Skia's `matrix_4x5`, in the order of its `mad`s, each rounding its product first as
+      // Chromium's SSE and WebAssembly builds do. Its NEON and AVX2 builds fuse them.
       (color[0] * r + (color[1] * g + (color[2] * b + (color[3] * a + offset)))).clamp(0.0, 1.0)
     })
   }
