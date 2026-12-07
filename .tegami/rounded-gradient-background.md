@@ -12,3 +12,5 @@ A `border-box` background under rounded corners also blends its color and images
 
 - the box has a border that paints, or
 - the top image does not cover a color or another image beneath it.
+
+A repeating background under a scale, a rotation, or a fractional translation no longer shows seams between its tiles. Each background layer also clips to the rounded corners on its own, as Chromium does.
