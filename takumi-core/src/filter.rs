@@ -43,6 +43,87 @@ impl ColorMatrixChain {
     to_rgba8(self.apply(from_rgba8(rgba)))
   }
 
+  /// Whether every matrix in the chain leaves the alpha channel untouched (`[0, 0, 0, 1, 0]`).
+  #[inline]
+  pub fn preserves_alpha(&self) -> bool {
+    self
+      .0
+      .iter()
+      .all(|matrix| matrix.rows[3] == [0.0, 0.0, 0.0, 1.0, 0.0])
+  }
+
+  /// Runs every matrix over a slice of up to 64 straight 8-bit RGBA pixels in structure-of-arrays
+  /// form so each matrix pass auto-vectorizes across lanes without FMA contraction.
+  #[inline]
+  pub fn apply_rgba8_chunk(&self, pixels: &mut [[u8; 4]]) {
+    const LANES: usize = 64;
+    const INV_255: f32 = 1.0 / 255.0;
+
+    for chunk in pixels.chunks_mut(LANES) {
+      let n = chunk.len();
+      let mut r = [0.0f32; LANES];
+      let mut g = [0.0f32; LANES];
+      let mut b = [0.0f32; LANES];
+      let mut a = [0.0f32; LANES];
+
+      for i in 0..n {
+        r[i] = f32::from(chunk[i][0]) * INV_255;
+        g[i] = f32::from(chunk[i][1]) * INV_255;
+        b[i] = f32::from(chunk[i][2]) * INV_255;
+        a[i] = f32::from(chunk[i][3]) * INV_255;
+      }
+
+      self.apply_soa(&mut r[..n], &mut g[..n], &mut b[..n], &mut a[..n]);
+
+      for i in 0..n {
+        chunk[i] = [
+          (r[i] * 255.0 + 0.5) as u8,
+          (g[i] * 255.0 + 0.5) as u8,
+          (b[i] * 255.0 + 0.5) as u8,
+          (a[i] * 255.0 + 0.5) as u8,
+        ];
+      }
+    }
+  }
+
+  /// Runs every matrix over structure-of-arrays straight colour channels in 0..1, hoisting the
+  /// matrix loop outside the pixel lanes so each pass auto-vectorizes.
+  #[inline]
+  pub fn apply_soa(&self, r: &mut [f32], g: &mut [f32], b: &mut [f32], a: &mut [f32]) {
+    let n = r.len().min(g.len()).min(b.len()).min(a.len());
+    for matrix in &self.0 {
+      let [m0, m1, m2, m3] = matrix.rows;
+      let preserves_a = m3 == [0.0, 0.0, 0.0, 1.0, 0.0];
+
+      if preserves_a {
+        if m0 == m1 && m0 == m2 {
+          for i in 0..n {
+            let v =
+              (m0[0] * r[i] + m0[1] * g[i] + m0[2] * b[i] + m0[3] * a[i] + m0[4]).clamp(0.0, 1.0);
+            r[i] = v;
+            g[i] = v;
+            b[i] = v;
+          }
+        } else {
+          for i in 0..n {
+            let (ri, gi, bi, ai) = (r[i], g[i], b[i], a[i]);
+            r[i] = (m0[0] * ri + m0[1] * gi + m0[2] * bi + m0[3] * ai + m0[4]).clamp(0.0, 1.0);
+            g[i] = (m1[0] * ri + m1[1] * gi + m1[2] * bi + m1[3] * ai + m1[4]).clamp(0.0, 1.0);
+            b[i] = (m2[0] * ri + m2[1] * gi + m2[2] * bi + m2[3] * ai + m2[4]).clamp(0.0, 1.0);
+          }
+        }
+      } else {
+        for i in 0..n {
+          let (ri, gi, bi, ai) = (r[i], g[i], b[i], a[i]);
+          r[i] = (m0[0] * ri + m0[1] * gi + m0[2] * bi + m0[3] * ai + m0[4]).clamp(0.0, 1.0);
+          g[i] = (m1[0] * ri + m1[1] * gi + m1[2] * bi + m1[3] * ai + m1[4]).clamp(0.0, 1.0);
+          b[i] = (m2[0] * ri + m2[1] * gi + m2[2] * bi + m2[3] * ai + m2[4]).clamp(0.0, 1.0);
+          a[i] = (m3[0] * ri + m3[1] * gi + m3[2] * bi + m3[3] * ai + m3[4]).clamp(0.0, 1.0);
+        }
+      }
+    }
+  }
+
   /// Runs every matrix over a straight colour in the 0..1 range.
   #[inline]
   pub fn apply(&self, color: [f32; 4]) -> [f32; 4] {

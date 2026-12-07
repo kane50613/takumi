@@ -530,6 +530,10 @@ impl Recorder {
       }
     }
 
+    if !run.has_color_or_bitmap() {
+      return;
+    }
+
     for glyph in run.placed_glyphs(frame.layout) {
       match glyph.paint {
         GlyphPaint::Outline { .. } => {}

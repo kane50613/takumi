@@ -55,6 +55,9 @@ impl<'r> PageStream<'r> {
     self.release();
 
     let laid = self.layout.next_page()?;
+    if laid {
+      self.windows.clear_cached_layers();
+    }
     let settled = settle(&self.layout).min(self.layout.page_count());
     let pages = self.handed_over..settled.max(self.handed_over);
 
@@ -81,6 +84,7 @@ impl<'r> PageStream<'r> {
 
     self.layout.release(pages);
     self.released = self.released.max(pages);
+    self.windows.release_cached_before(self.released);
   }
 
   /// The layout so far.
@@ -120,6 +124,13 @@ impl<'r> PageStream<'r> {
 
     if let Some(&released) = pages.iter().find(|&&reached| reached < self.released) {
       return Err(Error::PageReleased(released));
+    }
+
+    if let [single] = pages.as_slice()
+      && *single == page
+      && let Some(layers) = self.windows.take_cached_layers(page)
+    {
+      return Ok(SceneRef::from_layers(self.root, self.layout.view(), layers));
     }
 
     SceneRef::window(

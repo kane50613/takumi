@@ -100,8 +100,36 @@ impl PositionedInlineRun {
     })
   }
 
+  /// Whether any resolved glyph in this run's face is a color outline or embedded bitmap.
+  pub(super) fn has_color_or_bitmap(&self) -> bool {
+    self.resolved_glyphs.values().any(|glyph| {
+      !matches!(
+        glyph.as_ref(),
+        ResolvedGlyph::Outline(crate::resources::glyph::ResolvedOutlineGlyph::Plain { .. })
+      )
+    })
+  }
+
   /// The glyphs the run's colour fills, one entry per glyph of the run.
   pub(super) fn outline(&self, layout: ComputedLayout) -> RunOutline {
+    if !self.has_color_or_bitmap() {
+      let shaped = &self.glyph_run;
+      return shaped
+        .glyphs
+        .iter()
+        .map(|glyph| {
+          let resolved = self.resolved_glyphs.get(&glyph.id)?;
+          Some(OutlineGlyph {
+            glyph: Arc::clone(resolved),
+            offset: Point {
+              x: glyph.x - shaped.offset,
+              y: glyph.y - shaped.baseline,
+            },
+          })
+        })
+        .collect();
+    }
+
     self
       .each_glyph(layout)
       .map(|placed| {
@@ -117,6 +145,10 @@ impl PositionedInlineRun {
 
   /// The faux-bold stroke width the run's outlines take.
   pub(super) fn embolden(&self, layout: ComputedLayout) -> Option<f32> {
+    let embolden = self.glyph_run.synthetic_bold.filter(|&w| w > 0.0)?;
+    if !self.has_color_or_bitmap() {
+      return (!self.resolved_glyphs.is_empty()).then_some(embolden);
+    }
     self
       .placed_glyphs(layout)
       .find_map(|glyph| match glyph.paint {
@@ -148,6 +180,7 @@ impl PositionedInlineRun {
     &self,
     text: &str,
     spans: &[ProcessedInlineSpan<'_>],
+    units: &mut Vec<u32>,
   ) -> Vec<Option<u32>> {
     let clusters = &self.glyph_run.cluster_ranges;
 
@@ -156,7 +189,18 @@ impl PositionedInlineRun {
     }
 
     let (start, slice) = self.text_slice(text, spans);
-    let mut units = vec![0; slice.len() + 1];
+    if slice.is_ascii() {
+      return clusters
+        .iter()
+        .map(|cluster| {
+          let offset = cluster.start.checked_sub(start)?;
+          (offset <= slice.len()).then_some(offset as u32)
+        })
+        .collect();
+    }
+
+    units.clear();
+    units.resize(slice.len() + 1, 0);
     let mut count = 0;
 
     for (offset, c) in slice.char_indices() {
