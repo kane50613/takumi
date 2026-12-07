@@ -181,19 +181,6 @@ enum Resolution {
 /// <https://drafts.css-houdini.org/css-properties-values-api-1/#dependency-cycles>
 const FONT_LONGHANDS: [&str; 2] = ["font-size", "line-height"];
 
-/// Blink's `IsFontUnitToken`.
-fn is_font_unit(unit: Unit) -> bool {
-  matches!(unit, Unit::Em | Unit::Ch | Unit::Ex | Unit::Ic | Unit::Cap)
-}
-
-/// Blink's `IsRootFontUnitToken`.
-fn is_root_font_unit(unit: Unit) -> bool {
-  matches!(
-    unit,
-    Unit::Rem | Unit::Rex | Unit::Rch | Unit::Ric | Unit::Rlh | Unit::Rcap
-  )
-}
-
 /// The `var()` values of [`FONT_LONGHANDS`] an element declares, which a registered custom
 /// property with font-relative units reads.
 #[derive(Clone, Copy)]
@@ -245,9 +232,9 @@ impl<'a> Resolver<'a> {
     let dependencies = [
       // Blink's `HasFontSizeDependency`.
       registration.syntax != PropertySyntax::Universal
-        && (has_unit(value, is_font_unit)
+        && (has_unit(value, Unit::is_font)
           || has_line_height_units
-          || (fonts.is_document_root && has_unit(value, is_root_font_unit))),
+          || (fonts.is_document_root && has_unit(value, Unit::is_root_font))),
       // Blink's `HasLineHeightDependency`.
       has_line_height_units,
     ];

@@ -307,6 +307,19 @@ impl Unit {
     self.category() != Category::Length || self.is_viewport_percentage() || !self.is_relative()
   }
 
+  /// Blink's `IsFontUnitToken`.
+  pub(crate) fn is_font(self) -> bool {
+    matches!(self, Self::Em | Self::Ch | Self::Ex | Self::Ic | Self::Cap)
+  }
+
+  /// Blink's `IsRootFontUnitToken`.
+  pub(crate) fn is_root_font(self) -> bool {
+    matches!(
+      self,
+      Self::Rem | Self::Rex | Self::Rch | Self::Ric | Self::Rlh | Self::Rcap
+    )
+  }
+
   /// Blink's `CSSPrimitiveValue::IsViewportPercentageLength`.
   fn is_viewport_percentage(self) -> bool {
     matches!(
