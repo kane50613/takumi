@@ -308,6 +308,14 @@ enum Lengths<'a> {
 }
 
 impl Lengths<'_> {
+  /// The lengths in CSS px, Blink's `CSSToLengthConversionData::Unzoomed`.
+  fn unzoomed(self) -> Self {
+    match self {
+      Self::Device(sizing) => Self::Css(sizing),
+      lengths => lengths,
+    }
+  }
+
   /// The factor CSS px scale by, Blink's `CSSLengthResolver::Zoom`.
   fn zoom(self) -> f64 {
     match self {
@@ -2619,21 +2627,26 @@ impl MathExpr {
   /// `ComputeLengthPx`, `ComputePercentage` and `ToCalcValue`.
   fn convert(&self, lengths: Lengths<'_>) -> Converted {
     let node = &*self.node;
-    let computed = || {
-      clamp_length(
-        self
-          .range
-          .clamp(node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32),
-      )
+    let computed = |lengths: Lengths<'_>| {
+      self
+        .range
+        .clamp(node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32)
     };
 
     match node.category() {
       // Blink's `IsResolvableLength`: a percentage anywhere in the tree, even inside `sign()`,
       // waits for its basis.
-      Category::Length if !node.involves_layout() => Converted::Fixed(computed()),
-      Category::Percent if !self.allows_negative_percentage_reference => {
-        Converted::Percent(computed())
+      Category::Length if !node.involves_layout() => {
+        Converted::Fixed(clamp_length(computed(lengths)))
       }
+      Category::Percent if !self.allows_negative_percentage_reference => {
+        Converted::Percent(clamp_length(computed(lengths)))
+      }
+      // An SVG attribute's number, which Blink's `SVGLengthContext::ResolveValue` resolves in user
+      // units before the zoom scales them.
+      Category::Number if !node.involves_layout() => Converted::Fixed(clamp_length(
+        computed(lengths.unzoomed()) * lengths.zoom() as f32,
+      )),
       _ => Converted::Calculated(CalculationValue::new(
         node
           .to_calc_value(lengths, self.allows_negative_percentage_reference)

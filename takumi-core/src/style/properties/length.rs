@@ -885,6 +885,20 @@ mod tests {
     );
   }
 
+  /// Blink's `SVGLengthContext::ResolveValue` resolves a number's math function in user units,
+  /// which the device pixel ratio then scales as it scales `5`. Chrome draws
+  /// `<rect width="calc(10px / 2px)">` 5 px wide.
+  #[test]
+  fn a_number_math_function_in_an_svg_attribute_scales_as_user_units() {
+    for css in ["calc(10px / 2px)", "calc(1em / 1px)", "calc(5)"] {
+      assert_eq!(
+        svg_attribute_length(css).map(|length| length.to_px(&sizing(), 0.0)),
+        Ok(Length::Px(5.0).to_px(&sizing(), 0.0)),
+        "{css}"
+      );
+    }
+  }
+
   #[test]
   fn parse_calc_rejects_number_plus_length() {
     let parsed = Length::from_css_str("calc(1 + 2px)");
