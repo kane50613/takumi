@@ -33,8 +33,6 @@ animation-duration: -1s;
 animation: -1s fade;
 ```
 
-A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pixel ratio. With the default 16px viewport font, `(max-width: 40em)` means 640 CSS px, as in Chrome.
-
 #### Migration
 
 `AnimationTime` is an enum, with `AnimationTime::Milliseconds` for a literal and `AnimationTime::Math` for a math function. It is no longer `Copy`.
