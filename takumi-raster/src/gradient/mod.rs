@@ -639,10 +639,10 @@ fn dither(color: &mut [f32; 4], x: i32, y: i32) {
   let y = y as u32 ^ x;
   let entry =
     (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
-  let offset = entry as f32 * (2.0 / 128.0) - 63.0 / 128.0;
+  let offset = (entry as f32 * (2.0 / 128.0) - 63.0 / 128.0) * RATE;
 
   for channel in &mut color[..3] {
-    *channel += offset * RATE;
+    *channel += offset;
   }
 }
 
