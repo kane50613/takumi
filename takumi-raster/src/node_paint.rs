@@ -453,12 +453,12 @@ impl<'c> CanvasDevice<'c> {
     );
   }
 
-  /// The image filter blur `shadow` sets on the decoration lines it casts, its sigma mapped through
-  /// the CTM. Approximate: a CTM that scales the axes apart takes their mean scale.
+  /// The image filter blur `shadow` sets on the decoration lines it casts, its sigma mapped onto
+  /// the device through the CTM.
   fn decoration_blur(&self, shadow: &SizedShadow) -> Option<ImageBlur> {
-    let sigma = BlurType::Shadow.to_sigma(shadow.blur_radius) * self.transform.uniform_scale();
+    let sigma = BlurType::Shadow.to_sigma(shadow.blur_radius);
 
-    ImageBlur::new(Point { x: sigma, y: sigma })
+    ImageBlur::new(self.transform.map_deviation(Point { x: sigma, y: sigma }))
   }
 
   /// Gathers what `cover` rasterizes under a device transform within a cull viewport into the open

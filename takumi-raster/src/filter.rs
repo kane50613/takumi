@@ -169,11 +169,17 @@ fn mask_bounds(mask: &[u8], width: u32, height: u32) -> Option<Placement> {
   find_nonzero_bounds(mask, width, height, |alpha| *alpha)
 }
 
-fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext) -> i32 {
+/// How far past the backdrop its filters read, in device px under `transform`.
+fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext, transform: Affine) -> i32 {
   filters
     .iter()
     .filter(|filter| !filter.is_drop_shadow())
-    .map(|filter| filter.reach(sizing).ceil() as i32)
+    .map(|filter| {
+      let reach = filter.reach(sizing);
+      let reach = transform.map_deviation(Point { x: reach, y: reach });
+
+      reach.x.max(reach.y).ceil() as i32
+    })
     .max()
     .unwrap_or(0)
 }
@@ -263,9 +269,12 @@ fn mask_backdrop_row(output_row: &mut [u8], backdrop_row: &[u8], mask_row: &[u8]
   }
 }
 
+/// Runs `filters` over `pixmap`, whose pixels lie on the device axes of `transform`, the
+/// transform from the filtered box's local px.
 pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
   pixmap: &mut PixmapMut<'_>,
   sizing: &SizingContext,
+  transform: Affine,
   current_color: Color,
   filters: F,
 ) -> Result<()> {
@@ -282,7 +291,9 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
           Filter::Blur(blur) => {
             let sigma = blur.to_px(sizing, 1.0);
 
-            if let Some(blur) = ImageBlur::new(Point { x: sigma, y: sigma }) {
+            if let Some(blur) =
+              ImageBlur::new(transform.map_deviation(Point { x: sigma, y: sigma }))
+            {
               let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
 
               blur.blur(pixmap.pixels_mut(), width, height);
@@ -296,7 +307,7 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
             let shadow = SizedShadow::from_text_shadow(drop_shadow, sizing, current_color, size);
             let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
 
-            drop_shadow_filter(&shadow).apply(pixmap.pixels_mut(), width, height);
+            drop_shadow_filter(&shadow, transform).apply(pixmap.pixels_mut(), width, height);
           }
           #[cfg(feature = "svg")]
           Filter::Reference(reference) => {
@@ -374,7 +385,7 @@ impl Backdrop {
 
     let region_row_bytes = region.width as usize * 4;
     // Padding past the canvas only mirrors the same pixels again, as reading past it used to stop.
-    let padding = backdrop_filter_padding(filters, &context.sizing)
+    let padding = backdrop_filter_padding(filters, &context.sizing, transform)
       .clamp(0, canvas_size.width.max(canvas_size.height) as i32) as u32;
     let Some(mut padded) = MirroredRegion::of(&canvas.read_region(region), region, padding) else {
       return Ok(None);
@@ -388,6 +399,7 @@ impl Backdrop {
     apply_filters_to_pixmap(
       &mut backdrop_pixmap,
       &context.sizing,
+      transform,
       context.current_color,
       filters.iter().filter(|filter| !filter.is_drop_shadow()),
     )?;
@@ -463,18 +475,18 @@ impl Backdrop {
   }
 }
 
-/// The image filter cc builds for `drop-shadow()`: its blur a standard deviation, its offset
-/// floored to whole pixels (`AppendDropShadowFilter` in Blink's `FilterEffectBuilder`).
-fn drop_shadow_filter(shadow: &SizedShadow) -> DropShadow {
+/// The image filter cc builds for `drop-shadow()` (`AppendDropShadowFilter` in Blink's
+/// `FilterEffectBuilder`): its blur a standard deviation and its offset floored to whole local px,
+/// both then mapped onto the device under `transform`, where the offset can land between pixels.
+fn drop_shadow_filter(shadow: &SizedShadow, transform: Affine) -> DropShadow {
+  let (x, y) = transform.transform_vector(shadow.offset_x.floor(), shadow.offset_y.floor());
+
   DropShadow::new(
-    Point {
+    transform.map_deviation(Point {
       x: shadow.blur_radius,
       y: shadow.blur_radius,
-    },
-    Point {
-      x: shadow.offset_x.floor(),
-      y: shadow.offset_y.floor(),
-    },
+    }),
+    Point { x, y },
     shadow.color.0.map(|channel| f32::from(channel) / 255.0),
   )
 }
@@ -547,7 +559,13 @@ mod tests {
     let width = image.width();
     let height = image.height();
     let mut pixmap = PixmapMut::from_bytes(image.as_raw_mut(), Size::new(width, height)).unwrap();
-    apply_filters_to_pixmap(&mut pixmap, &sizing, Color::black(), filters.iter())?;
+    apply_filters_to_pixmap(
+      &mut pixmap,
+      &sizing,
+      Affine::IDENTITY,
+      Color::black(),
+      filters.iter(),
+    )?;
 
     let pixel = image.get_pixel(0, 0);
     assert_eq!(*pixel, [68, 38, 8, 128]);
@@ -594,7 +612,7 @@ mod tests {
       color: Color::black(),
     };
 
-    drop_shadow_filter(&shadow).apply(&mut pixels, 16, 16);
+    drop_shadow_filter(&shadow, Affine::IDENTITY).apply(&mut pixels, 16, 16);
 
     assert!(pixels.iter().all(|pixel| *pixel == [0; 4]));
   }

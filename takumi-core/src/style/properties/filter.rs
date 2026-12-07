@@ -10,6 +10,7 @@ use crate::style::{ValueError, properties::filter_reference::FilterReference};
 use crate::{
   blur,
   filter::TransferFunction,
+  geometry::Point,
   scene::SceneBounds,
   style::{
     Affine, Angle, Animatable, Color, CssExpectedMessage, FromCss, Length,
@@ -140,8 +141,8 @@ impl Filter {
   /// cc's `FilterOperation::MapRect` and `MapRectReverse`: the device pixels this filter writes
   /// from `bounds`, or reads to fill them, under `transform` from local to device px.
   /// Approximate: cc maps in the surface's scaled space and draws that into device space, where
-  /// takumi maps in device space, so a deviation takes the transform's scale components and a
-  /// shadow offset its whole linear part; a reference filter stays unmapped, where cc asks its
+  /// takumi maps in device space, so a deviation maps as [`Affine::map_deviation`] maps it and a
+  /// shadow offset through the whole linear part; a reference filter stays unmapped, where cc asks its
   /// image filter.
   /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operation.cc>
   pub fn map_bounds(
@@ -151,13 +152,11 @@ impl Filter {
     transform: Affine,
     direction: MapDirection,
   ) -> SceneBounds {
-    let (scale_x, scale_y) = transform.scale_components();
     // Three of each deviation `MapStdDeviation` scales.
     let spread = |sigma: f32| {
-      (
-        blur::reach((sigma * scale_x).abs()),
-        blur::reach((sigma * scale_y).abs()),
-      )
+      let sigma = transform.map_deviation(Point { x: sigma, y: sigma });
+
+      (blur::reach(sigma.x.abs()), blur::reach(sigma.y.abs()))
     };
     let outset = |(x, y): (f32, f32), (dx, dy): (f32, f32)| {
       SceneBounds::enclosing(

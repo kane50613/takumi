@@ -376,6 +376,7 @@ fn apply_filters(
     apply_filters_to_pixmap(
       &mut region_pixmap,
       &context.sizing,
+      context.transform,
       context.current_color,
       context.style.misc1_data.filter.iter(),
     )?;
@@ -388,6 +389,7 @@ fn apply_filters(
     apply_filters_to_pixmap(
       &mut pixmap.as_mut(),
       &context.sizing,
+      context.transform,
       context.current_color,
       context.style.misc1_data.filter.iter(),
     )
