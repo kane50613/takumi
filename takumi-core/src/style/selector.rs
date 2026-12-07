@@ -2287,7 +2287,11 @@ fn collect_theme_widths(rules: &[CssRule]) -> ThemeWidths {
   let mut winners = HashMap::<&str, usize>::new();
 
   for rule in rules {
-    if !rule.media_queries.is_empty() || rule.selectors.to_css_string() != ":root" {
+    if !rule.media_queries.is_empty()
+      || !rule.container_queries.is_empty()
+      || rule.scope.is_some()
+      || rule.selectors.to_css_string() != ":root"
+    {
       continue;
     }
 
@@ -3947,6 +3951,7 @@ mod tests {
         :root { --breakpoint-md: 30rem; }
         @media (min-width: 5000px) { :root { --breakpoint-lg: 10rem; } }
         .card { --breakpoint-xl: 10rem; }
+        @container (width > 9999px) { :root { --breakpoint-2xl: 10rem; } }
       "#,
     );
 
@@ -3954,6 +3959,7 @@ mod tests {
     assert_eq!(breakpoint(&sheet, "md"), Some(Length::Rem(30.0)));
     assert_eq!(breakpoint(&sheet, "lg"), None);
     assert_eq!(breakpoint(&sheet, "xl"), None);
+    assert_eq!(breakpoint(&sheet, "2xl"), None);
   }
 
   #[test]

@@ -846,13 +846,21 @@ fn split_top_level(token: &str, separator: u8) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-  use std::collections::HashMap;
+  use std::{cmp::Ordering, collections::HashMap};
 
   use super::{
-    Breakpoint, ThemeWidth, ThemeWidths, Variant, VariantOrder, Variants, condition, split_variant,
-    structural,
+    Breakpoint, ThemeWidth, ThemeWidths, Variant, VariantOrder, Variants, compare_breakpoints,
+    condition, split_variant, structural,
   };
   use crate::{style::selector::PseudoElement, viewport::Viewport};
+
+  #[test]
+  fn theme_widths_compare_by_their_exponent_form_number() {
+    assert_eq!(
+      compare_breakpoints("9e1rem", "1e2rem", true),
+      Ordering::Less
+    );
+  }
 
   #[test]
   fn structural_variants_compile_to_pseudo_classes() {

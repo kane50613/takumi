@@ -13,3 +13,17 @@ A stylesheet's `:root` `--container-*` now re-sizes the `@sm:` to `@7xl:` contai
   --container-8xl: 90rem; /* @8xl: now applies */
 }
 ```
+
+At a 1200px viewport, `md:w-20 lg:w-30` with `--breakpoint-md: 70rem` matches both variants.
+
+```css
+/* Before */
+.element {
+  width: 7.5rem;
+} /* lg:w-30 wins */
+
+/* After */
+.element {
+  width: 5rem;
+} /* md:w-20 wins */
+```
