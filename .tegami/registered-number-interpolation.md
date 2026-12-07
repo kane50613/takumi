@@ -19,8 +19,8 @@ These values now keep double precision, so an easing that overshoots past the fl
 - An angle clamps to `2.86708e+15deg`.
 - A math function can read the element's font, so `calc(1em / 1px)` computes to the font size in px.
 
-```css
-/* Halfway through an easing that reaches 2, from 0 to 3e38 */
-/* Before: inf. After: 6e+38 */
---n: 6e38;
+```diff
+  /* --n from 0 to 3e38, sampled where the easing reaches 2 */
+- --n: inf
++ --n: 6e+38
 ```
