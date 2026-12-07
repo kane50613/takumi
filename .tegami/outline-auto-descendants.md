@@ -1,6 +1,9 @@
 ---
 packages:
   takumi-core: minor
+  takumi-raster: patch
+  takumi-svg: patch
+  takumi-pdf: patch
 ---
 
 # `outline-style: auto` encloses the content that overflows its box
@@ -33,4 +36,17 @@ A focus ring now encloses the text, child boxes, and transformed descendants tha
 + content.inline_outlines(&font_style, layout, range, &focus_rings)
 ```
 
-`BoxOutline::FocusRing` no longer holds the border box `size`, since the ring now follows the rects that `pending_outline` takes. A caller that read `size` has no replacement in this release.
+`PendingOutline` now holds the rects it encloses, so it is `Clone` but no longer `Copy`.
+
+```diff
+- let kept = pending;
++ let kept = pending.clone();
+```
+
+`BoxOutline::FocusRing` no longer holds the border box `size`, since the ring now follows the rects that `pending_outline` takes. The `BoxPainter` that returned the outline still has that size.
+
+```diff
+- if let Some(BoxOutline::FocusRing { size, .. }) = painter.outline() {
++ if let Some(BoxOutline::FocusRing { .. }) = painter.outline() {
++   let size = painter.snapped().size();
+```
