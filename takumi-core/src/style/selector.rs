@@ -3461,7 +3461,8 @@ mod tests {
   }
 
   /// A name the syntax grammar does not list, or an initial value that needs the element to
-  /// compute, drops the rule, as Chromium drops it.
+  /// compute, drops the rule, as Chromium drops it. A viewport unit does not need the element, so
+  /// Chrome keeps `--vw`.
   #[test]
   fn test_property_rules_chromium_drops() {
     let sheet = parse_stylesheet_loosy(
@@ -3486,7 +3487,14 @@ mod tests {
       .map(|rule| (rule.name.as_str(), rule.initial_value.as_deref()))
       .collect();
 
-    assert_eq!(kept, [("--escaped", Some("2px")), ("--kept", Some("1in"))]);
+    assert_eq!(
+      kept,
+      [
+        ("--vw", Some("10vw")),
+        ("--escaped", Some("2px")),
+        ("--kept", Some("1in"))
+      ]
+    );
   }
 
   #[test]

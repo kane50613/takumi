@@ -836,6 +836,25 @@ fn the_root_font_size_breaks_a_cycle_with_a_registered_rem_length() {
   );
 }
 
+/// A viewport unit computes without the element, so it registers as an initial value and
+/// resolves against the viewport, as in Chrome.
+#[test]
+fn a_registered_viewport_initial_value_resolves_against_the_viewport() {
+  let measured = measure_with_css(
+    Node::container([styled_block(
+      "box",
+      serde_json::json!({ "display": "block", "height": "1px" }),
+    )]),
+    "@property --vw { syntax: '<length>'; inherits: false; initial-value: 10vw }
+     .box { width: var(--vw) }",
+  );
+
+  assert_eq!(
+    measured.children[0].width,
+    create_test_viewport().size.width.expect("has a width") as f32 / 10.0
+  );
+}
+
 /// Blink's `HasLineHeightDependency` reads `lh` in any registered custom property, a universal one
 /// too, so `line-height` that reads it makes a cycle. Chrome lays the universal one out with the
 /// fallback and the `<length>` one with its initial value.

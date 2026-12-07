@@ -10,18 +10,16 @@ use std::{
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, serialize_string};
 
 use crate::{
-  geometry::Size,
   layout::layout_style::LayoutLength,
   style::{
     AbsoluteColor, Animatable, AnimationTime, BackgroundImage, ColorInput, CssWideKeyword, FromCss,
     FromCssStr, Length, MakeComputed, SizingContext, ToCss, Transform, Transforms,
     calculation::{CalculationNode, PixelsAndPercent},
-    contains_var_references, is_math_function, lerp,
+    contains_var_references, has_unit, is_math_function, lerp,
     math_expression::write_calculation,
     number::NumericLiteral,
     parse_angle, parse_calc_number_expression, parse_percentage_value,
   },
-  viewport::Viewport,
 };
 
 /// The values a registered custom property takes.
@@ -170,22 +168,27 @@ impl PropertySyntax {
     Some(component.serialize(&items))
   }
 
-  /// Whether `value` computes without the element: no `var()`, and nothing relative to its font,
-  /// its viewport, or a query container. An image counts whatever it holds, since it computes as
-  /// specified and Blink's `CSSValue::IsComputationallyIndependent` takes any image.
+  /// Whether `value` computes without the element, as Blink's
+  /// `CSSValue::IsComputationallyIndependent` reads the value it parses: no `var()`, and no length
+  /// relative to the element's font or a query container at any depth. An image counts whatever
+  /// it holds, as Blink takes any image.
   /// <https://drafts.css-houdini.org/css-properties-values-api-1/#computationally-independent>
   pub(crate) fn is_computationally_independent(&self, value: &str) -> bool {
-    if *self == Self::Universal {
+    let Self::Components(components) = self else {
       return true;
-    }
+    };
+
     if contains_var_references(value) {
       return false;
     }
 
-    let [small, large] = [probe_sizing(100, 10.0), probe_sizing(300, 30.0)];
-    let computed = self.compute(value, Some(&small));
-
-    computed.is_some() && computed == self.compute(value, Some(&large))
+    components
+      .iter()
+      .find(|component| component.parse_value(value, None).is_some())
+      .is_some_and(|component| {
+        component.name == ComponentName::Type(DataType::Image)
+          || !has_unit(value, |unit| !unit.is_computationally_independent())
+      })
   }
 
   /// `progress` of the way from `from` to `to`, item by item, when both take the same component
@@ -221,29 +224,6 @@ impl PropertySyntax {
 
     Some(components[from_index].serialize(&items))
   }
-}
-
-/// A sizing whose font, viewport and container sizes all differ from another's, so a value that
-/// reads any of them computes differently against each.
-fn probe_sizing(size: u32, font_size: f32) -> SizingContext {
-  let mut sizing = SizingContext::builder()
-    .viewport(Viewport::new((size, size)))
-    .build();
-
-  sizing.font_size = font_size;
-  sizing.root_font_size = Some(font_size);
-  sizing.line_height = font_size;
-  sizing.root_line_height = Some(font_size);
-  sizing.ch = font_size;
-  sizing.ex = font_size;
-  sizing.ic = font_size;
-  sizing.cap = font_size;
-  sizing.root_units = Some(sizing.units());
-  sizing.container_size = Size {
-    width: Some(size as f32),
-    height: Some(size as f32),
-  };
-  sizing
 }
 
 /// `value` rounded to the nearest integer, a half up toward positive infinity, as CSS rounds an
@@ -747,6 +727,38 @@ mod tests {
     assert!(independent("<image>", "linear-gradient(red 10px, blue)"));
     assert!(independent("<image>", "linear-gradient(red 1em, blue)"));
     assert!(!independent("<length>", "10cqw"));
+  }
+
+  /// Chrome registers a viewport unit as an initial value, and rejects any length relative to the
+  /// font or a container, even one that cancels out.
+  #[test]
+  fn reads_independence_from_the_units_as_chrome_does() {
+    let independent = |syntax: &str, value: &str| {
+      syntax
+        .parse::<PropertySyntax>()
+        .expect("the syntax parses")
+        .is_computationally_independent(value)
+    };
+
+    for (syntax, value) in [
+      ("<length>", "1vw"),
+      ("<length>", "1dvw"),
+      ("<length>", "calc(1vw + 1px)"),
+      ("<length-percentage>", "50%"),
+    ] {
+      assert!(independent(syntax, value), "{syntax} {value}");
+    }
+    for (syntax, value) in [
+      ("<length>", "1cqw"),
+      ("<length>", "1lh"),
+      ("<length>", "1rex"),
+      ("<length>", "calc(1em - 1em)"),
+      ("<length>", "calc(1cap - 1ic)"),
+      ("<transform-list>", "translate(1em)"),
+      ("<color>", "rgb(calc(1em / 1px) 0 0)"),
+    ] {
+      assert!(!independent(syntax, value), "{syntax} {value}");
+    }
   }
 
   /// A registered value takes the math functions, computed as Chromium computes them.

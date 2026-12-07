@@ -301,6 +301,43 @@ impl Unit {
     self == Self::Percent || (self.category() == Category::Length && !self.is_absolute())
   }
 
+  /// Blink's `CSSNumericLiteralValue::IsComputationallyIndependent`: anything but a length
+  /// relative to the element, which a viewport unit is not.
+  pub(crate) fn is_computationally_independent(self) -> bool {
+    self.category() != Category::Length || self.is_viewport_percentage() || !self.is_relative()
+  }
+
+  /// Blink's `CSSPrimitiveValue::IsViewportPercentageLength`.
+  fn is_viewport_percentage(self) -> bool {
+    matches!(
+      self,
+      Self::Vw
+        | Self::Vh
+        | Self::Vi
+        | Self::Vb
+        | Self::Vmin
+        | Self::Vmax
+        | Self::Svw
+        | Self::Svh
+        | Self::Svi
+        | Self::Svb
+        | Self::Svmin
+        | Self::Svmax
+        | Self::Lvw
+        | Self::Lvh
+        | Self::Lvi
+        | Self::Lvb
+        | Self::Lvmin
+        | Self::Lvmax
+        | Self::Dvw
+        | Self::Dvh
+        | Self::Dvi
+        | Self::Dvb
+        | Self::Dvmin
+        | Self::Dvmax
+    )
+  }
+
   fn is_absolute(self) -> bool {
     self.unit_category() == UnitCategory::Length
   }
