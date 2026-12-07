@@ -11,7 +11,7 @@ packages:
 `linear-gradient()`, `radial-gradient()`, `conic-gradient()` and their repeating forms now paint much closer to Chrome. You will see these changes:
 
 - Oblique, radial and conic gradients no longer come out a step or two off from Chrome's colors, and a hard stop no longer jumps half a pixel.
-- Gradients interpolated in `oklab`, `oklch`, `lab`, `lch`, `hsl`, `hwb` or another color space convert each pixel back to sRGB as Chrome does, with Skia's color-management math.
+- Gradients interpolated in `oklab`, `oklch`, `lab`, `lch`, `display-p3` or another color space come out in Chrome's colors, apart from the rounding step noted below.
 - A color hint such as `linear-gradient(black, 25%, white)` curves the transition as Chrome does, in sRGB unless the gradient names a color space with `in`, and a hint midway between its stops changes nothing. SVG and PDF output curve it the same way instead of passing through the sRGB midpoint at the hint.
 - A length stop in an ellipse measures along its horizontal radius, so `radial-gradient(ellipse 10px 40px, red 5px, blue)` stays red until halfway out instead of an eighth of the way.
 - A color stop before the start of the gradient line keeps its offset. A non-repeating radial gradient gives the stop at its center the color the gradient passes through there, as Chrome does, instead of the stop's own color.
