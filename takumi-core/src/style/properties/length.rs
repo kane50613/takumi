@@ -152,6 +152,35 @@ pub enum Length {
 }
 
 impl Length {
+  /// Blink's `Length::IsZero`: a zero that no math function computes.
+  pub(crate) fn is_zero(&self) -> bool {
+    matches!(
+      *self,
+      Self::Percentage(0.0)
+        | Self::Rem(0.0)
+        | Self::Em(0.0)
+        | Self::Lh(0.0)
+        | Self::Rlh(0.0)
+        | Self::Ch(0.0)
+        | Self::Ex(0.0)
+        | Self::Vh(0.0)
+        | Self::Vw(0.0)
+        | Self::CqH(0.0)
+        | Self::CqW(0.0)
+        | Self::CqMin(0.0)
+        | Self::CqMax(0.0)
+        | Self::VMin(0.0)
+        | Self::VMax(0.0)
+        | Self::Cm(0.0)
+        | Self::Mm(0.0)
+        | Self::In(0.0)
+        | Self::Q(0.0)
+        | Self::Pt(0.0)
+        | Self::Pc(0.0)
+        | Self::Px(0.0)
+    )
+  }
+
   /// Construct a length from a Tailwind spacing-scale multiplier.
   #[inline]
   pub(crate) fn from_spacing(units: f32) -> Self {

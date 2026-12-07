@@ -84,6 +84,8 @@ pub struct InlineOutlineRect {
   pub(crate) height: f32,
   /// The element's corner radii resolved against its fragment, wrapped edges included.
   pub(crate) radius: Sides<SpacePair<f32>>,
+  /// Whether the element has corner radii, as Blink's `ComputedStyle::HasBorderRadius`.
+  pub(crate) rounded: bool,
   /// The element's outline.
   pub(crate) outline: InlineOutline,
   /// The span whose layer paints the outline, none for the block's own content.
@@ -215,6 +217,11 @@ impl InlineOutlineRect {
           continue;
         };
         let layer = link.layer();
+        let rounded = decoration
+          .radius
+          .0
+          .iter()
+          .any(|corner| !(corner.x.is_zero() && corner.y.is_zero()));
         let rect = |x: f32, y: f32, width: f32, height: f32| {
           let radii = decoration.radius.0.map(|radius| {
             let radius = radius.to_px(&decoration.sizing, width, height);
@@ -229,6 +236,7 @@ impl InlineOutlineRect {
             width,
             height,
             radius: fitted_radii(radii, width, height),
+            rounded,
             outline,
             layer,
           }
@@ -387,6 +395,11 @@ impl ElementOutlineRects {
   /// The element's corner radii, resolved against its first rect.
   pub fn radius(&self) -> Sides<SpacePair<f32>> {
     self.rects[0].radius
+  }
+
+  /// The element's corner radii, resolved against its first rect, when it has any.
+  pub(crate) fn rounded_radius(&self) -> Option<Sides<SpacePair<f32>>> {
+    self.rects[0].rounded.then(|| self.radius())
   }
 }
 

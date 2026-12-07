@@ -90,8 +90,14 @@ impl ElementOutlineRects {
     let Some(outer) = self.right_angle_path(offset, width) else {
       return;
     };
-    let radius = self.radius();
-    let painter = ComplexOutline::new(outer, width, offset, outline.style, outline.color, radius);
+    let painter = ComplexOutline::new(
+      outer,
+      width,
+      offset,
+      outline.style,
+      outline.color,
+      self.rounded_radius(),
+    );
 
     device.set_role(PaintRole::Outline);
     painter.paint(Affine::translation(origin.x, origin.y), device);
@@ -118,7 +124,7 @@ impl ComplexOutline {
     offset: f32,
     style: BorderStyle,
     color: Color,
-    radius: Sides<SpacePair<f32>>,
+    radius: Option<Sides<SpacePair<f32>>>,
   ) -> Self {
     let (style, color) = match style {
       BorderStyle::Double if width <= 2.0 => (BorderStyle::Solid, color),
@@ -128,18 +134,13 @@ impl ComplexOutline {
       ),
       style => (style, color),
     };
-    let rounded = radius
-      .0
-      .iter()
-      .any(|corner| corner.x > 0.0 && corner.y > 0.0);
-
     Self {
       outer,
       width,
       offset,
       style,
       color,
-      radius: rounded.then_some(radius),
+      radius,
     }
   }
 
