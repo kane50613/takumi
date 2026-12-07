@@ -510,8 +510,9 @@ impl Gradient {
 
     let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
 
-    // Only the `highp` conical stages leave a lane undefined.
-    self.shade(x, y, out, Lowp, |color, _, _, pixels| {
+    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+      // Only the `highp` conical stages leave a lane undefined.
+      let (color, _) = self.colors_at(x + (chunk * LANES) as i32, y, Lowp);
       // `round_F_to_U16`, which takes the alpha to be in range already.
       let alpha = lanes(|lane| unorm_to_byte(color.a[lane]));
       let mut rgb = [[0; LANES]; 3];
@@ -530,7 +531,7 @@ impl Gradient {
       for (lane, pixel) in pixels.iter_mut().enumerate() {
         *pixel = [red[lane], green[lane], blue[lane], alpha[lane]];
       }
-    });
+    }
   }
 
   /// The `out.len()` pixels from device pixel `(x, y)` along a row as the `highp` stages hand them
@@ -571,27 +572,16 @@ impl Gradient {
     }
   }
 
-  /// Fills `out` from device pixel `(x, y)` on, [`LANES`] pixels at a time, with `store` of the
-  /// colors `pipeline` interpolates over the lanes, the lanes where a conical gradient is defined,
-  /// and the device column the lanes start at.
+  /// The colors `pipeline` interpolates over the [`LANES`] pixels from device pixel `(x, y)` on,
+  /// and the lanes where a conical gradient is defined.
   #[inline(always)]
-  fn shade<P>(
-    &self,
-    x: i32,
-    y: i32,
-    out: &mut [P],
-    pipeline: impl Pipeline,
-    store: impl Fn(Rgba, &[bool; LANES], i32, &mut [P]),
-  ) {
-    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
-      let first = x + (chunk * LANES) as i32;
-      let (ux, uy) = pipeline.seed_and_map(&self.device_to_unit, first, y);
-      let mut defined = [true; LANES];
-      let mut t = self.t(ux, uy, pipeline, &mut defined);
+  fn colors_at(&self, x: i32, y: i32, pipeline: impl Pipeline) -> (Rgba, [bool; LANES]) {
+    let (ux, uy) = pipeline.seed_and_map(&self.device_to_unit, x, y);
+    let mut defined = [true; LANES];
+    let mut t = self.t(ux, uy, pipeline, &mut defined);
 
-      self.tile(&mut t);
-      store(self.fill.colors(&t, pipeline), &defined, first, pixels);
-    }
+    self.tile(&mut t);
+    (self.fill.colors(&t, pipeline), defined)
   }
 
   /// The gradient's `t` at each lane's `(x, y)` of its unit space, clearing `defined` where a
@@ -668,10 +658,13 @@ impl<P: ShadedPixel> HighpStages for HighpRow<'_, P> {
       out,
     } = self;
 
-    gradient.shade(x, y, out, Highp(mad), |mut color, defined, x, pixels| {
-      gradient.highp_stages(&mut color, defined, x, y, mad);
+    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+      let first = x + (chunk * LANES) as i32;
+      let (mut color, defined) = gradient.colors_at(first, y, Highp(mad));
+
+      gradient.highp_stages(&mut color, &defined, first, y, mad);
       P::store_highp(color, pixels);
-    });
+    }
   }
 }
 

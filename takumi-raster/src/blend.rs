@@ -466,8 +466,37 @@ pub(crate) fn srcover_highp(
 fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode, mad: impl FusedMulAdd) -> [f32; 4] {
   let [r, g, b, a] = src;
   let [dr, dg, db, da] = dst;
+
+  match mode {
+    BlendMode::Hue | BlendMode::Saturation | BlendMode::Color | BlendMode::Luminosity => {
+      non_separable([r, g, b, a], [dr, dg, db, da], mode, mad)
+    }
+    _ => {
+      // `blend_fn` runs the colour formula on alpha too, and `blend_fn2` composites alpha over.
+      let alpha = match mode {
+        BlendMode::Normal | BlendMode::PlusLighter | BlendMode::Multiply | BlendMode::Screen => {
+          separable(a, da, a, da, mode, mad)
+        }
+        _ => mad.fused_mul_add(da, 1.0 - a, a),
+      };
+
+      [
+        separable(r, dr, a, da, mode, mad),
+        separable(g, dg, a, da, mode, mad),
+        separable(b, db, a, da, mode, mad),
+        alpha,
+      ]
+    }
+  }
+}
+
+/// `highp`'s separable blend stages on one channel: source `s` and destination `d` with their
+/// alphas `sa` and `da`.
+#[inline(always)]
+fn separable(s: f32, d: f32, sa: f32, da: f32, mode: BlendMode, mad: impl FusedMulAdd) -> f32 {
   let inv = |value: f32| 1.0 - value;
-  let separable = |s: f32, d: f32, sa: f32, da: f32| match mode {
+
+  match mode {
     BlendMode::Normal => mad.fused_mul_add(d, inv(sa), s),
     BlendMode::PlusLighter => (s + d).min(1.0),
     BlendMode::Multiply => mad.fused_mul_add(s, d, mad.fused_mul_add(s, inv(da), d * inv(sa))),
@@ -528,27 +557,6 @@ fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode, mad: impl FusedMul
       s * inv(da) + d * inv(sa) + if s2 <= sa { dark_src } else { lite_src }
     }
     _ => s,
-  };
-  match mode {
-    BlendMode::Hue | BlendMode::Saturation | BlendMode::Color | BlendMode::Luminosity => {
-      non_separable([r, g, b, a], [dr, dg, db, da], mode, mad)
-    }
-    _ => {
-      // `blend_fn` runs the colour formula on alpha too, and `blend_fn2` composites alpha over.
-      let alpha = match mode {
-        BlendMode::Normal | BlendMode::PlusLighter | BlendMode::Multiply | BlendMode::Screen => {
-          separable(a, da, a, da)
-        }
-        _ => mad.fused_mul_add(da, inv(a), a),
-      };
-
-      [
-        separable(r, dr, a, da),
-        separable(g, dg, a, da),
-        separable(b, db, a, da),
-        alpha,
-      ]
-    }
   }
 }
 
