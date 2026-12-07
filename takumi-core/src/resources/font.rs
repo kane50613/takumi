@@ -26,7 +26,7 @@ use skrifa::{
   },
 };
 use thiserror::Error;
-use xxhash_rust::xxh3::{Xxh3Default, xxh3_64};
+use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 
 #[cfg(feature = "svg")]
 use std::iter::once;
@@ -382,15 +382,15 @@ struct ResolvedSource {
   data: Weak<dyn AsRef<[u8]> + Send + Sync>,
   id: u64,
   /// [`SourceOrigin::digest`] of the bytes resolved.
-  digest: Option<u64>,
+  digest: Option<u128>,
 }
 
 impl ResolvedSource {
   /// The bytes as a source when `bytes` resolve to them and a face holds them.
-  fn matching(&self, bytes: &[u8], digest: &OnceCell<u64>) -> Option<FontSource<'static>> {
+  fn matching(&self, bytes: &[u8], digest: &OnceCell<u128>) -> Option<FontSource<'static>> {
     let data = self.data.upgrade()?;
     let is_same = match self.digest {
-      Some(resolved) => *digest.get_or_init(|| xxh3_64(bytes)) == resolved,
+      Some(resolved) => *digest.get_or_init(|| xxh3_128(bytes)) == resolved,
       None => (*data).as_ref() == bytes,
     };
 
@@ -1338,7 +1338,7 @@ pub struct FontResource<'a> {
 struct SourceOrigin {
   len: usize,
   /// The bytes' hash when decoding replaced them, `None` when the resolved bytes are the same.
-  digest: Option<u64>,
+  digest: Option<u128>,
 }
 
 impl<'a> FontResource<'a> {
@@ -1437,7 +1437,7 @@ impl<'a> FontResource<'a> {
     let bytes = self.source.as_ref();
     let origin = SourceOrigin {
       len: bytes.len(),
-      digest: (!self.source.is_sfnt()).then(|| xxh3_64(bytes)),
+      digest: (!self.source.is_sfnt()).then(|| xxh3_128(bytes)),
     };
     let (data, id) = self.source.into_sfnt_with_id()?;
 
