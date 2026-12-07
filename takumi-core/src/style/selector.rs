@@ -2880,6 +2880,28 @@ mod tests {
       assert!(!media.matches(non_matching), "{query} should not match");
     }
 
+    // Blink's `EvalResolution` rounds the device pixel ratio to two decimals too for a `dpcm`
+    // literal, so Chrome at a device pixel ratio of 1.004 matches `37.8dpcm`, about 1.00002dppx,
+    // and no other unit or math function.
+    for (query, chromium) in [
+      ("(resolution: 37.8dpcm)", true),
+      ("(max-resolution: 37.8dpcm)", true),
+      ("(min-resolution: 38dpcm)", false),
+      ("(resolution: 1dppx)", false),
+      ("(max-resolution: 1dppx)", false),
+      ("(resolution: 96dpi)", false),
+      ("(resolution: calc(37.8dpcm))", false),
+      ("(max-resolution: calc(37.8dpcm))", false),
+    ] {
+      let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
+
+      assert_eq!(
+        sheet.rules[0].media_queries[0].matches(dpr(1.004)),
+        chromium,
+        "{query}"
+      );
+    }
+
     // Chromium 158 at a device pixel ratio of 1 and of 2.
     for (query, at_1, at_2) in [
       ("(resolution: calc(1dppx + 0x))", true, false),

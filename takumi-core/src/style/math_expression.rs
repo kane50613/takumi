@@ -312,6 +312,11 @@ impl Unit {
     }
   }
 
+  /// Blink's `CSSPrimitiveValue::IsResolution`.
+  pub(crate) fn is_resolution(self) -> bool {
+    self.unit_category() == UnitCategory::Resolution
+  }
+
   /// Blink's `CSSPrimitiveValue::IsRelativeUnit`.
   fn is_relative(self) -> bool {
     self == Self::Percent || (self.category() == Category::Length && !self.is_absolute())
@@ -344,7 +349,7 @@ impl Unit {
   }
 
   /// Blink's `ConversionToCanonicalUnitsScaleFactor`.
-  fn canonical_scale(self) -> f64 {
+  pub(crate) fn canonical_scale(self) -> f64 {
     match self {
       Self::Cm => PX_PER_CM,
       Self::Mm => PX_PER_MM,

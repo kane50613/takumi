@@ -7,7 +7,7 @@ use crate::{
   geometry::{LAYOUT_UNIT_EPSILON, Size},
   style::{
     ContainerName, FromCss, Length, MathExpr, SizingContext, is_math_function,
-    math_functions::clamp_to_f32, parse_resolution,
+    math_expression::Unit, math_functions::clamp_to_f32, parse_resolution,
   },
   viewport::{ColorScheme, MediaTarget, Viewport},
 };
@@ -114,8 +114,8 @@ enum MediaFeature {
 /// A `<resolution>`.
 #[derive(Debug, Clone, PartialEq)]
 enum MediaResolution {
-  /// Dots per `px` unit.
-  Dppx(f32),
+  /// A literal in the resolution unit it is written in.
+  Literal(f32, Unit),
   /// A math function, which computes where the query is evaluated, Blink's `CSSMathFunctionValue`.
   Math(MathExpr),
 }
@@ -124,9 +124,27 @@ impl MediaResolution {
   /// Dots per `px` unit against `sizing`, as Blink's `EvalResolution` reads the value.
   fn dppx(&self, sizing: &SizingContext) -> f32 {
     match self {
-      Self::Dppx(dppx) => *dppx,
+      Self::Literal(value, unit) => clamp_to_f32(f64::from(*value) * unit.canonical_scale()),
       Self::Math(expr) => clamp_to_f32(expr.compute_canonical(Some(sizing)).unwrap_or(0.0)),
     }
+  }
+
+  /// Whether `actual` dots per `px` unit compares to the resolution by `comparison`, Blink's
+  /// `EvalResolution`, which rounds both sides to two decimals for a `dpcm` literal.
+  fn matches(
+    &self,
+    comparison: MediaFeatureComparison,
+    actual: f32,
+    sizing: &SizingContext,
+  ) -> bool {
+    let expected = self.dppx(sizing);
+
+    if matches!(self, Self::Literal(_, Unit::Dpcm)) {
+      let hundredths = |dppx: f32| (0.5 + 100.0 * dppx).floor() / 100.0;
+
+      return comparison.matches(hundredths(actual), hundredths(expected), 0.0);
+    }
+    comparison.matches(actual, expected, 0.0)
   }
 }
 
@@ -225,29 +243,19 @@ impl MediaFeatureComparison {
 }
 
 impl MediaFeatureValue {
-  /// A `<resolution>`, a literal in dots per `px` with `dpcm` rounded as Blink rounds it.
+  /// A `<resolution>`.
   fn parse_resolution<'i>(
     input: &mut Parser<'i>,
   ) -> Result<MediaResolution, ParseError<StyleSheetParseError>> {
-    const DPCM_PER_DPPX: f32 = 96.0 / 2.54;
-
     let token = input.next()?.clone();
 
     match token {
       Token::Dimension {
         value, ref unit, ..
-      } => {
-        let dppx = match_ignore_ascii_case! { unit.as_ref(),
-          "dppx" | "x" => Some(value),
-          "dpi" => Some(value / 96.0),
-          "dpcm" => Some(((value / DPCM_PER_DPPX) * 100.0).round() / 100.0),
-          _ => None,
-        };
-
-        dppx
-          .map(MediaResolution::Dppx)
-          .ok_or_else(CssParseError::unexpected_token)
-      }
+      } => Unit::from_dimension(unit)
+        .filter(|unit| unit.is_resolution())
+        .map(|unit| MediaResolution::Literal(value, unit))
+        .ok_or_else(CssParseError::unexpected_token),
       Token::Function(ref name) if is_math_function(name) => parse_resolution(name, input)
         .map(MediaResolution::Math)
         .map_err(ParseError::into),
@@ -294,7 +302,7 @@ impl MediaFeature {
     }
 
     match_ignore_ascii_case! { name,
-      "resolution" => Some(Self::Resolution(comparison, MediaResolution::Dppx(0.0))),
+      "resolution" => Some(Self::Resolution(comparison, MediaResolution::Literal(0.0, Unit::Dppx))),
       "prefers-color-scheme" => Some(Self::PrefersColorScheme(None)),
       "aspect-ratio" => Some(Self::AspectRatio(
         comparison,
@@ -458,7 +466,7 @@ impl MediaFeature {
         length(comparison, value, size.height)
       }
       Self::Resolution(comparison, resolution) => {
-        comparison.matches(viewport.effective_dpr(), resolution.dppx(sizing), 0.0)
+        resolution.matches(*comparison, viewport.effective_dpr(), sizing)
       }
       Self::AspectRatio(comparison, ratio) => {
         size.width.zip(size.height).is_some_and(|(width, height)| {
