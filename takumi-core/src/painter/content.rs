@@ -186,14 +186,7 @@ impl<'n> OwnContent<'n> {
     let items = self.fragment_items(font_style, layout)?;
     let (layer, origin) = self.layer_placement();
 
-    InlineOutlines::new(
-      items
-        .outline_rects_in(layer)
-        .filter(|rect| range.contains(rect.order))
-        .copied()
-        .collect(),
-      origin,
-    )
+    InlineOutlines::new(range.of(items.outline_rects_in(layer)).to_vec(), origin)
   }
 
   /// The block whose inline content it paints, and the block's layout given the box's `layout`.

@@ -2140,7 +2140,7 @@ fn inline_outlines(
   };
   let items = block.fragment_items_of(fragment_index, layout)?;
 
-  items.outline_rects_in(span).next()?;
+  items.outline_rects_in(span).first()?;
 
   let block_in_inlines = items.block_in_inline_outlines();
   let paths = if block_in_inlines.is_empty() {

@@ -7,7 +7,7 @@
 use std::mem;
 
 use crate::{
-  layout::inline::OutlineOrder,
+  layout::inline::{InlineOutlineRect, OutlineOrder},
   paint_property::{ClipId, ClipNode, EffectId, EffectNode, PropertyState, PropertyTrees},
   scene::{BoxPart, NodePaint, PaintItemKind, PaintPhase, SceneBounds, StackingContextNode},
 };
@@ -141,9 +141,12 @@ pub struct OutlineRange {
 }
 
 impl OutlineRange {
-  /// Whether an outline painted at `order` falls in the range.
-  pub fn contains(self, order: OutlineOrder) -> bool {
-    self.after.is_none_or(|after| order > after) && self.before.is_none_or(|before| order < before)
+  /// The rects among `rects`, sorted by paint order, whose outlines paint in the range.
+  pub(crate) fn of(self, rects: &[InlineOutlineRect]) -> &[InlineOutlineRect] {
+    let start = rects.partition_point(|rect| self.after.is_some_and(|after| rect.order <= after));
+    let end = rects.partition_point(|rect| self.before.is_none_or(|before| rect.order < before));
+
+    &rects[start..end]
   }
 }
 

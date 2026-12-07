@@ -350,12 +350,12 @@ impl InlineOutlineRect {
       }
     }
 
-    let mut rects: Vec<(usize, Vec<Self>)> = rects.into_iter().collect();
+    let mut rects: Vec<Self> = rects.into_values().flatten().collect();
 
-    sort_by(&mut rects, |(a, _), (b, _)| {
-      paint_order[a].cmp(&paint_order[b])
+    sort_by(&mut rects, |a, b| {
+      (a.layer, a.order).cmp(&(b.layer, b.order))
     });
-    rects.into_iter().flat_map(|(_, rects)| rects).collect()
+    rects
   }
 
   /// The pixel-snapped rect grown by `offset`, no further in than half its size, then by

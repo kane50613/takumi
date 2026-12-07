@@ -462,14 +462,15 @@ impl FragmentItems {
   /// The outline rects of the outlined elements on these lines whose outlines the layer of the
   /// span `layer` paints, or the block for `None`, grouped by element in the order Blink paints
   /// them.
-  pub(crate) fn outline_rects_in(
-    &self,
-    layer: Option<usize>,
-  ) -> impl Iterator<Item = &InlineOutlineRect> {
-    self
+  pub(crate) fn outline_rects_in(&self, layer: Option<usize>) -> &[InlineOutlineRect] {
+    let start = self
       .outline_rects
-      .iter()
-      .filter(move |rect| rect.layer == layer)
+      .partition_point(|rect| rect.layer < layer);
+    let end = self
+      .outline_rects
+      .partition_point(|rect| rect.layer <= layer);
+
+    &self.outline_rects[start..end]
   }
 
   /// Each block-in-inline on these lines, with where Blink's outline phase paints its outline
