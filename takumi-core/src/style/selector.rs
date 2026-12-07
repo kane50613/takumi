@@ -2927,13 +2927,24 @@ mod tests {
     }
 
     // Chrome 158 at a device pixel ratio of 1.07: a `dpcm` literal keeps its double precision, and
-    // a negative literal is unknown, so neither it nor its negation matches.
+    // a negative literal is unknown, so neither it nor its negation matches, while `or` with a
+    // feature that holds does.
     for (query, chromium) in [
       ("(resolution: 40.62992dpcm)", true),
       ("(min-resolution: -1dppx)", false),
       ("not (min-resolution: -1dppx)", false),
       ("(resolution > -0.001dpcm)", false),
       ("not (resolution: -0.001dpcm)", false),
+      ("(width > 0px) or (min-resolution: -1dppx)", true),
+      ("not ((width < 0px) and (min-resolution: -1dppx))", true),
+      ("not screen and (min-resolution: -1dppx)", false),
+      ("(min-resolution: -1dppx), (width > 0px)", true),
+      ("(width > 0px) or (foo: bar)", true),
+      ("(width > 0px) or foo(bar)", true),
+      ("((width > 0px) or (foo: bar)) and (width > 0px)", true),
+      ("(inline-size > 0px) or (width > 0px)", true),
+      ("not (foo: bar)", false),
+      ("not all and (foo: bar)", false),
     ] {
       let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
 

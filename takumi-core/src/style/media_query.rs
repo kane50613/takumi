@@ -109,7 +109,7 @@ enum MediaFeature {
   PrefersColorScheme(Option<ColorScheme>),
   /// A user preference, which a render answers with its default, or the boolean context for none.
   Preference(MediaPreference, Option<&'static str>),
-  /// A `<general-enclosed>`: a feature or condition this parser does not know, which never holds.
+  /// A `<general-enclosed>`: a feature or condition this parser does not know, which is unknown.
   Unknown,
 }
 
@@ -610,16 +610,31 @@ impl MediaCondition {
     })
   }
 
-  fn matches(&self, viewport: Viewport, size: Size<Option<f32>>, sizing: &SizingContext) -> bool {
+  /// Whether it holds, or `None` when that is unknown, with each feature's answer from `feature`,
+  /// in the three-valued logic of Blink's `KleeneValue`.
+  /// <https://drafts.csswg.org/mediaqueries-4/#evaluating>
+  fn evaluate(&self, feature: &impl Fn(&MediaFeature) -> Option<bool>) -> Option<bool> {
     match self {
-      Self::Feature(feature) => feature.matches(viewport, size, sizing),
-      Self::Not(condition) => !condition.matches(viewport, size, sizing),
+      Self::Feature(media_feature) => feature(media_feature),
+      Self::Not(condition) => condition.evaluate(feature).map(|holds| !holds),
       Self::And(conditions) => conditions
         .iter()
-        .all(|condition| condition.matches(viewport, size, sizing)),
+        .try_fold(Some(true), |all, condition| {
+          match condition.evaluate(feature) {
+            Some(false) => Err(()),
+            holds => Ok(all.and(holds)),
+          }
+        })
+        .unwrap_or(Some(false)),
       Self::Or(conditions) => conditions
         .iter()
-        .any(|condition| condition.matches(viewport, size, sizing)),
+        .try_fold(Some(false), |any, condition| {
+          match condition.evaluate(feature) {
+            Some(true) => Err(()),
+            holds => Ok(any.and(holds)),
+          }
+        })
+        .unwrap_or(Some(true)),
     }
   }
 
@@ -693,13 +708,23 @@ impl MediaQuery {
       MediaType::Unsupported(_) => false,
     };
 
-    let is_match = media_type_matches
-      && self
-        .condition
-        .as_ref()
-        .is_none_or(|condition| condition.matches(viewport, viewport_size(viewport), sizing));
+    if !media_type_matches {
+      return self.negated;
+    }
 
-    is_match != self.negated
+    // `inline-size` and `block-size` are container features, which a media query does not know.
+    let feature = |feature: &MediaFeature| match feature {
+      MediaFeature::InlineSize(..) | MediaFeature::BlockSize(..) | MediaFeature::Unknown => None,
+      feature => Some(feature.matches(viewport, viewport_size(viewport), sizing)),
+    };
+
+    // Blink's `MediaQueryEvaluator::Eval`, where an unknown condition matches neither with nor
+    // without `not`.
+    self
+      .condition
+      .as_ref()
+      .map_or(Some(true), |condition| condition.evaluate(&feature))
+      .is_some_and(|holds| holds != self.negated)
   }
 }
 
@@ -818,7 +843,9 @@ impl ContainerCondition {
         )
       });
 
-      !unknown && condition.matches(viewport, size, sizing)
+      !unknown
+        && condition.evaluate(&|feature| Some(feature.matches(viewport, size, sizing)))
+          == Some(true)
     })
   }
 }
@@ -829,24 +856,10 @@ impl MediaQueryList {
   ) -> Result<Self, ParseError<StyleSheetParseError>> {
     Ok(Self {
       queries: input.parse_comma_separated(|input| {
-        // `inline-size` and `block-size` are container features, which make a media query
-        // unknown, as Blink's `MediaQueryExp` rejects them.
         let query = input
           .try_parse(MediaQuery::parse)
           .ok()
-          .filter(|query| {
-            input.is_exhausted()
-              && !query.condition.as_ref().is_some_and(|condition| {
-                condition.any_feature(&|feature| {
-                  matches!(
-                    feature,
-                    MediaFeature::InlineSize(..)
-                      | MediaFeature::BlockSize(..)
-                      | MediaFeature::Unknown
-                  )
-                })
-              })
-          })
+          .filter(|_| input.is_exhausted())
           .unwrap_or_else(MediaQuery::not_all);
 
         Self::skip_malformed_query(input)?;
