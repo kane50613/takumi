@@ -12,4 +12,14 @@ A specified `<time>` now serializes in the unit the author wrote, with Blink's s
 + animation-duration: 1s
 ```
 
-Match on `AnimationTime::Seconds` wherever you match on `AnimationTime::Milliseconds`, or read the time through `AnimationTime::milliseconds`.
+#### Migration
+
+A `match` on `AnimationTime` needs an arm for `AnimationTime::Seconds`:
+
+```diff
+  let milliseconds = match &time {
+    AnimationTime::Milliseconds(milliseconds) => Some(*milliseconds),
++   AnimationTime::Seconds(seconds) => Some(seconds * 1000.0),
+    AnimationTime::Math(_) => None,
+  };
+```
