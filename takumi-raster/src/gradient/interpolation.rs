@@ -9,8 +9,8 @@ use takumi_core::style::ColorInterpolationMethod;
 
 use super::color_space::{ColorSpace, XformSteps};
 use crate::{
-  fused_mul_add,
   pipeline::{F, Rgba, lanes},
+  simd::FusedMulAdd,
 };
 
 /// How a gradient interpolates between its stops, Skia's `SkGradient::Interpolation`.
@@ -223,6 +223,7 @@ impl Interpolation {
     color: &mut Rgba,
     opaque: bool,
     steps_to_srgb: &XformSteps,
+    mad: impl FusedMulAdd,
   ) {
     let mut premultiplied = self.premultiplied && !opaque;
     let special = self.special();
@@ -248,13 +249,13 @@ impl Interpolation {
     match special {
       None => {}
       Some(Special::Lab) => color.convert_rgb(css_lab_to_xyz),
-      Some(Special::Lch) => color.convert_rgb(|lch| css_lab_to_xyz(css_hcl_to_lab(lch))),
+      Some(Special::Lch) => color.convert_rgb(|lch| css_lab_to_xyz(css_hcl_to_lab(lch, mad))),
       Some(Special::Oklab) => color.convert_rgb(css_oklab_to_linear_srgb),
       Some(Special::Oklch) => {
-        color.convert_rgb(|lch| css_oklab_to_linear_srgb(css_hcl_to_lab(lch)));
+        color.convert_rgb(|lch| css_oklab_to_linear_srgb(css_hcl_to_lab(lch, mad)));
       }
-      Some(Special::Hsl) => color.convert_rgb(css_hsl_to_srgb),
-      Some(Special::Hwb) => color.convert_rgb(css_hwb_to_srgb),
+      Some(Special::Hsl) => color.convert_rgb(|hsl| css_hsl_to_srgb(hsl, mad)),
+      Some(Special::Hwb) => color.convert_rgb(|hwb| css_hwb_to_srgb(hwb, mad)),
     }
 
     if self.intermediate() != ColorSpaceTag::Srgb {
@@ -263,7 +264,7 @@ impl Interpolation {
         premultiplied = false;
       }
 
-      steps_to_srgb.apply_to(color);
+      steps_to_srgb.apply_to(color, mad);
     }
 
     color.a = lanes(|lane| color.a[lane].clamp(0.0, 1.0));
@@ -428,46 +429,51 @@ fn css_oklab_to_linear_srgb([lightness, a, b]: [f32; 3]) -> [f32; 3] {
 }
 
 /// The `css_hcl_to_lab` stage.
-fn css_hcl_to_lab([hue, chroma, lightness]: [f32; 3]) -> [f32; 3] {
+#[inline(always)]
+fn css_hcl_to_lab([hue, chroma, lightness]: [f32; 3], mad: impl FusedMulAdd) -> [f32; 3] {
   let radians = hue * (PI / 180.0);
 
   [
     lightness,
-    chroma * approx_cos(radians),
-    chroma * approx_sin(radians),
+    chroma * approx_cos(radians, mad),
+    chroma * approx_sin(radians, mad),
   ]
 }
 
 /// The raster pipeline's `sin_`.
-fn approx_sin(x: f32) -> f32 {
-  let x = fused_mul_add(x, -(1.0 / (2.0 * PI)), 0.25);
+#[inline(always)]
+fn approx_sin(x: f32, mad: impl FusedMulAdd) -> f32 {
+  let x = mad.fused_mul_add(x, -(1.0 / (2.0 * PI)), 0.25);
 
-  sin5q(0.25 - (x - (x + 0.5).floor()).abs())
+  sin5q(0.25 - (x - (x + 0.5).floor()).abs(), mad)
 }
 
 /// The raster pipeline's `cos_`.
-fn approx_cos(x: f32) -> f32 {
+#[inline(always)]
+fn approx_cos(x: f32, mad: impl FusedMulAdd) -> f32 {
   let x = x * (1.0 / (2.0 * PI));
 
-  sin5q(0.25 - (x - (x + 0.5).floor()).abs())
+  sin5q(0.25 - (x - (x + 0.5).floor()).abs(), mad)
 }
 
 /// The raster pipeline's `sin5q_`: `sin(2 pi x)` for `x` within a quarter turn of 0, exact at
 /// multiples of a twelfth.
 #[allow(clippy::excessive_precision)]
-fn sin5q(x: f32) -> f32 {
+#[inline(always)]
+fn sin5q(x: f32, mad: impl FusedMulAdd) -> f32 {
   const A: f32 = 6.282_308_58;
   const B: f32 = -41.169_368_7;
   const C: f32 = 74.438_888_5;
 
   let x2 = x * x;
 
-  x * fused_mul_add(fused_mul_add(x2, C, B), x2, A)
+  x * mad.fused_mul_add(mad.fused_mul_add(x2, C, B), x2, A)
 }
 
 /// `css_hsl_to_srgb_`: hue in degrees, saturation and lightness in percent.
-fn css_hsl_to_srgb([hue, saturation, lightness]: [f32; 3]) -> [f32; 3] {
-  let modulo = |x: f32, y: f32| fused_mul_add(-y, (x * (1.0 / y)).floor(), x);
+#[inline(always)]
+fn css_hsl_to_srgb([hue, saturation, lightness]: [f32; 3], mad: impl FusedMulAdd) -> [f32; 3] {
+  let modulo = |x: f32, y: f32| mad.fused_mul_add(-y, (x * (1.0 / y)).floor(), x);
   let hue = modulo(hue, 360.0);
   let saturation = saturation * 0.01;
   let lightness = lightness * 0.01;
@@ -481,7 +487,8 @@ fn css_hsl_to_srgb([hue, saturation, lightness]: [f32; 3]) -> [f32; 3] {
 }
 
 /// The `css_hwb_to_srgb` stage.
-fn css_hwb_to_srgb([hue, white, black]: [f32; 3]) -> [f32; 3] {
+#[inline(always)]
+fn css_hwb_to_srgb([hue, white, black]: [f32; 3], mad: impl FusedMulAdd) -> [f32; 3] {
   let white = white * 0.01;
   let black = black * 0.01;
 
@@ -489,12 +496,13 @@ fn css_hwb_to_srgb([hue, white, black]: [f32; 3]) -> [f32; 3] {
     return [white / (white + black); 3];
   }
 
-  css_hsl_to_srgb([hue, 100.0, 50.0]).map(|channel| channel * (1.0 - white - black) + white)
+  css_hsl_to_srgb([hue, 100.0, 50.0], mad).map(|channel| channel * (1.0 - white - black) + white)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::simd::Baseline;
 
   fn interpolation(color_space: ColorSpaceTag, hue_direction: HueDirection) -> Interpolation {
     Interpolation {
@@ -536,7 +544,12 @@ mod tests {
       for (index, color) in colors.iter().enumerate() {
         let mut back = Rgba::splat(converted[index]);
 
-        interpolation.to_premultiplied_srgb(&mut back, false, &interpolation.steps_to_srgb());
+        interpolation.to_premultiplied_srgb(
+          &mut back,
+          false,
+          &interpolation.steps_to_srgb(),
+          Baseline,
+        );
 
         let back = back.lane(0);
         let expected = color.map(|channel| channel * color[3]);

@@ -259,6 +259,7 @@ mod tests {
     blend::{blend_highp_pixel, composite_premultiplied_over},
     gradient::{GradientShape, GradientStop, Interpolation},
     pixmap::Pixmap,
+    simd::Baseline,
     style::{FromCssStr, SizingContext},
     viewport::Viewport,
   };
@@ -831,7 +832,7 @@ mod tests {
               let mut color = [[0.0; 4]];
 
               tile.shader.shade_row_highp(x as i32, y as i32, &mut color);
-              blend_highp_pixel(pixel, color[0], u8::MAX, BlendMode::Normal, true);
+              blend_highp_pixel(pixel, color[0], u8::MAX, BlendMode::Normal, true, Baseline);
             } else {
               composite_premultiplied_over(pixel, tile.get_pixel(x, y));
             }

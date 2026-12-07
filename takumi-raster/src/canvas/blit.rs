@@ -18,6 +18,7 @@ use crate::{
   resources::image_buffer::{
     composite_premultiplied_over_row, premultiplied_or_transparent, premultiply_pixel,
   },
+  simd::{FusedMulAdd, HighpStages, run_highp},
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 
@@ -258,28 +259,64 @@ impl RowBlend for HighpBlend {
   type Pixel = [f32; 4];
 
   fn blend_row(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]]) {
-    if self.mode == BlendMode::Normal {
-      for (dst, &src) in dst.iter_mut().zip(row) {
-        *dst = srcover_highp(*dst, src, self.dithered);
-      }
-      return;
-    }
-
-    for (dst, &src) in dst.iter_mut().zip(row) {
-      blend_highp_pixel(dst, src, u8::MAX, self.mode, self.dithered);
-    }
+    run_highp(HighpRowBlend {
+      blend: *self,
+      dst,
+      row,
+      alphas: None,
+    });
   }
 
   fn blend_row_masked(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]], alphas: &[u8]) {
-    for ((dst, &src), &alpha) in dst.iter_mut().zip(row).zip(alphas) {
-      blend_highp_pixel(dst, src, alpha, self.mode, self.dithered);
-    }
+    run_highp(HighpRowBlend {
+      blend: *self,
+      dst,
+      row,
+      alphas: Some(alphas),
+    });
   }
 
   /// `store_8888`.
   fn store_row(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]]) {
     for (dst, &src) in dst.iter_mut().zip(row) {
       *dst = store_unorm(src);
+    }
+  }
+}
+
+/// A row of float sources over `dst` as [`HighpBlend`] blits it, under the coverage `alphas` or
+/// covered fully.
+struct HighpRowBlend<'a> {
+  blend: HighpBlend,
+  dst: &'a mut [[u8; 4]],
+  row: &'a [[f32; 4]],
+  alphas: Option<&'a [u8]>,
+}
+
+impl HighpStages for HighpRowBlend<'_> {
+  type Output = ();
+
+  #[inline(always)]
+  fn run<M: FusedMulAdd>(self, mad: M) {
+    let Self {
+      blend: HighpBlend { mode, dithered },
+      dst,
+      row,
+      alphas,
+    } = self;
+
+    if let Some(alphas) = alphas {
+      for ((dst, &src), &alpha) in dst.iter_mut().zip(row).zip(alphas) {
+        blend_highp_pixel(dst, src, alpha, mode, dithered, mad);
+      }
+    } else if mode == BlendMode::Normal {
+      for (dst, &src) in dst.iter_mut().zip(row) {
+        *dst = srcover_highp(*dst, src, dithered, mad);
+      }
+    } else {
+      for (dst, &src) in dst.iter_mut().zip(row) {
+        blend_highp_pixel(dst, src, u8::MAX, mode, dithered, mad);
+      }
     }
   }
 }
@@ -731,6 +768,151 @@ mod tests {
     BorderProperties, Canvas, PaintSource, PlacedMask, Result, canvas::noise,
     resources::image_buffer::ImageBuffer, style::ImageScalingAlgorithm,
   };
+
+  /// The dithered source-over of 1200x630 translucent pixels under the baseline's multiply-add and
+  /// under the FMA instruction, timed for CI to report.
+  #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+  #[test]
+  #[ignore = "a timing, which the WPT job runs in its optimized profile"]
+  fn times_the_highp_blend() {
+    use std::time::Instant;
+
+    use crate::simd::{Baseline, fma::Fma};
+
+    let Some(fma) = Fma::detect_for_tests() else {
+      return;
+    };
+    let row: Vec<[f32; 4]> = (0..1200)
+      .map(|x| {
+        let t = x as f32 / 1200.0;
+
+        [0.5 * (1.0 - t), 0.0, 0.3 * t, 0.5 - 0.2 * t]
+      })
+      .collect();
+    let mut best = [f64::INFINITY; 2];
+
+    for _ in 0..5 {
+      for (index, best) in best.iter_mut().enumerate() {
+        let mut dst = vec![[40, 90, 160, 255]; 1200];
+        let start = Instant::now();
+
+        for _ in 0..630 {
+          let rows = HighpRowBlend {
+            blend: HighpBlend {
+              mode: BlendMode::Normal,
+              dithered: true,
+            },
+            dst: &mut dst,
+            row: &row,
+            alphas: None,
+          };
+
+          if index == 0 {
+            rows.run(Baseline);
+          } else {
+            fma.run(rows);
+          }
+        }
+        *best = best.min(start.elapsed().as_secs_f64());
+      }
+    }
+
+    eprintln!(
+      "highp source-over of 1200x630 dithered pixels: baseline {:.2}ms, FMA {:.2}ms",
+      best[0] * 1e3,
+      best[1] * 1e3
+    );
+  }
+
+  /// Every blend mode, dithered or not, fully and partly covered, over arbitrary bytes, as the
+  /// `highp` blend runs it under the baseline's multiply-add and under the FMA instruction.
+  #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+  #[test]
+  fn the_fma_instruction_blends_as_the_baseline_does() {
+    use crate::simd::{Baseline, fma::Fma};
+
+    let Some(fma) = Fma::detect_for_tests() else {
+      return;
+    };
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let mut next = || {
+      state ^= state << 13;
+      state ^= state >> 7;
+      state ^= state << 17;
+      state
+    };
+    let modes = [
+      BlendMode::Normal,
+      BlendMode::Multiply,
+      BlendMode::Screen,
+      BlendMode::Overlay,
+      BlendMode::Darken,
+      BlendMode::Lighten,
+      BlendMode::ColorDodge,
+      BlendMode::ColorBurn,
+      BlendMode::HardLight,
+      BlendMode::SoftLight,
+      BlendMode::Difference,
+      BlendMode::Exclusion,
+      BlendMode::Hue,
+      BlendMode::Saturation,
+      BlendMode::Color,
+      BlendMode::Luminosity,
+      BlendMode::PlusLighter,
+      BlendMode::PlusDarker,
+    ];
+
+    for _ in 0..64 {
+      let dst: Vec<[u8; 4]> = (0..509)
+        .map(|_| next().to_le_bytes()[..4].try_into().unwrap())
+        .collect();
+      // Premultiplied sources, with a few channels past their alpha.
+      let row: Vec<[f32; 4]> = (0..509)
+        .map(|_| {
+          let alpha = (next() >> 40) as f32 / (1 << 24) as f32;
+
+          std::array::from_fn(|channel| {
+            let unit = (next() >> 40) as f32 / (1 << 24) as f32;
+
+            if channel == 3 {
+              alpha
+            } else {
+              (unit * alpha * 1.1).min(1.0)
+            }
+          })
+        })
+        .collect();
+      let alphas: Vec<u8> = (0..509).map(|_| next() as u8).collect();
+
+      for mode in modes {
+        for dithered in [false, true] {
+          for alphas in [None, Some(alphas.as_slice())] {
+            let blend = HighpBlend { mode, dithered };
+            let mut baseline = dst.clone();
+            let mut instruction = dst.clone();
+
+            HighpRowBlend {
+              blend,
+              dst: &mut baseline,
+              row: &row,
+              alphas,
+            }
+            .run(Baseline);
+            fma.run(HighpRowBlend {
+              blend,
+              dst: &mut instruction,
+              row: &row,
+              alphas,
+            });
+            assert_eq!(
+              baseline, instruction,
+              "{mode:?} dithered {dithered} {alphas:?}"
+            );
+          }
+        }
+      }
+    }
+  }
 
   #[test]
   fn an_opaque_row_blends_to_the_bytes_it_copies() {

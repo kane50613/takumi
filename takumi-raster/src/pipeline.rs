@@ -1,7 +1,7 @@
 //! Skia's two raster pipelines, whose stages share their formulas but not how `mad` rounds, and
 //! the lanes each stage runs over.
 
-use crate::fused_mul_add;
+use crate::simd::FusedMulAdd;
 use takumi_core::style::Affine;
 
 /// How many pixels a stage runs over before the next stage starts, as each of Skia's stages runs
@@ -110,29 +110,15 @@ impl Rgba {
   }
 }
 
-/// Which of Skia's raster pipelines runs a draw: the 8-bit `lowp` stages or the float `highp` ones.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Pipeline {
-  Lowp,
-  Highp,
-}
-
-impl Pipeline {
-  /// `mad`: `f * m + a`. `highp`'s fuses the multiply and add, as Skia's NEON and AVX2 stages do,
-  /// and every platform follows them. `lowp`'s rounds the product first, since Chromium builds
-  /// Skia with `-ffp-contract=off`.
-  #[inline(always)]
-  pub(crate) fn mad(self, f: f32, m: f32, a: f32) -> f32 {
-    match self {
-      Self::Lowp => f * m + a,
-      Self::Highp => fused_mul_add(f, m, a),
-    }
-  }
+/// One of Skia's raster pipelines: the 8-bit `lowp` stages or the float `highp` ones.
+pub(crate) trait Pipeline: Copy {
+  /// `mad`: `f * m + a`.
+  fn mad(self, f: f32, m: f32, a: f32) -> f32;
 
   /// `matrix_2x3`: `(x, y)` under `matrix`. `matrix_translate` and `matrix_scale_translate` give
   /// the same results for the matrices they take.
   #[inline(always)]
-  pub(crate) fn map_point(self, matrix: &Affine, x: f32, y: f32) -> (f32, f32) {
+  fn map_point(self, matrix: &Affine, x: f32, y: f32) -> (f32, f32) {
     (
       self.mad(x, matrix.a, self.mad(y, matrix.c, matrix.x)),
       self.mad(x, matrix.b, self.mad(y, matrix.d, matrix.y)),
@@ -142,7 +128,7 @@ impl Pipeline {
   /// `seed_shader` then [`Self::map_point`]: the centers of the [`LANES`] pixels from `(x, y)`
   /// along a row.
   #[inline(always)]
-  pub(crate) fn seed_and_map(self, matrix: &Affine, x: i32, y: i32) -> (F, F) {
+  fn seed_and_map(self, matrix: &Affine, x: i32, y: i32) -> (F, F) {
     let y = y as f32 + 0.5;
     let row_x = self.mad(y, matrix.c, matrix.x);
     let row_y = self.mad(y, matrix.d, matrix.y);
@@ -152,5 +138,29 @@ impl Pipeline {
       lanes(|lane| self.mad(xs[lane], matrix.a, row_x)),
       lanes(|lane| self.mad(xs[lane], matrix.b, row_y)),
     )
+  }
+}
+
+/// The `lowp` pipeline, whose `mad` rounds the product first, since Chromium builds Skia with
+/// `-ffp-contract=off`.
+#[derive(Clone, Copy)]
+pub(crate) struct Lowp;
+
+impl Pipeline for Lowp {
+  #[inline(always)]
+  fn mad(self, f: f32, m: f32, a: f32) -> f32 {
+    f * m + a
+  }
+}
+
+/// The `highp` pipeline, whose `mad` fuses the multiply and add with `M`, as Skia's NEON and AVX2
+/// stages do, on every platform.
+#[derive(Clone, Copy)]
+pub(crate) struct Highp<M>(pub(crate) M);
+
+impl<M: FusedMulAdd> Pipeline for Highp<M> {
+  #[inline(always)]
+  fn mad(self, f: f32, m: f32, a: f32) -> f32 {
+    self.0.fused_mul_add(f, m, a)
   }
 }

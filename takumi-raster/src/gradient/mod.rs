@@ -12,9 +12,11 @@ pub(crate) use interpolation::Interpolation;
 use std::array::from_fn;
 
 use crate::{
-  blend::{store_unorm, unorm_to_byte},
-  fused_mul_add, mul_div_255,
-  pipeline::{F, LANES, Pipeline, Rgba, lanes},
+  blend::unorm_to_byte,
+  mul_div_255,
+  pipeline::{F, Highp, LANES, Lowp, Pipeline, Rgba, lanes},
+  shader::ShadedPixel,
+  simd::{FusedMulAdd, HighpStages, run_highp},
 };
 use color_space::XformSteps;
 use takumi_core::{
@@ -502,26 +504,14 @@ impl Gradient {
   /// `store_8888` after the `highp` ones.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     if self.needs_highp() {
-      self.shade(
-        x,
-        y,
-        out,
-        Pipeline::Highp,
-        |mut color, defined, x, pixels| {
-          self.highp_stages(&mut color, defined, x, y);
-
-          for (lane, pixel) in pixels.iter_mut().enumerate() {
-            *pixel = store_unorm(color.lane(lane));
-          }
-        },
-      );
+      self.shade_row_highp(x, y, out);
       return;
     }
 
     let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
 
     // Only the `highp` conical stages leave a lane undefined.
-    self.shade(x, y, out, Pipeline::Lowp, |color, _, _, pixels| {
+    self.shade(x, y, out, Lowp, |color, _, _, pixels| {
       // `round_F_to_U16`, which takes the alpha to be in range already.
       let alpha = lanes(|lane| unorm_to_byte(color.a[lane]));
       let mut rgb = [[0; LANES]; 3];
@@ -543,38 +533,40 @@ impl Gradient {
     });
   }
 
-  /// [`Self::shade_row`] as the `highp` stages carry the colors to the blend, unrounded and
-  /// clamped by `clamp_01`.
-  pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
-    self.shade(
+  /// The `out.len()` pixels from device pixel `(x, y)` along a row as the `highp` stages hand them
+  /// to `P`.
+  pub(crate) fn shade_row_highp<P: ShadedPixel>(&self, x: i32, y: i32, out: &mut [P]) {
+    run_highp(HighpRow {
+      gradient: self,
       x,
       y,
       out,
-      Pipeline::Highp,
-      |mut color, defined, x, pixels| {
-        self.highp_stages(&mut color, defined, x, y);
-        color.clamp_01();
-
-        for (lane, pixel) in pixels.iter_mut().enumerate() {
-          *pixel = color.lane(lane);
-        }
-      },
-    );
+    });
   }
 
   /// The `highp` stages after the `gradient` stage on `color`, the lanes from device pixel `(x, y)`,
   /// with the lanes `defined` leaves out cleared as `apply_vector_mask` clears them.
   #[inline(always)]
-  fn highp_stages(&self, color: &mut Rgba, defined: &[bool; LANES], x: i32, y: i32) {
-    self
-      .interpolation
-      .to_premultiplied_srgb(color, self.colors_are_opaque, &self.steps_to_srgb);
+  fn highp_stages(
+    &self,
+    color: &mut Rgba,
+    defined: &[bool; LANES],
+    x: i32,
+    y: i32,
+    mad: impl FusedMulAdd,
+  ) {
+    self.interpolation.to_premultiplied_srgb(
+      color,
+      self.colors_are_opaque,
+      &self.steps_to_srgb,
+      mad,
+    );
 
     if matches!(self.kind, Kind::Strip { .. } | Kind::Focal(_)) {
       color.apply_mask(defined);
     }
     if self.dither {
-      dither(color, x, y);
+      dither(color, x, y, mad);
       clamp_to_alpha(color);
     }
   }
@@ -588,7 +580,7 @@ impl Gradient {
     x: i32,
     y: i32,
     out: &mut [P],
-    pipeline: Pipeline,
+    pipeline: impl Pipeline,
     store: impl Fn(Rgba, &[bool; LANES], i32, &mut [P]),
   ) {
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
@@ -605,7 +597,7 @@ impl Gradient {
   /// The gradient's `t` at each lane's `(x, y)` of its unit space, clearing `defined` where a
   /// conical gradient is undefined.
   #[inline(always)]
-  fn t(&self, x: F, y: F, pipeline: Pipeline, defined: &mut [bool; LANES]) -> F {
+  fn t(&self, x: F, y: F, pipeline: impl Pipeline, defined: &mut [bool; LANES]) -> F {
     match self.kind {
       Kind::Linear => x,
       Kind::Radial { scale, bias } => {
@@ -656,11 +648,38 @@ impl Gradient {
   }
 }
 
+/// A row of a gradient's `highp` stages, from device pixel `(x, y)`.
+struct HighpRow<'a, P> {
+  gradient: &'a Gradient,
+  x: i32,
+  y: i32,
+  out: &'a mut [P],
+}
+
+impl<P: ShadedPixel> HighpStages for HighpRow<'_, P> {
+  type Output = ();
+
+  #[inline(always)]
+  fn run<M: FusedMulAdd>(self, mad: M) {
+    let Self {
+      gradient,
+      x,
+      y,
+      out,
+    } = self;
+
+    gradient.shade(x, y, out, Highp(mad), |mut color, defined, x, pixels| {
+      gradient.highp_stages(&mut color, defined, x, y, mad);
+      P::store_highp(color, pixels);
+    });
+  }
+}
+
 /// The `dither` stage at an 8-bit destination's rate: device pixel `(x + lane, y)`'s entry of an
 /// 8x8 ordered pattern, within half a step either way, added to each color channel. The stage's
 /// clamp is [`clamp_to_alpha`].
 #[inline(always)]
-fn dither(color: &mut Rgba, x: i32, y: i32) {
+fn dither(color: &mut Rgba, x: i32, y: i32, mad: impl FusedMulAdd) {
   const RATE: f32 = 1.0 / 255.0;
 
   let offsets: F = lanes(|lane| {
@@ -670,12 +689,12 @@ fn dither(color: &mut Rgba, x: i32, y: i32) {
     let entry =
       (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
 
-    fused_mul_add(entry as f32, 2.0 / 128.0, -63.0 / 128.0)
+    mad.fused_mul_add(entry as f32, 2.0 / 128.0, -63.0 / 128.0)
   });
 
   for channel in [&mut color.r, &mut color.g, &mut color.b] {
     for (value, offset) in channel.iter_mut().zip(offsets) {
-      *value = fused_mul_add(offset, RATE, *value);
+      *value = mad.fused_mul_add(offset, RATE, *value);
     }
   }
 }
@@ -897,7 +916,7 @@ impl Fill {
 
   /// The stage's colors at each lane's `t`, as `pipeline` runs it.
   #[inline(always)]
-  fn colors(&self, t: &F, pipeline: Pipeline) -> Rgba {
+  fn colors(&self, t: &F, pipeline: impl Pipeline) -> Rgba {
     match self {
       Self::TwoStops { factor, bias } => {
         Rgba::from_channels(|channel, lane| pipeline.mad(t[lane], factor[channel], bias[channel]))
@@ -971,7 +990,7 @@ impl Intervals {
   /// The `gradient` stage, as `pipeline` runs it: the colors of the intervals the lanes' `t` fall
   /// in.
   #[inline(always)]
-  fn colors(&self, t: &F, pipeline: Pipeline) -> Rgba {
+  fn colors(&self, t: &F, pipeline: impl Pipeline) -> Rgba {
     let mut index = [0u32; LANES];
 
     // Interval 0 holds the color before the first stop.
@@ -992,7 +1011,7 @@ fn lookup(
   index: &[u32; LANES],
   factors: &[[f32; 4]],
   biases: &[[f32; 4]],
-  pipeline: Pipeline,
+  pipeline: impl Pipeline,
 ) -> Rgba {
   Rgba::from_channels(|channel, lane| {
     let interval = index[lane] as usize;
@@ -1054,6 +1073,7 @@ fn nearly_equal(a: f32, b: f32) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::simd::Baseline;
   use color::{ColorSpaceTag, HueDirection};
 
   const SVG: Interpolation = Interpolation::UNPREMULTIPLIED_SRGB;
@@ -1200,6 +1220,204 @@ mod tests {
     assert!(pixels[4][0] > pixels[0][0]);
   }
 
+  /// Every shape, spread and interpolation space, translucent and dithered, as the `highp` stages
+  /// shade them under the baseline's multiply-add and under the FMA instruction.
+  #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+  #[test]
+  fn the_fma_instruction_shades_as_the_baseline_does() {
+    use crate::simd::fma::Fma;
+
+    /// Row `.1` of a gradient from column -5, as floats and as bytes.
+    struct BothRows<'a>(&'a Gradient, i32, &'a mut ([[f32; 4]; 71], [[u8; 4]; 71]));
+
+    impl HighpStages for BothRows<'_> {
+      type Output = ();
+
+      #[inline(always)]
+      fn run<M: FusedMulAdd>(self, mad: M) {
+        let Self(gradient, y, (floats, bytes)) = self;
+
+        HighpRow {
+          gradient,
+          x: -5,
+          y,
+          out: floats,
+        }
+        .run(mad);
+        HighpRow {
+          gradient,
+          x: -5,
+          y,
+          out: bytes,
+        }
+        .run(mad);
+      }
+    }
+
+    let Some(fma) = Fma::detect_for_tests() else {
+      return;
+    };
+    let shapes = [
+      GradientShape::Linear {
+        start: Point::new(3.5, -2.0),
+        end: Point::new(61.0, 17.0),
+      },
+      GradientShape::Conical {
+        start: Point::new(30.0, 9.0),
+        start_radius: 0.0,
+        end: Point::new(30.0, 9.0),
+        end_radius: 23.0,
+      },
+      GradientShape::Conical {
+        start: Point::new(10.0, 9.0),
+        start_radius: 5.0,
+        end: Point::new(40.0, 12.0),
+        end_radius: 5.0,
+      },
+      GradientShape::Conical {
+        start: Point::new(18.0, 4.0),
+        start_radius: 2.0,
+        end: Point::new(33.0, 10.0),
+        end_radius: 25.0,
+      },
+      GradientShape::Conical {
+        start: Point::new(18.0, 4.0),
+        start_radius: 20.0,
+        end: Point::new(25.0, 10.0),
+        end_radius: 3.0,
+      },
+      GradientShape::Sweep {
+        center: Point::new(31.0, 8.0),
+        start_angle: 20.0,
+        end_angle: 290.0,
+      },
+    ];
+    let stops = [
+      stop(0.0, [1.0, 0.2, 0.0, 0.6]),
+      stop(0.3, [0.1, 0.9, 0.4, 1.0]),
+      stop(0.3, [0.0, 0.3, 1.0, 0.2]),
+      stop(1.0, [0.9, 0.9, 0.1, 0.85]),
+    ];
+    let spaces = [
+      ColorSpaceTag::Srgb,
+      ColorSpaceTag::LinearSrgb,
+      ColorSpaceTag::DisplayP3,
+      ColorSpaceTag::Lab,
+      ColorSpaceTag::Lch,
+      ColorSpaceTag::Oklab,
+      ColorSpaceTag::Oklch,
+      ColorSpaceTag::Hsl,
+      ColorSpaceTag::Hwb,
+    ];
+
+    for shape in shapes {
+      for spread in [
+        SpreadMethod::Pad,
+        SpreadMethod::Repeat,
+        SpreadMethod::Reflect,
+      ] {
+        for color_space in spaces {
+          for (premultiplied, dither) in [(true, true), (false, true), (true, false)] {
+            let interpolation = Interpolation {
+              color_space,
+              hue_direction: HueDirection::Longer,
+              premultiplied,
+            };
+            let transform = Affine {
+              a: 1.2,
+              b: 0.3,
+              c: -0.4,
+              d: 0.9,
+              x: 2.0,
+              y: -1.0,
+            };
+            let Ok(gradient) =
+              Gradient::new(shape, &stops, spread, interpolation, transform, dither)
+            else {
+              continue;
+            };
+
+            for y in -3..21 {
+              let mut baseline = ([[0.0; 4]; 71], [[0; 4]; 71]);
+              let mut instruction = baseline;
+
+              BothRows(&gradient, y, &mut baseline).run(Baseline);
+              fma.run(BothRows(&gradient, y, &mut instruction));
+              assert_eq!(
+                baseline.0.map(|pixel| pixel.map(f32::to_bits)),
+                instruction.0.map(|pixel| pixel.map(f32::to_bits)),
+                "{shape:?} {spread:?} {interpolation:?} at row {y}"
+              );
+              assert_eq!(baseline.1, instruction.1);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// The `highp` stages of a dithered, translucent radial gradient over 1200x630 pixels under the
+  /// baseline's multiply-add and under the FMA instruction, timed for CI to report.
+  #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+  #[test]
+  #[ignore = "a timing, which the WPT job runs in its optimized profile"]
+  fn times_the_highp_stages() {
+    use std::time::Instant;
+
+    use crate::simd::fma::Fma;
+
+    let Some(fma) = Fma::detect_for_tests() else {
+      return;
+    };
+    let gradient = Gradient::new(
+      GradientShape::Conical {
+        start: Point::new(600.0, 315.0),
+        start_radius: 0.0,
+        end: Point::new(600.0, 315.0),
+        end_radius: 600.0,
+      },
+      &[
+        stop(0.0, [1.0, 0.0, 0.0, 0.5]),
+        stop(1.0, [0.0, 0.0, 1.0, 0.3]),
+      ],
+      SpreadMethod::Pad,
+      Interpolation::UNPREMULTIPLIED_SRGB,
+      Affine::IDENTITY,
+      true,
+    )
+    .unwrap();
+    let mut row = vec![[0.0; 4]; 1200];
+    let mut best = [f64::INFINITY; 2];
+
+    for _ in 0..5 {
+      for (index, best) in best.iter_mut().enumerate() {
+        let start = Instant::now();
+
+        for y in 0..630 {
+          let row = HighpRow {
+            gradient: &gradient,
+            x: 0,
+            y,
+            out: row.as_mut_slice(),
+          };
+
+          if index == 0 {
+            row.run(Baseline);
+          } else {
+            fma.run(row);
+          }
+        }
+        *best = best.min(start.elapsed().as_secs_f64());
+      }
+    }
+
+    eprintln!(
+      "highp stages of a dithered radial gradient, 1200x630: baseline {:.2}ms, FMA {:.2}ms",
+      best[0] * 1e3,
+      best[1] * 1e3
+    );
+  }
+
   /// Skia's 8x8 ordered pattern, `1/64 x [0 48 12 60 3 51 15 63]` along the first row, rounds a
   /// value halfway between two bytes up at half the pixels.
   #[test]
@@ -1207,7 +1425,7 @@ mod tests {
     let dithered = |x: i32, y: i32, value: f32| {
       let mut color = Rgba::splat([value, value, value, 1.0]);
 
-      dither(&mut color, x, y);
+      dither(&mut color, x, y, Baseline);
       unorm_to_byte(color.r[0])
     };
     let first_row: Vec<u8> = (0..8).map(|x| dithered(x, 0, 0.5 / 255.0)).collect();
@@ -1229,7 +1447,7 @@ mod tests {
   fn dithering_comes_before_the_clamp_to_alpha() {
     let mut color = Rgba::splat([0.6, 0.0, 0.0, 0.5]);
 
-    dither(&mut color, 0, 0);
+    dither(&mut color, 0, 0, Baseline);
     clamp_to_alpha(&mut color);
     assert_eq!(color.lane(0).map(unorm_to_byte), [128, 0, 0, 128]);
   }

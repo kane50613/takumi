@@ -1,7 +1,11 @@
 //! The RGB color spaces a gradient's colors pass through, Skia's `SkColorSpace`, and the stages
 //! `SkColorSpaceXformSteps` appends to move a color from one to another.
 
-use crate::{fused_mul_add, pipeline::Rgba, transfer_fn::transfer_stage};
+use crate::{
+  pipeline::Rgba,
+  simd::{Baseline, FusedMulAdd},
+  transfer_fn::transfer_stage,
+};
 use color::ColorSpaceTag;
 use takumi_core::skcms::{Matrix3x3, TransferFunction};
 
@@ -116,13 +120,15 @@ impl XformSteps {
   /// The stages `apply(SkRasterPipeline*)` appends, run on `rgb`.
   pub(super) fn apply(&self, [mut red, mut green, mut blue]: [f32; 3]) -> [f32; 3] {
     if let Some(transfer_fn) = &self.linearize {
-      [red, green, blue] = [red, green, blue].map(|channel| transfer_stage(transfer_fn, channel));
+      [red, green, blue] =
+        [red, green, blue].map(|channel| transfer_stage(transfer_fn, channel, Baseline));
     }
     if let Some(matrix) = &self.gamut {
-      [red, green, blue] = matrix_3x3(matrix, [red, green, blue]);
+      [red, green, blue] = matrix_3x3(matrix, [red, green, blue], Baseline);
     }
     if let Some(transfer_fn) = &self.encode {
-      [red, green, blue] = [red, green, blue].map(|channel| transfer_stage(transfer_fn, channel));
+      [red, green, blue] =
+        [red, green, blue].map(|channel| transfer_stage(transfer_fn, channel, Baseline));
     }
 
     [red, green, blue]
@@ -130,25 +136,25 @@ impl XformSteps {
 
   /// [`Self::apply`] as stages over `color`'s lanes.
   #[inline(always)]
-  pub(super) fn apply_to(&self, color: &mut Rgba) {
+  pub(super) fn apply_to(&self, color: &mut Rgba, mad: impl FusedMulAdd) {
     if let Some(transfer_fn) = &self.linearize {
-      color.map_rgb(|channel, _| transfer_stage(transfer_fn, channel));
+      color.map_rgb(|channel, _| transfer_stage(transfer_fn, channel, mad));
     }
     if let Some(matrix) = &self.gamut {
-      color.convert_rgb(|rgb| matrix_3x3(matrix, rgb));
+      color.convert_rgb(|rgb| matrix_3x3(matrix, rgb, mad));
     }
     if let Some(transfer_fn) = &self.encode {
-      color.map_rgb(|channel, _| transfer_stage(transfer_fn, channel));
+      color.map_rgb(|channel, _| transfer_stage(transfer_fn, channel, mad));
     }
   }
 }
 
 /// `matrix_3x3`: `rgb` under `m`, column-major.
 #[inline(always)]
-fn matrix_3x3(m: &[f32; 9], [red, green, blue]: [f32; 3]) -> [f32; 3] {
+fn matrix_3x3(m: &[f32; 9], [red, green, blue]: [f32; 3], mad: impl FusedMulAdd) -> [f32; 3] {
   [
-    fused_mul_add(red, m[0], fused_mul_add(green, m[3], blue * m[6])),
-    fused_mul_add(red, m[1], fused_mul_add(green, m[4], blue * m[7])),
-    fused_mul_add(red, m[2], fused_mul_add(green, m[5], blue * m[8])),
+    mad.fused_mul_add(red, m[0], mad.fused_mul_add(green, m[3], blue * m[6])),
+    mad.fused_mul_add(red, m[1], mad.fused_mul_add(green, m[4], blue * m[7])),
+    mad.fused_mul_add(red, m[2], mad.fused_mul_add(green, m[5], blue * m[8])),
   ]
 }

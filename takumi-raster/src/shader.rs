@@ -8,10 +8,13 @@ use takumi_core::{
 };
 
 use crate::{
-  blend::{blends_in_lowp, clamp_01, scale_premultiplied_pixel, unit_pixel, unorm_to_byte},
+  blend::{
+    blends_in_lowp, clamp_01, scale_premultiplied_pixel, store_unorm, unit_pixel, unorm_to_byte,
+  },
   gradient::{ConstantAxis, Gradient},
-  pipeline::Pipeline,
+  pipeline::{Highp, Lowp, Pipeline, Rgba},
   pixmap::PixmapRef,
+  simd::Baseline,
 };
 
 /// What a fill paints each pixel with.
@@ -29,17 +32,38 @@ pub(crate) enum Shader<'a> {
 pub(crate) trait ShadedPixel: Copy + Default {
   /// [`Shader::shade_row`] or [`Shader::shade_row_highp`].
   fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]);
+
+  /// The `highp` colors of the lanes `pixels` covers.
+  fn store_highp(color: Rgba, pixels: &mut [Self]);
 }
 
 impl ShadedPixel for [u8; 4] {
   fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]) {
     shader.shade_row(x, y, out);
   }
+
+  /// `store_8888`.
+  #[inline(always)]
+  fn store_highp(color: Rgba, pixels: &mut [Self]) {
+    for (lane, pixel) in pixels.iter_mut().enumerate() {
+      *pixel = store_unorm(color.lane(lane));
+    }
+  }
 }
 
 impl ShadedPixel for [f32; 4] {
   fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]) {
     shader.shade_row_highp(x, y, out);
+  }
+
+  /// `clamp_01`, which ends the color pipeline.
+  #[inline(always)]
+  fn store_highp(mut color: Rgba, pixels: &mut [Self]) {
+    color.clamp_01();
+
+    for (lane, pixel) in pixels.iter_mut().enumerate() {
+      *pixel = color.lane(lane);
+    }
   }
 }
 
@@ -148,10 +172,8 @@ impl<'a> ImageShader<'a> {
 
     match self.filter {
       #[cfg(feature = "svg")]
-      ImageFilter::Nearest => {
-        self.sample_row(x, y, out, Pipeline::Lowp, |u, v| scaled(self.nearest(u, v)))
-      }
-      ImageFilter::Linear => self.sample_row(x, y, out, Pipeline::Lowp, |u, v| {
+      ImageFilter::Nearest => self.sample_row(x, y, out, Lowp, |u, v| scaled(self.nearest(u, v))),
+      ImageFilter::Linear => self.sample_row(x, y, out, Lowp, |u, v| {
         scaled(self.bilinear(u - 0.5, v - 0.5))
       }),
     }
@@ -164,10 +186,10 @@ impl<'a> ImageShader<'a> {
 
     match self.filter {
       #[cfg(feature = "svg")]
-      ImageFilter::Nearest => self.sample_row(x, y, out, Pipeline::Highp, |u, v| {
+      ImageFilter::Nearest => self.sample_row(x, y, out, Highp(Baseline), |u, v| {
         scaled(unit_pixel(self.nearest(u, v)))
       }),
-      ImageFilter::Linear => self.sample_row(x, y, out, Pipeline::Highp, |u, v| {
+      ImageFilter::Linear => self.sample_row(x, y, out, Highp(Baseline), |u, v| {
         scaled(self.bilinear_highp(u - 0.5, v - 0.5))
       }),
     }
@@ -180,7 +202,7 @@ impl<'a> ImageShader<'a> {
     x: i32,
     y: i32,
     out: &mut [P],
-    pipeline: Pipeline,
+    pipeline: impl Pipeline,
     sample: impl Fn(f32, f32) -> P,
   ) {
     for (offset, pixel) in out.iter_mut().enumerate() {

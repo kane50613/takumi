@@ -106,7 +106,11 @@ jobs:
           exit $fail
 
       # The WPT job runs the reftests. The cached target directory may still hold an old checkout.
+      # GitHub's x64 runners have FMA, so the raster tests compare the stages it runs against the
+      # baseline's exact emulation, bit for bit, instead of skipping.
       - name: Run tests
+        env:
+          TAKUMI_REQUIRE_FMA: "1"
         run: cargo test --locked -- --skip wpt_reftests
 
       # The fixtures claim PDF/A and PDF/UA conformance in their metadata. Only
@@ -508,6 +512,13 @@ jobs:
           WPT_ROOT: ${{ runner.temp }}/wpt
           WPT_WRITE: ${{ runner.temp }}/wpt-reftests.txt
         run: cargo test --locked --profile wpt -p takumi --test wpt_reftests -- --nocapture
+
+      # Reports how fast the FMA path runs against the baseline's emulation, in the profile the
+      # reftests built.
+      - name: Time the FMA path
+        env:
+          TAKUMI_REQUIRE_FMA: "1"
+        run: cargo test --locked --profile wpt -p takumi-raster times_the_highp -- --ignored --nocapture
 
       # The tests that pass now, for a PR to adopt without running the suite locally:
       # `gh run download <run> -n wpt-reftests -D takumi/tests`.

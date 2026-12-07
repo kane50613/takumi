@@ -2,6 +2,10 @@
 
 #[cfg(target_arch = "x86_64")]
 use avx2::Avx2;
+#[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+use fma::Fma;
+
+use crate::fused_mul_add;
 
 /// Sixteen RGBA8 pixels, the run every backend classifies at once.
 pub(crate) type PixelRun = [u8; 64];
@@ -33,6 +37,43 @@ impl Simd {
       Self::Avx2(avx2) => avx2.edit_mixed_alpha_runs(pixels, edit),
     }
   }
+}
+
+/// `f * m + a` rounded once, by the instructions a loop of `highp` stages compiles for.
+pub(crate) trait FusedMulAdd: Copy {
+  fn fused_mul_add(self, f: f32, m: f32, a: f32) -> f32;
+}
+
+/// The compile-time baseline's [`fused_mul_add`]: the FMA instruction where the target has one, and
+/// its exact emulation elsewhere.
+#[derive(Clone, Copy)]
+pub(crate) struct Baseline;
+
+impl FusedMulAdd for Baseline {
+  #[inline(always)]
+  fn fused_mul_add(self, f: f32, m: f32, a: f32) -> f32 {
+    fused_mul_add(f, m, a)
+  }
+}
+
+/// A loop of `highp` stages, compiled once for each [`FusedMulAdd`] [`run_highp`] picks, as Skia
+/// compiles `SkRasterPipeline_opts.h` once per instruction set. Every function the loop calls with
+/// the multiply-add is `#[inline(always)]`, so it compiles with the instructions of the loop.
+pub(crate) trait HighpStages {
+  type Output;
+
+  fn run<M: FusedMulAdd>(self, mad: M) -> Self::Output;
+}
+
+/// Runs `stages` with the FMA instruction where the CPU has one the build does not assume, and with
+/// the [`Baseline`] elsewhere.
+pub(crate) fn run_highp<S: HighpStages>(stages: S) -> S::Output {
+  #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+  if let Some(fma) = Fma::detect() {
+    return fma.run(stages);
+  }
+
+  stages.run(Baseline)
 }
 
 #[inline(always)]
@@ -210,6 +251,150 @@ pub(crate) mod avx2 {
       let all_opaque = _mm256_movemask_epi8(_mm256_cmpeq_epi8(all, _mm256_set1_epi8(-1))) as u32;
       let all_clear = _mm256_movemask_epi8(_mm256_cmpeq_epi8(any, _mm256_setzero_si256())) as u32;
       all_opaque & ALPHA_LANES == ALPHA_LANES || all_clear & ALPHA_LANES == ALPHA_LANES
+    }
+  }
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+pub(crate) mod fma {
+  use std::arch::is_x86_feature_detected;
+
+  use super::{FusedMulAdd, HighpStages};
+
+  /// Proof of FMA support; only [`Fma::detect`] constructs it.
+  #[derive(Clone, Copy)]
+  pub(crate) struct Fma(());
+
+  impl Fma {
+    pub(crate) fn detect() -> Option<Self> {
+      is_x86_feature_detected!("fma").then_some(Self(()))
+    }
+
+    pub(crate) fn run<S: HighpStages>(self, stages: S) -> S::Output {
+      // SAFETY: `self` exists only after FMA was detected.
+      unsafe { run(self, stages) }
+    }
+
+    /// The FMA the tests compare the [`Baseline`](super::Baseline) against, which a CPU without
+    /// one skips unless `TAKUMI_REQUIRE_FMA` asks for it.
+    #[cfg(test)]
+    pub(crate) fn detect_for_tests() -> Option<Self> {
+      let fma = Self::detect();
+
+      assert!(
+        fma.is_some() || std::env::var_os("TAKUMI_REQUIRE_FMA").is_none(),
+        "TAKUMI_REQUIRE_FMA is set on a CPU without FMA"
+      );
+      fma
+    }
+  }
+
+  /// `vfmadd`, which `f32::mul_add` compiles to inside a function that enables FMA.
+  impl FusedMulAdd for Fma {
+    #[inline(always)]
+    fn fused_mul_add(self, f: f32, m: f32, a: f32) -> f32 {
+      f.mul_add(m, a)
+    }
+  }
+
+  #[target_feature(enable = "fma")]
+  fn run<S: HighpStages>(fma: Fma, stages: S) -> S::Output {
+    stages.run(fma)
+  }
+
+  #[cfg(test)]
+  mod tests {
+    use std::time::Instant;
+
+    use super::{super::Baseline, *};
+
+    const CHUNK: usize = 1024;
+
+    /// Each `f[i] * m[i] + a[i]`, rounded once by `M`.
+    struct MulAdds<'a> {
+      f: &'a [f32; CHUNK],
+      m: &'a [f32; CHUNK],
+      a: &'a [f32; CHUNK],
+    }
+
+    impl HighpStages for MulAdds<'_> {
+      type Output = [f32; CHUNK];
+
+      #[inline(always)]
+      fn run<M: FusedMulAdd>(self, mad: M) -> [f32; CHUNK] {
+        std::array::from_fn(|i| mad.fused_mul_add(self.f[i], self.m[i], self.a[i]))
+      }
+    }
+
+    /// The baseline's emulation against the instruction on 64M inputs: products near their
+    /// negated addend, where the sum cancels and double rounding bites, and arbitrary bits, which
+    /// reach the subnormals, infinities and NaNs.
+    #[test]
+    fn the_baseline_rounds_as_the_fma_instruction_does() {
+      let Some(fma) = Fma::detect_for_tests() else {
+        return;
+      };
+      let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+      let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+      };
+      let unit = |bits: u64| (bits >> 40) as f32 / (1 << 24) as f32;
+      let (mut f, mut m, mut a) = ([0.0; CHUNK], [0.0; CHUNK], [0.0; CHUNK]);
+      let mut timings = [0.0; 2];
+
+      for chunk in 0..(1 << 16) {
+        for i in 0..CHUNK {
+          if chunk % 4 == 3 {
+            (f[i], m[i], a[i]) = (
+              f32::from_bits(next() as u32),
+              f32::from_bits(next() as u32),
+              f32::from_bits(next() as u32),
+            );
+            continue;
+          }
+          (f[i], m[i]) = (unit(next()) * 2.0 - 1.0, unit(next()) * 4.0);
+
+          let spread = unit(next());
+
+          a[i] = if next() & 1 == 0 {
+            spread
+          } else {
+            -(f[i] * m[i]) * spread.mul_add(1e-6, 1.0)
+          };
+        }
+
+        let inputs = || MulAdds {
+          f: &f,
+          m: &m,
+          a: &a,
+        };
+        let start = Instant::now();
+        let baseline = inputs().run(Baseline);
+        let middle = Instant::now();
+        let instruction = fma.run(inputs());
+
+        timings[0] += (middle - start).as_secs_f64();
+        timings[1] += middle.elapsed().as_secs_f64();
+        for i in 0..CHUNK {
+          assert_eq!(
+            baseline[i].to_bits(),
+            instruction[i].to_bits(),
+            "{} * {} + {}",
+            f[i],
+            m[i],
+            a[i]
+          );
+        }
+      }
+
+      eprintln!(
+        "64M multiply-adds: baseline {:.0}ms, FMA {:.0}ms",
+        timings[0] * 1e3,
+        timings[1] * 1e3
+      );
     }
   }
 }

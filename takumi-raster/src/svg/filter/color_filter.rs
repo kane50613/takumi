@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use super::{BYTE_TO_FLOAT, ColorSpace};
-use crate::{blend::unorm_to_byte, transfer_fn::transfer_stage};
+use crate::{blend::unorm_to_byte, simd::Baseline, transfer_fn::transfer_stage};
 use takumi_core::{
   filter::ColorMatrixChain,
   skcms::TransferFunction,
@@ -199,7 +199,7 @@ impl ColorFilter {
 
         for channel in [&mut *red, &mut *green, &mut *blue] {
           for value in channel.iter_mut() {
-            *value = transfer_stage(curve, *value);
+            *value = transfer_stage(curve, *value, Baseline);
           }
         }
       }
@@ -242,8 +242,13 @@ pub(super) fn convert_color(space: ColorSpace, Color([red, green, blue, alpha]):
   match space {
     ColorSpace::Srgb => Color([red, green, blue, alpha]),
     ColorSpace::LinearRgb => {
-      let [red, green, blue] = [red, green, blue]
-        .map(|channel| transfer_stage(&TransferFunction::SRGB, f32::from(channel) * BYTE_TO_FLOAT));
+      let [red, green, blue] = [red, green, blue].map(|channel| {
+        transfer_stage(
+          &TransferFunction::SRGB,
+          f32::from(channel) * BYTE_TO_FLOAT,
+          Baseline,
+        )
+      });
 
       Color([
         unorm_to_byte(red),
