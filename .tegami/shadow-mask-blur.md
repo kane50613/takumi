@@ -15,7 +15,15 @@ Raster `box-shadow` and `text-shadow` now blur the way Chrome's software rendere
 
 #### Migration
 
-`takumi_core::blur::blur_alpha_region` is gone. Blur the mask itself with `ImageBlur::blur_region`, which reads its source at the origin, so ask for `region` relative to `mask_at`. The mask is no longer clipped to the image, so the part of the region past the image holds the blur that spreads past the image's edge, and a mask lying past the top or left edge blurs onto the image. `ImageBlur::new` returns `None` for a deviation too small to blur, and `blur_region` returns `None` when `mask` is not `mask_at.width` × `mask_at.height`, so `pixels` is `None` in both cases where `blur_alpha_region` returned a transparent region.
+`takumi_core::blur::blur_alpha_region` is gone. Blur the mask itself with `ImageBlur::blur_region`, which reads its source at the origin, so ask for `region` relative to `mask_at`. The mask is no longer clipped to the image, which changes the result at the image's edges:
+
+- The part of the region past the image holds the blur that spreads past the image's edge.
+- A mask lying past the top or left edge blurs onto the image.
+
+`pixels` is `None` in two cases where `blur_alpha_region` returned a transparent region:
+
+- `ImageBlur::new` returns `None` for a deviation too small to blur.
+- `blur_region` returns `None` when `mask` is not `mask_at.width` × `mask_at.height`.
 
 ```diff
 - let pixels = blur_alpha_region(&mask, mask_at, image, region, sigma);
