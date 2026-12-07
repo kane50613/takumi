@@ -655,10 +655,15 @@ pub(crate) trait NonNegative: Sized {
   /// The value in the range, `None` for a negative literal, and a math function clamped where it
   /// computes.
   fn non_negative(self) -> Option<Self>;
+
+  /// An interpolated value brought into the range, as Blink's interpolation types create the
+  /// result with the property's `kNonNegative`.
+  fn clamp_interpolated(&mut self);
 }
 
-impl NonNegative for Length {
-  fn non_negative(self) -> Option<Self> {
+impl Length {
+  /// The number of a length written in one unit.
+  fn unit_value_mut(&mut self) -> Option<&mut f32> {
     match self {
       Self::Percentage(value)
       | Self::Rem(value)
@@ -681,13 +686,43 @@ impl NonNegative for Length {
       | Self::Q(value)
       | Self::Pt(value)
       | Self::Pc(value)
-      | Self::Px(value)
-        if value < 0.0 =>
-      {
-        None
+      | Self::Px(value) => Some(value),
+      Self::Auto | Self::Math(_) | Self::Calculated(_) => None,
+    }
+  }
+
+  /// The length with its math function's range lifted, as Blink's `InterpolableLength` reads an
+  /// endpoint before the property's range applies to the result.
+  pub(crate) fn without_range(&self) -> Self {
+    match self {
+      Self::Math(expr) => Self::Math(expr.clone().in_range(ValueRange::All)),
+      Self::Calculated(value) => Self::Calculated(value.clone().in_range(ValueRange::All)),
+      length => length.clone(),
+    }
+  }
+}
+
+impl NonNegative for Length {
+  fn non_negative(mut self) -> Option<Self> {
+    if self.unit_value_mut().is_some_and(|value| *value < 0.0) {
+      return None;
+    }
+
+    Some(match self {
+      Self::Math(expr) => Self::Math(expr.in_range(ValueRange::NonNegative)),
+      length => length,
+    })
+  }
+
+  fn clamp_interpolated(&mut self) {
+    match self {
+      Self::Math(expr) => *expr = expr.clone().in_range(ValueRange::NonNegative),
+      Self::Calculated(value) => *value = value.clone().in_range(ValueRange::NonNegative),
+      length => {
+        if let Some(value) = length.unit_value_mut() {
+          *value = value.max(0.0);
+        }
       }
-      Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
-      length => Some(length),
     }
   }
 }

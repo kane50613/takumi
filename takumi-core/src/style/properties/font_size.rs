@@ -137,6 +137,12 @@ impl NonNegative for FontSize {
       value => Some(value),
     }
   }
+
+  fn clamp_interpolated(&mut self) {
+    if let Self::Length(length) = self {
+      length.clamp_interpolated();
+    }
+  }
 }
 
 impl Default for FontSize {

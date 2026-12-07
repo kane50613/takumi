@@ -371,6 +371,11 @@ impl CalculationValue {
     Self { calculation, range }
   }
 
+  /// The value clamped to `range` when it evaluates.
+  pub(crate) fn in_range(self, range: ValueRange) -> Self {
+    Self { range, ..self }
+  }
+
   /// What `read` makes of the tree, Blink's `GetOrCreateExpression`.
   fn with<R>(&self, read: impl FnOnce(&CalculationNode) -> R) -> R {
     match &self.calculation {

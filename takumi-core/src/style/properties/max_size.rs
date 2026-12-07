@@ -33,6 +33,12 @@ impl NonNegative for MaxSize {
       value => Some(value),
     }
   }
+
+  fn clamp_interpolated(&mut self) {
+    if let Self::Length(length) = self {
+      length.clamp_interpolated();
+    }
+  }
 }
 
 impl MakeComputed for MaxSize {

@@ -799,7 +799,7 @@ fn resolve_length_with_sizing(value: &Length, sizing: &SizingContext) -> Option<
     return None;
   }
 
-  Some(value.to_px(
+  Some(value.without_range().to_px(
     sizing,
     sizing.viewport.size.width.unwrap_or_default() as f32,
   ))
@@ -1719,6 +1719,48 @@ mod tests {
 
     assert_eq!(base_style.box_data.width, Length::Px(20.0).into());
     assert_eq!(base_style.box_data.height, Length::Px(20.0).into());
+  }
+
+  /// Blink's `InterpolableLength` blends a math function before the property's range applies, so
+  /// `calc(10% - 100px)` at a 200px basis takes part as -80px, and the result clamps at 0.
+  #[test]
+  fn a_non_negative_length_interpolates_unclamped_then_clamps() {
+    let padding = |padding_left: Length| ComputedStyle {
+      box_data: Rc::new(StyleBoxData {
+        padding_left,
+        ..Default::default()
+      }),
+      ..ComputedStyle::default()
+    };
+    let Some(Some(negative)) = Length::from_css_str("calc(10% - 100px)")
+      .ok()
+      .map(NonNegative::non_negative)
+    else {
+      panic!("calc(10% - 100px) did not parse");
+    };
+    let animated_properties: PropertyMask = [LonghandId::PaddingLeft].into_iter().collect();
+    let interpolated = |from: &ComputedStyle, to: &ComputedStyle, progress: f32| {
+      let mut style = ComputedStyle::default();
+
+      style.apply_interpolated_properties(
+        from,
+        to,
+        &animated_properties,
+        progress,
+        &sizing(),
+        current_color().into(),
+      );
+      style.box_data.padding_left.clone()
+    };
+
+    assert_eq!(
+      interpolated(&padding(negative), &padding(Length::Px(100.0)), 0.5),
+      Length::Px(10.0)
+    );
+    assert_eq!(
+      interpolated(&padding(Length::Px(0.0)), &padding(Length::Px(100.0)), -0.5),
+      Length::Px(0.0)
+    );
   }
 
   #[test]

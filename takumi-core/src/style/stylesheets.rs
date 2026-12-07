@@ -455,6 +455,8 @@ macro_rules! define_style {
   // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
   (@non_negative $value:ident, true) => { NonNegative::non_negative($value) };
   (@non_negative $value:ident) => { Some($value) };
+  (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated($value) };
+  (@clamp_interpolated $value:expr) => {};
   // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
   (@parse $ty:ty, $input:ident, $mode:expr, $parse:path) => { $parse($input, $mode) };
   (@parse $ty:ty, $input:ident, $mode:expr) => { <$ty as FromCss>::from_css_in($input, $mode) };
@@ -1497,13 +1499,16 @@ macro_rules! define_style {
             match property {
               $($(
                 LonghandId::[<$longhand:camel>] => {
-                  self.[<$group _mut>]().$longhand.interpolate(
+                  let value = &mut self.[<$group _mut>]().$longhand;
+
+                  value.interpolate(
                     &from.$group.$longhand,
                     &to.$group.$longhand,
                     progress,
                     sizing,
                     current_color,
                   );
+                  define_style!(@clamp_interpolated value $(, $longhand_non_negative)?);
                 }
               )*)*
               $(LonghandId::[<$transient:camel>] => {})*

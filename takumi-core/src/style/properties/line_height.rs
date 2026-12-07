@@ -97,6 +97,14 @@ impl NonNegative for LineHeight {
       value => Some(value),
     }
   }
+
+  fn clamp_interpolated(&mut self) {
+    match self {
+      Self::Unitless(value) => *value = value.max(0.0),
+      Self::Length(length) => length.clamp_interpolated(),
+      _ => {}
+    }
+  }
 }
 
 impl MakeComputed for LineHeight {
