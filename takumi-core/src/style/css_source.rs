@@ -336,8 +336,12 @@ impl AnimationStep {
 impl StyleRule {
   fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
     validate_prelude("selector", &self.selector, |parser| {
-      SelectorList::<SelectorImpl>::parse(&TakumiSelectorParser, parser, ParseRelative::ForNesting)
-        .map(|_| ())
+      SelectorList::<SelectorImpl>::parse(
+        &TakumiSelectorParser::default(),
+        parser,
+        ParseRelative::ForNesting,
+      )
+      .map(|_| ())
     })?;
 
     // The selector and every value are checked before they are written, so the

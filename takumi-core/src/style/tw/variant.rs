@@ -879,7 +879,7 @@ fn arbitrary_selector(variant: &str) -> Option<String> {
 /// reach past it through a combinator.
 fn condition(pseudo_classes: &str) -> Option<Selector<SelectorImpl>> {
   let list = SelectorList::parse(
-    &TakumiSelectorParser,
+    &TakumiSelectorParser::default(),
     &mut Parser::new(pseudo_classes),
     ParseRelative::No,
   )
@@ -1008,6 +1008,10 @@ mod tests {
       ("[@supports_selector(p)]", true),
       ("[@supports_selector(p,_a)]", false),
       ("[@supports_not_selector(>_p)]", true),
+      ("[@supports(display:grid_!important)]", true),
+      ("[@supports_not_(display:grid_!important)]", false),
+      ("[@supports_selector(:is(p,_>_p))]", false),
+      ("[@supports_not_selector(:is(p,_>_p))]", true),
       ("[@media(print){&:hover}]", false),
       ("[@scope(.card)]", false),
       ("[@starting-style]", false),

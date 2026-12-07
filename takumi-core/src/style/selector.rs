@@ -350,11 +350,27 @@ impl SelectorImplTrait for SelectorImpl {
   type PseudoElement = PseudoElement;
 }
 
-pub(crate) struct TakumiSelectorParser;
+#[derive(Default)]
+pub(crate) struct TakumiSelectorParser {
+  /// Whether the selector is `@supports selector()`'s, where `:is()` and `:where()` reject an
+  /// invalid selector instead of forgiving it, as Blink's `in_supports_parsing_` does.
+  in_supports: bool,
+}
+
+impl TakumiSelectorParser {
+  /// The parser for `@supports selector()`.
+  pub(crate) fn in_supports() -> Self {
+    Self { in_supports: true }
+  }
+}
 
 impl<'i> selectors::Parser<'i> for TakumiSelectorParser {
   type Impl = SelectorImpl;
   type Error = StyleSheetParseError;
+
+  fn allow_forgiving_selectors(&self) -> bool {
+    !self.in_supports
+  }
 
   fn parse_parent_selector(&self) -> bool {
     true
@@ -647,7 +663,7 @@ impl<'i> QualifiedRuleParser<'i> for NestedStyleRuleParser<'_> {
       ParseRelative::ForNesting
     };
 
-    SelectorList::parse(&TakumiSelectorParser, input, relative)
+    SelectorList::parse(&TakumiSelectorParser::default(), input, relative)
   }
 
   fn parse_block(
@@ -1134,7 +1150,7 @@ impl NestingContext<'_> {
     input: &mut Parser<'i>,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
     let selectors = SelectorList::parse(
-      &TakumiSelectorParser,
+      &TakumiSelectorParser::default(),
       &mut Parser::new(":root"),
       ParseRelative::No,
     )
@@ -1401,7 +1417,7 @@ fn parse_at_rule_prelude<'i>(
     let selectors = |input: &mut Parser<'i>, relative| {
       // Pseudo-elements are invalid in a scope's root and limit selectors.
       input.parse_nested_block(|input| {
-        SelectorList::parse_disallow_pseudo(&TakumiSelectorParser, input, relative)
+        SelectorList::parse_disallow_pseudo(&TakumiSelectorParser::default(), input, relative)
       })
     };
     let start = input
@@ -1612,7 +1628,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleParser {
     &mut self,
     input: &mut Parser<'i>,
   ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-    SelectorList::parse(&TakumiSelectorParser, input, self.relative())
+    SelectorList::parse(&TakumiSelectorParser::default(), input, self.relative())
   }
 
   fn parse_block(
@@ -1788,7 +1804,7 @@ impl<'i> AtRuleParser<'i> for RuleParser {
 /// specificity. <https://drafts.csswg.org/css-cascade-6/#scoped-declarations>
 fn scope_root_selectors() -> Result<SelectorList<SelectorImpl>, ParseError<StyleSheetParseError>> {
   SelectorList::parse(
-    &TakumiSelectorParser,
+    &TakumiSelectorParser::default(),
     &mut Parser::new(":where(:scope)"),
     ParseRelative::No,
   )

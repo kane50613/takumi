@@ -4,8 +4,8 @@ use selectors::parser::{ParseRelative, SelectorList};
 use crate::{
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   style::{
-    DeclarationOrigin, StyleDeclarationBlock,
-    selector::{SelectorImpl, TakumiSelectorParser},
+    DeclarationOrigin,
+    selector::{SelectorImpl, StyleDeclarationParser, TakumiSelectorParser},
   },
 };
 
@@ -19,17 +19,24 @@ fn parse_supports_declaration<'i>(
 ) -> Result<bool, ParseError<StyleSheetParseError>> {
   let name = input.expect_ident_cloned()?;
   input.expect_colon()?;
-  let supported = StyleDeclarationBlock::parse(&name, input, DeclarationOrigin::StyleSheet)
-    .is_ok_and(|declaration| !declaration.declarations.is_empty() && input.is_exhausted());
+  let state = input.state();
+  let supported = StyleDeclarationParser {
+    origin: DeclarationOrigin::StyleSheet,
+  }
+  .parse_value(name, input, &state)
+  .is_ok_and(|declaration| !declaration.declarations.is_empty() && input.is_exhausted());
   skip_rest(input);
 
   Ok(supported)
 }
 
 fn parse_supports_selector<'i>(input: &mut Parser<'i>) -> bool {
-  let supported =
-    SelectorList::<SelectorImpl>::parse(&TakumiSelectorParser, input, ParseRelative::No)
-      .is_ok_and(|selectors| selectors.slice().len() == 1 && input.is_exhausted());
+  let supported = SelectorList::<SelectorImpl>::parse(
+    &TakumiSelectorParser::in_supports(),
+    input,
+    ParseRelative::No,
+  )
+  .is_ok_and(|selectors| selectors.slice().len() == 1 && input.is_exhausted());
   skip_rest(input);
 
   supported
