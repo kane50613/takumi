@@ -1,6 +1,5 @@
 //! Skia's raster pipeline stages for an `skcms_TransferFunction`, on its approximate `powf`.
 
-use crate::fused_mul_add;
 use takumi_core::skcms::TransferFunction;
 
 /// The stage `appendTransferFunction` picks for `transfer_fn`: `gamma_` for a pure power and
@@ -20,9 +19,9 @@ pub(crate) fn transfer_stage(transfer_fn: &TransferFunction, value: f32) -> f32 
   let result = if pure_power {
     approx_powf(magnitude, g)
   } else if magnitude <= d {
-    fused_mul_add(c, magnitude, f)
+    c * magnitude + f
   } else {
-    approx_powf(fused_mul_add(a, magnitude, b), g) + e
+    approx_powf(a * magnitude + b, g) + e
   };
 
   f32::from_bits(result.to_bits() | (value.to_bits() & 0x8000_0000))
@@ -44,7 +43,7 @@ fn approx_log2(x: f32) -> f32 {
   let e = bits as f32 * (1.0 / (1 << 23) as f32);
   let m = f32::from_bits((bits & 0x007f_ffff) | 0x3f00_0000);
 
-  fused_mul_add(-m, 1.498_030_302, e - 124.225_514_990) - 1.725_879_990 / (0.352_088_706_8 + m)
+  -m * 1.498_030_302 + (e - 124.225_514_990) - 1.725_879_990 / (0.352_088_706_8 + m)
 }
 
 /// The raster pipeline's `approx_pow2`, rounding to the nearest bit pattern with ties to even as
@@ -54,7 +53,7 @@ fn approx_pow2(x: f32) -> f32 {
   const INFINITY_BITS: f32 = 0x7f80_0000 as f32;
 
   let f = x - x.floor();
-  let mut approx = fused_mul_add(-f, 1.490_129_070, x + 121.274_057_500);
+  let mut approx = -f * 1.490_129_070 + (x + 121.274_057_500);
 
   approx += 27.728_023_300 / (4.842_525_68 - f);
   approx *= (1 << 23) as f32;
