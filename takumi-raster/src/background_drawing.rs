@@ -52,14 +52,19 @@ impl TileLayer {
     }
   }
 
-  /// Whether every tile draws on whole pixels and unclipped, so it can blit.
-  pub(crate) fn blits(&self) -> bool {
+  /// Whether every tile draws unclipped on whole pixels under `transform`, so it can blit without
+  /// antialiasing the edges where its copies meet.
+  pub(crate) fn blits(&self, transform: Affine) -> bool {
     self.dest.is_none()
+      && transform.only_translation()
       && self
         .xs
         .iter()
-        .chain(&self.ys)
-        .all(|&origin| whole_pixel(origin).is_some())
+        .all(|&x| whole_pixel(transform.x + x).is_some())
+      && self
+        .ys
+        .iter()
+        .all(|&y| whole_pixel(transform.y + y).is_some())
   }
 
   /// The part of the tile at `(x, y)` inside `area`, in the tile's pixels, or `None` when no part is.
