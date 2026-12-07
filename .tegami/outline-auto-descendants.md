@@ -26,3 +26,11 @@ A focus ring now encloses the text, child boxes, and transformed descendants tha
 + let rects = OutlineRects::of(&scene.root, scene.results.view(), paint)?;
 + rects.and_then(|rects| painter.pending_outline(origin, &rects))
 ```
+
+```diff
+- content.inline_outlines(&font_style, layout, range)
++ let focus_rings = InlineFocusRing::of(&scene.root, scene.results.view(), paint)?;
++ content.inline_outlines(&font_style, layout, range, &focus_rings)
+```
+
+`BoxOutline::FocusRing` no longer holds the border box `size`, since the ring now follows the rects that `pending_outline` takes. A caller that read `size` has no replacement in this release.
