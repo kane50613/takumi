@@ -282,11 +282,8 @@ impl MediaFeature {
   }
 
   fn new(name: &str, comparison: MediaFeatureComparison, value: MediaFeatureValue) -> Option<Self> {
-    // A size feature takes a `<length>`, which neither `auto` nor a percentage is.
     let length = match &value {
-      MediaFeatureValue::Length(length) if *length != Length::Auto && !length.has_percentage() => {
-        Some(length.clone())
-      }
+      MediaFeatureValue::Length(length) if is_media_length(length) => Some(length.clone()),
       MediaFeatureValue::Number(number) => Some(Length::Px(*number)),
       _ => None,
     };
@@ -664,6 +661,27 @@ impl MediaQuery {
 
     is_match != self.negated
   }
+}
+
+/// Whether a size feature takes `length`: a `<length>`, which neither `auto` nor a percentage is.
+pub(crate) fn is_media_length(length: &Length) -> bool {
+  *length != Length::Auto && !length.has_percentage()
+}
+
+/// Whether `(width >= length)`, or `(width < length)` when `below`, holds of the viewport: the
+/// media query a Tailwind breakpoint variant compiles to.
+pub(crate) fn viewport_width_matches(viewport: Viewport, length: &Length, below: bool) -> bool {
+  let comparison = if below {
+    MediaFeatureComparison::LessThan
+  } else {
+    MediaFeatureComparison::Min
+  };
+
+  MediaFeature::Width(comparison, length.clone()).matches(
+    viewport,
+    viewport_size(viewport),
+    &SizingContext::for_media(viewport),
+  )
 }
 
 /// The viewport's size, a media query's target.

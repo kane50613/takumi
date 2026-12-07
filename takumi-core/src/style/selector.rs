@@ -19,6 +19,7 @@ use selectors::parser::{
 #[cfg(feature = "font-face")]
 use crate::style::font_face_rule::FontFaceRule;
 pub use crate::style::media_query::MediaQueryList;
+use crate::style::media_query::is_media_length;
 use crate::{
   Xxh3HashSet,
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
@@ -2297,9 +2298,9 @@ fn collect_breakpoints(rules: &[CssRule]) -> BreakpointOverrides {
       if let StyleDeclaration::CustomProperty(name, value) = declaration
         && let Some(token) = name.strip_prefix("--breakpoint-")
         && let Ok(width) = Length::from_css_str(value)
-        // Only units `Breakpoint::matches` resolves; anything else would
-        // shadow the built-in width with a dead one.
-        && matches!(width, Length::Rem(_) | Length::Px(_) | Length::Vw(_))
+        // Only a width a media query takes; anything else would shadow the
+        // built-in width with a dead one.
+        && is_media_length(&width)
         && winners.get(token).is_none_or(|winner| precedence >= *winner)
       {
         winners.insert(token.to_owned(), precedence);
@@ -3947,13 +3948,14 @@ mod tests {
     assert_eq!(sheet.breakpoints.get("lg"), Some(&Length::Rem(70.0)));
   }
 
-  /// A width `Breakpoint::matches` cannot resolve stays out of the overrides,
-  /// so the variant keeps its built-in width instead of never matching.
+  /// A width a media query does not take stays out of the overrides, so the
+  /// variant keeps its built-in width instead of never matching.
   #[test]
   fn test_breakpoint_with_unresolvable_unit_is_ignored() {
-    let sheet = parse_stylesheet(":root { --breakpoint-md: 48em; }");
+    let sheet = parse_stylesheet(":root { --breakpoint-md: 50%; --breakpoint-lg: 48em; }");
 
     assert_eq!(sheet.breakpoints.get("md"), None);
+    assert_eq!(sheet.breakpoints.get("lg"), Some(&Length::Em(48.0)));
   }
 
   #[test]

@@ -606,6 +606,26 @@ fn test_breakpoint_does_not_match() {
   assert!(Breakpoint::parse("xl").is_some_and(|bp| !bp.matches(viewport, &Default::default())));
 }
 
+/// A breakpoint matches as the `@media (width >= …)` or `(width < …)` query it compiles to, so it
+/// takes every `<length>` a media query takes.
+#[test]
+fn a_breakpoint_resolves_its_width_as_a_media_query() {
+  let matches = |token: &str, width: u32| {
+    Breakpoint::parse(token).is_some_and(|breakpoint| {
+      breakpoint.matches(Viewport::new((width, 300)), &Default::default())
+    })
+  };
+
+  // 10cm is 377.95px.
+  assert!(matches("min-[10cm]", 378));
+  assert!(!matches("min-[10cm]", 377));
+  assert!(matches("max-[10cm]", 377));
+  assert!(matches("min-[50dvw]", 400));
+  assert!(!matches("max-[100svw]", 400));
+  assert!(matches("max-[calc(10rem_+_1px)]", 160));
+  assert!(Breakpoint::parse("min-[50%]").is_none());
+}
+
 #[test]
 fn test_value_parsing() {
   assert_eq!(
