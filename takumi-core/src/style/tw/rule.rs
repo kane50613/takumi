@@ -3,7 +3,10 @@
 //! sorts them.
 
 use crate::sort_key::sort_by_key;
-use std::cmp::{Ordering, Reverse};
+use std::{
+  cmp::{Ordering, Reverse},
+  collections::HashMap,
+};
 
 use selectors::parser::{Component, Selector, SelectorList};
 use smallvec::SmallVec;
@@ -251,17 +254,39 @@ impl TwSelector {
         selector.replace_parent_selector(&parent)
       });
 
-    let owned = list.slice().iter().all(is_utility_subject);
+    let mut lists = HashMap::new();
+    let owned = list
+      .slice()
+      .iter()
+      .all(|selector| is_utility_subject(selector, &mut lists));
 
     Some(Self { list, owned })
   }
 }
 
-/// Whether `selector`'s subject compound requires the utility's class.
-fn is_utility_subject(selector: &Selector<SelectorImpl>) -> bool {
+/// Whether `selector`'s subject compound requires the utility's class. `lists` holds the answer
+/// for each nested list already visited, which nested variants share between their selectors.
+fn is_utility_subject(
+  selector: &Selector<SelectorImpl>,
+  lists: &mut HashMap<*const Selector<SelectorImpl>, bool>,
+) -> bool {
   selector.iter().any(|component| match component {
     Component::NonTSPseudoClass(PseudoClass::Utility(_)) => true,
-    Component::Is(list) | Component::Where(list) => list.slice().iter().all(is_utility_subject),
+    Component::Is(list) | Component::Where(list) => {
+      let key = list.slice().as_ptr();
+
+      if let Some(&owned) = lists.get(&key) {
+        return owned;
+      }
+
+      let owned = list
+        .slice()
+        .iter()
+        .all(|selector| is_utility_subject(selector, lists));
+      lists.insert(key, owned);
+
+      owned
+    }
     _ => false,
   })
 }

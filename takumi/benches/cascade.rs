@@ -192,7 +192,7 @@ fn bench_cascade(c: &mut Criterion) {
     Node::container(
       (0..400)
         .map(|_| {
-          Node::container([]).with_tw(
+          Node::container([]).with_tag_name("div").with_tw(
             "w-1 h-1 first:w-2 odd:h-2 not-first:mt-px"
               .parse()
               .expect("valid classes"),

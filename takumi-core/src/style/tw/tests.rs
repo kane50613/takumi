@@ -2201,6 +2201,7 @@ fn test_arbitrary_variants_reach_past_the_element_by_their_subject() {
   }
 
   assert_eq!(owned("p-2"), None);
+  assert_eq!(owned(&format!("{}p-2", "[&,&]:".repeat(32))), Some(true));
 }
 
 #[test]

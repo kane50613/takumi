@@ -13,4 +13,13 @@ packages:
 </div>
 ```
 
-A selector variant written after `before:` or `after:`, as in `before:first:`, now matches nothing, as in Tailwind. Write `first:before:` instead.
+A selector variant written after `before:` or `after:`, as in `before:first:`, now matches nothing, as in Tailwind.
+
+#### Migration
+
+Write the selector variant before the pseudo-element variant.
+
+```diff
+-<div tw="before:first:content-['x']" />
++<div tw="first:before:content-['x']" />
+```
