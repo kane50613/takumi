@@ -207,7 +207,7 @@ impl Noise {
           value.abs()
         };
 
-        *sum = value * ratio + *sum;
+        *sum += value * ratio;
       }
 
       vector = (vector.0 * 2.0, vector.1 * 2.0);

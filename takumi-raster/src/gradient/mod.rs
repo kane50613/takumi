@@ -642,7 +642,7 @@ fn dither(color: &mut [f32; 4], x: i32, y: i32) {
   let offset = entry as f32 * (2.0 / 128.0) - 63.0 / 128.0;
 
   for channel in &mut color[..3] {
-    *channel = offset * RATE + *channel;
+    *channel += offset * RATE;
   }
 }
 
