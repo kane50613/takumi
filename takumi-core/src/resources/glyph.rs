@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use skrifa::{
-  GlyphId,
+  FontRef, GlyphId, MetadataProvider,
   bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin},
   color::{
     Brush, ColorGlyphCollection, ColorGlyphFormat, ColorPainter, ColorPalette, CompositeMode,
     PaintCachedColorGlyph, Transform,
   },
-  instance::{LocationRef, Size},
+  instance::{LocationRef, NormalizedCoord, Size},
   outline::{
     AdjustedMetrics, DrawError, DrawSettings, OutlineGlyph, OutlineGlyphCollection, OutlinePen,
   },
@@ -236,7 +236,7 @@ impl ResolvedGlyph {
   }
 
   /// Ink extents from the pen origin in device pixels, never smaller than the ink.
-  pub(crate) fn ink_extents(&self) -> InkExtents {
+  pub fn ink_extents(&self) -> InkExtents {
     match self {
       Self::Bitmap(bitmap) => {
         let placement = bitmap.placement;
@@ -427,6 +427,25 @@ pub(crate) struct GlyphResolveContext<'a> {
 }
 
 impl<'a> GlyphResolveContext<'a> {
+  pub(crate) fn new(
+    font_ref: &FontRef<'a>,
+    font_size: f32,
+    normalized_coords: &'a [NormalizedCoord],
+    embolden: Option<f32>,
+    skew: Option<f32>,
+  ) -> Self {
+    Self {
+      outline_glyphs: font_ref.outline_glyphs(),
+      color_glyphs: font_ref.color_glyphs(),
+      bitmap_strikes: font_ref.bitmap_strikes(),
+      font_size,
+      size: Size::new(font_size),
+      location: LocationRef::new(normalized_coords),
+      embolden,
+      skew,
+    }
+  }
+
   pub(crate) fn resolve_glyph(&self, glyph_id: u32) -> Option<ResolvedGlyph> {
     let glyph_id = GlyphId::new(glyph_id);
 

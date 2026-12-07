@@ -5,15 +5,15 @@ mod input;
 
 pub(crate) use directionality::DirectionStyle;
 
-use std::{cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
 
 use serde::Deserialize;
 use thin_vec::ThinVec;
 
 pub(crate) use self::image::is_image_reference;
-pub use self::image::resolve_image;
 #[cfg(feature = "html")]
 pub(crate) use self::image::size_attribute;
+pub use self::image::{resolve_image, resolve_image_ref};
 use cssparser::match_ignore_ascii_case;
 
 use crate::{
@@ -176,14 +176,26 @@ impl TryFrom<RgbaImageData> for RgbaImage {
 }
 
 impl ImageSourceInput {
+  /// Resolve this input to an image source, borrowing from `self` or `context` when possible to
+  /// avoid cloning shared `Arc` handles across threads.
+  pub fn resolve_ref<'a>(
+    &'a self,
+    context: &'a RenderContext,
+  ) -> Result<Cow<'a, ImageSource>, ImageError> {
+    match self {
+      Self::Url(src) => resolve_image_ref(src, context),
+      Self::Buffer(data) => context
+        .cache()
+        .decode_image(data, ImageCacheMode::Auto)
+        .map(Cow::Owned),
+      Self::Rgba(raw) => Ok(Cow::Borrowed(&raw.source)),
+      Self::Loaded(source) => Ok(Cow::Borrowed(source)),
+    }
+  }
+
   /// Resolve this input to image bytes using the render context.
   pub fn resolve(&self, context: &RenderContext) -> ImageResult {
-    match self {
-      Self::Url(src) => resolve_image(src, context),
-      Self::Buffer(data) => context.cache().decode_image(data, ImageCacheMode::Auto),
-      Self::Rgba(raw) => Ok(raw.source.clone()),
-      Self::Loaded(source) => Ok(source.clone()),
-    }
+    self.resolve_ref(context).map(Cow::into_owned)
   }
 }
 

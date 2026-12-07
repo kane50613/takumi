@@ -6,6 +6,8 @@ use super::animated::AnimatedFormat;
 pub use super::animated::AnimatedSource;
 #[cfg(feature = "svg")]
 use std::borrow::Cow;
+#[cfg(feature = "svg-raster")]
+use std::rc::Rc;
 #[cfg(feature = "svg-sizing")]
 use std::str::FromStr;
 use std::{str::from_utf8, sync::Arc};
@@ -174,6 +176,18 @@ impl SvgPicture {
   /// The key of the source `source` laid out at `viewport` in `host`, from the host state `reads`
   /// names.
   fn key_of(source: u64, viewport: Size<f32>, reads: HostReads, host: &RenderContext) -> u64 {
+    if !reads.fonts {
+      let mut buf = [0u8; 20];
+      buf[0..8].copy_from_slice(&source.to_le_bytes());
+      buf[8..12].copy_from_slice(&viewport.width.to_bits().to_le_bytes());
+      buf[12..16].copy_from_slice(&viewport.height.to_bits().to_le_bytes());
+      if reads.color {
+        buf[16..20].copy_from_slice(&host.current_color.0);
+        return xxh3_64(&buf);
+      }
+      return xxh3_64(&buf[..16]);
+    }
+
     let mut hasher = Xxh3::new();
 
     hasher.update(&source.to_le_bytes());
@@ -184,9 +198,7 @@ impl SvgPicture {
       hasher.update(&host.current_color.0);
     }
 
-    if reads.fonts {
-      host.fonts().hash_selection(&mut hasher);
-    }
+    host.fonts().hash_selection(&mut hasher);
 
     hasher.digest()
   }
@@ -339,7 +351,7 @@ impl SvgSource {
     let (ops, reads) = lay_out();
     let key = SvgPicture::key_of(source, viewport, reads, host);
 
-    cache.keep_host_reads(source, viewport, host.svg_element, reads);
+    host.keep_cached_host_reads(source, viewport, host.svg_element, reads);
 
     let picture = cache.picture(key, || SvgPicture {
       ops,
@@ -353,9 +365,7 @@ impl SvgSource {
   /// said.
   fn known(&self, host: &RenderContext, viewport: Size<f32>) -> Option<(HostReads, u64)> {
     let source = self.key?;
-    let reads = host
-      .cache()
-      .host_reads(source, viewport, host.svg_element)?;
+    let reads = host.cached_host_reads(source, viewport, host.svg_element)?;
 
     Some((reads, SvgPicture::key_of(source, viewport, reads, host)))
   }
@@ -408,6 +418,34 @@ impl SvgSource {
   }
 
   /// The pixels of `raster`, from the cache when an image drew them before, `rasterizer` drawing
+  /// them otherwise. Returns a render-local `Rc<Arc<ImageBuffer>>` so repeated draws avoid
+  /// cross-thread `Arc` refcount bouncing.
+  #[cfg(feature = "svg-raster")]
+  #[allow(clippy::redundant_allocation)]
+  pub fn rasterize_cached_rc(
+    &self,
+    raster: SvgRaster,
+    image_rendering: ImageScalingAlgorithm,
+    host: &RenderContext,
+    rasterizer: &dyn SvgRasterizer,
+  ) -> Result<Rc<Arc<ImageBuffer>>, ImageError> {
+    let sized = SizedKey::new(raster.hash(), raster.width, raster.height, image_rendering);
+    let known = self.known(host, raster.viewport);
+    let picture = || self.laid_out(host, raster.viewport, known).0;
+
+    // A known key finds a kept raster without laying the document out again.
+    if let Some((_, key)) = known {
+      return host.cached_sized_rc(Some(key), sized, || picture().rasterize(raster, rasterizer));
+    }
+
+    let picture = picture();
+
+    host.cached_sized_rc(picture.key(), sized, || {
+      picture.rasterize(raster, rasterizer)
+    })
+  }
+
+  /// The pixels of `raster`, from the cache when an image drew them before, `rasterizer` drawing
   /// them otherwise.
   #[cfg(feature = "svg-raster")]
   pub fn rasterize_cached(
@@ -417,22 +455,9 @@ impl SvgSource {
     host: &RenderContext,
     rasterizer: &dyn SvgRasterizer,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
-    let sized = SizedKey::new(raster.hash(), raster.width, raster.height, image_rendering);
-    let known = self.known(host, raster.viewport);
-    let picture = || self.laid_out(host, raster.viewport, known).0;
-
-    // A known key finds a kept raster without laying the document out again.
-    if let Some((_, key)) = known {
-      return host
-        .cache()
-        .sized(Some(key), sized, || picture().rasterize(raster, rasterizer));
-    }
-
-    let picture = picture();
-
-    host.cache().sized(picture.key(), sized, || {
-      picture.rasterize(raster, rasterizer)
-    })
+    self
+      .rasterize_cached_rc(raster, image_rendering, host, rasterizer)
+      .map(|buffer| Arc::clone(&*buffer))
   }
 }
 
@@ -481,19 +506,14 @@ impl SvgRaster {
 
   /// What sets it apart from another raster of the same bitmap size.
   fn hash(self) -> u64 {
-    xxh3_64(
-      &[
-        self.viewport.width,
-        self.viewport.height,
-        self.origin.x,
-        self.origin.y,
-        self.size.width,
-        self.size.height,
-      ]
-      .map(f32::to_bits)
-      .map(u32::to_le_bytes)
-      .concat(),
-    )
+    let mut buf = [0u8; 24];
+    buf[0..4].copy_from_slice(&self.viewport.width.to_bits().to_le_bytes());
+    buf[4..8].copy_from_slice(&self.viewport.height.to_bits().to_le_bytes());
+    buf[8..12].copy_from_slice(&self.origin.x.to_bits().to_le_bytes());
+    buf[12..16].copy_from_slice(&self.origin.y.to_bits().to_le_bytes());
+    buf[16..20].copy_from_slice(&self.size.width.to_bits().to_le_bytes());
+    buf[20..24].copy_from_slice(&self.size.height.to_bits().to_le_bytes());
+    xxh3_64(&buf)
   }
 }
 
@@ -507,7 +527,7 @@ impl From<SvgSource> for ImageSource {
 /// An encoded bitmap that decodes at draw time, downscaled to its box and cached by content and size.
 #[derive(Debug)]
 pub struct EncodedBitmap {
-  bytes: Box<[u8]>,
+  bytes: Arc<[u8]>,
   width: u32,
   height: u32,
   /// The key the cache keeps its downscaled buffers under, none for a source no cache holds.
@@ -523,6 +543,11 @@ impl EncodedBitmap {
   /// The original encoded bytes.
   pub fn bytes(&self) -> &[u8] {
     &self.bytes
+  }
+
+  /// The original encoded bytes shared without copying.
+  pub fn shared_bytes(&self) -> Arc<[u8]> {
+    Arc::clone(&self.bytes)
   }
 
   /// The buffer for a `width` x `height` box, never upscaled, and its scale from the source.
@@ -884,34 +909,48 @@ pub fn sniff_mime(bytes: &[u8]) -> &'static str {
 /// Encodes bytes as a base64 `data:` URI.
 pub fn to_data_url(mime: &str, bytes: &[u8]) -> String {
   const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let mut out =
-    String::with_capacity("data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4);
+  let prefix_len = "data:".len() + mime.len() + ";base64,".len();
+  let encoded_len = bytes.len().div_ceil(3) * 4;
+  let mut out = vec![0_u8; prefix_len + encoded_len];
 
-  out.push_str("data:");
-  out.push_str(mime);
-  out.push_str(";base64,");
-  for chunk in bytes.chunks(3) {
-    let b = [
-      chunk[0],
-      *chunk.get(1).unwrap_or(&0),
-      *chunk.get(2).unwrap_or(&0),
+  out[..5].copy_from_slice(b"data:");
+  out[5..5 + mime.len()].copy_from_slice(mime.as_bytes());
+  out[5 + mime.len()..prefix_len].copy_from_slice(b";base64,");
+
+  let (chunks, remainder) = bytes.as_chunks::<3>();
+  let (dst_chunks, _) = out[prefix_len..].as_chunks_mut::<4>();
+  for (&[b0, b1, b2], dst) in chunks.iter().zip(dst_chunks.iter_mut()) {
+    let n = ((b0 as usize) << 16) | ((b1 as usize) << 8) | (b2 as usize);
+    *dst = [
+      ALPHABET[(n >> 18) & 63],
+      ALPHABET[(n >> 12) & 63],
+      ALPHABET[(n >> 6) & 63],
+      ALPHABET[n & 63],
     ];
-    let n = u32::from_be_bytes([0, b[0], b[1], b[2]]);
-    let mut encoded = [
-      ALPHABET[(n >> 18) as usize & 63],
-      ALPHABET[(n >> 12) as usize & 63],
-      ALPHABET[(n >> 6) as usize & 63],
-      ALPHABET[n as usize & 63],
-    ];
-    if chunk.len() < 3 {
-      encoded[3] = b'=';
-    }
-    if chunk.len() < 2 {
-      encoded[2] = b'=';
-    }
-    out.push_str(std::str::from_utf8(&encoded).unwrap_or_default());
   }
-  out
+  match *remainder {
+    [b0] => {
+      let n = (b0 as usize) << 16;
+      dst_chunks[chunks.len()] = [
+        ALPHABET[(n >> 18) & 63],
+        ALPHABET[(n >> 12) & 63],
+        b'=',
+        b'=',
+      ];
+    }
+    [b0, b1] => {
+      let n = ((b0 as usize) << 16) | ((b1 as usize) << 8);
+      dst_chunks[chunks.len()] = [
+        ALPHABET[(n >> 18) & 63],
+        ALPHABET[(n >> 12) & 63],
+        ALPHABET[(n >> 6) & 63],
+        b'=',
+      ];
+    }
+    _ => {}
+  }
+
+  String::from_utf8(out).unwrap_or_default()
 }
 
 /// An image, loaded or failed.
