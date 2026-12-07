@@ -189,14 +189,13 @@ impl InlineOutlineRect {
     let mut first_fragments: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
     let mut rects: FxHashMap<usize, Vec<Self>> = FxHashMap::default();
 
+    // An empty line has no block offset, so its fragments add no rect of their own, but the first
+    // fragment of a span may sit on one and add the boxes inside the span there.
     for (line_index, line) in lines.iter().enumerate() {
-      let Some(line_top) = line.line_box_bfc_block_offset else {
-        continue;
-      };
-      let origin = Point {
+      let origin = line.line_box_bfc_block_offset.map(|line_top| Point {
         x: content.x + line.bfc_line_offset.to_float(),
         y: content.y + line_top.to_float(),
-      };
+      });
       let children = &line.items.children;
 
       for (child_index, child) in children.iter().enumerate() {
@@ -250,7 +249,10 @@ impl InlineOutlineRect {
           fragment.size.block_size.to_float(),
         );
 
-        if (width != 0.0 || height != 0.0) && !fragment.is_opaque {
+        if let Some(origin) = origin
+          && (width != 0.0 || height != 0.0)
+          && !fragment.is_opaque
+        {
           owned.push(rect(
             origin.x + child.rect.offset.inline_offset.to_float(),
             origin.y + child.rect.offset.block_offset.to_float(),
