@@ -4,6 +4,7 @@
 use std::{
   hash::{Hash, Hasher},
   io,
+  sync::Arc,
 };
 
 use rustc_hash::FxHasher;
@@ -113,7 +114,7 @@ impl SvgDocument {
           rendering,
         } => {
           let key = ImageKey::SvgBitmap(digest(data));
-          let Some(href) = self.image_href(&key, || image_href(data)) else {
+          let Some(href) = self.image_href(&key, || image_href(data).map(Arc::from)) else {
             continue;
           };
           let rect = Frame::new(0.0, 0.0, *width, *height);

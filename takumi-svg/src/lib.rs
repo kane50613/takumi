@@ -197,7 +197,7 @@ pub(crate) struct SvgDocument {
   /// formatting its path. `None` for an outline that draws nothing.
   glyph_keys: FxHashMap<(u64, [u32; 4]), Option<u32>>,
   /// `data:` URLs by what they encode, `None` for an image that would not encode.
-  image_hrefs: FxHashMap<ImageKey, Option<Rc<str>>>,
+  image_hrefs: FxHashMap<ImageKey, Option<Arc<str>>>,
   /// Images drawn at their own pixel size, emitted as `<defs>` by [`Self::finish`].
   image_defs: Vec<ImageDef>,
   image_ids: FxHashMap<ImageKey, u32>,
@@ -701,13 +701,13 @@ impl SvgDocument {
   pub(crate) fn image_href(
     &mut self,
     key: &ImageKey,
-    encode: impl FnOnce() -> Option<String>,
-  ) -> Option<Rc<str>> {
+    encode: impl FnOnce() -> Option<Arc<str>>,
+  ) -> Option<Arc<str>> {
     if let Some(href) = self.image_hrefs.get(key) {
       return href.clone();
     }
 
-    let href = encode().map(Rc::from);
+    let href = encode();
 
     self.image_hrefs.insert(key.clone(), href.clone());
     href
@@ -718,7 +718,7 @@ impl SvgDocument {
   pub(crate) fn image_use(
     &mut self,
     key: &ImageKey,
-    href: &Rc<str>,
+    href: &Arc<str>,
     natural: (f32, f32),
     rect: Frame,
   ) -> io::Result<()> {
@@ -728,7 +728,7 @@ impl SvgDocument {
         let id = self.image_defs.len() as u32;
 
         self.image_defs.push(ImageDef {
-          href: Rc::clone(href),
+          href: Arc::clone(href),
           width: natural.0,
           height: natural.1,
         });
@@ -1342,7 +1342,7 @@ pub(crate) enum ImageKey {
 
 /// An image written once into `<defs>` at its own pixel size.
 struct ImageDef {
-  href: Rc<str>,
+  href: Arc<str>,
   width: f32,
   height: f32,
 }

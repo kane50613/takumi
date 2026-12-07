@@ -6,14 +6,17 @@
 //! where takumi-core's replaced-content placement puts it. An image drawn again from the same
 //! `src` reuses its encoding and, when stretched to its box, one `<defs>` entry.
 
-use std::{io, rc::Rc, sync::Arc};
+use std::{io, sync::Arc};
 
 use takumi_core::{
   context::RenderContext,
   geometry::Size,
-  layout::node::{ImageData, ImageSourceInput, resolve_image},
+  layout::node::{ImageData, ImageSourceInput, resolve_image_ref},
   painter::{BoxFrame, BoxPainter, PaintDevice},
-  resources::image::{ImageSource, SvgOp, SvgPicture, SvgSource, sniff_mime, to_data_url},
+  resources::{
+    cache::{EncodedImage, EncodedImageKey},
+    image::{ImageSource, SvgOp, SvgPicture, SvgSource, sniff_mime, to_data_url},
+  },
   style::{Affine, FillRule, ImageScalingAlgorithm},
 };
 
@@ -35,9 +38,9 @@ pub(crate) fn emit_image(
   if content.w <= 0.0 || content.h <= 0.0 {
     return Ok(());
   }
-  let source = image.src.resolve(context).ok();
+  let source = image.src.resolve_ref(context).ok();
   let intrinsic = source
-    .as_ref()
+    .as_deref()
     .and_then(|source| intrinsic_size(source, context));
   let replaced = painter.replaced_content(intrinsic.map_or(
     Size {
@@ -59,14 +62,14 @@ pub(crate) fn emit_image(
     ),
     None => (content, "xMidYMid meet"),
   };
-  let vector = match (&source, intrinsic) {
+  let vector = match (source.as_deref(), intrinsic) {
     (Some(ImageSource::Svg(svg)), Some(_)) => vector_ops(svg, context, replaced.container),
     _ => None,
   };
   let Some(drawing) = vector.or_else(|| {
     raster(
       &image.src,
-      source.as_ref(),
+      source.as_deref(),
       context,
       replaced.container,
       doc,
@@ -100,7 +103,7 @@ pub(crate) enum Drawing {
   },
   /// A `data:` URL for an `<image>`, with the key and pixel size it can be defined once under.
   Raster {
-    href: Rc<str>,
+    href: Arc<str>,
     definition: Option<(ImageKey, (f32, f32))>,
   },
 }
@@ -114,18 +117,18 @@ impl Drawing {
     context: &RenderContext,
     doc: &mut SvgDocument,
   ) -> Option<Self> {
-    let source = resolve_image(url, context).ok()?;
+    let source = resolve_image_ref(url, context).ok()?;
 
     if !source.is_drawable_at(tile.w.round() as u32, tile.h.round() as u32) {
       return None;
     }
 
-    let vector = match &source {
+    let vector = match source.as_ref() {
       ImageSource::Svg(svg) => vector_ops(svg, context, image_size),
       _ => None,
     };
 
-    vector.or_else(|| Self::raster_of(url, &source, context, image_size, doc))
+    vector.or_else(|| Self::raster_of(url, source.as_ref(), context, image_size, doc))
   }
 
   /// `source`, resolved from `src` and drawn at `viewport`, as a `data:` URL encoded once per
@@ -172,7 +175,7 @@ fn raster(
   }
 
   data_url(src, context, viewport).map(|href| Drawing::Raster {
-    href: href.into(),
+    href,
     definition: None,
   })
 }
@@ -248,23 +251,23 @@ fn data_url(
   src: &ImageSourceInput,
   context: &RenderContext,
   viewport: Size<f32>,
-) -> Option<String> {
+) -> Option<Arc<str>> {
   match src {
     // Embed the original encoded bytes losslessly. SVG markup resolves into a
     // parsed source first so the host `color` can reach `currentColor`.
     ImageSourceInput::Buffer(bytes) => match sniff_mime(bytes) {
       "image/svg+xml" => src
-        .resolve(context)
+        .resolve_ref(context)
         .ok()
-        .and_then(|s| loaded_data_url(&s, context, viewport)),
-      mime => Some(to_data_url(mime, bytes)),
+        .and_then(|s| loaded_data_url(s.as_ref(), context, viewport)),
+      mime => Some(Arc::from(to_data_url(mime, bytes))),
     },
     ImageSourceInput::Loaded(source) => loaded_data_url(source, context, viewport),
     // Only resolvable when the render supplied a resource map (usually empty).
     ImageSourceInput::Url(_) => src
-      .resolve(context)
+      .resolve_ref(context)
       .ok()
-      .and_then(|s| loaded_data_url(&s, context, viewport)),
+      .and_then(|s| loaded_data_url(s.as_ref(), context, viewport)),
     _ => None,
   }
 }
@@ -273,25 +276,37 @@ fn loaded_data_url(
   source: &ImageSource,
   context: &RenderContext,
   viewport: Size<f32>,
-) -> Option<String> {
+) -> Option<Arc<str>> {
   match source {
-    ImageSource::Bitmap(buffer) => buffer
-      .encode_png()
-      .map(|png| to_data_url("image/png", &png)),
-    ImageSource::Encoded(encoded) => {
-      Some(to_data_url(sniff_mime(encoded.bytes()), encoded.bytes()))
+    ImageSource::Bitmap(buffer) => {
+      let encoded =
+        context
+          .cache()
+          .encoded_image(EncodedImageKey::SvgPngDataUrl(buffer.id()), || {
+            let png = buffer.encode_png()?;
+            let url: Arc<str> = Arc::from(to_data_url("image/png", &png));
+            Some(EncodedImage::SvgPngDataUrl(url))
+          })?;
+      match encoded.as_ref() {
+        EncodedImage::SvgPngDataUrl(url) => Some(Arc::clone(url)),
+        _ => None,
+      }
     }
+    ImageSource::Encoded(encoded) => Some(Arc::from(to_data_url(
+      sniff_mime(encoded.bytes()),
+      encoded.bytes(),
+    ))),
     ImageSource::Animated(animated) => {
       let (width, height) = animated.dimensions();
       animated
         .frame_at_time_covering(0, width, height, ImageScalingAlgorithm::Auto)
         .encode_png()
-        .map(|png| to_data_url("image/png", &png))
+        .map(|png| Arc::from(to_data_url("image/png", &png)))
     }
-    ImageSource::Svg(svg) => Some(to_data_url(
+    ImageSource::Svg(svg) => Some(Arc::from(to_data_url(
       "image/svg+xml",
       svg.embedded_source(context, viewport).as_bytes(),
-    )),
+    ))),
     _ => None,
   }
 }
