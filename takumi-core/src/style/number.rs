@@ -50,7 +50,7 @@ impl Display for NumericLiteral<'_> {
       write!(f, "{}", value as i32)?;
     } else {
       // Blink's `FormatNumber`, which rounds half to even.
-      let (digits, exponent) = significant_digits(value, DEFAULT_PRECISION, false);
+      let (digits, exponent) = significant_digits(value, DEFAULT_PRECISION, Ties::Even);
 
       if value < 0.0 {
         f.write_char('-')?;
@@ -103,7 +103,7 @@ impl Display for FixedPrecision {
       return f.write_str(if value < 0.0 { "-Infinity" } else { "Infinity" });
     }
 
-    let (digits, exponent) = significant_digits(value, precision, true);
+    let (digits, exponent) = significant_digits(value, precision, Ties::Up);
 
     // The converter's `UNIQUE_ZERO` drops the sign of zero.
     if value < 0.0 {
@@ -133,14 +133,22 @@ impl Display for FixedPrecision {
   }
 }
 
+/// How a digit string rounds a value exactly half way between two of its last digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ties {
+  /// To the even digit, as `printf` rounds.
+  Even,
+  /// Away from zero, as double-conversion's `BignumDtoa` rounds.
+  Up,
+}
+
 /// The first `precision` significant digits of `value`, padded with zeros, and the power of ten
-/// of the first. They round half to even, or with `ties_up` half up as double-conversion's
-/// `BignumDtoa` does.
-fn significant_digits(value: f64, precision: usize, ties_up: bool) -> (String, i32) {
+/// of the first, rounded with `ties`.
+fn significant_digits(value: f64, precision: usize, ties: Ties) -> (String, i32) {
   let magnitude = value.abs();
   let (mut digits, mut exponent) = split_exponential(&format!("{magnitude:.*e}", precision - 1));
 
-  if ties_up {
+  if ties == Ties::Up {
     let (longer, _) = split_exponential(&format!("{magnitude:.precision$e}"));
 
     // Only a tie, whose exact digits end in a single 5 one place past `precision`, rounds
