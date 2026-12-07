@@ -1,7 +1,7 @@
 //! The RGB color spaces a gradient's colors pass through, Skia's `SkColorSpace`, and the stages
 //! `SkColorSpaceXformSteps` appends to move a color from one to another.
 
-use crate::{fused_mul_add, transfer_fn::transfer_stage};
+use crate::transfer_fn::transfer_stage;
 use color::ColorSpaceTag;
 use takumi_core::skcms::{Matrix3x3, TransferFunction};
 
@@ -121,9 +121,9 @@ impl XformSteps {
     if let Some(m) = &self.gamut {
       // `matrix_3x3`.
       [red, green, blue] = [
-        fused_mul_add(red, m[0], fused_mul_add(green, m[3], blue * m[6])),
-        fused_mul_add(red, m[1], fused_mul_add(green, m[4], blue * m[7])),
-        fused_mul_add(red, m[2], fused_mul_add(green, m[5], blue * m[8])),
+        red * m[0] + (green * m[3] + blue * m[6]),
+        red * m[1] + (green * m[4] + blue * m[7]),
+        red * m[2] + (green * m[5] + blue * m[8]),
       ];
     }
     if let Some(transfer_fn) = &self.encode {

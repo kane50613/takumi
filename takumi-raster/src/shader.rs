@@ -11,7 +11,7 @@ use crate::{
   blend::{blends_in_lowp, scale_premultiplied_pixel, unit_pixel, unorm_to_byte},
   canvas::BilinearAxis,
   gradient::{ConstantAxis, Gradient},
-  pipeline::Pipeline,
+  pipeline::map_point,
   pixmap::PixmapRef,
 };
 
@@ -138,17 +138,13 @@ impl<'a> ImageShader<'a> {
 
     match self.filter {
       #[cfg(feature = "svg")]
-      ImageFilter::Nearest => {
-        self.sample_row(x, y, out, Pipeline::Lowp, |u, v| scaled(self.nearest(u, v)))
-      }
+      ImageFilter::Nearest => self.sample_row(x, y, out, |u, v| scaled(self.nearest(u, v))),
       ImageFilter::Linear => match self.spread {
-        SpreadMethod::Repeat => self.sample_row(x, y, out, Pipeline::Lowp, |u, v| {
-          scaled(self.bilinear(u - 0.5, v - 0.5))
-        }),
+        SpreadMethod::Repeat => {
+          self.sample_row(x, y, out, |u, v| scaled(self.bilinear(u - 0.5, v - 0.5)))
+        }
         SpreadMethod::Pad | SpreadMethod::Reflect => {
-          self.sample_row(x, y, out, Pipeline::Lowp, |u, v| {
-            scaled(self.bilinear_clamped(u, v))
-          })
+          self.sample_row(x, y, out, |u, v| scaled(self.bilinear_clamped(u, v)))
         }
       },
     }
@@ -160,27 +156,20 @@ impl<'a> ImageShader<'a> {
 
     match self.filter {
       #[cfg(feature = "svg")]
-      ImageFilter::Nearest => self.sample_row(x, y, out, Pipeline::Highp, |u, v| {
-        scaled(unit_pixel(self.nearest(u, v)))
-      }),
-      ImageFilter::Linear => self.sample_row(x, y, out, Pipeline::Highp, |u, v| {
+      ImageFilter::Nearest => {
+        self.sample_row(x, y, out, |u, v| scaled(unit_pixel(self.nearest(u, v))))
+      }
+      ImageFilter::Linear => self.sample_row(x, y, out, |u, v| {
         scaled(self.bilinear_highp(u - 0.5, v - 0.5))
       }),
     }
   }
 
-  /// `sample` at each pixel center of the row from `(x, y)`, mapped onto the image by `pipeline`.
+  /// `sample` at each pixel center of the row from `(x, y)`, mapped onto the image.
   #[inline(always)]
-  fn sample_row<P>(
-    &self,
-    x: i32,
-    y: i32,
-    out: &mut [P],
-    pipeline: Pipeline,
-    sample: impl Fn(f32, f32) -> P,
-  ) {
+  fn sample_row<P>(&self, x: i32, y: i32, out: &mut [P], sample: impl Fn(f32, f32) -> P) {
     for (offset, pixel) in out.iter_mut().enumerate() {
-      let (u, v) = pipeline.map_point(
+      let (u, v) = map_point(
         &self.device_to_image,
         x as f32 + offset as f32 + 0.5,
         y as f32 + 0.5,

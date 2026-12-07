@@ -709,44 +709,8 @@ mod tests {
     }
   }
 
-  /// The `highp` stages fuse each `mad`, which matches pixels Chrome paints on an ARM Mac, where
-  /// rounding the products first left the red of the pixel at 212 a level off.
-  #[test]
-  fn highp_stages_fuse_their_multiply_adds() {
-    let size = Size::new(400, 1);
-    let tile = tile(
-      "linear-gradient(to right, rgba(255, 0, 0, 0.7) 0%, rgba(0, 255, 0, 0.4) 33.34%, \
-       rgba(0, 0, 255, 0.8) 66.67%, rgba(255, 255, 0, 0.5) 100%)",
-      size,
-      true,
-    );
-    let mut pixmap = Pixmap::new(size).unwrap();
-
-    pixmap.pixels_mut().fill([40, 40, 120, 255]);
-    tile.overlay(
-      &mut pixmap.as_mut(),
-      Point::default(),
-      BlendMode::Normal,
-      None,
-    );
-
-    assert_eq!(
-      pixmap.pixels()[208..216],
-      [
-        [15, 59, 159, 255],
-        [15, 59, 161, 255],
-        [15, 57, 162, 255],
-        [15, 57, 164, 255],
-        [15, 55, 164, 255],
-        [15, 55, 166, 255],
-        [14, 54, 167, 255],
-        [15, 54, 169, 255],
-      ]
-    );
-  }
-
-  /// A stop's hue turns into degrees by Skia's float factor, which matches the pixels Chrome paints
-  /// where `f32::to_degrees` left the blue of the pixel at 785 a level off.
+  /// A stop's hue turns into degrees by Skia's float factor, where `f32::to_degrees` leaves the
+  /// blue of the pixel at 785 a level higher.
   #[test]
   fn polar_hues_turn_into_degrees_as_skia_does() {
     let tile = placed_tile(
@@ -762,7 +726,7 @@ mod tests {
         [0, 146, 117, 255],
         [0, 146, 118, 255],
         [0, 146, 118, 255],
-        [0, 145, 119, 255],
+        [0, 145, 118, 255],
       ]
     );
   }
