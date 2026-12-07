@@ -418,7 +418,7 @@ jobs:
         run: |
           mkdir dist
           cp target/${{ matrix.settings.target }}/release/takumi dist/
-          tar -czf dist/takumi-${{ matrix.settings.target }}.tar.gz -C dist takumi -C .. LICENSE-MIT LICENSE-APACHE
+          tar -czf dist/takumi-${{ matrix.settings.target }}.tar.gz -C dist takumi -C .. LICENSE-MIT LICENSE-APACHE takumi-core/LICENSE-CHROMIUM
 
       - name: Package
         if: runner.os == 'Windows'
@@ -426,7 +426,7 @@ jobs:
         run: |
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target/${{ matrix.settings.target }}/release/takumi.exe dist/
-          Compress-Archive -Path dist/takumi.exe, LICENSE-MIT, LICENSE-APACHE -DestinationPath dist/takumi-${{ matrix.settings.target }}.zip
+          Compress-Archive -Path dist/takumi.exe, LICENSE-MIT, LICENSE-APACHE, takumi-core/LICENSE-CHROMIUM -DestinationPath dist/takumi-${{ matrix.settings.target }}.zip
 
       - name: Render with the packaged binary
         shell: bash
