@@ -217,11 +217,7 @@ impl InlineOutlineRect {
           continue;
         };
         let layer = link.layer();
-        let rounded = decoration
-          .radius
-          .0
-          .iter()
-          .any(|corner| !(corner.x.is_zero() && corner.y.is_zero()));
+        let rounded = decoration.radius.0.iter().any(|corner| !corner.x.is_zero());
         let rect = |x: f32, y: f32, width: f32, height: f32| {
           let radii = decoration.radius.0.map(|radius| {
             let radius = radius.to_px(&decoration.sizing, width, height);
