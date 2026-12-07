@@ -304,7 +304,7 @@ pub(crate) mod fma {
 
   #[cfg(test)]
   mod tests {
-    use std::time::Instant;
+    use std::{array::from_fn, time::Instant};
 
     use super::{super::Baseline, *};
 
@@ -322,7 +322,7 @@ pub(crate) mod fma {
 
       #[inline(always)]
       fn run<M: FusedMulAdd>(self, mad: M) -> [f32; CHUNK] {
-        std::array::from_fn(|i| mad.fused_mul_add(self.f[i], self.m[i], self.a[i]))
+        from_fn(|i| mad.fused_mul_add(self.f[i], self.m[i], self.a[i]))
       }
     }
 

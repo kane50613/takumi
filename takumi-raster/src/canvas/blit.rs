@@ -829,6 +829,8 @@ mod tests {
   #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
   #[test]
   fn the_fma_instruction_blends_as_the_baseline_does() {
+    use std::array::from_fn;
+
     use crate::simd::{Baseline, fma::Fma};
 
     let Some(fma) = Fma::detect_for_tests() else {
@@ -871,7 +873,7 @@ mod tests {
         .map(|_| {
           let alpha = (next() >> 40) as f32 / (1 << 24) as f32;
 
-          std::array::from_fn(|channel| {
+          from_fn(|channel| {
             let unit = (next() >> 40) as f32 / (1 << 24) as f32;
 
             if channel == 3 {
