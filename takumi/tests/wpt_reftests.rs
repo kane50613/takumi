@@ -3,7 +3,8 @@
 //! <https://web-platform-tests.org/writing-tests/reftests.html>
 //!
 //! The tests come from the WPT checkout `scripts/wpt-checkout.sh` makes in `target/wpt`, or the one
-//! `WPT_ROOT` points at; without either the test does nothing.
+//! `WPT_ROOT` points at; without either the test does nothing. The checkout must match
+//! `tests/wpt-checkout.txt`, or the test panics.
 //! `tests/wpt-reftests.txt` lists the tests expected to pass as rules, where `dir/` covers every
 //! test under it, a leading `!` expects failures, and the most specific rule decides; the test fails
 //! when an expected pass stops passing. `WPT_UPDATE=1` rewrites it with the fewest rules for the
@@ -85,6 +86,23 @@ const HUNG: Duration = Duration::from_secs(120);
 
 const EXPECTATIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/wpt-reftests.txt");
 
+const CHECKOUT: &str = include_str!("wpt-checkout.txt");
+
+/// The revision and paths of `wpt-checkout.txt`, one entry a line, as `scripts/wpt-checkout.sh` stamps them.
+fn checkout_stamp() -> String {
+  CHECKOUT
+    .lines()
+    .flat_map(|line| {
+      line
+        .split('#')
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+    })
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Outcome {
   Pass,
@@ -110,6 +128,14 @@ fn wpt_reftests() {
 
     return;
   }
+
+  let stamped = fs::read_to_string(root.join(".takumi-paths")).unwrap_or_default();
+  assert!(
+    stamped.trim_end() == checkout_stamp(),
+    "WPT checkout at {} does not match tests/wpt-checkout.txt; run `WPT_ROOT={} sh scripts/wpt-checkout.sh`",
+    root.display(),
+    root.display()
+  );
 
   let only = env::var("WPT").ok();
   let runner = Runner::new(&root);
