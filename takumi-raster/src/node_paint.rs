@@ -1147,7 +1147,9 @@ pub(crate) fn draw_border_box_layers(
   })
 }
 
-/// Draws `layers` over the snapped border box of `background`, at `frame_transform`.
+/// Draws each of `layers` over the snapped border box of `background`, at `frame_transform`,
+/// through whatever clip the canvas holds, as Blink's `PaintFillLayer` clips each layer on its own.
+/// A layer whose copies cannot blit draws them as one pattern, so their shared edges stay opaque.
 fn draw_frame_layers(
   layers: TileLayers,
   background: &BoxBackground<'_>,
@@ -1155,96 +1157,99 @@ fn draw_frame_layers(
   context: &RenderContext,
   canvas: &mut Canvas,
 ) -> Result<()> {
-  if layers.iter().all(TileLayer::blits) {
-    blit_background_tiles(&layers, background.border_box(), context, canvas);
-    return Ok(());
-  }
+  let algorithm = context.style.misc_inherited_data.image_rendering;
+  let border_box = background.border_box();
   let size = background.size.map(|size| size as u32);
   let into_frame = Affine::translation(-background.offset.x, -background.offset.y);
 
-  if let Some(tile) = rasterize_layers(
-    layers,
-    size,
-    context,
-    BorderProperties::default(),
-    into_frame,
-  )? {
-    canvas.overlay_image(
-      &tile,
+  for mut layer in layers {
+    if layer.blits(context.transform) {
+      blit_background_tiles(&layer, border_box, context, canvas);
+      continue;
+    }
+
+    let blend_mode = layer.blend_mode;
+
+    layer.blend_mode = BlendMode::Normal;
+    if let Some(tile) = rasterize_layers(
+      vec![layer],
+      size,
+      context,
       BorderProperties::default(),
-      frame_transform,
-      context.style.misc_inherited_data.image_rendering,
-      BlendMode::Normal,
-    );
+      into_frame,
+    )? {
+      canvas.overlay_image(
+        &tile,
+        BorderProperties::default(),
+        frame_transform,
+        algorithm,
+        blend_mode,
+      );
+    }
   }
 
   Ok(())
 }
 
-/// Blits each tile of `layers`, cutting the ones that cross the edge of `border_box` to it.
+/// Blits each tile of `layer`, cutting the ones that cross the edge of `border_box` to it.
 fn blit_background_tiles(
-  layers: &[TileLayer],
+  layer: &TileLayer,
   border_box: Rect<f32>,
   context: &RenderContext,
   canvas: &mut Canvas,
 ) {
   let algorithm = context.style.misc_inherited_data.image_rendering;
+  let (width, height) = layer.tile.dimensions();
+  let mut cuts: Vec<(IntRect, Pixmap)> = Vec::new();
 
-  for layer in layers {
-    let (width, height) = layer.tile.dimensions();
-    let mut cuts: Vec<(IntRect, Pixmap)> = Vec::new();
+  for y in &layer.ys {
+    for x in &layer.xs {
+      let Some(part) = layer.visible_part(*x, *y, border_box) else {
+        continue;
+      };
+      let transform = layer.tile_transform(context.transform, *x, *y);
 
-    for y in &layer.ys {
-      for x in &layer.xs {
-        let Some(part) = layer.visible_part(*x, *y, border_box) else {
-          continue;
+      if part.width() != width || part.height() != height {
+        let cut = match cuts.iter().position(|(cut, _)| *cut == part) {
+          Some(index) => &cuts[index].1,
+          None => {
+            let Some(pixmap) = layer.tile.cut(part) else {
+              continue;
+            };
+
+            cuts.push((part, pixmap));
+            &cuts[cuts.len() - 1].1
+          }
         };
-        let transform = layer.tile_transform(context.transform, *x, *y);
-
-        if part.width() != width || part.height() != height {
-          let cut = match cuts.iter().position(|(cut, _)| *cut == part) {
-            Some(index) => &cuts[index].1,
-            None => {
-              let Some(pixmap) = layer.tile.cut(part) else {
-                continue;
-              };
-
-              cuts.push((part, pixmap));
-              &cuts[cuts.len() - 1].1
-            }
-          };
-
-          canvas.overlay_image(
-            cut,
-            BorderProperties::default(),
-            transform * Affine::translation(part.left as f32, part.top as f32),
-            algorithm,
-            layer.blend_mode,
-          );
-          continue;
-        }
-
-        if transform.only_translation()
-          && canvas.overlay_background_tile_direct(
-            &layer.tile,
-            Point {
-              x: transform.x,
-              y: transform.y,
-            },
-            layer.blend_mode,
-          )
-        {
-          continue;
-        }
 
         canvas.overlay_image(
-          &layer.tile,
+          cut,
           BorderProperties::default(),
-          transform,
+          transform * Affine::translation(part.left as f32, part.top as f32),
           algorithm,
           layer.blend_mode,
         );
+        continue;
       }
+
+      if canvas.overlay_background_tile_direct(
+        &layer.tile,
+        Point {
+          x: transform.x,
+          y: transform.y,
+        },
+        layer.blend_mode,
+      ) {
+        continue;
+      }
+
+      canvas.overlay_image(
+        &layer.tile,
+        BorderProperties::default(),
+        transform,
+        algorithm,
+        layer.blend_mode,
+      );
     }
   }
 }
@@ -1349,7 +1354,11 @@ fn single_solid_color_layer<'a>(
   if !matches!(layer.tile, BackgroundTile::Color(_)) {
     return None;
   }
-  if layer.xs.len() != 1 || layer.ys.len() != 1 || !layer.blits() || !layer.fits(area) {
+  if layer.xs.len() != 1
+    || layer.ys.len() != 1
+    || !layer.blits(Affine::IDENTITY)
+    || !layer.fits(area)
+  {
     return None;
   }
   Some(SolidColorLayer {
