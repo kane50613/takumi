@@ -144,6 +144,10 @@ mod tests {
     assert!(TabSize::from_css_str("-1").is_err());
     assert!(TabSize::from_css_str("-4px").is_err());
     assert!(TabSize::from_css_str("50%").is_err());
+    // Blink's `ConsumeLength` parses math without `AllowPercent`, so a percentage anywhere in the
+    // tree is invalid, as Chrome rejects these.
+    assert!(TabSize::from_css_str("calc(10px * sign(10%))").is_err());
+    assert!(TabSize::from_css_str("calc(10% / 1% * 1px)").is_err());
     assert!(TabSize::from_css_str("auto").is_err());
   }
 

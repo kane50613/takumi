@@ -2519,9 +2519,10 @@ impl MathExpr {
     self.node.category() == Category::Length
   }
 
-  /// Whether a percentage takes part, Blink's `HasPercentage`.
+  /// Whether a percentage takes part anywhere in the tree, which a context Blink parses without
+  /// `AllowPercent`, such as `ConsumeLength`, rejects.
   pub(crate) fn has_percent(&self) -> bool {
-    self.node.has_percentage()
+    self.node.involves_layout()
   }
 
   /// Blink's `IsNumericLiteral`: the tree is one number, angle or percentage.
