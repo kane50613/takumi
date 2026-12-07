@@ -59,8 +59,9 @@ impl OutlineGeometry {
 
 impl FocusRing {
   /// Blink's `PaintFocusRing`: the outer ring, then the inner ring over it, around the
-  /// pixel-snapped `rects` (left, top, right, bottom), the first being the border box whose
-  /// corners are `radius`.
+  /// pixel-snapped `rects` (left, top, right, bottom) that are not empty, as
+  /// `OutlinePainter::PaintOutlineRects` keeps them, the first being the border box whose corners
+  /// are `radius`.
   pub fn paint(
     &self,
     rects: &[[f32; 4]],
@@ -68,6 +69,16 @@ impl FocusRing {
     at: Affine,
     device: &mut dyn PaintDevice,
   ) {
+    let rects: Vec<[f32; 4]> = rects
+      .iter()
+      .copied()
+      .filter(|[left, top, right, bottom]| left < right && top < bottom)
+      .collect();
+
+    if rects.is_empty() {
+      return;
+    }
+
     let inner_width = self.stroke_width / 3.0;
     // The outer ring sits past the inner one by the inner ring's width, both drawn at the outer
     // ring's width so the inner one covers the seam.
@@ -86,7 +97,7 @@ impl FocusRing {
       (self.offset, corner_radii, self.inner_color),
     ] {
       self.paint_single(
-        rects,
+        &rects,
         offset,
         (radii, origin_radii),
         &StrokeStyle::border(color, width, None),
@@ -270,21 +281,12 @@ impl ElementOutlineRects {
     let outline = self.outline();
 
     if let Some(ring) = outline.focus_ring {
-      let rects: Vec<_> = self
-        .snapped_rects()
-        .into_iter()
-        .filter(|[left, top, right, bottom]| left < right && top < bottom)
-        .collect();
-
-      if !rects.is_empty() {
-        ring.paint(
-          &rects,
-          self.radius(),
-          Affine::translation(origin.x, origin.y),
-          device,
-        );
-      }
-      return;
+      return ring.paint(
+        &self.snapped_rects(),
+        self.radius(),
+        Affine::translation(origin.x, origin.y),
+        device,
+      );
     }
 
     let (width, offset) = outline.painted();
