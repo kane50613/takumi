@@ -31,28 +31,32 @@ pub fn fused_mul_add(f: f32, m: f32, a: f32) -> f32 {
 /// [`fused_mul_add`] in `f64`, where the product is exact and only a sum that lands halfway
 /// between two `f32` values rounds twice: libm's `fma_wide_round`, inlined where no FMA
 /// instruction exists so the stages that call it keep vectorizing. libm looks for the tie at the
-/// spacing of normal `f32` values, which misses one between two subnormals, so the spacing here
-/// follows the sum's exponent.
+/// spacing of normal `f32` values, which misses one between two subnormals, so a sum below the
+/// smallest normal `f32` looks for it at the subnormal spacing.
 /// <https://github.com/rust-lang/compiler-builtins/blob/main/libm/src/math/generic/fma_wide.rs>
 #[cfg_attr(any(target_arch = "aarch64", target_feature = "fma"), allow(dead_code))]
 #[inline(always)]
 fn fused_mul_add_wide(f: f32, m: f32, a: f32) -> f32 {
-  const SIGNIFICAND: u64 = (1 << 52) - 1;
+  const HALFWAY: u64 = 1 << 28;
+  // Adding and then subtracting it rounds a non-negative `f64` below 2^52 to an integer.
+  const ROUND: f64 = (1_u64 << 52) as f64;
+  // 2^150.
+  const SUBNORMAL_TIES: f64 = f64::from_bits((1023 + 150) << 52);
 
   let product = f64::from(f) * f64::from(m);
   let addend = f64::from(a);
   let sum = product + addend;
   let bits = sum.to_bits();
-  let exponent = ((bits >> 52) & 0x7ff) as i32 - 1023;
-  // The `f64` bits past an `f32`'s precision: 29, and one more for each step below `f32`'s
-  // smallest normal exponent, up to the whole significand.
-  let excess = 29 + (-126 - exponent).clamp(0, 24) as u32;
-  let halfway = 1 << (excess - 1);
+  // Subnormal `f32` values lie 2^-149 apart, so a tie between two is an odd multiple of 2^-150.
+  let scaled = sum.abs() * SUBNORMAL_TIES;
+  let half = scaled * 0.5;
+  let tie = if sum.abs() < f64::from(f32::MIN_POSITIVE) {
+    (scaled + ROUND) - ROUND == scaled && (half + ROUND) - ROUND != half
+  } else {
+    bits & (2 * HALFWAY - 1) == HALFWAY
+  };
 
-  if (bits & SIGNIFICAND | 1 << 52) & ((1 << excess) - 1) != halfway
-    || sum.is_nan()
-    || (sum - product == addend && sum - addend == product)
-  {
+  if !tie || sum.is_nan() || (sum - product == addend && sum - addend == product) {
     return sum as f32;
   }
   let negative = sum.is_sign_negative();
