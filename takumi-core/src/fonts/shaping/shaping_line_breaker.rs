@@ -429,10 +429,9 @@ impl<'a, S: FnMut(usize, usize) -> Rc<ShapeResult>> ShapingLineBreaker<'a, S> {
           break;
         }
 
-        debug_assert!(last_safe < break_opportunity.offset);
-
-        // So far back the whole line shapes again.
-        if last_safe < first_safe {
+        // So far back, or past the break as Blink still hits in https://crbug.com/1787026, the
+        // whole line shapes again.
+        if last_safe < first_safe || last_safe > break_opportunity.offset {
           last_safe = start;
           line_start_result = None;
         }

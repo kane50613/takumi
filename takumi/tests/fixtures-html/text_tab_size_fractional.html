@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Fractional tab stops</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .rows {
+        display: flex;
+        flex-direction: column;
+        font-family: "Geist Mono";
+        font-size: 40px;
+        line-height: 1.5;
+        background: white;
+      }
+      .row {
+        white-space: pre;
+        align-self: flex-start;
+        background: #ddd;
+      }
+    </style>
+  </head>
+  <body style="width: 500px; height: 300px"
+    ><div class="rows"
+      ><div class="row" style="tab-size: 0">&#9;X</div
+      ><div class="row" style="tab-size: 0.5">&#9;X</div
+      ><div class="row" style="tab-size: 2.5">&#9;X</div
+      ><div class="row" style="tab-size: 3">&#9;X</div></div
+    >
+  </body>
+</html>
