@@ -365,13 +365,13 @@ pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8;
 }
 
 /// The `highp` blend stages of Skia's `SkRasterPipeline_opts.h`, on premultiplied colors in
-/// fractions of 1, before `store_8888` clamps them, with each `mad` rounding its product first as
-/// Skia's portable stages do. Approximate, so every platform blends
-/// the same: `rcp_fast` is an exact reciprocal here, where Skia estimates it on CPUs that can, and a
-/// half rounds to even, as Skia's SIMD `round` does, where its scalar `round` rounds it up. Skia
-/// also runs the 8-bit `lowp` stages instead when a pipeline has them for every stage, which covers
-/// multiply, screen, overlay, darken, lighten, difference, exclusion, and hard light, and their
-/// integer rounding can land a level away from these stages.
+/// fractions of 1, before `store_8888` clamps them. Approximate, so every platform blends the same:
+/// `rcp_fast` is an exact reciprocal and `mad` an unfused multiply and add here, where Skia
+/// estimates the reciprocal and fuses the add on CPUs that can, and a half rounds to even, as
+/// Skia's SIMD `round` does, where its scalar `round` rounds it up. Skia also runs the 8-bit `lowp`
+/// stages instead when a pipeline has them for every stage, which covers multiply, screen, overlay,
+/// darken, lighten, difference, exclusion, and hard light, and their integer rounding can land a
+/// level away from these stages.
 fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
   let [r, g, b, a] = src;
   let [dr, dg, db, da] = dst;
@@ -380,7 +380,7 @@ fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
     BlendMode::Normal => d * inv(sa) + s,
     BlendMode::PlusLighter => (s + d).min(1.0),
     BlendMode::Multiply => s * d + (s * inv(da) + d * inv(sa)),
-    BlendMode::Screen => -s * d + (s + d),
+    BlendMode::Screen => (s + d) - s * d,
     BlendMode::Darken => s + d - (s * da).max(d * sa),
     BlendMode::Lighten => s + d - (s * da).min(d * sa),
     BlendMode::Difference => s + d - 2.0 * (s * da).min(d * sa),
@@ -488,7 +488,7 @@ fn non_separable(source: [f32; 4], destination: [f32; 4], mode: BlendMode) -> [f
     composite(r, dr, red),
     composite(g, dg, green),
     composite(b, db, blue),
-    a + (-a * da + da),
+    a + (da - a * da),
   ]
 }
 
