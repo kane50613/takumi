@@ -1,7 +1,8 @@
 //! The pages of a document: their geometry, and the walk that draws each.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
+use rustc_hash::FxHashMap;
 use takumi_core::{
   context::RenderContext,
   geometry::{Point, Rect, Size},
@@ -263,7 +264,11 @@ impl Destinations<'_> {
     ))
   }
 
-  fn anchor(&self, anchors: &HashMap<Box<str>, AnchorTarget>, id: &str) -> Option<XyzDestination> {
+  fn anchor(
+    &self,
+    anchors: &FxHashMap<Box<str>, AnchorTarget>,
+    id: &str,
+  ) -> Option<XyzDestination> {
     let anchor = anchors.get(id)?;
 
     self.destination(anchor.top, &anchor.path)
@@ -437,8 +442,9 @@ impl PageDrawing<'_, '_> {
       root,
       repeated,
       reads_summary,
+      has_links,
     } = *content;
-    let composer = PageComposer::new(self, &frames, &bands, &repeated, page_boxes);
+    let composer = PageComposer::new(self, &frames, &bands, &repeated, page_boxes, has_links);
     let mut summary = PageSummary::new(false);
     let counted_pages = counts.as_ref().map(|counts| counts.sizes.len());
 
@@ -527,7 +533,7 @@ impl PageDrawing<'_, '_> {
       content,
       windows,
       repeated,
-      ..
+      has_links,
     } = *paginated;
     let (root, results, sizes) = content.into_parts();
     let plan = PagePlan {
@@ -538,7 +544,7 @@ impl PageDrawing<'_, '_> {
       summary,
       sizes,
     };
-    let composer = PageComposer::new(self, &plan.frames, &bands, &repeated, page_boxes);
+    let composer = PageComposer::new(self, &plan.frames, &bands, &repeated, page_boxes, has_links);
 
     for slice in PageSlice::all(&plan.sizes) {
       if !plan.selection.keeps(slice.index) {
@@ -573,6 +579,7 @@ struct PageComposer<'c, 'g> {
   page_boxes: PageBoxSource,
   /// The page containers, laid out in page order, and the page the next one is for.
   containers: RefCell<(usize, PageContainers)>,
+  has_links: bool,
 }
 
 impl<'c, 'g> PageComposer<'c, 'g> {
@@ -582,6 +589,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     bands: &'c PerPage<Rc<Bands>>,
     repeated: &'c RepeatedBoxes,
     page_boxes: PageBoxSource,
+    has_links: bool,
   ) -> Self {
     let page_contexts = frames.map_shared(
       |frame| frame.page_area,
@@ -598,6 +606,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       background: drawing.background,
       containers: RefCell::new((0, PageContainers::new(page_boxes.root.clone()))),
       page_boxes,
+      has_links,
     }
   }
 
@@ -677,10 +686,14 @@ impl<'c, 'g> PageComposer<'c, 'g> {
         repeatable.for_page(self.inputs, page_context, frame, slice.index + 1, pages)
       })
       .collect::<Result<Vec<_>, _>>()?;
-    let links = collect_links(scene);
-    let text_boxes = TextBox::collect(scene);
-    let inline = InlineCache::new(&text_boxes);
+    let links = if self.has_links {
+      collect_links(scene)
+    } else {
+      Vec::new()
+    };
     let chunks = SceneChunks::new(scene);
+    let text_boxes = TextBox::collect_from_chunks(scene, &chunks);
+    let inline = InlineCache::new(&text_boxes);
     let mut pdf_page = pdf.start_page_with(PageSettings::new(frame.page_size));
     let mut surface = pdf_page.surface();
 
