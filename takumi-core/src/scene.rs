@@ -2117,7 +2117,7 @@ fn compute_node_paint_bounds(
   }
 
   let content_offset = layout.content_box_offset();
-  let inline_transform = Affine::translation(content_offset.x, content_offset.y) * transform;
+  let inline_transform = transform * Affine::translation(content_offset.x, content_offset.y);
 
   let Some(items) = node.fragment_items_of(fragment_index, layout) else {
     return bounds;
@@ -2258,7 +2258,7 @@ fn bounds_for_placed_rect(
   size: Size<f32>,
   transform: Affine,
 ) -> Option<SceneBounds> {
-  SceneBounds::of_rect(size, Affine::translation(origin.x, origin.y) * transform)
+  SceneBounds::of_rect(size, transform * Affine::translation(origin.x, origin.y))
 }
 
 fn merge_bounds(left: Option<SceneBounds>, right: Option<SceneBounds>) -> Option<SceneBounds> {
@@ -2276,7 +2276,7 @@ fn merge_bounds(left: Option<SceneBounds>, right: Option<SceneBounds>) -> Option
 mod tests {
   use std::sync::Arc;
 
-  use super::{Scene, SceneBounds, merge_bounds};
+  use super::{Scene, SceneBounds, bounds_for_placed_rect, merge_bounds};
   use crate::{
     context::RenderContext,
     geometry::{Point, Size},
@@ -2325,6 +2325,21 @@ mod tests {
       "zero-sized rect should produce empty bounds, got {:?}",
       bounds.map(|bounds| (bounds.left, bounds.top, bounds.right, bounds.bottom))
     );
+  }
+
+  #[test]
+  fn a_placed_rect_scales_its_offset_with_the_transform() {
+    let bounds = bounds_for_placed_rect(
+      Point { x: 0.0, y: 60.0 },
+      Size {
+        width: 10.0,
+        height: 10.0,
+      },
+      Affine::scale(1.0, 3.0),
+    )
+    .expect("bounds");
+
+    assert_eq!((bounds.top, bounds.bottom), (180, 210));
   }
 
   #[test]
