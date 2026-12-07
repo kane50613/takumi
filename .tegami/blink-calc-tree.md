@@ -5,7 +5,11 @@ packages:
 
 # `calc()` keeps every unit and serializes as Chrome does
 
-A math function now parses into Blink's expression tree, so a `calc()` keeps any number of units instead of failing past four, and simplifies and serializes as Chrome writes it. Its terms sort numbers first, then percentages, then each unit by name, with numbers distributed into a sum. A computed value keeps px and a percentage, or the tree of functions that needs the percentage basis.
+A `calc()` or other math function can now mix any number of units. Before, one with more than four units was invalid. Math functions also simplify and serialize as Chrome writes them:
+
+- Terms sort numbers first, then percentages, then each unit by name.
+- A number multiplies into a sum, so `calc(2 * (10px - 1em))` becomes `calc(-2em + 20px)`.
+- A computed value keeps px and a percentage, or the whole function when it needs the percentage basis.
 
 `Length::Calc` is replaced by `Length::Calculated`, which holds a computed `CalculationValue`. A specified math function is always `Length::Math`.
 
@@ -20,7 +24,11 @@ width: calc(10px - (1em + 5%));
 
 #### Migration
 
+A specified math function is `Length::Math`, and a computed one is `Length::Calculated`. Match both where you matched `Length::Calc`, and clone a length where you copied it.
+
 ```diff
+- Length::Calc(_) => length.to_css_string(),
++ Length::Math(_) | Length::Calculated(_) => length.to_css_string(),
 - let copy = length;
 + let copy = length.clone();
 ```
