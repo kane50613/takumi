@@ -14,9 +14,10 @@ use std::{
 };
 
 use quick_cache::{
-  DefaultHashBuilder, Lifecycle, OptionsBuilder, Weighter,
+  Lifecycle, OptionsBuilder, Weighter,
   sync::{Cache as Store, DefaultLifecycle, GuardResult},
 };
+use rustc_hash::FxBuildHasher;
 use typed_builder::TypedBuilder;
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
@@ -52,6 +53,7 @@ struct Caches {
   pool: Arc<Pool>,
   images: KindStore<ImageSource>,
   sized_images: KindStore<Arc<ImageBuffer>>,
+  encoded_images: KindStore<Arc<EncodedImage>>,
   #[cfg(feature = "svg")]
   pictures: KindStore<Arc<SvgPicture>>,
   #[cfg(feature = "svg")]
@@ -70,7 +72,11 @@ struct Caches {
 #[non_exhaustive]
 #[builder(build_method(into = Cache))]
 pub struct CacheOptions {
-  /// The bytes every kind of data shares. Approximate: entries are weighed by estimated size.
+  /// The bytes every shared cache kind (decoded and sized images, glyphs and masks, held fonts,
+  /// SVG pictures, stylesheets, Tailwind classes, decoration intercepts, and `@font-face`
+  /// registries) shares across renders. Per-render L1 caches for sized images and masks are each
+  /// bounded by this same limit (retaining nothing when `0`) and dropped when the render finishes.
+  /// Approximate: entries are weighed by estimated size.
   #[builder(default = CacheOptions::DEFAULT_MAX_BYTES)]
   pub max_bytes: u64,
   /// Whether to keep decoded images, and the SVG rasters and downscaled bitmaps drawn from them.
@@ -124,6 +130,7 @@ impl From<CacheOptions> for Cache {
     Self(Arc::new(Caches {
       images: KindStore::new(&pool),
       sized_images: KindStore::new(&pool),
+      encoded_images: KindStore::new(&pool),
       #[cfg(feature = "svg")]
       pictures: KindStore::new(&pool),
       #[cfg(feature = "svg")]
@@ -278,6 +285,26 @@ impl Cache {
     &self.0.fonts
   }
 
+  /// Records `count` hits served from a render-local L1 cache backed by this pool.
+  #[cfg(feature = "svg-raster")]
+  pub(crate) fn record_hits(&self, kind: Kind, count: u64) {
+    if count > 0 && self.0.pool.kept[kind] {
+      self.0.pool.lifecycle.counts[kind].record_hits(count);
+    }
+  }
+
+  /// Whether `kind` is cached by this pool.
+  #[cfg(feature = "svg-raster")]
+  pub(crate) fn keeps(&self, kind: Kind) -> bool {
+    self.0.pool.kept[kind]
+  }
+
+  /// The byte limit of the shared cache pool.
+  #[cfg(feature = "svg-raster")]
+  pub(crate) fn max_bytes(&self) -> u64 {
+    self.0.pool.max_bytes
+  }
+
   /// The buffer an image with the cache key `source` draws at a size, `compute`d once across
   /// concurrent misses. A source with no key computes on every call.
   pub(crate) fn sized(
@@ -296,6 +323,26 @@ impl Cache {
 
       Ok(Weighed::new(buffer, bytes))
     })
+  }
+
+  /// An encoded backend representation of a decoded bitmap (deflated PDF channels or an SVG PNG
+  /// data URL), computed once across renders sharing this cache.
+  #[doc(hidden)]
+  pub fn encoded_image(
+    &self,
+    key: EncodedImageKey,
+    compute: impl FnOnce() -> Option<EncodedImage>,
+  ) -> Option<Arc<EncodedImage>> {
+    self
+      .0
+      .encoded_images
+      .get_or_insert_with(key, || {
+        let encoded = compute().ok_or(())?;
+        let bytes = encoded.estimated_bytes();
+
+        Ok::<_, ()>(Weighed::new(Arc::new(encoded), bytes))
+      })
+      .ok()
   }
 }
 
@@ -378,32 +425,78 @@ impl<T> IndexMut<Kind> for PerKind<T> {
   }
 }
 
-/// How lookups of one kind went, and how many of its entries were evicted.
+const COUNTER_STRIPES: usize = 16;
+
+#[repr(align(128))]
 #[derive(Default)]
+struct PaddedAtomicU64(AtomicU64);
+
+fn counter_stripe() -> usize {
+  thread_local! {
+    static STRIPE: usize = {
+      static NEXT: AtomicU64 = AtomicU64::new(0);
+      (NEXT.fetch_add(1, Ordering::Relaxed) as usize) & (COUNTER_STRIPES - 1)
+    };
+  }
+
+  STRIPE.with(|&stripe| stripe)
+}
+
+/// How lookups of one kind went, and how many of its entries were evicted.
+/// `hits` is striped across 128-byte-aligned slots so concurrent readers never bounce a cache line.
+#[repr(align(128))]
 struct KindCounts {
-  hits: AtomicU64,
+  hits: [PaddedAtomicU64; COUNTER_STRIPES],
   misses: AtomicU64,
   evictions: AtomicU64,
 }
 
+impl Default for KindCounts {
+  fn default() -> Self {
+    Self {
+      hits: array::from_fn(|_| PaddedAtomicU64::default()),
+      misses: AtomicU64::new(0),
+      evictions: AtomicU64::new(0),
+    }
+  }
+}
+
 impl KindCounts {
   fn looked_up(&self, found: bool) {
-    let counter = if found { &self.hits } else { &self.misses };
+    if found {
+      self.hits[counter_stripe()]
+        .0
+        .fetch_add(1, Ordering::Relaxed);
+    } else {
+      self.misses.fetch_add(1, Ordering::Relaxed);
+    }
+  }
 
-    counter.fetch_add(1, Ordering::Relaxed);
+  fn record_hits(&self, count: u64) {
+    if count > 0 {
+      self.hits[counter_stripe()]
+        .0
+        .fetch_add(count, Ordering::Relaxed);
+    }
   }
 
   fn stats(&self, current: u64) -> CacheKindStats {
+    let hits = self
+      .hits
+      .iter()
+      .map(|stripe| stripe.0.load(Ordering::Relaxed))
+      .sum();
+
     CacheKindStats {
       current,
-      hits: self.hits.load(Ordering::Relaxed),
+      hits,
       misses: self.misses.load(Ordering::Relaxed),
       evictions: self.evictions.load(Ordering::Relaxed),
     }
   }
 }
 
-type PoolStore = Store<PoolKey, Weighed<PoolEntry>, ByBytes, DefaultHashBuilder, PoolLifecycle>;
+type PoolStore = Store<PoolKey, Weighed<PoolEntry>, ByBytes, FxBuildHasher, PoolLifecycle>;
 
 /// The bytes every kind shares, in one store keyed by kind.
 struct Pool {
@@ -501,6 +594,16 @@ impl<V: Kept> KindStore<V> {
 
   fn counts(&self) -> &KindCounts {
     &self.pool.lifecycle.counts[V::KIND]
+  }
+
+  /// Whether the cache keeps this kind.
+  pub(crate) fn keeps(&self) -> bool {
+    self.kept()
+  }
+
+  /// Records `count` hits served from a render-local L1 cache for this kind.
+  pub(crate) fn record_hits(&self, count: u64) {
+    self.counts().record_hits(count);
   }
 
   /// The bytes the whole cache keeps.
@@ -711,17 +814,12 @@ fn store(max_bytes: u64, lifecycle: &PoolLifecycle) -> PoolStore {
     .shards(shards)
     .build();
   match options {
-    Ok(options) => Store::with_options(
-      options,
-      ByBytes,
-      DefaultHashBuilder::default(),
-      lifecycle.clone(),
-    ),
+    Ok(options) => Store::with_options(options, ByBytes, FxBuildHasher, lifecycle.clone()),
     Err(_) => Store::with(
       estimated_items,
       max_bytes,
       ByBytes,
-      DefaultHashBuilder::default(),
+      FxBuildHasher,
       lifecycle.clone(),
     ),
   }
@@ -786,9 +884,49 @@ macro_rules! kinds {
   };
 }
 
+/// Identifies a cached backend-encoded representation of a decoded [`ImageBuffer`].
+#[doc(hidden)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum EncodedImageKey {
+  /// Deflated RGB (+ optional alpha) image streams for PDF, keyed by buffer identity and filter
+  /// matrix coefficients.
+  PdfRgb {
+    buffer_id: u64,
+    filter: Option<Box<[u32]>>,
+  },
+  /// Base64 PNG `data:` URL for SVG, keyed by buffer identity.
+  SvgPngDataUrl(u64),
+}
+
+/// Cached backend-encoded representation of a decoded [`ImageBuffer`].
+#[doc(hidden)]
+#[derive(Clone)]
+pub enum EncodedImage {
+  /// Pre-deflated PDF RGB + optional alpha channels and their content hash.
+  PdfRgb {
+    color: Arc<[u8]>,
+    alpha: Option<Arc<[u8]>>,
+    hash: u128,
+  },
+  /// Encoded `data:image/png;base64,...` string for SVG `<image>`.
+  SvgPngDataUrl(Arc<str>),
+}
+
+impl EncodedImage {
+  fn estimated_bytes(&self) -> usize {
+    match self {
+      Self::PdfRgb { color, alpha, .. } => {
+        color.len() + alpha.as_ref().map_or(0, |a| a.len()) + ENTRY_OVERHEAD
+      }
+      Self::SvgPngDataUrl(url) => url.len() + ENTRY_OVERHEAD,
+    }
+  }
+}
+
 kinds! {
   Image(u64) => ImageSource, Images;
   SizedImage((u64, SizedKey)) => Arc<ImageBuffer>, Images;
+  EncodedImage(EncodedImageKey) => Arc<EncodedImage>, Images;
   #[cfg(feature = "svg")]
   Picture(u64) => Arc<SvgPicture>, Other;
   #[cfg(feature = "svg")]
@@ -809,10 +947,10 @@ const HOST_READS_BYTES: usize = size_of::<(HostReadsKey, HostReads)>() + ENTRY_O
 /// An SVG source, the bits of the width and height of a viewport it is laid out at, and whether it
 /// is the content of an `svg` element, which passes the host's `color` in.
 #[cfg(feature = "svg")]
-type HostReadsKey = (u64, u32, u32, bool);
+pub(crate) type HostReadsKey = (u64, u32, u32, bool);
 
 #[cfg(feature = "svg")]
-fn host_reads_key(source: u64, viewport: Size<f32>, svg_element: bool) -> HostReadsKey {
+pub(crate) fn host_reads_key(source: u64, viewport: Size<f32>, svg_element: bool) -> HostReadsKey {
   (
     source,
     viewport.width.to_bits(),

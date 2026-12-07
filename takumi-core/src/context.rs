@@ -1,5 +1,5 @@
 use std::{
-  cell::Cell,
+  cell::{Cell, RefCell},
   collections::HashMap,
   rc::Rc,
   sync::{
@@ -8,6 +8,8 @@ use std::{
   },
 };
 
+use rustc_hash::FxHashMap;
+use skrifa::FontRef;
 use typed_builder::TypedBuilder;
 
 #[cfg(test)]
@@ -23,12 +25,40 @@ use crate::{
   },
   geometry::{ComputedLayout, Point},
   layout::inline::InlineLayoutCache,
-  resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
+  resources::{
+    cache::Cache,
+    font::{FontsSnapshot, RunFace},
+    glyph::{ResolvedGlyph, ResolvedGlyphs},
+    image::ImageSource,
+  },
   style::{
     Affine, AppliedTextDecorations, Color, ComputedStyle, MatchedStyleCache, SizingContext,
     StyleSheet,
   },
 };
+#[cfg(feature = "svg")]
+use crate::{
+  geometry::Size,
+  resources::cache::{HostReadsKey, host_reads_key},
+  svg::HostReads,
+};
+
+#[cfg(feature = "svg-raster")]
+use crate::resources::cache::Kind;
+#[cfg(feature = "svg-raster")]
+use crate::resources::{cache::SizedKey, image::ImageError, image_buffer::ImageBuffer};
+
+/// Hard per-render cap on bytes retained in the sized-image L1 map (also clamped to `cache.max_bytes`).
+#[cfg(feature = "svg-raster")]
+const SIZED_IMAGES_L1_MAX_BYTES: u64 = 16 << 20;
+
+#[cfg(feature = "svg-raster")]
+#[derive(Default)]
+struct SizedImagesL1 {
+  #[allow(clippy::redundant_allocation)]
+  entries: FxHashMap<(u64, SizedKey), Rc<Arc<ImageBuffer>>>,
+  bytes: u64,
+}
 
 /// What every context of one render shares.
 struct RenderShared {
@@ -40,9 +70,25 @@ struct RenderShared {
   font_fallback_map: FontFallbackMap,
   inline_cache: InlineLayoutCache,
   matched_styles: MatchedStyleCache,
+  #[cfg(feature = "svg")]
+  host_reads_l1: RefCell<FxHashMap<HostReadsKey, HostReads>>,
+  #[cfg(feature = "svg-raster")]
+  sized_images_l1: RefCell<SizedImagesL1>,
+  #[cfg(feature = "svg-raster")]
+  sized_image_hits: Cell<u64>,
+  resolved_glyphs_l1: RefCell<FxHashMap<u64, Option<Arc<ResolvedGlyph>>>>,
   time_ms: u64,
   draw_debug_border: bool,
   dither_gradients: bool,
+}
+
+#[cfg(feature = "svg-raster")]
+impl Drop for RenderShared {
+  fn drop(&mut self) {
+    self
+      .cache
+      .record_hits(Kind::Images, self.sized_image_hits.get());
+  }
 }
 
 /// The values a render starts from, collected by [`RenderContext::builder`].
@@ -96,6 +142,13 @@ impl From<RenderContextInit> for RenderContext {
         font_fallback_map: FontFallbackMap::default(),
         inline_cache: InlineLayoutCache::default(),
         matched_styles: MatchedStyleCache::default(),
+        #[cfg(feature = "svg")]
+        host_reads_l1: RefCell::new(FxHashMap::default()),
+        #[cfg(feature = "svg-raster")]
+        sized_images_l1: RefCell::new(SizedImagesL1::default()),
+        #[cfg(feature = "svg-raster")]
+        sized_image_hits: Cell::new(0),
+        resolved_glyphs_l1: RefCell::new(FxHashMap::default()),
         time_ms: init.time_ms,
         draw_debug_border: init.draw_debug_border,
         dither_gradients: init.dither_gradients,
@@ -126,9 +179,23 @@ struct BoxIdentity(BoxId);
 
 impl BoxIdentity {
   fn new() -> Self {
+    const BATCH: u64 = 4096;
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    thread_local! {
+      static RANGE: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    }
 
-    Self(BoxId(NEXT.fetch_add(1, Ordering::Relaxed)))
+    let id = RANGE.with(|range| {
+      let (mut next, mut end) = range.get();
+      if next == end {
+        next = NEXT.fetch_add(BATCH, Ordering::Relaxed);
+        end = next + BATCH;
+      }
+      range.set((next + 1, end));
+      next
+    });
+
+    Self(BoxId(id))
   }
 }
 
@@ -223,6 +290,112 @@ impl RenderContext {
   /// The font snapshot this render draws with.
   pub fn fonts(&self) -> &FontsSnapshot {
     &self.shared.fonts
+  }
+
+  /// Resolves glyphs through this render's L1 cache backed by the shared glyph pool.
+  pub(crate) fn resolve_glyphs_into(
+    &self,
+    resolved: &mut ResolvedGlyphs,
+    face: RunFace<'_>,
+    font_ref: FontRef<'_>,
+    glyph_ids: impl Iterator<Item = u32>,
+  ) {
+    self.shared.cache.glyphs().resolve_into_with_l1(
+      &mut self.shared.resolved_glyphs_l1.borrow_mut(),
+      resolved,
+      face,
+      font_ref,
+      glyph_ids,
+    );
+  }
+
+  /// Render-local L1 lookup backed by [`Cache::host_reads`], avoiding shared cache lock contention
+  /// when the same SVG draws many times in one render.
+  #[cfg(feature = "svg")]
+  pub(crate) fn cached_host_reads(
+    &self,
+    source: u64,
+    viewport: Size<f32>,
+    svg_element: bool,
+  ) -> Option<HostReads> {
+    let key = host_reads_key(source, viewport, svg_element);
+    if let Some(&reads) = self.shared.host_reads_l1.borrow().get(&key) {
+      return Some(reads);
+    }
+
+    let reads = self
+      .shared
+      .cache
+      .host_reads(source, viewport, svg_element)?;
+    self.shared.host_reads_l1.borrow_mut().insert(key, reads);
+    Some(reads)
+  }
+
+  /// Records `reads` in both the shared cache and this render's L1 cache.
+  #[cfg(feature = "svg")]
+  pub(crate) fn keep_cached_host_reads(
+    &self,
+    source: u64,
+    viewport: Size<f32>,
+    svg_element: bool,
+    reads: HostReads,
+  ) {
+    self
+      .shared
+      .cache
+      .keep_host_reads(source, viewport, svg_element, reads);
+    self
+      .shared
+      .host_reads_l1
+      .borrow_mut()
+      .insert(host_reads_key(source, viewport, svg_element), reads);
+  }
+
+  /// Render-local L1 lookup backed by [`Cache::sized`], returning an `Rc<Arc<ImageBuffer>>` so
+  /// repeated draws in one render avoid both shared cache locks and cross-thread `Arc` refcount
+  /// bouncing.
+  #[cfg(feature = "svg-raster")]
+  #[allow(clippy::redundant_allocation)]
+  pub(crate) fn cached_sized_rc(
+    &self,
+    source: Option<u64>,
+    sized: SizedKey,
+    compute: impl FnOnce() -> Result<Arc<ImageBuffer>, ImageError>,
+  ) -> Result<Rc<Arc<ImageBuffer>>, ImageError> {
+    let Some(source_key) = source else {
+      return compute().map(Rc::new);
+    };
+    if !self.shared.cache.keeps(Kind::Images) {
+      return compute().map(Rc::new);
+    }
+
+    let budget = self.shared.cache.max_bytes().min(SIZED_IMAGES_L1_MAX_BYTES);
+    if budget == 0 {
+      return self
+        .shared
+        .cache
+        .sized(Some(source_key), sized, compute)
+        .map(Rc::new);
+    }
+
+    let key = (source_key, sized);
+    if let Some(buffer) = self.shared.sized_images_l1.borrow().entries.get(&key) {
+      self
+        .shared
+        .sized_image_hits
+        .set(self.shared.sized_image_hits.get() + 1);
+      return Ok(Rc::clone(buffer));
+    }
+
+    let buffer = Rc::new(self.shared.cache.sized(Some(source_key), sized, compute)?);
+    let entry_bytes = (buffer.data().len() as u64).max(1);
+    let mut l1 = self.shared.sized_images_l1.borrow_mut();
+    if l1.bytes.saturating_add(entry_bytes) <= budget
+      && l1.entries.insert(key, Rc::clone(&buffer)).is_none()
+    {
+      l1.bytes += entry_bytes;
+    }
+    Ok(buffer)
   }
 
   /// The active time for animation sampling.

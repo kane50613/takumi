@@ -1,15 +1,26 @@
 //! Backend-agnostic decoded-image storage.
 
-use std::array;
+use std::{
+  array,
+  sync::atomic::{AtomicU64, Ordering},
+};
 
 #[cfg(feature = "png")]
 use png::{BitDepth, ColorType, Compression, Encoder, Filter};
 
 use crate::style::math::mul_div_255;
 
+static NEXT_IMAGE_BUFFER_ID: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+fn next_image_buffer_id() -> u64 {
+  NEXT_IMAGE_BUFFER_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// A decoded image as premultiplied, row-major RGBA bytes.
 #[derive(Debug, Clone)]
 pub struct ImageBuffer {
+  id: u64,
   data: Vec<u8>,
   width: u32,
   height: u32,
@@ -18,7 +29,8 @@ pub struct ImageBuffer {
 impl ImageBuffer {
   /// Wraps premultiplied RGBA bytes. Returns `None` if `data.len() != width * height * 4`.
   pub fn from_premultiplied_rgba(data: Vec<u8>, width: u32, height: u32) -> Option<Self> {
-    (data.len() == rgba_len(width, height)?).then_some(Self {
+    (data.len() == rgba_len(width, height)?).then(|| Self {
+      id: next_image_buffer_id(),
       data,
       width,
       height,
@@ -29,6 +41,7 @@ impl ImageBuffer {
   #[cfg(feature = "html")]
   pub(crate) fn empty() -> Self {
     Self {
+      id: next_image_buffer_id(),
       data: Vec::new(),
       width: 0,
       height: 0,
@@ -39,6 +52,7 @@ impl ImageBuffer {
   #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
   pub(crate) fn transparent_pixel() -> Self {
     Self {
+      id: next_image_buffer_id(),
       data: vec![0; 4],
       width: 1,
       height: 1,
@@ -49,6 +63,7 @@ impl ImageBuffer {
   #[cfg(all(test, feature = "png"))]
   pub(crate) fn new(width: u32, height: u32) -> Option<Self> {
     Some(Self {
+      id: next_image_buffer_id(),
       data: vec![0; rgba_len(width, height)?],
       width,
       height,
@@ -74,6 +89,12 @@ impl ImageBuffer {
     self.height
   }
 
+  /// A process-unique identity for this buffer's current pixel contents.
+  #[inline]
+  pub fn id(&self) -> u64 {
+    self.id
+  }
+
   /// The premultiplied RGBA bytes, row-major.
   pub fn data(&self) -> &[u8] {
     &self.data
@@ -81,6 +102,7 @@ impl ImageBuffer {
 
   /// Mutable access to the premultiplied RGBA bytes.
   pub fn data_mut(&mut self) -> &mut [u8] {
+    self.id = next_image_buffer_id();
     &mut self.data
   }
 
@@ -88,9 +110,14 @@ impl ImageBuffer {
   /// `<image>` data URL. Returns `None` if encoding fails.
   #[cfg(feature = "png")]
   pub fn encode_png(&self) -> Option<Vec<u8>> {
-    let mut straight = self.data.clone();
-
-    demultiply_truncating_in_place(&mut straight);
+    let mut owned;
+    let straight: &[u8] = if has_opaque_alpha(&self.data) {
+      &self.data
+    } else {
+      owned = self.data.clone();
+      demultiply_truncating_in_place(&mut owned);
+      &owned
+    };
 
     let mut out = Vec::new();
     let mut encoder = Encoder::new(&mut out, self.width, self.height);
@@ -102,7 +129,7 @@ impl ImageBuffer {
     encoder
       .write_header()
       .ok()?
-      .write_image_data(&straight)
+      .write_image_data(straight)
       .ok()?;
 
     Some(out)
@@ -223,7 +250,8 @@ pub(crate) fn demultiply_truncating_in_place(data: &mut [u8]) {
 const ALPHA_MASK_U128: u128 =
   u128::from_ne_bytes([0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF]);
 
-fn has_opaque_alpha(raw: &[u8]) -> bool {
+/// Whether every pixel in `raw` (4-byte RGBA) has `alpha == 255`.
+pub fn has_opaque_alpha(raw: &[u8]) -> bool {
   let (chunks, remainder) = raw.as_chunks::<16>();
   for chunk in chunks {
     if u128::from_ne_bytes(*chunk) & ALPHA_MASK_U128 != ALPHA_MASK_U128 {

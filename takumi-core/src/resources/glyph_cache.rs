@@ -110,6 +110,21 @@ impl GlyphCache {
     self.store.max_bytes().min(GLYPH_BYTES) / ENTRY_SHARE
   }
 
+  /// Whether the pool keeps glyph and mask entries.
+  pub fn keeps(&self) -> bool {
+    self.store.keeps()
+  }
+
+  /// The byte limit of the shared cache pool backing this glyph cache.
+  pub fn max_bytes(&self) -> u64 {
+    self.store.max_bytes()
+  }
+
+  /// Notes `count` hits served from a render-local L1 glyph or mask cache.
+  pub fn record_hits(&self, count: u64) {
+    self.store.record_hits(count);
+  }
+
   /// The rasterized mask for `key`, rendered once across concurrent misses.
   pub fn glyph_mask(
     &self,
