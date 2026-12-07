@@ -1,4 +1,5 @@
 use std::fs;
+use std::time::{Duration, Instant};
 
 use takumi::prelude::{Length::*, *};
 
@@ -3116,4 +3117,58 @@ fn a_repeat_count_past_u16_repeats_every_track() {
   );
 
   assert_eq!(result.width, 70000.0);
+}
+
+/// The x offset and width of the grid item placed by `placement`, in a `template` column grid.
+fn grid_item_columns(template: &str, placement: &str) -> (f32, f32) {
+  let result = measure_with_css(
+    Node::container([Node::container([]).with_class_name("item")]).with_class_name("grid"),
+    &format!(
+      ".grid {{ display: grid; width: 400px; grid-template-columns: {template}; grid-template-rows: 10px }} \
+       .item {{ grid-column: {placement} }}"
+    ),
+  );
+  let item = &result.children[0];
+
+  (item.transform[4], item.width)
+}
+
+#[test]
+fn named_lines_inside_an_integer_repeat_resolve_by_their_index() {
+  let template = "repeat(5, [a] 10px [b])";
+
+  assert_eq!(grid_item_columns(template, "b 3"), (30.0, 10.0));
+  assert_eq!(grid_item_columns(template, "b -2"), (40.0, 10.0));
+  assert_eq!(grid_item_columns(template, "a 2 / span b 2"), (10.0, 20.0));
+  assert_eq!(grid_item_columns(template, "1 / span b 5"), (0.0, 50.0));
+  assert_eq!(grid_item_columns(template, "span a 3 / 5"), (10.0, 30.0));
+}
+
+#[test]
+fn track_names_inside_an_integer_repeat_resolve_by_their_index() {
+  let template = "repeat(3, [x] 10px [m] 20px [y])";
+
+  assert_eq!(grid_item_columns(template, "y 2"), (60.0, 10.0));
+  assert_eq!(grid_item_columns(template, "m -1"), (70.0, 20.0));
+  assert_eq!(grid_item_columns(template, "x 3 / y 3"), (60.0, 30.0));
+}
+
+#[test]
+fn a_subgrid_repeating_line_names_ten_million_times_lays_out_quickly() {
+  // Warms the font context, whose first load is not the layout under test.
+  measure_with_css(Node::container([]), "");
+
+  let started = Instant::now();
+  let result = measure_with_css(
+    Node::container([
+      Node::container([Node::container([]).with_class_name("item")]).with_class_name("subgrid"),
+    ])
+    .with_class_name("grid"),
+    ".grid { display: grid; width: 100px; grid-template-rows: 10px 10px } \
+     .subgrid { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid repeat(10000000, [a b c d e f]) } \
+     .item { grid-row: c 2 }",
+  );
+
+  assert!(started.elapsed() < Duration::from_millis(200));
+  assert_eq!(result.children.len(), 1);
 }

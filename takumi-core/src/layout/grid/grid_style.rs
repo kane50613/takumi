@@ -7,6 +7,8 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
+use std::ops::RangeInclusive;
+
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -417,7 +419,130 @@ impl GridTrackList {
 }
 
 /// Blink's `NamedGridLinesMap`: each line name's line indices.
-pub(crate) type NamedGridLinesMap = FxHashMap<String, Vec<usize>>;
+pub(crate) type NamedGridLinesMap = FxHashMap<String, LinePositions>;
+
+/// `count` line indices `first`, `first + stride`, and so on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LineRun {
+  first: usize,
+  stride: usize,
+  count: usize,
+}
+
+impl LineRun {
+  fn last(self) -> usize {
+    self.first + self.stride * (self.count - 1)
+  }
+
+  fn contains(self, line: usize) -> bool {
+    line >= self.first
+      && (line - self.first).is_multiple_of(self.stride)
+      && (line - self.first) / self.stride < self.count
+  }
+
+  /// The run's lines in `lines`, each moved by `shift`.
+  fn clip(self, lines: RangeInclusive<usize>, shift: impl Fn(usize) -> usize) -> Option<Self> {
+    let skipped = lines
+      .start()
+      .saturating_sub(self.first)
+      .div_ceil(self.stride);
+    let kept_end = lines.end().checked_sub(self.first)? / self.stride + 1;
+    let count = kept_end
+      .min(self.count)
+      .checked_sub(skipped)
+      .filter(|&count| count > 0)?;
+    let first = self.first + skipped * self.stride;
+    let last = first + (count - 1) * self.stride;
+
+    Some(Self {
+      first: shift(first).min(shift(last)),
+      stride: self.stride,
+      count,
+    })
+  }
+}
+
+/// One name's line indices, an integer repeat's lines kept as one arithmetic run per name in the
+/// repeated set instead of one entry per repetition.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LinePositions(Vec<LineRun>);
+
+impl LinePositions {
+  pub(crate) fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
+
+  pub(crate) fn contains(&self, line: usize) -> bool {
+    self.0.iter().any(|run| run.contains(line))
+  }
+
+  /// The lowest line index, 0 when there is none.
+  pub(crate) fn first(&self) -> usize {
+    self.0.iter().map(|run| run.first).min().unwrap_or(0)
+  }
+
+  pub(crate) fn iter(&self) -> impl Iterator<Item = usize> {
+    self
+      .0
+      .iter()
+      .flat_map(|run| (0..run.count).map(move |index| run.first + index * run.stride))
+  }
+
+  pub(crate) fn push(&mut self, line: usize) {
+    self.push_run(line, 1, 1);
+  }
+
+  /// Adds `count` lines from `first`, `stride` apart.
+  pub(crate) fn push_run(&mut self, first: usize, stride: usize, count: usize) {
+    if count == 0 {
+      return;
+    }
+    if let Some(last) = self.0.last_mut()
+      && first > last.last()
+      && (last.count == 1 || first - last.last() == last.stride)
+      && (count == 1 || stride == first - last.last())
+    {
+      last.stride = first - last.last();
+      last.count += count;
+      return;
+    }
+    self.0.push(LineRun {
+      first,
+      stride,
+      count,
+    });
+  }
+
+  /// The lines in `lines`, each moved by `shift` (which may reverse their order).
+  pub(crate) fn clip(
+    &self,
+    lines: RangeInclusive<usize>,
+    shift: impl Fn(usize) -> usize + Copy,
+  ) -> Self {
+    Self(
+      self
+        .0
+        .iter()
+        .filter_map(|run| run.clip(lines.clone(), shift))
+        .collect(),
+    )
+  }
+
+  pub(crate) fn append(&mut self, other: &Self) {
+    self.0.extend_from_slice(&other.0);
+  }
+}
+
+impl FromIterator<usize> for LinePositions {
+  fn from_iter<I: IntoIterator<Item = usize>>(lines: I) -> Self {
+    let mut positions = Self::default();
+
+    for line in lines {
+      positions.push(line);
+    }
+    positions
+  }
+}
 
 /// Blink's `ComputedGridTrackList`: a track list with its line names.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -444,9 +569,7 @@ impl ComputedGridTrackList {
     };
     let mut current_named_grid_line = 0;
     let add_names = |map: &mut NamedGridLinesMap, names: &[String], line: usize| {
-      for name in names {
-        map.entry(name.clone()).or_default().push(line);
-      }
+      add_repeated_names(map, names, line, 1, 1);
     };
 
     for component in components {
@@ -475,13 +598,17 @@ impl ComputedGridTrackList {
         GridTemplateComponent::NameRepeat(GridRepetitionCount::Count(repetitions), line_names) => {
           let repetitions = clamp_repetitions(*repetitions, line_names.len());
 
-          for _ in 0..repetitions {
-            for names in line_names {
-              add_names(&mut list.named_grid_lines, names, current_named_grid_line);
-              current_named_grid_line += 1;
-              list.track_list.non_auto_repeat_line_count += 1;
-            }
+          for (index, names) in line_names.iter().enumerate() {
+            add_repeated_names(
+              &mut list.named_grid_lines,
+              names,
+              current_named_grid_line + index,
+              line_names.len(),
+              repetitions,
+            );
           }
+          current_named_grid_line += repetitions * line_names.len();
+          list.track_list.non_auto_repeat_line_count += repetitions * line_names.len();
           list.track_list.add_repeater_of_lines(
             &[],
             RepeatType::Integer,
@@ -524,23 +651,25 @@ impl ComputedGridTrackList {
         GridTemplateComponent::Repeat(GridRepetitionCount::Count(repetitions), tracks) => {
           let repetitions = clamp_repetitions(*repetitions, tracks.len());
 
-          for _ in 0..repetitions {
-            for track in tracks {
-              add_names(
-                &mut list.named_grid_lines,
-                &track.names,
-                current_named_grid_line,
-              );
-              current_named_grid_line += 1;
-            }
-            if let Some(end_names) = tracks.last().and_then(|track| track.end_names.as_deref()) {
-              add_names(
-                &mut list.named_grid_lines,
-                end_names,
-                current_named_grid_line,
-              );
-            }
+          for (index, track) in tracks.iter().enumerate() {
+            add_repeated_names(
+              &mut list.named_grid_lines,
+              &track.names,
+              current_named_grid_line + index,
+              tracks.len(),
+              repetitions,
+            );
           }
+          if let Some(end_names) = tracks.last().and_then(|track| track.end_names.as_deref()) {
+            add_repeated_names(
+              &mut list.named_grid_lines,
+              end_names,
+              current_named_grid_line + tracks.len(),
+              tracks.len(),
+              repetitions,
+            );
+          }
+          current_named_grid_line += repetitions * tracks.len();
 
           let track_sizes: Vec<_> = tracks
             .iter()
@@ -555,6 +684,22 @@ impl ComputedGridTrackList {
     }
 
     list
+  }
+}
+
+/// Adds each of `names` at `repetitions` lines from `first`, `stride` apart.
+fn add_repeated_names(
+  map: &mut NamedGridLinesMap,
+  names: &[String],
+  first: usize,
+  stride: usize,
+  repetitions: usize,
+) {
+  for name in names {
+    map
+      .entry(name.clone())
+      .or_default()
+      .push_run(first, stride, repetitions);
   }
 }
 
@@ -640,9 +785,6 @@ impl GridTemplateAreas {
         .entry(format!("{name}-end"))
         .or_default()
         .push(span.end_line());
-    }
-    for lines in named_grid_lines.values_mut() {
-      lines.sort_unstable();
     }
     named_grid_lines
   }
@@ -774,5 +916,32 @@ impl GridStyle {
       GridTrackSizingDirection::ForColumns => &self.auto_columns,
       GridTrackSizingDirection::ForRows => &self.auto_rows,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::LinePositions;
+
+  #[test]
+  fn a_repeated_name_is_one_run() {
+    let mut positions = LinePositions::default();
+
+    positions.push_run(3, 6, 10_000_000);
+    positions.push_run(4, 6, 10_000_000);
+
+    assert_eq!(positions.0.len(), 2);
+    assert!(positions.contains(3 + 6 * 9_999_999));
+    assert!(!positions.contains(3 + 6 * 10_000_000));
+    assert!(!positions.contains(5));
+    assert_eq!(positions.first(), 3);
+  }
+
+  #[test]
+  fn consecutive_lines_join_into_one_run() {
+    let positions: LinePositions = [2, 4, 6, 8].into_iter().collect();
+
+    assert_eq!(positions.0.len(), 1);
+    assert_eq!(positions.iter().collect::<Vec<_>>(), [2, 4, 6, 8]);
   }
 }
