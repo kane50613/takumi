@@ -2161,3 +2161,21 @@ fn test_min_and_max_breakpoints_stack() {
   assert!(!at(500, "sm:max-md:flex"));
   assert!(!at(800, "sm:max-md:flex"));
 }
+
+/// A breakpoint's `em` resolves in CSS px, as the media query it compiles to does, so `40em` is
+/// 640 CSS px at any device pixel ratio.
+#[test]
+fn an_em_breakpoint_resolves_in_css_px() {
+  let mut viewport = Viewport::new((1000, 300));
+
+  viewport.device_pixel_ratio = 2.0;
+
+  let matches = |token: &str| {
+    Breakpoint::parse(token)
+      .is_some_and(|breakpoint| breakpoint.matches(viewport, &Default::default()))
+  };
+
+  assert!(!matches("min-[40em]"));
+  assert!(matches("max-[40em]"));
+  assert!(matches("min-[20em]"));
+}
