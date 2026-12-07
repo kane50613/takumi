@@ -69,7 +69,6 @@ impl Pixmap {
     &mut self.data
   }
 
-  #[cfg(feature = "svg")]
   pub(crate) fn pixels(&self) -> &[[u8; 4]] {
     self.data.as_chunks().0
   }

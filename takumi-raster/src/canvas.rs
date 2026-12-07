@@ -26,7 +26,8 @@ pub(crate) use gradient::try_overlay_gradient_tile;
 use mask::MaskStackEntry;
 pub(crate) use mask::{
   CanvasViewport, MaskView, NodeMask, PlacedMask, alpha_mask, attenuate_alpha_by_mask, cull_bounds,
-  intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask, union_alpha_masks,
+  intersect_alpha_masks, render_aliased_mask, render_cached_mask, render_mask, render_rect_mask,
+  union_alpha_masks,
 };
 pub(crate) use paint_source::{
   BilinearAxis, BilinearColumns, PaintSource, RowScratch, RowSource, interpolate,
@@ -513,6 +514,24 @@ impl Canvas {
     self.recycle_offscreen(isolated_image);
   }
 
+  /// Composites a freshly filtered pixmap at `offset` (relative to `self.origin`) through the
+  /// canvas's current constraint mask stack, in `BlendMode::Normal` at full opacity.
+  pub(crate) fn composite_filtered_pixmap(&mut self, mut filtered: Pixmap, offset: Point<i32>) {
+    self.clip_layer(&mut filtered, offset);
+    blit_paint_source_translation_inner(
+      &mut self.image.as_mut(),
+      PaintSource::Pixmap(filtered.as_ref()),
+      Point {
+        x: offset.x as f32,
+        y: offset.y as f32,
+      },
+      BlendMode::Normal,
+      None,
+      self.is_clear,
+    );
+    self.is_clear = false;
+  }
+
   /// Keeps only what the current clips let through of a layer placed at `offset`, as Skia's
   /// `restore` draws a layer through the clip it was saved in.
   fn clip_layer(&self, layer: &mut Pixmap, offset: Point<i32>) {
@@ -582,6 +601,10 @@ impl Canvas {
     }
 
     Bitmap::from_raw(width, height, data).ok_or_else(dimension_mismatch)
+  }
+
+  pub(crate) fn image_ref(&self) -> PixmapRef<'_> {
+    self.image.as_ref()
   }
 
   pub(crate) fn with_pixmap<R>(&mut self, f: impl FnOnce(&mut Pixmap) -> R) -> R {

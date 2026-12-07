@@ -58,8 +58,8 @@ impl Simd {
 pub(crate) use baseline::{
   attenuate_bytes, blend_masked_over_run, blend_repeated_premultiplied, composite_over_clear_row,
   composite_over_row, composite_scaled_over_row, constant_clipped_run_over, constant_run_over,
-  extract_alpha_channel, intersect_bytes, intersect_bytes_into, linear_lut_indices,
-  scale_pixels_by_alphas, union_bytes,
+  extract_alpha_channel, extract_scaled_alpha_channel, intersect_bytes, intersect_bytes_into,
+  linear_lut_indices, scale_pixels_by_alphas, union_bytes,
 };
 
 #[cfg(any(not(all(target_arch = "aarch64", target_endian = "little")), test))]
@@ -252,6 +252,13 @@ pub(crate) mod scalar {
   pub(crate) fn extract_alpha_channel(rgba: &[u8], out: &mut [u8]) {
     for (dst, pixel) in out.iter_mut().zip(rgba.as_chunks::<4>().0) {
       *dst = pixel[3];
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn extract_scaled_alpha_channel(rgba: &[u8], alpha: u8, out: &mut [u8]) {
+    for (dst, pixel) in out.iter_mut().zip(rgba.as_chunks::<4>().0) {
+      *dst = mul_div_255(alpha, pixel[3]);
     }
   }
 }
@@ -799,6 +806,21 @@ pub(crate) mod neon {
     scalar::extract_alpha_channel(rgba_tail, out_tail);
   }
 
+  pub(crate) fn extract_scaled_alpha_channel(rgba: &[u8], alpha: u8, out: &mut [u8]) {
+    let (rgba_64, rgba_tail) = rgba.as_chunks::<64>();
+    let (out_16, out_tail) = out.as_chunks_mut::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 64 / 16 bytes.
+    unsafe {
+      let v_alpha = vdupq_n_u8(alpha);
+      for (dst, src) in out_16.iter_mut().zip(rgba_64) {
+        let channels = vld4q_u8(src.as_ptr());
+        vst1q_u8(dst.as_mut_ptr(), mul_div_255_u8x16(channels.3, v_alpha));
+      }
+    }
+    scalar::extract_scaled_alpha_channel(rgba_tail, alpha, out_tail);
+  }
+
   /// Bit-exact NEON demultiplication: for every `c in 0..=255` and `a in 1..=254`,
   /// `0.5 ULP((c * 255) / a) <= (1 / 256) / a << 1 / (2 * a)` and exact half-integers
   /// `(2k + 1) / 2` with `2k + 1 <= 130051 < 2^24` are exact in IEEE 754 `f32`, so
@@ -931,8 +953,8 @@ pub(crate) mod simd128 {
   pub(crate) use scalar::{
     attenuate_bytes, blend_masked_over_run, blend_repeated_premultiplied, composite_over_clear_row,
     composite_over_row, composite_scaled_over_row, constant_clipped_run_over, constant_run_over,
-    extract_alpha_channel, intersect_bytes, intersect_bytes_into, scale_pixels_by_alphas,
-    union_bytes,
+    extract_alpha_channel, extract_scaled_alpha_channel, intersect_bytes, intersect_bytes_into,
+    scale_pixels_by_alphas, union_bytes,
   };
 }
 
@@ -998,8 +1020,8 @@ pub(crate) mod sse2 {
   pub(crate) use scalar::{
     attenuate_bytes, blend_masked_over_run, blend_repeated_premultiplied, composite_over_clear_row,
     composite_over_row, composite_scaled_over_row, constant_clipped_run_over, constant_run_over,
-    extract_alpha_channel, intersect_bytes, intersect_bytes_into, scale_pixels_by_alphas,
-    union_bytes,
+    extract_alpha_channel, extract_scaled_alpha_channel, intersect_bytes, intersect_bytes_into,
+    scale_pixels_by_alphas, union_bytes,
   };
 }
 
@@ -1237,6 +1259,17 @@ mod tests {
       scalar::extract_alpha_channel(&rgba, &mut expected_a);
       baseline::extract_alpha_channel(&rgba, &mut actual_a);
       assert_eq!(actual_a, expected_a, "extract_alpha_channel count={count}");
+
+      for scale in [0u8, 1, 128, 254, 255] {
+        let mut expected_sa = vec![0u8; count];
+        let mut actual_sa = vec![0u8; count];
+        scalar::extract_scaled_alpha_channel(&rgba, scale, &mut expected_sa);
+        baseline::extract_scaled_alpha_channel(&rgba, scale, &mut actual_sa);
+        assert_eq!(
+          actual_sa, expected_sa,
+          "extract_scaled_alpha_channel count={count} scale={scale}"
+        );
+      }
     }
   }
 

@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 
 use super::{BYTE_TO_FLOAT, ColorSpace};
 use crate::blend::unorm_to_byte;
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 use takumi_core::{
   filter::ColorMatrixChain,
   style::{Color, TransferTable},
@@ -61,6 +63,23 @@ impl ColorFilters {
 
     // Transparent pixels all map alike, and a layer is mostly transparent.
     let transparent = self.run([0; 4]);
+
+    #[cfg(feature = "rayon")]
+    if pixels.len() >= 65_536 {
+      pixels
+        .par_chunks_mut(16_384)
+        .for_each_init(Lanes::default, |lanes, band| {
+          for chunk in band.chunks_mut(CHUNK) {
+            if chunk.iter().all(|pixel| *pixel == [0; 4]) {
+              chunk.fill(transparent);
+              continue;
+            }
+            self.run_chunk(lanes, chunk);
+          }
+        });
+      return;
+    }
+
     let mut lanes = Lanes::default();
 
     for chunk in pixels.chunks_mut(CHUNK) {
@@ -176,19 +195,23 @@ impl ColorFilter {
       &mut alpha[..len],
     );
 
-    for (((red, green), blue), alpha) in red
-      .iter_mut()
-      .zip(green.iter_mut())
-      .zip(blue.iter_mut())
-      .zip(alpha.iter())
-    {
-      let scale = if *alpha > 0.0 { 1.0 / *alpha } else { 0.0 };
+    let all_opaque = alpha.iter().all(|&a| a == 1.0);
+    if !all_opaque {
+      for (((red, green), blue), alpha) in red
+        .iter_mut()
+        .zip(green.iter_mut())
+        .zip(blue.iter_mut())
+        .zip(alpha.iter())
+      {
+        let scale = if *alpha > 0.0 { 1.0 / *alpha } else { 0.0 };
 
-      *red *= scale;
-      *green *= scale;
-      *blue *= scale;
+        *red *= scale;
+        *green *= scale;
+        *blue *= scale;
+      }
     }
 
+    let mut alpha_untouched = all_opaque;
     match self {
       Self::Space(space) => {
         let curve = match space {
@@ -203,10 +226,8 @@ impl ColorFilter {
         }
       }
       Self::Matrix(chain) => {
-        for index in 0..len {
-          [red[index], green[index], blue[index], alpha[index]] =
-            chain.apply([red[index], green[index], blue[index], alpha[index]]);
-        }
+        chain.apply_soa(red, green, blue, alpha);
+        alpha_untouched &= chain.preserves_alpha();
       }
       Self::Table(tables) => {
         for (channel, table) in [&mut *red, &mut *green, &mut *blue, &mut *alpha]
@@ -219,18 +240,21 @@ impl ColorFilter {
             }
           }
         }
+        alpha_untouched &= tables[3].is_none();
       }
     }
 
-    for (((red, green), blue), alpha) in red
-      .iter_mut()
-      .zip(green.iter_mut())
-      .zip(blue.iter_mut())
-      .zip(alpha.iter())
-    {
-      *red *= *alpha;
-      *green *= *alpha;
-      *blue *= *alpha;
+    if !alpha_untouched {
+      for (((red, green), blue), alpha) in red
+        .iter_mut()
+        .zip(green.iter_mut())
+        .zip(blue.iter_mut())
+        .zip(alpha.iter())
+      {
+        *red *= *alpha;
+        *green *= *alpha;
+        *blue *= *alpha;
+      }
     }
   }
 }
