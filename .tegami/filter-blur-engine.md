@@ -30,13 +30,6 @@ Blurs with a deviation past 135 px match Chrome too. A filter's blur now reaches
 + }
 ```
 
-Two more items are gone:
+`Error::InvalidRgbaBufferLength` and `Error::InvalidAlphaBufferLength` are gone too, since nothing returns them.
 
-- `Error::InvalidRgbaBufferLength` and `Error::InvalidAlphaBufferLength`, since nothing returns them.
-- The `rayon` feature of `takumi-core`, since the blur no longer runs on threads. The `rayon` feature of `takumi-raster` or `takumi` still parallelizes their other work, but not blur.
-
-```diff
- [dependencies]
--takumi-core = { version = "0.39", features = ["rayon"] }
-+takumi-core = "0.40"
-```
+The `rayon` feature no longer runs blurs on threads. It still parallelizes the rest of its work.
