@@ -229,7 +229,7 @@ impl BoxOutline {
       return Some(Self::FocusRing {
         ring,
         size,
-        radius: ring.fitted_radius(context, size),
+        radius: ring.fitted_radius(BorderProperties::resolve_radius_part(context, size), size),
       });
     }
 
@@ -321,15 +321,15 @@ impl FocusRing {
     })
   }
 
-  /// The element's corner radii fitted to its border box of `size`, as Blink's
+  /// The corner radii `radius` fitted to a border box of `size`, as Blink's
   /// `PixelSnappedContouredBorder` constrains them: a `square` corner keeps its radius.
   pub(crate) fn fitted_radius(
     &self,
-    context: &RenderContext,
+    radius: Sides<SpacePair<f32>>,
     size: Size<f32>,
   ) -> Sides<SpacePair<f32>> {
     BorderProperties {
-      radius: BorderProperties::resolve_radius_part(context, size),
+      radius,
       shape: Sides(self.shape.0.map(|shape| {
         if shape.is_degenerate() {
           Superellipse::ROUND

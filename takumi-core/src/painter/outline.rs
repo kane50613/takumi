@@ -281,9 +281,19 @@ impl ElementOutlineRects {
     let outline = self.outline();
 
     if let Some(ring) = outline.focus_ring {
-      return ring.paint(
-        &self.snapped_rects(),
+      let rects = self.snapped_rects();
+      let [left, top, right, bottom] = rects[0];
+      let radius = ring.fitted_radius(
         self.radius(),
+        Size {
+          width: right - left,
+          height: bottom - top,
+        },
+      );
+
+      return ring.paint(
+        &rects,
+        radius,
         Affine::translation(origin.x, origin.y),
         device,
       );
