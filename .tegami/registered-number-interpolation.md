@@ -12,7 +12,7 @@ A registered `<number>`, `<integer>`, `<percentage>` or `<angle>` custom propert
 + --i: -2
 ```
 
-These values now keep double precision, so an easing that overshoots past the float range gives a number instead of `inf`. They also compute and serialize as in Chrome:
+These values now keep double precision, so an easing that overshoots past the float range gives a number instead of `inf`. The element still reads the sample capped at the float range, because the cascade parses it again as a literal, where Chrome keeps the 6e+38 it interpolates. They also compute and serialize as in Chrome:
 
 - A large number serializes in exponent form, so `1e20` computes to `1e+20` instead of `100000000000000000000`.
 - An `<integer>` written as a literal stays an integer, and one computed from a math function serializes as a number, so `calc(3000000)` computes to `3e+06`.
@@ -22,5 +22,5 @@ These values now keep double precision, so an easing that overshoots past the fl
 ```diff
   /* --n from 0 to 3e38, sampled where the easing reaches 2 */
 - --n: inf
-+ --n: 6e+38
++ --n: 3.40282e+38
 ```
