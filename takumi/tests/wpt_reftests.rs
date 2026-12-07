@@ -55,7 +55,7 @@ use takumi_core::{
   viewport::MediaTarget,
 };
 use test_utils::{CONTEXT, matches_fragments};
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::Xxh3Default;
 
 /// The WPT harness's viewport.
 const VIEWPORT: (u32, u32) = (800, 600);
@@ -1384,7 +1384,7 @@ impl Page {
 impl Rendering {
   /// A digest of its page sizes and pixels, equal for renderings exactly alike.
   fn digest(&self) -> u128 {
-    let mut hasher = Xxh3::new();
+    let mut hasher = Xxh3Default::new();
 
     hasher.update(&self.pages.len().to_le_bytes());
 
