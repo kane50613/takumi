@@ -411,8 +411,7 @@ fn rect_parts(rect: UnitRect) -> (Point<f32>, Size<f32>) {
 #[derive(Default)]
 pub(crate) struct InlineContentOutline {
   /// The rects the block's `AddOutlineRectsForCursor` adds, in border-box space: its text items and
-  /// the fragments of its inline boxes with a layer of their own. A rect that continues the one
-  /// before it on its line joins it, which leaves their union as it was.
+  /// the fragments of its inline boxes with a layer of their own.
   pub(crate) rects: Vec<UnitRect>,
   /// The boxes it reaches through `LayoutInline::AddOutlineRectsForNormalChildren`; the fragment
   /// items reach the rest.
@@ -430,7 +429,7 @@ impl InlineContentOutline {
       OutlinePath::Fragments,
       &mut |item, path| match item {
         OutlineItem::Text(at, size) | OutlineItem::Layer(at, size) => {
-          outline.push(UnitRect::nearest(at, size));
+          outline.rects.push(UnitRect::nearest(at, size));
         }
         OutlineItem::Children(_) => {}
         OutlineItem::Box { id, .. } => {
@@ -443,18 +442,6 @@ impl InlineContentOutline {
     outline.rects.shrink_to_fit();
     outline.children_boxes.shrink_to_fit();
     outline
-  }
-
-  fn push(&mut self, rect: UnitRect) {
-    if let Some(last) = self.rects.last_mut()
-      && last.y() == rect.y()
-      && last.height() == rect.height()
-      && last.right() == rect.x()
-    {
-      last.size.width += rect.width();
-      return;
-    }
-    self.rects.push(rect);
   }
 }
 
