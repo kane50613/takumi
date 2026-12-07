@@ -9,15 +9,17 @@ use typed_builder::TypedBuilder;
 use crate::style::{
   FromCss, FromCssStr, LinearEasing, MakeComputed, MathExpr, NonNegative, ParseMode, ParseResult,
   SizingContext, ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function,
-  math_expression::ValueRange, math_functions::clamp_to_f32, next_is_comma, parse_nested_block,
-  parse_time, tw::TailwindPropertyParser, unexpected_token,
+  math_expression::ValueRange, math_functions::clamp_to_f32, next_is_comma, number::NumericLiteral,
+  parse_nested_block, parse_time, tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// A CSS `<time>` of an animation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnimationTime {
-  /// A time in milliseconds.
+  /// A time written in milliseconds.
   Milliseconds(f32),
+  /// A time written in seconds.
+  Seconds(f32),
   /// A math function, which computes against the element's lengths.
   Math(MathExpr),
 }
@@ -38,6 +40,7 @@ impl AnimationTime {
   pub(crate) fn milliseconds(&self, sizing: &SizingContext) -> f32 {
     match self {
       Self::Milliseconds(milliseconds) => *milliseconds,
+      Self::Seconds(seconds) => clamp_to_f32(f64::from(*seconds) * 1000.0),
       Self::Math(expr) => {
         clamp_to_f32(expr.compute_canonical(Some(sizing)).unwrap_or(0.0) * 1000.0)
       }
@@ -49,7 +52,7 @@ impl NonNegative for AnimationTime {
   fn non_negative(self) -> Option<Self> {
     match self {
       Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
-      Self::Milliseconds(milliseconds) if milliseconds < 0.0 => None,
+      Self::Milliseconds(value) | Self::Seconds(value) if value < 0.0 => None,
       time => Some(time),
     }
   }
@@ -57,7 +60,7 @@ impl NonNegative for AnimationTime {
   fn clamp_interpolated(&mut self) {
     match self {
       Self::Math(expr) => *expr = expr.clone().in_range(ValueRange::NonNegative),
-      Self::Milliseconds(milliseconds) => *milliseconds = milliseconds.max(0.0),
+      Self::Milliseconds(value) | Self::Seconds(value) => *value = value.max(0.0),
     }
   }
 }
@@ -77,8 +80,8 @@ impl<'i> FromCss<'i> for AnimationTime {
 
     match token {
       Token::Dimension { value, unit, .. } => match_ignore_ascii_case! {unit.as_ref(),
-        "ms" => Ok(Self::from_milliseconds(*value)),
-        "s" => Ok(Self::from_milliseconds(*value * 1000.0)),
+        "ms" => Ok(Self::Milliseconds(*value)),
+        "s" => Ok(Self::Seconds(*value)),
         _ => Err(unexpected_token!(token)),
       },
       Token::Function(name) if is_math_function(name) => {
@@ -451,28 +454,28 @@ impl TailwindPropertyParser for Animations {
     match_ignore_ascii_case! {token,
       "none" => Some(Box::from([Animation::default()])),
       "spin" => Some(Box::from([Animation {
-        duration: AnimationTime::from_milliseconds(1000.0),
+        duration: AnimationTime::Seconds(1.0),
         timing_function: AnimationTimingFunction::Linear,
         iteration_count: AnimationIterationCount::Infinite,
         name: Some("spin".to_string()),
         ..Animation::default()
       }])),
       "ping" => Some(Box::from([Animation {
-        duration: AnimationTime::from_milliseconds(1000.0),
+        duration: AnimationTime::Seconds(1.0),
         timing_function: AnimationTimingFunction::CubicBezier(0.0, 0.0, 0.2, 1.0),
         iteration_count: AnimationIterationCount::Infinite,
         name: Some("ping".to_string()),
         ..Animation::default()
       }])),
       "pulse" => Some(Box::from([Animation {
-        duration: AnimationTime::from_milliseconds(2000.0),
+        duration: AnimationTime::Seconds(2.0),
         timing_function: AnimationTimingFunction::CubicBezier(0.4, 0.0, 0.6, 1.0),
         iteration_count: AnimationIterationCount::Infinite,
         name: Some("pulse".to_string()),
         ..Animation::default()
       }])),
       "bounce" => Some(Box::from([Animation {
-        duration: AnimationTime::from_milliseconds(1000.0),
+        duration: AnimationTime::Seconds(1.0),
         iteration_count: AnimationIterationCount::Infinite,
         name: Some("bounce".to_string()),
         ..Animation::default()
@@ -650,7 +653,15 @@ impl AnimationTimingFunction {
 impl ToCss for AnimationTime {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     match self {
-      Self::Milliseconds(milliseconds) => write!(dest, "{milliseconds}ms"),
+      // Blink's `CSSNumericLiteralValue`, which keeps the unit the author wrote.
+      Self::Milliseconds(milliseconds) => {
+        write!(
+          dest,
+          "{}",
+          NumericLiteral::new(f64::from(*milliseconds), "ms")
+        )
+      }
+      Self::Seconds(seconds) => write!(dest, "{}", NumericLiteral::new(f64::from(*seconds), "s")),
       Self::Math(expr) => expr.to_css(dest),
     }
   }
@@ -736,7 +747,7 @@ mod tests {
   use std::assert_matches;
 
   use super::*;
-  use crate::style::PropertySyntax;
+  use crate::{style::PropertySyntax, viewport::Viewport};
 
   /// Blink's `ConsumeTime` rejects a unitless `0`, which Chrome reads as the iteration count in
   /// the `animation` shorthand. `CSS.registerProperty` throws for it as a `<time>` initial value.
@@ -767,7 +778,37 @@ mod tests {
     );
     assert_eq!(
       AnimationTime::from_css_str("2s"),
-      Ok(AnimationTime::from_milliseconds(2000.0))
+      Ok(AnimationTime::Seconds(2.0))
+    );
+  }
+
+  /// Chrome serializes a specified literal time in the unit it was written in, as Blink's
+  /// `CSSNumericLiteralValue` keeps it: `animation-duration: 1.5s` reads back as `1.5s`.
+  #[test]
+  fn a_time_keeps_its_unit() {
+    for (source, specified) in [
+      ("1.5s", "1.5s"),
+      ("1500ms", "1500ms"),
+      ("0s", "0s"),
+      ("0.1234567s", "0.123457s"),
+      ("1e7ms", "1e+07ms"),
+      ("-0s", "0s"),
+    ] {
+      assert_eq!(
+        AnimationTime::from_css_str(source).map(|time| time.to_css_string()),
+        Ok(specified.to_owned()),
+        "{source}"
+      );
+    }
+    assert_eq!(
+      AnimationTime::from_css_str("1.5s").map(|time| {
+        time.milliseconds(
+          &SizingContext::builder()
+            .viewport(Viewport::new((100, 100)))
+            .build(),
+        )
+      }),
+      Ok(1500.0)
     );
   }
 
@@ -901,7 +942,7 @@ mod tests {
     assert_eq!(
       Animations::from_css_str("fade 1s steps(4, jump-none)"),
       Ok(Box::from([Animation {
-        duration: AnimationTime::from_milliseconds(1000.0),
+        duration: AnimationTime::Seconds(1.0),
         timing_function: AnimationTimingFunction::Steps(4, StepPosition::JumpNone),
         name: Some("fade".to_string()),
         ..Animation::default()
@@ -944,7 +985,7 @@ mod tests {
     assert_eq!(
       Animations::from_css_str("fade 1s ease-in 200ms 2 alternate both paused"),
       Ok(Box::from([Animation {
-        duration: AnimationTime::from_milliseconds(1000.0),
+        duration: AnimationTime::Seconds(1.0),
         delay: AnimationTime::from_milliseconds(200.0),
         timing_function: AnimationTimingFunction::EaseIn,
         iteration_count: AnimationIterationCount::Number(2.0),
@@ -961,7 +1002,7 @@ mod tests {
     assert_eq!(
       Animations::from_css_str("\"fade\" 1s linear"),
       Ok(Box::from([Animation {
-        duration: AnimationTime::from_milliseconds(1000.0),
+        duration: AnimationTime::Seconds(1.0),
         timing_function: AnimationTimingFunction::Linear,
         name: Some("fade".to_string()),
         ..Animation::default()
@@ -975,13 +1016,13 @@ mod tests {
       Animations::from_css_str("fade 1s linear, 2s slide"),
       Ok(Box::from([
         Animation {
-          duration: AnimationTime::from_milliseconds(1000.0),
+          duration: AnimationTime::Seconds(1.0),
           timing_function: AnimationTimingFunction::Linear,
           name: Some("fade".to_string()),
           ..Animation::default()
         },
         Animation {
-          duration: AnimationTime::from_milliseconds(2000.0),
+          duration: AnimationTime::Seconds(2.0),
           name: Some("slide".to_string()),
           ..Animation::default()
         },

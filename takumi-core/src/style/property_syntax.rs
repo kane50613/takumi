@@ -406,6 +406,7 @@ impl DataType {
         AnimationTime::Milliseconds(milliseconds) => {
           Some(Item::Time(f64::from(milliseconds) / 1000.0))
         }
+        AnimationTime::Seconds(seconds) => Some(Item::Time(f64::from(seconds))),
         // Without an element, a function that reads its lengths stays as specified.
         AnimationTime::Math(expr) => Some(
           expr
