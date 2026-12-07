@@ -79,6 +79,26 @@ impl Rgba {
     }
   }
 
+  /// `clamp_01`.
+  #[inline(always)]
+  pub(crate) fn clamp_01(&mut self) {
+    for channel in [&mut self.r, &mut self.g, &mut self.b, &mut self.a] {
+      for value in channel {
+        *value = value.clamp(0.0, 1.0);
+      }
+    }
+  }
+
+  /// `apply_vector_mask`: every channel of each lane `mask` leaves out set to 0.
+  #[inline(always)]
+  pub(crate) fn apply_mask(&mut self, mask: &[bool; LANES]) {
+    for channel in [&mut self.r, &mut self.g, &mut self.b, &mut self.a] {
+      for (value, &kept) in channel.iter_mut().zip(mask) {
+        *value = if kept { *value } else { 0.0 };
+      }
+    }
+  }
+
   /// `stage` on each of `r`, `g` and `b`, given the lane's alpha.
   #[inline(always)]
   pub(crate) fn map_rgb(&mut self, stage: impl Fn(f32, f32) -> f32) {

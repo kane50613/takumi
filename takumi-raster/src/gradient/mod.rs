@@ -502,17 +502,26 @@ impl Gradient {
   /// `store_8888` after the `highp` ones.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     if self.needs_highp() {
-      self.shade(x, y, out, Pipeline::Highp, |mut color, x| {
-        self.highp_stages(&mut color, x, y);
+      self.shade(
+        x,
+        y,
+        out,
+        Pipeline::Highp,
+        |mut color, defined, x, pixels| {
+          self.highp_stages(&mut color, defined, x, y);
 
-        lanes(|lane| store_unorm(color.lane(lane)))
-      });
+          for (lane, pixel) in pixels.iter_mut().enumerate() {
+            *pixel = store_unorm(color.lane(lane));
+          }
+        },
+      );
       return;
     }
 
     let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
 
-    self.shade(x, y, out, Pipeline::Lowp, |color, _| {
+    // Only the `highp` conical stages leave a lane undefined.
+    self.shade(x, y, out, Pipeline::Lowp, |color, _, _, pixels| {
       // `round_F_to_U16`, which takes the alpha to be in range already.
       let alpha = lanes(|lane| unorm_to_byte(color.a[lane]));
       let mut rgb = [[0; LANES]; 3];
@@ -528,26 +537,42 @@ impl Gradient {
 
       let [red, green, blue] = rgb;
 
-      lanes(|lane| [red[lane], green[lane], blue[lane], alpha[lane]])
+      for (lane, pixel) in pixels.iter_mut().enumerate() {
+        *pixel = [red[lane], green[lane], blue[lane], alpha[lane]];
+      }
     });
   }
 
-  /// [`Self::shade_row`] as the `highp` stages carry the colors to the blend, unrounded.
+  /// [`Self::shade_row`] as the `highp` stages carry the colors to the blend, unrounded and
+  /// clamped by `clamp_01`.
   pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
-    self.shade(x, y, out, Pipeline::Highp, |mut color, x| {
-      self.highp_stages(&mut color, x, y);
+    self.shade(
+      x,
+      y,
+      out,
+      Pipeline::Highp,
+      |mut color, defined, x, pixels| {
+        self.highp_stages(&mut color, defined, x, y);
+        color.clamp_01();
 
-      lanes(|lane| color.lane(lane))
-    });
+        for (lane, pixel) in pixels.iter_mut().enumerate() {
+          *pixel = color.lane(lane);
+        }
+      },
+    );
   }
 
-  /// The `highp` stages after the `gradient` stage on `color`, the lanes from device pixel `(x, y)`.
+  /// The `highp` stages after the `gradient` stage on `color`, the lanes from device pixel `(x, y)`,
+  /// with the lanes `defined` leaves out cleared as `apply_vector_mask` clears them.
   #[inline(always)]
-  fn highp_stages(&self, color: &mut Rgba, x: i32, y: i32) {
+  fn highp_stages(&self, color: &mut Rgba, defined: &[bool; LANES], x: i32, y: i32) {
     self
       .interpolation
       .to_premultiplied_srgb(color, self.colors_are_opaque, &self.steps_to_srgb);
 
+    if matches!(self.kind, Kind::Strip { .. } | Kind::Focal(_)) {
+      color.apply_mask(defined);
+    }
     if self.dither {
       dither(color, x, y);
       clamp_to_alpha(color);
@@ -555,16 +580,16 @@ impl Gradient {
   }
 
   /// Fills `out` from device pixel `(x, y)` on, [`LANES`] pixels at a time, with `store` of the
-  /// colors `pipeline` interpolates over the lanes from the device column it is given, and with
-  /// transparent pixels where the gradient is undefined.
+  /// colors `pipeline` interpolates over the lanes, the lanes where a conical gradient is defined,
+  /// and the device column the lanes start at.
   #[inline(always)]
-  fn shade<P: Copy + Default>(
+  fn shade<P>(
     &self,
     x: i32,
     y: i32,
     out: &mut [P],
     pipeline: Pipeline,
-    store: impl Fn(Rgba, i32) -> [P; LANES],
+    store: impl Fn(Rgba, &[bool; LANES], i32, &mut [P]),
   ) {
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
       let first = x + (chunk * LANES) as i32;
@@ -573,12 +598,7 @@ impl Gradient {
       let mut t = self.t(ux, uy, pipeline, &mut defined);
 
       self.tile(&mut t);
-
-      let stored = store(self.fill.colors(&t, pipeline), first);
-
-      for ((out, stored), defined) in pixels.iter_mut().zip(stored).zip(defined) {
-        *out = if defined { stored } else { P::default() };
-      }
+      store(self.fill.colors(&t, pipeline), &defined, first, pixels);
     }
   }
 

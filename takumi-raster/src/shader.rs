@@ -8,7 +8,7 @@ use takumi_core::{
 };
 
 use crate::{
-  blend::{blends_in_lowp, scale_premultiplied_pixel, unit_pixel, unorm_to_byte},
+  blend::{blends_in_lowp, clamp_01, scale_premultiplied_pixel, unit_pixel, unorm_to_byte},
   gradient::{ConstantAxis, Gradient},
   pipeline::Pipeline,
   pixmap::PixmapRef,
@@ -24,8 +24,8 @@ pub(crate) enum Shader<'a> {
   Image(ImageShader<'a>),
 }
 
-/// A pixel a shader's row holds: the bytes a draw stores, or the floats Skia's `highp` pipeline
-/// carries from the shader to the blend.
+/// A pixel a shader's row holds: the bytes a draw stores, or the floats Skia's `highp` color
+/// pipeline hands the blend after `clamp_01`.
 pub(crate) trait ShadedPixel: Copy + Default {
   /// [`Shader::shade_row`] or [`Shader::shade_row_highp`].
   fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]);
@@ -54,7 +54,8 @@ impl Shader<'_> {
     }
   }
 
-  /// [`Self::shade_row`] as the `highp` pipeline carries the colors to the blend, unrounded.
+  /// [`Self::shade_row`] as the `highp` color pipeline hands the colors to the blend, unrounded and
+  /// clamped by `clamp_01`.
   pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
     match self {
       Self::Solid(color) => out.fill(unit_pixel(*color)),
@@ -156,9 +157,10 @@ impl<'a> ImageShader<'a> {
     }
   }
 
-  /// [`Self::shade_row`] as the `highp` stages carry the samples to the blend, unrounded.
+  /// [`Self::shade_row`] as the `highp` stages carry the samples to the blend, unrounded and
+  /// clamped by `clamp_01`.
   fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
-    let scaled = |pixel: [f32; 4]| pixel.map(|channel| channel * self.opacity);
+    let scaled = |pixel: [f32; 4]| clamp_01(pixel.map(|channel| channel * self.opacity));
 
     match self.filter {
       #[cfg(feature = "svg")]
