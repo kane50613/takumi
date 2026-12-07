@@ -34,7 +34,7 @@ A registered custom property's `initial-value` is now independent of the element
 }
 ```
 
-A registered custom property in a root-relative unit, such as `10rex`, makes a cycle with `font-size` on the root, as `rem` did. `lh` in a universal `*` custom property now makes a cycle with `line-height`, and `rlh` no longer does.
+A registered custom property in a root-relative unit, such as `10rex`, makes a cycle with `font-size` on the root, as `rem` did. `lh` in a universal `*` custom property, inside a block such as `[1lh]` too, now makes a cycle with `line-height`, and `rlh` no longer does.
 
 ```css
 /* --x registered as a <length> */
@@ -43,4 +43,17 @@ html {
   --x: 10rex;
   font-size: var(--x);
 }
+```
+
+#### Migration
+
+Give a rejected `initial-value` the length it computed to:
+
+```diff
+  @property --none {
+    syntax: "<length>";
+    inherits: false;
+-   initial-value: calc(1em - 1em);
++   initial-value: 0px;
+  }
 ```
