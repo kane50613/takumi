@@ -1,6 +1,7 @@
 #!/bin/sh
 # Appends the raw, gzip, and brotli sizes of a wasm build to the job summary, with the change from
 # the same artifact of the PR base branch's latest successful run.
+# Fails when the raw size grows by more than MAX_DELTA_BYTES, unless the PR has the size-justified label.
 # Usage: report-wasm-size.sh <label> <wasm path> <artifact name>
 set -eu
 
@@ -39,3 +40,13 @@ fi
     return sprintf("%+d (%+.2f%%)", now - before, 100 * (now - before) / before)
   }'
 } >> "$GITHUB_STEP_SUMMARY"
+
+if [ -n "$base_raw" ] && [ -n "${MAX_DELTA_BYTES:-}" ] && [ $((raw - base_raw)) -gt "$MAX_DELTA_BYTES" ]; then
+  # Read live so adding the label and re-running the job is enough.
+  if gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --json labels -q '.labels[].name' | grep -qx size-justified; then
+    echo "::notice::$label grew by $((raw - base_raw)) bytes, allowed by the size-justified label"
+  else
+    echo "::error::$label grew by $((raw - base_raw)) bytes, over the $MAX_DELTA_BYTES limit. Shrink it or add the size-justified label."
+    exit 1
+  fi
+fi

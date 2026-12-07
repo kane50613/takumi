@@ -839,6 +839,8 @@ jobs:
       contents: read
       # To read the base branch's wasm artifact.
       actions: read
+      # To read the PR's labels.
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -856,6 +858,7 @@ jobs:
           components: rust-src
           stage: build
           build-std: true
+          binstall: twiggy@0.8.0
 
       - name: Install wasm-pack
         uses: ./.github/actions/setup-wasm-pack
@@ -874,6 +877,7 @@ jobs:
           # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
           # +simd128 must be repeated here or the published wasm loses SIMD
           RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Cpanic=immediate-abort -Ctarget-feature=+simd128
+          WASM_NAMES_OUT: pkg/takumi_wasm_names.wasm
         run: bun run build
 
       - name: Report wasm size
@@ -881,7 +885,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MAX_DELTA_BYTES: 20480
         run: ../.github/scripts/report-wasm-size.sh "takumi wasm" pkg/takumi_wasm_bg.wasm wasm-package
+
+      - name: Attribute wasm size to crates
+        working-directory: takumi-wasm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: ../.github/scripts/attribute-wasm-size.py "takumi wasm" pkg/takumi_wasm_names.wasm wasm-attribution pkg/takumi_wasm_sizes.csv
+
+      - name: Upload attribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-attribution
+          path: takumi-wasm/pkg/takumi_wasm_sizes.csv
+          if-no-files-found: error
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -903,6 +923,8 @@ jobs:
       contents: read
       # To read the base branch's takumi-pdf artifact.
       actions: read
+      # To read the PR's labels.
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -920,6 +942,7 @@ jobs:
           components: rust-src
           stage: build
           build-std: true
+          binstall: twiggy@0.8.0
 
       - name: Install wasm-pack
         uses: ./.github/actions/setup-wasm-pack
@@ -944,6 +967,7 @@ jobs:
           # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
           # +simd128 must be repeated here or the published wasm loses SIMD
           RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Cpanic=immediate-abort -Ctarget-feature=+simd128
+          WASM_NAMES_OUT: pkg/takumi_pdf_wasm_names.wasm
         run: bun run build
 
       # A Worker is capped at 3 MB gzip, and takumi-pdf has to leave room for
@@ -955,6 +979,8 @@ jobs:
           CEILING_BYTES: 2097152
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MAX_DELTA_BYTES: 20480
         run: |
           set -eu
           ../.github/scripts/report-wasm-size.sh "takumi-pdf wasm" pkg/takumi_pdf_wasm_bg.wasm pdf-package
@@ -963,6 +989,20 @@ jobs:
             echo "::error::gzipped wasm is $gz bytes, over the $CEILING_BYTES ceiling"
             exit 1
           fi
+
+      - name: Attribute wasm size to crates
+        working-directory: takumi-pdf-js
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: ../.github/scripts/attribute-wasm-size.py "takumi-pdf wasm" pkg/takumi_pdf_wasm_names.wasm pdf-attribution pkg/takumi_pdf_wasm_sizes.csv
+
+      - name: Upload attribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdf-attribution
+          path: takumi-pdf-js/pkg/takumi_pdf_wasm_sizes.csv
+          if-no-files-found: error
 
       - name: Test takumi-pdf
         working-directory: takumi-pdf-js
