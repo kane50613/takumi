@@ -571,7 +571,8 @@ impl Item {
     current_color: AbsoluteColor,
   ) -> Option<Self> {
     let mix = |from: f32, to: f32| lerp(from, to, progress);
-    let mix_f64 = |from: f64, to: f64| interpolate_number(from, to, f64::from(progress));
+    let number = |from: f64, to: f64| interpolate_number(from, to, f64::from(progress));
+    let narrow_number = |from: f32, to: f32| number(f64::from(from), f64::from(to)) as f32;
 
     Some(match (self, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(mix(*from, *to)),
@@ -584,12 +585,15 @@ impl Item {
           has_explicit_percent: from.has_explicit_percent | to.has_explicit_percent,
         })
       }
-      (Self::Number(from), Self::Number(to)) => Self::Number(mix(*from, *to)),
-      (Self::Integer(from), Self::Integer(to)) => Self::Integer(round_integer(mix(*from, *to))),
-      (Self::Percentage(from), Self::Percentage(to)) => Self::Percentage(mix(*from, *to)),
-      (Self::Angle(from), Self::Angle(to)) => Self::Angle(mix(*from, *to)),
-      (Self::Time(from), Self::Time(to)) => Self::Time(mix_f64(*from, *to)),
-      (Self::Resolution(from), Self::Resolution(to)) => Self::Resolution(mix_f64(*from, *to)),
+      (Self::Number(from), Self::Number(to)) => Self::Number(narrow_number(*from, *to)),
+      // Blink's `CSSNumberInterpolationType::CreateCSSValue`, which rounds a half away from zero.
+      (Self::Integer(from), Self::Integer(to)) => {
+        Self::Integer(number(f64::from(*from), f64::from(*to)).round() as f32)
+      }
+      (Self::Percentage(from), Self::Percentage(to)) => Self::Percentage(narrow_number(*from, *to)),
+      (Self::Angle(from), Self::Angle(to)) => Self::Angle(narrow_number(*from, *to)),
+      (Self::Time(from), Self::Time(to)) => Self::Time(number(*from, *to)),
+      (Self::Resolution(from), Self::Resolution(to)) => Self::Resolution(number(*from, *to)),
       (Self::Color(from), Self::Color(to)) => Self::Color(ColorInput::interpolated(
         from,
         to,
@@ -890,9 +894,36 @@ mod tests {
         .expect("the syntax parses")
         .interpolate("-2", "-1", 0.5, &sizing, Color::black().into())
         .as_deref(),
-      Some("-1")
+      Some("-2")
     );
     assert_eq!(syntax.compute("0", None), None);
     assert_eq!(syntax.compute("none", None), None);
+  }
+
+  /// Blink's `InterpolableNumber::Interpolate` weighs each endpoint whole, and an `<integer>`
+  /// rounds a half away from zero, as Chrome animates each halfway between these endpoints.
+  #[test]
+  fn numbers_interpolate_as_chrome_does() {
+    let sizing = SizingContext::builder()
+      .viewport(Viewport::new((100, 100)))
+      .build();
+
+    for (syntax, from, to, halfway) in [
+      ("<number>", "-3e38", "3e38", "0"),
+      ("<percentage>", "-3e38%", "3e38%", "0%"),
+      ("<angle>", "-3e38deg", "3e38deg", "0deg"),
+      ("<integer>", "-5", "0", "-3"),
+      ("<integer>", "-2", "-1", "-2"),
+    ] {
+      assert_eq!(
+        syntax
+          .parse::<PropertySyntax>()
+          .expect("the syntax parses")
+          .interpolate(from, to, 0.5, &sizing, Color::black().into())
+          .as_deref(),
+        Some(halfway),
+        "{syntax} {from} {to}"
+      );
+    }
   }
 }
