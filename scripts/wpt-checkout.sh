@@ -12,7 +12,8 @@ paths="$(printf '%s\n' "$spec" | sed 1d)"
 stamp="$dir/.takumi-paths"
 
 if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$revision" ] \
-  && [ "$(cat "$stamp" 2>/dev/null)" = "$spec" ]; then
+  && [ "$(cat "$stamp" 2>/dev/null)" = "$spec" ] \
+  && git -C "$dir" diff --quiet; then
   exit 0
 fi
 
