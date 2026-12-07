@@ -24,7 +24,7 @@ use crate::{
     Animatable, FromCss, FromCssStr, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
     impl_css_enum,
     math::mul_div_255,
-    math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
+    math_expression::{is_math_function, numeric_value, parse_color_mix_math},
     parse_nested_block, significant,
     tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
     unexpected_token,
@@ -1159,13 +1159,7 @@ fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, f64
       }
     }
     Token::Function(name) if is_math_function(&name) => {
-      let (expr, kind) = parse_color_math(&name, input, &[])?;
-
-      if kind != ColorMathKind::Percent {
-        return Err(input.new_error_for_next_token());
-      }
-
-      let percent = expr.compute_color_argument();
+      let percent = parse_color_mix_math(&name, input)?;
 
       Ok(if percent.is_nan() {
         0.0

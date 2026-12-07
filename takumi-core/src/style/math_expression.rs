@@ -345,11 +345,7 @@ impl MathExpr {
   /// Blink's `CSSMathExpressionNode::ComputeNumber`: degrees for an angle, and percent for a
   /// percentage.
   pub(crate) fn compute_color_argument(self) -> f64 {
-    self.with(|node| {
-      node
-        .evaluate(&Leaves::LITERALS)
-        .map_or(f64::NAN, |value| value.raw)
-    })
+    self.with(Node::color_argument)
   }
 
   /// Blink's `CalculationValue::Evaluate` of a relative colour's channel, in single precision:
@@ -481,6 +477,31 @@ pub(crate) fn parse_color_math<'i>(
   input: &mut Parser<'i>,
   channels: &[&'static str],
 ) -> ParseResult<'i, (MathExpr, ColorMathKind)> {
+  let (node, kind) = parse_color_node(name, input, channels)?;
+
+  MathExpr::intern(node)
+    .map(|expr| (expr, kind))
+    .ok_or_else(CssParseError::unexpected_token)
+}
+
+/// A `color-mix()` percentage's math function `name`, computed as it parses, in percent, without
+/// interning a tree the mix does not hold.
+pub(crate) fn parse_color_mix_math<'i>(name: &str, input: &mut Parser<'i>) -> ParseResult<'i, f64> {
+  let (node, kind) = parse_color_node(name, input, &[])?;
+
+  if kind != ColorMathKind::Percent {
+    return Err(CssParseError::unexpected_token());
+  }
+
+  Ok(node.color_argument())
+}
+
+/// The type-checked tree of [`parse_color_math`], within the size an interned tree may take.
+fn parse_color_node<'i>(
+  name: &str,
+  input: &mut Parser<'i>,
+  channels: &[&'static str],
+) -> ParseResult<'i, (Node, ColorMathKind)> {
   let node = parse_nested_block(input, |input| parse_function(name, input, 0, channels))?.fold();
   let kind = match node.kind() {
     Some(Kind::NUMBER) => ColorMathKind::Number,
@@ -496,13 +517,11 @@ pub(crate) fn parse_color_math<'i>(
     })
     .is_some();
 
-  if !resolvable {
+  if !resolvable || node.size() > interner::MAX_PARTS {
     return Err(CssParseError::unexpected_token());
   }
 
-  MathExpr::intern(node)
-    .map(|expr| (expr, kind))
-    .ok_or_else(CssParseError::unexpected_token)
+  Ok((node, kind))
 }
 
 /// The arguments of the math function `name`, type-checked into one node, its identifiers in
@@ -872,6 +891,14 @@ impl Node {
   }
 
   /// How many nodes the tree has.
+  /// What a colour argument without channel keywords computes to, as
+  /// [`MathExpr::compute_color_argument`] describes.
+  fn color_argument(&self) -> f64 {
+    self
+      .evaluate(&Leaves::LITERALS)
+      .map_or(f64::NAN, |value| value.raw)
+  }
+
   fn size(&self) -> usize {
     1 + match self {
       Self::Number(_)
@@ -1432,8 +1459,8 @@ impl ToCss for Node {
 #[cfg(test)]
 mod tests {
   use crate::style::{
-    Angle, FlexGrow, FontWeight, FromCssStr, Length, Order, PercentageNumber, ToCss, ZIndex,
-    parse_calc_number_expression,
+    Angle, ColorInput, FlexGrow, FontWeight, FromCssStr, Length, Order, PercentageNumber, ToCss,
+    ZIndex, parse_calc_number_expression,
   };
   use cssparser::Parser;
 
@@ -1492,6 +1519,21 @@ mod tests {
     assert!(!length.is_negative());
     assert_eq!(length.to_css_string(), "calc(-20px)");
     assert!(Length::from_css_str("max(200px, 20%)").is_ok_and(Length::has_percentage));
+  }
+
+  /// A `color-mix()` weight computes as it parses, so it leaves no tree in the table.
+  #[test]
+  fn a_colour_mix_weight_does_not_intern() {
+    let mix = "color-mix(in srgb, red calc(17.0390625%), blue)";
+
+    assert!(ColorInput::from_css_str(mix).is_ok());
+    assert!(
+      !super::TREES
+        .read()
+        .expect("the table is readable")
+        .keys()
+        .any(|key| key.contains("17.0390625"))
+    );
   }
 
   /// A tree past the size limit does not intern, however shallow.

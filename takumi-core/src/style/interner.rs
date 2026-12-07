@@ -64,6 +64,14 @@ pub(crate) fn intern<T>(
   Some(index)
 }
 
+impl<T> Interner<T> {
+  /// The keys of the values held.
+  #[cfg(test)]
+  pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+    self.indices.keys().map(String::as_str)
+  }
+}
+
 /// What `read` makes of the value at `index` in `table`. Interning takes the lock this holds, so
 /// `read` must not intern.
 pub(crate) fn with<T, R>(table: &RwLock<Interner<T>>, index: u32, read: impl FnOnce(&T) -> R) -> R {
