@@ -460,6 +460,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 9. `region_boundary` in src/layout/inline/outline.rs, from
    src/core/SkRegion_path.cpp in Skia.
 
+Copyright 2006 The Android Open Source Project
 Copyright (c) 2011 Google Inc. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
