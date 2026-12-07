@@ -10,9 +10,9 @@ use takumi_core::{
   },
   paint_property::{ClipKind, ClipNode},
   painter::{
-    BackgroundClipArea, BoxBorderPainter, BoxFrame, BoxPainter, CellArea, CellBackground,
-    FillShape, GlyphDevice, GlyphFill, LayerBounds, PaintDevice, PendingOutline, ShadowShape,
-    StripBackground, StrokeStyle, TableDecorations, TextClip,
+    BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
+    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, PaintDevice, PendingOutline,
+    ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
   },
   path::Stroke,
   resources::{font::FontError, glyph::ResolvedGlyph},
@@ -983,74 +983,34 @@ pub(crate) fn draw_background(
     painter.background_color(Point::ZERO, &mut device);
   }
 
-  // Layers composite in a pixmap over the snapped border box, where their tiles land on pixels.
-  let size = background.size.map(|size| size as u32);
-  let offset = background.offset;
-  let into_frame = Affine::translation(-offset.x, -offset.y);
-  let frame_transform = context.transform * Affine::translation(offset.x, offset.y);
+  let layers = || {
+    if isolated {
+      collect_background_layers(&background, context)
+    } else {
+      background_image_layers(&background, background.border_box(), context)
+    }
+  };
 
   match background.clip {
-    BackgroundClipArea::BorderBox(border_radius) if isolated => {
-      if let Some(tile) = rasterize_layers(
-        collect_background_layers(&background, context)?,
-        size,
-        context,
-        BorderProperties::default(),
-        into_frame,
-      )? {
-        canvas.overlay_image(
-          &tile,
-          border_radius,
-          frame_transform,
-          context.style.misc_inherited_data.image_rendering,
-          BlendMode::Normal,
-        );
-      }
-    }
     BackgroundClipArea::BorderBox(border_radius) => {
-      let layers = background_image_layers(&background, background.border_box(), context)?;
-
-      if border_radius.is_zero() && layers.iter().all(TileLayer::blits) {
-        blit_background_tiles(&layers, background.border_box(), context, canvas);
-      } else if let Some(layer) = single_solid_color_layer(&layers, background.border_box(), canvas)
-      {
-        let transform = context.transform * Affine::translation(layer.x, layer.y);
-        canvas.overlay_image(
-          layer.tile,
-          border_radius,
-          transform,
-          context.style.misc_inherited_data.image_rendering,
-          layer.blend_mode,
-        );
-      } else if let Some(tile) = rasterize_layers(
-        layers,
-        size,
+      draw_border_box_layers(
+        &background,
+        layers()?,
+        border_radius,
+        isolated,
         context,
-        BorderProperties::default(),
-        into_frame,
-      )? {
-        canvas.overlay_image(
-          &tile,
-          border_radius,
-          frame_transform,
-          context.style.misc_inherited_data.image_rendering,
-          BlendMode::Normal,
-        );
-      }
+        canvas,
+      )?;
     }
     BackgroundClipArea::Inner(clip) => {
-      let layers = if isolated {
-        collect_background_layers(&background, context)?
-      } else {
-        background_image_layers(&background, background.border_box(), context)?
-      };
-
-      draw_clipped_background(clip, offset, layers, context, canvas)?;
+      draw_clipped_background(clip, background.offset, layers()?, context, canvas)?;
     }
     BackgroundClipArea::BorderArea(_) => {
+      let offset = background.offset;
+      let into_frame = Affine::translation(-offset.x, -offset.y);
       let tile = rasterize_layers(
         collect_background_layers(&background, context)?,
-        size,
+        background.size.map(|size| size as u32),
         context,
         BorderProperties::default(),
         into_frame,
@@ -1084,6 +1044,58 @@ pub(crate) fn draw_background(
         device.finish()?;
       }
     }
+  }
+
+  Ok(())
+}
+
+/// Paints `layers` over `background`'s snapped border box inside the corners of `border_radius`,
+/// compositing them in one tile when `isolated`.
+pub(crate) fn draw_border_box_layers(
+  background: &BoxBackground,
+  layers: TileLayers,
+  border_radius: BorderProperties,
+  isolated: bool,
+  context: &RenderContext,
+  canvas: &mut Canvas,
+) -> Result<()> {
+  let border_box = background.border_box();
+
+  if !isolated && border_radius.is_zero() && layers.iter().all(TileLayer::blits) {
+    blit_background_tiles(&layers, border_box, context, canvas);
+    return Ok(());
+  }
+
+  let algorithm = context.style.misc_inherited_data.image_rendering;
+
+  if !isolated && let Some(layer) = single_solid_color_layer(&layers, border_box, canvas) {
+    canvas.overlay_image(
+      layer.tile,
+      border_radius,
+      context.transform * Affine::translation(layer.x, layer.y),
+      algorithm,
+      layer.blend_mode,
+    );
+    return Ok(());
+  }
+
+  // Layers composite in a pixmap over the snapped border box, where their tiles land on pixels.
+  let offset = background.offset;
+
+  if let Some(tile) = rasterize_layers(
+    layers,
+    background.size.map(|size| size as u32),
+    context,
+    BorderProperties::default(),
+    Affine::translation(-offset.x, -offset.y),
+  )? {
+    canvas.overlay_image(
+      &tile,
+      border_radius,
+      context.transform * Affine::translation(offset.x, offset.y),
+      algorithm,
+      BlendMode::Normal,
+    );
   }
 
   Ok(())
