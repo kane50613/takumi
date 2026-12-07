@@ -10,6 +10,9 @@ use takumi_core::{
 
 use crate::blend::composite_premultiplied_over;
 
+/// Offsets beyond this put the whole shadow outside any pixmap, so larger ones are cut to it.
+const OFFSET_LIMIT: i64 = i32::MAX as i64;
+
 /// The drop shadow image filter graph on the raster pipeline: the input blurred
 /// (`SkImageFilters::Blur`), its alpha filled with a colour (`SkColorFilters::Blend` in
 /// `kSrcIn`), moved by `offset`, and merged under the input.
@@ -31,7 +34,10 @@ impl DropShadow {
 
     Self {
       blur: ImageBlur::new(sigma),
-      offset,
+      offset: Point {
+        x: offset.x.clamp(-OFFSET_LIMIT, OFFSET_LIMIT),
+        y: offset.y.clamp(-OFFSET_LIMIT, OFFSET_LIMIT),
+      },
       // `SkRasterPipeline::appendConstantColor`
       color: [red * alpha, green * alpha, blue * alpha, alpha]
         .map(|channel| (channel * 255.0 + 0.5) as u8),
@@ -140,5 +146,22 @@ mod tests {
 
     // The blur three pixels left of the source's edge lands on its first column.
     assert!(cast[4 * 8][3] > 0);
+  }
+
+  #[test]
+  fn an_offset_past_the_pixmap_casts_nothing() {
+    let alpha = vec![[255u8]; 4];
+
+    for offset in [i64::MIN, i64::MAX] {
+      for sigma in [0.0, 2.0] {
+        let shadow = DropShadow::new(
+          Point { x: sigma, y: sigma },
+          Point { x: offset, y: 0 },
+          [0.0, 0.0, 0.0, 1.0],
+        );
+
+        assert!(shadow.cast(&alpha, 2, 2).iter().all(|pixel| pixel[3] == 0));
+      }
+    }
   }
 }

@@ -1,4 +1,4 @@
-use super::{ImageBlur, reach};
+use super::{ImageBlur, TripleBox, reach};
 use crate::geometry::{Point, Rect};
 
 // Expected values come from a literal transcription of Skia's `ThreeBoxApproxPass` with its
@@ -174,4 +174,9 @@ fn a_region_past_the_image_holds_the_blur_that_spills_there() {
 
   assert!(whole[0][0] == 0 && whole[6 * 14 + 2][0] > 0);
   assert_eq!(reach(2.0), 6.0);
+}
+
+#[test]
+fn a_mask_sigma_is_pinned_as_skia_pins_it() {
+  assert_eq!(TripleBox::new(1e9), TripleBox::new(TripleBox::MAX_SIGMA));
 }

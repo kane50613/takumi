@@ -28,4 +28,4 @@ A blur deviation past 135 px blurs a downscaled copy of the layer, as Chrome doe
 + }
 ```
 
-`Error::InvalidRgbaBufferLength` and `Error::InvalidAlphaBufferLength` are gone, since nothing returns them. The `rayon` feature of `takumi-core` is gone too, since the blur no longer runs on threads. Enable `rayon` on `takumi-raster` or `takumi` instead.
+`Error::InvalidRgbaBufferLength` and `Error::InvalidAlphaBufferLength` are gone, since nothing returns them. The `rayon` feature of `takumi-core` is gone too, since the blur no longer runs on threads. Enable `rayon` on `takumi-raster` or `takumi` only for their other parallel work. It does not parallelize blur.

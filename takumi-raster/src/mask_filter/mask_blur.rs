@@ -27,7 +27,7 @@ impl MaskBlur {
   /// The blur at `sigma`, or none where `SkMaskBlurFilter::hasNoBlur` finds it leaves the mask as
   /// it is.
   pub(crate) fn new(sigma: f32) -> Option<Self> {
-    let sigma = f64::from(sigma).clamp(0.0, 135.0);
+    let sigma = f64::from(sigma).clamp(0.0, TripleBox::MAX_SIGMA);
 
     if sigma.is_nan() || sigma < 1.0 / 3.0 {
       return None;

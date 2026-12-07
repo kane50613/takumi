@@ -17,8 +17,13 @@ pub struct TripleBox {
 }
 
 impl TripleBox {
-  /// The boxes `SkMaskBlurFilter`'s `PlanGauss` blurs a mask of `sigma` with.
+  /// The deviation `SkMaskBlurFilter`'s constructor pins a mask's `sigma` to.
+  pub const MAX_SIGMA: f64 = 135.0;
+
+  /// The boxes `SkMaskBlurFilter`'s `PlanGauss` blurs a mask of `sigma`, up to [`Self::MAX_SIGMA`],
+  /// with.
   pub fn new(sigma: f64) -> Self {
+    let sigma = sigma.clamp(0.0, Self::MAX_SIGMA);
     let window = ((sigma * 3.0 * (2.0 * PI).sqrt() / 4.0 + 0.5).floor() as u32).max(1);
 
     Self::of_window(window, |_, _| 1 << 31)
