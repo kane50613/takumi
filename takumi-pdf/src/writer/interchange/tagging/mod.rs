@@ -709,7 +709,8 @@ fn serialize_children(
 
           if parent_tree_map.contains_key(&pi.into()) {
             return Err(WriterError::TagTree(format!(
-              "the identifier {pi:?} appears twice in the tag tree"
+              "the identifier (page {}, mcid {}) appears twice in the tag tree",
+              pi.page_index, pi.mcid
             )));
           }
 
@@ -747,7 +748,8 @@ fn serialize_children(
 
           if parent_tree_map.contains_key(&ai.into()) {
             return Err(WriterError::TagTree(format!(
-              "identifier {ai:?} appears twice in the tag tree"
+              "identifier (page {}, annotation {}) appears twice in the tag tree",
+              ai.page_index, ai.annot_index
             )));
           }
           parent_tree_map.insert(ai.into(), *annotation_ref);
