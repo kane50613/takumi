@@ -119,6 +119,7 @@ impl<'c> InlineNode<'c> {
     let space = ConstraintSpace::new(None, direction);
     let leading_floats = LeadingFloats::default();
     let mut exclusion_space = ExclusionSpace::default();
+    let only_text = items_data.holds_only_text();
     // Each line's inline size and the floats on it, which take no part in breaking it.
     let mut lines: Vec<(LayoutUnit, Vec<&'c RenderNode>)> = Vec::new();
     let mut line_breaker = LineBreaker::new(
@@ -132,24 +133,29 @@ impl<'c> InlineNode<'c> {
       &mut *atomic_inline,
       &mut exclusion_space,
     );
+    let mut line_info = LineInfo::new(items_data, &self.block.context);
+    let mut text_only_result = LayoutUnit::ZERO;
 
     loop {
-      let mut line_info = LineInfo::new(items_data, &self.block.context);
-
+      line_info.reset();
       line_breaker.next_line(&mut line_info);
 
       if line_info.results.is_empty() {
         break;
       }
 
-      let floats = line_info
-        .results
-        .iter()
-        .filter(|item_result| item_result.item.item_type == InlineItemType::Floating)
-        .filter_map(|item_result| item_result.item.layout_object.map(LayoutObject::node))
-        .collect();
+      if only_text {
+        text_only_result = text_only_result.max(line_info.width());
+      } else {
+        let floats = line_info
+          .results
+          .iter()
+          .filter(|item_result| item_result.item.item_type == InlineItemType::Floating)
+          .filter_map(|item_result| item_result.item.layout_object.map(LayoutObject::node))
+          .collect();
 
-      lines.push((line_info.width(), floats));
+        lines.push((line_info.width(), floats));
+      }
 
       if line_breaker.is_finished() {
         break;
@@ -157,6 +163,9 @@ impl<'c> InlineNode<'c> {
     }
 
     drop(line_breaker);
+    if only_text {
+      return text_only_result;
+    }
 
     let mut floats_max_size = FloatsMaxSize::default();
     let mut result = LayoutUnit::ZERO;

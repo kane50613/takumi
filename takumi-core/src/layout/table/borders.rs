@@ -195,6 +195,39 @@ impl TableBorders {
     }
 
     let children = table.children.as_deref().unwrap_or_default();
+    let has_style_border = |context: &RenderContext| {
+      let s = &context.style.box_data;
+      s.border_top_style != BorderStyle::None
+        || s.border_right_style != BorderStyle::None
+        || s.border_bottom_style != BorderStyle::None
+        || s.border_left_style != BorderStyle::None
+    };
+    let any_border = table_source.has_border()
+      || grouped.columns.iter().any(|&col_index| {
+        let col = &children[col_index];
+        has_style_border(&col.context)
+          || col
+            .children
+            .iter()
+            .flatten()
+            .any(|child| has_style_border(&child.context))
+      })
+      || grouped.sections().any(|(section, _)| {
+        let sec = &children[section];
+        has_style_border(&sec.context)
+          || sec.children.iter().flatten().any(|row| {
+            has_style_border(&row.context)
+              || row
+                .children
+                .iter()
+                .flatten()
+                .any(|cell| has_style_border(&cell.context))
+          })
+      });
+    if !any_border {
+      return borders;
+    }
+
     let is_fixed_layout = table.is_fixed_table_layout();
     let mut box_order = 0;
     let mut table_column_count =

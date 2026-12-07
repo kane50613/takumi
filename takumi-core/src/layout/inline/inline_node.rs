@@ -143,12 +143,14 @@ impl ItemShapes {
     true
   }
 
-  /// Notes that `items` were shaped, keeping their shapes once they have been shaped before.
-  fn keep(&self, items: &[InlineItem<'_>]) {
+  /// Notes that `items` were shaped, keeping their shapes once they have been shaped before (or
+  /// immediately when `keep_first` is true, e.g. under paginated layout where measures may evict
+  /// `InlineNodeData` before placement).
+  fn keep(&self, items: &[InlineItem<'_>], keep_first: bool) {
     let mut kept = self.0.borrow_mut();
 
     *kept = match *kept {
-      KeptShapes::Unprepared => KeptShapes::PreparedOnce,
+      KeptShapes::Unprepared if !keep_first => KeptShapes::PreparedOnce,
       _ => KeptShapes::Kept(
         items
           .iter()
@@ -257,7 +259,7 @@ impl<'c> InlineNode<'c> {
 
   /// Blink's `PrepareLayout`: the items of the context, segmented and shaped. The shapes of an
   /// earlier preparation carry over, as Blink keeps `InlineNodeData` on its block.
-  pub(crate) fn prepare_layout(self) -> InlineNodeData<'c> {
+  pub(crate) fn prepare_layout_with(self, keep_shapes: bool) -> InlineNodeData<'c> {
     let mut data = self.collect_inlines();
 
     self.segment_text(&mut data);
@@ -265,9 +267,16 @@ impl<'c> InlineNode<'c> {
 
     if !self.block.item_shapes.restore(&mut data.items) {
       self.shape_text(&mut data);
-      self.block.item_shapes.keep(&data.items);
+      self.block.item_shapes.keep(&data.items, keep_shapes);
     }
     data
+  }
+
+  /// Blink's `PrepareLayout`: the items of the context, segmented and shaped. The shapes of an
+  /// earlier preparation carry over, as Blink keeps `InlineNodeData` on its block.
+  #[cfg(any(test, not(feature = "fragmentation")))]
+  pub(crate) fn prepare_layout(self) -> InlineNodeData<'c> {
+    self.prepare_layout_with(false)
   }
 
   /// Blink's `SegmentText`, without font orientation.
@@ -682,7 +691,7 @@ impl RenderNode {
   }
 
   /// Whether this is a DOM text node, without a box of its own: Blink's `LayoutText` alone.
-  fn is_dom_text(&self) -> bool {
+  pub(super) fn is_dom_text(&self) -> bool {
     // A `<br>` is Blink's `LayoutBR`, a text, whatever styles it. Generated text has no node,
     // and opens a box of its own for the style it carries.
     self

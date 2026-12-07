@@ -104,8 +104,20 @@ impl FragmentItems {
     let mut last_baseline = None;
     let content = layout.content_box_offset();
     let root_font = BoxFont::of(context);
-    let (leaves, leaf_indices) = DecoratedLeaves::of_lines(lines);
-    let insets = leaves.insets();
+    let has_decorations = lines.iter().any(|line| {
+      line.items.children.iter().any(|child| {
+        let object = child
+          .layout_object
+          .or_else(|| child.inline_item.and_then(|item| item.layout_object));
+        object.is_some_and(|object| !object.context().text_decorations.as_slice().is_empty())
+      })
+    });
+    let (insets, leaf_indices) = if has_decorations {
+      let (leaves, leaf_indices) = DecoratedLeaves::of_lines(lines);
+      (leaves.insets(), leaf_indices)
+    } else {
+      (Vec::new(), Vec::new())
+    };
 
     for (line_index, line) in lines.iter().enumerate() {
       // Blink's `PropagateBaselineFromLineBox` skips a line past the clamp point, and its items
@@ -264,7 +276,9 @@ impl FragmentItems {
                 context,
               };
 
-              let child_insets = leaf_indices[line_index][child_index]
+              let child_insets = leaf_indices
+                .get(line_index)
+                .and_then(|line| line.get(child_index).copied().flatten())
                 .map_or(&[][..], |leaf| insets[leaf].as_slice());
 
               items.push_text(&source, child, origin, &text_line, child_insets, &mut ink);
@@ -363,7 +377,7 @@ impl FragmentItems {
       }
       _ => return,
     };
-    let mut decorating: Vec<(BoxFont, f32)> = chain
+    let mut decorating: smallvec::SmallVec<[(BoxFont, f32); 2]> = chain
       .into_iter()
       .flat_map(DecorationLink::ancestors)
       .filter(|link| {
@@ -389,6 +403,8 @@ impl FragmentItems {
       .collect();
 
     decorating.reverse();
+    let has_decorations =
+      !decorating.is_empty() || !object.context().text_decorations.as_slice().is_empty();
 
     let text_font = chain.map_or(line.root_font, |link| link.decoration.font);
     let scale = child
@@ -440,20 +456,20 @@ impl FragmentItems {
     } else {
       child.text_offset.end
     };
-    let mut starts: Vec<u32> = glyphs.iter().map(|glyph| glyph.character_index).collect();
+    let monotonic = glyphs
+      .windows(2)
+      .all(|window| window[0].character_index <= window[1].character_index);
+    let starts: Vec<u32> = if monotonic {
+      Vec::new()
+    } else {
+      let mut starts: Vec<u32> = glyphs.iter().map(|glyph| glyph.character_index).collect();
 
-    sort_by_key(&mut starts, |&start| start);
-    starts.dedup();
-
-    let cluster_of = |character_index: u32| {
-      let start = character_index as usize;
-      let end = starts
-        .get(starts.partition_point(|&start| start <= character_index))
-        .map_or(text_end, |&next| next as usize);
-
-      start..end
+      sort_by_key(&mut starts, |&start| start);
+      starts.dedup();
+      starts
     };
     let mut group_start = 0;
+    let mut next_cluster = 0;
 
     while group_start < glyphs.len() {
       let font_data = glyphs[group_start].font_data.clone();
@@ -474,6 +490,7 @@ impl FragmentItems {
         total_advance,
       );
 
+      let slice_start = group_start;
       group_start = group_end;
 
       let Some(font_data) = font_data else {
@@ -481,10 +498,37 @@ impl FragmentItems {
       };
       let face = &font_data.face;
       let is_color = face.typeface.is_color;
-      let cluster_ranges: Vec<Range<usize>> = group
-        .iter()
-        .map(|glyph| cluster_of(glyph.character_index))
-        .collect();
+      let cluster_ranges: Vec<Range<usize>> = if monotonic {
+        let mut ranges = Vec::with_capacity(group.len());
+        for (offset, glyph) in group.iter().enumerate() {
+          let index = slice_start + offset;
+          if next_cluster <= index {
+            next_cluster = index + 1;
+          }
+          while next_cluster < glyphs.len()
+            && glyphs[next_cluster].character_index == glyph.character_index
+          {
+            next_cluster += 1;
+          }
+          let end = glyphs
+            .get(next_cluster)
+            .map_or(text_end, |next| next.character_index as usize);
+          ranges.push(glyph.character_index as usize..end);
+        }
+        ranges
+      } else {
+        group
+          .iter()
+          .map(|glyph| {
+            let start = glyph.character_index as usize;
+            let end = starts
+              .get(starts.partition_point(|&start| start <= glyph.character_index))
+              .map_or(text_end, |&next| next as usize);
+
+            start..end
+          })
+          .collect()
+      };
       let text_range = cluster_ranges
         .iter()
         .map(|range| range.start)
@@ -502,7 +546,7 @@ impl FragmentItems {
           id: u32::from(glyph.glyph),
           x: origin.x + glyph.x,
           y: baseline + glyph.y,
-          skips_ink: !is_color && glyph_skips_ink(&self.text, cluster.clone()),
+          skips_ink: !is_color && has_decorations && glyph_skips_ink(&self.text, cluster.clone()),
         })
         .collect();
       let metrics = font_data.font_metrics();

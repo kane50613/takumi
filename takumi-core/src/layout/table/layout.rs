@@ -65,6 +65,9 @@ pub(crate) struct CellPart {
 pub(crate) struct RowPart {
   pub(crate) node: NodeId,
   pub(crate) cells: Vec<CellPart>,
+  /// Each cell's node, in row order, reused by [`TableRowLayoutAlgorithm::cell_entries`].
+  #[cfg(feature = "fragmentation")]
+  pub(crate) cell_nodes: Rc<[NodeId]>,
 }
 
 pub(crate) struct SectionPart {
@@ -127,6 +130,19 @@ struct CaptionResult {
 impl<'r> LayoutTree<'r> {
   /// Gives every table part the layout style the table algorithm expects.
   pub(in crate::layout) fn prepare_tables(&mut self, start: usize) {
+    let has_table = (start..self.node_count()).any(|index| {
+      self
+        .render_node(NodeId::new(index))
+        .context
+        .style
+        .base_data
+        .display
+        .is_table()
+    });
+    if !has_table {
+      return;
+    }
+
     // By index from `start`: a subtree appended to the tree holds only its own nodes.
     let mut inside_cell_flex_or_grid = vec![false; self.node_count() - start];
 
@@ -189,7 +205,14 @@ impl<'r> LayoutTree<'r> {
           tabulator.process_cell(colspan, rowspan);
         }
         tabulator.end_row();
-        rows.push(RowPart { node: row, cells });
+        #[cfg(feature = "fragmentation")]
+        let cell_nodes: Rc<[NodeId]> = cells.iter().map(|cell| cell.node).collect();
+        rows.push(RowPart {
+          node: row,
+          cells,
+          #[cfg(feature = "fragmentation")]
+          cell_nodes,
+        });
         row_index += 1;
       }
 
@@ -240,13 +263,17 @@ impl<'r> LayoutTree<'r> {
       }
     }
 
-    let cell_columns = sections
-      .iter()
-      .flat_map(|section| &section.rows)
-      .flat_map(|row| &row.cells)
-      .map(|cell| (cell.node, cell.column))
-      .collect::<FxHashMap<_, _>>()
-      .into();
+    let cell_columns = if grouped.columns.is_empty() {
+      Rc::new(FxHashMap::default())
+    } else {
+      sections
+        .iter()
+        .flat_map(|section| &section.rows)
+        .flat_map(|row| &row.cells)
+        .map(|cell| (cell.node, cell.column))
+        .collect::<FxHashMap<_, _>>()
+        .into()
+    };
 
     TableStructure {
       captions: grouped
@@ -355,10 +382,23 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let undistributable =
       columns.undistributable_space(self.inline_border_padding(), self.spacing.0);
     let caption_constraint = self.caption_constraint();
+    let assignable = self.assignable_inline_size(&columns, undistributable, caption_constraint);
+    let column_sizes = columns.sizes(assignable, self.is_fixed_layout);
+    let (mut column_locations, has_collapsed_columns) =
+      columns.locations(&column_sizes, self.spacing.0, false);
+    let collapsed_locations =
+      has_collapsed_columns.then(|| columns.locations(&column_sizes, self.spacing.0, true).0);
     let table_inline_size = if self.space.is_fixed_inline_size {
       self.space.inline_size()
     } else {
-      self.table_inline_size(&columns, undistributable, caption_constraint)
+      let locations = collapsed_locations.as_deref().unwrap_or(&column_locations);
+      if locations.is_empty() {
+        self.empty_table_inline_size(assignable, undistributable, caption_constraint)
+      } else {
+        self
+          .size_from_columns(locations)
+          .max(caption_constraint.min_size)
+      }
     };
     #[cfg(feature = "fragmentation")]
     {
@@ -376,10 +416,6 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       }
     }
 
-    let assignable = self.assignable_inline_size(&columns, undistributable, caption_constraint);
-    let column_sizes = columns.sizes(assignable, self.is_fixed_layout);
-    let (mut column_locations, has_collapsed_columns) =
-      columns.locations(&column_sizes, self.spacing.0, false);
     let is_grid_empty = column_locations.is_empty();
     let table_inline_size_before_collapse = if is_grid_empty {
       self.empty_table_inline_size(assignable, undistributable, caption_constraint)
@@ -395,8 +431,8 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let (rows, minimal_grid_block_size, total_table_min_block_size) =
       self.compute_rows(grid_inline_size, &column_locations, captions_block_size);
 
-    if has_collapsed_columns {
-      column_locations = columns.locations(&column_sizes, self.spacing.0, true).0;
+    if let Some(collapsed) = collapsed_locations {
+      column_locations = collapsed;
     }
 
     let spacing = if is_grid_empty {
@@ -573,27 +609,6 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     }
 
     constraint
-  }
-
-  /// Blink's `ComputeTableInlineSize`: the width its columns take once the collapsed ones drop
-  /// out, at least its widest caption.
-  fn table_inline_size(
-    &self,
-    columns: &ColumnConstraints,
-    undistributable: LayoutUnit,
-    caption_constraint: CaptionConstraint,
-  ) -> LayoutUnit {
-    let assignable = self.assignable_inline_size(columns, undistributable, caption_constraint);
-    let column_sizes = columns.sizes(assignable, self.is_fixed_layout);
-    let (locations, _) = columns.locations(&column_sizes, self.spacing.0, true);
-
-    if locations.is_empty() {
-      return self.empty_table_inline_size(assignable, undistributable, caption_constraint);
-    }
-
-    self
-      .size_from_columns(&locations)
-      .max(caption_constraint.min_size)
   }
 
   /// Blink's `ComputeAssignableTableInlineSize`: the used width of the table, at least its
