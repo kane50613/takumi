@@ -1,4 +1,4 @@
-use std::array::from_fn;
+use std::{array::from_fn, num::Wrapping};
 
 use crate::{div_255, mul_div_255, resources::image_buffer::premultiply_pixel, style::BlendMode};
 
@@ -264,23 +264,30 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
   };
 }
 
+/// One of Skia's `lowp` 16-bit lanes, whose arithmetic wraps.
+type Lane = Wrapping<u16>;
+
+const TWO: Lane = Wrapping(2);
+
 /// Skia's `lowp` blend stage for `mode`, on premultiplied bytes held in 16-bit lanes, or `None`
 /// for a mode `lowp` lacks. Chromium leaves `SK_USE_INACCURATE_DIV255_IN_BLEND` undefined, and
-/// `div255_accurate` is NEON's `div255`.
+/// `div255_accurate` is NEON's `div255`. A color past its alpha wraps its lanes and saturates in
+/// `store_8888`, as in Skia.
 /// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
 fn lowp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> Option<[u8; 4]> {
-  let channel: fn(u16, u16, u16, u16) -> u16 = match mode {
+  let channel: fn(Lane, Lane, Lane, Lane) -> Lane = match mode {
     BlendMode::Multiply => |s, d, sa, da| lowp_div(s * inv(da) + d * inv(sa) + s * d),
     BlendMode::Screen => |s, d, _, _| s + d - lowp_div(s * d),
     BlendMode::Darken => |s, d, sa, da| s + d - lowp_div((s * da).max(d * sa)),
     BlendMode::Lighten => |s, d, sa, da| s + d - lowp_div((s * da).min(d * sa)),
-    BlendMode::Difference => |s, d, sa, da| s + d - 2 * lowp_div((s * da).min(d * sa)),
-    BlendMode::Exclusion => |s, d, _, _| s + d - 2 * lowp_div(s * d),
-    BlendMode::HardLight => |s, d, sa, da| lowp_light(s, d, sa, da, 2 * s <= sa),
-    BlendMode::Overlay => |s, d, sa, da| lowp_light(s, d, sa, da, 2 * d <= da),
+    BlendMode::Difference => |s, d, sa, da| s + d - TWO * lowp_div((s * da).min(d * sa)),
+    BlendMode::Exclusion => |s, d, _, _| s + d - TWO * lowp_div(s * d),
+    BlendMode::HardLight => |s, d, sa, da| lowp_light(s, d, sa, da, TWO * s <= sa),
+    BlendMode::Overlay => |s, d, sa, da| lowp_light(s, d, sa, da, TWO * d <= da),
     _ => return None,
   };
-  let [sa, da] = [src[3], dst[3]].map(u16::from);
+  let [src, dst] = [src, dst].map(|pixel| pixel.map(|byte| Wrapping(u16::from(byte))));
+  let [sa, da] = [src[3], dst[3]];
   // `multiply` and `screen` blend alpha as they blend color, and the rest as `srcover`.
   let alpha = match mode {
     BlendMode::Multiply | BlendMode::Screen => channel(sa, da, sa, da),
@@ -289,34 +296,36 @@ fn lowp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> Option<[u8; 4]> {
 
   Some(
     [
-      channel(u16::from(src[0]), u16::from(dst[0]), sa, da),
-      channel(u16::from(src[1]), u16::from(dst[1]), sa, da),
-      channel(u16::from(src[2]), u16::from(dst[2]), sa, da),
+      channel(src[0], dst[0], sa, da),
+      channel(src[1], dst[1], sa, da),
+      channel(src[2], dst[2], sa, da),
       alpha,
     ]
-    .map(|value| value as u8),
+    .map(|Wrapping(value)| value.min(255) as u8),
   )
 }
 
-/// `lowp`'s `div255` in a 16-bit lane.
+/// NEON's `div255`, `vrshrq_n_u16(vrsraq_n_u16(v, v, 8), 8)`, whose rounding shifts do not wrap.
 #[inline(always)]
-fn lowp_div(value: u16) -> u16 {
-  u16::from(div_255(value))
+fn lowp_div(Wrapping(value): Lane) -> Lane {
+  let rounded_shift = |lane: u16| ((u32::from(lane) + 128) >> 8) as u16;
+
+  Wrapping(rounded_shift(value.wrapping_add(rounded_shift(value))))
 }
 
 /// `lowp`'s `inv`.
 #[inline(always)]
-fn inv(value: u16) -> u16 {
-  255 - value
+fn inv(value: Lane) -> Lane {
+  Wrapping(255) - value
 }
 
 /// `lowp`'s `hardlight` and `overlay`, which multiply where `multiplies` holds and screen elsewhere.
 #[inline(always)]
-fn lowp_light(s: u16, d: u16, sa: u16, da: u16, multiplies: bool) -> u16 {
+fn lowp_light(s: Lane, d: Lane, sa: Lane, da: Lane, multiplies: bool) -> Lane {
   let mixed = if multiplies {
-    2 * s * d
+    TWO * s * d
   } else {
-    sa * da - 2 * (sa - s) * (da - d)
+    sa * da - TWO * (sa - s) * (da - d)
   };
 
   lowp_div(s * inv(da) + d * inv(sa) + mixed)
@@ -800,6 +809,21 @@ mod tests {
   /// Skia's stages come within a level of the formula on every sample: the `lowp` ones divide
   /// their 16-bit sums by 255 once, and the non-separable modes run `clip_color` on premultiplied
   /// floats.
+  /// A color past its alpha, which an unclamped OKLCH gradient stores, wraps in Skia's lanes and
+  /// saturates in its `store_8888`.
+  #[test]
+  fn lowp_lanes_wrap_and_saturate_a_color_past_its_alpha() {
+    let pixel = [225, 0, 225, 204];
+    let mut darken = pixel;
+    let mut overlay = pixel;
+
+    blend_premultiplied_pixel(&mut darken, pixel, BlendMode::Darken);
+    blend_premultiplied_pixel(&mut overlay, pixel, BlendMode::Overlay);
+
+    assert_eq!(darken, [255, 0, 255, 245]);
+    assert_eq!(overlay, [250, 0, 250, 245]);
+  }
+
   #[test]
   fn lowp_modes_divide_their_sums_once() {
     let mut difference = [0, 77, 38, 77];
