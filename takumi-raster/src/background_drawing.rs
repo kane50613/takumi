@@ -127,15 +127,24 @@ pub(crate) fn whole_pixel(value: f32) -> Option<f32> {
   ((value - rounded).abs() < 1e-3).then_some(rounded)
 }
 
-/// The device pixel `transform` moves the origin onto, when it is a translation by whole pixels.
-fn device_pixel(transform: Affine) -> Option<Point<i32>> {
+/// The device pixel `transform` moves the origin onto, when it is a translation by whole pixels
+/// that leaves a `size` tile there within `i32` device coordinates.
+fn device_pixel(transform: Affine, size: Size<u32>) -> Option<Point<i32>> {
   if !transform.only_translation() {
     return None;
   }
 
+  let axis = |offset: f32, extent: u32| {
+    let start = whole_pixel(offset)?;
+    let start = i32::try_from(start as i64).ok()?;
+
+    start.checked_add(i32::try_from(extent).ok()?)?;
+    Some(start)
+  };
+
   Some(Point::new(
-    whole_pixel(transform.x)? as i32,
-    whole_pixel(transform.y)? as i32,
+    axis(transform.x, size.width)?,
+    axis(transform.y, size.height)?,
   ))
 }
 
@@ -655,7 +664,10 @@ pub(crate) fn tile_layers(
     // A tile drawn once shades on the device's pixels, and a repeated one on its own, as Skia's
     // picture shader rasterizes it.
     let origin = match (xs.as_slice(), ys.as_slice()) {
-      (&[x], &[y]) => device_pixel(context.transform * Affine::translation(x, y)),
+      (&[x], &[y]) => device_pixel(
+        context.transform * Affine::translation(x, y),
+        Size::new(tiling.tile.width as u32, tiling.tile.height as u32),
+      ),
       _ => None,
     };
     let Some(tile) = render_tile(
@@ -947,6 +959,21 @@ mod tests {
   };
 
   const BITMAP_URL: &str = "test://bitmap";
+
+  #[test]
+  fn a_device_origin_leaves_room_for_the_tile() {
+    let near_the_end = Affine::translation(0.0, 2_147_483_520.0);
+
+    assert_eq!(
+      device_pixel(near_the_end, Size::new(1, 100)),
+      Some(Point::new(0, 2_147_483_520))
+    );
+    assert_eq!(device_pixel(near_the_end, Size::new(1, 200)), None);
+    assert_eq!(
+      device_pixel(Affine::translation(0.0, 2_147_483_648.0), Size::new(1, 1)),
+      None
+    );
+  }
 
   #[test]
   fn box_rows_match_the_per_pixel_sampler() {
