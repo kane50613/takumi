@@ -658,7 +658,8 @@ fn angle_to_unit_circle_degrees(angle: f32) -> f32 {
   ((angle % 360.0) + 360.0) % 360.0
 }
 
-/// Blink's `Blend` of two floats, which works in double precision.
+/// Blink's `Blend` of two floats, which subtracts them in single precision and blends the
+/// difference in double precision.
 fn blend(from: f32, to: f32, progress: f32) -> f32 {
   (f64::from(from) + f64::from(to - from) * f64::from(progress)) as f32
 }
