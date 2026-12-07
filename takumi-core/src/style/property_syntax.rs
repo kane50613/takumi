@@ -569,7 +569,19 @@ impl Item {
     current_color: AbsoluteColor,
   ) -> Option<Self> {
     let mix = |from: f32, to: f32| lerp(from, to, progress);
-    let mix_f64 = |from: f64, to: f64| from + (to - from) * f64::from(progress);
+    // Blink's `InterpolableNumber::Interpolate`, which takes an endpoint whole, so endpoints whose
+    // difference overflows still blend.
+    let mix_f64 = |from: f64, to: f64| {
+      let progress = f64::from(progress);
+
+      if progress == 0.0 || from == to {
+        from
+      } else if progress == 1.0 {
+        to
+      } else {
+        from * (1.0 - progress) + to * progress
+      }
+    };
 
     Some(match (self, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(mix(*from, *to)),
@@ -846,6 +858,28 @@ mod tests {
     ] {
       assert_eq!(compute(syntax, value, 20.0), None, "{syntax} {value}");
     }
+  }
+
+  /// A time between the extremes of a double interpolates without overflowing, as Chromium 158
+  /// animates `calc(-infinity * 1s)` to `calc(infinity * 1s)`.
+  #[test]
+  fn a_time_interpolates_between_extremes() {
+    let syntax: PropertySyntax = "<time>".parse().expect("the syntax parses");
+    let sizing = SizingContext::builder()
+      .viewport(Viewport::new((100, 100)))
+      .build();
+    let at = |progress| {
+      syntax.interpolate(
+        "calc(-infinity * 1s)",
+        "calc(infinity * 1s)",
+        progress,
+        &sizing,
+        Color::black().into(),
+      )
+    };
+
+    assert_eq!(at(0.0).as_deref(), Some("-1.79769e+308s"));
+    assert_eq!(at(0.5).as_deref(), Some("0s"));
   }
 
   /// A turn and more interpolates through every angle on the way, as Chromium animates it.
