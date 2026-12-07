@@ -7,6 +7,8 @@
     <g clip-path="url(#cp0)">
       <path d="M5 84.5c7.5 10.5 7.5-10.5 15 0s7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0" fill="none" stroke="#dc2626" stroke-width="3"/>
     </g>
+  </g>
+  <g>
     <g fill="#dc2626">
       <use href="#g0" x="20" y="78"/>
       <use href="#g1" x="42.32" y="78"/>
@@ -41,6 +43,8 @@
     <g clip-path="url(#cp2)">
       <path d="M20 145.5h165" fill="none" stroke="#dc2626" stroke-width="3" stroke-dasharray="3 3"/>
     </g>
+  </g>
+  <g>
     <g fill="#dc2626">
       <use href="#g8" x="20" y="142"/>
       <use href="#g9" x="36.38" y="142"/>
@@ -80,6 +84,11 @@
     <rect x="121" y="206" width="2" height="3" fill="#dc2626"/>
     <rect x="132" y="206" width="22" height="3" fill="#dc2626"/>
     <rect x="165" y="206" width="4.375" height="3" fill="#dc2626"/>
+  </g>
+  <filter id="bl5" filterUnits="userSpaceOnUse" x="-5" y="-5" width="430" height="250">
+    <feGaussianBlur stdDeviation="1.5"/>
+  </filter>
+  <g filter="url(#bl5)">
     <g fill="#dc2626">
       <use href="#g13" x="26" y="204"/>
       <use href="#g9" x="40.28" y="204"/>

@@ -108,29 +108,6 @@ struct PaintedRun<'r> {
   baseline: f32,
 }
 
-/// A pass over a line's runs, and which of their pieces it draws.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RunPass {
-  /// Decorations and glyphs themselves.
-  Proper,
-  /// The shadow of decorations and glyphs.
-  Shadow,
-  /// The shadow of decorations alone.
-  DecorationShadow,
-  /// The shadow of glyphs alone.
-  GlyphShadow,
-}
-
-impl RunPass {
-  fn paints_decorations(self) -> bool {
-    self != Self::GlyphShadow
-  }
-
-  fn paints_glyphs(self) -> bool {
-    self != Self::DecorationShadow
-  }
-}
-
 /// Some of an inline layout's lines: the runs, span backgrounds, and outline rects on them.
 pub struct InlineLines<'l> {
   cache: &'l Cache,
@@ -357,31 +334,28 @@ impl InlineLines<'_> {
       for shadow in first.style.painted_text_shadows() {
         device.set_role(PaintRole::TextShadow);
 
+        // Blink's `PaintWithTextShadow` casts a fragment's under- and overlines from one layer and
+        // its line-throughs from another.
+        for painted in batch {
+          for over in [false, true] {
+            painted.paint_decoration_shadow(shadow, over, device);
+          }
+        }
+
         // Blink paints a scaled line's glyphs, shadows included, through `text-fit`'s scale, and
         // its decorations outside it.
-        let passes: &[(SizedShadow, RunPass)] = if scale == 1.0 {
-          &[(*shadow, RunPass::Shadow)]
-        } else {
-          &[
-            (*shadow, RunPass::DecorationShadow),
-            (shadow.scaled(scale), RunPass::GlyphShadow),
-          ]
-        };
+        device.begin_shadow(&shadow.scaled(scale));
 
-        for (shadow, pass) in passes {
-          device.begin_shadow(shadow);
-
-          for painted in batch {
-            painted.paint(GlyphFill::Text, frame, *pass, device);
-          }
-
-          device.end_shadow();
+        for painted in batch {
+          painted.paint_glyph_shadow(frame, device);
         }
+
+        device.end_shadow();
       }
     }
 
     for painted in runs {
-      painted.paint(GlyphFill::Text, frame, RunPass::Proper, device);
+      painted.paint(GlyphFill::Text, frame, device);
     }
 
     for island in OutlineIsland::of(outline_rects) {
@@ -570,51 +544,71 @@ impl PaintedRun<'_> {
     device.draw_glyph_run(self.run, self.style, GlyphFill::Mask, frame);
   }
 
-  /// Paints what `pass` draws of the run: underline and overline, glyphs, then line-through.
-  fn paint(&self, fill: GlyphFill, frame: BoxFrame, pass: RunPass, device: &mut dyn GlyphDevice) {
+  /// Paints the run: underline and overline, glyphs, then line-through.
+  fn paint(&self, fill: GlyphFill, frame: BoxFrame, device: &mut dyn GlyphDevice) {
     let PaintedRun {
       run,
       decorations,
       style,
       ..
     } = self;
-    let shadow_pass = pass != RunPass::Proper;
-    let paints_decorations = pass.paints_decorations();
 
     // Blink's `TextFragmentPainter::Paint` paints a symbol marker's shape alone: no shadow, no
     // decoration.
     if let Some(symbol_marker) = run.glyph_run.symbol_marker {
-      if !shadow_pass {
-        device.set_role(PaintRole::Text);
-        symbol_marker.paint(run, run.glyph_run.brush.color, frame, device);
-      }
+      device.set_role(PaintRole::Text);
+      symbol_marker.paint(run, run.glyph_run.brush.color, frame, device);
       return;
     }
 
-    if paints_decorations {
-      if !shadow_pass {
-        device.set_role(PaintRole::TextDecoration);
-      }
-      for decoration in decorations.iter().filter(|decoration| !decoration.over) {
-        decoration.paint(device);
-      }
+    device.set_role(PaintRole::TextDecoration);
+    for decoration in decorations.iter().filter(|decoration| !decoration.over) {
+      decoration.paint(device);
     }
 
-    if pass.paints_glyphs() {
-      if !shadow_pass {
-        device.set_role(PaintRole::Text);
-      }
-      device.draw_glyph_run(run, style, fill, frame);
+    device.set_role(PaintRole::Text);
+    device.draw_glyph_run(run, style, fill, frame);
+
+    device.set_role(PaintRole::TextDecoration);
+    for decoration in decorations.iter().filter(|decoration| decoration.over) {
+      decoration.paint(device);
+    }
+  }
+
+  /// Draws the run's glyphs into the open shadow.
+  fn paint_glyph_shadow(&self, frame: BoxFrame, device: &mut dyn GlyphDevice) {
+    if self.run.glyph_run.symbol_marker.is_none() {
+      device.draw_glyph_run(self.run, self.style, GlyphFill::Text, frame);
+    }
+  }
+
+  /// Casts `shadow` in one scope from the run's line-throughs when `over`, or else from its
+  /// underlines and overlines.
+  fn paint_decoration_shadow(
+    &self,
+    shadow: &SizedShadow,
+    over: bool,
+    device: &mut dyn GlyphDevice,
+  ) {
+    if self.run.glyph_run.symbol_marker.is_some() {
+      return;
     }
 
-    if paints_decorations {
-      if !shadow_pass {
-        device.set_role(PaintRole::TextDecoration);
-      }
-      for decoration in decorations.iter().filter(|decoration| decoration.over) {
-        decoration.paint(device);
-      }
+    let mut lines = self
+      .decorations
+      .iter()
+      .filter(|decoration| decoration.over == over)
+      .peekable();
+
+    if lines.peek().is_none() {
+      return;
     }
+
+    device.begin_shadow(shadow);
+    for decoration in lines {
+      decoration.paint(device);
+    }
+    device.end_shadow();
   }
 }
 
