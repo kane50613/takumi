@@ -530,6 +530,7 @@ css/css-backgrounds/animations/invalidation/background-color-animation-with-zero
 !css/css-backgrounds/background-size/background-size-contain.xht
 !css/css-backgrounds/background-size/background-size-cover-svg-view.html
 !css/css-backgrounds/background-size/background-size-cover.xht
+!css/css-backgrounds/background-size/background-size-near-zero-png.html
 !css/css-backgrounds/background-size/vector/tall--contain--height.html
 !css/css-backgrounds/background-size/vector/tall--contain--width.html
 !css/css-backgrounds/background-size/vector/tall--cover--height.html
