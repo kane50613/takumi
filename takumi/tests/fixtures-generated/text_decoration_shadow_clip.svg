@@ -1,14 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="420" height="240" viewBox="0 0 420 240">
   <rect x="0" y="0" width="420" height="240" fill="#f8fafc"/>
   <g>
-    <clipPath id="cp0">
-      <path d="M20 79h52v11h-52Zm64 0h56.02v11h-56.02Z"/>
-    </clipPath>
-    <g clip-path="url(#cp0)">
-      <path d="M5 84.5c7.5 10.5 7.5-10.5 15 0s7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0" fill="none" stroke="#dc2626" stroke-width="3"/>
-    </g>
-  </g>
-  <g>
     <g fill="#dc2626">
       <use href="#g0" x="20" y="78"/>
       <use href="#g1" x="42.32" y="78"/>
@@ -18,6 +10,14 @@
       <use href="#g5" x="101.37" y="78"/>
       <use href="#g6" x="108.37" y="78"/>
       <use href="#g7" x="124.3" y="78"/>
+    </g>
+  </g>
+  <g>
+    <clipPath id="cp0">
+      <path d="M20 79h52v11h-52Zm64 0h56.02v11h-56.02Z"/>
+    </clipPath>
+    <g clip-path="url(#cp0)">
+      <path d="M5 84.5c7.5 10.5 7.5-10.5 15 0s7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0 7.5-10.5 15 0" fill="none" stroke="#dc2626" stroke-width="3"/>
     </g>
   </g>
   <clipPath id="cp1">
@@ -37,14 +37,6 @@
     <use href="#g7" x="124.3" y="58"/>
   </g>
   <g>
-    <clipPath id="cp2">
-      <path d="M20 142.5h89v5h-89Zm117 0h2v5h-2Zm11 0h22v5h-22Zm34 0h3v5h-3Z"/>
-    </clipPath>
-    <g clip-path="url(#cp2)">
-      <path d="M20 145.5h165" fill="none" stroke="#dc2626" stroke-width="3" stroke-dasharray="3 3"/>
-    </g>
-  </g>
-  <g>
     <g fill="#dc2626">
       <use href="#g8" x="20" y="142"/>
       <use href="#g9" x="36.38" y="142"/>
@@ -56,6 +48,14 @@
       <use href="#g12" x="140.06" y="142"/>
       <use href="#g13" x="156.44" y="142"/>
       <use href="#g3" x="170.3" y="142"/>
+    </g>
+  </g>
+  <g>
+    <clipPath id="cp2">
+      <path d="M20 142.5h89v5h-89Zm117 0h2v5h-2Zm11 0h22v5h-22Zm34 0h3v5h-3Z"/>
+    </clipPath>
+    <g clip-path="url(#cp2)">
+      <path d="M20 145.5h165" fill="none" stroke="#dc2626" stroke-width="3" stroke-dasharray="3 3"/>
     </g>
   </g>
   <clipPath id="cp3">
@@ -80,15 +80,6 @@
     <feGaussianBlur stdDeviation="1.5"/>
   </filter>
   <g filter="url(#bl4)">
-    <rect x="26" y="206" width="67" height="3" fill="#dc2626"/>
-    <rect x="121" y="206" width="2" height="3" fill="#dc2626"/>
-    <rect x="132" y="206" width="22" height="3" fill="#dc2626"/>
-    <rect x="165" y="206" width="4.375" height="3" fill="#dc2626"/>
-  </g>
-  <filter id="bl5" filterUnits="userSpaceOnUse" x="-5" y="-5" width="430" height="250">
-    <feGaussianBlur stdDeviation="1.5"/>
-  </filter>
-  <g filter="url(#bl5)">
     <g fill="#dc2626">
       <use href="#g13" x="26" y="204"/>
       <use href="#g9" x="40.28" y="204"/>
@@ -101,6 +92,15 @@
       <use href="#g13" x="140.46" y="204"/>
       <use href="#g3" x="154.32" y="204"/>
     </g>
+  </g>
+  <filter id="bl5" filterUnits="userSpaceOnUse" x="-5" y="-5" width="430" height="250">
+    <feGaussianBlur stdDeviation="1.5"/>
+  </filter>
+  <g filter="url(#bl5)">
+    <rect x="26" y="206" width="67" height="3" fill="#dc2626"/>
+    <rect x="121" y="206" width="2" height="3" fill="#dc2626"/>
+    <rect x="132" y="206" width="22" height="3" fill="#dc2626"/>
+    <rect x="165" y="206" width="4.375" height="3" fill="#dc2626"/>
   </g>
   <rect x="20" y="188" width="67" height="3" fill="#2563eb"/>
   <rect x="115" y="188" width="2" height="3" fill="#2563eb"/>

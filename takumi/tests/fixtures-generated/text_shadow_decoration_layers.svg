@@ -4,20 +4,6 @@
     <feGaussianBlur stdDeviation="12"/>
   </filter>
   <g filter="url(#bl0)">
-    <rect x="80" y="207" width="75" height="12" fill="#e11d48"/>
-    <rect x="193" y="207" width="105.031" height="12" fill="#e11d48"/>
-    <rect x="80" y="117" width="218.031" height="12" fill="#e11d48"/>
-  </g>
-  <filter id="bl1" filterUnits="userSpaceOnUse" x="-36" y="-36" width="872" height="372">
-    <feGaussianBlur stdDeviation="12"/>
-  </filter>
-  <g filter="url(#bl1)">
-    <rect x="80" y="171" width="218.031" height="12" fill="#e11d48"/>
-  </g>
-  <filter id="bl2" filterUnits="userSpaceOnUse" x="-36" y="-36" width="872" height="372">
-    <feGaussianBlur stdDeviation="12"/>
-  </filter>
-  <g filter="url(#bl2)">
     <g fill="#e11d48">
       <use href="#g0" x="80" y="201"/>
       <use href="#g1" x="121.76" y="201"/>
@@ -26,6 +12,14 @@
       <use href="#g4" x="236.17" y="201"/>
       <use href="#g5" x="260.58" y="201"/>
     </g>
+  </g>
+  <filter id="bl1" filterUnits="userSpaceOnUse" x="-36" y="-36" width="872" height="372">
+    <feGaussianBlur stdDeviation="12"/>
+  </filter>
+  <g filter="url(#bl1)">
+    <rect x="80" y="207" width="75" height="12" fill="#e11d48"/>
+    <rect x="193" y="207" width="105.031" height="12" fill="#e11d48"/>
+    <rect x="80" y="117" width="218.031" height="12" fill="#e11d48"/>
   </g>
   <rect x="80" y="147" width="75" height="12" fill="#2563eb"/>
   <rect x="193" y="147" width="105.031" height="12" fill="#2563eb"/>
@@ -37,6 +31,12 @@
     <use href="#g3" x="196.5" y="141"/>
     <use href="#g4" x="236.17" y="141"/>
     <use href="#g5" x="260.58" y="141"/>
+  </g>
+  <filter id="bl2" filterUnits="userSpaceOnUse" x="-36" y="-36" width="872" height="372">
+    <feGaussianBlur stdDeviation="12"/>
+  </filter>
+  <g filter="url(#bl2)">
+    <rect x="80" y="171" width="218.031" height="12" fill="#e11d48"/>
   </g>
   <rect x="80" y="111" width="218.031" height="12" fill="#2563eb"/>
   <defs>
