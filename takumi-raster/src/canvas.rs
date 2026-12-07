@@ -20,13 +20,11 @@ pub(crate) use blit::{
 pub(crate) use gradient::{GradientRows, GradientTile, try_overlay_gradient_tile};
 use mask::MaskStackEntry;
 pub(crate) use mask::{
-  CanvasViewport, MaskView, NodeMasks, PlacedMask, alpha_mask, attenuate_alpha_by_mask,
-  cull_bounds, intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask,
-  union_alpha_masks,
+  CanvasViewport, MaskView, NodeMask, PlacedMask, alpha_mask, attenuate_alpha_by_mask, cull_bounds,
+  intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask, union_alpha_masks,
 };
 pub(crate) use paint_source::{
-  BilinearAxis, BilinearColumns, BoxAxis, PaddedTile, PaintSource, ResolvedSource, RowSource,
-  SamplingFootprint, interpolate_with_footprint,
+  BilinearAxis, BilinearColumns, PaddedTile, PaintSource, ResolvedSource, RowSource, interpolate,
 };
 use takumi_core::{
   Cache,

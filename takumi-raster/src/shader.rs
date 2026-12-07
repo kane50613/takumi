@@ -5,6 +5,7 @@ use takumi_core::{geometry::Point, paint::SpreadMethod, style::Affine};
 
 use crate::{
   blend::{scale_premultiplied_pixel, unorm_to_byte},
+  canvas::BilinearAxis,
   gradient::{ConstantAxis, Gradient},
   pixmap::PixmapRef,
 };
@@ -85,7 +86,12 @@ impl<'a> ImageShader<'a> {
     match self.filter {
       #[cfg(feature = "svg")]
       ImageFilter::Nearest => self.sample_row(x, y, out, |u, v| self.nearest(u, v)),
-      ImageFilter::Linear => self.sample_row(x, y, out, |u, v| self.bilinear(u - 0.5, v - 0.5)),
+      ImageFilter::Linear => match self.spread {
+        SpreadMethod::Repeat => self.sample_row(x, y, out, |u, v| self.bilinear(u - 0.5, v - 0.5)),
+        SpreadMethod::Pad | SpreadMethod::Reflect => {
+          self.sample_row(x, y, out, |u, v| self.bilinear_clamped(u, v))
+        }
+      },
     }
   }
 
@@ -101,7 +107,26 @@ impl<'a> ImageShader<'a> {
     }
   }
 
-  /// `bilerp_clamp_8888` and its tiled form: the four texels around `(u, v)` weighted by distance.
+  /// `bilerp_clamp_8888`, which Skia's lowp pipeline runs for a clamped image: the four texels
+  /// around the sample point `(u, v)`.
+  fn bilinear_clamped(&self, u: f32, v: f32) -> [u8; 4] {
+    let column = BilinearAxis::new(u, self.width);
+    let row = BilinearAxis::new(v, self.height);
+    let tap = |x: usize, y: usize| self.pixels[y * self.width as usize + x];
+
+    column.mix_taps(
+      row,
+      [
+        tap(column.floor(), row.floor()),
+        tap(column.ceil(), row.floor()),
+        tap(column.floor(), row.ceil()),
+        tap(column.ceil(), row.ceil()),
+      ],
+    )
+  }
+
+  /// The highp `bilinear` sampler Skia runs for a repeated image: the four texels around `(u, v)`
+  /// weighted by distance, in floats.
   fn bilinear(&self, u: f32, v: f32) -> [u8; 4] {
     let origin = Point::new(u.floor(), v.floor());
     let fraction = Point::new(u - origin.x, v - origin.y);
