@@ -365,12 +365,15 @@ impl Renderer {
     let fonts = self.fonts.for_render(&options.font_scope);
     let buffer = self.render_internal(&fonts, node, options, images)?;
 
-    let mut data_uri = String::new();
+    let content_type = format.content_type();
+    let mut data_uri = String::with_capacity(
+      "data:".len() + content_type.len() + ";base64,".len() + buffer.len().div_ceil(3) * 4,
+    );
 
     data_uri.push_str("data:");
-    data_uri.push_str(format.content_type());
+    data_uri.push_str(content_type);
     data_uri.push_str(";base64,");
-    data_uri.push_str(&BASE64_STANDARD.encode(buffer));
+    BASE64_STANDARD.encode_string(&buffer, &mut data_uri);
 
     Ok(data_uri)
   }
