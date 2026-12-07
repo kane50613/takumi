@@ -5,7 +5,7 @@ packages:
 
 # Specified colours keep their keywords as Chrome writes them
 
-A named colour, `transparent` and `currentcolor` in a specified value now serialize as the lowercase keyword instead of an `rgb()` value or `currentColor`. A `color-mix()` writes out an omitted percentage unless both shares are equal, and keeps a math function's percentages as written. A registered `<image>` custom property keeps its value as specified.
+A named colour, `transparent` and `currentcolor` in a specified value now serialize as the lowercase keyword instead of an `rgb()` value or `currentColor`. A `color-mix()` writes out an omitted literal percentage unless both shares are equal. When the other percentage is a math function, such as `min(10%, 20%)`, the omitted one stays omitted and the math function stays as written. A registered `<image>` custom property keeps its value as specified.
 
 ```css
 /* Before: rgb(255, 0, 0). After: red */

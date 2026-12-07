@@ -171,7 +171,8 @@ impl PropertySyntax {
   }
 
   /// Whether `value` computes without the element: no `var()`, and nothing relative to its font,
-  /// its viewport, or a query container.
+  /// its viewport, or a query container. An image counts whatever it holds, since it computes as
+  /// specified and Blink's `CSSValue::IsComputationallyIndependent` takes any image.
   /// <https://drafts.css-houdini.org/css-properties-values-api-1/#computationally-independent>
   pub(crate) fn is_computationally_independent(&self, value: &str) -> bool {
     if *self == Self::Universal {
