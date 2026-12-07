@@ -46,6 +46,7 @@ mod image_drawing;
 pub(crate) mod inline_drawing;
 mod int_rect;
 mod matrix;
+mod mipmap;
 mod node_paint;
 mod palette;
 mod path;

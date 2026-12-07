@@ -6,6 +6,7 @@ use std::{ops::Range, slice::Iter};
 use crate::{
   int_rect::IntRect,
   matrix::{map_rect, resolution_scale},
+  mipmap::DecodedImage,
   pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
   style::FillRule,
 };
@@ -488,17 +489,26 @@ impl<'a, 'b> Target<'a, 'b> {
     let Some(rect) = Rect::from_xywh(0.0, 0.0, width, height) else {
       return;
     };
-    let image_to_device = self.transform
-      * Affine::scale(
-        width / buffer.width() as f32,
-        height / buffer.height() as f32,
-      );
-    let Ok(source) = PixmapRef::try_from(&buffer) else {
+    let Ok(image) = PixmapRef::try_from(&buffer) else {
+      return;
+    };
+    let transform = self.transform;
+    let to_device = |pixmap: PixmapRef<'_>| {
+      transform
+        * Affine::scale(
+          width / pixmap.width() as f32,
+          height / pixmap.height() as f32,
+        )
+    };
+    // Blink paints an SVG `<image>` through `GraphicsContext::DrawImage`, which cc decodes as it
+    // decodes an HTML image.
+    let decoded = DecodedImage::new(image, image.bounds(), to_device(image), rendering);
+    let Some(source) = decoded.pixmap(image) else {
       return;
     };
     let Some(image) = ImageShader::new(
       source,
-      image_to_device,
+      to_device(source),
       SpreadMethod::Pad,
       if rendering == ImageScalingAlgorithm::Pixelated {
         ImageFilter::Nearest
