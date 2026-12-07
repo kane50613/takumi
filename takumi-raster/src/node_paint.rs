@@ -28,8 +28,8 @@ use super::{
 };
 
 use crate::{
-  BlurType, CanvasSubcanvas, Error, MaskSamplingOptions, PlacedMask, Placement, Result, Style,
-  alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, cached_glyph_mask,
+  BlurType, CanvasSubcanvas, Error, MaskSamplingOptions, Placement, Result, Style, alpha_mask,
+  attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, cached_glyph_mask,
   checked_area, draw_glyph, intersect_alpha_masks,
   layout::node::ImageData,
   placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
@@ -160,7 +160,7 @@ fn within_cell(
     kind: ClipKind::Shape(FillShape::Rect(cell.size)),
     owner: Vec::new(),
   };
-  let Some(mask) = PlacedMask::of_clip(&clip, canvas.viewport()) else {
+  let Some(mask) = canvas.clip_mask(&clip) else {
     return Ok(());
   };
 
@@ -1286,7 +1286,7 @@ pub(crate) fn draw_image_node_content(
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let Ok(image_source) = image.src.resolve(context) else {
+  let Ok(image_source) = image.src.resolve_ref(context) else {
     return Ok(());
   };
 

@@ -237,7 +237,8 @@ pub(crate) fn rasterize_layers(
     );
     let mask_view = || {
       dest_mask.as_ref().map(|mask| MaskView {
-        mask,
+        data: mask.data(),
+        size: Size::new(mask.width(), mask.height()),
         origin: Point { x: 0, y: 0 },
         canvas_origin: Point { x: 0, y: 0 },
       })
@@ -271,6 +272,7 @@ pub(crate) fn rasterize_layers(
             pixmap: &mut pixmap,
             combined_mask: mask_view(),
             glyphs: context.cache().glyphs(),
+            mask_l1: None,
             became_opaque: false,
           },
           &layer.tile,

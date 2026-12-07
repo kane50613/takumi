@@ -6,7 +6,7 @@ use takumi_core::{
   paint::SpreadMethod,
   path::{Path, Stroke},
 };
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
   Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
@@ -61,22 +61,28 @@ impl GlyphBucket {
   /// Identifies the mask by everything that changes its pixels: outline, transform, and stroke.
   fn mask_key(self, glyph_signature: u64, stroke: Option<&Stroke>) -> u64 {
     let Affine { a, b, c, d, x, y } = self.mask_transform;
-    let mut hasher = Xxh3::new();
-    hasher.update(&glyph_signature.to_le_bytes());
-
-    for value in [a, b, c, d, x, y] {
-      hasher.update(&value.to_bits().to_le_bytes());
-    }
+    let mut buf = [0u8; 39];
+    buf[0..8].copy_from_slice(&glyph_signature.to_le_bytes());
+    buf[8..12].copy_from_slice(&a.to_bits().to_le_bytes());
+    buf[12..16].copy_from_slice(&b.to_bits().to_le_bytes());
+    buf[16..20].copy_from_slice(&c.to_bits().to_le_bytes());
+    buf[20..24].copy_from_slice(&d.to_bits().to_le_bytes());
+    buf[24..28].copy_from_slice(&x.to_bits().to_le_bytes());
+    buf[28..32].copy_from_slice(&y.to_bits().to_le_bytes());
 
     match stroke {
       Some(stroke) => {
-        hasher.update(&[1, stroke.line_join as u8, stroke.line_cap as u8]);
-        hasher.update(&stroke.width.to_le_bytes());
+        buf[32] = 1;
+        buf[33] = stroke.line_join as u8;
+        buf[34] = stroke.line_cap as u8;
+        buf[35..39].copy_from_slice(&stroke.width.to_le_bytes());
+        xxh3_64(&buf)
       }
-      None => hasher.update(&[0]),
+      None => {
+        buf[32] = 0;
+        xxh3_64(&buf[..33])
+      }
     }
-
-    hasher.digest()
   }
 
   fn render_mask(self, paths: &[PathCommand], stroke: Option<&Stroke>) -> CoverageMask {
@@ -124,9 +130,13 @@ fn draw_mask_with_cache(
     return;
   }
 
-  let mask = cached_glyph_mask(canvas.glyphs(), glyph_signature, paths, transform, stroke);
-
-  canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
+  canvas.draw_cached_mask(
+    bucket.mask_key(glyph_signature, stroke),
+    bucket.offset,
+    color,
+    BlendMode::Normal,
+    || bucket.render_mask(paths, stroke),
+  );
 }
 
 /// The glyph cache's mask of `paths` drawn under `transform`, placed where the canvas draws it.
@@ -266,7 +276,14 @@ pub(crate) fn draw_glyph(
       if let Some(color_layers) = outline.color_layers()
         && let Some(palette) = palette
       {
-        draw_color_outline_image(canvas, color_layers, palette, color, transform);
+        draw_color_outline_image(
+          canvas,
+          outline.cache_signature(),
+          color_layers,
+          palette,
+          color,
+          transform,
+        );
       } else {
         draw_mask_with_cache(
           canvas,
@@ -294,6 +311,7 @@ pub(crate) fn draw_glyph(
 
 fn draw_color_outline_image(
   canvas: &mut Canvas,
+  glyph_signature: u64,
   color_layers: &[ResolvedColorLayer],
   palette: &ColorPalette,
   foreground_color: Color,
@@ -304,13 +322,40 @@ fn draw_color_outline_image(
     return;
   }
 
-  for layer in color_layers {
+  let (local_transform, offset) = if transform.only_translation()
+    && transform.x.abs() <= 16_777_216.0
+    && transform.y.abs() <= 16_777_216.0
+  {
+    let ix = transform.x.floor() as i32;
+    let iy = transform.y.floor() as i32;
+    (
+      Affine::translation(transform.x - ix as f32, transform.y - iy as f32),
+      (ix, iy),
+    )
+  } else {
+    (transform, (0, 0))
+  };
+
+  let mut key_buf = [0u8; 37];
+  key_buf[0] = b'C';
+  key_buf[1..9].copy_from_slice(&glyph_signature.to_le_bytes());
+  key_buf[13..17].copy_from_slice(&local_transform.a.to_bits().to_le_bytes());
+  key_buf[17..21].copy_from_slice(&local_transform.b.to_bits().to_le_bytes());
+  key_buf[21..25].copy_from_slice(&local_transform.c.to_bits().to_le_bytes());
+  key_buf[25..29].copy_from_slice(&local_transform.d.to_bits().to_le_bytes());
+  key_buf[29..33].copy_from_slice(&local_transform.x.to_bits().to_le_bytes());
+  key_buf[33..37].copy_from_slice(&local_transform.y.to_bits().to_le_bytes());
+
+  for (layer_index, layer) in color_layers.iter().enumerate() {
     let Some(color) = layer.color(Some(palette), foreground_color) else {
       continue;
     };
 
-    let mask = render_mask(&layer.paths, Some(transform), None, Some(canvas.viewport()));
-    canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
+    key_buf[9..13].copy_from_slice(&(layer_index as u32).to_le_bytes());
+    let key = xxh3_64(&key_buf);
+    canvas.draw_cached_mask(key, offset, color, BlendMode::Normal, || {
+      render_mask(&layer.paths, Some(local_transform), None, None)
+    });
   }
 }
 

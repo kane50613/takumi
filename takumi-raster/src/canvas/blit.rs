@@ -9,7 +9,7 @@ use super::{
   DrawTarget, MASK_RUN, MaskSamplingOptions, MaskView, OverlayOptions, PaintSource,
   SamplingOptions, composite,
   composite::PixelSampler,
-  mask::{MaskRow, render_cached_mask},
+  mask::{MaskRow, render_cached_mask, render_cached_mask_l1},
   paint_source::{RowScratch, RowSource, ScaledRows},
 };
 use crate::{
@@ -635,16 +635,29 @@ fn composite_bordered_source(
     .border
     .append_mask_commands(&mut paths, size.map(|v| v as f32), Point::ZERO);
 
+  let viewport = target.viewport();
   let CoverageMask {
     alpha: mask,
     placement,
-  } = render_cached_mask(
-    target.glyphs,
-    &paths,
-    size.map(|v| v as f32),
-    options.transform,
-    target.viewport(),
-  );
+  } = if let Some(mask_l1) = target.mask_l1.as_deref_mut() {
+    render_cached_mask_l1(
+      target.glyphs,
+      mask_l1,
+      &paths,
+      size.map(|v| v as f32),
+      options.transform,
+      crate::style::FillRule::NonZero,
+      viewport,
+    )
+  } else {
+    render_cached_mask(
+      target.glyphs,
+      &paths,
+      size.map(|v| v as f32),
+      options.transform,
+      viewport,
+    )
+  };
   let canvas_to_source =
     if options.transform.is_identity() && placement.left >= 0 && placement.top >= 0 {
       Some(logical_to_source)
@@ -782,7 +795,8 @@ mod tests {
     )
     .unwrap();
     let view = MaskView {
-      mask: &clip,
+      data: clip.data(),
+      size: Size::new(clip.width(), clip.height()),
       origin: Point { x: 1, y: 0 },
       canvas_origin: Point { x: 0, y: 0 },
     };

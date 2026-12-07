@@ -9,7 +9,7 @@ use takumi_core::{
 
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
-  DeferredOutline, Error, NodeMask, PlacedMask, RenderContext, Result, apply_filters_to_pixmap,
+  DeferredOutline, Error, NodeMask, RenderContext, Result, apply_filters_to_pixmap,
   draw_debug_border, draw_table_box_shell,
   inline_drawing::draw_own_content,
   layout::tree::RenderNode,
@@ -286,9 +286,8 @@ impl PropertySink for ScenePainter<'_, '_> {
     if matches!(clip.kind, ClipKind::PixelMovingFilter(_)) {
       return;
     }
-    let viewport = self.canvas.viewport();
 
-    match PlacedMask::of_clip(clip, viewport) {
+    match self.canvas.clip_mask(clip) {
       Some(mask) => {
         self.canvas.push_mask(mask);
       }

@@ -708,7 +708,8 @@ mod tests {
       let alpha = if case % 2 == 0 { u8::MAX } else { 200 };
       let color = [noise(case, 1), noise(case, 2), 40, alpha].map(|channel| channel.min(alpha));
       let view = MaskView {
-        mask: &clip,
+        data: clip.data(),
+        size: Size::new(clip.width(), clip.height()),
         origin: Point { x: 2, y: 1 },
         canvas_origin: Point { x: 0, y: 0 },
       };

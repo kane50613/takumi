@@ -235,7 +235,12 @@ impl Mask {
     &self.data
   }
 
+  #[cfg(test)]
   pub(crate) fn data_mut(&mut self) -> &mut [u8] {
     &mut self.data
+  }
+
+  pub(crate) fn take(self) -> Vec<u8> {
+    self.data
   }
 }
