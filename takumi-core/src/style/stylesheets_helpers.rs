@@ -79,7 +79,7 @@ impl<'de> CssInputParseError<'de> {
     }
 
     let input_description = match self {
-      Self::Value { value, .. } => format!("string {:?}", value),
+      Self::Value { value, .. } => format!("string \"{value}\""),
       Self::NumberType { number, .. } => match number {
         CssNumber::Signed(value) => format!("integer `{value}`"),
         CssNumber::Unsigned(value) => format!("integer `{value}`"),

@@ -154,7 +154,7 @@ impl FontFallbackList {
     let later = if asks_for_first {
       log::warn!(
         target: MISSING_FAMILY_LOG_TARGET,
-        "no face is loaded for font-family {:?}, so text falls back to the next family that has one. Load the font, or check the name in font-family.",
+        "no face is loaded for font-family \"{}\", so text falls back to the next family that has one. Load the font, or check the name in font-family.",
         missing[0]
       );
 
@@ -174,7 +174,7 @@ impl FontFallbackList {
         fonts.face_family(typeface.id, typeface.index)
       })
       .unwrap_or("no font");
-    let later: Vec<String> = later.iter().map(|name| format!("{name:?}")).collect();
+    let later: Vec<String> = later.iter().map(|name| format!("\"{name}\"")).collect();
 
     log::debug!(
       target: "takumi::font",

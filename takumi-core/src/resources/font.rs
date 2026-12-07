@@ -13,6 +13,7 @@ use std::{
 
 #[cfg(feature = "font-face")]
 use std::collections::HashMap;
+use std::hash::Hash;
 
 use harfrust::{Feature, font::Variation};
 use rustc_hash::FxHashMap;
@@ -756,7 +757,7 @@ impl Fonts {
     let mut digest = Xxh3::new();
 
     digest.update(&id.to_le_bytes());
-    digest.update(format!("{descriptors:?}").as_bytes());
+    descriptors.hash(&mut digest);
     digest.update(generic_family.unwrap_or_default().as_bytes());
 
     Ok(LoadedFont {
