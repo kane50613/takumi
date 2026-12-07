@@ -2978,15 +2978,14 @@ fn parse_constant<'i>(
 }
 
 /// The math function `name` of `category` read from `input`, its value computed where the
-/// element's lengths are known, as Blink's `ConsumeTime` and `ConsumeResolution` keep a
-/// `CSSMathFunctionValue`.
-fn parse_dimension<'i>(
+/// element's lengths are known, as the `CSSMathFunctionValue` Blink's consumers keep.
+pub(crate) fn parse_typed<'i>(
   name: &str,
   input: &mut Parser<'i>,
   category: Category,
 ) -> ParseResult<'i, MathExpr> {
   let node = ExpressionParser {
-    allow_percent: false,
+    allow_percent: category == Category::Percent,
     channels: &[],
   }
   .parse(name, input)?;
@@ -3000,7 +2999,7 @@ fn parse_dimension<'i>(
 
 /// The `<time>` the math function `name` reads from `input`.
 pub(crate) fn parse_time<'i>(name: &str, input: &mut Parser<'i>) -> ParseResult<'i, MathExpr> {
-  parse_dimension(name, input, Category::Time)
+  parse_typed(name, input, Category::Time)
 }
 
 /// The `<resolution>` the math function `name` reads from `input`, which is never negative.
@@ -3009,8 +3008,7 @@ pub(crate) fn parse_resolution<'i>(
   name: &str,
   input: &mut Parser<'i>,
 ) -> ParseResult<'i, MathExpr> {
-  parse_dimension(name, input, Category::Resolution)
-    .map(|expr| expr.in_range(ValueRange::NonNegative))
+  parse_typed(name, input, Category::Resolution).map(|expr| expr.in_range(ValueRange::NonNegative))
 }
 
 /// The number the math function `name` reads from `input`.

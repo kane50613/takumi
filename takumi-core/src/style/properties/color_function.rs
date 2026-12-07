@@ -16,6 +16,7 @@ use crate::{
     math_expression::{
       ColorMathKind, clamp_double, is_math_function, numeric_value, parse_color_math,
     },
+    math_functions::clamp_angle,
     number::NumericLiteral,
     unexpected_token,
   },
@@ -295,18 +296,6 @@ fn percentage_base(space: ColorSpace, index: usize) -> f64 {
     1.0
   } else {
     channel_percentages(space)[index]
-  }
-}
-
-/// `CSSValueClampingUtils::ClampAngle`: NaN as 0, and an angle past the largest multiple of 360
-/// degrees a double holds exactly as that multiple.
-fn clamp_angle(degrees: f64) -> f64 {
-  const APPROX_DOUBLE_INFINITY_ANGLE: f64 = 2_867_080_569_122_160.0;
-
-  if degrees.is_nan() {
-    0.0
-  } else {
-    degrees.clamp(-APPROX_DOUBLE_INFINITY_ANGLE, APPROX_DOUBLE_INFINITY_ANGLE)
   }
 }
 
