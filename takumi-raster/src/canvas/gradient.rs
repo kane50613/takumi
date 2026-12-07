@@ -288,6 +288,16 @@ mod tests {
     .unwrap()
   }
 
+  /// Both offsets overflow when they normalize, which left NaN stops before `AddColorStop`'s clamp.
+  #[test]
+  fn stops_that_overflow_while_normalizing_shade_without_panicking() {
+    tile_pixels(&tile(
+      "repeating-radial-gradient(circle 0.5px, red 3e38px, blue 3e38px)",
+      Size::new(4, 4),
+      false,
+    ));
+  }
+
   /// The LUT the tiles sampled before missed these pixels by up to 2 a channel.
   #[test]
   fn an_oblique_linear_gradient_shades_as_skia_does() {

@@ -253,6 +253,12 @@ impl CssStops {
       .map(|(offset, color)| (offset, color.components))
       .collect();
     let normalized = Self::normalize(&mut offsets, spread);
+
+    // `Gradient::AddColorStop`.
+    for (offset, _) in &mut offsets {
+      *offset = clamp_float_geometry(*offset);
+    }
+
     // A longer hue would turn a whole revolution across a padded stop.
     let pads = interpolation.hue_direction() != HueDirection::Longer;
 
