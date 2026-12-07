@@ -2,7 +2,7 @@
 use rayon::prelude::*;
 
 use super::Turbulence;
-use crate::{blend::unorm_to_byte, fused_mul_add};
+use crate::blend::unorm_to_byte;
 use takumi_core::geometry::Rect;
 
 /// Skia's `SkPerlinNoiseShader::kBlockSize`, the lattice points per axis before it repeats.
@@ -115,7 +115,7 @@ impl Noise {
         let round_trip = |component: f32| {
           let stored = ((component + 1.0) * 32767.5 + 0.5).floor() as u16;
 
-          fused_mul_add(f32::from(stored), 2.0 / 65535.0, -1.0)
+          f32::from(stored) * (2.0 / 65535.0) - 1.0
         };
 
         (round_trip(x), round_trip(y))
@@ -183,12 +183,10 @@ impl Noise {
       let dot = |corner: usize, x: f32, y: f32| -> [f32; 4] {
         let [gradient_x, gradient_y] = &self.gradients[corners[corner]];
 
-        std::array::from_fn(|channel| {
-          fused_mul_add(gradient_x[channel], x, gradient_y[channel] * y)
-        })
+        std::array::from_fn(|channel| gradient_x[channel] * x + gradient_y[channel] * y)
       };
       let lerp = |from: [f32; 4], to: [f32; 4], t: f32| -> [f32; 4] {
-        std::array::from_fn(|channel| fused_mul_add(to[channel] - from[channel], t, from[channel]))
+        std::array::from_fn(|channel| (to[channel] - from[channel]) * t + from[channel])
       };
       let top = lerp(
         dot(0, fract_x, fract_y),
@@ -209,7 +207,7 @@ impl Noise {
           value.abs()
         };
 
-        *sum = fused_mul_add(value, ratio, *sum);
+        *sum = value * ratio + *sum;
       }
 
       vector = (vector.0 * 2.0, vector.1 * 2.0);
@@ -218,7 +216,7 @@ impl Noise {
     }
 
     if turbulence.fractal_noise {
-      sum = sum.map(|channel| fused_mul_add(channel, 0.5, 0.5));
+      sum = sum.map(|channel| channel * 0.5 + 0.5);
     }
 
     let alpha = sum[3].clamp(0.0, 1.0);

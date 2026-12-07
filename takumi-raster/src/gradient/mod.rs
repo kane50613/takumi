@@ -13,8 +13,8 @@ use std::array::from_fn;
 
 use crate::{
   blend::{store_unorm, unorm_to_byte},
-  fused_mul_add, mul_div_255,
-  pipeline::Pipeline,
+  mul_div_255,
+  pipeline::map_point,
 };
 use color_space::XformSteps;
 use takumi_core::{
@@ -492,7 +492,7 @@ impl Gradient {
   /// `store_8888` after the `highp` ones.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     if self.needs_highp() {
-      self.shade(x, y, out, Pipeline::Highp, |color, x| {
+      self.shade(x, y, out, |color, x| {
         store_unorm(self.highp_color(color, x, y))
       });
       return;
@@ -500,7 +500,7 @@ impl Gradient {
 
     let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
 
-    self.shade(x, y, out, Pipeline::Lowp, |[red, green, blue, alpha], _| {
+    self.shade(x, y, out, |[red, green, blue, alpha], _| {
       // `round_F_to_U16`, which takes the alpha to be in range already.
       let clamped = |channel: f32| unorm_to_byte(channel.clamp(0.0, 1.0));
       let pixel = [
@@ -528,9 +528,7 @@ impl Gradient {
 
   /// [`Self::shade_row`] as the `highp` stages carry the colors to the blend, unrounded.
   pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
-    self.shade(x, y, out, Pipeline::Highp, |color, x| {
-      self.highp_color(color, x, y)
-    });
+    self.shade(x, y, out, |color, x| self.highp_color(color, x, y));
   }
 
   /// The `highp` stages after the `gradient` stage on `color`, at device pixel `(x, y)`.
@@ -547,7 +545,7 @@ impl Gradient {
     color
   }
 
-  /// Fills `out` from device pixel `(x, y)` on with `pixel` of the color `pipeline` interpolates
+  /// Fills `out` from device pixel `(x, y)` on with `pixel` of the color the stages interpolate
   /// at each pixel and the pixel's device column, and with transparent pixels where the gradient
   /// is undefined.
   #[inline(always)]
@@ -556,7 +554,6 @@ impl Gradient {
     x: i32,
     y: i32,
     out: &mut [P],
-    pipeline: Pipeline,
     pixel: impl Fn([f32; 4], i32) -> P,
   ) {
     for (chunk, pixels) in out.chunks_mut(SHADE_CHUNK).enumerate() {
@@ -567,13 +564,13 @@ impl Gradient {
 
       // Each stage runs over the whole chunk, so its kind and spread are matched once.
       for (offset, (t, defined)) in ts.iter_mut().zip(&mut defined).enumerate() {
-        let (ux, uy) = pipeline.map_point(
+        let (ux, uy) = map_point(
           &self.device_to_unit,
           first as f32 + offset as f32 + 0.5,
           y as f32 + 0.5,
         );
 
-        match self.t(ux, uy, pipeline) {
+        match self.t(ux, uy) {
           Some(value) => *t = value,
           None => *defined = false,
         }
@@ -583,7 +580,7 @@ impl Gradient {
 
       for (offset, ((out, &t), &defined)) in pixels.iter_mut().zip(&*ts).zip(&defined).enumerate() {
         *out = if defined {
-          pixel(self.fill.color_at(t, pipeline), first + offset as i32)
+          pixel(self.fill.color_at(t), first + offset as i32)
         } else {
           P::default()
         };
@@ -604,17 +601,17 @@ impl Gradient {
   }
 
   /// The gradient's `t` at `(x, y)` of its unit space, `None` where a conical gradient is undefined.
-  fn t(&self, x: f32, y: f32, pipeline: Pipeline) -> Option<f32> {
+  fn t(&self, x: f32, y: f32) -> Option<f32> {
     match self.kind {
       Kind::Linear => Some(x),
-      Kind::Radial { scale, bias } => Some(pipeline.mad((x * x + y * y).sqrt(), scale, bias)),
+      Kind::Radial { scale, bias } => Some((x * x + y * y).sqrt() * scale + bias),
       Kind::Strip { r0_squared } => {
         let t = x + (r0_squared - y * y).sqrt();
 
         (!t.is_nan()).then_some(t)
       }
       Kind::Focal(focal) => focal.t(x, y),
-      Kind::Sweep { scale, bias } => Some(pipeline.mad(xy_to_unit_angle(x, y), scale, bias)),
+      Kind::Sweep { scale, bias } => Some(xy_to_unit_angle(x, y) * scale + bias),
     }
   }
 
@@ -642,10 +639,10 @@ fn dither(color: &mut [f32; 4], x: i32, y: i32) {
   let y = y as u32 ^ x;
   let entry =
     (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
-  let offset = fused_mul_add(entry as f32, 2.0 / 128.0, -63.0 / 128.0);
+  let offset = entry as f32 * (2.0 / 128.0) - 63.0 / 128.0;
 
   for channel in &mut color[..3] {
-    *channel = fused_mul_add(offset, RATE, *channel);
+    *channel = offset * RATE + *channel;
   }
 }
 
@@ -865,8 +862,8 @@ impl Fill {
     Self::EvenlySpaced { factors, biases }
   }
 
-  /// The stage's color at `t`, as `pipeline` runs it.
-  fn color_at(&self, t: f32, pipeline: Pipeline) -> [f32; 4] {
+  /// The stage's color at `t`.
+  fn color_at(&self, t: f32) -> [f32; 4] {
     let (factor, bias) = match self {
       Self::TwoStops { factor, bias } => (*factor, *bias),
       Self::EvenlySpaced { factors, biases } => {
@@ -875,10 +872,10 @@ impl Fill {
 
         (factors[index], biases[index])
       }
-      Self::Stops(intervals) => return intervals.color_at(t, pipeline),
+      Self::Stops(intervals) => return intervals.color_at(t),
     };
 
-    from_fn(|channel| pipeline.mad(t, factor[channel], bias[channel]))
+    from_fn(|channel| t * factor[channel] + bias[channel])
   }
 }
 
@@ -936,14 +933,14 @@ impl Intervals {
     }
   }
 
-  /// The `gradient` stage, as `pipeline` runs it: the color of the interval `t` falls in.
-  fn color_at(&self, t: f32, pipeline: Pipeline) -> [f32; 4] {
+  /// The `gradient` stage: the color of the interval `t` falls in.
+  fn color_at(&self, t: f32) -> [f32; 4] {
     // The starts rise, as the stops' positions do.
     let index = self.starts[1..].partition_point(|&start| start <= t);
     let factor = self.factors[index];
     let bias = self.biases[index];
 
-    from_fn(|channel| pipeline.mad(t, factor[channel], bias[channel]))
+    from_fn(|channel| t * factor[channel] + bias[channel])
   }
 }
 
