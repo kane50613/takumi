@@ -30,19 +30,26 @@ pub fn fused_mul_add(f: f32, m: f32, a: f32) -> f32 {
 
 /// [`fused_mul_add`] in `f64`, where the product is exact and only a sum that lands halfway
 /// between two `f32` values rounds twice: libm's `fma_wide_round`, inlined where no FMA
-/// instruction exists so the stages that call it keep vectorizing.
+/// instruction exists so the stages that call it keep vectorizing. libm looks for the tie at the
+/// spacing of normal `f32` values, which misses one between two subnormals, so the spacing here
+/// follows the sum's exponent.
 /// <https://github.com/rust-lang/compiler-builtins/blob/main/libm/src/math/generic/fma_wide.rs>
 #[cfg_attr(any(target_arch = "aarch64", target_feature = "fma"), allow(dead_code))]
 #[inline(always)]
 fn fused_mul_add_wide(f: f32, m: f32, a: f32) -> f32 {
-  const HALFWAY: u64 = 1 << 28;
+  const SIGNIFICAND: u64 = (1 << 52) - 1;
 
   let product = f64::from(f) * f64::from(m);
   let addend = f64::from(a);
   let sum = product + addend;
   let bits = sum.to_bits();
+  let exponent = ((bits >> 52) & 0x7ff) as i32 - 1023;
+  // The `f64` bits past an `f32`'s precision: 29, and one more for each step below `f32`'s
+  // smallest normal exponent, up to the whole significand.
+  let excess = 29 + (-126 - exponent).clamp(0, 24) as u32;
+  let halfway = 1 << (excess - 1);
 
-  if bits & (2 * HALFWAY - 1) != HALFWAY
+  if (bits & SIGNIFICAND | 1 << 52) & ((1 << excess) - 1) != halfway
     || sum.is_nan()
     || (sum - product == addend && sum - addend == product)
   {
@@ -140,6 +147,12 @@ mod tests {
       (f32::MAX, 2.0, -f32::MAX),
       (f32::MIN_POSITIVE, 0.5, f32::from_bits(1)),
       (f32::NAN, 1.0, 1.0),
+      // Lands just below the tie between two subnormals, which `f64` rounds up to it.
+      (
+        f32::from_bits(0x1a00_0001),
+        f32::from_bits(0x19ff_fffe),
+        f32::from_bits(0x007f_ffff),
+      ),
       // Lands an ulp of `f64` below halfway, which `f64` rounds up to the tie.
       (
         8.0 + 8.0 * f32::EPSILON,
