@@ -5,7 +5,7 @@ packages:
 
 # `outline-style: auto` draws Chrome's focus ring
 
-`outline-style: auto` and `outline: auto` now draw the two-tone focus ring Chrome draws, where they used to be ignored. The ring is 3px wide, whatever `outline-width` says: a 2px white outer ring around a 1px ring in `outline-color`. In a dark color scheme, the outer ring is near black.
+`outline-style: auto` and `outline: auto` now draw the two-tone focus ring Chrome draws, where they used to be ignored. The ring is 3px wide at a device pixel ratio of 1 and grows with the ratio, whatever `outline-width` says. A 2px ring in `outline-color` sits inside a 1px white outer ring. In a dark color scheme, the outer ring is near black.
 
 ```html
 <button style="outline: auto; outline-offset: 2px">Save</button>
@@ -25,4 +25,11 @@ packages:
 ```diff
 - StyleDeclaration::outline_style(BorderStyle::Solid)
 + StyleDeclaration::outline_style(OutlineStyle::Solid)
+```
+
+`BoxOutline::Lines` holds the `OutlineGeometry` that `BoxPainter::outline` returned before, and `BoxOutline::FocusRing` holds the ring that `outline-style: auto` draws. `BoxPainter::pending_outline` paints either kind.
+
+```diff
+- if let Some(geometry) = painter.outline() {
++ if let Some(BoxOutline::Lines(geometry)) = painter.outline() {
 ```
