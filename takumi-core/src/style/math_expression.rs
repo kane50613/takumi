@@ -1057,6 +1057,28 @@ impl Operation {
     }))
   }
 
+  /// The operator on the value `value` gives each operand, a number taken as radians where the
+  /// operator takes an angle.
+  fn evaluate_with(&self, mut value: impl FnMut(&Node) -> Option<f64>) -> Option<f64> {
+    let values = self
+      .operands
+      .iter()
+      .map(|operand| {
+        let value = value(operand)?;
+
+        Some(
+          if self.operator.takes_radians() && operand.category() == Category::Number {
+            rad_to_deg(value)
+          } else {
+            value
+          },
+        )
+      })
+      .collect::<Option<Vec<_>>>()?;
+
+    Some(self.operator.evaluate(&values))
+  }
+
   /// Whether every operand is a literal, Blink's `AllOperandsAreNumeric`.
   fn all_operands_are_numeric(&self) -> bool {
     self
@@ -1568,25 +1590,33 @@ impl Node {
       Self::Keyword(Keyword::Channel(index, _)) => channel(*index),
       Self::Keyword(Keyword::None) => None,
       Self::Operation(operation) => {
-        let values = operation
-          .operands
-          .iter()
-          .map(|operand| {
-            let value = operand.compute(lengths, channel)?;
-
-            Some(
-              if operation.operator.takes_radians() && operand.category() == Category::Number {
-                rad_to_deg(value)
-              } else {
-                value
-              },
-            )
-          })
-          .collect::<Option<Vec<_>>>()?;
-
-        Some(operation.operator.evaluate(&values))
+        operation.evaluate_with(|operand| operand.compute(lengths, channel))
       }
     }
+  }
+
+  /// Blink's `ComputeValueInCanonicalUnit` against `lengths`: as [`Self::compute`], but `None`
+  /// when an operation's category has no canonical unit, such as a length and a percentage.
+  fn compute_in_canonical_unit(&self, lengths: Lengths<'_>) -> Option<f64> {
+    let Self::Operation(operation) = self else {
+      return self.compute(lengths, &|_| None);
+    };
+
+    if !matches!(
+      operation.category,
+      Category::Number
+        | Category::Length
+        | Category::Percent
+        | Category::Angle
+        | Category::Time
+        | Category::Frequency
+        | Category::Resolution
+        | Category::Intermediate
+    ) {
+      return None;
+    }
+
+    operation.evaluate_with(|operand| operand.compute_in_canonical_unit(lengths))
   }
 
   /// Blink's `ToPixelsAndPercent`: the node as px and a percentage, when only sums and products
@@ -1650,7 +1680,7 @@ impl Node {
     // Pure arithmetic on a dimension other than length collapses to its value before its
     // children lower.
     if let Some(true) = self.arithmetic_with_typed_literal() {
-      let value = || self.compute(lengths, &|_| None);
+      let value = || self.compute_in_canonical_unit(lengths);
 
       match self.category() {
         Category::Number => {

@@ -59,6 +59,7 @@ fn math_functions_resolve_as_chromium() {
     ("clamp(0px, 10px, calc(NaN * 1px))", 0.0),
     ("calc(1px * hypot(3, NaN))", 0.0),
     ("min(-10px, -20px)", -20.0),
+    ("calc(((100% + 100px) / 1px) * (1s / 1s) * 1px)", 500.0),
   ];
   let mismatches: Vec<_> = cases
     .iter()
