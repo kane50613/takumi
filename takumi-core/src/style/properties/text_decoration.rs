@@ -357,8 +357,8 @@ impl AppliedTextDecorations {
 }
 
 /// Blink's `ComputedStyle::DecorationColorIncludingFallback`: a `currentColor` decoration takes the
-/// text's stroke colour when it strokes with one that is neither `currentColor` nor transparent,
-/// and its fill colour otherwise.
+/// text's stroke colour when it strokes with one that is neither `currentColor` nor transparent
+/// with a transparent `currentColor`, and its fill colour otherwise.
 fn decoration_color(
   style: &ComputedStyle,
   sizing: &SizingContext,
@@ -378,14 +378,14 @@ fn decoration_color(
     > 0.0;
 
   if strokes
-    && let Some(stroke) = text
-      .webkit_text_stroke_color
-      .as_ref()
-      .filter(|stroke| !matches!(stroke, ColorInput::CurrentColor))
-      .map(|stroke| stroke.resolve(current_color))
-      .filter(|stroke| !stroke.is_fully_transparent())
+    && let Some(stroke) = text.webkit_text_stroke_color.as_ref().filter(|stroke| {
+      !matches!(stroke, ColorInput::CurrentColor)
+        && !stroke
+          .resolve(AbsoluteColor::TRANSPARENT)
+          .is_fully_transparent()
+    })
   {
-    return stroke;
+    return stroke.resolve(current_color);
   }
   text
     .webkit_text_fill_color
@@ -695,6 +695,13 @@ mod tests {
     assert_eq!(color("-webkit-text-stroke-color: rgb(0,0,255)"), red.into());
     assert_eq!(
       color("-webkit-text-stroke-width: thin; -webkit-text-stroke-color: transparent"),
+      red.into()
+    );
+    // Blink tests the stroke against a transparent `currentColor`, which this mix is.
+    assert_eq!(
+      color(
+        "-webkit-text-stroke-width: thin; -webkit-text-stroke-color: color-mix(in srgb, currentColor, transparent)"
+      ),
       red.into()
     );
     assert_eq!(
