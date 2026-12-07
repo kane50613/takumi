@@ -12,7 +12,8 @@ use crate::style::{
   ToCss,
   math_expression::{Operator, write_calculation},
   math_functions::{
-    Trigonometric, equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg, sign,
+    Trigonometric, clamp_length, equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg,
+    sign,
   },
 };
 
@@ -330,13 +331,8 @@ impl CalculationNode {
   /// Blink's `CalculationValue::Evaluate` of the node: `basis` as 100%, NaN as 0, and the result
   /// within the float range.
   pub(crate) fn evaluate_value(&self, basis: f32, channels: &[Option<f32>]) -> f32 {
-    censor_nan(self.evaluate(basis, channels))
+    clamp_length(self.evaluate(basis, channels))
   }
-}
-
-/// NaN as 0, as Blink's `CalculationValue::Evaluate` censors it.
-fn censor_nan(value: f32) -> f32 {
-  if value.is_nan() { 0.0 } else { value }
 }
 
 /// `std::min()`, which keeps its first argument unless the second is less.
@@ -389,7 +385,7 @@ impl CalculationValue {
   /// Blink's `Evaluate`, `basis` as 100%.
   pub(crate) fn evaluate(&self, basis: f32) -> f32 {
     match &self.0 {
-      Calculation::PixelsAndPercent(value) => censor_nan(value.evaluate(basis)),
+      Calculation::PixelsAndPercent(value) => clamp_length(value.evaluate(basis)),
       Calculation::Expression(node) => node.evaluate_value(basis, &[]),
     }
   }

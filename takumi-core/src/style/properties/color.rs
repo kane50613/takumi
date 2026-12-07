@@ -2435,6 +2435,10 @@ mod tests {
       ),
       ("oklch(0.7 0.1 calc(infinity))", "oklch(0.7 0.1 0)"),
       ("rgba(255, 0, 0, calc(NaN))", "rgba(255, 0, 0, 0)"),
+      (
+        "rgb(from red calc(infinity * 1%) g b)",
+        "color(srgb 1.33444e+36 0 0)",
+      ),
       ("rgb(255 0 0 / calc(NaN * 1%))", "rgba(255, 0, 0, 0)"),
       (
         "color-mix(in srgb, red 33.3%, blue)",
