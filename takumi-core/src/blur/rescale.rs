@@ -6,9 +6,9 @@
 //! [`SkRasterPipeline_opts.h`](https://skia.googlesource.com/skia/+/refs/heads/main/src/opts/SkRasterPipeline_opts.h),
 //! which samples an 8888 image between its four nearest pixels in 16-bit fixed point.
 //!
-//! Approximate: the layer bounds are the whole image, where Chrome's are those of the layer that
-//! holds the filtered content, which the downscaled grid aligns to, and the matrices compose in
-//! single precision in an order that can differ from Skia's in the last bit.
+//! Approximate: the result differs from Chrome's by up to two levels in a pattern that follows the
+//! downscaled grid. The layer bounds are not the cause, since the filter region is centred on the
+//! content as Chrome's layer is.
 
 use std::{array, borrow::Cow};
 
