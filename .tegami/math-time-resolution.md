@@ -20,7 +20,8 @@ animation-duration: calc(1s + 500ms);
 animation-delay: calc(1s * 1em / 1px);
 @media (min-resolution: calc(96dpi * 2)) {
 }
-z-index: calc(1s / 1ms); /* 1000 */
+/* Before: invalid. After: 1000 */
+z-index: calc(1s / 1ms);
 ```
 
 `animation-duration` no longer takes a negative time, as in Chrome, and a math function in it computes to 0 or more:
@@ -39,6 +40,8 @@ A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pi
 `AnimationTime` is an enum, with `AnimationTime::Milliseconds` for a literal and `AnimationTime::Math` for a math function. It is no longer `Copy`.
 
 ```diff
+- let time = AnimationTime { milliseconds: 1000.0 };
++ let time = AnimationTime::from_milliseconds(1000.0);
 - let milliseconds = time.milliseconds;
 + let milliseconds = match &time {
 +   AnimationTime::Milliseconds(milliseconds) => Some(*milliseconds),
