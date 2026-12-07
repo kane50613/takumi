@@ -5,7 +5,7 @@ use takumi_core::geometry::Size;
 use crate::pixmap::{Pixmap, PixmapRef};
 
 use crate::{
-  BackgroundTile, BilinearRows, ColorTile, SampledBitmapView,
+  BackgroundTile, BilinearRows, ColorTile, GradientRows, SampledBitmapView,
   canvas::within_pixmap_pixel_budget,
   style::{Affine, ImageScalingAlgorithm},
 };
@@ -79,6 +79,9 @@ impl<'a> PaintSource<'a> {
 
     match self.resolve() {
       ResolvedSource::Direct(Self::Pixmap(source)) => RowSource::Copy { source, x_start },
+      ResolvedSource::Direct(Self::BackgroundTile(BackgroundTile::Gradient(tile))) => {
+        RowSource::Gradient(tile.rows(x_start, width))
+      }
       ResolvedSource::Bitmap(view) => {
         if let Some(rows) = view.bilinear_rows(x_start, width) {
           return RowSource::Bilinear(rows);
@@ -208,6 +211,7 @@ pub(crate) enum RowSource<'a> {
   },
   Bilinear(BilinearRows<'a>),
   Constant([u8; 4]),
+  Gradient(GradientRows<'a>),
   Sampled {
     source: ResolvedSource<'a>,
     x_start: u32,
@@ -224,6 +228,7 @@ impl RowSource<'_> {
       }
       Self::Bilinear(rows) => rows.fill(y, dst),
       Self::Constant(color) => dst.fill(*color),
+      Self::Gradient(rows) => rows.fill(y, 0, dst),
       Self::Sampled { source, x_start } => {
         for (i, pixel) in dst.iter_mut().enumerate() {
           *pixel = source.get_pixel(x_start + i as u32, y);
