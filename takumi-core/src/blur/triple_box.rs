@@ -75,17 +75,25 @@ impl TripleBox {
     out_start: i64,
     sums: &mut Vec<u32>,
   ) {
-    let border = i64::from(self.border);
+    let border = self.border as usize;
+    let len = out.len() + 2 * border;
+    // Where in `source` the line's first sum reads, wide enough for any two `i64` starts.
+    let first = i128::from(out_start) - i128::from(self.border) - i128::from(source_start);
+    let skipped = usize::try_from(-first).unwrap_or(0).min(len);
+    let read = usize::try_from(first.max(0))
+      .ok()
+      .and_then(|start| source.get(start..))
+      .unwrap_or_default();
 
     sums.clear();
+    sums.resize(skipped, 0);
     sums.extend(
-      (out_start - border..out_start + out.len() as i64 + border).map(|at| {
-        usize::try_from(at - source_start)
-          .ok()
-          .and_then(|index| source.get(index))
-          .map_or(0, |&alpha| u32::from(alpha))
-      }),
+      read
+        .iter()
+        .take(len - skipped)
+        .map(|&alpha| u32::from(alpha)),
     );
+    sums.resize(len, 0);
 
     // Each pass turns the line into running totals, then each total less the one a box back. The
     // totals wrap, but every box sum fits in a `u32`, as `PlanGauss` keeps its window below 256.
@@ -105,7 +113,7 @@ impl TripleBox {
     // A pass's sum ends at its last source, so the sum centred on output `index` lies `2 * border`
     // into the line, and the first `2 * border` sums, short of sources, go unread.
     for (index, value) in out.iter_mut().enumerate() {
-      let sum = sums[index + 2 * self.border as usize];
+      let sum = sums[index + 2 * border];
 
       *value = ((self.weight * u64::from(sum) + self.bias) >> 32) as u8;
     }
