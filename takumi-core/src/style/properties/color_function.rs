@@ -13,7 +13,9 @@ use super::{absolute_color::AbsoluteColor, color_space::ColorSpace};
 use crate::{
   style::{
     ColorInput, FromCss, MathExpr, ParseResult, ToCss,
-    math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
+    math_expression::{
+      ColorMathKind, clamp_double, is_math_function, numeric_value, parse_color_math,
+    },
     significant, unexpected_token,
   },
   viewport::ColorScheme,
@@ -179,7 +181,7 @@ impl ColorChannel {
   /// Blink's `ResolveColorChannelForNumericLiteral`: the channel at `index` in `space` of an
   /// absolute colour that resolves while it parses.
   fn literal_value(self, space: ColorSpace, index: usize) -> Option<f64> {
-    let percentage = |percent: f64| percent / 100.0 * percentage_base(space, index);
+    let percentage = |percent: f64| clamp_double(percent) / 100.0 * percentage_base(space, index);
 
     match self {
       Self::None | Self::Keyword(_) => None,
@@ -190,25 +192,41 @@ impl ColorChannel {
     }
   }
 
+  /// Blink's `ResolveAlphaForNumericLiteral`: the alpha of an absolute colour that resolves while
+  /// it parses, NaN as 0 and clamped to 0 to 1.
+  fn literal_alpha(self) -> Option<f64> {
+    let fraction = match self {
+      Self::None | Self::Keyword(_) => return None,
+      Self::Number(value) | Self::Angle(value) => clamp_double(value),
+      Self::Percentage(percent) => clamp_double(percent) / 100.0,
+      Self::Math(expr, ColorMathKind::Percent) => {
+        clamp_double(expr.compute_color_argument()) / 100.0
+      }
+      Self::Math(expr, _) => clamp_double(expr.compute_color_argument()),
+    };
+
+    Some(fraction.clamp(0.0, 1.0))
+  }
+
   /// `ResolveColorChannel` of Blink's `CSSUnresolvedColorValue`: the channel at `index` in `space`
   /// of an absolute colour that resolves once computed, where a math function's NaN becomes 0
   /// and a number's or percentage's infinity the largest double.
   fn computed_value(self, space: ColorSpace, index: usize) -> Option<f64> {
-    let censored = |expr: MathExpr| {
-      let value = expr.compute_color_argument();
-
-      if value.is_nan() { 0.0 } else { value }
-    };
-    let clamped = |value: f64| value.clamp(f64::MIN, f64::MAX);
     let base = percentage_base(space, index);
 
     match self {
       Self::None | Self::Keyword(_) => None,
       Self::Number(value) | Self::Angle(value) => Some(value),
       Self::Percentage(percent) => Some(percent / 100.0 * base),
-      Self::Math(expr, ColorMathKind::Number) => Some(clamped(censored(expr))),
-      Self::Math(expr, ColorMathKind::Angle) => Some(censored(expr)),
-      Self::Math(expr, ColorMathKind::Percent) => Some(clamped(censored(expr) / 100.0) * base),
+      Self::Math(expr, ColorMathKind::Number) => Some(clamp_double(expr.compute_color_argument())),
+      Self::Math(expr, ColorMathKind::Angle) => {
+        let degrees = expr.compute_color_argument();
+
+        Some(if degrees.is_nan() { 0.0 } else { degrees })
+      }
+      Self::Math(expr, ColorMathKind::Percent) => {
+        Some(clamp_double(clamp_double(expr.compute_color_argument()) / 100.0) * base)
+      }
     }
   }
 
@@ -448,9 +466,7 @@ pub(crate) fn parse_color_function<'i>(
   let mut resolved = from_fn(|index| channels[index].literal_value(space, index));
   let mut resolved_alpha = match alpha {
     None => Some(1.0),
-    Some(alpha) => alpha
-      .literal_value(space, ALPHA_CHANNEL)
-      .map(|alpha| alpha.clamp(0.0, 1.0)),
+    Some(alpha) => alpha.literal_alpha(),
   };
 
   make_per_color_space_adjustments(

@@ -788,6 +788,15 @@ fn parse_factor<'i>(
   }
 }
 
+/// Blink's `CSSValueClampingUtils::ClampDouble`: NaN as 0, and an infinity as the largest double.
+pub(crate) fn clamp_double(value: f64) -> f64 {
+  if value.is_nan() {
+    0.0
+  } else {
+    value.clamp(f64::MIN, f64::MAX)
+  }
+}
+
 /// The number a numeric token's `text` starts with, at the double precision Blink's tokenizer
 /// reads it at.
 /// <https://drafts.csswg.org/css-syntax-3/#consume-number>

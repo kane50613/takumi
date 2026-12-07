@@ -2097,6 +2097,22 @@ mod tests {
     })
   }
 
+  // Chrome serializes both as `rgba(255, 0, 0, 0)`, specified and computed.
+  #[test]
+  fn a_nan_alpha_parses_as_transparent() {
+    for css in [
+      "rgba(255, 0, 0, calc(NaN))",
+      "rgb(255 0 0 / calc(NaN * 1%))",
+    ] {
+      let Ok(ColorInput::Value(color)) = ColorInput::from_css_str(css) else {
+        panic!("{css} did not parse to a colour");
+      };
+
+      assert!(color.is_fully_transparent(), "{css}");
+      assert_eq!(color.to_css_string(), "rgba(255, 0, 0, 0)", "{css}");
+    }
+  }
+
   #[test]
   fn math_functions_in_colour_channels_compute_as_chrome_does() {
     // The expected values are Chrome's `getComputedStyle`.
@@ -2138,6 +2154,8 @@ mod tests {
         "rgb(255, 0, 0)",
       ),
       ("oklch(0.7 0.1 calc(infinity))", "oklch(0.7 0.1 0)"),
+      ("rgba(255, 0, 0, calc(NaN))", "rgba(255, 0, 0, 0)"),
+      ("rgb(255 0 0 / calc(NaN * 1%))", "rgba(255, 0, 0, 0)"),
       (
         "color-mix(in srgb, red 33.3%, blue)",
         "color(srgb 0.333 0 0.667)",
