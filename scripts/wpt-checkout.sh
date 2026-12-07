@@ -13,7 +13,7 @@ stamp="$dir/.takumi-paths"
 
 if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$revision" ] \
   && [ "$(cat "$stamp" 2>/dev/null)" = "$spec" ] \
-  && git -C "$dir" diff --quiet; then
+  && git -C "$dir" diff --quiet HEAD --; then
   exit 0
 fi
 
