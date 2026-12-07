@@ -2,15 +2,17 @@
 //! [`SkImageFilterTypes.cpp`](https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkImageFilterTypes.cpp):
 //! a sigma past `Raster8888BlurAlgorithm::maxSigma` blurs a copy of the image downscaled about its
 //! centre, by halves and then the rest, until that sigma reaches 135, and the blur is drawn back
-//! up. Every resample is the raster pipeline's lowp `bilerp_clamp_8888`.
+//! up. Every resample is the raster pipeline's lowp `bilerp_clamp_8888` in
+//! [`SkRasterPipeline_opts.h`](https://skia.googlesource.com/skia/+/refs/heads/main/src/opts/SkRasterPipeline_opts.h),
+//! which samples an 8888 image between its four nearest pixels in 16-bit fixed point.
 //!
 //! Approximate: the layer bounds are the whole image, where Chrome's are those of the layer that
 //! holds the filtered content, which the downscaled grid aligns to, and the matrices compose in
 //! single precision in an order that can differ from Skia's in the last bit.
 
-use std::array;
+use std::{array, borrow::Cow};
 
-use super::{Image, ImageBlur, MAX_BOX_SIGMA, Span, TripleBox, box_blur};
+use super::{ImageBlur, MAX_BOX_SIGMA, Source, Span, TripleBox, blur_separable};
 
 /// `kRoundEpsilon` in `SkImageFilterTypes.cpp`.
 const ROUND_EPSILON: f32 = 1e-3;
@@ -18,11 +20,11 @@ const ROUND_EPSILON: f32 = 1e-3;
 /// The pixels of `region` once `image` is blurred by `blur`, row by row.
 #[inline]
 pub(super) fn blur<const N: usize>(
-  image: Image<'_, N>,
+  image: Source<'_, N>,
   blur: ImageBlur,
   region: [Span; 2],
 ) -> Vec<[u8; N]> {
-  let layer = image.spans();
+  let layer = image.window;
   let outset = blur.outset();
   let radii = [outset.x, outset.y];
   let output: [Span; 2] = array::from_fn(|a| region[a].intersect(layer[a].grow(radii[a])));
@@ -45,7 +47,7 @@ pub(super) fn blur<const N: usize>(
       .sigma
       .map(|sigma| TripleBox::of_image_filter(sigma.min(MAX_BOX_SIGMA)));
 
-    (box_blur(image, boxes, output), output)
+    (blur_separable(image, boxes, 0, output), output)
   } else {
     let sample: [Span; 2] = array::from_fn(|a| output[a].grow(radii[a]).intersect(layer[a]));
 
@@ -165,12 +167,12 @@ struct Downscaled<const N: usize> {
 
 impl<const N: usize> Downscaled<N> {
   /// `image` within `sample` resampled by `steps` steps along each axis to `scale`.
-  fn new(image: Image<'_, N>, sample: [Span; 2], scale: [f32; 2], mut steps: [u32; 2]) -> Self {
+  fn new(image: Source<'_, N>, sample: [Span; 2], scale: [f32; 2], mut steps: [u32; 2]) -> Self {
     let source = sample.map(|span| (span.start as f32, span.end as f32));
     let mut bounds = source;
-    let mut pixels = image.pixels.to_vec();
-    let mut size = [image.width, image.height];
-    let mut origin = [0; 2];
+    let mut pixels = Cow::Borrowed(image.pixels);
+    let mut size = image.at.map(Span::len);
+    let mut origin = image.at.map(|span| span.start);
 
     loop {
       let factor: [f32; 2] = array::from_fn(|a| match steps[a] {
@@ -198,7 +200,7 @@ impl<const N: usize> Downscaled<N> {
           .collect()
       });
 
-      pixels = resample(&pixels, size, &taps, Edge::Transparent);
+      pixels = Cow::Owned(resample(&pixels, size, &taps, Edge::Transparent));
       size = target.map(Span::len);
       origin = target.map(|span| span.start);
       bounds = scaled;
@@ -209,7 +211,7 @@ impl<const N: usize> Downscaled<N> {
     }
 
     Self {
-      pixels,
+      pixels: pixels.into_owned(),
       size,
       to_layer: array::from_fn(|a| {
         Scale::rect_to_rect(bounds[a], source[a]).after_translate(origin[a] as f32)
@@ -235,13 +237,15 @@ impl<const N: usize> Downscaled<N> {
       return None;
     }
 
-    let pixels = box_blur(
-      Image {
+    let spans = self.size.map(|len| Span::new(0, len as i64));
+    let pixels = blur_separable(
+      Source {
         pixels: &self.pixels,
-        width: self.size[0],
-        height: self.size[1],
+        at: spans,
+        window: spans,
       },
       sigma.map(TripleBox::of_image_filter),
+      0,
       blurred,
     );
     // Skia blurs one more pixel on each side and insets the result from it again, but the bitmap

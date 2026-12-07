@@ -5,7 +5,7 @@ use std::{mem, sync::Arc};
 use crate::{int_rect::IntRect, pixmap::Pixmap};
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
-  blur::ImageBlur,
+  blur::{ImageBlur, MaskBlur},
   geometry::{ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size},
   layout::{
     decoration::ClipBox,
@@ -35,7 +35,7 @@ use crate::{
   attenuate_alpha_by_mask, bitmap_coverage, cached_glyph_mask, checked_area, draw_glyph,
   intersect_alpha_masks,
   layout::node::ImageData,
-  mask_filter::{BlurMaskFilter, MaskBlur, NinePatch},
+  mask_filter::{BlurMaskFilter, NinePatch},
   mul_div_255, placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
 };

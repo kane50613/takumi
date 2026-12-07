@@ -1,4 +1,4 @@
-use super::{ImageBlur, TripleBox, reach};
+use super::{ImageBlur, LineBlur, MaskBlur, TripleBox, reach};
 use crate::geometry::{Point, Rect};
 
 // Expected values come from a literal transcription of Skia's `ThreeBoxApproxPass` with its
@@ -178,22 +178,22 @@ fn a_region_past_the_image_holds_the_blur_that_spills_there() {
 
 #[test]
 fn a_mask_sigma_is_pinned_as_skia_pins_it() {
-  assert_eq!(TripleBox::new(1e9), TripleBox::new(TripleBox::MAX_SIGMA));
+  assert_eq!(MaskBlur::new(1e9), MaskBlur::new(135.0));
 }
 
 #[test]
 fn a_line_blurs_the_same_at_the_ends_of_the_coordinate_range() {
-  let kernel = TripleBox::new(2.0);
-  let source = [0, 255, 255, 0, 128, 0];
+  let kernel = TripleBox::of_mask(2.0);
+  let source = [0, 255, 255, 0, 128, 0].map(|alpha| [alpha]);
   let blur_at = |start: i64| {
-    let mut out = [0; 10];
+    let mut out = [[0]; 10];
 
     kernel.blur_line(&source, start, &mut out, start - 2, &mut Vec::new());
     out
   };
   let near_origin = blur_at(0);
 
-  assert!(near_origin.iter().any(|&alpha| alpha > 0));
+  assert!(near_origin.iter().any(|&[alpha]| alpha > 0));
   assert_eq!(blur_at(i64::MIN + 2), near_origin);
   assert_eq!(blur_at(i64::MAX), near_origin);
 }

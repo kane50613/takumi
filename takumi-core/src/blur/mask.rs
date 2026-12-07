@@ -1,19 +1,18 @@
 //! Skia's
 //! [`SkMaskBlurFilter`](https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkMaskBlurFilter.cpp),
 //! which blurs an A8 mask with integer arithmetic: a discrete Gaussian for a sigma below 2, three
-//! box passes above. Each output pixel depends only on the mask within the blur's border of it, so
-//! [`MaskBlur::blur_region`] computes just the pixels it is asked for.
+//! box passes above. [`MaskBlur::blur_region`] computes just the pixels it is asked for.
 
-use takumi_core::{
-  blur::TripleBox,
-  geometry::{CoverageMask, PathCommand},
-};
-
-use crate::{Placement, render_mask, style::FillRule};
+use super::{LineBlur, Source, Span, TripleBox, blur_separable};
+use crate::geometry::Placement;
 
 /// Skia's `SkMaskBlurFilter` at one sigma for both axes.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum MaskBlur {
+pub struct MaskBlur(Kernel);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kernel {
   /// `small_blur`, for a sigma below 2.
   Gauss(GaussKernel),
   /// `PlanGauss`, for a sigma of 2 or more.
@@ -21,164 +20,108 @@ pub(crate) enum MaskBlur {
 }
 
 impl MaskBlur {
+  /// `kMaxSigma` in `SkMaskBlurFilter.cpp`, the deviation its constructor pins a sigma to.
+  const MAX_SIGMA: f64 = 135.0;
+
   /// Skia's `kMaxMargin` in `compute_mask_bounds`.
   const MAX_CLIP_MARGIN: u32 = 128;
 
   /// The blur at `sigma`, or none where `SkMaskBlurFilter::hasNoBlur` finds it leaves the mask as
   /// it is.
-  pub(crate) fn new(sigma: f32) -> Option<Self> {
-    let sigma = f64::from(sigma).clamp(0.0, TripleBox::MAX_SIGMA);
+  pub fn new(sigma: f32) -> Option<Self> {
+    let sigma = f64::from(sigma).clamp(0.0, Self::MAX_SIGMA);
 
     if sigma.is_nan() || sigma < 1.0 / 3.0 {
       return None;
     }
 
-    Some(if sigma < 2.0 {
-      Self::Gauss(GaussKernel::new(sigma))
+    Some(Self(if sigma < 2.0 {
+      Kernel::Gauss(GaussKernel::new(sigma))
     } else {
-      Self::TripleBox(TripleBox::new(sigma))
-    })
+      Kernel::TripleBox(TripleBox::of_mask(sigma))
+    }))
   }
 
   /// How far the blur grows a mask on each side, the margin `SkMaskBlurFilter::blur` returns.
-  pub(crate) fn border(self) -> u32 {
-    match self {
-      Self::Gauss(kernel) => kernel.radius as u32,
-      Self::TripleBox(kernel) => kernel.border(),
-    }
+  pub fn border(self) -> u32 {
+    LineBlur::border(self)
   }
 
   /// How far past the clip bounds Skia's `compute_mask_bounds` keeps a mask for the blur to read,
   /// the border up to its `kMaxMargin`.
-  pub(crate) fn clip_margin(self) -> u32 {
+  pub fn clip_margin(self) -> u32 {
     self.border().min(Self::MAX_CLIP_MARGIN)
   }
 
-  /// `commands` filled as `rule` into a mask over `bounds`, then blurred whole, as
-  /// `SkBlurMaskFilterImpl`'s `draw_into_mask` and `filterMask` do.
-  pub(crate) fn blur_fill(
-    self,
-    commands: &[PathCommand],
-    rule: FillRule,
-    bounds: Placement,
-  ) -> Option<CoverageMask> {
-    let coverage = render_mask(commands, None, Some(rule.into()), None);
-    let placement = bounds.inflate(self.border() as i32)?;
-
-    Some(CoverageMask {
-      alpha: self.blur_region(&coverage.alpha, coverage.placement, bounds, placement),
-      placement,
-    })
-  }
-
   /// The pixels of `region` once the blur spreads the part of `mask` at `mask_at` that lies within
-  /// `source`, everything else transparent.
-  pub(crate) fn blur_region(
+  /// `source`, everything else transparent. `small_blur` blurs the columns first and
+  /// `SkMaskBlurFilter::blur` the rows first.
+  pub fn blur_region(
     self,
     mask: &[u8],
     mask_at: Placement,
     source: Placement,
     region: Placement,
   ) -> Vec<u8> {
-    let mut out = vec![0; region.width as usize * region.height as usize];
-    let Some(source) = Span::of_columns(mask_at)
-      .intersect(Span::of_columns(source))
-      .zip(Span::of_rows(mask_at).intersect(Span::of_rows(source)))
-    else {
-      return out;
+    let spans = |placement: Placement| {
+      [
+        Span::new(i64::from(placement.left), i64::from(placement.right())),
+        Span::new(i64::from(placement.top), i64::from(placement.bottom())),
+      ]
     };
+    let at = spans(mask_at);
+    let window = spans(source);
+    let region = spans(region);
 
-    if out.is_empty() || mask.len() != mask_at.width as usize * mask_at.height as usize {
-      return out;
+    if mask.len() != at[0].len() * at[1].len() {
+      return vec![0; region[0].len() * region[1].len()];
     }
 
-    let mask = MaskView {
-      mask,
-      at: mask_at,
-      columns: source.0,
-      rows: source.1,
+    let first = match self.0 {
+      Kernel::Gauss(_) => 1,
+      Kernel::TripleBox(_) => 0,
     };
-    let border = i64::from(self.border());
-    let [columns, rows] = [Span::of_columns(region), Span::of_rows(region)];
-    let mut line = Line::default();
 
-    match self {
-      // `small_blur` blurs the columns first, then the rows.
-      Self::Gauss(_) => {
-        let Some(between) = columns.grow(border).intersect(mask.columns) else {
-          return out;
-        };
-        let mut blurred = vec![0; between.len() * rows.len()];
+    blur_separable(
+      Source {
+        pixels: mask.as_chunks::<1>().0,
+        at,
+        window: [0, 1].map(|axis| window[axis].intersect(at[axis])),
+      },
+      [Some(self); 2],
+      first,
+      region,
+    )
+    .into_flattened()
+  }
+}
 
-        for (index, x) in between.iter().enumerate() {
-          mask.column(x, &mut line.source);
-          self.blur_line(&mut line, mask.rows.start, rows);
-
-          for (row, &value) in line.out.iter().enumerate() {
-            blurred[row * between.len() + index] = value;
-          }
-        }
-        for (row, out_row) in out.chunks_exact_mut(columns.len()).enumerate() {
-          line.source.clear();
-          line
-            .source
-            .extend_from_slice(&blurred[row * between.len()..(row + 1) * between.len()]);
-          self.blur_line(&mut line, between.start, columns);
-          out_row.copy_from_slice(&line.out);
-        }
-      }
-      // `SkMaskBlurFilter::blur` blurs the rows first, then the columns.
-      Self::TripleBox(_) => {
-        let Some(between) = rows.grow(border).intersect(mask.rows) else {
-          return out;
-        };
-        let mut blurred = vec![0; between.len() * columns.len()];
-
-        for (index, y) in between.iter().enumerate() {
-          mask.row(y, &mut line.source);
-          self.blur_line(&mut line, mask.columns.start, columns);
-          blurred[index * columns.len()..(index + 1) * columns.len()].copy_from_slice(&line.out);
-        }
-        for column in 0..columns.len() {
-          line.source.clear();
-          line.source.extend(
-            blurred
-              .chunks_exact(columns.len())
-              .map(|blurred_row| blurred_row[column]),
-          );
-          self.blur_line(&mut line, between.start, rows);
-
-          for (row, &value) in line.out.iter().enumerate() {
-            out[row * columns.len() + column] = value;
-          }
-        }
-      }
+impl LineBlur for MaskBlur {
+  fn border(self) -> u32 {
+    match self.0 {
+      Kernel::Gauss(kernel) => kernel.border(),
+      Kernel::TripleBox(kernel) => kernel.border(),
     }
-
-    out
   }
 
-  /// Fills `line.out` with the blur of `line.source`, which starts at `source_start`, over `out`.
-  fn blur_line(self, line: &mut Line, source_start: i64, out: Span) {
-    line.out.clear();
-    line.out.resize(out.len(), 0);
-
-    match self {
-      Self::Gauss(kernel) => kernel.blur_line(&line.source, source_start, &mut line.out, out.start),
-      Self::TripleBox(kernel) => kernel.blur_line(
-        &line.source,
-        source_start,
-        &mut line.out,
-        out.start,
-        &mut line.sums,
-      ),
+  fn blur_line<const N: usize>(
+    self,
+    source: &[[u8; N]],
+    source_start: i64,
+    out: &mut [[u8; N]],
+    out_start: i64,
+    sums: &mut Vec<[u32; N]>,
+  ) {
+    match self.0 {
+      Kernel::Gauss(kernel) => kernel.blur_line(source, source_start, out, out_start, sums),
+      Kernel::TripleBox(kernel) => kernel.blur_line(source, source_start, out, out_start, sums),
     }
   }
 }
 
 /// Skia's `SkGaussFilter` factors in 0.16 fixed point, as `small_blur` prepares them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct GaussKernel {
+struct GaussKernel {
   factors: [u16; 5],
   radius: usize,
 }
@@ -226,29 +169,43 @@ impl GaussKernel {
       radius: count - 1,
     }
   }
+}
+
+impl LineBlur for GaussKernel {
+  fn border(self) -> u32 {
+    self.radius as u32
+  }
 
   /// `blur_x_radius_N` and `blur_y_radius_N`: each output sums its sources' `mulhi` products in
   /// 8.8 fixed point from a half, then drops the fraction.
-  fn blur_line(&self, source: &[u8], source_start: i64, out: &mut [u8], out_start: i64) {
+  fn blur_line<const N: usize>(
+    self,
+    source: &[[u8; N]],
+    source_start: i64,
+    out: &mut [[u8; N]],
+    out_start: i64,
+    _: &mut Vec<[u32; N]>,
+  ) {
     let radius = self.radius as i64;
 
-    for (index, value) in out.iter_mut().enumerate() {
+    for (index, pixel) in out.iter_mut().enumerate() {
       let at = out_start + index as i64;
-      let mut sum: u16 = 0x80;
+      let mut sums = [0x80u16; N];
 
       for offset in -radius..=radius {
-        let Some(&alpha) = usize::try_from(at + offset - source_start)
+        let Some(read) = usize::try_from(at + offset - source_start)
           .ok()
           .and_then(|index| source.get(index))
         else {
           continue;
         };
-        let product =
-          (u32::from(alpha) << 8) * u32::from(self.factors[offset.unsigned_abs() as usize]);
+        let factor = u32::from(self.factors[offset.unsigned_abs() as usize]);
 
-        sum = sum.wrapping_add((product >> 16) as u16);
+        for (sum, &alpha) in sums.iter_mut().zip(read) {
+          *sum = sum.wrapping_add((((u32::from(alpha) << 8) * factor) >> 16) as u16);
+        }
       }
-      *value = (sum >> 8) as u8;
+      *pixel = sums.map(|sum| (sum >> 8) as u8);
     }
   }
 }
@@ -285,96 +242,10 @@ fn bessel_i1(t: f64) -> f64 {
   sum
 }
 
-/// A mask, of which only the pixels within `columns` and `rows` count.
-struct MaskView<'a> {
-  mask: &'a [u8],
-  at: Placement,
-  columns: Span,
-  rows: Span,
-}
-
-impl MaskView<'_> {
-  /// Fills `line` with row `y` across `self.columns`.
-  fn row(&self, y: i64, line: &mut Vec<u8>) {
-    let stride = self.at.width as usize;
-    let start = (y - i64::from(self.at.top)) as usize * stride
-      + (self.columns.start - i64::from(self.at.left)) as usize;
-
-    line.clear();
-    line.extend_from_slice(&self.mask[start..start + self.columns.len()]);
-  }
-
-  /// Fills `line` with column `x` down `self.rows`.
-  fn column(&self, x: i64, line: &mut Vec<u8>) {
-    let stride = self.at.width as usize;
-    let column = (x - i64::from(self.at.left)) as usize;
-    let top = (self.rows.start - i64::from(self.at.top)) as usize;
-
-    line.clear();
-    line.extend((top..top + self.rows.len()).map(|row| self.mask[row * stride + column]));
-  }
-}
-
-/// The buffers one line of a blur reuses.
-#[derive(Default)]
-struct Line {
-  source: Vec<u8>,
-  out: Vec<u8>,
-  sums: Vec<u32>,
-}
-
-/// Whole pixels from `start` up to `end`, exclusive.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Span {
-  start: i64,
-  end: i64,
-}
-
-impl Span {
-  fn of_columns(placement: Placement) -> Self {
-    Self {
-      start: i64::from(placement.left),
-      end: i64::from(placement.left) + i64::from(placement.width),
-    }
-  }
-
-  fn of_rows(placement: Placement) -> Self {
-    Self {
-      start: i64::from(placement.top),
-      end: i64::from(placement.top) + i64::from(placement.height),
-    }
-  }
-
-  fn len(self) -> usize {
-    (self.end - self.start).max(0) as usize
-  }
-
-  fn grow(self, by: i64) -> Self {
-    Self {
-      start: self.start - by,
-      end: self.end + by,
-    }
-  }
-
-  /// The pixels both spans hold, or none.
-  fn intersect(self, other: Self) -> Option<Self> {
-    let span = Self {
-      start: self.start.max(other.start),
-      end: self.end.min(other.end),
-    };
-
-    (span.start < span.end).then_some(span)
-  }
-
-  fn iter(self) -> impl Iterator<Item = i64> {
-    self.start..self.end
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::MaskBlur;
-  use crate::Placement;
+  use crate::geometry::Placement;
 
   fn placement(left: i32, top: i32, width: u32, height: u32) -> Placement {
     Placement {

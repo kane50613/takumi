@@ -4,19 +4,18 @@
 //! or a rounded rect as a small nine-patch it stretches (`filterRectsToNine`,
 //! `filterRRectToNine`) and anything else as a mask (`filterMask`).
 
-mod mask_blur;
 mod rect_blur;
 
 use takumi_core::{
-  geometry::{CoverageMask, Point, Rect, Size},
+  blur::MaskBlur,
+  geometry::{CoverageMask, PathCommand, Point, Rect, Size},
   layout::{border::BorderProperties, decoration::ClipBox},
   painter::{FillShape, ShadowShape},
   style::{Affine, BlurType, FillRule, Sides, SpacePair},
 };
 
-pub(crate) use self::mask_blur::MaskBlur;
 use self::rect_blur::RectBlur;
-use crate::{Placement, int_rect::IntRect, matrix::map_rect};
+use crate::{Placement, int_rect::IntRect, matrix::map_rect, render_mask};
 
 /// Skia's `kMaxBlurDeviceSigma`.
 const MAX_DEVICE_SIGMA: f32 = 128.0;
@@ -154,7 +153,8 @@ impl BlurMaskFilter {
           );
         }
 
-        blur.blur_fill(
+        blur_fill(
+          blur,
           &commands,
           FillRule::EvenOdd,
           IntRect::round_out(small_outer)?.placement()?,
@@ -208,7 +208,8 @@ impl BlurMaskFilter {
       size,
       offset: Point::ZERO,
     };
-    let mask = blur.blur_fill(
+    let mask = blur_fill(
+      blur,
       &small.to_commands(),
       FillRule::NonZero,
       Placement {
@@ -524,6 +525,23 @@ impl DeviceRRect {
       .iter()
       .all(|radius| radius.x == 0.0 || radius.y == 0.0)
   }
+}
+
+/// `commands` filled as `rule` into a mask over `bounds`, then blurred whole by `blur`, as
+/// `SkBlurMaskFilterImpl`'s `draw_into_mask` and `filterMask` do.
+fn blur_fill(
+  blur: MaskBlur,
+  commands: &[PathCommand],
+  rule: FillRule,
+  bounds: Placement,
+) -> Option<CoverageMask> {
+  let coverage = render_mask(commands, None, Some(rule.into()), None);
+  let placement = bounds.inflate(blur.border() as i32)?;
+
+  Some(CoverageMask {
+    alpha: blur.blur_region(&coverage.alpha, coverage.placement, bounds, placement),
+    placement,
+  })
 }
 
 /// `rect_exceeds(rect, 32767)` in `SkBlurMaskFilterImpl.cpp`.

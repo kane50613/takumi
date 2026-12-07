@@ -5,10 +5,12 @@
 
 use std::{f32::consts::PI as SINGLE_PI, f64::consts::PI};
 
+use super::LineBlur;
+
 /// Three box passes of `window`, `window`, and `window` or `window + 1` pixels, scaled by a
 /// 32-bit reciprocal of their product.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TripleBox {
+pub(super) struct TripleBox {
   widths: [u32; 3],
   border: u32,
   weight: u64,
@@ -17,13 +19,9 @@ pub struct TripleBox {
 }
 
 impl TripleBox {
-  /// The deviation `SkMaskBlurFilter`'s constructor pins a mask's `sigma` to.
-  pub const MAX_SIGMA: f64 = 135.0;
-
-  /// The boxes `SkMaskBlurFilter`'s `PlanGauss` blurs a mask of `sigma`, up to [`Self::MAX_SIGMA`],
-  /// with.
-  pub fn new(sigma: f64) -> Self {
-    let sigma = sigma.clamp(0.0, Self::MAX_SIGMA);
+  /// The boxes `SkMaskBlurFilter`'s `PlanGauss` blurs a mask of `sigma`, which the filter has
+  /// pinned to its `kMaxSigma`, with.
+  pub(super) fn of_mask(sigma: f64) -> Self {
     let window = ((sigma * 3.0 * (2.0 * PI).sqrt() / 4.0 + 0.5).floor() as u32).max(1);
 
     Self::of_window(window, |_, _| 1 << 31)
@@ -57,23 +55,24 @@ impl TripleBox {
       bias: bias(divisor, weight),
     }
   }
+}
 
-  /// How far the boxes spread a pixel on each side.
-  pub fn border(self) -> u32 {
+impl LineBlur for TripleBox {
+  fn border(self) -> u32 {
     self.border
   }
 
-  /// `PlanGauss::Scan::blur` of `source`, which starts at `source_start`, into `out`, which starts
-  /// at `out_start`. Its forward and backward passes both sum the exact convolution with the
-  /// symmetric kernel the three boxes make, so this sums it in one direction.
+  /// `PlanGauss::Scan::blur` and `ThreeBoxApproxPass::blurSegment`. Their forward and backward
+  /// passes both sum the exact convolution with the symmetric kernel the three boxes make, so
+  /// this sums it in one direction.
   #[inline]
-  pub fn blur_line(
-    &self,
-    source: &[u8],
+  fn blur_line<const N: usize>(
+    self,
+    source: &[[u8; N]],
     source_start: i64,
-    out: &mut [u8],
+    out: &mut [[u8; N]],
     out_start: i64,
-    sums: &mut Vec<u32>,
+    sums: &mut Vec<[u32; N]>,
   ) {
     let border = self.border as usize;
     let len = out.len() + 2 * border;
@@ -86,36 +85,40 @@ impl TripleBox {
       .unwrap_or_default();
 
     sums.clear();
-    sums.resize(skipped, 0);
+    sums.resize(skipped, [0; N]);
     sums.extend(
       read
         .iter()
         .take(len - skipped)
-        .map(|&alpha| u32::from(alpha)),
+        .map(|pixel| pixel.map(u32::from)),
     );
-    sums.resize(len, 0);
+    sums.resize(len, [0; N]);
 
     // Each pass turns the line into running totals, then each total less the one a box back. The
     // totals wrap, but every box sum fits in a `u32`, as `PlanGauss` keeps its window below 256.
     for width in self.widths {
       let width = width as usize;
-      let mut running = 0u32;
+      let mut running = [0u32; N];
 
       for sum in sums.iter_mut() {
-        running = running.wrapping_add(*sum);
-        *sum = running;
+        for (running, sum) in running.iter_mut().zip(sum.iter_mut()) {
+          *running = running.wrapping_add(*sum);
+          *sum = *running;
+        }
       }
       for index in (width..sums.len()).rev() {
-        sums[index] = sums[index].wrapping_sub(sums[index - width]);
+        let back = sums[index - width];
+
+        for (sum, back) in sums[index].iter_mut().zip(back) {
+          *sum = sum.wrapping_sub(back);
+        }
       }
     }
 
     // A pass's sum ends at its last source, so the sum centred on output `index` lies `2 * border`
     // into the line, and the first `2 * border` sums, short of sources, go unread.
-    for (index, value) in out.iter_mut().enumerate() {
-      let sum = sums[index + 2 * border];
-
-      *value = ((self.weight * u64::from(sum) + self.bias) >> 32) as u8;
+    for (pixel, sum) in out.iter_mut().zip(&sums[2 * border..]) {
+      *pixel = sum.map(|sum| ((self.weight * u64::from(sum) + self.bias) >> 32) as u8);
     }
   }
 }

@@ -5,14 +5,18 @@
 //! `SK_AVOID_SLOW_RASTER_PIPELINE_BLURS`, so the `Raster8888BlurAlgorithm` of
 //! [`SkBlurEngine::GetRasterBlurEngine`](https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkBlurEngine.cpp)
 //! blurs every sigma up to 135 with `ThreeBoxApproxPass`, rows then columns, and
-//! `FilterResult::Builder::blur` downscales a larger one first (see [`rescale`]).
+//! `FilterResult::Builder::blur` downscales a larger one first (see [`rescale`]). [`MaskBlur`] is
+//! `SkMaskBlurFilter`, which blurs shadow masks. Both run their passes through `blur_separable`.
 
+mod mask;
 mod rescale;
 mod triple_box;
 
 use std::ops::Range;
 
-pub use self::triple_box::TripleBox;
+#[doc(hidden)]
+pub use self::mask::MaskBlur;
+use self::triple_box::TripleBox;
 use crate::geometry::{Point, Rect};
 
 /// Smallest sigma that blurs, Skia's `SkBlurEngine::IsEffectivelyIdentity`.
@@ -101,10 +105,11 @@ impl ImageBlur {
       return None;
     }
 
-    let image = Image {
+    let whole = [Span::new(0, width as i64), Span::new(0, height as i64)];
+    let image = Source {
       pixels: source,
-      width,
-      height,
+      at: whole,
+      window: whole,
     };
     let region = [
       Span::new(region.left, region.right),
@@ -112,123 +117,6 @@ impl ImageBlur {
     ];
 
     Some(rescale::blur(image, self, region))
-  }
-}
-
-/// Pixels of `N` channels at the origin, row by row, transparent past them.
-#[derive(Clone, Copy)]
-struct Image<'a, const N: usize> {
-  pixels: &'a [[u8; N]],
-  width: usize,
-  height: usize,
-}
-
-impl<const N: usize> Image<'_, N> {
-  fn spans(self) -> [Span; 2] {
-    [
-      Span::new(0, self.width as i64),
-      Span::new(0, self.height as i64),
-    ]
-  }
-}
-
-/// `eval_blur_passes`: `image` blurred along x by `boxes[0]`, rounded to bytes, then along y by
-/// `boxes[1]` into the pixels of `region`, row by row, an axis without a box left as it is.
-#[inline]
-fn box_blur<const N: usize>(
-  image: Image<'_, N>,
-  boxes: [Option<TripleBox>; 2],
-  region: [Span; 2],
-) -> Vec<[u8; N]> {
-  let [columns, rows] = region;
-  let [source_columns, source_rows] = image.spans();
-  let mut out = vec![[0; N]; columns.len() * rows.len()];
-  // The rows the vertical pass reads, which the horizontal pass fills.
-  let between = rows
-    .grow(boxes[1].map_or(0, |kernel| i64::from(kernel.border())))
-    .intersect(source_rows);
-
-  if columns.is_empty() || between.is_empty() {
-    return out;
-  }
-
-  let mut line = Line::default();
-  let mut horizontal = vec![[0; N]; columns.len() * between.len()];
-  let copied = columns.intersect(source_columns);
-
-  for (y, target) in (between.start..).zip(horizontal.chunks_exact_mut(columns.len())) {
-    let row = &image.pixels[y as usize * image.width..][..image.width];
-
-    match boxes[0] {
-      Some(kernel) => {
-        for channel in 0..N {
-          line.blur(kernel, row.iter().map(|pixel| pixel[channel]), 0, columns);
-          for (pixel, value) in target.iter_mut().zip(&line.out) {
-            pixel[channel] = *value;
-          }
-        }
-      }
-      None if !copied.is_empty() => {
-        target[copied.offset_in(columns)].copy_from_slice(&row[copied.offset_in(source_columns)]);
-      }
-      None => {}
-    }
-  }
-
-  match boxes[1] {
-    Some(kernel) => {
-      for x in 0..columns.len() {
-        for channel in 0..N {
-          let column = horizontal
-            .chunks_exact(columns.len())
-            .map(|row| row[x][channel]);
-
-          line.blur(kernel, column, between.start, rows);
-          for (row, value) in out.chunks_exact_mut(columns.len()).zip(&line.out) {
-            row[x][channel] = *value;
-          }
-        }
-      }
-    }
-    None => {
-      let start = (between.start - rows.start) as usize * columns.len();
-
-      out[start..start + horizontal.len()].copy_from_slice(&horizontal);
-    }
-  }
-
-  out
-}
-
-/// The buffers one line of a blur reuses.
-#[derive(Default)]
-struct Line {
-  source: Vec<u8>,
-  out: Vec<u8>,
-  sums: Vec<u32>,
-}
-
-impl Line {
-  /// Fills `self.out` with `source`, which starts at `source_start`, blurred by `kernel` over `out`.
-  #[inline]
-  fn blur(
-    &mut self,
-    kernel: TripleBox,
-    source: impl Iterator<Item = u8>,
-    source_start: i64,
-    out: Span,
-  ) {
-    self.source.clear();
-    self.source.extend(source);
-    self.out.clear();
-    self.out.resize(out.len(), 0);
-    kernel.blur_line(
-      &self.source,
-      source_start,
-      &mut self.out,
-      out.start,
-      &mut self.sums,
-    );
   }
 }
 
@@ -268,6 +156,137 @@ impl Span {
   fn offset_in(self, outer: Self) -> Range<usize> {
     (self.start - outer.start) as usize..(self.end - outer.start) as usize
   }
+}
+
+/// A blur of one line: what a pass runs along each row or column.
+trait LineBlur: Copy {
+  /// How far the blur spreads a pixel on each side.
+  fn border(self) -> u32;
+
+  /// Blurs `source`, which starts at `source_start` and is transparent past its ends, into
+  /// `out`, which starts at `out_start`, reusing `sums` for its running totals.
+  fn blur_line<const N: usize>(
+    self,
+    source: &[[u8; N]],
+    source_start: i64,
+    out: &mut [[u8; N]],
+    out_start: i64,
+    sums: &mut Vec<[u32; N]>,
+  );
+}
+
+/// Pixels of `N` channels covering `at`, row by row, of which only those within `window` count;
+/// everything else is transparent.
+#[derive(Clone, Copy)]
+struct Source<'a, const N: usize> {
+  pixels: &'a [[u8; N]],
+  at: [Span; 2],
+  window: [Span; 2],
+}
+
+impl<const N: usize> Source<'_, N> {
+  /// Fills `line` with the counted pixels along `axis` through `across` on the other axis.
+  fn line(self, axis: usize, across: i64, line: &mut Vec<[u8; N]>) {
+    let width = self.at[0].len();
+    let along = self.window[axis].offset_in(self.at[axis]);
+    let across = (across - self.at[1 - axis].start) as usize;
+
+    line.clear();
+    if axis == 0 {
+      line.extend_from_slice(&self.pixels[across * width..][along]);
+    } else {
+      line.extend(along.map(|row| self.pixels[row * width + across]));
+    }
+  }
+}
+
+/// The buffers one line of a blur reuses.
+struct Line<const N: usize> {
+  source: Vec<[u8; N]>,
+  out: Vec<[u8; N]>,
+  sums: Vec<[u32; N]>,
+}
+
+impl<const N: usize> Line<N> {
+  /// Fills `self.out` with `self.source`, which starts at `source_start`, blurred by `kernel` over
+  /// `out`, or copied where there is no kernel.
+  fn blur(&mut self, kernel: Option<impl LineBlur>, source_start: i64, out: Span) {
+    self.out.clear();
+    self.out.resize(out.len(), [0; N]);
+
+    match kernel {
+      Some(kernel) => kernel.blur_line(
+        &self.source,
+        source_start,
+        &mut self.out,
+        out.start,
+        &mut self.sums,
+      ),
+      None => {
+        let source = Span::new(source_start, source_start + self.source.len() as i64);
+        let copied = out.intersect(source);
+
+        if !copied.is_empty() {
+          self.out[copied.offset_in(out)].copy_from_slice(&self.source[copied.offset_in(source)]);
+        }
+      }
+    }
+  }
+}
+
+/// The pixels of `region` once `source` is blurred along `first` by `kernels[first]`, rounded to
+/// bytes, then along the other axis by its kernel, row by row. An axis without a kernel is left
+/// as it is. Each output pixel depends only on the source within the kernels' borders of it, so
+/// only the pixels asked for are computed, every channel at once as Skia's `skvx` vectors carry
+/// them.
+fn blur_separable<const N: usize>(
+  source: Source<'_, N>,
+  kernels: [Option<impl LineBlur>; 2],
+  first: usize,
+  region: [Span; 2],
+) -> Vec<[u8; N]> {
+  let second = 1 - first;
+  let mut out = vec![[0; N]; region[0].len() * region[1].len()];
+  // The lines of the second axis's pass that the first fills.
+  let between = region[second]
+    .grow(kernels[second].map_or(0, |kernel| i64::from(kernel.border())))
+    .intersect(source.window[second]);
+
+  if region[first].is_empty() || between.is_empty() || source.window[first].is_empty() {
+    return out;
+  }
+
+  let mut line = Line {
+    source: Vec::new(),
+    out: Vec::new(),
+    sums: Vec::new(),
+  };
+  let length = region[first].len();
+  let mut passed = Vec::with_capacity(length * between.len());
+
+  for across in between.start..between.end {
+    source.line(first, across, &mut line.source);
+    line.blur(kernels[first], source.window[first].start, region[first]);
+    passed.extend_from_slice(&line.out);
+  }
+
+  let width = region[0].len();
+
+  for index in 0..length {
+    line.source.clear();
+    line
+      .source
+      .extend(passed.chunks_exact(length).map(|passed| passed[index]));
+    line.blur(kernels[second], between.start, region[second]);
+
+    for (at, &value) in line.out.iter().enumerate() {
+      let (x, y) = if first == 0 { (index, at) } else { (at, index) };
+
+      out[y * width + x] = value;
+    }
+  }
+
+  out
 }
 
 #[cfg(test)]
