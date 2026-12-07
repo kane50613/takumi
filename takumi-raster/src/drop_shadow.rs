@@ -3,41 +3,33 @@
 //! as Blink builds it for `filter: drop-shadow()` and `<feDropShadow>`.
 
 use takumi_core::{
-  blur::ImageBlur,
+  blur::{ImageBlur, Translation},
   geometry::{Point, Rect},
   style::math::mul_div_255,
 };
 
 use crate::blend::composite_premultiplied_over;
 
-/// Offsets beyond this put the whole shadow outside any pixmap, so larger ones are cut to it.
-const OFFSET_LIMIT: i64 = i32::MAX as i64;
-
 /// The drop shadow image filter graph on the raster pipeline: the input blurred
 /// (`SkImageFilters::Blur`), its alpha filled with a colour (`SkColorFilters::Blend` in
-/// `kSrcIn`), moved by `offset`, and merged under the input.
-///
-/// Approximate: the offset is in whole pixels, as cc floors a CSS `drop-shadow()` offset, where
-/// Skia moves a fractional `<feDropShadow>` offset with bilinear filtering.
+/// `kSrcIn`), moved by `offset` with bilinear filtering (`SkImageFilters::MatrixTransform`), and
+/// merged under the input.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DropShadow {
   blur: Option<ImageBlur>,
-  offset: Point<i64>,
+  translation: Translation,
   /// The colour premultiplied in lowp `uniform_color`'s bytes.
   color: [u8; 4],
 }
 
 impl DropShadow {
   /// A shadow of `color`, straight and in `0..=1`, blurred by `sigma` and moved by `offset`.
-  pub(crate) fn new(sigma: Point<f32>, offset: Point<i64>, color: [f32; 4]) -> Self {
+  pub(crate) fn new(sigma: Point<f32>, offset: Point<f32>, color: [f32; 4]) -> Self {
     let [red, green, blue, alpha] = color;
 
     Self {
       blur: ImageBlur::new(sigma),
-      offset: Point {
-        x: offset.x.clamp(-OFFSET_LIMIT, OFFSET_LIMIT),
-        y: offset.y.clamp(-OFFSET_LIMIT, OFFSET_LIMIT),
-      },
+      translation: Translation::new(offset),
       // `SkRasterPipeline::appendConstantColor`
       color: [red * alpha, green * alpha, blue * alpha, alpha]
         .map(|channel| (channel * 255.0 + 0.5) as u8),
@@ -45,22 +37,31 @@ impl DropShadow {
   }
 
   /// `SkImageFilters::DropShadowOnly`: the shadow `alpha`, `width` × `height`, casts over the
-  /// same pixels, row by row.
+  /// same pixels, row by row. The colour filter defers to the draw that moves the shadow, so the
+  /// blurred alpha is moved and then coloured.
   pub(crate) fn cast(&self, alpha: &[[u8; 1]], width: usize, height: usize) -> Vec<[u8; 4]> {
-    let Point { x, y } = self.offset;
-    let region = Rect {
-      left: -x,
-      right: width as i64 - x,
-      top: -y,
-      bottom: height as i64 - y,
+    let image = Rect {
+      left: 0,
+      right: width as i64,
+      top: 0,
+      bottom: height as i64,
     };
+    let source = self.translation.source(image);
+    let reach = self.blur.map_or(Point { x: 0, y: 0 }, ImageBlur::outset);
+    // Skia's `FilterResult` draws nothing where the blurred shadow's layer misses the output.
+    let misses = source.right <= -reach.x
+      || source.left >= image.right + reach.x
+      || source.bottom <= -reach.y
+      || source.top >= image.bottom + reach.y;
     let moved = match self.blur {
-      Some(blur) => blur.blur_region(alpha, width, height, region),
-      None => moved(alpha, width, height, self.offset),
-    };
+      _ if misses => None,
+      Some(blur) => blur.blur_region(alpha, width, height, source),
+      None => crop(alpha, width, height, source),
+    }
+    .and_then(|read| self.translation.apply(&read, source, image));
 
     moved
-      .unwrap_or_default()
+      .unwrap_or_else(|| vec![[0]; width * height])
       .into_iter()
       .map(|[alpha]| self.color.map(|channel| mul_div_255(channel, alpha)))
       .collect()
@@ -78,30 +79,26 @@ impl DropShadow {
   }
 }
 
-/// `alpha`, `width` × `height`, moved by `offset` over the same pixels, transparent where it
-/// leaves them, or none when `alpha` is not that size.
-fn moved(
-  alpha: &[[u8; 1]],
-  width: usize,
-  height: usize,
-  offset: Point<i64>,
-) -> Option<Vec<[u8; 1]>> {
+/// The pixels of `region` from `alpha`, `width` × `height` at the origin, transparent past it, or
+/// none when `alpha` is not that size.
+fn crop(alpha: &[[u8; 1]], width: usize, height: usize, region: Rect<i64>) -> Option<Vec<[u8; 1]>> {
   if width.checked_mul(height) != Some(alpha.len()) {
     return None;
   }
 
-  let mut out = vec![[0]; alpha.len()];
-  let source =
-    |at: usize, by: i64, len: usize| usize::try_from(at as i64 - by).ok().filter(|&at| at < len);
+  let columns = (region.right - region.left).max(0) as usize;
+  let rows = (region.bottom - region.top).max(0) as usize;
+  let mut out = vec![[0]; columns.checked_mul(rows)?];
+  let within = |at: i64, len: usize| usize::try_from(at).ok().filter(|&at| at < len);
 
-  for (y, row) in out.chunks_exact_mut(width.max(1)).enumerate() {
-    let Some(source_y) = source(y, offset.y, height) else {
+  for (y, row) in (region.top..).zip(out.chunks_exact_mut(columns.max(1))) {
+    let Some(y) = within(y, height) else {
       continue;
     };
 
-    for (x, pixel) in row.iter_mut().enumerate() {
-      if let Some(source_x) = source(x, offset.x, width) {
-        *pixel = alpha[source_y * width + source_x];
+    for (x, pixel) in (region.left..).zip(row.iter_mut()) {
+      if let Some(x) = within(x, width) {
+        *pixel = alpha[y * width + x];
       }
     }
   }
@@ -121,7 +118,7 @@ mod tests {
   fn an_unblurred_shadow_fills_the_moved_alpha_under_the_source() {
     let shadow = DropShadow::new(
       Point { x: 0.0, y: 0.0 },
-      Point { x: 1, y: 0 },
+      Point { x: 1.0, y: 0.0 },
       [1.0, 0.0, 0.0, 0.5],
     );
     let mut pixels = [[0, 0, 0, 0], [0, 0, 100, 100], [0, 0, 0, 0]];
@@ -135,7 +132,7 @@ mod tests {
   fn a_shadow_spreads_past_the_edge_it_moves_from() {
     let shadow = DropShadow::new(
       Point { x: 2.0, y: 2.0 },
-      Point { x: 3, y: 0 },
+      Point { x: 3.0, y: 0.0 },
       [0.0, 0.0, 0.0, 1.0],
     );
     let mut alpha = vec![[0u8]; 64];
@@ -152,11 +149,11 @@ mod tests {
   fn an_offset_past_the_pixmap_casts_nothing() {
     let alpha = vec![[255u8]; 4];
 
-    for offset in [i64::MIN, i64::MAX] {
+    for offset in [f32::MIN, f32::MAX, -1e9, 1e9] {
       for sigma in [0.0, 2.0] {
         let shadow = DropShadow::new(
           Point { x: sigma, y: sigma },
-          Point { x: offset, y: 0 },
+          Point { x: offset, y: 0.0 },
           [0.0, 0.0, 0.0, 1.0],
         );
 

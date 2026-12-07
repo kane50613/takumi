@@ -472,8 +472,8 @@ fn drop_shadow_filter(shadow: &SizedShadow) -> DropShadow {
       y: shadow.blur_radius,
     },
     Point {
-      x: shadow.offset_x.floor() as i64,
-      y: shadow.offset_y.floor() as i64,
+      x: shadow.offset_x.floor(),
+      y: shadow.offset_y.floor(),
     },
     shadow.color.0.map(|channel| f32::from(channel) / 255.0),
   )

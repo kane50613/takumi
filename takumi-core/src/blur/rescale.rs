@@ -12,10 +12,7 @@
 
 use std::{array, borrow::Cow};
 
-use super::{ImageBlur, MAX_BOX_SIGMA, Source, Span, TripleBox, blur_separable};
-
-/// `kRoundEpsilon` in `SkImageFilterTypes.cpp`.
-const ROUND_EPSILON: f32 = 1e-3;
+use super::{ImageBlur, MAX_BOX_SIGMA, ROUND_EPSILON, Source, Span, TripleBox, blur_separable};
 
 /// The pixels of `region` once `image` is blurred by `blur`, row by row.
 #[inline]
@@ -292,7 +289,7 @@ fn round_out(bounds: (f32, f32)) -> Span {
 
 /// What a resample reads past an image's edges.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Edge {
+pub(super) enum Edge {
   /// Transparent pixels, the one-pixel transparent ring Skia keeps around a layer.
   Transparent,
   /// The nearest edge pixel.
@@ -302,14 +299,14 @@ enum Edge {
 /// One axis of a `bilerp_clamp_8888` sample: the first of the two pixels it reads, and how far
 /// toward the second it lies, as a Q15 number from -1 to 1.
 #[derive(Clone, Copy, Debug)]
-struct Tap {
-  first: i64,
-  weight: i16,
+pub(super) struct Tap {
+  pub(super) first: i64,
+  pub(super) weight: i16,
 }
 
 impl Tap {
   /// The sample at `coordinate`, quantized to 16.16 fixed point half a pixel back.
-  fn new(coordinate: f32) -> Self {
+  pub(super) fn new(coordinate: f32) -> Self {
     let quantized = (65536.0 * coordinate + 0.5).floor() as i32 - 32768;
 
     Self {
@@ -320,7 +317,7 @@ impl Tap {
 }
 
 /// `pixels`, `size` wide and high, sampled at each pair of `taps`, row by row.
-fn resample<const N: usize>(
+pub(super) fn resample<const N: usize>(
   pixels: &[[u8; N]],
   size: [usize; 2],
   taps: &[Vec<Tap>; 2],

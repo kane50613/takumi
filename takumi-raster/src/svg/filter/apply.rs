@@ -648,16 +648,11 @@ impl Run<'_> {
   }
 
   /// `FEDropShadow` in `fe_drop_shadow.cc`, its colour adapted to the operating `space`.
-  /// Approximate: the offset truncates to whole pixels.
   fn drop_shadow(&self, shadow: &DropShadow, input: Image, space: ColorSpace) -> Option<Image> {
-    let offset = self.scaled(shadow.dx, shadow.dy);
     let Color([red, green, blue, _]) = convert_color(space, shadow.color);
     let filter = DropShadowFilter::new(
       self.scaled(shadow.std_dev_x, shadow.std_dev_y),
-      Point {
-        x: offset.x as i64,
-        y: offset.y as i64,
-      },
+      self.scaled(shadow.dx, shadow.dy),
       [
         f32::from(red) * BYTE_TO_FLOAT,
         f32::from(green) * BYTE_TO_FLOAT,

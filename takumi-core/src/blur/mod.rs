@@ -10,12 +10,14 @@
 
 mod mask;
 mod rescale;
+mod translation;
 mod triple_box;
 
 use std::ops::Range;
 
 #[doc(hidden)]
 pub use self::mask::MaskBlur;
+pub use self::translation::Translation;
 use self::triple_box::TripleBox;
 use crate::geometry::{Point, Rect};
 
@@ -24,6 +26,9 @@ pub const MIN_SIGMA: f32 = 0.03;
 
 /// Skia's `kMaxSigma` in `SkBlurImageFilter.cpp`.
 const MAX_IMAGE_FILTER_SIGMA: f32 = 532.0;
+
+/// `kRoundEpsilon` in `SkImageFilterTypes.cpp`.
+const ROUND_EPSILON: f32 = 1e-3;
 
 /// `Raster8888BlurAlgorithm::maxSigma`, past which the image is downscaled before it blurs.
 const MAX_BOX_SIGMA: f32 = 135.0;
