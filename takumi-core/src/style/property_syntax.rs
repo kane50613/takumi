@@ -17,6 +17,7 @@ use crate::{
     FromCssStr, Length, MakeComputed, SizingContext, ToCss, Transform, Transforms,
     calculation::{CalculationNode, PixelsAndPercent},
     contains_var_references, is_math_function, lerp,
+    math::interpolate_number,
     math_expression::write_calculation,
     number::NumericLiteral,
     parse_angle, parse_calc_number_expression, parse_percentage_value, parse_resolution,
@@ -569,19 +570,7 @@ impl Item {
     current_color: AbsoluteColor,
   ) -> Option<Self> {
     let mix = |from: f32, to: f32| lerp(from, to, progress);
-    // Blink's `InterpolableNumber::Interpolate`, which takes an endpoint whole, so endpoints whose
-    // difference overflows still blend.
-    let mix_f64 = |from: f64, to: f64| {
-      let progress = f64::from(progress);
-
-      if progress == 0.0 || from == to {
-        from
-      } else if progress == 1.0 {
-        to
-      } else {
-        from * (1.0 - progress) + to * progress
-      }
-    };
+    let mix_f64 = |from: f64, to: f64| interpolate_number(from, to, f64::from(progress));
 
     Some(match (self, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(mix(*from, *to)),

@@ -23,7 +23,7 @@ use crate::{
   style::{
     Animatable, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode, ParseResult, SizingContext,
     ToCss, impl_css_enum,
-    math::mul_div_255,
+    math::{interpolate_number, mul_div_255},
     math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
     number::NumericLiteral,
     parse_nested_block,
@@ -335,15 +335,7 @@ impl InterpolableColor {
 
   /// Blink's `InterpolableColor::Interpolate`.
   fn interpolate(&self, to: &Self, progress: f64) -> Self {
-    let blend = |from: f64, to: f64| {
-      if progress == 0.0 || from == to {
-        from
-      } else if progress == 1.0 {
-        to
-      } else {
-        from * (1.0 - progress) + to * progress
-      }
-    };
+    let blend = |from: f64, to: f64| interpolate_number(from, to, progress);
 
     Self {
       color_space: self.color_space,
