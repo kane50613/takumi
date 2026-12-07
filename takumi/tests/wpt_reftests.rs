@@ -137,7 +137,7 @@ fn wpt_reftests() {
 
   let stamped = fs::read_to_string(stamp).unwrap_or_default();
   assert!(
-    stamped.trim_end() == checkout_stamp(),
+    stamped.trim_end() == checkout_stamp() && ROOTS.iter().all(|suite| root.join(suite).is_dir()),
     "WPT checkout at {} does not match tests/wpt-checkout.txt; run `WPT_ROOT={} sh scripts/wpt-checkout.sh`",
     root.display(),
     shell_quote(&root.to_string_lossy())
