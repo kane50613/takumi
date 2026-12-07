@@ -21,7 +21,7 @@ A relative colour's channels can use the origin's channel keywords inside the fu
 - In `rgb()`, positive infinity becomes 255 and negative infinity becomes 0.
 - An infinite hue becomes `0deg`.
 - The lightness of `lab()`, `lch()`, `oklab()` and `oklch()` clamps to its range.
-- A channel of `color()`, and the other channels of the Lab and LCH functions, stays infinite and serializes as `calc(infinity)`.
+- A channel of `color()`, the chroma of `lch()` and `oklch()`, and the `a` and `b` of `lab()` and `oklab()` stay infinite and serialize as `calc(infinity)`.
 
 ```css
 /* rgb(255, 0, 0) */
