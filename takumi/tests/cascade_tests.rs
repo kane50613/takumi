@@ -229,6 +229,22 @@ fn important_inline_wins_over_important_rules() {
   assert_eq!(layered.children[0].width, 55.0);
 }
 
+#[test]
+fn default_is_a_named_cascade_layer() {
+  let measured = measure_with_css(
+    Node::container([block("box"), block("nested")]),
+    r#"
+      @layer reset, default;
+      @layer default { .box { width: 40px; } }
+      @layer reset { .box { width: 20px; } }
+      @layer theme.default { .nested { width: 30px; } }
+    "#,
+  );
+
+  assert_eq!(measured.children[0].width, 40.0);
+  assert_eq!(measured.children[1].width, 30.0);
+}
+
 /// An HTML `style` attribute reaches the cascade through `parse_loosy`, and a
 /// `var()` value defers rather than parsing, so the marker has to survive the
 /// scan that spots the function.

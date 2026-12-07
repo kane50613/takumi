@@ -559,8 +559,8 @@ mod tests {
   fn a_layer_writes_a_statement_without_entries() {
     assert_eq!(css(json!({ "layer": "base" })), Ok("@layer base;".into()));
     assert_eq!(
-      css(json!({ "layer": "base.reset", "rules": [{ "selector": ".a" }] })),
-      Ok("@layer base.reset{.a{}}".into())
+      css(json!({ "layer": "base.default", "rules": [{ "selector": ".a" }] })),
+      Ok("@layer base.default{.a{}}".into())
     );
   }
 
@@ -596,7 +596,7 @@ mod tests {
       Err(CssSourceError::Prelude { rule: "@layer", .. })
     ));
     assert!(matches!(
-      css(json!({ "layer": "base.default" })),
+      css(json!({ "layer": "base.revert-layer" })),
       Err(CssSourceError::Prelude { rule: "@layer", .. })
     ));
   }

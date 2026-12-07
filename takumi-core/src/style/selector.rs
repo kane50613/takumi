@@ -25,10 +25,10 @@ use crate::{
   keyframes::parse_keyframe_prelude,
   matching::RuleIndex,
   style::{
-    BreakpointOverrides, ContainerQuery, DeclarationOrigin, FromCssStr, IgnoredDeclaration,
-    IgnoredReason, KeyframeRule, KeyframesRule, Length, PageName, PropertySyntax, RawDeclaration,
-    RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock, expand_apply,
-    is_reserved_custom_ident,
+    BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, FromCss, FromCssStr,
+    IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, PageName,
+    PropertySyntax, RawDeclaration, RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock,
+    expand_apply,
     page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
     supports::parse_supports_condition,
   },
@@ -1542,11 +1542,14 @@ pub(crate) fn parse_layer_name<'i>(
   let mut segments = Vec::new();
 
   loop {
-    let segment = match input.next()? {
-      Token::Ident(value) if !is_reserved_custom_ident(value) => value.to_string(),
-      _ => return Err(ParseError::unexpected_token()),
-    };
-    segments.push(LayerName::Named(segment));
+    let name = input.expect_ident()?;
+    if CssWideKeyword::VALID_TOKENS
+      .iter()
+      .any(|keyword| name.eq_ignore_ascii_case(keyword))
+    {
+      return Err(ParseError::unexpected_token());
+    }
+    segments.push(LayerName::Named(name.to_string()));
     if segments.len() > MAX_LAYER_DEPTH {
       return Err(ParseError::unexpected_token());
     }
@@ -3673,7 +3676,7 @@ mod tests {
   /// anonymous layer.
   #[test]
   fn test_parse_invalid_layer_name_drops_the_block() {
-    for prelude in ["inherit", "\"quoted\"", "base.default"] {
+    for prelude in ["inherit", "\"quoted\"", "base.inherit"] {
       let sheet = parse_stylesheet_loosy(&format!(
         r#"
           @layer {prelude} {{ .card {{ width: 50px; }} }}
