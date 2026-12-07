@@ -15,7 +15,7 @@ Raster `box-shadow` and `text-shadow` now blur the way Chrome's software rendere
 
 #### Migration
 
-`takumi_core::blur::blur_alpha_region` is gone. Blur the mask itself with `ImageBlur::blur_region`, which reads its source at the origin, so ask for `region` relative to `mask_at`. The mask is no longer clipped to the image, which changes the result at the image's edges:
+`takumi_core::blur::blur_alpha_region` is gone, and the blur shadows use has no public replacement. The nearest is `ImageBlur::blur_region`, which blurs a region of a mask as `filter: blur()` does, so its result differs from a shadow's by a few levels. It reads its source at the origin, so ask for `region` relative to `mask_at`. The mask is no longer clipped to the image, which changes the result at the image's edges:
 
 - The part of the region past the image holds the blur that spreads past the image's edge.
 - A mask lying past the top or left edge blurs onto the image.
@@ -34,14 +34,9 @@ Raster `box-shadow` and `text-shadow` now blur the way Chrome's software rendere
 +   top: i64::from(region.top) - dy,
 +   bottom: i64::from(region.bottom()) - dy,
 + };
++ let (width, height) = (mask_at.width as usize, mask_at.height as usize);
++ let whole = Rect { left: 0, right: width as i64, top: 0, bottom: height as i64 };
 + let pixels = ImageBlur::new(Point { x: sigma, y: sigma })
-+   .and_then(|blur| {
-+     blur.blur_region(
-+       mask.as_chunks::<1>().0,
-+       mask_at.width as usize,
-+       mask_at.height as usize,
-+       bounds,
-+     )
-+   })
++   .and_then(|blur| blur.blur_region(mask.as_chunks::<1>().0, width, height, whole, bounds))
 +   .map(Vec::into_flattened);
 ```

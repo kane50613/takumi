@@ -11,11 +11,17 @@ Raster blurs now shade as Chrome's software renderer shades them, so their fallo
 
 - `filter: blur()` and `backdrop-filter: blur()`
 - `filter: drop-shadow()`, whose shadow also reaches the canvas edge it moves away from
-- SVG `feGaussianBlur` and `feDropShadow`
+- SVG `feGaussianBlur` and `feDropShadow`, whose offset can now land between pixels
 - `text-shadow` on decoration lines, where a run's underlines and overlines now blur together as one layer and its line-throughs as another
 - shadows of bitmap glyphs in PDF output
 
-Blurs with a deviation past 135 px match Chrome too. A filter's blur now reaches three deviations past its content, as in Chrome, instead of five.
+Blurs with a deviation past 135 px come within two levels of Chrome. A filter's blur now reaches three deviations past its content, as in Chrome, instead of five.
+
+A transformed element's blurs scale with it along each axis. Under `scale(0.5)`, `blur(16px)` blurs by 8 px, and under `scaleX(3)` a decoration's `text-shadow` blurs three times as far across as down. A `drop-shadow()` offset under a transform can land between pixels, as in Chrome.
+
+`text-shadow` on text with decoration lines now paints in Chrome's order: the glyphs' shadows, the underlines and overlines with their shadows, the glyphs, then the line-throughs with theirs.
+
+`Affine::map_deviation` maps a blur's deviations from local px to device pixels.
 
 #### Migration
 
