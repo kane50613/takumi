@@ -932,7 +932,7 @@ impl Node {
 
   /// A percentage as a length of no px, `percent` its fraction of the basis.
   fn percent_formula(percent: f64) -> CalcFormula {
-    CalcFormula::linear(0.0, percent as f32 / 100.0)
+    CalcFormula::linear(0.0, (percent / 100.0) as f32)
   }
 
   /// What the node computes to while parsing, in the double precision of Blink's
