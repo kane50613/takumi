@@ -646,12 +646,12 @@ fn dither(color: &mut Rgba, x: i32, y: i32) {
     let entry =
       (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
 
-    entry as f32 * (2.0 / 128.0) - 63.0 / 128.0
+    (entry as f32 * (2.0 / 128.0) - 63.0 / 128.0) * RATE
   });
 
   for channel in [&mut color.r, &mut color.g, &mut color.b] {
     for (value, offset) in channel.iter_mut().zip(offsets) {
-      *value += offset * RATE;
+      *value += offset;
     }
   }
 }

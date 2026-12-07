@@ -43,7 +43,8 @@ fn approx_log2(x: f32) -> f32 {
   let e = bits as f32 * (1.0 / (1 << 23) as f32);
   let m = f32::from_bits((bits & 0x007f_ffff) | 0x3f00_0000);
 
-  -m * 1.498_030_302 + (e - 124.225_514_990) - 1.725_879_990 / (0.352_088_706_8 + m)
+  // `nmad(m, 1.498030302f, e - 124.225514990f)`.
+  (e - 124.225_514_990 - m * 1.498_030_302) - 1.725_879_990 / (0.352_088_706_8 + m)
 }
 
 /// The raster pipeline's `approx_pow2`, rounding to the nearest bit pattern with ties to even as
@@ -53,7 +54,7 @@ fn approx_pow2(x: f32) -> f32 {
   const INFINITY_BITS: f32 = 0x7f80_0000 as f32;
 
   let f = x - x.floor();
-  let mut approx = -f * 1.490_129_070 + (x + 121.274_057_500);
+  let mut approx = (x + 121.274_057_500) - f * 1.490_129_070;
 
   approx += 27.728_023_300 / (4.842_525_68 - f);
   approx *= (1 << 23) as f32;
