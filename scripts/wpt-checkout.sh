@@ -6,7 +6,7 @@ set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dir="${WPT_ROOT:-$root/target/wpt}"
 # The data file's entries one a line, without comments: the revision, then the paths.
-spec="$(sed 's/#.*//' "$root/takumi/tests/wpt-checkout.txt" | tr -s ' \t\n' '\n' | sed '/^$/d')"
+spec="$(sed 's/#.*//' "$root/takumi/tests/wpt-checkout.txt" | tr -s ' \t\r\n' '\n' | sed '/^$/d')"
 revision="$(printf '%s\n' "$spec" | sed -n 1p)"
 paths="$(printf '%s\n' "$spec" | sed 1d)"
 stamp="$dir/.takumi-paths"

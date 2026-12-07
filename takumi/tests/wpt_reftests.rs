@@ -103,6 +103,11 @@ fn checkout_stamp() -> String {
     .join("\n")
 }
 
+/// `value` as one single-quoted POSIX shell word.
+fn shell_quote(value: &str) -> String {
+  format!("'{}'", value.replace('\'', r"'\''"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Outcome {
   Pass,
@@ -120,7 +125,8 @@ fn wpt_reftests() {
     PathBuf::from,
   );
 
-  if !ROOTS.iter().all(|suite| root.join(suite).is_dir()) {
+  let stamp = root.join(".takumi-paths");
+  if !stamp.exists() && !ROOTS.iter().any(|suite| root.join(suite).is_dir()) {
     eprintln!(
       "no WPT checkout at {}; run scripts/wpt-checkout.sh",
       root.display()
@@ -129,12 +135,12 @@ fn wpt_reftests() {
     return;
   }
 
-  let stamped = fs::read_to_string(root.join(".takumi-paths")).unwrap_or_default();
+  let stamped = fs::read_to_string(stamp).unwrap_or_default();
   assert!(
     stamped.trim_end() == checkout_stamp(),
     "WPT checkout at {} does not match tests/wpt-checkout.txt; run `WPT_ROOT={} sh scripts/wpt-checkout.sh`",
     root.display(),
-    root.display()
+    shell_quote(&root.to_string_lossy())
   );
 
   let only = env::var("WPT").ok();
