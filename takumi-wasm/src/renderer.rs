@@ -2,7 +2,6 @@
 
 use std::{collections::HashMap, mem::take, sync::Arc};
 
-use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
   FontStore, NeedsOutput, Scenes, append_css, css_or_stylesheets,
@@ -16,7 +15,10 @@ use takumi_bindings_common::{
 use takumi_core::{
   Fonts,
   layout::{needs::RenderNeeds, node::Node},
-  resources::{cache::Cache, image::ImageSource as LoadedImageSource},
+  resources::{
+    cache::Cache,
+    image::{ImageSource as LoadedImageSource, to_data_url},
+  },
 };
 use takumi_raster::{SequentialScene, measure, needs, render, write_animation, write_image};
 use wasm_bindgen::prelude::*;
@@ -365,14 +367,7 @@ impl Renderer {
     let fonts = self.fonts.for_render(&options.font_scope);
     let buffer = self.render_internal(&fonts, node, options, images)?;
 
-    let mut data_uri = String::new();
-
-    data_uri.push_str("data:");
-    data_uri.push_str(format.content_type());
-    data_uri.push_str(";base64,");
-    data_uri.push_str(&BASE64_STANDARD.encode(buffer));
-
-    Ok(data_uri)
+    Ok(to_data_url(format.content_type(), &buffer))
   }
 
   /// Reads what every scene of an animation needs fetched before it renders.

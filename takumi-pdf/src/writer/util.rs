@@ -6,13 +6,13 @@ use std::{
   ops::Deref,
 };
 
-use base64::Engine;
 pub(crate) use deferred::*;
 use pdf_writer::Name;
 use siphasher::sip128::{Hasher128, SipHasher13};
 use takumi_core::{
   geometry::Rect,
   path::{Path, Stroke as PathStroke},
+  resources::image::to_base64,
 };
 
 use crate::writer::graphics::paint::Stroke;
@@ -165,7 +165,7 @@ where
 
 /// Create a base64-encoded hash of the value.
 pub(crate) fn stable_hash_base64<T: Hash + ?Sized>(value: &T) -> String {
-  base64::engine::general_purpose::STANDARD.encode(stable_hash128(value).to_be_bytes())
+  to_base64(&stable_hash128(value).to_be_bytes())
 }
 
 /// Calculate a 128-bit siphash of a value.
