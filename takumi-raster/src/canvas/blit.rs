@@ -9,11 +9,12 @@ use super::{
   DrawTarget, MASK_RUN, MaskSamplingOptions, MaskView, OverlayOptions, PaintSource,
   SamplingOptions, composite,
   composite::PixelSampler,
-  mask::{MaskRow, render_cached_mask},
+  gradient::try_overlay_gradient_tile,
+  mask::{MaskRow, render_cached_mask, render_cached_mask_l1},
   paint_source::{RowScratch, RowSource, ScaledRows},
 };
 use crate::{
-  Placement,
+  BackgroundTile, Placement,
   blend::*,
   resources::image_buffer::{premultiplied_or_transparent, premultiply_pixel},
   simd,
@@ -770,13 +771,25 @@ fn composite_bordered_source(
   let CoverageMask {
     alpha: mask,
     placement,
-  } = render_cached_mask(
-    target.glyphs,
-    &paths,
-    size.map(|v| v as f32),
-    options.transform,
-    viewport,
-  );
+  } = if let Some(mask_l1) = target.mask_l1.as_deref_mut() {
+    render_cached_mask_l1(
+      target.glyphs,
+      mask_l1,
+      &paths,
+      size.map(|v| v as f32),
+      options.transform,
+      crate::style::FillRule::NonZero,
+      viewport,
+    )
+  } else {
+    render_cached_mask(
+      target.glyphs,
+      &paths,
+      size.map(|v| v as f32),
+      options.transform,
+      viewport,
+    )
+  };
   if let Some(color) = source.premultiplied_constant() {
     composite::constant(
       target.pixmap,
@@ -787,6 +800,67 @@ fn composite_bordered_source(
       target.combined_mask,
     );
     return;
+  }
+
+  if let PaintSource::BackgroundTile(
+    tile @ (BackgroundTile::Linear(_) | BackgroundTile::Radial(_) | BackgroundTile::Conic(_)),
+  ) = source
+    && logical_to_source.is_identity()
+    && options.transform.only_translation()
+    && options.transform.x.fract() == 0.0
+    && options.transform.y.fract() == 0.0
+    && options.mode == BlendMode::Normal
+    && placement.width > 0
+    && placement.height > 0
+  {
+    let combined_owned;
+    let effective_mask = if let Some(clip) = target.combined_mask {
+      let w = placement.width as usize;
+      let h = placement.height as usize;
+      let mut intersected = vec![0u8; w * h];
+      for y in 0..h {
+        let clip_row = clip.row(placement.top + y as i32, placement.left);
+        if clip_row.is_empty() {
+          continue;
+        }
+        let dst_row = &mut intersected[y * w..(y + 1) * w];
+        clip_row.write_alphas(0, dst_row);
+        simd::intersect_bytes(dst_row, &mask[y * w..(y + 1) * w]);
+      }
+      combined_owned = intersected;
+      MaskView {
+        data: &combined_owned,
+        size: Size::new(placement.width, placement.height),
+        origin: Point {
+          x: placement.left,
+          y: placement.top,
+        },
+        canvas_origin: Point { x: 0, y: 0 },
+      }
+    } else {
+      MaskView {
+        data: &mask,
+        size: Size::new(placement.width, placement.height),
+        origin: Point {
+          x: placement.left,
+          y: placement.top,
+        },
+        canvas_origin: Point { x: 0, y: 0 },
+      }
+    };
+
+    if try_overlay_gradient_tile(
+      target.pixmap,
+      tile,
+      Point {
+        x: options.transform.x,
+        y: options.transform.y,
+      },
+      options.mode,
+      Some(effective_mask),
+    ) {
+      return;
+    }
   }
 
   let canvas_to_source =
@@ -922,7 +996,8 @@ mod tests {
     )
     .unwrap();
     let view = MaskView {
-      mask: &clip,
+      data: clip.data(),
+      size: Size::new(clip.width(), clip.height()),
       origin: Point { x: 1, y: 0 },
       canvas_origin: Point { x: 0, y: 0 },
     };
