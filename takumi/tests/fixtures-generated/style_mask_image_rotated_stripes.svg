@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300" viewBox="0 0 600 300">
+  <g transform="matrix(.956 .292 -.292 .956 326.885 50.106)">
+    <mask id="mk0" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="-327.252" y="-127.768" width="661.494" height="462.314">
+      <clipPath id="cp1">
+        <path d="M32 0h96c17.67 0 32 14.33 32 32v96c0 17.67-14.33 32-32 32h-96c-17.67 0-32-14.33-32-32v-96c0-17.67 14.33-32 32-32Z"/>
+      </clipPath>
+      <g clip-path="url(#cp1)">
+        <linearGradient id="lg2" gradientUnits="userSpaceOnUse" spreadMethod="repeat" x1="0" y1="160" x2="11.314" y2="148.686">
+          <stop offset="0" stop-color="#000"/>
+          <stop offset=".5" stop-color="#000"/>
+          <stop offset=".5" stop-color="#000" stop-opacity="0"/>
+          <stop offset="1" stop-color="#000" stop-opacity="0"/>
+        </linearGradient>
+        <rect x="0" y="0" width="160" height="160" fill="url(#lg2)"/>
+      </g>
+    </mask>
+    <g mask="url(#mk0)">
+      <g transform="matrix(1 0 0 1 0 0)">
+        <path d="M32 0h96c17.67 0 32 14.33 32 32v96c0 17.67-14.33 32-32 32h-96c-17.67 0-32-14.33-32-32v-96c0-17.67 14.33-32 32-32Z" fill="#dc2626"/>
+      </g>
+      <g transform="matrix(1 0 0 1 0 0)">
+      </g>
+      <g transform="matrix(1 0 0 1 0 0)">
+      </g>
+    </g>
+  </g>
+</svg>

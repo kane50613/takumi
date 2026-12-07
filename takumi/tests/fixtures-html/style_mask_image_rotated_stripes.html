@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>style_mask_image_rotated_stripes</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 600px; height: 300px; background-color: white">
+    <div
+      style="
+        position: absolute;
+        left: 300px;
+        top: 70px;
+        width: 160px;
+        height: 160px;
+        border-radius: 32px;
+        background-color: rgb(220, 38, 38);
+        mask-image: repeating-linear-gradient(45deg, black 0 8px, transparent 8px 16px);
+        transform: rotate(17deg);
+      "
+    ></div>
+  </body>
+</html>

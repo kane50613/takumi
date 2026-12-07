@@ -437,3 +437,24 @@ fn a_registered_family_draws_before_a_last_resort_font_of_its_name() {
 
   write_goldens(options(), "font_registered_before_last_resort").unwrap();
 }
+
+/// A line end whose last safe break lies past the break once reshaped a reversed range and panicked.
+#[test]
+fn test_render_last_safe_break_past_the_line_break_does_not_panic() {
+  let mut fonts = Fonts::default();
+
+  fonts
+    .register(FontResource::new(read_font(
+      "geist/geist-latin-wght-300-800.ttf",
+    )))
+    .unwrap();
+
+  let html = "\u{640}kc\u{640}-<U>-<\u{1}\u{4}\u{640}-<U";
+  let options = RenderOptions::builder()
+    .viewport(Viewport::new((96, 64)))
+    .node(Node::from_html(html, FromHtmlOptions::default()).unwrap())
+    .fonts(&fonts)
+    .build();
+
+  render(options).unwrap();
+}
