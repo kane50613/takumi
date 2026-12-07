@@ -96,7 +96,7 @@ pub fn render(options: SvgOptions<'_>) -> Result<String> {
   let scene = Scene::lay_out(
     RenderNode::from_node(&context, options.node),
     viewport,
-    true,
+    false,
   )?;
   let mut doc = SvgDocument::new(scene.size.width, scene.size.height)?;
 
@@ -547,11 +547,7 @@ impl PaintDevice for DocumentDevice<'_> {
         Frame::new(transform.x, transform.y, size.width, size.height),
         Rgba(color.0),
       ),
-      _ => doc.fill_path(
-        &path_data(&shape.to_commands(), transform),
-        Rgba(color.0),
-        shape.rule(),
-      ),
+      _ => doc.fill_path_commands(&shape.to_commands(), transform, Rgba(color.0), shape.rule()),
     });
   }
 
@@ -559,7 +555,7 @@ impl PaintDevice for DocumentDevice<'_> {
     let (color, transform) = self.shadowed(stroke.color, transform);
     let stroke = StrokeStyle { color, ..*stroke };
 
-    self.write(|doc| doc.stroke_path(&path_data(&shape.to_commands(), transform), &stroke));
+    self.write(|doc| doc.stroke_path_commands(&shape.to_commands(), transform, &stroke));
   }
 
   fn push_clip(&mut self, shape: &FillShape, transform: Affine) {
