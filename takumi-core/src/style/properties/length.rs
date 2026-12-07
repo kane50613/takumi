@@ -1117,6 +1117,22 @@ mod tests {
     assert_matches!(nan, Ok(Length::Px(v)) if v.is_nan());
   }
 
+  /// Blink's `IsResolvableLength` keeps a length whose `sign()` reads a percentage for its basis,
+  /// so the sign follows the basis.
+  #[test]
+  fn a_percentage_inside_sign_waits_for_its_basis() {
+    let sizing = sizing();
+    let Ok(length) = Length::from_css_str("calc(10px * sign(10%))") else {
+      panic!("calc(10px * sign(10%)) did not parse");
+    };
+
+    let ten = Length::Px(10.0).to_px_unclamped(&sizing, 0.0);
+
+    assert_eq!(length.to_px_unclamped(&sizing, 100.0), ten);
+    assert_eq!(length.to_px_unclamped(&sizing, 0.0), 0.0);
+    assert_eq!(length.to_px_unclamped(&sizing, -100.0), -ten);
+  }
+
   #[test]
   fn parse_calc_infinity_times_length_clamps_in_to_px() {
     let parsed = Length::from_css_str("calc(infinity * 1px)");

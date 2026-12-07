@@ -2595,7 +2595,9 @@ impl MathExpr {
     let node = &*self.node;
 
     match node.category() {
-      Category::Length => Converted::Fixed(clamp_length(
+      // Blink's `IsResolvableLength`: a percentage anywhere in the tree, even inside `sign()`,
+      // waits for its basis.
+      Category::Length if !node.involves_layout() => Converted::Fixed(clamp_length(
         node.compute(lengths, &|_| None).map_or(0.0, clamp_double) as f32,
       )),
       Category::Percent if !self.allows_negative_percentage_reference => Converted::Percent(
