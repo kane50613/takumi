@@ -2659,4 +2659,27 @@ mod tests {
       Some("rgb(from currentcolor calc(3.40282e+38 * r) g b)")
     );
   }
+
+  // Chrome writes both as `3e+09`, since its tokenizer gives an integer the number unit.
+  #[test]
+  fn an_integer_past_the_int_range_serializes_as_a_number() {
+    for (css, expected) in [
+      (
+        "rgb(from currentcolor calc(3000000000) g b)",
+        "rgb(from currentcolor calc(3e+09) g b)",
+      ),
+      (
+        "rgb(from currentcolor max(r, 3000000000) g b)",
+        "rgb(from currentcolor max(r, 3e+09) g b)",
+      ),
+    ] {
+      assert_eq!(
+        ColorInput::from_css_str(css)
+          .map(|color| color.to_css_string())
+          .ok()
+          .as_deref(),
+        Some(expected)
+      );
+    }
+  }
 }

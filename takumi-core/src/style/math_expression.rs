@@ -2340,15 +2340,8 @@ impl ExpressionParser<'_> {
     let invalid = CssParseError::unexpected_token;
 
     match token {
-      Token::Number { int_value, .. } => {
-        let unit = if int_value.is_some() {
-          Unit::Integer
-        } else {
-          Unit::Number
-        };
-
-        Ok(Node::literal(numeric_value(text), unit))
-      }
+      // Blink's tokenizer gives every number token `kNumber`, integers included.
+      Token::Number { .. } => Ok(Node::literal(numeric_value(text), Unit::Number)),
       Token::Percentage { .. } if self.allow_percent => {
         Ok(Node::literal(numeric_value(text), Unit::Percent))
       }
