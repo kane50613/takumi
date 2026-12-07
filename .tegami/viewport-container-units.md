@@ -14,4 +14,21 @@ packages:
 + width: 12dvw
 ```
 
-A Tailwind breakpoint now matches as the `@media (width >= …)` query it compiles to. An arbitrary breakpoint such as `min-[50dvw]:` and a `--breakpoint-*` override take every length a media query takes, including `cm` and `calc()`. Before, an arbitrary breakpoint took only `px`, `rem`, `em` and `vw`, and an override only `px`, `rem` and `vw`.
+A Tailwind breakpoint now matches as the `@media (width >= …)` query it compiles to:
+
+- An arbitrary breakpoint such as `min-[50dvw]:` takes every length a media query takes, including `cm` and `calc()`. Before, it took only `px`, `rem`, `em` and `vw`.
+- A `--breakpoint-*` override takes the same lengths. Before, it took only `px`, `rem` and `vw`.
+
+```html
+<!-- Before: ignored. After: applies from 10cm (378px) up -->
+<div tw="min-[10cm]:block"></div>
+```
+
+```css
+:root {
+  /* Before: ignored. After: md: applies from 50rem + 2px up */
+  --breakpoint-md: calc(50rem + 2px);
+}
+```
+
+A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pixel ratio, and so does a breakpoint's. With the default 16px viewport font, `(max-width: 40em)` and `max-[40em]:` mean 640 CSS px, as in Chrome.
