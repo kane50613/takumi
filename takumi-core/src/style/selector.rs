@@ -2926,11 +2926,23 @@ mod tests {
       assert_eq!(media.matches(dpr(2.0)), at_2, "{query} at 2dppx");
     }
 
-    let negative = parse_stylesheet("@media (min-resolution: -1dppx) { .card { width: 1px; } }");
-    assert!(
-      negative.rules[0].media_queries[0].matches(dpr(1.0)),
-      "a negative lower bound is always true"
-    );
+    // Chrome 158 at a device pixel ratio of 1.07: a `dpcm` literal keeps its double precision, and
+    // a negative literal is unknown, so neither it nor its negation matches.
+    for (query, chromium) in [
+      ("(resolution: 40.62992dpcm)", true),
+      ("(min-resolution: -1dppx)", false),
+      ("not (min-resolution: -1dppx)", false),
+      ("(resolution > -0.001dpcm)", false),
+      ("not (resolution: -0.001dpcm)", false),
+    ] {
+      let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
+
+      assert_eq!(
+        sheet.rules[0].media_queries[0].matches(dpr(1.07)),
+        chromium,
+        "{query}"
+      );
+    }
 
     let max_ratio = parse_stylesheet("@media (max-aspect-ratio: 2/1) { .card { width: 1px; } }");
     assert!(max_ratio.rules[0].media_queries[0].matches(Viewport::new((800, 400))));

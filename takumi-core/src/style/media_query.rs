@@ -7,7 +7,9 @@ use crate::{
   geometry::{LAYOUT_UNIT_EPSILON, Size},
   style::{
     ContainerName, FromCss, Length, MathExpr, SizingContext, is_math_function,
-    math_expression::Unit, math_functions::clamp_to_f32, parse_resolution,
+    math_expression::{Unit, numeric_value},
+    math_functions::clamp_to_f32,
+    parse_resolution,
   },
   viewport::{ColorScheme, MediaTarget, Viewport},
 };
@@ -114,8 +116,8 @@ enum MediaFeature {
 /// A `<resolution>`.
 #[derive(Debug, Clone, PartialEq)]
 enum MediaResolution {
-  /// A literal in the resolution unit it is written in.
-  Literal(f32, Unit),
+  /// A literal in the resolution unit it is written in, at the double precision Blink reads it.
+  Literal(f64, Unit),
   /// A math function, which computes where the query is evaluated, Blink's `CSSMathFunctionValue`.
   Math(MathExpr),
 }
@@ -124,7 +126,7 @@ impl MediaResolution {
   /// Dots per `px` unit against `sizing`, as Blink's `EvalResolution` reads the value.
   fn dppx(&self, sizing: &SizingContext) -> f32 {
     match self {
-      Self::Literal(value, unit) => clamp_to_f32(f64::from(*value) * unit.canonical_scale()),
+      Self::Literal(value, unit) => clamp_to_f32(value * unit.canonical_scale()),
       Self::Math(expr) => clamp_to_f32(expr.compute_canonical(Some(sizing)).unwrap_or(0.0)),
     }
   }
@@ -247,14 +249,15 @@ impl MediaFeatureValue {
   fn parse_resolution<'i>(
     input: &mut Parser<'i>,
   ) -> Result<MediaResolution, ParseError<StyleSheetParseError>> {
+    input.skip_whitespace();
+
+    let start = input.position();
     let token = input.next()?.clone();
 
     match token {
-      Token::Dimension {
-        value, ref unit, ..
-      } => Unit::from_dimension(unit)
+      Token::Dimension { ref unit, .. } => Unit::from_dimension(unit)
         .filter(|unit| unit.is_resolution())
-        .map(|unit| MediaResolution::Literal(value, unit))
+        .map(|unit| MediaResolution::Literal(numeric_value(input.slice_from(start)), unit))
         .ok_or_else(CssParseError::unexpected_token),
       Token::Function(ref name) if is_math_function(name) => parse_resolution(name, input)
         .map(MediaResolution::Math)
@@ -327,7 +330,10 @@ impl MediaFeature {
       "height" => Some(Self::Height(comparison, length?)),
       "inline-size" => Some(Self::InlineSize(comparison, length?)),
       "block-size" => Some(Self::BlockSize(comparison, length?)),
+      // Blink's `FeatureWithValidDensity` rejects a negative literal, and so a math function only
+      // once it computes.
       "resolution" => match value {
+        MediaFeatureValue::Resolution(MediaResolution::Literal(value, _)) if value < 0.0 => None,
         MediaFeatureValue::Resolution(resolution) => Some(Self::Resolution(comparison, resolution)),
         _ => None,
       },
