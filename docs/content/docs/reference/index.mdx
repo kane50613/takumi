@@ -352,7 +352,7 @@ Consumed by [paged PDF output](/docs/pdf/pagination). Other backends ignore them
 | `hyphenateCharacter`                                                                                                           | `auto`, `<string>`                                                                                                                            |
 | `whiteSpace`                                                                                                                   | `normal`, `nowrap`, `pre`, `pre-wrap`, `pre-line`, `<text-wrap-mode> <white-space-collapse>`                                                  |
 | `whiteSpaceCollapse`                                                                                                           | `preserve`, `collapse`, `preserve-spaces`, `preserve-breaks`                                                                                  |
-| `tabSize`                                                                                                                      | `<number>` <sup>5</sup>                                                                                                                       |
+| `tabSize`                                                                                                                      | Supported                                                                                                                                     |
 | `textWrap` (`textWrapMode`, `textWrapStyle`)                                                                                   | `wrap`, `nowrap` for `textWrapMode`, and `auto`, `balance`, `pretty` for `textWrapStyle`                                                      |
 | `textFit`                                                                                                                      | [Supported](https://drafts.csswg.org/css-text-4/#text-fit-property)                                                                           |
 | `textDecoration` (`textDecorationLine`, `textDecorationStyle`, `textDecorationColor`, `textDecorationThickness`)               | `underline`, `line-through`, `overline` for `textDecorationLine`, and `solid`, `double`, `dotted`, `dashed`, `wavy` for `textDecorationStyle` |
@@ -373,8 +373,6 @@ When the primary font lacks the caps feature, small capitals are synthesized fro
 size, as browsers do. `fontSynthesisSmallCaps: none` turns this off.
 
 <sup>4</sup> `hyphens: auto` breaks only at soft hyphens. Takumi has no hyphenation dictionaries.
-
-<sup>5</sup> Preserved tabs expand to that many spaces. `tabSize` takes no `<length>` and has no tab stops.
 
 ### SVG
 
