@@ -1536,6 +1536,9 @@ fn parse_at_rule_prelude<'i>(
   ))))
 }
 
+/// Parses layer names as identifiers with CSS-wide keywords reserved.
+/// <https://www.w3.org/TR/css-cascade-5/#layer-names>
+/// <https://www.w3.org/TR/css-cascade-5/#defaulting-keywords>
 pub(crate) fn parse_layer_name<'i>(
   input: &mut Parser<'i>,
 ) -> Result<LayerPath, ParseError<StyleSheetParseError>> {
