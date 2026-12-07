@@ -14,12 +14,14 @@ A specified `<time>` now serializes in the unit the author wrote, with Blink's s
 
 #### Migration
 
-A `match` on `AnimationTime` needs an arm for `AnimationTime::Seconds`:
+A `match` on `AnimationTime` needs an arm for `AnimationTime::Seconds`. The renderer saturates a time past the float range, so the arm does too:
 
 ```diff
   let milliseconds = match &time {
     AnimationTime::Milliseconds(milliseconds) => Some(*milliseconds),
-+   AnimationTime::Seconds(seconds) => Some(seconds * 1000.0),
++   AnimationTime::Seconds(seconds) => {
++     Some((f64::from(*seconds) * 1000.0).clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32)
++   }
     AnimationTime::Math(_) => None,
   };
 ```
