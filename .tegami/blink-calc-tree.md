@@ -24,7 +24,7 @@ width: calc(10px - (1em + 5%));
 
 #### Migration
 
-A specified math function is `Length::Math`, and a computed one is `Length::Calculated`. Match both where you matched `Length::Calc`, and clone a length where you copied it.
+A specified math function is `Length::Math`. Computing it gives `Length::Px` or `Length::Percentage` when it reduces to px or to a percentage alone, as `calc(25% * 2)` computes to `Length::Percentage(50.0)`, and `Length::Calculated` when it keeps both or needs the percentage basis. Match `Length::Math` and `Length::Calculated` where you matched `Length::Calc`, and clone a length where you copied it.
 
 ```diff
 - Length::Calc(_) => length.to_css_string(),
