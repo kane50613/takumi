@@ -70,6 +70,7 @@ impl MakeComputed for AnimationTime {
   }
 }
 
+/// Blink's `ConsumeTime`, which takes a time only with its unit.
 impl<'i> FromCss<'i> for AnimationTime {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     let token = input.next()?;
@@ -80,7 +81,6 @@ impl<'i> FromCss<'i> for AnimationTime {
         "s" => Ok(Self::from_milliseconds(*value * 1000.0)),
         _ => Err(unexpected_token!(token)),
       },
-      Token::Number { value, .. } if *value == 0.0 => Ok(Self::from_milliseconds(0.0)),
       Token::Function(name) if is_math_function(name) => {
         let name = name.clone();
 
@@ -736,6 +736,28 @@ mod tests {
   use std::assert_matches;
 
   use super::*;
+  use crate::style::PropertySyntax;
+
+  /// Blink's `ConsumeTime` rejects a unitless `0`, which Chrome reads as the iteration count in
+  /// the `animation` shorthand. `CSS.registerProperty` throws for it as a `<time>` initial value.
+  #[test]
+  fn a_time_needs_its_unit() {
+    assert!(AnimationTime::from_css_str("0").is_err());
+    assert!(AnimationDurations::from_css_str("1s, 0").is_err());
+    assert_eq!(
+      Animations::from_css_str("0 fade"),
+      Ok(Box::from([Animation {
+        iteration_count: AnimationIterationCount::Number(0.0),
+        name: Some("fade".to_string()),
+        ..Animation::default()
+      }]))
+    );
+    assert!(
+      "<time>"
+        .parse::<PropertySyntax>()
+        .is_ok_and(|syntax| syntax.compute("0", None).is_none())
+    );
+  }
 
   #[test]
   fn parse_animation_time() {
