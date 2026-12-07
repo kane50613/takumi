@@ -1,6 +1,6 @@
-use crate::pixmap::PixmapRef;
+use crate::{int_rect::IntRect, mipmap::DecodedImage, pixmap::PixmapRef};
 use takumi_core::{
-  geometry::{ComputedLayout as Layout, Point, Size},
+  geometry::{ComputedLayout as Layout, Point, Rect, Size},
   layout::{decoration::ClipBox, replaced::ReplacedPlacement},
   painter::{FillShape, PaintDevice},
 };
@@ -192,9 +192,35 @@ pub(crate) fn draw_image(
       algorithm,
       ..
     } => {
-      let Ok(pixmap) = PixmapRef::try_from(source.as_ref()) else {
+      let Ok(image) = PixmapRef::try_from(source.as_ref()) else {
         return Ok(());
       };
+      // The image's pixels the drawn rect shows, Blink's source rect, as cc rounds it out.
+      let (left, top) = prepared.logical_to_source.transform_point(0.0, 0.0);
+      let (right, bottom) = prepared
+        .logical_to_source
+        .transform_point(width as f32, height as f32);
+      let Some(subset) = IntRect::round_out(Rect {
+        left,
+        top,
+        right,
+        bottom,
+      }) else {
+        return Ok(());
+      };
+      let Some(source_to_logical) = prepared.logical_to_source.skia_invert() else {
+        return Ok(());
+      };
+      let decoded = DecodedImage::new(
+        image,
+        subset,
+        context.transform * image_to_box * source_to_logical,
+        algorithm,
+      );
+      let Some(pixmap) = decoded.pixmap(image) else {
+        return Ok(());
+      };
+      let logical_to_source = decoded.image_to_pixmap() * prepared.logical_to_source;
 
       if let Some(clip) = rounded_clip {
         ImageRect::new(offset, width as f32, height as f32).draw_clipped(
@@ -202,7 +228,7 @@ pub(crate) fn draw_image(
           context,
           clip,
           pixmap.into(),
-          prepared.logical_to_source,
+          logical_to_source,
           algorithm,
         )?;
         return Ok(());
@@ -214,7 +240,7 @@ pub(crate) fn draw_image(
         BorderProperties::default(),
         context.transform * image_to_box,
         SamplingOptions {
-          logical_to_source: prepared.logical_to_source,
+          logical_to_source,
           algorithm,
         },
         BlendMode::Normal,
@@ -267,5 +293,112 @@ impl ImageRect {
       );
       device.pop_clip();
     })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::Arc;
+
+  use takumi_core::{
+    layout::node::Node,
+    resources::image_buffer::ImageBuffer,
+    style::{Length::Percentage, Style, StyleDeclaration},
+  };
+
+  use super::*;
+  use crate::{Fonts, RenderOptions, interpolate, render, viewport::Viewport};
+
+  /// An opaque `width` by `height` image of noise.
+  fn noise_image(width: u32, height: u32) -> ImageBuffer {
+    let data = (0..width * height)
+      .flat_map(|index| {
+        let byte = |shift: u32| (index.wrapping_mul(2_654_435_761) >> shift) as u8;
+
+        [byte(3), byte(11), byte(19), u8::MAX]
+      })
+      .collect();
+
+    ImageBuffer::from_rgba_bytes(data, width, height).unwrap()
+  }
+
+  /// `image` drawn as an `<img>` stretched over a `width` by `height` viewport.
+  fn render_img(image: &ImageBuffer, width: u32, height: u32) -> Vec<[u8; 4]> {
+    let fonts = Fonts::default();
+    let node = Node::image(ImageSource::Bitmap(Arc::new(image.clone()))).with_style(
+      Style::default()
+        .with(StyleDeclaration::width(Percentage(100.0)))
+        .with(StyleDeclaration::height(Percentage(100.0))),
+    );
+    let options = RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new((width, height)))
+      .node(node)
+      .build();
+
+    render(options).unwrap().into_raw().as_chunks().0.to_vec()
+  }
+
+  /// `pixmap` sampled bilinearly at each pixel centre of a `width` by `height` draw under
+  /// `drawn_to_pixmap`.
+  fn bilinear(
+    pixmap: PixmapRef<'_>,
+    drawn_to_pixmap: Affine,
+    width: u32,
+    height: u32,
+  ) -> Vec<[u8; 4]> {
+    (0..height)
+      .flat_map(|y| (0..width).map(move |x| (x, y)))
+      .map(|(x, y)| {
+        let (u, v) = drawn_to_pixmap.transform_point(x as f32 + 0.5, y as f32 + 0.5);
+
+        interpolate(pixmap.into(), ImageScalingAlgorithm::Auto, u, v).unwrap()
+      })
+      .collect()
+  }
+
+  /// At 0.3x, cc decodes the image to its first mip level and the draw samples that bilinearly.
+  #[test]
+  fn a_minified_img_samples_its_mip_level() {
+    let image = noise_image(100, 60);
+    let source = PixmapRef::try_from(&image).unwrap();
+    let drawn_to_image = Affine::scale(100.0 / 30.0, 60.0 / 18.0);
+    let decoded = DecodedImage::new(
+      source,
+      source.bounds(),
+      Affine::scale(0.3, 0.3),
+      ImageScalingAlgorithm::Auto,
+    );
+    let level = decoded.pixmap(source).unwrap();
+
+    assert_eq!((level.width(), level.height()), (50, 30));
+    assert_eq!(
+      render_img(&image, 30, 18),
+      bilinear(level, decoded.image_to_pixmap() * drawn_to_image, 30, 18)
+    );
+  }
+
+  /// At 0.6x the first mip level would be smaller than the draw, so the image draws itself.
+  #[test]
+  fn a_slightly_minified_img_samples_the_image() {
+    let image = noise_image(100, 60);
+    let source = PixmapRef::try_from(&image).unwrap();
+
+    assert_eq!(
+      render_img(&image, 60, 36),
+      bilinear(source, Affine::scale(100.0 / 60.0, 60.0 / 36.0), 60, 36)
+    );
+  }
+
+  /// cc picks one level for both axes, and an axis drawn at its own size keeps it at level 0.
+  #[test]
+  fn an_img_minified_on_one_axis_samples_the_image() {
+    let image = noise_image(100, 60);
+    let source = PixmapRef::try_from(&image).unwrap();
+
+    assert_eq!(
+      render_img(&image, 30, 60),
+      bilinear(source, Affine::scale(100.0 / 30.0, 1.0), 30, 60)
+    );
   }
 }

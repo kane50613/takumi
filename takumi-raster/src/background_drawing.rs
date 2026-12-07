@@ -1,17 +1,16 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::{
   int_rect::IntRect,
+  mipmap::DecodedImage,
   pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
   style::FillRule,
 };
 use smallvec::SmallVec;
 use takumi_core::{
-  geometry::{ComputedLayout as Layout, Placement, Point, Rect, Size},
-  layout::background_image_geometry::{
-    BackgroundLayer, BoxBackgroundPaintContext, FillLayers, ImageTiling,
-  },
-  painter::{BoxBackground, SnappedBox},
+  geometry::{Placement, Point, Rect, Size},
+  layout::background_image_geometry::{BackgroundLayer, ImageTiling},
+  painter::BoxBackground,
   path::Path,
 };
 
@@ -20,9 +19,9 @@ use crate::resources::image::{ImageSource, SvgRaster};
 #[cfg(feature = "svg")]
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
-  BilinearAxis, BilinearColumns, BorderProperties, BoxAxis, DrawTarget, GradientRows, GradientTile,
+  BilinearAxis, BilinearColumns, BorderProperties, DrawTarget, GradientRows, GradientTile,
   MaskView, OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result,
-  RowSource, SamplingFootprint, checked_area, coverage, interpolate_with_footprint,
+  RowSource, checked_area, coverage, interpolate,
   layout::node::resolve_image,
   overlay_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
@@ -282,28 +281,15 @@ pub(crate) struct SampledBitmapView<'a> {
   algorithm: ImageScalingAlgorithm,
   /// The size the tile is drawn at.
   logical_size: Size<u32>,
-  footprint: SamplingFootprint,
 }
 
 impl<'a> SampledBitmapView<'a> {
-  fn new(
-    source: &'a ImageBuffer,
-    width: u32,
-    height: u32,
-    algorithm: ImageScalingAlgorithm,
-  ) -> Option<Self> {
-    let source = PixmapRef::try_from(source).ok()?;
-    let logical_size = Size { width, height };
-
-    Some(Self {
+  fn new(source: PixmapRef<'a>, width: u32, height: u32, algorithm: ImageScalingAlgorithm) -> Self {
+    Self {
       source,
       algorithm,
-      logical_size,
-      footprint: SamplingFootprint::new(
-        source.width() as f32 / logical_size.width.max(1) as f32,
-        source.height() as f32 / logical_size.height.max(1) as f32,
-      ),
-    })
+      logical_size: Size { width, height },
+    }
   }
 
   /// The size the tile is drawn at.
@@ -322,20 +308,19 @@ impl<'a> SampledBitmapView<'a> {
   /// Keep the `(x + 0.5) * source / logical` form, casts included.
   #[inline]
   pub(crate) fn sample(&self, x: u32, y: u32) -> [u8; 4] {
-    interpolate_with_footprint(
+    interpolate(
       self.source.into(),
       self.algorithm,
       (x as f32 + 0.5) * self.source.width() as f32 / self.logical_size.width.max(1) as f32,
       (y as f32 + 0.5) * self.source.height() as f32 / self.logical_size.height.max(1) as f32,
-      self.footprint,
     )
     .unwrap_or([0; 4])
   }
 
   /// Column lookups for bilinear sampling of destination columns `x_start..x_start + width`, or
-  /// `None` when the tile samples nearest or box.
+  /// `None` when the tile samples nearest.
   pub(crate) fn bilinear_rows(&self, x_start: u32, width: u32) -> Option<BilinearRows<'a>> {
-    if matches!(self.algorithm, ImageScalingAlgorithm::Pixelated) || self.footprint.is_minifying() {
+    if matches!(self.algorithm, ImageScalingAlgorithm::Pixelated) {
       return None;
     }
 
@@ -354,55 +339,6 @@ impl<'a> SampledBitmapView<'a> {
       logical_height: self.logical_size.height,
       columns: BilinearColumns::new(columns),
     })
-  }
-
-  /// Column spans for box-filtering destination columns `x_start..x_start + width`, or `None`
-  /// unless the tile minifies with a smooth algorithm.
-  pub(crate) fn box_rows(&self, x_start: u32, width: u32) -> Option<BoxRows<'a>> {
-    if matches!(self.algorithm, ImageScalingAlgorithm::Pixelated) || !self.footprint.is_minifying()
-    {
-      return None;
-    }
-
-    let source_width = self.source.width();
-    let columns = (x_start..x_start.checked_add(width)?)
-      .map(|x| {
-        BoxAxis::new(
-          (x as f32 + 0.5) * source_width as f32 / self.logical_size.width.max(1) as f32,
-          self.footprint.box_span_x(),
-          source_width,
-        )
-      })
-      .collect();
-
-    Some(BoxRows {
-      source: self.source,
-      logical_height: self.logical_size.height,
-      span_y: self.footprint.box_span_y(),
-      columns,
-    })
-  }
-}
-
-/// Box-filtered minification of a scaled tile one destination row at a time, each column's span
-/// worked out once.
-pub(crate) struct BoxRows<'a> {
-  source: PixmapRef<'a>,
-  logical_height: u32,
-  span_y: f32,
-  columns: Vec<BoxAxis>,
-}
-
-impl BoxRows<'_> {
-  pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
-    let source_height = self.source.height();
-
-    BoxAxis::new(
-      (y as f32 + 0.5) * source_height as f32 / self.logical_height.max(1) as f32,
-      self.span_y,
-      source_height,
-    )
-    .fill_row(self.source, &self.columns, dst);
   }
 }
 
@@ -436,6 +372,10 @@ pub(crate) enum BackgroundTile {
     width: u32,
     height: u32,
     algo: ImageScalingAlgorithm,
+    /// What cc decodes `source` to for a draw at the tile's size. Approximate: the tile decodes
+    /// the whole image at its own scale and draws under the box's transform afterwards, where
+    /// Blink decodes at the device scale, and only the visible subset of a single tile.
+    decoded: OnceLock<DecodedImage>,
   },
   Color(ColorTile),
 }
@@ -498,12 +438,30 @@ impl BackgroundTile {
       width,
       height,
       algo,
+      decoded,
     } = self
     else {
       return None;
     };
+    let image = PixmapRef::try_from(source.as_ref()).ok()?;
+    let decoded = decoded.get_or_init(|| {
+      DecodedImage::new(
+        image,
+        image.bounds(),
+        Affine::scale(
+          *width as f32 / image.width() as f32,
+          *height as f32 / image.height() as f32,
+        ),
+        *algo,
+      )
+    });
 
-    SampledBitmapView::new(source.as_ref(), *width, *height, *algo)
+    Some(SampledBitmapView::new(
+      decoded.pixmap(image)?,
+      *width,
+      *height,
+      *algo,
+    ))
   }
 
   /// The tile's pixels inside `part`.
@@ -533,13 +491,6 @@ impl BackgroundTile {
     match self {
       Self::Gradient(t) => TileRows::Gradient(t.rows(0, width)),
       _ => TileRows::Source(PaintSource::from(self).rows(0, width)),
-    }
-  }
-
-  pub(crate) fn as_raw(&self) -> Option<&[u8]> {
-    match self {
-      Self::Pixmap(pixmap) => Some(pixmap.data()),
-      _ => None,
     }
   }
 }
@@ -595,6 +546,7 @@ pub(crate) fn render_tile(
             width: tile_w,
             height: tile_h,
             algo: context.style.misc_inherited_data.image_rendering,
+            decoded: OnceLock::new(),
           }),
           RenderedImage::Rasterized(..) => None,
         },
@@ -722,17 +674,40 @@ fn rasterize_pattern(
       tile
     }
   };
+  // Blink's `Image::DrawPattern` decodes a repeated bitmap for the pattern's scale, so a tile that
+  // lands off whole pixels decodes here for its fractional size. Approximate: Blink decodes at the
+  // device scale through the pattern shader, where this decodes at the tile's scale before the
+  // box's transform applies.
+  let decoded = match &content {
+    BackgroundTile::SampledBitmap { source, algo, .. } => {
+      PixmapRef::try_from(source.as_ref()).ok().map(|image| {
+        let decoded = DecodedImage::new(
+          image,
+          image.bounds(),
+          Affine::scale(
+            tiling.tile.width / image.width() as f32,
+            tiling.tile.height / image.height() as f32,
+          ),
+          *algo,
+        );
+
+        (image, decoded, *algo)
+      })
+    }
+    _ => None,
+  };
   let image_rendering = context.style.misc_inherited_data.image_rendering;
-  let (source, algorithm) = match &content {
-    BackgroundTile::SampledBitmap { source, algo, .. } => (
-      PixmapRef::try_from(source.as_ref())
-        .ok()
-        .map(PaintSource::Pixmap),
-      *algo,
-    ),
-    BackgroundTile::Pixmap(pixmap) => (Some(PaintSource::from(pixmap.as_ref())), image_rendering),
-    BackgroundTile::Gradient(_) => (Some(PaintSource::BackgroundTile(&content)), image_rendering),
-    BackgroundTile::Color(_) => (None, image_rendering),
+  let (source, algorithm) = match (&content, &decoded) {
+    (_, Some((image, decoded, algorithm))) => {
+      (decoded.pixmap(*image).map(PaintSource::Pixmap), *algorithm)
+    }
+    (BackgroundTile::Pixmap(pixmap), None) => {
+      (Some(PaintSource::from(pixmap.as_ref())), image_rendering)
+    }
+    (BackgroundTile::Gradient(_), None) => {
+      (Some(PaintSource::BackgroundTile(&content)), image_rendering)
+    }
+    _ => (None, image_rendering),
   };
   let source_per_tile = source.map(|source| Size {
     width: source.width() as f32 / tiling.tile.width,
@@ -764,12 +739,11 @@ fn rasterize_pattern(
       }
       let color = match (&content, source, source_per_tile) {
         (BackgroundTile::Color(tile), ..) => tile.get_pixel(0, 0),
-        (_, Some(source), Some(scale)) => interpolate_with_footprint(
+        (_, Some(source), Some(scale)) => interpolate(
           source,
           algorithm,
           u * scale.width + 1.0,
           v * scale.height + 1.0,
-          SamplingFootprint::new(scale.width, scale.height),
         )
         .unwrap_or([0; 4]),
         _ => [0; 4],
@@ -780,87 +754,6 @@ fn rasterize_pattern(
   }
 
   Ok(Pixmap::from_vec(data, size))
-}
-
-/// A box's `mask-image` alpha over its snapped border box, `offset` from the border box.
-pub(crate) struct BoxMask {
-  pub(crate) alpha: Vec<u8>,
-  pub(crate) offset: Point<f32>,
-  pub(crate) size: Size<u32>,
-}
-
-pub(crate) fn create_mask(context: &RenderContext, layout: Layout) -> Result<Option<BoxMask>> {
-  let paint_offset = context.box_paint_offset(layout);
-  let snapped = SnappedBox::new(paint_offset, layout.size);
-  let offset = snapped.offset();
-  let size = snapped.size().map(|x| x as u32);
-  let mask_box = Rect {
-    left: offset.x,
-    top: offset.y,
-    right: offset.x + snapped.size().width,
-    bottom: offset.y + snapped.size().height,
-  };
-  let layers = tile_layers(
-    &FillLayers::mask(&context.style).resolve(
-      context
-        .style
-        .misc2_data
-        .mask_image
-        .as_deref()
-        .unwrap_or(&[]),
-      &BoxBackgroundPaintContext::mask(layout.size, paint_offset),
-      context,
-    ),
-    mask_box,
-    mask_box,
-    context,
-  )?;
-
-  if layers.is_empty() {
-    return Ok(None);
-  }
-
-  let empty = BoxMask {
-    alpha: Vec::new(),
-    offset,
-    size,
-  };
-  // An empty mask hides the node. A mask this size cannot be rasterized, and
-  // dropping it would paint the node unmasked instead.
-  let Some(tile) = rasterize_layers(
-    layers,
-    size,
-    context,
-    BorderProperties::default(),
-    Affine::translation(-offset.x, -offset.y),
-  )?
-  else {
-    return Ok(Some(empty));
-  };
-
-  let (width, height) = tile.dimensions();
-  let Some(len) = checked_area(width, height, 1) else {
-    return Ok(Some(empty));
-  };
-  let mut alpha = vec![0; len];
-
-  if let Some(raw) = tile.as_raw() {
-    for (alpha, pixel) in alpha.iter_mut().zip(raw.as_chunks::<4>().0) {
-      *alpha = pixel[3];
-    }
-  } else {
-    let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
-
-    for (alpha, (x, y)) in alpha.iter_mut().zip(pixels) {
-      *alpha = tile.get_pixel(x, y)[3];
-    }
-  }
-
-  Ok(Some(BoxMask {
-    alpha,
-    offset,
-    size,
-  }))
 }
 
 /// The `background-image` layers only, rendered where they cover `visible`, a part of the border
@@ -923,22 +816,22 @@ mod tests {
   const BITMAP_URL: &str = "test://bitmap";
 
   #[test]
-  fn box_rows_match_the_per_pixel_sampler() {
+  fn bilinear_rows_match_the_per_pixel_sampler() {
     let (width, height) = (97u32, 61u32);
     let data: Vec<u8> = (0..width * height * 4)
       .map(|index| (index.wrapping_mul(2_654_435_761u32) >> 13) as u8)
       .collect();
     let source = ImageBuffer::from_rgba_bytes(data, width, height).unwrap();
+    let source = PixmapRef::try_from(&source).unwrap();
 
     for (logical_width, logical_height) in [(40, 23), (40, 80), (130, 20), (3, 2)] {
       let view = SampledBitmapView::new(
-        &source,
+        source,
         logical_width,
         logical_height,
         ImageScalingAlgorithm::Auto,
-      )
-      .unwrap();
-      let rows = view.box_rows(0, logical_width).unwrap();
+      );
+      let rows = view.bilinear_rows(0, logical_width).unwrap();
       let mut row = vec![[0; 4]; logical_width as usize];
 
       for y in 0..logical_height {

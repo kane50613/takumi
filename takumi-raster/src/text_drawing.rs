@@ -11,6 +11,7 @@ use xxhash_rust::xxh3::Xxh3;
 use crate::{
   Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
   cull_bounds,
+  mipmap::mipmap_level,
   pixmap::{Pixmap, PixmapRef},
   render_mask,
   resources::{
@@ -238,8 +239,16 @@ pub(crate) fn draw_glyph(
         return Ok(());
       };
       transform *= bitmap.image_transform();
+
+      let level = mipmap_level(source, transform);
+      let (pixels, logical_to_source) = level
+        .as_ref()
+        .map_or((source, Affine::IDENTITY), |(level, image_to_level)| {
+          (level.as_ref(), *image_to_level)
+        });
+
       canvas.overlay_sampled_pixmap(
-        source,
+        pixels,
         Size {
           width: source.width(),
           height: source.height(),
@@ -247,7 +256,7 @@ pub(crate) fn draw_glyph(
         Default::default(),
         transform,
         SamplingOptions {
-          logical_to_source: Affine::IDENTITY,
+          logical_to_source,
           algorithm: Default::default(),
         },
         BlendMode::Normal,
@@ -343,9 +352,14 @@ pub(crate) fn bitmap_coverage(
   let size = Pixmap::checked_size(placement.width, placement.height)?;
   let outline = Path::from_rect(Rect::from_xywh(0.0, 0.0, width, height)?).transform(local)?;
   let mut alpha = coverage::fill_path_aliased(&outline, FillRule::NonZero, size);
+  let level = mipmap_level(source, local);
+  let (pixels, level_to_device) = match &level {
+    Some((level, image_to_level)) => (level.as_ref(), local * image_to_level.skia_invert()?),
+    None => (source, local),
+  };
   let shader = Shader::Image(ImageShader::new(
-    source,
-    local,
+    pixels,
+    level_to_device,
     SpreadMethod::Pad,
     ImageFilter::Linear,
     1.0,
