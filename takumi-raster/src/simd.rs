@@ -57,9 +57,9 @@ impl Simd {
 /// non-negative and the scaled index stays below 2^31, which every gradient LUT satisfies.
 pub(crate) use baseline::{
   attenuate_bytes, blend_masked_over_run, blend_repeated_premultiplied, composite_over_clear_row,
-  composite_over_row, composite_scaled_over_row, constant_clipped_run_over, constant_run_over,
-  extract_alpha_channel, intersect_bytes, intersect_bytes_into, linear_lut_indices,
-  scale_pixels_by_alphas, union_bytes,
+  composite_over_row, composite_scaled_over_row, conic_unit_angles, constant_clipped_run_over,
+  constant_run_over, extract_alpha_channel, intersect_bytes, intersect_bytes_into,
+  linear_lut_indices, radial_lut_indices, scale_pixels_by_alphas, union_bytes,
 };
 
 #[cfg(any(not(all(target_arch = "aarch64", target_endian = "little")), test))]
@@ -138,6 +138,51 @@ pub(crate) mod scalar {
     max_index: u32,
   ) -> [u32; 4] {
     projections.map(|projection| lut_index(projection, axis_length, scale, max_index))
+  }
+
+  #[inline(always)]
+  pub(crate) fn radial_lut_indices(
+    dx2: [f32; 4],
+    dy2: f32,
+    radius_scale: f32,
+    scale: f32,
+    max_index: u32,
+  ) -> [u32; 4] {
+    dx2.map(|dx2| {
+      let distance = (dx2 + dy2).sqrt() * radius_scale;
+      lut_index(distance, radius_scale, scale, max_index)
+    })
+  }
+
+  #[inline(always)]
+  pub(crate) fn unit_angle(x: f32, y: f32) -> f32 {
+    let x_abs = x.abs();
+    let y_abs = y.abs();
+    let max = x_abs.max(y_abs);
+    if max == 0.0 {
+      return 0.0;
+    }
+
+    let slope = x_abs.min(y_abs) / max;
+    let s = slope * slope;
+    let mut phi =
+      slope * (1.591_211_7e-1 + s * (-5.185_397e-2 + s * (2.476_102e-2 + s * -7.054_738e-3)));
+
+    if x_abs < y_abs {
+      phi = 0.25 - phi;
+    }
+    if x < 0.0 {
+      phi = 0.5 - phi;
+    }
+    if y < 0.0 {
+      phi = 1.0 - phi;
+    }
+    if phi >= 1.0 { 0.0 } else { phi }
+  }
+
+  #[inline(always)]
+  pub(crate) fn conic_unit_angles(x: f32, y: [f32; 4]) -> [f32; 4] {
+    y.map(|y| unit_angle(x, y))
   }
 
   #[inline(always)]
@@ -347,6 +392,68 @@ pub(crate) mod neon {
       let indices = vminq_u32(vcvtq_u32_f32(rounded), vdupq_n_u32(max_index));
       let mut out = [0u32; 4];
       vst1q_u32(out.as_mut_ptr(), indices);
+      out
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn radial_lut_indices(
+    dx2: [f32; 4],
+    dy2: f32,
+    radius_scale: f32,
+    scale: f32,
+    max_index: u32,
+  ) -> [u32; 4] {
+    // SAFETY: NEON is baseline on aarch64; loads and stores use owned arrays.
+    unsafe {
+      let vdx2 = vld1q_f32(dx2.as_ptr());
+      let dist = vmulq_n_f32(vsqrtq_f32(vaddq_f32(vdx2, vdupq_n_f32(dy2))), radius_scale);
+      let position = vminq_f32(vmaxq_f32(dist, vdupq_n_f32(0.0)), vdupq_n_f32(radius_scale));
+      let rounded = vrndaq_f32(vmulq_n_f32(position, scale));
+      let indices = vminq_u32(vcvtq_u32_f32(rounded), vdupq_n_u32(max_index));
+      let mut out = [0u32; 4];
+      vst1q_u32(out.as_mut_ptr(), indices);
+      out
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn conic_unit_angles(x: f32, y: [f32; 4]) -> [f32; 4] {
+    // SAFETY: NEON is baseline on aarch64; loads and stores use owned arrays.
+    unsafe {
+      let vx = vdupq_n_f32(x);
+      let vy = vld1q_f32(y.as_ptr());
+      let x_abs = vabsq_f32(vx);
+      let y_abs = vabsq_f32(vy);
+      let max = vmaxq_f32(x_abs, y_abs);
+      let min = vminq_f32(x_abs, y_abs);
+      let zero_max = vceqzq_f32(max);
+      let safe_max = vbslq_f32(zero_max, vdupq_n_f32(1.0), max);
+      let slope = vdivq_f32(min, safe_max);
+      let s = vmulq_f32(slope, slope);
+      let p = vaddq_f32(
+        vdupq_n_f32(2.476_102e-2),
+        vmulq_f32(s, vdupq_n_f32(-7.054_738e-3)),
+      );
+      let p = vaddq_f32(vdupq_n_f32(-5.185_397e-2), vmulq_f32(s, p));
+      let p = vaddq_f32(vdupq_n_f32(1.591_211_7e-1), vmulq_f32(s, p));
+      let mut phi = vmulq_f32(slope, p);
+
+      phi = vbslq_f32(
+        vcltq_f32(x_abs, y_abs),
+        vsubq_f32(vdupq_n_f32(0.25), phi),
+        phi,
+      );
+      if x < 0.0 {
+        phi = vsubq_f32(vdupq_n_f32(0.5), phi);
+      }
+      phi = vbslq_f32(vcltzq_f32(vy), vsubq_f32(vdupq_n_f32(1.0), phi), phi);
+      let zero = vdupq_n_f32(0.0);
+      phi = vbslq_f32(vcgeq_f32(phi, vdupq_n_f32(1.0)), zero, phi);
+      phi = vbslq_f32(zero_max, zero, phi);
+
+      let mut out = [0.0f32; 4];
+      vst1q_f32(out.as_mut_ptr(), phi);
       out
     }
   }
@@ -928,11 +1035,32 @@ pub(crate) mod simd128 {
     }
   }
 
+  #[inline(always)]
+  pub(crate) fn radial_lut_indices(
+    dx2: [f32; 4],
+    dy2: f32,
+    radius_scale: f32,
+    scale: f32,
+    max_index: u32,
+  ) -> [u32; 4] {
+    // SAFETY: loads and stores use owned arrays.
+    unsafe {
+      let vdx2 = v128_load(dx2.as_ptr() as *const v128);
+      let dist = f32x4_mul(
+        f32x4_sqrt(f32x4_add(vdx2, f32x4_splat(dy2))),
+        f32x4_splat(radius_scale),
+      );
+      let mut arr = [0.0f32; 4];
+      v128_store(arr.as_mut_ptr() as *mut v128, dist);
+      linear_lut_indices(arr, radius_scale, scale, max_index)
+    }
+  }
+
   pub(crate) use scalar::{
     attenuate_bytes, blend_masked_over_run, blend_repeated_premultiplied, composite_over_clear_row,
-    composite_over_row, composite_scaled_over_row, constant_clipped_run_over, constant_run_over,
-    extract_alpha_channel, intersect_bytes, intersect_bytes_into, scale_pixels_by_alphas,
-    union_bytes,
+    composite_over_row, composite_scaled_over_row, conic_unit_angles, constant_clipped_run_over,
+    constant_run_over, extract_alpha_channel, intersect_bytes, intersect_bytes_into,
+    scale_pixels_by_alphas, union_bytes,
   };
 }
 
@@ -995,11 +1123,32 @@ pub(crate) mod sse2 {
     }
   }
 
+  #[inline(always)]
+  pub(crate) fn radial_lut_indices(
+    dx2: [f32; 4],
+    dy2: f32,
+    radius_scale: f32,
+    scale: f32,
+    max_index: u32,
+  ) -> [u32; 4] {
+    // SAFETY: SSE2 is baseline on x86_64; loads and stores use owned arrays.
+    unsafe {
+      let vdx2 = _mm_loadu_ps(dx2.as_ptr());
+      let dist = _mm_mul_ps(
+        _mm_sqrt_ps(_mm_add_ps(vdx2, _mm_set1_ps(dy2))),
+        _mm_set1_ps(radius_scale),
+      );
+      let mut arr = [0.0f32; 4];
+      _mm_storeu_ps(arr.as_mut_ptr(), dist);
+      linear_lut_indices(arr, radius_scale, scale, max_index)
+    }
+  }
+
   pub(crate) use scalar::{
     attenuate_bytes, blend_masked_over_run, blend_repeated_premultiplied, composite_over_clear_row,
-    composite_over_row, composite_scaled_over_row, constant_clipped_run_over, constant_run_over,
-    extract_alpha_channel, intersect_bytes, intersect_bytes_into, scale_pixels_by_alphas,
-    union_bytes,
+    composite_over_row, composite_scaled_over_row, conic_unit_angles, constant_clipped_run_over,
+    constant_run_over, extract_alpha_channel, intersect_bytes, intersect_bytes_into,
+    scale_pixels_by_alphas, union_bytes,
   };
 }
 
@@ -1293,6 +1442,46 @@ mod tests {
       scalar::union_bytes(&mut e, &b);
       baseline::union_bytes(&mut r, &b);
       assert_eq!(r, e, "union_bytes len={len}");
+    }
+  }
+
+  #[test]
+  fn baseline_radial_and_conic_match_scalar() {
+    for dy in [-1.5f32, -0.5, 0.0, 0.25, 0.75, 1.2] {
+      let dy2 = dy * dy;
+      for step in -20..20 {
+        let base = step as f32 * 0.13;
+        let dx2 = [
+          base * base,
+          (base + 0.05) * (base + 0.05),
+          (base + 0.1) * (base + 0.1),
+          (base + 0.15) * (base + 0.15),
+        ];
+        assert_eq!(
+          baseline::radial_lut_indices(dx2, dy2, 400.0, 1023.0 / 400.0, 1023),
+          scalar::radial_lut_indices(dx2, dy2, 400.0, 1023.0 / 400.0, 1023),
+          "radial dy={dy} dx2={dx2:?}"
+        );
+      }
+    }
+
+    for x in [-10.0f32, -0.5, -0.0, 0.0, 0.5, 10.0] {
+      for step in -20..20 {
+        let base = step as f32 * 0.37;
+        let y = [base, base + 0.25, 0.0, -base];
+        let actual = baseline::conic_unit_angles(x, y);
+        let expected = scalar::conic_unit_angles(x, y);
+        for i in 0..4 {
+          assert_eq!(
+            actual[i].to_bits(),
+            expected[i].to_bits(),
+            "conic x={x} y={} actual={} expected={}",
+            y[i],
+            actual[i],
+            expected[i]
+          );
+        }
+      }
     }
   }
 

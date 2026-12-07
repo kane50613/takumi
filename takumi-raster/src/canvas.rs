@@ -19,6 +19,7 @@ pub(crate) use blit::{
   blit_paint_source_translation, overlay_image, overlay_sampled_paint_source, placement_overlap,
 };
 use blit::{blit_paint_source_translation_inner, blit_translucent_translation};
+use gradient::gradient_covers_canvas_opaquely;
 pub(crate) use gradient::try_overlay_gradient_tile;
 use mask::MaskStackEntry;
 pub(crate) use mask::{
@@ -622,17 +623,27 @@ impl Canvas {
       y: translation.y - self.origin.y as f32,
     };
 
+    let canvas_size = self.size();
+    let no_clip = self.constraint_mask_stack.is_empty();
     let prev_clear = self.is_clear;
     let prev_opaque = self.is_opaque;
 
     let handled = self.with_overlay_state(mode, |target| {
-      try_overlay_gradient_tile(
+      let ok = try_overlay_gradient_tile(
         target.pixmap,
         tile,
         localized_translation,
         mode,
         target.combined_mask,
-      )
+      );
+      if ok
+        && mode == BlendMode::Normal
+        && no_clip
+        && gradient_covers_canvas_opaquely(tile, localized_translation, canvas_size)
+      {
+        target.became_opaque = true;
+      }
+      ok
     });
     if !handled {
       self.is_clear = prev_clear;
