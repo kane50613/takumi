@@ -34,7 +34,7 @@ use crate::{
   attenuate_alpha_by_mask, bitmap_coverage, cached_glyph_mask, checked_area, draw_glyph,
   intersect_alpha_masks,
   layout::node::ImageData,
-  mask_filter::{BlurMaskFilter, NinePatch},
+  mask_filter::{BlurMaskFilter, MaskBlur, NinePatch},
   placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
 };
@@ -355,10 +355,10 @@ impl<'c> CanvasDevice<'c> {
     let filter = self.shadow_filter(&shadow);
     let coverage = cover(
       self.shadow_device(&shadow, transform),
-      self.shadow_viewport(filter),
+      self.shadow_viewport(filter, MaskBlur::clip_margin),
     );
 
-    self.draw_blurred_coverage(coverage, filter, shadow.color);
+    self.draw_blurred_coverage(coverage, filter, MaskBlur::clip_margin, shadow.color);
   }
 
   /// The blur `shadow` sets on what it casts. Skia's blur mask filter maps its sigma through the
@@ -373,11 +373,15 @@ impl<'c> CanvasDevice<'c> {
     self.transform * (Affine::translation(shadow.offset_x, shadow.offset_y) * transform)
   }
 
-  /// The canvas viewport grown by the part of a shadow's mask that `filter` reads past it.
-  fn shadow_viewport(&self, filter: Option<BlurMaskFilter>) -> CanvasViewport {
+  /// The canvas viewport grown by the `reach` of a shadow's mask that `filter` reads past it.
+  fn shadow_viewport(
+    &self,
+    filter: Option<BlurMaskFilter>,
+    reach: fn(MaskBlur) -> u32,
+  ) -> CanvasViewport {
     let margin = filter
       .and_then(BlurMaskFilter::mask_blur)
-      .map_or(0.0, |blur| blur.clip_margin() as f32);
+      .map_or(0.0, |blur| reach(blur) as f32);
 
     self.canvas.viewport().inflate(margin, margin)
   }
@@ -394,12 +398,15 @@ impl<'c> CanvasDevice<'c> {
       })
   }
 
-  /// Paints `coverage` in `color`, blurred as `filter` blurs a mask: Skia's
-  /// `SkMaskFilterBase::filterPath`, past the nine-patches.
+  /// Paints `coverage` in `color`, blurred as `filter` blurs a mask read up to `reach` past the
+  /// clip bounds: Skia's `SkMaskFilterBase::filterPath` past the nine-patches with
+  /// [`MaskBlur::clip_margin`], or `SkScalerContext::getImage`'s whole glyph with
+  /// [`MaskBlur::border`].
   fn draw_blurred_coverage(
     &mut self,
     coverage: CoverageMask,
     filter: Option<BlurMaskFilter>,
+    reach: fn(MaskBlur) -> u32,
     color: Color,
   ) {
     let Some(coverage) = self.clipped(coverage, true) else {
@@ -416,7 +423,7 @@ impl<'c> CanvasDevice<'c> {
     let Some(clip_bounds) = self.clip_bounds() else {
       return;
     };
-    let Some(source) = clip_bounds.inflate(blur.clip_margin() as i32) else {
+    let Some(source) = clip_bounds.inflate(reach(blur) as i32) else {
       return;
     };
     let Some(region) = placement_overlap(coverage.placement, source)
@@ -545,11 +552,11 @@ impl<'c> CanvasDevice<'c> {
     };
 
     // Blink sets the shadow's blur mask filter on the fill pass only (`DrawTextPasses` clears the
-    // stroke pass's looper when the fill runs), so Skia blurs each glyph's mask on its own and
-    // blends them.
+    // stroke pass's looper when the fill runs), so Skia blurs each glyph's whole mask on its own
+    // and blends them.
     if let Some(shadow) = self.shadow {
       let filter = self.shadow_filter(&shadow);
-      let viewport = self.shadow_viewport(filter);
+      let viewport = self.shadow_viewport(filter, MaskBlur::border);
       let cast = self.shadow_device(&shadow, Affine::IDENTITY);
 
       for glyph in &glyph_run.glyphs {
@@ -576,7 +583,7 @@ impl<'c> CanvasDevice<'c> {
             placement: coverage.placement,
           };
 
-          self.draw_blurred_coverage(coverage, filter, shadow.color);
+          self.draw_blurred_coverage(coverage, filter, MaskBlur::border, shadow.color);
         }
       }
 
