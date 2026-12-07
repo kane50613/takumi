@@ -1153,8 +1153,8 @@ mod tests {
     assert_eq!(reparsed.interpolation.color_space, ColorSpace::Oklab);
   }
 
-  // Headless Chrome serializes the computed gradient as
-  // `linear-gradient(in display-p3-linear, rgb(255, 0, 0), rgb(0, 0, 255))`.
+  // Headless Chrome serializes the specified gradient as
+  // `linear-gradient(in display-p3-linear, red, blue)`.
   #[test]
   fn display_p3_linear_interpolation_round_trips() {
     let gradient =
@@ -1166,7 +1166,7 @@ mod tests {
     );
     assert_eq!(
       gradient.to_css_string(),
-      "linear-gradient(in display-p3-linear, rgb(255, 0, 0), rgb(0, 0, 255))"
+      "linear-gradient(in display-p3-linear, red, blue)"
     );
   }
 
