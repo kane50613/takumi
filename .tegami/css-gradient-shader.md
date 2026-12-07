@@ -37,7 +37,7 @@ Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB firs
 + let (center, radii) = ((geometry.cx, geometry.cy), (geometry.radius_x, geometry.radius_y));
 ```
 
-`ResolvedGradientStop::resolve` takes the gradient's color interpolation method as its last argument. The stops it returns, like those from `stops()` on a resolved geometry, replace each color hint with the stops Chrome puts in its place, instead of one stop of the midpoint color. `ResolvedGradientItem::resolve` still returns the stops and the hints, now with offsets as fractions of the gradient line in place of pixel positions. `ResolvedGradientItem::replace_hints` replaces those hints the same way while keeping the new colors unrounded, and no longer takes the line's length.
+`ResolvedGradientStop::resolve` takes the gradient's color interpolation method as its last argument. The stops it returns, like those from `stops()` on a resolved geometry, replace each color hint with the stops Chrome puts in its place, instead of one stop of the midpoint color. The new `ResolvedGradientItem::resolve` returns the stops and the hints, with offsets as fractions of the gradient line, and `ResolvedGradientItem::replace_hints` replaces those hints the same way while keeping the new colors unrounded.
 
 ```diff
 - let stops = ResolvedGradientStop::resolve(&gradient.stops, length, &sizing, current_color);
