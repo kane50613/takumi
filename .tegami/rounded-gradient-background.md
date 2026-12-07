@@ -6,4 +6,9 @@ packages:
 
 # Gradients under rounded corners blend as in Chromium
 
-A gradient background on a box with `border-radius` now draws straight through the rounded corners, as Chromium does, instead of rounding its colors to 8 bits before the corners clip it. With `dithering` on, a translucent gradient under rounded corners now matches Chromium's pixels except along the curved edges. A rounded background with a color beneath its images, or with more than one image, blends its color and images together before the corners clip them once.
+A gradient background on a box with `border-radius` now draws through the rounded corners as Chromium does, so a translucent gradient there, dithered or not, comes closer to Chromium's colors.
+
+A `border-box` background under rounded corners also blends its color and images together before the corners clip them once, as Chromium does, when:
+
+- the box has a border that paints, or
+- the top image does not cover a color or another image beneath it.
