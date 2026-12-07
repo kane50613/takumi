@@ -999,90 +999,43 @@ pub(crate) fn draw_background(
     painter.background_color(Point::ZERO, &mut device);
   }
 
-  // Layers composite in a pixmap over the snapped border box, where their tiles land on pixels.
-  let size = background.size.map(|size| size as u32);
-  let offset = background.offset;
-  let into_frame = Affine::translation(-offset.x, -offset.y);
-  let frame_transform = context.transform * Affine::translation(offset.x, offset.y);
+  let layers = || {
+    if isolated || background.clips_in_layer {
+      collect_background_layers(&background, context)
+    } else {
+      background_image_layers(&background, background.border_box(), context)
+    }
+  };
 
   match background.clip {
-    BackgroundClipArea::BorderBox(border_radius) if isolated => {
-      if let Some(tile) = rasterize_layers(
-        collect_background_layers(&background, context)?,
-        size,
-        context,
-        BorderProperties::default(),
-        into_frame,
-      )? {
-        canvas.overlay_image(
-          &tile,
-          border_radius,
-          frame_transform,
-          context.style.misc_inherited_data.image_rendering,
-          BlendMode::Normal,
-        );
-      }
-    }
     BackgroundClipArea::BorderBox(border_radius) => {
-      let layers = if background.clips_in_layer {
-        collect_background_layers(&background, context)?
-      } else {
-        background_image_layers(&background, background.border_box(), context)?
-      };
-      if border_radius.is_zero() {
-        draw_border_box_layers(layers, &background, frame_transform, context, canvas)?;
-      } else if !background.clips_in_layer
-        && let Some(layer) = single_solid_color_layer(&layers, background.border_box(), canvas)
-      {
-        let transform = context.transform * Affine::translation(layer.x, layer.y);
-        canvas.overlay_image(
-          layer.tile,
-          border_radius,
-          transform,
-          context.style.misc_inherited_data.image_rendering,
-          layer.blend_mode,
-        );
-      } else if !layers.is_empty() {
-        let rounded = FillShape::RoundedRect {
-          border: border_radius,
-          size: background.size,
-          offset: Point::ZERO,
-        };
-
-        within_shape(canvas, frame_transform, rounded, |canvas| {
-          if !background.clips_in_layer {
-            return draw_border_box_layers(layers, &background, frame_transform, context, canvas);
-          }
-          let Some(placement) = SceneBounds::of_rect(background.size, frame_transform)
-            .and_then(|bounds| canvas.viewport().clamp_bounds(bounds, 1))
-          else {
-            return Ok(());
-          };
-          let layer = canvas.begin_effect_subcanvas(placement)?;
-          let result =
-            draw_border_box_layers(layers, &background, frame_transform, context, canvas);
-
-          canvas.composite_subcanvas(layer, BlendMode::Normal, 1.0);
-          result
-        })?;
-      }
+      draw_border_box_layers(
+        &background,
+        layers()?,
+        border_radius,
+        isolated,
+        context,
+        canvas,
+      )?;
     }
     BackgroundClipArea::Inner(clip) if isolated => {
-      let layers = collect_background_layers(&background, context)?;
-
-      draw_clipped_background(clip, offset, layers, context, canvas)?;
+      draw_clipped_background(clip, background.offset, layers()?, context, canvas)?;
     }
     BackgroundClipArea::Inner(clip) => {
+      let offset = background.offset;
+      let frame_transform = context.transform * Affine::translation(offset.x, offset.y);
       let layers = background_image_layers(&background, background.border_box(), context)?;
 
       within_shape(canvas, frame_transform, clip.into(), |canvas| {
-        draw_border_box_layers(layers, &background, frame_transform, context, canvas)
+        draw_frame_layers(layers, &background, frame_transform, context, canvas)
       })?;
     }
     BackgroundClipArea::BorderArea(_) => {
+      let offset = background.offset;
+      let into_frame = Affine::translation(-offset.x, -offset.y);
       let tile = rasterize_layers(
         collect_background_layers(&background, context)?,
-        size,
+        background.size.map(|size| size as u32),
         context,
         BorderProperties::default(),
         into_frame,
@@ -1121,9 +1074,81 @@ pub(crate) fn draw_background(
   Ok(())
 }
 
-/// Blits each tile of `layers`, cutting the ones that cross the edge of `border_box` to it.
+/// Paints `layers` over `background`'s snapped border box inside the corners of `border_radius`,
+/// compositing them in one tile when `isolated`.
+pub(crate) fn draw_border_box_layers(
+  background: &BoxBackground,
+  layers: TileLayers,
+  border_radius: BorderProperties,
+  isolated: bool,
+  context: &RenderContext,
+  canvas: &mut Canvas,
+) -> Result<()> {
+  let offset = background.offset;
+  let frame_transform = context.transform * Affine::translation(offset.x, offset.y);
+
+  if isolated {
+    if let Some(tile) = rasterize_layers(
+      layers,
+      background.size.map(|size| size as u32),
+      context,
+      BorderProperties::default(),
+      Affine::translation(-offset.x, -offset.y),
+    )? {
+      canvas.overlay_image(
+        &tile,
+        border_radius,
+        frame_transform,
+        context.style.misc_inherited_data.image_rendering,
+        BlendMode::Normal,
+      );
+    }
+    return Ok(());
+  }
+  if border_radius.is_zero() {
+    return draw_frame_layers(layers, background, frame_transform, context, canvas);
+  }
+  if !background.clips_in_layer
+    && let Some(layer) = single_solid_color_layer(&layers, background.border_box(), canvas)
+  {
+    canvas.overlay_image(
+      layer.tile,
+      border_radius,
+      context.transform * Affine::translation(layer.x, layer.y),
+      context.style.misc_inherited_data.image_rendering,
+      layer.blend_mode,
+    );
+    return Ok(());
+  }
+  if layers.is_empty() {
+    return Ok(());
+  }
+
+  let rounded = FillShape::RoundedRect {
+    border: border_radius,
+    size: background.size,
+    offset: Point::ZERO,
+  };
+
+  within_shape(canvas, frame_transform, rounded, |canvas| {
+    if !background.clips_in_layer {
+      return draw_frame_layers(layers, background, frame_transform, context, canvas);
+    }
+    let Some(placement) = SceneBounds::of_rect(background.size, frame_transform)
+      .and_then(|bounds| canvas.viewport().clamp_bounds(bounds, 1))
+    else {
+      return Ok(());
+    };
+    let layer = canvas.begin_effect_subcanvas(placement)?;
+    let result = draw_frame_layers(layers, background, frame_transform, context, canvas);
+
+    canvas.composite_subcanvas(layer, BlendMode::Normal, 1.0);
+    result
+  })
+}
+
 /// Draws `layers` over the snapped border box of `background`, at `frame_transform`.
-fn draw_border_box_layers(
+fn draw_frame_layers(
   layers: TileLayers,
   background: &BoxBackground<'_>,
   frame_transform: Affine,
@@ -1156,6 +1181,7 @@ fn draw_border_box_layers(
   Ok(())
 }
 
+/// Blits each tile of `layers`, cutting the ones that cross the edge of `border_box` to it.
 fn blit_background_tiles(
   layers: &[TileLayer],
   border_box: Rect<f32>,
