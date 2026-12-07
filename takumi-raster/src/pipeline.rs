@@ -37,15 +37,10 @@ impl Rgba {
     }
   }
 
-  /// Channel `channel`'s lanes from `lanes`, `r` being channel 0.
+  /// The color whose channels are `channels`, `r` first.
   #[inline(always)]
-  pub(crate) fn from_lanes(lanes: impl Fn(usize) -> F) -> Self {
-    Self {
-      r: lanes(0),
-      g: lanes(1),
-      b: lanes(2),
-      a: lanes(3),
-    }
+  pub(crate) fn from_channels([r, g, b, a]: [F; 4]) -> Self {
+    Self { r, g, b, a }
   }
 
   /// Lane `lane`'s color.

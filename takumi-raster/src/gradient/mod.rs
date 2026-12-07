@@ -915,9 +915,14 @@ impl Fill {
   #[inline(always)]
   fn colors(&self, t: &F, pipeline: impl Pipeline) -> Rgba {
     match self {
-      Self::TwoStops { factor, bias } => Rgba::from_lanes(|channel| {
-        pipeline.mad_lanes(*t, [factor[channel]; LANES], [bias[channel]; LANES])
-      }),
+      Self::TwoStops { factor, bias } => {
+        let mut channels = [[0.0; LANES]; 4];
+
+        for (channel, values) in channels.iter_mut().enumerate() {
+          *values = pipeline.mad_lanes(*t, [factor[channel]; LANES], [bias[channel]; LANES]);
+        }
+        Rgba::from_channels(channels)
+      }
       Self::EvenlySpaced { factors, biases } => {
         let last = (factors.len() - 1) as u32;
         // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
@@ -1010,13 +1015,16 @@ fn lookup(
   biases: &[[f32; 4]],
   pipeline: impl Pipeline,
 ) -> Rgba {
-  Rgba::from_lanes(|channel| {
-    pipeline.mad_lanes(
+  let mut channels = [[0.0; LANES]; 4];
+
+  for (channel, values) in channels.iter_mut().enumerate() {
+    *values = pipeline.mad_lanes(
       *t,
       lanes(|lane| factors[index[lane] as usize][channel]),
       lanes(|lane| biases[index[lane] as usize][channel]),
-    )
-  })
+    );
+  }
+  Rgba::from_channels(channels)
 }
 
 /// The color `MakeDegenerateGradient` paints for `stops`, the last stop under `Pad` and their
