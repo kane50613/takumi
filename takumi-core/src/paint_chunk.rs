@@ -4,6 +4,8 @@
 
 // `ConversionContext` follows Blink, under the notice in LICENSE-CHROMIUM.
 
+use smallvec::SmallVec;
+
 use crate::{
   paint_property::{ClipId, ClipNode, EffectId, EffectNode, PropertyState, PropertyTrees},
   scene::{BoxPart, NodePaint, PaintItemKind, PaintPhase, SceneBounds, StackingContextNode},
@@ -45,7 +47,11 @@ impl<'s> PaintChunk<'s> {
 
   /// The box that owns each effect of `trees`, by effect index.
   pub fn effect_owners(chunks: &[Self], trees: &PropertyTrees) -> Vec<Option<&'s NodePaint>> {
-    let mut owners = vec![None; trees.effect_count()];
+    let effect_count = trees.effect_count();
+    if effect_count == 0 {
+      return Vec::new();
+    }
+    let mut owners = vec![None; effect_count];
 
     for chunk in chunks {
       for id in trees.effect_chain(chunk.node.properties.border_box.effect) {
@@ -200,7 +206,7 @@ impl<'t> ConversionContext<'t> {
       return;
     }
 
-    let pending: Vec<ClipId> = self
+    let pending: SmallVec<[ClipId; 8]> = self
       .trees
       .clip_chain(target)
       .take_while(|&id| Some(id) != self.clip)
@@ -234,7 +240,7 @@ impl<'t> ConversionContext<'t> {
       self.end_effect(sink);
     }
 
-    let pending: Vec<EffectId> = self
+    let pending: SmallVec<[EffectId; 8]> = self
       .trees
       .effect_chain(target)
       .take_while(|&id| Some(id) != common)
@@ -429,6 +435,7 @@ mod tests {
       output_clip,
       owner: Vec::new(),
       bounds: None,
+      content_bounds: None,
     })
   }
 

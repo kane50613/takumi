@@ -3,6 +3,7 @@
 use crate::resources::font::FontBlob;
 use rustc_hash::FxHashMap;
 use skrifa::{FontRef, MetadataProvider, attribute::Style};
+use smallvec::SmallVec;
 
 use super::document::{PaintFont, PaintVariation};
 use crate::{layout::inline::ShapedRun, resources::font::FontsSnapshot};
@@ -11,7 +12,7 @@ use crate::{layout::inline::ShapedRun, resources::font::FontsSnapshot};
 struct FontKey {
   font_id: u64,
   index: u32,
-  variations: Vec<([u8; 4], u32)>,
+  variations: SmallVec<[([u8; 4], u32); 4]>,
   synthetic_bold: Option<u32>,
   synthetic_skew: Option<u32>,
 }

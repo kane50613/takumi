@@ -551,7 +551,7 @@ pub enum PathCommand {
 impl PathCommand {
   /// `paths` as a [`Path`]; none for one with no segments.
   pub fn build_path(paths: &[Self]) -> Option<Path> {
-    let mut builder = SkPathBuilder::new();
+    let mut builder = SkPathBuilder::with_capacity(paths.len(), paths.len().saturating_mul(2));
 
     for command in paths {
       match command {

@@ -1,6 +1,8 @@
 //! Backend-agnostic paint scene: the stacking-context tree that decides paint order, grouping, and
 //! bounds.
 
+use std::{iter, mem, ops, slice};
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cfg(feature = "fragmentation")]
@@ -28,7 +30,7 @@ use crate::{
   viewport::Viewport,
 };
 #[cfg(feature = "fragmentation")]
-use std::collections::BTreeSet;
+use std::{cell::RefCell, collections::BTreeSet};
 
 /// A node's resolved paint inputs.
 #[derive(Clone)]
@@ -414,6 +416,7 @@ impl SceneRequest<'_> {
       self.root,
       self.layout_results.view(),
       self.paint_bounds,
+      false,
       &[RootFragment {
         fragment_index: 0,
         paint_offset: Point::ZERO,
@@ -444,14 +447,28 @@ struct RootFragment {
   container_size: Size<Option<f32>>,
 }
 
+/// Propagates `paint_offset` and `fragment_index` to all descendants of `node` (placed children
+/// overwrite their own entry when popped from the build stack).
+fn propagate_unplaced_offsets(node: &RenderNode, paint_offset: Point<f32>, fragment_index: usize) {
+  let mut stack: Vec<&RenderNode> = node.children.iter().flatten().collect();
+  while let Some(child) = stack.pop() {
+    child.context.enter_fragment(paint_offset, fragment_index);
+    if let Some(grandchildren) = &child.children {
+      stack.extend(grandchildren.iter());
+    }
+  }
+}
+
 /// The scene layers of the root fragments `roots` names, laid out as `layout_results` says.
 fn build_layers(
   root: &RenderNode,
   layout_results: LayoutView<'_>,
   paint_bounds: bool,
+  set_offsets: bool,
   roots: &[RootFragment],
   #[cfg(feature = "fragmentation")] mut trace: Option<&mut BuildTrace>,
 ) -> Result<SceneLayers> {
+  let has_hoisted = layout_results.has_hoisted_children();
   let mut contexts = vec![StackingContextNode::with_root(None)];
   let mut source_order = 0usize;
   let mut containing_blocks = ContainingBlocks::default();
@@ -520,7 +537,7 @@ fn build_layers(
       }
     }
 
-    let Some(visit) = visits.pop() else {
+    let Some(mut visit) = visits.pop() else {
       break;
     };
     let Some(current) = root.node_at_path(&visit.path) else {
@@ -560,7 +577,15 @@ fn build_layers(
     };
     // An inline layer shares its block's node, whose placement and contents stay the block's.
     if layer.is_none() {
-      containing_blocks.record_placement(visit.node_id, child_base);
+      if has_hoisted {
+        containing_blocks.record_placement(visit.node_id, child_base);
+      }
+      if set_offsets {
+        current.context.enter_fragment(
+          child_base.paint_offset - layout.location,
+          visit.fragment_index,
+        );
+      }
     }
 
     let state = match visit.line_clamp_float_clip {
@@ -585,7 +610,7 @@ fn build_layers(
       child_base.paint_offset,
     );
 
-    if layer.is_none() {
+    if has_hoisted && layer.is_none() {
       contents.insert(
         visit.node_id,
         ContainerContents {
@@ -609,8 +634,13 @@ fn build_layers(
         .push((visit.node_id, visit.fragment_index));
     }
 
+    let is_leaf_visit = layer.is_some() || current.children.is_none();
     let node_paint = NodePaint {
-      path: visit.path.clone(),
+      path: if is_leaf_visit {
+        mem::take(&mut visit.path)
+      } else {
+        visit.path.clone()
+      },
       node_id: visit.node_id,
       fragment_index: visit.fragment_index,
       transform: current_transform,
@@ -721,6 +751,12 @@ fn build_layers(
     }
 
     let layout_children = layout_results.box_children(visit.node_id)?;
+    if set_offsets
+      && (current.should_create_inline_layout()
+        || layout_children.len() < current.children.as_deref().map_or(0, <[_]>::len))
+    {
+      propagate_unplaced_offsets(current, child_base.paint_offset, visit.fragment_index);
+    }
     // A box broken across pages visits only the children each of its fragments holds.
     let held = (layout_results
       .fragment_containers(visit.node_id)
@@ -736,15 +772,33 @@ fn build_layers(
         .or_insert_with(|| FragmentChildren::of(layout_results, visit.node_id, layout_children))
         .in_fragment(visit.fragment_index)
     });
-    let positions: Box<dyn Iterator<Item = usize>> = match &held {
-      Some(positions) => Box::new(positions.iter().rev().copied()),
-      None => Box::new((0..layout_children.len()).rev()),
+    enum ChildPositions<'a> {
+      Held(iter::Copied<iter::Rev<slice::Iter<'a, usize>>>),
+      All(iter::Rev<ops::Range<usize>>),
+    }
+
+    impl Iterator for ChildPositions<'_> {
+      type Item = usize;
+
+      fn next(&mut self) -> Option<usize> {
+        match self {
+          Self::Held(iter) => iter.next(),
+          Self::All(iter) => iter.next(),
+        }
+      }
+    }
+
+    let positions = match &held {
+      Some(positions) => ChildPositions::Held(positions.iter().rev().copied()),
+      None => ChildPositions::All((0..layout_children.len()).rev()),
     };
     let child_container_size = Size {
       width: Some(layout.content_box_width()),
       height: Some(layout.content_box_height()),
     };
-    containing_blocks.record_content_box(visit.node_id, child_container_size);
+    if has_hoisted {
+      containing_blocks.record_content_box(visit.node_id, child_container_size);
+    }
 
     let layers = inline_layer_visits(
       current,
@@ -953,19 +1007,43 @@ impl Scene {
 
     log::debug!(target: "takumi::layout", "laid out a {}x{}px canvas", size.width, size.height);
 
-    let layers = SceneRequest {
-      root: &root,
-      layout_results: &results,
-      container_size,
+    let direct_offsets = !results.view().has_hoisted_children();
+    let layers = build_layers(
+      &root,
+      results.view(),
       paint_bounds,
-    }
-    .build()?;
+      direct_offsets,
+      &[RootFragment {
+        fragment_index: 0,
+        paint_offset: Point::ZERO,
+        container_size,
+      }],
+      #[cfg(feature = "fragmentation")]
+      None,
+    )?;
 
-    Ok(Self::new(root, results, layers, size))
+    if !direct_offsets {
+      set_paint_offsets(&root, &layers.placements(results.view()));
+    }
+
+    let SceneLayers {
+      contexts,
+      properties,
+    } = layers;
+
+    Ok(Self {
+      root,
+      results,
+      contexts,
+      properties,
+      size,
+      fragments: None,
+    })
   }
 
   /// The scene of `root` laid out as `results` and stacked as `layers`, its boxes' contexts set to
   /// their paint offsets.
+  #[cfg(feature = "fragmentation")]
   pub(crate) fn new(
     root: RenderNode,
     results: LayoutResults,
@@ -1341,7 +1419,7 @@ impl PagedScene {
     let page_count = sizes.len();
     // A page the root starts after holds none of it.
     let roots = page_roots(results.view(), &sizes, &(0..page_count).collect::<Vec<_>>());
-    let layers = build_layers(&root, results.view(), paint_bounds, &roots, None)?;
+    let layers = build_layers(&root, results.view(), paint_bounds, false, &roots, None)?;
     let fragments =
       FragmentPlacements::new(&root, results.view(), &layers.placements(results.view()));
     let mut scene = Scene::new(root, results, layers, sizes.size(0));
@@ -1392,9 +1470,20 @@ impl<'a> SceneRef<'a> {
       root,
       layout,
       paint_bounds,
+      false,
       &page_roots(layout, sizes, pages),
       None,
     )?;
+    Ok(Self::from_layers(root, layout, layers))
+  }
+
+  /// Builds a `SceneRef` from already-built `SceneLayers`, avoiding a second `build_layers` pass
+  /// when [`PageWindows::add_page`] already built the single-page layers.
+  pub(crate) fn from_layers(
+    root: &'a RenderNode,
+    layout: LayoutView<'a>,
+    layers: SceneLayers,
+  ) -> Self {
     let placements = layers.placements(layout);
     let fragments = FragmentPlacements::new(root, layout, &placements);
 
@@ -1412,13 +1501,13 @@ impl<'a> SceneRef<'a> {
       properties,
     } = layers;
 
-    Ok(Self {
+    Self {
       root,
       results: layout,
       contexts,
       properties,
       fragments,
-    })
+    }
   }
 
   /// The scene as the painters read it.
@@ -1450,7 +1539,7 @@ pub(crate) fn scrollable_block_end(
     return Ok(None);
   }
 
-  let layers = build_layers(root, layout, false, &roots, None)?;
+  let layers = build_layers(root, layout, false, false, &roots, None)?;
   let mut seen = FxHashSet::default();
   let mut end = None::<f32>;
 
@@ -1572,18 +1661,9 @@ impl SceneLayers {
     let mut reach = PageReach::Empty;
 
     for chunk in PaintChunk::in_paint_order(&self.contexts) {
-      let mut effect = chunk.state().effect;
-      let mut bounds = vec![chunk.node.paint_bounds];
-
-      while let Some(id) = effect {
-        let node = self.properties.effect(id);
-
-        bounds.push(node.bounds);
-        effect = node.parent;
-      }
-      for bounds in bounds {
+      let mut include = |bounds: Option<SceneBounds>| -> bool {
         match bounds {
-          None => return PageReach::Unbounded,
+          None => return false,
           Some(bounds) if bounds.is_empty() => {}
           Some(bounds) => {
             reach = reach.union(PageReach::Span {
@@ -1592,6 +1672,20 @@ impl SceneLayers {
             });
           }
         }
+        true
+      };
+
+      if !include(chunk.node.paint_bounds) {
+        return PageReach::Unbounded;
+      }
+
+      let mut effect = chunk.state().effect;
+      while let Some(id) = effect {
+        let node = self.properties.effect(id);
+        if !include(node.bounds) {
+          return PageReach::Unbounded;
+        }
+        effect = node.parent;
       }
     }
     reach
@@ -1610,10 +1704,31 @@ pub struct PageWindows {
   parents: FxHashMap<NodeId, Vec<(NodeId, usize)>>,
   /// How many of the first pages were added once their fragments could no longer change.
   stable: usize,
+  /// Single-page `SceneLayers` retained from `add_page` until consumed by `PageStream::window` or
+  /// released, avoiding building the same page's layers twice.
+  cached_layers: RefCell<FxHashMap<usize, SceneLayers>>,
 }
 
 #[cfg(feature = "fragmentation")]
 impl PageWindows {
+  /// Takes the cached single-page layers built by `add_page`, if still present.
+  pub(crate) fn take_cached_layers(&self, page: usize) -> Option<SceneLayers> {
+    self.cached_layers.borrow_mut().remove(&page)
+  }
+
+  /// Drops all cached single-page layers because layout added new fragments.
+  pub(crate) fn clear_cached_layers(&mut self) {
+    self.cached_layers.get_mut().clear();
+  }
+
+  /// Drops cached layers for pages before `pages` that have been released.
+  pub(crate) fn release_cached_before(&self, pages: usize) {
+    self
+      .cached_layers
+      .borrow_mut()
+      .retain(|&page, _| page >= pages);
+  }
+
   /// Brings the pages up to the `sizes` laid out in `layout`, measuring again those added before
   /// their fragments were final.
   pub fn refresh(
@@ -1628,6 +1743,10 @@ impl PageWindows {
 
     self.reaches.truncate(stable);
     self.needs.truncate(stable);
+    self
+      .cached_layers
+      .get_mut()
+      .retain(|&page, _| page < stable);
     self.parents.retain(|_, parents| {
       parents.retain(|&(_, page)| page < stable);
       !parents.is_empty()
@@ -1657,6 +1776,7 @@ impl PageWindows {
       root,
       layout,
       true,
+      false,
       &page_roots(layout, sizes, &[page]),
       Some(&mut trace),
     )?;
@@ -1694,8 +1814,19 @@ impl PageWindows {
     if !self.needs[page].is_empty() {
       let pages = self.pages_of(page);
 
-      reach = reach
-        .union(build_layers(root, layout, true, &page_roots(layout, sizes, &pages), None)?.reach());
+      reach = reach.union(
+        build_layers(
+          root,
+          layout,
+          true,
+          false,
+          &page_roots(layout, sizes, &pages),
+          None,
+        )?
+        .reach(),
+      );
+    } else {
+      self.cached_layers.get_mut().insert(page, layers);
     }
     self.reaches.push(reach);
     Ok(())
@@ -1868,7 +1999,11 @@ fn set_effect_bounds(
       *parent_unknown |= unknown;
     }
 
-    properties.set_effect_bounds(id, (!unknown).then_some(grown).flatten());
+    properties.set_effect_bounds(
+      id,
+      (!unknown).then_some(grown).flatten(),
+      (!unknown).then_some(union).flatten(),
+    );
   }
 }
 

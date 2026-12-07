@@ -12,7 +12,7 @@ use super::{
   record::Recorder,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxId, RenderContext},
   error::{Error, Result},
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Size},
@@ -34,12 +34,134 @@ use crate::{
   sort_key::sort_by,
   style::{Affine, BackgroundImage, Display, Filter, Isolation, TextAlign, ToCss},
 };
+use std::cell::OnceCell;
+
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+
+struct BuiltBlockIndex<'n> {
+  by_box_id: FxHashMap<BoxId, SmallVec<[usize; 4]>>,
+  by_source_order: FxHashMap<usize, (&'n RenderNode, SmallVec<[usize; 4]>)>,
+}
+
+/// Lazily pre-indexed relative paths of descendants of one inline formatting context root, avoiding
+/// both repeated `O(N)` tree searches on large blocks and upfront map allocations on tiny blocks.
+struct BlockIndex<'n> {
+  root: &'n RenderNode,
+  built: OnceCell<BuiltBlockIndex<'n>>,
+}
+
+impl<'n> BlockIndex<'n> {
+  fn of(root: &'n RenderNode) -> Self {
+    Self {
+      root,
+      built: OnceCell::new(),
+    }
+  }
+
+  fn get_or_build(&self) -> &BuiltBlockIndex<'n> {
+    self.built.get_or_init(|| {
+      let mut by_box_id = FxHashMap::default();
+      let mut by_source_order = FxHashMap::default();
+
+      if self.root.children.as_deref().is_none_or(<[_]>::is_empty) {
+        return BuiltBlockIndex {
+          by_box_id,
+          by_source_order,
+        };
+      }
+
+      let mut path: SmallVec<[usize; 4]> = SmallVec::new();
+      let mut open = vec![(self.root, 0usize)];
+      if let Some(order) = self.root.source_order() {
+        by_source_order
+          .entry(order)
+          .or_insert((self.root, SmallVec::new()));
+      }
+
+      while let Some((node, next)) = open.last_mut() {
+        let Some(child) = node
+          .children
+          .as_deref()
+          .and_then(|children| children.get(*next))
+        else {
+          open.pop();
+          path.pop();
+          continue;
+        };
+
+        path.push(*next);
+        *next += 1;
+
+        by_box_id
+          .entry(child.context.box_id())
+          .or_insert_with(|| path.clone());
+        if let Some(order) = child.source_order() {
+          by_source_order
+            .entry(order)
+            .or_insert_with(|| (child, path.clone()));
+        }
+        open.push((child, 0));
+      }
+
+      BuiltBlockIndex {
+        by_box_id,
+        by_source_order,
+      }
+    })
+  }
+
+  fn path_to(&self, node: &RenderNode) -> Option<&[usize]> {
+    let target = node.context.box_id();
+    if target == self.root.context.box_id() {
+      return Some(&[]);
+    }
+    self
+      .get_or_build()
+      .by_box_id
+      .get(&target)
+      .map(SmallVec::as_slice)
+  }
+
+  fn authored(&self, source_order: Option<usize>, path: &[usize]) -> Option<ElementInfo> {
+    let source_order = source_order?;
+    if self.root.source_order() == Some(source_order) {
+      return None;
+    }
+    if let Some(children) = self.root.children.as_deref()
+      && children.len() <= 4
+      && children
+        .iter()
+        .all(|child| child.children.as_deref().is_none_or(<[_]>::is_empty))
+    {
+      for (index, child) in children.iter().enumerate() {
+        if child.source_order() == Some(source_order) {
+          let mut full = Vec::with_capacity(path.len() + 1);
+          full.extend_from_slice(path);
+          full.push(index);
+          return ElementInfo::of(child, full);
+        }
+      }
+      return None;
+    }
+
+    let (node, relative) = self.get_or_build().by_source_order.get(&source_order)?;
+    if relative.is_empty() {
+      return None;
+    }
+
+    let mut full = Vec::with_capacity(path.len() + relative.len());
+    full.extend_from_slice(path);
+    full.extend_from_slice(relative);
+    ElementInfo::of(node, full)
+  }
+}
 
 /// What one box paints of a block's inline text, as the walker records it: the block, the lines,
 /// where the block sits, and the baselines that number its lines.
 #[derive(Clone, Copy)]
-struct InlineText<'t> {
+struct InlineText<'t, 'n> {
+  block_index: &'t BlockIndex<'n>,
   block: &'t RenderNode,
   block_path: &'t [usize],
   painted: &'t PaintedInline<'t>,
@@ -317,8 +439,9 @@ impl Walker {
       return Ok(());
     };
     let painted = painted?;
+    let block_index = BlockIndex::of(block.0);
 
-    self.text(placed, block, &painted, &font_style);
+    self.text(placed, block, &block_index, &painted, &font_style);
 
     if !matches!(content, OwnContent::Inline(_)) {
       return Ok(());
@@ -333,14 +456,14 @@ impl Walker {
       let Some(ProcessedInlineSpan::Box(item)) = painted.spans.get(inline_box.id as usize) else {
         continue;
       };
-      let Some(relative) = node.path_to(item.render_node) else {
+      let Some(relative) = block_index.path_to(item.render_node) else {
         continue;
       };
       let Some(ReplacedInlineBox { node, layout }) = resolve_inline_box(inline_box, item, layout)
       else {
         continue;
       };
-      let box_path = [path, &relative].concat();
+      let box_path = [path, relative].concat();
 
       let local = node.context.style.local_transform(
         layout.size.width,
@@ -412,6 +535,7 @@ impl Walker {
     &mut self,
     placed: Placed<'_>,
     (block, block_path): (&RenderNode, &[usize]),
+    block_index: &BlockIndex<'_>,
     painted: &PaintedInline<'_>,
     font_style: &SizedFontStyle,
   ) {
@@ -419,6 +543,7 @@ impl Walker {
     let (transform, frame) = painted.block_placement(placed.transform);
     let baselines = painted.line_baselines();
     let inline = InlineText {
+      block_index,
       block,
       block_path,
       painted,
@@ -448,12 +573,12 @@ impl Walker {
   /// `InlineBoxFragmentPainter::Paint`, so each fragment is a box here.
   fn inline_fragment(
     &mut self,
-    inline: &InlineText<'_>,
+    inline: &InlineText<'_, '_>,
     fragment: &InlineBackgroundFragment<'_>,
     parent: usize,
   ) -> Option<usize> {
     let InlineText {
-      block,
+      block_index,
       block_path,
       painted,
       lines,
@@ -480,9 +605,9 @@ impl Walker {
       return None;
     }
 
-    let element_path = block
+    let element_path = block_index
       .path_to(fragment.owner())
-      .map(|relative| [block_path, &relative].concat());
+      .map(|relative| [block_path, relative].concat());
     let element = element_path
       .clone()
       .and_then(|element_path| ElementInfo::of(fragment.owner(), element_path));
@@ -528,8 +653,9 @@ impl Walker {
 
   /// Records a text node of the runs `inline` paints under the box `parent`, with the outlines,
   /// and draws it.
-  fn text_node(&mut self, inline: &InlineText<'_>, parent: usize) {
+  fn text_node(&mut self, inline: &InlineText<'_, '_>, parent: usize) {
     let InlineText {
+      block_index,
       block,
       block_path,
       painted,
@@ -554,6 +680,7 @@ impl Walker {
       return;
     }
 
+    let mut cluster_units = Vec::new();
     let text_runs = runs
       .iter()
       .map(|run| {
@@ -564,7 +691,7 @@ impl Walker {
 
         TextRun {
           text: run.text(text, spans),
-          element: ElementInfo::authored(block, run.element(spans), block_path),
+          element: block_index.authored(run.element(spans), block_path),
           x: origin.x,
           y: origin.y,
           width: shaped.advance,
@@ -581,7 +708,7 @@ impl Walker {
           glyphs: shaped
             .glyphs
             .iter()
-            .zip(run.glyph_clusters(text, spans))
+            .zip(run.glyph_clusters(text, spans, &mut cluster_units))
             .map(|(glyph, cluster)| PaintGlyph {
               id: glyph.id,
               x: glyph.x - shaped.offset,
@@ -635,13 +762,13 @@ impl Walker {
   /// draws it.
   fn record_collapsed_borders(&mut self, table: usize, drawables: Vec<Drawable>, path: Vec<usize>) {
     let id = self.nodes.len();
-    let PaintNode {
-      transform,
-      width,
-      height,
-      bounds,
-      ..
-    } = self.nodes[table].clone();
+    let table_node = &self.nodes[table];
+    let (transform, width, height, bounds) = (
+      table_node.transform,
+      table_node.width,
+      table_node.height,
+      table_node.bounds,
+    );
 
     self.add(
       PaintNode {
@@ -1244,21 +1371,6 @@ impl Unpainted {
     }
 
     unpainted
-  }
-}
-
-impl ElementInfo {
-  /// The element under `root` at `source_order`, at `path` from the input root. `None` for `root`
-  /// itself.
-  fn authored(root: &RenderNode, source_order: Option<usize>, path: &[usize]) -> Option<Self> {
-    let source_order = source_order?;
-    let relative = root.path_where(|candidate| candidate.source_order() == Some(source_order))?;
-
-    if relative.is_empty() {
-      return None;
-    }
-
-    Self::of(root.node_at_path(&relative)?, [path, &relative].concat())
   }
 }
 

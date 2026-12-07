@@ -165,6 +165,8 @@ pub struct LayoutResults {
   pub(in crate::layout) tables: FxHashMap<usize, Vec<TableFragment>>,
   /// The cells and rows layout hid, which paint nothing.
   pub(in crate::layout) hidden: FxHashSet<usize>,
+  /// Whether any node positioned an out-of-flow box hoisted from a descendant.
+  pub(in crate::layout) has_hoisted: bool,
   /// The boxes each box positioned as their containing block.
   #[cfg(feature = "fragmentation")]
   pub(in crate::layout) hoisted_children: FxHashMap<NodeId, Vec<NodeId>>,
@@ -1520,12 +1522,16 @@ impl<'r> LayoutTree<'r> {
     }
     // A box another node than its box-tree parent positioned resolves against that containing
     // block.
-    for (index, node) in self.nodes.iter_mut().enumerate() {
-      for child in node.box_children.iter_mut() {
-        child.hoisted_cb = containing_blocks
-          .get(&child.node_id)
-          .copied()
-          .filter(|&container| usize::from(container) != index);
+    let mut has_hoisted = false;
+    if !containing_blocks.is_empty() {
+      for (index, node) in self.nodes.iter_mut().enumerate() {
+        for child in node.box_children.iter_mut() {
+          child.hoisted_cb = containing_blocks
+            .get(&child.node_id)
+            .copied()
+            .filter(|&container| usize::from(container) != index);
+          has_hoisted |= child.hoisted_cb.is_some();
+        }
       }
     }
 
@@ -1549,6 +1555,7 @@ impl<'r> LayoutTree<'r> {
       nodes,
       tables: self.table_fragments,
       hidden: self.hidden,
+      has_hoisted,
       #[cfg(feature = "fragmentation")]
       hoisted_children,
     }
