@@ -7,13 +7,18 @@ packages:
 
 A specified `<time>` now serializes in the unit the author wrote, as Chrome does.
 
+- A time written in `s` stays in `s`.
 - A time keeps Blink's six significant digits.
 - `AnimationTime` gains a `Seconds` variant for a time written in `s`.
-- The Tailwind `animate-*` presets use `Seconds`, so their durations serialize in `s`:
+- The Tailwind `animate-*` presets use `Seconds`, so their durations serialize in `s`, such as `1s` for `animate-spin`.
 
 ```diff
-- animation-duration: 1000ms
-+ animation-duration: 1s
+  /* animation-duration: 1.5s */
+- 1500ms
++ 1.5s
+  /* animation-duration: 1.234567ms */
+- 1.234567ms
++ 1.23457ms
 ```
 
 #### Migration
