@@ -464,7 +464,7 @@ fn sin5q(x: f32) -> f32 {
 
 /// `css_hsl_to_srgb_`: hue in degrees, saturation and lightness in percent.
 fn css_hsl_to_srgb([hue, saturation, lightness]: [f32; 3]) -> [f32; 3] {
-  let modulo = |x: f32, y: f32| -y * (x * (1.0 / y)).floor() + x;
+  let modulo = |x: f32, y: f32| x - y * (x * (1.0 / y)).floor();
   let hue = modulo(hue, 360.0);
   let saturation = saturation * 0.01;
   let lightness = lightness * 0.01;
