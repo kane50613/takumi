@@ -14,10 +14,10 @@ packages:
 + width: 12dvw
 ```
 
-A Tailwind breakpoint now matches as the `@media (width >= …)` query it compiles to:
+A Tailwind breakpoint now takes every length the media query it compiles to takes, `(width >= …)` for `min-` and `(width < …)` for `max-`:
 
-- An arbitrary breakpoint such as `min-[50dvw]:` takes every length a media query takes, including `cm` and `calc()`. Before, it took only `px`, `rem`, `em` and `vw`.
-- A `--breakpoint-*` override takes the same lengths. Before, it took only `px`, `rem` and `vw`.
+- An arbitrary breakpoint such as `min-[50dvw]:` takes `cm`, `calc()` and every other length. Before, it took only `px`, `rem`, `em` and the units that parsed as `vw`: `vw`, `dvw`, `svw`, `lvw` and `vi`.
+- A `--breakpoint-*` override takes the same lengths. Before, it took only `px`, `rem` and the same `vw` units.
 
 ```html
 <!-- Before: ignored. After: applies from 10cm (378px) up -->
@@ -31,4 +31,16 @@ A Tailwind breakpoint now matches as the `@media (width >= …)` query it compil
 }
 ```
 
-A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pixel ratio, and so does a breakpoint's. With the default 16px viewport font, `(max-width: 40em)` and `max-[40em]:` mean 640 CSS px, as in Chrome.
+A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pixel ratio, and so does a breakpoint's. With the default 16px viewport font, `40em` means 640 CSS px in both `(max-width: 40em)` and `max-[40em]:`, as in Chrome.
+
+#### Migration
+
+`Length` gains a variant for each new unit, and `dvw`, `svw`, `lvw`, `vi`, `vb` and the rest parse to their own variant instead of `Vw`, `Vh`, `CqW` or `CqH`. A `match` on `Length` needs arms for them:
+
+```diff
+  match length {
+    Length::Vw(value) => viewport_width * value / 100.0,
++   Length::Dvw(value) | Length::Svw(value) | Length::Lvw(value) => viewport_width * value / 100.0,
+    // …
+  }
+```
