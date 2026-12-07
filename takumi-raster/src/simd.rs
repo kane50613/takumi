@@ -5,7 +5,9 @@ use avx2::Avx2;
 #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
 use fma::Fma;
 
-use crate::fused_mul_add;
+use std::array::from_fn;
+
+use crate::{fused_mul_add, fused_mul_add_lanes};
 
 /// Sixteen RGBA8 pixels, the run every backend classifies at once.
 pub(crate) type PixelRun = [u8; 64];
@@ -42,6 +44,12 @@ impl Simd {
 /// `f * m + a` rounded once, by the instructions a loop of `highp` stages compiles for.
 pub(crate) trait FusedMulAdd: Copy {
   fn fused_mul_add(self, f: f32, m: f32, a: f32) -> f32;
+
+  /// [`Self::fused_mul_add`] of each lane.
+  #[inline(always)]
+  fn fused_mul_add_lanes<const N: usize>(self, f: [f32; N], m: [f32; N], a: [f32; N]) -> [f32; N] {
+    from_fn(|lane| self.fused_mul_add(f[lane], m[lane], a[lane]))
+  }
 }
 
 /// The compile-time baseline's [`fused_mul_add`]: the FMA instruction where the target has one, and
@@ -53,6 +61,11 @@ impl FusedMulAdd for Baseline {
   #[inline(always)]
   fn fused_mul_add(self, f: f32, m: f32, a: f32) -> f32 {
     fused_mul_add(f, m, a)
+  }
+
+  #[inline(always)]
+  fn fused_mul_add_lanes<const N: usize>(self, f: [f32; N], m: [f32; N], a: [f32; N]) -> [f32; N] {
+    fused_mul_add_lanes(f, m, a)
   }
 }
 

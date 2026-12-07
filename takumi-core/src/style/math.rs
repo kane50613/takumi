@@ -30,6 +30,57 @@ pub fn fused_mul_add(f: f32, m: f32, a: f32) -> f32 {
   }
 }
 
+/// [`fused_mul_add`] of each lane. Where no FMA instruction exists, the lanes add their `f64`
+/// products at once, and only a chunk with a sum that may round twice, which
+/// `may_round_twice` finds, looks for the tie lane by lane.
+#[inline(always)]
+pub fn fused_mul_add_lanes<const N: usize>(f: [f32; N], m: [f32; N], a: [f32; N]) -> [f32; N] {
+  #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
+  {
+    lanes(|lane| f[lane].mul_add(m[lane], a[lane]))
+  }
+  #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
+  {
+    let sums: [f64; N] = lanes(|lane| f64::from(f[lane]) * f64::from(m[lane]) + f64::from(a[lane]));
+    let suspect = sums
+      .iter()
+      .fold(false, |suspect, &sum| suspect | may_round_twice(sum));
+
+    if suspect {
+      return lanes(|lane| fused_mul_add_wide(f[lane], m[lane], a[lane]));
+    }
+    lanes(|lane| sums[lane] as f32)
+  }
+}
+
+/// Each lane's `value`, as [`std::array::from_fn`] builds them but always inlined, so the loop
+/// vectorizes.
+#[inline(always)]
+pub fn lanes<T: Copy + Default, const N: usize>(mut value: impl FnMut(usize) -> T) -> [T; N] {
+  let mut lanes = [T::default(); N];
+
+  for (lane, slot) in lanes.iter_mut().enumerate() {
+    *slot = value(lane);
+  }
+  lanes
+}
+
+/// The low bits of an `f64` that sits halfway between two normal `f32` values.
+const HALFWAY: u64 = 1 << 28;
+
+/// Whether `sum`, `f * m + a` in `f64`, may round to `f32` other than its exact value would: its low
+/// bits make it a tie between two normal `f32` values, or it lies among the subnormals, whose
+/// spacing is coarser. Any other sum rounds once.
+#[cfg_attr(any(target_arch = "aarch64", target_feature = "fma"), allow(dead_code))]
+#[inline(always)]
+fn may_round_twice(sum: f64) -> bool {
+  let low = sum.to_bits() as u32;
+
+  // `|` and `&` rather than `||` and `&&`, so the lanes test without branching.
+  (low & (2 * HALFWAY as u32 - 1) == HALFWAY as u32)
+    | ((sum != 0.0) & (sum.abs() < f64::from(f32::MIN_POSITIVE)))
+}
+
 /// [`fused_mul_add`] in `f64`, where the product is exact and only a sum that lands halfway
 /// between two `f32` values rounds twice: libm's `fma_wide_round`, inlined where no FMA
 /// instruction exists so the stages that call it keep vectorizing. libm looks for the tie at the
@@ -39,7 +90,6 @@ pub fn fused_mul_add(f: f32, m: f32, a: f32) -> f32 {
 #[cfg_attr(any(target_arch = "aarch64", target_feature = "fma"), allow(dead_code))]
 #[inline(always)]
 fn fused_mul_add_wide(f: f32, m: f32, a: f32) -> f32 {
-  const HALFWAY: u64 = 1 << 28;
   // Adding and then subtracting it rounds a non-negative `f64` below 2^52 to an integer.
   const ROUND: f64 = (1_u64 << 52) as f64;
   // 2^150.
@@ -98,7 +148,9 @@ pub(crate) fn lcm(lhs: usize, rhs: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-  use super::{div_255, fused_mul_add_wide, mul_div_255};
+  use std::array::from_fn;
+
+  use super::{div_255, fused_mul_add_lanes, fused_mul_add_wide, mul_div_255};
 
   /// `v / 255` rounded to nearest, which no tie can reach since 255 is odd.
   fn rounded_div_255(v: u32) -> u8 {
@@ -170,6 +222,43 @@ mod tests {
         fused_mul_add_wide(f, m, a).to_bits(),
         f.mul_add(m, a).to_bits()
       );
+      // Beside a lane that rounds once, so the chunk is the lane's to flag.
+      assert_eq!(
+        fused_mul_add_lanes([f, 0.5], [m, 0.25], [a, 1.0]).map(f32::to_bits),
+        [f.mul_add(m, a).to_bits(), 1.125_f32.to_bits()]
+      );
+    }
+  }
+
+  /// Chunks where every lane rounds once, and chunks with a lane whose `f64` sum is a tie.
+  #[test]
+  fn rounds_lanes_once_whichever_lane_ties() {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let mut next = || {
+      state ^= state << 13;
+      state ^= state >> 7;
+      state ^= state << 17;
+      state
+    };
+    let unit = |bits: u64| (bits >> 40) as f32 / (1 << 24) as f32;
+    let tie = (
+      8.0 + 8.0 * f32::EPSILON,
+      8.0 - 8.0 * f32::EPSILON,
+      1_073_741_952.0,
+    );
+
+    for chunk in 0..100_000 {
+      let mut f: [f32; 8] = from_fn(|_| unit(next()) * 2.0 - 1.0);
+      let mut m: [f32; 8] = from_fn(|_| unit(next()) * 4.0);
+      let mut a: [f32; 8] = from_fn(|lane| -(f[lane] * m[lane]) * unit(next()).mul_add(1e-6, 1.0));
+
+      if chunk % 3 == 0 {
+        (f[chunk % 8], m[chunk % 8], a[chunk % 8]) = tie;
+      }
+
+      let expected: [u32; 8] = from_fn(|lane| f[lane].mul_add(m[lane], a[lane]).to_bits());
+
+      assert_eq!(fused_mul_add_lanes(f, m, a).map(f32::to_bits), expected);
     }
   }
 }

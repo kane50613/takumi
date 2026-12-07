@@ -231,7 +231,7 @@ impl Interpolation {
     if let Some(special) = special
       && premultiplied
     {
-      let scale = lanes(|lane| unpremultiply_scale(color.a[lane]));
+      let scale: F = lanes(|lane| unpremultiply_scale(color.a[lane]));
       let unpremultiply = |channel: &mut F| {
         for (value, scale) in channel.iter_mut().zip(scale) {
           *value *= scale;

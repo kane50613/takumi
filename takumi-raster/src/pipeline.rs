@@ -1,6 +1,7 @@
 //! Skia's two raster pipelines, whose stages share their formulas but not how `mad` rounds, and
 //! the lanes each stage runs over.
 
+pub(crate) use crate::lanes;
 use crate::simd::FusedMulAdd;
 use takumi_core::style::Affine;
 
@@ -14,18 +15,6 @@ pub(crate) const LANES: usize = 8;
 
 /// One float per lane, Skia's `F`.
 pub(crate) type F = [f32; LANES];
-
-/// Each lane's `value`, as [`std::array::from_fn`] builds them but always inlined, so the loop
-/// vectorizes.
-#[inline(always)]
-pub(crate) fn lanes<T: Copy + Default>(mut value: impl FnMut(usize) -> T) -> [T; LANES] {
-  let mut lanes = [T::default(); LANES];
-
-  for (lane, slot) in lanes.iter_mut().enumerate() {
-    *slot = value(lane);
-  }
-  lanes
-}
 
 /// The color registers Skia's stages pass along: `r`, `g`, `b` and `a`.
 #[derive(Clone, Copy)]
@@ -48,20 +37,15 @@ impl Rgba {
     }
   }
 
-  /// Channel `channel`'s value in lane `lane` from `value`, `r` being channel 0.
+  /// Channel `channel`'s lanes from `lanes`, `r` being channel 0.
   #[inline(always)]
-  pub(crate) fn from_channels(value: impl Fn(usize, usize) -> f32) -> Self {
-    let mut channels = [[0.0; LANES]; 4];
-
-    for (channel, lanes) in channels.iter_mut().enumerate() {
-      for (lane, slot) in lanes.iter_mut().enumerate() {
-        *slot = value(channel, lane);
-      }
+  pub(crate) fn from_lanes(lanes: impl Fn(usize) -> F) -> Self {
+    Self {
+      r: lanes(0),
+      g: lanes(1),
+      b: lanes(2),
+      a: lanes(3),
     }
-
-    let [r, g, b, a] = channels;
-
-    Self { r, g, b, a }
   }
 
   /// Lane `lane`'s color.
@@ -115,6 +99,12 @@ pub(crate) trait Pipeline: Copy {
   /// `mad`: `f * m + a`.
   fn mad(self, f: f32, m: f32, a: f32) -> f32;
 
+  /// [`Self::mad`] of each lane.
+  #[inline(always)]
+  fn mad_lanes(self, f: F, m: F, a: F) -> F {
+    lanes(|lane| self.mad(f[lane], m[lane], a[lane]))
+  }
+
   /// `matrix_2x3`: `(x, y)` under `matrix`. `matrix_translate` and `matrix_scale_translate` give
   /// the same results for the matrices they take.
   #[inline(always)]
@@ -135,8 +125,8 @@ pub(crate) trait Pipeline: Copy {
     let xs: F = lanes(|lane| x as f32 + lane as f32 + 0.5);
 
     (
-      lanes(|lane| self.mad(xs[lane], matrix.a, row_x)),
-      lanes(|lane| self.mad(xs[lane], matrix.b, row_y)),
+      self.mad_lanes(xs, [matrix.a; LANES], [row_x; LANES]),
+      self.mad_lanes(xs, [matrix.b; LANES], [row_y; LANES]),
     )
   }
 }
@@ -162,5 +152,10 @@ impl<M: FusedMulAdd> Pipeline for Highp<M> {
   #[inline(always)]
   fn mad(self, f: f32, m: f32, a: f32) -> f32 {
     self.0.fused_mul_add(f, m, a)
+  }
+
+  #[inline(always)]
+  fn mad_lanes(self, f: F, m: F, a: F) -> F {
+    self.0.fused_mul_add_lanes(f, m, a)
   }
 }

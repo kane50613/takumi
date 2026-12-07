@@ -514,7 +514,7 @@ impl Gradient {
       // Only the `highp` conical stages leave a lane undefined.
       let (color, _) = self.colors_at(x + (chunk * LANES) as i32, y, Lowp);
       // `round_F_to_U16`, which takes the alpha to be in range already.
-      let alpha = lanes(|lane| unorm_to_byte(color.a[lane]));
+      let alpha: [u8; LANES] = lanes(|lane| unorm_to_byte(color.a[lane]));
       let mut rgb = [[0; LANES]; 3];
 
       for (bytes, channel) in rgb.iter_mut().zip([&color.r, &color.g, &color.b]) {
@@ -590,9 +590,11 @@ impl Gradient {
   fn t(&self, x: F, y: F, pipeline: impl Pipeline, defined: &mut [bool; LANES]) -> F {
     match self.kind {
       Kind::Linear => x,
-      Kind::Radial { scale, bias } => {
-        lanes(|lane| pipeline.mad((x[lane] * x[lane] + y[lane] * y[lane]).sqrt(), scale, bias))
-      }
+      Kind::Radial { scale, bias } => pipeline.mad_lanes(
+        lanes(|lane| (x[lane] * x[lane] + y[lane] * y[lane]).sqrt()),
+        [scale; LANES],
+        [bias; LANES],
+      ),
       Kind::Strip { r0_squared } => lanes(|lane| {
         let t = x[lane] + (r0_squared - y[lane] * y[lane]).sqrt();
 
@@ -605,9 +607,11 @@ impl Gradient {
           0.0
         })
       }),
-      Kind::Sweep { scale, bias } => {
-        lanes(|lane| pipeline.mad(xy_to_unit_angle(x[lane], y[lane]), scale, bias))
-      }
+      Kind::Sweep { scale, bias } => pipeline.mad_lanes(
+        lanes(|lane| xy_to_unit_angle(x[lane], y[lane])),
+        [scale; LANES],
+        [bias; LANES],
+      ),
     }
   }
 
@@ -911,9 +915,9 @@ impl Fill {
   #[inline(always)]
   fn colors(&self, t: &F, pipeline: impl Pipeline) -> Rgba {
     match self {
-      Self::TwoStops { factor, bias } => {
-        Rgba::from_channels(|channel, lane| pipeline.mad(t[lane], factor[channel], bias[channel]))
-      }
+      Self::TwoStops { factor, bias } => Rgba::from_lanes(|channel| {
+        pipeline.mad_lanes(*t, [factor[channel]; LANES], [bias[channel]; LANES])
+      }),
       Self::EvenlySpaced { factors, biases } => {
         let last = (factors.len() - 1) as u32;
         // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
@@ -1006,13 +1010,11 @@ fn lookup(
   biases: &[[f32; 4]],
   pipeline: impl Pipeline,
 ) -> Rgba {
-  Rgba::from_channels(|channel, lane| {
-    let interval = index[lane] as usize;
-
-    pipeline.mad(
-      t[lane],
-      factors[interval][channel],
-      biases[interval][channel],
+  Rgba::from_lanes(|channel| {
+    pipeline.mad_lanes(
+      *t,
+      lanes(|lane| factors[index[lane] as usize][channel]),
+      lanes(|lane| biases[index[lane] as usize][channel]),
     )
   })
 }

@@ -436,23 +436,19 @@ pub(crate) fn srcover_highp(
   dithered: bool,
   mad: impl FusedMulAdd,
 ) -> [u8; 4] {
-  let inverse_alpha = 1.0 - src[3];
+  let inverse_alpha = [1.0 - src[3]; 4];
 
   if dithered {
-    store_unorm(from_fn(|channel| {
-      mad.fused_mul_add(
-        f32::from(dst[channel]) * (1.0 / 255.0),
-        inverse_alpha,
-        src[channel],
-      )
-    }))
+    store_unorm(mad.fused_mul_add_lanes(unit_pixel(dst), inverse_alpha, src))
   } else {
-    from_fn(|channel| {
-      // The saturating cast clamps, as `store_unorm` notes.
-      mad
-        .fused_mul_add(f32::from(dst[channel]), inverse_alpha, src[channel] * 255.0)
-        .round_ties_even() as u8
-    })
+    // The saturating cast clamps, as `store_unorm` notes.
+    mad
+      .fused_mul_add_lanes(
+        dst.map(f32::from),
+        inverse_alpha,
+        src.map(|channel| channel * 255.0),
+      )
+      .map(|value| value.round_ties_even() as u8)
   }
 }
 
