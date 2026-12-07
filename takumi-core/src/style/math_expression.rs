@@ -2732,15 +2732,12 @@ pub(crate) fn parse_length<'i>(
   }
   .parse(name, input)?;
 
+  // Blink's `CanConsumeCalcValue`, which takes a number as user units in an SVG attribute.
   match node.category() {
     Category::Length | Category::Percent | Category::LengthFunction => {
       Ok(Length::Math(MathExpr::new(node)))
     }
-    Category::Number if mode == ParseMode::SvgAttribute => Ok(Length::Px(
-      node
-        .compute(Lengths::Absolute, &|_| None)
-        .ok_or_else(CssParseError::unexpected_token)? as f32,
-    )),
+    Category::Number if mode == ParseMode::SvgAttribute => Ok(Length::Math(MathExpr::new(node))),
     _ => Err(CssParseError::unexpected_token()),
   }
 }

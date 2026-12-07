@@ -754,8 +754,6 @@ impl NonNegative for Length {
 
 #[cfg(test)]
 mod tests {
-  use std::assert_matches;
-
   use super::*;
   use crate::{geometry::Size, viewport::Viewport};
 
@@ -862,7 +860,29 @@ mod tests {
     assert!(Length::from_css_str("5").is_err());
     assert!(Length::from_css_str("calc(1 + 2)").is_err());
     assert_eq!(svg_attribute_length("5"), Ok(Length::Px(5.0)));
-    assert_eq!(svg_attribute_length("calc(1 + 2)"), Ok(Length::Px(3.0)));
+    assert_eq!(
+      svg_attribute_length("calc(1 + 2)").map(|length| length.to_px(&sizing(), 0.0)),
+      Ok(Length::Px(3.0).to_px(&sizing(), 0.0))
+    );
+  }
+
+  /// Blink's `ConsumeLengthOrPercent` keeps a number's math function in an SVG attribute, so a
+  /// negative one is valid where the range is non-negative and computes to 0. Chrome computes
+  /// `clip-path="circle(calc(-5))"` to `circle(calc(-5px))`.
+  #[test]
+  fn a_negative_number_math_function_in_an_svg_attribute_clamps_to_zero() {
+    let non_negative =
+      |css| Length::from_css_non_negative(&mut Parser::new(css), ParseMode::SvgAttribute);
+
+    assert!(non_negative("-5").is_err());
+    assert_eq!(
+      non_negative("calc(-5)").map(|length| length.to_px(&sizing(), 0.0)),
+      Ok(0.0)
+    );
+    assert_eq!(
+      non_negative("calc(5)").map(|length| length.to_px(&sizing(), 0.0)),
+      Ok(Length::Px(5.0).to_px(&sizing(), 0.0))
+    );
   }
 
   #[test]
@@ -1212,23 +1232,16 @@ mod tests {
   #[test]
   fn parse_calc_supports_constants() {
     // A constant is a number, which is a length only in SVG attribute mode.
-    assert_eq!(
-      svg_attribute_length("calc(pi)").as_ref(),
-      Ok(&Length::Px(std::f32::consts::PI))
-    );
-    assert_eq!(
-      svg_attribute_length("calc(e)").as_ref(),
-      Ok(&Length::Px(std::f32::consts::E))
-    );
+    let user_units =
+      |css| svg_attribute_length(css).map(|length| length.to_px_unclamped(&sizing(), 0.0));
+    let px = |value| Length::Px(value).to_px_unclamped(&sizing(), 0.0);
 
-    let inf = svg_attribute_length("calc(infinity)");
-    assert_matches!(inf, Ok(Length::Px(v)) if v.is_infinite() && v.is_sign_positive());
-
-    let neg_inf = svg_attribute_length("calc(-infinity)");
-    assert_matches!(neg_inf, Ok(Length::Px(v)) if v.is_infinite() && v.is_sign_negative());
-
-    let nan = svg_attribute_length("calc(nan)");
-    assert_matches!(nan, Ok(Length::Px(v)) if v.is_nan());
+    assert_eq!(user_units("calc(pi)"), Ok(px(std::f32::consts::PI)));
+    assert_eq!(user_units("calc(e)"), Ok(px(std::f32::consts::E)));
+    // Blink's `CalculationValue::Evaluate` takes an infinity as the largest float, and NaN as 0.
+    assert_eq!(user_units("calc(infinity)"), Ok(f32::MAX));
+    assert_eq!(user_units("calc(-infinity)"), Ok(f32::MIN));
+    assert_eq!(user_units("calc(nan)"), Ok(0.0));
   }
 
   /// Blink's `IsResolvableLength` keeps a length whose `sign()` reads a percentage for its basis,
