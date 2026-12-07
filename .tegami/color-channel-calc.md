@@ -16,6 +16,20 @@ Colour functions now take math functions in their channels and alpha. Before, an
 }
 ```
 
-A relative colour's channels can use the origin's channel keywords inside the function, such as `r`, `l` or `alpha`. An absolute colour computes its channels in double precision, and a relative colour in single precision. A relative colour that divides by a number can differ from Chrome in the last bit of a channel. `NaN` becomes 0, and an infinite channel clamps to the largest value.
+A relative colour's channels can use the origin's channel keywords inside the function, such as `r`, `l` or `alpha`. An absolute colour computes its channels in double precision, and a relative colour in single precision. A relative colour that divides by a number can differ from Chrome in the last bit of a channel. A channel that computes to `NaN` becomes 0, and an infinite channel computes as in Chrome:
+
+- In `rgb()`, positive infinity becomes 255 and negative infinity becomes 0.
+- An infinite hue becomes `0deg`.
+- The lightness of `lab()`, `lch()`, `oklab()` and `oklch()` clamps to its range.
+- A channel of `color()`, and the other channels of the Lab and LCH functions, stays infinite and serializes as `calc(infinity)`.
+
+```css
+/* rgb(255, 0, 0) */
+color: rgb(calc(infinity) calc(-infinity) calc(NaN));
+/* oklch(0.5 0.1 0) */
+color: oklch(0.5 0.1 calc(infinity * 1deg));
+/* color(srgb calc(infinity) 0 0) */
+color: color(srgb calc(infinity) 0 0);
+```
 
 A `color-mix()` percentage now keeps double precision, so `calc(100% / 3)` mixes the same shares as Chrome.
