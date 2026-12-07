@@ -2316,13 +2316,15 @@ fn collect_theme_widths(rules: &[CssRule]) -> ThemeWidths {
         continue;
       };
 
-      if let Some(width) = width
-        && winners
-          .get(name.as_str())
-          .is_none_or(|winner| precedence >= *winner)
+      if winners
+        .get(name.as_str())
+        .is_none_or(|winner| precedence >= *winner)
       {
         winners.insert(name, precedence);
-        widths.insert(token.to_owned(), width);
+        match width {
+          Some(width) => widths.insert(token.to_owned(), width),
+          None => widths.remove(token),
+        };
       }
     }
   }
@@ -3984,6 +3986,23 @@ mod tests {
     let sheet = parse_stylesheet(":root { --breakpoint-md: 48em; }");
 
     assert_eq!(breakpoint(&sheet, "md"), None);
+  }
+
+  /// A winning value with no width, such as `initial`, drops an earlier width, and a losing one
+  /// leaves the winner's.
+  #[test]
+  fn test_theme_width_without_a_width_restores_the_built_in_one() {
+    let sheet = parse_stylesheet(
+      r#"
+        :root { --breakpoint-md: 30rem; --container-sm: 30rem; --breakpoint-lg: 60rem; }
+        :root { --breakpoint-md: initial; --container-sm: initial; }
+        @layer theme { :root { --breakpoint-lg: initial; } }
+      "#,
+    );
+
+    assert_eq!(breakpoint(&sheet, "md"), None);
+    assert!(!sheet.theme_widths.containers.contains_key("sm"));
+    assert_eq!(breakpoint(&sheet, "lg"), Some(Length::Rem(60.0)));
   }
 
   #[test]
