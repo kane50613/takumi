@@ -1,14 +1,13 @@
 //! Outlines of inline elements: the rects of each element's line fragments and the boxes inside
 //! them, and the right-angle path around their union.
 
+use std::ops::Range;
+
 use rustc_hash::FxHashMap;
 
 use super::{
-  InlineBoxItem, VisualInlineBox,
-  background::fitted_radii,
-  inline_layout_algorithm::LineBoxFragment,
-  items::{DecorationLink, InlineSpans},
-  logical_line_item::LineFragment,
+  InlineBoxItem, VisualInlineBox, background::fitted_radii,
+  inline_layout_algorithm::LineBoxFragment, items::InlineSpans, logical_line_item::LineFragment,
 };
 use crate::{
   context::RenderContext,
@@ -143,30 +142,49 @@ impl InlineOutlineRect {
     content: Point<f32>,
     boxes: &[OutlineBox],
   ) -> Vec<Self> {
-    let box_rects: FxHashMap<(usize, usize), UnitRect> = boxes
+    let box_rects: FxHashMap<(usize, usize), &OutlineBox> = boxes
       .iter()
       .map(|outline_box| {
         (
           (outline_box.line_index, outline_box.child_index),
-          outline_box.rect,
+          outline_box,
         )
       })
       .collect();
-    let mut boxes_by_order: Vec<&OutlineBox> = boxes.iter().collect();
+    let mut fragments: FxHashMap<usize, Vec<(usize, Range<usize>)>> = FxHashMap::default();
 
-    sort_by_key(&mut boxes_by_order, |outline_box| outline_box.span);
+    for (line_index, line) in lines.iter().enumerate() {
+      let children = &line.items.children;
 
-    // The rects of the boxes inside a span, in source order.
+      for (child_index, child) in children.iter().enumerate() {
+        if let Some(LineFragment::InlineBox(fragment)) = &child.layout_result
+          && let Some(link) = spans.decoration_of(fragment.node)
+        {
+          let end = (child_index + child.children_count).min(children.len());
+
+          fragments
+            .entry(link.decoration.id)
+            .or_default()
+            .push((line_index, child_index + 1..end));
+        }
+      }
+    }
+
+    // The rects of the boxes inside a span's fragments, in source order.
     let boxes_inside = |span: usize| {
-      boxes_by_order.iter().filter(move |outline_box| {
-        spans
-          .spans
-          .get(outline_box.span)
-          .and_then(|item| item.chain())
-          .is_some_and(|chain: &DecorationLink<'_>| {
-            chain.ancestors().any(|link| link.decoration.id == span)
-          })
-      })
+      let mut inside: Vec<&OutlineBox> = fragments
+        .get(&span)
+        .into_iter()
+        .flatten()
+        .flat_map(|(line_index, range)| {
+          range
+            .clone()
+            .filter_map(|index| box_rects.get(&(*line_index, index)).copied())
+        })
+        .collect();
+
+      sort_by_key(&mut inside, |outline_box| outline_box.span);
+      inside
     };
     let mut first_fragments: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
     let mut rects: FxHashMap<usize, Vec<Self>> = FxHashMap::default();
@@ -252,14 +270,18 @@ impl InlineOutlineRect {
               let id = nested.decoration.id;
 
               if *first_fragments.entry(id).or_insert((line_index, index)) == (line_index, index) {
-                owned.extend(boxes_inside(id).map(|outline_box| unit_rect(outline_box.rect)));
+                owned.extend(
+                  boxes_inside(id)
+                    .into_iter()
+                    .map(|outline_box| unit_rect(outline_box.rect)),
+                );
               }
             }
             index += item.children_count.max(1);
             continue;
           }
-          if let Some(&box_rect) = box_rects.get(&(line_index, index)) {
-            owned.push(unit_rect(box_rect));
+          if let Some(outline_box) = box_rects.get(&(line_index, index)) {
+            owned.push(unit_rect(outline_box.rect));
           }
           index += 1;
         }
