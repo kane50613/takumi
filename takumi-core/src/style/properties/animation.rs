@@ -9,8 +9,8 @@ use typed_builder::TypedBuilder;
 use crate::style::{
   FromCss, FromCssStr, LinearEasing, MakeComputed, MathExpr, NonNegative, ParseMode, ParseResult,
   SizingContext, ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function,
-  math_expression::ValueRange, next_is_comma, parse_nested_block, parse_time,
-  tw::TailwindPropertyParser, unexpected_token,
+  math_expression::ValueRange, math_functions::clamp_to_f32, next_is_comma, parse_nested_block,
+  parse_time, tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// A CSS `<time>` of an animation.
@@ -38,7 +38,9 @@ impl AnimationTime {
   pub(crate) fn milliseconds(&self, sizing: &SizingContext) -> f32 {
     match self {
       Self::Milliseconds(milliseconds) => *milliseconds,
-      Self::Math(expr) => (expr.compute_canonical(Some(sizing)).unwrap_or(0.0) * 1000.0) as f32,
+      Self::Math(expr) => {
+        clamp_to_f32(expr.compute_canonical(Some(sizing)).unwrap_or(0.0) * 1000.0)
+      }
     }
   }
 }

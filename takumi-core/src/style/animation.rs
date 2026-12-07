@@ -901,6 +901,20 @@ mod tests {
     assert_eq!(paused("-250ms"), 0.25);
   }
 
+  /// A time past the float range saturates rather than turning infinite, so a forwards fill past
+  /// its end holds the last keyframe, as Chromium 158 does with `calc(1e36s)` and `calc(-1e36s)`.
+  #[test]
+  fn a_huge_time_saturates() {
+    let (mut style, stylesheet) = linear_animation("from { opacity: 0 } to { opacity: 1 }");
+    let animation = Rc::make_mut(&mut style.misc1_data);
+
+    animation.animation_duration = AnimationDurations::from_css_str("calc(1e36s)").unwrap();
+    animation.animation_delay = AnimationDurations::from_css_str("calc(-1e36s)").unwrap();
+    animation.animation_fill_mode = AnimationFillModes::from_css_str("forwards").unwrap();
+
+    assert_eq!(animate(style, &stylesheet, 0).svg_data.opacity.0, 1.0);
+  }
+
   /// A step easing takes its lower step on the side the iteration's direction plays away from:
   /// before the start played forwards, after the end played in reverse.
   /// <https://w3.org/TR/web-animations-1/#calculating-the-transformed-progress>
