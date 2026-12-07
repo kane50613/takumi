@@ -269,6 +269,7 @@ fn decode_arbitrary_value(value: &str) -> Cow<'_, str> {
   let bytes = value.as_bytes();
   let mut out = String::with_capacity(value.len());
   let mut stack: Vec<(FnKind, bool)> = Vec::new();
+  let mut quote: Option<u8> = None;
   let mut ident_start = 0;
   let mut index = 0;
   while index < bytes.len() {
@@ -281,6 +282,19 @@ fn decode_arbitrary_value(value: &str) -> Cow<'_, str> {
       let preserved = stack.iter().any(|(kind, _)| matches!(kind, FnKind::Url))
         || matches!(stack.last(), Some((FnKind::VarTheme, true)));
       out.push(if preserved { '_' } else { ' ' });
+      index += 1;
+    } else if let Some(open) = quote {
+      let end = if byte == b'\\' { index + 2 } else { index + 1 };
+      let end = value.ceil_char_boundary(end.min(value.len()));
+      out.push_str(&value[index..end]);
+      if byte == open {
+        quote = None;
+        ident_start = end;
+      }
+      index = end;
+    } else if byte == b'\'' || byte == b'"' {
+      quote = Some(byte);
+      out.push(byte as char);
       index += 1;
     } else if byte == b'(' {
       stack.push((FnKind::from_name(&value[ident_start..index]), true));

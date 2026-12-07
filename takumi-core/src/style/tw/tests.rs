@@ -201,6 +201,10 @@ fn test_decode_arbitrary_value() {
   );
   assert_eq!(decode_arbitrary_value("var(--x,_a_b)"), "var(--x, a b)");
   assert_eq!(decode_arbitrary_value("calc(1_+_2)"), "calc(1 + 2)");
+  assert_eq!(
+    decode_arbitrary_value("&[data-label='url(a_b)']"),
+    "&[data-label='url(a b)']"
+  );
 }
 
 #[test]
@@ -2059,6 +2063,10 @@ fn values_of_one_variant_cascade_as_tailwind_sorts_them() {
   assert_eq!(
     order("not-odd:mt-2 not-only:mt-4"),
     vec![id("not-only:mt-4"), id("not-odd:mt-2")]
+  );
+  assert_eq!(
+    order("min-[1e2px]:mt-4 min-[2e0px]:mt-1"),
+    vec![id("min-[2e0px]:mt-1"), id("min-[1e2px]:mt-4")]
   );
 }
 

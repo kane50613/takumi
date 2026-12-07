@@ -190,14 +190,36 @@ fn compare_breakpoints(a: &str, z: &str, ascending: bool) -> Ordering {
 
 /// JavaScript's `parseFloat`: the number `text` starts with, `NaN` without one.
 fn leading_number(text: &str) -> f64 {
-  let end = text
-    .char_indices()
-    .find(|&(index, character)| {
-      !(character.is_ascii_digit()
-        || character == '.'
-        || (index == 0 && matches!(character, '-' | '+')))
-    })
-    .map_or(text.len(), |(index, _)| index);
+  let bytes = text.as_bytes();
+  let digits = |from: usize| {
+    bytes[from..]
+      .iter()
+      .take_while(|byte| byte.is_ascii_digit())
+      .count()
+  };
+  let mut end = usize::from(matches!(bytes.first(), Some(b'-' | b'+')));
+  let integer = digits(end);
+  end += integer;
+
+  let mut fraction = 0;
+  if bytes.get(end) == Some(&b'.') {
+    fraction = digits(end + 1);
+    if integer > 0 || fraction > 0 {
+      end += 1 + fraction;
+    }
+  }
+
+  if integer == 0 && fraction == 0 {
+    return f64::NAN;
+  }
+
+  if matches!(bytes.get(end), Some(b'e' | b'E')) {
+    let sign = usize::from(matches!(bytes.get(end + 1), Some(b'-' | b'+')));
+    let exponent = digits(end + 1 + sign);
+    if exponent > 0 {
+      end += 1 + sign + exponent;
+    }
+  }
 
   text[..end].parse().unwrap_or(f64::NAN)
 }
