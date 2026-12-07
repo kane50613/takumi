@@ -1042,7 +1042,7 @@ pub(crate) fn draw_background(
           context.style.misc_inherited_data.image_rendering,
           layer.blend_mode,
         );
-      } else {
+      } else if !layers.is_empty() {
         let rounded = FillShape::RoundedRect {
           border: border_radius,
           size: background.size,
