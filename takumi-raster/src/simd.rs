@@ -379,6 +379,11 @@ pub(crate) mod fma {
         timings[0] += (middle - start).as_secs_f64();
         timings[1] += middle.elapsed().as_secs_f64();
         for i in 0..CHUNK {
+          // Which input's payload a NaN carries differs between the two, and no stored pixel keeps one.
+          if baseline[i].is_nan() {
+            assert!(instruction[i].is_nan(), "{} * {} + {}", f[i], m[i], a[i]);
+            continue;
+          }
           assert_eq!(
             baseline[i].to_bits(),
             instruction[i].to_bits(),
