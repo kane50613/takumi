@@ -644,7 +644,8 @@ fn dither(color: &mut Rgba, x: i32, y: i32) {
   const RATE: f32 = 1.0 / 255.0;
 
   let offsets: F = lanes(|lane| {
-    let x = (x + lane as i32) as u32;
+    // A lane past the row's end can pass `i32::MAX`, and its pixel is never stored.
+    let x = (x as u32).wrapping_add(lane as u32);
     let y = y as u32 ^ x;
     let entry =
       (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
