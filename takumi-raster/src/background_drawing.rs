@@ -6,6 +6,8 @@ use crate::{
   pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
   style::FillRule,
 };
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 use smallvec::SmallVec;
 use takumi_core::{
   geometry::{Placement, Point, Rect, Size},
@@ -21,7 +23,7 @@ use crate::resources::image::{ImageSource, SvgRaster};
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
   BilinearAxis, BilinearColumns, BorderProperties, DrawTarget, MaskView, OverlayOptions,
-  PaintSource, RenderContext, Result, RowSource, checked_area, coverage, interpolate,
+  PaintSource, RenderContext, Result, RowScratch, RowSource, checked_area, coverage, interpolate,
   layout::node::resolve_image,
   overlay_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
@@ -105,12 +107,29 @@ impl TileLayer {
   fn dest_mask(&self, size: Size<u32>, offset: Point<f32>) -> Option<Mask> {
     let dest = self.dest?;
     let size = Pixmap::checked_size(size.width, size.height)?;
-    let rect = Rect::from_ltrb(
-      dest.left + offset.x,
-      dest.top + offset.y,
-      dest.right + offset.x,
-      dest.bottom + offset.y,
-    )?;
+    let left = dest.left + offset.x;
+    let top = dest.top + offset.y;
+    let right = dest.right + offset.x;
+    let bottom = dest.bottom + offset.y;
+    let rect = Rect::from_ltrb(left, top, right, bottom)?;
+
+    if left.fract() == 0.0 && top.fract() == 0.0 && right.fract() == 0.0 && bottom.fract() == 0.0 {
+      let w = size.width as i32;
+      let h = size.height as i32;
+      let x0 = (left as i32).clamp(0, w) as usize;
+      let x1 = (right as i32).clamp(0, w) as usize;
+      let y0 = (top as i32).clamp(0, h) as usize;
+      let y1 = (bottom as i32).clamp(0, h) as usize;
+      let mut coverage = vec![0u8; size.width as usize * size.height as usize];
+      if x0 < x1 && y0 < y1 {
+        let stride = size.width as usize;
+        for y in y0..y1 {
+          coverage[y * stride + x0..y * stride + x1].fill(u8::MAX);
+        }
+      }
+      return Mask::from_vec(coverage, size);
+    }
+
     let coverage = coverage::fill_path_aliased(&Path::from_rect(rect), FillRule::NonZero, size);
 
     Mask::from_vec(coverage, size)
@@ -151,11 +170,33 @@ fn rasterize_tile(tile: BackgroundTile) -> Result<BackgroundTile> {
   };
   let mut data = vec![0; len];
   let row_bytes = width as usize * 4;
-
   let rows = tile.rows(width);
 
-  for (y, dst_row) in data.chunks_exact_mut(row_bytes).enumerate() {
-    rows.fill(y as u32, dst_row);
+  #[cfg(feature = "rayon")]
+  if width as usize * height as usize >= 131_072 {
+    const BAND_ROWS: usize = 16;
+    data
+      .par_chunks_mut(row_bytes * BAND_ROWS)
+      .enumerate()
+      .for_each_init(RowScratch::default, |scratch, (band, chunk)| {
+        let base_y = (band * BAND_ROWS) as u32;
+        for (dy, dst_row) in chunk.chunks_exact_mut(row_bytes).enumerate() {
+          rows.fill_with_scratch(base_y + dy as u32, scratch, dst_row);
+        }
+      });
+  } else {
+    let mut scratch = RowScratch::default();
+    for (y, dst_row) in data.chunks_exact_mut(row_bytes).enumerate() {
+      rows.fill_with_scratch(y as u32, &mut scratch, dst_row);
+    }
+  }
+
+  #[cfg(not(feature = "rayon"))]
+  {
+    let mut scratch = RowScratch::default();
+    for (y, dst_row) in data.chunks_exact_mut(row_bytes).enumerate() {
+      rows.fill_with_scratch(y as u32, &mut scratch, dst_row);
+    }
   }
 
   let Some(pixmap) = Pixmap::from_vec(data, size) else {
@@ -230,6 +271,8 @@ pub(crate) fn rasterize_layers(
             pixmap: &mut pixmap,
             combined_mask: mask_view(),
             glyphs: context.cache().glyphs(),
+            clear_dst: false,
+            became_opaque: false,
           },
           &layer.tile,
           OverlayOptions {
@@ -353,15 +396,22 @@ pub(crate) struct BilinearRows<'a> {
 }
 
 impl BilinearRows<'_> {
+  #[cfg(test)]
   pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
+    let mut scratch = RowScratch::default();
+    self.fill_with_scratch(y, &mut scratch, dst);
+  }
+
+  pub(crate) fn fill_with_scratch(&self, y: u32, scratch: &mut RowScratch, dst: &mut [[u8; 4]]) {
     let source_height = self.source.height();
 
-    self.columns.fill(
+    self.columns.fill_with_scratch(
       self.source,
       BilinearAxis::new(
         (y as f32 + 0.5) * source_height as f32 / self.logical_height.max(1) as f32,
         source_height,
       ),
+      scratch,
       dst,
     );
   }
@@ -394,14 +444,20 @@ pub(crate) enum TileRows<'a> {
 }
 
 impl TileRows<'_> {
+  #[cfg(test)]
   pub(crate) fn fill(&self, y: u32, dst: &mut [u8]) {
+    let mut scratch = RowScratch::default();
+    self.fill_with_scratch(y, &mut scratch, dst);
+  }
+
+  pub(crate) fn fill_with_scratch(&self, y: u32, scratch: &mut RowScratch, dst: &mut [u8]) {
     let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(dst);
 
     match self {
       Self::Linear(t) => t.fill_row(0, y, pixels),
       Self::Radial(t) => t.fill_row(0, y, pixels),
       Self::Conic(t) => t.fill_row(0, y, pixels),
-      Self::Source(rows) => rows.fill(y, pixels),
+      Self::Source(rows) => rows.fill_with_scratch(y, scratch, pixels),
     }
   }
 }
@@ -486,17 +542,32 @@ impl BackgroundTile {
     }
 
     let mut cut = Pixmap::new(part.size())?;
-    let rows = self.rows(self.width());
-    let mut row = vec![0; self.width() as usize * 4];
-    let start = part.left as usize * 4;
+    let x_start = part.left as u32;
+    let part_w = part.width() as usize;
 
-    for (y, dst) in cut
-      .data_mut()
-      .chunks_exact_mut(part.width() as usize * 4)
-      .enumerate()
-    {
-      rows.fill(part.top as u32 + y as u32, &mut row);
-      dst.copy_from_slice(&row[start..start + dst.len()]);
+    match self {
+      Self::Linear(t) => {
+        for (y, dst) in cut.pixels_mut().chunks_exact_mut(part_w).enumerate() {
+          t.fill_row(x_start, part.top as u32 + y as u32, dst);
+        }
+      }
+      Self::Radial(t) => {
+        for (y, dst) in cut.pixels_mut().chunks_exact_mut(part_w).enumerate() {
+          t.fill_row(x_start, part.top as u32 + y as u32, dst);
+        }
+      }
+      Self::Conic(t) => {
+        for (y, dst) in cut.pixels_mut().chunks_exact_mut(part_w).enumerate() {
+          t.fill_row(x_start, part.top as u32 + y as u32, dst);
+        }
+      }
+      _ => {
+        let rows = PaintSource::from(self).rows(x_start, part.width());
+        let mut scratch = RowScratch::default();
+        for (y, dst) in cut.pixels_mut().chunks_exact_mut(part_w).enumerate() {
+          rows.fill_with_scratch(part.top as u32 + y as u32, &mut scratch, dst);
+        }
+      }
     }
 
     Some(cut)

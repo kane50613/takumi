@@ -475,32 +475,35 @@ pub(crate) fn blend_premultiplied_pixel_normal(dst: &mut [u8; 4], src: [u8; 4]) 
 }
 
 pub(crate) fn composite_premultiplied_over_span(dst: &mut [[u8; 4]], pixels: &[[u8; 4]]) {
-  for (dst_pixel, src_pixel) in dst.iter_mut().zip(pixels) {
-    let src_a = src_pixel[3];
-    let inv_src_a = u8::MAX - src_a;
-    dst_pixel[0] = src_pixel[0].saturating_add(mul_div_255(dst_pixel[0], inv_src_a));
-    dst_pixel[1] = src_pixel[1].saturating_add(mul_div_255(dst_pixel[1], inv_src_a));
-    dst_pixel[2] = src_pixel[2].saturating_add(mul_div_255(dst_pixel[2], inv_src_a));
-    dst_pixel[3] = src_a.saturating_add(mul_div_255(dst_pixel[3], inv_src_a));
-  }
+  crate::simd::composite_over_row(dst, pixels);
 }
 
 pub(crate) fn blend_repeated_premultiplied_pixel(dst: &mut [[u8; 4]], pixel: [u8; 4]) {
-  for dst_pixel in dst {
-    blend_premultiplied_pixel_normal(dst_pixel, pixel);
-  }
+  crate::simd::blend_repeated_premultiplied(dst, pixel);
 }
 
 pub(crate) fn composite_repeated_premultiplied_pixel_normal(dst: &mut [[u8; 4]], pixel: [u8; 4]) {
-  let alpha = pixel[3];
-  if alpha == 0 {
+  crate::simd::blend_repeated_premultiplied(dst, pixel);
+}
+
+/// Blends `src` onto `dst` under a non-normal `mode`, hoisting `mode` dispatch outside the row.
+#[inline(never)]
+pub(crate) fn blend_premultiplied_row_slow(dst: &mut [[u8; 4]], src: &[[u8; 4]], mode: BlendMode) {
+  if mode == BlendMode::PlusLighter {
+    for (dst_pixel, &src_pixel) in dst.iter_mut().zip(src) {
+      if src_pixel[3] != 0 {
+        for (channel, source) in dst_pixel.iter_mut().zip(src_pixel) {
+          *channel = channel.saturating_add(source);
+        }
+      }
+    }
     return;
   }
 
-  if alpha == u8::MAX {
-    dst.fill(pixel);
-  } else {
-    blend_repeated_premultiplied_pixel(dst, pixel);
+  for (dst_pixel, &src_pixel) in dst.iter_mut().zip(src) {
+    if src_pixel[3] != 0 {
+      blend_premultiplied_pixel_slow(dst_pixel, src_pixel, mode);
+    }
   }
 }
 

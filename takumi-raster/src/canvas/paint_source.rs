@@ -1,4 +1,4 @@
-use std::{array, cell::RefCell};
+use std::array;
 
 use crate::pixmap::{Pixmap, PixmapRef};
 
@@ -150,14 +150,15 @@ pub(crate) enum RowSource<'a> {
 }
 
 impl RowSource<'_> {
-  /// Fills `dst` with source row `y`, one pixel per destination column.
-  pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
+  /// Fills `dst` with source row `y` using caller-owned scratch buffers so worker threads can
+  /// sample independent bands in parallel without contention.
+  pub(crate) fn fill_with_scratch(&self, y: u32, scratch: &mut RowScratch, dst: &mut [[u8; 4]]) {
     match self {
       Self::Copy { source, x_start } => {
         let start = y as usize * source.width() as usize + *x_start as usize;
         dst.copy_from_slice(&source.pixels()[start..start + dst.len()]);
       }
-      Self::Bilinear(rows) => rows.fill(y, dst),
+      Self::Bilinear(rows) => rows.fill_with_scratch(y, scratch, dst),
       Self::Constant(color) => dst.fill(*color),
       Self::Sampled { source, x_start } => {
         for (i, pixel) in dst.iter_mut().enumerate() {
@@ -229,7 +230,13 @@ pub(crate) struct BilinearRow<'p> {
 /// [`BilinearAxis::mix`].
 pub(crate) struct BilinearColumns {
   columns: Vec<BilinearAxis>,
-  lerped: RefCell<LerpedRows>,
+  all_lowp: bool,
+}
+
+/// Reusable per-thread scratch storage for [`BilinearColumns`] and [`ScaledRows`].
+#[derive(Default)]
+pub(crate) struct RowScratch {
+  lerped: LerpedRows,
 }
 
 /// The last two source rows lerped across the columns by [`BilinearAxis::lerp_x`], each by its
@@ -239,15 +246,26 @@ struct LerpedRows([(Option<usize>, Vec<[u16; 4]>); 2]);
 
 impl BilinearColumns {
   pub(crate) fn new(columns: Vec<BilinearAxis>) -> Self {
-    Self {
-      columns,
-      lerped: RefCell::default(),
-    }
+    let all_lowp = columns.iter().all(|column| column.lowp);
+    Self { columns, all_lowp }
   }
 
   /// [`BilinearAxis::mix`] of each column at source rows `row` into `out`.
+  #[cfg(test)]
   pub(crate) fn fill(&self, source: PixmapRef<'_>, row: BilinearAxis, out: &mut [[u8; 4]]) {
-    if !(row.lowp && self.columns.iter().all(|column| column.lowp)) {
+    let mut scratch = RowScratch::default();
+    self.fill_with_scratch(source, row, &mut scratch, out);
+  }
+
+  /// [`BilinearAxis::mix`] of each column at source rows `row` into `out`, reusing `scratch`.
+  pub(crate) fn fill_with_scratch(
+    &self,
+    source: PixmapRef<'_>,
+    row: BilinearAxis,
+    scratch: &mut RowScratch,
+    out: &mut [[u8; 4]],
+  ) {
+    if !(row.lowp && self.all_lowp) {
       let rows = row.rows(source);
 
       for (out, column) in out.iter_mut().zip(&self.columns) {
@@ -256,14 +274,158 @@ impl BilinearColumns {
       return;
     }
 
-    let mut lerped = self.lerped.borrow_mut();
+    let lerped = &mut scratch.lerped;
     let top = lerped.slot(source, &self.columns, row.floor, row.ceil);
-    let bottom = lerped.slot(source, &self.columns, row.ceil, row.floor);
+    let bottom = if row.ceil == row.floor {
+      top
+    } else {
+      lerped.slot(source, &self.columns, row.ceil, row.floor)
+    };
     let [top, bottom] = [top, bottom].map(|slot| &lerped.0[slot].1);
 
-    for ((out, top), bottom) in out.iter_mut().zip(top).zip(bottom) {
-      *out = array::from_fn(|channel| row.lerp_y(top[channel], bottom[channel]));
+    bilinear_vertical_lerp_q15(top, bottom, row, out);
+  }
+}
+
+/// Bit-exact Q15 vertical lerp over horizontally lerped `[u16; 4]` rows, matching
+/// [`BilinearAxis::lerp_y`].
+fn bilinear_vertical_lerp_q15(
+  top: &[[u16; 4]],
+  bottom: &[[u16; 4]],
+  row: BilinearAxis,
+  out: &mut [[u8; 4]],
+) {
+  let len = out.len().min(top.len()).min(bottom.len());
+  #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+  let i = {
+    let mut i = 0;
+    // SAFETY: NEON is baseline on aarch64. `top` and `bottom` hold `lerp_x` values in `[0, 32640]`,
+    // so `bottom - top` lies in `[-32640, 32640]` (never `i16::MIN`) and `vqrdmulhq_s16` matches
+    // `scaled_mult(offset, width)` bit-for-bit without saturation.
+    unsafe {
+      use std::arch::aarch64::{
+        vaddq_u16, vcombine_u8, vdupq_n_s16, vld1q_u16, vqrdmulhq_s16, vreinterpretq_s16_u16,
+        vreinterpretq_u16_s16, vrshrn_n_u16, vst1_u8, vst1q_u8, vsubq_s16,
+      };
+      let voffset = vdupq_n_s16(row.offset);
+      let top_ptr = top.as_ptr().cast::<u16>();
+      let bot_ptr = bottom.as_ptr().cast::<u16>();
+      let out_ptr = out.as_mut_ptr().cast::<u8>();
+
+      while i + 4 <= len {
+        let t0 = vld1q_u16(top_ptr.add(i * 4));
+        let b0 = vld1q_u16(bot_ptr.add(i * 4));
+        let w0 = vsubq_s16(vreinterpretq_s16_u16(b0), vreinterpretq_s16_u16(t0));
+        let s0 = vqrdmulhq_s16(voffset, w0);
+        let r0 = vrshrn_n_u16::<8>(vaddq_u16(vaddq_u16(b0, t0), vreinterpretq_u16_s16(s0)));
+
+        let t1 = vld1q_u16(top_ptr.add((i + 2) * 4));
+        let b1 = vld1q_u16(bot_ptr.add((i + 2) * 4));
+        let w1 = vsubq_s16(vreinterpretq_s16_u16(b1), vreinterpretq_s16_u16(t1));
+        let s1 = vqrdmulhq_s16(voffset, w1);
+        let r1 = vrshrn_n_u16::<8>(vaddq_u16(vaddq_u16(b1, t1), vreinterpretq_u16_s16(s1)));
+
+        vst1q_u8(out_ptr.add(i * 4), vcombine_u8(r0, r1));
+        i += 4;
+      }
+
+      while i + 2 <= len {
+        let t0 = vld1q_u16(top_ptr.add(i * 4));
+        let b0 = vld1q_u16(bot_ptr.add(i * 4));
+        let w0 = vsubq_s16(vreinterpretq_s16_u16(b0), vreinterpretq_s16_u16(t0));
+        let s0 = vqrdmulhq_s16(voffset, w0);
+        let r0 = vrshrn_n_u16::<8>(vaddq_u16(vaddq_u16(b0, t0), vreinterpretq_u16_s16(s0)));
+
+        vst1_u8(out_ptr.add(i * 4), r0);
+        i += 2;
+      }
     }
+    i
+  };
+  #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+  let i = 0;
+
+  for ((dst, top), bottom) in out[i..len]
+    .iter_mut()
+    .zip(&top[i..len])
+    .zip(&bottom[i..len])
+  {
+    *dst = array::from_fn(|channel| row.lerp_y(top[channel], bottom[channel]));
+  }
+}
+
+/// Bit-exact Q15 vertical lerp over whole-pixel-aligned `[u8; 4]` source rows (`lerp_x` at an
+/// exact texel centre equals `u16::from(channel) << 7`).
+fn shift_vertical_lerp_q15(
+  top: &[[u8; 4]],
+  bottom: &[[u8; 4]],
+  row: BilinearAxis,
+  out: &mut [[u8; 4]],
+) {
+  let len = out.len().min(top.len()).min(bottom.len());
+  #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+  let i = {
+    let mut i = 0;
+    // SAFETY: NEON is baseline on aarch64. `vshll_n_u8::<7>` maps `[0, 255]` to `[0, 32640]`,
+    // matching `lerp_x` on a texel centre, so `vqrdmulhq_s16` matches `scaled_mult` bit-for-bit.
+    unsafe {
+      use std::arch::aarch64::{
+        vaddq_u16, vcombine_u8, vdupq_n_s16, vget_high_u8, vget_low_u8, vld1_u8, vld1q_u8,
+        vqrdmulhq_s16, vreinterpretq_s16_u16, vreinterpretq_u16_s16, vrshrn_n_u16, vshll_n_u8,
+        vst1_u8, vst1q_u8, vsubq_s16,
+      };
+      let voffset = vdupq_n_s16(row.offset);
+      let top_ptr = top.as_ptr().cast::<u8>();
+      let bot_ptr = bottom.as_ptr().cast::<u8>();
+      let out_ptr = out.as_mut_ptr().cast::<u8>();
+
+      while i + 4 <= len {
+        let tv = vld1q_u8(top_ptr.add(i * 4));
+        let bv = vld1q_u8(bot_ptr.add(i * 4));
+
+        let t0 = vshll_n_u8::<7>(vget_low_u8(tv));
+        let b0 = vshll_n_u8::<7>(vget_low_u8(bv));
+        let w0 = vsubq_s16(vreinterpretq_s16_u16(b0), vreinterpretq_s16_u16(t0));
+        let s0 = vqrdmulhq_s16(voffset, w0);
+        let r0 = vrshrn_n_u16::<8>(vaddq_u16(vaddq_u16(b0, t0), vreinterpretq_u16_s16(s0)));
+
+        let t1 = vshll_n_u8::<7>(vget_high_u8(tv));
+        let b1 = vshll_n_u8::<7>(vget_high_u8(bv));
+        let w1 = vsubq_s16(vreinterpretq_s16_u16(b1), vreinterpretq_s16_u16(t1));
+        let s1 = vqrdmulhq_s16(voffset, w1);
+        let r1 = vrshrn_n_u16::<8>(vaddq_u16(vaddq_u16(b1, t1), vreinterpretq_u16_s16(s1)));
+
+        vst1q_u8(out_ptr.add(i * 4), vcombine_u8(r0, r1));
+        i += 4;
+      }
+
+      while i + 2 <= len {
+        let t0 = vshll_n_u8::<7>(vld1_u8(top_ptr.add(i * 4)));
+        let b0 = vshll_n_u8::<7>(vld1_u8(bot_ptr.add(i * 4)));
+        let w0 = vsubq_s16(vreinterpretq_s16_u16(b0), vreinterpretq_s16_u16(t0));
+        let s0 = vqrdmulhq_s16(voffset, w0);
+        let r0 = vrshrn_n_u16::<8>(vaddq_u16(vaddq_u16(b0, t0), vreinterpretq_u16_s16(s0)));
+
+        vst1_u8(out_ptr.add(i * 4), r0);
+        i += 2;
+      }
+    }
+    i
+  };
+  #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+  let i = 0;
+
+  for ((dst, top), bottom) in out[i..len]
+    .iter_mut()
+    .zip(&top[i..len])
+    .zip(&bottom[i..len])
+  {
+    *dst = array::from_fn(|channel| {
+      row.lerp_y(
+        u16::from(top[channel]) << 7,
+        u16::from(bottom[channel]) << 7,
+      )
+    });
   }
 }
 
@@ -511,7 +673,13 @@ impl<'a> ScaledRows<'a> {
     })
   }
 
+  #[cfg(test)]
   pub(crate) fn fill(&self, y: f32, out: &mut [[u8; 4]]) {
+    let mut scratch = RowScratch::default();
+    self.fill_with_scratch(y, &mut scratch, out);
+  }
+
+  pub(crate) fn fill_with_scratch(&self, y: f32, scratch: &mut RowScratch, out: &mut [[u8; 4]]) {
     let (_, sample_y) = self.transform.transform_point(self.x_start, y);
 
     match &self.columns {
@@ -525,6 +693,13 @@ impl<'a> ScaledRows<'a> {
           return;
         }
 
+        if row.lowp && start.saturating_add(out.len()) <= i16::MAX as usize {
+          let top = &source[row.floor * stride + start..][..out.len()];
+          let bottom = &source[row.ceil * stride + start..][..out.len()];
+          shift_vertical_lerp_q15(top, bottom, row, out);
+          return;
+        }
+
         let rows = row.rows(self.source);
 
         for (index, dst) in out.iter_mut().enumerate() {
@@ -532,9 +707,10 @@ impl<'a> ScaledRows<'a> {
         }
       }
       ScaledColumns::Bilinear(columns) => {
-        columns.fill(
+        columns.fill_with_scratch(
           self.source,
           BilinearAxis::new(sample_y, self.source.height()),
+          scratch,
           out,
         );
       }
@@ -608,7 +784,8 @@ mod tests {
   use takumi_core::geometry::Size;
 
   use super::{
-    BilinearAxis, BilinearColumns, ScaledColumns, ScaledRows, interpolate, interpolate_bilinear,
+    BilinearAxis, BilinearColumns, ScaledColumns, ScaledRows, bilinear_vertical_lerp_q15,
+    interpolate, interpolate_bilinear, shift_vertical_lerp_q15,
   };
   use crate::style::{Affine, ImageScalingAlgorithm};
 
@@ -781,6 +958,124 @@ mod tests {
         column.mix_taps(row, [texel, [255; 4], texel, [255; 4]]),
         texel
       );
+    }
+  }
+
+  #[test]
+  fn q15_vertical_lerp_matches_scalar_exhaustively() {
+    let edge_vals: [u16; 9] = [0, 1, 127, 128, 129, 16320, 32512, 32639, 32640];
+    let mut top_edges = Vec::new();
+    let mut bot_edges = Vec::new();
+    for &t in &edge_vals {
+      for &b in &edge_vals {
+        top_edges.push([t, b, t / 2, 32640 - b]);
+        bot_edges.push([b, t, 32640 - t, b / 2]);
+      }
+    }
+    let mut out = vec![[0u8; 4]; top_edges.len()];
+
+    for offset in i16::MIN..=i16::MAX {
+      let row = BilinearAxis {
+        floor: 0,
+        ceil: 1,
+        offset,
+        fraction: 0.0,
+        lowp: true,
+      };
+      bilinear_vertical_lerp_q15(&top_edges, &bot_edges, row, &mut out);
+      for ((&got, &t), &b) in out.iter().zip(&top_edges).zip(&bot_edges) {
+        let expected = std::array::from_fn(|c| row.lerp_y(t[c], b[c]));
+        assert_eq!(
+          got, expected,
+          "bilinear_vertical_lerp_q15 mismatch at offset={offset} top={t:?} bot={b:?}"
+        );
+      }
+    }
+
+    let boundary_offsets = [
+      i16::MIN,
+      i16::MIN + 1,
+      -16384,
+      -1,
+      0,
+      1,
+      16384,
+      i16::MAX - 1,
+      i16::MAX,
+    ];
+    for len in 0..=19 {
+      let top_u16: Vec<[u16; 4]> = (0..len)
+        .map(|i| {
+          let a = ((i * 53 + 7) & 0xff) as u8;
+          let b = ((i * 97 + 19) & 0xff) as u8;
+          let col = BilinearAxis {
+            floor: 0,
+            ceil: 1,
+            offset: boundary_offsets[i % boundary_offsets.len()],
+            fraction: 0.0,
+            lowp: true,
+          };
+          col.lerp_x([a, 255 - a, a / 2, 255], [b, 255 - b, b / 2, a])
+        })
+        .collect();
+      let bot_u16: Vec<[u16; 4]> = (0..len)
+        .map(|i| {
+          let a = ((i * 71 + 31) & 0xff) as u8;
+          let b = ((i * 13 + 211) & 0xff) as u8;
+          let col = BilinearAxis {
+            floor: 0,
+            ceil: 1,
+            offset: boundary_offsets[(i + 3) % boundary_offsets.len()],
+            fraction: 0.0,
+            lowp: true,
+          };
+          col.lerp_x([a, b, 255 - a, b], [255 - b, a, b, 255 - a])
+        })
+        .collect();
+      let top_u8: Vec<[u8; 4]> = (0..len)
+        .map(|i| {
+          [
+            ((i * 37) & 0xff) as u8,
+            ((i * 83 + 11) & 0xff) as u8,
+            ((i * 193 + 5) & 0xff) as u8,
+            255u8.wrapping_sub((i * 17) as u8),
+          ]
+        })
+        .collect();
+      let bot_u8: Vec<[u8; 4]> = (0..len)
+        .map(|i| {
+          [
+            255u8.wrapping_sub((i * 41) as u8),
+            ((i * 29 + 127) & 0xff) as u8,
+            ((i * 67 + 200) & 0xff) as u8,
+            ((i * 131 + 3) & 0xff) as u8,
+          ]
+        })
+        .collect();
+
+      let mut got_bilin = vec![[0u8; 4]; len];
+      let mut got_shift = vec![[0u8; 4]; len];
+      for &offset in &boundary_offsets {
+        let row = BilinearAxis {
+          floor: 0,
+          ceil: 1,
+          offset,
+          fraction: 0.0,
+          lowp: true,
+        };
+        bilinear_vertical_lerp_q15(&top_u16, &bot_u16, row, &mut got_bilin);
+        for ((&got, &t), &b) in got_bilin.iter().zip(&top_u16).zip(&bot_u16) {
+          let expected = std::array::from_fn(|c| row.lerp_y(t[c], b[c]));
+          assert_eq!(got, expected, "len={len} offset={offset}");
+        }
+
+        shift_vertical_lerp_q15(&top_u8, &bot_u8, row, &mut got_shift);
+        for (idx, ((&got, &t), &b)) in got_shift.iter().zip(&top_u8).zip(&bot_u8).enumerate() {
+          let col = BilinearAxis::new(idx as f32 + 0.5, (len.max(1) + 1) as u32);
+          let expected = col.mix_taps(row, [t, [0; 4], b, [0; 4]]);
+          assert_eq!(got, expected, "shift len={len} idx={idx} offset={offset}");
+        }
+      }
     }
   }
 }

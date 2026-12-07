@@ -13,11 +13,12 @@ use takumi_core::{
 };
 use xxhash_rust::xxh3::Xxh3;
 
+use super::MASK_RUN;
 use crate::{
   BorderProperties, Canvas, Placement, RenderContext, Result, Style, background_image_layers,
   checked_area, coverage, draw_border_box_layers,
   matrix::{map_rect, resolution_scale},
-  mul_div_255, placement_overlap,
+  placement_overlap, simd,
   style::Affine,
 };
 
@@ -168,7 +169,9 @@ impl NodeMask {
     };
     let layer = canvas.begin_effect_subcanvas(placement)?;
     let painted = draw_border_box_layers(&mask, layers, border, false, context, canvas);
-    let alpha = alpha_mask(canvas.take_subcanvas(layer).data());
+    let subcanvas = canvas.take_subcanvas(layer);
+    let alpha = alpha_mask(subcanvas.data());
+    canvas.recycle_offscreen(subcanvas);
 
     painted?;
 
@@ -271,13 +274,7 @@ pub(crate) fn intersect_alpha_masks(
     let lhs_row = &lhs[lhs_row_start..lhs_row_start + width];
     let rhs_row = &rhs[rhs_row_start..rhs_row_start + width];
 
-    if lhs_row.iter().all(|&alpha| alpha == 0) || rhs_row.iter().all(|&alpha| alpha == 0) {
-      continue;
-    }
-
-    for index in 0..width {
-      mask_row[index] = mul_div_255(lhs_row[index], rhs_row[index]);
-    }
+    simd::intersect_bytes_into(mask_row, lhs_row, rhs_row);
   }
 
   Some(CoverageMask {
@@ -324,13 +321,10 @@ pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Optio
       let union_start = overlap.lhs_origin + row_index * overlap.lhs_stride;
       let mask_start = overlap.rhs_origin + row_index * overlap.rhs_stride;
 
-      for (covered, &alpha) in union[union_start..union_start + width]
-        .iter_mut()
-        .zip(&mask.alpha[mask_start..mask_start + width])
-      {
-        *covered =
-          (u16::from(*covered) + u16::from(alpha) - u16::from(mul_div_255(*covered, alpha))) as u8;
-      }
+      simd::union_bytes(
+        &mut union[union_start..union_start + width],
+        &mask.alpha[mask_start..mask_start + width],
+      );
     }
   }
 
@@ -357,13 +351,7 @@ pub(crate) fn attenuate_alpha_by_mask(
     let dst_row = &mut dst[dst_row_start..dst_row_start + width];
     let mask_row = &mask[mask_row_start..mask_row_start + width];
 
-    if mask_row.iter().all(|&alpha| alpha == 0) {
-      continue;
-    }
-
-    for (alpha, &mask_alpha) in dst_row.iter_mut().zip(mask_row) {
-      *alpha = mul_div_255(*alpha, 255 - mask_alpha);
-    }
+    simd::attenuate_bytes(dst_row, mask_row);
   }
 }
 
@@ -379,12 +367,9 @@ fn transformed_placement(size: Size<f32>, transform: Affine) -> Option<Placement
 
 /// The alpha channel of RGBA `pixels`, as an 8-bit mask.
 pub(crate) fn alpha_mask(pixels: &[u8]) -> Vec<u8> {
-  pixels
-    .as_chunks::<4>()
-    .0
-    .iter()
-    .map(|pixel| pixel[3])
-    .collect()
+  let mut out = vec![0u8; pixels.len() / 4];
+  simd::extract_alpha_channel(pixels, &mut out);
+  out
 }
 
 /// `cull` rejects a mask outside it and cuts an oversized one to it with a halo, as Blink's
@@ -695,6 +680,26 @@ impl<'a> MaskRow<'a> {
       &self.data[self.row_offset + start as usize..self.row_offset + end as usize],
     )
   }
+
+  /// Like [`Self::covered`], with leading and trailing [`MASK_RUN`]-aligned zero runs trimmed off.
+  #[inline(always)]
+  pub(crate) fn trimmed_covered(&self, len: usize) -> (usize, &'a [u8]) {
+    let (first, alphas) = self.covered(len);
+    let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
+    let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
+    let leading = runs.iter().take_while(is_clear).count();
+    let start = leading * MASK_RUN;
+    let end = if tail.iter().any(|&alpha| alpha != 0) {
+      alphas.len()
+    } else {
+      (runs.len() - runs[leading..].iter().rev().take_while(is_clear).count()) * MASK_RUN
+    };
+    if start >= end {
+      (0, &[])
+    } else {
+      (first + start, &alphas[start..end])
+    }
+  }
 }
 
 #[cfg(test)]
@@ -706,7 +711,7 @@ mod tests {
     style::{Angle, LineCap, Sides, SpacePair},
   };
 
-  use crate::{int_rect::IntRect, style::FillRule};
+  use crate::{int_rect::IntRect, mul_div_255, style::FillRule};
 
   use super::*;
 
