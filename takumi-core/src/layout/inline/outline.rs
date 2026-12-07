@@ -513,11 +513,7 @@ impl InlineOutlineOwner {
             // Blink paints an element's outline from its first fragment.
             order: OutlineOrder::new(item.line as usize, item.index as usize, item.count as usize),
             radius: Sides::default(),
-            rounded: decoration
-              .radius
-              .0
-              .iter()
-              .any(|corner| !(corner.x.is_zero() && corner.y.is_zero())),
+            rounded: decoration.radius.0.iter().any(|corner| !corner.x.is_zero()),
             fragments: Vec::new(),
           }
         })
