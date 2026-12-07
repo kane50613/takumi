@@ -6,6 +6,7 @@ use crate::pixmap::{Pixmap, PixmapRef};
 
 use crate::{
   BackgroundTile, BilinearRows, BoxRows, ColorTile, SampledBitmapView,
+  canvas::within_pixmap_pixel_budget,
   style::{Affine, ImageScalingAlgorithm},
 };
 
@@ -218,10 +219,16 @@ impl<'a> PaddedTile<'a> {
     }
   }
 
-  /// The padded pixels, none where they are too many for a pixmap.
+  /// The padded pixels, none where they are past the pixmap budget.
   pub(crate) fn to_pixmap(self) -> Option<Pixmap> {
     let width = self.width();
-    let mut padded = Pixmap::new(Size::new(width, self.height()))?;
+    let size = Size::new(width, self.height());
+
+    if !within_pixmap_pixel_budget(size) {
+      return None;
+    }
+
+    let mut padded = Pixmap::new(size)?;
 
     for (index, pixel) in padded.pixels_mut().iter_mut().enumerate() {
       *pixel = self.get_pixel(index as u32 % width, index as u32 / width);
