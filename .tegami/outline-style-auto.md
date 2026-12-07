@@ -20,6 +20,15 @@ packages:
 
 #### Migration
 
+`auto` drew no line as a width, so `0` replaces it.
+
+```diff
+- border-width: auto;
+- outline-width: auto;
++ border-width: 0;
++ outline-width: 0;
+```
+
 `outline-style` now holds an `OutlineStyle` instead of a `BorderStyle`, and `BoxPainter::outline` returns a `BoxOutline`.
 
 ```diff
