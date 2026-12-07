@@ -10,7 +10,7 @@ use super::{
   SamplingOptions, composite,
   composite::PixelSampler,
   mask::{MaskRow, render_cached_mask},
-  paint_source::{RowSource, ScaledRows},
+  paint_source::{RowScratch, RowSource, ScaledRows},
 };
 use crate::{
   Placement,
@@ -20,6 +20,8 @@ use crate::{
   },
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 
 /// The clipped canvas region an overlay writes, with the overlay's top-left.
 #[derive(Clone, Copy)]
@@ -158,14 +160,14 @@ fn blit_sampled_paint_source_translation(
     (bounds.x_min - bounds.offset_x) as f32 + 0.5,
     (bounds.x_max - bounds.x_min) as usize,
   ) {
-    blit_rows(
+    blit_rows_sync(
       pixels,
       canvas_width,
       bounds,
       mode,
       combined_mask,
-      |src_y, _, row| {
-        rows.fill(src_y as f32 + 0.5, row);
+      |src_y, _, scratch, row| {
+        rows.fill_with_scratch(src_y as f32 + 0.5, scratch, row);
       },
     );
 
@@ -191,6 +193,82 @@ fn blit_sampled_paint_source_translation(
     },
     |_, _| u8::MAX,
   );
+}
+
+/// Blends `bounds` row by row in parallel when large enough, giving each worker thread its own
+/// [`RowScratch`] and row buffer.
+fn blit_rows_sync(
+  pixels: &mut [[u8; 4]],
+  canvas_width: u32,
+  bounds: OverlayBounds,
+  mode: BlendMode,
+  combined_mask: Option<MaskView<'_>>,
+  fill: impl Fn(u32, Range<usize>, &mut RowScratch, &mut [[u8; 4]]) + Sync,
+) {
+  let row_len = (bounds.x_max - bounds.x_min).max(0) as usize;
+  let height = (bounds.y_max - bounds.y_min).max(0) as usize;
+  if row_len == 0 || height == 0 {
+    return;
+  }
+
+  let blit_one =
+    |dest_y: i32, dst_row: &mut [[u8; 4]], scratch: &mut RowScratch, row: &mut [[u8; 4]]| {
+      let mask_row = combined_mask.map(|view| view.row(dest_y, bounds.x_min));
+      if mask_row.is_some_and(|row| row.is_empty()) {
+        return;
+      }
+
+      let trimmed = mask_row.map(|mask_row| mask_row.trimmed_covered(row.len()));
+      let span = trimmed.map_or(0..row.len(), |(first, alphas)| first..first + alphas.len());
+      if span.is_empty() {
+        return;
+      }
+
+      fill((dest_y - bounds.offset_y) as u32, span, scratch, row);
+
+      let dst = &mut dst_row[bounds.x_min as usize..bounds.x_min as usize + row.len()];
+      let Some((first, alphas)) = trimmed else {
+        blend_row(dst, row, mode);
+        return;
+      };
+      blend_row_masked(
+        &mut dst[first..first + alphas.len()],
+        &row[first..first + alphas.len()],
+        alphas,
+        mode,
+      );
+    };
+
+  let cw = canvas_width as usize;
+  let y_start = bounds.y_min as usize;
+  let y_end = bounds.y_max as usize;
+
+  #[cfg(feature = "rayon")]
+  if row_len * height >= 131_072 && height >= 16 {
+    const BAND_ROWS: usize = 16;
+    pixels[y_start * cw..y_end * cw]
+      .par_chunks_mut(BAND_ROWS * cw)
+      .enumerate()
+      .for_each_init(
+        || (RowScratch::default(), vec![[0u8; 4]; row_len]),
+        |(scratch, row), (band, chunk)| {
+          let band_y = bounds.y_min + (band * BAND_ROWS) as i32;
+          for (dy, dst_row) in chunk.chunks_exact_mut(cw).enumerate() {
+            blit_one(band_y + dy as i32, dst_row, scratch, row);
+          }
+        },
+      );
+    return;
+  }
+
+  let mut scratch = RowScratch::default();
+  let mut row = vec![[0u8; 4]; row_len];
+  for (dy, dst_row) in pixels[y_start * cw..y_end * cw]
+    .chunks_exact_mut(cw)
+    .enumerate()
+  {
+    blit_one(bounds.y_min + dy as i32, dst_row, &mut scratch, &mut row);
+  }
 }
 
 /// Blends `bounds` row by row; `fill` produces each source-local row, premultiplied.
@@ -369,13 +447,13 @@ pub(crate) fn blit_paint_source_translation(
         );
       }
     }
-    rows => blit_rows(
+    rows => blit_rows_sync(
       pixels,
       canvas_width,
       bounds,
       mode,
       combined_mask,
-      |src_y, _, row| rows.fill(src_y, row),
+      |src_y, _, scratch, row| rows.fill_with_scratch(src_y, scratch, row),
     ),
   }
 }
@@ -508,6 +586,18 @@ pub(crate) fn overlay_image<'a, I: Into<PaintSource<'a>>>(
   };
 
   if let Some(offset) = options.whole_pixel_translation() {
+    let canvas_size = Size::new(target.pixmap.width(), target.pixmap.height());
+    let opaque_cover = options.mode == BlendMode::Normal
+      && target.combined_mask.is_none()
+      && image
+        .premultiplied_constant()
+        .is_some_and(|color| color[3] == u8::MAX)
+      && OverlayBounds::new(canvas_size, offset, content_size).is_some_and(|b| {
+        b.x_min == 0
+          && b.y_min == 0
+          && b.x_max == canvas_size.width as i32
+          && b.y_max == canvas_size.height as i32
+      });
     blit_paint_source_translation(
       target.pixmap,
       image,
@@ -515,6 +605,9 @@ pub(crate) fn overlay_image<'a, I: Into<PaintSource<'a>>>(
       options.mode,
       target.combined_mask,
     );
+    if opaque_cover {
+      target.became_opaque = true;
+    }
     return;
   }
 

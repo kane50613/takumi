@@ -26,6 +26,7 @@ impl Simd {
   }
 
   /// Hands `edit` every run of mixed alpha, then the tail shorter than a run.
+  #[cfg(any(not(all(target_arch = "aarch64", target_endian = "little")), test))]
   pub(crate) fn edit_mixed_alpha_runs(self, pixels: &mut [u8], edit: impl FnMut(&mut [[u8; 4]])) {
     match self {
       Self::Baseline => edit_runs_unless(pixels, edit, baseline::alpha_is_uniform),
@@ -33,12 +34,33 @@ impl Simd {
       Self::Avx2(avx2) => avx2.edit_mixed_alpha_runs(pixels, edit),
     }
   }
+
+  /// Undoes premultiplication in place, skipping runs whose alpha is uniform.
+  pub(crate) fn demultiply_rgba_in_place(self, pixels: &mut [u8]) {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+      let _ = self;
+      neon::demultiply_rgba_in_place(pixels);
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+    {
+      self.edit_mixed_alpha_runs(pixels, |pixels| {
+        pixels
+          .iter_mut()
+          .for_each(takumi_core::resources::image_buffer::demultiply_pixel);
+      });
+    }
+  }
 }
 
 /// Four gradient projections to LUT indices; `axis_length` and `scale` are finite and
 /// non-negative and the scaled index stays below 2^31, which every gradient LUT satisfies.
-pub(crate) use baseline::linear_lut_indices;
+pub(crate) use baseline::{
+  attenuate_bytes, extract_alpha_channel, intersect_bytes, intersect_bytes_into,
+  linear_lut_indices, scale_pixels_by_alphas, union_bytes,
+};
 
+#[cfg(any(not(all(target_arch = "aarch64", target_endian = "little")), test))]
 #[inline(always)]
 fn edit_runs_unless(
   pixels: &mut [u8],
@@ -76,6 +98,8 @@ use sse2 as baseline;
   reason = "the reference every SIMD backend is tested against"
 )]
 pub(crate) mod scalar {
+  use crate::{blend::scale_premultiplied_pixel, mul_div_255};
+
   use super::PixelRun;
 
   /// True when every pixel's alpha is 255, or every pixel's alpha is 0.
@@ -109,14 +133,90 @@ pub(crate) mod scalar {
   ) -> [u32; 4] {
     projections.map(|projection| lut_index(projection, axis_length, scale, max_index))
   }
+
+  #[inline(always)]
+  pub(crate) fn intersect_bytes(dst: &mut [u8], rhs: &[u8]) {
+    for (dst, &rhs) in dst.iter_mut().zip(rhs) {
+      *dst = mul_div_255(*dst, rhs);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn intersect_bytes_into(dst: &mut [u8], lhs: &[u8], rhs: &[u8]) {
+    for ((dst, &lhs), &rhs) in dst.iter_mut().zip(lhs).zip(rhs) {
+      *dst = mul_div_255(lhs, rhs);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn attenuate_bytes(dst: &mut [u8], mask: &[u8]) {
+    for (dst, &mask) in dst.iter_mut().zip(mask) {
+      *dst = mul_div_255(*dst, u8::MAX - mask);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn union_bytes(dst: &mut [u8], rhs: &[u8]) {
+    for (dst, &rhs) in dst.iter_mut().zip(rhs) {
+      *dst = *dst + (rhs - mul_div_255(*dst, rhs));
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn scale_pixels_by_alphas(pixels: &mut [[u8; 4]], alphas: &[u8]) {
+    for (pixel, &alpha) in pixels.iter_mut().zip(alphas) {
+      *pixel = scale_premultiplied_pixel(*pixel, alpha);
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn extract_alpha_channel(rgba: &[u8], out: &mut [u8]) {
+    for (dst, pixel) in out.iter_mut().zip(rgba.as_chunks::<4>().0) {
+      *dst = pixel[3];
+    }
+  }
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 pub(crate) mod neon {
   use std::arch::aarch64::*;
 
+  #[cfg(test)]
   use super::PixelRun;
+  use super::scalar;
 
+  const MASK_EXPAND: [u8; 16] = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+
+  #[inline(always)]
+  unsafe fn mul_div_255_u8x16(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
+    // SAFETY: NEON is baseline on aarch64.
+    unsafe {
+      let lo = vmull_u8(vget_low_u8(a), vget_low_u8(b));
+      let hi = vmull_high_u8(a, b);
+      let lo_r = vrshrn_n_u16::<8>(vrsraq_n_u16::<8>(lo, lo));
+      vrshrn_high_n_u16::<8>(lo_r, vrsraq_n_u16::<8>(hi, hi))
+    }
+  }
+
+  #[inline(always)]
+  unsafe fn mul_div_255_u8x8(a: uint8x8_t, b: uint8x8_t) -> uint8x8_t {
+    // SAFETY: NEON is baseline on aarch64.
+    unsafe {
+      let prod = vmull_u8(a, b);
+      vrshrn_n_u16::<8>(vrsraq_n_u16::<8>(prod, prod))
+    }
+  }
+
+  #[inline(always)]
+  unsafe fn expand_4_alphas(alphas: [u8; 4], expand_shuf: uint8x16_t) -> uint8x16_t {
+    // SAFETY: NEON is baseline on aarch64.
+    unsafe {
+      let raw = vreinterpretq_u8_u32(vdupq_n_u32(u32::from_ne_bytes(alphas)));
+      vqtbl1q_u8(raw, expand_shuf)
+    }
+  }
+
+  #[cfg(test)]
   #[inline(always)]
   pub(crate) fn alpha_is_uniform(run: &PixelRun) -> bool {
     // SAFETY: NEON is baseline on aarch64 and the loads stay inside `run`.
@@ -156,13 +256,223 @@ pub(crate) mod neon {
       out
     }
   }
+
+  #[inline]
+  pub(crate) fn intersect_bytes(dst: &mut [u8], rhs: &[u8]) {
+    let len = dst.len().min(rhs.len());
+    let (dst_16, dst_rem) = dst[..len].as_chunks_mut::<16>();
+    let (rhs_16, rhs_rem) = rhs[..len].as_chunks::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 16 or 8 bytes.
+    unsafe {
+      for (d, r) in dst_16.iter_mut().zip(rhs_16) {
+        let dp = d.as_mut_ptr();
+        let dv = vld1q_u8(dp);
+        let rv = vld1q_u8(r.as_ptr());
+        vst1q_u8(dp, mul_div_255_u8x16(dv, rv));
+      }
+      let (dst_8, dst_tail) = dst_rem.as_chunks_mut::<8>();
+      let (rhs_8, rhs_tail) = rhs_rem.as_chunks::<8>();
+      for (d, r) in dst_8.iter_mut().zip(rhs_8) {
+        let dp = d.as_mut_ptr();
+        vst1_u8(dp, mul_div_255_u8x8(vld1_u8(dp), vld1_u8(r.as_ptr())));
+      }
+      scalar::intersect_bytes(dst_tail, rhs_tail);
+    }
+  }
+
+  #[inline]
+  pub(crate) fn intersect_bytes_into(dst: &mut [u8], lhs: &[u8], rhs: &[u8]) {
+    let len = dst.len().min(lhs.len()).min(rhs.len());
+    let (dst_16, dst_rem) = dst[..len].as_chunks_mut::<16>();
+    let (lhs_16, lhs_rem) = lhs[..len].as_chunks::<16>();
+    let (rhs_16, rhs_rem) = rhs[..len].as_chunks::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 16 or 8 bytes.
+    unsafe {
+      for ((d, l), r) in dst_16.iter_mut().zip(lhs_16).zip(rhs_16) {
+        let lv = vld1q_u8(l.as_ptr());
+        let rv = vld1q_u8(r.as_ptr());
+        vst1q_u8(d.as_mut_ptr(), mul_div_255_u8x16(lv, rv));
+      }
+      let (dst_8, dst_tail) = dst_rem.as_chunks_mut::<8>();
+      let (lhs_8, lhs_tail) = lhs_rem.as_chunks::<8>();
+      let (rhs_8, rhs_tail) = rhs_rem.as_chunks::<8>();
+      for ((d, l), r) in dst_8.iter_mut().zip(lhs_8).zip(rhs_8) {
+        vst1_u8(
+          d.as_mut_ptr(),
+          mul_div_255_u8x8(vld1_u8(l.as_ptr()), vld1_u8(r.as_ptr())),
+        );
+      }
+      scalar::intersect_bytes_into(dst_tail, lhs_tail, rhs_tail);
+    }
+  }
+
+  #[inline]
+  pub(crate) fn attenuate_bytes(dst: &mut [u8], mask: &[u8]) {
+    let len = dst.len().min(mask.len());
+    let (dst_16, dst_rem) = dst[..len].as_chunks_mut::<16>();
+    let (mask_16, mask_rem) = mask[..len].as_chunks::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 16 or 8 bytes.
+    unsafe {
+      for (d, m) in dst_16.iter_mut().zip(mask_16) {
+        let mv = vld1q_u8(m.as_ptr());
+        if vmaxvq_u8(mv) == 0 {
+          continue;
+        }
+        let dp = d.as_mut_ptr();
+        let dv = vld1q_u8(dp);
+        vst1q_u8(dp, mul_div_255_u8x16(dv, vmvnq_u8(mv)));
+      }
+      let (dst_8, dst_tail) = dst_rem.as_chunks_mut::<8>();
+      let (mask_8, mask_tail) = mask_rem.as_chunks::<8>();
+      for (d, m) in dst_8.iter_mut().zip(mask_8) {
+        let dp = d.as_mut_ptr();
+        let mv = vld1_u8(m.as_ptr());
+        vst1_u8(dp, mul_div_255_u8x8(vld1_u8(dp), vmvn_u8(mv)));
+      }
+      scalar::attenuate_bytes(dst_tail, mask_tail);
+    }
+  }
+
+  #[inline]
+  pub(crate) fn union_bytes(dst: &mut [u8], rhs: &[u8]) {
+    let len = dst.len().min(rhs.len());
+    let (dst_16, dst_rem) = dst[..len].as_chunks_mut::<16>();
+    let (rhs_16, rhs_rem) = rhs[..len].as_chunks::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 16 or 8 bytes.
+    unsafe {
+      for (d, r) in dst_16.iter_mut().zip(rhs_16) {
+        let dp = d.as_mut_ptr();
+        let dv = vld1q_u8(dp);
+        let rv = vld1q_u8(r.as_ptr());
+        let prod = mul_div_255_u8x16(dv, rv);
+        vst1q_u8(dp, vaddq_u8(dv, vsubq_u8(rv, prod)));
+      }
+      let (dst_8, dst_tail) = dst_rem.as_chunks_mut::<8>();
+      let (rhs_8, rhs_tail) = rhs_rem.as_chunks::<8>();
+      for (d, r) in dst_8.iter_mut().zip(rhs_8) {
+        let dp = d.as_mut_ptr();
+        let dv = vld1_u8(dp);
+        let rv = vld1_u8(r.as_ptr());
+        let prod = mul_div_255_u8x8(dv, rv);
+        vst1_u8(dp, vadd_u8(dv, vsub_u8(rv, prod)));
+      }
+      scalar::union_bytes(dst_tail, rhs_tail);
+    }
+  }
+
+  pub(crate) fn scale_pixels_by_alphas(pixels: &mut [[u8; 4]], alphas: &[u8]) {
+    let len = pixels.len().min(alphas.len());
+    let (px_4, px_tail) = pixels[..len].as_chunks_mut::<4>();
+    let (al_4, al_tail) = alphas[..len].as_chunks::<4>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 16 bytes / 4 alphas.
+    unsafe {
+      let expand_shuf = vld1q_u8(MASK_EXPAND.as_ptr());
+      for (p, a) in px_4.iter_mut().zip(al_4) {
+        let dp = p.as_mut_ptr().cast::<u8>();
+        let m = expand_4_alphas(*a, expand_shuf);
+        vst1q_u8(dp, mul_div_255_u8x16(vld1q_u8(dp), m));
+      }
+    }
+    scalar::scale_pixels_by_alphas(px_tail, al_tail);
+  }
+
+  pub(crate) fn extract_alpha_channel(rgba: &[u8], out: &mut [u8]) {
+    let (rgba_64, rgba_tail) = rgba.as_chunks::<64>();
+    let (out_16, out_tail) = out.as_chunks_mut::<16>();
+
+    // SAFETY: NEON is baseline on aarch64 and each chunk is 64 / 16 bytes.
+    unsafe {
+      for (dst, src) in out_16.iter_mut().zip(rgba_64) {
+        let channels = vld4q_u8(src.as_ptr());
+        vst1q_u8(dst.as_mut_ptr(), channels.3);
+      }
+    }
+    scalar::extract_alpha_channel(rgba_tail, out_tail);
+  }
+
+  /// Bit-exact NEON demultiplication: for every `c in 0..=255` and `a in 1..=254`,
+  /// `0.5 ULP((c * 255) / a) <= (1 / 256) / a << 1 / (2 * a)` and exact half-integers
+  /// `(2k + 1) / 2` with `2k + 1 <= 130051 < 2^24` are exact in IEEE 754 `f32`, so
+  /// `vrndaq_f32(vdivq_f32(c * 255.0, a))` matches `((c * 510 + a) / (2 * a)) as u8` identically.
+  pub(crate) fn demultiply_rgba_in_place(data: &mut [u8]) {
+    let (runs, tail) = data.as_chunks_mut::<64>();
+
+    // SAFETY: NEON is baseline on aarch64 and each run is 64 bytes (16 RGBA pixels).
+    unsafe {
+      let v255 = vdupq_n_f32(255.0);
+
+      #[inline(always)]
+      unsafe fn demul_channel(
+        c: uint8x16_t,
+        a0: float32x4_t,
+        a1: float32x4_t,
+        a2: float32x4_t,
+        a3: float32x4_t,
+        v255: float32x4_t,
+      ) -> uint8x16_t {
+        // SAFETY: NEON is baseline on aarch64.
+        unsafe {
+          let c_lo = vmovl_u8(vget_low_u8(c));
+          let c_hi = vmovl_high_u8(c);
+          let f0 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(c_lo)));
+          let f1 = vcvtq_f32_u32(vmovl_high_u16(c_lo));
+          let f2 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(c_hi)));
+          let f3 = vcvtq_f32_u32(vmovl_high_u16(c_hi));
+
+          let q0 = vcvtq_u32_f32(vrndaq_f32(vdivq_f32(vmulq_f32(f0, v255), a0)));
+          let q1 = vcvtq_u32_f32(vrndaq_f32(vdivq_f32(vmulq_f32(f1, v255), a1)));
+          let q2 = vcvtq_u32_f32(vrndaq_f32(vdivq_f32(vmulq_f32(f2, v255), a2)));
+          let q3 = vcvtq_u32_f32(vrndaq_f32(vdivq_f32(vmulq_f32(f3, v255), a3)));
+
+          let u01 = vcombine_u16(vmovn_u32(q0), vmovn_u32(q1));
+          let u23 = vcombine_u16(vmovn_u32(q2), vmovn_u32(q3));
+          vcombine_u8(vmovn_u16(u01), vmovn_u16(u23))
+        }
+      }
+
+      for run in runs {
+        let p = run.as_mut_ptr();
+        let channels = vld4q_u8(p);
+        let a = channels.3;
+        if vminvq_u8(a) == 0xFF || vmaxvq_u8(a) == 0 {
+          continue;
+        }
+
+        // Map alpha == 0 to 255 so `(c * 255.0) / 255.0 == c` leaves both alpha == 0 and
+        // alpha == 255 pixels unchanged without extra masking.
+        let safe_a = vorrq_u8(a, vceqzq_u8(a));
+        let a_lo = vmovl_u8(vget_low_u8(safe_a));
+        let a_hi = vmovl_high_u8(safe_a);
+        let a0 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(a_lo)));
+        let a1 = vcvtq_f32_u32(vmovl_high_u16(a_lo));
+        let a2 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(a_hi)));
+        let a3 = vcvtq_f32_u32(vmovl_high_u16(a_hi));
+
+        let r = demul_channel(channels.0, a0, a1, a2, a3, v255);
+        let g = demul_channel(channels.1, a0, a1, a2, a3, v255);
+        let b = demul_channel(channels.2, a0, a1, a2, a3, v255);
+        vst4q_u8(p, uint8x16x4_t(r, g, b, a));
+      }
+    }
+
+    tail
+      .as_chunks_mut::<4>()
+      .0
+      .iter_mut()
+      .for_each(takumi_core::resources::image_buffer::demultiply_pixel);
+  }
 }
 
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 pub(crate) mod simd128 {
   use std::arch::wasm32::*;
 
-  use super::PixelRun;
+  use super::{PixelRun, scalar};
 
   #[inline(always)]
   pub(crate) fn alpha_is_uniform(run: &PixelRun) -> bool {
@@ -213,13 +523,18 @@ pub(crate) mod simd128 {
       out
     }
   }
+
+  pub(crate) use scalar::{
+    attenuate_bytes, extract_alpha_channel, intersect_bytes, intersect_bytes_into,
+    scale_pixels_by_alphas, union_bytes,
+  };
 }
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod sse2 {
   use std::arch::x86_64::*;
 
-  use super::PixelRun;
+  use super::{PixelRun, scalar};
 
   /// Movemask bits of the alpha byte in each of 4 pixels.
   const ALPHA_LANES: i32 = 0x8888;
@@ -270,6 +585,11 @@ pub(crate) mod sse2 {
       rounded.map(|value| (value as u32).min(max_index))
     }
   }
+
+  pub(crate) use scalar::{
+    attenuate_bytes, extract_alpha_channel, intersect_bytes, intersect_bytes_into,
+    scale_pixels_by_alphas, union_bytes,
+  };
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -433,5 +753,86 @@ mod tests {
     let mut edited = Vec::new();
     Simd::detect().edit_mixed_alpha_runs(&mut pixels, |run| edited.push(run.len()));
     assert_eq!(edited, [16, 2]);
+  }
+
+  fn noisy_pixels(count: usize, salt: u32) -> Vec<[u8; 4]> {
+    (0..count)
+      .map(|i| {
+        let mut h = (i as u32).wrapping_mul(2_654_435_761) ^ salt;
+        h ^= h >> 13;
+        let alpha = match i % 7 {
+          0 => 0,
+          1 => 255,
+          _ => (h >> 24) as u8,
+        };
+        [h as u8, (h >> 8) as u8, (h >> 16) as u8, alpha]
+      })
+      .collect()
+  }
+
+  #[test]
+  fn baseline_mask_and_alpha_ops_match_scalar() {
+    for count in [0, 1, 3, 4, 7, 8, 15, 16, 17, 33, 64, 97] {
+      let dst = noisy_pixels(count, 11);
+      let src = noisy_pixels(count, 29);
+
+      let alphas: Vec<u8> = (0..count).map(|i| ((i * 73 + 17) % 256) as u8).collect();
+      let mut expected = dst.clone();
+      let mut actual = dst.clone();
+      scalar::scale_pixels_by_alphas(&mut expected, &alphas);
+      baseline::scale_pixels_by_alphas(&mut actual, &alphas);
+      assert_eq!(actual, expected, "scale_pixels_by_alphas count={count}");
+
+      let rgba: Vec<u8> = src.iter().flatten().copied().collect();
+      let mut expected_a = vec![0u8; count];
+      let mut actual_a = vec![0u8; count];
+      scalar::extract_alpha_channel(&rgba, &mut expected_a);
+      baseline::extract_alpha_channel(&rgba, &mut actual_a);
+      assert_eq!(actual_a, expected_a, "extract_alpha_channel count={count}");
+    }
+
+    for len in [0, 1, 7, 16, 17, 63, 64] {
+      let a: Vec<u8> = (0..len).map(|i| ((i * 53 + 7) % 256) as u8).collect();
+      let b: Vec<u8> = (0..len).map(|i| ((i * 97 + 19) % 256) as u8).collect();
+
+      let (mut e, mut r) = (a.clone(), a.clone());
+      scalar::intersect_bytes(&mut e, &b);
+      baseline::intersect_bytes(&mut r, &b);
+      assert_eq!(r, e, "intersect_bytes len={len}");
+
+      let mut into_e = vec![0xAA; len];
+      let mut into_r = vec![0xAA; len];
+      scalar::intersect_bytes_into(&mut into_e, &a, &b);
+      baseline::intersect_bytes_into(&mut into_r, &a, &b);
+      assert_eq!(into_r, into_e, "intersect_bytes_into len={len}");
+
+      let (mut e, mut r) = (a.clone(), a.clone());
+      scalar::attenuate_bytes(&mut e, &b);
+      baseline::attenuate_bytes(&mut r, &b);
+      assert_eq!(r, e, "attenuate_bytes len={len}");
+
+      let (mut e, mut r) = (a.clone(), a.clone());
+      scalar::union_bytes(&mut e, &b);
+      baseline::union_bytes(&mut r, &b);
+      assert_eq!(r, e, "union_bytes len={len}");
+    }
+  }
+
+  #[test]
+  fn demultiply_rgba_in_place_matches_scalar_for_every_channel_alpha_pair() {
+    let mut expected = Vec::with_capacity(256 * 256 * 4);
+    for alpha in 0..=255u8 {
+      for ch in 0..=255u8 {
+        expected.extend_from_slice(&[ch, ch.wrapping_add(37), 255 - ch, alpha]);
+      }
+    }
+    let mut actual = expected.clone();
+    expected
+      .as_chunks_mut::<4>()
+      .0
+      .iter_mut()
+      .for_each(takumi_core::resources::image_buffer::demultiply_pixel);
+    Simd::detect().demultiply_rgba_in_place(&mut actual);
+    assert_eq!(actual, expected);
   }
 }

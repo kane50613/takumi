@@ -137,16 +137,18 @@ impl<'a> PixmapRef<'a> {
   /// A copy of the pixels `rect` covers, clipped to the pixmap.
   pub(crate) fn clone_rect(self, rect: IntRect) -> Option<Pixmap> {
     let rect = self.bounds().intersection(&rect)?;
-    let mut copy = Pixmap::new(rect.size())?;
+    let size = rect.size();
     let row = rect.width() as usize * 4;
+    let total = byte_len(size, 4)?;
+    let mut data = Vec::with_capacity(total);
 
-    for (y, target) in copy.data.chunks_exact_mut(row).enumerate() {
+    for y in 0..rect.height() as usize {
       let start = ((rect.top as usize + y) * self.width() as usize + rect.left as usize) * 4;
 
-      target.copy_from_slice(&self.data[start..start + row]);
+      data.extend_from_slice(&self.data[start..start + row]);
     }
 
-    Some(copy)
+    Some(Pixmap { data, size })
   }
 }
 

@@ -7,7 +7,7 @@ use super::{
   MASK_RUN, MaskSamplingOptions, MaskView, PaintSource,
   blit::{OverlayBounds, apply_mask_row, blend_row_masked, composite_run_over},
   mask::MaskRow,
-  paint_source::{ResolvedSource, ScaledRows, interpolate},
+  paint_source::{ResolvedSource, RowScratch, ScaledRows, interpolate},
   whole_pixel_translation,
 };
 use crate::{
@@ -480,6 +480,7 @@ fn source_scaled_rows(
 ) {
   let bounds = region.bounds;
   let mut row = vec![[0u8; 4]; region.span()];
+  let mut scratch = RowScratch::default();
   let mut clip_alphas = vec![0u8; region.span()];
   let pixels = pixmap.pixels_mut();
 
@@ -492,7 +493,11 @@ fn source_scaled_rows(
       continue;
     }
 
-    rows.fill(dest_y as f32 + options.sampling.sample_bias.y, &mut row);
+    rows.fill_with_scratch(
+      dest_y as f32 + options.sampling.sample_bias.y,
+      &mut scratch,
+      &mut row,
+    );
 
     let mask_row = &mask[region.mask_row(dest_y)];
     let dst_row = &mut pixels[region.dst_row(dest_y)];

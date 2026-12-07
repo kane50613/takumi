@@ -512,10 +512,9 @@ mod tests {
     let mut canvas = Canvas::new(canvas_size);
     let mut reference = Bitmap::from_pixel(canvas_size.width, canvas_size.height, [0, 0, 0, 0]);
 
-    {
-      let mut pixmap = canvas.image.as_mut();
-      overlay(&mut pixmap, tile, offset);
-    }
+    canvas.with_pixmap(|pixmap| {
+      overlay(&mut pixmap.as_mut(), tile, offset);
+    });
 
     overlay_area_reference(
       &mut reference,
@@ -625,10 +624,15 @@ mod tests {
         for offset in [Point { x: 0.0, y: 0.0 }, Point { x: -3.0, y: -1.0 }] {
           let mut fast = Canvas::new(canvas_size);
           let mut generic = Canvas::new(canvas_size);
-          {
-            let mut pixmap = fast.image.as_mut();
-            overlay_linear_gradient_tile(&mut pixmap, &tile, offset, BlendMode::Normal, None);
-          }
+          fast.with_pixmap(|pixmap| {
+            overlay_linear_gradient_tile(
+              &mut pixmap.as_mut(),
+              &tile,
+              offset,
+              BlendMode::Normal,
+              None,
+            );
+          });
 
           generic.with_pixmap(|pixmap| {
             tile.overlay_unconstrained(
@@ -707,10 +711,15 @@ mod tests {
               }
             });
           }
-          {
-            let mut pixmap = fast.image.as_mut();
-            overlay_linear_gradient_tile(&mut pixmap, &tile, offset, BlendMode::Normal, None);
-          }
+          fast.with_pixmap(|pixmap| {
+            overlay_linear_gradient_tile(
+              &mut pixmap.as_mut(),
+              &tile,
+              offset,
+              BlendMode::Normal,
+              None,
+            );
+          });
 
           generic.with_pixmap(|pixmap| {
             tile.overlay_unconstrained(
