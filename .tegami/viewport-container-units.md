@@ -18,6 +18,7 @@ A Tailwind breakpoint now takes every length the media query it compiles to take
 
 - An arbitrary breakpoint such as `min-[50dvw]:` takes `cm`, `calc()` and every other length. Before, it took only `px`, `rem`, `em` and the units that parsed as `vw`: `vw`, `dvw`, `svw`, `lvw` and `vi`.
 - A `--breakpoint-*` override takes the same lengths. Before, it took only `px`, `rem` and the same `vw` units.
+- A percentage is not a length here, even inside `calc()`, so `min-[calc(50%+10px)]:` is ignored, as Chrome ignores `(min-width: calc(50% + 10px))`.
 
 ```html
 <!-- Before: ignored. After: applies from 10cm (378px) up -->
