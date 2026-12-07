@@ -359,8 +359,15 @@ fn build_lut(
   };
 
   let mut lut: Vec<[u8; 4]> = (0..lut_size).map(&mut write_sample).collect();
-  let stop_indices = assign_stop_sample_indices(resolved_stops, axis_length, lut.len());
-  for (stop, &sample_index) in resolved_stops.iter().zip(&stop_indices) {
+  // A stop past either end of the axis shapes the samples but has no entry of its own.
+  let on_axis: Vec<ResolvedGradientStop> = resolved_stops
+    .iter()
+    .filter(|stop| (0.0..=axis_length).contains(&stop.position))
+    .cloned()
+    .collect();
+  let stop_indices = assign_stop_sample_indices(&on_axis, axis_length, lut.len());
+
+  for (stop, &sample_index) in on_axis.iter().zip(&stop_indices) {
     lut[sample_index] = stop.color.premultiplied();
   }
 
@@ -429,14 +436,11 @@ impl SrgbStop {
     // Hard stops: adjacent resolved stops with (near-)equal positions.
     let hard_stops: Vec<(f32, Color, Color)> = resolved
       .windows(2)
-      .filter(|pair| (pair[1].position - pair[0].position).abs() <= 1e-3)
-      .map(|pair| {
-        (
-          (pair[0].position / span).clamp(0.0, 1.0),
-          pair[0].color,
-          pair[1].color,
-        )
+      .filter(|pair| {
+        (pair[1].position - pair[0].position).abs() <= 1e-3
+          && (0.0..=span).contains(&pair[0].position)
       })
+      .map(|pair| (pair[0].position / span, pair[0].color, pair[1].color))
       .collect();
     let mut stops: Vec<Self> = lut
       .iter()
@@ -1232,6 +1236,23 @@ mod tests {
   fn test_interpolate_rgba_uses_premultiplied_alpha() {
     let mixed = Color([255, 255, 255, 255]).lerp_premultiplied(Color([0, 0, 0, 0]), 0.5);
     assert_eq!(mixed, Color([255, 255, 255, 128]));
+  }
+
+  #[test]
+  fn a_stop_before_the_line_takes_no_sample() {
+    let stop = |color: u32, position: f32| ResolvedGradientStop {
+      color: Color::from_rgb(color),
+      position,
+    };
+    let resolved = [
+      stop(0xff0000, -100.0),
+      stop(0x0000ff, 0.0),
+      stop(0xffffff, 100.0),
+    ];
+    let sampled = SrgbStop::sampled(&resolved, 100.0, ColorInterpolationMethod::LEGACY);
+
+    assert_eq!(sampled[0].offset, 0.0);
+    assert_eq!(sampled[0].color, Color::from_rgb(0x0000ff));
   }
 
   fn evenly_spaced_stops(count: usize, axis_length: f32) -> Vec<ResolvedGradientStop> {
