@@ -71,6 +71,45 @@ impl Translation {
     Some(resample(pixels, size, &taps, Edge::Transparent))
   }
 
+  /// The pixels of `pixels`, `width` × `height` at the origin and transparent past them, once
+  /// moved, as the highp raster pipeline's `bilerp_clamp_large` samples them: each the four
+  /// pixels around its centre weighted by their overlap, in floats.
+  pub fn apply_highp(self, pixels: &[[u8; 4]], width: usize, height: usize) -> Vec<[f32; 4]> {
+    let read = |x: f32, y: f32| {
+      let (column, row) = (x.floor(), y.floor());
+      let inside = column >= 0.0 && row >= 0.0 && column < width as f32 && row < height as f32;
+
+      if inside {
+        pixels[row as usize * width + column as usize].map(|channel| f32::from(channel) / 255.0)
+      } else {
+        [0.0; 4]
+      }
+    };
+    let mut out = Vec::with_capacity(width * height);
+
+    for row in 0..height {
+      for column in 0..width {
+        let center = [column, row].map(|pixel| pixel as f32 + 0.5);
+        let [x, y] = [0, 1].map(|axis| center[axis] - self.offset[axis]);
+        let [fx, fy] = [x, y].map(|at| (at + 0.5) - (at + 0.5).floor());
+        let mut sum = [0.0; 4];
+
+        for (dy, wy) in [(-0.5, 1.0 - fy), (0.5, fy)] {
+          for (dx, wx) in [(-0.5, 1.0 - fx), (0.5, fx)] {
+            let area = wx * wy;
+
+            for (sum, channel) in sum.iter_mut().zip(read(x + dx, y + dy)) {
+              *sum += channel * area;
+            }
+          }
+        }
+        out.push(sum);
+      }
+    }
+
+    out
+  }
+
   /// The samples along `axis` for the pixels of `region`, each the pixel's centre moved back. A
   /// sample further than two pixels past `within` reads only transparent pixels, so it is held
   /// there to keep its fixed point in range.

@@ -73,6 +73,26 @@ impl ColorFilters {
     }
   }
 
+  /// Runs every filter over premultiplied pixels held as floats, storing none of them.
+  pub(super) fn apply_floats(&self, pixels: &mut [[f32; 4]]) {
+    let mut lanes = Lanes::default();
+
+    for chunk in pixels.chunks_mut(CHUNK) {
+      lanes.len = chunk.len();
+      for (index, pixel) in chunk.iter().enumerate() {
+        for (lane, channel) in lanes.channels.iter_mut().zip(pixel) {
+          lane[index] = *channel;
+        }
+      }
+      for filter in &self.0 {
+        filter.apply(&mut lanes);
+      }
+      for (index, pixel) in chunk.iter_mut().enumerate() {
+        *pixel = std::array::from_fn(|channel| lanes.channels[channel][index]);
+      }
+    }
+  }
+
   /// The filters over one premultiplied pixel.
   fn run(&self, pixel: [u8; 4]) -> [u8; 4] {
     let mut pixels = [pixel];

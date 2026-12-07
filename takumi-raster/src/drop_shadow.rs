@@ -2,6 +2,8 @@
 //! [`SkImageFilters::DropShadow`](https://skia.googlesource.com/skia/+/refs/heads/main/src/effects/imagefilters/SkDropShadowImageFilter.cpp)
 //! as Blink builds it for `filter: drop-shadow()` and `<feDropShadow>`.
 
+use std::array;
+
 use takumi_core::{
   blur::{ImageBlur, Translation},
   geometry::{Point, Rect},
@@ -20,19 +22,22 @@ pub(crate) struct DropShadow {
   translation: Translation,
   /// The colour premultiplied in lowp `uniform_color`'s bytes.
   color: [u8; 4],
+  /// The colour premultiplied, as highp `uniform_color` holds it.
+  color_highp: [f32; 4],
 }
 
 impl DropShadow {
   /// A shadow of `color`, straight and in `0..=1`, blurred by `sigma` and moved by `offset`.
   pub(crate) fn new(sigma: Point<f32>, offset: Point<f32>, color: [f32; 4]) -> Self {
     let [red, green, blue, alpha] = color;
+    let color_highp = [red * alpha, green * alpha, blue * alpha, alpha];
 
     Self {
       blur: ImageBlur::new(sigma),
       translation: Translation::new(offset),
       // `SkRasterPipeline::appendConstantColor`
-      color: [red * alpha, green * alpha, blue * alpha, alpha]
-        .map(|channel| (channel * 255.0 + 0.5) as u8),
+      color: color_highp.map(|channel| (channel * 255.0 + 0.5) as u8),
+      color_highp,
     }
   }
 
@@ -75,6 +80,45 @@ impl DropShadow {
     for (pixel, mut shadow) in pixels.iter_mut().zip(self.cast(&alpha, width, height)) {
       composite_premultiplied_over(&mut shadow, *pixel);
       *pixel = shadow;
+    }
+  }
+
+  /// Whether the shadow blurs, which resolves the input's deferred colour filters first.
+  pub(crate) fn blurs(&self) -> bool {
+    self.blur.is_some()
+  }
+
+  /// [`Self::apply`] of an unblurred shadow to `pixels`, `width` × `height`, whose colours still
+  /// owe the colour filters `filter` runs over floats. `FilterResult` folds the deferred filters
+  /// into the draws of the shadow and of the input, and their stages run only in the highp raster
+  /// pipeline: the shadow samples in floats and each draw stores its bytes once, rounded as
+  /// `store_8888` rounds them.
+  pub(crate) fn apply_deferred(
+    &self,
+    pixels: &mut [[u8; 4]],
+    width: usize,
+    height: usize,
+    filter: impl Fn(&mut [[f32; 4]]),
+  ) {
+    let mut moved = self.translation.apply_highp(pixels, width, height);
+    let mut source: Vec<[f32; 4]> = pixels
+      .iter()
+      .map(|pixel| pixel.map(|channel| f32::from(channel) / 255.0))
+      .collect();
+
+    filter(&mut moved);
+    filter(&mut source);
+
+    // Highp `store_8888` rounds to the nearest byte, ties to even, through the NEON and x86
+    // conversions Chrome's builds use.
+    let store = |value: f32| (value * 255.0).round_ties_even() as u8;
+
+    for ((pixel, moved), source) in pixels.iter_mut().zip(moved).zip(source) {
+      let shadow = self.color_highp.map(|channel| store(channel * moved[3]));
+
+      *pixel = array::from_fn(|channel| {
+        store(source[channel] + f32::from(shadow[channel]) / 255.0 * (1.0 - source[3]))
+      });
     }
   }
 }

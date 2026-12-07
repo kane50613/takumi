@@ -660,10 +660,22 @@ impl Run<'_> {
         shadow.opacity,
       ],
     );
-    let mut pixmap = input.into_color_space(space).take();
+    let input = input.in_color_space(space);
+
+    if input.filters.is_empty() || filter.blurs() {
+      let mut pixmap = input.take();
+      let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
+
+      filter.apply(pixmap.pixels_mut(), width, height);
+      return Some(Image::new(pixmap, space));
+    }
+
+    let mut pixmap = Rc::unwrap_or_clone(input.pixmap);
     let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
 
-    filter.apply(pixmap.pixels_mut(), width, height);
+    filter.apply_deferred(pixmap.pixels_mut(), width, height, |pixels| {
+      input.filters.apply_floats(pixels);
+    });
     Some(Image::new(pixmap, space))
   }
 

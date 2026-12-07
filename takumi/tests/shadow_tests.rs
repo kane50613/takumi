@@ -255,3 +255,22 @@ fn a_fractional_fe_drop_shadow_matches_chrome() {
     ],
   );
 }
+
+/// In linearRGB the input's deferred conversion folds into the unblurred shadow's draw, which then
+/// runs in highp: the edge samples in floats and rounds its bytes ties to even.
+#[test]
+fn a_fractional_fe_drop_shadow_in_linear_rgb_matches_chrome() {
+  let image = render_page(
+    r#"<svg width="400" height="160" style="position:absolute;left:0;top:0"><defs><filter id="a" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="10.5" dy="6.25" stdDeviation="0" flood-color="rgb(15,23,42)"/></filter></defs><rect x="30" y="30" width="80" height="80" fill="rgb(59,130,246)" filter="url(#a)"/></svg>"#,
+    400,
+    160,
+  );
+
+  assert_lines(
+    &image,
+    &[
+      (Line::Row(60, 118), &[13, 13, 127, 255, 255]),
+      (Line::Column(60, 114), &[13, 13, 191, 255, 255]),
+    ],
+  );
+}
