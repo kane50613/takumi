@@ -1,8 +1,10 @@
-//! Box shadows checked against the pixels Chrome draws. Each expected line is the red channel of a
+//! Shadows and blurs checked against the pixels Chrome draws. Each expected line is the red channel of a
 //! row or column of Chrome's screenshot of the same page, black shadows on white, taken with
 //! `--headless=new --disable-gpu --force-device-scale-factor=1`.
 
 use takumi::{prelude::*, render};
+
+use crate::test_utils::CONTEXT;
 
 /// A line of pixels: `Row(y, x)` reads along row `y` from column `x`, `Column(x, y)` down
 /// column `x` from row `y`.
@@ -24,29 +26,30 @@ fn red_along(image: &Bitmap, line: Line, len: u32) -> Vec<u8> {
         Line::Row(y, x) => (x + step, y),
         Line::Column(x, y) => (x, y + step),
       };
-      let [red, _, _, alpha] = pixels[(y * width + x) as usize];
+      let [red, _, _, alpha] = pixels[(y * width + x) as usize].map(u32::from);
 
       // The page is white under the transparent canvas, as Chrome composites it.
-      red.saturating_add(u8::MAX - alpha)
+      ((red * alpha + 255 * (255 - alpha) + 127) / 255) as u8
     })
     .collect()
 }
 
 fn render_page(body: &str, width: u32, height: u32) -> Bitmap {
+  // One root, so a lone element keeps its own position, transform, and filter.
+  let page = format!(r#"<div style="width:100%;height:100%">{body}</div>"#);
   let node = Node::from_html(
-    body,
+    &page,
     FromHtmlOptions::builder()
       .presets(StylePresets::empty())
       .build(),
   )
   .unwrap();
-  let fonts = Fonts::default();
 
   render(
     RenderOptions::builder()
       .viewport(Viewport::new((width, height)))
       .node(node)
-      .fonts(&fonts)
+      .fonts(&CONTEXT)
       .build(),
   )
   .unwrap()
@@ -177,6 +180,78 @@ fn a_shadow_too_small_or_too_large_for_a_nine_patch_matches_chrome() {
         Line::Column(150, 120),
         &[252, 248, 243, 235, 226, 213, 197, 179, 159, 138],
       ),
+    ],
+  );
+}
+
+/// Under `scale(1, 3)` a filter blurs three times as far down as across, as Skia's
+/// `Mapping::paramToLayer` scales each deviation.
+#[test]
+fn a_blur_under_a_non_uniform_scale_matches_chrome() {
+  let image = render_page(
+    r#"<div style="position:absolute;left:40px;top:200px;width:300px;height:30px;background:rgb(37,99,235);filter:blur(4px);transform:scale(1,3);transform-origin:0 0"></div>"#,
+    400,
+    340,
+  );
+
+  assert_lines(
+    &image,
+    &[(
+      Line::Column(100, 180),
+      &[
+        245, 243, 240, 238, 234, 231, 228, 223, 219, 214, 209, 203, 197, 191, 184, 177, 170, 163,
+        157, 150, 142, 135, 129, 122, 115, 108, 101, 95, 89, 83, 78, 73,
+      ],
+    )],
+  );
+}
+
+/// A decoration's `text-shadow` under `scaleX(3)` blurs three times as far across as down, and a
+/// line-through's shadow paints over the glyphs (`PaintOnlyLineThrough`).
+#[test]
+fn a_decoration_shadow_matches_chrome() {
+  let image = render_page(
+    r#"<div style="position:absolute;left:20px;top:20px;font-family:Geist;font-size:40px;line-height:1;color:transparent;text-decoration:underline rgb(0,0,0) 8px;text-shadow:0 20px 6px rgb(0,0,0);transform:scaleX(3);transform-origin:0 0">Hxi</div>
+    <div style="position:absolute;left:20px;top:120px;font-family:Geist;font-size:72px;line-height:1;color:rgb(0,0,0);text-decoration:line-through rgb(37,99,235) 10px;text-shadow:0 24px 0 rgb(220,38,38)">Hxi</div>"#,
+    500,
+    240,
+  );
+
+  assert_lines(
+    &image,
+    &[
+      (
+        Line::Row(80, 2),
+        &[
+          252, 251, 248, 247, 244, 241, 237, 234, 229, 224, 218, 211, 205, 197, 189, 181, 173, 165,
+          156, 148, 140,
+        ],
+      ),
+      (
+        Line::Column(28, 170),
+        &[
+          0, 0, 0, 0, 0, 0, 220, 220, 220, 220, 220, 220, 220, 220, 220, 220, 220, 220, 220, 220,
+        ],
+      ),
+    ],
+  );
+}
+
+/// An `feDropShadow` offset between pixels moves the shadow with bilinear filtering, as
+/// `FilterResult` draws a translation off the pixel grid.
+#[test]
+fn a_fractional_fe_drop_shadow_matches_chrome() {
+  let image = render_page(
+    r#"<svg width="400" height="160" style="position:absolute;left:0;top:0"><defs><filter id="a" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feDropShadow dx="10.5" dy="6.25" stdDeviation="0" flood-color="rgb(15,23,42)"/></filter></defs><rect x="30" y="30" width="80" height="80" fill="rgb(59,130,246)" filter="url(#a)"/></svg>"#,
+    400,
+    160,
+  );
+
+  assert_lines(
+    &image,
+    &[
+      (Line::Row(60, 118), &[15, 15, 135, 255, 255]),
+      (Line::Column(60, 114), &[15, 15, 195, 255, 255]),
     ],
   );
 }
