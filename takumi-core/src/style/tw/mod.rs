@@ -283,9 +283,21 @@ fn decode_arbitrary_value(value: &str) -> Cow<'_, str> {
         || matches!(stack.last(), Some((FnKind::VarTheme, true)));
       out.push(if preserved { '_' } else { ' ' });
       index += 1;
+    } else if byte == b'\\' {
+      // Tailwind's parser pairs `\` with the next character, while its underscore pass still
+      // reads a `\_` that starts on the escaped character.
+      out.push('\\');
+      index += 1;
+      if bytes.get(index) == Some(&b'\\') && bytes.get(index + 1) == Some(&b'_') {
+        out.push('_');
+        index += 2;
+      } else if let Some(escaped) = value[index..].chars().next() {
+        out.push(escaped);
+        index += escaped.len_utf8();
+      }
+      ident_start = index;
     } else if let Some(open) = quote {
-      let end = if byte == b'\\' { index + 2 } else { index + 1 };
-      let end = value.ceil_char_boundary(end.min(value.len()));
+      let end = value.ceil_char_boundary(index + 1);
       out.push_str(&value[index..end]);
       if byte == open {
         quote = None;

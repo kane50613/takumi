@@ -205,6 +205,14 @@ fn test_decode_arbitrary_value() {
     decode_arbitrary_value("&[data-label='url(a_b)']"),
     "&[data-label='url(a b)']"
   );
+  assert_eq!(
+    decode_arbitrary_value(r"&[data-label='a\\_b']"),
+    r"&[data-label='a\_b']"
+  );
+  assert_eq!(
+    decode_arbitrary_value(r"url(foo\'bar_baz.svg),_url(qux_quux.svg)"),
+    r"url(foo\'bar_baz.svg), url(qux_quux.svg)"
+  );
 }
 
 #[test]
