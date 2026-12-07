@@ -697,13 +697,15 @@ macro_rules! define_style {
           input: &mut cssparser::Parser<'i>,
           mode: ParseMode,
         ) -> ParseResult<'i, ParsedDeclarations> {
-          match self {
+          let declarations = match self {
             $(
-              Self::[<$shorthand:camel>] => reject_negative(StyleDeclaration::[<expand_ $shorthand>](
+              Self::[<$shorthand:camel>] => StyleDeclaration::[<expand_ $shorthand>](
                 <$shorthand_ty as FromCss>::from_css_in(input, mode)?,
-              )),
+              ),
             )*
-          }
+          };
+
+          reject_negative(declarations)
         }
 
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]);
@@ -1710,23 +1712,8 @@ macro_rules! define_style {
         pub(crate) fn apply_to_computed(&self, style: &mut ComputedStyle) {
           self.apply_wide_overlapping(style);
 
-          let is_rtl = style.inherited_data.direction == Direction::Rtl;
           match self {
-            Self::CssWideKeyword(property, keyword) => match keyword {
-              CssWideKeyword::Initial => match property {
-                $(
-                  LonghandId::[<$transient:camel>] => {
-                    if is_rtl {
-                      style.[<$rtl_group _mut>]().$transient_rtl = define_style!(@default $($transient_default)?);
-                    } else {
-                      style.[<$ltr_group _mut>]().$transient_ltr = define_style!(@default $($transient_default)?);
-                    }
-                  }
-                )*
-                _ => INITIAL_STYLE.with(|initial| style.copy_longhand(*property, initial)),
-              },
-              CssWideKeyword::Inherit | CssWideKeyword::Unset | CssWideKeyword::Revert | CssWideKeyword::RevertLayer | CssWideKeyword::RevertRule => {}
-            },
+            Self::CssWideKeyword(_, keyword) if *keyword != CssWideKeyword::Initial => {}
             Self::CustomProperty(name, value) => {
               style
                 .custom_properties
@@ -1736,16 +1723,9 @@ macro_rules! define_style {
               apply_deferred_declaration(style, None, deferred);
             }
             Self::VarRef(var_ref) => var_ref.apply(style, None),
-            $($(Self::[<$longhand:camel>](value) => style.[<$group _mut>]().$longhand.clone_from(value),)*)*
-            $(
-              Self::[<$transient:camel>](value) => {
-                if is_rtl {
-                  style.[<$rtl_group _mut>]().$transient_rtl.clone_from(value);
-                } else {
-                  style.[<$ltr_group _mut>]().$transient_ltr.clone_from(value);
-                }
-              }
-            )*
+            // A value or `initial` reads nothing from its parent, so the initial style stands in.
+            declaration => INITIAL_STYLE
+              .with(|initial| declaration.clone().apply_with_parent(style, initial)),
           }
         }
       }
