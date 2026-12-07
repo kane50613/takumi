@@ -1,7 +1,7 @@
 //! Outlines of inline elements: the rects of each element's line fragments and the boxes inside
 //! them, and the right-angle path around their union.
 
-use std::ops::Range;
+use std::{collections::VecDeque, ops::Range};
 
 use rustc_hash::FxHashMap;
 
@@ -416,19 +416,25 @@ impl RegionBand {
   /// right above merged into it.
   fn of(rects: &[[i32; 4]]) -> Vec<Self> {
     let mut edges: Vec<i32> = rects.iter().flat_map(|rect| [rect[1], rect[3]]).collect();
+    let mut by_top: Vec<&[i32; 4]> = rects.iter().collect();
 
     edges.sort_unstable();
     edges.dedup();
+    sort_by_key(&mut by_top, |rect| rect[1]);
 
+    let mut entering = by_top.into_iter().peekable();
+    let mut active: Vec<&[i32; 4]> = Vec::new();
     let mut bands: Vec<Self> = Vec::new();
 
     for band in edges.windows(2) {
       let (top, bottom) = (band[0], band[1]);
-      let mut spans: Vec<(i32, i32)> = rects
-        .iter()
-        .filter(|rect| rect[1] < bottom && rect[3] > top)
-        .map(|rect| (rect[0], rect[2]))
-        .collect();
+
+      while let Some(rect) = entering.next_if(|rect| rect[1] <= top) {
+        active.push(rect);
+      }
+      active.retain(|rect| rect[3] > top);
+
+      let mut spans: Vec<(i32, i32)> = active.iter().map(|rect| (rect[0], rect[2])).collect();
 
       spans.sort_unstable();
 
@@ -510,19 +516,26 @@ fn region_boundary(rects: &[[i32; 4]]) -> Vec<Vec<Point<f32>>> {
   }
   sort_by_key(&mut edges, |edge| (edge.x, edge.y0.min(edge.y1)));
 
-  // `find_link`: an edge into each edge's `y0` and out of its `y1`, searched among the edges after
-  // it.
+  // `find_link`: an edge into each edge's `y0` and out of its `y1`, the first after it, which the
+  // edges ending and starting at each y find without Skia's scan.
+  let mut ending: FxHashMap<i32, VecDeque<usize>> = FxHashMap::default();
+  let mut starting: FxHashMap<i32, VecDeque<usize>> = FxHashMap::default();
+
+  for (index, edge) in edges.iter().enumerate() {
+    ending.entry(edge.y1).or_default().push_back(index);
+    starting.entry(edge.y0).or_default().push_back(index);
+  }
+
   for base in 0..edges.len() {
     let RegionEdge { y0, y1, linked, .. } = edges[base];
-
     if !linked.0
-      && let Some(into) = (base + 1..edges.len()).find(|&e| !edges[e].linked.1 && edges[e].y1 == y0)
+      && let Some(into) = first_free(ending.get_mut(&y0), base, &edges, |edge| edge.linked.1)
     {
       edges[into].next = base;
       edges[into].linked.1 = true;
     }
     if !linked.1
-      && let Some(out) = (base + 1..edges.len()).find(|&e| !edges[e].linked.0 && edges[e].y0 == y1)
+      && let Some(out) = first_free(starting.get_mut(&y1), base, &edges, |edge| edge.linked.0)
     {
       edges[base].next = out;
       edges[out].linked.0 = true;
@@ -534,8 +547,10 @@ fn region_boundary(rects: &[[i32; 4]]) -> Vec<Vec<Point<f32>>> {
   // edge to the next unless they continue each other.
   let mut used = vec![false; edges.len()];
   let mut contours = Vec::new();
+  let mut untraced = 0;
 
-  while let Some(base) = used.iter().position(|&used| !used) {
+  while let Some(base) = (untraced..edges.len()).find(|&edge| !used[edge]) {
+    untraced = base;
     let mut previous = base;
     let mut edge = edges[base].next;
     let mut points = vec![point(edges[base].x, edges[base].y0)];
@@ -560,6 +575,25 @@ fn region_boundary(rects: &[[i32; 4]]) -> Vec<Vec<Point<f32>>> {
   }
 
   contours
+}
+
+/// The first edge in `queue` after `base` that `taken` leaves free. The edges it passes are never
+/// free again for a later base.
+fn first_free(
+  queue: Option<&mut VecDeque<usize>>,
+  base: usize,
+  edges: &[RegionEdge],
+  taken: fn(&RegionEdge) -> bool,
+) -> Option<usize> {
+  let queue = queue?;
+
+  while queue
+    .front()
+    .is_some_and(|&edge| edge <= base || taken(&edges[edge]))
+  {
+    queue.pop_front();
+  }
+  queue.front().copied()
 }
 
 /// The contours of an outline path, each turning a right angle at every corner.
