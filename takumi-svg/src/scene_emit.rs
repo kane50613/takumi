@@ -228,7 +228,8 @@ impl ChunkWriter<'_, '_, '_> {
     let outer = (!group_transform.is_identity())
       .then(|| doc.begin_group(group_transform, 1.0, None, None))
       .transpose()?;
-    let clip_group = doc.begin_clipped_group(&placed.border_box_path_data())?;
+    let border_box_path = placed.border_box_path_data();
+    let clip_group = doc.begin_clipped_group(&border_box_path)?;
     let mask = placed.begin_mask_group(doc)?;
     // Restore the alpha a blur feathers at the backdrop's edges, except for `opacity()`.
     let restore_alpha = !filters.iter().any(|f| matches!(f, Filter::Opacity(_)));
@@ -241,7 +242,7 @@ impl ChunkWriter<'_, '_, '_> {
       filter_refs.first().map(String::as_str),
     )?;
     // The filter reads only the backdrop inside the border box, as browsers do.
-    let backdrop_clip = doc.begin_clipped_group(&placed.border_box_path_data())?;
+    let backdrop_clip = doc.begin_clipped_group(&border_box_path)?;
     // The replay is emitted in the scene's space; cancel the groups open around it.
     let to_scene = (self.base.invert().unwrap_or(Affine::IDENTITY) * doc.transform())
       .invert()
