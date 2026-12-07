@@ -571,7 +571,10 @@ pub(crate) fn has_unit(value: &str, matches: impl Fn(Unit) -> bool + Copy) -> bo
         Token::Dimension { unit, .. } => {
           found |= Unit::from_dimension(unit).is_some_and(matches);
         }
-        Token::Function(_) | Token::ParenthesisBlock => {
+        Token::Function(_)
+        | Token::ParenthesisBlock
+        | Token::SquareBracketBlock
+        | Token::CurlyBracketBlock => {
           found |= input
             .parse_nested_block(|input| Ok::<_, cssparser::ParseError<()>>(walk(input, matches)))
             .unwrap_or(false);

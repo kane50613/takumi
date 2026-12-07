@@ -881,6 +881,25 @@ fn line_height_breaks_a_cycle_with_a_registered_lh_value() {
   assert_eq!(sizes, [(7.0, 10.0), (0.0, 10.0)]);
 }
 
+/// Blink reads `lh` at any depth of a universal value, inside square and curly blocks too, so
+/// Chrome drops `--u: [3lh]` and `--u: {3lh}` read by `line-height` and lays out the fallback.
+#[test]
+fn line_height_breaks_a_cycle_with_lh_inside_a_block() {
+  for value in ["[3lh]", "{3lh}"] {
+    let measured = measure_with_css(
+      Node::container([styled_block("u", serde_json::json!({ "display": "block" }))])
+        .with_class_name("p"),
+      &format!(
+        "@property --u {{ syntax: '*'; inherits: false }}
+         .p {{ line-height: 10px; font-size: 10px }}
+         .u {{ --u: {value}; line-height: var(--u); width: var(--u, 7px) }}"
+      ),
+    );
+
+    assert_eq!(measured.children[0].width, 7.0, "{value}");
+  }
+}
+
 /// A registered length in a font-relative unit that `font-size` reads makes a cycle, which leaves
 /// the property at its initial value and `font-size` inherited, as Chromium breaks it.
 #[test]
