@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use crate::{
   context::RenderContext,
@@ -7,7 +7,9 @@ use crate::{
     node::{ImageData, ImageSourceInput, Node, NodeKind},
   },
   layout_unit::LayoutUnit,
-  resources::image::{ImageCacheMode, ImageError, ImageResult, decode_data_uri, is_svg_like},
+  resources::image::{
+    ImageCacheMode, ImageError, ImageResult, ImageSource, decode_data_uri, is_svg_like,
+  },
   style::{FromCssStr, Length, Style, StyleDeclaration},
 };
 
@@ -28,7 +30,7 @@ impl ImageData {
   /// The natural size and ratio its source states, per css-images-3 5, in device pixels. A source
   /// that fails to load has a natural size of zero.
   pub(crate) fn natural_size(&self, context: &RenderContext) -> NaturalSize {
-    let Ok(image_source) = self.src.resolve(context) else {
+    let Ok(image_source) = self.src.resolve_ref(context) else {
       return NaturalSize {
         inline_size: Some(LayoutUnit::ZERO),
         block_size: Some(LayoutUnit::ZERO),
@@ -145,32 +147,43 @@ pub(crate) fn size_attribute(tag: &str, value: &str) -> Option<Length> {
 
 const DATA_URI_PREFIX: &str = "data:";
 
-/// Resolve an image source string (data URI, SVG, or registered URL) to its bytes.
-pub fn resolve_image(src: &str, context: &RenderContext) -> ImageResult {
+/// Resolve an image source string (data URI, SVG, or registered URL), borrowing registered URLs
+/// from `context` without cloning their `Arc`.
+pub fn resolve_image_ref<'a>(
+  src: &str,
+  context: &'a RenderContext,
+) -> Result<Cow<'a, ImageSource>, ImageError> {
   if src.starts_with(DATA_URI_PREFIX) {
     let decoded = decode_data_uri(src).map_err(|_| ImageError::InvalidDataUriFormat)?;
 
     return context
       .cache()
-      .decode_image(&decoded.bytes, ImageCacheMode::Auto);
+      .decode_image(&decoded.bytes, ImageCacheMode::Auto)
+      .map(Cow::Owned);
   }
 
   if is_svg_like(src) {
     #[cfg(feature = "svg-sizing")]
     return context
       .cache()
-      .decode_image(src.as_bytes(), ImageCacheMode::Auto);
+      .decode_image(src.as_bytes(), ImageCacheMode::Auto)
+      .map(Cow::Owned);
     #[cfg(not(feature = "svg-sizing"))]
     return Err(ImageError::SvgParseNotSupported);
   }
 
   if let Some(img) = context.images().get(src) {
-    return Ok(img.clone());
+    return Ok(Cow::Borrowed(img));
   }
 
   log::debug!(target: "takumi::image", "no image is loaded for {src:?}");
 
   Err(ImageError::Unknown)
+}
+
+/// Resolve an image source string (data URI, SVG, or registered URL) to its bytes.
+pub fn resolve_image(src: &str, context: &RenderContext) -> ImageResult {
+  resolve_image_ref(src, context).map(Cow::into_owned)
 }
 
 #[cfg(test)]
