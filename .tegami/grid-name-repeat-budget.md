@@ -1,5 +1,6 @@
 ---
-takumi-core: patch
+packages:
+  takumi-core: patch
 ---
 
 # A grid with a huge repeat of line names lays out at once
