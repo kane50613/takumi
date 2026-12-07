@@ -1,8 +1,6 @@
 //! Skia's `SkIRect`: the whole pixels a raster draw touches.
 
-#[cfg(any(feature = "svg", test))]
-use takumi_core::geometry::Rect;
-use takumi_core::geometry::Size;
+use takumi_core::geometry::{Rect, Size};
 
 /// A rect of whole pixels, with its far edges exclusive.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -15,7 +13,6 @@ pub(crate) struct IntRect {
 
 impl IntRect {
   /// The rect at `x`, `y` of `width` by `height` pixels, its far edges saturating.
-  #[cfg(feature = "svg")]
   pub(crate) fn from_size(x: i32, y: i32, width: u32, height: u32) -> Self {
     Self {
       left: x,
@@ -48,7 +45,6 @@ impl IntRect {
   }
 
   /// `SkRect::roundOut`: the pixels `rect` touches, at least one each way.
-  #[cfg(any(feature = "svg", test))]
   pub(crate) fn round_out(rect: Rect<f32>) -> Option<Self> {
     let left = rect.left.floor() as i32;
     let top = rect.top.floor() as i32;
