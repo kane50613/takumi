@@ -47,7 +47,9 @@ use crate::{
   resources::{
     cache::{Cache, SizedKey},
     image_buffer::ImageBuffer,
-    image_decoder::{DecodeTarget, bitmap_dimensions, decode_bitmap_scaled, decode_image},
+    image_decoder::{
+      DecodeTarget, bitmap_dimensions, decode_bitmap_scaled, decode_image, detect_image_format,
+    },
   },
   style::{ImageScalingAlgorithm, IntrinsicSizing, SizingContext},
 };
@@ -851,33 +853,16 @@ pub fn parse_svg_filter(
 
 /// The MIME type encoded image `bytes` announce, `application/octet-stream` when none matches.
 pub fn sniff_mime(bytes: &[u8]) -> &'static str {
-  match bytes {
-    [0x89, b'P', b'N', b'G', ..] => "image/png",
-    [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
-    [b'G', b'I', b'F', b'8', ..] => "image/gif",
-    [
-      b'R',
-      b'I',
-      b'F',
-      b'F',
-      _,
-      _,
-      _,
-      _,
-      b'W',
-      b'E',
-      b'B',
-      b'P',
-      ..,
-    ] => "image/webp",
-    _ => {
-      let head = &bytes[..bytes.len().min(256)];
-      if head.starts_with(b"<?xml") || head.windows(4).any(|w| w == b"<svg") {
-        "image/svg+xml"
-      } else {
-        "application/octet-stream"
-      }
-    }
+  if let Some(format) = detect_image_format(bytes) {
+    return format.mime();
+  }
+
+  let head = &bytes[..bytes.len().min(256)];
+
+  if head.starts_with(b"<?xml") || head.windows(4).any(|w| w == b"<svg") {
+    "image/svg+xml"
+  } else {
+    "application/octet-stream"
   }
 }
 
@@ -1680,7 +1665,7 @@ mod tests {
   #[test]
   fn sniffs_common_formats() {
     assert_eq!(
-      sniff_mime(&[0x89, b'P', b'N', b'G', 0, 0, 0, 0]),
+      sniff_mime(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
       "image/png"
     );
     assert_eq!(sniff_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
