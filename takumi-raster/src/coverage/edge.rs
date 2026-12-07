@@ -109,13 +109,14 @@ const fn snap_y(y: Fixed) -> Fixed {
   ((((y as u32).wrapping_add((FIXED_ONE >> (ACCURACY + 1)) as u32)) >> shift) << shift) as i32
 }
 
+/// `kInverseTableSize` in `SkAnalyticEdge.cpp`.
+const INVERSE_TABLE_SIZE: i32 = 1024;
+
 /// `quick_inverse` in `SkAnalyticEdge.cpp`, whose table holds `(1 << 22) / x` truncated.
+#[inline(always)]
 const fn quick_inverse(x: FDot6) -> Fixed {
   if x == 0 { 0 } else { (1 << 22) / x }
 }
-
-/// `kInverseTableSize` in `SkAnalyticEdge.cpp`.
-const INVERSE_TABLE_SIZE: i32 = 1024;
 
 /// `quick_div` in `SkAnalyticEdge.cpp`.
 const fn quick_div(a: FDot6, b: FDot6) -> Fixed {
