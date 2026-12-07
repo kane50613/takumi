@@ -2250,6 +2250,25 @@ mod tests {
       ),
       ("lab(calc(150) 0 0)", "lab(100 0 0)"),
       (
+        "color(srgb calc(infinity) 0 0)",
+        "color(srgb calc(infinity) 0 0)",
+      ),
+      (
+        "color(srgb calc(-infinity) calc(NaN) 0)",
+        "color(srgb calc(-infinity) 0 0)",
+      ),
+      (
+        "oklch(0.5 calc(infinity) 30)",
+        "oklch(0.5 calc(infinity) 30)",
+      ),
+      ("lab(calc(infinity) 0 0)", "lab(100 0 0)"),
+      ("lab(calc(-infinity) 0 0)", "lab(0 0 0)"),
+      ("lab(50 calc(infinity) 0)", "lab(50 calc(infinity) 0)"),
+      (
+        "color(display-p3 calc(-infinity) 0 0)",
+        "color(display-p3 calc(-infinity) 0 0)",
+      ),
+      (
         "oklch(from red calc(l + 1) c h)",
         "oklch(1 0.257704 29.2346)",
       ),
