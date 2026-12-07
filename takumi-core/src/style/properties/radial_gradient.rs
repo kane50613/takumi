@@ -572,9 +572,10 @@ impl ToCss for RadialGradient {
 
 #[cfg(test)]
 mod tests {
-  use color::{ColorSpaceTag, HueDirection};
+  use color::HueDirection;
 
   use super::*;
+  use crate::style::ColorSpace;
   use crate::{
     resources::image_buffer::demultiplied,
     style::{
@@ -604,7 +605,7 @@ mod tests {
       Ok(
         RadialGradient::builder()
           .interpolation(ColorInterpolationMethod {
-            color_space: ColorSpaceTag::Oklab,
+            color_space: ColorSpace::Oklab,
             hue_direction: HueDirection::Shorter,
           })
           .stops([

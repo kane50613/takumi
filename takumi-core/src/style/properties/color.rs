@@ -4,7 +4,7 @@ use std::{
   sync::Arc,
 };
 
-use color::{AlphaColor, ColorSpaceTag, DynamicColor, HueDirection, Rgba8, Srgb};
+use color::{AlphaColor, DynamicColor, HueDirection, Rgba8, Srgb};
 use cssparser::{
   Parser, Token,
   color::{parse_hash_color, parse_named_color},
@@ -13,7 +13,7 @@ use cssparser::{
 
 use super::{
   absolute_color::AbsoluteColor,
-  color_function::{RelativeColorValue, parse_color_function},
+  color_function::{RelativeColorValue, interpolation_space_from_name, parse_color_function},
   color_space::ColorSpace,
   gradient_utils::interpolate_rgba_premultiplied,
 };
@@ -31,19 +31,12 @@ use crate::{
   viewport::ColorScheme,
 };
 
-fn is_cylindrical_color_space(color_space: ColorSpaceTag) -> bool {
-  matches!(
-    color_space,
-    ColorSpaceTag::Lch | ColorSpaceTag::Oklch | ColorSpaceTag::Hsl | ColorSpaceTag::Hwb
-  )
-}
-
 /// Color interpolation configuration used by functions like `color-mix()` and gradients.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct ColorInterpolationMethod {
   /// The color space used to interpolate between two colors.
-  pub(crate) color_space: ColorSpaceTag,
+  pub(crate) color_space: ColorSpace,
   /// Optional hue interpolation strategy for cylindrical color spaces.
   pub(crate) hue_direction: HueDirection,
 }
@@ -60,12 +53,12 @@ impl ColorInterpolationMethod {
   /// Gradient default while every stop is written in a legacy form
   /// (css-color-4 §12.2, Blink `Gradient::CreateShaderInternal`).
   pub(crate) const LEGACY: Self = Self {
-    color_space: ColorSpaceTag::Srgb,
+    color_space: ColorSpace::Srgb,
     hue_direction: HueDirection::Shorter,
   };
   /// Gradient default once any stop uses a modern color function.
   pub(crate) const MODERN: Self = Self {
-    color_space: ColorSpaceTag::Oklab,
+    color_space: ColorSpace::Oklab,
     hue_direction: HueDirection::Shorter,
   };
 
@@ -87,22 +80,8 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
       return Err(unexpected_token!(token));
     };
 
-    let color_space = match_ignore_ascii_case! { &color_space_ident,
-      "srgb" => ColorSpaceTag::Srgb,
-      "srgb-linear" => ColorSpaceTag::LinearSrgb,
-      "lab" => ColorSpaceTag::Lab,
-      "oklab" => ColorSpaceTag::Oklab,
-      "lch" => ColorSpaceTag::Lch,
-      "oklch" => ColorSpaceTag::Oklch,
-      "hsl" => ColorSpaceTag::Hsl,
-      "hwb" => ColorSpaceTag::Hwb,
-      "display-p3" => ColorSpaceTag::DisplayP3,
-      "a98-rgb" => ColorSpaceTag::A98Rgb,
-      "prophoto-rgb" => ColorSpaceTag::ProphotoRgb,
-      "rec2020" => ColorSpaceTag::Rec2020,
-      "xyz" | "xyz-d65" => ColorSpaceTag::XyzD65,
-      "xyz-d50" => ColorSpaceTag::XyzD50,
-      _ => return Err(unexpected_token!(token)),
+    let Some(color_space) = interpolation_space_from_name(color_space_ident) else {
+      return Err(unexpected_token!(token));
     };
 
     let hue_direction = input
@@ -126,7 +105,7 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
       })
       .ok();
 
-    if hue_direction.is_some() && !is_cylindrical_color_space(color_space) {
+    if hue_direction.is_some() && color_space.hue_component_index().is_none() {
       return Err(input.new_error_for_next_token());
     }
 
@@ -141,23 +120,6 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
 
 impl ToCss for ColorInterpolationMethod {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let space = match self.color_space {
-      ColorSpaceTag::Srgb => "srgb",
-      ColorSpaceTag::LinearSrgb => "srgb-linear",
-      ColorSpaceTag::Lab => "lab",
-      ColorSpaceTag::Oklab => "oklab",
-      ColorSpaceTag::Lch => "lch",
-      ColorSpaceTag::Oklch => "oklch",
-      ColorSpaceTag::Hsl => "hsl",
-      ColorSpaceTag::Hwb => "hwb",
-      ColorSpaceTag::DisplayP3 => "display-p3",
-      ColorSpaceTag::A98Rgb => "a98-rgb",
-      ColorSpaceTag::ProphotoRgb => "prophoto-rgb",
-      ColorSpaceTag::Rec2020 => "rec2020",
-      ColorSpaceTag::XyzD65 => "xyz-d65",
-      ColorSpaceTag::XyzD50 => "xyz-d50",
-      _ => "oklab",
-    };
     let hue = match self.hue_direction {
       HueDirection::Shorter => "",
       HueDirection::Longer => " longer hue",
@@ -165,7 +127,7 @@ impl ToCss for ColorInterpolationMethod {
       HueDirection::Decreasing => " decreasing hue",
       _ => "",
     };
-    write!(dest, "in {space}{hue}")
+    write!(dest, "in {}{hue}", self.color_space.name())
   }
 }
 
@@ -812,19 +774,18 @@ impl Color {
     )))
   }
 
-  /// Interpolates toward `other` in the given color space and hue direction.
+  /// Interpolates toward `other` as a gradient does with `interpolation`.
   pub(crate) fn interpolate(
     self,
     other: Color,
     t: f32,
-    color_space: ColorSpaceTag,
-    hue_direction: HueDirection,
+    interpolation: ColorInterpolationMethod,
   ) -> Color {
     if self == other {
       return self;
     }
 
-    if color_space == ColorSpaceTag::Srgb && hue_direction == HueDirection::Shorter {
+    if interpolation == ColorInterpolationMethod::LEGACY {
       return self.lerp_premultiplied(other, t);
     }
 
@@ -839,7 +800,11 @@ impl Color {
     Color::from_dynamic(
       self
         .to_dynamic()
-        .interpolate(other.to_dynamic(), color_space, hue_direction)
+        .interpolate(
+          other.to_dynamic(),
+          interpolation.color_space.gradient_interpolation_space(),
+          interpolation.hue_direction,
+        )
         .eval(t),
     )
   }
@@ -1235,7 +1200,7 @@ impl ColorMixValue {
     let (percentages, alpha_multiplier) = self.normalize_percentages();
 
     AbsoluteColor::from_color_mix(
-      ColorSpace::from_interpolation_space(self.interpolation.color_space),
+      self.interpolation.color_space,
       self.interpolation.hue_direction,
       colors,
       percentages,
@@ -1561,6 +1526,24 @@ mod tests {
       Some(Color([0, 0, 128, 255]))
     );
     assert!(Color::from_css_str(css).is_err());
+  }
+
+  // Headless Chrome computes `color(display-p3-linear 0.411271 0.0165849 0.463734)`.
+  #[test]
+  fn color_mix_interpolates_in_display_p3_linear() {
+    let css = "color-mix(in display-p3-linear, rgb(255, 0, 0), rgb(0, 0, 255))";
+    let Some(computed) = computed(css) else {
+      panic!("{css} did not parse");
+    };
+
+    assert_eq!(
+      computed.resolve(RED.into()).to_css_string(),
+      "color(display-p3-linear 0.411271 0.0165849 0.463734)"
+    );
+    assert_eq!(
+      ColorInput::from_css_str(css).map(|color| color.to_css_string()),
+      Ok(css.to_owned())
+    );
   }
 
   #[test]

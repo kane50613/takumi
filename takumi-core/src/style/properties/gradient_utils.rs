@@ -1,6 +1,5 @@
 use std::fmt;
 
-use color::{ColorSpaceTag, HueDirection};
 use cssparser::{Parser, Token};
 use smallvec::{SmallVec, smallvec};
 
@@ -584,18 +583,15 @@ fn build_lut<T: Copy>(
     }
 
     let t = interpolation_position(left_stop.position, right_stop.position, position_px);
-    if interpolation.color_space == ColorSpaceTag::Srgb
-      && interpolation.hue_direction == HueDirection::Shorter
-    {
+    if interpolation == ColorInterpolationMethod::LEGACY {
       return interpolate_srgb(from_color(left_stop.color), from_color(right_stop.color), t);
     }
 
-    from_color(left_stop.color.interpolate(
-      right_stop.color,
-      t,
-      interpolation.color_space,
-      interpolation.hue_direction,
-    ))
+    from_color(
+      left_stop
+        .color
+        .interpolate(right_stop.color, t, interpolation),
+    )
   };
 
   let mut lut: Vec<T> = (0..lut_size).map(&mut write_sample).collect();
@@ -1069,7 +1065,10 @@ const UNDEFINED_POSITION: f32 = -1.0;
 
 #[cfg(test)]
 mod tests {
+  use color::HueDirection;
+
   use super::*;
+  use crate::style::ColorSpace;
   use crate::{
     style::{Color, Length, StopPosition},
     viewport::Viewport,
@@ -1278,7 +1277,7 @@ mod tests {
       16.0,
       17,
       ColorInterpolationMethod {
-        color_space: ColorSpaceTag::Srgb,
+        color_space: ColorSpace::Srgb,
         hue_direction: HueDirection::Shorter,
       },
       false,
@@ -1313,7 +1312,7 @@ mod tests {
       32.0,
       lut_size,
       ColorInterpolationMethod {
-        color_space: ColorSpaceTag::Srgb,
+        color_space: ColorSpace::Srgb,
         hue_direction: HueDirection::Shorter,
       },
       false,
@@ -1351,7 +1350,7 @@ mod tests {
       10.0,
       33,
       ColorInterpolationMethod {
-        color_space: ColorSpaceTag::Srgb,
+        color_space: ColorSpace::Srgb,
         hue_direction: HueDirection::Shorter,
       },
       false,

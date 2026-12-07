@@ -45,6 +45,21 @@ fn space_from_argument(name: &str) -> Option<ColorSpace> {
   })
 }
 
+/// Blink's `ConsumeColorInterpolationSpace`, the spaces `in <colorspace>` names.
+pub(crate) fn interpolation_space_from_name(name: &str) -> Option<ColorSpace> {
+  space_from_argument(name).or_else(|| {
+    Some(match_ignore_ascii_case! { name,
+      "lab" => ColorSpace::Lab,
+      "oklab" => ColorSpace::Oklab,
+      "lch" => ColorSpace::Lch,
+      "oklch" => ColorSpace::Oklch,
+      "hsl" => ColorSpace::Hsl,
+      "hwb" => ColorSpace::Hwb,
+      _ => return None,
+    })
+  })
+}
+
 /// The channel names of Blink's `ColorFunction::Metadata`.
 fn channel_names(space: ColorSpace) -> [&'static str; 3] {
   match space {

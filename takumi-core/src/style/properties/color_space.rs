@@ -106,23 +106,24 @@ impl ColorSpace {
     })
   }
 
-  /// The space `<color-interpolation-method>` names, as Blink reads `in <colorspace>`.
-  pub(crate) fn from_interpolation_space(space: ColorSpaceTag) -> Self {
-    match space {
-      ColorSpaceTag::LinearSrgb => Self::SrgbLinear,
-      ColorSpaceTag::Lab => Self::Lab,
-      ColorSpaceTag::Lch => Self::Lch,
-      ColorSpaceTag::Oklch => Self::Oklch,
-      ColorSpaceTag::Hsl => Self::Hsl,
-      ColorSpaceTag::Hwb => Self::Hwb,
-      ColorSpaceTag::DisplayP3 => Self::DisplayP3,
-      ColorSpaceTag::A98Rgb => Self::A98Rgb,
-      ColorSpaceTag::ProphotoRgb => Self::ProPhotoRgb,
-      ColorSpaceTag::Rec2020 => Self::Rec2020,
-      ColorSpaceTag::XyzD50 => Self::XyzD50,
-      ColorSpaceTag::XyzD65 => Self::XyzD65,
-      ColorSpaceTag::Srgb => Self::Srgb,
-      _ => Self::Oklab,
+  /// Blink's `Gradient::ResolveSkInterpolation`: the space a gradient interpolates in, every
+  /// linear space as sRGB-linear.
+  pub(crate) const fn gradient_interpolation_space(self) -> ColorSpaceTag {
+    match self {
+      Self::XyzD65 | Self::XyzD50 | Self::SrgbLinear | Self::DisplayP3Linear => {
+        ColorSpaceTag::LinearSrgb
+      }
+      Self::Lab => ColorSpaceTag::Lab,
+      Self::Oklab => ColorSpaceTag::Oklab,
+      Self::Lch => ColorSpaceTag::Lch,
+      Self::Oklch => ColorSpaceTag::Oklch,
+      Self::Srgb | Self::SrgbLegacy => ColorSpaceTag::Srgb,
+      Self::Hsl => ColorSpaceTag::Hsl,
+      Self::Hwb => ColorSpaceTag::Hwb,
+      Self::DisplayP3 => ColorSpaceTag::DisplayP3,
+      Self::A98Rgb => ColorSpaceTag::A98Rgb,
+      Self::ProPhotoRgb => ColorSpaceTag::ProphotoRgb,
+      Self::Rec2020 => ColorSpaceTag::Rec2020,
     }
   }
 

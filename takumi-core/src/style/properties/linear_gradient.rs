@@ -933,9 +933,10 @@ impl ToCss for LinearGradient {
 
 #[cfg(test)]
 mod tests {
-  use color::{ColorSpaceTag, HueDirection};
+  use color::HueDirection;
 
   use super::*;
+  use crate::style::ColorSpace;
   use crate::{
     resources::image_buffer::demultiplied,
     style::{FromCssStr, properties::gradient_utils::red_blue_stops},
@@ -1125,7 +1126,7 @@ mod tests {
         repeating: false,
         direction: LinearGradientDirection::default(),
         interpolation: ColorInterpolationMethod {
-          color_space: ColorSpaceTag::Oklab,
+          color_space: ColorSpace::Oklab,
           hue_direction: HueDirection::Shorter,
         },
         stops: red_blue_stops(None, None).into(),
@@ -1138,7 +1139,7 @@ mod tests {
     let gradient =
       LinearGradient::from_css_str("linear-gradient(rgb(from red r g b), #0000ff)").unwrap();
 
-    assert_eq!(gradient.interpolation.color_space, ColorSpaceTag::Oklab);
+    assert_eq!(gradient.interpolation.color_space, ColorSpace::Oklab);
   }
 
   #[test]
@@ -1149,7 +1150,24 @@ mod tests {
       LinearGradient::from_css_str("linear-gradient(to right in oklab, #ff0000, #0000ff)").unwrap();
     let reparsed = LinearGradient::from_css_str(&gradient.to_css_string()).unwrap();
     assert_eq!(gradient, reparsed);
-    assert_eq!(reparsed.interpolation.color_space, ColorSpaceTag::Oklab);
+    assert_eq!(reparsed.interpolation.color_space, ColorSpace::Oklab);
+  }
+
+  // Headless Chrome serializes the computed gradient as
+  // `linear-gradient(in display-p3-linear, rgb(255, 0, 0), rgb(0, 0, 255))`.
+  #[test]
+  fn display_p3_linear_interpolation_round_trips() {
+    let gradient =
+      LinearGradient::from_css_str("linear-gradient(in display-p3-linear, red, blue)").unwrap();
+
+    assert_eq!(
+      gradient.interpolation.color_space,
+      ColorSpace::DisplayP3Linear
+    );
+    assert_eq!(
+      gradient.to_css_string(),
+      "linear-gradient(in display-p3-linear, rgb(255, 0, 0), rgb(0, 0, 255))"
+    );
   }
 
   #[test]
@@ -1163,7 +1181,7 @@ mod tests {
           vertical: None,
         }),
         interpolation: ColorInterpolationMethod {
-          color_space: ColorSpaceTag::Oklch,
+          color_space: ColorSpace::Oklch,
           hue_direction: HueDirection::Longer,
         },
         stops: [
