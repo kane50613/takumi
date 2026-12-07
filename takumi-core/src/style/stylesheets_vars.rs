@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use cssparser::{Parser, Token, TokenSerializationType};
 
 use super::DeferredDeclaration;
-use crate::style::{ComputedStyle, CssWideKeyword, CustomProperties, FromCssStr, PropertySyntax};
+use crate::style::{
+  ComputedStyle, CssWideKeyword, CustomProperties, FromCssStr, PropertySyntax,
+  math_expression::Unit,
+};
 
 const MAX_VAR_DEPTH: u32 = 100;
 const MAX_VAR_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
@@ -173,17 +176,23 @@ enum Resolution {
   Valid(String),
 }
 
-/// The longhands a registered custom property reads through font-relative units, with the units
-/// that read them and the ones that read them only on the root, as nodes of the cycle graph.
+/// The longhands a registered custom property reads through font-relative units, as nodes of the
+/// cycle graph.
 /// <https://drafts.css-houdini.org/css-properties-values-api-1/#dependency-cycles>
-const FONT_LONGHANDS: [(&str, &[&str], &[&str]); 2] = [
-  (
-    "font-size",
-    &["em", "ex", "cap", "ch", "ic", "lh"],
-    &["rem", "rlh"],
-  ),
-  ("line-height", &["lh"], &["rlh"]),
-];
+const FONT_LONGHANDS: [&str; 2] = ["font-size", "line-height"];
+
+/// Blink's `IsFontUnitToken`.
+fn is_font_unit(unit: Unit) -> bool {
+  matches!(unit, Unit::Em | Unit::Ch | Unit::Ex | Unit::Ic | Unit::Cap)
+}
+
+/// Blink's `IsRootFontUnitToken`.
+fn is_root_font_unit(unit: Unit) -> bool {
+  matches!(
+    unit,
+    Unit::Rem | Unit::Rex | Unit::Rch | Unit::Ric | Unit::Rlh | Unit::Rcap
+  )
+}
 
 /// The `var()` values of [`FONT_LONGHANDS`] an element declares, which a registered custom
 /// property with font-relative units reads.
@@ -228,23 +237,30 @@ impl<'a> Resolver<'a> {
       return;
     };
 
-    if self
-      .specified
-      .registration(name)
-      .is_none_or(|rule| rule.syntax == PropertySyntax::Universal)
-    {
+    let Some(registration) = self.specified.registration(name) else {
       return;
-    }
-    for (index, ((longhand, units, root_units), longhand_value)) in
-      FONT_LONGHANDS.into_iter().zip(fonts.values).enumerate()
+    };
+    // Blink's `IsLineHeightUnitToken`.
+    let has_line_height_units = has_unit(value, |unit| unit == Unit::Lh);
+    let dependencies = [
+      // Blink's `HasFontSizeDependency`.
+      registration.syntax != PropertySyntax::Universal
+        && (has_unit(value, is_font_unit)
+          || has_line_height_units
+          || (fonts.is_document_root && has_unit(value, is_root_font_unit))),
+      // Blink's `HasLineHeightDependency`.
+      has_line_height_units,
+    ];
+
+    for (index, ((longhand, longhand_value), depends)) in FONT_LONGHANDS
+      .into_iter()
+      .zip(fonts.values)
+      .zip(dependencies)
+      .enumerate()
     {
-      let Some(longhand_value) = longhand_value else {
+      let Some(longhand_value) = longhand_value.filter(|_| depends) else {
         continue;
       };
-
-      if !has_unit(value, units) && !(fonts.is_document_root && has_unit(value, root_units)) {
-        continue;
-      }
       self.cycles.push(longhand);
       let _ = self.resolve_value(longhand_value, depth);
       if self.cycles.in_cycle() {
@@ -557,32 +573,29 @@ fn set_resolved(
   }
 }
 
-/// Whether `value` holds a dimension in one of `units`, at any depth.
-fn has_unit(value: &str, units: &[&str]) -> bool {
-  fn walk(input: &mut Parser<'_>, units: &[&str]) -> bool {
+/// Whether `value` holds a dimension in a unit `matches` takes, at any depth.
+pub(crate) fn has_unit(value: &str, matches: impl Fn(Unit) -> bool + Copy) -> bool {
+  // A nested block parses only when its walk reads it to the end, so the walk never stops early.
+  fn walk(input: &mut Parser<'_>, matches: impl Fn(Unit) -> bool + Copy) -> bool {
+    let mut found = false;
+
     while let Ok(token) = input.next() {
       match token {
-        Token::Dimension { unit, .. }
-          if units.iter().any(|known| unit.eq_ignore_ascii_case(known)) =>
-        {
-          return true;
+        Token::Dimension { unit, .. } => {
+          found |= Unit::from_dimension(unit).is_some_and(matches);
         }
         Token::Function(_) | Token::ParenthesisBlock => {
-          let nested = input
-            .parse_nested_block(|input| Ok::<_, cssparser::ParseError<()>>(walk(input, units)))
+          found |= input
+            .parse_nested_block(|input| Ok::<_, cssparser::ParseError<()>>(walk(input, matches)))
             .unwrap_or(false);
-
-          if nested {
-            return true;
-          }
         }
         _ => {}
       }
     }
-    false
+    found
   }
 
-  walk(&mut Parser::new(value), units)
+  walk(&mut Parser::new(value), matches)
 }
 
 pub(crate) fn contains_var_references(value: &str) -> bool {

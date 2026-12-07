@@ -825,6 +825,41 @@ fn the_root_font_size_breaks_a_cycle_with_a_registered_rem_length() {
     root("--x: 2rem; font-size: 20px; width: var(--x)"),
     (40.0, 20.0)
   );
+  // Blink's `IsRootFontUnitToken` counts every root-relative unit.
+  assert_eq!(
+    root("--x: 10rex; font-size: var(--x); width: var(--x)"),
+    (0.0, 16.0)
+  );
+  assert_eq!(
+    root("--x: calc(10rex + 1px); font-size: var(--x); width: var(--x)"),
+    (0.0, 16.0)
+  );
+}
+
+/// Blink's `HasLineHeightDependency` reads `lh` in any registered custom property, a universal one
+/// too, so `line-height` that reads it makes a cycle. Chrome lays the universal one out with the
+/// fallback and the `<length>` one with its initial value.
+#[test]
+fn line_height_breaks_a_cycle_with_a_registered_lh_value() {
+  let measured = measure_with_css(
+    Node::container([
+      styled_block("u", serde_json::json!({ "display": "block" })),
+      styled_block("x", serde_json::json!({ "display": "block" })),
+    ])
+    .with_class_name("p"),
+    "@property --u { syntax: '*'; inherits: false }
+     @property --x { syntax: '<length>'; inherits: false; initial-value: 0px }
+     .p { line-height: 10px; font-size: 10px }
+     .u { --u: 3lh; line-height: var(--u); height: 1lh; width: var(--u, 7px) }
+     .x { --x: 3lh; line-height: var(--x); height: 1lh; width: var(--x, 7px) }",
+  );
+  let sizes: Vec<(f32, f32)> = measured
+    .children
+    .iter()
+    .map(|child| (child.width, child.height))
+    .collect();
+
+  assert_eq!(sizes, [(7.0, 10.0), (0.0, 10.0)]);
 }
 
 /// A registered length in a font-relative unit that `font-size` reads makes a cycle, which leaves
