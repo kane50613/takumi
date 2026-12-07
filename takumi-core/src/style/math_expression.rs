@@ -2299,6 +2299,8 @@ impl ExpressionParser<'_> {
     state: State,
     whitespace_after: &mut bool,
   ) -> ParseResult<'i, Node> {
+    skip_comments(input);
+
     let start = input.position();
     let token = input.next_including_whitespace()?.clone();
     let result = match token {
@@ -2397,18 +2399,35 @@ fn deepen<'i>(result: &Node, depth: u32, state: State) -> ParseResult<'i, u32> {
   Ok(depth + 1)
 }
 
-/// Consumes any whitespace, and whether there was some.
+/// Consumes any whitespace and comments, and whether there was whitespace.
 fn consume_whitespace(input: &mut Parser<'_>) -> bool {
   let mut consumed = false;
 
   loop {
     let before = input.state();
 
-    if let Ok(Token::WhiteSpace(_)) = input.next_including_whitespace() {
-      consumed = true;
-    } else {
+    match input.next_including_whitespace_and_comments() {
+      Ok(Token::WhiteSpace(_)) => consumed = true,
+      Ok(Token::Comment(_)) => {}
+      _ => {
+        input.reset(&before);
+        return consumed;
+      }
+    }
+  }
+}
+
+/// Skips the comments before a token, which Blink's tokenizer drops.
+fn skip_comments(input: &mut Parser<'_>) {
+  loop {
+    let before = input.state();
+
+    if !matches!(
+      input.next_including_whitespace_and_comments(),
+      Ok(Token::Comment(_))
+    ) {
       input.reset(&before);
-      return consumed;
+      return;
     }
   }
 }
@@ -2916,6 +2935,9 @@ mod tests {
       ("min(10px, 20%)", "min(10px, 20%)"),
       ("clamp(1em, 5%, 3rem)", "clamp(1em, 5%, 3rem)"),
       ("calc(1e39px)", "calc(3.40282e+38px)"),
+      // Chrome's tokenizer drops comments, so a term after one keeps its value.
+      ("calc(10px + /**/2px)", "calc(12px)"),
+      ("calc(/**/2px/**/)", "calc(2px)"),
       ("calc(10px + 20%)", "calc(20% + 10px)"),
       ("calc(1in + 1em)", "calc(1em + 96px)"),
       ("calc(50% + 0px)", "calc(50% + 0px)"),
