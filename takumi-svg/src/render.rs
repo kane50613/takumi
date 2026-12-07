@@ -996,7 +996,7 @@ mod tests {
         .build(),
     )
     .unwrap();
-    let embedded = markup.replacen("<svg", r##"<svg color="#0000ffff""##, 1);
+    let embedded = markup.replacen("<svg", r#"<svg color="rgb(0, 0, 255)""#, 1);
 
     assert!(svg.contains(&to_data_url("image/svg+xml", embedded.as_bytes())));
   }
@@ -1054,7 +1054,7 @@ mod tests {
     let element = to_data_url(
       "image/svg+xml",
       markup
-        .replacen("<svg", r##"<svg color="#ff0000ff""##, 1)
+        .replacen("<svg", r#"<svg color="rgb(255, 0, 0)""#, 1)
         .as_bytes(),
     );
 
