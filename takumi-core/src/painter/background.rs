@@ -209,6 +209,31 @@ impl<'c> BoxBackground<'c> {
     }
   }
 
+  /// The `mask-image` layers of the box at `layout`, painted over its border box inside the
+  /// corners of `border`.
+  pub fn mask(
+    context: &'c RenderContext,
+    layout: ComputedLayout,
+    border: BorderProperties,
+    paint_offset: Point<f32>,
+  ) -> Self {
+    let style = &context.style;
+    let snapped = SnappedBox::new(paint_offset, layout.size);
+
+    Self {
+      color: None,
+      clip: BackgroundClipArea::BorderBox(border),
+      offset: snapped.offset(),
+      size: snapped.size(),
+      clips_in_layer: false,
+      layers: FillLayers::mask(style).resolve(
+        style.misc2_data.mask_image.as_deref().unwrap_or_default(),
+        &BoxBackgroundPaintContext::mask(layout.size, paint_offset),
+        context,
+      ),
+    }
+  }
+
   /// The snapped border box, relative to the border box.
   pub fn border_box(&self) -> Rect<f32> {
     Rect {
