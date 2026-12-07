@@ -12,9 +12,10 @@ pub(crate) use interpolation::Interpolation;
 use std::array::from_fn;
 
 use crate::{
-  blend::{store_unorm, unorm_to_byte},
+  blend::unorm_to_byte,
   mul_div_255,
   pipeline::{F, LANES, Rgba, lanes, seed_and_map},
+  shader::ShadedPixel,
 };
 use color_space::XformSteps;
 use takumi_core::{
@@ -502,20 +503,15 @@ impl Gradient {
   /// `store_8888` after the `highp` ones.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     if self.needs_highp() {
-      self.shade(x, y, out, |mut color, defined, x, pixels| {
-        self.highp_stages(&mut color, defined, x, y);
-
-        for (lane, pixel) in pixels.iter_mut().enumerate() {
-          *pixel = store_unorm(color.lane(lane));
-        }
-      });
+      self.shade_row_highp(x, y, out);
       return;
     }
 
     let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
 
-    // Only the `highp` conical stages leave a lane undefined.
-    self.shade(x, y, out, |color, _, _, pixels| {
+    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+      // Only the `highp` conical stages leave a lane undefined.
+      let (color, _) = self.colors_at(x + (chunk * LANES) as i32, y);
       // `round_F_to_U16`, which takes the alpha to be in range already.
       let alpha = lanes(|lane| unorm_to_byte(color.a[lane]));
       let mut rgb = [[0; LANES]; 3];
@@ -534,20 +530,19 @@ impl Gradient {
       for (lane, pixel) in pixels.iter_mut().enumerate() {
         *pixel = [red[lane], green[lane], blue[lane], alpha[lane]];
       }
-    });
+    }
   }
 
-  /// [`Self::shade_row`] as the `highp` stages carry the colors to the blend, unrounded and
-  /// clamped by `clamp_01`.
-  pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
-    self.shade(x, y, out, |mut color, defined, x, pixels| {
-      self.highp_stages(&mut color, defined, x, y);
-      color.clamp_01();
+  /// The `out.len()` pixels from device pixel `(x, y)` along a row as the `highp` stages hand them
+  /// to `P`.
+  pub(crate) fn shade_row_highp<P: ShadedPixel>(&self, x: i32, y: i32, out: &mut [P]) {
+    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+      let first = x + (chunk * LANES) as i32;
+      let (mut color, defined) = self.colors_at(first, y);
 
-      for (lane, pixel) in pixels.iter_mut().enumerate() {
-        *pixel = color.lane(lane);
-      }
-    });
+      self.highp_stages(&mut color, &defined, first, y);
+      P::store_highp(color, pixels);
+    }
   }
 
   /// The `highp` stages after the `gradient` stage on `color`, the lanes from device pixel `(x, y)`,
@@ -567,26 +562,16 @@ impl Gradient {
     }
   }
 
-  /// Fills `out` from device pixel `(x, y)` on, [`LANES`] pixels at a time, with `store` of the
-  /// colors the stages interpolate over the lanes, the lanes where a conical gradient is defined,
-  /// and the device column the lanes start at.
+  /// The colors the stages interpolate over the [`LANES`] pixels from device pixel `(x, y)` on,
+  /// and the lanes where a conical gradient is defined.
   #[inline(always)]
-  fn shade<P>(
-    &self,
-    x: i32,
-    y: i32,
-    out: &mut [P],
-    store: impl Fn(Rgba, &[bool; LANES], i32, &mut [P]),
-  ) {
-    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
-      let first = x + (chunk * LANES) as i32;
-      let (ux, uy) = seed_and_map(&self.device_to_unit, first, y);
-      let mut defined = [true; LANES];
-      let mut t = self.t(ux, uy, &mut defined);
+  fn colors_at(&self, x: i32, y: i32) -> (Rgba, [bool; LANES]) {
+    let (ux, uy) = seed_and_map(&self.device_to_unit, x, y);
+    let mut defined = [true; LANES];
+    let mut t = self.t(ux, uy, &mut defined);
 
-      self.tile(&mut t);
-      store(self.fill.colors(&t), &defined, first, pixels);
-    }
+    self.tile(&mut t);
+    (self.fill.colors(&t), defined)
   }
 
   /// The gradient's `t` at each lane's `(x, y)` of its unit space, clearing `defined` where a
@@ -596,7 +581,9 @@ impl Gradient {
     match self.kind {
       Kind::Linear => x,
       Kind::Radial { scale, bias } => {
-        lanes(|lane| (x[lane] * x[lane] + y[lane] * y[lane]).sqrt() * scale + bias)
+        let radius: F = lanes(|lane| (x[lane] * x[lane] + y[lane] * y[lane]).sqrt());
+
+        lanes(|lane| radius[lane] * scale + bias)
       }
       Kind::Strip { r0_squared } => lanes(|lane| {
         let t = x[lane] + (r0_squared - y[lane] * y[lane]).sqrt();
@@ -611,7 +598,9 @@ impl Gradient {
         })
       }),
       Kind::Sweep { scale, bias } => {
-        lanes(|lane| xy_to_unit_angle(x[lane], y[lane]) * scale + bias)
+        let angle: F = lanes(|lane| xy_to_unit_angle(x[lane], y[lane]));
+
+        lanes(|lane| angle[lane] * scale + bias)
       }
     }
   }
@@ -887,7 +876,7 @@ impl Fill {
   fn colors(&self, t: &F) -> Rgba {
     match self {
       Self::TwoStops { factor, bias } => {
-        Rgba::from_channels(|channel, lane| t[lane] * factor[channel] + bias[channel])
+        Rgba::from_channels(|channel| lanes(|lane| t[lane] * factor[channel] + bias[channel]))
       }
       Self::EvenlySpaced { factors, biases } => {
         let last = (factors.len() - 1) as u32;
@@ -975,10 +964,11 @@ impl Intervals {
 /// `gradient_lookup`: each lane's color on the equation `factors[index] * t + biases[index]`.
 #[inline(always)]
 fn lookup(t: &F, index: &[u32; LANES], factors: &[[f32; 4]], biases: &[[f32; 4]]) -> Rgba {
-  Rgba::from_channels(|channel, lane| {
-    let interval = index[lane] as usize;
+  Rgba::from_channels(|channel| {
+    let factor: F = lanes(|lane| factors[index[lane] as usize][channel]);
+    let bias: F = lanes(|lane| biases[index[lane] as usize][channel]);
 
-    t[lane] * factors[interval][channel] + biases[interval][channel]
+    lanes(|lane| t[lane] * factor[lane] + bias[lane])
   })
 }
 

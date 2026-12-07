@@ -46,20 +46,15 @@ impl Rgba {
     }
   }
 
-  /// Channel `channel`'s value in lane `lane` from `value`, `r` being channel 0.
+  /// Channel `channel`'s lanes from `channel_lanes`, `r` being channel 0.
   #[inline(always)]
-  pub(crate) fn from_channels(value: impl Fn(usize, usize) -> f32) -> Self {
-    let mut channels = [[0.0; LANES]; 4];
-
-    for (channel, lanes) in channels.iter_mut().enumerate() {
-      for (lane, slot) in lanes.iter_mut().enumerate() {
-        *slot = value(channel, lane);
-      }
+  pub(crate) fn from_channels(channel_lanes: impl Fn(usize) -> F) -> Self {
+    Self {
+      r: channel_lanes(0),
+      g: channel_lanes(1),
+      b: channel_lanes(2),
+      a: channel_lanes(3),
     }
-
-    let [r, g, b, a] = channels;
-
-    Self { r, g, b, a }
   }
 
   /// Lane `lane`'s color.
