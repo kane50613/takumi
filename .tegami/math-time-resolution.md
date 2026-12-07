@@ -5,10 +5,16 @@ packages:
 
 # Math functions take times, frequencies and resolutions
 
-`animation-duration`, `animation-delay`, the `animation` shorthand, a `resolution` media query, and a registered `<time>` or `<resolution>` custom property now take `calc()` and the other math functions, computed and serialized as in Chrome. A time or resolution can read the element's font, and dividing one by another of its kind gives a number.
+`calc()` and the other math functions now work wherever a time or resolution goes, simplified and serialized as in Chrome:
+
+- `animation-duration`, `animation-delay`, and the times of the `animation` shorthand, which read the element's font
+- the `resolution` media feature and its `min-` and `max-` forms
+- a registered `<time>` or `<resolution>` custom property
+
+Dividing a time, frequency or resolution by another of its kind gives a number.
 
 ```css
-/* Before: invalid. After: specified as calc(1.5s), computed as 1.5s */
+/* Before: invalid. After: serializes as calc(1.5s) and runs for 1.5s */
 animation-duration: calc(1s + 500ms);
 /* 20s at a 20px font size */
 animation-delay: calc(1s * 1em / 1px);
@@ -17,9 +23,16 @@ animation-delay: calc(1s * 1em / 1px);
 z-index: calc(1s / 1ms); /* 1000 */
 ```
 
-`animation-duration: -1s` is now invalid, as in Chrome, and `animation: -1s fade` takes the negative time as its delay instead of its duration. A math function in `animation-duration` computes to 0 or more.
+`animation-duration` no longer takes a negative time, as in Chrome, and a math function in it computes to 0 or more:
 
-A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pixel ratio, so `(max-width: 40em)` means 640 CSS px as in Chrome.
+```css
+/* Before: duration -1s. After: invalid */
+animation-duration: -1s;
+/* Before: duration -1s, delay 0s. After: duration 0s, delay -1s */
+animation: -1s fade;
+```
+
+A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pixel ratio. With the default 16px viewport font, `(max-width: 40em)` means 640 CSS px, as in Chrome.
 
 #### Migration
 
@@ -27,7 +40,11 @@ A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pi
 
 ```diff
 - let milliseconds = time.milliseconds;
-+ let AnimationTime::Milliseconds(milliseconds) = time else { /* a math function */ };
++ let milliseconds = match &time {
++   AnimationTime::Milliseconds(milliseconds) => Some(*milliseconds),
++   // A math function computes against the element it applies to.
++   AnimationTime::Math(_) => None,
++ };
 - let copy = time;
 + let copy = time.clone();
 ```
