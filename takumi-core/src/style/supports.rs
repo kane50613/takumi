@@ -1,18 +1,38 @@
 use cssparser::{ParseError as CssParseError, *};
+use selectors::parser::{ParseRelative, SelectorList};
 
 use crate::{
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
-  style::{DeclarationOrigin, StyleDeclarationBlock},
+  style::{
+    DeclarationOrigin, StyleDeclarationBlock,
+    selector::{SelectorImpl, TakumiSelectorParser},
+  },
 };
+
+/// Skips the rest of the block, whose tokens a supports feature that fails to parse leaves behind.
+fn skip_rest<'i>(input: &mut Parser<'i>) {
+  while input.next().is_ok() {}
+}
 
 fn parse_supports_declaration<'i>(
   input: &mut Parser<'i>,
 ) -> Result<bool, ParseError<StyleSheetParseError>> {
   let name = input.expect_ident_cloned()?;
   input.expect_colon()?;
-  let declaration = StyleDeclarationBlock::parse(&name, input, DeclarationOrigin::StyleSheet)
-    .map_err(ParseError::into)?;
-  Ok(!declaration.declarations.is_empty() && input.is_exhausted())
+  let supported = StyleDeclarationBlock::parse(&name, input, DeclarationOrigin::StyleSheet)
+    .is_ok_and(|declaration| !declaration.declarations.is_empty() && input.is_exhausted());
+  skip_rest(input);
+
+  Ok(supported)
+}
+
+fn parse_supports_selector<'i>(input: &mut Parser<'i>) -> bool {
+  let supported =
+    SelectorList::<SelectorImpl>::parse(&TakumiSelectorParser, input, ParseRelative::No)
+      .is_ok_and(|selectors| selectors.slice().len() == 1 && input.is_exhausted());
+  skip_rest(input);
+
+  supported
 }
 
 fn parse_supports_in_parens<'i>(
@@ -30,6 +50,9 @@ fn parse_supports_in_parens<'i>(
       input.reset(&state);
       parse_supports_declaration(input)
     }),
+    Token::Function(name) if name.eq_ignore_ascii_case("selector") => {
+      input.parse_nested_block(|input| Ok(parse_supports_selector(input)))
+    }
     _ => Err(CssParseError::unexpected_token()),
   }
 }
