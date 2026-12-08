@@ -297,6 +297,7 @@ fn expand_auto_repeat_tracks_from_parent(
         }
       }
     }
+    merged_list.set_descending(is_opposite_direction_to_parent);
     if let Some(existing) = subgrid_map.get(name) {
       merged_list.merge_sorted(existing);
     }

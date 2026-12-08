@@ -423,13 +423,12 @@ impl GridTrackList {
 /// Blink's `NamedGridLinesMap`: each line name's line indices.
 pub(crate) type NamedGridLinesMap = FxHashMap<String, LinePositions>;
 
-/// `count` line indices `stride` apart from `low` up, stored from the top when `descending`.
+/// `count` line indices `stride` apart from `low` up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LineRun {
   low: usize,
   stride: usize,
   count: usize,
-  descending: bool,
 }
 
 impl LineRun {
@@ -437,29 +436,10 @@ impl LineRun {
     self.low + self.stride * (self.count - 1)
   }
 
-  /// The line stored first.
-  fn first(self) -> usize {
-    if self.descending {
-      self.high()
-    } else {
-      self.low
-    }
-  }
-
   fn contains(self, line: usize) -> bool {
     line >= self.low
       && (line - self.low).is_multiple_of(self.stride)
       && (line - self.low) / self.stride < self.count
-  }
-
-  fn iter(self) -> impl Iterator<Item = usize> {
-    (0..self.count).map(move |index| {
-      if self.descending {
-        self.high() - index * self.stride
-      } else {
-        self.low + index * self.stride
-      }
-    })
   }
 
   /// The run's lines in `lines`, each moved by `shift`, which keeps their order or reverses it.
@@ -477,32 +457,48 @@ impl LineRun {
       low: low.min(high),
       stride: self.stride,
       count,
-      descending: self.descending != (low > high),
     })
   }
 }
 
-/// One name's line indices in Blink's order, an integer repeat's lines kept as one arithmetic run
-/// per name in the repeated set instead of one entry per repetition.
+/// One name's line indices, an integer repeat's lines kept as one arithmetic run per name in the
+/// repeated set instead of one entry per repetition.
+///
+/// Blink keeps a name's lines in a vector whose order only its first entry reveals, and that
+/// vector is ascending except after an opposite-direction subgrid merges it without a collision,
+/// which leaves it descending. So the runs are a set, and `descending` says which end comes first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct LinePositions(Vec<LineRun>);
+pub(crate) struct LinePositions {
+  runs: Vec<LineRun>,
+  descending: bool,
+}
 
 impl LinePositions {
   pub(crate) fn is_empty(&self) -> bool {
-    self.0.is_empty()
+    self.runs.is_empty()
   }
 
   pub(crate) fn contains(&self, line: usize) -> bool {
-    self.0.iter().any(|run| run.contains(line))
+    self.runs.iter().any(|run| run.contains(line))
   }
 
-  /// The line stored first, as Blink reads `at(0)`, or 0 when there is none.
+  /// The line Blink stores first, as it reads `at(0)`, or 0 when there is none.
   pub(crate) fn first(&self) -> usize {
-    self.0.first().map_or(0, |run| run.first())
+    let ends = self.runs.iter();
+
+    if self.descending {
+      ends.map(|run| run.high()).max()
+    } else {
+      ends.map(|run| run.low).min()
+    }
+    .unwrap_or(0)
   }
 
   pub(crate) fn iter(&self) -> impl Iterator<Item = usize> {
-    self.0.iter().flat_map(|run| run.iter())
+    self
+      .runs
+      .iter()
+      .flat_map(|run| (0..run.count).map(move |index| run.low + index * run.stride))
   }
 
   pub(crate) fn push(&mut self, line: usize) {
@@ -514,8 +510,7 @@ impl LinePositions {
     if count == 0 {
       return;
     }
-    if let Some(last) = self.0.last_mut()
-      && !last.descending
+    if let Some(last) = self.runs.last_mut()
       && first > last.high()
       && (last.count == 1 || first - last.high() == last.stride)
       && (count == 1 || stride == first - last.high())
@@ -524,41 +519,47 @@ impl LinePositions {
       last.count += count;
       return;
     }
-    self.0.push(LineRun {
+    self.runs.push(LineRun {
       low: first,
       stride,
       count,
-      descending: false,
     });
   }
 
-  /// The lines in `lines`, each moved by `shift` (which may reverse their order).
+  /// The lines in `lines`, each moved by `shift`, which reverses their order when it maps the
+  /// range's start past its end.
   pub(crate) fn clip(
     &self,
     lines: RangeInclusive<usize>,
     shift: impl Fn(usize) -> usize + Copy,
   ) -> Self {
-    Self(
-      self
-        .0
+    Self {
+      descending: self.descending != (shift(*lines.start()) > shift(*lines.end())),
+      runs: self
+        .runs
         .iter()
         .filter_map(|run| run.clip(lines.clone(), shift))
         .collect(),
-    )
-  }
-
-  pub(crate) fn append(&mut self, other: &Self) {
-    self.0.extend_from_slice(&other.0);
-  }
-
-  /// Adds `existing`'s lines and orders every run from its lowest line up, so the lowest line is
-  /// stored first, as Blink's merge of a colliding name sorts it.
-  pub(crate) fn merge_sorted(&mut self, existing: &Self) {
-    self.append(existing);
-    for run in &mut self.0 {
-      run.descending = false;
     }
-    self.0.sort_by_key(|run| run.low);
+  }
+
+  /// Adds `other`'s lines, which come in the same order, or sets the order when none came before.
+  pub(crate) fn append(&mut self, other: &Self) {
+    if self.runs.is_empty() {
+      self.descending = other.descending;
+    }
+    self.runs.extend_from_slice(&other.runs);
+  }
+
+  /// Adds `existing`'s lines and sorts them, as Blink's merge of a colliding name does.
+  pub(crate) fn merge_sorted(&mut self, existing: &Self) {
+    self.runs.extend_from_slice(&existing.runs);
+    self.descending = false;
+  }
+
+  /// Stores the lines from the top when `descending`, as a subgrid opposite its parent does.
+  pub(crate) fn set_descending(&mut self, descending: bool) {
+    self.descending = descending;
   }
 }
 
@@ -957,7 +958,7 @@ mod tests {
     positions.push_run(3, 6, 10_000_000);
     positions.push_run(4, 6, 10_000_000);
 
-    assert_eq!(positions.0.len(), 2);
+    assert_eq!(positions.runs.len(), 2);
     assert!(positions.contains(3 + 6 * 9_999_999));
     assert!(!positions.contains(3 + 6 * 10_000_000));
     assert!(!positions.contains(5));
@@ -972,20 +973,42 @@ mod tests {
     let parent: LinePositions = [1, 2].into_iter().collect();
     let mut merged = parent.clip(0..=4, |line| 4 - line);
 
-    assert_eq!(merged.iter().collect::<Vec<_>>(), [3, 2]);
     assert_eq!(merged.first(), 3);
 
     merged.merge_sorted(&[0].into_iter().collect());
-    assert_eq!(merged.iter().collect::<Vec<_>>(), [0, 2, 3]);
     assert_eq!(merged.first(), 0);
     assert!(merged.contains(2) && merged.contains(0) && !merged.contains(1));
+  }
+
+  /// `repeat(3, [a] 10px [a] 10px)` stores `a` as lines 0 to 5, two runs interleaved. A subgrid on
+  /// lines 1 to 4 keeps 1 to 4 as its 0 to 3, and Blink's first is the lowest, 0.
+  #[test]
+  fn interleaved_runs_keep_the_lowest_first() {
+    let mut positions = LinePositions::default();
+
+    positions.push_run(0, 2, 3);
+    positions.push_run(1, 2, 3);
+    assert_eq!(positions.clip(1..=4, |line| line - 1).first(), 0);
+  }
+
+  /// A reversed `[5, 2]` split at an auto repeater's insertion point 3, with one auto track, is
+  /// Blink's `[6, 2]`, so its first line is 6, not 2.
+  #[test]
+  fn a_reversed_list_split_around_auto_tracks_keeps_its_order() {
+    let parent: LinePositions = [1, 4].into_iter().collect();
+    let inherited = parent.clip(0..=6, |line| 6 - line);
+    let mut kept = inherited.clip(0..=2, |line| line);
+
+    assert_eq!(inherited.first(), 5);
+    kept.append(&inherited.clip(3..=5, |line| line + 1));
+    assert_eq!(kept.first(), 6);
   }
 
   #[test]
   fn consecutive_lines_join_into_one_run() {
     let positions: LinePositions = [2, 4, 6, 8].into_iter().collect();
 
-    assert_eq!(positions.0.len(), 1);
+    assert_eq!(positions.runs.len(), 1);
     assert_eq!(positions.iter().collect::<Vec<_>>(), [2, 4, 6, 8]);
   }
 }
