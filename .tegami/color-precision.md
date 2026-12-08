@@ -11,7 +11,7 @@ A colour now keeps the space it was written in, its float values, and any `none`
 - `color-mix()` and relative colours read an out-of-gamut colour such as `color(display-p3 0 1 0)` without clipping it first.
 - A `none` component in `color-mix()` takes the other colour's value, and stays `none` when both colours lack it.
 - `color(from …)` now parses, for example `color(from red display-p3 r g b)`.
-- `color()` accepts `display-p3-linear`, and every space converts with Chrome's matrices and transfer functions.
+- `color()` accepts `display-p3-linear`.
 - Animating between colours interpolates in Oklab unless both are legacy `rgb()`, `hsl()` or `hwb()` colours, as in Chrome.
 - Computed colours serialize as Chrome does, for example `oklch(0.7 0.15 none)` and `color(display-p3 0 1 0)`.
 
