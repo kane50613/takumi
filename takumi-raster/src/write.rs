@@ -388,7 +388,14 @@ impl PngEncoding {
     let Some(band) = RowSample::rgba(rgba, width) else {
       return FLAT_PNG;
     };
-    let (encoding, sample) = match (band.encoded_len(FLAT_PNG), band.encoded_len(PHOTO_PNG)) {
+    #[cfg(feature = "rayon")]
+    let lens = rayon::join(
+      || band.encoded_len(FLAT_PNG),
+      || band.encoded_len(PHOTO_PNG),
+    );
+    #[cfg(not(feature = "rayon"))]
+    let lens = (band.encoded_len(FLAT_PNG), band.encoded_len(PHOTO_PNG));
+    let (encoding, sample) = match lens {
       (Some(flat), Some(photo)) if photo < flat => (PHOTO_PNG, photo),
       (Some(flat), _) => (FLAT_PNG, flat),
       _ => return FLAT_PNG,
