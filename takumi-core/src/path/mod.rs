@@ -16,7 +16,9 @@ pub use geometry::{
   CurveRoots, chop_cubic_at, chop_quad_at, find_cubic_extrema, find_quad_extrema,
   find_unit_quad_roots,
 };
-pub(crate) use geometry::{eval_cubic_pos_at, eval_quad_at};
+pub(crate) use geometry::{
+  eval_cubic_derivative, eval_cubic_pos_at, eval_cubic_tangent, eval_quad_at, eval_quad_tangent,
+};
 pub use rect_contour::RectContour;
 pub use stroke::Stroke;
 
@@ -89,6 +91,11 @@ impl Path {
   /// The points the verbs consume, in order.
   pub fn points(&self) -> &[Point<f32>] {
     &self.points
+  }
+
+  /// `SkPath::isLastContourClosed`.
+  pub(crate) fn is_last_contour_closed(&self) -> bool {
+    self.verbs.last() == Some(&PathVerb::Close)
   }
 
   /// The path with every point mapped by `transform`, none where a point leaves the finite range.

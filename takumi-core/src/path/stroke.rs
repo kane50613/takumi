@@ -10,7 +10,8 @@ use std::{
 use super::{
   CurveRoots, Path, PathBuilder, PathVerb, Point, RectContour, StrokeDash, chop_cubic_at,
   conic::{CONIC_TOLERANCE, Conic, ROOT_2_OVER_2, can_normalize, with_length},
-  eval_cubic_pos_at, eval_quad_at, find_unit_quad_roots,
+  eval_cubic_derivative, eval_cubic_pos_at, eval_cubic_tangent, eval_quad_at, eval_quad_tangent,
+  find_unit_quad_roots,
 };
 use crate::{
   geometry::Rect,
@@ -1674,55 +1675,6 @@ fn check_cubic_linear(cubic: &[Point<f32>; 4]) -> (Reduction, [Point<f32>; 3], P
   };
 
   (kind, reduction, cubic[1])
-}
-
-/// `SkEvalQuadTangentAt`.
-fn eval_quad_tangent(quad: &[Point<f32>; 3], t: f32) -> Point<f32> {
-  if (t == 0.0 && quad[0] == quad[1]) || (t == 1.0 && quad[1] == quad[2]) {
-    return quad[2] - quad[0];
-  }
-
-  let b = quad[1] - quad[0];
-  let a = quad[2] - quad[1] - b;
-  let tangent = a.scale(t) + b;
-
-  tangent + tangent
-}
-
-/// `eval_cubic_derivative`.
-fn eval_cubic_derivative(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
-  let axis = |p0: f32, p1: f32, p2: f32, p3: f32| {
-    let a = p3 + 3.0 * (p1 - p2) - p0;
-    let inner = p2 - (p1 + p1) + p0;
-    let b = inner + inner;
-    let c = p1 - p0;
-
-    (a * t + b) * t + c
-  };
-
-  Point::new(
-    axis(cubic[0].x, cubic[1].x, cubic[2].x, cubic[3].x),
-    axis(cubic[0].y, cubic[1].y, cubic[2].y, cubic[3].y),
-  )
-}
-
-/// `SkEvalCubicAt`'s tangent.
-fn eval_cubic_tangent(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
-  if (t == 0.0 && cubic[0] == cubic[1]) || (t == 1.0 && cubic[2] == cubic[3]) {
-    let tangent = if t == 0.0 {
-      cubic[2] - cubic[0]
-    } else {
-      cubic[3] - cubic[1]
-    };
-
-    if tangent == Point::ZERO {
-      cubic[3] - cubic[0]
-    } else {
-      tangent
-    }
-  } else {
-    eval_cubic_derivative(cubic, t)
-  }
 }
 
 /// `SkFindQuadMaxCurvature`.

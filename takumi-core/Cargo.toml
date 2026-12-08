@@ -24,7 +24,6 @@ quick_cache.workspace = true
 smallvec.workspace = true
 bitflags.workspace = true
 cssparser.workspace = true
-kurbo.workspace = true
 pastey.workspace = true
 phf.workspace = true
 precomputed-hash.workspace = true

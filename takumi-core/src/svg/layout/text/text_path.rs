@@ -1,31 +1,13 @@
 //! The path a `textPath` sets characters along, after Blink's `PathPositionMapper`.
 
-use kurbo::{
-  CubicBez, Line, ParamCurve, ParamCurveArclen, ParamCurveDeriv, PathSeg, Point as KurboPoint,
-  QuadBez, Vec2,
-};
-
-use crate::geometry::{PathCommand, Point, arclen_accuracy};
+use crate::{geometry::PathCommand, path::Path};
 
 /// The outline of the shape a `textPath` names, with the transform of the shape applied.
 pub(in crate::svg::layout) struct TextPathShape {
   pub(super) commands: Vec<PathCommand>,
-  /// The segments of the commands.
-  curves: Vec<PathSeg>,
-  /// Where each curve ends along the path.
-  ends: Vec<f64>,
-}
-
-/// How closely the curves of a `textPath` are measured, in user units.
-const ARCLEN_ACCURACY: f64 = 0.1;
-
-/// How much of a `textPath` curve's control polygon its measuring may be off by, so that the cost
-/// stays bounded by the ratio rather than by its size.
-const ARCLEN_RELATIVE_ACCURACY: f64 = 1e-4;
-
-/// How closely `curve` is measured.
-fn curve_accuracy(curve: PathSeg) -> f64 {
-  arclen_accuracy(curve, ARCLEN_ACCURACY, ARCLEN_RELATIVE_ACCURACY)
+  /// The commands as a path, none where they draw nothing.
+  path: Option<Path>,
+  length: f32,
 }
 
 /// A point of a `textPath` a character sits on, and the direction of the path there in degrees.
@@ -36,60 +18,36 @@ pub(super) struct PathNormal {
 }
 
 impl TextPathShape {
-  /// The path with the curves its commands make and where each ends along it.
+  /// The path the commands make, measured as Blink's `Path::length` measures it.
   pub(super) fn new(commands: Vec<PathCommand>) -> Self {
-    let mut length = 0.0;
-    // `SkContourMeasure` keeps only segments that advance the distance.
-    let (curves, ends) = path_curves(&commands)
-      .into_iter()
-      .filter_map(|curve| {
-        let curve_length = curve.arclen(curve_accuracy(curve));
-
-        (curve_length > 0.0).then(|| {
-          length += curve_length;
-          (curve, length)
-        })
-      })
-      .unzip();
+    let path = PathCommand::build_path(&commands);
+    let length = path.as_ref().map_or(0.0, Path::length);
 
     Self {
       commands,
-      curves,
-      ends,
+      path,
+      length,
     }
   }
 
   /// How long the path is.
-  pub(super) fn length(&self) -> f64 {
-    self.ends.last().copied().unwrap_or(0.0)
+  pub(super) fn length(&self) -> f32 {
+    self.length
   }
 
-  /// The point and direction of the path at `offset` along it, none beyond its ends.
-  pub(super) fn normal_at(&self, offset: f64) -> Option<PathNormal> {
-    if offset < 0.0 {
+  /// Blink's `PathPositionMapper::PointAndNormalAtLength`: the point and direction of the path at
+  /// `offset` along it, none beyond its ends.
+  pub(super) fn normal_at(&self, offset: f32) -> Option<PathNormal> {
+    if !(0.0..=self.length).contains(&offset) {
       return None;
     }
 
-    let index = self.ends.partition_point(|end| *end < offset);
-    let curve = *self.curves.get(index)?;
-    let start = index
-      .checked_sub(1)
-      .map_or(0.0, |previous| self.ends[previous]);
-    let position = curve
-      .inv_arclen(offset - start, curve_accuracy(curve))
-      .clamp(0.0, 1.0);
-    let point = curve.eval(position);
-    let derivative = match curve {
-      PathSeg::Line(line) => line.p1 - line.p0,
-      PathSeg::Quad(quad) => quad.deriv().eval(position).to_vec2(),
-      PathSeg::Cubic(cubic) => cubic.deriv().eval(position).to_vec2(),
-    };
-    let tangent = Vec2::new(-derivative.y, derivative.x);
+    let (point, angle) = self.path.as_ref()?.point_and_tangent_at_length(offset);
 
     Some(PathNormal {
-      x: point.x as f32,
-      y: point.y as f32,
-      angle: (tangent.atan2().to_degrees() - 90.0) as f32,
+      x: point.x,
+      y: point.y,
+      angle,
     })
   }
 
@@ -101,50 +59,10 @@ impl TextPathShape {
   }
 }
 
-/// The segments of a path, each measured exactly where it is a line, as `SkContourMeasure` is.
-fn path_curves(commands: &[PathCommand]) -> Vec<PathSeg> {
-  let point = |point: Point<f32>| KurboPoint::new(f64::from(point.x), f64::from(point.y));
-  let line = |from: KurboPoint, to: KurboPoint| PathSeg::Line(Line::new(from, to));
-  let first = commands.iter().find_map(|command| match command {
-    PathCommand::MoveTo(to) => Some(point(*to)),
-    _ => None,
-  });
-  let Some(first) = first else {
-    return Vec::new();
-  };
-  let mut curves = Vec::new();
-  let (mut subpath_start, mut current) = (first, first);
-
-  for command in commands {
-    let curve = match *command {
-      PathCommand::MoveTo(to) => {
-        subpath_start = point(to);
-        current = subpath_start;
-        continue;
-      }
-      PathCommand::LineTo(to) => line(current, point(to)),
-      PathCommand::QuadTo(control, to) => {
-        PathSeg::Quad(QuadBez::new(current, point(control), point(to)))
-      }
-      PathCommand::CubicTo(first, second, to) => PathSeg::Cubic(CubicBez::new(
-        current,
-        point(first),
-        point(second),
-        point(to),
-      )),
-      PathCommand::Close => line(current, subpath_start),
-    };
-
-    current = curve.end();
-    curves.push(curve);
-  }
-
-  curves
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::geometry::Point;
 
   #[test]
   fn segments_of_no_length_leave_the_path_measurable() {

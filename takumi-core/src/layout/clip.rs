@@ -19,7 +19,7 @@ const KAPPA: f32 = 0.552_284_8;
 
 impl BasicShape {
   /// Resolves the shape against a border box, in the box's own coordinates.
-  pub(crate) fn path_commands(&self, context: &RenderContext, size: Size<f32>) -> Vec<PathCommand> {
+  pub(crate) fn path_commands(&self, sizing: &SizingContext, size: Size<f32>) -> Vec<PathCommand> {
     let mut commands = Vec::new();
 
     match self {
@@ -28,7 +28,7 @@ impl BasicShape {
           .inset
           .map_axis(|value, axis| {
             value.to_px(
-              &context.sizing,
+              sizing,
               match axis {
                 Axis::Horizontal => size.width,
                 Axis::Vertical => size.height,
@@ -46,8 +46,8 @@ impl BasicShape {
             .as_ref()
             .map(|radius| {
               Sides(radius.0.each_ref().map(|corner| SpacePair {
-                x: corner.to_px(&context.sizing, size.width),
-                y: corner.to_px(&context.sizing, size.height),
+                x: corner.to_px(sizing, size.width),
+                y: corner.to_px(sizing, size.height),
               }))
             })
             .unwrap_or_default(),
@@ -67,12 +67,12 @@ impl BasicShape {
         );
       }
       BasicShape::Circle(shape) => {
-        let (center, radius) = shape.resolve(&context.sizing, size);
+        let (center, radius) = shape.resolve(sizing, size);
 
         push_ellipse(&mut commands, center, SpacePair::from_single(radius));
       }
       BasicShape::Ellipse(shape) => {
-        let (center, radius) = shape.resolve(&context.sizing, size);
+        let (center, radius) = shape.resolve(sizing, size);
 
         push_ellipse(&mut commands, center, radius);
       }
@@ -82,13 +82,13 @@ impl BasicShape {
         };
 
         commands.move_to((
-          first.x.to_px(&context.sizing, size.width),
-          first.y.to_px(&context.sizing, size.height),
+          first.x.to_px(sizing, size.width),
+          first.y.to_px(sizing, size.height),
         ));
         for coordinate in rest {
           commands.line_to((
-            coordinate.x.to_px(&context.sizing, size.width),
-            coordinate.y.to_px(&context.sizing, size.height),
+            coordinate.x.to_px(sizing, size.width),
+            coordinate.y.to_px(sizing, size.height),
           ));
         }
         commands.close();
@@ -96,7 +96,7 @@ impl BasicShape {
       BasicShape::Url(_) => {}
       BasicShape::Path(shape) => {
         // path() coordinates are CSS px; scale them like the to_px shapes.
-        let scale = context.sizing.to_device(1.0);
+        let scale = sizing.to_device(1.0);
 
         commands.extend(scale_commands(
           PathData::parse(shape.path.as_ref()).0,
@@ -136,7 +136,7 @@ impl BasicShape {
     }
 
     Some(FillShape::Path {
-      commands: self.path_commands(context, size),
+      commands: self.path_commands(&context.sizing, size),
       rule: self.fill_rule().unwrap_or(clip_rule),
     })
   }

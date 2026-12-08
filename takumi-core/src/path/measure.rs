@@ -1,12 +1,13 @@
 //! `SkContourMeasure` and `SkContourMeasureIter` in Skia's `src/core/SkContourMeasure.cpp`: a path's
-//! contours measured into segments.
+//! contours measured into segments, which dashing cuts and motion paths sample.
 
 use std::cmp::Ordering;
 
 use crate::style::lerp;
 
 use super::{
-  Path, PathBuilder, PathVerb, Point, chop_cubic_at, chop_quad_at, eval_cubic_pos_at, eval_quad_at,
+  Path, PathBuilder, PathVerb, Point, chop_cubic_at, chop_quad_at, conic::with_length,
+  eval_cubic_pos_at, eval_cubic_tangent, eval_quad_at, eval_quad_tangent,
 };
 
 /// `kMaxTValue`: a curve parameter in 30-bit fixed point.
@@ -17,6 +18,42 @@ const CHEAP_DIST_LIMIT: f32 = 0.5;
 
 /// `kMaxRecursionDepth`.
 const MAX_RECURSION_DEPTH: u32 = 8;
+
+impl Path {
+  /// Blink's `Path::length`: the lengths of the contours summed.
+  pub(crate) fn length(&self) -> f32 {
+    let mut contours = ContourMeasures::new(self, 1.0);
+    let mut length = 0.0;
+
+    while let Some(contour) = contours.next() {
+      length += contour.length;
+    }
+
+    length
+  }
+
+  /// Blink's `Path::PointAndNormalAtLength`: the point `distance` along the path and the direction
+  /// there in degrees, or the first point and no angle where no contour reaches it.
+  pub(crate) fn point_and_tangent_at_length(&self, distance: f32) -> (Point<f32>, f32) {
+    let distance = if distance.is_finite() { distance } else { 0.0 };
+    let mut contours = ContourMeasures::new(self, 1.0);
+    let mut start = 0.0;
+
+    while let Some(contour) = contours.next() {
+      let end = start + contour.length;
+
+      if distance <= end
+        && let Some((point, tangent)) = contour.position_and_tangent(distance - start)
+      {
+        return (point, tangent.y.atan2(tangent.x).to_degrees());
+      }
+
+      start = end;
+    }
+
+    (self.points().first().copied().unwrap_or_default(), 0.0)
+  }
+}
 
 #[derive(Copy, Clone, PartialEq)]
 enum SegmentType {
@@ -366,6 +403,32 @@ impl ContourMeasure {
       + (segment.scalar_t() - start_t) * (distance - start_d) / (segment.distance - start_d);
 
     (index, t)
+  }
+
+  /// [`SkContourMeasure::getPosTan`](https://github.com/google/skia/blob/main/src/core/SkContourMeasure.cpp):
+  /// the point `distance` along the contour and the unit tangent there.
+  fn position_and_tangent(&self, distance: f32) -> Option<(Point<f32>, Point<f32>)> {
+    if distance.is_nan() {
+      return None;
+    }
+
+    let (index, t) = self.distance_to_segment(distance.clamp(0.0, self.length));
+
+    if t.is_nan() {
+      return None;
+    }
+
+    let points = self.curve(index);
+    let tangent = match self.segments[index].kind {
+      SegmentType::Line => points[1] - points[0],
+      SegmentType::Quad => eval_quad_tangent(&[points[0], points[1], points[2]], t),
+      SegmentType::Cubic => eval_cubic_tangent(&[points[0], points[1], points[2], points[3]], t),
+    };
+
+    Some((
+      self.position(index, t),
+      with_length(tangent.x, tangent.y, 1.0).unwrap_or_default(),
+    ))
   }
 
   /// `SkContourMeasure::getSegment`: the stretch from `start` to `stop` along the contour, added
