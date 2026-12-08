@@ -46,20 +46,15 @@ impl Rgba {
     }
   }
 
-  /// Channel `channel`'s value in lane `lane` from `value`, `r` being channel 0.
+  /// Channel `channel`'s lanes from `channel_lanes`, `r` being channel 0.
   #[inline(always)]
-  pub(crate) fn from_channels(value: impl Fn(usize, usize) -> f32) -> Self {
-    let mut channels = [[0.0; LANES]; 4];
-
-    for (channel, lanes) in channels.iter_mut().enumerate() {
-      for (lane, slot) in lanes.iter_mut().enumerate() {
-        *slot = value(channel, lane);
-      }
+  pub(crate) fn from_channels(channel_lanes: impl Fn(usize) -> F) -> Self {
+    Self {
+      r: channel_lanes(0),
+      g: channel_lanes(1),
+      b: channel_lanes(2),
+      a: channel_lanes(3),
     }
-
-    let [r, g, b, a] = channels;
-
-    Self { r, g, b, a }
   }
 
   /// Lane `lane`'s color.
@@ -74,6 +69,26 @@ impl Rgba {
     for lane in 0..LANES {
       [self.r[lane], self.g[lane], self.b[lane]] =
         convert([self.r[lane], self.g[lane], self.b[lane]]);
+    }
+  }
+
+  /// `clamp_01`.
+  #[inline(always)]
+  pub(crate) fn clamp_01(&mut self) {
+    for channel in [&mut self.r, &mut self.g, &mut self.b, &mut self.a] {
+      for value in channel {
+        *value = value.clamp(0.0, 1.0);
+      }
+    }
+  }
+
+  /// `apply_vector_mask`: every channel of each lane `mask` leaves out set to 0.
+  #[inline(always)]
+  pub(crate) fn apply_mask(&mut self, mask: &[bool; LANES]) {
+    for channel in [&mut self.r, &mut self.g, &mut self.b, &mut self.a] {
+      for (value, &kept) in channel.iter_mut().zip(mask) {
+        *value = if kept { *value } else { 0.0 };
+      }
     }
   }
 

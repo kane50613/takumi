@@ -260,7 +260,7 @@ impl RowBlend for HighpBlend {
   fn blend_row(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]]) {
     if self.mode == BlendMode::Normal {
       for (dst, &src) in dst.iter_mut().zip(row) {
-        *dst = srcover_highp(*dst, clamp_01(src), self.dithered);
+        *dst = srcover_highp(*dst, src, self.dithered);
       }
       return;
     }
@@ -276,10 +276,10 @@ impl RowBlend for HighpBlend {
     }
   }
 
-  /// `clamp_01`, then `store_8888`.
+  /// `store_8888`.
   fn store_row(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]]) {
     for (dst, &src) in dst.iter_mut().zip(row) {
-      *dst = store_unorm(clamp_01(src));
+      *dst = store_unorm(src);
     }
   }
 }

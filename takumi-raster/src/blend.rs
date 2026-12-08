@@ -359,11 +359,12 @@ pub(crate) fn store_unorm(pixel: [f32; 4]) -> [u8; 4] {
   pixel.map(|value| (value * 255.0).round_ties_even() as u8)
 }
 
-/// Skia's `highp` blit of `src`, a premultiplied float color from a shader, over `dst` under
-/// `coverage`: `clamp_01`, the coverage, the blend, and `store_8888`. `plus-darker`, which Skia
-/// lacks, blends the stored source on bytes. Full coverage blits as `blitRect` does, and partial
-/// coverage as `blitAntiH` does, which scales the source first in the modes
-/// `SkBlendMode_ShouldPreScaleCoverage` allows and lerps from `dst` after the blend in the rest.
+/// Skia's `highp` blit of `src`, a premultiplied float color from a shader's color pipeline, which
+/// ends in `clamp_01`, over `dst` under `coverage`: the coverage, the blend, and `store_8888`.
+/// `plus-darker`, which Skia lacks, blends the stored source on bytes. Full coverage blits as
+/// `blitRect` does, and partial coverage as `blitAntiH` does, which scales the source first in the
+/// modes `SkBlendMode_ShouldPreScaleCoverage` allows and lerps from `dst` after the blend in the
+/// rest.
 #[inline(always)]
 pub(crate) fn blend_highp_pixel(
   dst: &mut [u8; 4],
@@ -375,8 +376,6 @@ pub(crate) fn blend_highp_pixel(
   if coverage == 0 {
     return;
   }
-
-  let src = clamp_01(src);
 
   if mode == BlendMode::PlusDarker {
     blend_premultiplied_pixel(
