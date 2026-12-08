@@ -4,6 +4,7 @@ use std::{array, sync::OnceLock};
 
 #[cfg(feature = "png")]
 use png::Encoder;
+use xxhash_rust::xxh3::Xxh3Default;
 
 #[cfg(feature = "png")]
 use crate::resources::png_encoder::{Pixels, PngEncoding};
@@ -17,6 +18,8 @@ pub struct ImageBuffer {
   height: u32,
   /// [`Self::is_opaque`], found once, as a decoder records whether a frame has alpha.
   opaque: OnceLock<bool>,
+  /// [`Self::content_hash`], found once.
+  content_hash: OnceLock<u64>,
 }
 
 impl ImageBuffer {
@@ -27,6 +30,7 @@ impl ImageBuffer {
       width,
       height,
       opaque: OnceLock::new(),
+      content_hash: OnceLock::new(),
     })
   }
 
@@ -38,6 +42,7 @@ impl ImageBuffer {
       width: 0,
       height: 0,
       opaque: OnceLock::new(),
+      content_hash: OnceLock::new(),
     }
   }
 
@@ -49,6 +54,7 @@ impl ImageBuffer {
       width: 1,
       height: 1,
       opaque: OnceLock::new(),
+      content_hash: OnceLock::new(),
     }
   }
 
@@ -60,6 +66,7 @@ impl ImageBuffer {
       width,
       height,
       opaque: OnceLock::new(),
+      content_hash: OnceLock::new(),
     })
   }
 
@@ -92,9 +99,22 @@ impl ImageBuffer {
     *self.opaque.get_or_init(|| has_opaque_alpha(&self.data))
   }
 
+  /// A hash of the pixels and the width, which keys what
+  /// [`Cache::encoded_image`](crate::resources::cache::Cache::encoded_image) keeps of the image.
+  pub fn content_hash(&self) -> u64 {
+    *self.content_hash.get_or_init(|| {
+      let mut hasher = Xxh3Default::new();
+
+      hasher.update(&self.width.to_le_bytes());
+      hasher.update(&self.data);
+      hasher.digest()
+    })
+  }
+
   /// Mutable access to the premultiplied RGBA bytes.
   pub fn data_mut(&mut self) -> &mut [u8] {
     self.opaque = OnceLock::new();
+    self.content_hash = OnceLock::new();
     &mut self.data
   }
 
