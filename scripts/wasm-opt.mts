@@ -27,4 +27,11 @@ if (!version.stdout.toString().includes(`version ${BINARYEN_VERSION}`)) {
   );
 }
 
+// CI sets this to keep a copy with function names for `twiggy`.
+const namesFile = process.env.WASM_NAMES_OUT;
+
+if (namesFile) {
+  await $`wasm-opt -Oz --converge --code-folding -g ${wasmFile} -o ${namesFile}`;
+}
+
 await $`wasm-opt ${flags} ${wasmFile} -o ${wasmFile}`;
