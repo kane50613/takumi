@@ -631,6 +631,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     space.percentage_resolution_block_size = self.child_percentage_size.block_size;
     space.is_new_formatting_context = true;
     space.cache_slot = CacheSlot::Measure;
+    space.skip_measure_baselines = true;
     if !self.is_column && !self.is_multi_line && alignment == ItemPosition::Stretch {
       space.block_auto_behavior = AutoSizeBehavior::StretchExplicit;
     }
@@ -647,6 +648,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     space.percentage_resolution_block_size = self.child_percentage_size.block_size;
     space.is_new_formatting_context = true;
     space.cache_slot = CacheSlot::Measure;
+    space.skip_measure_baselines = true;
     space
   }
 
@@ -671,6 +673,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     } else {
       CacheSlot::Measure
     };
+    space.skip_measure_baselines = space.cache_slot == CacheSlot::Measure
+      && alignment != ItemPosition::Baseline
+      && !self.space.should_propagate_child_break_values;
 
     // Balancing into a minimum line count divides a definite cross size among the lines.
     if let Some(line_count) = self.balance_min_line_count {
@@ -1773,6 +1778,18 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     self.total_block_size = resolver
       .block_size_for_fragment(Some(total_intrinsic_block_size), Some(inline_size), None)
       .unwrap_or(total_intrinsic_block_size);
+    if self.space.cache_slot == CacheSlot::Measure
+      && self.space.skip_measure_baselines
+      && !self.is_involved_in_block_fragmentation()
+      && !self.space.should_propagate_child_break_values
+    {
+      let size = LogicalSize::new(inline_size, self.total_block_size);
+      let mut result = LayoutResult::of_box(size, &style, self.space);
+      result.intrinsic_block_size = total_intrinsic_block_size;
+      result.bfc_line_offset = self.space.bfc_offset.line_offset;
+      result.bfc_block_offset = Some(self.space.bfc_offset.block_offset);
+      return Ok(result);
+    }
     if !self.is_resuming() {
       self.apply_reversals(&mut flex_lines);
       self.give_items_final_position_and_size(&mut flex_lines);

@@ -110,6 +110,8 @@ pub(crate) struct ConstraintSpace {
   pub(crate) is_pushed_by_floats: bool,
   pub(crate) baseline_algorithm: BaselineAlgorithmType,
   pub(crate) cache_slot: CacheSlot,
+  /// Whether a measure here may leave out the baselines and the children's final layouts.
+  pub(crate) skip_measure_baselines: bool,
   /// Blink's `IgnoreMarginsForStretch` on the block start and end.
   pub(crate) ignore_block_margins_for_stretch: (bool, bool),
   /// The table section or row the space lays out, with the grid its table computed.
@@ -181,6 +183,7 @@ impl ConstraintSpace {
       is_pushed_by_floats: false,
       baseline_algorithm: BaselineAlgorithmType::Default,
       cache_slot: CacheSlot::Layout,
+      skip_measure_baselines: false,
       ignore_block_margins_for_stretch: (false, false),
       table_part: None,
       grid_layout_subtree: None,
@@ -247,6 +250,7 @@ impl ConstraintSpace {
     *self
       == Self {
         cache_slot: self.cache_slot,
+        skip_measure_baselines: self.skip_measure_baselines,
         ..other.clone()
       }
   }
