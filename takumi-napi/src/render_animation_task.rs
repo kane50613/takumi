@@ -13,6 +13,7 @@ use takumi_raster::{RenderOptions, SequentialScene, write_animation};
 
 use crate::{
   NodeSource, deserialize_with_tracing, map_error,
+  pool::install,
   renderer::{AnimationScene, RendererState},
 };
 
@@ -102,7 +103,7 @@ impl Task for RenderAnimationTask {
       .raster(options.quality, options.lossless);
     let fps = options.fps;
 
-    crate::pool::install(move || {
+    install(move || {
       let scenes = self
         .0
         .scenes()?
