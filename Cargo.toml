@@ -292,10 +292,10 @@ opt-level = "z"
 # scalers.
 [patch.crates-io]
 png = { git = "https://github.com/kane50613/image-png", rev = "666af62f375c853e3890f8f41075804ca2ee3597" }
-skrifa = { git = "https://github.com/kane50613/fontations", rev = "28b1057556c71e5209be4ece12bad4a3945aae70" }
-read-fonts = { git = "https://github.com/kane50613/fontations", rev = "28b1057556c71e5209be4ece12bad4a3945aae70" }
-font-types = { git = "https://github.com/kane50613/fontations", rev = "28b1057556c71e5209be4ece12bad4a3945aae70" }
-write-fonts = { git = "https://github.com/kane50613/fontations", rev = "28b1057556c71e5209be4ece12bad4a3945aae70" }
+skrifa = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+read-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+font-types = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+write-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
 harfrust = { git = "https://github.com/kane50613/harfrust", rev = "c3fcdcf000613e4bf6bd0e6858b3e0721c82c897" }
