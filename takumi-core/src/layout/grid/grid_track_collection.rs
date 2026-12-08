@@ -1040,7 +1040,9 @@ impl GridTrackCollection {
             let set_track_count =
               floor_set_track_count + usize::from(index < remaining_track_count);
             let set_repeater_offset = (range.repeater_offset + index) % repeater_size;
-            let track_size = *track_list.repeat_track_size(repeater_index, set_repeater_offset);
+            let track_size = track_list
+              .repeat_track_size(repeater_index, set_repeater_offset)
+              .clone();
 
             if track_size.has_percentage() {
               range.properties |= TrackSpanProperties::IS_DEPENDENT_ON_AVAILABLE_SIZE;
@@ -1063,7 +1065,7 @@ impl GridTrackCollection {
   /// Blink's `InitializeSets`.
   fn initialize_sets(&mut self, grid_available_size: Option<LayoutUnit>) {
     for set in &mut self.sets {
-      let track_size = set.track_size;
+      let track_size = set.track_size.clone();
       let count = set.track_count as i32;
 
       if track_size.is_fit_content() {

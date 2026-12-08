@@ -13,7 +13,7 @@ use crate::{
   layout::node::Node,
   matching::{NodeMatchedDeclarations, match_stylesheets_in_containers},
   resources::{cache::Cache, font::Fonts},
-  style::{Color, ComputedStyle, LonghandId, SizingContext},
+  style::{AbsoluteColor, ComputedStyle, LonghandId, SizingContext},
   viewport::Viewport,
 };
 use rustc_hash::FxHashMap;
@@ -78,7 +78,7 @@ impl<'a> StyleResolver<'a> {
               .noting_font_reads(Rc::clone(&font_read))
               .noting_current_color_reads(Rc::clone(&current_color_read)),
           )
-          .current_color(current_color.unwrap_or_else(Color::black))
+          .current_color(current_color.unwrap_or(AbsoluteColor::BLACK))
           .style(ComputedStyle::default())
           .cache(cache.cloned().unwrap_or_else(Cache::shared))
           .stylesheet(Arc::clone(&document.stylesheet))

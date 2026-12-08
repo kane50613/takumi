@@ -8,7 +8,7 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   resources::image::{ImageCacheMode, ImageError, ImageResult, decode_data_uri, is_svg_like},
-  style::{FromCssStr, Length, Style, StyleDeclaration},
+  style::{FromCssStr, Length, NonNegative, Style, StyleDeclaration},
 };
 
 /// Whether `src` names an image the render looks up in its `images`.
@@ -103,7 +103,7 @@ pub(crate) fn size_attribute(tag: &str, value: &str) -> Option<Length> {
             .filter(|number| number.is_finite())
             .map(Length::Px)
         })
-        .filter(|length| !length.is_negative());
+        .and_then(NonNegative::non_negative);
     }
     "img" => {}
     _ => return None,

@@ -19,16 +19,17 @@ use selectors::parser::{
 #[cfg(feature = "font-face")]
 use crate::style::font_face_rule::FontFaceRule;
 pub use crate::style::media_query::MediaQueryList;
+use crate::style::media_query::is_media_length;
 use crate::{
   Xxh3HashSet,
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   keyframes::parse_keyframe_prelude,
   matching::RuleIndex,
   style::{
-    BreakpointOverrides, ContainerQuery, DeclarationOrigin, FromCssStr, IgnoredDeclaration,
-    IgnoredReason, KeyframeRule, KeyframesRule, Length, PageName, PropertySyntax, RawDeclaration,
-    RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock, expand_apply,
-    is_reserved_custom_ident,
+    BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, FromCssStr,
+    IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, PageName,
+    PropertySyntax, RawDeclaration, RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock,
+    expand_apply,
     page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
     supports::parse_supports_condition,
   },
@@ -572,6 +573,9 @@ macro_rules! impl_parser_traits {
 /// Parses one declaration, recording a property takumi does not support as written in `origin`.
 pub(crate) struct StyleDeclarationParser {
   pub(crate) origin: DeclarationOrigin,
+  /// Whether a declaration may end in `!important`, which a keyframe's may not.
+  /// <https://drafts.csswg.org/css-animations-1/#keyframes>
+  pub(crate) takes_important: bool,
 }
 
 impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
@@ -584,6 +588,10 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
     input: &mut Parser<'i>,
     _state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
+    if !self.takes_important {
+      return StyleDeclarationBlock::parse(&name, input, self.origin).map_err(ParseError::into);
+    }
+
     let mut declarations =
       StyleDeclarationBlock::parse_declaration_value(&name, input, self.origin)
         .map_err(ParseError::into)?;
@@ -611,6 +619,7 @@ fn parse_body_declaration<'i>(
 ) -> Result<StyleRuleBodyItem, ParseError<StyleSheetParseError>> {
   let mut parser = StyleDeclarationParser {
     origin: DeclarationOrigin::StyleSheet,
+    takes_important: true,
   };
   parser
     .parse_value(name, input, state)
@@ -730,27 +739,6 @@ impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>
   }
 }
 
-struct KeyframeDeclarationParser;
-
-impl<'i> DeclarationParser<'i> for KeyframeDeclarationParser {
-  type Declaration = StyleDeclarationBlock;
-  type Error = StyleSheetParseError;
-
-  fn parse_value(
-    &mut self,
-    name: CowRcStr<'i>,
-    input: &mut Parser<'i>,
-    _state: &ParserState,
-  ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    // A keyframe declaration takes no `!important`, so one that has it is left unread and invalid.
-    // <https://drafts.csswg.org/css-animations-1/#keyframes>
-    StyleDeclarationBlock::parse(&name, input, DeclarationOrigin::StyleSheet)
-      .map_err(ParseError::into)
-  }
-}
-
-impl_parser_traits!(KeyframeDeclarationParser, StyleDeclarationBlock);
-
 struct KeyframeRuleParser {
   lossy: bool,
 }
@@ -773,7 +761,10 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
     _location: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
-    let mut declaration_parser = KeyframeDeclarationParser;
+    let mut declaration_parser = StyleDeclarationParser {
+      origin: DeclarationOrigin::StyleSheet,
+      takes_important: false,
+    };
     let mut declarations = StyleDeclarationBlock::default();
     let mut ignored = Vec::new();
 
@@ -1050,6 +1041,7 @@ impl<'i> DeclarationParser<'i> for ThemeBlockParser<'_> {
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
     let mut parser = StyleDeclarationParser {
       origin: DeclarationOrigin::StyleSheet,
+      takes_important: true,
     };
     parser
       .parse_value(name, input, state)
@@ -1536,17 +1528,20 @@ fn parse_at_rule_prelude<'i>(
   ))))
 }
 
+/// A `<layer-name>`, whose segments are any `<ident>` but a CSS-wide keyword, so `default` is one.
+/// <https://drafts.csswg.org/css-cascade-5/#layer-names>
 pub(crate) fn parse_layer_name<'i>(
   input: &mut Parser<'i>,
 ) -> Result<LayerPath, ParseError<StyleSheetParseError>> {
   let mut segments = Vec::new();
 
   loop {
-    let segment = match input.next()? {
-      Token::Ident(value) if !is_reserved_custom_ident(value) => value.to_string(),
-      _ => return Err(ParseError::unexpected_token()),
-    };
-    segments.push(LayerName::Named(segment));
+    let name = input.expect_ident()?;
+
+    if CssWideKeyword::spells(name) {
+      return Err(ParseError::unexpected_token());
+    }
+    segments.push(LayerName::Named(name.to_string()));
     if segments.len() > MAX_LAYER_DEPTH {
       return Err(ParseError::unexpected_token());
     }
@@ -2297,9 +2292,9 @@ fn collect_breakpoints(rules: &[CssRule]) -> BreakpointOverrides {
       if let StyleDeclaration::CustomProperty(name, value) = declaration
         && let Some(token) = name.strip_prefix("--breakpoint-")
         && let Ok(width) = Length::from_css_str(value)
-        // Only units `Breakpoint::matches` resolves; anything else would
-        // shadow the built-in width with a dead one.
-        && matches!(width, Length::Rem(_) | Length::Px(_) | Length::Vw(_))
+        // Only a width a media query takes; anything else would shadow the
+        // built-in width with a dead one.
+        && is_media_length(&width)
         && winners.get(token).is_none_or(|winner| precedence >= *winner)
       {
         winners.insert(token.to_owned(), precedence);
@@ -2554,7 +2549,7 @@ mod tests {
     let style = computed_style_from_declarations(&sheet.rules[0].normal_declarations);
     assert_eq!(
       style.misc_inherited1_data.webkit_text_fill_color,
-      Some(ColorInput::Value(Color([255, 0, 0, 255])))
+      Some(ColorInput::from(Color([255, 0, 0, 255])))
     );
   }
 
@@ -2836,6 +2831,27 @@ mod tests {
     }
   }
 
+  /// An `em` in a media query is the initial 16px in CSS px, whatever the device pixel ratio, as
+  /// Chromium 158 matches it in a viewport 500px wide at a ratio of 2.
+  #[test]
+  fn a_media_query_em_is_in_css_px() {
+    let viewport = Viewport::new((1000, 600)).with_device_pixel_ratio(2.0);
+
+    for (query, chromium) in [
+      ("(max-width: 31.25em)", true),
+      ("(width: 31.25em)", true),
+      ("(min-width: 31.3em)", false),
+    ] {
+      let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
+
+      assert_eq!(
+        sheet.rules[0].media_queries[0].matches(viewport),
+        chromium,
+        "{query}"
+      );
+    }
+  }
+
   #[test]
   fn test_parse_media_rule_with_resolution_and_aspect_ratio() {
     let dpr = |dpr: f32| Viewport::new((800, 400)).with_device_pixel_ratio(dpr);
@@ -2858,11 +2874,80 @@ mod tests {
       assert!(!media.matches(non_matching), "{query} should not match");
     }
 
-    let negative = parse_stylesheet("@media (min-resolution: -1dppx) { .card { width: 1px; } }");
-    assert!(
-      negative.rules[0].media_queries[0].matches(dpr(1.0)),
-      "a negative lower bound is always true"
-    );
+    // Blink's `EvalResolution` rounds the device pixel ratio to two decimals too for a `dpcm`
+    // literal, so Chrome at a device pixel ratio of 1.004 matches `37.8dpcm`, about 1.00002dppx,
+    // and no other unit or math function.
+    for (query, chromium) in [
+      ("(resolution: 37.8dpcm)", true),
+      ("(max-resolution: 37.8dpcm)", true),
+      ("(min-resolution: 38dpcm)", false),
+      ("(resolution: 1dppx)", false),
+      ("(max-resolution: 1dppx)", false),
+      ("(resolution: 96dpi)", false),
+      ("(resolution: calc(37.8dpcm))", false),
+      ("(max-resolution: calc(37.8dpcm))", false),
+    ] {
+      let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
+
+      assert_eq!(
+        sheet.rules[0].media_queries[0].matches(dpr(1.004)),
+        chromium,
+        "{query}"
+      );
+    }
+
+    // Chromium 158 at a device pixel ratio of 1 and of 2.
+    for (query, at_1, at_2) in [
+      ("(resolution: calc(1dppx + 0x))", true, false),
+      ("(min-resolution: calc(0.5dppx))", true, true),
+      ("(resolution: calc(96dpi))", true, false),
+      ("(resolution: calc(48dpi * 2))", true, false),
+      ("(max-resolution: calc(1x * 2))", true, true),
+      ("(resolution: min(1x, 2x))", true, false),
+      ("(min-resolution: calc(-1x))", true, true),
+      ("(resolution > calc(0.5x))", true, true),
+      ("(min-resolution: calc(1x + 1dpi))", false, true),
+      ("(resolution: calc(1dppx * 1em / 8px))", false, true),
+      ("(resolution: calc(1dppx * 1em / 16px))", true, false),
+      ("(resolution: calc(2dppx * 1rem / 16px))", false, true),
+      ("(resolution: calc(1s))", false, false),
+      ("(resolution: calc(1dppx + 1))", false, false),
+    ] {
+      let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
+      let media = &sheet.rules[0].media_queries[0];
+
+      assert_eq!(media.matches(dpr(1.0)), at_1, "{query} at 1dppx");
+      assert_eq!(media.matches(dpr(2.0)), at_2, "{query} at 2dppx");
+    }
+
+    // Chrome 158 at a device pixel ratio of 1.07: a `dpcm` literal keeps its double precision, and
+    // a negative literal is unknown, so neither it nor its negation matches, while `or` with a
+    // feature that holds does.
+    for (query, chromium) in [
+      ("(resolution: 40.62992dpcm)", true),
+      ("(min-resolution: -1dppx)", false),
+      ("not (min-resolution: -1dppx)", false),
+      ("(resolution > -0.001dpcm)", false),
+      ("not (resolution: -0.001dpcm)", false),
+      ("(width > 0px) or (min-resolution: -1dppx)", true),
+      ("not ((width < 0px) and (min-resolution: -1dppx))", true),
+      ("not screen and (min-resolution: -1dppx)", false),
+      ("(min-resolution: -1dppx), (width > 0px)", true),
+      ("(width > 0px) or (foo: bar)", true),
+      ("(width > 0px) or foo(bar)", true),
+      ("((width > 0px) or (foo: bar)) and (width > 0px)", true),
+      ("(inline-size > 0px) or (width > 0px)", true),
+      ("not (foo: bar)", false),
+      ("not all and (foo: bar)", false),
+    ] {
+      let sheet = parse_stylesheet(&format!("@media {query} {{ .card {{ width: 100px; }} }}"));
+
+      assert_eq!(
+        sheet.rules[0].media_queries[0].matches(dpr(1.07)),
+        chromium,
+        "{query}"
+      );
+    }
 
     let max_ratio = parse_stylesheet("@media (max-aspect-ratio: 2/1) { .card { width: 1px; } }");
     assert!(max_ratio.rules[0].media_queries[0].matches(Viewport::new((800, 400))));
@@ -3673,7 +3758,7 @@ mod tests {
   /// anonymous layer.
   #[test]
   fn test_parse_invalid_layer_name_drops_the_block() {
-    for prelude in ["inherit", "\"quoted\"", "base.default"] {
+    for prelude in ["inherit", "\"quoted\"", "base.inherit"] {
       let sheet = parse_stylesheet_loosy(&format!(
         r#"
           @layer {prelude} {{ .card {{ width: 50px; }} }}
@@ -3947,13 +4032,14 @@ mod tests {
     assert_eq!(sheet.breakpoints.get("lg"), Some(&Length::Rem(70.0)));
   }
 
-  /// A width `Breakpoint::matches` cannot resolve stays out of the overrides,
-  /// so the variant keeps its built-in width instead of never matching.
+  /// A width a media query does not take stays out of the overrides, so the
+  /// variant keeps its built-in width instead of never matching.
   #[test]
   fn test_breakpoint_with_unresolvable_unit_is_ignored() {
-    let sheet = parse_stylesheet(":root { --breakpoint-md: 48em; }");
+    let sheet = parse_stylesheet(":root { --breakpoint-md: 50%; --breakpoint-lg: 48em; }");
 
     assert_eq!(sheet.breakpoints.get("md"), None);
+    assert_eq!(sheet.breakpoints.get("lg"), Some(&Length::Em(48.0)));
   }
 
   #[test]

@@ -8,7 +8,7 @@ use crate::style::{
 };
 
 /// Represents a grid track breadth, Blink's `ConsumeGridBreadth`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum GridLength {
   /// A fraction of the available space

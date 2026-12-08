@@ -112,7 +112,7 @@ fn resolve_fragment(
   // The start edge sits on the first line, the end edge on the last;
   // wrap-edge corners stay square, like `box-decoration-break: slice`.
   let (has_left, has_right) = decoration.direction.inline_sides(has_start, has_end);
-  let radii = decoration.radius.0.map(|radius| {
+  let radii = decoration.radius.0.clone().map(|radius| {
     let radius = radius.to_px(&decoration.sizing, width, height);
 
     (radius.x, radius.y)

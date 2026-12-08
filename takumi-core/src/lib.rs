@@ -73,6 +73,7 @@ pub mod path_data;
 /// Font and image resource management.
 pub mod resources;
 pub mod scene;
+pub mod skcms;
 pub(crate) mod sort_key;
 /// CSS value types, parsing, and the cascade.
 pub mod style;
@@ -91,15 +92,14 @@ pub mod svg_filter {
   pub use crate::svg::filter::*;
 }
 
-/// Backend painting helpers (gradient LUTs, tile positioning, transfer tables) shared with the
-/// raster and SVG renderers.
+/// Backend painting helpers (gradient LUTs, tile positioning) shared with the raster and SVG
+/// renderers.
 pub mod paint {
   pub use crate::style::properties::{
     conic_gradient::ConicGradientTile,
-    filter::compose_transfer_table,
-    gradient_utils::{ColorLut, GradientOverlayTile, SpreadMethod, SrgbStop},
-    linear_gradient::{LinearGradientFastPathKind, LinearGradientGeometry, LinearGradientTile},
-    radial_gradient::{RadialGradientGeometry, RadialGradientTile},
+    gradient_utils::{ColorLut, SpreadMethod, SrgbStop},
+    linear_gradient::LinearGradientGeometry,
+    radial_gradient::RadialGradientGeometry,
   };
 }
 

@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>border_3d_float_colors</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .swatches {
+        display: flex;
+        flex-wrap: wrap;
+        align-content: flex-start;
+        gap: 8px;
+        box-sizing: border-box;
+        padding: 8px;
+        width: 240px;
+        height: 200px;
+        background: white;
+      }
+      .swatches > div {
+        box-sizing: border-box;
+        width: 48px;
+        height: 48px;
+        border-width: 10px;
+      }
+      .lines {
+        padding-top: 8px;
+        font-family: Geist;
+        font-size: 12px;
+        line-height: 16px;
+        color: transparent;
+      }
+    </style>
+  </head>
+  <body style="width: 240px; height: 200px">
+    <div class="swatches">
+      <div style="border-style: groove; border-color: rgb(32.4 32.4 32.4)"></div>
+      <div style="border-style: ridge; border-color: color(display-p3 0.1 0.9 0.2)"></div>
+      <div style="border-style: inset; border-color: oklch(0.6 0.15 30)"></div>
+      <div style="border-style: outset; border-color: rgb(100.5 150.5 200.5)"></div>
+      <div style="border-style: outset; border-color: lab(70 40 -60)"></div>
+      <div
+        style="
+          border-style: ridge;
+          border-color: color(display-p3 0.95 0.5 0.1);
+          border-radius: 14px;
+        "
+      ></div>
+      <div
+        style="
+          border-style: inset;
+          border-color: color(display-p3 0.2 0.3 1);
+          border-radius: 18px 4px;
+        "
+      ></div>
+      <div
+        style="
+          border-style: groove;
+          border-color: rgb(200 50 50 / 0.37) rgb(50 50 200 / 0.61) rgb(50 50 200 / 0.61)
+            rgb(50 150 50 / 0.83);
+        "
+      ></div>
+      <div style="border-style: inset; border-color: color(display-p3 0 0 0 / 0.5)"></div>
+      <div class="lines">
+        <span style="outline: 1px groove color(display-p3 0.95 0.3 0.1)">xx xxxxxx</span>
+      </div>
+      <div class="lines">
+        <span style="outline: 6px ridge color(display-p3 0.1 0.6 0.95 / 0.7)">xx xxxxxx</span>
+      </div>
+      <div class="lines">
+        <span style="outline: 6px inset oklch(0.7 0.2 140)">xx xxxxxx</span>
+      </div>
+    </div>
+  </body>
+</html>

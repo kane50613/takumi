@@ -12,7 +12,8 @@ use crate::{
   style::{
     ComputedStyle, CssInput, CustomProperties, DeferredDeclaration, IgnoredDeclaration,
     IgnoredReason, SizingContext, Style, StyleBaseData, StyleBoxData, StyleDeclaration,
-    StyleSvgData, properties::*,
+    StyleSvgData,
+    properties::{Size as SizeValue, *},
   },
   viewport::Viewport,
 };
@@ -92,7 +93,7 @@ fn inline_declarations_override_tailwind() {
   let mut tw_style = style_with([
     StyleDeclaration::width(Length::Rem(10.0)),
     StyleDeclaration::height(Length::Rem(20.0)),
-    StyleDeclaration::color(ColorInput::Value(Color([255, 0, 0, 255]))),
+    StyleDeclaration::color(ColorInput::from(Color([255, 0, 0, 255]))),
   ]);
   let inline_style = style_with([StyleDeclaration::width(Length::Px(100.0))]);
 
@@ -103,7 +104,7 @@ fn inline_declarations_override_tailwind() {
   assert_eq!(resolved.box_data.height, Length::Rem(20.0).into());
   assert_eq!(
     resolved.inherited_data.color,
-    ColorInput::Value(Color([255, 0, 0, 255]))
+    ColorInput::from(Color([255, 0, 0, 255]))
   );
 }
 
@@ -158,7 +159,7 @@ fn an_invalid_unitless_length_drops_the_whole_declaration() {
   let margins = computed_from_text("margin-inline: 1px 2px; margin-inline: 10px 20").box_data;
 
   assert_eq!(
-    (margins.margin_left, margins.margin_right),
+    (margins.margin_left.clone(), margins.margin_right.clone()),
     (Length::Px(1.0), Length::Px(2.0))
   );
 }
@@ -948,7 +949,7 @@ fn parse_style_declaration_expands_border_side_shorthands() {
     vec![
       &StyleDeclaration::border_top_width(LineWidth::Length(Length::Px(2.0))),
       &StyleDeclaration::border_top_style(BorderStyle::Solid),
-      &StyleDeclaration::border_top_color(ColorInput::Value(Color([255, 0, 0, 255]))),
+      &StyleDeclaration::border_top_color(ColorInput::named("red")),
     ]
   );
 
@@ -958,7 +959,7 @@ fn parse_style_declaration_expands_border_side_shorthands() {
     vec![
       &StyleDeclaration::border_left_width(LineWidth::default()),
       &StyleDeclaration::border_left_style(BorderStyle::Solid),
-      &StyleDeclaration::border_left_color(ColorInput::Value(Color([0, 255, 0, 255]))),
+      &StyleDeclaration::border_left_color(ColorInput::from(Color([0, 255, 0, 255]))),
     ]
   );
 }
@@ -1020,10 +1021,10 @@ fn parse_style_declaration_expands_border_style_and_color_shorthands() {
   assert_eq!(
     border_color.iter().collect::<Vec<_>>(),
     vec![
-      &StyleDeclaration::border_top_color(ColorInput::Value(Color([255, 0, 0, 255]))),
-      &StyleDeclaration::border_right_color(ColorInput::Value(Color([0, 128, 0, 255]))),
-      &StyleDeclaration::border_bottom_color(ColorInput::Value(Color([0, 0, 255, 255]))),
-      &StyleDeclaration::border_left_color(ColorInput::Value(Color([255, 255, 0, 255]))),
+      &StyleDeclaration::border_top_color(ColorInput::named("red")),
+      &StyleDeclaration::border_right_color(ColorInput::named("green")),
+      &StyleDeclaration::border_bottom_color(ColorInput::named("blue")),
+      &StyleDeclaration::border_left_color(ColorInput::named("yellow")),
     ]
   );
 }
@@ -1043,7 +1044,7 @@ fn style_declaration_block_from_str_parses_multiple_declarations() {
   assert_eq!(
     declarations.iter().collect::<Vec<_>>(),
     vec![
-      &StyleDeclaration::color(ColorInput::Value(Color([255, 0, 0, 255]))),
+      &StyleDeclaration::color(ColorInput::from(Color([255, 0, 0, 255]))),
       &StyleDeclaration::padding_top(Length::Px(1.0)),
       &StyleDeclaration::padding_right(Length::Px(2.0)),
       &StyleDeclaration::padding_bottom(Length::Px(1.0)),
@@ -1375,7 +1376,7 @@ fn test_inherited_em_text_lengths_are_computed_once() {
     .to_px(&child_sizing, child_sizing.font_size);
   assert_eq!(inherited_letter_spacing, 32.0);
 
-  let inherited_line_height = match child_with_own_font_size.inherited_data.line_height {
+  let inherited_line_height = match &child_with_own_font_size.inherited_data.line_height {
     LineHeight::Length(length) => length.to_px(&child_sizing, child_sizing.font_size),
     _ => 0.0,
   };
@@ -2034,6 +2035,7 @@ fn font_size_rejects_a_negative_length_and_auto() {
       .inherit(&ComputedStyle::default())
       .inherited_data
       .font_size
+      .clone()
   };
   let twenty = FontSize::from(Length::Px(20.0));
 
@@ -2059,6 +2061,7 @@ fn line_height_rejects_a_negative_value() {
       .inherit(&ComputedStyle::default())
       .inherited_data
       .line_height
+      .clone()
   };
 
   for css in [
@@ -2196,7 +2199,7 @@ fn svg_properties_start_at_their_initial_values() {
 
   assert_eq!(
     style.svg_fill_data.fill,
-    SvgPaint::Color(ColorInput::Value(Color::black()))
+    SvgPaint::Color(ColorInput::from(Color::black()))
   );
   assert_eq!(style.svg_stroke_data.stroke, SvgPaint::None);
   assert_eq!(style.svg_stroke_data.stroke_width, Length::Px(1.0));
@@ -2217,18 +2220,18 @@ fn svg_properties_start_at_their_initial_values() {
   );
   assert_eq!(
     style.svg_stop_data.stop_color,
-    ColorInput::Value(Color::black())
+    ColorInput::from(Color::black())
   );
   assert_eq!(
     style.svg_misc_data.lighting_color,
-    ColorInput::Value(Color::white())
+    ColorInput::from(Color::white())
   );
   assert_eq!(style.svg_misc_data.baseline_shift, BaselineShift::default());
 }
 
 #[test]
 fn svg_paint_parses_urls_with_fallbacks_and_context_keywords() {
-  let red = ColorInput::Value(Color([255, 0, 0, 255]));
+  let red = ColorInput::named("red");
 
   assert_eq!(
     svg_style("fill", "url(#g) red").svg_fill_data.fill,
@@ -2371,7 +2374,7 @@ fn inherited_svg_properties_pass_down_and_the_rest_do_not() {
 
   assert_eq!(
     child.svg_stop_data.stop_color,
-    ColorInput::Value(Color::black())
+    ColorInput::from(Color::black())
   );
 }
 
@@ -2454,4 +2457,124 @@ fn a_css_wide_keyword_is_one_only_as_the_whole_value() {
       CssWideKeyword::Inherit
     )]
   );
+}
+
+/// A math function computes into the range of the property it sets, as Chrome 158 computes
+/// `width: calc(1px * -infinity)` to `0px` and `margin-left: calc(-5px)` to `-5px`.
+#[test]
+fn a_math_function_computes_into_its_property_range() {
+  let mut style = computed_from_text(
+    "width: calc(1px * -infinity); min-width: calc(-5px); padding-left: calc(10% - 100px); \
+     padding-right: calc(-10%); border-left-width: calc(-5px); margin-left: calc(-5px)",
+  );
+  let sizing = SizingContext::builder()
+    .viewport(Viewport::new((1200, 630)))
+    .font_size(16.0)
+    .line_height(0.0)
+    .ch(16.0 / 2.0)
+    .ex(16.0 / 2.0)
+    .build();
+
+  style.make_computed(&sizing);
+
+  assert_eq!(style.box_data.width, SizeValue::Length(Length::Px(0.0)));
+  assert_eq!(style.box_data.min_width, Length::Px(0.0));
+  assert!(matches!(style.box_data.padding_left, Length::Calculated(_)));
+  assert_eq!(style.box_data.padding_left.to_px(&sizing, 200.0), 0.0);
+  assert_eq!(style.box_data.padding_right, Length::Percentage(0.0));
+  assert_eq!(
+    style.box_data.border_left_width,
+    LineWidth::Length(Length::Px(0.0))
+  );
+  assert_eq!(style.box_data.margin_left, Length::Px(-5.0));
+}
+
+/// A negative literal is invalid in a property Blink keeps non-negative, as Chrome 158 drops each
+/// of these declarations, and a math function is kept to that range instead.
+#[test]
+fn a_non_negative_property_rejects_a_negative_literal() {
+  for (name, value) in [
+    ("row-gap", "-1px"),
+    ("column-gap", "-1px"),
+    ("gap", "-1px"),
+    ("border-top-left-radius", "-1px"),
+    ("border-start-end-radius", "1px -1px"),
+    ("border-radius", "1px / -1px"),
+    ("flex-basis", "-1px"),
+    ("flex", "1 1 -1px"),
+    ("outline-width", "-1px"),
+    ("outline", "-1px solid"),
+    ("border-inline-start-width", "-1px"),
+    ("-webkit-text-stroke-width", "-1px"),
+    ("background-size", "-1px"),
+    ("background-size", "1px -1px"),
+    ("mask-size", "-1px"),
+    ("box-shadow", "1px 1px -1px red"),
+    ("text-shadow", "1px 1px -1px red"),
+    ("filter", "blur(-1px)"),
+    ("backdrop-filter", "blur(-1px)"),
+    ("filter", "drop-shadow(1px 1px -1px red)"),
+    ("clip-path", "circle(-1px)"),
+    ("clip-path", "ellipse(1px -1px)"),
+    ("clip-path", "inset(1px round -1px)"),
+  ] {
+    assert!(
+      StyleDeclarationBlock::parse_loosy(&format!("{name}: {value}"))
+        .declarations
+        .is_empty(),
+      "{name}: {value}"
+    );
+  }
+
+  for (name, value) in [
+    ("row-gap", "calc(-1px)"),
+    ("border-top-left-radius", "calc(-1px)"),
+    ("flex-basis", "calc(-1px)"),
+    ("box-shadow", "1px 1px 0 -1px red"),
+    ("margin-left", "-1px"),
+  ] {
+    assert!(
+      !StyleDeclarationBlock::parse_loosy(&format!("{name}: {value}"))
+        .declarations
+        .is_empty(),
+      "{name}: {value}"
+    );
+  }
+}
+
+/// `animation-duration` takes no negative literal, so the `animation` shorthand gives one to
+/// `animation-delay`, and a math function in it computes to 0 or more, as in Chromium 158.
+#[test]
+fn an_animation_duration_is_never_negative() {
+  assert!(parse_declarations_is_err("animation-duration", "-1s"));
+
+  let sizing = SizingContext::builder()
+    .viewport(Viewport::new((100, 100)))
+    .build();
+
+  for (name, value, chromium) in [
+    ("animation", "-1s foo", (0.0, -1000.0)),
+    ("animation", "-1s 2s foo", (2000.0, -1000.0)),
+    ("animation", "1s -2s foo", (1000.0, -2000.0)),
+    ("animation", "calc(-1s) foo", (0.0, 0.0)),
+    ("animation-duration", "calc(-1s)", (0.0, 0.0)),
+    ("animation-delay", "calc(-1s)", (0.0, -1000.0)),
+  ] {
+    let mut style = inherited_style_from_pairs([(name, value)], &ComputedStyle::default());
+
+    style.make_computed(&sizing);
+
+    let animation = &style.misc1_data;
+    let first =
+      |times: &AnimationDurations| times.first().map_or(0.0, |time| time.milliseconds(&sizing));
+
+    assert_eq!(
+      (
+        first(&animation.animation_duration),
+        first(&animation.animation_delay)
+      ),
+      chromium,
+      "{name}: {value}"
+    );
+  }
 }

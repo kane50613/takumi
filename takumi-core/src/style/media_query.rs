@@ -5,7 +5,12 @@ use cssparser::*;
 use crate::{
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   geometry::{LAYOUT_UNIT_EPSILON, Size},
-  style::{ContainerName, FromCss, Length, SizingContext},
+  style::{
+    ContainerName, FromCss, Length, MathExpr, SizingContext, is_math_function,
+    math_expression::{Unit, numeric_value},
+    math_functions::clamp_to_f32,
+    parse_resolution,
+  },
   viewport::{ColorScheme, MediaTarget, Viewport},
 };
 
@@ -97,15 +102,52 @@ enum MediaFeature {
   InlineSize(MediaFeatureComparison, Length),
   /// `block-size`, which only a container query reads.
   BlockSize(MediaFeatureComparison, Length),
-  Resolution(MediaFeatureComparison, f32),
+  Resolution(MediaFeatureComparison, MediaResolution),
   AspectRatio(MediaFeatureComparison, MediaRatio),
   Orientation(MediaOrientation),
   /// The scheme to match, or none for the boolean context, which every scheme matches.
   PrefersColorScheme(Option<ColorScheme>),
   /// A user preference, which a render answers with its default, or the boolean context for none.
   Preference(MediaPreference, Option<&'static str>),
-  /// A `<general-enclosed>`: a feature or condition this parser does not know, which never holds.
+  /// A `<general-enclosed>`: a feature or condition this parser does not know, which is unknown.
   Unknown,
+}
+
+/// A `<resolution>`.
+#[derive(Debug, Clone, PartialEq)]
+enum MediaResolution {
+  /// A literal in the resolution unit it is written in, at the double precision Blink reads it.
+  Literal(f64, Unit),
+  /// A math function, which computes where the query is evaluated, Blink's `CSSMathFunctionValue`.
+  Math(MathExpr),
+}
+
+impl MediaResolution {
+  /// Dots per `px` unit against `sizing`, as Blink's `EvalResolution` reads the value.
+  fn dppx(&self, sizing: &SizingContext) -> f32 {
+    match self {
+      Self::Literal(value, unit) => clamp_to_f32(value * unit.canonical_scale()),
+      Self::Math(expr) => clamp_to_f32(expr.compute_canonical(Some(sizing)).unwrap_or(0.0)),
+    }
+  }
+
+  /// Whether `actual` dots per `px` unit compares to the resolution by `comparison`, Blink's
+  /// `EvalResolution`, which rounds both sides to two decimals for a `dpcm` literal.
+  fn matches(
+    &self,
+    comparison: MediaFeatureComparison,
+    actual: f32,
+    sizing: &SizingContext,
+  ) -> bool {
+    let expected = self.dppx(sizing);
+
+    if matches!(self, Self::Literal(_, Unit::Dpcm)) {
+      let hundredths = |dppx: f32| (0.5 + 100.0 * dppx).floor() / 100.0;
+
+      return comparison.matches(hundredths(actual), hundredths(expected), 0.0);
+    }
+    comparison.matches(actual, expected, 0.0)
+  }
 }
 
 /// A `<ratio>`, kept as written so a comparison can cross-multiply instead of
@@ -120,8 +162,7 @@ struct MediaRatio {
 /// context writes the value first in `(2dppx <= resolution)`.
 #[derive(Debug, Clone, PartialEq)]
 enum MediaFeatureValue {
-  /// A resolution in dots per `px` unit.
-  Resolution(f32),
+  Resolution(MediaResolution),
   /// A ratio written with its slash.
   Ratio(MediaRatio),
   /// A bare number, a length for `width` and a ratio for `aspect-ratio`.
@@ -204,29 +245,25 @@ impl MediaFeatureComparison {
 }
 
 impl MediaFeatureValue {
-  /// A `<resolution>` in dots per `px`, `dpcm` rounded as Blink rounds it.
-  fn parse_resolution<'i>(input: &mut Parser<'i>) -> Result<f32, ParseError<StyleSheetParseError>> {
-    const DPCM_PER_DPPX: f32 = 96.0 / 2.54;
+  /// A `<resolution>`.
+  fn parse_resolution<'i>(
+    input: &mut Parser<'i>,
+  ) -> Result<MediaResolution, ParseError<StyleSheetParseError>> {
+    input.skip_whitespace();
 
+    let start = input.position();
     let token = input.next()?.clone();
 
-    if let Token::Dimension {
-      value, ref unit, ..
-    } = token
-    {
-      let dppx = match_ignore_ascii_case! { unit.as_ref(),
-        "dppx" | "x" => Some(value),
-        "dpi" => Some(value / 96.0),
-        "dpcm" => Some(((value / DPCM_PER_DPPX) * 100.0).round() / 100.0),
-        _ => None,
-      };
-
-      if let Some(dppx) = dppx {
-        return Ok(dppx);
-      }
+    match token {
+      Token::Dimension { ref unit, .. } => Unit::from_dimension(unit)
+        .filter(|unit| unit.is_resolution())
+        .map(|unit| MediaResolution::Literal(numeric_value(input.slice_from(start)), unit))
+        .ok_or_else(CssParseError::unexpected_token),
+      Token::Function(ref name) if is_math_function(name) => parse_resolution(name, input)
+        .map(MediaResolution::Math)
+        .map_err(ParseError::into),
+      _ => Err(CssParseError::unexpected_token()),
     }
-
-    Err(CssParseError::unexpected_token())
   }
 
   fn parse<'i>(input: &mut Parser<'i>) -> Result<Self, ParseError<StyleSheetParseError>> {
@@ -268,7 +305,7 @@ impl MediaFeature {
     }
 
     match_ignore_ascii_case! { name,
-      "resolution" => Some(Self::Resolution(comparison, 0.0)),
+      "resolution" => Some(Self::Resolution(comparison, MediaResolution::Literal(0.0, Unit::Dppx))),
       "prefers-color-scheme" => Some(Self::PrefersColorScheme(None)),
       "aspect-ratio" => Some(Self::AspectRatio(
         comparison,
@@ -282,12 +319,9 @@ impl MediaFeature {
   }
 
   fn new(name: &str, comparison: MediaFeatureComparison, value: MediaFeatureValue) -> Option<Self> {
-    // A size feature takes a `<length>`, which neither `auto` nor a percentage is.
-    let length = match value {
-      MediaFeatureValue::Length(length) if length != Length::Auto && !length.has_percentage() => {
-        Some(length)
-      }
-      MediaFeatureValue::Number(number) => Some(Length::Px(number)),
+    let length = match &value {
+      MediaFeatureValue::Length(length) if is_media_length(length) => Some(length.clone()),
+      MediaFeatureValue::Number(number) => Some(Length::Px(*number)),
       _ => None,
     };
 
@@ -296,8 +330,11 @@ impl MediaFeature {
       "height" => Some(Self::Height(comparison, length?)),
       "inline-size" => Some(Self::InlineSize(comparison, length?)),
       "block-size" => Some(Self::BlockSize(comparison, length?)),
+      // Blink's `FeatureWithValidDensity` rejects a negative literal, and so a math function only
+      // once it computes.
       "resolution" => match value {
-        MediaFeatureValue::Resolution(dppx) => Some(Self::Resolution(comparison, dppx)),
+        MediaFeatureValue::Resolution(MediaResolution::Literal(value, _)) if value < 0.0 => None,
+        MediaFeatureValue::Resolution(resolution) => Some(Self::Resolution(comparison, resolution)),
         _ => None,
       },
       "aspect-ratio" => match value {
@@ -434,8 +471,8 @@ impl MediaFeature {
       Self::Height(comparison, value) | Self::BlockSize(comparison, value) => {
         length(comparison, value, size.height)
       }
-      Self::Resolution(comparison, dppx) => {
-        comparison.matches(viewport.effective_dpr(), *dppx, 0.0)
+      Self::Resolution(comparison, resolution) => {
+        resolution.matches(*comparison, viewport.effective_dpr(), sizing)
       }
       Self::AspectRatio(comparison, ratio) => {
         size.width.zip(size.height).is_some_and(|(width, height)| {
@@ -573,16 +610,31 @@ impl MediaCondition {
     })
   }
 
-  fn matches(&self, viewport: Viewport, size: Size<Option<f32>>, sizing: &SizingContext) -> bool {
+  /// Whether it holds, or `None` when that is unknown, with each feature's answer from `feature`,
+  /// in the three-valued logic of Blink's `KleeneValue`.
+  /// <https://drafts.csswg.org/mediaqueries-4/#evaluating>
+  fn evaluate(&self, feature: &impl Fn(&MediaFeature) -> Option<bool>) -> Option<bool> {
     match self {
-      Self::Feature(feature) => feature.matches(viewport, size, sizing),
-      Self::Not(condition) => !condition.matches(viewport, size, sizing),
+      Self::Feature(media_feature) => feature(media_feature),
+      Self::Not(condition) => condition.evaluate(feature).map(|holds| !holds),
       Self::And(conditions) => conditions
         .iter()
-        .all(|condition| condition.matches(viewport, size, sizing)),
+        .try_fold(Some(true), |all, condition| {
+          match condition.evaluate(feature) {
+            Some(false) => Err(()),
+            holds => Ok(all.and(holds)),
+          }
+        })
+        .unwrap_or(Some(false)),
       Self::Or(conditions) => conditions
         .iter()
-        .any(|condition| condition.matches(viewport, size, sizing)),
+        .try_fold(Some(false), |any, condition| {
+          match condition.evaluate(feature) {
+            Some(true) => Err(()),
+            holds => Ok(any.and(holds)),
+          }
+        })
+        .unwrap_or(Some(true)),
     }
   }
 
@@ -656,14 +708,45 @@ impl MediaQuery {
       MediaType::Unsupported(_) => false,
     };
 
-    let is_match = media_type_matches
-      && self
-        .condition
-        .as_ref()
-        .is_none_or(|condition| condition.matches(viewport, viewport_size(viewport), sizing));
+    if !media_type_matches {
+      return self.negated;
+    }
 
-    is_match != self.negated
+    // `inline-size` and `block-size` are container features, which a media query does not know.
+    let feature = |feature: &MediaFeature| match feature {
+      MediaFeature::InlineSize(..) | MediaFeature::BlockSize(..) | MediaFeature::Unknown => None,
+      feature => Some(feature.matches(viewport, viewport_size(viewport), sizing)),
+    };
+
+    // Blink's `MediaQueryEvaluator::Eval`, where an unknown condition matches neither with nor
+    // without `not`.
+    self
+      .condition
+      .as_ref()
+      .map_or(Some(true), |condition| condition.evaluate(&feature))
+      .is_some_and(|holds| holds != self.negated)
   }
+}
+
+/// Whether a size feature takes `length`: a `<length>`, which neither `auto` nor a percentage is.
+pub(crate) fn is_media_length(length: &Length) -> bool {
+  *length != Length::Auto && !length.has_percentage()
+}
+
+/// Whether `(width >= length)`, or `(width < length)` when `below`, holds of the viewport: the
+/// media query a Tailwind breakpoint variant compiles to.
+pub(crate) fn viewport_width_matches(viewport: Viewport, length: &Length, below: bool) -> bool {
+  let comparison = if below {
+    MediaFeatureComparison::LessThan
+  } else {
+    MediaFeatureComparison::Min
+  };
+
+  MediaFeature::Width(comparison, length.clone()).matches(
+    viewport,
+    viewport_size(viewport),
+    &SizingContext::for_media(viewport),
+  )
 }
 
 /// The viewport's size, a media query's target.
@@ -760,7 +843,9 @@ impl ContainerCondition {
         )
       });
 
-      !unknown && condition.matches(viewport, size, sizing)
+      !unknown
+        && condition.evaluate(&|feature| Some(feature.matches(viewport, size, sizing)))
+          == Some(true)
     })
   }
 }
@@ -771,24 +856,10 @@ impl MediaQueryList {
   ) -> Result<Self, ParseError<StyleSheetParseError>> {
     Ok(Self {
       queries: input.parse_comma_separated(|input| {
-        // `inline-size` and `block-size` are container features, which make a media query
-        // unknown, as Blink's `MediaQueryExp` rejects them.
         let query = input
           .try_parse(MediaQuery::parse)
           .ok()
-          .filter(|query| {
-            input.is_exhausted()
-              && !query.condition.as_ref().is_some_and(|condition| {
-                condition.any_feature(&|feature| {
-                  matches!(
-                    feature,
-                    MediaFeature::InlineSize(..)
-                      | MediaFeature::BlockSize(..)
-                      | MediaFeature::Unknown
-                  )
-                })
-              })
-          })
+          .filter(|_| input.is_exhausted())
           .unwrap_or_else(MediaQuery::not_all);
 
         Self::skip_malformed_query(input)?;

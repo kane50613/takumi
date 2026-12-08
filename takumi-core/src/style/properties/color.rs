@@ -1,47 +1,46 @@
 use std::{
+  array::from_fn,
   fmt::{self, Display},
   sync::Arc,
 };
 
-use color::{
-  AlphaColor, ColorSpaceTag, DynamicColor, Flags, HueDirection, Rgba8, Srgb, parse_color,
-};
 use cssparser::{
   Parser, Token,
-  color::{parse_hash_color, parse_named_color},
+  color::{all_named_colors, parse_hash_color},
   match_ignore_ascii_case,
 };
 
-use super::gradient_utils::interpolate_rgba_premultiplied;
+use super::{
+  absolute_color::AbsoluteColor,
+  color_function::{RelativeColorValue, interpolation_space_from_name, parse_color_function},
+  color_space::{ColorSpace, HueDirection},
+};
 
 use crate::{
-  resources::image_buffer::{demultiplied, premultiply_pixel},
+  resources::image_buffer::premultiply_pixel,
   style::{
-    Animatable, Color as CurrentColor, FromCss, FromCssStr, MakeComputed, ParseMode, ParseResult,
-    SizingContext, ToCss, impl_css_enum,
-    math::mul_div_255,
-    parse_nested_block, parse_percentage_value, significant,
+    Animatable, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode, ParseResult, SizingContext,
+    ToCss, impl_css_enum,
+    math::{interpolate_number, mul_div_255},
+    math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
+    number::NumericLiteral,
+    parse_nested_block,
     tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
     unexpected_token,
   },
   viewport::ColorScheme,
 };
 
-fn is_cylindrical_color_space(color_space: ColorSpaceTag) -> bool {
-  matches!(
-    color_space,
-    ColorSpaceTag::Lch | ColorSpaceTag::Oklch | ColorSpaceTag::Hsl | ColorSpaceTag::Hwb
-  )
-}
-
 /// Color interpolation configuration used by functions like `color-mix()` and gradients.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct ColorInterpolationMethod {
   /// The color space used to interpolate between two colors.
-  pub(crate) color_space: ColorSpaceTag,
+  pub(crate) color_space: ColorSpace,
   /// Optional hue interpolation strategy for cylindrical color spaces.
   pub(crate) hue_direction: HueDirection,
+  /// Whether the author wrote the method, rather than a gradient defaulting to it.
+  pub(crate) specified: bool,
 }
 
 impl Default for ColorInterpolationMethod {
@@ -56,14 +55,32 @@ impl ColorInterpolationMethod {
   /// Gradient default while every stop is written in a legacy form
   /// (css-color-4 §12.2, Blink `Gradient::CreateShaderInternal`).
   pub(crate) const LEGACY: Self = Self {
-    color_space: ColorSpaceTag::Srgb,
+    color_space: ColorSpace::Srgb,
     hue_direction: HueDirection::Shorter,
+    specified: false,
   };
   /// Gradient default once any stop uses a modern color function.
   pub(crate) const MODERN: Self = Self {
-    color_space: ColorSpaceTag::Oklab,
+    color_space: ColorSpace::Oklab,
     hue_direction: HueDirection::Shorter,
+    specified: false,
   };
+
+  /// The method Blink mixes a gradient's stop colors in, for its color hints and its stops before
+  /// the start of a radial gradient: sRGB unless the author wrote one.
+  pub(crate) fn stop_mixing(self) -> Self {
+    if self.specified { self } else { Self::LEGACY }
+  }
+
+  /// The color space colors interpolate in.
+  pub fn color_space(self) -> ColorSpace {
+    self.color_space
+  }
+
+  /// How hues interpolate in a cylindrical color space.
+  pub fn hue_direction(self) -> HueDirection {
+    self.hue_direction
+  }
 
   pub(crate) const fn gradient_default(has_modern_stop: bool) -> Self {
     if has_modern_stop {
@@ -71,6 +88,24 @@ impl ColorInterpolationMethod {
     } else {
       Self::LEGACY
     }
+  }
+
+  /// Blink's `Color::InterpolateColors`: `from` mixed toward `to` by `weight` in this space,
+  /// premultiplied, sRGB in the legacy form when the author wrote no method.
+  pub(crate) fn mix(self, from: [f32; 4], to: [f32; 4], weight: f32) -> [f32; 4] {
+    let space = match self.color_space {
+      ColorSpace::Srgb if !self.specified => ColorSpace::SrgbLegacy,
+      space => space,
+    };
+
+    AbsoluteColor::interpolate(
+      space,
+      self.hue_direction,
+      AbsoluteColor::from_srgb_float(from),
+      AbsoluteColor::from_srgb_float(to),
+      weight,
+    )
+    .to_srgb_float()
   }
 }
 
@@ -83,22 +118,8 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
       return Err(unexpected_token!(token));
     };
 
-    let color_space = match_ignore_ascii_case! { &color_space_ident,
-      "srgb" => ColorSpaceTag::Srgb,
-      "srgb-linear" => ColorSpaceTag::LinearSrgb,
-      "lab" => ColorSpaceTag::Lab,
-      "oklab" => ColorSpaceTag::Oklab,
-      "lch" => ColorSpaceTag::Lch,
-      "oklch" => ColorSpaceTag::Oklch,
-      "hsl" => ColorSpaceTag::Hsl,
-      "hwb" => ColorSpaceTag::Hwb,
-      "display-p3" => ColorSpaceTag::DisplayP3,
-      "a98-rgb" => ColorSpaceTag::A98Rgb,
-      "prophoto-rgb" => ColorSpaceTag::ProphotoRgb,
-      "rec2020" => ColorSpaceTag::Rec2020,
-      "xyz" | "xyz-d65" => ColorSpaceTag::XyzD65,
-      "xyz-d50" => ColorSpaceTag::XyzD50,
-      _ => return Err(unexpected_token!(token)),
+    let Some(color_space) = interpolation_space_from_name(color_space_ident) else {
+      return Err(unexpected_token!(token));
     };
 
     let hue_direction = input
@@ -122,13 +143,14 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
       })
       .ok();
 
-    if hue_direction.is_some() && !is_cylindrical_color_space(color_space) {
+    if hue_direction.is_some() && color_space.hue_index().is_none() {
       return Err(input.new_error_for_next_token());
     }
 
     Ok(Self {
       color_space,
       hue_direction: hue_direction.unwrap_or(HueDirection::Shorter),
+      specified: true,
     })
   }
 
@@ -137,31 +159,13 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
 
 impl ToCss for ColorInterpolationMethod {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let space = match self.color_space {
-      ColorSpaceTag::Srgb => "srgb",
-      ColorSpaceTag::LinearSrgb => "srgb-linear",
-      ColorSpaceTag::Lab => "lab",
-      ColorSpaceTag::Oklab => "oklab",
-      ColorSpaceTag::Lch => "lch",
-      ColorSpaceTag::Oklch => "oklch",
-      ColorSpaceTag::Hsl => "hsl",
-      ColorSpaceTag::Hwb => "hwb",
-      ColorSpaceTag::DisplayP3 => "display-p3",
-      ColorSpaceTag::A98Rgb => "a98-rgb",
-      ColorSpaceTag::ProphotoRgb => "prophoto-rgb",
-      ColorSpaceTag::Rec2020 => "rec2020",
-      ColorSpaceTag::XyzD65 => "xyz-d65",
-      ColorSpaceTag::XyzD50 => "xyz-d50",
-      _ => "oklab",
-    };
     let hue = match self.hue_direction {
       HueDirection::Shorter => "",
       HueDirection::Longer => " longer hue",
       HueDirection::Increasing => " increasing hue",
       HueDirection::Decreasing => " decreasing hue",
-      _ => "",
     };
-    write!(dest, "in {space}{hue}")
+    write!(dest, "in {}{hue}", self.color_space.name())
   }
 }
 
@@ -194,10 +198,10 @@ pub enum ColorInput {
   /// Inherit from the `color` value.
   #[default]
   CurrentColor,
-  /// A color value. Approximate: a leaf colour is clipped to 8-bit sRGB when parsed, so
-  /// `color-mix()` and relative colours read it there, where Blink keeps it as a float colour in
-  /// its own space.
-  Value(Color),
+  /// A colour, in the space it was written in.
+  Value(AbsoluteColor),
+  /// A named colour or `transparent`, computing to its colour.
+  Named(NamedColor),
   /// A system colour keyword, computing to its colour in the used color scheme.
   System(SystemColor),
   /// A `light-dark()` pair, computing to one of its colours by the used color scheme.
@@ -219,69 +223,284 @@ impl MakeComputed for ColorInput {
 }
 
 impl Animatable for ColorInput {
+  /// Blink's `CSSColorInterpolationType`: an unresolved colour function blends as
+  /// `InterpolableStyleColor`, and any other colour as `InterpolableColor`.
   fn interpolate(
     &mut self,
     from: &Self,
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: CurrentColor,
+    current_color: AbsoluteColor,
   ) {
     let from = from.resolve_color_value(sizing.color_scheme);
     let to = to.resolve_color_value(sizing.color_scheme);
 
-    *self = match (&from, &to) {
-      (ColorInput::CurrentColor, ColorInput::CurrentColor) => ColorInput::CurrentColor,
-      // Animating a color is not `color-mix()`: every colour this engine holds is
-      // a legacy sRGB one, and those interpolate in sRGB with premultiplied alpha.
-      // Oklab is for colours a legacy space cannot express.
-      // https://www.w3.org/TR/css-color-4/#interpolation-space
-      _ => ColorInput::Value(from.resolve(current_color).interpolate(
-        to.resolve(current_color),
+    if from == ColorInput::CurrentColor && to == ColorInput::CurrentColor {
+      *self = ColorInput::CurrentColor;
+      return;
+    }
+
+    if from.is_unresolved_color_function() || to.is_unresolved_color_function() {
+      *self = ColorInput::Value(interpolate_style_colors(
+        &from,
+        &to,
         progress,
-        ColorSpaceTag::Srgb,
-        HueDirection::Shorter,
-      )),
-    };
+        current_color,
+      ));
+      return;
+    }
+
+    let mut from = InterpolableColor::new(&from);
+    let mut to = InterpolableColor::new(&to);
+
+    if from.color_space != to.color_space {
+      from.convert_to(ColorSpace::Oklab);
+      to.convert_to(ColorSpace::Oklab);
+    }
+
+    *self = ColorInput::Value(
+      from
+        .interpolate(&to, f64::from(progress))
+        .resolve(current_color),
+    );
   }
+}
+
+/// Blink's `InterpolableStyleColor::Resolve` blending two colours, either an unresolved colour
+/// function: each resolves in its interpolation space, and they mix in Oklab unless both are
+/// legacy.
+fn interpolate_style_colors(
+  from: &ColorInput,
+  to: &ColorInput,
+  progress: f32,
+  current_color: AbsoluteColor,
+) -> AbsoluteColor {
+  let resolve = |color: &ColorInput| {
+    if color.is_unresolved_color_function() {
+      let mut resolved = color.resolve(current_color);
+
+      resolved.convert_to(resolved.interpolation_space());
+      resolved
+    } else {
+      InterpolableColor::new(color).resolve(current_color)
+    }
+  };
+  let mut first = resolve(from);
+  let mut second = resolve(to);
+
+  if first.color_space() != second.color_space() {
+    first.convert_to(ColorSpace::Oklab);
+    second.convert_to(ColorSpace::Oklab);
+  }
+
+  AbsoluteColor::interpolate(
+    first.color_space(),
+    HueDirection::Shorter,
+    first,
+    second,
+    progress,
+  )
+}
+
+/// Blink's `InterpolableColor`: premultiplied parameters in sRGB for legacy colours and Oklab
+/// otherwise, plus the share of `currentColor` still to resolve.
+struct InterpolableColor {
+  color_space: ColorSpace,
+  params: [f64; 3],
+  alpha: f64,
+  current_color: f64,
+}
+
+impl InterpolableColor {
+  /// Blink's `InterpolableColor::Create` of a computed colour that is not a colour function.
+  fn new(color: &ColorInput) -> Self {
+    match color {
+      ColorInput::Value(color) => Self::from_color(*color),
+      // Keyword colours interpolate as legacy ones.
+      _ => Self {
+        color_space: ColorSpace::SrgbLegacy,
+        params: [0.0; 3],
+        alpha: 0.0,
+        current_color: 1.0,
+      },
+    }
+  }
+
+  fn from_color(color: AbsoluteColor) -> Self {
+    let color_space = color.interpolation_space();
+    let (params, alpha) = premultiplied(color, color_space);
+
+    Self {
+      color_space,
+      params,
+      alpha,
+      current_color: 0.0,
+    }
+  }
+
+  /// Blink's `InterpolableColor::GetColor`, without the `currentColor` share.
+  fn color(&self) -> AbsoluteColor {
+    if self.alpha == 0.0 {
+      return AbsoluteColor::TRANSPARENT;
+    }
+
+    AbsoluteColor::from_color_space(
+      self.color_space,
+      self.params.map(|param| Some((param / self.alpha) as f32)),
+      Some(self.alpha.clamp(0.0, 1.0) as f32),
+    )
+  }
+
+  /// Blink's `InterpolableColor::ConvertToColorSpace`.
+  fn convert_to(&mut self, color_space: ColorSpace) {
+    if self.color_space == color_space {
+      return;
+    }
+
+    let mut color = self.color();
+
+    color.convert_to(color_space);
+
+    let converted = Self::from_color(color);
+
+    self.params = converted.params;
+    self.alpha = converted.alpha;
+    self.color_space = color_space;
+  }
+
+  /// Blink's `InterpolableColor::Interpolate`.
+  fn interpolate(&self, to: &Self, progress: f64) -> Self {
+    let blend = |from: f64, to: f64| interpolate_number(from, to, progress);
+
+    Self {
+      color_space: self.color_space,
+      params: from_fn(|index| blend(self.params[index], to.params[index])),
+      alpha: blend(self.alpha, to.alpha),
+      current_color: blend(self.current_color, to.current_color),
+    }
+  }
+
+  /// Blink's `InterpolableColor::Resolve`.
+  fn resolve(&self, current_color: AbsoluteColor) -> AbsoluteColor {
+    let mut params = self.params;
+    let mut alpha = self.alpha;
+
+    if self.current_color != 0.0 {
+      let (current_params, current_alpha) = premultiplied(current_color, self.color_space);
+
+      for (param, value) in params.iter_mut().zip(current_params) {
+        *param += self.current_color * value;
+      }
+
+      alpha += self.current_color * current_alpha;
+    }
+
+    let alpha = alpha.clamp(0.0, 1.0);
+
+    if alpha == 0.0 {
+      return AbsoluteColor::from_color_space(
+        self.color_space,
+        params.map(|param| Some(param as f32)),
+        Some(0.0),
+      );
+    }
+
+    AbsoluteColor::from_color_space(
+      self.color_space,
+      params.map(|param| Some((param / alpha) as f32)),
+      Some(alpha as f32),
+    )
+  }
+}
+
+/// `color` in `color_space`, its parameters premultiplied by its alpha, as `InterpolableColor`
+/// holds them.
+fn premultiplied(mut color: AbsoluteColor, color_space: ColorSpace) -> ([f64; 3], f64) {
+  color.convert_to(color_space);
+
+  let [p0, p1, p2, _] = color.components();
+  let alpha = color.alpha();
+
+  (
+    [p0, p1, p2].map(|param| f64::from(param.unwrap_or(0.0) * alpha)),
+    f64::from(alpha),
+  )
 }
 
 impl ColorInput {
   /// A fully transparent color, the initial value for `background-color`.
   pub const fn transparent() -> Self {
-    ColorInput::Value(Color::transparent())
+    ColorInput::Value(AbsoluteColor::TRANSPARENT)
   }
 
   /// Blink's `StyleColor::Resolve`: the used colour, with `currentColor` as `current_color`.
-  pub fn resolve(&self, current_color: Color) -> Color {
-    match self {
-      ColorInput::CurrentColor => current_color,
-      ColorInput::Value(color) => *color,
+  pub fn resolve(&self, current_color: AbsoluteColor) -> AbsoluteColor {
+    let mut resolved = match self {
+      ColorInput::CurrentColor => return current_color,
+      ColorInput::Value(color) => return *color,
+      ColorInput::Named(named) => return named.color(),
       ColorInput::ColorMix(color_mix) => color_mix.resolve(current_color),
       ColorInput::RelativeColor(relative_color) => relative_color.resolve(current_color),
       // Unlike Blink, which resolves only computed values, a value never computed resolves in the
       // light color scheme.
-      ColorInput::System(_) | ColorInput::LightDark(_) => self
-        .resolve_color_value(ColorScheme::Light)
-        .resolve(current_color),
+      ColorInput::System(_) | ColorInput::LightDark(_) => {
+        return self
+          .resolve_color_value(ColorScheme::Light)
+          .resolve(current_color);
+      }
+    };
+
+    if resolved.is_legacy() {
+      resolved.convert_to(ColorSpace::Srgb);
     }
+
+    resolved
   }
 
   /// Blink's `ResolveColorValue`: the computed value in `color_scheme`, a colour unless it depends
-  /// on `currentColor`.
+  /// on `currentColor`. A `color-mix()` or relative colour that resolves to a legacy colour
+  /// computes to sRGB.
   pub(crate) fn resolve_color_value(&self, color_scheme: ColorScheme) -> Self {
+    if let ColorInput::LightDark(pair) = self {
+      return pair.resolve(color_scheme).resolve_color_value(color_scheme);
+    }
+
+    let mut result = self.resolve_color_value_impl(color_scheme);
+
+    if let ColorInput::Value(color) = &mut result
+      && self.is_unresolved_color_function()
+      && color.is_legacy()
+    {
+      // Missing components carry forward only from `rgb()`, whose components are analogous.
+      let resolve_missing_components = color.color_space() != ColorSpace::SrgbLegacy;
+
+      color.convert(ColorSpace::Srgb, resolve_missing_components);
+    }
+
+    result
+  }
+
+  /// Blink's `ResolveColorValueImpl`: the computed value of a colour at any depth.
+  pub(crate) fn resolve_color_value_impl(&self, color_scheme: ColorScheme) -> Self {
     match self {
-      ColorInput::CurrentColor | ColorInput::Value(_) => self.clone(),
-      ColorInput::System(system_color) => ColorInput::Value(system_color.color(color_scheme)),
-      ColorInput::LightDark(pair) => pair.resolve(color_scheme).resolve_color_value(color_scheme),
+      ColorInput::CurrentColor => ColorInput::CurrentColor,
+      ColorInput::Value(color) => {
+        let mut color = *color;
+
+        color.resolve_non_finite_values();
+        ColorInput::Value(color)
+      }
+      ColorInput::Named(named) => ColorInput::Value(named.color()),
+      ColorInput::System(system_color) => {
+        ColorInput::Value(system_color.color(color_scheme).into())
+      }
+      ColorInput::LightDark(pair) => pair
+        .resolve(color_scheme)
+        .resolve_color_value_impl(color_scheme),
       ColorInput::ColorMix(color_mix) => color_mix.resolve_color_value(color_scheme),
       ColorInput::RelativeColor(relative_color) => relative_color.resolve_color_value(color_scheme),
     }
-  }
-
-  /// Blink's `StyleColor::IsAbsoluteColor`, for a computed value.
-  fn is_absolute_color(&self) -> bool {
-    matches!(self, ColorInput::Value(_))
   }
 
   /// Whether resolving this computed value reads the current colour.
@@ -290,7 +509,8 @@ impl ColorInput {
     *self == ColorInput::CurrentColor || self.is_unresolved_color_function()
   }
 
-  /// Blink's `StyleColor::IsUnresolvedColorFunction`, for a computed value.
+  /// Blink's `StyleColor::IsUnresolvedColorFunction` for a computed value, and
+  /// `ShouldConvertLegacyColorSpaceToSRGB` for a specified one.
   pub(crate) fn is_unresolved_color_function(&self) -> bool {
     matches!(self, ColorInput::ColorMix(_) | ColorInput::RelativeColor(_))
   }
@@ -304,7 +524,7 @@ impl TailwindPropertyParser for ColorInput {
       return Some(ColorInput::CurrentColor);
     }
 
-    Color::parse_tw(token).map(ColorInput::Value)
+    Color::parse_tw(token).map(ColorInput::from)
   }
 
   /// `Color::parse_tw` already reads the `/50` modifier, so this only carries it across the
@@ -320,7 +540,7 @@ impl TailwindPropertyParser for ColorInput {
       return Some(ColorInput::CurrentColor);
     }
 
-    Color::parse_tw(token).map(ColorInput::Value)
+    Color::parse_tw(token).map(ColorInput::from)
   }
 }
 
@@ -522,6 +742,12 @@ impl TailwindPropertyParser for Color {
 
 impl From<Color> for ColorInput {
   fn from(color: Color) -> Self {
+    ColorInput::Value(color.into())
+  }
+}
+
+impl From<AbsoluteColor> for ColorInput {
+  fn from(color: AbsoluteColor) -> Self {
     ColorInput::Value(color)
   }
 }
@@ -551,8 +777,9 @@ impl ToCss for Color {
 impl ToCss for ColorInput {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     match self {
-      Self::CurrentColor => dest.write_str("currentColor"),
+      Self::CurrentColor => dest.write_str("currentcolor"),
       Self::Value(color) => color.to_css(dest),
+      Self::Named(named) => dest.write_str(named.name),
       Self::System(system_color) => system_color.to_css(dest),
       Self::LightDark(pair) => pair.to_css(dest),
       Self::ColorMix(color_mix) => color_mix.to_css(dest),
@@ -577,153 +804,19 @@ impl Color {
     Color([255, 255, 255, 255])
   }
 
-  fn to_dynamic(self) -> DynamicColor {
-    DynamicColor::from_alpha_color(AlphaColor::<Srgb>::from(Rgba8::from_u8_array(self.0)))
+  /// The colour as an `SkColor4f`, each channel divided by 255.
+  pub(crate) fn to_color4f(self) -> [f32; 4] {
+    self.0.map(|channel| f32::from(channel) / 255.0)
   }
 
-  fn from_dynamic(color: DynamicColor) -> Self {
-    Color(color.to_alpha_color::<Srgb>().to_rgba8().to_u8_array())
+  /// `color` rounded to 8 bits a channel and clamped, as `SkColor4f::toSkColor` rounds it.
+  pub(crate) fn from_color4f(color: [f32; 4]) -> Self {
+    Color(color.map(|channel| (channel * 255.0 + 0.5) as u8))
   }
 
   /// The colour with its channels premultiplied by its alpha.
   pub fn premultiplied(self) -> [u8; 4] {
     premultiply_pixel(self.0)
-  }
-
-  /// Interpolates toward `other` in sRGB with premultiplied alpha.
-  pub(crate) fn lerp_premultiplied(self, other: Color, t: f32) -> Color {
-    if t <= f32::EPSILON {
-      return self;
-    }
-
-    if t >= 1.0 - f32::EPSILON {
-      return other;
-    }
-
-    Color(demultiplied(interpolate_rgba_premultiplied(
-      self.premultiplied(),
-      other.premultiplied(),
-      t,
-    )))
-  }
-
-  /// Interpolates toward `other` in the given color space and hue direction.
-  pub(crate) fn interpolate(
-    self,
-    other: Color,
-    t: f32,
-    color_space: ColorSpaceTag,
-    hue_direction: HueDirection,
-  ) -> Color {
-    if self == other {
-      return self;
-    }
-
-    if color_space == ColorSpaceTag::Srgb && hue_direction == HueDirection::Shorter {
-      return self.lerp_premultiplied(other, t);
-    }
-
-    if t <= f32::EPSILON {
-      return self;
-    }
-
-    if t >= 1.0 - f32::EPSILON {
-      return other;
-    }
-
-    Color::from_dynamic(
-      self
-        .to_dynamic()
-        .interpolate(other.to_dynamic(), color_space, hue_direction)
-        .eval(t),
-    )
-  }
-
-  // `dark`, `light`, and `inset_outset` follow Blink, under the notices in LICENSE-CHROMIUM.
-
-  /// The colour darkened as Blink's `Color::Dark` darkens the shadow edge of a 3D border.
-  pub(crate) fn dark(self) -> Self {
-    let v = self.max_channel();
-
-    self.scaled_rgb(if v == 0.0 {
-      0.0
-    } else {
-      ((v - 0.33) / v).max(0.0)
-    })
-  }
-
-  /// The colour lightened as Blink's `Color::Light` lightens the lit edge of a 3D border.
-  pub(crate) fn light(self) -> Self {
-    let v = self.max_channel();
-
-    if v == 0.0 {
-      return Color([84, 84, 84, self.0[3]]);
-    }
-
-    self.scaled_rgb((v + 0.33).min(1.0) / v)
-  }
-
-  /// The colour of one edge of an `inset`, `outset`, `groove` or `ridge` border, as Blink's
-  /// `CalculateInsetOutsetColor` shades it: `darken` picks the shadowed edge.
-  pub(crate) fn inset_outset(self, darken: bool) -> Self {
-    // The relative luminances of rgb(32, 32, 32) and rgb(235, 235, 235).
-    const DARK_LUMINANCE: f32 = 0.014_443_844;
-    const LIGHT_LUMINANCE: f32 = 0.830_77;
-
-    let luminance = self.relative_luminance();
-
-    if luminance <= DARK_LUMINANCE {
-      return if darken {
-        self.light()
-      } else {
-        self.light().light()
-      };
-    }
-    if darken {
-      return self.dark();
-    }
-    if luminance > LIGHT_LUMINANCE {
-      self
-    } else {
-      self.light()
-    }
-  }
-
-  /// The [WCAG relative luminance](https://www.w3.org/TR/WCAG21/#dfn-relative-luminance) of the
-  /// colour, ignoring alpha.
-  fn relative_luminance(self) -> f32 {
-    let linear = |value: u8| {
-      let value = f32::from(value) / 255.0;
-
-      if value <= 0.040_45 {
-        value / 12.92
-      } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-      }
-    };
-
-    0.2126 * linear(self.0[0]) + 0.7152 * linear(self.0[1]) + 0.0722 * linear(self.0[2])
-  }
-
-  /// The largest of the red, green and blue channels, from 0 to 1.
-  fn max_channel(self) -> f32 {
-    f32::from(self.0[0].max(self.0[1]).max(self.0[2])) / 255.0
-  }
-
-  /// Every colour channel multiplied by `factor` and truncated to 8 bits as Blink quantizes them,
-  /// keeping this alpha.
-  fn scaled_rgb(self, factor: f32) -> Self {
-    // Blink's `QuantizeTo8Bit` scales by the float just below 256.
-    const SCALE: f32 = 255.999_98;
-
-    let channel = |value: u8| (f32::from(value) / 255.0 * factor * SCALE) as u8;
-
-    Color([
-      channel(self.0[0]),
-      channel(self.0[1]),
-      channel(self.0[2]),
-      self.0[3],
-    ])
   }
 
   /// Apply opacity to alpha channel
@@ -742,26 +835,43 @@ impl Color {
       255,
     ])
   }
+}
 
-  /// Blink's `Color::FromColorMix`.
-  fn from_color_mix(
-    interpolation: ColorInterpolationMethod,
-    color1: Color,
-    color2: Color,
-    percentage: f32,
-    alpha_multiplier: f32,
-  ) -> Self {
-    Color::from_dynamic(
-      color1
-        .to_dynamic()
-        .interpolate(
-          color2.to_dynamic(),
-          interpolation.color_space,
-          interpolation.hue_direction,
-        )
-        .eval(percentage)
-        .multiply_alpha(alpha_multiplier),
-    )
+/// A named colour or `transparent`, which Blink keeps as a `CSSIdentifierValue` until it computes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamedColor {
+  /// The keyword in lowercase, as Blink's `getValueName` writes it.
+  name: &'static str,
+  rgba: [u8; 4],
+}
+
+impl NamedColor {
+  fn from_keyword(ident: &str) -> Option<Self> {
+    if ident.eq_ignore_ascii_case("transparent") {
+      return Some(Self {
+        name: "transparent",
+        rgba: [0, 0, 0, 0],
+      });
+    }
+
+    all_named_colors()
+      .find(|(name, _)| ident.eq_ignore_ascii_case(name))
+      .map(|(name, (r, g, b))| Self {
+        name,
+        rgba: [r, g, b, 255],
+      })
+  }
+
+  fn color(self) -> AbsoluteColor {
+    Color(self.rgba).into()
+  }
+}
+
+#[cfg(test)]
+impl ColorInput {
+  /// The named colour `keyword`.
+  pub(crate) fn named(keyword: &str) -> Self {
+    NamedColor::from_keyword(keyword).map_or(ColorInput::CurrentColor, ColorInput::Named)
   }
 }
 
@@ -984,62 +1094,141 @@ impl ToCss for LightDarkValuePair {
 pub struct ColorMixValue {
   color1: ColorInput,
   color2: ColorInput,
-  percentage1: Option<f32>,
-  percentage2: Option<f32>,
+  percentage1: Option<MixPercentage>,
+  percentage2: Option<MixPercentage>,
   interpolation: ColorInterpolationMethod,
 }
 
 impl ColorMixValue {
-  /// Blink's `CSSColorMixValue::NormalizePercentages`: the amount of the second colour and the
-  /// alpha multiplier.
-  fn normalize_percentages(&self) -> (f32, f32) {
-    let p1 = self.percentage1.map(|p1| p1.clamp(0.0, 1.0));
-    let p2 = self.percentage2.map(|p2| p2.clamp(0.0, 1.0));
-    let (p1, p2) = match (p1, p2) {
-      (None, None) => (0.5, 0.5),
-      (Some(p1), None) => (p1, 1.0 - p1),
-      (None, Some(p2)) => (1.0 - p2, p2),
-      (Some(p1), Some(p2)) => (p1, p2),
+  /// Blink's `CSSColorMixValue::NormalizeMixPercentages`: each colour's share, and the alpha
+  /// multiplier.
+  fn normalize_percentages(&self) -> ([f64; 2], f32) {
+    // Blink's `ResolvePercentage`, which clamps what a math function computes to.
+    let percentages = [&self.percentage1, &self.percentage2].map(|percentage| {
+      percentage
+        .as_ref()
+        .map(|percentage| percentage.value().clamp(0.0, 100.0) / 100.0)
+    });
+    let specified = SpecifiedPercentages::new(&percentages);
+    let omitted_percentage = specified.omitted_share(1.0);
+    // Omitted percentages fill any gap up to 1, so the alpha multiplier stays exactly 1.
+    let total = if specified.omitted_count == 0 {
+      specified.specified_sum
+    } else {
+      specified.specified_sum.max(1.0)
     };
-    let percentage_sum = p1 + p2;
+    let divisor = total.max(1.0);
 
-    // https://drafts.csswg.org/css-color-5/#color-mix-result
-    if percentage_sum == 0.0 {
-      return (0.5, 0.0);
-    }
-
-    (p2 / percentage_sum, percentage_sum.min(1.0))
+    (
+      percentages.map(|percentage| percentage.unwrap_or(omitted_percentage) / divisor),
+      total.min(1.0) as f32,
+    )
   }
 
   /// Blink's `ResolveColorValueImpl` for a `CSSColorMixValue`.
   fn resolve_color_value(&self, color_scheme: ColorScheme) -> ColorInput {
     let color_mix = Self {
-      color1: self.color1.resolve_color_value(color_scheme),
-      color2: self.color2.resolve_color_value(color_scheme),
-      percentage1: self.percentage1,
-      percentage2: self.percentage2,
+      color1: self.color1.resolve_color_value_impl(color_scheme),
+      color2: self.color2.resolve_color_value_impl(color_scheme),
+      percentage1: self.percentage1.clone(),
+      percentage2: self.percentage2.clone(),
       interpolation: self.interpolation,
     };
 
     // https://drafts.csswg.org/css-color-5/#resolving-mix
-    if color_mix.color1.is_absolute_color() && color_mix.color2.is_absolute_color() {
-      ColorInput::Value(color_mix.resolve(Color::transparent()))
-    } else {
-      ColorInput::ColorMix(Arc::new(color_mix))
+    match (&color_mix.color1, &color_mix.color2) {
+      (ColorInput::Value(color1), ColorInput::Value(color2)) => {
+        ColorInput::Value(color_mix.mix([*color1, *color2]))
+      }
+      _ => ColorInput::ColorMix(Arc::new(color_mix)),
     }
   }
 
   /// Blink's `StyleColor::UnresolvedColorMix::Resolve`.
-  fn resolve(&self, current_color: Color) -> Color {
-    let (mix_amount, alpha_multiplier) = self.normalize_percentages();
-
-    Color::from_color_mix(
-      self.interpolation,
+  fn resolve(&self, current_color: AbsoluteColor) -> AbsoluteColor {
+    self.mix([
       self.color1.resolve(current_color),
       self.color2.resolve(current_color),
-      mix_amount,
+    ])
+  }
+
+  /// Blink's `Color::FromColorMix` of the resolved `colors`.
+  fn mix(&self, colors: [AbsoluteColor; 2]) -> AbsoluteColor {
+    let (percentages, alpha_multiplier) = self.normalize_percentages();
+
+    AbsoluteColor::from_color_mix(
+      self.interpolation.color_space,
+      self.interpolation.hue_direction,
+      colors,
+      percentages,
       alpha_multiplier,
     )
+  }
+}
+
+/// The sum of a `color-mix()`'s specified percentages and how many it omits, Blink's
+/// `SpecifiedPercentages`.
+struct SpecifiedPercentages {
+  specified_sum: f64,
+  omitted_count: usize,
+}
+
+impl SpecifiedPercentages {
+  fn new(percentages: &[Option<f64>]) -> Self {
+    Self {
+      specified_sum: percentages.iter().flatten().sum(),
+      omitted_count: percentages
+        .iter()
+        .filter(|percentage| percentage.is_none())
+        .count(),
+    }
+  }
+
+  /// Each omitted percentage's share of what the specified ones leave of `target_sum`.
+  /// <https://drafts.csswg.org/css-values-5/#normalize-mix-percentages>
+  fn omitted_share(&self, target_sum: f64) -> f64 {
+    if self.omitted_count == 0 {
+      0.0
+    } else {
+      (target_sum - self.specified_sum).max(0.0) / self.omitted_count as f64
+    }
+  }
+}
+
+/// A `color-mix()` percentage as written, Blink's `CSSPrimitiveValue` of a `CSSColorMixItem`.
+#[derive(Debug, Clone, PartialEq)]
+enum MixPercentage {
+  /// A literal from 0 to 100.
+  Literal(f64),
+  /// A math function that computes to a percentage.
+  Math(MathExpr),
+}
+
+impl MixPercentage {
+  /// Blink's `ComputePercentage`, 50 for 50%, a math function's NaN as 0 and an infinity as the
+  /// largest double.
+  fn value(&self) -> f64 {
+    match *self {
+      Self::Literal(percent) => percent,
+      Self::Math(ref expr) => {
+        let percent = expr.compute_color_argument();
+
+        if percent.is_nan() {
+          0.0
+        } else {
+          percent.clamp(f64::MIN, f64::MAX)
+        }
+      }
+    }
+  }
+}
+
+impl ToCss for MixPercentage {
+  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    match self {
+      Self::Literal(percent) => write!(dest, "{}", NumericLiteral::new(*percent, "%")),
+      Self::Math(expr) => expr.to_css(dest),
+    }
   }
 }
 
@@ -1047,7 +1236,7 @@ impl ColorMixValue {
 /// `ConsumeColorMixFunction` reads them.
 fn parse_color_mix_operand<'i>(
   input: &mut Parser<'i>,
-) -> ParseResult<'i, (ColorInput, Option<f32>)> {
+) -> ParseResult<'i, (ColorInput, Option<MixPercentage>)> {
   if let Ok(color) = input.try_parse(ColorInput::from_css) {
     return Ok((color, input.try_parse(parse_color_mix_percentage).ok()));
   }
@@ -1057,21 +1246,35 @@ fn parse_color_mix_operand<'i>(
   Ok((ColorInput::from_css(input)?, Some(percentage)))
 }
 
-/// A `color-mix()` percentage as a fraction, as Blink's `ConsumeColorMixFunction` reads it: a
-/// literal outside 0% to 100% is invalid, and a math function clamps when the mix resolves.
-fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, f32> {
-  let start = input.state();
+/// A `color-mix()` percentage as Blink's `ConsumeColorMixItem` reads it: a literal outside 0% to
+/// 100% is invalid, and a math function clamps when the mix resolves.
+fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, MixPercentage> {
+  input.skip_whitespace();
 
-  if let Ok(&Token::Percentage { unit_value, .. }) = input.next() {
-    if (0.0..=1.0).contains(&unit_value) {
-      return Ok(unit_value);
+  let start = input.position();
+  let token = input.next()?.clone();
+
+  match token {
+    Token::Percentage { .. } => {
+      let percent = numeric_value(input.slice_from(start));
+
+      if (0.0..=100.0).contains(&percent) {
+        Ok(MixPercentage::Literal(percent))
+      } else {
+        Err(input.new_error_for_next_token())
+      }
     }
+    Token::Function(name) if is_math_function(&name) => {
+      let (expr, kind) = parse_color_math(&name, input, &[])?;
 
-    return Err(input.new_error_for_next_token());
+      if kind != ColorMathKind::Percent {
+        return Err(input.new_error_for_next_token());
+      }
+
+      Ok(MixPercentage::Math(expr))
+    }
+    _ => Err(unexpected_token!(ColorInput, &token)),
   }
-
-  input.reset(&start);
-  parse_percentage_value(input)
 }
 
 impl<'i> FromCss<'i> for ColorMixValue {
@@ -1101,19 +1304,20 @@ impl<'i> FromCss<'i> for ColorMixValue {
 }
 
 impl ToCss for ColorMixValue {
+  /// Blink's `CSSColorMixValue::CustomCSSText`.
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let write_operand = |dest: &mut W, color: &ColorInput, percentage: Option<f32>| {
+    let write_operand = |dest: &mut W, color: &ColorInput, percentage: Option<MixPercentage>| {
       color.to_css(dest)?;
 
       match percentage {
-        // Only a math function holds a percentage outside 0% to 100%, and it reparses as one.
-        Some(percentage) if !(0.0..=1.0).contains(&percentage) => {
-          write!(dest, " calc({}%)", significant(percentage * 100.0))
+        Some(percentage) => {
+          dest.write_char(' ')?;
+          percentage.to_css(dest)
         }
-        Some(percentage) => write!(dest, " {}%", significant(percentage * 100.0)),
         None => Ok(()),
       }
     };
+    let [percentage1, percentage2] = self.serialized_percentages();
 
     dest.write_str("color-mix(")?;
 
@@ -1122,262 +1326,50 @@ impl ToCss for ColorMixValue {
       dest.write_str(", ")?;
     }
 
-    write_operand(dest, &self.color1, self.percentage1)?;
+    write_operand(dest, &self.color1, percentage1)?;
     dest.write_str(", ")?;
-    write_operand(dest, &self.color2, self.percentage2)?;
+    write_operand(dest, &self.color2, percentage2)?;
     dest.write_str(")")
   }
 }
 
-/// Reference: https://www.w3.org/TR/css-color-5/#relative-colors. Approximate: `color(from …)` is
-/// unsupported, since its channels are unscaled and name a space after the origin.
-fn relative_target_cs(name: &str) -> Option<ColorSpaceTag> {
-  Some(match_ignore_ascii_case! { name,
-    "rgb" | "rgba" => ColorSpaceTag::Srgb,
-    "hsl" | "hsla" => ColorSpaceTag::Hsl,
-    "hwb" => ColorSpaceTag::Hwb,
-    "lab" => ColorSpaceTag::Lab,
-    "lch" => ColorSpaceTag::Lch,
-    "oklab" => ColorSpaceTag::Oklab,
-    "oklch" => ColorSpaceTag::Oklch,
-    _ => return None,
-  })
-}
+impl ColorMixValue {
+  /// Blink's `CSSColorMixValue::PercentageValuesForSerialization`: as specified when a math
+  /// function takes part, none when each is an equal share, and otherwise each, an omitted one as
+  /// its share of what is left.
+  fn serialized_percentages(&self) -> [Option<MixPercentage>; 2] {
+    let percentages = [self.percentage1.clone(), self.percentage2.clone()];
+    let mut literals = [None; 2];
 
-/// The function a relative colour in `cs` serializes as, the inverse of [`relative_target_cs`].
-fn relative_function_name(cs: ColorSpaceTag) -> &'static str {
-  match cs {
-    ColorSpaceTag::Hsl => "hsl",
-    ColorSpaceTag::Hwb => "hwb",
-    ColorSpaceTag::Lab => "lab",
-    ColorSpaceTag::Lch => "lch",
-    ColorSpaceTag::Oklab => "oklab",
-    ColorSpaceTag::Oklch => "oklch",
-    _ => "rgb",
-  }
-}
-
-fn channel_names(cs: ColorSpaceTag) -> [&'static str; 3] {
-  match cs {
-    ColorSpaceTag::Srgb => ["r", "g", "b"],
-    ColorSpaceTag::Hsl => ["h", "s", "l"],
-    ColorSpaceTag::Hwb => ["h", "w", "b"],
-    ColorSpaceTag::Lab | ColorSpaceTag::Oklab => ["l", "a", "b"],
-    ColorSpaceTag::Lch | ColorSpaceTag::Oklch => ["l", "c", "h"],
-    _ => ["", "", ""],
-  }
-}
-
-/// sRGB stores 0..1 but `r`/`g`/`b` keywords resolve to 0..255 per spec.
-fn channel_keyword_scale(cs: ColorSpaceTag) -> f32 {
-  if cs == ColorSpaceTag::Srgb {
-    255.0
-  } else {
-    1.0
-  }
-}
-
-fn channel_percentage_scale(cs: ColorSpaceTag, index: usize) -> f32 {
-  match (cs, index) {
-    (_, ALPHA_CHANNEL) => 1.0,
-    (ColorSpaceTag::Srgb, _) => 255.0,
-    (ColorSpaceTag::Hsl, _) | (ColorSpaceTag::Hwb, _) => 100.0,
-    (ColorSpaceTag::Lab, 0) | (ColorSpaceTag::Lch, 0) => 100.0,
-    (ColorSpaceTag::Lab, _) => 125.0,
-    (ColorSpaceTag::Lch, 1) => 150.0,
-    (ColorSpaceTag::Oklab, 0) | (ColorSpaceTag::Oklch, 0) => 1.0,
-    (ColorSpaceTag::Oklab, _) | (ColorSpaceTag::Oklch, 1) => 0.4,
-    _ => 1.0,
-  }
-}
-
-fn is_hue_slot(cs: ColorSpaceTag, index: usize) -> bool {
-  matches!(
-    (cs, index),
-    (ColorSpaceTag::Hsl | ColorSpaceTag::Hwb, 0) | (ColorSpaceTag::Lch | ColorSpaceTag::Oklch, 2)
-  )
-}
-
-/// The index of the alpha channel among a relative colour's channels.
-const ALPHA_CHANNEL: usize = 3;
-
-/// A channel of a relative colour as written, one of the channel `CSSValue`s of Blink's
-/// `CSSRelativeColorValue`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum RelativeColorChannel {
-  /// `none`, which resolves to zero. Unlike Blink, whose colours keep a missing channel for an
-  /// enclosing `color-mix()` to take from the other colour, the resolved colour has no such channel.
-  None,
-  /// The origin's channel at this index, [`ALPHA_CHANNEL`] for `alpha`.
-  Keyword(usize),
-  /// A number.
-  Number(f32),
-  /// A percentage, from 0 to 1.
-  Percentage(f32),
-  /// An angle, in degrees.
-  Angle(f32),
-}
-
-impl RelativeColorChannel {
-  /// The channel at `index` of a relative colour in `cs`.
-  fn parse<'i>(input: &mut Parser<'i>, cs: ColorSpaceTag, index: usize) -> ParseResult<'i, Self> {
-    let token = input.next()?;
-    let is_hue = is_hue_slot(cs, index);
-
-    match token {
-      Token::Ident(ident) => {
-        if ident.eq_ignore_ascii_case("none") {
-          return Ok(Self::None);
-        }
-
-        if ident.eq_ignore_ascii_case("alpha") {
-          return Ok(Self::Keyword(ALPHA_CHANNEL));
-        }
-
-        channel_names(cs)
-          .iter()
-          .position(|name| !name.is_empty() && ident.eq_ignore_ascii_case(name))
-          .map(Self::Keyword)
-          .ok_or_else(|| unexpected_token!(ColorInput, token))
+    for (literal, percentage) in literals.iter_mut().zip(&percentages) {
+      match *percentage {
+        None => {}
+        Some(MixPercentage::Literal(percent)) => *literal = Some(percent),
+        Some(MixPercentage::Math(_)) => return percentages,
       }
-      Token::Number { value, .. } => Ok(Self::Number(*value)),
-      Token::Percentage { unit_value, .. } if !is_hue => Ok(Self::Percentage(*unit_value)),
-      Token::Dimension { value, unit, .. } if is_hue => {
-        Ok(Self::Angle(match_ignore_ascii_case! { unit.as_ref(),
-          "deg" => *value,
-          "grad" => *value / 400.0 * 360.0,
-          "turn" => *value * 360.0,
-          "rad" => value.to_degrees(),
-          _ => return Err(unexpected_token!(ColorInput, token)),
-        }))
-      }
-      _ => Err(unexpected_token!(ColorInput, token)),
     }
-  }
 
-  /// The channel's value at `index` of a colour in `cs`, with the origin's channels as
-  /// `keyword_values`.
-  fn value(self, keyword_values: [f32; 4], cs: ColorSpaceTag, index: usize) -> f32 {
-    match self {
-      Self::None => 0.0,
-      Self::Keyword(keyword) => keyword_values[keyword],
-      Self::Number(value) | Self::Angle(value) => value,
-      Self::Percentage(unit_value) => unit_value * channel_percentage_scale(cs, index),
+    let omitted_percentage = SpecifiedPercentages::new(&literals).omitted_share(100.0);
+    let equal_share = 100.0 / literals.len() as f64;
+
+    if literals
+      .iter()
+      .all(|literal| literal.unwrap_or(omitted_percentage) == equal_share)
+    {
+      return [const { None }; 2];
     }
-  }
 
-  fn to_css<W: fmt::Write>(self, dest: &mut W, cs: ColorSpaceTag) -> fmt::Result {
-    match self {
-      Self::None => dest.write_str("none"),
-      Self::Keyword(ALPHA_CHANNEL) => dest.write_str("alpha"),
-      Self::Keyword(keyword) => dest.write_str(channel_names(cs)[keyword]),
-      Self::Number(value) => value.to_css(dest),
-      Self::Percentage(unit_value) => write!(dest, "{}%", significant(unit_value * 100.0)),
-      Self::Angle(degrees) => write!(dest, "{degrees}deg"),
-    }
-  }
-}
-
-/// Blink's `CSSRelativeColorValue`, and once computed, its `StyleColor::UnresolvedRelativeColor`.
-// `calc()` expressions in channels are not yet supported.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RelativeColorValue {
-  origin_color: ColorInput,
-  color_interpolation_space: ColorSpaceTag,
-  channels: [RelativeColorChannel; 3],
-  alpha: Option<RelativeColorChannel>,
-}
-
-impl RelativeColorValue {
-  /// The relative colour in `cs` after the `from` keyword of its function's block.
-  fn parse<'i>(input: &mut Parser<'i>, cs: ColorSpaceTag) -> ParseResult<'i, Self> {
-    let origin_color = ColorInput::from_css(input)?;
-    let channels = [
-      RelativeColorChannel::parse(input, cs, 0)?,
-      RelativeColorChannel::parse(input, cs, 1)?,
-      RelativeColorChannel::parse(input, cs, 2)?,
-    ];
-    let alpha = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
-      Some(RelativeColorChannel::parse(input, cs, ALPHA_CHANNEL)?)
-    } else {
-      None
-    };
-
-    Ok(Self {
-      origin_color,
-      color_interpolation_space: cs,
-      channels,
-      alpha,
+    literals.map(|literal| {
+      Some(MixPercentage::Literal(
+        literal.unwrap_or(omitted_percentage),
+      ))
     })
-  }
-
-  /// Blink's `ResolveColorValueImpl` for a `CSSRelativeColorValue`.
-  fn resolve_color_value(&self, color_scheme: ColorScheme) -> ColorInput {
-    let relative_color = Self {
-      origin_color: self.origin_color.resolve_color_value(color_scheme),
-      color_interpolation_space: self.color_interpolation_space,
-      channels: self.channels,
-      alpha: self.alpha,
-    };
-
-    // https://drafts.csswg.org/css-color-5/#resolving-rcs
-    if relative_color.origin_color.is_absolute_color() {
-      ColorInput::Value(relative_color.resolve(Color::transparent()))
-    } else {
-      ColorInput::RelativeColor(Arc::new(relative_color))
-    }
-  }
-
-  /// Blink's `StyleColor::UnresolvedRelativeColor::Resolve`.
-  fn resolve(&self, current_color: Color) -> Color {
-    let cs = self.color_interpolation_space;
-    let scale = channel_keyword_scale(cs);
-    let origin = self
-      .origin_color
-      .resolve(current_color)
-      .to_dynamic()
-      .convert(cs);
-    let [k0, k1, k2, k_alpha] = origin.components;
-    let keyword_values = [k0 * scale, k1 * scale, k2 * scale, k_alpha];
-    let [c0, c1, c2] = [0, 1, 2].map(|index| self.channels[index].value(keyword_values, cs, index));
-    let alpha = self.alpha.map_or(k_alpha, |alpha| {
-      alpha.value(keyword_values, cs, ALPHA_CHANNEL)
-    });
-    let components = [c0 / scale, c1 / scale, c2 / scale, alpha.clamp(0.0, 1.0)];
-
-    Color::from_dynamic(DynamicColor {
-      cs,
-      flags: Flags::default(),
-      components,
-    })
-  }
-}
-
-impl ToCss for RelativeColorValue {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let cs = self.color_interpolation_space;
-
-    write!(dest, "{}(from ", relative_function_name(cs))?;
-    self.origin_color.to_css(dest)?;
-
-    for channel in self.channels {
-      dest.write_char(' ')?;
-      channel.to_css(dest, cs)?;
-    }
-
-    if let Some(alpha) = self.alpha {
-      dest.write_str(" / ")?;
-      alpha.to_css(dest, cs)?;
-    }
-
-    dest.write_char(')')
   }
 }
 
 impl<'i> FromCss<'i> for ColorInput {
   /// Blink's `ConsumeColor`.
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let position = input.position();
     let token = input.next()?;
 
     match *token {
@@ -1386,12 +1378,8 @@ impl<'i> FromCss<'i> for ColorInput {
           return Ok(ColorInput::CurrentColor);
         }
 
-        if ident.eq_ignore_ascii_case("transparent") {
-          return Ok(ColorInput::transparent());
-        }
-
-        if let Ok((r, g, b)) = parse_named_color(ident) {
-          return Ok(ColorInput::Value(Color([r, g, b, 255])));
+        if let Some(named) = NamedColor::from_keyword(ident) {
+          return Ok(ColorInput::Named(named));
         }
 
         SystemColor::from_keyword(ident)
@@ -1399,7 +1387,7 @@ impl<'i> FromCss<'i> for ColorInput {
           .ok_or_else(|| unexpected_token!(token))
       }
       Token::Hash(ref value) | Token::IDHash(ref value) => parse_hash_color(value.as_bytes())
-        .map(|(r, g, b, a)| ColorInput::Value(Color([r, g, b, (a * 255.0) as u8])))
+        .map(|(r, g, b, a)| Color([r, g, b, (a * 255.0).round() as u8]).into())
         .map_err(|_| unexpected_token!(token)),
       Token::Function(ref name) => {
         let name = name.clone();
@@ -1409,24 +1397,7 @@ impl<'i> FromCss<'i> for ColorInput {
             .map(|pair| ColorInput::LightDark(Arc::new(pair))),
           "color-mix" => parse_nested_block(input, ColorMixValue::from_css)
             .map(|color_mix| ColorInput::ColorMix(Arc::new(color_mix))),
-          _ => parse_nested_block(input, |input| {
-            if let Some(cs) = relative_target_cs(&name)
-              && input.try_parse(|input| input.expect_ident_matching("from")).is_ok()
-            {
-              return RelativeColorValue::parse(input, cs)
-                .map(|relative_color| ColorInput::RelativeColor(Arc::new(relative_color)));
-            }
-
-            while input.next().is_ok() {}
-
-            let mut function = input.slice_from(position).to_string();
-
-            function.push(')');
-
-            parse_color(&function)
-              .map(|color| ColorInput::Value(Color::from_dynamic(color)))
-              .map_err(|_| unexpected_token!(&Token::Function(name.clone())))
-          }),
+          _ => parse_nested_block(input, |input| parse_color_function(input, &name)),
         }
       }
       _ => Err(unexpected_token!(token)),
@@ -1444,7 +1415,7 @@ impl<'i> FromCss<'i> for Color {
     let start = input.state();
 
     match ColorInput::from_css(input)?.resolve_color_value(ColorScheme::Light) {
-      ColorInput::Value(color) => Ok(color),
+      ColorInput::Value(color) => Ok(color.to_rgba8()),
       _ => {
         input.reset(&start);
 
@@ -1458,7 +1429,6 @@ impl<'i> FromCss<'i> for Color {
 
 #[cfg(test)]
 mod tests {
-
   use super::*;
   use crate::{style::sizing::SizingContext, viewport::Viewport};
 
@@ -1486,11 +1456,78 @@ mod tests {
       .map(|color| color.resolve_color_value(ColorScheme::Light))
   }
 
-  /// `css` parsed and computed in `color_scheme`, then resolved against `current_color`.
+  /// The colour `css` computes to in the light color scheme, painted.
+  fn painted(css: &str) -> Option<Color> {
+    match computed(css)? {
+      ColorInput::Value(color) => Some(color.to_rgba8()),
+      _ => None,
+    }
+  }
+
+  #[test]
+  fn animating_a_colour_interpolates_in_srgb() {
+    let mut result = ColorInput::default();
+
+    result.interpolate(
+      &ColorInput::Value(Color([0, 0, 255, 255]).into()),
+      &ColorInput::Value(Color([255, 255, 0, 255]).into()),
+      0.5,
+      &sizing(),
+      AbsoluteColor::BLACK,
+    );
+
+    // sRGB, as Chromium interpolates a legacy colour.
+    let ColorInput::Value(color) = result else {
+      panic!("{result:?} is not a value");
+    };
+
+    assert_eq!(color.to_rgba8(), Color([128, 128, 128, 255]));
+  }
+
+  #[test]
+  fn legacy_syntax_follows_blink() {
+    assert!(computed("rgb(100%, 0, 0)").is_none());
+    assert!(computed("hsl(120, 50, 50)").is_none());
+    assert!(computed("rgba(255, 0, 0, none)").is_none());
+    assert_eq!(painted("rgb(100%, 0%, 0%)"), Some(Color([255, 0, 0, 255])));
+    assert_eq!(painted("hsl(120 50 50)"), painted("hsl(120, 50%, 50%)"));
+  }
+
+  #[test]
+  fn prophoto_rgb_takes_chromiums_curve_near_black() {
+    assert_eq!(
+      painted("color(prophoto-rgb 0.02 0.02 0.02)"),
+      Some(Color([3, 3, 3, 255]))
+    );
+  }
+
+  #[test]
+  fn specified_colours_serialize_as_written() {
+    for css in [
+      "currentcolor",
+      "light-dark(rgb(255, 0, 0), currentcolor)",
+      "color-mix(in srgb, currentcolor 25%, rgb(255, 255, 255) 75%)",
+      "color-mix(in lch longer hue, rgb(255, 0, 0) 60%, rgb(0, 0, 255) 40%)",
+      "rgb(from currentcolor b g r / alpha)",
+      "oklch(from rgb(255, 0, 0) l c none / 0.5)",
+      "color-mix(in srgb, rgb(255, 255, 255) 70%, rgb(0, 0, 0) 30%)",
+    ] {
+      let Ok(color) = ColorInput::from_css_str(css) else {
+        panic!("{css} did not parse");
+      };
+      let serialized = color.to_css_string();
+
+      assert_eq!(serialized, css);
+      assert_eq!(ColorInput::from_css_str(&serialized), Ok(color), "{css}");
+    }
+  }
+
+  /// `css` parsed and computed in `color_scheme`, then resolved against `current_color` and
+  /// painted.
   fn used(css: &str, color_scheme: ColorScheme, current_color: Color) -> Option<Color> {
     ColorInput::from_css_str(css).ok().map(|mut color| {
       color.make_computed(&in_scheme(color_scheme));
-      color.resolve(current_color)
+      color.resolve(current_color.into()).to_rgba8()
     })
   }
 
@@ -1509,20 +1546,16 @@ mod tests {
   #[test]
   fn light_dark_computes_to_the_colour_of_the_used_scheme() {
     for (css, light, dark) in [
-      (
-        "light-dark(red, blue)",
-        ColorInput::Value(RED),
-        ColorInput::Value(BLUE),
-      ),
+      ("light-dark(red, blue)", RED.into(), BLUE.into()),
       (
         "light-dark(red, currentColor)",
-        ColorInput::Value(RED),
+        RED.into(),
         ColorInput::CurrentColor,
       ),
       (
         "light-dark(light-dark(red, lime), light-dark(lime, blue))",
-        ColorInput::Value(RED),
-        ColorInput::Value(BLUE),
+        RED.into(),
+        BLUE.into(),
       ),
     ] {
       let Ok(color) = ColorInput::from_css_str(css) else {
@@ -1550,10 +1583,10 @@ mod tests {
       &endpoint,
       0.5,
       &in_scheme(ColorScheme::Dark),
-      RED,
+      RED.into(),
     );
 
-    assert_eq!(result, ColorInput::Value(BLUE));
+    assert_eq!(result, BLUE.into());
   }
 
   #[test]
@@ -1601,12 +1634,12 @@ mod tests {
 
     assert!(computed.is_unresolved_color_function());
     assert_eq!(
-      computed.resolve(RED),
+      computed.resolve(RED.into()).to_rgba8(),
       Color([255, 191, 191, 255]),
       "against red"
     );
     assert_eq!(
-      computed.resolve(BLUE),
+      computed.resolve(BLUE.into()).to_rgba8(),
       Color([191, 191, 255, 255]),
       "against blue"
     );
@@ -1619,6 +1652,36 @@ mod tests {
       Some(Color([0, 0, 128, 255]))
     );
     assert!(Color::from_css_str(css).is_err());
+  }
+
+  // Headless Chrome computes `color(display-p3-linear 0.411271 0.0165849 0.463734)`.
+  #[test]
+  fn color_mix_interpolates_in_display_p3_linear() {
+    let css = "color-mix(in display-p3-linear, rgb(255, 0, 0), rgb(0, 0, 255))";
+    let Some(computed) = computed(css) else {
+      panic!("{css} did not parse");
+    };
+
+    assert_eq!(
+      computed.resolve(RED.into()).to_css_string(),
+      "color(display-p3-linear 0.411271 0.0165849 0.463734)"
+    );
+    assert_eq!(
+      ColorInput::from_css_str(css).map(|color| color.to_css_string()),
+      Ok(css.to_owned())
+    );
+  }
+
+  #[test]
+  fn a_colour_function_of_current_color_resolves_out_of_legacy_srgb() {
+    let Some(computed) = computed("rgb(from currentColor r g b)") else {
+      panic!("the relative colour did not parse");
+    };
+
+    assert_eq!(
+      computed.resolve(RED.into()).to_css_string(),
+      "color(srgb 1 0 0)"
+    );
   }
 
   #[test]
@@ -1642,8 +1705,8 @@ mod tests {
     };
 
     assert!(computed.is_unresolved_color_function());
-    assert_eq!(computed.resolve(RED), BLUE);
-    assert_eq!(computed.resolve(BLUE), RED);
+    assert_eq!(computed.resolve(RED.into()).to_rgba8(), BLUE);
+    assert_eq!(computed.resolve(BLUE.into()).to_rgba8(), RED);
   }
 
   #[test]
@@ -1688,43 +1751,211 @@ mod tests {
     assert!(ColorInput::from_css_str("Highlight").is_err());
   }
 
+  /// The expected values are Chrome's specified values.
   #[test]
-  fn specified_colours_serialize_as_written() {
-    for css in [
-      "currentColor",
-      "light-dark(rgb(255, 0, 0), currentColor)",
-      "color-mix(in srgb, currentColor 25%, rgb(255, 255, 255))",
-      "color-mix(in lch longer hue, rgb(255, 0, 0), rgb(0, 0, 255) 40%)",
-      "color-mix(light-dark(rgb(255, 255, 255), rgb(0, 0, 0)), rgb(255, 0, 0))",
-      "rgb(from currentColor b g r / alpha)",
-      "hsl(from light-dark(rgb(255, 0, 0), rgb(0, 0, 255)) 120deg s 50%)",
-      "oklch(from rgb(255, 0, 0) l c none / 0.5)",
-      "color-mix(in srgb, rgb(255, 255, 255), rgb(0, 0, 0) 30%)",
-      "color-mix(in srgb, canvas, buttontext 30%)",
+  fn specified_colours_serialize_as_chrome_writes_them() {
+    for (css, chrome) in [
+      ("currentColor", "currentcolor"),
+      (
+        "light-dark(rgb(255, 0, 0), currentColor)",
+        "light-dark(rgb(255, 0, 0), currentcolor)",
+      ),
+      (
+        "color-mix(in srgb, currentColor 25%, rgb(255, 255, 255))",
+        "color-mix(in srgb, currentcolor 25%, rgb(255, 255, 255) 75%)",
+      ),
+      (
+        "color-mix(in lch longer hue, rgb(255, 0, 0) 60%, rgb(0, 0, 255) 40%)",
+        "color-mix(in lch longer hue, rgb(255, 0, 0) 60%, rgb(0, 0, 255) 40%)",
+      ),
+      (
+        "color-mix(light-dark(rgb(255, 255, 255), rgb(0, 0, 0)), rgb(255, 0, 0))",
+        "color-mix(light-dark(rgb(255, 255, 255), rgb(0, 0, 0)), rgb(255, 0, 0))",
+      ),
+      (
+        "rgb(from currentColor b g r / alpha)",
+        "rgb(from currentcolor b g r / alpha)",
+      ),
+      (
+        "hsl(from light-dark(rgb(255, 0, 0), rgb(0, 0, 255)) 120deg s 50%)",
+        "hsl(from light-dark(rgb(255, 0, 0), rgb(0, 0, 255)) 120deg s 50%)",
+      ),
+      (
+        "oklch(from rgb(255, 0, 0) l c none / 0.5)",
+        "oklch(from rgb(255, 0, 0) l c none / 0.5)",
+      ),
+      (
+        "color(from rgb(255, 0, 0) display-p3 r g b)",
+        "color(from rgb(255, 0, 0) display-p3 r g b)",
+      ),
+      (
+        "color(from currentColor xyz-d65 x 0.5 z)",
+        "color(from currentcolor xyz-d65 x 0.5 z)",
+      ),
+      (
+        "color-mix(in srgb, rgb(255, 255, 255) 70%, rgb(0, 0, 0) 30%)",
+        "color-mix(in srgb, rgb(255, 255, 255) 70%, rgb(0, 0, 0) 30%)",
+      ),
+      (
+        "color-mix(in srgb, canvas, buttontext 30%)",
+        "color-mix(in srgb, canvas 70%, buttontext 30%)",
+      ),
+      ("oklch(0.7 0.15 none)", "oklch(0.7 0.15 none)"),
+      ("color(display-p3 0 1 0)", "color(display-p3 0 1 0)"),
+      ("rgba(255, 0, 153, 0.5)", "rgba(255, 0, 153, 0.5)"),
+      ("hsl(120 50% none / 0.25)", "hsl(120 50% none / 0.25)"),
+      (
+        "color-mix(in srgb, red 50%, blue 50%)",
+        "color-mix(in srgb, red, blue)",
+      ),
+      (
+        "color-mix(in srgb, red 30%, blue)",
+        "color-mix(in srgb, red 30%, blue 70%)",
+      ),
+      (
+        "color-mix(in srgb, red 30%, blue 30%)",
+        "color-mix(in srgb, red 30%, blue 30%)",
+      ),
+      (
+        "color-mix(in srgb, red calc(50%), blue)",
+        "color-mix(in srgb, red calc(50%), blue)",
+      ),
+      (
+        "color-mix(in srgb, red, blue min(10%, 20%))",
+        "color-mix(in srgb, red, blue min(10%, 20%))",
+      ),
+      (
+        "color-mix(in srgb, red 0%, blue)",
+        "color-mix(in srgb, red 0%, blue 100%)",
+      ),
+      (
+        "color-mix(in srgb, red 60%, blue 60%)",
+        "color-mix(in srgb, red 60%, blue 60%)",
+      ),
+      (
+        "color-mix(in srgb, red 70%, blue)",
+        "color-mix(in srgb, red 70%, blue 30%)",
+      ),
+      (
+        "color-mix(in srgb, red calc(150%), blue)",
+        "color-mix(in srgb, red calc(150%), blue)",
+      ),
+      (
+        "color-mix(in srgb, transparent, Lime 25%)",
+        "color-mix(in srgb, transparent 75%, lime 25%)",
+      ),
+      (
+        "color-mix(in srgb, red 50%, blue)",
+        "color-mix(in srgb, red, blue)",
+      ),
+      (
+        "color-mix(in srgb, red 30%, blue 80%)",
+        "color-mix(in srgb, red 30%, blue 80%)",
+      ),
     ] {
       let Ok(color) = ColorInput::from_css_str(css) else {
         panic!("{css} did not parse");
       };
       let serialized = color.to_css_string();
+      let reparsed = ColorInput::from_css_str(&serialized).map(|color| color.to_css_string());
 
-      assert_eq!(serialized, css);
-      assert_eq!(ColorInput::from_css_str(&serialized), Ok(color), "{css}");
+      assert_eq!(serialized, chrome, "{css}");
+      assert_eq!(reparsed.as_deref(), Ok(chrome), "{css}");
     }
+
+    assert!(ColorInput::from_css_str("color-mix(in srgb, red 120%, blue)").is_err());
   }
+
   #[test]
-  fn animating_a_colour_interpolates_in_srgb() {
+  fn animating_a_legacy_colour_interpolates_in_srgb() {
     let mut result = ColorInput::default();
 
     result.interpolate(
-      &ColorInput::Value(Color([0, 0, 255, 255])),
-      &ColorInput::Value(Color([255, 255, 0, 255])),
+      &Color([0, 0, 255, 255]).into(),
+      &Color([255, 255, 0, 255]).into(),
       0.5,
       &sizing(),
-      Color([0, 0, 0, 255]),
+      Color::black().into(),
     );
 
-    // sRGB, as Chromium interpolates a legacy colour.
-    assert_eq!(result, ColorInput::Value(Color([128, 128, 128, 255])));
+    assert_eq!(
+      result,
+      AbsoluteColor::from_color_space(
+        ColorSpace::SrgbLegacy,
+        [Some(127.5), Some(127.5), Some(127.5)],
+        Some(1.0)
+      )
+      .into()
+    );
+  }
+
+  #[test]
+  fn animating_a_modern_colour_interpolates_in_oklab() {
+    let mut result = ColorInput::default();
+    let (Some(from), Some(to)) = (computed("blue"), computed("color(srgb 1 1 0)")) else {
+      panic!("the endpoints did not parse");
+    };
+
+    result.interpolate(&from, &to, 0.5, &sizing(), Color::black().into());
+
+    let ColorInput::Value(color) = result else {
+      panic!("{result:?} is not a colour");
+    };
+
+    assert_eq!(color.color_space(), ColorSpace::Oklab);
+    assert_eq!(
+      color.to_rgba8(),
+      painted("color-mix(in oklab, blue, color(srgb 1 1 0))").unwrap_or_default()
+    );
+  }
+
+  #[test]
+  fn animating_a_colour_function_of_legacy_colours_interpolates_in_oklab() {
+    // The expected values are Chrome's `getComputedStyle` halfway through the animation.
+    for from in [
+      "rgb(from red r g b)",
+      "color-mix(in hsl, red, red)",
+      "light-dark(rgb(from red r g b), red)",
+    ] {
+      let (Ok(from), Ok(to)) = (
+        ColorInput::from_css_str(from),
+        ColorInput::from_css_str("blue"),
+      ) else {
+        panic!("{from} did not parse");
+      };
+      let mut result = ColorInput::default();
+
+      result.interpolate(&from, &to, 0.5, &sizing(), Color::black().into());
+
+      assert_eq!(
+        result.to_css_string(),
+        "oklab(0.539974 0.0962087 -0.0928316)",
+        "{from:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_colour_function_computing_to_a_legacy_colour_computes_to_srgb() {
+    // The expected values are Chrome's `getComputedStyle`.
+    for (css, expected) in [
+      ("rgb(from #336699 r g b)", "color(srgb 0.2 0.4 0.6)"),
+      ("color-mix(in hsl, red, blue)", "color(srgb 1 0 1)"),
+      ("color-mix(in hwb, red 30%, blue)", "color(srgb 0.6 0 1)"),
+      (
+        "color-mix(in srgb, rgb(from red r g b), blue)",
+        "color(srgb 0.5 0 0.5)",
+      ),
+      ("hsl(from rgb(from red r g b) h s l)", "color(srgb 1 0 0)"),
+      ("light-dark(rgb(from red r g b), blue)", "color(srgb 1 0 0)"),
+      ("hwb(from red h w b)", "color(srgb 1 0 0)"),
+      ("rgb(from red r g b / 0.5)", "color(srgb 1 0 0 / 0.5)"),
+      ("hsl(from red none s l)", "hsl(none 100% 50%)"),
+      ("rgb(from red none g b)", "color(srgb none 0 0)"),
+      ("hsl(120 50% 50%)", "rgb(64, 191, 64)"),
+    ] {
+      assert_eq!(computed_style(css).as_deref(), Some(expected), "{css}");
+    }
   }
 
   #[test]
@@ -1732,16 +1963,20 @@ mod tests {
     let mut result = ColorInput::default();
 
     result.interpolate(
-      &ColorInput::Value(Color([255, 0, 0, 0])),
-      &ColorInput::Value(Color([0, 0, 255, 255])),
+      &Color([255, 0, 0, 0]).into(),
+      &Color([0, 0, 255, 255]).into(),
       0.5,
       &sizing(),
-      Color([0, 0, 0, 255]),
+      Color::black().into(),
     );
 
-    // Premultiplied, the transparent red contributes nothing to the midpoint's
-    // hue: half-opaque blue, not purple.
-    assert_eq!(result, ColorInput::Value(Color([0, 0, 255, 128])));
+    // Premultiplied, the transparent red contributes nothing to the midpoint's hue: half-opaque
+    // blue, not purple.
+    let ColorInput::Value(color) = result else {
+      panic!("{result:?} is not a colour");
+    };
+
+    assert_eq!(color.to_rgba8(), Color([0, 0, 255, 128]));
   }
 
   #[test]
@@ -1764,8 +1999,8 @@ mod tests {
       ("deepskyblue", Color([0, 191, 255, 255])),
     ] {
       assert_eq!(
-        ColorInput::from_css_str(css),
-        Ok(ColorInput::Value(expected)),
+        ColorInput::from_css_str(css).map(|color| color.resolve(AbsoluteColor::BLACK)),
+        Ok(expected.into()),
         "failed for {css}",
       );
     }
@@ -1776,42 +2011,175 @@ mod tests {
     for (css, expected) in [
       ("rgba(255, 0, 153, 0.5)", Color([255, 0, 153, 128])),
       ("rgb(255 0 153 / 0.5)", Color([255, 0, 153, 128])),
+      ("#ff009980", Color([255, 0, 153, 128])),
     ] {
-      assert_eq!(
-        ColorInput::from_css_str(css),
-        Ok(ColorInput::Value(expected)),
-        "failed for {css}",
-      );
+      assert_eq!(painted(css), Some(expected), "failed for {css}");
     }
   }
 
   #[test]
+  fn the_legacy_comma_syntax_rounds_alpha_to_8_bits() {
+    let alpha = |css: &str| match computed(css) {
+      Some(ColorInput::Value(color)) => color.alpha(),
+      _ => panic!("{css} did not parse"),
+    };
+
+    assert_eq!(alpha("rgba(255, 0, 153, 0.5)"), 128.0 / 255.0);
+    assert_eq!(alpha("rgb(255 0 153 / 0.5)"), 0.5);
+    // At float precision, 0.9 and 0.7 of 255 fall below the half they round up from.
+    assert_eq!(alpha("rgba(210, 255, 244, 0.9)"), 230.0 / 255.0);
+    assert_eq!(alpha("rgba(0, 255, 255, 0.7)"), 179.0 / 255.0);
+  }
+
+  #[test]
   fn test_parse_color_invalid_function() {
-    assert!(ColorInput::from_css_str("invalid(255, 0, 153)").is_err());
+    for css in [
+      "invalid(255, 0, 153)",
+      "rgb(255, 0 153)",
+      "rgb(255, 0%, 153)",
+      "hsl(120, 50, 50)",
+      "rgb(none, 0, 0)",
+      "lab(50, 0, 0)",
+      "rgb(from red r, g, b)",
+      "color(unknown 0 0 0)",
+      "hsl(10% 50% 50%)",
+    ] {
+      assert!(ColorInput::from_css_str(css).is_err(), "{css}");
+    }
+  }
+
+  #[test]
+  fn a_colour_keeps_its_space_and_missing_components() {
+    let Some(ColorInput::Value(color)) = computed("oklch(0.7 0.15 none / 50%)") else {
+      panic!("oklch() did not parse");
+    };
+
+    assert_eq!(color.color_space(), ColorSpace::Oklch);
+    assert_eq!(color.components(), [Some(0.7), Some(0.15), None, Some(0.5)]);
+  }
+
+  #[test]
+  fn color_mix_takes_a_missing_component_from_the_other_colour() {
+    assert_eq!(
+      computed("color-mix(in oklch, oklch(0.6 0.2 none), oklch(0.8 0.1 120))"),
+      computed("color-mix(in oklch, oklch(0.6 0.2 120), oklch(0.8 0.1 120))")
+    );
+    assert_eq!(
+      painted("color-mix(in srgb, rgb(none 0 0), rgb(255 0 0))"),
+      Some(RED)
+    );
+  }
+
+  #[test]
+  fn color_mix_reads_an_out_of_gamut_colour_unclipped() {
+    // Display P3's green lies outside sRGB, so half of it in sRGB is not half of sRGB's green.
+    assert_eq!(
+      painted("color-mix(in srgb, color(display-p3 0 1 0), black)"),
+      Some(Color([0, 130, 0, 255]))
+    );
+  }
+
+  #[test]
+  fn colours_paint_as_chrome_does() {
+    // Pixels headless Chrome paints for each colour with `--force-color-profile=srgb`.
+    for (css, rgb) in [
+      ("lch(from color(display-p3 0 1 0) l 0 h)", [217, 217, 217]),
+      ("lch(from lime l 0 h)", [220, 220, 220]),
+      (
+        "color-mix(in oklch, oklch(0.6 0.2 none), oklch(0.8 0.1 120))",
+        [147, 171, 44],
+      ),
+      (
+        "color-mix(in oklch, oklch(0.6 0.2 0), oklch(0.8 0.1 120))",
+        [225, 133, 40],
+      ),
+      ("oklch(0.7 0.3 150)", [0, 203, 0]),
+      ("color(display-p3 1 0 0)", [255, 0, 0]),
+      ("lab(50 100 -100)", [201, 0, 255]),
+      ("color(rec2020 0.2 0.8 0.3)", [0, 220, 65]),
+      ("color(prophoto-rgb 0.4 0.5 0.6)", [69, 151, 173]),
+      ("color(a98-rgb 0.4 0.5 0.6)", [89, 128, 155]),
+      ("color(xyz-d50 0.3 0.4 0.2)", [122, 184, 127]),
+      ("color(xyz 0.3 0.4 0.2)", [139, 182, 107]),
+      ("color(srgb-linear 0.2 0.4 0.6)", [124, 170, 203]),
+      ("hwb(200 20% 30%)", [51, 136, 179]),
+      ("color-mix(in lch, purple, plum)", [175, 92, 174]),
+      (
+        "color-mix(in oklab, blue, color(srgb 1 1 0))",
+        [108, 171, 199],
+      ),
+      ("color-mix(in xyz, red, blue)", [188, 0, 188]),
+      ("color-mix(in srgb-linear, red, blue)", [188, 0, 188]),
+      ("color-mix(in lab, red, blue)", [193, 0, 136]),
+      (
+        "color-mix(in display-p3, color(display-p3 0 1 0), red)",
+        [107, 154, 0],
+      ),
+      ("oklch(from color(display-p3 0 1 0) l c h)", [0, 255, 0]),
+      (
+        "color-mix(in oklch, color(display-p3 0 1 0) 30%, oklch(0.5 0.1 none))",
+        [19, 156, 51],
+      ),
+    ] {
+      let [r, g, b] = rgb;
+
+      assert_eq!(painted(css), Some(Color([r, g, b, 255])), "{css}");
+    }
+  }
+
+  #[test]
+  fn relative_colour_reads_an_out_of_gamut_origin_unclipped() {
+    assert_eq!(
+      painted("lch(from color(display-p3 0 1 0) l 0 h)"),
+      painted("lch(from color(display-p3 0 1 0) l 0 0)")
+    );
+    assert_ne!(
+      painted("lch(from color(display-p3 0 1 0) l 0 h)"),
+      painted("lch(from lime l 0 h)")
+    );
+  }
+
+  #[test]
+  fn color_from_reads_the_origin_in_a_predefined_space() {
+    assert_eq!(
+      painted("color(from color(srgb 0.2 0.4 0.6) srgb b g r)"),
+      Some(Color([153, 102, 51, 255]))
+    );
+    assert_eq!(
+      painted("color(from rgb(51 102 153) srgb-linear r g b)"),
+      Some(Color([51, 102, 153, 255]))
+    );
+    assert!(ColorInput::from_css_str("color(from red srgb l a b)").is_err());
+  }
+
+  #[test]
+  fn relative_colour_keeps_a_missing_origin_component_missing() {
+    let Some(ColorInput::Value(color)) = computed("oklch(from oklch(0.5 0.1 none) l c h)") else {
+      panic!("the relative colour did not parse");
+    };
+
+    assert_eq!(color.components()[2], None);
   }
 
   #[test]
   fn test_parse_color_mix_srgb_default_percentages() {
     assert_eq!(
-      computed("color-mix(in srgb, red, blue)"),
-      Some(ColorInput::Value(Color([128, 0, 128, 255])))
+      painted("color-mix(in srgb, red, blue)"),
+      Some(Color([128, 0, 128, 255]))
     );
   }
 
   #[test]
   fn relative_colour_keeps_literal_channels_over_a_powerless_origin_hue() {
     assert_eq!(
-      computed("hsl(from white 120 50 50)"),
-      computed("hsl(120 50 50)")
+      painted("hsl(from white 120 50 50)"),
+      painted("hsl(120 50 50)")
     );
     assert_eq!(
-      computed("hsl(from white 120 50 50)"),
-      Some(ColorInput::Value(Color([64, 191, 64, 255])))
+      painted("hsl(from white 120 50 50)"),
+      Some(Color([64, 191, 64, 255]))
     );
-    assert_eq!(
-      computed("hsl(from white h 50 50)"),
-      computed("hsl(0 50 50)")
-    );
+    assert_eq!(painted("hsl(from white h 50 50)"), painted("hsl(0 50 50)"));
   }
 
   #[test]
@@ -1830,7 +2198,10 @@ mod tests {
     assert_eq!(canonical, computed("color-mix(in srgb, 25% red, 75% blue)"));
     assert_eq!(canonical, computed("color-mix(in srgb, red 25%, 75% blue)"));
     assert_eq!(canonical, computed("color-mix(in srgb, red 25%, blue)"));
-    assert_eq!(canonical, Some(ColorInput::Value(Color([64, 0, 191, 255]))));
+    assert_eq!(
+      painted("color-mix(in srgb, red 25%, blue 75%)"),
+      Some(Color([64, 0, 191, 255]))
+    );
   }
 
   #[test]
@@ -1840,7 +2211,10 @@ mod tests {
     assert_eq!(canonical, computed("color-mix(in lch, purple 50%, plum)"));
     assert_eq!(canonical, computed("color-mix(in lch, purple, plum 50%)"));
     assert_eq!(canonical, computed("color-mix(in lch, purple, plum)"));
-    assert_eq!(canonical, computed("color-mix(in lch, plum, purple)"));
+    assert_eq!(
+      painted("color-mix(in lch, purple, plum)"),
+      painted("color-mix(in lch, plum, purple)")
+    );
   }
 
   #[test]
@@ -1864,40 +2238,40 @@ mod tests {
   #[test]
   fn test_parse_color_mix_endpoint_percentages_return_endpoint_colors() {
     assert_eq!(
-      computed("color-mix(in srgb, red 100%, blue 0%)"),
-      computed("red")
+      painted("color-mix(in srgb, red 100%, blue 0%)"),
+      painted("red")
     );
     assert_eq!(
-      computed("color-mix(in srgb, red 0%, blue 100%)"),
-      computed("blue")
+      painted("color-mix(in srgb, red 0%, blue 100%)"),
+      painted("blue")
     );
   }
 
   #[test]
   fn test_parse_color_mix_alpha_multiplier_under_100_percent() {
     assert_eq!(
-      computed("color-mix(in srgb, red 30%, blue 30%)"),
-      Some(ColorInput::Value(Color([128, 0, 128, 153])))
+      painted("color-mix(in srgb, red 30%, blue 30%)"),
+      Some(Color([128, 0, 128, 153]))
     );
   }
 
   #[test]
   fn test_parse_color_mix_hue_directions_change_result() {
     assert_eq!(
-      computed("color-mix(in hsl shorter hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
-      Some(ColorInput::Value(Color([191, 86, 64, 255])))
+      painted("color-mix(in hsl shorter hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
+      Some(Color([191, 85, 64, 255]))
     );
     assert_eq!(
-      computed("color-mix(in hsl decreasing hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
-      Some(ColorInput::Value(Color([191, 86, 64, 255])))
+      painted("color-mix(in hsl decreasing hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
+      Some(Color([191, 85, 64, 255]))
     );
     assert_eq!(
-      computed("color-mix(in hsl longer hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
-      Some(ColorInput::Value(Color([64, 169, 191, 255])))
+      painted("color-mix(in hsl longer hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
+      Some(Color([64, 170, 191, 255]))
     );
     assert_eq!(
-      computed("color-mix(in hsl increasing hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
-      Some(ColorInput::Value(Color([64, 169, 191, 255])))
+      painted("color-mix(in hsl increasing hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
+      Some(Color([64, 170, 191, 255]))
     );
   }
 
@@ -1926,8 +2300,8 @@ mod tests {
   #[test]
   fn test_parse_color_mix_zero_sum_percentages_mix_to_transparent() {
     assert_eq!(
-      computed("color-mix(in srgb, red 0%, blue 0%)"),
-      Some(ColorInput::Value(Color([128, 0, 128, 0])))
+      painted("color-mix(in srgb, red 0%, blue 0%)"),
+      Some(Color([128, 0, 128, 0]))
     );
   }
 
@@ -1967,6 +2341,7 @@ mod tests {
   fn test_parse_relative_oklch_keywords_only() {
     let relative = computed("oklch(from oklch(0.7 0.15 30) l c h / 0.5)");
     let direct = computed("oklch(0.7 0.15 30 / 0.5)");
+
     assert_eq!(relative, direct);
   }
 
@@ -1978,16 +2353,16 @@ mod tests {
   #[test]
   fn test_parse_relative_rgb_keywords_only_scales_to_255() {
     assert_eq!(
-      computed("rgb(from #336699 r g b)"),
-      computed("rgb(51 102 153)"),
+      painted("rgb(from #336699 r g b)"),
+      painted("rgb(51 102 153)"),
     );
   }
 
   #[test]
   fn test_parse_relative_rgb_drops_origin_alpha_when_alpha_omitted() {
     assert_eq!(
-      computed("rgb(from rgb(10 20 30 / 0.5) r g b / 0.25)"),
-      computed("rgba(10, 20, 30, 0.25)"),
+      painted("rgb(from rgb(10 20 30 / 0.5) r g b / 0.25)"),
+      painted("rgba(10, 20, 30, 0.25)"),
     );
   }
 
@@ -2033,28 +2408,314 @@ mod tests {
     );
   }
 
+  /// `css` computed in the light color scheme and serialized, as `getComputedStyle` gives it.
+  fn computed_style(css: &str) -> Option<String> {
+    computed(css).map(|color| color.to_css_string())
+  }
+
+  // Chrome serializes both as `rgba(255, 0, 0, 0)`, specified and computed.
   #[test]
-  fn dark_and_light_follow_blink() {
-    assert_eq!(Color::white().dark(), Color([171, 171, 171, 255]));
-    assert_eq!(Color::black().light(), Color([84, 84, 84, 255]));
-    assert_eq!(Color([100, 116, 139, 255]).dark(), Color([39, 45, 55, 255]));
+  fn a_nan_alpha_parses_as_transparent() {
+    for css in [
+      "rgba(255, 0, 0, calc(NaN))",
+      "rgb(255 0 0 / calc(NaN * 1%))",
+    ] {
+      let Ok(ColorInput::Value(color)) = ColorInput::from_css_str(css) else {
+        panic!("{css} did not parse to a colour");
+      };
+
+      assert!(color.is_fully_transparent(), "{css}");
+      assert_eq!(color.to_css_string(), "rgba(255, 0, 0, 0)", "{css}");
+    }
   }
 
   #[test]
-  fn a_very_dark_3d_border_lightens_both_edges() {
-    assert_eq!(Color::black().inset_outset(true), Color([84, 84, 84, 255]));
-    assert_eq!(
-      Color::black().inset_outset(false),
-      Color([168, 168, 168, 255])
-    );
+  fn math_functions_in_colour_channels_compute_as_chrome_does() {
+    // The expected values are Chrome's `getComputedStyle`.
+    for (css, expected) in [
+      ("rgb(calc(255 / 3) 0 0)", "rgb(85, 0, 0)"),
+      ("rgb(calc(100% / 3) 0 0)", "rgb(85, 0, 0)"),
+      ("rgb(from red calc(r / 3) g b)", "color(srgb 0.333333 0 0)"),
+      (
+        "rgb(from rgb(10 20 30) calc(r + g + b) calc(g * 1.5) calc(b / 7))",
+        "color(srgb 0.235294 0.117647 0.0168067)",
+      ),
+      (
+        "hsl(from red calc(h + 33.3) calc(s - 10) l)",
+        "color(srgb 0.95 0.5495 0.05)",
+      ),
+      (
+        "oklch(from red calc(l * 0.9) c calc(h + 120))",
+        "oklch(0.56517 0.257704 149.235)",
+      ),
+      (
+        "lab(calc(50 + 0.123) calc(20 * 1.1) -30)",
+        "lab(50.123 22 -30)",
+      ),
+      (
+        "color(from red srgb calc(r / 2) 0 0)",
+        "color(srgb 0.5 0 0)",
+      ),
+      (
+        "color(display-p3 calc(1 / 3) calc(2 / 3) 0.1)",
+        "color(display-p3 0.333333 0.666667 0.1)",
+      ),
+      (
+        "rgb(from red r g b / calc(alpha / 3))",
+        "color(srgb 1 0 0 / 0.333333)",
+      ),
+      ("hsl(calc(1turn / 3) 50% 50%)", "rgb(64, 191, 64)"),
+      (
+        "rgb(calc(infinity) calc(-infinity) calc(NaN))",
+        "rgb(255, 0, 0)",
+      ),
+      ("oklch(0.7 0.1 calc(infinity))", "oklch(0.7 0.1 0)"),
+      ("rgba(255, 0, 0, calc(NaN))", "rgba(255, 0, 0, 0)"),
+      (
+        "rgb(from red calc(infinity * 1%) g b)",
+        "color(srgb 1.33444e+36 0 0)",
+      ),
+      ("rgb(255 0 0 / calc(NaN * 1%))", "rgba(255, 0, 0, 0)"),
+      (
+        "color-mix(in srgb, red 33.3%, blue)",
+        "color(srgb 0.333 0 0.667)",
+      ),
+      (
+        "color-mix(in oklab, red calc(100% / 3), blue)",
+        "oklab(0.510643 0.0533183 -0.165729)",
+      ),
+      (
+        "lch(from blue l c calc(h + sin(30deg) * 10))",
+        "lch(29.5653 131.213 306.368)",
+      ),
+      (
+        "lab(from color(display-p3 0 1 0) calc(l / 3) calc(a * 0.7) b)",
+        "lab(28.8716 -74.5836 102.87)",
+      ),
+      (
+        "color(from color(display-p3 0.2 0.4 0.6) srgb calc(r * 1.01) g calc(b - 0.001))",
+        "color(srgb 0.104933 0.405955 0.616041)",
+      ),
+      (
+        "hwb(calc(120deg + 0.5turn) calc(10% * 2) 30%)",
+        "rgb(179, 51, 179)",
+      ),
+      (
+        "oklab(calc(0.5 + 1 / 3) calc(-0.1 * 3) 0.05 / calc(1 / 3))",
+        "oklab(0.833333 -0.3 0.05 / 0.333333)",
+      ),
+      (
+        "rgb(from hsl(200 60% 40%) calc(r / 1.7) calc(g / 1.3) calc(b / 1.1))",
+        "color(srgb 0.0941176 0.369231 0.581818)",
+      ),
+      (
+        "oklch(from oklch(0.6 0.2 30) l c calc(h * 2 + 1 / 3))",
+        "oklch(0.6 0.2 60.3333)",
+      ),
+      ("rgb(min(50%, 60%) 0% 0% / 0.7)", "rgba(128, 0, 0, 0.7)"),
+      (
+        "color-mix(in srgb, red calc(10% * 3.33), blue 20.7%)",
+        "color(srgb 0.616667 0 0.383333 / 0.54)",
+      ),
+      ("oklch(calc(50% * 0.333) 0.1 30)", "oklch(0.1665 0.1 30)"),
+      (
+        "color(srgb calc(1 / 3 * 0.999999) 0.2 0.3)",
+        "color(srgb 0.333333 0.2 0.3)",
+      ),
+      ("lch(50 50 calc(1e20deg))", "lch(50 50 0)"),
+      ("oklab(calc(infinity) 0 0)", "oklab(1 0 0)"),
+      ("rgb(calc(50% + 0.5%) 0 0)", "rgb(129, 0, 0)"),
+      ("hwb(calc(infinity * 1deg) 0% 0%)", "rgb(255, 0, 0)"),
+      ("rgb(from red r g b / calc(infinity))", "color(srgb 1 0 0)"),
+      ("color(srgb calc(nan) 0 0)", "color(srgb 0 0 0)"),
+      (
+        "lab(from red calc(l + 12.3456789) a b)",
+        "lab(66.6357 80.8198 69.8997)",
+      ),
+      (
+        "oklch(from red l c calc(h + 1e10))",
+        "oklch(0.627966 0.257704 280)",
+      ),
+      (
+        "color-mix(in srgb, red calc(150%), blue)",
+        "color(srgb 1 0 0)",
+      ),
+      (
+        "color-mix(in srgb, red calc(-10%), blue 30%)",
+        "color(srgb 0 0 1 / 0.3)",
+      ),
+      (
+        "color-mix(in srgb, red calc(33.33333333%), blue)",
+        "color(srgb 0.333333 0 0.666667)",
+      ),
+      (
+        "color(display-p3 calc(0.1 + 0.2) calc(0.7 * 3 / 7) calc(1e-7 + 0.5))",
+        "color(display-p3 0.3 0.3 0.5)",
+      ),
+      (
+        "oklch(calc(0.62 + 0.0000001) calc(0.15 / 3) calc(360deg / 7))",
+        "oklch(0.62 0.05 51.4286)",
+      ),
+      (
+        "color(from lab(50 30 -40) xyz-d65 calc(x * 1.1) calc(y + 0.01) z)",
+        "color(xyz-d65 0.273584 0.197115 0.498225)",
+      ),
+      (
+        "rgb(calc(127.5) calc(63.75) calc(191.25))",
+        "rgb(128, 64, 191)",
+      ),
+      (
+        "rgb(from red calc(r - 0.5) calc(r / 2) 0 / calc(alpha * 0.4))",
+        "color(srgb 0.998039 0.5 0 / 0.4)",
+      ),
+      ("lab(calc(150) 0 0)", "lab(100 0 0)"),
+      (
+        "color(srgb calc(infinity) 0 0)",
+        "color(srgb calc(infinity) 0 0)",
+      ),
+      (
+        "color(srgb calc(-infinity) calc(NaN) 0)",
+        "color(srgb calc(-infinity) 0 0)",
+      ),
+      (
+        "oklch(0.5 calc(infinity) 30)",
+        "oklch(0.5 calc(infinity) 30)",
+      ),
+      ("lab(calc(infinity) 0 0)", "lab(100 0 0)"),
+      ("lab(calc(-infinity) 0 0)", "lab(0 0 0)"),
+      ("lab(50 calc(infinity) 0)", "lab(50 calc(infinity) 0)"),
+      (
+        "color(display-p3 calc(-infinity) 0 0)",
+        "color(display-p3 calc(-infinity) 0 0)",
+      ),
+      (
+        "oklch(from red calc(l + 1) c h)",
+        "oklch(1 0.257704 29.2346)",
+      ),
+      (
+        "rgb(from red round(r / 3, 7) mod(r, 100) clamp(10, r, 20))",
+        "color(srgb 0.329412 0.215686 0.0784314)",
+      ),
+      (
+        "lch(from red l c calc(h * pi))",
+        "lch(54.29 106.854 128.353)",
+      ),
+    ] {
+      assert_eq!(computed_style(css).as_deref(), Some(expected), "{css}");
+    }
   }
 
   #[test]
-  fn a_very_light_3d_border_keeps_its_lit_edge() {
-    assert_eq!(Color::white().inset_outset(false), Color::white());
+  fn numbers_serialize_as_chrome_writes_them() {
+    // The expected values are Chrome's `getComputedStyle`.
+    for (css, expected) in [
+      (
+        "color(srgb 1234567 0.0000001 0.00001234)",
+        "color(srgb 1.23457e+6 1.00000e-7 0.00001234)",
+      ),
+      ("lab(50 1e30 0)", "lab(50 1.00000e+30 0)"),
+      (
+        "color(srgb 0.5 0 0 / 0.0000001)",
+        "color(srgb 0.5 0 0 / 1.00000e-7)",
+      ),
+      (
+        "hsl(from red h calc(s * 1e10) l)",
+        "color(srgb 5.00000e+9 -5.00000e+9 -5.00000e+9)",
+      ),
+      (
+        "color(srgb 100000 999999.5 0.0000125)",
+        "color(srgb 100000 1.00000e+6 0.0000125)",
+      ),
+    ] {
+      assert_eq!(computed_style(css).as_deref(), Some(expected), "{css}");
+    }
+
+    // The expected values are Chrome's specified values.
+    for (css, expected) in [
+      (
+        "color-mix(in srgb, rgb(255, 0, 0) calc(1234567%), rgb(0, 0, 255))",
+        "color-mix(in srgb, rgb(255, 0, 0) calc(1.23457e+06%), rgb(0, 0, 255))",
+      ),
+      (
+        "rgb(from rgb(255, 0, 0) 0.0000001 g b)",
+        "rgb(from rgb(255, 0, 0) 1e-07 g b)",
+      ),
+      (
+        "rgb(from rgb(255, 0, 0) 123456.5 g b)",
+        "rgb(from rgb(255, 0, 0) 123456 g b)",
+      ),
+    ] {
+      assert_eq!(
+        ColorInput::from_css_str(css)
+          .map(|color| color.to_css_string())
+          .ok()
+          .as_deref(),
+        Some(expected),
+        "{css}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_percentage_added_to_a_channel_keyword_is_invalid() {
+    assert!(ColorInput::from_css_str("rgb(from red calc(r * 0.3) calc(g + 33.3%) b)").is_err());
+  }
+
+  /// Blink's `operator==` holds no NaN equal to itself, so the reparsed value is compared by
+  /// what it serializes to.
+  #[test]
+  fn a_channel_math_function_serializes_to_reparse_as_itself() {
+    for css in [
+      "rgb(from currentcolor calc(r * infinity) g b / calc(alpha * NaN))",
+      "lch(from currentcolor l c calc(infinity * 1deg))",
+      "rgb(from currentcolor calc(r * -infinity) g b)",
+    ] {
+      let Ok(color) = ColorInput::from_css_str(css) else {
+        panic!("{css} did not parse");
+      };
+      let serialized = color.to_css_string();
+
+      assert_eq!(
+        ColorInput::from_css_str(&serialized)
+          .ok()
+          .map(|color| color.to_css_string()),
+        Some(serialized.clone()),
+        "{serialized}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_channel_number_past_the_float_range_serializes_as_the_largest_float() {
     assert_eq!(
-      Color::white().inset_outset(true),
-      Color([171, 171, 171, 255])
+      ColorInput::from_css_str("rgb(from currentcolor calc(r * 1e39) g b)")
+        .map(|color| color.to_css_string())
+        .ok()
+        .as_deref(),
+      Some("rgb(from currentcolor calc(3.40282e+38 * r) g b)")
     );
+  }
+
+  // Chrome writes both as `3e+09`, since its tokenizer gives an integer the number unit.
+  #[test]
+  fn an_integer_past_the_int_range_serializes_as_a_number() {
+    for (css, expected) in [
+      (
+        "rgb(from currentcolor calc(3000000000) g b)",
+        "rgb(from currentcolor calc(3e+09) g b)",
+      ),
+      (
+        "rgb(from currentcolor max(r, 3000000000) g b)",
+        "rgb(from currentcolor max(r, 3e+09) g b)",
+      ),
+    ] {
+      assert_eq!(
+        ColorInput::from_css_str(css)
+          .map(|color| color.to_css_string())
+          .ok()
+          .as_deref(),
+        Some(expected)
+      );
+    }
   }
 }

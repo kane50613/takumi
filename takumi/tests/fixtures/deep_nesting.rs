@@ -13,7 +13,7 @@ fn make_text_node(text: String) -> Node {
       .with(StyleDeclaration::display(Display::Flex))
       .with(StyleDeclaration::font_size(Px(20.0).into()))
       .with(StyleDeclaration::font_weight(FontWeight::from(600.0)))
-      .with(StyleDeclaration::color(ColorInput::Value(Color([
+      .with(StyleDeclaration::color(ColorInput::from(Color([
         35, 35, 35, 255,
       ])))),
   )

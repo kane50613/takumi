@@ -58,9 +58,9 @@ fn rounded(radius: Length) -> Vec<StyleDeclaration> {
   let radius = SpacePair::from_single(radius);
 
   vec![
-    StyleDeclaration::border_top_left_radius(radius),
-    StyleDeclaration::border_top_right_radius(radius),
-    StyleDeclaration::border_bottom_right_radius(radius),
+    StyleDeclaration::border_top_left_radius(radius.clone()),
+    StyleDeclaration::border_top_right_radius(radius.clone()),
+    StyleDeclaration::border_bottom_right_radius(radius.clone()),
     StyleDeclaration::border_bottom_left_radius(radius),
   ]
 }
@@ -108,7 +108,7 @@ fn test_parse_width() {
 fn test_parse_color() {
   assert_eq!(
     parse_property("text-black/30"),
-    expect(vec![StyleDeclaration::color(ColorInput::Value(Color([
+    expect(vec![StyleDeclaration::color(ColorInput::from(Color([
       0,
       0,
       0,
@@ -142,15 +142,15 @@ fn test_parse_red_500_color_utilities() {
     ),
     (
       "decoration-red-500",
-      vec![StyleDeclaration::text_decoration_color(ColorInput::Value(
+      vec![StyleDeclaration::text_decoration_color(ColorInput::from(
         Color([251, 44, 54, 255]),
       ))],
     ),
     (
       "bg-red-500",
-      vec![StyleDeclaration::background_color(ColorInput::Value(
-        Color([251, 44, 54, 255]),
-      ))],
+      vec![StyleDeclaration::background_color(ColorInput::from(Color(
+        [251, 44, 54, 255],
+      )))],
     ),
   ];
   for (input, expected) in cases {
@@ -178,7 +178,7 @@ fn test_parse_text_decoration_lines() {
 fn test_parse_arbitrary_color() {
   assert_eq!(
     parse_property("text-[rgb(0, 191, 255)]"),
-    expect(vec![StyleDeclaration::color(ColorInput::Value(Color([
+    expect(vec![StyleDeclaration::color(ColorInput::from(Color([
       0, 191, 255, 255
     ])))])
   );
@@ -276,7 +276,7 @@ fn test_parse_tailwind_animation_preset() {
     Some(tw_animation)
       if tw_animation.token.as_deref() == Some("spin")
         && tw_animation.animations.as_ref() == [Animation {
-          duration: AnimationTime::from_milliseconds(1000.0),
+          duration: AnimationTime::Seconds(1.0),
           timing_function: AnimationTimingFunction::Linear,
           iteration_count: AnimationIterationCount::Infinite,
           name: Some("spin".to_string()),
@@ -292,7 +292,7 @@ fn test_parse_tailwind_animation_arbitrary_value() {
     Some(tw_animation)
       if tw_animation.token.is_none()
         && tw_animation.animations.as_ref() == [Animation {
-          duration: AnimationTime::from_milliseconds(1000.0),
+          duration: AnimationTime::Seconds(1.0),
           timing_function: AnimationTimingFunction::EaseInOut,
           iteration_count: AnimationIterationCount::Infinite,
           name: Some("wiggle".to_string()),
@@ -406,7 +406,7 @@ fn test_parse_outline() {
   );
   assert_eq!(
     parse_property("outline-red-500"),
-    expect(vec![StyleDeclaration::outline_color(ColorInput::Value(
+    expect(vec![StyleDeclaration::outline_color(ColorInput::from(
       Color([251, 44, 54, 255])
     ))])
   );
@@ -616,6 +616,26 @@ fn test_breakpoint_does_not_match() {
 
   // 80 * 16 = 1280 > 1000
   assert!(Breakpoint::parse("xl").is_some_and(|bp| !bp.matches(viewport, &Default::default())));
+}
+
+/// A breakpoint matches as the `@media (width >= …)` or `(width < …)` query it compiles to, so it
+/// takes every `<length>` a media query takes.
+#[test]
+fn a_breakpoint_resolves_its_width_as_a_media_query() {
+  let matches = |token: &str, width: u32| {
+    Breakpoint::parse(token).is_some_and(|breakpoint| {
+      breakpoint.matches(Viewport::new((width, 300)), &Default::default())
+    })
+  };
+
+  // 10cm is 377.95px.
+  assert!(matches("min-[10cm]", 378));
+  assert!(!matches("min-[10cm]", 377));
+  assert!(matches("max-[10cm]", 377));
+  assert!(matches("min-[50dvw]", 400));
+  assert!(!matches("max-[100svw]", 400));
+  assert!(matches("max-[calc(10rem_+_1px)]", 160));
+  assert!(Breakpoint::parse("min-[50%]").is_none());
 }
 
 #[test]
@@ -844,18 +864,22 @@ fn test_linear_gradient_apply() {
       [BackgroundImage::Linear(LinearGradient {
         repeating: false,
         direction: crate::style::LinearGradientDirection::Angle(Angle::new(90.0)),
-        interpolation: ColorInterpolationMethod::default(),
+        // Tailwind writes `in oklab`.
+        interpolation: ColorInterpolationMethod {
+          specified: true,
+          ..ColorInterpolationMethod::MODERN
+        },
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
             hint: Some(StopPosition(Length::Percentage(0.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color([0, 201, 80, 255])),
+            color: ColorInput::from(Color([0, 201, 80, 255])),
             hint: Some(StopPosition(Length::Percentage(50.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::Value(Color([43, 127, 255, 255])),
+            color: ColorInput::from(Color([43, 127, 255, 255])),
             hint: Some(StopPosition(Length::Percentage(100.0))),
           },
         ]
@@ -886,7 +910,7 @@ fn test_shadow_color_overrides_shadow_preset_in_any_order() {
             offset_y: Length::Px(4.0),
             blur_radius: Length::Px(6.0),
             spread_radius: Length::Px(-1.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
           BoxShadow {
             inset: false,
@@ -894,7 +918,7 @@ fn test_shadow_color_overrides_shadow_preset_in_any_order() {
             offset_y: Length::Px(2.0),
             blur_radius: Length::Px(4.0),
             spread_radius: Length::Px(-2.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
         ]
         .into()
@@ -924,19 +948,19 @@ fn test_text_shadow_color_overrides_preset_in_any_order() {
             offset_x: Length::Px(0.0),
             offset_y: Length::Px(1.0),
             blur_radius: Length::Px(0.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
           TextShadow {
             offset_x: Length::Px(0.0),
             offset_y: Length::Px(1.0),
             blur_radius: Length::Px(1.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
           TextShadow {
             offset_x: Length::Px(0.0),
             offset_y: Length::Px(2.0),
             blur_radius: Length::Px(2.0),
-            color: ColorInput::Value(Color([251, 44, 54, 255])),
+            color: ColorInput::from(Color([251, 44, 54, 255])),
           },
         ]
         .into()
@@ -1162,7 +1186,7 @@ fn test_gradient_stop_position_is_used_in_apply() {
       GradientStop::ColorHint {
         hint: Some(StopPosition(pos)),
         ..
-      } => Some(*pos),
+      } => Some(pos.clone()),
       _ => None,
     })
     .collect();
@@ -1203,9 +1227,9 @@ fn test_border_width_implies_solid_and_per_side_color() {
 
   assert_eq!(
     parse_property("border-t-blue-500"),
-    expect([StyleDeclaration::border_top_color(ColorInput::Value(
-      Color([43, 127, 255, 255])
-    ))])
+    expect([StyleDeclaration::border_top_color(ColorInput::from(Color(
+      [43, 127, 255, 255]
+    )))])
   );
 
   let bar = computed("border-t-8 border-t-blue-500");
@@ -1216,7 +1240,7 @@ fn test_border_width_implies_solid_and_per_side_color() {
   assert_eq!(bar.box_data.border_top_style, BorderStyle::Solid);
   assert_eq!(
     bar.surround_data.border_top_color,
-    ColorInput::Value(Color([43, 127, 255, 255]))
+    ColorInput::from(Color([43, 127, 255, 255]))
   );
 }
 
@@ -1397,7 +1421,7 @@ fn test_shadow_preset_shape_reads_a_css_variable() {
         offset_y: Length::Px(5.0),
         blur_radius: Length::Px(5.0),
         spread_radius: Length::Px(0.0),
-        color: ColorInput::Value(Color::from_rgb(0xff0000)),
+        color: ColorInput::from(Color::from_rgb(0xff0000)),
       }][..]
     )
   );
@@ -1420,7 +1444,7 @@ fn test_text_shadow_preset_shape_reads_a_css_variable() {
         offset_x: Length::Px(1.0),
         offset_y: Length::Px(1.0),
         blur_radius: Length::Px(0.0),
-        color: ColorInput::Value(Color::from_rgb(0x00ff00)),
+        color: ColorInput::from(Color::from_rgb(0x00ff00)),
       }][..]
     )
   );
@@ -1479,7 +1503,7 @@ fn test_animate_preset_reads_a_css_variable() {
   );
   assert_eq!(
     computed.misc1_data.animation_duration.as_ref(),
-    [AnimationTime::from_milliseconds(2000.0)]
+    [AnimationTime::Seconds(2.0)]
   );
 }
 
@@ -1497,7 +1521,7 @@ fn test_animate_preset_falls_back_to_the_builtin_animation() {
   );
   assert_eq!(
     computed.misc1_data.animation_duration.as_ref(),
-    [AnimationTime::from_milliseconds(1000.0)]
+    [AnimationTime::Seconds(1.0)]
   );
   assert_eq!(
     computed.misc1_data.animation_iteration_count.as_ref(),
@@ -1579,7 +1603,7 @@ fn test_drop_shadow_preset_reads_a_css_variable() {
       offset_x: Length::Px(0.0),
       offset_y: Length::Px(5.0),
       blur_radius: Length::Px(5.0),
-      color: ColorInput::Value(Color::from_rgb(0xff0000)),
+      color: ColorInput::from(Color::from_rgb(0xff0000)),
     })]
   );
 }
@@ -1596,7 +1620,7 @@ fn test_builtin_token_is_overridable() {
 
   assert_eq!(
     computed.inherited_data.color,
-    ColorInput::Value(Color::from_rgb(0x00a63e))
+    ColorInput::from(Color::from_rgb(0x00a63e))
   );
 }
 
@@ -1634,7 +1658,7 @@ fn test_overloaded_prefix_reads_either_namespace() {
   );
   assert_eq!(
     coloured.inherited_data.color,
-    ColorInput::Value(Color::from_rgb(0x5b21b6))
+    ColorInput::from(Color::from_rgb(0x5b21b6))
   );
 }
 
@@ -1652,7 +1676,8 @@ fn test_opacity_modifier_mixes_the_variable() {
     computed
       .background_data
       .background_color
-      .resolve(Color::black()),
+      .resolve(Color::black().into())
+      .to_rgba8(),
     Color([91, 33, 182, 128])
   );
 }
@@ -1735,7 +1760,7 @@ fn test_numeric_leading_scales_with_spacing() {
     .viewport(Viewport::new((100, 100)))
     .build();
 
-  let LineHeight::Length(line_height) = computed.inherited_data.line_height else {
+  let LineHeight::Length(line_height) = &computed.inherited_data.line_height else {
     panic!("expected a length line height");
   };
 
@@ -1775,8 +1800,8 @@ fn test_gradient_reads_css_variables() {
   assert_eq!(
     colors,
     vec![
-      ColorInput::Value(Color::from_rgb(0x5b21b6)),
-      ColorInput::Value(Color::from_rgb(0x00a63e)),
+      ColorInput::from(Color::from_rgb(0x5b21b6)),
+      ColorInput::from(Color::from_rgb(0x00a63e)),
     ]
   );
 }
@@ -1878,7 +1903,7 @@ fn test_shadow_color_reads_css_variables() {
   assert_eq!(shadows.len(), 2);
 
   for shadow in shadows {
-    assert_eq!(shadow.color, ColorInput::Value(Color::from_rgb(0x5b21b6)));
+    assert_eq!(shadow.color, ColorInput::from(Color::from_rgb(0x5b21b6)));
   }
 }
 
@@ -2179,4 +2204,22 @@ fn test_min_and_max_breakpoints_stack() {
   assert!(at(700, "sm:max-md:flex"));
   assert!(!at(500, "sm:max-md:flex"));
   assert!(!at(800, "sm:max-md:flex"));
+}
+
+/// A breakpoint's `em` resolves in CSS px, as the media query it compiles to does, so `40em` is
+/// 640 CSS px at any device pixel ratio.
+#[test]
+fn an_em_breakpoint_resolves_in_css_px() {
+  let mut viewport = Viewport::new((1000, 300));
+
+  viewport.device_pixel_ratio = 2.0;
+
+  let matches = |token: &str| {
+    Breakpoint::parse(token)
+      .is_some_and(|breakpoint| breakpoint.matches(viewport, &Default::default()))
+  };
+
+  assert!(!matches("min-[40em]"));
+  assert!(matches("max-[40em]"));
+  assert!(matches("min-[20em]"));
 }

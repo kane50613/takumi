@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="200" viewBox="0 0 240 200">
+  <rect x="0" y="0" width="240" height="200" fill="#fff"/>
+  <rect x="8" y="8" width="32" height="32" fill="#55aa28"/>
+  <rect x="48" y="8" width="32" height="32" fill="#3c1ed2"/>
+  <rect x="88" y="8" width="32" height="32" fill="#f28c0d"/>
+  <rect x="128" y="8" width="32" height="32" fill="#009a00"/>
+  <rect x="168" y="8" width="32" height="32" fill="#896bab"/>
+  <rect x="8" y="48" width="32" height="32" fill="#28ac00"/>
+  <rect x="48" y="48" width="32" height="32" fill="#b333b3"/>
+  <rect x="88" y="48" width="32" height="32" fill="#5200f4"/>
+  <rect x="128" y="48" width="32" height="32" fill="#543714"/>
+  <rect x="168" y="48" width="32" height="32" fill="#9d63bc"/>
+  <rect x="8" y="88" width="32" height="32" fill="#ff8000" fill-opacity=".4"/>
+  <rect x="48" y="88" width="32" height="32" fill="#d2849c"/>
+  <rect x="88" y="88" width="32" height="32" fill="#654ec2"/>
+  <rect x="128" y="88" width="32" height="32" fill="#9d0062" fill-opacity=".541"/>
+  <rect x="168" y="88" width="32" height="32" fill="#f00"/>
+  <rect x="8" y="128" width="32" height="32" fill="#00f" fill-opacity=".302"/>
+  <rect x="48" y="128" width="32" height="32" fill="#800000" fill-opacity=".702"/>
+  <rect x="88" y="128" width="32" height="32" fill="#00ffab" fill-opacity=".333"/>
+  <rect x="128" y="128" width="32" height="32" fill="#005800"/>
+  <rect x="168" y="128" width="32" height="32" fill="#00bf80"/>
+</svg>

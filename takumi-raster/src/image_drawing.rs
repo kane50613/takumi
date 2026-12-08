@@ -307,7 +307,7 @@ mod tests {
   };
 
   use super::*;
-  use crate::{Fonts, RenderOptions, interpolate, render, viewport::Viewport};
+  use crate::{Bilerp, Fonts, RenderOptions, interpolate, render, viewport::Viewport};
 
   /// An opaque `width` by `height` image of noise.
   fn noise_image(width: u32, height: u32) -> ImageBuffer {
@@ -347,12 +347,17 @@ mod tests {
     width: u32,
     height: u32,
   ) -> Vec<[u8; 4]> {
+    let bilerp = Bilerp::for_draw(
+      Rect::from_xywh(0.0, 0.0, width as f32, height as f32),
+      drawn_to_pixmap,
+    );
+
     (0..height)
       .flat_map(|y| (0..width).map(move |x| (x, y)))
       .map(|(x, y)| {
         let (u, v) = drawn_to_pixmap.transform_point(x as f32 + 0.5, y as f32 + 0.5);
 
-        interpolate(pixmap.into(), ImageScalingAlgorithm::Auto, u, v).unwrap()
+        interpolate(pixmap.into(), ImageScalingAlgorithm::Auto, bilerp, u, v).unwrap()
       })
       .collect()
   }

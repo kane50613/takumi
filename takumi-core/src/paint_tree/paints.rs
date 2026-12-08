@@ -182,7 +182,7 @@ enum GradientStops {
 
 impl GradientStops {
   /// `resolved` stops over a `line`, their colours sampled in `interpolation`, periods found as
-  /// the raster backend's [`LutAxis`] finds them.
+  /// [`LutAxis`] finds them.
   fn of(
     resolved: &[ResolvedGradientStop],
     line: f32,

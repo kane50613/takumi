@@ -5,7 +5,7 @@
 use std::iter::repeat_n;
 
 use crate::{
-  layout::{table::parts::TableGroupedChildren, tree::RenderNode},
+  layout::{layout_style::LayoutLength, table::parts::TableGroupedChildren, tree::RenderNode},
   layout_unit::LayoutUnit,
   sort_key::sort_by_key,
   style::{BoxSizing, ComputedStyle, Display, Length, SizingContext, Visibility},
@@ -30,16 +30,11 @@ impl TableLength {
     match length {
       None | Some(Length::Auto) => Self::Other,
       Some(Length::Percentage(percent)) => Self::Percent(percent),
-      Some(Length::Calc(terms)) => {
-        let linear = terms.resolve(sizing);
-
-        match (linear.px, linear.percent) {
-          (_, 0.0) => Self::Fixed(LayoutUnit::from_float(linear.px)),
-          (0.0, percent) => Self::Percent(percent * 100.0),
-          _ => Self::Other,
-        }
-      }
-      Some(length) => Self::Fixed(LayoutUnit::from_float(length.to_px(sizing, 0.0))),
+      Some(length) => match length.to_layout_length(sizing) {
+        LayoutLength::Fixed(px) => Self::Fixed(LayoutUnit::from_float(px)),
+        LayoutLength::Percent(fraction) => Self::Percent(fraction * 100.0),
+        _ => Self::Other,
+      },
     }
   }
 
@@ -80,15 +75,23 @@ impl InlineSizes {
     };
     let width = TableLength::of(box_data.width.as_length(), sizing);
     let max_length = TableLength::of(box_data.max_width.as_length(), sizing);
-    let min_inline_size = TableLength::of(Some(box_data.min_width), sizing)
+    let min_inline_size = TableLength::of(Some(box_data.min_width.clone()), sizing)
       .fixed()
       .map(with_border_padding);
     let max_inline_size = max_length
       .fixed()
       .map(with_border_padding)
       .map(|max| min_inline_size.map_or(max, |min| min.max(max)));
+    // Blink reads a calculation of a percentage and 0px as the percentage, crbug.com/1154376.
     let percent = width
       .percent()
+      .or_else(|| match box_data.width.as_length() {
+        Some(Length::Calculated(value)) => value
+          .pixels_and_percent()
+          .filter(|value| value.pixels == 0.0)
+          .map(|value| value.percent),
+        _ => None,
+      })
       .map(|percent| max_length.percent().map_or(percent, |max| percent.min(max)));
 
     Self {

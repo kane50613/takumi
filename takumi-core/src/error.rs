@@ -303,9 +303,36 @@ impl From<StyleSheetParseErrorKind> for StyleSheetParseError {
   }
 }
 
+fn selector_error_reason(kind: &SelectorParseErrorKind) -> &'static str {
+  use SelectorParseErrorKind::*;
+
+  match kind {
+    NoQualifiedNameInAttributeSelector => "attribute selector has no qualified name",
+    EmptySelector => "empty selector",
+    DanglingCombinator => "dangling combinator",
+    NonCompoundSelector => "selector is not compound",
+    NonPseudoElementAfterSlotted => "only a pseudo-element can follow ::slotted()",
+    InvalidPseudoElementAfterSlotted => "pseudo-element is not allowed after ::slotted()",
+    InvalidPseudoElementInsideWhere => "pseudo-element is not allowed inside :where()",
+    InvalidState => "invalid parser state",
+    UnexpectedTokenInAttributeSelector => "unexpected token in attribute selector",
+    PseudoElementExpectedColon => "pseudo-element expects a colon",
+    PseudoElementExpectedIdent => "pseudo-element expects an identifier",
+    NoIdentForPseudo => "pseudo-class has no identifier",
+    UnsupportedPseudoClassOrElement => "unsupported pseudo-class or pseudo-element",
+    UnexpectedIdent => "unexpected identifier",
+    ExpectedNamespace => "expected a namespace",
+    ExpectedBarInAttr => "expected `|` in attribute selector",
+    BadValueInAttr => "bad value in attribute selector",
+    InvalidQualNameInAttr => "invalid qualified name in attribute selector",
+    ExplicitNamespaceUnexpectedToken => "unexpected token after explicit namespace",
+    ClassNeedsIdent => "class selector needs an identifier",
+  }
+}
+
 impl From<SelectorParseErrorKind> for StyleSheetParseError {
   fn from(err: SelectorParseErrorKind) -> Self {
-    Self::invalid_reason(format!("{err:?}"))
+    Self::invalid_reason(selector_error_reason(&err))
   }
 }
 
@@ -317,7 +344,7 @@ impl<'i> From<ValueError<'i>> for StyleSheetParseError {
 
 impl<'i> From<KeyframePreludeParseError<'i>> for StyleSheetParseError {
   fn from(_err: KeyframePreludeParseError<'i>) -> Self {
-    Self::invalid_reason(format!("{:?}", BasicParseErrorKind::QualifiedRuleInvalid))
+    Self::invalid_reason(BasicParseErrorKind::QualifiedRuleInvalid.to_string())
   }
 }
 
@@ -337,7 +364,7 @@ impl StyleSheetParseError {
   /// Converts a `cssparser` parse error into a stylesheet error with context.
   pub(crate) fn from_parse_error(context: &str, error: ParseError<StyleSheetParseError>) -> Self {
     match error.kind {
-      ParseErrorKind::Basic(error) => Self::invalid_reason(format!("{error:?}")),
+      ParseErrorKind::Basic(error) => Self::invalid_reason(error.to_string()),
       ParseErrorKind::Custom(error) => error,
     }
     .with_context(context)
