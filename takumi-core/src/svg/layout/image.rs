@@ -269,7 +269,8 @@ impl SvgLayout<'_> {
 
     let mut first = None;
 
-    let decoded = decode_gif_frames(&data, 0, Some(1), None, |frame| first = Some(frame)).is_ok();
+    let decoded =
+      decode_gif_frames(&data, 0, Some(1), None, &mut |frame| first = Some(frame)).is_ok();
     let image = first
       .filter(|_| decoded)
       .map(|frame| Rc::new(SvgImageData::Bitmap(Arc::unwrap_or_clone(frame))));
