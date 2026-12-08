@@ -253,6 +253,18 @@ impl Image {
     }))
   }
 
+  /// The bytes the encoded streams hold.
+  pub(crate) fn estimated_bytes(&self) -> usize {
+    match self.0.inner.wait() {
+      Ok(Repr::Sampled(sampled)) => {
+        sampled.color_channel.len() + sampled.alpha_channel.as_ref().map_or(0, Vec::len)
+      }
+      Ok(Repr::Jpeg(jpeg)) => jpeg.data.as_ref().len(),
+      Ok(Repr::Png(png)) => png.data.len() + png.palette.as_ref().map_or(0, Vec::len),
+      Err(_) => 0,
+    }
+  }
+
   /// Return the size of the image.
   pub fn size(&self) -> (u32, u32) {
     self.0.size()

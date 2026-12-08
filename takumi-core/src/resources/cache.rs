@@ -1,8 +1,10 @@
 //! What renders keep for the renders after them, in one pool of bytes every kind of data shares.
 
 use std::{
+  any::{Any, TypeId},
   array,
   convert::Infallible,
+  hash::{BuildHasher, Hash},
   marker::PhantomData,
   mem::take,
   ops::{Index, IndexMut},
@@ -23,7 +25,7 @@ use quick_cache::{
   sync::{Cache as Store, DefaultLifecycle},
 };
 use typed_builder::TypedBuilder;
-use xxhash_rust::xxh3::{Xxh3Default, xxh3_64};
+use xxhash_rust::xxh3::{Xxh3Builder, Xxh3Default, xxh3_64};
 
 #[cfg(feature = "font-face")]
 use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
@@ -57,6 +59,7 @@ struct Caches {
   pool: Arc<Pool>,
   images: KindStore<ImageSource>,
   sized_images: KindStore<Arc<ImageBuffer>>,
+  encoded_images: KindStore<EncodedImage>,
   #[cfg(feature = "svg")]
   pictures: KindStore<Arc<SvgPicture>>,
   #[cfg(feature = "svg")]
@@ -129,6 +132,7 @@ impl From<CacheOptions> for Cache {
     Self(Arc::new(Caches {
       images: KindStore::new(&pool),
       sized_images: KindStore::new(&pool),
+      encoded_images: KindStore::new(&pool),
       #[cfg(feature = "svg")]
       pictures: KindStore::new(&pool),
       #[cfg(feature = "svg")]
@@ -302,7 +306,59 @@ impl Cache {
       Ok(Weighed::new(buffer, bytes))
     })
   }
+
+  /// What a backend encodes from `image` under `variant`, anything else the encoding depends on,
+  /// such as the stream a PDF embeds it as. It is `encode`d once across concurrent misses and
+  /// weighed by the bytes `encode` returns with it. A failed encoding is not kept.
+  pub fn encoded_image<V, T>(
+    &self,
+    image: &ImageBuffer,
+    variant: V,
+    encode: impl FnOnce() -> Option<(T, usize)>,
+  ) -> Option<T>
+  where
+    V: Hash + Eq + Send + Sync + 'static,
+    T: Clone + Send + Sync + 'static,
+  {
+    let key = (
+      TypeId::of::<(V, T)>(),
+      image.content_hash(),
+      Xxh3Builder::new().hash_one(&variant),
+    );
+    let mut variant = Some(variant);
+    let mut encode = Some(encode);
+    let encoded = self
+      .0
+      .encoded_images
+      .get_or_insert_with(key, || {
+        let encode = encode.take().ok_or(())?;
+        let (value, bytes) = encode().ok_or(())?;
+
+        Ok::<_, ()>(Weighed::new(
+          EncodedImage(Arc::new((variant.take(), value))),
+          bytes,
+        ))
+      })
+      .ok()?;
+    let (kept_variant, value) = encoded.0.downcast_ref::<(Option<V>, T)>()?;
+
+    // The key holds only a hash of the variant, so a hit under another variant encodes anew.
+    if variant.is_none() || *kept_variant == variant {
+      return Some(value.clone());
+    }
+
+    encode.take()?().map(|(value, _)| value)
+  }
 }
+
+/// What a backend encoded from an image and the variant it was encoded under, as
+/// [`Cache::encoded_image`] keeps it.
+#[derive(Clone)]
+pub(crate) struct EncodedImage(Arc<dyn Any + Send + Sync>);
+
+/// The types a backend encoded an image into and keyed it by, the image's
+/// [`ImageBuffer::content_hash`], and a hash of the encoding's variant.
+type EncodedImageKey = (TypeId, u64, u64);
 
 /// What a [`Cache`] holds of every kind together and of each kind, and how its lookups went since
 /// it was built. Sizes are the estimates the cache weighs entries by, not process memory.
@@ -804,6 +860,7 @@ macro_rules! kinds {
 kinds! {
   Image(u64) => ImageSource, Images;
   SizedImage((u64, SizedKey)) => Arc<ImageBuffer>, Images;
+  EncodedImage(EncodedImageKey) => EncodedImage, Images;
   #[cfg(feature = "svg")]
   Picture(u64) => Arc<SvgPicture>, Other;
   #[cfg(feature = "svg")]
@@ -911,7 +968,7 @@ fn guard_wait() -> Option<Duration> {
 
 #[cfg(all(test, feature = "png"))]
 mod tests {
-  use std::sync::Arc;
+  use std::{hash::Hasher, sync::Arc};
 
   use super::*;
   use crate::geometry::{CoverageMask, Placement};
@@ -1139,6 +1196,63 @@ mod tests {
     let second = cache.parse_stylesheet(sources);
 
     assert!(Arc::ptr_eq(&first, &second));
+  }
+
+  #[test]
+  fn an_image_is_encoded_once_for_its_pixels_and_variant() {
+    let cache = Cache::default();
+    let image = |pixel: u8| ImageBuffer::from_premultiplied_rgba(vec![pixel; 16], 2, 2).unwrap();
+    let encode = |label: &'static str| move || Some((label, 1));
+
+    assert_eq!(
+      cache.encoded_image(&image(0), 0, encode("first")),
+      Some("first")
+    );
+    assert_eq!(
+      cache.encoded_image(&image(0), 0, || unreachable!()),
+      Some("first")
+    );
+    assert_eq!(
+      cache.encoded_image(&image(0), 1, encode("variant")),
+      Some("variant")
+    );
+    assert_eq!(
+      cache.encoded_image(&image(1), 0, encode("pixels")),
+      Some("pixels")
+    );
+    assert_eq!(
+      cache.encoded_image(&image(2), 0, || None::<(u8, usize)>),
+      None
+    );
+  }
+
+  /// Two variants that hash alike still encode apart, since a hit compares the variant itself.
+  #[test]
+  fn a_variant_hash_collision_encodes_anew() {
+    #[derive(PartialEq, Eq)]
+    struct Colliding(u8);
+
+    impl Hash for Colliding {
+      fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u8(0);
+      }
+    }
+
+    let cache = Cache::default();
+    let image = ImageBuffer::from_premultiplied_rgba(vec![0; 4], 1, 1).unwrap();
+
+    assert_eq!(
+      cache.encoded_image(&image, Colliding(1), || Some(("one", 1))),
+      Some("one")
+    );
+    assert_eq!(
+      cache.encoded_image(&image, Colliding(2), || Some(("two", 1))),
+      Some("two")
+    );
+    assert_eq!(
+      cache.encoded_image(&image, Colliding(1), || unreachable!()),
+      Some("one")
+    );
   }
 
   #[test]
