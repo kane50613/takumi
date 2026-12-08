@@ -12,7 +12,8 @@ use crate::{
   style::{
     ComputedStyle, CssInput, CustomProperties, DeferredDeclaration, IgnoredDeclaration,
     IgnoredReason, SizingContext, Style, StyleBaseData, StyleBoxData, StyleDeclaration,
-    StyleSvgData, properties::*,
+    StyleSvgData,
+    properties::{Size as SizeValue, *},
   },
   viewport::Viewport,
 };
@@ -158,7 +159,7 @@ fn an_invalid_unitless_length_drops_the_whole_declaration() {
   let margins = computed_from_text("margin-inline: 1px 2px; margin-inline: 10px 20").box_data;
 
   assert_eq!(
-    (margins.margin_left, margins.margin_right),
+    (margins.margin_left.clone(), margins.margin_right.clone()),
     (Length::Px(1.0), Length::Px(2.0))
   );
 }
@@ -1375,7 +1376,7 @@ fn test_inherited_em_text_lengths_are_computed_once() {
     .to_px(&child_sizing, child_sizing.font_size);
   assert_eq!(inherited_letter_spacing, 32.0);
 
-  let inherited_line_height = match child_with_own_font_size.inherited_data.line_height {
+  let inherited_line_height = match &child_with_own_font_size.inherited_data.line_height {
     LineHeight::Length(length) => length.to_px(&child_sizing, child_sizing.font_size),
     _ => 0.0,
   };
@@ -2034,6 +2035,7 @@ fn font_size_rejects_a_negative_length_and_auto() {
       .inherit(&ComputedStyle::default())
       .inherited_data
       .font_size
+      .clone()
   };
   let twenty = FontSize::from(Length::Px(20.0));
 
@@ -2059,6 +2061,7 @@ fn line_height_rejects_a_negative_value() {
       .inherit(&ComputedStyle::default())
       .inherited_data
       .line_height
+      .clone()
   };
 
   for css in [
@@ -2454,4 +2457,87 @@ fn a_css_wide_keyword_is_one_only_as_the_whole_value() {
       CssWideKeyword::Inherit
     )]
   );
+}
+
+/// A math function computes into the range of the property it sets, as Chrome 158 computes
+/// `width: calc(1px * -infinity)` to `0px` and `margin-left: calc(-5px)` to `-5px`.
+#[test]
+fn a_math_function_computes_into_its_property_range() {
+  let mut style = computed_from_text(
+    "width: calc(1px * -infinity); min-width: calc(-5px); padding-left: calc(10% - 100px); \
+     padding-right: calc(-10%); border-left-width: calc(-5px); margin-left: calc(-5px)",
+  );
+  let sizing = SizingContext::builder()
+    .viewport(Viewport::new((1200, 630)))
+    .font_size(16.0)
+    .line_height(0.0)
+    .ch(16.0 / 2.0)
+    .ex(16.0 / 2.0)
+    .build();
+
+  style.make_computed(&sizing);
+
+  assert_eq!(style.box_data.width, SizeValue::Length(Length::Px(0.0)));
+  assert_eq!(style.box_data.min_width, Length::Px(0.0));
+  assert!(matches!(style.box_data.padding_left, Length::Calculated(_)));
+  assert_eq!(style.box_data.padding_left.to_px(&sizing, 200.0), 0.0);
+  assert_eq!(style.box_data.padding_right, Length::Percentage(0.0));
+  assert_eq!(
+    style.box_data.border_left_width,
+    LineWidth::Length(Length::Px(0.0))
+  );
+  assert_eq!(style.box_data.margin_left, Length::Px(-5.0));
+}
+
+/// A negative literal is invalid in a property Blink keeps non-negative, as Chrome 158 drops each
+/// of these declarations, and a math function is kept to that range instead.
+#[test]
+fn a_non_negative_property_rejects_a_negative_literal() {
+  for (name, value) in [
+    ("row-gap", "-1px"),
+    ("column-gap", "-1px"),
+    ("gap", "-1px"),
+    ("border-top-left-radius", "-1px"),
+    ("border-start-end-radius", "1px -1px"),
+    ("border-radius", "1px / -1px"),
+    ("flex-basis", "-1px"),
+    ("flex", "1 1 -1px"),
+    ("outline-width", "-1px"),
+    ("outline", "-1px solid"),
+    ("border-inline-start-width", "-1px"),
+    ("-webkit-text-stroke-width", "-1px"),
+    ("background-size", "-1px"),
+    ("background-size", "1px -1px"),
+    ("mask-size", "-1px"),
+    ("box-shadow", "1px 1px -1px red"),
+    ("text-shadow", "1px 1px -1px red"),
+    ("filter", "blur(-1px)"),
+    ("backdrop-filter", "blur(-1px)"),
+    ("filter", "drop-shadow(1px 1px -1px red)"),
+    ("clip-path", "circle(-1px)"),
+    ("clip-path", "ellipse(1px -1px)"),
+    ("clip-path", "inset(1px round -1px)"),
+  ] {
+    assert!(
+      StyleDeclarationBlock::parse_loosy(&format!("{name}: {value}"))
+        .declarations
+        .is_empty(),
+      "{name}: {value}"
+    );
+  }
+
+  for (name, value) in [
+    ("row-gap", "calc(-1px)"),
+    ("border-top-left-radius", "calc(-1px)"),
+    ("flex-basis", "calc(-1px)"),
+    ("box-shadow", "1px 1px 0 -1px red"),
+    ("margin-left", "-1px"),
+  ] {
+    assert!(
+      !StyleDeclarationBlock::parse_loosy(&format!("{name}: {value}"))
+        .declarations
+        .is_empty(),
+      "{name}: {value}"
+    );
+  }
 }

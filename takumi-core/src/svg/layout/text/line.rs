@@ -97,7 +97,7 @@ impl BoxState {
       })
     };
     let height = metrics.map_or(0.0, PrimaryFontMetrics::float_height);
-    let baseline_shift = match style.svg_misc_data.baseline_shift {
+    let baseline_shift = match &style.svg_misc_data.baseline_shift {
       BaselineShift::Length(length) => -length.to_px(&context.sizing, context.sizing.font_size),
       BaselineShift::Sub => height / 2.0,
       BaselineShift::Super => -height / 2.0,

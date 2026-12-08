@@ -434,17 +434,16 @@ fn log_unsupported_property(name: &str, location: SourceLocation) {
   );
 }
 
-fn reject_negative<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, ParsedDeclarations> {
-  if declarations
-    .iter()
-    .any(StyleDeclaration::is_negative_where_non_negative)
-  {
-    return Err(cssparser::ParseError::custom(ValueError::from(
-      Cow::Borrowed("a negative value is invalid here"),
-    )));
-  }
-
-  Ok(declarations)
+fn restrict_to_range<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, ParsedDeclarations> {
+  declarations
+    .into_iter()
+    .map(StyleDeclaration::in_property_range)
+    .collect::<Option<_>>()
+    .ok_or_else(|| {
+      cssparser::ParseError::custom(ValueError::from(Cow::Borrowed(
+        "a negative value is invalid here",
+      )))
+    })
 }
 
 macro_rules! define_style {
@@ -453,12 +452,11 @@ macro_rules! define_style {
   (@default) => { ::core::default::Default::default() };
   // `where builder = manual` keeps the generated constructor out of the way of a
   // hand-written one.
-  // `where non_negative = true` makes a negative value invalid, as Blink's `kNonNegative`.
-  (@non_negative $value:ident, true) => { $value.is_negative() };
-  (@non_negative $value:ident) => {{
-    let _ = $value;
-    false
-  }};
+  // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
+  (@non_negative $value:ident, true) => { NonNegative::non_negative($value) };
+  (@non_negative $value:ident) => { Some($value) };
+  (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated($value) };
+  (@clamp_interpolated $value:expr) => {};
   // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
   (@parse $ty:ty, $input:ident, $mode:expr, $parse:path) => { $parse($input, $mode) };
   (@parse $ty:ty, $input:ident, $mode:expr) => { <$ty as FromCss>::from_css_in($input, $mode) };
@@ -678,7 +676,7 @@ macro_rules! define_style {
             )*
           };
 
-          reject_negative(smallvec![declaration])
+          restrict_to_range(smallvec![declaration])
         }
 
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]); Self::COUNT] = [
@@ -699,7 +697,7 @@ macro_rules! define_style {
         ) -> ParseResult<'i, ParsedDeclarations> {
           match self {
             $(
-              Self::[<$shorthand:camel>] => reject_negative(StyleDeclaration::[<expand_ $shorthand>](
+              Self::[<$shorthand:camel>] => restrict_to_range(StyleDeclaration::[<expand_ $shorthand>](
                 <$shorthand_ty as FromCss>::from_css_in(input, mode)?,
               )),
             )*
@@ -1501,13 +1499,16 @@ macro_rules! define_style {
             match property {
               $($(
                 LonghandId::[<$longhand:camel>] => {
-                  self.[<$group _mut>]().$longhand.interpolate(
+                  let value = &mut self.[<$group _mut>]().$longhand;
+
+                  value.interpolate(
                     &from.$group.$longhand,
                     &to.$group.$longhand,
                     progress,
                     sizing,
                     current_color,
                   );
+                  define_style!(@clamp_interpolated value $(, $longhand_non_negative)?);
                 }
               )*)*
               $(LonghandId::[<$transient:camel>] => {})*
@@ -1568,21 +1569,23 @@ macro_rules! define_style {
       }
 
       impl StyleDeclaration {
-        /// Whether it sets a property CSS keeps non-negative to a negative value, which makes the
-        /// declaration invalid.
-        pub(crate) fn is_negative_where_non_negative(&self) -> bool {
+        /// The declaration in the range of the property it sets, `None` when the value is a
+        /// literal outside it.
+        fn in_property_range(self) -> Option<Self> {
           match self {
             $($(
               Self::[<$longhand:camel>](value) => {
                 define_style!(@non_negative value $(, $longhand_non_negative)?)
+                  .map(Self::[<$longhand:camel>])
               }
             )*)*
             $(
               Self::[<$transient:camel>](value) => {
                 define_style!(@non_negative value $(, $transient_non_negative)?)
+                  .map(Self::[<$transient:camel>])
               }
             )*
-            _ => false,
+            declaration => Some(declaration),
           }
         }
 
@@ -1798,10 +1801,10 @@ define_style! {
       right: Length,
       bottom: Length,
       left: Length,
-      border_top_left_radius: SpacePair<Length> where anonymous = true = SpacePair::from_single(Length::zero()),
-      border_top_right_radius: SpacePair<Length> where anonymous = true = SpacePair::from_single(Length::zero()),
-      border_bottom_right_radius: SpacePair<Length> where anonymous = true = SpacePair::from_single(Length::zero()),
-      border_bottom_left_radius: SpacePair<Length> where anonymous = true = SpacePair::from_single(Length::zero()),
+      border_top_left_radius: SpacePair<Length> where anonymous = true where non_negative = true = SpacePair::from_single(Length::zero()),
+      border_top_right_radius: SpacePair<Length> where anonymous = true where non_negative = true = SpacePair::from_single(Length::zero()),
+      border_bottom_right_radius: SpacePair<Length> where anonymous = true where non_negative = true = SpacePair::from_single(Length::zero()),
+      border_bottom_left_radius: SpacePair<Length> where anonymous = true where non_negative = true = SpacePair::from_single(Length::zero()),
       corner_top_left_shape: Superellipse where anonymous = true,
       corner_top_right_shape: Superellipse where anonymous = true,
       corner_bottom_right_shape: Superellipse where anonymous = true,
@@ -1937,7 +1940,7 @@ define_style! {
       order: Order,
       outline_color: ColorInput,
       outline_offset: Length,
-      outline_width: LineWidth,
+      outline_width: LineWidth where non_negative = true,
       rotate: Option<Angle>,
       row_gap: Gap,
       scale: Option<SpacePair<PercentageNumber>>,
@@ -2018,6 +2021,7 @@ define_style! {
       webkit_text_stroke_color: Option<ColorInput> where inherit = true,
       webkit_text_stroke_width: Option<Length>
         where inherit = true
+        where non_negative = true
         where parse = parse_line_width_length,
       widows: MinLines where inherit = true,
     }
@@ -2060,16 +2064,16 @@ define_style! {
     padding_inline_end: Length where non_negative = true = Length::zero() => (box_data.padding_right, box_data.padding_left),
     inset_inline_start: Length => (surround_data.left, surround_data.right),
     inset_inline_end: Length => (surround_data.right, surround_data.left),
-    border_inline_start_width: LineWidth => (box_data.border_left_width, box_data.border_right_width),
-    border_inline_end_width: LineWidth => (box_data.border_right_width, box_data.border_left_width),
+    border_inline_start_width: LineWidth where non_negative = true => (box_data.border_left_width, box_data.border_right_width),
+    border_inline_end_width: LineWidth where non_negative = true => (box_data.border_right_width, box_data.border_left_width),
     border_inline_start_style: BorderStyle => (box_data.border_left_style, box_data.border_right_style),
     border_inline_end_style: BorderStyle => (box_data.border_right_style, box_data.border_left_style),
     border_inline_start_color: ColorInput => (surround_data.border_left_color, surround_data.border_right_color),
     border_inline_end_color: ColorInput => (surround_data.border_right_color, surround_data.border_left_color),
-    border_start_start_radius: SpacePair<Length> = SpacePair::from_single(Length::zero()) => (surround_data.border_top_left_radius, surround_data.border_top_right_radius),
-    border_start_end_radius: SpacePair<Length> = SpacePair::from_single(Length::zero()) => (surround_data.border_top_right_radius, surround_data.border_top_left_radius),
-    border_end_start_radius: SpacePair<Length> = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_left_radius, surround_data.border_bottom_right_radius),
-    border_end_end_radius: SpacePair<Length> = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_right_radius, surround_data.border_bottom_left_radius),
+    border_start_start_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_top_left_radius, surround_data.border_top_right_radius),
+    border_start_end_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_top_right_radius, surround_data.border_top_left_radius),
+    border_end_start_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_left_radius, surround_data.border_bottom_right_radius),
+    border_end_end_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_right_radius, surround_data.border_bottom_left_radius),
   }
   shorthands {
     list_style: ListStyleShorthand => [ListStyleType, ListStylePosition, ListStyleImage] |value, target| {
@@ -2196,10 +2200,10 @@ define_style! {
     },
     mask: Backgrounds => [MaskImage, MaskPosition, MaskSize, MaskRepeat] |value, target| {
       target.push(StyleDeclaration::mask_position(
-        value.iter().map(|background| background.position).collect(),
+        value.iter().map(|background| background.position.clone()).collect(),
       ));
       target.push(StyleDeclaration::mask_size(
-        value.iter().map(|background| background.size).collect(),
+        value.iter().map(|background| background.size.clone()).collect(),
       ));
       target.push(StyleDeclaration::mask_repeat(
         value.iter().map(|background| background.repeat).collect(),
@@ -2359,9 +2363,9 @@ define_style! {
       );
     },
     border: Border => [BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth, BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle, BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor] |value, target| {
-      target.push(StyleDeclaration::border_top_width(value.width));
-      target.push(StyleDeclaration::border_right_width(value.width));
-      target.push(StyleDeclaration::border_bottom_width(value.width));
+      target.push(StyleDeclaration::border_top_width(value.width.clone()));
+      target.push(StyleDeclaration::border_right_width(value.width.clone()));
+      target.push(StyleDeclaration::border_bottom_width(value.width.clone()));
       target.push(StyleDeclaration::border_left_width(value.width));
       target.push(StyleDeclaration::border_top_style(value.style));
       target.push(StyleDeclaration::border_right_style(value.style));
@@ -2393,7 +2397,7 @@ define_style! {
       target.push(StyleDeclaration::border_left_color(value.color));
     },
     border_inline: Border => [BorderInlineStartWidth, BorderInlineEndWidth, BorderInlineStartStyle, BorderInlineEndStyle, BorderInlineStartColor, BorderInlineEndColor] |value, target| {
-      target.push(StyleDeclaration::border_inline_start_width(value.width));
+      target.push(StyleDeclaration::border_inline_start_width(value.width.clone()));
       target.push(StyleDeclaration::border_inline_end_width(value.width));
       target.push(StyleDeclaration::border_inline_start_style(value.style));
       target.push(StyleDeclaration::border_inline_end_style(value.style));
@@ -2411,7 +2415,7 @@ define_style! {
       target.push(StyleDeclaration::border_inline_end_color(value.color));
     },
     border_block: Border => [BorderTopWidth, BorderBottomWidth, BorderTopStyle, BorderBottomStyle, BorderTopColor, BorderBottomColor] |value, target| {
-      target.push(StyleDeclaration::border_top_width(value.width));
+      target.push(StyleDeclaration::border_top_width(value.width.clone()));
       target.push(StyleDeclaration::border_bottom_width(value.width));
       target.push(StyleDeclaration::border_top_style(value.style));
       target.push(StyleDeclaration::border_bottom_style(value.style));
@@ -2464,10 +2468,10 @@ define_style! {
     },
     background: Backgrounds => [BackgroundImage, BackgroundPosition, BackgroundSize, BackgroundRepeat, BackgroundColor, BackgroundClip, BackgroundOrigin] |value, target| {
       target.push(StyleDeclaration::background_position(
-        value.iter().map(|background| background.position).collect(),
+        value.iter().map(|background| background.position.clone()).collect(),
       ));
       target.push(StyleDeclaration::background_size(
-        value.iter().map(|background| background.size).collect(),
+        value.iter().map(|background| background.size.clone()).collect(),
       ));
       target.push(StyleDeclaration::background_repeat(
         value.iter().map(|background| background.repeat).collect(),
@@ -2530,7 +2534,7 @@ define_style! {
     },
     webkit_text_stroke: Option<TextStroke> => [WebkitTextStrokeWidth, WebkitTextStrokeColor] |value, target| {
       target.push(StyleDeclaration::webkit_text_stroke_width(
-        value.as_ref().map(|value| value.width),
+        value.as_ref().map(|value| value.width.clone()),
       ));
       target.push(StyleDeclaration::webkit_text_stroke_color(
         value.and_then(|value| value.color),

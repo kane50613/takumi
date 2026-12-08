@@ -83,7 +83,7 @@ mod white_space;
 mod word_break;
 mod z_index;
 
-use std::{borrow::Cow, fmt};
+use std::{array, borrow::Cow, fmt};
 
 pub use absolute_color::*;
 pub use animation::*;
@@ -434,14 +434,14 @@ impl From<BackgroundClip> for Option<BackgroundOrigin> {
 }
 
 /// The `border-radius` property, each corner with its own horizontal and vertical radius.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct BorderRadius(pub Sides<SpacePair<Length>>);
 
 impl From<f32> for BorderRadius {
   fn from(value: f32) -> Self {
-    Self(Sides(
-      [SpacePair::from_pair(Length::Px(value), Length::Px(value)); 4],
-    ))
+    Self(Sides(array::from_fn(|_| {
+      SpacePair::from_single(Length::Px(value))
+    })))
   }
 }
 
@@ -473,14 +473,21 @@ impl<'i> FromCss<'i> for BorderRadius {
     let heights = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
       Sides::from_css_in(input, mode)?
     } else {
-      widths
+      widths.clone()
     };
+    let [top_left, top_right, bottom_right, bottom_left] = heights.0;
+    let [
+      width_top_left,
+      width_top_right,
+      width_bottom_right,
+      width_bottom_left,
+    ] = widths.0;
 
     Ok(BorderRadius(Sides([
-      SpacePair::from_pair(widths.0[0], heights.0[0]),
-      SpacePair::from_pair(widths.0[1], heights.0[1]),
-      SpacePair::from_pair(widths.0[2], heights.0[2]),
-      SpacePair::from_pair(widths.0[3], heights.0[3]),
+      SpacePair::from_pair(width_top_left, top_left),
+      SpacePair::from_pair(width_top_right, top_right),
+      SpacePair::from_pair(width_bottom_right, bottom_right),
+      SpacePair::from_pair(width_bottom_left, bottom_left),
     ])))
   }
 
@@ -652,7 +659,7 @@ impl_css_enum!(
 );
 
 /// A `border-spacing` value of one or two non-negative lengths.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BorderSpacing(pub SpacePair<Length>);
 
 impl Default for BorderSpacing {
@@ -687,16 +694,17 @@ impl<'i> FromCss<'i> for BorderSpacing {
   const EXPECT_MESSAGE: CssExpectedMessage = CssExpectedMessage::OneOrTwoValues;
 
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let pair = SpacePair::<Length>::from_css_in(input, mode)?;
+    let SpacePair { x, y } = SpacePair::<Length>::from_css_in(input, mode)?;
+    let spacing = |length: Length| {
+      length
+        .non_negative()
+        .filter(|length| !matches!(length, Length::Auto | Length::Percentage(_)))
+    };
 
-    if [pair.x, pair.y]
-      .into_iter()
-      .any(|length| matches!(length, Length::Auto | Length::Percentage(_)) || length.is_negative())
-    {
-      return Err(CssParseError::unexpected_token());
-    }
-
-    Ok(Self(pair))
+    spacing(x)
+      .zip(spacing(y))
+      .map(|(x, y)| Self(SpacePair::from_pair(x, y)))
+      .ok_or_else(CssParseError::unexpected_token)
   }
 }
 

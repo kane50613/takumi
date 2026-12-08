@@ -9,7 +9,7 @@ use crate::style::{
 };
 
 /// Tailwind `text-*` font size with optional paired line height.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TwFontSize {
   /// Font size.
   pub font_size: FontSize,
@@ -140,7 +140,7 @@ impl TailwindPropertyParser for TwGridTemplate {
 }
 
 /// Tailwind `tracking-*` letter spacing.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TwLetterSpacing(
   /// Letter spacing length.
   pub Length,
@@ -179,7 +179,7 @@ impl TailwindPropertyParser for TwLetterSpacing {
 }
 
 /// Tailwind `rounded-*` corner radius.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TwRounded(
   /// Corner radius.
   pub Length,
@@ -214,7 +214,7 @@ impl TailwindPropertyParser for TwRounded {
 }
 
 /// `<length-percentage>` for `from-N%` / `via-N%` / `to-N%` stop positions.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TwGradientPosition(
   /// Stop position length-percentage.
   pub Length,
@@ -241,7 +241,7 @@ impl TailwindPropertyParser for TwGradientPosition {
 }
 
 /// Tailwind `blur-*` radius, themable through `--blur-*`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TwBlur {
   /// Blur radius.
   pub radius: Length,

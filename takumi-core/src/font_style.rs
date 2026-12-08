@@ -251,6 +251,7 @@ impl<'s> SizedFontStyle<'s> {
       stroke_width: style
         .misc_inherited1_data
         .webkit_text_stroke_width
+        .clone()
         .unwrap_or_default()
         .to_px(&context.sizing, context.sizing.font_size),
       letter_spacing: style

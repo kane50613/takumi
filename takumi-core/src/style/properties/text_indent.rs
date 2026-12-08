@@ -8,7 +8,7 @@ use crate::style::{
 };
 
 /// Controls indentation of the first line, or hanging/each-line variants.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TextIndent {
   /// The indent amount.

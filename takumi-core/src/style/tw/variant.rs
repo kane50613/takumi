@@ -81,11 +81,11 @@ impl Breakpoint {
     let Some(viewport_width) = viewport.size.width else {
       return false;
     };
-    let Some(width) = overrides.get(&*self.token).copied().or(self.width) else {
+    let Some(width) = overrides.get(&*self.token).or(self.width.as_ref()) else {
       return false;
     };
 
-    let breakpoint_width = match width {
+    let breakpoint_width = match *width {
       Length::Rem(value) | Length::Em(value) => viewport.to_device(value * viewport.font_size),
       Length::Px(value) => viewport.to_device(value),
       Length::Vw(value) => (value / 100.0) * viewport_width as f32,
@@ -106,6 +106,7 @@ impl Breakpoint {
     let at_least = !self.below;
     let width = self
       .width
+      .clone()
       .map(|width| width.to_css_string().into())
       .unwrap_or_default();
 

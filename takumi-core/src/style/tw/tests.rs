@@ -58,9 +58,9 @@ fn rounded(radius: Length) -> Vec<StyleDeclaration> {
   let radius = SpacePair::from_single(radius);
 
   vec![
-    StyleDeclaration::border_top_left_radius(radius),
-    StyleDeclaration::border_top_right_radius(radius),
-    StyleDeclaration::border_bottom_right_radius(radius),
+    StyleDeclaration::border_top_left_radius(radius.clone()),
+    StyleDeclaration::border_top_right_radius(radius.clone()),
+    StyleDeclaration::border_bottom_right_radius(radius.clone()),
     StyleDeclaration::border_bottom_left_radius(radius),
   ]
 }
@@ -1154,7 +1154,7 @@ fn test_gradient_stop_position_is_used_in_apply() {
       GradientStop::ColorHint {
         hint: Some(StopPosition(pos)),
         ..
-      } => Some(*pos),
+      } => Some(pos.clone()),
       _ => None,
     })
     .collect();
@@ -1728,7 +1728,7 @@ fn test_numeric_leading_scales_with_spacing() {
     .viewport(Viewport::new((100, 100)))
     .build();
 
-  let LineHeight::Length(line_height) = computed.inherited_data.line_height else {
+  let LineHeight::Length(line_height) = &computed.inherited_data.line_height else {
     panic!("expected a length line height");
   };
 

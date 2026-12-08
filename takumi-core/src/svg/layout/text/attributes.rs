@@ -179,7 +179,7 @@ impl SvgInlineNodeData {
   pub(super) fn new(content: &TextContent, data: &InlineNodeData, view_box: Rect<f32>) -> Self {
     let lengths = SvgLengthContext::new(view_box);
     let px = |element: usize, length: &Length, axis| {
-      lengths.resolve(*length, axis, content.elements[element].styled.sizing())
+      lengths.resolve(length, axis, content.elements[element].styled.sizing())
     };
     let mut stacks = PositionStacks::default();
     let mut text_length_stack = Vec::new();

@@ -75,7 +75,7 @@ impl<'i> FromCss<'i> for TextShadow {
       color: color.unwrap_or(ColorInput::CurrentColor),
       offset_x: lengths.0,
       offset_y: lengths.1,
-      blur_radius: lengths.2,
+      blur_radius: lengths.2.unwrap_or(Length::zero()),
     })
   }
 

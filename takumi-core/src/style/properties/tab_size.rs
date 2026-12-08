@@ -3,12 +3,12 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
-  ToCss, ValueError, discrete, lerp,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
+  SizingContext, ToCss, ValueError, discrete, lerp,
 };
 
 /// `tab-size`, as Blink's `TabSize`: tab stops a number of space advances, or a length, apart.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TabSize {
   /// A multiple of the space advance, including letter and word spacing.
   Spaces(f32),
@@ -31,10 +31,10 @@ impl From<f32> for TabSize {
 
 impl TabSize {
   /// Blink's `TabSize::GetPixelSize`: the distance between tab stops, in device pixels.
-  pub(crate) fn to_px(self, sizing: &SizingContext, space_advance: f32) -> f32 {
-    match self {
+  pub(crate) fn to_px(&self, sizing: &SizingContext, space_advance: f32) -> f32 {
+    match *self {
       Self::Spaces(spaces) => spaces.max(0.0) * space_advance,
-      Self::Length(length) => length.to_px(sizing, 0.0).max(0.0),
+      Self::Length(ref length) => length.to_px(sizing, 0.0).max(0.0),
     }
   }
 }
@@ -81,15 +81,11 @@ impl<'i> FromCss<'i> for TabSize {
       return Ok(Self::Spaces(spaces));
     }
 
-    let length = Length::from_css_in(input, mode)?;
-
-    if matches!(length, Length::Auto) || length.has_percentage() || length.is_negative() {
-      return Err(ValueError::invalid(
-        "tab-size takes a non-negative number or length",
-      ));
-    }
-
-    Ok(Self::Length(length))
+    Length::from_css_in(input, mode)?
+      .non_negative()
+      .filter(|length| !matches!(length, Length::Auto) && !length.has_percentage())
+      .map(Self::Length)
+      .ok_or_else(|| ValueError::invalid("tab-size takes a non-negative number or length"))
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<number>", "<length>"];
@@ -144,6 +140,10 @@ mod tests {
     assert!(TabSize::from_css_str("-1").is_err());
     assert!(TabSize::from_css_str("-4px").is_err());
     assert!(TabSize::from_css_str("50%").is_err());
+    // Blink's `ConsumeLength` parses math without `AllowPercent`, so a percentage anywhere in the
+    // tree is invalid, as Chrome rejects these.
+    assert!(TabSize::from_css_str("calc(10px * sign(10%))").is_err());
+    assert!(TabSize::from_css_str("calc(10% / 1% * 1px)").is_err());
     assert!(TabSize::from_css_str("auto").is_err());
   }
 

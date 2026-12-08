@@ -3,7 +3,7 @@ use std::fmt;
 use crate::style::{GridLength, MakeComputed, SizingContext, ToCss};
 
 /// Represents a grid minmax()
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct GridMinMaxSize {
   /// The minimum size of the grid item

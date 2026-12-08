@@ -38,9 +38,12 @@ impl<T> Point<T> {
   /// A point with both coordinates `value`.
   pub(crate) fn all(value: T) -> Self
   where
-    T: Copy,
+    T: Clone,
   {
-    Self { x: value, y: value }
+    Self {
+      x: value.clone(),
+      y: value,
+    }
   }
 
   /// Maps both coordinates through `f`.
@@ -152,10 +155,10 @@ impl<T> Size<T> {
   /// A size with both dimensions `value`.
   pub(crate) fn all(value: T) -> Self
   where
-    T: Copy,
+    T: Clone,
   {
     Self {
-      width: value,
+      width: value.clone(),
       height: value,
     }
   }
@@ -245,12 +248,12 @@ impl<T> Rect<T> {
   /// A rect with all four edges `value`.
   pub(crate) fn all(value: T) -> Self
   where
-    T: Copy,
+    T: Clone,
   {
     Self {
-      left: value,
-      right: value,
-      top: value,
+      left: value.clone(),
+      right: value.clone(),
+      top: value.clone(),
       bottom: value,
     }
   }
@@ -262,6 +265,16 @@ impl<T> Rect<T> {
       right: f(self.right),
       top: f(self.top),
       bottom: f(self.bottom),
+    }
+  }
+
+  /// A rect of references to its edges.
+  pub(crate) fn as_ref(&self) -> Rect<&T> {
+    Rect {
+      left: &self.left,
+      right: &self.right,
+      top: &self.top,
+      bottom: &self.bottom,
     }
   }
 }

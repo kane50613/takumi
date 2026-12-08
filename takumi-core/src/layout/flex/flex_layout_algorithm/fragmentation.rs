@@ -576,13 +576,13 @@ impl FlexLayoutAlgorithm<'_, '_> {
     if self.is_column {
       let can_shrink =
         item_style.flex_shrink != 0.0 && self.child_available_size.block_size.is_some();
-      let height = item_style.size.height;
+      let height = &item_style.size.height;
 
       (item.is_used_flex_basis_indefinite && !can_shrink)
         || ((height.is_auto() || height.is_content_or_intrinsic())
           && (!can_shrink || self.should_apply_auto_min_size(item_style)))
     } else {
-      let container_height = self.style.size.height;
+      let container_height = &self.style.size.height;
 
       if self.will_child_cross_size_be_container_cross_size(item_style, item.alignment)
         && !(container_height.is_auto() || container_height.is_content_or_intrinsic())

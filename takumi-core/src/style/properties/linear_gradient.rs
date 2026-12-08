@@ -1,8 +1,6 @@
 use std::{
   f32::consts::PI,
-  f64::consts::SQRT_2,
   fmt,
-  mem::swap,
   ops::{Deref, Neg},
 };
 
@@ -11,6 +9,7 @@ use smallvec::SmallVec;
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{parse_gradient_function, parse_gradient_stops, write_gradient_css};
+use crate::style::math_functions::sin_cos_degrees;
 use crate::{
   geometry::Point,
   style::{
@@ -190,7 +189,7 @@ impl LinearGradientGeometry {
 }
 
 /// Represents a gradient stop position.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StopPosition(pub Length);
 
 impl MakeComputed for StopPosition {
@@ -370,53 +369,6 @@ impl Angle {
 
     (sin as f32, cos as f32)
   }
-}
-
-/// gfx's [`SinCosDegrees`](https://source.chromium.org/chromium/chromium/src/+/main:ui/gfx/geometry/sin_cos_degrees.h):
-/// the sine and cosine of `degrees`, exact at multiples of 45deg, range-reduced to the first octant.
-pub(crate) fn sin_cos_degrees(mut degrees: f64) -> (f64, f64) {
-  if !(degrees > -90_000_000.0 && degrees < 90_000_000.0) {
-    return (degrees % 360.0).to_radians().sin_cos();
-  }
-
-  let octants = degrees / 45.0;
-  let mut octant = octants as i32;
-
-  if f64::from(octant) == octants {
-    const HALF_SQRT_2: f64 = SQRT_2 / 2.0;
-    const OCTANTS: [(f64, f64); 8] = [
-      (0.0, 1.0),
-      (HALF_SQRT_2, HALF_SQRT_2),
-      (1.0, 0.0),
-      (HALF_SQRT_2, -HALF_SQRT_2),
-      (0.0, -1.0),
-      (-HALF_SQRT_2, -HALF_SQRT_2),
-      (-1.0, 0.0),
-      (-HALF_SQRT_2, HALF_SQRT_2),
-    ];
-    return OCTANTS[(octant & 7) as usize];
-  }
-
-  if degrees < 0.0 {
-    octant -= 1;
-  }
-  degrees -= f64::from(octant) * 45.0;
-  if octant & 1 != 0 {
-    degrees = 45.0 - degrees;
-  }
-
-  let (mut sin, mut cos) = degrees.to_radians().sin_cos();
-
-  if (octant + 1) & 2 != 0 {
-    swap(&mut sin, &mut cos);
-  }
-  if octant & 4 != 0 {
-    sin = -sin;
-  }
-  if (octant + 2) & 4 != 0 {
-    cos = -cos;
-  }
-  (sin, cos)
 }
 
 /// Represents a horizontal keyword.

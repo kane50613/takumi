@@ -697,7 +697,7 @@ impl ResolvedGradientItem {
             offset: 0.0,
             color: color.resolve(current_color).to_rgba8(),
           },
-          *hint,
+          hint.clone(),
         ),
         GradientStop::Hint(hint) => {
           let follows_a_stop = matches!(resolved.last(), Some((Self::Stop { .. }, _)));
@@ -708,7 +708,7 @@ impl ResolvedGradientItem {
             continue;
           }
 
-          (Self::Hint(0.0), Some(*hint))
+          (Self::Hint(0.0), Some(hint.clone()))
         }
       };
       let offset = match position {

@@ -8,9 +8,9 @@ use crate::{
   geometry::{PathCommand, Point},
   path_data::PathData,
   style::{
-    AbsoluteColor, Animatable, ColorInput, FromCss, Length, MakeComputed, ParseMode, ParseResult,
-    SizingContext, ToCss, ValueError, discrete, impl_css_enum, lerp, parse_nested_block,
-    properties::interpolate_repeated_list, unexpected_token,
+    AbsoluteColor, Animatable, ColorInput, FromCss, Length, MakeComputed, NonNegative, ParseMode,
+    ParseResult, SizingContext, ToCss, ValueError, discrete, impl_css_enum, lerp,
+    parse_nested_block, properties::interpolate_repeated_list, unexpected_token,
   },
 };
 
@@ -188,13 +188,10 @@ impl StrokeDasharray {
   }
 
   fn item<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Length> {
-    let length = Length::from_css_in(input, ParseMode::SvgAttribute)?;
-
-    if matches!(length, Length::Auto) || length.is_negative() {
-      return Err(ValueError::invalid("a dash must be a non-negative length"));
-    }
-
-    Ok(length)
+    Length::from_css_in(input, ParseMode::SvgAttribute)?
+      .non_negative()
+      .filter(|length| !matches!(length, Length::Auto))
+      .ok_or_else(|| ValueError::invalid("a dash must be a non-negative length"))
   }
 }
 
@@ -695,7 +692,7 @@ impl_css_enum!(
 );
 
 /// Blink's `baseline-shift`: a length, or `sub`/`super`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BaselineShift {
   /// Raises the baseline by the length, lowers it when negative.
   Length(Length),

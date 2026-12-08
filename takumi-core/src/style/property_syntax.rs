@@ -15,8 +15,11 @@ use crate::{
   style::{
     AbsoluteColor, Animatable, AnimationTime, BackgroundImage, ColorInput, CssWideKeyword, FromCss,
     FromCssStr, Length, MakeComputed, SizingContext, ToCss, Transform, Transforms,
-    contains_var_references, is_math_function, lerp, parse_angle, parse_calc_number_expression,
-    parse_percentage_value,
+    calculation::{CalculationNode, PixelsAndPercent},
+    contains_var_references, is_math_function, lerp,
+    math_expression::write_calculation,
+    number::NumericLiteral,
+    parse_angle, parse_calc_number_expression, parse_percentage_value,
   },
   viewport::Viewport,
 };
@@ -94,11 +97,8 @@ enum Multiplier {
 enum Item {
   /// CSS px.
   Length(f32),
-  /// CSS px plus a percentage.
-  LengthPercentage {
-    px: f32,
-    percent: f32,
-  },
+  /// CSS px and a percentage, each kept when the value wrote one.
+  LengthPercentage(PixelsAndPercent),
   Number(f32),
   Integer(f32),
   Percentage(f32),
@@ -371,7 +371,7 @@ impl DataType {
           return None;
         }
 
-        Some(length_item(length, percentage, sizing).unwrap_or_else(|| specified(input)))
+        Some(length_item(&length, percentage, sizing).unwrap_or_else(|| specified(input)))
       }
       Self::Number => number(input).map(Item::Number),
       Self::Integer => match input.try_parse(Parser::expect_integer) {
@@ -504,49 +504,40 @@ fn is_length(length: &Length, percentage: bool) -> bool {
   match length {
     Length::Auto => false,
     Length::Percentage(_) => percentage,
-    Length::Calc(formula) => {
-      percentage || formula.resolve(&probe_sizing(100, 10.0)).components().1 == 0.0
-    }
-    Length::Math(expr) => percentage || !expr.has_percent(),
+    Length::Math(expr) => percentage || expr.is_length(),
+    Length::Calculated(value) => percentage || !value.has_percent(),
     _ => true,
   }
 }
 
 /// `length` in CSS px, with any percentage kept beside it, or `None` without a `sizing` it
 /// resolves against.
-fn length_item(length: Length, percentage: bool, sizing: Option<&SizingContext>) -> Option<Item> {
+fn length_item(length: &Length, percentage: bool, sizing: Option<&SizingContext>) -> Option<Item> {
   let sizing = sizing?;
 
-  // A math function that needs the percentage basis computes its other units and stays a function.
-  if let Length::Math(expr) = length
-    && expr.has_percent()
-  {
-    // A full interner leaves no tree to compute into, so the value is invalid rather than `auto`.
-    let computed = expr.make_computed(sizing);
+  // Blink's `ConvertToLength` against unzoomed sizes, a math function's units but the percentage
+  // computed.
+  let computed = match length {
+    Length::Math(expr) => expr.make_computed(sizing),
+    length => match length.to_layout_length(sizing) {
+      LayoutLength::Fixed(px) => Length::Px(sizing.to_css(px)),
+      LayoutLength::Percent(fraction) => Length::Percentage(fraction * 100.0),
+      _ => return None,
+    },
+  };
 
-    if computed == Length::Auto {
-      return None;
-    }
-
-    let mut serialized = String::new();
-
-    computed.to_css(&mut serialized).ok()?;
-    return Some(Item::Specified(serialized));
-  }
-
-  match length.to_layout_length(sizing) {
-    LayoutLength::Fixed(px) if percentage => Some(Item::LengthPercentage {
-      px: sizing.to_css(px),
-      percent: 0.0,
-    }),
-    LayoutLength::Fixed(px) => Some(Item::Length(sizing.to_css(px))),
-    LayoutLength::Percent(fraction) if percentage => Some(Item::LengthPercentage {
-      px: 0.0,
-      percent: fraction * 100.0,
-    }),
-    LayoutLength::Calc { px, percent } if percentage => Some(Item::LengthPercentage {
-      px: sizing.to_css(px),
-      percent: percent * 100.0,
+  match computed {
+    Length::Px(px) if percentage => Some(Item::LengthPercentage(PixelsAndPercent::pixels(px))),
+    Length::Px(px) => Some(Item::Length(px)),
+    Length::Percentage(percent) if percentage => Some(Item::LengthPercentage(PixelsAndPercent {
+      pixels: 0.0,
+      percent,
+      has_explicit_pixels: false,
+      has_explicit_percent: true,
+    })),
+    Length::Calculated(ref value) if percentage => Some(match value.pixels_and_percent() {
+      Some(value) => Item::LengthPercentage(value),
+      None => Item::Specified(computed.to_css_string()),
     }),
     _ => None,
   }
@@ -564,16 +555,15 @@ impl Item {
 
     Some(match (self, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(mix(*from, *to)),
-      (
-        Self::LengthPercentage { px, percent },
-        Self::LengthPercentage {
-          px: to_px,
-          percent: to_percent,
-        },
-      ) => Self::LengthPercentage {
-        px: mix(*px, *to_px),
-        percent: mix(*percent, *to_percent),
-      },
+      // Blink's `CalculationValue::Blend` of px and a percentage.
+      (Self::LengthPercentage(from), Self::LengthPercentage(to)) => {
+        Self::LengthPercentage(PixelsAndPercent {
+          pixels: mix(from.pixels, to.pixels),
+          percent: mix(from.percent, to.percent),
+          has_explicit_pixels: from.has_explicit_pixels | to.has_explicit_pixels,
+          has_explicit_percent: from.has_explicit_percent | to.has_explicit_percent,
+        })
+      }
       (Self::Number(from), Self::Number(to)) => Self::Number(mix(*from, *to)),
       (Self::Integer(from), Self::Integer(to)) => Self::Integer(round_integer(mix(*from, *to))),
       (Self::Percentage(from), Self::Percentage(to)) => Self::Percentage(mix(*from, *to)),
@@ -605,16 +595,22 @@ impl ToCss for Item {
       value.to_css(dest)?;
       dest.write_str(unit)
     };
+    // Blink's `CSSPrimitiveValue::CreateFromLength`.
+    let length = |dest: &mut W, value: f32, unit: &str| {
+      write!(dest, "{}", NumericLiteral::new(f64::from(value), unit))
+    };
 
     match self {
-      Self::Length(px) => number(dest, *px, "px"),
-      Self::LengthPercentage { px, percent } if *percent == 0.0 => number(dest, *px, "px"),
-      Self::LengthPercentage { px, percent } if *px == 0.0 => number(dest, *percent, "%"),
-      Self::LengthPercentage { px, percent } => {
-        dest.write_str("calc(")?;
-        number(dest, *percent, "%")?;
-        dest.write_str(if *px < 0.0 { " - " } else { " + " })?;
-        number(dest, px.abs(), "px)")
+      Self::Length(px) => length(dest, *px, "px"),
+      Self::LengthPercentage(value) if !value.has_explicit_percent => {
+        length(dest, value.pixels, "px")
+      }
+      // A calculation without px writes its percentage alone.
+      Self::LengthPercentage(value) if !value.has_explicit_pixels || value.pixels == 0.0 => {
+        length(dest, value.percent, "%")
+      }
+      Self::LengthPercentage(value) => {
+        write_calculation(&CalculationNode::PixelsAndPercent(*value), dest)
       }
       Self::Number(value) | Self::Integer(value) => number(dest, *value, ""),
       Self::Percentage(value) => number(dest, *value, "%"),

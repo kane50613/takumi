@@ -72,7 +72,7 @@ impl_css_enum!(
 );
 
 /// Supported size keywords for radial gradients
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub enum RadialSize {
   /// The gradient end stops at the nearest side from the center
@@ -149,8 +149,8 @@ impl RadialGradient {
     sizing: &SizingContext,
     current_color: AbsoluteColor,
   ) -> RadialGradientGeometry {
-    let cx = Length::from(self.center.0.x).to_px(sizing, width);
-    let cy = Length::from(self.center.0.y).to_px(sizing, height);
+    let cx = Length::from(self.center.0.x.clone()).to_px(sizing, width);
+    let cy = Length::from(self.center.0.y.clone()).to_px(sizing, height);
     let dx_left = cx.abs();
     let dx_right = (width - cx).abs();
     let dy_top = cy.abs();
@@ -162,7 +162,7 @@ impl RadialGradient {
       (dx_right, dy_bottom),
     ]
     .map(|(dx, dy)| (dx * dx + dy * dy).sqrt());
-    let (radius_x, radius_y) = match (self.shape, self.size) {
+    let (radius_x, radius_y) = match (self.shape, &self.size) {
       (shape, RadialSize::Explicit { radius_x, radius_y }) => {
         let radius_x = radius_x.to_px(sizing, width).max(0.0);
         let radius_y = radius_y.to_px(sizing, height).max(0.0);
@@ -265,7 +265,7 @@ impl<'i> FromCss<'i> for RadialGradient {
         if let Ok(radius_x) = input.try_parse(|input| Length::from_css_in(input, mode)) {
           let radius_y = input
             .try_parse(|input| Length::from_css_in(input, mode))
-            .unwrap_or(radius_x);
+            .unwrap_or_else(|_| radius_x.clone());
           size = RadialSize::Explicit { radius_x, radius_y };
           continue;
         }

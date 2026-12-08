@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, Overflow,
-  ParseMode, ParseResult, SizingContext, ToCss,
+  AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, NonNegative,
+  Overflow, ParseMode, ParseResult, SizingContext, ToCss,
 };
 use cssparser::Parser;
 
@@ -36,11 +36,11 @@ impl<'i, T: Clone + FromCss<'i>> FromCss<'i> for SpacePair<T> {
   const VALID_TOKENS: &'static [&'static str] = T::VALID_TOKENS;
 }
 
-impl<T: Copy> SpacePair<T> {
+impl<T: Clone> SpacePair<T> {
   /// Create a new [`SpacePair`] from a single value.
   #[inline]
-  pub const fn from_single(value: T) -> Self {
-    Self::from_pair(value, value)
+  pub fn from_single(value: T) -> Self {
+    Self::from_pair(value.clone(), value)
   }
 }
 
@@ -106,6 +106,20 @@ impl<T: ToCss> ToCss for SpacePair<T> {
     self.x.to_css(dest)?;
     dest.write_str(" ")?;
     self.y.to_css(dest)
+  }
+}
+
+impl<T: NonNegative> NonNegative for SpacePair<T> {
+  fn non_negative(self) -> Option<Self> {
+    Some(Self::from_pair(
+      self.x.non_negative()?,
+      self.y.non_negative()?,
+    ))
+  }
+
+  fn clamp_interpolated(&mut self) {
+    self.x.clamp_interpolated();
+    self.y.clamp_interpolated();
   }
 }
 

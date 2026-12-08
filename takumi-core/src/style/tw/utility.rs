@@ -369,7 +369,7 @@ macro_rules! rounded {
     value!(TwRounded, |rounded, builder| {
       let radius = SpacePair::from_single(rounded.0);
 
-      $(builder.push(StyleDeclaration::$corner(radius));)+
+      $(builder.push(StyleDeclaration::$corner(radius.clone()));)+
     })
   };
 }
@@ -493,7 +493,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   ]),
   "font-stretch" => Utility::functional(&[value!(FontStretch: font_stretch)]),
   "gap" => Utility::functional(&[value!(Length, |gap, builder| {
-    builder.push(StyleDeclaration::row_gap(gap.into()));
+    builder.push(StyleDeclaration::row_gap(gap.clone().into()));
     builder.push(StyleDeclaration::column_gap(gap.into()));
   })])
   .theme(&[(Namespace::Spacing, &[LonghandId::ColumnGap, LonghandId::RowGap])]),
@@ -787,9 +787,9 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   .bare(|builder| {
     let radius = SpacePair::from_single(Length::Rem(0.25));
 
-    builder.push(StyleDeclaration::border_top_left_radius(radius));
-    builder.push(StyleDeclaration::border_top_right_radius(radius));
-    builder.push(StyleDeclaration::border_bottom_right_radius(radius));
+    builder.push(StyleDeclaration::border_top_left_radius(radius.clone()));
+    builder.push(StyleDeclaration::border_top_right_radius(radius.clone()));
+    builder.push(StyleDeclaration::border_bottom_right_radius(radius.clone()));
     builder.push(StyleDeclaration::border_bottom_left_radius(radius));
   })
   .theme(&[(
@@ -1051,7 +1051,7 @@ fn text_shadow_preset(
 fn blur_css(blur: &TwBlur) -> String {
   match blur.token {
     Some(token) => format!("blur(var(--blur-{token}, {}))", blur.radius.to_css_string()),
-    None => Filter::Blur(blur.radius).to_css_string(),
+    None => Filter::Blur(blur.radius.clone()).to_css_string(),
   }
 }
 

@@ -98,7 +98,7 @@ const ALPHA_CHANNEL: usize = 3;
 
 /// A channel of a colour function as written, Blink's `ColorFunctionParser::ChannelType` with its
 /// value.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ColorChannel {
   /// `none`.
   None,
@@ -172,7 +172,7 @@ impl ColorChannel {
 
   /// Blink's `ChannelIsResolvable`: whether an absolute colour resolves the channel while it
   /// parses, which a math function does only alone and in a legacy space.
-  fn is_resolvable(self, space: ColorSpace) -> bool {
+  fn is_resolvable(&self, space: ColorSpace) -> bool {
     match self {
       Self::Math(expr, _) => expr.is_literal() && space.is_legacy(),
       _ => true,
@@ -181,15 +181,17 @@ impl ColorChannel {
 
   /// Blink's `ResolveColorChannelForNumericLiteral`: the channel at `index` in `space` of an
   /// absolute colour that resolves while it parses.
-  fn literal_value(self, space: ColorSpace, index: usize) -> Option<f64> {
+  fn literal_value(&self, space: ColorSpace, index: usize) -> Option<f64> {
     let percentage = |percent: f64| clamp_double(percent) / 100.0 * percentage_base(space, index);
 
-    match self {
+    match *self {
       Self::None | Self::Keyword(_) => None,
       Self::Number(value) | Self::Angle(value) => Some(value),
       Self::Percentage(percent) => Some(percentage(percent)),
-      Self::Math(expr, ColorMathKind::Percent) => Some(percentage(expr.compute_color_argument())),
-      Self::Math(expr, _) => Some(expr.compute_color_argument()),
+      Self::Math(ref expr, ColorMathKind::Percent) => {
+        Some(percentage(expr.compute_color_argument()))
+      }
+      Self::Math(ref expr, _) => Some(expr.compute_color_argument()),
     }
   }
 
@@ -212,20 +214,22 @@ impl ColorChannel {
   /// `ResolveColorChannel` of Blink's `CSSUnresolvedColorValue`: the channel at `index` in `space`
   /// of an absolute colour that resolves once computed, where a math function's NaN becomes 0
   /// and a number's or percentage's infinity the largest double.
-  fn computed_value(self, space: ColorSpace, index: usize) -> Option<f64> {
+  fn computed_value(&self, space: ColorSpace, index: usize) -> Option<f64> {
     let base = percentage_base(space, index);
 
-    match self {
+    match *self {
       Self::None | Self::Keyword(_) => None,
       Self::Number(value) | Self::Angle(value) => Some(value),
       Self::Percentage(percent) => Some(percent / 100.0 * base),
-      Self::Math(expr, ColorMathKind::Number) => Some(clamp_double(expr.compute_color_argument())),
-      Self::Math(expr, ColorMathKind::Angle) => {
+      Self::Math(ref expr, ColorMathKind::Number) => {
+        Some(clamp_double(expr.compute_color_argument()))
+      }
+      Self::Math(ref expr, ColorMathKind::Angle) => {
         let degrees = expr.compute_color_argument();
 
         Some(if degrees.is_nan() { 0.0 } else { degrees })
       }
-      Self::Math(expr, ColorMathKind::Percent) => {
+      Self::Math(ref expr, ColorMathKind::Percent) => {
         Some(clamp_double(clamp_double(expr.compute_color_argument()) / 100.0) * base)
       }
     }
@@ -257,7 +261,7 @@ impl ColorChannel {
   }
 
   /// Whether the channel is a number, as Blink's `ChannelType::kNumber` of a non-relative colour.
-  fn is_number(self) -> bool {
+  fn is_number(&self) -> bool {
     matches!(
       self,
       Self::Number(_) | Self::Math(_, ColorMathKind::Number | ColorMathKind::Angle)
@@ -265,18 +269,18 @@ impl ColorChannel {
   }
 
   /// Whether the channel is a percentage, as Blink's `ChannelType::kPercentage`.
-  fn is_percentage(self) -> bool {
+  fn is_percentage(&self) -> bool {
     matches!(
       self,
       Self::Percentage(_) | Self::Math(_, ColorMathKind::Percent)
     )
   }
 
-  fn to_css<W: fmt::Write>(self, dest: &mut W, space: ColorSpace) -> fmt::Result {
-    match self {
+  fn to_css<W: fmt::Write>(&self, dest: &mut W, space: ColorSpace) -> fmt::Result {
+    match *self {
       Self::None => dest.write_str("none"),
       Self::Keyword(keyword) => dest.write_str(channel_keywords(space)[keyword]),
-      Self::Math(expr, _) => expr.to_css(dest),
+      Self::Math(ref expr, _) => expr.to_css(dest),
       Self::Number(value) => write!(dest, "{}", NumericLiteral::new(value, "")),
       Self::Percentage(value) => write!(dest, "{}", NumericLiteral::new(value, "%")),
       Self::Angle(value) => write!(dest, "{}", NumericLiteral::new(value, "deg")),
@@ -397,7 +401,7 @@ pub(crate) fn parse_color_function<'i>(
     space_from_function_name(name).ok_or_else(|| input.new_error_for_next_token())?
   };
   let relative = origin.is_some();
-  let mut channels = [ColorChannel::None; 3];
+  let mut channels = [const { ColorChannel::None }; 3];
   let mut separator_is_comma = [false; 2];
 
   for (index, channel) in channels.iter_mut().enumerate() {
@@ -432,7 +436,7 @@ pub(crate) fn parse_color_function<'i>(
   input.expect_exhausted()?;
 
   if is_legacy_syntax {
-    validate_legacy_channels(input, space, channels, alpha)?;
+    validate_legacy_channels(input, space, &channels, alpha.as_ref())?;
   }
 
   if let Some(origin_color) = origin {
@@ -451,7 +455,9 @@ pub(crate) fn parse_color_function<'i>(
 
   if !resolvable {
     return Ok(ColorInput::Value(resolve_unresolved(
-      space, channels, alpha,
+      space,
+      &channels,
+      alpha.as_ref(),
     )));
   }
 
@@ -481,8 +487,8 @@ pub(crate) fn parse_color_function<'i>(
 /// apply.
 fn resolve_unresolved(
   space: ColorSpace,
-  channels: [ColorChannel; 3],
-  alpha: Option<ColorChannel>,
+  channels: &[ColorChannel; 3],
+  alpha: Option<&ColorChannel>,
 ) -> AbsoluteColor {
   let mut resolved = from_fn(|index| channels[index].computed_value(space, index));
   let mut resolved_alpha = match alpha {
@@ -506,14 +512,14 @@ fn resolve_unresolved(
 fn validate_legacy_channels<'i>(
   input: &mut Parser<'i>,
   space: ColorSpace,
-  channels: [ColorChannel; 3],
-  alpha: Option<ColorChannel>,
+  channels: &[ColorChannel; 3],
+  alpha: Option<&ColorChannel>,
 ) -> ParseResult<'i, ()> {
-  let has_none = channels.contains(&ColorChannel::None) || alpha == Some(ColorChannel::None);
+  let has_none = channels.contains(&ColorChannel::None) || alpha == Some(&ColorChannel::None);
   let valid = !has_none
     && if space == ColorSpace::SrgbLegacy {
-      channels.iter().all(|channel| channel.is_number())
-        || channels.iter().all(|channel| channel.is_percentage())
+      channels.iter().all(ColorChannel::is_number)
+        || channels.iter().all(ColorChannel::is_percentage)
     } else {
       channels[1..].iter().all(|channel| !channel.is_number())
     };
@@ -569,9 +575,14 @@ impl RelativeColorValue {
       }
     }
 
-    let mut channels = from_fn(|index| self.channels[index].relative_value(keywords, space, index));
+    let mut channels = from_fn(|index| {
+      self.channels[index]
+        .clone()
+        .relative_value(keywords, space, index)
+    });
     let mut alpha = self
       .alpha
+      .clone()
       .unwrap_or(ColorChannel::Keyword(ALPHA_CHANNEL))
       .relative_value(keywords, space, ALPHA_CHANNEL);
 
@@ -599,12 +610,12 @@ impl ToCss for RelativeColorValue {
       write!(dest, " {}", space.name())?;
     }
 
-    for channel in self.channels {
+    for channel in self.channels.clone() {
       dest.write_char(' ')?;
       channel.to_css(dest, space)?;
     }
 
-    if let Some(alpha) = self.alpha {
+    if let Some(alpha) = &self.alpha {
       dest.write_str(" / ")?;
       alpha.to_css(dest, space)?;
     }

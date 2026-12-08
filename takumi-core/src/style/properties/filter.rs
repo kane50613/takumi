@@ -466,7 +466,7 @@ impl<'i> FromCss<'i> for Filter {
 
         input.reset(&start);
         // Blink's `ConsumeFilterFunction` parses the radius in `kHTMLStandardMode` in any mode.
-        Length::from_css(input).map(Filter::Blur)
+        Length::from_css_non_negative(input, ParseMode::Css).map(Filter::Blur)
       }),
       "drop-shadow" => parse_nested_block(parser, |input| TextShadow::from_css_in(input, mode).map(Filter::DropShadow)),
       _ => Err(unexpected_token!(token)),
