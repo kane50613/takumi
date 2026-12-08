@@ -39,7 +39,7 @@ pub(crate) struct FontFaceRule {
 }
 
 /// A source a face loads from: Blink's `RemoteFontFaceSource` or `LocalFontFaceSource`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub(crate) enum FontFaceSrc {
   Url(Arc<str>),
   /// A full font name or PostScript name.

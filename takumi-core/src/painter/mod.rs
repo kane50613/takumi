@@ -482,9 +482,11 @@ impl<'c> BoxPainter<'c> {
       .background_color
       .resolve(self.context.current_color);
 
-    if color.0[3] == 0 {
+    if color.is_fully_transparent() {
       return;
     }
+
+    let color = color.to_rgba8();
     let clip = self.background_clip();
     let size = self.snapped.size();
     let Some(shape) = clip.shape(size) else {
@@ -566,12 +568,11 @@ impl<'c> BoxPainter<'c> {
   pub fn paints_decorations(&self) -> bool {
     let style = &self.context.style;
     let current_color = self.context.current_color;
-    let background = style
+    let background = !style
       .background_data
       .background_color
       .resolve(current_color)
-      .0[3]
-      != 0
+      .is_fully_transparent()
       || style
         .background_data
         .background_image
@@ -583,7 +584,11 @@ impl<'c> BoxPainter<'c> {
       || self.border.has_visible_sides()
       || !shadows.inset.is_empty()
       || !shadows.outer.is_empty()
-      || (style.misc3_data.outline_color.resolve(current_color).0[3] != 0
+      || (!style
+        .misc3_data
+        .outline_color
+        .resolve(current_color)
+        .is_fully_transparent()
         && self.outline().is_some())
   }
 }

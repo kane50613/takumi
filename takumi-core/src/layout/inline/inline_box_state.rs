@@ -1196,9 +1196,9 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
     }
 
     let box_state = &self.stack[index];
-    let vertical_align = box_state.style.style.base_data.vertical_align;
+    let vertical_align = &box_state.style.style.base_data.vertical_align;
 
-    if vertical_align == VerticalAlign::default() {
+    if *vertical_align == VerticalAlign::default() {
       return PositionPending::NotPending;
     }
 
@@ -1271,7 +1271,7 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
           fragment_start: box_state.fragment_start,
           fragment_end,
           metrics: box_state.metrics,
-          vertical_align: keyword,
+          vertical_align: *keyword,
         };
 
         self.stack[ancestor_index].pending_descendants.push(pending);
@@ -1284,7 +1284,7 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
           fragment_start: box_state.fragment_start,
           fragment_end,
           metrics: box_state.metrics,
-          vertical_align: keyword,
+          vertical_align: *keyword,
         };
 
         self.stack[index - 1].pending_descendants.push(pending);

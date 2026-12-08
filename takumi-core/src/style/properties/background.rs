@@ -154,7 +154,7 @@ mod tests {
     assert_eq!(
       Background::from_css_str("red"),
       Ok(Background {
-        color: Some(ColorInput::Value(Color([255, 0, 0, 255]))),
+        color: Some(ColorInput::named("red")),
         ..Default::default()
       })
     );
@@ -166,7 +166,7 @@ mod tests {
     assert_eq!(
       Background::from_css_str("red border-box"),
       Ok(Background {
-        color: Some(ColorInput::Value(Color([255, 0, 0, 255]))),
+        color: Some(ColorInput::named("red")),
         clip: BackgroundClip::BorderBox,
         origin: BackgroundOrigin::BorderBox,
         ..Default::default()
@@ -276,7 +276,7 @@ mod tests {
                     hint: Some(StopPosition(Length::Percentage(0.0))),
                   },
                   GradientStop::ColorHint {
-                    color: Color::transparent().into(),
+                    color: ColorInput::named("transparent"),
                     hint: Some(StopPosition(Length::Percentage(40.0))),
                   },
                 ])
@@ -298,7 +298,7 @@ mod tests {
                     hint: Some(StopPosition(Length::Percentage(0.0))),
                   },
                   GradientStop::ColorHint {
-                    color: Color::transparent().into(),
+                    color: ColorInput::named("transparent"),
                     hint: Some(StopPosition(Length::Percentage(40.0))),
                   },
                 ])

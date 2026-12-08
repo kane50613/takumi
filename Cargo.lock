@@ -321,12 +321,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
-name = "color"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ec7c5eb7a16992b1904d76c517d170ab353b0e0b3d5a0c81a8a0cd1037893cf"
-
-[[package]]
 name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -786,11 +780,10 @@ dependencies = [
 [[package]]
 name = "harfrust"
 version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=2df37271183350a1ff5d705ab072a55854b4b0dc#2df37271183350a1ff5d705ab072a55854b4b0dc"
+source = "git+https://github.com/kane50613/harfrust?rev=2fe992d09210be7db9b46c689dc874deb14e92e2#2fe992d09210be7db9b46c689dc874deb14e92e2"
 dependencies = [
  "bitflags",
  "bytemuck",
- "icu_properties",
  "read-fonts",
  "smallvec",
 ]
@@ -1882,7 +1875,6 @@ dependencies = [
  "bitflags",
  "brotli-decompressor",
  "bytemuck",
- "color",
  "cssparser",
  "data-url",
  "fdeflate",
@@ -1996,7 +1988,6 @@ name = "takumi-raster"
 version = "0.9.1"
 dependencies = [
  "bytemuck",
- "color",
  "gif",
  "image-webp",
  "jpeg-encoder",

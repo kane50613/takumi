@@ -54,20 +54,22 @@ impl SvgLayout<'_> {
     let (content, actual_size) = self.cached_image_content(styled.index)?;
     let style = styled.style();
     let geometry = &style.svg_geometry_data;
-    let x = self.px(styled, scope, geometry.x, LengthAxis::X);
-    let y = self.px(styled, scope, geometry.y, LengthAxis::Y);
+    let x = self.px(styled, scope, &geometry.x, LengthAxis::X);
+    let y = self.px(styled, scope, &geometry.y, LengthAxis::Y);
     let specified = |size: SizeValue| match size {
       SizeValue::Length(length) if !matches!(length, Length::Auto) => Some(length),
       _ => None,
     };
-    let specified_width = specified(style.box_data.width);
-    let specified_height = specified(style.box_data.height);
-    let mut width = specified_width.map_or(actual_size.width, |length| {
-      self.px(styled, scope, length, LengthAxis::X)
+    let specified_width = specified(style.box_data.width.clone());
+    let specified_height = specified(style.box_data.height.clone());
+    let mut width = specified_width.clone().map_or(actual_size.width, |length| {
+      self.px(styled, scope, &length, LengthAxis::X)
     });
-    let mut height = specified_height.map_or(actual_size.height, |length| {
-      self.px(styled, scope, length, LengthAxis::Y)
-    });
+    let mut height = specified_height
+      .clone()
+      .map_or(actual_size.height, |length| {
+        self.px(styled, scope, &length, LengthAxis::Y)
+      });
 
     match (specified_width.is_some(), specified_height.is_some()) {
       // Only the width is given, so the height follows the ratio of the image.

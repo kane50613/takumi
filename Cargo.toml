@@ -24,7 +24,6 @@ base64 = "0.23"
 bitflags = "2.13"
 bumpalo = "3.20"
 bytemuck = "1.25"
-color = "0.3"
 criterion = "0.8"
 cssparser = "0.38"
 data-url = "0.3"
@@ -135,7 +134,7 @@ features = ["derive"]
 [workspace.dependencies.harfrust]
 version = "0.14"
 default-features = false
-features = ["std", "icu_properties"]
+features = ["std"]
 
 [workspace.dependencies.skrifa]
 version = "0.48"
@@ -264,6 +263,7 @@ opt-level = "s"
 [profile.release.package.takumi-pdf]
 opt-level = "s"
 [profile.release.package.takumi-pdf-wasm]
+strip = "debuginfo"
 opt-level = "z"
 [profile.release.package.takumi-paint-wasm]
 opt-level = "z"
@@ -297,7 +297,5 @@ read-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc8
 font-types = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
 write-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
-# and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi. Its
-# `icu_properties` feature reads script, combining class, and mirroring from the ICU4X data
-# takumi already links instead of a second packed copy.
-harfrust = { git = "https://github.com/kane50613/harfrust", rev = "2df37271183350a1ff5d705ab072a55854b4b0dc" }
+# and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
+harfrust = { git = "https://github.com/kane50613/harfrust", rev = "2fe992d09210be7db9b46c689dc874deb14e92e2" }

@@ -623,6 +623,21 @@ fn tw_boxes_share_styles_only_when_their_classes_agree() {
   assert_eq!(widths, [10.0, 20.0, 10.0, 40.0]);
 }
 
+/// A registered value computes once, so an `<integer>` a math function computes to `3e+06`, which
+/// the syntax would not parse again, keeps its value beside a `var()` reference.
+#[test]
+fn a_computed_integer_survives_a_var_reference_beside_it() {
+  let result = measure_with_css(
+    block("box"),
+    r#"
+      @property --a { syntax: "<integer>"; inherits: false; initial-value: 7; }
+      .box { --a: calc(3000000); --c: var(--a); width: calc(var(--a) * 1px / 100000); }
+    "#,
+  );
+
+  assert_eq!(result.width, 30.0);
+}
+
 /// A CSS-wide keyword on a custom property resolves in the cascade instead of becoming its value:
 /// `inherit` takes the parent's, `initial` the registered initial value or none, and `unset`
 /// either one as the property inherits.

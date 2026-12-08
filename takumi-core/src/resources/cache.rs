@@ -13,9 +13,11 @@ use std::{
   thread::available_parallelism,
 };
 
+#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+use quick_cache::sync::GuardResult;
 use quick_cache::{
   DefaultHashBuilder, Lifecycle, OptionsBuilder, Weighter,
-  sync::{Cache as Store, DefaultLifecycle, GuardResult},
+  sync::{Cache as Store, DefaultLifecycle},
 };
 use typed_builder::TypedBuilder;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_64};
@@ -564,27 +566,38 @@ impl<V: Kept> KindStore<V> {
       return compute().map(|weighed| weighed.value);
     }
 
-    let found = self.pool.store.get_value_or_guard(&V::pool_key(key), None);
+    let pool_key = V::pool_key(key);
+    // A wasm module without threads has no concurrent miss to wait on, so it skips quick_cache's
+    // placeholder and the thread parking that comes with it.
+    #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+    let found = self.pool.store.get(&pool_key).ok_or(pool_key);
+    #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+    let found = match self.pool.store.get_value_or_guard(&pool_key, None) {
+      GuardResult::Value(entry) => Ok(entry),
+      GuardResult::Guard(guard) => Err(guard),
+      // `None` timeout never times out.
+      GuardResult::Timeout => return compute().map(|weighed| weighed.value),
+    };
 
-    self
-      .counts()
-      .looked_up(matches!(found, GuardResult::Value(_)));
+    self.counts().looked_up(found.is_ok());
 
     match found {
-      GuardResult::Value(entry) => match V::from_entry(entry.value) {
+      Ok(entry) => match V::from_entry(entry.value) {
         Some(value) => Ok(value),
         None => compute().map(|weighed| weighed.value),
       },
-      GuardResult::Guard(guard) => {
+      Err(slot) => {
         let weighed = compute()?;
         let value = weighed.value.clone();
-        let _ = guard.insert(weighed.into_entry());
+
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        self.pool.store.insert(slot, weighed.into_entry());
+        #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+        let _ = slot.insert(weighed.into_entry());
 
         self.pool.kept_one();
         Ok(value)
       }
-      // `None` timeout never times out.
-      GuardResult::Timeout => compute().map(|weighed| weighed.value),
     }
   }
 }
