@@ -1,6 +1,6 @@
 //! Backend-agnostic decoded-image storage.
 
-use std::array;
+use std::{array, sync::OnceLock};
 
 #[cfg(feature = "png")]
 use png::{BitDepth, ColorType, Compression, Encoder, Filter};
@@ -13,6 +13,8 @@ pub struct ImageBuffer {
   data: Vec<u8>,
   width: u32,
   height: u32,
+  /// [`Self::is_opaque`], found once, as a decoder records whether a frame has alpha.
+  opaque: OnceLock<bool>,
 }
 
 impl ImageBuffer {
@@ -22,6 +24,7 @@ impl ImageBuffer {
       data,
       width,
       height,
+      opaque: OnceLock::new(),
     })
   }
 
@@ -32,6 +35,7 @@ impl ImageBuffer {
       data: Vec::new(),
       width: 0,
       height: 0,
+      opaque: OnceLock::new(),
     }
   }
 
@@ -42,6 +46,7 @@ impl ImageBuffer {
       data: vec![0; 4],
       width: 1,
       height: 1,
+      opaque: OnceLock::new(),
     }
   }
 
@@ -52,6 +57,7 @@ impl ImageBuffer {
       data: vec![0; rgba_len(width, height)?],
       width,
       height,
+      opaque: OnceLock::new(),
     })
   }
 
@@ -79,8 +85,14 @@ impl ImageBuffer {
     &self.data
   }
 
+  /// Whether every pixel is opaque, as Blink's decoders leave a frame without alpha.
+  pub fn is_opaque(&self) -> bool {
+    *self.opaque.get_or_init(|| has_opaque_alpha(&self.data))
+  }
+
   /// Mutable access to the premultiplied RGBA bytes.
   pub fn data_mut(&mut self) -> &mut [u8] {
+    self.opaque = OnceLock::new();
     &mut self.data
   }
 
