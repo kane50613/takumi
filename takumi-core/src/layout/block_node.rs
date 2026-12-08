@@ -5,8 +5,6 @@
 
 use std::{mem::take, rc::Rc};
 
-use smallvec::SmallVec;
-
 use crate::{
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Size},
   layout::{
@@ -32,7 +30,7 @@ use crate::{
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
     table::TableLayoutAlgorithm,
     text_control::TextControlBox,
-    tree::{BoxFragment, LayoutTree, NodeOrigin},
+    tree::{BoxFragment, LayoutTree, NodeOrigin, push_tight},
   },
   layout_unit::LayoutUnit,
   style::{ContainerType, Display, JustifyContent},
@@ -65,9 +63,9 @@ pub(crate) struct LayoutCache {
 struct CacheEntries {
   /// Blink's `layout_results_`: the last layout of each fragment, with the break token it resumed
   /// at, from fragment `released` on.
-  layouts: SmallVec<[(ConstraintSpace, ChildBreakToken, Rc<LayoutResult>); 1]>,
-  measures: SmallVec<[(ConstraintSpace, Rc<LayoutResult>); 2]>,
-  min_max_sizes: SmallVec<[((MinMaxKey, SizeType), MinMaxSizesResult); 2]>,
+  layouts: Vec<(ConstraintSpace, ChildBreakToken, Rc<LayoutResult>)>,
+  measures: Vec<(ConstraintSpace, Rc<LayoutResult>)>,
+  min_max_sizes: Vec<((MinMaxKey, SizeType), MinMaxSizesResult)>,
 }
 
 /// What a box's intrinsic inline sizes depend on in the space it is sized in.
@@ -145,7 +143,10 @@ impl LayoutCache {
       // The later fragments resumed from an earlier layout of this one, and lay out anew.
       layouts.truncate(slot);
       if layouts.len() == slot {
-        layouts.push((space.clone(), input.child_break_token(), Rc::clone(result)));
+        push_tight(
+          layouts,
+          (space.clone(), input.child_break_token(), Rc::clone(result)),
+        );
       }
       return;
     }
@@ -158,33 +159,29 @@ impl LayoutCache {
     if measures.len() == Self::MEASURES {
       measures.remove(0);
     }
-    measures.push((space.clone(), Rc::clone(result)));
+    push_tight(measures, (space.clone(), Rc::clone(result)));
   }
 
-  fn measures_len(&self) -> usize {
+  /// The measures kept from a space that differs from `space` only in its sizes, the latest first.
+  fn measures_sized_apart(
+    &self,
+    space: &ConstraintSpace,
+  ) -> Vec<(ConstraintSpace, Rc<LayoutResult>)> {
     self
       .entries
       .as_deref()
-      .map_or(0, |entries| entries.measures.len())
-  }
-
-  fn measure_sized_apart_at(
-    &self,
-    index: usize,
-    space: &ConstraintSpace,
-  ) -> Option<(ConstraintSpace, Rc<LayoutResult>)> {
-    let (cached, result) = self.entries.as_deref()?.measures.get(index)?;
-    cached
-      .differs_only_in_size(space)
-      .then(|| (cached.clone(), Rc::clone(result)))
+      .into_iter()
+      .flat_map(|entries| entries.measures.iter().rev())
+      .filter(|(cached, _)| cached.differs_only_in_size(space))
+      .cloned()
+      .collect()
   }
 
   fn store_min_max_sizes(&mut self, key: (MinMaxKey, SizeType), sizes: MinMaxSizesResult) {
-    self
-      .entries
-      .get_or_insert_default()
-      .min_max_sizes
-      .push((key, sizes));
+    push_tight(
+      &mut self.entries.get_or_insert_default().min_max_sizes,
+      (key, sizes),
+    );
   }
 
   fn min_max_sizes(&self, key: &(MinMaxKey, SizeType)) -> Option<MinMaxSizesResult> {
@@ -270,8 +267,8 @@ impl LayoutCache {
     if entries.layouts.is_empty() {
       self.entries = None;
     } else {
-      entries.measures = SmallVec::new();
-      entries.min_max_sizes = SmallVec::new();
+      entries.measures = Vec::new();
+      entries.min_max_sizes = Vec::new();
     }
   }
 
@@ -406,24 +403,16 @@ impl<'r> LayoutTree<'r> {
       return None;
     }
 
-    let count = self.node_state(node).cache.measures_len();
-    if count == 0 {
-      return None;
-    }
-
     let measure_space = ConstraintSpace {
       cache_slot: CacheSlot::Measure,
       ..space.clone()
     };
+    let measures = self
+      .node_state(node)
+      .cache
+      .measures_sized_apart(&measure_space);
 
-    for index in (0..count).rev() {
-      let Some((cached, result)) = self
-        .node_state(node)
-        .cache
-        .measure_sized_apart_at(index, &measure_space)
-      else {
-        continue;
-      };
+    for (cached, result) in measures {
       if self.size_matches(node, &cached, &result, &measure_space) {
         return Some(result);
       }
@@ -507,8 +496,7 @@ impl<'r> LayoutTree<'r> {
     }
 
     let has_descendant_that_depends_on_percentage_block_size =
-      self.has_descendant_that_depends_on_percentage_block_size(node);
-    let render_node = self.render_node(node);
+      render_node.has_descendant_that_depends_on_percentage_block_size();
     let was_initial_block_size_indefinite = cached_resolver
       .initial_block_size_for_fragment(None, Some(result.size.inline_size))
       .is_none();

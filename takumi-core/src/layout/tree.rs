@@ -1002,6 +1002,7 @@ impl LayoutTree<'_> {
       }
       state.cache.release_measures();
       self.inline_node_data.get_mut().remove(&index);
+      self.render_nodes[index].item_shapes.clear();
     }
   }
 
@@ -1060,7 +1061,6 @@ impl LayoutTree<'_> {
           .inline_node_data
           .borrow_mut()
           .remove(&usize::from(node));
-        self.render_nodes[usize::from(node)].item_shapes.clear();
         self.tables.remove(&usize::from(node));
         self.table_columns.remove(&usize::from(node));
         self.repeated_roots.remove(&node);
@@ -1234,14 +1234,7 @@ impl<'r> LayoutTree<'r> {
         .entry(index)
         .or_insert_with(|| {
           #[cfg(feature = "fragmentation")]
-          {
-            self.note_measured(index);
-            Rc::new(
-              InlineNode::new(self.render_nodes[index])
-                .prepare_layout_with(self.releases.is_some()),
-            )
-          }
-          #[cfg(not(feature = "fragmentation"))]
+          self.note_measured(index);
           Rc::new(InlineNode::new(self.render_nodes[index]).prepare_layout())
         }),
     )
@@ -1288,63 +1281,10 @@ impl<'r> LayoutTree<'r> {
       box_children: Vec<OrderedChild>,
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-    struct LayoutStyleKey {
-      style_ptr: usize,
-      viewport_w: Option<u32>,
-      viewport_h: Option<u32>,
-      dpr_bits: u32,
-      vp_font_bits: u32,
-      font_size_bits: u32,
-      root_font_size_bits: Option<u32>,
-      line_height_bits: u32,
-      root_line_height_bits: Option<u32>,
-      ch_bits: u32,
-      ex_bits: u32,
-      container_w_bits: Option<u32>,
-      container_h_bits: Option<u32>,
-      flags: u8,
-    }
-
-    impl LayoutStyleKey {
-      fn of(render_node: &RenderNode) -> Option<Self> {
-        let sizing = &render_node.context.sizing;
-        if render_node.layout_style_override.is_some()
-          || sizing.font_read.is_some()
-          || sizing.current_color_read.is_some()
-        {
-          return None;
-        }
-        let flags = u8::from(render_node.is_replaced())
-          | (u8::from(render_node.is_flex_or_grid_item) << 1)
-          | (u8::from(matches!(
-            render_node.text_control,
-            Some(TextControlBox::InnerEditor(_))
-          )) << 2);
-        Some(Self {
-          style_ptr: Rc::as_ptr(&render_node.context.style) as usize,
-          viewport_w: sizing.viewport.size.width,
-          viewport_h: sizing.viewport.size.height,
-          dpr_bits: sizing.viewport.device_pixel_ratio.to_bits(),
-          vp_font_bits: sizing.viewport.font_size.to_bits(),
-          font_size_bits: sizing.font_size.to_bits(),
-          root_font_size_bits: sizing.root_font_size.map(f32::to_bits),
-          line_height_bits: sizing.line_height.to_bits(),
-          root_line_height_bits: sizing.root_line_height.map(f32::to_bits),
-          ch_bits: sizing.ch.to_bits(),
-          ex_bits: sizing.ex.to_bits(),
-          container_w_bits: sizing.container_size.width.map(f32::to_bits),
-          container_h_bits: sizing.container_size.height.map(f32::to_bits),
-          flags,
-        })
-      }
-    }
-
     fn push_node_state<'r>(
       nodes: &mut Vec<LayoutNodeState>,
       render_nodes: &mut Vec<&'r RenderNode>,
       recent_styles: &mut RecentStyles<LayoutStyle>,
-      style_cache: &mut FxHashMap<LayoutStyleKey, (Rc<LayoutStyle>, bool)>,
       InlineOutOfFlow {
         path: render_path,
         node: render_node,
@@ -1360,29 +1300,10 @@ impl<'r> LayoutTree<'r> {
       };
       render_nodes.push(render_node);
 
-      let shared_style = if let Some(key) = LayoutStyleKey::of(render_node) {
-        if let Some((cached, read_container)) = style_cache.get(&key) {
-          if *read_container {
-            render_node.context.sizing.container_read.set(true);
-          }
-          Rc::clone(cached)
-        } else {
-          let prev_read = render_node.context.sizing.container_read.replace(false);
-          let layout_style = render_node.layout_box_style(&render_node.context.sizing);
-          let read_container = render_node.context.sizing.container_read.get();
-          if prev_read {
-            render_node.context.sizing.container_read.set(true);
-          }
-          let shared = recent_styles.share(layout_style);
-          style_cache.insert(key, (Rc::clone(&shared), read_container));
-          shared
-        }
-      } else {
-        recent_styles.share(render_node.layout_box_style(&render_node.context.sizing))
-      };
+      let layout_style = render_node.layout_box_style(&render_node.context.sizing);
 
       nodes.push(LayoutNodeState::new(
-        shared_style,
+        recent_styles.share(layout_style),
         is_inline_children,
         ContainingBlockClaims::of(&render_node.context.style),
       ));
@@ -1406,12 +1327,10 @@ impl<'r> LayoutTree<'r> {
       ..
     } = self;
     let mut recent_styles = RecentStyles::default();
-    let mut style_cache = FxHashMap::default();
     let root = push_node_state(
       nodes,
       render_nodes,
       &mut recent_styles,
-      &mut style_cache,
       InlineOutOfFlow {
         path: SmallVec::new(),
         node: render_root,
@@ -1423,13 +1342,7 @@ impl<'r> LayoutTree<'r> {
     while let Some(current) = stack.last_mut() {
       if let Some(child) = current.children.get(current.next_child_index) {
         current.next_child_index += 1;
-        let pending = push_node_state(
-          nodes,
-          render_nodes,
-          &mut recent_styles,
-          &mut style_cache,
-          child,
-        );
+        let pending = push_node_state(nodes, render_nodes, &mut recent_styles, child);
 
         stack.push(pending);
         continue;
@@ -1639,36 +1552,6 @@ impl<'r> LayoutTree<'r> {
       #[cfg(feature = "fragmentation")]
       hoisted_children,
     }
-  }
-
-  /// Blink's `HasDescendantThatDependsOnPercentageBlockSize`, reusing the tree's already-resolved
-  /// `LayoutStyle`s for block/flex/grid children instead of rebuilding them per check.
-  pub(crate) fn has_descendant_that_depends_on_percentage_block_size(&self, node: NodeId) -> bool {
-    if self.node_state(node).is_inline_children {
-      return self
-        .render_node(node)
-        .has_descendant_that_depends_on_percentage_block_size();
-    }
-    self.child_nodes(node).iter().any(|&child_id| {
-      let style = self.layout_style(child_id);
-      if style.is_out_of_flow() {
-        return false;
-      }
-      if style.position == Position::Relative
-        && (style.inset.top.has_percent() || style.inset.bottom.has_percent())
-      {
-        return true;
-      }
-      let child_render = self.render_node(child_id);
-      if child_render.is_inline_span() {
-        return child_render.has_descendant_that_depends_on_percentage_block_size();
-      }
-      style.size.height.may_have_percent_dependence()
-        || style.min_size.height.may_have_percent_dependence()
-        || style.max_size.height.may_have_percent_dependence()
-        || (child_render.origin == NodeOrigin::Anonymous
-          && self.has_descendant_that_depends_on_percentage_block_size(child_id))
-    })
   }
 
   pub(in crate::layout) fn hidden_parts(&self, table: NodeId) -> Option<&HiddenParts> {

@@ -275,16 +275,14 @@ impl AutoPlacementCursor {
         continue;
       }
 
-      let major_span_end_line = self.current_position.major_line + major_span_size;
       for &item in &list.ordered[self.next_placed_item.min(list.ordered.len())..] {
         let upcoming = list.items[item];
-        if upcoming.start.major_line >= major_span_end_line {
-          break;
-        }
+        let major_span_end_line = self.current_position.major_line + major_span_size;
         let minor_span_end_line = next_minor_line + minor_span_size;
 
         if next_minor_line < upcoming.end.minor_line
           && self.current_position.major_line < upcoming.end.major_line
+          && upcoming.start.major_line < major_span_end_line
           && upcoming.start.minor_line < minor_span_end_line
         {
           next_minor_line = upcoming.end.minor_line;

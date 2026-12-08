@@ -195,8 +195,8 @@ impl FlexLayoutAlgorithm<'_, '_> {
     let row_break_between = &mut self.fragmentation.row_break_between;
     let (before, after) = if self.is_column {
       (
-        (line.first_item() == Some(item_index)).then_some(0),
-        (line.last_item() == Some(item_index)).then_some(1),
+        (line.item_indices.first() == Some(&item_index)).then_some(0),
+        (line.item_indices.last() == Some(&item_index)).then_some(1),
       )
     } else {
       (Some(line_index), Some(line_index + 1))

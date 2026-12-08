@@ -11,9 +11,11 @@ mod style;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::BTreeMap, ops::BitOrAssign, sync::Arc};
-
-use rustc_hash::FxHashMap;
+use std::{
+  collections::{BTreeMap, HashMap},
+  ops::BitOrAssign,
+  sync::Arc,
+};
 
 #[cfg(feature = "svg-raster")]
 use self::filter::SvgFilter;
@@ -103,9 +105,9 @@ pub(crate) struct SvgDocument {
   pub(super) elements: Vec<ElementEntry>,
   pub(super) stylesheet: Arc<StyleSheet>,
   /// The element an `id` names for `use`, which takes the first of several.
-  first_ids: FxHashMap<Box<str>, usize>,
+  first_ids: HashMap<Box<str>, usize>,
   /// The element an `id` names for every other reference, which takes the last.
-  pub(super) last_ids: FxHashMap<Box<str>, usize>,
+  pub(super) last_ids: HashMap<Box<str>, usize>,
   pub(super) size: SvgSize,
   /// The size of the canvas, which the extent of the content gives when the root sets none.
   canvas: Size<f32>,
@@ -157,10 +159,8 @@ impl SvgDocument {
       size,
     };
 
-    if layout::takes_content_extent(&document) {
-      document.canvas =
-        layout::SvgLayout::new(&document, SvgHost::BLACK, document.declared_size()).canvas_size();
-    }
+    document.canvas =
+      layout::SvgLayout::new(&document, SvgHost::BLACK, document.declared_size()).canvas_size();
 
     Ok(document)
   }
@@ -282,8 +282,8 @@ impl SvgDocument {
 #[derive(Default)]
 struct TreeBuilder {
   elements: Vec<ElementEntry>,
-  first_ids: FxHashMap<Box<str>, usize>,
-  last_ids: FxHashMap<Box<str>, usize>,
+  first_ids: HashMap<Box<str>, usize>,
+  last_ids: HashMap<Box<str>, usize>,
   names: Names,
 }
 

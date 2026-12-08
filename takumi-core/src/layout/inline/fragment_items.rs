@@ -436,22 +436,6 @@ impl FragmentItems {
     &self.text
   }
 
-  /// Whether every face in these items belongs to a single plain span (`source_span_id == Some(0)`)
-  /// with no inline boxes, backgrounds, layers, outlines, or generated ellipsis/hyphen text.
-  pub(crate) fn is_plain_single_span(&self) -> bool {
-    !self.ellipsized
-      && self.generated_text_start == self.text.len()
-      && !self.text.is_empty()
-      && self.backgrounds.is_empty()
-      && self.inline_boxes.is_empty()
-      && self.layers.is_empty()
-      && self.outline_rects.is_empty()
-      && self
-        .faces
-        .iter()
-        .all(|face| face.brush.source_span_id == Some(0))
-  }
-
   /// Each line box's top and bottom, below the content box's top.
   pub fn line_boxes(&self) -> &[(f32, f32)] {
     &self.line_boxes

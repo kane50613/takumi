@@ -10,8 +10,6 @@ mod fragmentation;
 
 use std::{cell::Cell, mem::take, rc::Rc};
 
-use smallvec::{SmallVec, smallvec};
-
 #[cfg(feature = "fragmentation")]
 pub(crate) use fragmentation::FlexBreakTokenData;
 #[cfg(feature = "fragmentation")]
@@ -314,7 +312,7 @@ pub(crate) struct FlexLayoutAlgorithm<'t, 'r> {
   inline_size: Option<LayoutUnit>,
   child_available_size: AvailableLogicalSize,
   child_percentage_size: AvailableLogicalSize,
-  flex_items: SmallVec<[FlexItem; 8]>,
+  flex_items: Vec<FlexItem>,
   /// The widest min-content contribution of an item, for a column-wrap container's max-content
   /// width.
   largest_min_content_contribution: LayoutUnit,
@@ -329,7 +327,7 @@ pub(crate) struct FlexLayoutAlgorithm<'t, 'r> {
   gap_between_items: LayoutUnit,
   gap_between_lines: LayoutUnit,
   total_block_size: LayoutUnit,
-  children: SmallVec<[PlacedChild; 8]>,
+  children: Vec<PlacedChild>,
   out_of_flow: Vec<OutOfFlowCandidate>,
   first_baseline: Option<LayoutUnit>,
   last_baseline: Option<LayoutUnit>,
@@ -396,7 +394,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       inline_size,
       child_available_size,
       child_percentage_size,
-      flex_items: SmallVec::new(),
+      flex_items: Vec::new(),
       largest_min_content_contribution: LayoutUnit::ZERO,
       is_webkit_box,
       is_column,
@@ -416,7 +414,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       gap_between_items: if is_column { row_gap } else { column_gap },
       gap_between_lines: if is_column { column_gap } else { row_gap },
       total_block_size: LayoutUnit::ZERO,
-      children: SmallVec::new(),
+      children: Vec::new(),
       out_of_flow: Vec::new(),
       first_baseline: None,
       last_baseline: None,
@@ -742,9 +740,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
   /// The in-flow and out-of-flow children, in `order`, laying out empty the ones `display: none`
   /// hides.
-  fn flex_children(&mut self, phase: Phase) -> SmallVec<[NodeId; 8]> {
+  fn flex_children(&mut self, phase: Phase) -> Vec<NodeId> {
     let children = self.tree.child_nodes(self.node);
-    let mut shown = SmallVec::with_capacity(children.len());
+    let mut shown = Vec::with_capacity(children.len());
 
     for &child in children.iter() {
       if self.tree.layout_style(child).display == Display::None {
@@ -1210,7 +1208,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       let mut main_axis_auto_margin_count = 0;
 
       for index in range.clone() {
-        let item = self.flex_items[index];
+        let item = self.flex_items[index].clone();
 
         main_axis_free_space -= item.flexed_margin_box_size();
         main_axis_auto_margin_count += u32::from(item.main_axis_auto_margin_count);
@@ -1282,9 +1280,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       let line_cross_size = definite_line_cross_size.unwrap_or(line_cross_size);
 
       flex_lines.push(FlexLine {
-        item_start: range.start,
-        item_end: range.end,
-        reversed: false,
+        item_indices: range.collect(),
         main_axis_free_space,
         line_cross_size,
         major_baseline: max_major_ascent,
@@ -1355,7 +1351,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
     if self.is_reverse_direction {
       for line in flex_lines {
-        line.reversed = !line.reversed;
+        line.item_indices.reverse();
       }
     }
   }
@@ -1437,27 +1433,23 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         baselines.accumulate_line(flex_line, is_first_line, is_last_line);
       }
 
-      let item_start = flex_line.item_start;
-      let item_end = flex_line.item_end;
-      let line_reversed = flex_line.reversed;
-      let line_free_space = flex_line.main_axis_free_space;
-      let line_cross_size = flex_line.line_cross_size;
-      let line_major_baseline = flex_line.major_baseline;
-      let line_minor_baseline = flex_line.minor_baseline;
-      let line_auto_margin_count = flex_line.main_axis_auto_margin_count;
+      let line = flex_line.clone();
       let applies_main_axis_auto_margin =
-        line_auto_margin_count > 0 && line_free_space > LayoutUnit::ZERO;
+        line.main_axis_auto_margin_count > 0 && line.main_axis_free_space > LayoutUnit::ZERO;
       let main_axis_free_space = if applies_main_axis_auto_margin {
         LayoutUnit::ZERO
       } else {
-        line_free_space
+        line.main_axis_free_space
       };
       let mut main_axis_auto_margin = if applies_main_axis_auto_margin {
-        LayoutUnitDiffuser::new(line_free_space, line_auto_margin_count as usize)
+        LayoutUnitDiffuser::new(
+          line.main_axis_free_space,
+          line.main_axis_auto_margin_count as usize,
+        )
       } else {
         LayoutUnitDiffuser::default()
       };
-      let line_items_size = item_end - item_start;
+      let line_items_size = line.item_indices.len();
       let mut space_between_items =
         justify_content.distribution_space(main_axis_free_space, line_items_size);
       let mut main_axis_offset = if self.is_column {
@@ -1470,13 +1462,8 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         self.is_reverse_direction,
       );
 
-      for step in 0..line_items_size {
-        let item_index = if line_reversed {
-          item_end - 1 - step
-        } else {
-          item_start + step
-        };
-        let item = self.flex_items[item_index];
+      for &item_index in &line.item_indices {
+        let item = self.flex_items[item_index].clone();
         let item_style = Rc::clone(self.tree.layout_style_rc(item.node));
         let child_space = self.space_for_layout(
           &item_style,
@@ -1484,11 +1471,11 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
           item.is_initial_block_size_indefinite,
           None,
           Some(item.flexed_border_box_size()),
-          Some(line_cross_size),
+          Some(line.line_cross_size),
         );
         let result = self.final_item_layout(item.node, &child_space);
 
-        self.join_row_break_between(flex_line, line_index, item_index, &item_style, &result);
+        self.join_row_break_between(&line, line_index, item_index, &item_style, &result);
 
         let cross_axis_size = if self.is_column {
           result.size.inline_size
@@ -1497,7 +1484,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         };
         let mut margin = self.flex_margins(item.initial_margins);
         let cross_axis_space =
-          line_cross_size - margin.cross_start - cross_axis_size - margin.cross_end;
+          line.line_cross_size - margin.cross_start - cross_axis_size - margin.cross_end;
         let is_margin_auto = FlexSides::of(
           item_style.margin.top.is_auto(),
           item_style.margin.right.is_auto(),
@@ -1548,9 +1535,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
             let is_major = item.baseline_group == BaselineGroup::Major;
             let ascent = self.baseline_ascent(&item, &result);
             let max_ascent = if is_major {
-              line_major_baseline
+              line.major_baseline
             } else {
-              line_minor_baseline
+              line.minor_baseline
             };
             let baseline_delta = max_ascent - ascent;
 
@@ -1593,7 +1580,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       }
 
       line_cross_axis_offset +=
-        line_cross_size + space_between_lines.next() + self.gap_between_lines;
+        line.line_cross_size + space_between_lines.next() + self.gap_between_lines;
     }
 
     self.first_baseline = baselines.first_baseline();
@@ -1922,7 +1909,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     self.construct_and_append_flex_items(Phase::RowIntrinsicSize);
 
     // Balancing breaks lines to find the sizes; otherwise every item shares one line.
-    let flex_lines: SmallVec<[usize; 2]> = if self.balance_min_line_count.is_some() {
+    let flex_lines = if self.balance_min_line_count.is_some() {
       break_flex_items_into_lines(
         &self.flex_items,
         LayoutUnit::MAX,
@@ -1935,7 +1922,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       .map(|line| line.count)
       .collect()
     } else {
-      smallvec![self.flex_items.len()]
+      vec![self.flex_items.len()]
     };
     let mut largest_outer_min_content_contribution = LayoutUnit::ZERO;
     let mut start = 0;
@@ -1944,7 +1931,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       let mut line_sizes = MinMaxSizes::default();
 
       for index in start..start + count {
-        let item = self.flex_items[index];
+        let item = self.flex_items[index].clone();
         let child_style = Rc::clone(self.tree.layout_style_rc(item.node));
         let space = self.space_for_intrinsic_inline_size(&child_style, item.alignment);
         let contributions = self

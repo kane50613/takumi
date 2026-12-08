@@ -13,9 +13,7 @@ use crate::{
   context::BoxId,
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Rect, Size},
-  layout::{
-    border::BorderProperties, inline::fragment_items::FragmentItems, node::Node, tree::RenderNode,
-  },
+  layout::{border::BorderProperties, node::Node, tree::RenderNode},
   layout_unit::LayoutUnit,
   style::{Color, Direction, Display, Float, Length, Position, Sides, SizingContext, SpacePair},
 };
@@ -390,72 +388,6 @@ pub(crate) struct InlineSpans<'c> {
 }
 
 impl<'c> InlineSpans<'c> {
-  /// Fast path for a plain single-text block (no inline boxes, backgrounds, layers, list marker,
-  /// text control, or generated ellipsis/hyphen text), avoiding a redundant `collect_inlines()`
-  /// walk at paint time.
-  pub(crate) fn try_plain_text(block: &'c RenderNode, items: &FragmentItems) -> Option<Self> {
-    if !items.is_plain_single_span()
-      || block.text_control.is_some()
-      || block.marker().is_some()
-      || block.context.style.base_data.display == Display::ListItem
-      || block
-        .context
-        .style
-        .misc_data
-        .unicode_bidi
-        .block_controls(block.context.style.inherited_data.direction)
-        .is_some()
-    {
-      return None;
-    }
-
-    let text_node = match block.children.as_deref() {
-      None => {
-        block.own_text()?;
-        block
-      }
-      Some([child]) => {
-        if block.own_text().is_some()
-          || child.children.is_some()
-          || child.marker().is_some()
-          || child.own_text().is_none()
-          || !child.is_dom_text()
-          || child.is_out_of_flow()
-          || child.context.style.base_data.float != Float::None
-          || child.is_atomic_inline()
-          || child.is_block_in_inline
-        {
-          return None;
-        }
-        child
-      }
-      Some(_) => return None,
-    };
-
-    let span = ProcessedInlineSpan::Text {
-      text: String::new(),
-      byte_range: 0..items.text().len(),
-      style: Box::new(SizedFontStyle::from_style(
-        &text_node.context.style,
-        &text_node.context,
-      )),
-      link: link_of(text_node).or_else(|| link_of(block)),
-      decorations: None,
-      element: text_node
-        .source_order()
-        .filter(|_| !text_node.is_untagged_text()),
-    };
-    let mut node_spans = FxHashMap::default();
-    node_spans.insert(text_node.context.box_id(), 0);
-
-    Some(Self {
-      spans: vec![span],
-      item_spans: Vec::new(),
-      node_spans,
-      node_decorations: FxHashMap::default(),
-    })
-  }
-
   /// The spans of the items `block` lays out.
   pub(crate) fn of(block: &'c RenderNode, items_data: &InlineNodeData<'c>) -> Self {
     let mut spans: Vec<ProcessedInlineSpan<'c>> = Vec::new();

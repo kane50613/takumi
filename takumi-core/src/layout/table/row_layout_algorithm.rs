@@ -257,7 +257,11 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
 impl TableRowLayoutAlgorithm<'_, '_> {
   /// Blink's `BlockChildIterator` over the row's cells, by index in the row.
   fn cell_entries(&self) -> IndexedBlockChildIterator {
-    let cells = Rc::clone(&self.data.structure.sections[self.section].rows[self.row].cell_nodes);
+    let cells: Rc<[NodeId]> = self.data.structure.sections[self.section].rows[self.row]
+      .cells
+      .iter()
+      .map(|cell| cell.node)
+      .collect();
 
     IndexedBlockChildIterator::new(cells, self.input.break_token.as_deref())
   }
