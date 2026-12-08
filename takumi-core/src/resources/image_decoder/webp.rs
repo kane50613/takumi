@@ -158,7 +158,14 @@ fn decode_webp_into(
   };
 
   if status != VP8StatusCode::VP8_STATUS_OK {
-    return Err(webp_error(DecodeFailure::Malformed));
+    return Err(webp_error(match status {
+      VP8StatusCode::VP8_STATUS_NOT_ENOUGH_DATA | VP8StatusCode::VP8_STATUS_SUSPENDED => {
+        DecodeFailure::Truncated
+      }
+      VP8StatusCode::VP8_STATUS_OUT_OF_MEMORY => DecodeFailure::TooLarge,
+      VP8StatusCode::VP8_STATUS_UNSUPPORTED_FEATURE => DecodeFailure::Unsupported,
+      _ => DecodeFailure::Malformed,
+    }));
   }
 
   rgba_buffer(image_data, (width, height))
