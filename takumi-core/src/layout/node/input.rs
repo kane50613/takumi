@@ -8,7 +8,7 @@ use serde::{
 use crate::{
   layout::node::{
     Attributes, ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind,
-    NodeMetadata, TextData, insert_attribute,
+    NodeMetadata, TextData, sorted_attributes,
   },
   style::{Lang, ParsedValues, StyleSeed},
 };
@@ -158,10 +158,10 @@ impl<'de> Visitor<'de> for AttributesSeed<'_> {
     let mut attributes = Vec::new();
 
     while let Some((name, value)) = map.next_entry::<Box<str>, Box<str>>()? {
-      insert_attribute(&mut attributes, self.0.get(&name), value);
+      attributes.push((self.0.get(&name), value));
     }
 
-    Ok(attributes.into_boxed_slice())
+    Ok(sorted_attributes(attributes))
   }
 }
 
@@ -481,5 +481,25 @@ mod tests {
     let node: Node = from_value(json!({ "type": "text", "text": "a", "lang": "en-US" })).unwrap();
 
     assert_eq!(node.metadata.attributes, None);
+  }
+
+  #[test]
+  fn sorts_many_attributes_and_keeps_the_last_repeat() {
+    let count = 100_000;
+    let pairs: Vec<String> = (0..count)
+      .rev()
+      .map(|index| format!(r#""data-{index:06}": "{index}""#))
+      .chain([r#""data-000000": "last""#.to_owned()])
+      .collect();
+    let node: Node = from_str(&format!(
+      r#"{{ "type": "container", "attributes": {{ {} }} }}"#,
+      pairs.join(", ")
+    ))
+    .unwrap();
+    let attributes = node.metadata.attributes.as_deref().unwrap();
+
+    assert_eq!(attributes.len(), count);
+    assert!(attributes.is_sorted_by(|(a, _), (b, _)| a < b));
+    assert_eq!(&*attributes[0].1, "last");
   }
 }

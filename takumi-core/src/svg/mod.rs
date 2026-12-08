@@ -20,7 +20,7 @@ use crate::{
   context::RenderContext,
   geometry::Size,
   html::markup::parse_svg_image,
-  layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, insert_attribute},
+  layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, sorted_attributes},
   resources::{
     cache::Cache,
     font::FontsSnapshot,
@@ -361,7 +361,7 @@ impl TreeBuilder {
           href = Some(value);
         }
         (Some(XML_NAMESPACE), "space") => {
-          insert_attribute(&mut attributes, self.names.get("xml:space"), value.into());
+          attributes.push((self.names.get("xml:space"), value.into()));
         }
         (Some(XML_NAMESPACE), "lang") => {
           xml_lang = Some(value);
@@ -370,14 +370,14 @@ impl TreeBuilder {
           lang = Some(value);
         }
         (None, name) => {
-          insert_attribute(&mut attributes, self.names.get(name), value.into());
+          attributes.push((self.names.get(name), value.into()));
         }
         _ => {}
       }
     }
 
     if let Some(href) = href {
-      insert_attribute(&mut attributes, self.names.get("href"), href.into());
+      attributes.push((self.names.get("href"), href.into()));
     }
 
     // Blink's `Element::ComputeInheritedLanguage` reads `xml:lang` before `lang`.
@@ -389,13 +389,15 @@ impl TreeBuilder {
         node = node.with_lang(lang);
       }
       if keeps_text {
-        insert_attribute(&mut attributes, self.names.get("lang"), text.into());
+        attributes.push((self.names.get("lang"), text.into()));
       }
     }
 
     if let Some(preset) = kind.preset(parent.is_none()) {
       node = node.with_preset(preset);
     }
+
+    let attributes = sorted_attributes(attributes);
 
     node.metadata.presentation = kind.presentation(&attributes);
 

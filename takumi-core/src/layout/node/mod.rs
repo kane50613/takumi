@@ -60,16 +60,12 @@ impl Names {
   }
 }
 
-/// Adds `name` and `value` to `attributes`, kept in name order, in place of an earlier `name`.
-pub(crate) fn insert_attribute(
-  attributes: &mut Vec<(Name, Box<str>)>,
-  name: Name,
-  value: Box<str>,
-) {
-  match attributes.binary_search_by(|(known, _)| known.cmp(&name)) {
-    Ok(index) => attributes[index].1 = value,
-    Err(index) => attributes.insert(index, (name, value)),
-  }
+/// `pairs` in name order, the last value of a repeated name kept.
+pub(crate) fn sorted_attributes(mut pairs: Vec<(Name, Box<str>)>) -> Attributes {
+  pairs.reverse();
+  pairs.sort_by(|(a, _), (b, _)| a.cmp(b));
+  pairs.dedup_by(|(a, _), (b, _)| a == b);
+  pairs.into_boxed_slice()
 }
 
 /// Attributes held in node fields rather than `attributes`.
@@ -506,19 +502,19 @@ impl Node {
     mut self,
     attributes: impl IntoIterator<Item = (impl Into<Arc<str>>, impl Into<Box<str>>)>,
   ) -> Self {
-    let mut sorted = Vec::new();
-
-    for (name, value) in attributes {
-      insert_attribute(&mut sorted, name.into(), value.into());
-    }
-    self.metadata.attributes = Some(sorted.into_boxed_slice());
+    self.metadata.attributes = Some(sorted_attributes(
+      attributes
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect(),
+    ));
     self
   }
 
   /// Sets the element attributes under names the document's elements share.
   #[cfg(any(feature = "html", feature = "svg"))]
-  pub(crate) fn with_named_attributes(mut self, attributes: Vec<(Name, Box<str>)>) -> Self {
-    self.metadata.attributes = Some(attributes.into_boxed_slice());
+  pub(crate) fn with_named_attributes(mut self, attributes: Attributes) -> Self {
+    self.metadata.attributes = Some(attributes);
     self
   }
 

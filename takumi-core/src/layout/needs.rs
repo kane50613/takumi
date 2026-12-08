@@ -52,13 +52,23 @@ pub struct RenderNeeds {
   pub ignored_declarations: Vec<IgnoredDeclaration>,
 }
 
+impl RenderNeeds {
+  /// Sorts the URL and id lists and drops their repeats.
+  fn sort_lists(&mut self) {
+    sort_unique(&mut self.images);
+    sort_unique(&mut self.faces);
+    sort_unique(&mut self.font_files);
+    sort_unique(&mut self.loaded_font_files);
+  }
+}
+
 impl Extend<RenderNeeds> for RenderNeeds {
   fn extend<I: IntoIterator<Item = RenderNeeds>>(&mut self, reads: I) {
     for read in reads {
-      insert_sorted(&mut self.images, read.images);
-      insert_sorted(&mut self.faces, read.faces);
-      insert_sorted(&mut self.font_files, read.font_files);
-      insert_sorted(&mut self.loaded_font_files, read.loaded_font_files);
+      self.images.extend(read.images);
+      self.faces.extend(read.faces);
+      self.font_files.extend(read.font_files);
+      self.loaded_font_files.extend(read.loaded_font_files);
 
       for character in read.missing_characters {
         if !self.missing_characters.contains(&character) {
@@ -84,6 +94,8 @@ impl Extend<RenderNeeds> for RenderNeeds {
         }
       }
     }
+
+    self.sort_lists();
   }
 }
 
@@ -185,7 +197,7 @@ impl RenderNode {
 
       if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|node| &node.kind) {
         if let Some(url) = image.url() {
-          insert_sorted(&mut needs.needs.images, [url.to_owned()]);
+          needs.needs.images.push(url.to_owned());
         }
 
         needs.add_svg_text(|| svg_image(&image.src, &node.context), &node.context);
@@ -211,6 +223,7 @@ impl RenderNode {
       );
     }
 
+    needs.needs.sort_lists();
     needs.needs
   }
 }
@@ -234,7 +247,7 @@ impl NeedsCollector {
     for image in images {
       if let BackgroundImage::Url(url) = image {
         if is_image_reference(url) {
-          insert_sorted(&mut self.needs.images, [url.to_string()]);
+          self.needs.images.push(url.to_string());
         }
 
         self.add_svg_text(|| svg_url(url, context), context);
@@ -272,7 +285,7 @@ impl NeedsCollector {
         .flat_map(|keyframe| keyframe.declarations.image_urls())
       {
         if is_image_reference(url) {
-          insert_sorted(&mut self.needs.images, [url.to_owned()]);
+          self.needs.images.push(url.to_owned());
         }
 
         self.add_svg_text(|| svg_url(url, context), context);
@@ -411,11 +424,11 @@ fn reach(
 
   match list.face_for_character(character, priority) {
     Some(ReachedFace::Pending(PendingSource::Listed(id))) => {
-      insert_sorted(&mut needs.faces, [id]);
+      needs.faces.push(id);
     }
     #[cfg(feature = "font-face")]
     Some(ReachedFace::Pending(PendingSource::Url(url))) => {
-      insert_sorted(&mut needs.font_files, [url.to_string()]);
+      needs.font_files.push(url.to_string());
     }
     Some(ReachedFace::Loaded(id)) => {
       insert_loaded(needs, loaded_font_files, id);
@@ -430,17 +443,14 @@ fn reach(
 /// Adds the loaded `@font-face` files whose data `id` names to what `needs` keeps loaded.
 fn insert_loaded(needs: &mut RenderNeeds, files: &FxHashMap<u64, Vec<Arc<str>>>, id: u64) {
   for url in files.get(&id).into_iter().flatten() {
-    insert_sorted(&mut needs.loaded_font_files, [url.to_string()]);
+    needs.loaded_font_files.push(url.to_string());
   }
 }
 
-/// Adds each of `values` that the sorted `set` lacks.
-fn insert_sorted<T: Ord>(set: &mut Vec<T>, values: impl IntoIterator<Item = T>) {
-  for value in values {
-    if let Err(index) = set.binary_search(&value) {
-      set.insert(index, value);
-    }
-  }
+/// Sorts `list` and drops its repeats.
+fn sort_unique<T: Ord>(list: &mut Vec<T>) {
+  list.sort_unstable();
+  list.dedup();
 }
 
 /// Whether shaping draws `character` as a space or as nothing, whatever font it reaches.
