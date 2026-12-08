@@ -1428,7 +1428,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let available_space = self.child_available_inline_size();
     let (start, end) = self
       .direction()
-      .inline_sides(child_style.margin.left, child_style.margin.right);
+      .inline_sides(&child_style.margin.left, &child_style.margin.right);
     let mut text_align_offset = LayoutUnit::ZERO;
 
     if start.is_auto() || end.is_auto() {
@@ -1860,7 +1860,8 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
 
       let mut auto_margins = child_data.margins;
       let mut text_align_offset = LayoutUnit::ZERO;
-      let (start, end) = direction.inline_sides(child_style.margin.left, child_style.margin.right);
+      let (start, end) =
+        direction.inline_sides(&child_style.margin.left, &child_style.margin.right);
       let has_auto_margins = start.is_auto() || end.is_auto();
 
       if has_auto_margins {
@@ -2875,7 +2876,7 @@ fn calculate_out_of_flow_static_inline_level_offset(
     opportunity.rect.inline_size() - line_offset
   };
 
-  let text_indent = style.misc_inherited1_data.text_indent;
+  let text_indent = style.misc_inherited1_data.text_indent.clone();
 
   if !text_indent.hanging {
     inline_offset += text_indent

@@ -250,9 +250,9 @@ impl SvgLayout<'_> {
         .unwrap_or(Length::Percentage(default));
 
       if units == Units::ObjectBoundingBox {
-        SvgLengthContext::resolve_in_bounding_box(length, styled.sizing())
+        SvgLengthContext::resolve_in_bounding_box(&length, styled.sizing())
       } else {
-        layout.px(&styled, scope, length, axis)
+        layout.px(&styled, scope, &length, axis)
       }
     };
     let mut rect = Rect::positive_from_xywh(

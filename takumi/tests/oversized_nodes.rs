@@ -82,3 +82,16 @@ fn an_oversized_mask_hides_the_node() {
 
   assert_eq!(opaque_pixels(&image), 0);
 }
+
+/// A repeated tile on a box far larger than the viewport, under a half-pixel shift that keeps its
+/// copies from blitting, still paints every pixel the viewport shows.
+#[test]
+fn a_shifted_tile_on_an_oversized_node_paints_the_viewport() {
+  let image = render_with_css(
+    ".box { width: 20000px; height: 14000px; transform: translateX(0.5px); \
+     background: linear-gradient(red, blue) 0 0 / 512px 512px; }",
+  )
+  .unwrap();
+
+  assert_eq!(opaque_pixels(&image), 200 * 200);
+}

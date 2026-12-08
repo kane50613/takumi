@@ -12,7 +12,7 @@ use smallvec::SmallVec;
 
 use crate::{
   matching::{MatchedDeclarationsView, RuleId},
-  style::{Color, ComputedStyle, SizingContext, Style},
+  style::{AbsoluteColor, AbsoluteColorKey, ComputedStyle, SizingContext, Style},
 };
 
 /// Past this many entries the cache starts over, as a tree whose boxes share nothing would fill it
@@ -25,7 +25,7 @@ const MAX_ENTRIES: usize = 4096;
 pub(crate) struct MatchedStyleKey {
   rules: SmallVec<[(RuleId, bool); 8]>,
   isolate: bool,
-  parent_color: [u8; 4],
+  parent_color: AbsoluteColorKey,
   parent_font_size: u32,
 }
 
@@ -36,12 +36,12 @@ impl MatchedStyleKey {
     matched: &MatchedDeclarationsView<'_>,
     isolate: bool,
     parent_sizing: &SizingContext,
-    parent_color: Color,
+    parent_color: AbsoluteColor,
   ) -> Self {
     Self {
       rules: matched.rules().into(),
       isolate,
-      parent_color: parent_color.0,
+      parent_color: parent_color.key(),
       parent_font_size: parent_sizing.font_size.to_bits(),
     }
   }
@@ -53,7 +53,7 @@ struct MatchedStyle {
   parent_sizing: SizingContext,
   preset: Option<Arc<Style>>,
   inherits_explicitly: bool,
-  resolved: (Rc<ComputedStyle>, SizingContext, Color),
+  resolved: (Rc<ComputedStyle>, SizingContext, AbsoluteColor),
 }
 
 impl MatchedStyle {
@@ -88,7 +88,7 @@ impl MatchedStyleCache {
     parent: &ComputedStyle,
     parent_sizing: &SizingContext,
     preset: Option<&Style>,
-  ) -> Option<(Rc<ComputedStyle>, SizingContext, Color)> {
+  ) -> Option<(Rc<ComputedStyle>, SizingContext, AbsoluteColor)> {
     self
       .entries
       .borrow()
@@ -107,7 +107,7 @@ impl MatchedStyleCache {
     parent_sizing: SizingContext,
     preset: Option<Arc<Style>>,
     inherits_explicitly: bool,
-    resolved: (Rc<ComputedStyle>, SizingContext, Color),
+    resolved: (Rc<ComputedStyle>, SizingContext, AbsoluteColor),
   ) {
     let mut entries = self.entries.borrow_mut();
 

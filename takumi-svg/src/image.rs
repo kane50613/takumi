@@ -140,7 +140,8 @@ impl Drawing {
     let svg = matches!(source, ImageSource::Svg(_));
     let key = ImageKey::Src {
       src: Arc::clone(src),
-      current_color: (svg && context.is_svg_element()).then_some(context.current_color.0),
+      current_color: (svg && context.is_svg_element())
+        .then_some(context.current_color.to_rgba8().0),
       viewport: svg.then(|| [viewport.width.to_bits(), viewport.height.to_bits()]),
     };
     let href = doc.image_href(&key, || loaded_data_url(source, context, viewport))?;

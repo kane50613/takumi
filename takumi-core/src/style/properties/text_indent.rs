@@ -3,12 +3,12 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, Color, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete, unexpected_token,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
+  ToCss, discrete, unexpected_token,
 };
 
 /// Controls indentation of the first line, or hanging/each-line variants.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TextIndent {
   /// The indent amount.
@@ -61,7 +61,7 @@ impl Animatable for TextIndent {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     self
       .amount

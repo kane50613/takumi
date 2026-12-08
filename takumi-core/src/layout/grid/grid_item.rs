@@ -174,9 +174,9 @@ fn axis_edge_from_item_position(
     let (start, end) = if is_for_columns {
       grid_style
         .direction
-        .inline_sides(item_style.margin.left, item_style.margin.right)
+        .inline_sides(&item_style.margin.left, &item_style.margin.right)
     } else {
-      (item_style.margin.top, item_style.margin.bottom)
+      (&item_style.margin.top, &item_style.margin.bottom)
     };
     let (is_start_auto, is_end_auto) = (start.is_auto(), end.is_auto());
 

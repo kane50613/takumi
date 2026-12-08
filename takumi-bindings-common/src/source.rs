@@ -2,15 +2,12 @@
 
 use std::cell::Cell;
 
-use js_sys::{Error, Reflect};
+use js_sys::{Error, JSON, Reflect};
 use serde_wasm_bindgen::from_value;
 use takumi_core::html::{FromHtmlOptions, parse_html};
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 
-use crate::{
-  input::node_from_json,
-  source_cache::{ParsedSource, SourceCache, SourceKind},
-};
+use crate::source_cache::{ParsedSource, SourceCache, SourceKind};
 
 /// The source text and the node tree object a wasm renderer read last, so a render after `needs`
 /// reads each once. Reading the last tree object again returns its earlier parse, so it must not change.
@@ -54,11 +51,10 @@ pub fn read_source(source: JsValue, sources: &JsSourceCache) -> Result<ParsedSou
     .ok()
     .and_then(|json| json.as_string())
   {
-    // The object path's errors come from `serde_wasm_bindgen`, which starts them with `Error: `.
     return sources.texts.parse(SourceKind::Json, &json, |json| {
-      let node = node_from_json(json).map_err(|message| error(format!("Error: {message}")))?;
+      let tree = JSON::parse(json).map_err(JsCast::unchecked_into::<Error>)?;
 
-      Ok((node, Vec::new()))
+      Ok((from_value(tree).map_err(error)?, Vec::new()))
     });
   }
 

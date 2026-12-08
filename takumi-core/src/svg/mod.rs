@@ -31,7 +31,9 @@ use crate::{
     image::{ImageError, SvgOp},
     svg_size::{SvgSize, SvgSizeError},
   },
-  style::{Color, Display, IntrinsicSizing, Lang, Style, StyleDeclarationBlock, StyleSheet},
+  style::{
+    AbsoluteColor, Display, IntrinsicSizing, Lang, Style, StyleDeclarationBlock, StyleSheet,
+  },
 };
 
 const XLINK_NAMESPACE: &str = "http://www.w3.org/1999/xlink";
@@ -62,7 +64,7 @@ pub(crate) enum SvgHost<'a> {
   Image {
     /// The box's `color`, none for a document isolated from it as Blink's `SVGImage` is, whose
     /// root starts from black.
-    current_color: Option<Color>,
+    current_color: Option<AbsoluteColor>,
     fonts: Option<&'a FontsSnapshot>,
     /// What the layout keeps, [`Cache::shared`] when none is given.
     cache: Option<&'a Cache>,
@@ -74,7 +76,7 @@ pub(crate) enum SvgHost<'a> {
 impl SvgHost<'_> {
   /// An image in a box whose `color` is black.
   const BLACK: Self = Self::Image {
-    current_color: Some(Color([0, 0, 0, 255])),
+    current_color: Some(AbsoluteColor::BLACK),
     fonts: None,
     cache: None,
   };

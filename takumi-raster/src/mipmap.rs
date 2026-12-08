@@ -6,15 +6,15 @@
 //! <https://skia.googlesource.com/skia/+/refs/heads/main/src/core/SkMipmapHQDownSampler.cpp>
 
 use takumi_core::{
-  geometry::Size,
+  geometry::{Rect, Size},
   math::{NEARLY_ZERO, nearly_zero},
   style::{Affine, ImageScalingAlgorithm},
 };
 
 use crate::{
-  canvas::BilinearAxis,
   int_rect::IntRect,
   pixmap::{Pixmap, PixmapRef},
+  sampler::{Bilerp, BilinearAxis},
 };
 
 /// The pixels cc's `SoftwareImageDecodeCache` hands a draw of an image, after
@@ -165,8 +165,12 @@ fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
   // `fUpperInv` concatenated after the shader's inverse matrix.
   let to_upper_x = upper.width() as f32 / image.width() as f32 * inverse_x;
   let to_upper_y = upper.height() as f32 / image.height() as f32 * inverse_y;
+  let bilerp = Bilerp::for_draw(
+    Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32),
+    Affine::scale(to_upper_x, to_upper_y),
+  );
   let columns: Vec<BilinearAxis> = (0..size.width)
-    .map(|x| BilinearAxis::new((x as f32 + 0.5) * to_upper_x, upper.width()))
+    .map(|x| BilinearAxis::new((x as f32 + 0.5) * to_upper_x, upper.width(), bilerp))
     .collect();
   let stride = upper.width() as usize;
   let pixels = upper.pixels();
@@ -177,7 +181,7 @@ fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
     .chunks_exact_mut(size.width as usize)
     .enumerate()
   {
-    let axis = BilinearAxis::new((y as f32 + 0.5) * to_upper_y, upper.height());
+    let axis = BilinearAxis::new((y as f32 + 0.5) * to_upper_y, upper.height(), bilerp);
     let (top, bottom) = (
       &pixels[axis.floor() * stride..][..stride],
       &pixels[axis.ceil() * stride..][..stride],

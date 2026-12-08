@@ -219,13 +219,6 @@ impl Bitmap {
   }
 
   #[cfg(test)]
-  pub(crate) fn get_pixel_mut(&mut self, x: u32, y: u32) -> &mut [u8; 4] {
-    let index = self.index(x, y);
-
-    &mut self.data.as_chunks_mut().0[index]
-  }
-
-  #[cfg(test)]
   pub(crate) fn put_pixel(&mut self, x: u32, y: u32, pixel: [u8; 4]) {
     let index = self.index(x, y);
 

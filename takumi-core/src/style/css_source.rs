@@ -181,9 +181,15 @@ pub enum CssSourceError {
 impl std::fmt::Display for CssSourceError {
   fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Self::Prelude { rule, value } => write!(formatter, "invalid {rule} {value:?}"),
+      Self::Prelude { rule, value } => {
+        write!(formatter, "invalid {rule} \"{}\"", value.escape_debug())
+      }
       Self::Declaration { name, value } => {
-        write!(formatter, "invalid value for {name}: {value:?}")
+        write!(
+          formatter,
+          "invalid value for {name}: \"{}\"",
+          value.escape_debug()
+        )
       }
     }
   }
@@ -559,8 +565,8 @@ mod tests {
   fn a_layer_writes_a_statement_without_entries() {
     assert_eq!(css(json!({ "layer": "base" })), Ok("@layer base;".into()));
     assert_eq!(
-      css(json!({ "layer": "base.reset", "rules": [{ "selector": ".a" }] })),
-      Ok("@layer base.reset{.a{}}".into())
+      css(json!({ "layer": "base.default", "rules": [{ "selector": ".a" }] })),
+      Ok("@layer base.default{.a{}}".into())
     );
   }
 
@@ -596,7 +602,7 @@ mod tests {
       Err(CssSourceError::Prelude { rule: "@layer", .. })
     ));
     assert!(matches!(
-      css(json!({ "layer": "base.default" })),
+      css(json!({ "layer": "base.revert-layer" })),
       Err(CssSourceError::Prelude { rule: "@layer", .. })
     ));
   }
