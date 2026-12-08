@@ -12,8 +12,8 @@ The table painter draws collapsed borders, so nothing in takumi called them. A b
 A caller that painted a border through them paints it with `BoxBorderPainter`. Takumi has no replacement for the per-side band polygons, so a caller that read them computes that geometry from `BorderProperties`' widths and radii.
 
 ```diff
--for band in border.side_bands(size) {
--  border.append_side_polygon_commands_at(band, origin, &mut path);
+-for side in [BorderSide::Top, BorderSide::Right, BorderSide::Bottom, BorderSide::Left] {
+-  border.append_side_polygon_commands_at(side, &mut path, border_box, offset);
 -}
-+BoxBorderPainter::new(&border, size).paint(origin, device);
++BoxBorderPainter::new(&border, border_box).paint(offset, device);
 ```
