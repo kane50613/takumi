@@ -119,6 +119,11 @@ fn chromium_line_break_override(
     return Some(true);
   }
 
+  // UAX #14 LB7, which Blink's space handling follows: no break before a space.
+  if after == ' ' {
+    return Some(false);
+  }
+
   // A minus sign before a digit reads as a negative number unless it follows a word.
   if before == '-' && after.is_ascii_digit() {
     return Some(before_before.is_some_and(|character| character.is_ascii_alphanumeric()));
@@ -208,51 +213,6 @@ impl<'a> LineBreakIterator<'a> {
     let BreakOptions {
       break_type,
       break_space,
-      ..
-    } = options;
-    let bytes = text.as_bytes();
-    if bytes.iter().all(|&b| matches!(b, b' '..=b'~' | b'\n')) {
-      let mut breakable = vec![false; bytes.len() + 1];
-
-      if break_type == LineBreakType::BreakCharacter {
-        if bytes.len() > 1 {
-          breakable[1..bytes.len()].fill(true);
-        }
-        breakable[bytes.len()] = true;
-        return breakable.into();
-      }
-
-      if matches!(break_type, LineBreakType::Normal | LineBreakType::KeepAll) {
-        let after_every_space = break_space == BreakSpaceType::AfterEverySpace;
-
-        for position in 1..bytes.len() {
-          let before = bytes[position - 1];
-          let after = bytes[position];
-          breakable[position] = if before == b'\n' || after == b'\n' {
-            false
-          } else if before == b' ' {
-            after != b' ' || after_every_space
-          } else if after == b' ' {
-            false
-          } else if before == b'-' && after.is_ascii_digit() {
-            position >= 2 && bytes[position - 2].is_ascii_alphanumeric()
-          } else {
-            CHROMIUM_LINE_BREAK_TABLE.allow[before as usize] & (1_u128 << after) != 0
-          };
-        }
-
-        breakable[bytes.len()] = true;
-        return breakable.into();
-      }
-    }
-
-    Self::opportunities_icu(text, options)
-  }
-
-  fn opportunities_icu(text: &str, options: BreakOptions) -> Rc<[bool]> {
-    let BreakOptions {
-      break_type,
-      break_space,
       strictness,
       disable_soft_hyphen,
     } = options;
@@ -276,9 +236,20 @@ impl<'a> LineBreakIterator<'a> {
         LineBreakType::Normal | LineBreakType::BreakCharacter => LineBreakWordOption::Normal,
       });
 
-      for position in LineSegmenter::new_for_non_complex_scripts(options).segment_str(text) {
-        breakable[position] = true;
-      }
+      // Blink asks ICU only where its ASCII table cannot decide, so segment the text once, on the
+      // first such pair.
+      let mut icu_breakable: Option<Vec<bool>> = None;
+      let mut icu_breaks_before = |position: usize| {
+        icu_breakable.get_or_insert_with(|| {
+          let mut icu_breakable = vec![false; text.len() + 1];
+
+          for position in LineSegmenter::new_for_non_complex_scripts(options).segment_str(text) {
+            icu_breakable[position] = true;
+          }
+
+          icu_breakable
+        })[position]
+      };
 
       // Under `word-break: break-all`, Chromium's table allows breaks but no longer prevents them.
       let line_break_override = |before_before, before, after| {
@@ -296,8 +267,11 @@ impl<'a> LineBreakIterator<'a> {
         breakable[position] = match previous {
           Some((before, _)) if is_mandatory_break(before) || is_mandatory_break(character) => false,
           Some((SOFT_HYPHEN, _)) if disable_soft_hyphen => false,
-          Some((before, before_before)) => line_break_override(before_before, before, character)
-            .unwrap_or(breakable[position] || after_break_space),
+          Some((before, before_before)) => {
+            line_break_override(before_before, before, character)
+              .unwrap_or_else(|| icu_breaks_before(position))
+              || after_break_space
+          }
           None => false,
         };
         previous = Some((character, previous.map(|(before, _)| before)));
@@ -355,7 +329,13 @@ impl<'a> LineBreakIterator<'a> {
 
 #[cfg(test)]
 mod tests {
+  use icu_segmenter::{
+    LineSegmenter,
+    options::{LineBreakOptions, LineBreakStrictness as IcuStrictness, LineBreakWordOption},
+  };
+
   use super::{BreakOptions, LineBreakIterator, LineBreakStrictness};
+  use crate::text::character::is_mandatory_break;
 
   fn breaks(text: &str, options: BreakOptions) -> Vec<usize> {
     let opportunities = LineBreakIterator::opportunities(text, options);
@@ -403,56 +383,39 @@ mod tests {
     );
   }
 
+  /// ICU breaks before no space but after a mandatory break, so `chromium_line_break_override`
+  /// may decide that pair without it.
   #[test]
-  fn ascii_fast_path_matches_icu_segmenter() {
-    use super::{BreakSpaceType, LineBreakType};
+  fn icu_never_breaks_before_a_space() {
+    let text: String = (0_u32..0x3100)
+      .chain(0x1F300..0x1F700)
+      .filter_map(char::from_u32)
+      .flat_map(|character| [character, ' ', 'x', character, ' ', ' ', '\u{301}', ' '])
+      .collect();
 
-    let mut ascii_chars: Vec<u8> = (b' '..=b'~').collect();
-    ascii_chars.push(b'\n');
-
-    let mut all_pairs = String::with_capacity(ascii_chars.len() * ascii_chars.len() * 3);
-    for &a in &ascii_chars {
-      for &b in &ascii_chars {
-        all_pairs.push(a as char);
-        all_pairs.push(b as char);
-        all_pairs.push(' ');
-      }
-    }
-
-    let samples = [
-      all_pairs.as_str(),
-      "a-1 -1 1-1 a--1 (-1)   \n\nfoo-bar?\"'baz(qux)[0]{1}/path/to/file$100",
-      "The quick brown fox jumps over the lazy dog.\nSecond line!  Double space.",
-    ];
-
-    for break_type in [
-      LineBreakType::Normal,
-      LineBreakType::KeepAll,
-      LineBreakType::BreakCharacter,
+    for strictness in [
+      IcuStrictness::Strict,
+      IcuStrictness::Normal,
+      IcuStrictness::Loose,
     ] {
-      for break_space in [
-        BreakSpaceType::AfterSpaceRun,
-        BreakSpaceType::AfterEverySpace,
+      for word_option in [
+        LineBreakWordOption::Normal,
+        LineBreakWordOption::BreakAll,
+        LineBreakWordOption::KeepAll,
       ] {
-        for strictness in [
-          LineBreakStrictness::Default,
-          LineBreakStrictness::Normal,
-          LineBreakStrictness::Strict,
-          LineBreakStrictness::Loose,
-        ] {
-          let options = BreakOptions {
-            break_type,
-            break_space,
-            strictness,
-            disable_soft_hyphen: false,
-          };
-          for sample in samples {
-            assert_eq!(
-              LineBreakIterator::opportunities(sample, options),
-              LineBreakIterator::opportunities_icu(sample, options),
-              "mismatch for {break_type:?} / {break_space:?} / {strictness:?}"
-            );
-          }
+        let mut options = LineBreakOptions::default();
+
+        options.strictness = Some(strictness);
+        options.word_option = Some(word_option);
+        for position in LineSegmenter::new_for_non_complex_scripts(options).segment_str(&text) {
+          assert!(
+            !text[position..].starts_with(' ')
+              || text[..position]
+                .chars()
+                .next_back()
+                .is_none_or(is_mandatory_break),
+            "a break before the space at {position}"
+          );
         }
       }
     }

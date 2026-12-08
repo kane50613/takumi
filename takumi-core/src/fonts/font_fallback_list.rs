@@ -105,9 +105,11 @@ impl FontFallbackList {
       .filter_map(resolve)
       .collect();
     let font_cache = FontCache::new(
-      fonts.fallback_bucket(&key.selection),
-      key.computed_size,
-      key.specified_size,
+      fonts
+        .fallback_bucket(&key.selection)
+        .into_iter()
+        .filter_map(font_data)
+        .collect(),
     );
     let standard = fonts
       .font_group(

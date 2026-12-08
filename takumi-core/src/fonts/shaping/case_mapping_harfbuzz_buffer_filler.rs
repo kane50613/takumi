@@ -23,22 +23,20 @@ impl CaseMapIntend {
     start: usize,
     end: usize,
   ) {
-    if self == Self::KeepSameCase {
-      for (offset, character) in text[start..end].char_indices() {
-        buffer.push(u32::from(character), (start + offset) as u32);
-      }
-
-      buffer.set_pre_context(&text[..start]);
-      buffer.set_post_context(&text[end..]);
-
-      return;
-    }
-
     let case_map = CaseMap::new(locale);
-    let case_mapped_text = if self == Self::UpperCase {
-      case_map.to_upper(text)
-    } else {
-      case_map.to_lower(text)
+    let case_mapped_text = match self {
+      Self::KeepSameCase => {
+        for (offset, character) in text[start..end].char_indices() {
+          buffer.push(u32::from(character), (start + offset) as u32);
+        }
+
+        buffer.set_pre_context(&text[..start]);
+        buffer.set_post_context(&text[end..]);
+
+        return;
+      }
+      Self::UpperCase => case_map.to_upper(text),
+      Self::LowerCase => case_map.to_lower(text),
     };
 
     // Blink maps the whole text, which keeps contextual mappings, when that keeps its UTF-16

@@ -8,11 +8,11 @@
 use std::{
   fmt::{self, Debug, Formatter},
   ops::RangeInclusive,
-  sync::{Arc, OnceLock, RwLock},
+  sync::{Arc, OnceLock},
 };
 
 use harfrust::{
-  Direction, Feature, Language, Script, ShapePlan, ShapePlanKey, Tag,
+  Feature, Tag,
   font::{Blob, Font as ShapingFont, Variation},
 };
 use skrifa::{
@@ -21,7 +21,6 @@ use skrifa::{
   raw::TableProvider,
   string::StringId,
 };
-use smallvec::SmallVec;
 
 use super::{
   font_description::FontSelectionDescription,
@@ -95,15 +94,6 @@ impl VariationAxis {
   }
 }
 
-type VariationKey = SmallVec<[([u8; 4], u32); 4]>;
-
-fn variation_key(variations: &[Variation]) -> VariationKey {
-  variations
-    .iter()
-    .map(|v| (v.tag.to_be_bytes(), v.value.to_bits()))
-    .collect()
-}
-
 /// Blink's `FontCustomPlatformData`, holding a decoded face in place of an `SkTypeface`.
 pub(crate) struct FontCustomPlatformData {
   pub(crate) data: SharedBytes,
@@ -111,8 +101,6 @@ pub(crate) struct FontCustomPlatformData {
   pub(crate) id: u64,
   /// The face's index in its collection.
   pub(crate) index: u32,
-  pub(crate) units_per_em: u16,
-  pub(crate) space_glyph: u16,
   pub(crate) variable_font_sub_type: VariableFontSubType,
   pub(crate) axes: Vec<VariationAxis>,
   /// The default instance's weight, width, and slope, as Skia's `SkTypeface::fontStyle`.
@@ -121,11 +109,7 @@ pub(crate) struct FontCustomPlatformData {
   pub(crate) is_color: bool,
   /// The default instance harfrust shapes with, built once, so every size, variation, and render
   /// of the face shares its layout tables.
-  shaping_font: OnceLock<Option<Arc<ShapingFont>>>,
-  /// Non-default variable instances shared across font sizes and renders.
-  instanced_shaping_fonts: RwLock<Vec<(VariationKey, Arc<ShapingFont>)>>,
-  /// Compiled harfrust shape plans shared across font sizes and renders.
-  shape_plans: RwLock<Vec<(VariationKey, Arc<ShapePlan>)>>,
+  shaping_font: OnceLock<Option<ShapingFont>>,
 }
 
 /// Blink's `FontPlatformData`, as far as a registered face's instance goes.
@@ -151,16 +135,11 @@ impl FontCustomPlatformData {
   /// `unitsPerEm` falls outside the range OTS accepts.
   pub(crate) fn create(data: SharedBytes, id: u64, index: u32) -> Option<Self> {
     let font = FontRef::from_index((*data).as_ref(), index).ok()?;
-    let units_per_em = font.head().ok()?.units_per_em();
 
-    if !UNITS_PER_EM_RANGE.contains(&units_per_em) {
+    if !UNITS_PER_EM_RANGE.contains(&font.head().ok()?.units_per_em()) {
       return None;
     }
 
-    let space_glyph = font
-      .charmap()
-      .map(' ')
-      .map_or(0, |glyph| glyph.to_u32() as u16);
     let variable_font_sub_type = VariableFontSubType::probe_variable_font(&font);
     let axes = font
       .axes()
@@ -179,101 +158,20 @@ impl FontCustomPlatformData {
       data,
       id,
       index,
-      units_per_em,
-      space_glyph,
       variable_font_sub_type,
       axes,
       attributes,
       is_color,
       shaping_font: OnceLock::new(),
-      instanced_shaping_fonts: RwLock::new(Vec::new()),
-      shape_plans: RwLock::new(Vec::new()),
     })
   }
 
   /// The face's default instance as harfrust shapes with it; none when it does not parse.
-  pub(crate) fn shaping_font(&self) -> Option<&Arc<ShapingFont>> {
+  pub(crate) fn shaping_font(&self) -> Option<&ShapingFont> {
     self
       .shaping_font
-      .get_or_init(|| {
-        ShapingFont::new(Blob::from(Arc::clone(&self.data)), self.index).map(Arc::new)
-      })
+      .get_or_init(|| ShapingFont::new(Blob::from(Arc::clone(&self.data)), self.index))
       .as_ref()
-  }
-
-  /// The face instanced at `variations`, cached across font sizes and renders.
-  pub(crate) fn instanced_shaping_font(
-    &self,
-    variations: &[Variation],
-  ) -> Option<Arc<ShapingFont>> {
-    let base = self.shaping_font()?;
-    if variations.is_empty() {
-      return Some(Arc::clone(base));
-    }
-    let key = variation_key(variations);
-    if let Ok(guard) = self.instanced_shaping_fonts.read()
-      && let Some((_, font)) = guard.iter().find(|(k, _)| *k == key)
-    {
-      return Some(Arc::clone(font));
-    }
-    let built = Arc::new(
-      base
-        .instance_builder()
-        .variations(variations.iter().copied())
-        .build(),
-    );
-    if let Ok(mut guard) = self.instanced_shaping_fonts.write() {
-      if let Some((_, existing)) = guard.iter().find(|(k, _)| *k == key) {
-        return Some(Arc::clone(existing));
-      }
-      if guard.len() < 32 {
-        guard.push((key, Arc::clone(&built)));
-      }
-    }
-    Some(built)
-  }
-
-  /// A compiled harfrust `ShapePlan` for `(variations, direction, script, language, features)`,
-  /// shared across all font sizes and renders.
-  pub(crate) fn shape_plan(
-    &self,
-    variations: &[Variation],
-    font: &ShapingFont,
-    direction: Direction,
-    script: Script,
-    language: Option<&Language>,
-    features: &[Feature],
-  ) -> Arc<ShapePlan> {
-    let key = variation_key(variations);
-    let plan_key = ShapePlanKey::new(font, Some(script), direction)
-      .language(language)
-      .features(features);
-    if let Ok(guard) = self.shape_plans.read()
-      && let Some((_, plan)) = guard
-        .iter()
-        .find(|(k, plan)| *k == key && plan_key.matches(plan))
-    {
-      return Arc::clone(plan);
-    }
-    let built = Arc::new(ShapePlan::new(
-      font,
-      direction,
-      Some(script),
-      language,
-      features,
-    ));
-    if let Ok(mut guard) = self.shape_plans.write() {
-      if let Some((_, existing)) = guard
-        .iter()
-        .find(|(k, plan)| *k == key && plan_key.matches(plan))
-      {
-        return Arc::clone(existing);
-      }
-      if guard.len() < 64 {
-        guard.push((key, Arc::clone(&built)));
-      }
-    }
-    built
   }
 
   /// The sfnt bytes and the id glyph caches key them by.

@@ -7,7 +7,6 @@ use icu_properties::{
   props::{BidiMirroringGlyph, BidiPairedBracketType, EastAsianWidth, Script},
   script::ScriptWithExtensions,
 };
-use smallvec::SmallVec;
 
 use crate::text::character::{LEFT_CORNER_BRACKET, script};
 
@@ -19,7 +18,7 @@ pub(crate) const MAX_SCRIPT_COUNT: usize = MAX_UNICODE_SCRIPT_EXTENSIONS + 1;
 const MAX_BRACKETS: usize = 32;
 
 /// Blink's `UScriptCodeList`.
-pub(crate) type ScriptCodeList = SmallVec<[Script; MAX_SCRIPT_COUNT]>;
+pub(crate) type ScriptCodeList = Vec<Script>;
 
 /// Blink's `ScriptData::PairedBracketType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,9 +205,9 @@ impl<'a, D: ScriptData> ScriptRunIterator<'a, D> {
       text,
       brackets: VecDeque::new(),
       brackets_fixup_depth: 0,
-      current_set: ScriptCodeList::new(),
-      next_set: ScriptCodeList::new(),
-      ahead_set: ScriptCodeList::new(),
+      current_set: Vec::with_capacity(MAX_SCRIPT_COUNT),
+      next_set: Vec::with_capacity(MAX_SCRIPT_COUNT),
+      ahead_set: Vec::with_capacity(MAX_SCRIPT_COUNT),
       ahead_character: '\0',
       ahead_pos: 0,
       common_preferred: Script::Common,
@@ -1122,7 +1121,7 @@ mod tests {
 
   #[test]
   fn common_have_no_more_than_one_extension() {
-    let mut extensions = ScriptCodeList::new();
+    let mut extensions = Vec::new();
 
     for ch in characters() {
       IcuScriptData.get_scripts(ch, &mut extensions);

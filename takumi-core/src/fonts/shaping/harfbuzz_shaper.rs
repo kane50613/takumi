@@ -1,6 +1,6 @@
 //! Blink's [`HarfBuzzShaper`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/harfbuzz_shaper.cc).
 
-use std::{borrow::Cow, cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{borrow::Cow, collections::VecDeque, rc::Rc};
 
 use harfrust::{
   Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphId, GlyphInfo,
@@ -40,51 +40,19 @@ use crate::{
 const SHOULD_SUBPIXEL_POSITION: bool = true;
 
 /// A shaped `hb_buffer_t`: its glyphs, and their positions in 16.16 pixels.
-pub(crate) struct HarfBuzzBuffer<'a> {
-  pub(crate) infos: &'a [GlyphInfo],
-  pub(crate) positions: &'a [GlyphPosition],
+pub(crate) struct HarfBuzzBuffer {
+  pub(crate) infos: Vec<GlyphInfo>,
+  pub(crate) positions: Vec<GlyphPosition>,
   direction: HbDirection,
 }
 
-impl HarfBuzzBuffer<'_> {
+impl HarfBuzzBuffer {
   /// `HB_DIRECTION_IS_FORWARD`.
   pub(crate) fn is_forward(&self) -> bool {
     matches!(
       self.direction,
       HbDirection::LeftToRight | HbDirection::TopToBottom
     )
-  }
-}
-
-thread_local! {
-  static POOLED_HB_BUFFER: RefCell<Option<Buffer>> = const { RefCell::new(None) };
-}
-
-struct PooledBuffer(Option<Buffer>);
-
-impl PooledBuffer {
-  fn take() -> Self {
-    let mut buffer = POOLED_HB_BUFFER
-      .with(|slot| slot.borrow_mut().take())
-      .unwrap_or_default();
-    buffer.reset();
-    Self(Some(buffer))
-  }
-
-  fn get_mut(&mut self) -> &mut Buffer {
-    self.0.get_or_insert_with(Buffer::new)
-  }
-}
-
-impl Drop for PooledBuffer {
-  fn drop(&mut self) {
-    if let Some(buffer) = self.0.take() {
-      let _ = POOLED_HB_BUFFER.try_with(|slot| {
-        if let Ok(mut guard) = slot.try_borrow_mut() {
-          *guard = Some(buffer);
-        }
-      });
-    }
   }
 }
 
@@ -132,7 +100,7 @@ struct RangeContext<'a> {
   text_direction: TextDirection,
   start: usize,
   end: usize,
-  font_features: &'a [Feature],
+  font_features: Vec<Feature>,
   reshape_queue: VecDeque<ReshapeQueueItem>,
 }
 
@@ -145,7 +113,7 @@ impl<'a> RangeContext<'a> {
       text_direction,
       start,
       end,
-      font_features: &font.description.features,
+      font_features: font.description.features.clone(),
       reshape_queue: VecDeque::new(),
     }
   }
@@ -219,20 +187,6 @@ impl FallbackFontStage {
 
 /// Blink's `ICUScriptToHBScript`.
 fn icu_script_to_hb_script(script: Script) -> harfrust::Script {
-  match script {
-    Script::Latin => return harfrust::Script::LATIN,
-    Script::Common => return harfrust::Script::COMMON,
-    Script::Inherited => return harfrust::Script::INHERITED,
-    Script::Han => return harfrust::Script::HAN,
-    Script::Hiragana => return harfrust::Script::HIRAGANA,
-    Script::Katakana => return harfrust::Script::KATAKANA,
-    Script::Hangul => return harfrust::Script::HANGUL,
-    Script::Arabic => return harfrust::Script::ARABIC,
-    Script::Cyrillic => return harfrust::Script::CYRILLIC,
-    Script::Greek => return harfrust::Script::GREEK,
-    _ => {}
-  }
-
   PropertyNamesShort::<Script>::new()
     .get(script)
     .and_then(|name| {
@@ -252,14 +206,14 @@ fn round_harfbuzz_position(value: &mut i32) {
 
 /// Blink's `ShapeRange`.
 #[allow(clippy::too_many_arguments)]
-fn shape_range<'a>(
-  buffer: &'a mut Buffer,
+fn shape_range(
+  mut buffer: Buffer,
   font_features: &[Feature],
   current_font: &SimpleFontData,
   current_run_script: Script,
   direction: HbDirection,
   language: Option<&Language>,
-) -> Option<HarfBuzzBuffer<'a>> {
+) -> Option<HarfBuzzBuffer> {
   let range_funcs = current_font
     .face
     .unicode_range
@@ -275,7 +229,7 @@ fn shape_range<'a>(
   buffer.set_direction(direction);
   shape(
     &shaper_font,
-    buffer,
+    &mut buffer,
     ShapeOptions::new()
       .plan(Some(&plan))
       .features(font_features)
@@ -283,26 +237,35 @@ fn shape_range<'a>(
   )
   .ok()?;
 
+  let glyphs = buffer;
   // Approximate: Blink's HarfBuzz scales Skia's advances; see #2001.
   let scale = f64::from(current_font.size) * 65536.0 / f64::from(current_font.units_per_em);
   let to_harfbuzz_position = |units: i32| (f64::from(units) * scale).round() as i32;
-  for position in buffer.glyph_positions_mut() {
-    position.x_advance = to_harfbuzz_position(position.x_advance);
-    position.y_advance = to_harfbuzz_position(position.y_advance);
-    position.x_offset = to_harfbuzz_position(position.x_offset);
-    position.y_offset = to_harfbuzz_position(position.y_offset);
+  let positions = glyphs
+    .glyph_positions()
+    .iter()
+    .map(|position| {
+      let mut position = *position;
 
-    if !SHOULD_SUBPIXEL_POSITION {
-      round_harfbuzz_position(&mut position.x_offset);
-      round_harfbuzz_position(&mut position.y_offset);
-      round_harfbuzz_position(&mut position.x_advance);
-      round_harfbuzz_position(&mut position.y_advance);
-    }
-  }
+      position.x_advance = to_harfbuzz_position(position.x_advance);
+      position.y_advance = to_harfbuzz_position(position.y_advance);
+      position.x_offset = to_harfbuzz_position(position.x_offset);
+      position.y_offset = to_harfbuzz_position(position.y_offset);
+
+      if !SHOULD_SUBPIXEL_POSITION {
+        round_harfbuzz_position(&mut position.x_offset);
+        round_harfbuzz_position(&mut position.y_offset);
+        round_harfbuzz_position(&mut position.x_advance);
+        round_harfbuzz_position(&mut position.y_advance);
+      }
+
+      position
+    })
+    .collect();
 
   Some(HarfBuzzBuffer {
-    infos: buffer.glyph_infos(),
-    positions: buffer.glyph_positions(),
+    infos: glyphs.glyph_infos().to_vec(),
+    positions,
     direction,
   })
 }
@@ -311,7 +274,7 @@ fn shape_range<'a>(
 fn compute_slice(
   range_data: &RangeContext<'_>,
   current_queue_item: &ReshapeQueueItem,
-  buffer: &HarfBuzzBuffer<'_>,
+  buffer: &HarfBuzzBuffer,
   old_glyph_index: usize,
   new_glyph_index: usize,
 ) -> BufferSlice {
@@ -370,41 +333,6 @@ fn queue_characters(
     slice.start_character_index,
     slice.num_characters,
   ));
-}
-
-/// True when every character in `slice` is a non-decomposing CJK/Arabic/Emoji codepoint that
-/// `font` does not map in its `cmap` (or `unicode-range`), so HarfBuzz would emit 100% `.notdef`.
-fn is_definitely_unmapped_segment(
-  font: &SimpleFontData,
-  font_ref: &skrifa::FontRef<'_>,
-  slice: &str,
-) -> bool {
-  let charmap = font_ref.charmap();
-  let unicode_range = font.face.unicode_range.as_ref();
-  let mut saw_base = false;
-
-  for ch in slice.chars() {
-    if matches!(ch, '\u{FE0F}' | '\u{200D}') {
-      continue;
-    }
-    let non_decomposing = matches!(
-      ch,
-      '\u{0621}'..='\u{064A}'
-        | '\u{2600}'..='\u{27BF}'
-        | '\u{4E00}'..='\u{9FFF}'
-        | '\u{1F300}'..='\u{1FAFF}'
-    );
-    if !non_decomposing {
-      return false;
-    }
-    let in_range = unicode_range.is_none_or(|range| range.contains(u32::from(ch)));
-    if in_range && charmap.map(ch).is_some() {
-      return false;
-    }
-    saw_base = true;
-  }
-
-  saw_base
 }
 
 /// Blink's `HarfBuzzGetGlyph`, which maps no glyph for a codepoint outside a face's `unicode-range`.
@@ -498,7 +426,6 @@ impl<'t> HarfBuzzShaper<'t> {
 
     let mut result = ShapeResult::new(start as u32, (end - start) as u32, direction);
     let mut range_data = RangeContext::new(font, direction, start, end);
-    let mut pooled_buffer = PooledBuffer::take();
 
     // Blink keeps text that fits Latin-1 in 8 bits, and shapes it as one Latin segment.
     if is_8bit(self.text) {
@@ -509,23 +436,13 @@ impl<'t> HarfBuzzShaper<'t> {
         font_fallback_priority: FontFallbackPriority::Text,
       };
 
-      self.shape_segment(
-        &mut range_data,
-        &segment_range,
-        &mut pooled_buffer,
-        &mut result,
-      );
+      self.shape_segment(&mut range_data, &segment_range, &mut result);
     } else {
       let mut run_segmenter = RunSegmenter::new(self.text);
 
       while let Some(segment_range) = run_segmenter.consume() {
         if start < segment_range.end && end > segment_range.start {
-          self.shape_segment(
-            &mut range_data,
-            &segment_range,
-            &mut pooled_buffer,
-            &mut result,
-          );
+          self.shape_segment(&mut range_data, &segment_range, &mut result);
         }
 
         if segment_range.end >= end {
@@ -553,17 +470,11 @@ impl<'t> HarfBuzzShaper<'t> {
 
     let mut result = ShapeResult::new(start as u32, (end - start) as u32, direction);
     let mut range_data = RangeContext::new(font, direction, start, end);
-    let mut pooled_buffer = PooledBuffer::take();
 
     for segmented_range in ranges {
       debug_assert!(segmented_range.start >= start && segmented_range.end <= end);
 
-      self.shape_segment(
-        &mut range_data,
-        segmented_range,
-        &mut pooled_buffer,
-        &mut result,
-      );
+      self.shape_segment(&mut range_data, segmented_range, &mut result);
     }
 
     result
@@ -584,14 +495,8 @@ impl<'t> HarfBuzzShaper<'t> {
 
     let mut result = ShapeResult::new(start as u32, (end - start) as u32, direction);
     let mut range_data = RangeContext::new(font, direction, start, end);
-    let mut pooled_buffer = PooledBuffer::take();
 
-    self.shape_segment(
-      &mut range_data,
-      pre_segmented,
-      &mut pooled_buffer,
-      &mut result,
-    );
+    self.shape_segment(&mut range_data, pre_segmented, &mut result);
 
     result
   }
@@ -606,7 +511,6 @@ impl<'t> HarfBuzzShaper<'t> {
     &self,
     range_data: &mut RangeContext<'_>,
     segment: &RunSegmenterRange,
-    pooled_buffer: &mut PooledBuffer,
     result: &mut ShapeResult,
   ) {
     let font = range_data.font;
@@ -676,7 +580,7 @@ impl<'t> HarfBuzzShaper<'t> {
       let mut caps_support = OpenTypeCapsSupport::default();
       let mut small_caps_behavior = SmallCapsBehavior::SameCase;
 
-      if needs_caps_handling && let Some(font_ref) = font_ref.clone() {
+      if needs_caps_handling && let Some(font_ref) = font_ref {
         caps_support = OpenTypeCapsSupport::new(
           font_ref,
           font.description.variant_caps,
@@ -715,35 +619,10 @@ impl<'t> HarfBuzzShaper<'t> {
         }
       }
 
-      if !fallback_stage.is_last_font_to_shape()
-        && !ignore_variation_selectors
-        && !needs_caps_handling
-        && let Some(ref font_ref) = font_ref
-        && is_definitely_unmapped_segment(
-          &adjusted_font,
-          font_ref,
-          &self.text[shape_start..shape_end],
-        )
-      {
-        queue_characters(
-          range_data,
-          &mut font_cycle_queued,
-          &BufferSlice {
-            start_character_index: shape_start,
-            num_characters: shape_end - shape_start,
-            start_glyph_index: 0,
-            num_glyphs: 0,
-          },
-          fallback_stage,
-        );
-        continue;
-      }
-
-      let buffer = pooled_buffer.get_mut();
-      buffer.reset();
+      let mut buffer = Buffer::new();
 
       case_map_intend.fill_buffer(
-        buffer,
+        &mut buffer,
         language.map(Language::as_str),
         self.text,
         shape_start,
@@ -766,7 +645,7 @@ impl<'t> HarfBuzzShaper<'t> {
         .filter(|feature| !font.description.feature_setting_tags.contains(&feature.tag));
       let font_features: Cow<'_, [Feature]> =
         if caps_features.is_empty() && adjusted_font.face.feature_settings.is_empty() {
-          Cow::Borrowed(range_data.font_features)
+          Cow::Borrowed(&range_data.font_features)
         } else {
           resolved_features
             .copied()
@@ -840,7 +719,7 @@ impl<'t> HarfBuzzShaper<'t> {
     fallback_stage: &mut FallbackFontStage,
     ignore_variation_selectors: bool,
     shape_result: &mut ShapeResult,
-    buffer: &HarfBuzzBuffer<'_>,
+    buffer: &HarfBuzzBuffer,
   ) {
     let mut current_cluster_result = ClusterResult::Unknown;
     let mut previous_cluster_result = ClusterResult::Unknown;
@@ -986,7 +865,7 @@ impl<'t> HarfBuzzShaper<'t> {
     current_run_script: Script,
     slice: BufferSlice,
     shape_result: &mut ShapeResult,
-    buffer: &HarfBuzzBuffer<'_>,
+    buffer: &HarfBuzzBuffer,
   ) {
     let direction = range_data.harfbuzz_direction();
     let script = icu_script_to_hb_script(current_run_script);

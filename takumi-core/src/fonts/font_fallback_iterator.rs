@@ -11,7 +11,7 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 use crate::text::character::has_likely_script;
-use smallvec::SmallVec;
+use rustc_hash::FxHashSet;
 
 /// Blink's `HintCharList`.
 pub(crate) type HintCharList = Vec<char>;
@@ -34,9 +34,9 @@ pub(crate) struct FontFallbackIterator<'a> {
   segmented_face_index: usize,
   fallback_stage: FallbackStage,
   font_fallback_priority: FontFallbackPriority,
-  previously_asked_for_hint: SmallVec<[char; 4]>,
+  previously_asked_for_hint: FxHashSet<char>,
   /// The faces returned whole, by font blob id and face index: Blink's typeface ids.
-  unique_font_data_for_range_sets_returned: SmallVec<[(u64, u32); 4]>,
+  unique_font_data_for_range_sets_returned: FxHashSet<(u64, u32)>,
   first_candidate: Option<FontDataForRangeSet>,
   /// Blink's `tracked_loading_range_sets_`.
   tracked_loading_range_sets: Vec<PendingFace>,
@@ -53,8 +53,8 @@ impl<'a> FontFallbackIterator<'a> {
       segmented_face_index: 0,
       fallback_stage: FallbackStage::FontGroupFonts,
       font_fallback_priority,
-      previously_asked_for_hint: SmallVec::new(),
-      unique_font_data_for_range_sets_returned: SmallVec::new(),
+      previously_asked_for_hint: FxHashSet::default(),
+      unique_font_data_for_range_sets_returned: FxHashSet::default(),
       first_candidate: None,
       tracked_loading_range_sets: Vec::new(),
     }
@@ -156,7 +156,7 @@ impl<'a> FontFallbackIterator<'a> {
     if candidate.is_entire_range() {
       self
         .unique_font_data_for_range_sets_returned
-        .push(candidate_id);
+        .insert(candidate_id);
     }
 
     if self.first_candidate.is_none() {
@@ -285,10 +285,9 @@ impl<'a> FontFallbackIterator<'a> {
 
     let hint = hint_list[Self::choose_hint_index(hint_list)];
 
-    if hint == '\0' || self.previously_asked_for_hint.contains(&hint) {
+    if hint == '\0' || !self.previously_asked_for_hint.insert(hint) {
       return None;
     }
-    self.previously_asked_for_hint.push(hint);
 
     self.track_pending_fallback_font(hint, FontFallbackPriority::Text);
 

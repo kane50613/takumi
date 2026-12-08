@@ -1,7 +1,5 @@
 //! The emoji presentation grammar of [emoji-segmenter](https://github.com/google/emoji-segmenter/blob/955936be8b391e00835257059607d7c5b72ce744/emoji_presentation_scanner.rl), matched by hand; see LICENSE-EMOJI-SEGMENTER.
 
-use smallvec::SmallVec;
-
 use crate::text::emoji_segmentation_category::EmojiSegmentationCategory as Category;
 
 /// A token of the grammar: its length in characters, whether it shows as emoji, and whether a variation selector chose that.
@@ -138,19 +136,15 @@ impl Grammar<'_> {
 
   /// `emoji_zwj_sequence = emoji_zwj_element ( ZWJ emoji_zwj_element )+`.
   fn emoji_zwj_sequence(&self, index: usize) -> Option<usize> {
-    let mut ends: SmallVec<[usize; 4]> = self.emoji_zwj_element_ends(index).collect();
-    if !ends.iter().any(|&end| self.is(end, Category::Zwj)) {
-      return None;
-    }
+    let mut ends: Vec<usize> = self.emoji_zwj_element_ends(index).collect();
     let mut longest = None;
 
     while !ends.is_empty() {
-      let mut next_ends: SmallVec<[usize; 4]> = SmallVec::new();
-      for &end in &ends {
-        if self.is(end, Category::Zwj) {
-          next_ends.extend(self.emoji_zwj_element_ends(end + 1));
-        }
-      }
+      let mut next_ends: Vec<usize> = ends
+        .iter()
+        .filter(|&&end| self.is(end, Category::Zwj))
+        .flat_map(|&end| self.emoji_zwj_element_ends(end + 1))
+        .collect();
 
       next_ends.sort_unstable();
       next_ends.dedup();
