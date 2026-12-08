@@ -166,7 +166,7 @@ impl DeferredDeclaration {
     }
 
     for declaration in self.property.expand_keyword(CssWideKeyword::Unset) {
-      declaration.apply_with_parent(style, parent);
+      declaration.apply(style, Some(parent));
     }
   }
 }
@@ -254,8 +254,8 @@ impl<'de> Deserialize<'de> for Lang {
     let tag = Cow::<str>::deserialize(deserializer)?;
     Lang::parse(&tag).map_err(|_| {
       D::Error::custom(format!(
-        "expected a valid BCP-47 language tag, but got {:?}",
-        tag
+        "expected a valid BCP-47 language tag, but got \"{}\"",
+        tag.escape_debug()
       ))
     })
   }
@@ -1639,29 +1639,30 @@ macro_rules! define_style {
           }
         }
 
-        /// Applies this declaration to a computed style, resolving against the parent.
-        pub(crate) fn apply_with_parent(
-          self,
-          style: &mut ComputedStyle,
-          parent: &ComputedStyle,
-        ) {
+        /// Applies this declaration against `parent`, or as the root's when there is none, where a
+        /// CSS-wide keyword other than `initial` keeps the current value.
+        pub(crate) fn apply(self, style: &mut ComputedStyle, parent: Option<&ComputedStyle>) {
           self.apply_wide_overlapping(style);
 
           let is_rtl = style.inherited_data.direction == Direction::Rtl;
           match self {
             Self::CssWideKeyword(property, keyword) => {
+              let inherited_from = match (keyword, parent) {
+                (CssWideKeyword::Initial, _) => None,
+                (_, None) => return,
+                (CssWideKeyword::Inherit, parent) => parent,
+                (_, parent) => parent.filter(|_| LonghandId::INHERITED[property.index()]),
+              };
+
               match property {
                 $(
                   LonghandId::[<$transient:camel>] => {
-                    let value = match keyword {
-                      CssWideKeyword::Initial | CssWideKeyword::Unset | CssWideKeyword::Revert | CssWideKeyword::RevertLayer | CssWideKeyword::RevertRule => define_style!(@default $($transient_default)?),
-                      CssWideKeyword::Inherit => {
-                        if parent.inherited_data.direction == Direction::Rtl {
-                          parent.$rtl_group.$transient_rtl.to_owned()
-                        } else {
-                          parent.$ltr_group.$transient_ltr.to_owned()
-                        }
+                    let value = match inherited_from {
+                      Some(parent) if parent.inherited_data.direction == Direction::Rtl => {
+                        parent.$rtl_group.$transient_rtl.to_owned()
                       }
+                      Some(parent) => parent.$ltr_group.$transient_ltr.to_owned(),
+                      None => define_style!(@default $($transient_default)?),
                     };
 
                     if is_rtl {
@@ -1671,31 +1672,27 @@ macro_rules! define_style {
                     }
                   }
                 )*
-                _ => {
-                  let inherits = match keyword {
-                    CssWideKeyword::Initial => false,
-                    CssWideKeyword::Inherit => true,
-                    CssWideKeyword::Unset | CssWideKeyword::Revert | CssWideKeyword::RevertLayer | CssWideKeyword::RevertRule => LonghandId::INHERITED[property.index()],
-                  };
-
-                  if inherits {
-                    style.copy_longhand(property, parent);
-                  } else {
-                    INITIAL_STYLE.with(|initial| style.copy_longhand(property, initial));
-                  }
-                }
+                _ => match inherited_from {
+                  Some(parent) => style.copy_longhand(property, parent),
+                  None => INITIAL_STYLE.with(|initial| style.copy_longhand(property, initial)),
+                },
               }
             }
             Self::CustomProperty(name, value) => {
-              style
-                .custom_properties
-                .declare(name.clone(), value, Some(&parent.custom_properties));
-              style
-                .custom_properties
-                .enforce_syntax(&[name], &parent.custom_properties);
+              let parent = parent.map(|parent| &parent.custom_properties);
+
+              style.custom_properties.declare(name.clone(), value, parent);
+              if let Some(parent) = parent {
+                style.custom_properties.enforce_syntax(&[name], parent);
+              }
             }
-            Self::Deferred(deferred) => deferred.apply_with_parent(style, parent),
-            Self::VarRef(var_ref) => var_ref.apply(style, Some(parent)),
+            Self::Deferred(deferred) => match parent {
+              Some(parent) => deferred.apply_with_parent(style, parent),
+              None => {
+                apply_deferred_declaration(style, None, &deferred);
+              }
+            },
+            Self::VarRef(var_ref) => var_ref.apply(style, parent),
             $($(Self::[<$longhand:camel>](value) => style.[<$group _mut>]().$longhand = value,)*)*
             $(
               Self::[<$transient:camel>](value) => {
@@ -1703,49 +1700,6 @@ macro_rules! define_style {
                   style.[<$rtl_group _mut>]().$transient_rtl = value;
                 } else {
                   style.[<$ltr_group _mut>]().$transient_ltr = value;
-                }
-              }
-            )*
-          }
-        }
-
-        /// Applies this declaration to a computed style without a parent.
-        pub(crate) fn apply_to_computed(&self, style: &mut ComputedStyle) {
-          self.apply_wide_overlapping(style);
-
-          let is_rtl = style.inherited_data.direction == Direction::Rtl;
-          match self {
-            Self::CssWideKeyword(property, keyword) => match keyword {
-              CssWideKeyword::Initial => match property {
-                $(
-                  LonghandId::[<$transient:camel>] => {
-                    if is_rtl {
-                      style.[<$rtl_group _mut>]().$transient_rtl = define_style!(@default $($transient_default)?);
-                    } else {
-                      style.[<$ltr_group _mut>]().$transient_ltr = define_style!(@default $($transient_default)?);
-                    }
-                  }
-                )*
-                _ => INITIAL_STYLE.with(|initial| style.copy_longhand(*property, initial)),
-              },
-              CssWideKeyword::Inherit | CssWideKeyword::Unset | CssWideKeyword::Revert | CssWideKeyword::RevertLayer | CssWideKeyword::RevertRule => {}
-            },
-            Self::CustomProperty(name, value) => {
-              style
-                .custom_properties
-                .declare(name.to_owned(), value.to_owned(), None);
-            }
-            Self::Deferred(deferred) => {
-              apply_deferred_declaration(style, None, deferred);
-            }
-            Self::VarRef(var_ref) => var_ref.apply(style, None),
-            $($(Self::[<$longhand:camel>](value) => style.[<$group _mut>]().$longhand.clone_from(value),)*)*
-            $(
-              Self::[<$transient:camel>](value) => {
-                if is_rtl {
-                  style.[<$rtl_group _mut>]().$transient_rtl.clone_from(value);
-                } else {
-                  style.[<$ltr_group _mut>]().$transient_ltr.clone_from(value);
                 }
               }
             )*
@@ -2625,14 +2579,6 @@ impl StyleDeclaration {
       style.box_data_mut().baseline_source = BaselineSource::default();
     }
   }
-
-  /// Applies this declaration against `parent`, or as the root's when there is none.
-  pub(crate) fn apply(self, style: &mut ComputedStyle, parent: Option<&ComputedStyle>) {
-    match parent {
-      Some(parent) => self.apply_with_parent(style, parent),
-      None => self.apply_to_computed(style),
-    }
-  }
 }
 
 // Hand-written so that a `Length` still reaches the sizing longhands, which the
@@ -3072,7 +3018,7 @@ fn apply_winning_declarations(
   {
     resolve(declaration, source, index, LonghandId::Direction, false)
       .0
-      .apply_with_parent(style, parent);
+      .apply(style, Some(parent));
   }
 
   // Approximate: the declared `direction` maps the logical longhands, where Blink applies an
@@ -3143,7 +3089,7 @@ fn apply_winning_declarations(
       if let StyleDeclaration::FontWeight(weight) = &mut declaration {
         *weight = weight.resolve_against(parent_font_weight);
       }
-      declaration.apply_with_parent(style, parent);
+      declaration.apply(style, Some(parent));
     }
 
     let Some(animations) = animations else {
@@ -3512,7 +3458,7 @@ impl FromStr for StyleDeclarationBlock {
           return Err(StyleDeclarationBlockParseError::InvalidDeclarationBlock {
             input: input.to_owned(),
             context: context.to_owned(),
-            reason: format!("{error:?}"),
+            reason: error.to_string(),
           });
         }
       }

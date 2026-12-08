@@ -4,10 +4,14 @@
 //! first usable source gives.
 
 use crate::sort_key::sort_by_key;
-use std::sync::Arc;
+use std::{
+  hash::{Hash, Hasher},
+  sync::Arc,
+};
 
 use rustc_hash::FxHashMap;
 use skrifa::{FontRef, raw::TableProvider};
+use xxhash_rust::xxh3::Xxh3;
 
 use super::{FontError, FontRegistry, FontSource, Fonts, FontsSnapshot, SharedBytes};
 use crate::{
@@ -42,7 +46,14 @@ pub(crate) type DocumentRegistries = KindStore<Arc<FontRegistry>>;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct DocumentKey {
   base: u64,
-  faces: Vec<(String, String, Option<u64>)>,
+  faces: Vec<(u64, u64, Option<u64>)>,
+}
+
+fn digest(value: &impl Hash) -> u64 {
+  let mut hasher = Xxh3::new();
+
+  value.hash(&mut hasher);
+  hasher.finish()
 }
 
 impl Fonts {
@@ -158,8 +169,8 @@ impl FontsSnapshot {
         .iter()
         .map(|source| {
           (
-            format!("{:?}", source.rule.descriptors),
-            format!("{:?}", source.src),
+            digest(&source.rule.descriptors),
+            digest(source.src),
             source.file_id(),
           )
         })

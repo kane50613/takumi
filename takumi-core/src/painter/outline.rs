@@ -1,7 +1,7 @@
 //! A box's `outline`, painted after Blink's
 //! [`OutlinePainter`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/outline_painter.cc).
 
-use color::HueDirection;
+use crate::style::HueDirection;
 
 use super::{
   BoxBorderPainter, BoxPainter, FillShape, LayerBounds, PaintDevice, PaintRole, StrokeStyle,

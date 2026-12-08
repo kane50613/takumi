@@ -11,9 +11,10 @@ use serde::{Deserialize, Deserializer, de::Error as DeError};
 use serde_bytes::ByteBuf;
 #[cfg(feature = "wasm")]
 use serde_wasm_bindgen::{Error as JsError, from_value};
+#[cfg(feature = "json")]
+use takumi_core::layout::node::Node;
 use takumi_core::{
   Cache, Fonts,
-  layout::node::Node,
   resources::{
     font::{
       FontError, FontOverride, FontResource, FontSource, LoadedFont, PendingFontFace,
@@ -31,6 +32,7 @@ use crate::registrations::FontRegistrations;
 
 /// The node tree in `json`, failing with the message reading the tree from an object reports,
 /// which carries no line and column.
+#[cfg(feature = "json")]
 pub fn node_from_json(json: &str) -> Result<Node, String> {
   serde_json::from_str(json).map_err(|error| {
     let message = error.to_string();

@@ -142,6 +142,16 @@ fn bench_effects(c: &mut Criterion) {
       )
     })
   });
+  group.bench_function("transfer_filters", |b| {
+    b.iter(|| {
+      render_node(
+        &fonts,
+        effect_node(black_box(
+          "bg-gradient-to-r from-red-500 to-blue-500 brightness-125 contrast-150 invert-[30%]",
+        )),
+      )
+    })
+  });
   group.bench_function("backdrop_blur_cards", |b| {
     b.iter(|| render_node(&fonts, black_box(backdrop_blur_cards())))
   });
