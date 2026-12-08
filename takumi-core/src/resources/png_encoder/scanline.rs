@@ -3,6 +3,8 @@
 
 use std::{mem::swap, ops::Range};
 
+use png::ColorType;
+
 /// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]
 pub struct Pixels<'a>(pub(super) Rows<'a>);
@@ -18,6 +20,17 @@ impl<'a> Pixels<'a> {
   /// least one whole row.
   pub fn rgb(rgba: &'a [u8], width: usize) -> Option<Self> {
     Self::four_channel(rgba, width, false)
+  }
+
+  /// The PNG color type these pixels are written as, for the image header.
+  pub fn color_type(self) -> ColorType {
+    match self.0 {
+      Rows::Rgba {
+        keep_alpha: true, ..
+      } => ColorType::Rgba,
+      Rows::Rgba { .. } => ColorType::Rgb,
+      Rows::Indexed { .. } => ColorType::Indexed,
+    }
   }
 
   fn four_channel(rgba: &'a [u8], width: usize, keep_alpha: bool) -> Option<Self> {
