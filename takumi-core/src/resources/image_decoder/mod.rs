@@ -1,10 +1,7 @@
 //! Bitmap decoding behind one format sniff: still images, animation timelines, and scaled decodes
 //! that never hold a full-size frame.
 
-use std::{
-  error::Error,
-  fmt::{self, Display, Formatter},
-};
+use std::fmt::{self, Display, Formatter};
 
 use thiserror::Error;
 
@@ -75,11 +72,10 @@ pub(super) const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 #[derive(Debug, Error)]
 pub(crate) enum DecodeError {
   /// The format's decoder rejected the bytes.
-  #[error("{format} decoding failed: {source}")]
+  #[error("{format} decoding failed: {cause}")]
   Format {
     format: &'static str,
-    #[source]
-    source: Box<dyn Error + Send + Sync>,
+    cause: DecodeFailure,
   },
   /// The image is larger than the decode budget.
   #[error("image dimensions {0}x{1} exceed the decode budget")]
@@ -93,16 +89,28 @@ pub(crate) enum DecodeError {
 }
 
 impl DecodeError {
-  /// `format`'s decoder rejected the bytes with `source`.
-  pub(super) fn format(
-    format: DetectedImageFormat,
-    source: impl Into<Box<dyn Error + Send + Sync>>,
-  ) -> Self {
+  /// `format`'s decoder rejected the bytes for `cause`.
+  pub(super) fn format(format: DetectedImageFormat, cause: impl Into<DecodeFailure>) -> Self {
     Self::Format {
       format: format.name(),
-      source: source.into(),
+      cause: cause.into(),
     }
   }
+}
+
+/// Why a format's decoder rejected the bytes, kept to a kind so the decoders' own messages stay out
+/// of the binary.
+#[derive(Debug, Clone, Copy, Error)]
+#[cfg_attr(not(feature = "jpeg"), allow(dead_code))]
+pub(crate) enum DecodeFailure {
+  #[error("the data is malformed")]
+  Malformed,
+  #[error("the data ends early")]
+  Truncated,
+  #[error("the image is too large")]
+  TooLarge,
+  #[error("it uses an unsupported feature")]
+  Unsupported,
 }
 
 pub(crate) type DecodeResult<T> = Result<T, DecodeError>;
@@ -259,7 +267,8 @@ pub(crate) fn decoder_compiled_out(bytes: &[u8]) -> bool {
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 pub(super) fn header_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   let format = detect_image_format(bytes).ok_or(DecodeError::Unsupported)?;
-  let size = imagesize::blob_size(bytes).map_err(|error| DecodeError::format(format, error))?;
+  let size = imagesize::blob_size(bytes)
+    .map_err(|_| DecodeError::format(format, DecodeFailure::Malformed))?;
   let (width, height) = (size.width as u32, size.height as u32);
 
   check_dimensions(width, height)?;

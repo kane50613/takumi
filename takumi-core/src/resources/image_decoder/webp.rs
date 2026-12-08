@@ -30,12 +30,12 @@ use super::detect_image_format;
 use super::header_dimensions;
 #[cfg(feature = "webp")]
 use super::{
-  DetectedImageFormat, Dispose, FrameInfo, MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS,
-  check_pixel_budget, covers_canvas, fit_to_target, rgba_buffer,
+  DecodeFailure, DetectedImageFormat, Dispose, FrameInfo, MAX_ANIMATION_FRAMES,
+  MAX_ANIMATION_TOTAL_PIXELS, check_pixel_budget, covers_canvas, fit_to_target, rgba_buffer,
 };
 use crate::resources::image_buffer::ImageBuffer;
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-use crate::{error::WebPError, resources::image_buffer::rgba_len};
+use crate::resources::image_buffer::rgba_len;
 
 #[cfg(all(target_arch = "wasm32", feature = "webp"))]
 pub(crate) fn webp_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
@@ -53,7 +53,7 @@ pub(crate) fn webp_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   };
 
   if header_ok == 0 || width <= 0 || height <= 0 {
-    return Err(webp_error(WebPError::InvalidEncodedData));
+    return Err(webp_error(DecodeFailure::Malformed));
   }
 
   Ok((width as u32, height as u32))
@@ -135,8 +135,7 @@ fn decode_webp_into(
     .ok_or(DecodeError::InvalidBuffer)?;
   let mut image_data = vec![0u8; buffer_len];
 
-  let mut config =
-    WebPDecoderConfig::new().map_err(|()| webp_error(WebPError::InvalidEncodedData))?;
+  let mut config = WebPDecoderConfig::new().map_err(|()| webp_error(DecodeFailure::Malformed))?;
   if scale {
     config.options.use_scaling = 1;
     config.options.scaled_width = width as i32;
@@ -159,7 +158,7 @@ fn decode_webp_into(
   };
 
   if status != VP8StatusCode::VP8_STATUS_OK {
-    return Err(webp_error(WebPError::InvalidEncodedData));
+    return Err(webp_error(DecodeFailure::Malformed));
   }
 
   rgba_buffer(image_data, (width, height))
@@ -249,7 +248,7 @@ pub(crate) fn decode_webp_frames(
   let mut decoder = AnimDecoder::new(bytes)?;
 
   if decoder.canvas != (width, height) {
-    return Err(webp_error(WebPError::InvalidEncodedData));
+    return Err(webp_error(DecodeFailure::Malformed));
   }
 
   let target = target.filter(|target| target.shrinks(width, height));
@@ -265,7 +264,7 @@ pub(crate) fn decode_webp_frames(
       Some(Some(canvas)) => canvas,
       None => return Ok(true),
       Some(None) if index == 0 => {
-        return Err(webp_error(WebPError::InvalidEncodedData));
+        return Err(webp_error(DecodeFailure::Malformed));
       }
       Some(None) => return Ok(true),
     };
@@ -303,7 +302,7 @@ impl<'a> AnimDecoder<'a> {
     let mut options = MaybeUninit::<WebPAnimDecoderOptions>::zeroed();
     // SAFETY: `options` is valid for writes, and initializing it reads nothing.
     if unsafe { WebPAnimDecoderOptionsInit(options.as_mut_ptr()) } == 0 {
-      return Err(webp_error(WebPError::InvalidEncodedData));
+      return Err(webp_error(DecodeFailure::Malformed));
     }
     // SAFETY: `WebPAnimDecoderOptionsInit` filled every field.
     let mut options = unsafe { options.assume_init() };
@@ -317,7 +316,7 @@ impl<'a> AnimDecoder<'a> {
     };
     // SAFETY: `data` points at `bytes`, which the returned decoder borrows for `'a`.
     let decoder = NonNull::new(unsafe { WebPAnimDecoderNew(&data, &options) })
-      .ok_or_else(|| webp_error(WebPError::InvalidEncodedData))?;
+      .ok_or_else(|| webp_error(DecodeFailure::Malformed))?;
     let mut info = MaybeUninit::<WebPAnimInfo>::zeroed();
     // SAFETY: `decoder` is live and `info` is valid for writes.
     let info_ok = unsafe { WebPAnimDecoderGetInfo(decoder.as_ptr(), info.as_mut_ptr()) } != 0;
@@ -330,7 +329,7 @@ impl<'a> AnimDecoder<'a> {
     };
 
     if !info_ok {
-      return Err(webp_error(WebPError::InvalidEncodedData));
+      return Err(webp_error(DecodeFailure::Malformed));
     }
     Ok(decoder)
   }
@@ -575,9 +574,21 @@ fn webp_frame_as_still(bitstream: &[u8], width: u32, height: u32) -> Option<Vec<
   Some(still)
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "webp"))]
+impl From<WebPDecodingError> for DecodeFailure {
+  fn from(error: WebPDecodingError) -> Self {
+    match error {
+      WebPDecodingError::IoError(_) => Self::Truncated,
+      WebPDecodingError::ImageTooLarge | WebPDecodingError::MemoryLimitExceeded => Self::TooLarge,
+      WebPDecodingError::UnsupportedFeature(_) => Self::Unsupported,
+      _ => Self::Malformed,
+    }
+  }
+}
+
 #[cfg(feature = "webp")]
-fn webp_error(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> DecodeError {
-  DecodeError::format(DetectedImageFormat::WebP, error)
+fn webp_error(cause: impl Into<DecodeFailure>) -> DecodeError {
+  DecodeError::format(DetectedImageFormat::WebP, cause)
 }
 
 /// One composited canvas as a premultiplied buffer, resampled to `target`.

@@ -3,12 +3,12 @@
 use std::{io::Cursor, sync::Arc};
 
 use png::{
-  BitDepth, BlendOp, ColorType, Decoder as PngRowDecoder, DisposeOp, FrameControl,
+  BitDepth, BlendOp, ColorType, Decoder as PngRowDecoder, DecodingError, DisposeOp, FrameControl,
   Reader as PngReader, Transformations,
 };
 
 use super::{
-  DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
+  DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
   MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, MAX_IMAGE_DIMENSION, PNG_SIGNATURE,
   check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
 };
@@ -51,8 +51,14 @@ pub(super) fn png_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   Ok((info.width, info.height))
 }
 
-fn png_decode_error(error: png::DecodingError) -> DecodeError {
-  DecodeError::format(DetectedImageFormat::Png, error)
+fn png_decode_error(error: DecodingError) -> DecodeError {
+  let cause = match error {
+    DecodingError::IoError(_) => DecodeFailure::Truncated,
+    DecodingError::LimitsExceeded => DecodeFailure::TooLarge,
+    _ => DecodeFailure::Malformed,
+  };
+
+  DecodeError::format(DetectedImageFormat::Png, cause)
 }
 
 /// Writes gray-alpha pixels into `rgba` as RGBA, gray repeated in each color channel.

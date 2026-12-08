@@ -2,10 +2,12 @@
 
 use std::{io::Cursor, mem::take, sync::Arc};
 
-use gif::{ColorOutput, DecodeOptions, Decoder as GifDecoder, DisposalMethod, Frame};
+use gif::{
+  ColorOutput, DecodeOptions, Decoder as GifDecoder, DecodingError, DisposalMethod, Frame,
+};
 
 use super::{
-  DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
+  DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
   MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, check_dimensions, detect_image_format,
   fit_to_target,
 };
@@ -15,8 +17,14 @@ pub(crate) fn is_gif(bytes: &[u8]) -> bool {
   matches!(detect_image_format(bytes), Some(DetectedImageFormat::Gif))
 }
 
-fn gif_decode_error(error: gif::DecodingError) -> DecodeError {
-  DecodeError::format(DetectedImageFormat::Gif, error)
+fn gif_decode_error(error: DecodingError) -> DecodeError {
+  let cause = match error {
+    DecodingError::OutOfMemory | DecodingError::MemoryLimit => DecodeFailure::TooLarge,
+    DecodingError::UnexpectedEof | DecodingError::Io(_) => DecodeFailure::Truncated,
+    _ => DecodeFailure::Malformed,
+  };
+
+  DecodeError::format(DetectedImageFormat::Gif, cause)
 }
 
 fn gif_decoder(bytes: &[u8]) -> DecodeResult<GifDecoder<Cursor<&[u8]>>> {

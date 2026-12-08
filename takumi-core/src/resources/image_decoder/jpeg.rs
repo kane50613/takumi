@@ -3,11 +3,14 @@
 #[cfg(feature = "jpeg")]
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 #[cfg(feature = "jpeg")]
-use zune_jpeg::JpegDecoder;
+use zune_jpeg::{JpegDecoder, errors::DecodeErrors};
 
 use super::DecodeResult;
 #[cfg(feature = "jpeg")]
-use super::{DecodeError, DetectedImageFormat, MAX_IMAGE_DIMENSION, check_dimensions, rgba_buffer};
+use super::{
+  DecodeError, DecodeFailure, DetectedImageFormat, MAX_IMAGE_DIMENSION, check_dimensions,
+  rgba_buffer,
+};
 #[cfg(not(feature = "jpeg"))]
 use super::{DecodeError, header_dimensions};
 use crate::resources::image_buffer::ImageBuffer;
@@ -27,8 +30,15 @@ fn decoder(bytes: &[u8]) -> JpegDecoder<ZCursor<&[u8]>> {
 }
 
 #[cfg(feature = "jpeg")]
-fn jpeg_error(error: zune_jpeg::errors::DecodeErrors) -> DecodeError {
-  DecodeError::format(DetectedImageFormat::Jpeg, error.to_string())
+fn jpeg_error(error: DecodeErrors) -> DecodeError {
+  let cause = match error {
+    DecodeErrors::Unsupported(_) => DecodeFailure::Unsupported,
+    DecodeErrors::LargeDimensions(_) => DecodeFailure::TooLarge,
+    DecodeErrors::ExhaustedData | DecodeErrors::IoErrors(_) => DecodeFailure::Truncated,
+    _ => DecodeFailure::Malformed,
+  };
+
+  DecodeError::format(DetectedImageFormat::Jpeg, cause)
 }
 
 #[cfg(feature = "jpeg")]
