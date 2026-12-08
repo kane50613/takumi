@@ -97,8 +97,7 @@ impl BoxPainter<'_> {
       .background_data
       .background_color
       .resolve(self.context.current_color)
-      .0[3]
-      == u8::MAX
+      .is_opaque()
     {
       border_box.outset(-1.0)
     } else {

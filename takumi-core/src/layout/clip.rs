@@ -9,7 +9,7 @@ use crate::{
   painter::FillShape,
   path_data::PathData,
   style::{
-    Axis, BasicShape, BorderStyle, CircleShape, Color, EllipseShape, FillRule,
+    AbsoluteColor, Axis, BasicShape, BorderStyle, CircleShape, EllipseShape, FillRule,
     ImageScalingAlgorithm, ShapeRadius, Sides, SizingContext, SpacePair,
   },
 };
@@ -38,7 +38,7 @@ impl BasicShape {
           .into();
         let border = BorderProperties {
           width: Rect::ZERO,
-          color: Sides::from(Color::transparent()).into(),
+          color: Sides::from(AbsoluteColor::TRANSPARENT).into(),
           // A corner's horizontal radius resolves against the box width and its
           // vertical one against the height, like `border-radius`.
           radius: shape

@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  Animatable, Color, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
+  ToCss, discrete,
 };
 use cssparser::Parser;
 
@@ -46,7 +46,7 @@ impl Animatable for MaxSize {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(Length::interpolated(

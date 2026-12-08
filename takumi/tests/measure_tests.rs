@@ -95,9 +95,9 @@ fn test_measure_simple_container() {
       .with(StyleDeclaration::display(Display::Flex))
       .with(StyleDeclaration::width(Px(100.0)))
       .with(StyleDeclaration::height(Px(100.0)))
-      .with(StyleDeclaration::background_color(ColorInput::Value(
-        Color([255, 0, 0, 255]),
-      ))),
+      .with(StyleDeclaration::background_color(ColorInput::from(Color(
+        [255, 0, 0, 255],
+      )))),
   );
 
   let result = measure(node, create_test_viewport());
@@ -228,9 +228,9 @@ fn test_measure_inline_layout() {
     Node::image("assets/images/yeecord.png").with_style(
       Style::default()
         .with(StyleDeclaration::display(Display::Inline))
-        .with(StyleDeclaration::background_color(ColorInput::Value(
-          Color([255, 0, 0, 255]),
-        ))),
+        .with(StyleDeclaration::background_color(ColorInput::from(Color(
+          [255, 0, 0, 255],
+        )))),
     ),
     Node::text("This is Takumi Speaking".to_string())
       .with_style(Style::default().with(StyleDeclaration::display(Display::Inline))),
@@ -1236,7 +1236,7 @@ fn test_measure_inline_layout_preserves_text_span_boundaries() {
         .with(StyleDeclaration::display(Display::Inline))
         .with(StyleDeclaration::outline_width(Px(2.0).into()))
         .with(StyleDeclaration::outline_style(BorderStyle::Solid))
-        .with(StyleDeclaration::outline_color(ColorInput::Value(Color([
+        .with(StyleDeclaration::outline_color(ColorInput::from(Color([
           255, 0, 0, 255,
         ])))),
     ),
@@ -1309,18 +1309,18 @@ fn test_measure_inline_layout_preserves_space_only_spans() {
 
 #[test]
 fn test_measure_inline_atomic_containers_fixture() {
-  let atomic = |display, bg_color, border_color, label: &str| -> Node {
+  let atomic = |display, bg_color: Color, border_color: Color, label: &str| -> Node {
     Node::container([Node::text(label.to_string())]).with_style(
       Style::default()
         .with(StyleDeclaration::display(Display::Flex))
         .with(StyleDeclaration::display(display))
         .padding(Sides([Px(8.0); 4]))
-        .with(StyleDeclaration::background_color(ColorInput::Value(
+        .with(StyleDeclaration::background_color(ColorInput::from(
           bg_color,
         )))
         .border_width(Sides([Px(5.0).into(); 4]))
         .border_style(Sides([BorderStyle::Solid; 4]))
-        .border_color(Sides::from(ColorInput::Value(border_color))),
+        .border_color(Sides::from(ColorInput::from(border_color))),
     )
   };
 
@@ -1357,7 +1357,7 @@ fn test_measure_inline_atomic_containers_fixture() {
       .with(StyleDeclaration::font_size(Px(24.0).into()))
       .border_width(Sides([Px(6.0).into(); 4]))
       .border_style(Sides([BorderStyle::Solid; 4]))
-      .border_color(Sides::from(ColorInput::Value(Color([40, 40, 40, 255])))),
+      .border_color(Sides::from(ColorInput::from(Color([40, 40, 40, 255])))),
   )])
   .with_style(
     Style::default()
@@ -1366,7 +1366,7 @@ fn test_measure_inline_atomic_containers_fixture() {
       .with(StyleDeclaration::height(Percentage(100.0)))
       .with(StyleDeclaration::align_items(AlignItems::Center))
       .with(StyleDeclaration::justify_content(JustifyContent::Center))
-      .with(StyleDeclaration::background_color(ColorInput::Value(
+      .with(StyleDeclaration::background_color(ColorInput::from(
         Color::white(),
       )))
       .white_space(WhiteSpace::pre()),
@@ -2439,9 +2439,9 @@ fn test_inline_span_padding_reserves_advance() {
           .with(StyleDeclaration::display(Display::Inline))
           .with(StyleDeclaration::padding_left(Px(padding)))
           .with(StyleDeclaration::padding_right(Px(padding)))
-          .with(StyleDeclaration::background_color(ColorInput::Value(
-            Color([254, 226, 226, 255]),
-          ))),
+          .with(StyleDeclaration::background_color(ColorInput::from(Color(
+            [254, 226, 226, 255],
+          )))),
       ),
       Node::text(" ok".to_string()),
     ])

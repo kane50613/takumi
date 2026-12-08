@@ -326,7 +326,7 @@ impl Lang {
 struct InterpolationContext<'a> {
   progress: f32,
   sizing: &'a SizingContext,
-  current_color: Color,
+  current_color: AbsoluteColor,
 }
 
 /// The value `progress` of the way from `from` to `to`, standing `missing_from`
@@ -1489,7 +1489,7 @@ macro_rules! define_style {
           animated_properties: &PropertyMask,
           progress: f32,
           sizing: &SizingContext,
-          current_color: Color,
+          current_color: AbsoluteColor,
         ) {
           let interpolation_context = InterpolationContext {
             progress,
@@ -1850,15 +1850,15 @@ define_style! {
     }
     /// Blink's `svg->stop` field group.
     svg_stop_data: StyleSvgStopData {
-      stop_color: ColorInput = ColorInput::Value(Color::black()),
+      stop_color: ColorInput = ColorInput::Value(AbsoluteColor::BLACK),
       stop_opacity: PercentageNumber,
     }
     /// Blink's `svg->svgmisc` field group.
     svg_misc_data: StyleSvgMiscData {
       baseline_shift: BaselineShift,
-      flood_color: ColorInput = ColorInput::Value(Color::black()),
+      flood_color: ColorInput = ColorInput::Value(AbsoluteColor::BLACK),
       flood_opacity: PercentageNumber,
-      lighting_color: ColorInput = ColorInput::Value(Color::white()),
+      lighting_color: ColorInput = ColorInput::Value(AbsoluteColor::WHITE),
     }
     /// Blink's `misc` field group: its rarely set non-inherited fields under eight bits.
     misc_data: StyleMiscData {
@@ -2033,7 +2033,7 @@ define_style! {
     }
     /// Blink's `svginherited->fill` field group.
     svg_fill_data: StyleSvgFillData {
-      fill: SvgPaint where inherit = true = SvgPaint::Color(ColorInput::Value(Color::black())),
+      fill: SvgPaint where inherit = true = SvgPaint::Color(ColorInput::Value(AbsoluteColor::BLACK)),
       fill_opacity: PercentageNumber where inherit = true,
     }
     /// Blink's `svginherited->stroke` field group, but for `stroke-linejoin`, which `misc_inherited_data` keeps.

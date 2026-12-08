@@ -10,7 +10,7 @@ use crate::{
     decoration::{ClipBox, ContourOrigin},
   },
   painter::{FillShape, SnappedBox},
-  style::{BackgroundClip, BackgroundImage, BorderStyle, Color, Sides},
+  style::{AbsoluteColor, BackgroundClip, BackgroundImage, BorderStyle, Color, Sides},
 };
 
 /// The area a background paints into, from `background-clip`.
@@ -89,7 +89,7 @@ impl BackgroundClipArea {
     });
 
     gaps.then(|| BorderProperties {
-      color: Sides([Color::black(); 4]).into(),
+      color: Sides([AbsoluteColor::BLACK; 4]).into(),
       ..*border
     })
   }
@@ -192,7 +192,7 @@ impl<'c> BoxBackground<'c> {
       .as_deref()
       .unwrap_or_default();
     let fill_layers = FillLayers::background(style);
-    let color = (color.0[3] != 0).then_some(color);
+    let color = (!color.is_fully_transparent()).then(|| color.to_rgba8());
     let clip = BackgroundClipArea::new(context, layout, border, &snapped);
 
     Self {

@@ -5,7 +5,9 @@ use cssparser::{
   ToCss as CssParserToCss, Token,
 };
 
-use crate::style::{Color, SizingContext, build_unexpected_token, math::lcm, merge_enum_values};
+use crate::style::{
+  AbsoluteColor, SizingContext, build_unexpected_token, math::lcm, merge_enum_values,
+};
 
 /// Parser result type alias for CSS property parsers.
 pub(crate) type ParseResult<'i, T> = Result<T, CssParseError<ValueError<'i>>>;
@@ -306,7 +308,7 @@ pub(crate) trait Animatable: Sized + Clone {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     *self = discrete(from, to, progress);
   }
@@ -317,7 +319,7 @@ pub(crate) trait Animatable: Sized + Clone {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> Self {
     let mut value = from.clone();
 
@@ -384,7 +386,7 @@ impl<T: Animatable + Clone> Animatable for Option<T> {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Some(start), Some(end)) => {
@@ -436,7 +438,7 @@ macro_rules! impl_list_animatable {
         to: &Self,
         progress: f32,
         sizing: &SizingContext,
-        current_color: Color,
+        current_color: AbsoluteColor,
       ) {
         *self = interpolate_list(from, to, progress, sizing, current_color)
           .map_or_else(|| discrete(from, to, progress), Into::into);
@@ -455,7 +457,7 @@ fn interpolate_list<T: Animatable + Clone, C: AsRef<[T]>>(
   to: &C,
   progress: f32,
   sizing: &SizingContext,
-  current_color: Color,
+  current_color: AbsoluteColor,
 ) -> Option<Vec<T>> {
   let from = from.as_ref();
   let to = to.as_ref();
@@ -491,7 +493,7 @@ pub(crate) fn interpolate_repeated_list<T: Animatable + Clone>(
   to: &[T],
   progress: f32,
   sizing: &SizingContext,
-  current_color: Color,
+  current_color: AbsoluteColor,
 ) -> Option<Vec<T>> {
   if from.is_empty() || to.is_empty() {
     return None;
@@ -515,7 +517,7 @@ fn interpolate_pairwise_list<T: Animatable + Clone>(
   output_len: usize,
   progress: f32,
   sizing: &SizingContext,
-  current_color: Color,
+  current_color: AbsoluteColor,
 ) -> Vec<T> {
   (0..output_len)
     .map(|index| {
@@ -535,7 +537,7 @@ fn interpolate_neutral_padded_list<T: Animatable + Clone>(
   to: &[T],
   progress: f32,
   sizing: &SizingContext,
-  current_color: Color,
+  current_color: AbsoluteColor,
 ) -> Option<Vec<T>> {
   let output_len = from.len().max(to.len());
 
@@ -659,17 +661,6 @@ impl ToCss for f32 {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     write!(dest, "{self}")
   }
-}
-
-/// `value` to the six significant digits Blink serializes a number with.
-pub(crate) fn significant(value: f32) -> f32 {
-  if value == 0.0 || !value.is_finite() {
-    return value;
-  }
-
-  let scale = 10_f64.powi(5 - f64::from(value).abs().log10().floor() as i32);
-
-  ((f64::from(value) * scale).round() / scale) as f32
 }
 
 impl ToCss for u32 {
@@ -938,7 +929,7 @@ mod tests {
       &repeats(to_len, BackgroundRepeatStyle::NoRepeat),
       0.75,
       &sizing,
-      Color([0, 0, 0, 255]),
+      AbsoluteColor::BLACK,
     )
   }
 

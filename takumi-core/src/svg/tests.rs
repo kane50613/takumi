@@ -30,7 +30,7 @@ fn ops(body: &str) -> Vec<SvgOp> {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(BLACK),
+            current_color: Some(BLACK.into()),
             fonts: None,
             cache: None,
           },
@@ -107,7 +107,7 @@ fn the_host_color_is_what_current_color_is() {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(color),
+            current_color: Some(color.into()),
             fonts: None,
             cache: None,
           },
@@ -130,7 +130,7 @@ fn a_colour_function_of_current_color_reads_the_host_color() {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(Color([10, 20, 30, 255])),
+            current_color: Some(Color([10, 20, 30, 255]).into()),
             fonts: None,
             cache: None,
           },
@@ -373,7 +373,7 @@ fn only_the_presentation_attributes_blink_maps_are_styled() {
   )
   .ok()
   .and_then(|document| document.ops(SvgHost::Image {
-      current_color: Some(BLACK),
+      current_color: Some(BLACK.into()),
       fonts: None,
       cache: None,
     }, document.declared_size()).map(|(ops, _)| ops))
@@ -392,7 +392,7 @@ fn a_root_background_of_current_color_paints() {
     document
       .ops(
         SvgHost::Image {
-          current_color: Some(BLACK),
+          current_color: Some(BLACK.into()),
           fonts: None,
           cache: None,
         },
@@ -554,7 +554,7 @@ fn text_ops(body: &str) -> Vec<SvgOp> {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(BLACK),
+            current_color: Some(BLACK.into()),
             fonts: Some(&geist()),
             cache: None,
           },
@@ -602,7 +602,7 @@ fn text_draws_nothing_without_a_font() {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(BLACK),
+            current_color: Some(BLACK.into()),
             fonts: None,
             cache: None,
           },
@@ -848,7 +848,7 @@ fn bitmap_glyphs_stop_at_the_image_byte_budget() {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(BLACK),
+            current_color: Some(BLACK.into()),
             fonts: Some(&fonts.snapshot()),
             cache: None,
           },
@@ -1167,7 +1167,7 @@ fn a_root_and_attributes_with_declared_prefixes_resolve() {
   let ops = document
     .ops(
       SvgHost::Image {
-        current_color: Some(BLACK),
+        current_color: Some(BLACK.into()),
         fonts: None,
         cache: None,
       },

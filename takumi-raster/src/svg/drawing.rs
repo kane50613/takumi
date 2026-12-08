@@ -837,7 +837,7 @@ mod tests {
           .viewport(Viewport::new((800, 600)))
           .build(),
       )
-      .current_color(current_color)
+      .current_color(current_color.into())
       .build()
   }
 
@@ -1277,7 +1277,7 @@ mod tests {
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" color="currentColor"><rect width="4" height="4" fill="currentColor"/></svg>"#;
     let cache = Cache::default();
     let image = cache.decode_image(svg, ImageCacheMode::Auto)?;
-    let draw = |color| {
+    let draw = |color: Color| {
       let host = RenderContext::builder()
         .fonts(Fonts::default().snapshot())
         .sizing(
@@ -1285,7 +1285,7 @@ mod tests {
             .viewport(Viewport::new((4, 4)))
             .build(),
         )
-        .current_color(color)
+        .current_color(color.into())
         .cache(cache.clone())
         .build()
         .for_svg_element();

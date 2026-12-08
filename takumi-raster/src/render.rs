@@ -820,7 +820,7 @@ mod tests {
         .with(StyleDeclaration::top(Length::Px(0.0)))
         .with(StyleDeclaration::width(Length::Px(128.0)))
         .with(StyleDeclaration::height(Length::Px(128.0)))
-        .with(StyleDeclaration::background_color(ColorInput::Value(
+        .with(StyleDeclaration::background_color(ColorInput::from(
           Color::from_rgb(0xff0000),
         ))),
     )])
@@ -829,7 +829,7 @@ mod tests {
         .with(StyleDeclaration::position(Position::Relative))
         .with(StyleDeclaration::width(Length::Px(256.0)))
         .with(StyleDeclaration::height(Length::Px(256.0)))
-        .with(StyleDeclaration::background_color(ColorInput::Value(
+        .with(StyleDeclaration::background_color(ColorInput::from(
           Color::from_rgb(0x0b1020),
         ))),
     );

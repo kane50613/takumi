@@ -5,7 +5,7 @@ use cssparser::{
 };
 
 use crate::style::{
-  Animatable, AspectRatio, Color, FlexDirection, FromCss, FromCssStr, Length, MakeComputed,
+  AbsoluteColor, Animatable, AspectRatio, FlexDirection, FromCss, FromCssStr, Length, MakeComputed,
   ParseMode, ParseResult, Size, SizingContext, ToCss, discrete, merge_token_lists,
   merged_token_len,
   tw::{Namespace, TailwindPropertyParser},
@@ -70,7 +70,7 @@ impl Animatable for FlexBasis {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Self::Size(from), Self::Size(to)) => Self::Size(Size::interpolated(

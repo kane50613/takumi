@@ -4,9 +4,9 @@ use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  Animatable, Color, ColorInput, FromCss, Length, ListInterpolationStrategy, MakeComputed,
-  ParseMode, ParseResult, SizingContext, ToCss, discrete, impl_comma_list_from_css, next_is_comma,
-  tw::TailwindPropertyParser,
+  AbsoluteColor, Animatable, Color, ColorInput, FromCss, Length, ListInterpolationStrategy,
+  MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, discrete, impl_comma_list_from_css,
+  next_is_comma, tw::TailwindPropertyParser,
 };
 
 /// Represents a box shadow with all its properties.
@@ -123,7 +123,7 @@ impl<'i> FromCss<'i> for BoxShadow {
     ))?;
 
     Ok(BoxShadow {
-      color: color.unwrap_or(ColorInput::Value(Color::transparent())),
+      color: color.unwrap_or(ColorInput::transparent()),
       offset_x: lengths.0,
       offset_y: lengths.1,
       blur_radius: lengths.2,
@@ -166,7 +166,7 @@ impl Animatable for BoxShadow {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     if from.inset != to.inset {
       *self = discrete(from, to, progress);
@@ -242,11 +242,11 @@ mod tests {
   };
 
   fn red() -> ColorInput {
-    ColorInput::Value(Color([255, 0, 0, 255]))
+    ColorInput::named("red")
   }
 
   fn transparent() -> ColorInput {
-    ColorInput::Value(Color::transparent())
+    ColorInput::from(Color::transparent())
   }
 
   #[test]
@@ -325,7 +325,7 @@ mod tests {
         BoxShadow {
           offset_x: Px(2.0),
           offset_y: Px(4.0),
-          color: red(),
+          color: Color([255, 0, 0, 255]).into(),
           ..Default::default()
         },
       ),
@@ -334,7 +334,7 @@ mod tests {
         BoxShadow {
           offset_x: Px(2.0),
           offset_y: Px(4.0),
-          color: ColorInput::Value(Color([255, 0, 0, 128])),
+          color: ColorInput::from(Color([255, 0, 0, 128])),
           ..Default::default()
         },
       ),
@@ -391,7 +391,7 @@ mod tests {
             offset_y: Px(4.0),
             blur_radius: Length::zero(),
             spread_radius: Length::zero(),
-            color: ColorInput::Value(Color([0, 0, 0, 128])),
+            color: ColorInput::from(Color([0, 0, 0, 128])),
             inset: false,
           },
           BoxShadow {
@@ -399,7 +399,7 @@ mod tests {
             offset_y: Px(2.0),
             blur_radius: Px(3.0),
             spread_radius: Length::zero(),
-            color: ColorInput::Value(Color([255, 0, 0, 64])),
+            color: ColorInput::from(Color([255, 0, 0, 64])),
             inset: false,
           }
         ]

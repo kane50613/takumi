@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, Color, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
+  AbsoluteColor, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
   ParseResult, SizingContext, ToCss, discrete, parse_comma_list, tw::TailwindPropertyParser,
   unexpected_token,
 };
@@ -91,7 +91,7 @@ impl Animatable for BackgroundSize {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (*from, *to) {
       (

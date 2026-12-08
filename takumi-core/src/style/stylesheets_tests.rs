@@ -92,7 +92,7 @@ fn inline_declarations_override_tailwind() {
   let mut tw_style = style_with([
     StyleDeclaration::width(Length::Rem(10.0)),
     StyleDeclaration::height(Length::Rem(20.0)),
-    StyleDeclaration::color(ColorInput::Value(Color([255, 0, 0, 255]))),
+    StyleDeclaration::color(ColorInput::from(Color([255, 0, 0, 255]))),
   ]);
   let inline_style = style_with([StyleDeclaration::width(Length::Px(100.0))]);
 
@@ -103,7 +103,7 @@ fn inline_declarations_override_tailwind() {
   assert_eq!(resolved.box_data.height, Length::Rem(20.0).into());
   assert_eq!(
     resolved.inherited_data.color,
-    ColorInput::Value(Color([255, 0, 0, 255]))
+    ColorInput::from(Color([255, 0, 0, 255]))
   );
 }
 
@@ -948,7 +948,7 @@ fn parse_style_declaration_expands_border_side_shorthands() {
     vec![
       &StyleDeclaration::border_top_width(LineWidth::Length(Length::Px(2.0))),
       &StyleDeclaration::border_top_style(BorderStyle::Solid),
-      &StyleDeclaration::border_top_color(ColorInput::Value(Color([255, 0, 0, 255]))),
+      &StyleDeclaration::border_top_color(ColorInput::named("red")),
     ]
   );
 
@@ -958,7 +958,7 @@ fn parse_style_declaration_expands_border_side_shorthands() {
     vec![
       &StyleDeclaration::border_left_width(LineWidth::default()),
       &StyleDeclaration::border_left_style(BorderStyle::Solid),
-      &StyleDeclaration::border_left_color(ColorInput::Value(Color([0, 255, 0, 255]))),
+      &StyleDeclaration::border_left_color(ColorInput::from(Color([0, 255, 0, 255]))),
     ]
   );
 }
@@ -1020,10 +1020,10 @@ fn parse_style_declaration_expands_border_style_and_color_shorthands() {
   assert_eq!(
     border_color.iter().collect::<Vec<_>>(),
     vec![
-      &StyleDeclaration::border_top_color(ColorInput::Value(Color([255, 0, 0, 255]))),
-      &StyleDeclaration::border_right_color(ColorInput::Value(Color([0, 128, 0, 255]))),
-      &StyleDeclaration::border_bottom_color(ColorInput::Value(Color([0, 0, 255, 255]))),
-      &StyleDeclaration::border_left_color(ColorInput::Value(Color([255, 255, 0, 255]))),
+      &StyleDeclaration::border_top_color(ColorInput::named("red")),
+      &StyleDeclaration::border_right_color(ColorInput::named("green")),
+      &StyleDeclaration::border_bottom_color(ColorInput::named("blue")),
+      &StyleDeclaration::border_left_color(ColorInput::named("yellow")),
     ]
   );
 }
@@ -1043,7 +1043,7 @@ fn style_declaration_block_from_str_parses_multiple_declarations() {
   assert_eq!(
     declarations.iter().collect::<Vec<_>>(),
     vec![
-      &StyleDeclaration::color(ColorInput::Value(Color([255, 0, 0, 255]))),
+      &StyleDeclaration::color(ColorInput::from(Color([255, 0, 0, 255]))),
       &StyleDeclaration::padding_top(Length::Px(1.0)),
       &StyleDeclaration::padding_right(Length::Px(2.0)),
       &StyleDeclaration::padding_bottom(Length::Px(1.0)),
@@ -2196,7 +2196,7 @@ fn svg_properties_start_at_their_initial_values() {
 
   assert_eq!(
     style.svg_fill_data.fill,
-    SvgPaint::Color(ColorInput::Value(Color::black()))
+    SvgPaint::Color(ColorInput::from(Color::black()))
   );
   assert_eq!(style.svg_stroke_data.stroke, SvgPaint::None);
   assert_eq!(style.svg_stroke_data.stroke_width, Length::Px(1.0));
@@ -2217,18 +2217,18 @@ fn svg_properties_start_at_their_initial_values() {
   );
   assert_eq!(
     style.svg_stop_data.stop_color,
-    ColorInput::Value(Color::black())
+    ColorInput::from(Color::black())
   );
   assert_eq!(
     style.svg_misc_data.lighting_color,
-    ColorInput::Value(Color::white())
+    ColorInput::from(Color::white())
   );
   assert_eq!(style.svg_misc_data.baseline_shift, BaselineShift::default());
 }
 
 #[test]
 fn svg_paint_parses_urls_with_fallbacks_and_context_keywords() {
-  let red = ColorInput::Value(Color([255, 0, 0, 255]));
+  let red = ColorInput::named("red");
 
   assert_eq!(
     svg_style("fill", "url(#g) red").svg_fill_data.fill,
@@ -2371,7 +2371,7 @@ fn inherited_svg_properties_pass_down_and_the_rest_do_not() {
 
   assert_eq!(
     child.svg_stop_data.stop_color,
-    ColorInput::Value(Color::black())
+    ColorInput::from(Color::black())
   );
 }
 

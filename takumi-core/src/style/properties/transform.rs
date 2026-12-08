@@ -10,9 +10,9 @@ use crate::math::{NEARLY_ZERO, eq_f32, hash_f32};
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Angle, Animatable, Color, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
-  ParseResult, PercentageNumber, SizingContext, ToCss, discrete, lerp, parse_nested_block,
-  unexpected_token,
+  AbsoluteColor, Angle, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed,
+  ParseMode, ParseResult, PercentageNumber, SizingContext, ToCss, discrete, lerp,
+  parse_nested_block, unexpected_token,
 };
 
 const DEFAULT_SCALE: f32 = 1.0;
@@ -63,7 +63,7 @@ impl Animatable for Transform {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (*from, *to) {
       (Transform::Translate(from_x, from_y), Transform::Translate(to_x, to_y)) => {
@@ -565,7 +565,7 @@ impl Animatable for Transforms {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     self
       .0

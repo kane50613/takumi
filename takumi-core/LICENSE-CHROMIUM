@@ -48,7 +48,8 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-2. `Color::dark` and `Color::light` in src/style/properties/color.rs, from
+2. `Color::dark` and `Color::light` in src/style/properties/color.rs and
+   `AbsoluteColor` in src/style/properties/absolute_color.rs, from
    third_party/blink/renderer/platform/graphics/color.cc, and
    `FontDataForRangeSet` in src/fonts/font_data_for_range_set.rs, from
    third_party/blink/renderer/platform/fonts/font_data_for_range_set.h, and
@@ -241,6 +242,17 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    third_party/blink/renderer/core/layout/inline/text_fit_utils.cc,
    third_party/blink/renderer/core/layout/inline/text_fit_scale.h, and
    third_party/blink/renderer/core/css/white_space.h;
+   and `ColorSpace` and its conversions in src/style/properties/color_space.rs,
+   the colour functions in src/style/properties/color_function.rs, and
+   `color-mix()`, the colour interpolation, and the colour resolution in
+   src/style/properties/color.rs, from
+   ui/gfx/color_conversions.cc,
+   skia/ext/skcms_ext.cc,
+   third_party/blink/renderer/core/css/properties/css_color_function_parser.cc,
+   third_party/blink/renderer/core/css/css_color_mix_value.cc,
+   third_party/blink/renderer/core/css/style_color.cc,
+   third_party/blink/renderer/core/animation/interpolable_color.cc, and
+   third_party/blink/renderer/core/animation/css_color_interpolation_type.cc;
    and `VariableFontSubType::probe_variable_font` in
    src/fonts/font_custom_platform_data.rs and the tests in
    src/fonts/font_selection_types.rs and src/fonts/font_face_cache.rs, from
@@ -251,7 +263,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    ui/gfx/color_conversions.cc, and `TransferFunction::eval_exact` and
    `TransferFunction::invert_exact` in src/skcms.rs, from skia/ext/skcms_ext.cc.
 
-Copyright 2012, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2023, 2024, 2025 The Chromium Authors
+Copyright 2012, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2022, 2023, 2024, 2025 The Chromium Authors
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are

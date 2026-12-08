@@ -12,7 +12,7 @@ use crate::{
   filter::TransferFunction,
   scene::SceneBounds,
   style::{
-    Affine, Angle, Animatable, Color, CssExpectedMessage, FromCss, Length,
+    AbsoluteColor, Affine, Angle, Animatable, CssExpectedMessage, FromCss, Length,
     ListInterpolationStrategy, MakeComputed, ParseMode, ParseResult, PercentageNumber,
     SizingContext, SvgResource, TextShadow, ToCss, discrete, parse_nested_block,
     tw::TailwindPropertyParser, unexpected_token,
@@ -251,7 +251,7 @@ impl Animatable for Filter {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self =
       match (from, to) {
@@ -537,7 +537,7 @@ mod tests {
 
   use super::*;
   use crate::{
-    style::{Color, ColorInput, FromCssStr, Length::Px},
+    style::{ColorInput, FromCssStr, Length::Px},
     viewport::Viewport,
   };
 
@@ -698,7 +698,7 @@ mod tests {
         offset_x: Px(2.0),
         offset_y: Px(4.0),
         blur_radius: Px(6.0),
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       }))
     );
   }
@@ -711,7 +711,7 @@ mod tests {
         offset_x: Px(2.0),
         offset_y: Px(4.0),
         blur_radius: Length::zero(),
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       }))
     );
   }

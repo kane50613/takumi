@@ -17,7 +17,7 @@ use crate::{
   checked_area,
   color_filter::ColorFilters,
   mul_div_255, render_mask,
-  style::{Affine, BlendMode, Color, Filter, SizingContext},
+  style::{AbsoluteColor, Affine, BlendMode, Filter, SizingContext},
 };
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
@@ -179,7 +179,7 @@ fn mask_backdrop_row(output_row: &mut [u8], backdrop_row: &[u8], mask_row: &[u8]
 pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
   pixmap: &mut PixmapMut<'_>,
   sizing: &SizingContext,
-  current_color: Color,
+  current_color: AbsoluteColor,
   filters: F,
 ) -> Result<()> {
   let mut color_filters = ColorFilters::default();
@@ -489,7 +489,7 @@ mod tests {
     Fonts, RenderOptions,
     layout::node::Node,
     render,
-    style::{Angle, PercentageNumber},
+    style::{Angle, Color, PercentageNumber},
     viewport::Viewport,
   };
 
@@ -568,7 +568,7 @@ mod tests {
       .build();
     let mut pixmap = PixmapMut::from_bytes(&mut pixel, Size::new(1, 1)).unwrap();
 
-    apply_filters_to_pixmap(&mut pixmap, &sizing, Color::black(), filters.iter()).unwrap();
+    apply_filters_to_pixmap(&mut pixmap, &sizing, AbsoluteColor::BLACK, filters.iter()).unwrap();
     pixel
   }
 

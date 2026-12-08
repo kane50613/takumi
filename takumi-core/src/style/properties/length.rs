@@ -813,6 +813,15 @@ mod tests {
     );
   }
 
+  /// A percentage past the float range divides to its fraction before it narrows, so it stays
+  /// finite against a zero basis.
+  #[test]
+  fn a_percentage_past_the_float_range_stays_finite() {
+    let length = Length::from_css_str("max(1e39%, 100px)").expect("the length parses");
+
+    assert_near(length.to_px(&sizing(), 0.0), 200.0);
+  }
+
   #[test]
   fn negative_calc_keeps_value_sign_consistent() {
     let value: Length = Length::Calc(

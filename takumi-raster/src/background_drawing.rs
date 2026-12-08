@@ -1084,7 +1084,7 @@ mod tests {
         .with(StyleDeclaration::width(Percentage(100.0)))
         .with(StyleDeclaration::height(Percentage(100.0)))
         .with(StyleDeclaration::background_color(ColorInput::Value(
-          Color::from_rgb(0xff0000),
+          Color::from_rgb(0xff0000).into(),
         )))
         .with(StyleDeclaration::mask_image(Some(
           BackgroundImages::from_css_str("linear-gradient(to right, red, blue)")

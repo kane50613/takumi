@@ -1,5 +1,6 @@
 //! CSS properties and their values.
 
+mod absolute_color;
 mod animation;
 mod aspect_ratio;
 mod background;
@@ -14,8 +15,9 @@ mod box_shadow;
 mod breaks;
 mod clip_path;
 mod color;
-mod color_mix;
+mod color_function;
 mod color_scheme;
+mod color_space;
 pub(crate) mod conic_gradient;
 mod contain;
 mod container;
@@ -83,6 +85,7 @@ mod z_index;
 
 use std::{borrow::Cow, fmt};
 
+pub use absolute_color::*;
 pub use animation::*;
 pub use aspect_ratio::*;
 pub use background::*;
@@ -97,8 +100,9 @@ pub use box_shadow::*;
 pub use breaks::*;
 pub use clip_path::*;
 pub use color::*;
-pub use color_mix::{ColorSpace, HueDirection};
+pub use color_function::RelativeColorValue;
 pub use color_scheme::*;
+pub use color_space::{ColorSpace, HueDirection};
 pub use conic_gradient::ConicGradient;
 pub use contain::*;
 pub use container::*;
@@ -454,7 +458,7 @@ impl Animatable for BorderRadius {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     self
       .0
@@ -670,7 +674,7 @@ impl Animatable for BorderSpacing {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     self
       .0

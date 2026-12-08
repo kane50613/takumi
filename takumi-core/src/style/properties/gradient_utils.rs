@@ -8,14 +8,32 @@ use crate::{
   resources::image_buffer::demultiplied,
   sort_key::sort_by_key,
   style::{
-    Color, ColorInput, ColorInterpolationMethod, ColorSpace, FromCss, GradientStop, Length,
-    ParseResult, PositionValue, ResolvedGradientItem, ResolvedGradientStop, SizingContext,
+    AbsoluteColor, Color, ColorInput, ColorInterpolationMethod, ColorSpace, FromCss, GradientStop,
+    Length, ParseResult, PositionValue, ResolvedGradientItem, ResolvedGradientStop, SizingContext,
     StopPosition, ToCss, parse_nested_block, unexpected_token,
   },
 };
 
 const MIN_GRADIENT_LUT_SIZE: usize = 2;
 const MAX_GRADIENT_LUT_SIZE: usize = 8193;
+
+/// [`red_blue_stops`] written as the keywords `red` and `blue`.
+#[cfg(test)]
+pub(crate) fn named_red_blue_stops(
+  red_hint: Option<StopPosition>,
+  blue_hint: Option<StopPosition>,
+) -> [GradientStop; 2] {
+  [
+    GradientStop::ColorHint {
+      color: ColorInput::named("red"),
+      hint: red_hint,
+    },
+    GradientStop::ColorHint {
+      color: ColorInput::named("blue"),
+      hint: blue_hint,
+    },
+  ]
+}
 
 #[cfg(test)]
 pub(crate) fn red_blue_stops(
@@ -612,7 +630,7 @@ impl ResolvedGradientStop {
     stops: &[GradientStop],
     axis_size_px: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
     interpolation: ColorInterpolationMethod,
   ) -> SmallVec<[Self; 4]> {
     let items = ResolvedGradientItem::resolve(stops, axis_size_px, sizing, current_color);
@@ -667,7 +685,7 @@ impl ResolvedGradientItem {
     stops: &[GradientStop],
     length: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> SmallVec<[Self; 4]> {
     let mut resolved: SmallVec<[(Self, bool); 4]> = SmallVec::with_capacity(stops.len());
     let mut largest: Option<f32> = None;
@@ -677,7 +695,7 @@ impl ResolvedGradientItem {
         GradientStop::ColorHint { color, hint } => (
           Self::Stop {
             offset: 0.0,
-            color: color.resolve(current_color),
+            color: color.resolve(current_color).to_rgba8(),
           },
           *hint,
         ),
@@ -883,7 +901,7 @@ mod tests {
       &stops,
       width.unwrap_or_default() as f32,
       &sizing,
-      Color::black(),
+      Color::black().into(),
       ColorInterpolationMethod::LEGACY,
     );
 
@@ -937,7 +955,7 @@ mod tests {
       &stops,
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
-      Color::black(),
+      Color::black().into(),
       ColorInterpolationMethod::LEGACY,
     );
 
@@ -970,7 +988,7 @@ mod tests {
       &gradient.stops,
       100.0,
       &sizing,
-      Color::black(),
+      Color::black().into(),
       gradient.interpolation,
     )
   }
@@ -1215,12 +1233,6 @@ mod tests {
       assert_eq!(pair[0][3], 255);
       assert_eq!(pair[1][3], 255);
     }
-  }
-
-  #[test]
-  fn test_interpolate_rgba_uses_premultiplied_alpha() {
-    let mixed = Color([255, 255, 255, 255]).lerp_premultiplied(Color([0, 0, 0, 0]), 0.5);
-    assert_eq!(mixed, Color([255, 255, 255, 128]));
   }
 
   #[test]

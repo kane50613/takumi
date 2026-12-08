@@ -1423,7 +1423,7 @@ mod tests {
     layout::border::BorderProperties,
     painter::{BoxBorderPainter, FillShape, PaintDevice, StrokeStyle},
     path::Stroke,
-    style::{Affine, BorderStyle, Color, ImageScalingAlgorithm, Sides, SpacePair},
+    style::{AbsoluteColor, Affine, BorderStyle, Color, ImageScalingAlgorithm, Sides, SpacePair},
   };
 
   use super::CanvasDevice;
@@ -1448,12 +1448,7 @@ mod tests {
         bottom: width,
         left: width,
       },
-      color: Rect {
-        top: Color([255, 0, 0, 255]),
-        right: Color([255, 0, 0, 255]),
-        bottom: Color([255, 0, 0, 255]),
-        left: Color([255, 0, 0, 255]),
-      },
+      color: Sides([AbsoluteColor::from(Color([255, 0, 0, 255])); 4]).into(),
       radius: Sides([SpacePair::from_single(0.0); 4]),
       style: Rect {
         top: style,

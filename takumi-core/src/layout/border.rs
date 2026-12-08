@@ -8,7 +8,7 @@ use crate::{
     corner_shape::{CornerContour, KAPPA, corner_contour},
     decoration::{ClipBox, ContourOrigin},
   },
-  style::{BorderStyle, Color, ImageScalingAlgorithm, Sides, SpacePair, Superellipse},
+  style::{AbsoluteColor, BorderStyle, ImageScalingAlgorithm, Sides, SpacePair, Superellipse},
 };
 
 /// Border side identifier used by per-side geometry and rasterization.
@@ -58,7 +58,7 @@ pub struct SideBand {
   /// The strip's thickness, per side.
   pub width: Rect<f32>,
   /// The fill colour, already shaded for the 3D styles.
-  pub color: Color,
+  pub color: AbsoluteColor,
 }
 
 /// One side of a border that paints, with the values needed to draw it.
@@ -69,7 +69,7 @@ pub struct PaintedSide {
   /// The side's width in pixels.
   pub width: f32,
   /// The side's resolved colour.
-  pub color: Color,
+  pub color: AbsoluteColor,
   /// The side's line style.
   pub style: BorderStyle,
 }
@@ -80,7 +80,7 @@ pub struct BorderProperties {
   /// The width of the border on each side (top, right, bottom, left)
   pub width: Rect<f32>,
   /// The color of each border side.
-  pub color: Rect<Color>,
+  pub color: Rect<AbsoluteColor>,
   /// Corner radii: top, right, bottom, left (in pixels)
   pub radius: Sides<SpacePair<f32>>,
   /// Corner shapes: top-left, top-right, bottom-right, bottom-left.
@@ -211,7 +211,7 @@ impl BorderProperties {
     self
       .sides()
       .into_iter()
-      .filter(|side| side.is_visible() && side.color.0[3] != 0)
+      .filter(|side| side.is_visible() && !side.color.is_fully_transparent())
   }
 
   /// Blink's `BoxDecorationData::ShouldPaintBorder`: a collapsed table and its cells paint no
@@ -240,7 +240,7 @@ impl BorderProperties {
   }
 
   /// The shared color if all visible sides match, else `None`.
-  pub fn has_uniform_visible_color(&self) -> Option<Color> {
+  pub fn has_uniform_visible_color(&self) -> Option<AbsoluteColor> {
     let mut colors = self
       .sides()
       .into_iter()
@@ -479,7 +479,7 @@ impl BorderProperties {
     // collapsed table and its cells paint no border of their own, as `BoxDecorationData` skips one
     // whose fragment `HasCollapsedBorders`.
     let obscures_edge = sides.iter().all(|side| {
-      side.color.0[3] == u8::MAX
+      side.color.is_opaque()
         && !matches!(
           side.style,
           BorderStyle::Hidden | BorderStyle::Dotted | BorderStyle::Dashed
@@ -923,7 +923,7 @@ impl PaintedSide {
   }
 
   /// The side's colour shaded for the `inset` or `outset` half of a 3D style.
-  pub(crate) fn shaded(&self, style: BorderStyle) -> Color {
+  pub(crate) fn shaded(&self, style: BorderStyle) -> AbsoluteColor {
     self.color.inset_outset(self.side.darkened_by(style))
   }
 }
@@ -992,7 +992,7 @@ mod tests {
       border::{BorderProperties, BorderSide},
       decoration::ClipBox,
     },
-    style::{BorderStyle, Color, Sides, SpacePair},
+    style::{AbsoluteColor, BorderStyle, Sides, SpacePair},
   };
 
   fn collapsed_border() -> BorderProperties {
@@ -1071,7 +1071,7 @@ mod tests {
   fn opaque_border(width: f32, style: BorderStyle, radius: SpacePair<f32>) -> BorderProperties {
     BorderProperties {
       width: Rect::all(width),
-      color: Rect::all(Color([0, 0, 0, 255])),
+      color: Rect::all(AbsoluteColor::BLACK),
       radius: Sides([radius; 4]),
       style: Rect::all(style),
       ..BorderProperties::default()

@@ -8,7 +8,7 @@ use super::gradient_utils::{
   parse_gradient_function, parse_gradient_stops, push_center_clause, write_gradient_css,
 };
 use crate::style::{
-  Color, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
+  AbsoluteColor, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
   ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
   impl_css_enum, parse_nested_block, unexpected_token,
 };
@@ -147,7 +147,7 @@ impl RadialGradient {
     width: f32,
     height: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> RadialGradientGeometry {
     let cx = Length::from(self.center.0.x).to_px(sizing, width);
     let cy = Length::from(self.center.0.y).to_px(sizing, height);
@@ -353,8 +353,8 @@ mod tests {
   use super::*;
   use crate::{
     style::{
-      Color, ColorSpace, FromCssStr, HueDirection, Length, PositionComponent, PositionKeywordX,
-      PositionKeywordY, PositionValue, SpacePair, StopPosition,
+      Color, ColorInput, ColorSpace, FromCssStr, HueDirection, Length, PositionComponent,
+      PositionKeywordX, PositionKeywordY, PositionValue, SpacePair, StopPosition,
       properties::gradient_utils::red_blue_stops,
     },
     viewport::Viewport,
@@ -386,11 +386,11 @@ mod tests {
           })
           .stops([
             GradientStop::ColorHint {
-              color: Color::from_rgb(0xff0000).into(),
+              color: ColorInput::named("red"),
               hint: None,
             },
             GradientStop::ColorHint {
-              color: Color::from_rgb(0x0000ff).into(),
+              color: ColorInput::named("blue"),
               hint: None,
             },
           ])
@@ -479,11 +479,11 @@ mod tests {
           )))
           .stops([
             GradientStop::ColorHint {
-              color: Color([211, 211, 211, 255]).into(),
+              color: ColorInput::named("lightgray"),
               hint: Some(StopPosition(Length::Percentage(2.0))),
             },
             GradientStop::ColorHint {
-              color: Color::transparent().into(),
+              color: ColorInput::named("transparent"),
               hint: Some(StopPosition(Length::Percentage(0.0))),
             },
           ])
@@ -516,15 +516,15 @@ mod tests {
         "radial-gradient(circle, red 10% 20%, blue)",
         vec![
           GradientStop::ColorHint {
-            color: Color::from_rgb(0xff0000).into(),
+            color: ColorInput::named("red"),
             hint: Some(StopPosition(Length::Percentage(10.0))),
           },
           GradientStop::ColorHint {
-            color: Color::from_rgb(0xff0000).into(),
+            color: ColorInput::named("red"),
             hint: Some(StopPosition(Length::Percentage(20.0))),
           },
           GradientStop::ColorHint {
-            color: Color::from_rgb(0x0000ff).into(),
+            color: ColorInput::named("blue"),
             hint: None,
           },
         ],
@@ -598,7 +598,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let geometry = gradient.resolve_geometry(100.0, 100.0, &sizing, Color::black());
+    let geometry = gradient.resolve_geometry(100.0, 100.0, &sizing, Color::black().into());
 
     // Closest corner (20, 20) with the closest-side aspect ratio 20/20 = 1:
     // the ellipse through the corner is the circle of radius 20 * sqrt(2).
@@ -630,7 +630,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let geometry = gradient.resolve_geometry(100.0, 100.0, &sizing, Color::black());
+    let geometry = gradient.resolve_geometry(100.0, 100.0, &sizing, Color::black().into());
 
     // Center (-50, 50): closest corner offset (50, 50), side aspect 50/50 = 1
     // (Blink RadiusToSide takes absolute distances): rx = ry = 50 * sqrt(2).
@@ -661,7 +661,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((1200, 630)))
       .build();
-    let geometry = gradient.resolve_geometry(1200.0, 630.0, &sizing, Color::black());
+    let geometry = gradient.resolve_geometry(1200.0, 630.0, &sizing, Color::black().into());
 
     // Farthest corner offset (600, 630), farthest-side aspect 600/630
     // (Blink `EllipseRadius`): rx = sqrt(600^2 + 630^2 * (600/630)^2) = 600 * sqrt(2).

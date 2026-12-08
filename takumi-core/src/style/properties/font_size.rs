@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, Color, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  impl_css_enum, unexpected_token,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
+  ToCss, impl_css_enum, unexpected_token,
 };
 
 /// Absolute `font-size` keywords.
@@ -192,7 +192,7 @@ impl Animatable for FontSize {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = Self::Length(Length::interpolated(
       &from.to_length(sizing),

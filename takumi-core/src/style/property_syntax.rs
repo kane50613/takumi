@@ -13,7 +13,7 @@ use crate::{
   geometry::Size,
   layout::layout_style::LayoutLength,
   style::{
-    Animatable, AnimationTime, BackgroundImage, Color, ColorInput, CssWideKeyword, FromCss,
+    AbsoluteColor, Animatable, AnimationTime, BackgroundImage, ColorInput, CssWideKeyword, FromCss,
     FromCssStr, Length, MakeComputed, SizingContext, ToCss, Transform, Transforms,
     contains_var_references, is_math_function, lerp, parse_angle, parse_calc_number_expression,
     parse_percentage_value,
@@ -171,7 +171,8 @@ impl PropertySyntax {
   }
 
   /// Whether `value` computes without the element: no `var()`, and nothing relative to its font,
-  /// its viewport, or a query container.
+  /// its viewport, or a query container. An image counts whatever it holds, since it computes as
+  /// specified and Blink's `CSSValue::IsComputationallyIndependent` takes any image.
   /// <https://drafts.css-houdini.org/css-properties-values-api-1/#computationally-independent>
   pub(crate) fn is_computationally_independent(&self, value: &str) -> bool {
     if *self == Self::Universal {
@@ -195,7 +196,7 @@ impl PropertySyntax {
     to: &str,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> Option<String> {
     let Self::Components(components) = self else {
       return None;
@@ -430,23 +431,10 @@ impl DataType {
           return None;
         }
 
-        let image = BackgroundImage::from_css(input).ok()?;
-        let Some(sizing) = sizing else {
-          return Some(specified(input));
-        };
-        let (mut computed, mut before, mut after) = (image.clone(), String::new(), String::new());
-
-        computed.make_computed(sizing);
-        image.to_css(&mut before).ok()?;
-        computed.to_css(&mut after).ok()?;
-
-        // Only a relative length changes in computing, and the rest stays as written, as Chromium
-        // keeps it.
-        Some(if before == after {
-          specified(input)
-        } else {
-          Item::Specified(after)
-        })
+        // Blink's `ComputeRegisteredPropertyValue` keeps an image as specified.
+        BackgroundImage::from_css(input)
+          .ok()
+          .map(|image| Item::Specified(image.to_css_string()))
       }
       Self::Url => {
         let url = match input.next().ok()? {
@@ -570,7 +558,7 @@ impl Item {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> Option<Self> {
     let mix = |from: f32, to: f32| lerp(from, to, progress);
 
@@ -611,19 +599,6 @@ impl Item {
   }
 }
 
-/// `alpha` to two decimals when they keep its 8-bit value, and to three otherwise, as Blink
-/// serializes the alpha of a color.
-fn serialized_alpha(alpha: u8) -> f32 {
-  let fraction = f32::from(alpha) / 255.0;
-  let two = (fraction * 100.0).round() / 100.0;
-
-  if (two * 255.0).round() as u8 == alpha {
-    two
-  } else {
-    (fraction * 1000.0).round() / 1000.0
-  }
-}
-
 impl ToCss for Item {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     let number = |dest: &mut W, value: f32, unit: &str| {
@@ -646,12 +621,6 @@ impl ToCss for Item {
       Self::Angle(degrees) => number(dest, *degrees, "deg"),
       Self::Time(seconds) => number(dest, *seconds, "s"),
       Self::Resolution(dppx) => number(dest, *dppx, "dppx"),
-      Self::Color(ColorInput::CurrentColor) => dest.write_str("currentcolor"),
-      Self::Color(ColorInput::Value(Color([r, g, b, 255]))) => write!(dest, "rgb({r}, {g}, {b})"),
-      Self::Color(ColorInput::Value(Color([r, g, b, alpha]))) => {
-        write!(dest, "rgba({r}, {g}, {b}, ")?;
-        number(dest, serialized_alpha(*alpha), ")")
-      }
       Self::Color(color) => color.to_css(dest),
       Self::Transforms(transforms) => transforms.to_css(dest),
       Self::Specified(text) => dest.write_str(text),
@@ -764,8 +733,8 @@ mod tests {
     assert!("REVERT-LAYER | <length>".parse::<PropertySyntax>().is_err());
   }
 
-  /// Math with absolute lengths computes without the element, and a gradient stop in `em` does
-  /// not.
+  /// Math with absolute lengths computes without the element, and so does any image, which Blink
+  /// keeps as specified.
   #[test]
   fn tells_which_values_compute_without_the_element() {
     let independent = |syntax: &str, value: &str| {
@@ -777,7 +746,7 @@ mod tests {
 
     assert!(independent("<length>", "calc(1px + 1px)"));
     assert!(independent("<image>", "linear-gradient(red 10px, blue)"));
-    assert!(!independent("<image>", "linear-gradient(red 1em, blue)"));
+    assert!(independent("<image>", "linear-gradient(red 1em, blue)"));
     assert!(!independent("<length>", "10cqw"));
   }
 
@@ -834,7 +803,8 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let at = |progress| syntax.interpolate("0deg", "720deg", progress, &sizing, Color::black());
+    let at =
+      |progress| syntax.interpolate("0deg", "720deg", progress, &sizing, Color::black().into());
 
     assert_eq!(at(0.25).as_deref(), Some("180deg"));
     assert_eq!(at(0.75).as_deref(), Some("540deg"));
@@ -842,7 +812,7 @@ mod tests {
       "<integer>"
         .parse::<PropertySyntax>()
         .expect("the syntax parses")
-        .interpolate("-2", "-1", 0.5, &sizing, Color::black())
+        .interpolate("-2", "-1", 0.5, &sizing, Color::black().into())
         .as_deref(),
       Some("-1")
     );

@@ -9,8 +9,9 @@ use kurbo::{
 use crate::{
   geometry::{Point, Size, arclen_accuracy},
   style::{
-    Angle, Animatable, BasicShape, Color, FromCss, Length, MakeComputed, ParseMode, ParseResult,
-    ShapePosition, SizingContext, SpacePair, ToCss, discrete, impl_css_enum, parse_nested_block,
+    AbsoluteColor, Angle, Animatable, BasicShape, FromCss, Length, MakeComputed, ParseMode,
+    ParseResult, ShapePosition, SizingContext, SpacePair, ToCss, discrete, impl_css_enum,
+    parse_nested_block,
   },
 };
 
@@ -354,7 +355,7 @@ impl Animatable for OffsetRotate {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (*from, *to) {
       (Self::Auto(from), Self::Auto(to)) => Self::Auto(Angle::interpolated(
