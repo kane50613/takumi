@@ -317,6 +317,26 @@ impl Unit {
     self.unit_category() == UnitCategory::Resolution
   }
 
+  /// Blink's `CSSNumericLiteralValue::IsComputationallyIndependent`, which only a unit of the font
+  /// or a query container fails.
+  pub(crate) fn is_computationally_independent(self) -> bool {
+    !matches!(
+      self,
+      Self::Em
+        | Self::Rem
+        | Self::Ex
+        | Self::Ch
+        | Self::Lh
+        | Self::Rlh
+        | Self::Cqw
+        | Self::Cqh
+        | Self::Cqi
+        | Self::Cqb
+        | Self::Cqmin
+        | Self::Cqmax
+    )
+  }
+
   /// Blink's `CSSPrimitiveValue::IsRelativeUnit`.
   fn is_relative(self) -> bool {
     self == Self::Percent || (self.category() == Category::Length && !self.is_absolute())

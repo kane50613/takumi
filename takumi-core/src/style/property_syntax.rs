@@ -10,20 +10,18 @@ use std::{
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, serialize_string};
 
 use crate::{
-  geometry::Size,
   layout::layout_style::LayoutLength,
   style::{
     AbsoluteColor, Animatable, AnimationTime, BackgroundImage, ColorInput, FromCss, Length,
     MakeComputed, SizingContext, ToCss, Transform, Transforms,
     calculation::{CalculationNode, PixelsAndPercent},
-    contains_var_references, is_math_function, is_reserved_custom_ident, lerp,
+    contains_token, contains_var_references, is_math_function, is_reserved_custom_ident, lerp,
     math::interpolate_number,
-    math_expression::{Category, numeric_value, parse_typed, write_calculation},
+    math_expression::{Category, Unit, numeric_value, parse_typed, write_calculation},
     math_functions::{clamp_angle, clamp_to_f32},
     number::NumericLiteral,
     parse_resolution,
   },
-  viewport::Viewport,
 };
 
 /// The values a registered custom property takes.
@@ -173,22 +171,35 @@ impl PropertySyntax {
     Some(component.serialize(&items))
   }
 
-  /// Whether `value` computes without the element: no `var()`, and nothing relative to its font,
-  /// its viewport, or a query container. An image counts whatever it holds, since it computes as
-  /// specified and Blink's `CSSValue::IsComputationallyIndependent` takes any image.
+  /// Whether `value` computes without the element: no `var()`, and no length in a unit relative to
+  /// its font or a query container, as Blink's `CSSValue::IsComputationallyIndependent` tells
+  /// literal by literal, so such units count even where a `calc()` cancels them. An image counts
+  /// whatever it holds, since it computes as specified and Blink takes any image.
   /// <https://drafts.css-houdini.org/css-properties-values-api-1/#computationally-independent>
   pub(crate) fn is_computationally_independent(&self, value: &str) -> bool {
-    if *self == Self::Universal {
+    let Self::Components(components) = self else {
       return true;
-    }
+    };
+
     if contains_var_references(value) {
       return false;
     }
 
-    let [small, large] = [probe_sizing(100, 10.0), probe_sizing(300, 30.0)];
-    let computed = self.compute(value, Some(&small));
+    let Some(component) = components
+      .iter()
+      .find(|component| component.parse_value(value, None).is_some())
+    else {
+      return false;
+    };
 
-    computed.is_some() && computed == self.compute(value, Some(&large))
+    component.name == ComponentName::Type(DataType::Image)
+      || !contains_token(value, |token| {
+        matches!(
+          token,
+          Token::Dimension { unit, .. }
+            if Unit::from_dimension(unit).is_some_and(|unit| !unit.is_computationally_independent())
+        )
+      })
   }
 
   /// `progress` of the way from `from` to `to`, item by item, when both take the same component
@@ -225,26 +236,6 @@ impl PropertySyntax {
 
     Some(components[from_index].serialize(&items))
   }
-}
-
-/// A sizing whose font, viewport and container sizes all differ from another's, so a value that
-/// reads any of them computes differently against each.
-fn probe_sizing(size: u32, font_size: f32) -> SizingContext {
-  let mut sizing = SizingContext::builder()
-    .viewport(Viewport::new((size, size)))
-    .build();
-
-  sizing.font_size = font_size;
-  sizing.root_font_size = Some(font_size);
-  sizing.line_height = font_size;
-  sizing.root_line_height = Some(font_size);
-  sizing.ch = font_size;
-  sizing.ex = font_size;
-  sizing.container_size = Size {
-    width: Some(size as f32),
-    height: Some(size as f32),
-  };
-  sizing
 }
 
 /// `value` rounded to the nearest integer, a half up toward positive infinity, as CSS rounds an
@@ -772,8 +763,8 @@ mod tests {
     assert!(r"\69 nherit | <length>".parse::<PropertySyntax>().is_err());
   }
 
-  /// Math with absolute lengths computes without the element, and so does any image, which Blink
-  /// keeps as specified.
+  /// Math with absolute or viewport lengths computes without the element, and so does any image,
+  /// which Blink keeps as specified. Font units that cancel do not.
   #[test]
   fn tells_which_values_compute_without_the_element() {
     let independent = |syntax: &str, value: &str| {
@@ -787,6 +778,10 @@ mod tests {
     assert!(independent("<image>", "linear-gradient(red 10px, blue)"));
     assert!(independent("<image>", "linear-gradient(red 1em, blue)"));
     assert!(!independent("<length>", "10cqw"));
+    assert!(independent("<length>", "100vw"));
+    assert!(independent("<length-percentage>", "calc(10% + 1vmin)"));
+    assert!(!independent("<length>", "calc(1ex - 1em + 1px)"));
+    assert!(!independent("<length>", "calc(1cqw - 1cqw)"));
   }
 
   /// A registered value takes the math functions, computed as Chromium computes them.

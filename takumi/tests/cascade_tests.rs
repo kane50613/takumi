@@ -897,6 +897,26 @@ fn font_size_breaks_a_cycle_with_a_font_relative_registered_length() {
   assert_eq!(size("font-size: var(--prefix--x, 25px)"), (50.0, 25.0));
 }
 
+/// A font-relative unit inside a math function makes the same cycle as a bare one.
+#[test]
+fn font_size_breaks_a_cycle_with_a_font_relative_unit_inside_calc() {
+  let measured = measure_with_css(
+    Node::container([styled_block(
+      "box",
+      serde_json::json!({ "display": "block" }),
+    )])
+    .with_class_name("p"),
+    "@property --x { syntax: '<length>'; inherits: false; initial-value: 0px }
+     .p { font-size: 10px }
+     .box { --x: calc(2em + 1px); font-size: var(--x); width: var(--x); height: 1em }",
+  );
+
+  assert_eq!(
+    (measured.children[0].width, measured.children[0].height),
+    (0.0, 10.0)
+  );
+}
+
 /// `light-dark()` follows the used color scheme, which the viewport's preference picks among the
 /// schemes `color-scheme` lists.
 #[test]
