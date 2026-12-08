@@ -76,7 +76,8 @@ pub struct BorderProperties {
   pub style: Rect<BorderStyle>,
   /// The image rendering algorithm to use when sampling the image.
   pub image_rendering: ImageScalingAlgorithm,
-  /// Whether the box sits in a table with collapsed borders, which the table paints instead.
+  /// Whether the box is a table or cell with collapsed borders, or an anonymous box inside one, so
+  /// the table paints its border and its background does not shrink under it.
   pub collapsed: bool,
 }
 
