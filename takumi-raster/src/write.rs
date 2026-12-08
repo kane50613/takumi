@@ -9,10 +9,7 @@ use std::{
 
 use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
 use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
-use png::{
-  ColorType,
-  chunk::{acTL, fcTL},
-};
+use png::chunk::{acTL, fcTL};
 use takumi_core::resources::{
   image_buffer::rgba_len,
   png_encoder::{Pixels, PngEncoding},
@@ -383,29 +380,18 @@ pub fn write_image<T: Write>(
       let palette = Palette::of(image);
       let pixels = match &palette {
         Some(palette) => {
-          encoder.set_color(ColorType::Indexed);
           encoder.set_palette(palette.rgb());
           if let Some(alphas) = palette.alphas() {
             encoder.set_trns(alphas);
           }
           Pixels::indexed(&palette.indices, image.width() as usize)
         }
-        None => {
-          let keep_alpha = has_any_alpha_pixel(image);
-
-          encoder.set_color(if keep_alpha {
-            ColorType::Rgba
-          } else {
-            ColorType::Rgb
-          });
-          if keep_alpha {
-            Pixels::rgba(image.as_raw(), image.width() as usize)
-          } else {
-            Pixels::rgb(image.as_raw(), image.width() as usize)
-          }
-        }
+        None if has_any_alpha_pixel(image) => Pixels::rgba(image.as_raw(), image.width() as usize),
+        None => Pixels::rgb(image.as_raw(), image.width() as usize),
       }
       .ok_or_else(empty_image)?;
+
+      encoder.set_color(pixels.color_type());
 
       let mut writer = encoder.write_header().map_err(Error::encode)?;
 
@@ -666,12 +652,11 @@ where
   };
   let first_image = &first.borrow().image;
   let (width, height) = (first_image.width(), first_image.height());
-  let encoding = PngEncoding::for_pixels(
-    Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?,
-  );
+  let first_pixels = Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?;
+  let encoding = PngEncoding::for_pixels(first_pixels);
   let mut encoder = png::Encoder::new(destination, width, height);
 
-  encoder.set_color(ColorType::Rgba);
+  encoder.set_color(first_pixels.color_type());
 
   let mut writer = encoder.write_header().map_err(Error::encode)?;
   let mut animation_control = [0; 8];

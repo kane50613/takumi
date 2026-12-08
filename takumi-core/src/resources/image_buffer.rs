@@ -3,7 +3,7 @@
 use std::{array, sync::OnceLock};
 
 #[cfg(feature = "png")]
-use png::{ColorType, Encoder};
+use png::Encoder;
 
 #[cfg(feature = "png")]
 use crate::resources::png_encoder::{Pixels, PngEncoding};
@@ -110,7 +110,7 @@ impl ImageBuffer {
     let mut out = Vec::new();
     let mut encoder = Encoder::new(&mut out, self.width, self.height);
 
-    encoder.set_color(ColorType::Rgba);
+    encoder.set_color(pixels.color_type());
 
     let mut writer = encoder.write_header().ok()?;
 
