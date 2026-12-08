@@ -1159,15 +1159,22 @@ enum ColorChannel {
   Angle(f32),
 }
 
+/// Whether a colour function has an origin whose channels its own can name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ColorSyntax {
+  Absolute,
+  Relative,
+}
+
 impl ColorChannel {
-  /// The channel at `index` of a colour in `space`, which names its origin's channels if
-  /// `relative`.
+  /// The channel at `index` of a colour in `space`, written in `syntax`.
   fn parse<'i>(
     input: &mut Parser<'i>,
     space: ColorSpace,
     index: usize,
-    relative: bool,
+    syntax: ColorSyntax,
   ) -> ParseResult<'i, Self> {
+    let relative = syntax == ColorSyntax::Relative;
     let token = input.next()?;
     let is_hue = space.hue_index() == Some(index);
 
@@ -1237,19 +1244,25 @@ struct ColorFunction {
 }
 
 impl ColorFunction {
-  /// The channels of a function in `space`, which names its origin's channels if `relative`.
-  fn parse<'i>(input: &mut Parser<'i>, space: ColorSpace, relative: bool) -> ParseResult<'i, Self> {
-    let first = ColorChannel::parse(input, space, 0, relative)?;
-    let legacy = !relative
+  /// The channels of a function in `space`, written in `syntax`. The legacy comma-separated syntax
+  /// takes no `none`, and as Blink's `ConsumeFunctionalSyntaxColor` requires, all numbers or all
+  /// percentages in `rgb()`, and percentages for the saturation and lightness of `hsl()`.
+  fn parse<'i>(
+    input: &mut Parser<'i>,
+    space: ColorSpace,
+    syntax: ColorSyntax,
+  ) -> ParseResult<'i, Self> {
+    let first = ColorChannel::parse(input, space, 0, syntax)?;
+    let legacy = syntax == ColorSyntax::Absolute
       && matches!(space, ColorSpace::SrgbLegacy | ColorSpace::Hsl)
       && input.try_parse(Parser::expect_comma).is_ok();
-    let second = ColorChannel::parse(input, space, 1, relative)?;
+    let second = ColorChannel::parse(input, space, 1, syntax)?;
 
     if legacy {
       input.expect_comma()?;
     }
 
-    let third = ColorChannel::parse(input, space, 2, relative)?;
+    let third = ColorChannel::parse(input, space, 2, syntax)?;
     let alpha_separator = input.try_parse(|input| {
       if legacy {
         input.expect_comma()
@@ -1258,12 +1271,36 @@ impl ColorFunction {
       }
     });
     let alpha = match alpha_separator {
-      Ok(()) => Some(ColorChannel::parse(input, space, ALPHA_CHANNEL, relative)?),
+      Ok(()) => Some(ColorChannel::parse(input, space, ALPHA_CHANNEL, syntax)?),
       Err(_) => None,
     };
+    let channels = [first, second, third];
+
+    if legacy {
+      let is_percentage = channels.map(|channel| matches!(channel, ColorChannel::Percentage(_)));
+      let units_match = match space {
+        ColorSpace::SrgbLegacy => {
+          is_percentage == [true; 3]
+            || channels
+              .iter()
+              .all(|channel| matches!(channel, ColorChannel::Number(_)))
+        }
+        _ => is_percentage[1] && is_percentage[2],
+      };
+
+      if !units_match
+        || channels
+          .into_iter()
+          .chain(alpha)
+          .any(|channel| channel == ColorChannel::None)
+      {
+        return Err(input.new_error_for_next_token());
+      }
+    }
+
     Ok(Self {
       space,
-      channels: [first, second, third],
+      channels,
       alpha,
       legacy,
     })
@@ -1428,7 +1465,7 @@ impl<'i> FromCss<'i> for ColorInput {
             }
             .ok_or_else(|| unexpected_token!(token))?;
             Ok(ColorInput::Value(
-              ColorFunction::parse(input, space, false)?.resolve(None),
+              ColorFunction::parse(input, space, ColorSyntax::Absolute)?.resolve(None),
             ))
           }),
           _ => parse_nested_block(input, |input| {
@@ -1438,7 +1475,7 @@ impl<'i> FromCss<'i> for ColorInput {
 
             if input.try_parse(|input| input.expect_ident_matching("from")).is_ok() {
               let origin_color = ColorInput::from_css(input)?;
-              let function = ColorFunction::parse(input, space, true)?;
+              let function = ColorFunction::parse(input, space, ColorSyntax::Relative)?;
 
               return Ok(ColorInput::RelativeColor(Arc::new(RelativeColorValue {
                 origin_color,
@@ -1447,7 +1484,7 @@ impl<'i> FromCss<'i> for ColorInput {
             }
 
             Ok(ColorInput::Value(
-              ColorFunction::parse(input, space, false)?.resolve(None),
+              ColorFunction::parse(input, space, ColorSyntax::Absolute)?.resolve(None),
             ))
           }),
         }
@@ -1984,6 +2021,27 @@ mod tests {
   #[test]
   fn test_parse_color_mix_nested_color_mix() {
     assert!(computed("color-mix(in srgb, color-mix(in srgb, red, blue), white)").is_some());
+  }
+
+  #[test]
+  fn legacy_syntax_follows_blink() {
+    assert!(computed("rgb(100%, 0, 0)").is_none());
+    assert!(computed("hsl(120, 50, 50)").is_none());
+    assert!(computed("rgba(255, 0, 0, none)").is_none());
+    assert_eq!(
+      computed("rgb(100%, 0%, 0%)"),
+      Some(ColorInput::Value(Color([255, 0, 0, 255])))
+    );
+    assert_eq!(computed("hsl(120 50 50)"), computed("hsl(120, 50%, 50%)"));
+  }
+
+  /// Chromium decodes ProPhoto RGB with skcms' pure 1.8 gamma, not CSS Color 4's linear segment.
+  #[test]
+  fn prophoto_rgb_takes_chromiums_curve_near_black() {
+    assert_eq!(
+      computed("color(prophoto-rgb 0.02 0.02 0.02)"),
+      Some(ColorInput::Value(Color([3, 3, 3, 255])))
+    );
   }
 
   #[test]
