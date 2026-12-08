@@ -128,11 +128,12 @@ impl ImageBuffer {
   }
 }
 
-/// Byte length of a `width` x `height` RGBA buffer, or `None` when it overflows `usize`.
+/// Byte length of a `width` x `height` RGBA buffer, or `None` when it or one of its rows overflows
+/// `usize`.
 pub fn rgba_len(width: u32, height: u32) -> Option<usize> {
   (width as usize)
-    .checked_mul(height as usize)?
-    .checked_mul(4)
+    .checked_mul(4)?
+    .checked_mul(height as usize)
 }
 
 /// Converts one premultiplied pixel to straight alpha in integers, the same on every target.
@@ -253,7 +254,15 @@ pub(crate) fn premultiply_rgba_in_place(raw: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
+  #[cfg(target_pointer_width = "32")]
+  use super::ImageBuffer;
   use super::{demultiplied, demultiply_pixel, has_opaque_alpha};
+
+  #[cfg(target_pointer_width = "32")]
+  #[test]
+  fn an_empty_image_with_rows_too_long_for_memory_is_rejected() {
+    assert!(ImageBuffer::from_premultiplied_rgba(Vec::new(), 1 << 30, 0).is_none());
+  }
 
   #[test]
   fn demultiplying_an_exact_half_rounds_up() {
