@@ -14,6 +14,8 @@ use std::{
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
 use blit::blit_translucent_translation;
+#[cfg(feature = "svg")]
+pub(crate) use blit::{HighpBlend, RowBlend};
 pub(crate) use blit::{
   blit_paint_source_translation, overlay_image, overlay_sampled_paint_source, placement_overlap,
 };

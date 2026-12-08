@@ -5,13 +5,13 @@ use takumi_core::geometry::{Point, Size};
 
 use super::{
   MaskView,
-  blit::{OverlayBounds, blit_rows},
+  blit::{HighpBlend, OverlayBounds, RowBlend, blit_rows},
 };
 use crate::{
   BackgroundTile, RenderContext,
   gradient::{ConstantAxis, Gradient},
   pixmap::PixmapMut,
-  shader::Shader,
+  shader::{ShadedPixel, Shader},
   style::{Affine, BackgroundImage, BlendMode},
 };
 
@@ -24,19 +24,19 @@ pub(crate) struct GradientTile {
   shader: Shader<'static>,
 }
 
-/// A gradient tile's rows over columns `x_start..x_start + width`.
-pub(crate) struct GradientRows<'a> {
+/// A gradient tile's rows of `P` over columns `x_start..x_start + width`.
+pub(crate) struct GradientRows<'a, P = [u8; 4]> {
   shader: &'a Shader<'static>,
   /// The device pixel the tile's top-left pixel lands on.
   origin: Point<i32>,
   x_start: u32,
-  repeat: RowRepeat,
+  repeat: RowRepeat<P>,
 }
 
 /// What a gradient's rows repeat, filled once.
-enum RowRepeat {
+enum RowRepeat<P> {
   /// Row `y` is row `y % period`, these `period` rows one after another.
-  Rows { period: usize, rows: Vec<[u8; 4]> },
+  Rows { period: usize, rows: Vec<P> },
   /// Each row repeats its first `period` pixels.
   Pixels { period: usize },
   /// Every pixel is shaded.
@@ -103,14 +103,15 @@ impl GradientTile {
   }
 
   /// The rows over columns `x_start..x_start + width`, what repeats filled once.
-  pub(crate) fn rows(&self, x_start: u32, width: u32) -> GradientRows<'_> {
+  pub(crate) fn rows<P: ShadedPixel>(&self, x_start: u32, width: u32) -> GradientRows<'_, P> {
     let repeat = match self.shader.constant_axis() {
       Some((ConstantAxis::Vertical, period)) => {
         let width = width as usize;
-        let mut rows = vec![[0; 4]; period * width];
+        let mut rows = vec![P::default(); period * width];
 
         for (y, row) in rows.chunks_exact_mut(width.max(1)).enumerate() {
-          self.shader.shade_row(
+          P::shade_row(
+            &self.shader,
             self.origin.x + x_start as i32,
             self.origin.y + y as i32,
             row,
@@ -143,25 +144,50 @@ impl GradientTile {
     else {
       return;
     };
+    let pixels = pixmap.pixels_mut();
+
+    if self.shader.draws_in_highp(mode) {
+      let blend = HighpBlend {
+        mode,
+        dithered: self.shader.dithers(),
+      };
+
+      self.blit_rows(pixels, width, bounds, blend, combined_mask);
+    } else {
+      self.blit_rows(pixels, width, bounds, mode, combined_mask);
+    }
+  }
+
+  /// [`Self::overlay`] with rows of `B::Pixel` blended as `blend` has them.
+  fn blit_rows<B: RowBlend>(
+    &self,
+    pixels: &mut [[u8; 4]],
+    width: u32,
+    bounds: OverlayBounds,
+    blend: B,
+    combined_mask: Option<MaskView<'_>>,
+  ) where
+    B::Pixel: ShadedPixel,
+  {
     let rows = self.rows(
       (bounds.x_min - bounds.offset_x) as u32,
       (bounds.x_max - bounds.x_min) as u32,
     );
 
     blit_rows(
-      pixmap.pixels_mut(),
+      pixels,
       width,
       bounds,
-      mode,
+      blend,
       combined_mask,
       |y, span, row| rows.fill(y, span.start, &mut row[span]),
     );
   }
 }
 
-impl GradientRows<'_> {
+impl<P: ShadedPixel> GradientRows<'_, P> {
   /// Fills `out` with row `y` from column `x_start + offset` on.
-  pub(crate) fn fill(&self, y: u32, offset: usize, out: &mut [[u8; 4]]) {
+  pub(crate) fn fill(&self, y: u32, offset: usize, out: &mut [P]) {
     let x = self.origin.x + self.x_start as i32 + offset as i32;
     let device_y = self.origin.y + y as i32;
 
@@ -176,12 +202,12 @@ impl GradientRows<'_> {
       RowRepeat::Pixels { period } => {
         let shaded = (*period).min(out.len());
 
-        self.shader.shade_row(x, device_y, &mut out[..shaded]);
+        P::shade_row(self.shader, x, device_y, &mut out[..shaded]);
         for index in shaded..out.len() {
           out[index] = out[index - period];
         }
       }
-      RowRepeat::None => self.shader.shade_row(x, device_y, out),
+      RowRepeat::None => P::shade_row(self.shader, x, device_y, out),
     }
   }
 }
@@ -208,7 +234,7 @@ mod tests {
   use super::*;
   use crate::{
     Fonts,
-    blend::composite_premultiplied_over,
+    blend::{blend_highp_pixel, composite_premultiplied_over},
     gradient::{GradientShape, GradientStop, Interpolation},
     pixmap::Pixmap,
     style::{FromCssStr, SizingContext},
@@ -618,7 +644,40 @@ mod tests {
     );
   }
 
-  /// The overlay, masked or not, against blending each pixel on its own.
+  /// A dithered gradient blends its float colors, which matches pixels Chrome paints over an
+  /// opaque backdrop, where blending the stored bytes missed 319 of these 512 pixels by a level.
+  #[test]
+  fn a_dithered_translucent_gradient_blends_before_it_rounds() {
+    let size = Size::new(64, 8);
+    let tile = tile(
+      "linear-gradient(to right, rgba(255, 128, 0, 0.6), rgba(0, 90, 255, 0.25))",
+      size,
+      true,
+    );
+    let mut pixmap = Pixmap::new(size).unwrap();
+
+    pixmap.pixels_mut().fill([30, 160, 90, 255]);
+    tile.overlay(
+      &mut pixmap.as_mut(),
+      Point::default(),
+      BlendMode::Normal,
+      None,
+    );
+
+    for ((x, y), chrome) in [
+      ((0, 0), [163, 140, 36, 255]),
+      ((1, 0), [162, 141, 38, 255]),
+      ((2, 0), [159, 141, 39, 255]),
+      ((38, 2), [79, 141, 93, 255]),
+      ((15, 5), [130, 141, 59, 255]),
+      ((63, 7), [23, 142, 131, 255]),
+    ] {
+      assert_eq!(pixmap.pixels()[y * 64 + x], chrome, "({x}, {y})");
+    }
+  }
+
+  /// The overlay against blending each pixel on its own: the stored bytes in `lowp`, and the
+  /// unrounded colors in `highp`, which a dithered gradient runs in.
   #[test]
   fn the_overlay_blends_every_pixel() {
     let size = Size::new(23, 17);
@@ -629,35 +688,45 @@ mod tests {
       "radial-gradient(circle at 20% 30%, red, rgba(0, 0, 255, 0.25))",
       "conic-gradient(red, blue)",
     ] {
-      let tile = tile(css, size, true);
-      let offset = Point::new(-3.0, 4.0);
-      let canvas = Size::new(26, 25);
-      let mut overlaid = Pixmap::new(canvas).unwrap();
-      let mut reference = Pixmap::new(canvas).unwrap();
+      for dither in [false, true] {
+        let tile = tile(css, size, dither);
+        let offset = Point::new(-3.0, 4.0);
+        let canvas = Size::new(26, 25);
+        let mut overlaid = Pixmap::new(canvas).unwrap();
+        let mut reference = Pixmap::new(canvas).unwrap();
 
-      for pixmap in [&mut overlaid, &mut reference] {
-        for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
-          *pixel = [(index * 7) as u8 % 128, 40, 90, 200];
-        }
-      }
-
-      tile.overlay(&mut overlaid.as_mut(), offset, BlendMode::Normal, None);
-
-      for y in 0..size.height {
-        for x in 0..size.width {
-          let (dest_x, dest_y) = (x as i32 - 3, y as i32 + 4);
-
-          if dest_x < 0 || dest_y >= canvas.height as i32 {
-            continue;
+        for pixmap in [&mut overlaid, &mut reference] {
+          for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
+            *pixel = [(index * 7) as u8 % 128, 40, 90, 200];
           }
-
-          let pixel = &mut reference.pixels_mut()[dest_y as usize * 26 + dest_x as usize];
-
-          composite_premultiplied_over(pixel, tile.get_pixel(x, y));
         }
-      }
 
-      assert_eq!(overlaid.data(), reference.data(), "{css}");
+        tile.overlay(&mut overlaid.as_mut(), offset, BlendMode::Normal, None);
+        assert_eq!(tile.shader.draws_in_highp(BlendMode::Normal), dither);
+
+        for y in 0..size.height {
+          for x in 0..size.width {
+            let (dest_x, dest_y) = (x as i32 - 3, y as i32 + 4);
+
+            if dest_x < 0 || dest_y >= canvas.height as i32 {
+              continue;
+            }
+
+            let pixel = &mut reference.pixels_mut()[dest_y as usize * 26 + dest_x as usize];
+
+            if dither {
+              let mut color = [[0.0; 4]];
+
+              tile.shader.shade_row_highp(x as i32, y as i32, &mut color);
+              blend_highp_pixel(pixel, color[0], u8::MAX, BlendMode::Normal, true);
+            } else {
+              composite_premultiplied_over(pixel, tile.get_pixel(x, y));
+            }
+          }
+        }
+
+        assert_eq!(overlaid.data(), reference.data(), "{css} dither {dither}");
+      }
     }
   }
 }

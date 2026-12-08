@@ -1,3 +1,5 @@
+use std::array::from_fn;
+
 use crate::{div_255, mul_div_255, resources::image_buffer::premultiply_pixel, style::BlendMode};
 
 /// A unit-range value as a byte, rounded and saturating, with NaN as 0, as Skia's `store_8888` does.
@@ -257,23 +259,126 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
       blend_pixel(&mut current, demultiplied(src), mode);
       premultiply_pixel(current)
     }
-    _ => highp_blend(*dst, src, mode),
+    _ => store_unorm(highp_blend(unit_pixel(*dst), unit_pixel(src), mode)),
   };
 }
 
-/// The `highp` blend stages of Skia's `SkRasterPipeline_opts.h`, on premultiplied bytes loaded as
-/// fractions of 255. Approximate, so every platform blends the same: `rcp_fast` is an exact
-/// reciprocal and `mad` an unfused multiply and add here, where Skia estimates the reciprocal and
-/// fuses the add on CPUs that can, and a half rounds to even, as Skia's SIMD `round` does, where
-/// its scalar `round` rounds it up. Skia also runs the 8-bit `lowp` stages instead when a pipeline
-/// has them for every stage, which covers multiply, screen, overlay, darken, lighten, difference,
-/// exclusion, and hard light, and their integer rounding can land a level away from these stages.
-fn highp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {
-  let unit = |pixel: [u8; 4]| pixel.map(|channel| f32::from(channel) * (1.0 / 255.0));
-  let [r, g, b, a] = unit(src);
-  let [dr, dg, db, da] = unit(dst);
+/// Whether Skia's 8-bit `lowp` pipeline has a stage for `mode`. `plus-darker`, which Skia lacks,
+/// keeps its straight-alpha formula on bytes.
+pub(crate) fn blends_in_lowp(mode: BlendMode) -> bool {
+  !matches!(
+    mode,
+    BlendMode::ColorDodge
+      | BlendMode::ColorBurn
+      | BlendMode::SoftLight
+      | BlendMode::Hue
+      | BlendMode::Saturation
+      | BlendMode::Color
+      | BlendMode::Luminosity
+  )
+}
+
+/// A premultiplied byte pixel as the fractions of 255 Skia's `highp` loads, `from_byte`.
+#[inline(always)]
+pub(crate) fn unit_pixel(pixel: [u8; 4]) -> [f32; 4] {
+  pixel.map(|channel| f32::from(channel) * (1.0 / 255.0))
+}
+
+/// `store_8888`'s `to_unorm`: each channel clamped, scaled, and rounded.
+#[inline(always)]
+pub(crate) fn store_unorm(pixel: [f32; 4]) -> [u8; 4] {
+  pixel.map(|value| (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8)
+}
+
+/// Skia's `highp` blit of `src`, a premultiplied float color from a shader, over `dst` under
+/// `coverage`: `clamp_01`, the coverage, the blend, and `store_8888`. `plus-darker`, which Skia
+/// lacks, blends the stored source on bytes. Full coverage blits as `blitRect` does, and partial
+/// coverage as `blitAntiH` does, which scales the source first in the modes
+/// `SkBlendMode_ShouldPreScaleCoverage` allows and lerps from `dst` after the blend in the rest.
+#[inline(always)]
+pub(crate) fn blend_highp_pixel(
+  dst: &mut [u8; 4],
+  src: [f32; 4],
+  coverage: u8,
+  mode: BlendMode,
+  dithered: bool,
+) {
+  if coverage == 0 {
+    return;
+  }
+
+  let src = clamp_01(src);
+
+  if mode == BlendMode::PlusDarker {
+    blend_premultiplied_pixel(
+      dst,
+      scale_premultiplied_pixel(store_unorm(src), coverage),
+      mode,
+    );
+    return;
+  }
+  if coverage == u8::MAX {
+    *dst = match mode {
+      BlendMode::Normal => srcover_highp(*dst, src, dithered),
+      _ => store_unorm(highp_blend(unit_pixel(*dst), src, mode)),
+    };
+    return;
+  }
+
+  let destination = unit_pixel(*dst);
+  let coverage = f32::from(coverage) * (1.0 / 255.0);
+  let blended = if matches!(mode, BlendMode::Normal | BlendMode::PlusLighter) {
+    highp_blend(destination, src.map(|channel| channel * coverage), mode)
+  } else {
+    let blended = highp_blend(destination, src, mode);
+
+    // `lerp_1_float`.
+    from_fn(|channel| (blended[channel] - destination[channel]) * coverage + destination[channel])
+  };
+
+  *dst = store_unorm(blended);
+}
+
+/// `clamp_01`.
+#[inline(always)]
+pub(crate) fn clamp_01(pixel: [f32; 4]) -> [f32; 4] {
+  pixel.map(|channel| channel.clamp(0.0, 1.0))
+}
+
+/// `blitRect`'s source-over of `src`, already clamped: `load_8888_dst`, `srcover`, and
+/// `store_8888` after a `dither` stage, and the fused `srcover_rgba_8888` without one.
+#[inline(always)]
+pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8; 4] {
+  let inverse_alpha = 1.0 - src[3];
+
+  if dithered {
+    store_unorm(from_fn(|channel| {
+      f32::from(dst[channel]) * (1.0 / 255.0) * inverse_alpha + src[channel]
+    }))
+  } else {
+    from_fn(|channel| {
+      (f32::from(dst[channel]) * inverse_alpha + src[channel] * 255.0)
+        .clamp(0.0, 255.0)
+        .round_ties_even() as u8
+    })
+  }
+}
+
+/// The `highp` blend stages of Skia's `SkRasterPipeline_opts.h`, on premultiplied colors in
+/// fractions of 1, before `store_8888` clamps them. Approximate, so every platform blends the same:
+/// `rcp_fast` is an exact reciprocal and `mad` an unfused multiply and add here, where Skia
+/// estimates the reciprocal and fuses the add on CPUs that can, and a half rounds to even, as
+/// Skia's SIMD `round` does, where its scalar `round` rounds it up. Skia also runs the 8-bit `lowp`
+/// stages instead when a pipeline has them for every stage, which covers multiply, screen, overlay,
+/// darken, lighten, difference, exclusion, and hard light, and their integer rounding can land a
+/// level away from these stages.
+fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
+  let [r, g, b, a] = src;
+  let [dr, dg, db, da] = dst;
   let inv = |value: f32| 1.0 - value;
   let separable = |s: f32, d: f32, sa: f32, da: f32| match mode {
+    BlendMode::Normal => d * inv(sa) + s,
+    BlendMode::PlusLighter => (s + d).min(1.0),
     BlendMode::Multiply => s * d + (s * inv(da) + d * inv(sa)),
     BlendMode::Screen => (s + d) - s * d,
     BlendMode::Darken => s + d - (s * da).max(d * sa),
@@ -333,14 +438,16 @@ fn highp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {
     }
     _ => s,
   };
-  let blended = match mode {
+  match mode {
     BlendMode::Hue | BlendMode::Saturation | BlendMode::Color | BlendMode::Luminosity => {
       non_separable([r, g, b, a], [dr, dg, db, da], mode)
     }
     _ => {
       // `blend_fn` runs the colour formula on alpha too, and `blend_fn2` composites alpha over.
       let alpha = match mode {
-        BlendMode::Multiply | BlendMode::Screen => separable(a, da, a, da),
+        BlendMode::Normal | BlendMode::PlusLighter | BlendMode::Multiply | BlendMode::Screen => {
+          separable(a, da, a, da)
+        }
         _ => da * inv(a) + a,
       };
 
@@ -351,10 +458,7 @@ fn highp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {
         alpha,
       ]
     }
-  };
-
-  // `store_8888`'s `to_unorm`: clamped, scaled, and rounded.
-  blended.map(|value| (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8)
+  }
 }
 
 /// `highp`'s `hue`, `saturation`, `color`, and `luminosity` stages.
@@ -494,8 +598,13 @@ pub(crate) fn blend_repeated_premultiplied_pixel(dst: &mut [[u8; 4]], pixel: [u8
 #[cfg(test)]
 mod tests {
 
+  use std::array::from_fn;
+
   use crate::{
-    blend::{blend_pixel, blend_premultiplied_pixel, composite_premultiplied_over},
+    blend::{
+      blend_highp_pixel, blend_pixel, blend_premultiplied_pixel, composite_premultiplied_over,
+      highp_blend, store_unorm, unit_pixel, unorm_to_byte,
+    },
     resources::image_buffer::composite_premultiplied_over_row,
     style::BlendMode,
   };
@@ -684,6 +793,45 @@ mod tests {
         }
       }
     }
+  }
+
+  /// Skia's `highp` pipeline blends a shader's color before it rounds: black at half alpha over
+  /// white stores 128, where blending the stored source gives 127.
+  #[test]
+  fn a_float_source_blends_before_it_rounds() {
+    let source = [0.0, 0.0, 0.0, 0.5];
+    let mut float = [255; 4];
+    let mut bytes = [255; 4];
+
+    blend_highp_pixel(&mut float, source, u8::MAX, BlendMode::Normal, true);
+    blend_premultiplied_pixel(&mut bytes, store_unorm(source), BlendMode::Normal);
+
+    assert_eq!(float, [128, 128, 128, 255]);
+    assert_eq!(bytes, [127, 127, 127, 255]);
+  }
+
+  /// Under partial coverage, source-over scales the source first, and a mode with a source-alpha
+  /// term lerps from the destination to its blend.
+  #[test]
+  fn partial_coverage_scales_or_lerps_by_the_mode() {
+    let source = [0.4, 0.2, 0.1, 0.6];
+    let destination = [100, 150, 200, 255];
+    let coverage = 0.4;
+    let alpha = unorm_to_byte(coverage);
+    let unit_coverage = f32::from(alpha) / 255.0;
+    let scaled = source.map(|channel| channel * unit_coverage);
+    let mut over = destination;
+    let mut dodged = destination;
+
+    blend_highp_pixel(&mut over, source, alpha, BlendMode::Normal, true);
+    blend_highp_pixel(&mut dodged, source, alpha, BlendMode::ColorDodge, true);
+
+    let d = unit_pixel(destination);
+    let full = highp_blend(d, source, BlendMode::ColorDodge);
+    let lerped = from_fn(|channel| (full[channel] - d[channel]) * unit_coverage + d[channel]);
+
+    assert_eq!(over, store_unorm(highp_blend(d, scaled, BlendMode::Normal)));
+    assert_eq!(dodged, store_unorm(lerped));
   }
 
   #[test]

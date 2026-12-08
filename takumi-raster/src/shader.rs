@@ -1,10 +1,14 @@
 //! What a path fill paints with, after Skia's shaders: a solid color, a gradient, or an image as
 //! `SkImageShader` samples one.
 
-use takumi_core::{geometry::Point, paint::SpreadMethod, style::Affine};
+use takumi_core::{
+  geometry::Point,
+  paint::SpreadMethod,
+  style::{Affine, BlendMode},
+};
 
 use crate::{
-  blend::{scale_premultiplied_pixel, unorm_to_byte},
+  blend::{blends_in_lowp, scale_premultiplied_pixel, unit_pixel, unorm_to_byte},
   canvas::BilinearAxis,
   gradient::{ConstantAxis, Gradient},
   pixmap::PixmapRef,
@@ -20,14 +24,59 @@ pub(crate) enum Shader<'a> {
   Image(ImageShader<'a>),
 }
 
+/// A pixel a shader's row holds: the bytes a draw stores, or the floats Skia's `highp` pipeline
+/// carries from the shader to the blend.
+pub(crate) trait ShadedPixel: Copy + Default {
+  /// [`Shader::shade_row`] or [`Shader::shade_row_highp`].
+  fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]);
+}
+
+impl ShadedPixel for [u8; 4] {
+  fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]) {
+    shader.shade_row(x, y, out);
+  }
+}
+
+impl ShadedPixel for [f32; 4] {
+  fn shade_row(shader: &Shader<'_>, x: i32, y: i32, out: &mut [Self]) {
+    shader.shade_row_highp(x, y, out);
+  }
+}
+
 impl Shader<'_> {
-  /// The premultiplied colors of the `out.len()` pixels that start at `(x, y)` along a row.
+  /// The premultiplied colors of the `out.len()` pixels that start at `(x, y)` along a row, as a
+  /// draw onto transparent pixels stores them.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     match self {
       Self::Solid(color) => out.fill(*color),
       Self::Gradient(gradient) => gradient.shade_row(x, y, out),
       Self::Image(image) => image.shade_row(x, y, out),
     }
+  }
+
+  /// [`Self::shade_row`] as the `highp` pipeline carries the colors to the blend, unrounded.
+  pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
+    match self {
+      Self::Solid(color) => out.fill(unit_pixel(*color)),
+      Self::Gradient(gradient) => gradient.shade_row_highp(x, y, out),
+      Self::Image(image) => image.shade_row_highp(x, y, out),
+    }
+  }
+
+  /// Whether Skia draws this shader in `mode` on its float `highp` pipeline, which it picks when a
+  /// stage has no 8-bit `lowp` form.
+  pub(crate) fn draws_in_highp(&self, mode: BlendMode) -> bool {
+    let shader_needs_highp = match self {
+      Self::Gradient(gradient) => gradient.needs_highp(),
+      Self::Solid(_) | Self::Image(_) => false,
+    };
+
+    shader_needs_highp || !blends_in_lowp(mode)
+  }
+
+  /// Whether the `dither` stage follows the shader.
+  pub(crate) fn dithers(&self) -> bool {
+    matches!(self, Self::Gradient(gradient) if gradient.dithers())
   }
 
   /// The axis along which the colors stay constant, if any, with the period they repeat at there.
@@ -58,7 +107,7 @@ pub(crate) struct ImageShader<'a> {
   spread: SpreadMethod,
   filter: ImageFilter,
   /// The paint alpha the samples scale by, `scale_1_float`.
-  alpha: u8,
+  opacity: f32,
 }
 
 impl<'a> ImageShader<'a> {
@@ -78,32 +127,52 @@ impl<'a> ImageShader<'a> {
       device_to_image: transform.skia_invert()?,
       spread,
       filter,
-      alpha: unorm_to_byte(opacity),
+      opacity,
     })
   }
 
   fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
+    let alpha = unorm_to_byte(self.opacity);
+    let scaled = |pixel| scale_premultiplied_pixel(pixel, alpha);
+
     match self.filter {
       #[cfg(feature = "svg")]
-      ImageFilter::Nearest => self.sample_row(x, y, out, |u, v| self.nearest(u, v)),
+      ImageFilter::Nearest => self.sample_row(x, y, out, |u, v| scaled(self.nearest(u, v))),
       ImageFilter::Linear => match self.spread {
-        SpreadMethod::Repeat => self.sample_row(x, y, out, |u, v| self.bilinear(u - 0.5, v - 0.5)),
+        SpreadMethod::Repeat => {
+          self.sample_row(x, y, out, |u, v| scaled(self.bilinear(u - 0.5, v - 0.5)))
+        }
         SpreadMethod::Pad | SpreadMethod::Reflect => {
-          self.sample_row(x, y, out, |u, v| self.bilinear_clamped(u, v))
+          self.sample_row(x, y, out, |u, v| scaled(self.bilinear_clamped(u, v)))
         }
       },
     }
   }
 
+  /// [`Self::shade_row`] as the `highp` stages carry the samples to the blend, unrounded.
+  fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
+    let scaled = |pixel: [f32; 4]| pixel.map(|channel| channel * self.opacity);
+
+    match self.filter {
+      #[cfg(feature = "svg")]
+      ImageFilter::Nearest => {
+        self.sample_row(x, y, out, |u, v| scaled(unit_pixel(self.nearest(u, v))))
+      }
+      ImageFilter::Linear => self.sample_row(x, y, out, |u, v| {
+        scaled(self.bilinear_highp(u - 0.5, v - 0.5))
+      }),
+    }
+  }
+
   /// `sample` at each pixel center of the row from `(x, y)`, mapped onto the image.
   #[inline(always)]
-  fn sample_row(&self, x: i32, y: i32, out: &mut [[u8; 4]], sample: impl Fn(f32, f32) -> [u8; 4]) {
+  fn sample_row<P>(&self, x: i32, y: i32, out: &mut [P], sample: impl Fn(f32, f32) -> P) {
     for (offset, pixel) in out.iter_mut().enumerate() {
       let (u, v) = self
         .device_to_image
         .transform_point(x as f32 + offset as f32 + 0.5, y as f32 + 0.5);
 
-      *pixel = scale_premultiplied_pixel(sample(u, v), self.alpha);
+      *pixel = sample(u, v);
     }
   }
 
@@ -128,21 +197,7 @@ impl<'a> ImageShader<'a> {
   /// The highp `bilinear` sampler Skia runs for a repeated image: the four texels around `(u, v)`
   /// weighted by distance, in floats.
   fn bilinear(&self, u: f32, v: f32) -> [u8; 4] {
-    let origin = Point::new(u.floor(), v.floor());
-    let fraction = Point::new(u - origin.x, v - origin.y);
-    let left = self.column(origin.x);
-    let right = self.column(origin.x + 1.0);
-    let top = self.row_start(origin.y);
-    let bottom = self.row_start(origin.y + 1.0);
-    let corners = [
-      (
-        self.pixels[top + left],
-        (1.0 - fraction.x) * (1.0 - fraction.y),
-      ),
-      (self.pixels[top + right], fraction.x * (1.0 - fraction.y)),
-      (self.pixels[bottom + left], (1.0 - fraction.x) * fraction.y),
-      (self.pixels[bottom + right], fraction.x * fraction.y),
-    ];
+    let corners = self.bilinear_corners(u, v);
 
     std::array::from_fn(|channel| {
       let value: f32 = corners
@@ -152,6 +207,37 @@ impl<'a> ImageShader<'a> {
 
       (value + 0.5) as u8
     })
+  }
+
+  /// `highp`'s `bilerp_clamp_8888`: [`Self::bilinear`] summed in fractions of 1, unrounded.
+  fn bilinear_highp(&self, u: f32, v: f32) -> [f32; 4] {
+    let corners = self.bilinear_corners(u, v);
+
+    std::array::from_fn(|channel| {
+      corners.iter().fold(0.0, |sum, (texel, weight)| {
+        sum + weight * unit_pixel(*texel)[channel]
+      })
+    })
+  }
+
+  /// The four texels around `(u, v)` with their weights by distance.
+  fn bilinear_corners(&self, u: f32, v: f32) -> [([u8; 4], f32); 4] {
+    let origin = Point::new(u.floor(), v.floor());
+    let fraction = Point::new(u - origin.x, v - origin.y);
+    let left = self.column(origin.x);
+    let right = self.column(origin.x + 1.0);
+    let top = self.row_start(origin.y);
+    let bottom = self.row_start(origin.y + 1.0);
+
+    [
+      (
+        self.pixels[top + left],
+        (1.0 - fraction.x) * (1.0 - fraction.y),
+      ),
+      (self.pixels[top + right], fraction.x * (1.0 - fraction.y)),
+      (self.pixels[bottom + left], (1.0 - fraction.x) * fraction.y),
+      (self.pixels[bottom + right], fraction.x * fraction.y),
+    ]
   }
 
   /// The column of the pixel grid at `x`, tiled as `spread` has it.
