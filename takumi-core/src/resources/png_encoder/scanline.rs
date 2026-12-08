@@ -3,20 +3,60 @@
 
 use std::{mem::swap, ops::Range};
 
-use crate::Bitmap;
-
-/// The pixels an image's PNG data holds.
+/// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]
-pub(crate) enum Pixels<'a> {
-  /// RGBA pixels, written with alpha only when `keep_alpha`.
-  Rgba { image: &'a Bitmap, keep_alpha: bool },
-  /// One palette index per pixel, `width` to a row.
-  Indexed { indices: &'a [u8], width: usize },
+pub struct Pixels<'a>(pub(super) Rows<'a>);
+
+impl<'a> Pixels<'a> {
+  /// Straight-alpha RGBA bytes `width` pixels to a row, written with their alpha, or none unless
+  /// they make at least one whole row.
+  pub fn rgba(rgba: &'a [u8], width: usize) -> Option<Self> {
+    Self::four_channel(rgba, width, true)
+  }
+
+  /// RGBA bytes `width` pixels to a row, written without their alpha, or none unless they make at
+  /// least one whole row.
+  pub fn rgb(rgba: &'a [u8], width: usize) -> Option<Self> {
+    Self::four_channel(rgba, width, false)
+  }
+
+  fn four_channel(rgba: &'a [u8], width: usize, keep_alpha: bool) -> Option<Self> {
+    whole_rows(rgba, width.checked_mul(4)?).then_some(Self(Rows::Rgba {
+      rgba,
+      width,
+      keep_alpha,
+    }))
+  }
+
+  /// Palette indices `width` pixels to a row, or none unless they make at least one whole row.
+  pub fn indexed(indices: &'a [u8], width: usize) -> Option<Self> {
+    whole_rows(indices, width).then_some(Self(Rows::Indexed { indices, width }))
+  }
+}
+
+/// Whether `data` is one or more rows of `row_len` bytes.
+fn whole_rows(data: &[u8], row_len: usize) -> bool {
+  row_len > 0 && !data.is_empty() && data.len().is_multiple_of(row_len)
+}
+
+/// The rows behind [`Pixels`]: RGBA pixels written with alpha only when `keep_alpha`, or palette
+/// indices, `width` to a row.
+#[derive(Clone, Copy)]
+pub(super) enum Rows<'a> {
+  Rgba {
+    rgba: &'a [u8],
+    width: usize,
+    keep_alpha: bool,
+  },
+  Indexed {
+    indices: &'a [u8],
+    width: usize,
+  },
 }
 
 /// An image's rows as PNG scanlines, unfiltered or filtered adaptively.
-pub(crate) struct Scanlines<'a> {
-  pixels: Pixels<'a>,
+pub(super) struct Scanlines<'a> {
+  pixels: Rows<'a>,
   adaptive: bool,
 }
 
@@ -32,18 +72,18 @@ enum RowFilter {
 
 impl<'a> Scanlines<'a> {
   /// The scanlines of `pixels`, filtered adaptively when `adaptive`.
-  pub(crate) fn new(pixels: Pixels<'a>, adaptive: bool) -> Self {
+  pub(super) fn new(pixels: Rows<'a>, adaptive: bool) -> Self {
     Self { pixels, adaptive }
   }
 
   /// Bytes in one scanline, its filter-type byte included.
-  pub(crate) fn len(&self) -> usize {
+  pub(super) fn len(&self) -> usize {
     self.pixels.row_len() + 1
   }
 
   /// Appends the scanlines of `rows`. A filtered row reads the one before it, so a range that
   /// starts mid-image writes what the whole image would there.
-  pub(crate) fn append(&self, rows: Range<usize>, out: &mut Vec<u8>) {
+  pub(super) fn append(&self, rows: Range<usize>, out: &mut Vec<u8>) {
     if !self.adaptive {
       for row in rows {
         out.push(0);
@@ -73,9 +113,9 @@ impl<'a> Scanlines<'a> {
   }
 }
 
-impl<'a> Pixels<'a> {
+impl Rows<'_> {
   /// Bytes each pixel takes in a scanline.
-  pub(crate) fn bytes_per_pixel(self) -> usize {
+  fn bytes_per_pixel(self) -> usize {
     match self {
       Self::Rgba { keep_alpha, .. } => {
         if keep_alpha {
@@ -91,18 +131,30 @@ impl<'a> Pixels<'a> {
   /// Bytes in one row of pixels.
   fn row_len(self) -> usize {
     let width = match self {
-      Self::Rgba { image, .. } => image.width() as usize,
-      Self::Indexed { width, .. } => width,
+      Self::Rgba { width, .. } | Self::Indexed { width, .. } => width,
     };
 
     width * self.bytes_per_pixel()
   }
 
+  /// Rows of pixels.
+  pub(super) fn rows(self) -> usize {
+    match self {
+      Self::Rgba { rgba, width, .. } => rgba.len().checked_div(width * 4),
+      Self::Indexed { indices, width } => indices.len().checked_div(width),
+    }
+    .unwrap_or(0)
+  }
+
   /// Appends row `row`'s pixels.
   fn extend_row(self, row: usize, out: &mut Vec<u8>) {
     match self {
-      Self::Rgba { image, keep_alpha } => {
-        let pixels = image.row(row);
+      Self::Rgba {
+        rgba,
+        width,
+        keep_alpha,
+      } => {
+        let pixels = &rgba[row * width * 4..(row + 1) * width * 4];
 
         if keep_alpha {
           out.extend_from_slice(pixels);
@@ -252,32 +304,44 @@ fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
 
 #[cfg(test)]
 mod tests {
-  use crate::Bitmap;
   use png::{ColorType, Filter};
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
-  use super::{Pixels, Scanlines};
+  use super::{Pixels, Rows, Scanlines};
 
-  fn photo(width: u32, height: u32, alpha: bool) -> Bitmap {
-    Bitmap::from_fn(width, height, |x, y| {
-      let noise = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)) as u8;
+  #[test]
+  fn pixels_need_a_whole_row() {
+    assert!(Pixels::rgba(&[], usize::MAX).is_none());
+    assert!(Pixels::rgba(&[0; 8], 0).is_none());
+    assert!(Pixels::rgba(&[0; 7], 1).is_none());
+    assert!(Pixels::indexed(&[], 1).is_none());
+    assert!(Pixels::rgb(&[0; 8], 2).is_some());
+    assert!(Pixels::indexed(&[0; 6], 3).is_some());
+  }
 
-      [
-        (x as u8).wrapping_add(noise / 8),
-        (y as u8).wrapping_add(noise / 4),
-        noise,
-        if alpha { 255 - noise / 2 } else { 255 },
-      ]
-    })
+  fn photo(width: u32, height: u32, alpha: bool) -> Vec<u8> {
+    (0..height)
+      .flat_map(|y| {
+        (0..width).flat_map(move |x| {
+          let noise = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)) as u8;
+
+          [
+            (x as u8).wrapping_add(noise / 8),
+            (y as u8).wrapping_add(noise / 4),
+            noise,
+            if alpha { 255 - noise / 2 } else { 255 },
+          ]
+        })
+      })
+      .collect()
   }
 
   /// What the png crate's adaptive filter writes for `rgba`, read back out of its IDAT.
-  fn png_crate_scanlines(rgba: &Bitmap, keep_alpha: bool) -> Vec<u8> {
+  fn png_crate_scanlines(rgba: &[u8], width: u32, height: u32, keep_alpha: bool) -> Vec<u8> {
     let data: Vec<u8> = if keep_alpha {
-      rgba.as_raw().to_vec()
+      rgba.to_vec()
     } else {
       rgba
-        .as_raw()
         .as_chunks::<4>()
         .0
         .iter()
@@ -285,7 +349,7 @@ mod tests {
         .collect()
     };
     let mut encoded = Vec::new();
-    let mut encoder = png::Encoder::new(&mut encoded, rgba.width(), rgba.height());
+    let mut encoder = png::Encoder::new(&mut encoded, width, height);
 
     encoder.set_color(if keep_alpha {
       ColorType::Rgba
@@ -312,7 +376,7 @@ mod tests {
     }
 
     let channels = if keep_alpha { 4 } else { 3 };
-    let mut scanlines = vec![0; (rgba.width() as usize * channels + 1) * rgba.height() as usize];
+    let mut scanlines = vec![0; (width as usize * channels + 1) * height as usize];
     let (inflated, code) = decompress_slice(&mut scanlines, &stream, InflateConfig::default());
 
     assert!(matches!(code, ReturnCode::Ok));
@@ -328,14 +392,15 @@ mod tests {
         let mut ours = Vec::new();
 
         Scanlines::new(
-          Pixels::Rgba {
-            image: &rgba,
+          Rows::Rgba {
+            rgba: &rgba,
+            width: width as usize,
             keep_alpha,
           },
           true,
         )
         .append(0..23, &mut ours);
-        assert!(ours == png_crate_scanlines(&rgba, keep_alpha));
+        assert!(ours == png_crate_scanlines(&rgba, width, 23, keep_alpha));
       }
     }
   }
@@ -344,8 +409,9 @@ mod tests {
   fn a_range_from_mid_image_filters_as_the_whole_image_does() {
     let rgba = photo(40, 12, false);
     let scanlines = Scanlines::new(
-      Pixels::Rgba {
-        image: &rgba,
+      Rows::Rgba {
+        rgba: &rgba,
+        width: 40,
         keep_alpha: false,
       },
       true,
