@@ -5,16 +5,12 @@ use smallvec::SmallVec;
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{
-  ColorLut, GradientOverlayTile, LutAxis, gradient_tile_accessors, half_pixel_samples,
   parse_gradient_function, parse_gradient_stops, push_center_clause, write_gradient_css,
 };
-use crate::{
-  geometry::Size,
-  style::{
-    AbsoluteColor, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed,
-    ParseMode, ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition,
-    ToCss, impl_css_enum, parse_nested_block, unexpected_token,
-  },
+use crate::style::{
+  AbsoluteColor, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
+  ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
+  impl_css_enum, parse_nested_block, unexpected_token,
 };
 
 /// The radii of the ellipse through `corner`, as Blink's `EllipseRadius`.
@@ -131,6 +127,10 @@ pub struct RadialGradientGeometry {
   pub cx: f32,
   /// Center Y coordinate in pixels.
   pub cy: f32,
+  /// Horizontal radius in pixels.
+  pub radius_x: f32,
+  /// Vertical radius in pixels.
+  pub radius_y: f32,
   /// Reciprocal horizontal radius for sampling.
   pub inv_radius_x: f32,
   /// Reciprocal vertical radius for sampling.
@@ -209,6 +209,8 @@ impl RadialGradient {
     RadialGradientGeometry {
       cx,
       cy,
+      radius_x,
+      radius_y,
       inv_radius_x: radius_x.max(1e-6).recip(),
       inv_radius_y: radius_y.max(1e-6).recip(),
       radius_scale,
@@ -217,6 +219,7 @@ impl RadialGradient {
         radius_scale.max(1e-6),
         sizing,
         current_color,
+        self.interpolation,
       ),
     }
   }
@@ -231,231 +234,6 @@ impl RadialGradientGeometry {
   /// Mutable resolved stops for backend color filtering.
   pub fn stops_mut(&mut self) -> &mut [ResolvedGradientStop] {
     &mut self.stops
-  }
-}
-
-/// Precomputed drawing context for repeated sampling of a `RadialGradient`.
-#[derive(Debug, Clone)]
-pub struct RadialGradientTile {
-  /// Target width in pixels.
-  pub width: u32,
-  /// Target height in pixels.
-  pub height: u32,
-  /// Center X coordinate in pixels
-  pub cx: f32,
-  /// Center Y coordinate in pixels
-  pub cy: f32,
-  /// Reciprocal of `radius_x` for sampling.
-  pub inv_radius_x: f32,
-  /// Reciprocal of `radius_y` for sampling.
-  pub inv_radius_y: f32,
-  /// Axis length used to resolve stop percentages (in pixels).
-  pub radius_scale: f32,
-  /// Whether this gradient repeats.
-  pub repeating: bool,
-  /// First resolved stop position in pixels, used as repeating origin.
-  pub repeat_start: f32,
-  /// Repeat period in pixels.
-  pub repeat_period: f32,
-  /// Scale converting axis-space distance in pixels into LUT index space.
-  pub position_to_lut_scale: f32,
-  /// Whether every LUT entry has alpha = 255.
-  pub fully_opaque: bool,
-  /// Pre-computed colour samples along the radius.
-  pub lut: ColorLut,
-}
-
-/// Per-row sampling state for incremental distance stepping.
-#[derive(Debug, Clone, Copy)]
-pub struct RadialGradientRowState {
-  dx2: f32,
-  dx2_step: f32,
-  dx2_step_delta: f32,
-  dy2: f32,
-  max_lut_index: usize,
-}
-
-impl RadialGradientTile {
-  /// Color of the outermost LUT entry, used outside the gradient ellipse.
-  #[inline(always)]
-  pub fn outer_sample(&self) -> Option<[u8; 4]> {
-    self.lut.colors().last().copied()
-  }
-
-  /// Span of `x` within a row that falls inside the gradient ellipse.
-  #[inline(always)]
-  pub fn non_repeating_active_span(
-    &self,
-    src_x_start: u32,
-    src_x_end: u32,
-    src_y: u32,
-  ) -> Option<(u32, u32)> {
-    if self.repeating || src_x_start >= src_x_end {
-      return None;
-    }
-
-    let dy = (src_y as f32 + 0.5 - self.cy) * self.inv_radius_y;
-    let dy2 = dy * dy;
-    if dy2 >= 1.0 {
-      return Some((src_x_start, src_x_start));
-    }
-
-    // The pixels whose centres fall inside the ellipse.
-    let max_dx = (1.0 - dy2).sqrt() / self.inv_radius_x;
-    let active_start = (self.cx - 0.5 - max_dx).floor() as i32 + 1;
-    let active_end = (self.cx - 0.5 + max_dx).ceil() as i32;
-    let clamped_start = active_start.max(src_x_start as i32).min(src_x_end as i32) as u32;
-    let clamped_end = active_end.max(clamped_start as i32).min(src_x_end as i32) as u32;
-    Some((clamped_start, clamped_end))
-  }
-
-  /// Maps an axis-space distance to a LUT index for a LUT of `lut_len`.
-  #[inline(always)]
-  pub(crate) fn lut_index_for_distance_px_with_len(
-    &self,
-    distance_px: f32,
-    lut_len: usize,
-  ) -> usize {
-    if lut_len <= 1 {
-      return 0;
-    }
-
-    let position_px = if self.repeating && self.repeat_period > 1e-6 {
-      (distance_px - self.repeat_start).rem_euclid(self.repeat_period)
-    } else {
-      distance_px.clamp(0.0, self.radius_scale)
-    };
-
-    ((position_px * self.position_to_lut_scale).round() as usize).min(lut_len - 1)
-  }
-
-  /// Builds a drawing context from a gradient and a target viewport.
-  pub fn new(
-    gradient: &RadialGradient,
-    width: u32,
-    height: u32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-    dither: bool,
-  ) -> Self {
-    Self::sized(
-      gradient,
-      Size {
-        width: width as f32,
-        height: height as f32,
-      },
-      sizing,
-      current_color,
-      dither,
-    )
-  }
-
-  /// Builds a drawing context from a gradient over a tile of `size`, its pixel grid covering it.
-  pub fn sized(
-    gradient: &RadialGradient,
-    size: Size<f32>,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-    dither: bool,
-  ) -> Self {
-    let (width, height) = (size.width.ceil() as u32, size.height.ceil() as u32);
-    let geometry = gradient.resolve_geometry(size.width, size.height, sizing, current_color);
-    let axis = LutAxis::new(gradient.repeating, geometry.stops, geometry.radius_scale);
-    let lut_size =
-      axis.lut_size_covering(half_pixel_samples(geometry.radius_scale.ceil() as usize));
-    let lut = axis.lut(lut_size, gradient.interpolation, dither);
-    let lut_len = lut.len();
-    let inv_radius_x = geometry.inv_radius_x;
-    let inv_radius_y = geometry.inv_radius_y;
-    let position_to_lut_scale = axis.position_to_lut_scale(lut_len);
-    let fully_opaque = lut.colors().iter().all(|p| p[3] == u8::MAX);
-
-    RadialGradientTile {
-      width,
-      height,
-      cx: geometry.cx,
-      cy: geometry.cy,
-      inv_radius_x,
-      inv_radius_y,
-      radius_scale: geometry.radius_scale,
-      repeating: axis.repeating,
-      repeat_start: axis.repeat_start,
-      repeat_period: axis.repeat_period,
-      position_to_lut_scale,
-      fully_opaque,
-      lut,
-    }
-  }
-
-  #[inline(always)]
-  fn pixel_lut_index(&self, x: u32, y: u32) -> usize {
-    self.point_index(x as f32 + 0.5, y as f32 + 0.5)
-  }
-
-  #[inline(always)]
-  fn point_index(&self, x: f32, y: f32) -> usize {
-    let dx = (x - self.cx) * self.inv_radius_x;
-    let dy = (y - self.cy) * self.inv_radius_y;
-    let distance_px = (dx * dx + dy * dy).sqrt() * self.radius_scale;
-
-    self.lut_index_for_distance_px_with_len(distance_px, self.lut.len())
-  }
-}
-
-impl GradientOverlayTile for RadialGradientTile {
-  type RowState = RadialGradientRowState;
-
-  gradient_tile_accessors!();
-
-  #[inline(always)]
-  fn point_lut_index(&self, x: f32, y: f32) -> usize {
-    self.point_index(x, y)
-  }
-
-  #[inline(always)]
-  fn sample_pixel(&self, x: u32, y: u32) -> [u8; 4] {
-    match self.lut.len() {
-      0 => [0; 4],
-      1 => self.lut.sample(0),
-      _ => self.lut.sample(self.pixel_lut_index(x, y)),
-    }
-  }
-
-  #[inline(always)]
-  fn sample_pixel_dithered(&self, x: u32, y: u32) -> [u8; 4] {
-    if !self.lut.dither_active() {
-      return self.sample_pixel(x, y);
-    }
-
-    self.lut.sample_dithered(self.pixel_lut_index(x, y), x, y)
-  }
-
-  #[inline(always)]
-  fn begin_row(&self, src_x_start: u32, src_y: u32, lut_len: usize) -> Self::RowState {
-    let dy = (src_y as f32 + 0.5 - self.cy) * self.inv_radius_y;
-    let dx = (src_x_start as f32 + 0.5 - self.cx) * self.inv_radius_x;
-    let dx_step = self.inv_radius_x;
-    RadialGradientRowState {
-      dx2: dx * dx,
-      dx2_step: 2.0 * dx * dx_step + dx_step * dx_step,
-      dx2_step_delta: 2.0 * dx_step * dx_step,
-      dy2: dy * dy,
-      max_lut_index: lut_len.saturating_sub(1),
-    }
-  }
-
-  #[inline(always)]
-  fn next_lut_index(&self, row_state: &mut Self::RowState) -> usize {
-    if !self.repeating && row_state.dy2 >= 1.0 {
-      return row_state.max_lut_index;
-    }
-
-    let normalized_distance = (row_state.dx2 + row_state.dy2).sqrt();
-    let distance_px = normalized_distance * self.radius_scale;
-    let lut_idx = self.lut_index_for_distance_px_with_len(distance_px, row_state.max_lut_index + 1);
-    row_state.dx2 += row_state.dx2_step;
-    row_state.dx2_step += row_state.dx2_step_delta;
-    lut_idx
   }
 }
 
@@ -572,15 +350,12 @@ impl ToCss for RadialGradient {
 
 #[cfg(test)]
 mod tests {
-  use color::HueDirection;
-
   use super::*;
-  use crate::style::ColorSpace;
   use crate::{
-    resources::image_buffer::demultiplied,
     style::{
-      Color, ColorInput, FromCssStr, Length, PositionComponent, PositionKeywordX, PositionKeywordY,
-      PositionValue, SpacePair, StopPosition, properties::gradient_utils::red_blue_stops,
+      Color, ColorInput, ColorSpace, FromCssStr, HueDirection, Length, PositionComponent,
+      PositionKeywordX, PositionKeywordY, PositionValue, SpacePair, StopPosition,
+      properties::gradient_utils::red_blue_stops,
     },
     viewport::Viewport,
   };
@@ -607,6 +382,7 @@ mod tests {
           .interpolation(ColorInterpolationMethod {
             color_space: ColorSpace::Oklab,
             hue_direction: HueDirection::Shorter,
+            specified: true,
           })
           .stops([
             GradientStop::ColorHint {
@@ -800,80 +576,6 @@ mod tests {
   }
 
   #[test]
-  fn test_radial_gradient_at() {
-    let gradient = RadialGradient::builder()
-      .shape(RadialShape::Circle)
-      .stops(red_blue_stops(
-        Some(StopPosition(Length::Percentage(0.0))),
-        Some(StopPosition(Length::Percentage(100.0))),
-      ))
-      .build();
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-    let tile = RadialGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
-
-    // The pixel at (50, 50) samples its centre, half a pixel each way off the gradient's.
-    let color_center = demultiplied(tile.sample_pixel(50, 50));
-    assert_eq!(color_center, [253, 0, 2, 255]);
-
-    // Far outside (200, 200) should be clamped to blue
-    let color_far = demultiplied(tile.sample_pixel(200, 200));
-    assert_eq!(color_far, [0, 0, 255, 255]);
-  }
-
-  #[test]
-  fn test_repeating_radial_gradient_rings() {
-    let gradient = RadialGradient::builder()
-      .repeating(true)
-      .shape(RadialShape::Circle)
-      .size(RadialSize::Explicit {
-        radius_x: Length::Px(20.0),
-        radius_y: Length::Px(20.0),
-      })
-      .stops([
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Px(0.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Px(5.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Px(5.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Px(10.0))),
-        },
-      ])
-      .build();
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((40, 40)))
-      .build();
-    let tile = RadialGradientTile::new(&gradient, 40, 40, &sizing, Color::black().into(), false);
-
-    assert_eq!(
-      [
-        demultiplied(tile.sample_pixel(22, 20)),
-        demultiplied(tile.sample_pixel(27, 20)),
-        demultiplied(tile.sample_pixel(32, 20)),
-        demultiplied(tile.sample_pixel(37, 20)),
-      ],
-      [
-        [255, 0, 0, 255],
-        [0, 0, 255, 255],
-        [255, 0, 0, 255],
-        [0, 0, 255, 255],
-      ]
-    );
-  }
-
-  #[test]
   fn test_radial_gradient_ellipse_closest_corner() {
     let gradient = RadialGradient::builder()
       .center(PositionValue(SpacePair::from_pair(
@@ -896,13 +598,13 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = RadialGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
+    let geometry = gradient.resolve_geometry(100.0, 100.0, &sizing, Color::black().into());
 
     // Closest corner (20, 20) with the closest-side aspect ratio 20/20 = 1:
     // the ellipse through the corner is the circle of radius 20 * sqrt(2).
     let expected = 20.0 * 2.0_f32.sqrt();
-    assert!((tile.inv_radius_x - expected.recip()).abs() < 1e-3);
-    assert!((tile.inv_radius_y - expected.recip()).abs() < 1e-3);
+    assert!((geometry.inv_radius_x - expected.recip()).abs() < 1e-3);
+    assert!((geometry.inv_radius_y - expected.recip()).abs() < 1e-3);
   }
 
   #[test]
@@ -928,13 +630,13 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let tile = RadialGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
+    let geometry = gradient.resolve_geometry(100.0, 100.0, &sizing, Color::black().into());
 
     // Center (-50, 50): closest corner offset (50, 50), side aspect 50/50 = 1
     // (Blink RadiusToSide takes absolute distances): rx = ry = 50 * sqrt(2).
     let r = 50.0 * 2.0_f32.sqrt();
-    assert!((tile.inv_radius_x - r.recip()).abs() < 1e-6);
-    assert!((tile.inv_radius_y - r.recip()).abs() < 1e-6);
+    assert!((geometry.inv_radius_x - r.recip()).abs() < 1e-6);
+    assert!((geometry.inv_radius_y - r.recip()).abs() < 1e-6);
   }
 
   #[test]
@@ -959,18 +661,18 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((1200, 630)))
       .build();
-    let tile = RadialGradientTile::new(&gradient, 1200, 630, &sizing, Color::black().into(), false);
+    let geometry = gradient.resolve_geometry(1200.0, 630.0, &sizing, Color::black().into());
 
     // Farthest corner offset (600, 630), farthest-side aspect 600/630
     // (Blink `EllipseRadius`): rx = sqrt(600^2 + 630^2 * (600/630)^2) = 600 * sqrt(2).
     let rx = 600.0 * 2.0_f32.sqrt();
     let ry = rx * 630.0 / 600.0;
-    assert!((tile.inv_radius_x - rx.recip()).abs() < 1e-6);
-    assert!((tile.inv_radius_y - ry.recip()).abs() < 1e-6);
+    assert!((geometry.inv_radius_x - rx.recip()).abs() < 1e-6);
+    assert!((geometry.inv_radius_y - ry.recip()).abs() < 1e-6);
 
     // The corner sits on the ellipse: normalized distance 1.
-    let dx = 600.0 * tile.inv_radius_x;
-    let dy = 630.0 * tile.inv_radius_y;
+    let dx = 600.0 * geometry.inv_radius_x;
+    let dy = 630.0 * geometry.inv_radius_y;
     assert!(((dx * dx + dy * dy).sqrt() - 1.0_f32).abs() < 1e-3);
   }
 }

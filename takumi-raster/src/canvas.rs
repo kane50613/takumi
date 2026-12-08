@@ -13,17 +13,19 @@ use std::{
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
-use blit::blit_translucent_translation;
+#[cfg(feature = "svg")]
+pub(crate) use blit::{HighpBlend, RowBlend};
 pub(crate) use blit::{
-  blit_paint_source_translation, overlay_image, overlay_sampled_paint_source, placement_overlap,
+  blit_paint_source_translation, composite_layer, overlay_image, overlay_sampled_paint_source,
+  placement_overlap,
 };
-pub(crate) use gradient::try_overlay_gradient_tile;
+pub(crate) use gradient::{GradientRows, GradientTile, try_overlay_gradient_tile};
 use mask::MaskStackEntry;
 pub(crate) use mask::{
   CanvasViewport, MaskView, NodeMask, PlacedMask, alpha_mask, attenuate_alpha_by_mask, cull_bounds,
   intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask, union_alpha_masks,
 };
-pub(crate) use paint_source::{BilinearAxis, BilinearColumns, PaintSource, RowSource, interpolate};
+pub(crate) use paint_source::{PaddedTile, PaintSource, ResolvedSource, RowSource};
 use takumi_core::{
   Cache,
   geometry::{Point, Size},
@@ -289,34 +291,12 @@ impl Canvas {
     let mut isolated_image = replace(&mut self.image, image);
     self.restore_subcanvas_state(origin, constraint_mask_stack);
     self.clip_layer(&mut isolated_image, offset);
-
-    if mode == BlendMode::Normal && opacity != 1.0 {
-      blit_translucent_translation(
-        &mut self.image.as_mut(),
-        isolated_image.as_ref(),
-        offset,
-        opacity,
-      );
-      return;
-    }
-
-    if mode != BlendMode::Normal {
-      let alpha = (opacity * f32::from(u8::MAX)).round() as u8;
-
-      for pixel in isolated_image.pixels_mut() {
-        *pixel = scale_premultiplied_pixel(*pixel, alpha);
-      }
-    }
-
-    // A fully opaque normal subcanvas lands whole-pixel over the parent, so it copies row by row.
-    blit_paint_source_translation(
+    composite_layer(
       &mut self.image.as_mut(),
-      PaintSource::Pixmap(isolated_image.as_ref()),
-      Point {
-        x: offset.x as f32,
-        y: offset.y as f32,
-      },
+      &mut isolated_image,
+      offset,
       mode,
+      opacity,
       None,
     );
   }

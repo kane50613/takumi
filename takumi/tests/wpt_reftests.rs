@@ -3,7 +3,8 @@
 //! <https://web-platform-tests.org/writing-tests/reftests.html>
 //!
 //! The tests come from the WPT checkout `scripts/wpt-checkout.sh` makes in `target/wpt`, or the one
-//! `WPT_ROOT` points at; without either the test does nothing.
+//! `WPT_ROOT` points at; without either the test does nothing. The checkout must match
+//! `tests/wpt-checkout.txt`, or the test panics.
 //! `tests/wpt-reftests.txt` lists the tests expected to pass as rules, where `dir/` covers every
 //! test under it, a leading `!` expects failures, and the most specific rule decides; the test fails
 //! when an expected pass stops passing. `WPT_UPDATE=1` rewrites it with the fewest rules for the
@@ -55,7 +56,7 @@ use takumi_core::{
   viewport::MediaTarget,
 };
 use test_utils::{CONTEXT, matches_fragments};
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::Xxh3Default;
 
 /// The WPT harness's viewport.
 const VIEWPORT: (u32, u32) = (800, 600);
@@ -85,6 +86,28 @@ const HUNG: Duration = Duration::from_secs(120);
 
 const EXPECTATIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/wpt-reftests.txt");
 
+const CHECKOUT: &str = include_str!("wpt-checkout.txt");
+
+/// The revision and paths of `wpt-checkout.txt`, one entry a line, as `scripts/wpt-checkout.sh` stamps them.
+fn checkout_stamp() -> String {
+  CHECKOUT
+    .lines()
+    .flat_map(|line| {
+      line
+        .split('#')
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+    })
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// `value` as one single-quoted POSIX shell word.
+fn shell_quote(value: &str) -> String {
+  format!("'{}'", value.replace('\'', r"'\''"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Outcome {
   Pass,
@@ -102,7 +125,8 @@ fn wpt_reftests() {
     PathBuf::from,
   );
 
-  if !ROOTS.iter().all(|suite| root.join(suite).is_dir()) {
+  let stamp = root.join(".takumi-paths");
+  if !stamp.exists() && !ROOTS.iter().any(|suite| root.join(suite).is_dir()) {
     eprintln!(
       "no WPT checkout at {}; run scripts/wpt-checkout.sh",
       root.display()
@@ -110,6 +134,14 @@ fn wpt_reftests() {
 
     return;
   }
+
+  let stamped = fs::read_to_string(stamp).unwrap_or_default();
+  assert!(
+    stamped.trim_end() == checkout_stamp() && ROOTS.iter().all(|suite| root.join(suite).is_dir()),
+    "WPT checkout at {} does not match tests/wpt-checkout.txt; run `WPT_ROOT={} sh scripts/wpt-checkout.sh`",
+    root.display(),
+    shell_quote(&root.to_string_lossy())
+  );
 
   let only = env::var("WPT").ok();
   let runner = Runner::new(&root);
@@ -1384,7 +1416,7 @@ impl Page {
 impl Rendering {
   /// A digest of its page sizes and pixels, equal for renderings exactly alike.
   fn digest(&self) -> u128 {
-    let mut hasher = Xxh3::new();
+    let mut hasher = Xxh3Default::new();
 
     hasher.update(&self.pages.len().to_le_bytes());
 

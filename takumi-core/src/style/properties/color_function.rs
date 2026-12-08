@@ -45,7 +45,7 @@ fn space_from_argument(name: &str) -> Option<ColorSpace> {
     "display-p3" => ColorSpace::DisplayP3,
     "display-p3-linear" => ColorSpace::DisplayP3Linear,
     "a98-rgb" => ColorSpace::A98Rgb,
-    "prophoto-rgb" => ColorSpace::ProPhotoRgb,
+    "prophoto-rgb" => ColorSpace::ProphotoRgb,
     "xyz-d50" => ColorSpace::XyzD50,
     "xyz" | "xyz-d65" => ColorSpace::XyzD65,
     _ => return None,
@@ -128,7 +128,7 @@ impl ColorChannel {
     let start = input.position();
     let token = input.next()?.clone();
     let value = numeric_value(input.slice_from(start));
-    let is_hue = space.hue_component_index() == Some(index);
+    let is_hue = space.hue_index() == Some(index);
 
     let keywords = channel_keywords(space);
 
@@ -315,10 +315,7 @@ fn make_per_color_space_adjustments(
   channels: &mut [Option<f64>; 3],
   alpha: &mut Option<f64>,
 ) {
-  if let Some(hue) = space
-    .hue_component_index()
-    .and_then(|index| channels[index].as_mut())
-  {
+  if let Some(hue) = space.hue_index().and_then(|index| channels[index].as_mut()) {
     if !hue.is_finite() {
       *hue = 0.0;
     }
@@ -495,10 +492,7 @@ fn resolve_unresolved(
       .map(|alpha| alpha.clamp(0.0, 1.0)),
   };
 
-  if let Some(hue) = space
-    .hue_component_index()
-    .and_then(|index| resolved[index].as_mut())
-  {
+  if let Some(hue) = space.hue_index().and_then(|index| resolved[index].as_mut()) {
     *hue = clamp_angle(*hue);
   }
 

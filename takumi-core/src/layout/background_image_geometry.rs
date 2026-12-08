@@ -5,7 +5,6 @@
 
 use smallvec::SmallVec;
 
-#[cfg(feature = "svg-sizing")]
 use crate::resources::image::ImageSource;
 use crate::{
   context::RenderContext,
@@ -150,6 +149,27 @@ impl<'s> FillLayers<'s> {
       .collect()
   }
 
+  /// Blink's `FillLayer::ImageOccludesNextLayers` for the source-over layer at `index`.
+  pub(crate) fn occludes_next_layers(
+    &self,
+    index: usize,
+    image: &BackgroundImage,
+    context: &RenderContext,
+  ) -> bool {
+    let tiles = |style| {
+      matches!(
+        style,
+        BackgroundRepeatStyle::Repeat | BackgroundRepeatStyle::Round
+      )
+    };
+    let BackgroundRepeat(x, y) = cycled(self.repeats, index);
+
+    cycled(self.blend_modes, index) == BlendMode::Normal
+      && tiles(x)
+      && tiles(y)
+      && image_is_opaque(image, context)
+  }
+
   fn layer(&self, index: usize, image: &BackgroundImage, context: &RenderContext) -> FillLayer {
     FillLayer {
       kind: self.kind,
@@ -160,6 +180,23 @@ impl<'s> FillLayers<'s> {
       clip: self.clip,
       origin: self.origin,
     }
+  }
+}
+
+/// Blink's `FillLayer::ImageIsOpaque`. A gradient asks for its size with an empty default object
+/// size, so it never counts as opaque.
+fn image_is_opaque(image: &BackgroundImage, context: &RenderContext) -> bool {
+  let BackgroundImage::Url(url) = image else {
+    return false;
+  };
+
+  match resolve_image(url, context) {
+    Ok(ImageSource::Bitmap(bitmap)) => {
+      bitmap.width() > 0 && bitmap.height() > 0 && bitmap.is_opaque()
+    }
+    // Incomplete: an encoded or animated bitmap would have to decode here to tell, as Blink's
+    // decoder does, whether its frame has alpha.
+    _ => false,
   }
 }
 

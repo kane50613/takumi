@@ -13,6 +13,7 @@ use std::{
 
 #[cfg(feature = "font-face")]
 use std::collections::HashMap;
+use std::hash::Hash;
 
 use harfrust::{Feature, font::Variation};
 use rustc_hash::FxHashMap;
@@ -26,7 +27,7 @@ use skrifa::{
   },
 };
 use thiserror::Error;
-use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
+use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 
 #[cfg(feature = "svg")]
 use std::iter::once;
@@ -125,7 +126,7 @@ fn glyph_cache_key_prefix(
   embolden: Option<f32>,
   skew: Option<f32>,
 ) -> u64 {
-  let mut h = Xxh3::new();
+  let mut h = Xxh3Default::new();
   h.update(&font_id.to_le_bytes());
   h.update(&font_index.to_le_bytes());
   h.update(&font_size.to_le_bytes());
@@ -608,7 +609,7 @@ impl Fonts {
 
   /// Feeds `hasher` what selecting a face reads: the registry's revision and the fallback families.
   #[cfg(feature = "svg")]
-  pub(crate) fn hash_selection(&self, hasher: &mut Xxh3) {
+  pub(crate) fn hash_selection(&self, hasher: &mut Xxh3Default) {
     hasher.update(&self.registry.revision.to_le_bytes());
 
     let Some(families) = &self.fallback_families else {
@@ -753,10 +754,10 @@ impl Fonts {
     }
 
     let generic_family = generic_family.map(|generic| generic.0.keyword());
-    let mut digest = Xxh3::new();
+    let mut digest = Xxh3Default::new();
 
     digest.update(&id.to_le_bytes());
-    digest.update(format!("{descriptors:?}").as_bytes());
+    descriptors.hash(&mut digest);
     digest.update(generic_family.unwrap_or_default().as_bytes());
 
     Ok(LoadedFont {
@@ -789,7 +790,7 @@ impl Fonts {
     }
 
     let registry = Arc::make_mut(&mut fonts.registry);
-    let mut revision = Xxh3::new();
+    let mut revision = Xxh3Default::new();
 
     revision.update(&registry.revision.to_le_bytes());
 
@@ -1125,7 +1126,7 @@ impl<'a> FontSource<'a> {
 
   /// Takes bytes that live as long as the process, `include_bytes!` above all.
   pub fn from_static(bytes: &'static [u8]) -> Self {
-    let mut id = Xxh3::new();
+    let mut id = Xxh3Default::new();
 
     id.update(&bytes.as_ptr().addr().to_le_bytes());
     id.update(&bytes.len().to_le_bytes());

@@ -1,4 +1,5 @@
 use std::{
+  f32::consts::PI,
   f64::consts::SQRT_2,
   fmt,
   mem::swap,
@@ -9,12 +10,9 @@ use cssparser::{Parser, Token};
 use smallvec::SmallVec;
 use typed_builder::TypedBuilder;
 
-use super::gradient_utils::{
-  ColorLut, GradientOverlayTile, LutAxis, gradient_tile_accessors, half_pixel_samples,
-  parse_gradient_function, parse_gradient_stops, write_gradient_css,
-};
+use super::gradient_utils::{parse_gradient_function, parse_gradient_stops, write_gradient_css};
 use crate::{
-  geometry::Size,
+  geometry::Point,
   style::{
     AbsoluteColor, Animatable, Color, ColorInput, ColorInterpolationMethod, FromCss, Length,
     MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, is_math_function,
@@ -54,8 +52,6 @@ pub struct LinearGradientGeometry {
   pub dir_y: f32,
   /// Full axis length in pixels.
   pub axis_length: f32,
-  /// Projection offset for the gradient axis.
-  projection_bias: f32,
   stops: SmallVec<[ResolvedGradientStop; 4]>,
 }
 
@@ -64,17 +60,7 @@ impl LinearGradient {
     let angle = match self.direction {
       LinearGradientDirection::Angle(angle) => angle,
       LinearGradientDirection::Keyword(keyword_direction) => {
-        if let (Some(horizontal), Some(vertical)) =
-          (keyword_direction.horizontal, keyword_direction.vertical)
-        {
-          let dir_x = match horizontal {
-            HorizontalKeyword::Left => -height,
-            HorizontalKeyword::Right => height,
-          };
-          let dir_y = match vertical {
-            VerticalKeyword::Top => -width,
-            VerticalKeyword::Bottom => width,
-          };
+        if let Some((dir_x, dir_y)) = keyword_direction.corner_direction(width, height) {
           let magnitude = dir_x.hypot(dir_y);
 
           if magnitude > f32::EPSILON {
@@ -103,6 +89,21 @@ impl LinearGradient {
     }
   }
 
+  /// The gradient line's start and end in a `width` by `height` box, as Blink's
+  /// `CSSLinearGradientValue::CreateGradient` places them.
+  pub fn end_points(&self, width: f32, height: f32) -> (Point<f32>, Point<f32>) {
+    let angle = match self.direction {
+      LinearGradientDirection::Angle(angle) => *angle,
+      LinearGradientDirection::Keyword(keyword) => match keyword.corner_direction(width, height) {
+        // A bearing turns clockwise from north, where `atan2` turns counterclockwise from east.
+        Some((x, y)) => 90.0 - (-y).atan2(x).to_degrees(),
+        None => *keyword.to_angle(),
+      },
+    };
+
+    end_points_from_angle(angle, width, height)
+  }
+
   /// Resolves the geometry and stops for a target viewport.
   pub fn resolve_geometry(
     &self,
@@ -112,24 +113,68 @@ impl LinearGradient {
     current_color: AbsoluteColor,
   ) -> LinearGradientGeometry {
     let (dir_x, dir_y) = self.direction_components(width, height);
-    let cx = width / 2.0;
-    let cy = height / 2.0;
-    let max_extent = ((width * dir_x.abs()) + (height * dir_y.abs())) / 2.0;
-    let axis_length = 2.0 * max_extent;
+    let axis_length = width * dir_x.abs() + height * dir_y.abs();
 
     LinearGradientGeometry {
       dir_x,
       dir_y,
       axis_length,
-      projection_bias: max_extent - cx * dir_x - cy * dir_y,
       stops: ResolvedGradientStop::resolve(
         &self.stops,
         axis_length.max(1e-6),
         sizing,
         current_color,
+        self.interpolation,
       ),
     }
   }
+}
+
+/// Blink's `EndPointsFromAngle`: the gradient line of a bearing of `degrees` through the center
+/// of a `width` by `height` box, ending on the lines through the corners perpendicular to it.
+fn end_points_from_angle(degrees: f32, width: f32, height: f32) -> (Point<f32>, Point<f32>) {
+  let mut degrees = degrees % 360.0;
+
+  if degrees < 0.0 {
+    degrees += 360.0;
+  }
+
+  if degrees == 0.0 {
+    return (Point::new(0.0, height), Point::new(0.0, 0.0));
+  }
+  if degrees == 90.0 {
+    return (Point::new(0.0, 0.0), Point::new(width, 0.0));
+  }
+  if degrees == 180.0 {
+    return (Point::new(0.0, 0.0), Point::new(0.0, height));
+  }
+  if degrees == 270.0 {
+    return (Point::new(width, 0.0), Point::new(0.0, 0.0));
+  }
+
+  // A bearing turns clockwise from north, where `tan` turns counterclockwise from east.
+  let slope = ((90.0 - degrees) * PI / 180.0).tan();
+  let perpendicular_slope = -1.0 / slope;
+  let half_width = width / 2.0;
+  let half_height = height / 2.0;
+  // The end corner relative to the center, with +y up.
+  let (corner_x, corner_y) = if degrees < 90.0 {
+    (half_width, half_height)
+  } else if degrees < 180.0 {
+    (half_width, -half_height)
+  } else if degrees < 270.0 {
+    (-half_width, -half_height)
+  } else {
+    (-half_width, half_height)
+  };
+  let intercept = corner_y - perpendicular_slope * corner_x;
+  let end_x = intercept / (slope - perpendicular_slope);
+  let end_y = perpendicular_slope * end_x + intercept;
+
+  (
+    Point::new(half_width - end_x, half_height + end_y),
+    Point::new(half_width + end_x, half_height - end_y),
+  )
 }
 
 impl LinearGradientGeometry {
@@ -141,293 +186,6 @@ impl LinearGradientGeometry {
   /// Mutable resolved stops for backend color filtering.
   pub fn stops_mut(&mut self) -> &mut [ResolvedGradientStop] {
     &mut self.stops
-  }
-}
-
-/// Precomputed drawing context for repeated sampling of a `LinearGradient`.
-#[derive(Debug, Clone)]
-pub struct LinearGradientTile {
-  /// Target width in pixels.
-  pub width: u32,
-  /// Target height in pixels.
-  pub height: u32,
-  /// Direction vector X component derived from angle.
-  pub dir_x: f32,
-  /// Direction vector Y component derived from angle.
-  pub dir_y: f32,
-  /// Full axis length along gradient direction in pixels.
-  pub axis_length: f32,
-  /// Whether this gradient repeats.
-  pub repeating: bool,
-  /// First resolved stop position in pixels, used as repeating origin.
-  pub repeat_start: f32,
-  /// Repeat period in pixels.
-  pub repeat_period: f32,
-  /// Projection bias for `x * dir_x + y * dir_y + projection_bias`.
-  pub projection_bias: f32,
-  /// Scale converting axis-space position in pixels into LUT index space.
-  pub position_to_lut_scale: f32,
-  /// Whether every sampled pixel in this gradient is fully opaque.
-  pub fully_opaque: bool,
-  /// Pre-computed colour samples along the axis.
-  pub lut: ColorLut,
-  /// Precomputed axis samples for fast horizontal/vertical fills.
-  pub axis_aligned_fast_path: Option<LinearGradientFastPathData>,
-}
-
-/// Per-row sampling state for incremental projection stepping.
-#[derive(Debug, Clone, Copy)]
-pub struct LinearGradientRowState {
-  projection: f32,
-  projection_step: f32,
-  max_lut_index: usize,
-}
-
-/// Axis-aligned fast-path orientation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinearGradientFastPathKind {
-  /// Left-to-right gradient.
-  Horizontal,
-  /// Top-to-bottom gradient.
-  Vertical,
-}
-
-/// Owned axis samples for an axis-aligned gradient.
-#[derive(Debug, Clone)]
-pub struct LinearGradientFastPathData {
-  /// Fast-path orientation.
-  pub kind: LinearGradientFastPathKind,
-  /// Axis samples, laid out as documented on the struct.
-  pub axis_samples: Box<[[u8; 4]]>,
-  /// Whether the samples carry dither noise (and use the dithered layout).
-  pub dithered: bool,
-}
-
-/// Borrowed view of axis samples for an axis-aligned gradient.
-#[derive(Debug, Clone, Copy)]
-pub struct LinearGradientFastPath<'a> {
-  /// Fast-path orientation.
-  pub kind: LinearGradientFastPathKind,
-  /// Axis samples, laid out as documented on [`LinearGradientFastPathData`].
-  pub axis_samples: &'a [[u8; 4]],
-  /// Whether the samples carry dither noise (and use the dithered layout).
-  pub dithered: bool,
-  /// Whether every sample is fully opaque.
-  pub fully_opaque: bool,
-}
-
-impl LinearGradientTile {
-  const AXIS_ALIGNMENT_EPSILON: f32 = 1e-4;
-
-  /// Projects a pixel onto the gradient axis, in pixels.
-  #[inline(always)]
-  pub(crate) fn projection_at(&self, x: f32, y: f32) -> f32 {
-    x * self.dir_x + y * self.dir_y + self.projection_bias
-  }
-
-  #[inline(always)]
-  fn pixel_lut_index(&self, x: u32, y: u32) -> usize {
-    self.point_index(x as f32 + 0.5, y as f32 + 0.5)
-  }
-
-  #[inline(always)]
-  fn point_index(&self, x: f32, y: f32) -> usize {
-    let projection = self.projection_at(x, y);
-    if self.repeating && self.repeat_period > 1e-6 {
-      let wrapped = (projection - self.repeat_start).rem_euclid(self.repeat_period);
-      ((wrapped * self.position_to_lut_scale).round() as usize).min(self.lut.len() - 1)
-    } else {
-      self.lut_index_for_projection_with_len(projection, self.lut.len())
-    }
-  }
-
-  /// Maps an axis projection to a LUT index for a LUT of `lut_len`.
-  #[inline(always)]
-  pub(crate) fn lut_index_for_projection_with_len(&self, projection: f32, lut_len: usize) -> usize {
-    if lut_len <= 1 {
-      return 0;
-    }
-
-    let position_px = projection.clamp(0.0, self.axis_length);
-    ((position_px * self.position_to_lut_scale).round() as usize).min(lut_len - 1)
-  }
-
-  fn classify_axis_aligned(dir_x: f32, dir_y: f32) -> Option<LinearGradientFastPathKind> {
-    if dir_y.abs() <= Self::AXIS_ALIGNMENT_EPSILON
-      && (dir_x.abs() - 1.0).abs() <= Self::AXIS_ALIGNMENT_EPSILON
-    {
-      return Some(LinearGradientFastPathKind::Horizontal);
-    }
-
-    if dir_x.abs() <= Self::AXIS_ALIGNMENT_EPSILON
-      && (dir_y.abs() - 1.0).abs() <= Self::AXIS_ALIGNMENT_EPSILON
-    {
-      return Some(LinearGradientFastPathKind::Vertical);
-    }
-
-    None
-  }
-
-  fn build_axis_samples(&self, kind: LinearGradientFastPathKind) -> Box<[[u8; 4]]> {
-    // An axis-aligned projection ignores the cross axis, so sampling the
-    // dithered variants at small cross coordinates hits every noise phase.
-    match (kind, self.lut.dither_active()) {
-      (LinearGradientFastPathKind::Horizontal, false) => {
-        (0..self.width).map(|x| self.sample_pixel(x, 0)).collect()
-      }
-      (LinearGradientFastPathKind::Vertical, false) => {
-        (0..self.height).map(|y| self.sample_pixel(0, y)).collect()
-      }
-      (LinearGradientFastPathKind::Horizontal, true) => (0..8u32)
-        .flat_map(|y| (0..self.width).map(move |x| (x, y)))
-        .map(|(x, y)| self.sample_pixel_dithered(x, y))
-        .collect(),
-      (LinearGradientFastPathKind::Vertical, true) => (0..self.height)
-        .flat_map(|y| (0..8u32).map(move |x| (x, y)))
-        .map(|(x, y)| self.sample_pixel_dithered(x, y))
-        .collect(),
-    }
-  }
-
-  /// Borrowed axis-aligned fast path, if this gradient has one.
-  pub fn fast_path(&self) -> Option<LinearGradientFastPath<'_>> {
-    let fast_path = self.axis_aligned_fast_path.as_ref()?;
-    Some(LinearGradientFastPath {
-      kind: fast_path.kind,
-      axis_samples: &fast_path.axis_samples,
-      dithered: fast_path.dithered,
-      fully_opaque: self.fully_opaque,
-    })
-  }
-
-  /// Builds a drawing context from a gradient and a target viewport.
-  pub fn new(
-    gradient: &LinearGradient,
-    width: u32,
-    height: u32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-    dither: bool,
-  ) -> Self {
-    Self::sized(
-      gradient,
-      Size {
-        width: width as f32,
-        height: height as f32,
-      },
-      sizing,
-      current_color,
-      dither,
-    )
-  }
-
-  /// Builds a drawing context from a gradient over a tile of `size`, its pixel grid covering it.
-  pub fn sized(
-    gradient: &LinearGradient,
-    size: Size<f32>,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-    dither: bool,
-  ) -> Self {
-    let (width, height) = (size.width.ceil() as u32, size.height.ceil() as u32);
-    let geometry = gradient.resolve_geometry(size.width, size.height, sizing, current_color);
-    let (dir_x, dir_y) = (geometry.dir_x, geometry.dir_y);
-    let axis_aligned_kind = Self::classify_axis_aligned(dir_x, dir_y);
-    let axis = LutAxis::new(gradient.repeating, geometry.stops, geometry.axis_length);
-    let lut_size = match axis_aligned_kind {
-      Some(LinearGradientFastPathKind::Horizontal) => {
-        axis.lut_size_covering(half_pixel_samples(width as usize))
-      }
-      Some(LinearGradientFastPathKind::Vertical) => {
-        axis.lut_size_covering(half_pixel_samples(height as usize))
-      }
-      None => axis.lut_size(),
-    };
-    let lut = axis.lut(lut_size, gradient.interpolation, dither);
-    let lut_len = lut.len();
-    let position_to_lut_scale = axis.position_to_lut_scale(lut_len);
-    let fully_opaque = axis.stops.iter().all(|stop| stop.color.0[3] == u8::MAX);
-
-    let mut tile = LinearGradientTile {
-      width,
-      height,
-      dir_x,
-      dir_y,
-      axis_length: geometry.axis_length,
-      repeating: axis.repeating,
-      repeat_start: axis.repeat_start,
-      repeat_period: axis.repeat_period,
-      projection_bias: geometry.projection_bias,
-      position_to_lut_scale,
-      fully_opaque,
-      lut,
-      axis_aligned_fast_path: None,
-    };
-
-    if !tile.repeating
-      && let Some(kind) = axis_aligned_kind
-    {
-      tile.axis_aligned_fast_path = Some(LinearGradientFastPathData {
-        kind,
-        axis_samples: tile.build_axis_samples(kind),
-        dithered: tile.lut.dither_active(),
-      });
-    }
-
-    tile
-  }
-}
-
-impl GradientOverlayTile for LinearGradientTile {
-  type RowState = LinearGradientRowState;
-
-  gradient_tile_accessors!();
-
-  #[inline(always)]
-  fn point_lut_index(&self, x: f32, y: f32) -> usize {
-    self.point_index(x, y)
-  }
-
-  #[inline(always)]
-  fn sample_pixel(&self, x: u32, y: u32) -> [u8; 4] {
-    match self.lut.len() {
-      0 => [0; 4],
-      1 => self.lut.sample(0),
-      _ => self.lut.sample(self.pixel_lut_index(x, y)),
-    }
-  }
-
-  #[inline(always)]
-  fn sample_pixel_dithered(&self, x: u32, y: u32) -> [u8; 4] {
-    if !self.lut.dither_active() {
-      return self.sample_pixel(x, y);
-    }
-
-    self.lut.sample_dithered(self.pixel_lut_index(x, y), x, y)
-  }
-
-  #[inline(always)]
-  fn begin_row(&self, src_x_start: u32, src_y: u32, lut_len: usize) -> Self::RowState {
-    let projection = self.projection_at(src_x_start as f32 + 0.5, src_y as f32 + 0.5);
-    LinearGradientRowState {
-      projection,
-      projection_step: self.dir_x,
-      max_lut_index: lut_len.saturating_sub(1),
-    }
-  }
-
-  #[inline(always)]
-  fn next_lut_index(&self, row_state: &mut Self::RowState) -> usize {
-    let lut_idx = if self.repeating && self.repeat_period > 1e-6 {
-      let wrapped = (row_state.projection - self.repeat_start).rem_euclid(self.repeat_period);
-      ((wrapped * self.position_to_lut_scale).round() as usize).min(row_state.max_lut_index)
-    } else {
-      let position_px = row_state.projection.clamp(0.0, self.axis_length);
-      ((position_px * self.position_to_lut_scale).round() as usize).min(row_state.max_lut_index)
-    };
-
-    row_state.projection += row_state.projection_step;
-    lut_idx
   }
 }
 
@@ -476,6 +234,21 @@ pub struct ResolvedGradientStop {
   pub color: Color,
   /// The position of the gradient stop in pixels from the start of the axis.
   pub position: f32,
+}
+
+/// A gradient's color stop or color hint at its offset along the gradient line, as a fraction of
+/// the line's length.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResolvedGradientItem {
+  /// A color stop.
+  Stop {
+    /// The offset along the gradient line.
+    offset: f32,
+    /// The stop's color.
+    color: Color,
+  },
+  /// A color hint at this offset, always between two color stops.
+  Hint(f32),
 }
 
 impl<'i> FromCss<'i> for StopPosition {
@@ -731,6 +504,24 @@ impl VerticalKeyword {
 }
 
 impl GradientKeywordDirection {
+  /// For a corner, the direction from the center whose 50% line touches the other two corners of a
+  /// `width` by `height` box, `+y` down and unnormalized.
+  fn corner_direction(self, width: f32, height: f32) -> Option<(f32, f32)> {
+    let (Some(horizontal), Some(vertical)) = (self.horizontal, self.vertical) else {
+      return None;
+    };
+    let x = match horizontal {
+      HorizontalKeyword::Left => -height,
+      HorizontalKeyword::Right => height,
+    };
+    let y = match vertical {
+      VerticalKeyword::Top => -width,
+      VerticalKeyword::Bottom => width,
+    };
+
+    Some((x, y))
+  }
+
   /// Converts a side-or-corner direction into the matching CSS angle.
   pub(crate) fn to_angle(self) -> Angle {
     match (self.horizontal, self.vertical) {
@@ -933,13 +724,9 @@ impl ToCss for LinearGradient {
 
 #[cfg(test)]
 mod tests {
-  use color::HueDirection;
-
   use super::*;
-  use crate::style::ColorSpace;
   use crate::{
-    resources::image_buffer::demultiplied,
-    style::{FromCssStr, properties::gradient_utils::red_blue_stops},
+    style::{ColorSpace, FromCssStr, HueDirection, properties::gradient_utils::red_blue_stops},
     viewport::Viewport,
   };
   fn sizing() -> SizingContext {
@@ -1128,6 +915,7 @@ mod tests {
         interpolation: ColorInterpolationMethod {
           color_space: ColorSpace::Oklab,
           hue_direction: HueDirection::Shorter,
+          specified: true,
         },
         stops: red_blue_stops(None, None).into(),
       })
@@ -1153,23 +941,6 @@ mod tests {
     assert_eq!(reparsed.interpolation.color_space, ColorSpace::Oklab);
   }
 
-  // Headless Chrome serializes the specified gradient as
-  // `linear-gradient(in display-p3-linear, red, blue)`.
-  #[test]
-  fn display_p3_linear_interpolation_round_trips() {
-    let gradient =
-      LinearGradient::from_css_str("linear-gradient(in display-p3-linear, red, blue)").unwrap();
-
-    assert_eq!(
-      gradient.interpolation.color_space,
-      ColorSpace::DisplayP3Linear
-    );
-    assert_eq!(
-      gradient.to_css_string(),
-      "linear-gradient(in display-p3-linear, red, blue)"
-    );
-  }
-
   #[test]
   fn test_parse_linear_gradient_with_interpolation_hue_direction() {
     assert_eq!(
@@ -1183,6 +954,7 @@ mod tests {
         interpolation: ColorInterpolationMethod {
           color_space: ColorSpace::Oklch,
           hue_direction: HueDirection::Longer,
+          specified: true,
         },
         stops: [
           GradientStop::ColorHint {
@@ -1268,12 +1040,12 @@ mod tests {
         interpolation: ColorInterpolationMethod::LEGACY,
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::from(Color([255, 0, 0, 255])),
+            color: ColorInput::Value(Color([255, 0, 0, 255]).into()),
             hint: None,
           },
           GradientStop::Hint(StopPosition(Length::Percentage(50.0))),
           GradientStop::ColorHint {
-            color: ColorInput::from(Color([0, 0, 255, 255])),
+            color: ColorInput::Value(Color([0, 0, 255, 255]).into()),
             hint: None,
           },
         ]
@@ -1294,7 +1066,7 @@ mod tests {
         }),
         interpolation: ColorInterpolationMethod::LEGACY,
         stops: [GradientStop::ColorHint {
-          color: ColorInput::from(Color([255, 0, 0, 255])),
+          color: ColorInput::Value(Color([255, 0, 0, 255]).into()),
           hint: None,
         }]
         .into(),
@@ -1313,11 +1085,11 @@ mod tests {
         interpolation: ColorInterpolationMethod::LEGACY,
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::from(Color::from_rgb(0xff0000)),
+            color: ColorInput::Value(Color::from_rgb(0xff0000).into()),
             hint: None,
           },
           GradientStop::ColorHint {
-            color: ColorInput::from(Color::from_rgb(0x0000ff)),
+            color: ColorInput::Value(Color::from_rgb(0x0000ff).into()),
             hint: None,
           },
         ]
@@ -1434,202 +1206,24 @@ mod tests {
     );
   }
 
+  /// Blink's magic corners: the line through the center perpendicular to the gradient touches the
+  /// two other corners, whatever the box's aspect ratio.
   #[test]
-  fn test_linear_gradient_at_simple() {
-    let gradient = LinearGradient {
-      repeating: false,
-      direction: LinearGradientDirection::default(),
-      interpolation: ColorInterpolationMethod::LEGACY,
-      stops: red_blue_stops(
-        Some(StopPosition(Length::Percentage(0.0))),
-        Some(StopPosition(Length::Percentage(100.0))),
-      )
-      .into(),
-    };
+  fn corner_keywords_aim_across_the_other_diagonal() {
+    let gradient = LinearGradient::from_css_str("linear-gradient(to bottom right, red, blue)")
+      .unwrap_or_else(|error| panic!("{error:?}"));
+    let (start, end) = gradient.end_points(200.0, 100.0);
+    let direction = end - start;
 
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
-
-    // Pixels sample at their centres, as Skia's shaders do, so the first row is half a pixel in.
-    let color_top = demultiplied(tile.sample_pixel(50, 0));
-    assert_eq!(color_top, [254, 0, 1, 255]);
-
-    let color_bottom = demultiplied(tile.sample_pixel(50, 100));
-    assert_eq!(color_bottom, [0, 0, 255, 255]);
-
-    let color_middle = demultiplied(tile.sample_pixel(50, 50));
-    assert_eq!(color_middle, [126, 0, 129, 255]);
-  }
-
-  #[test]
-  fn test_linear_gradient_at_horizontal() {
-    let gradient = LinearGradient {
-      repeating: false,
-      direction: LinearGradientDirection::Angle(Angle::new(90.0)),
-      interpolation: ColorInterpolationMethod::LEGACY,
-      stops: red_blue_stops(
-        Some(StopPosition(Length::Percentage(0.0))),
-        Some(StopPosition(Length::Percentage(100.0))),
-      )
-      .into(),
-    };
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-
-    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
-    let color_left = demultiplied(tile.sample_pixel(0, 50));
-    assert_eq!(color_left, [254, 0, 1, 255]);
-
-    let color_right = demultiplied(tile.sample_pixel(100, 50));
-    assert_eq!(color_right, [0, 0, 255, 255]);
-  }
-
-  #[test]
-  fn test_keyword_corner_direction_uses_aspect_ratio() {
-    let gradient = LinearGradient {
-      repeating: false,
-      direction: LinearGradientDirection::Keyword(GradientKeywordDirection {
-        horizontal: Some(HorizontalKeyword::Right),
-        vertical: Some(VerticalKeyword::Bottom),
-      }),
-      interpolation: ColorInterpolationMethod::LEGACY,
-      stops: red_blue_stops(
-        Some(StopPosition(Length::Percentage(0.0))),
-        Some(StopPosition(Length::Percentage(100.0))),
-      )
-      .into(),
-    };
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((200, 100)))
-      .build();
-    let tile = LinearGradientTile::new(&gradient, 200, 100, &sizing, Color::black().into(), false);
-
-    assert!((tile.dir_x - 0.4472136).abs() < 0.001);
-    assert!((tile.dir_y - 0.8944272).abs() < 0.001);
-  }
-
-  #[test]
-  fn test_linear_gradient_at_single_color() {
-    let gradient = LinearGradient {
-      repeating: false,
-      direction: LinearGradientDirection::Angle(Angle::new(0.0)),
-      interpolation: ColorInterpolationMethod::LEGACY,
-      stops: [GradientStop::ColorHint {
-        color: Color([255, 0, 0, 255]).into(), // Red
-        hint: None,
-      }]
-      .into(),
-    };
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
-    let color = demultiplied(tile.sample_pixel(50, 50));
-    assert_eq!(color, [255, 0, 0, 255]);
-  }
-
-  #[test]
-  fn test_linear_gradient_at_no_steps() {
-    let gradient = LinearGradient {
-      repeating: false,
-      direction: LinearGradientDirection::Angle(Angle::new(0.0)),
-      interpolation: ColorInterpolationMethod::LEGACY,
-      stops: [].into(),
-    };
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-    let tile = LinearGradientTile::new(&gradient, 100, 100, &sizing, Color::black().into(), false);
-    let color = demultiplied(tile.sample_pixel(50, 50));
-    assert_eq!(color, [0, 0, 0, 0]);
-  }
-
-  #[test]
-  fn test_repeating_linear_gradient_stripes() {
-    let gradient = LinearGradient::builder()
-      .repeating(true)
-      .direction(LinearGradientDirection::Angle(Angle::new(90.0)))
-      .stops([
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Px(0.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Px(5.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Px(5.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Px(10.0))),
-        },
-      ])
-      .build();
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((40, 1)))
-      .build();
-    let tile = LinearGradientTile::new(&gradient, 40, 1, &sizing, Color::black().into(), false);
-
+    assert!((direction.x * 200.0 - direction.y * 100.0).abs() < 1e-2);
+    assert!((start.x + end.x - 200.0).abs() < 1e-3);
+    assert!((start.y + end.y - 100.0).abs() < 1e-3);
     assert_eq!(
-      [
-        demultiplied(tile.sample_pixel(2, 0)),
-        demultiplied(tile.sample_pixel(7, 0)),
-        demultiplied(tile.sample_pixel(12, 0)),
-        demultiplied(tile.sample_pixel(17, 0)),
-      ],
-      [
-        [255, 0, 0, 255],
-        [0, 0, 255, 255],
-        [255, 0, 0, 255],
-        [0, 0, 255, 255],
-      ]
+      LinearGradient::from_css_str("linear-gradient(to right, red, blue)")
+        .unwrap_or_else(|error| panic!("{error:?}"))
+        .end_points(200.0, 100.0),
+      (Point::new(0.0, 0.0), Point::new(200.0, 0.0))
     );
-  }
-
-  #[test]
-  fn test_linear_gradient_px_stops_crisp_line() {
-    let gradient =
-      LinearGradient::from_css_str("linear-gradient(to right, grey 1px, transparent 1px)").unwrap();
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((40, 40)))
-      .build();
-    let tile = LinearGradientTile::new(&gradient, 40, 40, &sizing, Color::black().into(), false);
-
-    let c0 = demultiplied(tile.sample_pixel(0, 0));
-    assert_eq!(c0, [128, 128, 128, 255]);
-
-    let c1 = demultiplied(tile.sample_pixel(1, 0));
-    assert_eq!(c1, [0, 0, 0, 0]);
-
-    let c2 = demultiplied(tile.sample_pixel(40, 0));
-    assert_eq!(c2, [0, 0, 0, 0]);
-  }
-
-  #[test]
-  fn test_linear_gradient_vertical_px_stops_top_pixel() {
-    let gradient =
-      LinearGradient::from_css_str("linear-gradient(to bottom, grey 1px, transparent 1px)")
-        .unwrap();
-
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((40, 40)))
-      .build();
-    let tile = LinearGradientTile::new(&gradient, 40, 40, &sizing, Color::black().into(), false);
-
-    // color at top-left (0, 0) should be grey (1px hard stop)
-    assert_eq!(demultiplied(tile.sample_pixel(0, 0)), [128, 128, 128, 255]);
   }
 
   #[test]
@@ -1679,6 +1273,7 @@ mod tests {
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
       Color::black().into(),
+      gradient.interpolation,
     );
     assert_eq!(resolved.len(), 3);
     assert!((resolved[0].position - 0.0).abs() < 1e-3);
@@ -1710,6 +1305,7 @@ mod tests {
       sizing.viewport.size.width.unwrap_or_default() as f32,
       &sizing,
       Color::black().into(),
+      gradient.interpolation,
     );
     assert_eq!(resolved.len(), 2);
     assert!((resolved[0].position - 0.0).abs() < 1e-3);

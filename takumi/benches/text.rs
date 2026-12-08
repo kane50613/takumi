@@ -2,7 +2,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use takumi::{
-  prelude::{Fonts, Node, RenderOptions, Viewport},
+  prelude::{Fonts, FromHtml, FromHtmlOptions, Node, RenderOptions, Viewport},
   render,
 };
 
@@ -123,6 +123,31 @@ fn shadowed_paragraph() -> Node {
   .with_tw("flex w-full h-full p-12 bg-white".parse().unwrap())
 }
 
+/// An inline `svg` of text elements that use every SVG text feature: `tspan` position lists,
+/// `rotate`, `textLength`, `text-anchor`, baselines, decorations, and `textPath`.
+fn svg_text() -> Node {
+  let rows: String = (0..12)
+    .map(|row| {
+      let y = 40 + row * 48;
+
+      format!(
+        "<text x=\"40\" y=\"{y}\" font-size=\"28\" text-decoration=\"underline\">The quick \
+         <tspan dy=\"-6\" fill=\"red\" rotate=\"10 -10 20\">brown</tspan> fox \
+         <tspan baseline-shift=\"super\" font-size=\"18\">jumps</tspan> over \
+         <tspan x=\"700\" text-anchor=\"middle\" textLength=\"220\">the lazy dog</tspan></text>"
+      )
+    })
+    .collect();
+  let html = format!(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"630\">\
+     <path id=\"curve\" d=\"M 40 600 C 300 480 700 700 1160 560\" fill=\"none\"/>{rows}\
+     <text font-size=\"24\"><textPath href=\"#curve\">Typography set along a curved path, \
+     glyph by glyph</textPath></text></svg>"
+  );
+
+  Node::from_html(&html, FromHtmlOptions::default()).unwrap()
+}
+
 fn bench_text(c: &mut Criterion) {
   let fonts = common::fonts();
   let mut group = c.benchmark_group("text");
@@ -149,6 +174,12 @@ fn bench_text(c: &mut Criterion) {
   });
   group.bench_function("shadowed_paragraph", |b| {
     b.iter(|| render_node(&fonts, black_box(shadowed_paragraph())))
+  });
+
+  let svg = svg_text();
+
+  group.bench_function("svg_text", |b| {
+    b.iter(|| render_node(&fonts, black_box(svg.clone())))
   });
 
   group.finish();
