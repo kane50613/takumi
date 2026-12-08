@@ -33,12 +33,13 @@ use takumi_core::*;
 mod background_drawing;
 mod blend;
 mod canvas;
+mod color_filter;
 mod components;
 mod coverage;
 /// Debug drawing utilities
 mod debug_drawing;
 mod dithering;
-/// Filter rasterization (blur, drop-shadow, backdrop, pixel filters)
+/// Filter rasterization (blur, drop-shadow, backdrop, color filters)
 mod filter;
 mod gradient;
 /// Image drawing functions
