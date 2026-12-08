@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use takumi::prelude::{Length::*, *};
 
 use crate::test_utils::{block, measure_with_css, run_texts};
@@ -75,7 +77,7 @@ fn content_normal_or_none_creates_no_pseudo_box() {
 fn attr_resolves_against_originating_attributes() {
   let root = Node::container([])
     .with_class_name("badge")
-    .with_attributes([("data-label", "alpha")])
+    .with_attributes(BTreeMap::from([("data-label".into(), "alpha".into())]))
     .with_style(Style::default().with(StyleDeclaration::display(Display::Block)));
   let result = measure_with_css(root, r#".badge::before { content: attr(data-label); }"#);
   let runs = run_texts(&result);

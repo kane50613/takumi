@@ -1,6 +1,6 @@
 //! What a render tree needs from outside before it renders, read from the styled tree.
 
-use std::{iter::from_fn, rc::Rc, sync::Arc};
+use std::{collections::BTreeSet, iter::from_fn, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -29,37 +29,26 @@ use crate::{
   text::character::{treat_as_space, treat_as_zero_width_space},
 };
 
-/// The images a render tree looks up by URL and the pending fonts its text loads, each list of URLs
-/// or ids sorted.
+/// The images a render tree looks up by URL and the pending fonts its text loads.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RenderNeeds {
   /// The image URLs the tree looks up, except `data:` URIs and inline SVG.
-  pub images: Vec<String>,
+  pub images: BTreeSet<String>,
   /// The ids of the [pending faces](crate::Fonts::register_pending) font fallback would load.
-  pub faces: Vec<usize>,
+  pub faces: BTreeSet<usize>,
   /// The `@font-face` `src` URLs font fallback would load, to hand to
   /// [`Fonts::load_font_file`](crate::Fonts::load_font_file).
-  pub font_files: Vec<String>,
+  pub font_files: BTreeSet<String>,
   /// The URLs of the loaded `@font-face` files font fallback draws from, which a host keeps loaded
   /// until the render runs.
-  pub loaded_font_files: Vec<String>,
+  pub loaded_font_files: BTreeSet<String>,
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
   pub unresolved_families: Vec<String>,
   /// The declarations and at-rules the style parser dropped from the stylesheet and the boxes' styles, each once.
   pub ignored_declarations: Vec<IgnoredDeclaration>,
-}
-
-impl RenderNeeds {
-  /// Sorts the URL and id lists and drops their repeats.
-  fn sort_lists(&mut self) {
-    sort_unique(&mut self.images);
-    sort_unique(&mut self.faces);
-    sort_unique(&mut self.font_files);
-    sort_unique(&mut self.loaded_font_files);
-  }
 }
 
 impl Extend<RenderNeeds> for RenderNeeds {
@@ -94,8 +83,6 @@ impl Extend<RenderNeeds> for RenderNeeds {
         }
       }
     }
-
-    self.sort_lists();
   }
 }
 
@@ -123,17 +110,6 @@ struct NeedsCollector {
   missing: FxHashSet<char>,
   /// The families `needs.unresolved_families` holds, folded as family matching folds them.
   unresolved: FxHashSet<String>,
-  reached: Reached,
-}
-
-/// The URLs and ids a walk reaches, each held once however many boxes reach it.
-#[derive(Default)]
-struct Reached {
-  images: FxHashSet<String>,
-  faces: FxHashSet<usize>,
-  font_files: FxHashSet<String>,
-  /// The ids of the loaded `@font-face` data.
-  loaded: FxHashSet<u64>,
 }
 
 /// A fallback list and the characters it has walked, each at a fallback priority.
@@ -208,7 +184,7 @@ impl RenderNode {
 
       if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|node| &node.kind) {
         if let Some(url) = image.url() {
-          insert_url(&mut needs.reached.images, url);
+          needs.needs.images.insert(url.to_owned());
         }
 
         needs.add_svg_text(|| svg_image(&image.src, &node.context), &node.context);
@@ -234,34 +210,11 @@ impl RenderNode {
       );
     }
 
-    needs.finish()
+    needs.needs
   }
 }
 
 impl NeedsCollector {
-  /// The needs, with the reached URLs and ids sorted.
-  fn finish(self) -> RenderNeeds {
-    let Self {
-      mut needs,
-      reached,
-      loaded_font_files,
-      ..
-    } = self;
-
-    needs.images = reached.images.into_iter().collect();
-    needs.faces = reached.faces.into_iter().collect();
-    needs.font_files = reached.font_files.into_iter().collect();
-    needs.loaded_font_files = reached
-      .loaded
-      .iter()
-      .filter_map(|id| loaded_font_files.get(id))
-      .flatten()
-      .map(ToString::to_string)
-      .collect();
-    needs.sort_lists();
-    needs
-  }
-
   fn add_style(&mut self, context: &RenderContext) {
     let style = &context.style;
     let images = [
@@ -280,7 +233,7 @@ impl NeedsCollector {
     for image in images {
       if let BackgroundImage::Url(url) = image {
         if is_image_reference(url) {
-          insert_url(&mut self.reached.images, url);
+          self.needs.images.insert(url.to_string());
         }
 
         self.add_svg_text(|| svg_url(url, context), context);
@@ -301,7 +254,7 @@ impl NeedsCollector {
     )));
 
     if let Some(id) = font.fallback_list.primary_face() {
-      self.reached.loaded.insert(id);
+      insert_loaded(&mut self.needs, &self.loaded_font_files, id);
     }
   }
 
@@ -318,7 +271,7 @@ impl NeedsCollector {
         .flat_map(|keyframe| keyframe.declarations.image_urls())
       {
         if is_image_reference(url) {
-          insert_url(&mut self.reached.images, url);
+          self.needs.images.insert(url.to_owned());
         }
 
         self.add_svg_text(|| svg_url(url, context), context);
@@ -391,7 +344,7 @@ impl NeedsCollector {
     let synthesizes_caps = font.description.variant_caps != FontVariantCaps::Normal;
 
     if let Some(id) = list.primary_face() {
-      self.reached.loaded.insert(id);
+      insert_loaded(&mut self.needs, &self.loaded_font_files, id);
     }
 
     while let Some((end, priority)) = symbols.consume() {
@@ -404,15 +357,14 @@ impl NeedsCollector {
             .copied()
             .is_some_and(is_variation_selector)
         {
-          self
-            .reached
-            .loaded
-            .extend(list.loaded_faces_for_sequence(character, priority));
+          for id in list.loaded_faces_for_sequence(character, priority) {
+            insert_loaded(&mut self.needs, &self.loaded_font_files, id);
+          }
         }
 
         reach(
           &mut self.needs,
-          &mut self.reached,
+          &self.loaded_font_files,
           &mut self.missing,
           walked,
           list,
@@ -425,7 +377,7 @@ impl NeedsCollector {
           for mapped in character.to_uppercase().chain(character.to_lowercase()) {
             reach(
               &mut self.needs,
-              &mut self.reached,
+              &self.loaded_font_files,
               &mut self.missing,
               walked,
               list,
@@ -441,11 +393,11 @@ impl NeedsCollector {
   }
 }
 
-/// Adds the face `list` reaches for `character` at `priority` to `reached`, or the character to
+/// Adds the face `list` reaches for `character` at `priority` to `needs`, or the character to
 /// `needs.missing_characters` and `missing` when it reaches none, once per `walked` pair.
 fn reach(
   needs: &mut RenderNeeds,
-  reached: &mut Reached,
+  loaded_font_files: &FxHashMap<u64, Vec<Arc<str>>>,
   missing: &mut FxHashSet<char>,
   walked: &mut FxHashSet<(char, FontFallbackPriority)>,
   list: &FontFallbackList,
@@ -458,14 +410,14 @@ fn reach(
 
   match list.face_for_character(character, priority) {
     Some(ReachedFace::Pending(PendingSource::Listed(id))) => {
-      reached.faces.insert(id);
+      needs.faces.insert(id);
     }
     #[cfg(feature = "font-face")]
     Some(ReachedFace::Pending(PendingSource::Url(url))) => {
-      insert_url(&mut reached.font_files, &url);
+      needs.font_files.insert(url.to_string());
     }
     Some(ReachedFace::Loaded(id)) => {
-      reached.loaded.insert(id);
+      insert_loaded(needs, loaded_font_files, id);
     }
     None if !is_invisible(character) && missing.insert(character) => {
       needs.missing_characters.push(character);
@@ -474,17 +426,11 @@ fn reach(
   }
 }
 
-/// Inserts `url` into `urls`, allocating only when it is new.
-fn insert_url(urls: &mut FxHashSet<String>, url: &str) {
-  if !urls.contains(url) {
-    urls.insert(url.to_owned());
+/// Adds the loaded `@font-face` files whose data `id` names to what `needs` keeps loaded.
+fn insert_loaded(needs: &mut RenderNeeds, files: &FxHashMap<u64, Vec<Arc<str>>>, id: u64) {
+  for url in files.get(&id).into_iter().flatten() {
+    needs.loaded_font_files.insert(url.to_string());
   }
-}
-
-/// Sorts `list` and drops its repeats.
-fn sort_unique<T: Ord>(list: &mut Vec<T>) {
-  list.sort_unstable();
-  list.dedup();
 }
 
 /// Whether shaping draws `character` as a space or as nothing, whatever font it reaches.

@@ -1686,7 +1686,7 @@ fn is_valid_language_tag(tag: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-  use std::sync::Arc;
+  use std::{collections::BTreeMap, sync::Arc};
 
   use crate::{
     context::RenderContext,
@@ -1752,7 +1752,9 @@ mod tests {
     let li = |off: bool, children| {
       Node::container(children)
         .with_tag_name("li")
-        .with_attributes(off.then_some(("data-off", "")))
+        .with_attributes(BTreeMap::from_iter(
+          off.then(|| ("data-off".into(), "".into())),
+        ))
     };
     let list = Node::container([
       li(first_off, vec![Node::container([]).with_tag_name("span")]),
@@ -1814,7 +1816,7 @@ mod tests {
   #[test]
   fn an_attribute_rule_reaches_nodes_with_the_attribute_in_any_case() {
     let css = "[DATA-X] { color: red } [data-y='1'] { color: red } [id] { color: red }";
-    let node = Node::container([]).with_attributes([("data-X", "")]);
+    let node = Node::container([]).with_attributes(BTreeMap::from([("data-X".into(), "".into())]));
 
     assert_eq!(candidates(css, &node), [0]);
     assert_eq!(candidates(css, &Node::container([]).with_id("x")), [2]);

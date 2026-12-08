@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use serde::{
   Deserialize, Deserializer,
@@ -7,10 +7,10 @@ use serde::{
 
 use crate::{
   layout::node::{
-    Attributes, ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind,
-    NodeMetadata, TextData, sorted_attributes,
+    ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, NodeMetadata,
+    TextData,
   },
-  style::{Lang, ParsedValues, StyleSeed},
+  style::{Lang, ParsedValues, Style, StyleSeed},
 };
 
 impl<'de> Deserialize<'de> for Node {
@@ -70,22 +70,25 @@ impl<'de> DeserializeSeed<'de> for NodeSeed<'_> {
   }
 }
 
-/// `S`'s value, or none when it is absent or `null`.
-struct Optional<S>(S);
+/// A container's children, one level below it: absent, `null`, or a list.
+struct Children<'n> {
+  depth: usize,
+  tree: &'n TreeInput,
+}
 
-impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for Optional<S> {
-  type Value = Option<S::Value>;
+impl<'de> DeserializeSeed<'de> for Children<'_> {
+  type Value = Option<Vec<Node>>;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
     deserializer.deserialize_option(self)
   }
 }
 
-impl<'de, S: DeserializeSeed<'de>> Visitor<'de> for Optional<S> {
-  type Value = Option<S::Value>;
+impl<'de> Visitor<'de> for Children<'_> {
+  type Value = Option<Vec<Node>>;
 
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-    formatter.write_str("an optional value")
+    formatter.write_str("a sequence")
   }
 
   fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
@@ -97,29 +100,7 @@ impl<'de, S: DeserializeSeed<'de>> Visitor<'de> for Optional<S> {
   }
 
   fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    self.0.deserialize(deserializer).map(Some)
-  }
-}
-
-/// A container's children, one level below it.
-struct Children<'n> {
-  depth: usize,
-  tree: &'n TreeInput,
-}
-
-impl<'de> DeserializeSeed<'de> for Children<'_> {
-  type Value = Vec<Node>;
-
-  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
     deserializer.deserialize_seq(self)
-  }
-}
-
-impl<'de> Visitor<'de> for Children<'_> {
-  type Value = Vec<Node>;
-
-  fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-    formatter.write_str("a sequence")
   }
 
   fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
@@ -132,36 +113,38 @@ impl<'de> Visitor<'de> for Children<'_> {
       children.push(child);
     }
 
-    Ok(children)
+    Ok(Some(children))
   }
 }
 
-/// An element's attributes, as an object of names to values.
-struct AttributesSeed<'n>(&'n Names);
+/// A node's `style` or `preset`: absent, `null`, or a style object.
+struct OptionalStyle<'v>(&'v ParsedValues);
 
-impl<'de> DeserializeSeed<'de> for AttributesSeed<'_> {
-  type Value = Attributes;
+impl<'de> DeserializeSeed<'de> for OptionalStyle<'_> {
+  type Value = Option<Style>;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    deserializer.deserialize_map(self)
+    deserializer.deserialize_option(self)
   }
 }
 
-impl<'de> Visitor<'de> for AttributesSeed<'_> {
-  type Value = Attributes;
+impl<'de> Visitor<'de> for OptionalStyle<'_> {
+  type Value = Option<Style>;
 
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-    formatter.write_str("a map")
+    formatter.write_str("a style object")
   }
 
-  fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-    let mut attributes = Vec::new();
+  fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
+    Ok(None)
+  }
 
-    while let Some((name, value)) = map.next_entry::<Box<str>, Box<str>>()? {
-      attributes.push((self.0.get(&name), value));
-    }
+  fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
+    Ok(None)
+  }
 
-    Ok(sorted_attributes(attributes))
+  fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    StyleSeed(self.0).deserialize(deserializer).map(Some)
   }
 }
 
@@ -242,10 +225,10 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
         }
         NodeField::Type => fields.node_type = Some(map.next_value()?),
         NodeField::Children if owns(NodeType::Container) => {
-          fields.children = map.next_value_seed(Optional(Children {
+          fields.children = map.next_value_seed(Children {
             depth: self.depth + 1,
             tree: self.tree,
-          }))?;
+          })?;
         }
         NodeField::Text if owns(NodeType::Text) => fields.text = Some(map.next_value()?),
         NodeField::Src if owns(NodeType::Image) => fields.src = Some(map.next_value()?),
@@ -259,17 +242,23 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
         NodeField::ClassName => fields.metadata.class_name = map.next_value()?,
         NodeField::Id => fields.metadata.id = map.next_value()?,
         NodeField::Attributes => {
-          fields.metadata.attributes =
-            map.next_value_seed(Optional(AttributesSeed(&self.tree.names)))?;
+          fields.metadata.attributes = map
+            .next_value::<Option<BTreeMap<Box<str>, Box<str>>>>()?
+            .map(|attributes| {
+              attributes
+                .into_iter()
+                .map(|(name, value)| (self.tree.names.get(&name), value))
+                .collect()
+            });
         }
         NodeField::Preset => {
           fields.metadata.preset = map
-            .next_value_seed(Optional(StyleSeed(&self.tree.values)))?
+            .next_value_seed(OptionalStyle(&self.tree.values))?
             .map(Arc::new);
         }
         NodeField::Style => {
           fields.metadata.style = map
-            .next_value_seed(Optional(StyleSeed(&self.tree.values)))?
+            .next_value_seed(OptionalStyle(&self.tree.values))?
             .map(Box::new);
         }
         NodeField::Tw => fields.metadata.tw = map.next_value()?,
@@ -481,25 +470,5 @@ mod tests {
     let node: Node = from_value(json!({ "type": "text", "text": "a", "lang": "en-US" })).unwrap();
 
     assert_eq!(node.metadata.attributes, None);
-  }
-
-  #[test]
-  fn sorts_many_attributes_and_keeps_the_last_repeat() {
-    let count = 100_000;
-    let pairs: Vec<String> = (0..count)
-      .rev()
-      .map(|index| format!(r#""data-{index:06}": "{index}""#))
-      .chain([r#""data-000000": "last""#.to_owned()])
-      .collect();
-    let node: Node = from_str(&format!(
-      r#"{{ "type": "container", "attributes": {{ {} }} }}"#,
-      pairs.join(", ")
-    ))
-    .unwrap();
-    let attributes = node.metadata.attributes.as_deref().unwrap();
-
-    assert_eq!(attributes.len(), count);
-    assert!(attributes.is_sorted_by(|(a, _), (b, _)| a < b));
-    assert_eq!(&*attributes[0].1, "last");
   }
 }
