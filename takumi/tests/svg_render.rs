@@ -72,9 +72,9 @@ fn full_container(
 fn solid_background_renders_as_fill() {
   let node = full_container(
     [],
-    [StyleDeclaration::background_color(ColorInput::Value(
-      Color([255, 0, 0, 255]),
-    ))],
+    [StyleDeclaration::background_color(ColorInput::from(Color(
+      [255, 0, 0, 255],
+    )))],
   );
   let bitmap = rasterize(node, &context());
   assert_close(pixel(&bitmap, W / 2, H / 2), [255, 0, 0, 255], 2);
@@ -95,7 +95,7 @@ fn opacity_group_halves_alpha() {
   let node = full_container(
     [],
     [
-      StyleDeclaration::background_color(ColorInput::Value(Color([255, 0, 0, 255]))),
+      StyleDeclaration::background_color(ColorInput::from(Color([255, 0, 0, 255]))),
       StyleDeclaration::opacity(PercentageNumber(0.5)),
     ],
   );
@@ -109,16 +109,16 @@ fn opacity_group_halves_alpha() {
 fn text_renders_visible_glyphs() {
   let text = Node::text("Hello".to_string()).with_style(
     Style::default()
-      .with(StyleDeclaration::color(ColorInput::Value(Color([
+      .with(StyleDeclaration::color(ColorInput::from(Color([
         0, 0, 0, 255,
       ]))))
       .with(StyleDeclaration::font_size(FontSize::Length(Px(48.0)))),
   );
   let node = full_container(
     [text],
-    [StyleDeclaration::background_color(ColorInput::Value(
-      Color([255, 255, 255, 255]),
-    ))],
+    [StyleDeclaration::background_color(ColorInput::from(Color(
+      [255, 255, 255, 255],
+    )))],
   );
   let bitmap = rasterize(node, &context());
   let dark = bitmap
@@ -135,22 +135,22 @@ fn text_renders_visible_glyphs() {
 fn underline_decoration_renders() {
   let text = Node::text("Hello".to_string()).with_style(
     Style::default()
-      .with(StyleDeclaration::color(ColorInput::Value(Color([
+      .with(StyleDeclaration::color(ColorInput::from(Color([
         0, 0, 0, 255,
       ]))))
       .with(StyleDeclaration::font_size(FontSize::Length(Px(48.0))))
       .text_decoration(
         TextDecoration::builder()
           .line(TextDecorationLines::UNDERLINE)
-          .color(ColorInput::Value(Color([255, 0, 0, 255])))
+          .color(ColorInput::from(Color([255, 0, 0, 255])))
           .build(),
       ),
   );
   let node = full_container(
     [text],
-    [StyleDeclaration::background_color(ColorInput::Value(
-      Color([255, 255, 255, 255]),
-    ))],
+    [StyleDeclaration::background_color(ColorInput::from(Color(
+      [255, 255, 255, 255],
+    )))],
   );
   let bitmap = rasterize(node, &context());
   let red = bitmap

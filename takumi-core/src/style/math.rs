@@ -19,6 +19,18 @@ pub(crate) fn lerp(lhs: f32, rhs: f32, progress: f32) -> f32 {
   lhs + (rhs - lhs) * progress
 }
 
+/// Blink's `InterpolableNumber::Interpolate`, which weighs each endpoint whole, so endpoints whose
+/// difference overflows still blend.
+pub(crate) fn interpolate_number(from: f64, to: f64, progress: f64) -> f64 {
+  if progress == 0.0 || from == to {
+    from
+  } else if progress == 1.0 {
+    to
+  } else {
+    from * (1.0 - progress) + to * progress
+  }
+}
+
 fn gcd(mut lhs: usize, mut rhs: usize) -> usize {
   while rhs != 0 {
     let remainder = lhs % rhs;

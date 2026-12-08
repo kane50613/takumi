@@ -125,12 +125,11 @@ impl RenderNode {
       .as_deref()
       .is_some_and(|images| images.iter().any(BackgroundImage::paints));
 
-    style
+    !style
       .background_data
       .background_color
       .resolve(self.context.current_color)
-      .0[3]
-      != 0
+      .is_fully_transparent()
       || has_background_image
       || BorderProperties::from_context(&self.context, Size::ZERO, self.border_px())
         .has_visible_sides()

@@ -98,7 +98,7 @@ impl ShapeResult {
   pub(crate) fn create_for_tabulation_characters(
     font: &Font,
     direction: TextDirection,
-    tab_size: TabSize,
+    tab_size: &TabSize,
     sizing: &SizingContext,
     position: f32,
     start_index: u32,

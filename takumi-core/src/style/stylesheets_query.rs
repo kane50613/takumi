@@ -87,10 +87,19 @@ impl ComputedStyle {
     let unrendered = |style: BorderStyle, width: LineWidth| !style.is_rendered() && width != none;
     let box_data = &self.box_data;
 
-    if unrendered(box_data.border_top_style, box_data.border_top_width)
-      || unrendered(box_data.border_right_style, box_data.border_right_width)
-      || unrendered(box_data.border_bottom_style, box_data.border_bottom_width)
-      || unrendered(box_data.border_left_style, box_data.border_left_width)
+    if unrendered(box_data.border_top_style, box_data.border_top_width.clone())
+      || unrendered(
+        box_data.border_right_style,
+        box_data.border_right_width.clone(),
+      )
+      || unrendered(
+        box_data.border_bottom_style,
+        box_data.border_bottom_width.clone(),
+      )
+      || unrendered(
+        box_data.border_left_style,
+        box_data.border_left_width.clone(),
+      )
     {
       let box_data = self.box_data_mut();
 
@@ -107,7 +116,7 @@ impl ComputedStyle {
         (box_data.border_left_style, &mut box_data.border_left_width),
       ] {
         if !style.is_rendered() {
-          *width = none;
+          *width = none.clone();
         }
       }
     }
@@ -342,7 +351,7 @@ impl ComputedStyle {
       .unwrap_or(height);
     if let Some(path) = &self.misc3_data.offset_path
       && let Some((point, tangent)) = path.sample(
-        self.misc3_data.offset_distance,
+        self.misc3_data.offset_distance.clone(),
         &self.misc3_data.offset_position,
         sizing,
         CoreSize {
@@ -454,7 +463,7 @@ impl ComputedStyle {
     &self,
     sizing: &SizingContext,
   ) -> SizedTextDecorationThickness {
-    match self.misc3_data.text_decoration_thickness {
+    match &self.misc3_data.text_decoration_thickness {
       TextDecorationThickness::Length(Length::Auto) => SizedTextDecorationThickness::Auto,
       TextDecorationThickness::FromFont => SizedTextDecorationThickness::FromFont,
       TextDecorationThickness::Length(thickness) => {
