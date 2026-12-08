@@ -330,7 +330,10 @@ impl SyntaxComponent {
 fn is_keyword(source: &str) -> bool {
   let mut input = Parser::new(source);
 
-  input.expect_ident().is_ok() && input.is_exhausted() && !is_reserved_custom_ident(source)
+  input
+    .expect_ident()
+    .is_ok_and(|ident| !is_reserved_custom_ident(ident))
+    && input.is_exhausted()
 }
 
 impl DataType {
@@ -754,6 +757,7 @@ mod tests {
     assert_eq!(compute("<custom-ident>", "revert-rule"), None);
     assert!("revert".parse::<PropertySyntax>().is_err());
     assert!("REVERT-LAYER | <length>".parse::<PropertySyntax>().is_err());
+    assert!(r"\69 nherit | <length>".parse::<PropertySyntax>().is_err());
   }
 
   /// Math with absolute lengths computes without the element, and a gradient stop in `em` does

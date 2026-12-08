@@ -3,8 +3,13 @@ packages:
   takumi-core: patch
 ---
 
-# Accept `default` as a CSS cascade layer name, and reserve `revert-rule` wherever names are
+# Accept `default` as a CSS cascade layer name, and reserve `revert-rule` in counter names, unquoted family names, and `color-scheme`
 
 Rules in `@layer default` now take part in the cascade, as do layer order statements such as `@layer reset, default;`, nested names such as `theme.default`, and structured CSS layer entries.
 
-Counter names, `@font-face` family names, and `color-scheme` keywords now reject `revert-rule` like the other CSS-wide keywords.
+Counter names, unquoted `@font-face` family names, and `color-scheme` keywords now reject `revert-rule` like the other CSS-wide keywords. Quote a family named `revert-rule` to keep it:
+
+```diff
+- @font-face { font-family: revert-rule; src: url(font.woff2); }
++ @font-face { font-family: "revert-rule"; src: url(font.woff2); }
+```
