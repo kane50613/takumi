@@ -222,7 +222,7 @@ fn merge_named_grid_lines_with_parent(
     );
 
     if let Some(existing) = subgrid_map.get(name) {
-      merged_list.append(existing);
+      merged_list.merge_sorted(existing);
     }
     if !merged_list.is_empty() {
       subgrid_map.insert(name.clone(), merged_list);
@@ -298,7 +298,7 @@ fn expand_auto_repeat_tracks_from_parent(
       }
     }
     if let Some(existing) = subgrid_map.get(name) {
-      merged_list.append(existing);
+      merged_list.merge_sorted(existing);
     }
     if !merged_list.is_empty() {
       subgrid_map.insert(name.clone(), merged_list);

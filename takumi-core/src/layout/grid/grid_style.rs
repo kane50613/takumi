@@ -548,6 +548,16 @@ impl LinePositions {
   pub(crate) fn append(&mut self, other: &Self) {
     self.0.extend_from_slice(&other.0);
   }
+
+  /// Adds `existing`'s lines and orders every run from its lowest line up, so the lowest line is
+  /// stored first, as Blink's merge of a colliding name sorts it.
+  pub(crate) fn merge_sorted(&mut self, existing: &Self) {
+    self.append(existing);
+    for run in &mut self.0 {
+      run.descending = false;
+    }
+    self.0.sort_by_key(|run| run.low);
+  }
 }
 
 impl FromIterator<usize> for LinePositions {
@@ -955,7 +965,8 @@ mod tests {
   }
 
   /// `10px repeat(2, [a] 10px) 10px` names lines 1 and 2. An opposite-direction subgrid over all
-  /// four tracks stores them as 3 then 2, and Blink resolves the first stored line, 3.
+  /// four tracks stores them as 3 then 2, and Blink resolves the first stored line, 3. A colliding
+  /// subgrid name sorts the merge, so the lowest line comes first.
   #[test]
   fn a_reversed_merge_keeps_blinks_order() {
     let parent: LinePositions = [1, 2].into_iter().collect();
@@ -964,9 +975,9 @@ mod tests {
     assert_eq!(merged.iter().collect::<Vec<_>>(), [3, 2]);
     assert_eq!(merged.first(), 3);
 
-    merged.append(&[0].into_iter().collect());
-    assert_eq!(merged.iter().collect::<Vec<_>>(), [3, 2, 0]);
-    assert_eq!(merged.first(), 3);
+    merged.merge_sorted(&[0].into_iter().collect());
+    assert_eq!(merged.iter().collect::<Vec<_>>(), [0, 2, 3]);
+    assert_eq!(merged.first(), 0);
     assert!(merged.contains(2) && merged.contains(0) && !merged.contains(1));
   }
 
