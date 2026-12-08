@@ -264,6 +264,7 @@ opt-level = "s"
 [profile.release.package.takumi-pdf]
 opt-level = "s"
 [profile.release.package.takumi-pdf-wasm]
+strip = "debuginfo"
 opt-level = "z"
 [profile.release.package.takumi-paint-wasm]
 opt-level = "z"

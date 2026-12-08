@@ -880,6 +880,20 @@ jobs:
           WASM_NAMES_OUT: pkg/takumi_wasm_names.wasm
         run: bun run build
 
+      - name: Attribute wasm size to crates
+        working-directory: takumi-wasm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: bun ../scripts/wasm-attribution.mts pkg/takumi_wasm_names.wasm wasm-attribution pkg/takumi_wasm_sizes.csv
+
+      - name: Upload attribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-attribution
+          path: takumi-wasm/pkg/takumi_wasm_sizes.csv
+          if-no-files-found: error
+
       - name: Report wasm size
         working-directory: takumi-wasm
         env:
@@ -888,20 +902,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DELTA_BYTES: 20480
         run: ../.github/scripts/report-wasm-size.sh "takumi wasm" pkg/takumi_wasm_bg.wasm wasm-package
-
-      - name: Attribute wasm size to crates
-        working-directory: takumi-wasm
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_REF: ${{ github.base_ref }}
-        run: ../.github/scripts/attribute-wasm-size.py "takumi wasm" pkg/takumi_wasm_names.wasm wasm-attribution pkg/takumi_wasm_sizes.csv
-
-      - name: Upload attribution
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wasm-attribution
-          path: takumi-wasm/pkg/takumi_wasm_sizes.csv
-          if-no-files-found: error
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -970,6 +970,20 @@ jobs:
           WASM_NAMES_OUT: pkg/takumi_pdf_wasm_names.wasm
         run: bun run build
 
+      - name: Attribute wasm size to crates
+        working-directory: takumi-pdf-js
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: bun ../scripts/wasm-attribution.mts pkg/takumi_pdf_wasm_names.wasm pdf-attribution pkg/takumi_pdf_wasm_sizes.csv
+
+      - name: Upload attribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdf-attribution
+          path: takumi-pdf-js/pkg/takumi_pdf_wasm_sizes.csv
+          if-no-files-found: error
+
       # A Worker is capped at 3 MB gzip, and takumi-pdf has to leave room for
       # the code around it. The ceiling catches a step change, not drift; read
       # the reported numbers to see where the budget is going.
@@ -989,20 +1003,6 @@ jobs:
             echo "::error::gzipped wasm is $gz bytes, over the $CEILING_BYTES ceiling"
             exit 1
           fi
-
-      - name: Attribute wasm size to crates
-        working-directory: takumi-pdf-js
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_REF: ${{ github.base_ref }}
-        run: ../.github/scripts/attribute-wasm-size.py "takumi-pdf wasm" pkg/takumi_pdf_wasm_names.wasm pdf-attribution pkg/takumi_pdf_wasm_sizes.csv
-
-      - name: Upload attribution
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pdf-attribution
-          path: takumi-pdf-js/pkg/takumi_pdf_wasm_sizes.csv
-          if-no-files-found: error
 
       - name: Test takumi-pdf
         working-directory: takumi-pdf-js
