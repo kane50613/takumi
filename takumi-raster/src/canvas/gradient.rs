@@ -256,12 +256,13 @@ mod tests {
   use super::*;
   use crate::{
     Fonts,
-    blend::{blend_highp_pixel, composite_premultiplied_over},
+    blend::blend_highp_pixel,
     gradient::{
       GradientShape, GradientStop,
       tests::{BLUE, LIME, RED, row, stop, svg_gradient},
     },
     pixmap::Pixmap,
+    source_over::composite_premultiplied_over,
     style::{FromCssStr, SizingContext},
     viewport::Viewport,
   };

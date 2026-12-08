@@ -9,10 +9,11 @@ use takumi_core::{
 };
 
 use crate::{
-  blend::{clamp_01, scale_premultiplied_pixel, unit_pixel, unorm_to_byte},
+  blend::{clamp_01, unit_pixel, unorm_to_byte},
   canvas::{PaintSource, ResolvedSource},
   pipeline::map_point,
   pixmap::PixmapRef,
+  source_over::scale_premultiplied_pixel,
   style::{Affine, ImageScalingAlgorithm},
 };
 
