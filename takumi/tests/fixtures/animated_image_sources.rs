@@ -22,7 +22,7 @@ fn marker_frame(column: usize) -> AnimationFrame {
         column as f32 * MARKER_SIZE,
       )))
       .with(StyleDeclaration::background_color(ColorInput::Value(
-        Color(MARKER),
+        Color(MARKER).into(),
       ))),
   );
 
@@ -33,7 +33,7 @@ fn marker_frame(column: usize) -> AnimationFrame {
       .with(StyleDeclaration::height(Percentage(100.0)))
       .with(StyleDeclaration::align_items(AlignItems::Center))
       .with(StyleDeclaration::background_color(ColorInput::Value(
-        Color(BACKDROP),
+        Color(BACKDROP).into(),
       ))),
   );
 
@@ -105,7 +105,7 @@ fn frames(source: Vec<u8>) -> Vec<AnimationFrame> {
       .with(StyleDeclaration::justify_content(JustifyContent::Center))
       .with(StyleDeclaration::align_items(AlignItems::Center))
       .with(StyleDeclaration::background_color(ColorInput::Value(
-        Color(BACKDROP),
+        Color(BACKDROP).into(),
       ))),
   );
 

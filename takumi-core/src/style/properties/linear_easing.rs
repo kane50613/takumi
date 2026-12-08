@@ -11,7 +11,9 @@ use cssparser::{ParseError as CssParseError, Parser};
 use crate::style::{
   ParseResult, ToCss,
   interner::{self, Interner},
-  lerp, parse_comma_separated, parse_number_value, parse_percentage_value, significant,
+  lerp,
+  number::{DEFAULT_PRECISION, FixedPrecision},
+  parse_comma_separated, parse_number_value, parse_percentage_value,
 };
 
 /// A `linear()` curve, by its index among the interned curves.
@@ -170,10 +172,12 @@ fn write_points<W: Write>(points: &[Point], dest: &mut W) -> fmt::Result {
     if index > 0 {
       dest.write_str(", ")?;
     }
-    significant(point.output).to_css(dest)?;
-    dest.write_char(' ')?;
-    significant(point.input * 100.0).to_css(dest)?;
-    dest.write_char('%')?;
+    write!(
+      dest,
+      "{} {}%",
+      FixedPrecision::new(f64::from(point.output), DEFAULT_PRECISION),
+      FixedPrecision::new(f64::from(point.input * 100.0), DEFAULT_PRECISION)
+    )?;
   }
   Ok(())
 }

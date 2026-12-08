@@ -8,7 +8,7 @@ use std::{
 
 use cssparser::{Parser, Token};
 use takumi::prelude::{
-  Color, ColorInput, Fonts, FromCssStr, PageName, RenderNeeds, StyleSheet, Viewport,
+  AbsoluteColor, Color, ColorInput, Fonts, FromCssStr, PageName, RenderNeeds, StyleSheet, Viewport,
   page_rule::{PageContext, PageKind},
 };
 use takumi_pdf::{
@@ -304,7 +304,7 @@ fn parse_page_ranges(value: &str) -> Result<PageRanges, String> {
 /// Parses `--background` as a CSS color.
 fn parse_color(value: &str) -> Result<Color, String> {
   ColorInput::from_css_str(value)
-    .map(|color| color.resolve(Color::black()))
+    .map(|color| color.resolve(AbsoluteColor::BLACK).to_rgba8())
     .map_err(|_| format!("`{value}` is not a CSS color."))
 }
 

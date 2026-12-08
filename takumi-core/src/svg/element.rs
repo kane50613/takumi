@@ -178,6 +178,22 @@ impl SvgElementKind {
         "transform" if self.is_transformable() => Self::push_transform(&mut style, value),
         "gradientTransform" if self.is_gradient() => Self::push_transform(&mut style, value),
         "patternTransform" if self == Self::Pattern => Self::push_transform(&mut style, value),
+        // Blink's `SVGTextContentElement::CollectStyleForPresentationAttribute`, which an ancestor
+        // of the text passes down too.
+        "xml:space" => {
+          let white_space = if value == "preserve" { "pre" } else { "nowrap" };
+
+          if let Ok(declarations) = PropertyId::from_kebab_case("white-space")
+            .parse_css_input_declarations(
+              CssInput::Str(white_space.into()),
+              ParseMode::SvgAttribute,
+            )
+          {
+            for declaration in declarations {
+              style.push(declaration, false);
+            }
+          }
+        }
         "d" if self == Self::Path => {
           let (commands, _) = PathData::parse(value);
 

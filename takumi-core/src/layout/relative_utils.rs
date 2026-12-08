@@ -41,23 +41,23 @@ pub(crate) fn compute_relative_offset(
     return Point::ZERO;
   }
 
-  let inset = |length: Length, basis: Option<f32>| match (length, basis) {
+  let inset = |length: &Length, basis: Option<f32>| match (length, basis) {
     (Length::Auto, _) => None,
     (length, None) if length.has_percentage() => None,
     (length, basis) => Some(length.to_px(&node.context.sizing, basis.unwrap_or(0.0))),
   };
   let surround = &style.surround_data;
   let (left, right) = (
-    inset(surround.left, inline_size),
-    inset(surround.right, inline_size),
+    inset(&surround.left, inline_size),
+    inset(&surround.right, inline_size),
   );
   let x = match (left, right, direction) {
     (Some(left), _, Direction::Ltr) | (Some(left), None, Direction::Rtl) => left,
     (_, Some(right), _) => -right,
     (None, None, _) => 0.0,
   };
-  let y = inset(surround.top, block_size)
-    .or_else(|| inset(surround.bottom, block_size).map(|bottom| -bottom))
+  let y = inset(&surround.top, block_size)
+    .or_else(|| inset(&surround.bottom, block_size).map(|bottom| -bottom))
     .unwrap_or(0.0);
 
   Point { x, y }

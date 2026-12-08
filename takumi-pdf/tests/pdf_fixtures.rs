@@ -137,7 +137,7 @@ fn run_pdf_fixture_with(
 fn text(content: &str, size: f32) -> Node {
   Node::text(content.to_string()).with_style(
     Style::default()
-      .with(StyleDeclaration::color(ColorInput::Value(Color([
+      .with(StyleDeclaration::color(ColorInput::from(Color([
         20, 20, 20, 255,
       ]))))
       .with(StyleDeclaration::font_size(FontSize::Length(Px(size)))),
@@ -163,9 +163,9 @@ fn text_basic() {
             .with(StyleDeclaration::display(Display::Flex))
             .with(StyleDeclaration::width(Percentage(100.0)))
             .with(StyleDeclaration::height(Percentage(100.0)))
-            .with(StyleDeclaration::background_color(ColorInput::Value(
-              Color([235, 244, 255, 255]),
-            ))),
+            .with(StyleDeclaration::background_color(ColorInput::from(Color(
+              [235, 244, 255, 255],
+            )))),
         ),
       )
       .viewport(Viewport::new((600, 300)))
@@ -1296,7 +1296,7 @@ fn paged_widow_orphan_control() {
     )
     .with_style(
       Style::default()
-        .with(StyleDeclaration::color(ColorInput::Value(Color([
+        .with(StyleDeclaration::color(ColorInput::from(Color([
           20, 20, 20, 255,
         ]))))
         .with(StyleDeclaration::font_size(FontSize::Length(Px(16.0))))
@@ -2368,6 +2368,33 @@ fn gradients() {
       .fonts(fonts)
       .build()
   });
+}
+
+/// A color hint curves its transition through the nine stops Blink puts in its place, and a hint on
+/// a stop makes a hard edge.
+#[test]
+fn gradient_color_hints() {
+  let pdf = run_pdf_fixture("gradient-color-hints", |fonts| {
+    let source = r##"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 20px; row-gap: 20px; background-color: #ffffff;">
+      <div style="flex: 1; background-image: linear-gradient(to right, black, 25%, white);"></div>
+      <div style="flex: 1; background-image: linear-gradient(to right, red, blue 50%, 50%, lime);"></div>
+    </div>"##;
+    let node = from_html(source, FromHtmlOptions::default()).expect("parse color hint fixture");
+
+    PdfOptions::builder()
+      .node(node)
+      .viewport(Viewport::new((440, 160)))
+      .fonts(fonts)
+      .build()
+  });
+  let haystack = inflated_text(&pdf);
+  let bound_counts: Vec<usize> = haystack
+    .split("/Bounds[")
+    .skip(1)
+    .map(|rest| rest[..rest.find(']').unwrap()].split_whitespace().count())
+    .collect();
+
+  assert_eq!(bound_counts, [9, 2]);
 }
 
 /// `mask-image` fades an element out through a soft mask rather than a

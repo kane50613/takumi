@@ -10,7 +10,7 @@ use super::{extract_arbitrary_value, is_ident};
 use crate::{
   style::{
     FromCssStr, Length, ToCss,
-    media_query::{ContainerQuery, MediaQueryList},
+    media_query::{ContainerQuery, MediaQueryList, is_media_length, viewport_width_matches},
     selector::{PseudoElement, SelectorImpl, TakumiSelectorParser},
   },
   viewport::Viewport,
@@ -42,12 +42,9 @@ impl Breakpoint {
 
   fn with_width(value: &str, below: bool) -> Option<Self> {
     if let Some(arbitrary) = extract_arbitrary_value(value) {
-      let width = Length::from_css_str(&arbitrary).ok().filter(|width| {
-        matches!(
-          width,
-          Length::Rem(_) | Length::Em(_) | Length::Px(_) | Length::Vw(_)
-        )
-      })?;
+      let width = Length::from_css_str(&arbitrary)
+        .ok()
+        .filter(is_media_length)?;
 
       return Some(Breakpoint {
         width: Some(width),
@@ -76,27 +73,12 @@ impl Breakpoint {
     })
   }
 
-  /// Check if the breakpoint matches the viewport width.
+  /// Whether the media query the breakpoint compiles to matches the viewport.
   pub fn matches(&self, viewport: Viewport, overrides: &BreakpointOverrides) -> bool {
-    let Some(viewport_width) = viewport.size.width else {
-      return false;
-    };
-    let Some(width) = overrides.get(&*self.token).copied().or(self.width) else {
-      return false;
-    };
-
-    let breakpoint_width = match width {
-      Length::Rem(value) | Length::Em(value) => viewport.to_device(value * viewport.font_size),
-      Length::Px(value) => viewport.to_device(value),
-      Length::Vw(value) => (value / 100.0) * viewport_width as f32,
-      _ => return false,
-    };
-
-    if self.below {
-      return (viewport_width as f32) < breakpoint_width;
-    }
-
-    viewport_width as f32 >= breakpoint_width
+    overrides
+      .get(&*self.token)
+      .or(self.width.as_ref())
+      .is_some_and(|width| viewport_width_matches(viewport, width, self.below))
   }
 
   /// Where the breakpoint sorts among others: `max-*` first, then the rest, each by its built-in
@@ -106,6 +88,7 @@ impl Breakpoint {
     let at_least = !self.below;
     let width = self
       .width
+      .clone()
       .map(|width| width.to_css_string().into())
       .unwrap_or_default();
 

@@ -6,7 +6,7 @@ use takumi_core::{
   paint::SpreadMethod,
   path::{Path, Stroke},
 };
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
   Canvas, CanvasViewport, Result, SamplingOptions, SizedFontStyle, Style, checked_area, coverage,
@@ -18,7 +18,8 @@ use crate::{
     glyph::{ResolvedBitmapGlyph, ResolvedColorLayer, ResolvedGlyph, ResolvedOutlineGlyph},
     glyph_cache::GlyphCache,
   },
-  shader::{ImageFilter, ImageShader, Shader},
+  sampler::{ImageFilter, ImageShader},
+  shader::Shader,
   style::{Affine, BlendMode, Color, FillRule, PaintPhase, math::mul_div_255},
 };
 
@@ -61,7 +62,7 @@ impl GlyphBucket {
   /// Identifies the mask by everything that changes its pixels: outline, transform, and stroke.
   fn mask_key(self, glyph_signature: u64, stroke: Option<&Stroke>) -> u64 {
     let Affine { a, b, c, d, x, y } = self.mask_transform;
-    let mut hasher = Xxh3::new();
+    let mut hasher = Xxh3Default::new();
     hasher.update(&glyph_signature.to_le_bytes());
 
     for value in [a, b, c, d, x, y] {
@@ -360,6 +361,7 @@ pub(crate) fn bitmap_coverage(
   let shader = Shader::Image(ImageShader::new(
     pixels,
     level_to_device,
+    Some(outline.bounds()),
     SpreadMethod::Pad,
     ImageFilter::Linear,
     1.0,

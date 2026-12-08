@@ -3,11 +3,11 @@
 
 use std::{fmt, sync::Arc};
 
-use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier};
+use cssparser::{Parser, Token, serialize_identifier};
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, parse_nested_block,
-  unexpected_token,
+  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
+  parse_nested_block, unexpected_token,
 };
 
 /// One counter an element changes, and the integer it changes the counter by or to.
@@ -133,12 +133,11 @@ fn name_of<'i, T: FromCss<'i>>(token: &Token<'i>) -> ParseResult<'i, Arc<str>> {
     return Err(unexpected_token!(T, token));
   };
 
-  match_ignore_ascii_case! { ident,
-    "none" | "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default" => {
-      Err(unexpected_token!(T, token))
-    },
-    _ => Ok(ident.as_ref().into()),
+  if ident.eq_ignore_ascii_case("none") || is_reserved_custom_ident(ident) {
+    return Err(unexpected_token!(T, token));
   }
+
+  Ok(ident.as_ref().into())
 }
 
 #[cfg(test)]

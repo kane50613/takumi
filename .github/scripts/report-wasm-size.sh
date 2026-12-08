@@ -1,6 +1,7 @@
 #!/bin/sh
 # Appends the raw, gzip, and brotli sizes of a wasm build to the job summary, with the change from
 # the same artifact of the PR base branch's latest successful run.
+# Fails when the raw size grows by more than MAX_DELTA_BYTES, unless the PR has the size-justified label.
 # Usage: report-wasm-size.sh <label> <wasm path> <artifact name>
 set -eu
 
@@ -14,15 +15,23 @@ br=$(brotli -q 11 -c "$wasm" | wc -c)
 base_raw=""
 base_gz=""
 base_br=""
+missing=""
 
 if [ -n "${BASE_REF:-}" ]; then
   base="$RUNNER_TEMP/base-$artifact"
-  run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$BASE_REF" --status success -L 1 --json databaseId -q '.[0].databaseId' || true)
+  run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$BASE_REF" --status success -L 1 --json databaseId -q '.[0].databaseId') || {
+    echo "::error::$label could not look up the latest successful $BASE_REF run, so the size gate could not run."
+    exit 1
+  }
 
-  if [ -n "$run" ] && gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$wasm" ]; then
+  if [ -z "$run" ]; then
+    echo "::warning::$label has no successful $BASE_REF run to compare with, so the size gate was not applied"
+  elif gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$wasm" ]; then
     base_raw=$(wc -c < "$base/$wasm")
     base_gz=$(gzip -9 -c "$base/$wasm" | wc -c)
     base_br=$(brotli -q 11 -c "$base/$wasm" | wc -c)
+  else
+    missing=1
   fi
 fi
 
@@ -39,3 +48,18 @@ fi
     return sprintf("%+d (%+.2f%%)", now - before, 100 * (now - before) / before)
   }'
 } >> "$GITHUB_STEP_SUMMARY"
+
+if [ -n "$base_raw" ] && [ -n "${MAX_DELTA_BYTES:-}" ] && [ $((raw - base_raw)) -gt "$MAX_DELTA_BYTES" ]; then
+  # Read live so adding the label and re-running the job is enough.
+  if gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --json labels -q '.labels[].name' | grep -qx size-justified; then
+    echo "::notice::$label grew by $((raw - base_raw)) bytes, allowed by the size-justified label"
+  else
+    echo "::error::$label grew by $((raw - base_raw)) bytes, over the $MAX_DELTA_BYTES limit. Shrink it or add the size-justified label."
+    exit 1
+  fi
+fi
+
+if [ -n "$missing" ]; then
+  echo "::error::$label has a base run but its $artifact artifact could not be read, so the size gate could not run."
+  exit 1
+fi

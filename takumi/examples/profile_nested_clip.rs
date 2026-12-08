@@ -13,7 +13,7 @@ fn nested_clip_masks_fixture() -> Node {
         .height(100.0.percent())
         .border_radius(BorderRadius::from_css_str(radius).unwrap())
         .overflow(SpacePair::from_single(Overflow::Clip))
-        .background_color(ColorInput::Value(Color([200, 30, 30, 255]))),
+        .background_color(ColorInput::from(Color([200, 30, 30, 255]))),
     )
   };
 
@@ -26,7 +26,7 @@ fn nested_clip_masks_fixture() -> Node {
         .height(95.0.percent())
         .border_radius(BorderRadius::from_css_str(radius).unwrap())
         .overflow(SpacePair::from_single(Overflow::Clip))
-        .background_color(ColorInput::Value(Color([30, 30, 200, 255]))),
+        .background_color(ColorInput::from(Color([30, 30, 200, 255]))),
     );
   }
 
@@ -37,7 +37,7 @@ fn nested_clip_masks_fixture() -> Node {
       .height(100.0.percent())
       .align_items(AlignItems::Center)
       .justify_content(JustifyContent::Center)
-      .background_color(ColorInput::Value(Color::white())),
+      .background_color(ColorInput::from(Color::white())),
   )
 }
 

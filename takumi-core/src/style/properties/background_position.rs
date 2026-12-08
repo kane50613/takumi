@@ -5,8 +5,8 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use crate::{
   context::RenderContext,
   style::{
-    Animatable, Color, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
-    ParseResult, SizingContext, SpacePair, ToCss, calc::CalcTerms, parse_comma_list,
+    AbsoluteColor, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed, MathExpr,
+    ParseMode, ParseResult, SizingContext, SpacePair, ToCss, parse_comma_list,
     tw::TailwindPropertyParser, unexpected_token,
   },
 };
@@ -34,7 +34,7 @@ pub enum PositionKeywordY {
 }
 
 /// A single `background-position` component for an axis.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PositionComponent {
   /// A horizontal keyword.
   KeywordX(PositionKeywordX),
@@ -69,11 +69,11 @@ impl Animatable for PositionComponent {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = PositionComponent::Length(Length::interpolated(
-      &Length::from(*from),
-      &Length::from(*to),
+      &Length::from(from.clone()),
+      &Length::from(to.clone()),
       progress,
       sizing,
       current_color,
@@ -106,7 +106,7 @@ impl From<PositionComponent> for Length {
 }
 
 /// Parsed position value for one layer-like CSS property.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PositionValue(pub SpacePair<PositionComponent>);
 
 impl MakeComputed for PositionValue {
@@ -126,7 +126,7 @@ impl Animatable for PositionValue {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     self
       .0
@@ -149,10 +149,10 @@ impl PositionValue {
   }
 
   /// Resolves the position to a pixel point within the border box.
-  pub(crate) fn to_point(self, sizing: &SizingContext, width: f32, height: f32) -> (f32, f32) {
+  pub(crate) fn to_point(&self, sizing: &SizingContext, width: f32, height: f32) -> (f32, f32) {
     (
-      Length::from(self.0.x).to_px(sizing, width),
-      Length::from(self.0.y).to_px(sizing, height),
+      Length::from(self.0.x.clone()).to_px(sizing, width),
+      Length::from(self.0.y.clone()).to_px(sizing, height),
     )
   }
 }
@@ -262,9 +262,15 @@ impl PositionValue {
     let third = first
       .keyword()
       .filter(|_| second.keyword().is_some() != next_is_ident(input))
-      .filter(|_| !second.keyword().unwrap_or(first).is_center())
+      .filter(|_| {
+        !second
+          .keyword()
+          .unwrap_or_else(|| first.clone())
+          .is_center()
+      })
       .and_then(|_| input.try_parse(|input| edges.component(input, mode)).ok());
     let fourth = third
+      .as_ref()
       .and_then(PositionComponent::keyword)
       .filter(|keyword| !keyword.is_center() && !next_is_ident(input))
       .and_then(|_| input.try_parse(|input| edges.component(input, mode)).ok());
@@ -328,7 +334,7 @@ impl PositionValue {
         Some(Some(PositionComponent::Length(Length::Auto))) => return None,
         Some(Some(PositionComponent::Length(offset))) => {
           index += 1;
-          Some(*offset)
+          Some(offset.clone())
         }
         _ => None,
       };
@@ -346,12 +352,12 @@ impl PositionValue {
           | PositionComponent::KeywordY(PositionKeywordY::Top)
       );
       let component = match offset {
-        None => *keyword,
+        None => keyword.clone(),
         Some(offset) if near => PositionComponent::Length(offset),
         Some(Length::Percentage(percent)) => {
           PositionComponent::Length(Length::Percentage(100.0 - percent))
         }
-        Some(offset) => PositionComponent::Length(Length::Calc(CalcTerms::from_far_edge(offset)?)),
+        Some(offset) => PositionComponent::Length(MathExpr::from_far_edge(offset)?),
       };
 
       if keyword.is_horizontal_side() {
@@ -423,11 +429,11 @@ impl<'i> FromCss<'i> for PositionValue {
 
 impl PositionComponent {
   /// The component when it is a keyword.
-  fn keyword(self) -> Option<Self> {
-    (!matches!(self, Self::Length(_))).then_some(self)
+  fn keyword(&self) -> Option<Self> {
+    (!matches!(self, Self::Length(_))).then(|| self.clone())
   }
 
-  fn is_center(self) -> bool {
+  fn is_center(&self) -> bool {
     matches!(
       self,
       Self::KeywordX(PositionKeywordX::Center) | Self::KeywordY(PositionKeywordY::Center)
@@ -435,13 +441,25 @@ impl PositionComponent {
   }
 
   /// Whether the component is `left` or `right`.
-  fn is_horizontal_side(self) -> bool {
-    matches!(self, Self::KeywordX(keyword) if keyword != PositionKeywordX::Center)
+  fn is_horizontal_side(&self) -> bool {
+    matches!(self, Self::KeywordX(keyword) if *keyword != PositionKeywordX::Center)
   }
 
   /// Whether the component is `top` or `bottom`.
-  fn is_vertical_side(self) -> bool {
-    matches!(self, Self::KeywordY(keyword) if keyword != PositionKeywordY::Center)
+  fn is_vertical_side(&self) -> bool {
+    matches!(self, Self::KeywordY(keyword) if *keyword != PositionKeywordY::Center)
+  }
+}
+
+impl PositionComponent {
+  /// The component with a math function that may resolve against a negative basis.
+  fn allowing_negative_percentage_reference(self) -> Self {
+    match self {
+      Self::Length(Length::Math(expr)) => {
+        Self::Length(Length::Math(expr.allowing_negative_percentage_reference()))
+      }
+      component => component,
+    }
   }
 }
 
@@ -476,8 +494,14 @@ pub type PositionValues = Box<[PositionValue]>;
 
 impl<'i> FromCss<'i> for PositionValues {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+    // Blink's `ConsumeBackgroundPosition` lets a math function resolve against a negative basis.
     parse_comma_list(input, |input| {
-      PositionValue::parse(input, PositionSyntax::Background, mode)
+      let SpacePair { x, y } = PositionValue::parse(input, PositionSyntax::Background, mode)?.0;
+
+      Ok(PositionValue(SpacePair::from_pair(
+        x.allowing_negative_percentage_reference(),
+        y.allowing_negative_percentage_reference(),
+      )))
     })
   }
 

@@ -440,9 +440,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     // Auto margins in the cross axis align to the start.
     if !is_out_of_flow {
       let (start, end) = if self.is_horizontal_flow {
-        (child_style.margin.top, child_style.margin.bottom)
+        (&child_style.margin.top, &child_style.margin.bottom)
       } else {
-        (child_style.margin.left, child_style.margin.right)
+        (&child_style.margin.left, &child_style.margin.right)
       };
 
       if start.is_auto() || end.is_auto() {
@@ -611,9 +611,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     }
 
     let (overflow, min) = if self.is_horizontal_flow {
-      (child_style.overflow.x, child_style.min_size.width)
+      (child_style.overflow.x, &child_style.min_size.width)
     } else {
-      (child_style.overflow.y, child_style.min_size.height)
+      (child_style.overflow.y, &child_style.min_size.height)
     };
 
     overflow.is_clip_or_visible() && min.is_auto()
@@ -889,6 +889,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       let physical_child_margins = {
         let margins = child_style
           .margin
+          .as_ref()
           .map(|margin| margin.resolve_or_zero(flex_basis_space.percentage_resolution_inline_size));
 
         BoxStrut {
@@ -924,7 +925,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       // Blink's `resolve_main_length`: a main-axis length, a content-based one marking the flex
       // basis indefinite.
       let mut resolve_main_length =
-        |algorithm: &mut Self, length: LayoutLength, auto_length: Option<LayoutLength>| {
+        |algorithm: &mut Self, length: &LayoutLength, auto_length: Option<&LayoutLength>| {
           if is_main_axis_inline_axis {
             let tree = &mut *algorithm.tree;
             let mut min_max = |size_type| {
@@ -968,9 +969,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         };
 
       let specified_length_in_main_axis = if self.is_horizontal_flow {
-        child_style.size.width
+        &child_style.size.width
       } else {
-        child_style.size.height
+        &child_style.size.height
       };
 
       // An `auto` flex basis takes the main size, an `auto` one of which is its max-content size,
@@ -988,7 +989,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
           LayoutLength::MaxContent
         };
         let mut size =
-          resolve_main_length(self, specified_length_in_main_axis, Some(auto_size_length));
+          resolve_main_length(self, specified_length_in_main_axis, Some(&auto_size_length));
 
         if child_style.box_sizing == BoxSizing::ContentBox {
           size -= main_axis_border_padding;
@@ -997,8 +998,11 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       } else {
         None
       };
-      let base_border_size =
-        resolve_main_length(self, child_style.flex_basis, auto_flex_basis_length);
+      let base_border_size = resolve_main_length(
+        self,
+        &child_style.flex_basis,
+        auto_flex_basis_length.as_ref(),
+      );
       let base_content_size = base_border_size - main_axis_border_padding;
 
       let mut auto_min_length = None;
@@ -1098,7 +1102,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         let tree = &mut *self.tree;
 
         resolver.min_max_inline_sizes(
-          auto_min_length,
+          auto_min_length.as_ref(),
           &mut |size_type| tree.min_max_sizes(child, &child_space, size_type),
           false,
           FitContentMode::Normal,
@@ -1106,7 +1110,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
         )
       } else {
         resolver.min_max_block_sizes(
-          auto_min_length,
+          auto_min_length.as_ref(),
           &mut |size_type| {
             self.child_block_size(
               child,

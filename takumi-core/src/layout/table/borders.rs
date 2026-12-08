@@ -14,7 +14,7 @@ use crate::{
     tree::RenderNode,
   },
   layout_unit::{BoxStrut, LayoutUnit},
-  style::{BorderCollapse, BorderStyle, Color, Direction},
+  style::{AbsoluteColor, BorderCollapse, BorderStyle, Direction},
 };
 
 /// A physical side of the box a border came from, Blink's `TableBorders::EdgeSide`.
@@ -55,7 +55,7 @@ enum EdgeSource {
 pub(crate) struct BorderSource {
   pub(crate) widths: [LayoutUnit; 4],
   pub(crate) styles: [BorderStyle; 4],
-  pub(crate) colors: [Color; 4],
+  pub(crate) colors: [AbsoluteColor; 4],
 }
 
 impl BorderSource {
@@ -71,10 +71,10 @@ impl BorderSource {
       box_data.border_left_style,
     ];
     let widths = [
-      box_data.border_top_width,
-      box_data.border_right_width,
-      box_data.border_bottom_width,
-      box_data.border_left_width,
+      box_data.border_top_width.clone(),
+      box_data.border_right_width.clone(),
+      box_data.border_bottom_width.clone(),
+      box_data.border_left_width.clone(),
     ];
 
     Self {
@@ -385,13 +385,16 @@ impl TableBorders {
   }
 
   /// Blink's `TableBorders::BorderColor` of the edge at `index`.
-  pub(crate) fn border_color(&self, index: usize) -> Color {
-    self.edges.get(index).map_or(Color::transparent(), |edge| {
-      match (self.source(*edge), edge.side.index()) {
-        (Some(source), Some(side)) => source.colors[side],
-        _ => Color::transparent(),
-      }
-    })
+  pub(crate) fn border_color(&self, index: usize) -> AbsoluteColor {
+    self
+      .edges
+      .get(index)
+      .map_or(AbsoluteColor::TRANSPARENT, |edge| {
+        match (self.source(*edge), edge.side.index()) {
+          (Some(source), Some(side)) => source.colors[side],
+          _ => AbsoluteColor::TRANSPARENT,
+        }
+      })
   }
 
   /// Blink's `TableBorders::CanPaint`.

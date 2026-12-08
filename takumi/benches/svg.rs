@@ -52,8 +52,8 @@ fn full(decls: impl IntoIterator<Item = StyleDeclaration>) -> Style {
 
 fn paragraph_fixture() -> Node {
   Node::text(PARAGRAPH.to_string()).with_style(full([
-    StyleDeclaration::background_color(ColorInput::Value(Color([240, 240, 240, 255]))),
-    StyleDeclaration::color(ColorInput::Value(Color([20, 20, 20, 255]))),
+    StyleDeclaration::background_color(ColorInput::from(Color([240, 240, 240, 255]))),
+    StyleDeclaration::color(ColorInput::from(Color([20, 20, 20, 255]))),
     StyleDeclaration::font_size(Px(40.0).into()),
   ]))
 }
@@ -61,7 +61,7 @@ fn paragraph_fixture() -> Node {
 fn cjk_fixture() -> Node {
   Node::text(CJK.to_string()).with_style(
     full([
-      StyleDeclaration::background_color(ColorInput::Value(Color([240, 240, 240, 255]))),
+      StyleDeclaration::background_color(ColorInput::from(Color([240, 240, 240, 255]))),
       StyleDeclaration::font_size(Px(64.0).into()),
     ])
     .padding(Sides::from(Px(24.0))),
@@ -75,7 +75,7 @@ fn shape_border_fixture() -> Node {
         .display(Display::Flex)
         .width(160.0.px())
         .height(120.0.px())
-        .background_color(ColorInput::Value(Color([
+        .background_color(ColorInput::from(Color([
           (i * 9) as u8,
           (255 - i * 9) as u8,
           128,
@@ -90,15 +90,15 @@ fn shape_border_fixture() -> Node {
         .border_right_style(BorderStyle::Solid)
         .border_bottom_style(BorderStyle::Solid)
         .border_left_style(BorderStyle::Solid)
-        .border_top_color(ColorInput::Value(Color([30, 30, 30, 255])))
-        .border_right_color(ColorInput::Value(Color([30, 30, 30, 255])))
-        .border_bottom_color(ColorInput::Value(Color([30, 30, 30, 255])))
-        .border_left_color(ColorInput::Value(Color([30, 30, 30, 255]))),
+        .border_top_color(ColorInput::from(Color([30, 30, 30, 255])))
+        .border_right_color(ColorInput::from(Color([30, 30, 30, 255])))
+        .border_bottom_color(ColorInput::from(Color([30, 30, 30, 255])))
+        .border_left_color(ColorInput::from(Color([30, 30, 30, 255]))),
     )
   });
 
   Node::container(cells.collect::<Vec<_>>()).with_style(full([
-    StyleDeclaration::background_color(ColorInput::Value(Color([250, 250, 250, 255]))),
+    StyleDeclaration::background_color(ColorInput::from(Color([250, 250, 250, 255]))),
     StyleDeclaration::flex_wrap(FlexWrap::Wrap),
     StyleDeclaration::column_gap(Px(16.0).into()),
     StyleDeclaration::row_gap(Px(16.0).into()),
