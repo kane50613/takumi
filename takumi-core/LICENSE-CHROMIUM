@@ -246,9 +246,12 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    src/fonts/font_selection_types.rs and src/fonts/font_face_cache.rs, from
    third_party/blink/renderer/platform/fonts/opentype/font_format_check.cc,
    third_party/blink/renderer/platform/fonts/font_selection_types_test.cc, and
-   third_party/blink/renderer/core/css/font_face_cache_test.cc.
+   third_party/blink/renderer/core/css/font_face_cache_test.cc;
+   and the color space conversions in src/style/properties/color_mix.rs, from
+   ui/gfx/color_conversions.cc, and `TransferFunction::eval_exact` and
+   `TransferFunction::invert_exact` in src/skcms.rs, from skia/ext/skcms_ext.cc.
 
-Copyright 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2023, 2024, 2025 The Chromium Authors
+Copyright 2012, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2023, 2024, 2025 The Chromium Authors
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are

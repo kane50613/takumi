@@ -3,7 +3,10 @@
 
 use std::{array, cell::RefCell};
 
-use takumi_core::{geometry::Point, paint::SpreadMethod};
+use takumi_core::{
+  geometry::{Point, Rect},
+  paint::SpreadMethod,
+};
 
 use crate::{
   blend::{clamp_01, scale_premultiplied_pixel, unit_pixel, unorm_to_byte},
@@ -13,13 +16,43 @@ use crate::{
   style::{Affine, ImageScalingAlgorithm},
 };
 
-/// One axis of Skia's lowp `bilerp_clamp_8888`: the two texels around a sample point, clamped to
-/// the image, and the point's offset between them in Q15, so every sampler matches byte for byte.
-/// Past the 16-bit range lowp quantizes into, it is one axis of the highp `bilerp_clamp_large`.
-/// Approximate there: Skia picks highp for a whole draw whose image-space bounds leave that range,
-/// where this picks it for each sample point outside it.
+/// Which of Skia's stages a draw samples a clamped image bilinearly with, picked once per draw.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Bilerp {
+  /// `bilerp_clamp_8888`, in 16.16 fixed point on the 8-bit pipeline.
+  Lowp,
+  /// `bilerp_clamp_8888_force_highp`, which weighs the taps in floats as `bilerp_clamp_large`.
+  Highp,
+}
+
+impl Bilerp {
+  /// `SkImageShader::appendStages`' pick: highp when the draw's device `bounds`, mapped into the
+  /// image by `device_to_image`, leave the 16-bit range lowp quantizes into. Empty bounds skip
+  /// the check, as Skia's do.
+  /// <https://skia.googlesource.com/skia/+/refs/heads/main/src/shaders/SkImageShader.cpp>
+  pub(crate) fn for_draw(bounds: Option<Rect<f32>>, device_to_image: Affine) -> Self {
+    let Some(bounds) = bounds else {
+      return Self::Lowp;
+    };
+    let in_range = |value: f32| (f32::from(i16::MIN)..=f32::from(i16::MAX)).contains(&value);
+
+    match bounds.transformed(device_to_image) {
+      Some(image)
+        if [image.left, image.top, image.right, image.bottom]
+          .into_iter()
+          .all(in_range) =>
+      {
+        Self::Lowp
+      }
+      _ => Self::Highp,
+    }
+  }
+}
+
+/// One axis of Skia's lowp `bilerp_clamp_8888`, or of the highp `bilerp_clamp_large` under
+/// [`Bilerp::Highp`]: the two texels around a sample point, clamped to the image, and the point's
+/// offset between them in Q15, so every sampler matches byte for byte.
 /// <https://skia.googlesource.com/skia/+/refs/heads/main/src/opts/SkRasterPipeline_opts.h>
-/// <https://skia.googlesource.com/skia/+/refs/heads/main/src/shaders/SkImageShader.cpp>
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct BilinearAxis {
   floor: usize,
@@ -28,7 +61,7 @@ pub(crate) struct BilinearAxis {
   offset: i16,
   /// The offset in floats, `fract(coordinate + 0.5)`, which `bilerp_clamp_large` weights by.
   fraction: f32,
-  /// Whether the sample point lies within the 16-bit range lowp quantizes into.
+  /// Whether the draw samples on the lowp pipeline.
   lowp: bool,
 }
 
@@ -42,7 +75,8 @@ pub(crate) struct BilinearRow<'p> {
 
 /// Bilinear magnification one row at a time, each source row lerped across once, matching
 /// [`BilinearAxis::mix`].
-pub(crate) struct BilinearColumns {
+pub(crate) struct BilinearColumns<'a> {
+  source: PixmapRef<'a>,
   columns: Vec<BilinearAxis>,
   lerped: RefCell<LerpedRows>,
 }
@@ -52,18 +86,20 @@ pub(crate) struct BilinearColumns {
 #[derive(Default)]
 struct LerpedRows([(Option<usize>, Vec<[u16; 4]>); 2]);
 
-impl BilinearColumns {
-  pub(crate) fn new(columns: Vec<BilinearAxis>) -> Self {
+impl<'a> BilinearColumns<'a> {
+  /// `columns` of `source`, each built under the same [`Bilerp`] as the rows `fill` takes.
+  pub(crate) fn new(source: PixmapRef<'a>, columns: Vec<BilinearAxis>) -> Self {
     Self {
+      source,
       columns,
       lerped: RefCell::default(),
     }
   }
 
   /// [`BilinearAxis::mix`] of each column at source rows `row` into `out`.
-  pub(crate) fn fill(&self, source: PixmapRef<'_>, row: BilinearAxis, out: &mut [[u8; 4]]) {
-    if !(row.lowp && self.columns.iter().all(|column| column.lowp)) {
-      let rows = row.rows(source);
+  pub(crate) fn fill(&self, row: BilinearAxis, out: &mut [[u8; 4]]) {
+    if !row.lowp {
+      let rows = row.rows(self.source);
 
       for (out, column) in out.iter_mut().zip(&self.columns) {
         *out = column.mix(rows);
@@ -72,8 +108,8 @@ impl BilinearColumns {
     }
 
     let mut lerped = self.lerped.borrow_mut();
-    let top = lerped.slot(source, &self.columns, row.floor, row.ceil);
-    let bottom = lerped.slot(source, &self.columns, row.ceil, row.floor);
+    let top = lerped.slot(self.source, &self.columns, row.floor, row.ceil);
+    let bottom = lerped.slot(self.source, &self.columns, row.ceil, row.floor);
     let [top, bottom] = [top, bottom].map(|slot| &lerped.0[slot].1);
 
     for ((out, top), bottom) in out.iter_mut().zip(top).zip(bottom) {
@@ -115,11 +151,12 @@ impl LerpedRows {
 
 impl BilinearAxis {
   /// The axis of the sample point `coordinate` across `extent` texels, quantized to 16.16 fixed
-  /// point half a texel back, as `bilerp_clamp_8888_impl` quantizes it.
-  pub(crate) fn new(coordinate: f32, extent: u32) -> Self {
+  /// point half a texel back as `bilerp_clamp_8888_impl` quantizes it, or in floats under
+  /// [`Bilerp::Highp`].
+  pub(crate) fn new(coordinate: f32, extent: u32, bilerp: Bilerp) -> Self {
     let fraction = coordinate + 0.5 - (coordinate + 0.5).floor();
 
-    if !(f32::from(i16::MIN)..=f32::from(i16::MAX)).contains(&coordinate) {
+    if bilerp == Bilerp::Highp {
       // `ix_and_ptr` clamps each of the taps half a texel either side into the image.
       let last = extent.saturating_sub(1) as f32;
 
@@ -132,7 +169,8 @@ impl BilinearAxis {
       };
     }
 
-    let quantized = (65536.0 * coordinate + 0.5).floor() as i32 - 32768;
+    // Skia's vector subtraction wraps, which sends `-32768.0` to the last texel.
+    let quantized = ((65536.0 * coordinate + 0.5).floor() as i32).wrapping_sub(32768);
     let start = quantized >> 16;
     let last = extent.saturating_sub(1) as i32;
 
@@ -257,17 +295,18 @@ pub(crate) struct ScaledRows<'a> {
   source: PixmapRef<'a>,
   transform: Affine,
   x_start: f32,
-  columns: ScaledColumns,
+  bilerp: Bilerp,
+  columns: ScaledColumns<'a>,
 }
 
 /// What each destination column of a [`ScaledRows`] reads.
-enum ScaledColumns {
+enum ScaledColumns<'a> {
   /// A whole-pixel shift, whose taps all land on pixel centres: column `i` reads source column
   /// `start + i`.
   Shift {
     start: usize,
   },
-  Bilinear(BilinearColumns),
+  Bilinear(BilinearColumns<'a>),
 }
 
 impl<'a> ScaledRows<'a> {
@@ -276,6 +315,7 @@ impl<'a> ScaledRows<'a> {
     source: ResolvedSource<'a>,
     transform: Affine,
     algorithm: ImageScalingAlgorithm,
+    bilerp: Bilerp,
     x_start: f32,
     width: usize,
   ) -> Option<Self> {
@@ -303,6 +343,7 @@ impl<'a> ScaledRows<'a> {
         source,
         transform,
         x_start,
+        bilerp,
         columns: ScaledColumns::Shift {
           start: start as usize,
         },
@@ -315,14 +356,15 @@ impl<'a> ScaledRows<'a> {
       x
     };
     let columns = (0..width)
-      .map(|_| BilinearAxis::new(advance(), source.width()))
+      .map(|_| BilinearAxis::new(advance(), source.width(), bilerp))
       .collect();
 
     Some(Self {
       source,
       transform,
       x_start,
-      columns: ScaledColumns::Bilinear(BilinearColumns::new(columns)),
+      bilerp,
+      columns: ScaledColumns::Bilinear(BilinearColumns::new(source, columns)),
     })
   }
 
@@ -331,7 +373,7 @@ impl<'a> ScaledRows<'a> {
 
     match &self.columns {
       ScaledColumns::Shift { start } => {
-        let row = BilinearAxis::new(sample_y, self.source.height());
+        let row = BilinearAxis::new(sample_y, self.source.height(), self.bilerp);
         let stride = self.source.width() as usize;
         let source = self.source.pixels();
 
@@ -343,13 +385,13 @@ impl<'a> ScaledRows<'a> {
         let rows = row.rows(self.source);
 
         for (index, dst) in out.iter_mut().enumerate() {
-          *dst = BilinearAxis::new((start + index) as f32 + 0.5, stride as u32).mix(rows);
+          *dst =
+            BilinearAxis::new((start + index) as f32 + 0.5, stride as u32, self.bilerp).mix(rows);
         }
       }
       ScaledColumns::Bilinear(columns) => {
         columns.fill(
-          self.source,
-          BilinearAxis::new(sample_y, self.source.height()),
+          BilinearAxis::new(sample_y, self.source.height(), self.bilerp),
           out,
         );
       }
@@ -361,6 +403,7 @@ impl<'a> ScaledRows<'a> {
 pub(crate) fn interpolate(
   image: ResolvedSource<'_>,
   algorithm: ImageScalingAlgorithm,
+  bilerp: Bilerp,
   x: f32,
   y: f32,
 ) -> Option<[u8; 4]> {
@@ -368,7 +411,7 @@ pub(crate) fn interpolate(
     return interpolate_nearest(image, x, y);
   }
 
-  interpolate_bilinear(image, x, y)
+  interpolate_bilinear(image, bilerp, x, y)
 }
 
 #[inline(always)]
@@ -379,16 +422,25 @@ fn interpolate_nearest(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<[u8;
     return None;
   }
 
-  let px = x.floor().max(0.0) as u32;
-  let px = px.min(w.saturating_sub(1));
-  let py = y.floor().max(0.0) as u32;
-  let py = py.min(h.saturating_sub(1));
+  Some(image.get_pixel(nearest_texel(x, w) as u32, nearest_texel(y, h) as u32))
+}
 
-  Some(image.get_pixel(px, py))
+/// `gather_8888` under `roundDownAtInteger`, which `SkImageShader` sets for nearest sampling:
+/// `ix_and_ptr` clamps `coordinate` into `(0, size)` and steps one ulp down, so an integer picks
+/// the texel before it.
+fn nearest_texel(coordinate: f32, size: u32) -> usize {
+  let limit = f32::from_bits((size as f32).to_bits() - 1);
+
+  f32::from_bits(coordinate.max(f32::MIN_POSITIVE).min(limit).to_bits() - 1) as usize
 }
 
 #[inline(always)]
-fn interpolate_bilinear(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<[u8; 4]> {
+fn interpolate_bilinear(
+  image: ResolvedSource<'_>,
+  bilerp: Bilerp,
+  x: f32,
+  y: f32,
+) -> Option<[u8; 4]> {
   let w = image.width();
   let h = image.height();
 
@@ -396,7 +448,7 @@ fn interpolate_bilinear(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<[u8
     return None;
   }
 
-  Some(bilerp_clamp(x, y, w, h, |x, y| {
+  Some(bilerp_clamp(x, y, w, h, bilerp, |x, y| {
     image.get_pixel(x as u32, y as u32)
   }))
 }
@@ -408,10 +460,11 @@ fn bilerp_clamp(
   y: f32,
   width: u32,
   height: u32,
+  bilerp: Bilerp,
   tap: impl Fn(usize, usize) -> [u8; 4],
 ) -> [u8; 4] {
-  let column = BilinearAxis::new(x, width);
-  let row = BilinearAxis::new(y, height);
+  let column = BilinearAxis::new(x, width, bilerp);
+  let row = BilinearAxis::new(y, height, bilerp);
   let top_left = tap(column.floor, row.floor);
 
   if (column.floor == column.ceil && row.floor == row.ceil) || (column.on_texel() && row.on_texel())
@@ -432,29 +485,29 @@ fn bilerp_clamp(
 
 /// Bilinear sampling of a scaled tile one destination row at a time.
 pub(crate) struct BilinearRows<'a> {
-  source: PixmapRef<'a>,
   logical_height: u32,
-  columns: BilinearColumns,
+  bilerp: Bilerp,
+  columns: BilinearColumns<'a>,
 }
 
 impl<'a> BilinearRows<'a> {
-  /// `source` drawn `logical_height` tall, its destination columns read as `columns`.
-  pub(crate) fn new(source: PixmapRef<'a>, logical_height: u32, columns: BilinearColumns) -> Self {
+  /// `columns` of a source drawn `logical_height` tall.
+  pub(crate) fn new(logical_height: u32, bilerp: Bilerp, columns: BilinearColumns<'a>) -> Self {
     Self {
-      source,
       logical_height,
+      bilerp,
       columns,
     }
   }
 
   pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
-    let source_height = self.source.height();
+    let source_height = self.columns.source.height();
 
     self.columns.fill(
-      self.source,
       BilinearAxis::new(
         (y as f32 + 0.5) * source_height as f32 / self.logical_height.max(1) as f32,
         source_height,
+        self.bilerp,
       ),
       dst,
     );
@@ -478,29 +531,41 @@ pub(crate) struct ImageShader<'a> {
   device_to_image: Affine,
   spread: SpreadMethod,
   filter: ImageFilter,
+  bilerp: Bilerp,
   /// The paint alpha the samples scale by, `scale_1_float`.
   opacity: f32,
 }
 
 impl<'a> ImageShader<'a> {
-  /// `image` drawn under `transform` from image pixels to device pixels at `opacity`. `None` for a
-  /// transform that does not invert.
+  /// `image` drawn under `transform` from image pixels to device pixels at `opacity`, by a draw
+  /// whose device bounds are `bounds`. `None` for a transform that does not invert.
   pub(crate) fn new(
     image: PixmapRef<'a>,
     transform: Affine,
+    bounds: Option<Rect<f32>>,
     spread: SpreadMethod,
     filter: ImageFilter,
     opacity: f32,
   ) -> Option<Self> {
+    let device_to_image = transform.skia_invert()?;
+
     Some(Self {
       pixels: image.pixels(),
       width: image.width(),
       height: image.height(),
-      device_to_image: transform.skia_invert()?,
+      device_to_image,
       spread,
       filter,
+      bilerp: Bilerp::for_draw(bounds, device_to_image),
       opacity,
     })
+  }
+
+  /// Whether the draw takes `bilerp_clamp_8888_force_highp`, which has no lowp form.
+  pub(crate) fn needs_highp(&self) -> bool {
+    self.filter == ImageFilter::Linear
+      && self.spread != SpreadMethod::Repeat
+      && self.bilerp == Bilerp::Highp
   }
 
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
@@ -554,7 +619,7 @@ impl<'a> ImageShader<'a> {
   /// `bilerp_clamp_8888`, which Skia's lowp pipeline runs for a clamped image: the four texels
   /// around the sample point `(u, v)`.
   fn bilinear_clamped(&self, u: f32, v: f32) -> [u8; 4] {
-    bilerp_clamp(u, v, self.width, self.height, |x, y| {
+    bilerp_clamp(u, v, self.width, self.height, self.bilerp, |x, y| {
       self.pixels[y * self.width as usize + x]
     })
   }
@@ -618,20 +683,10 @@ impl<'a> ImageShader<'a> {
       * self.width as usize
   }
 
-  /// `gather_8888` under `roundDownAtInteger`, which `SkImageShader` sets for nearest sampling:
-  /// `ix_and_ptr` clamps into `(0, size)` and steps one ulp down, so an integer picks the texel
-  /// before it.
+  /// [`nearest_texel`] of the tiled sample point.
   #[cfg(feature = "svg")]
   fn nearest(&self, u: f32, v: f32) -> [u8; 4] {
-    let index = |coordinate: f32, size: u32| {
-      let limit = f32::from_bits((size as f32).to_bits() - 1);
-      let clamped = self
-        .tile(coordinate, size)
-        .max(f32::MIN_POSITIVE)
-        .min(limit);
-
-      f32::from_bits(clamped.to_bits() - 1) as usize
-    };
+    let index = |coordinate: f32, size: u32| nearest_texel(self.tile(coordinate, size), size);
 
     self.pixels[index(v, self.height) * self.width as usize + index(u, self.width)]
   }
@@ -648,13 +703,13 @@ impl<'a> ImageShader<'a> {
 #[cfg(test)]
 mod tests {
   use crate::pixmap::Pixmap;
-  use takumi_core::geometry::Size;
+  use takumi_core::geometry::{Rect, Size};
 
   use takumi_core::paint::SpreadMethod;
 
   use super::{
-    BilinearAxis, BilinearColumns, ImageFilter, ImageShader, PixmapRef, ScaledColumns, ScaledRows,
-    interpolate, interpolate_bilinear,
+    Bilerp, BilinearAxis, BilinearColumns, ImageFilter, ImageShader, PixmapRef, ScaledColumns,
+    ScaledRows, interpolate, interpolate_bilinear,
   };
   use crate::style::{Affine, ImageScalingAlgorithm};
 
@@ -670,15 +725,15 @@ mod tests {
     for (case, width) in [1, 7, 8, 9, 23, 97].into_iter().enumerate() {
       let step = 97.0 / width as f32 * 0.83;
       let columns: Vec<BilinearAxis> = (0..width)
-        .map(|index| BilinearAxis::new(index as f32 * step + 0.1 * case as f32, 97))
+        .map(|index| BilinearAxis::new(index as f32 * step + 0.1 * case as f32, 97, Bilerp::Lowp))
         .collect();
-      let filler = BilinearColumns::new(columns.clone());
+      let filler = BilinearColumns::new(pixmap.as_ref(), columns.clone());
 
       for sample_y in sample_ys {
-        let row = BilinearAxis::new(sample_y + case as f32 * 0.3, 61);
+        let row = BilinearAxis::new(sample_y + case as f32 * 0.3, 61, Bilerp::Lowp);
         let mut filled = vec![[0; 4]; width];
 
-        filler.fill(pixmap.as_ref(), row, &mut filled);
+        filler.fill(row, &mut filled);
         for (column, filled) in columns.iter().zip(&filled) {
           assert_eq!(
             *filled,
@@ -722,8 +777,15 @@ mod tests {
       (72.0, 50.0, 0.5),
     ] {
       let transform = Affine::translation(shift_x, shift_y);
-      let rows =
-        ScaledRows::new(source, transform, ImageScalingAlgorithm::Auto, 0.5, width).unwrap();
+      let rows = ScaledRows::new(
+        source,
+        transform,
+        ImageScalingAlgorithm::Auto,
+        Bilerp::Lowp,
+        0.5,
+        width,
+      )
+      .unwrap();
       let mut row = vec![[0; 4]; width];
 
       assert!(matches!(rows.columns, ScaledColumns::Shift { .. }));
@@ -733,8 +795,14 @@ mod tests {
 
         rows.fill(y, &mut row);
         for &pixel in &row {
-          let expected =
-            interpolate(source, ImageScalingAlgorithm::Auto, sample_x, sample_y).unwrap_or([0; 4]);
+          let expected = interpolate(
+            source,
+            ImageScalingAlgorithm::Auto,
+            Bilerp::Lowp,
+            sample_x,
+            sample_y,
+          )
+          .unwrap_or([0; 4]);
 
           assert_eq!(pixel, expected, "shift {shift_x},{shift_y} at row {y}");
           sample_x += 1.0;
@@ -751,8 +819,15 @@ mod tests {
       let transform = Affine::translation(1.25, -0.5) * Affine::scale(scale_x, scale_y);
       let width = 25;
       let source = pixmap.as_ref().into();
-      let rows =
-        ScaledRows::new(source, transform, ImageScalingAlgorithm::Auto, 0.5, width).unwrap();
+      let rows = ScaledRows::new(
+        source,
+        transform,
+        ImageScalingAlgorithm::Auto,
+        Bilerp::Lowp,
+        0.5,
+        width,
+      )
+      .unwrap();
       let mut row = vec![[0; 4]; width];
 
       for y in 0..20 {
@@ -760,8 +835,14 @@ mod tests {
 
         rows.fill(y as f32 + 0.5, &mut row);
         for &pixel in &row {
-          let expected =
-            interpolate(source, ImageScalingAlgorithm::Auto, sample_x, sample_y).unwrap_or([0; 4]);
+          let expected = interpolate(
+            source,
+            ImageScalingAlgorithm::Auto,
+            Bilerp::Lowp,
+            sample_x,
+            sample_y,
+          )
+          .unwrap_or([0; 4]);
 
           assert_eq!(pixel, expected, "scale {scale_x}x{scale_y} row {y}");
           sample_x += transform.a;
@@ -779,13 +860,16 @@ mod tests {
     pixels[0] = [0, 0, 0, 255];
     pixels[1] = [255, 255, 255, 255];
 
-    let centre = interpolate_bilinear(pixmap.as_ref().into(), 0.5, 0.5).ok_or("sampled")?;
+    let centre =
+      interpolate_bilinear(pixmap.as_ref().into(), Bilerp::Lowp, 0.5, 0.5).ok_or("sampled")?;
     assert_eq!(centre[0], 0, "a pixel centre reads the pixel itself");
 
-    let corner = interpolate_bilinear(pixmap.as_ref().into(), 0.0, 0.5).ok_or("sampled")?;
+    let corner =
+      interpolate_bilinear(pixmap.as_ref().into(), Bilerp::Lowp, 0.0, 0.5).ok_or("sampled")?;
     assert_eq!(corner[0], 0, "clamped at the left edge");
 
-    let between = interpolate_bilinear(pixmap.as_ref().into(), 1.0, 0.5).ok_or("sampled")?;
+    let between =
+      interpolate_bilinear(pixmap.as_ref().into(), Bilerp::Lowp, 1.0, 0.5).ok_or("sampled")?;
     assert_eq!(
       between,
       [128, 128, 128, 255],
@@ -795,29 +879,86 @@ mod tests {
     Ok(())
   }
 
-  /// Past the 16-bit range lowp quantizes into, a sample point reads the texels around it through
-  /// highp, where 16.16 fixed point would overflow.
+  /// A draw whose bounds leave the 16-bit range lowp quantizes into samples every point through
+  /// highp, those inside the range too, as `SkImageShader` picks one stage for the whole draw.
   #[test]
-  fn a_sample_past_the_lowp_range_reads_its_own_texels() -> Result<(), &'static str> {
+  fn a_draw_past_the_lowp_range_samples_in_highp() -> Result<(), &'static str> {
     let width = 40_001;
     let mut pixmap = Pixmap::new(Size::new(width, 1)).ok_or("failed to create pixmap")?;
 
     pixmap.pixels_mut()[width as usize - 1] = [255; 4];
     pixmap.pixels_mut()[0] = [0, 0, 255, 255];
+    pixmap.pixels_mut()[1] = [255, 0, 0, 255];
 
-    let last = interpolate_bilinear(pixmap.as_ref().into(), 40_000.5, 0.5).ok_or("sampled")?;
-    let first = interpolate_bilinear(pixmap.as_ref().into(), -40_000.0, 0.5).ok_or("sampled")?;
+    let bilerp = Bilerp::for_draw(
+      Rect::from_xywh(0.0, 0.0, width as f32, 1.0),
+      Affine::IDENTITY,
+    );
+    let source = pixmap.as_ref().into();
+    let sample = |x| interpolate_bilinear(source, bilerp, x, 0.5).ok_or("sampled");
 
-    assert_eq!(last, [255; 4]);
-    assert_eq!(first, [0, 0, 255, 255]);
+    assert_eq!(bilerp, Bilerp::Highp);
+    assert_eq!(
+      Bilerp::for_draw(Rect::from_xywh(0.0, 0.0, 100.0, 1.0), Affine::IDENTITY),
+      Bilerp::Lowp
+    );
+    assert_eq!(sample(40_000.5)?, [255; 4]);
+    assert_eq!(sample(-40_000.0)?, [0, 0, 255, 255]);
+    assert_eq!(
+      sample(0.8)?,
+      BilinearAxis::new(0.8, width, Bilerp::Highp).mix_taps(
+        BilinearAxis::new(0.5, 1, Bilerp::Highp),
+        [
+          [0, 0, 255, 255],
+          [255, 0, 0, 255],
+          [0, 0, 255, 255],
+          [255, 0, 0, 255]
+        ],
+      )
+    );
+    Ok(())
+  }
+
+  /// A nearest sample on a texel edge reads the texel before it, as Skia's gather does.
+  #[test]
+  fn nearest_sampling_on_a_texel_edge_reads_the_texel_before_it() -> Result<(), &'static str> {
+    let pixels = [[0, 0, 255, 255], [255, 0, 0, 255]];
+    let image = PixmapRef::from_bytes(pixels.as_flattened(), Size::new(2, 1)).ok_or("image")?;
+    let sample = |x| {
+      interpolate(
+        image.into(),
+        ImageScalingAlgorithm::Pixelated,
+        Bilerp::Lowp,
+        x,
+        0.5,
+      )
+    };
+
+    assert_eq!(sample(1.0), Some([0, 0, 255, 255]));
+    assert_eq!(sample(1.5), Some([255, 0, 0, 255]));
+    assert_eq!(sample(2.0), Some([255, 0, 0, 255]));
+    Ok(())
+  }
+
+  /// At `-32768.0`, the bottom of the lowp range, the 16.16 quantization wraps as Skia's vector
+  /// subtraction does and reads the last texel.
+  #[test]
+  fn lowp_wraps_at_the_bottom_of_its_range() -> Result<(), &'static str> {
+    let pixels = [[0, 0, 255, 255], [255, 0, 0, 255]];
+    let image = PixmapRef::from_bytes(pixels.as_flattened(), Size::new(2, 1)).ok_or("image")?;
+
+    assert_eq!(
+      interpolate_bilinear(image.into(), Bilerp::Lowp, -32768.0, 0.5),
+      Some([255, 0, 0, 255])
+    );
     Ok(())
   }
 
   /// A sample point on a texel centre reads that texel exactly, on every channel value.
   #[test]
   fn a_sample_on_a_texel_centre_reads_the_texel() {
-    let column = BilinearAxis::new(3.5, 8);
-    let row = BilinearAxis::new(0.5, 1);
+    let column = BilinearAxis::new(3.5, 8, Bilerp::Lowp);
+    let row = BilinearAxis::new(0.5, 1, Bilerp::Lowp);
 
     assert!(column.on_texel());
     for value in 0..=u8::MAX {
@@ -842,6 +983,7 @@ mod tests {
     let Some(shader) = ImageShader::new(
       image,
       Affine::scale(0.5, 1.0),
+      Rect::from_xywh(0.0, 0.0, 2.0, 1.0),
       SpreadMethod::Pad,
       ImageFilter::Nearest,
       1.0,

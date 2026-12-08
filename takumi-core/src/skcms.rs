@@ -157,7 +157,7 @@ impl TransferFunction {
 
   /// Chromium's `skcms::TransferFunction_eval` from `skia/ext/skcms_ext.cc`, which raises with the
   /// exact `powf`.
-  pub fn eval_exact(&self, x: f32) -> f32 {
+  pub(crate) fn eval_exact(&self, x: f32) -> f32 {
     let sign = if x < 0.0 { -1.0 } else { 1.0 };
     let x = x.abs();
 
@@ -175,8 +175,8 @@ impl TransferFunction {
   }
 
   /// Chromium's `skcms::TransferFunction_invert` from `skia/ext/skcms_ext.cc`, which raises with the
-  /// exact `powf` and checks no curve type.
-  pub fn invert_exact(&self) -> Option<Self> {
+  /// exact `powf` and checks no curve type, so it takes only the named color spaces' curves.
+  pub(crate) fn invert_exact(&self) -> Option<Self> {
     let d_l = self.c * self.d + self.f;
     let d_r = (self.a * self.d + self.b).powf(self.g) + self.e;
 

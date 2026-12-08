@@ -361,6 +361,7 @@ pub(crate) fn bitmap_coverage(
   let shader = Shader::Image(ImageShader::new(
     pixels,
     level_to_device,
+    Some(outline.bounds()),
     SpreadMethod::Pad,
     ImageFilter::Linear,
     1.0,

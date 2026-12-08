@@ -86,7 +86,8 @@ impl Shader<'_> {
   pub(crate) fn draws_in_highp(&self, mode: BlendMode) -> bool {
     let shader_needs_highp = match self {
       Self::Gradient(gradient) => gradient.needs_highp(),
-      Self::Solid(_) | Self::Image(_) => false,
+      Self::Image(image) => image.needs_highp(),
+      Self::Solid(_) => false,
     };
 
     shader_needs_highp || !blends_in_lowp(mode)

@@ -1149,7 +1149,8 @@ pub(crate) fn draw_border_box_layers(
 
 /// Draws each of `layers` over the snapped border box of `background`, at `frame_transform`,
 /// through whatever clip the canvas holds, as Blink's `PaintFillLayer` clips each layer on its own.
-/// A layer whose copies cannot blit draws them as one pattern, so their shared edges stay opaque.
+/// A layer whose copies cannot blit draws them as one pattern over the part of the frame the canvas
+/// shows, so their shared edges stay opaque.
 fn draw_frame_layers(
   layers: TileLayers,
   background: &BoxBackground<'_>,
@@ -1159,8 +1160,11 @@ fn draw_frame_layers(
 ) -> Result<()> {
   let algorithm = context.style.misc_inherited_data.image_rendering;
   let border_box = background.border_box();
-  let size = background.size.map(|size| size as u32);
-  let into_frame = Affine::translation(-background.offset.x, -background.offset.y);
+  let visible = visible_frame(
+    background.size.map(|size| size as u32),
+    frame_transform,
+    canvas.viewport(),
+  );
 
   for mut layer in layers {
     if layer.blits(context.transform) {
@@ -1168,20 +1172,26 @@ fn draw_frame_layers(
       continue;
     }
 
+    let Some(visible) = visible else {
+      continue;
+    };
     let blend_mode = layer.blend_mode;
 
     layer.blend_mode = BlendMode::Normal;
     if let Some(tile) = rasterize_layers(
       vec![layer],
-      size,
+      visible.size(),
       context,
       BorderProperties::default(),
-      into_frame,
+      Affine::translation(
+        -background.offset.x - visible.left as f32,
+        -background.offset.y - visible.top as f32,
+      ),
     )? {
       canvas.overlay_image(
         &tile,
         BorderProperties::default(),
-        frame_transform,
+        frame_transform * Affine::translation(visible.left as f32, visible.top as f32),
         algorithm,
         blend_mode,
       );
@@ -1189,6 +1199,30 @@ fn draw_frame_layers(
   }
 
   Ok(())
+}
+
+/// The pixels of a frame `size` large that land on `viewport` under `frame_transform`, with one
+/// more on each side for the bilinear taps at the edge.
+fn visible_frame(
+  size: Size<u32>,
+  frame_transform: Affine,
+  viewport: CanvasViewport,
+) -> Option<IntRect> {
+  let device = Rect::from_xywh(
+    viewport.origin.x as f32,
+    viewport.origin.y as f32,
+    viewport.size.width as f32,
+    viewport.size.height as f32,
+  )?;
+  let shown = IntRect::round_out(device.transformed(frame_transform.skia_invert()?)?)?;
+
+  IntRect::checked_from_edges(
+    shown.left.saturating_sub(1),
+    shown.top.saturating_sub(1),
+    shown.right.saturating_add(1),
+    shown.bottom.saturating_add(1),
+  )?
+  .intersection(&IntRect::from_size(0, 0, size.width, size.height))
 }
 
 /// Blits each tile of `layer`, cutting the ones that cross the edge of `border_box` to it.
