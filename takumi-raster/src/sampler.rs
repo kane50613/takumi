@@ -420,12 +420,16 @@ fn interpolate_nearest(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<[u8;
     return None;
   }
 
-  let px = x.floor().max(0.0) as u32;
-  let px = px.min(w.saturating_sub(1));
-  let py = y.floor().max(0.0) as u32;
-  let py = py.min(h.saturating_sub(1));
+  Some(image.get_pixel(nearest_texel(x, w) as u32, nearest_texel(y, h) as u32))
+}
 
-  Some(image.get_pixel(px, py))
+/// `gather_8888` under `roundDownAtInteger`, which `SkImageShader` sets for nearest sampling:
+/// `ix_and_ptr` clamps `coordinate` into `(0, size)` and steps one ulp down, so an integer picks
+/// the texel before it.
+fn nearest_texel(coordinate: f32, size: u32) -> usize {
+  let limit = f32::from_bits((size as f32).to_bits() - 1);
+
+  f32::from_bits(coordinate.max(f32::MIN_POSITIVE).min(limit).to_bits() - 1) as usize
 }
 
 #[inline(always)]
@@ -685,20 +689,10 @@ impl<'a> ImageShader<'a> {
       * self.width as usize
   }
 
-  /// `gather_8888` under `roundDownAtInteger`, which `SkImageShader` sets for nearest sampling:
-  /// `ix_and_ptr` clamps into `(0, size)` and steps one ulp down, so an integer picks the texel
-  /// before it.
+  /// [`nearest_texel`] of the tiled sample point.
   #[cfg(feature = "svg")]
   fn nearest(&self, u: f32, v: f32) -> [u8; 4] {
-    let index = |coordinate: f32, size: u32| {
-      let limit = f32::from_bits((size as f32).to_bits() - 1);
-      let clamped = self
-        .tile(coordinate, size)
-        .max(f32::MIN_POSITIVE)
-        .min(limit);
-
-      f32::from_bits(clamped.to_bits() - 1) as usize
-    };
+    let index = |coordinate: f32, size: u32| nearest_texel(self.tile(coordinate, size), size);
 
     self.pixels[index(v, self.height) * self.width as usize + index(u, self.width)]
   }
@@ -928,6 +922,27 @@ mod tests {
         ],
       )
     );
+    Ok(())
+  }
+
+  /// A nearest sample on a texel edge reads the texel before it, as Skia's gather does.
+  #[test]
+  fn nearest_sampling_on_a_texel_edge_reads_the_texel_before_it() -> Result<(), &'static str> {
+    let pixels = [[0, 0, 255, 255], [255, 0, 0, 255]];
+    let image = PixmapRef::from_bytes(pixels.as_flattened(), Size::new(2, 1)).ok_or("image")?;
+    let sample = |x| {
+      interpolate(
+        image.into(),
+        ImageScalingAlgorithm::Pixelated,
+        Bilerp::Lowp,
+        x,
+        0.5,
+      )
+    };
+
+    assert_eq!(sample(1.0), Some([0, 0, 255, 255]));
+    assert_eq!(sample(1.5), Some([255, 0, 0, 255]));
+    assert_eq!(sample(2.0), Some([255, 0, 0, 255]));
     Ok(())
   }
 
