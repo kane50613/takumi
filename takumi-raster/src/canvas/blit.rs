@@ -7,9 +7,7 @@ use takumi_core::geometry::{CoverageMask, Point, Rect, Size};
 
 use super::{
   DrawTarget, MASK_RUN, MaskSamplingOptions, MaskView, OverlayOptions, PaintSource,
-  SamplingOptions, composite,
-  composite::PixelSampler,
-  mask::{MaskRow, render_cached_mask},
+  SamplingOptions, composite, composite::PixelSampler, mask::render_cached_mask,
   paint_source::RowSource,
 };
 use crate::{
@@ -104,26 +102,6 @@ impl OverlayBounds {
       y_max: clipped.bottom(),
     })
   }
-}
-
-#[inline(always)]
-pub(crate) fn apply_mask_row(
-  src: [u8; 4],
-  row: Option<MaskRow<'_>>,
-  offset: usize,
-) -> Option<[u8; 4]> {
-  let Some(row) = row else {
-    return Some(src);
-  };
-  let alpha = row.alpha_at_offset(offset);
-  if alpha == 0 {
-    return None;
-  }
-  let src = scale_premultiplied_pixel(src, alpha);
-  if src[3] == 0 {
-    return None;
-  }
-  Some(src)
 }
 
 fn blit_sampled_paint_source_translation(
@@ -384,7 +362,7 @@ fn blend_masked(dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8], mode: Blend
 
   for ((dst, &src), &alpha) in dst.iter_mut().zip(row).zip(alphas) {
     if src[3] != 0 && alpha != 0 {
-      blend_premultiplied_pixel(dst, scale_premultiplied_pixel(src, alpha), mode);
+      blend_premultiplied_pixel_covered(dst, src, alpha, mode);
     }
   }
 }
@@ -491,7 +469,7 @@ pub(crate) fn blit_paint_source_translation(
 }
 
 /// Composites `layer` with its top left at `offset` in `mode`, at `opacity` and through `clip`, as
-/// Skia's `restore` draws a layer: `scale_1_float`, the clip's coverage, then the blend.
+/// Skia's `restore` draws a layer: `scale_1_float`, then the blend under the clip's coverage.
 pub(crate) fn composite_layer(
   pixmap: &mut PixmapMut<'_>,
   layer: &mut Pixmap,
@@ -500,6 +478,11 @@ pub(crate) fn composite_layer(
   opacity: f32,
   clip: Option<MaskView<'_>>,
 ) {
+  // `SkPaint::nothingToDraw`: a paint alpha of 0 under `kSrcOver` or `kPlus` leaves the target as is.
+  if unorm_to_byte(opacity) == 0 && matches!(mode, BlendMode::Normal | BlendMode::PlusLighter) {
+    return;
+  }
+
   if mode == BlendMode::Normal && opacity != 1.0 && clip.is_none() {
     blit_translucent_translation(pixmap, layer.as_ref(), offset, opacity);
     return;

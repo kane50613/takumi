@@ -259,7 +259,7 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
       blend_pixel(&mut current, demultiplied(src), mode);
       premultiply_pixel(current)
     }
-    _ => lowp_blend(*dst, src, mode)
+    _ => lowp_blend(*dst, src, u8::MAX, mode)
       .unwrap_or_else(|| store_unorm(highp_blend(unit_pixel(*dst), unit_pixel(src), mode))),
   };
 }
@@ -269,12 +269,13 @@ type Lane = Wrapping<u16>;
 
 const TWO: Lane = Wrapping(2);
 
-/// Skia's `lowp` blend stage for `mode`, on premultiplied bytes held in 16-bit lanes, or `None`
-/// for a mode `lowp` lacks. Chromium leaves `SK_USE_INACCURATE_DIV255_IN_BLEND` undefined, and
+/// Skia's `lowp` blend stage for `mode` under `coverage`, on premultiplied bytes held in 16-bit
+/// lanes, or `None` for a mode `lowp` lacks. Partial coverage takes `lerp_u8` from `dst` after the
+/// blend, as `SkBlendMode_ShouldPreScaleCoverage` has these modes do. Chromium leaves `SK_USE_INACCURATE_DIV255_IN_BLEND` undefined, and
 /// `div255_accurate` is NEON's `div255`. A color past its alpha wraps its lanes and saturates in
 /// `store_8888`, as in Skia.
 /// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
-fn lowp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> Option<[u8; 4]> {
+fn lowp_blend(dst: [u8; 4], src: [u8; 4], coverage: u8, mode: BlendMode) -> Option<[u8; 4]> {
   let channel: fn(Lane, Lane, Lane, Lane) -> Lane = match mode {
     BlendMode::Multiply => |s, d, sa, da| lowp_div(s * inv(da) + d * inv(sa) + s * d),
     BlendMode::Screen => |s, d, _, _| s + d - lowp_div(s * d),
@@ -294,15 +295,45 @@ fn lowp_blend(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> Option<[u8; 4]> {
     _ => sa + lowp_div(da * inv(sa)),
   };
 
-  Some(
-    [
-      channel(src[0], dst[0], sa, da),
-      channel(src[1], dst[1], sa, da),
-      channel(src[2], dst[2], sa, da),
-      alpha,
-    ]
-    .map(|Wrapping(value)| value.min(255) as u8),
-  )
+  let mut blended = [
+    channel(src[0], dst[0], sa, da),
+    channel(src[1], dst[1], sa, da),
+    channel(src[2], dst[2], sa, da),
+    alpha,
+  ];
+
+  if coverage != u8::MAX {
+    let coverage = Wrapping(u16::from(coverage));
+
+    for (blended, dst) in blended.iter_mut().zip(dst) {
+      *blended = lowp_div(dst * inv(coverage) + *blended * coverage);
+    }
+  }
+
+  Some(blended.map(|Wrapping(value)| value.min(255) as u8))
+}
+
+/// `src` over `dst` in `mode` under `coverage`, as Skia's blitter draws a byte source through a
+/// mask: scaled first in the modes `SkBlendMode_ShouldPreScaleCoverage` allows, lerped from `dst`
+/// after the blend in the rest, and through [`blend_highp_pixel`] in a mode `lowp` lacks.
+pub(crate) fn blend_premultiplied_pixel_covered(
+  dst: &mut [u8; 4],
+  src: [u8; 4],
+  coverage: u8,
+  mode: BlendMode,
+) {
+  if matches!(
+    mode,
+    BlendMode::Normal | BlendMode::PlusLighter | BlendMode::PlusDarker
+  ) {
+    blend_premultiplied_pixel(dst, scale_premultiplied_pixel(src, coverage), mode);
+    return;
+  }
+
+  match lowp_blend(*dst, src, coverage, mode) {
+    Some(blended) => *dst = blended,
+    None => blend_highp_pixel(dst, unit_pixel(src), coverage, mode, false),
+  }
 }
 
 /// NEON's `div255`, `vrshrq_n_u16(vrsraq_n_u16(v, v, 8), 8)`, whose rounding shifts do not wrap.
@@ -667,8 +698,9 @@ mod tests {
 
   use crate::{
     blend::{
-      blend_highp_pixel, blend_pixel, blend_premultiplied_pixel, composite_premultiplied_over,
-      highp_blend, store_unorm, unit_pixel, unorm_to_byte,
+      blend_highp_pixel, blend_pixel, blend_premultiplied_pixel, blend_premultiplied_pixel_covered,
+      composite_premultiplied_over, highp_blend, scale_premultiplied_pixel, store_unorm,
+      unit_pixel, unorm_to_byte,
     },
     resources::image_buffer::composite_premultiplied_over_row,
     style::BlendMode,
@@ -811,6 +843,26 @@ mod tests {
   /// floats.
   /// A color past its alpha, which an unclamped OKLCH gradient stores, wraps in Skia's lanes and
   /// saturates in its `store_8888`.
+  /// Under partial coverage, `multiply` blends the whole source and then lerps from the target by
+  /// the coverage, as Skia's blitter does, where scaling the source first rounds it to a byte
+  /// before the blend and lands a level lower.
+  #[test]
+  fn partial_coverage_lerps_after_a_non_normal_blend() {
+    let (target, source, coverage) = ([0, 255, 0, 255], [1, 2, 5, 5], 27);
+    let mut covered = target;
+    let mut prescaled = target;
+
+    blend_premultiplied_pixel_covered(&mut covered, source, coverage, BlendMode::Multiply);
+    blend_premultiplied_pixel(
+      &mut prescaled,
+      scale_premultiplied_pixel(source, coverage),
+      BlendMode::Multiply,
+    );
+
+    assert_eq!(covered, [0, 255, 0, 255]);
+    assert_eq!(prescaled, [0, 254, 0, 255]);
+  }
+
   #[test]
   fn lowp_lanes_wrap_and_saturate_a_color_past_its_alpha() {
     let pixel = [225, 0, 225, 204];
