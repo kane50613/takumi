@@ -1,5 +1,10 @@
 //! Float helpers shared across the crate: Skia's nearly-zero tolerance, hashing and approximate
-//! comparison of floats, and an angle polynomial that renders the same on every platform.
+//! comparison of floats, an angle polynomial that renders the same on every platform, and the
+//! transcendental functions of an `f32`.
+//!
+//! Those functions evaluate in `f64` and round once. Blink computes most of them in double, and the
+//! rounded result is at least as close as a float libm's where Chrome calls one, such as `cosf`.
+//! The wasm then links one libm family, not two.
 
 use std::hash::{Hash, Hasher};
 
@@ -56,6 +61,36 @@ pub fn xy_to_unit_angle(x: f32, y: f32) -> f32 {
   if phi.is_nan() { 0.0 } else { phi }
 }
 
+macro_rules! in_f64 {
+  ($($name:ident),*) => {
+    $(
+      #[doc = concat!("`x.", stringify!($name), "()`.")]
+      pub fn $name(x: f32) -> f32 {
+        f64::from(x).$name() as f32
+      }
+    )*
+  };
+}
+
+in_f64!(sin, cos, tan, asin, acos, atan, exp, exp2, ln, log2);
+
+/// `x.sin_cos()`.
+pub fn sin_cos(x: f32) -> (f32, f32) {
+  let (sin, cos) = f64::from(x).sin_cos();
+
+  (sin as f32, cos as f32)
+}
+
+/// `y.atan2(x)`.
+pub fn atan2(y: f32, x: f32) -> f32 {
+  f64::from(y).atan2(f64::from(x)) as f32
+}
+
+/// `x.powf(y)`.
+pub fn pow(x: f32, y: f32) -> f32 {
+  f64::from(x).powf(f64::from(y)) as f32
+}
+
 /// Whether `a` and `b` are equal or within four ulps of each other with the same sign, as
 /// strict-num's `approx_eq_ulps` and usvg compare floats.
 pub fn approx_eq(a: f32, b: f32) -> bool {
@@ -71,7 +106,7 @@ mod tests {
     let values = [-10.0_f32, -2.0, -1.0, -0.5, -0.1, 0.1, 0.5, 1.0, 2.0, 10.0];
     for &y in &values {
       for &x in &values {
-        let expected = y.atan2(x).rem_euclid(TAU) / TAU;
+        let expected = super::atan2(y, x).rem_euclid(TAU) / TAU;
         let actual = super::xy_to_unit_angle(x, y);
         let distance = (actual - expected).abs();
         let distance = distance.min((1.0 - distance).abs());

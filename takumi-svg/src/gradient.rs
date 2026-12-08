@@ -1,6 +1,7 @@
 //! CSS gradient / background-image → SVG paint emission.
 
 use std::{f32::consts::TAU, io, sync::Arc};
+use takumi_core::math;
 
 use takumi_core::{
   context::RenderContext,
@@ -251,8 +252,8 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
       if fill.0[3] == 0 {
         continue;
       }
-      let (x0, y0) = (ccx + radius * a0.sin(), ccy - radius * a0.cos());
-      let (x1, y1) = (ccx + radius * a1.sin(), ccy - radius * a1.cos());
+      let (x0, y0) = (ccx + radius * math::sin(a0), ccy - radius * math::cos(a0));
+      let (x1, y1) = (ccx + radius * math::sin(a1), ccy - radius * math::cos(a1));
       let mut wedge = PathData::with_capacity(6 * APPROX_CHARS_PER_NUMBER);
       wedge.command(b'M');
       wedge.pair(ccx, ccy);

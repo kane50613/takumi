@@ -262,6 +262,7 @@ mod tests {
     style::{FromCssStr, SizingContext},
     viewport::Viewport,
   };
+  use takumi_core::math;
   use takumi_core::paint::SpreadMethod;
 
   fn context(size: Size<u32>, dither: bool) -> RenderContext {
@@ -352,7 +353,7 @@ mod tests {
     let size = Size::new(37, 23);
     let css = tile_pixels(&tile("linear-gradient(33deg, red, blue)", size, false));
     // Blink's `EndPointsFromAngle` for 33deg.
-    let slope = ((90.0f32 - 33.0) * std::f32::consts::PI / 180.0).tan();
+    let slope = math::tan((90.0f32 - 33.0) * std::f32::consts::PI / 180.0);
     let perpendicular = -1.0 / slope;
     let intercept = 11.5 - perpendicular * 18.5;
     let end_x = intercept / (slope - perpendicular);

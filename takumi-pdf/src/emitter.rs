@@ -27,6 +27,7 @@ use takumi_core::{
     inline_box::resolve_inline_box,
     tree::{NodeOrigin, RenderNode},
   },
+  math,
   paint::{ConicGradientTile, SpreadMethod},
   paint_chunk::{ChunkPart, ConversionContext, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
@@ -1478,7 +1479,7 @@ impl Emitter<'_> {
     let Some(degrees) = shaped.synthetic_skew else {
       return false;
     };
-    let tangent = degrees.to_radians().tan();
+    let tangent = math::tan(degrees.to_radians());
 
     surface.push_transform(&Affine {
       a: 1.0,

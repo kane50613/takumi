@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use crate::{resources::image_buffer::ImageBuffer, style::ImageScalingAlgorithm};
 
+#[expect(clippy::disallowed_methods, reason = "`imageops` takes `f32::sin`")]
 fn sinc(t: f32) -> f32 {
   let a = t * std::f32::consts::PI;
   if t == 0.0 { 1.0 } else { a.sin() / a }

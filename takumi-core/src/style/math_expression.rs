@@ -4,6 +4,7 @@
 //! stays `Copy`.
 //! <https://drafts.csswg.org/css-values-4/#math>
 
+use crate::math;
 use std::{
   f32::consts::{E, PI},
   fmt::{self, Write},
@@ -387,7 +388,7 @@ fn parse_function<'i>(name: &str, input: &mut Parser<'i>, depth: u32) -> ParseRe
         _ => return Err(invalid()),
       };
 
-      Node::Number(value.ln() / base.ln())
+      Node::Number(math::ln(value) / math::ln(base))
     },
     _ => return Err(invalid()),
   };
@@ -409,11 +410,11 @@ fn fold_unary(name: &str, argument: Node) -> Option<Node> {
     "sin" => Node::Number(Angle::new(degrees).sin_cos_degrees().0),
     "cos" => Node::Number(Angle::new(degrees).sin_cos_degrees().1),
     "tan" => Node::Number(tan_degrees(degrees)),
-    "asin" if number => Node::Angle(value.raw.asin().to_degrees()),
-    "acos" if number => Node::Angle(value.raw.acos().to_degrees()),
-    "atan" if number => Node::Angle(value.raw.atan().to_degrees()),
+    "asin" if number => Node::Angle(math::asin(value.raw).to_degrees()),
+    "acos" if number => Node::Angle(math::acos(value.raw).to_degrees()),
+    "atan" if number => Node::Angle(math::atan(value.raw).to_degrees()),
     "sqrt" if number => Node::Number(value.raw.sqrt()),
-    "exp" if number => Node::Number(value.raw.exp()),
+    "exp" if number => Node::Number(math::exp(value.raw)),
     _ => return None,
   })
 }
@@ -435,7 +436,7 @@ fn tan_degrees(degrees: f32) -> f32 {
     ][(octants as i32 & 7) as usize];
   }
 
-  degrees.to_radians().tan()
+  math::tan(degrees.to_radians())
 }
 
 /// `mod()` and `rem()` as nodes, and `atan2()` and `pow()` computed now.
@@ -450,10 +451,10 @@ fn fold_binary(name: &str, first: Node, second: Node) -> Option<Node> {
     "atan2" => {
       let (y, x) = (first.eval(&CalcFormula::absolute_px)?, second.eval(&CalcFormula::absolute_px)?);
 
-      Some(Node::Angle(y.raw.atan2(x.raw).to_degrees()))
+      Some(Node::Angle(math::atan2(y.raw, x.raw).to_degrees()))
     },
     "pow" => Some(Node::Number(
-      first.constant_number()?.powf(second.constant_number()?),
+      math::pow(first.constant_number()?, second.constant_number()?),
     )),
     _ => None,
   }

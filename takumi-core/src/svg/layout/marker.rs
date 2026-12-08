@@ -1,6 +1,7 @@
 //! Markers on the vertices of a shape, after Blink's `SVGMarkerDataBuilder` and
 //! `LayoutSVGResourceMarker::MarkerTransformation`.
 
+use crate::math;
 use std::{
   f32::consts::{FRAC_PI_2, PI},
   rc::Rc,
@@ -468,7 +469,7 @@ fn bisector_angle(
   }
 
   fn vector_angle(x: f32, y: f32) -> f32 {
-    let radians = y.atan2(x);
+    let radians = math::atan2(y, x);
 
     if radians.is_nan() {
       0.0

@@ -1,5 +1,6 @@
 //! Resolves a shaped glyph to a bitmap or an outline, COLR layers included.
 
+use crate::math;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -556,7 +557,7 @@ fn resolve_outline_commands(
 }
 
 fn transform_commands(paths: &mut [Command], skew_degrees: f32) {
-  let skew_tangent = skew_degrees.to_radians().tan();
+  let skew_tangent = math::tan(skew_degrees.to_radians());
 
   for command in paths {
     *command = command.map_points(|point| Point::new(point.x + point.y * skew_tangent, point.y));

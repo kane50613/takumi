@@ -5,6 +5,7 @@
 
 // Follows Blink, under the notice in LICENSE-CHROMIUM.
 
+use crate::math;
 use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
 
 use crate::{
@@ -147,9 +148,9 @@ impl Corner {
     } else {
       end_radius - length(self.v3())
     };
-    let parameter = origin.curvature.log2();
-    let exponent = parameter.abs().exp2();
-    let convex_half_corner = 0.5f32.powf(1.0 / exponent);
+    let parameter = math::log2(origin.curvature);
+    let exponent = math::exp2(parameter.abs());
+    let convex_half_corner = math::pow(0.5, 1.0 / exponent);
     let half_corner = if parameter < 0.0 {
       1.0 - convex_half_corner
     } else {
@@ -246,7 +247,7 @@ impl Corner {
 
     append_shaped_corner(
       path,
-      Superellipse(self.curvature.log2()),
+      Superellipse(math::log2(self.curvature)),
       self.center,
       self.v1(),
       self.start - self.center,
@@ -255,7 +256,7 @@ impl Corner {
 
   /// The point halfway along the curve, as Blink's `HalfCorner`.
   fn half_corner(&self) -> Point<f32> {
-    let half = 0.5f32.powf(1.0 / self.curvature);
+    let half = math::pow(0.5, 1.0 / self.curvature);
 
     self.map(half, half)
   }
@@ -748,7 +749,7 @@ impl Corner {
       return self.outer;
     }
 
-    let normalized = 2.0 * 0.5f32.powf(1.0 / self.curvature) - 0.5;
+    let normalized = 2.0 * math::pow(0.5, 1.0 / self.curvature) - 0.5;
 
     self.map(normalized, normalized)
   }

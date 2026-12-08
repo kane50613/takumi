@@ -3,6 +3,7 @@
 //! gradient's color hints and the stops before the center of a radial gradient.
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/graphics/color.cc>
 
+use crate::math;
 use std::f32::consts::PI;
 
 use cssparser::match_ignore_ascii_case;
@@ -523,7 +524,7 @@ fn xyz_d50_to_lab([x, y, z]: [f32; 3]) -> [f32; 3] {
     if t <= (24.0 / 116.0) * (24.0 / 116.0) * (24.0 / 116.0) {
       (841.0 / 108.0) * t + 16.0 / 116.0
     } else {
-      t.powf(1.0 / 3.0)
+      math::pow(t, 1.0 / 3.0)
     }
   };
   let x = forward(x / D50[0]);
@@ -551,9 +552,9 @@ fn xyz_d50_to_oklab(xyz: [f32; 3]) -> [f32; 3] {
   // `powExt`.
   let lms = XYZ_D65_TO_LMS.apply(xyz_d65).map(|value| {
     if value < 0.0 {
-      -(-value).powf(1.0 / 3.0)
+      -math::pow(-value, 1.0 / 3.0)
     } else {
-      value.powf(1.0 / 3.0)
+      math::pow(value, 1.0 / 3.0)
     }
   });
 
@@ -566,12 +567,12 @@ fn xyz_d50_to_oklab(xyz: [f32; 3]) -> [f32; 3] {
 fn lch_to_lab([l, c, h]: [f32; 3]) -> [f32; 3] {
   let radians = h * PI / 180.0;
 
-  [l, c * radians.cos(), c * radians.sin()]
+  [l, c * math::cos(radians), c * math::sin(radians)]
 }
 
 /// `gfx::LabToLch`.
 fn lab_to_lch([l, a, b]: [f32; 3]) -> [f32; 3] {
-  [l, (a * a + b * b).sqrt(), b.atan2(a) * 180.0 / PI]
+  [l, (a * a + b * b).sqrt(), math::atan2(b, a) * 180.0 / PI]
 }
 
 /// `gfx::HSLToSRGB`, with saturation and lightness from 0 to 1.

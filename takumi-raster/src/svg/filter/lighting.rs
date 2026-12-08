@@ -1,5 +1,6 @@
 use super::{BYTE_TO_FLOAT, DiffuseLighting, LightSource, SpecularLighting};
 use crate::blend::unorm_to_byte;
+use takumi_core::math;
 use takumi_core::{geometry::Rect, style::Color};
 
 /// How far past its cutoff a spotlight fades in, Skia's `kConeAAThreshold`.
@@ -75,9 +76,9 @@ impl Lighting {
         let (azimuth, elevation) = (azimuth.to_radians(), elevation.to_radians());
 
         Light::Distant(unit_direction([
-          azimuth.cos() * elevation.cos(),
-          azimuth.sin() * elevation.cos(),
-          elevation.sin(),
+          math::cos(azimuth) * math::cos(elevation),
+          math::sin(azimuth) * math::cos(elevation),
+          math::sin(elevation),
         ]))
       }
       LightSource::Point { x, y, z } => Light::Point([x, y, z]),
@@ -95,7 +96,7 @@ impl Lighting {
             spot.points_at_z - spot.z,
           ]),
           falloff: spot.specular_exponent,
-          cos_cutoff: cone.to_radians().cos(),
+          cos_cutoff: math::cos(cone.to_radians()),
         }
       }
     };
@@ -193,9 +194,9 @@ impl Lighting {
             *scale = if cos_angle < cos_cutoff {
               0.0
             } else if cos_angle < cos_cutoff + CONE_FADE {
-              cos_angle.powf(falloff) * (cos_angle - cos_cutoff) / CONE_FADE
+              math::pow(cos_angle, falloff) * (cos_angle - cos_cutoff) / CONE_FADE
             } else {
-              cos_angle.powf(falloff)
+              math::pow(cos_angle, falloff)
             };
           }
         }
@@ -219,7 +220,7 @@ impl Lighting {
         Material::Specular { shininess } => {
           for (pixel, ((normal, to_light), scale)) in line.iter_mut().zip(lit) {
             let half_way = normalize([to_light[0], to_light[1], to_light[2] + 1.0]);
-            let coefficient = dot(*normal, half_way).powf(shininess) * scale;
+            let coefficient = math::pow(dot(*normal, half_way), shininess) * scale;
             let [red, green, blue] = self
               .color
               .map(|channel| (coefficient * channel).clamp(0.0, 1.0));

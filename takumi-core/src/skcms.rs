@@ -2,6 +2,8 @@
 //! named ones Skia's `SkNamedTransferFn` and `SkNamedGamut` give.
 //! <https://skia.googlesource.com/skcms/+/refs/heads/main/skcms.cc>
 
+use crate::math;
+
 /// `skcms_TransferFunction`: `c * x + f` below `d`, and `(a * x + b)^g + e` from `d` on, mirrored
 /// for negative `x`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -171,14 +173,14 @@ impl TransferFunction {
       return sign * (base + self.e);
     }
 
-    sign * (base.powf(self.g) + self.e)
+    sign * (math::pow(base, self.g) + self.e)
   }
 
   /// Chromium's `skcms::TransferFunction_invert` from `skia/ext/skcms_ext.cc`, which raises with the
   /// exact `powf` and checks no curve type.
   pub fn invert_exact(&self) -> Option<Self> {
     let d_l = self.c * self.d + self.f;
-    let d_r = (self.a * self.d + self.b).powf(self.g) + self.e;
+    let d_r = math::pow(self.a * self.d + self.b, self.g) + self.e;
 
     if (d_l - d_r).abs() > 1.0 / 512.0 {
       return None;
@@ -199,7 +201,7 @@ impl TransferFunction {
       inverse.f = -self.f / self.c;
     }
 
-    let k = self.a.powf(-self.g);
+    let k = math::pow(self.a, -self.g);
 
     inverse.g = 1.0 / self.g;
     inverse.a = k;
@@ -225,7 +227,7 @@ impl TransferFunction {
     if s < inverse.d {
       inverse.f = 1.0 - sign * inverse.c * s;
     } else {
-      inverse.e = 1.0 - sign * (inverse.a * s + inverse.b).powf(inverse.g);
+      inverse.e = 1.0 - sign * math::pow(inverse.a * s + inverse.b, inverse.g);
     }
 
     Some(inverse)

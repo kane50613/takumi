@@ -1,3 +1,4 @@
+use crate::math;
 use std::{
   array::from_fn,
   fmt::{self, Display},
@@ -661,7 +662,7 @@ impl Color {
       if value <= 0.040_45 {
         value / 12.92
       } else {
-        ((value + 0.055) / 1.055).powf(2.4)
+        math::pow((value + 0.055) / 1.055, 2.4)
       }
     };
 

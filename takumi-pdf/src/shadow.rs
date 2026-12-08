@@ -1,5 +1,7 @@
 //! Approximate: a shadow's blur as a stack of fainter spread bands, since PDF has no blur.
 
+use takumi_core::math;
+
 /// Bands used to fake one blurred edge. Eight is enough that the steps read as
 /// a gradient at the blur radii interfaces actually use.
 const BLUR_BANDS: usize = 8;
@@ -65,7 +67,7 @@ fn erfc(x: f32) -> f32 {
   let poly = A.iter().rev().fold(0.0, |accumulated, coefficient| {
     (accumulated + coefficient) * t
   });
-  let erf = 1.0 - poly * (-x * x).exp();
+  let erf = 1.0 - poly * math::exp(-x * x);
 
   1.0 - sign * erf
 }

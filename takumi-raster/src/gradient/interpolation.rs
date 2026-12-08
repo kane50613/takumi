@@ -3,6 +3,7 @@
 //! `SkGradientBaseShader::AppendInterpolatedToDstStages` appends its stages.
 
 use std::{array::from_fn, f32::consts::PI};
+use takumi_core::math;
 
 use takumi_core::style::{ColorInterpolationMethod, ColorSpace, HueDirection};
 
@@ -330,7 +331,7 @@ fn lab_to_hcl(
   powerless: &mut bool,
 ) -> [f32; 4] {
   // `sk_float_radians_to_degrees`, whose float factor lies an ulp below `f32::to_degrees`'.
-  let hue = b.atan2(a) * (180.0 / PI);
+  let hue = math::atan2(b, a) * (180.0 / PI);
   let chroma = (a * a + b * b).sqrt();
 
   if chroma <= max_powerless_chroma {

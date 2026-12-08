@@ -1,3 +1,4 @@
+use crate::math;
 use std::{array::from_fn, fmt};
 
 use cssparser::{Parser, Token};
@@ -830,7 +831,10 @@ impl ResolvedGradientItem {
 
       for new_offset in offsets {
         let point_relative_offset = (new_offset - offset_left) / total_dist;
-        let weighting = point_relative_offset.powf(0.5_f32.ln() / hint_relative_offset.ln());
+        let weighting = math::pow(
+          point_relative_offset,
+          math::ln(0.5_f32) / math::ln(hint_relative_offset),
+        );
         // Blink leaves such a stop its default color, transparent black.
         let color = if weighting.is_finite() {
           interpolation.mix(left, right, weighting)

@@ -5,6 +5,8 @@ use takumi::{
   render_animation,
 };
 
+use takumi_core::math;
+
 use crate::test_utils::{CONTEXT, run_animation_fixture_test};
 
 const BOUNCING_TEXT_FPS: u32 = 10;
@@ -18,7 +20,7 @@ fn bouncing_text_frames() -> Vec<Node> {
   (0..frame_count)
     .map(|frame_index| {
       let progress = frame_index as f32 / denominator;
-      let bounce = (progress * 2.0 * PI).sin().abs();
+      let bounce = math::sin(progress * 2.0 * PI).abs();
       let y_offset = -140.0 * bounce;
 
       bouncing_text_node(y_offset)

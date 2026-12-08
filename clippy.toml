@@ -1,0 +1,17 @@
+# takumi_core::math evaluates these in f64, so the wasm links one libm family.
+disallowed-methods = [
+  "f32::sin",
+  "f32::cos",
+  "f32::sin_cos",
+  "f32::tan",
+  "f32::asin",
+  "f32::acos",
+  "f32::atan",
+  "f32::atan2",
+  "f32::powf",
+  "f32::exp",
+  "f32::exp2",
+  "f32::ln",
+  "f32::log",
+  "f32::log2",
+]

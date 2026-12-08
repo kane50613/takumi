@@ -92,6 +92,7 @@ fn approximate_half_corner(exponent: f64) -> (f32, f32, f32) {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::math;
 
   fn superellipse_error(exponent: f32, contour: &CornerContour) -> f32 {
     let cubics: Vec<([f32; 2], [[f32; 2]; 3])> = match contour {
@@ -117,7 +118,7 @@ mod tests {
           + 3.0 * u * t * t * c2[1]
           + t * t * t * end[1];
 
-        let residual = x.max(0.0).powf(exponent) + y.max(0.0).powf(exponent) - 1.0;
+        let residual = math::pow(x.max(0.0), exponent) + math::pow(y.max(0.0), exponent) - 1.0;
 
         max_error = max_error.max(residual.abs());
       }
@@ -143,7 +144,7 @@ mod tests {
       let CornerContour::Cubics([_, _, [x, y]], _) = corner_contour(shape) else {
         panic!("expected two cubics");
       };
-      let expected = 0.5f32.powf(1.0 / shape.exponent());
+      let expected = math::pow(0.5, 1.0 / shape.exponent());
 
       assert!((x - expected).abs() < 1e-5);
       assert!((y - expected).abs() < 1e-5);

@@ -1,3 +1,4 @@
+use crate::math;
 use std::fmt;
 
 use cssparser::Parser;
@@ -665,7 +666,7 @@ fn ray_length(start: Point<f32>, ray: &RayShape, size: Size<f32>) -> f32 {
         return 0.0;
       }
       let theta = ray.angle.to_radians();
-      let (mut sin_t, mut cos_t) = (theta.sin(), theta.cos());
+      let (mut sin_t, mut cos_t) = (math::sin(theta), math::cos(theta));
       let vertical = if cos_t >= 0.0 {
         start.y
       } else {
@@ -709,8 +710,8 @@ fn sample_ray(
 
   (
     Point {
-      x: start.x + traveled * direction.cos(),
-      y: start.y + traveled * direction.sin(),
+      x: start.x + traveled * math::cos(direction),
+      y: start.y + traveled * math::sin(direction),
     },
     tangent,
   )

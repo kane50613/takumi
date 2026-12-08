@@ -1,6 +1,7 @@
 //! Skia's stroker, `SkStroke` and `SkPathStroker` in `src/core/SkStroke.cpp` with the caps and
 //! joins of `src/core/SkStrokerPriv.cpp`: the outline a stroke of a path fills.
 
+use crate::math;
 use crate::math::{NEARLY_ZERO, eq_f32, hash_f32, nearly_zero};
 use std::{
   cmp::Ordering,
@@ -1798,7 +1799,7 @@ fn solve_cubic_poly(coeff: [f32; 4]) -> CurveRoots<3> {
   let a_third = a / 3.0;
 
   if r2_minus_q3 < 0.0 {
-    let theta = pin(r / q3.sqrt(), -1.0, 1.0).acos();
+    let theta = math::acos(pin(r / q3.sqrt(), -1.0, 1.0));
     let neg_2_root_q = -2.0 * q.sqrt();
     let pi = std::f32::consts::PI;
 
@@ -1807,7 +1808,7 @@ fn solve_cubic_poly(coeff: [f32; 4]) -> CurveRoots<3> {
       (theta + 2.0 * pi) / 3.0,
       (theta - 2.0 * pi) / 3.0,
     ]
-    .map(|angle| pin(neg_2_root_q * angle.cos() - a_third, 0.0, 1.0));
+    .map(|angle| pin(neg_2_root_q * math::cos(angle) - a_third, 0.0, 1.0));
     values.sort_by(f32::total_cmp);
 
     // `collaps_duplicates`.
@@ -1824,7 +1825,7 @@ fn solve_cubic_poly(coeff: [f32; 4]) -> CurveRoots<3> {
   }
 
   // `SkScalarCubeRoot`.
-  let mut big_a = (r.abs() + r2_minus_q3.sqrt()).powf(0.333_333_3);
+  let mut big_a = math::pow(r.abs() + r2_minus_q3.sqrt(), 0.333_333_3);
 
   if r > 0.0 {
     big_a = -big_a;

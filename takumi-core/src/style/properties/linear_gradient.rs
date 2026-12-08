@@ -1,3 +1,4 @@
+use crate::math;
 use std::{
   f32::consts::PI,
   f64::consts::SQRT_2,
@@ -85,7 +86,7 @@ impl LinearGradient {
     } else {
       let rad = degrees.to_radians();
 
-      (rad.sin(), -rad.cos())
+      (math::sin(rad), -math::cos(rad))
     }
   }
 
@@ -96,7 +97,7 @@ impl LinearGradient {
       LinearGradientDirection::Angle(angle) => *angle,
       LinearGradientDirection::Keyword(keyword) => match keyword.corner_direction(width, height) {
         // A bearing turns clockwise from north, where `atan2` turns counterclockwise from east.
-        Some((x, y)) => 90.0 - (-y).atan2(x).to_degrees(),
+        Some((x, y)) => 90.0 - math::atan2(-y, x).to_degrees(),
         None => *keyword.to_angle(),
       },
     };
@@ -153,7 +154,7 @@ fn end_points_from_angle(degrees: f32, width: f32, height: f32) -> (Point<f32>, 
   }
 
   // A bearing turns clockwise from north, where `tan` turns counterclockwise from east.
-  let slope = ((90.0 - degrees) * PI / 180.0).tan();
+  let slope = math::tan((90.0 - degrees) * PI / 180.0);
   let perpendicular_slope = -1.0 / slope;
   let half_width = width / 2.0;
   let half_height = height / 2.0;

@@ -7,7 +7,7 @@
 
 use takumi_core::{
   geometry::Size,
-  math::{NEARLY_ZERO, nearly_zero},
+  math::{self, NEARLY_ZERO, nearly_zero},
   style::{Affine, ImageScalingAlgorithm},
 };
 
@@ -257,7 +257,7 @@ fn mip_level(scale_x: f32, scale_y: f32) -> u32 {
   }
 
   // The -0.5 bias emulates the GPU's sharpening mipmap option.
-  let level = (-scale.log2() - 0.5).max(0.0);
+  let level = (-math::log2(scale) - 0.5).max(0.0);
 
   // `sk_float_round2int`.
   (level + 0.5).floor() as u32

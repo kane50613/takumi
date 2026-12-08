@@ -1,3 +1,4 @@
+use crate::math;
 use std::fmt;
 
 use cssparser::{Parser, Token, match_ignore_ascii_case};
@@ -29,9 +30,7 @@ impl Superellipse {
 
   /// The superellipse exponent `k = 2^s`, clamped to `2^±16`.
   pub(crate) fn exponent(self) -> f32 {
-    Self::DEGENERATE_PARAMETER
-      .min(self.0.max(-Self::DEGENERATE_PARAMETER))
-      .exp2()
+    math::exp2(Self::DEGENERATE_PARAMETER.min(self.0.max(-Self::DEGENERATE_PARAMETER)))
   }
 
   /// Treated as `square`: the corner renders with no curvature.
@@ -51,7 +50,7 @@ impl Superellipse {
 
   fn to_interpolable(self) -> f32 {
     // https://drafts.csswg.org/css-borders-4/#corner-shape-interpolation
-    let half_corner = 0.5f32.powf(0.5f32.powf(self.0.abs()));
+    let half_corner = math::pow(0.5, math::pow(0.5, self.0.abs()));
 
     if self.0 >= 0.0 {
       half_corner
@@ -71,7 +70,7 @@ impl Superellipse {
       return Self(sign * Self::DEGENERATE_PARAMETER);
     }
 
-    let parameter = half_corner.log(0.5).log(0.5);
+    let parameter = math::ln(math::ln(half_corner) / math::ln(0.5)) / math::ln(0.5);
 
     Self(sign * parameter.clamp(0.0, Self::DEGENERATE_PARAMETER))
   }

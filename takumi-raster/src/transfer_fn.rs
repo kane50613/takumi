@@ -66,12 +66,13 @@ fn approx_pow2(x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use takumi_core::math;
 
   #[test]
   fn approx_powf_stays_near_powf() {
     for x in (1..=100).map(|step| step as f32 / 100.0) {
       for y in [0.416_666_66, 2.4] {
-        let error = (approx_powf(x, y) - x.powf(y)).abs();
+        let error = (approx_powf(x, y) - math::pow(x, y)).abs();
 
         assert!(error < 1.0 / 1024.0, "{x}^{y} is off by {error}");
       }

@@ -1,4 +1,5 @@
 use crate::{pixmap::Pixmap, style::FillRule};
+use takumi_core::math;
 use takumi_core::{
   geometry::Rect,
   path::{Path, PathBuilder},
@@ -72,7 +73,10 @@ fn even_odd_leaves_the_star_center_empty() {
     .map(|index| {
       let angle = std::f32::consts::PI * (0.5 + 0.8 * index as f32);
 
-      (40.0 + 38.0 * angle.cos(), 40.0 - 38.0 * angle.sin())
+      (
+        40.0 + 38.0 * math::cos(angle),
+        40.0 - 38.0 * math::sin(angle),
+      )
     })
     .collect();
   let star = polygon(&points);

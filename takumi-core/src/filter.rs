@@ -1,5 +1,6 @@
 //! The colour-matrix CSS `filter` functions, as Filter Effects defines each `feColorMatrix`.
 
+use crate::math;
 use smallvec::SmallVec;
 
 use crate::style::{Angle, Filter, LUMA_WEIGHTS, PercentageNumber, SEPIA_WEIGHTS, TransferTable};
@@ -258,7 +259,7 @@ impl ColorMatrix {
       [0.143, 0.140, -0.283],
       [-0.787, 0.715, 0.072],
     ];
-    let (sin, cos) = angle.to_radians().sin_cos();
+    let (sin, cos) = math::sin_cos(angle.to_radians());
     let mut matrix = IDENTITY;
 
     for (index, row) in matrix.rows.iter_mut().take(3).enumerate() {
@@ -357,13 +358,16 @@ impl TransferFunction {
 #[cfg(test)]
 mod tests {
   use super::{ColorMatrix, ColorMatrixChain, TransferFunction};
-  use crate::style::{Angle, Filter, PercentageNumber};
+  use crate::{
+    math,
+    style::{Angle, Filter, PercentageNumber},
+  };
 
   /// cc's `GetHueRotateMatrix` takes `cosf` and `sinf` of the specified degrees.
   #[test]
   fn a_hue_rotation_reads_the_specified_degrees() {
     for degrees in [400.0_f32, -90.0, 720.0, 1234.5] {
-      let (sin, cos) = degrees.to_radians().sin_cos();
+      let (sin, cos) = math::sin_cos(degrees.to_radians());
       let rows = ColorMatrix::hue_rotate(Angle::new(degrees)).rows;
 
       assert_eq!(
