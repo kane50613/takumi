@@ -1019,19 +1019,30 @@ fn nearly_equal(a: f32, b: f32) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
   use super::*;
 
   const SVG: Interpolation = Interpolation::UNPREMULTIPLIED_SRGB;
 
-  fn stop(position: f32, color: [f32; 4]) -> GradientStop {
+  pub(crate) fn stop(position: f32, color: [f32; 4]) -> GradientStop {
     GradientStop { position, color }
   }
 
-  const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
-  const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+  pub(crate) const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+  pub(crate) const LIME: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+  pub(crate) const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
-  fn row(gradient: &Gradient, y: i32, width: usize) -> Vec<[u8; 4]> {
+  /// A gradient as SVG draws one, in unpremultiplied sRGB and undithered.
+  pub(crate) fn svg_gradient(
+    shape: GradientShape,
+    stops: &[GradientStop],
+    spread: SpreadMethod,
+    transform: Affine,
+  ) -> Result<Gradient, Option<[u8; 4]>> {
+    Gradient::new(shape, stops, spread, SVG, transform, false)
+  }
+
+  pub(crate) fn row(gradient: &Gradient, y: i32, width: usize) -> Vec<[u8; 4]> {
     let mut out = vec![[0; 4]; width];
 
     gradient.shade_row(0, y, &mut out);
@@ -1040,16 +1051,14 @@ mod tests {
 
   #[test]
   fn a_linear_gradient_interpolates_between_its_stops() {
-    let gradient = Gradient::new(
+    let gradient = svg_gradient(
       GradientShape::Linear {
         start: Point::new(0.0, 0.0),
         end: Point::new(10.0, 0.0),
       },
       &[stop(0.0, RED), stop(1.0, BLUE)],
       SpreadMethod::Pad,
-      SVG,
       Affine::IDENTITY,
-      false,
     )
     .unwrap();
     let pixels = row(&gradient, 0, 10);
@@ -1061,16 +1070,14 @@ mod tests {
 
   #[test]
   fn pad_paints_the_first_stop_before_a_hard_stop_at_the_start() {
-    let gradient = Gradient::new(
+    let gradient = svg_gradient(
       GradientShape::Linear {
         start: Point::new(5.0, 0.0),
         end: Point::new(10.0, 0.0),
       },
       &[stop(0.0, RED), stop(0.0, BLUE), stop(1.0, BLUE)],
       SpreadMethod::Pad,
-      SVG,
       Affine::IDENTITY,
-      false,
     )
     .unwrap();
     let pixels = row(&gradient, 0, 10);
@@ -1086,24 +1093,8 @@ mod tests {
       end: Point::new(4.0, 0.0),
     };
     let stops = [stop(0.0, RED), stop(1.0, BLUE)];
-    let repeat = Gradient::new(
-      shape,
-      &stops,
-      SpreadMethod::Repeat,
-      SVG,
-      Affine::IDENTITY,
-      false,
-    )
-    .unwrap();
-    let reflect = Gradient::new(
-      shape,
-      &stops,
-      SpreadMethod::Reflect,
-      SVG,
-      Affine::IDENTITY,
-      false,
-    )
-    .unwrap();
+    let repeat = svg_gradient(shape, &stops, SpreadMethod::Repeat, Affine::IDENTITY).unwrap();
+    let reflect = svg_gradient(shape, &stops, SpreadMethod::Reflect, Affine::IDENTITY).unwrap();
 
     assert_eq!(row(&repeat, 0, 8)[4], row(&repeat, 0, 8)[0]);
     assert_eq!(row(&reflect, 0, 8)[4], row(&reflect, 0, 8)[3]);
@@ -1118,34 +1109,18 @@ mod tests {
     let stops = [stop(0.0, RED), stop(1.0, BLUE)];
 
     assert_eq!(
-      Gradient::new(
-        shape,
-        &stops,
-        SpreadMethod::Pad,
-        SVG,
-        Affine::IDENTITY,
-        false
-      )
-      .err(),
+      svg_gradient(shape, &stops, SpreadMethod::Pad, Affine::IDENTITY).err(),
       Some(Some([0, 0, 255, 255]))
     );
     assert_eq!(
-      Gradient::new(
-        shape,
-        &stops,
-        SpreadMethod::Repeat,
-        SVG,
-        Affine::IDENTITY,
-        false
-      )
-      .err(),
+      svg_gradient(shape, &stops, SpreadMethod::Repeat, Affine::IDENTITY).err(),
       Some(Some([128, 0, 128, 255]))
     );
   }
 
   #[test]
   fn a_radial_gradient_follows_the_distance_from_its_center() {
-    let gradient = Gradient::new(
+    let gradient = svg_gradient(
       GradientShape::Conical {
         start: Point::new(5.0, 5.0),
         start_radius: 0.0,
@@ -1154,9 +1129,7 @@ mod tests {
       },
       &[stop(0.0, RED), stop(1.0, BLUE)],
       SpreadMethod::Pad,
-      SVG,
       Affine::IDENTITY,
-      false,
     )
     .unwrap();
     let pixels = row(&gradient, 4, 10);
@@ -1371,15 +1344,7 @@ mod tests {
         end,
         end_radius,
       };
-      let gradient = Gradient::new(
-        shape,
-        &stops,
-        SpreadMethod::Pad,
-        SVG,
-        Affine::IDENTITY,
-        false,
-      )
-      .unwrap();
+      let gradient = svg_gradient(shape, &stops, SpreadMethod::Pad, Affine::IDENTITY).unwrap();
 
       for y in 0..32 {
         let ours = row(&gradient, y, 32);
