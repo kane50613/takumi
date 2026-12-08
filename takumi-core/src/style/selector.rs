@@ -25,7 +25,7 @@ use crate::{
   keyframes::parse_keyframe_prelude,
   matching::RuleIndex,
   style::{
-    BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, FromCss, FromCssStr,
+    BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, FromCssStr,
     IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, PageName,
     PropertySyntax, RawDeclaration, RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock,
     expand_apply,
@@ -1536,9 +1536,8 @@ fn parse_at_rule_prelude<'i>(
   ))))
 }
 
-/// Parses layer names as identifiers with CSS-wide keywords reserved.
-/// <https://www.w3.org/TR/css-cascade-5/#layer-names>
-/// <https://www.w3.org/TR/css-cascade-5/#defaulting-keywords>
+/// A `<layer-name>`, whose segments are any `<ident>` but a CSS-wide keyword, so `default` is one.
+/// <https://drafts.csswg.org/css-cascade-5/#layer-names>
 pub(crate) fn parse_layer_name<'i>(
   input: &mut Parser<'i>,
 ) -> Result<LayerPath, ParseError<StyleSheetParseError>> {
@@ -1546,10 +1545,8 @@ pub(crate) fn parse_layer_name<'i>(
 
   loop {
     let name = input.expect_ident()?;
-    if CssWideKeyword::VALID_TOKENS
-      .iter()
-      .any(|keyword| name.eq_ignore_ascii_case(keyword))
-    {
+
+    if CssWideKeyword::spells(name) {
       return Err(ParseError::unexpected_token());
     }
     segments.push(LayerName::Named(name.to_string()));
