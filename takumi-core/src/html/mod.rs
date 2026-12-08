@@ -27,7 +27,7 @@ mod named_references;
 use std::{
   borrow::Cow,
   cell::{Cell, RefCell},
-  collections::{BTreeMap, HashMap},
+  collections::HashMap,
   str::FromStr,
   sync::{Arc, LazyLock},
 };
@@ -37,7 +37,8 @@ use crate::resources::image::SvgSource;
 use crate::{
   form_control::InputType,
   layout::node::{
-    ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, size_attribute,
+    ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, insert_attribute,
+    size_attribute,
   },
   resources::{image::ImageSource, image_buffer::ImageBuffer},
   style::{
@@ -897,7 +898,7 @@ impl NodeBuilder<'_> {
       node.metadata.style_owner = style_owner(handle);
     }
 
-    let mut attributes = BTreeMap::new();
+    let mut attributes = Vec::new();
 
     for attr in attrs {
       let name = &*attr.local;
@@ -921,7 +922,7 @@ impl NodeBuilder<'_> {
             node = node.with_lang(lang);
           }
           if keeps_text {
-            attributes.insert(self.names.get(name), value.into());
+            insert_attribute(&mut attributes, self.names.get(name), value.into());
           }
         }
         // Only the lowercase spellings move into the field, so `attr(dir)` reads any other back.
@@ -938,7 +939,7 @@ impl NodeBuilder<'_> {
         // Consumed above; keep out of the passthrough attributes.
         _ if name == self.tw_property => {}
         _ => {
-          attributes.insert(self.names.get(name), value.into());
+          insert_attribute(&mut attributes, self.names.get(name), value.into());
         }
       }
     }
@@ -982,10 +983,15 @@ impl NodeBuilder<'_> {
     Ok(match handle.data() {
       NodeData::Text(contents) => Some(Node::text(contents.clone())),
       NodeData::Element { name, attrs, .. } => {
-        let attributes = attrs
-          .iter()
-          .map(|attr| (self.names.get(&qualified_name(attr)), attr.value.clone()))
-          .collect();
+        let mut attributes = Vec::new();
+
+        for attr in attrs.iter() {
+          insert_attribute(
+            &mut attributes,
+            self.names.get(&qualified_name(attr)),
+            attr.value.clone(),
+          );
+        }
         let mut children = Vec::new();
 
         for child in handle.children() {

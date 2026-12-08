@@ -1,6 +1,6 @@
 //! What a render tree needs from outside before it renders, read from the styled tree.
 
-use std::{collections::BTreeSet, iter::from_fn, rc::Rc, sync::Arc};
+use std::{iter::from_fn, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -29,20 +29,21 @@ use crate::{
   text::character::{treat_as_space, treat_as_zero_width_space},
 };
 
-/// The images a render tree looks up by URL and the pending fonts its text loads.
+/// The images a render tree looks up by URL and the pending fonts its text loads, each list of URLs
+/// or ids sorted.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RenderNeeds {
   /// The image URLs the tree looks up, except `data:` URIs and inline SVG.
-  pub images: BTreeSet<String>,
+  pub images: Vec<String>,
   /// The ids of the [pending faces](crate::Fonts::register_pending) font fallback would load.
-  pub faces: BTreeSet<usize>,
+  pub faces: Vec<usize>,
   /// The `@font-face` `src` URLs font fallback would load, to hand to
   /// [`Fonts::load_font_file`](crate::Fonts::load_font_file).
-  pub font_files: BTreeSet<String>,
+  pub font_files: Vec<String>,
   /// The URLs of the loaded `@font-face` files font fallback draws from, which a host keeps loaded
   /// until the render runs.
-  pub loaded_font_files: BTreeSet<String>,
+  pub loaded_font_files: Vec<String>,
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
@@ -54,10 +55,10 @@ pub struct RenderNeeds {
 impl Extend<RenderNeeds> for RenderNeeds {
   fn extend<I: IntoIterator<Item = RenderNeeds>>(&mut self, reads: I) {
     for read in reads {
-      self.images.extend(read.images);
-      self.faces.extend(read.faces);
-      self.font_files.extend(read.font_files);
-      self.loaded_font_files.extend(read.loaded_font_files);
+      insert_sorted(&mut self.images, read.images);
+      insert_sorted(&mut self.faces, read.faces);
+      insert_sorted(&mut self.font_files, read.font_files);
+      insert_sorted(&mut self.loaded_font_files, read.loaded_font_files);
 
       for character in read.missing_characters {
         if !self.missing_characters.contains(&character) {
@@ -184,7 +185,7 @@ impl RenderNode {
 
       if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|node| &node.kind) {
         if let Some(url) = image.url() {
-          needs.needs.images.insert(url.to_owned());
+          insert_sorted(&mut needs.needs.images, [url.to_owned()]);
         }
 
         needs.add_svg_text(|| svg_image(&image.src, &node.context), &node.context);
@@ -233,7 +234,7 @@ impl NeedsCollector {
     for image in images {
       if let BackgroundImage::Url(url) = image {
         if is_image_reference(url) {
-          self.needs.images.insert(url.to_string());
+          insert_sorted(&mut self.needs.images, [url.to_string()]);
         }
 
         self.add_svg_text(|| svg_url(url, context), context);
@@ -271,7 +272,7 @@ impl NeedsCollector {
         .flat_map(|keyframe| keyframe.declarations.image_urls())
       {
         if is_image_reference(url) {
-          self.needs.images.insert(url.to_owned());
+          insert_sorted(&mut self.needs.images, [url.to_owned()]);
         }
 
         self.add_svg_text(|| svg_url(url, context), context);
@@ -410,11 +411,11 @@ fn reach(
 
   match list.face_for_character(character, priority) {
     Some(ReachedFace::Pending(PendingSource::Listed(id))) => {
-      needs.faces.insert(id);
+      insert_sorted(&mut needs.faces, [id]);
     }
     #[cfg(feature = "font-face")]
     Some(ReachedFace::Pending(PendingSource::Url(url))) => {
-      needs.font_files.insert(url.to_string());
+      insert_sorted(&mut needs.font_files, [url.to_string()]);
     }
     Some(ReachedFace::Loaded(id)) => {
       insert_loaded(needs, loaded_font_files, id);
@@ -429,7 +430,16 @@ fn reach(
 /// Adds the loaded `@font-face` files whose data `id` names to what `needs` keeps loaded.
 fn insert_loaded(needs: &mut RenderNeeds, files: &FxHashMap<u64, Vec<Arc<str>>>, id: u64) {
   for url in files.get(&id).into_iter().flatten() {
-    needs.loaded_font_files.insert(url.to_string());
+    insert_sorted(&mut needs.loaded_font_files, [url.to_string()]);
+  }
+}
+
+/// Adds each of `values` that the sorted `set` lacks.
+fn insert_sorted<T: Ord>(set: &mut Vec<T>, values: impl IntoIterator<Item = T>) {
+  for value in values {
+    if let Err(index) = set.binary_search(&value) {
+      set.insert(index, value);
+    }
   }
 }
 

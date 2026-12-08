@@ -202,8 +202,6 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
-  use std::collections::BTreeMap;
-
   use crate::{
     layout::node::Node,
     style::{Direction, UnicodeBidi},
@@ -212,12 +210,7 @@ mod tests {
   fn element(tag: &str, attributes: &[(&str, &str)], children: Vec<Node>) -> Node {
     Node::container(children)
       .with_tag_name(tag)
-      .with_attributes(
-        attributes
-          .iter()
-          .map(|&(name, value)| (name.into(), value.into()))
-          .collect::<BTreeMap<_, _>>(),
-      )
+      .with_attributes(attributes.iter().copied())
   }
 
   #[test]

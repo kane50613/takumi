@@ -11,11 +11,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
-use std::{
-  collections::{BTreeMap, HashMap},
-  ops::BitOrAssign,
-  sync::Arc,
-};
+use std::{collections::HashMap, ops::BitOrAssign, sync::Arc};
 
 #[cfg(feature = "svg-raster")]
 use self::filter::SvgFilter;
@@ -24,7 +20,7 @@ use crate::{
   context::RenderContext,
   geometry::Size,
   html::markup::parse_svg_image,
-  layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind},
+  layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, insert_attribute},
   resources::{
     cache::Cache,
     font::FontsSnapshot,
@@ -341,7 +337,7 @@ impl TreeBuilder {
     };
     let index = self.push_entry(kind, parent);
     let mut node = Node::container([]).with_tag_name(self.names.get(name));
-    let mut attributes = BTreeMap::new();
+    let mut attributes = Vec::new();
     let mut href = None;
     let (mut xml_lang, mut lang) = (None, None);
 
@@ -365,7 +361,7 @@ impl TreeBuilder {
           href = Some(value);
         }
         (Some(XML_NAMESPACE), "space") => {
-          attributes.insert(self.names.get("xml:space"), value.into());
+          insert_attribute(&mut attributes, self.names.get("xml:space"), value.into());
         }
         (Some(XML_NAMESPACE), "lang") => {
           xml_lang = Some(value);
@@ -374,14 +370,14 @@ impl TreeBuilder {
           lang = Some(value);
         }
         (None, name) => {
-          attributes.insert(self.names.get(name), value.into());
+          insert_attribute(&mut attributes, self.names.get(name), value.into());
         }
         _ => {}
       }
     }
 
     if let Some(href) = href {
-      attributes.insert(self.names.get("href"), href.into());
+      insert_attribute(&mut attributes, self.names.get("href"), href.into());
     }
 
     // Blink's `Element::ComputeInheritedLanguage` reads `xml:lang` before `lang`.
@@ -393,7 +389,7 @@ impl TreeBuilder {
         node = node.with_lang(lang);
       }
       if keeps_text {
-        attributes.insert(self.names.get("lang"), text.into());
+        insert_attribute(&mut attributes, self.names.get("lang"), text.into());
       }
     }
 

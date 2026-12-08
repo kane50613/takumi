@@ -5,7 +5,7 @@ mod input;
 
 pub(crate) use directionality::DirectionStyle;
 
-use std::{cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
+use std::{cell::RefCell, mem::take, sync::Arc};
 
 use serde::Deserialize;
 use thin_vec::ThinVec;
@@ -57,6 +57,18 @@ impl Names {
 
     self.0.borrow_mut().insert(shared.clone());
     shared
+  }
+}
+
+/// Adds `name` and `value` to `attributes`, kept in name order, in place of an earlier `name`.
+pub(crate) fn insert_attribute(
+  attributes: &mut Vec<(Name, Box<str>)>,
+  name: Name,
+  value: Box<str>,
+) {
+  match attributes.binary_search_by(|(known, _)| known.cmp(&name)) {
+    Ok(index) => attributes[index].1 = value,
+    Err(index) => attributes.insert(index, (name, value)),
   }
 }
 
@@ -490,20 +502,23 @@ impl Node {
   }
 
   /// Sets the element attributes and returns the updated node.
-  pub fn with_attributes(mut self, attributes: BTreeMap<Box<str>, Box<str>>) -> Self {
-    self.metadata.attributes = Some(
-      attributes
-        .into_iter()
-        .map(|(name, value)| (Name::from(name), value))
-        .collect(),
-    );
+  pub fn with_attributes(
+    mut self,
+    attributes: impl IntoIterator<Item = (impl Into<Arc<str>>, impl Into<Box<str>>)>,
+  ) -> Self {
+    let mut sorted = Vec::new();
+
+    for (name, value) in attributes {
+      insert_attribute(&mut sorted, name.into(), value.into());
+    }
+    self.metadata.attributes = Some(sorted.into_boxed_slice());
     self
   }
 
   /// Sets the element attributes under names the document's elements share.
   #[cfg(any(feature = "html", feature = "svg"))]
-  pub(crate) fn with_named_attributes(mut self, attributes: BTreeMap<Name, Box<str>>) -> Self {
-    self.metadata.attributes = Some(attributes.into_iter().collect());
+  pub(crate) fn with_named_attributes(mut self, attributes: Vec<(Name, Box<str>)>) -> Self {
+    self.metadata.attributes = Some(attributes.into_boxed_slice());
     self
   }
 
@@ -929,8 +944,7 @@ mod tests {
 
   #[test]
   fn an_image_writes_its_own_size_once_and_zero_without_a_sign() {
-    let node = Node::image(("a.png", Some(-0.0), Some(20.0)))
-      .with_attributes(BTreeMap::from([("height".into(), "5".into())]));
+    let node = Node::image(("a.png", Some(-0.0), Some(20.0))).with_attributes([("height", "5")]);
     let html = node.to_html();
 
     assert!(html.contains(r#"width="0""#), "{html}");
@@ -944,7 +958,7 @@ mod tests {
 
     assert_eq!(node.alt(), None);
 
-    let node = node.with_attributes(BTreeMap::from([("alt".into(), "".into())]));
+    let node = node.with_attributes([("alt", "")]);
 
     assert_eq!(node.alt(), Some(""));
   }
@@ -1073,8 +1087,6 @@ mod tests {
 
 #[cfg(test)]
 mod matching_tests {
-  use std::collections::BTreeMap;
-
   use crate::{
     Cache,
     layout::node::Node,
@@ -1376,13 +1388,7 @@ mod matching_tests {
     let root = Node::container([Node::container([])
       .with_id("hero")
       .with_class_name("card featured")
-      .with_attributes(BTreeMap::from([
-        (Box::<str>::from("data-kind"), Box::<str>::from("promo")),
-        (
-          Box::<str>::from("data-state"),
-          Box::<str>::from("ready now"),
-        ),
-      ]))]);
+      .with_attributes([("data-kind", "promo"), ("data-state", "ready now")])]);
     let stylesheet = parse_stylesheet(
       r#"
         [id="hero"] { width: 10px; }
