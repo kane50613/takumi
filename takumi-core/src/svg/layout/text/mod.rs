@@ -365,7 +365,7 @@ impl SvgLayout<'_> {
 
     let start_offset = match self.length_attribute(text_path.index, "startOffset") {
       // A percentage is a distance along the whole path.
-      Some(Length::Percentage(percent)) => (path.length() * f64::from(percent) / 100.0) as f32,
+      Some(Length::Percentage(percent)) => path.length() * percent / 100.0,
       Some(length) => self.px(text_path, scope, &length, LengthAxis::X),
       None => 0.0,
     };

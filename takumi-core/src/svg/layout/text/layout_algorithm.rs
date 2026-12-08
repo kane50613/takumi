@@ -381,7 +381,7 @@ fn position_on_path(characters: &mut [Character], content: &TextContent, svg: &S
       } else if let Some(text_path) = text_path {
         let mid = character.x + character.inline_size / 2.0 + text_path.start_offset;
 
-        match text_path.path.normal_at(f64::from(mid)) {
+        match text_path.path.normal_at(mid) {
           Some(normal) => {
             let angle = normal.angle + character.rotate.unwrap_or(0.0);
 

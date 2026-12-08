@@ -1,22 +1,16 @@
 use std::fmt;
 
 use cssparser::Parser;
-use kurbo::{
-  Affine as KurboAffine, BezPath, Ellipse, ParamCurve, ParamCurveArclen, PathEl, PathSeg, Rect,
-  Shape,
-};
 
 use crate::{
-  geometry::{Point, Size, arclen_accuracy},
+  geometry::{PathCommand, Point, Rect, Size},
+  path::Path,
+  path_data::PathData,
   style::{
     AbsoluteColor, Angle, Animatable, BasicShape, FromCss, Length, MakeComputed, ParseMode,
-    ParseResult, ShapePosition, SizingContext, SpacePair, ToCss, discrete, impl_css_enum,
-    parse_nested_block,
+    ParseResult, ShapePosition, SizingContext, ToCss, discrete, impl_css_enum, parse_nested_block,
   },
 };
-
-/// Flattening tolerance (CSS px) for arc-length integration and shape sampling.
-const ARCLEN_ACCURACY: f64 = 0.25;
 
 /// `<ray-size>`: how the ray's 100% length is resolved against the reference box.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -514,130 +508,25 @@ impl<'i> FromCss<'i> for OffsetShorthand {
   const VALID_TOKENS: &'static [&'static str] = OffsetPath::VALID_TOKENS;
 }
 
-/// An axis-aligned ellipse as a path.
-fn ellipse_path(center: Point<f32>, radius: SpacePair<f32>) -> BezPath {
-  Ellipse::new(
-    (f64::from(center.x), f64::from(center.y)),
-    (f64::from(radius.x), f64::from(radius.y)),
-    0.0,
-  )
-  .to_path(ARCLEN_ACCURACY)
-}
-
-/// Converts an `offset-path` basic shape into a flattened path in the element's
-/// box-local coordinate space. Mirrors the geometry used by clip-path masking.
-fn basic_shape_to_bezpath(
-  shape: &BasicShape,
-  sizing: &SizingContext,
-  size: Size<f32>,
-) -> Option<BezPath> {
-  let px = |length: &Length, full: f32| f64::from(length.to_px(sizing, full));
-
-  match shape {
-    BasicShape::Path(path_shape) => {
-      // path() coords are CSS px; scale to device space like the to_px shapes.
-      let mut path = BezPath::from_svg(&path_shape.path).ok()?;
-      path.apply_affine(KurboAffine::scale(f64::from(sizing.to_device(1.0))));
-      Some(path)
-    }
-    BasicShape::Polygon(polygon) => {
-      let mut coordinates = polygon.coordinates.iter();
-      let first = coordinates.next()?;
-      let mut path = BezPath::new();
-      path.move_to((px(&first.x, size.width), px(&first.y, size.height)));
-      for coordinate in coordinates {
-        path.line_to((
-          px(&coordinate.x, size.width),
-          px(&coordinate.y, size.height),
-        ));
-      }
-      path.close_path();
-      Some(path)
-    }
-    BasicShape::Circle(circle) => {
-      let (center, radius) = circle.resolve(sizing, size);
-
-      Some(ellipse_path(center, SpacePair::from_single(radius)))
-    }
-    BasicShape::Ellipse(ellipse) => {
-      let (center, radius) = ellipse.resolve(sizing, size);
-
-      Some(ellipse_path(center, radius))
-    }
-    BasicShape::Url(_) => None,
-    BasicShape::Inset(inset) => {
-      // ponytail: rounded-inset corners ignored for offset-path sampling.
-      let [top, right, bottom, left] = &inset.inset.0;
-      let rect = Rect::new(
-        px(left, size.width),
-        px(top, size.height),
-        f64::from(size.width) - px(right, size.width),
-        f64::from(size.height) - px(bottom, size.height),
-      );
-      Some(rect.to_path(ARCLEN_ACCURACY))
-    }
-  }
-}
-
-fn point_and_tangent(segment: PathSeg, t: f64) -> (Point<f32>, f32) {
-  let point = segment.eval(t);
-  let before = segment.eval((t - 1e-3).max(0.0));
-  let after = segment.eval((t + 1e-3).min(1.0));
-  let tangent = (after.y - before.y).atan2(after.x - before.x).to_degrees() as f32;
-
-  (
-    Point {
-      x: point.x as f32,
-      y: point.y as f32,
-    },
-    tangent,
-  )
-}
-
-fn sample_bezpath(
-  path: &BezPath,
+/// Blink's `ComputedStyle::CalculatePointAndTangentOnPath`: the point `distance` along `path` and
+/// the direction there, wrapping around a closed path and clamped to an open one. `zoom` scales a
+/// path in CSS px into the box.
+fn sample_path(
+  path: &Path,
+  zoom: f32,
   distance: Length,
   sizing: &SizingContext,
-) -> Option<(Point<f32>, f32)> {
-  let closed = path.elements().contains(&PathEl::ClosePath);
-  let segments: Vec<PathSeg> = path.segments().collect();
-  if segments.is_empty() {
-    return None;
-  }
-
-  let lengths: Vec<f64> = segments
-    .iter()
-    .map(|segment| segment.arclen(arclen_accuracy(*segment, ARCLEN_ACCURACY, 0.0)))
-    .collect();
-  let total: f64 = lengths.iter().sum();
-  if total <= 0.0 {
-    return None;
-  }
-
-  // Blink's `ComputedStyle::CalculatePointAndTangentOnPath`: the distance resolves against the
-  // `float` path length, without layout's clamp, and wraps or clamps to that same length.
-  let length = total as f32;
-  let distance = distance.to_px_unclamped(sizing, length);
-  let mut remaining = f64::from(if closed {
+) -> (Point<f32>, f32) {
+  let length = path.length();
+  let distance = distance.to_px_unclamped(sizing, length * zoom) / zoom;
+  let distance = if path.is_last_contour_closed() && length > 0.0 {
     distance.rem_euclid(length)
   } else {
     distance.clamp(0.0, length)
-  });
+  };
+  let (point, tangent) = path.point_and_tangent_at_length(distance);
 
-  for (segment, length) in segments.iter().zip(&lengths) {
-    if *length <= 0.0 {
-      continue;
-    }
-    if remaining <= *length {
-      let t = segment.inv_arclen(remaining, arclen_accuracy(*segment, ARCLEN_ACCURACY, 0.0));
-      return Some(point_and_tangent(*segment, t));
-    }
-    remaining -= *length;
-  }
-
-  segments
-    .last()
-    .map(|segment| point_and_tangent(*segment, 1.0))
+  (point.scale(zoom), tangent)
 }
 
 /// The ray's 100% length, resolved against the box (Blink `CalculateRayPathLength`).
@@ -738,21 +627,30 @@ impl OffsetPath {
         sizing,
         border_box,
       )),
-      OffsetPath::Shape(shape) => sample_bezpath(
-        &basic_shape_to_bezpath(shape, sizing, border_box)?,
+      OffsetPath::Shape(BasicShape::Path(shape)) => Some(sample_path(
+        &PathCommand::build_path(&PathData::parse(&shape.path).0)?,
+        sizing.to_device(1.0),
         distance,
         sizing,
-      ),
-      OffsetPath::CoordBox(_) => {
-        // Every coord box falls back to the available border box.
-        let rect = Rect::new(
+      )),
+      OffsetPath::Shape(shape) => Some(sample_path(
+        &PathCommand::build_path(&shape.path_commands(sizing, border_box))?,
+        1.0,
+        distance,
+        sizing,
+      )),
+      // Every coord box falls back to the available border box.
+      OffsetPath::CoordBox(_) => Some(sample_path(
+        &Path::from_rect(Rect::from_xywh(
           0.0,
           0.0,
-          f64::from(border_box.width),
-          f64::from(border_box.height),
-        );
-        sample_bezpath(&rect.to_path(ARCLEN_ACCURACY), distance, sizing)
-      }
+          border_box.width,
+          border_box.height,
+        )?),
+        1.0,
+        distance,
+        sizing,
+      )),
     }
   }
 }
@@ -822,7 +720,7 @@ mod tests {
       .0
   }
 
-  /// A path whose length overflowed kurbo's root search at a fixed accuracy, as a fuzzer found.
+  /// A path whose coordinates are huge, as a fuzzer found.
   #[test]
   fn samples_a_path_whose_coordinates_are_huge() {
     let point = sample_at(
