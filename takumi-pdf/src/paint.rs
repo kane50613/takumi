@@ -119,7 +119,18 @@ pub(crate) fn rasterized_image(
     RenderedImage::Sampled { source, .. } => source.as_ref(),
   };
 
-  Ok(Some(bitmap_image(buffer, filter)))
+  let image = context.cache().encoded_image(
+    buffer,
+    filter.map(ColorFilter::key).unwrap_or_default(),
+    || {
+      let image = bitmap_image(buffer, filter);
+      let bytes = image.estimated_bytes();
+
+      Some((image, bytes))
+    },
+  );
+
+  Ok(image)
 }
 
 /// A decoded bitmap as a straight-alpha PDF image, recolored by `filter`.
