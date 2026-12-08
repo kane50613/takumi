@@ -393,15 +393,15 @@ fn imcb_axis(
 /// Blink's `ComputeMargins`: the margins in one axis, auto ones taking the free space when both
 /// insets are set. Returns whether auto margins applied.
 fn margins_axis(
-  start_length: LayoutLength,
-  end_length: LayoutLength,
+  start_length: &LayoutLength,
+  end_length: &LayoutLength,
   percentage_inline_size: Option<LayoutUnit>,
   imcb_size: LayoutUnit,
   size: LayoutUnit,
   has_auto_inset: bool,
   is_block_direction: bool,
 ) -> (LayoutUnit, LayoutUnit, bool) {
-  let resolve = |length: LayoutLength| {
+  let resolve = |length: &LayoutLength| {
     (!length.is_auto()).then(|| length.resolve_or_zero(percentage_inline_size))
   };
   let (start, end) = (resolve(start_length), resolve(end_length));
@@ -501,9 +501,9 @@ pub(crate) fn depends_on_containing_block_block_size(style: &LayoutStyle) -> boo
   !style.inset.bottom.is_auto()
     || style.inset.top.has_percent()
     || [
-      style.size.height,
-      style.min_size.height,
-      style.max_size.height,
+      &style.size.height,
+      &style.min_size.height,
+      &style.max_size.height,
     ]
     .into_iter()
     .any(LayoutLength::has_percent_or_stretch)
@@ -757,11 +757,11 @@ impl<'r> LayoutTree<'r> {
     static_position.offset = static_position.offset - containing_block.origin;
     let static_position = static_position.to_logical(direction, available_size.inline_size);
 
-    let inset = |length: LayoutLength, size: LayoutUnit| {
+    let inset = |length: &LayoutLength, size: LayoutUnit| {
       (!length.is_auto()).then(|| length.resolve_or_zero(Some(size)))
     };
     let (inline_start_inset, inline_end_inset) =
-      direction.inline_sides(style.inset.left, style.inset.right);
+      direction.inline_sides(&style.inset.left, &style.inset.right);
     let justify = Alignment::of(style.justify_self);
     let align = Alignment::of(style.align_self);
     let is_static_alignment_parallel =
@@ -783,8 +783,8 @@ impl<'r> LayoutTree<'r> {
     );
     let block_imcb = imcb_axis(
       available_size.block_size,
-      inset(style.inset.top, available_size.block_size),
-      inset(style.inset.bottom, available_size.block_size),
+      inset(&style.inset.top, available_size.block_size),
+      inset(&style.inset.bottom, available_size.block_size),
       is_static_alignment_parallel,
       static_position.offset.block_offset,
       match static_position.block_edge {
@@ -848,11 +848,11 @@ impl<'r> LayoutTree<'r> {
           style.aspect_ratio.is_some()
             && resolver
               .resolve_main_block_length(
-                style.size.height,
+                &style.size.height,
                 Some(if block_auto_behavior == AutoSizeBehavior::FitContent {
-                  LayoutLength::FitContent
+                  &LayoutLength::FitContent
                 } else {
-                  LayoutLength::Stretch
+                  &LayoutLength::Stretch
                 }),
                 &mut |_| None,
                 Some(imcb_size.block_size),
@@ -881,12 +881,12 @@ impl<'r> LayoutTree<'r> {
         };
         let main = resolver.resolve_main_inline_length(
           &mut min_max_sizes,
-          style.size.width,
-          Some(auto_length),
+          &style.size.width,
+          Some(&auto_length),
           Some(imcb_size.inline_size),
         );
         let min_max = resolver.min_max_inline_sizes(
-          apply_automatic_min_size.then_some(LayoutLength::MinIntrinsic),
+          apply_automatic_min_size.then_some(&LayoutLength::MinIntrinsic),
           &mut min_max_sizes,
           true,
           FitContentMode::Normal,
@@ -898,7 +898,7 @@ impl<'r> LayoutTree<'r> {
     };
 
     let (margin_inline_start_length, margin_inline_end_length) =
-      direction.inline_sides(style.margin.left, style.margin.right);
+      direction.inline_sides(&style.margin.left, &style.margin.right);
     let (margin_inline_start, margin_inline_end, inline_auto_margins) = margins_axis(
       margin_inline_start_length,
       margin_inline_end_length,
@@ -930,8 +930,8 @@ impl<'r> LayoutTree<'r> {
     } else if can_compute_block_size_without_layout(&style, is_table, block_auto_behavior) {
       let resolver = LengthResolver::new(&space, &style);
       let main = resolver.resolve_main_block_length(
-        style.size.height,
-        Some(LayoutLength::Stretch),
+        &style.size.height,
+        Some(&LayoutLength::Stretch),
         &mut |_| None,
         Some(imcb_size.block_size),
       );
@@ -961,8 +961,8 @@ impl<'r> LayoutTree<'r> {
     };
 
     let (margin_block_start, margin_block_end, block_auto_margins) = margins_axis(
-      style.margin.top,
-      style.margin.bottom,
+      &style.margin.top,
+      &style.margin.bottom,
       space.percentage_resolution_inline_size,
       imcb_size.block_size,
       block_size,

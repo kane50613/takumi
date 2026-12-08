@@ -12,7 +12,7 @@ use crate::{
   filter::TransferFunction,
   scene::SceneBounds,
   style::{
-    Affine, Angle, Animatable, Color, CssExpectedMessage, FromCss, Length,
+    AbsoluteColor, Affine, Angle, Animatable, CssExpectedMessage, FromCss, Length,
     ListInterpolationStrategy, MakeComputed, ParseMode, ParseResult, PercentageNumber,
     SizingContext, SvgResource, TextShadow, ToCss, discrete, parse_nested_block,
     tw::TailwindPropertyParser, unexpected_token,
@@ -251,7 +251,7 @@ impl Animatable for Filter {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self =
       match (from, to) {
@@ -316,62 +316,39 @@ impl TailwindPropertyParser for Filters {
 }
 
 impl Filter {
-  /// Classifies the filter as a pixel or complex operation.
-  pub fn categorize(&self) -> FilterCategory<'_> {
-    match self {
-      Filter::Blur(_) | Filter::DropShadow(_) => FilterCategory::Complex(self),
-      #[cfg(feature = "svg")]
-      Filter::Reference(_) => FilterCategory::Complex(self),
-      Filter::Url(_) => FilterCategory::Pixel(self),
-      _ => FilterCategory::Pixel(self),
-    }
-  }
+  /// The `feComponentTransfer` tables of red, green, blue, and alpha that Blink's
+  /// `FilterEffectBuilder` builds brightness, contrast, invert, and opacity as, none for another
+  /// function.
+  pub fn transfer_tables(&self) -> Option<[Option<TransferTable>; 4]> {
+    let rgb = |function: TransferFunction| {
+      let table = function.table();
 
-  /// Returns the 1D channel transfer table for this filter, if any.
-  pub fn transfer_table(&self) -> Option<TransferChannel> {
-    let linear = |slope, intercept| TransferFunction::Linear { slope, intercept }.table();
+      [table, table, table, None]
+    };
 
     match *self {
-      Filter::Brightness(PercentageNumber(v)) => linear(v, 0.0).map(TransferChannel::Rgb),
-      Filter::Contrast(PercentageNumber(v)) => linear(v, 0.5 - 0.5 * v).map(TransferChannel::Rgb),
+      Filter::Brightness(PercentageNumber(v)) => Some(rgb(TransferFunction::Linear {
+        slope: v,
+        intercept: 0.0,
+      })),
+      Filter::Contrast(PercentageNumber(v)) => Some(rgb(TransferFunction::Linear {
+        slope: v,
+        intercept: 0.5 - 0.5 * v,
+      })),
       Filter::Invert(PercentageNumber(v)) => {
         let v = v.clamp(0.0, 1.0);
 
-        TransferFunction::Table(vec![v, 1.0 - v])
-          .table()
-          .map(TransferChannel::Rgb)
+        Some(rgb(TransferFunction::Table(vec![v, 1.0 - v])))
       }
-      Filter::Opacity(PercentageNumber(v)) => TransferFunction::Table(vec![0.0, v.clamp(0.0, 1.0)])
-        .table()
-        .map(TransferChannel::Alpha),
+      Filter::Opacity(PercentageNumber(v)) => Some([
+        None,
+        None,
+        None,
+        TransferFunction::Table(vec![0.0, v.clamp(0.0, 1.0)]).table(),
+      ]),
       _ => None,
     }
   }
-}
-
-/// A 1D channel transfer for a filter, tagged with which channels it touches.
-pub enum TransferChannel {
-  /// Applies to R, G, B (leaves alpha untouched).
-  Rgb(TransferTable),
-  /// Applies to alpha only.
-  Alpha(TransferTable),
-}
-
-/// Composes `next` after `existing` so that `existing[i] = next[existing[i]]`,
-/// collapsing two LUTs into a single equivalent LUT.
-#[inline]
-pub fn compose_transfer_table(existing: &mut TransferTable, next: &TransferTable) {
-  for entry in existing.iter_mut() {
-    *entry = next[*entry as usize];
-  }
-}
-
-/// Category of filters for optimization purposes.
-pub enum FilterCategory<'f> {
-  /// Pixel filters that can potentially be batched
-  Pixel(&'f Filter),
-  /// Complex filters that need special handling (blur, drop-shadow)
-  Complex(&'f Filter),
 }
 
 impl<'i> FromCss<'i> for Filters {
@@ -489,7 +466,7 @@ impl<'i> FromCss<'i> for Filter {
 
         input.reset(&start);
         // Blink's `ConsumeFilterFunction` parses the radius in `kHTMLStandardMode` in any mode.
-        Length::from_css(input).map(Filter::Blur)
+        Length::from_css_non_negative(input, ParseMode::Css).map(Filter::Blur)
       }),
       "drop-shadow" => parse_nested_block(parser, |input| TextShadow::from_css_in(input, mode).map(Filter::DropShadow)),
       _ => Err(unexpected_token!(token)),
@@ -560,7 +537,7 @@ mod tests {
 
   use super::*;
   use crate::{
-    style::{Color, ColorInput, FromCssStr, Length::Px},
+    style::{ColorInput, FromCssStr, Length::Px},
     viewport::Viewport,
   };
 
@@ -721,7 +698,7 @@ mod tests {
         offset_x: Px(2.0),
         offset_y: Px(4.0),
         blur_radius: Px(6.0),
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       }))
     );
   }
@@ -734,7 +711,7 @@ mod tests {
         offset_x: Px(2.0),
         offset_y: Px(4.0),
         blur_radius: Length::zero(),
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       }))
     );
   }

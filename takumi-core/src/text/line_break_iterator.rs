@@ -119,6 +119,11 @@ fn chromium_line_break_override(
     return Some(true);
   }
 
+  // UAX #14 LB7, which Blink's space handling follows: no break before a space.
+  if after == ' ' {
+    return Some(false);
+  }
+
   // A minus sign before a digit reads as a negative number unless it follows a word.
   if before == '-' && after.is_ascii_digit() {
     return Some(before_before.is_some_and(|character| character.is_ascii_alphanumeric()));
@@ -231,9 +236,20 @@ impl<'a> LineBreakIterator<'a> {
         LineBreakType::Normal | LineBreakType::BreakCharacter => LineBreakWordOption::Normal,
       });
 
-      for position in LineSegmenter::new_for_non_complex_scripts(options).segment_str(text) {
-        breakable[position] = true;
-      }
+      // Blink asks ICU only where its ASCII table cannot decide, so segment the text once, on the
+      // first such pair.
+      let mut icu_breakable: Option<Vec<bool>> = None;
+      let mut icu_breaks_before = |position: usize| {
+        icu_breakable.get_or_insert_with(|| {
+          let mut icu_breakable = vec![false; text.len() + 1];
+
+          for position in LineSegmenter::new_for_non_complex_scripts(options).segment_str(text) {
+            icu_breakable[position] = true;
+          }
+
+          icu_breakable
+        })[position]
+      };
 
       // Under `word-break: break-all`, Chromium's table allows breaks but no longer prevents them.
       let line_break_override = |before_before, before, after| {
@@ -251,8 +267,11 @@ impl<'a> LineBreakIterator<'a> {
         breakable[position] = match previous {
           Some((before, _)) if is_mandatory_break(before) || is_mandatory_break(character) => false,
           Some((SOFT_HYPHEN, _)) if disable_soft_hyphen => false,
-          Some((before, before_before)) => line_break_override(before_before, before, character)
-            .unwrap_or(breakable[position] || after_break_space),
+          Some((before, before_before)) => {
+            line_break_override(before_before, before, character)
+              .unwrap_or_else(|| icu_breaks_before(position))
+              || after_break_space
+          }
           None => false,
         };
         previous = Some((character, previous.map(|(before, _)| before)));
@@ -310,7 +329,13 @@ impl<'a> LineBreakIterator<'a> {
 
 #[cfg(test)]
 mod tests {
+  use icu_segmenter::{
+    LineSegmenter,
+    options::{LineBreakOptions, LineBreakStrictness as IcuStrictness, LineBreakWordOption},
+  };
+
   use super::{BreakOptions, LineBreakIterator, LineBreakStrictness};
+  use crate::text::character::is_mandatory_break;
 
   fn breaks(text: &str, options: BreakOptions) -> Vec<usize> {
     let opportunities = LineBreakIterator::opportunities(text, options);
@@ -356,5 +381,43 @@ mod tests {
       ),
       [7]
     );
+  }
+
+  /// ICU breaks before no space but after a mandatory break, so `chromium_line_break_override`
+  /// may decide that pair without it.
+  #[test]
+  fn icu_never_breaks_before_a_space() {
+    let text: String = (0_u32..0x3100)
+      .chain(0x1F300..0x1F700)
+      .filter_map(char::from_u32)
+      .flat_map(|character| [character, ' ', 'x', character, ' ', ' ', '\u{301}', ' '])
+      .collect();
+
+    for strictness in [
+      IcuStrictness::Strict,
+      IcuStrictness::Normal,
+      IcuStrictness::Loose,
+    ] {
+      for word_option in [
+        LineBreakWordOption::Normal,
+        LineBreakWordOption::BreakAll,
+        LineBreakWordOption::KeepAll,
+      ] {
+        let mut options = LineBreakOptions::default();
+
+        options.strictness = Some(strictness);
+        options.word_option = Some(word_option);
+        for position in LineSegmenter::new_for_non_complex_scripts(options).segment_str(&text) {
+          assert!(
+            !text[position..].starts_with(' ')
+              || text[..position]
+                .chars()
+                .next_back()
+                .is_none_or(is_mandatory_break),
+            "a break before the space at {position}"
+          );
+        }
+      }
+    }
   }
 }

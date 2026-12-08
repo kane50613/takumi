@@ -1,10 +1,12 @@
 //! Backend-agnostic decoded-image storage.
 
-use std::array;
+use std::{array, sync::OnceLock};
 
 #[cfg(feature = "png")]
-use png::{BitDepth, ColorType, Compression, Encoder, Filter};
+use png::Encoder;
 
+#[cfg(feature = "png")]
+use crate::resources::png_encoder::{Pixels, PngEncoding};
 use crate::style::math::mul_div_255;
 
 /// A decoded image as premultiplied, row-major RGBA bytes.
@@ -13,6 +15,8 @@ pub struct ImageBuffer {
   data: Vec<u8>,
   width: u32,
   height: u32,
+  /// [`Self::is_opaque`], found once, as a decoder records whether a frame has alpha.
+  opaque: OnceLock<bool>,
 }
 
 impl ImageBuffer {
@@ -22,6 +26,7 @@ impl ImageBuffer {
       data,
       width,
       height,
+      opaque: OnceLock::new(),
     })
   }
 
@@ -32,6 +37,7 @@ impl ImageBuffer {
       data: Vec::new(),
       width: 0,
       height: 0,
+      opaque: OnceLock::new(),
     }
   }
 
@@ -42,6 +48,7 @@ impl ImageBuffer {
       data: vec![0; 4],
       width: 1,
       height: 1,
+      opaque: OnceLock::new(),
     }
   }
 
@@ -52,6 +59,7 @@ impl ImageBuffer {
       data: vec![0; rgba_len(width, height)?],
       width,
       height,
+      opaque: OnceLock::new(),
     })
   }
 
@@ -79,8 +87,14 @@ impl ImageBuffer {
     &self.data
   }
 
+  /// Whether every pixel is opaque, as Blink's decoders leave a frame without alpha.
+  pub fn is_opaque(&self) -> bool {
+    *self.opaque.get_or_init(|| has_opaque_alpha(&self.data))
+  }
+
   /// Mutable access to the premultiplied RGBA bytes.
   pub fn data_mut(&mut self) -> &mut [u8] {
+    self.opaque = OnceLock::new();
     &mut self.data
   }
 
@@ -92,19 +106,18 @@ impl ImageBuffer {
 
     demultiply_truncating_in_place(&mut straight);
 
+    let pixels = Pixels::rgba(&straight, self.width as usize)?;
     let mut out = Vec::new();
     let mut encoder = Encoder::new(&mut out, self.width, self.height);
 
-    encoder.set_color(ColorType::Rgba);
-    encoder.set_depth(BitDepth::Eight);
-    encoder.set_compression(Compression::Fast);
-    encoder.set_filter(Filter::Adaptive);
-    encoder
-      .write_header()
-      .ok()?
-      .write_image_data(&straight)
-      .ok()?;
+    encoder.set_color(pixels.color_type());
 
+    let mut writer = encoder.write_header().ok()?;
+
+    PngEncoding::for_pixels(pixels)
+      .write(&mut writer, pixels, None)
+      .ok()?;
+    writer.finish().ok()?;
     Some(out)
   }
 
@@ -123,11 +136,12 @@ impl ImageBuffer {
   }
 }
 
-/// Byte length of a `width` x `height` RGBA buffer, or `None` when it overflows `usize`.
+/// Byte length of a `width` x `height` RGBA buffer, or `None` when it or one of its rows overflows
+/// `usize`.
 pub fn rgba_len(width: u32, height: u32) -> Option<usize> {
   (width as usize)
-    .checked_mul(height as usize)?
-    .checked_mul(4)
+    .checked_mul(4)?
+    .checked_mul(height as usize)
 }
 
 /// Converts one premultiplied pixel to straight alpha in integers, the same on every target.
@@ -159,21 +173,35 @@ const DEMULTIPLY_RECIPROCALS: [u32; 256] = {
   reciprocals
 };
 
-/// Premultiplied source-over of each pixel of `src` onto `dst`, with selects instead of branches
-/// so it vectorizes.
+/// Premultiplied source-over of each pixel of `src` onto `dst`, which keeps `dst` under a clear
+/// source and takes `src` over a clear destination. A run of pixels blends first and picks after,
+/// with word selects instead of branches, so both passes vectorize.
 #[inline(always)]
 pub fn composite_premultiplied_over_row(dst: &mut [[u8; 4]], src: &[[u8; 4]]) {
-  for (dst, &src) in dst.iter_mut().zip(src) {
-    let inverse = u8::MAX - src[3];
-    let over = array::from_fn(|lane| src[lane].saturating_add(mul_div_255(dst[lane], inverse)));
+  const RUN: usize = 64;
 
-    *dst = if src[3] == 0 {
-      *dst
-    } else if dst[3] == 0 {
-      src
-    } else {
-      over
-    };
+  for (dst, src) in dst.chunks_mut(RUN).zip(src.chunks(RUN)) {
+    let mut over = [[0; 4]; RUN];
+
+    for ((over, dst), src) in over.iter_mut().zip(&*dst).zip(src) {
+      let inverse = u8::MAX - src[3];
+
+      *over = array::from_fn(|lane| src[lane].saturating_add(mul_div_255(dst[lane], inverse)));
+    }
+
+    for ((dst, src), over) in dst.iter_mut().zip(src).zip(&over) {
+      // Each pixel as a little-endian word, its alpha in the top byte.
+      let [destination, source, over] = [*dst, *src, *over].map(u32::from_le_bytes);
+      let picked = if source >> 24 == 0 {
+        destination
+      } else if destination >> 24 == 0 {
+        source
+      } else {
+        over
+      };
+
+      *dst = picked.to_le_bytes();
+    }
   }
 }
 
@@ -248,7 +276,15 @@ pub(crate) fn premultiply_rgba_in_place(raw: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
+  #[cfg(target_pointer_width = "32")]
+  use super::ImageBuffer;
   use super::{demultiplied, demultiply_pixel, has_opaque_alpha};
+
+  #[cfg(target_pointer_width = "32")]
+  #[test]
+  fn an_empty_image_with_rows_too_long_for_memory_is_rejected() {
+    assert!(ImageBuffer::from_premultiplied_rgba(Vec::new(), 1 << 30, 0).is_none());
+  }
 
   #[test]
   fn demultiplying_an_exact_half_rounds_up() {

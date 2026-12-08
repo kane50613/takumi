@@ -6,14 +6,14 @@ use takumi_core::{
 use crate::{
   BorderProperties, Canvas,
   node_paint::CanvasDevice,
-  style::{Affine, BorderStyle, Color, ImageScalingAlgorithm, Sides, SpacePair},
+  style::{AbsoluteColor, Affine, BorderStyle, Color, ImageScalingAlgorithm, Sides, SpacePair},
 };
 
 /// Draws debug borders around the node's layout areas.
 pub(crate) fn draw_debug_border(canvas: &mut Canvas, layout: Layout, transform: Affine) {
   let outline = |color: Color| BorderProperties {
     width: Sides([1.0; 4]).into(),
-    color: Sides([color; 4]).into(),
+    color: Sides([AbsoluteColor::from(color); 4]).into(),
     radius: Sides([SpacePair::from_single(0.0); 4]),
     image_rendering: ImageScalingAlgorithm::Auto,
     collapsed: false,

@@ -13,7 +13,7 @@ use crate::{
       grid_area::{GridArea, GridSpan},
       grid_style::{
         ComputedGridTrackList, GRID_MAX_TRACKS, GridPosition, GridStyle, GridTemplateAreas,
-        GridTrackSizingDirection, NamedGridAreaMap, NamedGridLinesMap,
+        GridTrackSizingDirection, LinePositions, NamedGridAreaMap, NamedGridLinesMap,
       },
     },
     layout_style::LayoutStyle,
@@ -46,9 +46,9 @@ impl GridPositionSide {
 /// Blink's `GridNamedLineCollection`: where a line name falls in the explicit grid, its auto
 /// repeater counted `auto_repeat_total_tracks` tracks long.
 struct GridNamedLineCollection<'a> {
-  named_lines_indexes: Option<&'a [usize]>,
-  auto_repeat_named_lines_indexes: Option<&'a [usize]>,
-  implicit_named_lines_indexes: Option<&'a [usize]>,
+  named_lines_indexes: Option<&'a LinePositions>,
+  auto_repeat_named_lines_indexes: Option<&'a LinePositions>,
+  implicit_named_lines_indexes: Option<&'a LinePositions>,
   insertion_point: usize,
   last_line: usize,
   auto_repeat_total_tracks: usize,
@@ -66,12 +66,8 @@ impl<'a> GridNamedLineCollection<'a> {
     auto_repeat_tracks_count: usize,
     is_subgridded_to_parent: bool,
   ) -> Self {
-    let find = |map: &'a NamedGridLinesMap| {
-      map
-        .get(named_line)
-        .map(Vec::as_slice)
-        .filter(|indexes| !indexes.is_empty())
-    };
+    let find =
+      |map: &'a NamedGridLinesMap| map.get(named_line).filter(|indexes| !indexes.is_empty());
     let is_standalone_grid = !computed_grid_track_list.is_subgridded_axis();
     // A subgridded axis has its line names only when a parent grid subgrids it.
     // <https://www.w3.org/TR/css-grid-2/#subgrid-listing>
@@ -124,8 +120,8 @@ impl<'a> GridNamedLineCollection<'a> {
       line += 1;
     }
 
-    let find = |indexes: Option<&[usize]>, line: usize| {
-      indexes.is_some_and(|indexes| indexes.contains(&line))
+    let find = |indexes: Option<&LinePositions>, line: usize| {
+      indexes.is_some_and(|indexes| indexes.contains(line))
     };
 
     if find(self.implicit_named_lines_indexes, line) {
@@ -179,17 +175,17 @@ impl<'a> GridNamedLineCollection<'a> {
   fn first_explicit_position(&self) -> usize {
     if let Some(indexes) = self.named_lines_indexes
       && ((self.is_standalone_grid && self.auto_repeat_track_list_length == 0)
-        || indexes[0] <= self.insertion_point)
+        || indexes.first() <= self.insertion_point)
     {
-      return indexes[0];
+      return indexes.first();
     }
     if let Some(indexes) = self.auto_repeat_named_lines_indexes {
-      return indexes[0] + self.insertion_point;
+      return indexes.first() + self.insertion_point;
     }
 
     let auto_repeat_counted_tracks = self.auto_repeat_total_tracks.saturating_sub(1);
 
-    self.named_lines_indexes.map_or(0, |indexes| indexes[0]) + auto_repeat_counted_tracks
+    self.named_lines_indexes.map_or(0, LinePositions::first) + auto_repeat_counted_tracks
   }
 
   fn first_position(&self) -> usize {
@@ -198,10 +194,10 @@ impl<'a> GridNamedLineCollection<'a> {
     };
 
     if !self.has_explicit_named_lines() {
-      return implicit[0];
+      return implicit.first();
     }
 
-    self.first_explicit_position().min(implicit[0])
+    self.first_explicit_position().min(implicit.first())
   }
 }
 
@@ -214,22 +210,19 @@ fn merge_named_grid_lines_with_parent(
   is_opposite_direction_to_parent: bool,
 ) {
   for (name, positions) in parent_map {
-    let mut merged_list: Vec<usize> = positions
-      .iter()
-      .filter(|&&position| subgrid_span.contains(position))
-      .map(|&position| {
+    let mut merged_list = positions.clip(
+      subgrid_span.start_line()..=subgrid_span.end_line(),
+      |position| {
         if is_opposite_direction_to_parent {
           subgrid_span.end_line() - position
         } else {
           position - subgrid_span.start_line()
         }
-      })
-      .collect();
+      },
+    );
 
     if let Some(existing) = subgrid_map.get(name) {
-      merged_list.extend_from_slice(existing);
-      merged_list.sort_unstable();
-      merged_list.dedup();
+      merged_list.merge_sorted(existing);
     }
     if !merged_list.is_empty() {
       subgrid_map.insert(name.clone(), merged_list);
@@ -262,27 +255,33 @@ fn expand_auto_repeat_tracks_from_parent(
   // too would move them twice.
   if !is_nested_subgrid {
     for positions in subgrid_map.values_mut() {
-      *positions = positions
-        .iter()
-        .filter_map(|&position| {
-          if position < insertion_point {
-            return Some(position);
-          }
+      let mut kept = match insertion_point.checked_sub(1) {
+        Some(last_before) => positions.clip(0..=last_before, |position| position),
+        None => LinePositions::default(),
+      };
 
-          let expanded_position = position + auto_repeat_total_tracks;
-
+      if let Some(last_expanded) = subgrid_span
+        .end_line()
+        .checked_sub(auto_repeat_total_tracks)
+      {
+        let first_expanded = insertion_point.max(
           subgrid_span
-            .contains(expanded_position)
-            .then_some(expanded_position)
-        })
-        .collect();
+            .start_line()
+            .saturating_sub(auto_repeat_total_tracks),
+        );
+
+        kept.append(&positions.clip(first_expanded..=last_expanded, |position| {
+          position + auto_repeat_total_tracks
+        }));
+      }
+      *positions = kept;
     }
   }
 
   for (name, positions) in parent_auto_repeat_map {
-    let mut merged_list = Vec::new();
+    let mut merged_list = LinePositions::default();
 
-    for &position in positions {
+    for position in positions.iter() {
       for repetition in 0..auto_repetitions {
         for track in 0..auto_repeat_track_count {
           // Blink adds the repetition and the track, not the repetition's first track.
@@ -298,9 +297,9 @@ fn expand_auto_repeat_tracks_from_parent(
         }
       }
     }
+    merged_list.set_descending(is_opposite_direction_to_parent);
     if let Some(existing) = subgrid_map.get(name) {
-      merged_list.extend_from_slice(existing);
-      merged_list.sort_unstable();
+      merged_list.merge_sorted(existing);
     }
     if !merged_list.is_empty() {
       subgrid_map.insert(name.clone(), merged_list);
@@ -950,11 +949,11 @@ impl GridLineResolver {
 
 #[cfg(test)]
 mod tests {
-  use super::GridNamedLineCollection;
+  use super::{GridNamedLineCollection, LinePositions};
 
   #[test]
   fn line_after_an_auto_repeater_with_no_repetitions() {
-    let named_lines = [3];
+    let named_lines: LinePositions = [3].into_iter().collect();
     let collection = GridNamedLineCollection {
       named_lines_indexes: Some(&named_lines),
       auto_repeat_named_lines_indexes: None,

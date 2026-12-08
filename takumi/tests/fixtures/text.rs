@@ -12,7 +12,7 @@ fn unbreakable_ellipsis_root(text_overflow: TextOverflow) -> Node {
       .with(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap))
       .overflow(SpacePair::from_single(Overflow::Hidden))
       .with(StyleDeclaration::width(Length::Px(360.0)))
-      .with(StyleDeclaration::color(ColorInput::Value(Color::black()))),
+      .with(StyleDeclaration::color(ColorInput::from(Color::black()))),
   );
 
   Node::container([text]).with_style(
@@ -25,7 +25,7 @@ fn unbreakable_ellipsis_root(text_overflow: TextOverflow) -> Node {
       .with(StyleDeclaration::height(Length::Px(
         ELLIPSIS_CANVAS_HEIGHT as f32,
       )))
-      .with(StyleDeclaration::background_color(ColorInput::Value(
+      .with(StyleDeclaration::background_color(ColorInput::from(
         Color::white(),
       ))),
   )

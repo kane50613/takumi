@@ -74,7 +74,7 @@ pub fn gradient_clip_text_fixture() -> Node {
         .background_position(PositionValues::from_css_str("0 0").unwrap())
         .background_repeat(BackgroundRepeats::from_css_str("no-repeat").unwrap())
         .background_clip(BackgroundClip::Text)
-        .color(ColorInput::Value(Color::transparent())),
+        .color(ColorInput::from(Color::transparent())),
     ),
   ])
   .with_style(
@@ -82,7 +82,7 @@ pub fn gradient_clip_text_fixture() -> Node {
       .display(Display::Flex)
       .width(100.0.percent())
       .height(100.0.percent())
-      .background_color(ColorInput::Value(Color([242, 242, 242, 255])))
+      .background_color(ColorInput::from(Color([242, 242, 242, 255])))
       .font_size(72.0.px())
       .font_weight(FontWeight::from(800.0))
       .align_items(AlignItems::Center)

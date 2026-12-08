@@ -296,14 +296,14 @@ impl ConstraintSpace {
       return available_block_size_changed;
     }
 
-    let may_change = |length: LayoutLength| {
+    let may_change = |length: &LayoutLength| {
       available_block_size_changed
-        && (length == LayoutLength::Stretch
+        && (*length == LayoutLength::Stretch
           || (length.is_auto() && self.is_block_auto_behavior_stretch()))
     };
 
-    may_change(style.size.height)
-      || may_change(style.min_size.height)
+    may_change(&style.size.height)
+      || may_change(&style.min_size.height)
       // A `max-height: none` lays out as `auto`, which Blink's `HasAuto` doesn't count.
       || (available_block_size_changed && style.max_size.height == LayoutLength::Stretch)
       || (depends_on_percentage_block_size

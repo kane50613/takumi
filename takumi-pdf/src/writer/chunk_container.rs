@@ -9,7 +9,7 @@ use crate::writer::{
   interchange::metadata::{Metadata, write_custom_properties},
   object_stream::{self, ObjectStreams},
   serialize::SerializeContext,
-  util::{Deferred, stable_hash_base64},
+  util::{Deferred, stable_hash_hex},
 };
 
 type DChunk = Deferred<Chunk>;
@@ -179,11 +179,11 @@ impl ChunkContainer {
       sc.serialize_settings().configuration,
     );
 
-    let instance_id = stable_hash_base64(pdf.as_bytes());
+    let instance_id = stable_hash_hex(pdf.as_bytes());
 
     let document_id = match &self.metadata {
       Some(metadata) if metadata.title.is_some() && metadata.authors.is_some() => {
-        stable_hash_base64(&(
+        stable_hash_hex(&(
           sc.serialize_settings().pdf_version().as_str(),
           &metadata.title,
           &metadata.authors,

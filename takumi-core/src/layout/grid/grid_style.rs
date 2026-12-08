@@ -7,6 +7,8 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
+use std::ops::RangeInclusive;
+
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -38,7 +40,7 @@ impl GridTrackSizingDirection {
 }
 
 /// A track breadth: a length or keyword, or a flexible `fr`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TrackBreadth {
   Length(LayoutLength),
   Flex(f32),
@@ -47,56 +49,51 @@ pub(crate) enum TrackBreadth {
 impl TrackBreadth {
   pub(crate) const AUTO: Self = Self::Length(LayoutLength::Auto);
 
-  pub(crate) fn is_auto(self) -> bool {
-    self == Self::AUTO
+  pub(crate) fn is_auto(&self) -> bool {
+    *self == Self::AUTO
   }
 
-  pub(crate) fn is_flex(self) -> bool {
+  pub(crate) fn is_flex(&self) -> bool {
     matches!(self, Self::Flex(_))
   }
 
-  pub(crate) fn flex(self) -> f32 {
+  pub(crate) fn flex(&self) -> f32 {
     match self {
-      Self::Flex(flex) => flex,
+      Self::Flex(flex) => *flex,
       Self::Length(_) => 0.0,
     }
   }
 
-  pub(crate) fn is_min_content(self) -> bool {
-    self == Self::Length(LayoutLength::MinContent)
+  pub(crate) fn is_min_content(&self) -> bool {
+    *self == Self::Length(LayoutLength::MinContent)
   }
 
-  pub(crate) fn is_max_content(self) -> bool {
-    self == Self::Length(LayoutLength::MaxContent)
+  pub(crate) fn is_max_content(&self) -> bool {
+    *self == Self::Length(LayoutLength::MaxContent)
   }
 
   /// Blink's `HasOnlyFixedAndPercent`.
-  pub(crate) fn is_fixed(self) -> bool {
+  pub(crate) fn is_fixed(&self) -> bool {
     matches!(
       self,
-      Self::Length(
-        LayoutLength::Fixed(_)
-          | LayoutLength::Percent(_)
-          | LayoutLength::Calc { .. }
-          | LayoutLength::Math(_)
-      )
+      Self::Length(LayoutLength::Fixed(_) | LayoutLength::Percent(_) | LayoutLength::Calculated(_))
     )
   }
 
-  pub(crate) fn has_percent(self) -> bool {
+  pub(crate) fn has_percent(&self) -> bool {
     matches!(self, Self::Length(length) if length.has_percent())
   }
 
   /// The length a fixed breadth resolves to, its percentages of `basis`.
-  pub(crate) fn length(self) -> LayoutLength {
+  pub(crate) fn length(&self) -> LayoutLength {
     match self {
-      Self::Length(length) => length,
+      Self::Length(length) => length.clone(),
       Self::Flex(_) => LayoutLength::Auto,
     }
   }
 
   /// Blink's `IsTrackSizeIntrinsic` for a length or `minmax()` track.
-  fn is_intrinsic(self) -> bool {
+  fn is_intrinsic(&self) -> bool {
     matches!(
       self,
       Self::Length(LayoutLength::Auto | LayoutLength::MinContent | LayoutLength::MaxContent)
@@ -113,7 +110,7 @@ pub(crate) enum GridTrackSizeType {
 }
 
 /// Blink's `GridTrackSize`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GridTrackSize {
   pub(crate) min_track_breadth: TrackBreadth,
   pub(crate) max_track_breadth: TrackBreadth,
@@ -122,11 +119,16 @@ pub(crate) struct GridTrackSize {
 }
 
 impl GridTrackSize {
-  pub(crate) const AUTO: Self = Self::length(TrackBreadth::AUTO);
+  pub(crate) const AUTO: Self = Self {
+    min_track_breadth: TrackBreadth::AUTO,
+    max_track_breadth: TrackBreadth::AUTO,
+    fit_content_track_breadth: LayoutLength::Fixed(0.0),
+    kind: GridTrackSizeType::Length,
+  };
 
-  pub(crate) const fn length(breadth: TrackBreadth) -> Self {
+  pub(crate) fn length(breadth: TrackBreadth) -> Self {
     Self {
-      min_track_breadth: breadth,
+      min_track_breadth: breadth.clone(),
       max_track_breadth: breadth,
       fit_content_track_breadth: LayoutLength::Fixed(0.0),
       kind: GridTrackSizeType::Length,
@@ -235,9 +237,9 @@ impl GridTrackSize {
   }
 
   /// The track size takumi's computed `size` is.
-  fn of(size: StyleTrackSize, sizing: &SizingContext) -> Self {
-    let breadth = |length: GridLength| match length {
-      GridLength::Fr(flex) => TrackBreadth::Flex(flex),
+  fn of(size: &StyleTrackSize, sizing: &SizingContext) -> Self {
+    let breadth = |length: &GridLength| match length {
+      GridLength::Fr(flex) => TrackBreadth::Flex(*flex),
       GridLength::Unit(length) => TrackBreadth::Length(length.to_layout_length(sizing)),
       GridLength::MinContent => TrackBreadth::Length(LayoutLength::MinContent),
       GridLength::MaxContent => TrackBreadth::Length(LayoutLength::MaxContent),
@@ -245,7 +247,9 @@ impl GridTrackSize {
 
     match size {
       StyleTrackSize::Fixed(length) => Self::length(breadth(length)),
-      StyleTrackSize::MinMax(min_max) => Self::min_max(breadth(min_max.min), breadth(min_max.max)),
+      StyleTrackSize::MinMax(min_max) => {
+        Self::min_max(breadth(&min_max.min), breadth(&min_max.max))
+      }
       StyleTrackSize::FitContent(length) => Self::fit_content(length.to_layout_length(sizing)),
     }
   }
@@ -417,7 +421,158 @@ impl GridTrackList {
 }
 
 /// Blink's `NamedGridLinesMap`: each line name's line indices.
-pub(crate) type NamedGridLinesMap = FxHashMap<String, Vec<usize>>;
+pub(crate) type NamedGridLinesMap = FxHashMap<String, LinePositions>;
+
+/// `count` line indices `stride` apart from `low` up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LineRun {
+  low: usize,
+  stride: usize,
+  count: usize,
+}
+
+impl LineRun {
+  fn high(self) -> usize {
+    self.low + self.stride * (self.count - 1)
+  }
+
+  fn contains(self, line: usize) -> bool {
+    line >= self.low
+      && (line - self.low).is_multiple_of(self.stride)
+      && (line - self.low) / self.stride < self.count
+  }
+
+  /// The run's lines in `lines`, each moved by `shift`, which keeps their order or reverses it.
+  fn clip(self, lines: RangeInclusive<usize>, shift: impl Fn(usize) -> usize) -> Option<Self> {
+    let skipped = lines.start().saturating_sub(self.low).div_ceil(self.stride);
+    let kept_end = lines.end().checked_sub(self.low)? / self.stride + 1;
+    let count = kept_end
+      .min(self.count)
+      .checked_sub(skipped)
+      .filter(|&count| count > 0)?;
+    let low = shift(self.low + skipped * self.stride);
+    let high = shift(self.low + (skipped + count - 1) * self.stride);
+
+    Some(Self {
+      low: low.min(high),
+      stride: self.stride,
+      count,
+    })
+  }
+}
+
+/// One name's line indices, an integer repeat's lines kept as one arithmetic run per name in the
+/// repeated set instead of one entry per repetition.
+///
+/// Blink keeps a name's lines in a vector whose order only its first entry reveals, and that
+/// vector is ascending except after an opposite-direction subgrid merges it without a collision,
+/// which leaves it descending. So the runs are a set, and `descending` says which end comes first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LinePositions {
+  runs: Vec<LineRun>,
+  descending: bool,
+}
+
+impl LinePositions {
+  pub(crate) fn is_empty(&self) -> bool {
+    self.runs.is_empty()
+  }
+
+  pub(crate) fn contains(&self, line: usize) -> bool {
+    self.runs.iter().any(|run| run.contains(line))
+  }
+
+  /// The line Blink stores first, as it reads `at(0)`, or 0 when there is none.
+  pub(crate) fn first(&self) -> usize {
+    let ends = self.runs.iter();
+
+    if self.descending {
+      ends.map(|run| run.high()).max()
+    } else {
+      ends.map(|run| run.low).min()
+    }
+    .unwrap_or(0)
+  }
+
+  pub(crate) fn iter(&self) -> impl Iterator<Item = usize> {
+    self
+      .runs
+      .iter()
+      .flat_map(|run| (0..run.count).map(move |index| run.low + index * run.stride))
+  }
+
+  pub(crate) fn push(&mut self, line: usize) {
+    self.push_run(line, 1, 1);
+  }
+
+  /// Adds `count` lines from `first` up, `stride` apart.
+  pub(crate) fn push_run(&mut self, first: usize, stride: usize, count: usize) {
+    if count == 0 {
+      return;
+    }
+    if let Some(last) = self.runs.last_mut()
+      && first > last.high()
+      && (last.count == 1 || first - last.high() == last.stride)
+      && (count == 1 || stride == first - last.high())
+    {
+      last.stride = first - last.high();
+      last.count += count;
+      return;
+    }
+    self.runs.push(LineRun {
+      low: first,
+      stride,
+      count,
+    });
+  }
+
+  /// The lines in `lines`, each moved by `shift`, which reverses their order when it maps the
+  /// range's start past its end.
+  pub(crate) fn clip(
+    &self,
+    lines: RangeInclusive<usize>,
+    shift: impl Fn(usize) -> usize + Copy,
+  ) -> Self {
+    Self {
+      descending: self.descending != (shift(*lines.start()) > shift(*lines.end())),
+      runs: self
+        .runs
+        .iter()
+        .filter_map(|run| run.clip(lines.clone(), shift))
+        .collect(),
+    }
+  }
+
+  /// Adds `other`'s lines, which come in the same order, or sets the order when none came before.
+  pub(crate) fn append(&mut self, other: &Self) {
+    if self.runs.is_empty() {
+      self.descending = other.descending;
+    }
+    self.runs.extend_from_slice(&other.runs);
+  }
+
+  /// Adds `existing`'s lines and sorts them, as Blink's merge of a colliding name does.
+  pub(crate) fn merge_sorted(&mut self, existing: &Self) {
+    self.runs.extend_from_slice(&existing.runs);
+    self.descending = false;
+  }
+
+  /// Stores the lines from the top when `descending`, as a subgrid opposite its parent does.
+  pub(crate) fn set_descending(&mut self, descending: bool) {
+    self.descending = descending;
+  }
+}
+
+impl FromIterator<usize> for LinePositions {
+  fn from_iter<I: IntoIterator<Item = usize>>(lines: I) -> Self {
+    let mut positions = Self::default();
+
+    for line in lines {
+      positions.push(line);
+    }
+    positions
+  }
+}
 
 /// Blink's `ComputedGridTrackList`: a track list with its line names.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -444,9 +599,7 @@ impl ComputedGridTrackList {
     };
     let mut current_named_grid_line = 0;
     let add_names = |map: &mut NamedGridLinesMap, names: &[String], line: usize| {
-      for name in names {
-        map.entry(name.clone()).or_default().push(line);
-      }
+      add_repeated_names(map, names, line, 1, 1);
     };
 
     for component in components {
@@ -475,13 +628,17 @@ impl ComputedGridTrackList {
         GridTemplateComponent::NameRepeat(GridRepetitionCount::Count(repetitions), line_names) => {
           let repetitions = clamp_repetitions(*repetitions, line_names.len());
 
-          for _ in 0..repetitions {
-            for names in line_names {
-              add_names(&mut list.named_grid_lines, names, current_named_grid_line);
-              current_named_grid_line += 1;
-              list.track_list.non_auto_repeat_line_count += 1;
-            }
+          for (index, names) in line_names.iter().enumerate() {
+            add_repeated_names(
+              &mut list.named_grid_lines,
+              names,
+              current_named_grid_line + index,
+              line_names.len(),
+              repetitions,
+            );
           }
+          current_named_grid_line += repetitions * line_names.len();
+          list.track_list.non_auto_repeat_line_count += repetitions * line_names.len();
           list.track_list.add_repeater_of_lines(
             &[],
             RepeatType::Integer,
@@ -491,18 +648,16 @@ impl ComputedGridTrackList {
         }
         GridTemplateComponent::Single(size) => {
           current_named_grid_line += 1;
-          list.track_list.add_repeater(
-            &[GridTrackSize::of(*size, sizing)],
-            RepeatType::NoRepeat,
-            1,
-          );
+          list
+            .track_list
+            .add_repeater(&[GridTrackSize::of(size, sizing)], RepeatType::NoRepeat, 1);
         }
         GridTemplateComponent::Repeat(GridRepetitionCount::Keyword(keyword), tracks) => {
           let mut track_sizes = Vec::with_capacity(tracks.len());
 
           for (index, track) in tracks.iter().enumerate() {
             add_names(&mut list.auto_repeat_named_grid_lines, &track.names, index);
-            track_sizes.push(GridTrackSize::of(track.size, sizing));
+            track_sizes.push(GridTrackSize::of(&track.size, sizing));
           }
           if let Some(end_names) = tracks.last().and_then(|track| track.end_names.as_deref()) {
             add_names(
@@ -524,27 +679,29 @@ impl ComputedGridTrackList {
         GridTemplateComponent::Repeat(GridRepetitionCount::Count(repetitions), tracks) => {
           let repetitions = clamp_repetitions(*repetitions, tracks.len());
 
-          for _ in 0..repetitions {
-            for track in tracks {
-              add_names(
-                &mut list.named_grid_lines,
-                &track.names,
-                current_named_grid_line,
-              );
-              current_named_grid_line += 1;
-            }
-            if let Some(end_names) = tracks.last().and_then(|track| track.end_names.as_deref()) {
-              add_names(
-                &mut list.named_grid_lines,
-                end_names,
-                current_named_grid_line,
-              );
-            }
+          for (index, track) in tracks.iter().enumerate() {
+            add_repeated_names(
+              &mut list.named_grid_lines,
+              &track.names,
+              current_named_grid_line + index,
+              tracks.len(),
+              repetitions,
+            );
           }
+          if let Some(end_names) = tracks.last().and_then(|track| track.end_names.as_deref()) {
+            add_repeated_names(
+              &mut list.named_grid_lines,
+              end_names,
+              current_named_grid_line + tracks.len(),
+              tracks.len(),
+              repetitions,
+            );
+          }
+          current_named_grid_line += repetitions * tracks.len();
 
           let track_sizes: Vec<_> = tracks
             .iter()
-            .map(|track| GridTrackSize::of(track.size, sizing))
+            .map(|track| GridTrackSize::of(&track.size, sizing))
             .collect();
 
           list
@@ -555,6 +712,22 @@ impl ComputedGridTrackList {
     }
 
     list
+  }
+}
+
+/// Adds each of `names` at `repetitions` lines from `first`, `stride` apart.
+fn add_repeated_names(
+  map: &mut NamedGridLinesMap,
+  names: &[String],
+  first: usize,
+  stride: usize,
+  repetitions: usize,
+) {
+  for name in names {
+    map
+      .entry(name.clone())
+      .or_default()
+      .push_run(first, stride, repetitions);
   }
 }
 
@@ -641,9 +814,6 @@ impl GridTemplateAreas {
         .or_default()
         .push(span.end_line());
     }
-    for lines in named_grid_lines.values_mut() {
-      lines.sort_unstable();
-    }
     named_grid_lines
   }
 }
@@ -723,7 +893,7 @@ impl GridStyle {
       let sizes: Vec<_> = sizes
         .unwrap_or_default()
         .iter()
-        .map(|size| GridTrackSize::of(*size, sizing))
+        .map(|size| GridTrackSize::of(size, sizing))
         .collect();
 
       if !list.add_repeater(&sizes, RepeatType::NoRepeat, 1) {
@@ -774,5 +944,71 @@ impl GridStyle {
       GridTrackSizingDirection::ForColumns => &self.auto_columns,
       GridTrackSizingDirection::ForRows => &self.auto_rows,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::LinePositions;
+
+  #[test]
+  fn a_repeated_name_is_one_run() {
+    let mut positions = LinePositions::default();
+
+    positions.push_run(3, 6, 10_000_000);
+    positions.push_run(4, 6, 10_000_000);
+
+    assert_eq!(positions.runs.len(), 2);
+    assert!(positions.contains(3 + 6 * 9_999_999));
+    assert!(!positions.contains(3 + 6 * 10_000_000));
+    assert!(!positions.contains(5));
+    assert_eq!(positions.first(), 3);
+  }
+
+  /// `10px repeat(2, [a] 10px) 10px` names lines 1 and 2. An opposite-direction subgrid over all
+  /// four tracks stores them as 3 then 2, and Blink resolves the first stored line, 3. A colliding
+  /// subgrid name sorts the merge, so the lowest line comes first.
+  #[test]
+  fn a_reversed_merge_keeps_blinks_order() {
+    let parent: LinePositions = [1, 2].into_iter().collect();
+    let mut merged = parent.clip(0..=4, |line| 4 - line);
+
+    assert_eq!(merged.first(), 3);
+
+    merged.merge_sorted(&[0].into_iter().collect());
+    assert_eq!(merged.first(), 0);
+    assert!(merged.contains(2) && merged.contains(0) && !merged.contains(1));
+  }
+
+  /// `repeat(3, [a] 10px [a] 10px)` stores `a` as lines 0 to 5, two runs interleaved. A subgrid on
+  /// lines 1 to 4 keeps 1 to 4 as its 0 to 3, and Blink's first is the lowest, 0.
+  #[test]
+  fn interleaved_runs_keep_the_lowest_first() {
+    let mut positions = LinePositions::default();
+
+    positions.push_run(0, 2, 3);
+    positions.push_run(1, 2, 3);
+    assert_eq!(positions.clip(1..=4, |line| line - 1).first(), 0);
+  }
+
+  /// A reversed `[5, 2]` split at an auto repeater's insertion point 3, with one auto track, is
+  /// Blink's `[6, 2]`, so its first line is 6, not 2.
+  #[test]
+  fn a_reversed_list_split_around_auto_tracks_keeps_its_order() {
+    let parent: LinePositions = [1, 4].into_iter().collect();
+    let inherited = parent.clip(0..=6, |line| 6 - line);
+    let mut kept = inherited.clip(0..=2, |line| line);
+
+    assert_eq!(inherited.first(), 5);
+    kept.append(&inherited.clip(3..=5, |line| line + 1));
+    assert_eq!(kept.first(), 6);
+  }
+
+  #[test]
+  fn consecutive_lines_join_into_one_run() {
+    let positions: LinePositions = [2, 4, 6, 8].into_iter().collect();
+
+    assert_eq!(positions.runs.len(), 1);
+    assert_eq!(positions.iter().collect::<Vec<_>>(), [2, 4, 6, 8]);
   }
 }

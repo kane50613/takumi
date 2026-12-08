@@ -229,6 +229,22 @@ fn important_inline_wins_over_important_rules() {
   assert_eq!(layered.children[0].width, 55.0);
 }
 
+#[test]
+fn default_is_a_named_cascade_layer() {
+  let measured = measure_with_css(
+    Node::container([block("box"), block("nested")]),
+    r#"
+      @layer reset, default;
+      @layer default { .box { width: 40px; } }
+      @layer reset { .box { width: 20px; } }
+      @layer theme.default { .nested { width: 30px; } }
+    "#,
+  );
+
+  assert_eq!(measured.children[0].width, 40.0);
+  assert_eq!(measured.children[1].width, 30.0);
+}
+
 /// An HTML `style` attribute reaches the cascade through `parse_loosy`, and a
 /// `var()` value defers rather than parsing, so the marker has to survive the
 /// scan that spots the function.
@@ -607,6 +623,21 @@ fn tw_boxes_share_styles_only_when_their_classes_agree() {
   assert_eq!(widths, [10.0, 20.0, 10.0, 40.0]);
 }
 
+/// A registered value computes once, so an `<integer>` a math function computes to `3e+06`, which
+/// the syntax would not parse again, keeps its value beside a `var()` reference.
+#[test]
+fn a_computed_integer_survives_a_var_reference_beside_it() {
+  let result = measure_with_css(
+    block("box"),
+    r#"
+      @property --a { syntax: "<integer>"; inherits: false; initial-value: 7; }
+      .box { --a: calc(3000000); --c: var(--a); width: calc(var(--a) * 1px / 100000); }
+    "#,
+  );
+
+  assert_eq!(result.width, 30.0);
+}
+
 /// A CSS-wide keyword on a custom property resolves in the cascade instead of becoming its value:
 /// `inherit` takes the parent's, `initial` the registered initial value or none, and `unset`
 /// either one as the property inherits.
@@ -864,6 +895,26 @@ fn font_size_breaks_a_cycle_with_a_font_relative_registered_length() {
     (0.0, 10.0)
   );
   assert_eq!(size("font-size: var(--prefix--x, 25px)"), (50.0, 25.0));
+}
+
+/// A font-relative unit inside a math function makes the same cycle as a bare one.
+#[test]
+fn font_size_breaks_a_cycle_with_a_font_relative_unit_inside_calc() {
+  let measured = measure_with_css(
+    Node::container([styled_block(
+      "box",
+      serde_json::json!({ "display": "block" }),
+    )])
+    .with_class_name("p"),
+    "@property --x { syntax: '<length>'; inherits: false; initial-value: 0px }
+     .p { font-size: 10px }
+     .box { --x: calc(2em + 1px); font-size: var(--x); width: var(--x); height: 1em }",
+  );
+
+  assert_eq!(
+    (measured.children[0].width, measured.children[0].height),
+    (0.0, 10.0)
+  );
 }
 
 /// `light-dark()` follows the used color scheme, which the viewport's preference picks among the

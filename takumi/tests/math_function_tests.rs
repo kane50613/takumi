@@ -59,6 +59,7 @@ fn math_functions_resolve_as_chromium() {
     ("clamp(0px, 10px, calc(NaN * 1px))", 0.0),
     ("calc(1px * hypot(3, NaN))", 0.0),
     ("min(-10px, -20px)", -20.0),
+    ("calc(((100% + 100px) / 1px) * (1s / 1s) * 1px)", 500.0),
   ];
   let mismatches: Vec<_> = cases
     .iter()
@@ -180,4 +181,39 @@ fn a_negative_line_height_calculation_clamps_to_zero() {
   ] {
     assert_eq!(layout(line_height), zero, "{line_height}");
   }
+}
+
+/// An animation's time computes against the element's own font, as Chromium 158 samples a paused
+/// `grow` from 0px to 100px wide at its delay.
+#[test]
+fn animation_times_compute_against_the_element() {
+  for (animation, chromium) in [
+    ("grow calc(1s * 1em / 1px) linear -5s paused", 50.0),
+    ("grow 10s linear calc(-1s * 1em / 2px) paused", 50.0),
+  ] {
+    let css = format!(
+      "@keyframes grow {{ from {{ width: 0px }} to {{ width: 100px }} }} .a {{ display: block; height: 1px; font-size: 10px; animation: {animation} }}"
+    );
+    let measured = measure_with_css(
+      Node::container([Node::container([]).with_class_name("a")]),
+      &css,
+    );
+
+    assert_eq!(measured.children[0].width, chromium, "{animation}");
+  }
+}
+
+/// An animation's time keeps the value it computed from the base style when the animation changes
+/// the font, so a child that inherits it runs as long, as in Chromium 158.
+#[test]
+fn an_inherited_animation_time_keeps_the_base_font() {
+  let css = "@keyframes big { from { font-size: 15px } to { font-size: 15px } } @keyframes grow { from { width: 0px } to { width: 100px } } .p { display: block; font-size: 10px; animation: big calc(1s * 1em / 1px) linear paused } .c { display: block; height: 1px; animation-name: grow; animation-duration: inherit; animation-delay: -5s; animation-play-state: paused; animation-timing-function: linear }";
+  let measured = measure_with_css(
+    Node::container([
+      Node::container([Node::container([]).with_class_name("c")]).with_class_name("p")
+    ]),
+    css,
+  );
+
+  assert_eq!(measured.children[0].children[0].width, 50.0);
 }

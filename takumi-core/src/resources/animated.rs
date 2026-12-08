@@ -73,22 +73,26 @@ impl AnimatedFormat {
     }
   }
 
-  pub(crate) fn decode_frames(
+  /// Frame `index` resampled to `target`, replaying the frames before it, or `None` when the
+  /// stream ends first.
+  pub(crate) fn frame(
     self,
     bytes: &[u8],
-    skip: usize,
-    limit: Option<usize>,
+    index: usize,
     target: Option<DecodeTarget>,
-    push: impl FnMut(Arc<ImageBuffer>),
-  ) -> Result<bool, DecodeError> {
+  ) -> Result<Option<Arc<ImageBuffer>>, DecodeError> {
+    let mut frame = None;
+    let push = &mut |decoded| frame = Some(decoded);
+
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => decode_gif_frames(bytes, skip, limit, target, push),
+      Self::Gif => decode_gif_frames(bytes, index, Some(1), target, push),
       #[cfg(feature = "png")]
-      Self::Apng => decode_apng_frames(bytes, skip, limit, target, push),
+      Self::Apng => decode_apng_frames(bytes, index, Some(1), target, push),
       #[cfg(feature = "webp")]
-      Self::WebP => decode_webp_frames(bytes, skip, limit, target, push),
-    }
+      Self::WebP => decode_webp_frames(bytes, index, Some(1), target, push),
+    }?;
+    Ok(frame)
   }
 
   /// Decodes one frame without replaying the frames before it. `None` when the
@@ -166,11 +170,11 @@ impl AnimatedSource {
     let (width, height) = format.dimensions(bytes).map_err(ImageError::decode)?;
 
     // Decoded only to reject a stream carrying no frame at all; the pixels go.
-    let mut decodable = false;
-    format
-      .decode_frames(bytes, 0, Some(1), None, |_| decodable = true)
-      .map_err(ImageError::decode)?;
-    if !decodable {
+    if format
+      .frame(bytes, 0, None)
+      .map_err(ImageError::decode)?
+      .is_none()
+    {
       return Err(ImageError::InvalidAnimation);
     }
 
@@ -265,19 +269,14 @@ impl AnimatedSource {
       return Some(Arc::new(frame));
     }
 
-    let mut frame = None;
-    if let Err(error) =
-      self
-        .inner
-        .format
-        .decode_frames(&self.inner.bytes, index, Some(1), Some(target), |decoded| {
-          frame = Some(decoded)
-        })
-    {
-      log::warn!(target: "takumi::image", "Failed to decode frame {index} of an animated image: {error}");
-    }
-
-    frame
+    self
+      .inner
+      .format
+      .frame(&self.inner.bytes, index, Some(target))
+      .unwrap_or_else(|error| {
+        log::warn!(target: "takumi::image", "Failed to decode frame {index} of an animated image: {error}");
+        None
+      })
   }
 
   /// Bytes retained for cache budgeting: decoded frames are never held.

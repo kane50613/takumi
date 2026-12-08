@@ -14,7 +14,6 @@ use std::{
   sync::Arc,
 };
 
-use base64::{Engine, prelude::BASE64_STANDARD};
 use flate2::read::ZlibDecoder;
 use takumi_core::{
   Fonts,
@@ -23,7 +22,7 @@ use takumi_core::{
   resources::{
     cache::CacheOptions,
     font::{FontOverride, FontResource},
-    image::{ImageCacheMode, ImageSource},
+    image::{ImageCacheMode, ImageSource, to_data_url},
     image_buffer::ImageBuffer,
     unicode_range::{UnicodeRange, UnicodeRangeSet},
   },
@@ -138,7 +137,7 @@ fn run_pdf_fixture_with(
 fn text(content: &str, size: f32) -> Node {
   Node::text(content.to_string()).with_style(
     Style::default()
-      .with(StyleDeclaration::color(ColorInput::Value(Color([
+      .with(StyleDeclaration::color(ColorInput::from(Color([
         20, 20, 20, 255,
       ]))))
       .with(StyleDeclaration::font_size(FontSize::Length(Px(size)))),
@@ -164,9 +163,9 @@ fn text_basic() {
             .with(StyleDeclaration::display(Display::Flex))
             .with(StyleDeclaration::width(Percentage(100.0)))
             .with(StyleDeclaration::height(Percentage(100.0)))
-            .with(StyleDeclaration::background_color(ColorInput::Value(
-              Color([235, 244, 255, 255]),
-            ))),
+            .with(StyleDeclaration::background_color(ColorInput::from(Color(
+              [235, 244, 255, 255],
+            )))),
         ),
       )
       .viewport(Viewport::new((600, 300)))
@@ -1297,7 +1296,7 @@ fn paged_widow_orphan_control() {
     )
     .with_style(
       Style::default()
-        .with(StyleDeclaration::color(ColorInput::Value(Color([
+        .with(StyleDeclaration::color(ColorInput::from(Color([
           20, 20, 20, 255,
         ]))))
         .with(StyleDeclaration::font_size(FontSize::Length(Px(16.0))))
@@ -2181,10 +2180,6 @@ fn svg_image_node(svg: &str, width: f32, height: f32) -> Node {
   })
 }
 
-fn data_url(mime: &str, bytes: &[u8]) -> String {
-  format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes))
-}
-
 #[cfg(all(feature = "svg", feature = "images"))]
 fn read_asset(name: &str) -> Vec<u8> {
   fs::read(
@@ -2205,8 +2200,8 @@ fn svg_embedded_png() {
   <image x="2" y="2" width="20" height="20" clip-path="url(#c)" xlink:href="{}"/>
   <image x="26" y="2" width="20" height="20" transform="rotate(8 36 12)" opacity="0.6" xlink:href="{}"/>
 </svg>"##,
-    data_url("image/png", &read_asset("yeecord.png")),
-    data_url("image/png", &read_asset("yeecord.png")),
+    to_data_url("image/png", &read_asset("yeecord.png")),
+    to_data_url("image/png", &read_asset("yeecord.png")),
   );
   let pdf = run_pdf_fixture("svg-embedded-png", |fonts| {
     PdfOptions::builder()
@@ -2235,7 +2230,7 @@ fn svg_embedded_jpeg_passes_through() {
     r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24" width="48" height="24">
   <image x="0" y="0" width="48" height="24" href="{}"/>
 </svg>"##,
-    data_url(
+    to_data_url(
       "image/jpeg",
       &read_asset("luma-cover-0dfbf65d-0f58-4941-947c-d84a5b131dc0.jpeg")
     ),
@@ -2265,11 +2260,11 @@ fn svg_with_color_filter() {
   <rect x="26" width="10" height="10" fill="#e11d48"/>
   <image x="38" y="0" width="10" height="10" href="{}"/>
 </svg>"##,
-    data_url("image/png", &read_asset("yeecord.png")),
+    to_data_url("image/png", &read_asset("yeecord.png")),
   );
   let html = format!(
     r##"<div style="padding: 8px;"><img src="{}" style="width: 96px; height: 48px; filter: grayscale(1);"></div>"##,
-    data_url("image/svg+xml", svg.as_bytes()),
+    to_data_url("image/svg+xml", svg.as_bytes()),
   );
   let pdf = run_pdf_fixture("svg-with-color-filter", |fonts| {
     PdfOptions::builder()
@@ -2297,7 +2292,7 @@ fn svg_color_filter_leaves_masks_alone() {
 </svg>"##;
   let html = format!(
     r##"<img src="{}" style="width: 48px; height: 48px; filter: invert(1);">"##,
-    data_url("image/svg+xml", svg.as_bytes()),
+    to_data_url("image/svg+xml", svg.as_bytes()),
   );
   let pdf = render(
     PdfOptions::builder()
@@ -2324,7 +2319,7 @@ fn svg_background_image() {
     let html = format!(
       r##"<div style="width: 80px; height: 40px; background-image: url('{url}'); background-size: 100% 100%;"></div>
       <div style="font-size: 28px; background-image: url('{url}'); background-clip: text; color: transparent;">Clip</div>"##,
-      url = data_url("image/svg+xml", svg.as_bytes()),
+      url = to_data_url("image/svg+xml", svg.as_bytes()),
     );
 
     PdfOptions::builder()
@@ -2373,6 +2368,33 @@ fn gradients() {
       .fonts(fonts)
       .build()
   });
+}
+
+/// A color hint curves its transition through the nine stops Blink puts in its place, and a hint on
+/// a stop makes a hard edge.
+#[test]
+fn gradient_color_hints() {
+  let pdf = run_pdf_fixture("gradient-color-hints", |fonts| {
+    let source = r##"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 20px; row-gap: 20px; background-color: #ffffff;">
+      <div style="flex: 1; background-image: linear-gradient(to right, black, 25%, white);"></div>
+      <div style="flex: 1; background-image: linear-gradient(to right, red, blue 50%, 50%, lime);"></div>
+    </div>"##;
+    let node = from_html(source, FromHtmlOptions::default()).expect("parse color hint fixture");
+
+    PdfOptions::builder()
+      .node(node)
+      .viewport(Viewport::new((440, 160)))
+      .fonts(fonts)
+      .build()
+  });
+  let haystack = inflated_text(&pdf);
+  let bound_counts: Vec<usize> = haystack
+    .split("/Bounds[")
+    .skip(1)
+    .map(|rest| rest[..rest.find(']').unwrap()].split_whitespace().count())
+    .collect();
+
+  assert_eq!(bound_counts, [9, 2]);
 }
 
 /// `mask-image` fades an element out through a soft mask rather than a
@@ -7698,11 +7720,11 @@ fn png_claiming_billions_of_pixels_renders_without_it() {
 #[cfg(all(feature = "svg", feature = "images"))]
 #[test]
 fn a_repeated_svg_image_draws_once_more() {
-  let repeated = data_url(
+  let repeated = to_data_url(
     "image/svg+xml",
     br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10" fill="#0044ff"/></svg>"##,
   );
-  let once = data_url(
+  let once = to_data_url(
     "image/svg+xml",
     br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="20" height="20" fill="#ff4400"/></svg>"##,
   );
@@ -7729,7 +7751,7 @@ fn a_repeated_svg_image_draws_once_more() {
 #[cfg(all(feature = "svg", feature = "images"))]
 #[test]
 fn a_repeated_svg_image_with_a_soft_mask_draws_in_place() {
-  let svg = data_url(
+  let svg = to_data_url(
     "image/svg+xml",
     br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue" stop-opacity="0"/></linearGradient><rect width="24" height="24" fill="url(#g)"/></svg>"#,
   );
@@ -7751,7 +7773,7 @@ fn a_repeated_svg_image_with_a_soft_mask_draws_in_place() {
 #[test]
 fn a_repeated_svg_image_keeps_each_host_color() {
   let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" color="currentColor"><rect width="24" height="24" fill="currentColor"/></svg>"#;
-  let image = data_url("image/svg+xml", svg.as_bytes());
+  let image = to_data_url("image/svg+xml", svg.as_bytes());
   let html = format!(
     r#"<div style="color: #ff0000">{svg}</div><div style="color: #0000ff">{svg}</div><div style="color: #ff0000">{svg}</div><img src="{image}" style="color: #ff0000">"#
   );

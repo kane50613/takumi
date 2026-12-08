@@ -16,39 +16,33 @@ pub(super) fn apply(
 ) {
   let radius = |radius: f32| radius.round().clamp(0.0, MAX_RADIUS) as usize;
 
-  match operator {
-    MorphologyOperator::Erode => morph(u8::min, radius(rx), radius(ry), pixels, width),
-    MorphologyOperator::Dilate => morph(u8::max, radius(rx), radius(ry), pixels, width),
-  }
-}
-
-fn morph(
-  pick: impl Fn(u8, u8) -> u8 + Copy,
-  rx: usize,
-  ry: usize,
-  pixels: &mut [[u8; 4]],
-  width: usize,
-) {
+  let (rx, ry) = (radius(rx), radius(ry));
   let height = pixels.len() / width;
   let mut swept = vec![[0; 4]; pixels.len()];
 
   if ry > 0 {
-    sweep_columns(pick, pixels, &mut swept, width, ry);
-    pixels.copy_from_slice(&swept);
+    sweep_columns(operator, pixels, &mut swept, width, ry);
   }
 
   if rx > 0 {
     let mut transposed = vec![[0; 4]; pixels.len()];
 
-    transpose(pixels, &mut transposed, width, height);
-    sweep_columns(pick, &transposed, &mut swept, height, rx);
+    transpose(
+      if ry > 0 { &swept[..] } else { &*pixels },
+      &mut transposed,
+      width,
+      height,
+    );
+    sweep_columns(operator, &transposed, &mut swept, height, rx);
     transpose(&swept, pixels, height, width);
+  } else if ry > 0 {
+    pixels.copy_from_slice(&swept);
   }
 }
 
 /// The extremum of `src` over the rows around each row, by the van Herk/Gil-Werman algorithm.
 fn sweep_columns(
-  pick: impl Fn(u8, u8) -> u8 + Copy,
+  operator: MorphologyOperator,
   src: &[[u8; 4]],
   dst: &mut [[u8; 4]],
   width: usize,
@@ -62,8 +56,11 @@ fn sweep_columns(
   let mut suffix = vec![0_u8; padded * strip_bytes];
   let blank = vec![0_u8; strip_bytes];
   let pick_into = |target: &mut [u8], a: &[u8], b: &[u8]| {
-    for ((target, &a), &b) in target.iter_mut().zip(a).zip(b) {
-      *target = pick(a, b);
+    let pairs = target.iter_mut().zip(a).zip(b);
+
+    match operator {
+      MorphologyOperator::Erode => pairs.for_each(|((target, &a), &b)| *target = a.min(b)),
+      MorphologyOperator::Dilate => pairs.for_each(|((target, &a), &b)| *target = a.max(b)),
     }
   };
 

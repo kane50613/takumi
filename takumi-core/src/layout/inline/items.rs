@@ -306,7 +306,8 @@ fn inline_span_decoration(
   let color = style
     .background_data
     .background_color
-    .resolve(node.context.current_color);
+    .resolve(node.context.current_color)
+    .to_rgba8();
   let border = BorderProperties::from_context(&node.context, Size::ZERO, node.border_px());
   let outline = InlineOutline::of(&node.context);
   let has_images = style
@@ -326,10 +327,10 @@ fn inline_span_decoration(
     padding: node.padding_px(),
     border,
     radius: Sides([
-      style.surround_data.border_top_left_radius,
-      style.surround_data.border_top_right_radius,
-      style.surround_data.border_bottom_right_radius,
-      style.surround_data.border_bottom_left_radius,
+      style.surround_data.border_top_left_radius.clone(),
+      style.surround_data.border_top_right_radius.clone(),
+      style.surround_data.border_bottom_right_radius.clone(),
+      style.surround_data.border_bottom_left_radius.clone(),
     ]),
     outline,
     layer: style.paints_inline_layer(),

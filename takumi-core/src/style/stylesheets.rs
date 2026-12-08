@@ -44,7 +44,7 @@ use self::{
 pub(crate) use self::{
   stylesheets_mask::PropertyMask,
   stylesheets_values::ParsedValues,
-  stylesheets_vars::{contains_var_references, resolve_var_references},
+  stylesheets_vars::{contains_token, contains_var_references, resolve_var_references},
 };
 
 /// Whether a longhand declared `where inherit = true` inherits.
@@ -166,7 +166,7 @@ impl DeferredDeclaration {
     }
 
     for declaration in self.property.expand_keyword(CssWideKeyword::Unset) {
-      declaration.apply_with_parent(style, parent);
+      declaration.apply(style, Some(parent));
     }
   }
 }
@@ -254,8 +254,8 @@ impl<'de> Deserialize<'de> for Lang {
     let tag = Cow::<str>::deserialize(deserializer)?;
     Lang::parse(&tag).map_err(|_| {
       D::Error::custom(format!(
-        "expected a valid BCP-47 language tag, but got {:?}",
-        tag
+        "expected a valid BCP-47 language tag, but got \"{}\"",
+        tag.escape_debug()
       ))
     })
   }
@@ -326,7 +326,7 @@ impl Lang {
 struct InterpolationContext<'a> {
   progress: f32,
   sizing: &'a SizingContext,
-  current_color: Color,
+  current_color: AbsoluteColor,
 }
 
 /// The value `progress` of the way from `from` to `to`, standing `missing_from`
@@ -434,17 +434,16 @@ fn log_unsupported_property(name: &str, location: SourceLocation) {
   );
 }
 
-fn reject_negative<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, ParsedDeclarations> {
-  if declarations
-    .iter()
-    .any(StyleDeclaration::is_negative_where_non_negative)
-  {
-    return Err(cssparser::ParseError::custom(ValueError::from(
-      Cow::Borrowed("a negative value is invalid here"),
-    )));
-  }
-
-  Ok(declarations)
+fn restrict_to_range<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, ParsedDeclarations> {
+  declarations
+    .into_iter()
+    .map(StyleDeclaration::in_property_range)
+    .collect::<Option<_>>()
+    .ok_or_else(|| {
+      cssparser::ParseError::custom(ValueError::from(Cow::Borrowed(
+        "a negative value is invalid here",
+      )))
+    })
 }
 
 macro_rules! define_style {
@@ -453,12 +452,11 @@ macro_rules! define_style {
   (@default) => { ::core::default::Default::default() };
   // `where builder = manual` keeps the generated constructor out of the way of a
   // hand-written one.
-  // `where non_negative = true` makes a negative value invalid, as Blink's `kNonNegative`.
-  (@non_negative $value:ident, true) => { $value.is_negative() };
-  (@non_negative $value:ident) => {{
-    let _ = $value;
-    false
-  }};
+  // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
+  (@non_negative $value:ident, true) => { NonNegative::non_negative($value) };
+  (@non_negative $value:ident) => { Some($value) };
+  (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated($value) };
+  (@clamp_interpolated $value:expr) => {};
   // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
   (@parse $ty:ty, $input:ident, $mode:expr, $parse:path) => { $parse($input, $mode) };
   (@parse $ty:ty, $input:ident, $mode:expr) => { <$ty as FromCss>::from_css_in($input, $mode) };
@@ -678,7 +676,7 @@ macro_rules! define_style {
             )*
           };
 
-          reject_negative(smallvec![declaration])
+          restrict_to_range(smallvec![declaration])
         }
 
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]); Self::COUNT] = [
@@ -699,7 +697,7 @@ macro_rules! define_style {
         ) -> ParseResult<'i, ParsedDeclarations> {
           match self {
             $(
-              Self::[<$shorthand:camel>] => reject_negative(StyleDeclaration::[<expand_ $shorthand>](
+              Self::[<$shorthand:camel>] => restrict_to_range(StyleDeclaration::[<expand_ $shorthand>](
                 <$shorthand_ty as FromCss>::from_css_in(input, mode)?,
               )),
             )*
@@ -1489,7 +1487,7 @@ macro_rules! define_style {
           animated_properties: &PropertyMask,
           progress: f32,
           sizing: &SizingContext,
-          current_color: Color,
+          current_color: AbsoluteColor,
         ) {
           let interpolation_context = InterpolationContext {
             progress,
@@ -1501,13 +1499,16 @@ macro_rules! define_style {
             match property {
               $($(
                 LonghandId::[<$longhand:camel>] => {
-                  self.[<$group _mut>]().$longhand.interpolate(
+                  let value = &mut self.[<$group _mut>]().$longhand;
+
+                  value.interpolate(
                     &from.$group.$longhand,
                     &to.$group.$longhand,
                     progress,
                     sizing,
                     current_color,
                   );
+                  define_style!(@clamp_interpolated value $(, $longhand_non_negative)?);
                 }
               )*)*
               $(LonghandId::[<$transient:camel>] => {})*
@@ -1568,21 +1569,23 @@ macro_rules! define_style {
       }
 
       impl StyleDeclaration {
-        /// Whether it sets a property CSS keeps non-negative to a negative value, which makes the
-        /// declaration invalid.
-        pub(crate) fn is_negative_where_non_negative(&self) -> bool {
+        /// The declaration in the range of the property it sets, `None` when the value is a
+        /// literal outside it.
+        fn in_property_range(self) -> Option<Self> {
           match self {
             $($(
               Self::[<$longhand:camel>](value) => {
                 define_style!(@non_negative value $(, $longhand_non_negative)?)
+                  .map(Self::[<$longhand:camel>])
               }
             )*)*
             $(
               Self::[<$transient:camel>](value) => {
                 define_style!(@non_negative value $(, $transient_non_negative)?)
+                  .map(Self::[<$transient:camel>])
               }
             )*
-            _ => false,
+            declaration => Some(declaration),
           }
         }
 
@@ -1636,29 +1639,30 @@ macro_rules! define_style {
           }
         }
 
-        /// Applies this declaration to a computed style, resolving against the parent.
-        pub(crate) fn apply_with_parent(
-          self,
-          style: &mut ComputedStyle,
-          parent: &ComputedStyle,
-        ) {
+        /// Applies this declaration against `parent`, or as the root's when there is none, where a
+        /// CSS-wide keyword other than `initial` keeps the current value.
+        pub(crate) fn apply(self, style: &mut ComputedStyle, parent: Option<&ComputedStyle>) {
           self.apply_wide_overlapping(style);
 
           let is_rtl = style.inherited_data.direction == Direction::Rtl;
           match self {
             Self::CssWideKeyword(property, keyword) => {
+              let inherited_from = match (keyword, parent) {
+                (CssWideKeyword::Initial, _) => None,
+                (_, None) => return,
+                (CssWideKeyword::Inherit, parent) => parent,
+                (_, parent) => parent.filter(|_| LonghandId::INHERITED[property.index()]),
+              };
+
               match property {
                 $(
                   LonghandId::[<$transient:camel>] => {
-                    let value = match keyword {
-                      CssWideKeyword::Initial | CssWideKeyword::Unset | CssWideKeyword::Revert | CssWideKeyword::RevertLayer | CssWideKeyword::RevertRule => define_style!(@default $($transient_default)?),
-                      CssWideKeyword::Inherit => {
-                        if parent.inherited_data.direction == Direction::Rtl {
-                          parent.$rtl_group.$transient_rtl.to_owned()
-                        } else {
-                          parent.$ltr_group.$transient_ltr.to_owned()
-                        }
+                    let value = match inherited_from {
+                      Some(parent) if parent.inherited_data.direction == Direction::Rtl => {
+                        parent.$rtl_group.$transient_rtl.to_owned()
                       }
+                      Some(parent) => parent.$ltr_group.$transient_ltr.to_owned(),
+                      None => define_style!(@default $($transient_default)?),
                     };
 
                     if is_rtl {
@@ -1668,31 +1672,27 @@ macro_rules! define_style {
                     }
                   }
                 )*
-                _ => {
-                  let inherits = match keyword {
-                    CssWideKeyword::Initial => false,
-                    CssWideKeyword::Inherit => true,
-                    CssWideKeyword::Unset | CssWideKeyword::Revert | CssWideKeyword::RevertLayer | CssWideKeyword::RevertRule => LonghandId::INHERITED[property.index()],
-                  };
-
-                  if inherits {
-                    style.copy_longhand(property, parent);
-                  } else {
-                    INITIAL_STYLE.with(|initial| style.copy_longhand(property, initial));
-                  }
-                }
+                _ => match inherited_from {
+                  Some(parent) => style.copy_longhand(property, parent),
+                  None => INITIAL_STYLE.with(|initial| style.copy_longhand(property, initial)),
+                },
               }
             }
             Self::CustomProperty(name, value) => {
-              style
-                .custom_properties
-                .declare(name.clone(), value, Some(&parent.custom_properties));
-              style
-                .custom_properties
-                .enforce_syntax(&[name], &parent.custom_properties);
+              let parent = parent.map(|parent| &parent.custom_properties);
+
+              style.custom_properties.declare(name.clone(), value, parent);
+              if let Some(parent) = parent {
+                style.custom_properties.enforce_syntax(&[name], parent);
+              }
             }
-            Self::Deferred(deferred) => deferred.apply_with_parent(style, parent),
-            Self::VarRef(var_ref) => var_ref.apply(style, Some(parent)),
+            Self::Deferred(deferred) => match parent {
+              Some(parent) => deferred.apply_with_parent(style, parent),
+              None => {
+                apply_deferred_declaration(style, None, &deferred);
+              }
+            },
+            Self::VarRef(var_ref) => var_ref.apply(style, parent),
             $($(Self::[<$longhand:camel>](value) => style.[<$group _mut>]().$longhand = value,)*)*
             $(
               Self::[<$transient:camel>](value) => {
@@ -1700,49 +1700,6 @@ macro_rules! define_style {
                   style.[<$rtl_group _mut>]().$transient_rtl = value;
                 } else {
                   style.[<$ltr_group _mut>]().$transient_ltr = value;
-                }
-              }
-            )*
-          }
-        }
-
-        /// Applies this declaration to a computed style without a parent.
-        pub(crate) fn apply_to_computed(&self, style: &mut ComputedStyle) {
-          self.apply_wide_overlapping(style);
-
-          let is_rtl = style.inherited_data.direction == Direction::Rtl;
-          match self {
-            Self::CssWideKeyword(property, keyword) => match keyword {
-              CssWideKeyword::Initial => match property {
-                $(
-                  LonghandId::[<$transient:camel>] => {
-                    if is_rtl {
-                      style.[<$rtl_group _mut>]().$transient_rtl = define_style!(@default $($transient_default)?);
-                    } else {
-                      style.[<$ltr_group _mut>]().$transient_ltr = define_style!(@default $($transient_default)?);
-                    }
-                  }
-                )*
-                _ => INITIAL_STYLE.with(|initial| style.copy_longhand(*property, initial)),
-              },
-              CssWideKeyword::Inherit | CssWideKeyword::Unset | CssWideKeyword::Revert | CssWideKeyword::RevertLayer | CssWideKeyword::RevertRule => {}
-            },
-            Self::CustomProperty(name, value) => {
-              style
-                .custom_properties
-                .declare(name.to_owned(), value.to_owned(), None);
-            }
-            Self::Deferred(deferred) => {
-              apply_deferred_declaration(style, None, deferred);
-            }
-            Self::VarRef(var_ref) => var_ref.apply(style, None),
-            $($(Self::[<$longhand:camel>](value) => style.[<$group _mut>]().$longhand.clone_from(value),)*)*
-            $(
-              Self::[<$transient:camel>](value) => {
-                if is_rtl {
-                  style.[<$rtl_group _mut>]().$transient_rtl.clone_from(value);
-                } else {
-                  style.[<$ltr_group _mut>]().$transient_ltr.clone_from(value);
                 }
               }
             )*
@@ -1844,10 +1801,10 @@ define_style! {
       right: Length,
       bottom: Length,
       left: Length,
-      border_top_left_radius: SpacePair<Length> where anonymous = true = SpacePair::from_single(Length::zero()),
-      border_top_right_radius: SpacePair<Length> where anonymous = true = SpacePair::from_single(Length::zero()),
-      border_bottom_right_radius: SpacePair<Length> where anonymous = true = SpacePair::from_single(Length::zero()),
-      border_bottom_left_radius: SpacePair<Length> where anonymous = true = SpacePair::from_single(Length::zero()),
+      border_top_left_radius: SpacePair<Length> where anonymous = true where non_negative = true = SpacePair::from_single(Length::zero()),
+      border_top_right_radius: SpacePair<Length> where anonymous = true where non_negative = true = SpacePair::from_single(Length::zero()),
+      border_bottom_right_radius: SpacePair<Length> where anonymous = true where non_negative = true = SpacePair::from_single(Length::zero()),
+      border_bottom_left_radius: SpacePair<Length> where anonymous = true where non_negative = true = SpacePair::from_single(Length::zero()),
       corner_top_left_shape: Superellipse where anonymous = true,
       corner_top_right_shape: Superellipse where anonymous = true,
       corner_bottom_right_shape: Superellipse where anonymous = true,
@@ -1896,15 +1853,15 @@ define_style! {
     }
     /// Blink's `svg->stop` field group.
     svg_stop_data: StyleSvgStopData {
-      stop_color: ColorInput = ColorInput::Value(Color::black()),
+      stop_color: ColorInput = ColorInput::Value(AbsoluteColor::BLACK),
       stop_opacity: PercentageNumber,
     }
     /// Blink's `svg->svgmisc` field group.
     svg_misc_data: StyleSvgMiscData {
       baseline_shift: BaselineShift,
-      flood_color: ColorInput = ColorInput::Value(Color::black()),
+      flood_color: ColorInput = ColorInput::Value(AbsoluteColor::BLACK),
       flood_opacity: PercentageNumber,
-      lighting_color: ColorInput = ColorInput::Value(Color::white()),
+      lighting_color: ColorInput = ColorInput::Value(AbsoluteColor::WHITE),
     }
     /// Blink's `misc` field group: its rarely set non-inherited fields under eight bits.
     misc_data: StyleMiscData {
@@ -1933,7 +1890,7 @@ define_style! {
     misc1_data: StyleMisc1Data {
       animation_delay: AnimationDurations,
       animation_direction: AnimationDirections,
-      animation_duration: AnimationDurations,
+      animation_duration: AnimationDurations where non_negative = true,
       animation_fill_mode: AnimationFillModes,
       animation_iteration_count: AnimationIterationCounts,
       animation_name: AnimationNames,
@@ -1983,7 +1940,7 @@ define_style! {
       order: Order,
       outline_color: ColorInput,
       outline_offset: Length,
-      outline_width: LineWidth,
+      outline_width: LineWidth where non_negative = true,
       rotate: Option<Angle>,
       row_gap: Gap,
       scale: Option<SpacePair<PercentageNumber>>,
@@ -2064,6 +2021,7 @@ define_style! {
       webkit_text_stroke_color: Option<ColorInput> where inherit = true,
       webkit_text_stroke_width: Option<Length>
         where inherit = true
+        where non_negative = true
         where parse = parse_line_width_length,
       widows: MinLines where inherit = true,
     }
@@ -2079,7 +2037,7 @@ define_style! {
     }
     /// Blink's `svginherited->fill` field group.
     svg_fill_data: StyleSvgFillData {
-      fill: SvgPaint where inherit = true = SvgPaint::Color(ColorInput::Value(Color::black())),
+      fill: SvgPaint where inherit = true = SvgPaint::Color(ColorInput::Value(AbsoluteColor::BLACK)),
       fill_opacity: PercentageNumber where inherit = true,
     }
     /// Blink's `svginherited->stroke` field group, but for `stroke-linejoin`, which `misc_inherited_data` keeps.
@@ -2106,16 +2064,16 @@ define_style! {
     padding_inline_end: Length where non_negative = true = Length::zero() => (box_data.padding_right, box_data.padding_left),
     inset_inline_start: Length => (surround_data.left, surround_data.right),
     inset_inline_end: Length => (surround_data.right, surround_data.left),
-    border_inline_start_width: LineWidth => (box_data.border_left_width, box_data.border_right_width),
-    border_inline_end_width: LineWidth => (box_data.border_right_width, box_data.border_left_width),
+    border_inline_start_width: LineWidth where non_negative = true => (box_data.border_left_width, box_data.border_right_width),
+    border_inline_end_width: LineWidth where non_negative = true => (box_data.border_right_width, box_data.border_left_width),
     border_inline_start_style: BorderStyle => (box_data.border_left_style, box_data.border_right_style),
     border_inline_end_style: BorderStyle => (box_data.border_right_style, box_data.border_left_style),
     border_inline_start_color: ColorInput => (surround_data.border_left_color, surround_data.border_right_color),
     border_inline_end_color: ColorInput => (surround_data.border_right_color, surround_data.border_left_color),
-    border_start_start_radius: SpacePair<Length> = SpacePair::from_single(Length::zero()) => (surround_data.border_top_left_radius, surround_data.border_top_right_radius),
-    border_start_end_radius: SpacePair<Length> = SpacePair::from_single(Length::zero()) => (surround_data.border_top_right_radius, surround_data.border_top_left_radius),
-    border_end_start_radius: SpacePair<Length> = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_left_radius, surround_data.border_bottom_right_radius),
-    border_end_end_radius: SpacePair<Length> = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_right_radius, surround_data.border_bottom_left_radius),
+    border_start_start_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_top_left_radius, surround_data.border_top_right_radius),
+    border_start_end_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_top_right_radius, surround_data.border_top_left_radius),
+    border_end_start_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_left_radius, surround_data.border_bottom_right_radius),
+    border_end_end_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_right_radius, surround_data.border_bottom_left_radius),
   }
   shorthands {
     list_style: ListStyleShorthand => [ListStyleType, ListStylePosition, ListStyleImage] |value, target| {
@@ -2136,8 +2094,8 @@ define_style! {
       target.push(StyleDeclaration::offset_anchor(value.anchor));
     },
     animation: Animations => [AnimationName, AnimationDuration, AnimationDelay, AnimationTimingFunction, AnimationIterationCount, AnimationDirection, AnimationFillMode, AnimationPlayState] |value, target| {
-      target.push(StyleDeclaration::animation_duration(value.iter().map(|animation| animation.duration).collect()));
-      target.push(StyleDeclaration::animation_delay(value.iter().map(|animation| animation.delay).collect()));
+      target.push(StyleDeclaration::animation_duration(value.iter().map(|animation| animation.duration.clone()).collect()));
+      target.push(StyleDeclaration::animation_delay(value.iter().map(|animation| animation.delay.clone()).collect()));
       target.push(StyleDeclaration::animation_timing_function(
         value
           .iter()
@@ -2242,10 +2200,10 @@ define_style! {
     },
     mask: Backgrounds => [MaskImage, MaskPosition, MaskSize, MaskRepeat] |value, target| {
       target.push(StyleDeclaration::mask_position(
-        value.iter().map(|background| background.position).collect(),
+        value.iter().map(|background| background.position.clone()).collect(),
       ));
       target.push(StyleDeclaration::mask_size(
-        value.iter().map(|background| background.size).collect(),
+        value.iter().map(|background| background.size.clone()).collect(),
       ));
       target.push(StyleDeclaration::mask_repeat(
         value.iter().map(|background| background.repeat).collect(),
@@ -2405,9 +2363,9 @@ define_style! {
       );
     },
     border: Border => [BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth, BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle, BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor] |value, target| {
-      target.push(StyleDeclaration::border_top_width(value.width));
-      target.push(StyleDeclaration::border_right_width(value.width));
-      target.push(StyleDeclaration::border_bottom_width(value.width));
+      target.push(StyleDeclaration::border_top_width(value.width.clone()));
+      target.push(StyleDeclaration::border_right_width(value.width.clone()));
+      target.push(StyleDeclaration::border_bottom_width(value.width.clone()));
       target.push(StyleDeclaration::border_left_width(value.width));
       target.push(StyleDeclaration::border_top_style(value.style));
       target.push(StyleDeclaration::border_right_style(value.style));
@@ -2439,7 +2397,7 @@ define_style! {
       target.push(StyleDeclaration::border_left_color(value.color));
     },
     border_inline: Border => [BorderInlineStartWidth, BorderInlineEndWidth, BorderInlineStartStyle, BorderInlineEndStyle, BorderInlineStartColor, BorderInlineEndColor] |value, target| {
-      target.push(StyleDeclaration::border_inline_start_width(value.width));
+      target.push(StyleDeclaration::border_inline_start_width(value.width.clone()));
       target.push(StyleDeclaration::border_inline_end_width(value.width));
       target.push(StyleDeclaration::border_inline_start_style(value.style));
       target.push(StyleDeclaration::border_inline_end_style(value.style));
@@ -2457,7 +2415,7 @@ define_style! {
       target.push(StyleDeclaration::border_inline_end_color(value.color));
     },
     border_block: Border => [BorderTopWidth, BorderBottomWidth, BorderTopStyle, BorderBottomStyle, BorderTopColor, BorderBottomColor] |value, target| {
-      target.push(StyleDeclaration::border_top_width(value.width));
+      target.push(StyleDeclaration::border_top_width(value.width.clone()));
       target.push(StyleDeclaration::border_bottom_width(value.width));
       target.push(StyleDeclaration::border_top_style(value.style));
       target.push(StyleDeclaration::border_bottom_style(value.style));
@@ -2510,10 +2468,10 @@ define_style! {
     },
     background: Backgrounds => [BackgroundImage, BackgroundPosition, BackgroundSize, BackgroundRepeat, BackgroundColor, BackgroundClip, BackgroundOrigin] |value, target| {
       target.push(StyleDeclaration::background_position(
-        value.iter().map(|background| background.position).collect(),
+        value.iter().map(|background| background.position.clone()).collect(),
       ));
       target.push(StyleDeclaration::background_size(
-        value.iter().map(|background| background.size).collect(),
+        value.iter().map(|background| background.size.clone()).collect(),
       ));
       target.push(StyleDeclaration::background_repeat(
         value.iter().map(|background| background.repeat).collect(),
@@ -2576,7 +2534,7 @@ define_style! {
     },
     webkit_text_stroke: Option<TextStroke> => [WebkitTextStrokeWidth, WebkitTextStrokeColor] |value, target| {
       target.push(StyleDeclaration::webkit_text_stroke_width(
-        value.as_ref().map(|value| value.width),
+        value.as_ref().map(|value| value.width.clone()),
       ));
       target.push(StyleDeclaration::webkit_text_stroke_color(
         value.and_then(|value| value.color),
@@ -2621,14 +2579,6 @@ impl StyleDeclaration {
       style.box_data_mut().baseline_source = BaselineSource::default();
     }
   }
-
-  /// Applies this declaration against `parent`, or as the root's when there is none.
-  pub(crate) fn apply(self, style: &mut ComputedStyle, parent: Option<&ComputedStyle>) {
-    match parent {
-      Some(parent) => self.apply_with_parent(style, parent),
-      None => self.apply_to_computed(style),
-    }
-  }
 }
 
 // Hand-written so that a `Length` still reaches the sizing longhands, which the
@@ -2663,6 +2613,14 @@ pub(crate) enum CssWideKeyword {
 }
 
 impl CssWideKeyword {
+  /// Whether `ident` spells a CSS-wide keyword, which no name an author picks may be.
+  /// <https://drafts.csswg.org/css-values-4/#common-keywords>
+  pub(crate) fn spells(ident: &str) -> bool {
+    Self::VALID_TOKENS
+      .iter()
+      .any(|keyword| ident.eq_ignore_ascii_case(keyword))
+  }
+
   /// Whether the cascade rolls this back to a weaker declaration.
   pub(crate) fn reverts(self) -> bool {
     matches!(self, Self::Revert | Self::RevertLayer | Self::RevertRule)
@@ -3068,7 +3026,7 @@ fn apply_winning_declarations(
   {
     resolve(declaration, source, index, LonghandId::Direction, false)
       .0
-      .apply_with_parent(style, parent);
+      .apply(style, Some(parent));
   }
 
   // Approximate: the declared `direction` maps the logical longhands, where Blink applies an
@@ -3139,7 +3097,7 @@ fn apply_winning_declarations(
       if let StyleDeclaration::FontWeight(weight) = &mut declaration {
         *weight = weight.resolve_against(parent_font_weight);
       }
-      declaration.apply_with_parent(style, parent);
+      declaration.apply(style, Some(parent));
     }
 
     let Some(animations) = animations else {
@@ -3473,7 +3431,10 @@ impl StyleDeclarationBlock {
   pub fn parse_loosy(input: &str) -> Self {
     let origin = DeclarationOrigin::StyleAttribute;
     let mut parser = Parser::new(input);
-    let mut declaration_parser = StyleDeclarationParser { origin };
+    let mut declaration_parser = StyleDeclarationParser {
+      origin,
+      takes_important: true,
+    };
     let mut block = Self::default();
 
     for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
@@ -3498,6 +3459,7 @@ impl FromStr for StyleDeclarationBlock {
     let mut parser = Parser::new(input);
     let mut declaration_parser = StyleDeclarationParser {
       origin: DeclarationOrigin::StyleAttribute,
+      takes_important: true,
     };
     let mut block = Self::default();
 
@@ -3508,7 +3470,7 @@ impl FromStr for StyleDeclarationBlock {
           return Err(StyleDeclarationBlockParseError::InvalidDeclarationBlock {
             input: input.to_owned(),
             context: context.to_owned(),
-            reason: format!("{error:?}"),
+            reason: error.to_string(),
           });
         }
       }
