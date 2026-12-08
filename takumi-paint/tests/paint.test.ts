@@ -50,6 +50,29 @@ describe("Painter.paint", () => {
     }
   });
 
+  it("matches prefers-color-scheme: dark under colorScheme", async () => {
+    const paintBackground = async (colorScheme: "light" | "dark" | undefined) => {
+      const tree = await painter.paint(
+        container({ id: "scheme", style: { width: 4, height: 4 } }),
+        {
+          width: 4,
+          height: 4,
+          css: [
+            "#scheme { background-color: rgb(255, 0, 0) }",
+            "@media (prefers-color-scheme: dark) { #scheme { background-color: rgb(0, 0, 255) } }",
+          ],
+          colorScheme,
+        },
+      );
+
+      return box(tree, "scheme")?.drawables[0];
+    };
+
+    expect(await paintBackground("light")).toMatchObject({ paint: { color: [255, 0, 0, 255] } });
+    expect(await paintBackground("dark")).toMatchObject({ paint: { color: [0, 0, 255, 255] } });
+    expect(await paintBackground(undefined)).toMatchObject({ paint: { color: [255, 0, 0, 255] } });
+  });
+
   it("points each glyph at where its cluster starts in the run's text", async () => {
     const tree = await painter.paint(text("café ok", { fontSize: 32 }), {
       width: 400,

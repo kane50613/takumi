@@ -94,7 +94,7 @@ takumi image email.html -o email-dark.png --width 600 --color-scheme dark
 
 Without the flag, the page renders light, and `prefers-color-scheme: light` matches.
 
-`light-dark()` takes its first color in either scheme. For a dark variant, put the dark colors in a `prefers-color-scheme: dark` rule instead.
+`light-dark()` takes its second color under the flag on elements whose `color-scheme` lists `dark`, such as `color-scheme: light dark`. Under the default `normal`, it stays light.
 
 ## Draw SVG
 

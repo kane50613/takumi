@@ -9,7 +9,7 @@ use takumi_core::{
   layout::node::Node,
   resources::{cache::Cache, image::ImageSource as DecodedImage},
   style::{CssSource, FontFamily, KeyframesRule, StyleSheet},
-  viewport::Viewport,
+  viewport::{ColorScheme, Viewport},
 };
 use takumi_raster::{
   AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, DitheringAlgorithm,
@@ -57,13 +57,17 @@ pub struct RenderOptions {
   pub font_scope: FontScope,
   /// The BCP-47 language of the root.
   pub lang: Option<String>,
+  /// The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose
+  /// `color-scheme` lists it.
+  pub color_scheme: Option<ColorScheme>,
 }
 
 impl RenderOptions {
-  /// The viewport the width, height, and device pixel ratio describe.
+  /// The viewport the width, height, device pixel ratio, and color scheme describe.
   pub fn viewport(&self) -> Viewport {
     Viewport::new((self.width, self.height))
       .with_device_pixel_ratio(device_pixel_ratio(self.device_pixel_ratio))
+      .with_color_scheme(self.color_scheme.unwrap_or_default())
   }
 
   /// The raster options for drawing `node` under these options.
@@ -90,7 +94,10 @@ impl RenderOptions {
   pub fn svg<'f>(&self, node: Node, draw: Draw<'f>) -> Result<SvgOptions<'f>, Error> {
     Ok(
       SvgOptions::builder()
-        .viewport(Viewport::new((self.width, self.height)))
+        .viewport(
+          Viewport::new((self.width, self.height))
+            .with_color_scheme(self.color_scheme.unwrap_or_default()),
+        )
         .time_ms(time_ms(self.time_ms))
         .font_families(self.font_families.clone().map(FontFamily::from_names))
         .lang(parse_lang(self.lang.as_deref())?)
@@ -150,6 +157,9 @@ pub struct RenderAnimationOptions<S> {
   pub font_scope: FontScope,
   /// The BCP-47 language of the root.
   pub lang: Option<String>,
+  /// The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose
+  /// `color-scheme` lists it.
+  pub color_scheme: Option<ColorScheme>,
 }
 
 impl<S> RenderAnimationOptions<S> {
@@ -161,7 +171,8 @@ impl<S> RenderAnimationOptions<S> {
     draw: Draw<'f>,
   ) -> Result<Vec<(RasterRenderOptions<'f>, u32)>, Error> {
     let viewport = Viewport::new((self.width, self.height))
-      .with_device_pixel_ratio(device_pixel_ratio(self.device_pixel_ratio));
+      .with_device_pixel_ratio(device_pixel_ratio(self.device_pixel_ratio))
+      .with_color_scheme(self.color_scheme.unwrap_or_default());
     let font_families = self.font_families.clone().map(FontFamily::from_names);
     let lang = parse_lang(self.lang.as_deref())?;
 
@@ -279,5 +290,34 @@ impl<S> RenderAnimationOptions<S> {
     }
 
     (self.fps == 0).then_some("Expected fps to be greater than 0")
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use serde_json::from_str;
+  use takumi_core::viewport::ColorScheme;
+
+  use super::RenderOptions;
+
+  #[test]
+  fn color_scheme_reaches_the_viewport() {
+    let light: RenderOptions = from_str("{}").unwrap();
+    let dark: RenderOptions = from_str(r#"{"colorScheme":"dark"}"#).unwrap();
+
+    assert_eq!(light.viewport().color_scheme, ColorScheme::Light);
+    assert_eq!(dark.viewport().color_scheme, ColorScheme::Dark);
+  }
+
+  #[test]
+  fn a_null_color_scheme_is_light() {
+    let options: RenderOptions = from_str(r#"{"colorScheme":null}"#).unwrap();
+
+    assert_eq!(options.viewport().color_scheme, ColorScheme::Light);
+  }
+
+  #[test]
+  fn color_scheme_rejects_an_unknown_scheme() {
+    assert!(from_str::<RenderOptions>(r#"{"colorScheme":"sepia"}"#).is_err());
   }
 }
