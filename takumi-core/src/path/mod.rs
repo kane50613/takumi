@@ -4,6 +4,7 @@
 mod conic;
 mod dash;
 mod geometry;
+mod measure;
 mod rect;
 mod rect_contour;
 mod stroke;
