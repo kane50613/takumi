@@ -20,8 +20,8 @@ use image_webp::{DecodingError as WebPDecodingError, WebPDecoder};
 use libwebp_sys::{
   VP8StatusCode, WEBP_CSP_MODE, WebPAnimDecoder, WebPAnimDecoderDelete, WebPAnimDecoderGetInfo,
   WebPAnimDecoderGetNext, WebPAnimDecoderHasMoreFrames, WebPAnimDecoderNew, WebPAnimDecoderOptions,
-  WebPAnimDecoderOptionsInit, WebPAnimInfo, WebPData, WebPDecode, WebPDecoderConfig, WebPGetInfo,
-  WebPRGBABuffer,
+  WebPAnimDecoderOptionsInit, WebPAnimInfo, WebPBitstreamFeatures, WebPData, WebPDecode,
+  WebPDecoderConfig, WebPGetFeatures, WebPRGBABuffer,
 };
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
@@ -39,35 +39,44 @@ use crate::resources::image_buffer::rgba_len;
 
 #[cfg(all(target_arch = "wasm32", feature = "webp"))]
 pub(crate) fn webp_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  let decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(webp_error)?;
+  let decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(image_webp_error(bytes))?;
   Ok(decoder.dimensions())
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
 pub(crate) fn webp_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  let mut width = 0;
-  let mut height = 0;
-  let header_ok = unsafe {
-    // SAFETY: `bytes.as_ptr()` is valid for `bytes.len()` bytes for the duration of the call.
-    WebPGetInfo(bytes.as_ptr(), bytes.len(), &mut width, &mut height)
+  let mut features = MaybeUninit::<WebPBitstreamFeatures>::uninit();
+  let status = unsafe {
+    // SAFETY: `bytes.as_ptr()` is valid for `bytes.len()` bytes for the duration of the call,
+    // and `features` is writable for one `WebPBitstreamFeatures`.
+    WebPGetFeatures(bytes.as_ptr(), bytes.len(), features.as_mut_ptr())
   };
 
-  if header_ok == 0 || width <= 0 || height <= 0 {
+  if status != VP8StatusCode::VP8_STATUS_OK {
+    return Err(webp_error(status));
+  }
+
+  // SAFETY: `WebPGetFeatures` fills every field before it reports success.
+  let features = unsafe { features.assume_init() };
+
+  if features.width <= 0 || features.height <= 0 {
     return Err(webp_error(DecodeFailure::Malformed));
   }
 
-  Ok((width as u32, height as u32))
+  Ok((features.width as u32, features.height as u32))
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "webp"))]
 pub(super) fn decode_webp(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
-  let mut decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(webp_error)?;
+  let mut decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(image_webp_error(bytes))?;
   let (width, height) = decoder.dimensions();
   check_pixel_budget(width, height)?;
   let has_alpha = decoder.has_alpha();
   let channel_count = if has_alpha { 4 } else { 3 };
   let mut image_data = vec![0; width as usize * height as usize * channel_count];
-  decoder.read_image(&mut image_data).map_err(webp_error)?;
+  decoder
+    .read_image(&mut image_data)
+    .map_err(image_webp_error(bytes))?;
 
   if has_alpha {
     return rgba_buffer(image_data, (width, height));
@@ -158,14 +167,7 @@ fn decode_webp_into(
   };
 
   if status != VP8StatusCode::VP8_STATUS_OK {
-    return Err(webp_error(match status {
-      VP8StatusCode::VP8_STATUS_NOT_ENOUGH_DATA | VP8StatusCode::VP8_STATUS_SUSPENDED => {
-        DecodeFailure::Truncated
-      }
-      VP8StatusCode::VP8_STATUS_OUT_OF_MEMORY => DecodeFailure::TooLarge,
-      VP8StatusCode::VP8_STATUS_UNSUPPORTED_FEATURE => DecodeFailure::Unsupported,
-      _ => DecodeFailure::Malformed,
-    }));
+    return Err(webp_error(status));
   }
 
   rgba_buffer(image_data, (width, height))
@@ -386,7 +388,7 @@ pub(crate) fn decode_webp_frames(
   target: Option<DecodeTarget>,
   mut push: impl FnMut(Arc<ImageBuffer>),
 ) -> DecodeResult<bool> {
-  let mut decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(webp_error)?;
+  let mut decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(image_webp_error(bytes))?;
   let (width, height) = decoder.dimensions();
   check_pixel_budget(width, height)?;
   let target = target.filter(|target| target.shrinks(width, height));
@@ -409,7 +411,7 @@ pub(crate) fn decode_webp_frames(
     match decoder.read_frame(&mut canvas) {
       Ok(_) => {}
       Err(WebPDecodingError::NoMoreFrames) => return Ok(true),
-      Err(error) if index == 0 => return Err(webp_error(error)),
+      Err(error) if index == 0 => return Err(image_webp_error(bytes)(error)),
       Err(_) => return Ok(true),
     }
 
@@ -581,6 +583,38 @@ fn webp_frame_as_still(bitstream: &[u8], width: u32, height: u32) -> Option<Vec<
   Some(still)
 }
 
+#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
+impl From<VP8StatusCode> for DecodeFailure {
+  fn from(status: VP8StatusCode) -> Self {
+    match status {
+      VP8StatusCode::VP8_STATUS_NOT_ENOUGH_DATA | VP8StatusCode::VP8_STATUS_SUSPENDED => {
+        Self::Truncated
+      }
+      VP8StatusCode::VP8_STATUS_OUT_OF_MEMORY => Self::TooLarge,
+      VP8StatusCode::VP8_STATUS_UNSUPPORTED_FEATURE => Self::Unsupported,
+      _ => Self::Malformed,
+    }
+  }
+}
+
+/// `image-webp`'s error for `bytes` as a decode failure. A bitstream that runs out reads as an
+/// invalid one there, so a file shorter than its RIFF header declares is truncated.
+#[cfg(all(target_arch = "wasm32", feature = "webp"))]
+fn image_webp_error(bytes: &[u8]) -> impl Fn(WebPDecodingError) -> DecodeError + '_ {
+  move |error| {
+    let declared = bytes
+      .get(4..8)
+      .and_then(|size| size.try_into().ok())
+      .map(|size| u32::from_le_bytes(size) as usize + 8);
+
+    if declared.is_some_and(|declared| declared > bytes.len()) {
+      webp_error(DecodeFailure::Truncated)
+    } else {
+      webp_error(error)
+    }
+  }
+}
+
 #[cfg(all(target_arch = "wasm32", feature = "webp"))]
 impl From<WebPDecodingError> for DecodeFailure {
   fn from(error: WebPDecodingError) -> Self {
@@ -693,6 +727,25 @@ mod tests {
       libwebp_sys::WebPFree(output.cast());
       owned
     }
+  }
+
+  #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
+  #[test]
+  fn a_header_cut_short_is_truncated_not_malformed() {
+    let bytes = encode_test_webp(40, 30);
+    let failure = |bytes: &[u8]| {
+      webp_dimensions(bytes)
+        .err()
+        .and_then(|error| error.failure())
+    };
+
+    assert_eq!(failure(&bytes[..12]), Some(DecodeFailure::Truncated));
+    assert_eq!(failure(&bytes[..20]), Some(DecodeFailure::Truncated));
+
+    let mut corrupt = bytes.clone();
+
+    corrupt[12..16].copy_from_slice(b"XXXX");
+    assert_eq!(failure(&corrupt), Some(DecodeFailure::Malformed));
   }
 
   #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
