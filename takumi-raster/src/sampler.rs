@@ -166,7 +166,8 @@ impl BilinearAxis {
       };
     }
 
-    let quantized = (65536.0 * coordinate + 0.5).floor() as i32 - 32768;
+    // Skia's vector subtraction wraps, which sends `-32768.0` to the last texel.
+    let quantized = ((65536.0 * coordinate + 0.5).floor() as i32).wrapping_sub(32768);
     let start = quantized >> 16;
     let last = extent.saturating_sub(1) as i32;
 
@@ -926,6 +927,20 @@ mod tests {
           [255, 0, 0, 255]
         ],
       )
+    );
+    Ok(())
+  }
+
+  /// At `-32768.0`, the bottom of the lowp range, the 16.16 quantization wraps as Skia's vector
+  /// subtraction does and reads the last texel.
+  #[test]
+  fn lowp_wraps_at_the_bottom_of_its_range() -> Result<(), &'static str> {
+    let pixels = [[0, 0, 255, 255], [255, 0, 0, 255]];
+    let image = PixmapRef::from_bytes(pixels.as_flattened(), Size::new(2, 1)).ok_or("image")?;
+
+    assert_eq!(
+      interpolate_bilinear(image.into(), Bilerp::Lowp, -32768.0, 0.5),
+      Some([255, 0, 0, 255])
     );
     Ok(())
   }
