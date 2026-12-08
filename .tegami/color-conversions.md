@@ -16,7 +16,7 @@ The `color` crate is no longer a dependency, which makes the WebAssembly build s
 
 #### Migration
 
-`ColorInterpolationMethod` now returns takumi's own color space and hue types, and `ResolvedGradientItem::replace_hints` and `clamp_negative_offsets` take unpremultiplied sRGB as `[f32; 4]`.
+`ColorInterpolationMethod` now returns takumi's own color space and hue types. `ResolvedGradientItem::replace_hints` still takes the resolved items and now returns stops whose colors are unpremultiplied sRGB as `[f32; 4]`, which `clamp_negative_offsets` takes.
 
 ```diff
 -use color::{ColorSpaceTag, HueDirection};
