@@ -129,20 +129,14 @@ fn clamped_span(rect: Rect<u32>, canvas_width: u32, canvas_height: u32) -> (u32,
 /// alpha is 0 or 255).
 fn blit_frame(canvas: &mut [u8], canvas_size: (u32, u32), rect: Rect<u32>, pixels: &[u8]) {
   let (rows, cols, stride) = clamped_span(rect, canvas_size.0, canvas_size.1);
-  let row_bytes = cols * 4;
   for row in 0..rows {
     let src_row = row as usize * stride * 4;
     let dst_row = ((rect.top + row) * canvas_size.0 + rect.left) as usize * 4;
-    let src_slice = &pixels[src_row..src_row + row_bytes];
-    let dst_slice = &mut canvas[dst_row..dst_row + row_bytes];
-    for (dst, &src) in dst_slice
-      .as_chunks_mut::<4>()
-      .0
-      .iter_mut()
-      .zip(src_slice.as_chunks::<4>().0)
-    {
-      if src[3] != 0 {
-        *dst = src;
+    for col in 0..cols {
+      let src = src_row + col * 4;
+      if pixels[src + 3] != 0 {
+        let dst = dst_row + col * 4;
+        canvas[dst..dst + 4].copy_from_slice(&pixels[src..src + 4]);
       }
     }
   }
@@ -209,21 +203,6 @@ pub(crate) fn decode_gif_frames(
 
     let rect = frame_rect(frame);
     let dispose = frame.dispose;
-    let keep = current >= skip;
-
-    // A skipped `Previous` frame restores the canvas immediately; a skipped `Background` frame
-    // only clears its rect, so neither needs its LZW pixels decoded.
-    if !keep
-      && matches!(
-        dispose,
-        DisposalMethod::Previous | DisposalMethod::Background
-      )
-    {
-      if matches!(dispose, DisposalMethod::Background) {
-        clear_rect(&mut canvas, (width, height), rect);
-      }
-      continue;
-    }
 
     scratch.resize(decoder.buffer_size(), 0);
     if let Err(error) = decoder.read_into_buffer(&mut scratch) {
@@ -235,6 +214,7 @@ pub(crate) fn decode_gif_frames(
 
     // The emitted frame is the canvas after compositing, before disposal.
     // With a target, the composited canvas resamples down instead of cloning.
+    let keep = current >= skip;
     let last_needed = keep && limit.is_some_and(|limit| pushed + 1 >= limit);
     let buffer = match dispose {
       DisposalMethod::Any | DisposalMethod::Keep => {

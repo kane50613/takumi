@@ -5,8 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 #[cfg(feature = "png")]
 use super::image_decoder::{
-  ApngIndex, apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frame_indexed,
-  decode_apng_frames, is_apng,
+  apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frames, is_apng,
 };
 #[cfg(feature = "gif")]
 use super::image_decoder::{
@@ -133,9 +132,6 @@ struct AnimatedInner {
   bytes: Box<[u8]>,
   width: u32,
   height: u32,
-  /// Byte-offset chunk index for APNG direct frame decoding (stores no decoded pixels).
-  #[cfg(feature = "png")]
-  apng_index: Option<ApngIndex>,
   timing: OnceLock<AnimationTiming>,
 }
 
@@ -182,19 +178,12 @@ impl AnimatedSource {
       return Err(ImageError::InvalidAnimation);
     }
 
-    #[cfg(feature = "png")]
-    let apng_index = matches!(format, AnimatedFormat::Apng)
-      .then(|| ApngIndex::parse(bytes))
-      .flatten();
-
     Ok(Self {
       inner: Arc::new(AnimatedInner {
         format,
         bytes: bytes.into(),
         width,
         height,
-        #[cfg(feature = "png")]
-        apng_index,
         timing: OnceLock::new(),
       }),
     })
@@ -271,22 +260,7 @@ impl AnimatedSource {
 
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.
   fn decode_frame(&self, index: usize, target: DecodeTarget) -> Option<Arc<ImageBuffer>> {
-    let stands_alone = self.stands_alone(index);
-
-    #[cfg(feature = "png")]
-    if let Some(apng_index) = self.inner.apng_index.as_ref()
-      && let Some(frame) = decode_apng_frame_indexed(
-        &self.inner.bytes,
-        apng_index,
-        index,
-        stands_alone,
-        Some(target),
-      )
-    {
-      return Some(Arc::new(frame));
-    }
-
-    if stands_alone
+    if self.stands_alone(index)
       && let Some(frame) = self
         .inner
         .format
@@ -305,18 +279,8 @@ impl AnimatedSource {
       })
   }
 
-  /// Bytes retained for cache budgeting: decoded frames are never held, while an APNG chunk index
-  /// is weighed alongside the encoded bytes.
+  /// Bytes retained for cache budgeting: decoded frames are never held.
   pub(crate) fn decoded_bytes(&self) -> usize {
-    #[cfg(feature = "png")]
-    let index_bytes = self
-      .inner
-      .apng_index
-      .as_ref()
-      .map_or(0, ApngIndex::estimated_bytes);
-    #[cfg(not(feature = "png"))]
-    let index_bytes = 0;
-
-    self.inner.bytes.len() + index_bytes
+    self.inner.bytes.len()
   }
 }

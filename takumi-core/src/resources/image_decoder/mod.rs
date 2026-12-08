@@ -56,8 +56,7 @@ pub(crate) use self::gif::{
 };
 #[cfg(feature = "png")]
 pub(crate) use self::png::{
-  ApngIndex, apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frame_indexed,
-  decode_apng_frames, is_apng,
+  apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frames, is_apng,
 };
 #[cfg(feature = "webp")]
 pub(crate) use self::webp::{
