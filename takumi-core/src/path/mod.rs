@@ -19,6 +19,7 @@ pub use geometry::{
 pub(crate) use geometry::{
   eval_cubic_derivative, eval_cubic_pos_at, eval_cubic_tangent, eval_quad_at, eval_quad_tangent,
 };
+pub(crate) use measure::PathMeasure;
 pub use rect_contour::RectContour;
 pub use stroke::Stroke;
 

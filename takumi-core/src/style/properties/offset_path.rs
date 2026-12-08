@@ -4,7 +4,7 @@ use cssparser::Parser;
 
 use crate::{
   geometry::{PathCommand, Point, Rect, Size},
-  path::Path,
+  path::{Path, PathMeasure},
   path_data::PathData,
   style::{
     AbsoluteColor, Angle, Animatable, BasicShape, FromCss, Length, MakeComputed, ParseMode,
@@ -517,14 +517,15 @@ fn sample_path(
   distance: Length,
   sizing: &SizingContext,
 ) -> (Point<f32>, f32) {
-  let length = path.length();
+  let measure = PathMeasure::new(path);
+  let length = measure.length();
   let distance = distance.to_px_unclamped(sizing, length * zoom) / zoom;
   let distance = if path.is_last_contour_closed() && length > 0.0 {
     distance.rem_euclid(length)
   } else {
     distance.clamp(0.0, length)
   };
-  let (point, tangent) = path.point_and_tangent_at_length(distance);
+  let (point, tangent) = measure.point_and_tangent_at_length(distance);
 
   (point.scale(zoom), tangent)
 }
