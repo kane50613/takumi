@@ -1,6 +1,11 @@
 use std::{array::from_fn, num::Wrapping};
 
-use crate::{div_255, mul_div_255, resources::image_buffer::premultiply_pixel, style::BlendMode};
+use crate::{
+  div_255, mul_div_255,
+  resources::image_buffer::premultiply_pixel,
+  source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
+  style::BlendMode,
+};
 
 /// A unit-range value as a byte, rounded and saturating, with NaN as 0, as Skia's `store_8888` does.
 #[inline(always)]
@@ -197,32 +202,6 @@ const DEMUL: [f32; 256] = {
   }
   t
 };
-
-/// `pixel` scaled by `alpha`, without a branch so a loop over pixels vectorizes.
-#[inline(always)]
-pub(crate) fn scale_premultiplied_pixel(pixel: [u8; 4], alpha: u8) -> [u8; 4] {
-  pixel.map(|channel| mul_div_255(channel, alpha))
-}
-
-#[inline(always)]
-pub(crate) fn composite_premultiplied_over(dst: &mut [u8; 4], src: [u8; 4]) {
-  let src_alpha = src[3];
-  if src_alpha == 0 {
-    return;
-  }
-
-  let dst_alpha = dst[3];
-  if src_alpha == u8::MAX || dst_alpha == 0 {
-    *dst = src;
-    return;
-  }
-
-  let inverse_alpha = u8::MAX - src_alpha;
-  dst[0] = src[0].saturating_add(mul_div_255(dst[0], inverse_alpha));
-  dst[1] = src[1].saturating_add(mul_div_255(dst[1], inverse_alpha));
-  dst[2] = src[2].saturating_add(mul_div_255(dst[2], inverse_alpha));
-  dst[3] = src_alpha.saturating_add(mul_div_255(dst_alpha, inverse_alpha));
-}
 
 #[inline(always)]
 pub(crate) fn blend_premultiplied_pixel(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMode) {
@@ -655,42 +634,6 @@ fn demultiplied([red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
   }
 }
 
-#[inline(always)]
-pub(crate) fn blend_premultiplied_pixel_normal(dst: &mut [u8; 4], src: [u8; 4]) {
-  let src_a = src[3];
-  if src_a == 0 {
-    return;
-  }
-
-  if src_a == u8::MAX {
-    *dst = src;
-    return;
-  }
-
-  let inv_src_a = u8::MAX - src_a;
-  dst[0] = src[0].saturating_add(mul_div_255(dst[0], inv_src_a));
-  dst[1] = src[1].saturating_add(mul_div_255(dst[1], inv_src_a));
-  dst[2] = src[2].saturating_add(mul_div_255(dst[2], inv_src_a));
-  dst[3] = src_a.saturating_add(mul_div_255(dst[3], inv_src_a));
-}
-
-pub(crate) fn composite_premultiplied_over_span(dst: &mut [[u8; 4]], pixels: &[[u8; 4]]) {
-  for (dst_pixel, src_pixel) in dst.iter_mut().zip(pixels) {
-    let src_a = src_pixel[3];
-    let inv_src_a = u8::MAX - src_a;
-    dst_pixel[0] = src_pixel[0].saturating_add(mul_div_255(dst_pixel[0], inv_src_a));
-    dst_pixel[1] = src_pixel[1].saturating_add(mul_div_255(dst_pixel[1], inv_src_a));
-    dst_pixel[2] = src_pixel[2].saturating_add(mul_div_255(dst_pixel[2], inv_src_a));
-    dst_pixel[3] = src_a.saturating_add(mul_div_255(dst_pixel[3], inv_src_a));
-  }
-}
-
-pub(crate) fn blend_repeated_premultiplied_pixel(dst: &mut [[u8; 4]], pixel: [u8; 4]) {
-  for dst_pixel in dst {
-    blend_premultiplied_pixel_normal(dst_pixel, pixel);
-  }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -699,27 +642,11 @@ mod tests {
   use crate::{
     blend::{
       blend_highp_pixel, blend_pixel, blend_premultiplied_pixel, blend_premultiplied_pixel_covered,
-      composite_premultiplied_over, highp_blend, scale_premultiplied_pixel, store_unorm,
-      unit_pixel, unorm_to_byte,
+      highp_blend, store_unorm, unit_pixel, unorm_to_byte,
     },
-    resources::image_buffer::composite_premultiplied_over_row,
+    source_over::{scale_premultiplied_pixel, tests::premultiplied_samples},
     style::BlendMode,
   };
-
-  /// Premultiplied pixels with alpha, red, and green from `levels`, and blue at half the alpha.
-  fn premultiplied_samples(levels: &[u8]) -> Vec<[u8; 4]> {
-    let mut samples = Vec::new();
-
-    for &alpha in levels {
-      for &red in levels.iter().filter(|&&red| red <= alpha) {
-        for &green in levels.iter().filter(|&&green| green <= alpha) {
-          samples.push([red, green, alpha / 2, alpha]);
-        }
-      }
-    }
-
-    samples
-  }
 
   /// The W3C compositing formula in doubles, on straight colors.
   fn compositing_reference(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {
@@ -995,32 +922,6 @@ mod tests {
     blend_premultiplied_pixel(&mut dst, [64, 64, 64, 64], BlendMode::PlusLighter);
 
     assert_eq!(dst, [128, 128, 128, 128]);
-  }
-
-  #[test]
-  fn the_row_compositor_matches_the_pixel_one_for_every_input() {
-    let samples = [0, 1, 2, 77, 128, 200, 254, 255];
-
-    for src_alpha in 0..=u8::MAX {
-      for dst_alpha in 0..=u8::MAX {
-        for &src_red in &samples {
-          for &dst_red in &samples {
-            let src = [src_red, src_alpha / 2, 255, src_alpha];
-            let mut expected = [dst_red, dst_alpha / 3, 0, dst_alpha];
-            let mut actual = [expected];
-
-            composite_premultiplied_over(&mut expected, src);
-            composite_premultiplied_over_row(&mut actual, &[src]);
-            assert_eq!(
-              actual[0],
-              expected,
-              "{src:?} over {:?}",
-              [dst_red, dst_alpha]
-            );
-          }
-        }
-      }
-    }
   }
 
   // https://github.com/kane50613/takumi/issues/447

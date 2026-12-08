@@ -18,12 +18,12 @@ use takumi_core::{
 use super::filter::apply as apply_filter;
 use crate::{
   MASK_RUN,
-  blend::scale_premultiplied_pixel,
   canvas::{HighpBlend, MaskView, RowBlend, composite_layer},
   coverage,
   gradient::{Gradient, GradientShape, GradientStop, Interpolation},
   sampler::{ImageFilter, ImageShader},
   shader::{ShadedPixel, Shader},
+  source_over::scale_premultiplied_pixel,
 };
 use takumi_core::{
   geometry::PathCommand,

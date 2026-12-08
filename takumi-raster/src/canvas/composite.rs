@@ -5,20 +5,21 @@ use takumi_core::geometry::{Point, Rect, Size};
 
 use super::{
   MASK_RUN, MaskSamplingOptions, MaskView, PaintSource,
-  blit::{OverlayBounds, blend_row_masked, composite_run_over},
+  blit::{OverlayBounds, blend_row_masked},
   mask::MaskRow,
   paint_source::ResolvedSource,
   whole_pixel_translation,
 };
 use crate::{
   Placement,
-  blend::{
-    blend_premultiplied_pixel, blend_premultiplied_pixel_covered, scale_premultiplied_pixel,
-  },
+  blend::{blend_premultiplied_pixel, blend_premultiplied_pixel_covered},
   mul_div_255,
   resources::image_buffer::composite_premultiplied_over_row,
   sampler::{Bilerp, ScaledRows, interpolate},
-  style::{Affine, BlendMode, ImageScalingAlgorithm, math::div_255},
+  source_over::{
+    composite_premultiplied_over_run, composite_scaled_color_over_run, scale_premultiplied_pixel,
+  },
+  style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 
 #[derive(Clone, Copy)]
@@ -189,45 +190,15 @@ fn constant_over(dst: &mut [[u8; 4]], mask: &[u8], color: [u8; 4]) {
     <&mut [[u8; 4]; MASK_RUN]>::try_from(&mut *dst),
     <&[u8; MASK_RUN]>::try_from(mask),
   ) {
-    return constant_run_over(run, alphas, color);
+    return composite_scaled_color_over_run(run, alphas, color);
   }
 
-  composite_run_over(
+  composite_premultiplied_over_run(
     dst,
     mask
       .iter()
       .map(|&alpha| scale_premultiplied_pixel(color, alpha)),
   );
-}
-
-/// [`constant_over`] on a whole run, [`scale_premultiplied_pixel`] then
-/// [`composite_premultiplied_over_row`] one channel plane at a time in 16-bit lanes, which
-/// vectorizes.
-#[inline(always)]
-fn constant_run_over(dst: &mut [[u8; 4]; MASK_RUN], mask: &[u8; MASK_RUN], color: [u8; 4]) {
-  let div = |v: u16| u16::from(div_255(v));
-  let below: [[u16; MASK_RUN]; 4] =
-    std::array::from_fn(|channel| std::array::from_fn(|pixel| u16::from(dst[pixel][channel])));
-  let source: [[u16; MASK_RUN]; 4] = std::array::from_fn(|channel| {
-    std::array::from_fn(|pixel| div(u16::from(color[channel]) * u16::from(mask[pixel])))
-  });
-  let out: [[u16; MASK_RUN]; 4] = std::array::from_fn(|channel| {
-    std::array::from_fn(|pixel| {
-      let alpha = source[3][pixel];
-      let below_alpha = below[3][pixel];
-      let over = (source[channel][pixel] + div(below[channel][pixel] * (255 - alpha))).min(255);
-      let keep = u16::from(alpha == 0).wrapping_neg();
-      let replace = u16::from(alpha != 0 && below_alpha == 0).wrapping_neg();
-
-      (below[channel][pixel] & keep)
-        | (source[channel][pixel] & replace)
-        | (over & !(keep | replace))
-    })
-  });
-
-  for (pixel, slot) in dst.iter_mut().enumerate() {
-    *slot = std::array::from_fn(|channel| out[channel][pixel] as u8);
-  }
 }
 
 /// [`constant_general`]'s normal-mode source-over under `clip`, a run of pixels at a time.
@@ -261,7 +232,7 @@ fn constant_clipped(
 /// `color` scaled by `mask`, then by `clip`, over `dst`, all at most a [`MASK_RUN`] long.
 #[inline(always)]
 fn constant_clipped_over(dst: &mut [[u8; 4]], mask: &[u8], clip: &[u8], color: [u8; 4]) {
-  composite_run_over(
+  composite_premultiplied_over_run(
     dst,
     mask.iter().zip(clip).map(|(&alpha, &clip)| {
       scale_premultiplied_pixel(scale_premultiplied_pixel(color, alpha), clip)

@@ -35,8 +35,8 @@ use takumi_core::{
 };
 
 use crate::{
-  blend::scale_premultiplied_pixel,
   canvas::{PaintSource, blit_paint_source_translation},
+  source_over::scale_premultiplied_pixel,
   svg::drawing::draw as draw_svg,
 };
 
