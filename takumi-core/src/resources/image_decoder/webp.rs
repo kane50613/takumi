@@ -33,6 +33,8 @@ use super::{
   DetectedImageFormat, Dispose, FrameInfo, MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS,
   check_pixel_budget, covers_canvas, fit_to_target, rgba_buffer,
 };
+#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
+use crate::resources::animated::AnimatedFormat;
 use crate::resources::image_buffer::ImageBuffer;
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
 use crate::{error::WebPError, resources::image_buffer::rgba_len};
@@ -239,7 +241,7 @@ pub(crate) fn decode_webp_frames(
   skip: usize,
   limit: Option<usize>,
   target: Option<DecodeTarget>,
-  mut push: impl FnMut(Arc<ImageBuffer>),
+  push: &mut dyn FnMut(Arc<ImageBuffer>),
 ) -> DecodeResult<bool> {
   let (width, height) = webp_dimensions(bytes)?;
 
@@ -378,7 +380,7 @@ pub(crate) fn decode_webp_frames(
   skip: usize,
   limit: Option<usize>,
   target: Option<DecodeTarget>,
-  mut push: impl FnMut(Arc<ImageBuffer>),
+  push: &mut dyn FnMut(Arc<ImageBuffer>),
 ) -> DecodeResult<bool> {
   let mut decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(webp_error)?;
   let (width, height) = decoder.dimensions();
@@ -428,10 +430,8 @@ pub(crate) fn decode_webp_frames(
 /// The first frame, for the still-image decode paths.
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
 fn decode_animated_webp_first_frame(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
-  let mut first = None;
-  decode_webp_frames(bytes, 0, Some(1), None, |frame| first = Some(frame))?;
-
-  first
+  AnimatedFormat::WebP
+    .frame(bytes, 0, None)?
     .map(Arc::unwrap_or_clone)
     .ok_or(DecodeError::InvalidBuffer)
 }

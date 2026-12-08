@@ -875,25 +875,20 @@ pub fn to_data_url(mime: &str, bytes: &[u8]) -> String {
   out.push_str(mime);
   out.push_str(";base64,");
   for chunk in bytes.chunks(3) {
-    let b = [
+    let n = u32::from_be_bytes([
+      0,
       chunk[0],
       *chunk.get(1).unwrap_or(&0),
       *chunk.get(2).unwrap_or(&0),
-    ];
-    let n = u32::from_be_bytes([0, b[0], b[1], b[2]]);
-    let mut encoded = [
-      ALPHABET[(n >> 18) as usize & 63],
-      ALPHABET[(n >> 12) as usize & 63],
-      ALPHABET[(n >> 6) as usize & 63],
-      ALPHABET[n as usize & 63],
-    ];
-    if chunk.len() < 3 {
-      encoded[3] = b'=';
+    ]);
+
+    for (index, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+      out.push(if index > chunk.len() {
+        '='
+      } else {
+        char::from(ALPHABET[(n >> shift) as usize & 63])
+      });
     }
-    if chunk.len() < 2 {
-      encoded[2] = b'=';
-    }
-    out.push_str(std::str::from_utf8(&encoded).unwrap_or_default());
   }
   out
 }
@@ -1405,11 +1400,10 @@ mod tests {
           )
           .unwrap_or_else(|| panic!("{format} frame {index} should seek"));
 
-        let mut replayed = None;
-        animated_format
-          .decode_frames(&bytes, index, Some(1), None, |frame| replayed = Some(frame))
-          .expect("replay decodes");
-        let replayed = replayed.expect("replayed frame");
+        let replayed = animated_format
+          .frame(&bytes, index, None)
+          .expect("replay decodes")
+          .expect("replayed frame");
 
         assert_eq!(
           seeked.data(),
@@ -1433,9 +1427,7 @@ mod tests {
     // A 16384x16384 canvas: each side minus one as a 24-bit value.
     bytes[canvas..canvas + 6].copy_from_slice(&[0xFF, 0x3F, 0, 0xFF, 0x3F, 0]);
 
-    let error = AnimatedFormat::WebP
-      .decode_frames(&bytes, 0, None, None, |_| {})
-      .unwrap_err();
+    let error = AnimatedFormat::WebP.frame(&bytes, 0, None).unwrap_err();
 
     assert!(
       error.to_string().contains("exceed the decode budget"),
