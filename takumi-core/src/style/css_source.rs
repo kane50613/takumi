@@ -6,8 +6,8 @@ use std::fmt::Write;
 use cssparser::{ParseError, Parser};
 use selectors::parser::{ParseRelative, SelectorList};
 use serde::{
-  Deserialize,
-  de::{MapAccess, Visitor},
+  Deserialize, Deserializer,
+  de::{self, MapAccess, Visitor, value::MapAccessDeserializer},
 };
 
 use crate::{
@@ -142,8 +142,7 @@ pub struct LayerRule {
 }
 
 /// One entry of the `css` render option.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CssSource {
   /// Stylesheet text, parsed with error recovery.
   Text(String),
@@ -196,6 +195,150 @@ impl std::fmt::Display for CssSourceError {
 }
 
 impl std::error::Error for CssSourceError {}
+
+impl<'de> Deserialize<'de> for CssSource {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    struct SourceVisitor;
+
+    impl<'de> Visitor<'de> for SourceVisitor {
+      type Value = CssSource;
+
+      fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("stylesheet text or a rule object")
+      }
+
+      fn visit_str<E: de::Error>(self, text: &str) -> Result<CssSource, E> {
+        Ok(CssSource::Text(text.to_owned()))
+      }
+
+      fn visit_string<E: de::Error>(self, text: String) -> Result<CssSource, E> {
+        Ok(CssSource::Text(text))
+      }
+
+      fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<CssSource, A::Error> {
+        RuleObject::deserialize(MapAccessDeserializer::new(map))
+          .ok()
+          .and_then(RuleObject::into_source)
+          .ok_or_else(|| {
+            de::Error::custom("data did not match any variant of untagged enum CssSource")
+          })
+      }
+    }
+
+    deserializer.deserialize_any(SourceVisitor)
+  }
+}
+
+/// Every key a rule object may hold, before its prelude key decides which rule it is.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct RuleObject {
+  selector: Key<String>,
+  keyframes: Key<String>,
+  media: Key<String>,
+  supports: Key<String>,
+  layer: Key<String>,
+  style: Key<Declarations>,
+  steps: Key<Vec<AnimationStep>>,
+  rules: Key<Vec<CssSource>>,
+}
+
+/// A rule object key, which keeps `null` apart from a missing key as the derived rule types did.
+#[derive(Default)]
+enum Key<T> {
+  #[default]
+  Missing,
+  Null,
+  Set(T),
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Key<T> {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    Option::deserialize(deserializer).map(|value| value.map_or(Self::Null, Self::Set))
+  }
+}
+
+impl<T> Key<T> {
+  /// The value, or `None` around it when the key is `null`, which no rule but a layer's `rules`
+  /// takes.
+  fn not_null(self) -> Option<Option<T>> {
+    match self {
+      Self::Missing => Some(None),
+      Self::Null => None,
+      Self::Set(value) => Some(Some(value)),
+    }
+  }
+}
+
+impl RuleObject {
+  /// The rule its one prelude key names, or `None` when the keys fit no rule.
+  fn into_source(self) -> Option<CssSource> {
+    let Self {
+      selector,
+      keyframes,
+      media,
+      supports,
+      layer,
+      style,
+      steps,
+      rules,
+    } = self;
+    let (selector, keyframes, media, supports, layer) = (
+      selector.not_null()?,
+      keyframes.not_null()?,
+      media.not_null()?,
+      supports.not_null()?,
+      layer.not_null()?,
+    );
+    let (style, steps) = (style.not_null()?, steps.not_null()?);
+    // `LayerRule` read its `rules` as an `Option`, so only a layer takes `rules: null`.
+    let rules_null = matches!(rules, Key::Null);
+    let rules = rules.not_null().flatten();
+    let no_body = style.is_none() && steps.is_none();
+
+    Some(match (selector, keyframes, media, supports, layer) {
+      (Some(selector), None, None, None, None) if steps.is_none() && !rules_null => {
+        let rules = rules
+          .unwrap_or_default()
+          .into_iter()
+          .map(|rule| match rule {
+            CssSource::Rule(rule) => Some(rule),
+            _ => None,
+          });
+
+        CssSource::Rule(StyleRule {
+          selector,
+          style: style.unwrap_or_default(),
+          rules: rules.collect::<Option<_>>()?,
+        })
+      }
+      (None, Some(keyframes), None, None, None)
+        if style.is_none() && rules.is_none() && !rules_null =>
+      {
+        CssSource::Keyframes(AnimationRule {
+          keyframes,
+          steps: steps.unwrap_or_default(),
+        })
+      }
+      (None, None, Some(media), None, None) if no_body && !rules_null => {
+        CssSource::Media(MediaRule {
+          media,
+          rules: rules?,
+        })
+      }
+      (None, None, None, Some(supports), None) if no_body && !rules_null => {
+        CssSource::Supports(SupportsRule {
+          supports,
+          rules: rules?,
+        })
+      }
+      (None, None, None, None, Some(layer)) if no_body => {
+        CssSource::Layer(LayerRule { layer, rules })
+      }
+      _ => return None,
+    })
+  }
+}
 
 impl CssSource {
   /// The CSS this source stands for, with a rule object validated on the way.
@@ -620,6 +763,28 @@ mod tests {
     assert_eq!(
       css(json!({ "selector": ".a", "style": { "color": null, "width": "1px" } })),
       Ok(".a{width:1px;}".into())
+    );
+  }
+
+  /// A key set to `null` is rejected as the derived rule types rejected it, except a layer's
+  /// `rules`, which they read as optional.
+  #[test]
+  fn a_null_key_is_not_a_missing_one() {
+    let rejects = |source: Value| from_value::<CssSource>(source).is_err();
+
+    assert!(rejects(json!({ "selector": ".a", "style": null })));
+    assert!(rejects(json!({ "selector": ".a", "rules": null })));
+    assert!(rejects(
+      json!({ "media": "print", "rules": [], "style": null })
+    ));
+    assert!(rejects(json!({ "media": "print", "rules": null })));
+    assert!(rejects(json!({ "keyframes": "spin", "steps": null })));
+    assert!(rejects(
+      json!({ "media": "print", "selector": null, "rules": [] })
+    ));
+    assert_eq!(
+      css(json!({ "layer": "base", "rules": null })),
+      Ok("@layer base;".into())
     );
   }
 }

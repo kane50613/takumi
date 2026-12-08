@@ -102,8 +102,7 @@ pub struct TextData {
   pub text: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone)]
 /// An image source as received from input: URL, raw bytes, raw pixels, or
 /// already loaded.
 #[non_exhaustive]
@@ -111,11 +110,10 @@ pub enum ImageSourceInput {
   /// Source URL or path.
   Url(Arc<str>),
   /// Raw image bytes.
-  Buffer(#[serde(with = "serde_bytes")] Vec<u8>),
+  Buffer(Vec<u8>),
   /// Raw RGBA pixels with explicit dimensions, used without decoding.
   Rgba(RgbaImage),
   /// Pre-resolved image source.
-  #[serde(skip_deserializing)]
   Loaded(ImageSource),
 }
 
@@ -987,6 +985,16 @@ mod tests {
     };
 
     assert_eq!(buffer.data(), [100, 50, 0, 128]);
+  }
+
+  #[test]
+  fn image_source_input_reads_a_url_or_bytes() {
+    let url: ImageSourceInput = serde_json::from_value(serde_json::json!("a.png")).unwrap();
+    let bytes: ImageSourceInput = serde_json::from_value(serde_json::json!([1, 2, 3])).unwrap();
+
+    assert!(matches!(url, ImageSourceInput::Url(url) if &*url == "a.png"));
+    assert!(matches!(bytes, ImageSourceInput::Buffer(bytes) if bytes == [1, 2, 3]));
+    assert!(serde_json::from_value::<ImageSourceInput>(serde_json::json!(true)).is_err());
   }
 
   #[test]
