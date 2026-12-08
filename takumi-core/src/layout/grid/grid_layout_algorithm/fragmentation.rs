@@ -577,7 +577,7 @@ impl GridLayoutAlgorithm<'_, '_> {
       return false;
     }
 
-    let height = item.style.size.height;
+    let height = &item.style.size.height;
 
     if !(height.is_auto() || height.is_content_or_intrinsic())
       && item.style.breaks.box_decoration_break != BoxDecorationBreak::Clone
@@ -596,7 +596,7 @@ impl GridLayoutAlgorithm<'_, '_> {
       return false;
     }
 
-    let container_height = self.style.size.height;
+    let container_height = &self.style.size.height;
 
     !properties.contains(TrackSpanProperties::HAS_FIXED_MINIMUM_TRACK)
       || container_height.is_auto()

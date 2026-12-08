@@ -61,7 +61,7 @@ fn emoji_social_fixture() -> Node {
         Style::default()
           .display(Display::Flex)
           .font_size(40.0.px())
-          .color(ColorInput::Value(Color([70, 78, 92, 255]))),
+          .color(ColorInput::from(Color([70, 78, 92, 255]))),
       ),
     ])
     .with_style(

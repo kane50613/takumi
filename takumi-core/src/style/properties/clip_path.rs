@@ -6,9 +6,9 @@ use crate::{
   geometry::{Point, Size},
   path_data::PathData,
   style::{
-    FromCss, Length, MakeComputed, ParseMode, ParseResult, Sides, SizingContext, SpacePair,
-    SvgResource, ToCss, ValueError, impl_css_enum, parse_comma_separated, parse_nested_block,
-    unexpected_token,
+    FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult, Sides, SizingContext,
+    SpacePair, SvgResource, ToCss, ValueError, impl_css_enum, parse_comma_separated,
+    parse_nested_block, unexpected_token,
   },
 };
 
@@ -29,7 +29,7 @@ impl_css_enum!(
 );
 
 /// Represents radius values for circle() and ellipse() functions.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum ShapeRadius {
   /// Uses the length from the center to the closest side of the reference box
   #[default]
@@ -49,7 +49,7 @@ impl MakeComputed for ShapeRadius {
 }
 
 /// Represents a position for circle() and ellipse() functions.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ShapePosition(pub SpacePair<Length>);
 
@@ -61,7 +61,7 @@ impl MakeComputed for ShapePosition {
 
 impl ShapePosition {
   /// Resolves the position to a point within `size`.
-  pub(crate) fn to_point(self, sizing: &SizingContext, size: Size<f32>) -> Point<f32> {
+  pub(crate) fn to_point(&self, sizing: &SizingContext, size: Size<f32>) -> Point<f32> {
     Point {
       x: self.0.x.to_px(sizing, size.width),
       y: self.0.y.to_px(sizing, size.height),
@@ -201,7 +201,7 @@ impl BasicShape {
 
 impl<'i> FromCss<'i> for ShapeRadius {
   fn from_css_in(parser: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(length) = parser.try_parse(|input| Length::from_css_in(input, mode)) {
+    if let Ok(length) = parser.try_parse(|input| Length::from_css_non_negative(input, mode)) {
       return Ok(ShapeRadius::Length(length));
     }
 
@@ -270,7 +270,11 @@ impl<'i> FromCss<'i> for BasicShape {
           "inset" => parse_nested_block(parser, |input| {
             let inset = Sides::from_css_in(input, mode)?;
             let border_radius = if input.try_parse(|input| input.expect_ident_matching("round")).is_ok() {
-              Some(Sides::from_css_in(input, mode)?)
+              Some(
+                Sides::<Length>::from_css_in(input, mode)?
+                  .non_negative()
+                  .ok_or_else(|| ValueError::invalid("a negative radius is invalid"))?,
+              )
             } else {
               None
             };
@@ -432,7 +436,7 @@ mod tests {
     assert_eq!(
       BasicShape::from_css_str("inset(10px)"),
       Ok(BasicShape::Inset(Box::new(InsetShape {
-        inset: Sides([Px(10.0); 4]),
+        inset: Sides([const { Px(10.0) }; 4]),
         border_radius: None,
       })))
     );

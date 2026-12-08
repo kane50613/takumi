@@ -322,7 +322,7 @@ impl SvgLayout<'_> {
     let length = self.length_attribute(source, name).unwrap_or(default);
 
     if units == Units::ObjectBoundingBox {
-      return SvgLengthContext::resolve_in_bounding_box(length, styled.sizing());
+      return SvgLengthContext::resolve_in_bounding_box(&length, styled.sizing());
     }
 
     let axis = match name {
@@ -331,7 +331,7 @@ impl SvgLayout<'_> {
       _ => LengthAxis::Other,
     };
 
-    self.px(&styled, scope, length, axis)
+    self.px(&styled, scope, &length, axis)
   }
 
   fn gradient_stops(&self, gradient: usize) -> Vec<SvgGradientStop> {

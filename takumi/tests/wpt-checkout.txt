@@ -1,0 +1,18 @@
+# The web-platform-tests checkout that scripts/wpt-checkout.sh makes and wpt_reftests.rs checks.
+# The first entry is the revision Chromium last imported, so local runs and CI test against the same files.
+eed8aea45725da5b002ee8778400d14148d0ebfe
+
+# The CSS modules and SVG tests takumi renders, then what they share.
+css/css-text css/css-text-decor css/css-inline css/css-overflow
+css/css-backgrounds css/css-box css/css-break css/css-color css/css-contain css/css-display
+css/css-flexbox css/css-fonts css/css-lists css/css-page css/css-properties-values-api
+css/css-values
+css/css-grid css/css-images css/css-masking css/css-position css/css-sizing css/css-tables
+css/css-transforms css/css-ui css/compositing css/filter-effects
+css/CSS2/backgrounds css/CSS2/borders css/CSS2/box css/CSS2/colors css/CSS2/floats
+css/CSS2/floats-clear
+css/CSS2/generated-content css/CSS2/linebox css/CSS2/lists css/CSS2/margin-padding-clear
+css/CSS2/normal-flow css/CSS2/positioning css/CSS2/tables css/CSS2/text css/CSS2/visudet
+css/CSS2/visuren
+css/reference css/support css/CSS2/reference css/CSS2/support
+svg common fonts images quirks/reference

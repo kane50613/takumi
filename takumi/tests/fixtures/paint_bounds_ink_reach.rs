@@ -83,7 +83,7 @@ fn render_case(effect: &str, opacity: f32) -> Bitmap {
       .with(StyleDeclaration::width(Length::Px(CANVAS.0 as f32)))
       .with(StyleDeclaration::height(Length::Px(CANVAS.1 as f32)))
       .with(StyleDeclaration::background_color(ColorInput::Value(
-        Color::white(),
+        Color::white().into(),
       ))),
   );
 

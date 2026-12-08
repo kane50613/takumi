@@ -16,7 +16,7 @@ use crate::{
   resources::unicode_range::{UnicodeRange, UnicodeRangeSet},
   style::{
     FontStretch, FontStyle, FromCss, GenericFamilyType, MediaQueryList, RawDeclaration,
-    RawDeclarationParser,
+    RawDeclarationParser, is_reserved_custom_ident,
     properties::{FontFeatureSettings, FontVariationSettings, oblique_angle},
     selector::LayerPath,
   },
@@ -39,7 +39,7 @@ pub(crate) struct FontFaceRule {
 }
 
 /// A source a face loads from: Blink's `RemoteFontFaceSource` or `LocalFontFaceSource`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub(crate) enum FontFaceSrc {
   Url(Arc<str>),
   /// A full font name or PostScript name.
@@ -209,14 +209,7 @@ fn font_name(input: &mut Parser) -> Option<Arc<str>> {
   }
 
   // A CSS-wide keyword is reserved only as the whole name, as in Blink's `ConcatenateFamilyName`.
-  (words > 0 && (words > 1 || !is_css_wide_keyword(&name))).then(|| name.into())
-}
-
-fn is_css_wide_keyword(ident: &str) -> bool {
-  match_ignore_ascii_case! { ident,
-    "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default" => true,
-    _ => false,
-  }
+  (words > 0 && (words > 1 || !is_reserved_custom_ident(&name))).then(|| name.into())
 }
 
 /// Blink's `ConsumeFontFaceSrc`: the entries that parse, an invalid one skipped to the next comma.

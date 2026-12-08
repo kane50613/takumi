@@ -1,6 +1,6 @@
 use crate::{
   geometry::Size,
-  style::{BoxShadow, Color, SizingContext, TextShadow},
+  style::{AbsoluteColor, BoxShadow, Color, SizingContext, TextShadow},
 };
 
 /// Represents a resolved box shadow with all its properties.
@@ -23,7 +23,7 @@ impl SizedShadow {
   pub(crate) fn from_box_shadow(
     shadow: &BoxShadow,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
     size: Size<f32>,
   ) -> Self {
     Self {
@@ -31,7 +31,7 @@ impl SizedShadow {
       offset_y: shadow.offset_y.to_px(sizing, size.height),
       blur_radius: shadow.blur_radius.to_px(sizing, 1.0),
       spread_radius: shadow.spread_radius.to_px(sizing, 1.0),
-      color: shadow.color.resolve(current_color),
+      color: shadow.color.resolve(current_color).to_rgba8(),
     }
   }
 
@@ -39,7 +39,7 @@ impl SizedShadow {
   pub fn from_text_shadow(
     shadow: &TextShadow,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
     size: Size<f32>,
   ) -> Self {
     Self {
@@ -48,7 +48,7 @@ impl SizedShadow {
       blur_radius: shadow.blur_radius.to_px(sizing, 1.0),
       // Text shadows do not support spread radius; set to 0.
       spread_radius: 0.0,
-      color: shadow.color.resolve(current_color),
+      color: shadow.color.resolve(current_color).to_rgba8(),
     }
   }
 

@@ -126,7 +126,7 @@ impl ToCss for BackgroundImage {
 mod tests {
   use super::*;
   use crate::style::{
-    Angle, Color, ConicGradient, FromCssStr, GradientStop, Length, LinearGradient,
+    Angle, Color, ColorInput, ConicGradient, FromCssStr, GradientStop, Length, LinearGradient,
     LinearGradientDirection, PositionValue, RadialGradient, RadialShape, RadialSize, SpacePair,
     StopPosition, StyleDeclarationBlock,
   };
@@ -211,7 +211,7 @@ mod tests {
                   hint: Some(StopPosition(Length::Percentage(0.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::transparent().into(),
+                  color: ColorInput::named("transparent"),
                   hint: Some(StopPosition(Length::Percentage(70.0))),
                 },
               ])
@@ -233,7 +233,7 @@ mod tests {
                   hint: Some(StopPosition(Length::Percentage(0.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::transparent().into(),
+                  color: ColorInput::named("transparent"),
                   hint: Some(StopPosition(Length::Percentage(55.0))),
                 },
               ])
@@ -261,19 +261,19 @@ mod tests {
               .direction(LinearGradientDirection::Angle(Angle::new(90.0)))
               .stops([
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0xff0000).into(),
+                  color: ColorInput::named("red"),
                   hint: Some(StopPosition(Length::Px(0.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0xff0000).into(),
+                  color: ColorInput::named("red"),
                   hint: Some(StopPosition(Length::Px(5.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0x0000ff).into(),
+                  color: ColorInput::named("blue"),
                   hint: Some(StopPosition(Length::Px(5.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0x0000ff).into(),
+                  color: ColorInput::named("blue"),
                   hint: Some(StopPosition(Length::Px(10.0))),
                 },
               ])
@@ -289,19 +289,19 @@ mod tests {
               })
               .stops([
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0xff0000).into(),
+                  color: ColorInput::named("red"),
                   hint: Some(StopPosition(Length::Px(0.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0xff0000).into(),
+                  color: ColorInput::named("red"),
                   hint: Some(StopPosition(Length::Px(5.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0x0000ff).into(),
+                  color: ColorInput::named("blue"),
                   hint: Some(StopPosition(Length::Px(5.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0x0000ff).into(),
+                  color: ColorInput::named("blue"),
                   hint: Some(StopPosition(Length::Px(10.0))),
                 },
               ])
@@ -313,19 +313,19 @@ mod tests {
               .from_angle(Angle::zero())
               .stops([
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0xff0000).into(),
+                  color: ColorInput::named("red"),
                   hint: Some(StopPosition(Length::Percentage(0.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0xff0000).into(),
+                  color: ColorInput::named("red"),
                   hint: Some(StopPosition(Length::Percentage(25.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0x0000ff).into(),
+                  color: ColorInput::named("blue"),
                   hint: Some(StopPosition(Length::Percentage(25.0))),
                 },
                 GradientStop::ColorHint {
-                  color: Color::from_rgb(0x0000ff).into(),
+                  color: ColorInput::named("blue"),
                   hint: Some(StopPosition(Length::Percentage(50.0))),
                 },
               ])

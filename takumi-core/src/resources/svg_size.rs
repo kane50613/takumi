@@ -116,17 +116,26 @@ impl SvgSize {
 
     let (width_px, height_px) = match view_box {
       Some((box_width, box_height)) => {
-        let width_px = width.unwrap_or(default).to_px(&sizing, box_width);
-        let height_px = height.unwrap_or(default).to_px(&sizing, box_height);
-        match (width, height) {
+        let width_px = width
+          .clone()
+          .unwrap_or(default.clone())
+          .to_px(&sizing, box_width);
+        let height_px = height.clone().unwrap_or(default).to_px(&sizing, box_height);
+        match (width.clone(), height.clone()) {
           (Some(_), None) => (width_px, box_height * width_px / box_width),
           (None, Some(_)) => (box_width * height_px / box_height, height_px),
           _ => (width_px, height_px),
         }
       }
       None => (
-        width.unwrap_or(default).to_px(&sizing, DEFAULT_SIZE),
-        height.unwrap_or(default).to_px(&sizing, DEFAULT_SIZE),
+        width
+          .clone()
+          .unwrap_or(default.clone())
+          .to_px(&sizing, DEFAULT_SIZE),
+        height
+          .clone()
+          .unwrap_or(default)
+          .to_px(&sizing, DEFAULT_SIZE),
       ),
     };
 
