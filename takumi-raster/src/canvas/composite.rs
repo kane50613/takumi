@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use crate::pixmap::PixmapMut;
-use takumi_core::geometry::{Point, Size};
+use takumi_core::geometry::{Point, Rect, Size};
 
 use super::{
   MASK_RUN, MaskSamplingOptions, MaskView, PaintSource,
@@ -15,7 +15,7 @@ use crate::{
   blend::{blend_premultiplied_pixel, scale_premultiplied_pixel},
   mul_div_255,
   resources::image_buffer::composite_premultiplied_over_row,
-  sampler::{ScaledRows, interpolate},
+  sampler::{Bilerp, ScaledRows, interpolate},
   style::{Affine, BlendMode, ImageScalingAlgorithm, math::div_255},
 };
 
@@ -70,6 +70,23 @@ pub(super) struct Options<'a> {
   pub sampling: MaskSamplingOptions,
   pub mode: BlendMode,
   pub combined_mask: Option<MaskView<'a>>,
+}
+
+impl Options<'_> {
+  /// The bilinear stage the draw over its mask's placement samples the source with.
+  fn bilerp(&self) -> Bilerp {
+    let Placement {
+      left,
+      top,
+      width,
+      height,
+    } = self.placement;
+
+    Bilerp::for_draw(
+      Rect::from_xywh(left as f32, top as f32, width as f32, height as f32),
+      self.sampling.canvas_to_source,
+    )
+  }
 }
 
 pub(super) fn constant(
@@ -379,11 +396,13 @@ fn source_general(
   let bounds = region.bounds;
   let bias = options.sampling.sample_bias;
   let resolved = source.resolve();
+  let bilerp = options.bilerp();
 
   if let Some(rows) = ScaledRows::new(
     resolved,
     options.sampling.canvas_to_source,
     options.sampling.algorithm,
+    bilerp,
     bounds.x_min as f32 + bias.x,
     region.span(),
   ) {
@@ -398,6 +417,7 @@ fn source_general(
     resolved,
     transform: options.sampling.canvas_to_source,
     algorithm: options.sampling.algorithm,
+    bilerp,
     mode: options.mode,
     combined_mask: options.combined_mask,
   }
@@ -420,6 +440,7 @@ pub(super) struct PixelSampler<'a> {
   pub resolved: ResolvedSource<'a>,
   pub transform: Affine,
   pub algorithm: ImageScalingAlgorithm,
+  pub bilerp: Bilerp,
   pub mode: BlendMode,
   pub combined_mask: Option<MaskView<'a>>,
 }
@@ -451,7 +472,13 @@ impl PixelSampler<'_> {
         let sampled = if mask_alpha == 0 {
           None
         } else {
-          interpolate(self.resolved, self.algorithm, sample_x, sample_y)
+          interpolate(
+            self.resolved,
+            self.algorithm,
+            self.bilerp,
+            sample_x,
+            sample_y,
+          )
         };
 
         sample_x += self.transform.a;
@@ -609,6 +636,7 @@ mod scaled_rows_tests {
         PaintSource::Pixmap(source.as_ref()).resolve(),
         transform,
         options.sampling.algorithm,
+        options.bilerp(),
         bounds.x_min as f32 + 0.5,
         region.span(),
       )
@@ -620,6 +648,7 @@ mod scaled_rows_tests {
         resolved: PaintSource::Pixmap(source.as_ref()).resolve(),
         transform,
         algorithm: options.sampling.algorithm,
+        bilerp: options.bilerp(),
         mode,
         combined_mask: None,
       }

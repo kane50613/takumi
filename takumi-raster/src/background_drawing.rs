@@ -20,7 +20,7 @@ use crate::resources::image::{ImageSource, SvgRaster};
 #[cfg(feature = "svg")]
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
-  BilinearAxis, BilinearColumns, BilinearRows, BorderProperties, DrawTarget, GradientTile,
+  Bilerp, BilinearAxis, BilinearColumns, BilinearRows, BorderProperties, DrawTarget, GradientTile,
   MaskView, OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result,
   RowSource, checked_area, coverage, interpolate,
   layout::node::resolve_image,
@@ -308,14 +308,26 @@ pub(crate) struct SampledBitmapView<'a> {
   algorithm: ImageScalingAlgorithm,
   /// The size the tile is drawn at.
   logical_size: Size<u32>,
+  /// The bilinear stage the tile's draw at its logical size samples the source with.
+  bilerp: Bilerp,
 }
 
 impl<'a> SampledBitmapView<'a> {
   fn new(source: PixmapRef<'a>, width: u32, height: u32, algorithm: ImageScalingAlgorithm) -> Self {
+    let logical_size = Size { width, height };
+    let Size { width, height } = logical_size.map(|side| side.max(1) as f32);
+
     Self {
       source,
       algorithm,
-      logical_size: Size { width, height },
+      logical_size,
+      bilerp: Bilerp::for_draw(
+        Rect::from_xywh(0.0, 0.0, width, height),
+        Affine::scale(
+          source.width() as f32 / width,
+          source.height() as f32 / height,
+        ),
+      ),
     }
   }
 
@@ -338,6 +350,7 @@ impl<'a> SampledBitmapView<'a> {
     interpolate(
       self.source.into(),
       self.algorithm,
+      self.bilerp,
       (x as f32 + 0.5) * self.source.width() as f32 / self.logical_size.width.max(1) as f32,
       (y as f32 + 0.5) * self.source.height() as f32 / self.logical_size.height.max(1) as f32,
     )
@@ -352,11 +365,13 @@ impl<'a> SampledBitmapView<'a> {
     }
 
     let source_width = self.source.width();
+    let bilerp = self.bilerp;
     let columns = (x_start..x_start.checked_add(width)?)
       .map(|x| {
         BilinearAxis::new(
           (x as f32 + 0.5) * source_width as f32 / self.logical_size.width.max(1) as f32,
           source_width,
+          bilerp,
         )
       })
       .collect();
@@ -364,6 +379,7 @@ impl<'a> SampledBitmapView<'a> {
     Some(BilinearRows::new(
       self.source,
       self.logical_size.height,
+      bilerp,
       BilinearColumns::new(columns),
     ))
   }
@@ -723,6 +739,12 @@ fn rasterize_pattern(
     None => padded.map(ResolvedSource::Padded),
   };
   let step = tiling.step();
+  let bilerp = source_per_tile.map_or(Bilerp::Lowp, |scale| {
+    Bilerp::for_draw(
+      Rect::from_xywh(0.0, 0.0, tiling.tile.width, tiling.tile.height),
+      Affine::translation(1.0, 1.0) * Affine::scale(scale.width, scale.height),
+    )
+  });
   let mut data = vec![0; len];
 
   for (j, row) in data.chunks_exact_mut(width as usize * 4).enumerate() {
@@ -744,6 +766,7 @@ fn rasterize_pattern(
         (_, Some(source), Some(scale)) => interpolate(
           source,
           algorithm,
+          bilerp,
           u * scale.width + 1.0,
           v * scale.height + 1.0,
         )

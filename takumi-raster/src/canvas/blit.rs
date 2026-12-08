@@ -3,7 +3,7 @@
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
 use std::ops::Range;
-use takumi_core::geometry::{CoverageMask, Point, Size};
+use takumi_core::geometry::{CoverageMask, Point, Rect, Size};
 
 use super::{
   DrawTarget, MASK_RUN, MaskSamplingOptions, MaskView, OverlayOptions, PaintSource,
@@ -18,7 +18,7 @@ use crate::{
   resources::image_buffer::{
     composite_premultiplied_over_row, premultiplied_or_transparent, premultiply_pixel,
   },
-  sampler::ScaledRows,
+  sampler::{Bilerp, ScaledRows},
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 
@@ -151,11 +151,16 @@ fn blit_sampled_paint_source_translation(
 
   let pixels = pixmap.pixels_mut();
   let resolved = source.resolve();
+  let bilerp = Bilerp::for_draw(
+    Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32),
+    sampling.logical_to_source,
+  );
 
   if let Some(rows) = ScaledRows::new(
     resolved,
     sampling.logical_to_source,
     sampling.algorithm,
+    bilerp,
     (bounds.x_min - bounds.offset_x) as f32 + 0.5,
     (bounds.x_max - bounds.x_min) as usize,
   ) {
@@ -178,6 +183,7 @@ fn blit_sampled_paint_source_translation(
     resolved,
     transform: sampling.logical_to_source,
     algorithm: sampling.algorithm,
+    bilerp,
     mode,
     combined_mask,
   }

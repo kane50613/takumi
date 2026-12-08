@@ -521,6 +521,7 @@ impl<'a, 'b> Target<'a, 'b> {
     let Some(image) = ImageShader::new(
       source,
       to_device(source),
+      rect.transformed(transform),
       SpreadMethod::Pad,
       if rendering == ImageScalingAlgorithm::Pixelated {
         ImageFilter::Nearest
@@ -623,6 +624,7 @@ fn shader_of<'t>(
       ImageShader::new(
         tile.as_ref(),
         tile_to_device,
+        None,
         SpreadMethod::Repeat,
         ImageFilter::Linear,
         opacity,
