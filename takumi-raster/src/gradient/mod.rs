@@ -14,7 +14,7 @@ use std::array::from_fn;
 use crate::{
   blend::{store_unorm, unorm_to_byte},
   mul_div_255,
-  pipeline::map_point,
+  pipeline::{F, LANES, Rgba, lanes, seed_and_map},
 };
 use color_space::XformSteps;
 use takumi_core::{
@@ -23,9 +23,6 @@ use takumi_core::{
   paint::SpreadMethod,
   style::Affine,
 };
-
-/// How many pixels [`Gradient::shade_row`] carries through each stage at once.
-const SHADE_CHUNK: usize = 64;
 
 /// Skia's `SkGradientBaseShader::kDegenerateThreshold`.
 const DEGENERATE_THRESHOLD: f32 = 1.0 / (1 << 15) as f32;
@@ -87,6 +84,9 @@ pub(crate) struct Gradient {
   steps_to_srgb: Box<XformSteps>,
   /// Whether every stop is opaque, Skia's `fColorsAreOpaque`.
   colors_are_opaque: bool,
+  /// Skia's `isOpaque`: whether every stop is, except that a two-point conical gradient, which
+  /// leaves the pixels outside its cone untouched, never is.
+  opaque: bool,
   /// Whether the `dither` stage follows the shader, as Blink's `Gradient::ApplyToFlags` asks.
   dither: bool,
 }
@@ -327,7 +327,10 @@ impl Gradient {
 
         let (local_to_unit, kind) = Self::conical(start, start_radius, end, end_radius)?;
 
-        build(local_to_unit, kind, spread)
+        build(local_to_unit, kind, spread).map(|gradient| Self {
+          opaque: false,
+          ..gradient
+        })
       }
       GradientShape::Sweep {
         center,
@@ -444,6 +447,8 @@ impl Gradient {
 
     interpolation.convert_stops(&mut positions, &mut colors, implicit);
 
+    let colors_are_opaque = stops.iter().all(|stop| stop.color[3] == 1.0);
+
     Self {
       device_to_unit,
       kind,
@@ -452,7 +457,8 @@ impl Gradient {
       fill: Fill::new(positions.as_deref(), &colors),
       interpolation,
       steps_to_srgb: Box::new(interpolation.steps_to_srgb()),
-      colors_are_opaque: stops.iter().all(|stop| stop.color[3] == 1.0),
+      colors_are_opaque,
+      opaque: colors_are_opaque,
       dither,
     }
   }
@@ -487,170 +493,176 @@ impl Gradient {
     self.dither
   }
 
+  pub(crate) fn is_opaque(&self) -> bool {
+    self.opaque
+  }
+
   /// The premultiplied colors of the `out.len()` pixels that start at device pixel `(x, y)` along
   /// a row, as a draw onto transparent pixels stores them: rounded by the `lowp` stages, or by
   /// `store_8888` after the `highp` ones.
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     if self.needs_highp() {
-      self.shade(x, y, out, |color, x| {
-        store_unorm(self.highp_color(color, x, y))
+      self.shade(x, y, out, |mut color, x| {
+        self.highp_stages(&mut color, x, y);
+
+        lanes(|lane| store_unorm(color.lane(lane)))
       });
       return;
     }
 
     let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
 
-    self.shade(x, y, out, |[red, green, blue, alpha], _| {
+    self.shade(x, y, out, |color, _| {
       // `round_F_to_U16`, which takes the alpha to be in range already.
-      let clamped = |channel: f32| unorm_to_byte(channel.clamp(0.0, 1.0));
-      let pixel = [
-        clamped(red),
-        clamped(green),
-        clamped(blue),
-        unorm_to_byte(alpha),
-      ];
+      let alpha = lanes(|lane| unorm_to_byte(color.a[lane]));
+      let mut rgb = [[0; LANES]; 3];
 
-      if premul {
-        // `lowp`'s `premul`.
-        let [red, green, blue, alpha] = pixel;
+      for (bytes, channel) in rgb.iter_mut().zip([&color.r, &color.g, &color.b]) {
+        *bytes = lanes(|lane| unorm_to_byte(channel[lane].clamp(0.0, 1.0)));
 
-        [
-          mul_div_255(red, alpha),
-          mul_div_255(green, alpha),
-          mul_div_255(blue, alpha),
-          alpha,
-        ]
-      } else {
-        pixel
+        if premul {
+          // `lowp`'s `premul`.
+          *bytes = lanes(|lane| mul_div_255(bytes[lane], alpha[lane]));
+        }
       }
+
+      let [red, green, blue] = rgb;
+
+      lanes(|lane| [red[lane], green[lane], blue[lane], alpha[lane]])
     });
   }
 
   /// [`Self::shade_row`] as the `highp` stages carry the colors to the blend, unrounded.
   pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
-    self.shade(x, y, out, |color, x| self.highp_color(color, x, y));
+    self.shade(x, y, out, |mut color, x| {
+      self.highp_stages(&mut color, x, y);
+
+      lanes(|lane| color.lane(lane))
+    });
   }
 
-  /// The `highp` stages after the `gradient` stage on `color`, at device pixel `(x, y)`.
-  fn highp_color(&self, color: [f32; 4], x: i32, y: i32) -> [f32; 4] {
-    let mut color =
-      self
-        .interpolation
-        .to_premultiplied_srgb(color, self.colors_are_opaque, &self.steps_to_srgb);
+  /// The `highp` stages after the `gradient` stage on `color`, the lanes from device pixel `(x, y)`.
+  #[inline(always)]
+  fn highp_stages(&self, color: &mut Rgba, x: i32, y: i32) {
+    self
+      .interpolation
+      .to_premultiplied_srgb(color, self.colors_are_opaque, &self.steps_to_srgb);
 
     if self.dither {
-      dither(&mut color, x, y);
-      color = clamp_to_alpha(color);
+      dither(color, x, y);
+      clamp_to_alpha(color);
     }
-    color
   }
 
-  /// Fills `out` from device pixel `(x, y)` on with `pixel` of the color the stages interpolate
-  /// at each pixel and the pixel's device column, and with transparent pixels where the gradient
-  /// is undefined.
+  /// Fills `out` from device pixel `(x, y)` on, [`LANES`] pixels at a time, with `store` of the
+  /// colors the stages interpolate over the lanes from the device column it is given, and with
+  /// transparent pixels where the gradient is undefined.
   #[inline(always)]
   fn shade<P: Copy + Default>(
     &self,
     x: i32,
     y: i32,
     out: &mut [P],
-    pixel: impl Fn([f32; 4], i32) -> P,
+    store: impl Fn(Rgba, i32) -> [P; LANES],
   ) {
-    for (chunk, pixels) in out.chunks_mut(SHADE_CHUNK).enumerate() {
-      let first = x + (chunk * SHADE_CHUNK) as i32;
-      let mut ts = [0.0; SHADE_CHUNK];
-      let mut defined = [true; SHADE_CHUNK];
-      let ts = &mut ts[..pixels.len()];
+    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+      let first = x + (chunk * LANES) as i32;
+      let (ux, uy) = seed_and_map(&self.device_to_unit, first, y);
+      let mut defined = [true; LANES];
+      let mut t = self.t(ux, uy, &mut defined);
 
-      // Each stage runs over the whole chunk, so its kind and spread are matched once.
-      for (offset, (t, defined)) in ts.iter_mut().zip(&mut defined).enumerate() {
-        let (ux, uy) = map_point(
-          &self.device_to_unit,
-          first as f32 + offset as f32 + 0.5,
-          y as f32 + 0.5,
-        );
+      self.tile(&mut t);
 
-        match self.t(ux, uy) {
-          Some(value) => *t = value,
-          None => *defined = false,
-        }
-      }
+      let stored = store(self.fill.colors(&t), first);
 
-      self.tile_all(ts);
-
-      for (offset, ((out, &t), &defined)) in pixels.iter_mut().zip(&*ts).zip(&defined).enumerate() {
-        *out = if defined {
-          pixel(self.fill.color_at(t), first + offset as i32)
-        } else {
-          P::default()
-        };
+      for ((out, stored), defined) in pixels.iter_mut().zip(stored).zip(defined) {
+        *out = if defined { stored } else { P::default() };
       }
     }
   }
 
-  /// [`Self::tile`] of every `t`, with the spread matched once.
-  fn tile_all(&self, ts: &mut [f32]) {
-    match self.spread {
-      SpreadMethod::Pad if !self.clamps => {}
-      SpreadMethod::Pad | SpreadMethod::Repeat | SpreadMethod::Reflect => {
-        for t in ts {
-          *t = self.tile(*t);
-        }
-      }
-    }
-  }
-
-  /// The gradient's `t` at `(x, y)` of its unit space, `None` where a conical gradient is undefined.
-  fn t(&self, x: f32, y: f32) -> Option<f32> {
+  /// The gradient's `t` at each lane's `(x, y)` of its unit space, clearing `defined` where a
+  /// conical gradient is undefined.
+  #[inline(always)]
+  fn t(&self, x: F, y: F, defined: &mut [bool; LANES]) -> F {
     match self.kind {
-      Kind::Linear => Some(x),
-      Kind::Radial { scale, bias } => Some((x * x + y * y).sqrt() * scale + bias),
-      Kind::Strip { r0_squared } => {
-        let t = x + (r0_squared - y * y).sqrt();
-
-        (!t.is_nan()).then_some(t)
+      Kind::Linear => x,
+      Kind::Radial { scale, bias } => {
+        lanes(|lane| (x[lane] * x[lane] + y[lane] * y[lane]).sqrt() * scale + bias)
       }
-      Kind::Focal(focal) => focal.t(x, y),
-      Kind::Sweep { scale, bias } => Some(xy_to_unit_angle(x, y) * scale + bias),
+      Kind::Strip { r0_squared } => lanes(|lane| {
+        let t = x[lane] + (r0_squared - y[lane] * y[lane]).sqrt();
+
+        defined[lane] = !t.is_nan();
+        t
+      }),
+      Kind::Focal(focal) => lanes(|lane| {
+        focal.t(x[lane], y[lane]).unwrap_or_else(|| {
+          defined[lane] = false;
+          0.0
+        })
+      }),
+      Kind::Sweep { scale, bias } => {
+        lanes(|lane| xy_to_unit_angle(x[lane], y[lane]) * scale + bias)
+      }
     }
   }
 
   /// `clamp_x_1`, `repeat_x_1` or `mirror_x_1`. `Pad` leaves `t` as it is unless the gradient
   /// [`clamps`](Self::clamps), since the outer intervals hold the end colors.
-  fn tile(&self, t: f32) -> f32 {
+  #[inline(always)]
+  fn tile(&self, t: &mut F) {
     match self.spread {
-      SpreadMethod::Pad if self.clamps => t.clamp(0.0, 1.0),
-      SpreadMethod::Pad => t,
-      SpreadMethod::Repeat => (t - t.floor()).clamp(0.0, 1.0),
-      SpreadMethod::Reflect => (((t - 1.0) - 2.0 * ((t - 1.0) * 0.5).floor()) - 1.0)
-        .abs()
-        .clamp(0.0, 1.0),
+      SpreadMethod::Pad if !self.clamps => {}
+      SpreadMethod::Pad => {
+        for t in t {
+          *t = t.clamp(0.0, 1.0);
+        }
+      }
+      SpreadMethod::Repeat => {
+        for t in t {
+          *t = (*t - t.floor()).clamp(0.0, 1.0);
+        }
+      }
+      SpreadMethod::Reflect => {
+        for t in t {
+          *t = (((*t - 1.0) - 2.0 * ((*t - 1.0) * 0.5).floor()) - 1.0)
+            .abs()
+            .clamp(0.0, 1.0);
+        }
+      }
     }
   }
 }
 
-/// The `dither` stage at an 8-bit destination's rate: device pixel `(x, y)`'s entry of an 8x8
-/// ordered pattern, within half a step either way, added to each color channel. The stage's clamp
-/// is [`clamp_to_alpha`].
-fn dither(color: &mut [f32; 4], x: i32, y: i32) {
+/// The `dither` stage at an 8-bit destination's rate: device pixel `(x + lane, y)`'s entry of an
+/// 8x8 ordered pattern, within half a step either way, added to each color channel. The stage's
+/// clamp is [`clamp_to_alpha`].
+#[inline(always)]
+fn dither(color: &mut Rgba, x: i32, y: i32) {
   const RATE: f32 = 1.0 / 255.0;
 
-  let x = x as u32;
-  let y = y as u32 ^ x;
-  let entry =
-    (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
-  let offset = (entry as f32 * (2.0 / 128.0) - 63.0 / 128.0) * RATE;
+  let offsets: F = lanes(|lane| {
+    // A lane past the row's end can pass `i32::MAX`, and its pixel is never stored.
+    let x = (x as u32).wrapping_add(lane as u32);
+    let y = y as u32 ^ x;
+    let entry =
+      (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
 
-  for channel in &mut color[..3] {
-    *channel += offset;
+    (entry as f32 * (2.0 / 128.0) - 63.0 / 128.0) * RATE
+  });
+
+  for channel in [&mut color.r, &mut color.g, &mut color.b] {
+    for (value, offset) in channel.iter_mut().zip(offsets) {
+      *value += offset;
+    }
   }
 }
 
 /// Each color channel clamped to 0 to the alpha, as the `dither` stage ends.
-fn clamp_to_alpha([red, green, blue, alpha]: [f32; 4]) -> [f32; 4] {
-  let clamp = |channel: f32| channel.min(alpha).max(0.0);
-
-  [clamp(red), clamp(green), clamp(blue), alpha]
+#[inline(always)]
+fn clamp_to_alpha(color: &mut Rgba) {
+  color.map_rgb(|channel, alpha| channel.min(alpha).max(0.0));
 }
 
 /// The stops Skia's degenerate cases paint with: the first color up to the end and the last after
@@ -862,20 +874,22 @@ impl Fill {
     Self::EvenlySpaced { factors, biases }
   }
 
-  /// The stage's color at `t`.
-  fn color_at(&self, t: f32) -> [f32; 4] {
-    let (factor, bias) = match self {
-      Self::TwoStops { factor, bias } => (*factor, *bias),
-      Self::EvenlySpaced { factors, biases } => {
-        // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
-        let index = ((t * (factors.len() - 1) as f32) as usize).min(factors.len() - 1);
-
-        (factors[index], biases[index])
+  /// The stage's colors at each lane's `t`.
+  #[inline(always)]
+  fn colors(&self, t: &F) -> Rgba {
+    match self {
+      Self::TwoStops { factor, bias } => {
+        Rgba::from_channels(|channel, lane| t[lane] * factor[channel] + bias[channel])
       }
-      Self::Stops(intervals) => return intervals.color_at(t),
-    };
+      Self::EvenlySpaced { factors, biases } => {
+        let last = (factors.len() - 1) as u32;
+        // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
+        let index = lanes(|lane| ((t[lane] * last as f32) as u32).min(last));
 
-    from_fn(|channel| t * factor[channel] + bias[channel])
+        lookup(t, &index, factors, biases)
+      }
+      Self::Stops(intervals) => intervals.colors(t),
+    }
   }
 }
 
@@ -933,15 +947,31 @@ impl Intervals {
     }
   }
 
-  /// The `gradient` stage: the color of the interval `t` falls in.
-  fn color_at(&self, t: f32) -> [f32; 4] {
-    // The starts rise, as the stops' positions do.
-    let index = self.starts[1..].partition_point(|&start| start <= t);
-    let factor = self.factors[index];
-    let bias = self.biases[index];
+  /// The `gradient` stage: the colors of the intervals the lanes' `t` fall
+  /// in.
+  #[inline(always)]
+  fn colors(&self, t: &F) -> Rgba {
+    let mut index = [0u32; LANES];
 
-    from_fn(|channel| t * factor[channel] + bias[channel])
+    // Interval 0 holds the color before the first stop.
+    for &start in &self.starts[1..] {
+      for (index, &t) in index.iter_mut().zip(t) {
+        *index += u32::from(t >= start);
+      }
+    }
+
+    lookup(t, &index, &self.factors, &self.biases)
   }
+}
+
+/// `gradient_lookup`: each lane's color on the equation `factors[index] * t + biases[index]`.
+#[inline(always)]
+fn lookup(t: &F, index: &[u32; LANES], factors: &[[f32; 4]], biases: &[[f32; 4]]) -> Rgba {
+  Rgba::from_channels(|channel, lane| {
+    let interval = index[lane] as usize;
+
+    t[lane] * factors[interval][channel] + biases[interval][channel]
+  })
 }
 
 /// The color `MakeDegenerateGradient` paints for `stops`, the last stop under `Pad` and their
@@ -1144,10 +1174,10 @@ mod tests {
   #[test]
   fn dithering_follows_skias_pattern() {
     let dithered = |x: i32, y: i32, value: f32| {
-      let mut color = [value, value, value, 1.0];
+      let mut color = Rgba::splat([value, value, value, 1.0]);
 
       dither(&mut color, x, y);
-      unorm_to_byte(color[0])
+      unorm_to_byte(color.r[0])
     };
     let first_row: Vec<u8> = (0..8).map(|x| dithered(x, 0, 0.5 / 255.0)).collect();
     let halfway = (0..8)
@@ -1166,10 +1196,11 @@ mod tests {
   /// offset leaves it at the alpha.
   #[test]
   fn dithering_comes_before_the_clamp_to_alpha() {
-    let mut color = [0.6, 0.0, 0.0, 0.5];
+    let mut color = Rgba::splat([0.6, 0.0, 0.0, 0.5]);
 
     dither(&mut color, 0, 0);
-    assert_eq!(clamp_to_alpha(color).map(unorm_to_byte), [128, 0, 0, 128]);
+    clamp_to_alpha(&mut color);
+    assert_eq!(color.lane(0).map(unorm_to_byte), [128, 0, 0, 128]);
   }
 
   #[test]

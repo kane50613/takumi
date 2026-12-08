@@ -352,10 +352,11 @@ pub(crate) fn unit_pixel(pixel: [u8; 4]) -> [f32; 4] {
   pixel.map(|channel| f32::from(channel) * (1.0 / 255.0))
 }
 
-/// `store_8888`'s `to_unorm`: each channel clamped, scaled, and rounded.
+/// `store_8888`'s `to_unorm`: each channel clamped, scaled, and rounded. The saturating cast
+/// clamps, as it takes a value below 0 or NaN to 0 and one above 255 to 255.
 #[inline(always)]
 pub(crate) fn store_unorm(pixel: [f32; 4]) -> [u8; 4] {
-  pixel.map(|value| (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8)
+  pixel.map(|value| (value * 255.0).round_ties_even() as u8)
 }
 
 /// Skia's `highp` blit of `src`, a premultiplied float color from a shader, over `dst` under
@@ -425,9 +426,8 @@ pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8;
     }))
   } else {
     from_fn(|channel| {
-      (f32::from(dst[channel]) * inverse_alpha + src[channel] * 255.0)
-        .clamp(0.0, 255.0)
-        .round_ties_even() as u8
+      // The saturating cast clamps, as `store_unorm` notes.
+      (f32::from(dst[channel]) * inverse_alpha + src[channel] * 255.0).round_ties_even() as u8
     })
   }
 }

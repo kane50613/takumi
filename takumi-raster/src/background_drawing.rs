@@ -6,6 +6,7 @@ use crate::{
   pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
   style::FillRule,
 };
+use bytemuck::cast_slice_mut;
 use smallvec::SmallVec;
 use takumi_core::{
   geometry::{Placement, Point, Rect, Size},
@@ -19,9 +20,9 @@ use crate::resources::image::{ImageSource, SvgRaster};
 #[cfg(feature = "svg")]
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
-  BilinearAxis, BilinearColumns, BorderProperties, DrawTarget, GradientRows, GradientTile,
-  MaskView, OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result,
-  RowSource, checked_area, coverage, interpolate,
+  BilinearAxis, BilinearColumns, BorderProperties, DrawTarget, GradientTile, MaskView,
+  OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result, RowSource,
+  checked_area, coverage, interpolate,
   layout::node::resolve_image,
   overlay_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
@@ -178,7 +179,7 @@ fn rasterize_tile(tile: BackgroundTile) -> Result<BackgroundTile> {
   let rows = tile.rows(width);
 
   for (y, dst_row) in data.chunks_exact_mut(row_bytes).enumerate() {
-    rows.fill(y as u32, dst_row);
+    rows.fill(y as u32, cast_slice_mut(dst_row));
   }
 
   let Some(pixmap) = Pixmap::from_vec(data, size) else {
@@ -406,23 +407,6 @@ pub(crate) enum BackgroundTile {
   Color(ColorTile),
 }
 
-/// Row producer for a tile, resolved once so a full rasterization reuses its state.
-pub(crate) enum TileRows<'a> {
-  Gradient(GradientRows<'a>),
-  Source(RowSource<'a>),
-}
-
-impl TileRows<'_> {
-  pub(crate) fn fill(&self, y: u32, dst: &mut [u8]) {
-    let pixels: &mut [[u8; 4]] = bytemuck::cast_slice_mut(dst);
-
-    match self {
-      Self::Gradient(rows) => rows.fill(y, 0, pixels),
-      Self::Source(rows) => rows.fill(y, pixels),
-    }
-  }
-}
-
 impl BackgroundTile {
   pub(crate) fn width(&self) -> u32 {
     match self {
@@ -506,18 +490,15 @@ impl BackgroundTile {
       .chunks_exact_mut(part.width() as usize * 4)
       .enumerate()
     {
-      rows.fill(part.top as u32 + y as u32, &mut row);
+      rows.fill(part.top as u32 + y as u32, cast_slice_mut(&mut row));
       dst.copy_from_slice(&row[start..start + dst.len()]);
     }
 
     Some(cut)
   }
 
-  pub(crate) fn rows(&self, width: u32) -> TileRows<'_> {
-    match self {
-      Self::Gradient(t) => TileRows::Gradient(t.rows(0, width)),
-      _ => TileRows::Source(PaintSource::from(self).rows(0, width)),
-    }
+  pub(crate) fn rows(&self, width: u32) -> RowSource<'_> {
+    PaintSource::from(self).rows(0, width)
   }
 }
 

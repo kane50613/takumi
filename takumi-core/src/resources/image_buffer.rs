@@ -171,21 +171,35 @@ const DEMULTIPLY_RECIPROCALS: [u32; 256] = {
   reciprocals
 };
 
-/// Premultiplied source-over of each pixel of `src` onto `dst`, with selects instead of branches
-/// so it vectorizes.
+/// Premultiplied source-over of each pixel of `src` onto `dst`, which keeps `dst` under a clear
+/// source and takes `src` over a clear destination. A run of pixels blends first and picks after,
+/// with word selects instead of branches, so both passes vectorize.
 #[inline(always)]
 pub fn composite_premultiplied_over_row(dst: &mut [[u8; 4]], src: &[[u8; 4]]) {
-  for (dst, &src) in dst.iter_mut().zip(src) {
-    let inverse = u8::MAX - src[3];
-    let over = array::from_fn(|lane| src[lane].saturating_add(mul_div_255(dst[lane], inverse)));
+  const RUN: usize = 64;
 
-    *dst = if src[3] == 0 {
-      *dst
-    } else if dst[3] == 0 {
-      src
-    } else {
-      over
-    };
+  for (dst, src) in dst.chunks_mut(RUN).zip(src.chunks(RUN)) {
+    let mut over = [[0; 4]; RUN];
+
+    for ((over, dst), src) in over.iter_mut().zip(&*dst).zip(src) {
+      let inverse = u8::MAX - src[3];
+
+      *over = array::from_fn(|lane| src[lane].saturating_add(mul_div_255(dst[lane], inverse)));
+    }
+
+    for ((dst, src), over) in dst.iter_mut().zip(src).zip(&over) {
+      // Each pixel as a little-endian word, its alpha in the top byte.
+      let [destination, source, over] = [*dst, *src, *over].map(u32::from_le_bytes);
+      let picked = if source >> 24 == 0 {
+        destination
+      } else if destination >> 24 == 0 {
+        source
+      } else {
+        over
+      };
+
+      *dst = picked.to_le_bytes();
+    }
   }
 }
 

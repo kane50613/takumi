@@ -1,11 +1,13 @@
 //! CSS gradient tiles: their shader's rows, filled once and copied where the shader is constant
 //! along an axis.
 
+use std::ops::Range;
+
 use takumi_core::geometry::{Point, Size};
 
 use super::{
   MaskView,
-  blit::{HighpBlend, OverlayBounds, RowBlend, blit_rows},
+  blit::{HighpBlend, OpaqueSource, OverlayBounds, RowBlend, blit_rows},
 };
 use crate::{
   BackgroundTile, RenderContext,
@@ -146,13 +148,21 @@ impl GradientTile {
     };
     let pixels = pixmap.pixels_mut();
 
+    let opaque = mode == BlendMode::Normal && self.shader.is_opaque();
+
     if self.shader.draws_in_highp(mode) {
       let blend = HighpBlend {
         mode,
         dithered: self.shader.dithers(),
       };
 
-      self.blit_rows(pixels, width, bounds, blend, combined_mask);
+      if opaque {
+        self.blit_rows(pixels, width, bounds, OpaqueSource(blend), combined_mask);
+      } else {
+        self.blit_rows(pixels, width, bounds, blend, combined_mask);
+      }
+    } else if opaque {
+      self.blit_rows(pixels, width, bounds, OpaqueSource(mode), combined_mask);
     } else {
       self.blit_rows(pixels, width, bounds, mode, combined_mask);
     }
@@ -180,12 +190,24 @@ impl GradientTile {
       bounds,
       blend,
       combined_mask,
-      |y, span, row| rows.fill(y, span.start, &mut row[span]),
+      |y, span, row| rows.fill_span(y, span, row),
     );
   }
 }
 
 impl<P: ShadedPixel> GradientRows<'_, P> {
+  /// Row `y`: the filled row it repeats, or `None` once `out` is filled over `span`.
+  fn fill_span(&self, y: u32, span: Range<usize>, out: &mut [P]) -> Option<&[P]> {
+    if let RowRepeat::Rows { period, rows } = &self.repeat {
+      let width = rows.len() / period;
+
+      return Some(&rows[y as usize % period * width..][..width]);
+    }
+
+    self.fill(y, span.start, &mut out[span]);
+    None
+  }
+
   /// Fills `out` with row `y` from column `x_start + offset` on.
   pub(crate) fn fill(&self, y: u32, offset: usize, out: &mut [P]) {
     let x = self.origin.x + self.x_start as i32 + offset as i32;
