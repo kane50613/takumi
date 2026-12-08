@@ -298,4 +298,4 @@ font-types = { git = "https://github.com/kane50613/fontations", rev = "053322cc4
 write-fonts = { git = "https://github.com/kane50613/fontations", rev = "053322cc407b291a1041b294841b61850de3f38f" }
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
-harfrust = { git = "https://github.com/kane50613/harfrust", rev = "c3fcdcf000613e4bf6bd0e6858b3e0721c82c897" }
+harfrust = { git = "https://github.com/kane50613/harfrust", rev = "f20cfc740b9d7a5f7d552ebb903589cbb326ce23" }
