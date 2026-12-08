@@ -300,4 +300,4 @@ write-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi. Its
 # `icu_properties` feature reads script, combining class, and mirroring from the ICU4X data
 # takumi already links instead of a second packed copy.
-harfrust = { git = "https://github.com/kane50613/harfrust", rev = "2df37271183350a1ff5d705ab072a55854b4b0dc" }
+harfrust = { git = "https://github.com/kane50613/harfrust", rev = "2fe992d09210be7db9b46c689dc874deb14e92e2" }
