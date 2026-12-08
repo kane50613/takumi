@@ -487,6 +487,47 @@ mod tests {
     assert!(css.iter().all(|&pixel| pixel == [128, 0, 128, 255]));
   }
 
+  /// Display P3 converts through skcms' curves and matrices, as Skia's `SkColorSpaceXformSteps`
+  /// does, which matches pixels Chrome paints for the dithered gradient.
+  #[test]
+  fn display_p3_converts_through_skcms() {
+    let css = tile_pixels(&tile(
+      "linear-gradient(to right in display-p3, rgb(200 30 60), rgb(20 120 230))",
+      Size::new(256, 1),
+      true,
+    ));
+
+    for (x, chrome) in [
+      (83, [153, 68, 118, 255]),
+      (102, [141, 74, 130, 255]),
+      (217, [65, 109, 205, 255]),
+      (226, [57, 111, 211, 255]),
+      (238, [45, 115, 218, 255]),
+    ] {
+      assert_eq!(css[x], chrome, "{x}");
+    }
+  }
+
+  /// LCH turns its hue with the raster pipeline's polynomial `sin_` and `cos_`, which matches pixels
+  /// Chrome paints for the dithered gradient.
+  #[test]
+  fn lch_turns_hue_with_the_pipeline_sine() {
+    let css = tile_pixels(&tile(
+      "linear-gradient(to right in lch, rgb(200 30 60), rgb(20 120 230))",
+      Size::new(256, 1),
+      true,
+    ));
+
+    for (x, chrome) in [
+      (3, [201, 29, 64, 255]),
+      (17, [204, 22, 76, 255]),
+      (30, [205, 17, 86, 255]),
+      (38, [205, 16, 94, 255]),
+    ] {
+      assert_eq!(css[x], chrome, "{x}");
+    }
+  }
+
   /// The constant-axis rows, filled once and copied, against shading every pixel.
   #[test]
   fn repeated_rows_match_a_full_shade() {
