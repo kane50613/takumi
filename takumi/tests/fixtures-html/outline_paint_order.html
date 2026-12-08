@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="takumi-presets" content="chromium" />
+    <title>outline_paint_order</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 400px; height: 300px">
+    <div
+      style="
+        display: block;
+        width: 100%;
+        height: 100%;
+        padding: 24px;
+        background-color: rgb(255, 255, 255);
+        font-family: Geist;
+        font-size: 20px;
+        line-height: 1.6;
+        color: rgb(15, 23, 42);
+      "
+    >
+      <div
+        style="
+          width: 120px;
+          height: 50px;
+          outline: 8px solid rgb(225, 29, 72);
+          outline-offset: -8px;
+        "
+      >
+        <div style="height: 50px; outline: 8px solid rgb(37, 99, 235); outline-offset: -8px">
+          <div
+            style="
+              position: relative;
+              left: 96px;
+              top: -6px;
+              width: 40px;
+              height: 30px;
+              background-color: rgb(22, 163, 74);
+            "
+          ></div>
+        </div>
+      </div>
+      <div style="margin-top: 24px">
+        <span style="outline: 6px solid rgb(225, 29, 72)"
+          >outer <span style="outline: 6px solid rgb(37, 99, 235)">inner</span> end</span
+        >
+        <span style="outline: 4px solid rgb(147, 51, 234); outline-offset: -8px"
+          >box
+          <span
+            style="
+              display: inline-block;
+              width: 50px;
+              height: 30px;
+              background-color: rgb(203, 213, 225);
+            "
+          ></span
+        ></span>
+      </div>
+      <div style="margin-top: 16px">
+        <span style="outline: 8px solid rgb(225, 29, 72)">aa</span>
+        <span style="outline: 4px solid rgb(37, 99, 235)"
+          >bb<div
+            style="
+              width: 80px;
+              height: 30px;
+              margin-top: -20px;
+              outline: 8px solid rgb(22, 163, 74);
+            "
+          ></div>
+          cc</span
+        >
+      </div>
+    </div>
+  </body>
+</html>

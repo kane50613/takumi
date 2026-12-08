@@ -1,4 +1,4 @@
-//! Per-line fragments of inline spans, which paint their backgrounds, borders and outlines.
+//! Per-line fragments of inline spans, which paint their backgrounds and borders.
 
 use crate::{
   geometry::{ComputedLayout, PathCommand, Point, Rect, Size},
@@ -8,7 +8,7 @@ use crate::{
 
 use std::rc::Rc;
 
-use super::{items::DecorationLink, outline::InlineOutlineRect};
+use super::items::DecorationLink;
 
 /// A resolved inline background fragment: one rounded rect a decorated span
 /// fills on one line, in border-box space, in paint order (outer spans first).
@@ -51,13 +51,12 @@ pub struct FragmentBackground<'c> {
   pub fragment: ComputedLayout,
 }
 
-/// The background and outline fragments of each span's line fragments, which come grouped by span
-/// in line order.
+/// The background fragments of each span's line fragments, which come grouped by span in line
+/// order.
 pub(super) fn resolve_span_fragments(
   fragments: &[(&DecorationLink<'_>, SpanFragment)],
-) -> (Vec<BackgroundItem>, Vec<InlineOutlineRect>) {
+) -> Vec<BackgroundItem> {
   let mut backgrounds = Vec::new();
-  let mut outlines = Vec::new();
 
   for span in fragments.chunk_by(|(_, a), (_, b)| a.id == b.id) {
     let strip_width: f32 = span.iter().map(|(_, fragment)| fragment.width).sum();
@@ -67,33 +66,24 @@ pub(super) fn resolve_span_fragments(
       let strip_offset = before;
 
       before += fragment.width;
-      resolve_fragment(
-        link,
-        *fragment,
-        strip_offset,
-        strip_width,
-        &mut backgrounds,
-        &mut outlines,
-      );
+      resolve_fragment(link, *fragment, strip_offset, strip_width, &mut backgrounds);
     }
   }
 
-  (backgrounds, outlines)
+  backgrounds
 }
 
 /// Resolves `fragment`, `strip_offset` along its span's strip of `strip_width`, into its
-/// background and outline fragments.
+/// background fragment.
 fn resolve_fragment(
   link: &DecorationLink<'_>,
   fragment: SpanFragment,
   strip_offset: f32,
   strip_width: f32,
   backgrounds: &mut Vec<BackgroundItem>,
-  outlines: &mut Vec<InlineOutlineRect>,
 ) {
   let SpanFragment {
     id,
-    line_index,
     x,
     y,
     width,
@@ -101,6 +91,7 @@ fn resolve_fragment(
     baseline,
     has_start,
     has_end,
+    ..
   } = fragment;
   let decoration = &link.decoration;
 
@@ -126,22 +117,6 @@ fn resolve_fragment(
   ];
 
   border.radius = fitted_radii(sliced, width, height);
-
-  // Blink's `OutlinePainter` keeps an empty rect for a normal outline, so an inline box with no
-  // content still draws one around where it sits.
-  if let Some(outline) = decoration.outline {
-    outlines.push(InlineOutlineRect {
-      owner: id,
-      line_index,
-      x,
-      y,
-      width,
-      height,
-      radius: fitted_radii(radii, width, height),
-      outline,
-      layer: link.layer(),
-    });
-  }
 
   if !has_left {
     border.width.left = 0.0;
@@ -305,7 +280,11 @@ impl PaddingBox {
 
 /// `radii` shrunk by one uniform factor so adjacent corners never cross, as css-backgrounds-3's
 /// corner overlap rule asks.
-fn fitted_radii(radii: [(f32, f32); 4], width: f32, height: f32) -> Sides<SpacePair<f32>> {
+pub(super) fn fitted_radii(
+  radii: [(f32, f32); 4],
+  width: f32,
+  height: f32,
+) -> Sides<SpacePair<f32>> {
   let [tl, tr, br, bl] = radii;
   let factor = [
     width / (tl.0 + tr.0),

@@ -192,33 +192,21 @@
   <path d="M961 67v60l8-8v-52Z" fill="#a1bae0"/>
   <g opacity=".502">
     <clipPath id="cp8">
-      <path d="M1091 65h39v64h-39Z"/>
+      <path d="M70 204v-64h802v64Zm1021-75v-64h39v64Z"/>
     </clipPath>
     <g clip-path="url(#cp8)">
       <clipPath id="cp9">
-        <path d="M1097 71h27v52h-27Zm-6-6v64h39v-64Z"/>
+        <path d="M76 198v-52h790v52Zm1021-75v-52h27v52Zm-1027-58v139h1060v-139Z"/>
       </clipPath>
       <g clip-path="url(#cp9)">
-        <path d="M1091 68h39" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 1.5"/>
-        <path d="M1127 65v64" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 5.333"/>
-        <path d="M1091 126h39" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 1.5"/>
-        <path d="M1094 65v64" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 5.333"/>
-      </g>
-    </g>
-  </g>
-  <g opacity=".502">
-    <clipPath id="cp10">
-      <path d="M70 140h802v64h-802Z"/>
-    </clipPath>
-    <g clip-path="url(#cp10)">
-      <clipPath id="cp11">
-        <path d="M76 146h790v52h-790Zm-6-6v64h802v-64Z"/>
-      </clipPath>
-      <g clip-path="url(#cp11)">
+        <path d="M73 140v64" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 5.333"/>
         <path d="M70 143h802" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 5.955"/>
         <path d="M869 140v64" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 5.333"/>
         <path d="M70 201h802" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 5.955"/>
-        <path d="M73 140v64" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 5.333"/>
+        <path d="M1094 65v64" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 5.333"/>
+        <path d="M1091 68h39" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 1.5"/>
+        <path d="M1127 65v64" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 5.333"/>
+        <path d="M1091 126h39" fill="none" stroke="#e11d48" stroke-width="6" stroke-dasharray="12 1.5"/>
       </g>
     </g>
   </g>

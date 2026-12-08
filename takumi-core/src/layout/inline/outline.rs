@@ -1,14 +1,21 @@
-//! Outlines of inline elements: each element's line fragments, grouped into islands.
+//! Outlines of inline elements: the rects of each element's line fragments and the boxes inside
+//! them, and the right-angle path around their union.
+
+use std::{cmp::Reverse, collections::VecDeque, ops::Range};
 
 use rustc_hash::FxHashMap;
 
+use super::{
+  InlineBoxItem, VisualInlineBox, background::fitted_radii,
+  inline_layout_algorithm::LineBoxFragment, items::InlineSpans, logical_line_item::LineFragment,
+};
 use crate::{
-  context::RenderContext,
-  geometry::{PathBuilder, PathCommand, Point, Size},
+  context::{BoxId, RenderContext},
+  geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
   layout::corner_shape::KAPPA,
   layout_unit::UnitRect,
-  sort_key::sort_by_key,
-  style::{AbsoluteColor, BorderStyle, Sides, SpacePair},
+  sort_key::{sort_by, sort_by_key},
+  style::{AbsoluteColor, Affine, BorderStyle, Sides, SpacePair},
 };
 
 /// How an inline element draws its outline.
@@ -61,38 +68,295 @@ impl InlineOutline {
   }
 }
 
-/// One line fragment of an outlined inline element, in border-box space.
+/// One rect of an outlined inline element, in border-box space: a line fragment of the element,
+/// or the border box of an atomic inline or float inside it.
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct InlineOutlineRect {
-  /// The element the fragment belongs to, unique within its inline layout.
+  /// The element the rect belongs to, unique within its inline layout.
   pub(crate) owner: usize,
-  /// Line index the fragment sits on.
-  pub(crate) line_index: usize,
   /// Left edge in border-box space.
   pub(crate) x: f32,
   /// Top edge in border-box space.
   pub(crate) y: f32,
-  /// The fragment's border-box width.
+  /// The rect's width.
   pub(crate) width: f32,
-  /// The fragment's border-box height.
+  /// The rect's height.
   pub(crate) height: f32,
-  /// The element's corner radii resolved against this fragment, wrapped edges included.
+  /// The element's corner radii resolved against its fragment, wrapped edges included.
   pub(crate) radius: Sides<SpacePair<f32>>,
+  /// Whether the element has corner radii, as Blink's `ComputedStyle::HasBorderRadius`.
+  pub(crate) rounded: bool,
   /// The element's outline.
   pub(crate) outline: InlineOutline,
   /// The span whose layer paints the outline, none for the block's own content.
   pub(crate) layer: Option<usize>,
+  /// Where the outline phase paints the element's outline.
+  pub(crate) order: OutlineOrder,
+}
+
+/// Where Blink's outline phase reaches an item of an inline formatting context as
+/// `BoxFragmentPainter::PaintInlineItems` walks the lines: after the items before it, and after
+/// the items inside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OutlineOrder {
+  line: u32,
+  /// The index past the item's last descendant on its line.
+  end: u32,
+  start: Reverse<u32>,
+}
+
+impl OutlineOrder {
+  /// The item at `index` on line `line`, holding `count` items with itself.
+  fn new(line: usize, index: usize, count: usize) -> Self {
+    Self {
+      line: line as u32,
+      end: (index + count.max(1)) as u32,
+      start: Reverse(index as u32),
+    }
+  }
+
+  /// Each block-in-inline among `lines`, with where the outline phase paints its outline.
+  pub(super) fn of_block_in_inlines(lines: &[LineBoxFragment<'_, '_>]) -> Vec<(BoxId, Self)> {
+    lines
+      .iter()
+      .enumerate()
+      .flat_map(|(line_index, line)| {
+        line
+          .items
+          .children
+          .iter()
+          .enumerate()
+          .filter_map(move |(index, child)| match &child.layout_result {
+            Some(LineFragment::BlockInInline { node, .. }) => {
+              Some((node.context.box_id(), Self::new(line_index, index, 1)))
+            }
+            _ => None,
+          })
+      })
+      .collect()
+  }
+}
+
+/// An atomic inline or float, the item at `child_index` on line `line_index`, with the rect it adds
+/// to the outlines of the spans around it.
+pub(super) struct OutlineBox {
+  pub(super) line_index: usize,
+  pub(super) child_index: usize,
+  /// Its span, whose index follows the source order.
+  pub(super) span: usize,
+  pub(super) rect: UnitRect,
+}
+
+impl InlineBoxItem<'_> {
+  /// The rect the box adds to the outlines of the spans around it: its border box, where
+  /// `positioned` places its margin box in the container laid out at `container`, mapped through
+  /// its transform as Blink's `LocalToAncestorRect` maps it.
+  pub(super) fn outline_rect(
+    &self,
+    positioned: &VisualInlineBox,
+    container: ComputedLayout,
+  ) -> Option<UnitRect> {
+    let border_box = self.placed_border_box(positioned, container);
+    let Size { width, height } = border_box.size;
+    let context = &self.render_node.context;
+    let placed = Affine::translation(border_box.location.x, border_box.location.y)
+      * context
+        .style
+        .local_transform(width, height, &context.sizing);
+    let rect = Rect {
+      left: 0.0,
+      top: 0.0,
+      right: width,
+      bottom: height,
+    }
+    .transformed(placed)?;
+
+    Some(UnitRect::enclosing(rect))
+  }
 }
 
 impl InlineOutlineRect {
-  /// Whether the two rects meet once each grows as its outline paints, so one contour can trace
-  /// them both.
-  pub(super) fn meets(self, other: Self) -> bool {
-    let (width, offset) = self.outline.painted();
-    let [a, b] = [self, other].map(|rect| rect.grown(offset, width));
+  /// The rects of every outlined span among `lines`, laid out in the content box at `content`,
+  /// grouped by span in the order Blink's outline phase paints them, each span's rects in the
+  /// order Blink's `PhysicalBoxFragment::AddOutlineRectsForInlineBox` collects them: each line
+  /// fragment of the span unless it has no size at all, then the items inside it through
+  /// `AddOutlineRectsForCursor`. An atomic inline or float among them adds its rect, and a nested
+  /// span, at its first fragment, adds the rects of every box inside it on any line, in source
+  /// order, as `LayoutBoxModelObject::AddOutlineRectsForNormalChildren` walks them.
+  pub(super) fn collect(
+    lines: &[LineBoxFragment<'_, '_>],
+    spans: &InlineSpans<'_>,
+    content: Point<f32>,
+    boxes: &[OutlineBox],
+  ) -> Vec<Self> {
+    let box_rects: FxHashMap<(usize, usize), &OutlineBox> = boxes
+      .iter()
+      .map(|outline_box| {
+        (
+          (outline_box.line_index, outline_box.child_index),
+          outline_box,
+        )
+      })
+      .collect();
+    let mut fragments: FxHashMap<usize, Vec<(usize, Range<usize>)>> = FxHashMap::default();
 
-    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+    for (line_index, line) in lines.iter().enumerate() {
+      let children = &line.items.children;
+
+      for (child_index, child) in children.iter().enumerate() {
+        if let Some(LineFragment::InlineBox(fragment)) = &child.layout_result
+          && let Some(link) = spans.decoration_of(fragment.node)
+        {
+          let end = (child_index + child.children_count).min(children.len());
+
+          fragments
+            .entry(link.decoration.id)
+            .or_default()
+            .push((line_index, child_index + 1..end));
+        }
+      }
+    }
+
+    // The rects of the boxes inside a span's fragments, in source order.
+    let boxes_inside = |span: usize| {
+      let mut inside: Vec<&OutlineBox> = fragments
+        .get(&span)
+        .into_iter()
+        .flatten()
+        .flat_map(|(line_index, range)| {
+          range
+            .clone()
+            .filter_map(|index| box_rects.get(&(*line_index, index)).copied())
+        })
+        .collect();
+
+      sort_by_key(&mut inside, |outline_box| outline_box.span);
+      inside
+    };
+    let mut first_fragments: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
+    let mut paint_order: FxHashMap<usize, OutlineOrder> = FxHashMap::default();
+    let mut rects: FxHashMap<usize, Vec<Self>> = FxHashMap::default();
+
+    // An empty line has no block offset, so its fragments add no rect of their own, but the first
+    // fragment of a span may sit on one and add the boxes inside the span there.
+    for (line_index, line) in lines.iter().enumerate() {
+      let origin = line.line_box_bfc_block_offset.map(|line_top| Point {
+        x: content.x + line.bfc_line_offset.to_float(),
+        y: content.y + line_top.to_float(),
+      });
+      let children = &line.items.children;
+
+      for (child_index, child) in children.iter().enumerate() {
+        let Some(LineFragment::InlineBox(fragment)) = &child.layout_result else {
+          continue;
+        };
+        let Some(link) = spans.decoration_of(fragment.node) else {
+          continue;
+        };
+        let decoration = &link.decoration;
+
+        let first_fragment = *first_fragments
+          .entry(decoration.id)
+          .or_insert((line_index, child_index));
+
+        // Blink paints an element's outline from its first fragment.
+        if first_fragment == (line_index, child_index) {
+          paint_order.insert(
+            decoration.id,
+            OutlineOrder::new(line_index, child_index, child.children_count),
+          );
+        }
+        let order = paint_order[&decoration.id];
+
+        let Some(outline) = decoration.outline.filter(|_| decoration.paints) else {
+          continue;
+        };
+        let layer = link.layer();
+        let rounded = decoration.radius.0.iter().any(|corner| !corner.x.is_zero());
+        let rect = |x: f32, y: f32, width: f32, height: f32| {
+          let radii = decoration.radius.0.clone().map(|radius| {
+            let radius = radius.to_px(&decoration.sizing, width, height);
+
+            (radius.x, radius.y)
+          });
+
+          Self {
+            owner: decoration.id,
+            x,
+            y,
+            width,
+            height,
+            radius: fitted_radii(radii, width, height),
+            rounded,
+            outline,
+            layer,
+            order,
+          }
+        };
+        let unit_rect = |unit: UnitRect| {
+          let Rect {
+            left,
+            top,
+            right,
+            bottom,
+          } = unit.to_rect();
+
+          rect(left, top, right - left, bottom - top)
+        };
+        let owned = rects.entry(decoration.id).or_default();
+        let (width, height) = (
+          fragment.size.inline_size.to_float(),
+          fragment.size.block_size.to_float(),
+        );
+
+        if let Some(origin) = origin
+          && (width != 0.0 || height != 0.0)
+          && !fragment.is_opaque
+        {
+          owned.push(rect(
+            origin.x + child.rect.offset.inline_offset.to_float(),
+            origin.y + child.rect.offset.block_offset.to_float(),
+            width,
+            height,
+          ));
+        }
+
+        let end = (child_index + child.children_count).min(children.len());
+        let mut index = child_index + 1;
+
+        while index < end {
+          let item = &children[index];
+
+          if let Some(LineFragment::InlineBox(nested)) = &item.layout_result {
+            if let Some(nested) = spans.decoration_of(nested.node) {
+              let id = nested.decoration.id;
+
+              if *first_fragments.entry(id).or_insert((line_index, index)) == (line_index, index) {
+                owned.extend(
+                  boxes_inside(id)
+                    .into_iter()
+                    .map(|outline_box| unit_rect(outline_box.rect)),
+                );
+              }
+            }
+            index += item.children_count.max(1);
+            continue;
+          }
+          if let Some(outline_box) = box_rects.get(&(line_index, index)) {
+            owned.push(unit_rect(outline_box.rect));
+          }
+          index += 1;
+        }
+      }
+    }
+
+    let mut rects: Vec<Self> = rects.into_values().flatten().collect();
+
+    sort_by(&mut rects, |a, b| {
+      (a.layer, a.order).cmp(&(b.layer, b.order))
+    });
+    rects
   }
 
   /// The pixel-snapped rect grown by `offset`, no further in than half its size, then by
@@ -129,46 +393,40 @@ impl InlineOutlineRect {
   }
 }
 
-/// Fragments of one element's outline that touch from line to line, stroked as one contour.
-pub(crate) struct OutlineIsland {
+/// The rects of one element's outline, as Blink's `VectorOutlineRectCollector` gathers them for
+/// `OutlinePainter::PaintOutlineRects`: its line fragments in line order, each followed by the
+/// boxes inside it.
+pub(crate) struct ElementOutlineRects {
   rects: Vec<InlineOutlineRect>,
-  /// Whether the island's one rect is its element's whole outline.
-  lone: bool,
 }
 
-impl OutlineIsland {
-  /// Groups each element's fragments into islands that meet once grown, as Blink unites them.
+impl ElementOutlineRects {
+  /// Each element's rects, which come grouped by element.
   pub fn of(rects: &[InlineOutlineRect]) -> Vec<Self> {
-    let mut rect_counts: FxHashMap<usize, usize> = FxHashMap::default();
-    let mut islands: Vec<Self> = Vec::new();
-
-    for rect in rects {
-      *rect_counts.entry(rect.owner).or_default() += 1;
-    }
-
-    for &rect in rects {
-      if let Some(island) = islands.last_mut()
-        && let Some(&previous) = island.rects.last()
-        && previous.owner == rect.owner
-        && previous.line_index + 1 == rect.line_index
-        && previous.meets(rect)
-      {
-        island.rects.push(rect);
-        continue;
-      }
-
-      islands.push(Self {
-        rects: vec![rect],
-        lone: rect_counts[&rect.owner] == 1,
-      });
-    }
-
-    islands
+    rects
+      .chunk_by(|a, b| a.owner == b.owner)
+      .map(|rects| Self {
+        rects: rects.to_vec(),
+      })
+      .collect()
   }
 
-  /// The rect when it is its element's whole outline, which Blink paints as a box border.
+  /// The first rect when, pixel-snapped, it covers all the others, which Blink paints as a box
+  /// border.
   pub(crate) fn lone_rect(&self) -> Option<InlineOutlineRect> {
-    self.lone.then(|| self.rects[0])
+    let first = self.rects[0];
+    let united = self.rects.iter().map(|rect| rect.pixel_snapped()).reduce(
+      |[left, top, right, bottom], rect| {
+        [
+          left.min(rect[0]),
+          top.min(rect[1]),
+          right.max(rect[2]),
+          bottom.max(rect[3]),
+        ]
+      },
+    );
+
+    (united == Some(first.pixel_snapped())).then_some(first)
   }
 
   /// The element's outline.
@@ -178,57 +436,299 @@ impl OutlineIsland {
 
   /// Blink's `ComputeRightAnglePath`: the pixel-snapped rects, each grown by `offset` (no further
   /// in than half its size) and `outset`, united.
-  pub(crate) fn right_angle_path(&self, offset: f32, outset: f32) -> Option<RightAngleContour> {
-    let grown: Vec<[f32; 4]> = self
+  pub(crate) fn right_angle_path(&self, offset: f32, outset: f32) -> Option<RightAnglePath> {
+    let grown: Vec<[i32; 4]> = self
       .rects
       .iter()
-      .map(|rect| rect.grown(offset, outset))
+      .map(|rect| rect.grown(offset, outset).map(|edge| edge as i32))
       .filter(|[left, top, right, bottom]| left < right && top < bottom)
       .collect();
 
-    RightAngleContour::of(union_outline(&grown))
+    RightAnglePath::of(region_boundary(&grown))
   }
 
-  /// The element's corner radii, resolved against the island's first fragment.
+  /// The element's corner radii, resolved against its first rect.
   pub fn radius(&self) -> Sides<SpacePair<f32>> {
     self.rects[0].radius
   }
+
+  /// The element's corner radii, resolved against its first rect, when it has any.
+  pub(crate) fn rounded_radius(&self) -> Option<Sides<SpacePair<f32>>> {
+    self.rects[0].rounded.then(|| self.radius())
+  }
 }
 
-/// The clockwise outline of rects that, band by band down the page, cover one run each, as an
-/// `SkRegion` traces their union.
-fn union_outline(rects: &[[f32; 4]]) -> Vec<Point<f32>> {
-  let mut edges: Vec<f32> = rects.iter().flat_map(|rect| [rect[1], rect[3]]).collect();
+/// A band of a region: the rows from `top` to `bottom`, and the runs they cover, left to right.
+struct RegionBand {
+  top: i32,
+  bottom: i32,
+  runs: Vec<(i32, i32)>,
+}
 
-  sort_by_key(&mut edges, |&edge| edge);
-  edges.dedup();
+impl RegionBand {
+  /// The union of `rects` (left, top, right, bottom) as bands down the page, in the canonical form
+  /// of Skia's `SkRegion`: runs that touch merged, and a band that repeats the runs of the band
+  /// right above merged into it.
+  fn of(rects: &[[i32; 4]]) -> Vec<Self> {
+    let mut edges: Vec<i32> = rects.iter().flat_map(|rect| [rect[1], rect[3]]).collect();
+    let mut by_top: Vec<&[i32; 4]> = rects.iter().collect();
 
-  let bands: Vec<(f32, f32, f32, f32)> = edges
-    .windows(2)
-    .filter_map(|band| {
+    edges.sort_unstable();
+    edges.dedup();
+    sort_by_key(&mut by_top, |rect| rect[1]);
+
+    let mut entering = by_top.into_iter().peekable();
+    let mut active: Vec<&[i32; 4]> = Vec::new();
+    let mut bands: Vec<Self> = Vec::new();
+
+    for band in edges.windows(2) {
       let (top, bottom) = (band[0], band[1]);
-      let covering = rects
-        .iter()
-        .filter(|rect| rect[1] < bottom && rect[3] > top);
-      let left = covering.clone().map(|rect| rect[0]).reduce(f32::min)?;
-      let right = covering.map(|rect| rect[2]).reduce(f32::max)?;
 
-      Some((left, top, right, bottom))
-    })
-    .collect();
-  let Some(&(left, top, ..)) = bands.first() else {
-    return Vec::new();
+      while let Some(rect) = entering.next_if(|rect| rect[1] <= top) {
+        active.push(rect);
+      }
+      active.retain(|rect| rect[3] > top);
+
+      let mut spans: Vec<(i32, i32)> = active.iter().map(|rect| (rect[0], rect[2])).collect();
+
+      spans.sort_unstable();
+
+      let mut runs: Vec<(i32, i32)> = Vec::with_capacity(spans.len());
+
+      for (left, right) in spans {
+        match runs.last_mut() {
+          Some(run) if left <= run.1 => run.1 = run.1.max(right),
+          _ => runs.push((left, right)),
+        }
+      }
+
+      if runs.is_empty() {
+        continue;
+      }
+      if let Some(above) = bands.last_mut()
+        && above.bottom == top
+        && above.runs == runs
+      {
+        above.bottom = bottom;
+        continue;
+      }
+      bands.push(Self { top, bottom, runs });
+    }
+
+    bands
+  }
+}
+
+/// A vertical edge of a region's boundary, from `y0` to `y1`, as Skia's `SkRegion_path.cpp`
+/// links them.
+#[derive(Clone, Copy)]
+struct RegionEdge {
+  x: i32,
+  y0: i32,
+  y1: i32,
+  /// Whether an edge already leads into `y0`, and whether this one already leads out of `y1`.
+  linked: (bool, bool),
+  next: usize,
+}
+
+/// The contours around the union of `rects` (left, top, right, bottom), each the points a path
+/// visits before it closes, clockwise around the region and counter-clockwise around its holes, as
+/// Skia's `SkRegion::getBoundaryPath` traces them. Follows Skia under the notice in
+/// LICENSE-CHROMIUM.
+fn region_boundary(rects: &[[i32; 4]]) -> Vec<Vec<Point<f32>>> {
+  let bands = RegionBand::of(rects);
+  let point = |x: i32, y: i32| Point {
+    x: x as f32,
+    y: y as f32,
   };
-  let point = |x, y| Point { x, y };
-  let mut corners = vec![point(left, top)];
 
-  for &(_, top, right, bottom) in &bands {
-    corners.extend([point(right, top), point(right, bottom)]);
+  if let [RegionBand { top, bottom, runs }] = &bands[..]
+    && let [(left, right)] = runs[..]
+  {
+    return vec![vec![
+      point(left, *top),
+      point(right, *top),
+      point(right, *bottom),
+      point(left, *bottom),
+    ]];
   }
-  for &(left, top, _, bottom) in bands.iter().rev() {
-    corners.extend([point(left, bottom), point(left, top)]);
+
+  let mut edges: Vec<RegionEdge> = Vec::new();
+
+  for RegionBand { top, bottom, runs } in &bands {
+    for &(left, right) in runs {
+      let edge = |x, y0, y1| RegionEdge {
+        x,
+        y0,
+        y1,
+        linked: (false, false),
+        next: usize::MAX,
+      };
+
+      edges.push(edge(left, *bottom, *top));
+      edges.push(edge(right, *top, *bottom));
+    }
   }
-  corners
+  sort_by_key(&mut edges, |edge| (edge.x, edge.y0.min(edge.y1)));
+
+  // `find_link`: an edge into each edge's `y0` and out of its `y1`, the first after it, which the
+  // edges ending and starting at each y find without Skia's scan.
+  let mut ending: FxHashMap<i32, VecDeque<usize>> = FxHashMap::default();
+  let mut starting: FxHashMap<i32, VecDeque<usize>> = FxHashMap::default();
+
+  for (index, edge) in edges.iter().enumerate() {
+    ending.entry(edge.y1).or_default().push_back(index);
+    starting.entry(edge.y0).or_default().push_back(index);
+  }
+
+  for base in 0..edges.len() {
+    let RegionEdge { y0, y1, linked, .. } = edges[base];
+    if !linked.0
+      && let Some(into) = first_free(ending.get_mut(&y0), base, &edges, |edge| edge.linked.1)
+    {
+      edges[into].next = base;
+      edges[into].linked.1 = true;
+    }
+    if !linked.1
+      && let Some(out) = first_free(starting.get_mut(&y1), base, &edges, |edge| edge.linked.0)
+    {
+      edges[base].next = out;
+      edges[out].linked.0 = true;
+    }
+    edges[base].linked = (true, true);
+  }
+
+  // `extract_path`: each contour from the first edge not yet traced, a horizontal run joining one
+  // edge to the next unless they continue each other.
+  let mut used = vec![false; edges.len()];
+  let mut contours = Vec::new();
+  let mut untraced = 0;
+
+  while let Some(base) = (untraced..edges.len()).find(|&edge| !used[edge]) {
+    untraced = base;
+    let mut previous = base;
+    let mut edge = edges[base].next;
+    let mut points = vec![point(edges[base].x, edges[base].y0)];
+
+    used[base] = true;
+    loop {
+      let (from, to) = (edges[previous], edges[edge]);
+
+      if from.x != to.x || from.y1 != to.y0 {
+        points.push(point(from.x, from.y1));
+        points.push(point(to.x, to.y0));
+      }
+      previous = edge;
+      edge = to.next;
+      used[previous] = true;
+      if edge == base {
+        break;
+      }
+    }
+    points.push(point(edges[previous].x, edges[previous].y1));
+    contours.push(points);
+  }
+
+  contours
+}
+
+/// The first edge in `queue` after `base` that `taken` leaves free. The edges it passes are never
+/// free again for a later base.
+fn first_free(
+  queue: Option<&mut VecDeque<usize>>,
+  base: usize,
+  edges: &[RegionEdge],
+  taken: fn(&RegionEdge) -> bool,
+) -> Option<usize> {
+  let queue = queue?;
+
+  while queue
+    .front()
+    .is_some_and(|&edge| edge <= base || taken(&edges[edge]))
+  {
+    queue.pop_front();
+  }
+  queue.front().copied()
+}
+
+/// The contours of an outline path, each turning a right angle at every corner.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RightAnglePath {
+  contours: Vec<RightAngleContour>,
+}
+
+impl RightAnglePath {
+  /// The path through each of `contours`, those that enclose nothing left out, or `None` once
+  /// none is left.
+  pub fn of(contours: Vec<Vec<Point<f32>>>) -> Option<Self> {
+    let contours: Vec<RightAngleContour> = contours
+      .into_iter()
+      .filter_map(RightAngleContour::of)
+      .collect();
+
+    (!contours.is_empty()).then_some(Self { contours })
+  }
+
+  /// Its contours.
+  pub fn contours(&self) -> &[RightAngleContour] {
+    &self.contours
+  }
+
+  /// Blink's `ShrinkRightAnglePath`, read back as `IterateRightAnglePath` reads it.
+  pub(crate) fn shrunk(&self, inset: f32) -> Option<Self> {
+    Self::of(
+      self
+        .contours
+        .iter()
+        .map(|contour| contour.shrunk(inset))
+        .collect(),
+    )
+  }
+
+  /// The path.
+  pub fn path(&self) -> Vec<PathCommand> {
+    self
+      .contours
+      .iter()
+      .flat_map(RightAngleContour::path)
+      .collect()
+  }
+
+  /// Blink's `AddCornerRadiiToPath`, a quarter ellipse at each corner.
+  pub fn rounded(
+    &self,
+    convex: Sides<SpacePair<f32>>,
+    concave: Sides<SpacePair<f32>>,
+  ) -> Vec<PathCommand> {
+    self
+      .contours
+      .iter()
+      .flat_map(|contour| contour.rounded(convex, concave))
+      .collect()
+  }
+
+  /// The top-left and bottom-right corners of the rect around the path.
+  pub fn bounds(&self) -> (Point<f32>, Point<f32>) {
+    self
+      .contours
+      .iter()
+      .flat_map(|contour| &contour.corners)
+      .fold(
+        (self.contours[0].corners[0], self.contours[0].corners[0]),
+        |(low, high), corner| {
+          (
+            Point {
+              x: low.x.min(corner.x),
+              y: low.y.min(corner.y),
+            },
+            Point {
+              x: high.x.max(corner.x),
+              y: high.y.max(corner.y),
+            },
+          )
+        },
+      )
+  }
 }
 
 /// A clockwise contour turning a right angle at every corner, as Blink's `IterateRightAnglePath`
@@ -239,11 +739,12 @@ pub(crate) struct RightAngleContour {
 }
 
 impl RightAngleContour {
-  /// The contour through `corners`, or `None` once it encloses nothing.
-  pub fn of(corners: Vec<Point<f32>>) -> Option<Self> {
-    let corners = right_angle_corners(corners);
+  /// The contour a path draws through `points` before it closes, as Blink's
+  /// `IterateRightAnglePath` reads it, or `None` once it encloses nothing.
+  fn of(points: Vec<Point<f32>>) -> Option<Self> {
+    let corners = right_angle_corners(&points)?;
 
-    (corners.len() >= 4).then_some(Self { corners })
+    Some(Self { corners })
   }
 
   fn at(&self, index: usize) -> Point<f32> {
@@ -259,9 +760,9 @@ impl RightAngleContour {
     (0..self.corners.len()).map(|index| (self.at(index), self.at(index + 1)))
   }
 
-  /// Blink's `ShrinkRightAnglePath`.
-  pub(crate) fn shrunk(&self, inset: f32) -> Self {
-    let corners = (0..self.corners.len())
+  /// The corners of Blink's `ShrinkRightAnglePath`.
+  fn shrunk(&self, inset: f32) -> Vec<Point<f32>> {
+    (0..self.corners.len())
       .map(|index| {
         let (previous, corner, next) = (self.before(index), self.at(index), self.at(index + 1));
         let (x, y) = if previous.x == corner.x {
@@ -285,13 +786,11 @@ impl RightAngleContour {
           y: corner.y + y,
         }
       })
-      .collect();
-
-    Self { corners }
+      .collect()
   }
 
   /// The contour as a path.
-  pub fn path(&self) -> Vec<PathCommand> {
+  fn path(&self) -> Vec<PathCommand> {
     let mut path = Vec::with_capacity(self.corners.len() + 2);
 
     path.move_to((self.corners[0].x, self.corners[0].y));
@@ -300,25 +799,6 @@ impl RightAngleContour {
     }
     path.close();
     path
-  }
-
-  /// The top-left and bottom-right corners of the rect around the contour.
-  pub fn bounds(&self) -> (Point<f32>, Point<f32>) {
-    self
-      .corners
-      .iter()
-      .fold((self.corners[0], self.corners[0]), |(low, high), corner| {
-        (
-          Point {
-            x: low.x.min(corner.x),
-            y: low.y.min(corner.y),
-          },
-          Point {
-            x: high.x.max(corner.x),
-            y: high.y.max(corner.y),
-          },
-        )
-      })
   }
 
   /// Each edge shortened by its corners' radii, Blink's `AdjustLineBetweenCorners`.
@@ -370,8 +850,8 @@ impl RightAngleContour {
       .collect()
   }
 
-  /// Blink's `AddCornerRadiiToPath`, a quarter ellipse at each corner.
-  pub fn rounded(
+  /// Blink's `AddCornerRadiiToPath` for this contour.
+  fn rounded(
     &self,
     convex: Sides<SpacePair<f32>>,
     concave: Sides<SpacePair<f32>>,
@@ -468,39 +948,47 @@ fn extended(point: Point<f32>, other: Point<f32>, by: f32) -> Point<f32> {
   }
 }
 
-/// `corners` without repeated points or points in the middle of a straight run, so each one turns
-/// a right angle.
-fn right_angle_corners(corners: Vec<Point<f32>>) -> Vec<Point<f32>> {
-  let straight = |a: Point<f32>, b: Point<f32>, c: Point<f32>| {
-    b == a || (a.x == b.x && b.x == c.x) || (a.y == b.y && b.y == c.y)
-  };
-  let mut kept: Vec<Point<f32>> = Vec::with_capacity(corners.len());
+/// The corners of the lines a path draws through `points` before it closes, as Blink's
+/// `IterateRightAnglePath` reads them: a line that continues the one before merges into it, the
+/// closing line too, and the last line into the first. `None` for fewer than four lines, which
+/// enclose nothing.
+fn right_angle_corners(points: &[Point<f32>]) -> Option<Vec<Point<f32>>> {
+  let (&first, &last) = (points.first()?, points.last()?);
+  let closing = (last != first).then_some(first);
+  let mut lines: Vec<(Point<f32>, Point<f32>)> = Vec::with_capacity(points.len());
 
-  for point in corners {
-    while let [.., before, last] = kept[..]
-      && straight(before, last, point)
+  for (start, end) in points
+    .iter()
+    .copied()
+    .zip(points[1..].iter().copied().chain(closing))
+  {
+    if let Some(previous) = lines.last_mut()
+      && continues(*previous, end)
     {
-      kept.pop();
-    }
-    if kept.last() != Some(&point) {
-      kept.push(point);
-    }
-  }
-
-  // The closing seam joins the last points to the first, which the pass above never compared.
-  while kept.len() > 4 {
-    let count = kept.len();
-
-    if straight(kept[count - 2], kept[count - 1], kept[0]) {
-      kept.pop();
-    } else if straight(kept[count - 1], kept[0], kept[1]) {
-      kept.remove(0);
+      previous.1 = end;
     } else {
-      break;
+      lines.push((start, end));
     }
   }
 
-  kept
+  if lines.len() < 4 {
+    return None;
+  }
+  if let Some(&back) = lines.last()
+    && continues(back, lines[0].1)
+  {
+    lines[0].0 = back.0;
+    lines.pop();
+  }
+
+  (lines.len() >= 4).then(|| lines.into_iter().map(|(start, _)| start).collect())
+}
+
+/// Blink's `MergeLineIfPossible`: whether a line on to `end` continues `line` straight on.
+fn continues(line: (Point<f32>, Point<f32>), end: Point<f32>) -> bool {
+  let (start, corner) = line;
+
+  (start.x == corner.x && start.x == end.x) || (start.y == corner.y && start.y == end.y)
 }
 
 /// The radius of the corner at `point`, after Blink's `GetRadiiCorner`.
@@ -536,5 +1024,95 @@ fn corner_radius(
     concave_tl
   } else {
     convex_bl
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn corners(rects: &[[i32; 4]]) -> Vec<Vec<(f32, f32)>> {
+    RightAnglePath::of(region_boundary(rects))
+      .map(|path| {
+        path
+          .contours
+          .iter()
+          .map(|contour| {
+            contour
+              .corners
+              .iter()
+              .map(|point| (point.x, point.y))
+              .collect()
+          })
+          .collect()
+      })
+      .unwrap_or_default()
+  }
+
+  #[test]
+  fn a_lone_rect_starts_at_its_top_left() {
+    assert_eq!(
+      corners(&[[0, 0, 10, 10]]),
+      [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]]
+    );
+  }
+
+  #[test]
+  fn boxes_above_a_line_raise_one_contour_from_its_bottom_left() {
+    assert_eq!(
+      corners(&[[0, 10, 100, 20], [10, 0, 20, 10], [50, 0, 60, 10]]),
+      [[
+        (0.0, 20.0),
+        (0.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 0.0),
+        (20.0, 0.0),
+        (20.0, 10.0),
+        (50.0, 10.0),
+        (50.0, 0.0),
+        (60.0, 0.0),
+        (60.0, 10.0),
+        (100.0, 10.0),
+        (100.0, 20.0),
+      ]]
+    );
+  }
+
+  #[test]
+  fn rects_apart_trace_a_contour_each() {
+    assert_eq!(corners(&[[0, 0, 10, 10], [20, 30, 40, 50]]).len(), 2);
+  }
+
+  #[test]
+  fn a_hole_winds_the_other_way() {
+    let contours = corners(&[
+      [0, 0, 30, 10],
+      [0, 10, 10, 20],
+      [20, 10, 30, 20],
+      [0, 20, 30, 30],
+    ]);
+
+    assert_eq!(
+      contours,
+      [
+        vec![(0.0, 30.0), (0.0, 0.0), (30.0, 0.0), (30.0, 30.0)],
+        vec![(10.0, 10.0), (10.0, 20.0), (20.0, 20.0), (20.0, 10.0)],
+      ]
+    );
+  }
+
+  #[test]
+  fn a_contour_merges_lines_that_continue_each_other() {
+    assert_eq!(
+      corners(&[[0, 0, 10, 10], [0, 10, 20, 20]]),
+      [[
+        (0.0, 20.0),
+        (0.0, 0.0),
+        (10.0, 0.0),
+        (10.0, 10.0),
+        (20.0, 10.0),
+        (20.0, 20.0),
+      ]]
+    );
   }
 }

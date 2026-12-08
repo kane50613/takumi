@@ -1506,6 +1506,19 @@
       "part": "drawables"
     },
     {
+      "type": "end-clip",
+      "node": 0
+    },
+    {
+      "type": "draw",
+      "node": 0,
+      "part": "outline"
+    },
+    {
+      "type": "begin-clip",
+      "node": 0
+    },
+    {
       "type": "begin-group",
       "node": 7
     },
@@ -1534,11 +1547,6 @@
     {
       "type": "end-clip",
       "node": 0
-    },
-    {
-      "type": "draw",
-      "node": 0,
-      "part": "outline"
     }
   ]
 }

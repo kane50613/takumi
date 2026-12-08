@@ -32,9 +32,9 @@ use takumi_core::{
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{
     BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea, CellBackground, FillShape,
-    GlyphDevice, GlyphFill, LayerBounds, LineItem, OwnContent, PaintDevice, PaintedInline,
-    PendingOutline, ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
-    UNBOUNDED, paint_collapsed_borders,
+    GlyphDevice, GlyphFill, InlineOutlines, LayerBounds, LineItem, OwnContent, PaintDevice,
+    PaintedInline, PendingOutline, ShadowShape, StripBackground, StrokeStyle, TableDecorations,
+    TextClip, UNBOUNDED, paint_collapsed_borders,
   },
   path::{Path, PathBuilder, Stroke as PathStroke},
   resources::image_buffer::demultiplied,
@@ -897,8 +897,25 @@ impl Emitter<'_> {
     }
   }
 
+  /// Paints `outlines` on the lines this page shows, the box painting them at `frame`.
+  fn paint_inline_outlines(
+    &self,
+    outlines: &InlineOutlines,
+    frame: BoxFrame,
+    surface: &mut Surface,
+  ) {
+    let y = outlines.block_origin(frame.origin).y;
+
+    outlines.paint(
+      frame.origin,
+      |item| self.window.shows_line_item(item.below(y)),
+      &mut self.device(surface, self.tagged),
+    );
+  }
+
   fn emit_own_content(
     &mut self,
+
     node: &RenderNode,
     content: &OwnContent<'_>,
     node_id: NodeId,
@@ -1636,6 +1653,17 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
       ChunkPart::CollapsedBorders => Ok(()),
       ChunkPart::Content => {
         emitter.emit_tagged_content(node, &resolved.content, chunk.node, frame, surface)
+      }
+      ChunkPart::InlineOutlines(range) => {
+        let font_style = resolved.content.font_style(&node.context);
+
+        if let Some(outlines) = resolved
+          .content
+          .inline_outlines(&font_style, frame.layout, range)
+        {
+          emitter.paint_inline_outlines(&outlines, frame, surface);
+        }
+        Ok(())
       }
       ChunkPart::Outline => {
         let outline = BoxPainter::new(&node.context, frame.layout).pending_outline(frame.origin);
