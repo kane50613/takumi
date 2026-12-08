@@ -19,7 +19,10 @@ missing=""
 
 if [ -n "${BASE_REF:-}" ]; then
   base="$RUNNER_TEMP/base-$artifact"
-  run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$BASE_REF" --status success -L 1 --json databaseId -q '.[0].databaseId' || true)
+  run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$BASE_REF" --status success -L 1 --json databaseId -q '.[0].databaseId') || {
+    echo "::error::$label could not look up the latest successful $BASE_REF run, so the size gate could not run."
+    exit 1
+  }
 
   if [ -z "$run" ]; then
     echo "::warning::$label has no successful $BASE_REF run to compare with, so the size gate was not applied"
