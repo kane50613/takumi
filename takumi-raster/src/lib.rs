@@ -50,6 +50,7 @@ mod mipmap;
 mod node_paint;
 mod palette;
 mod path;
+mod pipeline;
 mod pixmap;
 /// Main image renderer and viewport management
 mod render;

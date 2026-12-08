@@ -709,6 +709,28 @@ mod tests {
     }
   }
 
+  /// A stop's hue turns into degrees by Skia's float factor, where `f32::to_degrees` leaves the
+  /// blue of the pixel at 785 a level higher.
+  #[test]
+  fn polar_hues_turn_into_degrees_as_skia_does() {
+    let tile = placed_tile(
+      "linear-gradient(to right in oklch longer hue, rgb(255, 0, 0), rgb(0, 0, 255))",
+      Size::new(1200, 210),
+      Point::new(0, 420),
+      true,
+    );
+
+    assert_eq!(
+      tile_pixels(&tile)[5 * 1200 + 782..5 * 1200 + 786],
+      [
+        [0, 146, 117, 255],
+        [0, 146, 118, 255],
+        [0, 146, 118, 255],
+        [0, 145, 118, 255],
+      ]
+    );
+  }
+
   /// The overlay against blending each pixel on its own: the stored bytes in `lowp`, and the
   /// unrounded colors in `highp`, which a dithered gradient runs in.
   #[test]

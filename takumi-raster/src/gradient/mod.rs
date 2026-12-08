@@ -14,6 +14,7 @@ use std::array::from_fn;
 use crate::{
   blend::{store_unorm, unorm_to_byte},
   mul_div_255,
+  pipeline::map_point,
 };
 use color_space::XformSteps;
 use takumi_core::{
@@ -118,13 +119,13 @@ struct Intervals {
 enum Kind {
   /// `t` is `x`.
   Linear,
-  /// `xy_to_radius`, then `t * scale + bias`.
+  /// `xy_to_radius`, then `matrix_scale_translate`'s `t * scale + bias`.
   Radial { scale: f32, bias: f32 },
   /// `xy_to_2pt_conical_strip` with `r0` squared.
   Strip { r0_squared: f32 },
   /// The focal stages of `SkConicalGradient::appendGradientStages`.
   Focal(Focal),
-  /// `xy_to_unit_angle`, then `(t + bias) * scale`.
+  /// `xy_to_unit_angle`, then `matrix_scale_translate`'s `t * scale + bias`.
   Sweep { scale: f32, bias: f32 },
 }
 
@@ -363,12 +364,14 @@ impl Gradient {
           spread
         };
         let (t0, t1) = (start_angle / 360.0, end_angle / 360.0);
+        let scale = 1.0 / (t1 - t0);
 
+        // `SkMatrix::Scale(fTScale, 1) * SkMatrix::Translate(fTBias, 0)`.
         build(
           Affine::translation(-center.x, -center.y),
           Kind::Sweep {
-            scale: 1.0 / (t1 - t0),
-            bias: -t0,
+            scale,
+            bias: scale * -t0,
           },
           spread,
         )
@@ -542,9 +545,9 @@ impl Gradient {
     color
   }
 
-  /// Fills `out` from device pixel `(x, y)` on with `pixel` of the interpolated color at each
-  /// pixel and the pixel's device column, and with transparent pixels where the gradient is
-  /// undefined.
+  /// Fills `out` from device pixel `(x, y)` on with `pixel` of the color the stages interpolate
+  /// at each pixel and the pixel's device column, and with transparent pixels where the gradient
+  /// is undefined.
   #[inline(always)]
   fn shade<P: Copy + Default>(
     &self,
@@ -561,9 +564,11 @@ impl Gradient {
 
       // Each stage runs over the whole chunk, so its kind and spread are matched once.
       for (offset, (t, defined)) in ts.iter_mut().zip(&mut defined).enumerate() {
-        let (ux, uy) = self
-          .device_to_unit
-          .transform_point(first as f32 + offset as f32 + 0.5, y as f32 + 0.5);
+        let (ux, uy) = map_point(
+          &self.device_to_unit,
+          first as f32 + offset as f32 + 0.5,
+          y as f32 + 0.5,
+        );
 
         match self.t(ux, uy) {
           Some(value) => *t = value,
@@ -606,7 +611,7 @@ impl Gradient {
         (!t.is_nan()).then_some(t)
       }
       Kind::Focal(focal) => focal.t(x, y),
-      Kind::Sweep { scale, bias } => Some((xy_to_unit_angle(x, y) + bias) * scale),
+      Kind::Sweep { scale, bias } => Some(xy_to_unit_angle(x, y) * scale + bias),
     }
   }
 

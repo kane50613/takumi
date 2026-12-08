@@ -11,6 +11,7 @@ use crate::{
   blend::{blends_in_lowp, scale_premultiplied_pixel, unit_pixel, unorm_to_byte},
   canvas::BilinearAxis,
   gradient::{ConstantAxis, Gradient},
+  pipeline::map_point,
   pixmap::PixmapRef,
 };
 
@@ -168,9 +169,11 @@ impl<'a> ImageShader<'a> {
   #[inline(always)]
   fn sample_row<P>(&self, x: i32, y: i32, out: &mut [P], sample: impl Fn(f32, f32) -> P) {
     for (offset, pixel) in out.iter_mut().enumerate() {
-      let (u, v) = self
-        .device_to_image
-        .transform_point(x as f32 + offset as f32 + 0.5, y as f32 + 0.5);
+      let (u, v) = map_point(
+        &self.device_to_image,
+        x as f32 + offset as f32 + 0.5,
+        y as f32 + 0.5,
+      );
 
       *pixel = sample(u, v);
     }
