@@ -573,6 +573,9 @@ macro_rules! impl_parser_traits {
 /// Parses one declaration, recording a property takumi does not support as written in `origin`.
 pub(crate) struct StyleDeclarationParser {
   pub(crate) origin: DeclarationOrigin,
+  /// Whether a declaration may end in `!important`, which a keyframe's may not.
+  /// <https://drafts.csswg.org/css-animations-1/#keyframes>
+  pub(crate) takes_important: bool,
 }
 
 impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
@@ -585,6 +588,10 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
     input: &mut Parser<'i>,
     _state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
+    if !self.takes_important {
+      return StyleDeclarationBlock::parse(&name, input, self.origin).map_err(ParseError::into);
+    }
+
     let mut declarations =
       StyleDeclarationBlock::parse_declaration_value(&name, input, self.origin)
         .map_err(ParseError::into)?;
@@ -612,6 +619,7 @@ fn parse_body_declaration<'i>(
 ) -> Result<StyleRuleBodyItem, ParseError<StyleSheetParseError>> {
   let mut parser = StyleDeclarationParser {
     origin: DeclarationOrigin::StyleSheet,
+    takes_important: true,
   };
   parser
     .parse_value(name, input, state)
@@ -731,27 +739,6 @@ impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>
   }
 }
 
-struct KeyframeDeclarationParser;
-
-impl<'i> DeclarationParser<'i> for KeyframeDeclarationParser {
-  type Declaration = StyleDeclarationBlock;
-  type Error = StyleSheetParseError;
-
-  fn parse_value(
-    &mut self,
-    name: CowRcStr<'i>,
-    input: &mut Parser<'i>,
-    _state: &ParserState,
-  ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    // A keyframe declaration takes no `!important`, so one that has it is left unread and invalid.
-    // <https://drafts.csswg.org/css-animations-1/#keyframes>
-    StyleDeclarationBlock::parse(&name, input, DeclarationOrigin::StyleSheet)
-      .map_err(ParseError::into)
-  }
-}
-
-impl_parser_traits!(KeyframeDeclarationParser, StyleDeclarationBlock);
-
 struct KeyframeRuleParser {
   lossy: bool,
 }
@@ -774,7 +761,10 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
     _location: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
-    let mut declaration_parser = KeyframeDeclarationParser;
+    let mut declaration_parser = StyleDeclarationParser {
+      origin: DeclarationOrigin::StyleSheet,
+      takes_important: false,
+    };
     let mut declarations = StyleDeclarationBlock::default();
     let mut ignored = Vec::new();
 
@@ -1051,6 +1041,7 @@ impl<'i> DeclarationParser<'i> for ThemeBlockParser<'_> {
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
     let mut parser = StyleDeclarationParser {
       origin: DeclarationOrigin::StyleSheet,
+      takes_important: true,
     };
     parser
       .parse_value(name, input, state)
