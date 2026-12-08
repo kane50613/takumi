@@ -159,11 +159,7 @@ fn adaptive_filter(
     RowFilter::Average,
     RowFilter::Paeth,
   ] {
-    filter.apply(bpp, previous, current, trial);
-
-    let cost = magnitude(trial);
-
-    if cost <= least {
+    if let Some(cost) = filter.apply(bpp, previous, current, trial, least) {
       least = cost;
       choice = filter;
       swap(best, trial);
@@ -176,56 +172,80 @@ fn adaptive_filter(
 }
 
 impl RowFilter {
-  /// Writes `current` filtered against `previous` into `out`, `bpp` bytes to a pixel.
-  fn apply(self, bpp: usize, previous: &[u8], current: &[u8], out: &mut [u8]) {
-    let len = current.len();
-    let (out_first, out_rest) = out.split_at_mut(bpp);
-    let (current_first, current_rest) = current.split_at(bpp);
-    let (previous_first, previous_rest) = previous.split_at(bpp);
-    let left = &current[..len - bpp];
-    let upper_left = &previous[..len - bpp];
-
+  /// Writes `current` filtered against `previous` into `out` and returns its summed magnitude, or
+  /// `None` once that passes `limit`.
+  fn apply(
+    self,
+    bpp: usize,
+    previous: &[u8],
+    current: &[u8],
+    out: &mut [u8],
+    limit: u64,
+  ) -> Option<u64> {
     match self {
-      Self::Sub => {
-        out_first.copy_from_slice(current_first);
-        for ((out, &value), &left) in out_rest.iter_mut().zip(current_rest).zip(left) {
-          *out = value.wrapping_sub(left);
-        }
-      }
-      Self::Up => {
-        for ((out, &value), &up) in out.iter_mut().zip(current).zip(previous) {
-          *out = value.wrapping_sub(up);
-        }
-      }
-      Self::Average => {
-        for ((out, &value), &up) in out_first.iter_mut().zip(current_first).zip(previous_first) {
-          *out = value.wrapping_sub(up >> 1);
-        }
-        for (((out, &value), &left), &up) in out_rest
-          .iter_mut()
-          .zip(current_rest)
-          .zip(left)
-          .zip(previous_rest)
-        {
-          *out = value.wrapping_sub(((u16::from(left) + u16::from(up)) >> 1) as u8);
-        }
-      }
-      Self::Paeth => {
-        for ((out, &value), &up) in out_first.iter_mut().zip(current_first).zip(previous_first) {
-          *out = value.wrapping_sub(up);
-        }
-        for ((((out, &value), &left), &up), &upper_left) in out_rest
-          .iter_mut()
-          .zip(current_rest)
-          .zip(left)
-          .zip(previous_rest)
-          .zip(upper_left)
-        {
-          *out = value.wrapping_sub(paeth(left, up, upper_left));
-        }
-      }
+      Self::Sub => filter_row(bpp, previous, current, out, limit, |left, _, _| left),
+      Self::Up => filter_row(bpp, previous, current, out, limit, |_, up, _| up),
+      Self::Average => filter_row(bpp, previous, current, out, limit, |left, up, _| {
+        ((u16::from(left) + u16::from(up)) >> 1) as u8
+      }),
+      Self::Paeth => filter_row(bpp, previous, current, out, limit, paeth),
     }
   }
+}
+
+/// Bytes filtered between checks of the running magnitude against the limit.
+const SCORE_BLOCK: usize = 256;
+
+/// Writes each byte of `current` less what `predict` makes of its left, upper and upper-left
+/// neighbors, and returns the summed magnitude of the result, or `None` once that passes `limit`.
+fn filter_row(
+  bpp: usize,
+  previous: &[u8],
+  current: &[u8],
+  out: &mut [u8],
+  limit: u64,
+  predict: impl Fn(u8, u8, u8) -> u8,
+) -> Option<u64> {
+  let head = bpp.min(current.len());
+  let mut cost = 0;
+
+  // The first pixel has no left neighbors, which PNG reads as zero.
+  for ((out, &value), &up) in out[..head]
+    .iter_mut()
+    .zip(&current[..head])
+    .zip(&previous[..head])
+  {
+    *out = value.wrapping_sub(predict(0, up, 0));
+    cost += u64::from(magnitude(*out));
+  }
+
+  let blocks = out[head..]
+    .chunks_mut(SCORE_BLOCK)
+    .zip(current[head..].chunks(SCORE_BLOCK))
+    .zip(current.chunks(SCORE_BLOCK))
+    .zip(previous[head..].chunks(SCORE_BLOCK))
+    .zip(previous.chunks(SCORE_BLOCK));
+
+  for ((((out, value), left), up), upper_left) in blocks {
+    let mut block_cost = 0;
+
+    for ((((out, &value), &left), &up), &upper_left) in
+      out.iter_mut().zip(value).zip(left).zip(up).zip(upper_left)
+    {
+      *out = value.wrapping_sub(predict(left, up, upper_left));
+      block_cost += magnitude(*out);
+    }
+    cost += u64::from(block_cost);
+    if cost > limit {
+      return None;
+    }
+  }
+  (cost <= limit).then_some(cost)
+}
+
+/// A filtered byte's distance from zero, read as signed.
+fn magnitude(byte: u8) -> u32 {
+  u32::from((byte as i8).unsigned_abs())
 }
 
 /// The Paeth predictor: whichever of `left`, `up` and `upper_left` lies nearest their gradient.
@@ -242,20 +262,6 @@ fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
   } else {
     upper_left
   }
-}
-
-/// The sum of a filtered row's bytes read as signed, which the adaptive choice keeps least.
-fn magnitude(row: &[u8]) -> u64 {
-  row
-    .chunks(32)
-    .map(|chunk| {
-      chunk
-        .iter()
-        .map(|&byte| u32::from((byte as i8).unsigned_abs()))
-        .sum::<u32>()
-    })
-    .map(u64::from)
-    .sum()
 }
 
 #[cfg(test)]
@@ -331,20 +337,23 @@ mod tests {
 
   #[test]
   fn adaptive_rows_match_the_png_crate() {
-    for keep_alpha in [false, true] {
-      let rgba = photo(97, 23, keep_alpha);
-      let mut ours = Vec::new();
+    // Rows within one pixel, and rows around the 256 bytes scored at a time.
+    for width in [1, 2, 63, 64, 65, 85, 86, 97] {
+      for keep_alpha in [false, true] {
+        let rgba = photo(width, 23, keep_alpha);
+        let mut ours = Vec::new();
 
-      Scanlines::new(
-        Pixels::Rgba {
-          rgba: &rgba,
-          width: 97,
-          keep_alpha,
-        },
-        true,
-      )
-      .append(0..23, &mut ours);
-      assert!(ours == png_crate_scanlines(&rgba, 97, 23, keep_alpha));
+        Scanlines::new(
+          Pixels::Rgba {
+            rgba: &rgba,
+            width: width as usize,
+            keep_alpha,
+          },
+          true,
+        )
+        .append(0..23, &mut ours);
+        assert!(ours == png_crate_scanlines(&rgba, width, 23, keep_alpha));
+      }
     }
   }
 
