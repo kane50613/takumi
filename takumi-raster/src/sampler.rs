@@ -1,0 +1,857 @@
+//! Reading an image at sample points, as Skia's `SkImageShader` does: the bilinear and nearest
+//! samplers the canvas and the shaders share.
+
+use std::{array, cell::RefCell};
+
+use takumi_core::{geometry::Point, paint::SpreadMethod};
+
+use crate::{
+  blend::{clamp_01, scale_premultiplied_pixel, unit_pixel, unorm_to_byte},
+  canvas::{PaintSource, ResolvedSource},
+  pipeline::map_point,
+  pixmap::PixmapRef,
+  style::{Affine, ImageScalingAlgorithm},
+};
+
+/// One axis of Skia's lowp `bilerp_clamp_8888`: the two texels around a sample point, clamped to
+/// the image, and the point's offset between them in Q15, so every sampler matches byte for byte.
+/// Past the 16-bit range lowp quantizes into, it is one axis of the highp `bilerp_clamp_large`.
+/// Approximate there: Skia picks highp for a whole draw whose image-space bounds leave that range,
+/// where this picks it for each sample point outside it.
+/// <https://skia.googlesource.com/skia/+/refs/heads/main/src/opts/SkRasterPipeline_opts.h>
+/// <https://skia.googlesource.com/skia/+/refs/heads/main/src/shaders/SkImageShader.cpp>
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct BilinearAxis {
+  floor: usize,
+  ceil: usize,
+  /// The offset from `floor` toward `ceil`, `[0, 1)` mapped onto `[-1, 1)` in Q15.
+  offset: i16,
+  /// The offset in floats, `fract(coordinate + 0.5)`, which `bilerp_clamp_large` weights by.
+  fraction: f32,
+  /// Whether the sample point lies within the 16-bit range lowp quantizes into.
+  lowp: bool,
+}
+
+/// The two source rows a vertical axis reads.
+#[derive(Clone, Copy)]
+pub(crate) struct BilinearRow<'p> {
+  axis: BilinearAxis,
+  top: &'p [[u8; 4]],
+  bottom: &'p [[u8; 4]],
+}
+
+/// Bilinear magnification one row at a time, each source row lerped across once, matching
+/// [`BilinearAxis::mix`].
+pub(crate) struct BilinearColumns {
+  columns: Vec<BilinearAxis>,
+  lerped: RefCell<LerpedRows>,
+}
+
+/// The last two source rows lerped across the columns by [`BilinearAxis::lerp_x`], each by its
+/// row index.
+#[derive(Default)]
+struct LerpedRows([(Option<usize>, Vec<[u16; 4]>); 2]);
+
+impl BilinearColumns {
+  pub(crate) fn new(columns: Vec<BilinearAxis>) -> Self {
+    Self {
+      columns,
+      lerped: RefCell::default(),
+    }
+  }
+
+  /// [`BilinearAxis::mix`] of each column at source rows `row` into `out`.
+  pub(crate) fn fill(&self, source: PixmapRef<'_>, row: BilinearAxis, out: &mut [[u8; 4]]) {
+    if !(row.lowp && self.columns.iter().all(|column| column.lowp)) {
+      let rows = row.rows(source);
+
+      for (out, column) in out.iter_mut().zip(&self.columns) {
+        *out = column.mix(rows);
+      }
+      return;
+    }
+
+    let mut lerped = self.lerped.borrow_mut();
+    let top = lerped.slot(source, &self.columns, row.floor, row.ceil);
+    let bottom = lerped.slot(source, &self.columns, row.ceil, row.floor);
+    let [top, bottom] = [top, bottom].map(|slot| &lerped.0[slot].1);
+
+    for ((out, top), bottom) in out.iter_mut().zip(top).zip(bottom) {
+      *out = array::from_fn(|channel| row.lerp_y(top[channel], bottom[channel]));
+    }
+  }
+}
+
+impl LerpedRows {
+  /// The slot holding source row `index` lerped across `columns`, lerping it into the slot that
+  /// does not hold row `keep` when neither has it.
+  fn slot(
+    &mut self,
+    source: PixmapRef<'_>,
+    columns: &[BilinearAxis],
+    index: usize,
+    keep: usize,
+  ) -> usize {
+    if let Some(slot) = self.0.iter().position(|(row, _)| *row == Some(index)) {
+      return slot;
+    }
+
+    let slot = usize::from(self.0[0].0 == Some(keep) && index != keep);
+    let stride = source.width() as usize;
+    let pixels = &source.pixels()[index * stride..][..stride];
+    let (row, lerped) = &mut self.0[slot];
+
+    *row = Some(index);
+    lerped.clear();
+    lerped.extend(
+      columns
+        .iter()
+        .map(|column| column.lerp_x(pixels[column.floor], pixels[column.ceil])),
+    );
+
+    slot
+  }
+}
+
+impl BilinearAxis {
+  /// The axis of the sample point `coordinate` across `extent` texels, quantized to 16.16 fixed
+  /// point half a texel back, as `bilerp_clamp_8888_impl` quantizes it.
+  pub(crate) fn new(coordinate: f32, extent: u32) -> Self {
+    let fraction = coordinate + 0.5 - (coordinate + 0.5).floor();
+
+    if !(f32::from(i16::MIN)..=f32::from(i16::MAX)).contains(&coordinate) {
+      // `ix_and_ptr` clamps each of the taps half a texel either side into the image.
+      let last = extent.saturating_sub(1) as f32;
+
+      return Self {
+        floor: (coordinate - 0.5).clamp(0.0, last) as usize,
+        ceil: (coordinate + 0.5).clamp(0.0, last) as usize,
+        offset: 0,
+        fraction,
+        lowp: false,
+      };
+    }
+
+    let quantized = (65536.0 * coordinate + 0.5).floor() as i32 - 32768;
+    let start = quantized >> 16;
+    let last = extent.saturating_sub(1) as i32;
+
+    Self {
+      floor: start.clamp(0, last) as usize,
+      ceil: start.saturating_add(1).clamp(0, last) as usize,
+      offset: (quantized ^ 0x8000) as i16,
+      fraction,
+      lowp: true,
+    }
+  }
+
+  /// The texel at or before the sample point, clamped into the image.
+  pub(crate) fn floor(self) -> usize {
+    self.floor
+  }
+
+  /// The texel after [`Self::floor`], clamped into the image.
+  pub(crate) fn ceil(self) -> usize {
+    self.ceil
+  }
+
+  /// Whether the sample point lands on the `floor` texel, which the lerps then return exactly.
+  pub(crate) fn on_texel(self) -> bool {
+    self.lowp && self.offset == i16::MIN
+  }
+
+  /// `lerpX`: `left` toward `right` by this axis's offset, on `[0, 255 << 7]`.
+  #[inline(always)]
+  fn lerp_x(self, left: [u8; 4], right: [u8; 4]) -> [u16; 4] {
+    array::from_fn(|channel| {
+      let width = (i16::from(right[channel]) - i16::from(left[channel])) << 7;
+      let middle = (u16::from(right[channel]) + u16::from(left[channel])) << 7;
+
+      middle
+        .wrapping_add_signed(scaled_mult(self.offset, width))
+        .wrapping_add(1)
+        >> 1
+    })
+  }
+
+  /// `lerpY`: `top` toward `bottom`, each a [`Self::lerp_x`] result, by this axis's offset, back
+  /// on `[0, 255]`.
+  #[inline(always)]
+  fn lerp_y(self, top: u16, bottom: u16) -> u8 {
+    let width = bottom as i16 - top as i16;
+
+    ((bottom + top)
+      .wrapping_add_signed(scaled_mult(self.offset, width))
+      .wrapping_add(0x80)
+      >> 8) as u8
+  }
+
+  pub(crate) fn rows(self, source: PixmapRef<'_>) -> BilinearRow<'_> {
+    let stride = source.width() as usize;
+    let pixels = source.pixels();
+
+    BilinearRow {
+      axis: self,
+      top: &pixels[self.floor * stride..][..stride],
+      bottom: &pixels[self.ceil * stride..][..stride],
+    }
+  }
+
+  /// The four taps around this column and `row`'s axis, lerped across each row and then down.
+  #[inline(always)]
+  pub(crate) fn mix(self, row: BilinearRow<'_>) -> [u8; 4] {
+    self.mix_taps(
+      row.axis,
+      [
+        row.top[self.floor],
+        row.top[self.ceil],
+        row.bottom[self.floor],
+        row.bottom[self.ceil],
+      ],
+    )
+  }
+
+  /// `[top left, top right, bottom left, bottom right]` lerped by this column and `row`.
+  #[inline(always)]
+  pub(crate) fn mix_taps(
+    self,
+    row: Self,
+    [top_left, top_right, bottom_left, bottom_right]: [[u8; 4]; 4],
+  ) -> [u8; 4] {
+    if !(self.lowp && row.lowp) {
+      return self.mix_taps_highp(row, [top_left, top_right, bottom_left, bottom_right]);
+    }
+
+    let top = self.lerp_x(top_left, top_right);
+    let bottom = self.lerp_x(bottom_left, bottom_right);
+
+    array::from_fn(|channel| row.lerp_y(top[channel], bottom[channel]))
+  }
+
+  /// `bilerp_clamp_large`: each tap weighted by the area it overlaps in floats, stored as
+  /// `store_8888`'s `to_unorm` rounds on the SIMD targets Chrome ships, ties to even.
+  fn mix_taps_highp(self, row: Self, taps: [[u8; 4]; 4]) -> [u8; 4] {
+    let (x, y) = (self.fraction, row.fraction);
+    let areas = [(1.0 - x) * (1.0 - y), x * (1.0 - y), (1.0 - x) * y, x * y];
+
+    array::from_fn(|channel| {
+      let value: f32 = taps
+        .iter()
+        .zip(areas)
+        .map(|(tap, area)| f32::from(tap[channel]) / 255.0 * area)
+        .sum();
+
+      (value * 255.0).round_ties_even() as u8
+    })
+  }
+}
+
+/// `scaled_mult`: `a * b` in Q15, rounded, as `_mm_mulhrs_epi16` gives it.
+#[inline(always)]
+fn scaled_mult(a: i16, b: i16) -> i16 {
+  ((i32::from(a) * i32::from(b) + (1 << 14)) >> 15) as i16
+}
+
+/// An axis-aligned scale sampled bilinearly: column taps derived once, row taps once per row.
+pub(crate) struct ScaledRows<'a> {
+  source: PixmapRef<'a>,
+  transform: Affine,
+  x_start: f32,
+  columns: ScaledColumns,
+}
+
+/// What each destination column of a [`ScaledRows`] reads.
+enum ScaledColumns {
+  /// A whole-pixel shift, whose taps all land on pixel centres: column `i` reads source column
+  /// `start + i`.
+  Shift {
+    start: usize,
+  },
+  Bilinear(BilinearColumns),
+}
+
+impl<'a> ScaledRows<'a> {
+  /// `x_start` and the `y` given to `fill` are in the transform's input space.
+  pub(crate) fn new(
+    source: ResolvedSource<'a>,
+    transform: Affine,
+    algorithm: ImageScalingAlgorithm,
+    x_start: f32,
+    width: usize,
+  ) -> Option<Self> {
+    let ResolvedSource::Direct(PaintSource::Pixmap(source)) = source else {
+      return None;
+    };
+
+    if transform.b != 0.0
+      || transform.c != 0.0
+      || matches!(algorithm, ImageScalingAlgorithm::Pixelated)
+    {
+      return None;
+    }
+
+    let (mut sample_x, _) = transform.transform_point(x_start, 0.0);
+    let start = sample_x - 0.5;
+
+    if transform.a == 1.0
+      && transform.d == 1.0
+      && start.fract() == 0.0
+      && start >= 0.0
+      && start as usize + width <= source.width() as usize
+    {
+      return Some(Self {
+        source,
+        transform,
+        x_start,
+        columns: ScaledColumns::Shift {
+          start: start as usize,
+        },
+      });
+    }
+
+    let mut advance = || {
+      let x = sample_x;
+      sample_x += transform.a;
+      x
+    };
+    let columns = (0..width)
+      .map(|_| BilinearAxis::new(advance(), source.width()))
+      .collect();
+
+    Some(Self {
+      source,
+      transform,
+      x_start,
+      columns: ScaledColumns::Bilinear(BilinearColumns::new(columns)),
+    })
+  }
+
+  pub(crate) fn fill(&self, y: f32, out: &mut [[u8; 4]]) {
+    let (_, sample_y) = self.transform.transform_point(self.x_start, y);
+
+    match &self.columns {
+      ScaledColumns::Shift { start } => {
+        let row = BilinearAxis::new(sample_y, self.source.height());
+        let stride = self.source.width() as usize;
+        let source = self.source.pixels();
+
+        if row.on_texel() {
+          out.copy_from_slice(&source[row.floor * stride + start..][..out.len()]);
+          return;
+        }
+
+        let rows = row.rows(self.source);
+
+        for (index, dst) in out.iter_mut().enumerate() {
+          *dst = BilinearAxis::new((start + index) as f32 + 0.5, stride as u32).mix(rows);
+        }
+      }
+      ScaledColumns::Bilinear(columns) => {
+        columns.fill(
+          self.source,
+          BilinearAxis::new(sample_y, self.source.height()),
+          out,
+        );
+      }
+    }
+  }
+}
+
+/// `image` at the sample point `(x, y)`, nearest when pixelated and bilinear otherwise.
+pub(crate) fn interpolate(
+  image: ResolvedSource<'_>,
+  algorithm: ImageScalingAlgorithm,
+  x: f32,
+  y: f32,
+) -> Option<[u8; 4]> {
+  if matches!(algorithm, ImageScalingAlgorithm::Pixelated) {
+    return interpolate_nearest(image, x, y);
+  }
+
+  interpolate_bilinear(image, x, y)
+}
+
+#[inline(always)]
+fn interpolate_nearest(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<[u8; 4]> {
+  let w = image.width();
+  let h = image.height();
+  if w == 0 || h == 0 {
+    return None;
+  }
+
+  let px = x.floor().max(0.0) as u32;
+  let px = px.min(w.saturating_sub(1));
+  let py = y.floor().max(0.0) as u32;
+  let py = py.min(h.saturating_sub(1));
+
+  Some(image.get_pixel(px, py))
+}
+
+#[inline(always)]
+fn interpolate_bilinear(image: ResolvedSource<'_>, x: f32, y: f32) -> Option<[u8; 4]> {
+  let w = image.width();
+  let h = image.height();
+
+  if w == 0 || h == 0 {
+    return None;
+  }
+
+  Some(bilerp_clamp(x, y, w, h, |x, y| {
+    image.get_pixel(x as u32, y as u32)
+  }))
+}
+
+/// `bilerp_clamp_8888` at `(x, y)` in a `width` by `height` image whose texels `tap` reads.
+#[inline(always)]
+fn bilerp_clamp(
+  x: f32,
+  y: f32,
+  width: u32,
+  height: u32,
+  tap: impl Fn(usize, usize) -> [u8; 4],
+) -> [u8; 4] {
+  let column = BilinearAxis::new(x, width);
+  let row = BilinearAxis::new(y, height);
+  let top_left = tap(column.floor, row.floor);
+
+  if (column.floor == column.ceil && row.floor == row.ceil) || (column.on_texel() && row.on_texel())
+  {
+    return top_left;
+  }
+
+  column.mix_taps(
+    row,
+    [
+      top_left,
+      tap(column.ceil, row.floor),
+      tap(column.floor, row.ceil),
+      tap(column.ceil, row.ceil),
+    ],
+  )
+}
+
+/// Bilinear sampling of a scaled tile one destination row at a time.
+pub(crate) struct BilinearRows<'a> {
+  source: PixmapRef<'a>,
+  logical_height: u32,
+  columns: BilinearColumns,
+}
+
+impl<'a> BilinearRows<'a> {
+  /// `source` drawn `logical_height` tall, its destination columns read as `columns`.
+  pub(crate) fn new(source: PixmapRef<'a>, logical_height: u32, columns: BilinearColumns) -> Self {
+    Self {
+      source,
+      logical_height,
+      columns,
+    }
+  }
+
+  pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
+    let source_height = self.source.height();
+
+    self.columns.fill(
+      self.source,
+      BilinearAxis::new(
+        (y as f32 + 0.5) * source_height as f32 / self.logical_height.max(1) as f32,
+        source_height,
+      ),
+      dst,
+    );
+  }
+}
+
+/// How an image is sampled between its pixels, Skia's `SkFilterMode`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ImageFilter {
+  #[cfg(feature = "svg")]
+  Nearest,
+  Linear,
+}
+
+/// An image shader, `SkImageShader` under a `Pad` (clamp) or `Repeat` tile mode.
+pub(crate) struct ImageShader<'a> {
+  pixels: &'a [[u8; 4]],
+  width: u32,
+  height: u32,
+  /// Maps a device pixel center onto the image's pixel grid.
+  device_to_image: Affine,
+  spread: SpreadMethod,
+  filter: ImageFilter,
+  /// The paint alpha the samples scale by, `scale_1_float`.
+  opacity: f32,
+}
+
+impl<'a> ImageShader<'a> {
+  /// `image` drawn under `transform` from image pixels to device pixels at `opacity`. `None` for a
+  /// transform that does not invert.
+  pub(crate) fn new(
+    image: PixmapRef<'a>,
+    transform: Affine,
+    spread: SpreadMethod,
+    filter: ImageFilter,
+    opacity: f32,
+  ) -> Option<Self> {
+    Some(Self {
+      pixels: image.pixels(),
+      width: image.width(),
+      height: image.height(),
+      device_to_image: transform.skia_invert()?,
+      spread,
+      filter,
+      opacity,
+    })
+  }
+
+  pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
+    let alpha = unorm_to_byte(self.opacity);
+    let scaled = |pixel| scale_premultiplied_pixel(pixel, alpha);
+
+    match self.filter {
+      #[cfg(feature = "svg")]
+      ImageFilter::Nearest => self.sample_row(x, y, out, |u, v| scaled(self.nearest(u, v))),
+      ImageFilter::Linear => match self.spread {
+        SpreadMethod::Repeat => {
+          self.sample_row(x, y, out, |u, v| scaled(self.bilinear(u - 0.5, v - 0.5)))
+        }
+        SpreadMethod::Pad | SpreadMethod::Reflect => {
+          self.sample_row(x, y, out, |u, v| scaled(self.bilinear_clamped(u, v)))
+        }
+      },
+    }
+  }
+
+  /// [`Self::shade_row`] as the `highp` stages carry the samples to the blend, unrounded and
+  /// clamped by `clamp_01`.
+  pub(crate) fn shade_row_highp(&self, x: i32, y: i32, out: &mut [[f32; 4]]) {
+    let scaled = |pixel: [f32; 4]| clamp_01(pixel.map(|channel| channel * self.opacity));
+
+    match self.filter {
+      #[cfg(feature = "svg")]
+      ImageFilter::Nearest => {
+        self.sample_row(x, y, out, |u, v| scaled(unit_pixel(self.nearest(u, v))))
+      }
+      ImageFilter::Linear => self.sample_row(x, y, out, |u, v| {
+        scaled(self.bilinear_highp(u - 0.5, v - 0.5))
+      }),
+    }
+  }
+
+  /// `sample` at each pixel center of the row from `(x, y)`, mapped onto the image.
+  #[inline(always)]
+  fn sample_row<P>(&self, x: i32, y: i32, out: &mut [P], sample: impl Fn(f32, f32) -> P) {
+    for (offset, pixel) in out.iter_mut().enumerate() {
+      let (u, v) = map_point(
+        &self.device_to_image,
+        x as f32 + offset as f32 + 0.5,
+        y as f32 + 0.5,
+      );
+
+      *pixel = sample(u, v);
+    }
+  }
+
+  /// `bilerp_clamp_8888`, which Skia's lowp pipeline runs for a clamped image: the four texels
+  /// around the sample point `(u, v)`.
+  fn bilinear_clamped(&self, u: f32, v: f32) -> [u8; 4] {
+    bilerp_clamp(u, v, self.width, self.height, |x, y| {
+      self.pixels[y * self.width as usize + x]
+    })
+  }
+
+  /// The highp `bilinear` sampler Skia runs for a repeated image: the four texels around `(u, v)`
+  /// weighted by distance, in floats.
+  fn bilinear(&self, u: f32, v: f32) -> [u8; 4] {
+    let corners = self.bilinear_corners(u, v);
+
+    std::array::from_fn(|channel| {
+      let value: f32 = corners
+        .iter()
+        .map(|(texel, weight)| f32::from(texel[channel]) * weight)
+        .sum();
+
+      (value + 0.5) as u8
+    })
+  }
+
+  /// `highp`'s `bilerp_clamp_8888`: [`Self::bilinear`] summed in fractions of 1, unrounded.
+  fn bilinear_highp(&self, u: f32, v: f32) -> [f32; 4] {
+    let corners = self.bilinear_corners(u, v);
+
+    std::array::from_fn(|channel| {
+      corners.iter().fold(0.0, |sum, (texel, weight)| {
+        sum + weight * unit_pixel(*texel)[channel]
+      })
+    })
+  }
+
+  /// The four texels around `(u, v)` with their weights by distance.
+  fn bilinear_corners(&self, u: f32, v: f32) -> [([u8; 4], f32); 4] {
+    let origin = Point::new(u.floor(), v.floor());
+    let fraction = Point::new(u - origin.x, v - origin.y);
+    let left = self.column(origin.x);
+    let right = self.column(origin.x + 1.0);
+    let top = self.row_start(origin.y);
+    let bottom = self.row_start(origin.y + 1.0);
+
+    [
+      (
+        self.pixels[top + left],
+        (1.0 - fraction.x) * (1.0 - fraction.y),
+      ),
+      (self.pixels[top + right], fraction.x * (1.0 - fraction.y)),
+      (self.pixels[bottom + left], (1.0 - fraction.x) * fraction.y),
+      (self.pixels[bottom + right], fraction.x * fraction.y),
+    ]
+  }
+
+  /// The column of the pixel grid at `x`, tiled as `spread` has it.
+  fn column(&self, x: f32) -> usize {
+    self.tile(x, self.width).clamp(0.0, self.width as f32 - 1.0) as usize
+  }
+
+  /// The index of the first texel of the pixel grid's row at `y`, tiled as `spread` has it.
+  fn row_start(&self, y: f32) -> usize {
+    self
+      .tile(y, self.height)
+      .clamp(0.0, self.height as f32 - 1.0) as usize
+      * self.width as usize
+  }
+
+  /// `gather_8888` under `roundDownAtInteger`, which `SkImageShader` sets for nearest sampling:
+  /// `ix_and_ptr` clamps into `(0, size)` and steps one ulp down, so an integer picks the texel
+  /// before it.
+  #[cfg(feature = "svg")]
+  fn nearest(&self, u: f32, v: f32) -> [u8; 4] {
+    let index = |coordinate: f32, size: u32| {
+      let limit = f32::from_bits((size as f32).to_bits() - 1);
+      let clamped = self
+        .tile(coordinate, size)
+        .max(f32::MIN_POSITIVE)
+        .min(limit);
+
+      f32::from_bits(clamped.to_bits() - 1) as usize
+    };
+
+    self.pixels[index(v, self.height) * self.width as usize + index(u, self.width)]
+  }
+
+  /// `coordinate` tiled across `size` texels as `spread` has it.
+  fn tile(&self, coordinate: f32, size: u32) -> f32 {
+    match self.spread {
+      SpreadMethod::Repeat => coordinate - (coordinate / size as f32).floor() * size as f32,
+      SpreadMethod::Pad | SpreadMethod::Reflect => coordinate,
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use crate::pixmap::Pixmap;
+  use takumi_core::geometry::Size;
+
+  use takumi_core::paint::SpreadMethod;
+
+  use super::{
+    BilinearAxis, BilinearColumns, ImageFilter, ImageShader, PixmapRef, ScaledColumns, ScaledRows,
+    interpolate, interpolate_bilinear,
+  };
+  use crate::style::{Affine, ImageScalingAlgorithm};
+
+  #[test]
+  fn a_filled_row_mixes_each_column_alone() {
+    let pixmap = noisy_pixmap();
+    // Rows that repeat, step within one source row, skip rows, go back, and reach the last row,
+    // where both taps read the same source row.
+    let sample_ys = [
+      0.0, 0.2, 0.7, 0.9, 1.6, 5.3, 5.4, 2.1, 30.5, 60.2, 61.0, 60.9, 13.37,
+    ];
+
+    for (case, width) in [1, 7, 8, 9, 23, 97].into_iter().enumerate() {
+      let step = 97.0 / width as f32 * 0.83;
+      let columns: Vec<BilinearAxis> = (0..width)
+        .map(|index| BilinearAxis::new(index as f32 * step + 0.1 * case as f32, 97))
+        .collect();
+      let filler = BilinearColumns::new(columns.clone());
+
+      for sample_y in sample_ys {
+        let row = BilinearAxis::new(sample_y + case as f32 * 0.3, 61);
+        let mut filled = vec![[0; 4]; width];
+
+        filler.fill(pixmap.as_ref(), row, &mut filled);
+        for (column, filled) in columns.iter().zip(&filled) {
+          assert_eq!(
+            *filled,
+            column.mix(row.rows(pixmap.as_ref())),
+            "width {width} at y {sample_y}"
+          );
+        }
+      }
+    }
+  }
+
+  /// A 97x61 pixmap of legal premultiplied noise.
+  fn noisy_pixmap() -> Pixmap {
+    let mut pixmap = Pixmap::new(Size::new(97, 61)).unwrap();
+
+    for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
+      let byte = |shift: u32| ((index as u32).wrapping_mul(2_654_435_761) >> shift) as u8;
+      let alpha = byte(24);
+
+      *pixel = [
+        byte(3) % (alpha.saturating_add(1)),
+        byte(9) % (alpha.saturating_add(1)),
+        byte(15) % (alpha.saturating_add(1)),
+        alpha,
+      ];
+    }
+    pixmap
+  }
+
+  #[test]
+  fn shifted_rows_match_the_per_pixel_sampler() {
+    let pixmap = noisy_pixmap();
+    let source = pixmap.as_ref().into();
+    let width = 25;
+
+    // Row offsets off the pixel centre and rows past either edge still read through bilinear taps.
+    for (shift_x, shift_y, row_offset) in [
+      (7.0, 3.0, 0.5),
+      (7.0, 3.0, 0.75),
+      (0.0, -2.0, 0.5),
+      (72.0, 50.0, 0.5),
+    ] {
+      let transform = Affine::translation(shift_x, shift_y);
+      let rows =
+        ScaledRows::new(source, transform, ImageScalingAlgorithm::Auto, 0.5, width).unwrap();
+      let mut row = vec![[0; 4]; width];
+
+      assert!(matches!(rows.columns, ScaledColumns::Shift { .. }));
+      for y in 0..20 {
+        let y = y as f32 + row_offset;
+        let (mut sample_x, sample_y) = transform.transform_point(0.5, y);
+
+        rows.fill(y, &mut row);
+        for &pixel in &row {
+          let expected =
+            interpolate(source, ImageScalingAlgorithm::Auto, sample_x, sample_y).unwrap_or([0; 4]);
+
+          assert_eq!(pixel, expected, "shift {shift_x},{shift_y} at row {y}");
+          sample_x += 1.0;
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn scaled_rows_match_the_per_pixel_sampler() {
+    let pixmap = noisy_pixmap();
+
+    for (scale_x, scale_y) in [(3.1, 2.4), (2.7, 0.6), (0.8, 1.9)] {
+      let transform = Affine::translation(1.25, -0.5) * Affine::scale(scale_x, scale_y);
+      let width = 25;
+      let source = pixmap.as_ref().into();
+      let rows =
+        ScaledRows::new(source, transform, ImageScalingAlgorithm::Auto, 0.5, width).unwrap();
+      let mut row = vec![[0; 4]; width];
+
+      for y in 0..20 {
+        let (mut sample_x, sample_y) = transform.transform_point(0.5, y as f32 + 0.5);
+
+        rows.fill(y as f32 + 0.5, &mut row);
+        for &pixel in &row {
+          let expected =
+            interpolate(source, ImageScalingAlgorithm::Auto, sample_x, sample_y).unwrap_or([0; 4]);
+
+          assert_eq!(pixel, expected, "scale {scale_x}x{scale_y} row {y}");
+          sample_x += transform.a;
+        }
+      }
+    }
+  }
+
+  /// Sampling takes pixel-centre coordinates: a draw that lands whole-pixel
+  /// must read a texel exactly, not blend two of them.
+  #[test]
+  fn sampling_a_pixel_centre_reads_that_pixel() -> Result<(), &'static str> {
+    let mut pixmap = Pixmap::new(Size::new(2, 1)).ok_or("failed to create pixmap")?;
+    let pixels = pixmap.pixels_mut();
+    pixels[0] = [0, 0, 0, 255];
+    pixels[1] = [255, 255, 255, 255];
+
+    let centre = interpolate_bilinear(pixmap.as_ref().into(), 0.5, 0.5).ok_or("sampled")?;
+    assert_eq!(centre[0], 0, "a pixel centre reads the pixel itself");
+
+    let corner = interpolate_bilinear(pixmap.as_ref().into(), 0.0, 0.5).ok_or("sampled")?;
+    assert_eq!(corner[0], 0, "clamped at the left edge");
+
+    let between = interpolate_bilinear(pixmap.as_ref().into(), 1.0, 0.5).ok_or("sampled")?;
+    assert_eq!(
+      between,
+      [128, 128, 128, 255],
+      "halfway between two pixels rounds as Skia's lowp lerps do"
+    );
+
+    Ok(())
+  }
+
+  /// Past the 16-bit range lowp quantizes into, a sample point reads the texels around it through
+  /// highp, where 16.16 fixed point would overflow.
+  #[test]
+  fn a_sample_past_the_lowp_range_reads_its_own_texels() -> Result<(), &'static str> {
+    let width = 40_001;
+    let mut pixmap = Pixmap::new(Size::new(width, 1)).ok_or("failed to create pixmap")?;
+
+    pixmap.pixels_mut()[width as usize - 1] = [255; 4];
+    pixmap.pixels_mut()[0] = [0, 0, 255, 255];
+
+    let last = interpolate_bilinear(pixmap.as_ref().into(), 40_000.5, 0.5).ok_or("sampled")?;
+    let first = interpolate_bilinear(pixmap.as_ref().into(), -40_000.0, 0.5).ok_or("sampled")?;
+
+    assert_eq!(last, [255; 4]);
+    assert_eq!(first, [0, 0, 255, 255]);
+    Ok(())
+  }
+
+  /// A sample point on a texel centre reads that texel exactly, on every channel value.
+  #[test]
+  fn a_sample_on_a_texel_centre_reads_the_texel() {
+    let column = BilinearAxis::new(3.5, 8);
+    let row = BilinearAxis::new(0.5, 1);
+
+    assert!(column.on_texel());
+    for value in 0..=u8::MAX {
+      let texel = [value, value / 2, value / 3, value];
+
+      assert_eq!(
+        column.mix_taps(row, [texel, [255; 4], texel, [255; 4]]),
+        texel
+      );
+    }
+  }
+
+  #[cfg(feature = "svg")]
+  #[test]
+  fn nearest_sampling_on_a_texel_edge_takes_the_texel_before_it() {
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let pixels = [red, blue, red, blue];
+    let Some(image) = PixmapRef::from_bytes(pixels.as_flattened(), Size::new(4, 1)) else {
+      unreachable!("four pixels make a 4 by 1 image");
+    };
+    let Some(shader) = ImageShader::new(
+      image,
+      Affine::scale(0.5, 1.0),
+      SpreadMethod::Pad,
+      ImageFilter::Nearest,
+      1.0,
+    ) else {
+      unreachable!("a half scale inverts");
+    };
+    let mut row = [[0; 4]; 2];
+
+    shader.shade_row(0, 0, &mut row);
+
+    assert_eq!(row, [red, red]);
+  }
+}

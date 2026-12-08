@@ -10,7 +10,7 @@ use super::{
   SamplingOptions, composite,
   composite::PixelSampler,
   mask::{MaskRow, render_cached_mask},
-  paint_source::{RowSource, ScaledRows},
+  paint_source::RowSource,
 };
 use crate::{
   Placement,
@@ -18,6 +18,7 @@ use crate::{
   resources::image_buffer::{
     composite_premultiplied_over_row, premultiplied_or_transparent, premultiply_pixel,
   },
+  sampler::ScaledRows,
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 

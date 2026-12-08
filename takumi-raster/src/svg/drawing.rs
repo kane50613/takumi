@@ -22,7 +22,8 @@ use crate::{
   canvas::{HighpBlend, MaskView, RowBlend, composite_layer},
   coverage,
   gradient::{Gradient, GradientShape, GradientStop, Interpolation},
-  shader::{ImageFilter, ImageShader, ShadedPixel, Shader},
+  sampler::{ImageFilter, ImageShader},
+  shader::{ShadedPixel, Shader},
 };
 use takumi_core::{
   geometry::PathCommand,

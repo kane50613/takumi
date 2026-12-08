@@ -18,7 +18,8 @@ use crate::{
     glyph::{ResolvedBitmapGlyph, ResolvedColorLayer, ResolvedGlyph, ResolvedOutlineGlyph},
     glyph_cache::GlyphCache,
   },
-  shader::{ImageFilter, ImageShader, Shader},
+  sampler::{ImageFilter, ImageShader},
+  shader::Shader,
   style::{Affine, BlendMode, Color, FillRule, PaintPhase, math::mul_div_255},
 };
 
