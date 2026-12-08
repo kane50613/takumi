@@ -73,12 +73,11 @@ fn sweep_columns(
       }
     };
 
-    let mut phase = 0usize;
     for padded_row in 0..padded {
       let (before, rest) = prefix.split_at_mut(padded_row * strip_bytes);
       let target = &mut rest[..bytes];
 
-      if phase == 0 {
+      if padded_row % window == 0 {
         target.copy_from_slice(row(padded_row));
       } else {
         pick_into(
@@ -87,26 +86,16 @@ fn sweep_columns(
           row(padded_row),
         );
       }
-      phase += 1;
-      if phase == window {
-        phase = 0;
-      }
     }
 
-    let mut rev_phase = (padded - 1) % window;
     for padded_row in (0..padded).rev() {
       let (head, after) = suffix.split_at_mut((padded_row + 1) * strip_bytes);
       let target = &mut head[padded_row * strip_bytes..][..bytes];
 
-      if rev_phase == window - 1 || padded_row == padded - 1 {
+      if padded_row % window == window - 1 || padded_row == padded - 1 {
         target.copy_from_slice(row(padded_row));
       } else {
         pick_into(target, &after[..bytes], row(padded_row));
-      }
-      if rev_phase == 0 {
-        rev_phase = window - 1;
-      } else {
-        rev_phase -= 1;
       }
     }
 
