@@ -528,6 +528,27 @@ mod tests {
     }
   }
 
+  /// Blink's `InterpolateColors` leaves gray's hue missing below `kAchromaticChromaThresholdLch`, so
+  /// a hint toward gray keeps the red's hue, as Chrome paints it.
+  #[test]
+  fn a_hint_toward_gray_keeps_the_other_hue() {
+    let css = tile_pixels(&tile(
+      "linear-gradient(to right in lch, rgb(200 30 60), 30%, gray)",
+      Size::new(256, 1),
+      true,
+    ));
+
+    for (x, chrome) in [
+      (20, [188, 65, 73, 255]),
+      (40, [180, 79, 81, 255]),
+      (60, [175, 87, 88, 255]),
+      (100, [164, 99, 98, 255]),
+      (150, [153, 111, 109, 255]),
+    ] {
+      assert_eq!(css[x], chrome, "{x}");
+    }
+  }
+
   /// The constant-axis rows, filled once and copied, against shading every pixel.
   #[test]
   fn repeated_rows_match_a_full_shade() {

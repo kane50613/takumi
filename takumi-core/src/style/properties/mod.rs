@@ -14,6 +14,7 @@ mod box_shadow;
 mod breaks;
 mod clip_path;
 mod color;
+mod color_mix;
 mod color_scheme;
 pub(crate) mod conic_gradient;
 mod contain;

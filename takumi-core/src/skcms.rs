@@ -79,7 +79,7 @@ impl TransferFunction {
   }
 
   /// `skcms_TransferFunction_eval` of an sRGB-like curve, with skcms' approximate `powf_`.
-  fn eval(&self, x: f32) -> f32 {
+  pub fn eval(&self, x: f32) -> f32 {
     let sign = if x < 0.0 { -1.0 } else { 1.0 };
     let x = x * sign;
 
@@ -153,6 +153,82 @@ impl TransferFunction {
     }
 
     inverse.is_srgbish().then_some(inverse)
+  }
+
+  /// Chromium's `skcms::TransferFunction_eval` from `skia/ext/skcms_ext.cc`, which raises with the
+  /// exact `powf`.
+  pub fn eval_exact(&self, x: f32) -> f32 {
+    let sign = if x < 0.0 { -1.0 } else { 1.0 };
+    let x = x.abs();
+
+    if x <= self.d {
+      return sign * (self.c * x + self.f);
+    }
+
+    let base = (self.a * x + self.b).max(0.0);
+
+    if self.g == 1.0 {
+      return sign * (base + self.e);
+    }
+
+    sign * (base.powf(self.g) + self.e)
+  }
+
+  /// Chromium's `skcms::TransferFunction_invert` from `skia/ext/skcms_ext.cc`, which raises with the
+  /// exact `powf` and checks no curve type.
+  pub fn invert_exact(&self) -> Option<Self> {
+    let d_l = self.c * self.d + self.f;
+    let d_r = (self.a * self.d + self.b).powf(self.g) + self.e;
+
+    if (d_l - d_r).abs() > 1.0 / 512.0 {
+      return None;
+    }
+
+    let mut inverse = Self {
+      g: 0.0,
+      a: 0.0,
+      b: 0.0,
+      c: 0.0,
+      d: d_l,
+      e: 0.0,
+      f: 0.0,
+    };
+
+    if inverse.d > 0.0 {
+      inverse.c = 1.0 / self.c;
+      inverse.f = -self.f / self.c;
+    }
+
+    let k = self.a.powf(-self.g);
+
+    inverse.g = 1.0 / self.g;
+    inverse.a = k;
+    inverse.b = -k * self.e;
+    inverse.e = -self.b / self.a;
+
+    if inverse.a < 0.0 {
+      return None;
+    }
+    if inverse.a * inverse.d + inverse.b < 0.0 {
+      inverse.b = -inverse.a * inverse.d;
+    }
+
+    let s = self.eval_exact(1.0);
+
+    if !s.is_finite() {
+      return None;
+    }
+
+    let sign = if s < 0.0 { -1.0 } else { 1.0 };
+    let s = s * sign;
+
+    if s < inverse.d {
+      inverse.f = 1.0 - sign * inverse.c * s;
+    } else {
+      inverse.e = 1.0 - sign * (inverse.a * s + inverse.b).powf(inverse.g);
+    }
+
+    Some(inverse)
   }
 }
 
@@ -248,7 +324,7 @@ impl Matrix3x3 {
 
   /// `skcms_AdaptToXYZD50`: the Bradford adaptation from the white point at chromaticity `white` to
   /// D50.
-  fn adapt_to_xyz_d50(white: [f32; 2]) -> Option<Self> {
+  pub fn adapt_to_xyz_d50(white: [f32; 2]) -> Option<Self> {
     const XYZ_TO_LMS: Matrix3x3 = Matrix3x3([
       [0.8951, 0.2664, -0.1614],
       [-0.7502, 1.7135, 0.0367],
@@ -334,7 +410,7 @@ impl Matrix3x3 {
   }
 
   /// skcms' `mv_mul`: `self` applied to the column `vector`.
-  fn apply(&self, vector: [f32; 3]) -> [f32; 3] {
+  pub fn apply(&self, vector: [f32; 3]) -> [f32; 3] {
     self
       .0
       .map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])

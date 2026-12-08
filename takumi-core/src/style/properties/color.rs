@@ -12,7 +12,10 @@ use cssparser::{
   match_ignore_ascii_case,
 };
 
-use super::gradient_utils::interpolate_rgba_premultiplied;
+use super::{
+  color_mix::{MixSpace, interpolate_colors},
+  gradient_utils::interpolate_rgba_premultiplied,
+};
 
 use crate::{
   resources::image_buffer::{demultiplied, premultiply_pixel},
@@ -95,24 +98,20 @@ impl ColorInterpolationMethod {
   }
 
   /// Blink's `Color::InterpolateColors`: `from` mixed toward `to` by `weight` in this space,
-  /// premultiplied.
-  ///
-  /// Approximate: the `color` crate decides which hues are powerless, where Blink takes a chroma of
-  /// `kAchromaticChromaThreshold` or less.
+  /// premultiplied, sRGB in the legacy form when the author wrote no method.
   pub(crate) fn mix(
     self,
     from: AlphaColor<Srgb>,
     to: AlphaColor<Srgb>,
     weight: f32,
   ) -> AlphaColor<Srgb> {
-    DynamicColor::from_alpha_color(from)
-      .interpolate(
-        DynamicColor::from_alpha_color(to),
-        self.color_space,
-        self.hue_direction,
-      )
-      .eval(weight)
-      .to_alpha_color()
+    interpolate_colors(
+      MixSpace::new(self.color_space, !self.specified),
+      self.hue_direction,
+      from,
+      to,
+      weight,
+    )
   }
 }
 
