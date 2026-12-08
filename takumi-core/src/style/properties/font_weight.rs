@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, Color, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, lerp,
-  parse_calc_number_expression,
+  AbsoluteColor, Animatable, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
+  lerp, parse_calc_number_expression,
   tw::{Namespace, TailwindPropertyParser},
   unexpected_token,
 };
@@ -60,7 +60,7 @@ impl Animatable for FontWeight {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     *self = FontWeight::from(lerp(from.value(), to.value(), progress));
   }

@@ -40,7 +40,7 @@ impl_css_enum!(
 );
 
 /// Defines the vertical alignment of an inline-level box.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum VerticalAlign {
   /// A keyword-based alignment mode.

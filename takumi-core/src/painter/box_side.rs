@@ -7,7 +7,7 @@ use super::{FillShape, PaintDevice, border::StyledLine};
 use crate::{
   geometry::{Point, Size},
   layout::border::BorderSide,
-  style::{Affine, BorderStyle, Color},
+  style::{AbsoluteColor, Affine, BorderStyle},
 };
 
 /// The rectangle one straight side fills, with the widths of the sides it mitres into.
@@ -46,7 +46,7 @@ impl BoxSideRect {
   /// Paints the side in `style`, mitred into sides `adjacent` wide.
   pub(super) fn paint(
     self,
-    color: Color,
+    color: AbsoluteColor,
     style: BorderStyle,
     adjacent: [i32; 2],
     at: Affine,
@@ -86,7 +86,7 @@ impl BoxSideRect {
   /// Blink's `DrawDashedOrDottedBoxSide`: the line through the middle of the rectangle.
   fn paint_pattern(
     self,
-    color: Color,
+    color: AbsoluteColor,
     style: BorderStyle,
     thickness: i32,
     at: Affine,
@@ -116,13 +116,13 @@ impl BoxSideRect {
       ),
     };
 
-    StyledLine::box_side(start, end, thickness as f32, style, color).paint(at, device);
+    StyledLine::box_side(start, end, thickness as f32, style, color.to_rgba8()).paint(at, device);
   }
 
   /// Blink's `DrawSolidBoxSide`.
   fn paint_solid(
     self,
-    color: Color,
+    color: AbsoluteColor,
     [first, second]: [i32; 2],
     at: Affine,
     device: &mut dyn PaintDevice,
@@ -141,7 +141,7 @@ impl BoxSideRect {
           width: x2 - x1,
           height: y2 - y1,
         }),
-        color,
+        color.to_rgba8(),
         at * Affine::translation(x1, y1),
       );
       return;
@@ -177,13 +177,13 @@ impl BoxSideRect {
       ],
     };
 
-    device.fill_shape(&FillShape::polygons([quad]), color, at);
+    device.fill_shape(&FillShape::polygons([quad]), color.to_rgba8(), at);
   }
 
   /// Blink's `DrawDoubleBoxSide`: two solid thirds, each mitred a third of the way in.
   fn paint_double(
     self,
-    color: Color,
+    color: AbsoluteColor,
     thickness: i32,
     [first, second]: [i32; 2],
     at: Affine,
@@ -249,7 +249,7 @@ impl BoxSideRect {
   /// Blink's `DrawRidgeOrGrooveBoxSide`: an `inset` half and an `outset` half.
   fn paint_ridge_or_groove(
     self,
-    color: Color,
+    color: AbsoluteColor,
     style: BorderStyle,
     [first, second]: [i32; 2],
     at: Affine,

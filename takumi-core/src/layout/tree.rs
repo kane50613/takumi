@@ -58,12 +58,12 @@ use crate::{
   resources::font::PrimaryFontMetrics,
   sort_key::{sort_by, sort_by_key},
   style::{
-    Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin, CascadeSource,
-    Color, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem, ContentValue,
-    Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length, LineHeight,
-    LonghandId, MatchedStyleKey, Position, PropertyMask, Registrations, SizingContext,
-    Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet, UnicodeBidi,
-    WhiteSpaceCollapse, page_rule::PageContext,
+    AbsoluteColor, Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin,
+    CascadeSource, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem,
+    ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
+    LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position, PropertyMask, Registrations,
+    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
+    UnicodeBidi, WhiteSpaceCollapse, page_rule::PageContext,
   },
   viewport::{ColorScheme, Viewport},
 };
@@ -1887,7 +1887,7 @@ impl RenderNode {
   }
 
   /// A box with no layout override.
-  pub(super) fn new(
+  pub(crate) fn new(
     context: RenderContext,
     origin: NodeOrigin,
     node: Option<Node>,
@@ -2807,10 +2807,10 @@ impl RenderNode {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.padding_top,
-      right: style.box_data.padding_right,
-      bottom: style.box_data.padding_bottom,
-      left: style.box_data.padding_left,
+      top: style.box_data.padding_top.clone(),
+      right: style.box_data.padding_right.clone(),
+      bottom: style.box_data.padding_bottom.clone(),
+      left: style.box_data.padding_left.clone(),
     }
     // Blink's `MinimumValueForLength`.
     .map(|length| {
@@ -2863,10 +2863,10 @@ impl RenderNode {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.border_top_width,
-      right: style.box_data.border_right_width,
-      bottom: style.box_data.border_bottom_width,
-      left: style.box_data.border_left_width,
+      top: style.box_data.border_top_width.clone(),
+      right: style.box_data.border_right_width.clone(),
+      bottom: style.box_data.border_bottom_width.clone(),
+      left: style.box_data.border_left_width.clone(),
     }
     .map(|width| width.to_used_px(&self.context.sizing))
   }
@@ -2876,10 +2876,10 @@ impl RenderNode {
     let style = &self.context.style;
 
     Rect {
-      top: style.box_data.margin_top,
-      right: style.box_data.margin_right,
-      bottom: style.box_data.margin_bottom,
-      left: style.box_data.margin_left,
+      top: style.box_data.margin_top.clone(),
+      right: style.box_data.margin_right.clone(),
+      bottom: style.box_data.margin_bottom.clone(),
+      left: style.box_data.margin_left.clone(),
     }
     .map(|length| length.to_px(&self.context.sizing, 0.0))
   }
@@ -3474,7 +3474,7 @@ impl RenderContext {
   pub(super) fn resolve_pseudo_style(
     &self,
     pseudo_matched: &MatchedDeclarationsView<'_>,
-  ) -> (ComputedStyle, SizingContext, Color) {
+  ) -> (ComputedStyle, SizingContext, AbsoluteColor) {
     self.resolve_uncached_child_style(NodeStyleLayers::default(), pseudo_matched, false)
   }
 
@@ -3485,7 +3485,7 @@ impl RenderContext {
     node: &mut Node,
     source_order: usize,
     matched_declarations: &[NodeMatchedDeclarations<'_>],
-  ) -> (Rc<ComputedStyle>, SizingContext, Color) {
+  ) -> (Rc<ComputedStyle>, SizingContext, AbsoluteColor) {
     let default_matched = MatchedDeclarationsView::default();
     let matched = matched_declarations
       .get(source_order)
@@ -3552,7 +3552,7 @@ impl RenderContext {
     layers: NodeStyleLayers,
     matched: &MatchedDeclarationsView<'_>,
     is_document_root: bool,
-  ) -> (ComputedStyle, SizingContext, Color) {
+  ) -> (ComputedStyle, SizingContext, AbsoluteColor) {
     let lang = layers.lang.clone();
     // What reads the container through the parent's sizing while the child resolves is the
     // child's read.
@@ -3561,19 +3561,25 @@ impl RenderContext {
     let (declarations, sources) = self.cascade(layers, matched);
     let inherited_parent = self.inherited_style();
     let animating = declarations.may_animate().then(|| declarations.clone());
-    let base = declarations.inherit_element(
+    let mut base = declarations.inherit_element(
       &inherited_parent,
       lang.as_ref(),
       is_document_root,
       &sources,
       None,
     );
-    let mut style = match animating.zip(ElementAnimations::new(
-      &base,
-      self.stylesheet(),
-      self.time_ms(),
-      self.sizing.viewport,
-    )) {
+    let animations = animating.and_then(|declarations| {
+      let base_sizing = self.child_sizing(&base, &self.sizing, is_document_root);
+      // Blink computes an animation's times against the element's base style, and the animated
+      // style keeps them, whatever font size it animates to.
+      let times = base.misc1_data_mut();
+
+      times.animation_duration.make_computed(&base_sizing);
+      times.animation_delay.make_computed(&base_sizing);
+      ElementAnimations::new(&base, self.stylesheet(), self.time_ms(), &base_sizing)
+        .map(|animations| (declarations, animations))
+    });
+    let mut style = match animations {
       Some((declarations, animations)) => self.animated_style(
         declarations,
         &sources,
@@ -3588,7 +3594,7 @@ impl RenderContext {
 
     // `sizing` makes the element's own line height the `lh` basis, against which its specified
     // line height would resolve again.
-    if let LineHeight::Length(length) = style.inherited_data.line_height
+    if let LineHeight::Length(length) = &style.inherited_data.line_height
       && !matches!(length, Length::Px(_))
     {
       style.inherited_data_mut().line_height =
@@ -3741,7 +3747,7 @@ impl RenderContext {
   }
 
   /// The `currentColor` of a child with `style` resolving against `sizing`.
-  fn child_current_color(&self, style: &ComputedStyle, sizing: &SizingContext) -> Color {
+  fn child_current_color(&self, style: &ComputedStyle, sizing: &SizingContext) -> AbsoluteColor {
     style
       .inherited_data
       .color
@@ -4182,9 +4188,18 @@ mod tests {
       child.context.style.custom_properties.get("--g"),
       Some("10px")
     );
-    assert_eq!(margin(child.context.style.box_data.margin_top), 10.0);
-    assert_eq!(margin(child.context.style.box_data.margin_bottom), 3.0);
-    assert_eq!(margin(child.context.style.box_data.margin_left), 20.0);
+    assert_eq!(
+      margin(child.context.style.box_data.margin_top.clone()),
+      10.0
+    );
+    assert_eq!(
+      margin(child.context.style.box_data.margin_bottom.clone()),
+      3.0
+    );
+    assert_eq!(
+      margin(child.context.style.box_data.margin_left.clone()),
+      20.0
+    );
   }
 
   #[test]
@@ -4611,7 +4626,7 @@ mod tests {
     );
     assert_eq!(
       resolved.custom_properties.get("--bg"),
-      Some("url(hero.png)")
+      Some("url(\"hero.png\")")
     );
   }
 

@@ -224,6 +224,16 @@ pub(crate) enum DetectedImageFormat {
 }
 
 impl DetectedImageFormat {
+  /// The format's MIME type.
+  pub(crate) fn mime(self) -> &'static str {
+    match self {
+      Self::Png => "image/png",
+      Self::Jpeg => "image/jpeg",
+      Self::Gif => "image/gif",
+      Self::WebP => "image/webp",
+    }
+  }
+
   fn name(self) -> &'static str {
     match self {
       Self::Png => "PNG",

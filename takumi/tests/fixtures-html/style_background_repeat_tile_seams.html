@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>style_background_repeat_tile_seams</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .tiles {
+        position: absolute;
+        width: 160px;
+        height: 100px;
+        transform-origin: 0 0;
+        background-image: linear-gradient(rgb(0, 51, 102), rgb(0, 51, 102));
+        background-size: 10px 10px;
+      }
+      .layers {
+        position: absolute;
+        width: 160px;
+        height: 100px;
+        border: 10px solid transparent;
+        border-radius: 30px;
+        background-clip: padding-box;
+        background-image:
+          linear-gradient(rgba(255, 0, 0, 0.5), rgba(255, 0, 0, 0.5)),
+          linear-gradient(rgba(0, 0, 255, 0.5), rgba(0, 0, 255, 0.5));
+      }
+    </style>
+  </head>
+  <body style="width: 400px; height: 300px; background-color: white">
+    <div
+      class="tiles"
+      style="left: 20px; top: 20px; border-radius: 20px; transform: scale(1.05)"
+    ></div>
+    <div class="tiles" style="left: 220px; top: 20px; transform: scale(1.05)"></div>
+    <div
+      class="tiles"
+      style="left: 30px; top: 160px; border-radius: 20px; transform: rotate(10deg)"
+    ></div>
+    <div class="layers" style="left: 220px; top: 170px"></div>
+  </body>
+</html>

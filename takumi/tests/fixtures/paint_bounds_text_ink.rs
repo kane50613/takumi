@@ -15,7 +15,7 @@ fn italic_root(opacity: f32) -> Node {
       Style::default()
         .with(StyleDeclaration::font_size(Length::Px(140.0).into()))
         .with(StyleDeclaration::font_style(FontStyle::italic()))
-        .with(StyleDeclaration::color(ColorInput::Value(Color::black()))),
+        .with(StyleDeclaration::color(ColorInput::from(Color::black()))),
     ),
     opacity,
   )
@@ -29,7 +29,7 @@ fn descender_root(opacity: f32) -> Node {
         .with(StyleDeclaration::line_height(LineHeight::Length(
           Length::Em(0.8),
         )))
-        .with(StyleDeclaration::color(ColorInput::Value(Color::black()))),
+        .with(StyleDeclaration::color(ColorInput::from(Color::black()))),
     ),
     opacity,
   )
@@ -48,7 +48,7 @@ fn isolated_on_canvas(text: Node, opacity: f32) -> Node {
       .with(StyleDeclaration::align_items(AlignItems::FlexStart))
       .with(StyleDeclaration::width(Length::Px(CANVAS_WIDTH as f32)))
       .with(StyleDeclaration::height(Length::Px(CANVAS_HEIGHT as f32)))
-      .with(StyleDeclaration::background_color(ColorInput::Value(
+      .with(StyleDeclaration::background_color(ColorInput::from(
         Color::white(),
       ))),
   )
