@@ -991,6 +991,19 @@ mod tests {
     assert_eq!(positions.clip(1..=4, |line| line - 1).first(), 0);
   }
 
+  /// An inherited `[0, 2, 4]` merged with a local `a` at 1 sorts to Blink's `[0, 1, 2, 4]`. A
+  /// same-direction nested subgrid on lines 1 to 4 keeps them as its 0, 1, and 3, and resolves the
+  /// lowest, 0.
+  #[test]
+  fn a_nested_subgrid_clips_a_sorted_merge_to_its_lowest_line() {
+    let mut merged = LinePositions::default();
+
+    merged.push_run(0, 2, 3);
+    merged.merge_sorted(&[1].into_iter().collect());
+    assert_eq!(merged.first(), 0);
+    assert_eq!(merged.clip(1..=4, |line| line - 1).first(), 0);
+  }
+
   /// A reversed `[5, 2]` split at an auto repeater's insertion point 3, with one auto track, is
   /// Blink's `[6, 2]`, so its first line is 6, not 2.
   #[test]
