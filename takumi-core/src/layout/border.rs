@@ -2,7 +2,7 @@ use smallvec::SmallVec;
 
 use crate::{
   context::RenderContext,
-  geometry::{LAYOUT_UNIT_EPSILON, PathBuilder, PathCommand as Command, Point, Rect, Size},
+  geometry::{PathBuilder, PathCommand as Command, Point, Rect, Size},
   layout::{
     contoured_rect::{Corner, opposite_corners_factor},
     corner_shape::{CornerContour, KAPPA, corner_contour},
@@ -243,20 +243,6 @@ impl BorderProperties {
     let color = colors.next()?;
 
     colors.all(|other| other == color).then_some(color)
-  }
-
-  /// True if every side has equal nonzero width and the given style.
-  pub fn is_uniform_all_sides_style(&self, style: BorderStyle) -> bool {
-    let has_uniform_width = self.width.top > 0.0
-      && (self.width.top - self.width.right).abs() <= LAYOUT_UNIT_EPSILON
-      && (self.width.top - self.width.bottom).abs() <= LAYOUT_UNIT_EPSILON
-      && (self.width.top - self.width.left).abs() <= LAYOUT_UNIT_EPSILON;
-
-    has_uniform_width
-      && self.style.top == style
-      && self.style.right == style
-      && self.style.bottom == style
-      && self.style.left == style
   }
 
   /// Appends the outer and inner ring contours for the border at the origin.

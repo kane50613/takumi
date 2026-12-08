@@ -23,7 +23,7 @@ const MAX_TILE: u32 = 8192 - 1;
 
 /// The coverage of `path` over a `size` mask at the origin, filled by `fill_rule`.
 pub(crate) fn fill_path(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Vec<u8> {
-  tiled(path, size, |path, size| {
+  tiled(path, size, &|path, size| {
     let mask_bounds = IntBounds::of_size(size);
     let ir = round_out(path.bounds());
     let fits = |bounds: IntBounds| mask_bounds.contains(bounds);
@@ -54,7 +54,7 @@ pub(crate) fn fill_path(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Ve
 /// The coverage of `path` over a `size` mask at the origin without anti-aliasing, as
 /// `SkScan::FillPath` fills it.
 pub(crate) fn fill_path_aliased(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Vec<u8> {
-  tiled(path, size, |path, size| {
+  tiled(path, size, &|path, size| {
     let mut mask = vec![0; size.width as usize * size.height as usize];
 
     aliased::fill_path(path, fill_rule, IntBounds::of_size(size), &mut mask);
@@ -66,7 +66,7 @@ pub(crate) fn fill_path_aliased(path: &Path, fill_rule: FillRule, size: Size<u32
 /// The coverage `fill` gives `path` over a `size` mask, filled tile by tile, each at most
 /// [`MAX_TILE`] wide and tall with `path` translated to its origin, as `SkDrawTiler` draws into a
 /// large device. Approximate: Skia tiles the device from the draw's bounds, and this tiles the mask.
-fn tiled(path: &Path, size: Size<u32>, fill: impl Fn(&Path, Size<u32>) -> Vec<u8>) -> Vec<u8> {
+fn tiled(path: &Path, size: Size<u32>, fill: &dyn Fn(&Path, Size<u32>) -> Vec<u8>) -> Vec<u8> {
   if size.width <= MAX_TILE && size.height <= MAX_TILE {
     return fill(path, size);
   }

@@ -11,7 +11,7 @@ use takumi_core::{
   resources::glyph_cache::GlyphCache,
   scene::SceneBounds,
 };
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
   BorderProperties, Canvas, Placement, RenderContext, Result, Style, background_image_layers,
@@ -500,7 +500,7 @@ pub(crate) fn render_cached_mask(
 
   let Affine { a, b, c, d, x, y } = transform;
 
-  let mut hasher = Xxh3::new();
+  let mut hasher = Xxh3Default::new();
 
   hasher.update(b"filled-shape");
   hasher.update(&PathCommand::digest(paths).to_le_bytes());

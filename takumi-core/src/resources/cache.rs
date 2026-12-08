@@ -18,7 +18,7 @@ use quick_cache::{
   sync::{Cache as Store, DefaultLifecycle, GuardResult},
 };
 use typed_builder::TypedBuilder;
-use xxhash_rust::xxh3::{Xxh3, xxh3_64};
+use xxhash_rust::xxh3::{Xxh3Default, xxh3_64};
 
 #[cfg(feature = "font-face")]
 use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
@@ -181,7 +181,7 @@ impl Cache {
 
   /// The stylesheet `sources` parse to, parsed once across renders that send the same CSS.
   pub fn parse_stylesheet(&self, sources: Vec<String>) -> Arc<StyleSheet> {
-    let mut hasher = Xxh3::new();
+    let mut hasher = Xxh3Default::new();
 
     for source in &sources {
       hasher.update(source.as_bytes());
