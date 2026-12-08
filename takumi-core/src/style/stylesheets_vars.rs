@@ -507,9 +507,19 @@ pub(crate) fn resolve_declared_custom_properties(
       .is_some_and(|rule| rule.syntax != PropertySyntax::Universal)
   });
 
-  properties.enforce_syntax(declared, &parent.custom_properties);
+  // The first pass computed every value without `var()`, and a computed value need not parse
+  // again, so only one with `var()` or dropped in a cycle is enforced again.
+  let pending: Vec<String> = specified
+    .iter()
+    .filter(|(name, value)| {
+      cycle_names.contains(name) || value.as_deref().is_some_and(contains_var_references)
+    })
+    .map(|(name, _)| name.clone())
+    .collect();
+
+  properties.enforce_syntax(&pending, &parent.custom_properties);
   if registered_in_cycle {
-    let others: Vec<String> = specified
+    let mut others: Vec<String> = specified
       .into_iter()
       .filter(|(name, _)| !cycle_names.contains(name))
       .map(|(name, value)| {
@@ -529,6 +539,7 @@ pub(crate) fn resolve_declared_custom_properties(
     };
 
     set_resolved(properties, &others, resolved, &[]);
+    others.retain(|name| pending.contains(name));
     properties.enforce_syntax(&others, &parent.custom_properties);
   }
   font_cycles

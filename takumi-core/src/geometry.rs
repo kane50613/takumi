@@ -6,7 +6,7 @@ use std::{
 };
 
 use kurbo::PathSeg;
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
   layout_unit::LayoutUnit,
@@ -38,9 +38,12 @@ impl<T> Point<T> {
   /// A point with both coordinates `value`.
   pub(crate) fn all(value: T) -> Self
   where
-    T: Copy,
+    T: Clone,
   {
-    Self { x: value, y: value }
+    Self {
+      x: value.clone(),
+      y: value,
+    }
   }
 
   /// Maps both coordinates through `f`.
@@ -152,10 +155,10 @@ impl<T> Size<T> {
   /// A size with both dimensions `value`.
   pub(crate) fn all(value: T) -> Self
   where
-    T: Copy,
+    T: Clone,
   {
     Self {
-      width: value,
+      width: value.clone(),
       height: value,
     }
   }
@@ -245,12 +248,12 @@ impl<T> Rect<T> {
   /// A rect with all four edges `value`.
   pub(crate) fn all(value: T) -> Self
   where
-    T: Copy,
+    T: Clone,
   {
     Self {
-      left: value,
-      right: value,
-      top: value,
+      left: value.clone(),
+      right: value.clone(),
+      top: value.clone(),
       bottom: value,
     }
   }
@@ -262,6 +265,16 @@ impl<T> Rect<T> {
       right: f(self.right),
       top: f(self.top),
       bottom: f(self.bottom),
+    }
+  }
+
+  /// A rect of references to its edges.
+  pub(crate) fn as_ref(&self) -> Rect<&T> {
+    Rect {
+      left: &self.left,
+      right: &self.right,
+      top: &self.top,
+      bottom: &self.bottom,
     }
   }
 }
@@ -584,39 +597,25 @@ impl PathCommand {
 
   /// A digest of `paths`, which the same commands always give.
   pub fn digest(paths: &[Self]) -> u64 {
-    let mut h = Xxh3::new();
-    let point = |h: &mut Xxh3, p: &Point<f32>| {
-      h.update(&p.x.to_le_bytes());
-      h.update(&p.y.to_le_bytes());
-    };
+    let mut hasher = Xxh3Default::new();
 
-    for cmd in paths {
-      match cmd {
-        Self::MoveTo(p) => {
-          h.update(&[0u8]);
-          point(&mut h, p);
-        }
-        Self::LineTo(p) => {
-          h.update(&[1u8]);
-          point(&mut h, p);
-        }
-        Self::QuadTo(p1, p2) => {
-          h.update(&[2u8]);
-          point(&mut h, p1);
-          point(&mut h, p2);
-        }
-        Self::CubicTo(p1, p2, p3) => {
-          h.update(&[3u8]);
-          point(&mut h, p1);
-          point(&mut h, p2);
-          point(&mut h, p3);
-        }
-        Self::Close => {
-          h.update(&[4u8]);
-        }
-      }
+    for command in paths {
+      let verb: u8 = match command {
+        Self::MoveTo(_) => 0,
+        Self::LineTo(_) => 1,
+        Self::QuadTo(..) => 2,
+        Self::CubicTo(..) => 3,
+        Self::Close => 4,
+      };
+
+      hasher.update(&[verb]);
+      command.map_points(|point| {
+        hasher.update(&point.x.to_le_bytes());
+        hasher.update(&point.y.to_le_bytes());
+        point
+      });
     }
-    h.digest()
+    hasher.digest()
   }
 
   /// The command with its points mapped through `transform`.

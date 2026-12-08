@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>color_channel_math</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .swatches {
+        display: flex;
+        flex-wrap: wrap;
+        align-content: flex-start;
+        gap: 8px;
+        box-sizing: border-box;
+        padding: 8px;
+        width: 240px;
+        height: 200px;
+        background: white;
+      }
+      .swatches > div {
+        width: 32px;
+        height: 32px;
+      }
+    </style>
+  </head>
+  <body style="width: 240px; height: 200px">
+    <div class="swatches">
+      <div style="background: rgb(calc(255 / 3) calc(100% / 3 * 2) 40)"></div>
+      <div
+        style="background: rgb(from rgb(10 20 30) calc(r + g + b) calc(g * 1.5) calc(b * 7))"
+      ></div>
+      <div style="background: hsl(from red calc(h + 33.3) calc(s - 10) l)"></div>
+      <div style="background: oklch(from red calc(l * 0.9) c calc(h + 120))"></div>
+      <div style="background: lab(calc(50 + 0.123) calc(20 * 1.1) -30)"></div>
+      <div style="background: color(display-p3 calc(1 / 3) calc(2 / 3) 0.1)"></div>
+      <div style="background: hwb(calc(120deg + 0.5turn) calc(10% * 2) 30%)"></div>
+      <div style="background: lch(from blue l c calc(h + sin(30deg) * 10))"></div>
+      <div style="background: rgb(from red round(r / 3, 7) mod(r, 100) clamp(10, r, 20))"></div>
+      <div
+        style="background: color(from lab(50 30 -40) xyz-d65 calc(x * 1.1) calc(y + 0.01) z)"
+      ></div>
+      <div
+        style="background: rgb(from red calc(r - 0.5) calc(r * 0.5) 0 / calc(alpha * 0.4))"
+      ></div>
+      <div style="background: oklch(0.7 0.1 calc(infinity))"></div>
+      <div style="background: color-mix(in oklab, red calc(100% / 3), blue)"></div>
+      <div style="background: color-mix(in srgb, red calc(10% * 3.33), blue 20.7%)"></div>
+      <div style="background: color-mix(in srgb, red calc(150%), blue)"></div>
+      <div style="background: color-mix(in srgb, red calc(-10%), blue 30%)"></div>
+      <div style="background: rgb(min(50%, 60%) 0% 0% / 0.7)"></div>
+      <div style="background: oklab(calc(0.5 + 1 / 3) calc(-0.1 * 3) 0.05 / calc(1 / 3))"></div>
+      <div style="background: lab(from color(display-p3 0 1 0) calc(l / 3) calc(a * 0.7) b)"></div>
+      <div style="background: color(srgb calc(nan) calc(0.5 + 0.25) 0.5)"></div>
+    </div>
+  </body>
+</html>

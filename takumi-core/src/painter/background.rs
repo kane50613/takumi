@@ -10,7 +10,7 @@ use crate::{
     decoration::{ClipBox, ContourOrigin},
   },
   painter::{FillShape, SnappedBox},
-  style::{BackgroundClip, BorderStyle, Color, Sides},
+  style::{AbsoluteColor, BackgroundClip, BackgroundImage, BorderStyle, Color, Sides},
 };
 
 /// The area a background paints into, from `background-clip`.
@@ -89,7 +89,7 @@ impl BackgroundClipArea {
     });
 
     gaps.then(|| BorderProperties {
-      color: Sides([Color::black(); 4]).into(),
+      color: Sides([AbsoluteColor::BLACK; 4]).into(),
       ..*border
     })
   }
@@ -141,6 +141,34 @@ pub struct BoxBackground<'c> {
   pub size: Size<f32>,
   /// `background-image` layers, bottom first.
   pub layers: Vec<BackgroundLayer<'c>>,
+  /// Whether the color and layers paint in one layer under the rounded border box, as Blink's
+  /// `kBackgroundBleedClipLayer` has them, rather than each through its own rounded edge.
+  pub clips_in_layer: bool,
+}
+
+/// Whether Blink's `BoxDecorationData::ComputeBleedAvoidance` picks `kBackgroundBleedClipLayer`
+/// for a background clipped to `clip`. Its `kBackgroundBleedShrinkBackground` is the inset
+/// [`BackgroundClipArea::Inner`] the border box shrinks to.
+fn clips_in_layer(
+  clip: &BackgroundClipArea,
+  has_color: bool,
+  images: &[BackgroundImage],
+  fill_layers: &FillLayers,
+  context: &RenderContext,
+) -> bool {
+  let BackgroundClipArea::BorderBox(border) = clip else {
+    return false;
+  };
+  if border.is_zero() {
+    return false;
+  }
+  if border.paints() {
+    return true;
+  }
+
+  images.iter().any(BackgroundImage::paints)
+    && (has_color || images.len() > 1)
+    && !fill_layers.occludes_next_layers(0, &images[0], context)
 }
 
 impl<'c> BoxBackground<'c> {
@@ -158,18 +186,23 @@ impl<'c> BoxBackground<'c> {
       .background_color
       .resolve(context.current_color);
     let snapped = SnappedBox::new(paint_offset, layout.size);
+    let images = style
+      .background_data
+      .background_image
+      .as_deref()
+      .unwrap_or_default();
+    let fill_layers = FillLayers::background(style);
+    let color = (!color.is_fully_transparent()).then(|| color.to_rgba8());
+    let clip = BackgroundClipArea::new(context, layout, border, &snapped);
 
     Self {
-      color: (color.0[3] != 0).then_some(color),
-      clip: BackgroundClipArea::new(context, layout, border, &snapped),
+      color,
+      clip,
       offset: snapped.offset(),
       size: snapped.size(),
-      layers: FillLayers::background(style).resolve(
-        style
-          .background_data
-          .background_image
-          .as_deref()
-          .unwrap_or_default(),
+      clips_in_layer: clips_in_layer(&clip, color.is_some(), images, &fill_layers, context),
+      layers: fill_layers.resolve(
+        images,
         &BoxBackgroundPaintContext::new(style, layout, &border, paint_offset),
         context,
       ),
@@ -192,6 +225,7 @@ impl<'c> BoxBackground<'c> {
       clip: BackgroundClipArea::BorderBox(border),
       offset: snapped.offset(),
       size: snapped.size(),
+      clips_in_layer: false,
       layers: FillLayers::mask(style).resolve(
         style.misc2_data.mask_image.as_deref().unwrap_or_default(),
         &BoxBackgroundPaintContext::mask(layout.size, paint_offset),

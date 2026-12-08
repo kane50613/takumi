@@ -16,7 +16,7 @@ use crate::{
     decoration::{ClipBox, ContourOrigin},
   },
   sort_key::sort_by_key,
-  style::{Affine, BorderStyle, Color, FillRule, Sides, SpacePair},
+  style::{AbsoluteColor, Affine, BorderStyle, Color, FillRule, Sides, SpacePair},
 };
 
 // `BorderShape`, `Miter`, `StyledLine` and the side order follow Blink, under the notice in
@@ -104,7 +104,7 @@ fn colors_match_at_corner(
       || corner == SideSet::of_sides([BorderSide::Bottom, BorderSide::Left]));
 
   neighbour.is_visible()
-    && neighbour.color.0[3] != 0
+    && !neighbour.color.is_fully_transparent()
     && neighbour.color == side.color
     && !unmatched_shades
 }
@@ -226,11 +226,11 @@ impl BorderShape {
         BorderSide::Left => 3,
       };
 
-      (side.color.0[3], style, position)
+      (side.color.alpha(), style, position)
     });
 
     let groups: SmallVec<[&[PaintedSide]; 4]> = sides
-      .chunk_by(|a, b| a.color.0[3] == b.color.0[3])
+      .chunk_by(|a, b| a.color.alpha() == b.color.alpha())
       .collect();
 
     self.paint_opacity_groups(&groups, SideSet::of(&sides), 1.0, at, device);
@@ -254,6 +254,7 @@ impl BorderShape {
     let Some(color) = self.border.has_uniform_visible_color() else {
       return false;
     };
+    let painted = color.to_rgba8();
     let style = sides[0].style;
 
     if !sides.iter().all(|side| side.style == style)
@@ -267,26 +268,26 @@ impl BorderShape {
 
     match style {
       BorderStyle::Solid if all_sides => {
-        device.fill_shape(&ring(self.outer_rrect(), self.inner_rrect()), color, at);
+        device.fill_shape(&ring(self.outer_rrect(), self.inner_rrect()), painted, at);
       }
       BorderStyle::Double if all_sides => {
         let stripe = |fraction: f32| self.border.width.map(|width| (width * fraction).round());
 
         device.fill_shape(
           &ring(self.outer_rrect(), self.inset_rrect(stripe(1.0 / 3.0))),
-          color,
+          painted,
           at,
         );
         device.fill_shape(
           &ring(self.inset_rrect(stripe(2.0 / 3.0)), self.inner_rrect()),
-          color,
+          painted,
           at,
         );
       }
-      BorderStyle::Solid if !self.is_rounded() && color.0[3] != u8::MAX => {
+      BorderStyle::Solid if !self.is_rounded() && !color.is_opaque() => {
         let rects = sides.iter().map(|side| self.side_rect(side.side).corners());
 
-        device.fill_shape(&FillShape::polygons(rects), color, at);
+        device.fill_shape(&FillShape::polygons(rects), painted, at);
       }
       _ => return false,
     }
@@ -307,7 +308,7 @@ impl BorderShape {
     let Some((&group, rest)) = groups.split_last() else {
       return visible.complement();
     };
-    let alpha = f32::from(group[0].color.0[3]) / f32::from(u8::MAX);
+    let alpha = group[0].color.alpha();
     let layered = alpha != 1.0 && (SideSet::of(group).has_adjacent_pair() || !rest.is_empty());
     let (paint_alpha, opacity) = if layered {
       device.begin_layer(
@@ -324,10 +325,13 @@ impl BorderShape {
     let mut completed = self.paint_opacity_groups(rest, visible, opacity, at, device);
 
     for &side in group {
-      let mut color = side.color;
-
-      color.0[3] = (paint_alpha * f32::from(u8::MAX)).round() as u8;
-      self.paint_side(side, color, completed, at, device);
+      self.paint_side(
+        side,
+        side.color.with_alpha(paint_alpha),
+        completed,
+        at,
+        device,
+      );
       completed = completed.with(side.side);
     }
 
@@ -343,7 +347,7 @@ impl BorderShape {
   fn paint_side(
     &self,
     side: PaintedSide,
-    color: Color,
+    color: AbsoluteColor,
     completed: SideSet,
     at: Affine,
     device: &mut dyn PaintDevice,
@@ -418,7 +422,7 @@ impl BorderShape {
   fn paint_curved_side(
     &self,
     side: PaintedSide,
-    color: Color,
+    color: AbsoluteColor,
     stroke: f32,
     at: Affine,
     device: &mut dyn PaintDevice,
@@ -443,7 +447,7 @@ impl BorderShape {
             commands,
             rule: FillRule::NonZero,
           },
-          &StrokeStyle::border(color, width, dash),
+          &StrokeStyle::border(color.to_rgba8(), width, dash),
           at,
         );
       }
@@ -451,10 +455,10 @@ impl BorderShape {
         let stripe = |fraction: f32| self.border.width.map(|width| (width * fraction).round());
 
         device.push_clip(&self.inset_rrect(stripe(2.0 / 3.0)), at);
-        device.fill_shape(&whole, color, at);
+        device.fill_shape(&whole, color.to_rgba8(), at);
         device.pop_clip();
         device.push_clip_out(&self.inset_rrect(stripe(1.0 / 3.0)), at);
-        device.fill_shape(&whole, color, at);
+        device.fill_shape(&whole, color.to_rgba8(), at);
         device.pop_clip();
       }
       BorderStyle::Groove | BorderStyle::Ridge => {
@@ -465,19 +469,21 @@ impl BorderShape {
         };
         let darken = side.side.darkened_by(outer);
 
-        device.fill_shape(&whole, color.inset_outset(darken), at);
+        device.fill_shape(&whole, color.inset_outset(darken).to_rgba8(), at);
         device.push_clip(&self.inset_rrect(center), at);
-        device.fill_shape(&whole, color.inset_outset(!darken), at);
+        device.fill_shape(&whole, color.inset_outset(!darken).to_rgba8(), at);
         device.pop_clip();
       }
       BorderStyle::Inset | BorderStyle::Outset => {
         device.fill_shape(
           &whole,
-          color.inset_outset(side.side.darkened_by(side.style)),
+          color
+            .inset_outset(side.side.darkened_by(side.style))
+            .to_rgba8(),
           at,
         );
       }
-      BorderStyle::Solid => device.fill_shape(&whole, color, at),
+      BorderStyle::Solid => device.fill_shape(&whole, color.to_rgba8(), at),
       BorderStyle::None | BorderStyle::Hidden => {}
     }
   }

@@ -92,8 +92,8 @@ impl SvgLayout<'_> {
     // The original transform is needed to set up the clip path.
     let mut original_transform = self.resolve_transform(styled, scope);
     let geometry = &styled.style().svg_geometry_data;
-    let x = self.px(styled, &use_scope, geometry.x, LengthAxis::X);
-    let y = self.px(styled, &use_scope, geometry.y, LengthAxis::Y);
+    let x = self.px(styled, &use_scope, &geometry.x, LengthAxis::X);
+    let y = self.px(styled, &use_scope, &geometry.y, LengthAxis::Y);
     let mut new_transform = Affine::translation(x, y);
     let linked_to_symbol = self.document.elements[target].kind == SvgElementKind::Symbol;
 
@@ -316,8 +316,8 @@ impl SvgLayout<'_> {
     // The original transform is needed to set up the clip path.
     let mut original_transform = self.resolve_transform(styled, scope);
     let geometry = &styled.style().svg_geometry_data;
-    let x = self.px(styled, scope, geometry.x, LengthAxis::X);
-    let y = self.px(styled, scope, geometry.y, LengthAxis::Y);
+    let x = self.px(styled, scope, &geometry.x, LengthAxis::X);
+    let y = self.px(styled, scope, &geometry.y, LengthAxis::Y);
     let mut new_transform = Affine::translation(x, y);
 
     if let Some(transform) = self.view_box_transform(styled, styled, scope) {
@@ -412,8 +412,8 @@ impl SvgLayout<'_> {
     }
 
     let geometry = &viewport.style().svg_geometry_data;
-    let x = self.px(viewport, scope, geometry.x, LengthAxis::X);
-    let y = self.px(viewport, scope, geometry.y, LengthAxis::Y);
+    let x = self.px(viewport, scope, &geometry.x, LengthAxis::X);
+    let y = self.px(viewport, scope, &geometry.y, LengthAxis::Y);
     let (mut width, mut height) = self.viewport_size(viewport, scope);
 
     if viewport.kind == SvgElementKind::Svg {
@@ -435,8 +435,8 @@ impl SvgLayout<'_> {
       let style = &styled.style().box_data;
 
       return !match axis {
-        LengthAxis::X => style.width,
-        _ => style.height,
+        LengthAxis::X => style.width.clone(),
+        _ => style.height.clone(),
       }
       .is_auto();
     }
@@ -462,18 +462,24 @@ impl SvgLayout<'_> {
         | SizeValue::MinContent
         | SizeValue::MaxContent
         | SizeValue::FitContent
-        | SizeValue::Stretch => self.px(styled, scope, hundred_percent, axis),
-        SizeValue::Length(length) => self.px(styled, scope, length, axis),
+        | SizeValue::Stretch => self.px(styled, scope, &hundred_percent, axis),
+        SizeValue::Length(length) => self.px(styled, scope, &length, axis),
       };
 
       return (
-        size(style.width, LengthAxis::X),
-        size(style.height, LengthAxis::Y),
+        size(style.width.clone(), LengthAxis::X),
+        size(style.height.clone(), LengthAxis::Y),
       );
     }
 
     (
-      self.attribute_px(styled, scope, "width", LengthAxis::X, hundred_percent),
+      self.attribute_px(
+        styled,
+        scope,
+        "width",
+        LengthAxis::X,
+        hundred_percent.clone(),
+      ),
       self.attribute_px(styled, scope, "height", LengthAxis::Y, hundred_percent),
     )
   }

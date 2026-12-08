@@ -1,7 +1,7 @@
 use crate::sort_key::sort_by_key;
 
 /// An inclusive codepoint range from an `@font-face` `unicode-range`, as Blink's `UnicodeRange`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct UnicodeRange {
   from: u32,
   to: u32,
@@ -20,7 +20,7 @@ impl UnicodeRange {
 
 /// The codepoints a face may serve, as Blink's `UnicodeRangeSet`. An empty set covers every
 /// codepoint.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct UnicodeRangeSet(Vec<UnicodeRange>);
 
 impl FromIterator<UnicodeRange> for UnicodeRangeSet {

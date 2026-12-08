@@ -131,12 +131,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "base64"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -319,12 +313,6 @@ name = "clap_lex"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
-
-[[package]]
-name = "color"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ec7c5eb7a16992b1904d76c517d170ab353b0e0b3d5a0c81a8a0cd1037893cf"
 
 [[package]]
 name = "color_quant"
@@ -786,11 +774,10 @@ dependencies = [
 [[package]]
 name = "harfrust"
 version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=2df37271183350a1ff5d705ab072a55854b4b0dc#2df37271183350a1ff5d705ab072a55854b4b0dc"
+source = "git+https://github.com/kane50613/harfrust?rev=2fe992d09210be7db9b46c689dc874deb14e92e2#2fe992d09210be7db9b46c689dc874deb14e92e2"
 dependencies = [
  "bitflags",
  "bytemuck",
- "icu_properties",
  "read-fonts",
  "smallvec",
 ]
@@ -1882,7 +1869,6 @@ dependencies = [
  "bitflags",
  "brotli-decompressor",
  "bytemuck",
- "color",
  "cssparser",
  "data-url",
  "fdeflate",
@@ -1897,6 +1883,7 @@ dependencies = [
  "imagesize",
  "kurbo",
  "libwebp-sys",
+ "libz-rs-sys",
  "log",
  "pastey",
  "phf",
@@ -1917,6 +1904,7 @@ dependencies = [
  "unicode-bidi",
  "wuff",
  "xxhash-rust",
+ "zlib-rs",
  "zune-core",
  "zune-jpeg",
 ]
@@ -1953,7 +1941,6 @@ dependencies = [
 name = "takumi-pdf"
 version = "0.21.3"
 dependencies = [
- "base64",
  "bumpalo",
  "criterion",
  "flate2",
@@ -1996,12 +1983,10 @@ name = "takumi-raster"
 version = "0.9.1"
 dependencies = [
  "bytemuck",
- "color",
  "gif",
  "image-webp",
  "jpeg-encoder",
  "libwebp-sys",
- "libz-rs-sys",
  "png",
  "rayon",
  "serde",
@@ -2011,7 +1996,6 @@ dependencies = [
  "takumi-core",
  "typed-builder",
  "xxhash-rust",
- "zlib-rs",
 ]
 
 [[package]]
@@ -2028,7 +2012,6 @@ dependencies = [
 name = "takumi-wasm"
 version = "0.0.0"
 dependencies = [
- "base64",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",

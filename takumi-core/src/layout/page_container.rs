@@ -201,11 +201,11 @@ impl PageMarginKind {
 
 /// The length `length` computes to against `basis`, zero for `auto`. A length in px stays as
 /// written, where a layout unit would round it.
-fn px(length: LayoutLength, basis: f32) -> f32 {
+fn px(length: &LayoutLength, basis: f32) -> f32 {
   match length {
-    LayoutLength::Fixed(px) => px,
+    LayoutLength::Fixed(px) => *px,
     LayoutLength::Percent(fraction) => fraction * basis,
-    LayoutLength::Calc { px, percent } => px + percent * basis,
+    LayoutLength::Calculated(value) => value.evaluate(basis),
     length => length
       .resolve_or_zero(Some(LayoutUnit::from_float(basis)))
       .to_float(),
@@ -222,13 +222,13 @@ struct Decorations {
 
 impl Decorations {
   fn of(style: &LayoutStyle, available: Size<f32>) -> Self {
-    let sides = |lengths: Rect<LayoutLength>| Rect {
-      top: px(lengths.top, available.height),
-      right: px(lengths.right, available.width),
-      bottom: px(lengths.bottom, available.height),
-      left: px(lengths.left, available.width),
+    let sides = |lengths: &Rect<LayoutLength>| Rect {
+      top: px(&lengths.top, available.height),
+      right: px(&lengths.right, available.width),
+      bottom: px(&lengths.bottom, available.height),
+      left: px(&lengths.left, available.width),
     };
-    let padding = sides(style.padding);
+    let padding = sides(&style.padding);
 
     Self {
       border_padding: Rect {
@@ -238,7 +238,7 @@ impl Decorations {
         left: padding.left + style.border.left,
       },
       padding,
-      margin: sides(style.margin),
+      margin: sides(&style.margin),
     }
   }
 }
@@ -253,12 +253,16 @@ fn border_box_axis(
   border_padding_sum: f32,
 ) -> f32 {
   let (size, min, max) = if horizontal {
-    (style.size.width, style.min_size.width, style.max_size.width)
+    (
+      style.size.width.clone(),
+      style.min_size.width.clone(),
+      style.max_size.width.clone(),
+    )
   } else {
     (
-      style.size.height,
-      style.min_size.height,
-      style.max_size.height,
+      style.size.height.clone(),
+      style.min_size.height.clone(),
+      style.max_size.height.clone(),
     )
   };
   let border_box = |length: LayoutLength| {
@@ -267,7 +271,7 @@ fn border_box_axis(
       .is_some();
 
     resolves.then(|| {
-      let resolved = px(length, available);
+      let resolved = px(&length, available);
 
       match style.box_sizing {
         BoxSizing::BorderBox => resolved.max(border_padding_sum),
@@ -285,7 +289,7 @@ fn border_box_axis(
 
 /// Blink's `ResolveAutoMargins` on one axis: the `auto` ones of `margins` share `additional`.
 fn resolve_auto_margins(
-  lengths: (LayoutLength, LayoutLength),
+  lengths: (&LayoutLength, &LayoutLength),
   additional: f32,
   margins: (&mut f32, &mut f32),
 ) {
@@ -304,7 +308,7 @@ fn resolve_auto_margins(
 /// of `available`, and a box that still does not fill it gives up the margin facing the page's
 /// edge.
 fn resolve_margin_box_margins(
-  lengths: (LayoutLength, LayoutLength),
+  lengths: (&LayoutLength, &LayoutLength),
   border_box: f32,
   available: f32,
   at_start_edge: bool,
@@ -487,7 +491,10 @@ impl MarginBox {
   /// The box's border-box min-content and max-content widths.
   fn min_max_widths(&self, counters: &CountersAttachmentContext) -> (f32, f32) {
     let node = self.node(
-      self.sized(Size::new(LayoutLength::Auto, self.style.size.height)),
+      self.sized(Size::new(
+        LayoutLength::Auto,
+        self.style.size.height.clone(),
+      )),
       counters,
     );
 
@@ -601,7 +608,7 @@ impl MarginBox {
     let (available, lengths, mut start, mut end, at_start) = if horizontal {
       (
         self.area.size.width,
-        (self.style.margin.left, self.style.margin.right),
+        (&self.style.margin.left, &self.style.margin.right),
         margin.left,
         margin.right,
         self.kind.at_start_edges().0,
@@ -609,7 +616,7 @@ impl MarginBox {
     } else {
       (
         self.area.size.height,
-        (self.style.margin.top, self.style.margin.bottom),
+        (&self.style.margin.top, &self.style.margin.bottom),
         margin.top,
         margin.bottom,
         self.kind.at_start_edges().1,
@@ -798,12 +805,12 @@ impl PageContainers {
     // This may result in negative margins, if the specified width or height is larger than the
     // page. <https://github.com/w3c/csswg-drafts/issues/8508>
     resolve_auto_margins(
-      (style.margin.left, style.margin.right),
+      (&style.margin.left, &style.margin.right),
       base.size.width - (border_box.width + margin.left + margin.right),
       (&mut margin.left, &mut margin.right),
     );
     resolve_auto_margins(
-      (style.margin.top, style.margin.bottom),
+      (&style.margin.top, &style.margin.bottom),
       base.size.height - (border_box.height + margin.top + margin.bottom),
       (&mut margin.top, &mut margin.bottom),
     );
@@ -1102,10 +1109,10 @@ mod tests {
       (start, end)
     };
 
-    assert_eq!(resolve((auto, auto), true), (40.0, 40.0));
-    assert_eq!(resolve((auto, zero), true), (80.0, 0.0));
-    assert_eq!(resolve((zero, zero), true), (80.0, 0.0));
-    assert_eq!(resolve((zero, zero), false), (0.0, 80.0));
+    assert_eq!(resolve((&auto, &auto), true), (40.0, 40.0));
+    assert_eq!(resolve((&auto, &zero), true), (80.0, 0.0));
+    assert_eq!(resolve((&zero, &zero), true), (80.0, 0.0));
+    assert_eq!(resolve((&zero, &zero), false), (0.0, 80.0));
   }
   fn base() -> PageBox {
     PageBox {
@@ -1146,7 +1153,7 @@ mod tests {
       margin: Rect {
         left: LayoutLength::Auto,
         right: LayoutLength::Auto,
-        ..narrow.margin
+        ..narrow.margin.clone()
       },
       ..narrow.clone()
     };

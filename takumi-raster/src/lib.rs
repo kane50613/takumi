@@ -33,14 +33,14 @@ use takumi_core::*;
 mod background_drawing;
 mod blend;
 mod canvas;
+mod color_filter;
 mod components;
 mod coverage;
 /// Debug drawing utilities
 mod debug_drawing;
 mod dithering;
-/// Filter rasterization (blur, drop-shadow, backdrop, pixel filters)
+/// Filter rasterization (blur, drop-shadow, backdrop, color filters)
 mod filter;
-#[cfg(feature = "svg")]
 mod gradient;
 /// Image drawing functions
 mod image_drawing;
@@ -51,12 +51,13 @@ mod mipmap;
 mod node_paint;
 mod palette;
 mod path;
+mod pipeline;
 mod pixmap;
 /// Main image renderer and viewport management
 mod render;
 #[cfg(all(test, feature = "pages"))]
 mod render_pages_tests;
-mod scanline;
+mod sampler;
 mod shader;
 mod simd;
 mod stacking_context;
@@ -64,9 +65,9 @@ mod stacking_context;
 mod svg;
 /// Text drawing functions
 mod text_drawing;
+mod transfer_fn;
 mod webp;
 mod write;
-mod zlib;
 
 pub(crate) use background_drawing::*;
 pub(crate) use canvas::*;
@@ -78,6 +79,7 @@ pub(crate) use image_drawing::*;
 pub(crate) use node_paint::*;
 pub(crate) use path::*;
 pub use render::*;
+pub(crate) use sampler::*;
 #[cfg(feature = "svg")]
 pub use svg::SvgPixmapRasterizer;
 pub(crate) use takumi_core::geometry::Placement;
