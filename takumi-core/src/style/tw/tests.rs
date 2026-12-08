@@ -832,7 +832,11 @@ fn test_linear_gradient_apply() {
       [BackgroundImage::Linear(LinearGradient {
         repeating: false,
         direction: crate::style::LinearGradientDirection::Angle(Angle::new(90.0)),
-        interpolation: ColorInterpolationMethod::default(),
+        // Tailwind writes `in oklab`.
+        interpolation: ColorInterpolationMethod {
+          specified: true,
+          ..ColorInterpolationMethod::MODERN
+        },
         stops: [
           GradientStop::ColorHint {
             color: ColorInput::Value(Color([251, 44, 54, 255])),

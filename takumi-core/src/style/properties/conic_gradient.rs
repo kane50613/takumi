@@ -355,6 +355,7 @@ mod tests {
         interpolation: ColorInterpolationMethod {
           color_space: ColorSpaceTag::Oklab,
           hue_direction: HueDirection::Shorter,
+          specified: true,
         },
         stops: [
           GradientStop::ColorHint {

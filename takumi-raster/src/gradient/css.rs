@@ -1,15 +1,13 @@
 //! CSS gradient images as the shaders Blink's `CSSGradientValue::CreateGradient` builds for them.
 //!
-//! Approximate: a stop before the start of the gradient line moves onto it keeping its color, where
-//! Blink keeps its offset and extends the line, shifts a repeating radial gradient's radii, or
-//! interpolates the color at the start in `ClampNegativeOffsets`. A percentage stop of a radial
-//! gradient with no area resolves to 0, where Blink keeps its fraction. Stop colors are 8-bit sRGB,
-//! which clamps colors outside its gamut first and resolves a missing (`none`) component to 0 as it
-//! parses, where Blink's `Gradient::FillSkiaStops` takes the component from the neighbouring stops.
+//! Approximate: stop colors are 8-bit sRGB, which clamps colors outside its gamut first and resolves
+//! a missing (`none`) component to 0 as it parses, where Blink's `Gradient::FillSkiaStops` takes the
+//! component from the neighbouring stops.
 
 use color::HueDirection;
 use takumi_core::{
   geometry::{Point, Size},
+  math::clamp_to_finite,
   paint::SpreadMethod,
   style::{
     Affine, Angle, ColorInterpolationMethod, ConicGradient, GradientStop as CssGradientStop,
@@ -54,6 +52,7 @@ impl Gradient {
       start.distance(end),
       spread,
       gradient.interpolation,
+      false,
       context,
     );
     let (start, end) = match css.normalized {
@@ -62,7 +61,10 @@ impl Gradient {
     };
 
     Self::new(
-      GradientShape::Linear { start, end },
+      GradientShape::Linear {
+        start: clamp_point_geometry(start),
+        end: clamp_point_geometry(end),
+      },
       &css.stops,
       spread,
       interpolation,
@@ -94,12 +96,16 @@ impl Gradient {
       radius,
       spread,
       gradient.interpolation,
+      !gradient.repeating,
       context,
     );
     // `AdjustGradientRadiiForOffsetRange`.
     let (start_radius, end_radius) = match css.normalized {
       Some(range) if range.spread || !gradient.repeating => {
-        let (mut start_radius, mut end_radius) = (radius * range.first, radius * range.last);
+        let (mut start_radius, mut end_radius) = (
+          clamp_to_finite(radius * range.first),
+          clamp_to_finite(radius * range.last),
+        );
 
         // Repeating stops before the center shift out by whole periods, as the radii cannot be
         // negative.
@@ -125,12 +131,14 @@ impl Gradient {
         * Affine::translation(-center.x, -center.y)
     };
 
+    let center = clamp_point_geometry(center);
+
     Self::new(
       GradientShape::Conical {
         start: center,
-        start_radius: start_radius.max(0.0),
+        start_radius: clamp_float_geometry(start_radius).max(0.0),
         end: center,
-        end_radius: end_radius.max(0.0),
+        end_radius: clamp_float_geometry(end_radius).max(0.0),
       },
       &css.stops,
       spread,
@@ -157,10 +165,14 @@ impl Gradient {
       FULL_TURN,
       spread,
       gradient.interpolation,
+      false,
       context,
     );
     let (start_angle, end_angle) = match css.normalized {
-      Some(range) if range.spread => (FULL_TURN * range.first, FULL_TURN * range.last),
+      Some(range) if range.spread => (
+        clamp_to_finite(FULL_TURN * range.first),
+        clamp_to_finite(FULL_TURN * range.last),
+      ),
       _ => (0.0, FULL_TURN),
     };
     // Blink's `ConicGradient::CreateShader` turns Skia's angles, which start on the x axis, to start
@@ -190,6 +202,24 @@ impl Gradient {
   }
 }
 
+/// `gfx::ClampFloatGeometry`, which Blink's `Gradient` subclasses put the points and radii through
+/// before Skia sees them: NaN as 0, and anything past a millionth of the largest float clamped to
+/// it.
+fn clamp_float_geometry(value: f32) -> f32 {
+  const LIMIT: f32 = (f32::MAX as f64 / 1e6) as f32;
+
+  if value.is_nan() {
+    0.0
+  } else {
+    value.clamp(-LIMIT, LIMIT)
+  }
+}
+
+/// Blink's `ClampNonFiniteToSafeFloat`.
+fn clamp_point_geometry(point: Point<f32>) -> Point<f32> {
+  Point::new(clamp_float_geometry(point.x), clamp_float_geometry(point.y))
+}
+
 fn spread_method(repeating: bool) -> SpreadMethod {
   if repeating {
     SpreadMethod::Repeat
@@ -200,26 +230,35 @@ fn spread_method(repeating: bool) -> SpreadMethod {
 
 impl CssStops {
   /// `stops` along a gradient line of `length`, as Blink's `AddStops` and then
-  /// `Gradient::FillSkiaStops` pass them to Skia.
+  /// `Gradient::FillSkiaStops` pass them to Skia. A non-repeating radial gradient's stops before
+  /// its center first move onto it, as `clamp_negative` moves them.
   fn new(
     stops: &[CssGradientStop],
     length: f32,
     spread: SpreadMethod,
     interpolation: ColorInterpolationMethod,
+    clamp_negative: bool,
     context: &RenderContext,
   ) -> Self {
     let items =
       ResolvedGradientItem::resolve(stops, length, &context.sizing, context.current_color);
-    let mut offsets: Vec<(f32, [f32; 4])> =
-      ResolvedGradientItem::replace_hints(&items, length, interpolation)
-        .into_iter()
-        .map(|(position, color)| {
-          let offset = if length > 0.0 { position / length } else { 0.0 };
+    let mut stops = ResolvedGradientItem::replace_hints(&items, interpolation);
 
-          (offset, color.components)
-        })
-        .collect();
+    if clamp_negative {
+      ResolvedGradientItem::clamp_negative_offsets(&mut stops, interpolation);
+    }
+
+    let mut offsets: Vec<(f32, [f32; 4])> = stops
+      .into_iter()
+      .map(|(offset, color)| (offset, color.components))
+      .collect();
     let normalized = Self::normalize(&mut offsets, spread);
+
+    // `Gradient::AddColorStop`.
+    for (offset, _) in &mut offsets {
+      *offset = clamp_float_geometry(*offset);
+    }
+
     // A longer hue would turn a whole revolution across a padded stop.
     let pads = interpolation.hue_direction() != HueDirection::Longer;
 

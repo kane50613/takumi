@@ -12,11 +12,13 @@ packages:
 
 - Oblique, radial and conic gradients no longer come out a step or two off from Chrome's colors, and a hard stop no longer jumps half a pixel.
 - Gradients interpolated in `oklab`, `oklch`, `lab`, `lch`, `hsl`, `hwb` or another color space convert each pixel back to sRGB as Chrome does.
-- A color hint such as `linear-gradient(black, 25%, white)` curves the transition as Chrome does, in the gradient's color space, and a hint midway between its stops changes nothing. SVG and PDF output curve it the same way instead of passing through the sRGB midpoint at the hint.
+- A color hint such as `linear-gradient(black, 25%, white)` curves the transition as Chrome does, in sRGB unless the gradient names a color space with `in`, and a hint midway between its stops changes nothing. SVG and PDF output curve it the same way instead of passing through the sRGB midpoint at the hint.
 - A length stop in an ellipse measures along its horizontal radius, so `radial-gradient(ellipse 10px 40px, red 5px, blue)` stays red until halfway out instead of an eighth of the way.
+- A color stop before the start of the gradient line keeps its offset. A non-repeating radial gradient gives the stop at its center the color the gradient passes through there, as Chrome does, instead of the stop's own color.
+- A percentage stop in a radial gradient of zero size keeps its fraction instead of resolving to 0.
 - With the `dithering` option on, gradients dither with Chrome's 8x8 pattern. Dithering stays off by default.
 
-Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB first, and a `none` component in a stop color counts as 0 instead of taking the neighboring stop's value. A color stop placed before the start of the gradient line moves onto the start, and a percentage stop in a radial gradient of zero size resolves to 0. Gradients in RGB spaces other than sRGB, and in `lab` and `lch`, can differ from Chrome by a rounding step.
+Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB first, and a `none` component in a stop color counts as 0 instead of taking the neighboring stop's value. Gradients in RGB spaces other than sRGB, and in `lab` and `lch`, can differ from Chrome by a rounding step.
 
 #### Migration
 
@@ -35,7 +37,7 @@ Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB firs
 + let (center, radii) = ((geometry.cx, geometry.cy), (geometry.radius_x, geometry.radius_y));
 ```
 
-`ResolvedGradientStop::resolve` takes the gradient's color interpolation method as its last argument. The stops it returns, like those from `stops()` on a resolved geometry, replace each color hint with the stops Chrome puts in its place, instead of one stop of the midpoint color. `ResolvedGradientItem::resolve` still returns the stops and the hints with their positions, and `ResolvedGradientItem::replace_hints` replaces those hints the same way while keeping the new colors unrounded.
+`ResolvedGradientStop::resolve` takes the gradient's color interpolation method as its last argument. The stops it returns, like those from `stops()` on a resolved geometry, replace each color hint with the stops Chrome puts in its place, instead of one stop of the midpoint color. The new `ResolvedGradientItem::resolve` returns the stops and the hints, with offsets as fractions of the gradient line, and `ResolvedGradientItem::replace_hints` replaces those hints the same way while keeping the new colors unrounded.
 
 ```diff
 - let stops = ResolvedGradientStop::resolve(&gradient.stops, length, &sizing, current_color);

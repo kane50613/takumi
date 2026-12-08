@@ -15,6 +15,7 @@ use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_c
 
 use crate::{
   layout::layout_style::LayoutLength,
+  math::clamp_to_finite,
   style::{
     Angle, Length, ParseMode, ParseResult, SizingContext, ToCss,
     calc::{CalcFormula, CalcUnit, CalcValue},
@@ -918,17 +919,7 @@ impl Value {
   }
 
   fn finite(self) -> f32 {
-    finite(self.raw)
-  }
-}
-
-/// `value` as a property takes it: NaN as 0, and infinities as the largest finite values.
-/// <https://drafts.csswg.org/css-values-4/#top-level-calculation>
-fn finite(value: f32) -> f32 {
-  if value.is_nan() {
-    0.0
-  } else {
-    value.clamp(f32::MIN, f32::MAX)
+    clamp_to_finite(self.raw)
   }
 }
 
