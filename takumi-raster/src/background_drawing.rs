@@ -377,10 +377,9 @@ impl<'a> SampledBitmapView<'a> {
       .collect();
 
     Some(BilinearRows::new(
-      self.source,
       self.logical_size.height,
       bilerp,
-      BilinearColumns::new(columns),
+      BilinearColumns::new(self.source, columns),
     ))
   }
 }

@@ -75,7 +75,8 @@ pub(crate) struct BilinearRow<'p> {
 
 /// Bilinear magnification one row at a time, each source row lerped across once, matching
 /// [`BilinearAxis::mix`].
-pub(crate) struct BilinearColumns {
+pub(crate) struct BilinearColumns<'a> {
+  source: PixmapRef<'a>,
   columns: Vec<BilinearAxis>,
   lerped: RefCell<LerpedRows>,
 }
@@ -85,18 +86,20 @@ pub(crate) struct BilinearColumns {
 #[derive(Default)]
 struct LerpedRows([(Option<usize>, Vec<[u16; 4]>); 2]);
 
-impl BilinearColumns {
-  pub(crate) fn new(columns: Vec<BilinearAxis>) -> Self {
+impl<'a> BilinearColumns<'a> {
+  /// `columns` of `source`, each built under the same [`Bilerp`] as the rows `fill` takes.
+  pub(crate) fn new(source: PixmapRef<'a>, columns: Vec<BilinearAxis>) -> Self {
     Self {
+      source,
       columns,
       lerped: RefCell::default(),
     }
   }
 
   /// [`BilinearAxis::mix`] of each column at source rows `row` into `out`.
-  pub(crate) fn fill(&self, source: PixmapRef<'_>, row: BilinearAxis, out: &mut [[u8; 4]]) {
-    if !(row.lowp && self.columns.iter().all(|column| column.lowp)) {
-      let rows = row.rows(source);
+  pub(crate) fn fill(&self, row: BilinearAxis, out: &mut [[u8; 4]]) {
+    if !row.lowp {
+      let rows = row.rows(self.source);
 
       for (out, column) in out.iter_mut().zip(&self.columns) {
         *out = column.mix(rows);
@@ -105,8 +108,8 @@ impl BilinearColumns {
     }
 
     let mut lerped = self.lerped.borrow_mut();
-    let top = lerped.slot(source, &self.columns, row.floor, row.ceil);
-    let bottom = lerped.slot(source, &self.columns, row.ceil, row.floor);
+    let top = lerped.slot(self.source, &self.columns, row.floor, row.ceil);
+    let bottom = lerped.slot(self.source, &self.columns, row.ceil, row.floor);
     let [top, bottom] = [top, bottom].map(|slot| &lerped.0[slot].1);
 
     for ((out, top), bottom) in out.iter_mut().zip(top).zip(bottom) {
@@ -293,17 +296,17 @@ pub(crate) struct ScaledRows<'a> {
   transform: Affine,
   x_start: f32,
   bilerp: Bilerp,
-  columns: ScaledColumns,
+  columns: ScaledColumns<'a>,
 }
 
 /// What each destination column of a [`ScaledRows`] reads.
-enum ScaledColumns {
+enum ScaledColumns<'a> {
   /// A whole-pixel shift, whose taps all land on pixel centres: column `i` reads source column
   /// `start + i`.
   Shift {
     start: usize,
   },
-  Bilinear(BilinearColumns),
+  Bilinear(BilinearColumns<'a>),
 }
 
 impl<'a> ScaledRows<'a> {
@@ -361,7 +364,7 @@ impl<'a> ScaledRows<'a> {
       transform,
       x_start,
       bilerp,
-      columns: ScaledColumns::Bilinear(BilinearColumns::new(columns)),
+      columns: ScaledColumns::Bilinear(BilinearColumns::new(source, columns)),
     })
   }
 
@@ -388,7 +391,6 @@ impl<'a> ScaledRows<'a> {
       }
       ScaledColumns::Bilinear(columns) => {
         columns.fill(
-          self.source,
           BilinearAxis::new(sample_y, self.source.height(), self.bilerp),
           out,
         );
@@ -483,22 +485,15 @@ fn bilerp_clamp(
 
 /// Bilinear sampling of a scaled tile one destination row at a time.
 pub(crate) struct BilinearRows<'a> {
-  source: PixmapRef<'a>,
   logical_height: u32,
   bilerp: Bilerp,
-  columns: BilinearColumns,
+  columns: BilinearColumns<'a>,
 }
 
 impl<'a> BilinearRows<'a> {
-  /// `source` drawn `logical_height` tall, its destination columns read as `columns`.
-  pub(crate) fn new(
-    source: PixmapRef<'a>,
-    logical_height: u32,
-    bilerp: Bilerp,
-    columns: BilinearColumns,
-  ) -> Self {
+  /// `columns` of a source drawn `logical_height` tall.
+  pub(crate) fn new(logical_height: u32, bilerp: Bilerp, columns: BilinearColumns<'a>) -> Self {
     Self {
-      source,
       logical_height,
       bilerp,
       columns,
@@ -506,10 +501,9 @@ impl<'a> BilinearRows<'a> {
   }
 
   pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
-    let source_height = self.source.height();
+    let source_height = self.columns.source.height();
 
     self.columns.fill(
-      self.source,
       BilinearAxis::new(
         (y as f32 + 0.5) * source_height as f32 / self.logical_height.max(1) as f32,
         source_height,
@@ -733,13 +727,13 @@ mod tests {
       let columns: Vec<BilinearAxis> = (0..width)
         .map(|index| BilinearAxis::new(index as f32 * step + 0.1 * case as f32, 97, Bilerp::Lowp))
         .collect();
-      let filler = BilinearColumns::new(columns.clone());
+      let filler = BilinearColumns::new(pixmap.as_ref(), columns.clone());
 
       for sample_y in sample_ys {
         let row = BilinearAxis::new(sample_y + case as f32 * 0.3, 61, Bilerp::Lowp);
         let mut filled = vec![[0; 4]; width];
 
-        filler.fill(pixmap.as_ref(), row, &mut filled);
+        filler.fill(row, &mut filled);
         for (column, filled) in columns.iter().zip(&filled) {
           assert_eq!(
             *filled,
