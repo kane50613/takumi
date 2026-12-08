@@ -1,5 +1,3 @@
-use smallvec::SmallVec;
-
 use crate::{
   context::RenderContext,
   geometry::{PathBuilder, PathCommand as Command, Point, Rect, Size},
@@ -50,17 +48,6 @@ impl BorderSide {
   }
 }
 
-/// One strip of a border side: where it sits, how thick it is, and what colour fills it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SideBand {
-  /// How far in from the border box the strip starts, per side.
-  pub inset: Rect<f32>,
-  /// The strip's thickness, per side.
-  pub width: Rect<f32>,
-  /// The fill colour, already shaded for the 3D styles.
-  pub color: Color,
-}
-
 /// One side of a border that paints, with the values needed to draw it.
 #[derive(Debug, Clone, Copy)]
 pub struct PaintedSide {
@@ -89,8 +76,7 @@ pub struct BorderProperties {
   pub style: Rect<BorderStyle>,
   /// The image rendering algorithm to use when sampling the image.
   pub image_rendering: ImageScalingAlgorithm,
-  /// Whether the sides square off at the corners instead of mitring, the way
-  /// Blink hands a collapsed table's intersection to one edge.
+  /// Whether the box sits in a table with collapsed borders, which the table paints instead.
   pub collapsed: bool,
 }
 
@@ -292,174 +278,6 @@ impl BorderProperties {
     inner.append_contour(paths);
     for command in &mut paths[start..] {
       *command = command.map_points(|point| point + offset);
-    }
-  }
-
-  /// Appends a trapezoid polygon covering one border side at the given offset.
-  pub fn append_side_polygon_commands_at(
-    &self,
-    side: BorderSide,
-    path: &mut Vec<Command>,
-    border_box: Size<f32>,
-    offset: Point<f32>,
-  ) {
-    if border_box.width <= 0.0 || border_box.height <= 0.0 {
-      return;
-    }
-
-    if self.collapsed {
-      self.append_squared_side_polygon_commands_at(side, path, border_box, offset);
-      return;
-    }
-
-    let Rect {
-      left: inner_left,
-      right: inner_right,
-      top: inner_top,
-      bottom: inner_bottom,
-    } = self.inner_edges(border_box);
-
-    match side {
-      BorderSide::Top => {
-        path.move_to((offset.x, offset.y));
-        path.line_to((offset.x + border_box.width, offset.y));
-        path.line_to((offset.x + inner_right, offset.y + inner_top));
-        path.line_to((offset.x + inner_left, offset.y + inner_top));
-      }
-      BorderSide::Right => {
-        path.move_to((offset.x + border_box.width, offset.y));
-        path.line_to((offset.x + border_box.width, offset.y + border_box.height));
-        path.line_to((offset.x + inner_right, offset.y + inner_bottom));
-        path.line_to((offset.x + inner_right, offset.y + inner_top));
-      }
-      BorderSide::Bottom => {
-        path.move_to((offset.x + border_box.width, offset.y + border_box.height));
-        path.line_to((offset.x, offset.y + border_box.height));
-        path.line_to((offset.x + inner_left, offset.y + inner_bottom));
-        path.line_to((offset.x + inner_right, offset.y + inner_bottom));
-      }
-      BorderSide::Left => {
-        path.move_to((offset.x, offset.y + border_box.height));
-        path.line_to((offset.x, offset.y));
-        path.line_to((offset.x + inner_left, offset.y + inner_top));
-        path.line_to((offset.x + inner_left, offset.y + inner_bottom));
-      }
-    }
-
-    path.close();
-  }
-
-  /// Appends the rectangle one side covers once the wider of the two sides at each corner takes the
-  /// whole intersection.
-  fn append_squared_side_polygon_commands_at(
-    &self,
-    side: BorderSide,
-    path: &mut Vec<Command>,
-    border_box: Size<f32>,
-    offset: Point<f32>,
-  ) {
-    let Rect {
-      left: inner_left,
-      right: inner_right,
-      top: inner_top,
-      bottom: inner_bottom,
-    } = self.inner_edges(border_box);
-    let (start, end) = match side {
-      BorderSide::Top => (
-        (
-          if self.width.top >= self.width.left {
-            0.0
-          } else {
-            inner_left
-          },
-          0.0,
-        ),
-        (
-          if self.width.top >= self.width.right {
-            border_box.width
-          } else {
-            inner_right
-          },
-          inner_top,
-        ),
-      ),
-      BorderSide::Bottom => (
-        (
-          if self.width.bottom >= self.width.left {
-            0.0
-          } else {
-            inner_left
-          },
-          inner_bottom,
-        ),
-        (
-          if self.width.bottom >= self.width.right {
-            border_box.width
-          } else {
-            inner_right
-          },
-          border_box.height,
-        ),
-      ),
-      BorderSide::Left => (
-        (
-          0.0,
-          if self.width.left > self.width.top {
-            0.0
-          } else {
-            inner_top
-          },
-        ),
-        (
-          inner_left,
-          if self.width.left > self.width.bottom {
-            border_box.height
-          } else {
-            inner_bottom
-          },
-        ),
-      ),
-      BorderSide::Right => (
-        (
-          inner_right,
-          if self.width.right > self.width.top {
-            0.0
-          } else {
-            inner_top
-          },
-        ),
-        (
-          border_box.width,
-          if self.width.right > self.width.bottom {
-            border_box.height
-          } else {
-            inner_bottom
-          },
-        ),
-      ),
-    };
-
-    if end.0 <= start.0 || end.1 <= start.1 {
-      return;
-    }
-
-    path.move_to((offset.x + start.0, offset.y + start.1));
-    path.line_to((offset.x + end.0, offset.y + start.1));
-    path.line_to((offset.x + end.0, offset.y + end.1));
-    path.line_to((offset.x + start.0, offset.y + end.1));
-    path.close();
-  }
-
-  /// The padding-box edges inside `border_box`, clamped so opposite edges never cross.
-  fn inner_edges(&self, border_box: Size<f32>) -> Rect<f32> {
-    let left = self.width.left.min(border_box.width);
-    let top = self.width.top.min(border_box.height);
-
-    Rect {
-      left,
-      right: (border_box.width - self.width.right).max(left),
-      top,
-      bottom: (border_box.height - self.width.bottom).max(top),
     }
   }
 
@@ -918,130 +736,15 @@ impl PaintedSide {
   pub(crate) fn is_visible(&self) -> bool {
     self.style.is_rendered() && self.width > 0.0
   }
-
-  /// The side's colour shaded for the `inset` or `outset` half of a 3D style.
-  pub(crate) fn shaded(&self, style: BorderStyle) -> Color {
-    self.color.inset_outset(self.side.darkened_by(style))
-  }
-}
-
-impl BorderProperties {
-  /// The strips a side fills, outermost first.
-  pub fn side_bands(&self, side: PaintedSide) -> SmallVec<[SideBand; 2]> {
-    let mut bands = SmallVec::new();
-    let color = side.color;
-
-    match side.style {
-      BorderStyle::Dashed | BorderStyle::Dotted => {}
-      BorderStyle::Double => {
-        let width = self.width.map(|value| value / 3.0);
-
-        bands.push(SideBand {
-          inset: Rect::ZERO,
-          width,
-          color,
-        });
-        bands.push(SideBand {
-          inset: self.width.map(|value| value * (2.0 / 3.0)),
-          width,
-          color,
-        });
-      }
-      BorderStyle::Inset | BorderStyle::Outset => bands.push(SideBand {
-        inset: Rect::ZERO,
-        width: self.width,
-        color: side.shaded(side.style),
-      }),
-      BorderStyle::Groove | BorderStyle::Ridge => {
-        let outer_width = self.width.map(|value| value / 2.0);
-        let (outer, inner) = match side.style {
-          BorderStyle::Groove => (BorderStyle::Inset, BorderStyle::Outset),
-          _ => (BorderStyle::Outset, BorderStyle::Inset),
-        };
-
-        bands.push(SideBand {
-          inset: Rect::ZERO,
-          width: outer_width,
-          color: side.shaded(outer),
-        });
-        bands.push(SideBand {
-          inset: outer_width,
-          width: self.width.saturating_sub(outer_width),
-          color: side.shaded(inner),
-        });
-      }
-      _ => bands.push(SideBand {
-        inset: Rect::ZERO,
-        width: self.width,
-        color,
-      }),
-    }
-
-    bands
-  }
 }
 
 #[cfg(test)]
 mod tests {
   use crate::{
-    geometry::{PathCommand, Point, Rect, Size},
-    layout::{
-      border::{BorderProperties, BorderSide},
-      decoration::ClipBox,
-    },
+    geometry::{Rect, Size},
+    layout::{border::BorderProperties, decoration::ClipBox},
     style::{BorderStyle, Color, Sides, SpacePair},
   };
-
-  fn collapsed_border() -> BorderProperties {
-    BorderProperties {
-      width: Rect {
-        top: 4.0,
-        right: 1.0,
-        bottom: 1.0,
-        left: 1.0,
-      },
-      collapsed: true,
-      ..BorderProperties::default()
-    }
-  }
-
-  fn xs(side: BorderSide) -> Vec<Point<f32>> {
-    let mut path = Vec::new();
-
-    collapsed_border().append_side_polygon_commands_at(
-      side,
-      &mut path,
-      Size {
-        width: 100.0,
-        height: 50.0,
-      },
-      Point::ZERO,
-    );
-
-    path
-      .into_iter()
-      .filter_map(|command| match command {
-        PathCommand::MoveTo(point) | PathCommand::LineTo(point) => Some(point),
-        _ => None,
-      })
-      .collect()
-  }
-
-  #[test]
-  fn the_wider_side_takes_the_whole_corner() {
-    let top = xs(BorderSide::Top);
-
-    assert!(top.iter().all(|point| point.x == 0.0 || point.x == 100.0));
-    assert!(top.iter().all(|point| point.y == 0.0 || point.y == 4.0));
-  }
-
-  #[test]
-  fn the_narrower_side_starts_after_it() {
-    let left = xs(BorderSide::Left);
-
-    assert!(left.iter().all(|point| point.x == 0.0 || point.x == 1.0));
-    assert!(left.iter().all(|point| point.y == 4.0 || point.y == 49.0));
-  }
 
   #[test]
   fn an_outset_keeps_square_corners_square() {

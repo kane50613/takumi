@@ -11,7 +11,7 @@ use super::{
 use crate::{
   geometry::{PathCommand, Point, Rect, Size},
   layout::{
-    border::{BorderProperties, BorderSide, PaintedSide, SideBand},
+    border::{BorderProperties, BorderSide, PaintedSide},
     contoured_rect::{Corner, CornerInfo, aligned_inset_corners, side_clips_from_corners},
     decoration::{ClipBox, ContourOrigin},
   },
@@ -143,12 +143,6 @@ impl SideSet {
   }
 }
 
-/// The sides that fill one band in one colour, merged so adjacent sides share no seam.
-struct SideFill {
-  band: SideBand,
-  area: Vec<PathCommand>,
-}
-
 impl<'b> BoxBorderPainter<'b> {
   /// Prepares `border` for a border box of `size`.
   pub fn new(border: &'b BorderProperties, size: Size<f32>) -> Self {
@@ -165,114 +159,7 @@ impl<'b> BoxBorderPainter<'b> {
     let mut border = *self.border;
 
     border.width = border.visible_side_widths();
-
-    if border.collapsed {
-      self.paint_collapsed(&border, at, device);
-    } else {
-      BorderShape::new(border, self.size).paint(at, device);
-    }
-  }
-
-  /// Paints a collapsed table border square, merging same-coloured sides into one fill.
-  fn paint_collapsed(&self, border: &BorderProperties, at: Affine, device: &mut dyn PaintDevice) {
-    let mut fills: SmallVec<[SideFill; 4]> = SmallVec::new();
-
-    for side in border.painted_sides() {
-      if matches!(side.style, BorderStyle::Dashed | BorderStyle::Dotted) {
-        self.paint_collapsed_pattern(border, side, at, device);
-        continue;
-      }
-
-      for band in border.side_bands(side) {
-        let area = self.band_region(border, side.side, &band);
-
-        match fills.iter_mut().find(|fill| fill.band == band) {
-          Some(fill) => fill.area.extend(area),
-          None => fills.push(SideFill { band, area }),
-        }
-      }
-    }
-
-    for fill in fills {
-      let area = FillShape::Path {
-        commands: fill.area,
-        rule: FillRule::NonZero,
-      };
-
-      device.fill_shape(&area, fill.band.color, at);
-    }
-  }
-
-  /// Strokes a dashed or dotted collapsed side along its centerline, clipped to its own region
-  /// when a neighbour has width.
-  fn paint_collapsed_pattern(
-    &self,
-    border: &BorderProperties,
-    side: PaintedSide,
-    at: Affine,
-    device: &mut dyn PaintDevice,
-  ) {
-    let has_neighbour = side
-      .side
-      .adjacent()
-      .iter()
-      .any(|adjacent| adjacent.of(border.width) > 0.0);
-
-    if has_neighbour {
-      let mut commands = Vec::with_capacity(5);
-
-      border.append_side_polygon_commands_at(side.side, &mut commands, self.size, Point::ZERO);
-      device.push_clip(
-        &FillShape::Path {
-          commands,
-          rule: FillRule::NonZero,
-        },
-        at,
-      );
-    }
-
-    let [start, end] = self.side_line(side);
-
-    StyledLine::box_side(start, end, side.width, side.style, side.color).paint(at, device);
-
-    if has_neighbour {
-      device.pop_clip();
-    }
-  }
-
-  /// The part of one band of `side` a collapsed border fills.
-  fn band_region(
-    &self,
-    border: &BorderProperties,
-    side: BorderSide,
-    band: &SideBand,
-  ) -> Vec<PathCommand> {
-    let mut strip = *border;
-    let mut commands = Vec::with_capacity(5);
-
-    strip.width = band.width;
-    strip.append_side_polygon_commands_at(
-      side,
-      &mut commands,
-      self.size.inset(band.inset),
-      band.inset.top_left(),
-    );
-
-    commands
-  }
-
-  /// The ends of the line through the middle of `side`, across the whole border box.
-  fn side_line(&self, side: PaintedSide) -> [Point<f32>; 2] {
-    let Size { width, height } = self.size;
-    let half = side.width / 2.0;
-    let point = |x, y| Point { x, y };
-
-    match side.side {
-      BorderSide::Top => [point(0.0, half), point(width, half)],
-      BorderSide::Bottom => [point(0.0, height - half), point(width, height - half)],
-      BorderSide::Left => [point(half, 0.0), point(half, height)],
-      BorderSide::Right => [point(width - half, 0.0), point(width - half, height)],
-    }
+    BorderShape::new(border, self.size).paint(at, device);
   }
 }
 

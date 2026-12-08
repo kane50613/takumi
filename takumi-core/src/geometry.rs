@@ -294,16 +294,6 @@ impl Rect<f32> {
       y: self.top,
     }
   }
-
-  /// Per-side `self - rhs`, clamped to zero.
-  pub(crate) fn saturating_sub(self, rhs: Self) -> Self {
-    Rect {
-      top: (self.top - rhs.top).max(0.0),
-      right: (self.right - rhs.right).max(0.0),
-      bottom: (self.bottom - rhs.bottom).max(0.0),
-      left: (self.left - rhs.left).max(0.0),
-    }
-  }
 }
 
 impl Rect<f32> {
