@@ -763,7 +763,7 @@ mod tests {
   #[test]
   fn an_animation_cut_short_is_truncated() {
     let failure = |bytes: &[u8]| {
-      decode_webp_frames(bytes, 0, None, None, |_| {})
+      decode_webp_frames(bytes, 0, None, None, &mut |_| {})
         .err()
         .and_then(|error| error.failure())
     };
