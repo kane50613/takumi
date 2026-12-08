@@ -19,7 +19,7 @@ features = ["napi5"]
 
 [dependencies.takumi-bindings-common]
 path = "../takumi-bindings-common"
-features = ["raster"]
+features = ["raster", "json"]
 
 [dependencies.takumi-core]
 path = "../takumi-core"

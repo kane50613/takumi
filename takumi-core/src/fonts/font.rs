@@ -53,7 +53,7 @@ impl Font {
   pub(crate) fn tab_width(
     &self,
     font_data: Option<&SimpleFontData>,
-    tab_size: TabSize,
+    tab_size: &TabSize,
     sizing: &SizingContext,
     position: Option<f32>,
   ) -> f32 {

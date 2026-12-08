@@ -48,15 +48,16 @@ pub(crate) struct ElementAnimations<'s> {
 }
 
 impl<'s> ElementAnimations<'s> {
-  /// The animations `base_style` runs at `time`, or `None` when it runs none.
+  /// The animations `base_style` runs at `time`, its times computed against `sizing`, or `None`
+  /// when it runs none.
   pub(crate) fn new(
     base_style: &ComputedStyle,
     stylesheet: &'s StyleSheet,
     time: u64,
-    viewport: Viewport,
+    sizing: &SizingContext,
   ) -> Option<Self> {
     let animations: Vec<ActiveAnimation> =
-      active_animations(base_style, stylesheet, time, viewport).collect();
+      active_animations(base_style, stylesheet, time, sizing).collect();
 
     (!animations.is_empty()).then_some(Self { animations })
   }
@@ -78,7 +79,7 @@ impl<'s> ElementAnimations<'s> {
     style: &mut ComputedStyle,
     longhands: &PropertyMask,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     let mut animations = self
       .animations
@@ -123,7 +124,7 @@ impl<'s> ElementAnimations<'s> {
     &self,
     style: &ComputedStyle,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> Vec<(String, String)> {
     let mut animated = Vec::new();
 
@@ -179,7 +180,7 @@ fn active_animations<'s>(
   base_style: &ComputedStyle,
   stylesheet: &'s StyleSheet,
   time: u64,
-  viewport: Viewport,
+  sizing: &SizingContext,
 ) -> impl Iterator<Item = ActiveAnimation<'s>> {
   let animation = &base_style.misc1_data;
 
@@ -188,7 +189,7 @@ fn active_animations<'s>(
     .iter()
     .enumerate()
     .filter_map(move |(index, name)| {
-      let keyframes = find_keyframes(stylesheet, name.as_ref()?, viewport)?;
+      let keyframes = find_keyframes(stylesheet, name.as_ref()?, sizing.viewport)?;
       let duration: AnimationTime = repeated_list_value(&animation.animation_duration, index);
       let delay: AnimationTime = repeated_list_value(&animation.animation_delay, index);
       // Blink pauses a paused CSS animation as it creates it, holding its current time at 0.
@@ -199,8 +200,8 @@ fn active_animations<'s>(
       };
       let sample = sample_animation_progress(
         current_time,
-        duration.milliseconds,
-        delay.milliseconds,
+        duration.milliseconds(sizing),
+        delay.milliseconds(sizing),
         repeated_list_value(&animation.animation_iteration_count, index),
         repeated_list_value(&animation.animation_direction, index),
         repeated_list_value(&animation.animation_fill_mode, index),
@@ -762,12 +763,12 @@ impl Animatable for Length {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
-    *self = interpolate_length(*from, *to, progress)
+    *self = interpolate_length(from, to, progress)
       .or_else(|| {
-        resolve_length_with_sizing(*from, sizing).and_then(|resolved_from| {
-          resolve_length_with_sizing(*to, sizing)
+        resolve_length_with_sizing(from, sizing).and_then(|resolved_from| {
+          resolve_length_with_sizing(to, sizing)
             .map(|resolved_to| Length::Px(lerp(resolved_from, resolved_to, progress)))
         })
       })
@@ -775,13 +776,13 @@ impl Animatable for Length {
   }
 }
 
-fn interpolate_length(from: Length, to: Length, progress: f32) -> Option<Length> {
+fn interpolate_length(from: &Length, to: &Length, progress: f32) -> Option<Length> {
   macro_rules! lerp_variants {
     ($($variant:ident),+ $(,)?) => {
       match (from, to) {
         $(
           (Length::$variant(lhs), Length::$variant(rhs)) => {
-            Some(Length::$variant(lerp(lhs, rhs, progress)))
+            Some(Length::$variant(lerp(*lhs, *rhs, progress)))
           }
         )+
         (Length::Auto, Length::Auto) => Some(Length::Auto),
@@ -790,16 +791,18 @@ fn interpolate_length(from: Length, to: Length, progress: f32) -> Option<Length>
     };
   }
   lerp_variants!(
-    Percentage, Rem, Em, Vh, Vw, CqH, CqW, CqMin, CqMax, VMin, VMax, Cm, Mm, In, Q, Pt, Pc, Px,
+    Percentage, Rem, Em, Vh, Vw, CqH, CqW, CqMin, CqMax, VMin, VMax, Cm, Mm, In, Q, Pt, Pc, Px, Vi,
+    Vb, Svw, Svh, Svi, Svb, SvMin, SvMax, Lvw, Lvh, Lvi, Lvb, LvMin, LvMax, Dvw, Dvh, Dvi, Dvb,
+    DvMin, DvMax, CqI, CqB,
   )
 }
 
-fn resolve_length_with_sizing(value: Length, sizing: &SizingContext) -> Option<f32> {
+fn resolve_length_with_sizing(value: &Length, sizing: &SizingContext) -> Option<f32> {
   if matches!(value, Length::Auto) {
     return None;
   }
 
-  Some(value.to_px(
+  Some(value.without_range().to_px(
     sizing,
     sizing.viewport.size.width.unwrap_or_default() as f32,
   ))
@@ -896,6 +899,20 @@ mod tests {
 
     assert_eq!(paused("0ms"), 0.0);
     assert_eq!(paused("-250ms"), 0.25);
+  }
+
+  /// A time past the float range saturates rather than turning infinite, so a forwards fill past
+  /// its end holds the last keyframe, as Chromium 158 does with `calc(1e36s)` and `calc(-1e36s)`.
+  #[test]
+  fn a_huge_time_saturates() {
+    let (mut style, stylesheet) = linear_animation("from { opacity: 0 } to { opacity: 1 }");
+    let animation = Rc::make_mut(&mut style.misc1_data);
+
+    animation.animation_duration = AnimationDurations::from_css_str("calc(1e36s)").unwrap();
+    animation.animation_delay = AnimationDurations::from_css_str("calc(-1e36s)").unwrap();
+    animation.animation_fill_mode = AnimationFillModes::from_css_str("forwards").unwrap();
+
+    assert_eq!(animate(style, &stylesheet, 0).svg_data.opacity.0, 1.0);
   }
 
   /// A step easing takes its lower step on the side the iteration's direction plays away from:
@@ -1020,13 +1037,13 @@ mod tests {
 
   /// `style` with every animation it runs at `time` applied.
   fn animate(style: ComputedStyle, stylesheet: &StyleSheet, time: u64) -> ComputedStyle {
-    let animations = ElementAnimations::new(&style, stylesheet, time, sizing().viewport)
-      .expect("an animation runs");
+    let animations =
+      ElementAnimations::new(&style, stylesheet, time, &sizing()).expect("an animation runs");
     let longhands = animations.longhands();
 
     let mut style = style;
 
-    animations.apply(&mut style, &longhands, &sizing(), current_color());
+    animations.apply(&mut style, &longhands, &sizing(), current_color().into());
     style
   }
 
@@ -1052,10 +1069,16 @@ mod tests {
   #[test]
   fn animatable_default_flips_at_half_progress() {
     let mut target = Dummy(9);
-    target.interpolate(&Dummy(3), &Dummy(7), 0.25, &sizing(), current_color());
+    target.interpolate(
+      &Dummy(3),
+      &Dummy(7),
+      0.25,
+      &sizing(),
+      current_color().into(),
+    );
     assert_eq!(target, Dummy(3));
 
-    target.interpolate(&Dummy(3), &Dummy(7), 0.5, &sizing(), current_color());
+    target.interpolate(&Dummy(3), &Dummy(7), 0.5, &sizing(), current_color().into());
     assert_eq!(target, Dummy(7));
   }
 
@@ -1064,7 +1087,7 @@ mod tests {
     fn interpolate<T: Animatable>(from: T, to: T, progress: f32) -> T {
       let mut value = from.clone();
 
-      value.interpolate(&from, &to, progress, &sizing(), current_color());
+      value.interpolate(&from, &to, progress, &sizing(), current_color().into());
       value
     }
 
@@ -1116,7 +1139,7 @@ mod tests {
     let to: BlendModes = Box::from([BlendMode::Screen, BlendMode::Overlay, BlendMode::Darken]);
     let mut value = from.clone();
 
-    value.interpolate(&from, &to, 0.5, &sizing(), current_color());
+    value.interpolate(&from, &to, 0.5, &sizing(), current_color().into());
 
     assert_eq!(
       value.as_ref(),
@@ -1139,7 +1162,7 @@ mod tests {
       &Length::Px(30.0),
       0.25,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
     assert_eq!(target, Length::Px(15.0));
   }
@@ -1152,7 +1175,7 @@ mod tests {
       &Length::Percentage(50.0),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(target, Length::Px(50.0));
@@ -1166,7 +1189,7 @@ mod tests {
       &None,
       0.25,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
     assert_eq!(target, Some(Length::Px(10.0)));
 
@@ -1175,7 +1198,7 @@ mod tests {
       &None,
       0.75,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
     assert_eq!(target, None);
   }
@@ -1194,7 +1217,7 @@ mod tests {
       )),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
@@ -1214,7 +1237,7 @@ mod tests {
       &BorderRadius::from(12.0),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(target, BorderRadius::from(8.0));
@@ -1228,7 +1251,7 @@ mod tests {
       &PercentageNumber(0.6),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert!((target.0 - 0.4).abs() < f32::EPSILON);
@@ -1242,7 +1265,7 @@ mod tests {
       &Some(Angle::new(90.0)),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(target, Some(Angle::new(45.0)));
@@ -1256,7 +1279,7 @@ mod tests {
       &Some(SpacePair::from_single(PercentageNumber(2.0))),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(target, Some(SpacePair::from_single(PercentageNumber(1.5))));
@@ -1270,7 +1293,7 @@ mod tests {
       &AspectRatio::Ratio(2.0),
       0.25,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(target, AspectRatio::Ratio(1.25));
@@ -1284,7 +1307,7 @@ mod tests {
       &FontStretch::from_percentage(1.25),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert!((target.percentage() - 1.0).abs() < f32::EPSILON);
@@ -1298,7 +1321,7 @@ mod tests {
       &FontWeight::from(700.0),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert!((target.value() - 550.0).abs() < f32::EPSILON);
@@ -1312,7 +1335,7 @@ mod tests {
       &TextDecorationThickness::Length(Length::Px(10.0)),
       0.25,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(target, TextDecorationThickness::Length(Length::Px(4.0)));
@@ -1326,7 +1349,7 @@ mod tests {
       &FlexGrow(3.0),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert!((target.0 - 2.0).abs() < f32::EPSILON);
@@ -1340,7 +1363,7 @@ mod tests {
       &Transform::Translate(Length::Px(20.0), Length::Px(30.0)),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
@@ -1363,7 +1386,7 @@ mod tests {
       },
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
@@ -1392,7 +1415,7 @@ mod tests {
         offset_y: Length::Px(10.0),
         blur_radius: Length::Px(20.0),
         spread_radius: Length::Px(30.0),
-        color: ColorInput::Value(Color([0, 0, 0, 255])),
+        color: ColorInput::from(Color([0, 0, 0, 255])),
       },
       &BoxShadow {
         inset: false,
@@ -1400,11 +1423,11 @@ mod tests {
         offset_y: Length::Px(30.0),
         blur_radius: Length::Px(40.0),
         spread_radius: Length::Px(50.0),
-        color: ColorInput::Value(Color([200, 100, 50, 255])),
+        color: ColorInput::from(Color([200, 100, 50, 255])),
       },
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
@@ -1415,7 +1438,7 @@ mod tests {
         offset_y: Length::Px(20.0),
         blur_radius: Length::Px(30.0),
         spread_radius: Length::Px(40.0),
-        color: ColorInput::Value(Color([100, 50, 25, 255])),
+        color: ColorInput::from(Color([100, 50, 25, 255])),
       }
     );
   }
@@ -1433,17 +1456,17 @@ mod tests {
         offset_x: Length::Px(0.0),
         offset_y: Length::Px(10.0),
         blur_radius: Length::Px(20.0),
-        color: ColorInput::Value(Color([0, 0, 0, 255])),
+        color: ColorInput::from(Color([0, 0, 0, 255])),
       },
       &TextShadow {
         offset_x: Length::Px(20.0),
         offset_y: Length::Px(30.0),
         blur_radius: Length::Px(40.0),
-        color: ColorInput::Value(Color([200, 100, 50, 255])),
+        color: ColorInput::from(Color([200, 100, 50, 255])),
       },
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
@@ -1452,7 +1475,7 @@ mod tests {
         offset_x: Length::Px(10.0),
         offset_y: Length::Px(20.0),
         blur_radius: Length::Px(30.0),
-        color: ColorInput::Value(Color([100, 50, 25, 255])),
+        color: ColorInput::from(Color([100, 50, 25, 255])),
       }
     );
   }
@@ -1465,7 +1488,7 @@ mod tests {
       &Filter::Blur(Length::Px(12.0)),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(target, Filter::Blur(Length::Px(8.0)));
@@ -1610,7 +1633,7 @@ mod tests {
       &vec![Length::Px(20.0), Length::Px(30.0)],
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(values, vec![Length::Px(10.0), Length::Px(20.0)]);
@@ -1638,7 +1661,7 @@ mod tests {
       .into(),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
@@ -1665,7 +1688,7 @@ mod tests {
       &[Transform::Scale(2.0, 2.0), Transform::Scale(4.0, 4.0)].into(),
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
@@ -1708,11 +1731,53 @@ mod tests {
       &animated_properties,
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(base_style.box_data.width, Length::Px(20.0).into());
     assert_eq!(base_style.box_data.height, Length::Px(20.0).into());
+  }
+
+  /// Blink's `InterpolableLength` blends a math function before the property's range applies, so
+  /// `calc(10% - 100px)` at a 200px basis takes part as -80px, and the result clamps at 0.
+  #[test]
+  fn a_non_negative_length_interpolates_unclamped_then_clamps() {
+    let padding = |padding_left: Length| ComputedStyle {
+      box_data: Rc::new(StyleBoxData {
+        padding_left,
+        ..Default::default()
+      }),
+      ..ComputedStyle::default()
+    };
+    let Some(Some(negative)) = Length::from_css_str("calc(10% - 100px)")
+      .ok()
+      .map(NonNegative::non_negative)
+    else {
+      panic!("calc(10% - 100px) did not parse");
+    };
+    let animated_properties: PropertyMask = [LonghandId::PaddingLeft].into_iter().collect();
+    let interpolated = |from: &ComputedStyle, to: &ComputedStyle, progress: f32| {
+      let mut style = ComputedStyle::default();
+
+      style.apply_interpolated_properties(
+        from,
+        to,
+        &animated_properties,
+        progress,
+        &sizing(),
+        current_color().into(),
+      );
+      style.box_data.padding_left.clone()
+    };
+
+    assert_eq!(
+      interpolated(&padding(negative), &padding(Length::Px(100.0)), 0.5),
+      Length::Px(10.0)
+    );
+    assert_eq!(
+      interpolated(&padding(Length::Px(0.0)), &padding(Length::Px(100.0)), -0.5),
+      Length::Px(0.0)
+    );
   }
 
   #[test]
@@ -1734,7 +1799,7 @@ mod tests {
       &animated_properties,
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(base_style.misc3_data.rotate, Some(Angle::new(22.5)));
@@ -1759,7 +1824,7 @@ mod tests {
       &animated_properties,
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(base_style.misc1_data.flex_grow, Some(FlexGrow(2.0)));
@@ -1784,7 +1849,7 @@ mod tests {
       &animated_properties,
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(base_style.misc2_data.flex_shrink, Some(FlexGrow(2.0)));
@@ -1810,7 +1875,7 @@ mod tests {
       &animated_properties,
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
@@ -1825,7 +1890,7 @@ mod tests {
     let from = ComputedStyle::default();
     let to = ComputedStyle {
       misc_inherited1_data: Rc::new(StyleMiscInherited1Data {
-        webkit_text_stroke_color: Some(ColorInput::Value(Color([110, 120, 130, 255]))),
+        webkit_text_stroke_color: Some(ColorInput::from(Color([110, 120, 130, 255]))),
         ..Default::default()
       }),
       ..ComputedStyle::default()
@@ -1839,12 +1904,12 @@ mod tests {
       &animated_properties,
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
       base_style.misc_inherited1_data.webkit_text_stroke_color,
-      Some(ColorInput::Value(Color([60, 70, 80, 255])))
+      Some(ColorInput::from(Color([60, 70, 80, 255])))
     );
   }
 
@@ -1853,18 +1918,18 @@ mod tests {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle {
       inherited_data: Rc::new(StyleInheritedData {
-        color: ColorInput::Value(Color([20, 40, 60, 255])),
+        color: ColorInput::from(Color([20, 40, 60, 255])),
         ..Default::default()
       }),
       ..ComputedStyle::default()
     };
     let to = ComputedStyle {
       inherited_data: Rc::new(StyleInheritedData {
-        color: ColorInput::Value(Color([20, 40, 60, 255])),
+        color: ColorInput::from(Color([20, 40, 60, 255])),
         ..Default::default()
       }),
       misc_inherited1_data: Rc::new(StyleMiscInherited1Data {
-        webkit_text_fill_color: Some(ColorInput::Value(Color([120, 140, 160, 255]))),
+        webkit_text_fill_color: Some(ColorInput::from(Color([120, 140, 160, 255]))),
         ..Default::default()
       }),
       ..ComputedStyle::default()
@@ -1877,12 +1942,12 @@ mod tests {
       &animated_properties,
       0.5,
       &sizing(),
-      current_color(),
+      current_color().into(),
     );
 
     assert_eq!(
       base_style.misc_inherited1_data.webkit_text_fill_color,
-      Some(ColorInput::Value(Color([70, 90, 110, 255])))
+      Some(ColorInput::from(Color([70, 90, 110, 255])))
     );
   }
 
@@ -1900,12 +1965,12 @@ mod tests {
       hanging: true,
     };
 
-    target.interpolate(&from, &to, 0.25, &sizing(), current_color());
+    target.interpolate(&from, &to, 0.25, &sizing(), current_color().into());
     assert_eq!(target.amount, Length::Px(15.0));
     assert!(!target.each_line);
     assert!(!target.hanging);
 
-    target.interpolate(&from, &to, 0.75, &sizing(), current_color());
+    target.interpolate(&from, &to, 0.75, &sizing(), current_color().into());
     assert_eq!(target.amount, Length::Px(25.0));
     assert!(target.each_line);
     assert!(target.hanging);

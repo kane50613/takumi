@@ -170,7 +170,7 @@
     <stop offset=".524" stop-color="#009400"/>
     <stop offset=".54" stop-color="#009500"/>
     <stop offset=".556" stop-color="#00951d"/>
-    <stop offset=".571" stop-color="#009533"/>
+    <stop offset=".571" stop-color="#009633"/>
     <stop offset=".587" stop-color="#009543"/>
     <stop offset=".603" stop-color="#009551"/>
     <stop offset=".619" stop-color="#00945d"/>
@@ -192,7 +192,7 @@
     <stop offset=".873" stop-color="#005ce9"/>
     <stop offset=".889" stop-color="#0056ee"/>
     <stop offset=".905" stop-color="#004ef3"/>
-    <stop offset=".921" stop-color="#0047f6"/>
+    <stop offset=".921" stop-color="#0047f7"/>
     <stop offset=".937" stop-color="#003efa"/>
     <stop offset=".952" stop-color="#0034fc"/>
     <stop offset=".968" stop-color="#0029fe"/>

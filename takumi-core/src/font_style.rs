@@ -251,6 +251,7 @@ impl<'s> SizedFontStyle<'s> {
       stroke_width: style
         .misc_inherited1_data
         .webkit_text_stroke_width
+        .clone()
         .unwrap_or_default()
         .to_px(&context.sizing, context.sizing.font_size),
       letter_spacing: style
@@ -267,14 +268,16 @@ impl<'s> SizedFontStyle<'s> {
         .webkit_text_fill_color
         .as_ref()
         .unwrap_or(&style.inherited_data.color)
-        .resolve(context.current_color),
+        .resolve(context.current_color)
+        .to_rgba8(),
       text_stroke_color: style
         .misc_inherited1_data
         .webkit_text_stroke_color
         .as_ref()
         .map_or(context.current_color, |color| {
           color.resolve(context.current_color)
-        }),
+        })
+        .to_rgba8(),
       text_decorations: context.text_decorations.clone(),
     }
   }

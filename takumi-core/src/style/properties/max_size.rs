@@ -1,13 +1,13 @@
 use std::fmt;
 
 use crate::style::{
-  Animatable, Color, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
+  SizingContext, ToCss, discrete,
 };
 use cssparser::Parser;
 
 /// Represents the `max-width`/`max-height` value: either `none` (unbounded) or a [`Length`].
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum MaxSize {
   /// No maximum; the box is unbounded on this axis.
   #[default]
@@ -17,16 +17,26 @@ pub enum MaxSize {
 }
 
 impl MaxSize {
-  /// Whether it is a negative length, which a sizing property rejects.
-  pub(crate) fn is_negative(self) -> bool {
-    matches!(self, Self::Length(length) if length.is_negative())
+  /// The maximum as a [`Length`], or `None` for `none`.
+  pub(crate) fn as_length(&self) -> Option<Length> {
+    match self {
+      Self::Length(length) => Some(length.clone()),
+      Self::None => None,
+    }
+  }
+}
+
+impl NonNegative for MaxSize {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Length(length) => length.non_negative().map(Self::Length),
+      value => Some(value),
+    }
   }
 
-  /// The maximum as a [`Length`], or `None` for `none`.
-  pub(crate) fn as_length(self) -> Option<Length> {
-    match self {
-      Self::Length(length) => Some(length),
-      Self::None => None,
+  fn clamp_interpolated(&mut self) {
+    if let Self::Length(length) = self {
+      length.clamp_interpolated();
     }
   }
 }
@@ -46,7 +56,7 @@ impl Animatable for MaxSize {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(Length::interpolated(

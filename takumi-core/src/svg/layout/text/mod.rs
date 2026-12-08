@@ -235,7 +235,7 @@ impl SvgLayout<'_> {
     let text_length = (kind != ElementKind::Anchor)
       .then(|| self.length_attribute(index, "textLength"))
       .flatten()
-      .map(|length| self.px(&styled, scope, length, LengthAxis::X))
+      .map(|length| self.px(&styled, scope, &length, LengthAxis::X))
       .filter(|length| *length > 0.0);
     let length_adjust = if self.attribute(index, "lengthAdjust") == Some("spacingAndGlyphs") {
       LengthAdjust::SpacingAndGlyphs
@@ -366,7 +366,7 @@ impl SvgLayout<'_> {
     let start_offset = match self.length_attribute(text_path.index, "startOffset") {
       // A percentage is a distance along the whole path.
       Some(Length::Percentage(percent)) => (path.length() * f64::from(percent) / 100.0) as f32,
-      Some(length) => self.px(text_path, scope, length, LengthAxis::X),
+      Some(length) => self.px(text_path, scope, &length, LengthAxis::X),
       None => 0.0,
     };
 

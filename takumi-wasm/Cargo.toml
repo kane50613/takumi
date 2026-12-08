@@ -10,7 +10,6 @@ crate-type = ["cdylib"]
 [dependencies]
 serde-wasm-bindgen.workspace = true
 wasm-bindgen.workspace = true
-base64.workspace = true
 js-sys.workspace = true
 
 [dependencies.takumi-bindings-common]

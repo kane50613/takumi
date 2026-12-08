@@ -281,7 +281,7 @@ pub(crate) fn decode_apng_frames(
   skip: usize,
   limit: Option<usize>,
   target: Option<DecodeTarget>,
-  mut push: impl FnMut(Arc<ImageBuffer>),
+  push: &mut dyn FnMut(Arc<ImageBuffer>),
 ) -> DecodeResult<bool> {
   let mut reader = apng_reader(bytes)?;
   let (width, height) = (reader.info().width, reader.info().height);

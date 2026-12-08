@@ -45,8 +45,8 @@ fn test_inline_text_span_opacity() {
       .with(StyleDeclaration::height(Length::Px(120.0)))
       .with(StyleDeclaration::font_size(Length::Px(96.0).into()))
       .with(StyleDeclaration::font_weight(FontWeight::from(700.0)))
-      .with(StyleDeclaration::color(ColorInput::Value(Color::black())))
-      .with(StyleDeclaration::background_color(ColorInput::Value(
+      .with(StyleDeclaration::color(ColorInput::from(Color::black())))
+      .with(StyleDeclaration::background_color(ColorInput::from(
         Color::white(),
       ))),
   );
@@ -80,8 +80,8 @@ fn test_inline_span_opacity_groups_nested_text() {
       .with(StyleDeclaration::height(Length::Px(120.0)))
       .with(StyleDeclaration::font_size(Length::Px(96.0).into()))
       .with(StyleDeclaration::font_weight(FontWeight::from(700.0)))
-      .with(StyleDeclaration::color(ColorInput::Value(Color::black())))
-      .with(StyleDeclaration::background_color(ColorInput::Value(
+      .with(StyleDeclaration::color(ColorInput::from(Color::black())))
+      .with(StyleDeclaration::background_color(ColorInput::from(
         Color::white(),
       ))),
   );

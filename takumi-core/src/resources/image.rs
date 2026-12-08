@@ -4,10 +4,10 @@
 use super::animated::AnimatedFormat;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 pub use super::animated::AnimatedSource;
-#[cfg(feature = "svg")]
-use std::borrow::Cow;
 #[cfg(feature = "svg-sizing")]
 use std::str::FromStr;
+#[cfg(feature = "svg")]
+use std::{borrow::Cow, hash::Hash};
 use std::{str::from_utf8, sync::Arc};
 
 use serde::Deserialize;
@@ -30,7 +30,7 @@ use crate::resources::svg_size::SvgSize;
 #[cfg(feature = "svg-raster")]
 use crate::style::Affine;
 #[cfg(feature = "svg")]
-use crate::style::Color;
+use crate::style::{AbsoluteColor, ToCss};
 #[cfg(feature = "svg-raster")]
 use crate::svg::filter::SvgFilter;
 #[cfg(feature = "svg")]
@@ -185,7 +185,7 @@ impl SvgPicture {
     hasher.update(&viewport.height.to_bits().to_le_bytes());
 
     if reads.color {
-      hasher.update(&host.current_color.0);
+      host.current_color.key().hash(&mut hasher);
     }
 
     if reads.fonts {
@@ -254,7 +254,7 @@ impl SvgSource {
       return Cow::Borrowed(&self.source);
     }
 
-    self.with_color_attribute(host.current_color)
+    self.with_color_attribute(&host.current_color)
   }
 
   /// Whether the layout at `viewport` in `host` reads the host's color, from the reads a cached
@@ -268,7 +268,7 @@ impl SvgSource {
 
   /// The markup with `color` as a root presentation attribute, unless the root sets one, which a
   /// second would make malformed.
-  fn with_color_attribute(&self, color: Color) -> Cow<'_, str> {
+  fn with_color_attribute(&self, color: &AbsoluteColor) -> Cow<'_, str> {
     if self.document.has_color() {
       return Cow::Borrowed(&self.source);
     }
@@ -286,13 +286,12 @@ impl SvgSource {
       return Cow::Borrowed(&self.source);
     }
 
-    let [red, green, blue, alpha] = color.0;
     let mut markup = String::with_capacity(self.source.len() + 32);
 
     markup.push_str(&self.source[..insert_at]);
-    markup.push_str(&format!(
-      " color=\"#{red:02x}{green:02x}{blue:02x}{alpha:02x}\""
-    ));
+    markup.push_str(" color=\"");
+    let _ = color.to_css(&mut markup);
+    markup.push('"');
     markup.push_str(&self.source[insert_at..]);
     Cow::Owned(markup)
   }
@@ -878,25 +877,20 @@ pub fn to_data_url(mime: &str, bytes: &[u8]) -> String {
   out.push_str(mime);
   out.push_str(";base64,");
   for chunk in bytes.chunks(3) {
-    let b = [
+    let n = u32::from_be_bytes([
+      0,
       chunk[0],
       *chunk.get(1).unwrap_or(&0),
       *chunk.get(2).unwrap_or(&0),
-    ];
-    let n = u32::from_be_bytes([0, b[0], b[1], b[2]]);
-    let mut encoded = [
-      ALPHABET[(n >> 18) as usize & 63],
-      ALPHABET[(n >> 12) as usize & 63],
-      ALPHABET[(n >> 6) as usize & 63],
-      ALPHABET[n as usize & 63],
-    ];
-    if chunk.len() < 3 {
-      encoded[3] = b'=';
+    ]);
+
+    for (index, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+      out.push(if index > chunk.len() {
+        '='
+      } else {
+        char::from(ALPHABET[(n >> shift) as usize & 63])
+      });
     }
-    if chunk.len() < 2 {
-      encoded[2] = b'=';
-    }
-    out.push_str(std::str::from_utf8(&encoded).unwrap_or_default());
   }
   out
 }
@@ -1017,7 +1011,7 @@ mod encoded_tests {
         height,
         ImageScalingAlgorithm::Auto,
         0,
-        &RenderContext::with_current_color(Color::black()),
+        &RenderContext::with_current_color(Color::black().into()),
       )
       .unwrap()
     {
@@ -1081,7 +1075,7 @@ mod tests {
   #[cfg(feature = "svg")]
   use crate::{
     Fonts,
-    style::{FontFamily, FromCssStr},
+    style::{ColorSpace, FontFamily, FromCssStr},
     viewport::Viewport,
   };
 
@@ -1416,11 +1410,10 @@ mod tests {
           )
           .unwrap_or_else(|| panic!("{format} frame {index} should seek"));
 
-        let mut replayed = None;
-        animated_format
-          .decode_frames(&bytes, index, Some(1), None, |frame| replayed = Some(frame))
-          .expect("replay decodes");
-        let replayed = replayed.expect("replayed frame");
+        let replayed = animated_format
+          .frame(&bytes, index, None)
+          .expect("replay decodes")
+          .expect("replayed frame");
 
         assert_eq!(
           seeked.data(),
@@ -1444,9 +1437,7 @@ mod tests {
     // A 16384x16384 canvas: each side minus one as a 24-bit value.
     bytes[canvas..canvas + 6].copy_from_slice(&[0xFF, 0x3F, 0, 0xFF, 0x3F, 0]);
 
-    let error = AnimatedFormat::WebP
-      .decode_frames(&bytes, 0, None, None, |_| {})
-      .unwrap_err();
+    let error = AnimatedFormat::WebP.frame(&bytes, 0, None).unwrap_err();
 
     assert!(
       error.to_string().contains("exceed the decode budget"),
@@ -1702,7 +1693,7 @@ mod tests {
 
     source
       .picture(
-        &RenderContext::with_current_color(color).for_svg_element(),
+        &RenderContext::with_current_color(color.into()).for_svg_element(),
         Size {
           width: 4.0,
           height: 4.0,
@@ -1808,7 +1799,7 @@ mod tests {
     Ok(
       source
         .picture(
-          &RenderContext::with_current_color(Color([0, 0, 0, 255])),
+          &RenderContext::with_current_color(Color([0, 0, 0, 255]).into()),
           Size {
             width: 4.0,
             height: 4.0,
@@ -1880,17 +1871,31 @@ mod tests {
   fn svg_embedded_source_injects_the_host_color_it_reads() -> Result<(), ImageError> {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="currentColor"/></svg>"#;
     let source: SvgSource = svg.parse()?;
-    let image = RenderContext::with_current_color(Color([255, 0, 0, 255]));
+    let image = RenderContext::with_current_color(Color([255, 0, 0, 255]).into());
     let red = image.for_svg_element();
     let small = Size::new(4.0, 4.0);
 
     let injected = source.embedded_source(&red, small);
-    assert!(injected.starts_with(r##"<svg color="#ff0000ff""##));
+    assert!(injected.starts_with(r#"<svg color="rgb(255, 0, 0)""#));
     // An image reads nothing of its host.
     assert!(matches!(
       source.embedded_source(&image, small),
       Cow::Borrowed(_)
     ));
+
+    // A host color outside sRGB keeps its full value, which a `color-mix()` in the document reads.
+    let wide_gamut = RenderContext::with_current_color(AbsoluteColor::from_color_space(
+      ColorSpace::Srgb,
+      [Some(2.0), Some(0.0), Some(0.0)],
+      Some(1.0),
+    ))
+    .for_svg_element();
+
+    assert!(
+      source
+        .embedded_source(&wide_gamut, small)
+        .starts_with(r#"<svg color="color(srgb 2 0 0)""#)
+    );
 
     // A stylesheet that escapes the keyword still takes the host color.
     let escaped = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><style>rect { fill: currentcol\6f r }</style><rect width="4" height="4"/></svg>"#;
@@ -1899,7 +1904,7 @@ mod tests {
     assert!(
       source
         .embedded_source(&red, small)
-        .starts_with(r##"<svg color="#ff0000ff""##)
+        .starts_with(r#"<svg color="rgb(255, 0, 0)""#)
     );
 
     let own = r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" color="#00ff00"><rect width="4" height="4" fill="currentColor"/></svg>"##;
@@ -1930,7 +1935,7 @@ mod tests {
     assert!(
       source
         .embedded_source(&red, Size::new(16.0, 16.0))
-        .starts_with(r##"<svg color="#ff0000ff""##)
+        .starts_with(r#"<svg color="rgb(255, 0, 0)""#)
     );
     Ok(())
   }
@@ -1958,7 +1963,7 @@ mod tests {
       2,
       ImageScalingAlgorithm::Auto,
       0,
-      &RenderContext::with_current_color(Color::black()),
+      &RenderContext::with_current_color(Color::black().into()),
     )?;
 
     assert!(matches!(rendered, RenderedImage::Sampled { .. }));
@@ -1982,7 +1987,7 @@ mod tests {
       4,
       ImageScalingAlgorithm::Pixelated,
       0,
-      &RenderContext::with_current_color(Color::black()),
+      &RenderContext::with_current_color(Color::black().into()),
     )?;
     let RenderedImage::Sampled {
       width,

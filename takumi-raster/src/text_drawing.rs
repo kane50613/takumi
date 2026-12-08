@@ -18,7 +18,8 @@ use crate::{
     glyph::{ResolvedBitmapGlyph, ResolvedColorLayer, ResolvedGlyph, ResolvedOutlineGlyph},
     glyph_cache::GlyphCache,
   },
-  shader::{ImageFilter, ImageShader, Shader},
+  sampler::{ImageFilter, ImageShader},
+  shader::Shader,
   style::{Affine, BlendMode, Color, FillRule, PaintPhase, math::mul_div_255},
 };
 
@@ -360,6 +361,7 @@ pub(crate) fn bitmap_coverage(
   let shader = Shader::Image(ImageShader::new(
     pixels,
     level_to_device,
+    Some(outline.bounds()),
     SpreadMethod::Pad,
     ImageFilter::Linear,
     1.0,

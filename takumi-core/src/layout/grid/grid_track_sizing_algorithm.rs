@@ -980,8 +980,8 @@ pub(crate) fn calculate_gutter_size(
   }
 
   let (gap, basis) = match direction {
-    GridTrackSizingDirection::ForColumns => (style.column_gap, available_size.inline_size),
-    GridTrackSizingDirection::ForRows => (style.row_gap, available_size.block_size),
+    GridTrackSizingDirection::ForColumns => (style.column_gap.clone(), available_size.inline_size),
+    GridTrackSizingDirection::ForRows => (style.row_gap.clone(), available_size.block_size),
   };
 
   gap

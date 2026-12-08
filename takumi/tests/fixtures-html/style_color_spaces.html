@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>style_color_spaces</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .swatches {
+        display: flex;
+        flex-wrap: wrap;
+        align-content: flex-start;
+        gap: 4px;
+        box-sizing: border-box;
+        padding: 4px;
+        width: 228px;
+        height: 88px;
+        background: white;
+      }
+      .swatches > div {
+        width: 24px;
+        height: 24px;
+      }
+      .outlined {
+        box-sizing: border-box;
+        border: 6px solid color-mix(in srgb, color(display-p3 0 1 0), black);
+        background: oklch(from rgb(255 0 0) l c h / 0.5);
+      }
+    </style>
+  </head>
+  <body style="width: 228px; height: 88px">
+    <div class="swatches">
+      <div style="background: color-mix(in srgb, color(display-p3 0 1 0), black)"></div>
+      <div style="background: lch(from color(display-p3 0 1 0) l 0 h)"></div>
+      <div style="background: color-mix(in oklch, oklch(0.6 0.2 none), oklch(0.8 0.1 120))"></div>
+      <div
+        style="background: color-mix(in oklch, color(display-p3 0 1 0) 30%, oklch(0.5 0.1 none))"
+      ></div>
+      <div style="background: color-mix(in srgb, rgb(none 0 0), rgb(255 0 0))"></div>
+      <div style="background: color-mix(in display-p3, color(display-p3 0 1 0), red)"></div>
+      <div style="background: color(from color(srgb 0.2 0.4 0.6) srgb b g r)"></div>
+      <div style="background: color(rec2020 0.2 0.8 0.3)"></div>
+      <div style="background: color(prophoto-rgb 0.4 0.5 0.6)"></div>
+      <div style="background: color(a98-rgb 0.4 0.5 0.6)"></div>
+      <div style="background: color(xyz-d50 0.3 0.4 0.2)"></div>
+      <div style="background: color(srgb-linear 0.2 0.4 0.6)"></div>
+      <div style="background: color-mix(in lab, red, blue)"></div>
+      <div style="background: color-mix(in xyz, red, blue)"></div>
+      <div style="background: color-mix(in lch, purple, plum)"></div>
+      <div style="background: lab(50 100 -100)"></div>
+      <div style="background: hsl(from color(display-p3 0 1 0) h s l)"></div>
+      <div style="background: hwb(from color(display-p3 0 0 1) h w b)"></div>
+      <div style="background: rgba(0, 255, 255, 0.7)"></div>
+      <div style="background: rgb(from color(display-p3 0 1 0) r g b)"></div>
+      <div
+        style="
+          background: color-mix(in oklab, color(display-p3 0 1 0) 40%, color(display-p3 1 0 1));
+        "
+      ></div>
+      <div class="outlined"></div>
+    </div>
+  </body>
+</html>

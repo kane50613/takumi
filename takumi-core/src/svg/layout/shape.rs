@@ -62,7 +62,7 @@ impl SvgLayout<'_> {
     }
   }
 
-  fn size_px(&self, styled: &Styled, scope: &Scope, size: Size, axis: LengthAxis) -> f32 {
+  fn size_px(&self, styled: &Styled, scope: &Scope, size: &Size, axis: LengthAxis) -> f32 {
     match size {
       Size::Length(length) => self.px(styled, scope, length, axis),
       _ => 0.0,
@@ -71,16 +71,16 @@ impl SvgLayout<'_> {
 
   fn rect_commands(&self, styled: &Styled, scope: &Scope) -> Option<Vec<PathCommand>> {
     let style = styled.style();
-    let width = self.size_px(styled, scope, style.box_data.width, LengthAxis::X);
-    let height = self.size_px(styled, scope, style.box_data.height, LengthAxis::Y);
+    let width = self.size_px(styled, scope, &style.box_data.width, LengthAxis::X);
+    let height = self.size_px(styled, scope, &style.box_data.height, LengthAxis::Y);
 
     if !is_valid_length(width) || !is_valid_length(height) {
       return None;
     }
 
     let geometry = &style.svg_geometry_data;
-    let x = self.px(styled, scope, geometry.x, LengthAxis::X);
-    let y = self.px(styled, scope, geometry.y, LengthAxis::Y);
+    let x = self.px(styled, scope, &geometry.x, LengthAxis::X);
+    let y = self.px(styled, scope, &geometry.y, LengthAxis::Y);
     let (mut rx, mut ry) = self.radii(styled, scope);
 
     // The radii are at most half the size, once resolved.
@@ -135,12 +135,12 @@ impl SvgLayout<'_> {
     let geometry = &styled.style().svg_geometry_data;
     let radius = |length: Length, axis| {
       // A `calc()` below zero clamps to zero, as the properties are non-negative.
-      (!matches!(length, Length::Auto)).then(|| self.px(styled, scope, length, axis).max(0.0))
+      (!matches!(length, Length::Auto)).then(|| self.px(styled, scope, &length, axis).max(0.0))
     };
 
     match (
-      radius(geometry.rx, LengthAxis::X),
-      radius(geometry.ry, LengthAxis::Y),
+      radius(geometry.rx.clone(), LengthAxis::X),
+      radius(geometry.ry.clone(), LengthAxis::Y),
     ) {
       (None, None) => (0.0, 0.0),
       (Some(rx), None) => (rx, rx),
@@ -151,17 +151,17 @@ impl SvgLayout<'_> {
 
   fn circle_commands(&self, styled: &Styled, scope: &Scope) -> Option<Vec<PathCommand>> {
     let geometry = &styled.style().svg_geometry_data;
-    let cx = self.px(styled, scope, geometry.cx, LengthAxis::X);
-    let cy = self.px(styled, scope, geometry.cy, LengthAxis::Y);
-    let r = self.px(styled, scope, geometry.r, LengthAxis::Other);
+    let cx = self.px(styled, scope, &geometry.cx, LengthAxis::X);
+    let cy = self.px(styled, scope, &geometry.cy, LengthAxis::Y);
+    let r = self.px(styled, scope, &geometry.r, LengthAxis::Other);
 
     is_valid_length(r).then(|| ellipse_outline(cx, cy, r, r))
   }
 
   fn ellipse_commands(&self, styled: &Styled, scope: &Scope) -> Option<Vec<PathCommand>> {
     let geometry = &styled.style().svg_geometry_data;
-    let cx = self.px(styled, scope, geometry.cx, LengthAxis::X);
-    let cy = self.px(styled, scope, geometry.cy, LengthAxis::Y);
+    let cx = self.px(styled, scope, &geometry.cx, LengthAxis::X);
+    let cy = self.px(styled, scope, &geometry.cy, LengthAxis::Y);
     let (rx, ry) = self.radii(styled, scope);
 
     (is_valid_length(rx) && is_valid_length(ry)).then(|| ellipse_outline(cx, cy, rx, ry))

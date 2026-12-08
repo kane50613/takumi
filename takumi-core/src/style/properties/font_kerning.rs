@@ -54,8 +54,8 @@ mod tests {
       keyword.to_string(),
       "Unexpected token: kern, expected a value of 'auto', 'normal' or 'none'"
     );
-    assert_eq!(number.to_string(), "Basic(UnexpectedToken)");
-    assert_eq!(string.to_string(), "Basic(UnexpectedToken)");
-    assert_eq!(function.to_string(), "Basic(UnexpectedToken)");
+    assert_eq!(number.to_string(), "unexpected token");
+    assert_eq!(string.to_string(), "unexpected token");
+    assert_eq!(function.to_string(), "unexpected token");
   }
 }

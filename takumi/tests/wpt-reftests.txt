@@ -1585,7 +1585,6 @@ css/css-images/gradient/
 !css/css-images/gradient/gradient-eval-008.html
 !css/css-images/gradient/gradient-eval-009.html
 !css/css-images/gradient/gradient-increasing-hue-lch.html
-!css/css-images/gradient/gradient-infinity-003.html
 !css/css-images/gradient/gradient-longer-hue-hsl-001.html
 !css/css-images/gradient/gradient-longer-hue-hsl-004.html
 !css/css-images/gradient/gradient-longer-hue-hsl-008.html
@@ -1634,11 +1633,15 @@ css/css-images/multiple-position-color-stop-conic.html
 css/css-images/multiple-position-color-stop-linear-2.html
 css/css-images/multiple-position-color-stop-linear.html
 css/css-images/multiple-position-color-stop-radial-2.html
+css/css-images/multiple-position-color-stop-radial.html
+css/css-images/normalization-conic-2.html
 css/css-images/normalization-conic-degenerate.html
+css/css-images/normalization-conic.html
 css/css-images/normalization-linear-2.html
 css/css-images/normalization-linear-degenerate.html
 css/css-images/normalization-linear.html
 css/css-images/normalization-radial-2.html
+css/css-images/normalization-radial-3.html
 css/css-images/normalization-radial-4.html
 css/css-images/normalization-radial-degenerate.html
 css/css-images/normalization-radial.html
@@ -1699,6 +1702,7 @@ css/css-images/object-view-box-writing-mode-canvas.html
 css/css-images/object-view-box-writing-mode-img.html
 css/css-images/object-view-box-writing-mode-svg.html
 css/css-images/object-view-box-writing-mode-video.html
+css/css-images/out-of-range-color-stop-conic.html
 css/css-images/radial-gradient-container-relative-units-001.html
 css/css-images/radial-gradient-container-relative-units-002.html
 css/css-images/radial-gradient-container-relative-units-003.html

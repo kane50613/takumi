@@ -68,7 +68,7 @@ impl SvgLayout<'_> {
     let mut color_opacity = 1.0;
     let (paint, context) =
       self.convert_paint(&data.stroke, styled, has_bbox, scope, &mut color_opacity)?;
-    let width = self.px(styled, scope, data.stroke_width, LengthAxis::Other);
+    let width = self.px(styled, scope, &data.stroke_width, LengthAxis::Other);
 
     if !(width > 0.0 && width.is_finite()) {
       return None;
@@ -84,7 +84,7 @@ impl SvgLayout<'_> {
       dash: self.dash_pattern(styled, scope).map(|dashes| {
         Rc::new((
           dashes,
-          self.px(styled, scope, data.stroke_dashoffset, LengthAxis::Other),
+          self.px(styled, scope, &data.stroke_dashoffset, LengthAxis::Other),
         ))
       }),
       context,
@@ -172,7 +172,7 @@ impl SvgLayout<'_> {
     let list: Vec<f32> = lengths
       .lengths()
       .iter()
-      .map(|length| self.px(styled, scope, *length, LengthAxis::Other))
+      .map(|length| self.px(styled, scope, length, LengthAxis::Other))
       .collect();
 
     // A negative value is an error.
