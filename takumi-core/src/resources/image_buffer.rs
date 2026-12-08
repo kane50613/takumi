@@ -106,7 +106,7 @@ impl ImageBuffer {
 
     demultiply_truncating_in_place(&mut straight);
 
-    let pixels = Pixels::rgba(&straight, self.width as usize, true)?;
+    let pixels = Pixels::rgba(&straight, self.width as usize)?;
     let mut out = Vec::new();
     let mut encoder = Encoder::new(&mut out, self.width, self.height);
 

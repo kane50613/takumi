@@ -8,9 +8,19 @@ use std::{mem::swap, ops::Range};
 pub struct Pixels<'a>(pub(super) Rows<'a>);
 
 impl<'a> Pixels<'a> {
-  /// Straight-alpha RGBA bytes `width` pixels to a row, written with alpha only when `keep_alpha`,
-  /// or none unless they make at least one whole row.
-  pub fn rgba(rgba: &'a [u8], width: usize, keep_alpha: bool) -> Option<Self> {
+  /// Straight-alpha RGBA bytes `width` pixels to a row, written with their alpha, or none unless
+  /// they make at least one whole row.
+  pub fn rgba(rgba: &'a [u8], width: usize) -> Option<Self> {
+    Self::four_channel(rgba, width, true)
+  }
+
+  /// RGBA bytes `width` pixels to a row, written without their alpha, or none unless they make at
+  /// least one whole row.
+  pub fn rgb(rgba: &'a [u8], width: usize) -> Option<Self> {
+    Self::four_channel(rgba, width, false)
+  }
+
+  fn four_channel(rgba: &'a [u8], width: usize, keep_alpha: bool) -> Option<Self> {
     whole_rows(rgba, width.checked_mul(4)?).then_some(Self(Rows::Rgba {
       rgba,
       width,
@@ -301,11 +311,11 @@ mod tests {
 
   #[test]
   fn pixels_need_a_whole_row() {
-    assert!(Pixels::rgba(&[], usize::MAX, true).is_none());
-    assert!(Pixels::rgba(&[0; 8], 0, true).is_none());
-    assert!(Pixels::rgba(&[0; 7], 1, true).is_none());
+    assert!(Pixels::rgba(&[], usize::MAX).is_none());
+    assert!(Pixels::rgba(&[0; 8], 0).is_none());
+    assert!(Pixels::rgba(&[0; 7], 1).is_none());
     assert!(Pixels::indexed(&[], 1).is_none());
-    assert!(Pixels::rgba(&[0; 8], 2, false).is_some());
+    assert!(Pixels::rgb(&[0; 8], 2).is_some());
     assert!(Pixels::indexed(&[0; 6], 3).is_some());
   }
 

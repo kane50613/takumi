@@ -398,7 +398,11 @@ pub fn write_image<T: Write>(
           } else {
             ColorType::Rgb
           });
-          Pixels::rgba(image.as_raw(), image.width() as usize, keep_alpha)
+          if keep_alpha {
+            Pixels::rgba(image.as_raw(), image.width() as usize)
+          } else {
+            Pixels::rgb(image.as_raw(), image.width() as usize)
+          }
         }
       }
       .ok_or_else(empty_image)?;
@@ -663,7 +667,7 @@ where
   let first_image = &first.borrow().image;
   let (width, height) = (first_image.width(), first_image.height());
   let encoding = PngEncoding::for_pixels(
-    Pixels::rgba(first_image.as_raw(), width as usize, true).ok_or_else(empty_image)?,
+    Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?,
   );
   let mut encoder = png::Encoder::new(destination, width, height);
 
@@ -715,7 +719,7 @@ where
       &part
     };
     let frame_pixels =
-      Pixels::rgba(pixels.as_raw(), pixels.width() as usize, true).ok_or_else(empty_image)?;
+      Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
 
     encoding
       .write(
