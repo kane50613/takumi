@@ -17,7 +17,6 @@ font-face = ["takumi-core/font-face"]
 
 [dependencies]
 typed-builder.workspace = true
-base64.workspace = true
 bumpalo.workspace = true
 flate2.workspace = true
 float-cmp.workspace = true
