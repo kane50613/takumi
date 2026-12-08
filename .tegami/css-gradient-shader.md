@@ -16,7 +16,7 @@ packages:
 - A length stop in an ellipse measures along its horizontal radius, so `radial-gradient(ellipse 10px 40px, red 5px, blue)` stays red until halfway out instead of an eighth of the way.
 - With the `dithering` option on, gradients dither with Chrome's 8x8 pattern. Dithering stays off by default.
 
-Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB first, and a `none` component in a stop color counts as 0 instead of taking the neighboring stop's value. A color stop placed before the start of the gradient line moves onto the start, and a percentage stop in a radial gradient of zero size resolves to 0. Dithering in a repeated background follows each tile's own pixels, so its pattern can shift between tiles. Gradients in RGB spaces other than sRGB, and in `lab` and `lch`, can differ from Chrome by a rounding step.
+Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB first, and a `none` component in a stop color counts as 0 instead of taking the neighboring stop's value. A color stop placed before the start of the gradient line moves onto the start, and a percentage stop in a radial gradient of zero size resolves to 0. Gradients in RGB spaces other than sRGB, and in `lab` and `lch`, can differ from Chrome by a rounding step.
 
 #### Migration
 
