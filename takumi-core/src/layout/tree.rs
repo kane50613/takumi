@@ -1887,7 +1887,7 @@ impl RenderNode {
   }
 
   /// A box with no layout override.
-  pub(super) fn new(
+  pub(crate) fn new(
     context: RenderContext,
     origin: NodeOrigin,
     node: Option<Node>,

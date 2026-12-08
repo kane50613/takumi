@@ -888,6 +888,34 @@ fn nested_decorated_groups_around_nested_tspans_do_not_cost_quadratic_time() {
   assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
 }
 
+/// Each `textLength` range and each `textPath` costs its characters once, however they nest.
+#[test]
+fn nested_text_lengths_over_long_text_lay_out_in_linear_time() {
+  let depth = 250;
+  let spans = r#"<tspan textLength="300">ab "#.repeat(depth);
+  let text = "c".repeat(20_000);
+  let body = format!(
+    r#"<text x="0" y="50" textLength="400">{spans}{text}{}</text>"#,
+    "</tspan>".repeat(depth),
+  );
+
+  assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
+}
+
+/// Each character costs its position lists constant time, however deep the elements nest.
+#[test]
+fn deeply_nested_position_lists_over_long_text_lay_out_in_linear_time() {
+  let depth = 250;
+  let spans = r#"<tspan x="1 2" dx="1" dy="1" rotate="5">a"#.repeat(depth);
+  let text = "c".repeat(20_000);
+  let body = format!(
+    r#"<text x="0" y="50" dx="1 2 3" rotate="1 2">{spans}{text}{}</text>"#,
+    "</tspan>".repeat(depth),
+  );
+
+  assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
+}
+
 #[test]
 fn a_plain_space_attribute_is_not_xml_space() {
   let preserved = extent(&text_ops(
@@ -909,13 +937,14 @@ fn a_tspan_with_x_inside_a_text_path_stays_on_the_path() {
   assert!(bottom > 30.0, "{bottom}");
 }
 
+/// A hidden element makes no layout object, so its characters take no place in the lists.
 #[test]
-fn dx_follows_the_characters_it_names_after_a_hidden_span() {
+fn dx_skips_the_characters_of_a_hidden_span() {
   let plain = extent(&text_ops(
     r#"<text x="10" y="50">a<tspan display="none">b</tspan>cd</text>"#,
   ));
   let shifted = extent(&text_ops(
-    r#"<text x="10" y="50" dx="0 0 0 40">a<tspan display="none">b</tspan>cd</text>"#,
+    r#"<text x="10" y="50" dx="0 0 40">a<tspan display="none">b</tspan>cd</text>"#,
   ));
   let (Some(plain), Some(shifted)) = (plain, shifted) else {
     panic!("text is drawn");
@@ -927,8 +956,9 @@ fn dx_follows_the_characters_it_names_after_a_hidden_span() {
   );
 }
 
+/// Anchoring moves the chunk back onto the path, so no character leaves it.
 #[test]
-fn a_negative_dx_on_a_text_path_hides_only_the_character_it_moves_off_the_path() {
+fn a_negative_dx_on_a_text_path_moves_its_chunk_back_onto_the_path() {
   let on_path = |attributes: &str, text: &str| {
     let ops = text_ops(&format!(
       r##"<defs><path id="p" d="M 0 50 L 100 50"/></defs>
@@ -944,8 +974,8 @@ fn a_negative_dx_on_a_text_path_hides_only_the_character_it_moves_off_the_path()
       .unwrap_or_default()
   };
 
-  assert!(on_path("", "ac") > 0);
-  assert_eq!(on_path(r#"dx="0 -60 80""#, "abc"), on_path("", "ac"));
+  assert!(on_path("", "abc") > on_path("", "ac"));
+  assert_eq!(on_path(r#"dx="0 -60 80""#, "abc"), on_path("", "abc"));
 }
 
 #[test]
