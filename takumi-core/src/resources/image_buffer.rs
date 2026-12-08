@@ -6,7 +6,7 @@ use std::{array, sync::OnceLock};
 use png::{ColorType, Encoder};
 
 #[cfg(feature = "png")]
-use crate::resources::png_encoder::{Pixels, PngEncoding, write_image_chunks};
+use crate::resources::png_encoder::{Pixels, PngEncoding};
 use crate::style::math::mul_div_255;
 
 /// A decoded image as premultiplied, row-major RGBA bytes.
@@ -106,13 +106,7 @@ impl ImageBuffer {
 
     demultiply_truncating_in_place(&mut straight);
 
-    let stream = PngEncoding::pick(&straight, self.width)
-      .deflate(Pixels::Rgba {
-        rgba: &straight,
-        width: self.width as usize,
-        keep_alpha: true,
-      })
-      .ok()?;
+    let pixels = Pixels::rgba(&straight, self.width as usize, true)?;
     let mut out = Vec::new();
     let mut encoder = Encoder::new(&mut out, self.width, self.height);
 
@@ -120,7 +114,9 @@ impl ImageBuffer {
 
     let mut writer = encoder.write_header().ok()?;
 
-    write_image_chunks(&mut writer, &stream, None).ok()?;
+    PngEncoding::for_pixels(pixels)
+      .write(&mut writer, pixels, None)
+      .ok()?;
     writer.finish().ok()?;
     Some(out)
   }

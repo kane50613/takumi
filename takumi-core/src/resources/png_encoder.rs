@@ -12,9 +12,13 @@ use png::{
 };
 
 pub use self::scanline::Pixels;
-use self::{scanline::Scanlines, zlib::compress_segmented};
+use self::{
+  scanline::{Rows, Scanlines},
+  zlib::compress_segmented,
+};
 
-/// The zlib level, scanline filter, and segments an image's data deflates with.
+/// The zlib level, scanline filter, and segments an image's data deflates with, chosen once and
+/// reused for every frame of an animation.
 #[derive(Clone, Copy)]
 pub struct PngEncoding {
   level: u8,
@@ -49,9 +53,29 @@ const MAX_SEGMENTS: usize = 8;
 const ROW_STRIDE: usize = 32;
 
 impl PngEncoding {
+  /// The encoding that suits `pixels`: flat art's for palette indices, and for RGBA whichever of
+  /// flat art's and a photograph's makes a 1-in-32 row sample smaller.
+  pub fn for_pixels(pixels: Pixels<'_>) -> Self {
+    match pixels.0 {
+      Rows::Rgba { rgba, width, .. } => Self::pick(rgba, width),
+      Rows::Indexed { indices, width } => Self::indexed(indices, width),
+    }
+  }
+
+  /// Writes `pixels` as image data in this encoding: `IDAT` chunks, or with `sequence`, an
+  /// animation frame's `fdAT` chunks, each leading with the next sequence number.
+  pub fn write<W: Write>(
+    self,
+    writer: &mut Writer<W>,
+    pixels: Pixels<'_>,
+    sequence: Option<&mut u32>,
+  ) -> Result<(), EncodingError> {
+    write_image_chunks(writer, &self.deflate(pixels.0)?, sequence)
+  }
+
   /// Picks the encoding that makes a 1-in-32 row sample of `rgba` smaller, and the segments the
   /// sample's size says the whole image deflates in.
-  pub fn pick(rgba: &[u8], width: u32) -> Self {
+  fn pick(rgba: &[u8], width: usize) -> Self {
     let Some(band) = RowSample::rgba(rgba, width) else {
       return FLAT_PNG;
     };
@@ -73,7 +97,7 @@ impl PngEncoding {
 
   /// Flat art's encoding for palette `indices`, which deflate best unfiltered too, with the
   /// segments a 1-in-32 row sample of them says the image deflates in.
-  pub fn indexed(indices: &[u8], width: u32) -> Self {
+  fn indexed(indices: &[u8], width: usize) -> Self {
     RowSample::indexed(indices, width)
       .and_then(|band| band.encoded_len(FLAT_PNG))
       .map_or(FLAT_PNG, |sample| FLAT_PNG.with_segments(sample))
@@ -88,7 +112,7 @@ impl PngEncoding {
   }
 
   /// The zlib stream `pixels` deflate to under this encoding, in its segments at once.
-  pub fn deflate(self, pixels: Pixels<'_>) -> io::Result<Vec<u8>> {
+  fn deflate(self, pixels: Rows<'_>) -> io::Result<Vec<u8>> {
     let scanlines = Scanlines::new(pixels, matches!(self.filter, Filter::Adaptive));
 
     compress_segmented(
@@ -109,29 +133,25 @@ enum RowSample {
 
 impl RowSample {
   /// The sample of RGBA `rgba` rows `width` pixels wide, or `None` when it has under two rows.
-  fn rgba(rgba: &[u8], width: u32) -> Option<Self> {
-    let width = width as usize;
-
+  fn rgba(rgba: &[u8], width: usize) -> Option<Self> {
     sample_rows(rgba, width * 4).map(|rgba| Self::Rgba { rgba, width })
   }
 
   /// The sample of palette `indices` rows `width` pixels wide, or `None` when it has under two
   /// rows.
-  fn indexed(indices: &[u8], width: u32) -> Option<Self> {
-    let width = width as usize;
-
+  fn indexed(indices: &[u8], width: usize) -> Option<Self> {
     sample_rows(indices, width).map(|indices| Self::Indexed { indices, width })
   }
 
   /// The bytes the sample's image data deflates to under `encoding`, as `write_image` writes it.
   fn encoded_len(&self, encoding: PngEncoding) -> Option<usize> {
     let pixels = match self {
-      Self::Rgba { rgba, width } => Pixels::Rgba {
+      Self::Rgba { rgba, width } => Rows::Rgba {
         rgba,
         width: *width,
         keep_alpha: true,
       },
-      Self::Indexed { indices, width } => Pixels::Indexed {
+      Self::Indexed { indices, width } => Rows::Indexed {
         indices,
         width: *width,
       },
@@ -160,9 +180,8 @@ fn sample_rows(data: &[u8], row_bytes: usize) -> Option<Vec<u8>> {
 /// Longest chunk payload PNG allows.
 const MAX_CHUNK_LEN: usize = i32::MAX as usize;
 
-/// Writes a zlib `stream` as image data: `IDAT` chunks, or with `sequence`, an animation frame's
-/// `fdAT` chunks, each leading with the next sequence number.
-pub fn write_image_chunks<W: Write>(
+/// Writes a zlib `stream` as `IDAT` chunks, or with `sequence`, as `fdAT` chunks.
+fn write_image_chunks<W: Write>(
   writer: &mut Writer<W>,
   stream: &[u8],
   sequence: Option<&mut u32>,

@@ -3,30 +3,50 @@
 
 use std::{mem::swap, ops::Range};
 
-/// The pixels an image's PNG data holds.
+/// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]
-pub enum Pixels<'a> {
-  /// RGBA pixels.
+pub struct Pixels<'a>(pub(super) Rows<'a>);
+
+impl<'a> Pixels<'a> {
+  /// Straight-alpha RGBA bytes `width` pixels to a row, written with alpha only when `keep_alpha`,
+  /// or none unless they make at least one whole row.
+  pub fn rgba(rgba: &'a [u8], width: usize, keep_alpha: bool) -> Option<Self> {
+    whole_rows(rgba, width.checked_mul(4)?).then_some(Self(Rows::Rgba {
+      rgba,
+      width,
+      keep_alpha,
+    }))
+  }
+
+  /// Palette indices `width` pixels to a row, or none unless they make at least one whole row.
+  pub fn indexed(indices: &'a [u8], width: usize) -> Option<Self> {
+    whole_rows(indices, width).then_some(Self(Rows::Indexed { indices, width }))
+  }
+}
+
+/// Whether `data` is one or more rows of `row_len` bytes.
+fn whole_rows(data: &[u8], row_len: usize) -> bool {
+  row_len > 0 && !data.is_empty() && data.len().is_multiple_of(row_len)
+}
+
+/// The rows behind [`Pixels`]: RGBA pixels written with alpha only when `keep_alpha`, or palette
+/// indices, `width` to a row.
+#[derive(Clone, Copy)]
+pub(super) enum Rows<'a> {
   Rgba {
-    /// Straight-alpha RGBA bytes, row after row.
     rgba: &'a [u8],
-    /// Pixels in a row.
     width: usize,
-    /// Whether the image data keeps the alpha channel.
     keep_alpha: bool,
   },
-  /// Palette indices.
   Indexed {
-    /// One palette index per pixel, row after row.
     indices: &'a [u8],
-    /// Pixels in a row.
     width: usize,
   },
 }
 
 /// An image's rows as PNG scanlines, unfiltered or filtered adaptively.
 pub(super) struct Scanlines<'a> {
-  pixels: Pixels<'a>,
+  pixels: Rows<'a>,
   adaptive: bool,
 }
 
@@ -42,7 +62,7 @@ enum RowFilter {
 
 impl<'a> Scanlines<'a> {
   /// The scanlines of `pixels`, filtered adaptively when `adaptive`.
-  pub(super) fn new(pixels: Pixels<'a>, adaptive: bool) -> Self {
+  pub(super) fn new(pixels: Rows<'a>, adaptive: bool) -> Self {
     Self { pixels, adaptive }
   }
 
@@ -83,7 +103,7 @@ impl<'a> Scanlines<'a> {
   }
 }
 
-impl<'a> Pixels<'a> {
+impl Rows<'_> {
   /// Bytes each pixel takes in a scanline.
   fn bytes_per_pixel(self) -> usize {
     match self {
@@ -277,7 +297,17 @@ mod tests {
   use png::{ColorType, Filter};
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
-  use super::{Pixels, Scanlines};
+  use super::{Pixels, Rows, Scanlines};
+
+  #[test]
+  fn pixels_need_a_whole_row() {
+    assert!(Pixels::rgba(&[], usize::MAX, true).is_none());
+    assert!(Pixels::rgba(&[0; 8], 0, true).is_none());
+    assert!(Pixels::rgba(&[0; 7], 1, true).is_none());
+    assert!(Pixels::indexed(&[], 1).is_none());
+    assert!(Pixels::rgba(&[0; 8], 2, false).is_some());
+    assert!(Pixels::indexed(&[0; 6], 3).is_some());
+  }
 
   fn photo(width: u32, height: u32, alpha: bool) -> Vec<u8> {
     (0..height)
@@ -352,7 +382,7 @@ mod tests {
         let mut ours = Vec::new();
 
         Scanlines::new(
-          Pixels::Rgba {
+          Rows::Rgba {
             rgba: &rgba,
             width: width as usize,
             keep_alpha,
@@ -369,7 +399,7 @@ mod tests {
   fn a_range_from_mid_image_filters_as_the_whole_image_does() {
     let rgba = photo(40, 12, false);
     let scanlines = Scanlines::new(
-      Pixels::Rgba {
+      Rows::Rgba {
         rgba: &rgba,
         width: 40,
         keep_alpha: false,

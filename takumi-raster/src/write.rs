@@ -15,7 +15,7 @@ use png::{
 };
 use takumi_core::resources::{
   image_buffer::rgba_len,
-  png_encoder::{Pixels, PngEncoding, write_image_chunks},
+  png_encoder::{Pixels, PngEncoding},
 };
 use typed_builder::TypedBuilder;
 
@@ -381,20 +381,14 @@ pub fn write_image<T: Write>(
     OutputFormat::Png => {
       let mut encoder = png::Encoder::new(destination, image.width(), image.height());
       let palette = Palette::of(image);
-      let (encoding, pixels) = match &palette {
+      let pixels = match &palette {
         Some(palette) => {
           encoder.set_color(ColorType::Indexed);
           encoder.set_palette(palette.rgb());
           if let Some(alphas) = palette.alphas() {
             encoder.set_trns(alphas);
           }
-          (
-            PngEncoding::indexed(&palette.indices, image.width()),
-            Pixels::Indexed {
-              indices: &palette.indices,
-              width: image.width() as usize,
-            },
-          )
+          Pixels::indexed(&palette.indices, image.width() as usize)
         }
         None => {
           let keep_alpha = has_any_alpha_pixel(image);
@@ -404,25 +398,16 @@ pub fn write_image<T: Write>(
           } else {
             ColorType::Rgb
           });
-          (
-            PngEncoding::pick(image.as_raw(), image.width()),
-            Pixels::Rgba {
-              rgba: image.as_raw(),
-              width: image.width() as usize,
-              keep_alpha,
-            },
-          )
+          Pixels::rgba(image.as_raw(), image.width() as usize, keep_alpha)
         }
-      };
+      }
+      .ok_or_else(empty_image)?;
 
       let mut writer = encoder.write_header().map_err(Error::encode)?;
 
-      write_image_chunks(
-        &mut writer,
-        &encoding.deflate(pixels).map_err(Error::encode)?,
-        None,
-      )
-      .map_err(Error::encode)?;
+      PngEncoding::for_pixels(pixels)
+        .write(&mut writer, pixels, None)
+        .map_err(Error::encode)?;
       writer.finish().map_err(Error::encode)?;
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -436,6 +421,14 @@ pub fn write_image<T: Write>(
   }
 
   Ok(())
+}
+
+/// The error for an image with no pixels to write.
+fn empty_image() -> Error {
+  Error::encode(io::Error::new(
+    io::ErrorKind::InvalidInput,
+    "the image has no pixels",
+  ))
 }
 
 /// Writes `image` as an ICO holding one PNG-compressed icon, as the ICO format allows from
@@ -669,7 +662,9 @@ where
   };
   let first_image = &first.borrow().image;
   let (width, height) = (first_image.width(), first_image.height());
-  let encoding = PngEncoding::pick(first_image.as_raw(), width);
+  let encoding = PngEncoding::for_pixels(
+    Pixels::rgba(first_image.as_raw(), width as usize, true).ok_or_else(empty_image)?,
+  );
   let mut encoder = png::Encoder::new(destination, width, height);
 
   encoder.set_color(ColorType::Rgba);
@@ -719,15 +714,15 @@ where
       part = image.crop_inside(region.x, region.y, region.width, region.height);
       &part
     };
-    let stream = encoding
-      .deflate(Pixels::Rgba {
-        rgba: pixels.as_raw(),
-        width: pixels.width() as usize,
-        keep_alpha: true,
-      })
-      .map_err(Error::encode)?;
+    let frame_pixels =
+      Pixels::rgba(pixels.as_raw(), pixels.width() as usize, true).ok_or_else(empty_image)?;
 
-    write_image_chunks(&mut writer, &stream, (written > 0).then_some(&mut sequence))
+    encoding
+      .write(
+        &mut writer,
+        frame_pixels,
+        (written > 0).then_some(&mut sequence),
+      )
       .map_err(Error::encode)?;
     written += 1;
     previous = Some(frame);
