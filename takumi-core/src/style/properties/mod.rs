@@ -97,6 +97,7 @@ pub use box_shadow::*;
 pub use breaks::*;
 pub use clip_path::*;
 pub use color::*;
+pub use color_mix::{ColorSpace, HueDirection};
 pub use color_scheme::*;
 pub use conic_gradient::ConicGradient;
 pub use contain::*;

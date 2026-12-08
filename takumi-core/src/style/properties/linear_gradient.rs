@@ -724,11 +724,9 @@ impl ToCss for LinearGradient {
 
 #[cfg(test)]
 mod tests {
-  use color::{ColorSpaceTag, HueDirection};
-
   use super::*;
   use crate::{
-    style::{FromCssStr, properties::gradient_utils::red_blue_stops},
+    style::{ColorSpace, FromCssStr, HueDirection, properties::gradient_utils::red_blue_stops},
     viewport::Viewport,
   };
   fn sizing() -> SizingContext {
@@ -915,7 +913,7 @@ mod tests {
         repeating: false,
         direction: LinearGradientDirection::default(),
         interpolation: ColorInterpolationMethod {
-          color_space: ColorSpaceTag::Oklab,
+          color_space: ColorSpace::Oklab,
           hue_direction: HueDirection::Shorter,
           specified: true,
         },
@@ -929,7 +927,7 @@ mod tests {
     let gradient =
       LinearGradient::from_css_str("linear-gradient(rgb(from red r g b), #0000ff)").unwrap();
 
-    assert_eq!(gradient.interpolation.color_space, ColorSpaceTag::Oklab);
+    assert_eq!(gradient.interpolation.color_space, ColorSpace::Oklab);
   }
 
   #[test]
@@ -940,7 +938,7 @@ mod tests {
       LinearGradient::from_css_str("linear-gradient(to right in oklab, #ff0000, #0000ff)").unwrap();
     let reparsed = LinearGradient::from_css_str(&gradient.to_css_string()).unwrap();
     assert_eq!(gradient, reparsed);
-    assert_eq!(reparsed.interpolation.color_space, ColorSpaceTag::Oklab);
+    assert_eq!(reparsed.interpolation.color_space, ColorSpace::Oklab);
   }
 
   #[test]
@@ -954,7 +952,7 @@ mod tests {
           vertical: None,
         }),
         interpolation: ColorInterpolationMethod {
-          color_space: ColorSpaceTag::Oklch,
+          color_space: ColorSpace::Oklch,
           hue_direction: HueDirection::Longer,
           specified: true,
         },

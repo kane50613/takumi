@@ -273,11 +273,10 @@ impl ToCss for ConicGradient {
 
 #[cfg(test)]
 mod tests {
-  use color::{ColorSpaceTag, HueDirection};
-
   use super::*;
   use crate::style::{
-    Color, FromCssStr, Length, SpacePair, StopPosition, properties::gradient_utils::red_blue_stops,
+    Color, ColorSpace, FromCssStr, HueDirection, Length, SpacePair, StopPosition,
+    properties::gradient_utils::red_blue_stops,
   };
 
   #[test]
@@ -353,7 +352,7 @@ mod tests {
         from_angle: Angle::zero(),
         center: PositionValue::center(),
         interpolation: ColorInterpolationMethod {
-          color_space: ColorSpaceTag::Oklab,
+          color_space: ColorSpace::Oklab,
           hue_direction: HueDirection::Shorter,
           specified: true,
         },

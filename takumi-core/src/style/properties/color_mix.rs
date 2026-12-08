@@ -1,11 +1,11 @@
-//! Blink's `Color::InterpolateColors`, which mixes a gradient's color hints and the stops before the
-//! center of a radial gradient: each color converted into the mixing space through
-//! `ui/gfx/color_conversions.cc`, a powerless hue left missing, and the mix taken premultiplied.
+//! Blink's `Color`: a color in one of the CSS color spaces, converted between them through
+//! `ui/gfx/color_conversions.cc`, and `Color::InterpolateColors`, which mixes `color-mix()`, a
+//! gradient's color hints and the stops before the center of a radial gradient.
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/graphics/color.cc>
 
 use std::f32::consts::PI;
 
-use color::{AlphaColor, ColorSpaceTag, HueDirection, Srgb};
+use cssparser::match_ignore_ascii_case;
 
 use crate::skcms::{Matrix3x3, TransferFunction};
 
@@ -49,52 +49,98 @@ const OKLAB_TO_LMS: Matrix3x3 = Matrix3x3([
   ],
 ]);
 
-/// Blink's `Color::ColorSpace`, of the spaces a gradient mixes its stops in.
+/// Blink's `Color::ColorSpace`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MixSpace {
+pub enum ColorSpace {
   /// `rgb()` and the other legacy syntaxes, with channels from 0 to 255.
   SrgbLegacy,
+  /// `srgb`.
   Srgb,
+  /// `srgb-linear`.
   SrgbLinear,
+  /// `display-p3`.
   DisplayP3,
+  /// `a98-rgb`.
   A98Rgb,
+  /// `prophoto-rgb`.
   ProphotoRgb,
+  /// `rec2020`.
   Rec2020,
+  /// `xyz-d50`.
   XyzD50,
+  /// `xyz-d65`, or `xyz`.
   XyzD65,
+  /// `lab`.
   Lab,
+  /// `lch`.
   Lch,
+  /// `oklab`.
   Oklab,
+  /// `oklch`.
   Oklch,
+  /// `hsl`.
   Hsl,
+  /// `hwb`.
   Hwb,
 }
 
-impl MixSpace {
-  /// The space a method in `tag` mixes in, `legacy` for the sRGB Blink falls back to when the author
-  /// wrote none.
-  pub(crate) fn new(tag: ColorSpaceTag, legacy: bool) -> Self {
-    match tag {
-      ColorSpaceTag::Srgb if legacy => Self::SrgbLegacy,
-      ColorSpaceTag::LinearSrgb => Self::SrgbLinear,
-      ColorSpaceTag::DisplayP3 => Self::DisplayP3,
-      ColorSpaceTag::A98Rgb => Self::A98Rgb,
-      ColorSpaceTag::ProphotoRgb => Self::ProphotoRgb,
-      ColorSpaceTag::Rec2020 => Self::Rec2020,
-      ColorSpaceTag::XyzD50 => Self::XyzD50,
-      ColorSpaceTag::XyzD65 => Self::XyzD65,
-      ColorSpaceTag::Lab => Self::Lab,
-      ColorSpaceTag::Lch => Self::Lch,
-      ColorSpaceTag::Oklab => Self::Oklab,
-      ColorSpaceTag::Oklch => Self::Oklch,
-      ColorSpaceTag::Hsl => Self::Hsl,
-      ColorSpaceTag::Hwb => Self::Hwb,
-      _ => Self::Srgb,
+/// Blink's `Color::HueInterpolationMethod`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HueDirection {
+  /// `shorter hue`.
+  Shorter,
+  /// `longer hue`.
+  Longer,
+  /// `increasing hue`.
+  Increasing,
+  /// `decreasing hue`.
+  Decreasing,
+}
+
+impl ColorSpace {
+  /// The space the `<color-space>` `name` names, every one but the legacy sRGB.
+  pub(crate) fn from_name(name: &str) -> Option<Self> {
+    Some(match_ignore_ascii_case! { name,
+      "srgb" => Self::Srgb,
+      "srgb-linear" => Self::SrgbLinear,
+      "lab" => Self::Lab,
+      "oklab" => Self::Oklab,
+      "lch" => Self::Lch,
+      "oklch" => Self::Oklch,
+      "hsl" => Self::Hsl,
+      "hwb" => Self::Hwb,
+      "display-p3" => Self::DisplayP3,
+      "a98-rgb" => Self::A98Rgb,
+      "prophoto-rgb" => Self::ProphotoRgb,
+      "rec2020" => Self::Rec2020,
+      "xyz" | "xyz-d65" => Self::XyzD65,
+      "xyz-d50" => Self::XyzD50,
+      _ => return None,
+    })
+  }
+
+  /// The `<color-space>` name of this space, the legacy sRGB's `srgb`.
+  pub(crate) fn name(self) -> &'static str {
+    match self {
+      Self::SrgbLegacy | Self::Srgb => "srgb",
+      Self::SrgbLinear => "srgb-linear",
+      Self::Lab => "lab",
+      Self::Oklab => "oklab",
+      Self::Lch => "lch",
+      Self::Oklch => "oklch",
+      Self::Hsl => "hsl",
+      Self::Hwb => "hwb",
+      Self::DisplayP3 => "display-p3",
+      Self::A98Rgb => "a98-rgb",
+      Self::ProphotoRgb => "prophoto-rgb",
+      Self::Rec2020 => "rec2020",
+      Self::XyzD65 => "xyz-d65",
+      Self::XyzD50 => "xyz-d50",
     }
   }
 
-  /// `HueComponentIndex`.
-  fn hue_index(self) -> Option<usize> {
+  /// `HueComponentIndex`: the index of the hue among the channels of a polar space.
+  pub fn hue_index(self) -> Option<usize> {
     match self {
       Self::Hsl | Self::Hwb => Some(0),
       Self::Lch | Self::Oklch => Some(2),
@@ -103,7 +149,7 @@ impl MixSpace {
   }
 
   /// `GetSkColorSpaceParams`: the gamut and the transfer function of an RGB or XYZ space.
-  fn rgb(self) -> Option<(Matrix3x3, TransferFunction)> {
+  pub fn rgb(self) -> Option<(Matrix3x3, TransferFunction)> {
     Some(match self {
       Self::Srgb => (Matrix3x3::SRGB, TransferFunction::SRGB),
       Self::SrgbLinear => (Matrix3x3::SRGB, TransferFunction::LINEAR),
@@ -120,20 +166,18 @@ impl MixSpace {
 
 /// Blink's `Color`: three channels in `space` and alpha, each channel missing (`none`) or not.
 #[derive(Clone, Copy, Debug)]
-struct MixColor {
-  space: MixSpace,
-  params: [f32; 3],
+pub(crate) struct MixColor {
+  space: ColorSpace,
+  pub(crate) params: [f32; 3],
   missing: [bool; 3],
-  alpha: f32,
+  pub(crate) alpha: f32,
 }
 
 impl MixColor {
-  /// `color` as Blink holds an 8-bit stop color, in the legacy sRGB space.
-  fn legacy(color: AlphaColor<Srgb>) -> Self {
-    let [red, green, blue, alpha] = color.components;
-
+  /// The unpremultiplied sRGB `color` as Blink holds an 8-bit color, in the legacy sRGB space.
+  pub(crate) fn legacy([red, green, blue, alpha]: [f32; 4]) -> Self {
     Self {
-      space: MixSpace::SrgbLegacy,
+      space: ColorSpace::SrgbLegacy,
       params: srgb_to_srgb_legacy([red, green, blue]),
       missing: [false; 3],
       alpha,
@@ -145,13 +189,13 @@ impl MixColor {
     let [p0, p1, p2] = self.params;
 
     match self.space {
-      MixSpace::SrgbLegacy => srgb_to_xyz_d50(srgb_legacy_to_srgb(self.params)),
-      MixSpace::Lab => lab_to_xyz_d50(self.params),
-      MixSpace::Oklab => oklab_to_xyz_d50(self.params),
-      MixSpace::Lch => lab_to_xyz_d50(lch_to_lab(self.params)),
-      MixSpace::Oklch => oklab_to_xyz_d50(lch_to_lab(self.params)),
-      MixSpace::Hsl => srgb_to_xyz_d50(hsl_to_srgb(self.params)),
-      MixSpace::Hwb => srgb_to_xyz_d50(hwb_to_srgb(self.params)),
+      ColorSpace::SrgbLegacy => srgb_to_xyz_d50(srgb_legacy_to_srgb(self.params)),
+      ColorSpace::Lab => lab_to_xyz_d50(self.params),
+      ColorSpace::Oklab => oklab_to_xyz_d50(self.params),
+      ColorSpace::Lch => lab_to_xyz_d50(lch_to_lab(self.params)),
+      ColorSpace::Oklch => oklab_to_xyz_d50(lch_to_lab(self.params)),
+      ColorSpace::Hsl => srgb_to_xyz_d50(hsl_to_srgb(self.params)),
+      ColorSpace::Hwb => srgb_to_xyz_d50(hwb_to_srgb(self.params)),
       space => {
         let Some((gamut, transfer_fn)) = space.rgb() else {
           return [p0, p1, p2];
@@ -163,39 +207,39 @@ impl MixColor {
   }
 
   /// `ToSRGB` without gamut mapping, as `ToGradientStopSkColor4f` takes it.
-  fn to_srgb(self) -> [f32; 3] {
+  pub(crate) fn to_srgb(self) -> [f32; 3] {
     match self.space {
-      MixSpace::Srgb => self.params,
-      MixSpace::SrgbLegacy => srgb_legacy_to_srgb(self.params),
+      ColorSpace::Srgb => self.params,
+      ColorSpace::SrgbLegacy => srgb_legacy_to_srgb(self.params),
       // Blink keeps skcms' approximate curve here for its SVG baselines.
-      MixSpace::SrgbLinear => {
+      ColorSpace::SrgbLinear => {
         let Some(inverse) = TransferFunction::SRGB.invert() else {
           return self.params;
         };
 
         self.params.map(|value| inverse.eval(value))
       }
-      MixSpace::Hsl => hsl_to_srgb(self.params),
-      MixSpace::Hwb => hwb_to_srgb(self.params),
+      ColorSpace::Hsl => hsl_to_srgb(self.params),
+      ColorSpace::Hwb => hwb_to_srgb(self.params),
       _ => xyz_d50_to_srgb(self.to_xyz_d50()),
     }
   }
 
   /// `ConvertToColorSpaceForInterpolation` of a color with no missing channel: this color in
   /// `space`, with a powerless hue missing.
-  fn convert(&mut self, space: MixSpace) {
+  pub(crate) fn convert(&mut self, space: ColorSpace) {
     if self.space == space {
       return;
     }
 
     let mut missing = [false; 3];
     let params = match space {
-      MixSpace::Lab if self.space == MixSpace::Lch => lch_to_lab(self.params),
-      MixSpace::Lab => xyz_d50_to_lab(self.to_xyz_d50()),
-      MixSpace::Oklab if self.space == MixSpace::Oklch => lch_to_lab(self.params),
-      MixSpace::Oklab => xyz_d50_to_oklab(self.to_xyz_d50()),
-      MixSpace::Lch => {
-        let [l, c, h] = if self.space == MixSpace::Lab {
+      ColorSpace::Lab if self.space == ColorSpace::Lch => lch_to_lab(self.params),
+      ColorSpace::Lab => xyz_d50_to_lab(self.to_xyz_d50()),
+      ColorSpace::Oklab if self.space == ColorSpace::Oklch => lch_to_lab(self.params),
+      ColorSpace::Oklab => xyz_d50_to_oklab(self.to_xyz_d50()),
+      ColorSpace::Lch => {
+        let [l, c, h] = if self.space == ColorSpace::Lab {
           lab_to_lch(self.params)
         } else {
           lab_to_lch(xyz_d50_to_lab(self.to_xyz_d50()))
@@ -205,8 +249,8 @@ impl MixColor {
 
         [l, c, angle_to_unit_circle_degrees(h)]
       }
-      MixSpace::Oklch => {
-        let [l, c, h] = if self.space == MixSpace::Oklab {
+      ColorSpace::Oklch => {
+        let [l, c, h] = if self.space == ColorSpace::Oklab {
           lab_to_lch(self.params)
         } else {
           let [l, c, h] = lab_to_lch(xyz_d50_to_oklab(self.to_xyz_d50()));
@@ -218,16 +262,16 @@ impl MixColor {
 
         [l, c, h]
       }
-      MixSpace::Srgb => self.to_srgb(),
-      MixSpace::SrgbLegacy => srgb_to_srgb_legacy(self.to_srgb()),
-      MixSpace::Hsl => {
+      ColorSpace::Srgb => self.to_srgb(),
+      ColorSpace::SrgbLegacy => srgb_to_srgb_legacy(self.to_srgb()),
+      ColorSpace::Hsl => {
         let hsl = srgb_to_hsl(self.to_srgb());
 
         missing[0] = hsl[1] == 0.0;
 
         hsl
       }
-      MixSpace::Hwb => {
+      ColorSpace::Hwb => {
         let hwb = srgb_to_hwb(self.to_srgb());
 
         missing[0] = hwb[1] + hwb[2] >= 1.0;
@@ -300,7 +344,7 @@ impl MixColor {
   }
 
   /// `FromColorSpace`: channels clamped where their space bounds them, and alpha to 0 to 1.
-  fn from_space(space: MixSpace, params: [Option<f32>; 3], alpha: f32) -> Self {
+  pub(crate) fn from_space(space: ColorSpace, params: [Option<f32>; 3], alpha: f32) -> Self {
     let mut color = Self {
       space,
       params: params.map(|param| param.unwrap_or(0.0)),
@@ -310,15 +354,15 @@ impl MixColor {
     let lightness = &mut color.params[0];
 
     match space {
-      MixSpace::Lab | MixSpace::Lch if !lightness.is_nan() => {
+      ColorSpace::Lab | ColorSpace::Lch if !lightness.is_nan() => {
         *lightness = lightness.clamp(0.0, 100.0);
       }
-      MixSpace::Oklab | MixSpace::Oklch if !lightness.is_nan() => {
+      ColorSpace::Oklab | ColorSpace::Oklch if !lightness.is_nan() => {
         *lightness = lightness.clamp(0.0, 1.0);
       }
       _ => {}
     }
-    if matches!(space, MixSpace::Lch | MixSpace::Oklch) {
+    if matches!(space, ColorSpace::Lch | ColorSpace::Oklch) {
       color.params[1] = color.params[1].max(0.0);
     }
 
@@ -329,12 +373,12 @@ impl MixColor {
 /// `Color::InterpolateColors` of two stop colors: `from` mixed toward `to` by `weight` in `space`,
 /// hues turning by `hue_direction`, as `ToGradientStopSkColor4f` hands the result to Skia.
 pub(crate) fn interpolate_colors(
-  space: MixSpace,
+  space: ColorSpace,
   hue_direction: HueDirection,
-  from: AlphaColor<Srgb>,
-  to: AlphaColor<Srgb>,
+  from: [f32; 4],
+  to: [f32; 4],
   weight: f32,
-) -> AlphaColor<Srgb> {
+) -> [f32; 4] {
   let (mut from, mut to) = (MixColor::legacy(from), MixColor::legacy(to));
 
   from.convert(space);
@@ -374,7 +418,7 @@ pub(crate) fn interpolate_colors(
 
   let [red, green, blue] = result.to_srgb();
 
-  AlphaColor::new([red, green, blue, result.alpha])
+  [red, green, blue, result.alpha]
 }
 
 /// `blink::Blend` of floats, which weighs in doubles.

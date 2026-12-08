@@ -1,11 +1,9 @@
 use std::{
+  array::from_fn,
   fmt::{self, Display},
   sync::Arc,
 };
 
-use color::{
-  AlphaColor, ColorSpaceTag, DynamicColor, Flags, HueDirection, Rgba8, Srgb, parse_color,
-};
 use cssparser::{
   Parser, Token,
   color::{parse_hash_color, parse_named_color},
@@ -13,7 +11,8 @@ use cssparser::{
 };
 
 use super::{
-  color_mix::{MixSpace, interpolate_colors},
+  ColorSpace, HueDirection,
+  color_mix::{MixColor, interpolate_colors},
   gradient_utils::interpolate_rgba_premultiplied,
 };
 
@@ -30,19 +29,12 @@ use crate::{
   viewport::ColorScheme,
 };
 
-fn is_cylindrical_color_space(color_space: ColorSpaceTag) -> bool {
-  matches!(
-    color_space,
-    ColorSpaceTag::Lch | ColorSpaceTag::Oklch | ColorSpaceTag::Hsl | ColorSpaceTag::Hwb
-  )
-}
-
 /// Color interpolation configuration used by functions like `color-mix()` and gradients.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct ColorInterpolationMethod {
   /// The color space used to interpolate between two colors.
-  pub(crate) color_space: ColorSpaceTag,
+  pub(crate) color_space: ColorSpace,
   /// Optional hue interpolation strategy for cylindrical color spaces.
   pub(crate) hue_direction: HueDirection,
   /// Whether the author wrote the method, where Blink's `color_interpolation_space_` is not
@@ -62,13 +54,13 @@ impl ColorInterpolationMethod {
   /// Gradient default while every stop is written in a legacy form
   /// (css-color-4 §12.2, Blink `Gradient::CreateShaderInternal`).
   pub(crate) const LEGACY: Self = Self {
-    color_space: ColorSpaceTag::Srgb,
+    color_space: ColorSpace::Srgb,
     hue_direction: HueDirection::Shorter,
     specified: false,
   };
   /// Gradient default once any stop uses a modern color function.
   pub(crate) const MODERN: Self = Self {
-    color_space: ColorSpaceTag::Oklab,
+    color_space: ColorSpace::Oklab,
     hue_direction: HueDirection::Shorter,
     specified: false,
   };
@@ -80,7 +72,7 @@ impl ColorInterpolationMethod {
   }
 
   /// The color space colors interpolate in.
-  pub fn color_space(self) -> ColorSpaceTag {
+  pub fn color_space(self) -> ColorSpace {
     self.color_space
   }
 
@@ -99,19 +91,13 @@ impl ColorInterpolationMethod {
 
   /// Blink's `Color::InterpolateColors`: `from` mixed toward `to` by `weight` in this space,
   /// premultiplied, sRGB in the legacy form when the author wrote no method.
-  pub(crate) fn mix(
-    self,
-    from: AlphaColor<Srgb>,
-    to: AlphaColor<Srgb>,
-    weight: f32,
-  ) -> AlphaColor<Srgb> {
-    interpolate_colors(
-      MixSpace::new(self.color_space, !self.specified),
-      self.hue_direction,
-      from,
-      to,
-      weight,
-    )
+  pub(crate) fn mix(self, from: [f32; 4], to: [f32; 4], weight: f32) -> [f32; 4] {
+    let space = match self.color_space {
+      ColorSpace::Srgb if !self.specified => ColorSpace::SrgbLegacy,
+      space => space,
+    };
+
+    interpolate_colors(space, self.hue_direction, from, to, weight)
   }
 }
 
@@ -120,27 +106,11 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
     input.expect_ident_matching("in")?;
 
     let token = input.next()?;
-    let Token::Ident(color_space_ident) = token else {
-      return Err(unexpected_token!(token));
-    };
-
-    let color_space = match_ignore_ascii_case! { &color_space_ident,
-      "srgb" => ColorSpaceTag::Srgb,
-      "srgb-linear" => ColorSpaceTag::LinearSrgb,
-      "lab" => ColorSpaceTag::Lab,
-      "oklab" => ColorSpaceTag::Oklab,
-      "lch" => ColorSpaceTag::Lch,
-      "oklch" => ColorSpaceTag::Oklch,
-      "hsl" => ColorSpaceTag::Hsl,
-      "hwb" => ColorSpaceTag::Hwb,
-      "display-p3" => ColorSpaceTag::DisplayP3,
-      "a98-rgb" => ColorSpaceTag::A98Rgb,
-      "prophoto-rgb" => ColorSpaceTag::ProphotoRgb,
-      "rec2020" => ColorSpaceTag::Rec2020,
-      "xyz" | "xyz-d65" => ColorSpaceTag::XyzD65,
-      "xyz-d50" => ColorSpaceTag::XyzD50,
-      _ => return Err(unexpected_token!(token)),
-    };
+    let color_space = match token {
+      Token::Ident(name) => ColorSpace::from_name(name),
+      _ => None,
+    }
+    .ok_or_else(|| unexpected_token!(token))?;
 
     let hue_direction = input
       .try_parse(|input| -> ParseResult<'i, HueDirection> {
@@ -163,7 +133,7 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
       })
       .ok();
 
-    if hue_direction.is_some() && !is_cylindrical_color_space(color_space) {
+    if hue_direction.is_some() && color_space.hue_index().is_none() {
       return Err(input.new_error_for_next_token());
     }
 
@@ -179,31 +149,13 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
 
 impl ToCss for ColorInterpolationMethod {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let space = match self.color_space {
-      ColorSpaceTag::Srgb => "srgb",
-      ColorSpaceTag::LinearSrgb => "srgb-linear",
-      ColorSpaceTag::Lab => "lab",
-      ColorSpaceTag::Oklab => "oklab",
-      ColorSpaceTag::Lch => "lch",
-      ColorSpaceTag::Oklch => "oklch",
-      ColorSpaceTag::Hsl => "hsl",
-      ColorSpaceTag::Hwb => "hwb",
-      ColorSpaceTag::DisplayP3 => "display-p3",
-      ColorSpaceTag::A98Rgb => "a98-rgb",
-      ColorSpaceTag::ProphotoRgb => "prophoto-rgb",
-      ColorSpaceTag::Rec2020 => "rec2020",
-      ColorSpaceTag::XyzD65 => "xyz-d65",
-      ColorSpaceTag::XyzD50 => "xyz-d50",
-      _ => "oklab",
-    };
     let hue = match self.hue_direction {
       HueDirection::Shorter => "",
       HueDirection::Longer => " longer hue",
       HueDirection::Increasing => " increasing hue",
       HueDirection::Decreasing => " decreasing hue",
-      _ => "",
     };
-    write!(dest, "in {space}{hue}")
+    write!(dest, "in {}{hue}", self.color_space.name())
   }
 }
 
@@ -278,12 +230,11 @@ impl Animatable for ColorInput {
       // a legacy sRGB one, and those interpolate in sRGB with premultiplied alpha.
       // Oklab is for colours a legacy space cannot express.
       // https://www.w3.org/TR/css-color-4/#interpolation-space
-      _ => ColorInput::Value(from.resolve(current_color).interpolate(
-        to.resolve(current_color),
-        progress,
-        ColorSpaceTag::Srgb,
-        HueDirection::Shorter,
-      )),
+      _ => ColorInput::Value(
+        from
+          .resolve(current_color)
+          .lerp_premultiplied(to.resolve(current_color), progress),
+      ),
     };
   }
 }
@@ -619,22 +570,14 @@ impl Color {
     Color([255, 255, 255, 255])
   }
 
-  fn to_dynamic(self) -> DynamicColor {
-    DynamicColor::from_alpha_color(AlphaColor::<Srgb>::from(Rgba8::from_u8_array(self.0)))
+  /// The colour as an `SkColor4f`, each channel divided by 255.
+  pub(crate) fn to_color4f(self) -> [f32; 4] {
+    self.0.map(|channel| f32::from(channel) / 255.0)
   }
 
-  fn from_dynamic(color: DynamicColor) -> Self {
-    Self::from_alpha_color(color.to_alpha_color())
-  }
-
-  /// The colour with each channel divided by 255, which rounds unlike `Rgba8`'s `x * (1 / 255)`.
-  pub(crate) fn to_alpha_color(self) -> AlphaColor<Srgb> {
-    AlphaColor::new(self.0.map(|channel| f32::from(channel) / 255.0))
-  }
-
-  /// `color` rounded to 8 bits a channel, clamped to sRGB.
-  pub(crate) fn from_alpha_color(color: AlphaColor<Srgb>) -> Self {
-    Color(color.to_rgba8().to_u8_array())
+  /// `color` rounded to 8 bits a channel and clamped, as `SkColor4f::toSkColor` rounds it.
+  pub(crate) fn from_color4f(color: [f32; 4]) -> Self {
+    Color(color.map(|channel| (channel * 255.0 + 0.5) as u8))
   }
 
   /// The colour with its channels premultiplied by its alpha.
@@ -644,7 +587,7 @@ impl Color {
 
   /// Interpolates toward `other` in sRGB with premultiplied alpha.
   pub(crate) fn lerp_premultiplied(self, other: Color, t: f32) -> Color {
-    if t <= f32::EPSILON {
+    if self == other || t <= f32::EPSILON {
       return self;
     }
 
@@ -657,38 +600,6 @@ impl Color {
       other.premultiplied(),
       t,
     )))
-  }
-
-  /// Interpolates toward `other` in the given color space and hue direction.
-  pub(crate) fn interpolate(
-    self,
-    other: Color,
-    t: f32,
-    color_space: ColorSpaceTag,
-    hue_direction: HueDirection,
-  ) -> Color {
-    if self == other {
-      return self;
-    }
-
-    if color_space == ColorSpaceTag::Srgb && hue_direction == HueDirection::Shorter {
-      return self.lerp_premultiplied(other, t);
-    }
-
-    if t <= f32::EPSILON {
-      return self;
-    }
-
-    if t >= 1.0 - f32::EPSILON {
-      return other;
-    }
-
-    Color::from_dynamic(
-      self
-        .to_dynamic()
-        .interpolate(other.to_dynamic(), color_space, hue_direction)
-        .eval(t),
-    )
   }
 
   // `dark`, `light`, and `inset_outset` follow Blink, under the notices in LICENSE-CHROMIUM.
@@ -803,17 +714,10 @@ impl Color {
     percentage: f32,
     alpha_multiplier: f32,
   ) -> Self {
-    Color::from_dynamic(
-      color1
-        .to_dynamic()
-        .interpolate(
-          color2.to_dynamic(),
-          interpolation.color_space,
-          interpolation.hue_direction,
-        )
-        .eval(percentage)
-        .multiply_alpha(alpha_multiplier),
-    )
+    let [red, green, blue, alpha] =
+      interpolation.mix(color1.to_color4f(), color2.to_color4f(), percentage);
+
+    Color::from_color4f([red, green, blue, alpha * alpha_multiplier])
   }
 }
 
@@ -1181,82 +1085,67 @@ impl ToCss for ColorMixValue {
   }
 }
 
-/// Reference: https://www.w3.org/TR/css-color-5/#relative-colors. Approximate: `color(from …)` is
-/// unsupported, since its channels are unscaled and name a space after the origin.
-fn relative_target_cs(name: &str) -> Option<ColorSpaceTag> {
+/// Blink's `ColorSpaceFromFunctionName`. Approximate: `color(from …)` is unsupported, since its
+/// channels are unscaled and name a space after the origin.
+fn function_space(name: &str) -> Option<ColorSpace> {
   Some(match_ignore_ascii_case! { name,
-    "rgb" | "rgba" => ColorSpaceTag::Srgb,
-    "hsl" | "hsla" => ColorSpaceTag::Hsl,
-    "hwb" => ColorSpaceTag::Hwb,
-    "lab" => ColorSpaceTag::Lab,
-    "lch" => ColorSpaceTag::Lch,
-    "oklab" => ColorSpaceTag::Oklab,
-    "oklch" => ColorSpaceTag::Oklch,
+    "rgb" | "rgba" => ColorSpace::SrgbLegacy,
+    "hsl" | "hsla" => ColorSpace::Hsl,
+    "hwb" => ColorSpace::Hwb,
+    "lab" => ColorSpace::Lab,
+    "lch" => ColorSpace::Lch,
+    "oklab" => ColorSpace::Oklab,
+    "oklch" => ColorSpace::Oklch,
     _ => return None,
   })
 }
 
-/// The function a relative colour in `cs` serializes as, the inverse of [`relative_target_cs`].
-fn relative_function_name(cs: ColorSpaceTag) -> &'static str {
-  match cs {
-    ColorSpaceTag::Hsl => "hsl",
-    ColorSpaceTag::Hwb => "hwb",
-    ColorSpaceTag::Lab => "lab",
-    ColorSpaceTag::Lch => "lch",
-    ColorSpaceTag::Oklab => "oklab",
-    ColorSpaceTag::Oklch => "oklch",
-    _ => "rgb",
+/// The function a relative colour in `space` serializes as, the inverse of [`function_space`].
+fn relative_function_name(space: ColorSpace) -> &'static str {
+  match space {
+    ColorSpace::SrgbLegacy => "rgb",
+    space => space.name(),
   }
 }
 
-fn channel_names(cs: ColorSpaceTag) -> [&'static str; 3] {
-  match cs {
-    ColorSpaceTag::Srgb => ["r", "g", "b"],
-    ColorSpaceTag::Hsl => ["h", "s", "l"],
-    ColorSpaceTag::Hwb => ["h", "w", "b"],
-    ColorSpaceTag::Lab | ColorSpaceTag::Oklab => ["l", "a", "b"],
-    ColorSpaceTag::Lch | ColorSpaceTag::Oklch => ["l", "c", "h"],
+fn channel_names(space: ColorSpace) -> [&'static str; 3] {
+  match space {
+    ColorSpace::SrgbLegacy => ["r", "g", "b"],
+    ColorSpace::Hsl => ["h", "s", "l"],
+    ColorSpace::Hwb => ["h", "w", "b"],
+    ColorSpace::Lab | ColorSpace::Oklab => ["l", "a", "b"],
+    ColorSpace::Lch | ColorSpace::Oklch => ["l", "c", "h"],
     _ => ["", "", ""],
   }
 }
 
-/// sRGB stores 0..1 but `r`/`g`/`b` keywords resolve to 0..255 per spec.
-fn channel_keyword_scale(cs: ColorSpaceTag) -> f32 {
-  if cs == ColorSpaceTag::Srgb {
-    255.0
-  } else {
-    1.0
-  }
-}
-
-fn channel_percentage_scale(cs: ColorSpaceTag, index: usize) -> f32 {
-  match (cs, index) {
+/// The `percentage_base` of `ColorFunctionParser`'s function metadata.
+fn channel_percentage_scale(space: ColorSpace, index: usize) -> f32 {
+  match (space, index) {
     (_, ALPHA_CHANNEL) => 1.0,
-    (ColorSpaceTag::Srgb, _) => 255.0,
-    (ColorSpaceTag::Hsl, _) | (ColorSpaceTag::Hwb, _) => 100.0,
-    (ColorSpaceTag::Lab, 0) | (ColorSpaceTag::Lch, 0) => 100.0,
-    (ColorSpaceTag::Lab, _) => 125.0,
-    (ColorSpaceTag::Lch, 1) => 150.0,
-    (ColorSpaceTag::Oklab, 0) | (ColorSpaceTag::Oklch, 0) => 1.0,
-    (ColorSpaceTag::Oklab, _) | (ColorSpaceTag::Oklch, 1) => 0.4,
+    (ColorSpace::SrgbLegacy, _) => 255.0,
+    (ColorSpace::Hsl | ColorSpace::Hwb, _) | (ColorSpace::Lab | ColorSpace::Lch, 0) => 100.0,
+    (ColorSpace::Lab, _) => 125.0,
+    (ColorSpace::Lch, 1) => 150.0,
+    (ColorSpace::Oklab | ColorSpace::Oklch, 0) => 1.0,
+    (ColorSpace::Oklab, _) | (ColorSpace::Oklch, 1) => 0.4,
     _ => 1.0,
   }
 }
 
-fn is_hue_slot(cs: ColorSpaceTag, index: usize) -> bool {
-  matches!(
-    (cs, index),
-    (ColorSpaceTag::Hsl | ColorSpaceTag::Hwb, 0) | (ColorSpaceTag::Lch | ColorSpaceTag::Oklch, 2)
-  )
+/// Whether `space` writes its channel at `index` as a percentage of its parameter, which Blink
+/// divides by 100.
+fn is_percent_channel(space: ColorSpace, index: usize) -> bool {
+  matches!((space, index), (ColorSpace::Hsl | ColorSpace::Hwb, 1 | 2))
 }
 
-/// The index of the alpha channel among a relative colour's channels.
+/// The index of the alpha channel among a colour function's channels.
 const ALPHA_CHANNEL: usize = 3;
 
-/// A channel of a relative colour as written, one of the channel `CSSValue`s of Blink's
-/// `CSSRelativeColorValue`.
+/// A channel of a colour function as written, one of the channel `CSSValue`s of Blink's
+/// `ColorFunctionParser`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum RelativeColorChannel {
+enum ColorChannel {
   /// `none`, which resolves to zero. Unlike Blink, whose colours keep a missing channel for an
   /// enclosing `color-mix()` to take from the other colour, the resolved colour has no such channel.
   None,
@@ -1270,11 +1159,17 @@ enum RelativeColorChannel {
   Angle(f32),
 }
 
-impl RelativeColorChannel {
-  /// The channel at `index` of a relative colour in `cs`.
-  fn parse<'i>(input: &mut Parser<'i>, cs: ColorSpaceTag, index: usize) -> ParseResult<'i, Self> {
+impl ColorChannel {
+  /// The channel at `index` of a colour in `space`, which names its origin's channels if
+  /// `relative`.
+  fn parse<'i>(
+    input: &mut Parser<'i>,
+    space: ColorSpace,
+    index: usize,
+    relative: bool,
+  ) -> ParseResult<'i, Self> {
     let token = input.next()?;
-    let is_hue = is_hue_slot(cs, index);
+    let is_hue = space.hue_index() == Some(index);
 
     match token {
       Token::Ident(ident) => {
@@ -1282,13 +1177,13 @@ impl RelativeColorChannel {
           return Ok(Self::None);
         }
 
-        if ident.eq_ignore_ascii_case("alpha") {
+        if relative && ident.eq_ignore_ascii_case("alpha") {
           return Ok(Self::Keyword(ALPHA_CHANNEL));
         }
 
-        channel_names(cs)
+        channel_names(space)
           .iter()
-          .position(|name| !name.is_empty() && ident.eq_ignore_ascii_case(name))
+          .position(|name| relative && !name.is_empty() && ident.eq_ignore_ascii_case(name))
           .map(Self::Keyword)
           .ok_or_else(|| unexpected_token!(ColorInput, token))
       }
@@ -1307,22 +1202,22 @@ impl RelativeColorChannel {
     }
   }
 
-  /// The channel's value at `index` of a colour in `cs`, with the origin's channels as
+  /// The channel's value at `index` of a colour in `space`, with the origin's channels as
   /// `keyword_values`.
-  fn value(self, keyword_values: [f32; 4], cs: ColorSpaceTag, index: usize) -> f32 {
+  fn value(self, keyword_values: [f32; 4], space: ColorSpace, index: usize) -> f32 {
     match self {
       Self::None => 0.0,
       Self::Keyword(keyword) => keyword_values[keyword],
       Self::Number(value) | Self::Angle(value) => value,
-      Self::Percentage(unit_value) => unit_value * channel_percentage_scale(cs, index),
+      Self::Percentage(unit_value) => unit_value * channel_percentage_scale(space, index),
     }
   }
 
-  fn to_css<W: fmt::Write>(self, dest: &mut W, cs: ColorSpaceTag) -> fmt::Result {
+  fn to_css<W: fmt::Write>(self, dest: &mut W, space: ColorSpace) -> fmt::Result {
     match self {
       Self::None => dest.write_str("none"),
       Self::Keyword(ALPHA_CHANNEL) => dest.write_str("alpha"),
-      Self::Keyword(keyword) => dest.write_str(channel_names(cs)[keyword]),
+      Self::Keyword(keyword) => dest.write_str(channel_names(space)[keyword]),
       Self::Number(value) => value.to_css(dest),
       Self::Percentage(unit_value) => write!(dest, "{}%", significant(unit_value * 100.0)),
       Self::Angle(degrees) => write!(dest, "{degrees}deg"),
@@ -1330,46 +1225,136 @@ impl RelativeColorChannel {
   }
 }
 
-/// Blink's `CSSRelativeColorValue`, and once computed, its `StyleColor::UnresolvedRelativeColor`.
+/// The channels of a colour function in its space, as Blink's `ColorFunctionParser` reads them.
 // `calc()` expressions in channels are not yet supported.
 #[derive(Debug, Clone, PartialEq)]
-pub struct RelativeColorValue {
-  origin_color: ColorInput,
-  color_interpolation_space: ColorSpaceTag,
-  channels: [RelativeColorChannel; 3],
-  alpha: Option<RelativeColorChannel>,
+struct ColorFunction {
+  space: ColorSpace,
+  channels: [ColorChannel; 3],
+  alpha: Option<ColorChannel>,
+  /// Whether the channels were written in the comma-separated syntax `rgb()` and `hsl()` allow.
+  legacy: bool,
 }
 
-impl RelativeColorValue {
-  /// The relative colour in `cs` after the `from` keyword of its function's block.
-  fn parse<'i>(input: &mut Parser<'i>, cs: ColorSpaceTag) -> ParseResult<'i, Self> {
-    let origin_color = ColorInput::from_css(input)?;
-    let channels = [
-      RelativeColorChannel::parse(input, cs, 0)?,
-      RelativeColorChannel::parse(input, cs, 1)?,
-      RelativeColorChannel::parse(input, cs, 2)?,
-    ];
-    let alpha = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
-      Some(RelativeColorChannel::parse(input, cs, ALPHA_CHANNEL)?)
-    } else {
-      None
-    };
+impl ColorFunction {
+  /// The channels of a function in `space`, which names its origin's channels if `relative`.
+  fn parse<'i>(input: &mut Parser<'i>, space: ColorSpace, relative: bool) -> ParseResult<'i, Self> {
+    let first = ColorChannel::parse(input, space, 0, relative)?;
+    let legacy = !relative
+      && matches!(space, ColorSpace::SrgbLegacy | ColorSpace::Hsl)
+      && input.try_parse(Parser::expect_comma).is_ok();
+    let second = ColorChannel::parse(input, space, 1, relative)?;
 
+    if legacy {
+      input.expect_comma()?;
+    }
+
+    let third = ColorChannel::parse(input, space, 2, relative)?;
+    let alpha_separator = input.try_parse(|input| {
+      if legacy {
+        input.expect_comma()
+      } else {
+        input.expect_delim('/')
+      }
+    });
+    let alpha = match alpha_separator {
+      Ok(()) => Some(ColorChannel::parse(input, space, ALPHA_CHANNEL, relative)?),
+      Err(_) => None,
+    };
     Ok(Self {
-      origin_color,
-      color_interpolation_space: cs,
-      channels,
+      space,
+      channels: [first, second, third],
       alpha,
+      legacy,
     })
   }
 
+  /// The colour in sRGB, with the channel keywords naming those of `origin` and the channels
+  /// clamped as `MakePerColorSpaceAdjustments` and `Color::FromColorSpace` clamp them.
+  fn resolve(&self, origin: Option<Color>) -> Color {
+    let space = self.space;
+    let keyword_values = origin.map_or([0.0, 0.0, 0.0, 1.0], |origin| {
+      let mut origin = MixColor::legacy(origin.to_color4f());
+
+      origin.convert(space);
+
+      let [p0, p1, p2] = origin.params;
+      let values = [p0, p1, p2, origin.alpha];
+
+      from_fn(|index| {
+        if is_percent_channel(space, index) {
+          values[index] * 100.0
+        } else {
+          values[index]
+        }
+      })
+    });
+    let mut params: [f64; 3] =
+      from_fn(|index| f64::from(self.channels[index].value(keyword_values, space, index)));
+    let alpha = self.alpha.map_or(keyword_values[ALPHA_CHANNEL], |alpha| {
+      alpha.value(keyword_values, space, ALPHA_CHANNEL)
+    });
+
+    if let Some(hue) = space.hue_index() {
+      params[hue] = if params[hue].is_finite() {
+        (params[hue] % 360.0 + 360.0) % 360.0
+      } else {
+        0.0
+      };
+    }
+
+    for (index, param) in params.iter_mut().enumerate() {
+      if space == ColorSpace::SrgbLegacy && origin.is_none() {
+        *param = param.clamp(0.0, 255.0);
+      }
+
+      if is_percent_channel(space, index) {
+        *param /= 100.0;
+
+        if self.legacy {
+          *param = param.clamp(0.0, 1.0);
+        } else if origin.is_none() {
+          *param = param.max(0.0);
+        }
+      }
+    }
+
+    let color = MixColor::from_space(space, params.map(|param| Some(param as f32)), alpha);
+    let [red, green, blue] = color.to_srgb();
+
+    Color::from_color4f([red, green, blue, color.alpha])
+  }
+}
+
+impl ToCss for ColorFunction {
+  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    for channel in self.channels {
+      dest.write_char(' ')?;
+      channel.to_css(dest, self.space)?;
+    }
+
+    if let Some(alpha) = self.alpha {
+      dest.write_str(" / ")?;
+      alpha.to_css(dest, self.space)?;
+    }
+
+    Ok(())
+  }
+}
+
+/// Blink's `CSSRelativeColorValue`, and once computed, its `StyleColor::UnresolvedRelativeColor`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RelativeColorValue {
+  origin_color: ColorInput,
+  function: ColorFunction,
+}
+
+impl RelativeColorValue {
   /// Blink's `ResolveColorValueImpl` for a `CSSRelativeColorValue`.
   fn resolve_color_value(&self, color_scheme: ColorScheme) -> ColorInput {
     let relative_color = Self {
       origin_color: self.origin_color.resolve_color_value(color_scheme),
-      color_interpolation_space: self.color_interpolation_space,
-      channels: self.channels,
-      alpha: self.alpha,
+      function: self.function.clone(),
     };
 
     // https://drafts.csswg.org/css-color-5/#resolving-rcs
@@ -1382,46 +1367,21 @@ impl RelativeColorValue {
 
   /// Blink's `StyleColor::UnresolvedRelativeColor::Resolve`.
   fn resolve(&self, current_color: Color) -> Color {
-    let cs = self.color_interpolation_space;
-    let scale = channel_keyword_scale(cs);
-    let origin = self
-      .origin_color
-      .resolve(current_color)
-      .to_dynamic()
-      .convert(cs);
-    let [k0, k1, k2, k_alpha] = origin.components;
-    let keyword_values = [k0 * scale, k1 * scale, k2 * scale, k_alpha];
-    let [c0, c1, c2] = [0, 1, 2].map(|index| self.channels[index].value(keyword_values, cs, index));
-    let alpha = self.alpha.map_or(k_alpha, |alpha| {
-      alpha.value(keyword_values, cs, ALPHA_CHANNEL)
-    });
-    let components = [c0 / scale, c1 / scale, c2 / scale, alpha.clamp(0.0, 1.0)];
-
-    Color::from_dynamic(DynamicColor {
-      cs,
-      flags: Flags::default(),
-      components,
-    })
+    self
+      .function
+      .resolve(Some(self.origin_color.resolve(current_color)))
   }
 }
 
 impl ToCss for RelativeColorValue {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let cs = self.color_interpolation_space;
-
-    write!(dest, "{}(from ", relative_function_name(cs))?;
+    write!(
+      dest,
+      "{}(from ",
+      relative_function_name(self.function.space)
+    )?;
     self.origin_color.to_css(dest)?;
-
-    for channel in self.channels {
-      dest.write_char(' ')?;
-      channel.to_css(dest, cs)?;
-    }
-
-    if let Some(alpha) = self.alpha {
-      dest.write_str(" / ")?;
-      alpha.to_css(dest, cs)?;
-    }
-
+    self.function.to_css(dest)?;
     dest.write_char(')')
   }
 }
@@ -1429,7 +1389,6 @@ impl ToCss for RelativeColorValue {
 impl<'i> FromCss<'i> for ColorInput {
   /// Blink's `ConsumeColor`.
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let position = input.position();
     let token = input.next()?;
 
     match *token {
@@ -1461,23 +1420,35 @@ impl<'i> FromCss<'i> for ColorInput {
             .map(|pair| ColorInput::LightDark(Arc::new(pair))),
           "color-mix" => parse_nested_block(input, ColorMixValue::from_css)
             .map(|color_mix| ColorInput::ColorMix(Arc::new(color_mix))),
+          "color" => parse_nested_block(input, |input| {
+            let token = input.next()?;
+            let space = match token {
+              Token::Ident(name) => ColorSpace::from_name(name).filter(|space| space.rgb().is_some()),
+              _ => None,
+            }
+            .ok_or_else(|| unexpected_token!(token))?;
+            Ok(ColorInput::Value(
+              ColorFunction::parse(input, space, false)?.resolve(None),
+            ))
+          }),
           _ => parse_nested_block(input, |input| {
-            if let Some(cs) = relative_target_cs(&name)
-              && input.try_parse(|input| input.expect_ident_matching("from")).is_ok()
-            {
-              return RelativeColorValue::parse(input, cs)
-                .map(|relative_color| ColorInput::RelativeColor(Arc::new(relative_color)));
+            let Some(space) = function_space(&name) else {
+              return Err(unexpected_token!(&Token::Function(name.clone())));
+            };
+
+            if input.try_parse(|input| input.expect_ident_matching("from")).is_ok() {
+              let origin_color = ColorInput::from_css(input)?;
+              let function = ColorFunction::parse(input, space, true)?;
+
+              return Ok(ColorInput::RelativeColor(Arc::new(RelativeColorValue {
+                origin_color,
+                function,
+              })));
             }
 
-            while input.next().is_ok() {}
-
-            let mut function = input.slice_from(position).to_string();
-
-            function.push(')');
-
-            parse_color(&function)
-              .map(|color| ColorInput::Value(Color::from_dynamic(color)))
-              .map_err(|_| unexpected_token!(&Token::Function(name.clone())))
+            Ok(ColorInput::Value(
+              ColorFunction::parse(input, space, false)?.resolve(None),
+            ))
           }),
         }
       }
@@ -1937,19 +1908,19 @@ mod tests {
   fn test_parse_color_mix_hue_directions_change_result() {
     assert_eq!(
       computed("color-mix(in hsl shorter hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
-      Some(ColorInput::Value(Color([191, 86, 64, 255])))
+      Some(ColorInput::Value(Color([191, 85, 64, 255])))
     );
     assert_eq!(
       computed("color-mix(in hsl decreasing hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
-      Some(ColorInput::Value(Color([191, 86, 64, 255])))
+      Some(ColorInput::Value(Color([191, 85, 64, 255])))
     );
     assert_eq!(
       computed("color-mix(in hsl longer hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
-      Some(ColorInput::Value(Color([64, 169, 191, 255])))
+      Some(ColorInput::Value(Color([64, 170, 191, 255])))
     );
     assert_eq!(
       computed("color-mix(in hsl increasing hue, hsl(50deg 50% 50%), hsl(330deg 50% 50%))",),
-      Some(ColorInput::Value(Color([64, 169, 191, 255])))
+      Some(ColorInput::Value(Color([64, 170, 191, 255])))
     );
   }
 

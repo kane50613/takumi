@@ -1021,7 +1021,6 @@ fn nearly_equal(a: f32, b: f32) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use color::{ColorSpaceTag, HueDirection};
 
   const SVG: Interpolation = Interpolation::UNPREMULTIPLIED_SRGB;
 
@@ -1258,9 +1257,8 @@ mod tests {
         &[stop(0.0, past_gamut), stop(1.0, past_gamut)],
         SpreadMethod::Pad,
         Interpolation {
-          color_space: ColorSpaceTag::Srgb,
-          hue_direction: HueDirection::Shorter,
           premultiplied: true,
+          ..SVG
         },
         Affine::IDENTITY,
         dither,

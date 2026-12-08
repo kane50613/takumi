@@ -4,44 +4,25 @@
 
 use std::{array::from_fn, f32::consts::PI};
 
-use color::{ColorSpaceTag, HueDirection};
-use takumi_core::style::ColorInterpolationMethod;
+use takumi_core::style::{ColorInterpolationMethod, ColorSpace, HueDirection};
 
-use super::color_space::{ColorSpace, XformSteps};
+use super::color_space::XformSteps;
 use crate::pipeline::{F, Rgba, lanes};
 
 /// How a gradient interpolates between its stops, Skia's `SkGradient::Interpolation`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Interpolation {
-  pub(crate) color_space: ColorSpaceTag,
+  pub(crate) color_space: ColorSpace,
   pub(crate) hue_direction: HueDirection,
   /// Whether colors interpolate premultiplied, Skia's `InPremul`.
   pub(crate) premultiplied: bool,
-}
-
-/// The spaces Skia converts into and out of with bespoke code, each with its hue first if it has
-/// one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Special {
-  Lab,
-  Lch,
-  Oklab,
-  Oklch,
-  Hsl,
-  Hwb,
-}
-
-impl Special {
-  fn is_polar(self) -> bool {
-    matches!(self, Self::Lch | Self::Oklch | Self::Hsl | Self::Hwb)
-  }
 }
 
 impl Interpolation {
   /// SVG's: unpremultiplied sRGB.
   #[cfg(any(feature = "svg", test))]
   pub(crate) const UNPREMULTIPLIED_SRGB: Self = Self {
-    color_space: ColorSpaceTag::Srgb,
+    color_space: ColorSpace::Srgb,
     hue_direction: HueDirection::Shorter,
     premultiplied: false,
   };
@@ -55,35 +36,35 @@ impl Interpolation {
     }
   }
 
-  fn special(self) -> Option<Special> {
-    match self.color_space {
-      ColorSpaceTag::Lab => Some(Special::Lab),
-      ColorSpaceTag::Lch => Some(Special::Lch),
-      ColorSpaceTag::Oklab => Some(Special::Oklab),
-      ColorSpaceTag::Oklch => Some(Special::Oklch),
-      ColorSpaceTag::Hsl => Some(Special::Hsl),
-      ColorSpaceTag::Hwb => Some(Special::Hwb),
-      _ => None,
-    }
+  fn is_polar(self) -> bool {
+    self.color_space.hue_index().is_some()
+  }
+
+  /// Whether Skia converts into and out of the interpolation space with bespoke code, which puts a
+  /// hue first.
+  fn is_special(self) -> bool {
+    self.is_polar() || matches!(self.color_space, ColorSpace::Lab | ColorSpace::Oklab)
   }
 
   /// Whether `AppendInterpolatedToDstStages` appends no stage past `premul`, the one it has in
   /// `lowp`: the interpolation runs in sRGB itself.
   pub(super) fn converts_in_lowp(self) -> bool {
-    self.special().is_none() && self.intermediate() == ColorSpaceTag::Srgb
+    !self.is_special() && self.intermediate() == ColorSpace::Srgb
   }
 
   /// `intermediate_color_space`: the RGB space colors pass through on their way into the
   /// interpolation space, which Blink's `ResolveSkInterpolation` maps every linear space onto.
-  fn intermediate(self) -> ColorSpaceTag {
+  fn intermediate(self) -> ColorSpace {
     match self.color_space {
-      ColorSpaceTag::Srgb | ColorSpaceTag::Hsl | ColorSpaceTag::Hwb => ColorSpaceTag::Srgb,
-      ColorSpaceTag::LinearSrgb
-      | ColorSpaceTag::XyzD50
-      | ColorSpaceTag::XyzD65
-      | ColorSpaceTag::Oklab
-      | ColorSpaceTag::Oklch => ColorSpaceTag::LinearSrgb,
-      ColorSpaceTag::Lab | ColorSpaceTag::Lch => ColorSpaceTag::XyzD50,
+      ColorSpace::SrgbLegacy | ColorSpace::Srgb | ColorSpace::Hsl | ColorSpace::Hwb => {
+        ColorSpace::Srgb
+      }
+      ColorSpace::SrgbLinear
+      | ColorSpace::XyzD50
+      | ColorSpace::XyzD65
+      | ColorSpace::Oklab
+      | ColorSpace::Oklch => ColorSpace::SrgbLinear,
+      ColorSpace::Lab | ColorSpace::Lch => ColorSpace::XyzD50,
       other => other,
     }
   }
@@ -99,22 +80,21 @@ impl Interpolation {
     implicit: (bool, bool),
   ) {
     // `SkConvertPixels` from the stops' sRGB.
-    let to_intermediate = XformSteps::new(ColorSpace::SRGB, ColorSpace::new(self.intermediate()));
-    let special = self.special();
+    let to_intermediate = XformSteps::new(ColorSpace::Srgb, self.intermediate());
     let mut powerless = vec![false; colors.len()];
 
     for (color, powerless) in colors.iter_mut().zip(&mut powerless) {
       let [red, green, blue, alpha] = *color;
       let [x, y, z] = to_intermediate.apply([red, green, blue]);
 
-      *color = match special {
-        None => [x, y, z, alpha],
-        Some(Special::Hsl) => srgb_to_hsl([x, y, z, alpha], powerless),
-        Some(Special::Hwb) => srgb_to_hwb([x, y, z, alpha], powerless),
-        Some(Special::Lab) => xyzd50_to_lab([x, y, z, alpha]),
-        Some(Special::Lch) => lab_to_hcl(xyzd50_to_lab([x, y, z, alpha]), 1e-2, powerless),
-        Some(Special::Oklab) => linear_srgb_to_oklab([x, y, z, alpha]),
-        Some(Special::Oklch) => lab_to_hcl(linear_srgb_to_oklab([x, y, z, alpha]), 1e-6, powerless),
+      *color = match self.color_space {
+        ColorSpace::Hsl => srgb_to_hsl([x, y, z, alpha], powerless),
+        ColorSpace::Hwb => srgb_to_hwb([x, y, z, alpha], powerless),
+        ColorSpace::Lab => xyzd50_to_lab([x, y, z, alpha]),
+        ColorSpace::Lch => lab_to_hcl(xyzd50_to_lab([x, y, z, alpha]), 1e-2, powerless),
+        ColorSpace::Oklab => linear_srgb_to_oklab([x, y, z, alpha]),
+        ColorSpace::Oklch => lab_to_hcl(linear_srgb_to_oklab([x, y, z, alpha]), 1e-6, powerless),
+        _ => [x, y, z, alpha],
       };
     }
 
@@ -156,11 +136,11 @@ impl Interpolation {
       *colors = new_colors;
     }
 
-    if special.is_some_and(Special::is_polar) {
+    if self.is_polar() {
       self.fix_up_hues(colors, implicit);
     }
     if self.premultiplied {
-      let skip_hue = special.is_some_and(Special::is_polar);
+      let skip_hue = self.is_polar();
 
       for color in colors.iter_mut() {
         let alpha = color[3];
@@ -208,7 +188,7 @@ impl Interpolation {
   /// The color steps from the intermediate space back to sRGB, for
   /// [`Self::to_premultiplied_srgb`].
   pub(super) fn steps_to_srgb(self) -> XformSteps {
-    XformSteps::new(ColorSpace::new(self.intermediate()), ColorSpace::SRGB)
+    XformSteps::new(self.intermediate(), ColorSpace::Srgb)
   }
 
   /// The stages from the interpolated `color` to the destination: back into premultiplied sRGB with
@@ -222,11 +202,8 @@ impl Interpolation {
     steps_to_srgb: &XformSteps,
   ) {
     let mut premultiplied = self.premultiplied && !opaque;
-    let special = self.special();
 
-    if let Some(special) = special
-      && premultiplied
-    {
+    if self.is_special() && premultiplied {
       let scale = lanes(|lane| unpremultiply_scale(color.a[lane]));
       let unpremultiply = |channel: &mut F| {
         for (value, scale) in channel.iter_mut().zip(scale) {
@@ -234,7 +211,7 @@ impl Interpolation {
         }
       };
 
-      if !special.is_polar() {
+      if !self.is_polar() {
         unpremultiply(&mut color.r);
       }
       unpremultiply(&mut color.g);
@@ -242,19 +219,19 @@ impl Interpolation {
       premultiplied = false;
     }
 
-    match special {
-      None => {}
-      Some(Special::Lab) => color.convert_rgb(css_lab_to_xyz),
-      Some(Special::Lch) => color.convert_rgb(|lch| css_lab_to_xyz(css_hcl_to_lab(lch))),
-      Some(Special::Oklab) => color.convert_rgb(css_oklab_to_linear_srgb),
-      Some(Special::Oklch) => {
+    match self.color_space {
+      ColorSpace::Lab => color.convert_rgb(css_lab_to_xyz),
+      ColorSpace::Lch => color.convert_rgb(|lch| css_lab_to_xyz(css_hcl_to_lab(lch))),
+      ColorSpace::Oklab => color.convert_rgb(css_oklab_to_linear_srgb),
+      ColorSpace::Oklch => {
         color.convert_rgb(|lch| css_oklab_to_linear_srgb(css_hcl_to_lab(lch)));
       }
-      Some(Special::Hsl) => color.convert_rgb(css_hsl_to_srgb),
-      Some(Special::Hwb) => color.convert_rgb(css_hwb_to_srgb),
+      ColorSpace::Hsl => color.convert_rgb(css_hsl_to_srgb),
+      ColorSpace::Hwb => color.convert_rgb(css_hwb_to_srgb),
+      _ => {}
     }
 
-    if self.intermediate() != ColorSpaceTag::Srgb {
+    if self.intermediate() != ColorSpace::Srgb {
       if premultiplied {
         color.map_rgb(|channel, alpha| channel * unpremultiply_scale(alpha));
         premultiplied = false;
@@ -493,7 +470,7 @@ fn css_hwb_to_srgb([hue, white, black]: [f32; 3]) -> [f32; 3] {
 mod tests {
   use super::*;
 
-  fn interpolation(color_space: ColorSpaceTag, hue_direction: HueDirection) -> Interpolation {
+  fn interpolation(color_space: ColorSpace, hue_direction: HueDirection) -> Interpolation {
     Interpolation {
       color_space,
       hue_direction,
@@ -510,17 +487,17 @@ mod tests {
     ];
 
     for color_space in [
-      ColorSpaceTag::Srgb,
-      ColorSpaceTag::LinearSrgb,
-      ColorSpaceTag::Lab,
-      ColorSpaceTag::Lch,
-      ColorSpaceTag::Oklab,
-      ColorSpaceTag::Oklch,
-      ColorSpaceTag::Hsl,
-      ColorSpaceTag::Hwb,
-      ColorSpaceTag::DisplayP3,
-      ColorSpaceTag::Rec2020,
-      ColorSpaceTag::XyzD65,
+      ColorSpace::Srgb,
+      ColorSpace::SrgbLinear,
+      ColorSpace::Lab,
+      ColorSpace::Lch,
+      ColorSpace::Oklab,
+      ColorSpace::Oklch,
+      ColorSpace::Hsl,
+      ColorSpace::Hwb,
+      ColorSpace::DisplayP3,
+      ColorSpace::Rec2020,
+      ColorSpace::XyzD65,
     ] {
       let interpolation = interpolation(color_space, HueDirection::Shorter);
       let mut positions = Some(vec![0.0, 0.5, 1.0]);
@@ -555,7 +532,7 @@ mod tests {
       let mut positions = Some(vec![0.0, 1.0]);
       let mut colors = vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
 
-      interpolation(ColorSpaceTag::Hsl, hue_direction).convert_stops(
+      interpolation(ColorSpace::Hsl, hue_direction).convert_stops(
         &mut positions,
         &mut colors,
         (false, false),
@@ -578,7 +555,7 @@ mod tests {
       [0.0, 0.0, 1.0, 1.0],
     ];
 
-    interpolation(ColorSpaceTag::Hsl, HueDirection::Increasing).convert_stops(
+    interpolation(ColorSpace::Hsl, HueDirection::Increasing).convert_stops(
       &mut positions,
       &mut colors,
       (false, false),
