@@ -3,7 +3,7 @@
 
 use std::{
   ffi::{c_int, c_uint},
-  io,
+  io::{self, Result},
   mem::size_of,
   ops::Range,
 };
@@ -16,8 +16,6 @@ use libz_rs_sys::{
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 use zlib_rs::adler32::{adler32, adler32_combine};
-
-use crate::{Result, error::Error};
 
 /// Bytes of history a segment is primed with: the whole DEFLATE window.
 const WINDOW: usize = 32 * 1024;
@@ -37,7 +35,7 @@ struct Segment {
 }
 
 /// Compresses `rows` into one zlib stream of up to `segments` primed DEFLATE segments.
-pub(crate) fn compress_segmented(
+pub(super) fn compress_segmented(
   rows: usize,
   row_len: usize,
   level: u32,
@@ -221,9 +219,7 @@ fn check(code: c_int) -> Result<()> {
   if code == Z_OK {
     Ok(())
   } else {
-    Err(Error::encode(io::Error::other(format!(
-      "zlib error {code}"
-    ))))
+    Err(io::Error::other(format!("zlib error {code}")))
   }
 }
 

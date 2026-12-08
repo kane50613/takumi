@@ -56,7 +56,6 @@ mod pixmap;
 mod render;
 #[cfg(all(test, feature = "pages"))]
 mod render_pages_tests;
-mod scanline;
 mod shader;
 mod simd;
 mod stacking_context;
@@ -66,7 +65,6 @@ mod svg;
 mod text_drawing;
 mod webp;
 mod write;
-mod zlib;
 
 pub(crate) use background_drawing::*;
 pub(crate) use canvas::*;

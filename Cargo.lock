@@ -1895,6 +1895,7 @@ dependencies = [
  "imagesize",
  "kurbo",
  "libwebp-sys",
+ "libz-rs-sys",
  "log",
  "pastey",
  "phf",
@@ -1915,6 +1916,7 @@ dependencies = [
  "unicode-bidi",
  "wuff",
  "xxhash-rust",
+ "zlib-rs",
  "zune-core",
  "zune-jpeg",
 ]
@@ -1999,7 +2001,6 @@ dependencies = [
  "image-webp",
  "jpeg-encoder",
  "libwebp-sys",
- "libz-rs-sys",
  "png",
  "rayon",
  "serde",
@@ -2009,7 +2010,6 @@ dependencies = [
  "takumi-core",
  "typed-builder",
  "xxhash-rust",
- "zlib-rs",
 ]
 
 [[package]]

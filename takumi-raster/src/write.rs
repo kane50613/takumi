@@ -10,10 +10,13 @@ use std::{
 use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
 use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
 use png::{
-  ColorType, Filter,
-  chunk::{IDAT, acTL, fcTL, fdAT},
+  ColorType,
+  chunk::{acTL, fcTL, fdAT},
 };
-use takumi_core::resources::image_buffer::rgba_len;
+use takumi_core::resources::{
+  image_buffer::rgba_len,
+  png_encoder::{MAX_CHUNK_LEN, Pixels, PngEncoding, write_idat},
+};
 use typed_builder::TypedBuilder;
 
 /// Encode a sequence of RGBA frames into an animated WebP and write to `destination`.
@@ -25,9 +28,7 @@ use crate::{
   error::Error,
   palette::Palette,
   render::{FrameSpan, SequentialScene, frame_spans, prepare_scenes, render_frame},
-  scanline::{Pixels, Scanlines},
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
-  zlib::compress_segmented,
 };
 
 /// Lossy-encoding quality, clamped to the `0..=100` range (higher means better
@@ -186,11 +187,6 @@ impl Bitmap {
   pub(crate) fn rows(&self) -> ChunksExact<'_, u8> {
     // A zero-width bitmap holds no bytes, so any nonzero chunk size yields no rows.
     self.data.chunks_exact(self.stride().max(4))
-  }
-
-  /// Row `y`'s RGBA bytes.
-  pub(crate) fn row(&self, y: usize) -> &[u8] {
-    &self.data[y * self.stride()..(y + 1) * self.stride()]
   }
 
   /// The pixels, row-major.
@@ -355,166 +351,9 @@ fn duration_ms_to_gif_delay(duration_ms: u32) -> u16 {
   }
 }
 
-#[derive(Clone, Copy)]
-struct PngEncoding {
-  level: u8,
-  filter: Filter,
-  /// Segments the image data deflates in at once.
-  segments: usize,
-}
-
-/// Flat art deflates best unfiltered, where long runs repeat across rows.
-const FLAT_PNG: PngEncoding = PngEncoding {
-  level: 7,
-  filter: Filter::NoFilter,
-  segments: 1,
-};
-
-/// Photographs deflate best filtered, and level 3 already captures most of it.
-const PHOTO_PNG: PngEncoding = PngEncoding {
-  level: 3,
-  filter: Filter::Adaptive,
-  segments: 1,
-};
-
-/// Compressed bytes each segment should come to, so the block header and flush a segment adds stay
-/// a small share of it.
-const SEGMENT_OUTPUT: usize = 2048;
-
-/// Most segments an image splits into. It does not follow the machine's cores, so every machine
-/// writes the same bytes.
-const MAX_SEGMENTS: usize = 8;
-
-/// Rows between the ones a [`PngEncoding`] samples.
-const ROW_STRIDE: usize = 32;
-
-impl PngEncoding {
-  /// Picks the encoding that makes a 1-in-32 row sample of `rgba` smaller, and the segments the
-  /// sample's size says the whole image deflates in.
-  fn pick(rgba: &[u8], width: u32) -> Self {
-    let Some(band) = RowSample::rgba(rgba, width) else {
-      return FLAT_PNG;
-    };
-    let (encoding, sample) = match (band.encoded_len(FLAT_PNG), band.encoded_len(PHOTO_PNG)) {
-      (Some(flat), Some(photo)) if photo < flat => (PHOTO_PNG, photo),
-      (Some(flat), _) => (FLAT_PNG, flat),
-      _ => return FLAT_PNG,
-    };
-
-    encoding.with_segments(sample)
-  }
-
-  /// Flat art's encoding for palette `indices`, which deflate best unfiltered too, with the
-  /// segments a 1-in-32 row sample of them says the image deflates in.
-  fn indexed(indices: &[u8], width: u32) -> Self {
-    RowSample::indexed(indices, width)
-      .and_then(|band| band.encoded_len(FLAT_PNG))
-      .map_or(FLAT_PNG, |sample| FLAT_PNG.with_segments(sample))
-  }
-
-  /// This encoding in the segments a 1-in-32 row sample deflating to `sample` bytes calls for.
-  fn with_segments(self, sample: usize) -> Self {
-    PngEncoding {
-      segments: (sample * ROW_STRIDE / SEGMENT_OUTPUT).clamp(1, MAX_SEGMENTS),
-      ..self
-    }
-  }
-
-  /// The zlib stream `rows` rows of `pixels` deflate to under this encoding, in its segments at
-  /// once.
-  fn deflate(self, pixels: Pixels<'_>, rows: usize) -> Result<Vec<u8>> {
-    let scanlines = Scanlines::new(pixels, matches!(self.filter, Filter::Adaptive));
-
-    compress_segmented(
-      rows,
-      scanlines.len(),
-      u32::from(self.level),
-      self.segments,
-      |rows, out| scanlines.append(rows, out),
-    )
-  }
-}
-
 /// Most pixels a JPEG gets optimized Huffman tables for. jpeg-encoder keeps every block of the
 /// image to count its symbols first, about 9 bytes a pixel at 4:4:4, where standard tables stream.
 const OPTIMIZED_JPEG_MAX_PIXELS: u64 = 1 << 22;
-
-/// Every 32nd row of an image, stacked into a band for an encoding to be tried on.
-enum RowSample {
-  Rgba(Bitmap),
-  Indexed { indices: Vec<u8>, width: usize },
-}
-
-impl RowSample {
-  /// The sample of RGBA `rgba` rows `width` pixels wide, or `None` when it has under two rows.
-  fn rgba(rgba: &[u8], width: u32) -> Option<Self> {
-    let band = sample_rows(rgba, width as usize * 4)?;
-    let height = band.len() / (width as usize * 4);
-
-    Bitmap::from_raw(width, height as u32, band).map(Self::Rgba)
-  }
-
-  /// The sample of palette `indices` rows `width` pixels wide, or `None` when it has under two
-  /// rows.
-  fn indexed(indices: &[u8], width: u32) -> Option<Self> {
-    let width = width as usize;
-
-    sample_rows(indices, width).map(|indices| Self::Indexed { indices, width })
-  }
-
-  /// The bytes the sample's image data deflates to under `encoding`, as `write_image` writes it.
-  fn encoded_len(&self, encoding: PngEncoding) -> Option<usize> {
-    let (pixels, rows) = match self {
-      Self::Rgba(image) => (
-        Pixels::Rgba {
-          image,
-          keep_alpha: true,
-        },
-        image.height() as usize,
-      ),
-      Self::Indexed { indices, width } => (
-        Pixels::Indexed {
-          indices,
-          width: *width,
-        },
-        indices.len() / width,
-      ),
-    };
-
-    encoding
-      .deflate(pixels, rows)
-      .ok()
-      .map(|stream| stream.len())
-  }
-}
-
-/// Every [`ROW_STRIDE`]th row of `data`, rows `row_bytes` long, or `None` under two rows.
-fn sample_rows(data: &[u8], row_bytes: usize) -> Option<Vec<u8>> {
-  if row_bytes == 0 {
-    return None;
-  }
-
-  let band: Vec<u8> = data
-    .chunks_exact(row_bytes)
-    .step_by(ROW_STRIDE)
-    .flatten()
-    .copied()
-    .collect();
-
-  (band.len() >= 2 * row_bytes).then_some(band)
-}
-
-/// Longest chunk payload PNG allows.
-const MAX_CHUNK_LEN: usize = i32::MAX as usize;
-
-/// Writes a zlib `stream` as the image's `IDAT` chunks.
-fn write_idat<W: Write>(writer: &mut png::Writer<W>, stream: &[u8]) -> Result<()> {
-  for chunk in stream.chunks(MAX_CHUNK_LEN) {
-    writer.write_chunk(IDAT, chunk).map_err(Error::encode)?;
-  }
-
-  Ok(())
-}
 
 /// Clamps a frame duration to the 16-bit APNG delay numerator, in milliseconds.
 fn duration_ms_to_apng_delay(duration_ms: u32) -> u16 {
@@ -574,7 +413,11 @@ pub fn write_image<T: Write>(
           });
           (
             PngEncoding::pick(image.as_raw(), image.width()),
-            Pixels::Rgba { image, keep_alpha },
+            Pixels::Rgba {
+              rgba: image.as_raw(),
+              width: image.width() as usize,
+              keep_alpha,
+            },
           )
         }
       };
@@ -583,8 +426,9 @@ pub fn write_image<T: Write>(
 
       write_idat(
         &mut writer,
-        &encoding.deflate(pixels, image.height() as usize)?,
-      )?;
+        &encoding.deflate(pixels).map_err(Error::encode)?,
+      )
+      .map_err(Error::encode)?;
       writer.finish().map_err(Error::encode)?;
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -881,16 +725,16 @@ where
       part = image.crop_inside(region.x, region.y, region.width, region.height);
       &part
     };
-    let stream = encoding.deflate(
-      Pixels::Rgba {
-        image: pixels,
+    let stream = encoding
+      .deflate(Pixels::Rgba {
+        rgba: pixels.as_raw(),
+        width: pixels.width() as usize,
         keep_alpha: true,
-      },
-      region.height as usize,
-    )?;
+      })
+      .map_err(Error::encode)?;
 
     if written == 0 {
-      write_idat(&mut writer, &stream)?;
+      write_idat(&mut writer, &stream).map_err(Error::encode)?;
     } else {
       // Each `fdAT` leads with its own sequence number.
       for chunk in stream.chunks(MAX_CHUNK_LEN - 4) {
@@ -1166,80 +1010,10 @@ mod tests {
   use takumi_core::Error;
 
   use super::{
-    AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFrame, Bitmap, Filter,
-    MAX_SEGMENTS, OutputFormat, PngEncoding, Quality, write_animated_gif, write_animated_png,
-    write_animated_webp, write_image,
+    AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFrame, Bitmap,
+    OutputFormat, Quality, write_animated_gif, write_animated_png, write_animated_webp,
+    write_image,
   };
-
-  fn band(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
-    let pixel = &pixel;
-    (0..height)
-      .flat_map(|y| (0..width).flat_map(move |x| pixel(x, y)))
-      .collect()
-  }
-
-  #[test]
-  fn flat_art_encodes_unfiltered() {
-    let rgba = band(256, 64, |x, _| {
-      if x < 128 {
-        [20, 40, 60, 255]
-      } else {
-        [200, 40, 60, 255]
-      }
-    });
-
-    assert!(matches!(
-      PngEncoding::pick(&rgba, 256).filter,
-      Filter::NoFilter
-    ));
-  }
-
-  #[test]
-  fn small_flat_art_deflates_in_one_segment() {
-    let rgba = band(256, 64, |x, _| {
-      if x < 128 {
-        [20, 40, 60, 255]
-      } else {
-        [200, 40, 60, 255]
-      }
-    });
-
-    assert_eq!(PngEncoding::pick(&rgba, 256).segments, 1);
-  }
-
-  #[test]
-  fn detailed_flat_art_deflates_in_segments() {
-    // Dark marks scattered over white, like a page of text.
-    let rgba = band(1200, 630, |x, y| {
-      if ((x / 2).wrapping_mul(2654435761) ^ (y / 3).wrapping_mul(97)) % 7 == 0 {
-        [20, 40, 60, 255]
-      } else {
-        [255, 255, 255, 255]
-      }
-    });
-    let encoding = PngEncoding::pick(&rgba, 1200);
-
-    assert!(matches!(encoding.filter, Filter::NoFilter));
-    assert_eq!(encoding.segments, MAX_SEGMENTS);
-  }
-
-  #[test]
-  fn photographic_content_encodes_filtered() {
-    let rgba = band(256, 64, |x, y| {
-      let noise = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)) as u8;
-      [
-        (x as u8).wrapping_add(noise / 8),
-        (y as u8).wrapping_add(noise / 4),
-        noise,
-        255,
-      ]
-    });
-
-    assert!(matches!(
-      PngEncoding::pick(&rgba, 256).filter,
-      Filter::Adaptive
-    ));
-  }
 
   fn mk_frame(image: Bitmap, duration_ms: u32) -> AnimationFrame {
     AnimationFrame { image, duration_ms }
