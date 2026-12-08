@@ -14,6 +14,9 @@ use std::{
 };
 
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+use std::time::Duration;
+
+#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 use quick_cache::sync::GuardResult;
 use quick_cache::{
   DefaultHashBuilder, Lifecycle, OptionsBuilder, Weighter,
@@ -572,10 +575,9 @@ impl<V: Kept> KindStore<V> {
     #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
     let found = self.pool.store.get(&pool_key).ok_or(pool_key);
     #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
-    let found = match self.pool.store.get_value_or_guard(&pool_key, None) {
+    let found = match self.pool.store.get_value_or_guard(&pool_key, guard_wait()) {
       GuardResult::Value(entry) => Ok(entry),
       GuardResult::Guard(guard) => Err(guard),
-      // `None` timeout never times out.
       GuardResult::Timeout => return compute().map(|weighed| weighed.value),
     };
 
@@ -895,6 +897,18 @@ impl<K, V> Weighter<K, Weighed<V>> for ByBytes {
   }
 }
 
+/// How long a miss waits for another thread computing the same key: forever, except on a rayon
+/// worker. There that computation may sit below this one on the worker's stack, stolen into a join,
+/// so waiting would never end and the miss computes its own copy.
+#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+fn guard_wait() -> Option<Duration> {
+  #[cfg(feature = "rayon")]
+  if rayon::current_thread_index().is_some() {
+    return Some(Duration::ZERO);
+  }
+  None
+}
+
 #[cfg(all(test, feature = "png"))]
 mod tests {
   use std::sync::Arc;
@@ -925,6 +939,36 @@ mod tests {
     let _ = cache.sized(Some(source), sized(side, side), || {
       Ok(Arc::new(ImageBuffer::new(side, side).unwrap()))
     });
+  }
+
+  /// A miss on a rayon worker whose same-key computation sits below it on the stack computes its
+  /// own copy instead of waiting for itself.
+  #[cfg(feature = "rayon")]
+  #[test]
+  fn a_worker_never_waits_on_a_key_below_it_on_its_stack() {
+    let (done, finished) = std::sync::mpsc::channel();
+
+    std::thread::spawn(move || {
+      let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+      let cache = Cache::default();
+
+      pool.install(|| {
+        let _ = cache.sized(Some(1), sized(2, 2), || {
+          rayon::scope(|scope| scope.spawn(|_| keep_buffer(&cache, 1, 2)));
+          Ok(Arc::new(ImageBuffer::new(2, 2).unwrap()))
+        });
+      });
+      let _ = done.send(());
+    });
+
+    assert!(
+      finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .is_ok()
+    );
   }
 
   /// Keeps a stylesheet of about `bytes` bytes, unique to `seed`.
