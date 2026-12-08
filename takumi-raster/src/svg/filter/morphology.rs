@@ -22,15 +22,21 @@ pub(super) fn apply(
 
   if ry > 0 {
     sweep_columns(operator, pixels, &mut swept, width, ry);
-    pixels.copy_from_slice(&swept);
   }
 
   if rx > 0 {
     let mut transposed = vec![[0; 4]; pixels.len()];
 
-    transpose(pixels, &mut transposed, width, height);
+    transpose(
+      if ry > 0 { &swept[..] } else { &*pixels },
+      &mut transposed,
+      width,
+      height,
+    );
     sweep_columns(operator, &transposed, &mut swept, height, rx);
     transpose(&swept, pixels, height, width);
+  } else if ry > 0 {
+    pixels.copy_from_slice(&swept);
   }
 }
 
