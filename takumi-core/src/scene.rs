@@ -27,8 +27,6 @@ use crate::{
   style::{Affine, BlurType, ComputedStyle, Display, Float},
   viewport::Viewport,
 };
-#[cfg(feature = "fragmentation")]
-use std::collections::BTreeSet;
 
 /// A node's resolved paint inputs.
 #[derive(Clone)]
@@ -1754,7 +1752,7 @@ impl PageWindows {
 
   /// `pages` and every page their scenes need, in order.
   fn with_needs(&self, pages: impl IntoIterator<Item = usize>) -> Vec<usize> {
-    let mut included = BTreeSet::new();
+    let mut included = FxHashSet::default();
     let mut stack: Vec<usize> = pages.into_iter().collect();
 
     while let Some(page) = stack.pop() {
@@ -1762,7 +1760,11 @@ impl PageWindows {
         stack.extend(&self.needs[page]);
       }
     }
-    included.into_iter().collect()
+
+    let mut pages: Vec<usize> = included.into_iter().collect();
+
+    pages.sort_unstable();
+    pages
   }
 }
 

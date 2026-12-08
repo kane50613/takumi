@@ -5,7 +5,7 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
 
 use super::{BaselineAccumulator, FlexLayoutAlgorithm, ItemPosition};
 use crate::{
@@ -70,10 +70,10 @@ pub(super) struct FlexFragmentation {
   additional_early_breaks: Option<Vec<Option<Rc<EarlyBreak>>>>,
   /// Blink's `column_early_breaks_`: the breakpoint each column found to go back to.
   column_early_breaks: Vec<Option<Rc<EarlyBreak>>>,
-  /// Blink's `cross_size_adjustments_`: how much each row grows, by line index plus one.
-  cross_size_adjustments: Option<BTreeMap<usize, LayoutUnit>>,
+  /// Blink's `cross_size_adjustments_`: how much each row grows, by line index, zero for none.
+  cross_size_adjustments: Option<Vec<LayoutUnit>>,
   /// Blink's `row_cross_size_updates_`: the growth this layout found, for a layout again.
-  row_cross_size_updates: BTreeMap<usize, LayoutUnit>,
+  row_cross_size_updates: Vec<LayoutUnit>,
   /// Blink's `row_break_between_outputs`: the joined break values between each row, or before and
   /// after every column.
   row_break_between: Vec<BreakBetween>,
@@ -797,8 +797,8 @@ impl FlexLayoutAlgorithm<'_, '_> {
         .fragmentation
         .cross_size_adjustments
         .as_ref()
-        .and_then(|adjustments| adjustments.get(&(line_index + 1)))
-        .copied()
+        .and_then(|adjustments| adjustments.get(line_index).copied())
+        .filter(|&adjustment| adjustment > LayoutUnit::ZERO)
         && self
           .fragmentation
           .last_line_index_to_process_first_child
@@ -1034,30 +1034,18 @@ impl FlexLayoutAlgorithm<'_, '_> {
           };
 
           if item_expansion > LayoutUnit::ZERO {
-            match self
-              .fragmentation
-              .row_cross_size_updates
-              .get(&(line_index + 1))
-            {
-              None => {
-                self
-                  .fragmentation
-                  .row_cross_size_updates
-                  .insert(line_index + 1, item_expansion);
-                Self::adjust_offset_for_next_line(flex_lines, line_index, item_expansion);
-              }
-              Some(&previous) if item_expansion > previous => {
-                Self::adjust_offset_for_next_line(
-                  flex_lines,
-                  line_index,
-                  item_expansion - previous,
-                );
-                self
-                  .fragmentation
-                  .row_cross_size_updates
-                  .insert(line_index + 1, item_expansion);
-              }
-              Some(_) => {}
+            let updates = &mut self.fragmentation.row_cross_size_updates;
+
+            if updates.len() <= line_index {
+              updates.resize(line_index + 1, LayoutUnit::ZERO);
+            }
+            if item_expansion > updates[line_index] {
+              Self::adjust_offset_for_next_line(
+                flex_lines,
+                line_index,
+                item_expansion - updates[line_index],
+              );
+              updates[line_index] = item_expansion;
             }
           }
         }

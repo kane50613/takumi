@@ -279,12 +279,10 @@ mod tests {
   }
 
   fn with_metadata(node: Node, tag: &str, id: &str, attributes: &[(&str, &str)]) -> Node {
-    node.with_tag_name(tag).with_id(id).with_attributes(
-      attributes
-        .iter()
-        .map(|&(name, value)| (name.into(), value.into()))
-        .collect(),
-    )
+    node
+      .with_tag_name(tag)
+      .with_id(id)
+      .with_attributes(attributes.iter().copied())
   }
 
   /// The ids of the elements under `root` that `selector` matches, in tree order.
