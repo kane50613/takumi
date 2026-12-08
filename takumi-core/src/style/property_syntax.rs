@@ -13,10 +13,10 @@ use crate::{
   geometry::Size,
   layout::layout_style::LayoutLength,
   style::{
-    AbsoluteColor, Animatable, AnimationTime, BackgroundImage, ColorInput, CssWideKeyword, FromCss,
-    FromCssStr, Length, MakeComputed, SizingContext, ToCss, Transform, Transforms,
+    AbsoluteColor, Animatable, AnimationTime, BackgroundImage, ColorInput, FromCss, Length,
+    MakeComputed, SizingContext, ToCss, Transform, Transforms,
     calculation::{CalculationNode, PixelsAndPercent},
-    contains_var_references, is_math_function, lerp,
+    contains_var_references, is_math_function, is_reserved_custom_ident, lerp,
     math::interpolate_number,
     math_expression::{Category, numeric_value, parse_typed, write_calculation},
     math_functions::{clamp_angle, clamp_to_f32},
@@ -254,15 +254,6 @@ fn round_integer(value: f64) -> f64 {
   (value + 0.5).floor()
 }
 
-/// Whether `ident` is reserved, so neither a keyword of a syntax nor a `<custom-ident>`.
-/// <https://drafts.csswg.org/css-values-4/#custom-idents>
-fn is_reserved(ident: &str) -> bool {
-  CssWideKeyword::from_css_str(ident).is_ok()
-    || ["default", "revert", "revert-layer"]
-      .iter()
-      .any(|reserved| ident.eq_ignore_ascii_case(reserved))
-}
-
 impl SyntaxComponent {
   fn parse(source: &str) -> Result<Self, ()> {
     let source = source.trim_matches(|c: char| c.is_ascii_whitespace());
@@ -344,7 +335,10 @@ impl SyntaxComponent {
 fn is_keyword(source: &str) -> bool {
   let mut input = Parser::new(source);
 
-  input.expect_ident().is_ok() && input.is_exhausted() && !is_reserved(source)
+  input
+    .expect_ident()
+    .is_ok_and(|ident| !is_reserved_custom_ident(ident))
+    && input.is_exhausted()
 }
 
 impl DataType {
@@ -518,7 +512,7 @@ impl DataType {
         let ident = input.expect_ident().ok()?;
         let mut serialized = String::new();
 
-        if is_reserved(ident) {
+        if is_reserved_custom_ident(ident) {
           return None;
         }
         serialize_identifier(ident, &mut serialized).ok()?;
@@ -772,8 +766,10 @@ mod tests {
       Some(r"\31 foo")
     );
     assert_eq!(compute("<custom-ident>", "revert-layer"), None);
+    assert_eq!(compute("<custom-ident>", "revert-rule"), None);
     assert!("revert".parse::<PropertySyntax>().is_err());
     assert!("REVERT-LAYER | <length>".parse::<PropertySyntax>().is_err());
+    assert!(r"\69 nherit | <length>".parse::<PropertySyntax>().is_err());
   }
 
   /// Math with absolute lengths computes without the element, and so does any image, which Blink

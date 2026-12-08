@@ -3,7 +3,10 @@ use std::fmt;
 use cssparser::{Parser, Token, parse_important, serialize_identifier};
 
 use crate::{
-  style::{Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, unexpected_token},
+  style::{
+    Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
+    unexpected_token,
+  },
   viewport::ColorScheme,
 };
 
@@ -14,17 +17,6 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ColorSchemes(Box<[Box<str>]>);
-
-/// The keywords `color-scheme` takes, which a custom identifier cannot be.
-const RESERVED: &[&str] = &[
-  "normal",
-  "initial",
-  "inherit",
-  "unset",
-  "revert",
-  "revert-layer",
-  "default",
-];
 
 impl ColorSchemes {
   fn lists(&self, keyword: &str) -> bool {
@@ -79,7 +71,7 @@ impl<'i> FromCss<'i> for ColorSchemes {
         continue;
       }
 
-      if RESERVED.contains(&keyword.as_str()) {
+      if keyword == "normal" || is_reserved_custom_ident(&keyword) {
         return Err(unexpected_token!(&Token::Ident(token)));
       }
 

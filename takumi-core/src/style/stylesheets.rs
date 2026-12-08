@@ -2613,6 +2613,14 @@ pub(crate) enum CssWideKeyword {
 }
 
 impl CssWideKeyword {
+  /// Whether `ident` spells a CSS-wide keyword, which no name an author picks may be.
+  /// <https://drafts.csswg.org/css-values-4/#common-keywords>
+  pub(crate) fn spells(ident: &str) -> bool {
+    Self::VALID_TOKENS
+      .iter()
+      .any(|keyword| ident.eq_ignore_ascii_case(keyword))
+  }
+
   /// Whether the cascade rolls this back to a weaker declaration.
   pub(crate) fn reverts(self) -> bool {
     matches!(self, Self::Revert | Self::RevertLayer | Self::RevertRule)
