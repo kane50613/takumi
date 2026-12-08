@@ -1,20 +1,28 @@
-//! The pointwise primitives of a filter and its color space conversions as Skia's color filters run
-//! them: each in floats on unpremultiplied colors, composed so a run of them stores bytes once.
+//! Pointwise filters as Skia's color filters run them: each in floats on unpremultiplied colors,
+//! composed so a run of them stores bytes once. CSS color functions run here as well, as Blink's
+//! `FilterEffectBuilder` builds them from the same primitives.
 
+#[cfg(feature = "svg")]
 use std::sync::OnceLock;
 
-use super::{BYTE_TO_FLOAT, ColorSpace};
-use crate::{blend::unorm_to_byte, transfer_fn::transfer_stage};
+use crate::blend::unorm_to_byte;
+#[cfg(feature = "svg")]
+use crate::transfer_fn::transfer_stage;
 use takumi_core::{
-  filter::ColorMatrixChain,
-  skcms::TransferFunction,
-  style::{Color, TransferTable},
+  filter::{ColorMatrix, ColorMatrixChain},
+  style::TransferTable,
 };
+#[cfg(feature = "svg")]
+use takumi_core::{skcms::TransferFunction, style::Color, svg_filter::ColorSpace};
+
+/// Skia's `SkRasterPipeline` reads a byte as a float by this product rather than a division.
+pub(crate) const BYTE_TO_FLOAT: f32 = 1.0 / 255.0;
 
 /// One color filter.
 #[derive(Clone, Debug)]
-pub(super) enum ColorFilter {
+pub(crate) enum ColorFilter {
   /// `SkColorFilters::SRGBToLinearGamma` or `LinearToSRGBGamma`, into this space.
+  #[cfg(feature = "svg")]
   Space(ColorSpace),
   /// `SkColorFilters::Matrix`.
   Matrix(ColorMatrixChain),
@@ -24,25 +32,57 @@ pub(super) enum ColorFilter {
 
 /// Color filters a result holds until a primitive reads its pixels, applied in order.
 #[derive(Clone, Debug, Default)]
-pub(super) struct ColorFilters(Vec<ColorFilter>);
+pub(crate) struct ColorFilters(Vec<ColorFilter>);
 
 impl ColorFilters {
-  pub(super) fn push(&mut self, filter: ColorFilter) {
+  #[cfg(feature = "svg")]
+  pub(crate) fn push(&mut self, filter: ColorFilter) {
     self.0.push(filter);
   }
 
-  pub(super) fn is_empty(&self) -> bool {
+  /// Appends `matrix`, folded into the matrices that run last.
+  pub(crate) fn push_matrix(&mut self, matrix: ColorMatrix) {
+    match self.0.last_mut() {
+      Some(ColorFilter::Matrix(chain)) => chain.push(matrix),
+      _ => self.0.push(ColorFilter::Matrix(matrix.into())),
+    }
+  }
+
+  /// Appends `tables`, one per channel, composed into the tables that run last.
+  pub(crate) fn push_tables(&mut self, tables: [Option<TransferTable>; 4]) {
+    let Some(ColorFilter::Table(last)) = self.0.last_mut() else {
+      self.0.push(ColorFilter::Table(Box::new(tables)));
+      return;
+    };
+
+    for (last, table) in last.iter_mut().zip(tables) {
+      let Some(table) = table else {
+        continue;
+      };
+
+      match last {
+        Some(last) => last
+          .iter_mut()
+          .for_each(|entry| *entry = table[usize::from(*entry)]),
+        None => *last = Some(table),
+      }
+    }
+  }
+
+  pub(crate) fn is_empty(&self) -> bool {
     self.0.is_empty()
   }
 
   /// Whether the chain is as long as a result may defer, which bounds the filters every result
   /// copies when a document chains many pointwise primitives.
-  pub(super) fn is_full(&self) -> bool {
+  #[cfg(feature = "svg")]
+  pub(crate) fn is_full(&self) -> bool {
     self.0.len() >= MAX_DEFERRED
   }
 
   /// Runs every filter over premultiplied pixels, storing each pixel once.
-  pub(super) fn apply(&self, pixels: &mut [[u8; 4]]) {
+  pub(crate) fn apply(&self, pixels: &mut [[u8; 4]]) {
+    #[cfg(feature = "svg")]
     if let [ColorFilter::Space(space)] = self.0[..] {
       let table = space_table(space);
 
@@ -95,6 +135,7 @@ impl ColorFilters {
 }
 
 /// Most color filters a result defers before it runs them.
+#[cfg(feature = "svg")]
 const MAX_DEFERRED: usize = 8;
 
 /// Pixels a chunk of `ColorFilters::apply` holds as floats.
@@ -136,6 +177,7 @@ impl Lanes {
 
 /// Each color byte by alpha, converted into `space` as `ColorFilter::Space` converts it, so a lone
 /// conversion looks up what it would compute.
+#[cfg(feature = "svg")]
 fn space_table(space: ColorSpace) -> &'static [[u8; 256]; 256] {
   static TO_LINEAR: OnceLock<Box<[[u8; 256]; 256]>> = OnceLock::new();
   static TO_SRGB: OnceLock<Box<[[u8; 256]; 256]>> = OnceLock::new();
@@ -191,6 +233,7 @@ impl ColorFilter {
     }
 
     match self {
+      #[cfg(feature = "svg")]
       Self::Space(space) => {
         let curve = match space {
           ColorSpace::LinearRgb => &TransferFunction::SRGB,
@@ -238,7 +281,8 @@ impl ColorFilter {
 
 /// The sRGB `color` converted into this space, as Blink's `AdaptColorToOperatingInterpolationSpace`
 /// runs the conversion filter on it.
-pub(super) fn convert_color(space: ColorSpace, Color([red, green, blue, alpha]): Color) -> Color {
+#[cfg(feature = "svg")]
+pub(crate) fn convert_color(space: ColorSpace, Color([red, green, blue, alpha]): Color) -> Color {
   match space {
     ColorSpace::Srgb => Color([red, green, blue, alpha]),
     ColorSpace::LinearRgb => {
@@ -256,6 +300,7 @@ pub(super) fn convert_color(space: ColorSpace, Color([red, green, blue, alpha]):
 }
 
 /// `skcms_sRGB_Inverse_TransferFunction`.
+#[cfg(feature = "svg")]
 const LINEAR_TO_SRGB: TransferFunction = TransferFunction {
   g: 0.416_666_66,
   a: 1.137_283_3,
@@ -266,7 +311,7 @@ const LINEAR_TO_SRGB: TransferFunction = TransferFunction {
   f: -0.0,
 };
 
-#[cfg(test)]
+#[cfg(all(test, feature = "svg"))]
 mod tests {
   use super::*;
 
