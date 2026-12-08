@@ -12,7 +12,6 @@ use siphasher::sip128::{Hasher128, SipHasher13};
 use takumi_core::{
   geometry::Rect,
   path::{Path, Stroke as PathStroke},
-  resources::image::to_base64,
 };
 
 use crate::writer::graphics::paint::Stroke;
@@ -163,9 +162,9 @@ where
   }
 }
 
-/// Create a base64-encoded hash of the value.
-pub(crate) fn stable_hash_base64<T: Hash + ?Sized>(value: &T) -> String {
-  to_base64(&stable_hash128(value).to_be_bytes())
+/// The hash of `value` as 32 hex digits.
+pub(crate) fn stable_hash_hex<T: Hash + ?Sized>(value: &T) -> String {
+  format!("{:032x}", stable_hash128(value))
 }
 
 /// Calculate a 128-bit siphash of a value.

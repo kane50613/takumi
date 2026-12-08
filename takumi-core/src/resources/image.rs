@@ -883,31 +883,13 @@ pub fn sniff_mime(bytes: &[u8]) -> &'static str {
 
 /// Encodes bytes as a base64 `data:` URI.
 pub fn to_data_url(mime: &str, bytes: &[u8]) -> String {
-  let mut out = String::with_capacity("data:;base64,".len() + mime.len() + base64_len(bytes));
+  const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let mut out =
+    String::with_capacity("data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4);
 
   out.push_str("data:");
   out.push_str(mime);
   out.push_str(";base64,");
-  push_base64(&mut out, bytes);
-  out
-}
-
-/// Encodes bytes as padded base64, [RFC 4648 section 4](https://www.rfc-editor.org/rfc/rfc4648#section-4).
-#[doc(hidden)]
-pub fn to_base64(bytes: &[u8]) -> String {
-  let mut out = String::with_capacity(base64_len(bytes));
-
-  push_base64(&mut out, bytes);
-  out
-}
-
-fn base64_len(bytes: &[u8]) -> usize {
-  bytes.len().div_ceil(3) * 4
-}
-
-fn push_base64(out: &mut String, bytes: &[u8]) {
-  const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
   for chunk in bytes.chunks(3) {
     let n = u32::from_be_bytes([
       0,
@@ -924,6 +906,7 @@ fn push_base64(out: &mut String, bytes: &[u8]) {
       });
     }
   }
+  out
 }
 
 /// An image, loaded or failed.
@@ -1710,7 +1693,6 @@ mod tests {
     assert_eq!(to_data_url("x", b"foob"), "data:x;base64,Zm9vYg==");
     assert_eq!(to_data_url("x", b"fooba"), "data:x;base64,Zm9vYmE=");
     assert_eq!(to_data_url("x", b"foobar"), "data:x;base64,Zm9vYmFy");
-    assert_eq!(to_base64(b"foobar"), "Zm9vYmFy");
   }
 
   /// The key of `svg`'s picture at 4 by 4 as the content of an `svg` element of `color`.
