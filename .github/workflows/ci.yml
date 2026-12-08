@@ -876,7 +876,7 @@ jobs:
           CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size
           # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
           # +simd128 must be repeated here or the published wasm loses SIMD
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Cpanic=immediate-abort -Ctarget-feature=+simd128
+          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zfmt-debug=none -Cpanic=immediate-abort -Ctarget-feature=+simd128
           WASM_NAMES_OUT: pkg/takumi_wasm_names.wasm
         run: bun run build
 
@@ -966,7 +966,7 @@ jobs:
           CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size
           # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
           # +simd128 must be repeated here or the published wasm loses SIMD
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Cpanic=immediate-abort -Ctarget-feature=+simd128
+          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zfmt-debug=none -Cpanic=immediate-abort -Ctarget-feature=+simd128
           WASM_NAMES_OUT: pkg/takumi_pdf_wasm_names.wasm
         run: bun run build
 
@@ -1065,7 +1065,7 @@ jobs:
           CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size
           # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
           # +simd128 must be repeated here or the published wasm loses SIMD
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Cpanic=immediate-abort -Ctarget-feature=+simd128
+          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zfmt-debug=none -Cpanic=immediate-abort -Ctarget-feature=+simd128
         run: bun run build
 
       - name: Test takumi-paint

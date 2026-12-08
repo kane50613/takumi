@@ -254,8 +254,8 @@ impl<'de> Deserialize<'de> for Lang {
     let tag = Cow::<str>::deserialize(deserializer)?;
     Lang::parse(&tag).map_err(|_| {
       D::Error::custom(format!(
-        "expected a valid BCP-47 language tag, but got {:?}",
-        tag
+        "expected a valid BCP-47 language tag, but got \"{}\"",
+        tag.escape_debug()
       ))
     })
   }
@@ -3454,7 +3454,7 @@ impl FromStr for StyleDeclarationBlock {
           return Err(StyleDeclarationBlockParseError::InvalidDeclarationBlock {
             input: input.to_owned(),
             context: context.to_owned(),
-            reason: format!("{error:?}"),
+            reason: error.to_string(),
           });
         }
       }

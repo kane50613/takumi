@@ -75,11 +75,11 @@ impl<'de> CssInputParseError<'de> {
       && let Some(failure) = failure
       && let Some(detail) = &failure.detail
     {
-      let _ = write!(message, " near \"{}\"", detail);
+      let _ = write!(message, " near \"{}\"", detail.escape_debug());
     }
 
     let input_description = match self {
-      Self::Value { value, .. } => format!("string {:?}", value),
+      Self::Value { value, .. } => format!("string \"{}\"", value.escape_debug()),
       Self::NumberType { number, .. } => match number {
         CssNumber::Signed(value) => format!("integer `{value}`"),
         CssNumber::Unsigned(value) => format!("integer `{value}`"),

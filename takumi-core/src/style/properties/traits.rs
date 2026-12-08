@@ -71,7 +71,7 @@ impl ParseError {
   pub(crate) fn from_css_error(error: &CssParseError<ValueError<'_>>) -> Self {
     let message = match &error.kind {
       ParseErrorKind::Custom(message) => message.to_string(),
-      basic => format!("{basic:?}"),
+      basic => basic.to_string(),
     };
 
     Self { message }
