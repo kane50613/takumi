@@ -13,7 +13,7 @@ use std::{str::from_utf8, sync::Arc};
 use serde::Deserialize;
 use thiserror::Error;
 #[cfg(feature = "svg")]
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::Xxh3Default;
 use xxhash_rust::xxh3::xxh3_64;
 
 #[cfg(feature = "svg-raster")]
@@ -174,7 +174,7 @@ impl SvgPicture {
   /// The key of the source `source` laid out at `viewport` in `host`, from the host state `reads`
   /// names.
   fn key_of(source: u64, viewport: Size<f32>, reads: HostReads, host: &RenderContext) -> u64 {
-    let mut hasher = Xxh3::new();
+    let mut hasher = Xxh3Default::new();
 
     hasher.update(&source.to_le_bytes());
     hasher.update(&viewport.width.to_bits().to_le_bytes());
