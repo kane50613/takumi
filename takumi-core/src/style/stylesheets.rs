@@ -254,7 +254,8 @@ impl<'de> Deserialize<'de> for Lang {
     let tag = Cow::<str>::deserialize(deserializer)?;
     Lang::parse(&tag).map_err(|_| {
       D::Error::custom(format!(
-        "expected a valid BCP-47 language tag, but got \"{tag}\""
+        "expected a valid BCP-47 language tag, but got \"{}\"",
+        tag.escape_debug()
       ))
     })
   }

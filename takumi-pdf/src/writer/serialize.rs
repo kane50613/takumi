@@ -745,7 +745,8 @@ impl SerializeContext {
                 refs.item(parent_tree_map.get(&rci.into()).ok_or_else(|| {
                   WriterError::TagTree(format!(
                     "page tag identifier (page {}, mcid {}) doesn't appear in the tag tree",
-                    rci.page_index, rci.mcid
+                    rci.page_index + 1,
+                    rci.mcid
                   ))
                 })?);
               }
@@ -765,7 +766,8 @@ impl SerializeContext {
               let parent_ref = *page_annotations[ai.annot_index].1.get().ok_or_else(|| {
                 WriterError::TagTree(format!(
                   "annotation identifier (page {}, annotation {}) doesn't appear in the tag tree",
-                  ai.page_index, ai.annot_index
+                  ai.page_index + 1,
+                  ai.annot_index + 1
                 ))
               })?;
               tree_nums.insert(index as i32, parent_ref);
