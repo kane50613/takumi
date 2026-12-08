@@ -187,7 +187,8 @@ pub(crate) fn apng_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
 }
 
 /// An `fcTL` chunk: sequence, width, height, x, y, delay numerator, delay denominator, dispose op,
-/// and blend op. An unknown op reads as the first one.
+/// and blend op, or none when it is short or names an op APNG does not define, which the png
+/// crate's reader rejects too.
 fn frame_control(data: &[u8]) -> Option<FrameControl> {
   let control = data.get(..26)?;
   let read_32 = |offset: usize| {
@@ -207,8 +208,8 @@ fn frame_control(data: &[u8]) -> Option<FrameControl> {
     y_offset: read_32(16),
     delay_num: u16::from_be_bytes([control[20], control[21]]),
     delay_den: u16::from_be_bytes([control[22], control[23]]),
-    dispose_op: DisposeOp::from_u8(control[24]).unwrap_or(DisposeOp::None),
-    blend_op: BlendOp::from_u8(control[25]).unwrap_or(BlendOp::Source),
+    dispose_op: DisposeOp::from_u8(control[24])?,
+    blend_op: BlendOp::from_u8(control[25])?,
   })
 }
 
@@ -542,12 +543,28 @@ fn blend_over(target: &mut [u8], source: [u8; 4]) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
   use crate::resources::image_resampler::resample_premultiplied;
 
   use crate::{
     resources::image_decoder::{decode_bitmap_scaled, decode_image},
     style::ImageScalingAlgorithm,
   };
+
+  #[test]
+  fn a_frame_control_with_an_undefined_op_is_malformed() {
+    let control = |dispose: u8, blend: u8| {
+      let mut data = [0; 26];
+
+      data[24] = dispose;
+      data[25] = blend;
+      frame_control(&data)
+    };
+
+    assert!(control(2, 1).is_some());
+    assert!(control(3, 0).is_none());
+    assert!(control(0, 2).is_none());
+  }
 
   /// A `width` by `height` PNG of `color` whose samples are `sample(x, y)`.
   fn encode(
