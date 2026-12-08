@@ -1,5 +1,5 @@
 // Regenerates the Unicode tables in takumi-core/src/text/variation_sequence.rs from the UCD.
-// usage: bun scripts/gen-variation-sequences.mts [unicode-version]
+// usage: bun gen:variation-sequences [unicode-version]
 
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";

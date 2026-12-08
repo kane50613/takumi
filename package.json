@@ -22,6 +22,7 @@
     "lint": "oxlint --format=github && oxfmt --check && bun scripts/check-skills.mts",
     "lint:fix": "oxlint --fix && oxfmt --write",
     "tegami": "bun scripts/tegami.mts",
+    "gen:variation-sequences": "bun scripts/gen-variation-sequences.mts",
     "knip": "knip-bun --no-config-hints",
     "postinstall": "lefthook install",
     "publish-lint": "bun --filter '*' publish-lint",
