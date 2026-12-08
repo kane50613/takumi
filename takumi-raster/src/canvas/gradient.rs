@@ -1,22 +1,177 @@
-//! Gradient tile overlay fast paths and their reference-parity tests.
+//! CSS gradient tiles: their shader's rows, filled once and copied where the shader is constant
+//! along an axis.
 
-use crate::pixmap::PixmapMut;
-use takumi_core::{
-  geometry::{Point, Size},
-  paint::{
-    GradientOverlayTile, LinearGradientFastPathKind, LinearGradientTile, RadialGradientTile,
-  },
-};
+use takumi_core::geometry::{Point, Size};
 
 use super::{
   MaskView,
   blit::{OverlayBounds, blit_rows},
 };
+use crate::{
+  BackgroundTile, RenderContext,
+  gradient::{ConstantAxis, Gradient},
+  pixmap::PixmapMut,
+  shader::Shader,
+  style::{Affine, BackgroundImage, BlendMode},
+};
 
-use crate::{BackgroundTile, blend::*, simd, style::BlendMode};
+/// A CSS gradient over a tile of whole pixels: its shader, or the solid color a degenerate gradient
+/// paints.
+///
+/// Approximate: it dithers on the tile's pixel grid, where Chrome dithers a tile it draws once on
+/// the device's, so the pattern can shift by the tile's offset.
+pub(crate) struct GradientTile {
+  size: Size<u32>,
+  shader: Shader<'static>,
+}
 
-/// Overlays a gradient-shaped [`BackgroundTile`] at a plain translation, reporting whether the tile
-/// was one. Non-gradient tiles are left for the caller's generic overlay path.
+/// A gradient tile's rows over columns `x_start..x_start + width`.
+pub(crate) struct GradientRows<'a> {
+  shader: &'a Shader<'static>,
+  x_start: u32,
+  repeat: RowRepeat,
+}
+
+/// What a gradient's rows repeat, filled once.
+enum RowRepeat {
+  /// Row `y` is row `y % period`, these `period` rows one after another.
+  Rows { period: usize, rows: Vec<[u8; 4]> },
+  /// Each row repeats its first `period` pixels.
+  Pixels { period: usize },
+  /// Every pixel is shaded.
+  None,
+}
+
+impl GradientTile {
+  /// `image`'s gradient over a tile of `size`, stretched over the whole pixels that cover it as
+  /// Skia's picture shader rasterizes a recorded tile. `None` for an image that is not a gradient.
+  pub(crate) fn new(
+    image: &BackgroundImage,
+    size: Size<f32>,
+    context: &RenderContext,
+  ) -> Option<Self> {
+    let pixels = Size::new(size.width.ceil() as u32, size.height.ceil() as u32);
+    let scale = |pixels: u32, length: f32| {
+      if length > 0.0 {
+        pixels as f32 / length
+      } else {
+        1.0
+      }
+    };
+    let transform = Affine::scale(
+      scale(pixels.width, size.width),
+      scale(pixels.height, size.height),
+    );
+    let gradient = match image {
+      BackgroundImage::Linear(gradient) => Gradient::css_linear(gradient, size, transform, context),
+      BackgroundImage::Radial(gradient) => Gradient::css_radial(gradient, size, transform, context),
+      BackgroundImage::Conic(gradient) => Gradient::css_conic(gradient, size, transform, context),
+      _ => return None,
+    };
+
+    Some(Self {
+      size: pixels,
+      shader: match gradient {
+        Ok(gradient) => Shader::Gradient(gradient),
+        Err(color) => Shader::Solid(color.unwrap_or([0; 4])),
+      },
+    })
+  }
+
+  pub(crate) fn width(&self) -> u32 {
+    self.size.width
+  }
+
+  pub(crate) fn height(&self) -> u32 {
+    self.size.height
+  }
+
+  pub(crate) fn get_pixel(&self, x: u32, y: u32) -> [u8; 4] {
+    let mut pixel = [[0; 4]];
+
+    self.shader.shade_row(x as i32, y as i32, &mut pixel);
+    pixel[0]
+  }
+
+  /// The rows over columns `x_start..x_start + width`, what repeats filled once.
+  pub(crate) fn rows(&self, x_start: u32, width: u32) -> GradientRows<'_> {
+    let repeat = match self.shader.constant_axis() {
+      Some((ConstantAxis::Vertical, period)) => {
+        let width = width as usize;
+        let mut rows = vec![[0; 4]; period * width];
+
+        for (y, row) in rows.chunks_exact_mut(width.max(1)).enumerate() {
+          self.shader.shade_row(x_start as i32, y as i32, row);
+        }
+        RowRepeat::Rows { period, rows }
+      }
+      Some((ConstantAxis::Horizontal, period)) => RowRepeat::Pixels { period },
+      None => RowRepeat::None,
+    };
+
+    GradientRows {
+      shader: &self.shader,
+      x_start,
+      repeat,
+    }
+  }
+
+  /// Draws the tile at `offset`, a translation in whole pixels, onto `pixmap`.
+  pub(crate) fn overlay(
+    &self,
+    pixmap: &mut PixmapMut<'_>,
+    offset: Point<f32>,
+    mode: BlendMode,
+    combined_mask: Option<MaskView<'_>>,
+  ) {
+    let width = pixmap.width();
+    let Some(bounds) = OverlayBounds::new(Size::new(width, pixmap.height()), offset, self.size)
+    else {
+      return;
+    };
+    let rows = self.rows(
+      (bounds.x_min - bounds.offset_x) as u32,
+      (bounds.x_max - bounds.x_min) as u32,
+    );
+
+    blit_rows(
+      pixmap.pixels_mut(),
+      width,
+      bounds,
+      mode,
+      combined_mask,
+      |y, span, row| rows.fill(y, span.start, &mut row[span]),
+    );
+  }
+}
+
+impl GradientRows<'_> {
+  /// Fills `out` with row `y` from column `x_start + offset` on.
+  pub(crate) fn fill(&self, y: u32, offset: usize, out: &mut [[u8; 4]]) {
+    let x = self.x_start as i32 + offset as i32;
+
+    match &self.repeat {
+      RowRepeat::Rows { period, rows } => {
+        let width = rows.len() / period;
+        let row = &rows[y as usize % period * width..][..width];
+
+        out.copy_from_slice(&row[offset..offset + out.len()]);
+      }
+      RowRepeat::Pixels { period } => {
+        let shaded = (*period).min(out.len());
+
+        self.shader.shade_row(x, y as i32, &mut out[..shaded]);
+        for index in shaded..out.len() {
+          out[index] = out[index - period];
+        }
+      }
+      RowRepeat::None => self.shader.shade_row(x, y as i32, out),
+    }
+  }
+}
+
+/// Overlays a gradient [`BackgroundTile`] at a plain translation, reporting whether the tile was
+/// one. Other tiles are left for the caller's generic overlay path.
 pub(crate) fn try_overlay_gradient_tile(
   pixmap: &mut PixmapMut<'_>,
   tile: &BackgroundTile,
@@ -24,1003 +179,344 @@ pub(crate) fn try_overlay_gradient_tile(
   mode: BlendMode,
   combined_mask: Option<MaskView<'_>>,
 ) -> bool {
-  match tile {
-    BackgroundTile::Linear(gradient) => {
-      overlay_linear_gradient_tile(pixmap, gradient, offset, mode, combined_mask)
-    }
-    BackgroundTile::Radial(gradient) => {
-      overlay_radial_gradient_tile(pixmap, gradient, offset, mode, combined_mask)
-    }
-    BackgroundTile::Conic(gradient) => {
-      overlay_gradient_tile(pixmap, gradient, offset, mode, combined_mask)
-    }
-    _ => return false,
-  }
-
-  true
-}
-
-/// [`GradientOverlayTile`] without its row state, so one overlay serves every gradient.
-trait GradientRows {
-  fn tile_size(&self) -> Size<u32>;
-  fn fill_tile_row(&self, x_start: u32, y: u32, out: &mut [[u8; 4]]);
-  fn overlay_tile(
-    &self,
-    pixels: &mut [[u8; 4]],
-    bottom_width: u32,
-    bottom_height: u32,
-    offset: Point<f32>,
-  );
-}
-
-impl<T: GradientOverlayTile> GradientRows for T {
-  fn tile_size(&self) -> Size<u32> {
-    Size::new(self.width(), self.height())
-  }
-
-  fn fill_tile_row(&self, x_start: u32, y: u32, out: &mut [[u8; 4]]) {
-    self.fill_row(x_start, y, out);
-  }
-
-  fn overlay_tile(
-    &self,
-    pixels: &mut [[u8; 4]],
-    bottom_width: u32,
-    bottom_height: u32,
-    offset: Point<f32>,
-  ) {
-    self.overlay_unconstrained(pixels, bottom_width, bottom_height, offset);
-  }
-}
-
-fn overlay_gradient_tile(
-  pixmap: &mut PixmapMut<'_>,
-  gradient: &dyn GradientRows,
-  offset: Point<f32>,
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) {
-  let bottom_width = pixmap.width();
-  let bottom_height = pixmap.height();
-
-  if mode == BlendMode::Normal && combined_mask.is_none() {
-    gradient.overlay_tile(pixmap.pixels_mut(), bottom_width, bottom_height, offset);
-    return;
-  }
-
-  let Some(bounds) = OverlayBounds::new(
-    Size::new(bottom_width, bottom_height),
-    offset,
-    gradient.tile_size(),
-  ) else {
-    return;
-  };
-
-  let pixels = pixmap.pixels_mut();
-  let x_start = (bounds.x_min - bounds.offset_x) as u32;
-  blit_rows(
-    pixels,
-    bottom_width,
-    bounds,
-    mode,
-    combined_mask,
-    |y, span, row| gradient.fill_tile_row(x_start + span.start as u32, y, &mut row[span]),
-  );
-}
-
-fn try_overlay_linear_gradient_tile_fast_normal_unconstrained(
-  pixels: &mut [[u8; 4]],
-  bottom_width: u32,
-  bottom_height: u32,
-  gradient: &LinearGradientTile,
-  offset: Point<f32>,
-) -> bool {
-  let Some(bounds) = OverlayBounds::new(
-    Size::new(bottom_width, bottom_height),
-    offset,
-    Size::new(gradient.width(), gradient.height()),
-  ) else {
-    return true;
-  };
-
-  let Some(fast_path) = gradient.fast_path() else {
-    return overlay_linear_gradient_row_lanes(pixels, bottom_width, bounds, gradient);
-  };
-
-  let row_stride = bottom_width as usize;
-  let row_count = (bounds.y_max - bounds.y_min) as usize;
-  let segment_pixel_count = (bounds.x_max - bounds.x_min) as usize;
-  let dest_start = bounds.x_min as usize;
-  let dest_end = dest_start + segment_pixel_count;
-  let rows = &mut pixels[bounds.y_min as usize * row_stride..bounds.y_max as usize * row_stride];
-
-  match fast_path.kind {
-    LinearGradientFastPathKind::Horizontal => {
-      let src_x_start = (bounds.x_min - bounds.offset_x) as usize;
-      let src_x_end = src_x_start + segment_pixel_count;
-      let src_y_start = (bounds.y_min - bounds.offset_y) as usize;
-      let width = gradient.width() as usize;
-      let variant = |src_y: usize| {
-        if fast_path.dithered {
-          &fast_path.axis_samples[(src_y & 7) * width..][src_x_start..src_x_end]
-        } else {
-          &fast_path.axis_samples[src_x_start..src_x_end]
-        }
-      };
-
-      if fast_path.fully_opaque {
-        for (row_offset, row) in rows.chunks_mut(row_stride).enumerate() {
-          row[dest_start..dest_end].copy_from_slice(variant(src_y_start + row_offset));
-        }
-      } else {
-        for (row_offset, row) in rows.chunks_mut(row_stride).enumerate() {
-          composite_premultiplied_over_span(
-            &mut row[dest_start..dest_end],
-            variant(src_y_start + row_offset),
-          );
-        }
-      }
-    }
-    LinearGradientFastPathKind::Vertical => {
-      let src_y_start = (bounds.y_min - bounds.offset_y) as usize;
-      let src_x_start = (bounds.x_min - bounds.offset_x) as usize;
-
-      if fast_path.dithered {
-        for (row_offset, row) in rows.chunks_mut(row_stride).enumerate() {
-          let src_y = src_y_start + row_offset;
-          let pattern = &fast_path.axis_samples[src_y * 8..src_y * 8 + 8];
-          let row_segment = &mut row[dest_start..dest_end];
-          for (i, dst) in row_segment.iter_mut().enumerate() {
-            let pixel = pattern[(src_x_start + i) & 7];
-            if fast_path.fully_opaque {
-              *dst = pixel;
-            } else {
-              blend_premultiplied_pixel_normal(dst, pixel);
-            }
-          }
-        }
-      } else {
-        let src_pixels = &fast_path.axis_samples[src_y_start..src_y_start + row_count];
-
-        for (row_offset, row) in rows.chunks_mut(row_stride).enumerate() {
-          let row_segment = &mut row[dest_start..dest_end];
-          let pixel = src_pixels[row_offset];
-          if fast_path.fully_opaque {
-            row_segment.fill(pixel);
-          } else {
-            blend_repeated_premultiplied_pixel(row_segment, pixel);
-          }
-        }
-      }
-    }
-  }
-
-  true
-}
-
-const ROW_LANES: usize = 4;
-
-/// Four rows at a time, each keeping the generic path's per-pixel projection recurrence.
-fn overlay_linear_gradient_row_lanes(
-  pixels: &mut [[u8; 4]],
-  bottom_width: u32,
-  bounds: OverlayBounds,
-  gradient: &LinearGradientTile,
-) -> bool {
-  if gradient.repeating || gradient.lut.dither_active() {
+  let BackgroundTile::Gradient(gradient) = tile else {
     return false;
-  }
+  };
 
-  if gradient.fully_opaque {
-    linear_gradient_row_lanes(pixels, bottom_width, bounds, gradient, |dst, src| {
-      *dst = src
-    });
-  } else {
-    linear_gradient_row_lanes(
-      pixels,
-      bottom_width,
-      bounds,
-      gradient,
-      composite_premultiplied_over,
-    );
-  }
-
+  gradient.overlay(pixmap, offset, mode, combined_mask);
   true
-}
-
-/// Hands `write` each pixel of `bounds` with the gradient's colour there, four rows at a time.
-#[inline(always)]
-fn linear_gradient_row_lanes(
-  pixels: &mut [[u8; 4]],
-  bottom_width: u32,
-  bounds: OverlayBounds,
-  gradient: &LinearGradientTile,
-  write: impl Fn(&mut [u8; 4], [u8; 4]),
-) {
-  let lut = gradient.lut.colors();
-
-  if lut.is_empty() {
-    return;
-  }
-
-  let max_index = (lut.len() - 1) as u32;
-  let src_x_start = (bounds.x_min - bounds.offset_x) as f32 + 0.5;
-  let row_projection = |dest_y: i32| {
-    let src_y = (dest_y - bounds.offset_y) as f32 + 0.5;
-    src_x_start * gradient.dir_x + src_y * gradient.dir_y + gradient.projection_bias
-  };
-
-  let row_pixels = bottom_width as usize;
-  let (x_min, x_max) = (bounds.x_min as usize, bounds.x_max as usize);
-  let mut dest_y = bounds.y_min;
-
-  while dest_y + ROW_LANES as i32 <= bounds.y_max {
-    let band_start = dest_y as usize * row_pixels;
-    let band = &mut pixels[band_start..band_start + ROW_LANES * row_pixels];
-    let (r0, rest) = band.split_at_mut(row_pixels);
-    let (r1, rest) = rest.split_at_mut(row_pixels);
-    let (r2, r3) = rest.split_at_mut(row_pixels);
-    let lanes = r0[x_min..x_max]
-      .iter_mut()
-      .zip(&mut r1[x_min..x_max])
-      .zip(&mut r2[x_min..x_max])
-      .zip(&mut r3[x_min..x_max]);
-    let mut projections: [f32; ROW_LANES] =
-      std::array::from_fn(|lane| row_projection(dest_y + lane as i32));
-
-    for (((p0, p1), p2), p3) in lanes {
-      let [i0, i1, i2, i3] = simd::linear_lut_indices(
-        projections,
-        gradient.axis_length,
-        gradient.position_to_lut_scale,
-        max_index,
-      );
-      write(p0, lut[i0 as usize]);
-      write(p1, lut[i1 as usize]);
-      write(p2, lut[i2 as usize]);
-      write(p3, lut[i3 as usize]);
-
-      for projection in &mut projections {
-        *projection += gradient.dir_x;
-      }
-    }
-
-    dest_y += ROW_LANES as i32;
-  }
-
-  for dest_y in dest_y..bounds.y_max {
-    let row_start = dest_y as usize * row_pixels;
-    let row = &mut pixels[row_start + x_min..row_start + x_max];
-    let mut projection = row_projection(dest_y);
-
-    for pixel in row {
-      let index = simd::scalar::lut_index(
-        projection,
-        gradient.axis_length,
-        gradient.position_to_lut_scale,
-        max_index,
-      );
-      write(pixel, lut[index as usize]);
-      projection += gradient.dir_x;
-    }
-  }
-}
-
-pub(crate) fn overlay_linear_gradient_tile(
-  pixmap: &mut PixmapMut<'_>,
-  gradient: &LinearGradientTile,
-  offset: Point<f32>,
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) {
-  overlay_gradient_tile_with_fast_path(
-    pixmap,
-    gradient,
-    offset,
-    mode,
-    combined_mask,
-    try_overlay_linear_gradient_tile_fast_normal_unconstrained,
-  );
-}
-
-fn overlay_gradient_tile_with_fast_path<T>(
-  pixmap: &mut PixmapMut<'_>,
-  gradient: &T,
-  offset: Point<f32>,
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-  try_fast_path: impl FnOnce(&mut [[u8; 4]], u32, u32, &T, Point<f32>) -> bool,
-) where
-  T: GradientOverlayTile,
-{
-  let bottom_width = pixmap.width();
-  let bottom_height = pixmap.height();
-
-  if mode == BlendMode::Normal
-    && combined_mask.is_none()
-    && try_fast_path(
-      pixmap.pixels_mut(),
-      bottom_width,
-      bottom_height,
-      gradient,
-      offset,
-    )
-  {
-    return;
-  }
-
-  overlay_gradient_tile(pixmap, gradient, offset, mode, combined_mask);
-}
-
-fn try_overlay_radial_gradient_tile_fast_normal_unconstrained(
-  pixels: &mut [[u8; 4]],
-  bottom_width: u32,
-  bottom_height: u32,
-  gradient: &RadialGradientTile,
-  offset: Point<f32>,
-) -> bool {
-  let Some(bounds) = OverlayBounds::new(
-    Size::new(bottom_width, bottom_height),
-    offset,
-    Size::new(gradient.width(), gradient.height()),
-  ) else {
-    return true;
-  };
-
-  if gradient.repeating {
-    return false;
-  }
-
-  let Some(outer_pixel) = gradient.outer_sample() else {
-    return true;
-  };
-
-  let lut_len = gradient.lut_len();
-  if lut_len == 0 {
-    return true;
-  }
-
-  let row_stride = bottom_width as usize;
-  let dither = gradient.dither_active();
-  // The exterior reuses the outermost LUT entry, so a dithered fill has to
-  // quantize it per pixel like the generic path or the ellipse edge seams.
-  let fill_outer = |span: &mut [[u8; 4]], span_x_start: u32, src_y: u32| {
-    if dither {
-      for (i, pixel) in span.iter_mut().enumerate() {
-        let src = gradient.sample_dithered_at(lut_len - 1, span_x_start + i as u32, src_y);
-        blend_premultiplied_pixel_normal(pixel, src);
-      }
-    } else {
-      composite_repeated_premultiplied_pixel_normal(span, outer_pixel);
-    }
-  };
-
-  for dest_y in bounds.y_min..bounds.y_max {
-    let src_y = (dest_y - bounds.offset_y) as u32;
-    let src_x_start = (bounds.x_min - bounds.offset_x) as u32;
-    let src_x_end = (bounds.x_max - bounds.offset_x) as u32;
-    let Some((active_x_start, active_x_end)) =
-      gradient.non_repeating_active_span(src_x_start, src_x_end, src_y)
-    else {
-      return false;
-    };
-
-    let row_start = dest_y as usize * row_stride + bounds.x_min as usize;
-    let row_end = row_start + (bounds.x_max - bounds.x_min) as usize;
-    let row = &mut pixels[row_start..row_end];
-
-    let left_pixels = (active_x_start - src_x_start) as usize;
-    if left_pixels > 0 {
-      fill_outer(&mut row[..left_pixels], src_x_start, src_y);
-    }
-
-    let center_pixels = (active_x_end - active_x_start) as usize;
-    if center_pixels > 0 {
-      let center_row = &mut row[left_pixels..left_pixels + center_pixels];
-      let mut row_state = gradient.begin_row(active_x_start, src_y, lut_len);
-      for (i, pixel) in center_row.iter_mut().enumerate() {
-        let lut_idx = gradient.next_lut_index(&mut row_state);
-        let src = if dither {
-          gradient.sample_dithered_at(lut_idx, active_x_start + i as u32, src_y)
-        } else {
-          gradient.sample_at(lut_idx)
-        };
-        blend_premultiplied_pixel_normal(pixel, src);
-      }
-    }
-
-    let right_pixels = (src_x_end - active_x_end) as usize;
-    if right_pixels > 0 {
-      let right_start = row.len() - right_pixels;
-      fill_outer(&mut row[right_start..], active_x_end, src_y);
-    }
-  }
-
-  true
-}
-
-pub(crate) fn overlay_radial_gradient_tile(
-  pixmap: &mut PixmapMut<'_>,
-  gradient: &RadialGradientTile,
-  offset: Point<f32>,
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) {
-  overlay_gradient_tile_with_fast_path(
-    pixmap,
-    gradient,
-    offset,
-    mode,
-    combined_mask,
-    try_overlay_radial_gradient_tile_fast_normal_unconstrained,
-  );
 }
 
 #[cfg(test)]
 mod tests {
-  use crate::{Bitmap, pixmap::PixmapMut};
-  use takumi_core::paint::{ConicGradientTile, LinearGradientTile, RadialGradientTile};
-
   use super::*;
   use crate::{
-    Canvas, Fonts, RenderContext, Result,
-    blend::blend_pixel,
-    canvas::demultiply_rgba_in_place,
-    style::{
-      Angle, Color, ColorInterpolationMethod, ConicGradient, FromCssStr, GradientStop, Length,
-      LinearGradient, PositionValue, RadialGradient, SizingContext, StopPosition,
-    },
+    Fonts,
+    blend::composite_premultiplied_over,
+    gradient::{GradientShape, GradientStop, Interpolation},
+    pixmap::Pixmap,
+    style::{FromCssStr, SizingContext},
     viewport::Viewport,
   };
+  use takumi_core::paint::SpreadMethod;
 
-  fn overlay_area_reference(
-    bottom: &mut Bitmap,
-    offset: Point<f32>,
-    top_size: Size<u32>,
-    f: impl Fn(u32, u32) -> [u8; 4],
-  ) {
-    let offset_x = offset.x as i32;
-    let offset_y = offset.y as i32;
-    let dest_x_min = offset_x.max(0);
-    let dest_x_max = (offset_x + top_size.width as i32).min(bottom.width() as i32);
-    let dest_y_min = offset_y.max(0);
-    let dest_y_max = (offset_y + top_size.height as i32).min(bottom.height() as i32);
-
-    for dest_y in dest_y_min..dest_y_max {
-      let src_y = (dest_y - offset_y) as u32;
-      for dest_x in dest_x_min..dest_x_max {
-        let src_x = (dest_x - offset_x) as u32;
-        let pixel = f(src_x, src_y);
-        if pixel[3] == 0 {
-          continue;
-        }
-        let current = bottom.get_pixel_mut(dest_x as u32, dest_y as u32);
-        blend_pixel(current, pixel, BlendMode::Normal);
-      }
-    }
-  }
-
-  fn assert_gradient_overlay_matches_reference_with<T>(
-    tile: &T,
-    canvas_size: Size<u32>,
-    offset: Point<f32>,
-    overlay: impl FnOnce(&mut PixmapMut<'_>, &T, Point<f32>),
-  ) -> Result<()>
-  where
-    T: GradientOverlayTile,
-  {
-    let mut canvas = Canvas::new(canvas_size);
-    let mut reference = Bitmap::from_pixel(canvas_size.width, canvas_size.height, [0, 0, 0, 0]);
-
-    {
-      let mut pixmap = canvas.image.as_mut();
-      overlay(&mut pixmap, tile, offset);
-    }
-
-    overlay_area_reference(
-      &mut reference,
-      offset,
-      Size {
-        width: tile.width(),
-        height: tile.height(),
-      },
-      |x, y| {
-        // The canvas demultiplies on the way out, so the reference has to use
-        // the same rounding or this compares two conversions, not two paths.
-        let color = tile.sample_pixel_dithered(x, y);
-        let mut pixel = color;
-        demultiply_rgba_in_place(&mut pixel);
-        pixel
-      },
-    );
-
-    let fast = canvas.into_inner()?;
-    assert_eq!(fast.as_raw(), reference.as_raw());
-    Ok(())
-  }
-
-  fn assert_gradient_overlay_matches_reference<T>(
-    tile: &T,
-    canvas_size: Size<u32>,
-    offset: Point<f32>,
-  ) -> Result<()>
-  where
-    T: GradientOverlayTile,
-  {
-    assert_gradient_overlay_matches_reference_with(
-      tile,
-      canvas_size,
-      offset,
-      |pixmap, tile, offset| {
-        overlay_gradient_tile(pixmap, tile, offset, BlendMode::Normal, None);
-      },
-    )
-  }
-
-  #[test]
-  fn test_overlay_linear_gradient_matches_reference() -> Result<()> {
-    let gradient = LinearGradient::from_css_str("linear-gradient(to right, red, blue)")?;
-    let global_context = Fonts::default();
-    let render_context = RenderContext::builder()
-      .fonts(global_context.snapshot())
+  fn context(size: Size<u32>, dither: bool) -> RenderContext {
+    RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
-          .viewport(Viewport::new((32, 16)))
+          .viewport(Viewport::new((size.width, size.height)))
           .build(),
       )
-      .build();
-    let tile = LinearGradientTile::new(
-      &gradient,
-      32,
-      16,
-      &render_context.sizing,
-      render_context.current_color,
-      true,
-    );
-    assert_gradient_overlay_matches_reference_with(
-      &tile,
-      Size {
-        width: 40,
-        height: 24,
-      },
-      Point { x: 3.0, y: 4.0 },
-      |pixmap, tile, offset| {
-        overlay_linear_gradient_tile(pixmap, tile, offset, BlendMode::Normal, None);
-      },
-    )?;
-    Ok(())
+      .dither_gradients(dither)
+      .build()
   }
 
-  /// Row tails, clipped offsets, and every quadrant against the generic per-row recurrence.
-  #[test]
-  fn oblique_linear_gradient_rows_match_the_generic_overlay() -> Result<()> {
-    let fonts = Fonts::default();
-    let canvas_size = Size {
-      width: 4101,
-      height: 12,
-    };
+  fn tile(css: &str, size: Size<u32>, dither: bool) -> GradientTile {
+    let image = BackgroundImage::from_css_str(css).unwrap();
 
-    for angle in [33, 135, 225, 315] {
-      let gradient =
-        LinearGradient::from_css_str(&format!("linear-gradient({angle}deg, red, blue)"))?;
-      for height in 1..=9 {
-        let render_context = RenderContext::builder()
-          .fonts(fonts.snapshot())
-          .sizing(
-            SizingContext::builder()
-              .viewport(Viewport::new((4099, height)))
-              .build(),
-          )
-          .build();
-        let tile = LinearGradientTile::new(
-          &gradient,
-          4099,
-          height,
-          &render_context.sizing,
-          render_context.current_color,
-          false,
-        );
-        assert!(tile.fast_path().is_none() && tile.fully_opaque && !tile.repeating);
+    GradientTile::new(
+      &image,
+      Size::new(size.width as f32, size.height as f32),
+      &context(size, dither),
+    )
+    .unwrap()
+  }
 
-        for offset in [Point { x: 0.0, y: 0.0 }, Point { x: -3.0, y: -1.0 }] {
-          let mut fast = Canvas::new(canvas_size);
-          let mut generic = Canvas::new(canvas_size);
-          {
-            let mut pixmap = fast.image.as_mut();
-            overlay_linear_gradient_tile(&mut pixmap, &tile, offset, BlendMode::Normal, None);
-          }
+  /// Every pixel of `tile`, filled through its rows.
+  fn tile_pixels(tile: &GradientTile) -> Vec<[u8; 4]> {
+    let rows = tile.rows(0, tile.width());
+    let mut pixels = vec![[0; 4]; (tile.width() * tile.height()) as usize];
 
-          generic.with_pixmap(|pixmap| {
-            tile.overlay_unconstrained(
-              pixmap.pixels_mut(),
-              canvas_size.width,
-              canvas_size.height,
-              offset,
-            );
-          });
-          assert_eq!(
-            fast.into_inner()?.as_raw(),
-            generic.into_inner()?.as_raw(),
-            "angle {angle} height {height} offset {offset:?}"
-          );
-        }
-      }
+    for (y, row) in pixels.chunks_exact_mut(tile.width() as usize).enumerate() {
+      rows.fill(y as u32, 0, row);
     }
+    pixels
+  }
 
-    Ok(())
+  /// Every pixel of a `size` box of `gradient`, shaded directly.
+  fn shaded(gradient: &Gradient, size: Size<u32>) -> Vec<[u8; 4]> {
+    let mut pixels = vec![[0; 4]; (size.width * size.height) as usize];
+
+    for (y, row) in pixels.chunks_exact_mut(size.width as usize).enumerate() {
+      gradient.shade_row(0, y as i32, row);
+    }
+    pixels
+  }
+
+  fn stops(stops: &[(f32, [f32; 4])]) -> Vec<GradientStop> {
+    stops
+      .iter()
+      .map(|&(position, color)| GradientStop { position, color })
+      .collect()
+  }
+
+  const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+  const LIME: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+  const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+  fn skia(shape: GradientShape, stops: &[GradientStop], transform: Affine) -> Gradient {
+    Gradient::new(
+      shape,
+      stops,
+      SpreadMethod::Pad,
+      Interpolation::UNPREMULTIPLIED_SRGB,
+      transform,
+      false,
+    )
+    .unwrap()
+  }
+
+  /// The LUT the tiles sampled before missed these pixels by up to 2 a channel.
+  #[test]
+  fn an_oblique_linear_gradient_shades_as_skia_does() {
+    let size = Size::new(37, 23);
+    let css = tile_pixels(&tile("linear-gradient(33deg, red, blue)", size, false));
+    // Blink's `EndPointsFromAngle` for 33deg.
+    let slope = ((90.0f32 - 33.0) * std::f32::consts::PI / 180.0).tan();
+    let perpendicular = -1.0 / slope;
+    let intercept = 11.5 - perpendicular * 18.5;
+    let end_x = intercept / (slope - perpendicular);
+    let end_y = perpendicular * end_x + intercept;
+    let expected = shaded(
+      &skia(
+        GradientShape::Linear {
+          start: Point::new(18.5 - end_x, 11.5 + end_y),
+          end: Point::new(18.5 + end_x, 11.5 - end_y),
+        },
+        &stops(&[(0.0, RED), (1.0, BLUE)]),
+        Affine::IDENTITY,
+      ),
+      size,
+    );
+
+    assert_eq!(css[6], [110, 0, 145, 255]);
+    assert_eq!(css, expected);
+  }
+
+  /// The LUT the tiles sampled before missed these pixels by up to 3 a channel.
+  #[test]
+  fn a_radial_gradient_shades_as_skia_does() {
+    let size = Size::new(41, 29);
+    let css = tile_pixels(&tile(
+      "radial-gradient(circle, red, lime 30%, blue)",
+      size,
+      false,
+    ));
+    let expected = shaded(
+      &skia(
+        GradientShape::Conical {
+          start: Point::new(20.5, 14.5),
+          start_radius: 0.0,
+          end: Point::new(20.5, 14.5),
+          end_radius: 20.5f32.hypot(14.5),
+        },
+        &stops(&[(0.0, RED), (0.3, LIME), (1.0, BLUE)]),
+        Affine::IDENTITY,
+      ),
+      size,
+    );
+
+    assert_eq!(css[3], [0, 45, 210, 255]);
+    assert_eq!(css, expected);
+  }
+
+  /// The LUT snapped the stop at 3.7 pixels onto 3.5, so pixel 3 turned blue.
+  #[test]
+  fn a_hard_stop_stays_where_it_is() {
+    let css = tile_pixels(&tile(
+      "linear-gradient(to right, red 37%, blue 37%, lime)",
+      Size::new(10, 1),
+      false,
+    ));
+
+    assert_eq!(css[3], [255, 0, 0, 255]);
+    assert_eq!(css[4], [0, 32, 223, 255]);
   }
 
   #[test]
-  fn translucent_oblique_linear_gradient_rows_match_the_generic_overlay() -> Result<()> {
-    let fonts = Fonts::default();
-    let canvas_size = Size {
-      width: 1031,
-      height: 12,
-    };
+  fn a_conic_gradient_sweeps_clockwise_from_its_angle() {
+    let size = Size::new(32, 32);
+    let css = tile_pixels(&tile(
+      "conic-gradient(from 90deg, red, lime, blue)",
+      size,
+      false,
+    ));
+    let center = Point::new(16.0, 16.0);
+    let expected = shaded(
+      &skia(
+        GradientShape::Sweep {
+          center,
+          start_angle: 0.0,
+          end_angle: 360.0,
+        },
+        &stops(&[(0.0, RED), (0.5, LIME), (1.0, BLUE)]),
+        Affine::IDENTITY,
+      ),
+      size,
+    );
+    let at = |x: usize, y: usize| css[y * 32 + x];
 
-    for (angle, stops) in [
-      (33, "#2563eb, transparent"),
-      (135, "rgba(255, 0, 0, 0.5), rgba(0, 0, 255, 0.2)"),
-      (225, "transparent, white 40%, rgba(0, 0, 0, 0.3)"),
-      (315, "rgba(0, 128, 255, 0.9), rgba(0, 128, 255, 0)"),
+    assert_eq!(css, expected);
+    // The seam runs right of the center, red below it and blue above.
+    assert_eq!(at(31, 16), [252, 3, 0, 255]);
+    assert_eq!(at(31, 15), [0, 3, 252, 255]);
+    assert_eq!(at(0, 16), [3, 252, 0, 255]);
+  }
+
+  #[test]
+  fn repeating_gradients_tile_their_stops() {
+    let rings = tile_pixels(&tile(
+      "repeating-radial-gradient(circle 20px, red 0 5px, blue 5px 10px)",
+      Size::new(40, 40),
+      false,
+    ));
+    let quadrants = tile_pixels(&tile(
+      "repeating-conic-gradient(red 0 25%, blue 25% 50%)",
+      Size::new(40, 40),
+      false,
+    ));
+    let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 40 + x];
+
+    for (x, color) in [(22, RED), (27, BLUE), (32, RED), (37, BLUE)] {
+      assert_eq!(
+        at(&rings, x, 20),
+        color.map(|channel| (channel * 255.0) as u8)
+      );
+    }
+    // Clockwise from the top: red, blue, red, blue.
+    for ((x, y), color) in [
+      ((30, 5), RED),
+      ((30, 35), BLUE),
+      ((5, 35), RED),
+      ((5, 5), BLUE),
     ] {
-      let gradient =
-        LinearGradient::from_css_str(&format!("linear-gradient({angle}deg, {stops})"))?;
-      for height in 1..=9 {
-        let render_context = RenderContext::builder()
-          .fonts(fonts.snapshot())
-          .sizing(
-            SizingContext::builder()
-              .viewport(Viewport::new((1029, height)))
-              .build(),
-          )
-          .build();
-        let tile = LinearGradientTile::new(
-          &gradient,
-          1029,
-          height,
-          &render_context.sizing,
-          render_context.current_color,
-          false,
-        );
-        assert!(tile.fast_path().is_none() && !tile.fully_opaque && !tile.repeating);
+      assert_eq!(
+        at(&quadrants, x, y),
+        color.map(|channel| (channel * 255.0) as u8)
+      );
+    }
+  }
 
-        for offset in [Point { x: 0.0, y: 0.0 }, Point { x: -3.0, y: -1.0 }] {
-          let mut fast = Canvas::new(canvas_size);
-          let mut generic = Canvas::new(canvas_size);
+  #[test]
+  fn an_ellipse_squashes_the_circle_at_its_center() {
+    let size = Size::new(40, 20);
+    let css = tile_pixels(&tile(
+      "radial-gradient(ellipse 20px 10px at 50% 50%, red, blue)",
+      size,
+      false,
+    ));
+    let expected = shaded(
+      &skia(
+        GradientShape::Conical {
+          start: Point::new(20.0, 10.0),
+          start_radius: 0.0,
+          end: Point::new(20.0, 10.0),
+          end_radius: 20.0,
+        },
+        &stops(&[(0.0, RED), (1.0, BLUE)]),
+        Affine::translation(20.0, 10.0)
+          * Affine::scale(1.0, 0.5)
+          * Affine::translation(-20.0, -10.0),
+      ),
+      size,
+    );
 
-          // Destinations of every alpha, so the blend is checked over clear, translucent and
-          // opaque pixels.
-          for canvas in [&mut fast, &mut generic] {
-            canvas.with_pixmap(|pixmap| {
-              let pixels = pixmap.pixels_mut();
+    assert_eq!(css, expected);
+  }
 
-              for (index, pixel) in pixels.iter_mut().enumerate() {
-                let byte = |shift: u32| ((index as u32).wrapping_mul(2_654_435_761) >> shift) as u8;
-                let alpha = match index % 3 {
-                  0 => 0,
-                  1 => u8::MAX,
-                  _ => byte(24),
-                };
+  /// The constant-axis rows, filled once and copied, against shading every pixel.
+  #[test]
+  fn repeated_rows_match_a_full_shade() {
+    let size = Size::new(29, 19);
 
-                *pixel = [byte(3), byte(9), byte(15), u8::MAX].map(|channel| channel.min(alpha));
-              }
-            });
-          }
-          {
-            let mut pixmap = fast.image.as_mut();
-            overlay_linear_gradient_tile(&mut pixmap, &tile, offset, BlendMode::Normal, None);
-          }
+    for css in [
+      "linear-gradient(to right, red, blue)",
+      "linear-gradient(to bottom, rgba(0, 128, 255, 0.9), transparent)",
+      "linear-gradient(90deg, #101010, #131313)",
+      "linear-gradient(180deg in oklch, #101010, #133313)",
+      "repeating-linear-gradient(270deg, red 0 5px, blue 5px 10px)",
+    ] {
+      for dither in [false, true] {
+        let tile = tile(css, size, dither);
+        let Shader::Gradient(gradient) = &tile.shader else {
+          panic!("{css} is not degenerate");
+        };
 
-          generic.with_pixmap(|pixmap| {
-            tile.overlay_unconstrained(
-              pixmap.pixels_mut(),
-              canvas_size.width,
-              canvas_size.height,
-              offset,
+        assert!(gradient.constant_axis().is_some(), "{css}");
+
+        for (x_start, offset) in [(0, 0), (3, 0), (3, 4), (11, 9)] {
+          let width = size.width - x_start;
+          let rows = tile.rows(x_start, width);
+
+          for y in 0..size.height {
+            let mut copied = vec![[0; 4]; (width as usize) - offset];
+            let mut full = copied.clone();
+
+            rows.fill(y, offset, &mut copied);
+            gradient.shade_row((x_start as usize + offset) as i32, y as i32, &mut full);
+            assert_eq!(
+              copied, full,
+              "{css} dither {dither} from {x_start} + {offset} row {y}"
             );
-          });
-          assert_eq!(
-            fast.into_inner()?.as_raw(),
-            generic.into_inner()?.as_raw(),
-            "angle {angle} stops {stops} height {height} offset {offset:?}"
-          );
+          }
         }
       }
     }
-
-    Ok(())
   }
 
   #[test]
-  fn test_overlay_radial_gradient_fast_paths_match_reference() -> Result<()> {
-    let cases = [
-      (
-        "radial-gradient(circle, red, blue)",
-        Size {
-          width: 32,
-          height: 24,
-        },
-        Size {
-          width: 40,
-          height: 30,
-        },
-        Point { x: 4.0, y: 3.0 },
-      ),
-      (
-        "radial-gradient(circle at 20% 30%, red, rgba(0,0,255,0.25))",
-        Size {
-          width: 40,
-          height: 28,
-        },
-        Size {
-          width: 52,
-          height: 36,
-        },
-        Point { x: 5.0, y: 4.0 },
-      ),
-      // The outer stop premultiplies to a fractional channel, so the exterior
-      // spans must dither per pixel like the generic path.
-      (
-        "radial-gradient(circle closest-side at 20% 30%, red, rgba(100,0,0,0.45))",
-        Size {
-          width: 40,
-          height: 28,
-        },
-        Size {
-          width: 52,
-          height: 36,
-        },
-        Point { x: 5.0, y: 4.0 },
-      ),
-    ];
+  fn dithering_follows_the_option() {
+    let size = Size::new(64, 16);
+    let css = "linear-gradient(to right, #101010, #131313)";
+    let plain = tile_pixels(&tile(css, size, false));
+    let dithered = tile_pixels(&tile(css, size, true));
 
-    let global_context = Fonts::default();
-    for (gradient_css, tile_size, canvas_size, offset) in cases {
-      let gradient = RadialGradient::from_css_str(gradient_css)?;
-      let render_context = RenderContext::builder()
-        .fonts(global_context.snapshot())
-        .sizing(
-          SizingContext::builder()
-            .viewport(Viewport::new((tile_size.width, tile_size.height)))
-            .build(),
-        )
-        .build();
-      let tile = RadialGradientTile::new(
-        &gradient,
-        tile_size.width,
-        tile_size.height,
-        &render_context.sizing,
-        render_context.current_color,
-        true,
-      );
-      assert_gradient_overlay_matches_reference_with(
-        &tile,
-        canvas_size,
-        offset,
-        |pixmap, tile, offset| {
-          overlay_radial_gradient_tile(pixmap, tile, offset, BlendMode::Normal, None);
-        },
-      )?;
+    assert_eq!(plain[..64], plain[64..128]);
+    assert_ne!(dithered[..64], dithered[64..128]);
+    assert_eq!(dithered[..64], dithered[8 * 64..9 * 64]);
+  }
+
+  /// The overlay, masked or not, against blending each pixel on its own.
+  #[test]
+  fn the_overlay_blends_every_pixel() {
+    let size = Size::new(23, 17);
+
+    for css in [
+      "linear-gradient(33deg, rgba(255, 0, 0, 0.5), rgba(0, 0, 255, 0.2))",
+      "linear-gradient(to right, grey 1px, transparent 1px)",
+      "radial-gradient(circle at 20% 30%, red, rgba(0, 0, 255, 0.25))",
+      "conic-gradient(red, blue)",
+    ] {
+      let tile = tile(css, size, true);
+      let offset = Point::new(-3.0, 4.0);
+      let canvas = Size::new(26, 25);
+      let mut overlaid = Pixmap::new(canvas).unwrap();
+      let mut reference = Pixmap::new(canvas).unwrap();
+
+      for pixmap in [&mut overlaid, &mut reference] {
+        for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
+          *pixel = [(index * 7) as u8 % 128, 40, 90, 200];
+        }
+      }
+
+      tile.overlay(&mut overlaid.as_mut(), offset, BlendMode::Normal, None);
+
+      for y in 0..size.height {
+        for x in 0..size.width {
+          let (dest_x, dest_y) = (x as i32 - 3, y as i32 + 4);
+
+          if dest_x < 0 || dest_y >= canvas.height as i32 {
+            continue;
+          }
+
+          let pixel = &mut reference.pixels_mut()[dest_y as usize * 26 + dest_x as usize];
+
+          composite_premultiplied_over(pixel, tile.get_pixel(x, y));
+        }
+      }
+
+      assert_eq!(overlaid.data(), reference.data(), "{css}");
     }
-    Ok(())
-  }
-
-  #[test]
-  fn test_overlay_conic_gradient_matches_reference() -> Result<()> {
-    let gradient = ConicGradient::from_css_str("conic-gradient(red, blue)")?;
-
-    let global_context = Fonts::default();
-    let render_context = RenderContext::builder()
-      .fonts(global_context.snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((32, 24)))
-          .build(),
-      )
-      .build();
-    let tile = ConicGradientTile::new(
-      &gradient,
-      32,
-      24,
-      &render_context.sizing,
-      render_context.current_color,
-      true,
-    );
-    assert_gradient_overlay_matches_reference_with(
-      &tile,
-      Size {
-        width: 40,
-        height: 30,
-      },
-      Point { x: 4.0, y: 3.0 },
-      |pixmap, tile, offset| {
-        overlay_gradient_tile(pixmap, tile, offset, BlendMode::Normal, None);
-      },
-    )?;
-    Ok(())
-  }
-
-  #[test]
-  fn test_overlay_linear_gradient_fast_paths_match_reference() -> Result<()> {
-    let cases = [
-      (
-        "linear-gradient(to right, red 0px, lime 0.5px, blue 32px)",
-        Size {
-          width: 32,
-          height: 16,
-        },
-        Size {
-          width: 40,
-          height: 24,
-        },
-        Point { x: 3.0, y: 4.0 },
-      ),
-      (
-        "linear-gradient(90deg, #ff3b30, #ffcc00, #34c759, #007aff, #5856d6)",
-        Size {
-          width: 48,
-          height: 12,
-        },
-        Size {
-          width: 56,
-          height: 24,
-        },
-        Point { x: 4.0, y: 6.0 },
-      ),
-      (
-        "linear-gradient(180deg, rgba(0,128,255,0.9), rgba(0,128,255,0))",
-        Size {
-          width: 24,
-          height: 48,
-        },
-        Size {
-          width: 36,
-          height: 64,
-        },
-        Point { x: 6.0, y: 5.0 },
-      ),
-      (
-        "linear-gradient(to right, grey 1px, transparent 1px)",
-        Size {
-          width: 40,
-          height: 8,
-        },
-        Size {
-          width: 48,
-          height: 16,
-        },
-        Point { x: 4.0, y: 3.0 },
-      ),
-      (
-        "repeating-linear-gradient(90deg, red 0px 5px, blue 5px 10px)",
-        Size {
-          width: 40,
-          height: 8,
-        },
-        Size {
-          width: 52,
-          height: 16,
-        },
-        Point { x: 5.0, y: 4.0 },
-      ),
-    ];
-
-    let global_context = Fonts::default();
-    for (gradient_css, tile_size, canvas_size, offset) in cases {
-      let gradient = LinearGradient::from_css_str(gradient_css)?;
-      let render_context = RenderContext::builder()
-        .fonts(global_context.snapshot())
-        .sizing(
-          SizingContext::builder()
-            .viewport(Viewport::new((tile_size.width, tile_size.height)))
-            .build(),
-        )
-        .build();
-      let tile = LinearGradientTile::new(
-        &gradient,
-        tile_size.width,
-        tile_size.height,
-        &render_context.sizing,
-        render_context.current_color,
-        true,
-      );
-      assert_gradient_overlay_matches_reference_with(
-        &tile,
-        canvas_size,
-        offset,
-        |pixmap, tile, offset| {
-          overlay_linear_gradient_tile(pixmap, tile, offset, BlendMode::Normal, None);
-        },
-      )?;
-    }
-    Ok(())
-  }
-
-  #[test]
-  fn test_overlay_conic_gradient_hard_stops_matches_reference() -> Result<()> {
-    let gradient = ConicGradient {
-      repeating: false,
-      from_angle: Angle::zero(),
-      center: PositionValue::center(),
-      interpolation: ColorInterpolationMethod::default(),
-      stops: [
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(0.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([255, 0, 0, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(25.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(25.0))),
-        },
-        GradientStop::ColorHint {
-          color: Color([0, 0, 255, 255]).into(),
-          hint: Some(StopPosition(Length::Percentage(100.0))),
-        },
-      ]
-      .into(),
-    };
-
-    let global_context = Fonts::default();
-    let render_context = RenderContext::builder()
-      .fonts(global_context.snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((48, 48)))
-          .build(),
-      )
-      .build();
-    let tile = ConicGradientTile::new(
-      &gradient,
-      48,
-      48,
-      &render_context.sizing,
-      render_context.current_color,
-      true,
-    );
-    assert_gradient_overlay_matches_reference(
-      &tile,
-      Size {
-        width: 56,
-        height: 56,
-      },
-      Point { x: 4.0, y: 4.0 },
-    )
-  }
-
-  #[test]
-  fn test_overlay_radial_gradient_clustered_stops_matches_reference() -> Result<()> {
-    let gradient =
-      RadialGradient::from_css_str("radial-gradient(circle, red 0%, lime 1%, blue 100%)")?;
-    let global_context = Fonts::default();
-    let render_context = RenderContext::builder()
-      .fonts(global_context.snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((32, 24)))
-          .build(),
-      )
-      .build();
-    let tile = RadialGradientTile::new(
-      &gradient,
-      32,
-      24,
-      &render_context.sizing,
-      render_context.current_color,
-      true,
-    );
-    assert_gradient_overlay_matches_reference(
-      &tile,
-      Size {
-        width: 40,
-        height: 30,
-      },
-      Point { x: 4.0, y: 3.0 },
-    )?;
-    Ok(())
   }
 }

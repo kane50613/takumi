@@ -20,7 +20,7 @@ use crate::{
   MASK_RUN,
   blend::{blend_premultiplied_pixel, scale_premultiplied_pixel},
   coverage,
-  gradient::{Gradient, GradientShape, GradientStop},
+  gradient::{Gradient, GradientShape, GradientStop, Interpolation},
   shader::{ImageFilter, ImageShader, Shader},
 };
 use takumi_core::{
@@ -541,7 +541,9 @@ fn shader_of<'t>(
     shape,
     &gradient_stops(gradient, opacity),
     gradient.spread,
+    Interpolation::UNPREMULTIPLIED_SRGB,
     transform * gradient.transform,
+    false,
   ) {
     Ok(gradient) => Some(Shader::Gradient(gradient)),
     Err(color) => color.map(Shader::Solid),

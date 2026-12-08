@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>style_background_image_gradient_color_hints</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 600px; height: 360px">
+    <div
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        width: 100%;
+        height: 100%;
+        padding: 8px;
+      "
+    >
+      <div style="flex: 1; background-image: linear-gradient(to right, black, 25%, white)"></div>
+      <div style="flex: 1; background-image: linear-gradient(to right, black, 75%, white)"></div>
+      <div
+        style="
+          flex: 1;
+          background-image: linear-gradient(to right in srgb-linear, black, 50%, white);
+        "
+      ></div>
+      <div
+        style="flex: 1; background-image: linear-gradient(to right in oklch, red, 20%, blue)"
+      ></div>
+      <div
+        style="flex: 1; background-image: linear-gradient(to right, red, blue 50%, 50%, lime)"
+      ></div>
+      <div
+        style="flex: 2; background-image: radial-gradient(circle, rgb(255 0 0 / 0.2), 80%, navy)"
+      ></div>
+    </div>
+  </body>
+</html>

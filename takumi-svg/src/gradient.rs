@@ -227,7 +227,6 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
       h as u32,
       &self.context.sizing,
       self.context.current_color,
-      false,
     );
     let lut_len = tile.lut.len();
     if lut_len == 0 {

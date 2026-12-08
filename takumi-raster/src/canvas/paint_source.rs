@@ -1,9 +1,12 @@
 use std::{array, cell::RefCell};
 
+use takumi_core::geometry::Size;
+
 use crate::pixmap::{Pixmap, PixmapRef};
 
 use crate::{
   BackgroundTile, BilinearRows, ColorTile, SampledBitmapView,
+  canvas::within_pixmap_pixel_budget,
   style::{Affine, ImageScalingAlgorithm},
 };
 
@@ -110,6 +113,7 @@ impl<'a> PaintSource<'a> {
 pub(crate) enum ResolvedSource<'a> {
   Direct(PaintSource<'a>),
   Bitmap(SampledBitmapView<'a>),
+  Padded(PaddedTile<'a>),
 }
 
 impl ResolvedSource<'_> {
@@ -117,6 +121,7 @@ impl ResolvedSource<'_> {
     match self {
       Self::Direct(source) => source.width(),
       Self::Bitmap(view) => view.size().width,
+      Self::Padded(tile) => tile.width(),
     }
   }
 
@@ -124,6 +129,7 @@ impl ResolvedSource<'_> {
     match self {
       Self::Direct(source) => source.height(),
       Self::Bitmap(view) => view.size().height,
+      Self::Padded(tile) => tile.height(),
     }
   }
 
@@ -131,7 +137,66 @@ impl ResolvedSource<'_> {
     match self {
       Self::Direct(source) => source.get_pixel(x, y),
       Self::Bitmap(view) => view.sample(x, y),
+      Self::Padded(tile) => tile.get_pixel(x, y),
     }
+  }
+}
+
+/// `source` inside a one-pixel border: on an axis without spacing, the neighbouring tile's edge,
+/// as Skia's repeat tiling filters across the seam, and transparent on one with spacing.
+#[derive(Clone, Copy)]
+pub(crate) struct PaddedTile<'a> {
+  source: PaintSource<'a>,
+  spacing: Size<f32>,
+}
+
+impl<'a> PaddedTile<'a> {
+  pub(crate) fn new(source: PaintSource<'a>, spacing: Size<f32>) -> Self {
+    Self { source, spacing }
+  }
+
+  pub(crate) fn width(self) -> u32 {
+    self.source.width() + 2
+  }
+
+  pub(crate) fn height(self) -> u32 {
+    self.source.height() + 2
+  }
+
+  pub(crate) fn get_pixel(self, x: u32, y: u32) -> [u8; 4] {
+    let wrap = |index: u32, len: u32, gap: f32| match index {
+      _ if len == 0 => None,
+      0 if gap == 0.0 => Some(len - 1),
+      0 => None,
+      index if index == len + 1 && gap == 0.0 => Some(0),
+      index if index > len => None,
+      index => Some(index - 1),
+    };
+    let x = wrap(x, self.source.width(), self.spacing.width);
+    let y = wrap(y, self.source.height(), self.spacing.height);
+
+    match x.zip(y) {
+      Some((x, y)) => self.source.get_pixel(x, y),
+      None => [0; 4],
+    }
+  }
+
+  /// The padded pixels, none where they are past the pixmap budget.
+  pub(crate) fn to_pixmap(self) -> Option<Pixmap> {
+    let width = self.width();
+    let size = Size::new(width, self.height());
+
+    if !within_pixmap_pixel_budget(size) {
+      return None;
+    }
+
+    let mut padded = Pixmap::new(size)?;
+
+    for (index, pixel) in padded.pixels_mut().iter_mut().enumerate() {
+      *pixel = self.get_pixel(index as u32 % width, index as u32 / width);
+    }
+
+    Some(padded)
   }
 }
 

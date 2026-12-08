@@ -23,17 +23,12 @@ pub(crate) fn hash_f32<H: Hasher>(value: f32, state: &mut H) {
   (value + 0.0).to_bits().hash(state);
 }
 
-/// The angle of `(x, y)` as a turn in `[0, 1)`, Skia's `xy_to_unit_angle` polynomial.
+/// The angle of `(x, y)` as a turn in `[0, 1]`, Skia's `xy_to_unit_angle` stage, 0 at the origin.
 #[inline(always)]
-pub(crate) fn xy_to_unit_angle(x: f32, y: f32) -> f32 {
+pub fn xy_to_unit_angle(x: f32, y: f32) -> f32 {
   let x_abs = x.abs();
   let y_abs = y.abs();
-  let max = x_abs.max(y_abs);
-  if max == 0.0 {
-    return 0.0;
-  }
-
-  let slope = x_abs.min(y_abs) / max;
+  let slope = x_abs.min(y_abs) / x_abs.max(y_abs);
   let s = slope * slope;
   let mut phi =
     slope * (1.591_211_7e-1 + s * (-5.185_397e-2 + s * (2.476_102e-2 + s * -7.054_738e-3)));
@@ -47,7 +42,7 @@ pub(crate) fn xy_to_unit_angle(x: f32, y: f32) -> f32 {
   if y < 0.0 {
     phi = 1.0 - phi;
   }
-  if phi >= 1.0 { 0.0 } else { phi }
+  if phi.is_nan() { 0.0 } else { phi }
 }
 
 /// Whether `a` and `b` are equal or within four ulps of each other with the same sign, as
@@ -68,7 +63,7 @@ mod tests {
         let expected = y.atan2(x).rem_euclid(TAU) / TAU;
         let actual = super::xy_to_unit_angle(x, y);
         let distance = (actual - expected).abs();
-        let distance = distance.min(1.0 - distance);
+        let distance = distance.min((1.0 - distance).abs());
         assert!(
           distance <= 5e-5,
           "({x}, {y}): expected {expected}, got {actual}"
