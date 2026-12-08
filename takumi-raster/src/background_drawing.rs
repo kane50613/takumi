@@ -20,9 +20,9 @@ use crate::resources::image::{ImageSource, SvgRaster};
 #[cfg(feature = "svg")]
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
-  BilinearAxis, BilinearColumns, BorderProperties, DrawTarget, GradientTile, MaskView,
-  OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result, RowSource,
-  checked_area, coverage, interpolate,
+  BilinearAxis, BilinearColumns, BilinearRows, BorderProperties, DrawTarget, GradientTile,
+  MaskView, OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result,
+  RowSource, checked_area, coverage, interpolate,
   layout::node::resolve_image,
   overlay_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
@@ -361,33 +361,11 @@ impl<'a> SampledBitmapView<'a> {
       })
       .collect();
 
-    Some(BilinearRows {
-      source: self.source,
-      logical_height: self.logical_size.height,
-      columns: BilinearColumns::new(columns),
-    })
-  }
-}
-
-/// Bilinear sampling of a scaled tile one destination row at a time.
-pub(crate) struct BilinearRows<'a> {
-  source: PixmapRef<'a>,
-  logical_height: u32,
-  columns: BilinearColumns,
-}
-
-impl BilinearRows<'_> {
-  pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
-    let source_height = self.source.height();
-
-    self.columns.fill(
+    Some(BilinearRows::new(
       self.source,
-      BilinearAxis::new(
-        (y as f32 + 0.5) * source_height as f32 / self.logical_height.max(1) as f32,
-        source_height,
-      ),
-      dst,
-    );
+      self.logical_size.height,
+      BilinearColumns::new(columns),
+    ))
   }
 }
 

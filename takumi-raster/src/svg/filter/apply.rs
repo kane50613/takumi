@@ -35,8 +35,9 @@ use takumi_core::{
 };
 
 use crate::{
-  blend::{blend_premultiplied_pixel, composite_premultiplied_over, scale_premultiplied_pixel},
-  svg::drawing::{draw as draw_svg, draw_over},
+  blend::scale_premultiplied_pixel,
+  canvas::{PaintSource, blit_paint_source_translation},
+  svg::drawing::draw as draw_svg,
 };
 
 /// A primitive's pixels over the filter region, with `filters` deferred as Skia's `FilterResult`
@@ -185,7 +186,7 @@ pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
     if region == IntRect::from_size(0, 0, width, height) {
       *layer = image.take();
     } else {
-      draw(layer, image.view(), region.left, region.top, Layer::Over);
+      draw(layer, image.view(), region.left, region.top, Layer::OVER);
     }
   }
 }
@@ -283,7 +284,7 @@ pub(crate) fn apply_to_layer(
     PixmapRef::from_bytes(layer, Size::new(width, height))?,
     dx - window.left,
     dy - window.top,
-    Layer::Over,
+    Layer::OVER,
   );
   apply(filter, transform, &mut sub);
 
@@ -294,7 +295,7 @@ pub(crate) fn apply_to_layer(
     sub.as_ref(),
     window.left - dx,
     window.top - dy,
-    Layer::Over,
+    Layer::OVER,
   );
   layer.copy_from_slice(out.data());
 
@@ -475,7 +476,7 @@ impl Run<'_> {
           input.view(),
           offset.x as i32,
           offset.y as i32,
-          Layer::Over,
+          Layer::OVER,
         );
         Some(Image::new(pixmap, input.color_space))
       }
@@ -498,11 +499,11 @@ impl Run<'_> {
 
         let mut pixmap = bottom.take();
         let blend = match operator {
-          CompositeOperator::In => Layer::In,
-          CompositeOperator::Out => Layer::Out,
-          CompositeOperator::Atop => Layer::Atop,
-          CompositeOperator::Xor => Layer::Xor,
-          CompositeOperator::Over | CompositeOperator::Arithmetic { .. } => Layer::Over,
+          CompositeOperator::In => Layer::PorterDuff(PorterDuff::In),
+          CompositeOperator::Out => Layer::PorterDuff(PorterDuff::Out),
+          CompositeOperator::Atop => Layer::PorterDuff(PorterDuff::Atop),
+          CompositeOperator::Xor => Layer::PorterDuff(PorterDuff::Xor),
+          CompositeOperator::Over | CompositeOperator::Arithmetic { .. } => Layer::OVER,
         };
 
         draw(&mut pixmap, top.view(), 0, 0, blend);
@@ -518,7 +519,7 @@ impl Run<'_> {
             input.into_color_space(space).view(),
             0,
             0,
-            Layer::Over,
+            Layer::OVER,
           );
         }
         Some(Image::new(pixmap, space))
@@ -679,9 +680,9 @@ impl Run<'_> {
       shadow_pixmap.as_ref(),
       offset.x as i32,
       offset.y as i32,
-      Layer::Over,
+      Layer::OVER,
     );
-    draw(&mut pixmap, input.as_ref(), 0, 0, Layer::Over);
+    draw(&mut pixmap, input.as_ref(), 0, 0, Layer::OVER);
     Some(Image::new(pixmap, space))
   }
 
@@ -906,25 +907,43 @@ impl Run<'_> {
   }
 }
 
-/// How [`draw`] joins a source to the target below it: source-over, the Porter-Duff operators of
-/// `feComposite`, or a blend mode.
+/// How [`draw`] joins a source to the target below it: a blend mode, or one of the Porter-Duff
+/// operators of `feComposite`.
 #[derive(Clone, Copy)]
 enum Layer {
-  Over,
+  Blend(BlendMode),
+  PorterDuff(PorterDuff),
+}
+
+/// The `feComposite` operators no blend mode covers.
+#[derive(Clone, Copy)]
+enum PorterDuff {
   In,
   Out,
   Atop,
   Xor,
-  Blend(BlendMode),
+}
+
+impl Layer {
+  const OVER: Self = Self::Blend(BlendMode::Normal);
 }
 
 /// Draws `source` onto `target` with its top-left corner at `x`, `y`, joined as `layer` has it.
 /// The Porter-Duff operators follow Skia's 8-bit `srcin`, `srcout`, `srcatop`, and `xor` stages.
 fn draw(target: &mut Pixmap, source: PixmapRef, x: i32, y: i32, layer: Layer) {
-  if let Layer::Over = layer {
-    draw_over(&mut target.as_mut(), source, (x, y), 1.0, None);
-    return;
-  }
+  let operator = match layer {
+    Layer::Blend(mode) => {
+      blit_paint_source_translation(
+        &mut target.as_mut(),
+        PaintSource::Pixmap(source),
+        Point::new(x as f32, y as f32),
+        mode,
+        None,
+      );
+      return;
+    }
+    Layer::PorterDuff(operator) => operator,
+  };
 
   let target_width = target.width() as i32;
   let source_width = source.width() as i32;
@@ -943,33 +962,21 @@ fn draw(target: &mut Pixmap, source: PixmapRef, x: i32, y: i32, layer: Layer) {
       let source_alpha = source[3];
       let destination_alpha = destination[3];
 
-      *destination = match layer {
-        Layer::Over => {
-          let mut over = *destination;
-
-          composite_premultiplied_over(&mut over, source);
-          over
-        }
-        Layer::In => scale_premultiplied_pixel(source, destination_alpha),
-        Layer::Out => scale_premultiplied_pixel(source, 255 - destination_alpha),
-        Layer::Atop => std::array::from_fn(|lane| {
+      *destination = match operator {
+        PorterDuff::In => scale_premultiplied_pixel(source, destination_alpha),
+        PorterDuff::Out => scale_premultiplied_pixel(source, 255 - destination_alpha),
+        PorterDuff::Atop => std::array::from_fn(|lane| {
           div_255(
             u16::from(source[lane]) * u16::from(destination_alpha)
               + u16::from(destination[lane]) * u16::from(255 - source_alpha),
           )
         }),
-        Layer::Xor => std::array::from_fn(|lane| {
+        PorterDuff::Xor => std::array::from_fn(|lane| {
           div_255(
             u16::from(source[lane]) * u16::from(255 - destination_alpha)
               + u16::from(destination[lane]) * u16::from(255 - source_alpha),
           )
         }),
-        Layer::Blend(mode) => {
-          let mut blended = *destination;
-
-          blend_premultiplied_pixel(&mut blended, source, mode);
-          blended
-        }
       };
     }
   }

@@ -57,6 +57,7 @@ mod pixmap;
 mod render;
 #[cfg(all(test, feature = "pages"))]
 mod render_pages_tests;
+mod sampler;
 mod scanline;
 mod shader;
 mod simd;
@@ -80,6 +81,7 @@ pub(crate) use image_drawing::*;
 pub(crate) use node_paint::*;
 pub(crate) use path::*;
 pub use render::*;
+pub(crate) use sampler::*;
 #[cfg(feature = "svg")]
 pub use svg::SvgPixmapRasterizer;
 pub(crate) use takumi_core::geometry::Placement;

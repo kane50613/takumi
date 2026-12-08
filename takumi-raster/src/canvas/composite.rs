@@ -7,7 +7,7 @@ use super::{
   MASK_RUN, MaskSamplingOptions, MaskView, PaintSource,
   blit::{OverlayBounds, apply_mask_row, blend_row_masked, composite_run_over},
   mask::MaskRow,
-  paint_source::{ResolvedSource, ScaledRows, interpolate},
+  paint_source::ResolvedSource,
   whole_pixel_translation,
 };
 use crate::{
@@ -15,6 +15,7 @@ use crate::{
   blend::{blend_premultiplied_pixel, scale_premultiplied_pixel},
   mul_div_255,
   resources::image_buffer::composite_premultiplied_over_row,
+  sampler::{ScaledRows, interpolate},
   style::{Affine, BlendMode, ImageScalingAlgorithm, math::div_255},
 };
 

@@ -1,7 +1,7 @@
 //! Free blitters and the image/mask overlay dispatchers that paint onto a
 //! [`DrawTarget`].
 
-use crate::pixmap::{PixmapMut, PixmapRef};
+use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
 use std::ops::Range;
 use takumi_core::geometry::{CoverageMask, Point, Size};
 
@@ -10,7 +10,7 @@ use super::{
   SamplingOptions, composite,
   composite::PixelSampler,
   mask::{MaskRow, render_cached_mask},
-  paint_source::{RowSource, ScaledRows},
+  paint_source::RowSource,
 };
 use crate::{
   Placement,
@@ -18,6 +18,7 @@ use crate::{
   resources::image_buffer::{
     composite_premultiplied_over_row, premultiplied_or_transparent, premultiply_pixel,
   },
+  sampler::ScaledRows,
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 
@@ -483,10 +484,42 @@ pub(crate) fn blit_paint_source_translation(
   }
 }
 
+/// Composites `layer` with its top left at `offset` in `mode`, at `opacity` and through `clip`, as
+/// Skia's `restore` draws a layer: `scale_1_float`, the clip's coverage, then the blend.
+pub(crate) fn composite_layer(
+  pixmap: &mut PixmapMut<'_>,
+  layer: &mut Pixmap,
+  offset: Point<i32>,
+  mode: BlendMode,
+  opacity: f32,
+  clip: Option<MaskView<'_>>,
+) {
+  if mode == BlendMode::Normal && opacity != 1.0 && clip.is_none() {
+    blit_translucent_translation(pixmap, layer.as_ref(), offset, opacity);
+    return;
+  }
+
+  if opacity != 1.0 {
+    let alpha = unorm_to_byte(opacity);
+
+    for pixel in layer.pixels_mut() {
+      *pixel = scale_premultiplied_pixel(*pixel, alpha);
+    }
+  }
+
+  blit_paint_source_translation(
+    pixmap,
+    PaintSource::Pixmap(layer.as_ref()),
+    Point::new(offset.x as f32, offset.y as f32),
+    mode,
+    clip,
+  );
+}
+
 /// Composites `source` at `offset` and `opacity` as Skia's 8-bit pipeline draws an image under a
 /// paint alpha: `scale_1_float`, then `srcover`. Approximate: `div255` rounds to nearest on every
 /// target, as Skia does only on NEON, where elsewhere Skia's `(v + 255) / 256` can come out one higher.
-pub(super) fn blit_translucent_translation(
+fn blit_translucent_translation(
   pixmap: &mut PixmapMut<'_>,
   source: PixmapRef<'_>,
   offset: Point<i32>,

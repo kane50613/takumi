@@ -18,11 +18,12 @@ use takumi_core::{
 use super::filter::apply as apply_filter;
 use crate::{
   MASK_RUN,
-  blend::{blend_premultiplied_pixel, scale_premultiplied_pixel},
-  canvas::{HighpBlend, RowBlend},
+  blend::scale_premultiplied_pixel,
+  canvas::{HighpBlend, MaskView, RowBlend, composite_layer},
   coverage,
   gradient::{Gradient, GradientShape, GradientStop, Interpolation},
-  shader::{ImageFilter, ImageShader, ShadedPixel, Shader},
+  sampler::{ImageFilter, ImageShader},
+  shader::{ShadedPixel, Shader},
 };
 use takumi_core::{
   geometry::PathCommand,
@@ -32,7 +33,7 @@ use takumi_core::{
       SvgFill, SvgFilters, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgRasterizer,
       SvgStrokeStyle, within_raster_pixel_budget,
     },
-    image_buffer::{ImageBuffer, composite_premultiplied_over_row, premultiply_pixel},
+    image_buffer::{ImageBuffer, premultiply_pixel},
   },
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm, math::mul_div_255},
 };
@@ -223,25 +224,18 @@ impl<'a, 'b> Target<'a, 'b> {
       }
     }
 
-    let opacity = composite.opacity.unwrap_or(1.0);
-
-    match composite.blend {
-      None | Some(BlendMode::Normal) => draw_over(
-        self.pixmap,
-        layer.as_ref(),
-        (bounds.left, bounds.top),
-        opacity,
-        self.clip.as_ref(),
-      ),
-      Some(mode) => draw_blended(
-        self.pixmap,
-        layer.as_ref(),
-        (bounds.left, bounds.top),
-        opacity,
-        self.clip.as_ref(),
-        mode,
-      ),
-    }
+    composite_layer(
+      self.pixmap,
+      &mut layer,
+      Point::new(bounds.left, bounds.top),
+      composite.blend.unwrap_or_default(),
+      composite.opacity.unwrap_or(1.0),
+      self.clip.as_ref().map(|mask| MaskView {
+        mask,
+        origin: Point::default(),
+        canvas_origin: Point::default(),
+      }),
+    );
   }
 
   /// Draws a clipped scope against a copied backdrop, then replaces that clipped region.
@@ -669,98 +663,6 @@ impl SvgRasterizer for SvgPixmapRasterizer {
 pub(crate) fn draw(ops: &[SvgOp], transform: Affine, pixmap: &mut PixmapMut) {
   if let Some(mut target) = Target::root(pixmap, transform) {
     target.run(&mut ops.iter());
-  }
-}
-
-/// Draws `source` over `target` with its top left at `(x, y)`, at `opacity` and inside `clip` when
-/// there is one, in integers.
-pub(crate) fn draw_over(
-  target: &mut PixmapMut,
-  source: PixmapRef,
-  (x, y): (i32, i32),
-  opacity: f32,
-  clip: Option<&Mask>,
-) {
-  let target_width = target.width() as i32;
-  let target_height = target.height() as i32;
-  let source_width = source.width() as i32;
-  let left = x.max(0);
-  let right = (x + source_width).min(target_width);
-  let top = y.max(0);
-  let bottom = (y + source.height() as i32).min(target_height);
-  let alpha = to_u8(opacity);
-
-  if left >= right || top >= bottom || alpha == 0 {
-    return;
-  }
-
-  let span = (right - left) as usize;
-  let target_pixels = target.pixels_mut();
-  let source_pixels = source.pixels();
-  let mut covered = Vec::new();
-
-  for row in top..bottom {
-    let target_start = (row * target_width + left) as usize;
-    let source_row = &source_pixels[((row - y) * source_width + left - x) as usize..][..span];
-    let source_row = match (clip, alpha) {
-      (None, u8::MAX) => source_row,
-      (None, alpha) => {
-        covered.clear();
-        covered.extend(
-          source_row
-            .iter()
-            .map(|&pixel| scale_premultiplied_pixel(pixel, alpha)),
-        );
-        &covered
-      }
-      (Some(clip), alpha) => {
-        let coverage = &clip.data()[target_start..][..span];
-
-        covered.clear();
-        covered.extend(source_row.iter().zip(coverage).map(|(&pixel, &coverage)| {
-          scale_premultiplied_pixel(pixel, mul_div_255(coverage, alpha))
-        }));
-        &covered
-      }
-    };
-
-    composite_premultiplied_over_row(&mut target_pixels[target_start..][..span], source_row);
-  }
-}
-
-/// Blends `source` into `target` under `mode` with its top left at `(x, y)`, at `opacity` and
-/// inside `clip` when there is one.
-fn draw_blended(
-  target: &mut PixmapMut,
-  source: PixmapRef,
-  (x, y): (i32, i32),
-  opacity: f32,
-  clip: Option<&Mask>,
-  mode: BlendMode,
-) {
-  let target_width = target.width() as i32;
-  let left = x.max(0);
-  let right = (x + source.width() as i32).min(target_width);
-  let top = y.max(0);
-  let bottom = (y + source.height() as i32).min(target.height() as i32);
-  let alpha = to_u8(opacity);
-  let target_pixels = target.pixels_mut();
-  let source_pixels = source.pixels();
-
-  for row in top..bottom {
-    for column in left..right {
-      let index = (row * target_width + column) as usize;
-      let mut pixel = scale_premultiplied_pixel(
-        source_pixels[((row - y) * source.width() as i32 + column - x) as usize],
-        alpha,
-      );
-
-      if let Some(clip) = clip {
-        pixel = scale_premultiplied_pixel(pixel, clip.data()[index]);
-      }
-
-      blend_premultiplied_pixel(&mut target_pixels[index], pixel, mode);
-    }
   }
 }
 

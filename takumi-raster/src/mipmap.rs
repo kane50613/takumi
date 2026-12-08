@@ -12,9 +12,9 @@ use takumi_core::{
 };
 
 use crate::{
-  canvas::BilinearAxis,
   int_rect::IntRect,
   pixmap::{Pixmap, PixmapRef},
+  sampler::BilinearAxis,
 };
 
 /// The pixels cc's `SoftwareImageDecodeCache` hands a draw of an image, after
