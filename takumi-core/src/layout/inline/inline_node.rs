@@ -727,6 +727,8 @@ impl RenderNode {
 
 #[cfg(test)]
 mod tests {
+  use std::collections::BTreeMap;
+
   use crate::{
     fonts::shaping::testing::GEIST,
     layout::{
@@ -871,7 +873,7 @@ mod tests {
   #[test]
   fn an_empty_lang_drops_the_inherited_language() {
     let turkish = Lang::parse("tr").expect("a language tag");
-    let unset = span("istanbul").with_attributes([("lang", "")]);
+    let unset = span("istanbul").with_attributes(BTreeMap::from([("lang".into(), "".into())]));
     let tree = render_tree(
       block([unset]).with_lang(turkish),
       ".block { text-transform: uppercase }",

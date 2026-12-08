@@ -1,6 +1,6 @@
 //! The SVG elements takumi knows, and the CSS declarations their attributes stand for.
 
-use std::{str::FromStr, sync::Arc};
+use std::{collections::BTreeMap, str::FromStr, sync::Arc};
 
 use crate::{
   layout::node::Name,
@@ -167,7 +167,7 @@ impl SvgElementKind {
 
   /// The declarations the element's presentation attributes stand for, as Blink's
   /// `SVGElement::CollectStyleForPresentationAttribute`.
-  pub(crate) fn presentation(self, attributes: &[(Name, Box<str>)]) -> Option<Box<Style>> {
+  pub(crate) fn presentation(self, attributes: &BTreeMap<Name, Box<str>>) -> Option<Box<Style>> {
     let mut style = Style::default();
 
     for (name, value) in attributes {

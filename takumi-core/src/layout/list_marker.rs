@@ -410,7 +410,7 @@ pub(super) fn attribute_number(node: &Node, name: &str) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-  use std::sync::Arc;
+  use std::{collections::BTreeMap, sync::Arc};
 
   use crate::{
     context::RenderContext,
@@ -422,6 +422,13 @@ mod tests {
     style::{SizingContext, StyleSheet},
     viewport::Viewport,
   };
+
+  fn attributes(pairs: &[(&str, &str)]) -> BTreeMap<Box<str>, Box<str>> {
+    pairs
+      .iter()
+      .map(|(name, value)| ((*name).into(), (*value).into()))
+      .collect()
+  }
 
   fn render_tree(root: Node, css: &str) -> RenderNode {
     let stylesheet = StyleSheet::parse(css).expect("stylesheet parses");
@@ -535,14 +542,14 @@ mod tests {
   fn li(attributes_of: &[(&str, &str)]) -> Node {
     item([])
       .with_tag_name("li")
-      .with_attributes(attributes_of.iter().copied())
+      .with_attributes(attributes(attributes_of))
   }
 
   fn ol(items: impl Into<Vec<Node>>, attributes_of: &[(&str, &str)]) -> Node {
     Node::container(items)
       .with_class_name("list")
       .with_tag_name("ol")
-      .with_attributes(attributes_of.iter().copied())
+      .with_attributes(attributes(attributes_of))
   }
 
   #[test]
@@ -556,9 +563,12 @@ mod tests {
   /// `HTMLLIElement::ParseValue` reads `value` on an `li` alone.
   #[test]
   fn start_and_value_apply_only_to_ol_and_li() {
-    let list = Node::container([item([]).with_attributes([("value", "9")]), item([])])
-      .with_class_name("list")
-      .with_attributes([("start", "3")]);
+    let list = Node::container([
+      item([]).with_attributes(attributes(&[("value", "9")])),
+      item([]),
+    ])
+    .with_class_name("list")
+    .with_attributes(attributes(&[("start", "3")]));
 
     assert_eq!(markers(list, LIST_CSS), ["1. ", "2. "]);
   }
@@ -629,7 +639,7 @@ mod tests {
       item([]),
       Node::container([item([])])
         .with_class_name("block")
-        .with_attributes([("start", "9")]),
+        .with_attributes(attributes(&[("start", "9")])),
     ])
     .with_class_name("list")
     .with_tag_name("ol");

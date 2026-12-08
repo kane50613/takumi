@@ -380,7 +380,7 @@ mod tests {
       family,
       Node::container([Node::container([])
         .with_tag_name("input")
-        .with_attributes([("size", "7")])]),
+        .with_attributes([("size".into(), "7".into())].into())]),
       &format!("input {{ font-family: '{family}'; font-size: {FONT_SIZE}px }}"),
     );
     let host = &root.children.as_deref().unwrap()[0];

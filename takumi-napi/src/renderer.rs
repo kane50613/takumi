@@ -137,9 +137,9 @@ impl RenderNeeds {
           .map(|id| id as u32)
           .collect()
       }),
-      images: needs.images,
-      font_files: needs.font_files,
-      loaded_font_files: needs.loaded_font_files,
+      images: needs.images.into_iter().collect(),
+      font_files: needs.font_files.into_iter().collect(),
+      loaded_font_files: needs.loaded_font_files.into_iter().collect(),
       missing_characters: needs
         .missing_characters
         .into_iter()

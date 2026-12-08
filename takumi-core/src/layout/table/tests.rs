@@ -123,9 +123,12 @@ fn cell(id: &str, class_name: &str) -> Node {
 
 /// A `td` element with `attributes`, as markup builds it.
 fn td(id: &str, class_name: &str, attributes: &[(&str, &str)]) -> Node {
-  cell(id, class_name)
-    .with_tag_name("td")
-    .with_attributes(attributes.iter().copied())
+  cell(id, class_name).with_tag_name("td").with_attributes(
+    attributes
+      .iter()
+      .map(|&(name, value)| (name.into(), value.into()))
+      .collect(),
+  )
 }
 
 /// An empty block of `class_name` with an id.
@@ -335,7 +338,7 @@ fn jsx_camel_case_span_counts_the_same_as_the_html_attribute() {
 fn spans_on_a_box_that_is_not_a_td_are_ignored() {
   let tree = render(
     table([
-      row([cell("a", "").with_attributes([("colspan", "2")])]),
+      row([cell("a", "").with_attributes(BTreeMap::from([("colspan".into(), "2".into())]))]),
       row([cell("b", "narrow"), cell("c", "narrow")]),
     ]),
     ".td { padding: 0 } .narrow { width: 30px }",

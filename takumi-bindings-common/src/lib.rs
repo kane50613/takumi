@@ -535,9 +535,9 @@ impl NeedsOutput {
   pub fn new(needs: RenderNeeds, listed: Option<&ListedFonts>) -> Self {
     Self {
       fonts: listed.map_or_else(Vec::new, |listed| listed.to_load(&needs.faces)),
-      images: needs.images,
-      font_files: needs.font_files,
-      loaded_font_files: needs.loaded_font_files,
+      images: needs.images.into_iter().collect(),
+      font_files: needs.font_files.into_iter().collect(),
+      loaded_font_files: needs.loaded_font_files.into_iter().collect(),
       missing_characters: needs.missing_characters,
       unresolved_families: needs.unresolved_families,
       ignored_declarations: needs.ignored_declarations,

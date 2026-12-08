@@ -27,7 +27,7 @@ mod named_references;
 use std::{
   borrow::Cow,
   cell::{Cell, RefCell},
-  collections::HashMap,
+  collections::{BTreeMap, HashMap},
   str::FromStr,
   sync::{Arc, LazyLock},
 };
@@ -38,7 +38,6 @@ use crate::{
   form_control::InputType,
   layout::node::{
     ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, size_attribute,
-    sorted_attributes,
   },
   resources::{image::ImageSource, image_buffer::ImageBuffer},
   style::{
@@ -898,7 +897,7 @@ impl NodeBuilder<'_> {
       node.metadata.style_owner = style_owner(handle);
     }
 
-    let mut attributes = Vec::new();
+    let mut attributes = BTreeMap::new();
 
     for attr in attrs {
       let name = &*attr.local;
@@ -922,7 +921,7 @@ impl NodeBuilder<'_> {
             node = node.with_lang(lang);
           }
           if keeps_text {
-            attributes.push((self.names.get(name), value.into()));
+            attributes.insert(self.names.get(name), value.into());
           }
         }
         // Only the lowercase spellings move into the field, so `attr(dir)` reads any other back.
@@ -939,13 +938,13 @@ impl NodeBuilder<'_> {
         // Consumed above; keep out of the passthrough attributes.
         _ if name == self.tw_property => {}
         _ => {
-          attributes.push((self.names.get(name), value.into()));
+          attributes.insert(self.names.get(name), value.into());
         }
       }
     }
 
     if !attributes.is_empty() {
-      node = node.with_named_attributes(sorted_attributes(attributes));
+      node = node.with_named_attributes(attributes);
     }
 
     node
@@ -996,7 +995,7 @@ impl NodeBuilder<'_> {
         Some(
           Node::container(children)
             .with_tag_name(self.names.get(&name.local))
-            .with_named_attributes(sorted_attributes(attributes)),
+            .with_named_attributes(attributes),
         )
       }
       _ => None,
