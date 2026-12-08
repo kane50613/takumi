@@ -181,9 +181,15 @@ pub enum CssSourceError {
 impl std::fmt::Display for CssSourceError {
   fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Self::Prelude { rule, value } => write!(formatter, "invalid {rule} \"{value}\""),
+      Self::Prelude { rule, value } => {
+        write!(formatter, "invalid {rule} \"{}\"", value.escape_debug())
+      }
       Self::Declaration { name, value } => {
-        write!(formatter, "invalid value for {name}: \"{value}\"")
+        write!(
+          formatter,
+          "invalid value for {name}: \"{}\"",
+          value.escape_debug()
+        )
       }
     }
   }

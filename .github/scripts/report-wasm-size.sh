@@ -15,15 +15,23 @@ br=$(brotli -q 11 -c "$wasm" | wc -c)
 base_raw=""
 base_gz=""
 base_br=""
+missing=""
 
 if [ -n "${BASE_REF:-}" ]; then
   base="$RUNNER_TEMP/base-$artifact"
-  run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$BASE_REF" --status success -L 1 --json databaseId -q '.[0].databaseId' || true)
+  run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$BASE_REF" --status success -L 1 --json databaseId -q '.[0].databaseId') || {
+    echo "::error::$label could not look up the latest successful $BASE_REF run, so the size gate could not run."
+    exit 1
+  }
 
-  if [ -n "$run" ] && gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$wasm" ]; then
+  if [ -z "$run" ]; then
+    echo "::warning::$label has no successful $BASE_REF run to compare with, so the size gate was not applied"
+  elif gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$wasm" ]; then
     base_raw=$(wc -c < "$base/$wasm")
     base_gz=$(gzip -9 -c "$base/$wasm" | wc -c)
     base_br=$(brotli -q 11 -c "$base/$wasm" | wc -c)
+  else
+    missing=1
   fi
 fi
 
@@ -49,4 +57,9 @@ if [ -n "$base_raw" ] && [ -n "${MAX_DELTA_BYTES:-}" ] && [ $((raw - base_raw)) 
     echo "::error::$label grew by $((raw - base_raw)) bytes, over the $MAX_DELTA_BYTES limit. Shrink it or add the size-justified label."
     exit 1
   fi
+fi
+
+if [ -n "$missing" ]; then
+  echo "::error::$label has a base run but its $artifact artifact could not be read, so the size gate could not run."
+  exit 1
 fi
