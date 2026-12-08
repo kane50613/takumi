@@ -1421,11 +1421,10 @@ mod tests {
           )
           .unwrap_or_else(|| panic!("{format} frame {index} should seek"));
 
-        let mut replayed = None;
-        animated_format
-          .decode_frames(&bytes, index, Some(1), None, |frame| replayed = Some(frame))
-          .expect("replay decodes");
-        let replayed = replayed.expect("replayed frame");
+        let replayed = animated_format
+          .frame(&bytes, index, None)
+          .expect("replay decodes")
+          .expect("replayed frame");
 
         assert_eq!(
           seeked.data(),
@@ -1449,9 +1448,7 @@ mod tests {
     // A 16384x16384 canvas: each side minus one as a 24-bit value.
     bytes[canvas..canvas + 6].copy_from_slice(&[0xFF, 0x3F, 0, 0xFF, 0x3F, 0]);
 
-    let error = AnimatedFormat::WebP
-      .decode_frames(&bytes, 0, None, None, |_| {})
-      .unwrap_err();
+    let error = AnimatedFormat::WebP.frame(&bytes, 0, None).unwrap_err();
 
     assert!(
       error.to_string().contains("exceed the decode budget"),
