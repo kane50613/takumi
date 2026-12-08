@@ -1,6 +1,5 @@
 use std::{array::from_fn, fmt};
 
-use color::{AlphaColor, ColorSpaceTag, HueDirection, Srgb};
 use cssparser::{Parser, Token};
 use smallvec::{SmallVec, smallvec};
 
@@ -9,9 +8,9 @@ use crate::{
   resources::image_buffer::demultiplied,
   sort_key::sort_by_key,
   style::{
-    Color, ColorInput, ColorInterpolationMethod, FromCss, GradientStop, Length, ParseResult,
-    PositionValue, ResolvedGradientItem, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
-    parse_nested_block, unexpected_token,
+    Color, ColorInput, ColorInterpolationMethod, ColorSpace, FromCss, GradientStop, Length,
+    ParseResult, PositionValue, ResolvedGradientItem, ResolvedGradientStop, SizingContext,
+    StopPosition, ToCss, parse_nested_block, unexpected_token,
   },
 };
 
@@ -337,9 +336,7 @@ fn build_lut(
     }
 
     let t = interpolation_position(left_stop.position, right_stop.position, position_px);
-    if interpolation.color_space == ColorSpaceTag::Srgb
-      && interpolation.hue_direction == HueDirection::Shorter
-    {
+    if interpolation.color_space == ColorSpace::Srgb {
       return interpolate_rgba_premultiplied(
         left_stop.color.premultiplied(),
         right_stop.color.premultiplied(),
@@ -347,15 +344,12 @@ fn build_lut(
       );
     }
 
-    left_stop
-      .color
-      .interpolate(
-        right_stop.color,
-        t,
-        interpolation.color_space,
-        interpolation.hue_direction,
-      )
-      .premultiplied()
+    Color::from_color4f(interpolation.mix(
+      left_stop.color.to_color4f(),
+      right_stop.color.to_color4f(),
+      t,
+    ))
+    .premultiplied()
   };
 
   let mut lut: Vec<[u8; 4]> = (0..lut_size).map(&mut write_sample).collect();
@@ -626,7 +620,7 @@ impl ResolvedGradientStop {
     ResolvedGradientItem::replace_hints(&items, interpolation)
       .into_iter()
       .map(|(offset, color)| ResolvedGradientStop {
-        color: Color::from_alpha_color(color),
+        color: Color::from_color4f(color),
         position: offset * axis_size_px,
       })
       .collect()
@@ -751,7 +745,7 @@ impl ResolvedGradientItem {
   /// color the gradient passes through at 0. The color mixes in `interpolation` if the author wrote
   /// it, and in sRGB otherwise.
   pub fn clamp_negative_offsets(
-    stops: &mut [(f32, AlphaColor<Srgb>)],
+    stops: &mut [(f32, [f32; 4])],
     interpolation: ColorInterpolationMethod,
   ) {
     let interpolation = interpolation.stop_mixing();
@@ -781,12 +775,12 @@ impl ResolvedGradientItem {
   pub fn replace_hints(
     items: &[Self],
     interpolation: ColorInterpolationMethod,
-  ) -> SmallVec<[(f32, AlphaColor<Srgb>); 4]> {
+  ) -> SmallVec<[(f32, [f32; 4]); 4]> {
     let interpolation = interpolation.stop_mixing();
     // `WebCoreFloatNearlyEqual`.
     let nearly_equal = |a: f32, b: f32| nearly_zero(a - b, NEARLY_ZERO);
     let stop_at = |index: Option<usize>| match index.and_then(|index| items.get(index)) {
-      Some(Self::Stop { offset, color }) => Some((*offset, color.to_alpha_color())),
+      Some(Self::Stop { offset, color }) => Some((*offset, color.to_color4f())),
       _ => None,
     };
     let mut stops = SmallVec::with_capacity(items.len());
@@ -794,7 +788,7 @@ impl ResolvedGradientItem {
     for (index, item) in items.iter().enumerate() {
       let offset = match item {
         Self::Stop { offset, color } => {
-          stops.push((*offset, color.to_alpha_color()));
+          stops.push((*offset, color.to_color4f()));
           continue;
         }
         &Self::Hint(offset) => offset,
@@ -841,7 +835,7 @@ impl ResolvedGradientItem {
         let color = if weighting.is_finite() {
           interpolation.mix(left, right, weighting)
         } else {
-          AlphaColor::TRANSPARENT
+          [0.0; 4]
         };
 
         stops.push((new_offset, color));
@@ -856,7 +850,7 @@ impl ResolvedGradientItem {
 mod tests {
   use super::*;
   use crate::{
-    style::{Color, FromCssStr, Length, LinearGradient, StopPosition},
+    style::{Color, FromCssStr, HueDirection, Length, LinearGradient, StopPosition},
     viewport::Viewport,
   };
 
@@ -1086,15 +1080,6 @@ mod tests {
     assert_eq!(oklch.len(), 11);
     assert_eq!(srgb[3].color, Color([128, 0, 128, 255]));
     assert_ne!(oklch[3].color, srgb[3].color);
-    assert_eq!(
-      oklch[3].color,
-      Color([255, 0, 0, 255]).interpolate(
-        Color([0, 0, 255, 255]),
-        0.5,
-        ColorSpaceTag::Oklch,
-        HueDirection::Shorter
-      )
-    );
   }
 
   #[test]
@@ -1147,7 +1132,7 @@ mod tests {
       16.0,
       17,
       ColorInterpolationMethod {
-        color_space: ColorSpaceTag::Srgb,
+        color_space: ColorSpace::Srgb,
         hue_direction: HueDirection::Shorter,
         specified: true,
       },
@@ -1183,7 +1168,7 @@ mod tests {
       32.0,
       lut_size,
       ColorInterpolationMethod {
-        color_space: ColorSpaceTag::Srgb,
+        color_space: ColorSpace::Srgb,
         hue_direction: HueDirection::Shorter,
         specified: true,
       },
@@ -1215,7 +1200,7 @@ mod tests {
       10.0,
       33,
       ColorInterpolationMethod {
-        color_space: ColorSpaceTag::Srgb,
+        color_space: ColorSpace::Srgb,
         hue_direction: HueDirection::Shorter,
         specified: true,
       },

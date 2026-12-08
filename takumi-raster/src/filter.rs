@@ -1,13 +1,11 @@
-use std::iter::successors;
+use std::{iter::successors, mem};
 
 use crate::pixmap::{Pixmap, PixmapMut};
-use smallvec::SmallVec;
 #[cfg(feature = "svg")]
 use takumi_core::{Error, style::FilterReference};
 use takumi_core::{
-  filter::{ColorMatrix, ColorMatrixChain},
+  filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
-  paint::compose_transfer_table,
 };
 
 #[cfg(feature = "svg")]
@@ -15,115 +13,12 @@ use crate::svg::apply_svg_filter;
 use crate::{
   BlurType, BorderProperties, Canvas, PaintSource, Placement, RenderContext, Result, SizedShadow,
   apply_blur_alpha_bytes, apply_blur_rgba_bytes,
-  canvas::{blit_paint_source_translation, demultiply_rgba_in_place},
-  checked_area, mul_div_255, render_mask,
-  resources::image_buffer::premultiply_pixel,
-  style::{
-    Affine, BlendMode, Color, Filter, FilterCategory, SizingContext, TransferChannel, TransferTable,
-  },
+  canvas::blit_paint_source_translation,
+  checked_area,
+  color_filter::ColorFilters,
+  mul_div_255, render_mask,
+  style::{Affine, BlendMode, Color, Filter, SizingContext},
 };
-
-/// Filter prepared for batch execution
-enum PreparedFilter {
-  Matrices(ColorMatrixChain),
-  RgbLut(Box<TransferTable>),
-  AlphaLut(Box<TransferTable>),
-}
-
-/// A plan fusing consecutive transfer tables into one lookup per channel.
-fn prepare_pixel_filters(filters: &[&Filter]) -> SmallVec<[PreparedFilter; 4]> {
-  let mut prepared: SmallVec<[PreparedFilter; 4]> = SmallVec::new();
-  let mut pending_rgb: Option<TransferTable> = None;
-  let mut pending_alpha: Option<TransferTable> = None;
-
-  for &filter in filters {
-    match filter.transfer_table() {
-      Some(TransferChannel::Rgb(table)) => match &mut pending_rgb {
-        Some(existing) => compose_transfer_table(existing, &table),
-        slot @ None => *slot = Some(table),
-      },
-      Some(TransferChannel::Alpha(table)) => match &mut pending_alpha {
-        Some(existing) => compose_transfer_table(existing, &table),
-        slot @ None => *slot = Some(table),
-      },
-      None => {
-        if let Some(table) = pending_rgb.take() {
-          prepared.push(PreparedFilter::RgbLut(Box::new(table)));
-        }
-        if let Some(table) = pending_alpha.take() {
-          prepared.push(PreparedFilter::AlphaLut(Box::new(table)));
-        }
-        if let Some(matrix) = ColorMatrix::from_filter(filter) {
-          match prepared.last_mut() {
-            Some(PreparedFilter::Matrices(chain)) => chain.push(matrix),
-            _ => {
-              let mut chain = ColorMatrixChain::default();
-
-              chain.push(matrix);
-              prepared.push(PreparedFilter::Matrices(chain));
-            }
-          }
-        }
-      }
-    }
-  }
-
-  if let Some(table) = pending_rgb {
-    prepared.push(PreparedFilter::RgbLut(Box::new(table)));
-  }
-  if let Some(table) = pending_alpha {
-    prepared.push(PreparedFilter::AlphaLut(Box::new(table)));
-  }
-
-  prepared
-}
-
-/// Runs `transform` on the pixel's straight-alpha channels, as Filter Effects defines them.
-#[inline(always)]
-fn on_straight_alpha(pixel: &mut [u8; 4], transform: impl FnOnce(&mut [u8; 4])) {
-  let opaque = pixel[3] == u8::MAX;
-
-  if !opaque {
-    demultiply_rgba_in_place(pixel);
-  }
-
-  transform(pixel);
-
-  if !opaque || pixel[3] != u8::MAX {
-    *pixel = premultiply_pixel(*pixel);
-  }
-}
-
-/// Applies batched pixel filters in a single pass over the image
-fn apply_batched_pixel_filters(data: &mut [u8], filters: &[&Filter]) {
-  if filters.is_empty() {
-    return;
-  }
-
-  let prepared = prepare_pixel_filters(filters);
-
-  for pixel in bytemuck::cast_slice_mut::<u8, [u8; 4]>(data) {
-    if pixel[3] == 0 {
-      continue;
-    }
-
-    on_straight_alpha(pixel, |pixel| {
-      for p in &prepared {
-        match p {
-          PreparedFilter::Matrices(chain) => *pixel = chain.apply_rgba8(*pixel),
-          PreparedFilter::RgbLut(t) => {
-            pixel[0] = t[pixel[0] as usize];
-            pixel[1] = t[pixel[1] as usize];
-            pixel[2] = t[pixel[2] as usize];
-          }
-          PreparedFilter::AlphaLut(t) => {
-            pixel[3] = t[pixel[3] as usize];
-          }
-        }
-      }
-    });
-  }
-}
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
 /// `under_alpha`, as source-over does.
@@ -279,64 +174,82 @@ fn mask_backdrop_row(output_row: &mut [u8], backdrop_row: &[u8], mask_row: &[u8]
   }
 }
 
+/// Runs `filters` over `pixmap` in order, each color function the color filter Blink's
+/// `FilterEffectBuilder` builds it as, a run of them stored once.
 pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
   pixmap: &mut PixmapMut<'_>,
   sizing: &SizingContext,
   current_color: Color,
   filters: F,
 ) -> Result<()> {
-  let mut pending_pixel_filters: SmallVec<[&Filter; 8]> = SmallVec::new();
+  let mut color_filters = ColorFilters::default();
 
   for filter in filters {
-    match filter.categorize() {
-      FilterCategory::Pixel(f) => pending_pixel_filters.push(f),
-      FilterCategory::Complex(f) => {
-        apply_batched_pixel_filters(pixmap.data_mut(), &pending_pixel_filters);
-        pending_pixel_filters.clear();
+    if let Some(tables) = filter.transfer_tables() {
+      color_filters.push_tables(tables);
+      continue;
+    }
+    if let Some(matrix) = ColorMatrix::from_filter(filter) {
+      color_filters.push_matrix(matrix);
+      continue;
+    }
+    if matches!(filter, Filter::Url(_)) {
+      continue;
+    }
 
-        match f {
-          Filter::Blur(blur) => {
-            let width = pixmap.width();
-            let height = pixmap.height();
-            apply_blur_rgba_bytes(
-              pixmap.data_mut(),
-              width,
-              height,
-              blur.to_px(sizing, 1.0),
-              BlurType::Filter,
-            )?;
-          }
-          Filter::DropShadow(drop_shadow) => {
-            let size = Size {
-              width: pixmap.width() as f32,
-              height: pixmap.height() as f32,
-            };
-            let shadow = SizedShadow::from_text_shadow(drop_shadow, sizing, current_color, size);
-            apply_drop_shadow_filter(pixmap, &shadow)?;
-          }
-          #[cfg(feature = "svg")]
-          Filter::Reference(reference) => {
-            let (width, height) = (pixmap.width(), pixmap.height());
-            if width > 0 && height > 0 {
-              apply_svg_filter(
-                pixmap.data_mut(),
-                width,
-                height,
-                &reference.markup,
-                FilterReference::ID,
-              )
-              .map_err(Error::ImageResolveError)?;
-            }
-          }
-          _ => {}
+    apply_color_filters(pixmap, &mut color_filters);
+
+    match filter {
+      Filter::Blur(blur) => {
+        let width = pixmap.width();
+        let height = pixmap.height();
+
+        apply_blur_rgba_bytes(
+          pixmap.data_mut(),
+          width,
+          height,
+          blur.to_px(sizing, 1.0),
+          BlurType::Filter,
+        )?;
+      }
+      Filter::DropShadow(drop_shadow) => {
+        let size = Size {
+          width: pixmap.width() as f32,
+          height: pixmap.height() as f32,
+        };
+        let shadow = SizedShadow::from_text_shadow(drop_shadow, sizing, current_color, size);
+
+        apply_drop_shadow_filter(pixmap, &shadow)?;
+      }
+      #[cfg(feature = "svg")]
+      Filter::Reference(reference) => {
+        let (width, height) = (pixmap.width(), pixmap.height());
+
+        if width > 0 && height > 0 {
+          apply_svg_filter(
+            pixmap.data_mut(),
+            width,
+            height,
+            &reference.markup,
+            FilterReference::ID,
+          )
+          .map_err(Error::ImageResolveError)?;
         }
       }
+      _ => {}
     }
   }
 
-  apply_batched_pixel_filters(pixmap.data_mut(), &pending_pixel_filters);
+  apply_color_filters(pixmap, &mut color_filters);
 
   Ok(())
+}
+
+/// Runs the color filters `filters` holds over `pixmap`, leaving it empty.
+fn apply_color_filters(pixmap: &mut PixmapMut<'_>, filters: &mut ColorFilters) {
+  if !filters.is_empty() {
+    mem::take(filters).apply(pixmap.data_mut().as_chunks_mut::<4>().0);
+  }
 }
 
 /// A filtered backdrop ready to paint inside its effect layer.
@@ -648,54 +561,53 @@ mod tests {
     assert_eq!(bounds(&middle_rows), Some((1, 1, 3, 1)));
   }
 
-  #[test]
-  fn test_apply_filters_lut_batching() -> Result<()> {
-    let mut image = Bitmap::new(1, 1);
-    image.put_pixel(0, 0, [100, 150, 200, 255]);
+  /// `pixel` once `filters` run over it.
+  fn filtered(mut pixel: [u8; 4], filters: &[Filter]) -> [u8; 4] {
+    let sizing = SizingContext::builder()
+      .viewport(Viewport::new((1, 1)))
+      .build();
+    let mut pixmap = PixmapMut::from_bytes(&mut pixel, Size::new(1, 1)).unwrap();
 
+    apply_filters_to_pixmap(&mut pixmap, &sizing, Color::black(), filters.iter()).unwrap();
+    pixel
+  }
+
+  #[test]
+  fn color_functions_run_in_order() {
     let filters = [
       Filter::Brightness(PercentageNumber(1.2)),
       Filter::Invert(PercentageNumber(1.0)),
       Filter::Opacity(PercentageNumber(0.5)),
     ];
 
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((100, 100)))
-      .build();
-    let width = image.width();
-    let height = image.height();
-    let mut pixmap = PixmapMut::from_bytes(image.as_raw_mut(), Size::new(width, height)).unwrap();
-    apply_filters_to_pixmap(&mut pixmap, &sizing, Color::black(), filters.iter())?;
-
-    let pixel = image.get_pixel(0, 0);
-    assert_eq!(*pixel, [68, 38, 8, 128]);
-
-    Ok(())
+    assert_eq!(filtered([100, 150, 200, 255], &filters), [68, 38, 8, 128]);
   }
 
   #[test]
   fn invert_reads_a_semi_transparent_pixel_as_straight_alpha() {
-    let mut pixel = [128, 128, 128, 128];
-
-    apply_batched_pixel_filters(&mut pixel, &[&Filter::Invert(PercentageNumber(1.0))]);
-
-    assert_eq!(pixel, [0, 0, 0, 128]);
+    assert_eq!(
+      filtered(
+        [128, 128, 128, 128],
+        &[Filter::Invert(PercentageNumber(1.0))]
+      ),
+      [0, 0, 0, 128]
+    );
   }
 
   #[test]
   fn brightness_keeps_a_semi_transparent_pixel_premultiplied() {
-    let mut pixel = [64, 64, 64, 128];
-
-    apply_batched_pixel_filters(&mut pixel, &[&Filter::Brightness(PercentageNumber(4.0))]);
-
-    assert_eq!(pixel, [128, 128, 128, 128]);
+    assert_eq!(
+      filtered(
+        [64, 64, 64, 128],
+        &[Filter::Brightness(PercentageNumber(4.0))]
+      ),
+      [128, 128, 128, 128]
+    );
   }
 
   #[test]
   fn hue_rotate_keeps_a_semi_transparent_pixel_premultiplied() {
-    let mut pixel = [128, 0, 0, 128];
-
-    apply_batched_pixel_filters(&mut pixel, &[&Filter::HueRotate(Angle::new(120.0))]);
+    let pixel = filtered([128, 0, 0, 128], &[Filter::HueRotate(Angle::new(120.0))]);
 
     assert!(pixel[..3].iter().all(|channel| *channel <= pixel[3]));
     assert_eq!(pixel[3], 128);

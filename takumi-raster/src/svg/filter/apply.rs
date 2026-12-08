@@ -8,15 +8,15 @@ use std::{f32::consts::SQRT_2, rc::Rc};
 
 use crate::{
   blend::unorm_to_byte,
+  color_filter::{ColorFilter, ColorFilters, convert_color},
   int_rect::IntRect,
   pixmap::{Pixmap, PixmapRef},
 };
 
 use super::{
   ColorSpace, CompositeOperator, ConvolveMatrix, DisplacementMap, DropShadow, Input, Kind,
-  LightSource, MorphologyOperator, Primitive, SpotLight, SvgFilter, Turbulence,
-  color_filter::{ColorFilter, ColorFilters, convert_color},
-  composite, convolve_matrix, displacement_map,
+  LightSource, MorphologyOperator, Primitive, SpotLight, SvgFilter, Turbulence, composite,
+  convolve_matrix, displacement_map,
   lighting::{self, Lighting},
   morphology, turbulence,
 };

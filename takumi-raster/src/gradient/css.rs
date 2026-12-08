@@ -4,14 +4,13 @@
 //! a missing (`none`) component to 0 as it parses, where Blink's `Gradient::FillSkiaStops` takes the
 //! component from the neighbouring stops.
 
-use color::HueDirection;
 use takumi_core::{
   geometry::{Point, Size},
   math::clamp_to_finite,
   paint::SpreadMethod,
   style::{
     Affine, Angle, ColorInterpolationMethod, ConicGradient, GradientStop as CssGradientStop,
-    LinearGradient, RadialGradient, ResolvedGradientItem,
+    HueDirection, LinearGradient, RadialGradient, ResolvedGradientItem,
   },
 };
 
@@ -248,10 +247,7 @@ impl CssStops {
       ResolvedGradientItem::clamp_negative_offsets(&mut stops, interpolation);
     }
 
-    let mut offsets: Vec<(f32, [f32; 4])> = stops
-      .into_iter()
-      .map(|(offset, color)| (offset, color.components))
-      .collect();
+    let mut offsets = stops.into_vec();
     let normalized = Self::normalize(&mut offsets, spread);
 
     // `Gradient::AddColorStop`.

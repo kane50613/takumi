@@ -257,7 +257,10 @@ mod tests {
   use crate::{
     Fonts,
     blend::{blend_highp_pixel, composite_premultiplied_over},
-    gradient::{GradientShape, GradientStop, Interpolation},
+    gradient::{
+      GradientShape, GradientStop,
+      tests::{BLUE, LIME, RED, row, stop, svg_gradient},
+    },
     pixmap::Pixmap,
     style::{FromCssStr, SizingContext},
     viewport::Viewport,
@@ -303,37 +306,19 @@ mod tests {
     pixels
   }
 
-  /// Every pixel of a `size` box of `gradient`, shaded directly.
-  fn shaded(gradient: &Gradient, size: Size<u32>) -> Vec<[u8; 4]> {
-    let mut pixels = vec![[0; 4]; (size.width * size.height) as usize];
+  /// Every pixel of a `size` box of the SVG gradient of `shape` through `stops` under `transform`,
+  /// shaded directly.
+  fn shaded(
+    shape: GradientShape,
+    stops: &[GradientStop],
+    transform: Affine,
+    size: Size<u32>,
+  ) -> Vec<[u8; 4]> {
+    let gradient = svg_gradient(shape, stops, SpreadMethod::Pad, transform).unwrap();
 
-    for (y, row) in pixels.chunks_exact_mut(size.width as usize).enumerate() {
-      gradient.shade_row(0, y as i32, row);
-    }
-    pixels
-  }
-
-  fn stops(stops: &[(f32, [f32; 4])]) -> Vec<GradientStop> {
-    stops
-      .iter()
-      .map(|&(position, color)| GradientStop { position, color })
+    (0..size.height as i32)
+      .flat_map(|y| row(&gradient, y, size.width as usize))
       .collect()
-  }
-
-  const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
-  const LIME: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
-  const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
-
-  fn skia(shape: GradientShape, stops: &[GradientStop], transform: Affine) -> Gradient {
-    Gradient::new(
-      shape,
-      stops,
-      SpreadMethod::Pad,
-      Interpolation::UNPREMULTIPLIED_SRGB,
-      transform,
-      false,
-    )
-    .unwrap()
   }
 
   /// Both offsets overflow when they normalize, which left NaN stops before `AddColorStop`'s clamp.
@@ -358,14 +343,12 @@ mod tests {
     let end_x = intercept / (slope - perpendicular);
     let end_y = perpendicular * end_x + intercept;
     let expected = shaded(
-      &skia(
-        GradientShape::Linear {
-          start: Point::new(18.5 - end_x, 11.5 + end_y),
-          end: Point::new(18.5 + end_x, 11.5 - end_y),
-        },
-        &stops(&[(0.0, RED), (1.0, BLUE)]),
-        Affine::IDENTITY,
-      ),
+      GradientShape::Linear {
+        start: Point::new(18.5 - end_x, 11.5 + end_y),
+        end: Point::new(18.5 + end_x, 11.5 - end_y),
+      },
+      &[stop(0.0, RED), stop(1.0, BLUE)],
+      Affine::IDENTITY,
       size,
     );
 
@@ -383,16 +366,14 @@ mod tests {
       false,
     ));
     let expected = shaded(
-      &skia(
-        GradientShape::Conical {
-          start: Point::new(20.5, 14.5),
-          start_radius: 0.0,
-          end: Point::new(20.5, 14.5),
-          end_radius: 20.5f32.hypot(14.5),
-        },
-        &stops(&[(0.0, RED), (0.3, LIME), (1.0, BLUE)]),
-        Affine::IDENTITY,
-      ),
+      GradientShape::Conical {
+        start: Point::new(20.5, 14.5),
+        start_radius: 0.0,
+        end: Point::new(20.5, 14.5),
+        end_radius: 20.5f32.hypot(14.5),
+      },
+      &[stop(0.0, RED), stop(0.3, LIME), stop(1.0, BLUE)],
+      Affine::IDENTITY,
       size,
     );
 
@@ -423,15 +404,13 @@ mod tests {
     ));
     let center = Point::new(16.0, 16.0);
     let expected = shaded(
-      &skia(
-        GradientShape::Sweep {
-          center,
-          start_angle: 0.0,
-          end_angle: 360.0,
-        },
-        &stops(&[(0.0, RED), (0.5, LIME), (1.0, BLUE)]),
-        Affine::IDENTITY,
-      ),
+      GradientShape::Sweep {
+        center,
+        start_angle: 0.0,
+        end_angle: 360.0,
+      },
+      &[stop(0.0, RED), stop(0.5, LIME), stop(1.0, BLUE)],
+      Affine::IDENTITY,
       size,
     );
     let at = |x: usize, y: usize| css[y * 32 + x];
@@ -486,18 +465,14 @@ mod tests {
       false,
     ));
     let expected = shaded(
-      &skia(
-        GradientShape::Conical {
-          start: Point::new(20.0, 10.0),
-          start_radius: 0.0,
-          end: Point::new(20.0, 10.0),
-          end_radius: 20.0,
-        },
-        &stops(&[(0.0, RED), (1.0, BLUE)]),
-        Affine::translation(20.0, 10.0)
-          * Affine::scale(1.0, 0.5)
-          * Affine::translation(-20.0, -10.0),
-      ),
+      GradientShape::Conical {
+        start: Point::new(20.0, 10.0),
+        start_radius: 0.0,
+        end: Point::new(20.0, 10.0),
+        end_radius: 20.0,
+      },
+      &[stop(0.0, RED), stop(1.0, BLUE)],
+      Affine::translation(20.0, 10.0) * Affine::scale(1.0, 0.5) * Affine::translation(-20.0, -10.0),
       size,
     );
 
