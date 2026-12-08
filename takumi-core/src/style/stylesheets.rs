@@ -3473,7 +3473,10 @@ impl StyleDeclarationBlock {
   pub fn parse_loosy(input: &str) -> Self {
     let origin = DeclarationOrigin::StyleAttribute;
     let mut parser = Parser::new(input);
-    let mut declaration_parser = StyleDeclarationParser { origin };
+    let mut declaration_parser = StyleDeclarationParser {
+      origin,
+      takes_important: true,
+    };
     let mut block = Self::default();
 
     for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
@@ -3498,6 +3501,7 @@ impl FromStr for StyleDeclarationBlock {
     let mut parser = Parser::new(input);
     let mut declaration_parser = StyleDeclarationParser {
       origin: DeclarationOrigin::StyleAttribute,
+      takes_important: true,
     };
     let mut block = Self::default();
 
