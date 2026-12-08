@@ -63,19 +63,23 @@ fn segments_cut_short(bytes: &[u8]) -> bool {
     };
 
     match marker {
-      // Start of scan: entropy-coded data follows, which the decoder's own errors cover.
-      0xDA => return false,
+      // Start of scan, whose entropy-coded data the decoder's own errors cover, or end of image.
+      0xDA | 0xD9 => return false,
       0x01 | 0xD0..=0xD7 => position += 2,
       _ => {
-        let Some(length) = bytes.get(position + 2..position + 4) else {
+        let Some(&[high, low]) = bytes.get(position + 2..position + 4) else {
           return true;
         };
-        let end = position + 2 + usize::from(u16::from_be_bytes([length[0], length[1]]));
+        let length = usize::from(u16::from_be_bytes([high, low]));
 
-        if end > bytes.len() {
+        // A length counts its own two bytes, so a shorter one is broken, not cut short.
+        if length < 2 {
+          return false;
+        }
+        if position + 2 + length > bytes.len() {
           return true;
         }
-        position = end;
+        position += 2 + length;
       }
     }
   }
@@ -133,6 +137,14 @@ mod tests {
         "cut at {end}"
       );
     }
+  }
+
+  #[test]
+  fn end_of_image_and_short_lengths_are_not_cut_short() {
+    assert!(!segments_cut_short(&[0xFF, 0xD8, 0xFF, 0xD9]));
+    assert!(!segments_cut_short(&[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01]));
+    assert!(!segments_cut_short(&[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x00]));
+    assert!(segments_cut_short(&[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x10]));
   }
 
   #[test]
