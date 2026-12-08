@@ -561,7 +561,7 @@ impl Run<'_> {
       Kind::DisplacementMap(fe) => self.displacement_map(fe, next()?, next()?, space, window),
       Kind::Turbulence(fe) => self.turbulence(fe, primitive.subregion, window, space),
       Kind::DiffuseLighting(fe) => self.lighting(
-        |light, color, depth| lighting::diffuse_lighting(fe, light, color, depth),
+        &|light, color, depth| lighting::diffuse_lighting(fe, light, color, depth),
         fe.light_source,
         fe.lighting_color,
         next()?,
@@ -569,7 +569,7 @@ impl Run<'_> {
         subregion,
       ),
       Kind::SpecularLighting(fe) => self.lighting(
-        |light, color, depth| lighting::specular_lighting(fe, light, color, depth),
+        &|light, color, depth| lighting::specular_lighting(fe, light, color, depth),
         fe.light_source,
         fe.lighting_color,
         next()?,
@@ -827,7 +827,7 @@ impl Run<'_> {
   /// window's edge where the input ends there, and one pixel past the window elsewhere.
   fn lighting(
     &self,
-    lighting: impl FnOnce(LightSource, Color, f32) -> Lighting,
+    lighting: &dyn Fn(LightSource, Color, f32) -> Lighting,
     light: LightSource,
     lighting_color: Color,
     input: Image,
