@@ -1,13 +1,12 @@
 //! The path a `textPath` sets characters along, after Blink's `PathPositionMapper`.
 
-use crate::{geometry::PathCommand, path::Path};
+use crate::{geometry::PathCommand, path::PathMeasure};
 
 /// The outline of the shape a `textPath` names, with the transform of the shape applied.
 pub(in crate::svg::layout) struct TextPathShape {
   pub(super) commands: Vec<PathCommand>,
-  /// The commands as a path, none where they draw nothing.
-  path: Option<Path>,
-  length: f32,
+  /// The commands measured once, none where they draw nothing.
+  measure: Option<PathMeasure>,
 }
 
 /// A point of a `textPath` a character sits on, and the direction of the path there in degrees.
@@ -20,29 +19,26 @@ pub(super) struct PathNormal {
 impl TextPathShape {
   /// The path the commands make, measured as Blink's `Path::length` measures it.
   pub(super) fn new(commands: Vec<PathCommand>) -> Self {
-    let path = PathCommand::build_path(&commands);
-    let length = path.as_ref().map_or(0.0, Path::length);
+    let measure = PathCommand::build_path(&commands).map(|path| PathMeasure::new(&path));
 
-    Self {
-      commands,
-      path,
-      length,
-    }
+    Self { commands, measure }
   }
 
   /// How long the path is.
   pub(super) fn length(&self) -> f32 {
-    self.length
+    self.measure.as_ref().map_or(0.0, PathMeasure::length)
   }
 
   /// Blink's `PathPositionMapper::PointAndNormalAtLength`: the point and direction of the path at
   /// `offset` along it, none beyond its ends.
   pub(super) fn normal_at(&self, offset: f32) -> Option<PathNormal> {
-    if !(0.0..=self.length).contains(&offset) {
+    let measure = self.measure.as_ref()?;
+
+    if !(0.0..=measure.length()).contains(&offset) {
       return None;
     }
 
-    let (point, angle) = self.path.as_ref()?.point_and_tangent_at_length(offset);
+    let (point, angle) = measure.point_and_tangent_at_length(offset);
 
     Some(PathNormal {
       x: point.x,

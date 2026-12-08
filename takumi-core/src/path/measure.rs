@@ -19,39 +19,57 @@ const CHEAP_DIST_LIMIT: f32 = 0.5;
 /// `kMaxRecursionDepth`.
 const MAX_RECURSION_DEPTH: u32 = 8;
 
-impl Path {
-  /// Blink's `Path::length`: the lengths of the contours summed.
-  pub(crate) fn length(&self) -> f32 {
-    let mut contours = ContourMeasures::new(self, 1.0);
+/// Skia's `SkPathMeasure`: a path's contours measured once, so it can be sampled many times.
+pub(crate) struct PathMeasure {
+  contours: Vec<ContourMeasure>,
+  /// How far along the path each contour ends.
+  ends: Vec<f32>,
+  start: Point<f32>,
+}
+
+impl PathMeasure {
+  /// `path` measured contour by contour.
+  pub(crate) fn new(path: &Path) -> Self {
+    let mut measures = ContourMeasures::new(path, 1.0);
+    let mut contours = Vec::new();
+    let mut ends = Vec::new();
     let mut length = 0.0;
 
-    while let Some(contour) = contours.next() {
+    while let Some(contour) = measures.next() {
       length += contour.length;
+      ends.push(length);
+      contours.push(contour);
     }
 
-    length
+    Self {
+      contours,
+      ends,
+      start: path.points().first().copied().unwrap_or_default(),
+    }
+  }
+
+  /// Blink's `Path::length`: the lengths of the contours summed.
+  pub(crate) fn length(&self) -> f32 {
+    self.ends.last().copied().unwrap_or(0.0)
   }
 
   /// Blink's `Path::PointAndNormalAtLength`: the point `distance` along the path and the direction
   /// there in degrees, or the first point and no angle where no contour reaches it.
   pub(crate) fn point_and_tangent_at_length(&self, distance: f32) -> (Point<f32>, f32) {
     let distance = if distance.is_finite() { distance } else { 0.0 };
-    let mut contours = ContourMeasures::new(self, 1.0);
-    let mut start = 0.0;
+    let first = self.ends.partition_point(|&end| end < distance);
 
-    while let Some(contour) = contours.next() {
-      let end = start + contour.length;
+    for (index, contour) in self.contours.iter().enumerate().skip(first) {
+      let start = index
+        .checked_sub(1)
+        .map_or(0.0, |previous| self.ends[previous]);
 
-      if distance <= end
-        && let Some((point, tangent)) = contour.position_and_tangent(distance - start)
-      {
+      if let Some((point, tangent)) = contour.position_and_tangent(distance - start) {
         return (point, tangent.y.atan2(tangent.x).to_degrees());
       }
-
-      start = end;
     }
 
-    (self.points().first().copied().unwrap_or_default(), 0.0)
+    (self.start, 0.0)
   }
 }
 
