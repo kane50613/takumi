@@ -597,8 +597,7 @@ impl From<VP8StatusCode> for DecodeFailure {
   }
 }
 
-/// `failure` for `bytes`, read as truncated when it is only malformed and the file is shorter
-/// than its RIFF header declares: a decoder that runs out of a cut-short file reports it as broken.
+/// `failure` for `bytes`, read as truncated when the file is shorter than its RIFF header declares.
 #[cfg(feature = "webp")]
 fn classify(bytes: &[u8], failure: DecodeFailure) -> DecodeFailure {
   let declared = bytes
@@ -606,13 +605,7 @@ fn classify(bytes: &[u8], failure: DecodeFailure) -> DecodeFailure {
     .and_then(|size| size.try_into().ok())
     .map(|size| u64::from(u32::from_le_bytes(size)) + 8);
 
-  if failure == DecodeFailure::Malformed
-    && declared.is_some_and(|declared| declared > bytes.len() as u64)
-  {
-    DecodeFailure::Truncated
-  } else {
-    failure
-  }
+  failure.or_truncated(declared.is_some_and(|declared| declared > bytes.len() as u64))
 }
 
 /// `image-webp`'s error for `bytes` as a decode error.

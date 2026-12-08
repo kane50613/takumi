@@ -130,6 +130,19 @@ pub enum DecodeFailure {
   Unsupported,
 }
 
+impl DecodeFailure {
+  /// This failure, read as truncation when it is only malformed and the data `cut_short` of what
+  /// its own length fields declare: a decoder that runs out of a cut-short file reports it as broken.
+  #[cfg_attr(not(any(feature = "jpeg", feature = "webp")), allow(dead_code))]
+  pub(super) fn or_truncated(self, cut_short: bool) -> Self {
+    if self == Self::Malformed && cut_short {
+      Self::Truncated
+    } else {
+      self
+    }
+  }
+}
+
 pub(crate) type DecodeResult<T> = Result<T, DecodeError>;
 
 /// Maximum decoded image edge length.

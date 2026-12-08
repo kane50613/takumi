@@ -29,22 +29,62 @@ fn decoder(bytes: &[u8]) -> JpegDecoder<ZCursor<&[u8]>> {
   JpegDecoder::new_with_options(ZCursor::new(bytes), options)
 }
 
+/// `zune-jpeg`'s error for `bytes` as a decode error.
 #[cfg(feature = "jpeg")]
-fn jpeg_error(error: DecodeErrors) -> DecodeError {
-  let cause = match error {
-    DecodeErrors::Unsupported(_) => DecodeFailure::Unsupported,
-    DecodeErrors::LargeDimensions(_) => DecodeFailure::TooLarge,
-    DecodeErrors::ExhaustedData | DecodeErrors::IoErrors(_) => DecodeFailure::Truncated,
-    _ => DecodeFailure::Malformed,
-  };
+fn jpeg_error(bytes: &[u8]) -> impl Fn(DecodeErrors) -> DecodeError + '_ {
+  move |error| {
+    let cause = match error {
+      DecodeErrors::Unsupported(_) => DecodeFailure::Unsupported,
+      DecodeErrors::LargeDimensions(_) => DecodeFailure::TooLarge,
+      DecodeErrors::ExhaustedData | DecodeErrors::IoErrors(_) => DecodeFailure::Truncated,
+      _ => DecodeFailure::Malformed,
+    };
 
-  DecodeError::format(DetectedImageFormat::Jpeg, cause)
+    DecodeError::format(
+      DetectedImageFormat::Jpeg,
+      cause.or_truncated(segments_cut_short(bytes)),
+    )
+  }
+}
+
+/// Whether a marker segment before the scan data runs past the end of `bytes`, which a decoder
+/// that reads the missing length as zero reports as malformed.
+#[cfg(feature = "jpeg")]
+fn segments_cut_short(bytes: &[u8]) -> bool {
+  let mut position = 2;
+
+  loop {
+    while bytes.get(position) == Some(&0xFF) && bytes.get(position + 1) == Some(&0xFF) {
+      position += 1;
+    }
+
+    let (Some(&0xFF), Some(&marker)) = (bytes.get(position), bytes.get(position + 1)) else {
+      return position + 1 >= bytes.len();
+    };
+
+    match marker {
+      // Start of scan: entropy-coded data follows, which the decoder's own errors cover.
+      0xDA => return false,
+      0x01 | 0xD0..=0xD7 => position += 2,
+      _ => {
+        let Some(length) = bytes.get(position + 2..position + 4) else {
+          return true;
+        };
+        let end = position + 2 + usize::from(u16::from_be_bytes([length[0], length[1]]));
+
+        if end > bytes.len() {
+          return true;
+        }
+        position = end;
+      }
+    }
+  }
 }
 
 #[cfg(feature = "jpeg")]
 pub(super) fn decode_jpeg(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   let mut decoder = decoder(bytes);
-  let pixels = decoder.decode().map_err(jpeg_error)?;
+  let pixels = decoder.decode().map_err(jpeg_error(bytes))?;
   let (width, height) = decoder.dimensions().ok_or(DecodeError::InvalidBuffer)?;
 
   rgba_buffer(pixels, (width as u32, height as u32))
@@ -59,7 +99,7 @@ pub(super) fn decode_jpeg(_bytes: &[u8]) -> DecodeResult<ImageBuffer> {
 pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   let mut decoder = decoder(bytes);
 
-  decoder.decode_headers().map_err(jpeg_error)?;
+  decoder.decode_headers().map_err(jpeg_error(bytes))?;
 
   let (width, height) = decoder.dimensions().ok_or(DecodeError::InvalidBuffer)?;
   let (width, height) = (width as u32, height as u32);
@@ -71,4 +111,36 @@ pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
 #[cfg(not(feature = "jpeg"))]
 pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   header_dimensions(bytes)
+}
+
+#[cfg(all(test, feature = "jpeg"))]
+mod tests {
+  use super::*;
+
+  const CHECKER: &[u8] = include_bytes!("../../../../takumi-pdf/tests/images/checker.jpg");
+
+  fn failure(bytes: &[u8]) -> Option<DecodeFailure> {
+    decode_jpeg(bytes).err().and_then(|error| error.failure())
+  }
+
+  /// A JPEG cut inside an `APP1` or `APP13` length field, which zune reads as a zero length.
+  #[test]
+  fn a_segment_cut_short_is_truncated() {
+    for end in [22, 23, 100, 101] {
+      assert_eq!(
+        failure(&CHECKER[..end]),
+        Some(DecodeFailure::Truncated),
+        "cut at {end}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_complete_but_broken_segment_stays_malformed() {
+    let mut broken = CHECKER.to_vec();
+
+    broken[22..24].copy_from_slice(&[0, 1]);
+    assert_eq!(failure(&broken), Some(DecodeFailure::Malformed));
+    assert!(!segments_cut_short(&broken));
+  }
 }
