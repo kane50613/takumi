@@ -875,25 +875,20 @@ pub fn to_data_url(mime: &str, bytes: &[u8]) -> String {
   out.push_str(mime);
   out.push_str(";base64,");
   for chunk in bytes.chunks(3) {
-    let b = [
+    let n = u32::from_be_bytes([
+      0,
       chunk[0],
       *chunk.get(1).unwrap_or(&0),
       *chunk.get(2).unwrap_or(&0),
-    ];
-    let n = u32::from_be_bytes([0, b[0], b[1], b[2]]);
-    let mut encoded = [
-      ALPHABET[(n >> 18) as usize & 63],
-      ALPHABET[(n >> 12) as usize & 63],
-      ALPHABET[(n >> 6) as usize & 63],
-      ALPHABET[n as usize & 63],
-    ];
-    if chunk.len() < 3 {
-      encoded[3] = b'=';
+    ]);
+
+    for (index, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+      out.push(if index > chunk.len() {
+        '='
+      } else {
+        char::from(ALPHABET[(n >> shift) as usize & 63])
+      });
     }
-    if chunk.len() < 2 {
-      encoded[2] = b'=';
-    }
-    out.push_str(std::str::from_utf8(&encoded).unwrap_or_default());
   }
   out
 }
