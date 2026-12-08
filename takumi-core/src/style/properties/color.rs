@@ -11,9 +11,7 @@ use cssparser::{
 };
 
 use super::{
-  ColorSpace, HueDirection,
-  color_mix::{MixColor, interpolate_colors},
-  gradient_utils::interpolate_rgba_premultiplied,
+  ColorSpace, HueDirection, color_mix::MixColor, gradient_utils::interpolate_rgba_premultiplied,
 };
 
 use crate::{
@@ -97,7 +95,7 @@ impl ColorInterpolationMethod {
       space => space,
     };
 
-    interpolate_colors(space, self.hue_direction, from, to, weight)
+    space.interpolate(self.hue_direction, from, to, weight)
   }
 }
 

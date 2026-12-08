@@ -1,9 +1,11 @@
 //! Blink's `Color`: a color in one of the CSS color spaces, converted between them through
 //! `ui/gfx/color_conversions.cc`, and `Color::InterpolateColors`, which mixes `color-mix()`, a
 //! gradient's color hints and the stops before the center of a radial gradient.
+//! Approximate: a stop color arrives as 8-bit sRGB with every channel present, so only the
+//! powerless hues a conversion finds go missing, where Blink also carries an authored `none`.
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/graphics/color.cc>
 
-use std::f32::consts::PI;
+use std::{array::from_fn, f32::consts::PI};
 
 use cssparser::match_ignore_ascii_case;
 
@@ -161,6 +163,57 @@ impl ColorSpace {
       Self::XyzD65 => (d65_to_d50()?, TransferFunction::LINEAR),
       _ => return None,
     })
+  }
+
+  /// `Color::InterpolateColors` of two stop colors: `from` mixed toward `to` by `weight` in this
+  /// space, hues turning by `hue_direction`, as `ToGradientStopSkColor4f` hands the result to Skia.
+  pub(crate) fn interpolate(
+    self,
+    hue_direction: HueDirection,
+    from: [f32; 4],
+    to: [f32; 4],
+    weight: f32,
+  ) -> [f32; 4] {
+    let (mut from, mut to) = (MixColor::legacy(from), MixColor::legacy(to));
+
+    from.convert(self);
+    to.convert(self);
+
+    // `SubstituteMissingParameters`.
+    for index in 0..3 {
+      if from.missing[index] && !to.missing[index] {
+        from.params[index] = to.params[index];
+        from.missing[index] = false;
+      } else if to.missing[index] && !from.missing[index] {
+        to.params[index] = from.params[index];
+        to.missing[index] = false;
+      }
+    }
+
+    let from_alpha = from.premultiply();
+    let to_alpha = to.premultiply();
+    let hue = self.hue_index();
+    let params: [Option<f32>; 3] = from_fn(|index| {
+      if from.missing[index] && to.missing[index] {
+        None
+      } else if hue == Some(index) {
+        Some(hue_interpolation(
+          from.params[index],
+          to.params[index],
+          weight,
+          hue_direction,
+        ))
+      } else {
+        Some(blend(from.params[index], to.params[index], weight))
+      }
+    });
+    let mut result = MixColor::from_space(self, params, blend(from_alpha, to_alpha, weight));
+
+    result.unpremultiply();
+
+    let [red, green, blue] = result.to_srgb();
+
+    [red, green, blue, result.alpha]
   }
 }
 
@@ -368,57 +421,6 @@ impl MixColor {
 
     color
   }
-}
-
-/// `Color::InterpolateColors` of two stop colors: `from` mixed toward `to` by `weight` in `space`,
-/// hues turning by `hue_direction`, as `ToGradientStopSkColor4f` hands the result to Skia.
-pub(crate) fn interpolate_colors(
-  space: ColorSpace,
-  hue_direction: HueDirection,
-  from: [f32; 4],
-  to: [f32; 4],
-  weight: f32,
-) -> [f32; 4] {
-  let (mut from, mut to) = (MixColor::legacy(from), MixColor::legacy(to));
-
-  from.convert(space);
-  to.convert(space);
-
-  // `SubstituteMissingParameters`.
-  for index in 0..3 {
-    if from.missing[index] && !to.missing[index] {
-      from.params[index] = to.params[index];
-      from.missing[index] = false;
-    } else if to.missing[index] && !from.missing[index] {
-      to.params[index] = from.params[index];
-      to.missing[index] = false;
-    }
-  }
-
-  let from_alpha = from.premultiply();
-  let to_alpha = to.premultiply();
-  let hue = space.hue_index();
-  let params: [Option<f32>; 3] = std::array::from_fn(|index| {
-    if from.missing[index] && to.missing[index] {
-      None
-    } else if hue == Some(index) {
-      Some(hue_interpolation(
-        from.params[index],
-        to.params[index],
-        weight,
-        hue_direction,
-      ))
-    } else {
-      Some(blend(from.params[index], to.params[index], weight))
-    }
-  });
-  let mut result = MixColor::from_space(space, params, blend(from_alpha, to_alpha, weight));
-
-  result.unpremultiply();
-
-  let [red, green, blue] = result.to_srgb();
-
-  [red, green, blue, result.alpha]
 }
 
 /// `blink::Blend` of floats, which weighs in doubles.
