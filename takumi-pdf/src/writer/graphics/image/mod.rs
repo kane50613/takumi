@@ -509,7 +509,7 @@ fn decode_png(data: &[u8]) -> Result<Repr, String> {
     ColorType::Rgba => ColorSpace::RGBA,
     ColorType::Grayscale => ColorSpace::Luma,
     ColorType::GrayscaleAlpha => ColorSpace::LumaA,
-    other => return Err(format!("unsupported PNG color type {other:?}")),
+    ColorType::Indexed => return Err("unsupported PNG color type Indexed".into()),
   };
 
   let (color_channel, alpha_channel, bits_per_component) = match bit_depth {

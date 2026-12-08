@@ -593,7 +593,7 @@ impl ResolvedKeyframe {
   /// `revert` back to the user-agent origin and resolves `inherit` and `unset` against the parent.
   fn apply(&mut self, keyframe: &KeyframeRule) {
     for declaration in keyframe.declarations.iter() {
-      declaration.apply_to_computed(&mut self.style);
+      declaration.clone().apply(&mut self.style, None);
       self.mask.extend(declaration.affected_longhands().iter());
     }
   }

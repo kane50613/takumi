@@ -7,7 +7,7 @@ use std::{
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
   context::RenderContext,
@@ -45,7 +45,7 @@ impl Default for ExpandedFontFamily {
 
 impl ExpandedFontFamily {
   pub(crate) fn new(tokens: Vec<FontFamilyToken>) -> Self {
-    let mut hasher = Xxh3::new();
+    let mut hasher = Xxh3Default::new();
 
     for token in &tokens {
       match token {

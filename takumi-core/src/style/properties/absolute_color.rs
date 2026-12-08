@@ -4,7 +4,7 @@
 
 use std::{array::from_fn, fmt};
 
-use color::HueDirection;
+use crate::style::HueDirection;
 
 use super::color_space::{
   ColorSpace, hsl_to_srgb, hwb_to_srgb, lab_to_lch, lab_to_xyz_d50, lch_to_lab, oklab_to_xyz_d50,
@@ -65,6 +65,16 @@ impl AbsoluteColor {
       color_space: ColorSpace::SrgbLegacy,
       params: [r as f32, g as f32, b as f32],
       alpha: a as f32 / 255.0,
+      missing: [false; 4],
+    }
+  }
+
+  /// Unpremultiplied sRGB `color` as Blink holds an 8-bit color, in the legacy sRGB space.
+  pub(crate) fn from_srgb_float([red, green, blue, alpha]: [f32; 4]) -> Self {
+    Self {
+      color_space: ColorSpace::SrgbLegacy,
+      params: srgb_to_srgb_legacy([red, green, blue]),
+      alpha,
       missing: [false; 4],
     }
   }
@@ -358,7 +368,7 @@ impl AbsoluteColor {
       | ColorSpace::DisplayP3
       | ColorSpace::DisplayP3Linear
       | ColorSpace::A98Rgb
-      | ColorSpace::ProPhotoRgb
+      | ColorSpace::ProphotoRgb
       | ColorSpace::Rec2020 => {
         self.params = xyz_d50_to_rgb(destination, self.to_xyz_d50());
       }
@@ -542,7 +552,7 @@ impl AbsoluteColor {
     }
 
     let alpha = self.alpha;
-    let hue_index = self.color_space.hue_component_index();
+    let hue_index = self.color_space.hue_index();
 
     for (index, param) in self.params.iter_mut().enumerate() {
       if hue_index != Some(index) {
@@ -560,7 +570,7 @@ impl AbsoluteColor {
       return;
     }
 
-    let hue_index = self.color_space.hue_component_index();
+    let hue_index = self.color_space.hue_index();
 
     for (index, param) in self.params.iter_mut().enumerate() {
       if hue_index != Some(index) {
@@ -585,7 +595,7 @@ impl AbsoluteColor {
 
     let from_alpha = from.premultiply();
     let to_alpha = to.premultiply();
-    let hue_index = space.hue_component_index();
+    let hue_index = space.hue_index();
     let params = from_fn(|index| {
       if from.missing[index] && to.missing[index] {
         return None;

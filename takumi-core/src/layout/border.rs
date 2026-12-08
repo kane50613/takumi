@@ -2,7 +2,7 @@ use smallvec::SmallVec;
 
 use crate::{
   context::RenderContext,
-  geometry::{LAYOUT_UNIT_EPSILON, PathBuilder, PathCommand as Command, Point, Rect, Size},
+  geometry::{PathBuilder, PathCommand as Command, Point, Rect, Size},
   layout::{
     contoured_rect::{Corner, opposite_corners_factor},
     corner_shape::{CornerContour, KAPPA, corner_contour},
@@ -214,6 +214,12 @@ impl BorderProperties {
       .filter(|side| side.is_visible() && !side.color.is_fully_transparent())
   }
 
+  /// Blink's `BoxDecorationData::ShouldPaintBorder`: a collapsed table and its cells paint no
+  /// border of their own.
+  pub(crate) fn paints(&self) -> bool {
+    !self.collapsed && self.has_visible_sides()
+  }
+
   /// True if any side is rendered with nonzero width.
   pub fn has_visible_sides(&self) -> bool {
     self.sides().iter().any(PaintedSide::is_visible)
@@ -243,20 +249,6 @@ impl BorderProperties {
     let color = colors.next()?;
 
     colors.all(|other| other == color).then_some(color)
-  }
-
-  /// True if every side has equal nonzero width and the given style.
-  pub fn is_uniform_all_sides_style(&self, style: BorderStyle) -> bool {
-    let has_uniform_width = self.width.top > 0.0
-      && (self.width.top - self.width.right).abs() <= LAYOUT_UNIT_EPSILON
-      && (self.width.top - self.width.bottom).abs() <= LAYOUT_UNIT_EPSILON
-      && (self.width.top - self.width.left).abs() <= LAYOUT_UNIT_EPSILON;
-
-    has_uniform_width
-      && self.style.top == style
-      && self.style.right == style
-      && self.style.bottom == style
-      && self.style.left == style
   }
 
   /// Appends the outer and inner ring contours for the border at the origin.
@@ -493,11 +485,8 @@ impl BorderProperties {
           BorderStyle::Hidden | BorderStyle::Dotted | BorderStyle::Dashed
         )
     });
-    let has_border = sides.iter().any(|side| {
-      side.width > 0.0 && !matches!(side.style, BorderStyle::None | BorderStyle::Hidden)
-    });
 
-    if self.collapsed || self.is_zero() || !obscures_edge || !has_border {
+    if self.is_zero() || !obscures_edge || !self.paints() {
       return None;
     }
 

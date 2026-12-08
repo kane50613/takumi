@@ -4,7 +4,6 @@ use std::{
   sync::Arc,
 };
 
-use color::{AlphaColor, DynamicColor, HueDirection, Rgba8, Srgb};
 use cssparser::{
   Parser, Token,
   color::{all_named_colors, parse_hash_color},
@@ -14,12 +13,11 @@ use cssparser::{
 use super::{
   absolute_color::AbsoluteColor,
   color_function::{RelativeColorValue, interpolation_space_from_name, parse_color_function},
-  color_space::ColorSpace,
-  gradient_utils::interpolate_rgba_premultiplied,
+  color_space::{ColorSpace, HueDirection},
 };
 
 use crate::{
-  resources::image_buffer::{demultiplied, premultiply_pixel},
+  resources::image_buffer::premultiply_pixel,
   style::{
     Animatable, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode, ParseResult, SizingContext,
     ToCss, impl_css_enum,
@@ -41,6 +39,8 @@ pub struct ColorInterpolationMethod {
   pub(crate) color_space: ColorSpace,
   /// Optional hue interpolation strategy for cylindrical color spaces.
   pub(crate) hue_direction: HueDirection,
+  /// Whether the author wrote the method, rather than a gradient defaulting to it.
+  pub(crate) specified: bool,
 }
 
 impl Default for ColorInterpolationMethod {
@@ -57,12 +57,30 @@ impl ColorInterpolationMethod {
   pub(crate) const LEGACY: Self = Self {
     color_space: ColorSpace::Srgb,
     hue_direction: HueDirection::Shorter,
+    specified: false,
   };
   /// Gradient default once any stop uses a modern color function.
   pub(crate) const MODERN: Self = Self {
     color_space: ColorSpace::Oklab,
     hue_direction: HueDirection::Shorter,
+    specified: false,
   };
+
+  /// The method Blink mixes a gradient's stop colors in, for its color hints and its stops before
+  /// the start of a radial gradient: sRGB unless the author wrote one.
+  pub(crate) fn stop_mixing(self) -> Self {
+    if self.specified { self } else { Self::LEGACY }
+  }
+
+  /// The color space colors interpolate in.
+  pub fn color_space(self) -> ColorSpace {
+    self.color_space
+  }
+
+  /// How hues interpolate in a cylindrical color space.
+  pub fn hue_direction(self) -> HueDirection {
+    self.hue_direction
+  }
 
   pub(crate) const fn gradient_default(has_modern_stop: bool) -> Self {
     if has_modern_stop {
@@ -70,6 +88,24 @@ impl ColorInterpolationMethod {
     } else {
       Self::LEGACY
     }
+  }
+
+  /// Blink's `Color::InterpolateColors`: `from` mixed toward `to` by `weight` in this space,
+  /// premultiplied, sRGB in the legacy form when the author wrote no method.
+  pub(crate) fn mix(self, from: [f32; 4], to: [f32; 4], weight: f32) -> [f32; 4] {
+    let space = match self.color_space {
+      ColorSpace::Srgb if !self.specified => ColorSpace::SrgbLegacy,
+      space => space,
+    };
+
+    AbsoluteColor::interpolate(
+      space,
+      self.hue_direction,
+      AbsoluteColor::from_srgb_float(from),
+      AbsoluteColor::from_srgb_float(to),
+      weight,
+    )
+    .to_srgb_float()
   }
 }
 
@@ -107,13 +143,14 @@ impl<'i> FromCss<'i> for ColorInterpolationMethod {
       })
       .ok();
 
-    if hue_direction.is_some() && color_space.hue_component_index().is_none() {
+    if hue_direction.is_some() && color_space.hue_index().is_none() {
       return Err(input.new_error_for_next_token());
     }
 
     Ok(Self {
       color_space,
       hue_direction: hue_direction.unwrap_or(HueDirection::Shorter),
+      specified: true,
     })
   }
 
@@ -127,7 +164,6 @@ impl ToCss for ColorInterpolationMethod {
       HueDirection::Longer => " longer hue",
       HueDirection::Increasing => " increasing hue",
       HueDirection::Decreasing => " decreasing hue",
-      _ => "",
     };
     write!(dest, "in {}{hue}", self.color_space.name())
   }
@@ -776,69 +812,19 @@ impl Color {
     Color([255, 255, 255, 255])
   }
 
-  fn to_dynamic(self) -> DynamicColor {
-    DynamicColor::from_alpha_color(AlphaColor::<Srgb>::from(Rgba8::from_u8_array(self.0)))
+  /// The colour as an `SkColor4f`, each channel divided by 255.
+  pub(crate) fn to_color4f(self) -> [f32; 4] {
+    self.0.map(|channel| f32::from(channel) / 255.0)
   }
 
-  fn from_dynamic(color: DynamicColor) -> Self {
-    Color(color.to_alpha_color::<Srgb>().to_rgba8().to_u8_array())
+  /// `color` rounded to 8 bits a channel and clamped, as `SkColor4f::toSkColor` rounds it.
+  pub(crate) fn from_color4f(color: [f32; 4]) -> Self {
+    Color(color.map(|channel| (channel * 255.0 + 0.5) as u8))
   }
 
   /// The colour with its channels premultiplied by its alpha.
   pub fn premultiplied(self) -> [u8; 4] {
     premultiply_pixel(self.0)
-  }
-
-  /// Interpolates toward `other` in sRGB with premultiplied alpha.
-  pub(crate) fn lerp_premultiplied(self, other: Color, t: f32) -> Color {
-    if t <= f32::EPSILON {
-      return self;
-    }
-
-    if t >= 1.0 - f32::EPSILON {
-      return other;
-    }
-
-    Color(demultiplied(interpolate_rgba_premultiplied(
-      self.premultiplied(),
-      other.premultiplied(),
-      t,
-    )))
-  }
-
-  /// Interpolates toward `other` as a gradient does with `interpolation`.
-  pub(crate) fn interpolate(
-    self,
-    other: Color,
-    t: f32,
-    interpolation: ColorInterpolationMethod,
-  ) -> Color {
-    if self == other {
-      return self;
-    }
-
-    if interpolation == ColorInterpolationMethod::LEGACY {
-      return self.lerp_premultiplied(other, t);
-    }
-
-    if t <= f32::EPSILON {
-      return self;
-    }
-
-    if t >= 1.0 - f32::EPSILON {
-      return other;
-    }
-
-    Color::from_dynamic(
-      self
-        .to_dynamic()
-        .interpolate(
-          other.to_dynamic(),
-          interpolation.color_space.gradient_interpolation_space(),
-          interpolation.hue_direction,
-        )
-        .eval(t),
-    )
   }
 
   /// Apply opacity to alpha channel
@@ -1486,6 +1472,64 @@ mod tests {
     }
   }
 
+  #[test]
+  fn animating_a_colour_interpolates_in_srgb() {
+    let mut result = ColorInput::default();
+
+    result.interpolate(
+      &ColorInput::Value(Color([0, 0, 255, 255]).into()),
+      &ColorInput::Value(Color([255, 255, 0, 255]).into()),
+      0.5,
+      &sizing(),
+      AbsoluteColor::BLACK,
+    );
+
+    // sRGB, as Chromium interpolates a legacy colour.
+    let ColorInput::Value(color) = result else {
+      panic!("{result:?} is not a value");
+    };
+
+    assert_eq!(color.to_rgba8(), Color([128, 128, 128, 255]));
+  }
+
+  #[test]
+  fn legacy_syntax_follows_blink() {
+    assert!(computed("rgb(100%, 0, 0)").is_none());
+    assert!(computed("hsl(120, 50, 50)").is_none());
+    assert!(computed("rgba(255, 0, 0, none)").is_none());
+    assert_eq!(painted("rgb(100%, 0%, 0%)"), Some(Color([255, 0, 0, 255])));
+    assert_eq!(painted("hsl(120 50 50)"), painted("hsl(120, 50%, 50%)"));
+  }
+
+  #[test]
+  fn prophoto_rgb_takes_chromiums_curve_near_black() {
+    assert_eq!(
+      painted("color(prophoto-rgb 0.02 0.02 0.02)"),
+      Some(Color([3, 3, 3, 255]))
+    );
+  }
+
+  #[test]
+  fn specified_colours_serialize_as_written() {
+    for css in [
+      "currentcolor",
+      "light-dark(rgb(255, 0, 0), currentcolor)",
+      "color-mix(in srgb, currentcolor 25%, rgb(255, 255, 255) 75%)",
+      "color-mix(in lch longer hue, rgb(255, 0, 0) 60%, rgb(0, 0, 255) 40%)",
+      "rgb(from currentcolor b g r / alpha)",
+      "oklch(from rgb(255, 0, 0) l c none / 0.5)",
+      "color-mix(in srgb, rgb(255, 255, 255) 70%, rgb(0, 0, 0) 30%)",
+    ] {
+      let Ok(color) = ColorInput::from_css_str(css) else {
+        panic!("{css} did not parse");
+      };
+      let serialized = color.to_css_string();
+
+      assert_eq!(serialized, css);
+      assert_eq!(ColorInput::from_css_str(&serialized), Ok(color), "{css}");
+    }
+  }
+
   /// `css` parsed and computed in `color_scheme`, then resolved against `current_color` and
   /// painted.
   fn used(css: &str, color_scheme: ColorScheme, current_color: Color) -> Option<Color> {
@@ -1729,7 +1773,7 @@ mod tests {
         "color-mix(in srgb, currentcolor 25%, rgb(255, 255, 255) 75%)",
       ),
       (
-        "color-mix(in lch longer hue, rgb(255, 0, 0), rgb(0, 0, 255) 40%)",
+        "color-mix(in lch longer hue, rgb(255, 0, 0) 60%, rgb(0, 0, 255) 40%)",
         "color-mix(in lch longer hue, rgb(255, 0, 0) 60%, rgb(0, 0, 255) 40%)",
       ),
       (
@@ -1757,7 +1801,7 @@ mod tests {
         "color(from currentcolor xyz-d65 x 0.5 z)",
       ),
       (
-        "color-mix(in srgb, rgb(255, 255, 255), rgb(0, 0, 0) 30%)",
+        "color-mix(in srgb, rgb(255, 255, 255) 70%, rgb(0, 0, 0) 30%)",
         "color-mix(in srgb, rgb(255, 255, 255) 70%, rgb(0, 0, 0) 30%)",
       ),
       (
