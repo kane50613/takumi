@@ -12,11 +12,12 @@ log.workspace = true
 
 [dependencies.serde_json]
 workspace = true
+optional = true
 
 [dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["woff2", "font-face"]
+features = ["woff2", "woff", "font-face"]
 
 [dependencies.takumi-raster]
 path = "../takumi-raster"
@@ -57,8 +58,13 @@ wasm = [
   "dep:dlmalloc",
   "dep:wasm-bindgen",
 ]
+# Reading a node tree from JSON text with `serde_json`, which a wasm binding leaves to `JSON.parse`.
+json = ["dep:serde_json"]
 # Options for the bindings that render images.
 raster = ["dep:takumi-raster", "dep:takumi-svg"]
+
+[dev-dependencies.serde_json]
+workspace = true
 
 [dev-dependencies.wuff]
 workspace = true

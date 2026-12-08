@@ -8,7 +8,10 @@ use super::{
 };
 #[cfg(test)]
 use crate::resources::font::Fonts;
-use crate::resources::font::PrimaryFontMetrics;
+use crate::{
+  resources::font::PrimaryFontMetrics,
+  style::{SizingContext, TabSize},
+};
 
 /// A font as shaping takes it.
 pub(crate) struct Font {
@@ -45,12 +48,13 @@ impl Font {
   }
 
   /// Blink's `TabWidth` of a tab at `position`, written from css-text-3 §4.2, as Blink's
-  /// `Font::TabWidth` is LGPL: the distance to the next tab stop, `tab_size` space advances
-  /// apart, skipping a stop closer than half a space. <https://drafts.csswg.org/css-text-3/#tab-size-property>
+  /// `Font::TabWidth` is LGPL: the distance to the next tab stop, `tab_size` apart, skipping a
+  /// stop closer than half a space. <https://drafts.csswg.org/css-text-3/#tab-size-property>
   pub(crate) fn tab_width(
     &self,
     font_data: Option<&SimpleFontData>,
-    tab_size: f32,
+    tab_size: &TabSize,
+    sizing: &SizingContext,
     position: Option<f32>,
   ) -> f32 {
     let letter_spacing = self.description.letter_spacing;
@@ -58,7 +62,10 @@ impl Font {
       return letter_spacing;
     };
     let space_width = font_data.space_width();
-    let base_tab_width = tab_size * (space_width + letter_spacing + self.description.word_spacing);
+    let base_tab_width = tab_size.to_px(
+      sizing,
+      space_width + letter_spacing + self.description.word_spacing,
+    );
 
     if base_tab_width == 0.0 {
       return letter_spacing;

@@ -153,14 +153,18 @@ impl Lighting {
       let (above, middle, below) = (&rows[slot(-1)], &rows[slot(0)], &rows[slot(1)]);
 
       // `$normal_filter`: the Sobel kernel's right column less its left, and bottom row less its top.
+      let column_sum = |x: usize| 0.25 * above[x] + 0.5 * middle[x] + 0.25 * below[x];
+      let (mut left, mut center) = (column_sum(0), column_sum(1));
+
       for (column, normal) in normals.iter_mut().enumerate() {
-        let column_sum = |x: usize| 0.25 * above[x] + 0.5 * middle[x] + 0.25 * below[x];
+        let right = column_sum(column + 2);
         let row_sum =
           |row: &[f32]| 0.25 * row[column] + 0.5 * row[column + 1] + 0.25 * row[column + 2];
-        let nx = column_sum(column + 2) - column_sum(column);
+        let nx = right - left;
         let ny = row_sum(below) - row_sum(above);
 
         *normal = normalize([-self.depth * nx, -self.depth * ny, 1.0]);
+        (left, center) = (center, right);
       }
 
       // `$surface_to_light` and `$spotlight_scale`.

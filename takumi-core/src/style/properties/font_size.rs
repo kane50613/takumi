@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, Color, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  impl_css_enum, unexpected_token,
+  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
+  SizingContext, ToCss, impl_css_enum, unexpected_token,
 };
 
 /// Absolute `font-size` keywords.
@@ -80,7 +80,7 @@ impl_css_enum!(
 const RELATIVE_SIZE_RATIO: f32 = 1.2;
 
 /// A `font-size` value: a keyword, a relative keyword, or an explicit length.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum FontSize {
   /// A CSS absolute-size keyword such as `medium`.
@@ -95,7 +95,7 @@ pub enum FontSize {
 
 impl FontSize {
   /// Resolves to pixels against the inherited font size, a negative calculation clamped to zero.
-  pub fn to_px(self, sizing: &SizingContext, inherited_font_size: f32) -> f32 {
+  pub fn to_px(&self, sizing: &SizingContext, inherited_font_size: f32) -> f32 {
     match self {
       Self::Keyword(keyword) => keyword
         .to_length(sizing.viewport.font_size)
@@ -107,18 +107,13 @@ impl FontSize {
   }
 
   /// The length this size animates as; `larger`/`smaller` scale `1em`.
-  fn to_length(self, sizing: &SizingContext) -> Length {
+  fn to_length(&self, sizing: &SizingContext) -> Length {
     match self {
       Self::Keyword(keyword) => keyword.to_length(sizing.viewport.font_size),
-      Self::Length(length) => length,
+      Self::Length(length) => length.clone(),
       Self::Larger => Length::Em(RELATIVE_SIZE_RATIO),
       Self::Smaller => Length::Em(1.0 / RELATIVE_SIZE_RATIO),
     }
-  }
-
-  /// Whether the size is authored as a negative length, which `font-size` rejects.
-  pub(crate) fn is_negative(self) -> bool {
-    matches!(self, Self::Length(length) if length.is_negative())
   }
 
   fn parse_relative<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self> {
@@ -131,6 +126,21 @@ impl FontSize {
         _ => Err(unexpected_token!(token)),
       },
       _ => Err(unexpected_token!(token)),
+    }
+  }
+}
+
+impl NonNegative for FontSize {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Length(length) => length.non_negative().map(Self::Length),
+      value => Some(value),
+    }
+  }
+
+  fn clamp_interpolated(&mut self) {
+    if let Self::Length(length) = self {
+      length.clamp_interpolated();
     }
   }
 }
@@ -192,7 +202,7 @@ impl Animatable for FontSize {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = Self::Length(Length::interpolated(
       &from.to_length(sizing),

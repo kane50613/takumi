@@ -6,6 +6,7 @@ use std::{ops::Range, slice::Iter};
 use crate::{
   int_rect::IntRect,
   matrix::{map_rect, resolution_scale},
+  mipmap::DecodedImage,
   pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
   style::FillRule,
 };
@@ -17,10 +18,12 @@ use takumi_core::{
 use super::filter::apply as apply_filter;
 use crate::{
   MASK_RUN,
-  blend::{blend_premultiplied_pixel, scale_premultiplied_pixel},
+  blend::scale_premultiplied_pixel,
+  canvas::{HighpBlend, MaskView, RowBlend, composite_layer},
   coverage,
-  gradient::{Gradient, GradientShape, GradientStop},
-  shader::{ImageFilter, ImageShader, Shader},
+  gradient::{Gradient, GradientShape, GradientStop, Interpolation},
+  sampler::{ImageFilter, ImageShader},
+  shader::{ShadedPixel, Shader},
 };
 use takumi_core::{
   geometry::PathCommand,
@@ -30,7 +33,7 @@ use takumi_core::{
       SvgFill, SvgFilters, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgRasterizer,
       SvgStrokeStyle, within_raster_pixel_budget,
     },
-    image_buffer::{ImageBuffer, composite_premultiplied_over_row, premultiply_pixel},
+    image_buffer::{ImageBuffer, premultiply_pixel},
   },
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm, math::mul_div_255},
 };
@@ -221,25 +224,18 @@ impl<'a, 'b> Target<'a, 'b> {
       }
     }
 
-    let opacity = composite.opacity.unwrap_or(1.0);
-
-    match composite.blend {
-      None | Some(BlendMode::Normal) => draw_over(
-        self.pixmap,
-        layer.as_ref(),
-        (bounds.left, bounds.top),
-        opacity,
-        self.clip.as_ref(),
-      ),
-      Some(mode) => draw_blended(
-        self.pixmap,
-        layer.as_ref(),
-        (bounds.left, bounds.top),
-        opacity,
-        self.clip.as_ref(),
-        mode,
-      ),
-    }
+    composite_layer(
+      self.pixmap,
+      &mut layer,
+      Point::new(bounds.left, bounds.top),
+      composite.blend.unwrap_or_default(),
+      composite.opacity.unwrap_or(1.0),
+      self.clip.as_ref().map(|mask| MaskView {
+        mask,
+        origin: Point::default(),
+        canvas_origin: Point::default(),
+      }),
+    );
   }
 
   /// Draws a clipped scope against a copied backdrop, then replaces that clipped region.
@@ -438,11 +434,29 @@ impl<'a, 'b> Target<'a, 'b> {
   /// Composites `shader` over the target where `coverage`, a mask over `bounds`, covers it, through
   /// the target's clip.
   fn blit(&mut self, coverage: &[u8], bounds: IntRect, shader: &Shader) {
+    if shader.draws_in_highp(BlendMode::Normal) {
+      let blend = HighpBlend {
+        mode: BlendMode::Normal,
+        dithered: shader.dithers(),
+      };
+
+      self.blit_rows(coverage, bounds, shader, blend);
+    } else {
+      self.blit_rows(coverage, bounds, shader, BlendMode::Normal);
+    }
+  }
+
+  /// [`Self::blit`] with the shader's rows of `B::Pixel` blended as `blend` has them.
+  fn blit_rows<B: RowBlend>(&mut self, coverage: &[u8], bounds: IntRect, shader: &Shader, blend: B)
+  where
+    B::Pixel: ShadedPixel,
+  {
     let canvas_width = self.pixmap.width() as usize;
     let span = bounds.width() as usize;
     let clip = self.clip.as_ref().map(Mask::data);
     let pixels = self.pixmap.pixels_mut();
-    let mut row = vec![[0; 4]; span];
+    let mut row = vec![B::Pixel::default(); span];
+    let mut clipped = vec![0; span];
 
     for (index, y) in (bounds.top..bounds.bottom).enumerate() {
       let start = y as usize * canvas_width + bounds.left as usize;
@@ -452,25 +466,24 @@ impl<'a, 'b> Target<'a, 'b> {
       for covered in covered_spans(alphas) {
         let row = &mut row[covered.clone()];
         let dst = &mut pixels[start + covered.start..start + covered.end];
-
-        shader.shade_row(bounds.left + covered.start as i32, y, row);
-        match clip {
+        let alphas = match clip {
           Some(clip) => {
-            for ((pixel, &alpha), &clip) in row
+            let clipped = &mut clipped[covered.clone()];
+
+            for ((clipped, &alpha), &clip) in clipped
               .iter_mut()
               .zip(&alphas[covered.clone()])
               .zip(&clip[start + covered.start..start + covered.end])
             {
-              *pixel = scale_premultiplied_pixel(*pixel, mul_div_255(alpha, clip));
+              *clipped = mul_div_255(alpha, clip);
             }
+            &*clipped
           }
-          None => {
-            for (pixel, &alpha) in row.iter_mut().zip(&alphas[covered.clone()]) {
-              *pixel = scale_premultiplied_pixel(*pixel, alpha);
-            }
-          }
-        }
-        composite_premultiplied_over_row(dst, row);
+          None => &alphas[covered.clone()],
+        };
+
+        B::Pixel::shade_row(shader, bounds.left + covered.start as i32, y, row);
+        blend.blend_row_masked(dst, row, alphas);
       }
     }
   }
@@ -488,17 +501,27 @@ impl<'a, 'b> Target<'a, 'b> {
     let Some(rect) = Rect::from_xywh(0.0, 0.0, width, height) else {
       return;
     };
-    let image_to_device = self.transform
-      * Affine::scale(
-        width / buffer.width() as f32,
-        height / buffer.height() as f32,
-      );
-    let Ok(source) = PixmapRef::try_from(&buffer) else {
+    let Ok(image) = PixmapRef::try_from(&buffer) else {
+      return;
+    };
+    let transform = self.transform;
+    let to_device = |pixmap: PixmapRef<'_>| {
+      transform
+        * Affine::scale(
+          width / pixmap.width() as f32,
+          height / pixmap.height() as f32,
+        )
+    };
+    // Blink paints an SVG `<image>` through `GraphicsContext::DrawImage`, which cc decodes as it
+    // decodes an HTML image.
+    let decoded = DecodedImage::new(image, image.bounds(), to_device(image), rendering);
+    let Some(source) = decoded.pixmap(image) else {
       return;
     };
     let Some(image) = ImageShader::new(
       source,
-      image_to_device,
+      to_device(source),
+      rect.transformed(transform),
       SpreadMethod::Pad,
       if rendering == ImageScalingAlgorithm::Pixelated {
         ImageFilter::Nearest
@@ -531,7 +554,9 @@ fn shader_of<'t>(
     shape,
     &gradient_stops(gradient, opacity),
     gradient.spread,
+    Interpolation::UNPREMULTIPLIED_SRGB,
     transform * gradient.transform,
+    false,
   ) {
     Ok(gradient) => Some(Shader::Gradient(gradient)),
     Err(color) => color.map(Shader::Solid),
@@ -599,6 +624,7 @@ fn shader_of<'t>(
       ImageShader::new(
         tile.as_ref(),
         tile_to_device,
+        None,
         SpreadMethod::Repeat,
         ImageFilter::Linear,
         opacity,
@@ -639,98 +665,6 @@ impl SvgRasterizer for SvgPixmapRasterizer {
 pub(crate) fn draw(ops: &[SvgOp], transform: Affine, pixmap: &mut PixmapMut) {
   if let Some(mut target) = Target::root(pixmap, transform) {
     target.run(&mut ops.iter());
-  }
-}
-
-/// Draws `source` over `target` with its top left at `(x, y)`, at `opacity` and inside `clip` when
-/// there is one, in integers.
-pub(crate) fn draw_over(
-  target: &mut PixmapMut,
-  source: PixmapRef,
-  (x, y): (i32, i32),
-  opacity: f32,
-  clip: Option<&Mask>,
-) {
-  let target_width = target.width() as i32;
-  let target_height = target.height() as i32;
-  let source_width = source.width() as i32;
-  let left = x.max(0);
-  let right = (x + source_width).min(target_width);
-  let top = y.max(0);
-  let bottom = (y + source.height() as i32).min(target_height);
-  let alpha = to_u8(opacity);
-
-  if left >= right || top >= bottom || alpha == 0 {
-    return;
-  }
-
-  let span = (right - left) as usize;
-  let target_pixels = target.pixels_mut();
-  let source_pixels = source.pixels();
-  let mut covered = Vec::new();
-
-  for row in top..bottom {
-    let target_start = (row * target_width + left) as usize;
-    let source_row = &source_pixels[((row - y) * source_width + left - x) as usize..][..span];
-    let source_row = match (clip, alpha) {
-      (None, u8::MAX) => source_row,
-      (None, alpha) => {
-        covered.clear();
-        covered.extend(
-          source_row
-            .iter()
-            .map(|&pixel| scale_premultiplied_pixel(pixel, alpha)),
-        );
-        &covered
-      }
-      (Some(clip), alpha) => {
-        let coverage = &clip.data()[target_start..][..span];
-
-        covered.clear();
-        covered.extend(source_row.iter().zip(coverage).map(|(&pixel, &coverage)| {
-          scale_premultiplied_pixel(pixel, mul_div_255(coverage, alpha))
-        }));
-        &covered
-      }
-    };
-
-    composite_premultiplied_over_row(&mut target_pixels[target_start..][..span], source_row);
-  }
-}
-
-/// Blends `source` into `target` under `mode` with its top left at `(x, y)`, at `opacity` and
-/// inside `clip` when there is one.
-fn draw_blended(
-  target: &mut PixmapMut,
-  source: PixmapRef,
-  (x, y): (i32, i32),
-  opacity: f32,
-  clip: Option<&Mask>,
-  mode: BlendMode,
-) {
-  let target_width = target.width() as i32;
-  let left = x.max(0);
-  let right = (x + source.width() as i32).min(target_width);
-  let top = y.max(0);
-  let bottom = (y + source.height() as i32).min(target.height() as i32);
-  let alpha = to_u8(opacity);
-  let target_pixels = target.pixels_mut();
-  let source_pixels = source.pixels();
-
-  for row in top..bottom {
-    for column in left..right {
-      let index = (row * target_width + column) as usize;
-      let mut pixel = scale_premultiplied_pixel(
-        source_pixels[((row - y) * source.width() as i32 + column - x) as usize],
-        alpha,
-      );
-
-      if let Some(clip) = clip {
-        pixel = scale_premultiplied_pixel(pixel, clip.data()[index]);
-      }
-
-      blend_premultiplied_pixel(&mut target_pixels[index], pixel, mode);
-    }
   }
 }
 
@@ -903,7 +837,7 @@ mod tests {
           .viewport(Viewport::new((800, 600)))
           .build(),
       )
-      .current_color(current_color)
+      .current_color(current_color.into())
       .build()
   }
 
@@ -1343,7 +1277,7 @@ mod tests {
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" color="currentColor"><rect width="4" height="4" fill="currentColor"/></svg>"#;
     let cache = Cache::default();
     let image = cache.decode_image(svg, ImageCacheMode::Auto)?;
-    let draw = |color| {
+    let draw = |color: Color| {
       let host = RenderContext::builder()
         .fonts(Fonts::default().snapshot())
         .sizing(
@@ -1351,7 +1285,7 @@ mod tests {
             .viewport(Viewport::new((4, 4)))
             .build(),
         )
-        .current_color(color)
+        .current_color(color.into())
         .cache(cache.clone())
         .build()
         .for_svg_element();

@@ -5,8 +5,8 @@ use cssparser::Parser;
 use crate::{
   geometry::Rect,
   style::{
-    Animatable, Color, CssExpectedMessage, FromCss, Length, MakeComputed, ParseMode, ParseResult,
-    SizingContext, ToCss,
+    AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, NonNegative,
+    ParseMode, ParseResult, SizingContext, ToCss,
   },
 };
 
@@ -22,10 +22,10 @@ pub enum Axis {
   Vertical,
 }
 
-impl<T: Copy> Sides<T> {
+impl<T> Sides<T> {
   /// Maps each side to a new value, passing its axis.
-  pub fn map_axis<R: Copy, F: Fn(T, Axis) -> R>(&self, func: F) -> Sides<R> {
-    let [top, right, bottom, left] = self.0;
+  pub fn map_axis<R, F: Fn(&T, Axis) -> R>(&self, func: F) -> Sides<R> {
+    let [top, right, bottom, left] = &self.0;
 
     Sides([
       func(top, Axis::Vertical),
@@ -95,7 +95,7 @@ impl<T: Animatable> Animatable for Sides<T> {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     for ((value, from), to) in self.0.iter_mut().zip(&from.0).zip(&to.0) {
       value.interpolate(from, to, progress, sizing, current_color);
@@ -106,12 +106,16 @@ impl<T: Animatable> Animatable for Sides<T> {
 impl Sides<Length> {
   /// Creates a new zeroable Sides.
   pub const fn zero() -> Self {
-    Self([Length::zero(); 4])
+    const ZERO: Length = Length::zero();
+
+    Self([ZERO; 4])
   }
 
   /// Creates a new autoable Sides.
   pub const fn auto() -> Self {
-    Self([Length::Auto; 4])
+    const AUTO: Length = Length::Auto;
+
+    Self([AUTO; 4])
   }
 }
 
@@ -124,6 +128,25 @@ impl<T: ToCss> ToCss for Sides<T> {
     self.0[2].to_css(dest)?;
     dest.write_str(" ")?;
     self.0[3].to_css(dest)
+  }
+}
+
+impl<T: NonNegative> NonNegative for Sides<T> {
+  fn non_negative(self) -> Option<Self> {
+    let [top, right, bottom, left] = self.0;
+
+    Some(Self([
+      top.non_negative()?,
+      right.non_negative()?,
+      bottom.non_negative()?,
+      left.non_negative()?,
+    ]))
+  }
+
+  fn clamp_interpolated(&mut self) {
+    for side in &mut self.0 {
+      side.clamp_interpolated();
+    }
   }
 }
 
@@ -149,7 +172,7 @@ mod tests {
   fn deserialize_css_single_value() {
     assert_eq!(
       Sides::<Length>::from_css_str("10px"),
-      Ok(Sides([Length::Px(10.0); 4]))
+      Ok(Sides([const { Length::Px(10.0) }; 4]))
     );
   }
 

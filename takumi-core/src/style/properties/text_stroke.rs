@@ -34,7 +34,7 @@ impl MakeComputed for TextStroke {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::style::{Color, FromCssStr};
+  use crate::style::FromCssStr;
 
   #[test]
   fn test_parse_text_stroke() {
@@ -50,7 +50,7 @@ mod tests {
         "2px red",
         TextStroke {
           width: Length::Px(2.0),
-          color: Some(ColorInput::Value(Color::from_rgb(0xff0000))),
+          color: Some(ColorInput::named("red")),
         },
       ),
       (

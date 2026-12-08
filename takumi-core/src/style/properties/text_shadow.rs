@@ -5,9 +5,9 @@ use typed_builder::TypedBuilder;
 
 use super::box_shadow::parse_offsets_blur;
 use crate::style::{
-  Animatable, Color, ColorInput, FromCss, Length, ListInterpolationStrategy, MakeComputed,
-  ParseMode, ParseResult, SizingContext, ToCss, impl_comma_list_from_css, next_is_comma,
-  tw::TailwindPropertyParser,
+  AbsoluteColor, Animatable, Color, ColorInput, FromCss, Length, ListInterpolationStrategy,
+  MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, impl_comma_list_from_css,
+  next_is_comma, tw::TailwindPropertyParser,
 };
 
 /// Represents a text shadow with all its properties.
@@ -75,7 +75,7 @@ impl<'i> FromCss<'i> for TextShadow {
       color: color.unwrap_or(ColorInput::CurrentColor),
       offset_x: lengths.0,
       offset_y: lengths.1,
-      blur_radius: lengths.2,
+      blur_radius: lengths.2.unwrap_or(Length::zero()),
     })
   }
 
@@ -111,7 +111,7 @@ impl Animatable for TextShadow {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     self.offset_x.interpolate(
       &from.offset_x,

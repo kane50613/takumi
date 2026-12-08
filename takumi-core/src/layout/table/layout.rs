@@ -302,7 +302,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let spacing = if is_collapsed {
       (LayoutUnit::ZERO, LayoutUnit::ZERO)
     } else {
-      let spacing = computed_style.inherited_data.border_spacing.0;
+      let spacing = computed_style.inherited_data.border_spacing.0.clone();
       let sizing = &render_node.context.sizing;
 
       (
@@ -831,7 +831,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
     resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
 
-    let min_length = style.min_size.height;
+    let min_length = &style.min_size.height;
     // A definite intrinsic block size makes a resolvable `min-height` resolve.
     let intrinsic_block_size = (!min_length.is_auto()
       && resolver
@@ -1697,6 +1697,7 @@ impl LayoutTree<'_> {
     self
       .layout_style(node)
       .padding
+      .as_ref()
       .map(|padding| padding.resolve_or_zero(basis).max(LayoutUnit::ZERO))
       .into()
   }
@@ -1705,6 +1706,7 @@ impl LayoutTree<'_> {
     self
       .layout_style(node)
       .margin
+      .as_ref()
       .map(|margin| margin.resolve_or_zero(basis))
       .into()
   }

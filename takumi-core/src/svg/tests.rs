@@ -30,7 +30,7 @@ fn ops(body: &str) -> Vec<SvgOp> {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(BLACK),
+            current_color: Some(BLACK.into()),
             fonts: None,
             cache: None,
           },
@@ -107,7 +107,7 @@ fn the_host_color_is_what_current_color_is() {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(color),
+            current_color: Some(color.into()),
             fonts: None,
             cache: None,
           },
@@ -130,7 +130,7 @@ fn a_colour_function_of_current_color_reads_the_host_color() {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(Color([10, 20, 30, 255])),
+            current_color: Some(Color([10, 20, 30, 255]).into()),
             fonts: None,
             cache: None,
           },
@@ -373,7 +373,7 @@ fn only_the_presentation_attributes_blink_maps_are_styled() {
   )
   .ok()
   .and_then(|document| document.ops(SvgHost::Image {
-      current_color: Some(BLACK),
+      current_color: Some(BLACK.into()),
       fonts: None,
       cache: None,
     }, document.declared_size()).map(|(ops, _)| ops))
@@ -392,7 +392,7 @@ fn a_root_background_of_current_color_paints() {
     document
       .ops(
         SvgHost::Image {
-          current_color: Some(BLACK),
+          current_color: Some(BLACK.into()),
           fonts: None,
           cache: None,
         },
@@ -554,7 +554,7 @@ fn text_ops(body: &str) -> Vec<SvgOp> {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(BLACK),
+            current_color: Some(BLACK.into()),
             fonts: Some(&geist()),
             cache: None,
           },
@@ -602,7 +602,7 @@ fn text_draws_nothing_without_a_font() {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(BLACK),
+            current_color: Some(BLACK.into()),
             fonts: None,
             cache: None,
           },
@@ -848,7 +848,7 @@ fn bitmap_glyphs_stop_at_the_image_byte_budget() {
       document
         .ops(
           SvgHost::Image {
-            current_color: Some(BLACK),
+            current_color: Some(BLACK.into()),
             fonts: Some(&fonts.snapshot()),
             cache: None,
           },
@@ -888,6 +888,76 @@ fn nested_decorated_groups_around_nested_tspans_do_not_cost_quadratic_time() {
   assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
 }
 
+/// Each `textLength` range and each `textPath` costs its characters once, however they nest.
+#[test]
+fn nested_text_lengths_over_long_text_lay_out_in_linear_time() {
+  let depth = 250;
+  let spans = r#"<tspan textLength="300">ab "#.repeat(depth);
+  let text = "c".repeat(20_000);
+  let body = format!(
+    r#"<text x="0" y="50" textLength="400">{spans}{text}{}</text>"#,
+    "</tspan>".repeat(depth),
+  );
+
+  assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
+}
+
+/// Each character costs its position lists constant time, however deep the elements nest.
+#[test]
+fn deeply_nested_position_lists_over_long_text_lay_out_in_linear_time() {
+  let depth = 250;
+  let spans = r#"<tspan x="1 2" dx="1" dy="1" rotate="5">a"#.repeat(depth);
+  let text = "c".repeat(20_000);
+  let body = format!(
+    r#"<text x="0" y="50" dx="1 2 3" rotate="1 2">{spans}{text}{}</text>"#,
+    "</tspan>".repeat(depth),
+  );
+
+  assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
+}
+
+/// A `textLength` around another counts the inner one as one character, as headless Chrome
+/// places `ab<tspan textLength="100">cd</tspan>ef` in a `textLength="300"`.
+#[test]
+fn a_text_length_around_another_spaces_the_inner_one_as_a_character() {
+  let left = |text_length: &str, inner_length: &str, marked: usize| {
+    let mark = |index: usize, character: &str| {
+      if index == marked {
+        format!(r#"<tspan fill="black">{character}</tspan>"#)
+      } else {
+        character.to_owned()
+      }
+    };
+    let body = format!(
+      r#"<text x="10" y="50" fill="none" {text_length}>{}{}<tspan {inner_length}>{}{}</tspan>{}{}</text>"#,
+      mark(0, "a"),
+      mark(1, "b"),
+      mark(2, "c"),
+      mark(3, "d"),
+      mark(4, "e"),
+      mark(5, "f"),
+    );
+
+    extent(&text_ops(&body)).map(|extent| extent.0)
+  };
+  let chrome_shifts = [0.0, 20.348, 40.679, 138.590, 216.153, 236.500];
+
+  for (marked, expected) in chrome_shifts.into_iter().enumerate() {
+    let (Some(plain), Some(spaced)) = (
+      left("", "", marked),
+      left(r#"textLength="300""#, r#"textLength="100""#, marked),
+    ) else {
+      panic!("character {marked} is drawn");
+    };
+
+    assert!(
+      (spaced - plain - expected).abs() < 0.05,
+      "character {marked}: {} against {expected}",
+      spaced - plain
+    );
+  }
+}
+
 #[test]
 fn a_plain_space_attribute_is_not_xml_space() {
   let preserved = extent(&text_ops(
@@ -909,13 +979,14 @@ fn a_tspan_with_x_inside_a_text_path_stays_on_the_path() {
   assert!(bottom > 30.0, "{bottom}");
 }
 
+/// A hidden element makes no layout object, so its characters take no place in the lists.
 #[test]
-fn dx_follows_the_characters_it_names_after_a_hidden_span() {
+fn dx_skips_the_characters_of_a_hidden_span() {
   let plain = extent(&text_ops(
     r#"<text x="10" y="50">a<tspan display="none">b</tspan>cd</text>"#,
   ));
   let shifted = extent(&text_ops(
-    r#"<text x="10" y="50" dx="0 0 0 40">a<tspan display="none">b</tspan>cd</text>"#,
+    r#"<text x="10" y="50" dx="0 0 40">a<tspan display="none">b</tspan>cd</text>"#,
   ));
   let (Some(plain), Some(shifted)) = (plain, shifted) else {
     panic!("text is drawn");
@@ -927,8 +998,9 @@ fn dx_follows_the_characters_it_names_after_a_hidden_span() {
   );
 }
 
+/// Anchoring moves the chunk back onto the path, so no character leaves it.
 #[test]
-fn a_negative_dx_on_a_text_path_hides_only_the_character_it_moves_off_the_path() {
+fn a_negative_dx_on_a_text_path_moves_its_chunk_back_onto_the_path() {
   let on_path = |attributes: &str, text: &str| {
     let ops = text_ops(&format!(
       r##"<defs><path id="p" d="M 0 50 L 100 50"/></defs>
@@ -944,8 +1016,8 @@ fn a_negative_dx_on_a_text_path_hides_only_the_character_it_moves_off_the_path()
       .unwrap_or_default()
   };
 
-  assert!(on_path("", "ac") > 0);
-  assert_eq!(on_path(r#"dx="0 -60 80""#, "abc"), on_path("", "ac"));
+  assert!(on_path("", "abc") > on_path("", "ac"));
+  assert_eq!(on_path(r#"dx="0 -60 80""#, "abc"), on_path("", "abc"));
 }
 
 #[test]
@@ -1095,7 +1167,7 @@ fn a_root_and_attributes_with_declared_prefixes_resolve() {
   let ops = document
     .ops(
       SvgHost::Image {
-        current_color: Some(BLACK),
+        current_color: Some(BLACK.into()),
         fonts: None,
         cache: None,
       },

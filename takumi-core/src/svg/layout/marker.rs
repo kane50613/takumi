@@ -226,7 +226,7 @@ impl SvgLayout<'_> {
     let mut width = self.px(
       shape,
       scope,
-      shape.style().svg_stroke_data.stroke_width,
+      &shape.style().svg_stroke_data.stroke_width.clone(),
       LengthAxis::Other,
     );
 

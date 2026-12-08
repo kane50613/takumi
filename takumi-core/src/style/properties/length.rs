@@ -7,61 +7,19 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    AspectRatio, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode, ParseResult,
-    SizingContext, ToCss,
-    calc::{CalcFormula, CalcTerms, CalcUnit},
-    is_math_function, parse_length,
+    AspectRatio, CalculationValue, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode,
+    ParseResult, SizingContext, ToCss, ValueError, is_math_function,
+    math_expression::{Unit, ValueRange},
+    number::NumericLiteral,
+    parse_length,
     tw::{Namespace, TW_VAR_SPACING, TailwindPropertyParser},
     unexpected_token,
   },
 };
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
-const CALC_ZERO_EPSILON: f32 = 1e-6;
 const SAFE_INT_MIN_PX: f32 = i32::MIN as f32;
 const SAFE_INT_MAX_PX: f32 = i32::MAX as f32;
-
-/// Maps a CSS dimension unit (incl. aliases like `dvw`/`cqi`) to its canonical `Length` variant.
-pub(crate) fn length_from_dimension_unit(unit: &str, value: f32) -> Option<Length> {
-  Some(match_ignore_ascii_case! {unit,
-    "px" => Length::Px(value),
-    "em" => Length::Em(value),
-    "rem" => Length::Rem(value),
-    "lh" => Length::Lh(value),
-    "rlh" => Length::Rlh(value),
-    "ch" => Length::Ch(value),
-    "ex" => Length::Ex(value),
-    "vw" => Length::Vw(value),
-    "dvw" => Length::Vw(value),
-    "svw" => Length::Vw(value),
-    "lvw" => Length::Vw(value),
-    "cqw" => Length::CqW(value),
-    "cqi" => Length::CqW(value),
-    "vi" => Length::Vw(value),
-    "vh" => Length::Vh(value),
-    "dvh" => Length::Vh(value),
-    "svh" => Length::Vh(value),
-    "lvh" => Length::Vh(value),
-    "cqh" => Length::CqH(value),
-    "cqb" => Length::CqH(value),
-    "vb" => Length::Vh(value),
-    "vmin" => Length::VMin(value),
-    "cqmin" => Length::CqMin(value),
-    "vmax" => Length::VMax(value),
-    "cqmax" => Length::CqMax(value),
-    "cm" => Length::Cm(value),
-    "mm" => Length::Mm(value),
-    "in" => Length::In(value),
-    "q" => Length::Q(value),
-    "pt" => Length::Pt(value),
-    "pc" => Length::Pc(value),
-    _ => return None,
-  })
-}
-
-fn is_near_zero(value: f32) -> bool {
-  value.abs() <= CALC_ZERO_EPSILON
-}
 
 /// CSS Values 4 [snap a length as a border width]: a whole number of device
 /// pixels stays put, anything thinner rounds away from zero to one, and the
@@ -95,7 +53,7 @@ fn clamp_px_for_integer_cast(value: f32) -> f32 {
 }
 
 /// Represents a value that can be a specific length, percentage, or automatic.
-#[derive(Debug, Clone, PartialEq, Copy, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub enum Length {
   /// Automatic sizing based on content
@@ -131,6 +89,50 @@ pub enum Length {
   VMin(f32),
   /// Vmax value relative to the larger viewport dimension (0-100)
   VMax(f32),
+  /// Vi value relative to the viewport's inline size (0-100)
+  Vi(f32),
+  /// Vb value relative to the viewport's block size (0-100)
+  Vb(f32),
+  /// Svw value relative to the small viewport's width (0-100)
+  Svw(f32),
+  /// Svh value relative to the small viewport's height (0-100)
+  Svh(f32),
+  /// Svi value relative to the small viewport's inline size (0-100)
+  Svi(f32),
+  /// Svb value relative to the small viewport's block size (0-100)
+  Svb(f32),
+  /// Svmin value relative to the small viewport's smaller dimension (0-100)
+  SvMin(f32),
+  /// Svmax value relative to the small viewport's larger dimension (0-100)
+  SvMax(f32),
+  /// Lvw value relative to the large viewport's width (0-100)
+  Lvw(f32),
+  /// Lvh value relative to the large viewport's height (0-100)
+  Lvh(f32),
+  /// Lvi value relative to the large viewport's inline size (0-100)
+  Lvi(f32),
+  /// Lvb value relative to the large viewport's block size (0-100)
+  Lvb(f32),
+  /// Lvmin value relative to the large viewport's smaller dimension (0-100)
+  LvMin(f32),
+  /// Lvmax value relative to the large viewport's larger dimension (0-100)
+  LvMax(f32),
+  /// Dvw value relative to the dynamic viewport's width (0-100)
+  Dvw(f32),
+  /// Dvh value relative to the dynamic viewport's height (0-100)
+  Dvh(f32),
+  /// Dvi value relative to the dynamic viewport's inline size (0-100)
+  Dvi(f32),
+  /// Dvb value relative to the dynamic viewport's block size (0-100)
+  Dvb(f32),
+  /// Dvmin value relative to the dynamic viewport's smaller dimension (0-100)
+  DvMin(f32),
+  /// Dvmax value relative to the dynamic viewport's larger dimension (0-100)
+  DvMax(f32),
+  /// Cqi value relative to the query container's inline size (0-100)
+  CqI(f32),
+  /// Cqb value relative to the query container's block size (0-100)
+  CqB(f32),
   /// Centimeter value
   Cm(f32),
   /// Millimeter value
@@ -145,36 +147,28 @@ pub enum Length {
   Pc(f32),
   /// Specific pixel value
   Px(f32),
-  /// calc(...) expression
-  Calc(CalcTerms),
-  /// A math function that needs the percentage basis to resolve, such as `min(10px, 20%)`
+  /// A specified math function, such as `calc(10px + 2em)`
   Math(MathExpr),
+  /// A computed math function that needs the percentage basis to resolve, such as
+  /// `calc(10% + 20px)`, in CSS px
+  Calculated(CalculationValue),
 }
 
 impl Length {
+  /// A length in Blink's `kNonNegative` range, as `ConsumeLengthOrPercent` consumes it.
+  pub(crate) fn from_css_non_negative<'i>(
+    input: &mut Parser<'i>,
+    mode: ParseMode,
+  ) -> ParseResult<'i, Self> {
+    Self::from_css_in(input, mode)?
+      .non_negative()
+      .ok_or_else(|| ValueError::invalid("a negative length is invalid here"))
+  }
+
   /// Construct a length from a Tailwind spacing-scale multiplier.
   #[inline]
   pub(crate) fn from_spacing(units: f32) -> Self {
     Length::Rem(units * TW_VAR_SPACING)
-  }
-
-  /// Whether this length, a single dimension, resolves without the element, as Blink's
-  /// `CSSNumericLiteralValue::IsComputationallyIndependent` tells: viewport units read only the
-  /// viewport, and units of the font or a query container read the element.
-  pub(crate) fn is_computationally_independent(&self) -> bool {
-    !matches!(
-      self,
-      Self::Em(_)
-        | Self::Rem(_)
-        | Self::Lh(_)
-        | Self::Rlh(_)
-        | Self::Ch(_)
-        | Self::Ex(_)
-        | Self::CqH(_)
-        | Self::CqW(_)
-        | Self::CqMin(_)
-        | Self::CqMax(_)
-    )
   }
 }
 
@@ -221,18 +215,18 @@ impl TailwindPropertyParser for Length {
 
     match_ignore_ascii_case! {token,
       "auto" => Some(Length::Auto),
-      "dvw" => Some(Length::Vw(100.0)),
-      "svw" => Some(Length::Vw(100.0)),
-      "lvw" => Some(Length::Vw(100.0)),
+      "dvw" => Some(Length::Dvw(100.0)),
+      "svw" => Some(Length::Svw(100.0)),
+      "lvw" => Some(Length::Lvw(100.0)),
       "cqw" => Some(Length::CqW(100.0)),
-      "cqi" => Some(Length::CqW(100.0)),
-      "vi" => Some(Length::Vw(100.0)),
-      "dvh" => Some(Length::Vh(100.0)),
-      "svh" => Some(Length::Vh(100.0)),
-      "lvh" => Some(Length::Vh(100.0)),
+      "cqi" => Some(Length::CqI(100.0)),
+      "vi" => Some(Length::Vi(100.0)),
+      "dvh" => Some(Length::Dvh(100.0)),
+      "svh" => Some(Length::Svh(100.0)),
+      "lvh" => Some(Length::Lvh(100.0)),
       "cqh" => Some(Length::CqH(100.0)),
-      "cqb" => Some(Length::CqH(100.0)),
-      "vb" => Some(Length::Vh(100.0)),
+      "cqb" => Some(Length::CqB(100.0)),
+      "vb" => Some(Length::Vb(100.0)),
       "vmin" => Some(Length::VMin(100.0)),
       "cqmin" => Some(Length::CqMin(100.0)),
       "vmax" => Some(Length::VMax(100.0)),
@@ -248,54 +242,27 @@ impl ToCss for Length {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     match self {
       Self::Auto => dest.write_str("auto"),
-      Self::Percentage(v) => write!(dest, "{v}%"),
-      Self::Rem(v) => write!(dest, "{v}rem"),
-      Self::Em(v) => write!(dest, "{v}em"),
-      Self::Lh(v) => write!(dest, "{v}lh"),
-      Self::Rlh(v) => write!(dest, "{v}rlh"),
-      Self::Ch(v) => write!(dest, "{v}ch"),
-      Self::Ex(v) => write!(dest, "{v}ex"),
-      Self::Vh(v) => write!(dest, "{v}vh"),
-      Self::Vw(v) => write!(dest, "{v}vw"),
-      Self::CqH(v) => write!(dest, "{v}cqh"),
-      Self::CqW(v) => write!(dest, "{v}cqw"),
-      Self::CqMin(v) => write!(dest, "{v}cqmin"),
-      Self::CqMax(v) => write!(dest, "{v}cqmax"),
-      Self::VMin(v) => write!(dest, "{v}vmin"),
-      Self::VMax(v) => write!(dest, "{v}vmax"),
-      Self::Cm(v) => write!(dest, "{v}cm"),
-      Self::Mm(v) => write!(dest, "{v}mm"),
-      Self::In(v) => write!(dest, "{v}in"),
-      Self::Q(v) => write!(dest, "{v}q"),
-      Self::Pt(v) => write!(dest, "{v}pt"),
-      Self::Pc(v) => write!(dest, "{v}pc"),
-      Self::Px(v) => write!(dest, "{v}px"),
       Self::Math(expr) => expr.to_css(dest),
-      Self::Calc(f) => {
-        if f.terms().next().is_none() {
-          return dest.write_str("0px");
+      // Blink's `CSSPrimitiveValue::CreateFromLength` writes a calculation without px as its
+      // percentage.
+      Self::Calculated(value) => match value.pixels_and_percent() {
+        Some(value) if value.pixels == 0.0 => {
+          write!(
+            dest,
+            "{}",
+            NumericLiteral::new(f64::from(value.percent), "%")
+          )
         }
-        dest.write_str("calc(")?;
-        let mut first = true;
-        for (unit, value) in f
-          .terms()
-          .map(|term| (term.unit.suffix(), term.display_value()))
-        {
-          if first {
-            if value < 0.0 {
-              write!(dest, "-{magnitude}{unit}", magnitude = -value)?;
-            } else {
-              write!(dest, "{value}{unit}")?;
-            }
-          } else if value < 0.0 {
-            write!(dest, " - {magnitude}{unit}", magnitude = -value)?;
-          } else {
-            write!(dest, " + {value}{unit}")?;
-          }
-          first = false;
-        }
-        dest.write_str(")")
-      }
+        _ => value.to_css(dest),
+      },
+      length => match length.literal() {
+        Some((value, unit)) => write!(
+          dest,
+          "{}",
+          NumericLiteral::new(f64::from(value), unit.name())
+        ),
+        None => Ok(()),
+      },
     }
   }
 }
@@ -309,11 +276,129 @@ impl Neg for Length {
 }
 
 impl Length {
+  /// The value and unit of a length of one unit, Blink's `CSSNumericLiteralValue`.
+  pub(crate) fn literal(&self) -> Option<(f32, Unit)> {
+    Some(match *self {
+      Self::Percentage(value) => (value, Unit::Percent),
+      Self::Px(value) => (value, Unit::Px),
+      Self::Rem(value) => (value, Unit::Rem),
+      Self::Em(value) => (value, Unit::Em),
+      Self::Lh(value) => (value, Unit::Lh),
+      Self::Rlh(value) => (value, Unit::Rlh),
+      Self::Ch(value) => (value, Unit::Ch),
+      Self::Ex(value) => (value, Unit::Ex),
+      Self::Vh(value) => (value, Unit::Vh),
+      Self::Vw(value) => (value, Unit::Vw),
+      Self::CqH(value) => (value, Unit::Cqh),
+      Self::CqW(value) => (value, Unit::Cqw),
+      Self::CqMin(value) => (value, Unit::Cqmin),
+      Self::CqMax(value) => (value, Unit::Cqmax),
+      Self::VMin(value) => (value, Unit::Vmin),
+      Self::VMax(value) => (value, Unit::Vmax),
+      Self::Vi(value) => (value, Unit::Vi),
+      Self::Vb(value) => (value, Unit::Vb),
+      Self::Svw(value) => (value, Unit::Svw),
+      Self::Svh(value) => (value, Unit::Svh),
+      Self::Svi(value) => (value, Unit::Svi),
+      Self::Svb(value) => (value, Unit::Svb),
+      Self::SvMin(value) => (value, Unit::Svmin),
+      Self::SvMax(value) => (value, Unit::Svmax),
+      Self::Lvw(value) => (value, Unit::Lvw),
+      Self::Lvh(value) => (value, Unit::Lvh),
+      Self::Lvi(value) => (value, Unit::Lvi),
+      Self::Lvb(value) => (value, Unit::Lvb),
+      Self::LvMin(value) => (value, Unit::Lvmin),
+      Self::LvMax(value) => (value, Unit::Lvmax),
+      Self::Dvw(value) => (value, Unit::Dvw),
+      Self::Dvh(value) => (value, Unit::Dvh),
+      Self::Dvi(value) => (value, Unit::Dvi),
+      Self::Dvb(value) => (value, Unit::Dvb),
+      Self::DvMin(value) => (value, Unit::Dvmin),
+      Self::DvMax(value) => (value, Unit::Dvmax),
+      Self::CqI(value) => (value, Unit::Cqi),
+      Self::CqB(value) => (value, Unit::Cqb),
+      Self::Cm(value) => (value, Unit::Cm),
+      Self::Mm(value) => (value, Unit::Mm),
+      Self::In(value) => (value, Unit::In),
+      Self::Q(value) => (value, Unit::Q),
+      Self::Pt(value) => (value, Unit::Pt),
+      Self::Pc(value) => (value, Unit::Pc),
+      Self::Auto | Self::Math(_) | Self::Calculated(_) => return None,
+    })
+  }
+
+  /// The length of `value` of `unit`, the inverse of [`Self::literal`], or `None` for a unit that
+  /// is not a length or percentage.
+  pub(crate) fn from_literal(value: f32, unit: Unit) -> Option<Self> {
+    Some(match unit {
+      Unit::Percent => Self::Percentage(value),
+      Unit::Px => Self::Px(value),
+      Unit::Cm => Self::Cm(value),
+      Unit::Mm => Self::Mm(value),
+      Unit::Q => Self::Q(value),
+      Unit::In => Self::In(value),
+      Unit::Pt => Self::Pt(value),
+      Unit::Pc => Self::Pc(value),
+      Unit::Em => Self::Em(value),
+      Unit::Rem => Self::Rem(value),
+      Unit::Ex => Self::Ex(value),
+      Unit::Ch => Self::Ch(value),
+      Unit::Lh => Self::Lh(value),
+      Unit::Rlh => Self::Rlh(value),
+      Unit::Vw => Self::Vw(value),
+      Unit::Vh => Self::Vh(value),
+      Unit::Vmin => Self::VMin(value),
+      Unit::Vmax => Self::VMax(value),
+      Unit::Cqw => Self::CqW(value),
+      Unit::Cqh => Self::CqH(value),
+      Unit::Vi => Self::Vi(value),
+      Unit::Vb => Self::Vb(value),
+      Unit::Svw => Self::Svw(value),
+      Unit::Svh => Self::Svh(value),
+      Unit::Svi => Self::Svi(value),
+      Unit::Svb => Self::Svb(value),
+      Unit::Svmin => Self::SvMin(value),
+      Unit::Svmax => Self::SvMax(value),
+      Unit::Lvw => Self::Lvw(value),
+      Unit::Lvh => Self::Lvh(value),
+      Unit::Lvi => Self::Lvi(value),
+      Unit::Lvb => Self::Lvb(value),
+      Unit::Lvmin => Self::LvMin(value),
+      Unit::Lvmax => Self::LvMax(value),
+      Unit::Dvw => Self::Dvw(value),
+      Unit::Dvh => Self::Dvh(value),
+      Unit::Dvi => Self::Dvi(value),
+      Unit::Dvb => Self::Dvb(value),
+      Unit::Dvmin => Self::DvMin(value),
+      Unit::Dvmax => Self::DvMax(value),
+      Unit::Cqi => Self::CqI(value),
+      Unit::Cqb => Self::CqB(value),
+      Unit::Cqmin => Self::CqMin(value),
+      Unit::Cqmax => Self::CqMax(value),
+      Unit::Number
+      | Unit::Integer
+      | Unit::Deg
+      | Unit::Rad
+      | Unit::Grad
+      | Unit::Turn
+      | Unit::S
+      | Unit::Ms
+      | Unit::Hz
+      | Unit::Khz
+      | Unit::Dppx
+      | Unit::X
+      | Unit::Dpi
+      | Unit::Dpcm => return None,
+    })
+  }
+}
+
+impl Length {
   /// Whether the length refers to a percentage, which Blink's `Length::IsFixed` rules out.
-  pub(crate) fn has_percentage(self) -> bool {
+  pub(crate) fn has_percentage(&self) -> bool {
     match self {
       Self::Percentage(_) => true,
-      Self::Calc(terms) => terms.terms().any(|term| term.unit == CalcUnit::Percent),
+      Self::Calculated(value) => value.has_percent(),
       Self::Math(expr) => expr.has_percent(),
       _ => false,
     }
@@ -324,64 +409,16 @@ impl Length {
     Self::Px(0.0)
   }
 
-  /// Whether the length is authored as a negative value. A `calc()` result is
-  /// not known before it resolves, so it counts as non-negative here.
-  pub(crate) fn is_negative(self) -> bool {
-    match self {
-      Self::Percentage(value)
-      | Self::Rem(value)
-      | Self::Em(value)
-      | Self::Lh(value)
-      | Self::Rlh(value)
-      | Self::Ch(value)
-      | Self::Ex(value)
-      | Self::Vh(value)
-      | Self::Vw(value)
-      | Self::CqH(value)
-      | Self::CqW(value)
-      | Self::CqMin(value)
-      | Self::CqMax(value)
-      | Self::VMin(value)
-      | Self::VMax(value)
-      | Self::Cm(value)
-      | Self::Mm(value)
-      | Self::In(value)
-      | Self::Q(value)
-      | Self::Pt(value)
-      | Self::Pc(value)
-      | Self::Px(value) => value < 0.0,
-      Self::Auto | Self::Calc(_) | Self::Math(_) => false,
-    }
-  }
-
   /// Returns a negative length unit.
   pub fn negative(self) -> Self {
     match self {
       Length::Auto => Length::Auto,
-      Length::Percentage(v) => Length::Percentage(-v),
-      Length::Rem(v) => Length::Rem(-v),
-      Length::Em(v) => Length::Em(-v),
-      Length::Lh(v) => Length::Lh(-v),
-      Length::Rlh(v) => Length::Rlh(-v),
-      Length::Ch(v) => Length::Ch(-v),
-      Length::Ex(v) => Length::Ex(-v),
-      Length::Vh(v) => Length::Vh(-v),
-      Length::Vw(v) => Length::Vw(-v),
-      Length::CqH(v) => Length::CqH(-v),
-      Length::CqW(v) => Length::CqW(-v),
-      Length::CqMin(v) => Length::CqMin(-v),
-      Length::CqMax(v) => Length::CqMax(-v),
-      Length::VMin(v) => Length::VMin(-v),
-      Length::VMax(v) => Length::VMax(-v),
-      Length::Cm(v) => Length::Cm(-v),
-      Length::Mm(v) => Length::Mm(-v),
-      Length::In(v) => Length::In(-v),
-      Length::Q(v) => Length::Q(-v),
-      Length::Pt(v) => Length::Pt(-v),
-      Length::Pc(v) => Length::Pc(-v),
-      Length::Px(v) => Length::Px(-v),
-      Length::Calc(formula) => Length::Calc(formula.neg()),
+      Length::Calculated(value) => Length::Calculated(value.negate()),
       Length::Math(expr) => expr.negate(),
+      length => length
+        .literal()
+        .and_then(|(value, unit)| Self::from_literal(-value, unit))
+        .unwrap_or(length),
     }
   }
 }
@@ -406,9 +443,9 @@ impl<'i> FromCss<'i> for Length {
 
         parse_length(&function, input, mode)
       }
-      Token::Dimension { value, unit, .. } => {
-        length_from_dimension_unit(unit.as_ref(), *value).ok_or_else(|| unexpected_token!(token))
-      }
+      Token::Dimension { value, unit, .. } => Unit::from_dimension(unit)
+        .and_then(|unit| Self::from_literal(*value, unit))
+        .ok_or_else(|| unexpected_token!(token)),
       // cssparser keeps a hundredth of the number, which `* 100` cannot always undo exactly.
       Token::Percentage {
         unit_value,
@@ -468,8 +505,8 @@ impl Length {
     Self::from_css_in(&mut Parser::new(text), ParseMode::SvgAttribute).ok()
   }
 
-  fn to_px_pre_dpr(self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
-    match self {
+  fn to_px_pre_dpr(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
+    match *self {
       Length::Auto => 0.0,
       Length::Px(value) => value,
       Length::Percentage(value) => (value / 100.0) * percentage_full_px,
@@ -479,10 +516,27 @@ impl Length {
       Length::Rlh(value) => value * sizing.root_line_height_basis(),
       Length::Ch(value) => value * sizing.ch_basis(),
       Length::Ex(value) => value * sizing.ex_basis(),
-      Length::Vh(value) => value * sizing.viewport.unit_height() / 100.0,
-      Length::Vw(value) => value * sizing.viewport.unit_width() / 100.0,
-      Length::CqH(value) => value * sizing.query_container_height() / 100.0,
-      Length::CqW(value) => value * sizing.query_container_width() / 100.0,
+      // A render has no retractable UA chrome, so Blink's small, large and dynamic viewports are
+      // one size, and horizontal-tb, the only writing mode takumi lays out, puts the inline axis
+      // across.
+      Length::Vh(value)
+      | Length::Vb(value)
+      | Length::Svh(value)
+      | Length::Svb(value)
+      | Length::Lvh(value)
+      | Length::Lvb(value)
+      | Length::Dvh(value)
+      | Length::Dvb(value) => value * sizing.viewport.unit_height() / 100.0,
+      Length::Vw(value)
+      | Length::Vi(value)
+      | Length::Svw(value)
+      | Length::Svi(value)
+      | Length::Lvw(value)
+      | Length::Lvi(value)
+      | Length::Dvw(value)
+      | Length::Dvi(value) => value * sizing.viewport.unit_width() / 100.0,
+      Length::CqH(value) | Length::CqB(value) => value * sizing.query_container_height() / 100.0,
+      Length::CqW(value) | Length::CqI(value) => value * sizing.query_container_width() / 100.0,
       Length::CqMin(value) => {
         value
           * sizing
@@ -497,7 +551,7 @@ impl Length {
             .max(sizing.query_container_height())
           / 100.0
       }
-      Length::VMin(value) => {
+      Length::VMin(value) | Length::SvMin(value) | Length::LvMin(value) | Length::DvMin(value) => {
         value
           * sizing
             .viewport
@@ -505,7 +559,7 @@ impl Length {
             .min(sizing.viewport.unit_height())
           / 100.0
       }
-      Length::VMax(value) => {
+      Length::VMax(value) | Length::SvMax(value) | Length::LvMax(value) | Length::DvMax(value) => {
         value
           * sizing
             .viewport
@@ -519,16 +573,18 @@ impl Length {
       Length::Q(value) => value * ONE_Q_IN_PX,
       Length::Pt(value) => value * ONE_PT_IN_PX,
       Length::Pc(value) => value * ONE_PC_IN_PX,
-      // Calc linear values are already in device pixels.
-      Length::Calc(formula) => formula.resolve(sizing).resolve(percentage_full_px),
-      Length::Math(expr) => expr.to_px(sizing, percentage_full_px),
+      Length::Calculated(ref value) => value.evaluate_zoomed(
+        percentage_full_px,
+        f64::from(sizing.viewport.effective_dpr()),
+      ),
+      Length::Math(ref expr) => expr.to_px(sizing, percentage_full_px),
     }
   }
 
   /// Resolves to a layout length, keeping percent and calc unresolved.
-  pub(crate) fn to_layout_length(self, sizing: &SizingContext) -> LayoutLength {
-    match self {
-      Length::Math(expr) => expr.to_layout_length(sizing),
+  pub(crate) fn to_layout_length(&self, sizing: &SizingContext) -> LayoutLength {
+    match *self {
+      Length::Math(ref expr) => expr.to_layout_length(sizing),
       Length::Auto => LayoutLength::Auto,
       Length::Percentage(value) => LayoutLength::Percent(clamp_px_for_integer_cast(value / 100.0)),
       Length::Rem(_)
@@ -544,21 +600,31 @@ impl Length {
       | Length::CqMin(_)
       | Length::CqMax(_)
       | Length::VMin(_)
-      | Length::VMax(_) => LayoutLength::Fixed(self.to_px_pre_dpr(sizing, 0.0)),
-      Length::Calc(formula) => {
-        let linear = formula.resolve(sizing);
-        let px = clamp_px_for_integer_cast(linear.px);
-        let percent = clamp_px_for_integer_cast(linear.percent);
-
-        if is_near_zero(percent) {
-          return LayoutLength::Fixed(px);
-        }
-
-        if is_near_zero(px) {
-          return LayoutLength::Percent(percent);
-        }
-
-        LayoutLength::Calc { px, percent }
+      | Length::VMax(_)
+      | Length::Vi(_)
+      | Length::Vb(_)
+      | Length::Svw(_)
+      | Length::Svh(_)
+      | Length::Svi(_)
+      | Length::Svb(_)
+      | Length::SvMin(_)
+      | Length::SvMax(_)
+      | Length::Lvw(_)
+      | Length::Lvh(_)
+      | Length::Lvi(_)
+      | Length::Lvb(_)
+      | Length::LvMin(_)
+      | Length::LvMax(_)
+      | Length::Dvw(_)
+      | Length::Dvh(_)
+      | Length::Dvi(_)
+      | Length::Dvb(_)
+      | Length::DvMin(_)
+      | Length::DvMax(_)
+      | Length::CqI(_)
+      | Length::CqB(_) => LayoutLength::Fixed(self.to_px_pre_dpr(sizing, 0.0)),
+      Length::Calculated(ref value) => {
+        LayoutLength::Calculated(value.zoom(f64::from(sizing.viewport.effective_dpr())))
       }
       _ => LayoutLength::Fixed(self.to_px(
         sizing,
@@ -568,18 +634,18 @@ impl Length {
   }
 
   /// Resolves to device pixels, applying the device-pixel ratio to absolute units.
-  pub fn to_px(self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
+  pub fn to_px(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
     clamp_px_for_integer_cast(self.to_px_unclamped(sizing, percentage_full_px))
   }
 
   /// [`Self::to_px`] without the clamp to what layout's integer pixels hold, Blink's
   /// `FloatValueForLength`.
-  pub(crate) fn to_px_unclamped(self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
+  pub(crate) fn to_px_unclamped(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
     let value = self.to_px_pre_dpr(sizing, percentage_full_px);
 
     // Only absolute units carry a device-pixel-ratio factor; relative units
     // already resolve against device-pixel bases.
-    match self {
+    match *self {
       Length::Px(_)
       | Length::Cm(_)
       | Length::Mm(_)
@@ -593,16 +659,20 @@ impl Length {
 
   /// Blink's `MinimumValueForLength`: this length in layout units against `maximum`, `auto` as
   /// zero.
-  pub(crate) fn minimum_value_for(self, sizing: &SizingContext, maximum: LayoutUnit) -> LayoutUnit {
-    match self {
+  pub(crate) fn minimum_value_for(
+    &self,
+    sizing: &SizingContext,
+    maximum: LayoutUnit,
+  ) -> LayoutUnit {
+    match *self {
       Length::Auto => LayoutUnit::ZERO,
       Length::Percentage(percent) => LayoutUnit::from_float(maximum.to_float() * percent / 100.0),
-      length => LayoutUnit::from_float(length.to_px(sizing, maximum.to_float())),
+      _ => LayoutUnit::from_float(self.to_px(sizing, maximum.to_float())),
     }
   }
 
   /// Blink's `ValueForLength`: this length in layout units against `maximum`, `auto` as all of it.
-  pub(crate) fn value_for(self, sizing: &SizingContext, maximum: LayoutUnit) -> LayoutUnit {
+  pub(crate) fn value_for(&self, sizing: &SizingContext, maximum: LayoutUnit) -> LayoutUnit {
     match self {
       Length::Auto => maximum,
       length => length.minimum_value_for(sizing, maximum),
@@ -610,7 +680,7 @@ impl Length {
   }
 
   /// Resolves to device pixels, then snaps the result as a border width.
-  pub(crate) fn to_border_px(self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
+  pub(crate) fn to_border_px(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
     snap_as_border_width(self.to_px(sizing, percentage_full_px))
   }
 }
@@ -644,34 +714,21 @@ impl MakeComputed for Length {
 
     // Blink's `CSSToLengthConversionData` resolves container units against the element's own
     // container sizes, so the boxes that inherit the value inherit pixels.
-    if let Self::CqH(_) | Self::CqW(_) | Self::CqMin(_) | Self::CqMax(_) = *self {
+    if let Self::CqH(_)
+    | Self::CqW(_)
+    | Self::CqI(_)
+    | Self::CqB(_)
+    | Self::CqMin(_)
+    | Self::CqMax(_) = *self
+    {
       *self = Self::Px(sizing.to_css(self.to_px_pre_dpr(sizing, 0.0)));
       return;
     }
 
-    if let Self::Math(expr) = *self {
+    // Blink's `CSSMathFunctionValue::ToCalcValue` resolves every unit but the percentage, so the
+    // boxes that inherit `calc(10% + 2em)` inherit `calc(10% + 40px)`.
+    if let Self::Math(expr) = self {
       *self = expr.make_computed(sizing);
-      return;
-    }
-
-    // Blink's `CSSMathFunctionValue::ToCalcValue` resolves every unit but the percentage, so the boxes that inherit `calc(10% + 2em)` inherit `calc(10% + 40px)`.
-    if let Self::Calc(formula) = *self {
-      let linear = formula.resolve(sizing);
-
-      if is_near_zero(linear.percent) {
-        *self = Self::Px(sizing.to_css(linear.px));
-        return;
-      }
-
-      if is_near_zero(linear.px) {
-        *self = Self::Percentage(linear.percent * 100.0);
-        return;
-      }
-
-      if let Some(terms) = CalcFormula::linear(sizing.to_css(linear.px), linear.percent).compress()
-      {
-        *self = Self::Calc(terms);
-      }
     }
   }
 }
@@ -723,10 +780,82 @@ impl LengthUnit for f32 {
   }
 }
 
+/// A value of a property Blink keeps in `kNonNegative`, as its parser consumes it.
+pub(crate) trait NonNegative: Sized {
+  /// The value in the range, `None` for a negative literal, and a math function clamped where it
+  /// computes.
+  fn non_negative(self) -> Option<Self>;
+
+  /// An interpolated value brought into the range, as Blink's interpolation types create the
+  /// result with the property's `kNonNegative`.
+  fn clamp_interpolated(&mut self);
+}
+
+impl<T: NonNegative> NonNegative for Box<[T]> {
+  fn non_negative(self) -> Option<Self> {
+    self.into_iter().map(NonNegative::non_negative).collect()
+  }
+
+  fn clamp_interpolated(&mut self) {
+    for value in self.iter_mut() {
+      value.clamp_interpolated();
+    }
+  }
+}
+
+impl<T: NonNegative> NonNegative for Option<T> {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Some(value) => value.non_negative().map(Some),
+      None => Some(None),
+    }
+  }
+
+  fn clamp_interpolated(&mut self) {
+    if let Some(value) = self {
+      value.clamp_interpolated();
+    }
+  }
+}
+
+impl Length {
+  /// The length with its math function's range lifted, as Blink's `InterpolableLength` reads an
+  /// endpoint before the property's range applies to the result.
+  pub(crate) fn without_range(&self) -> Self {
+    match self {
+      Self::Math(expr) => Self::Math(expr.clone().in_range(ValueRange::All)),
+      Self::Calculated(value) => Self::Calculated(value.clone().in_range(ValueRange::All)),
+      length => length.clone(),
+    }
+  }
+}
+
+impl NonNegative for Length {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
+      length if length.literal().is_some_and(|(value, _)| value < 0.0) => None,
+      length => Some(length),
+    }
+  }
+
+  fn clamp_interpolated(&mut self) {
+    match self {
+      Self::Math(expr) => *expr = expr.clone().in_range(ValueRange::NonNegative),
+      Self::Calculated(value) => *value = value.clone().in_range(ValueRange::NonNegative),
+      length => {
+        if let Some((value, unit)) = length.literal()
+          && let Some(clamped) = Self::from_literal(value.max(0.0), unit)
+        {
+          *length = clamped;
+        }
+      }
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
-  use std::assert_matches;
-
   use super::*;
   use crate::{geometry::Size, viewport::Viewport};
 
@@ -757,6 +886,30 @@ mod tests {
     assert!(diff < 0.0001, "lhs={lhs}, rhs={rhs}, diff={diff}");
   }
 
+  /// A length writes its number as Chromium 158 writes a `CSSNumericLiteralValue`.
+  #[test]
+  fn a_length_serializes_its_number_as_chrome_does() {
+    for (source, expected) in [
+      ("1.23456789px", "1.23457px"),
+      ("10000000px", "1e+07px"),
+      ("1e7px", "1e+07px"),
+      ("123456.7px", "123457px"),
+      ("0.0000001px", "1e-07px"),
+      ("12.5%", "12.5%"),
+      ("33.333333%", "33.3333%"),
+      ("1.5em", "1.5em"),
+      ("1234567em", "1.23457e+06em"),
+      ("-0.5px", "-0.5px"),
+      ("1e-7%", "1e-07%"),
+    ] {
+      assert_eq!(
+        Length::from_css_str(source).map(|length| length.to_css_string()),
+        Ok(expected.to_string()),
+        "{source}"
+      );
+    }
+  }
+
   #[test]
   fn ex_is_the_x_height_of_the_font() {
     assert_eq!(Length::from_css_str("4ex"), Ok(Length::Ex(4.0)));
@@ -768,9 +921,14 @@ mod tests {
     assert_near(Length::Ex(2.0).to_px(&sizing, 0.0), 12.0);
   }
 
+  /// Each unit stays a term of its own, sorted by name as Chromium serializes them.
   #[test]
-  fn parse_calc_more_than_four_units_fails() {
-    assert!(Length::from_css_str("calc(1px + 1em + 1rem + 1vh + 1vw)").is_err());
+  fn parse_calc_keeps_every_unit() {
+    assert_eq!(
+      Length::from_css_str("calc(1px + 1em + 1rem + 1vh + 1vw)")
+        .map(|length| length.to_css_string()),
+      Ok("calc(1em + 1px + 1rem + 1vh + 1vw)".to_string())
+    );
   }
 
   #[test]
@@ -779,7 +937,7 @@ mod tests {
 
     assert_eq!(
       parsed.map(|length| length.to_css_string()),
-      Ok("calc(156.85301px + 1em)".to_string())
+      Ok("calc(1em + 156.853px)".to_string())
     );
     assert_eq!(
       Length::from_css_str("calc(1in + 1px)").map(|length| length.to_css_string()),
@@ -788,19 +946,14 @@ mod tests {
   }
 
   #[test]
-  fn parse_calc_mixed_returns_formula() {
-    assert_eq!(
-      Length::from_css_str("calc(100% - 12px)"),
-      Ok(Length::Calc(
-        CalcFormula {
-          percent: 1.0,
-          px: -12.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      ))
-    );
+  fn parse_calc_mixed_computes_to_px_and_a_percentage() {
+    let mut length = Length::from_css_str("calc(100% - 12px)").expect("parses");
+
+    assert_eq!(length.to_css_string(), "calc(100% - 12px)");
+
+    length.make_computed(&sizing());
+    assert_eq!(length.to_css_string(), "calc(100% - 12px)");
+    assert_near(length.to_px(&sizing(), 200.0), 176.0);
   }
 
   #[test]
@@ -809,7 +962,43 @@ mod tests {
     assert!(Length::from_css_str("5").is_err());
     assert!(Length::from_css_str("calc(1 + 2)").is_err());
     assert_eq!(svg_attribute_length("5"), Ok(Length::Px(5.0)));
-    assert_eq!(svg_attribute_length("calc(1 + 2)"), Ok(Length::Px(3.0)));
+    assert_eq!(
+      svg_attribute_length("calc(1 + 2)").map(|length| length.to_px(&sizing(), 0.0)),
+      Ok(Length::Px(3.0).to_px(&sizing(), 0.0))
+    );
+  }
+
+  /// Blink's `ConsumeLengthOrPercent` keeps a number's math function in an SVG attribute, so a
+  /// negative one is valid where the range is non-negative and computes to 0. Chrome computes
+  /// `clip-path="circle(calc(-5))"` to `circle(calc(-5px))`.
+  #[test]
+  fn a_negative_number_math_function_in_an_svg_attribute_clamps_to_zero() {
+    let non_negative =
+      |css| Length::from_css_non_negative(&mut Parser::new(css), ParseMode::SvgAttribute);
+
+    assert!(non_negative("-5").is_err());
+    assert_eq!(
+      non_negative("calc(-5)").map(|length| length.to_px(&sizing(), 0.0)),
+      Ok(0.0)
+    );
+    assert_eq!(
+      non_negative("calc(5)").map(|length| length.to_px(&sizing(), 0.0)),
+      Ok(Length::Px(5.0).to_px(&sizing(), 0.0))
+    );
+  }
+
+  /// Blink's `SVGLengthContext::ResolveValue` resolves a number's math function in user units,
+  /// which the device pixel ratio then scales as it scales `5`. Chrome draws
+  /// `<rect width="calc(10px / 2px)">` 5 px wide.
+  #[test]
+  fn a_number_math_function_in_an_svg_attribute_scales_as_user_units() {
+    for css in ["calc(10px / 2px)", "calc(1em / 1px)", "calc(5)"] {
+      assert_eq!(
+        svg_attribute_length(css).map(|length| length.to_px(&sizing(), 0.0)),
+        Ok(Length::Px(5.0).to_px(&sizing(), 0.0)),
+        "{css}"
+      );
+    }
   }
 
   #[test]
@@ -822,45 +1011,41 @@ mod tests {
   /// css-values-4 has it.
   #[test]
   fn calc_division_by_zero_clamps_to_the_largest_length() {
-    assert_eq!(
-      Length::from_css_str("calc(10px / 0)"),
-      Ok(Length::Calc(
-        CalcFormula::linear(f32::MAX, 0.0)
-          .compress()
-          .expect("one term compresses")
-      ))
-    );
+    let mut length = Length::from_css_str("calc(10px / 0)").expect("parses");
+
+    assert_eq!(length.to_css_string(), "calc(infinity * 1px)");
+
+    length.make_computed(&sizing());
+    assert_eq!(length, Length::Px(f32::MAX));
+  }
+
+  /// A percentage past the float range divides to its fraction before it narrows, so it stays
+  /// finite against a zero basis.
+  #[test]
+  fn a_percentage_past_the_float_range_stays_finite() {
+    let length = Length::from_css_str("max(1e39%, 100px)").expect("the length parses");
+
+    assert_near(length.to_px(&sizing(), 0.0), 200.0);
   }
 
   #[test]
   fn negative_calc_keeps_value_sign_consistent() {
-    let value: Length = Length::Calc(
-      CalcFormula {
-        percent: 0.5,
-        px: 10.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
-    let negated = -value;
+    let value = Length::from_css_str("calc(50% + 10px)").expect("parses");
+    let negated = -value.clone();
     let sizing = sizing();
+
+    assert_eq!(negated.to_css_string(), "calc(-50% - 10px)");
     assert_near(value.to_px(&sizing, 200.0), 120.0);
     assert_near(negated.to_px(&sizing, 200.0), -120.0);
   }
 
   #[test]
   fn make_computed_collapsed_px_applies_dpr_only_once_in_to_px() {
-    let mut value: Length = Length::Calc(
-      CalcFormula {
-        rem: 1.0,
-        px: 5.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let mut value = Length::from_css_str("calc(1rem + 5px)").expect("parses");
     let sizing = sizing();
+
+    assert_eq!(value.to_css_string(), "calc(5px + 1rem)");
+
     value.make_computed(&sizing);
 
     assert_eq!(value, Length::Px(21.0));
@@ -882,61 +1067,60 @@ mod tests {
 
   #[test]
   fn make_computed_collapses_formula_with_only_percent_to_percentage() {
-    let mut value: Length = Length::Calc(
-      CalcFormula {
-        percent: 0.5,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let mut value = Length::from_css_str("calc(25% * 2)").expect("parses");
+
+    assert_eq!(value.to_css_string(), "calc(50%)");
+
     value.make_computed(&sizing());
     assert_eq!(value, Length::Percentage(50.0));
   }
 
   #[test]
   fn make_computed_keeps_mixed_formula_as_calc() {
-    let mut value: Length = Length::Calc(
-      CalcFormula {
-        percent: 0.5,
-        px: 10.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
-    value.make_computed(&sizing());
-    assert_eq!(
-      value,
-      Length::Calc(
-        CalcFormula {
-          percent: 0.5,
-          px: 10.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      )
-    );
+    for (css, computed) in [
+      ("calc(50% + 10px)", "calc(50% + 10px)"),
+      ("calc(10px - 20px + 5%)", "calc(5% - 10px)"),
+      ("calc(-5px + 0%)", "calc(0% - 5px)"),
+      // A calculation without px writes its percentage alone.
+      ("calc(0px - 0%)", "0%"),
+    ] {
+      let mut value = Length::from_css_str(css).expect("parses");
+
+      value.make_computed(&sizing());
+      assert_eq!(value.to_css_string(), computed, "{css}");
+    }
   }
 
   #[test]
   fn make_computed_resolves_the_font_relative_terms_of_a_mixed_formula() {
-    let mut value = Length::Calc(
-      CalcFormula {
-        percent: 0.1,
-        em: 2.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    for (css, specified, computed) in [
+      ("calc(10% + 2em)", "calc(10% + 2em)", "calc(10% + 10px)"),
+      (
+        "calc(100% - (1em + 10%))",
+        "calc(90% - 1em)",
+        "calc(90% - 5px)",
+      ),
+      ("max(10%, 1em)", "max(10%, 1em)", "max(10%, 5px)"),
+      (
+        "calc(2 * min(10%, 1em))",
+        "calc(2 * min(10%, 1em))",
+        "calc(2 * min(10%, 5px))",
+      ),
+      ("clamp(none, 10%, 1em)", "min(10%, 1em)", "min(10%, 5px)"),
+      (
+        "round(up, 10%, 3px)",
+        "round(up, 10%, 3px)",
+        "round(up, 10%, 3px)",
+      ),
+      ("hypot(3%, 4px)", "hypot(3%, 4px)", "hypot(3%, 4px)"),
+    ] {
+      let mut value = Length::from_css_str(css).expect("parses");
 
-    value.make_computed(&sizing());
-    assert_eq!(
-      value,
-      Length::Calc(CalcFormula::linear(10.0, 0.1).compress().unwrap())
-    );
+      assert_eq!(value.to_css_string(), specified, "{css}");
+
+      value.make_computed(&sizing());
+      assert_eq!(value.to_css_string(), computed, "{css}");
+    }
   }
 
   #[test]
@@ -980,14 +1164,8 @@ mod tests {
   #[test]
   fn calc_with_rem_does_not_double_apply_dpr_when_root_font_size_set() {
     let sizing = descendant_sizing();
-    let value: Length = Length::Calc(
-      CalcFormula {
-        rem: 1.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let value = Length::from_css_str("calc(1rem)").expect("parses");
+
     assert_near(value.to_px(&sizing, 0.0), 32.0);
   }
 
@@ -1008,30 +1186,16 @@ mod tests {
   #[test]
   fn calc_with_rem_and_px_does_not_double_apply_dpr_when_root_font_size_set() {
     let sizing = descendant_sizing();
-    let value: Length = Length::Calc(
-      CalcFormula {
-        rem: 1.0,
-        px: 5.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let value = Length::from_css_str("calc(1rem + 5px)").expect("parses");
+
     assert_near(value.to_px(&sizing, 0.0), 42.0);
   }
 
   #[test]
   fn make_computed_calc_with_rem_collapses_correctly_when_root_font_size_set() {
-    let mut value: Length = Length::Calc(
-      CalcFormula {
-        rem: 1.0,
-        px: 5.0,
-        ..Default::default()
-      }
-      .compress()
-      .unwrap(),
-    );
+    let mut value = Length::from_css_str("calc(1rem + 5px)").expect("parses");
     let sizing = descendant_sizing();
+
     value.make_computed(&sizing);
     assert_eq!(value, Length::Px(21.0));
     assert_near(value.to_px(&sizing, 0.0), 42.0);
@@ -1046,24 +1210,78 @@ mod tests {
     assert_eq!(value.to_px(&sizing, 0.0), 15.0);
   }
 
+  /// Each viewport and container unit keeps its own name, and sorts by it in a sum, as Chrome
+  /// serializes them. Chrome, at 756x469 with a 300x200 size container, computes `12.5` of each
+  /// to the px listed.
   #[test]
-  fn parse_supports_modern_viewport_and_container_units() {
-    assert_eq!(Length::from_css_str("12dvw"), Ok(Length::Vw(12.0)));
-    assert_eq!(Length::from_css_str("12svw"), Ok(Length::Vw(12.0)));
-    assert_eq!(Length::from_css_str("12lvw"), Ok(Length::Vw(12.0)));
-    assert_eq!(Length::from_css_str("12cqw"), Ok(Length::CqW(12.0)));
-    assert_eq!(Length::from_css_str("12cqi"), Ok(Length::CqW(12.0)));
-    assert_eq!(Length::from_css_str("12vi"), Ok(Length::Vw(12.0)));
-    assert_eq!(Length::from_css_str("12dvh"), Ok(Length::Vh(12.0)));
-    assert_eq!(Length::from_css_str("12svh"), Ok(Length::Vh(12.0)));
-    assert_eq!(Length::from_css_str("12lvh"), Ok(Length::Vh(12.0)));
-    assert_eq!(Length::from_css_str("12cqh"), Ok(Length::CqH(12.0)));
-    assert_eq!(Length::from_css_str("12cqb"), Ok(Length::CqH(12.0)));
-    assert_eq!(Length::from_css_str("12vb"), Ok(Length::Vh(12.0)));
-    assert_eq!(Length::from_css_str("12vmin"), Ok(Length::VMin(12.0)));
-    assert_eq!(Length::from_css_str("12cqmin"), Ok(Length::CqMin(12.0)));
-    assert_eq!(Length::from_css_str("12vmax"), Ok(Length::VMax(12.0)));
-    assert_eq!(Length::from_css_str("12cqmax"), Ok(Length::CqMax(12.0)));
+  fn viewport_and_container_units_keep_their_names() {
+    let mut sizing = SizingContext::builder()
+      .viewport(Viewport {
+        size: (756, 469).into(),
+        font_size: 16.0,
+        device_pixel_ratio: 1.0,
+        media_target: Default::default(),
+        unit_reference: None,
+        color_scheme: Default::default(),
+      })
+      .build();
+
+    sizing.container_size = Size {
+      width: Some(300.0),
+      height: Some(200.0),
+    };
+
+    for (unit, px, sum) in [
+      ("vw", 94.5, "calc(2px + 1vw)"),
+      ("vh", 58.625, "calc(2px + 1vh)"),
+      ("vi", 94.5, "calc(2px + 1vi)"),
+      ("vb", 58.625, "calc(2px + 1vb)"),
+      ("vmin", 58.625, "calc(2px + 1vmin)"),
+      ("vmax", 94.5, "calc(2px + 1vmax)"),
+      ("svw", 94.5, "calc(2px + 1svw)"),
+      ("svh", 58.625, "calc(2px + 1svh)"),
+      ("svi", 94.5, "calc(2px + 1svi)"),
+      ("svb", 58.625, "calc(2px + 1svb)"),
+      ("svmin", 58.625, "calc(2px + 1svmin)"),
+      ("svmax", 94.5, "calc(2px + 1svmax)"),
+      ("lvw", 94.5, "calc(1lvw + 2px)"),
+      ("lvh", 58.625, "calc(1lvh + 2px)"),
+      ("lvi", 94.5, "calc(1lvi + 2px)"),
+      ("lvb", 58.625, "calc(1lvb + 2px)"),
+      ("lvmin", 58.625, "calc(1lvmin + 2px)"),
+      ("lvmax", 94.5, "calc(1lvmax + 2px)"),
+      ("dvw", 94.5, "calc(1dvw + 2px)"),
+      ("dvh", 58.625, "calc(1dvh + 2px)"),
+      ("dvi", 94.5, "calc(1dvi + 2px)"),
+      ("dvb", 58.625, "calc(1dvb + 2px)"),
+      ("dvmin", 58.625, "calc(1dvmin + 2px)"),
+      ("dvmax", 94.5, "calc(1dvmax + 2px)"),
+      ("cqw", 37.5, "calc(1cqw + 2px)"),
+      ("cqh", 25.0, "calc(1cqh + 2px)"),
+      ("cqi", 37.5, "calc(1cqi + 2px)"),
+      ("cqb", 25.0, "calc(1cqb + 2px)"),
+      ("cqmin", 25.0, "calc(1cqmin + 2px)"),
+      ("cqmax", 37.5, "calc(1cqmax + 2px)"),
+    ] {
+      let length = Length::from_css_str(&format!("12.5{unit}")).expect("parses");
+
+      assert_eq!(length.to_css_string(), format!("12.5{unit}"));
+      assert_near(length.to_px(&sizing, 0.0), px);
+      assert_eq!(
+        Length::from_css_str(&format!("calc(1{unit} + 2px)")).map(|length| length.to_css_string()),
+        Ok(sum.to_string())
+      );
+      assert_eq!(
+        Length::from_css_str(&format!("CALC(2{})", unit.to_uppercase()))
+          .map(|length| length.to_css_string()),
+        Ok(format!("calc(2{unit})"))
+      );
+      assert_eq!(
+        Length::from_css_str(&format!("-1{unit}")).map(Length::non_negative),
+        Ok(None),
+        "{unit}"
+      );
+    }
   }
 
   #[test]
@@ -1104,41 +1322,18 @@ mod tests {
 
   #[test]
   fn parse_calc_supports_lh_and_rlh() {
-    let parsed = Length::from_css_str("calc(1lh + 2rlh - 3px)");
     assert_eq!(
-      parsed,
-      Ok(Length::Calc(
-        CalcFormula {
-          lh: 1.0,
-          rlh: 2.0,
-          px: -3.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      ))
+      Length::from_css_str("calc(1lh + 2rlh - 3px)").map(|length| length.to_css_string()),
+      Ok("calc(1lh - 3px + 2rlh)".to_string())
     );
   }
 
   #[test]
   fn calc_lh_resolves_through_line_height_basis() {
-    let sizing = sizing();
-    let parsed = Length::from_css_str("calc(1lh + 2px)");
-    assert_eq!(
-      parsed,
-      Ok(Length::Calc(
-        CalcFormula {
-          lh: 1.0,
-          px: 2.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      ))
-    );
-    if let Ok(value) = parsed {
-      assert_near(value.to_px(&sizing, 0.0), 34.0);
-    }
+    let value = Length::from_css_str("calc(1lh + 2px)").expect("parses");
+
+    assert_eq!(value.to_css_string(), "calc(1lh + 2px)");
+    assert_near(value.to_px(&sizing(), 0.0), 34.0);
   }
 
   #[test]
@@ -1152,19 +1347,9 @@ mod tests {
 
   #[test]
   fn parse_calc_supports_modern_viewport_and_container_units() {
-    let parsed = Length::from_css_str("calc(20cqmax + 5px - 2cqb)");
     assert_eq!(
-      parsed,
-      Ok(Length::Calc(
-        CalcFormula {
-          cqmax: 20.0,
-          cqh: -2.0,
-          px: 5.0,
-          ..Default::default()
-        }
-        .compress()
-        .unwrap()
-      ))
+      Length::from_css_str("calc(20cqmax + 5px - 2cqb)").map(|length| length.to_css_string()),
+      Ok("calc(-2cqb + 20cqmax + 5px)".to_string())
     );
   }
 
@@ -1217,23 +1402,32 @@ mod tests {
   #[test]
   fn parse_calc_supports_constants() {
     // A constant is a number, which is a length only in SVG attribute mode.
-    assert_eq!(
-      svg_attribute_length("calc(pi)").as_ref(),
-      Ok(&Length::Px(std::f32::consts::PI))
-    );
-    assert_eq!(
-      svg_attribute_length("calc(e)").as_ref(),
-      Ok(&Length::Px(std::f32::consts::E))
-    );
+    let user_units =
+      |css| svg_attribute_length(css).map(|length| length.to_px_unclamped(&sizing(), 0.0));
+    let px = |value| Length::Px(value).to_px_unclamped(&sizing(), 0.0);
 
-    let inf = svg_attribute_length("calc(infinity)");
-    assert_matches!(inf, Ok(Length::Px(v)) if v.is_infinite() && v.is_sign_positive());
+    assert_eq!(user_units("calc(pi)"), Ok(px(std::f32::consts::PI)));
+    assert_eq!(user_units("calc(e)"), Ok(px(std::f32::consts::E)));
+    // Blink's `CalculationValue::Evaluate` takes an infinity as the largest float, and NaN as 0.
+    assert_eq!(user_units("calc(infinity)"), Ok(f32::MAX));
+    assert_eq!(user_units("calc(-infinity)"), Ok(f32::MIN));
+    assert_eq!(user_units("calc(nan)"), Ok(0.0));
+  }
 
-    let neg_inf = svg_attribute_length("calc(-infinity)");
-    assert_matches!(neg_inf, Ok(Length::Px(v)) if v.is_infinite() && v.is_sign_negative());
+  /// Blink's `IsResolvableLength` keeps a length whose `sign()` reads a percentage for its basis,
+  /// so the sign follows the basis.
+  #[test]
+  fn a_percentage_inside_sign_waits_for_its_basis() {
+    let sizing = sizing();
+    let Ok(length) = Length::from_css_str("calc(10px * sign(10%))") else {
+      panic!("calc(10px * sign(10%)) did not parse");
+    };
 
-    let nan = svg_attribute_length("calc(nan)");
-    assert_matches!(nan, Ok(Length::Px(v)) if v.is_nan());
+    let ten = Length::Px(10.0).to_px_unclamped(&sizing, 0.0);
+
+    assert_eq!(length.to_px_unclamped(&sizing, 100.0), ten);
+    assert_eq!(length.to_px_unclamped(&sizing, 0.0), 0.0);
+    assert_eq!(length.to_px_unclamped(&sizing, -100.0), -ten);
   }
 
   #[test]
@@ -1269,7 +1463,7 @@ mod tests {
       let finite = match length.to_layout_length(&sizing) {
         LayoutLength::Fixed(px) => px.is_finite(),
         LayoutLength::Percent(percent) => percent.is_finite(),
-        LayoutLength::Calc { px, percent } => px.is_finite() && percent.is_finite(),
+        LayoutLength::Calculated(value) => value.evaluate(200.0).is_finite(),
         _ => true,
       };
 

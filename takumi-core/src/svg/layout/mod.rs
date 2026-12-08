@@ -204,7 +204,7 @@ impl<'a> SvgLayout<'a> {
       });
     }
 
-    color.resolve(styled.context.current_color)
+    color.resolve(styled.context.current_color).to_rgba8()
   }
 
   fn read(&self, reads: HostReads) {
@@ -434,7 +434,7 @@ impl<'a> SvgLayout<'a> {
   }
 
   /// `length` in user units against the viewport of `scope`.
-  fn px(&self, styled: &Styled, scope: &Scope, length: Length, axis: LengthAxis) -> f32 {
+  fn px(&self, styled: &Styled, scope: &Scope, length: &Length, axis: LengthAxis) -> f32 {
     SvgLengthContext::new(scope.view_box).resolve(length, axis, styled.sizing())
   }
 
@@ -449,7 +449,7 @@ impl<'a> SvgLayout<'a> {
   ) -> f32 {
     let length = self.length_attribute(styled.index, name).unwrap_or(default);
 
-    self.px(styled, scope, length, axis)
+    self.px(styled, scope, &length, axis)
   }
 
   /// Blink's `LayoutObject::StyleRef().Display() != kNone` and the conditional processing of

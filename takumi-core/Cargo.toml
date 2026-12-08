@@ -15,7 +15,6 @@ ignored = ["serde_bytes"]
 [dependencies]
 log.workspace = true
 data-url.workspace = true
-color.workspace = true
 serde_bytes.workspace = true
 thiserror.workspace = true
 typed-builder.workspace = true
@@ -61,7 +60,19 @@ features = ["rc"]
 workspace = true
 features = ["png", "jpeg", "webp", "gif"]
 
+[dependencies.fdeflate]
+workspace = true
+optional = true
+
 [dependencies.png]
+workspace = true
+optional = true
+
+[dependencies.libz-rs-sys]
+workspace = true
+optional = true
+
+[dependencies.zlib-rs]
 workspace = true
 optional = true
 
@@ -95,14 +106,14 @@ workspace = true
 [dependencies.unicode-bidi]
 workspace = true
 
-[dependencies.wuff]
+[dependencies.brotli-decompressor]
 workspace = true
 optional = true
 
 [features]
 default = ["woff2", "woff", "svg-raster", "image-decoding"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
-png = ["dep:png"]
+png = ["dep:png", "dep:libz-rs-sys", "dep:zlib-rs"]
 jpeg = ["dep:zune-jpeg", "dep:zune-core"]
 webp = ["dep:image-webp", "dep:libwebp-sys"]
 gif = ["dep:gif"]
@@ -114,8 +125,8 @@ svg = ["svg-sizing"]
 html-svg-nodes = ["svg"]
 # Rasterizing an SVG: the filter pipeline and `SvgSource::rasterize_cached`. A backend that does not rasterize goes without.
 svg-raster = ["svg"]
-woff2 = ["dep:wuff", "wuff/brotli"]
-woff = ["dep:wuff", "wuff/z"]
+woff2 = ["dep:brotli-decompressor"]
+woff = ["dep:fdeflate"]
 rayon = ["dep:rayon"]
 # The paint tree: what the backends paint, as data. Off by default; `takumi-paint` turns it on.
 paint-tree = []
@@ -127,7 +138,12 @@ font-face = []
 fragmentation = []
 
 [dev-dependencies]
+flate2.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies.wuff]
+workspace = true
+features = ["brotli"]
 
 [dev-dependencies.unicode-bidi]
 workspace = true

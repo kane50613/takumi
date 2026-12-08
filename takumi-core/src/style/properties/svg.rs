@@ -8,9 +8,9 @@ use crate::{
   geometry::{PathCommand, Point},
   path_data::PathData,
   style::{
-    Animatable, Color, ColorInput, FromCss, Length, MakeComputed, ParseMode, ParseResult,
-    SizingContext, ToCss, ValueError, discrete, impl_css_enum, lerp, parse_nested_block,
-    properties::interpolate_repeated_list, unexpected_token,
+    AbsoluteColor, Animatable, ColorInput, FromCss, Length, MakeComputed, NonNegative, ParseMode,
+    ParseResult, SizingContext, ToCss, ValueError, discrete, impl_css_enum, lerp,
+    parse_nested_block, properties::interpolate_repeated_list, unexpected_token,
   },
 };
 
@@ -102,7 +102,7 @@ impl Animatable for SvgPaint {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Self::Color(from), Self::Color(to)) => Self::Color(ColorInput::interpolated(
@@ -188,13 +188,10 @@ impl StrokeDasharray {
   }
 
   fn item<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Length> {
-    let length = Length::from_css_in(input, ParseMode::SvgAttribute)?;
-
-    if matches!(length, Length::Auto) || length.is_negative() {
-      return Err(ValueError::invalid("a dash must be a non-negative length"));
-    }
-
-    Ok(length)
+    Length::from_css_in(input, ParseMode::SvgAttribute)?
+      .non_negative()
+      .filter(|length| !matches!(length, Length::Auto))
+      .ok_or_else(|| ValueError::invalid("a dash must be a non-negative length"))
   }
 }
 
@@ -212,7 +209,7 @@ impl Animatable for StrokeDasharray {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = interpolate_repeated_list(&from.0, &to.0, progress, sizing, current_color).map_or_else(
       || discrete(from, to, progress),
@@ -277,7 +274,7 @@ impl Animatable for StrokeMiterlimit {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     self.0 = lerp(from.0, to.0, progress);
   }
@@ -695,7 +692,7 @@ impl_css_enum!(
 );
 
 /// Blink's `baseline-shift`: a length, or `sub`/`super`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BaselineShift {
   /// Raises the baseline by the length, lowers it when negative.
   Length(Length),
@@ -726,7 +723,7 @@ impl Animatable for BaselineShift {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = match (from, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(Length::interpolated(
@@ -851,7 +848,7 @@ impl Animatable for SvgPath {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     *self = from
       .lerped(to, progress)

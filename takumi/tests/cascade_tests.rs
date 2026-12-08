@@ -229,6 +229,22 @@ fn important_inline_wins_over_important_rules() {
   assert_eq!(layered.children[0].width, 55.0);
 }
 
+#[test]
+fn default_is_a_named_cascade_layer() {
+  let measured = measure_with_css(
+    Node::container([block("box"), block("nested")]),
+    r#"
+      @layer reset, default;
+      @layer default { .box { width: 40px; } }
+      @layer reset { .box { width: 20px; } }
+      @layer theme.default { .nested { width: 30px; } }
+    "#,
+  );
+
+  assert_eq!(measured.children[0].width, 40.0);
+  assert_eq!(measured.children[1].width, 30.0);
+}
+
 /// An HTML `style` attribute reaches the cascade through `parse_loosy`, and a
 /// `var()` value defers rather than parsing, so the marker has to survive the
 /// scan that spots the function.
@@ -605,6 +621,21 @@ fn tw_boxes_share_styles_only_when_their_classes_agree() {
     .collect();
 
   assert_eq!(widths, [10.0, 20.0, 10.0, 40.0]);
+}
+
+/// A registered value computes once, so an `<integer>` a math function computes to `3e+06`, which
+/// the syntax would not parse again, keeps its value beside a `var()` reference.
+#[test]
+fn a_computed_integer_survives_a_var_reference_beside_it() {
+  let result = measure_with_css(
+    block("box"),
+    r#"
+      @property --a { syntax: "<integer>"; inherits: false; initial-value: 7; }
+      .box { --a: calc(3000000); --c: var(--a); width: calc(var(--a) * 1px / 100000); }
+    "#,
+  );
+
+  assert_eq!(result.width, 30.0);
 }
 
 /// A CSS-wide keyword on a custom property resolves in the cascade instead of becoming its value:

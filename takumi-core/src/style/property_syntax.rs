@@ -12,12 +12,16 @@ use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, se
 use crate::{
   layout::layout_style::LayoutLength,
   style::{
-    Animatable, AnimationTime, BackgroundImage, Color, ColorInput, CssWideKeyword, FromCss,
-    FromCssStr, Length, MakeComputed, SizingContext, ToCss, Transform, Transforms, contains_token,
-    contains_var_references, is_math_function, length_from_dimension_unit, lerp, parse_angle,
-    parse_calc_number_expression, parse_percentage_value,
+    AbsoluteColor, Animatable, AnimationTime, BackgroundImage, ColorInput, FromCss, Length,
+    MakeComputed, SizingContext, ToCss, Transform, Transforms,
+    calculation::{CalculationNode, PixelsAndPercent},
+    contains_token, contains_var_references, is_math_function, is_reserved_custom_ident, lerp,
+    math::interpolate_number,
+    math_expression::{Category, Unit, numeric_value, parse_typed, write_calculation},
+    math_functions::{clamp_angle, clamp_to_f32},
+    number::NumericLiteral,
+    parse_resolution,
   },
-  viewport::Viewport,
 };
 
 /// The values a registered custom property takes.
@@ -93,20 +97,18 @@ enum Multiplier {
 enum Item {
   /// CSS px.
   Length(f32),
-  /// CSS px plus a percentage.
-  LengthPercentage {
-    px: f32,
-    percent: f32,
-  },
-  Number(f32),
-  Integer(f32),
-  Percentage(f32),
+  /// CSS px and a percentage, each kept when the value wrote one.
+  LengthPercentage(PixelsAndPercent),
+  Number(f64),
+  /// A number of Blink's `kInteger` unit type, which serializes as an `int`.
+  Integer(f64),
+  Percentage(f64),
   /// Degrees.
-  Angle(f32),
+  Angle(f64),
   /// Seconds.
-  Time(f32),
+  Time(f64),
   /// Dots per CSS px.
-  Resolution(f32),
+  Resolution(f64),
   Color(ColorInput),
   Transforms(Transforms),
   Specified(String),
@@ -171,23 +173,31 @@ impl PropertySyntax {
 
   /// Whether `value` computes without the element: no `var()`, and no length in a unit relative to
   /// its font or a query container, as Blink's `CSSValue::IsComputationallyIndependent` tells
-  /// literal by literal, so such units count even where a `calc()` cancels them.
+  /// literal by literal, so such units count even where a `calc()` cancels them. An image counts
+  /// whatever it holds, since it computes as specified and Blink takes any image.
   /// <https://drafts.css-houdini.org/css-properties-values-api-1/#computationally-independent>
   pub(crate) fn is_computationally_independent(&self, value: &str) -> bool {
-    if *self == Self::Universal {
+    let Self::Components(components) = self else {
       return true;
-    }
+    };
+
     if contains_var_references(value) {
       return false;
     }
 
-    self.compute(value, None).is_some()
-      && !contains_token(value, |token| {
+    let Some(component) = components
+      .iter()
+      .find(|component| component.parse_value(value, None).is_some())
+    else {
+      return false;
+    };
+
+    component.name == ComponentName::Type(DataType::Image)
+      || !contains_token(value, |token| {
         matches!(
           token,
-          Token::Dimension { value, unit, .. }
-            if length_from_dimension_unit(unit, *value)
-              .is_some_and(|length| !length.is_computationally_independent())
+          Token::Dimension { unit, .. }
+            if Unit::from_dimension(unit).is_some_and(|unit| !unit.is_computationally_independent())
         )
       })
   }
@@ -200,7 +210,7 @@ impl PropertySyntax {
     to: &str,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> Option<String> {
     let Self::Components(components) = self else {
       return None;
@@ -217,10 +227,11 @@ impl PropertySyntax {
       return None;
     }
 
+    let round_to_integer = components[from_index].name == ComponentName::Type(DataType::Integer);
     let items = from_items
       .iter()
       .zip(&to_items)
-      .map(|(from, to)| from.interpolate(to, progress, sizing, current_color))
+      .map(|(from, to)| from.interpolate(to, progress, round_to_integer, sizing, current_color))
       .collect::<Option<Vec<_>>>()?;
 
     Some(components[from_index].serialize(&items))
@@ -230,17 +241,8 @@ impl PropertySyntax {
 /// `value` rounded to the nearest integer, a half up toward positive infinity, as CSS rounds an
 /// `<integer>`.
 /// <https://drafts.csswg.org/css-values-4/#combine-integers>
-fn round_integer(value: f32) -> f32 {
+fn round_integer(value: f64) -> f64 {
   (value + 0.5).floor()
-}
-
-/// Whether `ident` is reserved, so neither a keyword of a syntax nor a `<custom-ident>`.
-/// <https://drafts.csswg.org/css-values-4/#custom-idents>
-fn is_reserved(ident: &str) -> bool {
-  CssWideKeyword::from_css_str(ident).is_ok()
-    || ["default", "revert", "revert-layer"]
-      .iter()
-      .any(|reserved| ident.eq_ignore_ascii_case(reserved))
 }
 
 impl SyntaxComponent {
@@ -324,7 +326,10 @@ impl SyntaxComponent {
 fn is_keyword(source: &str) -> bool {
   let mut input = Parser::new(source);
 
-  input.expect_ident().is_ok() && input.is_exhausted() && !is_reserved(source)
+  input
+    .expect_ident()
+    .is_ok_and(|ident| !is_reserved_custom_ident(ident))
+    && input.is_exhausted()
 }
 
 impl DataType {
@@ -355,49 +360,91 @@ impl DataType {
           return None;
         }
 
-        Some(length_item(length, percentage, sizing).unwrap_or_else(|| specified(input)))
+        Some(length_item(&length, percentage, sizing).unwrap_or_else(|| specified(input)))
       }
-      Self::Number => number(input).map(Item::Number),
-      Self::Integer => match input.try_parse(Parser::expect_integer) {
-        Ok(integer) => Some(Item::Integer(integer as f32)),
-        Err(_) => parse_calc_number_expression(input)
-          .ok()
-          .map(|value| Item::Integer(round_integer(value))),
-      },
-      Self::Percentage => parse_percentage_value(input)
-        .ok()
-        .map(|fraction| Item::Percentage(fraction * 100.0)),
-      Self::Angle => match input.next().ok()?.clone() {
-        // Not `Angle`, which wraps to a turn and takes a unitless number.
-        Token::Function(name) if is_math_function(&name) => {
-          parse_angle(&name, input).ok().map(Item::Angle)
-        }
-        Token::Dimension { value, unit, .. } => {
-          let degrees = match_ignore_ascii_case! { &unit,
-            "deg" => value,
-            "grad" => value * 0.9,
-            "rad" => value.to_degrees(),
-            "turn" => value * 360.0,
-            _ => return None,
-          };
+      Self::Number | Self::Integer | Self::Percentage | Self::Angle => {
+        input.skip_whitespace();
 
-          Some(Item::Angle(degrees))
+        let literal_start = input.position();
+        let token = input.next().ok()?.clone();
+        let literal = numeric_value(input.slice_from(literal_start));
+
+        match (self, token) {
+          (_, Token::Function(name)) if is_math_function(&name) => {
+            let category = match self {
+              Self::Percentage => Category::Percent,
+              Self::Angle => Category::Angle,
+              _ => Category::Number,
+            };
+            let expr = parse_typed(&name, input, category).ok()?;
+
+            // Blink's `ComputeRegisteredPropertyValue`. Without an element, a function that reads
+            // its lengths stays as specified.
+            Some(expr.compute_canonical(sizing).map_or_else(
+              || specified(input),
+              |value| match self {
+                // `ConvertToLength`, whose percentage is a float.
+                Self::Percentage => Item::Percentage(f64::from(clamp_to_f32(value))),
+                Self::Angle => Item::Angle(clamp_angle(value)),
+                Self::Integer => Item::Number(round_integer(value)),
+                _ => Item::Number(value),
+              },
+            ))
+          }
+          (Self::Number, Token::Number { .. }) => Some(Item::Number(literal)),
+          (
+            Self::Integer,
+            Token::Number {
+              int_value: Some(_), ..
+            },
+          ) => Some(Item::Integer(literal)),
+          (Self::Percentage, Token::Percentage { .. }) => Some(Item::Percentage(literal)),
+          // Not `Angle`, which wraps to a turn and takes a unitless number.
+          (Self::Angle, Token::Dimension { unit, .. }) => {
+            let degrees = match_ignore_ascii_case! { &unit,
+              "deg" => literal,
+              "grad" => literal * 0.9,
+              "rad" => literal.to_degrees(),
+              "turn" => literal * 360.0,
+              _ => return None,
+            };
+
+            Some(Item::Angle(clamp_angle(degrees)))
+          }
+          _ => None,
         }
-        _ => None,
+      }
+      Self::Time => match AnimationTime::from_css(input).ok()? {
+        AnimationTime::Milliseconds(milliseconds) => {
+          Some(Item::Time(f64::from(milliseconds) / 1000.0))
+        }
+        AnimationTime::Seconds(seconds) => Some(Item::Time(f64::from(seconds))),
+        // Without an element, a function that reads its lengths stays as specified.
+        AnimationTime::Math(expr) => Some(
+          expr
+            .compute_canonical(sizing)
+            .map_or_else(|| specified(input), Item::Time),
+        ),
       },
-      Self::Time => AnimationTime::from_css(input)
-        .ok()
-        .map(|time| Item::Time(time.milliseconds / 1000.0)),
-      Self::Resolution => match input.next().ok()? {
-        Token::Dimension { value, unit, .. } if *value >= 0.0 => {
-          let dppx = match_ignore_ascii_case! { unit,
-            "dppx" | "x" => *value,
+      Self::Resolution => match input.next().ok()?.clone() {
+        Token::Dimension { value, unit, .. } if value >= 0.0 => {
+          let dppx = match_ignore_ascii_case! { &unit,
+            "dppx" | "x" => value,
             "dpi" => value / 96.0,
             "dpcm" => value * 2.54 / 96.0,
             _ => return None,
           };
 
-          Some(Item::Resolution(dppx))
+          Some(Item::Resolution(f64::from(dppx)))
+        }
+        Token::Function(name) if is_math_function(&name) => {
+          let expr = parse_resolution(&name, input).ok()?;
+
+          Some(
+            expr
+              .compute_canonical(sizing)
+              .map_or_else(|| specified(input), Item::Resolution),
+          )
         }
         _ => None,
       },
@@ -415,23 +462,10 @@ impl DataType {
           return None;
         }
 
-        let image = BackgroundImage::from_css(input).ok()?;
-        let Some(sizing) = sizing else {
-          return Some(specified(input));
-        };
-        let (mut computed, mut before, mut after) = (image.clone(), String::new(), String::new());
-
-        computed.make_computed(sizing);
-        image.to_css(&mut before).ok()?;
-        computed.to_css(&mut after).ok()?;
-
-        // Only a relative length changes in computing, and the rest stays as written, as Chromium
-        // keeps it.
-        Some(if before == after {
-          specified(input)
-        } else {
-          Item::Specified(after)
-        })
+        // Blink's `ComputeRegisteredPropertyValue` keeps an image as specified.
+        BackgroundImage::from_css(input)
+          .ok()
+          .map(|image| Item::Specified(image.to_css_string()))
       }
       Self::Url => {
         let url = match input.next().ok()? {
@@ -469,7 +503,7 @@ impl DataType {
         let ident = input.expect_ident().ok()?;
         let mut serialized = String::new();
 
-        if is_reserved(ident) {
+        if is_reserved_custom_ident(ident) {
           return None;
         }
         serialize_identifier(ident, &mut serialized).ok()?;
@@ -488,99 +522,88 @@ fn quoted(text: &str) -> String {
   quoted
 }
 
-/// A `<number>`, or a `calc()` that reduces to one.
-fn number(input: &mut Parser<'_>) -> Option<f32> {
-  input
-    .try_parse(Parser::expect_number)
-    .ok()
-    .or_else(|| parse_calc_number_expression(input).ok())
-}
-
 /// Whether `length` is a length, or a length or a percentage when `percentage` allows one.
 fn is_length(length: &Length, percentage: bool) -> bool {
   match length {
     Length::Auto => false,
     Length::Percentage(_) => percentage,
-    Length::Calc(formula) => {
-      let sizing = SizingContext::builder()
-        .viewport(Viewport::new((100, 100)))
-        .build();
-
-      percentage || formula.resolve(&sizing).components().1 == 0.0
-    }
-    Length::Math(expr) => percentage || !expr.has_percent(),
+    Length::Math(expr) => percentage || expr.is_length(),
+    Length::Calculated(value) => percentage || !value.has_percent(),
     _ => true,
   }
 }
 
 /// `length` in CSS px, with any percentage kept beside it, or `None` without a `sizing` it
 /// resolves against.
-fn length_item(length: Length, percentage: bool, sizing: Option<&SizingContext>) -> Option<Item> {
+fn length_item(length: &Length, percentage: bool, sizing: Option<&SizingContext>) -> Option<Item> {
   let sizing = sizing?;
 
-  // A math function that needs the percentage basis computes its other units and stays a function.
-  if let Length::Math(expr) = length
-    && expr.has_percent()
-  {
-    // A full interner leaves no tree to compute into, so the value is invalid rather than `auto`.
-    let computed = expr.make_computed(sizing);
+  // Blink's `ConvertToLength` against unzoomed sizes, a math function's units but the percentage
+  // computed.
+  let computed = match length {
+    Length::Math(expr) => expr.make_computed(sizing),
+    length => match length.to_layout_length(sizing) {
+      LayoutLength::Fixed(px) => Length::Px(sizing.to_css(px)),
+      LayoutLength::Percent(fraction) => Length::Percentage(fraction * 100.0),
+      _ => return None,
+    },
+  };
 
-    if computed == Length::Auto {
-      return None;
-    }
-
-    let mut serialized = String::new();
-
-    computed.to_css(&mut serialized).ok()?;
-    return Some(Item::Specified(serialized));
-  }
-
-  match length.to_layout_length(sizing) {
-    LayoutLength::Fixed(px) if percentage => Some(Item::LengthPercentage {
-      px: sizing.to_css(px),
-      percent: 0.0,
-    }),
-    LayoutLength::Fixed(px) => Some(Item::Length(sizing.to_css(px))),
-    LayoutLength::Percent(fraction) if percentage => Some(Item::LengthPercentage {
-      px: 0.0,
-      percent: fraction * 100.0,
-    }),
-    LayoutLength::Calc { px, percent } if percentage => Some(Item::LengthPercentage {
-      px: sizing.to_css(px),
-      percent: percent * 100.0,
+  match computed {
+    Length::Px(px) if percentage => Some(Item::LengthPercentage(PixelsAndPercent::pixels(px))),
+    Length::Px(px) => Some(Item::Length(px)),
+    Length::Percentage(percent) if percentage => Some(Item::LengthPercentage(PixelsAndPercent {
+      pixels: 0.0,
+      percent,
+      has_explicit_pixels: false,
+      has_explicit_percent: true,
+    })),
+    Length::Calculated(ref value) if percentage => Some(match value.pixels_and_percent() {
+      Some(value) => Item::LengthPercentage(value),
+      None => Item::Specified(computed.to_css_string()),
     }),
     _ => None,
   }
 }
 
 impl Item {
+  /// `round_to_integer` as Blink's `CSSNumberInterpolationType` takes it for an `<integer>`.
   fn interpolate(
     &self,
     to: &Self,
     progress: f32,
+    round_to_integer: bool,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> Option<Self> {
     let mix = |from: f32, to: f32| lerp(from, to, progress);
+    let number = |from: f64, to: f64| interpolate_number(from, to, f64::from(progress));
 
     Some(match (self, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(mix(*from, *to)),
-      (
-        Self::LengthPercentage { px, percent },
-        Self::LengthPercentage {
-          px: to_px,
-          percent: to_percent,
-        },
-      ) => Self::LengthPercentage {
-        px: mix(*px, *to_px),
-        percent: mix(*percent, *to_percent),
-      },
-      (Self::Number(from), Self::Number(to)) => Self::Number(mix(*from, *to)),
-      (Self::Integer(from), Self::Integer(to)) => Self::Integer(round_integer(mix(*from, *to))),
-      (Self::Percentage(from), Self::Percentage(to)) => Self::Percentage(mix(*from, *to)),
-      (Self::Angle(from), Self::Angle(to)) => Self::Angle(mix(*from, *to)),
-      (Self::Time(from), Self::Time(to)) => Self::Time(mix(*from, *to)),
-      (Self::Resolution(from), Self::Resolution(to)) => Self::Resolution(mix(*from, *to)),
+      // Blink's `CalculationValue::Blend` of px and a percentage.
+      (Self::LengthPercentage(from), Self::LengthPercentage(to)) => {
+        Self::LengthPercentage(PixelsAndPercent {
+          pixels: mix(from.pixels, to.pixels),
+          percent: mix(from.percent, to.percent),
+          has_explicit_pixels: from.has_explicit_pixels | to.has_explicit_pixels,
+          has_explicit_percent: from.has_explicit_percent | to.has_explicit_percent,
+        })
+      }
+      // Blink's `CSSNumberInterpolationType::CreateCSSValue`, which rounds a half away from zero.
+      (Self::Number(from) | Self::Integer(from), Self::Number(to) | Self::Integer(to)) => {
+        let value = number(*from, *to);
+
+        if round_to_integer {
+          Self::Integer(value.round())
+        } else {
+          Self::Number(value)
+        }
+      }
+      (Self::Percentage(from), Self::Percentage(to)) => Self::Percentage(number(*from, *to)),
+      (Self::Angle(from), Self::Angle(to)) => Self::Angle(number(*from, *to)),
+      (Self::Time(from), Self::Time(to)) => Self::Time(number(*from, *to)),
+      (Self::Resolution(from), Self::Resolution(to)) => Self::Resolution(number(*from, *to)),
       (Self::Color(from), Self::Color(to)) => Self::Color(ColorInput::interpolated(
         from,
         to,
@@ -600,47 +623,32 @@ impl Item {
   }
 }
 
-/// `alpha` to two decimals when they keep its 8-bit value, and to three otherwise, as Blink
-/// serializes the alpha of a color.
-fn serialized_alpha(alpha: u8) -> f32 {
-  let fraction = f32::from(alpha) / 255.0;
-  let two = (fraction * 100.0).round() / 100.0;
-
-  if (two * 255.0).round() as u8 == alpha {
-    two
-  } else {
-    (fraction * 1000.0).round() / 1000.0
-  }
-}
-
 impl ToCss for Item {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let number = |dest: &mut W, value: f32, unit: &str| {
-      value.to_css(dest)?;
-      dest.write_str(unit)
+    // Blink's `CSSPrimitiveValue::CreateFromLength`.
+    let length = |dest: &mut W, value: f32, unit: &str| {
+      write!(dest, "{}", NumericLiteral::new(f64::from(value), unit))
     };
 
     match self {
-      Self::Length(px) => number(dest, *px, "px"),
-      Self::LengthPercentage { px, percent } if *percent == 0.0 => number(dest, *px, "px"),
-      Self::LengthPercentage { px, percent } if *px == 0.0 => number(dest, *percent, "%"),
-      Self::LengthPercentage { px, percent } => {
-        dest.write_str("calc(")?;
-        number(dest, *percent, "%")?;
-        dest.write_str(if *px < 0.0 { " - " } else { " + " })?;
-        number(dest, px.abs(), "px)")
+      Self::Length(px) => length(dest, *px, "px"),
+      Self::LengthPercentage(value) if !value.has_explicit_percent => {
+        length(dest, value.pixels, "px")
       }
-      Self::Number(value) | Self::Integer(value) => number(dest, *value, ""),
-      Self::Percentage(value) => number(dest, *value, "%"),
-      Self::Angle(degrees) => number(dest, *degrees, "deg"),
-      Self::Time(seconds) => number(dest, *seconds, "s"),
-      Self::Resolution(dppx) => number(dest, *dppx, "dppx"),
-      Self::Color(ColorInput::CurrentColor) => dest.write_str("currentcolor"),
-      Self::Color(ColorInput::Value(Color([r, g, b, 255]))) => write!(dest, "rgb({r}, {g}, {b})"),
-      Self::Color(ColorInput::Value(Color([r, g, b, alpha]))) => {
-        write!(dest, "rgba({r}, {g}, {b}, ")?;
-        number(dest, serialized_alpha(*alpha), ")")
+      // A calculation without px writes its percentage alone.
+      Self::LengthPercentage(value) if !value.has_explicit_pixels || value.pixels == 0.0 => {
+        length(dest, value.percent, "%")
       }
+      Self::LengthPercentage(value) => {
+        write_calculation(&CalculationNode::PixelsAndPercent(*value), dest)
+      }
+      Self::Number(value) => write!(dest, "{}", NumericLiteral::new(*value, "")),
+      // Blink's `ClampTo<int>`, which the cast saturates as.
+      Self::Integer(value) => write!(dest, "{}", *value as i32),
+      Self::Percentage(value) => write!(dest, "{}", NumericLiteral::new(*value, "%")),
+      Self::Angle(degrees) => write!(dest, "{}", NumericLiteral::new(*degrees, "deg")),
+      Self::Time(seconds) => write!(dest, "{}", NumericLiteral::new(*seconds, "s")),
+      Self::Resolution(dppx) => write!(dest, "{}", NumericLiteral::new(*dppx, "dppx")),
       Self::Color(color) => color.to_css(dest),
       Self::Transforms(transforms) => transforms.to_css(dest),
       Self::Specified(text) => dest.write_str(text),
@@ -749,12 +757,14 @@ mod tests {
       Some(r"\31 foo")
     );
     assert_eq!(compute("<custom-ident>", "revert-layer"), None);
+    assert_eq!(compute("<custom-ident>", "revert-rule"), None);
     assert!("revert".parse::<PropertySyntax>().is_err());
     assert!("REVERT-LAYER | <length>".parse::<PropertySyntax>().is_err());
+    assert!(r"\69 nherit | <length>".parse::<PropertySyntax>().is_err());
   }
 
-  /// Math with absolute or viewport lengths computes without the element, and a gradient stop in
-  /// `em`, or font units that cancel, do not.
+  /// Math with absolute or viewport lengths computes without the element, and so does any image,
+  /// which Blink keeps as specified. Font units that cancel do not.
   #[test]
   fn tells_which_values_compute_without_the_element() {
     let independent = |syntax: &str, value: &str| {
@@ -766,7 +776,7 @@ mod tests {
 
     assert!(independent("<length>", "calc(1px + 1px)"));
     assert!(independent("<image>", "linear-gradient(red 10px, blue)"));
-    assert!(!independent("<image>", "linear-gradient(red 1em, blue)"));
+    assert!(independent("<image>", "linear-gradient(red 1em, blue)"));
     assert!(!independent("<length>", "10cqw"));
     assert!(independent("<length>", "100vw"));
     assert!(independent("<length-percentage>", "calc(10% + 1vmin)"));
@@ -818,6 +828,66 @@ mod tests {
       compute("<integer>", "max(2, 3)", 16.0).as_deref(),
       Some("3")
     );
+    for (syntax, value, chromium) in [
+      ("<time>", "calc(1s + 500ms)", "1.5s"),
+      ("<time>", "calc(1.5ms)", "0.0015s"),
+      ("<time>", "clamp(100ms, 2s, 1s)", "1s"),
+      ("<time>", "calc(1s - 2s)", "-1s"),
+      ("<time>", "calc(1s * 1em / 1px)", "20s"),
+      ("<time>", "calc(1ms * 1e40)", "3.40282e+35s"),
+      ("<time>", "calc(infinity * 1s)", "1.79769e+308s"),
+      ("<time>", "calc(nan * 1s)", "0s"),
+      ("<time>#", "calc(1s + 1ms), 2s", "1.001s, 2s"),
+      ("<resolution>", "calc(1dppx + 1x)", "2dppx"),
+      ("<resolution>", "calc(96dpi)", "1dppx"),
+      ("<resolution>", "calc(1dpcm)", "0.0264583dppx"),
+      ("<resolution>", "calc(1dpi + 1dpcm)", "0.036875dppx"),
+      ("<resolution>", "calc(2dpcm * 3)", "0.15875dppx"),
+      ("<resolution>", "min(2x, 1dppx)", "1dppx"),
+      ("<resolution>", "clamp(1x, 3dppx, 2x)", "2dppx"),
+      ("<resolution>", "calc(-1x)", "0dppx"),
+      ("<resolution>", "calc(1x - 2x)", "0dppx"),
+      ("<resolution>", "calc(1DPPX)", "1dppx"),
+      ("<resolution>", "calc(1dppx * 1em / 1px)", "20dppx"),
+    ] {
+      assert_eq!(
+        compute(syntax, value, 20.0).as_deref(),
+        Some(chromium),
+        "{syntax} {value}"
+      );
+    }
+
+    for (syntax, value) in [
+      ("<time>", "calc(1s + 1hz)"),
+      ("<time>", "calc(1s + 0)"),
+      ("<time>", "calc(1s + 10%)"),
+      ("<resolution>", "calc(1dppx + 0)"),
+      ("<resolution>", "calc(1s)"),
+    ] {
+      assert_eq!(compute(syntax, value, 20.0), None, "{syntax} {value}");
+    }
+  }
+
+  /// A time between the extremes of a double interpolates without overflowing, as Chromium 158
+  /// animates `calc(-infinity * 1s)` to `calc(infinity * 1s)`.
+  #[test]
+  fn a_time_interpolates_between_extremes() {
+    let syntax: PropertySyntax = "<time>".parse().expect("the syntax parses");
+    let sizing = SizingContext::builder()
+      .viewport(Viewport::new((100, 100)))
+      .build();
+    let at = |progress| {
+      syntax.interpolate(
+        "calc(-infinity * 1s)",
+        "calc(infinity * 1s)",
+        progress,
+        &sizing,
+        Color::black().into(),
+      )
+    };
+
+    assert_eq!(at(0.0).as_deref(), Some("-1.79769e+308s"));
+    assert_eq!(at(0.5).as_deref(), Some("0s"));
   }
 
   /// A turn and more interpolates through every angle on the way, as Chromium animates it.
@@ -827,7 +897,8 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let at = |progress| syntax.interpolate("0deg", "720deg", progress, &sizing, Color::black());
+    let at =
+      |progress| syntax.interpolate("0deg", "720deg", progress, &sizing, Color::black().into());
 
     assert_eq!(at(0.25).as_deref(), Some("180deg"));
     assert_eq!(at(0.75).as_deref(), Some("540deg"));
@@ -835,11 +906,111 @@ mod tests {
       "<integer>"
         .parse::<PropertySyntax>()
         .expect("the syntax parses")
-        .interpolate("-2", "-1", 0.5, &sizing, Color::black())
+        .interpolate("-2", "-1", 0.5, &sizing, Color::black().into())
         .as_deref(),
-      Some("-1")
+      Some("-2")
     );
     assert_eq!(syntax.compute("0", None), None);
     assert_eq!(syntax.compute("none", None), None);
+  }
+
+  /// Blink's `InterpolableNumber::Interpolate` weighs each endpoint whole, and an `<integer>`
+  /// rounds a half away from zero, as Chrome animates each halfway between these endpoints.
+  #[test]
+  fn numbers_interpolate_as_chrome_does() {
+    let sizing = SizingContext::builder()
+      .viewport(Viewport::new((100, 100)))
+      .build();
+
+    for (syntax, from, to, halfway) in [
+      ("<number>", "-3e38", "3e38", "0"),
+      ("<percentage>", "-3e38%", "3e38%", "0%"),
+      ("<angle>", "-3e38deg", "3e38deg", "0deg"),
+      ("<integer>", "-5", "0", "-3"),
+      ("<integer>", "-2", "-1", "-2"),
+    ] {
+      assert_eq!(
+        syntax
+          .parse::<PropertySyntax>()
+          .expect("the syntax parses")
+          .interpolate(from, to, 0.5, &sizing, Color::black().into())
+          .as_deref(),
+        Some(halfway),
+        "{syntax} {from} {to}"
+      );
+    }
+  }
+
+  /// A registered number, integer, percentage or angle keeps a double, as Blink's
+  /// `CSSNumericLiteralValue` and `InterpolableNumber` do, so an easing past 0 or 1 does not
+  /// saturate at the float range. Each value is what headless Chrome computes.
+  #[test]
+  fn numbers_keep_double_precision_as_chrome_does() {
+    let mut sizing = SizingContext::builder()
+      .viewport(Viewport::new((100, 100)))
+      .build();
+
+    sizing.font_size = 20.0;
+
+    let syntax = |syntax: &str| syntax.parse::<PropertySyntax>().expect("the syntax parses");
+
+    for (name, value, computed) in [
+      ("<number>", "1e20", "1e+20"),
+      ("<number>", "1e39", "3.40282e+38"),
+      ("<number>", "calc(1e39)", "3.40282e+38"),
+      ("<number>", "123456.5001", "123457"),
+      ("<number>", "calc(123456.5001)", "123457"),
+      ("<number>", "16777217", "1.67772e+07"),
+      ("<angle>", "3e38deg", "2.86708e+15deg"),
+      ("<angle>", "1rad", "57.2958deg"),
+      ("<angle>", "0.1grad", "0.09deg"),
+      ("<percentage>", "1e39%", "3.40282e+38%"),
+      ("<percentage>", "calc(100% / 3)", "33.3333%"),
+      ("<integer>", "calc(2.5)", "3"),
+      ("<integer>", "calc(-2.5)", "-2"),
+      ("<integer>", "2147483648", "2147483647"),
+      ("<integer>", "calc(1e20)", "1e+20"),
+      ("<integer>", "3000000", "3000000"),
+      ("<integer>", "calc(3000000)", "3e+06"),
+      ("<number>", "calc(infinity)", "1.79769e+308"),
+      ("<number>", "calc(NaN)", "0"),
+      ("<number>", "-0", "0"),
+      ("<angle>", "calc(infinity * 1deg)", "2.86708e+15deg"),
+      ("<percentage>", "calc(infinity * 1%)", "3.40282e+38%"),
+      ("<number>", "calc(1em / 1px)", "20"),
+      ("<integer>", "calc(1em / 1px)", "20"),
+      ("<angle>", "calc(1deg * 1em / 1px)", "20deg"),
+      ("<percentage>", "calc(1% * 1em / 1px)", "20%"),
+    ] {
+      assert_eq!(
+        syntax(name).compute(value, Some(&sizing)).as_deref(),
+        Some(computed),
+        "{name} {value}"
+      );
+    }
+
+    for (name, from, to, progress, interpolated) in [
+      ("<number>", "0", "3e38", 2.0, "6e+38"),
+      ("<number>", "-3e38", "3e38", -1.0, "-9e+38"),
+      ("<number>", "3e38", "3.4e38", 2.0, "3.8e+38"),
+      ("<number>", "0.1", "0.2", -1.0, "0"),
+      ("<percentage>", "3e38%", "3.4e38%", 2.0, "3.8e+38%"),
+      ("<angle>", "3e38deg", "3.4e38deg", 2.0, "2.86708e+15deg"),
+      ("<integer>", "0", "10", 2.0, "20"),
+      ("<integer>", "0", "3", 0.5, "2"),
+      ("<integer>", "2147483648", "2147483648", 0.5, "2147483647"),
+      ("<integer>", "0", "3000000", 0.999_999, "2999997"),
+      ("<integer>", "calc(0)", "calc(3000000)", 1.0, "3000000"),
+      ("<integer>", "calc(0)", "calc(3000000)", 0.5, "1500000"),
+      ("<number>", "0", "3000000", 0.5, "1.5e+06"),
+    ] {
+      assert_eq!(
+        syntax(name)
+          .interpolate(from, to, progress, &sizing, Color::black().into())
+          .as_deref(),
+        Some(interpolated),
+        "{name} {from} {to} at {progress}"
+      );
+    }
   }
 }

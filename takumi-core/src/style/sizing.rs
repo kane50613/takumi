@@ -150,18 +150,20 @@ impl SizingContext {
 
   /// The sizing a media or container query resolves its lengths in: the viewport's font.
   pub(crate) fn for_media(viewport: Viewport) -> Self {
+    let font_size = viewport.to_device(viewport.font_size);
+
     Self {
       viewport,
       container_size: Size::NONE,
       container_read: Default::default(),
       font_read: None,
       current_color_read: None,
-      font_size: viewport.font_size,
+      font_size,
       root_font_size: None,
-      line_height: viewport.font_size,
-      root_line_height: Some(viewport.font_size),
-      ch: viewport.font_size / 2.0,
-      ex: viewport.font_size / 2.0,
+      line_height: font_size,
+      root_line_height: Some(font_size),
+      ch: font_size / 2.0,
+      ex: font_size / 2.0,
       color_scheme: viewport.color_scheme,
     }
   }
