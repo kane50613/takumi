@@ -10,6 +10,7 @@ use super::{
 use crate::{
   geometry::Rect,
   style::{Affine, Angle, Direction, TextAnchor},
+  svg::layout::budget::Budget,
 };
 
 /// Blink's `SvgPerCharacterInfo`, of one addressable character.
@@ -27,6 +28,8 @@ struct Character {
   length_adjust_scale: f32,
   text_length_shift: f32,
   text_length_resolved: bool,
+  /// Whether it starts the range of an element whose `textLength` is resolved.
+  starts_resolved_range: bool,
   hidden: bool,
   in_text_path: bool,
   baseline_shift: f32,
@@ -55,6 +58,7 @@ pub(super) fn lay_out<'f, 'c>(
   content: &'f TextContent,
   svg: &SvgInlineNodeData,
   fragments: &'f [TextFragment<'c>],
+  budget: &mut Budget,
 ) -> Option<LaidOutText<'f, 'c>> {
   let mut characters = set_flags(fragments);
 
@@ -71,26 +75,12 @@ pub(super) fn lay_out<'f, 'c>(
 
   adjust_positions_dx_dy(&mut characters, svg);
 
-  // What each `textLength` moves the characters after it in its chunk by, applied in one pass.
-  let mut tails = vec![0.0; characters.len()];
-
+  // Blink's `ApplyTextLengthAttribute`. Nested ranges cost their characters again each, so the
+  // work is charged to the budget.
   for range in &svg.text_length_ranges {
-    let shift = resolve_text_length(&mut characters, content, range);
-
-    if let Some(tail) = tails.get_mut(range.end + 1) {
-      *tail += shift;
+    if !resolve_text_length(&mut characters, content, range, budget) {
+      return None;
     }
-  }
-
-  let mut tail = 0.0;
-
-  for (character, shift) in characters.iter_mut().zip(tails) {
-    tail = if character.anchored_chunk {
-      0.0
-    } else {
-      tail + shift
-    };
-    character.x += tail;
   }
 
   adjust_positions_xy(&mut characters, fragments, svg);
@@ -127,6 +117,7 @@ fn set_flags(fragments: &[TextFragment<'_>]) -> Vec<Character> {
       length_adjust_scale: 1.0,
       text_length_shift: 0.0,
       text_length_resolved: false,
+      starts_resolved_range: false,
       hidden: false,
       in_text_path: false,
       baseline_shift: 0.0,
@@ -176,28 +167,33 @@ fn adjust_positions_dx_dy(characters: &mut [Character], svg: &SvgInlineNodeData)
   }
 }
 
-/// Blink's `ResolveTextLength`, how far the characters after the range in its chunk move.
+/// Blink's `ResolveTextLength`, false once the budget is spent.
 fn resolve_text_length(
   characters: &mut [Character],
   content: &TextContent,
   range: &ContentRange,
-) -> f32 {
+  budget: &mut Budget,
+) -> bool {
+  let span = range.start..range.end + 1;
+
+  if !budget.spend_painted(span.len()) {
+    return false;
+  }
+
   let element = &content.elements[range.element];
   let Some(text_length) = element.text_length else {
-    return 0.0;
+    return true;
   };
-  let span = range.start..range.end + 1;
   let (min, max) = extent(&characters[span.clone()]);
 
   if min == f32::INFINITY {
-    return 0.0;
+    return true;
   }
 
   let delta = text_length - (max - min);
-  // The characters after it in its chunk move along, as major engines do.
-  if element.length_adjust == LengthAdjust::SpacingAndGlyphs {
+  let shift = if element.length_adjust == LengthAdjust::SpacingAndGlyphs {
     if min >= max {
-      return 0.0;
+      return true;
     }
 
     let scale = text_length / (max - min);
@@ -218,9 +214,13 @@ fn resolve_text_length(
 
     delta
   } else {
+    // Each resolved descendant counts as one character, which its first one stands for.
+    let takes_shift = |character: &Character| {
+      !character.middle && (!character.text_length_resolved || character.starts_resolved_range)
+    };
     let count = characters[span.clone()]
       .iter()
-      .filter(|character| !character.middle && !character.text_length_resolved)
+      .filter(|character| takes_shift(character))
       .count();
     let per_character = if count > 1 {
       delta / (count - 1) as f32
@@ -238,7 +238,7 @@ fn resolve_text_length(
       character.x += shift;
       character.text_length_shift += shift;
 
-      if !character.middle && !character.text_length_resolved {
+      if takes_shift(character) {
         shift += per_character;
       }
 
@@ -246,7 +246,18 @@ fn resolve_text_length(
     }
 
     shift
+  };
+  let tail = characters[span.end..]
+    .iter()
+    .take_while(|character| !character.anchored_chunk)
+    .count();
+
+  for character in &mut characters[span.end..span.end + tail] {
+    character.x += shift;
   }
+
+  characters[range.start].starts_resolved_range = true;
+  budget.spend_painted(tail)
 }
 
 /// The least and greatest inline positions `characters` reach.

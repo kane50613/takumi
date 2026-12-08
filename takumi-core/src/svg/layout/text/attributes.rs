@@ -60,8 +60,7 @@ pub(super) struct ContentRange {
 pub(super) struct SvgInlineNodeData {
   /// The data of each addressable character that has some, by its index.
   pub(super) characters: Vec<(usize, CharacterData)>,
-  /// The characters of each element with a `textLength`, in document order. Approximate: one
-  /// around another applies only the inner one, which keeps the algorithm linear.
+  /// The characters of each element with a `textLength`, inner elements first.
   pub(super) text_length_ranges: Vec<ContentRange>,
   pub(super) text_path_ranges: Vec<ContentRange>,
   /// The `textPath` range each addressable character is in.
@@ -308,23 +307,10 @@ impl SvgInlineNodeData {
       });
     }
 
-    // The ranges come inner elements first, so one that contains a kept range starts at or before
-    // the last kept start.
-    let mut last_start = None;
-
-    text_length_ranges.retain(|range: &ContentRange| {
-      let keep = last_start.is_none_or(|start| start < range.start);
-
-      if keep {
-        last_start = Some(range.start);
-      }
-
-      keep
-    });
-    text_length_ranges.sort_by_key(|range| range.start);
-
     let mut text_paths = vec![None; index];
-    let mut spaced = vec![false; index];
+    // How many `spacing` ranges open, less how many close, before each character, which nested
+    // ranges cost once each.
+    let mut opened = vec![0_i32; index + 1];
 
     for (position, range) in text_path_ranges.iter().enumerate() {
       text_paths[range.start..=range.end].fill(Some(position as u32));
@@ -332,9 +318,19 @@ impl SvgInlineNodeData {
 
     for range in &text_length_ranges {
       if content.elements[range.element].length_adjust == LengthAdjust::Spacing {
-        spaced[range.start..=range.end].fill(true);
+        opened[range.start] += 1;
+        opened[range.end + 1] -= 1;
       }
     }
+
+    let spaced = opened[..index]
+      .iter()
+      .scan(0, |open, change| {
+        *open += change;
+
+        Some(*open > 0)
+      })
+      .collect();
 
     Self {
       characters,

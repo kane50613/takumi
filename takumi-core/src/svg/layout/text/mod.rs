@@ -117,7 +117,9 @@ impl SvgLayout<'_> {
     let svg_data = attributes::SvgInlineNodeData::new(&content, &data, scope.view_box);
     let fragments = line::TextFragment::lay_out(&content, &data, &svg_data);
 
-    if let Some(laid_out) = layout_algorithm::lay_out(&content, &svg_data, &fragments) {
+    if let Some(laid_out) =
+      layout_algorithm::lay_out(&content, &svg_data, &fragments, &mut self.budget)
+    {
       self.paint_text(&laid_out, parent);
     }
   }

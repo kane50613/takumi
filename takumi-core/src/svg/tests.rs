@@ -916,6 +916,48 @@ fn deeply_nested_position_lists_over_long_text_lay_out_in_linear_time() {
   assert!(with_deep_stack(move || draw_count(&text_ops(&body))).is_some());
 }
 
+/// A `textLength` around another counts the inner one as one character, as headless Chrome
+/// places `ab<tspan textLength="100">cd</tspan>ef` in a `textLength="300"`.
+#[test]
+fn a_text_length_around_another_spaces_the_inner_one_as_a_character() {
+  let left = |text_length: &str, inner_length: &str, marked: usize| {
+    let mark = |index: usize, character: &str| {
+      if index == marked {
+        format!(r#"<tspan fill="black">{character}</tspan>"#)
+      } else {
+        character.to_owned()
+      }
+    };
+    let body = format!(
+      r#"<text x="10" y="50" fill="none" {text_length}>{}{}<tspan {inner_length}>{}{}</tspan>{}{}</text>"#,
+      mark(0, "a"),
+      mark(1, "b"),
+      mark(2, "c"),
+      mark(3, "d"),
+      mark(4, "e"),
+      mark(5, "f"),
+    );
+
+    extent(&text_ops(&body)).map(|extent| extent.0)
+  };
+  let chrome_shifts = [0.0, 20.348, 40.679, 138.590, 216.153, 236.500];
+
+  for (marked, expected) in chrome_shifts.into_iter().enumerate() {
+    let (Some(plain), Some(spaced)) = (
+      left("", "", marked),
+      left(r#"textLength="300""#, r#"textLength="100""#, marked),
+    ) else {
+      panic!("character {marked} is drawn");
+    };
+
+    assert!(
+      (spaced - plain - expected).abs() < 0.05,
+      "character {marked}: {} against {expected}",
+      spaced - plain
+    );
+  }
+}
+
 #[test]
 fn a_plain_space_attribute_is_not_xml_space() {
   let preserved = extent(&text_ops(
