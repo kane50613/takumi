@@ -5,16 +5,6 @@ use std::{mem::swap, ops::Range};
 
 use crate::Bitmap;
 
-/// Reusable scratch buffers for adaptive PNG row filtering, kept across batches in a segment.
-#[derive(Default)]
-pub(crate) struct ScanlineScratch {
-  previous_row: Option<usize>,
-  previous: Vec<u8>,
-  current: Vec<u8>,
-  best: Vec<u8>,
-  trial: Vec<u8>,
-}
-
 /// The pixels an image's PNG data holds.
 #[derive(Clone, Copy)]
 pub(crate) enum Pixels<'a> {
@@ -53,19 +43,7 @@ impl<'a> Scanlines<'a> {
 
   /// Appends the scanlines of `rows`. A filtered row reads the one before it, so a range that
   /// starts mid-image writes what the whole image would there.
-  #[cfg(test)]
   pub(crate) fn append(&self, rows: Range<usize>, out: &mut Vec<u8>) {
-    let mut scratch = ScanlineScratch::default();
-    self.append_with_scratch(rows, &mut scratch, out);
-  }
-
-  /// Appends the scanlines of `rows`, reusing `scratch` across consecutive batches.
-  pub(crate) fn append_with_scratch(
-    &self,
-    rows: Range<usize>,
-    scratch: &mut ScanlineScratch,
-    out: &mut Vec<u8>,
-  ) {
     if !self.adaptive {
       for row in rows {
         out.push(0);
@@ -76,36 +54,21 @@ impl<'a> Scanlines<'a> {
 
     let bpp = self.pixels.bytes_per_pixel();
     let row_len = self.pixels.row_len();
-    let ScanlineScratch {
-      previous_row,
-      previous,
-      current,
-      best,
-      trial,
-    } = scratch;
+    let mut previous = vec![0; row_len];
+    let mut current = Vec::with_capacity(row_len);
+    let mut best = vec![0; row_len];
+    let mut trial = vec![0; row_len];
 
-    best.resize(row_len, 0);
-    trial.resize(row_len, 0);
-
-    match rows.start.checked_sub(1) {
-      Some(above) if *previous_row == Some(above) && previous.len() == row_len => {}
-      Some(above) => {
-        previous.clear();
-        self.pixels.extend_row(above, previous);
-      }
-      None => {
-        previous.clear();
-        previous.resize(row_len, 0);
-      }
+    if let Some(above) = rows.start.checked_sub(1) {
+      previous.clear();
+      self.pixels.extend_row(above, &mut previous);
     }
-
     for row in rows {
       current.clear();
-      self.pixels.extend_row(row, current);
-      out.push(adaptive_filter(bpp, previous, current, best, trial) as u8);
-      out.extend_from_slice(best);
-      swap(previous, current);
-      *previous_row = Some(row);
+      self.pixels.extend_row(row, &mut current);
+      out.push(adaptive_filter(bpp, &previous, &current, &mut best, &mut trial) as u8);
+      out.extend_from_slice(&best);
+      swap(&mut previous, &mut current);
     }
   }
 }
@@ -145,9 +108,16 @@ impl<'a> Pixels<'a> {
           out.extend_from_slice(pixels);
         } else {
           let start = out.len();
-          let rgb_len = pixels.len() / 4 * 3;
-          out.resize(start + rgb_len, 0);
-          strip_alpha_row(pixels, &mut out[start..start + rgb_len]);
+
+          out.resize(start + pixels.len() / 4 * 3, 0);
+          for (rgb, pixel) in out[start..]
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(pixels.as_chunks::<4>().0)
+          {
+            *rgb = [pixel[0], pixel[1], pixel[2]];
+          }
         }
       }
       Self::Indexed { indices, width } => {
@@ -175,11 +145,7 @@ fn adaptive_filter(
     RowFilter::Average,
     RowFilter::Paeth,
   ] {
-    let Some(cost) = filter.apply_and_score(bpp, previous, current, trial, least) else {
-      continue;
-    };
-
-    if cost <= least {
+    if let Some(cost) = filter.apply(bpp, previous, current, trial, least) {
       least = cost;
       choice = filter;
       swap(best, trial);
@@ -192,9 +158,9 @@ fn adaptive_filter(
 }
 
 impl RowFilter {
-  /// Writes `current` filtered against `previous` into `out`, returning its summed signed
-  /// magnitude, or `None` early as soon as the partial sum strictly exceeds `limit`.
-  fn apply_and_score(
+  /// Writes `current` filtered against `previous` into `out` and returns its summed magnitude, or
+  /// `None` once that passes `limit`.
+  fn apply(
     self,
     bpp: usize,
     previous: &[u8],
@@ -202,262 +168,70 @@ impl RowFilter {
     out: &mut [u8],
     limit: u64,
   ) -> Option<u64> {
-    let len = current.len();
-    if len == 0 {
-      return Some(0);
-    }
-
     match self {
-      Self::Up => filter_up_and_score(previous, current, out, limit),
-      Self::Sub => filter_sub_and_score(bpp, current, out, limit),
-      Self::Average => filter_average_and_score(bpp, previous, current, out, limit),
-      Self::Paeth => filter_paeth_and_score(bpp, previous, current, out, limit),
+      Self::Sub => filter_row(bpp, previous, current, out, limit, |left, _, _| left),
+      Self::Up => filter_row(bpp, previous, current, out, limit, |_, up, _| up),
+      Self::Average => filter_row(bpp, previous, current, out, limit, |left, up, _| {
+        ((u16::from(left) + u16::from(up)) >> 1) as u8
+      }),
+      Self::Paeth => filter_row(bpp, previous, current, out, limit, paeth),
     }
   }
 }
 
-#[inline(always)]
-fn byte_mag(b: u8) -> u64 {
-  u64::from((b as i8).unsigned_abs())
-}
+/// Bytes filtered between checks of the running magnitude against the limit.
+const SCORE_BLOCK: usize = 256;
 
-fn filter_up_and_score(previous: &[u8], current: &[u8], out: &mut [u8], limit: u64) -> Option<u64> {
-  #[cfg(target_arch = "aarch64")]
-  let len = current.len();
-  let mut cost = 0u64;
-  #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
-  let mut i = 0;
-
-  #[cfg(target_arch = "aarch64")]
-  {
-    use std::arch::aarch64::*;
-
-    // SAFETY: `i + 16 <= len` guarantees 16-byte loads from `current`/`previous` and stores to `out`.
-    unsafe {
-      let cp = current.as_ptr();
-      let pp = previous.as_ptr();
-      let op = out.as_mut_ptr();
-
-      while i + 16 <= len {
-        let end = (i + 256).min(len & !15);
-        let mut acc = vdupq_n_u32(0);
-        while i < end {
-          let diff = vsubq_u8(vld1q_u8(cp.add(i)), vld1q_u8(pp.add(i)));
-          vst1q_u8(op.add(i), diff);
-          let abs = vreinterpretq_u8_s8(vabsq_s8(vreinterpretq_s8_u8(diff)));
-          acc = vpadalq_u16(acc, vpaddlq_u8(abs));
-          i += 16;
-        }
-        cost += u64::from(vaddvq_u32(acc));
-        if cost > limit {
-          return None;
-        }
-      }
-    }
-  }
-
-  for ((o, &c), &p) in out[i..].iter_mut().zip(&current[i..]).zip(&previous[i..]) {
-    let diff = c.wrapping_sub(p);
-    *o = diff;
-    cost += byte_mag(diff);
-  }
-  (cost <= limit).then_some(cost)
-}
-
-fn filter_sub_and_score(bpp: usize, current: &[u8], out: &mut [u8], limit: u64) -> Option<u64> {
-  let len = current.len();
-  let mut cost = 0u64;
-  for k in 0..bpp {
-    let v = current[k];
-    out[k] = v;
-    cost += byte_mag(v);
-  }
-  if cost > limit {
-    return None;
-  }
-
-  #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
-  let mut i = bpp;
-
-  #[cfg(target_arch = "aarch64")]
-  {
-    use std::arch::aarch64::*;
-
-    // SAFETY: `i >= bpp` and `i + 16 <= len` guarantee valid 16-byte loads at `i` and `i - bpp`,
-    // and 16-byte stores at `i`.
-    unsafe {
-      let cp = current.as_ptr();
-      let op = out.as_mut_ptr();
-
-      while i + 16 <= len {
-        let end = i + (((len - i) & !15).min(256));
-        let mut acc = vdupq_n_u32(0);
-        while i < end {
-          let diff = vsubq_u8(vld1q_u8(cp.add(i)), vld1q_u8(cp.add(i - bpp)));
-          vst1q_u8(op.add(i), diff);
-          let abs = vreinterpretq_u8_s8(vabsq_s8(vreinterpretq_s8_u8(diff)));
-          acc = vpadalq_u16(acc, vpaddlq_u8(abs));
-          i += 16;
-        }
-        cost += u64::from(vaddvq_u32(acc));
-        if cost > limit {
-          return None;
-        }
-      }
-    }
-  }
-
-  for k in i..len {
-    let diff = current[k].wrapping_sub(current[k - bpp]);
-    out[k] = diff;
-    cost += byte_mag(diff);
-  }
-  (cost <= limit).then_some(cost)
-}
-
-fn filter_average_and_score(
+/// Writes each byte of `current` less what `predict` makes of its left, upper and upper-left
+/// neighbors, and returns the summed magnitude of the result, or `None` once that passes `limit`.
+fn filter_row(
   bpp: usize,
   previous: &[u8],
   current: &[u8],
   out: &mut [u8],
   limit: u64,
+  predict: impl Fn(u8, u8, u8) -> u8,
 ) -> Option<u64> {
-  let len = current.len();
-  let mut cost = 0u64;
-  for k in 0..bpp {
-    let diff = current[k].wrapping_sub(previous[k] >> 1);
-    out[k] = diff;
-    cost += byte_mag(diff);
-  }
-  if cost > limit {
-    return None;
-  }
+  let head = bpp.min(current.len());
+  let mut cost = 0;
 
-  #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
-  let mut i = bpp;
-
-  #[cfg(target_arch = "aarch64")]
+  // The first pixel has no left neighbors, which PNG reads as zero.
+  for ((out, &value), &up) in out[..head]
+    .iter_mut()
+    .zip(&current[..head])
+    .zip(&previous[..head])
   {
-    use std::arch::aarch64::*;
-
-    // SAFETY: `i >= bpp` and `i + 16 <= len` guarantee valid 16-byte loads at `current[i]`,
-    // `current[i - bpp]`, and `previous[i]`, and 16-byte stores to `out[i]`.
-    unsafe {
-      let cp = current.as_ptr();
-      let pp = previous.as_ptr();
-      let op = out.as_mut_ptr();
-
-      while i + 16 <= len {
-        let end = i + (((len - i) & !15).min(256));
-        let mut acc = vdupq_n_u32(0);
-        while i < end {
-          let cur = vld1q_u8(cp.add(i));
-          let left = vld1q_u8(cp.add(i - bpp));
-          let up = vld1q_u8(pp.add(i));
-          let avg = vhaddq_u8(left, up);
-          let diff = vsubq_u8(cur, avg);
-          vst1q_u8(op.add(i), diff);
-          let abs = vreinterpretq_u8_s8(vabsq_s8(vreinterpretq_s8_u8(diff)));
-          acc = vpadalq_u16(acc, vpaddlq_u8(abs));
-          i += 16;
-        }
-        cost += u64::from(vaddvq_u32(acc));
-        if cost > limit {
-          return None;
-        }
-      }
-    }
+    *out = value.wrapping_sub(predict(0, up, 0));
+    cost += u64::from(magnitude(*out));
   }
 
-  for k in i..len {
-    let diff =
-      current[k].wrapping_sub(((u16::from(current[k - bpp]) + u16::from(previous[k])) >> 1) as u8);
-    out[k] = diff;
-    cost += byte_mag(diff);
+  let blocks = out[head..]
+    .chunks_mut(SCORE_BLOCK)
+    .zip(current[head..].chunks(SCORE_BLOCK))
+    .zip(current.chunks(SCORE_BLOCK))
+    .zip(previous[head..].chunks(SCORE_BLOCK))
+    .zip(previous.chunks(SCORE_BLOCK));
+
+  for ((((out, value), left), up), upper_left) in blocks {
+    let mut block_cost = 0;
+
+    for ((((out, &value), &left), &up), &upper_left) in
+      out.iter_mut().zip(value).zip(left).zip(up).zip(upper_left)
+    {
+      *out = value.wrapping_sub(predict(left, up, upper_left));
+      block_cost += magnitude(*out);
+    }
+    cost += u64::from(block_cost);
+    if cost > limit {
+      return None;
+    }
   }
   (cost <= limit).then_some(cost)
 }
 
-fn filter_paeth_and_score(
-  bpp: usize,
-  previous: &[u8],
-  current: &[u8],
-  out: &mut [u8],
-  limit: u64,
-) -> Option<u64> {
-  let len = current.len();
-  let mut cost = 0u64;
-  for k in 0..bpp {
-    let diff = current[k].wrapping_sub(previous[k]);
-    out[k] = diff;
-    cost += byte_mag(diff);
-  }
-  if cost > limit {
-    return None;
-  }
-
-  #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
-  let mut i = bpp;
-
-  #[cfg(target_arch = "aarch64")]
-  {
-    use std::arch::aarch64::*;
-
-    #[inline(always)]
-    unsafe fn paeth8(left: uint8x8_t, up: uint8x8_t, upper_left: uint8x8_t) -> uint8x8_t {
-      // SAFETY: NEON is always available on `aarch64`.
-      unsafe {
-        let a = vreinterpretq_s16_u16(vmovl_u8(left));
-        let b = vreinterpretq_s16_u16(vmovl_u8(up));
-        let c = vreinterpretq_s16_u16(vmovl_u8(upper_left));
-        let pa = vabdq_s16(b, c);
-        let pb = vabdq_s16(a, c);
-        let pc = vabdq_s16(vaddq_s16(a, b), vaddq_s16(c, c));
-        let take_a = vandq_u16(vcleq_s16(pa, pb), vcleq_s16(pa, pc));
-        let take_b = vcleq_s16(pb, pc);
-        let pred = vbslq_s16(take_a, a, vbslq_s16(take_b, b, c));
-        vmovn_u16(vreinterpretq_u16_s16(pred))
-      }
-    }
-
-    // SAFETY: `i >= bpp` and `i + 16 <= len` guarantee valid 16-byte loads at `i` and `i - bpp`
-    // in `current` and `previous`, and 16-byte stores to `out[i]`.
-    unsafe {
-      let cp = current.as_ptr();
-      let pp = previous.as_ptr();
-      let op = out.as_mut_ptr();
-
-      while i + 16 <= len {
-        let end = i + (((len - i) & !15).min(256));
-        let mut acc = vdupq_n_u32(0);
-        while i < end {
-          let cur = vld1q_u8(cp.add(i));
-          let left = vld1q_u8(cp.add(i - bpp));
-          let up = vld1q_u8(pp.add(i));
-          let ul = vld1q_u8(pp.add(i - bpp));
-
-          let p_lo = paeth8(vget_low_u8(left), vget_low_u8(up), vget_low_u8(ul));
-          let p_hi = paeth8(vget_high_u8(left), vget_high_u8(up), vget_high_u8(ul));
-          let diff = vsubq_u8(cur, vcombine_u8(p_lo, p_hi));
-          vst1q_u8(op.add(i), diff);
-          let abs = vreinterpretq_u8_s8(vabsq_s8(vreinterpretq_s8_u8(diff)));
-          acc = vpadalq_u16(acc, vpaddlq_u8(abs));
-          i += 16;
-        }
-        cost += u64::from(vaddvq_u32(acc));
-        if cost > limit {
-          return None;
-        }
-      }
-    }
-  }
-
-  for k in i..len {
-    let diff = current[k].wrapping_sub(paeth(current[k - bpp], previous[k], previous[k - bpp]));
-    out[k] = diff;
-    cost += byte_mag(diff);
-  }
-  (cost <= limit).then_some(cost)
+/// A filtered byte's distance from zero, read as signed.
+fn magnitude(byte: u8) -> u32 {
+  u32::from((byte as i8).unsigned_abs())
 }
 
 /// The Paeth predictor: whichever of `left`, `up` and `upper_left` lies nearest their gradient.
@@ -474,41 +248,6 @@ fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
   } else {
     upper_left
   }
-}
-
-fn strip_alpha_row_scalar(rgba: &[u8], rgb: &mut [u8]) {
-  for (dst, pixel) in rgb
-    .as_chunks_mut::<3>()
-    .0
-    .iter_mut()
-    .zip(rgba.as_chunks::<4>().0)
-  {
-    *dst = [pixel[0], pixel[1], pixel[2]];
-  }
-}
-
-/// Strips the alpha channel from packed RGBA bytes into packed RGB bytes.
-fn strip_alpha_row(rgba: &[u8], rgb: &mut [u8]) {
-  #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-  {
-    use std::arch::aarch64::{uint8x16x3_t, vld4q_u8, vst3q_u8};
-    let (rgba_64, rgba_tail) = rgba.as_chunks::<64>();
-    let (rgb_48, rgb_tail) = rgb.as_chunks_mut::<48>();
-
-    // SAFETY: NEON is baseline on aarch64 and each chunk is 64 / 48 bytes.
-    unsafe {
-      for (dst, src) in rgb_48.iter_mut().zip(rgba_64) {
-        let channels = vld4q_u8(src.as_ptr());
-        vst3q_u8(
-          dst.as_mut_ptr(),
-          uint8x16x3_t(channels.0, channels.1, channels.2),
-        );
-      }
-    }
-    strip_alpha_row_scalar(rgba_tail, rgb_tail);
-  }
-  #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
-  strip_alpha_row_scalar(rgba, rgb);
 }
 
 #[cfg(test)]
@@ -582,19 +321,22 @@ mod tests {
 
   #[test]
   fn adaptive_rows_match_the_png_crate() {
-    for keep_alpha in [false, true] {
-      let rgba = photo(97, 23, keep_alpha);
-      let mut ours = Vec::new();
+    // Rows within one pixel, and rows around the 256 bytes scored at a time.
+    for width in [1, 2, 63, 64, 65, 85, 86, 97] {
+      for keep_alpha in [false, true] {
+        let rgba = photo(width, 23, keep_alpha);
+        let mut ours = Vec::new();
 
-      Scanlines::new(
-        Pixels::Rgba {
-          image: &rgba,
-          keep_alpha,
-        },
-        true,
-      )
-      .append(0..23, &mut ours);
-      assert!(ours == png_crate_scanlines(&rgba, keep_alpha));
+        Scanlines::new(
+          Pixels::Rgba {
+            image: &rgba,
+            keep_alpha,
+          },
+          true,
+        )
+        .append(0..23, &mut ours);
+        assert!(ours == png_crate_scanlines(&rgba, keep_alpha));
+      }
     }
   }
 

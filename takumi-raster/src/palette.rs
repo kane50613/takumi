@@ -16,32 +16,18 @@ pub(crate) struct Palette {
   colors: Vec<[u8; 4]>,
 }
 
-/// Outcome of scanning an image for a 256-color palette.
-pub(crate) enum PaletteOutcome {
-  Palette(Palette),
-  /// Exceeded 256 colors; `saw_alpha` records whether any pixel seen so far had `alpha < 255`.
-  TooManyColors {
-    saw_alpha: bool,
-  },
-}
-
 impl Palette {
-  /// Scans `rgba` for a palette of at most 256 colors, also recording whether transparency was
-  /// encountered before aborting so the caller can skip a redundant alpha scan.
-  pub(crate) fn scan(rgba: &Bitmap) -> PaletteOutcome {
+  /// The palette of `rgba`, or `None` when it holds more than 256 colors.
+  pub(crate) fn of(rgba: &Bitmap) -> Option<Self> {
     let mut table = ColorTable::default();
     let mut colors = Vec::with_capacity(MAX_COLORS);
-    let mut saw_alpha = false;
     if rgba.width() == 0 {
-      return PaletteOutcome::TooManyColors { saw_alpha: false };
+      return None;
     }
 
     for row in rgba.rows().step_by(SAMPLE_STRIDE) {
       for pixel in row.as_chunks::<4>().0 {
-        saw_alpha |= pixel[3] != u8::MAX;
-        if table.index(*pixel, &mut colors).is_none() {
-          return PaletteOutcome::TooManyColors { saw_alpha };
-        }
+        table.index(*pixel, &mut colors)?;
       }
     }
 
@@ -50,28 +36,15 @@ impl Palette {
 
     // Flat art is mostly runs of one color, which fill their indices at once.
     while let Some(&pixel) = rest.first() {
-      saw_alpha |= pixel[3] != u8::MAX;
-      let Some(index) = table.index(pixel, &mut colors) else {
-        return PaletteOutcome::TooManyColors { saw_alpha };
-      };
       let run = rest
         .iter()
         .position(|other| *other != pixel)
         .unwrap_or(rest.len());
 
-      indices.resize(indices.len() + run, index);
+      indices.resize(indices.len() + run, table.index(pixel, &mut colors)?);
       rest = &rest[run..];
     }
-    PaletteOutcome::Palette(Self { indices, colors })
-  }
-
-  /// The palette of `rgba`, or `None` when it holds more than 256 colors.
-  #[cfg(test)]
-  pub(crate) fn of(rgba: &Bitmap) -> Option<Self> {
-    match Self::scan(rgba) {
-      PaletteOutcome::Palette(palette) => Some(palette),
-      PaletteOutcome::TooManyColors { .. } => None,
-    }
+    Some(Self { indices, colors })
   }
 
   /// The `PLTE` entries: each color's red, green and blue.
