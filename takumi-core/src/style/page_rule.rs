@@ -269,7 +269,7 @@ pub(crate) enum PageOrientation {
 }
 
 /// The sheet part of a `size` value.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PageSheet {
   /// A keyword such as `A4`.
   Named(PageSizeName),
@@ -283,7 +283,7 @@ pub(crate) enum PageSheet {
 }
 
 /// A `size` value: `auto`, a sheet, an orientation, or a sheet with an orientation.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PageSize {
   /// The sheet, or `None` to keep the size the renderer was given.
   sheet: Option<PageSheet>,
@@ -322,7 +322,7 @@ impl PageSize {
     }
 
     if let Ok(width) = input.try_parse(sheet_length) {
-      let height = input.try_parse(sheet_length).unwrap_or(width);
+      let height = input.try_parse(sheet_length).unwrap_or(width.clone());
 
       return Some(Self {
         sheet: Some(PageSheet::Lengths { width, height }),
@@ -396,10 +396,20 @@ fn margin_shorthand(input: &mut Parser) -> Option<Rect<Option<Length>>> {
   }
 
   let (top, right, bottom, left) = match values.as_slice() {
-    [all] => (*all, *all, *all, *all),
-    [vertical, horizontal] => (*vertical, *horizontal, *vertical, *horizontal),
-    [top, horizontal, bottom] => (*top, *horizontal, *bottom, *horizontal),
-    [top, right, bottom, left] => (*top, *right, *bottom, *left),
+    [all] => (all.clone(), all.clone(), all.clone(), all.clone()),
+    [vertical, horizontal] => (
+      vertical.clone(),
+      horizontal.clone(),
+      vertical.clone(),
+      horizontal.clone(),
+    ),
+    [top, horizontal, bottom] => (
+      top.clone(),
+      horizontal.clone(),
+      bottom.clone(),
+      horizontal.clone(),
+    ),
+    [top, right, bottom, left] => (top.clone(), right.clone(), bottom.clone(), left.clone()),
     _ => return None,
   };
 
@@ -424,14 +434,14 @@ impl PageDescriptors {
   /// Overrides each descriptor `other` sets.
   fn apply(&mut self, other: &Self) {
     if other.size.is_some() {
-      self.size = other.size;
+      self.size = other.size.clone();
     }
 
     for (side, value) in [
-      (&mut self.margin.top, other.margin.top),
-      (&mut self.margin.right, other.margin.right),
-      (&mut self.margin.bottom, other.margin.bottom),
-      (&mut self.margin.left, other.margin.left),
+      (&mut self.margin.top, other.margin.top.clone()),
+      (&mut self.margin.right, other.margin.right.clone()),
+      (&mut self.margin.bottom, other.margin.bottom.clone()),
+      (&mut self.margin.left, other.margin.left.clone()),
     ] {
       if value.is_some() {
         *side = value;

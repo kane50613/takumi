@@ -208,23 +208,28 @@ impl Probes {
       let edge = |style: &LayoutStyle| {
         let padding = &style.padding;
 
-        [padding.top, padding.right, padding.bottom, padding.left]
-          .into_iter()
-          .map(|length| match length {
-            LayoutLength::Auto => Some(0.0),
-            LayoutLength::Fixed(px) => Some(px.max(0.0)),
-            _ => None,
-          })
-          .chain(
-            [
-              style.border.top,
-              style.border.right,
-              style.border.bottom,
-              style.border.left,
-            ]
-            .map(Some),
-          )
-          .try_fold(0.0_f32, |edge, side| Some(edge.max(side?)))
+        [
+          padding.top.clone(),
+          padding.right.clone(),
+          padding.bottom.clone(),
+          padding.left.clone(),
+        ]
+        .into_iter()
+        .map(|length| match length {
+          LayoutLength::Auto => Some(0.0),
+          LayoutLength::Fixed(px) => Some(px.max(0.0)),
+          _ => None,
+        })
+        .chain(
+          [
+            style.border.top,
+            style.border.right,
+            style.border.bottom,
+            style.border.left,
+          ]
+          .map(Some),
+        )
+        .try_fold(0.0_f32, |edge, side| Some(edge.max(side?)))
       };
 
       ink += same(edge(&styles[0])?, edge(&styles[1])?)?;
@@ -247,20 +252,20 @@ fn same(first: f32, second: f32) -> Option<f32> {
 }
 
 /// `length` in px when both probes resolve it to the same fixed length or `auto`, as zero.
-fn fixed(styles: &[LayoutStyle; 2], length: impl Fn(&LayoutStyle) -> LayoutLength) -> Option<f32> {
+fn fixed(styles: &[LayoutStyle; 2], length: impl Fn(&LayoutStyle) -> &LayoutLength) -> Option<f32> {
   match (length(&styles[0]), length(&styles[1])) {
     (LayoutLength::Auto, LayoutLength::Auto) => Some(0.0),
-    (LayoutLength::Fixed(first), LayoutLength::Fixed(second)) => same(first, second),
+    (LayoutLength::Fixed(first), LayoutLength::Fixed(second)) => same(*first, *second),
     _ => None,
   }
 }
 
 fn negative_margins(styles: &[LayoutStyle; 2]) -> Option<f32> {
-  let sides = [
-    |style: &LayoutStyle| style.margin.top,
-    |style: &LayoutStyle| style.margin.right,
-    |style: &LayoutStyle| style.margin.bottom,
-    |style: &LayoutStyle| style.margin.left,
+  let sides: [fn(&LayoutStyle) -> &LayoutLength; 4] = [
+    |style| &style.margin.top,
+    |style| &style.margin.right,
+    |style| &style.margin.bottom,
+    |style| &style.margin.left,
   ];
   let mut pulled = 0.0;
 
@@ -268,7 +273,7 @@ fn negative_margins(styles: &[LayoutStyle; 2]) -> Option<f32> {
     // A percentage of a positive width is never negative.
     pulled += match (side(&styles[0]), side(&styles[1])) {
       (LayoutLength::Percent(first), LayoutLength::Percent(second))
-        if first >= 0.0 && second >= 0.0 =>
+        if *first >= 0.0 && *second >= 0.0 =>
       {
         0.0
       }
@@ -286,15 +291,15 @@ fn displacement(styles: &[LayoutStyle; 2]) -> Option<f32> {
   match style.position {
     Position::Static => Some(0.0),
     Position::Relative => Some(
-      fixed(styles, |style| style.inset.top)?.abs()
-        + fixed(styles, |style| style.inset.bottom)?.abs(),
+      fixed(styles, |style| &style.inset.top)?.abs()
+        + fixed(styles, |style| &style.inset.bottom)?.abs(),
     ),
     Position::Absolute | Position::Fixed => {
       if depends_on_containing_block_block_size(style) {
         return (style.position == Position::Absolute).then(|| held_displacement(styles));
       }
 
-      Some((-fixed(styles, |style| style.inset.top)?).max(0.0))
+      Some((-fixed(styles, |style| &style.inset.top)?).max(0.0))
     }
   }
 }
@@ -302,11 +307,14 @@ fn displacement(styles: &[LayoutStyle; 2]) -> Option<f32> {
 /// How far above its containing block an absolute box can start. Approximate: auto sizes count as zero.
 fn held_displacement(styles: &[LayoutStyle; 2]) -> f32 {
   let style = &styles[0];
-  let px = |length: &dyn Fn(&LayoutStyle) -> LayoutLength| {
+  let px = |length: &dyn Fn(&LayoutStyle) -> &LayoutLength| {
     styles
       .iter()
       .map(|style| match length(style) {
-        LayoutLength::Fixed(px) | LayoutLength::Calc { px, .. } => px,
+        LayoutLength::Fixed(px) => *px,
+        LayoutLength::Calculated(value) => {
+          value.pixels_and_percent().map_or(0.0, |value| value.pixels)
+        }
         _ => 0.0,
       })
       .fold(0.0_f32, |most, px| most.max(px.abs()))
@@ -315,8 +323,11 @@ fn held_displacement(styles: &[LayoutStyle; 2]) -> f32 {
   if !style.inset.top.is_auto() {
     return styles
       .iter()
-      .map(|style| match style.inset.top {
-        LayoutLength::Fixed(px) | LayoutLength::Calc { px, .. } => (-px).max(0.0),
+      .map(|style| match &style.inset.top {
+        LayoutLength::Fixed(px) => (-px).max(0.0),
+        LayoutLength::Calculated(value) => value
+          .pixels_and_percent()
+          .map_or(0.0, |value| (-value.pixels).max(0.0)),
         _ => 0.0,
       })
       .fold(0.0, f32::max);
@@ -327,12 +338,12 @@ fn held_displacement(styles: &[LayoutStyle; 2]) -> f32 {
 
   let border = |style: &LayoutStyle| style.border.top + style.border.bottom;
 
-  px(&|style| style.inset.bottom)
-    + px(&|style| style.size.height).max(px(&|style| style.min_size.height))
-    + px(&|style| style.margin.top)
-    + px(&|style| style.margin.bottom)
-    + px(&|style| style.padding.top)
-    + px(&|style| style.padding.bottom)
+  px(&|style| &style.inset.bottom)
+    + px(&|style| &style.size.height).max(px(&|style| &style.min_size.height))
+    + px(&|style| &style.margin.top)
+    + px(&|style| &style.margin.bottom)
+    + px(&|style| &style.padding.top)
+    + px(&|style| &style.padding.bottom)
     + styles.iter().map(border).fold(0.0, f32::max)
 }
 

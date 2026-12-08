@@ -179,11 +179,25 @@ impl Clone for ItemShapes {
 #[derive(Clone, Copy)]
 pub(crate) struct InlineNode<'c> {
   pub(crate) block: &'c RenderNode,
+  /// Blink's `IsSvgText`: whether `block` is an SVG `text`, whose spacing applies anywhere.
+  is_svg_text: bool,
 }
 
 impl<'c> InlineNode<'c> {
   pub(crate) fn new(block: &'c RenderNode) -> Self {
-    Self { block }
+    Self {
+      block,
+      is_svg_text: false,
+    }
+  }
+
+  /// The inline formatting context of the SVG `text` whose box is `block`.
+  #[cfg(feature = "svg")]
+  pub(crate) fn svg_text(block: &'c RenderNode) -> Self {
+    Self {
+      block,
+      is_svg_text: true,
+    }
   }
 
   /// Blink's `CollectInlinesInternal`: the items and text content of the context.
@@ -400,13 +414,14 @@ impl<'c> InlineNode<'c> {
   fn shape_text(self, data: &mut InlineNodeData<'c>) {
     let mut spacing = ShapeResultSpacing::new(
       &data.text_content,
-      self
-        .block
-        .context
-        .style
-        .inherited_data
-        .white_space_collapse
-        .should_preserve_white_spaces(),
+      self.is_svg_text
+        || self
+          .block
+          .context
+          .style
+          .inherited_data
+          .white_space_collapse
+          .should_preserve_white_spaces(),
     );
     let allow_shape_cache = is_shape_cache_allowed(data, &mut spacing);
     let text = &data.text_content;
@@ -475,8 +490,11 @@ impl<'c> InlineNode<'c> {
 
             end_offset = item.end_offset();
           }
-          InlineItemType::OpenTag if !should_break_shaping_before_box(item) => {}
-          InlineItemType::CloseTag if !should_break_shaping_after_box(item) => {}
+          // SVG text boxes take no padding, margin, or border.
+          InlineItemType::OpenTag if self.is_svg_text || !should_break_shaping_before_box(item) => {
+          }
+          InlineItemType::CloseTag if self.is_svg_text || !should_break_shaping_after_box(item) => {
+          }
           _ => break,
         }
 

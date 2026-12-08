@@ -3,13 +3,13 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, Color, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
+  AbsoluteColor, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
   ParseResult, SizingContext, ToCss, discrete, parse_comma_list, tw::TailwindPropertyParser,
   unexpected_token,
 };
 
 /// Parsed `background-size` for one layer.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum BackgroundSize {
   /// Scale the image to cover the container (may crop).
@@ -50,9 +50,9 @@ impl Default for BackgroundSize {
 
 impl<'i> FromCss<'i> for BackgroundSize {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(width) = input.try_parse(|input| Length::from_css_in(input, mode)) {
+    if let Ok(width) = input.try_parse(|input| Length::from_css_non_negative(input, mode)) {
       let height = input
-        .try_parse(|input| Length::from_css_in(input, mode))
+        .try_parse(|input| Length::from_css_non_negative(input, mode))
         .unwrap_or(Length::Auto);
 
       return Ok(BackgroundSize::Explicit { width, height });
@@ -91,9 +91,9 @@ impl Animatable for BackgroundSize {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
-    *self = match (*from, *to) {
+    *self = match (from.clone(), to.clone()) {
       (
         BackgroundSize::Explicit {
           width: from_width,

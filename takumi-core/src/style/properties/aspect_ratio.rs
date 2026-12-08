@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, Color, FromCss, FromCssStr, MakeComputed, ParseMode, ParseResult, SizingContext,
-  ToCss, discrete, lerp,
+  AbsoluteColor, Animatable, FromCss, FromCssStr, MakeComputed, ParseMode, ParseResult,
+  SizingContext, ToCss, discrete, lerp,
   tw::{Namespace, TailwindPropertyParser},
 };
 
@@ -39,7 +39,7 @@ impl Animatable for AspectRatio {
     to: &Self,
     progress: f32,
     _sizing: &SizingContext,
-    _current_color: Color,
+    _current_color: AbsoluteColor,
   ) {
     *self = match (*from, *to) {
       (AspectRatio::Ratio(lhs), AspectRatio::Ratio(rhs)) => {

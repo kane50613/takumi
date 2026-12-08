@@ -178,7 +178,7 @@ impl SvgLayout<'_> {
 
     Some(match function {
       Filter::Blur(length) => {
-        let std_dev = self.px(styled, scope, *length, LengthAxis::X).max(0.0);
+        let std_dev = self.px(styled, scope, length, LengthAxis::X).max(0.0);
 
         Kind::GaussianBlur {
           input,
@@ -191,13 +191,13 @@ impl SvgLayout<'_> {
 
         Kind::DropShadow(DropShadow {
           input,
-          dx: self.px(styled, scope, shadow.offset_x, LengthAxis::X),
-          dy: self.px(styled, scope, shadow.offset_y, LengthAxis::Y),
+          dx: self.px(styled, scope, &shadow.offset_x, LengthAxis::X),
+          dy: self.px(styled, scope, &shadow.offset_y, LengthAxis::Y),
           std_dev_x: self
-            .px(styled, scope, shadow.blur_radius, LengthAxis::X)
+            .px(styled, scope, &shadow.blur_radius, LengthAxis::X)
             .max(0.0),
           std_dev_y: self
-            .px(styled, scope, shadow.blur_radius, LengthAxis::X)
+            .px(styled, scope, &shadow.blur_radius, LengthAxis::X)
             .max(0.0),
           color: Color([red, green, blue, 255]),
           opacity: f32::from(alpha) / 255.0,
@@ -375,9 +375,9 @@ impl SvgLayout<'_> {
       let length = self.length_attribute(child, name)?;
 
       Some(if units == Units::ObjectBoundingBox {
-        SvgLengthContext::resolve_in_bounding_box(length, styled.sizing())
+        SvgLengthContext::resolve_in_bounding_box(&length, styled.sizing())
       } else {
-        self.px(&styled, scope, length, axis)
+        self.px(&styled, scope, &length, axis)
       })
     };
     let (x, y) = (length("x", LengthAxis::X), length("y", LengthAxis::Y));

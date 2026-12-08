@@ -369,7 +369,7 @@ macro_rules! rounded {
     value!(TwRounded, |rounded, builder| {
       let radius = SpacePair::from_single(rounded.0);
 
-      $(builder.push(StyleDeclaration::$corner(radius));)+
+      $(builder.push(StyleDeclaration::$corner(radius.clone()));)+
     })
   };
 }
@@ -493,7 +493,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   ]),
   "font-stretch" => Utility::functional(&[value!(FontStretch: font_stretch)]),
   "gap" => Utility::functional(&[value!(Length, |gap, builder| {
-    builder.push(StyleDeclaration::row_gap(gap.into()));
+    builder.push(StyleDeclaration::row_gap(gap.clone().into()));
     builder.push(StyleDeclaration::column_gap(gap.into()));
   })])
   .theme(&[(Namespace::Spacing, &[LonghandId::ColumnGap, LonghandId::RowGap])]),
@@ -787,9 +787,9 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   .bare(|builder| {
     let radius = SpacePair::from_single(Length::Rem(0.25));
 
-    builder.push(StyleDeclaration::border_top_left_radius(radius));
-    builder.push(StyleDeclaration::border_top_right_radius(radius));
-    builder.push(StyleDeclaration::border_bottom_right_radius(radius));
+    builder.push(StyleDeclaration::border_top_left_radius(radius.clone()));
+    builder.push(StyleDeclaration::border_top_right_radius(radius.clone()));
+    builder.push(StyleDeclaration::border_bottom_right_radius(radius.clone()));
     builder.push(StyleDeclaration::border_bottom_left_radius(radius));
   })
   .theme(&[(
@@ -1051,7 +1051,7 @@ fn text_shadow_preset(
 fn blur_css(blur: &TwBlur) -> String {
   match blur.token {
     Some(token) => format!("blur(var(--blur-{token}, {}))", blur.radius.to_css_string()),
-    None => Filter::Blur(blur.radius).to_css_string(),
+    None => Filter::Blur(blur.radius.clone()).to_css_string(),
   }
 }
 
@@ -1145,7 +1145,7 @@ const fn bs(inset: bool, oy: f32, blur: f32, spread: f32, alpha: u8) -> BoxShado
     offset_y: Length::Px(oy),
     blur_radius: Length::Px(blur),
     spread_radius: Length::Px(spread),
-    color: ColorInput::Value(Color([0, 0, 0, alpha])),
+    color: ColorInput::Value(AbsoluteColor::from_rgba8(Color([0, 0, 0, alpha]))),
   }
 }
 const fn dsp(token: &'static str, shadow: TextShadow) -> TwDropShadow {
@@ -1159,7 +1159,7 @@ const fn ts(oy: f32, blur: f32, alpha: u8) -> TextShadow {
     offset_x: Length::Px(0.0),
     offset_y: Length::Px(oy),
     blur_radius: Length::Px(blur),
-    color: ColorInput::Value(Color([0, 0, 0, alpha])),
+    color: ColorInput::Value(AbsoluteColor::from_rgba8(Color([0, 0, 0, alpha]))),
   }
 }
 

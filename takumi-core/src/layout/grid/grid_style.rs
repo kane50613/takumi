@@ -40,7 +40,7 @@ impl GridTrackSizingDirection {
 }
 
 /// A track breadth: a length or keyword, or a flexible `fr`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TrackBreadth {
   Length(LayoutLength),
   Flex(f32),
@@ -49,56 +49,51 @@ pub(crate) enum TrackBreadth {
 impl TrackBreadth {
   pub(crate) const AUTO: Self = Self::Length(LayoutLength::Auto);
 
-  pub(crate) fn is_auto(self) -> bool {
-    self == Self::AUTO
+  pub(crate) fn is_auto(&self) -> bool {
+    *self == Self::AUTO
   }
 
-  pub(crate) fn is_flex(self) -> bool {
+  pub(crate) fn is_flex(&self) -> bool {
     matches!(self, Self::Flex(_))
   }
 
-  pub(crate) fn flex(self) -> f32 {
+  pub(crate) fn flex(&self) -> f32 {
     match self {
-      Self::Flex(flex) => flex,
+      Self::Flex(flex) => *flex,
       Self::Length(_) => 0.0,
     }
   }
 
-  pub(crate) fn is_min_content(self) -> bool {
-    self == Self::Length(LayoutLength::MinContent)
+  pub(crate) fn is_min_content(&self) -> bool {
+    *self == Self::Length(LayoutLength::MinContent)
   }
 
-  pub(crate) fn is_max_content(self) -> bool {
-    self == Self::Length(LayoutLength::MaxContent)
+  pub(crate) fn is_max_content(&self) -> bool {
+    *self == Self::Length(LayoutLength::MaxContent)
   }
 
   /// Blink's `HasOnlyFixedAndPercent`.
-  pub(crate) fn is_fixed(self) -> bool {
+  pub(crate) fn is_fixed(&self) -> bool {
     matches!(
       self,
-      Self::Length(
-        LayoutLength::Fixed(_)
-          | LayoutLength::Percent(_)
-          | LayoutLength::Calc { .. }
-          | LayoutLength::Math(_)
-      )
+      Self::Length(LayoutLength::Fixed(_) | LayoutLength::Percent(_) | LayoutLength::Calculated(_))
     )
   }
 
-  pub(crate) fn has_percent(self) -> bool {
+  pub(crate) fn has_percent(&self) -> bool {
     matches!(self, Self::Length(length) if length.has_percent())
   }
 
   /// The length a fixed breadth resolves to, its percentages of `basis`.
-  pub(crate) fn length(self) -> LayoutLength {
+  pub(crate) fn length(&self) -> LayoutLength {
     match self {
-      Self::Length(length) => length,
+      Self::Length(length) => length.clone(),
       Self::Flex(_) => LayoutLength::Auto,
     }
   }
 
   /// Blink's `IsTrackSizeIntrinsic` for a length or `minmax()` track.
-  fn is_intrinsic(self) -> bool {
+  fn is_intrinsic(&self) -> bool {
     matches!(
       self,
       Self::Length(LayoutLength::Auto | LayoutLength::MinContent | LayoutLength::MaxContent)
@@ -115,7 +110,7 @@ pub(crate) enum GridTrackSizeType {
 }
 
 /// Blink's `GridTrackSize`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GridTrackSize {
   pub(crate) min_track_breadth: TrackBreadth,
   pub(crate) max_track_breadth: TrackBreadth,
@@ -124,11 +119,16 @@ pub(crate) struct GridTrackSize {
 }
 
 impl GridTrackSize {
-  pub(crate) const AUTO: Self = Self::length(TrackBreadth::AUTO);
+  pub(crate) const AUTO: Self = Self {
+    min_track_breadth: TrackBreadth::AUTO,
+    max_track_breadth: TrackBreadth::AUTO,
+    fit_content_track_breadth: LayoutLength::Fixed(0.0),
+    kind: GridTrackSizeType::Length,
+  };
 
-  pub(crate) const fn length(breadth: TrackBreadth) -> Self {
+  pub(crate) fn length(breadth: TrackBreadth) -> Self {
     Self {
-      min_track_breadth: breadth,
+      min_track_breadth: breadth.clone(),
       max_track_breadth: breadth,
       fit_content_track_breadth: LayoutLength::Fixed(0.0),
       kind: GridTrackSizeType::Length,
@@ -237,9 +237,9 @@ impl GridTrackSize {
   }
 
   /// The track size takumi's computed `size` is.
-  fn of(size: StyleTrackSize, sizing: &SizingContext) -> Self {
-    let breadth = |length: GridLength| match length {
-      GridLength::Fr(flex) => TrackBreadth::Flex(flex),
+  fn of(size: &StyleTrackSize, sizing: &SizingContext) -> Self {
+    let breadth = |length: &GridLength| match length {
+      GridLength::Fr(flex) => TrackBreadth::Flex(*flex),
       GridLength::Unit(length) => TrackBreadth::Length(length.to_layout_length(sizing)),
       GridLength::MinContent => TrackBreadth::Length(LayoutLength::MinContent),
       GridLength::MaxContent => TrackBreadth::Length(LayoutLength::MaxContent),
@@ -247,7 +247,9 @@ impl GridTrackSize {
 
     match size {
       StyleTrackSize::Fixed(length) => Self::length(breadth(length)),
-      StyleTrackSize::MinMax(min_max) => Self::min_max(breadth(min_max.min), breadth(min_max.max)),
+      StyleTrackSize::MinMax(min_max) => {
+        Self::min_max(breadth(&min_max.min), breadth(&min_max.max))
+      }
       StyleTrackSize::FitContent(length) => Self::fit_content(length.to_layout_length(sizing)),
     }
   }
@@ -645,18 +647,16 @@ impl ComputedGridTrackList {
         }
         GridTemplateComponent::Single(size) => {
           current_named_grid_line += 1;
-          list.track_list.add_repeater(
-            &[GridTrackSize::of(*size, sizing)],
-            RepeatType::NoRepeat,
-            1,
-          );
+          list
+            .track_list
+            .add_repeater(&[GridTrackSize::of(size, sizing)], RepeatType::NoRepeat, 1);
         }
         GridTemplateComponent::Repeat(GridRepetitionCount::Keyword(keyword), tracks) => {
           let mut track_sizes = Vec::with_capacity(tracks.len());
 
           for (index, track) in tracks.iter().enumerate() {
             add_names(&mut list.auto_repeat_named_grid_lines, &track.names, index);
-            track_sizes.push(GridTrackSize::of(track.size, sizing));
+            track_sizes.push(GridTrackSize::of(&track.size, sizing));
           }
           if let Some(end_names) = tracks.last().and_then(|track| track.end_names.as_deref()) {
             add_names(
@@ -700,7 +700,7 @@ impl ComputedGridTrackList {
 
           let track_sizes: Vec<_> = tracks
             .iter()
-            .map(|track| GridTrackSize::of(track.size, sizing))
+            .map(|track| GridTrackSize::of(&track.size, sizing))
             .collect();
 
           list
@@ -892,7 +892,7 @@ impl GridStyle {
       let sizes: Vec<_> = sizes
         .unwrap_or_default()
         .iter()
-        .map(|size| GridTrackSize::of(*size, sizing))
+        .map(|size| GridTrackSize::of(size, sizing))
         .collect();
 
       if !list.add_repeater(&sizes, RepeatType::NoRepeat, 1) {

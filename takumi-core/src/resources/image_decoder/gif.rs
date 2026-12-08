@@ -157,7 +157,7 @@ pub(crate) fn decode_gif_frames(
   skip: usize,
   limit: Option<usize>,
   target: Option<DecodeTarget>,
-  mut push: impl FnMut(Arc<ImageBuffer>),
+  push: &mut dyn FnMut(Arc<ImageBuffer>),
 ) -> DecodeResult<bool> {
   let mut decoder = gif_decoder(bytes)?;
   let (width, height) = (decoder.width() as u32, decoder.height() as u32);
@@ -337,7 +337,7 @@ mod tests {
     let bytes = oversized_frame_gif();
 
     assert!(matches!(
-      decode_gif_frames(&bytes, 0, None, None, |_| {}),
+      decode_gif_frames(&bytes, 0, None, None, &mut |_| {}),
       Err(DecodeError::OverBudget(65535, 65535))
     ));
     assert!(matches!(
@@ -427,7 +427,7 @@ mod tests {
   fn our_frames(bytes: &[u8], skip: usize) -> Vec<(Vec<u8>, u32)> {
     let infos = gif_frame_infos(bytes).unwrap();
     let mut frames = Vec::new();
-    let ended = decode_gif_frames(bytes, skip, None, None, |buffer| {
+    let ended = decode_gif_frames(bytes, skip, None, None, &mut |buffer| {
       frames.push((
         buffer.data().to_vec(),
         infos[skip + frames.len()].duration_ms,
@@ -654,7 +654,8 @@ mod tests {
     );
 
     let mut frames = Vec::new();
-    let ended = decode_gif_frames(&bytes, 0, Some(1), None, |frame| frames.push(frame)).unwrap();
+    let ended =
+      decode_gif_frames(&bytes, 0, Some(1), None, &mut |frame| frames.push(frame)).unwrap();
     assert!(!ended);
     assert_eq!(frames.len(), 1);
   }
