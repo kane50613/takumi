@@ -48,7 +48,8 @@ pub(crate) use raw_declaration::{RawDeclaration, RawDeclarationParser};
 pub use calculation::CalculationValue;
 pub use math_expression::MathExpr;
 pub(crate) use math_expression::{
-  is_math_function, parse_angle, parse_length, parse_number, parse_percentage,
+  is_math_function, parse_angle, parse_length, parse_number, parse_percentage, parse_resolution,
+  parse_time,
 };
 pub use property_syntax::PropertySyntax;
 pub use selector::{MediaQueryList, PropertyRule, StyleSheet};

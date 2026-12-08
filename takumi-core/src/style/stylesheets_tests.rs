@@ -2541,3 +2541,40 @@ fn a_non_negative_property_rejects_a_negative_literal() {
     );
   }
 }
+
+/// `animation-duration` takes no negative literal, so the `animation` shorthand gives one to
+/// `animation-delay`, and a math function in it computes to 0 or more, as in Chromium 158.
+#[test]
+fn an_animation_duration_is_never_negative() {
+  assert!(parse_declarations_is_err("animation-duration", "-1s"));
+
+  let sizing = SizingContext::builder()
+    .viewport(Viewport::new((100, 100)))
+    .build();
+
+  for (name, value, chromium) in [
+    ("animation", "-1s foo", (0.0, -1000.0)),
+    ("animation", "-1s 2s foo", (2000.0, -1000.0)),
+    ("animation", "1s -2s foo", (1000.0, -2000.0)),
+    ("animation", "calc(-1s) foo", (0.0, 0.0)),
+    ("animation-duration", "calc(-1s)", (0.0, 0.0)),
+    ("animation-delay", "calc(-1s)", (0.0, -1000.0)),
+  ] {
+    let mut style = inherited_style_from_pairs([(name, value)], &ComputedStyle::default());
+
+    style.make_computed(&sizing);
+
+    let animation = &style.misc1_data;
+    let first =
+      |times: &AnimationDurations| times.first().map_or(0.0, |time| time.milliseconds(&sizing));
+
+    assert_eq!(
+      (
+        first(&animation.animation_duration),
+        first(&animation.animation_delay)
+      ),
+      chromium,
+      "{name}: {value}"
+    );
+  }
+}

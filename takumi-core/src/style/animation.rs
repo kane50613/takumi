@@ -48,15 +48,16 @@ pub(crate) struct ElementAnimations<'s> {
 }
 
 impl<'s> ElementAnimations<'s> {
-  /// The animations `base_style` runs at `time`, or `None` when it runs none.
+  /// The animations `base_style` runs at `time`, its times computed against `sizing`, or `None`
+  /// when it runs none.
   pub(crate) fn new(
     base_style: &ComputedStyle,
     stylesheet: &'s StyleSheet,
     time: u64,
-    viewport: Viewport,
+    sizing: &SizingContext,
   ) -> Option<Self> {
     let animations: Vec<ActiveAnimation> =
-      active_animations(base_style, stylesheet, time, viewport).collect();
+      active_animations(base_style, stylesheet, time, sizing).collect();
 
     (!animations.is_empty()).then_some(Self { animations })
   }
@@ -179,7 +180,7 @@ fn active_animations<'s>(
   base_style: &ComputedStyle,
   stylesheet: &'s StyleSheet,
   time: u64,
-  viewport: Viewport,
+  sizing: &SizingContext,
 ) -> impl Iterator<Item = ActiveAnimation<'s>> {
   let animation = &base_style.misc1_data;
 
@@ -188,7 +189,7 @@ fn active_animations<'s>(
     .iter()
     .enumerate()
     .filter_map(move |(index, name)| {
-      let keyframes = find_keyframes(stylesheet, name.as_ref()?, viewport)?;
+      let keyframes = find_keyframes(stylesheet, name.as_ref()?, sizing.viewport)?;
       let duration: AnimationTime = repeated_list_value(&animation.animation_duration, index);
       let delay: AnimationTime = repeated_list_value(&animation.animation_delay, index);
       // Blink pauses a paused CSS animation as it creates it, holding its current time at 0.
@@ -199,8 +200,8 @@ fn active_animations<'s>(
       };
       let sample = sample_animation_progress(
         current_time,
-        duration.milliseconds,
-        delay.milliseconds,
+        duration.milliseconds(sizing),
+        delay.milliseconds(sizing),
         repeated_list_value(&animation.animation_iteration_count, index),
         repeated_list_value(&animation.animation_direction, index),
         repeated_list_value(&animation.animation_fill_mode, index),
@@ -790,7 +791,9 @@ fn interpolate_length(from: &Length, to: &Length, progress: f32) -> Option<Lengt
     };
   }
   lerp_variants!(
-    Percentage, Rem, Em, Vh, Vw, CqH, CqW, CqMin, CqMax, VMin, VMax, Cm, Mm, In, Q, Pt, Pc, Px,
+    Percentage, Rem, Em, Vh, Vw, CqH, CqW, CqMin, CqMax, VMin, VMax, Cm, Mm, In, Q, Pt, Pc, Px, Vi,
+    Vb, Svw, Svh, Svi, Svb, SvMin, SvMax, Lvw, Lvh, Lvi, Lvb, LvMin, LvMax, Dvw, Dvh, Dvi, Dvb,
+    DvMin, DvMax, CqI, CqB,
   )
 }
 
@@ -896,6 +899,20 @@ mod tests {
 
     assert_eq!(paused("0ms"), 0.0);
     assert_eq!(paused("-250ms"), 0.25);
+  }
+
+  /// A time past the float range saturates rather than turning infinite, so a forwards fill past
+  /// its end holds the last keyframe, as Chromium 158 does with `calc(1e36s)` and `calc(-1e36s)`.
+  #[test]
+  fn a_huge_time_saturates() {
+    let (mut style, stylesheet) = linear_animation("from { opacity: 0 } to { opacity: 1 }");
+    let animation = Rc::make_mut(&mut style.misc1_data);
+
+    animation.animation_duration = AnimationDurations::from_css_str("calc(1e36s)").unwrap();
+    animation.animation_delay = AnimationDurations::from_css_str("calc(-1e36s)").unwrap();
+    animation.animation_fill_mode = AnimationFillModes::from_css_str("forwards").unwrap();
+
+    assert_eq!(animate(style, &stylesheet, 0).svg_data.opacity.0, 1.0);
   }
 
   /// A step easing takes its lower step on the side the iteration's direction plays away from:
@@ -1020,8 +1037,8 @@ mod tests {
 
   /// `style` with every animation it runs at `time` applied.
   fn animate(style: ComputedStyle, stylesheet: &StyleSheet, time: u64) -> ComputedStyle {
-    let animations = ElementAnimations::new(&style, stylesheet, time, sizing().viewport)
-      .expect("an animation runs");
+    let animations =
+      ElementAnimations::new(&style, stylesheet, time, &sizing()).expect("an animation runs");
     let longhands = animations.longhands();
 
     let mut style = style;

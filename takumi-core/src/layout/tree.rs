@@ -61,9 +61,9 @@ use crate::{
     AbsoluteColor, Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin,
     CascadeSource, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem,
     ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
-    LineHeight, LonghandId, MatchedStyleKey, Position, PropertyMask, Registrations, SizingContext,
-    Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet, UnicodeBidi,
-    WhiteSpaceCollapse, page_rule::PageContext,
+    LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position, PropertyMask, Registrations,
+    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
+    UnicodeBidi, WhiteSpaceCollapse, page_rule::PageContext,
   },
   viewport::{ColorScheme, Viewport},
 };
@@ -3561,19 +3561,25 @@ impl RenderContext {
     let (declarations, sources) = self.cascade(layers, matched);
     let inherited_parent = self.inherited_style();
     let animating = declarations.may_animate().then(|| declarations.clone());
-    let base = declarations.inherit_element(
+    let mut base = declarations.inherit_element(
       &inherited_parent,
       lang.as_ref(),
       is_document_root,
       &sources,
       None,
     );
-    let mut style = match animating.zip(ElementAnimations::new(
-      &base,
-      self.stylesheet(),
-      self.time_ms(),
-      self.sizing.viewport,
-    )) {
+    let animations = animating.and_then(|declarations| {
+      let base_sizing = self.child_sizing(&base, &self.sizing, is_document_root);
+      // Blink computes an animation's times against the element's base style, and the animated
+      // style keeps them, whatever font size it animates to.
+      let times = base.misc1_data_mut();
+
+      times.animation_duration.make_computed(&base_sizing);
+      times.animation_delay.make_computed(&base_sizing);
+      ElementAnimations::new(&base, self.stylesheet(), self.time_ms(), &base_sizing)
+        .map(|animations| (declarations, animations))
+    });
+    let mut style = match animations {
       Some((declarations, animations)) => self.animated_style(
         declarations,
         &sources,

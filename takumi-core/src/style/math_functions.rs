@@ -421,6 +421,18 @@ pub(crate) fn clamp_to_f32(value: f64) -> f32 {
   }
 }
 
+/// Blink's `CSSValueClampingUtils::ClampAngle`: NaN as 0, and an angle past the largest multiple
+/// of 360 degrees a double holds exactly as that multiple.
+pub(crate) fn clamp_angle(degrees: f64) -> f64 {
+  const APPROX_DOUBLE_INFINITY_ANGLE: f64 = 2_867_080_569_122_160.0;
+
+  if degrees.is_nan() {
+    0.0
+  } else {
+    degrees.clamp(-APPROX_DOUBLE_INFINITY_ANGLE, APPROX_DOUBLE_INFINITY_ANGLE)
+  }
+}
+
 /// Blink's `CSSValueClampingUtils::ClampLength` of a float: NaN as 0, and an infinity as the
 /// largest float.
 pub(crate) fn clamp_length(value: f32) -> f32 {

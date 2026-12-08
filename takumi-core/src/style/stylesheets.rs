@@ -1890,7 +1890,7 @@ define_style! {
     misc1_data: StyleMisc1Data {
       animation_delay: AnimationDurations,
       animation_direction: AnimationDirections,
-      animation_duration: AnimationDurations,
+      animation_duration: AnimationDurations where non_negative = true,
       animation_fill_mode: AnimationFillModes,
       animation_iteration_count: AnimationIterationCounts,
       animation_name: AnimationNames,
@@ -2094,8 +2094,8 @@ define_style! {
       target.push(StyleDeclaration::offset_anchor(value.anchor));
     },
     animation: Animations => [AnimationName, AnimationDuration, AnimationDelay, AnimationTimingFunction, AnimationIterationCount, AnimationDirection, AnimationFillMode, AnimationPlayState] |value, target| {
-      target.push(StyleDeclaration::animation_duration(value.iter().map(|animation| animation.duration).collect()));
-      target.push(StyleDeclaration::animation_delay(value.iter().map(|animation| animation.delay).collect()));
+      target.push(StyleDeclaration::animation_duration(value.iter().map(|animation| animation.duration.clone()).collect()));
+      target.push(StyleDeclaration::animation_delay(value.iter().map(|animation| animation.delay.clone()).collect()));
       target.push(StyleDeclaration::animation_timing_function(
         value
           .iter()

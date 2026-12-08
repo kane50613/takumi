@@ -264,7 +264,7 @@ fn test_parse_tailwind_animation_preset() {
     Some(tw_animation)
       if tw_animation.token.as_deref() == Some("spin")
         && tw_animation.animations.as_ref() == [Animation {
-          duration: AnimationTime::from_milliseconds(1000.0),
+          duration: AnimationTime::Seconds(1.0),
           timing_function: AnimationTimingFunction::Linear,
           iteration_count: AnimationIterationCount::Infinite,
           name: Some("spin".to_string()),
@@ -280,7 +280,7 @@ fn test_parse_tailwind_animation_arbitrary_value() {
     Some(tw_animation)
       if tw_animation.token.is_none()
         && tw_animation.animations.as_ref() == [Animation {
-          duration: AnimationTime::from_milliseconds(1000.0),
+          duration: AnimationTime::Seconds(1.0),
           timing_function: AnimationTimingFunction::EaseInOut,
           iteration_count: AnimationIterationCount::Infinite,
           name: Some("wiggle".to_string()),
@@ -604,6 +604,26 @@ fn test_breakpoint_does_not_match() {
 
   // 80 * 16 = 1280 > 1000
   assert!(Breakpoint::parse("xl").is_some_and(|bp| !bp.matches(viewport, &Default::default())));
+}
+
+/// A breakpoint matches as the `@media (width >= …)` or `(width < …)` query it compiles to, so it
+/// takes every `<length>` a media query takes.
+#[test]
+fn a_breakpoint_resolves_its_width_as_a_media_query() {
+  let matches = |token: &str, width: u32| {
+    Breakpoint::parse(token).is_some_and(|breakpoint| {
+      breakpoint.matches(Viewport::new((width, 300)), &Default::default())
+    })
+  };
+
+  // 10cm is 377.95px.
+  assert!(matches("min-[10cm]", 378));
+  assert!(!matches("min-[10cm]", 377));
+  assert!(matches("max-[10cm]", 377));
+  assert!(matches("min-[50dvw]", 400));
+  assert!(!matches("max-[100svw]", 400));
+  assert!(matches("max-[calc(10rem_+_1px)]", 160));
+  assert!(Breakpoint::parse("min-[50%]").is_none());
 }
 
 #[test]
@@ -1471,7 +1491,7 @@ fn test_animate_preset_reads_a_css_variable() {
   );
   assert_eq!(
     computed.misc1_data.animation_duration.as_ref(),
-    [AnimationTime::from_milliseconds(2000.0)]
+    [AnimationTime::Seconds(2.0)]
   );
 }
 
@@ -1489,7 +1509,7 @@ fn test_animate_preset_falls_back_to_the_builtin_animation() {
   );
   assert_eq!(
     computed.misc1_data.animation_duration.as_ref(),
-    [AnimationTime::from_milliseconds(1000.0)]
+    [AnimationTime::Seconds(1.0)]
   );
   assert_eq!(
     computed.misc1_data.animation_iteration_count.as_ref(),
@@ -2144,4 +2164,22 @@ fn test_min_and_max_breakpoints_stack() {
   assert!(at(700, "sm:max-md:flex"));
   assert!(!at(500, "sm:max-md:flex"));
   assert!(!at(800, "sm:max-md:flex"));
+}
+
+/// A breakpoint's `em` resolves in CSS px, as the media query it compiles to does, so `40em` is
+/// 640 CSS px at any device pixel ratio.
+#[test]
+fn an_em_breakpoint_resolves_in_css_px() {
+  let mut viewport = Viewport::new((1000, 300));
+
+  viewport.device_pixel_ratio = 2.0;
+
+  let matches = |token: &str| {
+    Breakpoint::parse(token)
+      .is_some_and(|breakpoint| breakpoint.matches(viewport, &Default::default()))
+  };
+
+  assert!(!matches("min-[40em]"));
+  assert!(matches("max-[40em]"));
+  assert!(matches("min-[20em]"));
 }
