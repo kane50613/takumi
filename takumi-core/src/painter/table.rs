@@ -447,11 +447,10 @@ impl RenderNode {
   fn has_background(&self) -> bool {
     let background = &self.context.style.background_data;
 
-    background
+    !background
       .background_color
       .resolve(self.context.current_color)
-      .0[3]
-      != 0
+      .is_fully_transparent()
       || background.background_image.is_some()
   }
 }

@@ -223,13 +223,6 @@ impl Bitmap {
   }
 
   #[cfg(test)]
-  pub(crate) fn get_pixel_mut(&mut self, x: u32, y: u32) -> &mut [u8; 4] {
-    let index = self.index(x, y);
-
-    &mut self.data.as_chunks_mut().0[index]
-  }
-
-  #[cfg(test)]
   pub(crate) fn put_pixel(&mut self, x: u32, y: u32, pixel: [u8; 4]) {
     let index = self.index(x, y);
 
@@ -395,7 +388,14 @@ impl PngEncoding {
     let Some(band) = RowSample::rgba(rgba, width) else {
       return FLAT_PNG;
     };
-    let (encoding, sample) = match (band.encoded_len(FLAT_PNG), band.encoded_len(PHOTO_PNG)) {
+    #[cfg(feature = "rayon")]
+    let lens = rayon::join(
+      || band.encoded_len(FLAT_PNG),
+      || band.encoded_len(PHOTO_PNG),
+    );
+    #[cfg(not(feature = "rayon"))]
+    let lens = (band.encoded_len(FLAT_PNG), band.encoded_len(PHOTO_PNG));
+    let (encoding, sample) = match lens {
       (Some(flat), Some(photo)) if photo < flat => (PHOTO_PNG, photo),
       (Some(flat), _) => (FLAT_PNG, flat),
       _ => return FLAT_PNG,

@@ -1,6 +1,8 @@
 //! A box's `outline`, painted after Blink's
 //! [`OutlinePainter`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/outline_painter.cc).
 
+use crate::style::HueDirection;
+
 use super::{
   BoxBorderPainter, BoxPainter, FillShape, LayerBounds, PaintDevice, PaintRole, StrokeStyle,
   border::StyledLine,
@@ -12,7 +14,7 @@ use crate::{
     decoration::OutlineGeometry,
     inline::{OutlineIsland, RightAngleContour},
   },
-  style::{Affine, BorderStyle, Color, FillRule, Sides, SpacePair},
+  style::{AbsoluteColor, Affine, BorderStyle, Color, ColorSpace, FillRule, Sides, SpacePair},
 };
 
 /// A box's outline, held until the box's content has painted, as CSS 2 Appendix E orders them.
@@ -106,7 +108,7 @@ struct ComplexOutline {
   width: f32,
   offset: f32,
   style: BorderStyle,
-  color: Color,
+  color: AbsoluteColor,
   /// The element's corner radii, when it has any.
   radius: Option<Sides<SpacePair<f32>>>,
 }
@@ -117,14 +119,20 @@ impl ComplexOutline {
     width: f32,
     offset: f32,
     style: BorderStyle,
-    color: Color,
+    color: AbsoluteColor,
     radius: Sides<SpacePair<f32>>,
   ) -> Self {
     let (style, color) = match style {
       BorderStyle::Double if width <= 2.0 => (BorderStyle::Solid, color),
       BorderStyle::Groove | BorderStyle::Ridge if width == 1.0 => (
         BorderStyle::Solid,
-        color.lerp_premultiplied(color.dark(), 0.5),
+        AbsoluteColor::interpolate(
+          ColorSpace::Srgb,
+          HueDirection::Shorter,
+          color,
+          color.dark(),
+          0.5,
+        ),
       ),
       style => (style, color),
     };
@@ -218,13 +226,13 @@ impl ComplexOutline {
   fn paint(&self, at: Affine, device: &mut dyn PaintDevice) {
     let mut color = self.color;
     let alpha_layer =
-      color.0[3] < u8::MAX && !matches!(self.style, BorderStyle::Solid | BorderStyle::Double);
+      !color.is_opaque() && !matches!(self.style, BorderStyle::Solid | BorderStyle::Double);
 
     if alpha_layer {
       let (low, high) = self.outer.bounds();
 
       device.begin_layer(
-        f32::from(color.0[3]) / f32::from(u8::MAX),
+        color.alpha(),
         Some(LayerBounds {
           size: Size {
             width: high.x - low.x,
@@ -233,7 +241,7 @@ impl ComplexOutline {
           transform: at * Affine::translation(low.x, low.y),
         }),
       );
-      color.0[3] = u8::MAX;
+      color = color.opaque();
     }
 
     let inner = self.outer.shrunk(self.width);
@@ -258,17 +266,19 @@ impl ComplexOutline {
             commands: self.path(&inner_third, third, self.width - third),
             rule: FillRule::NonZero,
           },
-          color,
+          color.to_rgba8(),
           at,
         );
         device.push_clip(
           &self.clip_out(self.path(&outer_third, self.width - third, third)),
           at,
         );
-        self.fill_bounds(color, at, device);
+        self.fill_bounds(color.to_rgba8(), at, device);
         device.pop_clip();
       }
-      BorderStyle::Dotted | BorderStyle::Dashed => self.paint_dotted_or_dashed(color, at, device),
+      BorderStyle::Dotted | BorderStyle::Dashed => {
+        self.paint_dotted_or_dashed(color.to_rgba8(), at, device);
+      }
       BorderStyle::Groove | BorderStyle::Ridge => {
         let groove = self.style == BorderStyle::Groove;
         let (center, from_inner) = self.center(false);
@@ -281,7 +291,7 @@ impl ComplexOutline {
           },
           at,
         );
-        self.paint_top_left_or_bottom_right(!groove, color.dark(), at, device);
+        self.paint_top_left_or_bottom_right(!groove, color.dark().to_rgba8(), at, device);
 
         let odd = self.width as i32 % 2 == 1;
 
@@ -296,7 +306,7 @@ impl ComplexOutline {
             at,
           );
         }
-        self.paint_top_left_or_bottom_right(groove, color, at, device);
+        self.paint_top_left_or_bottom_right(groove, color.to_rgba8(), at, device);
         if odd {
           device.pop_clip();
         }
@@ -305,7 +315,7 @@ impl ComplexOutline {
       BorderStyle::Inset | BorderStyle::Outset => {
         self.paint_inset_or_outset(self.style == BorderStyle::Inset, color, at, device);
       }
-      _ => self.fill_bounds(color, at, device),
+      _ => self.fill_bounds(color.to_rgba8(), at, device),
     }
 
     device.pop_clip();
@@ -352,12 +362,12 @@ impl ComplexOutline {
   fn paint_inset_or_outset(
     &self,
     inset: bool,
-    color: Color,
+    color: AbsoluteColor,
     at: Affine,
     device: &mut dyn PaintDevice,
   ) {
-    self.paint_top_left_or_bottom_right(!inset, color, at, device);
-    self.paint_top_left_or_bottom_right(inset, color.dark(), at, device);
+    self.paint_top_left_or_bottom_right(!inset, color.to_rgba8(), at, device);
+    self.paint_top_left_or_bottom_right(inset, color.dark().to_rgba8(), at, device);
   }
 
   /// Blink's `PaintTopLeftOrBottomRight`: strokes the top and left edges, or the bottom and right

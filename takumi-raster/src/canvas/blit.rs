@@ -1,16 +1,14 @@
 //! Free blitters and the image/mask overlay dispatchers that paint onto a
 //! [`DrawTarget`].
 
-use crate::pixmap::{PixmapMut, PixmapRef};
+use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
 use std::ops::Range;
-use takumi_core::geometry::{CoverageMask, Point, Size};
+use takumi_core::geometry::{CoverageMask, Point, Rect, Size};
 
 use super::{
   DrawTarget, MASK_RUN, MaskSamplingOptions, MaskView, OverlayOptions, PaintSource,
-  SamplingOptions, composite,
-  composite::PixelSampler,
-  mask::{MaskRow, render_cached_mask},
-  paint_source::{RowSource, ScaledRows},
+  SamplingOptions, composite, composite::PixelSampler, mask::render_cached_mask,
+  paint_source::RowSource,
 };
 use crate::{
   Placement,
@@ -18,6 +16,7 @@ use crate::{
   resources::image_buffer::{
     composite_premultiplied_over_row, premultiplied_or_transparent, premultiply_pixel,
   },
+  sampler::{Bilerp, ScaledRows},
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 
@@ -105,26 +104,6 @@ impl OverlayBounds {
   }
 }
 
-#[inline(always)]
-pub(crate) fn apply_mask_row(
-  src: [u8; 4],
-  row: Option<MaskRow<'_>>,
-  offset: usize,
-) -> Option<[u8; 4]> {
-  let Some(row) = row else {
-    return Some(src);
-  };
-  let alpha = row.alpha_at_offset(offset);
-  if alpha == 0 {
-    return None;
-  }
-  let src = scale_premultiplied_pixel(src, alpha);
-  if src[3] == 0 {
-    return None;
-  }
-  Some(src)
-}
-
 fn blit_sampled_paint_source_translation(
   pixmap: &mut PixmapMut<'_>,
   source: PaintSource<'_>,
@@ -150,11 +129,16 @@ fn blit_sampled_paint_source_translation(
 
   let pixels = pixmap.pixels_mut();
   let resolved = source.resolve();
+  let bilerp = Bilerp::for_draw(
+    Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32),
+    sampling.logical_to_source,
+  );
 
   if let Some(rows) = ScaledRows::new(
     resolved,
     sampling.logical_to_source,
     sampling.algorithm,
+    bilerp,
     (bounds.x_min - bounds.offset_x) as f32 + 0.5,
     (bounds.x_max - bounds.x_min) as usize,
   ) {
@@ -166,6 +150,7 @@ fn blit_sampled_paint_source_translation(
       combined_mask,
       |src_y, _, row| {
         rows.fill(src_y as f32 + 0.5, row);
+        None
       },
     );
 
@@ -176,6 +161,7 @@ fn blit_sampled_paint_source_translation(
     resolved,
     transform: sampling.logical_to_source,
     algorithm: sampling.algorithm,
+    bilerp,
     mode,
     combined_mask,
   }
@@ -193,16 +179,109 @@ fn blit_sampled_paint_source_translation(
   );
 }
 
-/// Blends `bounds` row by row; `fill` produces each source-local row, premultiplied.
-pub(super) fn blit_rows(
+/// How a row of premultiplied source pixels blends over the destination's bytes.
+pub(crate) trait RowBlend {
+  type Pixel: Copy + Default;
+
+  /// `row` over `dst`.
+  fn blend_row(&self, dst: &mut [[u8; 4]], row: &[Self::Pixel]);
+
+  /// `row` over `dst` under the coverage `alphas`.
+  fn blend_row_masked(&self, dst: &mut [[u8; 4]], row: &[Self::Pixel], alphas: &[u8]);
+
+  /// `row` stored over `dst`, as Skia's `src` mode does.
+  fn store_row(&self, dst: &mut [[u8; 4]], row: &[Self::Pixel]);
+}
+
+/// `normal` mode as `B` blends it, for a source Skia knows is opaque, whose `srcover` its blitter
+/// strength-reduces to `src`: a fully covered row stores the source. Partial coverage blends as
+/// `B` does.
+pub(crate) struct OpaqueSource<B>(pub(crate) B);
+
+impl<B: RowBlend> RowBlend for OpaqueSource<B> {
+  type Pixel = B::Pixel;
+
+  fn blend_row(&self, dst: &mut [[u8; 4]], row: &[Self::Pixel]) {
+    self.0.store_row(dst, row);
+  }
+
+  fn blend_row_masked(&self, dst: &mut [[u8; 4]], row: &[Self::Pixel], alphas: &[u8]) {
+    self.0.blend_row_masked(dst, row, alphas);
+  }
+
+  fn store_row(&self, dst: &mut [[u8; 4]], row: &[Self::Pixel]) {
+    self.0.store_row(dst, row);
+  }
+}
+
+/// Byte sources, blended as Skia's `lowp` pipeline does in this mode.
+impl RowBlend for BlendMode {
+  type Pixel = [u8; 4];
+
+  fn blend_row(&self, dst: &mut [[u8; 4]], row: &[[u8; 4]]) {
+    blend_row(dst, row, *self);
+  }
+
+  fn blend_row_masked(&self, dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8]) {
+    blend_row_masked(dst, row, alphas, *self);
+  }
+
+  fn store_row(&self, dst: &mut [[u8; 4]], row: &[[u8; 4]]) {
+    dst.copy_from_slice(row);
+  }
+}
+
+/// Float sources from a shader, blitted as Skia's `highp` pipeline does: [`blend_highp_pixel`].
+#[derive(Clone, Copy)]
+pub(crate) struct HighpBlend {
+  pub(crate) mode: BlendMode,
+  /// Whether the `dither` stage follows the shader.
+  pub(crate) dithered: bool,
+}
+
+impl RowBlend for HighpBlend {
+  type Pixel = [f32; 4];
+
+  fn blend_row(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]]) {
+    if self.mode == BlendMode::Normal {
+      for (dst, &src) in dst.iter_mut().zip(row) {
+        *dst = srcover_highp(*dst, src, self.dithered);
+      }
+      return;
+    }
+
+    for (dst, &src) in dst.iter_mut().zip(row) {
+      blend_highp_pixel(dst, src, u8::MAX, self.mode, self.dithered);
+    }
+  }
+
+  fn blend_row_masked(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]], alphas: &[u8]) {
+    for ((dst, &src), &alpha) in dst.iter_mut().zip(row).zip(alphas) {
+      blend_highp_pixel(dst, src, alpha, self.mode, self.dithered);
+    }
+  }
+
+  /// `store_8888`.
+  fn store_row(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]]) {
+    for (dst, &src) in dst.iter_mut().zip(row) {
+      *dst = store_unorm(src);
+    }
+  }
+}
+
+/// Blends `bounds` row by row. `fill` produces each source-local row, premultiplied: into the
+/// buffer it is handed, over the span the mask covers, or as a row it already holds.
+pub(super) fn blit_rows<'source, B: RowBlend>(
   pixels: &mut [[u8; 4]],
   canvas_width: u32,
   bounds: OverlayBounds,
-  mode: BlendMode,
+  blend: B,
   combined_mask: Option<MaskView<'_>>,
-  mut fill: impl FnMut(u32, Range<usize>, &mut [[u8; 4]]),
-) {
-  let mut row = vec![[0u8; 4]; (bounds.x_max - bounds.x_min).max(0) as usize];
+  mut fill: impl FnMut(u32, Range<usize>, &mut [B::Pixel]) -> Option<&'source [B::Pixel]>,
+) where
+  B::Pixel: 'source,
+{
+  let mut buffer = vec![B::Pixel::default(); (bounds.x_max - bounds.x_min).max(0) as usize];
 
   for dest_y in bounds.y_min..bounds.y_max {
     let mask_row = combined_mask.map(|view| view.row(dest_y, bounds.x_min));
@@ -212,8 +291,8 @@ pub(super) fn blit_rows(
 
     // Only pixels under a nonzero mask alpha read the row, so runs of zero at either end need no
     // fill.
-    let span = mask_row.map_or(0..row.len(), |mask_row| {
-      let (first, alphas) = mask_row.covered(row.len());
+    let span = mask_row.map_or(0..buffer.len(), |mask_row| {
+      let (first, alphas) = mask_row.covered(buffer.len());
       let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
       let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
       let leading = runs.iter().take_while(is_clear).count();
@@ -226,22 +305,23 @@ pub(super) fn blit_rows(
       first + leading * MASK_RUN..first + end
     });
 
-    fill((dest_y - bounds.offset_y) as u32, span, &mut row);
-
+    let row = match fill((dest_y - bounds.offset_y) as u32, span, &mut buffer) {
+      Some(row) => row,
+      None => &buffer,
+    };
     let dst_start = dest_y as usize * canvas_width as usize + bounds.x_min as usize;
     let dst = &mut pixels[dst_start..dst_start + row.len()];
 
     let Some(mask_row) = mask_row else {
-      blend_row(dst, &row, mode);
+      blend.blend_row(dst, row);
       continue;
     };
     let (first, alphas) = mask_row.covered(row.len());
 
-    blend_row_masked(
+    blend.blend_row_masked(
       &mut dst[first..first + alphas.len()],
       &row[first..first + alphas.len()],
       alphas,
-      mode,
     );
   }
 }
@@ -282,7 +362,7 @@ fn blend_masked(dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8], mode: Blend
 
   for ((dst, &src), &alpha) in dst.iter_mut().zip(row).zip(alphas) {
     if src[3] != 0 && alpha != 0 {
-      blend_premultiplied_pixel(dst, scale_premultiplied_pixel(src, alpha), mode);
+      blend_premultiplied_pixel_covered(dst, src, alpha, mode);
     }
   }
 }
@@ -302,7 +382,12 @@ pub(super) fn composite_run_over(dst: &mut [[u8; 4]], sources: impl Iterator<Ite
 /// Whether every pixel of `row` is opaque, which makes source-over of it a copy.
 #[inline(always)]
 fn is_opaque_row(row: &[[u8; 4]]) -> bool {
-  row.iter().fold(u8::MAX, |all, pixel| all & pixel[3]) == u8::MAX
+  // Each pixel as a little-endian word, its alpha in the top byte, so the fold vectorizes.
+  row
+    .iter()
+    .fold(u32::MAX, |all, &pixel| all & u32::from_le_bytes(pixel))
+    >> 24
+    == u32::from(u8::MAX)
 }
 
 /// `row` over `dst` in `mode`, the row compositor's vectorized source-over in normal mode.
@@ -375,15 +460,55 @@ pub(crate) fn blit_paint_source_translation(
       bounds,
       mode,
       combined_mask,
-      |src_y, _, row| rows.fill(src_y, row),
+      |src_y, _, row| {
+        rows.fill(src_y, row);
+        None
+      },
     ),
   }
+}
+
+/// Composites `layer` with its top left at `offset` in `mode`, at `opacity` and through `clip`, as
+/// Skia's `restore` draws a layer: `scale_1_float`, then the blend under the clip's coverage.
+pub(crate) fn composite_layer(
+  pixmap: &mut PixmapMut<'_>,
+  layer: &mut Pixmap,
+  offset: Point<i32>,
+  mode: BlendMode,
+  opacity: f32,
+  clip: Option<MaskView<'_>>,
+) {
+  // `SkPaint::nothingToDraw`: a paint alpha of 0 under `kSrcOver` or `kPlus` leaves the target as is.
+  if unorm_to_byte(opacity) == 0 && matches!(mode, BlendMode::Normal | BlendMode::PlusLighter) {
+    return;
+  }
+
+  if mode == BlendMode::Normal && opacity != 1.0 && clip.is_none() {
+    blit_translucent_translation(pixmap, layer.as_ref(), offset, opacity);
+    return;
+  }
+
+  if opacity != 1.0 {
+    let alpha = unorm_to_byte(opacity);
+
+    for pixel in layer.pixels_mut() {
+      *pixel = scale_premultiplied_pixel(*pixel, alpha);
+    }
+  }
+
+  blit_paint_source_translation(
+    pixmap,
+    PaintSource::Pixmap(layer.as_ref()),
+    Point::new(offset.x as f32, offset.y as f32),
+    mode,
+    clip,
+  );
 }
 
 /// Composites `source` at `offset` and `opacity` as Skia's 8-bit pipeline draws an image under a
 /// paint alpha: `scale_1_float`, then `srcover`. Approximate: `div255` rounds to nearest on every
 /// target, as Skia does only on NEON, where elsewhere Skia's `(v + 255) / 256` can come out one higher.
-pub(super) fn blit_translucent_translation(
+fn blit_translucent_translation(
   pixmap: &mut PixmapMut<'_>,
   source: PixmapRef<'_>,
   offset: Point<i32>,
@@ -465,7 +590,10 @@ fn blit_solid_translation(
     bounds,
     mode,
     combined_mask,
-    |_, span, row| row[span].fill(color),
+    |_, span, row| {
+      row[span].fill(color);
+      None
+    },
   );
 }
 
@@ -706,7 +834,7 @@ mod tests {
     };
     let bounds = OverlayBounds::new(canvas, Point { x: -2.0, y: 1.0 }, Size::new(27, 14)).unwrap();
     let start: Vec<[u8; 4]> = (0..29 * 13).map(|index| pixel(index, 3)).collect();
-    let fill = |y: u32, _: Range<usize>, row: &mut [[u8; 4]]| {
+    let fill = |y: u32, row: &mut [[u8; 4]]| {
       for (x, src) in row.iter_mut().enumerate() {
         *src = pixel(y as usize * 31 + x, 4);
       }
@@ -722,14 +850,15 @@ mod tests {
         bounds,
         BlendMode::Normal,
         clip,
-        fill,
+        |y, _, row| {
+          fill(y, row);
+          None
+        },
       );
       for dest_y in bounds.y_min..bounds.y_max {
         let mut row = vec![[0; 4]; (bounds.x_max - bounds.x_min) as usize];
 
-        let len = row.len();
-
-        fill((dest_y - bounds.offset_y) as u32, 0..len, &mut row);
+        fill((dest_y - bounds.offset_y) as u32, &mut row);
         for (offset, &src) in row.iter().enumerate() {
           let dst = &mut expected[dest_y as usize * 29 + bounds.x_min as usize + offset];
           let alpha = clip.map_or(u8::MAX, |view| {

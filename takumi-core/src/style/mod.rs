@@ -1,5 +1,6 @@
 mod animation;
 pub(crate) mod calc;
+pub(crate) mod calculation;
 mod css_input;
 mod css_source;
 mod custom_properties;
@@ -10,8 +11,10 @@ mod ignored;
 mod interner;
 mod matched_style_cache;
 pub mod math;
-mod math_expression;
+pub(crate) mod math_expression;
+pub(crate) mod math_functions;
 mod media_query;
+pub(crate) mod number;
 pub mod page_rule;
 pub(crate) mod properties;
 mod property_syntax;
@@ -42,9 +45,11 @@ pub(crate) use properties::unexpected_token;
 pub use properties::*;
 pub(crate) use raw_declaration::{RawDeclaration, RawDeclarationParser};
 // Selector internals stay crate-private.
+pub use calculation::CalculationValue;
 pub use math_expression::MathExpr;
 pub(crate) use math_expression::{
-  is_math_function, parse_angle, parse_length, parse_number, parse_percentage,
+  is_math_function, parse_angle, parse_length, parse_number, parse_percentage, parse_resolution,
+  parse_time,
 };
 pub use property_syntax::PropertySyntax;
 pub use selector::{MediaQueryList, PropertyRule, StyleSheet};

@@ -25,7 +25,7 @@ use crate::{
   layout::inline::InlineLayoutCache,
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
-    Affine, AppliedTextDecorations, Color, ComputedStyle, MatchedStyleCache, SizingContext,
+    AbsoluteColor, Affine, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext,
     StyleSheet,
   },
 };
@@ -56,8 +56,8 @@ pub struct RenderContextInit {
   sizing: SizingContext,
   #[builder(default = Affine::IDENTITY)]
   transform: Affine,
-  #[builder(default = Color::black())]
-  current_color: Color,
+  #[builder(default = AbsoluteColor::BLACK)]
+  current_color: AbsoluteColor,
   #[builder(default, setter(into))]
   style: Rc<ComputedStyle>,
   #[builder(default = 0)]
@@ -152,7 +152,7 @@ pub struct RenderContext {
   /// Which of the box's fragments the painter entered, as [`Self::paint_offset`] is.
   fragment_index: Cell<usize>,
   /// What the `currentColor` value is resolved to.
-  pub current_color: Color,
+  pub current_color: AbsoluteColor,
   /// The style after inheritance.
   pub style: Rc<ComputedStyle>,
   /// The decorations the box's text paints, from it and the boxes around it.
@@ -304,7 +304,7 @@ impl RenderContext {
     parent: &Self,
     style: impl Into<Rc<ComputedStyle>>,
     sizing: SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) -> Self {
     let style = style.into();
 
@@ -347,7 +347,7 @@ impl RenderContext {
 #[cfg(test)]
 impl RenderContext {
   /// A context with no registered fonts whose `color` is `current_color`.
-  pub(crate) fn with_current_color(current_color: Color) -> Self {
+  pub(crate) fn with_current_color(current_color: AbsoluteColor) -> Self {
     Self::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(

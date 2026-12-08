@@ -3,8 +3,9 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  Animatable, BorderStyle, Color, ColorInput, FromCss, Length, MakeComputed, ParseMode,
-  ParseResult, SizingContext, ToCss, impl_css_enum, tw::TailwindPropertyParser, unexpected_token,
+  AbsoluteColor, Animatable, BorderStyle, ColorInput, FromCss, Length, MakeComputed, NonNegative,
+  ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, tw::TailwindPropertyParser,
+  unexpected_token,
 };
 
 /// CSSWG `<line-width>` keyword (`thin | medium | thick`).
@@ -49,7 +50,7 @@ impl From<LineWidthKeyword> for Length {
 }
 
 /// A `<line-width>`: `thin`, `medium`, `thick`, or a `<length>`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum LineWidth {
   /// A `thin | medium | thick` keyword.
@@ -92,14 +93,27 @@ impl<'i> FromCss<'i> for LineWidth {
 }
 
 impl LineWidth {
-  /// Whether the width is authored as a negative length.
-  pub(crate) fn is_negative(self) -> bool {
-    matches!(self, Self::Length(length) if length.is_negative())
+  /// The used width in device pixels, snapped as a border width.
+  pub(crate) fn to_used_px(&self, sizing: &SizingContext) -> f32 {
+    match self {
+      Self::Keyword(keyword) => Length::from(*keyword).to_border_px(sizing, 0.0),
+      Self::Length(length) => length.to_border_px(sizing, 0.0),
+    }
+  }
+}
+
+impl NonNegative for LineWidth {
+  fn non_negative(self) -> Option<Self> {
+    match self {
+      Self::Length(length) => length.non_negative().map(Self::Length),
+      value => Some(value),
+    }
   }
 
-  /// The used width in device pixels, snapped as a border width.
-  pub(crate) fn to_used_px(self, sizing: &SizingContext) -> f32 {
-    Length::from(self).to_border_px(sizing, 0.0)
+  fn clamp_interpolated(&mut self) {
+    if let Self::Length(length) = self {
+      length.clamp_interpolated();
+    }
   }
 }
 
@@ -118,11 +132,11 @@ impl Animatable for LineWidth {
     to: &Self,
     progress: f32,
     sizing: &SizingContext,
-    current_color: Color,
+    current_color: AbsoluteColor,
   ) {
     *self = Self::Length(Length::interpolated(
-      &Length::from(*from),
-      &Length::from(*to),
+      &Length::from(from.clone()),
+      &Length::from(to.clone()),
       progress,
       sizing,
       current_color,
@@ -276,7 +290,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::default(),
         style: BorderStyle::None,
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }
@@ -300,7 +314,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(2.0)),
         style: BorderStyle::Solid,
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }
@@ -312,7 +326,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(2.0)),
         style: BorderStyle::Solid,
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }
@@ -324,7 +338,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(2.0)),
         style: BorderStyle::Solid,
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }
@@ -336,7 +350,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Rem(1.5)),
         style: BorderStyle::Solid,
-        color: ColorInput::Value(Color([0, 0, 255, 255])),
+        color: ColorInput::named("blue"),
       })
     );
   }
@@ -348,7 +362,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(3.0)),
         style: BorderStyle::Solid,
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::from(Color([255, 0, 0, 255])),
       })
     );
   }
@@ -360,7 +374,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(4.0)),
         style: BorderStyle::Solid,
-        color: ColorInput::Value(Color([0, 255, 0, 255])),
+        color: ColorInput::from(Color([0, 255, 0, 255])),
       })
     );
   }
@@ -372,7 +386,7 @@ mod tests {
       Ok(Border {
         width: LineWidth::Length(Length::Px(2.0)),
         style: BorderStyle::Dashed,
-        color: ColorInput::Value(Color([255, 0, 0, 255])),
+        color: ColorInput::named("red"),
       })
     );
   }

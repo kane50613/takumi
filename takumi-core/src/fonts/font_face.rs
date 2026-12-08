@@ -3,7 +3,10 @@
 //! and its `BinaryDataFontFaceSource`; a pending face stands for a `RemoteFontFaceSource` still loading.
 //! Approximate: `auto` descriptors take the face's own capabilities as CSS Fonts 4 asks, Blink's `normal` on a pending face.
 
-use std::sync::Arc;
+use std::{
+  hash::{Hash, Hasher},
+  sync::Arc,
+};
 
 use harfrust::{Feature, font::Variation};
 use skrifa::raw::FileRef;
@@ -42,6 +45,35 @@ pub(crate) struct FontFaceDescriptors {
   pub(crate) size_adjust: Option<f32>,
   /// `ascent-override`, `descent-override`, and `line-gap-override`.
   pub(crate) metrics_override: FontMetricsOverride,
+}
+
+impl Hash for FontFaceDescriptors {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    fn pair<H: Hasher>(state: &mut H, pair: Option<(f32, f32)>) {
+      pair
+        .map(|(start, end)| (start.to_bits(), end.to_bits()))
+        .hash(state);
+    }
+
+    self.family.hash(state);
+    pair(state, self.weight);
+    pair(state, self.width);
+    pair(state, self.slope);
+    self.unicode_range.hash(state);
+
+    self.variation_settings.len().hash(state);
+
+    for variation in &self.variation_settings {
+      variation.tag.hash(state);
+      variation.value.to_bits().hash(state);
+    }
+
+    self.feature_settings.hash(state);
+    self.size_adjust.map(f32::to_bits).hash(state);
+    self.metrics_override.ascent.map(f32::to_bits).hash(state);
+    self.metrics_override.descent.map(f32::to_bits).hash(state);
+    self.metrics_override.line_gap.map(f32::to_bits).hash(state);
+  }
 }
 
 /// Blink's `FontMetricsOverride`: each metric as a fraction of the font size, none for `normal`.

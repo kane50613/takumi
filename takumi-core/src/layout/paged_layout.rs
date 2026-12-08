@@ -386,10 +386,10 @@ impl<'r> PagedLayout<'r> {
 
     style.resolve_overflows().should_clip_content()
       && [
-        corners.border_top_left_radius,
-        corners.border_top_right_radius,
-        corners.border_bottom_right_radius,
-        corners.border_bottom_left_radius,
+        corners.border_top_left_radius.clone(),
+        corners.border_top_right_radius.clone(),
+        corners.border_bottom_right_radius.clone(),
+        corners.border_bottom_left_radius.clone(),
       ]
       .into_iter()
       .any(|radius| radius != square)

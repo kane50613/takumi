@@ -757,8 +757,7 @@ impl Emitter<'_> {
         .into()
       }
       BackgroundImage::Conic(gradient) => {
-        let tile =
-          ConicGradientTile::new(gradient, w as u32, h as u32, sizing, current_color, false);
+        let tile = ConicGradientTile::new(gradient, w as u32, h as u32, sizing, current_color);
         let lut_len = tile.lut.len();
         if lut_len == 0 {
           return None;

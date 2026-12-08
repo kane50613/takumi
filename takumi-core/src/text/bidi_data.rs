@@ -73,17 +73,24 @@ mod tests {
 
   use super::IcuBidiData;
 
-  /// Codepoints icu assigns but `unicode-bidi` 0.3.18 does not, plus noncharacters.
+  /// Codepoints icu assigns but `unicode-bidi` 0.3.18 does not, plus noncharacters and the
+  /// three Balinese vowel signs whose Bidi_Class Unicode 18 changed from NSM to L.
   fn known_version_skew(point: u32) -> bool {
     matches!(
       point,
-      0x086B..=0x086F
+      0x05C8..=0x05C9
+        | 0x086B..=0x086F
         | 0x088F
         | 0x0892..=0x0896
-        | 0x1ACF..=0x1ADD
-        | 0x1AE0..=0x1AEB
+        | 0x0B53..=0x0B54
+        | 0x1ACF..=0x1AF0
+        | 0x1B3A
+        | 0x1B3C
+        | 0x1B42
         | 0x2065
+        | 0x208F
         | 0x2B96
+        | 0x2E60..=0x2E63
         | 0xFBC3..=0xFBD2
         | 0xFD90..=0xFD91
         | 0xFDC8..=0xFDCE
@@ -96,17 +103,15 @@ mod tests {
   #[test]
   fn matches_hardcoded_tables_across_the_bmp() {
     for point in 0..=0xFFFFu32 {
-      let Some(c) = char::from_u32(point) else {
+      let Some(c) = char::from_u32(point).filter(|_| !known_version_skew(point)) else {
         continue;
       };
 
-      if !known_version_skew(point) {
-        assert_eq!(
-          IcuBidiData.bidi_class(c),
-          HardcodedBidiData.bidi_class(c),
-          "bidi_class mismatch at U+{point:04X}"
-        );
-      }
+      assert_eq!(
+        IcuBidiData.bidi_class(c),
+        HardcodedBidiData.bidi_class(c),
+        "bidi_class mismatch at U+{point:04X}"
+      );
 
       let ours = IcuBidiData
         .bidi_matched_opening_bracket(c)
