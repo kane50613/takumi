@@ -325,7 +325,7 @@ impl<'a> AnimDecoder<'a> {
     };
     // SAFETY: `data` points at `bytes`, which the returned decoder borrows for `'a`.
     let decoder = NonNull::new(unsafe { WebPAnimDecoderNew(&data, &options) })
-      .ok_or_else(|| webp_error(DecodeFailure::Malformed))?;
+      .ok_or_else(|| webp_error(classify(bytes, DecodeFailure::Malformed)))?;
     let mut info = MaybeUninit::<WebPAnimInfo>::zeroed();
     // SAFETY: `decoder` is live and `info` is valid for writes.
     let info_ok = unsafe { WebPAnimDecoderGetInfo(decoder.as_ptr(), info.as_mut_ptr()) } != 0;
@@ -597,22 +597,28 @@ impl From<VP8StatusCode> for DecodeFailure {
   }
 }
 
-/// `image-webp`'s error for `bytes` as a decode failure. A bitstream that runs out reads as an
-/// invalid one there, so a file shorter than its RIFF header declares is truncated.
+/// `failure` for `bytes`, read as truncated when it is only malformed and the file is shorter
+/// than its RIFF header declares: a decoder that runs out of a cut-short file reports it as broken.
+#[cfg(feature = "webp")]
+fn classify(bytes: &[u8], failure: DecodeFailure) -> DecodeFailure {
+  let declared = bytes
+    .get(4..8)
+    .and_then(|size| size.try_into().ok())
+    .map(|size| u64::from(u32::from_le_bytes(size)) + 8);
+
+  if failure == DecodeFailure::Malformed
+    && declared.is_some_and(|declared| declared > bytes.len() as u64)
+  {
+    DecodeFailure::Truncated
+  } else {
+    failure
+  }
+}
+
+/// `image-webp`'s error for `bytes` as a decode error.
 #[cfg(all(target_arch = "wasm32", feature = "webp"))]
 fn image_webp_error(bytes: &[u8]) -> impl Fn(WebPDecodingError) -> DecodeError + '_ {
-  move |error| {
-    let declared = bytes
-      .get(4..8)
-      .and_then(|size| size.try_into().ok())
-      .map(|size| u32::from_le_bytes(size) as usize + 8);
-
-    if declared.is_some_and(|declared| declared > bytes.len()) {
-      webp_error(DecodeFailure::Truncated)
-    } else {
-      webp_error(error)
-    }
-  }
+  move |error| webp_error(classify(bytes, error.into()))
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "webp"))]
@@ -746,6 +752,66 @@ mod tests {
 
     corrupt[12..16].copy_from_slice(b"XXXX");
     assert_eq!(failure(&corrupt), Some(DecodeFailure::Malformed));
+  }
+
+  /// The 30-byte head of an animated WebP, a `VP8X` chunk for a 4×4 canvas whose RIFF header
+  /// declares `riff_size`.
+  fn animated_head(riff_size: u32) -> Vec<u8> {
+    let mut bytes = b"RIFF".to_vec();
+
+    bytes.extend_from_slice(&riff_size.to_le_bytes());
+    bytes.extend_from_slice(b"WEBPVP8X");
+    bytes.extend_from_slice(&10_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0b0000_0010, 0, 0, 0, 3, 0, 0, 3, 0, 0]);
+    bytes
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn an_animation_cut_short_is_truncated() {
+    let failure = |bytes: &[u8]| {
+      decode_webp_frames(bytes, 0, None, None, |_| {})
+        .err()
+        .and_then(|error| error.failure())
+    };
+
+    assert_eq!(
+      failure(&animated_head(1000)),
+      Some(DecodeFailure::Truncated)
+    );
+    assert_eq!(failure(&animated_head(22)), Some(DecodeFailure::Malformed));
+  }
+
+  #[test]
+  fn only_a_malformed_short_file_reads_as_truncated() {
+    let short = animated_head(1000);
+    let overflowing = animated_head(u32::MAX);
+    let complete = animated_head(22);
+
+    assert_eq!(
+      classify(&short, DecodeFailure::Malformed),
+      DecodeFailure::Truncated
+    );
+    assert_eq!(
+      classify(&overflowing, DecodeFailure::Malformed),
+      DecodeFailure::Truncated
+    );
+    assert_eq!(
+      classify(&complete, DecodeFailure::Malformed),
+      DecodeFailure::Malformed
+    );
+    assert_eq!(
+      classify(&short, DecodeFailure::Unsupported),
+      DecodeFailure::Unsupported
+    );
+    assert_eq!(
+      classify(&short, DecodeFailure::TooLarge),
+      DecodeFailure::TooLarge
+    );
+    assert_eq!(
+      classify(b"RIF", DecodeFailure::Malformed),
+      DecodeFailure::Malformed
+    );
   }
 
   #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]

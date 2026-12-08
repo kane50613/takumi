@@ -5,7 +5,7 @@ packages:
 
 # Image decode errors name the failure kind
 
-A PNG, JPEG, GIF, or WebP that fails to decode now reports its format and one of four kinds: malformed data, data that ends early, an image too large, or an unsupported feature. The decoder's own wording is gone, so the WebAssembly package no longer ships it.
+When the PNG, JPEG, GIF, or WebP decoder rejects an image's data, the error now names the format and one of four kinds: malformed data, data that ends early, an image too large, or an unsupported feature. The decoder's own wording is gone, so the WebAssembly package no longer ships it.
 
 ```text
 // Before
