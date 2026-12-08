@@ -6,7 +6,10 @@ mod zlib;
 
 use std::io::{self, Write};
 
-use png::{EncodingError, Filter, Writer, chunk::IDAT};
+use png::{
+  EncodingError, Filter, Writer,
+  chunk::{IDAT, fdAT},
+};
 
 pub use self::scanline::Pixels;
 use self::{scanline::Scanlines, zlib::compress_segmented};
@@ -155,14 +158,30 @@ fn sample_rows(data: &[u8], row_bytes: usize) -> Option<Vec<u8>> {
 }
 
 /// Longest chunk payload PNG allows.
-pub const MAX_CHUNK_LEN: usize = i32::MAX as usize;
+const MAX_CHUNK_LEN: usize = i32::MAX as usize;
 
-/// Writes a zlib `stream` as the image's `IDAT` chunks.
-pub fn write_idat<W: Write>(writer: &mut Writer<W>, stream: &[u8]) -> Result<(), EncodingError> {
-  for chunk in stream.chunks(MAX_CHUNK_LEN) {
-    writer.write_chunk(IDAT, chunk)?;
+/// Writes a zlib `stream` as image data: `IDAT` chunks, or with `sequence`, an animation frame's
+/// `fdAT` chunks, each leading with the next sequence number.
+pub fn write_image_chunks<W: Write>(
+  writer: &mut Writer<W>,
+  stream: &[u8],
+  sequence: Option<&mut u32>,
+) -> Result<(), EncodingError> {
+  let Some(sequence) = sequence else {
+    for chunk in stream.chunks(MAX_CHUNK_LEN) {
+      writer.write_chunk(IDAT, chunk)?;
+    }
+    return Ok(());
+  };
+
+  for chunk in stream.chunks(MAX_CHUNK_LEN - 4) {
+    let mut frame_data = Vec::with_capacity(4 + chunk.len());
+
+    frame_data.extend_from_slice(&sequence.to_be_bytes());
+    frame_data.extend_from_slice(chunk);
+    writer.write_chunk(fdAT, &frame_data)?;
+    *sequence += 1;
   }
-
   Ok(())
 }
 

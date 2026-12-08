@@ -6,7 +6,7 @@ use std::{array, sync::OnceLock};
 use png::{ColorType, Encoder};
 
 #[cfg(feature = "png")]
-use crate::resources::png_encoder::{Pixels, PngEncoding, write_idat};
+use crate::resources::png_encoder::{Pixels, PngEncoding, write_image_chunks};
 use crate::style::math::mul_div_255;
 
 /// A decoded image as premultiplied, row-major RGBA bytes.
@@ -120,7 +120,7 @@ impl ImageBuffer {
 
     let mut writer = encoder.write_header().ok()?;
 
-    write_idat(&mut writer, &stream).ok()?;
+    write_image_chunks(&mut writer, &stream, None).ok()?;
     writer.finish().ok()?;
     Some(out)
   }

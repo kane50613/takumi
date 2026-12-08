@@ -6,14 +6,22 @@ use std::{mem::swap, ops::Range};
 /// The pixels an image's PNG data holds.
 #[derive(Clone, Copy)]
 pub enum Pixels<'a> {
-  /// RGBA pixels `width` to a row, written with alpha only when `keep_alpha`.
+  /// RGBA pixels.
   Rgba {
+    /// Straight-alpha RGBA bytes, row after row.
     rgba: &'a [u8],
+    /// Pixels in a row.
     width: usize,
+    /// Whether the image data keeps the alpha channel.
     keep_alpha: bool,
   },
-  /// One palette index per pixel, `width` to a row.
-  Indexed { indices: &'a [u8], width: usize },
+  /// Palette indices.
+  Indexed {
+    /// One palette index per pixel, row after row.
+    indices: &'a [u8],
+    /// Pixels in a row.
+    width: usize,
+  },
 }
 
 /// An image's rows as PNG scanlines, unfiltered or filtered adaptively.

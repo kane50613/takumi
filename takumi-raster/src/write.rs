@@ -11,11 +11,11 @@ use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
 use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
 use png::{
   ColorType,
-  chunk::{acTL, fcTL, fdAT},
+  chunk::{acTL, fcTL},
 };
 use takumi_core::resources::{
   image_buffer::rgba_len,
-  png_encoder::{MAX_CHUNK_LEN, Pixels, PngEncoding, write_idat},
+  png_encoder::{Pixels, PngEncoding, write_image_chunks},
 };
 use typed_builder::TypedBuilder;
 
@@ -417,9 +417,10 @@ pub fn write_image<T: Write>(
 
       let mut writer = encoder.write_header().map_err(Error::encode)?;
 
-      write_idat(
+      write_image_chunks(
         &mut writer,
         &encoding.deflate(pixels).map_err(Error::encode)?,
+        None,
       )
       .map_err(Error::encode)?;
       writer.finish().map_err(Error::encode)?;
@@ -726,21 +727,8 @@ where
       })
       .map_err(Error::encode)?;
 
-    if written == 0 {
-      write_idat(&mut writer, &stream).map_err(Error::encode)?;
-    } else {
-      // Each `fdAT` leads with its own sequence number.
-      for chunk in stream.chunks(MAX_CHUNK_LEN - 4) {
-        let mut frame_data = Vec::with_capacity(4 + chunk.len());
-
-        frame_data.extend_from_slice(&sequence.to_be_bytes());
-        frame_data.extend_from_slice(chunk);
-        writer
-          .write_chunk(fdAT, &frame_data)
-          .map_err(Error::encode)?;
-        sequence += 1;
-      }
-    }
+    write_image_chunks(&mut writer, &stream, (written > 0).then_some(&mut sequence))
+      .map_err(Error::encode)?;
     written += 1;
     previous = Some(frame);
   }
