@@ -5,7 +5,7 @@
     <stop offset=".016" stop-color="#ff0018" stop-opacity=".498"/>
     <stop offset=".032" stop-color="#ff0026" stop-opacity=".494"/>
     <stop offset=".048" stop-color="#ff0031" stop-opacity=".494"/>
-    <stop offset=".063" stop-color="#fd0037" stop-opacity=".49"/>
+    <stop offset=".063" stop-color="#fd0039" stop-opacity=".49"/>
     <stop offset=".079" stop-color="#fd0040" stop-opacity=".486"/>
     <stop offset=".095" stop-color="#fb0046" stop-opacity=".482"/>
     <stop offset=".111" stop-color="#fb004d" stop-opacity=".478"/>
@@ -24,7 +24,7 @@
     <stop offset=".317" stop-color="#e40094" stop-opacity=".439"/>
     <stop offset=".333" stop-color="#e1009a" stop-opacity=".435"/>
     <stop offset=".349" stop-color="#df009e" stop-opacity=".431"/>
-    <stop offset=".365" stop-color="#dc00a1" stop-opacity=".427"/>
+    <stop offset=".365" stop-color="#dc00a4" stop-opacity=".427"/>
     <stop offset=".381" stop-color="#d700a6" stop-opacity=".427"/>
     <stop offset=".397" stop-color="#d500ac" stop-opacity=".424"/>
     <stop offset=".413" stop-color="#d200b0" stop-opacity=".42"/>
