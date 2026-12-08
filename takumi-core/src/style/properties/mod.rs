@@ -107,8 +107,8 @@ pub use corner_shape::*;
 pub use counter::*;
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
 pub use filter::{
-  BlurType, Filter, FilterCategory, Filters, LUMA_WEIGHTS, MapDirection, SEPIA_WEIGHTS,
-  TransferChannel, TransferTable, expand_filter_bounds,
+  BlurType, Filter, Filters, LUMA_WEIGHTS, MapDirection, SEPIA_WEIGHTS, TransferTable,
+  expand_filter_bounds,
 };
 #[cfg(feature = "svg")]
 pub use filter_reference::FilterReference;
