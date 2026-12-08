@@ -22,6 +22,7 @@ use crate::geometry::Point;
 use crate::geometry::Size;
 #[cfg(feature = "svg")]
 use crate::layout::node::Node;
+pub use crate::resources::image_decoder::DecodeFailure;
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 use crate::resources::image_decoder::decoder_compiled_out;
 #[cfg(all(feature = "svg-sizing", any(test, not(feature = "svg"))))]
@@ -48,7 +49,8 @@ use crate::{
     cache::{Cache, SizedKey},
     image_buffer::ImageBuffer,
     image_decoder::{
-      DecodeTarget, bitmap_dimensions, decode_bitmap_scaled, decode_image, detect_image_format,
+      DecodeError, DecodeTarget, bitmap_dimensions, decode_bitmap_scaled, decode_image,
+      detect_image_format,
     },
   },
   style::{ImageScalingAlgorithm, IntrinsicSizing, SizingContext},
@@ -932,6 +934,14 @@ impl ImageError {
   /// the `image` crate's version.
   pub(crate) fn decode(err: impl std::error::Error + Send + Sync + 'static) -> Self {
     Self::DecodeError(Box::new(err))
+  }
+
+  /// Why the image bytes failed to decode, when this is a decode error.
+  pub fn decode_failure(&self) -> Option<DecodeFailure> {
+    match self {
+      Self::DecodeError(source) => source.downcast_ref::<DecodeError>()?.failure(),
+      _ => None,
+    }
   }
 
   /// Wraps an SVG parse error opaquely so takumi's public API stays independent

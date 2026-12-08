@@ -1,10 +1,9 @@
 //! Bitmap decoding behind one format sniff: still images, animation timelines, and scaled decodes
 //! that never hold a full-size frame.
 
-use std::{
-  error::Error,
-  fmt::{self, Display, Formatter},
-};
+use std::fmt::{self, Display, Formatter};
+#[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
+use std::io::ErrorKind;
 
 use thiserror::Error;
 
@@ -75,11 +74,10 @@ pub(super) const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 #[derive(Debug, Error)]
 pub(crate) enum DecodeError {
   /// The format's decoder rejected the bytes.
-  #[error("{format} decoding failed: {source}")]
+  #[error("{format} decoding failed: {cause}")]
   Format {
     format: &'static str,
-    #[source]
-    source: Box<dyn Error + Send + Sync>,
+    cause: DecodeFailure,
   },
   /// The image is larger than the decode budget.
   #[error("image dimensions {0}x{1} exceed the decode budget")]
@@ -93,14 +91,54 @@ pub(crate) enum DecodeError {
 }
 
 impl DecodeError {
-  /// `format`'s decoder rejected the bytes with `source`.
-  pub(super) fn format(
-    format: DetectedImageFormat,
-    source: impl Into<Box<dyn Error + Send + Sync>>,
-  ) -> Self {
+  /// `format`'s decoder rejected the bytes for `cause`.
+  pub(super) fn format(format: DetectedImageFormat, cause: impl Into<DecodeFailure>) -> Self {
     Self::Format {
       format: format.name(),
-      source: source.into(),
+      cause: cause.into(),
+    }
+  }
+
+  /// The failure kind, when the error is one.
+  pub(crate) fn failure(&self) -> Option<DecodeFailure> {
+    match self {
+      Self::Format { cause, .. } => Some(*cause),
+      Self::OverBudget(..) => Some(DecodeFailure::TooLarge),
+      Self::Unsupported => Some(DecodeFailure::Unsupported),
+      Self::InvalidBuffer => None,
+    }
+  }
+}
+
+/// Why a format's decoder rejected the bytes, kept to a kind so the decoders' own messages stay out
+/// of the binary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+#[cfg_attr(not(feature = "jpeg"), allow(dead_code))]
+pub enum DecodeFailure {
+  /// The data is not a valid image of its format.
+  #[error("the data is malformed")]
+  Malformed,
+  /// The data ends before the image is complete.
+  #[error("the data ends early")]
+  Truncated,
+  /// The image is larger than the decoder accepts.
+  #[error("the image is too large")]
+  TooLarge,
+  /// The image uses a feature the decoder does not support.
+  #[error("it uses an unsupported feature")]
+  Unsupported,
+}
+
+impl DecodeFailure {
+  /// This failure, read as truncation when it is only malformed and the data `cut_short` of what
+  /// its own length fields declare: a decoder that runs out of a cut-short file reports it as broken.
+  #[cfg_attr(not(any(feature = "jpeg", feature = "webp")), allow(dead_code))]
+  pub(super) fn or_truncated(self, cut_short: bool) -> Self {
+    if self == Self::Malformed && cut_short {
+      Self::Truncated
+    } else {
+      self
     }
   }
 }
@@ -269,7 +307,16 @@ pub(crate) fn decoder_compiled_out(bytes: &[u8]) -> bool {
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 pub(super) fn header_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   let format = detect_image_format(bytes).ok_or(DecodeError::Unsupported)?;
-  let size = imagesize::blob_size(bytes).map_err(|error| DecodeError::format(format, error))?;
+  let size = imagesize::blob_size(bytes).map_err(|error| {
+    let cause = match error {
+      imagesize::ImageError::IoError(io) if io.kind() == ErrorKind::UnexpectedEof => {
+        DecodeFailure::Truncated
+      }
+      _ => DecodeFailure::Malformed,
+    };
+
+    DecodeError::format(format, cause)
+  })?;
   let (width, height) = (size.width as u32, size.height as u32);
 
   check_dimensions(width, height)?;
@@ -318,6 +365,18 @@ pub(super) fn rgba_buffer(data: Vec<u8>, (width, height): (u32, u32)) -> DecodeR
 #[cfg(all(test, any(feature = "png", feature = "webp")))]
 mod tests {
   use super::*;
+  use crate::resources::image::ImageError;
+
+  #[test]
+  fn decode_failure_is_reachable_from_the_public_error() {
+    let error = ImageError::decode(DecodeError::format(
+      DetectedImageFormat::Png,
+      DecodeFailure::Truncated,
+    ));
+
+    assert_eq!(error.decode_failure(), Some(DecodeFailure::Truncated));
+    assert_eq!(ImageError::Unknown.decode_failure(), None);
+  }
 
   /// A PNG whose header claims an edge past the limit, as a fuzzer found, is rejected from its header
   /// alone.
