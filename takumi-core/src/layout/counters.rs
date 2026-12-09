@@ -14,13 +14,12 @@ use crate::{
     list_marker::{ListItemOrdinals, explicit_value},
     node::Node,
   },
-  style::{
-    ComputedStyle, CounterChange, Display,
-    page_rule::{PAGE_COUNTER, PAGES_COUNTER},
-  },
+  style::{ComputedStyle, CounterChange, Display},
 };
 
 pub(super) const LIST_ITEM: &str = "list-item";
+pub(crate) const PAGE_COUNTER: &str = "page";
+pub(crate) const PAGES_COUNTER: &str = "pages";
 
 /// Blink's `CountersAttachmentContext::Type`, as a bit mask.
 const INCREMENT_TYPE: u8 = 1 << 0;

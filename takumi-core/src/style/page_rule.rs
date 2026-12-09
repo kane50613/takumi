@@ -12,6 +12,7 @@ use crate::{
   context::RenderContext,
   error::StyleSheetParseError,
   geometry::{Rect, Size},
+  layout::counters::PAGES_COUNTER,
   sort_key::sort_by,
   style::{
     ContentItem, ContentValue, CustomProperties, Direction, FromCss, Length, MediaQueryList,
@@ -512,11 +513,6 @@ impl PageDeclaration {
     }
   }
 }
-
-/// The counter CSS Paged Media §7.1 increments on every page.
-pub(crate) const PAGE_COUNTER: &str = "page";
-/// The counter Blink sets to the document's page count.
-pub(crate) const PAGES_COUNTER: &str = "pages";
 
 /// One of the 16 [page-margin boxes](https://drafts.csswg.org/css-page-3/#margin-boxes), in the
 /// order Blink's `LayoutAllMarginBoxes` paints them: clockwise from the top left corner.

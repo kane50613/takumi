@@ -20,6 +20,8 @@ use crate::layout::{
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
+#[cfg(feature = "fragmentation")]
+use crate::style::page_rule::PageContext;
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
@@ -63,7 +65,7 @@ use crate::{
     ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
     LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position, PropertyMask, Registrations,
     SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
-    UnicodeBidi, WhiteSpaceCollapse, page_rule::PageContext,
+    UnicodeBidi, WhiteSpaceCollapse,
   },
   viewport::{ColorScheme, Viewport},
 };
@@ -3834,6 +3836,7 @@ impl AnimationOrigin for AnimatedStyle<'_> {
   }
 }
 
+#[cfg(feature = "fragmentation")]
 impl PageContext {
   /// The page context `root` gives as the root element under `parent_context`, as Blink's
   /// `StyleForPage` inherits the root's style. Without an `@page` rule to read it, the root is
@@ -3929,14 +3932,18 @@ mod tests {
     NodeId, NodeOrigin, RecentStyles, RenderNode, active_registrations,
     registered_custom_property_parent_style, sort_children_by_order,
   };
+  #[cfg(feature = "fragmentation")]
+  use crate::style::{
+    Direction, PageName,
+    page_rule::{PageContext, PageKind},
+  };
   use crate::{
     context::RenderContext,
     layout::{floats_utils::Float as LayoutFloat, node::Node},
     resources::font::Fonts,
     style::{
-      ComputedStyle, Direction, Display, Float, Length, LineHeight, PageName, PropertyRule,
-      PropertySyntax, SizingContext, Style, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
-      page_rule::{PageContext, PageKind},
+      ComputedStyle, Display, Float, Length, LineHeight, PropertyRule, PropertySyntax,
+      SizingContext, Style, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
     },
     viewport::Viewport,
   };
@@ -3962,6 +3969,7 @@ mod tests {
     }
   }
 
+  #[cfg(feature = "fragmentation")]
   #[test]
   fn a_page_context_inherits_the_first_root_element() {
     let page = |css: &str| {
