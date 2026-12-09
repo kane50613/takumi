@@ -2,324 +2,239 @@
   <rect x="10" y="21" width="64" height="21" fill="#fff"/>
   <path d="M10 21h64v21h-64v-21Zm1 1h62v19h-62v-19Z" fill="#767676" fill-rule="evenodd"/>
   <clipPath id="cp0">
-    <path d="M11 22h62v19h-62v-19Z"/>
+    <path d="M15 23h42v17h-42v-17Z"/>
   </clipPath>
   <g clip-path="url(#cp0)">
-    <clipPath id="cp1">
-      <path d="M15 23h42v17h-42v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp1)">
-      <g fill="#000">
-        <use href="#g0" x="15" y="36"/>
-        <use href="#g1" x="23.81" y="36"/>
-        <use href="#g2" x="31.85" y="36"/>
-        <use href="#g3" x="38.01" y="36"/>
-      </g>
+    <g fill="#000">
+      <use href="#g0" x="15" y="36"/>
+      <use href="#g1" x="23.81" y="36"/>
+      <use href="#g2" x="31.85" y="36"/>
+      <use href="#g3" x="38.01" y="36"/>
     </g>
-    <clipPath id="cp2">
-      <path d="M15 23h42v17h-42v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp2)">
-    </g>
-    <clipPath id="cp3">
-      <path d="M15 23h42v17h-42v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp3)">
-    </g>
+  </g>
+  <clipPath id="cp1">
+    <path d="M15 23h42v17h-42v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp1)">
+  </g>
+  <clipPath id="cp2">
+    <path d="M15 23h42v17h-42v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp2)">
   </g>
   <rect x="78" y="21" width="153" height="21" fill="#fff"/>
   <path d="M78 21h153v21h-153v-21Zm1 1h151v19h-151v-19Z" fill="#767676" fill-rule="evenodd"/>
+  <clipPath id="cp3">
+    <path d="M83 23h131v17h-131v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp3)">
+    <g fill="#000">
+      <use href="#g4" x="83.47" y="36"/>
+      <use href="#g5" x="91.07" y="36"/>
+      <use href="#g6" x="94.4" y="36"/>
+      <use href="#g7" x="98.92" y="36"/>
+      <use href="#g8" x="105.46" y="36"/>
+    </g>
+  </g>
   <clipPath id="cp4">
-    <path d="M79 22h151v19h-151v-19Z"/>
+    <path d="M83 23h131v17h-131v-17Z"/>
   </clipPath>
   <g clip-path="url(#cp4)">
-    <clipPath id="cp5">
-      <path d="M83 23h131v17h-131v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp5)">
-      <g fill="#000">
-        <use href="#g4" x="83.47" y="36"/>
-        <use href="#g5" x="91.07" y="36"/>
-        <use href="#g6" x="94.4" y="36"/>
-        <use href="#g7" x="98.92" y="36"/>
-        <use href="#g8" x="105.46" y="36"/>
-      </g>
-    </g>
-    <clipPath id="cp6">
-      <path d="M83 23h131v17h-131v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp6)">
-    </g>
-    <clipPath id="cp7">
-      <path d="M83 23h131v17h-131v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp7)">
-    </g>
+  </g>
+  <clipPath id="cp5">
+    <path d="M83 23h131v17h-131v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp5)">
   </g>
   <rect x="235" y="21" width="75" height="21" fill="#efefef" fill-opacity=".302"/>
   <path d="M235 21h75v21h-75v-21Zm1 1h73v19h-73v-19Z" fill="#767676" fill-opacity=".302" fill-rule="evenodd"/>
-  <clipPath id="cp8">
-    <path d="M236 22h73v19h-73v-19Z"/>
+  <clipPath id="cp6">
+    <path d="M240 23h53v17h-53v-17Z"/>
   </clipPath>
-  <g clip-path="url(#cp8)">
-    <clipPath id="cp9">
-      <path d="M240 23h53v17h-53v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp9)">
-      <g fill="#101010" fill-opacity=".302">
-        <use href="#g9" x="239.56" y="36"/>
-        <use href="#g5" x="249.03" y="36"/>
-        <use href="#g7" x="252.15" y="36"/>
-        <use href="#g10" x="259.14" y="36"/>
-        <use href="#g11" x="266.38" y="36"/>
-        <use href="#g12" x="274.24" y="36"/>
-        <use href="#g13" x="277.72" y="36"/>
-        <use href="#g14" x="285.07" y="36"/>
-      </g>
+  <g clip-path="url(#cp6)">
+    <g fill="#101010" fill-opacity=".302">
+      <use href="#g9" x="239.56" y="36"/>
+      <use href="#g5" x="249.03" y="36"/>
+      <use href="#g7" x="252.15" y="36"/>
+      <use href="#g10" x="259.14" y="36"/>
+      <use href="#g11" x="266.38" y="36"/>
+      <use href="#g12" x="274.24" y="36"/>
+      <use href="#g13" x="277.72" y="36"/>
+      <use href="#g14" x="285.07" y="36"/>
     </g>
-    <clipPath id="cp10">
-      <path d="M240 23h53v17h-53v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp10)">
-    </g>
+  </g>
+  <clipPath id="cp7">
+    <path d="M240 23h53v17h-53v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp7)">
   </g>
   <rect x="314" y="10" width="58" height="35" fill="#fff"/>
   <path d="M314 10h58v35h-58v-35Zm1 1h56v33h-56v-33Z" fill="#767676" fill-rule="evenodd"/>
-  <clipPath id="cp11">
-    <path d="M315 11h56v33h-56v-33Z"/>
+  <clipPath id="cp8">
+    <path d="M319 12h36v31h-36v-31Z"/>
   </clipPath>
-  <g clip-path="url(#cp11)">
-    <clipPath id="cp12">
-      <path d="M319 12h36v31h-36v-31Z"/>
-    </clipPath>
-    <g clip-path="url(#cp12)">
-      <g fill="#000">
-        <use href="#g15" x="319.02" y="36"/>
-        <use href="#g16" x="335.14" y="36"/>
-        <use href="#g17" x="340.76" y="36"/>
-      </g>
+  <g clip-path="url(#cp8)">
+    <g fill="#000">
+      <use href="#g15" x="319.02" y="36"/>
+      <use href="#g16" x="335.14" y="36"/>
+      <use href="#g17" x="340.76" y="36"/>
     </g>
-    <clipPath id="cp13">
-      <path d="M319 12h36v31h-36v-31Z"/>
-    </clipPath>
-    <g clip-path="url(#cp13)">
-    </g>
+  </g>
+  <clipPath id="cp9">
+    <path d="M319 12h36v31h-36v-31Z"/>
+  </clipPath>
+  <g clip-path="url(#cp9)">
   </g>
   <rect x="10" y="75" width="120" height="21" fill="#fff"/>
   <path d="M10 75h120v21h-120v-21Zm1 1h118v19h-118v-19Z" fill="#767676" fill-rule="evenodd"/>
-  <clipPath id="cp14">
-    <path d="M11 76h118v19h-118v-19Z"/>
-  </clipPath>
-  <g clip-path="url(#cp14)">
-  </g>
   <rect x="10" y="54" width="96" height="21" fill="#fff"/>
   <path d="M10 54h96v21h-96v-21Zm1 1h94v19h-94v-19Z" fill="#767676" fill-rule="evenodd"/>
-  <clipPath id="cp15">
-    <path d="M11 55h94v19h-94v-19Z"/>
+  <clipPath id="cp10">
+    <path d="M15 56h74v17h-74v-17Z"/>
   </clipPath>
-  <g clip-path="url(#cp15)">
-    <clipPath id="cp16">
-      <path d="M15 56h74v17h-74v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp16)">
-      <g fill="#000">
-        <use href="#g18" x="15" y="69"/>
-        <use href="#g19" x="18.68" y="69"/>
-        <use href="#g10" x="29.76" y="69"/>
-        <use href="#g20" x="40.44" y="69"/>
-        <use href="#g6" x="48.36" y="69"/>
-        <use href="#g21" x="52.88" y="69"/>
-        <use href="#g22" x="60.39" y="69"/>
-        <use href="#g23" x="68.05" y="69"/>
-      </g>
+  <g clip-path="url(#cp10)">
+    <g fill="#000">
+      <use href="#g18" x="15" y="69"/>
+      <use href="#g19" x="18.68" y="69"/>
+      <use href="#g10" x="29.76" y="69"/>
+      <use href="#g20" x="40.44" y="69"/>
+      <use href="#g6" x="48.36" y="69"/>
+      <use href="#g21" x="52.88" y="69"/>
+      <use href="#g22" x="60.39" y="69"/>
+      <use href="#g23" x="68.05" y="69"/>
     </g>
-    <clipPath id="cp17">
-      <path d="M15 56h74v17h-74v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp17)">
-    </g>
-    <clipPath id="cp18">
-      <path d="M15 56h74v17h-74v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp18)">
-    </g>
+  </g>
+  <clipPath id="cp11">
+    <path d="M15 56h74v17h-74v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp11)">
+  </g>
+  <clipPath id="cp12">
+    <path d="M15 56h74v17h-74v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp12)">
   </g>
   <rect x="110" y="54" width="102" height="21" fill="#fff"/>
   <path d="M110 54h102v21h-102v-21Zm1 1h100v19h-100v-19Z" fill="#767676" fill-rule="evenodd"/>
-  <clipPath id="cp19">
-    <path d="M111 55h100v19h-100v-19Z"/>
+  <clipPath id="cp13">
+    <path d="M115 56h80v17h-80v-17Z"/>
   </clipPath>
-  <g clip-path="url(#cp19)">
-    <clipPath id="cp20">
-      <path d="M115 56h80v17h-80v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp20)">
-      <g fill="#000">
-        <use href="#g4" x="115.33" y="69"/>
-        <use href="#g5" x="122.93" y="69"/>
-        <use href="#g6" x="126.26" y="69"/>
-        <use href="#g7" x="130.78" y="69"/>
-        <use href="#g8" x="137.31" y="69"/>
-        <use href="#g13" x="145.87" y="69"/>
-        <use href="#g19" x="153.22" y="69"/>
-        <use href="#g10" x="160.83" y="69"/>
-        <use href="#g11" x="168.07" y="69"/>
-        <use href="#g12" x="175.94" y="69"/>
-        <use href="#g13" x="179.42" y="69"/>
-        <use href="#g14" x="186.77" y="69"/>
-      </g>
+  <g clip-path="url(#cp13)">
+    <g fill="#000">
+      <use href="#g4" x="115.33" y="69"/>
+      <use href="#g5" x="122.93" y="69"/>
+      <use href="#g6" x="126.26" y="69"/>
+      <use href="#g7" x="130.78" y="69"/>
+      <use href="#g8" x="137.31" y="69"/>
+      <use href="#g13" x="145.87" y="69"/>
+      <use href="#g19" x="153.22" y="69"/>
+      <use href="#g10" x="160.83" y="69"/>
+      <use href="#g11" x="168.07" y="69"/>
+      <use href="#g12" x="175.94" y="69"/>
+      <use href="#g13" x="179.42" y="69"/>
+      <use href="#g14" x="186.77" y="69"/>
     </g>
-    <clipPath id="cp21">
-      <path d="M115 56h80v17h-80v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp21)">
-    </g>
-    <clipPath id="cp22">
-      <path d="M115 56h80v17h-80v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp22)">
-    </g>
+  </g>
+  <clipPath id="cp14">
+    <path d="M115 56h80v17h-80v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp14)">
+  </g>
+  <clipPath id="cp15">
+    <path d="M115 56h80v17h-80v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp15)">
   </g>
   <rect x="216" y="54" width="86" height="21" fill="#fff"/>
   <path d="M216 54h86v21h-86v-21Zm1 1h84v19h-84v-19Z" fill="#767676" fill-rule="evenodd"/>
-  <clipPath id="cp23">
-    <path d="M217 55h84v19h-84v-19Z"/>
+  <clipPath id="cp16">
+    <path d="M221 56h64v17h-64v-17Z"/>
   </clipPath>
-  <g clip-path="url(#cp23)">
-    <clipPath id="cp24">
-      <path d="M221 56h64v17h-64v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp24)">
-      <g fill="#000">
-        <use href="#g4" x="220.7" y="69"/>
-        <use href="#g6" x="228.17" y="69"/>
-        <use href="#g21" x="232.69" y="69"/>
-        <use href="#g24" x="240.2" y="69"/>
-        <use href="#g12" x="255.22" y="69"/>
-        <use href="#g10" x="258.78" y="69"/>
-        <use href="#g11" x="266.02" y="69"/>
-        <use href="#g13" x="273.82" y="69"/>
-        <use href="#g12" x="281.24" y="69"/>
-      </g>
-    </g>
-    <clipPath id="cp25">
-      <path d="M221 56h64v17h-64v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp25)">
+  <g clip-path="url(#cp16)">
+    <g fill="#000">
+      <use href="#g4" x="220.7" y="69"/>
+      <use href="#g6" x="228.17" y="69"/>
+      <use href="#g21" x="232.69" y="69"/>
+      <use href="#g24" x="240.2" y="69"/>
+      <use href="#g12" x="255.22" y="69"/>
+      <use href="#g10" x="258.78" y="69"/>
+      <use href="#g11" x="266.02" y="69"/>
+      <use href="#g13" x="273.82" y="69"/>
+      <use href="#g12" x="281.24" y="69"/>
     </g>
   </g>
-  <clipPath id="cp26">
-    <path d="M11 76h118v19h-118v-19Z"/>
+  <clipPath id="cp17">
+    <path d="M221 56h64v17h-64v-17Z"/>
   </clipPath>
-  <g clip-path="url(#cp26)">
-    <clipPath id="cp27">
-      <path d="M15 77h98v17h-98v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp27)">
-      <g fill="#2563eb">
-        <use href="#g0" x="15" y="90"/>
-        <use href="#g12" x="23.93" y="90"/>
-        <use href="#g22" x="27.36" y="90"/>
-        <use href="#g13" x="34.89" y="90"/>
-        <use href="#g11" x="45.71" y="90"/>
-        <use href="#g12" x="53.57" y="90"/>
-        <use href="#g21" x="57.05" y="90"/>
-        <use href="#g25" x="64.56" y="90"/>
-        <use href="#g26" x="71.71" y="90"/>
-      </g>
-    </g>
-    <clipPath id="cp28">
-      <path d="M15 77h98v17h-98v-17Z"/>
-    </clipPath>
-    <g clip-path="url(#cp28)">
+  <g clip-path="url(#cp17)">
+  </g>
+  <clipPath id="cp18">
+    <path d="M15 77h98v17h-98v-17Z"/>
+  </clipPath>
+  <g clip-path="url(#cp18)">
+    <g fill="#2563eb">
+      <use href="#g0" x="15" y="90"/>
+      <use href="#g12" x="23.93" y="90"/>
+      <use href="#g22" x="27.36" y="90"/>
+      <use href="#g13" x="34.89" y="90"/>
+      <use href="#g11" x="45.71" y="90"/>
+      <use href="#g12" x="53.57" y="90"/>
+      <use href="#g21" x="57.05" y="90"/>
+      <use href="#g25" x="64.56" y="90"/>
+      <use href="#g26" x="71.71" y="90"/>
     </g>
   </g>
-  <clipPath id="cp29">
-    <path d="M11 22h62v19h-62v-19Z"/>
+  <clipPath id="cp19">
+    <path d="M15 77h98v17h-98v-17Z"/>
   </clipPath>
-  <g clip-path="url(#cp29)">
-    <g transform="matrix(.707 .707 -.707 .707 65.969 25.965)">
-      <rect x="0" y="5" width="7" height="2" fill="#000"/>
-      <rect x="5" y="0" width="2" height="7" fill="#000"/>
-    </g>
-    <g transform="matrix(.707 .707 -.707 .707 65.969 25.965)">
-    </g>
+  <g clip-path="url(#cp19)">
   </g>
-  <clipPath id="cp30">
-    <path d="M79 22h151v19h-151v-19Z"/>
-  </clipPath>
-  <g clip-path="url(#cp30)">
-    <g transform="matrix(.707 .707 -.707 .707 222.063 25.965)">
-      <rect x="0" y="5" width="7" height="2" fill="#000"/>
-      <rect x="5" y="0" width="2" height="7" fill="#000"/>
-    </g>
-    <g transform="matrix(.707 .707 -.707 .707 222.063 25.965)">
-    </g>
+  <g transform="matrix(.707 .707 -.707 .707 65.969 25.965)">
+    <rect x="0" y="5" width="7" height="2" fill="#000"/>
+    <rect x="5" y="0" width="2" height="7" fill="#000"/>
   </g>
-  <clipPath id="cp31">
-    <path d="M236 22h73v19h-73v-19Z"/>
-  </clipPath>
-  <g clip-path="url(#cp31)">
-    <g transform="matrix(.707 .707 -.707 .707 301.516 25.965)">
-      <path d="M5 0h2v7h-2Zm-5 5h7v2h-7Z" fill="#101010" fill-opacity=".302"/>
-    </g>
-    <g transform="matrix(.707 .707 -.707 .707 301.516 25.965)">
-    </g>
+  <g transform="matrix(.707 .707 -.707 .707 65.969 25.965)">
   </g>
-  <clipPath id="cp32">
-    <path d="M315 11h56v33h-56v-33Z"/>
-  </clipPath>
-  <g clip-path="url(#cp32)">
-    <g transform="matrix(.707 .707 -.707 .707 363.516 21.965)">
-      <rect x="0" y="5" width="7" height="2" fill="#000"/>
-      <rect x="5" y="0" width="2" height="7" fill="#000"/>
-    </g>
-    <g transform="matrix(.707 .707 -.707 .707 363.516 21.965)">
-    </g>
+  <g transform="matrix(.707 .707 -.707 .707 222.063 25.965)">
+    <rect x="0" y="5" width="7" height="2" fill="#000"/>
+    <rect x="5" y="0" width="2" height="7" fill="#000"/>
   </g>
-  <clipPath id="cp33">
-    <path d="M11 55h94v19h-94v-19Z"/>
-  </clipPath>
-  <g clip-path="url(#cp33)">
-    <g transform="matrix(.707 .707 -.707 .707 97.828 58.965)">
-      <rect x="0" y="5" width="7" height="2" fill="#000"/>
-      <rect x="5" y="0" width="2" height="7" fill="#000"/>
-    </g>
-    <g transform="matrix(.707 .707 -.707 .707 97.828 58.965)">
-    </g>
+  <g transform="matrix(.707 .707 -.707 .707 222.063 25.965)">
   </g>
-  <clipPath id="cp34">
-    <path d="M111 55h100v19h-100v-19Z"/>
-  </clipPath>
-  <g clip-path="url(#cp34)">
-    <g transform="matrix(.707 .707 -.707 .707 203.203 58.965)">
-      <rect x="0" y="5" width="7" height="2" fill="#000"/>
-      <rect x="5" y="0" width="2" height="7" fill="#000"/>
-    </g>
-    <g transform="matrix(.707 .707 -.707 .707 203.203 58.965)">
-    </g>
+  <g transform="matrix(.707 .707 -.707 .707 301.516 25.965)">
+    <path d="M5 0h2v7h-2Zm-5 5h7v2h-7Z" fill="#101010" fill-opacity=".302"/>
   </g>
-  <clipPath id="cp35">
-    <path d="M217 55h84v19h-84v-19Z"/>
-  </clipPath>
-  <g clip-path="url(#cp35)">
-    <g transform="matrix(.707 .707 -.707 .707 293.297 58.965)">
-      <rect x="0" y="5" width="7" height="2" fill="#000"/>
-      <rect x="5" y="0" width="2" height="7" fill="#000"/>
-    </g>
-    <g transform="matrix(.707 .707 -.707 .707 293.297 58.965)">
-    </g>
+  <g transform="matrix(.707 .707 -.707 .707 301.516 25.965)">
   </g>
-  <clipPath id="cp36">
-    <path d="M11 76h118v19h-118v-19Z"/>
-  </clipPath>
-  <g clip-path="url(#cp36)">
-    <g transform="matrix(.707 .707 -.707 .707 121.5 79.965)">
-      <rect x="0" y="5" width="7" height="2" fill="#2563eb"/>
-      <rect x="5" y="0" width="2" height="7" fill="#2563eb"/>
-    </g>
-    <g transform="matrix(.707 .707 -.707 .707 121.5 79.965)">
-    </g>
+  <g transform="matrix(.707 .707 -.707 .707 363.516 21.965)">
+    <rect x="0" y="5" width="7" height="2" fill="#000"/>
+    <rect x="5" y="0" width="2" height="7" fill="#000"/>
+  </g>
+  <g transform="matrix(.707 .707 -.707 .707 363.516 21.965)">
+  </g>
+  <g transform="matrix(.707 .707 -.707 .707 97.828 58.965)">
+    <rect x="0" y="5" width="7" height="2" fill="#000"/>
+    <rect x="5" y="0" width="2" height="7" fill="#000"/>
+  </g>
+  <g transform="matrix(.707 .707 -.707 .707 97.828 58.965)">
+  </g>
+  <g transform="matrix(.707 .707 -.707 .707 203.203 58.965)">
+    <rect x="0" y="5" width="7" height="2" fill="#000"/>
+    <rect x="5" y="0" width="2" height="7" fill="#000"/>
+  </g>
+  <g transform="matrix(.707 .707 -.707 .707 203.203 58.965)">
+  </g>
+  <g transform="matrix(.707 .707 -.707 .707 293.297 58.965)">
+    <rect x="0" y="5" width="7" height="2" fill="#000"/>
+    <rect x="5" y="0" width="2" height="7" fill="#000"/>
+  </g>
+  <g transform="matrix(.707 .707 -.707 .707 293.297 58.965)">
+  </g>
+  <g transform="matrix(.707 .707 -.707 .707 121.5 79.965)">
+    <rect x="0" y="5" width="7" height="2" fill="#2563eb"/>
+    <rect x="5" y="0" width="2" height="7" fill="#2563eb"/>
+  </g>
+  <g transform="matrix(.707 .707 -.707 .707 121.5 79.965)">
   </g>
   <defs>
     <path id="g0" d="M1.22 0v-9.47h3.26q1.68 0 2.52.63.84.61.84 1.92 0 .62-.28 1.09-.26.45-.76.72-.49.27-1.16.27l-.01-.1q1.21 0 1.9.66.7.64.7 1.69 0 1.28-.84 1.93-.83.66-2.37.66Zm1.16-1.13h2.64q.96 0 1.48-.39.53-.4.53-1.15 0-.74-.53-1.16-.52-.42-1.48-.42h-2.65Zm-.01-4.25 2.11.01q1.04-.01 1.6-.4t.56-1.09q0-.75-.55-1.11-.53-.37-1.61-.37h-2.11Z"/>

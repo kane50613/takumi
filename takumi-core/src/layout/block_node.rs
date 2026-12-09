@@ -6,6 +6,7 @@
 use std::{mem::take, rc::Rc};
 
 use crate::{
+  form_control::is_drop_down_select,
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Size},
   layout::{
     block_layout_algorithm::{BlockLayoutAlgorithm, block_min_max_sizes},
@@ -31,6 +32,7 @@ use crate::{
     table::TableLayoutAlgorithm,
     text_control::TextControlBox,
     tree::{BoxFragment, LayoutTree, NodeOrigin, push_tight},
+    widget::MENU_LIST_INLINE_PADDING,
   },
   layout_unit::LayoutUnit,
   style::{ContainerType, Display, JustifyContent},
@@ -716,6 +718,17 @@ impl<'r> LayoutTree<'r> {
       );
     }
 
+    // Blink's `MenuListIntrinsicInlineSize`: a size-contained drop-down box measures no option, and
+    // keeps the theme's padding.
+    if style.contains_inline_size() && render_node.node.as_ref().is_some_and(is_drop_down_select) {
+      return MinMaxSizesResult::new(
+        MinMaxSizes::both(
+          resolver.border_padding.inline_sum() + LayoutUnit::from_float(MENU_LIST_INLINE_PADDING),
+        ),
+        false,
+      );
+    }
+
     // Blink's `CalculateMinMaxSizesIgnoringChildren`, after a text control's default size: an
     // inline-size-contained box takes no inline size from its content. A grid sizes its explicit
     // columns without its items in its own algorithm.
@@ -779,6 +792,17 @@ impl<'r> LayoutTree<'r> {
       }
       _ => block_min_max_sizes(self, node, space),
     };
+
+    // Blink's `MenuListIntrinsicInlineSize` sizes a drop-down box ignoring its children, its
+    // min-content as wide as its max-content.
+    if self
+      .render_node(node)
+      .node
+      .as_ref()
+      .is_some_and(is_drop_down_select)
+    {
+      result.sizes.min_size = result.sizes.max_size;
+    }
 
     // A block size the aspect ratio gives keeps to the min and max block sizes.
     // https://drafts.csswg.org/css-sizing-4/#aspect-ratio

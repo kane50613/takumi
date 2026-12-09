@@ -267,8 +267,9 @@ fn wpt_reftests() {
 
 /// What a browser's default style sheet sets that takumi's does not: CSS's initial `box-sizing`,
 /// for elements and for the boxes of the page context,
-/// which takumi changes to `border-box`, apart from tables.
-const UA_SHEET: &str = "* { box-sizing: content-box } ::before, ::after { box-sizing: content-box } table { box-sizing: border-box } \
+/// which takumi changes to `border-box`, apart from tables and the `<select>` `html.css` makes
+/// `border-box` too.
+const UA_SHEET: &str = "* { box-sizing: content-box } ::before, ::after { box-sizing: content-box } table, select { box-sizing: border-box } \
   @page { box-sizing: content-box; @top-left-corner { box-sizing: content-box } @top-left { box-sizing: content-box } @top-center { box-sizing: content-box } @top-right { box-sizing: content-box } @top-right-corner { box-sizing: content-box } @right-top { box-sizing: content-box } @right-middle { box-sizing: content-box } @right-bottom { box-sizing: content-box } @bottom-right-corner { box-sizing: content-box } @bottom-right { box-sizing: content-box } @bottom-center { box-sizing: content-box } @bottom-left { box-sizing: content-box } @bottom-left-corner { box-sizing: content-box } @left-bottom { box-sizing: content-box } @left-middle { box-sizing: content-box } @left-top { box-sizing: content-box } }";
 
 /// What a standalone SVG document's viewport sets: no margin, and a root that fills it.

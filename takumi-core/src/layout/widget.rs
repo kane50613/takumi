@@ -21,6 +21,7 @@ use crate::{
     text_content,
   },
   layout::node::{Node, NodeKind},
+  layout_unit::LayoutUnit,
   style::{Length, LineHeight, Style, StyleDeclarationBlock},
 };
 
@@ -71,8 +72,14 @@ const DEFAULT_SUMMARY: &str = "Details";
 /// `html.css`'s `select` with the form controls' shared font and colors, as the `input` preset
 /// takes them.
 static SELECT: Preset = Preset::new(
-  "margin:0;font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:13.333333px;font-family:system-ui;color:#000;letter-spacing:0;word-spacing:0;line-height:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;display:inline-block;box-sizing:border-box;white-space:pre;background-color:#fff;border:1px solid #767676;border-radius:0;overflow:clip",
+  "margin:0;font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:13.333333px;font-family:system-ui;color:#000;letter-spacing:0;word-spacing:0;line-height:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;display:inline-block;box-sizing:border-box;white-space:pre;background-color:#fff;border:1px solid #767676;border-radius:0",
 );
+/// `LayoutThemeDefault`'s inline padding around a drop-down box's label: 4px at the start, and 1px
+/// and the 15px arrow at the end, which [`INNER`] lays out.
+pub(crate) const MENU_LIST_INLINE_PADDING: f32 = 20.0;
+/// `LayoutThemeDefault`'s block padding around a drop-down box's label: 1px at the top and bottom.
+pub(crate) const MENU_LIST_BLOCK_PADDING: f32 = 2.0;
+
 /// `html.css`'s disabled form control colors, as `button:disabled` has them.
 static DISABLED_SELECT: Preset = Preset::new(
   "color:rgba(16,16,16,0.3);background-color:rgba(239,239,239,0.3);border-color:rgba(118,118,118,0.3)",
@@ -263,7 +270,7 @@ fn display_label(option: &Node) -> String {
   }
 
   text_content(option)
-    .split(|ch: char| matches!(ch, ' ' | '\t' | '\n' | '\x0C' | '\r'))
+    .split([' ', '\t', '\n', '\x0C', '\r'])
     .filter(|word| !word.is_empty())
     .collect::<Vec<_>>()
     .join(" ")
@@ -272,6 +279,20 @@ fn display_label(option: &Node) -> String {
 fn preset(mut node: Node, preset: &Preset) -> Node {
   preset.push_to(&mut node);
   node
+}
+
+/// Blink's `MenuListIntrinsicBlockSize`: a drop-down box's content block size, its primary font's
+/// height and the theme's block padding, whatever it holds.
+pub(crate) fn menu_list_block_size(select: &RenderContext) -> LayoutUnit {
+  let height = select
+    .primary_font_metrics(&select.style, select.sizing.font_size)
+    .map_or(LayoutUnit::ZERO, |metrics| {
+      let height = metrics.font_height();
+
+      height.ascent + height.descent
+    });
+
+  height + LayoutUnit::from_float(MENU_LIST_BLOCK_PADDING)
 }
 
 /// Blink's `MenuListInnerElement`: a line of a drop-down box's inner box with `line-height: normal`
