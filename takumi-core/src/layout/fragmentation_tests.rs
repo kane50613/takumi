@@ -1666,6 +1666,55 @@ fn a_column_flex_item_after_a_forced_break_starts_the_next_page() {
 }
 
 #[test]
+fn a_column_flex_gap_at_a_break_is_left_out_of_the_next_page() {
+  let column = |items: Vec<Node>, gap: u32| {
+    let tree = render(
+      root([flex("column", items)]),
+      &format!("{FLEX_CSS} .h50 {{ height: 50px }} #flex {{ row-gap: {gap}px }}"),
+    );
+
+    pages(&tree, 200.0).0
+  };
+  let forced = column(
+    vec![
+      block("a", "h50"),
+      block("b", "h50 before"),
+      block("c", "h50"),
+    ],
+    40,
+  );
+
+  assert_eq!(forced["b"], [placed(1, 0.0, 50.0)]);
+  assert_eq!(forced["c"], [placed(1, 90.0, 50.0)]);
+
+  // The 80px gap after `a` runs 30px past the page, and that part is left out too.
+  let unforced = column(vec![block("a", "h150"), block("b", "h150 avoid")], 80);
+
+  assert_eq!(unforced["b"], [placed(1, 0.0, 150.0)]);
+}
+
+#[test]
+fn a_flex_row_gap_at_a_break_is_left_out_of_the_next_page() {
+  let rows = |second: &str, gap: u32| {
+    let tree = render(
+      root([flex(
+        "row",
+        [
+          block("a", "full h120"),
+          block("b", &format!("full h120 {second}")),
+        ],
+      )]),
+      &format!("{FLEX_CSS} #flex {{ row-gap: {gap}px }}"),
+    );
+
+    pages(&tree, 200.0).0
+  };
+
+  assert_eq!(rows("before", 40)["b"], [placed(1, 0.0, 120.0)]);
+  assert_eq!(rows("avoid", 100)["b"], [placed(1, 0.0, 120.0)]);
+}
+
+#[test]
 fn a_flex_row_item_breaks_inside_where_the_page_ends() {
   let tree = render(
     root([flex(

@@ -1576,6 +1576,33 @@ fn a_forced_break_in_a_nested_flex_row_moves_the_row() {
   );
 }
 
+/// A flex gap that meets a page break is left out, so the item after it starts the next page, as
+/// in Chromium's print.
+#[test]
+fn a_flex_gap_at_a_page_break_is_left_out() {
+  const CSS: &str = "
+    @page { size: A4; margin: 0 }
+    main { display: flex; flex-direction: column; gap: 40px; font-size: 16px }
+    section { height: 100px; background: #ddd }
+    .break { break-before: page }
+  ";
+  let html = r#"<html><body style="margin: 0"><main>
+    <section>A</section><section class="break">B</section><section>C</section>
+  </main></body></html>"#;
+  let pdf = run_pdf_fixture("paged-flex-gap-at-break", |fonts| {
+    PdfOptions::builder()
+      .node(from_html(html, FromHtmlOptions::default()).expect("parse the document"))
+      .stylesheet(Arc::new(
+        StyleSheet::parse(CSS).expect("parse the stylesheet"),
+      ))
+      .page(PageOptions::A4)
+      .fonts(fonts)
+      .build()
+  });
+
+  assert_eq!(page_count(&pdf), 2);
+}
+
 #[test]
 fn forced_breaks_beside_spacing_break_as_blink_separates_them() {
   let fonts = fonts();
