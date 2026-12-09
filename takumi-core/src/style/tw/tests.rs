@@ -2209,6 +2209,11 @@ fn test_arbitrary_variants_reach_past_the_element_by_their_subject() {
   assert_eq!(owned(&format!("{}p-2", "[&,p,p,p]:".repeat(8))), None);
   assert_eq!(owned(&format!("{}p-2", "[&_&]:".repeat(32))), None);
   assert_eq!(owned(&format!("{}p-2", "[&_p]:".repeat(17))), None);
+  // Combinators nested through the variants multiply matching by the tree's depth, so past three
+  // the class is dropped.
+  assert_eq!(owned("[.a_&]:[&_p]:[&>*]:p-2"), Some(false));
+  assert_eq!(owned("[.a_&]:[&_p]:[&>*]:[&_b]:p-2"), None);
+  assert_eq!(owned(&format!("{}p-2", "[&_*]:".repeat(8))), None);
   assert_eq!(owned(&format!("[{}]:p-2", vec!["&"; 300].join(","))), None);
   assert_eq!(
     owned(&format!(

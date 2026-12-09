@@ -498,6 +498,9 @@ impl Variants {
     const MAX_NESTING: usize = 16;
     const MAX_NESTING_LEN: usize = 256;
     const MAX_SELECTOR_LEN: usize = 4096;
+    // Each combinator nested inside another's `:is()` walks the ancestors again for every
+    // ancestor the outer one tries, so matching grows as the tree's depth to their number.
+    const MAX_COMBINATORS: usize = 3;
     // What `:is()` adds around a copy.
     const COPY_OVERHEAD: usize = 6;
 
@@ -515,6 +518,7 @@ impl Variants {
     let mut list = stand_in.clone();
     let mut len = utility.len();
     let mut owned = true;
+    let mut combinators = 0;
 
     // Each variant wraps the rule built so far, as Tailwind's `applyVariant` does.
     for nesting in &self.nesting {
@@ -528,7 +532,14 @@ impl Variants {
 
       len = copies * (len + COPY_OVERHEAD) + nesting.len();
 
-      if len > MAX_SELECTOR_LEN {
+      combinators += variant
+        .slice()
+        .iter()
+        .map(count_combinators)
+        .max()
+        .unwrap_or(0);
+
+      if len > MAX_SELECTOR_LEN || combinators > MAX_COMBINATORS {
         return None;
       }
 
@@ -684,6 +695,33 @@ fn arbitrary(value: &str) -> String {
 
 fn parse_selector(selector: &str, relative: ParseRelative) -> Option<SelectorList<SelectorImpl>> {
   SelectorList::parse(&TakumiSelectorParser, &mut Parser::new(selector), relative).ok()
+}
+
+/// The combinators `selector` holds, those inside its `:is()`, `:where()`, `:not()`, and `:has()`
+/// included, along its deepest branch.
+fn count_combinators(selector: &Selector<SelectorImpl>) -> usize {
+  let nested = |list: &SelectorList<SelectorImpl>| {
+    list
+      .slice()
+      .iter()
+      .map(count_combinators)
+      .max()
+      .unwrap_or(0)
+  };
+
+  selector
+    .iter_raw_match_order()
+    .map(|component| match component {
+      Component::Combinator(_) => 1,
+      Component::Is(list) | Component::Where(list) | Component::Negation(list) => nested(list),
+      Component::Has(relatives) => relatives
+        .iter()
+        .map(|relative| count_combinators(&relative.selector))
+        .max()
+        .unwrap_or(0),
+      _ => 0,
+    })
+    .sum()
 }
 
 /// Whether `selector`'s subject compound is `&` itself, so it matches only what `&` does.
