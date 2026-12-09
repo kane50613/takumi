@@ -27,6 +27,9 @@ struct Point {
   input: f32,
 }
 
+// TODO(v3): hold the points in an `Arc<[Point]>` and drop the interner. Its handle keeps
+// `AnimationTimingFunction` `Copy`, which the 2.x prelude exposes, so a curve is never freed and a
+// process that has interned `interner::MAX_TOTAL_PARTS` points rejects every new curve.
 static CURVES: LazyLock<RwLock<Interner<Box<[Point]>>>> = LazyLock::new(RwLock::default);
 
 impl LinearEasing {
