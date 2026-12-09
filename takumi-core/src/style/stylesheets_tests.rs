@@ -11,7 +11,7 @@ use crate::{
   geometry::Size,
   style::{
     ComputedStyle, CssInput, CustomProperties, DeferredDeclaration, IgnoredDeclaration,
-    IgnoredReason, SizingContext, Style, StyleBaseData, StyleBoxData, StyleDeclaration,
+    IgnoredReason, SizingContext, Stamped, Style, StyleBaseData, StyleBoxData, StyleDeclaration,
     StyleSvgData,
     properties::{Size as SizeValue, *},
   },
@@ -1130,14 +1130,14 @@ fn test_needs_offscreen_compositing_for_clip_path_and_mask_image() {
 #[test]
 fn test_is_z_index_applicable_matches_supported_scope() {
   let mut style = ComputedStyle {
-    box_data: Rc::new(StyleBoxData {
+    box_data: Rc::new(Stamped::new(StyleBoxData {
       z_index: ZIndex::Integer(2),
       ..Default::default()
-    }),
-    base_data: Rc::new(StyleBaseData {
+    })),
+    base_data: Rc::new(Stamped::new(StyleBaseData {
       position: Position::Relative,
       ..Default::default()
-    }),
+    })),
     ..Default::default()
   };
   assert!(style.is_z_index_applicable(false));
@@ -1157,14 +1157,14 @@ fn test_is_z_index_applicable_matches_supported_scope() {
 #[test]
 fn test_creates_stacking_context_from_z_index_scope() {
   let mut style = ComputedStyle {
-    base_data: Rc::new(StyleBaseData {
+    base_data: Rc::new(Stamped::new(StyleBaseData {
       position: Position::Relative,
       ..Default::default()
-    }),
-    box_data: Rc::new(StyleBoxData {
+    })),
+    box_data: Rc::new(Stamped::new(StyleBoxData {
       z_index: ZIndex::Integer(1),
       ..Default::default()
-    }),
+    })),
     ..Default::default()
   };
 
@@ -1249,10 +1249,10 @@ fn test_offset_path_moves_element_onto_path_and_creates_stacking_context() {
 #[test]
 fn test_relative_position_participates_in_positioned_paint_bucket() {
   let style = ComputedStyle {
-    base_data: Rc::new(StyleBaseData {
+    base_data: Rc::new(Stamped::new(StyleBaseData {
       position: Position::Relative,
       ..Default::default()
-    }),
+    })),
     ..Default::default()
   };
   assert!(style.participates_in_positioned_paint_bucket(false));
@@ -1275,10 +1275,10 @@ fn test_transform_related_property_creates_stacking_context() {
 #[test]
 fn test_transform_creates_stacking_context_without_offscreen_compositing() {
   let style = ComputedStyle {
-    svg_data: Rc::new(StyleSvgData {
+    svg_data: Rc::new(Stamped::new(StyleSvgData {
       transform: Some([Transform::Rotate(Angle::new(10.0))].into()),
       ..Default::default()
-    }),
+    })),
     ..Default::default()
   };
 

@@ -834,13 +834,13 @@ mod tests {
     .unwrap();
 
     let style = ComputedStyle {
-      misc1_data: Rc::new(StyleMisc1Data {
+      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
         animation_name: AnimationNames::from_css_str("morph").unwrap(),
         animation_duration: AnimationDurations::from_css_str("1000ms").unwrap(),
         animation_timing_function: AnimationTimingFunctions::from_css_str("linear").unwrap(),
         animation_fill_mode: AnimationFillModes::from_css_str("both").unwrap(),
         ..Default::default()
-      }),
+      })),
       ..Default::default()
     };
 
@@ -870,13 +870,13 @@ mod tests {
     let stylesheet =
       StyleSheet::parse("@keyframes fade { from { opacity: 0 } to { opacity: 1 } }").unwrap();
     let style = ComputedStyle {
-      misc1_data: Rc::new(StyleMisc1Data {
+      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
         animation_name: AnimationNames::from_css_str("fade").unwrap(),
         animation_duration: AnimationDurations::from_css_str("1000ms").unwrap(),
         animation_timing_function: AnimationTimingFunctions::from_css_str("steps(2, start)")
           .unwrap(),
         ..Default::default()
-      }),
+      })),
       ..Default::default()
     };
     let animated = animate(style, &stylesheet, 0);
@@ -940,12 +940,12 @@ mod tests {
   fn linear_animation(keyframes: &str) -> (ComputedStyle, StyleSheet) {
     let stylesheet = StyleSheet::parse(&format!("@keyframes k {{ {keyframes} }}")).unwrap();
     let style = ComputedStyle {
-      misc1_data: Rc::new(StyleMisc1Data {
+      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
         animation_name: AnimationNames::from_css_str("k").unwrap(),
         animation_duration: AnimationDurations::from_css_str("1000ms").unwrap(),
         animation_timing_function: AnimationTimingFunctions::from_css_str("linear").unwrap(),
         ..Default::default()
-      }),
+      })),
       ..Default::default()
     };
 
@@ -990,12 +990,12 @@ mod tests {
   #[test]
   fn tailwind_spin_turns_once_a_second() {
     let style = ComputedStyle {
-      misc1_data: Rc::new(StyleMisc1Data {
+      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
         animation_name: AnimationNames::from_css_str("spin").unwrap(),
         animation_duration: AnimationDurations::from_css_str("1000ms").unwrap(),
         animation_timing_function: AnimationTimingFunctions::from_css_str("linear").unwrap(),
         ..Default::default()
-      }),
+      })),
       ..Default::default()
     };
     let at = |time| {
@@ -1700,27 +1700,27 @@ mod tests {
   #[test]
   fn apply_interpolated_properties_only_updates_masked_fields() {
     let mut base_style = ComputedStyle {
-      box_data: Rc::new(StyleBoxData {
+      box_data: Rc::new(Stamped::new(StyleBoxData {
         width: Length::Px(10.0).into(),
         height: Length::Px(20.0).into(),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let from = ComputedStyle {
-      box_data: Rc::new(StyleBoxData {
+      box_data: Rc::new(Stamped::new(StyleBoxData {
         width: Length::Px(10.0).into(),
         height: Length::Px(100.0).into(),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let to = ComputedStyle {
-      box_data: Rc::new(StyleBoxData {
+      box_data: Rc::new(Stamped::new(StyleBoxData {
         width: Length::Px(30.0).into(),
         height: Length::Px(200.0).into(),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let animated_properties: PropertyMask = [LonghandId::Width].into_iter().collect();
@@ -1743,10 +1743,10 @@ mod tests {
   #[test]
   fn a_non_negative_length_interpolates_unclamped_then_clamps() {
     let padding = |padding_left: Length| ComputedStyle {
-      box_data: Rc::new(StyleBoxData {
+      box_data: Rc::new(Stamped::new(StyleBoxData {
         padding_left,
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let Some(Some(negative)) = Length::from_css_str("calc(10% - 100px)")
@@ -1785,10 +1785,10 @@ mod tests {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
     let to = ComputedStyle {
-      misc3_data: Rc::new(StyleMisc3Data {
+      misc3_data: Rc::new(Stamped::new(StyleMisc3Data {
         rotate: Some(Angle::new(45.0)),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let animated_properties: PropertyMask = [LonghandId::Rotate].into_iter().collect();
@@ -1810,10 +1810,10 @@ mod tests {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
     let to = ComputedStyle {
-      misc1_data: Rc::new(StyleMisc1Data {
+      misc1_data: Rc::new(Stamped::new(StyleMisc1Data {
         flex_grow: Some(FlexGrow(4.0)),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let animated_properties: PropertyMask = [LonghandId::FlexGrow].into_iter().collect();
@@ -1835,10 +1835,10 @@ mod tests {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
     let to = ComputedStyle {
-      misc2_data: Rc::new(StyleMisc2Data {
+      misc2_data: Rc::new(Stamped::new(StyleMisc2Data {
         flex_shrink: Some(FlexGrow(3.0)),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let animated_properties: PropertyMask = [LonghandId::FlexShrink].into_iter().collect();
@@ -1860,10 +1860,10 @@ mod tests {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
     let to = ComputedStyle {
-      misc_inherited1_data: Rc::new(StyleMiscInherited1Data {
+      misc_inherited1_data: Rc::new(Stamped::new(StyleMiscInherited1Data {
         webkit_text_stroke_width: Some(Length::Px(6.0)),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let animated_properties: PropertyMask =
@@ -1889,10 +1889,10 @@ mod tests {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle::default();
     let to = ComputedStyle {
-      misc_inherited1_data: Rc::new(StyleMiscInherited1Data {
+      misc_inherited1_data: Rc::new(Stamped::new(StyleMiscInherited1Data {
         webkit_text_stroke_color: Some(ColorInput::from(Color([110, 120, 130, 255]))),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let animated_properties: PropertyMask =
@@ -1917,21 +1917,21 @@ mod tests {
   fn apply_interpolated_properties_interpolates_text_fill_color_from_style_color() {
     let mut base_style = ComputedStyle::default();
     let from = ComputedStyle {
-      inherited_data: Rc::new(StyleInheritedData {
+      inherited_data: Rc::new(Stamped::new(StyleInheritedData {
         color: ColorInput::from(Color([20, 40, 60, 255])),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let to = ComputedStyle {
-      inherited_data: Rc::new(StyleInheritedData {
+      inherited_data: Rc::new(Stamped::new(StyleInheritedData {
         color: ColorInput::from(Color([20, 40, 60, 255])),
         ..Default::default()
-      }),
-      misc_inherited1_data: Rc::new(StyleMiscInherited1Data {
+      })),
+      misc_inherited1_data: Rc::new(Stamped::new(StyleMiscInherited1Data {
         webkit_text_fill_color: Some(ColorInput::from(Color([120, 140, 160, 255]))),
         ..Default::default()
-      }),
+      })),
       ..ComputedStyle::default()
     };
     let animated_properties: PropertyMask = [LonghandId::WebkitTextFillColor].into_iter().collect();

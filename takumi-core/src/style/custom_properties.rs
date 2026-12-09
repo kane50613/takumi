@@ -8,12 +8,12 @@ use std::{
 
 use super::hash_trie::HashTrie;
 use crate::style::{
-  CssWideKeyword, FromCssStr, PropertySyntax, SizingContext, contains_var_references,
+  CssWideKeyword, FromCssStr, PropertySyntax, SizingContext, Stamped, contains_var_references,
   selector::PropertyRule,
 };
 
 /// The `@property` rules in force, by name, shared by every element they reach.
-pub(crate) type Registrations = Arc<HashMap<String, PropertyRule>>;
+pub(crate) type Registrations = Arc<Stamped<HashMap<String, PropertyRule>>>;
 
 /// Blink's `StyleInheritedVariables` and `StyleNonInheritedVariables`, with their registrations.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -132,7 +132,7 @@ impl CustomProperties {
 
   /// Whether `registrations` are the ones in scope here.
   pub(crate) fn registers(&self, registrations: &Registrations) -> bool {
-    Arc::ptr_eq(&self.registrations, registrations) || self.registrations == *registrations
+    self.registrations == *registrations
   }
 
   /// Puts `registrations` in scope. A registered property reads the value already here when it

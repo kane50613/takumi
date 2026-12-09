@@ -1,6 +1,7 @@
 use std::{
   borrow::Cow,
   fmt,
+  ops::DerefMut,
   rc::Rc,
   str::FromStr,
   sync::{Arc, LazyLock, OnceLock},
@@ -19,7 +20,7 @@ use crate::{
   error::StyleDeclarationBlockParseError,
   style::{
     CssInput, CssNumber, CssUnexpected, CssValueSeed, CustomProperties, DeclarationOrigin,
-    IgnoredDeclaration, IgnoredReason, SizingContext,
+    IgnoredDeclaration, IgnoredReason, SizingContext, Stamped,
     properties::*,
     selector::{StyleDeclarationParser, log_ignored},
     unexpected_token,
@@ -87,13 +88,17 @@ const fn group_inherits(fields: &[bool]) -> bool {
 }
 
 /// `group`, or the parent's or the initial one when it holds the same values.
-fn share_group<T: PartialEq>(group: T, parent: &Rc<T>, initial: &Rc<T>) -> Rc<T> {
-  if group == **parent {
+fn share_group<T: PartialEq>(
+  group: T,
+  parent: &Rc<Stamped<T>>,
+  initial: &Rc<Stamped<T>>,
+) -> Rc<Stamped<T>> {
+  if group == ***parent {
     Rc::clone(parent)
-  } else if group == **initial {
+  } else if group == ***initial {
     Rc::clone(initial)
   } else {
-    Rc::new(group)
+    Rc::new(Stamped::new(group))
   }
 }
 
@@ -1255,6 +1260,7 @@ macro_rules! define_style {
           )*
         }
 
+
         impl Default for $group_ty {
           fn default() -> Self {
             Self {
@@ -1292,7 +1298,7 @@ macro_rules! define_style {
         pub original_display: Display,
         $(
           $(#[doc = $group_doc])*
-          pub $group: Rc<$group_ty>,
+          pub $group: Rc<Stamped<$group_ty>>,
         )*
       }
 
@@ -1325,7 +1331,7 @@ macro_rules! define_style {
         $(
           #[doc = concat!("`", stringify!($group), "` to change in place, copied first when another box shares it.")]
           pub(crate) fn [<$group _mut>](&mut self) -> &mut $group_ty {
-            Rc::make_mut(&mut self.$group)
+            Rc::make_mut(&mut self.$group).deref_mut()
           }
         )*
 
@@ -1637,6 +1643,11 @@ macro_rules! define_style {
             Self::VarRef(var_ref) => var_ref.deferred.property.target_longhands(),
             _ => [self.longhand_id()].into_iter().collect(),
           }
+        }
+
+        /// Whether applying this declaration sets `longhand`.
+        pub(crate) fn affects(&self, longhand: LonghandId) -> bool {
+          self.affected_longhands().contains(&longhand)
         }
 
         /// Applies this declaration against `parent`, or as the root's when there is none, where a
@@ -3319,6 +3330,14 @@ impl StyleDeclarationBlock {
       .declarations
       .iter()
       .any(StyleDeclaration::inherits_explicitly)
+  }
+
+  /// Whether a declaration sets `longhand`.
+  pub(crate) fn sets(&self, longhand: LonghandId) -> bool {
+    self
+      .declarations
+      .iter()
+      .any(|declaration| declaration.affects(longhand))
   }
 
   /// The number of declarations in this block.

@@ -2590,3 +2590,122 @@ fn a_closed_details_shows_only_its_summary() {
 
   assert!(!styled.contains("HIDDEN"));
 }
+
+/// Siblings that share a class but differ in one attribute, one inline declaration, one custom
+/// property, or their position each keep their own computed width, however the cascade groups
+/// or reuses their styles.
+#[test]
+fn subtly_different_siblings_keep_their_own_styles() {
+  let css = ".a { width: 10px; height: 4px } .a[data-x] { width: 20px } .a:nth-child(5) { width: 50px } \
+             .v { width: var(--w, 1px) } @property --r { syntax: '<length>'; inherits: false; initial-value: 3px } \
+             .r { width: var(--r) }";
+  let html = r#"<div>
+      <div class="a"></div>
+      <div class="a" data-x></div>
+      <div class="a" style="width: 11px"></div>
+      <div class="a" style="width: 12px"></div>
+      <div class="a"></div>
+      <div class="a v" style="--w: 7px"></div>
+      <div class="a v" style="--w: 8px"></div>
+      <div class="a v"></div>
+      <div class="a r" style="--r: 9px"></div>
+      <div class="a r"></div>
+      <div class="a" data-x="" style="width: 13px"></div>
+      <div class="a"></div>
+    </div>"#;
+  let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+  let measured = measure_with_css(Node::container([node]), css);
+  let widths: Vec<f32> = measured.children[0]
+    .children
+    .iter()
+    .map(|child| child.width)
+    .collect();
+
+  assert_eq!(
+    widths,
+    [
+      10.0, 20.0, 11.0, 12.0, 50.0, 7.0, 8.0, 1.0, 9.0, 3.0, 13.0, 10.0
+    ]
+  );
+}
+
+/// A deep chain and a wide tree of distinct selectors cascade without overflowing the stack, and a
+/// render's pixels are the same each time.
+#[test]
+fn deep_and_wide_cascades_stay_bounded_and_deterministic() {
+  let mut deep = Node::container([]).with_class_name("leaf");
+
+  for depth in 0..1_500 {
+    deep = Node::container([deep]).with_class_name(if depth % 2 == 0 { "even" } else { "odd" });
+  }
+
+  measure_with_css(
+    deep,
+    ".even { padding-left: 0.01px } .odd > .even { color: red } .leaf { width: 3px }",
+  );
+
+  let wide = |count: usize| {
+    let css: String = (0..count)
+      .map(|index| {
+        format!(
+          ".c{index} {{ width: {}px }} .p .c{index}:nth-child({}) {{ height: 1px }}",
+          index % 97,
+          index % 7 + 1
+        )
+      })
+      .collect();
+    let children: Vec<Node> = (0..count)
+      .map(|index| {
+        Node::container([]).with_class_name(format!("c{index} c{}", (index * 7) % count))
+      })
+      .collect();
+    let start = std::time::Instant::now();
+    measure_with_css(Node::container(children).with_class_name("p"), &css);
+
+    start.elapsed()
+  };
+  let small = wide(1_000);
+  let large = wide(4_000);
+
+  eprintln!("cascade of 1000 selectors: {small:?}, 4000: {large:?}");
+
+  let html = r#"<div style="display: flex; gap: 4px"><div class="x" style="width: 30px; height: 30px"></div><div class="x" style="width: 40px; height: 30px; background: blue"></div></div>"#;
+  let render = || {
+    crate::test_utils::render_node(
+      Node::from_html(html, FromHtmlOptions::default()).expect("parses"),
+      Viewport::new((120, 60)),
+    )
+    .as_raw()
+    .to_vec()
+  };
+
+  assert_eq!(render(), render());
+}
+
+/// A utility on an ancestor that gives an element's `::before` its `content` lets a stylesheet
+/// rule style that `::before`, though no sheet rule sets `content`.
+#[test]
+fn a_reaching_utility_pseudo_element_takes_sheet_styles() {
+  let html = r#"<div tw="[&_p]:before:content-['xxxx'] [&_p]:before:text-[40px]"><p style="margin: 0"></p></div>"#;
+  let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+  let stylesheet = StyleSheet::parse_loosy("p::before { color: rgb(255, 0, 0) }");
+  let bitmap = takumi::render(
+    RenderOptions::builder()
+      .viewport(Viewport::new((200, 60)))
+      .node(node)
+      .stylesheet(stylesheet.into())
+      .fonts(&crate::test_utils::CONTEXT)
+      .build(),
+  )
+  .expect("renders");
+  let red = bitmap
+    .as_raw()
+    .chunks(4)
+    .filter(|pixel| pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60 && pixel[3] > 200)
+    .count();
+
+  assert!(
+    red > 20,
+    "the ::before text paints red, found {red} red pixels"
+  );
+}

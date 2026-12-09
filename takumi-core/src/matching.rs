@@ -949,6 +949,8 @@ pub(crate) struct RuleIndex {
   media: Vec<Vec<MediaQueryList>>,
   /// The position in `media` of each rule's `media_queries`.
   rule_media: Vec<usize>,
+  /// Whether a rule with a `::before` or `::after` selector sets `content`.
+  sets_pseudo_content: bool,
 }
 
 impl RuleIndex {
@@ -962,6 +964,10 @@ impl RuleIndex {
     for (position, rule) in rules.iter().enumerate() {
       let media = index.media_id(&rule.media_queries);
       index.rule_media.push(media);
+      index.sets_pseudo_content |= rule.selectors.slice().iter().any(|selector| {
+        selector_target(selector).is_some_and(|target| target != SelectorTarget::Element)
+      }) && (rule.normal_declarations.sets(LonghandId::Content)
+        || rule.important_declarations.sets(LonghandId::Content));
       index.ancestor_hashes.push(
         rule
           .selectors
@@ -1130,6 +1136,14 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   let node_count = arena.nodes.len();
   let mut per_node = vec![NodeMatchedDeclarations::default(); node_count];
   let (tw_order, reaching_tw_rules) = tw_rule_order(&arena, tailwind);
+  // A sheet rule or a utility reaching past its owner can give any element's pseudo-element
+  // `content`.
+  let shared_pseudo_content = placements
+    .iter()
+    .any(|placement| placement.sheet.rule_index().sets_pseudo_content)
+    || reaching_tw_rules.iter().any(|reaching| {
+      reaching.rule.pseudo_element.is_some() && reaching.rule.declarations.sets(LonghandId::Content)
+    });
   // The named layers, then the `tw` layer, declared last.
   let layers = layer_offset + 1;
 
@@ -1175,6 +1189,12 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     }
 
     let is_replaced = arena.nodes[i].node.is_replaced_element();
+    // A pseudo-element whose `content` no rule sets generates no box, so its rules need no match.
+    let matches_pseudo = !is_replaced
+      && (shared_pseudo_content
+        || arena.nodes[i].node.tw_rules(tailwind).any(|rule| {
+          rule.pseudo_element.is_some() && rule.declarations.sets(LonghandId::Content)
+        }));
 
     let mut element_ctx = MatchingContext::new(
       MatchingMode::Normal,
@@ -1212,7 +1232,8 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
           container_queries_hold(&rule.container_queries, start, containers, viewport)
         };
         let element_holds = holds(element.parent_element());
-        let pseudo_holds = rule.container_queries.is_empty() || holds(Some(element));
+        let pseudo_holds =
+          matches_pseudo && (rule.container_queries.is_empty() || holds(Some(element)));
 
         if !element_holds && !pseudo_holds {
           continue;
@@ -1235,7 +1256,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
             let Some(target) = selector_target(selector) else {
               continue;
             };
-            if is_replaced && target != SelectorTarget::Element {
+            if !matches_pseudo && target != SelectorTarget::Element {
               continue;
             }
             let (holds, ctx) = if target == SelectorTarget::Element {
@@ -1707,11 +1728,10 @@ fn take_pseudo_bucket<'a>(
 ) -> Option<MatchedDeclarationsView<'a>> {
   // `content` does not inherit, and its initial `normal` computes to `none` on these pseudo-elements.
   let sets_content = rules.iter().any(|rule| {
-    rule.declarations.iter().any(|declaration| {
-      declaration
-        .affected_longhands()
-        .contains(&LonghandId::Content)
-    })
+    rule
+      .declarations
+      .iter()
+      .any(|declaration| declaration.affects(LonghandId::Content))
   });
 
   if !sets_content {

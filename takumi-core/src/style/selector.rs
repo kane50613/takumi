@@ -20,6 +20,11 @@ use selectors::parser::{
 use crate::style::font_face_rule::FontFaceRule;
 pub use crate::style::media_query::MediaQueryList;
 use crate::style::media_query::is_media_length;
+#[cfg(feature = "fragmentation")]
+use crate::style::{
+  PageName,
+  page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
+};
 use crate::{
   Xxh3HashSet,
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
@@ -27,16 +32,9 @@ use crate::{
   matching::RuleIndex,
   style::{
     BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, FromCssStr,
-    IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, PropertySyntax,
-    RawDeclaration, RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock, expand_apply,
-    supports::parse_supports_condition,
-  },
-};
-#[cfg(feature = "fragmentation")]
-use crate::{
-  style::{
-    PageName,
-    page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
+    IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, LonghandId,
+    PropertySyntax, RawDeclaration, RawDeclarationParser, Registrations, Stamped, StyleDeclaration,
+    StyleDeclarationBlock, expand_apply, supports::parse_supports_condition,
   },
   viewport::Viewport,
 };
@@ -2056,6 +2054,15 @@ impl StyleSheet {
       .any(|rule| !rule.container_queries.is_empty())
   }
 
+  /// Whether a rule is in an `@container` rule or may make a query container.
+  pub(crate) fn may_query_containers(&self) -> bool {
+    self.rules.iter().any(|rule| {
+      !rule.container_queries.is_empty()
+        || rule.normal_declarations.sets(LonghandId::ContainerType)
+        || rule.important_declarations.sets(LonghandId::ContainerType)
+    })
+  }
+
   /// Collects unique resource URLs referenced by the declarations of its rules, keyframes, and
   /// page-margin rules.
   pub fn image_urls(&self) -> impl Iterator<Item = &str> {
@@ -2081,6 +2088,23 @@ impl StyleSheet {
   /// The index over [`Self::rules`].
   pub(crate) fn rule_index(&self) -> &RuleIndex {
     &self.rule_index
+  }
+
+  /// The `@property` rules in force at `viewport`, a later rule for a name replacing an earlier one.
+  pub(crate) fn active_registrations(&self, viewport: Viewport) -> Registrations {
+    Arc::new(Stamped::new(
+      self
+        .property_rules
+        .iter()
+        .filter(|rule| {
+          rule
+            .media_queries
+            .iter()
+            .all(|media_query| media_query.matches(viewport))
+        })
+        .map(|rule| (rule.name.clone(), rule.clone()))
+        .collect(),
+    ))
   }
 
   /// The `@property` registrations declared by this stylesheet.

@@ -3,7 +3,7 @@ use std::{assert_matches, collections::HashMap, ptr, sync::Arc};
 use super::{builder::TailwindDeclarationBuilder, parser::*, *};
 use crate::{
   Cache,
-  style::{ComputedStyle, LonghandId, PropertyRule, Style, properties::BackgroundImage},
+  style::{ComputedStyle, LonghandId, PropertyRule, Stamped, Style, properties::BackgroundImage},
   viewport::{ColorScheme, MediaTarget},
 };
 
@@ -1897,7 +1897,10 @@ fn test_a_registered_gradient_name_starts_from_its_initial_value() {
 
   parent
     .custom_properties
-    .register_in_scope(&Arc::new(HashMap::from([(rule.name.clone(), rule)])));
+    .register_in_scope(&Arc::new(Stamped::new(HashMap::from([(
+      rule.name.clone(),
+      rule,
+    )]))));
   parent
     .custom_properties
     .set("--tw-gradient-from-position".to_owned(), "25%".to_owned());
