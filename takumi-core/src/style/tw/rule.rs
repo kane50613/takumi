@@ -5,7 +5,7 @@
 use crate::sort_key::sort_by_key;
 use std::cmp::{Ordering, Reverse};
 
-use selectors::parser::Selector;
+use selectors::parser::{Selector, SelectorList};
 use smallvec::SmallVec;
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -154,11 +154,10 @@ pub(crate) struct TwRule {
   pub(crate) container: Vec<ContainerQuery>,
   /// The media queries the late variants require of the viewport.
   pub(crate) media: Vec<MediaQueryList>,
-  /// The pseudo-classes the utility's structural and direction variants require of the element.
-  pub(crate) condition: Option<Selector<SelectorImpl>>,
+  /// Tailwind's selector for the utility.
+  pub(crate) selector: TwSelector,
+  /// The pseudo-element the rule styles on each element its selector matches.
   pub(crate) pseudo_element: Option<PseudoElement>,
-  /// A class's specificity with its variants', as Tailwind's selector for the utility has.
-  pub(crate) specificity: u32,
   pub(crate) order: TwOrder,
   /// A digest of the utility's token, which names the rule among the ones a box matched.
   pub(crate) id: u64,
@@ -209,14 +208,10 @@ impl TwRule {
     important: bool,
     variants: Variants,
   ) -> Option<Self> {
-    const CLASS_SPECIFICITY: u32 = 1 << 10;
-
-    let condition = variants.condition()?;
-    let specificity = CLASS_SPECIFICITY
-      + condition.as_ref().map_or(0, Selector::specificity)
-      + u32::from(variants.pseudo_element.is_some());
+    let id = xxh3_64(token.as_bytes());
 
     Some(Self {
+      selector: variants.selector(id)?,
       order: TwOrder::new(
         token,
         declarations.iter().skip(variant_declarations),
@@ -232,11 +227,25 @@ impl TwRule {
         .map(|container| container.query)
         .collect(),
       media: variants.media,
-      condition,
       pseudo_element: variants.pseudo_element,
-      specificity,
-      id: xxh3_64(token.as_bytes()),
+      id,
     })
+  }
+
+  /// The specificity of Tailwind's selector for the rule, given the one of a nested selector list
+  /// that `matched`.
+  pub(crate) fn specificity(&self, matched: Option<&Selector<SelectorImpl>>) -> u32 {
+    const CLASS_SPECIFICITY: u32 = 1 << 10;
+
+    let selector = match (&self.selector, matched) {
+      (_, Some(matched)) => matched.specificity(),
+      (TwSelector::Class(condition), None) => {
+        CLASS_SPECIFICITY + condition.as_ref().map_or(0, Selector::specificity)
+      }
+      (TwSelector::Nested { .. }, None) => CLASS_SPECIFICITY,
+    };
+
+    selector + u32::from(self.pseudo_element.is_some())
   }
 
   /// Whether the rule's breakpoint and media queries, if any, admit the viewport.
@@ -247,4 +256,17 @@ impl TwRule {
       .all(|breakpoint| breakpoint.matches(viewport, breakpoints))
       && self.media.iter().all(|media| media.matches(viewport))
   }
+}
+
+/// Tailwind's selector for a utility.
+#[derive(Debug, PartialEq)]
+pub(crate) enum TwSelector {
+  /// The utility's class, with the pseudo-classes its variants require of the element.
+  Class(Option<Selector<SelectorImpl>>),
+  /// The nesting variants wrapped around the class, `owned` when every selector's subject is the
+  /// class, so only the rule's owner can match.
+  Nested {
+    list: SelectorList<SelectorImpl>,
+    owned: bool,
+  },
 }

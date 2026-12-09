@@ -29,7 +29,7 @@ use crate::{
     selector::{
       CssRule, FormState, Ident, PseudoClass, PseudoElement, Scope, SelectorImpl, StyleSheet,
     },
-    tw::TailwindCache,
+    tw::{TailwindCache, TwSelector},
   },
   viewport::Viewport,
 };
@@ -55,6 +55,8 @@ struct StyleArena<'a> {
   document_lang: Option<&'a str>,
   /// What the root node is.
   root: MatchRoot,
+  /// The compiled `tw` rules, which `:-takumi-utility` reads.
+  tailwind: &'a TailwindCache,
 }
 
 /// Checkedness and selectedness the whole tree decides, by arena index.
@@ -177,13 +179,19 @@ impl<'a> StyleArena<'a> {
     directions.into()
   }
 
-  fn new(root: &'a Node, document_lang: Option<&'a str>, root_kind: MatchRoot) -> Self {
+  fn new(
+    root: &'a Node,
+    document_lang: Option<&'a str>,
+    root_kind: MatchRoot,
+    tailwind: &'a TailwindCache,
+  ) -> Self {
     let mut arena = StyleArena {
       nodes: Vec::new(),
       form_controls: OnceCell::new(),
       directionality: OnceCell::new(),
       document_lang,
       root: root_kind,
+      tailwind,
     };
     arena.add_node(root, None, None);
     arena
@@ -682,6 +690,12 @@ impl Element for ArenaElement<'_> {
         return *direction == self.directionality().as_str();
       }
       PseudoClass::FormState(state) => return self.matches_form_state(*state),
+      PseudoClass::Utility(id) => {
+        return self
+          .node()
+          .tw_rules(self.tree.tailwind)
+          .any(|rule| rule.id == *id);
+      }
       PseudoClass::Other(_) => return false,
     };
 
@@ -1112,10 +1126,10 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     .last()
     .map_or(&no_breakpoints, |sheet| &sheet.breakpoints);
 
-  let arena = StyleArena::new(root, document_lang, root_kind);
+  let arena = StyleArena::new(root, document_lang, root_kind, tailwind);
   let node_count = arena.nodes.len();
   let mut per_node = vec![NodeMatchedDeclarations::default(); node_count];
-  let tw_order = tw_rule_order(&arena, tailwind);
+  let (tw_order, reaching_tw_rules) = tw_rule_order(&arena, tailwind);
   // The named layers, then the `tw` layer, declared last.
   let layers = layer_offset + 1;
 
@@ -1272,7 +1286,22 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
       }
     }
 
-    for rule in arena.nodes[i].node.tw_rules(tailwind) {
+    // A rule only its owner can match is visited by its owner alone, and the others by every
+    // element.
+    let owned_rules = arena.nodes[i]
+      .node
+      .tw_rules(tailwind)
+      .filter(|rule| !matches!(rule.selector, TwSelector::Nested { owned: false, .. }))
+      .map(|rule| (rule, None));
+    // A selector's `*` takes any node it is handed, so a text node is never handed one.
+    let reaching_rules = text_of(arena.nodes[i].node)
+      .is_none()
+      .then_some(reaching_tw_rules.iter())
+      .into_iter()
+      .flatten()
+      .map(|reaching| (reaching.rule, Some(&*reaching.ancestor_hashes)));
+
+    for (rule, ancestor_hashes) in owned_rules.chain(reaching_rules) {
       let target = match &rule.pseudo_element {
         None => SelectorTarget::Element,
         Some(PseudoElement::Before) => SelectorTarget::Before,
@@ -1286,15 +1315,35 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
       };
       let applies = (!is_replaced || target == SelectorTarget::Element)
         && rule.is_active(viewport, breakpoints)
-        && container_queries_hold(&rule.container, container_start, containers, viewport)
-        && rule
-          .condition
+        && container_queries_hold(&rule.container, container_start, containers, viewport);
+      let specificity = match &rule.selector {
+        _ if !applies => None,
+        TwSelector::Class(condition) => condition
           .as_ref()
-          .is_none_or(|condition| matches_selector(condition, 0, None, element, &mut element_ctx));
+          .is_none_or(|condition| matches_selector(condition, 0, None, element, &mut element_ctx))
+          .then(|| rule.specificity(None)),
+        TwSelector::Nested { list, .. } => list
+          .slice()
+          .iter()
+          .enumerate()
+          .filter(|&(index, selector)| {
+            !early_reject_by_local_name(selector, 0, element)
+              && matches_selector(
+                selector,
+                0,
+                ancestor_hashes.map(|hashes: &[AncestorHashes]| &hashes[index]),
+                element,
+                &mut element_ctx,
+              )
+          })
+          .map(|(_, selector)| rule.specificity(Some(selector)))
+          .max(),
+      };
 
-      if applies {
+      if let Some(specificity) = specificity {
         record_tw_match(
           rule,
+          specificity,
           tw_order[&rule.id],
           layers,
           &mut node_rules[target as usize],
@@ -1590,9 +1639,11 @@ fn layer_order(layer: Option<usize>, important: bool, layers: usize) -> usize {
   }
 }
 
-/// Records the rule `tw_rule` compiles to in `bucket`, in the `tw` layer, the last of `layers`.
+/// Records the rule `tw_rule` compiles to in `bucket` at the specificity it matched with, in the
+/// `tw` layer, the last of `layers`.
 fn record_tw_match<'a>(
   tw_rule: &Arc<TwRule>,
+  specificity: u32,
   source_order: usize,
   layers: usize,
   bucket: &mut Vec<MatchedRule<'a>>,
@@ -1600,7 +1651,7 @@ fn record_tw_match<'a>(
   bucket.push(MatchedRule {
     important: tw_rule.important,
     layer_order: layer_order(Some(layers - 1), tw_rule.important, layers),
-    specificity: tw_rule.specificity,
+    specificity,
     proximity: u32::MAX,
     source_order,
     id: RuleId::Tw(tw_rule.id),
@@ -1673,9 +1724,13 @@ fn take_pseudo_bucket<'a>(
 }
 
 /// The places of the rules `tw` utilities in `arena` compile to, in Tailwind's sort of them: the
-/// stylesheet a render's utilities would compile to.
-fn tw_rule_order(arena: &StyleArena<'_>, tailwind: &TailwindCache) -> FxHashMap<u64, usize> {
-  let mut rules: FxHashMap<u64, &TwRule> = FxHashMap::default();
+/// stylesheet a render's utilities would compile to. With them, the rules whose selectors reach
+/// past their owners.
+fn tw_rule_order<'a>(
+  arena: &StyleArena<'a>,
+  tailwind: &TailwindCache,
+) -> (FxHashMap<u64, usize>, Vec<ReachingTwRule<'a>>) {
+  let mut rules: FxHashMap<u64, &'a Arc<TwRule>> = FxHashMap::default();
 
   for style_node in &arena.nodes {
     for rule in style_node.node.tw_rules(tailwind) {
@@ -1683,14 +1738,38 @@ fn tw_rule_order(arena: &StyleArena<'_>, tailwind: &TailwindCache) -> FxHashMap<
     }
   }
 
-  let mut sorted: Vec<&TwRule> = rules.into_values().collect();
+  let mut sorted: Vec<&Arc<TwRule>> = rules.into_values().collect();
 
   sort_by(&mut sorted, |left, right| left.order.cmp(&right.order));
-  sorted
+
+  let reaching = sorted
+    .iter()
+    .filter_map(|&rule| match &rule.selector {
+      TwSelector::Nested { list, owned: false } => Some(ReachingTwRule {
+        rule,
+        ancestor_hashes: list
+          .slice()
+          .iter()
+          .map(|selector| AncestorHashes::new(selector, QuirksMode::NoQuirks))
+          .collect(),
+      }),
+      _ => None,
+    })
+    .collect();
+  let order = sorted
     .into_iter()
     .enumerate()
     .map(|(place, rule)| (rule.id, place))
-    .collect()
+    .collect();
+
+  (order, reaching)
+}
+
+/// A `tw` rule whose selector reaches past its owner, which every element is matched against, with
+/// the bloom filter hashes of its selectors.
+struct ReachingTwRule<'a> {
+  rule: &'a Arc<TwRule>,
+  ancestor_hashes: Box<[AncestorHashes]>,
 }
 
 /// Whether the language `lang` matches `range`, as stable Blink's `SelectorChecker` matches

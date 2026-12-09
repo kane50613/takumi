@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>tw_descendant_variants</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 1200px; height: 630px">
+    <div tw="flex w-full h-full p-16 gap-12 bg-white">
+      <div
+        tw="flex flex-col flex-1 gap-4 p-10 rounded-3xl bg-zinc-100 [&_p]:m-0 [&_p]:text-3xl [&_p]:text-zinc-700 [&>*:first-child]:text-sky-600 [&_b]:text-rose-500 hover:[&_p]:text-red-500"
+      >
+        <p>First child</p>
+        <p>Paragraph with <b>bold</b> text</p>
+        <p tw="text-zinc-400">Own color loses</p>
+        <div tw="text-3xl">Not a paragraph</div>
+      </div>
+      <div class="dark" tw="flex flex-col flex-1 gap-4 p-10 rounded-3xl bg-zinc-900">
+        <div tw="h-14 rounded-xl bg-zinc-500 [.dark_&]:bg-emerald-400"></div>
+        <div tw="h-14 rounded-xl bg-zinc-500 [.light_&]:bg-red-500"></div>
+        <div
+          tw="flex flex-col gap-3 [&>div]:h-10 [&>div]:rounded-lg [&>div]:bg-amber-300 [&>div:nth-child(even)]:bg-amber-500 [&_div]:before:content-['→'] [&_div]:before:text-2xl [&_div]:before:px-3"
+        >
+          <div></div>
+          <div></div>
+          <div></div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
