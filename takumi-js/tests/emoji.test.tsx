@@ -116,9 +116,9 @@ test("falls back to the fonts past a glyph image of its own that fails to fetch"
   expect(loadFallbackFonts.mock.calls).toEqual([[["中"]]]);
 });
 
-test("loads the @font-face file an emoji's SVG uses", async () => {
+test("loads the @font-face file an emoji's SVG uses, moving past one that fails", async () => {
   const svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><style>@font-face { font-family: Glyph; src: url(https://fonts.test/glyph.woff2) }</style><text font-family="Glyph">a</text></svg>';
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><style>@font-face { font-family: Glyph; src: url(https://fonts.test/glyph.woff2), url(https://fonts.test/backup.woff2) }</style><text font-family="Glyph">a</text></svg>';
   const fetch = mock(async (url: string | URL | Request) =>
     String(url).endsWith(".svg")
       ? new Response(svg, { headers: { "content-type": "image/svg+xml" } })
@@ -131,5 +131,7 @@ test("loads the @font-face file an emoji's SVG uses", async () => {
     emoji: () => "https://images.test/smile.svg",
   });
 
-  expect(fetch.mock.calls.map(([url]) => String(url))).toContain("https://fonts.test/glyph.woff2");
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(
+    expect.arrayContaining(["https://fonts.test/glyph.woff2", "https://fonts.test/backup.woff2"]),
+  );
 });

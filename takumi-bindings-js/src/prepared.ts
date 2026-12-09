@@ -594,8 +594,9 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
       // A read saw each listed font as loading, which a listed font that failed makes wrong, and
       // saw none of the fonts when none is listed.
+      // Each read moves a rule whose file failed on to its next `src`.
       const readCoverage = () =>
-        resolvedFonts ? readLoaded(kept, fontFamilies) : readWithImages();
+        resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles);
       // A glyph image's SVG can reach `@font-face` files no earlier read did.
       const coverage = await loadReached(
         registry,
