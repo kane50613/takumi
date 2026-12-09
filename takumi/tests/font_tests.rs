@@ -459,10 +459,11 @@ fn test_render_last_safe_break_past_the_line_break_does_not_panic() {
   render(options).unwrap();
 }
 
-/// Fonts whose `morx` state tables claim billions of classes, found by fuzzing, render promptly:
-/// harfrust bounds the class count by the state array.
+/// Fonts whose `morx` state tables claim billions of classes, found by fuzzing, render promptly in
+/// takumi's build, which leaves the AAT tables out. The fork's own
+/// `class_count_is_bounded_by_the_state_array` covers the bound for builds with `aat` on.
 #[test]
-fn a_morx_table_with_a_huge_class_count_renders_promptly() {
+fn fuzzed_morx_fonts_render_promptly() {
   for name in ["morx-class-count-1.bin", "morx-class-count-2.bin"] {
     let bytes = fs::read(repo_base_path(&format!(
       "takumi/tests/fixtures/fonts/{name}"
