@@ -73,7 +73,7 @@ impl ShadowShape {
 impl BoxPainter<'_> {
   /// Paints the outer `box-shadow` layers at `origin`, last listed first, clipped out of the
   /// border box, a pixel inside it under an opaque background.
-  pub fn paint_normal_box_shadows<D: PaintDevice>(&self, origin: Point<f32>, device: &mut D) {
+  pub fn paint_normal_box_shadows(&self, origin: Point<f32>, device: &mut dyn PaintDevice) {
     let shadows = self.shadows().outer;
 
     if shadows.is_empty() {
@@ -122,7 +122,7 @@ impl BoxPainter<'_> {
 
   /// Paints the inset `box-shadow` layers at `origin`, last listed first, clipped to the padding
   /// box.
-  pub fn paint_inset_box_shadows<D: PaintDevice>(&self, origin: Point<f32>, device: &mut D) {
+  pub fn paint_inset_box_shadows(&self, origin: Point<f32>, device: &mut dyn PaintDevice) {
     let shadows = self.shadows().inset;
     let (offset, size) = self.snapped.contoured_inset(self.layout.border, false);
     let unsnapped = ClipBox::padding_box(*self.border(), self.layout);
