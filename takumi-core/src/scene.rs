@@ -102,6 +102,17 @@ impl SceneBounds {
     Some(Self::enclosing(min_x, min_y, max_x, max_y))
   }
 
+  /// The pixels these bounds cover once `transform` moves them.
+  pub fn mapped(self, transform: Affine) -> Option<Self> {
+    Self::of_rect(
+      Size {
+        width: (self.right - self.left) as f32,
+        height: (self.bottom - self.top) as f32,
+      },
+      transform * Affine::translation(self.left as f32, self.top as f32),
+    )
+  }
+
   /// Whether the bounds enclose zero area.
   pub fn is_empty(self) -> bool {
     self.left >= self.right || self.top >= self.bottom
@@ -1884,13 +1895,13 @@ fn shadow_reach(shadow: &SizedShadow) -> f32 {
 }
 
 /// How far the node's filters spread its layer under `transform`, in local px. The reach is taken
-/// in the mapped space, so a blur too small to show locally still reaches once scaled up.
+/// in the layer the filters run in, so a blur too small to show locally still reaches once scaled.
 pub(crate) fn filter_reach(context: &RenderContext, transform: Affine) -> f32 {
   let sizing = &context.sizing;
-  let (scale_x, scale_y) = transform.scale_components();
-  let scale = scale_x.max(scale_y);
+  let (scale, _) = transform.decompose_layer();
+  let largest = scale.x.max(scale.y);
 
-  if scale == 0.0 {
+  if largest == 0.0 {
     return 0.0;
   }
 
@@ -1899,9 +1910,9 @@ pub(crate) fn filter_reach(context: &RenderContext, transform: Affine) -> f32 {
     .misc1_data
     .filter
     .iter()
-    .map(|filter| filter.reach(sizing, transform))
+    .map(|filter| filter.reach(sizing, scale))
     .sum::<f32>()
-    / scale
+    / largest
 }
 
 /// How far box shadows and the outline reach past the border box, in local px.

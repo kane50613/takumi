@@ -1,6 +1,6 @@
 use crate::pixmap::PixmapMut;
 use takumi_core::{
-  geometry::{ComputedLayout as Layout, Placement, Size},
+  geometry::{ComputedLayout as Layout, Placement, Point, Size},
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{OwnContent, TableDecorations, TextClip, paint_collapsed_borders},
@@ -13,7 +13,7 @@ use crate::{
   draw_debug_border, draw_table_box_shell,
   inline_drawing::draw_own_content,
   layout::tree::RenderNode,
-  style::{Affine, BlendMode, Filter, SizingContext, expand_filter_bounds},
+  style::{Affine, BlendMode, Filter, ImageScalingAlgorithm, SizingContext, expand_filter_bounds},
   within_pixmap_pixel_budget,
 };
 
@@ -48,6 +48,7 @@ impl<'s> ScenePaint<'s> {
       canvas,
       owners: &self.owners,
       effects: Vec::new(),
+      space: Affine::IDENTITY,
       error: None,
     };
 
@@ -75,6 +76,20 @@ struct EffectGroup {
   context: RenderContext,
   kind: EffectKind,
   filter_bounds: Option<SceneBounds>,
+  /// The layer space the group draws in when its filters cannot run in its parent's.
+  layer_space: Option<LayerSpace>,
+}
+
+/// A filtered group drawn into a layer of its own, as cc draws a render surface at its contents
+/// scale and places it through the transform left over, so the filters run in the element's own
+/// axes. A group whose transform scales and moves only draws in its parent's space instead.
+struct LayerSpace {
+  /// The space the parent draws in, which resumes once the layer composites.
+  outer: Affine,
+  /// The layer's scale, which the filters run at.
+  scale: Point<f32>,
+  /// The layer's pixels to the parent's space.
+  to_parent: Affine,
 }
 
 /// Paints chunks and enters their clips and effects on one canvas.
@@ -83,6 +98,8 @@ struct ScenePainter<'s, 'c> {
   canvas: &'c mut Canvas,
   owners: &'c [Option<&'s NodePaint>],
   effects: Vec<OpenEffect>,
+  /// Device space to the space the open layers draw in.
+  space: Affine,
   error: Option<Error>,
 }
 
@@ -97,13 +114,16 @@ impl ScenePainter<'_, '_> {
     {
       return;
     }
-    if let Some(bounds) = chunk.node.paint_bounds
+    if let Some(bounds) = chunk
+      .node
+      .paint_bounds
+      .and_then(|bounds| self.in_space(bounds))
       && !self.canvas.viewport().intersects(bounds)
     {
       return;
     }
 
-    let result = placed(self.scene, chunk.node)
+    let result = placed(self.scene, chunk.node, self.space)
       .and_then(|(node, layout, context)| self.paint_part(chunk, node, &context, layout));
 
     self.record(result);
@@ -118,6 +138,7 @@ impl ScenePainter<'_, '_> {
     layout: Layout,
   ) -> Result<()> {
     let SceneView { root, results, .. } = self.scene;
+    let transform = self.space * chunk.node.transform;
     let canvas = &mut *self.canvas;
 
     match chunk.part {
@@ -142,11 +163,20 @@ impl ScenePainter<'_, '_> {
         context,
         canvas,
         layout,
-        chunk.node.transform,
+        transform,
       ),
       ChunkPart::Outline => {
         DeferredOutline::of(context, layout).map_or(Ok(()), |outline| outline.paint(canvas))
       }
+    }
+  }
+
+  /// Device-space `bounds` in the space the open layers draw in.
+  fn in_space(&self, bounds: SceneBounds) -> Option<SceneBounds> {
+    if self.space == Affine::IDENTITY {
+      Some(bounds)
+    } else {
+      bounds.mapped(self.space)
     }
   }
 
@@ -159,7 +189,11 @@ impl ScenePainter<'_, '_> {
   /// Opens the group's source layer inside its output clips and masks.
   fn open_effect(&mut self, paint: &NodePaint, effect: &EffectNode) -> Result<OpenEffect> {
     // The masks read the owner's paint offset, which differs between its fragments.
-    let (_, layout, context) = placed(self.scene, paint)?;
+    let (_, layout, context) = placed(self.scene, paint, self.space)?;
+    let bounds = effect.bounds.and_then(|bounds| self.in_space(bounds));
+    let layer_space = (effect.kind == EffectKind::Filter)
+      .then(|| context.transform.decompose_layer())
+      .filter(|(_, residual)| !residual.is_translation());
     let canvas = &mut *self.canvas;
     let style = &context.style;
 
@@ -167,22 +201,29 @@ impl ScenePainter<'_, '_> {
       if effect.kind == EffectKind::Group && !style.misc1_data.backdrop_filter.is_empty() {
         let border = BorderProperties::from_context(&context, layout.size, layout.border);
 
-        Backdrop::new(canvas, border, layout.size, paint.transform, &context)?
+        Backdrop::new(canvas, border, layout.size, context.transform, &context)?
       } else {
         None
       };
 
     let viewport = canvas.viewport();
-    let placement = effect
-      .bounds
-      .and_then(|bounds| {
-        if effect.kind == EffectKind::Filter {
-          layer_placement(viewport, bounds, &context, paint.transform)
-        } else {
-          viewport.clamp_bounds(bounds, 2)
+    let placement = match layer_space {
+      Some((scale, residual)) => {
+        match layer_space_placement(viewport, bounds, &context, scale, residual) {
+          Some(placement) => placement,
+          None => return Ok(OpenEffect::Hidden),
         }
-      })
-      .unwrap_or_else(|| viewport.placement());
+      }
+      None => bounds
+        .and_then(|bounds| {
+          if effect.kind == EffectKind::Filter {
+            layer_placement(viewport, bounds, &context, context.transform)
+          } else {
+            viewport.clamp_bounds(bounds, 2)
+          }
+        })
+        .unwrap_or_else(|| viewport.placement()),
+    };
     let mut count = 0;
 
     if effect.kind == EffectKind::Group {
@@ -225,13 +266,29 @@ impl ScenePainter<'_, '_> {
       None
     };
 
+    let layer_space = layer_space.map(|(scale, residual)| {
+      let outer = self.space;
+
+      // The layer's pixels start at its placement, in the space the residual places.
+      if let Some(to_layer) = residual.invert() {
+        self.space = to_layer * outer;
+      }
+
+      LayerSpace {
+        outer,
+        scale,
+        to_parent: residual * Affine::translation(placement.left as f32, placement.top as f32),
+      }
+    });
+
     Ok(OpenEffect::Group(Box::new(EffectGroup {
       layer,
       content_layer,
       masks: count,
       context,
       kind: effect.kind,
-      filter_bounds: effect.bounds,
+      filter_bounds: bounds,
+      layer_space,
     })))
   }
 
@@ -249,9 +306,43 @@ impl ScenePainter<'_, '_> {
       context,
       kind,
       filter_bounds,
+      layer_space,
     } = *group;
     if let Some(content) = content_layer {
       canvas.composite_subcanvas(content, BlendMode::Normal, 1.0);
+    }
+    if let Some(LayerSpace {
+      outer,
+      scale,
+      to_parent,
+    }) = layer_space
+    {
+      let result = canvas.with_pixmap(|pixmap| {
+        apply_filters_to_pixmap(
+          &mut pixmap.as_mut(),
+          &context.sizing,
+          scale,
+          context.current_color,
+          context.style.misc1_data.filter.iter(),
+        )
+      });
+      let painted = canvas.take_subcanvas(layer);
+
+      self.space = outer;
+      if result.is_ok() {
+        canvas.overlay_image(
+          painted.as_ref(),
+          BorderProperties::default(),
+          to_parent,
+          ImageScalingAlgorithm::Auto,
+          BlendMode::Normal,
+        );
+      }
+      for _ in 0..masks {
+        canvas.pop_mask();
+      }
+
+      return result;
     }
     let result = if kind == EffectKind::Filter {
       apply_filters(canvas, &context, filter_bounds)
@@ -288,7 +379,7 @@ impl PropertySink for ScenePainter<'_, '_> {
     }
     let viewport = self.canvas.viewport();
 
-    match PlacedMask::of_clip(clip, viewport) {
+    match PlacedMask::of_clip(clip, self.space * clip.transform, viewport) {
       Some(mask) => {
         self.canvas.push_mask(mask);
       }
@@ -333,6 +424,7 @@ impl PropertySink for ScenePainter<'_, '_> {
 fn placed<'r>(
   scene: SceneView<'r>,
   paint: &NodePaint,
+  space: Affine,
 ) -> Result<(&'r RenderNode, Layout, RenderContext)> {
   let Some(node) = scene.root.node_at_path(&paint.path) else {
     return Err(Error::InvalidLayoutNode(paint.node_id.into()));
@@ -340,7 +432,7 @@ fn placed<'r>(
   let layout = scene.enter(paint)?;
   let mut context = node.context.clone();
 
-  context.transform = paint.transform;
+  context.transform = space * paint.transform;
 
   Ok((node, layout, context))
 }
@@ -352,11 +444,8 @@ fn apply_filters(
   bounds: Option<SceneBounds>,
 ) -> Result<()> {
   let viewport = canvas.viewport();
-  let filter_padding = filter_padding(
-    &context.style.misc1_data.filter,
-    &context.sizing,
-    context.transform,
-  );
+  let (scale, _) = context.transform.decompose_layer();
+  let filter_padding = filter_padding(&context.style.misc1_data.filter, &context.sizing, scale);
   let filter_region = bounds.and_then(|bounds| {
     viewport
       .clamp_bounds(bounds, filter_padding)
@@ -376,7 +465,7 @@ fn apply_filters(
     apply_filters_to_pixmap(
       &mut region_pixmap,
       &context.sizing,
-      context.transform,
+      scale,
       context.current_color,
       context.style.misc1_data.filter.iter(),
     )?;
@@ -389,7 +478,7 @@ fn apply_filters(
     apply_filters_to_pixmap(
       &mut pixmap.as_mut(),
       &context.sizing,
-      context.transform,
+      scale,
       context.current_color,
       context.style.misc1_data.filter.iter(),
     )
@@ -426,11 +515,51 @@ fn layer_placement(
     .or_else(|| viewport.clamp_bounds(bounds, 2))
 }
 
-fn filter_padding(filters: &[Filter], sizing: &SizingContext, transform: Affine) -> i32 {
+fn filter_padding(filters: &[Filter], sizing: &SizingContext, scale: Point<f32>) -> i32 {
   filters
     .iter()
-    .map(|filter| filter.reach(sizing, transform).ceil() as i32)
+    .map(|filter| filter.reach(sizing, scale).ceil() as i32)
     .sum()
+}
+
+/// cc's render surface for a group drawn in its own layer space: the group's `bounds`, in its
+/// parent's space, in the layer's, with a 2px margin, within the part of the parent's
+/// `viewport` the layer reaches grown by what its filters read and write past it. A layer past
+/// the pixmap budget keeps to what reaches the viewport, and none is drawn when even that is past
+/// it.
+fn layer_space_placement(
+  viewport: CanvasViewport,
+  bounds: Option<SceneBounds>,
+  context: &RenderContext,
+  scale: Point<f32>,
+  residual: Affine,
+) -> Option<Placement> {
+  let to_layer = residual.invert()?;
+  let visible = viewport.bounds().mapped(to_layer)?;
+  let reach = filter_padding(&context.style.misc1_data.filter, &context.sizing, scale);
+  let within_budget = |placement: &Placement| {
+    within_pixmap_pixel_budget(Size {
+      width: placement.width,
+      height: placement.height,
+    })
+  };
+  let content = bounds
+    .and_then(|bounds| bounds.mapped(to_layer))
+    .unwrap_or(visible);
+
+  CanvasViewport::covering(SceneBounds {
+    left: visible.left.saturating_sub(reach),
+    top: visible.top.saturating_sub(reach),
+    right: visible.right.saturating_add(reach),
+    bottom: visible.bottom.saturating_add(reach),
+  })
+  .and_then(|clip| clip.clamp_bounds(content, 2))
+  .filter(within_budget)
+  .or_else(|| {
+    CanvasViewport::covering(visible)
+      .and_then(|clip| clip.clamp_bounds(content, 2))
+      .filter(within_budget)
+  })
 }
 
 /// Paints `content`, a node's own, and its debug border, an inline formatting context over the

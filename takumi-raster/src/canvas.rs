@@ -368,17 +368,7 @@ impl Canvas {
 
   /// Copies the pixels under `region`, which must lie inside the pixmap.
   pub(crate) fn read_region(&self, region: Placement) -> Vec<u8> {
-    let row_bytes = region.width as usize * 4;
-    let canvas_width = self.image.width() as usize;
-    let canvas_raw = self.image.data();
-    let mut raw = vec![0; row_bytes * region.height as usize];
-
-    for (y, dest_row) in raw.chunks_exact_mut(row_bytes).enumerate() {
-      let src_start = ((region.top as usize + y) * canvas_width + region.left as usize) * 4;
-      dest_row.copy_from_slice(&canvas_raw[src_start..src_start + row_bytes]);
-    }
-
-    raw
+    self.image.read_region(region)
   }
 
   /// Writes `raw` back over `region`, the inverse of [`Self::read_region`].

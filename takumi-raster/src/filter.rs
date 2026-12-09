@@ -6,19 +6,20 @@ use takumi_core::{Error, style::FilterReference};
 use takumi_core::{
   filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
+  scene::SceneBounds,
 };
 
 #[cfg(feature = "svg")]
 use crate::svg::apply_svg_filter;
 use crate::{
-  BlurType, BorderProperties, Canvas, PaintSource, Placement, RenderContext, Result, SizedShadow,
-  apply_blur_alpha_bytes, apply_blur_rgba_bytes,
-  canvas::blit_paint_source_translation,
+  BlurType, BorderProperties, Canvas, CanvasViewport, DrawTarget, OverlayOptions, PaintSource,
+  Placement, RenderContext, Result, SizedShadow, apply_blur_alpha_bytes, apply_blur_rgba_bytes,
+  canvas::{blit_paint_source_translation, overlay_image},
   checked_area,
   color_filter::ColorFilters,
   mul_div_255, render_mask,
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
-  style::{AbsoluteColor, Affine, BlendMode, Filter, SizingContext},
+  style::{AbsoluteColor, Affine, BlendMode, Filter, ImageScalingAlgorithm, SizingContext},
 };
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
@@ -78,11 +79,11 @@ fn mask_bounds(mask: &[u8], width: u32, height: u32) -> Option<Placement> {
   find_nonzero_bounds(mask, width, height, |alpha| *alpha)
 }
 
-fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext, transform: Affine) -> i32 {
+fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext, scale: Point<f32>) -> i32 {
   filters
     .iter()
     .filter(|filter| !filter.is_drop_shadow())
-    .map(|filter| filter.reach(sizing, transform).ceil() as i32)
+    .map(|filter| filter.reach(sizing, scale).ceil() as i32)
     .max()
     .unwrap_or(0)
 }
@@ -173,13 +174,12 @@ fn mask_backdrop_row(output_row: &mut [u8], backdrop_row: &[u8], mask_row: &[u8]
 }
 
 /// Runs `filters` over `pixmap` in order, each color function the color filter Blink's
-/// `FilterEffectBuilder` builds it as, a run of them stored once. A blur's deviations and a
-/// shadow's offset map through `transform`, from local to device px, as cc applies a filter in
-/// the layer's own space.
+/// `FilterEffectBuilder` builds it as, a run of them stored once, over a layer drawn at `scale`,
+/// as cc runs a filter in its render surface's scaled space.
 pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
   pixmap: &mut PixmapMut<'_>,
   sizing: &SizingContext,
-  transform: Affine,
+  scale: Point<f32>,
   current_color: AbsoluteColor,
   filters: F,
 ) -> Result<()> {
@@ -211,10 +211,10 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
           pixmap.data_mut(),
           width,
           height,
-          transform.map_deviation(Point {
-            x: radius,
-            y: radius,
-          }),
+          Point {
+            x: radius * scale.x,
+            y: radius * scale.y,
+          },
           BlurType::Filter,
         )?;
       }
@@ -225,7 +225,7 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
         };
         let shadow = SizedShadow::from_text_shadow(drop_shadow, sizing, current_color, size);
 
-        apply_drop_shadow_filter(pixmap, &shadow, transform)?;
+        apply_drop_shadow_filter(pixmap, &shadow, scale)?;
       }
       #[cfg(feature = "svg")]
       Filter::Reference(reference) => {
@@ -258,14 +258,140 @@ fn apply_color_filters(pixmap: &mut PixmapMut<'_>, filters: &mut ColorFilters) {
   }
 }
 
+/// The backdrop `mask` keeps of an image of `size`, read through `read`, with `scale`'s backdrop
+/// filters run over it mirrored past its edges, and where in the image it sits.
+fn filtered_backdrop(
+  mask: CoverageMask,
+  size: Size<u32>,
+  read: impl FnOnce(Placement) -> Vec<u8>,
+  scale: Point<f32>,
+  context: &RenderContext,
+) -> Result<Option<(Pixmap, Placement)>> {
+  let filters = &context.style.misc1_data.backdrop_filter;
+  let CoverageMask {
+    alpha: mask_data,
+    placement,
+  } = mask;
+
+  if placement.width == 0 || placement.height == 0 {
+    return Ok(None);
+  }
+
+  let Some(mask_bounds) = mask_bounds(&mask_data, placement.width, placement.height) else {
+    return Ok(None);
+  };
+  let Some(region) = mask_bounds
+    .translate(placement.left, placement.top)
+    .clamp_to(size)
+  else {
+    return Ok(None);
+  };
+
+  let region_row_bytes = region.width as usize * 4;
+  // Padding past the image only mirrors the same pixels again, as reading past it used to stop.
+  let padding = backdrop_filter_padding(filters, &context.sizing, scale)
+    .clamp(0, size.width.max(size.height) as i32) as u32;
+  let Some(mut padded) = MirroredRegion::of(&read(region), region, padding) else {
+    return Ok(None);
+  };
+  let Some(mut backdrop_pixmap) =
+    PixmapMut::from_bytes(&mut padded.raw, Size::new(padded.width, padded.height))
+  else {
+    return Ok(None);
+  };
+
+  apply_filters_to_pixmap(
+    &mut backdrop_pixmap,
+    &context.sizing,
+    scale,
+    context.current_color,
+    filters.iter().filter(|filter| !filter.is_drop_shadow()),
+  )?;
+
+  let mask_offset_x = region.left - placement.left;
+  let mask_offset_y = region.top - placement.top;
+  let x_start = (-mask_offset_x).max(0) as usize;
+  let x_end = (placement.width as i32 - mask_offset_x)
+    .min(region.width as i32)
+    .max(0) as usize;
+  let visible_width = x_end.saturating_sub(x_start);
+
+  let Some(pixmap_size) = Pixmap::checked_size(region.width, region.height) else {
+    return Ok(None);
+  };
+  let Some(len) = checked_area(region.width, region.height, 4) else {
+    return Ok(None);
+  };
+  let mut raw = vec![0; len];
+
+  for y in 0..region.height {
+    let mask_y = mask_offset_y + y as i32;
+    if mask_y < 0 {
+      continue;
+    }
+    if mask_y >= placement.height as i32 {
+      break;
+    }
+
+    let start = y as usize * region_row_bytes;
+    let output_row = &mut raw[start..start + region_row_bytes];
+
+    let backdrop_row = padded.inner_row(y);
+    let mask_row_start = mask_y as usize * placement.width as usize;
+    let mask_start = mask_row_start + (mask_offset_x + x_start as i32) as usize;
+
+    mask_backdrop_row(
+      &mut output_row[x_start * 4..(x_start + visible_width) * 4],
+      &backdrop_row[x_start * 4..(x_start + visible_width) * 4],
+      &mask_data[mask_start..mask_start + visible_width],
+    );
+  }
+
+  Ok(Pixmap::from_vec(raw, pixmap_size).map(|image| (image, region)))
+}
+
+/// An upright image of `size` sampling `canvas` through `to_upright`, from the canvas's space to
+/// the image's pixels, as a render surface reads what lies under it.
+fn read_through(canvas: &Canvas, to_upright: Affine, size: Size<u32>) -> Option<Pixmap> {
+  let viewport = canvas.viewport();
+  let from_upright = to_upright.invert()?;
+  let reached = SceneBounds::of_rect(size.map(|v| v as f32), from_upright)?;
+  let source = viewport.clamp_bounds(reached, 1)?;
+  let raw = canvas.read_region(source.translate(-viewport.origin.x, -viewport.origin.y));
+  let source_pixmap = Pixmap::from_vec(raw, Size::new(source.width, source.height))?;
+  let mut upright = Pixmap::new(size)?;
+
+  overlay_image(
+    &mut DrawTarget {
+      pixmap: &mut upright.as_mut(),
+      combined_mask: None,
+      glyphs: canvas.glyphs(),
+    },
+    source_pixmap.as_ref(),
+    OverlayOptions {
+      border: BorderProperties::default(),
+      transform: to_upright * Affine::translation(source.left as f32, source.top as f32),
+      algorithm: ImageScalingAlgorithm::Auto,
+      mode: BlendMode::Normal,
+    },
+  );
+
+  Some(upright)
+}
+
 /// A filtered backdrop ready to paint inside its effect layer.
 pub(crate) struct Backdrop {
   image: Pixmap,
   origin: Point<i32>,
+  /// The image's pixels to the layer's space, when the element turns or skews, which its
+  /// backdrop is filtered upright under.
+  to_layer: Option<Affine>,
 }
 
 impl Backdrop {
-  /// Filters the parent canvas through the element's border box.
+  /// Filters the parent canvas through the element's border box, in the element's own layer
+  /// space as cc filters a backdrop in its render surface: upright at the element's scale, read
+  /// through the transform left over when the element turns or skews.
   pub(crate) fn new(
     canvas: &Canvas,
     border: BorderProperties,
@@ -284,104 +410,83 @@ impl Backdrop {
       return Ok(None);
     }
 
+    let (scale, residual) = transform.decompose_layer();
     let mut paths = Vec::new();
     border.append_mask_commands(&mut paths, layout_size, Point::ZERO);
 
-    let CoverageMask {
-      alpha: mask_data,
-      placement,
-    } = render_mask(&paths, Some(transform), None, Some(canvas.viewport()));
+    if residual.is_translation() {
+      let viewport = canvas.viewport();
+      let mask = render_mask(&paths, Some(transform), None, Some(viewport));
 
-    if placement.width == 0 || placement.height == 0 {
-      return Ok(None);
-    }
-
-    let Some(mask_bounds) = mask_bounds(&mask_data, placement.width, placement.height) else {
-      return Ok(None);
-    };
-
-    let Some(region) = mask_bounds
-      .translate(placement.left, placement.top)
-      .clamp_to(canvas_size)
-    else {
-      return Ok(None);
-    };
-
-    let region_row_bytes = region.width as usize * 4;
-    // Padding past the canvas only mirrors the same pixels again, as reading past it used to stop.
-    let padding = backdrop_filter_padding(filters, &context.sizing, context.transform)
-      .clamp(0, canvas_size.width.max(canvas_size.height) as i32) as u32;
-    let Some(mut padded) = MirroredRegion::of(&canvas.read_region(region), region, padding) else {
-      return Ok(None);
-    };
-    let Some(mut backdrop_pixmap) =
-      PixmapMut::from_bytes(&mut padded.raw, Size::new(padded.width, padded.height))
-    else {
-      return Ok(None);
-    };
-
-    apply_filters_to_pixmap(
-      &mut backdrop_pixmap,
-      &context.sizing,
-      context.transform,
-      context.current_color,
-      filters.iter().filter(|filter| !filter.is_drop_shadow()),
-    )?;
-
-    let mask_offset_x = region.left - placement.left;
-    let mask_offset_y = region.top - placement.top;
-    let x_start = (-mask_offset_x).max(0) as usize;
-    let x_end = (placement.width as i32 - mask_offset_x)
-      .min(region.width as i32)
-      .max(0) as usize;
-    let visible_width = x_end.saturating_sub(x_start);
-
-    let Some(size) = Pixmap::checked_size(region.width, region.height) else {
-      return Ok(None);
-    };
-    let Some(len) = checked_area(region.width, region.height, 4) else {
-      return Ok(None);
-    };
-    let mut raw = vec![0; len];
-
-    for y in 0..region.height {
-      let mask_y = mask_offset_y + y as i32;
-      if mask_y < 0 {
-        continue;
-      }
-      if mask_y >= placement.height as i32 {
-        break;
-      }
-
-      let start = y as usize * region_row_bytes;
-      let output_row = &mut raw[start..start + region_row_bytes];
-
-      let backdrop_row = padded.inner_row(y);
-      let mask_row_start = mask_y as usize * placement.width as usize;
-      let mask_start = mask_row_start + (mask_offset_x + x_start as i32) as usize;
-
-      mask_backdrop_row(
-        &mut output_row[x_start * 4..(x_start + visible_width) * 4],
-        &backdrop_row[x_start * 4..(x_start + visible_width) * 4],
-        &mask_data[mask_start..mask_start + visible_width],
+      return Ok(
+        filtered_backdrop(
+          mask,
+          canvas_size,
+          |region| canvas.read_region(region),
+          scale,
+          context,
+        )?
+        .map(|(image, region)| Self {
+          image,
+          origin: Point {
+            x: viewport.origin.x + region.left,
+            y: viewport.origin.y + region.top,
+          },
+          to_layer: None,
+        }),
       );
     }
-    let Some(image) = Pixmap::from_vec(raw, size) else {
+
+    let Some(layer) = CanvasViewport::covering(SceneBounds::enclosing(
+      0.0,
+      0.0,
+      layout_size.width * scale.x,
+      layout_size.height * scale.y,
+    )) else {
       return Ok(None);
     };
-    let viewport = canvas.viewport();
+    let Some(upright) = residual
+      .invert()
+      .and_then(|to_upright| read_through(canvas, to_upright, layer.size))
+    else {
+      return Ok(None);
+    };
+    let mask = render_mask(
+      &paths,
+      Some(Affine::scale(scale.x, scale.y)),
+      None,
+      Some(layer),
+    );
 
-    Ok(Some(Self {
-      image,
-      origin: Point {
-        x: viewport.origin.x + region.left,
-        y: viewport.origin.y + region.top,
-      },
-    }))
+    Ok(
+      filtered_backdrop(
+        mask,
+        layer.size,
+        |region| upright.read_region(region),
+        scale,
+        context,
+      )?
+      .map(|(image, region)| Self {
+        image,
+        origin: Point { x: 0, y: 0 },
+        to_layer: Some(residual * Affine::translation(region.left as f32, region.top as f32)),
+      }),
+    )
   }
 
   /// Paints the filtered backdrop into its source layer.
   pub(crate) fn paint(self, canvas: &mut Canvas) {
+    if let Some(to_layer) = self.to_layer {
+      canvas.overlay_image(
+        self.image.as_ref(),
+        BorderProperties::default(),
+        to_layer,
+        ImageScalingAlgorithm::Auto,
+        BlendMode::Normal,
+      );
+      return;
+    }
+
     let viewport = canvas.viewport();
 
     canvas.with_pixmap(|pixmap| {
@@ -399,12 +504,12 @@ impl Backdrop {
   }
 }
 
-/// Applies `drop-shadow()`, its blur a standard deviation and its offset snapped as Chrome does,
-/// both mapped through `transform`.
+/// Applies `drop-shadow()` over a layer drawn at `scale`, its blur a standard deviation and its
+/// offset snapped as Chrome does.
 fn apply_drop_shadow_filter(
   pixmap: &mut PixmapMut<'_>,
   shadow: &SizedShadow,
-  transform: Affine,
+  scale: Point<f32>,
 ) -> Result<()> {
   let canvas_width = pixmap.width();
   let canvas_height = pixmap.height();
@@ -412,14 +517,13 @@ fn apply_drop_shadow_filter(
     return Ok(());
   }
 
-  let radius = transform.map_deviation(Point {
-    x: shadow.blur_radius,
-    y: shadow.blur_radius,
-  });
+  let radius = Point {
+    x: shadow.blur_radius * scale.x,
+    y: shadow.blur_radius * scale.y,
+  };
   let padding = BlurType::Filter.extent(radius.x.max(radius.y)).ceil() as u32;
-  let (offset_x, offset_y) = transform.transform_vector(shadow.offset_x, shadow.offset_y);
-  let offset_x = offset_x.floor() as i32;
-  let offset_y = offset_y.floor() as i32;
+  let offset_x = (shadow.offset_x * scale.x).floor() as i32;
+  let offset_y = (shadow.offset_y * scale.y).floor() as i32;
 
   let [sr, sg, sb, sa] = shadow.color.0;
   let shadow_rgb = [sr, sg, sb];
@@ -587,7 +691,7 @@ mod tests {
     apply_filters_to_pixmap(
       &mut pixmap,
       &sizing,
-      Affine::IDENTITY,
+      Point { x: 1.0, y: 1.0 },
       AbsoluteColor::BLACK,
       filters.iter(),
     )
@@ -595,8 +699,8 @@ mod tests {
     pixel
   }
 
-  /// A square of red, `blur` run over it under `transform`.
-  fn blurred(blur: f32, transform: Affine) -> Vec<u8> {
+  /// A square of red, `blur` run over it in a layer drawn at `scale`.
+  fn blurred(blur: f32, scale: Point<f32>) -> Vec<u8> {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((64, 64)))
       .build();
@@ -613,7 +717,7 @@ mod tests {
     apply_filters_to_pixmap(
       &mut pixmap,
       &sizing,
-      transform,
+      scale,
       AbsoluteColor::BLACK,
       [Filter::Blur(Length::Px(blur))].iter(),
     )
@@ -621,16 +725,18 @@ mod tests {
     pixels
   }
 
-  /// A blur's radius is local px, so a transform scales it on each axis as it scales the element.
+  /// A blur's radius is local px, so the layer's scale scales it on each axis.
   #[test]
-  fn a_transform_scales_a_blur_along_each_axis() {
+  fn a_layer_scale_scales_a_blur_along_each_axis() {
+    let unscaled = Point { x: 1.0, y: 1.0 };
+
     assert_eq!(
-      blurred(16.0, Affine::scale(0.5, 0.5)),
-      blurred(8.0, Affine::IDENTITY)
+      blurred(16.0, Point { x: 0.5, y: 0.5 }),
+      blurred(8.0, unscaled)
     );
     assert_ne!(
-      blurred(4.0, Affine::scale(3.0, 1.0)),
-      blurred(4.0, Affine::IDENTITY)
+      blurred(4.0, Point { x: 3.0, y: 1.0 }),
+      blurred(4.0, unscaled)
     );
   }
 
@@ -690,6 +796,6 @@ mod tests {
       color: Color::black(),
     };
 
-    apply_drop_shadow_filter(&mut pixmap, &shadow, Affine::IDENTITY)
+    apply_drop_shadow_filter(&mut pixmap, &shadow, Point { x: 1.0, y: 1.0 })
   }
 }

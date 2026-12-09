@@ -208,8 +208,13 @@ impl PlacedMask {
     })
   }
 
-  /// The region `clip` keeps, over the pixels it covers alone, or `None` for an empty viewport.
-  pub(crate) fn of_clip(clip: &ClipNode, viewport: CanvasViewport) -> Option<Self> {
+  /// The region `clip` keeps with its shape placed under `transform`, over the pixels it covers
+  /// alone, or `None` for an empty viewport.
+  pub(crate) fn of_clip(
+    clip: &ClipNode,
+    transform: Affine,
+    viewport: CanvasViewport,
+  ) -> Option<Self> {
     let (ClipKind::Shape(shape) | ClipKind::ClipPath(shape)) = &clip.kind else {
       return None;
     };
@@ -217,7 +222,7 @@ impl PlacedMask {
 
     let coverage = render_mask(
       &shape.to_commands(),
-      Some(clip.transform),
+      Some(transform),
       Some(shape.rule().into()),
       Some(viewport),
     );

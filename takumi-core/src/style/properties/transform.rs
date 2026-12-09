@@ -334,28 +334,35 @@ impl Affine {
     (self.a.hypot(self.b), self.c.hypot(self.d))
   }
 
-  /// A blur's deviations along the local axes, `sigma`, as device pixels along the device axes.
-  /// Skia's `Mapping::decomposeCTM` scales each by how far the transform stretches its axis
-  /// (`SkMatrix::decomposeScale`, cc's surface scale), and a quarter turn carries each onto the
-  /// other device axis.
-  /// Approximate: Skia keeps the rotation and skew left after the scale and blurs in the layer's
-  /// own axes, where takumi blurs along the device axes, so under another rotation or a skew the
-  /// kernel does not turn with the element.
-  pub fn map_deviation(self, sigma: Point<f32>) -> Point<f32> {
+  /// Skia's `Mapping::decomposeCTM` through `SkMatrix::decomposeScale`, as cc sizes a filtered
+  /// render surface: the scale the layer a filter runs in is drawn at, how far the transform
+  /// stretches each axis, and the transform left to place that layer, which is `self` once the
+  /// scale applies first.
+  pub fn decompose_layer(self) -> (Point<f32>, Self) {
     let (x, y) = self.scale_components();
-    let layer = Point {
-      x: sigma.x * x,
-      y: sigma.y * y,
+    let unit = |component: f32, scale: f32| {
+      if scale == 0.0 {
+        component
+      } else {
+        component / scale
+      }
     };
 
-    if self.a == 0.0 && self.d == 0.0 {
-      Point {
-        x: layer.y,
-        y: layer.x,
-      }
-    } else {
-      layer
-    }
+    (
+      Point { x, y },
+      Self {
+        a: unit(self.a, x),
+        b: unit(self.b, x),
+        c: unit(self.c, y),
+        d: unit(self.d, y),
+        ..self
+      },
+    )
+  }
+
+  /// Whether the transform only moves, which a layer it places needs no resampling for.
+  pub fn is_translation(self) -> bool {
+    self.a == 1.0 && self.b == 0.0 && self.c == 0.0 && self.d == 1.0
   }
 
   /// Creates a new skew transform, as gfx's `Transform::Skew` takes `TanDegrees` of each angle in
