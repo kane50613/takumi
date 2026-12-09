@@ -612,10 +612,16 @@ fn region_boundary(rects: &[[i32; 4]]) -> Vec<Vec<Point<f32>>> {
     let mut previous = base;
     let mut edge = edges[base].next;
     let mut points = vec![point(edges[base].x, edges[base].y0)];
+    let mut closed = false;
 
     used[base] = true;
-    loop {
-      let (from, to) = (edges[previous], edges[edge]);
+    // A region's edges always close back to `base`. A contour that reaches an unlinked or already
+    // traced edge instead comes from a degenerate band, and is dropped rather than followed.
+    for _ in 0..edges.len() {
+      let Some(&to) = edges.get(edge) else {
+        break;
+      };
+      let from = edges[previous];
 
       if from.x != to.x || from.y1 != to.y0 {
         points.push(point(from.x, from.y1));
@@ -625,11 +631,17 @@ fn region_boundary(rects: &[[i32; 4]]) -> Vec<Vec<Point<f32>>> {
       edge = to.next;
       used[previous] = true;
       if edge == base {
+        closed = true;
+        break;
+      }
+      if edges.get(edge).is_some_and(|_| used[edge]) {
         break;
       }
     }
-    points.push(point(edges[previous].x, edges[previous].y1));
-    contours.push(points);
+    if closed {
+      points.push(point(edges[previous].x, edges[previous].y1));
+      contours.push(points);
+    }
   }
 
   contours
@@ -1033,6 +1045,39 @@ fn corner_radius(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Any set of non-empty rects, extreme ones included, traces to contours that close, and tracing
+  /// always ends.
+  #[test]
+  fn tracing_any_rects_ends_with_closed_contours() {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |range: i32| {
+      seed ^= seed << 13;
+      seed ^= seed >> 7;
+      seed ^= seed << 17;
+      (seed % range as u64) as i32 - range / 2
+    };
+
+    for round in 0..2_000 {
+      let count = 1 + (round % 9) as usize;
+      let rects: Vec<[i32; 4]> = (0..count)
+        .map(|_| {
+          let (x, y) = (next(40), next(40));
+          let (w, h) = (1 + next(12).abs(), 1 + next(12).abs());
+
+          if round % 50 == 0 {
+            [i32::MIN, y, i32::MAX, y + h]
+          } else {
+            [x, y, x + w, y + h]
+          }
+        })
+        .collect();
+
+      for contour in region_boundary(&rects) {
+        assert!(contour.len() >= 4, "{rects:?}");
+      }
+    }
+  }
 
   fn corners(rects: &[[i32; 4]]) -> Vec<Vec<(f32, f32)>> {
     RightAnglePath::of(region_boundary(rects))
