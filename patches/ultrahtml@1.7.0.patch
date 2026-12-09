@@ -1,0 +1,20 @@
+diff --git a/dist/index.js b/dist/index.js
+index 580e4dec2b518a0073c97aa818ffd3a5bcff32aa..0bd351d38fe9722f79e0d9a71f64484c50fe114a 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -144,6 +144,7 @@ function parse(input) {
+       if (RAW_TAGS.has(parent.name)) {
+         continue;
+       }
++      commitTextNode();
+       tag = {
+         type: COMMENT_NODE,
+         value: bText,
+@@ -163,6 +164,7 @@ function parse(input) {
+       tag.parent.children.push(tag);
+     } else if (bStart === "<!") {
+       i = DOM_PARSER_RE.lastIndex - token[0].length;
++      commitTextNode();
+       tag = {
+         type: DOCTYPE_NODE,
+         value: bText,

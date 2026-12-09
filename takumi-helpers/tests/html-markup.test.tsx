@@ -90,6 +90,21 @@ describe("fromHtml", () => {
     expect(fromHtml(`\n  ${markup}\n`).node).toEqual(fromHtml(markup).node);
   });
 
+  // React's server renderer writes `<!-- -->` between adjacent text nodes.
+  test("keeps the text before a comment", () => {
+    const { node } = fromHtml("<p>HELLO<!-- --> WORLD</p>");
+
+    expect((node as TextNode).text).toBe("HELLO WORLD");
+  });
+
+  test("keeps the text before a comment or doctype beside an element", () => {
+    const { node } = fromHtml("<p><b>A</b>B<!-- -->C<!x>D</p>");
+    const texts =
+      node.type === "container" ? node.children?.map((child) => "text" in child && child.text) : [];
+
+    expect(texts).toEqual(["A", "B", "C", "D"]);
+  });
+
   test("leaves surrogate code point references untouched", () => {
     const { node } = fromHtml("<div>&#xd800;&#57343;</div>");
 

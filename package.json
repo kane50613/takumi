@@ -62,6 +62,9 @@
     "unrun": "^0.3.1",
     "vite": "^8.3.8"
   },
+  "patchedDependencies": {
+    "ultrahtml@1.7.0": "patches/ultrahtml@1.7.0.patch"
+  },
   "trustedDependencies": [
     "webgpu"
   ]

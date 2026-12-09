@@ -473,6 +473,9 @@
   "trustedDependencies": [
     "webgpu",
   ],
+  "patchedDependencies": {
+    "ultrahtml@1.7.0": "patches/ultrahtml@1.7.0.patch",
+  },
   "overrides": {
     "@takumi-rs/image-response": "workspace:*",
     "rolldown-plugin-dts": "0.30.2",
