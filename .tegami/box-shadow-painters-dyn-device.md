@@ -9,9 +9,12 @@ packages:
 
 #### Migration
 
-Drop the device type from the call or the function pointer.
+Drop the device type from a call. A function pointer typed with `&mut MyDevice` takes `&mut dyn PaintDevice` instead.
 
 ```diff
 -painter.paint_normal_box_shadows::<MyDevice>(origin, &mut device);
 +painter.paint_normal_box_shadows(origin, &mut device);
+
+-let paint: fn(&BoxPainter, Point<f32>, &mut MyDevice) = BoxPainter::paint_normal_box_shadows::<MyDevice>;
++let paint: fn(&BoxPainter, Point<f32>, &mut dyn PaintDevice) = BoxPainter::paint_normal_box_shadows;
 ```
