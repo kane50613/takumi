@@ -210,6 +210,22 @@ function withGlyphImages(glyphImages: Record<string, string> | undefined): {
   return glyphImages ? { glyphImages } : {};
 }
 
+/**
+ * `own` without the clusters whose image was `requested` and did not load, so they fall back to
+ * the fonts, or `undefined` when every one loaded.
+ */
+function withoutUnfetched(
+  own: Record<string, string> | undefined,
+  requested: string[],
+  loaded: { src: string }[],
+): Record<string, string> | undefined {
+  const failed = Object.values(own ?? {}).filter(
+    (src) => requested.includes(src) && !loaded.some((image) => image.src === src),
+  );
+
+  return own && failed.length > 0 ? withoutFailed(own, failed) : undefined;
+}
+
 /** `glyphImages` without the clusters whose image is one of `failed`. */
 function withoutFailed(
   glyphImages: Record<string, string>,
@@ -437,14 +453,8 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const loaded = fetchMissing ? await loadImages(requested) : provided;
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
   const own = ownGlyphImages(layout);
-  // A cluster of the layout's own whose image failed to fetch falls back to the fonts.
-  const ownFailed = Object.values(own ?? {}).filter(
-    (src) => requested.includes(src) && !loaded.some((image) => image.src === src),
-  );
 
-  if (own && ownFailed.length > 0) {
-    request.glyphImages = withoutFailed(own, ownFailed);
-  }
+  request.glyphImages = withoutUnfetched(own, requested, loaded);
   // The images go into the read, so text and `@font-face` files inside a downloaded SVG count.
   const readWithImages = () =>
     entries.length > 0 || request.glyphImages ? needs({ ...request, images: entries }) : read();
@@ -483,14 +493,13 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
     entries.push(...fetched.map((image) => ({ cache, ...image })));
 
-    // A cluster whose image failed to fetch falls back to the fonts, which a read then counts.
+    // A cluster whose image failed to fetch falls back to the fonts, and the text of a downloaded
+    // SVG reaches its own, so a read after the fetch counts both.
     const failed = fresh.filter((src) => !fetched.some((image) => image.src === src));
 
-    if (failed.length === 0) {
-      return mapped;
+    if (failed.length > 0) {
+      request.glyphImages = withoutFailed(request.glyphImages, failed);
     }
-
-    request.glyphImages = withoutFailed(request.glyphImages, failed);
 
     return read();
   };

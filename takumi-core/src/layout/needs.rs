@@ -378,6 +378,7 @@ impl NeedsCollector {
         if is_image_reference(src) {
           self.needs.images.insert(src.to_string());
         }
+        self.add_svg_text(|| svg_url(src, context), context);
         drawn = cluster.end;
       }
       self.add_text(context.fonts(), &font, &text[drawn..range.end]);
@@ -793,6 +794,7 @@ mod tests {
     let mut fonts = Fonts::default();
 
     register(&mut fonts, GEIST_MONO, "Geist Mono");
+    fonts.register_pending(pending(0, "B", 400.0, CYRILLIC));
 
     let context = RenderContext::builder()
       .fonts(fonts.snapshot())
@@ -809,6 +811,10 @@ mod tests {
         (Arc::from("😀"), Arc::from("https://example.com/smile.svg")),
         (Arc::from("🙂"), Arc::from("data:image/svg+xml,<svg/>")),
         (Arc::from("👍"), Arc::from("https://example.com/thumb.svg")),
+        (
+          Arc::from("★"),
+          Arc::from("<svg xmlns='http://www.w3.org/2000/svg'><text font-family='B'>Ж</text></svg>"),
+        ),
       ])))
       .build();
     let needs_of = |children| {
@@ -823,6 +829,8 @@ mod tests {
     let split = needs_of(vec![Node::text("x👍"), Node::text("🏽")]);
 
     assert!(split.images.is_empty());
+    // An SVG glyph image's text reaches its own fonts, as an `<img>`'s does.
+    assert_eq!(needs_of(vec![Node::text("★")]).faces, BTreeSet::from([0]));
     assert_eq!(split.missing_characters, ['👍', '🏽']);
 
     assert_eq!(
