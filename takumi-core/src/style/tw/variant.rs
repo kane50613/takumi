@@ -514,12 +514,22 @@ fn pseudo_class(variant: &str) -> Option<String> {
     return Some(fixed.to_owned());
   }
 
-  if let Some(negated) = variant.strip_prefix("not-") {
-    if UNREACHED_STATES.contains(&negated) {
-      return Some(format!(":not(:{negated})"));
-    }
+  let negated = variant.trim_start_matches("not-");
 
-    return Some(format!(":not({})", pseudo_class(negated)?));
+  if negated.len() < variant.len() {
+    let mut depth = (variant.len() - negated.len()) / 4;
+    let innermost = if UNREACHED_STATES.contains(&negated) {
+      depth -= 1;
+      format!(":not(:{negated})")
+    } else {
+      pseudo_class(negated)?
+    };
+
+    return Some(format!(
+      "{}{innermost}{}",
+      ":not(".repeat(depth),
+      ")".repeat(depth)
+    ));
   }
 
   if let Some(compound) = arbitrary_compound(variant) {
@@ -679,6 +689,24 @@ mod tests {
     ] {
       assert_eq!(pseudo_class(variant).as_deref(), expected, "{variant}");
     }
+  }
+
+  #[test]
+  fn a_long_not_chain_nests_without_recursing() {
+    assert_eq!(
+      pseudo_class("not-not-first").as_deref(),
+      Some(":not(:not(:first-child))")
+    );
+    assert_eq!(
+      pseudo_class("not-not-hover").as_deref(),
+      Some(":not(:not(:hover))")
+    );
+
+    let chain = format!("{}first", "not-".repeat(200_000));
+    let selector = pseudo_class(&chain).unwrap_or_default();
+
+    assert!(selector.starts_with(":not(:not("));
+    let _ = condition(&selector);
   }
 
   #[test]
