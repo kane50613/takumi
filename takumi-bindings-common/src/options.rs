@@ -17,7 +17,11 @@ use takumi_raster::{
 };
 use takumi_svg::SvgOptions;
 
-use crate::{FontScope, device_pixel_ratio, input::ImageSource, parse_lang, time_ms};
+use crate::{
+  FontScope, device_pixel_ratio,
+  input::{ImageSource, glyph_images},
+  parse_lang, time_ms,
+};
 
 /// Options for rendering an image or an SVG document.
 #[derive(Deserialize, Default)]
@@ -43,6 +47,8 @@ pub struct RenderOptions {
   pub time_ms: Option<i64>,
   /// The images the render looks up by `src`.
   pub images: Option<Vec<ImageSource>>,
+  /// The image `src` each grapheme cluster draws as, in place of its glyphs.
+  pub glyph_images: Option<HashMap<String, String>>,
   /// CSS to apply before rendering.
   pub css: Option<Vec<CssSource>>,
   /// Deprecated alias of `css`.
@@ -81,6 +87,7 @@ impl RenderOptions {
         .font_families(self.font_families.clone().map(FontFamily::from_names))
         .lang(parse_lang(self.lang.as_deref())?)
         .images(draw.images)
+        .glyph_images(glyph_images(self.glyph_images.as_ref()))
         .cache(draw.cache.clone())
         .stylesheet(draw.stylesheet)
         .fonts(draw.fonts)
@@ -102,6 +109,7 @@ impl RenderOptions {
         .font_families(self.font_families.clone().map(FontFamily::from_names))
         .lang(parse_lang(self.lang.as_deref())?)
         .images(draw.images)
+        .glyph_images(glyph_images(self.glyph_images.as_ref()))
         .cache(draw.cache.clone())
         .stylesheet(draw.stylesheet)
         .fonts(draw.fonts)
@@ -143,6 +151,8 @@ pub struct RenderAnimationOptions<S> {
   pub device_pixel_ratio: Option<f32>,
   /// The images the render looks up by `src`.
   pub images: Option<Vec<ImageSource>>,
+  /// The image `src` each grapheme cluster draws as, in place of its glyphs.
+  pub glyph_images: Option<HashMap<String, String>>,
   /// CSS to apply before rendering.
   pub css: Option<Vec<CssSource>>,
   /// Deprecated alias of `css`.
@@ -175,6 +185,7 @@ impl<S> RenderAnimationOptions<S> {
       .with_color_scheme(self.color_scheme.unwrap_or_default());
     let font_families = self.font_families.clone().map(FontFamily::from_names);
     let lang = parse_lang(self.lang.as_deref())?;
+    let glyph_images = glyph_images(self.glyph_images.as_ref());
 
     Ok(
       scenes
@@ -186,6 +197,7 @@ impl<S> RenderAnimationOptions<S> {
             .font_families(font_families.clone())
             .lang(lang)
             .images(draw.images.clone())
+            .glyph_images(glyph_images.clone())
             .cache(draw.cache.clone())
             .stylesheet(Arc::clone(&draw.stylesheet))
             .fonts(draw.fonts)

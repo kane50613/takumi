@@ -81,7 +81,7 @@ Set `premultiplied` when the bytes already have premultiplied alpha. Takumi then
 
 ## Emoji
 
-`takumi-js` turns emoji into images by default. It splits each emoji out of the text and fetches its SVG from a CDN, using Twemoji unless you pick another set.
+`takumi-js` draws emoji as images by default. For each emoji no loaded font draws, it fetches an SVG from a CDN, using Twemoji unless you pick another set, and draws it over the space the emoji takes in the text. The emoji stays text, so lines wrap and align around it as they do around any other character.
 
 ### Dynamic fetching
 
@@ -99,6 +99,18 @@ Set `emoji` to choose the set. `render`, `renderSvg`, `renderAnimation`, `measur
 
 <sup>1</sup> See [COLR / bitmap fonts](#colr--bitmap-fonts) to load one.
 
+`emoji` also takes a function, which returns the image `src` for an emoji, or `undefined` to leave that emoji to the fonts. Takumi resolves the `src` as it resolves an `<img>`'s, so it can be a URL, a `data:` URI, or SVG markup:
+
+```tsx twoslash title="Draw emoji from your own images"
+import { render } from "takumi-js";
+
+const image = await render(<div tw="text-3xl">Ship it 🚀</div>, {
+  emoji: (emoji) => (emoji === "🚀" ? "https://example.com/rocket.svg" : undefined), // [!code ++]
+});
+```
+
+An image draws one em tall at the font size and keeps its aspect ratio, so a wide image takes more of the line. A sequence joined by `U+200D`, such as 👨‍👩‍👧, draws as one image.
+
 ```tsx twoslash title="Fetch emoji images"
 import { ImageResponse } from "takumi-js/response";
 
@@ -111,16 +123,13 @@ export function GET() {
 
 Emoji detection follows the Unicode presentation rules. A pictograph that defaults to text presentation, such as `‼` or `▶`, stays text and renders with your fonts. Add `U+FE0F` after it to force the emoji image. Add `U+FE0E` after an emoji to keep the text glyph.
 
-A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` does not split emoji out of the text. Call `extractEmojis` from `@takumi-rs/helpers/emoji` on the node tree before its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images.
+A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` draws no emoji as images on its own. Pass `loadGlyphImages: emojiGlyphImages("twemoji")`, with `emojiGlyphImages` from `@takumi-rs/helpers/emoji`, to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images.
 
 ### COLR / bitmap fonts
 
-Takumi draws emoji from color fonts, either COLR fonts such as `Twemoji-COLR` or bitmap fonts such as `Noto Color Emoji`. A COLR file is much smaller than a bitmap font. The glyphs come from the loaded font, so no emoji request goes out.
+Takumi draws emoji from color fonts, either COLR fonts such as `Twemoji-COLR` or bitmap fonts such as `Noto Color Emoji`. A COLR file is much smaller than a bitmap font.
 
-To use a color font, do both of these:
-
-- Register the font through [`fonts`](/docs/fonts#the-fonts-option).
-- Set `emoji: "from-font"`.
+Register the font through [`fonts`](/docs/fonts#the-fonts-option). An emoji the font draws comes from the font, and only an emoji no loaded font draws fetches an image. Set `emoji: "from-font"` to fetch none.
 
 Variation selectors take priority over font order. A code point followed by `U+FE0F` renders as a color emoji, even when a text font comes first in the stack. A code point followed by `U+FE0E` renders as a monochrome glyph, even when a color font comes first. Bare code points follow stack order, as in browsers.
 
@@ -195,7 +204,7 @@ A custom `fetch` must honor the abort signal it receives.
 
 ### Failed fetches
 
-By default, one image that fails to fetch rejects the whole render. Set `throwOnError: false` to leave that image out and draw the rest. An image from an emoji CDN never rejects the render, whatever `throwOnError` says. When one fails to fetch, such as an emoji Twemoji does not draw, the render leaves it out and its space stays empty.
+By default, one image that fails to fetch rejects the whole render. Set `throwOnError: false` to leave that image out and draw the rest. An emoji image never rejects the render, whatever `throwOnError` says. When one fails to fetch, such as an emoji Twemoji does not draw, the emoji falls back to the fonts.
 
 ```tsx twoslash title="Render without the images that failed"
 import { render } from "takumi-js";
@@ -209,7 +218,7 @@ const image = await render(element, {
 });
 ```
 
-Each image left out prints a [warning](/docs/fonts#what-a-render-could-not-draw) through `console.warn` that names its URL and the error. An emoji image that fails to fetch is left out without one.
+Each image left out prints a [warning](/docs/fonts#what-a-render-could-not-draw) through `console.warn` that names its URL and the error. An emoji image that fails to fetch prints none.
 
 ### URLs from user input
 

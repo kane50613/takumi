@@ -17,7 +17,7 @@ use crate::{
   },
   layout::{
     inline::{
-      InlineContentKind,
+      InlineContentKind, image_glyph,
       inline_item::{
         InlineItem, InlineItemType, LayoutObject, inline_box_edges_empty, set_bidi_level,
         set_segment_data, update_index,
@@ -288,6 +288,7 @@ impl<'c> InlineNode<'c> {
   pub(crate) fn segment_text(self, data: &mut InlineNodeData<'c>) {
     self.segment_bidi_runs(data);
     self.segment_script_runs(data);
+    image_glyph::split_image_glyphs(&mut data.items, &data.text_content, &self.block.context);
 
     if let Some(segments) = &mut data.segments {
       segments.compute_item_index(&data.items);
@@ -453,10 +454,19 @@ impl<'c> InlineNode<'c> {
       let mut end_index = index + 1;
       let mut end_offset = start_item.end_offset();
 
-      // A symbol marker paints as a shape, so spaces of its width stand in for its glyphs.
-      if start_item.is_symbol_marker() {
-        let symbol_width = width_of_symbol(start_context).to_float();
+      // A symbol marker paints as a shape and an image glyph as its image, so spaces of their
+      // width stand in for their glyphs.
+      let replaced_width = if start_item.is_symbol_marker() {
+        Some(width_of_symbol(start_context).to_float())
+      } else if start_item.is_image_glyph() {
+        start_context
+          .glyph_image(&text[start_offset..end_offset])
+          .map(|(_, image)| image_glyph::advance(&image, font.description.fallback.computed_size))
+      } else {
+        None
+      };
 
+      if let Some(symbol_width) = replaced_width {
         items[index].shape_result = Some(Rc::new(ShapeResult::create_for_spaces(
           &font,
           direction,
@@ -482,6 +492,7 @@ impl<'c> InlineNode<'c> {
 
             // A zero width non-joiner starts its own item, so breaking there prevents kerning.
             if item.is_symbol_marker()
+              || item.is_image_glyph()
               || should_break_shaping_before_text(item, start_item, &font, &data.fonts)
               || text[item.start_offset()..].starts_with(ZERO_WIDTH_NON_JOINER)
             {

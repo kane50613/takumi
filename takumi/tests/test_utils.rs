@@ -288,6 +288,7 @@ pub fn write_goldens(options: RenderOptions<'_>, fixture_name: &str) -> Result<(
       .fonts(options.fonts())
       .stylesheet(options.stylesheet().clone())
       .images(options.images().clone())
+      .glyph_images(options.glyph_images().clone())
       .build(),
   ) {
     fs::write(generated_path(&format!("{fixture_name}.svg")), svg)

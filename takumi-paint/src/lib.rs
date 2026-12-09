@@ -9,7 +9,7 @@
   clippy::unimplemented
 )]
 
-use std::mem::take;
+use std::{collections::HashMap, mem::take};
 
 use js_sys::Uint8Array;
 
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_wasm_bindgen::{Serializer, from_value, to_value};
 use takumi_bindings_common::{
   FontScope, FontStore, NeedsOutput, append_css,
-  input::{ImageSource, ListedFonts, decode_images, retain_svg},
+  input::{ImageSource, ListedFonts, decode_images, glyph_images, retain_svg},
   registrations::Retention,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
@@ -83,6 +83,8 @@ struct RenderOptions {
   height: Option<u32>,
   device_pixel_ratio: Option<f32>,
   images: Option<Vec<ImageSource>>,
+  /// The image `src` each grapheme cluster draws as, in place of its glyphs.
+  glyph_images: Option<HashMap<String, String>>,
   css: Option<Vec<CssSource>>,
   font_families: Option<Vec<String>>,
   /// The fonts the render lists and the ones that failed.
@@ -153,6 +155,7 @@ impl Painter {
         .fonts(&fonts)
         .node(node)
         .images(images)
+        .glyph_images(glyph_images(options.glyph_images.as_ref()))
         .cache(self.cache.clone())
         .stylesheet(stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?)
         .font_families(options.font_families.map(FontFamily::from_names))

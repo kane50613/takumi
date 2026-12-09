@@ -236,32 +236,7 @@ pub(crate) fn draw_glyph(
 
   match (glyph, phase) {
     (ResolvedGlyph::Bitmap(bitmap), PaintPhase::Fill) => {
-      let Ok(source) = PixmapRef::try_from(&bitmap.image) else {
-        return Ok(());
-      };
-      transform *= bitmap.image_transform();
-
-      let level = mipmap_level(source, transform);
-      let (pixels, logical_to_source) = level
-        .as_ref()
-        .map_or((source, Affine::IDENTITY), |(level, image_to_level)| {
-          (level.as_ref(), *image_to_level)
-        });
-
-      canvas.overlay_sampled_pixmap(
-        pixels,
-        Size {
-          width: source.width(),
-          height: source.height(),
-        },
-        Default::default(),
-        transform,
-        SamplingOptions {
-          logical_to_source,
-          algorithm: Default::default(),
-        },
-        BlendMode::Normal,
-      );
+      draw_bitmap_glyph(canvas, bitmap, transform)
     }
     (ResolvedGlyph::Outline(outline), PaintPhase::Fill) => {
       if let Some(color_layers) = outline.color_layers()
@@ -316,6 +291,40 @@ fn draw_color_outline_image(
 }
 
 /// The alpha coverage `bitmap` leaves on the canvas drawn under `transform`, within `cull`.
+/// Draws `bitmap`'s pixels at its placement under `transform`, from the mipmap level nearest the
+/// size it lands at.
+pub(crate) fn draw_bitmap_glyph(
+  canvas: &mut Canvas,
+  bitmap: &ResolvedBitmapGlyph,
+  transform: Affine,
+) {
+  let Ok(source) = PixmapRef::try_from(&bitmap.image) else {
+    return;
+  };
+  let transform = transform * bitmap.image_transform();
+  let level = mipmap_level(source, transform);
+  let (pixels, logical_to_source) = level
+    .as_ref()
+    .map_or((source, Affine::IDENTITY), |(level, image_to_level)| {
+      (level.as_ref(), *image_to_level)
+    });
+
+  canvas.overlay_sampled_pixmap(
+    pixels,
+    Size {
+      width: source.width(),
+      height: source.height(),
+    },
+    Default::default(),
+    transform,
+    SamplingOptions {
+      logical_to_source,
+      algorithm: Default::default(),
+    },
+    BlendMode::Normal,
+  );
+}
+
 pub(crate) fn bitmap_coverage(
   bitmap: &ResolvedBitmapGlyph,
   transform: Affine,

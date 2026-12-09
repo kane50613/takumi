@@ -52,6 +52,7 @@ export type PrepareExtras = {
   images?: PrepareImagesInput;
   signal?: AbortSignal;
   loadFallbackFonts?: FallbackFontsLoader;
+  loadGlyphImages?: GlyphImagesLoader;
 };
 
 /**
@@ -79,16 +80,25 @@ export function splitExtras<T extends SourceExtras>({
   signal,
   fontFamilies,
   loadFallbackFonts,
+  loadGlyphImages,
   ...layout
 }: T): SplitExtras<T> {
   return {
-    extras: { fonts, images, signal, fontFamilies, loadFallbackFonts },
+    extras: { fonts, images, signal, fontFamilies, loadFallbackFonts, loadGlyphImages },
     layout,
   };
 }
 
 /** Returns fonts for the characters no font of a render draws, which then load as part of its `fonts`. */
 export type FallbackFontsLoader = (characters: string[]) => Awaitable<FontLoader[] | undefined>;
+
+/**
+ * Returns the image `src` to draw each grapheme cluster no font of a render draws as, such as an
+ * emoji's image URL. A cluster left out falls back to the fonts.
+ */
+export type GlyphImagesLoader = (
+  clusters: string[],
+) => Awaitable<Record<string, string> | undefined>;
 
 /**
  * Public `prepare` options for a backend whose binding options are {@link TInternal}.
@@ -116,6 +126,7 @@ type SourceNeeds = {
   fontFiles?: string[];
   loadedFontFiles?: string[];
   missingCharacters?: string[];
+  missingClusters?: string[];
   unresolvedFamilies?: string[];
 };
 
@@ -142,6 +153,8 @@ export type NeedsRequest = {
   fontFamilies?: string[];
   /** The fonts the render lists, and the `@font-face` files and optional fonts that failed, so their rules move on to their next `src`. */
   fontScope: FontScope;
+  /** The image `src` each cluster `loadGlyphImages` mapped draws as. */
+  glyphImages?: Record<string, string>;
 };
 
 /**
@@ -158,12 +171,46 @@ export type SourceReader = (request: NeedsRequest) => Awaitable<SourceNeeds>;
  */
 export function needsArgs<TLayout>(
   layout: TLayout,
-  { images, fonts, fontFamilies, fontScope }: NeedsRequest,
+  { images, fonts, fontFamilies, fontScope, glyphImages }: NeedsRequest,
 ): [
-  TLayout & { images?: ImageSource[]; fontFamilies?: string[]; fontScope: FontScope },
+  TLayout & {
+    images?: ImageSource[];
+    fontFamilies?: string[];
+    fontScope: FontScope;
+    glyphImages?: Record<string, string>;
+  },
   ListedFont[] | undefined,
 ] {
-  return [{ ...layout, images, fontFamilies, fontScope }, fonts];
+  return [
+    { ...layout, ...withGlyphImages(layout, glyphImages), images, fontFamilies, fontScope },
+    fonts,
+  ];
+}
+
+/** Whether `value` maps strings to strings, as `glyphImages` does. */
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.values(value).every((entry) => typeof entry === "string")
+  );
+}
+
+/** `layout`'s own `glyphImages` with `loaded` for the clusters it leaves out, or nothing to change. */
+function withGlyphImages(
+  layout: unknown,
+  loaded: Record<string, string> | undefined,
+): { glyphImages?: Record<string, string> } {
+  if (!loaded) {
+    return {};
+  }
+
+  const own =
+    typeof layout === "object" && layout !== null && "glyphImages" in layout
+      ? layout.glyphImages
+      : undefined;
+
+  return { glyphImages: isStringRecord(own) ? { ...own, ...loaded } : loaded };
 }
 
 type PreparedState<TSource, TLayout> = {
@@ -176,6 +223,8 @@ type PreparedState<TSource, TLayout> = {
   loadedFonts: FontLoader[] | undefined;
   fontFamilies: string[] | undefined;
   images: ImageSource[];
+  /** The image `src` each cluster `loadGlyphImages` mapped draws as. */
+  glyphImages: Record<string, string> | undefined;
   /** The `@font-face` files the source draws with, which a render loads again once the renderer evicted them. */
   fontFiles: string[];
   /** The `@font-face` files and the optional fonts that failed to load, which `fonts` leaves out. */
@@ -332,7 +381,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   needs: SourceReader,
   fetchMissing: boolean,
 ): Promise<PreparedState<TSource, TLayout>> {
-  const { fonts, fontFamilies, images = [], signal, loadFallbackFonts } = extras;
+  const { fonts, fontFamilies, images = [], signal, loadFallbackFonts, loadGlyphImages } = extras;
 
   signal?.throwIfAborted();
 
@@ -365,6 +414,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       sources: provided,
       store: downloadStore(fetchOptions.fetch),
       fetchCache,
+      glyphImages: new Set(Object.values(request.glyphImages ?? {})),
       signal,
     };
 
@@ -382,7 +432,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
   // The images go into the read, so text and `@font-face` files inside a downloaded SVG count.
   const readWithImages = () =>
-    entries.length > 0 ? needs({ ...request, images: entries }) : read();
+    entries.length > 0 || request.glyphImages ? needs({ ...request, images: entries }) : read();
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
 
   const tried = new Set<string>();
@@ -429,6 +479,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
           images: entries,
           fontFamilies: resolved,
           fontScope: fontScope(keys, failedFontFiles),
+          glyphImages: request.glyphImages,
         }),
       implicitFamilies,
     );
@@ -461,8 +512,8 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       const subset = loads ? resolvedFonts?.filter((_, id) => loads.includes(id)) : resolvedFonts;
       const kept = subset && registry.without(subset, failedFontFiles);
 
-      // Without a fetch, a read checks what no font draws only for `loadFallbackFonts`.
-      if (!fetchMissing && !loadFallbackFonts) {
+      // Without a fetch, a read checks what no font draws only for the hooks.
+      if (!fetchMissing && !loadFallbackFonts && !loadGlyphImages) {
         return {
           fonts: kept,
           fontFamilies,
@@ -474,12 +525,41 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
       // A read saw each listed font as loading, which a listed font that failed makes wrong, and
       // saw none of the fonts when none is listed.
-      const coverage =
+      const readCoverage = () =>
+        resolvedFonts ? readLoaded(kept, fontFamilies) : readWithImages();
+      let coverage =
         listed && kept?.length === subset?.length
           ? reached
           : resolvedFonts
-            ? await readLoaded(kept, fontFamilies)
-            : (reached ?? (await readWithImages()));
+            ? await readCoverage()
+            : (reached ?? (await readCoverage()));
+      const clusters = coverage?.missingClusters ?? [];
+      const glyphImages = clusters.length > 0 ? await loadGlyphImages?.(clusters) : undefined;
+
+      signal?.throwIfAborted();
+
+      // The clusters drawn as images need no font, and a read reports the images they fetch.
+      if (glyphImages && Object.keys(glyphImages).length > 0) {
+        const sources = new Set(Object.values(glyphImages));
+
+        request.glyphImages = glyphImages;
+        coverage = await readCoverage();
+
+        const fresh = coverage.images.filter(
+          (src) => sources.has(src) && !entries.some((entry) => entry.src === src),
+        );
+
+        if (fetchMissing && fresh.length > 0) {
+          const fetched = await loadImages(fresh);
+
+          entries.push(
+            ...fetched
+              .filter((image) => fresh.includes(image.src))
+              .map((image) => ({ cache, ...image })),
+          );
+        }
+      }
+
       const characters = coverage?.missingCharacters ?? [];
       const added =
         characters.length > 0 ? ((await loadFallbackFonts?.([...characters])) ?? []) : [];
@@ -544,6 +624,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     fontFamilies: settled.fontFamilies,
     implicitFamilies: settled.implicitFamilies,
     images: entries,
+    glyphImages: request.glyphImages,
     fontFiles: [...tried].filter((url) => !failedFontFiles.includes(url)),
     failedFontFiles,
     fontFetch,
@@ -585,6 +666,7 @@ export function renderPrepared<
         images?: ImageSource[];
         fontFamilies?: string[];
         fontScope: FontScope;
+        glyphImages?: Record<string, string>;
       },
     signal: AbortSignal | undefined,
   ) => Awaitable<TResult>,
@@ -632,6 +714,7 @@ export function renderPrepared<
           {
             ...encoding,
             ...state.layout,
+            ...withGlyphImages(state.layout, state.glyphImages),
             images,
             fontFamilies,
             fontScope: fontScope(listed, [...state.failedFontFiles, ...failed]),

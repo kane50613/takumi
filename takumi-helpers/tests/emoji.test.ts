@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { extractEmojis } from "../src/emoji";
+import { emojiGlyphImages, extractEmojis } from "../src/emoji";
 import { container, image, text } from "../src/helpers";
 
 const emojiImage = (src: string) =>
@@ -211,6 +211,24 @@ describe("emoji", () => {
           ],
         }),
       );
+    });
+  });
+
+  describe("emojiGlyphImages", () => {
+    it("maps each emoji cluster to its provider's image and skips other clusters", () => {
+      const load = emojiGlyphImages("twemoji");
+
+      expect(load(["😀", "中", "👨\u200D👩\u200D👧", "#", "❤\uFE0E"])).toEqual({
+        "😀": "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f600.svg",
+        "👨\u200D👩\u200D👧":
+          "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f468-200d-1f469-200d-1f467.svg",
+      });
+    });
+
+    it("maps an emoji to the src a function returns, leaving out the ones it skips", () => {
+      const load = emojiGlyphImages((emoji) => (emoji === "😀" ? "smile.svg" : undefined));
+
+      expect(load(["😀", "😎"])).toEqual({ "😀": "smile.svg" });
     });
   });
 });

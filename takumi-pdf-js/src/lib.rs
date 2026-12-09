@@ -19,7 +19,7 @@ use std::{collections::HashMap, fmt::Display, iter::once, sync::Arc};
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
   FontStore, NeedsOutput, append_css,
-  input::{ListedFonts, decode_images, retain_svg},
+  input::{ListedFonts, decode_images, glyph_images, retain_svg},
   parse_lang,
   registrations::Retention,
   renderer::RendererOptions,
@@ -108,6 +108,7 @@ struct Layout {
   viewport: Option<Viewport>,
   page: Option<PageOptions>,
   images: HashMap<Arc<str>, ImageSource>,
+  glyph_images: HashMap<Arc<str>, Arc<str>>,
   lang: Option<Lang>,
 }
 
@@ -129,6 +130,7 @@ impl MeasureInputs {
       node,
       stylesheet: self.stylesheet.clone(),
       images: self.layout.images.clone(),
+      glyph_images: self.layout.glyph_images.clone(),
       cache: self.cache.clone(),
       page: self.layout.page,
       font_families: self.font_families.clone(),
@@ -187,6 +189,7 @@ impl PdfRenderer {
       viewport,
       page,
       images,
+      glyph_images: glyph_images(options.glyph_images.as_ref()),
       lang,
     })
   }
@@ -345,6 +348,7 @@ impl PdfRenderer {
       viewport,
       page,
       images,
+      glyph_images,
       lang,
     } = self.layout(&options)?;
     let fonts = self.fonts.for_render(&options.font_scope);
@@ -355,6 +359,7 @@ impl PdfRenderer {
       node,
       stylesheet: stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?,
       images,
+      glyph_images,
       cache: self.cache.clone(),
       page,
       page_ranges: options

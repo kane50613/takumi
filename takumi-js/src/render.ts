@@ -1,6 +1,6 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
-import { extractEmojis, type EmojiType } from "@takumi-rs/helpers/emoji";
+import { emojiGlyphImages, type EmojiImageSource, type EmojiType } from "@takumi-rs/helpers/emoji";
 import {
   isNode,
   type CssInput,
@@ -12,7 +12,6 @@ import {
 import { fromJsx, type FromJsxOptions } from "@takumi-rs/helpers/jsx";
 import { defaultRenderer, type Renderer } from "./backend/renderer";
 import type { ReactNode } from "react";
-import { fromHtml } from "@takumi-rs/helpers/html";
 
 type ImageLoader = napi.ImageLoader | wasm.ImageLoader;
 
@@ -37,10 +36,11 @@ type SharedRenderExtras = {
   jsx?: FromJsxOptions;
   images?: ImagesInput;
   /**
-   * Where emoji images come from. `"from-font"` draws them from the loaded fonts.
+   * Where the images come from for the emoji no loaded font draws: a provider, or a function
+   * returning an emoji's image `src`. `"from-font"` leaves every emoji to the fonts.
    * @default "twemoji"
    */
-  emoji?: EmojiType | "from-font";
+  emoji?: EmojiType | EmojiImageSource | "from-font";
 };
 
 type ManagedRendererOptions = {
@@ -110,16 +110,12 @@ type PipelineOptions = Partial<SharedRenderExtras> &
 
 export type RenderInput = ReactNode | ReactElementLike | Node | string;
 
-async function transformElement(element: RenderInput, options?: PipelineOptions) {
+async function transformElement(element: Exclude<RenderInput, string>, options?: PipelineOptions) {
   if (isNode(element)) {
     return {
       node: element,
       css: [],
     };
-  }
-
-  if (typeof element === "string") {
-    return fromHtml(element);
   }
 
   return fromJsx(element, options?.jsx);
@@ -134,20 +130,23 @@ async function resolveRenderer(options?: PipelineOptions): Promise<Renderer> {
   return defaultRenderer.get(options?.module);
 }
 
-/** Turns an input into what a renderer takes, splitting out its emoji unless the renderer's fonts draw them. */
+/** Turns an input into what a renderer takes. A renderer parses an HTML string itself. */
 async function resolveContent(
   element: RenderInput,
   options?: PipelineOptions,
 ): Promise<{ node: Node | string; css: string[] }> {
-  if (typeof element === "string" && options?.emoji === "from-font") {
+  if (typeof element === "string") {
     return { node: element, css: [] };
   }
 
-  const { node: originalNode, css } = await transformElement(element, options);
-  const emojiType = options?.emoji ?? "twemoji";
-  const node = emojiType !== "from-font" ? extractEmojis(originalNode, emojiType) : originalNode;
+  return transformElement(element, options);
+}
 
-  return { node, css };
+/** The hook drawing the emoji no font draws as `options.emoji` says, or none to leave them to the fonts. */
+function emojiImages(options?: PipelineOptions) {
+  const emoji = options?.emoji ?? "twemoji";
+
+  return emoji === "from-font" ? undefined : emojiGlyphImages(emoji);
 }
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
@@ -232,6 +231,7 @@ async function prepareScene<T extends PipelineOptions>(
     ...layout,
     images: options?.images,
     signal: options?.signal,
+    loadGlyphImages: emojiImages(options),
   });
 
   const { loadFallbackFonts: _, ...output } = layout;
@@ -340,9 +340,10 @@ async function prepareAnimation(
       return { node, durationMs: scene.durationMs, css };
     }),
   );
-  const { css: _, stylesheets: _alias, ...forward } = options;
+  const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
+    loadGlyphImages: emojiImages(options),
     css: mergeCss(
       options,
       scenes.flatMap((scene) => scene.css),

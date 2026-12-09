@@ -1,0 +1,31 @@
+---
+packages:
+  takumi-core: minor
+  takumi-raster: minor
+  takumi-svg: minor
+  takumi-pdf: minor
+  takumi-paint: minor
+  takumi-js: minor
+  "@takumi-rs/core": minor
+  "@takumi-rs/wasm": minor
+  "@takumi-rs/helpers": minor
+---
+
+# Emoji stay text while they draw as images
+
+`takumi-js` now draws an emoji image over the space the emoji takes in the text, instead of replacing the emoji with an `<img>` node. Lines wrap and align around the emoji as they do around any other character. Selectors such as `:first-child` and `:empty` match the tree you wrote, and a sequence joined by `U+200D`, such as 👨‍👩‍👧, draws as one image.
+
+Other changes to emoji:
+
+- An emoji that a loaded font draws now comes from that font. Only an emoji no font draws fetches an image, so `emoji: "from-font"` is needed only to fetch none.
+- `emoji` also takes a function that returns an emoji's image `src`, or `undefined` to leave the emoji to the fonts.
+- An emoji whose image fails to fetch now falls back to the fonts instead of leaving an empty space.
+- An HTML string goes to the renderer as written, whatever `emoji` says.
+
+The renderers take this as an option of their own:
+
+- `glyphImages` maps a grapheme cluster to the image `src` drawn in its place. The `src` resolves as an `<img>`'s does, so it can be a URL, a `data:` URI, or SVG markup. The image draws one em tall and keeps its aspect ratio, and shadows and `background-clip: text` take its alpha as they take a color glyph's.
+- `needs` reports `missingClusters`, the grapheme clusters that hold a character no font draws. It also reports the URLs of the glyph images the text uses with the other images.
+- `prepare` takes `loadGlyphImages`, a hook that maps `missingClusters` to image `src`s. `emojiGlyphImages` from `@takumi-rs/helpers/emoji` builds one from an emoji set or a function.
+
+`extractEmojis` is deprecated. Use `emojiGlyphImages` instead.

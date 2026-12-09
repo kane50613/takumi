@@ -1107,6 +1107,13 @@ pub(crate) enum ImageKey {
   },
   /// A bitmap inside an SVG image, by a digest of its bytes or pixels.
   SvgBitmap(u64),
+  /// The image a render draws a grapheme `cluster` as, with the host `color` and the viewport
+  /// bits an SVG image takes.
+  Glyph {
+    cluster: Arc<str>,
+    current_color: Option<[u8; 4]>,
+    viewport: Option<[u32; 2]>,
+  },
   /// A bitmap glyph of face `index` in the font `font` at a size.
   BitmapGlyph {
     font: u64,

@@ -88,9 +88,10 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
       typeDescriptionLink: "/docs/images",
     },
     emoji: {
-      type: '"twemoji" | "blobmoji" | "noto" | "openmoji" | "fluent" | "fluentFlat" | "from-font"',
+      type: '"twemoji" | "blobmoji" | "noto" | "openmoji" | "fluent" | "fluentFlat" | "from-font" | ((emoji: string) => string | undefined)',
       default: '"twemoji"',
-      description: "Where emoji glyphs come from. `from-font` draws them with the loaded fonts.",
+      description:
+        "Where the images come from for the emoji no loaded font draws. `from-font` leaves every emoji to the fonts.",
       typeDescriptionLink: "/docs/images#emoji",
     },
     timeMs: {

@@ -37,6 +37,7 @@ pub(crate) struct TreeInputs<'g> {
   pub(crate) fonts: &'g Fonts,
   pub(crate) stylesheet: Arc<StyleSheet>,
   pub(crate) images: Rc<HashMap<Arc<str>, ImageSource>>,
+  pub(crate) glyph_images: Rc<HashMap<Arc<str>, Arc<str>>>,
   pub(crate) cache: Cache,
   pub(crate) font_families: Option<FontFamily>,
   pub(crate) lang: Option<Lang>,
@@ -52,6 +53,7 @@ impl TreeInputs<'_> {
       )
       .sizing(SizingContext::builder().viewport(viewport).build())
       .images(self.images.clone())
+      .glyph_images(self.glyph_images.clone())
       .cache(self.cache.clone())
       .stylesheet(self.stylesheet.clone())
       .style(Box::new(ComputedStyle::root(

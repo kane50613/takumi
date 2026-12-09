@@ -22,7 +22,7 @@ use crate::{
     font_fallback_map::FontFallbackMap,
   },
   geometry::{ComputedLayout, Point},
-  layout::inline::InlineLayoutCache,
+  layout::{inline::InlineLayoutCache, node::resolve_image},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
     AbsoluteColor, Affine, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext,
@@ -34,6 +34,7 @@ use crate::{
 struct RenderShared {
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
+  glyph_images: Rc<HashMap<Arc<str>, Arc<str>>>,
   cache: Cache,
   stylesheet: Arc<StyleSheet>,
   font_families: ExpandedFamilies,
@@ -70,6 +71,9 @@ pub struct RenderContextInit {
   collapsed_borders: bool,
   #[builder(default)]
   images: Rc<HashMap<Arc<str>, ImageSource>>,
+  /// The image `src` each grapheme cluster draws as, resolved as an `<img>`'s `src` is.
+  #[builder(default)]
+  glyph_images: Rc<HashMap<Arc<str>, Arc<str>>>,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(default = Cache::shared())]
   cache: Cache,
@@ -90,6 +94,7 @@ impl From<RenderContextInit> for RenderContext {
         #[cfg(not(feature = "font-face"))]
         fonts: init.fonts,
         images: init.images,
+        glyph_images: init.glyph_images,
         cache: init.cache,
         stylesheet: init.stylesheet,
         font_families: ExpandedFamilies::default(),
@@ -168,7 +173,7 @@ pub struct RenderContext {
 
 /// A [`RenderContextBuilder`] with nothing set yet.
 type UnsetRenderContextBuilder =
-  RenderContextBuilder<((), (), (), (), (), (), (), (), (), (), (), ())>;
+  RenderContextBuilder<((), (), (), (), (), (), (), (), (), (), (), (), ())>;
 
 impl RenderContext {
   /// Starts a root context; `fonts` and `sizing` are required.
@@ -243,6 +248,24 @@ impl RenderContext {
   /// The resources fetched externally.
   pub(crate) fn images(&self) -> &HashMap<Arc<str>, ImageSource> {
     &self.shared.images
+  }
+
+  /// The image drawn in place of the grapheme cluster `cluster`, when the render maps it to a `src`
+  /// that resolves.
+  pub(crate) fn glyph_image(&self, cluster: &str) -> Option<(&Arc<str>, ImageSource)> {
+    let (cluster, src) = self.shared.glyph_images.get_key_value(cluster)?;
+
+    Some((cluster, resolve_image(src, self).ok()?))
+  }
+
+  /// The image `src` the render draws `cluster` as, unresolved.
+  pub(crate) fn glyph_image_src(&self, cluster: &str) -> Option<&Arc<str>> {
+    self.shared.glyph_images.get(cluster)
+  }
+
+  /// Whether the render draws any grapheme cluster as an image.
+  pub(crate) fn has_glyph_images(&self) -> bool {
+    !self.shared.glyph_images.is_empty()
   }
 
   /// What the render keeps for the renders after it.

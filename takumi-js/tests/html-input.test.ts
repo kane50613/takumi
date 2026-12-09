@@ -4,24 +4,18 @@ import { render, renderAnimation } from "../src";
 
 const raw = { width: 10, height: 10, format: "raw" } as const;
 
-test("hands HTML to the renderer as written when emoji come from the fonts", async () => {
-  const renderer = new Renderer();
-  const call = spyOn(renderer, "prepare");
-  const html = "<div>a</div>";
+test.each(["twemoji", "from-font"] as const)(
+  "hands HTML to the renderer as written with %s emoji",
+  async (emoji) => {
+    const renderer = new Renderer();
+    const call = spyOn(renderer, "prepare");
+    const html = "<div>a</div>";
 
-  await render(html, { ...raw, renderer, emoji: "from-font" });
+    await render(html, { ...raw, renderer, emoji });
 
-  expect(call.mock.calls[0]?.[0]).toBe(html);
-});
-
-test("parses HTML into a node tree to split its emoji from a CDN", async () => {
-  const renderer = new Renderer();
-  const call = spyOn(renderer, "prepare");
-
-  await render("<div>a</div>", { ...raw, renderer });
-
-  expect(typeof call.mock.calls[0]?.[0]).toBe("object");
-});
+    expect(call.mock.calls[0]?.[0]).toBe(html);
+  },
+);
 
 test("fetches the emoji and stylesheet images HTML draws", async () => {
   const fetch = mock(async (_url: string | URL | Request) => new Response(null, { status: 404 }));
@@ -37,36 +31,23 @@ test("fetches the emoji and stylesheet images HTML draws", async () => {
   ]);
 });
 
-test("hands an HTML scene to the renderer as written when emoji come from the fonts", async () => {
-  const renderer = new Renderer();
-  const call = spyOn(renderer, "prepareAnimation");
-  const html = "<style>p { color: red }</style><p>a</p>";
+test.each(["twemoji", "from-font"] as const)(
+  "hands an HTML scene to the renderer as written with %s emoji",
+  async (emoji) => {
+    const renderer = new Renderer();
+    const call = spyOn(renderer, "prepareAnimation");
+    const html = "<style>p { color: red }</style><p>a</p>";
 
-  await renderAnimation({
-    renderer,
-    width: 10,
-    height: 10,
-    fps: 1,
-    format: "gif",
-    emoji: "from-font",
-    scenes: [{ node: html, durationMs: 1000 }],
-  });
+    await renderAnimation({
+      renderer,
+      width: 10,
+      height: 10,
+      fps: 1,
+      format: "gif",
+      emoji,
+      scenes: [{ node: html, durationMs: 1000 }],
+    });
 
-  expect(call.mock.calls[0]?.[0].scenes[0]?.node).toBe(html);
-});
-
-test("parses an HTML scene into a node tree to split its emoji from a CDN", async () => {
-  const renderer = new Renderer();
-  const call = spyOn(renderer, "prepareAnimation");
-
-  await renderAnimation({
-    renderer,
-    width: 10,
-    height: 10,
-    fps: 1,
-    format: "gif",
-    scenes: [{ node: "<p>a</p>", durationMs: 1000 }],
-  });
-
-  expect(typeof call.mock.calls[0]?.[0].scenes[0]?.node).toBe("object");
-});
+    expect(call.mock.calls[0]?.[0].scenes[0]?.node).toBe(html);
+  },
+);

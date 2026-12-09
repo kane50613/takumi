@@ -78,6 +78,8 @@ export type PaintOptions = {
   devicePixelRatio?: number;
   /** Pre-fetched images keyed by URL. */
   images?: ImageInput[];
+  /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
+  glyphImages?: Record<string, string>;
   /** CSS to apply before layout. */
   css?: CssInput[];
   /** Per-render font stack: ordered family names used as the fallback chain. */
@@ -427,6 +429,8 @@ export type RenderNeeds = {
   fonts: number[];
   /** The characters no font in their fallback chain draws, each once in document order. */
   missingCharacters: string[];
+  /** The grapheme clusters holding a missing character, each once in document order, which `glyphImages` can draw as images. */
+  missingClusters: string[];
   /** The families `font-family` or `fontFamilies` names that no font provides, each once. */
   unresolvedFamilies: string[];
   /** The declarations and at-rules the style parser dropped, each once. */

@@ -42,10 +42,47 @@ test("draws the emoji in JSX as an image from the CDN", async () => {
   expect(center(image)).toEqual([255, 0, 0, 255]);
 });
 
-test("renders without an emoji whose image fails to fetch", async () => {
+test("leaves an emoji whose image fails to fetch to the fonts", async () => {
   const fetch = mock(async (_url: string | URL | Request) => new Response(null, { status: 404 }));
   const image = await render(<div style={{ fontSize: 20 }}>😀</div>, { ...raw, images: { fetch } });
 
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([twemoji]);
-  expect(center(image)).toEqual([0, 0, 0, 0]);
+  expect(center(image)).not.toEqual([255, 0, 0, 255]);
+});
+
+test("draws an emoji as the image a function returns", async () => {
+  const fetch = stubFetch();
+  const image = await render(<div style={{ fontSize: 20 }}>😀</div>, {
+    ...raw,
+    images: { fetch },
+    emoji: (emoji) => (emoji === "😀" ? "https://example.com/smile.svg" : undefined),
+  });
+
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://example.com/smile.svg"]);
+  expect(center(image)).toEqual([255, 0, 0, 255]);
+});
+
+test("draws a ZWJ sequence as one image, keeping it text", async () => {
+  const fetch = stubFetch();
+
+  await render(<div style={{ fontSize: 20 }}>👨‍👩‍👧</div>, { ...raw, images: { fetch } });
+
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+    "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f468-200d-1f469-200d-1f467.svg",
+  ]);
+});
+
+test("leaves an emoji a loaded font draws to the font", async () => {
+  const fetch = stubFetch();
+  const twemojiFont = await Bun.file(
+    "../assets/fonts/twemoji/TwemojiMozilla-colr.woff2",
+  ).arrayBuffer();
+
+  await render(<div style={{ fontSize: 20 }}>😀</div>, {
+    ...raw,
+    images: { fetch },
+    fonts: [{ name: "Twemoji Mozilla", data: twemojiFont }],
+  });
+
+  expect(fetch).not.toHaveBeenCalled();
 });

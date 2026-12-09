@@ -333,6 +333,15 @@ impl RegisteredFont {
   }
 }
 
+/// The `glyphImages` option keyed and valued as a render takes it.
+pub fn glyph_images(glyph_images: Option<&HashMap<String, String>>) -> HashMap<Arc<str>, Arc<str>> {
+  glyph_images
+    .into_iter()
+    .flatten()
+    .map(|(cluster, src)| (Arc::from(cluster.as_str()), Arc::from(src.as_str())))
+    .collect()
+}
+
 /// Decodes the per-render image inputs into a `src`-keyed map through `cache`.
 pub fn decode_images(
   cache: &Cache,

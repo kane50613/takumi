@@ -11,7 +11,10 @@ use std::{io, rc::Rc, sync::Arc};
 use takumi_core::{
   context::RenderContext,
   geometry::Size,
-  layout::node::{ImageData, ImageSourceInput, resolve_image},
+  layout::{
+    inline::ImageGlyph,
+    node::{ImageData, ImageSourceInput, resolve_image},
+  },
   painter::{BoxFrame, BoxPainter, PaintDevice},
   resources::image::{ImageSource, SvgOp, SvgPicture, SvgSource, sniff_mime, to_data_url},
   style::{Affine, FillRule, ImageScalingAlgorithm},
@@ -128,6 +131,35 @@ impl Drawing {
     vector.or_else(|| Self::raster_of(url, &source, context, image_size, doc))
   }
 
+  /// What `glyph`'s image draws over `size`, the em box its cluster takes.
+  pub(crate) fn of_glyph(
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    doc: &mut SvgDocument,
+  ) -> Option<Self> {
+    let (image, host) = (glyph.image(), glyph.host());
+
+    if !image.is_drawable_at(size.width.round() as u32, size.height.round() as u32) {
+      return None;
+    }
+
+    let vector = match image {
+      ImageSource::Svg(svg) => vector_ops(svg, host, size),
+      _ => None,
+    };
+
+    vector.or_else(|| {
+      let svg = matches!(image, ImageSource::Svg(_));
+      let key = ImageKey::Glyph {
+        cluster: Arc::clone(glyph.cluster()),
+        current_color: svg.then_some(host.current_color.to_rgba8().0),
+        viewport: svg.then(|| [size.width.to_bits(), size.height.to_bits()]),
+      };
+
+      Self::encoded(key, image, host, size, doc)
+    })
+  }
+
   /// `source`, resolved from `src` and drawn at `viewport`, as a `data:` URL encoded once per
   /// document.
   fn raster_of(
@@ -144,6 +176,19 @@ impl Drawing {
         .then_some(context.current_color.to_rgba8().0),
       viewport: svg.then(|| [viewport.width.to_bits(), viewport.height.to_bits()]),
     };
+
+    Self::encoded(key, source, context, viewport, doc)
+  }
+
+  /// `source` drawn at `viewport` as a `data:` URL, encoded once per document under `key`.
+  fn encoded(
+    key: ImageKey,
+    source: &ImageSource,
+    context: &RenderContext,
+    viewport: Size<f32>,
+    doc: &mut SvgDocument,
+  ) -> Option<Self> {
+    let svg = matches!(source, ImageSource::Svg(_));
     let href = doc.image_href(&key, || loaded_data_url(source, context, viewport))?;
     // An SVG is defined at the size it is drawn, which its media queries and the color probe read.
     let size = if svg {

@@ -40,6 +40,9 @@ pub struct PaintTreeOptions<'g> {
   /// Pre-decoded images keyed by `src`.
   #[builder(default)]
   pub(crate) images: HashMap<Arc<str>, DecodedImage>,
+  /// The image `src` each grapheme cluster draws as, resolved as an `<img>`'s `src` is.
+  #[builder(default)]
+  pub(crate) glyph_images: HashMap<Arc<str>, Arc<str>>,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(default = Cache::shared())]
   pub(crate) cache: Cache,
@@ -88,6 +91,7 @@ impl PaintTreeOptions<'_> {
       )
       .sizing(SizingContext::builder().viewport(self.viewport).build())
       .images(Rc::new(self.images))
+      .glyph_images(Rc::new(self.glyph_images))
       .cache(self.cache)
       .stylesheet(self.stylesheet)
       .time_ms(self.time_ms)

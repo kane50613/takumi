@@ -54,6 +54,22 @@ pub struct ResolvedBitmapGlyph {
 }
 
 impl ResolvedBitmapGlyph {
+  /// `image` stretched over a `width` by `height` box at the glyph's origin, its pixel box
+  /// rounded out.
+  pub fn stretched(image: ImageBuffer, width: f32, height: f32) -> Self {
+    Self {
+      scale_x: width / image.width() as f32,
+      scale_y: height / image.height() as f32,
+      placement: Placement {
+        left: 0,
+        top: 0,
+        width: width.ceil() as u32,
+        height: height.ceil() as u32,
+      },
+      image,
+    }
+  }
+
   /// Where the bitmap's pixels sit in the glyph's space: at its placement, scaled from source
   /// pixels.
   pub fn image_transform(&self) -> Affine {

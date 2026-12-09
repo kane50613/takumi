@@ -10,6 +10,8 @@ use takumi_core::resources::image::SvgPicture;
 #[cfg(all(feature = "images", feature = "svg"))]
 use takumi_core::resources::image::{ImageSource, SvgSource};
 #[cfg(feature = "images")]
+use takumi_core::resources::{image::RenderedImage, image_buffer::ImageBuffer};
+#[cfg(feature = "images")]
 use takumi_core::{
   blur::blur_rgba,
   context::RenderContext,
@@ -23,7 +25,7 @@ use takumi_core::{
   layout::{
     background_image_geometry::{BoxBackgroundPaintContext, FillLayers, ImageTiling},
     border::BorderProperties,
-    inline::{InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
+    inline::{ImageGlyph, InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
     inline_box::resolve_inline_box,
     tree::{NodeOrigin, RenderNode},
   },
@@ -1029,6 +1031,24 @@ impl Emitter<'_> {
     }
     if clip_path.is_some() {
       surface.pop();
+    }
+  }
+
+  #[cfg(feature = "images")]
+  /// Draws `glyph`'s image stretched over `size` at the origin, an SVG as vector ops laid out at
+  /// `size` as an `<img>` lays out at its container size.
+  fn draw_image_glyph(&self, glyph: &ImageGlyph, size: Size<f32>, surface: &mut Surface) {
+    let (image, host) = (glyph.image(), glyph.host());
+
+    #[cfg(feature = "svg")]
+    if let ImageSource::Svg(svg) = image {
+      return self.draw_svg(svg, host, Point::ZERO, size, size, surface);
+    }
+
+    let image = rasterized_image(image, host, self.color_filter.as_deref());
+
+    if let Some(image) = self.drawable(glyph.cluster(), image) {
+      surface.draw_image(image, size);
     }
   }
 
@@ -2210,6 +2230,30 @@ struct TextDevice<'e, 'x, 's, 'a> {
 }
 
 impl TextDevice<'_, '_, '_, '_> {
+  /// Paints `fill` through the alpha of `glyph`'s image stretched over `size` at `transform`.
+  #[cfg(feature = "images")]
+  fn through_image_glyph(
+    &mut self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    transform: Affine,
+    fill: impl FnOnce(&mut SurfaceDevice<'_, '_>),
+  ) {
+    let emitter = self.emitter;
+    let mask = draw_stream(self.device.surface, |content| {
+      content.push_transform(&transform);
+      emitter.draw_image_glyph(glyph, size, content);
+      content.pop();
+    });
+
+    self
+      .device
+      .surface
+      .push_mask(Mask::new(mask, MaskType::Alpha));
+    fill(&mut self.device);
+    self.device.surface.pop();
+  }
+
   /// Runs `draw` once, or once per shadow [`Band`] while a blurred shadow is open.
   fn in_shadow_bands(
     &mut self,
@@ -2409,6 +2453,59 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
   fn end_shadow(&mut self) {
     self.shadow = None;
   }
+
+  /// A shadow and a `background-clip: text` mask take the image's alpha, as Blink's
+  /// `DropShadowPaintFilter` and text clip take a bitmap glyph's.
+  #[cfg(feature = "images")]
+  fn draw_image_glyph(
+    &mut self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    fill: GlyphFill,
+    transform: Affine,
+  ) {
+    let transform = self.shadow_moved(transform);
+    let rect = FillShape::Rect(size);
+
+    match (self.shadow, &self.through, fill) {
+      (Some(shadow), ..) if shadow.blur_radius > 0.0 => {
+        let Some(bitmap) = image_glyph_bitmap(glyph, size) else {
+          return;
+        };
+        let surface = &mut *self.device.surface;
+
+        surface.push_transform(&transform);
+        draw_blurred_silhouettes(
+          &[(&bitmap, Point::ZERO)],
+          shadow.blur_radius,
+          self.emitter.filtered(shadow.color),
+          surface,
+        );
+        surface.pop();
+      }
+      (Some(shadow), ..) => self.through_image_glyph(glyph, size, transform, |device| {
+        device.fill_shape(&rect, shadow.color, transform);
+      }),
+      (None, Some(fills), GlyphFill::Mask) => {
+        let fills = Rc::clone(fills);
+
+        self.through_image_glyph(glyph, size, transform, |device| {
+          device.fill_shape_with(&rect, &fills, transform);
+        });
+      }
+      (None, ..) => {
+        let surface = &mut *self.device.surface;
+
+        surface.push_transform(&transform);
+        self.emitter.draw_image_glyph(glyph, size, surface);
+        surface.pop();
+      }
+    }
+  }
+
+  /// Approximate: without the `images` feature an image glyph draws nothing.
+  #[cfg(not(feature = "images"))]
+  fn draw_image_glyph(&mut self, _: &ImageGlyph, _: Size<f32>, _: GlyphFill, _: Affine) {}
 
   fn draw_glyph_run(
     &mut self,
@@ -2664,6 +2761,34 @@ fn draw_silhouettes(
       surface,
     );
   }
+}
+
+/// `glyph`'s image decoded at the pixel size of `size`, for a blurred shadow to take its alpha.
+#[cfg(feature = "images")]
+fn image_glyph_bitmap(glyph: &ImageGlyph, size: Size<f32>) -> Option<ResolvedBitmapGlyph> {
+  let (image, host) = (glyph.image(), glyph.host());
+  let (width, height) = (size.width.ceil() as u32, size.height.ceil() as u32);
+
+  if !image.is_drawable_at(width, height) {
+    return None;
+  }
+
+  let rendered = image
+    .render_for_layout(
+      width,
+      height,
+      host.style.misc_inherited_data.image_rendering,
+      host.time_ms(),
+      host,
+    )
+    .ok()?;
+  let (RenderedImage::Rasterized(source) | RenderedImage::Sampled { source, .. }) = rendered;
+
+  Some(ResolvedBitmapGlyph::stretched(
+    ImageBuffer::clone(&source),
+    size.width,
+    size.height,
+  ))
 }
 
 /// Draws each bitmap glyph's alpha blurred as Blink's `DropShadowPaintFilter` blurs it.

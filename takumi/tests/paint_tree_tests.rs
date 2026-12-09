@@ -1,6 +1,7 @@
 use std::{
   f32::consts::TAU,
   fs::{create_dir_all, write},
+  sync::Arc,
 };
 
 use takumi::prelude::*;
@@ -887,4 +888,39 @@ fn a_conic_gradient_from_a_huge_angle_spans_a_full_turn() {
 
   assert_eq!(spans.len(), 1);
   assert!((spans[0] - TAU).abs() < 1e-4, "{spans:?}");
+}
+
+/// An image glyph records as the image drawable an `<img>` with its `src` records, sized one em
+/// tall at the text's font size.
+#[test]
+fn image_glyph_records_its_src_as_an_image() {
+  let document = paint_tree(
+    PaintTreeOptions::builder()
+      .viewport(Viewport::new((600, 400)))
+      .node(Node::container([Node::text("a😀b")]).with_class_name("card"))
+      .fonts(&CONTEXT)
+      .images(TEST_IMAGES.clone())
+      .glyph_images(
+        [(Arc::from("😀"), Arc::from("assets/images/yeecord.png"))]
+          .into_iter()
+          .collect(),
+      )
+      .stylesheet(StyleSheet::parse_loosy(CSS).into())
+      .build(),
+  )
+  .unwrap()
+  .document;
+  let images: Vec<_> = document
+    .nodes
+    .iter()
+    .flat_map(|node| &node.drawables)
+    .filter_map(|drawable| match drawable {
+      Drawable::Image {
+        image, rect, role, ..
+      } => Some((image.src.as_str(), rect.height, *role)),
+      _ => None,
+    })
+    .collect();
+
+  assert_eq!(images, [("assets/images/yeecord.png", 26.0, Role::Text)]);
 }

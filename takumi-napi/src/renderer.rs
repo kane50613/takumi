@@ -94,6 +94,9 @@ pub struct RenderNeeds {
   pub loaded_font_files: Vec<String>,
   /// The characters no font in their fallback chain draws, each once in document order.
   pub missing_characters: Vec<String>,
+  /// The grapheme clusters holding a missing character, each once in document order, which
+  /// `glyphImages` can draw as images.
+  pub missing_clusters: Vec<String>,
   /// The families `font-family` or `fontFamilies` names that no font provides, each once.
   pub unresolved_families: Vec<String>,
   /// The declarations and at-rules the style parser dropped, each once.
@@ -145,6 +148,7 @@ impl RenderNeeds {
         .into_iter()
         .map(String::from)
         .collect(),
+      missing_clusters: needs.missing_clusters,
       unresolved_families: needs.unresolved_families,
       ignored_declarations: needs
         .ignored_declarations

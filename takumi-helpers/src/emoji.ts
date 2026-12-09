@@ -122,6 +122,34 @@ function splitTextToNodes(node: TextNode, emojiType: EmojiType): Node[] {
   return nodes;
 }
 
+/** The image `src` of an emoji, or `undefined` to leave it to the fonts. */
+export type EmojiImageSource = (emoji: string) => string | undefined;
+
+/**
+ * A `loadGlyphImages` hook drawing each emoji among the clusters no font draws as the image
+ * `source` gives: a provider's, or the `src` a function returns.
+ */
+export function emojiGlyphImages(
+  source: EmojiType | EmojiImageSource,
+): (clusters: string[]) => Record<string, string> {
+  const src: EmojiImageSource =
+    typeof source === "function" ? source : (emoji) => getEmojiUrl(emoji, source);
+
+  return (clusters) =>
+    Object.fromEntries(
+      clusters.filter(isEmojiSegment).flatMap((emoji) => {
+        const url = src(emoji);
+
+        return url === undefined ? [] : [[emoji, url]];
+      }),
+    );
+}
+
+/**
+ * @deprecated A render draws emoji in place of their glyphs with {@link emojiGlyphImages}, which
+ * keeps them text for line breaking and the tree for selectors.
+ */
+// TODO(v3): remove, with the inline `<img>` emoji it builds.
 export function extractEmojis(node: Node, emojiType: EmojiType): Node {
   if (node.type === "text") {
     const hasEmoji =
