@@ -2397,7 +2397,7 @@ impl RenderNode {
 
   /// Builds a render tree from a node under the given parent context.
   pub fn from_node(parent_context: &RenderContext, node: Node) -> Self {
-    Self::build(parent_context, node, false)
+    Self::build(parent_context, node, MatchRoot::Element)
   }
 
   /// Builds a render tree from `initial_containing_block`, a box that stands in for the initial
@@ -2406,12 +2406,15 @@ impl RenderNode {
     parent_context: &RenderContext,
     initial_containing_block: Node,
   ) -> Self {
-    Self::build(parent_context, initial_containing_block, true)
+    Self::build(
+      parent_context,
+      initial_containing_block,
+      MatchRoot::InitialContainingBlock,
+    )
   }
 
-  fn build(parent_context: &RenderContext, node: Node, blockifies_children: bool) -> Self {
-    let mut tree =
-      Self::build_in_containers(parent_context, node.clone(), blockifies_children, None);
+  fn build(parent_context: &RenderContext, node: Node, root: MatchRoot) -> Self {
+    let mut tree = Self::build_in_containers(parent_context, node.clone(), root, None);
 
     if !parent_context.stylesheet().has_container_queries()
       && !node.has_tw_container_queries(parent_context.cache().tailwind())
@@ -2431,12 +2434,7 @@ impl RenderNode {
 
     loop {
       if pass > 0 {
-        tree = Self::build_in_containers(
-          parent_context,
-          node.clone(),
-          blockifies_children,
-          containers.as_ref(),
-        );
+        tree = Self::build_in_containers(parent_context, node.clone(), root, containers.as_ref());
       }
       let sizes = tree.query_containers();
 
@@ -2453,9 +2451,11 @@ impl RenderNode {
   fn build_in_containers(
     parent_context: &RenderContext,
     node: Node,
-    blockifies_children: bool,
+    root: MatchRoot,
     containers: Option<&QueryContainers>,
   ) -> Self {
+    // The initial containing block's children are the root elements, which CSS Display 3 blockifies.
+    let blockifies_children = root == MatchRoot::InitialContainingBlock;
     let matched_styles = match_stylesheets_in_containers(
       &node,
       &[parent_context.stylesheet()],
@@ -2463,11 +2463,7 @@ impl RenderNode {
       parent_context.cache().tailwind(),
       containers,
       parent_context.style.inherited_language(),
-      if blockifies_children {
-        MatchRoot::InitialContainingBlock
-      } else {
-        MatchRoot::Element
-      },
+      root,
     );
     let mut list_item_counts = ListItemCounts::default();
 
