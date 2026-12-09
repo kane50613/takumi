@@ -8053,3 +8053,33 @@ fn image_glyphs() {
       .build()
   });
 }
+
+/// Hostile paged backgrounds: a box breaking over forty pages, a zero-height box whose children
+/// break, and backgrounds of a huge and a one-pixel tile, each render without panicking and in a
+/// bounded document.
+#[test]
+fn hostile_paged_backgrounds_render_bounded() {
+  let cases = [
+    r#"<div style="height: 12000px; background: linear-gradient(red, blue)"></div>"#,
+    r#"<div style="height: 0; background: linear-gradient(red, blue)"><div style="height: 900px"></div><div style="break-before: page; height: 900px"></div></div>"#,
+    r#"<div style="height: 3000px; background: linear-gradient(red, blue); background-size: 100000000px 100000000px"></div>"#,
+    r#"<div style="height: 3000px; background: radial-gradient(red, blue); background-size: 1px 1px"></div>"#,
+    r#"<div style="height: 3000px; border-radius: 40px; overflow: hidden; background: linear-gradient(red, blue); background-attachment: local; background-position: 99999999px -99999999px"></div>"#,
+  ];
+
+  for source in cases {
+    let pdf = render_pinned(
+      PdfOptions::builder()
+        .node(from_html(source, FromHtmlOptions::default()).expect("parses"))
+        .page(PageOptions {
+          width: 400.0,
+          height: 300.0,
+          margin: PageMargins::uniform(0.0),
+        })
+        .fonts(&fonts())
+        .build(),
+    );
+
+    assert!(pdf.len() < 8 << 20, "{} bytes for {source}", pdf.len());
+  }
+}
