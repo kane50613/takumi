@@ -1293,8 +1293,12 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
       .tw_rules(tailwind)
       .filter(|rule| !matches!(rule.selector, TwSelector::Nested { owned: false, .. }))
       .map(|rule| (rule, None));
-    let reaching_rules = reaching_tw_rules
-      .iter()
+    // A selector's `*` takes any node it is handed, so a text node is never handed one.
+    let reaching_rules = text_of(arena.nodes[i].node)
+      .is_none()
+      .then_some(reaching_tw_rules.iter())
+      .into_iter()
+      .flatten()
       .map(|reaching| (reaching.rule, Some(&*reaching.ancestor_hashes)));
 
     for (rule, ancestor_hashes) in owned_rules.chain(reaching_rules) {

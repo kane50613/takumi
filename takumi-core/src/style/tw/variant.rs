@@ -493,27 +493,47 @@ impl Variants {
     }
 
     // Each `&`, written or implied, copies the selector so far, so the copies multiply across
-    // nesting variants and matching walks every one. Past these, the class is dropped.
+    // nesting variants and matching walks every one. Past these, the class is dropped before any
+    // copy is made.
     const MAX_NESTING: usize = 16;
+    const MAX_NESTING_LEN: usize = 256;
     const MAX_SELECTOR_LEN: usize = 4096;
+    // What `:is()` adds around a copy.
+    const COPY_OVERHEAD: usize = 6;
 
-    if self.nesting.len() > MAX_NESTING {
+    if self.nesting.len() > MAX_NESTING
+      || self
+        .nesting
+        .iter()
+        .any(|nesting| nesting.len() > MAX_NESTING_LEN)
+    {
       return None;
     }
 
-    let mut list = parse_selector(&PseudoClass::utility_selector(id), ParseRelative::No)?;
+    let utility = PseudoClass::utility_selector(id);
+    let stand_in = parse_selector(&utility, ParseRelative::No)?;
+    let mut list = stand_in.clone();
+    let mut len = utility.len();
     let mut owned = true;
 
     // Each variant wraps the rule built so far, as Tailwind's `applyVariant` does.
     for nesting in &self.nesting {
       let variant = parse_selector(nesting, ParseRelative::ForNesting)?;
+      // The copies the variant makes, counted around the bare utility.
+      let copies = variant
+        .replace_parent_selector(&stand_in)
+        .to_css_string()
+        .matches(utility.as_str())
+        .count();
+
+      len = copies * (len + COPY_OVERHEAD) + nesting.len();
+
+      if len > MAX_SELECTOR_LEN {
+        return None;
+      }
 
       owned &= variant.slice().iter().all(subject_is_parent);
       list = variant.replace_parent_selector(&list);
-
-      if list.to_css_string().len() > MAX_SELECTOR_LEN {
-        return None;
-      }
     }
 
     Some(TwSelector::Nested { list, owned })

@@ -2209,6 +2209,15 @@ fn test_arbitrary_variants_reach_past_the_element_by_their_subject() {
   assert_eq!(owned(&format!("{}p-2", "[&,p,p,p]:".repeat(8))), None);
   assert_eq!(owned(&format!("{}p-2", "[&_&]:".repeat(32))), None);
   assert_eq!(owned(&format!("{}p-2", "[&_p]:".repeat(17))), None);
+  assert_eq!(owned(&format!("[{}]:p-2", vec!["&"; 300].join(","))), None);
+  assert_eq!(
+    owned(&format!(
+      "[&_.{}]:[{}]:p-2",
+      "a".repeat(200),
+      vec!["&"; 40].join(",")
+    )),
+    None
+  );
   assert!(TwRule::parse("before:[&_p]:p-2").is_none());
 }
 

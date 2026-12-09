@@ -2200,6 +2200,25 @@ fn tailwind_arbitrary_variants_reach_past_the_element() {
   );
 }
 
+/// A reaching variant's `*` selects elements only, as in Chromium, so `[&>*]:hidden` leaves the
+/// element's own text.
+#[test]
+fn tailwind_reaching_variants_skip_text_nodes() {
+  let node = Node::from_html(
+    r#"<div tw="[&>*]:hidden">keep<b>hide</b></div>"#,
+    FromHtmlOptions::default(),
+  )
+  .expect("parses");
+  let root = measure_with_css(Node::container([node]), "");
+  let text: String = root.children[0]
+    .runs
+    .iter()
+    .map(|run| run.text.as_str())
+    .collect();
+
+  assert_eq!(text.trim(), "keep");
+}
+
 /// Tailwind's `rtl:` and `ltr:` compile to `:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)`, which
 /// also matches under an `rtl` ancestor through a `dir="ltr"` one.
 #[test]
