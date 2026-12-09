@@ -16,6 +16,7 @@ use takumi_core::{
     node::Node,
     tree::RenderNode,
   },
+  paint_chunk::OutlineRange,
   paint_property::EffectKind,
   painter::{
     BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
@@ -327,6 +328,23 @@ impl<'n> PlacedBox<'n> {
   pub(crate) fn emit_outline(&self, doc: &mut SvgDocument) -> io::Result<()> {
     match self.painter.pending_outline(self.frame.origin) {
       Some(outline) => DocumentDevice::paint(doc, |device| outline.paint(device)),
+      None => Ok(()),
+    }
+  }
+
+  /// Emits the outlines in `range` of the elements in `content`, the box's inline content.
+  pub(crate) fn emit_inline_outlines(
+    &self,
+    content: OwnContent<'_>,
+    range: OutlineRange,
+    doc: &mut SvgDocument,
+  ) -> io::Result<()> {
+    let font_style = content.font_style(&self.node.context);
+
+    match content.inline_outlines(&font_style, self.frame.layout, range) {
+      Some(outlines) => DocumentDevice::paint(doc, |device| {
+        outlines.paint(self.frame.origin, |_| true, device);
+      }),
       None => Ok(()),
     }
   }

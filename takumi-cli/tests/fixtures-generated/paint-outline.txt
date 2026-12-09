@@ -27,5 +27,3 @@ paint order
   6 end clip box div#card
   7 draw box div.ghost
   8 draw text p.unseen
-  9 begin clip box div#card
-  10 end clip box div#card

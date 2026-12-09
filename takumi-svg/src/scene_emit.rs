@@ -167,6 +167,11 @@ impl ChunkWriter<'_, '_, '_> {
           OwnContent::of_paint(&self.emitter.scene.root, placed.node, chunk.node),
           doc,
         )?,
+        ChunkPart::InlineOutlines(range) => placed.emit_inline_outlines(
+          OwnContent::of_paint(&self.emitter.scene.root, placed.node, chunk.node),
+          range,
+          doc,
+        )?,
         ChunkPart::Outline => placed.emit_outline(doc)?,
       }
 

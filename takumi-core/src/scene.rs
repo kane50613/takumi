@@ -12,7 +12,7 @@ use crate::{
   geometry::{ComputedLayout, NodeId, Point, Size, transformed_rect_extents},
   layout::{
     decoration::OutlineGeometry,
-    inline::InkBox,
+    inline::{InkBox, OutlineOrder},
     layout_view::LayoutView,
     tree::{ContainingBlocks, LayoutResults, OrderedChild, RenderNode, StitchedFragment},
   },
@@ -21,7 +21,7 @@ use crate::{
     ClipId, ContainerContents, EffectKind, LineClampFloatClip, NodeProperties, PropertyState,
     PropertyTrees,
   },
-  painter::OwnContent,
+  painter::{BoxPainter, OwnContent},
   shadow::SizedShadow,
   sort_key::{sort_by, sort_by_key},
   style::{Affine, BlurType, ComputedStyle, Display, Float},
@@ -37,6 +37,9 @@ pub struct NodePaint {
   pub node_id: NodeId,
   /// Which of the node's fragments it paints.
   pub fragment_index: usize,
+  /// The fragment index of the root of the stacking context it paints in, which tells the roots
+  /// of a fragmented root box apart.
+  pub context_fragment: usize,
   /// Accumulated transform applied when painting.
   pub transform: Affine,
   /// Blink's paint offset of the border box: where it sits in the space paint snaps to pixels in.
@@ -50,6 +53,13 @@ pub struct NodePaint {
   /// What it paints of its block's inline content when it is a `display: inline` element painting
   /// as a layer of its own; `node_id` and `fragment_index` then name its block's fragment.
   pub inline_layer: Option<InlineLayer>,
+  /// When the inline content it paints holds an outlined element, the path of each
+  /// block-in-inline in the content and where the outline phase paints its outline among the
+  /// elements'.
+  pub inline_outlines: Option<Vec<(Vec<usize>, OutlineOrder)>>,
+  /// Whether it paints an outline of its own, which an inline layer paints among its inline
+  /// content's.
+  pub outline: bool,
 }
 
 /// A `display: inline` element painting as a layer of its own, as Blink paints the self-painting
@@ -248,6 +258,9 @@ pub(crate) enum PaintPhase<'a> {
   RootContent,
   /// Items, each painting what [`PaintItem::part_in`] says for `part`.
   Items(&'a [PaintItem], BoxPart),
+  /// The outlines of the in-flow boxes, then the root's own, before the children painting as
+  /// layers of their own, as Blink's `PaintLayerPainter::PaintLayerContents` paints them.
+  Outlines,
 }
 
 /// One stacking context: an optional root node and its descendants bucketed into CSS paint order.
@@ -280,7 +293,7 @@ impl StackingContextNode {
   }
 
   /// The phases after the root's decorations, in [CSS 2.1 Appendix E](https://www.w3.org/TR/CSS21/zindex.html) order.
-  pub(crate) fn paint_phases(&self) -> [PaintPhase<'_>; 7] {
+  pub(crate) fn paint_phases(&self) -> [PaintPhase<'_>; 8] {
     let buckets = &self.buckets;
 
     [
@@ -289,6 +302,7 @@ impl StackingContextNode {
       PaintPhase::Items(&buckets.floats, BoxPart::Whole),
       PaintPhase::RootContent,
       PaintPhase::Items(&buckets.in_flow, BoxPart::Content),
+      PaintPhase::Outlines,
       PaintPhase::Items(&buckets.positioned, BoxPart::Whole),
       PaintPhase::Items(&buckets.positive, BoxPart::Whole),
     ]
@@ -341,6 +355,8 @@ struct StackingContextBuildVisit {
   state: PropertyState,
   /// The context in-flow boxes and floats paint in.
   context_id: usize,
+  /// The fragment index of that context's root.
+  context_fragment: usize,
   /// The nearest stacking context, where positioned boxes paint.
   stacking_id: usize,
   /// The clip the nearest line-clamp container gives the floats it clips.
@@ -479,6 +495,7 @@ fn build_layers(
         container_size,
         state: PropertyState::default(),
         context_id: 0,
+        context_fragment: fragment_index,
         stacking_id: 0,
         line_clamp_float_clip: None,
         parent_display: None,
@@ -609,6 +626,7 @@ fn build_layers(
 
     let node_paint = NodePaint {
       path: visit.path.clone(),
+      context_fragment: visit.context_fragment,
       node_id: visit.node_id,
       fragment_index: visit.fragment_index,
       transform: current_transform,
@@ -624,6 +642,17 @@ fn build_layers(
       },
       properties: node_properties,
       inline_layer: layer.map(|layer| layer.layer),
+      inline_outlines: inline_outlines(
+        root,
+        (current, &visit.path),
+        visit.fragment_index,
+        layout,
+        layer.map(|layer| &layer.layer),
+      ),
+      outline: layer.is_none()
+        && BoxPainter::new(&current.context, layout)
+          .outline()
+          .is_some(),
     };
     let block_bounds = node_paint.paint_bounds;
     let table_borders = (layer.is_none()
@@ -644,6 +673,7 @@ fn build_layers(
       };
 
     let mut context_id = visit.context_id;
+    let mut context_fragment = visit.context_fragment;
     let mut stacking_id = visit.stacking_id;
 
     if visit.is_root {
@@ -676,6 +706,7 @@ fn build_layers(
           atomic,
         );
         context_id = child_context;
+        context_fragment = visit.fragment_index;
         if creates_stacking_context {
           stacking_id = child_context;
         }
@@ -757,6 +788,7 @@ fn build_layers(
         container_size: child_container_size,
         state: node_properties.contents,
         context_id,
+        context_fragment,
         stacking_id,
         line_clamp_float_clip,
         parent_display: Some(current.context.style.base_data.display),
@@ -805,6 +837,7 @@ fn build_layers(
           effect: node_properties.contents.effect,
         },
         context_id,
+        context_fragment,
         stacking_id,
         line_clamp_float_clip,
         parent_display: Some(current.context.style.base_data.display),
@@ -2093,6 +2126,54 @@ fn compute_node_paint_bounds(
 
 pub(crate) fn has_inline_paint_content(node: &RenderNode) -> bool {
   matches!(OwnContent::of(node), OwnContent::Inline(_))
+}
+
+/// [`NodePaint::inline_outlines`] for the box `node` at `path`, which paints its own inline
+/// content at its fragment `fragment_index` laid out at `layout`, or the part `layer` paints of
+/// its block's.
+fn inline_outlines(
+  root: &RenderNode,
+  (node, path): (&RenderNode, &[usize]),
+  fragment_index: usize,
+  layout: ComputedLayout,
+  layer: Option<&InlineLayer>,
+) -> Option<Vec<(Vec<usize>, OutlineOrder)>> {
+  let (block, block_path, layout, span) = match layer {
+    Some(layer) => {
+      let block_path = &path[..path.len() - layer.span_depth];
+
+      (
+        root.node_at_path(block_path)?,
+        block_path,
+        layer.block,
+        Some(layer.span),
+      )
+    }
+    None if has_inline_paint_content(node) => (node, path, layout, None),
+    None => return None,
+  };
+  let items = block.fragment_items_of(fragment_index, layout)?;
+
+  items.outline_rects_in(span).first()?;
+
+  let block_in_inlines = items.block_in_inline_outlines();
+  let paths = if block_in_inlines.is_empty() {
+    FxHashMap::default()
+  } else {
+    block.inline_child_paths()
+  };
+
+  // A layer paints only the block-in-inlines inside its own span.
+  Some(
+    block_in_inlines
+      .iter()
+      .filter_map(|(id, order)| {
+        let inline_path = [block_path, paths.get(id)?.as_slice()].concat();
+
+        (layer.is_none() || inline_path.starts_with(path)).then_some((inline_path, *order))
+      })
+      .collect(),
+  )
 }
 
 /// [`SceneBounds::of_rect`] for a rect at `origin` in `transform`'s space.

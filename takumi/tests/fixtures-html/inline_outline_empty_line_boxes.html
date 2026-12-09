@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>inline_outline_empty_line_boxes</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 300px; height: 200px">
+    <div
+      style="
+        display: block;
+        width: 100%;
+        height: 100%;
+        padding: 30px;
+        background-color: rgb(255, 255, 255);
+        font-family: Geist;
+        font-size: 20px;
+        line-height: 1.6;
+      "
+    >
+      <span style="outline: 3px solid rgb(37, 99, 235); border-radius: 50%"
+        ><span
+          ><div style="display: block; height: 0"></div
+          ><span
+            style="
+              display: inline-block;
+              width: 30px;
+              height: 60px;
+              background-color: rgb(251, 191, 36);
+            "
+          ></span>
+          Wide text</span
+        ></span
+      >
+    </div>
+  </body>
+</html>

@@ -4,7 +4,10 @@
 
 // `ConversionContext` follows Blink, under the notice in LICENSE-CHROMIUM.
 
+use std::mem;
+
 use crate::{
+  layout::inline::{InlineOutlineRect, OutlineOrder},
   paint_property::{ClipId, ClipNode, EffectId, EffectNode, PropertyState, PropertyTrees},
   scene::{BoxPart, NodePaint, PaintItemKind, PaintPhase, SceneBounds, StackingContextNode},
 };
@@ -16,6 +19,9 @@ pub enum ChunkPart {
   Decorations,
   /// Its text and replaced content.
   Content,
+  /// The outlines of the elements in its inline content within the range, which Blink paints in
+  /// its outline phase under its contents' clips, after every atomic inline among them.
+  InlineOutlines(OutlineRange),
   /// Its outline.
   Outline,
   /// A table's collapsed borders.
@@ -32,8 +38,8 @@ pub struct PaintChunk<'s> {
 }
 
 impl<'s> PaintChunk<'s> {
-  /// Every chunk of `contexts` in paint order: a stacking context's root decorations, its phases,
-  /// then the outlines of its items and last its root's.
+  /// Every chunk of `contexts` in paint order: a stacking context's root decorations, then its
+  /// phases, the outlines among them.
   pub fn in_paint_order(contexts: &'s [StackingContextNode]) -> Vec<Self> {
     let mut chunks = Vec::new();
 
@@ -63,7 +69,9 @@ impl<'s> PaintChunk<'s> {
   /// The clip and effect the chunk paints under.
   pub fn state(&self) -> PropertyState {
     match self.part {
-      ChunkPart::Content | ChunkPart::CollapsedBorders => self.node.properties.contents,
+      ChunkPart::Content | ChunkPart::InlineOutlines(_) | ChunkPart::CollapsedBorders => {
+        self.node.properties.contents
+      }
       ChunkPart::Decorations | ChunkPart::Outline => self.node.properties.border_box,
     }
   }
@@ -78,18 +86,23 @@ fn push_context_chunks<'s>(
     return;
   };
   let roots = context.roots();
-  // An inline layer's backgrounds, borders, and outlines are part of the inline content it paints.
-  let boxes = || roots.iter().filter(|root| root.inline_layer.is_none());
-  let mut outlines = Vec::new();
+  let mut outlines = OutlinePhase::new(roots);
   let chunk = |node, part| PaintChunk { node, part };
 
-  chunks.extend(boxes().map(|root| chunk(root, ChunkPart::Decorations)));
+  // An inline layer's backgrounds and borders are part of the inline content it paints.
+  chunks.extend(
+    roots
+      .iter()
+      .filter(|root| root.inline_layer.is_none())
+      .map(|root| chunk(root, ChunkPart::Decorations)),
+  );
 
   for phase in context.paint_phases() {
     match phase {
       PaintPhase::RootContent => {
         chunks.extend(roots.iter().map(|root| chunk(root, ChunkPart::Content)));
       }
+      PaintPhase::Outlines => chunks.extend(mem::take(&mut outlines).finish()),
       PaintPhase::Items(items, phase_part) => {
         for item in items {
           let Some(part) = item.part_in(phase_part) else {
@@ -103,7 +116,7 @@ fn push_context_chunks<'s>(
               }
               if part != BoxPart::Decorations {
                 chunks.push(chunk(node, ChunkPart::Content));
-                outlines.push(chunk(node, ChunkPart::Outline));
+                outlines.push(node);
               }
             }
             PaintItemKind::Context(child) => push_context_chunks(contexts, *child, chunks),
@@ -115,9 +128,140 @@ fn push_context_chunks<'s>(
       }
     }
   }
+}
 
-  chunks.extend(outlines);
-  chunks.extend(boxes().map(|root| chunk(root, ChunkPart::Outline)));
+/// The outlines of a box's inline elements that Blink's outline phase paints between two of the
+/// block-in-inlines among them, each bound `None` past the first or last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutlineRange {
+  /// Where the block-in-inline the outlines follow paints its outline.
+  pub after: Option<OutlineOrder>,
+  /// Where the block-in-inline the outlines precede paints its outline.
+  pub before: Option<OutlineOrder>,
+}
+
+impl OutlineRange {
+  /// The rects among `rects`, sorted by paint order, whose outlines paint in the range.
+  pub(crate) fn of(self, rects: &[InlineOutlineRect]) -> &[InlineOutlineRect] {
+    let start = rects.partition_point(|rect| self.after.is_some_and(|after| rect.order <= after));
+    let end = rects.partition_point(|rect| self.before.is_none_or(|before| rect.order < before));
+
+    &rects[start..end]
+  }
+}
+
+/// A box of a stacking context whose outline phase is still open, and where its inline outlines
+/// have painted up to.
+struct OpenBox<'s> {
+  node: &'s NodePaint,
+  painted: Option<OutlineOrder>,
+}
+
+impl<'s> OpenBox<'s> {
+  fn new(node: &'s NodePaint) -> Self {
+    Self {
+      node,
+      painted: None,
+    }
+  }
+
+  /// Pushes the outlines of the inline elements Blink paints before `child`'s, when `child` is a
+  /// block-in-inline of the box's inline content.
+  fn split_at(&mut self, child: &NodePaint, chunks: &mut Vec<PaintChunk<'s>>) {
+    let Some(order) = self.node.inline_outlines.as_ref().and_then(|outlines| {
+      outlines
+        .iter()
+        .find(|(path, _)| *path == child.path)
+        .map(|&(_, order)| order)
+    }) else {
+      return;
+    };
+
+    self.push_inline_outlines(Some(order), chunks);
+    self.painted = Some(order);
+  }
+
+  fn push_inline_outlines(&self, before: Option<OutlineOrder>, chunks: &mut Vec<PaintChunk<'s>>) {
+    if self.node.inline_outlines.is_some() {
+      chunks.push(PaintChunk {
+        node: self.node,
+        part: ChunkPart::InlineOutlines(OutlineRange {
+          after: self.painted,
+          before,
+        }),
+      });
+    }
+  }
+
+  /// Pushes the rest of the box's outline phase: its remaining inline outlines, then its own.
+  fn close(self, chunks: &mut Vec<PaintChunk<'s>>) {
+    self.push_inline_outlines(None, chunks);
+    if self.node.outline {
+      chunks.push(PaintChunk {
+        node: self.node,
+        part: ChunkPart::Outline,
+      });
+    }
+  }
+}
+
+/// The outline chunks of a stacking context, in the order Blink's `BoxFragmentPainter::PaintObject`
+/// paints them in its outline phase: each in-flow box after its descendants, and the roots last.
+#[derive(Default)]
+struct OutlinePhase<'s> {
+  chunks: Vec<PaintChunk<'s>>,
+  roots: Vec<OpenBox<'s>>,
+  /// The in-flow boxes whose descendants may still follow, outermost first.
+  open: Vec<OpenBox<'s>>,
+}
+
+impl<'s> OutlinePhase<'s> {
+  fn new(roots: &'s [NodePaint]) -> Self {
+    Self {
+      chunks: Vec::new(),
+      roots: roots.iter().map(OpenBox::new).collect(),
+      open: Vec::new(),
+    }
+  }
+
+  /// Adds the next in-flow box in tree order, closing the open boxes it does not lie inside.
+  fn push(&mut self, node: &'s NodePaint) {
+    while let Some(open) = self.open.last()
+      && !(node.path.len() > open.node.path.len() && node.path.starts_with(&open.node.path))
+    {
+      if let Some(open) = self.open.pop() {
+        open.close(&mut self.chunks);
+      }
+    }
+    // The box's block sits on top of the open boxes, or is a root when none is open.
+    match self.open.last_mut() {
+      Some(block) => {
+        block.split_at(node, &mut self.chunks);
+      }
+      // A fragmented root has a root per fragment, and its boxes split the one they paint under.
+      None => {
+        if let Some(root) = self
+          .roots
+          .iter_mut()
+          .find(|root| root.node.fragment_index == node.context_fragment)
+        {
+          root.split_at(node, &mut self.chunks);
+        }
+      }
+    }
+    self.open.push(OpenBox::new(node));
+  }
+
+  /// The chunks, every box closed.
+  fn finish(mut self) -> Vec<PaintChunk<'s>> {
+    while let Some(open) = self.open.pop() {
+      open.close(&mut self.chunks);
+    }
+    for root in self.roots {
+      root.close(&mut self.chunks);
+    }
+    self.chunks
+  }
 }
 
 /// What a device does to enter and leave clips and effects.
