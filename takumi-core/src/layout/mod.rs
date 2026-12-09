@@ -87,3 +87,5 @@ pub mod table;
 pub(crate) mod text_control;
 /// Layout tree: render nodes and their computed layout results.
 pub mod tree;
+/// HTML's widgets as a static frame shows them: a `<details>`.
+pub(crate) mod widget;

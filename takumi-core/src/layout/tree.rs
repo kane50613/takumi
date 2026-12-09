@@ -20,6 +20,7 @@ use crate::layout::{
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
+use crate::layout::widget::{closed_details_summary, render_widgets};
 #[cfg(feature = "fragmentation")]
 use crate::style::page_rule::PageContext;
 use crate::{
@@ -2415,7 +2416,9 @@ impl RenderNode {
     )
   }
 
-  fn build(parent_context: &RenderContext, node: Node, root: MatchRoot) -> Self {
+  fn build(parent_context: &RenderContext, mut node: Node, root: MatchRoot) -> Self {
+    render_widgets(&mut node);
+
     let mut tree = Self::build_in_containers(parent_context, node.clone(), root, None);
 
     if !parent_context.stylesheet().has_container_queries()
@@ -2621,6 +2624,17 @@ impl RenderNode {
       };
 
       if let Some(child) = current.pending_children.next() {
+        let index = current.next_child;
+
+        current.next_child += 1;
+
+        // HTML renders a closed `<details>` as its summary alone: what its shadow tree slots
+        // elsewhere gets no box, whatever its style, though its source order is still passed.
+        if current.shown_child.is_some_and(|shown| shown != index) {
+          walk.source_cursor += child.subtree_len();
+          continue;
+        }
+
         let display = current.context.style.base_data.display;
         let mut child_pending = PendingRenderNode::build(
           current
@@ -3001,6 +3015,11 @@ struct PendingRenderNode {
   source_order: usize,
   children_is_some: bool,
   pending_children: IntoIter<Node>,
+  /// The index of the next of its children to build.
+  next_child: usize,
+  /// The one child a closed `<details>` shows, its summary.
+  shown_child: Option<usize>,
+
   rendered_children: Vec<RenderNode>,
   /// The `::after`, whose content reads the counters its siblings leave.
   pseudo_after: Option<PendingPseudo>,
@@ -3050,6 +3069,7 @@ impl PendingRenderNode {
     let children = node.take_children();
     let children_is_some = children.is_some();
     let children = children.map_or_else(Vec::new, <[Node]>::into_vec);
+    let shown_child = closed_details_summary(&node, &children);
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
     if context.style.base_data.display == Display::Contents && !node.unboxes() {
@@ -3132,6 +3152,9 @@ impl PendingRenderNode {
       node,
       rendered_children,
       pending_children: children.into_iter(),
+      next_child: 0,
+      shown_child,
+
       pseudo_after,
       entered_counters,
       marker_ordinal,
