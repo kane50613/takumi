@@ -728,7 +728,7 @@ impl GlyphDevice for DocumentDevice<'_> {
     let silhouette = match (self.shadow, fill) {
       (Some((color, _)), _) => Some(Rgba(color.0)),
       (None, GlyphFill::Mask) => Some(Rgba(Color::black().0)),
-      (None, GlyphFill::Text) => None,
+      (None, GlyphFill::Text | GlyphFill::Hidden) => None,
     };
     let transform = self.shadow_moved(transform);
 
@@ -757,6 +757,10 @@ impl GlyphDevice for DocumentDevice<'_> {
     fill: GlyphFill,
     frame: BoxFrame,
   ) {
+    if fill == GlyphFill::Hidden {
+      return;
+    }
+
     let stroke = run_stroke(&run.glyph_run, style);
 
     if let Some((color, offset)) = self.shadow {

@@ -524,7 +524,7 @@ impl<'c> CanvasDevice<'c> {
     let local = run.transform(frame.translation());
     let offset = run.glyph_offset(frame.layout);
     let (color, stroke_color) = match fill {
-      GlyphFill::Mask => (Color::black(), Color::black()),
+      GlyphFill::Mask | GlyphFill::Hidden => (Color::black(), Color::black()),
       GlyphFill::Text => (glyph_run.brush.color, glyph_run.brush.stroke_color),
     };
     // A span may set `-webkit-text-stroke` for itself, so it comes off the run.
@@ -979,6 +979,9 @@ impl GlyphDevice for CanvasDevice<'_> {
     fill: GlyphFill,
     frame: BoxFrame,
   ) {
+    if fill == GlyphFill::Hidden {
+      return;
+    }
     if let Err(error) = self.draw_glyphs(run, style, fill, frame) {
       self.error.get_or_insert(error);
     }

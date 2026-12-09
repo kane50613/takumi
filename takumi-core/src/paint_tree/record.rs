@@ -428,6 +428,7 @@ impl GlyphDevice for Recorder {
     match fill {
       GlyphFill::Text => self.record_glyph_run(run, style, frame),
       GlyphFill::Mask => self.record_glyph_mask(run, style, frame),
+      GlyphFill::Hidden => {}
     }
   }
 }

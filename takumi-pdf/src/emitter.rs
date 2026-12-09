@@ -594,7 +594,15 @@ impl Emitter<'_> {
       };
       #[cfg(feature = "svg")]
       if let ImageSource::Svg(svg) = &source {
-        self.draw_svg(svg, &node.context, at, tiling.image_size, size, surface);
+        self.draw_svg(
+          svg,
+          &node.context,
+          at,
+          tiling.image_size,
+          size,
+          self.color_filter.as_deref(),
+          surface,
+        );
         return;
       }
       let Some(pdf_image) = self.drawable(
@@ -1022,7 +1030,15 @@ impl Emitter<'_> {
         height: dh,
       };
 
-      self.draw_svg(svg, context, Point { x: ix, y: iy }, size, size, surface);
+      self.draw_svg(
+        svg,
+        context,
+        Point { x: ix, y: iy },
+        size,
+        size,
+        self.color_filter.as_deref(),
+        surface,
+      );
     }
     if let Some(pdf_image) = pdf_image {
       surface.push_transform(&Affine::translation(ix, iy));
@@ -1036,16 +1052,22 @@ impl Emitter<'_> {
 
   #[cfg(feature = "images")]
   /// Draws `glyph`'s image stretched over `size` at the origin, an SVG as vector ops laid out at
-  /// `size` as an `<img>` lays out at its container size.
-  fn draw_image_glyph(&self, glyph: &ImageGlyph, size: Size<f32>, surface: &mut Surface) {
+  /// `size` as an `<img>` lays out at its container size, its colours as `filter` leaves them.
+  fn draw_image_glyph(
+    &self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    filter: Option<&ColorFilter>,
+    surface: &mut Surface,
+  ) {
     let (image, host) = (glyph.image(), glyph.host());
 
     #[cfg(feature = "svg")]
     if let ImageSource::Svg(svg) = image {
-      return self.draw_svg(svg, host, Point::ZERO, size, size, surface);
+      return self.draw_svg(svg, host, Point::ZERO, size, size, filter, surface);
     }
 
-    let image = rasterized_image(image, host, self.color_filter.as_deref());
+    let image = rasterized_image(image, host, filter);
 
     if let Some(image) = self.drawable(glyph.cluster(), image) {
       surface.draw_image(image, size);
@@ -1062,6 +1084,7 @@ impl Emitter<'_> {
     at: Point<f32>,
     viewport: Size<f32>,
     size: Size<f32>,
+    filter: Option<&ColorFilter>,
     surface: &mut Surface,
   ) {
     if viewport.width <= 0.0 || viewport.height <= 0.0 {
@@ -1079,11 +1102,11 @@ impl Emitter<'_> {
     });
 
     // A color filter repaints the picture, so only an unfiltered one is shared.
-    match picture.key().filter(|_| self.color_filter.is_none()) {
+    match picture.key().filter(|_| filter.is_none()) {
       Some(key) => match self.document.pictures.borrow_mut().entry(key) {
         Entry::Vacant(entry) => {
           entry.insert(PictureDraws::Once);
-          self.paint_picture(&picture, viewport, surface);
+          self.paint_picture(&picture, viewport, filter, surface);
         }
         Entry::Occupied(mut entry) => {
           let graphic = match entry.get() {
@@ -1091,7 +1114,7 @@ impl Emitter<'_> {
             PictureDraws::InPlace => None,
             PictureDraws::Once => {
               let stream = draw_stream(surface, |content| {
-                self.paint_picture(&picture, viewport, content);
+                self.paint_picture(&picture, viewport, filter, content);
               });
               let graphic = (!stream.uses_mask).then(|| XObject::new(stream, false, false, None));
 
@@ -1106,11 +1129,11 @@ impl Emitter<'_> {
 
           match graphic {
             Some(graphic) => surface.draw_xobject(graphic),
-            None => self.paint_picture(&picture, viewport, surface),
+            None => self.paint_picture(&picture, viewport, filter, surface),
           }
         }
       },
-      None => self.paint_picture(&picture, viewport, surface),
+      None => self.paint_picture(&picture, viewport, filter, surface),
     }
 
     surface.pop();
@@ -1118,14 +1141,20 @@ impl Emitter<'_> {
 
   #[cfg(all(feature = "svg", feature = "images"))]
   /// Paints `picture`, laid out at `viewport`, clipped to its canvas.
-  fn paint_picture(&self, picture: &SvgPicture, viewport: Size<f32>, surface: &mut Surface) {
+  fn paint_picture(
+    &self,
+    picture: &SvgPicture,
+    viewport: Size<f32>,
+    filter: Option<&ColorFilter>,
+    surface: &mut Surface,
+  ) {
     let canvas = Rect::from_xywh(0.0, 0.0, viewport.width, viewport.height).map(Path::from_rect);
 
     if let Some(canvas) = &canvas {
       surface.push_clip_path(canvas, &FillRule::NonZero);
     }
 
-    SvgPainter::new(self.color_filter.as_deref()).draw(surface, picture.ops());
+    SvgPainter::new(filter).draw(surface, picture.ops());
 
     if canvas.is_some() {
       surface.pop();
@@ -2242,7 +2271,8 @@ impl TextDevice<'_, '_, '_, '_> {
     let emitter = self.emitter;
     let mask = draw_stream(self.device.surface, |content| {
       content.push_transform(&transform);
-      emitter.draw_image_glyph(glyph, size, content);
+      // The mask takes the image's own alpha, and the fill it shows takes the filter.
+      emitter.draw_image_glyph(glyph, size, None, content);
       content.pop();
     });
 
@@ -2497,7 +2527,9 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
         let surface = &mut *self.device.surface;
 
         surface.push_transform(&transform);
-        self.emitter.draw_image_glyph(glyph, size, surface);
+        self
+          .emitter
+          .draw_image_glyph(glyph, size, self.emitter.color_filter.as_deref(), surface);
         surface.pop();
       }
     }
@@ -2515,6 +2547,7 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
     frame: BoxFrame,
   ) {
     let (fills, with_paint) = match (fill, &self.through) {
+      (GlyphFill::Hidden, _) => return self.write_hidden_text(run, frame),
       (GlyphFill::Mask, Some(through)) => (Some(Rc::clone(through)), false),
       (GlyphFill::Text | GlyphFill::Mask, _) => (None, true),
     };
@@ -2547,6 +2580,33 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 }
 
 impl TextDevice<'_, '_, '_, '_> {
+  /// Writes `run`'s text as invisible glyphs, which a viewer selects and searches, when the run
+  /// holds the text layer's copy.
+  fn write_hidden_text(&mut self, run: &PositionedInlineRun, frame: BoxFrame) {
+    let Some(GlyphRun {
+      font,
+      text,
+      glyphs,
+      origin,
+      owned,
+    }) = self
+      .emitter
+      .glyph_run(run, self.text, frame, frame.origin.y)
+    else {
+      return;
+    };
+
+    if owned {
+      self.device.surface.draw_invisible_glyphs(
+        origin,
+        &glyphs,
+        font,
+        text,
+        run.glyph_run.font_size,
+      );
+    }
+  }
+
   /// Paints `fills` seen through `run`'s glyphs in the block at `frame`, then the glyphs themselves
   /// `with_paint`, or their shadow while one is open.
   fn paint_glyph_run(

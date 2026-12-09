@@ -32,6 +32,9 @@ pub enum GlyphFill {
   /// The glyphs and their stroke in opaque black, colour glyphs by their alpha, for a
   /// [`GlyphDevice::fill_text_clip`] mask.
   Mask,
+  /// Nothing painted: the run's text for selection and search, under the image an image glyph
+  /// draws in its place.
+  Hidden,
 }
 
 /// A device that can also draw text: glyph runs, and the shadows text and its decorations cast.
@@ -594,7 +597,12 @@ impl PaintedRun<'_> {
         device.set_role(PaintRole::Text);
       }
       match &run.glyph_run.image_glyph {
-        Some(glyph) => paint_image_glyph(run, glyph, fill, frame, device),
+        Some(glyph) => {
+          paint_image_glyph(run, glyph, fill, frame, device);
+          if !shadow_pass {
+            device.draw_glyph_run(run, style, GlyphFill::Hidden, frame);
+          }
+        }
         None => device.draw_glyph_run(run, style, fill, frame),
       }
     }
