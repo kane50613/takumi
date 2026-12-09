@@ -14,6 +14,8 @@ pub mod image;
 /// Backend-agnostic decoded-image buffer
 pub mod image_buffer;
 pub(crate) mod image_decoder;
+/// Images drawn as the glyphs of text, built into a font.
+pub mod image_glyphs;
 mod image_resampler;
 /// PNG image data as takumi writes it, shared by `ImageBuffer::encode_png` and the raster backend.
 #[cfg(feature = "png")]

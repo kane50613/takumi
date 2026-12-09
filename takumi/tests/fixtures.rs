@@ -12,6 +12,8 @@ pub mod deep_nesting;
 pub mod html_byte_order_mark;
 #[path = "fixtures/html_parser_recovery.rs"]
 pub mod html_parser_recovery;
+#[path = "fixtures/image_glyphs.rs"]
+pub mod image_glyphs;
 #[path = "fixtures/jpeg_output.rs"]
 pub mod jpeg_output;
 #[path = "fixtures/page_rules.rs"]

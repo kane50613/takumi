@@ -111,6 +111,7 @@ pub mod prelude {
       cache::{CacheKindStats, CacheMemoryStats, CacheOptions, CacheStats},
       font::{FontError, FontOverride, FontResource, FontSource, GenericFamily, RegisteredFamily},
       image::{ImageCacheMode, ImageSource},
+      image_glyphs::{IMAGE_GLYPHS_FAMILY, ImageGlyphError, ImageGlyphs},
       unicode_range::{UnicodeRange, UnicodeRangeSet},
     },
     style::*,

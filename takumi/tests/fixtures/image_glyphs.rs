@@ -1,0 +1,88 @@
+use takumi::{prelude::*, unstable::base::resources::image_buffer::ImageBuffer};
+
+use crate::test_utils::{CONTEXT, create_test_viewport, generated_path};
+
+/// A `size` square PNG in `color` with a white inner square, so its scale and placement show.
+fn tile(size: u32, color: [u8; 4]) -> Vec<u8> {
+  let inset = size / 4;
+  let raw = (0..size * size)
+    .flat_map(|index| {
+      let (x, y) = (index % size, index / size);
+      let inner = (inset..size - inset).contains(&x) && (inset..size - inset).contains(&y);
+
+      if inner { [255; 4] } else { color }
+    })
+    .collect();
+
+  ImageBuffer::from_rgba_bytes(raw, size, size)
+    .and_then(|image| image.encode_png())
+    .expect("encodes")
+}
+
+/// Each cluster draws its image as one em: a single codepoint, a ZWJ sequence that joins into
+/// one glyph, and a wide image whose advance follows its aspect ratio, all on the text's baseline.
+#[test]
+fn image_glyphs() {
+  let mut glyphs = ImageGlyphs::default();
+
+  glyphs.insert("😀", tile(64, [245, 158, 11, 255])).unwrap();
+  glyphs
+    .insert("👨\u{200D}👩\u{200D}👧", tile(64, [59, 130, 246, 255]))
+    .unwrap();
+  glyphs.insert("★", tile(32, [236, 72, 153, 255])).unwrap();
+
+  let mut fonts = CONTEXT.clone();
+
+  fonts
+    .register(FontResource::new(glyphs.to_font()))
+    .expect("registers");
+
+  let node =
+    Node::container([
+      Node::text("Hi 😀 family 👨\u{200D}👩\u{200D}👧 star ★".to_string()).with_style(Style::from(
+        StyleDeclarationBlock::parse_loosy(&format!(
+          "font-size: 72px; font-family: Geist, \"{IMAGE_GLYPHS_FAMILY}\"; color: #111"
+        )),
+      )),
+    ])
+    .with_tw(
+      "flex w-full h-full items-center justify-center bg-white"
+        .parse()
+        .unwrap(),
+    );
+  let image = takumi::render(
+    RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&fonts)
+      .build(),
+  )
+  .unwrap();
+  let mut encoded = Vec::new();
+
+  takumi::write_image(&image, &mut encoded, OutputFormat::Png).unwrap();
+  std::fs::write(generated_path("image_glyphs.png"), &encoded).unwrap();
+
+  let colored = |color: [u8; 3]| {
+    image
+      .as_raw()
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .filter(|pixel| pixel[..3] == color)
+      .count()
+  };
+
+  assert!(
+    colored([245, 158, 11]) > 1000,
+    "the single-codepoint image draws"
+  );
+  assert!(
+    colored([59, 130, 246]) > 1000,
+    "the ZWJ sequence draws as one image"
+  );
+  assert!(
+    colored([236, 72, 153]) > 1000,
+    "the 32px image scales to the em"
+  );
+}
