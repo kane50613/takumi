@@ -91,6 +91,7 @@ impl<'a> StyleResolver<'a> {
           root_context.cache().tailwind(),
           None,
           None,
+          false,
         );
 
         (root_context, matched, false)
@@ -120,6 +121,7 @@ impl<'a> StyleResolver<'a> {
           root_context.cache().tailwind(),
           None,
           host.style.inherited_language(),
+          false,
         );
 
         (root_context, matched, true)

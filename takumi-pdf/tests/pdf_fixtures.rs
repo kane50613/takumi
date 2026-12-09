@@ -3848,6 +3848,62 @@ fn a_link_target_without_meaning_still_gets_an_element() {
   }
 }
 
+/// `:root` is the document's `<html>`, not the box the content is laid out in, so it beats an
+/// `html` rule by specificity and declares the custom properties a theme on `<html>` overrides.
+#[test]
+fn root_matches_the_html_element() {
+  let mut fonts = Fonts::default();
+  let mut families = Vec::new();
+
+  for path in [
+    "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf",
+    "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
+  ] {
+    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
+    let registered = fonts
+      .register(FontResource::new(data))
+      .expect("load test font");
+
+    families.push(registered.first().expect("registered family").name.clone());
+  }
+
+  let [latin, chinese]: [String; 2] = families.try_into().expect("two families");
+  let cases = [
+    (
+      format!(r#"html {{ font-family: "{latin}" }} :root {{ font-family: "{chinese}" }}"#),
+      "<html><body>Performance</body></html>",
+    ),
+    (
+      format!(r#"body {{ font-family: "{latin}" }} :root > body {{ font-family: "{chinese}" }}"#),
+      "<html><body>Performance</body></html>",
+    ),
+    (
+      format!(
+        r#":root {{ --sans: "{latin}"; --font: var(--sans) }} [data-theme="a"] {{ --sans: "{chinese}" }} body {{ font-family: var(--font) }}"#
+      ),
+      r#"<html data-theme="a"><body>Performance</body></html>"#,
+    ),
+  ];
+
+  for (css, html) in cases {
+    let pdf = render(
+      PdfOptions::builder()
+        .node(from_html(html, FromHtmlOptions::default()).expect("parse the document"))
+        .stylesheet(Arc::new(
+          StyleSheet::parse(&css).expect("parse the stylesheet"),
+        ))
+        .page(PageOptions::A4)
+        .fonts(&fonts)
+        .build(),
+    )
+    .expect("render the document");
+    let haystack = inflated_text(&pdf);
+
+    assert_eq!(embedded_subsets(&haystack, "Archivo"), 0, "{css}");
+    assert_eq!(embedded_subsets(&haystack, "NotoSansTC"), 1, "{css}");
+  }
+}
+
 /// A clip keeps content off the page, but a PDF clip does not keep it out of
 /// the text layer. Content an ancestor cuts away must never be emitted, or it
 /// stays extractable on whichever page its own geometry happens to land on.

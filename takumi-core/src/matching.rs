@@ -43,6 +43,9 @@ struct StyleArena<'a> {
   /// The language past the root, Blink's `Document::ContentLanguage`, or the inherited language of
   /// an inline `svg` element's host.
   document_lang: Option<&'a str>,
+  /// Whether the root node stands in for the initial containing block, which is no element, so
+  /// each node it holds is a root element.
+  root_is_initial_containing_block: bool,
 }
 
 /// Checkedness and selectedness the whole tree decides, by arena index.
@@ -165,12 +168,17 @@ impl<'a> StyleArena<'a> {
     directions.into()
   }
 
-  fn new(root: &'a Node, document_lang: Option<&'a str>) -> Self {
+  fn new(
+    root: &'a Node,
+    document_lang: Option<&'a str>,
+    root_is_initial_containing_block: bool,
+  ) -> Self {
     let mut arena = StyleArena {
       nodes: Vec::new(),
       form_controls: OnceCell::new(),
       directionality: OnceCell::new(),
       document_lang,
+      root_is_initial_containing_block,
     };
     arena.add_node(root, None, None);
     arena
@@ -293,6 +301,10 @@ fn remove_node_unique_hashes_from_filter(node: &Node, filter: &mut BloomFilter) 
 impl<'a> ArenaElement<'a> {
   fn style_node(&self) -> &'a StyleNode<'a> {
     &self.tree.nodes[self.index]
+  }
+
+  fn is_initial_containing_block(&self) -> bool {
+    self.tree.root_is_initial_containing_block && self.index == 0
   }
 
   fn node(&self) -> &'a Node {
@@ -534,7 +546,9 @@ impl Element for ArenaElement<'_> {
   }
 
   fn parent_element(&self) -> Option<Self> {
-    self.at(self.style_node().parent)
+    self
+      .at(self.style_node().parent)
+      .filter(|parent| !parent.is_initial_containing_block())
   }
 
   fn parent_node_is_shadow_root(&self) -> bool {
@@ -623,8 +637,9 @@ impl Element for ArenaElement<'_> {
     true
   }
 
+  /// Blink's `kPseudoRoot`, the document element.
   fn is_root(&self) -> bool {
-    self.style_node().parent.is_none()
+    !self.is_initial_containing_block() && self.parent_element().is_none()
   }
 
   fn has_custom_state(&self, _name: &Ident) -> bool {
@@ -1049,12 +1064,13 @@ pub(crate) fn match_stylesheets_view<'a>(
   viewport: Viewport,
   tailwind: &TailwindCache,
 ) -> Vec<NodeMatchedDeclarations<'a>> {
-  match_stylesheets_in_containers(root, stylesheets, viewport, tailwind, None, None)
+  match_stylesheets_in_containers(root, stylesheets, viewport, tailwind, None, None, false)
 }
 
 /// The declaration blocks of `stylesheets` that apply to each node under `root`, in tree order, in a
 /// document of `document_lang`, with the query containers `@container` rules read, by their place in
-/// `root`, without which no container query holds.
+/// `root`, without which no container query holds. With `root_is_initial_containing_block`, `root`
+/// stands in for the initial containing block, and the nodes it holds are the root elements.
 /// Approximate: same-named layers of different sheets stay apart.
 pub(crate) fn match_stylesheets_in_containers<'a>(
   root: &Node,
@@ -1063,6 +1079,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   tailwind: &TailwindCache,
   containers: Option<&QueryContainers>,
   document_lang: Option<&str>,
+  root_is_initial_containing_block: bool,
 ) -> Vec<NodeMatchedDeclarations<'a>> {
   let mut placements = Vec::with_capacity(stylesheets.len());
   let (mut rule_offset, mut layer_offset) = (0, 0);
@@ -1083,7 +1100,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     .last()
     .map_or(&no_breakpoints, |sheet| &sheet.breakpoints);
 
-  let arena = StyleArena::new(root, document_lang);
+  let arena = StyleArena::new(root, document_lang, root_is_initial_containing_block);
   let node_count = arena.nodes.len();
   let mut per_node = vec![NodeMatchedDeclarations::default(); node_count];
   let tw_order = tw_rule_order(&arena, tailwind);
@@ -1124,6 +1141,13 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
       tree: &arena,
       index: i,
     };
+
+    // No rule reaches the initial containing block, as it is no element.
+    if element.is_initial_containing_block() {
+      ancestor_stack.push(i);
+      continue;
+    }
+
     let is_replaced = arena.nodes[i].node.is_replaced_element();
 
     let mut element_ctx = MatchingContext::new(
@@ -1693,7 +1717,7 @@ mod tests {
     layout::{node::Node, tree::RenderNode},
     matching::lang_matches,
     resources::font::Fonts,
-    style::{SizingContext, StyleSheet},
+    style::{Length, SizingContext, StyleSheet},
     viewport::Viewport,
   };
 
@@ -1736,6 +1760,38 @@ mod tests {
 
     // U+00A0 is not ASCII whitespace, so `a\u{a0}x` is one class and its child stays.
     assert_eq!(kept, [0, 1]);
+  }
+
+  #[test]
+  fn root_matches_the_document_element_under_an_initial_containing_block() {
+    let stylesheet = StyleSheet::parse(
+      "html { width: 10px } :root { width: 20px } :root > body { width: 30px } \
+       * > html { height: 40px } * { padding-left: 5px }",
+    )
+    .expect("stylesheet parses");
+    let context = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::default())
+          .build(),
+      )
+      .stylesheet(Arc::new(stylesheet))
+      .build();
+    let html = Node::container([Node::container([]).with_tag_name("body")]).with_tag_name("html");
+    let initial_containing_block =
+      RenderNode::from_initial_containing_block(&context, Node::container([html]));
+    let html = &initial_containing_block.children.as_deref().expect("root")[0];
+    let body = &html.children.as_deref().expect("body")[0];
+
+    // The initial containing block is no element, so no selector reaches it or past it.
+    assert_ne!(
+      initial_containing_block.context.style.box_data.padding_left,
+      Length::Px(5.0)
+    );
+    assert_eq!(html.context.style.box_data.width, Length::Px(20.0).into());
+    assert_eq!(html.context.style.box_data.height, Length::Auto.into());
+    assert_eq!(body.context.style.box_data.width, Length::Px(30.0).into());
   }
 
   fn list_is_drawn(css: &str, first_off: bool) -> bool {
