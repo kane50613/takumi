@@ -9,8 +9,8 @@ use takumi_core::{
 
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
-  DeferredOutline, Error, NodeMask, PlacedMask, RenderContext, Result, apply_filters_to_pixmap,
-  draw_debug_border, draw_table_box_shell, filter_padding,
+  DeferredOutline, Error, LayerFit, NodeMask, PlacedMask, RenderContext, Result,
+  apply_filters_to_pixmap, draw_debug_border, draw_table_box_shell, filter_padding,
   inline_drawing::draw_own_content,
   layout::tree::RenderNode,
   style::{Affine, BlendMode, ImageScalingAlgorithm, expand_filter_bounds},
@@ -207,13 +207,17 @@ impl ScenePainter<'_, '_> {
       };
 
     let viewport = canvas.viewport();
-    let placement = match layer_space {
+    let layer_fit = match layer_space {
       Some((scale, residual)) => {
-        match layer_space_placement(viewport, bounds, &context, scale, residual) {
-          Some(placement) => placement,
+        match layer_space_fit(viewport, bounds, &context, scale, residual) {
+          Some(fit) => Some(fit),
           None => return Ok(OpenEffect::Hidden),
         }
       }
+      None => None,
+    };
+    let placement = match layer_fit {
+      Some(fit) => fit.placement,
       None => bounds
         .and_then(|bounds| {
           if effect.kind == EffectKind::Filter {
@@ -266,18 +270,25 @@ impl ScenePainter<'_, '_> {
       None
     };
 
-    let layer_space = layer_space.map(|(scale, residual)| {
+    let layer_space = layer_space.zip(layer_fit).map(|((scale, residual), fit)| {
       let outer = self.space;
+      let resolution = fit.resolution;
 
-      // The layer's pixels start at its placement, in the space the residual places.
+      // The layer's pixels start at its placement, in the space the residual places at the fit's
+      // resolution.
       if let Some(to_layer) = residual.invert() {
-        self.space = to_layer * outer;
+        self.space = Affine::scale(resolution, resolution) * to_layer * outer;
       }
 
       LayerSpace {
         outer,
-        scale,
-        to_parent: residual * Affine::translation(placement.left as f32, placement.top as f32),
+        scale: Point {
+          x: scale.x * resolution,
+          y: scale.y * resolution,
+        },
+        to_parent: residual
+          * Affine::scale(1.0 / resolution, 1.0 / resolution)
+          * Affine::translation(placement.left as f32, placement.top as f32),
       }
     });
 
@@ -517,42 +528,23 @@ fn layer_placement(
 
 /// cc's render surface for a group drawn in its own layer space: the group's `bounds`, in its
 /// parent's space, in the layer's, with a 2px margin, within the part of the parent's
-/// `viewport` the layer reaches grown by what its filters read and write past it. A layer past
-/// the pixmap budget keeps to what reaches the viewport, and none is drawn when even that is past
-/// it.
-fn layer_space_placement(
+/// `viewport` the layer reaches grown by what its filters read and write past it, fitted to the
+/// pixmap budget.
+fn layer_space_fit(
   viewport: CanvasViewport,
   bounds: Option<SceneBounds>,
   context: &RenderContext,
   scale: Point<f32>,
   residual: Affine,
-) -> Option<Placement> {
+) -> Option<LayerFit> {
   let to_layer = residual.invert()?;
   let visible = viewport.bounds().mapped(to_layer)?;
   let reach = filter_padding(&context.style.misc1_data.filter, &context.sizing, scale);
-  let within_budget = |placement: &Placement| {
-    within_pixmap_pixel_budget(Size {
-      width: placement.width,
-      height: placement.height,
-    })
-  };
   let content = bounds
     .and_then(|bounds| bounds.mapped(to_layer))
     .unwrap_or(visible);
 
-  CanvasViewport::covering(SceneBounds {
-    left: visible.left.saturating_sub(reach),
-    top: visible.top.saturating_sub(reach),
-    right: visible.right.saturating_add(reach),
-    bottom: visible.bottom.saturating_add(reach),
-  })
-  .and_then(|clip| clip.clamp_bounds(content, 2))
-  .filter(within_budget)
-  .or_else(|| {
-    CanvasViewport::covering(visible)
-      .and_then(|clip| clip.clamp_bounds(content, 2))
-      .filter(within_budget)
-  })
+  LayerFit::of(visible, reach, content, 2)
 }
 
 /// Paints `content`, a node's own, and its debug border, an inline formatting context over the
@@ -656,6 +648,7 @@ mod tests {
     let filters = [
       r#""filter": "blur(4px) drop-shadow(3px 2px 2px red) blur(2px)""#,
       r#""backdropFilter": "blur(4px) grayscale(1)""#,
+      r#""filter": "drop-shadow(30000px 0 0 black)""#,
     ];
 
     for transform in [
@@ -664,6 +657,7 @@ mod tests {
       "scale(calc(NaN))",
       "rotate(30deg) scale(1e30, 1e-30)",
       "matrix(1e30, 1e30, -1e30, 1e30, 0, 0)",
+      "scale(100000, 1)",
       "scale(1e-30)",
     ] {
       for filter in filters {
@@ -677,6 +671,41 @@ mod tests {
       }
     }
 
+    Ok(())
+  }
+
+  /// A layer whose visible part is past the pixmap budget draws at a lower resolution rather than
+  /// not at all, so a box skewed almost flat still shows.
+  #[test]
+  fn a_filtered_layer_past_the_budget_still_draws() -> TestResult {
+    let skewed = r##"{
+      "type": "container",
+      "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%"},
+      "children": [{
+        "type": "container",
+        "style": {
+          "position": "absolute", "left": "0px", "top": "0px", "width": "100px",
+          "height": "100px", "backgroundColor": "red", "transformOrigin": "0 0",
+          "transform": "skewX(89deg)", "filter": "brightness(1)"
+        },
+        "children": []
+      }]
+    }"##;
+
+    assert!(alphas(&render_json(skewed)?).iter().any(|&alpha| alpha > 0));
+    Ok(())
+  }
+
+  /// A drop shadow pads each axis by its own blur, so a blur stretched far along one axis keeps
+  /// the narrow one's shadow.
+  #[test]
+  fn a_stretched_drop_shadow_keeps_its_narrow_axis() -> TestResult {
+    let fill = r#""backgroundColor": "red", "filter": "drop-shadow(0 0 4px black)""#;
+    let image = render_json(&transformed_box("scale(200, 1)", fill))?;
+    let alpha = alphas(&image);
+
+    // Just below the box, inside the vertical blur.
+    assert!(alpha[(31 * 100) + 20] > 0, "the vertical blur is drawn");
     Ok(())
   }
 

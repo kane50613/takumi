@@ -370,44 +370,63 @@ fn filtered_backdrop(
   Ok(Pixmap::from_vec(raw, pixmap_size).map(|image| (image, region)))
 }
 
-/// The part of an element's upright border box, `layout_size` at `scale`, that reaches `viewport`
-/// through `to_upright` grown by what its backdrop filters read past it, as cc bounds a render
-/// surface by what it can show, or none past the pixmap budget.
-fn upright_layer(
-  viewport: CanvasViewport,
-  to_upright: Affine,
-  layout_size: Size<f32>,
-  scale: Point<f32>,
-  context: &RenderContext,
-) -> Option<CanvasViewport> {
-  let reach = backdrop_filter_padding(
-    &context.style.misc1_data.backdrop_filter,
-    &context.sizing,
-    scale,
-  );
-  let visible = viewport.bounds().mapped(to_upright)?;
-  let border_box = SceneBounds::enclosing(
-    0.0,
-    0.0,
-    layout_size.width * scale.x,
-    layout_size.height * scale.y,
-  );
-  let placement = CanvasViewport::covering(SceneBounds {
-    left: visible.left.saturating_sub(reach),
-    top: visible.top.saturating_sub(reach),
-    right: visible.right.saturating_add(reach),
-    bottom: visible.bottom.saturating_add(reach),
-  })?
-  .clamp_bounds(border_box, 0)?;
-  let size = Size::new(placement.width, placement.height);
+/// A layer drawn in an element's own space, as cc draws a render surface, and the resolution it
+/// is drawn at: layer pixels per pixel of that space.
+#[derive(Clone, Copy)]
+pub(crate) struct LayerFit {
+  /// Where the layer sits, in the element's space at `resolution`.
+  pub(crate) placement: Placement,
+  pub(crate) resolution: f32,
+}
 
-  within_pixmap_pixel_budget(size).then_some(CanvasViewport {
-    origin: Point {
-      x: placement.left,
-      y: placement.top,
-    },
-    size,
-  })
+impl LayerFit {
+  /// The part of `content` within `visible` grown by `reach` on every side and `margin` past
+  /// `content`, all in the element's space, at the highest resolution of one over a power of two
+  /// that fits the pixmap budget. None only where nothing of `content` is visible.
+  /// Approximate: cc keeps a surface at its contents scale and clamps it to the largest texture,
+  /// where takumi lowers the resolution so the whole visible part still draws.
+  pub(crate) fn of(
+    visible: SceneBounds,
+    reach: i32,
+    content: SceneBounds,
+    margin: i32,
+  ) -> Option<Self> {
+    let clip = CanvasViewport::covering(SceneBounds {
+      left: visible.left.saturating_sub(reach),
+      top: visible.top.saturating_sub(reach),
+      right: visible.right.saturating_add(reach),
+      bottom: visible.bottom.saturating_add(reach),
+    })?;
+    let placement = clip.clamp_bounds(content, margin)?;
+
+    successors(Some(1.0_f32), |resolution| Some(resolution / 2.0))
+      .take(32)
+      .find_map(|resolution| {
+        let at = |edge: i32| edge as f32 * resolution;
+        let scaled = Placement::from_bounds(
+          at(placement.left).floor() as i32,
+          at(placement.top).floor() as i32,
+          at(placement.right()).ceil() as i32,
+          at(placement.bottom()).ceil() as i32,
+        )?;
+
+        within_pixmap_pixel_budget(Size::new(scaled.width, scaled.height)).then_some(Self {
+          placement: scaled,
+          resolution,
+        })
+      })
+  }
+
+  /// The layer as a viewport over its pixels in the element's space at its resolution.
+  pub(crate) fn viewport(self) -> CanvasViewport {
+    CanvasViewport {
+      origin: Point {
+        x: self.placement.left,
+        y: self.placement.top,
+      },
+      size: Size::new(self.placement.width, self.placement.height),
+    }
+  }
 }
 
 /// The pixels of `layer`, in an element's upright space, sampled from `canvas` through
@@ -499,12 +518,29 @@ impl Backdrop {
       );
     }
 
-    let Some(to_upright) = residual.invert() else {
+    let Some(to_element) = residual.invert() else {
       return Ok(None);
     };
-    let Some(layer) = upright_layer(canvas.viewport(), to_upright, layout_size, scale, context)
+    let reach = backdrop_filter_padding(filters, &context.sizing, scale);
+    let border_box = SceneBounds::enclosing(
+      0.0,
+      0.0,
+      layout_size.width * scale.x,
+      layout_size.height * scale.y,
+    );
+    let Some(fit) = canvas
+      .viewport()
+      .bounds()
+      .mapped(to_element)
+      .and_then(|visible| LayerFit::of(visible, reach, border_box, 0))
     else {
       return Ok(None);
+    };
+    let layer = fit.viewport();
+    let to_upright = Affine::scale(fit.resolution, fit.resolution) * to_element;
+    let scale = Point {
+      x: scale.x * fit.resolution,
+      y: scale.y * fit.resolution,
     };
     let Some(upright) = read_through(canvas, to_upright, layer) else {
       return Ok(None);
@@ -533,6 +569,7 @@ impl Backdrop {
         origin: Point { x: 0, y: 0 },
         to_layer: Some(
           residual
+            * Affine::scale(1.0 / fit.resolution, 1.0 / fit.resolution)
             * Affine::translation(
               (layer.origin.x + region.left) as f32,
               (layer.origin.y + region.top) as f32,
@@ -589,9 +626,14 @@ fn apply_drop_shadow_filter(
     x: shadow.blur_radius * scale.x,
     y: shadow.blur_radius * scale.y,
   };
-  let padding = BlurType::Filter.extent(radius.x.max(radius.y)).ceil() as u32;
-  let offset_x = (shadow.offset_x * scale.x).floor() as i32;
-  let offset_y = (shadow.offset_y * scale.y).floor() as i32;
+  // Each axis pads by its own blur, so a long blur along one axis leaves the other's narrow.
+  let padding = radius.map(|radius| padding_of(BlurType::Filter.extent(radius)) as u32);
+  // Wide enough that an offset past `i32` still lands, or misses, the layer exactly, and bounded
+  // so the edges it moves cannot overflow.
+  const MAX_OFFSET: i64 = 1 << 40;
+  let offset = |offset: f32| (offset.floor() as i64).clamp(-MAX_OFFSET, MAX_OFFSET);
+  let offset_x = offset(shadow.offset_x * scale.x);
+  let offset_y = offset(shadow.offset_y * scale.y);
 
   let [sr, sg, sb, sa] = shadow.color.0;
   let shadow_rgb = [sr, sg, sb];
@@ -608,10 +650,10 @@ fn apply_drop_shadow_filter(
 
   let shadow_width = source_bounds
     .width
-    .saturating_add(padding.saturating_mul(2));
+    .saturating_add(padding.x.saturating_mul(2));
   let shadow_height = source_bounds
     .height
-    .saturating_add(padding.saturating_mul(2));
+    .saturating_add(padding.y.saturating_mul(2));
 
   let Some(area) = checked_area(shadow_width, shadow_height, 1) else {
     return Ok(());
@@ -620,7 +662,7 @@ fn apply_drop_shadow_filter(
 
   for y in 0..source_bounds.height {
     let src_row = (source_bounds.top as u32 + y) as usize * canvas_width as usize;
-    let dst_row = (y + padding) as usize * shadow_width as usize + padding as usize;
+    let dst_row = (y + padding.y) as usize * shadow_width as usize + padding.x as usize;
     for x in 0..source_bounds.width {
       let alpha = source_pixels[src_row + (source_bounds.left as u32 + x) as usize][3];
       shadow_alpha[dst_row + x as usize] = mul_div_255(sa, alpha);
@@ -635,27 +677,24 @@ fn apply_drop_shadow_filter(
     BlurType::Filter,
   )?;
 
-  let dest_left = source_bounds.left + offset_x - padding as i32;
-  let dest_top = source_bounds.top + offset_y - padding as i32;
-  let dest_right = dest_left + shadow_width as i32;
-  let dest_bottom = dest_top + shadow_height as i32;
-
+  let dest_left = i64::from(source_bounds.left) + offset_x - i64::from(padding.x);
+  let dest_top = i64::from(source_bounds.top) + offset_y - i64::from(padding.y);
   let start_x = dest_left.max(0);
   let start_y = dest_top.max(0);
-  let end_x = dest_right.min(canvas_width as i32);
-  let end_y = dest_bottom.min(canvas_height as i32);
+  let end_x = (dest_left + i64::from(shadow_width)).min(i64::from(canvas_width));
+  let end_y = (dest_top + i64::from(shadow_height)).min(i64::from(canvas_height));
   if start_x >= end_x || start_y >= end_y {
     return Ok(());
   }
 
   let canvas_data = pixmap.data_mut();
   for y in start_y..end_y {
-    let shadow_y = (y - dest_top) as u32;
+    let shadow_y = (y - dest_top) as usize;
     for x in start_x..end_x {
-      let shadow_x = (x - dest_left) as u32;
-      let sa_px = shadow_alpha[(shadow_y * shadow_width + shadow_x) as usize];
+      let shadow_x = (x - dest_left) as usize;
+      let sa_px = shadow_alpha[shadow_y * shadow_width as usize + shadow_x];
       if sa_px > 0 {
-        let pixel_index = ((y as u32 * canvas_width + x as u32) * 4) as usize;
+        let pixel_index = (y as usize * canvas_width as usize + x as usize) * 4;
         composite_pixel_under(
           &mut canvas_data[pixel_index..pixel_index + 4],
           shadow_rgb,

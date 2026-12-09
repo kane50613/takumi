@@ -203,6 +203,11 @@ pub fn expand_filter_bounds(
   sizing: &SizingContext,
   transform: Affine,
 ) -> SceneBounds {
+  // Mapping through the layer and back would grow turned bounds to an enclosing rectangle twice.
+  if !filters.iter().any(Filter::moves_pixels) {
+    return bounds;
+  }
+
   let (scale, residual) = transform.decompose_layer();
   let Some(layer) = residual
     .invert()
@@ -547,6 +552,7 @@ impl ToCss for Filter {
 
 #[cfg(test)]
 mod tests {
+  use std::f32::consts::FRAC_1_SQRT_2;
 
   use super::*;
   use crate::{
@@ -637,6 +643,26 @@ mod tests {
     assert_eq!(
       expand_filter_bounds(&filters, rect(0, 0, 100, 50), &sizing(), Affine::IDENTITY),
       rect(-21, -16, 121, 66)
+    );
+  }
+
+  /// Turned bounds come back as they went in when no filter moves a pixel, rather than grown to
+  /// an enclosing rectangle of an enclosing rectangle.
+  #[test]
+  fn turned_bounds_without_a_moving_filter_stay_put() {
+    let filters = Filters::from_css_str("grayscale(1) opacity(0.5)").unwrap();
+    let turned = Affine {
+      a: FRAC_1_SQRT_2,
+      b: FRAC_1_SQRT_2,
+      c: -FRAC_1_SQRT_2,
+      d: FRAC_1_SQRT_2,
+      x: 0.0,
+      y: 0.0,
+    };
+
+    assert_eq!(
+      expand_filter_bounds(&filters, rect(0, 0, 100, 100), &sizing(), turned),
+      rect(0, 0, 100, 100)
     );
   }
 

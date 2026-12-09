@@ -313,7 +313,7 @@ impl Affine {
   #[inline(always)]
   pub fn transform_point(self, x: f32, y: f32) -> (f32, f32) {
     // Exact, as Skia's type mask is, so a skew too small for `only_translation` still applies.
-    if self.a == 1.0 && self.b == 0.0 && self.c == 0.0 && self.d == 1.0 {
+    if self.is_translation() {
       return (x + self.x, y + self.y);
     }
 
@@ -338,6 +338,9 @@ impl Affine {
   /// render surface: the scale the layer a filter runs in is drawn at, how far the transform
   /// stretches each axis, and the transform left to place that layer, which is `self` once the
   /// scale applies first.
+  /// Approximate: Skia rejects a nearly zero scale and falls back to another decomposition, where
+  /// this divides by every nonzero scale and keeps a zero column, which leaves a residual that does
+  /// not invert for callers to reject.
   pub fn decompose_layer(self) -> (Point<f32>, Self) {
     let (x, y) = self.scale_components();
     let unit = |component: f32, scale: f32| {
@@ -360,7 +363,8 @@ impl Affine {
     )
   }
 
-  /// Whether the transform only moves, which a layer it places needs no resampling for.
+  /// Whether the transform only moves, exactly, which a layer it places needs no resampling for.
+  /// [`Affine::only_translation`] is the tolerant test.
   pub fn is_translation(self) -> bool {
     self.a == 1.0 && self.b == 0.0 && self.c == 0.0 && self.d == 1.0
   }
