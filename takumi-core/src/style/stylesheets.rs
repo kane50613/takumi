@@ -1693,6 +1693,19 @@ macro_rules! define_style {
               }
             },
             Self::VarRef(var_ref) => var_ref.apply(style, parent),
+            // Blink's `TextAlign::ApplyValue`: `th`'s `-internal-center` gives way to a parent's
+            // non-initial alignment. <https://html.spec.whatwg.org/multipage/rendering.html#tables-2>
+            Self::TextAlign(TextAlign::InternalCenter) => {
+              let parent_align = parent.map_or_else(TextAlign::default, |parent| {
+                parent.inherited_data.text_align
+              });
+
+              style.inherited_data_mut().text_align = if parent_align == TextAlign::default() {
+                TextAlign::Center
+              } else {
+                parent_align
+              };
+            }
             $($(Self::[<$longhand:camel>](value) => style.[<$group _mut>]().$longhand = value,)*)*
             $(
               Self::[<$transient:camel>](value) => {

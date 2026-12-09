@@ -195,7 +195,7 @@ impl<'a, 'c> LineInfo<'a, 'c> {
   fn compute_needs_accurate_end_position(&self) -> bool {
     match text_align(&self.line_style.style, false) {
       TextAlign::Start => false,
-      TextAlign::End | TextAlign::Center | TextAlign::Justify => true,
+      TextAlign::End | TextAlign::Center | TextAlign::InternalCenter | TextAlign::Justify => true,
       TextAlign::Left => self.base_direction == TextDirection::Rtl,
       TextAlign::Right => self.base_direction == TextDirection::Ltr,
     }

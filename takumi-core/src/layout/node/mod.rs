@@ -26,7 +26,7 @@ use crate::{
   },
   style::{
     Direction, IgnoredDeclaration, Lang, LangAttribute, Style, StyleDeclaration, TailwindValues,
-    ToCss, TwRule, tw::TailwindCache,
+    TextAlign, ToCss, TwRule, tw::TailwindCache,
   },
   viewport::Viewport,
 };
@@ -670,10 +670,36 @@ impl Node {
     }
   }
 
+  /// A `th` preset's `text-align: center` as Blink's `-internal-center`, which gives way to a
+  /// parent's non-initial alignment. The JS presets are typed as React's `CSSProperties`, which
+  /// cannot write `-internal-center`.
+  // TODO(v3): drop once element presets live in core and `th`'s names `-internal-center` itself.
+  fn center_table_header_preset(&self, preset: &mut Option<Arc<Style>>) {
+    let is_table_header = self
+      .tag_name()
+      .is_some_and(|tag| tag.eq_ignore_ascii_case("th"));
+    let centered = |declaration: &StyleDeclaration| {
+      matches!(declaration, StyleDeclaration::TextAlign(TextAlign::Center))
+    };
+    let Some(preset) = preset
+      .as_mut()
+      .filter(|preset| is_table_header && preset.declarations.declarations.iter().any(centered))
+    else {
+      return;
+    };
+
+    for declaration in &mut Arc::make_mut(preset).declarations.declarations {
+      if let StyleDeclaration::TextAlign(align @ TextAlign::Center) = declaration {
+        *align = TextAlign::InternalCenter;
+      }
+    }
+  }
+
   pub(crate) fn take_style_layers(&mut self) -> NodeStyleLayers {
     let mut preset = self.metadata.preset.take();
 
     self.push_image_size_preset(&mut preset);
+    self.center_table_header_preset(&mut preset);
 
     let mut inline = self.metadata.style.take();
 

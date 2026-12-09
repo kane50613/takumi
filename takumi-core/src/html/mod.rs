@@ -183,7 +183,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ),
   (
     "th",
-    "display:table-cell;padding:1px;vertical-align:inherit;font-weight:bold;text-align:center",
+    "display:table-cell;padding:1px;vertical-align:inherit;font-weight:bold;text-align:-internal-center",
   ),
   ("caption", "display:table-caption;text-align:center"),
   ("colgroup", "display:table-column-group"),

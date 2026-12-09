@@ -520,6 +520,10 @@ pub enum TextAlign {
   Start,
   /// Aligns inline content to the end edge of the line box (language-dependent)
   End,
+  /// Blink's `-internal-center` for `th`: centers unless the parent's `text-align` is not the
+  /// initial value, which it takes instead, so no computed style holds it. Approximate: Blink
+  /// parses it only in the user-agent stylesheet, and an author may write it here too.
+  InternalCenter,
 }
 
 impl_css_enum!(
@@ -529,7 +533,8 @@ impl_css_enum!(
   "center" => TextAlign::Center,
   "justify" => TextAlign::Justify,
   "start" => TextAlign::Start,
-  "end" => TextAlign::End
+  "end" => TextAlign::End,
+  "-internal-center" => TextAlign::InternalCenter
 );
 
 impl TextAlign {

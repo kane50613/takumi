@@ -2457,3 +2457,32 @@ fn computed_style_takes_a_struct_update() {
 
   assert_eq!(style, ComputedStyle::default());
 }
+
+/// A `th` whose preset centers it, as the JS helpers' presets do, takes a parent's non-initial
+/// `text-align` instead, as HTML's `th` rule does.
+#[test]
+fn a_table_header_preset_centers_only_under_an_initial_text_align() {
+  let child_x = |parent_style: serde_json::Value| {
+    let header = Node::container([Node::container([]).with_style(
+      serde_json::from_value(serde_json::json!({
+        "display": "inline-block", "width": 20, "height": 10
+      }))
+      .expect("style should deserialize"),
+    )])
+    .with_tag_name("th")
+    .with_preset(
+      serde_json::from_value::<Style>(serde_json::json!({
+        "display": "block", "width": 200, "textAlign": "center"
+      }))
+      .expect("preset should deserialize"),
+    );
+    let root = Node::container([header])
+      .with_style(serde_json::from_value(parent_style).expect("style should deserialize"));
+
+    measure_with_css(root, "").children[0].children[0].transform[4]
+  };
+
+  assert_eq!(child_x(serde_json::json!({})), 90.0);
+  assert_eq!(child_x(serde_json::json!({ "textAlign": "right" })), 180.0);
+  assert_eq!(child_x(serde_json::json!({ "textAlign": "left" })), 0.0);
+}
