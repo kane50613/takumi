@@ -12,6 +12,7 @@ impl Node {
   }
 
   /// A copy of this node without its children, which is all resolving its own style reads.
+  #[cfg(feature = "fragmentation")]
   pub(crate) fn without_children(&self) -> Self {
     let kind = match &self.kind {
       NodeKind::Container { .. } => NodeKind::Container {

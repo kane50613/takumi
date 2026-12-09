@@ -129,6 +129,7 @@ impl Node {
 
   /// The element without its children, keeping the direction `dir=auto` reads from them as its
   /// own `dir`.
+  #[cfg(feature = "fragmentation")]
   pub(crate) fn without_children_keeping_direction(&self) -> Self {
     let mut shell = self.without_children();
 
@@ -271,6 +272,7 @@ mod tests {
     );
   }
 
+  #[cfg(feature = "fragmentation")]
   #[test]
   fn a_shell_keeps_the_direction_its_text_gave_it() {
     let root = element("html", &[("dir", "auto")], vec![Node::text("مرحبا")]);

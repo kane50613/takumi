@@ -9,7 +9,7 @@ use crate::{
   context::RenderContext,
   geometry::{AvailableSpace, NodeId, Point, Rect, Size},
   layout::{
-    counters::{CountersAttachmentContext, ListItemCounter, PageObject},
+    counters::{CountersAttachmentContext, ListItemCounter, PAGES_COUNTER, PageObject},
     floats_utils::Float,
     layout_style::{LayoutLength, LayoutStyle},
     page_sizes::PageBox,
@@ -19,7 +19,7 @@ use crate::{
   style::{
     BoxSizing, ColorInput, ContentItem, ContentValue, Display, JustifyContent, Position,
     StyleDeclarationBlock, VerticalAlign, VerticalAlignKeyword, ZIndex,
-    page_rule::{PAGES_COUNTER, PageMarginKind, PageStyles},
+    page_rule::{PageMarginKind, PageStyles},
   },
 };
 
