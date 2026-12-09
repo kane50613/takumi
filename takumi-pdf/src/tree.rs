@@ -227,7 +227,7 @@ impl PagedContent {
 
 // The root fills the content box like a browser body, and keeps the margins of what it holds
 // inside it.
-fn fill_root(node: Node, viewport: Viewport) -> Node {
+pub(crate) fn fill_root(node: Node, viewport: Viewport) -> Node {
   let mut style = Style::default()
     .display(Display::FlowRoot)
     .width(100.0.percent());
