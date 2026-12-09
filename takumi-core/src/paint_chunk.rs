@@ -167,19 +167,18 @@ impl<'s> OpenBox<'s> {
 
   /// Pushes the outlines of the inline elements Blink paints before `child`'s, when `child` is a
   /// block-in-inline of the box's inline content.
-  fn split_at(&mut self, child: &NodePaint, chunks: &mut Vec<PaintChunk<'s>>) -> bool {
+  fn split_at(&mut self, child: &NodePaint, chunks: &mut Vec<PaintChunk<'s>>) {
     let Some(order) = self.node.inline_outlines.as_ref().and_then(|outlines| {
       outlines
         .iter()
         .find(|(path, _)| *path == child.path)
         .map(|&(_, order)| order)
     }) else {
-      return false;
+      return;
     };
 
     self.push_inline_outlines(Some(order), chunks);
     self.painted = Some(order);
-    true
   }
 
   fn push_inline_outlines(&self, before: Option<OutlineOrder>, chunks: &mut Vec<PaintChunk<'s>>) {
@@ -239,11 +238,14 @@ impl<'s> OutlinePhase<'s> {
       Some(block) => {
         block.split_at(node, &mut self.chunks);
       }
+      // A fragmented root has a root per fragment, and its boxes split the one they paint under.
       None => {
-        for root in &mut self.roots {
-          if root.split_at(node, &mut self.chunks) {
-            break;
-          }
+        if let Some(root) = self
+          .roots
+          .iter_mut()
+          .find(|root| root.node.fragment_index == node.context_fragment)
+        {
+          root.split_at(node, &mut self.chunks);
         }
       }
     }

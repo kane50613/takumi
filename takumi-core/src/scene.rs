@@ -37,6 +37,9 @@ pub struct NodePaint {
   pub node_id: NodeId,
   /// Which of the node's fragments it paints.
   pub fragment_index: usize,
+  /// The fragment index of the root of the stacking context it paints in, which tells the roots
+  /// of a fragmented root box apart.
+  pub context_fragment: usize,
   /// Accumulated transform applied when painting.
   pub transform: Affine,
   /// Blink's paint offset of the border box: where it sits in the space paint snaps to pixels in.
@@ -352,6 +355,8 @@ struct StackingContextBuildVisit {
   state: PropertyState,
   /// The context in-flow boxes and floats paint in.
   context_id: usize,
+  /// The fragment index of that context's root.
+  context_fragment: usize,
   /// The nearest stacking context, where positioned boxes paint.
   stacking_id: usize,
   /// The clip the nearest line-clamp container gives the floats it clips.
@@ -490,6 +495,7 @@ fn build_layers(
         container_size,
         state: PropertyState::default(),
         context_id: 0,
+        context_fragment: fragment_index,
         stacking_id: 0,
         line_clamp_float_clip: None,
         parent_display: None,
@@ -620,6 +626,7 @@ fn build_layers(
 
     let node_paint = NodePaint {
       path: visit.path.clone(),
+      context_fragment: visit.context_fragment,
       node_id: visit.node_id,
       fragment_index: visit.fragment_index,
       transform: current_transform,
@@ -666,6 +673,7 @@ fn build_layers(
       };
 
     let mut context_id = visit.context_id;
+    let mut context_fragment = visit.context_fragment;
     let mut stacking_id = visit.stacking_id;
 
     if visit.is_root {
@@ -698,6 +706,7 @@ fn build_layers(
           atomic,
         );
         context_id = child_context;
+        context_fragment = visit.fragment_index;
         if creates_stacking_context {
           stacking_id = child_context;
         }
@@ -779,6 +788,7 @@ fn build_layers(
         container_size: child_container_size,
         state: node_properties.contents,
         context_id,
+        context_fragment,
         stacking_id,
         line_clamp_float_clip,
         parent_display: Some(current.context.style.base_data.display),
@@ -827,6 +837,7 @@ fn build_layers(
           effect: node_properties.contents.effect,
         },
         context_id,
+        context_fragment,
         stacking_id,
         line_clamp_float_clip,
         parent_display: Some(current.context.style.base_data.display),
@@ -2152,13 +2163,14 @@ fn inline_outlines(
     block.inline_child_paths()
   };
 
+  // A layer paints only the block-in-inlines inside its own span.
   Some(
     block_in_inlines
       .iter()
       .filter_map(|(id, order)| {
-        let relative = paths.get(id)?;
+        let inline_path = [block_path, paths.get(id)?.as_slice()].concat();
 
-        Some(([block_path, relative.as_slice()].concat(), *order))
+        (layer.is_none() || inline_path.starts_with(path)).then_some((inline_path, *order))
       })
       .collect(),
   )

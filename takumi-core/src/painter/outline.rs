@@ -157,6 +157,8 @@ impl ElementOutlineRects {
 struct ComplexOutline {
   /// The contours of the outline's outer edge.
   outer: RightAnglePath,
+  /// The outer edge's bounds, which every clip of a paint reads.
+  bounds: (Point<f32>, Point<f32>),
   width: f32,
   offset: f32,
   style: BorderStyle,
@@ -189,6 +191,7 @@ impl ComplexOutline {
       style => (style, color),
     };
     Self {
+      bounds: outer.bounds(),
       outer,
       width,
       offset,
@@ -225,7 +228,7 @@ impl ComplexOutline {
   /// Blink's `MakeClipOutPath`: everything around `path` inside the outline's bounds, keeping the
   /// areas its crossing edges wind the other way.
   fn clip_out(&self, mut path: Vec<PathCommand>) -> FillShape {
-    let (low, high) = self.outer.bounds();
+    let (low, high) = self.bounds;
 
     path.move_to((low.x, low.y));
     path.line_to((low.x, high.y));
@@ -240,7 +243,7 @@ impl ComplexOutline {
 
   /// Fills the rect around the outline, which the open clips cut to shape.
   fn fill_bounds(&self, color: Color, at: Affine, device: &mut dyn PaintDevice) {
-    let (low, high) = self.outer.bounds();
+    let (low, high) = self.bounds;
 
     device.fill_shape(
       &FillShape::Rect(Size {
@@ -280,7 +283,7 @@ impl ComplexOutline {
       !color.is_opaque() && !matches!(self.style, BorderStyle::Solid | BorderStyle::Double);
 
     if alpha_layer {
-      let (low, high) = self.outer.bounds();
+      let (low, high) = self.bounds;
 
       device.begin_layer(
         color.alpha(),
@@ -502,7 +505,7 @@ impl ComplexOutline {
     end: Point<f32>,
     next: Point<f32>,
   ) -> FillShape {
-    let (low, high) = self.outer.bounds();
+    let (low, high) = self.bounds;
     let slope = |first: Point<f32>, corner: Point<f32>, third: Point<f32>| {
       let same = if first.x == corner.x {
         (third.x > corner.x) == (corner.y > first.y)
