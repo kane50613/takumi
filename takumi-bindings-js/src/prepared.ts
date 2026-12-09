@@ -196,21 +196,22 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   );
 }
 
-/** `layout`'s own `glyphImages` with `loaded` for the clusters it leaves out, or nothing to change. */
-function withGlyphImages(
-  layout: unknown,
-  loaded: Record<string, string> | undefined,
-): { glyphImages?: Record<string, string> } {
-  if (!loaded) {
-    return {};
-  }
-
+/** The `glyphImages` option `layout` sets itself. */
+function ownGlyphImages(layout: unknown): Record<string, string> | undefined {
   const own =
     typeof layout === "object" && layout !== null && "glyphImages" in layout
       ? layout.glyphImages
       : undefined;
 
-  return { glyphImages: isStringRecord(own) ? { ...own, ...loaded } : loaded };
+  return isStringRecord(own) ? own : undefined;
+}
+
+/** `layout`'s own `glyphImages` with `loaded` for the clusters it leaves out, or nothing to change. */
+function withGlyphImages(
+  layout: unknown,
+  loaded: Record<string, string> | undefined,
+): { glyphImages?: Record<string, string> } {
+  return loaded ? { glyphImages: { ...ownGlyphImages(layout), ...loaded } } : {};
 }
 
 type PreparedState<TSource, TLayout> = {
@@ -414,7 +415,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       sources: provided,
       store: downloadStore(fetchOptions.fetch),
       fetchCache,
-      glyphImages: new Set(Object.values(request.glyphImages ?? {})),
+      glyphImages: new Set(Object.values({ ...ownGlyphImages(layout), ...request.glyphImages })),
       signal,
     };
 
@@ -460,17 +461,26 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       (src) => sources.has(src) && !entries.some((entry) => entry.src === src),
     );
 
-    if (fetchMissing && fresh.length > 0) {
-      const fetched = await loadImages(fresh);
-
-      entries.push(
-        ...fetched
-          .filter((image) => fresh.includes(image.src))
-          .map((image) => ({ cache, ...image })),
-      );
+    if (!fetchMissing || fresh.length === 0) {
+      return mapped;
     }
 
-    return mapped;
+    const fetched = (await loadImages(fresh)).filter((image) => fresh.includes(image.src));
+
+    entries.push(...fetched.map((image) => ({ cache, ...image })));
+
+    // A cluster whose image failed to fetch falls back to the fonts, which a read then counts.
+    const failed = fresh.filter((src) => !fetched.some((image) => image.src === src));
+
+    if (failed.length === 0) {
+      return mapped;
+    }
+
+    request.glyphImages = Object.fromEntries(
+      Object.entries(glyphImages).filter(([, src]) => !failed.includes(src)),
+    );
+
+    return read();
   };
 
   const tried = new Set<string>();

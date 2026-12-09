@@ -86,3 +86,29 @@ test("leaves an emoji a loaded font draws to the font", async () => {
 
   expect(fetch).not.toHaveBeenCalled();
 });
+
+test("hands loadFallbackFonts an emoji whose image fails to fetch", async () => {
+  const fetch = mock(async (_url: string | URL | Request) => new Response(null, { status: 404 }));
+  const loadFallbackFonts = mock((_characters: string[]) => undefined);
+
+  await render(<div style={{ fontSize: 20 }}>😀</div>, {
+    ...raw,
+    images: { fetch },
+    loadFallbackFonts,
+  });
+
+  expect(loadFallbackFonts.mock.calls).toEqual([[["😀"]]]);
+});
+
+test("renders past a glyph image of its own that fails to fetch", async () => {
+  const fetch = mock(async (_url: string | URL | Request) => new Response(null, { status: 404 }));
+
+  await render(<div style={{ fontSize: 20 }}>A</div>, {
+    ...raw,
+    emoji: "from-font",
+    images: { fetch },
+    glyphImages: { A: "https://images.test/a.png" },
+  });
+
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://images.test/a.png"]);
+});
