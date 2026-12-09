@@ -1,0 +1,58 @@
+name: Fuzz
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - fuzz/**
+      - takumi-core/src/path/**
+      - takumi-raster/src/coverage/**
+      - .github/workflows/fuzz.yml
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [coverage, stroke, curve_geometry, font, html_render, pdf]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          # The toolchain the wasm builds pin, since `cargo fuzz` needs a nightly.
+          toolchain: nightly-2026-08-05
+          binstall: cargo-fuzz
+          stage: test
+
+      # A pull request runs each target a minute, the nightly run twenty.
+      - name: Fuzz
+        env:
+          SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && 60 || 1200 }}
+          TARGET: ${{ matrix.target }}
+        run: cargo fuzz run --fuzz-dir fuzz "$TARGET" -- -max_total_time="$SECONDS_PER_TARGET" -rss_limit_mb=4096
+
+      - name: Upload crash
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
