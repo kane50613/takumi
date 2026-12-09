@@ -51,9 +51,9 @@ pub struct SizingContext {
   /// it has none, as Blink's `FontSizes::Ex`.
   #[builder(default = viewport.to_device(viewport.font_size) / 2.0)]
   pub(crate) ex: f32,
-  /// Pixel basis for the `cap` unit: the cap height of the primary font, or zero without one, as
-  /// Blink's `FontSizes::Cap`.
-  #[builder(default)]
+  /// Pixel basis for the `cap` unit: the cap height of the primary font, as Blink's
+  /// `FontSizes::Cap`, or half the font size where no font is read, as `ex` takes it.
+  #[builder(default = viewport.to_device(viewport.font_size) / 2.0)]
   pub(crate) cap: f32,
   /// The root element's `cap` basis, once the root resolved it.
   #[builder(default)]
@@ -162,8 +162,8 @@ impl SizingContext {
   }
 
   /// The sizing a media or container query resolves its lengths in: the viewport's font.
-  /// Approximate: Blink's `MediaValues` read the initial font's metrics, where takumi has no font
-  /// here, so `ch` and `ex` take half an em and `cap` zero, as Blink does without a primary font.
+  /// Approximate: Blink's `MediaValues` read the initial font's metrics, where takumi reads no font
+  /// here, so `ch`, `ex`, and `cap` take half an em, Blink's `ex` without an x-height.
   pub(crate) fn for_media(viewport: Viewport) -> Self {
     let font_size = viewport.to_device(viewport.font_size);
 
@@ -179,7 +179,7 @@ impl SizingContext {
       root_line_height: Some(font_size),
       ch: font_size / 2.0,
       ex: font_size / 2.0,
-      cap: 0.0,
+      cap: font_size / 2.0,
       root_cap: None,
       color_scheme: viewport.color_scheme,
     }
