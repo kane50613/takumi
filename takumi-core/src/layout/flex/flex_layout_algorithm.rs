@@ -180,6 +180,11 @@ impl LayoutUnitDiffuser {
 
     self.base
   }
+
+  /// Blink's `BaseSize`.
+  fn base_size(&self) -> LayoutUnit {
+    self.base
+  }
 }
 
 /// Blink's `PhysicalToFlex`: the four sides of a physical strut in flex-relative terms.
@@ -1418,6 +1423,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
     let mut space_between_lines =
       align_content.distribution_space(cross_axis_free_space, num_lines);
+
+    self.keep_effective_gap_between_lines(self.gap_between_lines + space_between_lines.base_size());
+
     let mut line_cross_axis_offset =
       if self.is_column {
         self.border_padding.inline_start
@@ -1562,13 +1570,13 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
           LogicalOffset::new(main_axis_offset, cross_axis_offset)
         };
 
-        main_axis_offset += item.flexed_border_box_size()
-          + margin.main_end
-          + space_between_items.next()
-          + self.gap_between_items;
+        let gap_after_item = space_between_items.next() + self.gap_between_items;
+
+        main_axis_offset += item.flexed_border_box_size() + margin.main_end + gap_after_item;
 
         // A container that breaks lays its items out on each page from where they sit here.
         if self.is_involved_in_block_fragmentation() {
+          self.keep_effective_gap_between_items(flex_line, gap_after_item);
           self.keep_item_for_fragmentation(
             flex_line,
             &item,
@@ -2043,6 +2051,10 @@ impl FlexLayoutAlgorithm<'_, '_> {
     _result: &LayoutResult,
   ) {
   }
+
+  fn keep_effective_gap_between_items(&self, _flex_line: &mut FlexLine, _gap: LayoutUnit) {}
+
+  fn keep_effective_gap_between_lines(&mut self, _gap: LayoutUnit) {}
 
   fn fragment_block_size(
     &mut self,

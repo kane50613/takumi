@@ -58,6 +58,8 @@ pub(crate) struct FlexBreakTokenData {
   pub(crate) out_of_flow_children: Vec<NodeId>,
   pub(crate) intrinsic_block_size: LayoutUnit,
   pub(crate) break_before_row: FlexBreakBeforeRow,
+  /// Blink's `FlexGapBreakTokenData::effective_gap_between_lines`.
+  pub(crate) effective_gap_between_lines: LayoutUnit,
 }
 
 /// The state of Blink's `FlexLayoutAlgorithm` that block fragmentation reads and writes.
@@ -82,6 +84,9 @@ pub(super) struct FlexFragmentation {
   last_line_index_to_process_first_child: Option<usize>,
   /// Blink's `intrinsic_block_size_` of this fragment.
   intrinsic_block_size: LayoutUnit,
+  /// Blink's `effective_gap_between_lines`: the gap between lines, with the space `align-content`
+  /// puts there.
+  effective_gap_between_lines: LayoutUnit,
 }
 
 impl FlexFragmentation {
@@ -151,6 +156,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
 
     self.fragmentation.row_break_between = data.row_break_between.clone();
     self.fragmentation.break_before_row = data.break_before_row;
+    self.fragmentation.effective_gap_between_lines = data.effective_gap_between_lines;
     Some((
       data.flex_lines.clone(),
       data.out_of_flow_children.clone(),
@@ -240,6 +246,17 @@ impl FlexLayoutAlgorithm<'_, '_> {
     });
   }
 
+  /// Keeps the gap after `flex_line`'s first item, before the item itself is kept.
+  pub(super) fn keep_effective_gap_between_items(&self, flex_line: &mut FlexLine, gap: LayoutUnit) {
+    if flex_line.line_items_data.is_empty() && flex_line.item_indices.len() > 1 {
+      flex_line.effective_gap_between_items = gap;
+    }
+  }
+
+  pub(super) fn keep_effective_gap_between_lines(&mut self, gap: LayoutUnit) {
+    self.fragmentation.effective_gap_between_lines = gap;
+  }
+
   /// The fragmentation part of Blink's `LayoutInternal`: the items laid out on this page, and the
   /// fragment's block size.
   pub(super) fn fragment_block_size(
@@ -322,6 +339,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
         out_of_flow_children,
         intrinsic_block_size,
         break_before_row: self.fragmentation.break_before_row,
+        effective_gap_between_lines: self.fragmentation.effective_gap_between_lines,
       })));
   }
 
@@ -410,6 +428,36 @@ impl FlexLayoutAlgorithm<'_, '_> {
   /// Blink's `FragmentainerSpaceAvailable`.
   fn fragmentainer_space_available(&self, block_offset: LayoutUnit) -> LayoutUnit {
     (self.builder.fragmentainer_space_left(true) - block_offset).clamp_negative_to_zero()
+  }
+
+  /// Blink's `UpdateOffsetAdjustmentForSuppressedRowGap`: the part of `gap` past the break moves
+  /// `flex_line`'s items up, since a gap that coincides with a break disappears.
+  /// <https://drafts.csswg.org/css-gaps-1/#gaps>
+  fn update_offset_adjustment_for_suppressed_row_gap(
+    &self,
+    gap: LayoutUnit,
+    previous_content_block_end: LayoutUnit,
+    flex_line: &mut FlexLine,
+  ) {
+    if gap == LayoutUnit::ZERO || !self.space.has_block_fragmentation() {
+      return;
+    }
+
+    if self
+      .builder
+      .last_child_break_token()
+      .is_some_and(|token| token.is_forced_break)
+    {
+      flex_line.item_offset_adjustment -= gap;
+      return;
+    }
+
+    let available_space = self.fragmentainer_space_available(previous_content_block_end);
+
+    // A column's gap may fit whole before an item that does not, and then nothing moves.
+    if gap > available_space {
+      flex_line.item_offset_adjustment -= gap - available_space;
+    }
   }
 
   /// Blink's `ConsumeRemainingFragmentainerSpace`: the fragment fills the rest of the page after a
@@ -888,6 +936,16 @@ impl FlexLayoutAlgorithm<'_, '_> {
               is_first_for_row,
             ) {
               Ok(true) => {
+                if line_index > 0 {
+                  let previous_line_end =
+                    flex_lines[line_index - 1].line_cross_end() - offset_in_stitched_container;
+
+                  self.update_offset_adjustment_for_suppressed_row_gap(
+                    self.fragmentation.effective_gap_between_lines,
+                    previous_line_end,
+                    &mut flex_lines[line_index],
+                  );
+                }
                 self.consume_remaining_fragmentainer_space(
                   offset_in_stitched_container,
                   &mut flex_lines[line_index],
@@ -964,6 +1022,15 @@ impl FlexLayoutAlgorithm<'_, '_> {
       }
 
       if broke_before {
+        if self.is_column && item_index > 0 {
+          let flex_line = &mut flex_lines[line_index];
+
+          self.update_offset_adjustment_for_suppressed_row_gap(
+            flex_line.effective_gap_between_items,
+            self.fragmentation.intrinsic_block_size,
+            flex_line,
+          );
+        }
         self.consume_remaining_fragmentainer_space(
           offset_in_stitched_container,
           &mut flex_lines[line_index],

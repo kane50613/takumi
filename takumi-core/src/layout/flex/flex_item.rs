@@ -152,6 +152,10 @@ pub(crate) struct FlexLine {
   /// How far breaks on earlier pages moved the line's items.
   #[cfg(feature = "fragmentation")]
   pub(crate) item_offset_adjustment: LayoutUnit,
+  /// Blink's `effective_gap_between_items`: the gap after the line's first item, with the space
+  /// `justify-content` puts there.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) effective_gap_between_items: LayoutUnit,
   #[cfg(feature = "fragmentation")]
   pub(crate) has_seen_all_children: bool,
   #[cfg(feature = "fragmentation")]
