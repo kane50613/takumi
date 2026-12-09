@@ -18,12 +18,18 @@ use takumi_core::{
   resources::{
     font::FontError,
     glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
-    image::{ImageSource, RenderedImage, SvgRaster},
+    image::RenderedImage,
     image_buffer::ImageBuffer,
   },
   scene::SceneBounds,
   shadow::SizedShadow,
   style::{Color, ImageScalingAlgorithm, PaintPhase},
+};
+
+#[cfg(feature = "svg")]
+use crate::{
+  SvgPixmapRasterizer,
+  resources::image::{ImageSource, SvgRaster},
 };
 
 use super::{
@@ -34,9 +40,8 @@ use super::{
 
 use crate::{
   BlurType, CanvasSubcanvas, Error, MaskSamplingOptions, PlacedMask, Placement, Result, Style,
-  SvgPixmapRasterizer, alpha_mask, attenuate_alpha_by_mask, bitmap_coverage,
-  blur_alpha_region_bytes, cached_glyph_mask, checked_area, draw_bitmap_glyph, draw_glyph,
-  intersect_alpha_masks,
+  alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, cached_glyph_mask,
+  checked_area, draw_bitmap_glyph, draw_glyph, intersect_alpha_masks,
   layout::node::ImageData,
   placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
@@ -1038,7 +1043,7 @@ impl CanvasDevice<'_> {
       return Ok(());
     }
 
-    draw_bitmap_glyph(self.canvas, &bitmap, self.transform * transform);
+    draw_bitmap_glyph(self.canvas, &bitmap, self.transform * transform, rendering);
     Ok(())
   }
 }

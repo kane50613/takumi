@@ -454,19 +454,10 @@ impl<'c> InlineNode<'c> {
       let mut end_index = index + 1;
       let mut end_offset = start_item.end_offset();
 
-      // A symbol marker paints as a shape and an image glyph as its image, so spaces of their
-      // width stand in for their glyphs.
-      let replaced_width = if start_item.is_symbol_marker() {
-        Some(width_of_symbol(start_context).to_float())
-      } else if start_item.is_image_glyph() {
-        start_context
-          .glyph_image(&text[start_offset..end_offset])
-          .map(|(_, image)| image_glyph::advance(&image, font.description.fallback.computed_size))
-      } else {
-        None
-      };
+      // A symbol marker paints as a shape, so spaces of its width stand in for its glyphs.
+      if start_item.is_symbol_marker() {
+        let symbol_width = width_of_symbol(start_context).to_float();
 
-      if let Some(symbol_width) = replaced_width {
         items[index].shape_result = Some(Rc::new(ShapeResult::create_for_spaces(
           &font,
           direction,
@@ -491,7 +482,8 @@ impl<'c> InlineNode<'c> {
             }
 
             // A zero width non-joiner starts its own item, so breaking there prevents kerning.
-            if item.is_symbol_marker()
+            if start_item.is_image_glyph()
+              || item.is_symbol_marker()
               || item.is_image_glyph()
               || should_break_shaping_before_text(item, start_item, &font, &data.fonts)
               || text[item.start_offset()..].starts_with(ZERO_WIDTH_NON_JOINER)
@@ -528,7 +520,11 @@ impl<'c> InlineNode<'c> {
           shaper.shape_pre_segmented(&font, direction, start_offset, end_offset, &range)
         }
       };
-      let mut shape_result = if allow_shape_cache {
+      let mut shape_result = if let Some(image) =
+        image_glyph::shape(start_item, text, &font, start_offset, end_offset)
+      {
+        Rc::new(image)
+      } else if allow_shape_cache {
         font.fallback_list.shape_cache.get_or_create(
           text,
           start_offset,

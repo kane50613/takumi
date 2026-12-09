@@ -22,7 +22,8 @@ use icu_segmenter::GraphemeClusterSegmenter;
 
 use crate::{
   context::RenderContext,
-  layout::inline::inline_item::{InlineItemType, InlineItems, split},
+  fonts::{font::Font, shaping::shape_result::ShapeResult},
+  layout::inline::inline_item::{InlineItem, InlineItemType, InlineItems, split},
   resources::image::ImageSource,
 };
 
@@ -106,6 +107,33 @@ impl ImageGlyph {
   pub fn host(&self) -> &RenderContext {
     &self.host
   }
+}
+
+/// The shape of `item` when it is an image glyph whose image resolves: spaces as wide as the image
+/// at `font`'s size, standing in for the glyphs of `start..end` of `text`.
+pub(crate) fn shape(
+  item: &InlineItem<'_>,
+  text: &str,
+  font: &Font,
+  start: usize,
+  end: usize,
+) -> Option<ShapeResult> {
+  if !item.is_image_glyph() {
+    return None;
+  }
+
+  let (_, image) = item
+    .layout_object?
+    .context()
+    .glyph_image(&text[start..end])?;
+
+  Some(ShapeResult::create_for_spaces(
+    font,
+    item.direction(),
+    start as u32,
+    &text[start..end],
+    advance(&image, font.description.fallback.computed_size),
+  ))
 }
 
 /// How wide `image` draws at `font_size`: one em tall, keeping its aspect ratio.

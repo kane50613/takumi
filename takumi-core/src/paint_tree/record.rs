@@ -360,7 +360,8 @@ impl GlyphDevice for Recorder {
       return;
     };
 
-    if width <= 0.0 || height <= 0.0 {
+    // A drawable image has no shadow form, as a bitmap glyph's shadow has none in a run's outlines.
+    if self.shadow.is_some() || width <= 0.0 || height <= 0.0 {
       return;
     }
 

@@ -121,3 +121,15 @@ fn split_cluster_is_left_to_fonts() {
 
   assert!(uncovered.contains(&'👨'));
 }
+
+/// Letter spacing follows an image glyph as it follows any character, outside the image's width.
+#[test]
+fn letter_spacing_follows_each_image_glyph() {
+  let measured = measure(options(
+    r#"<div style="display: flex"><span style="font-size: 20px; line-height: 1; letter-spacing: 5px">😀😀</span></div>"#,
+    &CONTEXT,
+  ))
+  .unwrap();
+
+  assert_eq!(measured.children[0].width, 50.0);
+}

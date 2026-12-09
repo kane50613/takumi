@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use super::{
+  image_glyph,
   inline_item::{InlineItem, InlineItemType},
   inline_layout_algorithm::LineBoxFragment,
   inline_node::InlineNode,
@@ -109,8 +110,16 @@ impl<'a, 'c> FitShaper<'a, 'c> {
     font: &Font,
     spacing_description: &FontDescription,
   ) -> (ShapeResult, LayoutUnit) {
-    let mut shape_result = match &self.items_data.segments {
-      Some(segments) => segments.shape_text(
+    let image = image_glyph::shape(
+      item,
+      &self.items_data.text_content,
+      font,
+      start_offset,
+      end_offset,
+    );
+    let mut shape_result = match (image, &self.items_data.segments) {
+      (Some(image), _) => image,
+      (None, Some(segments)) => segments.shape_text(
         &self.shaper,
         font,
         item.direction(),
@@ -118,7 +127,7 @@ impl<'a, 'c> FitShaper<'a, 'c> {
         end_offset,
         item.index,
       ),
-      None => {
+      (None, None) => {
         let mut range = item.create_run_segmenter_range();
 
         range.end = end_offset;

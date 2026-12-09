@@ -139,7 +139,7 @@ impl Drawing {
   ) -> Option<Self> {
     let (image, host) = (glyph.image(), glyph.host());
 
-    if !image.is_drawable_at(size.width.round() as u32, size.height.round() as u32) {
+    if !image.is_drawable_at(size.width.ceil() as u32, size.height.ceil() as u32) {
       return None;
     }
 

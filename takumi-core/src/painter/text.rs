@@ -14,7 +14,7 @@ use crate::{
   layout::{
     inline::{
       DecorationLine, DecorationLink, FragmentBackground, ImageGlyph, InlineBackgroundFragment,
-      InlineRunLayout, PositionedInlineRun, ProcessedInlineSpan, RunMetrics,
+      InlineRunLayout, PositionedInlineRun, ProcessedInlineSpan, RunMetrics, image_glyph,
     },
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
     tree::RenderNode,
@@ -550,14 +550,13 @@ impl PaintedRun<'_> {
     if let Some(symbol_marker) = self.run.glyph_run.symbol_marker {
       return symbol_marker.paint(self.run, Color::black(), frame, device);
     }
-    if let Some(glyph) = &self.run.glyph_run.image_glyph {
-      return paint_image_glyph(self.run, glyph, GlyphFill::Mask, frame, device);
-    }
-
     for decoration in &self.decorations {
       decoration.paint_mask(device);
     }
-    device.draw_glyph_run(self.run, self.style, GlyphFill::Mask, frame);
+    match &self.run.glyph_run.image_glyph {
+      Some(glyph) => paint_image_glyph(self.run, glyph, GlyphFill::Mask, frame, device),
+      None => device.draw_glyph_run(self.run, self.style, GlyphFill::Mask, frame),
+    }
   }
 
   /// Paints what `pass` draws of the run: underline and overline, glyphs, then line-through.
@@ -581,18 +580,6 @@ impl PaintedRun<'_> {
       return;
     }
 
-    // An image glyph casts its shadow and paints like a colour glyph, without decorations of its
-    // own: the run's decorations paint with the text around it.
-    if let Some(glyph) = &run.glyph_run.image_glyph {
-      if pass.paints_glyphs() {
-        if !shadow_pass {
-          device.set_role(PaintRole::Text);
-        }
-        paint_image_glyph(run, glyph, fill, frame, device);
-      }
-      return;
-    }
-
     if paints_decorations {
       if !shadow_pass {
         device.set_role(PaintRole::TextDecoration);
@@ -606,7 +593,10 @@ impl PaintedRun<'_> {
       if !shadow_pass {
         device.set_role(PaintRole::Text);
       }
-      device.draw_glyph_run(run, style, fill, frame);
+      match &run.glyph_run.image_glyph {
+        Some(glyph) => paint_image_glyph(run, glyph, fill, frame, device),
+        None => device.draw_glyph_run(run, style, fill, frame),
+      }
     }
 
     if paints_decorations {
@@ -620,8 +610,8 @@ impl PaintedRun<'_> {
   }
 }
 
-/// Paints the image of `run`, a grapheme cluster the render draws as an image, over the em box
-/// its spaces take on the baseline.
+/// Paints the image of `run`, a grapheme cluster the render draws as an image, one em tall on the
+/// baseline at the start of its spaces, which also hold its letter spacing.
 fn paint_image_glyph(
   run: &PositionedInlineRun,
   glyph: &ImageGlyph,
@@ -644,7 +634,7 @@ fn paint_image_glyph(
       y: shaped.baseline - above,
     };
   let size = Size {
-    width: shaped.advance,
+    width: image_glyph::advance(glyph.image(), shaped.font_size),
     height: shaped.font_size,
   };
 

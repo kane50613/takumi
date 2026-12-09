@@ -20,7 +20,9 @@ use crate::{
   },
   sampler::{ImageFilter, ImageShader},
   shader::Shader,
-  style::{Affine, BlendMode, Color, FillRule, PaintPhase, math::mul_div_255},
+  style::{
+    Affine, BlendMode, Color, FillRule, ImageScalingAlgorithm, PaintPhase, math::mul_div_255,
+  },
 };
 
 /// A glyph transform split into the cached mask's transform and the whole pixels it is blitted at.
@@ -236,7 +238,7 @@ pub(crate) fn draw_glyph(
 
   match (glyph, phase) {
     (ResolvedGlyph::Bitmap(bitmap), PaintPhase::Fill) => {
-      draw_bitmap_glyph(canvas, bitmap, transform)
+      draw_bitmap_glyph(canvas, bitmap, transform, ImageScalingAlgorithm::default())
     }
     (ResolvedGlyph::Outline(outline), PaintPhase::Fill) => {
       if let Some(color_layers) = outline.color_layers()
@@ -291,12 +293,13 @@ fn draw_color_outline_image(
 }
 
 /// The alpha coverage `bitmap` leaves on the canvas drawn under `transform`, within `cull`.
-/// Draws `bitmap`'s pixels at its placement under `transform`, from the mipmap level nearest the
-/// size it lands at.
+/// Draws `bitmap`'s pixels at its placement under `transform`, sampled with `algorithm` from the
+/// mipmap level nearest the size it lands at.
 pub(crate) fn draw_bitmap_glyph(
   canvas: &mut Canvas,
   bitmap: &ResolvedBitmapGlyph,
   transform: Affine,
+  algorithm: ImageScalingAlgorithm,
 ) {
   let Ok(source) = PixmapRef::try_from(&bitmap.image) else {
     return;
@@ -319,7 +322,7 @@ pub(crate) fn draw_bitmap_glyph(
     transform,
     SamplingOptions {
       logical_to_source,
-      algorithm: Default::default(),
+      algorithm,
     },
     BlendMode::Normal,
   );
