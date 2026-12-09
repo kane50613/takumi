@@ -9,7 +9,7 @@ use crate::{
     border::BorderProperties,
     decoration::{ClipBox, ContourOrigin},
   },
-  style::{Affine, BlurType, FillRule},
+  style::{Affine, FillRule},
 };
 
 /// The shape a shadow casts before its blur.
@@ -21,7 +21,8 @@ pub enum ShadowShape {
   Outside {
     /// The rounded rectangle left unshadowed.
     hole: ClipBox,
-    /// The edges of the shadowed area, far enough out that the blur never runs past them.
+    /// The edges of the shadowed area, the padding box grown as Blink's `AreaCastingShadowInHole`
+    /// grows it.
     bounds: Rect<f32>,
   },
 }
@@ -154,19 +155,15 @@ impl BoxPainter<'_> {
         continue;
       }
 
-      // The shape moves by the shadow's offset, so its bounds cover the padding box from where
-      // the shape starts.
-      let reach = BlurType::Shadow.extent(shadow.blur_radius) + 1.0;
-      let padding = padding_box.shifted(Point {
-        x: -shadow.offset_x,
-        y: -shadow.offset_y,
-      });
-      let [padding, hole_edges] = [padding.edges(), hole.edges()];
+      // Blink's `AreaCastingShadowInHole`: the padding box grown by the blur radius, and by a
+      // negative spread, joined with itself moved back by the offset the shape then moves by.
+      let outset = shadow.blur_radius + (-shadow.spread_radius).max(0.0);
+      let padding = padding_box.edges();
       let bounds = Rect {
-        left: padding.left.min(hole_edges.left) - reach,
-        top: padding.top.min(hole_edges.top) - reach,
-        right: padding.right.max(hole_edges.right) + reach,
-        bottom: padding.bottom.max(hole_edges.bottom) + reach,
+        left: padding.left - outset - shadow.offset_x.max(0.0),
+        top: padding.top - outset - shadow.offset_y.max(0.0),
+        right: padding.right + outset - shadow.offset_x.min(0.0),
+        bottom: padding.bottom + outset - shadow.offset_y.min(0.0),
       };
 
       device.fill_shadow(&ShadowShape::Outside { hole, bounds }, shadow, at);

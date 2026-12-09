@@ -111,7 +111,7 @@ impl CanvasViewport {
     )
   }
 
-  /// Grows the viewport for masks that move before landing, capped so `i32` math cannot wrap.
+  /// Grows the viewport on every side, past its origin too, capped so `i32` math cannot wrap.
   pub(crate) fn inflate(self, margin_x: f32, margin_y: f32) -> Self {
     const MAX_MARGIN: f32 = (1 << 20) as f32;
     let margin_x = margin_x.ceil().clamp(0.0, MAX_MARGIN) as u32;
@@ -119,8 +119,8 @@ impl CanvasViewport {
 
     Self {
       origin: Point {
-        x: (self.origin.x - margin_x as i32).max(0),
-        y: (self.origin.y - margin_y as i32).max(0),
+        x: self.origin.x - margin_x as i32,
+        y: self.origin.y - margin_y as i32,
       },
       size: Size {
         width: self.size.width.saturating_add(margin_x * 2),
@@ -283,60 +283,6 @@ pub(crate) fn intersect_alpha_masks(
   Some(CoverageMask {
     alpha: mask,
     placement: overlap.placement,
-  })
-}
-
-/// `masks` drawn over one another, in the placement they span together, or `None` when none
-/// covers anything.
-pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Option<CoverageMask> {
-  let mut masks: Vec<_> = masks
-    .into_iter()
-    .filter(|mask| !mask.alpha.is_empty() && mask.placement.width > 0 && mask.placement.height > 0)
-    .collect();
-  let placement = masks.iter().map(|mask| mask.placement).reduce(|lhs, rhs| {
-    Placement::from_bounds(
-      lhs.left.min(rhs.left),
-      lhs.top.min(rhs.top),
-      lhs.right().max(rhs.right()),
-      lhs.bottom().max(rhs.bottom()),
-    )
-    .unwrap_or(lhs)
-  })?;
-
-  if masks.len() == 1 {
-    let mask = masks.swap_remove(0);
-
-    return Some(CoverageMask {
-      alpha: Arc::unwrap_or_clone(mask.alpha),
-      placement: mask.placement,
-    });
-  }
-
-  let mut union = vec![0u8; placement.width as usize * placement.height as usize];
-
-  for mask in &masks {
-    let Some(overlap) = AlphaOverlap::new(placement, mask.placement) else {
-      continue;
-    };
-    let width = overlap.placement.width as usize;
-
-    for row_index in 0..overlap.placement.height as usize {
-      let union_start = overlap.lhs_origin + row_index * overlap.lhs_stride;
-      let mask_start = overlap.rhs_origin + row_index * overlap.rhs_stride;
-
-      for (covered, &alpha) in union[union_start..union_start + width]
-        .iter_mut()
-        .zip(&mask.alpha[mask_start..mask_start + width])
-      {
-        *covered =
-          (u16::from(*covered) + u16::from(alpha) - u16::from(mul_div_255(*covered, alpha))) as u8;
-      }
-    }
-  }
-
-  Some(CoverageMask {
-    alpha: union,
-    placement,
   })
 }
 

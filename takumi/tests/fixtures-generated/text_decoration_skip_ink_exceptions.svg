@@ -28,15 +28,15 @@
     <use href="#g0" x="434.84" y="64"/>
   </g>
   <rect x="24" y="144" width="160" height="4" fill="#dc2626"/>
+  <rect x="184" y="144" width="9" height="4" fill="#dc2626"/>
+  <rect x="233" y="144" width="4" height="4" fill="#dc2626"/>
+  <rect x="248" y="144" width="13.281" height="4" fill="#dc2626"/>
   <g fill="#0f172a">
     <use href="#g15" x="24" y="142"/>
     <use href="#g16" x="64" y="142"/>
     <use href="#g17" x="104" y="142"/>
     <use href="#g18" x="144" y="142"/>
   </g>
-  <rect x="184" y="144" width="9" height="4" fill="#dc2626"/>
-  <rect x="233" y="144" width="4" height="4" fill="#dc2626"/>
-  <rect x="248" y="144" width="13.281" height="4" fill="#dc2626"/>
   <g fill="#0f172a">
     <use href="#g0" x="194" y="142"/>
     <use href="#g1" x="216.96" y="142"/>

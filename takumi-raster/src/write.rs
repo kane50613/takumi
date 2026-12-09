@@ -204,11 +204,6 @@ impl Bitmap {
   }
 
   #[cfg(test)]
-  pub(crate) fn as_raw_mut(&mut self) -> &mut [u8] {
-    &mut self.data
-  }
-
-  #[cfg(test)]
   pub(crate) fn get_pixel(&self, x: u32, y: u32) -> &[u8; 4] {
     let index = self.index(x, y);
 

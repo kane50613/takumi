@@ -10,6 +10,7 @@ use crate::style::{ValueError, properties::filter_reference::FilterReference};
 use crate::{
   blur,
   filter::TransferFunction,
+  geometry::Point,
   scene::SceneBounds,
   style::{
     AbsoluteColor, Affine, Angle, Animatable, CssExpectedMessage, FromCss, Length,
@@ -140,9 +141,9 @@ impl Filter {
   /// cc's `FilterOperation::MapRect` and `MapRectReverse`: the device pixels this filter writes
   /// from `bounds`, or reads to fill them, under `transform` from local to device px.
   /// Approximate: cc maps in the surface's scaled space and draws that into device space, where
-  /// takumi maps in device space, so a deviation takes the transform's scale components and a
-  /// shadow offset its whole linear part; a blur spreads as far as takumi's reaches, past cc's
-  /// three deviations; a reference filter stays unmapped, where cc asks its image filter.
+  /// takumi maps in device space, so a deviation maps as [`Affine::map_deviation`] maps it and a
+  /// shadow offset through the whole linear part; a reference filter stays unmapped, where cc asks its
+  /// image filter.
   /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operation.cc>
   pub fn map_bounds(
     &self,
@@ -151,14 +152,11 @@ impl Filter {
     transform: Affine,
     direction: MapDirection,
   ) -> SceneBounds {
-    let (scale_x, scale_y) = transform.scale_components();
-    // The decimated blur's reach at each scaled deviation, where cc's `MapStdDeviation` takes
-    // three of them.
+    // Three of each deviation `MapStdDeviation` scales.
     let spread = |sigma: f32| {
-      (
-        blur::reach((sigma * scale_x).abs()),
-        blur::reach((sigma * scale_y).abs()),
-      )
+      let sigma = transform.map_deviation(Point { x: sigma, y: sigma });
+
+      (blur::reach(sigma.x.abs()), blur::reach(sigma.y.abs()))
     };
     let outset = |(x, y): (f32, f32), (dx, dy): (f32, f32)| {
       SceneBounds::enclosing(
@@ -574,11 +572,11 @@ mod tests {
     for direction in [MapDirection::Forward, MapDirection::Reverse] {
       assert_eq!(
         map("blur(10px)", Affine::IDENTITY, direction),
-        rect(-51, -51, 151, 101)
+        rect(-30, -30, 130, 80)
       );
       assert_eq!(
         map("blur(10px)", Affine::scale(2.0, 2.0), direction),
-        rect(-101, -101, 201, 151)
+        rect(-60, -60, 160, 110)
       );
     }
   }
@@ -596,7 +594,7 @@ mod tests {
 
     assert_eq!(
       map("blur(10px)", quarter_turn, MapDirection::Forward),
-      rect(-51, -51, 151, 101)
+      rect(-30, -30, 130, 80)
     );
   }
 
@@ -606,11 +604,11 @@ mod tests {
 
     assert_eq!(
       map(shadow, Affine::IDENTITY, MapDirection::Forward),
-      rect(-1, -6, 121, 66)
+      rect(0, -1, 116, 61)
     );
     assert_eq!(
       map(shadow, Affine::IDENTITY, MapDirection::Reverse),
-      rect(-21, -16, 101, 56)
+      rect(-16, -11, 100, 51)
     );
   }
 
@@ -620,7 +618,7 @@ mod tests {
 
     assert_eq!(
       expand_filter_bounds(&filters, rect(0, 0, 100, 50), &sizing(), Affine::IDENTITY),
-      rect(-21, -16, 121, 66)
+      rect(-16, -11, 116, 61)
     );
   }
 

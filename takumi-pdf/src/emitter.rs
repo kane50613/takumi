@@ -11,7 +11,7 @@ use takumi_core::resources::image::SvgPicture;
 use takumi_core::resources::image::{ImageSource, SvgSource};
 #[cfg(feature = "images")]
 use takumi_core::{
-  blur::blur_rgba,
+  blur::ImageBlur,
   context::RenderContext,
   layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
   resources::glyph::ResolvedBitmapGlyph,
@@ -2665,7 +2665,9 @@ fn draw_blurred_silhouettes(
         pixels[(row + pad) * padded_width + column + pad][3] = *value;
       }
     }
-    blur_rgba(&mut pixels, padded_width, padded_height, sigma);
+    if let Some(blur) = ImageBlur::new(Point { x: sigma, y: sigma }) {
+      blur.blur(&mut pixels, padded_width, padded_height);
+    }
 
     let alpha: Vec<u8> = pixels.iter().map(|pixel| pixel[3]).collect();
 

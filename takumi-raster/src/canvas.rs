@@ -23,7 +23,7 @@ pub(crate) use gradient::{GradientRows, GradientTile, try_overlay_gradient_tile}
 use mask::MaskStackEntry;
 pub(crate) use mask::{
   CanvasViewport, MaskView, NodeMask, PlacedMask, alpha_mask, attenuate_alpha_by_mask, cull_bounds,
-  intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask, union_alpha_masks,
+  intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask,
 };
 pub(crate) use paint_source::{PaddedTile, PaintSource, ResolvedSource, RowSource};
 use takumi_core::{

@@ -199,6 +199,31 @@ fn a_bitmap_glyph_casts_a_text_shadow() {
   );
 }
 
+/// `text` in `fonts` at `font_size` pixels on a `viewport`, casting `shadow`.
+fn render_text_shadow(
+  fonts: &Fonts,
+  text: &str,
+  font_size: u32,
+  viewport: (u32, u32),
+  shadow: &str,
+) -> Bitmap {
+  let stylesheet: Arc<StyleSheet> = StyleSheet::parse(&format!(
+    ".text {{ font-size: {font_size}px; line-height: 1; text-shadow: {shadow}; }}"
+  ))
+  .unwrap()
+  .into();
+
+  render(
+    RenderOptions::builder()
+      .viewport(Viewport::new(viewport))
+      .node(Node::text(text.to_string()).with_class_name("text"))
+      .fonts(fonts)
+      .stylesheet(stylesheet)
+      .build(),
+  )
+  .unwrap()
+}
+
 #[test]
 fn an_off_canvas_bitmap_glyph_blurs_its_shadow_onto_the_canvas() {
   let mut fonts = Fonts::default();
@@ -207,37 +232,54 @@ fn an_off_canvas_bitmap_glyph_blurs_its_shadow_onto_the_canvas() {
     .register(FontResource::new(read_font("noto-sans/NotoColorEmoji.ttf")))
     .unwrap();
 
-  let paint = |shadow: &str| {
-    let stylesheet: Arc<StyleSheet> = StyleSheet::parse(&format!(
-      ".emoji {{ font-size: 64px; line-height: 1; text-shadow: {shadow}; }}"
-    ))
-    .unwrap()
-    .into();
-
-    render(
-      RenderOptions::builder()
-        .viewport(Viewport::new((120, 80)))
-        .node(Node::text("😀".to_string()).with_class_name("emoji"))
-        .fonts(&fonts)
-        .stylesheet(stylesheet)
-        .build(),
-    )
-    .unwrap()
-  };
-  let shadowed = paint("-72px 0 16px rgb(255, 0, 0)");
-  let plain = paint("none");
-  let changed = shadowed
-    .as_raw()
-    .as_chunks::<4>()
-    .0
-    .iter()
-    .zip(plain.as_raw().as_chunks::<4>().0)
-    .filter(|(shadowed, plain)| shadowed != plain)
-    .count();
+  let changed = pixel_diff(
+    &render_text_shadow(&fonts, "😀", 64, (120, 80), "-72px 0 16px rgb(255, 0, 0)"),
+    &render_text_shadow(&fonts, "😀", 64, (120, 80), "none"),
+  );
 
   assert!(
     changed > 500,
     "the shadow loses its off-canvas part before the blur: {changed} pixels"
+  );
+}
+
+#[test]
+fn a_glyph_shadow_left_of_the_canvas_blurs_onto_it() {
+  let mut fonts = Fonts::default();
+
+  fonts
+    .register(FontResource::new(read_font("geist/Geist[wght].woff2")))
+    .unwrap();
+
+  let changed = pixel_diff(
+    &render_text_shadow(&fonts, "I", 64, (120, 80), "-40px 0 40px rgb(255, 0, 0)"),
+    &render_text_shadow(&fonts, "I", 64, (120, 80), "none"),
+  );
+
+  assert!(
+    changed > 500,
+    "the shadow drops a glyph left of the canvas before the blur: {changed} pixels"
+  );
+}
+
+/// Skia's `SkScalerContext::getImage` blurs a glyph's whole mask, so a shadow cast farther past the
+/// canvas than a path's blur reads still blurs onto it.
+#[test]
+fn a_glyph_shadow_past_the_path_blur_margin_blurs_onto_the_canvas() {
+  let mut fonts = Fonts::default();
+
+  fonts
+    .register(FontResource::new(read_font("geist/Geist[wght].woff2")))
+    .unwrap();
+
+  let changed = pixel_diff(
+    &render_text_shadow(&fonts, "M", 200, (200, 200), "340px 0 270px rgb(255, 0, 0)"),
+    &render_text_shadow(&fonts, "M", 200, (200, 200), "none"),
+  );
+
+  assert!(
+    changed > 500,
+    "the shadow drops a glyph past the canvas before the blur: {changed} pixels"
   );
 }
 

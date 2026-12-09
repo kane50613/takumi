@@ -175,12 +175,16 @@
     <use href="#g9" x="255.8" y="62"/>
   </g>
   <g>
+  </g>
+  <g>
     <g fill="#0f172a" fill-opacity=".349">
       <use href="#g6" x="276.41" y="121"/>
       <use href="#g10" x="288.61" y="121"/>
       <use href="#g11" x="300.09" y="121"/>
       <use href="#g1" x="324.01" y="121"/>
     </g>
+  </g>
+  <g>
   </g>
   <g fill="#000" fill-opacity="0">
     <use href="#g6" x="273.41" y="118"/>

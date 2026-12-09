@@ -28,7 +28,7 @@
         <feGaussianBlur stdDeviation="4"/>
       </filter>
       <g filter="url(#bl3)">
-        <path d="M-22-22h104v84h-104v-84Zm24 24h56v36h-56v-36Z" fill="#dc2626" fill-rule="evenodd"/>
+        <path d="M-8-8h76v56h-76v-56Zm10 10h56v36h-56v-36Z" fill="#dc2626" fill-rule="evenodd"/>
       </g>
     </g>
   </g>

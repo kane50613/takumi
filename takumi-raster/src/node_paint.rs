@@ -1,8 +1,11 @@
 //! Raster box decorations, compositing [`takumi_core::layout::decoration`].
 
+use std::{mem, sync::Arc};
+
 use crate::{int_rect::IntRect, pixmap::Pixmap};
 use skrifa::{FontRef, MetadataProvider};
 use takumi_core::{
+  blur::{ImageBlur, MaskBlur},
   geometry::{ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size},
   layout::{
     decoration::ClipBox,
@@ -18,7 +21,7 @@ use takumi_core::{
   resources::{font::FontError, glyph::ResolvedGlyph},
   scene::SceneBounds,
   shadow::SizedShadow,
-  style::{Color, ImageScalingAlgorithm, PaintPhase},
+  style::{BlurType, Color, ImageScalingAlgorithm, PaintPhase},
 };
 
 use super::{
@@ -28,13 +31,13 @@ use super::{
 };
 
 use crate::{
-  BlurType, CanvasSubcanvas, Error, MaskSamplingOptions, PlacedMask, Placement, Result, Style,
-  alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, cached_glyph_mask,
-  checked_area, draw_glyph, intersect_alpha_masks,
+  CanvasSubcanvas, Error, MaskSamplingOptions, PlacedMask, Placement, Result, Style, alpha_mask,
+  attenuate_alpha_by_mask, bitmap_coverage, cached_glyph_mask, checked_area, draw_glyph,
+  intersect_alpha_masks,
   layout::node::ImageData,
-  placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
+  mask_filter::{BlurMaskFilter, NinePatch},
+  mul_div_255, placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
-  union_alpha_masks,
 };
 
 /// Paints a box's own decorations, bottom to top: outset shadows, background, through
@@ -197,6 +200,8 @@ pub(crate) struct CanvasDevice<'c> {
   layers: Vec<Option<(CanvasSubcanvas, f32)>>,
   /// The shadow every draw becomes while one is open.
   shadow: Option<SizedShadow>,
+  /// What the open shadow's decoration lines cover, the layer Blink paints them into.
+  decoration_shadow: Vec<CoverageMask>,
   /// The span background strips already rasterized, reused on every line.
   strip_tiles: Vec<(StripTileKey, Option<BackgroundTile>)>,
   /// The first error a draw hit.
@@ -225,6 +230,7 @@ impl<'c> CanvasDevice<'c> {
       clips: Vec::new(),
       layers: Vec::new(),
       shadow: None,
+      decoration_shadow: Vec::new(),
       strip_tiles: Vec::new(),
       error: None,
     }
@@ -365,25 +371,63 @@ impl<'c> CanvasDevice<'c> {
     transform: Affine,
     cover: impl FnOnce(Affine, CanvasViewport) -> CoverageMask,
   ) {
-    // Skia's blur mask filter maps its sigma through the CTM (`SkMatrix::mapRadius`). A `text-fit`
-    // scale on the run comes from the painter, which scales the shadow it passes.
-    let blur_radius = shadow.blur_radius * self.transform.uniform_scale();
-    let device =
-      self.transform * (Affine::translation(shadow.offset_x, shadow.offset_y) * transform);
-    let coverage = cover(device, self.shadow_viewport(blur_radius));
+    let filter = self.shadow_filter(&shadow);
+    let coverage = cover(
+      self.shadow_device(&shadow, transform),
+      self.shadow_viewport(filter, MaskBlur::clip_margin),
+    );
 
-    self.draw_blurred_coverage(coverage, blur_radius, shadow.color);
+    self.draw_blurred_coverage(coverage, filter, MaskBlur::clip_margin, shadow.color);
   }
 
-  /// The canvas viewport grown by how far a shadow of `blur_radius` blurs.
-  fn shadow_viewport(&self, blur_radius: f32) -> CanvasViewport {
-    let reach = BlurType::Shadow.extent(blur_radius);
-
-    self.canvas.viewport().inflate(reach, reach)
+  /// The blur `shadow` sets on what it casts. Skia's blur mask filter maps its sigma through the
+  /// CTM (`SkMatrix::mapRadius`), and a `text-fit` scale on a run comes from the painter, which
+  /// scales the shadow it passes.
+  fn shadow_filter(&self, shadow: &SizedShadow) -> Option<BlurMaskFilter> {
+    BlurMaskFilter::of_shadow(shadow.blur_radius * self.transform.uniform_scale())
   }
 
-  /// Paints `coverage` in `color`, blurred as a CSS shadow of `blur_radius` blurs.
-  fn draw_blurred_coverage(&mut self, coverage: CoverageMask, blur_radius: f32, color: Color) {
+  /// The device transform `shadow` casts what `transform` places through, moved by its offset.
+  fn shadow_device(&self, shadow: &SizedShadow, transform: Affine) -> Affine {
+    self.transform * (Affine::translation(shadow.offset_x, shadow.offset_y) * transform)
+  }
+
+  /// The canvas viewport grown by the `reach` of a shadow's mask that `filter` reads past it.
+  fn shadow_viewport(
+    &self,
+    filter: Option<BlurMaskFilter>,
+    reach: fn(MaskBlur) -> u32,
+  ) -> CanvasViewport {
+    let margin = filter
+      .and_then(BlurMaskFilter::mask_blur)
+      .map_or(0.0, |blur| reach(blur) as f32);
+
+    self.canvas.viewport().inflate(margin, margin)
+  }
+
+  /// The pixels the viewport and the open clips that do not cast the shadow leave, the clip bounds
+  /// Skia's `compute_mask_bounds` trims a mask to.
+  fn clip_bounds(&self) -> Option<Placement> {
+    self
+      .clips
+      .iter()
+      .filter(|clip| !clip.out && !clip.casts_shadow)
+      .try_fold(self.canvas.viewport().placement(), |bounds, clip| {
+        placement_overlap(bounds, clip.coverage.placement).map(|overlap| overlap.placement)
+      })
+  }
+
+  /// Paints `coverage` in `color`, blurred as `filter` blurs a mask read up to `reach` past the
+  /// clip bounds: Skia's `SkMaskFilterBase::filterPath` past the nine-patches with
+  /// [`MaskBlur::clip_margin`], or `SkScalerContext::getImage`'s whole glyph with
+  /// [`MaskBlur::border`].
+  fn draw_blurred_coverage(
+    &mut self,
+    coverage: CoverageMask,
+    filter: Option<BlurMaskFilter>,
+    reach: fn(MaskBlur) -> u32,
+    color: Color,
+  ) {
     let Some(coverage) = self.clipped(coverage, true) else {
       return;
     };
@@ -391,55 +435,181 @@ impl<'c> CanvasDevice<'c> {
     if coverage.alpha.is_empty() {
       return;
     }
-    if blur_radius <= 0.0 {
+
+    let Some(blur) = filter.and_then(BlurMaskFilter::mask_blur) else {
       return self.draw_coverage(coverage, color);
-    }
+    };
+    let Some(clip_bounds) = self.clip_bounds() else {
+      return;
+    };
+    let Some(source) = clip_bounds.inflate(reach(blur) as i32) else {
+      return;
+    };
+    let Some(region) = placement_overlap(coverage.placement, source)
+      .and_then(|overlap| overlap.placement.inflate(blur.border() as i32))
+      .and_then(|blurred| placement_overlap(blurred, clip_bounds))
+      .map(|overlap| overlap.placement)
+    else {
+      return;
+    };
 
-    let CoverageMask {
-      alpha: mask,
-      placement,
-    } = coverage;
-
-    let padding = BlurType::Shadow.extent(blur_radius) as u32;
-    let width = placement.width.saturating_add(padding * 2);
-    let height = placement.height.saturating_add(padding * 2);
-
-    if checked_area(width, height, 1).is_none() {
+    if checked_area(region.width, region.height, 1).is_none() {
       return;
     }
 
-    let padded = Placement {
-      left: placement.left - padding as i32,
-      top: placement.top - padding as i32,
-      width,
-      height,
-    };
-    let Some(overlap) = placement_overlap(padded, self.canvas.viewport().placement()) else {
-      return;
-    };
-    let region = Placement {
-      left: overlap.lhs_offset.x as i32,
-      top: overlap.lhs_offset.y as i32,
-      ..overlap.placement
-    };
-    let source = Placement {
-      left: padding as i32,
-      top: padding as i32,
-      ..placement
-    };
-    let blurred = blur_alpha_region_bytes(
-      &mask,
-      source,
-      Size { width, height },
-      region,
-      blur_radius,
-      BlurType::Shadow,
-    );
+    let alpha = blur.blur_region(&coverage.alpha, coverage.placement, source, region);
 
     self.draw_coverage(
       CoverageMask {
-        alpha: blurred,
-        placement: overlap.placement,
+        alpha,
+        placement: region,
+      },
+      color,
+    );
+  }
+
+  /// The image filter blur `shadow` sets on the decoration lines it casts, its sigma mapped onto
+  /// the device through the CTM.
+  fn decoration_blur(&self, shadow: &SizedShadow) -> Option<ImageBlur> {
+    let sigma = BlurType::Shadow.to_sigma(shadow.blur_radius);
+
+    ImageBlur::new(self.transform.map_deviation(Point { x: sigma, y: sigma }))
+  }
+
+  /// Gathers what `cover` rasterizes under a device transform within a cull viewport into the open
+  /// shadow's decoration layer, moved by the shadow's offset.
+  fn cast_decoration(
+    &mut self,
+    shadow: SizedShadow,
+    transform: Affine,
+    cover: impl FnOnce(Affine, CanvasViewport) -> CoverageMask,
+  ) {
+    let outset = self
+      .decoration_blur(&shadow)
+      .map_or(Point::new(0, 0), ImageBlur::outset);
+    let coverage = cover(
+      self.shadow_device(&shadow, transform),
+      self
+        .canvas
+        .viewport()
+        .inflate(outset.x as f32, outset.y as f32),
+    );
+
+    if let Some(coverage) = self.clipped(coverage, true)
+      && !coverage.alpha.is_empty()
+    {
+      self.decoration_shadow.push(coverage);
+    }
+  }
+
+  /// Paints the open shadow's decoration layer as Blink's text shadow `DropShadowPaintFilter` in
+  /// `kDrawShadowOnly` does: the lines drawn black over each other, blurred, and filled with the
+  /// shadow's colour. Approximate: the offset moves the lines before they rasterize, where Skia
+  /// moves the blurred layer, so a fractional offset shifts their antialiasing instead.
+  fn paint_decoration_shadow(&mut self, shadow: &SizedShadow) {
+    let masks = mem::take(&mut self.decoration_shadow);
+    let Some(bounds) = masks.iter().map(|mask| mask.placement).reduce(|a, b| {
+      Placement::from_bounds(
+        a.left.min(b.left),
+        a.top.min(b.top),
+        a.right().max(b.right()),
+        a.bottom().max(b.bottom()),
+      )
+      .unwrap_or(a)
+    }) else {
+      return;
+    };
+
+    if checked_area(bounds.width, bounds.height, 1).is_none() {
+      return;
+    }
+
+    let mut layer = vec![[0u8]; bounds.width as usize * bounds.height as usize];
+
+    for mask in &masks {
+      let Some(overlap) = placement_overlap(bounds, mask.placement) else {
+        continue;
+      };
+      let (into, from, width) = (
+        overlap.lhs_offset,
+        overlap.rhs_offset,
+        overlap.placement.width as usize,
+      );
+
+      for row in 0..overlap.placement.height as usize {
+        let target = (into.y as usize + row) * bounds.width as usize + into.x as usize;
+        let source = (from.y as usize + row) * mask.placement.width as usize + from.x as usize;
+
+        // Each line is drawn black over those before it, `srcover`.
+        for (pixel, &alpha) in layer[target..target + width]
+          .iter_mut()
+          .zip(&mask.alpha[source..source + width])
+        {
+          pixel[0] = alpha.saturating_add(mul_div_255(pixel[0], u8::MAX - alpha));
+        }
+      }
+    }
+
+    let coverage = match self.decoration_blur(shadow) {
+      None => CoverageMask {
+        alpha: layer.into_iter().map(|[alpha]| alpha).collect(),
+        placement: bounds,
+      },
+      Some(blur) => {
+        let outset = blur.outset();
+        let Some(region) = Placement::from_bounds(
+          bounds.left - outset.x as i32,
+          bounds.top - outset.y as i32,
+          bounds.right() + outset.x as i32,
+          bounds.bottom() + outset.y as i32,
+        )
+        .and_then(|grown| placement_overlap(grown, self.canvas.viewport().placement()))
+        .map(|overlap| overlap.placement) else {
+          return;
+        };
+        let Some(blurred) = blur.blur_region(
+          &layer,
+          bounds.width as usize,
+          bounds.height as usize,
+          Rect {
+            left: i64::from(region.left - bounds.left),
+            right: i64::from(region.right() - bounds.left),
+            top: i64::from(region.top - bounds.top),
+            bottom: i64::from(region.bottom() - bounds.top),
+          },
+        ) else {
+          return;
+        };
+
+        CoverageMask {
+          alpha: blurred.into_iter().map(|[alpha]| alpha).collect(),
+          placement: region,
+        }
+      }
+    };
+
+    self.draw_coverage(coverage, shadow.color);
+  }
+
+  /// Paints `patch` in `color` within the viewport, as `draw_nine` blits it through the clips.
+  fn draw_nine_patch(&mut self, patch: &NinePatch, color: Color) {
+    let Some(region) = patch
+      .outer
+      .placement()
+      .and_then(|outer| placement_overlap(outer, self.canvas.viewport().placement()))
+      .map(|overlap| overlap.placement)
+    else {
+      return;
+    };
+
+    if checked_area(region.width, region.height, 1).is_none() {
+      return;
+    }
+
+    self.draw_coverage(
+      CoverageMask {
+        alpha: patch.render(region),
+        placement: region,
       },
       color,
     );
@@ -500,8 +670,8 @@ impl<'c> CanvasDevice<'c> {
     self.clips.pop();
   }
 
-  /// Draws `run`'s glyphs filled as `fill` says, or their shadow while one is open. The fill and
-  /// the stroke each cover the whole run, in the order `paint-order` gives.
+  /// Draws `run`'s glyphs filled as `fill` says, or the shadow of their fill while one is open. The
+  /// fill and the stroke each cover the whole run, in the order `paint-order` gives.
   fn draw_glyphs(
     &mut self,
     run: &PositionedInlineRun,
@@ -523,57 +693,40 @@ impl<'c> CanvasDevice<'c> {
       y: offset.y + glyph.y,
     };
 
-    // Approximate: one shadow per run, where Blink's `DropShadowPaintFilter` covers a fragment.
+    // Blink sets the shadow's blur mask filter on the fill pass only (`DrawTextPasses` clears the
+    // stroke pass's looper when the fill runs), so Skia blurs each glyph's whole mask on its own
+    // and blends them.
     if let Some(shadow) = self.shadow {
-      // Skia's blur mask filter maps its sigma through the CTM (`SkMatrix::mapRadius`).
-      let blur_radius = shadow.blur_radius * self.transform.uniform_scale();
-      let viewport = self.shadow_viewport(blur_radius);
-      let cast = self.transform * Affine::translation(shadow.offset_x, shadow.offset_y);
-      let text_stroke = (stroke.0 > 0.0).then(|| Stroke {
-        width: stroke.0,
-        line_join: style.parent.misc_inherited_data.stroke_linejoin,
-        ..Stroke::default()
-      });
-      let mut coverages = Vec::with_capacity(glyph_run.glyphs.len());
+      let filter = self.shadow_filter(&shadow);
+      let viewport = self.shadow_viewport(filter, MaskBlur::border);
+      let cast = self.shadow_device(&shadow, Affine::IDENTITY);
 
       for glyph in &glyph_run.glyphs {
         let at = placed(glyph);
         let transform = cast * local * Affine::translation(at.x, at.y);
-
-        match run.resolved_glyphs.get(&glyph.id).map(AsRef::as_ref) {
-          Some(ResolvedGlyph::Outline(outline)) => {
-            let signature = outline.cache_signature();
-
-            coverages.push(cached_glyph_mask(
-              self.canvas.glyphs(),
-              signature,
-              outline.paths(),
-              transform,
-              None,
-            ));
-            if let Some(text_stroke) = &text_stroke {
-              coverages.push(cached_glyph_mask(
-                self.canvas.glyphs(),
-                signature,
-                outline.paths(),
-                transform,
-                Some(text_stroke),
-              ));
-            }
-          }
+        let coverage = match run.resolved_glyphs.get(&glyph.id).map(AsRef::as_ref) {
+          Some(ResolvedGlyph::Outline(outline)) => Some(cached_glyph_mask(
+            self.canvas.glyphs(),
+            outline.cache_signature(),
+            outline.paths(),
+            transform,
+            None,
+          )),
           Some(ResolvedGlyph::Bitmap(bitmap)) => {
-            coverages
-              .extend(bitmap_coverage(bitmap, transform, viewport).map(CoverageMask::shared));
+            bitmap_coverage(bitmap, transform, viewport).map(CoverageMask::shared)
           }
-          None => {}
+          _ => None,
+        };
+
+        // The cached masks are uncropped, so one wholly outside blurs nothing onto the canvas.
+        if let Some(coverage) = coverage.filter(|mask| viewport.overlaps(mask.placement)) {
+          let coverage = CoverageMask {
+            alpha: Arc::unwrap_or_clone(coverage.alpha),
+            placement: coverage.placement,
+          };
+
+          self.draw_blurred_coverage(coverage, filter, MaskBlur::border, shadow.color);
         }
-      }
-
-      // The cached masks are uncropped, so one wholly outside would only widen the union.
-      coverages.retain(|mask| viewport.overlaps(mask.placement));
-
-      if let Some(coverage) = union_alpha_masks(coverages) {
-        self.draw_blurred_coverage(coverage, blur_radius, shadow.color);
       }
 
       return Ok(());
@@ -690,7 +843,7 @@ impl PaintDevice for CanvasDevice<'_> {
 
   fn fill_shape(&mut self, shape: &FillShape, color: Color, transform: Affine) {
     if let Some(shadow) = self.shadow {
-      return self.draw_blurred(shadow, transform, |device, cull| {
+      return self.cast_decoration(shadow, transform, |device, cull| {
         shape_coverage(shape, shape.rule().into(), device, cull)
       });
     }
@@ -731,12 +884,11 @@ impl PaintDevice for CanvasDevice<'_> {
 
   fn stroke_shape(&mut self, shape: &FillShape, stroke: &StrokeStyle, transform: Affine) {
     if let Some(shadow) = self.shadow {
-      return self.draw_shadow_of(
-        shadow,
-        &shape.to_commands(),
-        Style::Stroke(Stroke::from(stroke)),
-        transform,
-      );
+      let style = Style::Stroke(Stroke::from(stroke));
+
+      return self.cast_decoration(shadow, transform, |device, cull| {
+        render_mask(&shape.to_commands(), Some(device), Some(style), Some(cull))
+      });
     }
 
     let coverage = self.coverage(shape, Style::Stroke(Stroke::from(stroke)), transform);
@@ -803,6 +955,14 @@ impl PaintDevice for CanvasDevice<'_> {
   }
 
   fn fill_shadow(&mut self, shape: &ShadowShape, shadow: &SizedShadow, transform: Affine) {
+    let patch = self
+      .shadow_filter(shadow)
+      .and_then(|filter| filter.shadow_nine_patch(shape, self.shadow_device(shadow, transform)));
+
+    if let Some(patch) = patch {
+      return self.draw_nine_patch(&patch, shadow.color);
+    }
+
     let fill = shape.fill_shape();
 
     self.draw_shadow_of(*shadow, &fill.to_commands(), fill.rule().into(), transform);
@@ -958,7 +1118,9 @@ impl GlyphDevice for CanvasDevice<'_> {
   }
 
   fn end_shadow(&mut self) {
-    self.shadow = None;
+    if let Some(shadow) = self.shadow.take() {
+      self.paint_decoration_shadow(&shadow);
+    }
   }
 
   fn draw_glyph_run(
@@ -1420,9 +1582,10 @@ pub(crate) fn draw_image_node_content(
 mod tests {
   use takumi_core::{
     geometry::{Point, Rect, Size},
-    layout::border::BorderProperties,
-    painter::{BoxBorderPainter, FillShape, PaintDevice, StrokeStyle},
+    layout::{border::BorderProperties, decoration::ClipBox},
+    painter::{BoxBorderPainter, FillShape, PaintDevice, ShadowShape, StrokeStyle},
     path::Stroke,
+    shadow::SizedShadow,
     style::{AbsoluteColor, Affine, BorderStyle, Color, ImageScalingAlgorithm, Sides, SpacePair},
   };
 
@@ -1876,5 +2039,240 @@ mod tests {
       image.get_pixel(10, 10)[3] > 0,
       "Oversized border should still render a valid filled mask"
     );
+  }
+
+  /// The alpha a black `blur_radius` shadow of `shape` leaves on a transparent `width` by `height`
+  /// canvas, row by row.
+  fn shadow_alpha(width: u32, height: u32, shape: ShadowShape, blur_radius: f32) -> Vec<Vec<u8>> {
+    let mut canvas = Canvas::new(Size { width, height });
+    let mut device = CanvasDevice::new(&mut canvas, Affine::IDENTITY, ImageScalingAlgorithm::Auto);
+
+    device.fill_shadow(
+      &shape,
+      &SizedShadow {
+        offset_x: 0.0,
+        offset_y: 0.0,
+        blur_radius,
+        spread_radius: 0.0,
+        color: Color::black(),
+      },
+      Affine::IDENTITY,
+    );
+
+    let image = canvas
+      .into_inner()
+      .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
+
+    (0..height)
+      .map(|y| (0..width).map(|x| image.get_pixel(x, y)[3]).collect())
+      .collect()
+  }
+
+  fn rect_box(left: f32, top: f32, right: f32, bottom: f32) -> ClipBox {
+    ClipBox {
+      border: BorderProperties::default(),
+      size: Size {
+        width: right - left,
+        height: bottom - top,
+      },
+      offset: Point { x: left, y: top },
+      origin: None,
+    }
+  }
+
+  fn column(rows: &[Vec<u8>], x: usize) -> Vec<u8> {
+    rows.iter().map(|row| row[x]).collect()
+  }
+
+  // Expected values come from a literal transcription of Skia's `SkBlurMask::BlurRect`,
+  // `SkBlurMaskFilterImpl::filterRectsToNine`, and `draw_nine_clipped`.
+  #[test]
+  fn a_rect_shadow_blurs_through_skias_analytic_nine_patch() {
+    let rows = shadow_alpha(
+      80,
+      70,
+      ShadowShape::Inside(rect_box(20.0, 20.0, 60.0, 50.0)),
+      4.0,
+    );
+
+    assert_eq!(
+      rows[14],
+      [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+      ]
+    );
+    assert_eq!(
+      rows[17],
+      [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 12, 17, 22, 26, 28, 29, 29, 29,
+        29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29,
+        29, 29, 29, 29, 29, 29, 28, 26, 22, 17, 12, 7, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0
+      ]
+    );
+    assert_eq!(
+      rows[20],
+      [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 7, 17, 36, 62, 91, 116, 135, 146, 151, 152,
+        152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 152,
+        152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 152, 151, 146, 135, 116, 91, 62, 36, 17,
+        7, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+      ]
+    );
+    assert_eq!(
+      rows[35],
+      [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 11, 29, 61, 104, 152, 195, 227, 245, 253,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 253, 245, 227, 195, 152, 104,
+        61, 29, 11, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+      ]
+    );
+    assert_eq!(
+      column(&rows, 16),
+      [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 4, 7, 8, 10, 11, 11, 11, 11, 11,
+        11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 10, 8, 7, 4, 3,
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+      ]
+    );
+    assert_eq!(
+      column(&rows, 40),
+      [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 11, 29, 61, 104, 152, 195, 227, 245, 253,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 253, 245, 227, 195, 152, 104, 61, 29, 11, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0
+      ]
+    );
+  }
+
+  // Too small for the nine-patch, so Skia blurs the rect's mask with `SkMaskBlurFilter`'s three
+  // box passes.
+  #[test]
+  fn a_small_rect_shadow_blurs_through_skias_box_passes() {
+    let rows = shadow_alpha(
+      30,
+      30,
+      ShadowShape::Inside(rect_box(10.0, 10.0, 14.0, 13.0)),
+      4.0,
+    );
+
+    assert_eq!(
+      rows[11],
+      [
+        0, 0, 0, 0, 0, 1, 6, 16, 32, 51, 68, 79, 79, 68, 51, 32, 16, 6, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0
+      ]
+    );
+    assert_eq!(
+      column(&rows, 12),
+      [
+        0, 0, 0, 0, 0, 2, 8, 20, 38, 58, 74, 79, 74, 58, 38, 20, 8, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0
+      ]
+    );
+  }
+
+  // A sigma below 2 takes `SkMaskBlurFilter`'s discrete Gaussian.
+  #[test]
+  fn a_small_sigma_shadow_blurs_through_skias_gaussian() {
+    let rows = shadow_alpha(
+      16,
+      16,
+      ShadowShape::Inside(rect_box(5.0, 5.0, 8.0, 7.0)),
+      2.0,
+    );
+
+    assert_eq!(
+      rows[5],
+      [0, 0, 0, 9, 46, 129, 157, 129, 46, 9, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(
+      rows[6],
+      [0, 0, 0, 9, 46, 129, 157, 129, 46, 9, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(
+      column(&rows, 6),
+      [0, 0, 0, 12, 60, 157, 157, 60, 12, 0, 0, 0, 0, 0, 0, 0]
+    );
+  }
+
+  // An inset shadow's rect hole makes two nested rects, which Skia blurs as a nine-patch with an
+  // empty centre.
+  #[test]
+  fn an_inset_rect_shadow_blurs_through_skias_nested_rect_nine_patch() {
+    let rows = shadow_alpha(
+      60,
+      50,
+      ShadowShape::Outside {
+        hole: rect_box(15.0, 12.0, 45.0, 38.0),
+        bounds: Rect {
+          left: 0.0,
+          top: 0.0,
+          right: 60.0,
+          bottom: 50.0,
+        },
+      },
+      3.0,
+    );
+
+    assert_eq!(
+      rows[12],
+      [
+        165, 220, 246, 255, 255, 255, 255, 255, 255, 255, 255, 255, 249, 232, 197, 148, 113, 96,
+        90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90,
+        90, 96, 113, 148, 197, 232, 249, 255, 255, 255, 255, 255, 255, 255, 255, 255, 246, 220,
+        165
+      ]
+    );
+    assert_eq!(
+      rows[14],
+      [
+        165, 220, 246, 255, 255, 255, 255, 255, 255, 255, 255, 255, 246, 221, 168, 96, 43, 18, 9,
+        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 18, 43, 96, 168, 221,
+        246, 255, 255, 255, 255, 255, 255, 255, 255, 255, 246, 220, 165
+      ]
+    );
+    assert_eq!(
+      rows[25],
+      [
+        165, 220, 246, 255, 255, 255, 255, 255, 255, 255, 255, 255, 246, 220, 165, 90, 35, 9, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 35, 90, 165, 220, 246,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 246, 220, 165
+      ]
+    );
+    assert_eq!(
+      column(&rows, 30),
+      [
+        165, 220, 246, 255, 255, 255, 255, 255, 255, 246, 220, 165, 90, 35, 9, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 35, 90, 165, 220, 246, 255, 255, 255, 255, 255,
+        255, 246, 220, 165
+      ]
+    );
+  }
+
+  // A shape left of the canvas, too small for the nine-patch, still blurs onto it as it would one
+  // further in.
+  #[test]
+  fn an_off_canvas_shadow_blurs_onto_the_canvas() {
+    let off = shadow_alpha(
+      30,
+      30,
+      ShadowShape::Inside(rect_box(-6.0, -5.0, -2.0, -2.0)),
+      8.0,
+    );
+    let inside = shadow_alpha(
+      50,
+      50,
+      ShadowShape::Inside(rect_box(14.0, 15.0, 18.0, 18.0)),
+      8.0,
+    );
+    let shifted: Vec<Vec<u8>> = inside[20..].iter().map(|row| row[20..].to_vec()).collect();
+
+    assert!(off[0][0] > 0, "the shadow loses its off-canvas source");
+    assert_eq!(off, shifted);
   }
 }

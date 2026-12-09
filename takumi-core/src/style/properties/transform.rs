@@ -4,7 +4,6 @@ use std::{
   ops::{Deref, DerefMut, Mul, MulAssign},
 };
 
-#[cfg(feature = "svg")]
 use crate::geometry::Point;
 use crate::math::{NEARLY_ZERO, eq_f32, hash_f32};
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
@@ -333,6 +332,27 @@ impl Affine {
   /// and y axes.
   pub fn scale_components(self) -> (f32, f32) {
     (self.a.hypot(self.b), self.c.hypot(self.d))
+  }
+
+  /// A blur's deviations along the parameter axes, `sigma`, as device pixels along the device axes.
+  /// Skia's `Mapping::paramToLayer` scales each by how far the transform stretches its axis
+  /// (`SkMatrix::decomposeScale`, cc's surface scale), and a quarter turn left for after the blur
+  /// carries each onto the other device axis.
+  pub fn map_deviation(self, sigma: Point<f32>) -> Point<f32> {
+    let (x, y) = self.scale_components();
+    let layer = Point {
+      x: sigma.x * x,
+      y: sigma.y * y,
+    };
+
+    if self.a == 0.0 && self.d == 0.0 {
+      Point {
+        x: layer.y,
+        y: layer.x,
+      }
+    } else {
+      layer
+    }
   }
 
   /// Creates a new skew transform, as gfx's `Transform::Skew` takes `TanDegrees` of each angle in
