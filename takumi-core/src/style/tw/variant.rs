@@ -4,14 +4,14 @@
 use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
 use cssparser::Parser;
-use selectors::parser::{ParseRelative, Selector, SelectorList};
+use selectors::parser::{Component, ParseRelative, Selector, SelectorList};
 
-use super::{extract_arbitrary_value, is_ident};
+use super::{extract_arbitrary_value, is_ident, rule::TwSelector};
 use crate::{
   style::{
     FromCssStr, Length, ToCss,
     media_query::{ContainerQuery, MediaQueryList, is_media_length, viewport_width_matches},
-    selector::{PseudoElement, SelectorImpl, TakumiSelectorParser},
+    selector::{PseudoClass, PseudoElement, SelectorImpl, TakumiSelectorParser},
   },
   viewport::Viewport,
 };
@@ -280,6 +280,9 @@ pub(crate) enum Variant {
   },
   /// An arbitrary variant, `[&:nth-child(4)]`, which sorts after every registered one.
   Arbitrary(String),
+  /// An arbitrary variant whose selector reaches past the element, such as `[&_p]` or
+  /// `[.dark_&]`, with `&` standing for the utility.
+  Nesting(String),
   PseudoElement(PseudoElement),
 }
 
@@ -334,6 +337,22 @@ impl Variant {
       return Some(Self::Arbitrary(compound));
     }
 
+    // Tailwind's `parseVariant` reads a selector without `&` as `&:is(selector)`, and leaves a
+    // relative one to compound variants such as `has-`.
+    if let Some(selector) = token
+      .strip_prefix('[')
+      .and_then(|rest| rest.strip_suffix(']'))
+      .filter(|selector| !selector.trim().is_empty() && !selector.starts_with(['>', '+', '~', '@']))
+    {
+      let selector = arbitrary(selector);
+
+      return Some(if selector.contains('&') {
+        Self::Nesting(selector)
+      } else {
+        Self::Arbitrary(format!(":is({selector})"))
+      });
+    }
+
     if let Some(pseudo_class) = pseudo_class(token) {
       return Some(Self::Structural {
         rank: structural_rank(token),
@@ -377,6 +396,11 @@ pub(super) struct Variants {
   pseudo_classes: String,
   /// The compounds of the arbitrary variants.
   arbitrary: Vec<String>,
+  /// Each selector variant with `&` for the rule so far, in written order, which Tailwind nests
+  /// left to right.
+  nesting: Vec<String>,
+  /// Whether a variant's selector reaches past the element.
+  reaches: bool,
   /// A bit per variant rank, so comparing two sorts them as Tailwind's variant bit sets do.
   ranks: u32,
   /// A bit per late variant, which outranks every other variant.
@@ -409,7 +433,7 @@ impl Variants {
           LateCondition::Media(query) => self
             .media
             .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?),
-          LateCondition::PseudoClass(pseudo_class) => self.pseudo_classes.push_str(pseudo_class),
+          LateCondition::PseudoClass(pseudo_class) => self.push_pseudo_class(pseudo_class),
         }
         self.late |= 1 << rank;
       }
@@ -420,12 +444,21 @@ impl Variants {
         self.preference |= 1 << rank;
       }
       Variant::Structural { pseudo_class, rank } => {
-        self.pseudo_classes.push_str(&pseudo_class);
+        self.push_pseudo_class(&pseudo_class);
         self.ranks |= 1 << rank;
       }
       Variant::Arbitrary(compound) => {
-        self.pseudo_classes.push_str(&compound);
+        self.push_pseudo_class(&compound);
         self.arbitrary.push(compound);
+      }
+      // `&` cannot stand for a pseudo-element, so a nesting variant after one matches nothing.
+      Variant::Nesting(selector) => {
+        if self.pseudo_element.is_some() {
+          return None;
+        }
+        self.arbitrary.push(selector.clone());
+        self.nesting.push(selector);
+        self.reaches = true;
       }
       Variant::PseudoElement(pseudo_element) => {
         let rank = match pseudo_element {
@@ -443,14 +476,34 @@ impl Variants {
     Some(())
   }
 
-  /// The selector the pseudo-classes form on the element, `Some(None)` without any, or `None`
-  /// when they do not parse or reach past the element.
-  pub(super) fn condition(&self) -> Option<Option<Selector<SelectorImpl>>> {
-    if self.pseudo_classes.is_empty() {
-      return Some(None);
+  fn push_pseudo_class(&mut self, pseudo_class: &str) {
+    self.pseudo_classes.push_str(pseudo_class);
+    self.nesting.push(format!("&{pseudo_class}"));
+  }
+
+  /// Tailwind's selector for the `tw` rule `id`, or `None` when the variants form none.
+  pub(super) fn selector(&self, id: u64) -> Option<TwSelector> {
+    let condition = match self.pseudo_classes.as_str() {
+      "" => None,
+      pseudo_classes => Some(condition(pseudo_classes)?),
+    };
+
+    if !self.reaches {
+      return Some(TwSelector::Class(condition));
     }
 
-    condition(&self.pseudo_classes).map(Some)
+    let mut list = parse_selector(&PseudoClass::utility_selector(id), ParseRelative::No)?;
+    let mut owned = true;
+
+    // Each variant wraps the rule built so far, as Tailwind's `applyVariant` does.
+    for nesting in &self.nesting {
+      let variant = parse_selector(nesting, ParseRelative::ForNesting)?;
+
+      owned &= variant.slice().iter().all(subject_is_parent);
+      list = variant.replace_parent_selector(&list);
+    }
+
+    Some(TwSelector::Nested { list, owned })
   }
 
   /// The variants' sort key, the latest Tailwind registers first: the arbitrary variants, the late variants, a container
@@ -596,15 +649,21 @@ fn arbitrary(value: &str) -> String {
   decoded
 }
 
+fn parse_selector(selector: &str, relative: ParseRelative) -> Option<SelectorList<SelectorImpl>> {
+  SelectorList::parse(&TakumiSelectorParser, &mut Parser::new(selector), relative).ok()
+}
+
+/// Whether `selector`'s subject compound is `&` itself, so it matches only what `&` does.
+fn subject_is_parent(selector: &Selector<SelectorImpl>) -> bool {
+  selector
+    .iter()
+    .any(|component| matches!(component, Component::ParentSelector))
+}
+
 /// The selector `pseudo_classes` form on the element itself, or `None` when they do not parse or
 /// reach past it through a combinator.
 fn condition(pseudo_classes: &str) -> Option<Selector<SelectorImpl>> {
-  let list = SelectorList::parse(
-    &TakumiSelectorParser,
-    &mut Parser::new(pseudo_classes),
-    ParseRelative::No,
-  )
-  .ok()?;
+  let list = parse_selector(pseudo_classes, ParseRelative::No)?;
   let [selector] = list.slice() else {
     return None;
   };

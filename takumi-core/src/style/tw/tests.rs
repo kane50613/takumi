@@ -2167,16 +2167,43 @@ fn test_equal_utilities_sort_by_name_with_numbers_by_value() {
   assert_eq!(names, vec![id("p-1/2"), id("p-2"), id("p-10")]);
 }
 
+/// A selector whose subject is the utility's class matches only the rule's owner, and one that
+/// reaches past it matches the elements it reaches.
 #[test]
-fn test_arbitrary_variants_on_the_element() {
-  for token in ["[&.active]:p-2", "[&[data-x]]:p-2", "[&:nth-child(4)]:p-2"] {
-    assert!(
-      TwRule::parse(token).is_some_and(|rule| rule.condition.is_some()),
-      "{token}"
-    );
+fn test_arbitrary_variants_reach_past_the_element_by_their_subject() {
+  let owned = |token: &str| {
+    TwRule::parse(token).and_then(|rule| match rule.selector {
+      TwSelector::Class(condition) => condition.map(|_| true),
+      TwSelector::Nested { owned, .. } => Some(owned),
+    })
+  };
+
+  for token in [
+    "[&.active]:p-2",
+    "[&[data-x]]:p-2",
+    "[&:nth-child(4)]:p-2",
+    "[.dark_&]:p-2",
+    "[p]:p-2",
+    "[.dark_&]:first:p-2",
+    "first:p-2",
+  ] {
+    assert_eq!(owned(token), Some(true), "{token}");
   }
 
-  assert!(TwRule::parse("[&_p]:p-2").is_none());
+  for token in [
+    "[&_p]:p-2",
+    "[&>*]:p-2",
+    "[.dark_&]:[&_p]:p-2",
+    "[&_p]:[.dark_&]:p-2",
+    "[&,&_p]:p-2",
+    "[&_p]:first:p-2",
+  ] {
+    assert_eq!(owned(token), Some(false), "{token}");
+  }
+
+  assert_eq!(owned("p-2"), None);
+  assert_eq!(owned(&format!("{}p-2", "[&,&]:".repeat(32))), Some(true));
+  assert!(TwRule::parse("before:[&_p]:p-2").is_none());
 }
 
 #[test]

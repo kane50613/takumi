@@ -216,8 +216,20 @@ pub(crate) enum PseudoClass {
   Dir(Ident),
   /// A form control state, such as `:disabled`.
   FormState(FormState),
+  /// `:-takumi-utility("<id>")`, an element owning the `tw` rule `id`, which stands in for the
+  /// utility's class in the selector Tailwind builds around it.
+  Utility(u64),
   /// Any other pseudo-class, parsed but never matched.
   Other(Ident),
+}
+
+impl PseudoClass {
+  const UTILITY: &str = "-takumi-utility";
+
+  /// The selector matching the elements that own the `tw` rule `id`, as Tailwind's `.class` does.
+  pub(crate) fn utility_selector(id: u64) -> String {
+    format!(":{}(\"{id}\")", Self::UTILITY)
+  }
 }
 
 impl ToCss for PseudoClass {
@@ -240,6 +252,7 @@ impl ToCss for PseudoClass {
         dest.write_char(':')?;
         dest.write_str(state.name())
       }
+      Self::Utility(id) => write!(dest, ":{}(\"{id}\")", Self::UTILITY),
       Self::Other(name) => {
         dest.write_char(':')?;
         name.to_css(dest)
@@ -398,6 +411,15 @@ impl<'i> selectors::Parser<'i> for TakumiSelectorParser {
       let range = parser.expect_ident()?;
 
       return Ok(PseudoClass::Lang(Ident::from(range.as_ref())));
+    }
+
+    if name == PseudoClass::UTILITY
+      && let Some(id) = parser
+        .expect_string()
+        .ok()
+        .and_then(|id| id.parse::<u64>().ok())
+    {
+      return Ok(PseudoClass::Utility(id));
     }
 
     if name.eq_ignore_ascii_case("dir") {

@@ -2155,6 +2155,51 @@ fn tailwind_container_variants_ask_their_container() {
   );
 }
 
+/// An arbitrary variant nests its selector around the utility's class, as Tailwind compiles
+/// `[&_p]:w-20` to `.class p` and `[.wide_&]:w-20` to `.wide .class`, so it styles the elements
+/// the selector reaches, at that selector's specificity.
+#[test]
+fn tailwind_arbitrary_variants_reach_past_the_element() {
+  let widths = |html: &str| {
+    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let root = measure_with_css(Node::container([node]), "");
+
+    root.children[0]
+      .children
+      .iter()
+      .map(|child| child.width)
+      .collect::<Vec<_>>()
+  };
+
+  assert_eq!(
+    widths(r#"<div tw="w-60 [&_p]:w-20"><p>x</p><span tw="block w-10">y</span></div>"#),
+    [80.0, 40.0]
+  );
+  assert_eq!(
+    widths(r#"<div tw="w-60 [&>*]:w-20"><p>x</p><p tw="w-10">y</p></div>"#),
+    [80.0, 80.0]
+  );
+  assert_eq!(
+    widths(r#"<div tw="w-60 [&_p]:first:w-20 hover:[&_p]:w-30"><p>x</p><p>y</p></div>"#),
+    [80.0, 240.0]
+  );
+  // `.class p.x` outweighs `.class.x`, which Tailwind sorts after it.
+  assert_eq!(
+    widths(r#"<div tw="[&_p.x]:w-20"><p class="x" tw="[&.x]:w-10">x</p></div>"#),
+    [80.0]
+  );
+  assert_eq!(
+    widths(
+      r#"<div class="wide"><p tw="w-10 [.wide_&]:w-20">x</p><p tw="w-10 [.narrow_&]:w-20">y</p></div>"#
+    ),
+    [80.0, 40.0]
+  );
+  assert_eq!(
+    widths(r#"<div><p tw="w-10 [p]:w-20">x</p><span tw="block w-10 [p]:w-20">y</span></div>"#),
+    [80.0, 40.0]
+  );
+}
+
 /// Tailwind's `rtl:` and `ltr:` compile to `:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)`, which
 /// also matches under an `rtl` ancestor through a `dir="ltr"` one.
 #[test]
