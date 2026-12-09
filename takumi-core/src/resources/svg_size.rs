@@ -103,6 +103,7 @@ impl SvgSize {
         FontUnits {
           ch: font_size / 2.0,
           ex: font_size / 2.0,
+          cap: 0.0,
         },
       )
     });

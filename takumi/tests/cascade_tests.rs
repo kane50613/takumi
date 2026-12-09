@@ -2590,3 +2590,72 @@ fn a_closed_details_shows_only_its_summary() {
 
   assert!(!styled.contains("HIDDEN"));
 }
+
+/// The widths of the `div`s in `body`, each its own `style`, under a 20px Geist root.
+fn cap_widths(styles: &[&str]) -> Vec<f32> {
+  let divs: String = styles
+    .iter()
+    .map(|style| format!(r#"<div style="height: 1px; {style}"></div>"#))
+    .collect();
+  let html =
+    format!(r#"<html style="font: 20px Geist"><body style="margin: 0">{divs}</body></html>"#);
+  let node =
+    Node::from_html(&html, FromHtmlOptions::builder().document(true).build()).expect("parses");
+
+  measure_with_css(node, "").children[0]
+    .children
+    .iter()
+    .map(|child| child.width)
+    .collect()
+}
+
+/// `cap` resolves to the primary font's cap height and `rcap` to the root's, matching Chrome with
+/// the same fonts.
+#[test]
+fn cap_and_rcap_read_the_cap_height_of_the_primary_font() {
+  assert_eq!(
+    cap_widths(&[
+      "font: 100px/1 Geist; width: 1cap",
+      "font: 100px/1 Geist; width: calc((1lh - 1cap) / 2)",
+      "font: 50px Geist; width: 2rcap",
+      "font: 100px Geist; width: max(1cap, 1ex)",
+    ]),
+    [71.0, 14.5, 28.390_625, 71.0]
+  );
+}
+
+/// A font without an `OS/2` cap height falls back to its ascent, a variable font's cap height
+/// holds across its weights, and the unit scales from a zero to a huge font size, as in Chrome.
+#[test]
+fn cap_falls_back_to_the_ascent_and_scales_with_the_font() {
+  assert_eq!(
+    cap_widths(&[
+      "font: 100px 'Twemoji Mozilla'; width: 1cap",
+      "font: 100 100px Archivo; width: 1cap",
+      "font: 900 100px Archivo; width: 1cap",
+      "font: 0px Geist; width: 1cap",
+      "font: 10000px Geist; width: 1cap",
+    ]),
+    [87.5, 68.593_75, 68.593_75, 0.0, 7100.0]
+  );
+}
+
+/// A container query's `cap` reads the container's font: 5cap is 355px in 100px Geist.
+#[test]
+fn a_container_query_reads_cap_from_the_container_font() {
+  let width = |query: &str| {
+    let node = Node::from_html(
+      r#"<div class="card"><p class="title">x</p></div>"#,
+      FromHtmlOptions::default(),
+    )
+    .expect("parses");
+    let css = format!(
+      ".card {{ container-type: inline-size; width: 400px; font: 100px Geist }} .title {{ width: 10px; margin: 0 }} @container {query} {{ .title {{ width: 20px }} }}"
+    );
+
+    measure_with_css(Node::container([node]), &css).children[0].children[0].width
+  };
+
+  assert_eq!(width("(min-width: 5cap)"), 20.0);
+  assert_eq!(width("(min-width: 6cap)"), 10.0);
+}

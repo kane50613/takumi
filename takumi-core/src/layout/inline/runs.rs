@@ -7,7 +7,7 @@ use crate::{
     cache::Cache,
     font::{
       ExactFontMetrics, FontBlob, FontUnderline, PrimaryFontMetrics, RunFace, RunSynthesis,
-      em_box_descent, zero_inline_size,
+      cap_height, em_box_descent, zero_inline_size,
     },
     glyph::{ResolvedGlyphs, ResolvedOutlineGlyph},
   },
@@ -187,6 +187,9 @@ impl ShapedRun {
       descent: descent.round(),
       line_gap: 0.0,
       x_height: None,
+      cap_height: font.as_ref().map_or(ascent, |font| {
+        cap_height(font, self.font_size, LocationRef::default(), ascent)
+      }),
       exact: ExactFontMetrics { ascent, descent },
       underline: Some(FontUnderline {
         position: -underline_offset,

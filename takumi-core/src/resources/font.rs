@@ -858,6 +858,8 @@ pub(crate) struct PrimaryFontMetrics {
   pub(crate) line_gap: f32,
   /// Unrounded, as Blink's `FontMetrics::XHeight`.
   pub(crate) x_height: Option<f32>,
+  /// Blink's `FontMetrics::CapHeight`, as [`cap_height`] synthesizes it.
+  pub(crate) cap_height: f32,
   /// The ascent, descent and line gap before rounding, which a scaled font rounds anew.
   pub(crate) exact: ExactFontMetrics,
   /// The `post` table's underline, when the font has one.
@@ -882,6 +884,33 @@ pub(crate) struct FontUnderline {
   /// How far below the baseline its top sits.
   pub(crate) position: f32,
   pub(crate) thickness: f32,
+}
+
+/// Blink's `FontMetrics::CapHeight` as Skia's FreeType port synthesizes it: the `OS/2` cap height
+/// from version 2 on, else the top of the `H` outline, else the ascent.
+/// <https://github.com/google/skia/blob/main/src/ports/SkFontHost_FreeType.cpp>
+pub(crate) fn cap_height(
+  font: &FontRef,
+  font_size: f32,
+  location: LocationRef<'_>,
+  ascent: f32,
+) -> f32 {
+  let size = Size::new(font_size);
+
+  font
+    .metrics(size, location)
+    .cap_height
+    .filter(|&height| height != 0.0)
+    .or_else(|| {
+      let glyph = font.charmap().map('H')?;
+
+      font
+        .glyph_metrics(size, location)
+        .bounds(glyph)
+        .map(|bounds| bounds.y_max)
+    })
+    .filter(|&height| height != 0.0)
+    .unwrap_or(ascent)
 }
 
 /// Blink's `SimpleFontData::ZeroInlineSize`, the [`ch`](https://drafts.csswg.org/css-values-4/#ch) unit.
@@ -958,6 +987,7 @@ impl PrimaryFontMetrics {
       descent: descent.round(),
       line_gap: line_gap.round(),
       x_height: metrics.x_height,
+      cap_height: cap_height(font_ref, font_size, location, metrics.ascent),
       exact: ExactFontMetrics { ascent, descent },
       underline: metrics.underline.map(|underline| FontUnderline {
         position: -underline.offset,
