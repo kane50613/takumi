@@ -3,7 +3,7 @@
 
 use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
-use cssparser::Parser;
+use cssparser::{Parser, ToCss as _};
 use selectors::parser::{Component, ParseRelative, Selector, SelectorList};
 
 use super::{extract_arbitrary_value, is_ident, rule::TwSelector};
@@ -492,6 +492,15 @@ impl Variants {
       return Some(TwSelector::Class(condition));
     }
 
+    // Each `&`, written or implied, copies the selector so far, so the copies multiply across
+    // nesting variants and matching walks every one. Past these, the class is dropped.
+    const MAX_NESTING: usize = 16;
+    const MAX_SELECTOR_LEN: usize = 4096;
+
+    if self.nesting.len() > MAX_NESTING {
+      return None;
+    }
+
     let mut list = parse_selector(&PseudoClass::utility_selector(id), ParseRelative::No)?;
     let mut owned = true;
 
@@ -501,6 +510,10 @@ impl Variants {
 
       owned &= variant.slice().iter().all(subject_is_parent);
       list = variant.replace_parent_selector(&list);
+
+      if list.to_css_string().len() > MAX_SELECTOR_LEN {
+        return None;
+      }
     }
 
     Some(TwSelector::Nested { list, owned })

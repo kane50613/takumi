@@ -2202,7 +2202,13 @@ fn test_arbitrary_variants_reach_past_the_element_by_their_subject() {
   }
 
   assert_eq!(owned("p-2"), None);
-  assert_eq!(owned(&format!("{}p-2", "[&,&]:".repeat(32))), Some(true));
+  assert_eq!(owned(&format!("{}p-2", "[&,&]:".repeat(3))), Some(true));
+  // Each `&`, written or implied, copies the selector so far, so a chain whose selector grows past
+  // 4 KiB is dropped before matching would walk every copy.
+  assert_eq!(owned(&format!("{}p-2", "[&,&]:".repeat(12))), None);
+  assert_eq!(owned(&format!("{}p-2", "[&,p,p,p]:".repeat(8))), None);
+  assert_eq!(owned(&format!("{}p-2", "[&_&]:".repeat(32))), None);
+  assert_eq!(owned(&format!("{}p-2", "[&_p]:".repeat(17))), None);
   assert!(TwRule::parse("before:[&_p]:p-2").is_none());
 }
 
