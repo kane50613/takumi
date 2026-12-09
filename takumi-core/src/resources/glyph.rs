@@ -141,6 +141,8 @@ pub enum ResolvedOutlineGlyph {
 pub struct ResolvedColorLayer {
   /// Outline path commands for this layer.
   pub paths: Vec<Command>,
+  /// Hash of `paths` alone, which keys the layer's mask in the glyph cache.
+  pub cache_signature: u64,
   /// Index into the font's color palette.
   pub palette_index: u16,
   /// Layer opacity, 0..=1.
@@ -527,6 +529,7 @@ impl ColorPainter for ColorLayerCollector<'_, '_> {
     };
 
     self.layers.push(ResolvedColorLayer {
+      cache_signature: Command::digest(&paths),
       paths,
       palette_index,
       alpha,
