@@ -10,7 +10,7 @@ use crate::{
     tree::RenderNode,
   },
   scene::{box_ink_reach, filter_reach, has_inline_paint_content, text_ink_reach},
-  style::{Affine, Display, Position},
+  style::{Display, Position},
 };
 
 /// How many font sizes above its line a glyph's ink is taken to reach, which a font would have to
@@ -189,10 +189,7 @@ impl Probes {
 
   /// How far the box's filters spread what it and the boxes inside it paint.
   fn filter(&self) -> Option<f32> {
-    same(
-      filter_reach(&self.0[0], Affine::IDENTITY),
-      filter_reach(&self.0[1], Affine::IDENTITY),
-    )
+    same(filter_reach(&self.0[0]), filter_reach(&self.0[1]))
   }
 
   /// How far the box's own ink reaches past its border box, none when it depends on the container.

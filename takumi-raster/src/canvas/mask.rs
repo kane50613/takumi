@@ -43,11 +43,11 @@ impl CanvasViewport {
   }
 
   pub(crate) fn right(self) -> i32 {
-    self.origin.x + self.size.width as i32
+    self.origin.x.saturating_add_unsigned(self.size.width)
   }
 
   pub(crate) fn bottom(self) -> i32 {
-    self.origin.y + self.size.height as i32
+    self.origin.y.saturating_add_unsigned(self.size.height)
   }
 
   pub(crate) fn placement(self) -> Placement {
@@ -104,10 +104,10 @@ impl CanvasViewport {
   /// The part of `bounds`, grown by `padding` on every side, inside the viewport.
   pub(crate) fn clamp_bounds(self, bounds: SceneBounds, padding: i32) -> Option<Placement> {
     Placement::from_bounds(
-      (bounds.left - padding).max(self.origin.x),
-      (bounds.top - padding).max(self.origin.y),
-      (bounds.right + padding).min(self.right()),
-      (bounds.bottom + padding).min(self.bottom()),
+      bounds.left.saturating_sub(padding).max(self.origin.x),
+      bounds.top.saturating_sub(padding).max(self.origin.y),
+      bounds.right.saturating_add(padding).min(self.right()),
+      bounds.bottom.saturating_add(padding).min(self.bottom()),
     )
   }
 

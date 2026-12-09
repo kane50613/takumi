@@ -10,10 +10,10 @@ use takumi_core::{
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
   DeferredOutline, Error, NodeMask, PlacedMask, RenderContext, Result, apply_filters_to_pixmap,
-  draw_debug_border, draw_table_box_shell,
+  draw_debug_border, draw_table_box_shell, filter_padding,
   inline_drawing::draw_own_content,
   layout::tree::RenderNode,
-  style::{Affine, BlendMode, Filter, ImageScalingAlgorithm, SizingContext, expand_filter_bounds},
+  style::{Affine, BlendMode, ImageScalingAlgorithm, expand_filter_bounds},
   within_pixmap_pixel_budget,
 };
 
@@ -515,13 +515,6 @@ fn layer_placement(
     .or_else(|| viewport.clamp_bounds(bounds, 2))
 }
 
-fn filter_padding(filters: &[Filter], sizing: &SizingContext, scale: Point<f32>) -> i32 {
-  filters
-    .iter()
-    .map(|filter| filter.reach(sizing, scale).ceil() as i32)
-    .sum()
-}
-
 /// cc's render surface for a group drawn in its own layer space: the group's `bounds`, in its
 /// parent's space, in the layer's, with a 2px margin, within the part of the parent's
 /// `viewport` the layer reaches grown by what its filters read and write past it. A layer past
@@ -654,6 +647,83 @@ mod tests {
       .iter()
       .map(|pixel| pixel[3])
       .collect()
+  }
+
+  /// A transform scale past `f32`, infinite, or not a number leaves a filter's reach unbounded,
+  /// which renders the box rather than overflowing its padding or allocating past the budget.
+  #[test]
+  fn a_filter_under_an_unbounded_scale_renders() -> TestResult {
+    let filters = [
+      r#""filter": "blur(4px) drop-shadow(3px 2px 2px red) blur(2px)""#,
+      r#""backdropFilter": "blur(4px) grayscale(1)""#,
+    ];
+
+    for transform in [
+      "scale(1e30)",
+      "scale(calc(infinity))",
+      "scale(calc(NaN))",
+      "rotate(30deg) scale(1e30, 1e-30)",
+      "matrix(1e30, 1e30, -1e30, 1e30, 0, 0)",
+      "scale(1e-30)",
+    ] {
+      for filter in filters {
+        let fill = format!(r#""backgroundColor": "red", {filter}"#);
+
+        assert_eq!(
+          render_json(&transformed_box(transform, &fill))?.dimensions(),
+          (100, 100),
+          "{transform} {filter}"
+        );
+      }
+    }
+
+    Ok(())
+  }
+
+  /// A huge element under a scale and a turn reads only the backdrop the canvas shows, so its
+  /// upright layer stays within the pixmap budget.
+  #[test]
+  fn a_huge_turned_backdrop_filter_keeps_to_the_viewport() -> TestResult {
+    let huge = r##"{
+      "type": "container",
+      "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%",
+        "backgroundColor": "blue"},
+      "children": [{
+        "type": "container",
+        "style": {
+          "position": "absolute", "left": "0px", "top": "0px", "width": "100000px",
+          "height": "100000px", "transform": "rotate(30deg) scale(40, 0.5)",
+          "backdropFilter": "blur(30px)", "filter": "blur(3px)"
+        },
+        "children": []
+      }]
+    }"##;
+
+    assert_eq!(render_json(huge)?.dimensions(), (100, 100));
+    Ok(())
+  }
+
+  /// A box turned and stretched runs its blur upright in its own layer, so the blur follows the
+  /// stretched axis rather than the canvas's.
+  #[test]
+  fn a_turned_stretched_blur_follows_the_element() -> TestResult {
+    let fill = r#""backgroundColor": "red", "filter": "blur(2px)""#;
+    let turned = alphas(&render_json(&transformed_box(
+      "translate(50px, 20px) rotate(90deg) scale(3, 1)",
+      fill,
+    ))?);
+    let upright = alphas(&render_json(&transformed_box(
+      "translate(30px, 20px) scale(1, 3)",
+      fill,
+    ))?);
+    let differing = turned
+      .iter()
+      .zip(&upright)
+      .filter(|(turned, upright)| turned.abs_diff(**upright) > 2)
+      .count();
+
+    assert!(differing < 40, "{differing} pixels differ");
+    Ok(())
   }
 
   #[test]

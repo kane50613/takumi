@@ -750,12 +750,12 @@ pub struct Placement {
 impl Placement {
   /// Right edge, exclusive.
   pub fn right(self) -> i32 {
-    self.left + self.width as i32
+    self.left.saturating_add_unsigned(self.width)
   }
 
   /// Bottom edge, exclusive.
   pub fn bottom(self) -> i32 {
-    self.top + self.height as i32
+    self.top.saturating_add_unsigned(self.height)
   }
 
   /// Builds a placement from edges, or `None` when they enclose no pixels.
@@ -767,16 +767,16 @@ impl Placement {
     Some(Self {
       left,
       top,
-      width: (right - left) as u32,
-      height: (bottom - top) as u32,
+      width: right.abs_diff(left),
+      height: bottom.abs_diff(top),
     })
   }
 
   /// Moves the placement without resizing it.
   pub fn translate(self, dx: i32, dy: i32) -> Self {
     Self {
-      left: self.left + dx,
-      top: self.top + dy,
+      left: self.left.saturating_add(dx),
+      top: self.top.saturating_add(dy),
       ..self
     }
   }
@@ -784,10 +784,10 @@ impl Placement {
   /// Grows the placement by `padding` on every side.
   pub fn inflate(self, padding: i32) -> Option<Self> {
     Self::from_bounds(
-      self.left - padding,
-      self.top - padding,
-      self.right() + padding,
-      self.bottom() + padding,
+      self.left.saturating_sub(padding),
+      self.top.saturating_sub(padding),
+      self.right().saturating_add(padding),
+      self.bottom().saturating_add(padding),
     )
   }
 

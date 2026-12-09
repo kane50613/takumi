@@ -20,6 +20,7 @@ use crate::{
   mul_div_255, render_mask,
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{AbsoluteColor, Affine, BlendMode, Filter, ImageScalingAlgorithm, SizingContext},
+  within_pixmap_pixel_budget,
 };
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
@@ -79,11 +80,28 @@ fn mask_bounds(mask: &[u8], width: u32, height: u32) -> Option<Placement> {
   find_nonzero_bounds(mask, width, height, |alpha| *alpha)
 }
 
+/// The widest a filter's padding gets: the side of the largest pixmap the pixel budget allows.
+const MAX_FILTER_PADDING: i32 = 1 << 14;
+
+/// A filter's `reach` as whole pixels of padding, at most [`MAX_FILTER_PADDING`].
+fn padding_of(reach: f32) -> i32 {
+  (reach.ceil() as i32).clamp(0, MAX_FILTER_PADDING)
+}
+
+/// How far `filters`, run in turn in a layer drawn at `scale`, spread its pixels.
+pub(crate) fn filter_padding(filters: &[Filter], sizing: &SizingContext, scale: Point<f32>) -> i32 {
+  filters
+    .iter()
+    .map(|filter| padding_of(filter.reach(sizing, scale)))
+    .fold(0, i32::saturating_add)
+    .min(MAX_FILTER_PADDING)
+}
+
 fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext, scale: Point<f32>) -> i32 {
   filters
     .iter()
     .filter(|filter| !filter.is_drop_shadow())
-    .map(|filter| filter.reach(sizing, scale).ceil() as i32)
+    .map(|filter| padding_of(filter.reach(sizing, scale)))
     .max()
     .unwrap_or(0)
 }
@@ -183,6 +201,8 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
   current_color: AbsoluteColor,
   filters: F,
 ) -> Result<()> {
+  // A scale past `f32` spreads nothing it could bound.
+  let scale = scale.map(|axis| if axis.is_finite() { axis } else { 0.0 });
   let mut color_filters = ColorFilters::default();
 
   for filter in filters {
@@ -350,12 +370,54 @@ fn filtered_backdrop(
   Ok(Pixmap::from_vec(raw, pixmap_size).map(|image| (image, region)))
 }
 
-/// An upright image of `size` sampling `canvas` through `to_upright`, from the canvas's space to
-/// the image's pixels, as a render surface reads what lies under it.
-fn read_through(canvas: &Canvas, to_upright: Affine, size: Size<u32>) -> Option<Pixmap> {
+/// The part of an element's upright border box, `layout_size` at `scale`, that reaches `viewport`
+/// through `to_upright` grown by what its backdrop filters read past it, as cc bounds a render
+/// surface by what it can show, or none past the pixmap budget.
+fn upright_layer(
+  viewport: CanvasViewport,
+  to_upright: Affine,
+  layout_size: Size<f32>,
+  scale: Point<f32>,
+  context: &RenderContext,
+) -> Option<CanvasViewport> {
+  let reach = backdrop_filter_padding(
+    &context.style.misc1_data.backdrop_filter,
+    &context.sizing,
+    scale,
+  );
+  let visible = viewport.bounds().mapped(to_upright)?;
+  let border_box = SceneBounds::enclosing(
+    0.0,
+    0.0,
+    layout_size.width * scale.x,
+    layout_size.height * scale.y,
+  );
+  let placement = CanvasViewport::covering(SceneBounds {
+    left: visible.left.saturating_sub(reach),
+    top: visible.top.saturating_sub(reach),
+    right: visible.right.saturating_add(reach),
+    bottom: visible.bottom.saturating_add(reach),
+  })?
+  .clamp_bounds(border_box, 0)?;
+  let size = Size::new(placement.width, placement.height);
+
+  within_pixmap_pixel_budget(size).then_some(CanvasViewport {
+    origin: Point {
+      x: placement.left,
+      y: placement.top,
+    },
+    size,
+  })
+}
+
+/// The pixels of `layer`, in an element's upright space, sampled from `canvas` through
+/// `to_upright`, from the canvas's space to the upright one, as a render surface reads what lies
+/// under it.
+fn read_through(canvas: &Canvas, to_upright: Affine, layer: CanvasViewport) -> Option<Pixmap> {
   let viewport = canvas.viewport();
-  let from_upright = to_upright.invert()?;
-  let reached = SceneBounds::of_rect(size.map(|v| v as f32), from_upright)?;
+  let size = layer.size;
+  let to_pixels = Affine::translation(-layer.origin.x as f32, -layer.origin.y as f32) * to_upright;
+  let reached = SceneBounds::of_rect(size.map(|v| v as f32), to_pixels.invert()?)?;
   let source = viewport.clamp_bounds(reached, 1)?;
   let raw = canvas.read_region(source.translate(-viewport.origin.x, -viewport.origin.y));
   let source_pixmap = Pixmap::from_vec(raw, Size::new(source.width, source.height))?;
@@ -370,7 +432,7 @@ fn read_through(canvas: &Canvas, to_upright: Affine, size: Size<u32>) -> Option<
     source_pixmap.as_ref(),
     OverlayOptions {
       border: BorderProperties::default(),
-      transform: to_upright * Affine::translation(source.left as f32, source.top as f32),
+      transform: to_pixels * Affine::translation(source.left as f32, source.top as f32),
       algorithm: ImageScalingAlgorithm::Auto,
       mode: BlendMode::Normal,
     },
@@ -437,26 +499,26 @@ impl Backdrop {
       );
     }
 
-    let Some(layer) = CanvasViewport::covering(SceneBounds::enclosing(
-      0.0,
-      0.0,
-      layout_size.width * scale.x,
-      layout_size.height * scale.y,
-    )) else {
+    let Some(to_upright) = residual.invert() else {
       return Ok(None);
     };
-    let Some(upright) = residual
-      .invert()
-      .and_then(|to_upright| read_through(canvas, to_upright, layer.size))
+    let Some(layer) = upright_layer(canvas.viewport(), to_upright, layout_size, scale, context)
     else {
       return Ok(None);
     };
-    let mask = render_mask(
+    let Some(upright) = read_through(canvas, to_upright, layer) else {
+      return Ok(None);
+    };
+    let CoverageMask { alpha, placement } = render_mask(
       &paths,
       Some(Affine::scale(scale.x, scale.y)),
       None,
       Some(layer),
     );
+    let mask = CoverageMask {
+      alpha,
+      placement: placement.translate(-layer.origin.x, -layer.origin.y),
+    };
 
     Ok(
       filtered_backdrop(
@@ -469,7 +531,13 @@ impl Backdrop {
       .map(|(image, region)| Self {
         image,
         origin: Point { x: 0, y: 0 },
-        to_layer: Some(residual * Affine::translation(region.left as f32, region.top as f32)),
+        to_layer: Some(
+          residual
+            * Affine::translation(
+              (layer.origin.x + region.left) as f32,
+              (layer.origin.y + region.top) as f32,
+            ),
+        ),
       }),
     )
   }

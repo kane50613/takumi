@@ -24,7 +24,7 @@ use crate::{
   painter::OwnContent,
   shadow::SizedShadow,
   sort_key::{sort_by, sort_by_key},
-  style::{Affine, BlurType, ComputedStyle, Display, Float},
+  style::{Affine, BlurType, ComputedStyle, Display, Float, expand_filter_bounds},
   viewport::Viewport,
 };
 #[cfg(feature = "fragmentation")]
@@ -106,8 +106,8 @@ impl SceneBounds {
   pub fn mapped(self, transform: Affine) -> Option<Self> {
     Self::of_rect(
       Size {
-        width: (self.right - self.left) as f32,
-        height: (self.bottom - self.top) as f32,
+        width: self.right as f32 - self.left as f32,
+        height: self.bottom as f32 - self.top as f32,
       },
       transform * Affine::translation(self.left as f32, self.top as f32),
     )
@@ -925,11 +925,7 @@ impl SceneLayers {
       if let Some(root_paint) = self.contexts[context_id].roots.first()
         && let Some(root_node) = root.node_at_path(&root_paint.path)
       {
-        paint_bounds = outset_bounds(
-          paint_bounds,
-          filter_reach(&root_node.context, root_paint.transform),
-          root_paint.transform,
-        );
+        paint_bounds = filter_bounds(paint_bounds, &root_node.context, root_paint.transform);
       }
       self.contexts[context_id].paint_bounds = if unknown { None } else { paint_bounds };
     }
@@ -1865,11 +1861,7 @@ fn set_effect_bounds(
     let (union, unknown) = bounds[id.index()];
     let grown = if properties.effect(id).kind == EffectKind::Filter {
       match owners[id.index()].and_then(|owner| Some((owner, root.node_at_path(&owner.path)?))) {
-        Some((owner, node)) => outset_bounds(
-          union,
-          filter_reach(&node.context, owner.transform),
-          owner.transform,
-        ),
+        Some((owner, node)) => filter_bounds(union, &node.context, owner.transform),
         None => union,
       }
     } else {
@@ -1894,25 +1886,29 @@ fn shadow_reach(shadow: &SizedShadow) -> f32 {
     + BlurType::Shadow.extent(shadow.blur_radius)
 }
 
-/// How far the node's filters spread its layer under `transform`, in local px. The reach is taken
-/// in the layer the filters run in, so a blur too small to show locally still reaches once scaled.
-pub(crate) fn filter_reach(context: &RenderContext, transform: Affine) -> f32 {
+/// How far the node's filters spread its layer, in local px.
+pub(crate) fn filter_reach(context: &RenderContext) -> f32 {
   let sizing = &context.sizing;
-  let (scale, _) = transform.decompose_layer();
-  let largest = scale.x.max(scale.y);
-
-  if largest == 0.0 {
-    return 0.0;
-  }
 
   context
     .style
     .misc1_data
     .filter
     .iter()
-    .map(|filter| filter.reach(sizing, scale))
-    .sum::<f32>()
-    / largest
+    .map(|filter| filter.reach(sizing, Point { x: 1.0, y: 1.0 }))
+    .sum()
+}
+
+/// `bounds` grown by what the node's filters write and read past them under `transform`, each
+/// axis outset in the layer the filters run in and mapped back through the transform left over.
+fn filter_bounds(
+  bounds: Option<SceneBounds>,
+  context: &RenderContext,
+  transform: Affine,
+) -> Option<SceneBounds> {
+  let filters = &context.style.misc1_data.filter;
+
+  bounds.map(|bounds| expand_filter_bounds(filters, bounds, &context.sizing, transform))
 }
 
 /// How far box shadows and the outline reach past the border box, in local px.

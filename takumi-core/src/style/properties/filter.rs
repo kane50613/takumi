@@ -112,11 +112,11 @@ impl Filter {
 
   /// How far the filter spreads its layer's ink, in the px of a layer drawn at `scale`, as cc
   /// runs a filter in its render surface's scaled space. The blur's reach is taken past the scaled
-  /// deviation, so a blur too small to show locally still reaches as far as it shows once scaled.
+  /// deviation, so a blur too small to show locally still reaches as far as it shows once scaled,
+  /// and none where the scale leaves it unbounded.
   pub fn reach(&self, sizing: &SizingContext, scale: Point<f32>) -> f32 {
     let blur = |radius: f32| BlurType::Filter.extent(radius * scale.x.max(scale.y));
-
-    match self {
+    let reach = match self {
       Filter::Blur(radius) => blur(radius.to_px(sizing, 1.0)),
       Filter::DropShadow(shadow) => {
         let x = shadow.offset_x.to_px(sizing, 1.0) * scale.x;
@@ -125,6 +125,13 @@ impl Filter {
         x.abs().max(y.abs()) + blur(shadow.blur_radius.to_px(sizing, 1.0))
       }
       _ => 0.0,
+    };
+
+    // A scale past `f32` or none at all leaves nothing a reach can bound.
+    if reach.is_finite() {
+      reach.max(0.0)
+    } else {
+      0.0
     }
   }
 }
