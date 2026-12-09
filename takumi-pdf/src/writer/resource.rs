@@ -145,7 +145,7 @@ impl Resource for Pattern {
   }
 }
 
-#[derive(Debug, Eq, PartialEq, Hash, Clone)]
+#[derive(Debug, Eq, PartialEq, Hash, Clone, Copy)]
 pub(crate) struct Font(Ref);
 
 impl Resource for Font {
@@ -192,7 +192,7 @@ impl ResourceDictionaryBuilder {
     }
   }
 
-  pub(crate) fn register_resource<T>(&mut self, obj: T) -> String
+  pub(crate) fn register_resource<T>(&mut self, obj: T) -> ResourceName
   where
     T: Resource,
   {
@@ -235,6 +235,53 @@ impl Default for ResourceDictionary {
 }
 
 pub(crate) type ResourceNumber = u32;
+
+/// Stack-allocated PDF resource name such as `f0` or `x12`, avoiding heap allocations
+/// on every draw operator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ResourceName {
+  buf: [u8; 16],
+  len: u8,
+}
+
+impl ResourceName {
+  pub(crate) fn from_prefix_and_number(prefix: &str, mut num: ResourceNumber) -> Self {
+    let mut buf = [0u8; 16];
+    let prefix_bytes = prefix.as_bytes();
+    let mut len = prefix_bytes.len();
+    buf[..len].copy_from_slice(prefix_bytes);
+
+    if num == 0 {
+      buf[len] = b'0';
+      len += 1;
+    } else {
+      let mut digits = [0u8; 10];
+      let mut count = 0;
+      while num > 0 {
+        digits[count] = b'0' + (num % 10) as u8;
+        num /= 10;
+        count += 1;
+      }
+      while count > 0 {
+        count -= 1;
+        buf[len] = digits[count];
+        len += 1;
+      }
+    }
+
+    Self {
+      buf,
+      len: len as u8,
+    }
+  }
+}
+
+impl NameExt for ResourceName {
+  #[inline]
+  fn to_pdf_name(&self) -> Name<'_> {
+    Name(&self.buf[..self.len as usize])
+  }
+}
 
 impl ResourceDictionary {
   pub fn to_pdf_resources<T>(
@@ -320,11 +367,11 @@ where
     self.entries.len() as u32
   }
 
-  fn name_from_number(num: ResourceNumber) -> String {
-    format!("{}{}", T::get_prefix(), num)
+  fn name_from_number(num: ResourceNumber) -> ResourceName {
+    ResourceName::from_prefix_and_number(T::get_prefix(), num)
   }
 
-  pub(crate) fn get_entries(&self) -> impl Iterator<Item = (String, Ref)> + '_ {
+  pub(crate) fn get_entries(&self) -> impl Iterator<Item = (ResourceName, Ref)> + '_ {
     self
       .entries
       .iter()
@@ -363,12 +410,12 @@ where
     })
   }
 
-  pub(crate) fn remap_with_name(&mut self, ref_: Ref) -> String {
+  pub(crate) fn remap_with_name(&mut self, ref_: Ref) -> ResourceName {
     Self::name_from_number(self.remap(ref_))
   }
 
-  fn name_from_number(num: ResourceNumber) -> String {
-    format!("{}{}", T::get_prefix(), num)
+  fn name_from_number(num: ResourceNumber) -> ResourceName {
+    ResourceName::from_prefix_and_number(T::get_prefix(), num)
   }
 
   pub(crate) fn into_resource_list(self) -> ResourceList<T> {

@@ -5,13 +5,14 @@ use std::collections::hash_map::Entry;
 use std::{cell::RefCell, rc::Rc};
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 #[cfg(all(feature = "svg", feature = "images"))]
 use takumi_core::resources::image::SvgPicture;
 #[cfg(all(feature = "images", feature = "svg"))]
 use takumi_core::resources::image::{ImageSource, SvgSource};
 #[cfg(feature = "images")]
 use takumi_core::{
-  blur::blur_rgba,
+  blur::blur_alpha,
   context::RenderContext,
   layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
   resources::glyph::ResolvedBitmapGlyph,
@@ -83,7 +84,7 @@ use crate::{
 use crate::{svg::SvgPainter, writer::xobject::XObject};
 
 /// Blob identity, collection index, and the variation coordinates the run was shaped at.
-type FontKey = (u64, u32, Vec<([u8; 4], u32)>);
+type FontKey = (u64, u32, SmallVec<[([u8; 4], u32); 4]>);
 
 /// Writer fonts embedded so far, one per distinct instance.
 type FontMap = FxHashMap<FontKey, Font>;
@@ -114,6 +115,8 @@ struct RenderIssues {
 /// What every page of one document shares while it is emitted.
 pub(crate) struct DocumentState<'a> {
   fonts: RefCell<FontMap>,
+  /// One-entry MRU cache for static (no variation coordinates) runs, avoiding repeated hash probes.
+  last_static_font: RefCell<Option<(u64, u32, Font)>>,
   /// Present when the document is tagged.
   pub(crate) tags: Option<RefCell<TagCollector>>,
   /// What the pages could not draw.
@@ -146,6 +149,7 @@ impl<'a> DocumentState<'a> {
   pub(crate) fn new(tagged: bool, lang: Option<&'a str>, uncovered: Uncovered) -> Self {
     Self {
       fonts: RefCell::new(FontMap::default()),
+      last_static_font: RefCell::new(None),
       tags: tagged.then(RefCell::default),
       issues: RefCell::new(RenderIssues {
         uncovered,
@@ -1511,9 +1515,20 @@ impl Emitter<'_> {
   /// A writer font for a run's backing blob, instanced at the run's variation
   /// coordinates, sharing the blob's bytes.
   fn cached_font(&self, shaped: &ShapedRun) -> Option<Font> {
+    let font_id = shaped.font_id();
+    let font_index = shaped.font_index;
+
+    if shaped.variations.is_empty()
+      && let Some((last_id, last_index, ref font)) = *self.document.last_static_font.borrow()
+      && last_id == font_id
+      && last_index == font_index
+    {
+      return Some(font.clone());
+    }
+
     let key = (
-      shaped.font_id(),
-      shaped.font_index,
+      font_id,
+      font_index,
       shaped
         .variations
         .iter()
@@ -1522,6 +1537,9 @@ impl Emitter<'_> {
     );
 
     if let Some(font) = self.document.fonts.borrow().get(&key) {
+      if shaped.variations.is_empty() {
+        *self.document.last_static_font.borrow_mut() = Some((font_id, font_index, font.clone()));
+      }
       return Some(font.clone());
     }
     let variations: Vec<(Tag, f32)> = shaped
@@ -1531,10 +1549,13 @@ impl Emitter<'_> {
       .collect();
     let font = Font::new_variable(
       Data::from(shaped.font_blob().shared_data()),
-      shaped.font_index,
+      font_index,
       &variations,
     )?;
 
+    if shaped.variations.is_empty() {
+      *self.document.last_static_font.borrow_mut() = Some((font_id, font_index, font.clone()));
+    }
     self.document.fonts.borrow_mut().insert(key, font.clone());
     Some(font)
   }
@@ -2684,18 +2705,15 @@ fn draw_blurred_silhouettes(
     );
     let padded_width = width + 2 * pad;
     let padded_height = height + 2 * pad;
-    let mut alpha = vec![0u8; width * height];
-    let mut pixels = vec![[0u8; 4]; padded_width * padded_height];
+    let mut raw = vec![0u8; width * height];
+    let mut alpha = vec![0u8; padded_width * padded_height];
 
-    bitmap.write_alpha_mask(&mut alpha);
-    for (row, line) in alpha.chunks_exact(width.max(1)).enumerate() {
-      for (column, value) in line.iter().enumerate() {
-        pixels[(row + pad) * padded_width + column + pad][3] = *value;
-      }
+    bitmap.write_alpha_mask(&mut raw);
+    for (row, line) in raw.chunks_exact(width.max(1)).enumerate() {
+      let dst_start = (row + pad) * padded_width + pad;
+      alpha[dst_start..dst_start + width].copy_from_slice(line);
     }
-    blur_rgba(&mut pixels, padded_width, padded_height, sigma);
-
-    let alpha: Vec<u8> = pixels.iter().map(|pixel| pixel[3]).collect();
+    blur_alpha(&mut alpha, padded_width, padded_height, sigma);
 
     draw_alpha(
       &alpha,
@@ -2724,17 +2742,33 @@ fn draw_alpha(
   let Some(size) = Size::positive(width as f32, height as f32) else {
     return;
   };
-  let data = alpha
-    .iter()
-    .flat_map(|alpha| {
-      let alpha = (u16::from(*alpha) * u16::from(color[3]) + 127) / 255;
+  let mut rgb = Vec::with_capacity(alpha.len() * 3);
+  let mut out_alpha = Vec::with_capacity(alpha.len());
+  let mut all_opaque = true;
+  let c_alpha = u16::from(color[3]);
 
-      [color[0], color[1], color[2], alpha as u8]
-    })
-    .collect();
+  for &a in alpha {
+    rgb.extend_from_slice(&color[..3]);
+    let scaled = if c_alpha == 255 {
+      a
+    } else {
+      ((u16::from(a) * c_alpha + 127) / 255) as u8
+    };
+    if scaled != 255 {
+      all_opaque = false;
+    }
+    out_alpha.push(scaled);
+  }
+
+  let image = PdfImage::from_rgb8_and_alpha(
+    &rgb,
+    (!all_opaque).then_some(out_alpha.as_slice()),
+    width,
+    height,
+  );
 
   surface.push_transform(&transform);
-  surface.draw_image(PdfImage::from_rgba8(data, width, height), size);
+  surface.draw_image(image, size);
   surface.pop();
 }
 

@@ -1,14 +1,10 @@
-use std::{
-  cell::{RefCell, RefMut},
-  ops::Range,
-  rc::Rc,
-};
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
 
 use crate::writer::{
   color::rgb,
-  text::{Font, FontContainer, FontIdentifier, Glyph, type3::ColoredGlyph},
+  text::{Font, FontContainer, FontSlot, Glyph, type3::ColoredGlyph},
 };
 
 pub(crate) enum GlyphSpan<'a, T>
@@ -83,7 +79,11 @@ where
     context_color: rgb::Color,
     font_container: Rc<RefCell<FontContainer>>,
   ) -> Self {
-    let unicode = cluster_unicode(slice, text, &font_container.borrow().cid_font().font());
+    let unicode = cluster_unicode(
+      slice,
+      text,
+      font_container.borrow().cid_font().font_borrow(),
+    );
 
     Self {
       slice,
@@ -109,19 +109,19 @@ where
     fn func<U>(
       g: &U,
       context_color: rgb::Color,
-      previous_range: Option<Range<usize>>,
+      previous_range: Option<&Range<usize>>,
       unicode: Option<&str>,
       forbid_invalid_codepoints: bool,
-      mut font_container: RefMut<FontContainer>,
+      font_container: &mut FontContainer,
       text: &str,
     ) -> (Range<usize>, bool)
     where
       U: Glyph,
     {
-      let range = g.text_range().clone();
-      let (identifier, pdf_glyph) =
-        font_container.add_glyph(ColoredGlyph::new(g.glyph_id(), context_color));
-      let Some(pdf_font) = font_container.get_from_identifier_mut(identifier.clone()) else {
+      let range = g.text_range();
+      let (slot, pdf_glyph) =
+        font_container.add_glyph_slot(ColoredGlyph::new(g.glyph_id(), context_color));
+      let Some(pdf_font) = font_container.get_slot_mut(slot) else {
         return (range, false);
       };
       let text = unicode.unwrap_or(text.get(range.clone()).unwrap_or_default());
@@ -138,7 +138,7 @@ where
       // it, unless the export (PDF/UA, for example) requires every glyph to map to Unicode,
       // at the cost of that repetition.
       if !incompatible_codepoint
-        && (previous_range != Some(range.clone()) || forbid_invalid_codepoints || unicode.is_some())
+        && (previous_range != Some(&range) || forbid_invalid_codepoints || unicode.is_some())
         && codepoints != Some(text)
       {
         pdf_font.set_codepoints(pdf_glyph, text.to_string(), g.location());
@@ -147,20 +147,26 @@ where
       (range, incompatible_codepoint)
     }
 
+    let first_glyph = self.slice.first()?;
+    let mut font_container = self.font_container.borrow_mut();
     let mut use_span = None;
     let mut count = 1;
 
-    let unicode = &self.unicode[self.offset..];
+    let unicode = if self.unicode.is_empty() {
+      &[][..]
+    } else {
+      &self.unicode[self.offset..]
+    };
 
     // Get the range of the first glyph, as well as whether it's
     // incompatible.
     let (first_range, first_incompatible) = func(
-      self.slice.first()?,
+      first_glyph,
       self.context_color,
       None,
-      unicode[0].as_deref(),
+      unicode.first().and_then(Option::as_deref),
       self.forbid_invalid_codepoints,
-      self.font_container.borrow_mut(),
+      &mut font_container,
       self.text,
     );
 
@@ -170,10 +176,10 @@ where
       let (next_range, next_incompatible) = func(
         next,
         self.context_color,
-        Some(prev_range.clone()),
-        unicode[index].as_deref(),
+        Some(&prev_range),
+        unicode.get(index).and_then(Option::as_deref),
         self.forbid_invalid_codepoints,
-        self.font_container.borrow_mut(),
+        &mut font_container,
         self.text,
       );
 
@@ -272,6 +278,13 @@ where
 /// `None` leaves a glyph to the cluster's whole text: one outside a cluster, or one the leftover
 /// characters run out before.
 fn cluster_unicode(glyphs: &[impl Glyph], text: &str, font: &Font) -> Vec<Option<String>> {
+  if !glyphs
+    .windows(2)
+    .any(|pair| pair[0].text_range() == pair[1].text_range())
+  {
+    return Vec::new();
+  }
+
   let nfd = DecomposingNormalizerBorrowed::new_nfd();
   let mut unicode = vec![None; glyphs.len()];
   let mut start = 0;
@@ -323,7 +336,7 @@ pub(crate) struct GlyphGroup<'a, T>
 where
   T: Glyph,
 {
-  pub(crate) font_identifier: FontIdentifier,
+  pub(crate) font_slot: FontSlot,
   pub(crate) glyphs: &'a [T],
   // This will be stored in normalized form (i.e. at a font size of 1).
   pub(crate) y_offset: f32,
@@ -337,7 +350,7 @@ where
 {
   pub fn from_props(glyphs: &'a [T], props: GlyphProps) -> Self {
     GlyphGroup {
-      font_identifier: props.font_identifier,
+      font_slot: props.font_slot,
       glyphs,
       y_offset: props.y_offset,
       y_advance: props.y_advance,
@@ -387,35 +400,48 @@ where
 
   #[inline]
   fn next(&mut self) -> Option<Self::Item> {
-    // Guarantees: All glyphs in `head` have the font identifier that is given in
+    // Guarantees: All glyphs in `head` have the font slot that is given in
     // `props`, the same size and the same y offset.
     let (head, tail, props) = {
+      let mut iter = self.slice.iter();
+      let first_glyph = iter.next()?;
+      let mut font_container = self.font_container.borrow_mut();
       let mut count = 1;
 
-      let mut iter = self.slice.iter();
-      let first = get_glyph_props(
-        iter.next()?,
-        self.context_color,
-        &mut self.font_container.borrow_mut(),
-      );
+      let first = get_glyph_props(first_glyph, self.context_color, &mut font_container);
 
-      for next in iter {
-        let temp_glyph = get_glyph_props(
-          next,
-          self.context_color,
-          &mut self.font_container.borrow_mut(),
-        );
-
-        // If either of those is different, we need to start a new subrun.
-        if first.font_identifier != temp_glyph.font_identifier
-          || first.y_offset != temp_glyph.y_offset
-          || first.y_advance != 0.0
-          || temp_glyph.y_advance != 0.0
-        {
-          break;
+      if !font_container.has_type3() && first.font_slot == FontSlot::Cid && first.y_advance == 0.0 {
+        for next in iter {
+          let y_offset = next.y_offset(1.0);
+          let y_advance = next.y_advance(1.0);
+          if first.y_offset != y_offset || y_advance != 0.0 {
+            break;
+          }
+          if !font_container.is_cached_cid(next.glyph_id()) {
+            let temp_slot = font_container
+              .add_glyph_slot(ColoredGlyph::new(next.glyph_id(), self.context_color))
+              .0;
+            if temp_slot != FontSlot::Cid {
+              break;
+            }
+          }
+          count += 1;
         }
+      } else {
+        for next in iter {
+          let temp_glyph = get_glyph_props(next, self.context_color, &mut font_container);
 
-        count += 1;
+          // If either of those is different, we need to start a new subrun.
+          if first.font_slot != temp_glyph.font_slot
+            || first.y_offset != temp_glyph.y_offset
+            || first.y_advance != 0.0
+            || temp_glyph.y_advance != 0.0
+          {
+            break;
+          }
+
+          count += 1;
+        }
       }
 
       let (head, tail) = self.slice.split_at(count);
@@ -430,12 +456,14 @@ where
   }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct GlyphProps {
-  font_identifier: FontIdentifier,
+  font_slot: FontSlot,
   y_offset: f32,
   y_advance: f32,
 }
 
+#[inline]
 pub(crate) fn get_glyph_props<U>(
   g: &U,
   context_color: rgb::Color,
@@ -445,12 +473,12 @@ where
   U: Glyph,
 {
   // The text spanner already added every glyph, so this only looks the glyph up.
-  let font_identifier = font_container
-    .add_glyph(ColoredGlyph::new(g.glyph_id(), context_color))
+  let font_slot = font_container
+    .add_glyph_slot(ColoredGlyph::new(g.glyph_id(), context_color))
     .0;
 
   GlyphProps {
-    font_identifier,
+    font_slot,
     y_offset: g.y_offset(1.0),
     y_advance: g.y_advance(1.0),
   }
@@ -489,9 +517,14 @@ pub fn use_text_spanner(
     let next = &glyphs[1];
 
     // If two glyphs are part of the same cluster, we definitely need a text span.
-    do_text_span |= prev.text_range() == next.text_range();
+    if prev.text_range() == next.text_range() {
+      return true;
+    }
 
     check_single(prev, &mut do_text_span);
+    if do_text_span {
+      return true;
+    }
   }
 
   // Since windows checks groups of two, we need to manually check the last glyph
@@ -509,9 +542,9 @@ fn check_text_span_prop(
   font_container: &mut FontContainer,
   do_text_span: &mut bool,
 ) {
-  let (identifier, pdf_glyph) =
-    font_container.add_glyph(ColoredGlyph::new(glyph.glyph_id(), context_color));
-  let Some(pdf_font) = font_container.get_from_identifier_mut(identifier.clone()) else {
+  let (slot, pdf_glyph) =
+    font_container.add_glyph_slot(ColoredGlyph::new(glyph.glyph_id(), context_color));
+  let Some(pdf_font) = font_container.get_slot_mut(slot) else {
     return;
   };
 
