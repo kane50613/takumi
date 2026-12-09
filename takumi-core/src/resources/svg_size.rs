@@ -1,5 +1,7 @@
 //! An SVG's size from its root element alone. Follows usvg's `resolve_svg_size`, except that a
 //! percentage size without a `viewBox` stays at the 100 px default instead of the content bounds.
+//! Approximate: it reads no font, so `ch`, `ex`, and `cap` take half the font size, as usvg takes
+//! `ex`.
 
 use cssparser::Parser;
 use thiserror::Error;
@@ -103,7 +105,7 @@ impl SvgSize {
         FontUnits {
           ch: font_size / 2.0,
           ex: font_size / 2.0,
-          cap: 0.0,
+          cap: font_size / 2.0,
         },
       )
     });
