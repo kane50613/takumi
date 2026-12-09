@@ -314,8 +314,6 @@ impl NeedsCollector {
     let data = InlineNode::new(root).collect_inlines();
     let context = &root.context;
     let text = &data.text_content;
-    // Layout segments the whole text and maps only a cluster one text item holds, so a cluster
-    // split across items reaches the fonts.
     let items: Vec<_> = data
       .items
       .iter()
@@ -328,26 +326,47 @@ impl NeedsCollector {
         ))
       })
       .collect();
-    let mut clusters = None;
-    let mappable = |cluster: &Range<usize>| {
-      items.iter().any(|(range, _, normal)| {
-        *normal && range.start <= cluster.start && cluster.end <= range.end
-      })
+    // Layout segments the whole text and maps only a cluster one normal text item holds, so a
+    // cluster split across items reaches the fonts. Both lists run in text order, so one walk
+    // pairs each cluster with the item holding it.
+    let held = |items: &[(Range<usize>, _, bool)]| {
+      let mut index = 0;
+
+      grapheme_clusters(text)
+        .map(|cluster| {
+          while items
+            .get(index)
+            .is_some_and(|(range, ..)| range.end <= cluster.start)
+          {
+            index += 1;
+          }
+
+          let holder = items
+            .get(index)
+            .filter(|(range, _, normal)| {
+              *normal && range.start <= cluster.start && cluster.end <= range.end
+            })
+            .map(|_| index);
+
+          (cluster, holder)
+        })
+        .collect::<Vec<_>>()
     };
+    let mut clusters = context.has_glyph_images().then(|| held(&items));
+    let mut next = 0;
 
-    for (range, object, _) in &items {
+    for (index, (range, object, _)) in items.iter().enumerate() {
       let font = data.fonts.get(object.context());
-
-      if !context.has_glyph_images() {
-        self.add_text(context.fonts(), &font, &text[range.clone()]);
-
-        continue;
-      }
-
       let mut drawn = range.start;
 
-      for cluster in clusters.get_or_insert_with(|| grapheme_clusters(text).collect::<Vec<_>>()) {
-        if cluster.start < range.start || range.end < cluster.end || !mappable(cluster) {
+      while let Some((cluster, holder)) = clusters
+        .as_ref()
+        .and_then(|clusters| clusters.get(next))
+        .filter(|(cluster, _)| cluster.start < range.end)
+      {
+        next += 1;
+
+        if *holder != Some(index) {
           continue;
         }
 
@@ -371,17 +390,17 @@ impl NeedsCollector {
       return;
     }
 
-    for cluster in clusters.get_or_insert_with(|| grapheme_clusters(text).collect()) {
-      let cluster_text = &text[cluster.clone()];
+    for (cluster, holder) in clusters.get_or_insert_with(|| held(&items)) {
+      let cluster = &text[cluster.clone()];
 
-      if mappable(cluster)
-        && context.glyph_image_src(cluster_text).is_none()
-        && cluster_text
+      if holder.is_some()
+        && context.glyph_image_src(cluster).is_none()
+        && cluster
           .chars()
           .any(|character| self.missing.contains(&character))
-        && self.missing_clusters.insert(cluster_text.to_owned())
+        && self.missing_clusters.insert(cluster.to_owned())
       {
-        self.needs.missing_clusters.push(cluster_text.to_owned());
+        self.needs.missing_clusters.push(cluster.to_owned());
       }
     }
   }
