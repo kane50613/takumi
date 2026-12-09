@@ -19,6 +19,76 @@ export type WasmBinding<TFamily extends RegisteredFamilyLike> = FontBackend<TFam
 };
 
 /**
+ * A wasm-bindgen module that loads once, from `init`, `initSync`, or a bundler entry that calls
+ * `init` without awaiting it. A failed load lets the next `init` try again.
+ *
+ * @internal
+ */
+export class WasmModule<TInit, TSync, TOutput> {
+  private loading: Promise<TOutput> | undefined;
+  private failed = false;
+  private output: TOutput | undefined;
+
+  constructor(
+    private readonly initAsync: (
+      source?: { module_or_path: TInit | Promise<TInit> } | TInit | Promise<TInit>,
+    ) => Promise<TOutput>,
+    private readonly initSyncFn: (source: { module: TSync } | TSync) => TOutput,
+  ) {}
+
+  /** Starts loading the module from `source`, unless a load is under way or done. */
+  init(
+    source?: { module_or_path: TInit | Promise<TInit> } | TInit | Promise<TInit>,
+  ): Promise<TOutput> {
+    if (this.output !== undefined) {
+      return Promise.resolve(this.output);
+    }
+
+    if (!this.loading || this.failed) {
+      const loading = this.initAsync(source).then((output) => (this.output = output));
+
+      this.failed = false;
+      // A bundler entry starts loading without awaiting it, so a failure waits for the first render.
+      loading.catch(() => {
+        this.failed = true;
+      });
+      this.loading = loading;
+    }
+
+    return this.loading;
+  }
+
+  /** Loads the module from its bytes or a compiled `WebAssembly.Module`. */
+  initSync(source: { module: TSync } | TSync): TOutput {
+    if (this.output !== undefined) {
+      return this.output;
+    }
+
+    // wasm-bindgen would replace the instance a pending load finishes with, under any renderer
+    // made in between.
+    if (this.loading && !this.failed) {
+      throw new Error("The wasm module is already loading. Await init() instead of initSync()");
+    }
+
+    this.output = this.initSyncFn(source);
+    this.failed = false;
+    this.loading = Promise.resolve(this.output);
+
+    return this.output;
+  }
+
+  /** Whether the module has loaded. */
+  isLoaded(): boolean {
+    return this.output !== undefined;
+  }
+
+  /** Settles once the module has loaded, and rejects when nothing has started loading it. */
+  whenLoaded(): Promise<unknown> {
+    return this.loading ?? Promise.reject(new Error("Call init() before rendering"));
+  }
+}
+
+/**
  * The fonts and memory of a wasm document renderer, such as a PDF renderer or a painter.
  *
  * @internal
@@ -27,37 +97,82 @@ export class WasmRenderer<
   TFamily extends RegisteredFamilyLike,
   TInner extends WasmBinding<TFamily>,
 > {
-  protected readonly inner: TInner;
-  protected readonly fonts: FontRegistry<TFamily>;
+  private bound: { inner: TInner; fonts: FontRegistry<TFamily> } | undefined;
+  private freed = false;
 
-  constructor(inner: TInner) {
-    this.inner = inner;
-    this.fonts = new FontRegistry(inner);
+  constructor(
+    private readonly module: Pick<WasmModule<unknown, unknown, unknown>, "isLoaded" | "whenLoaded">,
+    private readonly create: () => TInner,
+  ) {
+    if (module.isLoaded()) {
+      this.bind();
+    }
+  }
+
+  /** The renderer and its fonts, made once the module has loaded. */
+  protected async ready(): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
+    this.live();
+    await this.module.whenLoaded();
+
+    return this.bind();
+  }
+
+  /** The renderer if it has been made, throwing once it has been freed. */
+  private live(): { inner: TInner; fonts: FontRegistry<TFamily> } | undefined {
+    if (this.freed) {
+      throw new Error("Renderer has been freed");
+    }
+
+    return this.bound;
+  }
+
+  private bind(): { inner: TInner; fonts: FontRegistry<TFamily> } {
+    const bound = this.live();
+
+    if (bound) {
+      return bound;
+    }
+
+    const inner = this.create();
+
+    this.bound = { inner, fonts: new FontRegistry(inner) };
+
+    return this.bound;
   }
 
   /** Registers a font ahead of time, deduped against earlier registrations. */
-  registerFont(font: FontLoader): Promise<TFamily[]> {
-    return this.fonts.register(font);
+  async registerFont(font: FontLoader): Promise<TFamily[]> {
+    const { fonts } = await this.ready();
+
+    return fonts.register(font);
   }
 
   /** Removes every face registered under the family `name`, returning whether it had any. */
   unregisterFont(family: RegisteredFamilyLike): boolean {
-    return this.inner.unregisterFont(family.name);
+    return this.live()?.inner.unregisterFont(family.name) ?? false;
   }
 
   /** What the renderer's caches hold and how their lookups went since it was created. */
   cacheStats(): CacheStats {
-    return this.inner.cacheStats();
+    if (this.live() || this.module.isLoaded()) {
+      return this.bind().inner.cacheStats();
+    }
+
+    const empty = { current: 0, hits: 0, misses: 0, evictions: 0 };
+
+    return { memory: { current: 0, high: 0 }, images: empty, glyphs: empty, fonts: empty };
   }
 
   /** Removes every registered font, leaving the bundled fallback font. */
   clearFonts(): void {
-    this.inner.clearFonts();
+    this.live()?.inner.clearFonts();
   }
 
   /** Releases the underlying wasm memory. */
   free(): void {
-    this.inner.free();
+    this.freed = true;
+    this.bound?.inner.free();
+    this.bound = undefined;
   }
 
   /** Releases the underlying wasm memory at the end of a `using` block. */

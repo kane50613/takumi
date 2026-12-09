@@ -16,17 +16,34 @@ import {
   toNativeSource,
   splitExtras,
   type SourceExtras,
+  WasmModule,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
-import {
+import initWasm, {
+  type InitInput,
+  type InitOutput,
+  initSync as initWasmSync,
   type PageOverride,
   type PageRules,
   PdfRenderer as PdfRendererInternal,
   type RegisteredFamily,
   type RendererOptions,
+  type SyncInitInput,
 } from "../pkg/takumi_pdf_wasm";
 
-export { default, initSync } from "../pkg/takumi_pdf_wasm";
+const wasm = new WasmModule(initWasm, initWasmSync);
+
+/** Loads the wasm module for `takumi-pdf/no-init`. The other entries load it automatically. */
+export default function init(
+  source?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>,
+): Promise<InitOutput> {
+  return wasm.init(source);
+}
+
+/** Loads the wasm module from its bytes or a compiled `WebAssembly.Module`. */
+export function initSync(source: { module: SyncInitInput } | SyncInitInput): InitOutput {
+  return wasm.initSync(source);
+}
 export type {
   CacheMode,
   CacheOptions,
@@ -465,11 +482,12 @@ async function resolveLayout(
 /** A PDF renderer holding registered fonts. Reuse one instance across renders. */
 export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInternal> {
   constructor(options?: RendererOptions) {
-    super(new PdfRendererInternal(options));
+    super(wasm, () => new PdfRendererInternal(options));
   }
 
   /** Reads what a document and its bands need under `options`, then loads their font subsets and fetches their images. */
   async prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+    const { inner, fonts } = await this.ready();
     const {
       extras,
       layout: { header, footer, pages, css, ...rest },
@@ -477,8 +495,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     const document = await resolveLayout(node, { header, footer, pages, css });
     const layout = { ...rest, ...document.layout };
 
-    return prepareSource(this.fonts, document.node, layout, extras, (request) =>
-      this.inner.needs(document.node, ...needsArgs(layout, request)),
+    return prepareSource(fonts, document.node, layout, extras, (request) =>
+      inner.needs(document.node, ...needsArgs(layout, request)),
     );
   }
 
@@ -492,11 +510,13 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     node: PreparedSource | NodeInput,
     options: RenderOptions = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
+    const { inner, fonts } = await this.ready();
+
     return renderPrepared(
-      this.fonts,
+      fonts,
       node instanceof Prepared ? node : await this.read(node, options),
       node instanceof Prepared ? options : { signal: options.signal },
-      (native, opts) => this.inner.render(native, opts),
+      (native, opts) => inner.render(native, opts),
     );
   }
 
@@ -517,10 +537,10 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     node: PreparedSource | NodeInput,
     options: MeasureOptions = {},
   ): Promise<MeasuredSize> {
+    const { inner, fonts } = await this.ready();
+
     if (node instanceof Prepared) {
-      return renderPrepared(this.fonts, node, {}, (native, opts) =>
-        this.inner.measure(native, opts),
-      );
+      return renderPrepared(fonts, node, {}, (native, opts) => inner.measure(native, opts));
     }
 
     const {
@@ -531,17 +551,16 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     const layout = { ...rest, css: sheetsOf(css, main.css) };
 
     // The tree measured may itself be a band, so its counters are always in play.
-    const prepared = await readSource(this.fonts, main.node, layout, extras, (request) =>
-      this.inner.needs(main.node, ...needsArgs(layout, request)),
+    const prepared = await readSource(fonts, main.node, layout, extras, (request) =>
+      inner.needs(main.node, ...needsArgs(layout, request)),
     );
 
-    return renderPrepared(this.fonts, prepared, {}, (native, opts) =>
-      this.inner.measure(native, opts),
-    );
+    return renderPrepared(fonts, prepared, {}, (native, opts) => inner.measure(native, opts));
   }
 
   /** A document and its bands read under `options` without fetching, for {@link render}. */
   private async read(node: NodeInput, options: RenderOptions): Promise<PreparedSource> {
+    const { inner, fonts } = await this.ready();
     const {
       extras,
       layout: { header, footer, pages, css, ...rest },
@@ -549,8 +568,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     const document = await resolveLayout(node, { header, footer, pages, css });
     const layout = { ...rest, ...document.layout };
 
-    return readSource(this.fonts, document.node, layout, extras, (request) =>
-      this.inner.needs(document.node, ...needsArgs(layout, request)),
+    return readSource(fonts, document.node, layout, extras, (request) =>
+      inner.needs(document.node, ...needsArgs(layout, request)),
     );
   }
 }
