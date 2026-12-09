@@ -87,7 +87,7 @@ describe("ImageResponse", () => {
 
     warn.mockRestore();
 
-    expect(loadFallbackFonts.mock.calls).toEqual([[["中"]]]);
+    expect(loadFallbackFonts.mock.calls).toEqual([[["中"], { clusters: ["中"] }]]);
     expect(warnings).toEqual([]);
   });
 

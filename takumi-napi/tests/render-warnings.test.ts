@@ -136,7 +136,7 @@ describe("loadFallbackFonts", () => {
       renderer,
     );
 
-    expect(loadFallbackFonts.mock.calls).toEqual([[["中"]]]);
+    expect(loadFallbackFonts.mock.calls).toEqual([[["中"], { clusters: ["中"] }]]);
     expect(warnings).toEqual([]);
     expect(await renderer.render(prepared)).not.toEqual(without);
     expect(await renderer.render(prepared)).toEqual(
