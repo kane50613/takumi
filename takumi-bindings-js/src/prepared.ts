@@ -434,6 +434,44 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const readWithImages = () =>
     entries.length > 0 || request.glyphImages ? needs({ ...request, images: entries }) : read();
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
+  /**
+   * Maps the clusters `coverage` finds no font for to images with `loadGlyphImages`, fetching the
+   * ones a read reports, and returns that read, or `coverage` when the hook maps none.
+   */
+  const mapGlyphImages = async (
+    coverage: SourceNeeds | undefined,
+    read: () => Awaitable<SourceNeeds>,
+  ): Promise<SourceNeeds | undefined> => {
+    const clusters = coverage?.missingClusters ?? [];
+    const glyphImages = clusters.length > 0 ? await loadGlyphImages?.(clusters) : undefined;
+
+    signal?.throwIfAborted();
+
+    if (!glyphImages || Object.keys(glyphImages).length === 0) {
+      return coverage;
+    }
+
+    const sources = new Set(Object.values(glyphImages));
+
+    request.glyphImages = glyphImages;
+
+    const mapped = await read();
+    const fresh = mapped.images.filter(
+      (src) => sources.has(src) && !entries.some((entry) => entry.src === src),
+    );
+
+    if (fetchMissing && fresh.length > 0) {
+      const fetched = await loadImages(fresh);
+
+      entries.push(
+        ...fetched
+          .filter((image) => fresh.includes(image.src))
+          .map((image) => ({ cache, ...image })),
+      );
+    }
+
+    return mapped;
+  };
 
   const tried = new Set<string>();
   const cached = new Set<number>();
@@ -527,39 +565,14 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       // saw none of the fonts when none is listed.
       const readCoverage = () =>
         resolvedFonts ? readLoaded(kept, fontFamilies) : readWithImages();
-      let coverage =
+      const coverage = await mapGlyphImages(
         listed && kept?.length === subset?.length
           ? reached
           : resolvedFonts
             ? await readCoverage()
-            : (reached ?? (await readCoverage()));
-      const clusters = coverage?.missingClusters ?? [];
-      const glyphImages = clusters.length > 0 ? await loadGlyphImages?.(clusters) : undefined;
-
-      signal?.throwIfAborted();
-
-      // The clusters drawn as images need no font, and a read reports the images they fetch.
-      if (glyphImages && Object.keys(glyphImages).length > 0) {
-        const sources = new Set(Object.values(glyphImages));
-
-        request.glyphImages = glyphImages;
-        coverage = await readCoverage();
-
-        const fresh = coverage.images.filter(
-          (src) => sources.has(src) && !entries.some((entry) => entry.src === src),
-        );
-
-        if (fetchMissing && fresh.length > 0) {
-          const fetched = await loadImages(fresh);
-
-          entries.push(
-            ...fetched
-              .filter((image) => fresh.includes(image.src))
-              .map((image) => ({ cache, ...image })),
-          );
-        }
-      }
-
+            : (reached ?? (await readCoverage())),
+        readCoverage,
+      );
       const characters = coverage?.missingCharacters ?? [];
       const added =
         characters.length > 0 ? ((await loadFallbackFonts?.([...characters])) ?? []) : [];
