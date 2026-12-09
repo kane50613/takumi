@@ -15,7 +15,7 @@
     "@types/react": "19.2.18",
     "esbuild": "0.28.2",
     "miniflare": "4.20260730.0",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "nitro": "3.0.260903-beta",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
