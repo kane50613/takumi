@@ -53,19 +53,26 @@ fn latin_font() -> Fonts {
 }
 
 fn fonts() -> Fonts {
-  let mut fonts = Fonts::default();
+  fonts_and_families().0
+}
 
-  for path in [
+/// Archivo and Noto Sans TC, with the family each registers.
+fn fonts_and_families() -> (Fonts, [String; 2]) {
+  let mut fonts = Fonts::default();
+  let families = [
     "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf",
     "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
-  ] {
+  ]
+  .map(|path| {
     let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
-
-    fonts
+    let registered = fonts
       .register(FontResource::new(data))
       .expect("load test font");
-  }
-  fonts
+
+    registered.first().expect("registered family").name.clone()
+  });
+
+  (fonts, families)
 }
 
 /// A4 with 36px margins, the bottom one as tall as the invoice footer needs.
@@ -3872,6 +3879,47 @@ fn a_link_target_without_meaning_still_gets_an_element() {
       inflated_text(&pdf).contains("n.0.2"),
       "the link target left no structure element to name: {target}"
     );
+  }
+}
+
+/// `:root` is the document's `<html>`, not the box the content is laid out in, so it beats an
+/// `html` rule by specificity and declares the custom properties a theme on `<html>` overrides.
+#[test]
+fn root_matches_the_html_element() {
+  let (fonts, [latin, chinese]) = fonts_and_families();
+  let cases = [
+    (
+      format!(r#"html {{ font-family: "{latin}" }} :root {{ font-family: "{chinese}" }}"#),
+      "<html><body>Performance</body></html>",
+    ),
+    (
+      format!(r#"body {{ font-family: "{latin}" }} :root > body {{ font-family: "{chinese}" }}"#),
+      "<html><body>Performance</body></html>",
+    ),
+    (
+      format!(
+        r#":root {{ --sans: "{latin}"; --font: var(--sans) }} [data-theme="a"] {{ --sans: "{chinese}" }} body {{ font-family: var(--font) }}"#
+      ),
+      r#"<html data-theme="a"><body>Performance</body></html>"#,
+    ),
+  ];
+
+  for (css, html) in cases {
+    let pdf = render(
+      PdfOptions::builder()
+        .node(from_html(html, FromHtmlOptions::default()).expect("parse the document"))
+        .stylesheet(Arc::new(
+          StyleSheet::parse(&css).expect("parse the stylesheet"),
+        ))
+        .page(PageOptions::A4)
+        .fonts(&fonts)
+        .build(),
+    )
+    .expect("render the document");
+    let haystack = inflated_text(&pdf);
+
+    assert_eq!(embedded_subsets(&haystack, "Archivo"), 0, "{css}");
+    assert_eq!(embedded_subsets(&haystack, "NotoSansTC"), 1, "{css}");
   }
 }
 
