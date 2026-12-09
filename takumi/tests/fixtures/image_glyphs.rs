@@ -179,3 +179,67 @@ fn image_glyphs_skip_a_png_that_does_not_decode() {
       .any(|pixel| pixel[..3] == [0, 0, 255])
   );
 }
+
+/// A codepoint that only appears inside another font's cluster falls back past that font on its
+/// own, while the whole cluster still draws its image there.
+#[test]
+fn image_glyphs_leave_an_unjoined_component_to_the_next_font() {
+  let man = "\u{1F468}";
+  let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+  let mut families = ImageGlyphs::default();
+  let mut people = ImageGlyphs::default();
+
+  families.insert(family, tile(8, [0, 0, 200, 255])).unwrap();
+  people.insert(man, tile(8, [0, 200, 0, 255])).unwrap();
+
+  let mut fonts = CONTEXT.clone();
+
+  fonts
+    .register(FontResource::new(families.to_font()))
+    .expect("registers");
+  fonts
+    .register(
+      FontResource::new(people.to_font()).override_info(FontOverride {
+        family_name: Some("People".into()),
+        ..FontOverride::default()
+      }),
+    )
+    .expect("registers");
+
+  let draw = |text: &str| {
+    let node = Node::container([Node::text(text.to_string()).with_style(Style::from(
+      StyleDeclarationBlock::parse_loosy(&format!(
+        "font-size: 64px; font-family: Geist, \"{IMAGE_GLYPHS_FAMILY}\", People"
+      )),
+    ))]);
+
+    takumi::render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((400, 200)))
+        .node(node)
+        .fonts(&fonts)
+        .build(),
+    )
+    .unwrap()
+    .into_raw()
+  };
+  let has = |pixels: &[u8], color: [u8; 3]| {
+    pixels
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .any(|pixel| pixel[..3] == color)
+  };
+  let alone = draw(man);
+  let joined = draw(family);
+
+  assert!(has(&alone, [0, 200, 0]), "the lone codepoint falls back");
+  assert!(
+    has(&joined, [0, 0, 200]),
+    "the cluster still draws its image"
+  );
+  assert!(
+    !has(&joined, [0, 200, 0]),
+    "the joined codepoint does not fall back"
+  );
+}

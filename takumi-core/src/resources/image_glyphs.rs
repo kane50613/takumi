@@ -7,13 +7,17 @@
 //! maps each codepoint, and a `ccmp` ligature in `GSUB` joins a cluster of several codepoints,
 //! such as a ZWJ sequence or a character with `U+FE0F`, into its one glyph. Registered like any
 //! other font, the images then go through the font fallback, shaping, and bitmap glyph drawing
-//! every backend already has, with nothing in those paths aware of them.
+//! every backend already has, with nothing in those paths aware of them. A visible codepoint that
+//! only appears inside a cluster, left over when no ligature joins it, becomes `.notdef` in a
+//! second `ccmp` lookup, so the shaper falls back to the next font for it.
 //!
 //! Each image is one em tall and as wide as its aspect ratio makes it, from `ASCENT` above the
 //! baseline to `DESCENT` below. Images of one height share an `sbix` strike whose ppem is that
 //! height, so every image scales to the same em.
 
 use std::fmt;
+
+use crate::layout::needs::{is_invisible, is_variation_selector};
 
 /// The units per em the font is drawn in.
 const UNITS_PER_EM: u16 = 1000;
@@ -54,7 +58,8 @@ pub enum ImageGlyphError {
   EmptyCluster,
   /// The image is not a PNG with a nonzero size.
   NotPng,
-  /// The cluster or the image is past [`MAX_CLUSTER_CHARS`] or [`MAX_IMAGE_SIDE`].
+  /// The cluster or the image is past [`MAX_CLUSTER_CHARS`] or [`MAX_IMAGE_SIDE`], or the image
+  /// is too wide for its height to advance in one glyph.
   TooLarge,
   /// The font would hold more than [`MAX_IMAGE_GLYPHS`] images or [`MAX_IMAGE_BYTES`] bytes.
   TooMany,
@@ -84,23 +89,43 @@ impl ImageGlyphs {
 
     let (width, height) = png_size(&png).ok_or(ImageGlyphError::NotPng)?;
 
-    if cluster.len() > MAX_CLUSTER_CHARS || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE {
+    if cluster.len() > MAX_CLUSTER_CHARS
+      || width > MAX_IMAGE_SIDE
+      || height > MAX_IMAGE_SIDE
+      || advance(width, height).is_none()
+    {
       return Err(ImageGlyphError::TooLarge);
     }
 
-    self.glyphs.retain(|glyph| glyph.cluster != cluster);
+    let held = self
+      .glyphs
+      .iter()
+      .position(|glyph| glyph.cluster == cluster);
+    let others = || {
+      self
+        .glyphs
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| Some(index) != held)
+        .map(|(_, glyph)| glyph)
+    };
+    let bytes: usize = others().map(|glyph| glyph.png.len()).sum();
 
-    let bytes: usize = self.glyphs.iter().map(|glyph| glyph.png.len()).sum();
-
-    if self.glyphs.len() >= MAX_IMAGE_GLYPHS || bytes + png.len() > MAX_IMAGE_BYTES {
+    if others().count() >= MAX_IMAGE_GLYPHS || bytes + png.len() > MAX_IMAGE_BYTES {
       return Err(ImageGlyphError::TooMany);
     }
-    self.glyphs.push(ImageGlyph {
+
+    let glyph = ImageGlyph {
       cluster,
       png,
       width,
       height,
-    });
+    };
+
+    match held {
+      Some(index) => self.glyphs[index] = glyph,
+      None => self.glyphs.push(glyph),
+    }
     Ok(())
   }
 
@@ -143,6 +168,11 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
   (width > 0 && height > 0).then_some((width, height))
 }
 
+/// The advance of an image one em tall, in font units, or `None` when it is too wide for a glyph's.
+fn advance(width: u32, height: u32) -> Option<u16> {
+  u16::try_from(u64::from(width) * u64::from(UNITS_PER_EM) / u64::from(height)).ok()
+}
+
 /// The font's glyphs: `.notdef`, an image glyph per cluster, then an empty glyph for each other
 /// codepoint a cluster holds.
 struct GlyphOrder {
@@ -150,6 +180,9 @@ struct GlyphOrder {
   codepoints: Vec<(char, u16)>,
   /// Each cluster of several codepoints, as glyphs, with its image glyph.
   ligatures: Vec<(Vec<u16>, u16)>,
+  /// The empty glyphs of visible codepoints with no image of their own, ascending, which become
+  /// `.notdef` when no ligature joins them, so the text falls back to another font for them.
+  unjoined: Vec<u16>,
   count: u16,
 }
 
@@ -179,6 +212,12 @@ impl GlyphOrder {
 
     let first = images.len() as u16 + 1;
     let count = first + components.len() as u16;
+    let unjoined: Vec<u16> = components
+      .iter()
+      .zip(first..)
+      .filter(|&(&character, _)| draws(character))
+      .map(|(_, glyph)| glyph)
+      .collect();
 
     codepoints.extend(components.into_iter().zip(first..));
     codepoints.sort_unstable();
@@ -210,6 +249,7 @@ impl GlyphOrder {
     Self {
       codepoints,
       ligatures,
+      unjoined,
       count,
     }
   }
@@ -217,6 +257,13 @@ impl GlyphOrder {
   fn len(&self) -> u16 {
     self.count
   }
+}
+
+/// Whether `character` draws something on its own, unlike a joiner, a variation selector, or a tag.
+fn draws(character: char) -> bool {
+  !is_invisible(character)
+    && !is_variation_selector(character)
+    && !matches!(character, '\u{E0020}'..='\u{E007F}')
 }
 
 /// Big-endian table bytes.
@@ -274,8 +321,13 @@ impl FontWriter {
       .u16(entry_selector)
       .u16(count * 16 - search_range);
     let mut data = Vec::new();
+    let mut head = None;
 
     for (tag, table) in &self.tables {
+      if tag == b"head" {
+        head = Some(offset as usize);
+      }
+
       directory = directory
         .raw(tag)
         .u32(checksum(table))
@@ -287,7 +339,17 @@ impl FontWriter {
     }
 
     directory.0.extend(data);
-    directory.0
+
+    let mut font = directory.0;
+
+    // The OpenType whole-font checksum: `head.checkSumAdjustment` makes the font's sum the magic.
+    if let Some(head) = head {
+      let adjustment = 0xB1B0_AFBAu32.wrapping_sub(checksum(&font));
+
+      font[head + 8..head + 12].copy_from_slice(&adjustment.to_be_bytes());
+    }
+
+    font
   }
 }
 
@@ -438,13 +500,12 @@ fn cmap(glyphs: &GlyphOrder) -> Bytes {
 
 /// Each image glyph as wide as its image is for its height, every other glyph empty.
 fn hmtx(images: &[ImageGlyph], glyphs: &GlyphOrder) -> Bytes {
-  let advance = |image: &ImageGlyph| {
-    (u64::from(image.width) * u64::from(UNITS_PER_EM) / u64::from(image.height)).min(0xFFFF) as u16
-  };
   let table = Bytes::default().u16(0).i16(0);
-  let table = images
-    .iter()
-    .fold(table, |table, image| table.u16(advance(image)).i16(0));
+  let table = images.iter().fold(table, |table, image| {
+    table
+      .u16(advance(image.width, image.height).unwrap_or(u16::MAX))
+      .i16(0)
+  });
 
   (images.len() as u16 + 1..glyphs.len()).fold(table, |table, _| table.u16(0).i16(0))
 }
@@ -505,7 +566,10 @@ fn strike(images: &[ImageGlyph], glyph_count: u16, height: u32) -> Bytes {
 
 /// A `GSUB` whose `ccmp` feature joins each cluster of several codepoints into its glyph.
 fn gsub(glyphs: &GlyphOrder) -> Bytes {
-  let lookup = ligature_lookup(&glyphs.ligatures).0;
+  let lookups = [
+    ligature_lookup(&glyphs.ligatures).0,
+    notdef_lookup(&glyphs.unjoined).0,
+  ];
   let script_list = Bytes::default()
     .u16(1)
     .raw(b"DFLT")
@@ -521,9 +585,15 @@ fn gsub(glyphs: &GlyphOrder) -> Bytes {
     .raw(b"ccmp")
     .u16(8)
     .u16(0)
-    .u16(1)
-    .u16(0);
-  let lookup_list = Bytes::default().u16(1).u16(4).raw(&lookup);
+    .u16(2)
+    .u16(0)
+    .u16(1);
+  let lookup_list = Bytes::default()
+    .u16(2)
+    .u16(6)
+    .u16(6 + lookups[0].len() as u16)
+    .raw(&lookups[0])
+    .raw(&lookups[1]);
   let script_at = 10u16;
   let feature_at = script_at + script_list.0.len() as u16;
   let lookup_at = feature_at + feature_list.0.len() as u16;
@@ -537,6 +607,27 @@ fn gsub(glyphs: &GlyphOrder) -> Bytes {
     .raw(&script_list.0)
     .raw(&feature_list.0)
     .raw(&lookup_list.0)
+}
+
+/// A type 1 lookup that turns each of `glyphs`, ascending, into `.notdef`.
+fn notdef_lookup(glyphs: &[u16]) -> Bytes {
+  let count = glyphs.len() as u16;
+  let substitutes = (0..count).fold(
+    Bytes::default().u16(2).u16(6 + 2 * count).u16(count),
+    |table, _| table.u16(0),
+  );
+  let subtable = glyphs
+    .iter()
+    .fold(substitutes.u16(1).u16(count), |table, &glyph| {
+      table.u16(glyph)
+    });
+
+  Bytes::default()
+    .u16(1)
+    .u16(0)
+    .u16(1)
+    .u16(8)
+    .raw(&subtable.0)
 }
 
 /// A type 4 lookup of one format 1 ligature subtable, its ligatures sorted by first glyph.
@@ -660,6 +751,32 @@ mod tests {
   }
 
   #[test]
+  fn keeps_the_held_image_when_its_replacement_is_refused() {
+    let mut glyphs = ImageGlyphs::default();
+    let mut huge = png(8, 8);
+
+    glyphs.insert("a", png(8, 8)).unwrap();
+    huge.resize(MAX_IMAGE_BYTES + 1, 0);
+
+    assert_eq!(glyphs.insert("a", huge), Err(ImageGlyphError::TooMany));
+    assert_eq!(
+      glyphs.insert("a", png(1024, 1)),
+      Err(ImageGlyphError::TooLarge)
+    );
+    assert_eq!(glyphs.glyphs.len(), 1);
+    assert_eq!(glyphs.glyphs[0].width, 8);
+  }
+
+  #[test]
+  fn sums_the_whole_font_to_the_checksum_magic() {
+    let mut glyphs = ImageGlyphs::default();
+
+    glyphs.insert("😀", png(8, 8)).unwrap();
+
+    assert_eq!(checksum(&glyphs.to_font()), 0xB1B0_AFBA);
+  }
+
+  #[test]
   fn caps_the_images_and_bytes_one_font_holds() {
     let mut glyphs = ImageGlyphs::default();
 
@@ -683,7 +800,7 @@ mod tests {
   }
 
   /// The most images of the longest clusters, every codepoint distinct, still fit the glyph count
-  /// and the `GSUB` offsets.
+  /// and every 16-bit `GSUB` offset.
   #[test]
   fn the_largest_font_keeps_its_tables_in_range() {
     let mut glyphs = ImageGlyphs::default();
@@ -701,13 +818,17 @@ mod tests {
     }
 
     let order = GlyphOrder::of(&glyphs.glyphs);
-    let gsub = gsub(&order).0;
+    let ligatures = ligature_lookup(&order.ligatures).0;
+    // The furthest offsets: the notdef lookup past the ligature one in the lookup list, and its
+    // coverage past its substitutes.
+    let furthest = [6 + ligatures.len(), 6 + 2 * order.unjoined.len()];
 
     assert!(order.len() as usize == 1 + MAX_IMAGE_GLYPHS * (1 + MAX_CLUSTER_CHARS));
     assert!(
-      gsub.len() < usize::from(u16::MAX),
-      "GSUB is {} bytes",
-      gsub.len()
+      furthest
+        .iter()
+        .all(|&offset| offset <= usize::from(u16::MAX)),
+      "offsets {furthest:?}"
     );
     assert!(FontRef::new(&glyphs.to_font()).is_ok());
   }

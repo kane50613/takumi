@@ -307,6 +307,7 @@ impl NeedsCollector {
         )));
 
         self.add_text(context.fonts(), &font, text);
+        self.add_missing_clusters(text);
       }
     }
     #[cfg(not(feature = "svg"))]
@@ -332,6 +333,10 @@ impl NeedsCollector {
         &data.text_content[item.start_offset()..item.end_offset()],
       );
     }
+
+    // A cluster can run across items, as a ZWJ sequence split between two text nodes does, so the
+    // clusters come from the context's whole text.
+    self.add_missing_clusters(&data.text_content);
   }
 
   /// Adds the pending faces `font` would load to draw `text`, the loaded `@font-face` files it draws
@@ -407,8 +412,6 @@ impl NeedsCollector {
 
       start = end;
     }
-
-    self.add_missing_clusters(text);
   }
 
   /// Adds each grapheme cluster of `text` that holds a missing character.
@@ -483,12 +486,12 @@ fn insert_loaded(needs: &mut RenderNeeds, files: &FxHashMap<u64, Vec<Arc<str>>>,
 
 /// Whether shaping draws `character` as a space or as nothing, whatever font it reaches.
 /// Approximate: shaping also falls back to a decomposition the font covers, which this does not try.
-fn is_invisible(character: char) -> bool {
+pub(crate) fn is_invisible(character: char) -> bool {
   character.is_whitespace() || treat_as_space(character) || treat_as_zero_width_space(character)
 }
 
 /// Whether `character` picks a glyph variant of the one before it.
-fn is_variation_selector(character: char) -> bool {
+pub(crate) fn is_variation_selector(character: char) -> bool {
   matches!(character, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
 }
 
@@ -748,6 +751,21 @@ mod tests {
         .iter()
         .all(|cluster| cluster.chars().count() <= MAX_CLUSTER_CHARS)
     );
+  }
+
+  /// A ZWJ sequence split between two text nodes is one cluster of the inline text they make.
+  #[test]
+  fn reports_a_cluster_that_runs_across_text_nodes_whole() {
+    let needs = render_tree(
+      [
+        Node::container([Node::text("a 👨\u{200D}"), Node::text("👩\u{200D}👧 b")])
+          .with_class_name("block"),
+      ],
+      ".block { display: block }",
+    )
+    .needs();
+
+    assert_eq!(needs.missing_clusters, ["👨\u{200D}👩\u{200D}👧"]);
   }
 
   #[test]
