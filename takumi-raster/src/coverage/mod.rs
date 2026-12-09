@@ -28,13 +28,17 @@ pub(crate) fn fill_path(path: &Path, fill_rule: FillRule, size: Size<u32>) -> Ve
     let ir = round_out(path.bounds());
     let fits = |bounds: IntBounds| mask_bounds.contains(bounds);
     // A path inside the mask would lie inside a device-sized clip even where its control points
-    // leave the mask, so only a path the mask cuts is clipped.
-    let clip = if fits(ir)
+    // leave the mask, so only a path the mask cuts is clipped. The device is a tile at most, so
+    // control points past one are clipped still, as are those of a curve whose tight bounds
+    // overflow.
+    let device = mask_bounds.union(ir);
+    let inside = fits(ir)
       || path
         .compute_tight_bounds()
-        .is_some_and(|tight| fits(round_out(tight)))
+        .is_some_and(|tight| fits(round_out(tight)));
+    let clip = if inside && device.width() <= MAX_TILE as i32 && device.height() <= MAX_TILE as i32
     {
-      mask_bounds.union(ir)
+      device
     } else {
       mask_bounds
     };
