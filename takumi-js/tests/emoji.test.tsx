@@ -115,3 +115,21 @@ test("falls back to the fonts past a glyph image of its own that fails to fetch"
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://images.test/zhong.png"]);
   expect(loadFallbackFonts.mock.calls).toEqual([[["中"]]]);
 });
+
+test("loads the @font-face file an emoji's SVG uses", async () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><style>@font-face { font-family: Glyph; src: url(https://fonts.test/glyph.woff2) }</style><text font-family="Glyph">a</text></svg>';
+  const fetch = mock(async (url: string | URL | Request) =>
+    String(url).endsWith(".svg")
+      ? new Response(svg, { headers: { "content-type": "image/svg+xml" } })
+      : new Response(null, { status: 404 }),
+  );
+
+  await render(<div style={{ fontSize: 20 }}>😀</div>, {
+    ...raw,
+    images: { fetch },
+    emoji: () => "https://images.test/smile.svg",
+  });
+
+  expect(fetch.mock.calls.map(([url]) => String(url))).toContain("https://fonts.test/glyph.woff2");
+});

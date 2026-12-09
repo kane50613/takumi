@@ -596,13 +596,20 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       // saw none of the fonts when none is listed.
       const readCoverage = () =>
         resolvedFonts ? readLoaded(kept, fontFamilies) : readWithImages();
-      const coverage = await mapGlyphImages(
-        listed && kept?.length === subset?.length
-          ? reached
-          : resolvedFonts
-            ? await readCoverage()
-            : (reached ?? (await readCoverage())),
+      // A glyph image's SVG can reach `@font-face` files no earlier read did.
+      const coverage = await loadReached(
+        registry,
+        await mapGlyphImages(
+          listed && kept?.length === subset?.length
+            ? reached
+            : resolvedFonts
+              ? await readCoverage()
+              : (reached ?? (await readCoverage())),
+          readCoverage,
+        ),
         readCoverage,
+        { tried, fetch: fontFileFetch, signal },
+        load(lease),
       );
       const characters = coverage?.missingCharacters ?? [];
       const added =

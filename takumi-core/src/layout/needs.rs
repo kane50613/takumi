@@ -830,6 +830,7 @@ mod tests {
 
     assert!(split.images.is_empty());
     // An SVG glyph image's text reaches its own fonts, as an `<img>`'s does.
+    #[cfg(feature = "svg")]
     assert_eq!(needs_of(vec![Node::text("★")]).faces, BTreeSet::from([0]));
     assert_eq!(split.missing_characters, ['👍', '🏽']);
 
