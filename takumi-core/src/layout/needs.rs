@@ -1,6 +1,6 @@
 //! What a render tree needs from outside before it renders, read from the styled tree.
 
-use std::{collections::BTreeSet, iter::from_fn, rc::Rc, sync::Arc};
+use std::{collections::BTreeSet, iter::from_fn, ops::Range, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -312,47 +312,56 @@ impl NeedsCollector {
   /// Adds the text of the inline formatting context `root` establishes, collected as layout collects it.
   fn add_inline_text(&mut self, root: &RenderNode) {
     let data = InlineNode::new(root).collect_inlines();
+    let context = &root.context;
+    let text = &data.text_content;
+    // Layout segments the whole text and maps only a cluster one text item holds, so a cluster
+    // split across items reaches the fonts.
+    let items: Vec<_> = data
+      .items
+      .iter()
+      .filter(|item| item.item_type == InlineItemType::Text)
+      .filter_map(|item| {
+        Some((
+          item.start_offset()..item.end_offset(),
+          item.layout_object?,
+          item.is_normal_text(),
+        ))
+      })
+      .collect();
+    let mut clusters = None;
+    let mappable = |cluster: &Range<usize>| {
+      items.iter().any(|(range, _, normal)| {
+        *normal && range.start <= cluster.start && cluster.end <= range.end
+      })
+    };
 
-    for item in &data.items {
-      if item.item_type != InlineItemType::Text {
+    for (range, object, _) in &items {
+      let font = data.fonts.get(object.context());
+
+      if !context.has_glyph_images() {
+        self.add_text(context.fonts(), &font, &text[range.clone()]);
+
         continue;
       }
 
-      let Some(object) = item.layout_object else {
-        continue;
-      };
+      let mut drawn = range.start;
 
-      self.add_inline_item_text(
-        &root.context,
-        &data.fonts.get(object.context()),
-        &data.text_content[item.start_offset()..item.end_offset()],
-      );
-    }
-  }
+      for cluster in clusters.get_or_insert_with(|| grapheme_clusters(text).collect::<Vec<_>>()) {
+        if cluster.start < range.start || range.end < cluster.end || !mappable(cluster) {
+          continue;
+        }
 
-  /// Adds what `font` needs to draw `text`, an inline item's: the `src` of each cluster `context`
-  /// draws as an image in place of its characters, and the other clusters holding a character no
-  /// face draws.
-  fn add_inline_item_text(&mut self, context: &RenderContext, font: &Font, text: &str) {
-    let fonts = context.fonts();
-
-    if context.has_glyph_images() {
-      let mut drawn = 0;
-
-      for cluster in grapheme_clusters(text) {
         let Some(src) = context.glyph_image_src(&text[cluster.clone()]) else {
           continue;
         };
 
-        self.add_text(fonts, font, &text[drawn..cluster.start]);
+        self.add_text(context.fonts(), &font, &text[drawn..cluster.start]);
         if is_image_reference(src) {
           self.needs.images.insert(src.to_string());
         }
         drawn = cluster.end;
       }
-      self.add_text(fonts, font, &text[drawn..]);
-    } else {
-      self.add_text(fonts, font, text);
+      self.add_text(context.fonts(), &font, &text[drawn..range.end]);
     }
 
     if !text
@@ -362,16 +371,17 @@ impl NeedsCollector {
       return;
     }
 
-    for cluster in grapheme_clusters(text) {
-      let cluster = &text[cluster];
+    for cluster in clusters.get_or_insert_with(|| grapheme_clusters(text).collect()) {
+      let cluster_text = &text[cluster.clone()];
 
-      if context.glyph_image_src(cluster).is_none()
-        && cluster
+      if mappable(cluster)
+        && context.glyph_image_src(cluster_text).is_none()
+        && cluster_text
           .chars()
           .any(|character| self.missing.contains(&character))
-        && self.missing_clusters.insert(cluster.to_owned())
+        && self.missing_clusters.insert(cluster_text.to_owned())
       {
-        self.needs.missing_clusters.push(cluster.to_owned());
+        self.needs.missing_clusters.push(cluster_text.to_owned());
       }
     }
   }
@@ -779,13 +789,22 @@ mod tests {
       .glyph_images(Rc::new(HashMap::from([
         (Arc::from("😀"), Arc::from("https://example.com/smile.svg")),
         (Arc::from("🙂"), Arc::from("data:image/svg+xml,<svg/>")),
+        (Arc::from("👍"), Arc::from("https://example.com/thumb.svg")),
       ])))
       .build();
-    let needs = RenderNode::from_node(
-      &context,
-      Node::container([Node::text("a😀🙂 👍🏽 中 👍🏽")]).with_class_name("container"),
-    )
-    .needs();
+    let needs_of = |children| {
+      RenderNode::from_node(
+        &context,
+        Node::container(children).with_class_name("container"),
+      )
+      .needs()
+    };
+    let needs = needs_of(vec![Node::text("a😀🙂 👍🏽 中 👍🏽")]);
+    // Split across two text nodes, the cluster is no one item's, so it draws from the fonts.
+    let split = needs_of(vec![Node::text("x👍"), Node::text("🏽")]);
+
+    assert!(split.images.is_empty());
+    assert_eq!(split.missing_characters, ['👍', '🏽']);
 
     assert_eq!(
       needs.images,
