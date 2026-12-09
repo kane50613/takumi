@@ -51,8 +51,8 @@ use crate::{
   },
   layout_unit::{BoxStrut, LayoutUnit},
   matching::{
-    MatchedDeclarationsView, NodeMatchedDeclarations, QueryContainer, QueryContainers, QueryFont,
-    RuleId, match_stylesheets_in_containers,
+    MatchRoot, MatchedDeclarationsView, NodeMatchedDeclarations, QueryContainer, QueryContainers,
+    QueryFont, RuleId, match_stylesheets_in_containers,
   },
   painter::OwnContent,
   resources::font::PrimaryFontMetrics,
@@ -2463,7 +2463,11 @@ impl RenderNode {
       parent_context.cache().tailwind(),
       containers,
       parent_context.style.inherited_language(),
-      blockifies_children,
+      if blockifies_children {
+        MatchRoot::InitialContainingBlock
+      } else {
+        MatchRoot::Element
+      },
     );
     let mut list_item_counts = ListItemCounts::default();
 
@@ -3840,7 +3844,7 @@ impl PageContext {
   /// `StyleForPage` inherits the root's style. Without an `@page` rule to read it, the root is
   /// not styled and the context is the initial one.
   pub fn from_root(parent_context: &RenderContext, root: &Node) -> Self {
-    let Some(matched) = Self::matched(parent_context, root, false) else {
+    let Some(matched) = Self::matched(parent_context, root, MatchRoot::Element) else {
       return Self::default();
     };
 
@@ -3853,7 +3857,11 @@ impl PageContext {
     parent_context: &RenderContext,
     initial_containing_block: &Node,
   ) -> Self {
-    let Some(matched) = Self::matched(parent_context, initial_containing_block, true) else {
+    let Some(matched) = Self::matched(
+      parent_context,
+      initial_containing_block,
+      MatchRoot::InitialContainingBlock,
+    ) else {
       return Self::default();
     };
     let (style, sizing, current_color) = parent_context.resolve_child_style(
@@ -3876,12 +3884,11 @@ impl PageContext {
   }
 
   /// The declarations the stylesheet of `parent_context` matches in `tree`, or `None` when it has
-  /// no `@page` rule to read a page context. With `is_initial_containing_block`, `tree` is the
-  /// initial containing block rather than the root element.
+  /// no `@page` rule to read a page context.
   fn matched<'s>(
     parent_context: &'s RenderContext,
     tree: &Node,
-    is_initial_containing_block: bool,
+    root_kind: MatchRoot,
   ) -> Option<Vec<NodeMatchedDeclarations<'s>>> {
     let stylesheet = parent_context.stylesheet();
 
@@ -3893,7 +3900,7 @@ impl PageContext {
         parent_context.cache().tailwind(),
         None,
         parent_context.style.inherited_language(),
-        is_initial_containing_block,
+        root_kind,
       )
     })
   }

@@ -53,19 +53,26 @@ fn latin_font() -> Fonts {
 }
 
 fn fonts() -> Fonts {
-  let mut fonts = Fonts::default();
+  fonts_and_families().0
+}
 
-  for path in [
+/// Archivo and Noto Sans TC, with the family each registers.
+fn fonts_and_families() -> (Fonts, [String; 2]) {
+  let mut fonts = Fonts::default();
+  let families = [
     "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf",
     "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
-  ] {
+  ]
+  .map(|path| {
     let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
-
-    fonts
+    let registered = fonts
       .register(FontResource::new(data))
       .expect("load test font");
-  }
-  fonts
+
+    registered.first().expect("registered family").name.clone()
+  });
+
+  (fonts, families)
 }
 
 /// A4 with 36px margins, the bottom one as tall as the invoice footer needs.
@@ -3852,22 +3859,7 @@ fn a_link_target_without_meaning_still_gets_an_element() {
 /// `html` rule by specificity and declares the custom properties a theme on `<html>` overrides.
 #[test]
 fn root_matches_the_html_element() {
-  let mut fonts = Fonts::default();
-  let mut families = Vec::new();
-
-  for path in [
-    "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf",
-    "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
-  ] {
-    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
-    let registered = fonts
-      .register(FontResource::new(data))
-      .expect("load test font");
-
-    families.push(registered.first().expect("registered family").name.clone());
-  }
-
-  let [latin, chinese]: [String; 2] = families.try_into().expect("two families");
+  let (fonts, [latin, chinese]) = fonts_and_families();
   let cases = [
     (
       format!(r#"html {{ font-family: "{latin}" }} :root {{ font-family: "{chinese}" }}"#),
