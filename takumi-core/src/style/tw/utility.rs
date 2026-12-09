@@ -19,10 +19,6 @@ const GRADIENT_VIA_STOPS: &str = "var(--tw-gradient-from, transparent) var(--tw-
 const TRANSLATE_PAIR: &str = "var(--tw-translate-x, 0px) var(--tw-translate-y, 0px)";
 const SCALE_PAIR: &str = "var(--tw-scale-x, 100%) var(--tw-scale-y, 100%)";
 
-/// The custom property naming the property a utility sorts as, which Tailwind's
-/// `getPropertySort` reads in place of the ones the utility sets.
-pub(super) const SORT: &str = "--tw-sort";
-
 const HAIRLINE: LineWidth = LineWidth::Length(Length::Px(1.0));
 
 /// The `@property` initial value of each `--tw-*` shadow layer.
@@ -58,7 +54,7 @@ pub(super) struct Utility {
   values: &'static [Value],
   /// The theme namespaces an unknown token reads, each with the longhands it fills.
   theme: &'static [(Namespace, &'static [LonghandId])],
-  /// The property every value sorts as, written as a [`SORT`] declaration ahead of the value's.
+  /// The property every value sorts as, Tailwind's `--tw-sort`.
   sort: Option<&'static str>,
 }
 
@@ -177,6 +173,8 @@ impl Utility {
         ValueMatch::Emitted => {}
       }
 
+      builder.sort = builtin.sort;
+
       let declarations = builtin.finish().declarations;
 
       // A value composing through custom properties has no single longhand to defer, so it
@@ -259,10 +257,7 @@ pub(super) fn emit(token: &str, builder: &mut TailwindDeclarationBuilder) -> Opt
       ValueMatch::Emitted => {}
     }
 
-    if let Some(property) = utility.sort {
-      builder.push_custom(SORT, property);
-    }
-
+    builder.sort = value.sort.or(utility.sort);
     builder.declarations.append(value.declarations);
     return Some(());
   }
@@ -487,7 +482,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     value!(TwGradientPosition, |position, builder| builder
       .push_custom("--tw-gradient-from-position", &position.0.to_css_string())),
     value!(TwVarColor, |color, builder| {
-      builder.push_custom(SORT, "--tw-gradient-from");
+      builder.sort = Some("--tw-gradient-from");
       builder.push_custom("--tw-gradient-from", &color.0);
       builder.push_custom("--tw-gradient-stops", GRADIENT_STOPS);
     }),
@@ -496,7 +491,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     value!(TwGradientPosition, |position, builder| builder
       .push_custom("--tw-gradient-to-position", &position.0.to_css_string())),
     value!(TwVarColor, |color, builder| {
-      builder.push_custom(SORT, "--tw-gradient-to");
+      builder.sort = Some("--tw-gradient-to");
       builder.push_custom("--tw-gradient-to", &color.0);
       builder.push_custom("--tw-gradient-stops", GRADIENT_STOPS);
     }),
@@ -505,7 +500,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     value!(TwGradientPosition, |position, builder| builder
       .push_custom("--tw-gradient-via-position", &position.0.to_css_string())),
     value!(TwVarColor, |color, builder| {
-      builder.push_custom(SORT, "--tw-gradient-via");
+      builder.sort = Some("--tw-gradient-via");
       builder.push_custom("--tw-gradient-via", &color.0);
       builder.push_custom("--tw-gradient-via-stops", GRADIENT_VIA_STOPS);
       builder.push_custom("--tw-gradient-stops", "var(--tw-gradient-via-stops)");

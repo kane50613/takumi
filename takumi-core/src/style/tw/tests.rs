@@ -1258,7 +1258,6 @@ fn test_parse_sizing_keyword_utilities() {
     (
       "size-fit",
       vec![
-        StyleDeclaration::CustomProperty("--tw-sort".to_owned(), "size".to_owned()),
         StyleDeclaration::width(Size::FitContent),
         StyleDeclaration::height(Size::FitContent),
       ],
