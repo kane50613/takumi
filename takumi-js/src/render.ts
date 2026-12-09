@@ -1,6 +1,7 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
-import { emojiImages, type EmojiImages, type EmojiType } from "@takumi-rs/helpers/emoji";
+import { emojiImageUrl, type EmojiImages, type EmojiType } from "@takumi-rs/helpers/emoji";
+import { fetchImagesSettled } from "@takumi-rs/helpers/renderer";
 import {
   isNode,
   type CssInput,
@@ -146,7 +147,8 @@ async function emojiGlyphs(
 
   for (let start = 0; start < clusters.length; start += EMOJI_FETCHES) {
     const batch = clusters.slice(start, start + EMOJI_FETCHES);
-    const settled = await Promise.allSettled(batch.map((cluster) => images(cluster)));
+    // An async callback turns a function that throws into a rejection of its own cluster alone.
+    const settled = await Promise.allSettled(batch.map(async (cluster) => images(cluster)));
 
     signal?.throwIfAborted();
     settled.forEach((result, index) => {
@@ -161,6 +163,64 @@ async function emojiGlyphs(
   return glyphs;
 }
 
+/** The bytes an image loader holds or loads. */
+async function loaderBytes(loader: ImageLoader): Promise<Uint8Array> {
+  const data = typeof loader.data === "function" ? await loader.data() : loader.data;
+
+  return data instanceof Uint8Array ? data : new Uint8Array(data);
+}
+
+/**
+ * The images `type`'s set draws for the emoji among `clusters`, taken from the render's
+ * pre-fetched `images` first and fetched with its limits otherwise, leaving out each that fails.
+ */
+async function setGlyphs(
+  clusters: string[],
+  type: EmojiType,
+  images: ImagesInput | undefined,
+  signal?: AbortSignal,
+): Promise<Record<string, Uint8Array>> {
+  const urls = new Map<string, string>();
+
+  for (const cluster of clusters) {
+    const url = emojiImageUrl(cluster, type);
+
+    if (url !== undefined) {
+      urls.set(cluster, url);
+    }
+  }
+
+  if (urls.size === 0) {
+    return {};
+  }
+
+  const {
+    sources = [],
+    cache: _cache,
+    throwOnError: _throwOnError,
+    ...fetchOptions
+  } = Array.isArray(images) ? { sources: images } : (images ?? {});
+  const fetched = await fetchImagesSettled({
+    ...fetchOptions,
+    urls: new Set(urls.values()),
+    sources,
+    signal,
+  });
+  const bytes = new Map(
+    await Promise.all(
+      fetched.images.map(async (image) => [image.src, await loaderBytes(image)] as const),
+    ),
+  );
+
+  return Object.fromEntries(
+    [...urls].flatMap(([cluster, url]) => {
+      const image = bytes.get(url);
+
+      return image ? [[cluster, image]] : [];
+    }),
+  );
+}
+
 /** `own`, with the emoji images of the clusters no font draws added as glyphs. */
 function withEmojiGlyphs(
   own: FallbackFontsLoader | undefined,
@@ -172,14 +232,14 @@ function withEmojiGlyphs(
     return own;
   }
 
-  const images = options?.images;
-  const fetch = images && !Array.isArray(images) ? images.fetch : undefined;
-  const source = typeof emoji === "function" ? emoji : emojiImages(emoji, fetch);
+  const signal = options?.signal;
 
   return async (characters, context) => {
     const [resources, glyphs] = await Promise.all([
       own?.(characters, context),
-      emojiGlyphs(context.clusters, source, options?.signal),
+      typeof emoji === "function"
+        ? emojiGlyphs(context.clusters, emoji, signal)
+        : setGlyphs(context.clusters, emoji, options?.images, signal),
     ]);
     const { fonts, glyphs: ownGlyphs } = Array.isArray(resources)
       ? { fonts: resources, glyphs: undefined }

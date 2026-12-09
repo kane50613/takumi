@@ -1013,7 +1013,7 @@ describe("loadFallbackFonts glyphs", () => {
       fonts,
       textNode("中"),
       {},
-      { loadFallbackFonts: () => ({ glyphs: {} }) },
+      { loadFallbackFonts: () => ({ glyphs: { 中: undefined } }) },
       reads,
     );
 

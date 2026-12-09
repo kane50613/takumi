@@ -1836,6 +1836,7 @@ dependencies = [
  "serde-wasm-bindgen",
  "serde_bytes",
  "serde_json",
+ "skrifa",
  "takumi-core",
  "takumi-raster",
  "takumi-svg",

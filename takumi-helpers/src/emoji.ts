@@ -1,4 +1,5 @@
-import type { FetchLike } from "./fetch";
+import type { FetchOptions } from "./fetch";
+import { fetchBytes } from "./fetch/bytes";
 import { container, image, text } from "./helpers";
 import type { Node, TextNode } from "./types";
 
@@ -156,18 +157,30 @@ export type EmojiImages = (
   cluster: string,
 ) => Uint8Array | string | undefined | Promise<Uint8Array | string | undefined>;
 
+/** The URL `type`'s image set keeps `cluster`'s SVG at, or `undefined` for a cluster that is no emoji. */
+export function emojiImageUrl(cluster: string, type: EmojiType): string | undefined {
+  return isEmojiSegment(cluster) ? getEmojiUrl(cluster, type) : undefined;
+}
+
 /**
- * The SVG `type`'s image set draws for each emoji cluster, fetched with `fetch`, and nothing for a
- * cluster that is no emoji or that the set lacks.
+ * The SVG `type`'s image set draws for each emoji cluster, fetched with `options`' limits, and
+ * nothing for a cluster that is no emoji or whose image fails to fetch. Only a cancelled `signal`
+ * rejects.
  */
-export function emojiImages(type: EmojiType, fetch: FetchLike = globalThis.fetch): EmojiImages {
+export function emojiImages(type: EmojiType, options: FetchOptions = {}): EmojiImages {
   return async (cluster) => {
-    if (!isEmojiSegment(cluster)) {
+    const url = emojiImageUrl(cluster, type);
+
+    if (url === undefined) {
       return undefined;
     }
 
-    const response = await fetch(getEmojiUrl(cluster, type));
+    try {
+      return new Uint8Array(await fetchBytes(url, options));
+    } catch {
+      options.signal?.throwIfAborted();
 
-    return response.ok ? new Uint8Array(await response.arrayBuffer()) : undefined;
+      return undefined;
+    }
   };
 }

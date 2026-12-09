@@ -88,8 +88,11 @@ type FontPolicy = {
  * A font to register. Either a URL string (fetched on demand, with name/weight/style read from the
  * file), raw bytes, or a descriptor with a lazy `data()` loader.
  */
-/** Images that stand in for grapheme clusters, each its bytes in any format an image element takes or SVG markup. */
-export type ImageGlyphs = Record<string, Uint8Array | string>;
+/**
+ * Images that stand in for grapheme clusters, each its bytes in any format an image element takes
+ * or SVG markup. An `undefined` image leaves its cluster to the fonts.
+ */
+export type ImageGlyphs = Record<string, Uint8Array | string | undefined>;
 
 export type FontLoader =
   | string
@@ -633,7 +636,9 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
    * bytes in any format an image element takes or SVG markup, or nothing when no image draws.
    */
   async imageGlyphFont(glyphs: ImageGlyphs): Promise<Uint8Array | undefined> {
-    const entries = Object.entries(glyphs);
+    const entries = Object.entries(glyphs).filter(
+      (entry): entry is [string, Uint8Array | string] => entry[1] !== undefined,
+    );
     const encoder = new TextEncoder();
 
     if (!this.glyphs) {

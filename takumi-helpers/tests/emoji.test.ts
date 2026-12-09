@@ -223,7 +223,7 @@ describe("emojiImages", () => {
 
     return url.includes("1f600") ? new Response(svg) : new Response(null, { status: 404 });
   };
-  const images = emojiImages("twemoji", fetch);
+  const images = emojiImages("twemoji", { fetch });
 
   it("fetch an emoji cluster's image from its set", async () => {
     expect(await images("😀")).toEqual(svg);
@@ -238,5 +238,9 @@ describe("emojiImages", () => {
     expect(await images("中")).toBeUndefined();
     expect(fetched.length).toBe(before);
     expect(await images("🫨")).toBeUndefined();
+  });
+
+  it("leave out an image past the byte limit", async () => {
+    expect(await emojiImages("twemoji", { fetch, maxBytes: 2 })("😀")).toBeUndefined();
   });
 });

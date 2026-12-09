@@ -4,18 +4,21 @@
 use takumi_core::{
   Fonts,
   layout::node::Node,
-  resources::image_glyphs::{ImageGlyphError, ImageGlyphs},
+  resources::{
+    image::ImageSource,
+    image_glyphs::{ImageGlyphError, ImageGlyphs, MAX_IMAGE_SIDE},
+  },
   style::{Style, StyleDeclarationBlock},
   viewport::Viewport,
 };
 use takumi_raster::{OutputFormat, RenderOptions, render, write_image};
 
-/// The side, in pixels, every image is redrawn at, which bounds what drawing a glyph decodes
-/// whatever the image a hook returned.
-const GLYPH_SIDE: u32 = 128;
+/// The height, in pixels, every image is redrawn at, which with [`MAX_IMAGE_SIDE`] bounds what
+/// drawing a glyph decodes whatever the image a hook returned.
+const GLYPH_HEIGHT: u32 = 128;
 
 /// The font drawing each of `glyphs`, a cluster and its image's bytes in any format an image
-/// element takes, redrawn as a `GLYPH_SIDE` PNG. An image that does not draw is left out, and the
+/// element takes, redrawn as a `GLYPH_HEIGHT` PNG as wide as its aspect ratio. An image that does not draw is left out, and the
 /// clusters past the font's limits are too.
 pub fn image_glyph_font(glyphs: impl IntoIterator<Item = (String, Vec<u8>)>) -> Option<Vec<u8>> {
   let fonts = Fonts::default();
@@ -40,14 +43,25 @@ pub fn image_glyph_font(glyphs: impl IntoIterator<Item = (String, Vec<u8>)>) -> 
   (!font.is_empty()).then(|| font.to_font())
 }
 
-/// `bytes` drawn into a `GLYPH_SIDE` square as `object-fit: contain` fits them, as a PNG.
+/// `bytes` drawn `GLYPH_HEIGHT` tall and as wide as their aspect ratio, up to [`MAX_IMAGE_SIDE`],
+/// as a PNG.
 fn redraw(fonts: &Fonts, bytes: Vec<u8>) -> Option<Vec<u8>> {
-  let node = Node::image(bytes).with_style(Style::from(StyleDeclarationBlock::parse_loosy(
-    "width: 100%; height: 100%; object-fit: contain",
+  let source = ImageSource::from_bytes(&bytes).ok()?;
+  let (width, height) = source.dimensions();
+
+  if !(width > 0.0 && height > 0.0) {
+    return None;
+  }
+
+  let side = (GLYPH_HEIGHT as f32 * width / height)
+    .round()
+    .clamp(1.0, MAX_IMAGE_SIDE as f32) as u32;
+  let node = Node::image(source).with_style(Style::from(StyleDeclarationBlock::parse_loosy(
+    "width: 100%; height: 100%",
   )));
   let image = render(
     RenderOptions::builder()
-      .viewport(Viewport::new((GLYPH_SIDE, GLYPH_SIDE)))
+      .viewport(Viewport::new((side, GLYPH_HEIGHT)))
       .node(node)
       .fonts(fonts)
       .build(),
@@ -75,6 +89,10 @@ fn redraw(fonts: &Fonts, bytes: Vec<u8>) -> Option<Vec<u8>> {
 mod tests {
   use std::time::Instant;
 
+  use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{LocationRef, Size},
+  };
   use takumi_core::resources::image_glyphs::MAX_IMAGE_GLYPHS;
 
   use super::image_glyph_font;
@@ -106,6 +124,20 @@ mod tests {
 
     assert!(font_of(&[("★", recursive.as_bytes()), ("☆", remote.as_bytes())]).is_some());
     assert!(started.elapsed().as_secs() < 10);
+  }
+
+  /// A wide image keeps its aspect ratio, so its glyph advances as far across as the image is wide.
+  #[test]
+  fn keeps_a_wide_image_wide() {
+    let wide = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect width="20" height="10" fill="red"/></svg>"#;
+    let font = font_of(&[("★", wide.as_bytes())]).expect("draws");
+    let font = FontRef::new(&font).expect("parses");
+    let glyph = font.charmap().map('★').expect("mapped");
+    let advance = font
+      .glyph_metrics(Size::new(1000.0), LocationRef::default())
+      .advance_width(glyph);
+
+    assert_eq!(advance, Some(2000.0));
   }
 
   /// A PNG whose header claims a huge image draws nothing rather than decoding it.

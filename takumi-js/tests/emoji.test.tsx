@@ -69,3 +69,25 @@ test("renders an emoji whose function throws as the fonts draw it", async () => 
   expect(emoji).toHaveBeenCalledTimes(1);
   expect(center(image)).not.toEqual([255, 0, 0, 255]);
 });
+
+test("renders an emoji whose function throws synchronously as the fonts draw it", async () => {
+  const image = await render(<div style={{ fontSize: 20 }}>😀</div>, {
+    ...raw,
+    emoji: () => {
+      throw new Error("no image");
+    },
+  });
+
+  expect(center(image)).not.toEqual([255, 0, 0, 255]);
+});
+
+test("draws an emoji from a pre-fetched image without fetching it", async () => {
+  const fetch = stubFetch();
+  const image = await render(<div style={{ fontSize: 20 }}>😀</div>, {
+    ...raw,
+    images: { fetch, sources: [{ src: twemoji, data: new TextEncoder().encode(red) }] },
+  });
+
+  expect(fetch).not.toHaveBeenCalled();
+  expect(center(image)).toEqual([255, 0, 0, 255]);
+});

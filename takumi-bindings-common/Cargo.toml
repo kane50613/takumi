@@ -74,6 +74,9 @@ path = "../takumi-core"
 default-features = false
 features = ["image-decoding"]
 
+[dev-dependencies.skrifa]
+workspace = true
+
 [dev-dependencies.serde_json]
 workspace = true
 

@@ -81,7 +81,7 @@ Set `premultiplied` when the bytes already have premultiplied alpha. Takumi then
 
 ## Emoji
 
-`takumi-js` draws emoji from images by default. It fetches each emoji's SVG from a CDN, using Twemoji unless you pick another set, and draws it as a glyph of the text, one em tall. The emoji then wraps, aligns, and takes `text-shadow` like any other character.
+`takumi-js` draws emoji from images by default. For each emoji no loaded font draws, it fetches the SVG from a CDN, using Twemoji unless you pick another set, and draws it as a glyph of the text, one em tall. The emoji then wraps, aligns, and takes `text-shadow` like any other character. An emoji a loaded font draws keeps the font's glyph, and its image is never fetched. Images you pre-fetch through `images` are used instead of fetching them again, and the fetches follow its `timeout`, `maxBytes`, and `allowUrl`.
 
 ### Dynamic fetching
 
@@ -113,7 +113,7 @@ Emoji detection follows the Unicode presentation rules. A pictograph that defaul
 
 ### Your own images
 
-Pass a function as `emoji` to draw emoji from your own images. It receives each grapheme cluster no font draws, such as `👨‍👩‍👧`, and returns the image's bytes, SVG markup, or `undefined` to leave the cluster to the fonts. A cluster whose function throws renders without its image.
+Pass a function as `emoji` to draw emoji from your own images. It receives each grapheme cluster that holds a character no loaded font draws, such as `👨‍👩‍👧`, and returns the image's bytes, SVG markup, or `undefined` to leave the cluster to the fonts. A cluster whose characters some font draws one by one is not passed, even when no font joins them. A cluster whose function throws renders without its image, as the fonts draw it.
 
 ```tsx twoslash title="Draw emoji from your own images"
 import { render } from "takumi-js";
@@ -148,6 +148,8 @@ const prepared = await renderer.prepare("<div>Hello 👋</div>", {
   }),
 });
 ```
+
+`twemoji` gives `undefined` for a cluster that is no emoji or whose image fails to fetch, which leaves that cluster to the fonts.
 
 ### COLR / bitmap fonts
 
