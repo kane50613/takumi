@@ -8,7 +8,12 @@ edition = "2024"
 cargo-fuzz = true
 
 [dependencies]
+arbitrary = { version = "1", features = ["derive"] }
 libfuzzer-sys = "0.4"
+takumi-core = { path = "../takumi-core", default-features = false }
+takumi-raster = { path = "../takumi-raster", default-features = false }
+tiny-skia = "0.12"
+tiny-skia-path = "0.12"
 takumi = { path = "../takumi", features = ["from-html"] }
 takumi-pdf = { path = "../takumi-pdf" }
 
@@ -32,6 +37,27 @@ bench = false
 [[bin]]
 name = "pdf"
 path = "fuzz_targets/pdf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "coverage"
+path = "fuzz_targets/coverage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stroke"
+path = "fuzz_targets/stroke.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "curve_geometry"
+path = "fuzz_targets/curve_geometry.rs"
 test = false
 doc = false
 bench = false

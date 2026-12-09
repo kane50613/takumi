@@ -162,6 +162,10 @@ features = ["xxh3"]
 # Lints every crate inherits via `[lints] workspace = true`. Only lints that
 # hold across *all* targets live here; the lib-only `missing_docs`/no-panic
 # denials stay as crate-level `#![deny(...)]` (the table can't scope to lib).
+# `cargo fuzz` builds with `--cfg fuzzing`, which opens the internals the fuzz targets reach.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 [workspace.lints.clippy]
 redundant_closure_for_method_calls = "deny"
 undocumented_unsafe_blocks = "deny"

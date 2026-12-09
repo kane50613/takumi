@@ -9,6 +9,8 @@ mod cubics;
 mod edge;
 mod edge_builder;
 mod edge_clipper;
+#[cfg(fuzzing)]
+pub mod fuzzing;
 mod rect;
 mod scan;
 
