@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{fmt, sync::Arc};
 
 use serde::{
   Deserialize, Deserializer,
@@ -9,8 +9,8 @@ use serde::{
 
 use crate::{
   layout::node::{
-    ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, NodeMetadata,
-    RgbaImage, TextData,
+    ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Name, Names, Node, NodeKind, NodeMetadata,
+    RgbaImage, TextData, sorted_attributes,
   },
   style::{Lang, ParsedValues, Style, StyleSeed},
 };
@@ -193,6 +193,47 @@ impl<'de> Visitor<'de> for OptionalStyle<'_> {
   }
 }
 
+/// A node's `attributes`: absent, `null`, or a string-to-string map.
+struct OptionalAttributes<'n>(&'n Names);
+
+impl<'de> DeserializeSeed<'de> for OptionalAttributes<'_> {
+  type Value = Option<Box<[(Name, Box<str>)]>>;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_option(self)
+  }
+}
+
+impl<'de> Visitor<'de> for OptionalAttributes<'_> {
+  type Value = Option<Box<[(Name, Box<str>)]>>;
+
+  fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+    formatter.write_str("an attributes map")
+  }
+
+  fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
+    Ok(None)
+  }
+
+  fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
+    Ok(None)
+  }
+
+  fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_map(self)
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+    let mut attributes = Vec::with_capacity(map.size_hint().unwrap_or(0));
+
+    while let Some((name, value)) = map.next_entry::<Box<str>, Box<str>>()? {
+      attributes.push((self.0.get(&name), value));
+    }
+
+    Ok(Some(sorted_attributes(attributes)))
+  }
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(field_identifier, rename_all = "camelCase")]
 enum NodeField {
@@ -287,14 +328,7 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
         NodeField::ClassName => fields.metadata.class_name = map.next_value()?,
         NodeField::Id => fields.metadata.id = map.next_value()?,
         NodeField::Attributes => {
-          fields.metadata.attributes = map
-            .next_value::<Option<BTreeMap<Box<str>, Box<str>>>>()?
-            .map(|attributes| {
-              attributes
-                .into_iter()
-                .map(|(name, value)| (self.tree.names.get(&name), value))
-                .collect()
-            });
+          fields.metadata.attributes = map.next_value_seed(OptionalAttributes(&self.tree.names))?;
         }
         NodeField::Preset => {
           fields.metadata.preset = map
