@@ -58,11 +58,10 @@ The [Rust](./rust) example needs no package build.
 
 ## PDF documents
 
-| Example                                     | What it shows                                                    |
-| ------------------------------------------- | ---------------------------------------------------------------- |
-| [Invoices and receipts](./generate-invoice) | A paged A4 invoice and a single-page receipt.                    |
-| [Factur-X invoice](./e-invoice)             | An XML invoice embedded in a PDF/A-3 and PDF/UA-1 file.          |
-| [PDF benchmark](./pdf-bench)                | The same invoice rendered with Takumi, react-pdf, and Puppeteer. |
+| Example                                     | What it shows                                           |
+| ------------------------------------------- | ------------------------------------------------------- |
+| [Invoices and receipts](./generate-invoice) | A paged A4 invoice and a single-page receipt.           |
+| [Factur-X invoice](./e-invoice)             | An XML invoice embedded in a PDF/A-3 and PDF/UA-1 file. |
 
 ## Animation and video
 
