@@ -1076,7 +1076,8 @@ impl Emitter<'_> {
 
   #[cfg(all(feature = "svg", feature = "images"))]
   /// Draws `svg` laid out at `viewport`, Blink's container size, stretched over `size` at `at` and
-  /// clipped to its canvas.
+  /// clipped to its canvas, its colours as `filter` leaves them.
+  #[allow(clippy::too_many_arguments)]
   fn draw_svg(
     &self,
     svg: &SvgSource,
