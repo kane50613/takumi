@@ -79,12 +79,10 @@ fn mask_bounds(mask: &[u8], width: u32, height: u32) -> Option<Placement> {
 }
 
 fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext, transform: Affine) -> i32 {
-  let (scale_x, scale_y) = transform.scale_components();
-
   filters
     .iter()
     .filter(|filter| !filter.is_drop_shadow())
-    .map(|filter| (filter.reach(sizing) * scale_x.max(scale_y)).ceil() as i32)
+    .map(|filter| filter.reach(sizing, transform).ceil() as i32)
     .max()
     .unwrap_or(0)
 }

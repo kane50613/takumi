@@ -916,7 +916,7 @@ impl SceneLayers {
       {
         paint_bounds = outset_bounds(
           paint_bounds,
-          filter_reach(&root_node.context),
+          filter_reach(&root_node.context, root_paint.transform),
           root_paint.transform,
         );
       }
@@ -1854,7 +1854,11 @@ fn set_effect_bounds(
     let (union, unknown) = bounds[id.index()];
     let grown = if properties.effect(id).kind == EffectKind::Filter {
       match owners[id.index()].and_then(|owner| Some((owner, root.node_at_path(&owner.path)?))) {
-        Some((owner, node)) => outset_bounds(union, filter_reach(&node.context), owner.transform),
+        Some((owner, node)) => outset_bounds(
+          union,
+          filter_reach(&node.context, owner.transform),
+          owner.transform,
+        ),
         None => union,
       }
     } else {
@@ -1879,17 +1883,25 @@ fn shadow_reach(shadow: &SizedShadow) -> f32 {
     + BlurType::Shadow.extent(shadow.blur_radius)
 }
 
-/// How far the node's filters spread its layer, in local px.
-pub(crate) fn filter_reach(context: &RenderContext) -> f32 {
+/// How far the node's filters spread its layer under `transform`, in local px. The reach is taken
+/// in the mapped space, so a blur too small to show locally still reaches once scaled up.
+pub(crate) fn filter_reach(context: &RenderContext, transform: Affine) -> f32 {
   let sizing = &context.sizing;
+  let (scale_x, scale_y) = transform.scale_components();
+  let scale = scale_x.max(scale_y);
+
+  if scale == 0.0 {
+    return 0.0;
+  }
 
   context
     .style
     .misc1_data
     .filter
     .iter()
-    .map(|filter| filter.reach(sizing))
-    .sum()
+    .map(|filter| filter.reach(sizing, transform))
+    .sum::<f32>()
+    / scale
 }
 
 /// How far box shadows and the outline reach past the border box, in local px.

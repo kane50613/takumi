@@ -335,9 +335,12 @@ impl Affine {
   }
 
   /// A blur's deviations along the local axes, `sigma`, as device pixels along the device axes.
-  /// Skia's `Mapping::paramToLayer` scales each by how far the transform stretches its axis
+  /// Skia's `Mapping::decomposeCTM` scales each by how far the transform stretches its axis
   /// (`SkMatrix::decomposeScale`, cc's surface scale), and a quarter turn carries each onto the
   /// other device axis.
+  /// Approximate: Skia keeps the rotation and skew left after the scale and blurs in the layer's
+  /// own axes, where takumi blurs along the device axes, so under another rotation or a skew the
+  /// kernel does not turn with the element.
   pub fn map_deviation(self, sigma: Point<f32>) -> Point<f32> {
     let (x, y) = self.scale_components();
     let layer = Point {

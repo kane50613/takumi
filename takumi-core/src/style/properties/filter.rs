@@ -10,6 +10,7 @@ use crate::style::{ValueError, properties::filter_reference::FilterReference};
 use crate::{
   blur,
   filter::TransferFunction,
+  geometry::Point,
   scene::SceneBounds,
   style::{
     AbsoluteColor, Affine, Angle, Animatable, CssExpectedMessage, FromCss, Length,
@@ -109,18 +110,28 @@ impl Filter {
     matches!(self, Filter::DropShadow(_))
   }
 
-  /// How far the filter spreads a layer's ink, in local px.
-  pub fn reach(&self, sizing: &SizingContext) -> f32 {
-    match self {
-      Filter::Blur(radius) => BlurType::Filter.extent(radius.to_px(sizing, 1.0)),
-      Filter::DropShadow(shadow) => {
-        let offset = shadow
-          .offset_x
-          .to_px(sizing, 1.0)
-          .abs()
-          .max(shadow.offset_y.to_px(sizing, 1.0).abs());
+  /// How far the filter spreads a layer's ink under `transform`, from local px to the px it maps
+  /// to. The blur's reach is taken past the mapped deviation, so a blur too small to show locally
+  /// still reaches as far as it shows once scaled up.
+  pub fn reach(&self, sizing: &SizingContext, transform: Affine) -> f32 {
+    let blur = |radius: f32| {
+      let radius = transform.map_deviation(Point {
+        x: radius,
+        y: radius,
+      });
 
-        offset + BlurType::Filter.extent(shadow.blur_radius.to_px(sizing, 1.0))
+      BlurType::Filter.extent(radius.x.max(radius.y))
+    };
+
+    match self {
+      Filter::Blur(radius) => blur(radius.to_px(sizing, 1.0)),
+      Filter::DropShadow(shadow) => {
+        let (x, y) = transform.transform_vector(
+          shadow.offset_x.to_px(sizing, 1.0),
+          shadow.offset_y.to_px(sizing, 1.0),
+        );
+
+        x.abs().max(y.abs()) + blur(shadow.blur_radius.to_px(sizing, 1.0))
       }
       _ => 0.0,
     }

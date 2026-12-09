@@ -427,28 +427,10 @@ fn layer_placement(
 }
 
 fn filter_padding(filters: &[Filter], sizing: &SizingContext, transform: Affine) -> i32 {
-  let transform_scale = affine_max_scale(transform);
-
   filters
     .iter()
-    .map(|filter| (filter.reach(sizing) * transform_scale).ceil() as i32)
+    .map(|filter| filter.reach(sizing, transform).ceil() as i32)
     .sum()
-}
-
-fn affine_max_scale(transform: Affine) -> f32 {
-  let s1 = transform.a * transform.a + transform.b * transform.b;
-  let s2 = transform.c * transform.c + transform.d * transform.d;
-  let off = transform.a * transform.c + transform.b * transform.d;
-  let trace = s1 + s2;
-  let half_trace = trace * 0.5;
-  let det = s1 * s2 - off * off;
-  let discriminant = (half_trace * half_trace - det).max(0.0);
-  let sigma_max = (half_trace + discriminant.sqrt()).sqrt();
-  if sigma_max.is_finite() {
-    sigma_max.max(1.0)
-  } else {
-    1.0
-  }
 }
 
 /// Paints `content`, a node's own, and its debug border, an inline formatting context over the
