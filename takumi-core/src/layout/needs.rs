@@ -3,6 +3,8 @@
 use std::{collections::BTreeSet, iter::from_fn, rc::Rc, sync::Arc};
 
 use icu_segmenter::GraphemeClusterSegmenter;
+
+use crate::resources::image_glyphs::{MAX_CLUSTER_CHARS, MAX_IMAGE_GLYPHS};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -46,7 +48,9 @@ pub struct RenderNeeds {
   pub loaded_font_files: BTreeSet<String>,
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
-  /// The grapheme clusters holding a missing character, each once in document order.
+  /// The grapheme clusters holding a missing character, each once in document order, at most
+  /// [`MAX_IMAGE_GLYPHS`] of them and none longer than an image glyph's [`MAX_CLUSTER_CHARS`],
+  /// since an image glyph is what fills one.
   pub missing_clusters: Vec<String>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
   pub unresolved_families: Vec<String>,
@@ -68,8 +72,10 @@ impl Extend<RenderNeeds> for RenderNeeds {
         }
       }
 
+      let mut held: FxHashSet<String> = self.missing_clusters.iter().cloned().collect();
+
       for cluster in read.missing_clusters {
-        if !self.missing_clusters.contains(&cluster) {
+        if self.missing_clusters.len() < MAX_IMAGE_GLYPHS && held.insert(cluster.clone()) {
           self.missing_clusters.push(cluster);
         }
       }
@@ -419,9 +425,14 @@ impl NeedsCollector {
     for pair in boundaries.windows(2) {
       let cluster = &text[pair[0]..pair[1]];
 
-      if cluster
-        .chars()
-        .any(|character| self.missing.contains(&character))
+      if self.needs.missing_clusters.len() >= MAX_IMAGE_GLYPHS {
+        return;
+      }
+
+      if cluster.chars().count() <= MAX_CLUSTER_CHARS
+        && cluster
+          .chars()
+          .any(|character| self.missing.contains(&character))
         && self.missing_clusters.insert(cluster.to_owned())
       {
         self.needs.missing_clusters.push(cluster.to_owned());
@@ -508,7 +519,7 @@ fn svg_image(src: &ImageSourceInput, context: &RenderContext) -> Option<ImageSou
 
 #[cfg(test)]
 mod tests {
-  use super::RenderNeeds;
+  use super::{MAX_CLUSTER_CHARS, MAX_IMAGE_GLYPHS, RenderNeeds};
   use crate::{
     fonts::shaping::testing::{GEIST_MONO, register},
     layout::{
@@ -711,6 +722,32 @@ mod tests {
     );
 
     assert_eq!(faces, [1]);
+  }
+
+  /// A text of more missing clusters than a font of image glyphs holds reports only as many, and a
+  /// cluster longer than an image glyph takes is left out, so a hook never fetches past them.
+  #[test]
+  fn bounds_the_clusters_it_reports() {
+    let many: String = (0..MAX_IMAGE_GLYPHS as u32 + 50)
+      .map(|index| char::from_u32(0xF0000 + index).unwrap())
+      .collect();
+    let marks = format!("\u{F0000}{}", "\u{0301}".repeat(1000));
+    let needs = render_tree(
+      [
+        Node::container([Node::text(marks.as_str())]).with_class_name("block"),
+        Node::container([Node::text(many.as_str())]).with_class_name("block"),
+      ],
+      ".block { display: block }",
+    )
+    .needs();
+
+    assert_eq!(needs.missing_clusters.len(), MAX_IMAGE_GLYPHS);
+    assert!(
+      needs
+        .missing_clusters
+        .iter()
+        .all(|cluster| cluster.chars().count() <= MAX_CLUSTER_CHARS)
+    );
   }
 
   #[test]

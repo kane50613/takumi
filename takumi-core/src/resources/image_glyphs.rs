@@ -23,6 +23,15 @@ const ASCENT: i16 = 880;
 const DESCENT: i16 = 120;
 /// The family the font registers under.
 pub const IMAGE_GLYPHS_FAMILY: &str = "Takumi Image Glyphs";
+/// The most images one font holds, which with [`MAX_CLUSTER_CHARS`] keeps its glyph count in a
+/// `u16` and its `GSUB` within the 16-bit offsets it is written with.
+pub const MAX_IMAGE_GLYPHS: usize = 1024;
+/// The most codepoints a cluster holds; the longest emoji sequences hold ten.
+pub const MAX_CLUSTER_CHARS: usize = 16;
+/// The widest and tallest image, in pixels, which bounds what drawing one decodes.
+pub const MAX_IMAGE_SIDE: u32 = 1024;
+/// The most PNG bytes one font holds.
+pub const MAX_IMAGE_BYTES: usize = 32 << 20;
 
 /// PNG images that stand in for grapheme clusters.
 #[derive(Clone, Debug, Default)]
@@ -45,6 +54,10 @@ pub enum ImageGlyphError {
   EmptyCluster,
   /// The image is not a PNG with a nonzero size.
   NotPng,
+  /// The cluster or the image is past [`MAX_CLUSTER_CHARS`] or [`MAX_IMAGE_SIDE`].
+  TooLarge,
+  /// The font would hold more than [`MAX_IMAGE_GLYPHS`] images or [`MAX_IMAGE_BYTES`] bytes.
+  TooMany,
 }
 
 impl fmt::Display for ImageGlyphError {
@@ -52,6 +65,8 @@ impl fmt::Display for ImageGlyphError {
     f.write_str(match self {
       Self::EmptyCluster => "an image glyph needs a nonempty cluster",
       Self::NotPng => "an image glyph must be a PNG with a nonzero size",
+      Self::TooLarge => "an image glyph's cluster or image is too large",
+      Self::TooMany => "too many image glyphs for one font",
     })
   }
 }
@@ -69,7 +84,17 @@ impl ImageGlyphs {
 
     let (width, height) = png_size(&png).ok_or(ImageGlyphError::NotPng)?;
 
+    if cluster.len() > MAX_CLUSTER_CHARS || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE {
+      return Err(ImageGlyphError::TooLarge);
+    }
+
     self.glyphs.retain(|glyph| glyph.cluster != cluster);
+
+    let bytes: usize = self.glyphs.iter().map(|glyph| glyph.png.len()).sum();
+
+    if self.glyphs.len() >= MAX_IMAGE_GLYPHS || bytes + png.len() > MAX_IMAGE_BYTES {
+      return Err(ImageGlyphError::TooMany);
+    }
     self.glyphs.push(ImageGlyph {
       cluster,
       png,
@@ -115,7 +140,7 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
   let read = |at: usize| Some(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?));
   let (width, height) = (read(16)?, read(20)?);
 
-  (width > 0 && height > 0 && height <= i16::MAX as u32).then_some((width, height))
+  (width > 0 && height > 0).then_some((width, height))
 }
 
 /// The font's glyphs: `.notdef`, an image glyph per cluster, then an empty glyph for each other
@@ -138,19 +163,25 @@ impl GlyphOrder {
         _ => None,
       })
       .collect();
-    let mut count = images.len() as u16 + 1;
-
-    codepoints.sort_unstable();
-
-    for character in images
+    let mut components: Vec<char> = images
       .iter()
       .flat_map(|image| image.cluster.iter().copied())
-    {
-      if let Err(at) = codepoints.binary_search_by_key(&character, |&(mapped, _)| mapped) {
-        codepoints.insert(at, (character, count));
-        count += 1;
-      }
-    }
+      .collect();
+
+    codepoints.sort_unstable();
+    components.sort_unstable();
+    components.dedup();
+    components.retain(|character| {
+      codepoints
+        .binary_search_by_key(character, |&(mapped, _)| mapped)
+        .is_err()
+    });
+
+    let first = images.len() as u16 + 1;
+    let count = first + components.len() as u16;
+
+    codepoints.extend(components.into_iter().zip(first..));
+    codepoints.sort_unstable();
 
     let glyph_of = |character: char| {
       codepoints
@@ -601,6 +632,84 @@ mod tests {
       glyphs.insert("a", b"GIF89a".to_vec()),
       Err(ImageGlyphError::NotPng)
     );
+  }
+
+  #[test]
+  fn rejects_hostile_clusters_and_images() {
+    let mut glyphs = ImageGlyphs::default();
+    let marks = format!("a{}", "\u{0301}".repeat(1000));
+
+    assert_eq!(
+      glyphs.insert(&marks, png(8, 8)),
+      Err(ImageGlyphError::TooLarge)
+    );
+    assert_eq!(
+      glyphs.insert(&"\u{1F468}\u{200D}".repeat(9), png(8, 8)),
+      Err(ImageGlyphError::TooLarge)
+    );
+    assert_eq!(
+      glyphs.insert("a", png(u32::MAX, 8)),
+      Err(ImageGlyphError::TooLarge)
+    );
+    assert_eq!(
+      glyphs.insert("a", png(8, MAX_IMAGE_SIDE + 1)),
+      Err(ImageGlyphError::TooLarge)
+    );
+    assert_eq!(glyphs.insert("a", png(8, 0)), Err(ImageGlyphError::NotPng));
+    assert!(glyphs.is_empty());
+  }
+
+  #[test]
+  fn caps_the_images_and_bytes_one_font_holds() {
+    let mut glyphs = ImageGlyphs::default();
+
+    for index in 0..MAX_IMAGE_GLYPHS as u32 {
+      let cluster = char::from_u32(0xE000 + index).unwrap().to_string();
+
+      glyphs.insert(&cluster, png(8, 8)).unwrap();
+    }
+
+    assert_eq!(glyphs.insert("a", png(8, 8)), Err(ImageGlyphError::TooMany));
+    // Replacing a held cluster's image keeps the count.
+    assert_eq!(glyphs.insert("\u{E000}", png(4, 4)), Ok(()));
+
+    let mut big = ImageGlyphs::default();
+    let mut huge = png(8, 8);
+
+    huge.resize(MAX_IMAGE_BYTES, 0);
+
+    assert_eq!(big.insert("a", huge), Ok(()));
+    assert_eq!(big.insert("b", png(8, 8)), Err(ImageGlyphError::TooMany));
+  }
+
+  /// The most images of the longest clusters, every codepoint distinct, still fit the glyph count
+  /// and the `GSUB` offsets.
+  #[test]
+  fn the_largest_font_keeps_its_tables_in_range() {
+    let mut glyphs = ImageGlyphs::default();
+    let mut next = 0xF0000u32;
+
+    for _ in 0..MAX_IMAGE_GLYPHS {
+      let cluster: String = (0..MAX_CLUSTER_CHARS)
+        .map(|_| {
+          next += 1;
+          char::from_u32(next).unwrap()
+        })
+        .collect();
+
+      glyphs.insert(&cluster, png(8, 8)).unwrap();
+    }
+
+    let order = GlyphOrder::of(&glyphs.glyphs);
+    let gsub = gsub(&order).0;
+
+    assert!(order.len() as usize == 1 + MAX_IMAGE_GLYPHS * (1 + MAX_CLUSTER_CHARS));
+    assert!(
+      gsub.len() < usize::from(u16::MAX),
+      "GSUB is {} bytes",
+      gsub.len()
+    );
+    assert!(FontRef::new(&glyphs.to_font()).is_ok());
   }
 
   #[test]
