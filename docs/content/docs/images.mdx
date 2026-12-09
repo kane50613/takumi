@@ -121,7 +121,7 @@ export function GET() {
 }
 ```
 
-Emoji detection follows the Unicode presentation rules. A pictograph that defaults to text presentation, such as `‼` or `▶`, stays text and renders with your fonts. Add `U+FE0F` after it to force the emoji image. Add `U+FE0E` after an emoji to keep the text glyph.
+Emoji detection follows the Unicode presentation rules. A pictograph that defaults to text presentation, such as `‼` or `▶`, stays text and renders with your fonts. Add `U+FE0F` after it to ask for emoji presentation, which draws an image when no loaded font draws the emoji. Add `U+FE0E` after an emoji to keep the text glyph.
 
 A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` draws no emoji as images on its own. Pass `loadGlyphImages: emojiGlyphImages("twemoji")`, with `emojiGlyphImages` from `@takumi-rs/helpers/emoji`, to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images.
 
