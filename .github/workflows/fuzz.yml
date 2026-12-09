@@ -48,7 +48,10 @@ jobs:
         env:
           SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && 60 || 1200 }}
           TARGET: ${{ matrix.target }}
-        run: cargo fuzz run --fuzz-dir fuzz "$TARGET" -- -max_total_time="$SECONDS_PER_TARGET" -rss_limit_mb=4096
+        # The binstalled `cargo fuzz` defaults to musl, whose static libc AddressSanitizer refuses.
+        run: >-
+          cargo fuzz run --fuzz-dir fuzz --target x86_64-unknown-linux-gnu "$TARGET"
+          -- -max_total_time="$SECONDS_PER_TARGET" -rss_limit_mb=4096
 
       - name: Upload crash
         if: failure()
