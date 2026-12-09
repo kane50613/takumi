@@ -328,6 +328,9 @@ impl InlineOutlineRect {
         while index < end {
           let item = &children[index];
 
+          // Approximate: a nested span adds only the boxes inside it, as Blink's
+          // `AddOutlineRectsForDescendant` does for an unlayered one. Blink also maps a layered
+          // span's own fragment rects to the ancestor, which takumi leaves out.
           if let Some(LineFragment::InlineBox(nested)) = &item.layout_result {
             if let Some(nested) = spans.decoration_of(nested.node) {
               let id = nested.decoration.id;
