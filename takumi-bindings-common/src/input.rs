@@ -199,18 +199,14 @@ impl FontOptions {
 }
 
 /// Details for loading a custom font.
-#[derive(Deserialize)]
 pub struct FontDetails {
   /// The raw font bytes.
   data: ByteBuf,
   /// How to register the bytes.
-  #[serde(flatten)]
   options: FontOptions,
 }
 
 /// Font input, either a details object or raw bytes.
-#[derive(Deserialize)]
-#[serde(untagged)]
 pub enum Font {
   /// Font loaded with detailed configuration.
   Object(FontDetails),

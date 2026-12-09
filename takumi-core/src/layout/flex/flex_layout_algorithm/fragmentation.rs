@@ -5,7 +5,9 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
 
 use super::{BaselineAccumulator, FlexLayoutAlgorithm, ItemPosition};
 use crate::{
@@ -71,9 +73,9 @@ pub(super) struct FlexFragmentation {
   /// Blink's `column_early_breaks_`: the breakpoint each column found to go back to.
   column_early_breaks: Vec<Option<Rc<EarlyBreak>>>,
   /// Blink's `cross_size_adjustments_`: how much each row grows, by line index plus one.
-  cross_size_adjustments: Option<BTreeMap<usize, LayoutUnit>>,
+  cross_size_adjustments: Option<FxHashMap<usize, LayoutUnit>>,
   /// Blink's `row_cross_size_updates_`: the growth this layout found, for a layout again.
-  row_cross_size_updates: BTreeMap<usize, LayoutUnit>,
+  row_cross_size_updates: FxHashMap<usize, LayoutUnit>,
   /// Blink's `row_break_between_outputs`: the joined break values between each row, or before and
   /// after every column.
   row_break_between: Vec<BreakBetween>,

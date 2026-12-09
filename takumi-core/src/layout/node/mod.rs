@@ -60,6 +60,15 @@ impl Names {
   }
 }
 
+/// `attributes` sorted by name, keeping the last value written for a name, as inserting each into
+/// a map would.
+pub(crate) fn sorted_attributes(mut attributes: Vec<(Name, Box<str>)>) -> Box<[(Name, Box<str>)]> {
+  attributes.reverse();
+  attributes.sort_by(|(a, _), (b, _)| a.cmp(b));
+  attributes.dedup_by(|(later, _), (kept, _)| later == kept);
+  attributes.into_boxed_slice()
+}
+
 /// Attributes held in node fields rather than `attributes`.
 /// Approximate: `style` keeps no attribute text, so `[style]` does not match.
 const LIFTED_ATTRIBUTES: [&str; 5] = ["id", "class", "lang", "dir", "src"];
@@ -500,8 +509,8 @@ impl Node {
 
   /// Sets the element attributes under names the document's elements share.
   #[cfg(any(feature = "html", feature = "svg"))]
-  pub(crate) fn with_named_attributes(mut self, attributes: BTreeMap<Name, Box<str>>) -> Self {
-    self.metadata.attributes = Some(attributes.into_iter().collect());
+  pub(crate) fn with_named_attributes(mut self, attributes: Vec<(Name, Box<str>)>) -> Self {
+    self.metadata.attributes = Some(sorted_attributes(attributes));
     self
   }
 
@@ -950,6 +959,24 @@ mod tests {
 
   use super::*;
   use crate::style::{BackgroundImage, Style, StyleDeclaration, TailwindValues};
+
+  #[test]
+  fn sorted_attributes_keep_the_last_value_of_a_name() {
+    let names = Names::default();
+    let attributes = sorted_attributes(vec![
+      (names.get("b"), "1".into()),
+      (names.get("a"), "2".into()),
+      (names.get("b"), "3".into()),
+    ]);
+
+    assert_eq!(
+      attributes
+        .iter()
+        .map(|(name, value)| (&**name, &**value))
+        .collect::<Vec<_>>(),
+      [("a", "2"), ("b", "3")]
+    );
+  }
 
   #[test]
   fn an_image_writes_its_own_size_once_and_zero_without_a_sign() {

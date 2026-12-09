@@ -27,7 +27,7 @@ mod named_references;
 use std::{
   borrow::Cow,
   cell::{Cell, RefCell},
-  collections::{BTreeMap, HashMap},
+  collections::HashMap,
   str::FromStr,
   sync::{Arc, LazyLock},
 };
@@ -897,7 +897,7 @@ impl NodeBuilder<'_> {
       node.metadata.style_owner = style_owner(handle);
     }
 
-    let mut attributes = BTreeMap::new();
+    let mut attributes = Vec::new();
 
     for attr in attrs {
       let name = &*attr.local;
@@ -921,7 +921,7 @@ impl NodeBuilder<'_> {
             node = node.with_lang(lang);
           }
           if keeps_text {
-            attributes.insert(self.names.get(name), value.into());
+            attributes.push((self.names.get(name), value.into()));
           }
         }
         // Only the lowercase spellings move into the field, so `attr(dir)` reads any other back.
@@ -938,7 +938,7 @@ impl NodeBuilder<'_> {
         // Consumed above; keep out of the passthrough attributes.
         _ if name == self.tw_property => {}
         _ => {
-          attributes.insert(self.names.get(name), value.into());
+          attributes.push((self.names.get(name), value.into()));
         }
       }
     }
