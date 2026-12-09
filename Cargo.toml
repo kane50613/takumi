@@ -45,7 +45,7 @@ precomputed-hash = "0.1"
 pretty_assertions = "1"
 quick-xml = "0.42"
 rayon = "1.12"
-roxmltree = "0.21.1"
+roxmltree = "0.21.2"
 rustc-hash = "2.1"
 selectors = "0.43"
 serde-wasm-bindgen = "0.6"
@@ -67,7 +67,7 @@ version = "0.7"
 default-features = false
 
 [workspace.dependencies.libz-rs-sys]
-version = "0.6.7"
+version = "0.6.9"
 default-features = false
 features = ["rust-allocator"]
 

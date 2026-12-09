@@ -9,11 +9,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@cloudflare/vite-plugin": "^1.69.0",
+    "@cloudflare/vite-plugin": "^1.70.2",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-router-ssr-query": "^1.167.3",
-    "@tanstack/react-start": "^1.169.5",
-    "@tanstack/router-plugin": "^1.169.0",
+    "@tanstack/react-start": "^1.170.0",
+    "@tanstack/router-plugin": "^1.170.0",
     "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
@@ -26,6 +26,6 @@
     "@types/react-dom": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }

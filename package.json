@@ -29,11 +29,11 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
-    "@types/bun": "^1.4.4",
-    "knip": "^6.45.1",
-    "lefthook": "^2.2.2",
+    "@types/bun": "^1.4.5",
+    "knip": "^6.50.0",
+    "lefthook": "^2.2.4",
     "oxfmt": "^0.78.0",
-    "oxlint": "^1.93.0",
+    "oxlint": "^1.96.0",
     "publint": "^0.3.25",
     "tegami": "^1.5.0",
     "typescript": "catalog:"
