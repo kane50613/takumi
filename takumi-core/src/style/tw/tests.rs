@@ -1831,6 +1831,23 @@ fn test_gradient_utility_order_does_not_matter() {
   assert_eq!(forward, compute("from-red-500 to-blue-500 bg-linear-to-r"));
 }
 
+/// Each stop sorts as the `--tw-sort` property it names, so `via-*` follows `from-*` and its
+/// `--tw-gradient-stops` wins, whatever the class order.
+#[test]
+fn gradient_stops_sort_as_their_tw_sort() {
+  let values = TailwindValues::from_str("to-green-500 via-blue-500 from-red-500").unwrap();
+  let order = cascade_order(values.rules(None).iter().map(Arc::as_ref))
+    .into_iter()
+    .map(|rule| rule.id)
+    .collect::<Vec<_>>();
+  let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
+
+  assert_eq!(
+    order,
+    vec![id("from-red-500"), id("via-blue-500"), id("to-green-500")]
+  );
+}
+
 /// Stops alone declare no `background-image`, as Tailwind compiles them.
 #[test]
 fn test_stops_without_a_gradient_paint_nothing() {

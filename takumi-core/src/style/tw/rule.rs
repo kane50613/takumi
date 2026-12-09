@@ -25,7 +25,7 @@ use crate::{
   viewport::Viewport,
 };
 
-/// Tailwind's sort key for a utility. Approximate: it ignores `--tw-sort`.
+/// Tailwind's sort key for a utility.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TwOrder {
   variants: VariantOrder,
@@ -37,18 +37,35 @@ pub(crate) struct TwOrder {
 }
 
 impl TwOrder {
-  fn new(name: &str, declarations: &StyleDeclarationBlock, variants: VariantOrder) -> Self {
+  /// The key of the utility `name` writing `declarations`, its properties read as Tailwind's
+  /// [`getPropertySort`](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/compile.ts)
+  /// reads them: a `--tw-sort` of `sort` naming a known property stands for every declaration.
+  fn new<'d>(
+    name: &str,
+    declarations: impl ExactSizeIterator<Item = &'d StyleDeclaration>,
+    sort: Option<&str>,
+    variants: VariantOrder,
+  ) -> Self {
     let mut properties = SmallVec::<[u16; 4]>::new();
-    let mut longhands = PropertyMask::default();
+    let count = declarations.len() + usize::from(sort.is_some());
 
-    for declaration in declarations.iter() {
-      match declaration {
-        StyleDeclaration::CustomProperty(name, _) => properties.extend(property_index(name)),
-        _ => longhands.union(&declaration.affected_longhands()),
+    if let Some(index) = sort.and_then(property_index) {
+      properties.push(index);
+    } else {
+      let mut longhands = PropertyMask::default();
+
+      for declaration in declarations {
+        match declaration {
+          StyleDeclaration::CustomProperty(property, _) => {
+            properties.extend(property_index(property));
+          }
+          _ => longhands.union(&declaration.affected_longhands()),
+        }
       }
+
+      properties.extend(property_indices(longhands));
     }
 
-    properties.extend(property_indices(longhands));
     sort_by_key(&mut properties, |&property| property);
     properties.dedup();
     properties.push(u16::MAX);
@@ -56,7 +73,7 @@ impl TwOrder {
     Self {
       variants,
       properties,
-      count: Reverse(declarations.iter().count()),
+      count: Reverse(count),
       name: NaturalName(name.into()),
     }
   }
@@ -166,15 +183,29 @@ impl TwRule {
       )));
     }
 
+    let variant_declarations = builder.declarations.len();
+
     utility::emit(token, &mut builder)?;
 
-    Self::new(source, builder.finish(), important, variants)
+    let sort = builder.sort;
+
+    Self::new(
+      source,
+      builder.finish(),
+      variant_declarations,
+      sort,
+      important,
+      variants,
+    )
   }
 
-  /// The rule `token` compiles to, or `None` when its variants form no selector.
+  /// The rule `token` compiles to, its utility's declarations following the first
+  /// `variant_declarations` and sorting as `sort`, or `None` when its variants form no selector.
   fn new(
     token: &str,
     declarations: StyleDeclarationBlock,
+    variant_declarations: usize,
+    sort: Option<&str>,
     important: bool,
     variants: Variants,
   ) -> Option<Self> {
@@ -186,7 +217,12 @@ impl TwRule {
       + u32::from(variants.pseudo_element.is_some());
 
     Some(Self {
-      order: TwOrder::new(token, &declarations, variants.order()),
+      order: TwOrder::new(
+        token,
+        declarations.iter().skip(variant_declarations),
+        sort,
+        variants.order(),
+      ),
       declarations,
       important,
       breakpoint: variants.breakpoint,
