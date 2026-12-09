@@ -24,7 +24,7 @@
     "svelte": "^5.59.2",
     "svelte-check": "^4.7.9",
     "tailwindcss": "catalog:",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.0",
     "vite": "catalog:"
   }
 }
