@@ -100,15 +100,18 @@ test("hands loadFallbackFonts an emoji whose image fails to fetch", async () => 
   expect(loadFallbackFonts.mock.calls).toEqual([[["😀"]]]);
 });
 
-test("renders past a glyph image of its own that fails to fetch", async () => {
+test("falls back to the fonts past a glyph image of its own that fails to fetch", async () => {
   const fetch = mock(async (_url: string | URL | Request) => new Response(null, { status: 404 }));
+  const loadFallbackFonts = mock((_characters: string[]) => undefined);
 
-  await render(<div style={{ fontSize: 20 }}>A</div>, {
+  await render(<div style={{ fontSize: 20 }}>中</div>, {
     ...raw,
     emoji: "from-font",
     images: { fetch },
-    glyphImages: { A: "https://images.test/a.png" },
+    glyphImages: { 中: "https://images.test/zhong.png" },
+    loadFallbackFonts,
   });
 
-  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://images.test/a.png"]);
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://images.test/zhong.png"]);
+  expect(loadFallbackFonts.mock.calls).toEqual([[["中"]]]);
 });

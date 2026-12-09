@@ -181,10 +181,7 @@ export function needsArgs<TLayout>(
   },
   ListedFont[] | undefined,
 ] {
-  return [
-    { ...layout, ...withGlyphImages(layout, glyphImages), images, fontFamilies, fontScope },
-    fonts,
-  ];
+  return [{ ...layout, ...withGlyphImages(glyphImages), images, fontFamilies, fontScope }, fonts];
 }
 
 /** Whether `value` maps strings to strings, as `glyphImages` does. */
@@ -206,12 +203,19 @@ function ownGlyphImages(layout: unknown): Record<string, string> | undefined {
   return isStringRecord(own) ? own : undefined;
 }
 
-/** `layout`'s own `glyphImages` with `loaded` for the clusters it leaves out, or nothing to change. */
-function withGlyphImages(
-  layout: unknown,
-  loaded: Record<string, string> | undefined,
-): { glyphImages?: Record<string, string> } {
-  return loaded ? { glyphImages: { ...ownGlyphImages(layout), ...loaded } } : {};
+/** `glyphImages` in place of the layout's own when a read changed them, or nothing to change. */
+function withGlyphImages(glyphImages: Record<string, string> | undefined): {
+  glyphImages?: Record<string, string>;
+} {
+  return glyphImages ? { glyphImages } : {};
+}
+
+/** `glyphImages` without the clusters whose image is one of `failed`. */
+function withoutFailed(
+  glyphImages: Record<string, string>,
+  failed: string[],
+): Record<string, string> {
+  return Object.fromEntries(Object.entries(glyphImages).filter(([, src]) => !failed.includes(src)));
 }
 
 type PreparedState<TSource, TLayout> = {
@@ -429,8 +433,18 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
     return settled.images;
   };
-  const loaded = fetchMissing ? await loadImages((await read()).images) : provided;
+  const requested = fetchMissing ? (await read()).images : [];
+  const loaded = fetchMissing ? await loadImages(requested) : provided;
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
+  const own = ownGlyphImages(layout);
+  // A cluster of the layout's own whose image failed to fetch falls back to the fonts.
+  const ownFailed = Object.values(own ?? {}).filter(
+    (src) => requested.includes(src) && !loaded.some((image) => image.src === src),
+  );
+
+  if (own && ownFailed.length > 0) {
+    request.glyphImages = withoutFailed(own, ownFailed);
+  }
   // The images go into the read, so text and `@font-face` files inside a downloaded SVG count.
   const readWithImages = () =>
     entries.length > 0 || request.glyphImages ? needs({ ...request, images: entries }) : read();
@@ -454,7 +468,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
     const sources = new Set(Object.values(glyphImages));
 
-    request.glyphImages = glyphImages;
+    request.glyphImages = { ...(request.glyphImages ?? own), ...glyphImages };
 
     const mapped = await read();
     const fresh = mapped.images.filter(
@@ -476,9 +490,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       return mapped;
     }
 
-    request.glyphImages = Object.fromEntries(
-      Object.entries(glyphImages).filter(([, src]) => !failed.includes(src)),
-    );
+    request.glyphImages = withoutFailed(request.glyphImages, failed);
 
     return read();
   };
@@ -737,7 +749,7 @@ export function renderPrepared<
           {
             ...encoding,
             ...state.layout,
-            ...withGlyphImages(state.layout, state.glyphImages),
+            ...withGlyphImages(state.glyphImages),
             images,
             fontFamilies,
             fontScope: fontScope(listed, [...state.failedFontFiles, ...failed]),
