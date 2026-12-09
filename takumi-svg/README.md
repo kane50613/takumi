@@ -6,8 +6,9 @@ Vector SVG output for takumi.
 
 [`render`] turns a node tree into SVG elements such as `<rect>`, `<path>`, `<linearGradient>`,
 `<radialGradient>`, `<filter>`, `<clipPath>`, `<mask>`, glyph outline `<path>`s, and
-embedded `<image>`s. It does not wrap a rasterized bitmap in a `data:` URL. [`quick_xml`]
-builds the document, so every attribute and value is escaped.
+embedded `<image>`s. It does not wrap a rasterized bitmap in a `data:` URL. The document is
+written straight into one string, and every value the renderer does not generate itself, such
+as an image `href`, is XML-escaped.
 
 In the `takumi` crate, enable the `svg-backend` feature and call `takumi::render_svg`.
 
