@@ -1192,7 +1192,7 @@ fn text_align(context: &RenderContext) -> &'static str {
     .resolve(context.style.inherited_data.direction)
   {
     TextAlign::Right => "right",
-    TextAlign::Center => "center",
+    TextAlign::Center | TextAlign::InternalCenter => "center",
     TextAlign::Justify => "justify",
     TextAlign::Left | TextAlign::Start | TextAlign::End => "left",
   }
