@@ -305,7 +305,10 @@ pub(crate) fn draw_bitmap_glyph(
     return;
   };
   let transform = transform * bitmap.image_transform();
-  let level = mipmap_level(source, transform);
+  // Pixelated sampling reads the original pixels, as an image's does.
+  let level = (algorithm != ImageScalingAlgorithm::Pixelated)
+    .then(|| mipmap_level(source, transform))
+    .flatten();
   let (pixels, logical_to_source) = level
     .as_ref()
     .map_or((source, Affine::IDENTITY), |(level, image_to_level)| {

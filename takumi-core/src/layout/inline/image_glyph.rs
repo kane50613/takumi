@@ -109,8 +109,8 @@ impl ImageGlyph {
   }
 }
 
-/// The shape of `item` when it is an image glyph whose image resolves: spaces as wide as the image
-/// at `font`'s size, standing in for the glyphs of `start..end` of `text`.
+/// The shape of `item` when it is an image glyph whose image resolves: one space as wide as the
+/// image at `font`'s size, standing in for the cluster `start..end` of `text`.
 pub(crate) fn shape(
   item: &InlineItem<'_>,
   text: &str,
@@ -127,7 +127,7 @@ pub(crate) fn shape(
     .context()
     .glyph_image(&text[start..end])?;
 
-  Some(ShapeResult::create_for_spaces(
+  Some(ShapeResult::create_for_cluster(
     font,
     item.direction(),
     start as u32,

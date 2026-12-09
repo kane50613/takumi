@@ -132,4 +132,13 @@ fn letter_spacing_follows_each_image_glyph() {
   .unwrap();
 
   assert_eq!(measured.children[0].width, 50.0);
+
+  // A ZWJ sequence is one typographic character, which letter spacing follows once.
+  let measured = measure(options(
+    r#"<div style="display: flex"><span style="font-size: 20px; line-height: 1; letter-spacing: 5px">😀👨‍👩‍👧</span></div>"#,
+    &CONTEXT,
+  ))
+  .unwrap();
+
+  assert_eq!(measured.children[0].width, 70.0);
 }

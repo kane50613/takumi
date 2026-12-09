@@ -851,7 +851,11 @@ impl ContentBuilder {
       return;
     };
 
-    if fill_render_mode == TextRenderingMode::Fill || pdf_font.force_fill() {
+    if fill_render_mode == TextRenderingMode::Invisible {
+      self
+        .content
+        .set_text_rendering_mode(TextRenderingMode::Invisible);
+    } else if fill_render_mode == TextRenderingMode::Fill || pdf_font.force_fill() {
       self
         .content
         .set_text_rendering_mode(TextRenderingMode::Fill);
