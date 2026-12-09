@@ -16,10 +16,12 @@ import {
   toNativeSource,
   splitExtras,
   type SourceExtras,
+  WasmModule,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
 import initWasm, {
   type InitInput,
+  type InitOutput,
   initSync as initWasmSync,
   Painter as PainterInternal,
   type RegisteredFamily,
@@ -125,25 +127,28 @@ async function resolveNode(
   return { node: toNativeSource(node), css };
 }
 
-/** Loads the wasm module for `takumi-paint/no-init`. The other entries load it on import. */
-export default async function init(source: {
+const wasm = new WasmModule(initWasm, initWasmSync);
+
+/** Loads the wasm module for `takumi-paint/no-init`. The other entries load it automatically. */
+export default function init(source: {
   module_or_path: InitInput | Promise<InitInput>;
-}): Promise<void> {
-  await initWasm(source);
+}): Promise<InitOutput> {
+  return wasm.init(source);
 }
 
 /** Loads the wasm module from its bytes or a compiled `WebAssembly.Module`. */
-export function initSync(source: { module: SyncInitInput }): void {
-  initWasmSync(source);
+export function initSync(source: { module: SyncInitInput }): InitOutput {
+  return wasm.initSync(source);
 }
 
 export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
   constructor(options?: RendererOptions) {
-    super(new PainterInternal(options));
+    super(wasm, () => new PainterInternal(options));
   }
 
   /** Reads what a node tree, JSX, or HTML needs under `options`, then loads its font subsets and fetches its images. */
   async prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+    const { inner, fonts } = await this.ready();
     const {
       extras,
       layout: { css, ...rest },
@@ -151,8 +156,8 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
     const main = await resolveNode(node);
     const layout = { ...rest, css: sheetsOf(css, main.css) };
 
-    return prepareSource(this.fonts, main.node, layout, extras, (request) =>
-      this.inner.needs(main.node, ...needsArgs(layout, request)),
+    return prepareSource(fonts, main.node, layout, extras, (request) =>
+      inner.needs(main.node, ...needsArgs(layout, request)),
     );
   }
 
@@ -160,15 +165,17 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
   paint(document: PreparedSource): Promise<PaintTree>;
   paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
   async paint(node: PreparedSource | NodeInput, options: PaintOptions = {}): Promise<PaintTree> {
+    const { inner, fonts } = await this.ready();
     const prepared = node instanceof Prepared ? node : await this.read(node, options);
-    const painted = await renderPrepared(this.fonts, prepared, {}, (native, opts) =>
-      this.inner.paint(native, opts),
+    const painted = await renderPrepared(fonts, prepared, {}, (native, opts) =>
+      inner.paint(native, opts),
     );
 
     return new PaintTreeView(painted.tree(), painted);
   }
 
   private async read(node: NodeInput, options: PaintOptions): Promise<PreparedSource> {
+    const { inner, fonts } = await this.ready();
     const {
       extras,
       layout: { css, ...rest },
@@ -176,8 +183,8 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
     const main = await resolveNode(node);
     const layout = { ...rest, css: sheetsOf(css, main.css) };
 
-    return readSource(this.fonts, main.node, layout, extras, (request) =>
-      this.inner.needs(main.node, ...needsArgs(layout, request)),
+    return readSource(fonts, main.node, layout, extras, (request) =>
+      inner.needs(main.node, ...needsArgs(layout, request)),
     );
   }
 }

@@ -80,11 +80,18 @@ describe("#backend resolution by import condition", () => {
     expect(code).toContain("@takumi-rs/core");
   });
 
-  test("unwasm wins over node → WASM, never native core", () => {
-    // Nitro sets both `unwasm` and `node` on its Node preset, so `unwasm` must
-    // come first in the `#backend` map: its bundler can load a WASM binary, and
-    // the native addon can't be counted on (WebContainer can't load one at all).
+  test("node wins over unwasm → native core (WebContainer falls back at runtime)", () => {
+    // Nitro sets both `unwasm` and `node` on its Node/Bun presets. Selecting the
+    // native backend avoids inlining a >3MB base64 WASM blob into server chunks,
+    // while `backend/node.ts` still falls back to WASM under WebContainer.
     const code = bundle({ target: "node", conditions: ["unwasm"] });
+
+    expect(code).toContain("@takumi-rs/core");
+    expect(code).not.toContain("@takumi-rs/wasm/auto");
+  });
+
+  test("edge-light + unwasm → WASM, never native core", () => {
+    const code = bundle({ target: "node", conditions: ["edge-light", "unwasm"] });
 
     expect(code).toContain("@takumi-rs/wasm/auto");
     expect(code).not.toContain("@takumi-rs/core");

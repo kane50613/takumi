@@ -53,7 +53,7 @@ async function resolveWasm() {
   return fetch(new URL(url, import.meta.url)).then((response) => response.arrayBuffer());
 }
 
-wasm.initSync({ module: await resolveWasm() });
+wasm.default({ module_or_path: resolveWasm() });
 
 export * from "../dist/export.mjs";
 export default wasm.default;
