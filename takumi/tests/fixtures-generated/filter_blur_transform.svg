@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300" viewBox="0 0 600 300">
+  <g transform="matrix(.5 0 0 .5 90 80)">
+    <filter id="ft0" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="16" result="f0"/>
+    </filter>
+    <g filter="url(#ft0)">
+      <rect x="0" y="0" width="200" height="160" fill="#000" fill-opacity="0"/>
+      <rect x="0" y="0" width="200" height="160" fill="#2563eb"/>
+    </g>
+  </g>
+  <g transform="matrix(3 0 0 1 300 40)">
+    <filter id="ft1" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="f0"/>
+    </filter>
+    <g filter="url(#ft1)">
+      <rect x="0" y="0" width="90" height="100" fill="#000" fill-opacity="0"/>
+      <rect x="0" y="0" width="90" height="100" fill="#dc2626"/>
+    </g>
+  </g>
+  <g transform="matrix(.5 0 0 .5 120 185)">
+    <filter id="ft2" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="12" result="dsb"/>
+      <feOffset in="dsb" dx="24" dy="24" result="dso"/>
+      <feFlood flood-color="#000" flood-opacity="1" result="dsc"/>
+      <feComposite in="dsc" in2="dso" operator="in" result="dss"/>
+      <feMerge result="f0">
+        <feMergeNode in="dss"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <g filter="url(#ft2)">
+      <rect x="0" y="0" width="240" height="100" fill="#000" fill-opacity="0"/>
+      <rect x="0" y="0" width="240" height="100" fill="#16a34a"/>
+    </g>
+  </g>
+</svg>

@@ -78,11 +78,13 @@ fn mask_bounds(mask: &[u8], width: u32, height: u32) -> Option<Placement> {
   find_nonzero_bounds(mask, width, height, |alpha| *alpha)
 }
 
-fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext) -> i32 {
+fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext, transform: Affine) -> i32 {
+  let (scale_x, scale_y) = transform.scale_components();
+
   filters
     .iter()
     .filter(|filter| !filter.is_drop_shadow())
-    .map(|filter| filter.reach(sizing).ceil() as i32)
+    .map(|filter| (filter.reach(sizing) * scale_x.max(scale_y)).ceil() as i32)
     .max()
     .unwrap_or(0)
 }
@@ -173,10 +175,13 @@ fn mask_backdrop_row(output_row: &mut [u8], backdrop_row: &[u8], mask_row: &[u8]
 }
 
 /// Runs `filters` over `pixmap` in order, each color function the color filter Blink's
-/// `FilterEffectBuilder` builds it as, a run of them stored once.
+/// `FilterEffectBuilder` builds it as, a run of them stored once. A blur's deviations and a
+/// shadow's offset map through `transform`, from local to device px, as cc applies a filter in
+/// the layer's own space.
 pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
   pixmap: &mut PixmapMut<'_>,
   sizing: &SizingContext,
+  transform: Affine,
   current_color: AbsoluteColor,
   filters: F,
 ) -> Result<()> {
@@ -202,11 +207,16 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
         let width = pixmap.width();
         let height = pixmap.height();
 
+        let radius = blur.to_px(sizing, 1.0);
+
         apply_blur_rgba_bytes(
           pixmap.data_mut(),
           width,
           height,
-          blur.to_px(sizing, 1.0),
+          transform.map_deviation(Point {
+            x: radius,
+            y: radius,
+          }),
           BlurType::Filter,
         )?;
       }
@@ -217,7 +227,7 @@ pub(crate) fn apply_filters_to_pixmap<'f, F: Iterator<Item = &'f Filter>>(
         };
         let shadow = SizedShadow::from_text_shadow(drop_shadow, sizing, current_color, size);
 
-        apply_drop_shadow_filter(pixmap, &shadow)?;
+        apply_drop_shadow_filter(pixmap, &shadow, transform)?;
       }
       #[cfg(feature = "svg")]
       Filter::Reference(reference) => {
@@ -301,7 +311,7 @@ impl Backdrop {
 
     let region_row_bytes = region.width as usize * 4;
     // Padding past the canvas only mirrors the same pixels again, as reading past it used to stop.
-    let padding = backdrop_filter_padding(filters, &context.sizing)
+    let padding = backdrop_filter_padding(filters, &context.sizing, context.transform)
       .clamp(0, canvas_size.width.max(canvas_size.height) as i32) as u32;
     let Some(mut padded) = MirroredRegion::of(&canvas.read_region(region), region, padding) else {
       return Ok(None);
@@ -315,6 +325,7 @@ impl Backdrop {
     apply_filters_to_pixmap(
       &mut backdrop_pixmap,
       &context.sizing,
+      context.transform,
       context.current_color,
       filters.iter().filter(|filter| !filter.is_drop_shadow()),
     )?;
@@ -390,18 +401,27 @@ impl Backdrop {
   }
 }
 
-/// Applies `drop-shadow()`, its blur a standard deviation and its offset snapped as Chrome does.
-fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) -> Result<()> {
+/// Applies `drop-shadow()`, its blur a standard deviation and its offset snapped as Chrome does,
+/// both mapped through `transform`.
+fn apply_drop_shadow_filter(
+  pixmap: &mut PixmapMut<'_>,
+  shadow: &SizedShadow,
+  transform: Affine,
+) -> Result<()> {
   let canvas_width = pixmap.width();
   let canvas_height = pixmap.height();
   if canvas_width == 0 || canvas_height == 0 {
     return Ok(());
   }
 
-  let padding = BlurType::Filter.extent(shadow.blur_radius).ceil() as u32;
-
-  let offset_x = shadow.offset_x.floor() as i32;
-  let offset_y = shadow.offset_y.floor() as i32;
+  let radius = transform.map_deviation(Point {
+    x: shadow.blur_radius,
+    y: shadow.blur_radius,
+  });
+  let padding = BlurType::Filter.extent(radius.x.max(radius.y)).ceil() as u32;
+  let (offset_x, offset_y) = transform.transform_vector(shadow.offset_x, shadow.offset_y);
+  let offset_x = offset_x.floor() as i32;
+  let offset_y = offset_y.floor() as i32;
 
   let [sr, sg, sb, sa] = shadow.color.0;
   let shadow_rgb = [sr, sg, sb];
@@ -441,7 +461,7 @@ fn apply_drop_shadow_filter(pixmap: &mut PixmapMut<'_>, shadow: &SizedShadow) ->
     &mut shadow_alpha,
     shadow_width,
     shadow_height,
-    shadow.blur_radius,
+    radius,
     BlurType::Filter,
   )?;
 
@@ -487,7 +507,7 @@ mod tests {
     Fonts, RenderOptions,
     layout::node::Node,
     render,
-    style::{Angle, Color, PercentageNumber},
+    style::{Angle, Color, Length, PercentageNumber},
     viewport::Viewport,
   };
 
@@ -566,8 +586,54 @@ mod tests {
       .build();
     let mut pixmap = PixmapMut::from_bytes(&mut pixel, Size::new(1, 1)).unwrap();
 
-    apply_filters_to_pixmap(&mut pixmap, &sizing, AbsoluteColor::BLACK, filters.iter()).unwrap();
+    apply_filters_to_pixmap(
+      &mut pixmap,
+      &sizing,
+      Affine::IDENTITY,
+      AbsoluteColor::BLACK,
+      filters.iter(),
+    )
+    .unwrap();
     pixel
+  }
+
+  /// A square of red, `blur` run over it under `transform`.
+  fn blurred(blur: f32, transform: Affine) -> Vec<u8> {
+    let sizing = SizingContext::builder()
+      .viewport(Viewport::new((64, 64)))
+      .build();
+    let mut pixels = vec![0u8; 64 * 64 * 4];
+
+    for y in 24..40 {
+      for x in 24..40 {
+        pixels[(y * 64 + x) * 4..][..4].copy_from_slice(&[255, 0, 0, 255]);
+      }
+    }
+
+    let mut pixmap = PixmapMut::from_bytes(&mut pixels, Size::new(64, 64)).unwrap();
+
+    apply_filters_to_pixmap(
+      &mut pixmap,
+      &sizing,
+      transform,
+      AbsoluteColor::BLACK,
+      [Filter::Blur(Length::Px(blur))].iter(),
+    )
+    .unwrap();
+    pixels
+  }
+
+  /// A blur's radius is local px, so a transform scales it on each axis as it scales the element.
+  #[test]
+  fn a_transform_scales_a_blur_along_each_axis() {
+    assert_eq!(
+      blurred(16.0, Affine::scale(0.5, 0.5)),
+      blurred(8.0, Affine::IDENTITY)
+    );
+    assert_ne!(
+      blurred(4.0, Affine::scale(3.0, 1.0)),
+      blurred(4.0, Affine::IDENTITY)
+    );
   }
 
   #[test]
@@ -626,6 +692,6 @@ mod tests {
       color: Color::black(),
     };
 
-    apply_drop_shadow_filter(&mut pixmap, &shadow)
+    apply_drop_shadow_filter(&mut pixmap, &shadow, Affine::IDENTITY)
   }
 }

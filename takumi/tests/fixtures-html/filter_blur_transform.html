@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>filter_blur_transform</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 600px; height: 300px; margin: 0; background: white">
+    <div
+      style="
+        position: absolute;
+        left: 40px;
+        top: 40px;
+        width: 200px;
+        height: 160px;
+        background: #2563eb;
+        filter: blur(16px);
+        transform: scale(0.5);
+      "
+    ></div>
+    <div
+      style="
+        position: absolute;
+        left: 300px;
+        top: 40px;
+        width: 90px;
+        height: 100px;
+        background: #dc2626;
+        filter: blur(8px);
+        transform: scaleX(3);
+        transform-origin: left;
+      "
+    ></div>
+    <div
+      style="
+        position: absolute;
+        left: 60px;
+        top: 160px;
+        width: 240px;
+        height: 100px;
+        background: #16a34a;
+        filter: drop-shadow(24px 24px 12px #000);
+        transform: scale(0.5);
+      "
+    ></div>
+  </body>
+</html>

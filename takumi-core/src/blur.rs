@@ -58,12 +58,13 @@ const MAX_IMAGE_FILTER_SIGMA: f32 = 532.0;
 /// Blurs an alpha mask in place, as [`blur_rgba`] does.
 #[inline]
 pub fn blur_alpha(alpha: &mut [u8], width: usize, height: usize, sigma: f32) {
-  blur_in_place(
-    alpha.as_chunks_mut::<1>().0,
-    width,
-    height,
-    Point { x: sigma, y: sigma },
-  );
+  blur_alpha_axes(alpha, width, height, Point { x: sigma, y: sigma });
+}
+
+/// Blurs an alpha mask in place with a sigma for each axis.
+#[inline]
+pub fn blur_alpha_axes(alpha: &mut [u8], width: usize, height: usize, sigma: Point<f32>) {
+  blur_in_place(alpha.as_chunks_mut::<1>().0, width, height, sigma);
 }
 
 /// The pixels of `region` that [`blur_alpha`] leaves of `mask` at `mask_at`, blurring nothing else.
