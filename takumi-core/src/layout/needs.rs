@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeSet, iter::from_fn, rc::Rc, sync::Arc};
 
+use icu_segmenter::GraphemeClusterSegmenter;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -45,6 +46,8 @@ pub struct RenderNeeds {
   pub loaded_font_files: BTreeSet<String>,
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
+  /// The grapheme clusters holding a missing character, each once in document order.
+  pub missing_clusters: Vec<String>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
   pub unresolved_families: Vec<String>,
   /// The declarations and at-rules the style parser dropped from the stylesheet and the boxes' styles, each once.
@@ -62,6 +65,12 @@ impl Extend<RenderNeeds> for RenderNeeds {
       for character in read.missing_characters {
         if !self.missing_characters.contains(&character) {
           self.missing_characters.push(character);
+        }
+      }
+
+      for cluster in read.missing_clusters {
+        if !self.missing_clusters.contains(&cluster) {
+          self.missing_clusters.push(cluster);
         }
       }
 
@@ -108,6 +117,8 @@ struct NeedsCollector {
   loaded_font_files: FxHashMap<u64, Vec<Arc<str>>>,
   /// The characters `needs.missing_characters` holds.
   missing: FxHashSet<char>,
+  /// The clusters `needs.missing_clusters` holds.
+  missing_clusters: FxHashSet<String>,
   /// The families `needs.unresolved_families` holds, folded as family matching folds them.
   unresolved: FxHashSet<String>,
 }
@@ -389,6 +400,32 @@ impl NeedsCollector {
       }
 
       start = end;
+    }
+
+    self.add_missing_clusters(text);
+  }
+
+  /// Adds each grapheme cluster of `text` that holds a missing character.
+  fn add_missing_clusters(&mut self, text: &str) {
+    if !text
+      .chars()
+      .any(|character| self.missing.contains(&character))
+    {
+      return;
+    }
+
+    let boundaries: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
+
+    for pair in boundaries.windows(2) {
+      let cluster = &text[pair[0]..pair[1]];
+
+      if cluster
+        .chars()
+        .any(|character| self.missing.contains(&character))
+        && self.missing_clusters.insert(cluster.to_owned())
+      {
+        self.needs.missing_clusters.push(cluster.to_owned());
+      }
     }
   }
 }
@@ -674,6 +711,20 @@ mod tests {
     );
 
     assert_eq!(faces, [1]);
+  }
+
+  #[test]
+  fn reports_each_cluster_holding_a_missing_character_once() {
+    let needs = render_tree(
+      [
+        Node::container([Node::text("a 👨\u{200D}👩\u{200D}👧 中")]).with_class_name("block"),
+        Node::container([Node::text("中b")]).with_class_name("block"),
+      ],
+      ".block { display: block }",
+    )
+    .needs();
+
+    assert_eq!(needs.missing_clusters, ["👨\u{200D}👩\u{200D}👧", "中"]);
   }
 
   #[test]
