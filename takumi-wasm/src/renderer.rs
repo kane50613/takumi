@@ -2,9 +2,10 @@
 
 use std::{collections::HashMap, mem::take, sync::Arc};
 
+use js_sys::Uint8Array;
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
-  FontStore, NeedsOutput, Scenes, append_css, css_or_stylesheets,
+  FontStore, NeedsOutput, Scenes, append_css, css_or_stylesheets, image_glyphs,
   input::{decode_images, retain_svg},
   options::Draw,
   registrations::Retention,
@@ -102,6 +103,21 @@ impl Renderer {
     self
       .fonts
       .register_value(font, key.as_deref(), Retention::Pinned, None)
+  }
+
+  /// The font drawing `images[i]` as the glyph of the grapheme cluster `clusters[i]`, each image in
+  /// any format an image element takes, or `undefined` when none draws.
+  #[wasm_bindgen(js_name = imageGlyphFont)]
+  pub fn image_glyph_font(
+    &self,
+    clusters: Vec<String>,
+    images: Vec<Uint8Array>,
+  ) -> Option<Vec<u8>> {
+    image_glyphs::image_glyph_font(
+      clusters
+        .into_iter()
+        .zip(images.iter().map(Uint8Array::to_vec)),
+    )
   }
 
   /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and

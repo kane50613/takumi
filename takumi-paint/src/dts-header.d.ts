@@ -427,6 +427,8 @@ export type RenderNeeds = {
   fonts: number[];
   /** The characters no font in their fallback chain draws, each once in document order. */
   missingCharacters: string[];
+  /** The grapheme clusters holding a character no font draws, each once in document order. */
+  missingClusters: string[];
   /** The families `font-family` or `fontFamilies` names that no font provides, each once. */
   unresolvedFamilies: string[];
   /** The declarations and at-rules the style parser dropped, each once. */

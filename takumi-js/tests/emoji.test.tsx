@@ -49,3 +49,20 @@ test("renders without an emoji whose image fails to fetch", async () => {
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([twemoji]);
   expect(center(image)).toEqual([0, 0, 0, 0]);
 });
+
+test("draws an emoji from the image an emoji function returns", async () => {
+  const emoji = mock(async (_cluster: string) => red);
+  const image = await render(<div style={{ fontSize: 20 }}>😀</div>, { ...raw, emoji });
+
+  expect(emoji.mock.calls.map(([cluster]) => cluster)).toEqual(["😀"]);
+  expect(center(image)).toEqual([255, 0, 0, 255]);
+});
+
+test("renders without an emoji whose function throws", async () => {
+  const emoji = mock(async (_cluster: string): Promise<string> => {
+    throw new Error("no image");
+  });
+  const image = await render(<div style={{ fontSize: 20 }}>😀</div>, { ...raw, emoji });
+
+  expect(center(image)).toEqual([0, 0, 0, 0]);
+});

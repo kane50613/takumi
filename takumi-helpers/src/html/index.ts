@@ -8,6 +8,7 @@ export interface FromHtmlResult extends FromJsxResult {}
 const isWhitespaceOnlyText = (node: Node | undefined): boolean =>
   node !== undefined && "text" in node && typeof node.text === "string" && node.text.trim() === "";
 
+// TODO(v3): remove, now that renderers parse HTML strings in Rust.
 /**
  * @deprecated Pass the markup to a renderer, which parses it in Rust. Will be removed in v3.
  */

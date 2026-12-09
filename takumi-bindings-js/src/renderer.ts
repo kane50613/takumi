@@ -88,6 +88,9 @@ type FontPolicy = {
  * A font to register. Either a URL string (fetched on demand, with name/weight/style read from the
  * file), raw bytes, or a descriptor with a lazy `data()` loader.
  */
+/** Images that stand in for grapheme clusters, each its bytes in any format an image element takes or SVG markup. */
+export type ImageGlyphs = Record<string, Uint8Array | string>;
+
 export type FontLoader =
   | string
   | ByteBuf
@@ -328,6 +331,8 @@ export type FontBackend<TFamily extends RegisteredFamilyLike> = {
   releaseFonts(lease: number): void;
   /** Forgets the fonts registered under `keys` that no render leases, returning those keys and the ones nothing is under. */
   dropFonts(keys: string[]): string[];
+  /** The font drawing `images[i]` as the glyph of the grapheme cluster `clusters[i]`, or nothing when no image draws. */
+  imageGlyphFont(clusters: string[], images: Uint8Array[]): Uint8Array | null | undefined;
 };
 
 /**
@@ -606,6 +611,22 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   /** The keys the backend keeps `fonts` under. */
   keys(fonts: FontLoader[]): string[] {
     return fonts.map((font) => this.key(font));
+  }
+
+  /**
+   * The font drawing each image of `glyphs` as its grapheme cluster's glyph, an image being its
+   * bytes in any format an image element takes or SVG markup, or nothing when no image draws.
+   */
+  imageGlyphFont(glyphs: ImageGlyphs): Uint8Array | undefined {
+    const entries = Object.entries(glyphs);
+    const encoder = new TextEncoder();
+
+    return (
+      this.backend.imageGlyphFont(
+        entries.map(([cluster]) => cluster),
+        entries.map(([, image]) => (typeof image === "string" ? encoder.encode(image) : image)),
+      ) ?? undefined
+    );
   }
 
   /** Removes from `failed` the keys of `fonts`, which load again. */

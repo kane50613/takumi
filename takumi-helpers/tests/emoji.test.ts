@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { extractEmojis } from "../src/emoji";
+import { emojiImages, extractEmojis } from "../src/emoji";
 import { container, image, text } from "../src/helpers";
 
 const emojiImage = (src: string) =>
@@ -212,5 +212,31 @@ describe("emoji", () => {
         }),
       );
     });
+  });
+});
+
+describe("emojiImages", () => {
+  const svg = new TextEncoder().encode("<svg/>");
+  const fetched: string[] = [];
+  const fetch = (async (url: string | URL | Request) => {
+    fetched.push(String(url));
+
+    return String(url).includes("1f600") ? new Response(svg) : new Response(null, { status: 404 });
+  }) as typeof globalThis.fetch;
+  const images = emojiImages("twemoji", fetch);
+
+  it("fetch an emoji cluster's image from its set", async () => {
+    expect(await images("😀")).toEqual(svg);
+    expect(fetched.at(-1)).toBe(
+      "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f600.svg",
+    );
+  });
+
+  it("leave out a cluster that is no emoji or that the set lacks", async () => {
+    const before = fetched.length;
+
+    expect(await images("中")).toBeUndefined();
+    expect(fetched.length).toBe(before);
+    expect(await images("🫨")).toBeUndefined();
   });
 });

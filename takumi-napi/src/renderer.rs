@@ -3,7 +3,7 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use takumi_bindings_common::{
-  FontStore,
+  FontStore, image_glyphs,
   input::{ListedFont, ListedFonts},
   registrations::Retention,
   renderer::{CacheStats, RendererOptions},
@@ -94,6 +94,8 @@ pub struct RenderNeeds {
   pub loaded_font_files: Vec<String>,
   /// The characters no font in their fallback chain draws, each once in document order.
   pub missing_characters: Vec<String>,
+  /// The grapheme clusters holding a character no font draws, each once in document order.
+  pub missing_clusters: Vec<String>,
   /// The families `font-family` or `fontFamilies` names that no font provides, each once.
   pub unresolved_families: Vec<String>,
   /// The declarations and at-rules the style parser dropped, each once.
@@ -145,6 +147,7 @@ impl RenderNeeds {
         .into_iter()
         .map(String::from)
         .collect(),
+      missing_clusters: needs.missing_clusters,
       unresolved_families: needs.unresolved_families,
       ignored_declarations: needs
         .ignored_declarations
@@ -232,6 +235,18 @@ impl Renderer {
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<LoadFontTask>> {
     self.load_font(env, font, key, Retention::Pinned, None, signal)
+  }
+
+  /// The font drawing `images[i]` as the glyph of the grapheme cluster `clusters[i]`, each image in
+  /// any format an image element takes, or `null` when none draws.
+  #[napi(js_name = "imageGlyphFont")]
+  pub fn image_glyph_font(&self, clusters: Vec<String>, images: Vec<Uint8Array>) -> Option<Buffer> {
+    image_glyphs::image_glyph_font(
+      clusters
+        .into_iter()
+        .zip(images.iter().map(|image| image.to_vec())),
+    )
+    .map(Buffer::from)
   }
 
   /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and

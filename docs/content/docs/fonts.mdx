@@ -380,6 +380,8 @@ const image = await render(<div>{title}</div>, {
 
 Return `undefined` or an empty list to render without more fonts. The fonts the function returns follow the rules of the `fonts` list, so `cache` and `optional` apply to them too. When you pass `fontFamilies`, their families join the end of it, so the render falls back to them.
 
+The function also receives the grapheme clusters that hold those characters, as `{ clusters }`. Return `{ fonts, glyphs }` instead of a list to draw some clusters from images: `glyphs` maps a cluster to its image's bytes or SVG markup, which draws as one glyph, one em tall. [Emoji](/docs/images#your-own-images) uses it to draw emoji from an image set.
+
 ## Choosing a font
 
 ### Fallback chain

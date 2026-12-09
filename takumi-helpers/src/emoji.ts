@@ -122,6 +122,11 @@ function splitTextToNodes(node: TextNode, emojiType: EmojiType): Node[] {
   return nodes;
 }
 
+// TODO(v3): remove, now that `emojiImages` draws emoji as glyphs of the text.
+/**
+ * @deprecated Pass `emojiImages(type)` as a renderer's `emoji` option, which draws each emoji as a
+ * glyph of its text. Will be removed in v3.
+ */
 export function extractEmojis(node: Node, emojiType: EmojiType): Node {
   if (node.type === "text") {
     const hasEmoji =
@@ -143,4 +148,28 @@ export function extractEmojis(node: Node, emojiType: EmojiType): Node {
   }
 
   return node;
+}
+
+/** The image drawn as an emoji cluster's glyph: its bytes, SVG markup, or nothing to leave it be. */
+export type EmojiImages = (
+  cluster: string,
+) => Uint8Array | string | undefined | Promise<Uint8Array | string | undefined>;
+
+/**
+ * The SVG `type`'s image set draws for each emoji cluster, fetched with `fetch`, and nothing for a
+ * cluster that is no emoji or that the set lacks.
+ */
+export function emojiImages(
+  type: EmojiType,
+  fetch: typeof globalThis.fetch = globalThis.fetch,
+): EmojiImages {
+  return async (cluster) => {
+    if (!isEmojiSegment(cluster)) {
+      return undefined;
+    }
+
+    const response = await fetch(getEmojiUrl(cluster, type));
+
+    return response.ok ? new Uint8Array(await response.arrayBuffer()) : undefined;
+  };
 }

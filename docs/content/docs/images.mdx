@@ -3,7 +3,7 @@ title: Image loading & emoji
 description: Load remote, pre-fetched, and raw-pixel images, render emoji, and tune fetch and decode limits in Takumi.
 ---
 
-Takumi fetches the remote images your markup references, accepts images you fetch or decode yourself, and turns emoji into images. Fetch limits, retries, and decode limits come after these, at the end of the page. [Caching](/docs/caching) covers how Takumi keeps downloaded and decoded images between renders.
+Takumi fetches the remote images your markup references, accepts images you fetch or decode yourself, and draws emoji from images. Fetch limits, retries, and decode limits come after these, at the end of the page. [Caching](/docs/caching) covers how Takumi keeps downloaded and decoded images between renders.
 
 ## External images
 
@@ -81,7 +81,7 @@ Set `premultiplied` when the bytes already have premultiplied alpha. Takumi then
 
 ## Emoji
 
-`takumi-js` turns emoji into images by default. It splits each emoji out of the text and fetches its SVG from a CDN, using Twemoji unless you pick another set.
+`takumi-js` draws emoji from images by default. It fetches each emoji's SVG from a CDN, using Twemoji unless you pick another set, and draws it as a glyph of the text, one em tall. The emoji then wraps, aligns, and takes `text-shadow` like any other character.
 
 ### Dynamic fetching
 
@@ -111,7 +111,43 @@ export function GET() {
 
 Emoji detection follows the Unicode presentation rules. A pictograph that defaults to text presentation, such as `‼` or `▶`, stays text and renders with your fonts. Add `U+FE0F` after it to force the emoji image. Add `U+FE0E` after an emoji to keep the text glyph.
 
-A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` does not split emoji out of the text. Call `extractEmojis` from `@takumi-rs/helpers/emoji` on the node tree before its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images.
+### Your own images
+
+Pass a function as `emoji` to draw emoji from your own images. It receives each grapheme cluster no font draws, such as `👨‍👩‍👧`, and returns the image's bytes, SVG markup, or `undefined` to leave the cluster to the fonts. A cluster whose function throws renders without its image.
+
+```tsx twoslash title="Draw emoji from your own images"
+import { render } from "takumi-js";
+
+declare function loadEmoji(cluster: string): Promise<string | undefined>;
+// ---cut---
+const image = await render(<div>Ship it 🚀</div>, {
+  width: 1200,
+  height: 630,
+  emoji: (cluster) => loadEmoji(cluster), // [!code highlight]
+});
+```
+
+The function can draw any cluster, not only emoji. Each image is redrawn as a 128 px square, and a render takes at most 1024 clusters of up to 16 code points.
+
+A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` draws no emoji images on its own. Return `glyphs` from its [`loadFallbackFonts`](/docs/fonts#load-fonts-for-missing-characters), for example from `emojiImages` in `@takumi-rs/helpers/emoji`:
+
+```ts twoslash title="Emoji on your own renderer"
+import { Renderer } from "@takumi-rs/core";
+import { emojiImages } from "@takumi-rs/helpers/emoji";
+
+const twemoji = emojiImages("twemoji");
+const renderer = new Renderer();
+// ---cut---
+const prepared = await renderer.prepare("<div>Hello 👋</div>", {
+  width: 1200,
+  height: 630,
+  loadFallbackFonts: async (_characters, { clusters }) => ({
+    glyphs: Object.fromEntries(
+      await Promise.all(clusters.map(async (cluster) => [cluster, await twemoji(cluster)])),
+    ),
+  }),
+});
+```
 
 ### COLR / bitmap fonts
 

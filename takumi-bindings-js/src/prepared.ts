@@ -10,6 +10,7 @@ import {
   type FontScope,
   fontScope,
   type HeldFontFiles,
+  type ImageGlyphs,
   type ImageLoader,
   type ImageSource,
   type OutputFormatOptions,
@@ -87,8 +88,27 @@ export function splitExtras<T extends SourceExtras>({
   };
 }
 
-/** Returns fonts for the characters no font of a render draws, which then load as part of its `fonts`. */
-export type FallbackFontsLoader = (characters: string[]) => Awaitable<FontLoader[] | undefined>;
+/** What a render's `loadFallbackFonts` hook reads besides the characters no font draws. */
+export type FallbackContext = {
+  /** The grapheme clusters holding those characters, each once in document order, which `glyphs` keys. */
+  clusters: string[];
+};
+
+/** Fonts for the characters no font draws, and images that stand in for whole clusters. */
+export type FallbackResources = {
+  fonts?: FontLoader[];
+  /** Images drawn as the glyphs of the clusters they key, each one em tall. */
+  glyphs?: ImageGlyphs;
+};
+
+/**
+ * Returns fonts for the characters no font of a render draws, or images for the clusters that hold
+ * them, which then load as part of its `fonts`.
+ */
+export type FallbackFontsLoader = (
+  characters: string[],
+  context: FallbackContext,
+) => Awaitable<FontLoader[] | FallbackResources | undefined>;
 
 /**
  * Public `prepare` options for a backend whose binding options are {@link TInternal}.
@@ -116,6 +136,7 @@ type SourceNeeds = {
   fontFiles?: string[];
   loadedFontFiles?: string[];
   missingCharacters?: string[];
+  missingClusters?: string[];
   unresolvedFamilies?: string[];
 };
 
@@ -482,7 +503,14 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
             : (reached ?? (await readWithImages()));
       const characters = coverage?.missingCharacters ?? [];
       const added =
-        characters.length > 0 ? ((await loadFallbackFonts?.([...characters])) ?? []) : [];
+        characters.length > 0
+          ? fallbackFonts(
+              registry,
+              await loadFallbackFonts?.([...characters], {
+                clusters: [...(coverage?.missingClusters ?? [])],
+              }),
+            )
+          : [];
 
       signal?.throwIfAborted();
 
@@ -642,4 +670,19 @@ export function renderPrepared<
       { files, implicitFamilies: state.implicitFamilies },
     )
     .finally(() => registry.dropUnkept(state.loadedFonts));
+}
+
+/** The fonts `resources` gives, with the font its glyphs make. */
+function fallbackFonts<TFamily extends RegisteredFamilyLike>(
+  registry: FontRegistry<TFamily>,
+  resources: FontLoader[] | FallbackResources | undefined,
+): FontLoader[] {
+  if (Array.isArray(resources)) {
+    return resources;
+  }
+
+  const fonts = resources?.fonts ?? [];
+  const glyphs = resources?.glyphs && registry.imageGlyphFont(resources.glyphs);
+
+  return glyphs ? [...fonts, glyphs] : fonts;
 }

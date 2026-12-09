@@ -59,6 +59,10 @@ export const fontBackend = (): {
 
       return dropped;
     }),
+    // Stands in for the native font builder with the clusters' bytes, so a test can read them back.
+    imageGlyphFont: mock((clusters: string[], _images: Uint8Array[]) =>
+      clusters.length > 0 ? new TextEncoder().encode(clusters.join("\n")) : undefined,
+    ),
   };
 
   return { held, files, leases, backend, fonts: new FontRegistry(backend) };

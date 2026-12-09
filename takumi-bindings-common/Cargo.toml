@@ -63,6 +63,17 @@ json = ["dep:serde_json"]
 # Options for the bindings that render images.
 raster = ["dep:takumi-raster", "dep:takumi-svg"]
 
+# The image glyph tests draw SVG and bitmap images, which the bindings' own builds enable.
+[dev-dependencies.takumi-raster]
+path = "../takumi-raster"
+default-features = false
+features = ["svg"]
+
+[dev-dependencies.takumi-core]
+path = "../takumi-core"
+default-features = false
+features = ["image-decoding"]
+
 [dev-dependencies.serde_json]
 workspace = true
 
