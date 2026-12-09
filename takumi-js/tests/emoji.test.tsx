@@ -42,12 +42,14 @@ test("draws the emoji in JSX as an image from the CDN", async () => {
   expect(center(image)).toEqual([255, 0, 0, 255]);
 });
 
-test("renders without an emoji whose image fails to fetch", async () => {
+// An emoji without its image goes back to the fonts, where no font draws it, so it renders as the
+// missing glyph a browser draws.
+test("renders an emoji whose image fails to fetch as the fonts draw it", async () => {
   const fetch = mock(async (_url: string | URL | Request) => new Response(null, { status: 404 }));
   const image = await render(<div style={{ fontSize: 20 }}>😀</div>, { ...raw, images: { fetch } });
 
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([twemoji]);
-  expect(center(image)).toEqual([0, 0, 0, 0]);
+  expect(center(image)).not.toEqual([255, 0, 0, 255]);
 });
 
 test("draws an emoji from the image an emoji function returns", async () => {
@@ -58,11 +60,12 @@ test("draws an emoji from the image an emoji function returns", async () => {
   expect(center(image)).toEqual([255, 0, 0, 255]);
 });
 
-test("renders without an emoji whose function throws", async () => {
+test("renders an emoji whose function throws as the fonts draw it", async () => {
   const emoji = mock(async (_cluster: string): Promise<string> => {
     throw new Error("no image");
   });
   const image = await render(<div style={{ fontSize: 20 }}>😀</div>, { ...raw, emoji });
 
-  expect(center(image)).toEqual([0, 0, 0, 0]);
+  expect(emoji).toHaveBeenCalledTimes(1);
+  expect(center(image)).not.toEqual([255, 0, 0, 255]);
 });

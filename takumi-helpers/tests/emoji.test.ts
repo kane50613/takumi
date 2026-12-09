@@ -218,11 +218,11 @@ describe("emoji", () => {
 describe("emojiImages", () => {
   const svg = new TextEncoder().encode("<svg/>");
   const fetched: string[] = [];
-  const fetch = (async (url: string | URL | Request) => {
-    fetched.push(String(url));
+  const fetch = async (url: string) => {
+    fetched.push(url);
 
-    return String(url).includes("1f600") ? new Response(svg) : new Response(null, { status: 404 });
-  }) as typeof globalThis.fetch;
+    return url.includes("1f600") ? new Response(svg) : new Response(null, { status: 404 });
+  };
   const images = emojiImages("twemoji", fetch);
 
   it("fetch an emoji cluster's image from its set", async () => {

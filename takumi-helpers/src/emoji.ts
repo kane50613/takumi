@@ -1,3 +1,4 @@
+import type { FetchLike } from "./fetch";
 import { container, image, text } from "./helpers";
 import type { Node, TextNode } from "./types";
 
@@ -159,10 +160,7 @@ export type EmojiImages = (
  * The SVG `type`'s image set draws for each emoji cluster, fetched with `fetch`, and nothing for a
  * cluster that is no emoji or that the set lacks.
  */
-export function emojiImages(
-  type: EmojiType,
-  fetch: typeof globalThis.fetch = globalThis.fetch,
-): EmojiImages {
+export function emojiImages(type: EmojiType, fetch: FetchLike = globalThis.fetch): EmojiImages {
   return async (cluster) => {
     if (!isEmojiSegment(cluster)) {
       return undefined;

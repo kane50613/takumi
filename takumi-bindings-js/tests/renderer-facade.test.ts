@@ -883,7 +883,9 @@ describe("the warnings of a prepare", () => {
       ...missing(images.length > 0 ? ["中"] : []),
       images: ["https://images.test/text.svg"],
     }));
-    const loadFallbackFonts = mock((_characters: string[]) => undefined);
+    const loadFallbackFonts = mock(
+      (_characters: string[], _context: { clusters: string[] }) => undefined,
+    );
 
     await prepareSource(fonts, textNode("a"), {}, { images: { fetch }, loadFallbackFonts }, reads);
 
@@ -953,7 +955,7 @@ describe("the warnings of a prepare", () => {
   test("loadFallbackFonts adds its fonts to the render and reads once more", async () => {
     const { fonts, held } = fontBackend();
     const reads = mock(() => missing(held.has("cjk") ? [] : ["中"]));
-    const loadFallbackFonts = mock((_characters: string[]) => [
+    const loadFallbackFonts = mock((_characters: string[], _context: { clusters: string[] }) => [
       { key: "cjk", name: "CJK", data: bytes },
     ]);
     const call = mock((_source: unknown, _options: { fontFamilies?: string[] }) => undefined);
@@ -984,7 +986,7 @@ describe("loadFallbackFonts glyphs", () => {
   });
 
   test("build one font from the images a hook gives for clusters", async () => {
-    const { fonts, backend } = fontBackend();
+    const { fonts, glyphs } = fontBackend();
     const family = "👨\u200D👩\u200D👧";
     let drawn = false;
     const reads = mock(() => missing(drawn ? [] : [family]));
@@ -997,14 +999,14 @@ describe("loadFallbackFonts glyphs", () => {
     await prepareSource(fonts, textNode(family), {}, { loadFallbackFonts }, reads);
 
     expect(loadFallbackFonts.mock.calls[0]?.[1]).toEqual({ clusters: [family] });
-    expect(backend.imageGlyphFont.mock.calls).toEqual([
+    expect(glyphs.imageGlyphFont.mock.calls).toEqual([
       [[family], [new TextEncoder().encode("<svg/>")]],
     ]);
     expect(reads).toHaveBeenCalledTimes(2);
   });
 
   test("leave out the glyph font when no image draws", async () => {
-    const { fonts, backend } = fontBackend();
+    const { fonts, glyphs } = fontBackend();
     const reads = mock(() => missing(["中"]));
 
     await prepareSource(
@@ -1015,7 +1017,7 @@ describe("loadFallbackFonts glyphs", () => {
       reads,
     );
 
-    expect(backend.imageGlyphFont.mock.calls).toEqual([[[], []]]);
+    expect(glyphs.imageGlyphFont.mock.calls).toEqual([[[], []]]);
     expect(reads).toHaveBeenCalledTimes(1);
   });
 });

@@ -331,8 +331,20 @@ export type FontBackend<TFamily extends RegisteredFamilyLike> = {
   releaseFonts(lease: number): void;
   /** Forgets the fonts registered under `keys` that no render leases, returning those keys and the ones nothing is under. */
   dropFonts(keys: string[]): string[];
+};
+
+/**
+ * A backend that draws images as glyphs, which a render's `loadFallbackFonts` hook can give for
+ * clusters. A backend without one draws no `glyphs`.
+ *
+ * @internal
+ */
+export type GlyphFontBuilder = {
   /** The font drawing `images[i]` as the glyph of the grapheme cluster `clusters[i]`, or nothing when no image draws. */
-  imageGlyphFont(clusters: string[], images: Uint8Array[]): Uint8Array | null | undefined;
+  imageGlyphFont(
+    clusters: string[],
+    images: Uint8Array[],
+  ): Awaitable<Uint8Array | null | undefined>;
 };
 
 /**
@@ -430,7 +442,10 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   /** The leases `leased` holds open. */
   private readonly open = new Set<number>();
 
-  constructor(private readonly backend: FontBackend<TFamily>) {}
+  constructor(
+    private readonly backend: FontBackend<TFamily>,
+    private readonly glyphs?: GlyphFontBuilder,
+  ) {}
 
   /**
    * Registers one font unless the backend still holds it, its file leased to the render that
@@ -617,15 +632,23 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
    * The font drawing each image of `glyphs` as its grapheme cluster's glyph, an image being its
    * bytes in any format an image element takes or SVG markup, or nothing when no image draws.
    */
-  imageGlyphFont(glyphs: ImageGlyphs): Uint8Array | undefined {
+  async imageGlyphFont(glyphs: ImageGlyphs): Promise<Uint8Array | undefined> {
     const entries = Object.entries(glyphs);
     const encoder = new TextEncoder();
 
+    if (!this.glyphs) {
+      if (entries.length > 0) {
+        console.warn("takumi: this renderer draws no image glyphs, so `glyphs` is left out.");
+      }
+
+      return undefined;
+    }
+
     return (
-      this.backend.imageGlyphFont(
+      (await this.glyphs.imageGlyphFont(
         entries.map(([cluster]) => cluster),
         entries.map(([, image]) => (typeof image === "string" ? encoder.encode(image) : image)),
-      ) ?? undefined
+      )) ?? undefined
     );
   }
 

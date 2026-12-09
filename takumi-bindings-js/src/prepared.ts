@@ -504,7 +504,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       const characters = coverage?.missingCharacters ?? [];
       const added =
         characters.length > 0
-          ? fallbackFonts(
+          ? await fallbackFonts(
               registry,
               await loadFallbackFonts?.([...characters], {
                 clusters: [...(coverage?.missingClusters ?? [])],
@@ -673,16 +673,16 @@ export function renderPrepared<
 }
 
 /** The fonts `resources` gives, with the font its glyphs make. */
-function fallbackFonts<TFamily extends RegisteredFamilyLike>(
+async function fallbackFonts<TFamily extends RegisteredFamilyLike>(
   registry: FontRegistry<TFamily>,
   resources: FontLoader[] | FallbackResources | undefined,
-): FontLoader[] {
+): Promise<FontLoader[]> {
   if (Array.isArray(resources)) {
     return resources;
   }
 
   const fonts = resources?.fonts ?? [];
-  const glyphs = resources?.glyphs && registry.imageGlyphFont(resources.glyphs);
+  const glyphs = resources?.glyphs && (await registry.imageGlyphFont(resources.glyphs));
 
   return glyphs ? [...fonts, glyphs] : fonts;
 }

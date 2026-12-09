@@ -128,7 +128,9 @@ describe("the warnings of a prepare", () => {
 describe("loadFallbackFonts", () => {
   test("loads the fonts it returns into the render, which then raises no warning", async () => {
     const renderer = new Renderer();
-    const loadFallbackFonts = mock((_characters: string[]) => [cjk]);
+    const loadFallbackFonts = mock((_characters: string[], _context: { clusters: string[] }) => [
+      cjk,
+    ]);
     const without = await renderer.render(line("a中"), options);
     const { prepared, warnings } = await prepareWarnings(
       line("a中"),

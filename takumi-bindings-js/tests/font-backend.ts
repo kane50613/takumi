@@ -20,6 +20,11 @@ export const fontBackend = (): {
     releaseFonts: Mock<(lease: number) => void>;
     dropFonts: Mock<(keys: string[]) => string[]>;
   };
+  glyphs: {
+    imageGlyphFont: Mock<
+      (clusters: string[], _images: Uint8Array[]) => Promise<Uint8Array | undefined>
+    >;
+  };
   fonts: FontRegistry<HeldFamily>;
 } => {
   const held = new Map<string, HeldFamily[]>();
@@ -59,11 +64,13 @@ export const fontBackend = (): {
 
       return dropped;
     }),
-    // Stands in for the native font builder with the clusters' bytes, so a test can read them back.
-    imageGlyphFont: mock((clusters: string[], _images: Uint8Array[]) =>
+  };
+  // Stands in for the native font builder with the clusters' bytes, so a test can read them back.
+  const glyphs = {
+    imageGlyphFont: mock(async (clusters: string[], _images: Uint8Array[]) =>
       clusters.length > 0 ? new TextEncoder().encode(clusters.join("\n")) : undefined,
     ),
   };
 
-  return { held, files, leases, backend, fonts: new FontRegistry(backend) };
+  return { held, files, leases, backend, glyphs, fonts: new FontRegistry(backend, glyphs) };
 };

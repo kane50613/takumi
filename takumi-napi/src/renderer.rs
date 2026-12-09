@@ -3,7 +3,7 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use takumi_bindings_common::{
-  FontStore, image_glyphs,
+  FontStore,
   input::{ListedFont, ListedFonts},
   registrations::Retention,
   renderer::{CacheStats, RendererOptions},
@@ -13,6 +13,7 @@ use takumi_core::Cache;
 
 use crate::{
   JsBytes, NodeSource, RegisteredFamily, deserialize_with_tracing,
+  image_glyph_font_task::ImageGlyphFontTask,
   load_font_file_task::LoadFontFileTask,
   load_font_task::LoadFontTask,
   map_error,
@@ -239,14 +240,18 @@ impl Renderer {
 
   /// The font drawing `images[i]` as the glyph of the grapheme cluster `clusters[i]`, each image in
   /// any format an image element takes, or `null` when none draws.
-  #[napi(js_name = "imageGlyphFont")]
-  pub fn image_glyph_font(&self, clusters: Vec<String>, images: Vec<Uint8Array>) -> Option<Buffer> {
-    image_glyphs::image_glyph_font(
-      clusters
+  #[napi(js_name = "imageGlyphFont", ts_return_type = "Promise<Buffer | null>")]
+  pub fn image_glyph_font(
+    &self,
+    clusters: Vec<String>,
+    images: Vec<Uint8Array>,
+  ) -> AsyncTask<ImageGlyphFontTask> {
+    AsyncTask::new(ImageGlyphFontTask {
+      glyphs: clusters
         .into_iter()
-        .zip(images.iter().map(|image| image.to_vec())),
-    )
-    .map(Buffer::from)
+        .zip(images.iter().map(|image| image.to_vec()))
+        .collect(),
+    })
   }
 
   /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and

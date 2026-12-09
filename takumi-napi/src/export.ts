@@ -75,7 +75,7 @@ export class Renderer {
 
   constructor(options?: RendererOptions) {
     this.inner = new RendererInternal(options);
-    this.fonts = new FontRegistry(this.inner);
+    this.fonts = new FontRegistry(this.inner, this.inner);
   }
 
   /** Reads what `source` needs under `options`, then loads its font subsets and fetches its images. */

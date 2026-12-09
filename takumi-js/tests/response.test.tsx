@@ -71,7 +71,7 @@ describe("ImageResponse", () => {
     const cjk = await Bun.file(
       "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
     ).arrayBuffer();
-    const loadFallbackFonts = mock((_characters: string[]) => [
+    const loadFallbackFonts = mock((_characters: string[], _context: { clusters: string[] }) => [
       { name: "Noto Sans TC", data: cjk },
     ]);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
