@@ -16,86 +16,133 @@
 //! A cluster split across two text items, such as an emoji sequence half inside a `<span>`, is
 //! left to the fonts, since no single item holds it.
 
-use std::{mem, ops::Range, sync::Arc};
+use std::{collections::HashMap, mem, ops::Range, sync::Arc};
 
 use icu_segmenter::GraphemeClusterSegmenter;
+use serde::Deserialize;
 
 use crate::{
   context::RenderContext,
   fonts::{font::Font, shaping::shape_result::ShapeResult},
-  layout::inline::inline_item::{InlineItem, InlineItemType, InlineItems, split},
-  resources::image::ImageSource,
+  geometry::Size,
+  layout::{
+    inline::inline_item::{InlineItem, InlineItemType, InlineItems, split},
+    node::resolve_image,
+  },
+  resources::{
+    glyph::ResolvedBitmapGlyph,
+    image::{ImageError, ImageSource, RenderedImage},
+    image_buffer::ImageBuffer,
+  },
 };
 
-/// Splits every grapheme cluster of `text` that `context` draws as an image into a text item of
-/// its own, marked as an image glyph.
-pub(crate) fn split_image_glyphs(items: &mut InlineItems<'_>, text: &str, context: &RenderContext) {
-  if !context.has_glyph_images() {
-    return;
-  }
+/// The image `src` each grapheme cluster of a render draws as, resolved as an `<img>`'s `src` is.
+#[derive(Clone, Default, Debug, Deserialize)]
+#[serde(transparent)]
+pub struct GlyphImages(Arc<HashMap<Arc<str>, Arc<str>>>);
 
-  let mut index = 0;
-
-  for Range { start, end } in grapheme_clusters(text) {
-    if context.glyph_image(&text[start..end]).is_none() {
-      continue;
-    }
-
-    while index < items.len() && items[index].end_offset() <= start {
-      index += 1;
-    }
-
-    let Some(item) = items.get(index) else {
-      break;
-    };
-
-    if item.item_type != InlineItemType::Text || !item.is_normal_text() || item.end_offset() < end {
-      continue;
-    }
-
-    if start > item.start_offset() {
-      split(items, index, start);
-      index += 1;
-    }
-    if end < items[index].end_offset() {
-      split(items, index, end);
-    }
-    items[index].set_is_image_glyph();
-    index += 1;
+impl<K: Into<Arc<str>>, V: Into<Arc<str>>> FromIterator<(K, V)> for GlyphImages {
+  fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
+    Self(Arc::new(
+      entries
+        .into_iter()
+        .map(|(cluster, src)| (cluster.into(), src.into()))
+        .collect(),
+    ))
   }
 }
 
-/// The byte range of each grapheme cluster of `text`, in order.
-pub(crate) fn grapheme_clusters(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+impl GlyphImages {
+  pub(crate) fn get(&self, cluster: &str) -> Option<&Arc<str>> {
+    self.0.get(cluster)
+  }
+
+  /// Splits every grapheme cluster of `text` that one normal text item of `items` holds and
+  /// `mapped` accepts into a text item of its own, marked as an image glyph.
+  pub(crate) fn split(
+    &self,
+    items: &mut InlineItems<'_>,
+    text: &str,
+    mapped: impl Fn(&str) -> bool,
+  ) {
+    if self.0.is_empty() {
+      return;
+    }
+
+    let clusters: Vec<_> = held_clusters(items, text)
+      .filter(|(cluster, _)| mapped(&text[cluster.clone()]))
+      .collect();
+
+    // From the last, so a split leaves the indices of the clusters before it.
+    for (Range { start, end }, mut index) in clusters.into_iter().rev() {
+      if end < items[index].end_offset() {
+        split(items, index, end);
+      }
+      if start > items[index].start_offset() {
+        split(items, index, start);
+        index += 1;
+      }
+      items[index].set_is_image_glyph();
+    }
+  }
+}
+
+/// Each grapheme cluster of `text` that one normal text item of `items` holds whole, with that
+/// item's index, in order. A cluster split across items is no one item's.
+pub(crate) fn held_clusters<'a>(
+  items: &'a [InlineItem<'_>],
+  text: &'a str,
+) -> impl Iterator<Item = (Range<usize>, usize)> + 'a {
   let mut boundary = 0;
+  let mut index = 0;
 
   GraphemeClusterSegmenter::new()
     .segment_str(text)
     .skip(1)
-    .map(move |end| mem::replace(&mut boundary, end)..end)
+    .filter_map(move |end| {
+      let start = mem::replace(&mut boundary, end);
+
+      while items
+        .get(index)
+        .is_some_and(|item| item.end_offset() <= start)
+      {
+        index += 1;
+      }
+
+      let item = items.get(index)?;
+
+      (item.item_type == InlineItemType::Text
+        && item.is_normal_text()
+        && item.start_offset() <= start
+        && end <= item.end_offset())
+      .then_some((start..end, index))
+    })
 }
 
 /// A grapheme cluster's image and the context of the text it stands in for, which hosts an SVG
 /// image's fonts and current colour as an `<img>`'s box does.
 #[derive(Clone)]
 pub struct ImageGlyph {
-  cluster: Arc<str>,
+  src: Arc<str>,
   image: ImageSource,
   host: RenderContext,
 }
 
 impl ImageGlyph {
-  pub(crate) fn new(cluster: Arc<str>, image: ImageSource, host: RenderContext) -> Self {
-    Self {
-      cluster,
-      image,
-      host,
-    }
+  /// The image `host`'s render draws `cluster` as, when it maps it to a `src` that resolves.
+  pub(crate) fn of(cluster: &str, host: &RenderContext) -> Option<Self> {
+    let src = host.glyph_images().get(cluster)?;
+
+    Some(Self {
+      src: Arc::clone(src),
+      image: resolve_image(src, host).ok()?,
+      host: host.clone(),
+    })
   }
 
-  /// The grapheme cluster the image stands in for, which keys it among the render's images.
-  pub fn cluster(&self) -> &Arc<str> {
-    &self.cluster
+  /// The `src` the render maps the cluster to.
+  pub fn src(&self) -> &Arc<str> {
+    &self.src
   }
 
   /// The image the cluster draws as.
@@ -106,6 +153,41 @@ impl ImageGlyph {
   /// The context of the text the image stands in for.
   pub fn host(&self) -> &RenderContext {
     &self.host
+  }
+
+  /// How wide the image draws at `font_size`: one em tall, keeping its aspect ratio.
+  pub(crate) fn advance(&self, font_size: f32) -> f32 {
+    let (width, height) = self.image.dimensions();
+
+    if height == 0.0 {
+      return font_size;
+    }
+
+    font_size * width / height
+  }
+
+  /// The image decoded at `width` by `height` pixels as a bitmap glyph stretched over `size`, or
+  /// `None` when it draws nothing at that size. An SVG needs the backend's rasterizer instead.
+  pub fn bitmap(
+    &self,
+    size: Size<f32>,
+    width: u32,
+    height: u32,
+  ) -> Result<Option<ResolvedBitmapGlyph>, ImageError> {
+    if !self.image.is_drawable_at(width, height) {
+      return Ok(None);
+    }
+
+    let rendering = self.host.style.misc_inherited_data.image_rendering;
+    let (RenderedImage::Rasterized(source) | RenderedImage::Sampled { source, .. }) = self
+      .image
+      .render_for_layout(width, height, rendering, self.host.time_ms(), &self.host)?;
+
+    Ok(Some(ResolvedBitmapGlyph::stretched(
+      ImageBuffer::clone(&source),
+      size.width,
+      size.height,
+    )))
   }
 }
 
@@ -122,27 +204,13 @@ pub(crate) fn shape(
     return None;
   }
 
-  let (_, image) = item
-    .layout_object?
-    .context()
-    .glyph_image(&text[start..end])?;
+  let glyph = ImageGlyph::of(&text[start..end], item.layout_object?.context())?;
 
   Some(ShapeResult::create_for_cluster(
     font,
     item.direction(),
     start as u32,
     &text[start..end],
-    advance(&image, font.description.fallback.computed_size),
+    glyph.advance(font.description.fallback.computed_size),
   ))
-}
-
-/// How wide `image` draws at `font_size`: one em tall, keeping its aspect ratio.
-pub(crate) fn advance(image: &ImageSource, font_size: f32) -> f32 {
-  let (width, height) = image.dimensions();
-
-  if height == 0.0 {
-    return font_size;
-  }
-
-  font_size * width / height
 }

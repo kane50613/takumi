@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fs, sync::Arc};
+use std::fs;
 
 use takumi::{measure, prelude::*, uncovered_characters};
 
@@ -10,11 +10,11 @@ const SMILE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 
 const WIDE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 36"><rect width="72" height="36" rx="8" fill="currentColor"/></svg>"##;
 
 /// Inline SVG markup and an `images` key, each resolved as an `<img>`'s `src` is.
-fn glyph_images() -> HashMap<Arc<str>, Arc<str>> {
-  HashMap::from([
-    (Arc::from("😀"), Arc::from(SMILE)),
-    (Arc::from("👨‍👩‍👧"), Arc::from(WIDE)),
-    (Arc::from("👍🏽"), Arc::from("assets/images/yeecord.png")),
+fn glyph_images() -> GlyphImages {
+  GlyphImages::from_iter([
+    ("😀", SMILE),
+    ("👨‍👩‍👧", WIDE),
+    ("👍🏽", "assets/images/yeecord.png"),
   ])
 }
 

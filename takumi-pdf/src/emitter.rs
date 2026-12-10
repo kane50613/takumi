@@ -10,8 +10,6 @@ use takumi_core::resources::image::SvgPicture;
 #[cfg(all(feature = "images", feature = "svg"))]
 use takumi_core::resources::image::{ImageSource, SvgSource};
 #[cfg(feature = "images")]
-use takumi_core::resources::{image::RenderedImage, image_buffer::ImageBuffer};
-#[cfg(feature = "images")]
 use takumi_core::{
   blur::blur_rgba,
   context::RenderContext,
@@ -1069,7 +1067,7 @@ impl Emitter<'_> {
 
     let image = rasterized_image(image, host, filter);
 
-    if let Some(image) = self.drawable(glyph.cluster(), image) {
+    if let Some(image) = self.drawable(glyph.src(), image) {
       surface.draw_image(image, size);
     }
   }
@@ -2500,7 +2498,11 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 
     match (self.shadow, &self.through, fill) {
       (Some(shadow), ..) if shadow.blur_radius > 0.0 => {
-        let Some(bitmap) = image_glyph_bitmap(glyph, size) else {
+        let Some(bitmap) = glyph
+          .bitmap(size, size.width.ceil() as u32, size.height.ceil() as u32)
+          .ok()
+          .flatten()
+        else {
           return;
         };
         let surface = &mut *self.device.surface;
@@ -2540,6 +2542,32 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
   #[cfg(not(feature = "images"))]
   fn draw_image_glyph(&mut self, _: &ImageGlyph, _: Size<f32>, _: GlyphFill, _: Affine) {}
 
+  /// Writes the text only when the run holds the text layer's copy.
+  fn write_hidden_text(&mut self, run: &PositionedInlineRun, frame: BoxFrame) {
+    let Some(GlyphRun {
+      font,
+      text,
+      glyphs,
+      origin,
+      owned,
+    }) = self
+      .emitter
+      .glyph_run(run, self.text, frame, frame.origin.y)
+    else {
+      return;
+    };
+
+    if owned {
+      self.device.surface.draw_invisible_glyphs(
+        origin,
+        &glyphs,
+        font,
+        text,
+        run.glyph_run.font_size,
+      );
+    }
+  }
+
   fn draw_glyph_run(
     &mut self,
     run: &PositionedInlineRun,
@@ -2548,7 +2576,6 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
     frame: BoxFrame,
   ) {
     let (fills, with_paint) = match (fill, &self.through) {
-      (GlyphFill::Hidden, _) => return self.write_hidden_text(run, frame),
       (GlyphFill::Mask, Some(through)) => (Some(Rc::clone(through)), false),
       (GlyphFill::Text | GlyphFill::Mask, _) => (None, true),
     };
@@ -2581,33 +2608,6 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 }
 
 impl TextDevice<'_, '_, '_, '_> {
-  /// Writes `run`'s text as invisible glyphs, which a viewer selects and searches, when the run
-  /// holds the text layer's copy.
-  fn write_hidden_text(&mut self, run: &PositionedInlineRun, frame: BoxFrame) {
-    let Some(GlyphRun {
-      font,
-      text,
-      glyphs,
-      origin,
-      owned,
-    }) = self
-      .emitter
-      .glyph_run(run, self.text, frame, frame.origin.y)
-    else {
-      return;
-    };
-
-    if owned {
-      self.device.surface.draw_invisible_glyphs(
-        origin,
-        &glyphs,
-        font,
-        text,
-        run.glyph_run.font_size,
-      );
-    }
-  }
-
   /// Paints `fills` seen through `run`'s glyphs in the block at `frame`, then the glyphs themselves
   /// `with_paint`, or their shadow while one is open.
   fn paint_glyph_run(
@@ -2822,34 +2822,6 @@ fn draw_silhouettes(
       surface,
     );
   }
-}
-
-/// `glyph`'s image decoded at the pixel size of `size`, for a blurred shadow to take its alpha.
-#[cfg(feature = "images")]
-fn image_glyph_bitmap(glyph: &ImageGlyph, size: Size<f32>) -> Option<ResolvedBitmapGlyph> {
-  let (image, host) = (glyph.image(), glyph.host());
-  let (width, height) = (size.width.ceil() as u32, size.height.ceil() as u32);
-
-  if !image.is_drawable_at(width, height) {
-    return None;
-  }
-
-  let rendered = image
-    .render_for_layout(
-      width,
-      height,
-      host.style.misc_inherited_data.image_rendering,
-      host.time_ms(),
-      host,
-    )
-    .ok()?;
-  let (RenderedImage::Rasterized(source) | RenderedImage::Sampled { source, .. }) = rendered;
-
-  Some(ResolvedBitmapGlyph::stretched(
-    ImageBuffer::clone(&source),
-    size.width,
-    size.height,
-  ))
 }
 
 /// Draws each bitmap glyph's alpha blurred as Blink's `DropShadowPaintFilter` blurs it.

@@ -21,6 +21,7 @@ use crate::stacking_context::ScenePaint;
 use crate::{
   AnimationFrame, Bitmap, Canvas, DitheringAlgorithm, Error, Fonts, RenderContext, Result,
   layout::{
+    inline::GlyphImages,
     node::Node,
     tree::{LayoutResults, RenderNode},
   },
@@ -45,9 +46,9 @@ pub struct RenderOptions<'g> {
   /// Pre-decoded images keyed by `src`, resolved when a node references that URL.
   #[builder(default)]
   pub(crate) images: HashMap<Arc<str>, ImageSource>,
-  /// The image `src` each grapheme cluster draws as, resolved as an `<img>`'s `src` is.
+  /// The image `src` each grapheme cluster draws as.
   #[builder(default)]
-  pub(crate) glyph_images: HashMap<Arc<str>, Arc<str>>,
+  pub(crate) glyph_images: GlyphImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(
     via_mutators(init = Cache::shared()),
@@ -105,7 +106,7 @@ impl<'g> RenderOptions<'g> {
   }
 
   /// Returns the image `src` each grapheme cluster draws as.
-  pub fn glyph_images(&self) -> &HashMap<Arc<str>, Arc<str>> {
+  pub fn glyph_images(&self) -> &GlyphImages {
     &self.glyph_images
   }
 }
@@ -123,9 +124,8 @@ impl RenderOptions<'_> {
   /// The render context a node lays out under, taking these options' images.
   pub fn take_render_context(&mut self) -> RenderContext {
     let images = Rc::new(mem::take(&mut self.images));
-    let glyph_images = Rc::new(mem::take(&mut self.glyph_images));
 
-    self.render_context(self.fonts_snapshot(), images, glyph_images, self.time_ms)
+    self.render_context(self.fonts_snapshot(), images, self.time_ms)
   }
 
   fn fonts_snapshot(&self) -> FontsSnapshot {
@@ -140,14 +140,13 @@ impl RenderOptions<'_> {
     &self,
     fonts: FontsSnapshot,
     images: Rc<HashMap<Arc<str>, ImageSource>>,
-    glyph_images: Rc<HashMap<Arc<str>, Arc<str>>>,
     time_ms: u64,
   ) -> RenderContext {
     RenderContext::builder()
       .fonts(fonts)
       .sizing(SizingContext::builder().viewport(self.viewport).build())
       .images(images)
-      .glyph_images(glyph_images)
+      .glyph_images(self.glyph_images.clone())
       .cache(self.cache.clone())
       .stylesheet(self.stylesheet.clone())
       .time_ms(time_ms)
@@ -282,7 +281,6 @@ pub(crate) struct PreparedScene<'a, 'g> {
   scene: &'a SequentialScene<'g>,
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
-  glyph_images: Rc<HashMap<Arc<str>, Arc<str>>>,
 }
 
 impl<'a, 'g> PreparedScene<'a, 'g> {
@@ -290,19 +288,13 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
     Self {
       fonts: scene.options.fonts_snapshot(),
       images: Rc::new(scene.options.images.clone()),
-      glyph_images: Rc::new(scene.options.glyph_images.clone()),
       scene,
     }
   }
 
   fn render_at_time(&self, time_ms: u64) -> Result<Bitmap> {
     let options = &self.scene.options;
-    let render_context = options.render_context(
-      self.fonts.clone(),
-      self.images.clone(),
-      self.glyph_images.clone(),
-      time_ms,
-    );
+    let render_context = options.render_context(self.fonts.clone(), self.images.clone(), time_ms);
 
     render_with_context(render_context, options.node.clone(), options.viewport)
   }

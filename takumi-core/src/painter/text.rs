@@ -14,7 +14,7 @@ use crate::{
   layout::{
     inline::{
       DecorationLine, DecorationLink, FragmentBackground, ImageGlyph, InlineBackgroundFragment,
-      InlineRunLayout, PositionedInlineRun, ProcessedInlineSpan, RunMetrics, image_glyph,
+      InlineRunLayout, PositionedInlineRun, ProcessedInlineSpan, RunMetrics,
     },
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
     tree::RenderNode,
@@ -32,9 +32,6 @@ pub enum GlyphFill {
   /// The glyphs and their stroke in opaque black, colour glyphs by their alpha, for a
   /// [`GlyphDevice::fill_text_clip`] mask.
   Mask,
-  /// Nothing painted: the run's text for selection and search, under the image an image glyph
-  /// draws in its place.
-  Hidden,
 }
 
 /// A device that can also draw text: glyph runs, and the shadows text and its decorations cast.
@@ -56,6 +53,10 @@ pub trait GlyphDevice: PaintDevice {
     fill: GlyphFill,
     transform: Affine,
   );
+
+  /// Writes `run`'s text for selection and search without painting it, under the image an image
+  /// glyph draws in its place.
+  fn write_hidden_text(&mut self, _run: &PositionedInlineRun, _frame: BoxFrame) {}
 
   /// Draws `run`'s glyphs in the block at `frame`, filled as `fill` says.
   fn draw_glyph_run(
@@ -553,6 +554,7 @@ impl PaintedRun<'_> {
     if let Some(symbol_marker) = self.run.glyph_run.symbol_marker {
       return symbol_marker.paint(self.run, Color::black(), frame, device);
     }
+
     for decoration in &self.decorations {
       decoration.paint_mask(device);
     }
@@ -600,7 +602,7 @@ impl PaintedRun<'_> {
         Some(glyph) => {
           paint_image_glyph(run, glyph, fill, frame, device);
           if !shadow_pass {
-            device.draw_glyph_run(run, style, GlyphFill::Hidden, frame);
+            device.write_hidden_text(run, frame);
           }
         }
         None => device.draw_glyph_run(run, style, fill, frame),
@@ -642,7 +644,7 @@ fn paint_image_glyph(
       y: shaped.baseline - above,
     };
   let size = Size {
-    width: image_glyph::advance(glyph.image(), shaped.font_size),
+    width: glyph.advance(shaped.font_size),
     height: shaped.font_size,
   };
 

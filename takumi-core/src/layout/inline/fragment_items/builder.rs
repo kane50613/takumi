@@ -6,7 +6,6 @@ use std::{ops::Range, rc::Rc};
 use rustc_hash::FxHashMap;
 
 use super::{ContentBox, FragmentItems, GlyphStore, Ink, InkBox, InlineLayerRect, RunPlacement};
-use crate::layout::inline::ImageGlyph;
 use crate::{
   context::RenderContext,
   font_style::SizedFontStyle,
@@ -19,6 +18,7 @@ use crate::{
       decorations::{
         BoxFont, DecoratedLeaf, DecoratedLeaves, DecorationInset, DecorationPlacement,
       },
+      image_glyph::ImageGlyph,
       inline_item::{InlineItem, LayoutObject},
       inline_layout_algorithm::LineBoxFragment,
       inline_node_data::InlineNodeData,
@@ -451,14 +451,11 @@ impl FragmentItems {
     } else {
       None
     };
-    let image_glyph = if child.inline_item.is_some_and(InlineItem::is_image_glyph) {
-      object
-        .context()
-        .glyph_image(&self.text[child.text_offset.clone()])
-        .map(|(cluster, image)| ImageGlyph::new(cluster.clone(), image, object.context().clone()))
-    } else {
-      None
-    };
+    let image_glyph = child
+      .inline_item
+      .is_some_and(InlineItem::is_image_glyph)
+      .then(|| ImageGlyph::of(&self.text[child.text_offset.clone()], object.context()))
+      .flatten();
     let index_offset = match &child.text_content {
       // An ellipsis or hyphen counts its offsets from its own start, and takes the text's end.
       Some(generated) => {

@@ -148,16 +148,7 @@ impl Drawing {
       _ => None,
     };
 
-    vector.or_else(|| {
-      let svg = matches!(image, ImageSource::Svg(_));
-      let key = ImageKey::Glyph {
-        cluster: Arc::clone(glyph.cluster()),
-        current_color: svg.then_some(host.current_color.to_rgba8().0),
-        viewport: svg.then(|| [size.width.to_bits(), size.height.to_bits()]),
-      };
-
-      Self::encoded(key, image, host, size, doc)
-    })
+    vector.or_else(|| Self::raster_of(glyph.src(), image, host, size, doc))
   }
 
   /// `source`, resolved from `src` and drawn at `viewport`, as a `data:` URL encoded once per
@@ -176,19 +167,6 @@ impl Drawing {
         .then_some(context.current_color.to_rgba8().0),
       viewport: svg.then(|| [viewport.width.to_bits(), viewport.height.to_bits()]),
     };
-
-    Self::encoded(key, source, context, viewport, doc)
-  }
-
-  /// `source` drawn at `viewport` as a `data:` URL, encoded once per document under `key`.
-  fn encoded(
-    key: ImageKey,
-    source: &ImageSource,
-    context: &RenderContext,
-    viewport: Size<f32>,
-    doc: &mut SvgDocument,
-  ) -> Option<Self> {
-    let svg = matches!(source, ImageSource::Svg(_));
     let href = doc.image_href(&key, || loaded_data_url(source, context, viewport))?;
     // An SVG is defined at the size it is drawn, which its media queries and the color probe read.
     let size = if svg {

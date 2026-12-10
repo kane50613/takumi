@@ -356,16 +356,13 @@ impl GlyphDevice for Recorder {
     transform: Affine,
   ) {
     let (width, height) = glyph.image().dimensions();
-    let Some(src) = glyph.host().glyph_image_src(glyph.cluster()) else {
-      return;
-    };
 
     // A drawable image has no shadow form, as a bitmap glyph's shadow has none in a run's outlines.
     if self.shadow.is_some() || width <= 0.0 || height <= 0.0 {
       return;
     }
 
-    let src = src.to_string();
+    let src = glyph.src().to_string();
     let placed = transform * Affine::scale(size.width / width, size.height / height);
     let rect = PaintRect::bounding(width, height, placed);
 
@@ -428,7 +425,6 @@ impl GlyphDevice for Recorder {
     match fill {
       GlyphFill::Text => self.record_glyph_run(run, style, frame),
       GlyphFill::Mask => self.record_glyph_mask(run, style, frame),
-      GlyphFill::Hidden => {}
     }
   }
 }

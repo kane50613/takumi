@@ -368,6 +368,7 @@ mod tests {
   use takumi_core::{
     Cache,
     html::{FromHtmlOptions, from_html},
+    layout::inline::GlyphImages,
     scene::PagedScene,
   };
 
@@ -475,7 +476,7 @@ mod tests {
       fonts: &fonts,
       stylesheet: Default::default(),
       images: Rc::default(),
-      glyph_images: Rc::default(),
+      glyph_images: GlyphImages::default(),
       cache: Cache::shared(),
       font_families: None,
       lang: None,
@@ -542,7 +543,7 @@ mod tests {
       fonts: &fonts,
       stylesheet: Default::default(),
       images: Rc::default(),
-      glyph_images: Rc::default(),
+      glyph_images: GlyphImages::default(),
       cache: Cache::shared(),
       font_families: None,
       lang: None,

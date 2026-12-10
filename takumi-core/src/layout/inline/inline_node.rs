@@ -17,7 +17,7 @@ use crate::{
   },
   layout::{
     inline::{
-      InlineContentKind, image_glyph,
+      ImageGlyph, InlineContentKind, image_glyph,
       inline_item::{
         InlineItem, InlineItemType, LayoutObject, inline_box_edges_empty, set_bidi_level,
         set_segment_data, update_index,
@@ -288,7 +288,13 @@ impl<'c> InlineNode<'c> {
   pub(crate) fn segment_text(self, data: &mut InlineNodeData<'c>) {
     self.segment_bidi_runs(data);
     self.segment_script_runs(data);
-    image_glyph::split_image_glyphs(&mut data.items, &data.text_content, &self.block.context);
+    let context = &self.block.context;
+
+    context
+      .glyph_images()
+      .split(&mut data.items, &data.text_content, |cluster| {
+        ImageGlyph::of(cluster, context).is_some()
+      });
 
     if let Some(segments) = &mut data.segments {
       segments.compute_item_index(&data.items);

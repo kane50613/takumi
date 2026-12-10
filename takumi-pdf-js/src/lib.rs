@@ -19,7 +19,7 @@ use std::{collections::HashMap, fmt::Display, iter::once, sync::Arc};
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
   FontStore, NeedsOutput, append_css,
-  input::{ListedFonts, decode_images, glyph_images, retain_svg},
+  input::{ListedFonts, decode_images, retain_svg},
   parse_lang,
   registrations::Retention,
   renderer::RendererOptions,
@@ -29,7 +29,7 @@ use takumi_bindings_common::{
 };
 use takumi_core::{
   Fonts,
-  layout::{needs::RenderNeeds, node::Node},
+  layout::{inline::GlyphImages, needs::RenderNeeds, node::Node},
   resources::{cache::Cache, image::ImageSource},
   style::{FontFamily, Lang, StyleSheet},
   viewport::Viewport,
@@ -108,7 +108,7 @@ struct Layout {
   viewport: Option<Viewport>,
   page: Option<PageOptions>,
   images: HashMap<Arc<str>, ImageSource>,
-  glyph_images: HashMap<Arc<str>, Arc<str>>,
+  glyph_images: GlyphImages,
   lang: Option<Lang>,
 }
 
@@ -189,7 +189,7 @@ impl PdfRenderer {
       viewport,
       page,
       images,
-      glyph_images: glyph_images(options.glyph_images.as_ref()),
+      glyph_images: options.glyph_images.clone().unwrap_or_default(),
       lang,
     })
   }

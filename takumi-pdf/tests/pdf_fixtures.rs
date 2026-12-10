@@ -18,7 +18,10 @@ use flate2::read::ZlibDecoder;
 use takumi_core::{
   Fonts,
   html::{FromHtmlOptions, from_html},
-  layout::node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage},
+  layout::{
+    inline::GlyphImages,
+    node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage},
+  },
   resources::{
     cache::CacheOptions,
     font::{FontOverride, FontResource},
@@ -7959,10 +7962,7 @@ fn image_glyphs() {
       .decode_image(&checker, ImageCacheMode::Auto)
       .expect("decode checker"),
   )]);
-  let glyph_images = HashMap::from([
-    (Arc::from("😀"), Arc::from(smile)),
-    (Arc::from("👍🏽"), Arc::from("checker.png")),
-  ]);
+  let glyph_images = GlyphImages::from_iter([("😀", smile), ("👍🏽", "checker.png")]);
 
   run_pdf_fixture("image-glyphs", |fonts| {
     let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 32px; color: #2563eb">

@@ -1,6 +1,6 @@
 //! What a render tree needs from outside before it renders, read from the styled tree.
 
-use std::{collections::BTreeSet, iter::from_fn, ops::Range, rc::Rc, sync::Arc};
+use std::{collections::BTreeSet, iter::from_fn, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -17,9 +17,7 @@ use crate::{
     symbols_iterator::SymbolsIterator,
   },
   layout::{
-    inline::{
-      image_glyph::grapheme_clusters, inline_item::InlineItemType, inline_node::InlineNode,
-    },
+    inline::{image_glyph::held_clusters, inline_item::InlineItemType, inline_node::InlineNode},
     node::{ImageSourceInput, NodeKind, is_image_reference, resolve_image},
     tree::RenderNode,
   },
@@ -309,79 +307,42 @@ impl NeedsCollector {
     let _ = (image, context);
   }
 
-  /// Adds the text of the inline formatting context `root` establishes, collected as layout collects it.
+  /// Adds the text of the inline formatting context `root` establishes, collected and split into
+  /// image glyphs as layout does.
   fn add_inline_text(&mut self, root: &RenderNode) {
-    let data = InlineNode::new(root).collect_inlines();
+    let mut data = InlineNode::new(root).collect_inlines();
     let context = &root.context;
+    let glyph_images = context.glyph_images();
     let text = &data.text_content;
-    let items: Vec<_> = data
-      .items
-      .iter()
-      .filter(|item| item.item_type == InlineItemType::Text)
-      .filter_map(|item| {
-        Some((
-          item.start_offset()..item.end_offset(),
-          item.layout_object?,
-          item.is_normal_text(),
-        ))
-      })
-      .collect();
-    // Layout segments the whole text and maps only a cluster one normal text item holds, so a
-    // cluster split across items reaches the fonts. Both lists run in text order, so one walk
-    // pairs each cluster with the item holding it.
-    let held = |items: &[(Range<usize>, _, bool)]| {
-      let mut index = 0;
 
-      grapheme_clusters(text)
-        .map(|cluster| {
-          while items
-            .get(index)
-            .is_some_and(|(range, ..)| range.end <= cluster.start)
-          {
-            index += 1;
-          }
+    glyph_images.split(&mut data.items, text, |cluster| {
+      glyph_images.get(cluster).is_some()
+    });
 
-          let holder = items
-            .get(index)
-            .filter(|(range, _, normal)| {
-              *normal && range.start <= cluster.start && cluster.end <= range.end
-            })
-            .map(|_| index);
+    for item in &data.items {
+      if item.item_type != InlineItemType::Text {
+        continue;
+      }
 
-          (cluster, holder)
-        })
-        .collect::<Vec<_>>()
-    };
-    let mut clusters = context.has_glyph_images().then(|| held(&items));
-    let mut next = 0;
+      let Some(object) = item.layout_object else {
+        continue;
+      };
+      let item_text = &text[item.start_offset()..item.end_offset()];
 
-    for (index, (range, object, _)) in items.iter().enumerate() {
-      let font = data.fonts.get(object.context());
-      let mut drawn = range.start;
-
-      while let Some((cluster, holder)) = clusters
-        .as_ref()
-        .and_then(|clusters| clusters.get(next))
-        .filter(|(cluster, _)| cluster.start < range.end)
+      if item.is_image_glyph()
+        && let Some(src) = glyph_images.get(item_text)
       {
-        next += 1;
-
-        if *holder != Some(index) {
-          continue;
-        }
-
-        let Some(src) = context.glyph_image_src(&text[cluster.clone()]) else {
-          continue;
-        };
-
-        self.add_text(context.fonts(), &font, &text[drawn..cluster.start]);
         if is_image_reference(src) {
           self.needs.images.insert(src.to_string());
         }
         self.add_svg_text(|| svg_url(src, context), context);
-        drawn = cluster.end;
+      } else {
+        self.add_text(
+          context.fonts(),
+          &data.fonts.get(object.context()),
+          item_text,
+        );
       }
-      self.add_text(context.fonts(), &font, &text[drawn..range.end]);
     }
 
     if !text
@@ -391,14 +352,12 @@ impl NeedsCollector {
       return;
     }
 
-    for (cluster, holder) in clusters.get_or_insert_with(|| held(&items)) {
-      let cluster = &text[cluster.clone()];
+    for (cluster, _) in held_clusters(&data.items, text) {
+      let cluster = &text[cluster];
 
-      if holder.is_some()
-        && context.glyph_image_src(cluster).is_none()
-        && cluster
-          .chars()
-          .any(|character| self.missing.contains(&character))
+      if cluster
+        .chars()
+        .any(|character| self.missing.contains(&character))
         && self.missing_clusters.insert(cluster.to_owned())
       {
         self.needs.missing_clusters.push(cluster.to_owned());
@@ -560,18 +519,17 @@ fn svg_image(src: &ImageSourceInput, context: &RenderContext) -> Option<ImageSou
 
 #[cfg(test)]
 mod tests {
-  use std::{
-    collections::{BTreeSet, HashMap},
-    rc::Rc,
-    sync::Arc,
-  };
+  use std::{collections::BTreeSet, sync::Arc};
 
   use super::RenderNeeds;
   use crate::{
     context::RenderContext,
     fonts::shaping::testing::{GEIST_MONO, register},
     layout::{
-      inline::testing::{render_tree, render_with_fonts, span},
+      inline::{
+        GlyphImages,
+        testing::{render_tree, render_with_fonts, span},
+      },
       node::Node,
       tree::RenderNode,
     },
@@ -807,15 +765,15 @@ mod tests {
         StyleSheet::parse(".container { display: block; font-family: 'Geist Mono' }")
           .expect("stylesheet parses"),
       ))
-      .glyph_images(Rc::new(HashMap::from([
-        (Arc::from("😀"), Arc::from("https://example.com/smile.svg")),
-        (Arc::from("🙂"), Arc::from("data:image/svg+xml,<svg/>")),
-        (Arc::from("👍"), Arc::from("https://example.com/thumb.svg")),
+      .glyph_images(GlyphImages::from_iter([
+        ("😀", "https://example.com/smile.svg"),
+        ("🙂", "data:image/svg+xml,<svg/>"),
+        ("👍", "https://example.com/thumb.svg"),
         (
-          Arc::from("★"),
-          Arc::from("<svg xmlns='http://www.w3.org/2000/svg'><text font-family='B'>Ж</text></svg>"),
+          "★",
+          "<svg xmlns='http://www.w3.org/2000/svg'><text font-family='B'>Ж</text></svg>",
         ),
-      ])))
+      ]))
       .build();
     let needs_of = |children| {
       RenderNode::from_node(

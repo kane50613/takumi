@@ -11,7 +11,7 @@ use takumi_core::{
   layout::{
     background_image_geometry::{BoxBackgroundPaintContext, FillLayers},
     border::BorderProperties,
-    inline::{ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
+    inline::{GlyphImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
     tree::RenderNode,
@@ -56,9 +56,9 @@ pub struct SvgOptions<'g> {
   /// Resources fetched externally, keyed by URL.
   #[builder(default)]
   pub(crate) images: HashMap<Arc<str>, ImageSource>,
-  /// The image `src` each grapheme cluster draws as, resolved as an `<img>`'s `src` is.
+  /// The image `src` each grapheme cluster draws as.
   #[builder(default)]
-  pub(crate) glyph_images: HashMap<Arc<str>, Arc<str>>,
+  pub(crate) glyph_images: GlyphImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(default = Cache::shared())]
   pub(crate) cache: Cache,
@@ -88,7 +88,7 @@ pub fn render(options: SvgOptions<'_>) -> Result<String> {
     )
     .sizing(SizingContext::builder().viewport(viewport).build())
     .images(Rc::new(options.images))
-    .glyph_images(Rc::new(options.glyph_images))
+    .glyph_images(options.glyph_images)
     .cache(options.cache)
     .stylesheet(options.stylesheet)
     .time_ms(options.time_ms)
@@ -728,7 +728,7 @@ impl GlyphDevice for DocumentDevice<'_> {
     let silhouette = match (self.shadow, fill) {
       (Some((color, _)), _) => Some(Rgba(color.0)),
       (None, GlyphFill::Mask) => Some(Rgba(Color::black().0)),
-      (None, GlyphFill::Text | GlyphFill::Hidden) => None,
+      (None, GlyphFill::Text) => None,
     };
     let transform = self.shadow_moved(transform);
 
@@ -757,10 +757,6 @@ impl GlyphDevice for DocumentDevice<'_> {
     fill: GlyphFill,
     frame: BoxFrame,
   ) {
-    if fill == GlyphFill::Hidden {
-      return;
-    }
-
     let stroke = run_stroke(&run.glyph_run, style);
 
     if let Some((color, offset)) = self.shadow {

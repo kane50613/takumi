@@ -7,6 +7,7 @@ use takumi_core::{
   context::RenderContext,
   geometry::{NodeId, Size},
   layout::{
+    inline::GlyphImages,
     layout_view::LayoutView,
     node::{Node, NodeKind},
     page_sizes::{PageSizer, PageSizes},
@@ -37,7 +38,7 @@ pub(crate) struct TreeInputs<'g> {
   pub(crate) fonts: &'g Fonts,
   pub(crate) stylesheet: Arc<StyleSheet>,
   pub(crate) images: Rc<HashMap<Arc<str>, ImageSource>>,
-  pub(crate) glyph_images: Rc<HashMap<Arc<str>, Arc<str>>>,
+  pub(crate) glyph_images: GlyphImages,
   pub(crate) cache: Cache,
   pub(crate) font_families: Option<FontFamily>,
   pub(crate) lang: Option<Lang>,

@@ -371,18 +371,13 @@ impl FragmentItems {
     ink: impl FnOnce(&ShapedRun, &ResolvedGlyphs),
   ) {
     let key = run.face_key();
-    // An image glyph's run shares no face, so it stays out of the index.
-    let shares = run.image_glyph.is_none();
-    let existing = shares
-      .then(|| self.face_indices.get(&key))
-      .flatten()
-      .and_then(|indices| {
-        indices
-          .iter()
-          .rev()
-          .map(|&index| index as usize)
-          .find(|&index| self.faces[index].same_face(&run))
-      });
+    let existing = self.face_indices.get(&key).and_then(|indices| {
+      indices
+        .iter()
+        .rev()
+        .map(|&index| index as usize)
+        .find(|&index| self.faces[index].same_face(&run))
+    });
     let face = existing.unwrap_or_else(|| {
       self.face_glyphs.push(ResolvedGlyphs::default());
       self.face_glyphs.len() - 1
@@ -407,9 +402,7 @@ impl FragmentItems {
     let text_range = take(&mut shaped_face.text_range);
 
     if existing.is_none() {
-      if shares {
-        self.face_indices.entry(key).or_default().push(face as u32);
-      }
+      self.face_indices.entry(key).or_default().push(face as u32);
       self
         .faces
         .push(context.inline_cache().share_face(shaped_face));

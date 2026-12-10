@@ -12,7 +12,7 @@ use takumi_core::{
   Fonts,
   error::Error as TakumiError,
   geometry::{Rect, Size},
-  layout::node::Node,
+  layout::{inline::GlyphImages, node::Node},
   resources::{cache::Cache, font::FontError, image::ImageSource},
   style::{
     Color, FontFamily, Lang, Length, SizingContext, StyleSheet,
@@ -386,9 +386,9 @@ pub struct PdfOptions<'g> {
   /// Resources fetched externally, keyed by URL.
   #[builder(default)]
   pub images: HashMap<Arc<str>, ImageSource>,
-  /// The image `src` each grapheme cluster draws as, resolved as an `<img>`'s `src` is.
+  /// The image `src` each grapheme cluster draws as.
   #[builder(default)]
-  pub glyph_images: HashMap<Arc<str>, Arc<str>>,
+  pub glyph_images: GlyphImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(
     via_mutators(init = Cache::shared()),
@@ -1094,9 +1094,9 @@ pub struct MeasureOptions<'g> {
   /// Resources fetched externally, keyed by URL.
   #[builder(default)]
   pub images: HashMap<Arc<str>, ImageSource>,
-  /// The image `src` each grapheme cluster draws as, resolved as an `<img>`'s `src` is.
+  /// The image `src` each grapheme cluster draws as.
   #[builder(default)]
-  pub glyph_images: HashMap<Arc<str>, Arc<str>>,
+  pub glyph_images: GlyphImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(
     via_mutators(init = Cache::shared()),

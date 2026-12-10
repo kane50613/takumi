@@ -15,16 +15,14 @@ use takumi_core::{
     ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
   },
   path::Stroke,
-  resources::{
-    font::FontError,
-    glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
-    image::RenderedImage,
-    image_buffer::ImageBuffer,
-  },
+  resources::{font::FontError, glyph::ResolvedGlyph},
   scene::SceneBounds,
   shadow::SizedShadow,
   style::{Color, ImageScalingAlgorithm, PaintPhase},
 };
+
+#[cfg(feature = "svg")]
+use takumi_core::resources::{glyph::ResolvedBitmapGlyph, image_buffer::ImageBuffer};
 
 #[cfg(feature = "svg")]
 use crate::{
@@ -524,7 +522,7 @@ impl<'c> CanvasDevice<'c> {
     let local = run.transform(frame.translation());
     let offset = run.glyph_offset(frame.layout);
     let (color, stroke_color) = match fill {
-      GlyphFill::Mask | GlyphFill::Hidden => (Color::black(), Color::black()),
+      GlyphFill::Mask => (Color::black(), Color::black()),
       GlyphFill::Text => (glyph_run.brush.color, glyph_run.brush.stroke_color),
     };
     // A span may set `-webkit-text-stroke` for itself, so it comes off the run.
@@ -979,9 +977,6 @@ impl GlyphDevice for CanvasDevice<'_> {
     fill: GlyphFill,
     frame: BoxFrame,
   ) {
-    if fill == GlyphFill::Hidden {
-      return;
-    }
     if let Err(error) = self.draw_glyphs(run, style, fill, frame) {
       self.error.get_or_insert(error);
     }
@@ -1012,28 +1007,27 @@ impl CanvasDevice<'_> {
     let (scale_x, scale_y) = (self.transform * transform).scale_components();
     let width = (size.width * scale_x).ceil().max(1.0) as u32;
     let height = (size.height * scale_y).ceil().max(1.0) as u32;
-    let (image, host) = (glyph.image(), glyph.host());
-    let rendering = host.style.misc_inherited_data.image_rendering;
-
-    if !image.is_drawable_at(width, height) {
-      return Ok(());
-    }
-
-    // An SVG lays out at the em box, as an `<img>` lays out at its container size.
-    let source = match image {
+    let rendering = glyph.host().style.misc_inherited_data.image_rendering;
+    let bitmap = match glyph.image() {
+      // An SVG lays out at the em box, as an `<img>` lays out at its container size.
       #[cfg(feature = "svg")]
-      ImageSource::Svg(svg) => svg.rasterize_cached(
-        SvgRaster::whole(size, width, height),
-        rendering,
-        host,
-        &SvgPixmapRasterizer,
-      )?,
-      _ => match image.render_for_layout(width, height, rendering, host.time_ms(), host)? {
-        RenderedImage::Rasterized(source) | RenderedImage::Sampled { source, .. } => source,
-      },
+      ImageSource::Svg(svg) if glyph.image().is_drawable_at(width, height) => {
+        Some(ResolvedBitmapGlyph::stretched(
+          ImageBuffer::clone(&*svg.rasterize_cached(
+            SvgRaster::whole(size, width, height),
+            rendering,
+            glyph.host(),
+            &SvgPixmapRasterizer,
+          )?),
+          size.width,
+          size.height,
+        ))
+      }
+      _ => glyph.bitmap(size, width, height)?,
     };
-    let bitmap =
-      ResolvedBitmapGlyph::stretched(ImageBuffer::clone(&source), size.width, size.height);
+    let Some(bitmap) = bitmap else {
+      return Ok(());
+    };
 
     if let Some(shadow) = self.shadow {
       let blur_radius = shadow.blur_radius * self.transform.uniform_scale();

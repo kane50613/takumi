@@ -106,7 +106,10 @@ pub mod prelude {
   pub use takumi_core::layout::node::MAXIMUM_DOM_TREE_DEPTH as DEFAULT_MAX_DEPTH;
   pub use takumi_core::{
     Cache, Error, Fonts, Result,
-    layout::node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage, TextData},
+    layout::{
+      inline::GlyphImages,
+      node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage, TextData},
+    },
     resources::{
       cache::{CacheKindStats, CacheMemoryStats, CacheOptions, CacheStats},
       font::{FontError, FontOverride, FontResource, FontSource, GenericFamily, RegisteredFamily},
