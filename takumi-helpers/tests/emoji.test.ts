@@ -224,11 +224,5 @@ describe("emoji", () => {
           "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f468-200d-1f469-200d-1f467.svg",
       });
     });
-
-    it("maps an emoji to the src a function returns, leaving out the ones it skips", () => {
-      const load = emojiGlyphImages((emoji) => (emoji === "😀" ? "smile.svg" : undefined));
-
-      expect(load(["😀", "😎"])).toEqual({ "😀": "smile.svg" });
-    });
   });
 });

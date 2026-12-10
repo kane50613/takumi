@@ -1,6 +1,6 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
-import { emojiGlyphImages, type EmojiImageSource, type EmojiType } from "@takumi-rs/helpers/emoji";
+import { emojiGlyphImages, type EmojiType } from "@takumi-rs/helpers/emoji";
 import {
   isNode,
   type CssInput,
@@ -36,11 +36,11 @@ type SharedRenderExtras = {
   jsx?: FromJsxOptions;
   images?: ImagesInput;
   /**
-   * Where the images come from for the emoji no loaded font draws: a provider, or a function
-   * returning an emoji's image `src`. `"from-font"` leaves every emoji to the fonts.
+   * Where the images come from for the emoji no loaded font draws. `"from-font"` leaves every emoji
+   * to the fonts, and a `loadGlyphImages` hook replaces this.
    * @default "twemoji"
    */
-  emoji?: EmojiType | EmojiImageSource | "from-font";
+  emoji?: EmojiType | "from-font";
 };
 
 type ManagedRendererOptions = {
@@ -231,10 +231,10 @@ async function prepareScene<T extends PipelineOptions>(
     ...layout,
     images: options?.images,
     signal: options?.signal,
-    loadGlyphImages: emojiImages(options),
+    loadGlyphImages: layout.loadGlyphImages ?? emojiImages(options),
   });
 
-  const { loadFallbackFonts: _, ...output } = layout;
+  const { loadFallbackFonts: _, loadGlyphImages: _hook, ...output } = layout;
 
   return { renderer, prepared, output: { ...output, signal: options?.signal } };
 }
@@ -343,7 +343,7 @@ async function prepareAnimation(
   const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
-    loadGlyphImages: emojiImages(options),
+    loadGlyphImages: forward.loadGlyphImages ?? emojiImages(options),
     css: mergeCss(
       options,
       scenes.flatMap((scene) => scene.css),

@@ -99,13 +99,15 @@ Set `emoji` to choose the set. `render`, `renderSvg`, `renderAnimation`, `measur
 
 <sup>1</sup> See [COLR / bitmap fonts](#colr--bitmap-fonts) to load one.
 
-`emoji` also takes a function, which returns the image `src` for an emoji, or `undefined` to leave that emoji to the fonts. Takumi resolves the `src` as it resolves an `<img>`'s, so it can be a URL, a `data:` URI, or SVG markup:
+To draw images of your own, pass a `loadGlyphImages` hook, which replaces `emoji`. Takumi calls it once with the grapheme clusters no loaded font draws, and draws each cluster the returned object maps as that image. A cluster left out falls back to the fonts. Takumi resolves the `src` as it resolves an `<img>`'s, so it can be a URL, a `data:` URI, or SVG markup:
 
 ```tsx twoslash title="Draw emoji from your own images"
 import { render } from "takumi-js";
 
 const image = await render(<div tw="text-3xl">Ship it 🚀</div>, {
-  emoji: (emoji) => (emoji === "🚀" ? "https://example.com/rocket.svg" : undefined), // [!code ++]
+  loadGlyphImages: (clusters) =>
+    // [!code ++]
+    clusters.includes("🚀") ? { "🚀": "https://example.com/rocket.svg" } : undefined, // [!code ++]
 });
 ```
 

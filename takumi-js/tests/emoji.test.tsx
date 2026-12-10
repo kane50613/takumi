@@ -50,12 +50,13 @@ test("leaves an emoji whose image fails to fetch to the fonts", async () => {
   expect(center(image)).not.toEqual([255, 0, 0, 255]);
 });
 
-test("draws an emoji as the image a function returns", async () => {
+test("draws a cluster as the image a loadGlyphImages hook returns, in place of emoji", async () => {
   const fetch = stubFetch();
   const image = await render(<div style={{ fontSize: 20 }}>😀</div>, {
     ...raw,
     images: { fetch },
-    emoji: (emoji) => (emoji === "😀" ? "https://example.com/smile.svg" : undefined),
+    loadGlyphImages: (clusters) =>
+      clusters.includes("😀") ? { "😀": "https://example.com/smile.svg" } : undefined,
   });
 
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://example.com/smile.svg"]);
@@ -128,7 +129,7 @@ test("loads the @font-face file an emoji's SVG uses, moving past one that fails"
   await render(<div style={{ fontSize: 20 }}>😀</div>, {
     ...raw,
     images: { fetch },
-    emoji: () => "https://images.test/smile.svg",
+    loadGlyphImages: () => ({ "😀": "https://images.test/smile.svg" }),
   });
 
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(

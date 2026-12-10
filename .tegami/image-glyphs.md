@@ -18,11 +18,12 @@ packages:
 Other changes to emoji:
 
 - An emoji that a loaded font draws now comes from that font. Only an emoji no font draws fetches an image, so `emoji: "from-font"` is needed only to fetch none.
-- `emoji` also takes a function that returns an emoji's image `src`, or `undefined` to leave the emoji to the fonts:
+- A `loadGlyphImages` hook draws images of your own in place of `emoji`. It gets the grapheme clusters no loaded font draws and returns the image `src` for the ones it maps:
 
   ```tsx
   await render(<div>Ship it 🚀</div>, {
-    emoji: (emoji) => (emoji === "🚀" ? "https://example.com/rocket.svg" : undefined),
+    loadGlyphImages: (clusters) =>
+      clusters.includes("🚀") ? { "🚀": "https://example.com/rocket.svg" } : undefined,
   });
   ```
 
@@ -33,7 +34,7 @@ The renderers take this as an option of their own:
 
 - `glyphImages` maps a grapheme cluster to the image `src` drawn in its place. The `src` resolves as an `<img>`'s does, so it can be a URL, a `data:` URI, or SVG markup. The image draws one em tall and keeps its aspect ratio, and shadows and `background-clip: text` take its alpha as they take a color glyph's. In PDF, an SVG image casts no blurred `text-shadow`. The Rust option builders take it as `glyph_images`, a `GlyphImages` collected from `(cluster, src)` pairs.
 - `needs` reports `missingClusters`, the grapheme clusters that hold a character no font draws. It also reports the URLs of the glyph images the text uses with the other images.
-- `prepare` takes `loadGlyphImages`, a hook that maps `missingClusters` to image `src`s. `emojiGlyphImages` from `@takumi-rs/helpers/emoji` builds one from an emoji set or a function.
+- `prepare` takes `loadGlyphImages`, a hook that maps `missingClusters` to image `src`s. `emojiGlyphImages` from `@takumi-rs/helpers/emoji` builds one from an emoji set.
 
 ```ts
 const prepared = await renderer.prepare(node, {
