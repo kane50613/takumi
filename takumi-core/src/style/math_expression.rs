@@ -96,6 +96,8 @@ pub(crate) enum Unit {
   Em,
   Rem,
   Ex,
+  Cap,
+  Rcap,
   Ch,
   Lh,
   Rlh,
@@ -171,6 +173,8 @@ impl Unit {
       "em" => Self::Em,
       "rem" => Self::Rem,
       "ex" => Self::Ex,
+      "cap" => Self::Cap,
+      "rcap" => Self::Rcap,
       "ch" => Self::Ch,
       "lh" => Self::Lh,
       "rlh" => Self::Rlh,
@@ -235,6 +239,8 @@ impl Unit {
       Self::Em => "em",
       Self::Rem => "rem",
       Self::Ex => "ex",
+      Self::Cap => "cap",
+      Self::Rcap => "rcap",
       Self::Ch => "ch",
       Self::Lh => "lh",
       Self::Rlh => "rlh",
@@ -325,6 +331,8 @@ impl Unit {
       Self::Em
         | Self::Rem
         | Self::Ex
+        | Self::Cap
+        | Self::Rcap
         | Self::Ch
         | Self::Lh
         | Self::Rlh
@@ -454,6 +462,8 @@ impl Lengths<'_> {
           Unit::Em => basis(sizing.font_size),
           Unit::Rem => basis(sizing.rem_basis()),
           Unit::Ex => basis(sizing.ex_basis()),
+          Unit::Cap => basis(sizing.cap_basis()),
+          Unit::Rcap => basis(sizing.root_cap_basis()),
           Unit::Ch => basis(sizing.ch_basis()),
           Unit::Lh => basis(sizing.lh_basis()),
           Unit::Rlh => basis(sizing.root_line_height_basis()),

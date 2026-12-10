@@ -3806,6 +3806,8 @@ impl RenderContext {
     let ex = metrics
       .and_then(|metrics| metrics.x_height)
       .unwrap_or(font_size / 2.0);
+    // Blink's `FontSizes::Cap`: the cap height of the primary font, or zero without one.
+    let cap = metrics.map_or(0.0, |metrics| metrics.cap_height);
     let normal_basis = match style.inherited_data.line_height {
       LineHeight::Normal => metrics.map_or(font_size, PrimaryFontMetrics::line_spacing),
       _ => 0.0,
@@ -3818,7 +3820,7 @@ impl RenderContext {
         .or_else(|| is_document_root.then_some(font_size)),
       self.sizing.line_height,
       self.sizing.root_line_height,
-      FontUnits { ch, ex },
+      FontUnits { ch, ex, cap },
     );
     // Blink's `CSSToLengthConversionData::LineHeightSize`: `lh` reads the element's own line
     // height, which resolves against its own font size.
@@ -3831,7 +3833,27 @@ impl RenderContext {
     sizing.root_line_height = sizing
       .root_line_height
       .or_else(|| is_document_root.then_some(line_height));
+    // A tree built in code has no `<html>` root, so `rcap` reads the initial font at the
+    // viewport's font size, as `rem` reads the viewport's font size.
+    sizing.root_cap = sizing.root_cap.or_else(|| {
+      Some(if is_document_root {
+        cap
+      } else {
+        self.initial_cap()
+      })
+    });
     sizing.with_color_scheme(self.used_color_scheme(style))
+  }
+
+  /// The cap height of the font the initial style selects at the viewport's font size.
+  fn initial_cap(&self) -> f32 {
+    let font_size = self.sizing.to_device(self.sizing.viewport.font_size);
+
+    self
+      .fallback_list(&ComputedStyle::default(), font_size)
+      .primary_simple_font_data()
+      .and_then(|font| font.font_metrics())
+      .map_or(0.0, |metrics| metrics.cap_height)
   }
 }
 
