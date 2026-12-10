@@ -95,7 +95,7 @@ pub struct RenderNeeds {
   /// The characters no font in their fallback chain draws, each once in document order.
   pub missing_characters: Vec<String>,
   /// The grapheme clusters holding a missing character, each once in document order, which
-  /// `glyphImages` can draw as images.
+  /// `graphemeImages` can draw as images.
   pub missing_clusters: Vec<String>,
   /// The families `font-family` or `fontFamilies` names that no font provides, each once.
   pub unresolved_families: Vec<String>,

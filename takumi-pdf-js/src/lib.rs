@@ -29,7 +29,7 @@ use takumi_bindings_common::{
 };
 use takumi_core::{
   Fonts,
-  layout::{inline::GlyphImages, needs::RenderNeeds, node::Node},
+  layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node},
   resources::{cache::Cache, image::ImageSource},
   style::{FontFamily, Lang, StyleSheet},
   viewport::Viewport,
@@ -108,7 +108,7 @@ struct Layout {
   viewport: Option<Viewport>,
   page: Option<PageOptions>,
   images: HashMap<Arc<str>, ImageSource>,
-  glyph_images: GlyphImages,
+  grapheme_images: GraphemeImages,
   lang: Option<Lang>,
 }
 
@@ -130,7 +130,7 @@ impl MeasureInputs {
       node,
       stylesheet: self.stylesheet.clone(),
       images: self.layout.images.clone(),
-      glyph_images: self.layout.glyph_images.clone(),
+      grapheme_images: self.layout.grapheme_images.clone(),
       cache: self.cache.clone(),
       page: self.layout.page,
       font_families: self.font_families.clone(),
@@ -189,7 +189,7 @@ impl PdfRenderer {
       viewport,
       page,
       images,
-      glyph_images: options.glyph_images.clone().unwrap_or_default(),
+      grapheme_images: options.grapheme_images.clone().unwrap_or_default(),
       lang,
     })
   }
@@ -348,7 +348,7 @@ impl PdfRenderer {
       viewport,
       page,
       images,
-      glyph_images,
+      grapheme_images,
       lang,
     } = self.layout(&options)?;
     let fonts = self.fonts.for_render(&options.font_scope);
@@ -359,7 +359,7 @@ impl PdfRenderer {
       node,
       stylesheet: stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?,
       images,
-      glyph_images,
+      grapheme_images,
       cache: self.cache.clone(),
       page,
       page_ranges: options

@@ -46,9 +46,9 @@ const VERTICAL_ALIGN: f32 = -0.1;
 /// The image `src` each grapheme cluster of a render draws as, resolved as an `<img>`'s `src` is.
 #[derive(Clone, Default, Debug, Deserialize)]
 #[serde(transparent)]
-pub struct GlyphImages(Arc<HashMap<Arc<str>, Arc<str>>>);
+pub struct GraphemeImages(Arc<HashMap<Arc<str>, Arc<str>>>);
 
-impl<K: Into<Arc<str>>, V: Into<Arc<str>>> FromIterator<(K, V)> for GlyphImages {
+impl<K: Into<Arc<str>>, V: Into<Arc<str>>> FromIterator<(K, V)> for GraphemeImages {
   fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
     Self(Arc::new(
       entries
@@ -59,7 +59,7 @@ impl<K: Into<Arc<str>>, V: Into<Arc<str>>> FromIterator<(K, V)> for GlyphImages 
   }
 }
 
-impl GlyphImages {
+impl GraphemeImages {
   pub(crate) fn get(&self, cluster: &str) -> Option<&Arc<str>> {
     self.0.get(cluster)
   }
@@ -138,7 +138,7 @@ pub struct ImageGlyph {
 impl ImageGlyph {
   /// The image `host`'s render draws `cluster` as, when it maps it to a `src` that resolves.
   pub(crate) fn of(cluster: &str, host: &RenderContext) -> Option<Self> {
-    let src = host.glyph_images().get(cluster)?;
+    let src = host.grapheme_images().get(cluster)?;
 
     Some(Self {
       src: Arc::clone(src),

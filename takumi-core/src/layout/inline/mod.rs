@@ -52,7 +52,7 @@ pub use self::{
   background::{FragmentBackground, InlineBackgroundFragment},
   decorations::DecorationLine,
   fragment_items::FragmentItems,
-  image_glyph::{GlyphImages, ImageGlyph},
+  image_glyph::{GraphemeImages, ImageGlyph},
   items::{DecorationLink, InlineBoxItem, ProcessedInlineSpan},
   metrics::{InlineBoxKind, VisualInlineBox},
   outline::{InlineOutlineRect, OutlineOrder},

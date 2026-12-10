@@ -1,6 +1,6 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
-import { emojiGlyphImages, type EmojiType } from "@takumi-rs/helpers/emoji";
+import { emojiGraphemeImages, type EmojiType } from "@takumi-rs/helpers/emoji";
 import {
   isNode,
   type CssInput,
@@ -37,7 +37,7 @@ type SharedRenderExtras = {
   images?: ImagesInput;
   /**
    * Where the images come from for the emoji no loaded font draws. `"from-font"` leaves every emoji
-   * to the fonts, and a `loadGlyphImages` hook replaces this.
+   * to the fonts, and a `loadGraphemeImages` hook replaces this.
    * @default "twemoji"
    */
   emoji?: EmojiType | "from-font";
@@ -146,7 +146,7 @@ async function resolveContent(
 function emojiImages(options?: PipelineOptions) {
   const emoji = options?.emoji ?? "twemoji";
 
-  return emoji === "from-font" ? undefined : emojiGlyphImages(emoji);
+  return emoji === "from-font" ? undefined : emojiGraphemeImages(emoji);
 }
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
@@ -231,10 +231,10 @@ async function prepareScene<T extends PipelineOptions>(
     ...layout,
     images: options?.images,
     signal: options?.signal,
-    loadGlyphImages: layout.loadGlyphImages ?? emojiImages(options),
+    loadGraphemeImages: layout.loadGraphemeImages ?? emojiImages(options),
   });
 
-  const { loadFallbackFonts: _, loadGlyphImages: _hook, ...output } = layout;
+  const { loadFallbackFonts: _, loadGraphemeImages: _hook, ...output } = layout;
 
   return { renderer, prepared, output: { ...output, signal: options?.signal } };
 }
@@ -343,7 +343,7 @@ async function prepareAnimation(
   const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
-    loadGlyphImages: forward.loadGlyphImages ?? emojiImages(options),
+    loadGraphemeImages: forward.loadGraphemeImages ?? emojiImages(options),
     css: mergeCss(
       options,
       scenes.flatMap((scene) => scene.css),

@@ -46,7 +46,7 @@ pub struct RenderNeeds {
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
   /// The grapheme clusters of inline text that hold a missing character, each once in document
-  /// order, which a host can map to images with [`glyph_images`](crate::context::RenderContextInit).
+  /// order, which a host can map to images with [`grapheme_images`](crate::context::RenderContextInit).
   pub missing_clusters: Vec<String>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
   pub unresolved_families: Vec<String>,
@@ -312,11 +312,11 @@ impl NeedsCollector {
   fn add_inline_text(&mut self, root: &RenderNode) {
     let mut data = InlineNode::new(root).collect_inlines();
     let context = &root.context;
-    let glyph_images = context.glyph_images();
+    let grapheme_images = context.grapheme_images();
     let text = &data.text_content;
 
-    glyph_images.split(&mut data.items, text, |cluster| {
-      glyph_images.get(cluster).is_some()
+    grapheme_images.split(&mut data.items, text, |cluster| {
+      grapheme_images.get(cluster).is_some()
     });
 
     for item in &data.items {
@@ -330,7 +330,7 @@ impl NeedsCollector {
       let item_text = &text[item.start_offset()..item.end_offset()];
 
       if item.is_image_glyph()
-        && let Some(src) = glyph_images.get(item_text)
+        && let Some(src) = grapheme_images.get(item_text)
       {
         if is_image_reference(src) {
           self.needs.images.insert(src.to_string());
@@ -526,7 +526,7 @@ mod tests {
     fonts::shaping::testing::{GEIST_MONO, register},
     layout::{
       inline::{
-        GlyphImages,
+        GraphemeImages,
         testing::{render_tree, render_with_fonts, span},
       },
       node::Node,
@@ -747,7 +747,7 @@ mod tests {
   }
 
   #[test]
-  fn reads_a_glyph_image_s_src_in_place_of_its_cluster_s_characters() {
+  fn reads_a_grapheme_image_s_src_in_place_of_its_cluster_s_characters() {
     let mut fonts = Fonts::default();
 
     register(&mut fonts, GEIST_MONO, "Geist Mono");
@@ -763,7 +763,7 @@ mod tests {
         StyleSheet::parse(".container { display: block; font-family: 'Geist Mono' }")
           .expect("stylesheet parses"),
       ))
-      .glyph_images(GlyphImages::from_iter([
+      .grapheme_images(GraphemeImages::from_iter([
         ("😀", "https://example.com/smile.svg"),
         ("🙂", "data:image/svg+xml,<svg/>"),
         ("👍", "https://example.com/thumb.svg"),

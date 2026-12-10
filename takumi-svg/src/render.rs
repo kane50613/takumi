@@ -11,7 +11,7 @@ use takumi_core::{
   layout::{
     background_image_geometry::{BoxBackgroundPaintContext, FillLayers},
     border::BorderProperties,
-    inline::{GlyphImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
+    inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
     tree::RenderNode,
@@ -58,7 +58,7 @@ pub struct SvgOptions<'g> {
   pub(crate) images: HashMap<Arc<str>, ImageSource>,
   /// The image `src` each grapheme cluster draws as.
   #[builder(default)]
-  pub(crate) glyph_images: GlyphImages,
+  pub(crate) grapheme_images: GraphemeImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(default = Cache::shared())]
   pub(crate) cache: Cache,
@@ -88,7 +88,7 @@ pub fn render(options: SvgOptions<'_>) -> Result<String> {
     )
     .sizing(SizingContext::builder().viewport(viewport).build())
     .images(Rc::new(options.images))
-    .glyph_images(options.glyph_images)
+    .grapheme_images(options.grapheme_images)
     .cache(options.cache)
     .stylesheet(options.stylesheet)
     .time_ms(options.time_ms)

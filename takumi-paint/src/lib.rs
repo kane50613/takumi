@@ -25,7 +25,7 @@ use takumi_bindings_common::{
   warning::WarningLog,
 };
 use takumi_core::{
-  layout::inline::GlyphImages,
+  layout::inline::GraphemeImages,
   paint_tree::{PaintTree, PaintTreeOptions, paint_tree, paint_tree_needs},
   resources::cache::Cache,
   style::{CssSource, FontFamily, Lang},
@@ -85,7 +85,7 @@ struct RenderOptions {
   device_pixel_ratio: Option<f32>,
   images: Option<Vec<ImageSource>>,
   /// The image `src` each grapheme cluster draws as, in place of its glyphs.
-  glyph_images: Option<GlyphImages>,
+  grapheme_images: Option<GraphemeImages>,
   css: Option<Vec<CssSource>>,
   font_families: Option<Vec<String>>,
   /// The fonts the render lists and the ones that failed.
@@ -156,7 +156,7 @@ impl Painter {
         .fonts(&fonts)
         .node(node)
         .images(images)
-        .glyph_images(options.glyph_images.unwrap_or_default())
+        .grapheme_images(options.grapheme_images.unwrap_or_default())
         .cache(self.cache.clone())
         .stylesheet(stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?)
         .font_families(options.font_families.map(FontFamily::from_names))

@@ -149,7 +149,7 @@ export interface RenderAnimationOptions {
   /** Images keyed by `src`, each carrying raw bytes. */
   images?: Array<ImageSource>;
   /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
-  glyphImages?: Record<string, string>;
+  graphemeImages?: Record<string, string>;
   /**
    * CSS to apply before rendering: stylesheet text, or a rule written as an
    * object.
@@ -204,7 +204,7 @@ export interface RenderOptions {
   /** Images keyed by `src`, each carrying raw bytes. */
   images?: Array<ImageSource>;
   /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
-  glyphImages?: Record<string, string>;
+  graphemeImages?: Record<string, string>;
   /**
    * CSS to apply before rendering: stylesheet text, or a rule written as an
    * object.
@@ -253,7 +253,7 @@ export interface SvgRenderOptions {
   /** Images keyed by `src`, each carrying raw bytes. */
   images?: Array<ImageSource>;
   /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
-  glyphImages?: Record<string, string>;
+  graphemeImages?: Record<string, string>;
   /**
    * CSS to apply before rendering: stylesheet text, or a rule written as an
    * object.

@@ -86,6 +86,8 @@ satori 0.63 draws a variable font at its default instance. Takumi applies `font-
 
 An emoji a registered color font draws comes from that font. Set `emoji: "from-font"` to fetch no emoji image at all. See [Emoji](/docs/images#emoji).
 
+Satori's `graphemeImages` option carries over as written. It maps a grapheme to the image `src` drawn in its place, whatever the fonts draw.
+
 ## How Takumi differs
 
 Takumi is one Rust engine. Its text and inline layout port Chromium's Blink, and the same layout feeds three packages.

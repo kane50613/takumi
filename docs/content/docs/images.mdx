@@ -99,17 +99,19 @@ Set `emoji` to choose the set. `render`, `renderSvg`, `renderAnimation`, `measur
 
 <sup>1</sup> See [COLR / bitmap fonts](#colr--bitmap-fonts) to load one.
 
-To draw images of your own, pass a `loadGlyphImages` hook, which replaces `emoji`. Takumi calls it once with the grapheme clusters no loaded font draws, and draws each cluster the returned object maps as that image. A cluster left out falls back to the fonts. Takumi resolves the `src` as it resolves an `<img>`'s, so it can be a URL, a `data:` URI, or SVG markup:
+To draw images of your own, pass a `loadGraphemeImages` hook, which replaces `emoji`. Takumi calls it once with the grapheme clusters no loaded font draws, and draws each cluster the returned object maps as that image. A cluster left out falls back to the fonts. Takumi resolves the `src` as it resolves an `<img>`'s, so it can be a URL, a `data:` URI, or SVG markup:
 
 ```tsx twoslash title="Draw emoji from your own images"
 import { render } from "takumi-js";
 
 const image = await render(<div tw="text-3xl">Ship it 🚀</div>, {
-  loadGlyphImages: (clusters) =>
+  loadGraphemeImages: (clusters) =>
     // [!code ++]
     clusters.includes("🚀") ? { "🚀": "https://example.com/rocket.svg" } : undefined, // [!code ++]
 });
 ```
+
+`graphemeImages` maps a grapheme cluster to its image directly, as satori's option does, and draws it whatever the fonts draw: `graphemeImages: { "★": "https://example.com/star.svg" }`.
 
 An image draws one em tall at the font size and keeps its aspect ratio, so a wide image takes more of the line. As Twemoji's inline style places an emoji `<img>`, it takes 0.1em of space before it and 0.05em after it, and sits 0.1em below the baseline. A sequence joined by `U+200D`, such as 👨‍👩‍👧, draws as one image.
 
@@ -125,7 +127,7 @@ export function GET() {
 
 Emoji detection follows the Unicode presentation rules. A pictograph that defaults to text presentation, such as `‼` or `▶`, stays text and renders with your fonts. Add `U+FE0F` after it to ask for emoji presentation, which draws an image when no loaded font draws the emoji. Add `U+FE0E` after an emoji to keep the text glyph.
 
-A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` draws no emoji as images on its own. Pass `loadGlyphImages: emojiGlyphImages("twemoji")`, with `emojiGlyphImages` from `@takumi-rs/helpers/emoji`, to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images.
+A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` draws no emoji as images on its own. Pass `loadGraphemeImages: emojiGraphemeImages("twemoji")`, with `emojiGraphemeImages` from `@takumi-rs/helpers/emoji`, to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images.
 
 ### COLR / bitmap fonts
 

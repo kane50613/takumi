@@ -291,7 +291,7 @@ impl<'c> InlineNode<'c> {
     let context = &self.block.context;
 
     context
-      .glyph_images()
+      .grapheme_images()
       .split(&mut data.items, &data.text_content, |cluster| {
         ImageGlyph::of(cluster, context).is_some()
       });

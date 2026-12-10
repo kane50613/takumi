@@ -73,11 +73,11 @@ Length and color shorthands return CSS strings. `vw` and `vh` are viewport units
 
 ## Images & emoji
 
-| Helper                           | Import                    | Use                                                            |
-| :------------------------------- | :------------------------ | :------------------------------------------------------------- |
-| `prepareImages(options)`         | `takumi-js/helpers`       | Deprecated. <sup>1</sup>                                       |
-| `emojiGlyphImages(emojiType)`    | `takumi-js/helpers/emoji` | A `loadGlyphImages` hook drawing emoji as images. <sup>2</sup> |
-| `extractEmojis(node, emojiType)` | `takumi-js/helpers/emoji` | Deprecated. <sup>3</sup>                                       |
+| Helper                           | Import                    | Use                                                               |
+| :------------------------------- | :------------------------ | :---------------------------------------------------------------- |
+| `prepareImages(options)`         | `takumi-js/helpers`       | Deprecated. <sup>1</sup>                                          |
+| `emojiGraphemeImages(emojiType)` | `takumi-js/helpers/emoji` | A `loadGraphemeImages` hook drawing emoji as images. <sup>2</sup> |
+| `extractEmojis(node, emojiType)` | `takumi-js/helpers/emoji` | Deprecated. <sup>3</sup>                                          |
 
 <sup>1</sup> Use a renderer's `prepare` instead, which reads the images a document draws and fetches
 them.
@@ -86,6 +86,6 @@ them.
 binding's `prepare`. See [Emoji](/docs/images#emoji).
 
 <sup>3</sup> It replaces emoji with `<img>` nodes, which take them out of the text. Use
-`emojiGlyphImages` instead.
+`emojiGraphemeImages` instead.
 
 `emojiType` takes the CDN values of the `emoji` option listed in [Image loading & emoji](/docs/images#dynamic-fetching). It does not take `from-font`, which fetches nothing.

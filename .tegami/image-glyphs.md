@@ -18,11 +18,11 @@ packages:
 Other changes to emoji:
 
 - An emoji that a loaded font draws now comes from that font. Only an emoji no font draws fetches an image, so `emoji: "from-font"` is needed only to fetch none.
-- A `loadGlyphImages` hook draws images of your own in place of `emoji`. It gets the grapheme clusters no loaded font draws and returns the image `src` for the ones it maps:
+- A `loadGraphemeImages` hook draws images of your own in place of `emoji`. It gets the grapheme clusters no loaded font draws and returns the image `src` for the ones it maps:
 
   ```tsx
   await render(<div>Ship it 🚀</div>, {
-    loadGlyphImages: (clusters) =>
+    loadGraphemeImages: (clusters) =>
       clusters.includes("🚀") ? { "🚀": "https://example.com/rocket.svg" } : undefined,
   });
   ```
@@ -32,14 +32,14 @@ Other changes to emoji:
 
 The renderers take this as an option of their own:
 
-- `glyphImages` maps a grapheme cluster to the image `src` drawn in its place. The `src` resolves as an `<img>`'s does, so it can be a URL, a `data:` URI, or SVG markup. The image draws one em tall and keeps its aspect ratio, with Twemoji's 0.1em and 0.05em margins and 0.1em below the baseline, and shadows and `background-clip: text` take its alpha as they take a color glyph's. In PDF, an SVG image casts no blurred `text-shadow`. The Rust option builders take it as `glyph_images`, a `GlyphImages` collected from `(cluster, src)` pairs.
-- `needs` reports `missingClusters`, the grapheme clusters that hold a character no font draws. It also reports the URLs of the glyph images the text uses with the other images.
-- `prepare` takes `loadGlyphImages`, a hook that maps `missingClusters` to image `src`s. `emojiGlyphImages` from `@takumi-rs/helpers/emoji` builds one from an emoji set.
+- `graphemeImages` maps a grapheme cluster to the image `src` drawn in its place. The `src` resolves as an `<img>`'s does, so it can be a URL, a `data:` URI, or SVG markup. The image draws one em tall and keeps its aspect ratio, with Twemoji's 0.1em and 0.05em margins and 0.1em below the baseline, and shadows and `background-clip: text` take its alpha as they take a color glyph's. In PDF, an SVG image casts no blurred `text-shadow`. The Rust option builders take it as `grapheme_images`, a `GraphemeImages` collected from `(cluster, src)` pairs.
+- `needs` reports `missingClusters`, the grapheme clusters that hold a character no font draws. It also reports the URLs of the grapheme images the text uses with the other images.
+- `prepare` takes `loadGraphemeImages`, a hook that maps `missingClusters` to image `src`s. `emojiGraphemeImages` from `@takumi-rs/helpers/emoji` builds one from an emoji set.
 
 ```ts
 const prepared = await renderer.prepare(node, {
-  glyphImages: { "★": "https://example.com/star.svg" },
-  loadGlyphImages: emojiGlyphImages("twemoji"),
+  graphemeImages: { "★": "https://example.com/star.svg" },
+  loadGraphemeImages: emojiGraphemeImages("twemoji"),
 });
 ```
 
@@ -47,9 +47,9 @@ const prepared = await renderer.prepare(node, {
 
 #### Migration
 
-Pass `emojiGlyphImages` to `prepare` in place of rewriting the tree with `extractEmojis`.
+Pass `emojiGraphemeImages` to `prepare` in place of rewriting the tree with `extractEmojis`.
 
 ```diff
 - const prepared = await renderer.prepare(extractEmojis(node, "twemoji"));
-+ const prepared = await renderer.prepare(node, { loadGlyphImages: emojiGlyphImages("twemoji") });
++ const prepared = await renderer.prepare(node, { loadGraphemeImages: emojiGraphemeImages("twemoji") });
 ```

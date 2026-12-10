@@ -97,7 +97,7 @@ export type RenderOptions = {
    */
   images?: ImageSource[];
   /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
-  glyphImages?: Record<string, string>;
+  graphemeImages?: Record<string, string>;
   /**
    * CSS to apply before rendering: stylesheet text, or a rule written as an
    * object.
@@ -175,7 +175,7 @@ export type RenderAnimationOptions = {
    */
   images?: ImageSource[];
   /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
-  glyphImages?: Record<string, string>;
+  graphemeImages?: Record<string, string>;
   drawDebugBorder?: boolean;
   /**
    * CSS to apply before rendering: stylesheet text, or a rule written as an
@@ -312,7 +312,7 @@ export type RenderNeeds = {
   loadedFontFiles: string[];
   /** The characters no font in their fallback chain draws, each once in document order. */
   missingCharacters: string[];
-  /** The grapheme clusters holding a missing character, each once in document order, which `glyphImages` can draw as images. */
+  /** The grapheme clusters holding a missing character, each once in document order, which `graphemeImages` can draw as images. */
   missingClusters: string[];
   /** The families `font-family` or `fontFamilies` names that no font provides, each once. */
   unresolvedFamilies: string[];

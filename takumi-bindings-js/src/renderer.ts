@@ -7,7 +7,12 @@ import {
 } from "@takumi-rs/helpers";
 import { defaultStore, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
 import type { JsonSource } from "./node-source";
-import type { ListedFont, FallbackFontsLoader, GlyphImagesLoader, PrepareExtras } from "./prepared";
+import type {
+  ListedFont,
+  FallbackFontsLoader,
+  GraphemeImagesLoader,
+  PrepareExtras,
+} from "./prepared";
 import { warnFontLoadFailed } from "./warning";
 import { unicodeRangeOf } from "./unicode-range";
 
@@ -146,7 +151,7 @@ type RenderExtras = {
   signal?: AbortSignal;
   images?: ImagesInput;
   loadFallbackFonts?: FallbackFontsLoader;
-  loadGlyphImages?: GlyphImagesLoader;
+  loadGraphemeImages?: GraphemeImagesLoader;
 };
 
 /**

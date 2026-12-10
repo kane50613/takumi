@@ -22,7 +22,7 @@ use crate::{
     font_fallback_map::FontFallbackMap,
   },
   geometry::{ComputedLayout, Point},
-  layout::inline::{GlyphImages, InlineLayoutCache},
+  layout::inline::{GraphemeImages, InlineLayoutCache},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
     AbsoluteColor, Affine, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext,
@@ -34,7 +34,7 @@ use crate::{
 struct RenderShared {
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
-  glyph_images: GlyphImages,
+  grapheme_images: GraphemeImages,
   cache: Cache,
   stylesheet: Arc<StyleSheet>,
   font_families: ExpandedFamilies,
@@ -73,7 +73,7 @@ pub struct RenderContextInit {
   images: Rc<HashMap<Arc<str>, ImageSource>>,
   /// The image `src` each grapheme cluster draws as.
   #[builder(default)]
-  glyph_images: GlyphImages,
+  grapheme_images: GraphemeImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(default = Cache::shared())]
   cache: Cache,
@@ -94,7 +94,7 @@ impl From<RenderContextInit> for RenderContext {
         #[cfg(not(feature = "font-face"))]
         fonts: init.fonts,
         images: init.images,
-        glyph_images: init.glyph_images,
+        grapheme_images: init.grapheme_images,
         cache: init.cache,
         stylesheet: init.stylesheet,
         font_families: ExpandedFamilies::default(),
@@ -250,8 +250,8 @@ impl RenderContext {
     &self.shared.images
   }
 
-  pub(crate) fn glyph_images(&self) -> &GlyphImages {
-    &self.shared.glyph_images
+  pub(crate) fn grapheme_images(&self) -> &GraphemeImages {
+    &self.shared.grapheme_images
   }
 
   /// What the render keeps for the renders after it.

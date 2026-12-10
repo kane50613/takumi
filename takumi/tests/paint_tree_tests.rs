@@ -900,7 +900,7 @@ fn image_glyph_records_its_src_as_an_image() {
       .node(Node::container([Node::text("a😀b")]).with_class_name("card"))
       .fonts(&CONTEXT)
       .images(TEST_IMAGES.clone())
-      .glyph_images(
+      .grapheme_images(
         [(Arc::from("😀"), Arc::from("assets/images/yeecord.png"))]
           .into_iter()
           .collect(),

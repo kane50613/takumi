@@ -19,7 +19,7 @@ use takumi_core::{
   Fonts,
   html::{FromHtmlOptions, from_html},
   layout::{
-    inline::GlyphImages,
+    inline::GraphemeImages,
     node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage},
   },
   resources::{
@@ -7962,7 +7962,7 @@ fn image_glyphs() {
       .decode_image(&checker, ImageCacheMode::Auto)
       .expect("decode checker"),
   )]);
-  let glyph_images = GlyphImages::from_iter([("😀", smile), ("👍🏽", "checker.png")]);
+  let grapheme_images = GraphemeImages::from_iter([("😀", smile), ("👍🏽", "checker.png")]);
 
   run_pdf_fixture("image-glyphs", |fonts| {
     let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 32px; color: #2563eb">
@@ -7977,7 +7977,7 @@ fn image_glyphs() {
       .viewport(Viewport::new((420, 220)))
       .fonts(fonts)
       .images(images.clone())
-      .glyph_images(glyph_images.clone())
+      .grapheme_images(grapheme_images.clone())
       .build()
   });
 }

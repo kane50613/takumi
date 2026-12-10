@@ -10,8 +10,8 @@ const SMILE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 
 const WIDE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 36"><rect width="72" height="36" rx="8" fill="currentColor"/></svg>"##;
 
 /// Inline SVG markup and an `images` key, each resolved as an `<img>`'s `src` is.
-fn glyph_images() -> GlyphImages {
-  GlyphImages::from_iter([
+fn grapheme_images() -> GraphemeImages {
+  GraphemeImages::from_iter([
     ("😀", SMILE),
     ("👨‍👩‍👧", WIDE),
     ("👍🏽", "assets/images/yeecord.png"),
@@ -42,7 +42,7 @@ fn image_glyphs() {
     .node(page())
     .fonts(&CONTEXT)
     .images(TEST_IMAGES.clone())
-    .glyph_images(glyph_images())
+    .grapheme_images(grapheme_images())
     .build();
 
   write_goldens(options, "image_glyphs").unwrap();
@@ -54,7 +54,7 @@ fn image_glyphs() {
       .node(page())
       .fonts(&CONTEXT)
       .images(TEST_IMAGES.clone())
-      .glyph_images(glyph_images())
+      .grapheme_images(grapheme_images())
       .build(),
   )
   .unwrap();
@@ -62,14 +62,14 @@ fn image_glyphs() {
   assert_ne!(without.as_raw(), with.as_raw());
 }
 
-/// Options rendering `html` with [`glyph_images`] and only `fonts`.
+/// Options rendering `html` with [`grapheme_images`] and only `fonts`.
 fn options<'g>(html: &str, fonts: &'g Fonts) -> RenderOptions<'g> {
   RenderOptions::builder()
     .viewport(create_test_viewport())
     .node(Node::from_html(html, FromHtmlOptions::default()).unwrap())
     .fonts(fonts)
     .images(TEST_IMAGES.clone())
-    .glyph_images(glyph_images())
+    .grapheme_images(grapheme_images())
     .build()
 }
 

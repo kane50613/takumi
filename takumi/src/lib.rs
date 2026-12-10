@@ -107,7 +107,7 @@ pub mod prelude {
   pub use takumi_core::{
     Cache, Error, Fonts, Result,
     layout::{
-      inline::GlyphImages,
+      inline::GraphemeImages,
       node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage, TextData},
     },
     resources::{

@@ -98,12 +98,12 @@ export type FetchImagesOptions<T extends { src: string } = FetchedImage> = Omit<
    * The `src` of the images drawn in place of glyphs. One that fails to fetch is left out without
    * rejecting the render, and its cluster falls back to the fonts.
    */
-  glyphImages?: ReadonlySet<string>;
+  graphemeImages?: ReadonlySet<string>;
 };
 
 /** Whether a failed fetch of `src` leaves the image out instead of rejecting the render. */
-function isOptional(src: string, glyphImages: ReadonlySet<string> | undefined): boolean {
-  return isEmojiImageUrl(src) || (glyphImages?.has(src) ?? false);
+function isOptional(src: string, graphemeImages: ReadonlySet<string> | undefined): boolean {
+  return isEmojiImageUrl(src) || (graphemeImages?.has(src) ?? false);
 }
 
 /**
@@ -120,9 +120,11 @@ export async function fetchImages<T extends { src: string } = FetchedImage>({
   }
 
   const { provided, tasks } = startFetches(options);
-  const optional = fulfilled(tasks.filter(({ src }) => isOptional(src, options.glyphImages)));
+  const optional = fulfilled(tasks.filter(({ src }) => isOptional(src, options.graphemeImages)));
   const fetched = await Promise.all(
-    tasks.filter(({ src }) => !isOptional(src, options.glyphImages)).map(({ fetched }) => fetched),
+    tasks
+      .filter(({ src }) => !isOptional(src, options.graphemeImages))
+      .map(({ fetched }) => fetched),
   );
   const optionalFetched = await optional;
 
@@ -140,7 +142,7 @@ async function fulfilled(tasks: ImageFetch[]): Promise<FetchedImage[]> {
 
 /**
  * Fetches as {@link fetchImages} does with `throwOnError: false`, also returning the URLs it left out
- * other than emoji and glyph images.
+ * other than emoji and grapheme images.
  *
  * @internal
  */
@@ -162,7 +164,7 @@ export async function fetchImagesSettled<T extends { src: string } = FetchedImag
   return {
     images: [...provided, ...settled.flatMap((result) => ("image" in result ? result.image : []))],
     failed: settled.flatMap((result) =>
-      "failure" in result && !isOptional(result.failure.src, options.glyphImages)
+      "failure" in result && !isOptional(result.failure.src, options.graphemeImages)
         ? result.failure
         : [],
     ),

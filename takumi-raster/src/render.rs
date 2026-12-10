@@ -21,7 +21,7 @@ use crate::stacking_context::ScenePaint;
 use crate::{
   AnimationFrame, Bitmap, Canvas, DitheringAlgorithm, Error, Fonts, RenderContext, Result,
   layout::{
-    inline::GlyphImages,
+    inline::GraphemeImages,
     node::Node,
     tree::{LayoutResults, RenderNode},
   },
@@ -48,7 +48,7 @@ pub struct RenderOptions<'g> {
   pub(crate) images: HashMap<Arc<str>, ImageSource>,
   /// The image `src` each grapheme cluster draws as.
   #[builder(default)]
-  pub(crate) glyph_images: GlyphImages,
+  pub(crate) grapheme_images: GraphemeImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(
     via_mutators(init = Cache::shared()),
@@ -106,8 +106,8 @@ impl<'g> RenderOptions<'g> {
   }
 
   /// Returns the image `src` each grapheme cluster draws as.
-  pub fn glyph_images(&self) -> &GlyphImages {
-    &self.glyph_images
+  pub fn grapheme_images(&self) -> &GraphemeImages {
+    &self.grapheme_images
   }
 }
 
@@ -146,7 +146,7 @@ impl RenderOptions<'_> {
       .fonts(fonts)
       .sizing(SizingContext::builder().viewport(self.viewport).build())
       .images(images)
-      .glyph_images(self.glyph_images.clone())
+      .grapheme_images(self.grapheme_images.clone())
       .cache(self.cache.clone())
       .stylesheet(self.stylesheet.clone())
       .time_ms(time_ms)

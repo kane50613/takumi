@@ -122,8 +122,10 @@ function splitTextToNodes(node: TextNode, emojiType: EmojiType): Node[] {
   return nodes;
 }
 
-/** A `loadGlyphImages` hook drawing each emoji among the clusters no font draws as `type`'s image. */
-export function emojiGlyphImages(type: EmojiType): (clusters: string[]) => Record<string, string> {
+/** A `loadGraphemeImages` hook drawing each emoji among the clusters no font draws as `type`'s image. */
+export function emojiGraphemeImages(
+  type: EmojiType,
+): (clusters: string[]) => Record<string, string> {
   return (clusters) =>
     Object.fromEntries(
       clusters.filter(isEmojiSegment).map((emoji) => [emoji, getEmojiUrl(emoji, type)]),
@@ -131,7 +133,7 @@ export function emojiGlyphImages(type: EmojiType): (clusters: string[]) => Recor
 }
 
 /**
- * @deprecated A render draws emoji in place of their glyphs with {@link emojiGlyphImages}, which
+ * @deprecated A render draws emoji in place of their glyphs with {@link emojiGraphemeImages}, which
  * keeps them text for line breaking and the tree for selectors.
  */
 // TODO(v3): remove, with the inline `<img>` emoji it builds.
