@@ -431,15 +431,11 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
     return settled.images;
   };
-  const requested = fetchMissing ? (await read()).images : [];
-  const loaded = fetchMissing ? await loadImages(requested) : provided;
+  const loaded = fetchMissing ? await loadImages((await read()).images) : provided;
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
-
-  request.glyphImages = withoutUnloaded(request.glyphImages, requested, loaded);
-  // The images go into the read, so text and `@font-face` files inside a downloaded SVG count, and
-  // a glyph image that failed leaves its cluster to the fonts.
+  // The images go into the read, so text and `@font-face` files inside a downloaded SVG count.
   const readWithImages = () =>
-    entries.length > 0 || request.glyphImages ? needs({ ...request, images: entries }) : read();
+    entries.length > 0 ? needs({ ...request, images: entries }) : read();
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
   /**
    * Maps the clusters `coverage` finds no font for to images with `loadGlyphImages`, fetching the
@@ -475,8 +471,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
     entries.push(...fetched.map((image) => ({ cache, ...image })));
 
-    // A cluster whose image failed to fetch falls back to the fonts, and the text of a downloaded
-    // SVG reaches its own, so a read after the fetch counts both.
+    // A cluster whose image failed to fetch falls back to the fonts, which the read after counts.
     request.glyphImages = withoutUnloaded(request.glyphImages, fresh, fetched);
 
     return read();
@@ -572,23 +567,13 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
       // A read saw each listed font as loading, which a listed font that failed makes wrong, and
       // saw none of the fonts when none is listed.
-      // Each read moves a rule whose file failed on to its next `src`.
-      const readCoverage = () =>
-        resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles);
-      // A glyph image's SVG can reach `@font-face` files no earlier read did.
-      const coverage = await loadReached(
-        registry,
-        await mapGlyphImages(
-          listed && kept?.length === subset?.length
-            ? reached
-            : resolvedFonts
-              ? await readCoverage()
-              : (reached ?? (await readCoverage())),
-          readCoverage,
-        ),
-        readCoverage,
-        { tried, fetch: fontFileFetch, signal },
-        load(lease),
+      const coverage = await mapGlyphImages(
+        listed && kept?.length === subset?.length
+          ? reached
+          : resolvedFonts
+            ? await readLoaded(kept, fontFamilies)
+            : (reached ?? (await readWithImages())),
+        () => (resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles)),
       );
       const characters = coverage?.missingCharacters ?? [];
       const added =
