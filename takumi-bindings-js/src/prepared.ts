@@ -56,11 +56,15 @@ export type PrepareExtras = {
 };
 
 /**
- * What a render reads its source with: {@link PrepareExtras} and the fallback `fontFamilies`.
+ * What a render reads its source with: {@link PrepareExtras}, the fallback `fontFamilies`, and the
+ * `glyphImages` the hook adds to.
  *
  * @internal
  */
-export type SourceExtras = PrepareExtras & { fontFamilies?: string[] };
+export type SourceExtras = PrepareExtras & {
+  fontFamilies?: string[];
+  glyphImages?: Record<string, string>;
+};
 
 /** {@link SourceExtras} apart from the layout options of `T`. */
 type SplitExtras<T> = { extras: SourceExtras; layout: Omit<T, keyof SourceExtras> };
@@ -81,10 +85,19 @@ export function splitExtras<T extends SourceExtras>({
   fontFamilies,
   loadFallbackFonts,
   loadGlyphImages,
+  glyphImages,
   ...layout
 }: T): SplitExtras<T> {
   return {
-    extras: { fonts, images, signal, fontFamilies, loadFallbackFonts, loadGlyphImages },
+    extras: {
+      fonts,
+      images,
+      signal,
+      fontFamilies,
+      loadFallbackFonts,
+      loadGlyphImages,
+      glyphImages,
+    },
     layout,
   };
 }
@@ -153,7 +166,7 @@ export type NeedsRequest = {
   fontFamilies?: string[];
   /** The fonts the render lists, and the `@font-face` files and optional fonts that failed, so their rules move on to their next `src`. */
   fontScope: FontScope;
-  /** The image `src` each cluster `loadGlyphImages` mapped draws as. */
+  /** The image `src` each cluster draws as: the render's own and the hook's, without the ones that failed to fetch. */
   glyphImages?: Record<string, string>;
 };
 
@@ -181,57 +194,26 @@ export function needsArgs<TLayout>(
   },
   ListedFont[] | undefined,
 ] {
-  return [{ ...layout, ...withGlyphImages(glyphImages), images, fontFamilies, fontScope }, fonts];
-}
-
-/** Whether `value` maps strings to strings, as `glyphImages` does. */
-function isStringRecord(value: unknown): value is Record<string, string> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    Object.values(value).every((entry) => typeof entry === "string")
-  );
-}
-
-/** The `glyphImages` option `layout` sets itself. */
-function ownGlyphImages(layout: unknown): Record<string, string> | undefined {
-  const own =
-    typeof layout === "object" && layout !== null && "glyphImages" in layout
-      ? layout.glyphImages
-      : undefined;
-
-  return isStringRecord(own) ? own : undefined;
-}
-
-/** `glyphImages` in place of the layout's own when a read changed them, or nothing to change. */
-function withGlyphImages(glyphImages: Record<string, string> | undefined): {
-  glyphImages?: Record<string, string>;
-} {
-  return glyphImages ? { glyphImages } : {};
+  return [{ ...layout, images, fontFamilies, fontScope, glyphImages }, fonts];
 }
 
 /**
- * `own` without the clusters whose image was `requested` and did not load, so they fall back to
- * the fonts, or `undefined` when every one loaded.
+ * `glyphImages` without the clusters whose image was `requested` and did not load, so they fall
+ * back to the fonts.
  */
-function withoutUnfetched(
-  own: Record<string, string> | undefined,
+function withoutUnloaded(
+  glyphImages: Record<string, string> | undefined,
   requested: string[],
   loaded: { src: string }[],
 ): Record<string, string> | undefined {
-  const failed = Object.values(own ?? {}).filter(
-    (src) => requested.includes(src) && !loaded.some((image) => image.src === src),
+  return (
+    glyphImages &&
+    Object.fromEntries(
+      Object.entries(glyphImages).filter(
+        ([, src]) => !requested.includes(src) || loaded.some((image) => image.src === src),
+      ),
+    )
   );
-
-  return own && failed.length > 0 ? withoutFailed(own, failed) : undefined;
-}
-
-/** `glyphImages` without the clusters whose image is one of `failed`. */
-function withoutFailed(
-  glyphImages: Record<string, string>,
-  failed: string[],
-): Record<string, string> {
-  return Object.fromEntries(Object.entries(glyphImages).filter(([, src]) => !failed.includes(src)));
 }
 
 type PreparedState<TSource, TLayout> = {
@@ -244,7 +226,6 @@ type PreparedState<TSource, TLayout> = {
   loadedFonts: FontLoader[] | undefined;
   fontFamilies: string[] | undefined;
   images: ImageSource[];
-  /** The image `src` each cluster `loadGlyphImages` mapped draws as. */
   glyphImages: Record<string, string> | undefined;
   /** The `@font-face` files the source draws with, which a render loads again once the renderer evicted them. */
   fontFiles: string[];
@@ -416,6 +397,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     fonts: listed,
     fontFamilies,
     fontScope: fontScope(listedKeys, []),
+    glyphImages: extras.glyphImages,
   };
   let first: Promise<SourceNeeds> | undefined;
   const read = () => (first ??= Promise.resolve(needs(request)));
@@ -435,7 +417,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       sources: provided,
       store: downloadStore(fetchOptions.fetch),
       fetchCache,
-      glyphImages: new Set(Object.values({ ...ownGlyphImages(layout), ...request.glyphImages })),
+      glyphImages: new Set(Object.values(request.glyphImages ?? {})),
       signal,
     };
 
@@ -452,10 +434,10 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const requested = fetchMissing ? (await read()).images : [];
   const loaded = fetchMissing ? await loadImages(requested) : provided;
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
-  const own = ownGlyphImages(layout);
 
-  request.glyphImages = withoutUnfetched(own, requested, loaded);
-  // The images go into the read, so text and `@font-face` files inside a downloaded SVG count.
+  request.glyphImages = withoutUnloaded(request.glyphImages, requested, loaded);
+  // The images go into the read, so text and `@font-face` files inside a downloaded SVG count, and
+  // a glyph image that failed leaves its cluster to the fonts.
   const readWithImages = () =>
     entries.length > 0 || request.glyphImages ? needs({ ...request, images: entries }) : read();
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
@@ -478,7 +460,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
     const sources = new Set(Object.values(glyphImages));
 
-    request.glyphImages = { ...(request.glyphImages ?? own), ...glyphImages };
+    request.glyphImages = { ...request.glyphImages, ...glyphImages };
 
     const mapped = await read();
     const fresh = mapped.images.filter(
@@ -495,11 +477,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
     // A cluster whose image failed to fetch falls back to the fonts, and the text of a downloaded
     // SVG reaches its own, so a read after the fetch counts both.
-    const failed = fresh.filter((src) => !fetched.some((image) => image.src === src));
-
-    if (failed.length > 0) {
-      request.glyphImages = withoutFailed(request.glyphImages, failed);
-    }
+    request.glyphImages = withoutUnloaded(request.glyphImages, fresh, fetched);
 
     return read();
   };
@@ -766,10 +744,10 @@ export function renderPrepared<
           {
             ...encoding,
             ...state.layout,
-            ...withGlyphImages(state.glyphImages),
             images,
             fontFamilies,
             fontScope: fontScope(listed, [...state.failedFontFiles, ...failed]),
+            glyphImages: state.glyphImages,
           },
           signal,
         );
