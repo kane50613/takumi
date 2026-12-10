@@ -111,7 +111,7 @@ const image = await render(<div tw="text-3xl">Ship it 🚀</div>, {
 });
 ```
 
-An image draws one em tall at the font size and keeps its aspect ratio, so a wide image takes more of the line. A sequence joined by `U+200D`, such as 👨‍👩‍👧, draws as one image.
+An image draws one em tall at the font size and keeps its aspect ratio, so a wide image takes more of the line. As Twemoji's inline style places an emoji `<img>`, it takes 0.1em of space before it and 0.05em after it, and sits 0.1em below the baseline. A sequence joined by `U+200D`, such as 👨‍👩‍👧, draws as one image.
 
 ```tsx twoslash title="Fetch emoji images"
 import { ImageResponse } from "takumi-js/response";

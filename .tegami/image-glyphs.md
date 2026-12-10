@@ -32,7 +32,7 @@ Other changes to emoji:
 
 The renderers take this as an option of their own:
 
-- `glyphImages` maps a grapheme cluster to the image `src` drawn in its place. The `src` resolves as an `<img>`'s does, so it can be a URL, a `data:` URI, or SVG markup. The image draws one em tall and keeps its aspect ratio, and shadows and `background-clip: text` take its alpha as they take a color glyph's. In PDF, an SVG image casts no blurred `text-shadow`. The Rust option builders take it as `glyph_images`, a `GlyphImages` collected from `(cluster, src)` pairs.
+- `glyphImages` maps a grapheme cluster to the image `src` drawn in its place. The `src` resolves as an `<img>`'s does, so it can be a URL, a `data:` URI, or SVG markup. The image draws one em tall and keeps its aspect ratio, with Twemoji's 0.1em and 0.05em margins and 0.1em below the baseline, and shadows and `background-clip: text` take its alpha as they take a color glyph's. In PDF, an SVG image casts no blurred `text-shadow`. The Rust option builders take it as `glyph_images`, a `GlyphImages` collected from `(cluster, src)` pairs.
 - `needs` reports `missingClusters`, the grapheme clusters that hold a character no font draws. It also reports the URLs of the glyph images the text uses with the other images.
 - `prepare` takes `loadGlyphImages`, a hook that maps `missingClusters` to image `src`s. `emojiGlyphImages` from `@takumi-rs/helpers/emoji` builds one from an emoji set.
 
