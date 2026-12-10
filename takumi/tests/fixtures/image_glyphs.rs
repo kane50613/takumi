@@ -86,7 +86,7 @@ fn latin_fonts() -> Fonts {
 }
 
 /// An image glyph advances by the image's aspect ratio at the font size, so a 2:1 image takes two
-/// ems.
+/// ems, plus Twemoji's 0.1em and 0.05em margins.
 #[test]
 fn image_glyph_advances_by_its_aspect_ratio() {
   let measured = measure(options(
@@ -94,7 +94,7 @@ fn image_glyph_advances_by_its_aspect_ratio() {
     &CONTEXT,
   ))
   .unwrap();
-  assert_eq!(measured.children[0].width, 100.0);
+  assert_eq!(measured.children[0].width, 107.5);
 }
 
 /// A cluster drawn as an image needs no font, so it is not uncovered, while a sequence the
@@ -131,7 +131,7 @@ fn letter_spacing_follows_each_image_glyph() {
   ))
   .unwrap();
 
-  assert_eq!(measured.children[0].width, 50.0);
+  assert_eq!(measured.children[0].width, 56.0);
 
   // A ZWJ sequence is one typographic character, which letter spacing follows once.
   let measured = measure(options(
@@ -140,5 +140,5 @@ fn letter_spacing_follows_each_image_glyph() {
   ))
   .unwrap();
 
-  assert_eq!(measured.children[0].width, 70.0);
+  assert_eq!(measured.children[0].width, 76.0);
 }

@@ -24,7 +24,7 @@ use serde::Deserialize;
 use crate::{
   context::RenderContext,
   fonts::{font::Font, shaping::shape_result::ShapeResult},
-  geometry::Size,
+  geometry::{Point, Size},
   layout::{
     inline::inline_item::{InlineItem, InlineItemType, InlineItems, split},
     node::resolve_image,
@@ -35,6 +35,13 @@ use crate::{
     image_buffer::ImageBuffer,
   },
 };
+
+/// Twemoji's inline style for an emoji `<img>`, in ems: `margin: 0 .05em 0 .1em` and
+/// `vertical-align: -0.1em`, which `extractEmojis` gave its `<img>` nodes.
+/// <https://github.com/jdecked/twemoji#inline-styles>
+const MARGIN_LEFT: f32 = 0.1;
+const MARGIN_RIGHT: f32 = 0.05;
+const VERTICAL_ALIGN: f32 = -0.1;
 
 /// The image `src` each grapheme cluster of a render draws as, resolved as an `<img>`'s `src` is.
 #[derive(Clone, Default, Debug, Deserialize)]
@@ -155,15 +162,35 @@ impl ImageGlyph {
     &self.host
   }
 
-  /// How wide the image draws at `font_size`: one em tall, keeping its aspect ratio.
+  /// How far the pen moves past the image and its margins at `font_size`.
   pub(crate) fn advance(&self, font_size: f32) -> f32 {
+    font_size * MARGIN_LEFT + self.size(font_size).width + font_size * MARGIN_RIGHT
+  }
+
+  /// Where the image draws from the pen on the baseline at `font_size`, and its size.
+  pub(crate) fn placement(&self, font_size: f32) -> (Point<f32>, Size<f32>) {
+    let size = self.size(font_size);
+    let origin = Point {
+      x: font_size * MARGIN_LEFT,
+      y: -font_size * VERTICAL_ALIGN - size.height,
+    };
+
+    (origin, size)
+  }
+
+  /// The image's size at `font_size`: one em tall, keeping its aspect ratio.
+  fn size(&self, font_size: f32) -> Size<f32> {
     let (width, height) = self.image.dimensions();
+    let width = if height == 0.0 {
+      font_size
+    } else {
+      font_size * width / height
+    };
 
-    if height == 0.0 {
-      return font_size;
+    Size {
+      width,
+      height: font_size,
     }
-
-    font_size * width / height
   }
 
   /// The image decoded at `width` by `height` pixels as a bitmap glyph stretched over `size`, or

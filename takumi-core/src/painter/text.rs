@@ -14,7 +14,7 @@ use crate::{
   layout::{
     inline::{
       DecorationLine, DecorationLink, FragmentBackground, ImageGlyph, InlineBackgroundFragment,
-      InlineRunLayout, PositionedInlineRun, ProcessedInlineSpan, RunMetrics,
+      InlineRunLayout, PositionedInlineRun, ProcessedInlineSpan,
     },
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
     tree::RenderNode,
@@ -620,8 +620,8 @@ impl PaintedRun<'_> {
   }
 }
 
-/// Paints the image of `run`, a grapheme cluster the render draws as an image, one em tall on the
-/// baseline at the start of its spaces, which also hold its letter spacing.
+/// Paints the image of `run`, a grapheme cluster the render draws as an image, placed from the pen
+/// on the baseline at the start of its space, which also holds its letter spacing.
 fn paint_image_glyph(
   run: &PositionedInlineRun,
   glyph: &ImageGlyph,
@@ -630,23 +630,13 @@ fn paint_image_glyph(
   device: &mut dyn GlyphDevice,
 ) {
   let shaped = &run.glyph_run;
-  let RunMetrics {
-    ascent, descent, ..
-  } = shaped.metrics;
-  let above = if ascent + descent > 0.0 {
-    shaped.font_size * ascent / (ascent + descent)
-  } else {
-    shaped.font_size
-  };
+  let (placed, size) = glyph.placement(shaped.font_size);
   let origin = run.glyph_offset(frame.layout)
     + Point {
       x: shaped.offset,
-      y: shaped.baseline - above,
-    };
-  let size = Size {
-    width: glyph.advance(shaped.font_size),
-    height: shaped.font_size,
-  };
+      y: shaped.baseline,
+    }
+    + placed;
 
   device.draw_image_glyph(
     glyph,
