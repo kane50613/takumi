@@ -487,7 +487,7 @@ impl Backdrop {
       );
     }
 
-    let Some(to_element) = residual.invert() else {
+    let Some(to_element) = transform.invert_layer_residual() else {
       return Ok(None);
     };
     let reach = backdrop_filter_padding(filters, &context.sizing, scale);

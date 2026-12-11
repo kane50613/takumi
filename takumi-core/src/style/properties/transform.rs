@@ -355,6 +355,20 @@ impl Affine {
     (Point { x, y }, residual)
   }
 
+  /// The inverse of the residual [`Affine::decompose_layer`] leaves, the scale after the whole
+  /// transform's inverse, so a residual too thin for [`Affine::invert`]'s cutoff still inverts
+  /// wherever the transform does.
+  pub fn invert_layer_residual(self) -> Option<Self> {
+    let (x, y) = self.scale_components();
+    let inverse = self.invert()?;
+
+    if x != 0.0 && y != 0.0 {
+      Some(Self::scale(x, y) * inverse)
+    } else {
+      Some(inverse)
+    }
+  }
+
   /// Whether the transform only moves, exactly, which a layer it places needs no resampling for.
   /// [`Affine::only_translation`] is the tolerant test.
   pub fn is_translation(self) -> bool {
@@ -791,6 +805,38 @@ mod tests {
   use crate::viewport::Viewport;
 
   #[cfg(feature = "svg")]
+
+  /// A skew steep enough that the residual's determinant falls under `invert`'s cutoff still
+  /// inverts through the whole transform, which `invert` accepts.
+  #[test]
+  fn a_thin_layer_residual_inverts_through_the_whole_transform() {
+    let steep = Affine {
+      a: 10_000_000.0,
+      b: 0.0,
+      c: -10_000_000.0,
+      d: 1.0,
+      x: 0.0,
+      y: 0.0,
+    };
+    let (_, residual) = steep.decompose_layer();
+    let to_layer = steep
+      .invert_layer_residual()
+      .expect("the transform inverts");
+    let identity = residual * to_layer;
+
+    assert!(residual.invert().is_none());
+    for (value, expected) in [
+      (identity.a, 1.0),
+      (identity.b, 0.0),
+      (identity.c, 0.0),
+      (identity.d, 1.0),
+      (identity.x, 0.0),
+      (identity.y, 0.0),
+    ] {
+      assert!((value - expected).abs() < 1e-3, "{identity:?}");
+    }
+  }
+
   #[test]
   fn a_scale_and_its_normal_inverse_multiply_back_to_identity() {
     let scale = Affine::scale(0.2, 0.2);

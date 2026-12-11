@@ -209,8 +209,8 @@ pub fn expand_filter_bounds(
   }
 
   let (scale, residual) = transform.decompose_layer();
-  let Some(layer) = residual
-    .invert()
+  let Some(layer) = transform
+    .invert_layer_residual()
     .and_then(|to_layer| bounds.mapped(to_layer))
   else {
     return bounds;

@@ -214,12 +214,10 @@ impl ScenePainter<'_, '_> {
 
     let viewport = canvas.viewport();
     let surface = match layer_space {
-      Some((scale, residual)) => {
-        match layer_space_surface(viewport, bounds, &context, scale, residual) {
-          None => return Ok(OpenEffect::Hidden),
-          surface => surface,
-        }
-      }
+      Some((scale, _)) => match layer_space_surface(viewport, bounds, &context, scale) {
+        None => return Ok(OpenEffect::Hidden),
+        surface => surface,
+      },
       None => None,
     };
     let placement = match surface {
@@ -280,7 +278,7 @@ impl ScenePainter<'_, '_> {
       let outer = self.space;
 
       // The layer's pixels start at its placement, in the space the residual places.
-      if let Some(to_layer) = residual.invert() {
+      if let Some(to_layer) = context.transform.invert_layer_residual() {
         self.space = to_layer * outer;
       }
 
@@ -527,9 +525,8 @@ fn layer_space_surface(
   bounds: Option<SceneBounds>,
   context: &RenderContext,
   scale: Point<f32>,
-  residual: Affine,
 ) -> Option<CanvasViewport> {
-  let to_layer = residual.invert()?;
+  let to_layer = context.transform.invert_layer_residual()?;
   let visible = viewport.bounds().mapped(to_layer)?;
   let reach = filter_padding(&context.style.misc1_data.filter, &context.sizing, scale);
   let content = bounds
