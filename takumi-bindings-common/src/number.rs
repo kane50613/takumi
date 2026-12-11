@@ -40,7 +40,8 @@ pub fn round<T: Integer, E: Error>(name: &str, value: f64) -> Result<T, E> {
 fn round_within<T: Integer, E: Error>(name: &str, value: f64, min: f64, max: f64) -> Result<T, E> {
   let rounded = value.round();
 
-  if rounded.is_finite() && (min..=max).contains(&rounded) {
+  // `max + 1.0` bounds an integer exclusively, since `i64::MAX as f64` rounds up to 2^63.
+  if rounded.is_finite() && rounded >= min && rounded < max + 1.0 {
     return Ok(T::from_rounded(rounded));
   }
 
@@ -94,13 +95,21 @@ options! {
 /// Deserializes `quality`, which saturates above 100 as `Quality::new` clamps it.
 pub fn quality<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u8>, D::Error> {
   Option::<f64>::deserialize(deserializer)?
-    .map(|value| round_within("quality", value.min(100.0), 0.0, 100.0))
+    .map(clamp_quality)
     .transpose()
+}
+
+/// `value` as a quality from 0 to 100, saturating above 100.
+fn clamp_quality<E: Error>(value: f64) -> Result<u8, E> {
+  let saturated = if value > 100.0 { 100.0 } else { value };
+
+  round_within("quality", saturated, 0.0, 100.0)
 }
 
 #[cfg(test)]
 mod tests {
   use serde::Deserialize;
+  use serde::de::value::Error as ValueError;
   use serde_json::{Error, from_str};
 
   #[derive(Deserialize)]
@@ -144,6 +153,17 @@ mod tests {
       error.contains("`quality` must be a number from 0 to 100, got -5"),
       "{error}"
     );
+  }
+
+  #[test]
+  fn rejects_a_time_past_i64() {
+    assert!(super::round::<i64, ValueError>("timeMs", 9.3e18).is_err());
+    assert!(super::round::<i64, ValueError>("timeMs", i64::MAX as f64).is_err());
+  }
+
+  #[test]
+  fn rejects_a_nan_quality() {
+    assert!(super::clamp_quality::<ValueError>(f64::NAN).is_err());
   }
 
   #[test]
