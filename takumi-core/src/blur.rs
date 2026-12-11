@@ -30,15 +30,10 @@ pub(crate) fn reach(sigma: f32) -> f32 {
 /// The decimated support grows at most 4.9 pixels per unit of sigma, past one pixel.
 const REACH_PER_SIGMA: f32 = 5.0;
 
-/// Blurs premultiplied RGBA pixels in place, treating pixels past the edges as transparent.
-// Inlined so the loops compile at the caller's opt-level, not takumi-core's "z".
-#[inline]
-pub fn blur_rgba(pixels: &mut [[u8; 4]], width: usize, height: usize, sigma: f32) {
-  blur_rgba_axes(pixels, width, height, Point { x: sigma, y: sigma });
-}
-
 /// Blurs premultiplied RGBA pixels in place with a sigma for each axis, as `feGaussianBlur` has,
-/// capped as Skia's `SkBlurImageFilter` caps every image filter's blur.
+/// capped as Skia's `SkBlurImageFilter` caps every image filter's blur, treating pixels past the
+/// edges as transparent.
+// Inlined so the loops compile at the caller's opt-level, not takumi-core's "z".
 #[inline]
 pub fn blur_rgba_axes(pixels: &mut [[u8; 4]], width: usize, height: usize, sigma: Point<f32>) {
   blur_in_place(pixels, width, height, sigma.map(image_filter_sigma));
@@ -56,7 +51,7 @@ pub fn image_filter_sigma(sigma: f32) -> f32 {
 /// Skia's `kMaxSigma` in `SkBlurImageFilter.cpp`.
 const MAX_IMAGE_FILTER_SIGMA: f32 = 532.0;
 
-/// Blurs an alpha mask in place, as [`blur_rgba`] does.
+/// Blurs an alpha mask in place, as [`blur_rgba_axes`] does.
 #[inline]
 pub fn blur_alpha(alpha: &mut [u8], width: usize, height: usize, sigma: f32) {
   blur_alpha_axes(alpha, width, height, Point { x: sigma, y: sigma });
@@ -893,8 +888,8 @@ impl Layout {
 #[cfg(test)]
 mod tests {
   use super::{
-    Axis, Layout, Placement, Point, Size, Span, blur_alpha, blur_alpha_region, blur_rgba,
-    blur_rgba_axes, reach, spans,
+    Axis, Layout, Placement, Point, Size, Span, blur_alpha, blur_alpha_region, blur_rgba_axes,
+    reach, spans,
   };
 
   #[test]
@@ -1031,7 +1026,7 @@ mod tests {
     let mut pixels = vec![[0u8; 4]; width * height];
 
     pixels[4] = [255; 4];
-    blur_rgba(&mut pixels, width, height, 1.0);
+    blur_rgba_axes(&mut pixels, width, height, Point { x: 1.0, y: 1.0 });
 
     assert_eq!(pixels[3], pixels[5]);
     assert_eq!(pixels[2], pixels[6]);

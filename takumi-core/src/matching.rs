@@ -757,12 +757,12 @@ pub(crate) struct MatchedDeclarationsView<'a> {
 
 impl<'a> MatchedDeclarationsView<'a> {
   /// Matched blocks without `!important` from named layers and the `tw` layer, in cascade order.
-  pub fn layered_normal(&self) -> &[MatchedBlock<'a>] {
+  pub(crate) fn layered_normal(&self) -> &[MatchedBlock<'a>] {
     &self.normal[..self.unlayered_start]
   }
 
   /// Matched unlayered blocks without `!important`, in cascade order.
-  pub fn unlayered_normal(&self) -> &[MatchedBlock<'a>] {
+  pub(crate) fn unlayered_normal(&self) -> &[MatchedBlock<'a>] {
     &self.normal[self.unlayered_start..]
   }
 

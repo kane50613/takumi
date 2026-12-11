@@ -592,28 +592,4 @@ impl<'c> BoxPainter<'c> {
 
     OutlineGeometry::painted(self.context, self.snapped.size())
   }
-
-  /// Whether the box paints a background, border, shadow or outline.
-  pub fn paints_decorations(&self) -> bool {
-    let style = &self.context.style;
-    let current_color = self.context.current_color;
-    let background = !style
-      .background_data
-      .background_color
-      .resolve(current_color)
-      .is_fully_transparent()
-      || style.has_background_image();
-    let shadows = self.shadows();
-
-    (background && self.background_clip().shape(self.snapped.size()).is_some())
-      || self.border.has_visible_sides()
-      || !shadows.inset.is_empty()
-      || !shadows.outer.is_empty()
-      || (!style
-        .misc3_data
-        .outline_color
-        .resolve(current_color)
-        .is_fully_transparent()
-        && self.outline().is_some())
-  }
 }

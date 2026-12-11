@@ -235,7 +235,11 @@ impl InlineRunLayout<'_> {
 impl InlineLines<'_> {
   /// The items the layer of the span `layer` among `spans` paints, or the block itself for
   /// `None`: those whose innermost span painting as a layer of its own is that one.
-  pub fn in_layer(mut self, spans: &[ProcessedInlineSpan<'_>], layer: Option<usize>) -> Self {
+  pub(crate) fn in_layer(
+    mut self,
+    spans: &[ProcessedInlineSpan<'_>],
+    layer: Option<usize>,
+  ) -> Self {
     self
       .runs
       .retain(|run| run.span_chain(spans).and_then(DecorationLink::layer) == layer);
@@ -269,7 +273,7 @@ impl InlineLines<'_> {
   }
 
   /// The span fragments that paint a background or a border, in paint order.
-  pub fn background_fragments(&self) -> &[&InlineBackgroundFragment<'_>] {
+  pub(crate) fn background_fragments(&self) -> &[&InlineBackgroundFragment<'_>] {
     &self.background_fragments
   }
 
@@ -321,7 +325,7 @@ impl InlineLines<'_> {
   }
 
   /// Paints the text of the block at `frame`, shadows then glyphs, without the span backgrounds.
-  pub fn paint_glyphs(
+  pub(crate) fn paint_glyphs(
     &self,
     spans: &[ProcessedInlineSpan<'_>],
     style: &SizedFontStyle,
@@ -384,7 +388,7 @@ impl InlineLines<'_> {
 impl InlineLines<'_> {
   /// Paints the glyphs and decorations of the visible runs of the block at `frame` into a
   /// [`GlyphDevice::fill_text_clip`] mask.
-  pub fn paint_mask(
+  pub(crate) fn paint_mask(
     &self,
     spans: &[ProcessedInlineSpan<'_>],
     style: &SizedFontStyle,

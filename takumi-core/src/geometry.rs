@@ -171,7 +171,7 @@ impl<T> Size<T> {
   }
 
   /// Combines this size with `other` dimension-wise through `f`.
-  pub fn zip_map<O, R>(self, other: Size<O>, f: impl Fn(T, O) -> R) -> Size<R> {
+  pub(crate) fn zip_map<O, R>(self, other: Size<O>, f: impl Fn(T, O) -> R) -> Size<R> {
     Size {
       width: f(self.width, other.width),
       height: f(self.height, other.height),
@@ -480,12 +480,12 @@ impl ComputedLayout {
   }
 
   /// Padding-box width: border-box width minus the border on both sides.
-  pub fn padding_box_width(&self) -> f32 {
+  pub(crate) fn padding_box_width(&self) -> f32 {
     self.size.width - self.border.left - self.border.right
   }
 
   /// Padding-box height: border-box height minus the border on both sides.
-  pub fn padding_box_height(&self) -> f32 {
+  pub(crate) fn padding_box_height(&self) -> f32 {
     self.size.height - self.border.top - self.border.bottom
   }
 
