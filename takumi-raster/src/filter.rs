@@ -6,18 +6,20 @@ use takumi_core::{Error, style::FilterReference};
 use takumi_core::{
   filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
+  paint::SpreadMethod,
   scene::SceneBounds,
 };
 
 #[cfg(feature = "svg")]
 use crate::svg::apply_svg_filter;
 use crate::{
-  BlurType, BorderProperties, Canvas, CanvasViewport, DrawTarget, OverlayOptions, PaintSource,
-  Placement, RenderContext, Result, SizedShadow, apply_blur_alpha_bytes, apply_blur_rgba_bytes,
-  canvas::{blit_paint_source_translation, overlay_image},
+  BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, RenderContext,
+  Result, SizedShadow, apply_blur_alpha_bytes, apply_blur_rgba_bytes,
+  canvas::blit_paint_source_translation,
   checked_area, clamp_to_max_texture_size,
   color_filter::ColorFilters,
   mul_div_255, render_mask,
+  sampler::{ImageFilter, ImageShader},
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{AbsoluteColor, Affine, BlendMode, Filter, ImageScalingAlgorithm, SizingContext},
   surface_with_output,
@@ -399,31 +401,38 @@ impl CanvasViewport {
 
 /// The pixels of `layer`, in an element's upright space, sampled from `canvas` through
 /// `to_upright`, from the canvas's space to the upright one, as a render surface reads what lies
-/// under it.
-fn read_through(canvas: &Canvas, to_upright: Affine, layer: CanvasViewport) -> Option<Pixmap> {
+/// under it. The backdrop is the canvas within `crop`, mirrored past its edges, as viz crops a
+/// backdrop filter's input to the backdrop's bounds with `SkTileMode::kMirror`.
+/// <https://source.chromium.org/chromium/chromium/src/+/main:components/viz/service/display/skia_renderer.cc>
+fn read_through(
+  canvas: &Canvas,
+  to_upright: Affine,
+  layer: CanvasViewport,
+  crop: SceneBounds,
+) -> Option<Pixmap> {
   let viewport = canvas.viewport();
   let size = layer.size;
   let to_pixels = Affine::translation(-layer.origin.x as f32, -layer.origin.y as f32) * to_upright;
-  let reached = SceneBounds::of_rect(size.map(|v| v as f32), to_pixels.invert()?)?;
-  let source = viewport.clamp_bounds(reached, 1)?;
+  let source = viewport.clamp_bounds(crop, 0)?;
   let raw = canvas.read_region(viewport.to_local(source));
   let source_pixmap = Pixmap::from_vec(raw, Size::new(source.width, source.height))?;
+  let shader = ImageShader::new(
+    source_pixmap.as_ref(),
+    to_pixels * Affine::translation(source.left as f32, source.top as f32),
+    None,
+    SpreadMethod::Reflect,
+    ImageFilter::Linear,
+    1.0,
+  )?;
   let mut upright = Pixmap::new(size)?;
 
-  overlay_image(
-    &mut DrawTarget {
-      pixmap: &mut upright.as_mut(),
-      combined_mask: None,
-      glyphs: canvas.glyphs(),
-    },
-    source_pixmap.as_ref(),
-    OverlayOptions {
-      border: BorderProperties::default(),
-      transform: to_pixels * Affine::translation(source.left as f32, source.top as f32),
-      algorithm: ImageScalingAlgorithm::Auto,
-      mode: BlendMode::Normal,
-    },
-  );
+  for (y, row) in upright
+    .pixels_mut()
+    .chunks_exact_mut(size.width as usize)
+    .enumerate()
+  {
+    shader.shade_row(0, y as i32, row);
+  }
 
   Some(upright)
 }
@@ -504,7 +513,9 @@ impl Backdrop {
     else {
       return Ok(None);
     };
-    let Some(upright) = read_through(canvas, to_element, layer) else {
+    let Some(upright) = SceneBounds::of_rect(layout_size, transform)
+      .and_then(|crop| read_through(canvas, to_element, layer, crop))
+    else {
       return Ok(None);
     };
     let CoverageMask { alpha, placement } = render_mask(

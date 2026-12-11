@@ -704,6 +704,31 @@ mod tests {
     Ok(())
   }
 
+  /// A turned backdrop filter reads the canvas mirrored past its edge, so a blur at the canvas's
+  /// edge samples the backdrop there rather than the transparency past it.
+  #[test]
+  fn a_turned_backdrop_blur_mirrors_the_canvas_edge() -> TestResult {
+    let turned = r##"{
+      "type": "container",
+      "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%",
+        "backgroundColor": "white"},
+      "children": [{
+        "type": "container",
+        "style": {
+          "position": "absolute", "left": "-30px", "top": "30px", "width": "60px",
+          "height": "40px", "transform": "rotate(45deg)",
+          "backdropFilter": "blur(4px) brightness(0)"
+        },
+        "children": []
+      }]
+    }"##;
+    let image = render_json(turned)?;
+    let pixel = image.as_raw().as_chunks::<4>().0[(50 * 100) + 2];
+
+    assert_eq!(pixel, [0, 0, 0, 255], "the edge is black");
+    Ok(())
+  }
+
   /// A drop shadow pads each axis by its own blur, so a blur stretched far along one axis keeps
   /// the narrow one's shadow.
   #[test]
