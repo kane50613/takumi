@@ -602,6 +602,34 @@ mod tests {
     Ok(())
   }
 
+  /// A backdrop blur whose padding passes the max texture size still filters the backdrop under
+  /// the element, the padding giving way rather than the element.
+  #[test]
+  fn a_huge_backdrop_blur_keeps_the_element() -> TestResult {
+    let image = render_json(
+      r##"{
+        "type": "container",
+        "style": {
+          "display": "flex", "position": "relative", "width": "100%", "height": "100%",
+          "backgroundImage": "linear-gradient(to right, red 30px, blue 30px)"
+        },
+        "children": [{
+          "type": "container",
+          "style": {
+            "position": "absolute", "left": "10px", "top": "10px", "width": "40px",
+            "height": "40px", "backdropFilter": "blur(20000px)"
+          },
+          "children": []
+        }]
+      }"##,
+    )?;
+    let [red, _, blue, _] = *image.get_pixel(20, 30);
+
+    assert!(red > 40 && blue > 40, "{red} {blue}");
+
+    Ok(())
+  }
+
   fn transformed_box(transform: &str, fill: &str) -> String {
     format!(
       r##"{{
@@ -770,7 +798,7 @@ mod tests {
         "style": {
           "position": "absolute", "left": "0px", "top": "0px", "width": "100000px",
           "height": "100000px", "transform": "rotate(30deg) scale(40, 0.5)",
-          "backdropFilter": "blur(30px)", "filter": "blur(3px)"
+          "backdropFilter": "blur(20000px)", "filter": "blur(3px)"
         },
         "children": []
       }]

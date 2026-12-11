@@ -18,7 +18,7 @@ use crate::{
   canvas::blit_paint_source_translation,
   checked_area, clamp_to_max_texture_size,
   color_filter::ColorFilters,
-  mul_div_255, render_mask,
+  fit_to_max_texture_size, mul_div_255, render_mask,
   sampler::{ImageFilter, ImageShader},
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{
@@ -252,7 +252,8 @@ impl Backdrop {
     let reach = backdrop_filter_padding(&filters, &context.sizing, scale);
     let Some(layer) = shown
       .inflate(reach)
-      .map(|layer| CanvasViewport::from(clamp_to_max_texture_size(layer)))
+      .map(|around| fit_to_max_texture_size(desired, CanvasViewport::from(around).bounds()))
+      .and_then(CanvasViewport::covering)
     else {
       return Ok(None);
     };
@@ -483,7 +484,7 @@ pub(crate) fn filter_image(
         // The blur fills what it writes toward `wanted` from what lies within its reach of it.
         let reach = filter.map_bounds(wanted, sizing, scale, MapDirection::Reverse);
         let written = filter.map_bounds(image.bounds(), sizing, scale, MapDirection::Forward);
-        let Some(next) = CanvasViewport::covering(reach)
+        let Some(next) = CanvasViewport::covering(fit_to_max_texture_size(wanted, reach))
           .and_then(|reach| reach.clamp_bounds(written))
           .and_then(|bounds| image.reframed(CanvasViewport::from(bounds).bounds()))
         else {
