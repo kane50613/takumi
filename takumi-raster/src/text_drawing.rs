@@ -311,7 +311,7 @@ pub(crate) fn draw_glyph(
       if let Some(color_layers) = outline.color_layers()
         && let Some(palette) = palette
       {
-        draw_color_outline_image(canvas, color_layers, palette, color, transform);
+        draw_color_outline_image(canvas, color_layers, palette, color, font_size, transform);
       } else {
         draw_mask_with_cache(
           canvas,
@@ -343,6 +343,7 @@ fn draw_color_outline_image(
   color_layers: &[ResolvedColorLayer],
   palette: &ColorPalette,
   foreground_color: Color,
+  font_size: f32,
   transform: Affine,
 ) {
   let foreground_opacity = foreground_color.0[3] as f32 / 255.0;
@@ -351,13 +352,31 @@ fn draw_color_outline_image(
   }
 
   for layer in color_layers {
-    let Some(color) = layer.color(Some(palette), foreground_color) else {
-      continue;
-    };
-
-    let mask = render_mask(&layer.paths, Some(transform), None, Some(canvas.viewport()));
-    canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
+    if let Some(color) = layer.color(Some(palette), foreground_color) {
+      draw_color_layer(canvas, layer, color, font_size, transform);
+    }
   }
+}
+
+/// Paints a COLR `layer`, resolved at `font_size`, through the glyph mask cache as a glyph of its
+/// own, keyed by its paths alone, since a glyph's signature covers its layers' paths run together
+/// and cannot tell how they split.
+fn draw_color_layer(
+  canvas: &mut Canvas,
+  layer: &ResolvedColorLayer,
+  color: Color,
+  font_size: f32,
+  transform: Affine,
+) {
+  draw_mask_with_cache(
+    canvas,
+    layer.cache_signature,
+    &layer.paths,
+    font_size,
+    transform,
+    None,
+    color,
+  );
 }
 
 /// The alpha coverage `bitmap` leaves on the canvas drawn under `transform`, within `cull`.
@@ -428,6 +447,61 @@ pub(crate) fn bitmap_coverage(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn layer(rects: &[(f32, f32)]) -> ResolvedColorLayer {
+    let paths: Vec<PathCommand> = rects
+      .iter()
+      .flat_map(|&(left, right)| {
+        [
+          PathCommand::MoveTo(Point::new(left, 0.0)),
+          PathCommand::LineTo(Point::new(right, 0.0)),
+          PathCommand::LineTo(Point::new(right, 8.0)),
+          PathCommand::LineTo(Point::new(left, 8.0)),
+          PathCommand::Close,
+        ]
+      })
+      .collect();
+
+    ResolvedColorLayer {
+      cache_signature: PathCommand::digest(&paths),
+      paths,
+      palette_index: 0xFFFF,
+      alpha: 1.0,
+    }
+  }
+
+  fn painted(layers: &[ResolvedColorLayer]) -> Vec<u8> {
+    let mut canvas = Canvas::new(Size {
+      width: 16,
+      height: 8,
+    });
+
+    for layer in layers {
+      draw_color_layer(
+        &mut canvas,
+        layer,
+        Color([255, 0, 0, 255]),
+        16.0,
+        Affine::IDENTITY,
+      );
+    }
+
+    canvas
+      .into_inner()
+      .expect("the canvas converts")
+      .as_raw()
+      .to_vec()
+  }
+
+  /// Two glyphs can share a signature by splitting the same paths into layers differently, so a
+  /// layer's mask is keyed by its own paths, never by its glyph's signature and its index.
+  #[test]
+  fn a_color_layer_never_reuses_another_layers_mask() {
+    let left = layer(&[(0.0, 8.0)]);
+    let both = layer(&[(0.0, 8.0), (8.0, 16.0)]);
+
+    assert_eq!(painted(&[left, both.clone()]), painted(&[both]));
+  }
 
   #[test]
   fn a_glyph_whose_em_spans_over_256_device_pixels_draws_as_a_path() {
