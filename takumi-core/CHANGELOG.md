@@ -1,3 +1,1583 @@
+## takumi-core@0.40.0
+
+### `OffsetRotate::resolve` takes and returns degrees
+
+`OffsetRotate::resolve` now takes the path's tangent in degrees and returns an `Angle`, so rotation along a path keeps the degrees you write, as Chrome does.
+
+### Migration
+
+```diff
+- let radians = offset_rotate.resolve(tangent_radians);
++ let radians = (*offset_rotate.resolve(tangent_radians.to_degrees())).to_radians();
+```
+
+### Drop negative values where Chrome drops them
+
+A negative length in `gap`, `border-radius`, `flex-basis`, `outline-width`, `-webkit-text-stroke-width`, `background-size`, `mask-size`, a shadow's blur, `blur()`, or a `circle()`, `ellipse()` or `inset()` radius now makes the declaration invalid, as in Chrome. A math function in these properties computes to 0 or more.
+
+### Nested rotated and skewed transforms land closer to Chromium
+
+Content under nested transforms that rotate or skew now lands closer to where Chromium puts it.
+
+- In raster output, a few antialiased edges shade one level differently.
+- In SVG output, a `matrix(1 0 0 1 …)` group can appear or disappear.
+
+### Very large and very small numbers in colours serialize as Chrome writes them
+
+Numbers now serialize as Chrome writes them, in two groups:
+
+- Six significant digits, with exponent notation for very large and very small values: the parameters of a colour, the alpha of a modern colour such as `color()` or `oklch()`, and a `linear()` easing point. A legacy `rgb()` alpha keeps its two or three digits, for example `0.5`.
+- Chrome's rules for CSS numbers: a number written in a colour function, a `color-mix()` percentage, and a number inside a math function.
+
+```css
+/* Before: color(srgb 1234570 0.0000001 0). After: color(srgb 1.23457e+6 1.00000e-7 0) */
+color: color(srgb 1234567 0.0000001 0);
+/* Before: calc(r * 340282350000000000000000000000000000000). After: calc(r * 3.40282e+38) */
+color: rgb(from currentcolor calc(r * 1e39) g b);
+```
+
+### Font size keywords follow the default font size
+
+`font-size: medium` and the other absolute size keywords take their sizes from the default font size, as browsers do, instead of from the root element's font size.
+
+```css
+html {
+  font-size: 20px;
+}
+p {
+  font-size: medium;
+}
+/* Before: the paragraph's text is 20px */
+/* After: the paragraph's text is 16px, and `small` is 13px */
+```
+
+### Box-shadow painting compiles once for every device, so the wasm is smaller
+
+`BoxPainter::paint_normal_box_shadows` and `BoxPainter::paint_inset_box_shadows` take `&mut dyn PaintDevice`, like the border, outline, and decoration painters, instead of a generic device, which shrinks the optimized wasm by 1,159 bytes brotli. A caller passing `&mut D` compiles unchanged. Only code that names the device type, in a turbofish call or a function pointer such as `BoxPainter::paint_normal_box_shadows::<MyDevice>`, needs the change below.
+
+### Migration
+
+Drop the device type from a call. A function pointer typed with `&mut MyDevice` takes `&mut dyn PaintDevice` instead.
+
+```diff
+-painter.paint_normal_box_shadows::<MyDevice>(origin, &mut device);
++painter.paint_normal_box_shadows(origin, &mut device);
+
+-let paint: fn(&BoxPainter, Point<f32>, &mut MyDevice) = BoxPainter::paint_normal_box_shadows::<MyDevice>;
++let paint: fn(&BoxPainter, Point<f32>, &mut dyn PaintDevice) = BoxPainter::paint_normal_box_shadows;
+```
+
+### Math functions take times, frequencies and resolutions
+
+`calc()` and the other math functions now work wherever a time or resolution goes, simplified and serialized as in Chrome:
+
+- `animation-duration`, `animation-delay`, and the times of the `animation` shorthand, which read the element's font
+- the `resolution` media feature and its `min-` and `max-` forms
+- a registered `<time>` or `<resolution>` custom property
+
+Dividing a time, frequency or resolution by another of its kind gives a number.
+
+```css
+/* Before: invalid. After: serializes as calc(1.5s) and runs for 1.5s */
+animation-duration: calc(1s + 500ms);
+/* 20s at a 20px font size */
+animation-delay: calc(1s * 1em / 1px);
+@media (min-resolution: calc(96dpi * 2)) {
+}
+/* Before: invalid. After: 1000 */
+z-index: calc(1s / 1ms);
+```
+
+`animation-duration` no longer takes a negative time, as in Chrome, and a math function in it computes to 0 or more:
+
+```css
+/* Before: duration -1s. After: invalid */
+animation-duration: -1s;
+/* Before: duration -1s, delay 0s. After: duration 0s, delay -1s */
+animation: -1s fade;
+```
+
+### Migration
+
+`AnimationTime` is an enum, with `AnimationTime::Milliseconds` for a literal and `AnimationTime::Math` for a math function. It is no longer `Copy`.
+
+```diff
+- let time = AnimationTime { milliseconds: 1000.0 };
++ let time = AnimationTime::from_milliseconds(1000.0);
+- let milliseconds = time.milliseconds;
++ let milliseconds = match &time {
++   AnimationTime::Milliseconds(milliseconds) => Some(*milliseconds),
++   // A math function computes against the element it applies to.
++   AnimationTime::Math(_) => None,
++ };
+- let copy = time;
++ let copy = time.clone();
+```
+
+### A rounded background tucks under a one-sided border
+
+A rounded box with a border on only some sides now shrinks its background halfway under those borders, as Chrome does, so no background colour shows through the antialiased edge of the border.
+
+```css
+.bar {
+  border-radius: 4px;
+  border-bottom: 6px solid green;
+  background: blue;
+}
+/* Before: a thin blue fringe could show along the green border's rounded edge */
+/* After: the blue stops halfway under the green border */
+```
+
+### `:root` matches `<html>` in a PDF
+
+In a PDF, `:root` now matches the document's root element, such as `<html>`. It used to match the box takumi-pdf lays the page content out in, which sits above `<html>`. So:
+
+- A `:root` rule beats an `html` rule by specificity, as it does in Chrome.
+- `:root > body` and `html:root` match.
+- Custom properties declared on `:root` resolve after a rule on `<html>` overrides what they refer to, so a theme such as `[data-theme="dark"]` takes effect.
+
+No selector reaches that layout box anymore, so a `*` rule no longer adds its margin or padding around the page content.
+
+### `light-dark()` and system colours follow `color-scheme`
+
+`light-dark()` and system colours take the colour of an element's used color scheme, as in a browser. The used scheme is:
+
+- the viewport's preferred scheme, when `color-scheme` lists it
+- otherwise the scheme `color-scheme` lists
+- light, under `normal`
+
+The canvas, the default text colour, and form controls stay light.
+
+```html
+<div style="color-scheme: dark; background: light-dark(white, black)"></div>
+```
+
+```diff
+- A white box
++ A black box
+```
+
+### Gradient stop utilities cascade in Tailwind's order
+
+Gradients that use `via-*` now keep their intermediate color whatever the order of the `from-*`, `via-*`, and `to-*` classes, as in Tailwind.
+
+### Gradients, transformed images, and color-matrix filters match Chromium's pixels on x86 without AVX2 and in WebAssembly
+
+Pixels that came out a level off in Chromium's x86 and WebAssembly builds now match them, and every platform gives the same output. This covers:
+
+- Linear, radial, and conic gradients, and images drawn scaled or rotated.
+- Conic gradients with a start angle, such as `conic-gradient(from 45deg, red, blue)`.
+- Gradients interpolated with a polar hue, such as `in oklch longer hue`.
+- `feColorMatrix` and the CSS filters built on it, such as `sepia()` and `hue-rotate()`.
+
+Chromium on ARM and on x86 with AVX2 fuses each multiply-add, so a few of these pixels can still differ by a level from those builds.
+
+### Wrapped right-to-left text in fonts that kern the space glyph renders correctly
+
+When a right-to-left paragraph, such as Arabic text, wrapped onto a second line in a font that kerns the space glyph against letters, PDF output panicked with `byte index is not a char boundary`, and justified lines in images spread their space to the wrong places or not at all. Both now render as they do without kerning.
+
+### One `loadFallbacks` hook loads fonts and images for text no font draws
+
+`loadFallbacks` replaces `loadFallbackFonts`. A render calls it once with the graphemes no loaded font draws, each marked `emoji` or `text`, and it returns fonts to load and images to draw in their place:
+
+```tsx
+await render(<div>Ship it 🚀 出貨</div>, {
+  loadFallbacks: async (fallbacks) => {
+    const text = fallbacks
+      .filter(({ type }) => type === "text")
+      .map(({ grapheme }) => grapheme)
+      .join("");
+    const fonts = await googleFonts({ families: ["Noto Sans TC"], text });
+
+    return [
+      ...fonts.map((font) => ({ type: "font", font })),
+      ...fallbacks
+        .filter(({ type }) => type === "emoji")
+        .map(({ grapheme }) => ({
+          type: "image",
+          grapheme,
+          src: `https://example.com/emoji/${grapheme}.svg`,
+        })),
+    ];
+  },
+});
+```
+
+- `defaultFallbacks({ emoji })` returns the hook that draws each emoji as an image from an emoji set. `takumi-js` builds its `emoji` option on it, so a `loadFallbacks` of your own replaces the emoji images unless it calls `defaultFallbacks()` too.
+- A renderer from `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, or `takumi-paint` draws emoji as images when its `prepare()` takes `loadFallbacks: defaultFallbacks()`.
+- The missing-character warning now points to `loadFallbacks`.
+- In Rust, `RenderNeeds::fallbacks` lists each grapheme no font draws as a `Fallback`, `Emoji` or `Text`.
+
+`loadFallbackFonts` still works and is deprecated.
+
+### Migration
+
+```diff
+- loadFallbackFonts: (characters) => googleFonts({ families: ["Noto Sans JP"], text: characters.join("") }),
++ loadFallbacks: async (fallbacks) => {
++   const text = fallbacks
++     .filter(({ type }) => type === "text")
++     .map(({ grapheme }) => grapheme)
++     .join("");
++
++   return (await googleFonts({ families: ["Noto Sans JP"], text })).map((font) => ({ type: "font", font }));
++ },
+```
+
+### A registered custom property in a cycle with `font-size` takes its inherited value
+
+A registered custom property whose font-relative units form a cycle with `font-size` or `line-height` now takes the parent's value when it inherits, as in Chrome, instead of its initial value.
+
+### Style parse errors read as sentences
+
+An invalid selector or a malformed CSS token used to report the name of its parser error. The message now says what went wrong.
+
+```diff
+- Basic(UnexpectedToken)
++ unexpected token
+```
+
+### SVG stroke caps, joins, and spread methods share the CSS enums
+
+`SvgStrokeStyle` and `SvgGradient` now hold `takumi_core::style::LineCap`, `LineJoin`, and `takumi_core::paint::SpreadMethod`. The variants keep their names, and `SvgLineCap`, `SvgLineJoin`, and `SvgSpreadMethod` stay as deprecated aliases of them, so existing code still compiles.
+
+### Migration
+
+Import the shared enums and rename their uses before the deprecated aliases go away. The variants keep their names.
+
+```diff
+- use takumi_core::resources::image::{SvgLineCap, SvgLineJoin, SvgSpreadMethod};
++ use takumi_core::{paint::SpreadMethod, style::{LineCap, LineJoin}};
+- let cap = SvgLineCap::Round;
++ let cap = LineCap::Round;
+```
+
+### CSS-wide keywords that `var()` substitutes into a custom property
+
+`--a: var(--none, inherit)` now inherits `--a` as in Chrome, and `initial` and `unset` apply the same way, where only the revert keywords did.
+
+### Image decode errors name the failure kind
+
+When the PNG, JPEG, GIF, or WebP decoder rejects an image's data, the error now names the format and one of four kinds: malformed data, data that ends early, an image too large, or an unsupported feature. The decoder's own wording is gone, so the WebAssembly package no longer ships it.
+
+```text
+// Before
+PNG decoding failed: IDAT or fdAT chunk is missing.
+// After
+PNG decoding failed: the data is malformed
+```
+
+`ImageError::decode_failure` returns the kind when the decoder classified the failure, and `None` otherwise:
+
+```rust
+if let Some(DecodeFailure::Truncated) = error.decode_failure() {
+  // Fetch the rest of the file and try again.
+}
+```
+
+### Color functions convert colors as Chromium does
+
+`hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`, relative colors, and `color-mix()` now convert through a port of Chromium's own color conversions, so colors that came out a level off now match Chromium. These functions also follow Chromium's parser:
+
+- Hues wrap into 0 to 360 degrees.
+- The comma-separated `rgb()` and `hsl()` reject `none`, `rgb()` rejects a mix of numbers and percentages, and `hsl()` requires percentages for saturation and lightness.
+- `hsl()` and `hwb()` clamp negative percentages, and the comma-separated `hsl()` also clamps those above 100%. Relative colors keep them.
+
+The `color` crate is no longer a dependency, which makes the WebAssembly build smaller.
+
+### Migration
+
+`ColorInterpolationMethod` now returns takumi's own color space and hue types. `ResolvedGradientItem::replace_hints` still takes the resolved items and now returns stops whose colors are unpremultiplied sRGB as `[f32; 4]`, which `clamp_negative_offsets` takes.
+
+```diff
+-use color::{ColorSpaceTag, HueDirection};
++use takumi_core::style::{ColorSpace, HueDirection};
+
+-if method.color_space() == ColorSpaceTag::LinearSrgb {
++if method.color_space() == ColorSpace::SrgbLinear {
+
+-let [red, green, blue, alpha] = color.components;
++let [red, green, blue, alpha] = color;
+```
+
+### A grid with a huge repeat of line names lays out at once
+
+`grid-template-rows: subgrid repeat(10000000, [a b c d e f])` used to take seconds and gigabytes while takumi listed every repetition's names. It now lays out in milliseconds, and each name resolves to the same line as before.
+
+### Colours keep their colour space until they are painted
+
+A colour now keeps the space it was written in, its float values, and any `none` component. It becomes 8-bit sRGB when it is painted. `color-mix()` and relative colours now read their inputs unclipped:
+
+- `color-mix()` and relative colours read an out-of-gamut colour such as `color(display-p3 0 1 0)` without clipping it first.
+- A `none` component in `color-mix()` takes the other colour's value, and stays `none` when both colours lack it.
+- `color(from …)` now parses, for example `color(from red display-p3 r g b)`.
+- `color()` accepts `display-p3-linear`.
+- Animating between colours interpolates in Oklab unless both are legacy `rgb()`, `hsl()` or `hwb()` colours, as in Chrome.
+- Computed colours serialize as Chrome does, for example `oklch(0.7 0.15 none)` and `color(display-p3 0 1 0)`.
+
+Some colours still become 8-bit earlier:
+
+- Gradient stops become 8-bit before the gradient interpolates them.
+- The alpha of a legacy comma `rgba()` rounds to 8 bits when it is parsed, as in Chrome.
+- A translucent colour outside sRGB can paint 1 off from Chrome, for example 127 where Chrome paints 128.
+
+### Migration
+
+`ColorInput::Value` holds an `AbsoluteColor`, and `ColorInput::resolve`, `Animatable::interpolate` and `RenderContext::current_color` use `AbsoluteColor` in place of `Color`. Convert an 8-bit colour with `.into()`, and call `to_rgba8()` for the painted 8-bit colour.
+
+```diff
+- let fill = ColorInput::Value(Color([255, 0, 0, 255]));
+- let painted: Color = fill.resolve(Color::black());
++ let fill = ColorInput::from(Color([255, 0, 0, 255]));
++ let painted: Color = fill.resolve(AbsoluteColor::BLACK).to_rgba8();
+```
+
+### Deeply nested arbitrary variants are ignored
+
+A `tw` class whose arbitrary variants nest more than three combinators, such as `[.a_&]:[&_p]:[&>*]:[&_b]:`, is now ignored. Matching such a selector walks the element's ancestors again at every level, so its cost grew with the tree's depth raised to the number of levels.
+
+### Preserve fractional tab stops
+
+Use fractional tab-size numbers without rounding them to whole spaces.
+
+### Block elements isolate their bidi text
+
+`div`, `p`, headings, lists, table parts, `bdi`, `output`, and the other elements HTML's rendering rules list now isolate their bidi text, as they do in Chrome. A `<bdo>` from JSX now overrides the bidi of its text as one parsed from HTML does. An element made inline by CSS keeps its text apart from the bidi ordering of the text around it.
+
+```html
+<div>
+  שלום
+  <section style="display: inline">abc 123</section>
+  עולם
+</div>
+<!-- Before: the inline section's text is reordered with the Hebrew around it -->
+<!-- After: it stays one isolated run -->
+```
+
+### Custom properties that read a substituted keyword
+
+A custom property that reads one whose `var()` substituted `inherit`, `initial`, or `unset` now reads the value it resolved to, as in Chrome, where it copied the keyword.
+
+### PDF reuses a bitmap's deflated streams across renders
+
+A PDF that embeds the same decoded bitmap as an earlier render sharing its `Cache` now reuses the deflated color and alpha streams instead of splitting and deflating the image again. A document that repeats a photo renders about 85% faster from the second render on.
+
+`Cache::encoded_image` keeps what a backend encodes from an image, keyed by the encoding's type, `ImageBuffer::content_hash`, and a variant for anything else the encoding depends on.
+
+### Specified colours keep their keywords as Chrome writes them
+
+Specified colours and registered images now serialize as Chrome writes them:
+
+- A named colour, `transparent` and `currentcolor` serialize as the lowercase keyword instead of an `rgb()` value or `currentColor`.
+- A `color-mix()` writes out an omitted literal percentage unless both shares are equal, and drops both percentages when they are equal.
+- When the other `color-mix()` percentage is a math function, the omitted one stays omitted and the math function keeps its form, simplified as Chrome simplifies it: `min(10%, 20%)` stays as it is, and `calc(10% * 2)` becomes `calc(20%)`.
+- A registered `<image>` custom property keeps its lengths as written, and its keywords and URL in Chrome's form.
+
+```css
+/* Before: rgb(255, 0, 0). After: red */
+color: RED;
+/* Before: color-mix(in srgb, currentColor 25%, rgb(255, 255, 255)). After: color-mix(in srgb, currentcolor 25%, rgb(255, 255, 255) 75%) */
+color: color-mix(in srgb, currentColor 25%, rgb(255, 255, 255));
+/* Before: color-mix(in srgb, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%). After: color-mix(in srgb, red, blue) */
+color: color-mix(in srgb, red 50%, blue 50%);
+/* Before: color-mix(in srgb, rgb(255, 0, 0) 20%, rgb(0, 0, 255)). After: color-mix(in srgb, red calc(20%), blue) */
+color: color-mix(in srgb, red calc(10% * 2), blue);
+/* Before: url(hero.png). After: url("hero.png") */
+--hero: url(hero.png);
+/* Before: linear-gradient(rgb(255, 0, 0) 20px, rgb(0, 0, 255)) at a 20px font size. After: linear-gradient(red 1em, blue) */
+--fade: linear-gradient(RED 1em, Blue);
+```
+
+### Support `@scope`
+
+Style rules in `@scope` apply only from the elements its root selector matches down to, but not into, the ones its `to (…)` limit matches, as in Chrome. `:scope` matches the root, declarations written directly in the rule apply to the root, and a rule from a closer root wins over an equally specific one from a farther root or from no scope. Nested in a style rule, its root selector is relative to the rule's elements, and `&` stands for them. Nested in another `@scope`, its root selector is relative to that scope's root. Without a root selector, it roots at the parent of the `<style>` element that holds it or the `<link>` element that loads it, nested or not. An `@media`, `@supports`, `@container`, or `@layer` rule inside `@scope` holds rules only, and drops declarations written directly in it, as Chrome does.
+
+```css
+.list {
+  @scope (& > .card) to (.footer) {
+    padding: 8px;
+    p {
+      margin: 0;
+    }
+  }
+}
+```
+
+### Keep the unit a time literal is written in
+
+A specified `<time>` now serializes in the unit the author wrote, as Chrome does.
+
+- A time written in `s` stays in `s`.
+- A time keeps Blink's six significant digits.
+- `AnimationTime` gains a `Seconds` variant for a time written in `s`.
+- The Tailwind `animate-*` presets use `Seconds`, so their durations serialize in `s`, such as `1s` for `animate-spin`.
+
+```diff
+  /* animation-duration: 1.5s */
+- 1500ms
++ 1.5s
+  /* animation-duration: 1.234567ms */
+- 1.234567ms
++ 1.23457ms
+```
+
+### Migration
+
+A `match` on `AnimationTime` needs an arm for `AnimationTime::Seconds`. The renderer saturates a time past the float range, so the arm does too:
+
+```diff
+  let milliseconds = match &time {
+    AnimationTime::Milliseconds(milliseconds) => Some(*milliseconds),
++   AnimationTime::Seconds(seconds) => {
++     Some((f64::from(*seconds) * 1000.0).clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32)
++   }
+    AnimationTime::Math(_) => None,
+  };
+```
+
+### Backgrounds continue across page breaks instead of restarting
+
+A box that breaks across pages now paints its background image or gradient once down the whole box, so each page goes on where the page before stopped. Before, the background restarted at the top of every page and fitted only that page's part of the box.
+
+Under `box-decoration-break: clone`, the background still starts again on each page, now sized to the whole box.
+
+A `background-clip: text` background still restarts on each page.
+
+### `calc()` keeps every unit and serializes as Chrome does
+
+A `calc()` or other math function can now mix any number of units. Before, one with more than four units was invalid. Math functions also simplify and serialize as Chrome writes them:
+
+- Terms sort numbers first, then percentages, then each unit by name.
+- A number multiplies into a sum, so `calc(2 * (10px - 1em))` becomes `calc(-2em + 20px)`.
+- A computed value keeps px and a percentage, or the whole function when it needs the percentage basis.
+
+`Length::Calc` is replaced by `Length::Calculated`, which holds a computed `CalculationValue`. A specified math function is always `Length::Math`.
+
+```css
+/* Before: invalid. After: calc(1em + 1px + 1rem + 1vh + 1vw) */
+width: calc(1px + 1em + 1rem + 1vh + 1vw);
+/* Serializes as calc(-5% - 1em + 10px), and computes to calc(-5% - 10px) at a 20px font size */
+width: calc(10px - (1em + 5%));
+```
+
+`Length` is no longer `Copy`, because a math function holds its expression tree instead of an index into a table that never shrank. The style types that hold a length, such as `Size`, `MaxSize`, `LineWidth`, `BorderRadius` and `PositionComponent`, are no longer `Copy` either.
+
+### Migration
+
+A specified math function is `Length::Math`. Computing it gives `Length::Px` or `Length::Percentage` when it reduces to px or to a percentage alone, as `calc(25% * 2)` computes to `Length::Percentage(50.0)`, and `Length::Calculated` when it keeps both or needs the percentage basis. Match `Length::Math` and `Length::Calculated` where you matched `Length::Calc`, and clone a length where you copied it.
+
+```diff
+- Length::Calc(_) => length.to_css_string(),
++ Length::Math(_) | Length::Calculated(_) => length.to_css_string(),
+- let copy = length;
++ let copy = length.clone();
+```
+
+### A `currentColor` text decoration follows the text's stroke and fill colours
+
+As in Chrome, a text decoration whose color is `currentColor` takes the stroke colour of stroked text, unless the stroke is `currentColor` or transparent, and the `-webkit-text-fill-color` otherwise. `-webkit-text-stroke-width` also takes `thin`, `medium`, and `thick`.
+
+### A long chain of `not-` variants no longer crashes
+
+A `tw` class that repeats `not-` thousands of times, such as one built from untrusted input, used to abort the process with a stack overflow. Such a class is now ignored like any other class whose selector does not parse.
+
+### Inline outlines wrap and paint over the inline-blocks inside them
+
+An `outline` on an inline element now goes around the inline-blocks, images, and floats inside it, as in Chrome. It used to trace only the element's line boxes, so a box taller than the line poked out of the outline, and the outline drew no bump around it.
+
+```html
+<span style="outline: 2px solid red"
+  >text <span style="display: inline-block; height: 50px">box</span> text</span
+>
+```
+
+The box's border box joins the outline after `position: relative` and `transform` move it. An element whose pieces on different lines don't touch now draws them as one outline, so a dashed or dotted outline with rounded corners spaces its dashes along all the pieces at once, as Chrome does.
+
+An `outline` on an inline element now paints over the inline-blocks and images inside it, as in Chrome. It used to paint under them, so an opaque box hid the corners of a rounded outline.
+
+```html
+<span style="outline: 3px solid blue; border-radius: 12px"
+  >text <span style="display: inline-block; background: silver">box</span></span
+>
+```
+
+Overlapping outlines also stack as they do in Chrome:
+
+- A parent's outline paints over its children's outlines, and an outer inline element's over the inline elements inside it.
+- A positioned or transformed child paints over the outlines of the boxes around it.
+- A block inside an inline element paints its outline between the outlines of the inline elements before and after it.
+
+In a tagged PDF, an inline element's outline is now marked as an artifact, like a box's outline.
+
+### Migration
+
+`InlineRunLayout` no longer has an `outline_rects` field, because the text no longer paints inline outlines. `ChunkPart` has a new `InlineOutlines` variant, and `NodePaint` has new `inline_outlines` and `outline` fields. Paint an `InlineOutlines` chunk with `OwnContent::inline_outlines` and `InlineOutlines::paint`.
+
+```diff
+ match chunk.part {
++  ChunkPart::InlineOutlines(range) => {
++    if let Some(outlines) = content.inline_outlines(&font_style, layout, range) {
++      outlines.paint(origin, |_| true, device);
++    }
++  }
+   ChunkPart::Outline => { /* … */ }
+ }
+```
+
+### Size table cells by their `width`, `height`, and `nowrap` attributes
+
+A `<td>` or `<th>` now reads its `width`, `height`, and `nowrap` attributes. They used to be ignored.
+
+```html
+<table style="width: 400px">
+  <tr>
+    <td width="25%">Item</td>
+    <td>Description</td>
+  </tr>
+</table>
+```
+
+```diff
+- The columns share the table by their content
++ The first column takes a quarter of the table
+```
+
+- `width` and `height` set the cell's CSS `width` and `height`, in pixels or as a percentage. Content or another cell in the row can still make the cell larger.
+- A zero, empty, or non-numeric `width` or `height` is ignored, and so is a relative one such as `3*`.
+- An `<img>` ignores a relative `width` or `height` such as `3*` too, which it used to read as 3 pixels.
+- `nowrap` keeps the cell's text on one line, whatever its value.
+- CSS that sets the cell's `width`, `height`, or `white-space` still wins over the attributes.
+
+### `offset-path` and SVG `textPath` place content where Chrome does
+
+Elements on an `offset-path` and glyphs on an SVG `textPath` now sit at the points and angles Chrome computes. On a curve they were up to a quarter pixel off.
+
+- An `offset-path: inset()` with `round` corners follows its rounded corners instead of the square box.
+- An `offset-path: path()` wraps `offset-distance` around the path only when its last subpath is closed, as Chrome does.
+- An `offset-path` of no length places the element at the path's start instead of leaving it where layout put it.
+
+### Lay out Unicode 18 characters by their real properties
+
+Text with characters added in Unicode 18 now breaks lines, orders bidi runs, picks fonts by script, and changes case by those characters' real properties instead of treating them as unassigned.
+
+### A drop-down `<select>` shows its selected option
+
+A `<select>` without `multiple` or a `size` above 1 now draws as Chromium's drop-down box: the label of its selected option in a bordered box with the arrow, as wide as its widest option. Before, it drew every option's text side by side.
+
+- The selected option follows HTML's selectedness rules: the last `selected` option, else the first enabled one.
+- An option's `label` wins over its text.
+- A disabled select, or one in a disabled `<fieldset>`, draws in the disabled colors.
+- The options themselves get no box, whatever their style, for HTML and JSX alike.
+
+### Tailwind `max-*` and `min-*` breakpoints, and ties that sort by number
+
+The `tw` prop reads these as Tailwind does:
+
+- `max-md:`, `min-[600px]:`, and `max-[800px]:` compare the viewport width, and `sm:max-md:` applies only while both hold.
+- When two utilities set the same property, digit runs in their names compare as numbers, so `p-2 p-10` applies `p-10`.
+
+### `color-mix()` follows `color-scheme` through `light-dark()`
+
+A `color-mix()` whose operands use `light-dark()` mixes the colours of the element's used color scheme, so a dark element mixes the dark colours.
+
+### SVG text follows Chrome in more layouts
+
+A `y` or `dy` list now moves each character under `textLength`, `text-transform` now changes SVG text, and right-to-left text on a `textPath` or with bidi controls now lands where Chrome puts it.
+
+### Text on a straight `textPath` lands closer to its place
+
+Glyphs along an SVG `textPath` and strokes with `vector-effect: non-scaling-stroke` now sit closer to where Chromium draws them. A glyph along a straight segment no longer lands up to a tenth of a pixel off, so `<textPath>` along `M0,80h100` draws the same glyph as `<text x="0" y="80">`. A path with a segment of no length, such as `M0,80h0L100,80`, now places its glyphs instead of dropping them. A non-scaling stroke under a scaled viewBox drifts less, though some scales still leave a rounding error.
+
+### A closed `<details>` shows only its summary
+
+A `<details>` without `open` now draws its `<summary>` alone, as HTML renders it, where it drew all of its content. The summary carries the disclosure triangle, closed or open, and a `<details>` without one gets the default `Details` summary. What a closed `<details>` hides stays hidden whatever its style, for HTML and JSX alike.
+
+### A relative colour or `color-mix()` that computes to a legacy colour becomes `color(srgb …)`
+
+A relative colour or `color-mix()` whose result is an `rgb()`, `hsl()` or `hwb()` colour now computes to `color(srgb …)`, as in Chrome. A `light-dark()` of one does the same.
+
+```css
+/* Before: rgb(51, 102, 153). After: color(srgb 0.2 0.4 0.6) */
+color: rgb(from #336699 r g b);
+```
+
+Because the computed colour is no longer legacy, animating from or to one interpolates in Oklab, as in Chrome.
+
+### Transforms and rects can key a hash map
+
+`Affine` and `Rect<f32>` implement `Eq` and `Hash`, and `SpreadMethod` implements `Hash`.
+
+### 3D borders and outlines shade colours as Chrome does
+
+`groove`, `ridge`, `inset` and `outset` borders and outlines now compute their light and dark edges from the colour's exact value, as Chrome does. Before, the colour was rounded to 8-bit sRGB first, so these cases painted different shades from Chrome:
+
+- A colour outside sRGB, such as `color(display-p3 0.1 0.9 0.2)`, or one written in `lab()` or `oklch()`.
+- A colour with fractional channels near the dark threshold, such as `rgb(32.4 32.4 32.4)`.
+- A 1px `groove` or `ridge` outline around an inline element that wraps.
+
+Translucent border sides also layer by their exact alpha.
+
+### Migration
+
+`BorderProperties::color` holds `AbsoluteColor` values in place of `Color`. Convert an 8-bit colour with `.into()`.
+
+```diff
+- color: Sides([Color([255, 0, 0, 255]); 4]).into(),
++ color: Sides([AbsoluteColor::from(Color([255, 0, 0, 255])); 4]).into(),
+```
+
+### Arbitrary variants that style other elements
+
+`tw` classes now accept arbitrary variants whose selector reaches past the element, such as `[&_p]:` for its descendant paragraphs, `[&>*]:` for its children, and `[.dark_&]:` for the element inside a `.dark` ancestor. A bracketed selector without `&`, such as `[p]:`, applies to the element when it matches, as Tailwind reads it as `&:is(p)`. These rules match with the specificity of the selector Tailwind compiles, so `[&_p]:` outweighs a plain utility on the paragraph.
+
+```tsx
+<div tw="[&_p]:text-sm [&>*]:mt-2 [.dark_&]:bg-black">
+  <p>Small text with a top margin</p>
+</div>
+```
+
+Write `before:` and `after:` after such a variant, as in `[&_li]:before:`. A class with the selector variant after them is ignored.
+
+### Cascade layers, collapsed tables, box shadows, and universal custom properties render as in Chrome
+
+- `@layer` orders its layers as a tree: a layer's own rules outrank its sublayers, the sublayers of one layer stay together, and each anonymous `@layer` block is a layer of its own.
+- A table with `border-collapse: collapse` keeps its whole rounded `background`, since it paints no border of its own.
+- A `box-shadow` with no offset, blur, or spread no longer paints.
+- A registered custom property with `syntax: '*'` that is left without a value, through `initial`, an invalid `var()`, or a cycle, falls back in `var()` instead of taking its parent's or initial value.
+- An animated length that mixes a container query unit with another unit resolves against its container.
+
+### Keep `!important` on shorthands and list values in stylesheets
+
+A stylesheet or `style` attribute declaration such as `background: red !important`, `border-bottom: 1px solid red !important`, or `transform: scale(2) !important` now applies and wins over normal declarations, as in a browser. It used to be dropped.
+
+### `resolution` media queries match Chrome at fractional device pixel ratios
+
+A `resolution` media query now matches where Chrome's does:
+
+- A `dpcm` query rounds the device pixel ratio to two decimals as well as its own value, so a device pixel ratio of 1.004 matches `(resolution: 37.8dpcm)`.
+- A resolution literal converts to `dppx` in double precision, so a device pixel ratio of 1.07 matches `(resolution: 40.62992dpcm)`.
+- A negative resolution literal is unknown, so neither the query nor its `not` matches.
+- An unknown feature, such as a negative resolution, `(foo: bar)` or `inline-size`, no longer makes the whole query fail. An `or` with a feature that holds still matches.
+
+```css
+/* Before: matches. After: does not match */
+@media (min-resolution: -1dppx) {
+}
+
+/* Before: does not match. After: matches */
+@media (width > 0px) or (foo: bar) {
+}
+```
+
+### Blurs and shadows render faster
+
+These effects render faster, and their pixels can change after upgrading:
+
+- `filter: blur()` and `drop-shadow()`
+- `backdrop-filter`
+- `box-shadow` and `text-shadow`
+- SVG `feGaussianBlur`
+
+Review the diffs if you compare renders against pixel-exact snapshots.
+
+### Animations read the animated font size and colour
+
+Animations that run together now read each other's `font-size`, `color`, and `color-scheme`, as in Chrome, and an animated element takes an `em` font size from its parent.
+
+### takumi-core returns its own path and geometry types instead of tiny-skia's
+
+Code that passes takumi values to tiny-skia needs to convert them itself. `takumi-core` and `takumi-svg` no longer pull in tiny-skia or tiny-skia-path, and `takumi-raster` no longer pulls in tiny-skia. These APIs changed:
+
+- `PathCommand::build_path` returns an `Option<takumi_core::path::Path>`, still `None` for a path with no segments.
+- `SvgFilters::region` returns an `Option<takumi_core::geometry::Rect<f32>>`.
+- The colour glyph gradients in `ColorPaint` carry their `transform` as an `Affine`.
+- The conversions between takumi types and tiny-skia's `Transform`, `Pixmap`, `PixmapRef`, `BlendMode`, and `FilterQuality` are gone.
+- `SvgStrokeStyle` converts into `takumi_core::path::Stroke` instead of tiny-skia's `Stroke`.
+
+### Migration
+
+Build the tiny-skia values you still need yourself. A transform converts field by field, and a pixmap reads the buffer's premultiplied RGBA bytes.
+
+```diff
+- let transform = tiny_skia_path::Transform::from(affine);
++ let transform = tiny_skia_path::Transform::from_row(affine.a, affine.b, affine.c, affine.d, affine.x, affine.y);
+- let pixmap = tiny_skia::PixmapRef::try_from(&buffer).ok();
++ let pixmap = tiny_skia::PixmapRef::from_bytes(buffer.data(), buffer.width(), buffer.height());
+```
+
+`SvgFilters::region` returns takumi's rect, whose edges are fields rather than methods.
+
+```diff
+- let left = filters.region().map(|region| region.left());
++ let left = filters.region().map(|region| region.left);
+```
+
+`build_path` hands back takumi's path, which walks as `PathCommand` segments. Rebuild a tiny-skia path from them.
+
+```diff
+- let path = PathCommand::build_path(&commands)?;
++ let mut builder = tiny_skia_path::PathBuilder::new();
++ for segment in PathCommand::build_path(&commands)?.segments() {
++   match segment {
++     PathCommand::MoveTo(p) => builder.move_to(p.x, p.y),
++     PathCommand::LineTo(p) => builder.line_to(p.x, p.y),
++     PathCommand::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
++     PathCommand::CubicTo(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
++     PathCommand::Close => builder.close(),
++   }
++ }
++ let path = builder.finish()?;
+```
+
+A `ColorPaint` gradient's `transform` converts the same way as any other `Affine`, field by field.
+
+```diff
+- ColorPaint::Linear { transform, .. } => shader.transform(transform),
++ ColorPaint::Linear { transform, .. } => shader.transform(tiny_skia_path::Transform::from_row(transform.a, transform.b, transform.c, transform.d, transform.x, transform.y)),
+```
+
+An SVG stroke style now converts into takumi's `Stroke`. If you still stroke with tiny-skia, build its stroke from the style's fields.
+
+```diff
++ use takumi_core::style::{LineCap, LineJoin};
++
+- let stroke = tiny_skia::Stroke::from(&style);
++ let stroke = tiny_skia::Stroke {
++   width: style.width,
++   miter_limit: style.miter_limit,
++   line_cap: match style.cap {
++     LineCap::Butt => tiny_skia::LineCap::Butt,
++     LineCap::Round => tiny_skia::LineCap::Round,
++     LineCap::Square => tiny_skia::LineCap::Square,
++   },
++   line_join: match style.join {
++     LineJoin::Miter => tiny_skia::LineJoin::Miter,
++     LineJoin::Round => tiny_skia::LineJoin::Round,
++     LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
++   },
++   dash: style.dash.as_ref().and_then(|(array, offset)| tiny_skia::StrokeDash::new(array.clone(), *offset)),
++ };
+```
+
+takumi no longer converts `BlendMode` and `ImageScalingAlgorithm` to tiny-skia's `BlendMode` and `FilterQuality`, so match the variants you use. `PlusLighter` maps to `Plus`, and `Pixelated` maps to `Nearest`.
+
+### Support `@container` and `container-type`
+
+`container-type`, `container-name`, and the `container` shorthand make a box a query container, and `@container` rules read its size, as in Chrome:
+
+- A `size` or `inline-size` container takes no size from its content on the axes it contains, and starts a new formatting context, so its children's margins stay inside it. A non-atomic inline or a table is no size container, since size containment does not apply to it.
+- A query asks the nearest container that has its name and contains every axis it reads, and matches nothing without one.
+- A query of a name alone, such as `@container card`, holds inside any box of that name, whatever its `container-type`.
+- Conditions take `width`, `height`, `inline-size`, `block-size`, `aspect-ratio`, and `orientation`, with range syntax, as a comma-separated list, and an `em` reads the container's font size.
+- A condition with a feature it does not know, or with `style()` or `scroll-state()`, which takumi does not support yet, holds of no container, while the other conditions in its list still can.
+- `@container` also nests in a style rule.
+- Container units such as `cqw` and `cqi` read the nearest container that contains their axis, and the viewport without one. They resolve on the element that declares them, so a container's `letter-spacing: 1cqw` reads the container around it, and its children inherit the same pixels. A list item's marker reads the item's own size when the item is a container. `MeasuredNode::of` no longer takes a container size for them. `RenderNode::node_at_path_mut` is removed.
+
+```css
+.sidebar {
+  container: sidebar / inline-size;
+}
+@container sidebar (width > 300px) {
+  .card {
+    display: flex;
+  }
+}
+```
+
+### CSS color filters on translucent pixels round as SVG filters do
+
+`grayscale()`, `sepia()`, `saturate()`, `hue-rotate()`, `brightness()`, `contrast()`, `invert()`, and `opacity()` now run through the same color filters as `feColorMatrix` and `feComponentTransfer`. Translucent pixels, such as a blurred edge, no longer lose a level to 8-bit unpremultiplying, and these filters render faster on translucent content.
+
+### Migration
+
+`Filter::categorize`, `Filter::transfer_table`, `FilterCategory`, `TransferChannel`, and `paint::compose_transfer_table` are gone. `Filter::transfer_tables` returns the red, green, blue, and alpha tables of `brightness()`, `contrast()`, `invert()`, and `opacity()`.
+
+```diff
+-if let Some(TransferChannel::Rgb(table)) = filter.transfer_table() {
++if let Some([Some(table), _, _, _]) = filter.transfer_tables() {
+```
+
+### `font-size` and font family serialization
+
+`font-size` now ignores a negative length and `auto`, in `font` too, and accepts `-webkit-xxx-large`. A font family named like a generic family, a CSS-wide keyword, or `default`, or one that is not an identifier, serializes quoted as in Chrome.
+
+### `tab-size` takes a length
+
+`tab-size` accepts a non-negative length such as `40px`, `2em`, or `calc(20px + 1em)`, and tab stops sit that distance apart, as in Chrome. A length used to make the declaration invalid, so tabs fell back to 8 spaces. A number above 512 is no longer capped at 512 spaces.
+
+```html
+<pre style="tab-size: 2em">&#9;X</pre>
+```
+
+### `@page` rules need the `fragmentation` feature
+
+Builds without paged layout no longer compile the `@page` parser. Without `fragmentation`, an `@page` rule is skipped like any other unknown at-rule, and `takumi_core::style::page_rule` and the `@page` methods on `StyleSheet` are gone. Image renders never read `@page`, so their output does not change.
+
+### Migration
+
+Enable `fragmentation` to keep parsing and reading `@page` rules.
+
+```diff
+ [dependencies]
+-takumi-core = "0.39"
++takumi-core = { version = "0.39", features = ["fragmentation"] }
+```
+
+### Filters run in the element's own space, as in Chrome
+
+`filter` and `backdrop-filter` now run in the element's own axes at its scale, then turn and skew with it, as Chrome draws a filtered layer. Under `scale(0.5)`, `blur(16px)` blurs by 8 px. Under `rotate(45deg) scaleX(3)`, a blur spreads three times as far along the element's stretched axis as across it. A `drop-shadow()` offset turns and scales with the element too.
+
+- `Affine::decompose_layer` splits a transform into the scale a filter runs at and the transform left to place the result.
+- `Filter::reach` and `Filter::map_bounds` take that scale, and `expand_filter_bounds` maps bounds through the rest.
+- `blur::blur_alpha_axes` blurs an alpha mask with a deviation for each axis.
+
+```rust
+let (scale, residual) = transform.decompose_layer();
+// Under rotate(45deg) scaleX(3), scale is (3.0, 1.0) and residual turns by 45°.
+let sigma = Point { x: 4.0 * scale.x, y: 4.0 * scale.y };
+
+blur::blur_alpha_axes(&mut alpha, width, height, sigma);
+```
+
+### CSS gradients paint as Chrome does
+
+`linear-gradient()`, `radial-gradient()`, `conic-gradient()` and their repeating forms now paint much closer to Chrome. You will see these changes:
+
+- Oblique, radial and conic gradients no longer come out a step or two off from Chrome's colors, and a hard stop no longer jumps half a pixel.
+- Gradients interpolated in `oklab`, `oklch`, `lab`, `lch`, `display-p3` or another color space come out in Chrome's colors, apart from the rounding step noted below.
+- A color hint such as `linear-gradient(black, 25%, white)` curves the transition as Chrome does, in sRGB unless the gradient names a color space with `in`, and a hint midway between its stops changes nothing. SVG and PDF output curve it the same way instead of passing through the sRGB midpoint at the hint.
+- A length stop in an ellipse measures along its horizontal radius, so `radial-gradient(ellipse 10px 40px, red 5px, blue)` stays red until halfway out instead of an eighth of the way.
+- A color stop before the start of the gradient line keeps its offset. A non-repeating radial gradient gives the stop at its center the color the gradient passes through there, as Chrome does, instead of the stop's own color.
+- A percentage stop in a radial gradient of zero size keeps its fraction instead of resolving to 0.
+- With the `dithering` option on, gradients dither with Chrome's 8x8 pattern. Dithering stays off by default.
+
+Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB first, and a `none` component in a stop color counts as 0 instead of taking the neighboring stop's value. Chrome first rounds each stop color through the gradient's color space, so a gradient in a space other than sRGB can still differ from it by a rounding step.
+
+### Migration
+
+`takumi-core` no longer paints CSS gradients itself. `LinearGradientTile`, `RadialGradientTile` and the `GradientOverlayTile` trait they implemented have no replacement. To get a gradient's pixels, render it through takumi, for example as the `background-image` of a node. To draw a gradient with your own renderer, read its geometry and resolved stops instead.
+
+```diff
+- let tile = LinearGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ let (start, end) = gradient.end_points(width as f32, height as f32);
++ let geometry = gradient.resolve_geometry(width as f32, height as f32, &sizing, current_color);
++ let stops = geometry.stops();
+```
+
+```diff
+- let tile = RadialGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ let geometry = gradient.resolve_geometry(width as f32, height as f32, &sizing, current_color);
++ let (center, radii) = ((geometry.cx, geometry.cy), (geometry.radius_x, geometry.radius_y));
+```
+
+`ResolvedGradientStop::resolve` takes the gradient's color interpolation method as its last argument. The stops it returns, like those from `stops()` on a resolved geometry, replace each color hint with the stops Chrome puts in its place, instead of one stop of the midpoint color. The new `ResolvedGradientItem::resolve` returns the stops and the hints, with offsets as fractions of the gradient line, and `ResolvedGradientItem::replace_hints` replaces those hints the same way while keeping the new colors unrounded.
+
+```diff
+- let stops = ResolvedGradientStop::resolve(&gradient.stops, length, &sizing, current_color);
++ let stops = ResolvedGradientStop::resolve(
++   &gradient.stops,
++   length,
++   &sizing,
++   current_color,
++   gradient.interpolation,
++ );
+```
+
+`LinearGradientFastPathKind` told whether a `LinearGradientTile` ran along an axis, and it has no replacement either. The gradient line from `LinearGradient::end_points` shows the same thing, as its start and end share an x or a y coordinate.
+
+`ConicGradientTile::new` and `ColorLut::new` no longer take a `dither` flag. Drop the last argument.
+
+```diff
+- ConicGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ ConicGradientTile::new(&gradient, width, height, &sizing, current_color);
+- ColorLut::new(&stops, axis_length, size, interpolation, false);
++ ColorLut::new(&stops, axis_length, size, interpolation);
+```
+
+### Collapsed table cells clip `background-clip: border-area` to mitred corners
+
+A cell or row in a `border-collapse: collapse` table with `background-clip: border-area` now clips its background to the border area with mitred corners, as any other box does. Rust callers of `SideBand`, `BorderProperties::side_bands`, and `BorderProperties::append_side_polygon_commands_at` must move off them, because they are removed.
+
+### Migration
+
+`append_side_polygon_commands_at` only added each side's polygon to a `Vec<Command>` and painted nothing. A caller that filled that path to draw the border paints it with `BoxBorderPainter` instead, which draws each side in its own style and color.
+
+```diff
+-let mut path = Vec::new();
+-for side in [BorderSide::Top, BorderSide::Right, BorderSide::Bottom, BorderSide::Left] {
+-  border.append_side_polygon_commands_at(side, &mut path, border_box, offset);
+-}
+-// ...then filled `path` with one color
++BoxBorderPainter::new(&border, border_box).paint(offset, device);
+```
+
+A caller that used the polygons for something other than painting the border has no replacement in takumi. It computes them from `BorderProperties`: each side's width and the corner radii give the band, and the side's `border-style` decides how it splits, such as `double` drawing two bands a third of the width each with a gap between them.
+
+### SVG filters read past the filter region and the canvas edge
+
+An SVG `filter: url(...)` now reads its source wherever its primitives reach, so a blur near the edge of the canvas or the filter region blurs what lies past it instead of fading to transparent there. Before, the filter saw only the part of the element inside both.
+
+- A primitive without `x`, `y`, `width`, or `height` defaults to the union of the subregions it reads, so an `feOffset` after another primitive keeps that primitive's subregion.
+- A primitive's result is cut to its subregion within the filter region. An `feOffset` result past the filter region is now cut too.
+
+### Migration
+
+`Filter::map_bounds` and `map_filter_bounds` take the reference box of the content they filter, and `Filter::reach` returns `None` for a reference filter and no longer takes a scale.
+
+```diff
+- filter.map_bounds(bounds, &sizing, scale, MapDirection::Reverse)
++ filter.map_bounds(bounds, &sizing, scale, reference_box, MapDirection::Reverse)
+```
+
+### Rasterizing an SVG image through `takumi-core` takes an `SvgRasterizer`
+
+Code that turns an SVG `ImageSource` into pixels through `takumi-core` now passes an `SvgRasterizer`, such as `takumi_raster::SvgPixmapRasterizer`. Rendering through `takumi-raster` needs no change. A backend that runs SVG filters itself reads them from `takumi_core::svg_filter`.
+
+- `SvgSource::rasterize_cached` takes the rasterizer that draws a picture the cache does not hold yet.
+- `ImageSource::render_for_layout` returns `ImageError::SvgParseNotSupported` for an SVG.
+- `apply_svg_filter` is gone from `takumi_core::resources::image`, and nothing public replaces it. `takumi-raster` applies a referenced SVG filter itself when it draws the element.
+
+### Migration
+
+```diff
+- let rendered = image.render_for_layout(width, height, algorithm, 0, &host)?;
++ let rendered = if let ImageSource::Svg(svg) = &image {
++   let viewport = Size::new(width as f32, height as f32);
++
++   RenderedImage::Rasterized(svg.rasterize_cached(
++     SvgRaster::whole(viewport, width, height),
++     algorithm,
++     &host,
++     &takumi_raster::SvgPixmapRasterizer,
++   )?)
++ } else {
++   image.render_for_layout(width, height, algorithm, 0, &host)?
++ };
+```
+
+### `color-mix()` and relative colours can read `currentColor`, and system colours render
+
+These declarations used to be dropped as invalid and now render as they do in Chrome:
+
+- `color-mix()` and relative colours with `currentColor`, which resolve against the colour of the element that uses them. In `color` itself, `currentColor` is the parent's colour.
+- System colours such as `Canvas`, `CanvasText`, `ButtonFace` and `LinkText`, with Chromium's light and dark values.
+
+A relative colour whose origin is `light-dark()` now takes the origin in the element's used color scheme instead of the light one.
+
+`color-mix()` percentages follow Chrome too. A number or a percentage below 0% or above 100% makes the declaration invalid, and percentages that sum to zero mix to transparent.
+
+### Migration
+
+`ColorInput` is no longer `Copy`, since `color-mix()` and relative colours keep their arguments, and neither are `Border`, `BoxShadow`, `TextShadow`, and `TextStroke`, which hold one. Clone a value you move twice.
+
+```diff
+- let fill = color;
++ let fill = color.clone();
+  let stroke = color;
+```
+
+### Support `revert`, `revert-layer`, and `revert-rule`
+
+The three keywords roll a property back to a weaker declaration, as in Chrome, or to `unset` without one:
+
+- `revert` rolls back to the browser's default style.
+- `revert-layer` rolls back to the cascade layer below, whatever the declaration's importance.
+- `revert-rule` rolls back to the rule below, past both importance levels of its own rule.
+
+They work on custom properties and in `all` too.
+
+```css
+@layer base {
+  .card {
+    color: navy;
+  }
+}
+.card {
+  color: red;
+}
+.card.quiet {
+  color: revert-layer; /* navy */
+}
+```
+
+### Validate and compute lengths as Chrome does
+
+CSS text now reads lengths the way Chrome does.
+
+- `letter-spacing: normal` and `word-spacing: normal` set no extra spacing. `auto` is invalid for them and for `text-indent`, so the declaration is dropped.
+- A negative `line-height` is invalid, also inside the `font` shorthand.
+- A `font-size` calculation that comes out negative is `0px`.
+- A unitless number other than `0` is no longer a length in px. `font-size: 12` and `text-indent: 5` are dropped. SVG attributes and the properties Chrome parses like them, such as `stroke-width`, `r`, and `stroke-dasharray`, still take one.
+- A gradient stop takes no unitless number other than `0`. Nor does a `blur()` radius, even in an SVG `filter` attribute. A `polygon()` vertex needs both coordinates.
+- `calc(10% + 2em)` computes its `em` part to px on the element that declares it, so children inherit `calc(10% + 32px)`. A percentage or calculated `line-height` computes to px against the element's own font size.
+- `lh` resolves against the element's own font size and line height, not its parent's.
+
+Numbers in a JSX style object still work. A number becomes px unless the property takes a bare number, as React writes it. The SVG serializer in `@takumi-rs/helpers` now writes `px` after a number in a `style` object, as React DOM does.
+
+```css
+.card {
+  font-size: 20px;
+  line-height: 1.5;
+  /* Before: 24px, from the parent's 16px font */
+  /* After: 30px */
+  height: 1lh;
+}
+```
+
+### Migration
+
+Write a unit after a length in CSS text, such as in `font-size` or `text-indent`, since a unitless length other than `0` now drops the declaration. SVG attributes and the SVG properties listed above still take a bare number.
+
+```diff
+- font-size: 12;
++ font-size: 12px;
+```
+
+### Tailwind rings, stacked shadows, and corner gradients
+
+Classes that takumi dropped or drew differently from Tailwind now render as Tailwind's CSS does.
+
+- `ring`, `ring-<width>`, `ring-<color>`, `ring-inset`, `ring-offset-<width>`, `ring-offset-<color>`, `inset-ring`, `inset-ring-<width>`, `inset-ring-<color>`, `inset-shadow-<color>`, and `inset-shadow-[…]` now work.
+- Shadow, inset shadow, ring, and inset ring utilities stack in one `box-shadow` in Tailwind's order instead of replacing each other.
+- `bg-linear-to-tr` and the other corner directions point at the box's corner as `to top right` does, instead of at a fixed 45° angle.
+- Gradients read `/srgb`, `/oklch`, `/longer`, and the other interpolation modifiers.
+- `bg-linear-[…]`, `bg-radial-[…]`, and `bg-conic-[…]` take an arbitrary position.
+- A bare `drop-shadow` draws both of Tailwind's layers.
+
+```html
+<div
+  tw="shadow-lg ring-2 ring-sky-500 ring-offset-2 bg-linear-to-tr from-indigo-600 to-fuchsia-500"
+></div>
+<!-- Before: the ring classes were dropped, and the gradient ran at 45° -->
+<!-- After: the ring draws around the shadow, and the gradient runs toward the top right corner -->
+```
+
+### `dir="auto"` takes one direction from its text, as in Chrome
+
+An element with `dir="auto"`, and a `<bdi>`, now takes its `direction` and `:dir()` from the first strong character of its text. It skips `<bdi>`, `<script>`, `<style>`, `<textarea>`, and descendants with a `dir` of `ltr`, `rtl`, or `auto`. Before, each paragraph inside it took its own direction, and `:dir()` read its parent's. A tel input keeps `ltr` under an `rtl` parent.
+
+### Element language and JSX `<select>` follow Chrome and React DOM
+
+- An SVG element with both `xml:lang` and `lang` takes its language from `xml:lang`, in either order, as Chrome does.
+- `:lang()` matches the render's `lang` option when no ancestor sets `lang`, as Chrome matches the document's language.
+- `:lang()` in an inline `<svg>` reads its HTML ancestors' `lang` as written, so a malformed `lang="en_US"` matches nothing, as in Chrome.
+- A JSX `<select>` with `value` or `defaultValue` marks the options it names as `selected`, as React DOM's server renderer does.
+
+```tsx
+<select defaultValue="b">
+  <option value="a">A</option>
+  <option value="b">B</option>
+</select>
+// Before: neither option has `selected`, so `option:checked` matches A
+// After: B has `selected`, so `option:checked` matches B
+```
+
+### Align `th` cells with the `text-align` of their row
+
+A `th` cell is centered only when its row's `text-align` is the initial value, as in a browser. Under a row or table with `text-align: right`, `left`, `end`, or `justify`, the cell now takes that alignment instead of staying centered.
+
+### Support Tailwind's `@container`, `@sm:`, `rtl:`, `ltr:`, `dark:`, and `print:`
+
+The `tw` prop now reads these Tailwind v4 utilities and variants, as Tailwind compiles them:
+
+- `@container` sets `container-type`, and `@container/name` also sets `container-name`.
+- `@sm:`, `@min-md:`, `@max-lg:`, and `@min-[400px]:` apply while the nearest inline-size container meets the width, `@sm/name:` asks the container with that name, and `@sm:@max-md:` applies within the range.
+- `rtl:` and `ltr:` follow the element's direction, including `dir="auto"`, and also apply anywhere inside an element with that `dir`, as in Tailwind.
+- `portrait:`, `landscape:`, `dark:`, and `print:` follow the render's viewport, color scheme, and output.
+
+```tsx
+<div tw="@container">
+  <div tw="flex flex-col @md:flex-row rtl:text-right">…</div>
+</div>
+```
+
+A named width such as `@md:` uses Tailwind's default `--container-md`, which a stylesheet's `--container-*` does not change.
+
+### Translucent gradient stops in SVG and PDF output round exactly
+
+A translucent gradient stop that `takumi-svg` and `takumi-pdf` write out now converts back from premultiplied alpha with exact rounding. A channel that falls on an exact half now rounds up, so a stop that came out as `#007fff` is now `#0080ff`.
+
+### Parse every viewport and container unit as its own unit
+
+`svi`, `svb`, `svmin`, `svmax` and their `lv` and `dv` counterparts now parse.
+
+`dvw`, `svw`, `lvw`, `vi`, `vb`, `cqi`, `cqb` and the rest keep their own name when serialized, as in Chrome, instead of turning into `vw`, `vh`, `cqw` or `cqh`:
+
+```diff
+- width: 12vw
++ width: 12dvw
+```
+
+A Tailwind breakpoint now takes every length the media query it compiles to takes, `(width >= …)` for `min-` and `(width < …)` for `max-`:
+
+- An arbitrary breakpoint such as `min-[50dvw]:` takes `cm`, `calc()` and every other length. Before, it took only `px`, `rem`, `em` and the units that parsed as `vw`: `vw`, `dvw`, `svw`, `lvw` and `vi`.
+- A `--breakpoint-*` override takes the same lengths. Before, it took only `px`, `rem` and the same `vw` units.
+- A percentage is not a length here, even inside `calc()`, so `min-[calc(50%+10px)]:` is ignored, as Chrome ignores `(min-width: calc(50% + 10px))`.
+
+```html
+<!-- Before: ignored. After: applies from 10cm (378px) up -->
+<div tw="min-[10cm]:block"></div>
+```
+
+```css
+:root {
+  /* Before: ignored. After: md: applies from 50rem + 2px up */
+  --breakpoint-md: calc(50rem + 2px);
+}
+```
+
+A media query's `em`, `ex`, `ch` and `lh` now resolve in CSS px at any device pixel ratio, and so does a breakpoint's. With the default 16px viewport font, `40em` means 640 CSS px in both `(max-width: 40em)` and `max-[40em]:`, as in Chrome.
+
+### Migration
+
+`Length` gains a variant for each new unit, and `dvw`, `svw`, `lvw`, `vi`, `vb` and the rest parse to their own variant instead of `Vw`, `Vh`, `CqW` or `CqH`. A `match` on `Length` needs arms for them:
+
+```diff
+  match length {
+    Length::Vw(value) => viewport_width * value / 100.0,
++   Length::Dvw(value) | Length::Svw(value) | Length::Lvw(value) => viewport_width * value / 100.0,
+    // …
+  }
+```
+
+### `@property` judges `initial-value` by its units, as Chrome does
+
+An `@property` rule now accepts an `initial-value` in viewport units such as `100vw`, which it used to drop. It now drops one that uses a font or container unit even where a `calc()` cancels it, such as `calc(1ex - 1em + 1px)`, which it used to accept.
+
+```css
+@property --gutter {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 5vw;
+  /* Before: the rule was dropped */
+  /* After: --gutter starts at 5vw */
+}
+```
+
+A registered length that puts a font unit inside a math function, such as `--x: calc(2em + 1px)` used by `font-size: var(--x)`, now makes a cycle as a bare `2em` does, as in Chrome. It used to size the font from the value instead.
+
+### `graphemeImages` draws a grapheme as an image of your own
+
+The new `graphemeImages` option maps a grapheme to the image drawn in its place, whatever the fonts draw. It takes the same shape as satori's option of that name, so satori code carries over. The `src` can be a URL, a `data:` URI, or SVG markup.
+
+```tsx
+await render(<div>Ship it 🚀</div>, {
+  graphemeImages: { "🚀": "https://example.com/rocket.svg" },
+});
+```
+
+The image draws one em tall and keeps its aspect ratio, with 0.1em of space before it, 0.05em after it, and its bottom 0.1em below the baseline. Shadows and `background-clip: text` take its alpha. In PDF, an SVG image casts no blurred `text-shadow`.
+
+In Rust, the option builders take `grapheme_images`, a `GraphemeImages` collected from `(grapheme, src)` pairs.
+
+### Accept `default` as a CSS cascade layer name, and reserve `revert-rule` in counter names, unquoted family names, and `color-scheme`
+
+Rules in `@layer default` now take part in the cascade, as do layer order statements such as `@layer reset, default;`, nested names such as `theme.default`, and structured CSS layer entries.
+
+Counter names, unquoted `@font-face` family names, and `color-scheme` keywords now reject `revert-rule` like the other CSS-wide keywords.
+
+### Migration
+
+Rename a counter or `color-scheme` keyword named `revert-rule`, and quote a family named `revert-rule`.
+
+```diff
+- counter-reset: revert-rule;
++ counter-reset: revert-rule-count;
+- color-scheme: revert-rule dark;
++ color-scheme: dark;
+- @font-face { font-family: revert-rule; src: url(font.woff2); }
++ @font-face { font-family: "revert-rule"; src: url(font.woff2); }
+```
+
+### Lengths write their numbers as Chrome does
+
+A length now serializes its number as Blink's `CSSNumericLiteralValue` does: six significant digits, and an exponent past six integer digits. A registered `<length>` or `<length-percentage>` custom property computes to the same form.
+
+```css
+/* Before: 1.2345679px. After: 1.23457px */
+margin-left: 1.23456789px;
+/* Before: 10000000px. After: 1e+07px */
+margin-left: 10000000px;
+```
+
+### Rotations past a full turn animate
+
+An angle now keeps the degrees you write, as in Chrome, so animations interpolate the number itself instead of the shorter way round. `rotate(360deg)` turns once and `rotate(720deg)` turns twice, where both used to stand still. The same applies to `rotate`, `skew()`, `hue-rotate()`, and `offset-rotate`.
+
+`animate-spin` now uses Tailwind's own keyframes, a single `to { transform: rotate(360deg) }`.
+
+`font-style: oblique 350deg` is now invalid, as in Chrome, instead of reading as `-10deg`.
+
+```css
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Before: no rotation at any point */
+/* After: 90deg a quarter of the way through */
+```
+
+### Migration
+
+Write an oblique angle within ±90deg.
+
+```diff
+- font-style: oblique 350deg;
++ font-style: oblique -10deg;
+```
+
+### Colour channels accept `calc()` and other math functions
+
+Colour functions now take math functions in their channels and alpha. Before, any colour with one was invalid.
+
+```css
+.swatch {
+  background: rgb(calc(255 / 3) 0 0);
+  color: oklch(from var(--brand) calc(l * 0.9) c calc(h + 120));
+  border-color: rgb(from red r g b / calc(alpha / 3));
+}
+```
+
+A relative colour's channels can use the origin's channel keywords inside the function, such as `r`, `l` or `alpha`. An absolute colour computes its channels in double precision, and a relative colour in single precision. A relative colour that divides by a number can differ from Chrome in the last bit of a channel. A channel that computes to `NaN` becomes 0, and an infinite channel computes as in Chrome:
+
+- In `rgb()`, positive infinity becomes 255 and negative infinity becomes 0.
+- An infinite hue becomes `0deg`.
+- The lightness of `lab()`, `lch()`, `oklab()` and `oklch()` clamps to its range.
+- A channel of `color()`, the chroma of `lch()` and `oklch()`, and the `a` and `b` of `lab()` and `oklab()` stay infinite and serialize as `calc(infinity)`.
+
+```css
+/* rgb(255, 0, 0) */
+color: rgb(calc(infinity) calc(-infinity) calc(NaN));
+/* oklch(0.5 0.1 0) */
+color: oklch(0.5 0.1 calc(infinity * 1deg));
+/* color(srgb calc(infinity) 0 0) */
+color: color(srgb calc(infinity) 0 0);
+```
+
+A `color-mix()` percentage now keeps double precision, so `calc(100% / 3)` mixes the same shares as Chrome.
+
+### Closed rects and dashed paths stroke closer to Chromium
+
+Strokes of closed rects and dashed paths now follow Chromium in these cases:
+
+- A closed rect strokes into an outer rect with mitered, bevelled, or rounded corners and an inner rect where the stroke leaves a hole, so its edges can shade a colour level differently.
+- A dashed stroke with extremely many tiny dashes draws as a solid stroke instead of disappearing.
+- A PDF form around a dashed stroke covers a square cap that reaches past a corner.
+
+`takumi_core::path` gains `Path::rect_contour`, which returns the rect a path of lines traces as a `RectContour`, or `None` when the path is not one rect.
+
+```rust
+use takumi_core::path::PathBuilder;
+
+let mut builder = PathBuilder::new();
+
+builder.move_to(0.0, 0.0);
+builder.line_to(10.0, 0.0);
+builder.line_to(10.0, 5.0);
+builder.line_to(0.0, 5.0);
+builder.close();
+
+if let Some(contour) = builder.finish().and_then(|path| path.rect_contour()) {
+  assert!(contour.closed);
+  assert_eq!(contour.rect.width(), 10.0);
+}
+```
+
+### Trim takumi-core's public API to what callers use
+
+takumi-core no longer exposes helpers that only its own renderers call. None of them is reachable from the `takumi` crate's `prelude`.
+
+- `blur_rgba` and `BoxPainter::paints_decorations` are removed.
+- These are crate-internal now: `Size::zip_map`, `ComputedLayout::padding_box_width` and `padding_box_height`, `MatchedDeclarationsView::layered_normal` and `unlayered_normal`, and the painter's `block_placement`, `line_baselines`, `background_fragments`, `in_layer`, `paint_glyphs`, and both `paint_mask` methods.
+- `Affine::transform_vector` and `StyleSheet::has_page_margin_rules` are deprecated and will be removed in v3.
+
+### Migration
+
+Blur with `blur_rgba_axes`, which takes a sigma per axis.
+
+```diff
+- blur_rgba(&mut pixels, width, height, sigma);
++ blur_rgba_axes(&mut pixels, width, height, Point { x: sigma, y: sigma });
+```
+
+### `[dir]` and `img[src]` match elements parsed from HTML
+
+Attribute selectors on `dir` and on an `<img>`'s `src` used to match only nodes built with JSX. `dir="auto"` in JSX also no longer fails the render.
+
+```tsx
+<div dir="auto">{name}</div>
+// Before: the render fails with `unknown variant auto`
+// After: it renders, with its direction taken from its text
+```
+
+### Rounded borders no longer show a hairline at their corners
+
+When a box has `border-radius` and an opaque border on every side that is neither dotted nor dashed, it now paints as Chrome does:
+
+- Its `background` stops inside the border, halfway in or a sixth of the way for a double border, so no arc of it shows along the outer edge.
+- A cell of a table with `border-collapse: collapse` keeps its whole background, since it paints no border of its own.
+- An outer `box-shadow` under an opaque `background-color` reaches a pixel under the border, so what sits behind the shadow no longer shows at the border's edge.
+
+### Tailwind preference variants and breakpoint order
+
+`motion-safe:`, `motion-reduce:`, `contrast-more:`, `contrast-less:`, `forced-colors:`, and `inverted-colors:` now apply as in a default Chrome, and `not-hover:`, `not-focus:`, and the other `not-` variants of a state no static render is in apply. `min-[900px]:` and `sm:` now sort by unit before width as Tailwind does, and `min-*` and `max-*` no longer both match at a fractional width.
+
+### Repeated COLR emoji render faster, and their edges can shift slightly
+
+Text drawn from a COLR color font, such as Twemoji's, can show antialiased edges a few levels different from before, because each layer now sits at the same quarter-pixel positions as a plain glyph. Each layer's mask is also cached for its size and subpixel position, so a repeated emoji renders faster.
+
+### Migration
+
+In Rust, `ResolvedColorLayer` has a new `cache_signature` field, the hash of its `paths` that keys the layer's mask. A struct literal sets it from the paths:
+
+```diff
+  ResolvedColorLayer {
++   cache_signature: PathCommand::digest(&paths),
+    paths,
+    palette_index,
+    alpha,
+  }
+```
+
+### Compute math functions into a non-negative property's range
+
+A math function now computes to 0 or more in these properties, as in Chrome:
+
+- `width`, `height`, `min-width`, `min-height`, `max-width` and `max-height`
+- the `padding` longhands and the `border-*-width` longhands
+- `font-size` and `line-height`
+- the SVG `r`, `rx`, `ry` and `stroke-width`
+
+For example, `width: calc(1px * -infinity)` computes to `0px`, and `padding-left: calc(10% - 100px)` no longer resolves to a negative padding. Other properties, such as `row-gap`, still keep a negative result.
+
+### Whole percentages resolve exactly
+
+A whole-number percentage such as `30%` now parses as exactly 30, as in Chromium, where it used to come out a hair above. A dashed SVG stroke with percentage lengths now matches the same stroke written in pixels, and an SVG filter region of `60%` no longer leaves a faint line past its edge.
+
+### Breaking a line no longer panics on some Arabic text
+
+Text whose last safe break fell after the chosen line break, such as a line of Arabic tatweels mixed with punctuation, used to panic during layout. With `panic = "abort"` in the Node.js bindings, that ended the whole process. The line end now shapes again from the start of the line.
+
+### Gradients under rounded corners blend as in Chromium
+
+A gradient background on a box with `border-radius` now draws through the rounded corners as Chromium does, so a translucent gradient there, dithered or not, comes closer to Chromium's colors.
+
+A `border-box` background under rounded corners also blends its color and images together before the corners clip them once, as Chromium does, when:
+
+- the box has a border that paints, or
+- the top image does not cover a color or another image beneath it.
+
+A repeating background under a scale, a rotation, or a fractional translation no longer shows seams between its tiles. Each background layer also clips to the rounded corners on its own, as Chromium does.
+
+### WOFF2 fonts decode faster and in less memory in native builds
+
+Registering a large CJK WOFF2 font such as Noto Sans TC takes about 30% less time in native builds, and decoding it peaks at 1.8 times the decoded font's size instead of 2.9 times. Registering a WOFF2 file now fails with `FontError::Woff` when the file:
+
+- would take more than 100 times its own size, or more than 128 MiB, to decode
+- repeats a table tag within one font
+- declares a metadata or private data block that runs past its end
+
+### Remove `BorderProperties::is_uniform_all_sides_style`
+
+Nothing in takumi called it. Code that did can compare the four widths and styles itself.
+
+### Relative colours keep their channels, and `color-mix()` defaults to Oklab
+
+- `hsl(from white 120 50 50)` keeps the hue it is written with and resolves to the same green as in Chrome, where a powerless origin hue had dropped it to zero.
+- `color-mix(red, blue)` mixes in Oklab as in Chrome, and a mix in Oklab serializes without the `in oklab,` it implies.
+
+### Parse each style sheet on its own
+
+`StyleSheet::parse_list` and its variants parse each sheet separately, as Chrome does, so an unclosed comment or block in one `<style>` element no longer swallows the sheets after it. Their rules still apply in order, and `@layer` order still carries from one sheet to the next.
+
+### Stop a box at the top of a page from painting a line on the page before
+
+A box that starts a page no longer paints a thin line along the bottom of the page before it when the page area is not a whole number of pixels, such as an A4 page of 793.7 × 1122.52 px.
+
+The page area now rounds up to whole pixels, as in Chromium:
+
+- Content lays out on the rounded area, and PDF pages clip to it. The PDF page size does not change.
+- Page images take the rounded size, so they can be a pixel larger.
+- Viewport units take the rounded area too, so `vh` can be a pixel taller than in Chromium.
+
+### SVG images shade edges and gradients closer to Chromium
+
+SVG images in raster output shade a few pixels differently, as Chromium does:
+
+- A shape edge that falls between pixels can shade a pixel 1 to 2 levels differently from before.
+- A padded gradient with a hard stop at its start paints the first stop's colour before it.
+- A `pixelated` image whose texel edges land on pixel centers takes the texel before the edge.
+- A `rect` without radii fills as a rect, so a fractional edge shades its pixel by the area the rect covers.
+
+### Migration
+
+`SvgOp::Draw` has a new `rect` field. Set it to `true` only when `path` outlines a `rect` without radii, which then fills as a rect. Set it to `false` for any other path.
+
+```diff
+  SvgOp::Draw {
+    path,
+    fill,
+    stroke,
+    anti_alias,
++   rect: false,
+  }
+```
+
+### `lang` keeps the text it is written with
+
+An element keeps its `lang` attribute as written, so `[lang]` selectors and `attr(lang)` read the same text as in a browser. A `lang` that is not a language tag takumi reads, such as `lang=""`, stays an attribute instead of being dropped or failing the render. A number `id` or `lang` in JSX is written as text, as React DOM writes it.
+
+An empty or invalid `lang` also stops the language inherited from the parent, as in Chrome. `:lang()` takes one identifier, so `:lang(en, fr)` and `:lang("en")` drop their rule, and it never matches a malformed `lang` such as `en-`.
+
+```html
+<p lang="EN_us">Hello</p>
+<!-- Before: `[lang="EN_us"]` misses it, and `attr(lang)` reads `en-US` -->
+<!-- After: both read `EN_us` -->
+```
+
+### Strokes and dashes are outlined closer to Chromium
+
+Strokes, dashed and dotted borders, and SVG strokes now follow Chromium's outlines more closely. A curve that doubles back on itself gets a rounded point where it turns, a dashed line of no length whose pattern starts in a dash draws its round or square cap, and the edges of round caps and joins can shift by a few colour levels. `takumi_core::path` gains `Path::stroke`, `Path::dash`, `Stroke`, and `StrokeDash`, which outline a path for any backend to fill.
+
+```rust
+use takumi_core::{
+  path::{PathBuilder, Stroke, StrokeDash},
+  style::LineCap,
+};
+
+let mut builder = PathBuilder::new();
+
+builder.move_to(0.0, 10.0);
+builder.line_to(100.0, 10.0);
+
+let stroke = Stroke {
+  width: 4.0,
+  line_cap: LineCap::Round,
+  ..Stroke::default()
+};
+let outline = builder
+  .finish()
+  .zip(StrokeDash::new(vec![8.0, 4.0], 0.0))
+  .and_then(|(path, dash)| path.dash(&dash, 1.0))
+  .and_then(|dashed| dashed.stroke(&stroke, 1.0));
+```
+
+### The WebAssembly packages read WOFF fonts
+
+`@takumi-rs/wasm` and the other WebAssembly packages now register WOFF fonts, which used to fail with `This build cannot read WOFF fonts`. A WOFF file whose tables claim more decompressed bytes than their compressed data can hold, or that would decode past 128 MiB, now fails with `FontError::Woff` instead of reserving that memory up front.
+
+### A `repeat()` count in a grid template can be a `calc()`
+
+`repeat()` in `grid-template-columns` and `grid-template-rows` now takes a math function for its count, as Chrome does. The template used to be dropped.
+
+```css
+grid-template-columns: repeat(calc(6 / 2), 10px);
+/* Before: the declaration was ignored, so the grid had one column */
+/* After: three 10px columns */
+```
+
+The count now follows Chrome's rules:
+
+- A written count must be a whole number of at least 1. `repeat(2.5, 10px)` is invalid, where it used to repeat twice.
+- A math function rounds to a whole number, and one below 1, such as `calc(0.2)`, repeats once.
+- A count above 65535 repeats in full, up to 10,000,000 tracks in all. It used to wrap around, so `repeat(70000, 1px)` made 4464 columns.
+
+### Migration
+
+`GridRepetitionCount::Count` holds a `u32` instead of a `u16`.
+
+```diff
+- GridRepetitionCount::Count(3u16)
++ GridRepetitionCount::Count(3u32)
+```
+
+### A flex gap at a page break no longer opens the next page
+
+In a PDF, when a page break falls between two flex items or two flex lines, the `gap` between them is left out, as in Chrome's print. The item after the break now starts at the top of the next page instead of one `gap` lower. This holds for a forced break such as `break-before: page` and for an item or line that moves to the next page because it does not fit.
+
+### Animations sample their keyframes as browsers do
+
+- A property that a middle keyframe leaves out interpolates between the keyframes that declare it, instead of passing through the element's own value.
+- An `animation-timing-function` declared in a keyframe eases the interval that keyframe starts.
+- A repeating animation shows the start of its next iteration at a boundary, so `1s infinite` at 1000ms draws its first keyframe.
+- A zero-duration animation applies only with `animation-fill-mode: forwards` or `both`.
+- A keyframe declaration marked `!important` is invalid, so the animation leaves that property alone.
+- An animation with `animation-play-state: paused` stays at its start whatever `timeMs` is. To hold a fixed frame, pick it with a negative `animation-delay`.
+- `steps()` in a reversed animation lands on the step Chrome shows before it starts and after it ends.
+- `animation-iteration-count: 0` with `forwards` fill shows the first keyframe instead of the last.
+- Two keyframes at one offset with different timing functions each ease only the properties they declare.
+- `@keyframes` names match case-sensitively, so `animation-name: Fade` no longer runs `@keyframes fade`.
+
+```css
+@keyframes grow {
+  0% {
+    width: 0;
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    width: 100px;
+    opacity: 0;
+  }
+}
+/* At 25%, before: width eases toward the element's own width */
+/* At 25%, after: width is 25px */
+```
+
+### Require a unit on a `<time>`
+
+A unitless `0` is no longer a `<time>`, as in Chrome. `animation-duration: 0` and `animation-delay: 0` are invalid, a registered `<time>` custom property rejects `0`, and `animation: 0 fade` reads the `0` as the iteration count:
+
+```diff
+- animation: 0 fade   /* a duration of 0s, played once */
++ animation: 0 fade   /* the initial duration, played 0 times */
+```
+
+### Name the expected shape when an image source or `css` entry has the wrong type
+
+An image `src` or a `css` entry of the wrong type, such as a number, now reports the shape it expected, for example ``invalid type: integer `5`, expected a URL, image bytes, or raw RGBA pixels``, instead of `data did not match any variant of untagged enum`.
+
+```text
+// Input: { src: 5 }
+// Before: data did not match any variant of untagged enum ImageSourceInput
+// After: invalid type: integer `5`, expected a URL, image bytes, or raw RGBA pixels
+
+// Input: { css: [5] }
+// Before: data did not match any variant of untagged enum CssSource
+// After: invalid type: integer `5`, expected stylesheet text or a rule object
+```
+
+A rule object still accepts and rejects the same keys, `null` included.
+
+### Interpolate registered numbers as Chrome does
+
+A registered `<number>`, `<integer>`, `<percentage>` or `<angle>` custom property now blends through the same weighted sum as `<time>` and `<resolution>`, as Chrome does. Endpoints whose difference overflows still blend, and an `<integer>` rounds a half away from zero:
+
+```diff
+- --i: -1   /* halfway from -2 to -1 */
++ --i: -2
+```
+
+These values now keep double precision, so an easing that overshoots past the float range gives a number instead of `inf`. The element still reads the sample capped at the float range, because the cascade parses it again as a literal, where Chrome keeps the 6e+38 it interpolates. They also compute and serialize as in Chrome:
+
+- A large number serializes in exponent form, so `1e20` computes to `1e+20` instead of `100000000000000000000`.
+- An `<integer>` written as a literal stays an integer, and one computed from a math function serializes as a number, so `calc(3000000)` computes to `3e+06`.
+- An angle clamps to `2.86708e+15deg`.
+- A math function can read the element's font, so `calc(1em / 1px)` computes to the font size in px.
+
+```diff
+  /* --n from 0 to 3e38, sampled where the easing reaches 2 */
+- --n: inf
++ --n: 3.40282e+38
+```
+
+### Transformed masks draw smoothly
+
+A `mask-image` on a scaled or rotated element now draws the way its background images do, as in Chrome. The mask is sampled smoothly and its edges are anti-aliased, so gradients no longer step at each mask pixel and stripes and rounded corners no longer show jagged edges. Untransformed masks render exactly as before.
+
 ## takumi-core@0.39.0
 
 ### `grid-row` and `grid-column` resolve named lines

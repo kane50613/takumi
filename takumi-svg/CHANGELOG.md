@@ -1,3 +1,194 @@
+## takumi-svg@0.5.0
+
+### Inline outlines wrap and paint over the inline-blocks inside them
+
+An `outline` on an inline element now goes around the inline-blocks, images, and floats inside it, as in Chrome. It used to trace only the element's line boxes, so a box taller than the line poked out of the outline, and the outline drew no bump around it.
+
+```html
+<span style="outline: 2px solid red"
+  >text <span style="display: inline-block; height: 50px">box</span> text</span
+>
+```
+
+The box's border box joins the outline after `position: relative` and `transform` move it. An element whose pieces on different lines don't touch now draws them as one outline, so a dashed or dotted outline with rounded corners spaces its dashes along all the pieces at once, as Chrome does.
+
+An `outline` on an inline element now paints over the inline-blocks and images inside it, as in Chrome. It used to paint under them, so an opaque box hid the corners of a rounded outline.
+
+```html
+<span style="outline: 3px solid blue; border-radius: 12px"
+  >text <span style="display: inline-block; background: silver">box</span></span
+>
+```
+
+Overlapping outlines also stack as they do in Chrome:
+
+- A parent's outline paints over its children's outlines, and an outer inline element's over the inline elements inside it.
+- A positioned or transformed child paints over the outlines of the boxes around it.
+- A block inside an inline element paints its outline between the outlines of the inline elements before and after it.
+
+In a tagged PDF, an inline element's outline is now marked as an artifact, like a box's outline.
+
+### Migration
+
+`InlineRunLayout` no longer has an `outline_rects` field, because the text no longer paints inline outlines. `ChunkPart` has a new `InlineOutlines` variant, and `NodePaint` has new `inline_outlines` and `outline` fields. Paint an `InlineOutlines` chunk with `OwnContent::inline_outlines` and `InlineOutlines::paint`.
+
+```diff
+ match chunk.part {
++  ChunkPart::InlineOutlines(range) => {
++    if let Some(outlines) = content.inline_outlines(&font_style, layout, range) {
++      outlines.paint(origin, |_| true, device);
++    }
++  }
+   ChunkPart::Outline => { /* … */ }
+ }
+```
+
+### takumi-core returns its own path and geometry types instead of tiny-skia's
+
+Code that passes takumi values to tiny-skia needs to convert them itself. `takumi-core` and `takumi-svg` no longer pull in tiny-skia or tiny-skia-path, and `takumi-raster` no longer pulls in tiny-skia. These APIs changed:
+
+- `PathCommand::build_path` returns an `Option<takumi_core::path::Path>`, still `None` for a path with no segments.
+- `SvgFilters::region` returns an `Option<takumi_core::geometry::Rect<f32>>`.
+- The colour glyph gradients in `ColorPaint` carry their `transform` as an `Affine`.
+- The conversions between takumi types and tiny-skia's `Transform`, `Pixmap`, `PixmapRef`, `BlendMode`, and `FilterQuality` are gone.
+- `SvgStrokeStyle` converts into `takumi_core::path::Stroke` instead of tiny-skia's `Stroke`.
+
+### Migration
+
+Build the tiny-skia values you still need yourself. A transform converts field by field, and a pixmap reads the buffer's premultiplied RGBA bytes.
+
+```diff
+- let transform = tiny_skia_path::Transform::from(affine);
++ let transform = tiny_skia_path::Transform::from_row(affine.a, affine.b, affine.c, affine.d, affine.x, affine.y);
+- let pixmap = tiny_skia::PixmapRef::try_from(&buffer).ok();
++ let pixmap = tiny_skia::PixmapRef::from_bytes(buffer.data(), buffer.width(), buffer.height());
+```
+
+`SvgFilters::region` returns takumi's rect, whose edges are fields rather than methods.
+
+```diff
+- let left = filters.region().map(|region| region.left());
++ let left = filters.region().map(|region| region.left);
+```
+
+`build_path` hands back takumi's path, which walks as `PathCommand` segments. Rebuild a tiny-skia path from them.
+
+```diff
+- let path = PathCommand::build_path(&commands)?;
++ let mut builder = tiny_skia_path::PathBuilder::new();
++ for segment in PathCommand::build_path(&commands)?.segments() {
++   match segment {
++     PathCommand::MoveTo(p) => builder.move_to(p.x, p.y),
++     PathCommand::LineTo(p) => builder.line_to(p.x, p.y),
++     PathCommand::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
++     PathCommand::CubicTo(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
++     PathCommand::Close => builder.close(),
++   }
++ }
++ let path = builder.finish()?;
+```
+
+A `ColorPaint` gradient's `transform` converts the same way as any other `Affine`, field by field.
+
+```diff
+- ColorPaint::Linear { transform, .. } => shader.transform(transform),
++ ColorPaint::Linear { transform, .. } => shader.transform(tiny_skia_path::Transform::from_row(transform.a, transform.b, transform.c, transform.d, transform.x, transform.y)),
+```
+
+An SVG stroke style now converts into takumi's `Stroke`. If you still stroke with tiny-skia, build its stroke from the style's fields.
+
+```diff
++ use takumi_core::style::{LineCap, LineJoin};
++
+- let stroke = tiny_skia::Stroke::from(&style);
++ let stroke = tiny_skia::Stroke {
++   width: style.width,
++   miter_limit: style.miter_limit,
++   line_cap: match style.cap {
++     LineCap::Butt => tiny_skia::LineCap::Butt,
++     LineCap::Round => tiny_skia::LineCap::Round,
++     LineCap::Square => tiny_skia::LineCap::Square,
++   },
++   line_join: match style.join {
++     LineJoin::Miter => tiny_skia::LineJoin::Miter,
++     LineJoin::Round => tiny_skia::LineJoin::Round,
++     LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
++   },
++   dash: style.dash.as_ref().and_then(|(array, offset)| tiny_skia::StrokeDash::new(array.clone(), *offset)),
++ };
+```
+
+takumi no longer converts `BlendMode` and `ImageScalingAlgorithm` to tiny-skia's `BlendMode` and `FilterQuality`, so match the variants you use. `PlusLighter` maps to `Plus`, and `Pixelated` maps to `Nearest`.
+
+### CSS gradients paint as Chrome does
+
+`linear-gradient()`, `radial-gradient()`, `conic-gradient()` and their repeating forms now paint much closer to Chrome. You will see these changes:
+
+- Oblique, radial and conic gradients no longer come out a step or two off from Chrome's colors, and a hard stop no longer jumps half a pixel.
+- Gradients interpolated in `oklab`, `oklch`, `lab`, `lch`, `display-p3` or another color space come out in Chrome's colors, apart from the rounding step noted below.
+- A color hint such as `linear-gradient(black, 25%, white)` curves the transition as Chrome does, in sRGB unless the gradient names a color space with `in`, and a hint midway between its stops changes nothing. SVG and PDF output curve it the same way instead of passing through the sRGB midpoint at the hint.
+- A length stop in an ellipse measures along its horizontal radius, so `radial-gradient(ellipse 10px 40px, red 5px, blue)` stays red until halfway out instead of an eighth of the way.
+- A color stop before the start of the gradient line keeps its offset. A non-repeating radial gradient gives the stop at its center the color the gradient passes through there, as Chrome does, instead of the stop's own color.
+- A percentage stop in a radial gradient of zero size keeps its fraction instead of resolving to 0.
+- With the `dithering` option on, gradients dither with Chrome's 8x8 pattern. Dithering stays off by default.
+
+Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB first, and a `none` component in a stop color counts as 0 instead of taking the neighboring stop's value. Chrome first rounds each stop color through the gradient's color space, so a gradient in a space other than sRGB can still differ from it by a rounding step.
+
+### Migration
+
+`takumi-core` no longer paints CSS gradients itself. `LinearGradientTile`, `RadialGradientTile` and the `GradientOverlayTile` trait they implemented have no replacement. To get a gradient's pixels, render it through takumi, for example as the `background-image` of a node. To draw a gradient with your own renderer, read its geometry and resolved stops instead.
+
+```diff
+- let tile = LinearGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ let (start, end) = gradient.end_points(width as f32, height as f32);
++ let geometry = gradient.resolve_geometry(width as f32, height as f32, &sizing, current_color);
++ let stops = geometry.stops();
+```
+
+```diff
+- let tile = RadialGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ let geometry = gradient.resolve_geometry(width as f32, height as f32, &sizing, current_color);
++ let (center, radii) = ((geometry.cx, geometry.cy), (geometry.radius_x, geometry.radius_y));
+```
+
+`ResolvedGradientStop::resolve` takes the gradient's color interpolation method as its last argument. The stops it returns, like those from `stops()` on a resolved geometry, replace each color hint with the stops Chrome puts in its place, instead of one stop of the midpoint color. The new `ResolvedGradientItem::resolve` returns the stops and the hints, with offsets as fractions of the gradient line, and `ResolvedGradientItem::replace_hints` replaces those hints the same way while keeping the new colors unrounded.
+
+```diff
+- let stops = ResolvedGradientStop::resolve(&gradient.stops, length, &sizing, current_color);
++ let stops = ResolvedGradientStop::resolve(
++   &gradient.stops,
++   length,
++   &sizing,
++   current_color,
++   gradient.interpolation,
++ );
+```
+
+`LinearGradientFastPathKind` told whether a `LinearGradientTile` ran along an axis, and it has no replacement either. The gradient line from `LinearGradient::end_points` shows the same thing, as its start and end share an x or a y coordinate.
+
+`ConicGradientTile::new` and `ColorLut::new` no longer take a `dither` flag. Drop the last argument.
+
+```diff
+- ConicGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ ConicGradientTile::new(&gradient, width, height, &sizing, current_color);
+- ColorLut::new(&stops, axis_length, size, interpolation, false);
++ ColorLut::new(&stops, axis_length, size, interpolation);
+```
+
+### `graphemeImages` draws a grapheme as an image of your own
+
+The new `graphemeImages` option maps a grapheme to the image drawn in its place, whatever the fonts draw. It takes the same shape as satori's option of that name, so satori code carries over. The `src` can be a URL, a `data:` URI, or SVG markup.
+
+```tsx
+await render(<div>Ship it 🚀</div>, {
+  graphemeImages: { "🚀": "https://example.com/rocket.svg" },
+});
+```
+
+The image draws one em tall and keeps its aspect ratio, with 0.1em of space before it, 0.05em after it, and its bottom 0.1em below the baseline. Shadows and `background-clip: text` take its alpha. In PDF, an SVG image casts no blurred `text-shadow`.
+
+In Rust, the option builders take `grapheme_images`, a `GraphemeImages` collected from `(grapheme, src)` pairs.
+
 ## takumi-svg@0.4.0
 
 ### `paint-order: stroke` draws `-webkit-text-stroke` under the text
