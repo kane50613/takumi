@@ -98,7 +98,7 @@ export type Keyframes = KeyframesMap | KeyframesRuleList;
 /** Output format for animated images. */
 export type AnimationOutputFormat = "webp" | "apng" | "gif";
 
-export type DitheringAlgorithm = "none" | "ordered-bayer" | "floyd-steinberg";
+export type DitheringAlgorithm = "none" | "ordered-bayer";
 
 /** Cache policy for a decoded image. Defaults to `"auto"`. */
 export type ImageCacheMode = "auto" | "none";
