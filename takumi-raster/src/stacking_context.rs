@@ -1,6 +1,5 @@
-use crate::pixmap::PixmapMut;
 use takumi_core::{
-  geometry::{ComputedLayout as Layout, Placement, Point, Size},
+  geometry::{ComputedLayout as Layout, Placement, Point},
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{OwnContent, TableDecorations, TextClip, paint_collapsed_borders},
@@ -9,12 +8,11 @@ use takumi_core::{
 
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
-  DeferredOutline, Error, NodeMask, PlacedMask, RenderContext, Result, apply_filters_to_pixmap,
-  clamp_to_max_texture_size, draw_debug_border, draw_table_box_shell, filter_padding,
+  DeferredOutline, Error, FilterImage, NodeMask, PlacedMask, RenderContext, Result,
+  clamp_to_max_texture_size, draw_debug_border, draw_table_box_shell, filter_image, filter_padding,
   inline_drawing::{draw_inline_outlines, draw_own_content},
   layout::tree::RenderNode,
   style::{Affine, BlendMode, ImageScalingAlgorithm, MapDirection, map_filter_bounds},
-  surface_with_output,
 };
 
 /// Paints `scene` onto `canvas` chunk by chunk, entering each chunk's clips and effects.
@@ -75,7 +73,8 @@ struct EffectGroup {
   masks: usize,
   context: RenderContext,
   kind: EffectKind,
-  filter_bounds: Option<SceneBounds>,
+  /// Where the group's layer sits in the space it draws in.
+  origin: Point<i32>,
   /// The layer space the group draws in when its filters cannot run in its parent's.
   layer_space: Option<LayerSpace>,
 }
@@ -88,8 +87,10 @@ struct LayerSpace {
   outer: Affine,
   /// The layer's scale, which the filters run at.
   scale: Point<f32>,
-  /// The layer's pixels to the parent's space.
+  /// The layer's space to the parent's.
   to_parent: Affine,
+  /// The part of the parent's viewport the layer's space reaches, which its filters write toward.
+  visible: Option<SceneBounds>,
 }
 
 /// Paints chunks and enters their clips and effects on one canvas.
@@ -277,16 +278,17 @@ impl ScenePainter<'_, '_> {
 
     let layer_space = layer_space.map(|(scale, residual)| {
       let outer = self.space;
+      let to_layer = context.transform.invert_layer_residual();
 
-      // The layer's pixels start at its placement, in the space the residual places.
-      if let Some(to_layer) = context.transform.invert_layer_residual() {
+      if let Some(to_layer) = to_layer {
         self.space = to_layer * outer;
       }
 
       LayerSpace {
         outer,
         scale,
-        to_parent: residual * Affine::translation(placement.left as f32, placement.top as f32),
+        to_parent: residual,
+        visible: to_layer.and_then(|to_layer| viewport.bounds().mapped(to_layer)),
       }
     });
 
@@ -296,7 +298,10 @@ impl ScenePainter<'_, '_> {
       masks: count,
       context,
       kind: effect.kind,
-      filter_bounds: bounds,
+      origin: Point {
+        x: placement.left,
+        y: placement.top,
+      },
       layer_space,
     })))
   }
@@ -314,35 +319,47 @@ impl ScenePainter<'_, '_> {
       masks,
       context,
       kind,
-      filter_bounds,
+      origin,
       layer_space,
     } = *group;
     if let Some(content) = content_layer {
       canvas.composite_subcanvas(content, BlendMode::Normal, 1.0);
     }
-    if let Some(LayerSpace {
-      outer,
-      scale,
-      to_parent,
-    }) = layer_space
-    {
-      let result = canvas.with_pixmap(|pixmap| {
-        apply_filters_to_pixmap(
-          &mut pixmap.as_mut(),
+    if kind == EffectKind::Filter {
+      let image = FilterImage {
+        pixmap: canvas.take_subcanvas(layer),
+        origin,
+      };
+      let (scale, to_parent, desired) = match &layer_space {
+        Some(space) => (space.scale, space.to_parent, space.visible),
+        None => (
+          context.transform.decompose_layer().0,
+          Affine::IDENTITY,
+          Some(canvas.viewport().bounds()),
+        ),
+      };
+
+      if let Some(LayerSpace { outer, .. }) = layer_space {
+        self.space = outer;
+      }
+
+      let result = match desired {
+        Some(desired) => filter_image(
+          image,
+          &context.style.misc1_data.filter,
           &context.sizing,
           scale,
           context.current_color,
-          context.style.misc1_data.filter.iter(),
-        )
-      });
-      let painted = canvas.take_subcanvas(layer);
+          desired,
+        ),
+        None => Ok(None),
+      };
 
-      self.space = outer;
-      if result.is_ok() {
+      if let Ok(Some(filtered)) = &result {
         canvas.overlay_image(
-          painted.as_ref(),
+          filtered.pixmap.as_ref(),
           BorderProperties::default(),
-          to_parent,
+          to_parent * Affine::translation(filtered.origin.x as f32, filtered.origin.y as f32),
           ImageScalingAlgorithm::Auto,
           BlendMode::Normal,
         );
@@ -351,33 +368,19 @@ impl ScenePainter<'_, '_> {
         canvas.pop_mask();
       }
 
-      return result;
+      return result.map(|_| ());
     }
-    let result = if kind == EffectKind::Filter {
-      apply_filters(canvas, &context, filter_bounds)
-    } else {
-      Ok(())
-    };
-    let opacity = if result.is_err() {
-      0.0
-    } else if kind == EffectKind::Group {
-      context.style.svg_data.opacity.0
-    } else {
-      1.0
-    };
-    let blend = if kind == EffectKind::Group {
-      context.style.misc_data.mix_blend_mode
-    } else {
-      BlendMode::Normal
-    };
-
-    canvas.composite_subcanvas(layer, blend, opacity);
+    canvas.composite_subcanvas(
+      layer,
+      context.style.misc_data.mix_blend_mode,
+      context.style.svg_data.opacity.0,
+    );
 
     for _ in 0..masks {
       canvas.pop_mask();
     }
 
-    result
+    Ok(())
   }
 }
 
@@ -446,82 +449,26 @@ fn placed<'r>(
   Ok((node, layout, context))
 }
 
-/// Runs `context`'s filters over the pixels its group painted within `bounds`.
-fn apply_filters(
-  canvas: &mut Canvas,
-  context: &RenderContext,
-  bounds: Option<SceneBounds>,
-) -> Result<()> {
-  let viewport = canvas.viewport();
-  let (scale, _) = context.transform.decompose_layer();
-  let filter_padding = filter_padding(&context.style.misc1_data.filter, &context.sizing, scale);
-  let filter_region = bounds.and_then(|bounds| {
-    viewport
-      .clamp_bounds(bounds, filter_padding)
-      .map(|region| viewport.to_local(region))
-  });
-
-  if let Some(region) = filter_region
-    && region != CanvasViewport::local(viewport.size).placement()
-  {
-    let mut region_raw = canvas.read_region(region);
-    let Some(mut region_pixmap) =
-      PixmapMut::from_bytes(&mut region_raw, Size::new(region.width, region.height))
-    else {
-      return Ok(());
-    };
-
-    apply_filters_to_pixmap(
-      &mut region_pixmap,
-      &context.sizing,
-      scale,
-      context.current_color,
-      context.style.misc1_data.filter.iter(),
-    )?;
-    canvas.write_region(region, &region_raw);
-
-    return Ok(());
-  }
-
-  canvas.with_pixmap(|pixmap| {
-    apply_filters_to_pixmap(
-      &mut pixmap.as_mut(),
-      &context.sizing,
-      scale,
-      context.current_color,
-      context.style.misc1_data.filter.iter(),
-    )
-  })
-}
-
 /// cc's `RenderSurfaceImpl::CalculateClippedAccumulatedContentRect`: the group's source
 /// `content`, with a 2px margin, within the viewport its filters read from
-/// (`CalculateExpandedClipForFilters`), clamped to the max texture size, then grown by the output
-/// its filters write within the viewport.
+/// (`CalculateExpandedClipForFilters`), clamped to the max texture size.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/layers/render_surface_impl.cc>
 fn layer_placement(
   viewport: CanvasViewport,
   content: SceneBounds,
   context: &RenderContext,
 ) -> Option<Placement> {
-  let map = |bounds, direction| {
-    map_filter_bounds(
-      &context.style.misc1_data.filter,
-      bounds,
-      &context.sizing,
-      context.transform,
-      direction,
-    )
-  };
-  let source = CanvasViewport::covering(map(viewport.bounds(), MapDirection::Reverse))
-    .and_then(|clip| clip.clamp_bounds(content, 2))
-    .map(clamp_to_max_texture_size)?;
-  let output = viewport.clamp_bounds(
-    map(CanvasViewport::from(source).bounds(), MapDirection::Forward),
-    0,
+  let read = map_filter_bounds(
+    &context.style.misc1_data.filter,
+    viewport.bounds(),
+    &context.sizing,
+    context.transform,
+    MapDirection::Reverse,
   );
 
-  Some(output.map_or(source, |output| surface_with_output(source, output)))
+  CanvasViewport::covering(read)
+    .and_then(|clip| clip.clamp_bounds(content, 2))
+    .map(clamp_to_max_texture_size)
 }
 
 /// cc's render surface for a group drawn in its own layer space: the group's `bounds`, in its
@@ -701,6 +648,30 @@ mod tests {
     let alpha = alphas(&render_json(&transformed_box("none", fill))?);
 
     assert_eq!(alpha[(20 * 100) + 20], 255, "the box is drawn");
+    Ok(())
+  }
+
+  /// A source far off the canvas still casts the shadow that lands on it, since the filter writes
+  /// a new image over what reaches the canvas, as Skia's `FilterResult` does.
+  #[test]
+  fn a_source_far_off_the_canvas_casts_its_shadow_onto_it() -> TestResult {
+    let offscreen = r##"{
+      "type": "container",
+      "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%"},
+      "children": [{
+        "type": "container",
+        "style": {
+          "position": "absolute", "left": "-9990px", "top": "10px", "width": "20px",
+          "height": "20px", "backgroundColor": "red",
+          "filter": "drop-shadow(10000px 0 0 black)"
+        },
+        "children": []
+      }]
+    }"##;
+    let image = render_json(offscreen)?;
+    let pixel = image.as_raw().as_chunks::<4>().0[(20 * 100) + 20];
+
+    assert_eq!(pixel, [0, 0, 0, 255], "the shadow is drawn");
     Ok(())
   }
 
