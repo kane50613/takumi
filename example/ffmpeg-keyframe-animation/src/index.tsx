@@ -66,14 +66,12 @@ const scene = <Scene tokens={tokens} />;
 
 console.log(`Rendering ${totalFrames} frames...`);
 
-for (let i = 0; i < totalFrames; i++) {
-  const frame = await render(scene, {
-    ...options,
-    format: "raw",
-    timeMs: Math.round((i / fps) * 1000),
-  });
+const frames = Array.from({ length: totalFrames }, (_, i) =>
+  render(scene, { ...options, format: "raw", timeMs: Math.round((i / fps) * 1000) }),
+);
 
-  ffmpeg.stdin.write(frame);
+for (const frame of frames) {
+  ffmpeg.stdin.write(await frame);
 }
 
 ffmpeg.stdin.end();
