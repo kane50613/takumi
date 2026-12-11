@@ -2709,3 +2709,43 @@ fn a_reaching_utility_pseudo_element_takes_sheet_styles() {
     "the ::before text paints red, found {red} red pixels"
   );
 }
+
+/// Hostile `width`, `height`, `nowrap`, `colspan`, and `rowspan` values on table cells lay out
+/// to finite boxes without panicking.
+#[test]
+fn hostile_table_cell_attributes_lay_out_finitely() {
+  fn assert_finite(node: &MeasuredNode) {
+    assert!(node.width.is_finite() && node.height.is_finite());
+    assert!(node.transform.iter().all(|value| value.is_finite()));
+    node.children.iter().for_each(assert_finite);
+  }
+
+  let huge = "9".repeat(60);
+  let values = [
+    "-5".to_owned(),
+    "NaN".to_owned(),
+    "1e40".to_owned(),
+    "inf".to_owned(),
+    format!("{huge}%"),
+    huge.clone(),
+    format!("{huge}.{huge}"),
+    "0".to_owned(),
+    "0%".to_owned(),
+    "  ".to_owned(),
+    "%".to_owned(),
+    "50%%".to_owned(),
+    "3*".to_owned(),
+    "\u{0}12".to_owned(),
+    "99999999999999999999%".to_owned(),
+  ];
+
+  for value in &values {
+    let html = format!(
+      r#"<table style="width: 300px"><tr><td width="{value}" height="{value}" nowrap="{value}" colspan="{value}" rowspan="{value}">a b c d</td><td width="{value}%">e</td></tr><tr><td colspan="99999" rowspan="99999">f</td></tr></table>"#
+    );
+    let node = Node::from_html(&html, FromHtmlOptions::default()).expect("parses");
+
+    crate::test_utils::render_node(Node::container([node.clone()]), Viewport::new((400, 300)));
+    assert_finite(&measure_with_css(Node::container([node]), ""));
+  }
+}
