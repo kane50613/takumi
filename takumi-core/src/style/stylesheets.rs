@@ -1260,7 +1260,6 @@ macro_rules! define_style {
           )*
         }
 
-
         impl Default for $group_ty {
           fn default() -> Self {
             Self {

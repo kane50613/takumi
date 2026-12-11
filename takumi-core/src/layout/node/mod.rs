@@ -955,12 +955,10 @@ impl Node {
   /// Whether a style or `tw` utility in the subtree asks a container query or may make a query
   /// container.
   pub(crate) fn may_query_containers(&self, cache: &TailwindCache) -> bool {
-    let metadata = &self.metadata;
-
     [
-      metadata.preset.as_deref(),
-      metadata.presentation.as_deref(),
-      metadata.style.as_deref(),
+      self.metadata.preset.as_deref(),
+      self.metadata.presentation.as_deref(),
+      self.metadata.style.as_deref(),
     ]
     .into_iter()
     .flatten()

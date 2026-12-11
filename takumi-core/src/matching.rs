@@ -966,8 +966,7 @@ impl RuleIndex {
       index.rule_media.push(media);
       index.sets_pseudo_content |= rule.selectors.slice().iter().any(|selector| {
         selector_target(selector).is_some_and(|target| target != SelectorTarget::Element)
-      }) && (rule.normal_declarations.sets(LonghandId::Content)
-        || rule.important_declarations.sets(LonghandId::Content));
+      }) && rule.sets(LonghandId::Content);
       index.ancestor_hashes.push(
         rule
           .selectors
@@ -1141,9 +1140,9 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   let shared_pseudo_content = placements
     .iter()
     .any(|placement| placement.sheet.rule_index().sets_pseudo_content)
-    || reaching_tw_rules.iter().any(|reaching| {
-      reaching.rule.pseudo_element.is_some() && reaching.rule.declarations.sets(LonghandId::Content)
-    });
+    || reaching_tw_rules
+      .iter()
+      .any(|reaching| reaching.rule.sets_pseudo_content());
   // The named layers, then the `tw` layer, declared last.
   let layers = layer_offset + 1;
 
@@ -1192,9 +1191,10 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     // A pseudo-element whose `content` no rule sets generates no box, so its rules need no match.
     let matches_pseudo = !is_replaced
       && (shared_pseudo_content
-        || arena.nodes[i].node.tw_rules(tailwind).any(|rule| {
-          rule.pseudo_element.is_some() && rule.declarations.sets(LonghandId::Content)
-        }));
+        || arena.nodes[i]
+          .node
+          .tw_rules(tailwind)
+          .any(|rule| rule.sets_pseudo_content()));
 
     let mut element_ctx = MatchingContext::new(
       MatchingMode::Normal,

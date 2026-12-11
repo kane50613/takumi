@@ -960,6 +960,13 @@ pub(crate) struct CssRule {
   pub(crate) container_queries: Vec<Arc<ContainerQuery>>,
 }
 
+impl CssRule {
+  /// Whether a declaration, `!important` or not, sets `longhand`.
+  pub(crate) fn sets(&self, longhand: LonghandId) -> bool {
+    self.normal_declarations.sets(longhand) || self.important_declarations.sets(longhand)
+  }
+}
+
 fn parse_property_rule<'i>(
   property_name: String,
   input: &mut Parser<'i>,
@@ -2056,11 +2063,10 @@ impl StyleSheet {
 
   /// Whether a rule is in an `@container` rule or may make a query container.
   pub(crate) fn may_query_containers(&self) -> bool {
-    self.rules.iter().any(|rule| {
-      !rule.container_queries.is_empty()
-        || rule.normal_declarations.sets(LonghandId::ContainerType)
-        || rule.important_declarations.sets(LonghandId::ContainerType)
-    })
+    self
+      .rules
+      .iter()
+      .any(|rule| !rule.container_queries.is_empty() || rule.sets(LonghandId::ContainerType))
   }
 
   /// Collects unique resource URLs referenced by the declarations of its rules, keyframes, and

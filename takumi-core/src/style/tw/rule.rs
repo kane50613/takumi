@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
   style::{
-    ContentItem, ContentValue, PropertyMask, StyleDeclaration, StyleDeclarationBlock,
+    ContentItem, ContentValue, LonghandId, PropertyMask, StyleDeclaration, StyleDeclarationBlock,
     media_query::{ContainerQuery, MediaQueryList},
     selector::{PseudoElement, SelectorImpl},
   },
@@ -164,6 +164,12 @@ pub(crate) struct TwRule {
 }
 
 impl TwRule {
+  /// Whether the rule gives its pseudo-element `content`, without which the pseudo-element
+  /// generates no box.
+  pub(crate) fn sets_pseudo_content(&self) -> bool {
+    self.pseudo_element.is_some() && self.declarations.sets(LonghandId::Content)
+  }
+
   /// The rule a class compiles to: its variants, then the utility, `!` marking it important at
   /// either end, as Tailwind's `parseCandidate` reads one.
   pub(super) fn parse(source: &str) -> Option<Self> {

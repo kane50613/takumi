@@ -38,12 +38,6 @@ impl<T: Default> Default for Stamped<T> {
   }
 }
 
-impl<T> From<T> for Stamped<T> {
-  fn from(value: T) -> Self {
-    Self::new(value)
-  }
-}
-
 impl<T> Deref for Stamped<T> {
   type Target = T;
 
