@@ -3,7 +3,7 @@
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
-  geometry::{Point, Size},
+  geometry::Size,
   layout::{
     layout_style::{LayoutLength, LayoutStyle},
     out_of_flow::{ContainingBlockClaims, depends_on_containing_block_block_size},
@@ -187,9 +187,10 @@ impl Probes {
     [0, 1].map(|probe| node.layout_box_style(&self.0[probe].sizing))
   }
 
-  /// How far the box's filters spread what it and the boxes inside it paint.
+  /// How far the box's filters spread what it and the boxes inside it paint, none when it
+  /// depends on the container.
   fn filter(&self) -> Option<f32> {
-    same(filter_reach(&self.0[0]), filter_reach(&self.0[1]))
+    same(filter_reach(&self.0[0])?, filter_reach(&self.0[1])?)
   }
 
   /// How far the box's own ink reaches past its border box, none when it depends on the container.
@@ -247,8 +248,9 @@ impl Probes {
   }
 }
 
-/// How far the node's filters spread its layer, in local px.
-fn filter_reach(context: &RenderContext) -> f32 {
+/// How far the node's filters spread its layer, in local px, none for a reference filter, whose
+/// region resolves against the box's size.
+fn filter_reach(context: &RenderContext) -> Option<f32> {
   let sizing = &context.sizing;
 
   context
@@ -256,7 +258,7 @@ fn filter_reach(context: &RenderContext) -> f32 {
     .misc1_data
     .filter
     .iter()
-    .map(|filter| filter.reach(sizing, Point { x: 1.0, y: 1.0 }))
+    .map(|filter| filter.reach(sizing))
     .sum()
 }
 

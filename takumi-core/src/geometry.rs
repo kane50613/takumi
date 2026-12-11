@@ -379,6 +379,27 @@ impl Rect<f32> {
     }
   }
 
+  /// The rect both cover, none where they do not overlap.
+  pub(crate) fn intersection(&self, other: &Self) -> Option<Self> {
+    Self::from_ltrb(
+      self.left.max(other.left),
+      self.top.max(other.top),
+      self.right.min(other.right),
+      self.bottom.min(other.bottom),
+    )
+    .filter(Self::has_area)
+  }
+
+  /// The rect grown by `x` on its left and right and `y` on its top and bottom.
+  pub(crate) fn outset(&self, x: f32, y: f32) -> Self {
+    Self {
+      left: self.left - x,
+      right: self.right + x,
+      top: self.top - y,
+      bottom: self.bottom + y,
+    }
+  }
+
   /// The edges as bits, to key a cache by the rect.
   pub(crate) fn to_bits(self) -> [u32; 4] {
     [self.left, self.top, self.right, self.bottom].map(f32::to_bits)

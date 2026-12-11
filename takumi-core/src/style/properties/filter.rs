@@ -112,29 +112,29 @@ impl Filter {
     matches!(self, Filter::DropShadow(_))
   }
 
-  /// How far the filter spreads its layer's ink, in the px of a layer drawn at `scale`, as cc
-  /// runs a filter in its render surface's scaled space. The blur's reach is taken past the scaled
-  /// deviation, so a blur too small to show locally still reaches as far as it shows once scaled,
-  /// and none where the scale leaves it unbounded.
-  pub fn reach(&self, sizing: &SizingContext, scale: Point<f32>) -> f32 {
-    let blur = |radius: f32| BlurType::Filter.extent(radius * scale.x.max(scale.y));
+  /// How far the filter spreads its layer's ink, in local px, none for a reference filter, whose
+  /// region resolves against the box it filters.
+  pub fn reach(&self, sizing: &SizingContext) -> Option<f32> {
+    let blur = |radius: f32| BlurType::Filter.extent(radius);
     let reach = match self {
       Filter::Blur(radius) => blur(radius.to_px(sizing, 1.0)),
       Filter::DropShadow(shadow) => {
-        let x = shadow.offset_x.to_px(sizing, 1.0) * scale.x;
-        let y = shadow.offset_y.to_px(sizing, 1.0) * scale.y;
+        let x = shadow.offset_x.to_px(sizing, 1.0);
+        let y = shadow.offset_y.to_px(sizing, 1.0);
 
         x.abs().max(y.abs()) + blur(shadow.blur_radius.to_px(sizing, 1.0))
       }
+      #[cfg(feature = "svg")]
+      Filter::Reference(_) => return None,
       _ => 0.0,
     };
 
-    // A scale past `f32` or none at all leaves nothing a reach can bound.
-    if reach.is_finite() {
+    // A length past `f32` leaves nothing a reach can bound.
+    Some(if reach.is_finite() {
       reach.max(0.0)
     } else {
       0.0
-    }
+    })
   }
 }
 
@@ -149,15 +149,16 @@ pub enum MapDirection {
 
 impl Filter {
   /// cc's `FilterOperation::MapRect` and `MapRectReverse`: the pixels this filter writes from
-  /// `bounds`, or reads to fill them, in the space of a layer drawn at `scale`. A blur spreads as
-  /// far as takumi's reaches, past cc's three deviations, and a reference filter stays unmapped,
-  /// where cc asks its image filter.
+  /// `bounds`, or reads to fill them, in the space of a layer drawn at `scale`, whose filtered
+  /// content's reference box is at `reference_box`. A blur spreads as far as takumi's reaches,
+  /// past cc's three deviations.
   /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operation.cc>
   pub fn map_bounds(
     &self,
     bounds: SceneBounds,
     sizing: &SizingContext,
     scale: Point<f32>,
+    reference_box: SceneBounds,
     direction: MapDirection,
   ) -> SceneBounds {
     // The decimated blur's reach at each scaled deviation, capped as Skia's `SkBlurImageFilter`
@@ -189,15 +190,21 @@ impl Filter {
 
         outset(spread(shadow.blur_radius.to_px(sizing, 1.0)), offset).union(bounds)
       }
-      _ => bounds,
+      #[cfg(feature = "svg-raster")]
+      Filter::Reference(reference) => reference.map_bounds(bounds, reference_box, direction),
+      _ => {
+        let _ = reference_box;
+
+        bounds
+      }
     }
   }
 }
 
 /// cc's `FilterOperations::ExpandRect`, run in the render surface a filtered layer draws into:
 /// the pixels `filters` write from `bounds` and those they read to fill them, each list mapped
-/// in order forward and in reverse order back, with `bounds` and the result in the space
-/// `transform` maps the element's local px to.
+/// in order forward and in reverse order back, with `bounds`, which is also the content's
+/// reference box, and the result in the space `transform` maps the element's local px to.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operations.cc>
 pub fn expand_filter_bounds(
   filters: &[Filter],
@@ -205,68 +212,85 @@ pub fn expand_filter_bounds(
   sizing: &SizingContext,
   transform: Affine,
 ) -> SceneBounds {
-  in_filter_layer(filters, bounds, transform, |layer, scale| {
-    let forward = map_in_layer(filters, layer, sizing, scale, MapDirection::Forward);
+  in_filter_layer(
+    filters,
+    bounds,
+    bounds,
+    transform,
+    |layer, reference_box, scale| {
+      let map = |direction| {
+        map_filter_bounds_in_layer(filters, layer, sizing, scale, reference_box, direction)
+      };
 
-    forward.union(map_in_layer(
-      filters,
-      layer,
-      sizing,
-      scale,
-      MapDirection::Reverse,
-    ))
-  })
+      map(MapDirection::Forward).union(map(MapDirection::Reverse))
+    },
+  )
 }
 
 /// cc's `FilterOperations::MapRect` or `MapRectReverse`: the pixels `filters` write from
-/// `bounds`, or those they read to fill them, in the space `transform` maps local px to.
+/// `bounds`, or those they read to fill them, for content whose reference box is
+/// `reference_box`, both in the space `transform` maps local px to.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operations.cc>
 pub fn map_filter_bounds(
   filters: &[Filter],
   bounds: SceneBounds,
+  reference_box: SceneBounds,
   sizing: &SizingContext,
   transform: Affine,
   direction: MapDirection,
 ) -> SceneBounds {
-  in_filter_layer(filters, bounds, transform, |layer, scale| {
-    map_in_layer(filters, layer, sizing, scale, direction)
-  })
+  in_filter_layer(
+    filters,
+    bounds,
+    reference_box,
+    transform,
+    |layer, reference_box, scale| {
+      map_filter_bounds_in_layer(filters, layer, sizing, scale, reference_box, direction)
+    },
+  )
 }
 
-/// `map` run on `bounds` in the render surface `transform` draws a filtered layer into, at its
-/// scale, and mapped back. Bounds come back unchanged when no filter moves a pixel, since mapping
-/// through the layer and back would grow turned bounds to an enclosing rectangle twice.
+/// `map` run on `bounds` and `reference_box` in the render surface `transform` draws a filtered
+/// layer into, at its scale, and mapped back. Bounds come back unchanged when no filter moves a
+/// pixel, since mapping through the layer and back would grow turned bounds to an enclosing
+/// rectangle twice.
 fn in_filter_layer(
   filters: &[Filter],
   bounds: SceneBounds,
+  reference_box: SceneBounds,
   transform: Affine,
-  map: impl FnOnce(SceneBounds, Point<f32>) -> SceneBounds,
+  map: impl FnOnce(SceneBounds, SceneBounds, Point<f32>) -> SceneBounds,
 ) -> SceneBounds {
   if !filters.iter().any(Filter::moves_pixels) {
     return bounds;
   }
 
   let (scale, residual) = transform.decompose_layer();
-  let Some(layer) = transform
+  let Some((layer, reference_box)) = transform
     .invert_layer_residual()
-    .and_then(|to_layer| bounds.mapped(to_layer))
+    .and_then(|to_layer| bounds.mapped(to_layer).zip(reference_box.mapped(to_layer)))
   else {
     return bounds;
   };
 
-  map(layer, scale).mapped(residual).unwrap_or(bounds)
+  map(layer, reference_box, scale)
+    .mapped(residual)
+    .unwrap_or(bounds)
 }
 
-/// `filters` mapped over `bounds` in a layer drawn at `scale`, in order forward or in reverse
-/// order back.
-fn map_in_layer(
+/// `filters` mapped over `bounds` in a layer drawn at `scale`, its content's reference box at
+/// `reference_box`, in order forward or in reverse order back: cc's `FilterOperations::MapRect`
+/// or `MapRectReverse` in the render surface's own space.
+pub fn map_filter_bounds_in_layer(
   filters: &[Filter],
   bounds: SceneBounds,
   sizing: &SizingContext,
   scale: Point<f32>,
+  reference_box: SceneBounds,
   direction: MapDirection,
 ) -> SceneBounds {
-  let map = |bounds, filter: &Filter| filter.map_bounds(bounds, sizing, scale, direction);
+  let map =
+    |bounds, filter: &Filter| filter.map_bounds(bounds, sizing, scale, reference_box, direction);
 
   match direction {
     MapDirection::Forward => filters.iter().fold(bounds, map),
@@ -629,9 +653,37 @@ mod tests {
   const UNSCALED: Point<f32> = Point { x: 1.0, y: 1.0 };
 
   fn map(css: &str, scale: Point<f32>, direction: MapDirection) -> SceneBounds {
-    Filter::from_css_str(css)
-      .unwrap()
-      .map_bounds(rect(0, 0, 100, 50), &sizing(), scale, direction)
+    Filter::from_css_str(css).unwrap().map_bounds(
+      rect(0, 0, 100, 50),
+      &sizing(),
+      scale,
+      rect(0, 0, 100, 50),
+      direction,
+    )
+  }
+
+  /// A reference filter maps forward to its filter region, -10% to 120% of the reference box by
+  /// default, and in reverse to the source its primitives read: a blur reads past what it paints,
+  /// and a flood reads nothing.
+  #[cfg(feature = "svg-raster")]
+  #[test]
+  fn a_reference_filter_maps_through_its_region_and_primitives() {
+    let reference = |primitives: &str| {
+      format!("url(\"data:image/svg+xml,<filter id='f'>{primitives}</filter>\")")
+    };
+    let blur = reference("<feGaussianBlur stdDeviation='4'/>");
+    let flood = reference("<feFlood flood-color='red'/>");
+
+    let region = map(&blur, UNSCALED, MapDirection::Forward);
+
+    // The region's edges, `-10%` and `120%` in `f32`, enclose to within a pixel of them.
+    assert!((-11..=-10).contains(&region.left) && (110..=111).contains(&region.right));
+    assert!((-6..=-5).contains(&region.top) && (55..=56).contains(&region.bottom));
+
+    let read = map(&blur, UNSCALED, MapDirection::Reverse);
+
+    assert!(read.left < -10 && read.right > 110 && read.top < -5 && read.bottom > 55);
+    assert!(map(&flood, UNSCALED, MapDirection::Reverse).is_empty());
   }
 
   #[test]

@@ -313,12 +313,20 @@ impl SvgLayout<'_> {
       }
 
       let tag = self.styles.node(child).tag_name().unwrap_or_default();
-      let Some(subregion) = self.primitive_subregion(child, units, scope, bounding_box, region)
+      // Only `feImage` reads its subregion to resolve, and with no input its default is the
+      // filter region.
+      let Some(provisional) = self.primitive_subregion(child, units, scope, bounding_box, region)
       else {
         break;
       };
-      let Some(kind) = self.primitive_kind(child, tag, scale, subregion, scope, &primitives) else {
+      let Some(kind) = self.primitive_kind(child, tag, scale, provisional, scope, &primitives)
+      else {
         continue;
+      };
+      let default = default_subregion(tag, &kind, &primitives, region);
+      let Some(subregion) = self.primitive_subregion(child, units, scope, bounding_box, default)
+      else {
+        break;
       };
       let color_space = match self
         .styled_in_place(child)
@@ -368,7 +376,7 @@ impl SvgLayout<'_> {
     units: Units,
     scope: &Scope,
     bounding_box: Option<Rect<f32>>,
-    region: Rect<f32>,
+    default: Rect<f32>,
   ) -> Option<Rect<f32>> {
     let styled = self.styled_in_place(child);
     let length = |name: &str, axis| {
@@ -385,26 +393,28 @@ impl SvgLayout<'_> {
       length("width", LengthAxis::X),
       length("height", LengthAxis::Y),
     );
-    // A specified value is a fraction of the bounding box and a missing one takes the edge of the
-    // filter region, as Blink's `SVGFilterPrimitiveStandardAttributes::SetStandardAttributes`.
+    // A specified value is a fraction of the bounding box and a missing one takes the edge of
+    // `default`, as Blink's `SVGFilterPrimitiveStandardAttributes::SetStandardAttributes`.
     if units == Units::ObjectBoundingBox {
       let bounding_box = bounding_box?;
 
       return Rect::positive_from_xywh(
-        x.map_or(region.left, |x| {
+        x.map_or(default.left, |x| {
           bounding_box.left + x * bounding_box.width()
         }),
-        y.map_or(region.top, |y| bounding_box.top + y * bounding_box.height()),
-        width.map_or(region.width(), |width| width * bounding_box.width()),
-        height.map_or(region.height(), |height| height * bounding_box.height()),
+        y.map_or(default.top, |y| {
+          bounding_box.top + y * bounding_box.height()
+        }),
+        width.map_or(default.width(), |width| width * bounding_box.width()),
+        height.map_or(default.height(), |height| height * bounding_box.height()),
       );
     }
 
     Rect::positive_from_xywh(
-      x.unwrap_or(region.left),
-      y.unwrap_or(region.top),
-      width.unwrap_or(region.width()),
-      height.unwrap_or(region.height()),
+      x.unwrap_or(default.left),
+      y.unwrap_or(default.top),
+      width.unwrap_or(default.width()),
+      height.unwrap_or(default.height()),
     )
   }
 
@@ -896,4 +906,39 @@ impl SvgLayout<'_> {
 
     Color([red, green, blue, 255])
   }
+}
+
+/// Blink's `DefaultFilterPrimitiveSubregion`: the filter `region` for a primitive with no input, an
+/// `feTile`, or one reading a standard input, else the union of the subregions it reads.
+/// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/svg/svg_filter_primitive_standard_attributes.cc>
+fn default_subregion(
+  tag: &str,
+  kind: &Kind,
+  primitives: &[Primitive],
+  region: Rect<f32>,
+) -> Rect<f32> {
+  let inputs = kind.inputs();
+
+  if tag == "feTile" || inputs.is_empty() {
+    return region;
+  }
+
+  let mut union: Option<Rect<f32>> = None;
+
+  for input in inputs {
+    let Input::Reference(name) = input else {
+      return region;
+    };
+    let Some(read) = primitives
+      .iter()
+      .rev()
+      .find(|primitive| primitive.result == *name)
+    else {
+      return region;
+    };
+
+    union = Some(union.map_or(read.subregion, |union| union.union(&read.subregion)));
+  }
+
+  union.unwrap_or(region)
 }

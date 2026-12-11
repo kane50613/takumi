@@ -9,10 +9,13 @@ use takumi_core::{
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
   DeferredOutline, Error, FilterImage, NodeMask, PlacedMask, RenderContext, Result,
-  clamp_to_max_texture_size, draw_debug_border, draw_table_box_shell, filter_image, filter_padding,
+  draw_debug_border, draw_table_box_shell, filter_image,
   inline_drawing::{draw_inline_outlines, draw_own_content},
   layout::tree::RenderNode,
-  style::{Affine, BlendMode, ImageScalingAlgorithm, MapDirection, map_filter_bounds},
+  style::{
+    Affine, BlendMode, ImageScalingAlgorithm, MapDirection, map_filter_bounds,
+    map_filter_bounds_in_layer,
+  },
 };
 
 /// Paints `scene` onto `canvas` chunk by chunk, entering each chunk's clips and effects.
@@ -483,20 +486,18 @@ fn layer_placement(
   let read = map_filter_bounds(
     &context.style.misc1_data.filter,
     viewport.bounds(),
+    content,
     &context.sizing,
     context.transform,
     MapDirection::Reverse,
   );
 
-  CanvasViewport::covering(read)
-    .and_then(|clip| clip.clamp_bounds(content))
-    .map(clamp_to_max_texture_size)
+  CanvasViewport::render_surface(read, content).map(CanvasViewport::placement)
 }
 
-/// cc's render surface for a group drawn in its own layer space: the group's `bounds`, in its
-/// parent's space, in the layer's, within the part of the parent's
-/// `viewport` the layer reaches grown by what its filters read and write past it, clamped to the
-/// max texture size.
+/// cc's render surface for a group drawn in its own layer space: the group's `content`, in its
+/// parent's space, in the layer's, within what its filters read to fill the part of the parent's
+/// `viewport` the layer reaches, clamped to the max texture size.
 fn layer_space_surface(
   viewport: CanvasViewport,
   content: Option<SceneBounds>,
@@ -505,12 +506,19 @@ fn layer_space_surface(
 ) -> Option<CanvasViewport> {
   let to_layer = context.transform.invert_layer_residual()?;
   let visible = viewport.bounds().mapped(to_layer)?;
-  let reach = filter_padding(&context.style.misc1_data.filter, &context.sizing, scale);
   let content = content
     .and_then(|content| content.mapped(to_layer))
     .unwrap_or(visible);
+  let read = map_filter_bounds_in_layer(
+    &context.style.misc1_data.filter,
+    visible,
+    &context.sizing,
+    scale,
+    content,
+    MapDirection::Reverse,
+  );
 
-  CanvasViewport::render_surface(visible, reach, content)
+  CanvasViewport::render_surface(read, content)
 }
 
 /// Paints `content`, a node's own, and its debug border, an inline formatting context over the

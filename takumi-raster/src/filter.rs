@@ -2,7 +2,7 @@ use std::mem;
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
 #[cfg(feature = "svg")]
-use takumi_core::{Error, style::FilterReference};
+use takumi_core::Error;
 use takumi_core::{
   filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
@@ -23,12 +23,12 @@ use crate::{
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{
     AbsoluteColor, Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
-    SizingContext,
+    SizingContext, map_filter_bounds_in_layer,
   },
   within_pixmap_pixel_budget,
 };
 #[cfg(feature = "svg")]
-use takumi_core::resources::image::{ImageError, parse_svg_filter};
+use takumi_core::resources::image::ImageError;
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
 /// `under_alpha`, as source-over does.
@@ -95,24 +95,6 @@ fn padding_of(reach: f32) -> i32 {
   (reach.ceil() as i32).clamp(0, MAX_FILTER_PADDING)
 }
 
-/// How far `filters`, run in turn in a layer drawn at `scale`, spread its pixels.
-pub(crate) fn filter_padding(filters: &[Filter], sizing: &SizingContext, scale: Point<f32>) -> i32 {
-  filters
-    .iter()
-    .map(|filter| padding_of(filter.reach(sizing, scale)))
-    .fold(0, i32::saturating_add)
-    .min(MAX_FILTER_PADDING)
-}
-
-fn backdrop_filter_padding(filters: &[Filter], sizing: &SizingContext, scale: Point<f32>) -> i32 {
-  filters
-    .iter()
-    .filter(|filter| !filter.is_drop_shadow())
-    .map(|filter| padding_of(filter.reach(sizing, scale)))
-    .max()
-    .unwrap_or(0)
-}
-
 fn apply_color_filters(pixmap: &mut PixmapMut<'_>, filters: &mut ColorFilters) {
   if !filters.is_empty() {
     mem::take(filters).apply(pixmap.data_mut().as_chunks_mut::<4>().0);
@@ -120,24 +102,15 @@ fn apply_color_filters(pixmap: &mut PixmapMut<'_>, filters: &mut ColorFilters) {
 }
 
 impl CanvasViewport {
-  /// A render surface drawn in an element's own space, as cc draws one: the part of the source
-  /// `content` within `visible` grown by `reach` on every side, all
-  /// in the element's space, clamped to the max texture size. None only where nothing of
-  /// `content` is visible.
-  pub(crate) fn render_surface(
-    visible: SceneBounds,
-    reach: i32,
-    content: SceneBounds,
-  ) -> Option<Self> {
-    let clip = CanvasViewport::covering(SceneBounds {
-      left: visible.left.saturating_sub(reach),
-      top: visible.top.saturating_sub(reach),
-      right: visible.right.saturating_add(reach),
-      bottom: visible.bottom.saturating_add(reach),
-    })?;
-    Some(Self::from(clamp_to_max_texture_size(
-      clip.clamp_bounds(content)?,
-    )))
+  /// cc's `RenderSurfaceImpl::CalculateClippedAccumulatedContentRect`: the source `content`
+  /// within `read`, what the surface's filters read to fill the part of it the clip shows
+  /// (`CalculateExpandedClipForFilters`), clamped to the max texture size. None only where
+  /// nothing of `content` is read.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/layers/render_surface_impl.cc>
+  pub(crate) fn render_surface(read: SceneBounds, content: SceneBounds) -> Option<Self> {
+    CanvasViewport::covering(read)?
+      .clamp_bounds(content)
+      .map(|surface| Self::from(clamp_to_max_texture_size(surface)))
   }
 }
 
@@ -250,20 +223,24 @@ impl Backdrop {
       return Ok(None);
     };
     let desired = CanvasViewport::from(shown).bounds();
-    let reach = backdrop_filter_padding(&filters, &context.sizing, scale);
-    let Some(layer) = shown
-      .inflate(reach)
-      .map(|around| fit_to_max_texture_size(desired, CanvasViewport::from(around).bounds()))
-      .and_then(CanvasViewport::covering)
-    else {
+    // Blink's `BackdropFilterReferenceBox`, the border box.
+    let Some(reference_box) = SceneBounds::of_rect(layout_size, mask_transform) else {
+      return Ok(None);
+    };
+    let read = map_filter_bounds_in_layer(
+      &filters,
+      desired,
+      &context.sizing,
+      scale,
+      reference_box,
+      MapDirection::Reverse,
+    );
+    let Some(layer) = CanvasViewport::covering(fit_to_max_texture_size(desired, read)) else {
       return Ok(None);
     };
     let Some(upright) = SceneBounds::of_rect(layout_size, transform)
       .and_then(|crop| read_through(canvas, to_layer, layer, crop))
     else {
-      return Ok(None);
-    };
-    let Some(reference_box) = SceneBounds::of_rect(layout_size, mask_transform) else {
       return Ok(None);
     };
     let Some(filtered) = filter_image(
@@ -462,6 +439,20 @@ pub(crate) fn filter_image(
   #[cfg(not(feature = "svg"))]
   let _ = reference_box;
 
+  // The pixels the filters after each one read to fill `desired`, mapped back once each, as a
+  // reference filter parses its markup to map.
+  let mut wanted_after = vec![desired; filters.len()];
+
+  for index in (0..filters.len().saturating_sub(1)).rev() {
+    wanted_after[index] = filters[index + 1].map_bounds(
+      wanted_after[index + 1],
+      sizing,
+      scale,
+      reference_box,
+      MapDirection::Reverse,
+    );
+  }
+
   for (index, filter) in filters.iter().enumerate() {
     if let Some(tables) = filter.transfer_tables() {
       color_filters.push_tables(tables);
@@ -477,20 +468,20 @@ pub(crate) fn filter_image(
 
     apply_color_filters(&mut image.pixmap.as_mut(), &mut color_filters);
 
-    // The pixels the filters after this one read to fill `desired`.
-    let wanted = filters[index + 1..]
-      .iter()
-      .rev()
-      .fold(desired, |bounds, later| {
-        later.map_bounds(bounds, sizing, scale, MapDirection::Reverse)
-      });
+    let wanted = wanted_after[index];
 
     match filter {
       Filter::Blur(blur) => {
         let radius = blur.to_px(sizing, 1.0);
         // The blur fills what it writes toward `wanted` from what lies within its reach of it.
-        let reach = filter.map_bounds(wanted, sizing, scale, MapDirection::Reverse);
-        let written = filter.map_bounds(image.bounds(), sizing, scale, MapDirection::Forward);
+        let reach = filter.map_bounds(wanted, sizing, scale, reference_box, MapDirection::Reverse);
+        let written = filter.map_bounds(
+          image.bounds(),
+          sizing,
+          scale,
+          reference_box,
+          MapDirection::Forward,
+        );
         let Some(next) = CanvasViewport::covering(fit_to_max_texture_size(wanted, reach))
           .and_then(|reach| reach.clamp_bounds(written))
           .and_then(|bounds| image.reframed(CanvasViewport::from(bounds).bounds()))
@@ -541,28 +532,24 @@ pub(crate) fn filter_image(
       }
       #[cfg(feature = "svg")]
       Filter::Reference(reference) => {
-        let Some(svg) = parse_svg_filter(
-          &reference.markup,
-          FilterReference::ID,
-          reference_box.right.abs_diff(reference_box.left),
-          reference_box.bottom.abs_diff(reference_box.top),
-        )
-        .map_err(Error::ImageResolveError)?
+        let Some(svg) = reference
+          .filter(reference_box)
+          .map_err(Error::ImageResolveError)?
         else {
           // An invalid filter reference hides the element.
           return Ok(None);
         };
-        let (left, top) = (reference_box.left as f32, reference_box.top as f32);
-        let region = SceneBounds::enclosing(
-          svg.region.left + left,
-          svg.region.top + top,
-          svg.region.right + left,
-          svg.region.bottom + top,
-        );
-        let Some(next) = CanvasViewport::covering(wanted)
-          .and_then(|wanted| wanted.clamp_bounds(region))
-          .and_then(|bounds| image.reframed(CanvasViewport::from(bounds).bounds()))
+        // The image covers what the filter paints of `wanted` and the source it reads for it.
+        let Some(painted) = CanvasViewport::covering(wanted)
+          .and_then(|wanted| wanted.clamp_bounds(svg.region_in(reference_box)))
+          .map(|painted| CanvasViewport::from(painted).bounds())
         else {
+          return Ok(None);
+        };
+        let read = svg
+          .source_bounds_in(painted, reference_box)
+          .map_or(painted, |read| read.union(painted));
+        let Some(next) = image.reframed(fit_to_max_texture_size(painted, read)) else {
           return Ok(None);
         };
 

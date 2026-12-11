@@ -112,7 +112,7 @@ pub use counter::*;
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
 pub use filter::{
   BlurType, Filter, Filters, LUMA_WEIGHTS, MapDirection, SEPIA_WEIGHTS, TransferTable,
-  expand_filter_bounds, map_filter_bounds,
+  expand_filter_bounds, map_filter_bounds, map_filter_bounds_in_layer,
 };
 #[cfg(feature = "svg")]
 pub use filter_reference::FilterReference;
