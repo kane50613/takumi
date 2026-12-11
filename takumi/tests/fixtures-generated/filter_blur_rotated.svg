@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
+  <g transform="matrix(2.121 2.121 -.707 .707 30.754 63.327)">
+    <filter id="ft0" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="f0"/>
+    </filter>
+    <g filter="url(#ft0)">
+      <rect x="0" y="0" width="90" height="60" fill="#000" fill-opacity="0"/>
+      <rect x="0" y="0" width="90" height="60" fill="#dc2626"/>
+    </g>
+  </g>
+  <g transform="matrix(.866 .5 -.5 .866 411.878 61.029)">
+    <filter id="ft1" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="6" result="dsb"/>
+      <feOffset in="dsb" dx="18" dy="10" result="dso"/>
+      <feFlood flood-color="#000" flood-opacity="1" result="dsc"/>
+      <feComposite in="dsc" in2="dso" operator="in" result="dss"/>
+      <feMerge result="f0">
+        <feMergeNode in="dss"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <g filter="url(#ft1)">
+      <rect x="0" y="0" width="140" height="90" fill="#000" fill-opacity="0"/>
+      <rect x="0" y="0" width="140" height="90" fill="#2563eb"/>
+    </g>
+  </g>
+  <g transform="matrix(1.2 0 .373 .8 330.943 267)">
+    <filter id="ft2" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="f0"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="4" result="dsb"/>
+      <feOffset in="dsb" dx="12" dy="8" result="dso"/>
+      <feFlood flood-color="#7c3aed" flood-opacity="1" result="dsc"/>
+      <feComposite in="dsc" in2="dso" operator="in" result="dss"/>
+      <feMerge result="f1">
+        <feMergeNode in="dss"/>
+        <feMergeNode in="f0"/>
+      </feMerge>
+    </filter>
+    <g filter="url(#ft2)">
+      <rect x="0" y="0" width="160" height="70" fill="#000" fill-opacity="0"/>
+      <rect x="0" y="0" width="160" height="70" fill="#16a34a"/>
+    </g>
+  </g>
+</svg>

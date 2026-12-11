@@ -252,17 +252,19 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, 
   Some((image.into_color_space(ColorSpace::Srgb), region))
 }
 
-/// Applies the filter to a premultiplied RGBA layer in place, `None` past the raster budget.
+/// Applies the filter to a premultiplied RGBA layer in place, the reference box its user space
+/// starts at sitting at `reference` in the layer, `None` past the raster budget.
 pub(crate) fn apply_to_layer(
   filter: &SvgFilter,
   layer: &mut [u8],
   width: u32,
   height: u32,
+  reference: (i32, i32),
 ) -> Option<()> {
   // The pixels of the region with its top-left corner at the origin, which the layer sits within
   // at `dx`, `dy`.
-  let dx = (-filter.region.left).round() as i32;
-  let dy = (-filter.region.top).round() as i32;
+  let dx = (-filter.region.left).round() as i32 - reference.0;
+  let dy = (-filter.region.top).round() as i32 - reference.1;
   let window = filter
     .region
     .transformed(Affine::translation(-filter.region.left, -filter.region.top))

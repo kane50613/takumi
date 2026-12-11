@@ -53,12 +53,27 @@ pub(crate) fn checked_area(width: u32, height: u32, bytes_per_pixel: u32) -> Opt
     .then(|| (pixels * u64::from(bytes_per_pixel)) as usize)
 }
 
-/// Root and offscreen canvases above this pixel count are refused: 8192 × 8192,
+/// cc's max texture size, the most a render surface spans on each side. takumi sets it to the side
+/// of its pixmap budget, so a clamped surface always fits.
+const MAX_TEXTURE_SIZE: u32 = 8192;
+
+/// Root and offscreen canvases above this pixel count are refused: [`MAX_TEXTURE_SIZE`] squared,
 /// or 256 MiB at 4 bytes per pixel.
-const MAX_PIXMAP_PIXELS: u64 = 64 << 20;
+const MAX_PIXMAP_PIXELS: u64 = MAX_TEXTURE_SIZE as u64 * MAX_TEXTURE_SIZE as u64;
 
 pub(crate) fn within_pixmap_pixel_budget(size: Size<u32>) -> bool {
   u64::from(size.width) * u64::from(size.height) <= MAX_PIXMAP_PIXELS
+}
+
+/// cc's `RenderSurfaceImpl::CalculateContentRectFromAccumulatedContentRect`: `placement` with its
+/// width and height each clamped to [`MAX_TEXTURE_SIZE`], keeping its origin.
+/// <https://source.chromium.org/chromium/chromium/src/+/main:cc/layers/render_surface_impl.cc>
+pub(crate) fn clamp_to_max_texture_size(placement: Placement) -> Placement {
+  Placement {
+    width: placement.width.min(MAX_TEXTURE_SIZE),
+    height: placement.height.min(MAX_TEXTURE_SIZE),
+    ..placement
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -368,29 +383,7 @@ impl Canvas {
 
   /// Copies the pixels under `region`, which must lie inside the pixmap.
   pub(crate) fn read_region(&self, region: Placement) -> Vec<u8> {
-    let row_bytes = region.width as usize * 4;
-    let canvas_width = self.image.width() as usize;
-    let canvas_raw = self.image.data();
-    let mut raw = vec![0; row_bytes * region.height as usize];
-
-    for (y, dest_row) in raw.chunks_exact_mut(row_bytes).enumerate() {
-      let src_start = ((region.top as usize + y) * canvas_width + region.left as usize) * 4;
-      dest_row.copy_from_slice(&canvas_raw[src_start..src_start + row_bytes]);
-    }
-
-    raw
-  }
-
-  /// Writes `raw` back over `region`, the inverse of [`Self::read_region`].
-  pub(crate) fn write_region(&mut self, region: Placement, raw: &[u8]) {
-    let row_bytes = region.width as usize * 4;
-    let canvas_width = self.image.width() as usize;
-    let canvas_raw = self.image.data_mut();
-
-    for (y, src_row) in raw.chunks_exact(row_bytes).enumerate() {
-      let dst_start = ((region.top as usize + y) * canvas_width + region.left as usize) * 4;
-      canvas_raw[dst_start..dst_start + row_bytes].copy_from_slice(src_row);
-    }
+    self.image.read_region(region)
   }
 
   pub(crate) fn draw_mask(

@@ -1,18 +1,18 @@
 use takumi_core::{
-  blur::{blur_alpha, blur_alpha_region, blur_rgba},
-  geometry::{Placement, Size},
+  blur::{blur_alpha_axes, blur_alpha_region, blur_rgba_axes},
+  geometry::{Placement, Point, Size},
 };
 
 use crate::{Error, Result, checked_area};
 
 pub(crate) use takumi_core::style::BlurType;
 
-/// Blurs an alpha mask in place by a CSS blur `radius`.
+/// Blurs an alpha mask in place by a CSS blur `radius` along each device axis.
 pub(crate) fn apply_blur_alpha_bytes(
   data: &mut [u8],
   width: u32,
   height: u32,
-  radius: f32,
+  radius: Point<f32>,
   blur_type: BlurType,
 ) -> Result<()> {
   let Some(expected) = checked_area(width, height, 1) else {
@@ -25,11 +25,11 @@ pub(crate) fn apply_blur_alpha_bytes(
       expected,
     });
   }
-  blur_alpha(
+  blur_alpha_axes(
     data,
     width as usize,
     height as usize,
-    blur_type.to_sigma(radius),
+    radius.map(|radius| blur_type.to_sigma(radius)),
   );
   Ok(())
 }
@@ -47,12 +47,12 @@ pub(crate) fn blur_alpha_region_bytes(
   blur_alpha_region(mask, mask_at, image, region, blur_type.to_sigma(radius))
 }
 
-/// Blurs premultiplied RGBA pixels in place by a CSS blur `radius`.
+/// Blurs premultiplied RGBA pixels in place by a CSS blur `radius` along each device axis.
 pub(crate) fn apply_blur_rgba_bytes(
   data: &mut [u8],
   width: u32,
   height: u32,
-  radius: f32,
+  radius: Point<f32>,
   blur_type: BlurType,
 ) -> Result<()> {
   let Some(expected) = checked_area(width, height, 4) else {
@@ -65,11 +65,11 @@ pub(crate) fn apply_blur_rgba_bytes(
       expected,
     });
   }
-  blur_rgba(
+  blur_rgba_axes(
     data.as_chunks_mut::<4>().0,
     width as usize,
     height as usize,
-    blur_type.to_sigma(radius),
+    radius.map(|radius| blur_type.to_sigma(radius)),
   );
   Ok(())
 }
@@ -77,6 +77,8 @@ pub(crate) fn apply_blur_rgba_bytes(
 #[cfg(test)]
 mod tests {
   use std::assert_matches;
+
+  use takumi_core::geometry::Point;
 
   use super::{BlurType, apply_blur_rgba_bytes};
   use crate::Error;
@@ -86,7 +88,7 @@ mod tests {
     let mut data = vec![0u8; 3];
 
     assert_matches!(
-      apply_blur_rgba_bytes(&mut data, 1, 1, 4.0, BlurType::Filter),
+      apply_blur_rgba_bytes(&mut data, 1, 1, Point { x: 4.0, y: 4.0 }, BlurType::Filter),
       Err(Error::InvalidRgbaBufferLength {
         actual: 3,
         expected: 4

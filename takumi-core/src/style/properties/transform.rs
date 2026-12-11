@@ -4,7 +4,6 @@ use std::{
   ops::{Deref, DerefMut, Mul, MulAssign},
 };
 
-#[cfg(feature = "svg")]
 use crate::geometry::Point;
 use crate::math::{NEARLY_ZERO, eq_f32, hash_f32};
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
@@ -314,7 +313,7 @@ impl Affine {
   #[inline(always)]
   pub fn transform_point(self, x: f32, y: f32) -> (f32, f32) {
     // Exact, as Skia's type mask is, so a skew too small for `only_translation` still applies.
-    if self.a == 1.0 && self.b == 0.0 && self.c == 0.0 && self.d == 1.0 {
+    if self.is_translation() {
       return (x + self.x, y + self.y);
     }
 
@@ -333,6 +332,47 @@ impl Affine {
   /// and y axes.
   pub fn scale_components(self) -> (f32, f32) {
     (self.a.hypot(self.b), self.c.hypot(self.d))
+  }
+
+  /// cc's filtered render surface: its `surface_contents_scale`, how far the transform stretches
+  /// each axis, and the transform left to place the surface, which
+  /// `ConcatInverseSurfaceContentsScale` leaves whole when either scale is zero.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/trees/draw_property_utils.cc>
+  pub fn decompose_layer(self) -> (Point<f32>, Self) {
+    let (x, y) = self.scale_components();
+    let residual = if x != 0.0 && y != 0.0 {
+      Self {
+        a: self.a / x,
+        b: self.b / x,
+        c: self.c / y,
+        d: self.d / y,
+        ..self
+      }
+    } else {
+      self
+    };
+
+    (Point { x, y }, residual)
+  }
+
+  /// The inverse of the residual [`Affine::decompose_layer`] leaves, the scale after the whole
+  /// transform's inverse, so a residual too thin for [`Affine::invert`]'s cutoff still inverts
+  /// wherever the transform does.
+  pub fn invert_layer_residual(self) -> Option<Self> {
+    let (x, y) = self.scale_components();
+    let inverse = self.invert()?;
+
+    if x != 0.0 && y != 0.0 {
+      Some(Self::scale(x, y) * inverse)
+    } else {
+      Some(inverse)
+    }
+  }
+
+  /// Whether the transform only moves, exactly, which a layer it places needs no resampling for.
+  /// [`Affine::only_translation`] is the tolerant test.
+  pub fn is_translation(self) -> bool {
+    self.a == 1.0 && self.b == 0.0 && self.c == 0.0 && self.d == 1.0
   }
 
   /// Creates a new skew transform, as gfx's `Transform::Skew` takes `TanDegrees` of each angle in
@@ -763,6 +803,37 @@ mod tests {
   use crate::style::FromCssStr;
   #[cfg(feature = "svg")]
   use crate::viewport::Viewport;
+
+  /// A skew steep enough that the residual's determinant falls under `invert`'s cutoff still
+  /// inverts through the whole transform, which `invert` accepts.
+  #[test]
+  fn a_thin_layer_residual_inverts_through_the_whole_transform() {
+    let steep = Affine {
+      a: 10_000_000.0,
+      b: 0.0,
+      c: -10_000_000.0,
+      d: 1.0,
+      x: 0.0,
+      y: 0.0,
+    };
+    let (_, residual) = steep.decompose_layer();
+    let to_layer = steep
+      .invert_layer_residual()
+      .expect("the transform inverts");
+    let identity = residual * to_layer;
+
+    assert!(residual.invert().is_none());
+    for (value, expected) in [
+      (identity.a, 1.0),
+      (identity.b, 0.0),
+      (identity.c, 0.0),
+      (identity.d, 1.0),
+      (identity.x, 0.0),
+      (identity.y, 0.0),
+    ] {
+      assert!((value - expected).abs() < 1e-3, "{identity:?}");
+    }
+  }
 
   #[cfg(feature = "svg")]
   #[test]

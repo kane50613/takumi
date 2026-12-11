@@ -86,6 +86,9 @@ pub struct EffectNode {
   pub owner: Vec<usize>,
   /// Device-space bounds of what the group paints, filters included, or `None` when unknown.
   pub bounds: Option<SceneBounds>,
+  /// Device-space bounds of what the group's content paints before its filters, which cc's
+  /// render surface holds, or `None` when unknown.
+  pub content_bounds: Option<SceneBounds>,
 }
 
 /// Blink's separate normal and filter effects.
@@ -145,6 +148,7 @@ impl NodeProperties {
         output_clip,
         owner: path.to_vec(),
         bounds: None,
+        content_bounds: None,
       }))
     } else {
       state.effect
@@ -158,6 +162,7 @@ impl NodeProperties {
         output_clip,
         owner: path.to_vec(),
         bounds: None,
+        content_bounds: None,
       }))
     };
     let input_clip = if let Some(effect) = effect
@@ -305,8 +310,14 @@ impl PropertyTrees {
   }
 
   /// Sets the bounds of the effect `id`.
-  pub(crate) fn set_effect_bounds(&mut self, id: EffectId, bounds: Option<SceneBounds>) {
+  pub(crate) fn set_effect_bounds(
+    &mut self,
+    id: EffectId,
+    bounds: Option<SceneBounds>,
+    content_bounds: Option<SceneBounds>,
+  ) {
     self.effects[id.0].bounds = bounds;
+    self.effects[id.0].content_bounds = content_bounds;
   }
 
   /// Blink's `EffectCanUseCurrentClipAsOutputClip` for the effects from `effect` to `container`.

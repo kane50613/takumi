@@ -33,6 +33,18 @@ pub(crate) struct CanvasViewport {
   pub(crate) size: Size<u32>,
 }
 
+impl From<Placement> for CanvasViewport {
+  fn from(placement: Placement) -> Self {
+    Self {
+      origin: Point {
+        x: placement.left,
+        y: placement.top,
+      },
+      size: Size::new(placement.width, placement.height),
+    }
+  }
+}
+
 impl CanvasViewport {
   /// A viewport for coordinates already localized to a buffer's own origin.
   pub(crate) fn local(size: Size<u32>) -> Self {
@@ -43,11 +55,20 @@ impl CanvasViewport {
   }
 
   pub(crate) fn right(self) -> i32 {
-    self.origin.x + self.size.width as i32
+    self.origin.x.saturating_add_unsigned(self.size.width)
   }
 
   pub(crate) fn bottom(self) -> i32 {
-    self.origin.y + self.size.height as i32
+    self.origin.y.saturating_add_unsigned(self.size.height)
+  }
+
+  /// `placement`, which lies inside the viewport, in the viewport's own pixels.
+  pub(crate) fn to_local(self, placement: Placement) -> Placement {
+    Placement {
+      left: placement.left - self.origin.x,
+      top: placement.top - self.origin.y,
+      ..placement
+    }
   }
 
   pub(crate) fn placement(self) -> Placement {
@@ -104,10 +125,10 @@ impl CanvasViewport {
   /// The part of `bounds`, grown by `padding` on every side, inside the viewport.
   pub(crate) fn clamp_bounds(self, bounds: SceneBounds, padding: i32) -> Option<Placement> {
     Placement::from_bounds(
-      (bounds.left - padding).max(self.origin.x),
-      (bounds.top - padding).max(self.origin.y),
-      (bounds.right + padding).min(self.right()),
-      (bounds.bottom + padding).min(self.bottom()),
+      bounds.left.saturating_sub(padding).max(self.origin.x),
+      bounds.top.saturating_sub(padding).max(self.origin.y),
+      bounds.right.saturating_add(padding).min(self.right()),
+      bounds.bottom.saturating_add(padding).min(self.bottom()),
     )
   }
 
@@ -208,8 +229,13 @@ impl PlacedMask {
     })
   }
 
-  /// The region `clip` keeps, over the pixels it covers alone, or `None` for an empty viewport.
-  pub(crate) fn of_clip(clip: &ClipNode, viewport: CanvasViewport) -> Option<Self> {
+  /// The region `clip` keeps with its shape placed under `transform`, over the pixels it covers
+  /// alone, or `None` for an empty viewport.
+  pub(crate) fn of_clip(
+    clip: &ClipNode,
+    transform: Affine,
+    viewport: CanvasViewport,
+  ) -> Option<Self> {
     let (ClipKind::Shape(shape) | ClipKind::ClipPath(shape)) = &clip.kind else {
       return None;
     };
@@ -217,7 +243,7 @@ impl PlacedMask {
 
     let coverage = render_mask(
       &shape.to_commands(),
-      Some(clip.transform),
+      Some(transform),
       Some(shape.rule().into()),
       Some(viewport),
     );

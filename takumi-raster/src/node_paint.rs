@@ -184,7 +184,7 @@ fn within_shape(
     kind: ClipKind::Shape(shape),
     owner: Vec::new(),
   };
-  let Some(mask) = PlacedMask::of_clip(&clip, canvas.viewport()) else {
+  let Some(mask) = PlacedMask::of_clip(&clip, transform, canvas.viewport()) else {
     return Ok(());
   };
 

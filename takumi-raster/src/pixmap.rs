@@ -1,7 +1,10 @@
 //! Premultiplied RGBA8 pixmaps and A8 coverage masks, owned and borrowed.
 
 use crate::int_rect::IntRect;
-use takumi_core::{geometry::Size, resources::image_buffer::ImageBuffer};
+use takumi_core::{
+  geometry::{Placement, Size},
+  resources::image_buffer::ImageBuffer,
+};
 
 /// The byte length of a `size` buffer of `bytes_per_pixel` pixels, none where a row's byte count
 /// leaves `i32`, as Skia's `SkImageInfo::validRowBytes` requires.
@@ -33,6 +36,21 @@ pub(crate) struct PixmapMut<'a> {
 }
 
 impl Pixmap {
+  /// Copies the pixels under `region`, which must lie inside the pixmap.
+  pub(crate) fn read_region(&self, region: Placement) -> Vec<u8> {
+    let row_bytes = region.width as usize * 4;
+    let width = self.width() as usize;
+    let data = self.data();
+    let mut raw = vec![0; row_bytes * region.height as usize];
+
+    for (y, dest_row) in raw.chunks_exact_mut(row_bytes).enumerate() {
+      let start = ((region.top as usize + y) * width + region.left as usize) * 4;
+      dest_row.copy_from_slice(&data[start..start + row_bytes]);
+    }
+
+    raw
+  }
+
   /// The size of a `width` by `height` pixmap or mask, none where either is zero.
   pub(crate) fn checked_size(width: u32, height: u32) -> Option<Size<u32>> {
     (width > 0 && height > 0).then_some(Size::new(width, height))

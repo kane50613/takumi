@@ -573,6 +573,7 @@ mod tests {
       output_clip,
       owner: Vec::new(),
       bounds: None,
+      content_bounds: None,
     })
   }
 

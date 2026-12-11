@@ -523,7 +523,8 @@ pub(crate) enum ImageFilter {
   Linear,
 }
 
-/// An image shader, `SkImageShader` under a `Pad` (clamp) or `Repeat` tile mode.
+/// An image shader, `SkImageShader` under a `Pad` (clamp), `Repeat`, or `Reflect` (mirror) tile
+/// mode.
 pub(crate) struct ImageShader<'a> {
   pixels: &'a [[u8; 4]],
   width: u32,
@@ -565,7 +566,7 @@ impl<'a> ImageShader<'a> {
   /// Whether the draw takes `bilerp_clamp_8888_force_highp`, which has no lowp form.
   pub(crate) fn needs_highp(&self) -> bool {
     self.filter == ImageFilter::Linear
-      && self.spread != SpreadMethod::Repeat
+      && self.spread == SpreadMethod::Pad
       && self.bilerp == Bilerp::Highp
   }
 
@@ -577,12 +578,10 @@ impl<'a> ImageShader<'a> {
       #[cfg(feature = "svg")]
       ImageFilter::Nearest => self.sample_row(x, y, out, |u, v| scaled(self.nearest(u, v))),
       ImageFilter::Linear => match self.spread {
-        SpreadMethod::Repeat => {
+        SpreadMethod::Repeat | SpreadMethod::Reflect => {
           self.sample_row(x, y, out, |u, v| scaled(self.bilinear(u - 0.5, v - 0.5)))
         }
-        SpreadMethod::Pad | SpreadMethod::Reflect => {
-          self.sample_row(x, y, out, |u, v| scaled(self.bilinear_clamped(u, v)))
-        }
+        SpreadMethod::Pad => self.sample_row(x, y, out, |u, v| scaled(self.bilinear_clamped(u, v))),
       },
     }
   }
@@ -625,8 +624,8 @@ impl<'a> ImageShader<'a> {
     })
   }
 
-  /// The highp `bilinear` sampler Skia runs for a repeated image: the four texels around `(u, v)`
-  /// weighted by distance, in floats.
+  /// The highp `bilinear` sampler Skia runs for a repeated or mirrored image: the four texels
+  /// around `(u, v)`, each tiled on its own, weighted by distance, in floats.
   fn bilinear(&self, u: f32, v: f32) -> [u8; 4] {
     let corners = self.bilinear_corners(u, v);
 
@@ -671,15 +670,18 @@ impl<'a> ImageShader<'a> {
     ]
   }
 
-  /// The column of the pixel grid at `x`, tiled as `spread` has it.
+  /// The column of the pixel grid at `x`, its center tiled as `spread` has it.
   fn column(&self, x: f32) -> usize {
-    self.tile(x, self.width).clamp(0.0, self.width as f32 - 1.0) as usize
+    self
+      .tile(x + 0.5, self.width)
+      .clamp(0.0, self.width as f32 - 1.0) as usize
   }
 
-  /// The index of the first texel of the pixel grid's row at `y`, tiled as `spread` has it.
+  /// The index of the first texel of the pixel grid's row at `y`, its center tiled as `spread`
+  /// has it.
   fn row_start(&self, y: f32) -> usize {
     self
-      .tile(y, self.height)
+      .tile(y + 0.5, self.height)
       .clamp(0.0, self.height as f32 - 1.0) as usize
       * self.width as usize
   }
@@ -692,11 +694,17 @@ impl<'a> ImageShader<'a> {
     self.pixels[index(v, self.height) * self.width as usize + index(u, self.width)]
   }
 
-  /// `coordinate` tiled across `size` texels as `spread` has it.
+  /// `coordinate` tiled across `size` texels as `spread` has it, Skia's `repeat_x` and `mirror_x`.
   fn tile(&self, coordinate: f32, size: u32) -> f32 {
+    let size = size as f32;
+
     match self.spread {
-      SpreadMethod::Repeat => coordinate - (coordinate / size as f32).floor() * size as f32,
-      SpreadMethod::Pad | SpreadMethod::Reflect => coordinate,
+      SpreadMethod::Repeat => coordinate - (coordinate / size).floor() * size,
+      SpreadMethod::Reflect => {
+        ((coordinate - size) - 2.0 * size * ((coordinate - size) / (2.0 * size)).floor() - size)
+          .abs()
+      }
+      SpreadMethod::Pad => coordinate,
     }
   }
 }
@@ -996,5 +1004,30 @@ mod tests {
     shader.shade_row(0, 0, &mut row);
 
     assert_eq!(row, [red, red]);
+  }
+
+  /// A mirrored image reflects past each edge, Skia's `mirror_x`: the texel past the right edge
+  /// is the last one again, and the one past the left edge the first.
+  #[test]
+  fn a_mirrored_image_reflects_past_its_edges() {
+    let pixels = [[10; 4], [20; 4], [30; 4], [40; 4]];
+    let Some(image) = PixmapRef::from_bytes(pixels.as_flattened(), Size::new(4, 1)) else {
+      unreachable!("four pixels make a 4 by 1 image");
+    };
+    let Some(shader) = ImageShader::new(
+      image,
+      Affine::translation(2.0, 0.0),
+      None,
+      SpreadMethod::Reflect,
+      ImageFilter::Linear,
+      1.0,
+    ) else {
+      unreachable!("a translation inverts");
+    };
+    let mut row = [[0; 4]; 8];
+
+    shader.shade_row(0, 0, &mut row);
+
+    assert_eq!(row.map(|pixel| pixel[0]), [20, 10, 10, 20, 30, 40, 40, 30]);
   }
 }

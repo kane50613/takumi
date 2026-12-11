@@ -3,6 +3,8 @@
 mod drawing;
 mod filter;
 
+pub(crate) use filter::apply_to_layer;
+
 pub use drawing::SvgPixmapRasterizer;
 use takumi_core::resources::image::{ImageError, parse_svg_filter};
 
@@ -20,5 +22,5 @@ pub(crate) fn apply_svg_filter(
     return Ok(());
   };
 
-  filter::apply_to_layer(&filter, layer, width, height).ok_or(ImageError::InvalidPixmapSize)
+  filter::apply_to_layer(&filter, layer, width, height, (0, 0)).ok_or(ImageError::InvalidPixmapSize)
 }

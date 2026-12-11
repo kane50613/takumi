@@ -24,7 +24,7 @@ use crate::{
   painter::{BoxPainter, OwnContent},
   shadow::SizedShadow,
   sort_key::{sort_by, sort_by_key},
-  style::{Affine, BlurType, ComputedStyle, Display, Float},
+  style::{Affine, BlurType, ComputedStyle, Display, Float, expand_filter_bounds},
   viewport::Viewport,
 };
 
@@ -108,6 +108,17 @@ impl SceneBounds {
     let (min_x, min_y, max_x, max_y) = transformed_rect_extents(Point::ZERO, size, transform)?;
     // Empty bounds mean "paints nothing"; None means "unknown" and forces full-viewport isolation.
     Some(Self::enclosing(min_x, min_y, max_x, max_y))
+  }
+
+  /// The pixels these bounds cover once `transform` moves them.
+  pub fn mapped(self, transform: Affine) -> Option<Self> {
+    Self::of_rect(
+      Size {
+        width: self.right as f32 - self.left as f32,
+        height: self.bottom as f32 - self.top as f32,
+      },
+      transform * Affine::translation(self.left as f32, self.top as f32),
+    )
   }
 
   /// Whether the bounds enclose zero area.
@@ -945,11 +956,7 @@ impl SceneLayers {
       if let Some(root_paint) = self.contexts[context_id].roots.first()
         && let Some(root_node) = root.node_at_path(&root_paint.path)
       {
-        paint_bounds = outset_bounds(
-          paint_bounds,
-          filter_reach(&root_node.context),
-          root_paint.transform,
-        );
+        paint_bounds = filter_bounds(paint_bounds, &root_node.context, root_paint.transform);
       }
       self.contexts[context_id].paint_bounds = if unknown { None } else { paint_bounds };
     }
@@ -1890,7 +1897,7 @@ fn set_effect_bounds(
     let (union, unknown) = bounds[id.index()];
     let grown = if properties.effect(id).kind == EffectKind::Filter {
       match owners[id.index()].and_then(|owner| Some((owner, root.node_at_path(&owner.path)?))) {
-        Some((owner, node)) => outset_bounds(union, filter_reach(&node.context), owner.transform),
+        Some((owner, node)) => filter_bounds(union, &node.context, owner.transform),
         None => union,
       }
     } else {
@@ -1904,7 +1911,11 @@ fn set_effect_bounds(
       *parent_unknown |= unknown;
     }
 
-    properties.set_effect_bounds(id, (!unknown).then_some(grown).flatten());
+    properties.set_effect_bounds(
+      id,
+      (!unknown).then_some(grown).flatten(),
+      (!unknown).then_some(union).flatten(),
+    );
   }
 }
 
@@ -1915,17 +1926,16 @@ fn shadow_reach(shadow: &SizedShadow) -> f32 {
     + BlurType::Shadow.extent(shadow.blur_radius)
 }
 
-/// How far the node's filters spread its layer, in local px.
-pub(crate) fn filter_reach(context: &RenderContext) -> f32 {
-  let sizing = &context.sizing;
+/// `bounds` grown by what the node's filters write and read past them under `transform`, each
+/// axis outset in the layer the filters run in and mapped back through the transform left over.
+fn filter_bounds(
+  bounds: Option<SceneBounds>,
+  context: &RenderContext,
+  transform: Affine,
+) -> Option<SceneBounds> {
+  let filters = &context.style.misc1_data.filter;
 
-  context
-    .style
-    .misc1_data
-    .filter
-    .iter()
-    .map(|filter| filter.reach(sizing))
-    .sum()
+  bounds.map(|bounds| expand_filter_bounds(filters, bounds, &context.sizing, transform))
 }
 
 /// How far box shadows and the outline reach past the border box, in local px.

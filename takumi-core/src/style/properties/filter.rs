@@ -10,6 +10,7 @@ use crate::style::{ValueError, properties::filter_reference::FilterReference};
 use crate::{
   blur,
   filter::TransferFunction,
+  geometry::Point,
   scene::SceneBounds,
   style::{
     AbsoluteColor, Affine, Angle, Animatable, CssExpectedMessage, FromCss, Length,
@@ -109,20 +110,28 @@ impl Filter {
     matches!(self, Filter::DropShadow(_))
   }
 
-  /// How far the filter spreads a layer's ink, in local px.
-  pub fn reach(&self, sizing: &SizingContext) -> f32 {
-    match self {
-      Filter::Blur(radius) => BlurType::Filter.extent(radius.to_px(sizing, 1.0)),
+  /// How far the filter spreads its layer's ink, in the px of a layer drawn at `scale`, as cc
+  /// runs a filter in its render surface's scaled space. The blur's reach is taken past the scaled
+  /// deviation, so a blur too small to show locally still reaches as far as it shows once scaled,
+  /// and none where the scale leaves it unbounded.
+  pub fn reach(&self, sizing: &SizingContext, scale: Point<f32>) -> f32 {
+    let blur = |radius: f32| BlurType::Filter.extent(radius * scale.x.max(scale.y));
+    let reach = match self {
+      Filter::Blur(radius) => blur(radius.to_px(sizing, 1.0)),
       Filter::DropShadow(shadow) => {
-        let offset = shadow
-          .offset_x
-          .to_px(sizing, 1.0)
-          .abs()
-          .max(shadow.offset_y.to_px(sizing, 1.0).abs());
+        let x = shadow.offset_x.to_px(sizing, 1.0) * scale.x;
+        let y = shadow.offset_y.to_px(sizing, 1.0) * scale.y;
 
-        offset + BlurType::Filter.extent(shadow.blur_radius.to_px(sizing, 1.0))
+        x.abs().max(y.abs()) + blur(shadow.blur_radius.to_px(sizing, 1.0))
       }
       _ => 0.0,
+    };
+
+    // A scale past `f32` or none at all leaves nothing a reach can bound.
+    if reach.is_finite() {
+      reach.max(0.0)
+    } else {
+      0.0
     }
   }
 }
@@ -137,27 +146,24 @@ pub enum MapDirection {
 }
 
 impl Filter {
-  /// cc's `FilterOperation::MapRect` and `MapRectReverse`: the device pixels this filter writes
-  /// from `bounds`, or reads to fill them, under `transform` from local to device px.
-  /// Approximate: cc maps in the surface's scaled space and draws that into device space, where
-  /// takumi maps in device space, so a deviation takes the transform's scale components and a
-  /// shadow offset its whole linear part; a blur spreads as far as takumi's reaches, past cc's
-  /// three deviations; a reference filter stays unmapped, where cc asks its image filter.
+  /// cc's `FilterOperation::MapRect` and `MapRectReverse`: the pixels this filter writes from
+  /// `bounds`, or reads to fill them, in the space of a layer drawn at `scale`. A blur spreads as
+  /// far as takumi's reaches, past cc's three deviations, and a reference filter stays unmapped,
+  /// where cc asks its image filter.
   /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operation.cc>
   pub fn map_bounds(
     &self,
     bounds: SceneBounds,
     sizing: &SizingContext,
-    transform: Affine,
+    scale: Point<f32>,
     direction: MapDirection,
   ) -> SceneBounds {
-    let (scale_x, scale_y) = transform.scale_components();
     // The decimated blur's reach at each scaled deviation, where cc's `MapStdDeviation` takes
     // three of them.
     let spread = |sigma: f32| {
       (
-        blur::reach((sigma * scale_x).abs()),
-        blur::reach((sigma * scale_y).abs()),
+        blur::reach((sigma * scale.x).abs()),
+        blur::reach((sigma * scale.y).abs()),
       )
     };
     let outset = |(x, y): (f32, f32), (dx, dy): (f32, f32)| {
@@ -172,10 +178,8 @@ impl Filter {
     match self {
       Filter::Blur(radius) => outset(spread(radius.to_px(sizing, 1.0)), (0.0, 0.0)),
       Filter::DropShadow(shadow) => {
-        let (dx, dy) = transform.transform_vector(
-          shadow.offset_x.to_px(sizing, 1.0),
-          shadow.offset_y.to_px(sizing, 1.0),
-        );
+        let dx = shadow.offset_x.to_px(sizing, 1.0) * scale.x;
+        let dy = shadow.offset_y.to_px(sizing, 1.0) * scale.y;
         let offset = match direction {
           MapDirection::Forward => (dx, dy),
           MapDirection::Reverse => (-dx, -dy),
@@ -188,8 +192,10 @@ impl Filter {
   }
 }
 
-/// cc's `FilterOperations::ExpandRect`: the pixels `filters` write from `bounds` and those they
-/// read to fill them, each list mapped in order forward and in reverse order back.
+/// cc's `FilterOperations::ExpandRect`, run in the render surface a filtered layer draws into:
+/// the pixels `filters` write from `bounds` and those they read to fill them, each list mapped
+/// in order forward and in reverse order back, with `bounds` and the result in the space
+/// `transform` maps the element's local px to.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operations.cc>
 pub fn expand_filter_bounds(
   filters: &[Filter],
@@ -197,16 +203,73 @@ pub fn expand_filter_bounds(
   sizing: &SizingContext,
   transform: Affine,
 ) -> SceneBounds {
-  let map =
-    |bounds, filter: &Filter, direction| filter.map_bounds(bounds, sizing, transform, direction);
-  let forward = filters.iter().fold(bounds, |bounds, filter| {
-    map(bounds, filter, MapDirection::Forward)
-  });
-  let reverse = filters.iter().rev().fold(bounds, |bounds, filter| {
-    map(bounds, filter, MapDirection::Reverse)
-  });
+  in_filter_layer(filters, bounds, transform, |layer, scale| {
+    let forward = map_in_layer(filters, layer, sizing, scale, MapDirection::Forward);
 
-  forward.union(reverse)
+    forward.union(map_in_layer(
+      filters,
+      layer,
+      sizing,
+      scale,
+      MapDirection::Reverse,
+    ))
+  })
+}
+
+/// cc's `FilterOperations::MapRect` or `MapRectReverse`: the pixels `filters` write from
+/// `bounds`, or those they read to fill them, in the space `transform` maps local px to.
+/// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operations.cc>
+pub fn map_filter_bounds(
+  filters: &[Filter],
+  bounds: SceneBounds,
+  sizing: &SizingContext,
+  transform: Affine,
+  direction: MapDirection,
+) -> SceneBounds {
+  in_filter_layer(filters, bounds, transform, |layer, scale| {
+    map_in_layer(filters, layer, sizing, scale, direction)
+  })
+}
+
+/// `map` run on `bounds` in the render surface `transform` draws a filtered layer into, at its
+/// scale, and mapped back. Bounds come back unchanged when no filter moves a pixel, since mapping
+/// through the layer and back would grow turned bounds to an enclosing rectangle twice.
+fn in_filter_layer(
+  filters: &[Filter],
+  bounds: SceneBounds,
+  transform: Affine,
+  map: impl FnOnce(SceneBounds, Point<f32>) -> SceneBounds,
+) -> SceneBounds {
+  if !filters.iter().any(Filter::moves_pixels) {
+    return bounds;
+  }
+
+  let (scale, residual) = transform.decompose_layer();
+  let Some(layer) = transform
+    .invert_layer_residual()
+    .and_then(|to_layer| bounds.mapped(to_layer))
+  else {
+    return bounds;
+  };
+
+  map(layer, scale).mapped(residual).unwrap_or(bounds)
+}
+
+/// `filters` mapped over `bounds` in a layer drawn at `scale`, in order forward or in reverse
+/// order back.
+fn map_in_layer(
+  filters: &[Filter],
+  bounds: SceneBounds,
+  sizing: &SizingContext,
+  scale: Point<f32>,
+  direction: MapDirection,
+) -> SceneBounds {
+  let map = |bounds, filter: &Filter| filter.map_bounds(bounds, sizing, scale, direction);
+
+  match direction {
+    MapDirection::Forward => filters.iter().fold(bounds, map),
+    MapDirection::Reverse => filters.iter().rev().fold(bounds, map),
+  }
 }
 
 /// An ordered list of [`Filter`] values.
@@ -534,6 +597,7 @@ impl ToCss for Filter {
 
 #[cfg(test)]
 mod tests {
+  use std::f32::consts::FRAC_1_SQRT_2;
 
   use super::*;
   use crate::{
@@ -560,29 +624,30 @@ mod tests {
     }
   }
 
-  fn map(css: &str, transform: Affine, direction: MapDirection) -> SceneBounds {
-    Filter::from_css_str(css).unwrap().map_bounds(
-      rect(0, 0, 100, 50),
-      &sizing(),
-      transform,
-      direction,
-    )
+  const UNSCALED: Point<f32> = Point { x: 1.0, y: 1.0 };
+
+  fn map(css: &str, scale: Point<f32>, direction: MapDirection) -> SceneBounds {
+    Filter::from_css_str(css)
+      .unwrap()
+      .map_bounds(rect(0, 0, 100, 50), &sizing(), scale, direction)
   }
 
   #[test]
   fn a_blur_reaches_as_far_as_its_scaled_deviation_carries_both_ways() {
     for direction in [MapDirection::Forward, MapDirection::Reverse] {
       assert_eq!(
-        map("blur(10px)", Affine::IDENTITY, direction),
+        map("blur(10px)", UNSCALED, direction),
         rect(-51, -51, 151, 101)
       );
       assert_eq!(
-        map("blur(10px)", Affine::scale(2.0, 2.0), direction),
+        map("blur(10px)", Point { x: 2.0, y: 2.0 }, direction),
         rect(-101, -101, 201, 151)
       );
     }
   }
 
+  /// The filter runs in the layer upright at the element's scale, so a turn moves its bounds
+  /// without stretching the blur.
   #[test]
   fn a_rotated_blur_keeps_its_deviation_on_both_axes() {
     let quarter_turn = Affine {
@@ -594,8 +659,10 @@ mod tests {
       y: 0.0,
     };
 
+    let blur = Filters::from_css_str("blur(10px)").unwrap();
+
     assert_eq!(
-      map("blur(10px)", quarter_turn, MapDirection::Forward),
+      expand_filter_bounds(&blur, rect(0, 0, 100, 50), &sizing(), quarter_turn),
       rect(-51, -51, 151, 101)
     );
   }
@@ -605,11 +672,11 @@ mod tests {
     let shadow = "drop-shadow(10px 5px 2px red)";
 
     assert_eq!(
-      map(shadow, Affine::IDENTITY, MapDirection::Forward),
+      map(shadow, UNSCALED, MapDirection::Forward),
       rect(-1, -6, 121, 66)
     );
     assert_eq!(
-      map(shadow, Affine::IDENTITY, MapDirection::Reverse),
+      map(shadow, UNSCALED, MapDirection::Reverse),
       rect(-21, -16, 101, 56)
     );
   }
@@ -624,10 +691,30 @@ mod tests {
     );
   }
 
+  /// Turned bounds come back as they went in when no filter moves a pixel, rather than grown to
+  /// an enclosing rectangle of an enclosing rectangle.
+  #[test]
+  fn turned_bounds_without_a_moving_filter_stay_put() {
+    let filters = Filters::from_css_str("grayscale(1) opacity(0.5)").unwrap();
+    let turned = Affine {
+      a: FRAC_1_SQRT_2,
+      b: FRAC_1_SQRT_2,
+      c: -FRAC_1_SQRT_2,
+      d: FRAC_1_SQRT_2,
+      x: 0.0,
+      y: 0.0,
+    };
+
+    assert_eq!(
+      expand_filter_bounds(&filters, rect(0, 0, 100, 100), &sizing(), turned),
+      rect(0, 0, 100, 100)
+    );
+  }
+
   #[test]
   fn a_filter_that_moves_no_pixels_keeps_the_bounds() {
     assert_eq!(
-      map("grayscale(1)", Affine::IDENTITY, MapDirection::Reverse),
+      map("grayscale(1)", UNSCALED, MapDirection::Reverse),
       rect(0, 0, 100, 50)
     );
   }
