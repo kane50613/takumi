@@ -324,7 +324,7 @@ Do not use one native micro-benchmark as the gate. Measure a WebAssembly change 
 
 Measure binary size through the shipped pipeline:
 
-- Build the release WebAssembly package. Its `wasm-pack` profile runs `wasm-opt`.
+- Build the release WebAssembly package. Its build script runs `wasm-opt` from binaryen [`version_134`](https://github.com/WebAssembly/binaryen/releases/tag/version_134.a), which must be on `PATH`.
 - Compress the resulting `.wasm` file with `gzip -9`.
 - Report the size difference. Do not report only the absolute size.
 
