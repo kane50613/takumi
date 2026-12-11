@@ -6,8 +6,9 @@ export async function collectClassCandidates(directory: string) {
   const tokens = new Set<string>();
 
   for (const entry of entries) {
-    if (entry.isDirectory()) continue;
-    if (!entry.name.endsWith(".tsx") && !entry.name.endsWith(".ts")) continue;
+    if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) {
+      continue;
+    }
 
     const source = await readFile(join(directory, entry.name), "utf8");
 
@@ -24,7 +25,9 @@ export async function collectClassCandidates(directory: string) {
 }
 
 function addClasses(tokens: Set<string>, value: string | undefined) {
-  if (!value) return;
+  if (!value) {
+    return;
+  }
 
   for (const token of value.split(/\s+/)) {
     if (token.length > 0) {
