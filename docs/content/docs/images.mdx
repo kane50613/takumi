@@ -85,7 +85,7 @@ Set `premultiplied` when the bytes already have premultiplied alpha. Takumi then
 
 1. A loaded font that draws it, such as a [color emoji font](#colr--bitmap-fonts) you register.
 2. An image from the emoji set the `emoji` option picks, Twemoji by default, fetched from a CDN.
-3. The fonts again, if the image fails to fetch. The render does not fail, and an emoji no font draws reaches `loadFallbackFonts` or prints the [missing-character warning](/docs/fonts).
+3. The fonts again, if the image fails to fetch. The render does not fail, and an emoji no font draws prints the [missing-character warning](/docs/fonts).
 
 An emoji drawn as an image stays text, so lines wrap and align around it as they do around any other character. A sequence joined by `U+200D`, such as 👨‍👩‍👧, draws as one image.
 
@@ -115,7 +115,17 @@ export function GET() {
 
 `emoji: "from-font"` is a deprecated name for `false`.
 
-A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` fetches no emoji unless you ask. Pass `emoji` to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images.
+`takumi-js` draws emoji through a [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters) it builds with `defaultFallbacks({ emoji })`. A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` fetches no emoji unless you pass the same to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images:
+
+```ts twoslash title="Draw emoji on your own renderer"
+import { defaultFallbacks, Renderer } from "takumi-js/node";
+
+declare const html: string;
+// ---cut---
+const prepared = await new Renderer().prepare(html, {
+  loadFallbacks: defaultFallbacks({ emoji: "noto" }), // [!code highlight]
+});
+```
 
 ### Images of your own
 
@@ -128,6 +138,8 @@ const image = await render(<div tw="text-3xl">Ship it 🚀</div>, {
   graphemeImages: { "🚀": "https://example.com/rocket.svg" }, // [!code ++]
 });
 ```
+
+To pick the images when the render runs, return `{ type: "image", grapheme, src }` entries from [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters), which gets only the graphemes no loaded font draws.
 
 An image draws one em tall at the font size and keeps its aspect ratio, so a wide image takes more of the line. As Twemoji's inline style places an emoji `<img>`, it takes 0.1em of space before it and 0.05em after it, and sits 0.1em below the baseline.
 

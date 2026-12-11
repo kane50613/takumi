@@ -1,5 +1,5 @@
 import { expect, mock, spyOn, test } from "bun:test";
-import { render } from "../src";
+import { type Fallback, render } from "../src";
 
 const twemoji = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f600.svg";
 const red =
@@ -101,6 +101,58 @@ test("leaves an emoji a loaded font draws to the font", async () => {
   });
 
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("hands loadFallbacks each grapheme no font draws, by presentation", async () => {
+  const loadFallbacks = mock((_fallbacks: Fallback[]) => undefined);
+
+  await render(<div style={{ fontSize: 20 }}>😀中</div>, { ...raw, loadFallbacks });
+
+  expect(loadFallbacks.mock.calls).toEqual([
+    [
+      [
+        { type: "emoji", grapheme: "😀" },
+        { type: "text", grapheme: "中" },
+      ],
+    ],
+  ]);
+});
+
+test("draws an emoji as the image loadFallbacks returns, in place of emoji", async () => {
+  const fetch = stubFetch();
+  const image = await render(<div style={{ fontSize: 20 }}>😀</div>, {
+    ...raw,
+    images: { fetch },
+    loadFallbacks: (fallbacks) =>
+      fallbacks.map(({ grapheme }) => ({
+        type: "image",
+        grapheme,
+        src: "https://example.com/smile.svg",
+      })),
+  });
+
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://example.com/smile.svg"]);
+  expect(center(image)).toEqual([255, 0, 0, 255]);
+});
+
+test("loads the font loadFallbacks returns with the render", async () => {
+  const fetch = stubFetch();
+  const twemojiFont = await Bun.file(
+    "../assets/fonts/twemoji/TwemojiMozilla-colr.woff2",
+  ).arrayBuffer();
+  const image = await render(<div style={{ fontSize: 20 }}>😀</div>, {
+    ...raw,
+    images: { fetch },
+    loadFallbacks: () => [{ type: "font", font: { name: "Twemoji Mozilla", data: twemojiFont } }],
+  });
+
+  const withoutFont = await render(<div style={{ fontSize: 20 }}>😀</div>, {
+    ...raw,
+    emoji: false,
+  });
+
+  expect(fetch).not.toHaveBeenCalled();
+  expect(Buffer.from(image).equals(Buffer.from(withoutFont))).toBe(false);
 });
 
 test("hands loadFallbackFonts an emoji whose image fails to fetch", async () => {

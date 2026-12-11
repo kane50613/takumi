@@ -1,5 +1,6 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
+import { defaultFallbacks } from "@takumi-rs/bindings-js";
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import {
   isNode,
@@ -37,7 +38,7 @@ type SharedRenderExtras = {
   images?: ImagesInput;
   /**
    * The emoji set to draw the emoji no loaded font draws from. `false` leaves them to the fonts, as
-   * the deprecated `"from-font"` does.
+   * the deprecated `"from-font"` does. A `loadFallbacks` of your own replaces this.
    * @default "twemoji"
    */
   // TODO(v3): remove `"from-font"`.
@@ -70,17 +71,17 @@ type CssOptions = {
 
 type InnerRenderOptions = DistributiveOmit<
   napi.RenderOptions | wasm.RenderOptions,
-  "images" | "css" | "emoji"
+  "images" | "css"
 > &
   CssOptions;
 type InnerSvgRenderOptions = DistributiveOmit<
   napi.SvgRenderOptions | wasm.SvgRenderOptions,
-  "images" | "css" | "emoji"
+  "images" | "css"
 > &
   CssOptions;
 type InnerRenderAnimationOptions = DistributiveOmit<
   napi.RenderAnimationOptions | wasm.RenderAnimationOptions,
-  "images" | "css" | "emoji"
+  "images" | "css"
 > &
   CssOptions;
 
@@ -240,10 +241,10 @@ async function prepareScene<T extends PipelineOptions>(
     ...layout,
     images: options?.images,
     signal: options?.signal,
-    emoji: emojiSet(options?.emoji),
+    loadFallbacks: layout.loadFallbacks ?? defaultFallbacks({ emoji: emojiSet(options?.emoji) }),
   });
 
-  const { loadFallbackFonts: _, ...output } = layout;
+  const { loadFallbacks: _, loadFallbackFonts: _legacy, ...output } = layout;
 
   return { renderer, prepared, output: { ...output, signal: options?.signal } };
 }
@@ -352,7 +353,7 @@ async function prepareAnimation(
   const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
-    emoji: emojiSet(options.emoji),
+    loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: emojiSet(options.emoji) }),
     css: mergeCss(
       options,
       scenes.flatMap((scene) => scene.css),

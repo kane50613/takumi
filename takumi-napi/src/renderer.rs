@@ -9,7 +9,7 @@ use takumi_bindings_common::{
   renderer::{CacheStats, RendererOptions},
   source_cache::SourceCache,
 };
-use takumi_core::Cache;
+use takumi_core::{Cache, layout::needs::Fallback as NeedsFallback};
 
 use crate::{
   JsBytes, NodeSource, RegisteredFamily, deserialize_with_tracing,
@@ -94,13 +94,36 @@ pub struct RenderNeeds {
   pub loaded_font_files: Vec<String>,
   /// The characters no font in their fallback chain draws, each once in document order.
   pub missing_characters: Vec<String>,
-  /// The grapheme clusters holding a missing character, each once in document order, which
-  /// `graphemeImages` can draw as images.
-  pub missing_clusters: Vec<String>,
+  /// The graphemes holding a missing character, each once in document order.
+  pub fallbacks: Vec<Fallback>,
   /// The families `font-family` or `fontFamilies` names that no font provides, each once.
   pub unresolved_families: Vec<String>,
   /// The declarations and at-rules the style parser dropped, each once.
   pub ignored_declarations: Vec<IgnoredDeclaration>,
+}
+
+/// A grapheme no font draws, by the presentation font fallback gives it.
+#[napi(object)]
+pub struct Fallback {
+  /// The presentation.
+  #[napi(js_name = "type", ts_type = "\"emoji\" | \"text\"")]
+  pub presentation: String,
+  /// The grapheme.
+  pub grapheme: String,
+}
+
+impl From<NeedsFallback> for Fallback {
+  fn from(fallback: NeedsFallback) -> Self {
+    let (presentation, grapheme) = match fallback {
+      NeedsFallback::Emoji { grapheme } => ("emoji", grapheme),
+      NeedsFallback::Text { grapheme } => ("text", grapheme),
+    };
+
+    Self {
+      presentation: presentation.to_owned(),
+      grapheme,
+    }
+  }
 }
 
 /// A declaration or at-rule the style parser dropped.
@@ -148,7 +171,7 @@ impl RenderNeeds {
         .into_iter()
         .map(String::from)
         .collect(),
-      missing_clusters: needs.missing_clusters,
+      fallbacks: needs.fallbacks.into_iter().map(Into::into).collect(),
       unresolved_families: needs.unresolved_families,
       ignored_declarations: needs
         .ignored_declarations

@@ -36,10 +36,7 @@ impl FontCache {
 
   /// Whether color faces come first for `font_fallback_priority`.
   fn prefers_color(font_fallback_priority: FontFallbackPriority) -> bool {
-    matches!(
-      font_fallback_priority,
-      FontFallbackPriority::Emoji | FontFallbackPriority::EmojiBySelector
-    )
+    font_fallback_priority.is_emoji()
   }
 
   /// Blink's `FallbackFontForCharacter`.

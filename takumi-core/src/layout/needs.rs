@@ -3,6 +3,7 @@
 use std::{collections::BTreeSet, iter::from_fn, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::Serialize;
 
 use crate::{
   context::RenderContext,
@@ -45,9 +46,9 @@ pub struct RenderNeeds {
   pub loaded_font_files: BTreeSet<String>,
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
-  /// The grapheme clusters of inline text that hold a missing character, each once in document
-  /// order, which a host can map to images with [`grapheme_images`](crate::context::RenderContextInit).
-  pub missing_clusters: Vec<String>,
+  /// The graphemes of inline text that hold a missing character, each once in document order, for
+  /// a host to load a font or, with [`grapheme_images`](crate::context::RenderContextInit), an image for.
+  pub fallbacks: Vec<Fallback>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
   pub unresolved_families: Vec<String>,
   /// The declarations and at-rules the style parser dropped from the stylesheet and the boxes' styles, each once.
@@ -68,9 +69,9 @@ impl Extend<RenderNeeds> for RenderNeeds {
         }
       }
 
-      for cluster in read.missing_clusters {
-        if !self.missing_clusters.contains(&cluster) {
-          self.missing_clusters.push(cluster);
+      for fallback in read.fallbacks {
+        if !self.fallbacks.contains(&fallback) {
+          self.fallbacks.push(fallback);
         }
       }
 
@@ -91,6 +92,34 @@ impl Extend<RenderNeeds> for RenderNeeds {
           self.unresolved_families.push(family);
         }
       }
+    }
+  }
+}
+
+/// A grapheme no face draws, by the presentation font fallback gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Fallback {
+  /// A grapheme in emoji presentation.
+  Emoji {
+    /// The grapheme.
+    grapheme: String,
+  },
+  /// A grapheme in text presentation.
+  Text {
+    /// The grapheme.
+    grapheme: String,
+  },
+}
+
+impl Fallback {
+  /// The fallback for `grapheme`, at the presentation [`SymbolsIterator`] gives its first symbol.
+  fn of(grapheme: &str) -> Self {
+    let grapheme = grapheme.to_owned();
+
+    match SymbolsIterator::new(&grapheme).consume() {
+      Some((_, priority)) if priority.is_emoji() => Self::Emoji { grapheme },
+      _ => Self::Text { grapheme },
     }
   }
 }
@@ -117,8 +146,8 @@ struct NeedsCollector {
   loaded_font_files: FxHashMap<u64, Vec<Arc<str>>>,
   /// The characters `needs.missing_characters` holds.
   missing: FxHashSet<char>,
-  /// The clusters `needs.missing_clusters` holds.
-  missing_clusters: FxHashSet<String>,
+  /// The graphemes `needs.fallbacks` holds.
+  fallback_graphemes: FxHashSet<String>,
   /// The families `needs.unresolved_families` holds, folded as family matching folds them.
   unresolved: FxHashSet<String>,
 }
@@ -357,9 +386,9 @@ impl NeedsCollector {
       if cluster
         .chars()
         .any(|character| self.missing.contains(&character))
-        && self.missing_clusters.insert(cluster.to_owned())
+        && self.fallback_graphemes.insert(cluster.to_owned())
       {
-        self.needs.missing_clusters.push(cluster.to_owned());
+        self.needs.fallbacks.push(Fallback::of(cluster));
       }
     }
   }
@@ -520,7 +549,7 @@ fn svg_image(src: &ImageSourceInput, context: &RenderContext) -> Option<ImageSou
 mod tests {
   use std::{collections::BTreeSet, sync::Arc};
 
-  use super::RenderNeeds;
+  use super::{Fallback, RenderNeeds};
   use crate::{
     context::RenderContext,
     fonts::shaping::testing::{GEIST_MONO, register},
@@ -788,7 +817,17 @@ mod tests {
       BTreeSet::from(["https://example.com/smile.svg".to_owned()])
     );
     assert_eq!(needs.missing_characters, ['👍', '🏽', '中']);
-    assert_eq!(needs.missing_clusters, ["👍🏽", "中"]);
+    assert_eq!(
+      needs.fallbacks,
+      [
+        Fallback::Emoji {
+          grapheme: "👍🏽".to_owned()
+        },
+        Fallback::Text {
+          grapheme: "中".to_owned()
+        },
+      ]
+    );
   }
 
   #[test]

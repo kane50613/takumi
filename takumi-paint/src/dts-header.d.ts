@@ -429,13 +429,16 @@ export type RenderNeeds = {
   fonts: number[];
   /** The characters no font in their fallback chain draws, each once in document order. */
   missingCharacters: string[];
-  /** The grapheme clusters holding a missing character, each once in document order, which `graphemeImages` can draw as images. */
-  missingClusters: string[];
+  /** The graphemes holding a missing character, each once in document order. */
+  fallbacks: Fallback[];
   /** The families `font-family` or `fontFamilies` names that no font provides, each once. */
   unresolvedFamilies: string[];
   /** The declarations and at-rules the style parser dropped, each once. */
   ignoredDeclarations: IgnoredDeclaration[];
 };
+
+/** A grapheme no font draws, by the presentation font fallback gives it. */
+export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; grapheme: string };
 
 /** A declaration or at-rule the style parser dropped. */
 export type IgnoredDeclaration = {

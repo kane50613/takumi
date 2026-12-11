@@ -82,11 +82,3 @@ export function isEmojiSegment(segment: string): boolean {
       EMOJI_MODIFIER_SEQUENCE_REGEX.test(segment))
   );
 }
-
-/** Maps each emoji among `clusters` to `type`'s image of it, leaving out the other clusters. */
-export function emojiImages(type: EmojiType): (clusters: string[]) => Record<string, string> {
-  return (clusters) =>
-    Object.fromEntries(
-      clusters.filter(isEmojiSegment).map((emoji) => [emoji, getEmojiUrl(emoji, type)]),
-    );
-}

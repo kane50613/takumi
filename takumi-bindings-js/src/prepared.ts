@@ -1,11 +1,6 @@
 import type { FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
-import type { EmojiType } from "@takumi-rs/helpers/emoji";
-import {
-  emojiImages,
-  type FailedImage,
-  fetchImages,
-  fetchImagesSettled,
-} from "@takumi-rs/helpers/renderer";
+import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import type { Fallback, FallbacksLoader } from "./fallbacks";
 import {
   downloadStore,
   type FontDetails,
@@ -57,8 +52,9 @@ export type PrepareExtras = {
   fonts?: FontLoader[] | Promise<FontLoader[]>;
   images?: PrepareImagesInput;
   signal?: AbortSignal;
+  loadFallbacks?: FallbacksLoader;
+  /** @deprecated Use `loadFallbacks`. */
   loadFallbackFonts?: FallbackFontsLoader;
-  emoji?: EmojiType | false;
 };
 
 /**
@@ -89,8 +85,8 @@ export function splitExtras<T extends SourceExtras>({
   images,
   signal,
   fontFamilies,
+  loadFallbacks,
   loadFallbackFonts,
-  emoji,
   graphemeImages,
   ...layout
 }: T): SplitExtras<T> {
@@ -100,15 +96,19 @@ export function splitExtras<T extends SourceExtras>({
       images,
       signal,
       fontFamilies,
+      loadFallbacks,
       loadFallbackFonts,
-      emoji,
       graphemeImages,
     },
     layout,
   };
 }
 
-/** Returns fonts for the characters no font of a render draws, which then load as part of its `fonts`. */
+/**
+ * Returns fonts for the characters no font of a render draws, which then load as part of its `fonts`.
+ *
+ * @deprecated Use {@link FallbacksLoader}.
+ */
 export type FallbackFontsLoader = (characters: string[]) => Awaitable<FontLoader[] | undefined>;
 
 /**
@@ -137,7 +137,7 @@ type SourceNeeds = {
   fontFiles?: string[];
   loadedFontFiles?: string[];
   missingCharacters?: string[];
-  missingClusters?: string[];
+  fallbacks?: Fallback[];
   unresolvedFamilies?: string[];
 };
 
@@ -381,8 +381,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   needs: SourceReader,
   fetchMissing: boolean,
 ): Promise<PreparedState<TSource, TLayout>> {
-  const { fonts, fontFamilies, images = [], signal, loadFallbackFonts, emoji = false } = extras;
-  const mapEmoji = emoji ? emojiImages(emoji) : undefined;
+  const { fonts, fontFamilies, images = [], signal, loadFallbacks, loadFallbackFonts } = extras;
 
   signal?.throwIfAborted();
 
@@ -437,21 +436,27 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     entries.length > 0 ? needs({ ...request, images: entries }) : read();
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
   /**
-   * Maps the emoji `coverage` finds no font for to `emoji`'s images, fetching the ones a read
-   * reports, and returns that read, or `coverage` when it maps none.
+   * Hands the graphemes `coverage` finds no font for to `loadFallbacks` and fetches the images it
+   * returns. Returns the read after the images, or `coverage` when it returns none, with its fonts.
    */
-  const mapEmojiImages = async (
+  const loadFallbackAssets = async (
     coverage: SourceNeeds | undefined,
     read: () => Awaitable<SourceNeeds>,
-  ): Promise<SourceNeeds | undefined> => {
-    const clusters = coverage?.missingClusters ?? [];
-    const graphemeImages = clusters.length > 0 ? mapEmoji?.(clusters) : undefined;
+  ): Promise<{ coverage: SourceNeeds | undefined; fonts: FontLoader[] }> => {
+    const fallbacks = coverage?.fallbacks ?? [];
+    const assets = fallbacks.length > 0 ? ((await loadFallbacks?.(fallbacks)) ?? []) : [];
 
-    if (!graphemeImages || Object.keys(graphemeImages).length === 0) {
-      return coverage;
-    }
+    signal?.throwIfAborted();
 
+    const fonts = assets.flatMap((asset) => (asset.type === "font" ? [asset.font] : []));
+    const graphemeImages = Object.fromEntries(
+      assets.flatMap((asset) => (asset.type === "image" ? [[asset.grapheme, asset.src]] : [])),
+    );
     const sources = new Set(Object.values(graphemeImages));
+
+    if (sources.size === 0) {
+      return { coverage, fonts };
+    }
 
     request.graphemeImages = { ...request.graphemeImages, ...graphemeImages };
 
@@ -461,17 +466,17 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     );
 
     if (!fetchMissing || fresh.length === 0) {
-      return mapped;
+      return { coverage: mapped, fonts };
     }
 
     const fetched = (await loadImages(fresh)).filter((image) => fresh.includes(image.src));
 
     entries.push(...fetched.map((image) => ({ cache, ...image })));
 
-    // A cluster whose image failed to fetch falls back to the fonts, which the read after counts.
+    // A grapheme whose image failed to fetch falls back to the fonts, which the read after counts.
     request.graphemeImages = withoutUnloaded(request.graphemeImages, fresh, fetched);
 
-    return read();
+    return { coverage: await read(), fonts };
   };
 
   const tried = new Set<string>();
@@ -552,7 +557,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       const kept = subset && registry.without(subset, failedFontFiles);
 
       // Without a fetch, a read checks what no font draws only for the hooks.
-      if (!fetchMissing && !loadFallbackFonts && !mapEmoji) {
+      if (!fetchMissing && !loadFallbacks && !loadFallbackFonts) {
         return {
           fonts: kept,
           fontFamilies,
@@ -564,7 +569,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
       // A read saw each listed font as loading, which a listed font that failed makes wrong, and
       // saw none of the fonts when none is listed.
-      const coverage = await mapEmojiImages(
+      const { coverage, fonts: fallbackFonts } = await loadFallbackAssets(
         listed && kept?.length === subset?.length
           ? reached
           : resolvedFonts
@@ -573,8 +578,10 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
         () => (resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles)),
       );
       const characters = coverage?.missingCharacters ?? [];
-      const added =
-        characters.length > 0 ? ((await loadFallbackFonts?.([...characters])) ?? []) : [];
+      const added = [
+        ...fallbackFonts,
+        ...(characters.length > 0 ? ((await loadFallbackFonts?.([...characters])) ?? []) : []),
+      ];
 
       signal?.throwIfAborted();
 

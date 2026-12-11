@@ -58,7 +58,10 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use takumi_core::{
   Error as CoreError, Fonts,
-  layout::{needs::RenderNeeds, node::Node},
+  layout::{
+    needs::{Fallback, RenderNeeds},
+    node::Node,
+  },
   resources::{
     cache::Cache,
     font::{FontError, FontOverride, FontResource, FontSource, RegisteredFamily},
@@ -526,7 +529,7 @@ pub struct NeedsOutput {
   font_files: Vec<String>,
   loaded_font_files: Vec<String>,
   missing_characters: Vec<char>,
-  missing_clusters: Vec<String>,
+  fallbacks: Vec<Fallback>,
   unresolved_families: Vec<String>,
   ignored_declarations: Vec<IgnoredDeclaration>,
 }
@@ -540,7 +543,7 @@ impl NeedsOutput {
       font_files: needs.font_files.into_iter().collect(),
       loaded_font_files: needs.loaded_font_files.into_iter().collect(),
       missing_characters: needs.missing_characters,
-      missing_clusters: needs.missing_clusters,
+      fallbacks: needs.fallbacks,
       unresolved_families: needs.unresolved_families,
       ignored_declarations: needs.ignored_declarations,
     }

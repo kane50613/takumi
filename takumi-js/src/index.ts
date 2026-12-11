@@ -24,9 +24,14 @@ export type {
   KeyframesRuleList,
   MeasuredNode,
   MeasuredTextRun,
+  DefaultFallbacksOptions,
+  Fallback,
+  FallbackAsset,
   FallbackFontsLoader,
+  FallbacksLoader,
   OutputFormat,
 } from "@takumi-rs/core";
+export { defaultFallbacks } from "@takumi-rs/bindings-js";
 export { cacheStats } from "./cache";
 export { setGlyphCacheMaxBytes } from "./glyph-cache";
 export { measure, render, renderAnimation, renderSvg } from "./render";

@@ -5,8 +5,8 @@ import {
   type GenericFontFamily,
   type ImageFetchCache,
 } from "@takumi-rs/helpers";
-import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import { defaultStore, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import type { FallbacksLoader } from "./fallbacks";
 import type { JsonSource } from "./node-source";
 import type { ListedFont, FallbackFontsLoader, PrepareExtras } from "./prepared";
 import { warnFontLoadFailed } from "./warning";
@@ -146,12 +146,9 @@ type RenderExtras = {
   fonts?: FontLoader[] | Promise<FontLoader[]>;
   signal?: AbortSignal;
   images?: ImagesInput;
+  loadFallbacks?: FallbacksLoader;
+  /** @deprecated Use `loadFallbacks`. */
   loadFallbackFonts?: FallbackFontsLoader;
-  /**
-   * The emoji set to draw the emoji no loaded font draws from. `false` leaves them to the fonts.
-   * @default false
-   */
-  emoji?: EmojiType | false;
 };
 
 /**
