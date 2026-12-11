@@ -9,6 +9,13 @@ use crate::{
   },
   resources::image::{DataUriError, decode_data_uri},
 };
+#[cfg(feature = "svg-raster")]
+use crate::{
+  resources::image::{ImageError, parse_svg_filter},
+  scene::SceneBounds,
+  style::MapDirection,
+  svg::filter::SvgFilter,
+};
 
 /// Error produced while parsing a filter reference.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -61,6 +68,49 @@ impl FilterReference {
     Ok(Self {
       markup: filter_markup(filter).into(),
     })
+  }
+}
+
+#[cfg(feature = "svg-raster")]
+impl FilterReference {
+  /// The filter resolved against `reference_box`, Blink's `FilterReferenceBox`, none where the
+  /// reference is invalid, which hides the element.
+  pub fn filter(&self, reference_box: SceneBounds) -> Result<Option<Arc<SvgFilter>>, ImageError> {
+    parse_svg_filter(
+      &self.markup,
+      Self::ID,
+      reference_box.right.abs_diff(reference_box.left),
+      reference_box.bottom.abs_diff(reference_box.top),
+    )
+  }
+
+  /// Skia's `SkImageFilter::filterBounds` for the image filter Blink builds the reference as, in a
+  /// layer whose reference box is at `reference_box`: forward the filter region its crops keep,
+  /// and in reverse the source its primitives read. An invalid reference maps `bounds` unchanged,
+  /// as cc's `FilterOperation::MapRect` maps one with no image filter.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operation.cc>
+  pub(crate) fn map_bounds(
+    &self,
+    bounds: SceneBounds,
+    reference_box: SceneBounds,
+    direction: MapDirection,
+  ) -> SceneBounds {
+    let Ok(Some(filter)) = self.filter(reference_box) else {
+      return bounds;
+    };
+
+    match direction {
+      MapDirection::Forward => filter.region_in(reference_box),
+      MapDirection::Reverse => {
+        filter
+          .source_bounds_in(bounds, reference_box)
+          .unwrap_or(SceneBounds {
+            right: bounds.left,
+            bottom: bounds.top,
+            ..bounds
+          })
+      }
+    }
   }
 }
 

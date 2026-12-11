@@ -4,7 +4,8 @@ use crate::{
   filter::ColorMatrixChain,
   geometry::Rect,
   resources::image::SvgOp,
-  style::{BlendMode, Color, TransferTable},
+  scene::SceneBounds,
+  style::{BlendMode, BlurType, Color, TransferTable},
 };
 
 /// A filter: the region it paints within and the primitives that run in order.
@@ -26,6 +27,152 @@ impl SvgFilter {
         .iter()
         .map(Primitive::estimated_bytes)
         .sum::<usize>()
+  }
+}
+
+impl SvgFilter {
+  /// The filter region in a layer whose pixels the user space shares, its reference box at
+  /// `reference_box`.
+  pub fn region_in(&self, reference_box: SceneBounds) -> SceneBounds {
+    in_layer(self.region, reference_box)
+  }
+
+  /// [`Self::source_bounds`] of `wanted`, both in a layer whose reference box is at
+  /// `reference_box`.
+  pub fn source_bounds_in(
+    &self,
+    wanted: SceneBounds,
+    reference_box: SceneBounds,
+  ) -> Option<SceneBounds> {
+    let (left, top) = (reference_box.left as f32, reference_box.top as f32);
+
+    self
+      .source_bounds(Rect {
+        left: wanted.left as f32 - left,
+        top: wanted.top as f32 - top,
+        right: wanted.right as f32 - left,
+        bottom: wanted.bottom as f32 - top,
+      })
+      .map(|bounds| in_layer(bounds, reference_box))
+  }
+
+  /// The part of the source graphic the filter reads to paint `wanted`, none where it reads none,
+  /// in user space, which shares the layer's pixels. Each primitive maps what later primitives
+  /// read of its result back to what it reads of its inputs, as Skia's
+  /// `SkImageFilter_Base::getInputBounds` walks a filter graph.
+  /// <https://github.com/google/skia/blob/main/src/core/SkImageFilter.cpp>
+  pub fn source_bounds(&self, wanted: Rect<f32>) -> Option<Rect<f32>> {
+    let mut read = vec![None; self.primitives.len()];
+    let mut source = None;
+    let union = |bounds: Option<Rect<f32>>, more: Rect<f32>| {
+      Some(bounds.map_or(more, |bounds: Rect<f32>| bounds.union(&more)))
+    };
+
+    if let Some(last) = read.last_mut() {
+      *last = wanted.intersection(&self.region);
+    }
+
+    for (index, primitive) in self.primitives.iter().enumerate().rev() {
+      let Some(output) = read[index].and_then(|bounds| bounds.intersection(&self.crop(primitive)))
+      else {
+        continue;
+      };
+
+      for input in primitive.kind.inputs() {
+        let earlier = match input {
+          Input::Reference(name) => self.primitives[..index]
+            .iter()
+            .rposition(|primitive| primitive.result == *name),
+          _ => None,
+        };
+        let input_region =
+          earlier.map_or(self.region, |earlier| self.primitives[earlier].subregion);
+        let bounds = primitive.kind.input_bounds(input, output, input_region);
+
+        match earlier {
+          Some(earlier) => read[earlier] = union(read[earlier], bounds),
+          None => source = union(source, bounds),
+        }
+      }
+    }
+
+    source
+  }
+
+  /// Blink's `FilterEffect::GetCropRect`: the primitive's subregion within the filter region, which
+  /// its result keeps.
+  pub fn crop(&self, primitive: &Primitive) -> Rect<f32> {
+    primitive
+      .subregion
+      .intersection(&self.region)
+      .unwrap_or(Rect::ZERO)
+  }
+}
+
+/// `rect` in user space, enclosed in the pixels of a layer whose reference box is at
+/// `reference_box`.
+fn in_layer(rect: Rect<f32>, reference_box: SceneBounds) -> SceneBounds {
+  let (left, top) = (reference_box.left as f32, reference_box.top as f32);
+
+  SceneBounds::enclosing(
+    rect.left + left,
+    rect.top + top,
+    rect.right + left,
+    rect.bottom + top,
+  )
+}
+
+impl Kind {
+  /// The part of `input`, whose result covers `input_region`, the primitive reads to paint
+  /// `output`, after Skia's `onGetInputLayerBounds` for the image filter Blink builds it as.
+  fn input_bounds(&self, input: &Input, output: Rect<f32>, input_region: Rect<f32>) -> Rect<f32> {
+    let blur = |std_dev_x: f32, std_dev_y: f32| {
+      output.outset(
+        BlurType::Filter.extent(std_dev_x.abs()),
+        BlurType::Filter.extent(std_dev_y.abs()),
+      )
+    };
+    let shifted = |bounds: Rect<f32>, dx: f32, dy: f32| Rect {
+      left: bounds.left - dx,
+      right: bounds.right - dx,
+      top: bounds.top - dy,
+      bottom: bounds.bottom - dy,
+    };
+
+    match self {
+      Self::GaussianBlur {
+        std_dev_x,
+        std_dev_y,
+        ..
+      } => blur(*std_dev_x, *std_dev_y),
+      Self::Offset { dx, dy, .. } => shifted(output, *dx, *dy),
+      Self::DropShadow(fe) => {
+        shifted(blur(fe.std_dev_x, fe.std_dev_y), fe.dx, fe.dy).union(&output)
+      }
+      Self::Morphology {
+        radius_x, radius_y, ..
+      } => output.outset(radius_x.abs(), radius_y.abs()),
+      Self::ConvolveMatrix(fe) => {
+        let kernel = &fe.kernel;
+
+        Rect {
+          left: output.left - kernel.target_x() as f32,
+          top: output.top - kernel.target_y() as f32,
+          right: output.right + (kernel.columns() - kernel.target_x() - 1) as f32,
+          bottom: output.bottom + (kernel.rows() - kernel.target_y() - 1) as f32,
+        }
+      }
+      // A surface normal reads the pixels around it.
+      Self::DiffuseLighting(_) | Self::SpecularLighting(_) => output.outset(1.0, 1.0),
+      // The map reads where it paints, and the image as far as the map displaces it.
+      Self::DisplacementMap(fe) if *input == fe.input1 => {
+        let reach = (fe.scale * 0.5).abs();
+
+        output.outset(reach, reach)
+      }
+      Self::Tile { .. } => input_region,
+      _ => output,
+    }
   }
 }
 

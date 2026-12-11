@@ -160,7 +160,8 @@ struct FilterResult {
 /// What running a filter keeps between its primitives.
 struct Run<'a> {
   transform: Affine,
-  /// The filter region in the pixels of the layer, cut to the layer.
+  /// The layer's pixels, which every input and result covers. A primitive reads its inputs past
+  /// the filter region, as Blink leaves `SourceGraphic` uncropped, and crops what it writes.
   region: IntRect,
   /// The whole filter region in the pixels of the layer.
   filter_bounds: IntRect,
@@ -193,27 +194,12 @@ pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
 
 /// The output of the primitives on the layer, in sRGB, and the part of the layer it covers.
 fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, IntRect)> {
-  // The filter region comes straight from the filter, so it can be larger than the layer.
-  let layer = IntRect::from_size(0, 0, source.width(), source.height());
+  let region = IntRect::from_size(0, 0, source.width(), source.height());
   let filter_bounds = filter
     .region
     .transformed(transform)
     .and_then(pixel_bounds)?;
-  let region = filter_bounds.intersection(&layer)?;
-  // Every input of a primitive is as large as the region.
-  let source = if region == layer {
-    source
-  } else {
-    source.clone_rect(IntRect::checked_from_size(
-      region.left,
-      region.top,
-      region.width(),
-      region.height(),
-    )?)?
-  };
-  let mut graphic = Image::new(source, ColorSpace::Srgb);
-
-  graphic.region = region;
+  let graphic = Image::new(source, ColorSpace::Srgb);
 
   let alpha = filter
     .primitives
@@ -261,45 +247,18 @@ pub(crate) fn apply_to_layer(
   height: u32,
   reference: (i32, i32),
 ) -> Option<()> {
-  // The pixels of the region with its top-left corner at the origin, which the layer sits within
-  // at `dx`, `dy`.
-  let dx = (-filter.region.left).round() as i32 - reference.0;
-  let dy = (-filter.region.top).round() as i32 - reference.1;
-  let window = filter
-    .region
-    .transformed(Affine::translation(-filter.region.left, -filter.region.top))
-    .and_then(pixel_bounds)?
-    .intersection(&IntRect::from_size(dx, dy, width, height))?;
-
-  if !within_raster_pixel_budget(window.width(), window.height()) {
+  if !within_raster_pixel_budget(width, height) {
     return None;
   }
 
-  let mut sub = Pixmap::new(window.size())?;
-  let transform = Affine::translation(
-    -filter.region.left - window.left as f32,
-    -filter.region.top - window.top as f32,
-  );
+  let mut pixmap = Pixmap::from_vec(layer.to_vec(), Size::new(width, height))?;
 
-  draw(
-    &mut sub,
-    PixmapRef::from_bytes(layer, Size::new(width, height))?,
-    dx - window.left,
-    dy - window.top,
-    Layer::OVER,
+  apply(
+    filter,
+    Affine::translation(reference.0 as f32, reference.1 as f32),
+    &mut pixmap,
   );
-  apply(filter, transform, &mut sub);
-
-  let mut out = Pixmap::new(Size::new(width, height))?;
-
-  draw(
-    &mut out,
-    sub.as_ref(),
-    window.left - dx,
-    window.top - dy,
-    Layer::OVER,
-  );
-  layer.copy_from_slice(out.data());
+  layer.copy_from_slice(pixmap.data());
 
   Some(())
 }
@@ -320,43 +279,33 @@ impl Run<'_> {
       .sum()
   }
 
-  /// Runs one primitive, cutting its result to its subregion.
+  /// Runs one primitive over its subregion, cutting its result to the subregion within the filter
+  /// region, Blink's `FilterEffect::GetCropRect`. A crop that covers nothing leaves a
+  /// transparent result.
   fn primitive(&mut self, primitive: &Primitive) -> Option<Image> {
-    let mut subregion = primitive
+    let subregion = primitive
       .subregion
       .transformed(self.transform)
       .and_then(pixel_bounds)?;
+    let mut image = match subregion.intersection(&self.filter_bounds) {
+      Some(crop) => {
+        let image = self.apply_kind(primitive, subregion)?;
 
-    // `feOffset` inherits its region from the input.
-    if let Kind::Offset {
-      input: Input::Reference(name),
-      ..
-    } = &primitive.kind
-      && let Some(result) = self
-        .results
-        .iter()
-        .rev()
-        .find(|result| result.name == *name)
-    {
-      subregion = result.image.region;
-    }
+        if self.region == crop {
+          image
+        } else {
+          let color_space = image.color_space;
+          let mut pixmap = image.take();
 
-    let mut image = self.apply_kind(primitive, subregion)?;
-
-    if self.region != subregion {
-      let color_space = image.color_space;
-      let mut pixmap = image.take();
-
-      // feOffset is not clipped.
-      if !matches!(primitive.kind, Kind::Offset { .. }) {
-        clear_outside(
-          &mut pixmap,
-          subregion.translated(-self.region.left, -self.region.top),
-        );
+          clear_outside(
+            &mut pixmap,
+            crop.translated(-self.region.left, -self.region.top),
+          );
+          Image::new(pixmap, color_space)
+        }
       }
-
-      image = Image::new(pixmap, color_space);
-    }
+      None => Image::new(self.blank()?, primitive.color_space),
+    };
 
     image.region = subregion;
 
@@ -690,9 +639,8 @@ impl Run<'_> {
 
   /// Blink's `FETile` in `fe_tile.cc`, as Skia's `SkImageFilters::Tile` crops the input to its
   /// subregion and repeats it from the subregion's origin, transparent where it reads past the
-  /// filter region. Approximate: the input holds only the part of the filter region the layer
-  /// covers, so a read inside the filter region but past the layer takes the nearest pixel the
-  /// input holds.
+  /// filter region. The layer holds the tile, which `SvgFilter::source_bounds` reads whole, so
+  /// only a layer the max texture size cuts reads past it, and takes the nearest pixel there.
   fn tile(&self, input: Image) -> Option<Image> {
     let local = |rect: IntRect| Rect {
       left: i64::from(rect.left) - i64::from(self.region.left),
