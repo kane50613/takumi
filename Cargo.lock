@@ -2001,6 +2001,7 @@ dependencies = [
 name = "takumi-svg"
 version = "0.4.2"
 dependencies = [
+ "itoa",
  "quick-xml",
  "rustc-hash",
  "takumi-core",

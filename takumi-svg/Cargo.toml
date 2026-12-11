@@ -9,6 +9,7 @@ readme = "README.md"
 rust-version = "1.91"
 
 [dependencies]
+itoa.workspace = true
 rustc-hash.workspace = true
 typed-builder.workspace = true
 xxhash-rust.workspace = true
