@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use skrifa::color::ColorPalette;
 use takumi_core::{
-  geometry::{CoverageMask, PathCommand, Point, Rect, Size},
+  geometry::{CoverageMask, PathCommand, Point, Rect},
   paint::SpreadMethod,
   path::{Path, Stroke},
 };
@@ -381,10 +381,7 @@ pub(crate) fn draw_bitmap_glyph(
 
   canvas.overlay_sampled_pixmap(
     pixels,
-    Size {
-      width: source.width(),
-      height: source.height(),
-    },
+    source.size(),
     Default::default(),
     transform,
     SamplingOptions {
@@ -462,6 +459,7 @@ pub(crate) fn bitmap_coverage(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use takumi_core::geometry::Size;
 
   fn layer(rects: &[(f32, f32)]) -> ResolvedColorLayer {
     let paths: Vec<PathCommand> = rects

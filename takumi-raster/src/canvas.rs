@@ -166,10 +166,7 @@ pub(crate) struct DrawTarget<'a, 'p> {
 
 impl<'a> DrawTarget<'a, '_> {
   pub(crate) fn size(&self) -> Size<u32> {
-    Size {
-      width: self.pixmap.width(),
-      height: self.pixmap.height(),
-    }
+    self.pixmap.size()
   }
 
   /// Blit-level coordinates are already localized, so the cull rect is the
@@ -497,10 +494,7 @@ impl Canvas {
   }
 
   pub(crate) fn size(&self) -> Size<u32> {
-    Size {
-      width: self.image.width(),
-      height: self.image.height(),
-    }
+    self.image.size()
   }
 
   pub(crate) fn viewport(&self) -> CanvasViewport {

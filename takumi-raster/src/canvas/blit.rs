@@ -79,11 +79,7 @@ impl OverlayBounds {
 
   /// [`Self::new`] for an `offset` already in whole pixels, which `f32` cannot hold past 2^24.
   #[inline(always)]
-  pub(crate) fn at_whole_pixel(
-    canvas: Size<u32>,
-    offset: Point<i32>,
-    size: Size<u32>,
-  ) -> Option<Self> {
+  pub(crate) fn at_whole_pixel(canvas: Size<u32>, offset: Point<i32>, size: Size<u32>) -> Option<Self> {
     if size.width == 0 || size.height == 0 {
       return None;
     }
@@ -506,11 +502,7 @@ fn blit_translucent_translation(
   opacity: f32,
 ) {
   let canvas_width = pixmap.width() as usize;
-  let Some(bounds) = OverlayBounds::at_whole_pixel(
-    Size::new(pixmap.width(), pixmap.height()),
-    offset,
-    Size::new(source.width(), source.height()),
-  ) else {
+  let Some(bounds) = OverlayBounds::at_whole_pixel(pixmap.size(), offset, source.size()) else {
     return;
   };
   let pixels = pixmap.pixels_mut();
