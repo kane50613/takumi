@@ -5,7 +5,12 @@ packages:
 
 # A native-only deployment can leave out `@takumi-rs/wasm`
 
-`takumi-js` loads its WebAssembly glue only when it renders with WebAssembly: when you pass a `module`, or inside a WebContainer. Before, loading `takumi-js` on Node.js or Bun always imported `@takumi-rs/wasm`. A deployment that left the package out of its trace, such as a Next.js standalone build in Docker, failed on its first render with `Cannot find package '@takumi-rs/wasm'`.
+A deployment on Node.js or Bun that renders on the native backend now works without `@takumi-rs/wasm` in its trace, such as a Next.js standalone build in Docker. Before, loading `takumi-js` always imported the package, and the first render failed with `Cannot find package '@takumi-rs/wasm'`.
+
+`takumi-js` now loads its WebAssembly glue only when it renders with WebAssembly:
+
+- when you pass a `module`
+- inside a WebContainer
 
 ```ts title="next.config.ts"
 const config: NextConfig = {
