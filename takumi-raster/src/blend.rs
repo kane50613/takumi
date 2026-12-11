@@ -35,7 +35,7 @@ fn blend_plus_lighter(bottom: &mut [u8; 4], top: [u8; 4]) {
 }
 
 /// Blends straight-alpha pixels in `normal`, `plus-lighter`, or `plus-darker`.
-pub(crate) fn blend_pixel(bottom: &mut [u8; 4], top: [u8; 4], mode: BlendMode) {
+fn blend_pixel(bottom: &mut [u8; 4], top: [u8; 4], mode: BlendMode) {
   if top[3] == 0 {
     return;
   }

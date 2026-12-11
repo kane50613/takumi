@@ -370,7 +370,7 @@ impl FilterImage {
 
   /// The image over the part of `bounds` it can keep, its own pixels where they overlap and
   /// transparent elsewhere, or none where `bounds` covers nothing.
-  pub(crate) fn reframed(&self, bounds: SceneBounds) -> Option<Self> {
+  fn reframed(&self, bounds: SceneBounds) -> Option<Self> {
     let target = CanvasViewport::covering(bounds)?.clamp_bounds(bounds)?;
     // Bounds past the pixmap budget keep to the max texture size from their corner, as cc clamps a
     // render surface.

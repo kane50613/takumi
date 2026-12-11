@@ -126,7 +126,7 @@ impl TileLayer {
 pub(crate) type TileLayers = Vec<TileLayer>;
 
 /// The whole pixel `value` lies on, within the float error of the sums that place a tile.
-pub(crate) fn whole_pixel(value: f32) -> Option<f32> {
+fn whole_pixel(value: f32) -> Option<f32> {
   let rounded = value.round();
 
   ((value - rounded).abs() < 1e-3).then_some(rounded)
@@ -497,7 +497,7 @@ impl BackgroundTile {
 
 /// Builds one tile of a background layer over `tile_w` by `tile_h` pixels, of an image rendered at
 /// `image_size`, with its top-left pixel on device pixel `origin`.
-pub(crate) fn render_tile(
+fn render_tile(
   image: &BackgroundImage,
   #[cfg_attr(not(feature = "svg"), allow(unused_variables))] image_size: Size<f32>,
   tile_w: u32,
@@ -562,7 +562,7 @@ pub(crate) fn render_tile(
 }
 
 /// Renders each layer's tile and places its copies over `paint`, a rectangle in border-box space.
-pub(crate) fn tile_layers(
+fn tile_layers(
   layers: &[BackgroundLayer<'_>],
   paint: Rect<f32>,
   visible: Rect<f32>,

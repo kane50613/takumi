@@ -5,7 +5,7 @@ use std::ops::Deref;
 use super::Point;
 
 /// `valid_unit_divide`: `numer / denom` where it lies strictly inside 0 to 1.
-pub fn valid_unit_divide(mut numer: f32, mut denom: f32) -> Option<f32> {
+fn valid_unit_divide(mut numer: f32, mut denom: f32) -> Option<f32> {
   if numer < 0.0 {
     numer = -numer;
     denom = -denom;
@@ -114,7 +114,7 @@ pub fn find_cubic_extrema(a: f32, b: f32, c: f32, d: f32) -> CurveRoots<2> {
 }
 
 /// `SkEvalQuadAt`: the point at `t` on `quad`, from its polynomial coefficients.
-pub fn eval_quad_at(quad: &[Point<f32>; 3], t: f32) -> Point<f32> {
+pub(crate) fn eval_quad_at(quad: &[Point<f32>; 3], t: f32) -> Point<f32> {
   let axis = |p0: f32, p1: f32, p2: f32| {
     let a = p2 - (p1 + p1) + p0;
     let b = (p1 - p0) + (p1 - p0);
@@ -129,7 +129,7 @@ pub fn eval_quad_at(quad: &[Point<f32>; 3], t: f32) -> Point<f32> {
 }
 
 /// `SkEvalCubicPosAt`: the point at `t` on `cubic`, from its polynomial coefficients.
-pub fn eval_cubic_pos_at(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
+pub(crate) fn eval_cubic_pos_at(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
   let axis = |p0: f32, p1: f32, p2: f32, p3: f32| {
     let a = p3 + 3.0 * (p1 - p2) - p0;
     let b = 3.0 * (p2 - (p1 + p1) + p0);
@@ -145,7 +145,7 @@ pub fn eval_cubic_pos_at(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
 }
 
 /// `SkEvalQuadTangentAt`.
-pub fn eval_quad_tangent(quad: &[Point<f32>; 3], t: f32) -> Point<f32> {
+pub(crate) fn eval_quad_tangent(quad: &[Point<f32>; 3], t: f32) -> Point<f32> {
   if (t == 0.0 && quad[0] == quad[1]) || (t == 1.0 && quad[1] == quad[2]) {
     return quad[2] - quad[0];
   }
@@ -158,7 +158,7 @@ pub fn eval_quad_tangent(quad: &[Point<f32>; 3], t: f32) -> Point<f32> {
 }
 
 /// `eval_cubic_derivative`.
-pub fn eval_cubic_derivative(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
+pub(crate) fn eval_cubic_derivative(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
   let axis = |p0: f32, p1: f32, p2: f32, p3: f32| {
     let a = p3 + 3.0 * (p1 - p2) - p0;
     let inner = p2 - (p1 + p1) + p0;
@@ -175,7 +175,7 @@ pub fn eval_cubic_derivative(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
 }
 
 /// `SkEvalCubicAt`'s tangent.
-pub fn eval_cubic_tangent(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
+pub(crate) fn eval_cubic_tangent(cubic: &[Point<f32>; 4], t: f32) -> Point<f32> {
   if (t == 0.0 && cubic[0] == cubic[1]) || (t == 1.0 && cubic[2] == cubic[3]) {
     let tangent = if t == 0.0 {
       cubic[2] - cubic[0]

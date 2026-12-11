@@ -519,7 +519,7 @@ impl PositionedInlineRun {
   }
 
   /// The spans around the run, innermost first.
-  pub(crate) fn span_chain<'s, 'c>(
+  fn span_chain<'s, 'c>(
     &self,
     spans: &'s [ProcessedInlineSpan<'c>],
   ) -> Option<&'s DecorationLink<'c>> {

@@ -641,7 +641,7 @@ impl Canvas {
 }
 
 /// Undoes premultiplication in place, skipping runs whose alpha is uniform.
-pub(crate) fn demultiply_rgba_in_place(data: &mut [u8]) {
+fn demultiply_rgba_in_place(data: &mut [u8]) {
   Simd::detect().edit_mixed_alpha_runs(data, |pixels| {
     pixels.iter_mut().for_each(demultiply_pixel);
   });

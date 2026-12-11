@@ -79,7 +79,7 @@ impl OverlayBounds {
 
   /// [`Self::new`] for an `offset` already in whole pixels, which `f32` cannot hold past 2^24.
   #[inline(always)]
-  pub(crate) fn at_whole_pixel(canvas: Size<u32>, offset: Point<i32>, size: Size<u32>) -> Option<Self> {
+  fn at_whole_pixel(canvas: Size<u32>, offset: Point<i32>, size: Size<u32>) -> Option<Self> {
     if size.width == 0 || size.height == 0 {
       return None;
     }

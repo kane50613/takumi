@@ -195,7 +195,7 @@ impl BilinearAxis {
   }
 
   /// Whether the sample point lands on the `floor` texel, which the lerps then return exactly.
-  pub(crate) fn on_texel(self) -> bool {
+  fn on_texel(self) -> bool {
     self.lowp && self.offset == i16::MIN
   }
 
