@@ -329,16 +329,10 @@ export function fontFromUrl(
  * when its text uses them, or with `text`, as one file for each face holding those characters.
  *
  * @example
- * const fonts = await googleFonts(["Inter", "Noto Sans JP"]);
+ * const fonts = await googleFonts({ families: ["Inter", "Noto Sans JP"] });
  * await render(element, { width, height, fonts });
  */
-export async function googleFonts(
-  options: GoogleFontsOptions | GoogleFontFamily[],
-): Promise<FontSubset[]> {
-  if (Array.isArray(options)) {
-    options = { families: options };
-  }
-
+export async function googleFonts(options: GoogleFontsOptions): Promise<FontSubset[]> {
   if (options.families.length === 0) {
     return [];
   }

@@ -91,6 +91,8 @@ export async function getImageResponseOptions(name?: string): Promise<ImageRespo
     width: 1200,
     height: 630,
     format: "webp",
-    fonts: name ? [...fonts, ...(await googleFonts([{ name, weight: [400, 600] }]))] : fonts,
+    fonts: name
+      ? [...fonts, ...(await googleFonts({ families: [{ name, weight: [400, 600] }] }))]
+      : fonts,
   };
 }

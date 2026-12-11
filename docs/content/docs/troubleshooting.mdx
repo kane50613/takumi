@@ -192,7 +192,7 @@ import { googleFonts } from "@takumi-rs/helpers";
 import { render } from "takumi-pdf";
 
 const pdf = await render(document, {
-  fonts: [...fonts, ...(await googleFonts(["Noto Sans Devanagari"]))],
+  fonts: [...fonts, ...(await googleFonts({ families: ["Noto Sans Devanagari"] }))],
 });
 ```
 

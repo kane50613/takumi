@@ -42,8 +42,8 @@ Build an Open Graph image from a node tree and return it from a Nitro route. The
             backgroundImage: "linear-gradient(to bottom right, #fff1f2, #fecdd3)",
           },
           children: [
-            text(title, { fontSize: 72, fontWeight: 700, color: "#111827" }),
-            text(description, { fontSize: 42, fontWeight: 500, color: "#4b5563" }),
+            text({ text: title, style: { fontSize: 72, fontWeight: 700, color: "#111827" } }),
+            text({ text: description, style: { fontSize: 42, fontWeight: 500, color: "#4b5563" } }),
           ],
         }),
         {

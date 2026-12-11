@@ -16,7 +16,7 @@ const renderer = new Renderer();
 await Promise.all(fontBuffers.map((font) => renderer.registerFont(font)));
 
 const node = container({
-  children: [text("Vector")],
+  children: [text({ text: "Vector" })],
   style: {
     justifyContent: "center",
     alignItems: "center",

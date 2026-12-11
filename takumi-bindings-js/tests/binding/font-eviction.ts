@@ -21,7 +21,7 @@ const font = (path: string) => Bun.file(`../assets/fonts/${path}`).arrayBuffer()
 const node = (fontFamily: string) =>
   container({
     style: { width: 320, height: 48, fontFamily, fontSize: 32, backgroundColor: "#fff" },
-    children: [text("Hamburgefonstiv 0O1lI")],
+    children: [text({ text: "Hamburgefonstiv 0O1lI" })],
   });
 
 const options = { width: 320, height: 48 } as const;
@@ -97,8 +97,8 @@ export function testFontEviction(Renderer: BindingRenderer): void {
               flexDirection: "column",
             },
             children: [
-              text("Hamburgefonstiv", { fontFamily: first.name }),
-              text("Hamburgefonstiv", { fontFamily: second.name }),
+              text({ text: "Hamburgefonstiv", style: { fontFamily: first.name } }),
+              text({ text: "Hamburgefonstiv", style: { fontFamily: second.name } }),
             ],
           }),
           { width: 320, height: 96, fonts: [late(first), late(second)] },

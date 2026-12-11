@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import type { ContainerNode, Declarations, ImageNode, Node, NodeMetadata, TextNode } from "./types";
 
-function applyMetadata(node: Node, props: Partial<NodeMetadata>, style = props.style) {
+function applyMetadata(node: Node, props: Partial<NodeMetadata>) {
   if (props.tw) {
     node.tw = props.tw;
   }
@@ -34,8 +34,8 @@ function applyMetadata(node: Node, props: Partial<NodeMetadata>, style = props.s
     node.preset = props.preset;
   }
 
-  if (hasDeclarations(style)) {
-    node.style = style;
+  if (hasDeclarations(props.style)) {
+    node.style = props.style;
   }
 }
 
@@ -69,17 +69,13 @@ export function container(props: Omit<ContainerNode, "type">): ContainerNode {
   return node;
 }
 
-export function text(text: string, style?: Declarations): TextNode;
-export function text(props: Omit<TextNode, "type">): TextNode;
-
-export function text(props: Omit<TextNode, "type"> | string, style?: Declarations): TextNode {
-  const textProps = typeof props === "string" ? { text: props } : props;
+export function text(props: Omit<TextNode, "type">): TextNode {
   const node: TextNode = {
     type: "text",
-    text: textProps.text,
+    text: props.text,
   };
 
-  applyMetadata(node, textProps, style ?? textProps.style);
+  applyMetadata(node, props);
 
   return node;
 }

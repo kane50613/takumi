@@ -24,7 +24,7 @@ const pdf = await render(
     />
     <figcaption>Revenue by quarter</figcaption>
   </figure>,
-  { size: "a4", fonts: await googleFonts(["Inter"]) },
+  { size: "a4", fonts: await googleFonts({ families: ["Inter"] }) },
 );
 ```
 
@@ -41,7 +41,7 @@ import { render } from "takumi-pdf";
 import { googleFonts } from "@takumi-rs/helpers";
 
 const pdf = await render(<img src={svg} alt="營收" style={{ width: 560, height: 360 }} />, {
-  fonts: await googleFonts(["Noto Sans TC"]), // [!code highlight]
+  fonts: await googleFonts({ families: ["Noto Sans TC"] }), // [!code highlight]
 });
 ```
 

@@ -42,7 +42,7 @@ const pdf = await render(
     <span>INV-0042</span>
   </div>,
   // [!code highlight]
-  { size: "a4", margin: 64, fonts: await googleFonts(["Inter"]) },
+  { size: "a4", margin: 64, fonts: await googleFonts({ families: ["Inter"] }) },
 );
 ```
 

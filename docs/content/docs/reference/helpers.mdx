@@ -10,7 +10,7 @@ import { container, text } from "takumi-js/helpers";
 
 const node = container({
   style: { padding: 32, backgroundColor: "white" },
-  children: [text("Hello Takumi", { fontSize: 48 })],
+  children: [text({ text: "Hello Takumi", style: { fontSize: 48 } })],
 });
 ```
 
@@ -34,12 +34,12 @@ Without options, pass the URL string in `fonts` instead.
 
 ## Building nodes
 
-| Helper                               | Returns                       |
-| :----------------------------------- | :---------------------------- |
-| `container(props)`                   | A container node.             |
-| `text(text, style?)` / `text(props)` | A text node.                  |
-| `image(props)`                       | An image node.                |
-| `style(css)`                         | The same style object, typed. |
+| Helper                   | Returns                       |
+| :----------------------- | :---------------------------- |
+| `container(props)`       | A container node.             |
+| `text({ text, style? })` | A text node.                  |
+| `image(props)`           | An image node.                |
+| `style(css)`             | The same style object, typed. |
 
 The `props` argument holds the node's own fields. [Node types](/docs/reference#node-types) lists them. Styles, presets, and stylesheet rules share the `Declarations` type. Custom properties such as `"--accent": "red"` accept strings or numbers, including in React's `style` prop.
 

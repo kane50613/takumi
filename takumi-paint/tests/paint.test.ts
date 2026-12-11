@@ -25,8 +25,8 @@ describe("Painter.paint", () => {
     const local = new Painter();
 
     try {
-      const first = await local.paint(text("dispose"));
-      const second = await local.paint(text("dispose"));
+      const first = await local.paint(text({ text: "dispose" }));
+      const second = await local.paint(text({ text: "dispose" }));
       const snapshot = first.toJSON();
 
       first.free();
@@ -37,7 +37,7 @@ describe("Painter.paint", () => {
       expect(second.toJSON()).toEqual(snapshot);
       second.free();
 
-      const third = await local.paint(text("dispose"));
+      const third = await local.paint(text({ text: "dispose" }));
 
       {
         using disposed = third;
@@ -74,7 +74,7 @@ describe("Painter.paint", () => {
   });
 
   it("points each glyph at where its cluster starts in the run's text", async () => {
-    const tree = await painter.paint(text("café ok", { fontSize: 32 }), {
+    const tree = await painter.paint(text({ text: "café ok", style: { fontSize: 32 } }), {
       width: 400,
       height: 100,
     });
@@ -92,9 +92,9 @@ describe("Painter.paint", () => {
           container({
             id: "clipped",
             style: { width: 100, height: 100, clipPath: "circle(40%)" },
-            children: [text("clipped")],
+            children: [text({ text: "clipped" })],
           }),
-          text("Hello paint", { fontSize: 32 }),
+          text({ text: "Hello paint", style: { fontSize: 32 } }),
         ],
       }),
       { width: 400, height: 200 },
@@ -124,14 +124,20 @@ describe("Painter.paint", () => {
   });
 
   it("outlines each glyph of a run on its own", async () => {
-    const tree = await painter.paint(text("paint", { fontSize: 32 }), { width: 400, height: 100 });
+    const tree = await painter.paint(text({ text: "paint", style: { fontSize: 32 } }), {
+      width: 400,
+      height: 100,
+    });
     const [run] = runs(tree);
     const outlines = run?.outlines() ?? [];
 
     expect(outlines).toHaveLength(5);
     expect(outlines.every((outline) => outline?.startsWith("M"))).toBe(true);
 
-    const spaced = await painter.paint(text("a b", { fontSize: 32 }), { width: 400, height: 100 });
+    const spaced = await painter.paint(text({ text: "a b", style: { fontSize: 32 } }), {
+      width: 400,
+      height: 100,
+    });
 
     expect(runs(spaced)[0]?.outlines()[1]).toBe("");
   });
@@ -148,7 +154,7 @@ describe("Painter.paint", () => {
           border: "4px solid #B3261E",
           borderRadius: 12,
         },
-        children: [text("Hello paint", { fontSize: 32, color: "rgb(0, 0, 255)" })],
+        children: [text({ text: "Hello paint", style: { fontSize: 32, color: "rgb(0, 0, 255)" } })],
       }),
       { width: 600, height: 300 },
     );
@@ -317,7 +323,7 @@ describe("font subsets", () => {
     const cyrillic = subset("cyrillic", [0x400, 0x4ff]);
     const greek = subset("greek", [0x370, 0x3ff]);
 
-    await new Painter().paint(container({ tagName: "div", children: [text("a")] }), {
+    await new Painter().paint(container({ tagName: "div", children: [text({ text: "a" })] }), {
       width: 20,
       height: 20,
       css: ["div::before { content: 'Ж' }"],

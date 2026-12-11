@@ -18,7 +18,7 @@ const images = [
   },
 ];
 
-const fonts = await googleFonts([{ name: "Inter", weight: [400, 500, 600] }]);
+const fonts = await googleFonts({ families: [{ name: "Inter", weight: [400, 500, 600] }] });
 
 const footer = (
   <div tw="flex w-full justify-between px-12 text-[10px] text-[#6b7280]">

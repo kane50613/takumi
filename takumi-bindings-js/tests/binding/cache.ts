@@ -25,7 +25,7 @@ export function testCache(Renderer: BindingRenderer): void {
 function testCacheStats(Renderer: BindingRenderer) {
   const node = container({
     style: { width: 256, height: 64, fontSize: 32, fontFamily: "Mono", backgroundColor: "#fff" },
-    children: [image({ src: "logo", width: 32, height: 32 }), text("cached 0O1lI")],
+    children: [image({ src: "logo", width: 32, height: 32 }), text({ text: "cached 0O1lI" })],
   });
 
   const options = {
@@ -86,7 +86,7 @@ function testFontCache(Renderer: BindingRenderer) {
   const node = (fontFamily: string) =>
     container({
       style: { width: 256, height: 64, fontFamily, fontSize: 32, backgroundColor: "#fff" },
-      children: [text("mono 0O1lI")],
+      children: [text({ text: "mono 0O1lI" })],
     });
 
   const options = { width: 256, height: 64 } as const;

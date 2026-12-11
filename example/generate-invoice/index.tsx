@@ -16,10 +16,12 @@ const images = [
   },
 ];
 
-const fonts = await googleFonts([
-  { name: "Inter", weight: [400, 500, 600] },
-  { name: "Space Mono", weight: [400, 700] },
-]);
+const fonts = await googleFonts({
+  families: [
+    { name: "Inter", weight: [400, 500, 600] },
+    { name: "Space Mono", weight: [400, 700] },
+  ],
+});
 
 const invoicePdf = await render(<InvoiceDocument data={invoice} />, {
   size: "a4",

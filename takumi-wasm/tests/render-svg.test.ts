@@ -16,7 +16,7 @@ afterAll(() => {
 await renderer.registerFont(manropeFont);
 
 const node = container({
-  children: [text("Vector")],
+  children: [text({ text: "Vector" })],
   style: {
     justifyContent: "center",
     alignItems: "center",

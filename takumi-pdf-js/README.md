@@ -41,7 +41,7 @@ const pdf = await render(
   </main>,
   {
     size: "a4",
-    fonts: await googleFonts(["Inter"]),
+    fonts: await googleFonts({ families: ["Inter"] }),
     footer: (
       <div tw="flex w-full justify-center text-[10px] text-gray-500">
         Page <PageNumber /> of <TotalPages />

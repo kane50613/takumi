@@ -35,7 +35,7 @@ const font = (loader: FontLoader): FallbackAsset => ({ type: "font", font: loade
 const line = (content: string, fontFamily?: string): Node =>
   container({
     style: { width: 128, height: 64, fontSize: 24, fontFamily, backgroundColor: "#fff" },
-    children: [text(content)],
+    children: [text({ text: content })],
   });
 
 /** The warning for the font at `url` that failed to load. */
@@ -202,7 +202,7 @@ describe("loadFallbacks", () => {
   test("loads the @font-face files a family it adds reaches", async () => {
     const node = container({
       style: { width: 128, height: 64, fontSize: 24, fontWeight: 700, backgroundColor: "#fff" },
-      children: [text("a中")],
+      children: [text({ text: "a中" })],
     });
     const { warnings } = await prepareWarnings(node, {
       ...options,

@@ -14,7 +14,7 @@ afterAll(() => server.stop());
 const missing = `${server.url}missing.woff2`;
 const node = container({
   style: { width: 256, height: 64, fontSize: 32, fontFamily: "Mono", backgroundColor: "#fff" },
-  children: [text("0O1lI")],
+  children: [text({ text: "0O1lI" })],
 });
 const options = { width: 256, height: 64 } as const;
 const mono = { name: "Mono", data: monoData } as const;

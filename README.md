@@ -135,7 +135,9 @@ const image = await render(
   {
     width: 1200,
     height: 630,
-    fonts: googleFonts([{ name: "Fraunces", weight: "100..900", axes: { opsz: "9..144" } }]),
+    fonts: googleFonts({
+      families: [{ name: "Fraunces", weight: "100..900", axes: { opsz: "9..144" } }],
+    }),
   },
 );
 ```

@@ -150,7 +150,7 @@ import { googleFonts } from "@takumi-rs/helpers";
 
 // [!code highlight]
 const renderer = new PdfRenderer();
-const fonts = await googleFonts(["Inter"]);
+const fonts = await googleFonts({ families: ["Inter"] });
 
 for (const account of accounts) {
   const pdf = await renderer.render(<Statement account={account} />, { fonts });

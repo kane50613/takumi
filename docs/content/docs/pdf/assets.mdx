@@ -18,7 +18,10 @@ import { googleFonts } from "@takumi-rs/helpers";
 
 const pdf = await render(doc, {
   // [!code highlight:2]
-  fonts: [...(await googleFonts(["Inter"])), { name: "Brand Sans", weight: 700, data: fontBytes }],
+  fonts: [
+    ...(await googleFonts({ families: ["Inter"] })),
+    { name: "Brand Sans", weight: 700, data: fontBytes },
+  ],
   fontFamilies: ["Brand Sans", "Inter", "sans-serif"],
 });
 ```

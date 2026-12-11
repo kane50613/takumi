@@ -23,7 +23,9 @@ test("custom properties pass through every declaration entry point", async () =>
     expect(node.style).toEqual(rule.style);
     expect(node.preset).toEqual(declarations);
   }
-  expect(text("hello", { "--accent": "red" }).style).toEqual({ "--accent": "red" });
+  expect(text({ text: "hello", style: { "--accent": "red" } }).style).toEqual({
+    "--accent": "red",
+  });
   expect(fromMarkup('<div style="--accent:red;color:var(--accent)"></div>').node.style).toEqual({
     "--accent": "red",
     color: "var(--accent)",

@@ -40,7 +40,7 @@ const node = container({
         borderRadius: "25%",
       },
     }),
-    text("Data URI"),
+    text({ text: "Data URI" }),
   ],
   style: {
     justifyContent: "center",

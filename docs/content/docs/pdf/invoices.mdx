@@ -32,7 +32,7 @@ const pdf = await render(<InvoiceDocument data={invoice} />, {
   // [!code highlight]
   margin: { top: 48, left: 48, right: 48 },
   footer,
-  fonts: await googleFonts(["Inter"]),
+  fonts: await googleFonts({ families: ["Inter"] }),
 });
 ```
 

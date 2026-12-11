@@ -35,7 +35,7 @@ describe("prepare", () => {
 
   test("reads a tree past what JSON carries once per prepare and its render", async () => {
     let reads = 0;
-    const counted = text("hi");
+    const counted = text({ text: "hi" });
 
     Object.defineProperty(counted, "style", {
       enumerable: true,
@@ -47,7 +47,7 @@ describe("prepare", () => {
     });
 
     const tree = container({
-      children: [text("x".repeat(64 * 1024 + 1), { display: "none" }), counted],
+      children: [text({ text: "x".repeat(64 * 1024 + 1), style: { display: "none" } }), counted],
     });
     const read = async () => renderer.render(await renderer.prepare(tree, { width: 8, height: 8 }));
 

@@ -92,7 +92,7 @@ const image = await render(<div style={{ fontFamily: "Inter" }}>Hello 你好 こ
   width: 1200,
   height: 630,
   // [!code ++]
-  fonts: googleFonts(["Inter", "Noto Sans JP", "Noto Sans TC"]),
+  fonts: googleFonts({ families: ["Inter", "Noto Sans JP", "Noto Sans TC"] }),
 });
 ```
 
@@ -103,22 +103,24 @@ Pass an object instead of a name to set a family's weight, style, or variable ax
 ```tsx twoslash title="Choose font weights and axes"
 import { googleFonts } from "takumi-js/helpers";
 
-await googleFonts([
-  {
-    name: "Inter",
-    weight: [400, 700],
-    style: "italic",
-  },
-  {
-    name: "Noto Sans JP",
-    weight: "600..700", // range loads the variable font
-  },
-  {
-    name: "Fraunces",
-    weight: "100..900",
-    axes: { opsz: "9..144" }, // vary the optical-size axis too
-  },
-]);
+await googleFonts({
+  families: [
+    {
+      name: "Inter",
+      weight: [400, 700],
+      style: "italic",
+    },
+    {
+      name: "Noto Sans JP",
+      weight: "600..700", // range loads the variable font
+    },
+    {
+      name: "Fraunces",
+      weight: "100..900",
+      axes: { opsz: "9..144" }, // vary the optical-size axis too
+    },
+  ],
+});
 ```
 
 | Field     | Accepts                                     | Effect                                                                   |
@@ -403,7 +405,7 @@ import { render } from "takumi-js";
 import { googleFonts } from "takumi-js/helpers";
 
 const image = await render(<div>Hello こんにちは</div>, {
-  fonts: googleFonts(["Inter", "Noto Sans JP"]),
+  fonts: googleFonts({ families: ["Inter", "Noto Sans JP"] }),
   fontFamilies: ["Inter", "Noto Sans JP"], // [!code highlight]
 });
 ```

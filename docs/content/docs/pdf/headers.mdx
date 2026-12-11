@@ -78,7 +78,7 @@ import { googleFonts } from "@takumi-rs/helpers";
 import { measure, render } from "takumi-pdf";
 import { PageNumber, TotalPages } from "takumi-pdf/primitives";
 
-const fonts = await googleFonts(["Inter"]);
+const fonts = await googleFonts({ families: ["Inter"] });
 const footer = (
   <div style={{ fontFamily: "Inter", fontSize: 10, textAlign: "center" }}>
     Page <PageNumber /> of <TotalPages />

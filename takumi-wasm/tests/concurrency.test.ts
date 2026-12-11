@@ -66,7 +66,7 @@ const scene = (index: number, family: string) =>
     },
     children: [
       image({ src: "logo.png", width: 24 + (index % 3) * 8, height: 24 }),
-      text(`#${index} ${family} renders the quick brown fox`),
+      text({ text: `#${index} ${family} renders the quick brown fox` }),
     ],
   });
 

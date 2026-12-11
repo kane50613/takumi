@@ -30,7 +30,7 @@ const node = container({
         borderRadius: "50%",
       },
     }),
-    text("Remote"),
+    text({ text: "Remote" }),
     image({
       src: localImagePath,
       width: 96,
@@ -39,7 +39,7 @@ const node = container({
         borderRadius: "25%",
       },
     }),
-    text("Local"),
+    text({ text: "Local" }),
     image({
       src: dataUri,
       width: 96,
@@ -48,7 +48,7 @@ const node = container({
         borderRadius: "25%",
       },
     }),
-    text("Data URI"),
+    text({ text: "Data URI" }),
   ],
   style: {
     justifyContent: "center",
