@@ -278,7 +278,7 @@ impl InlineLines<'_> {
     &self.background_fragments
   }
 
-  /// Paints one span's background and border on `fragment`, which [`Self::background_fragments`]
+  /// Paints one span's background and border on `fragment`, which `background_fragments`
   /// lists.
   pub fn paint_background(
     &self,
