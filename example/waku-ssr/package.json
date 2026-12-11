@@ -16,10 +16,9 @@
     "waku": "1.0.0-rc.4"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "catalog:",
+    "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vitest": "^5.1.2"
   }
