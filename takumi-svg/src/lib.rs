@@ -22,8 +22,9 @@
 //!
 //! [`render`] turns a node tree into SVG elements such as `<rect>`, `<path>`, `<linearGradient>`,
 //! `<radialGradient>`, `<filter>`, `<clipPath>`, `<mask>`, glyph outline `<path>`s, and
-//! embedded `<image>`s. It does not wrap a rasterized bitmap in a `data:` URL. [`quick_xml`]
-//! builds the document, so every attribute and value is escaped.
+//! embedded `<image>`s. It does not wrap a rasterized bitmap in a `data:` URL. The document is
+//! written straight into one string, and every value the renderer does not generate itself, such
+//! as an image `href`, is XML-escaped.
 //!
 //! In the `takumi` crate, enable the `svg-backend` feature and call `takumi::render_svg`.
 //!
@@ -47,41 +48,68 @@ mod scene_emit;
 mod svg_image;
 mod text;
 
-use std::{borrow::Cow, collections::HashMap, fmt::Write as _, io, mem, rc::Rc, sync::Arc};
+use std::{borrow::Cow, io, mem, rc::Rc, str, sync::Arc};
 
-use quick_xml::{
-  Writer,
-  events::{BytesEnd, BytesStart, BytesText, Event},
-};
 pub use render::{SvgOptions, render};
 use rustc_hash::FxHashMap;
 use takumi_core::{
   context::RenderContext,
   filter::ColorMatrix,
-  geometry::{Rect, Size},
+  geometry::{PathCommand, Rect, Size},
   painter::{BoxFrame, FillShape, StrokeStyle},
-  path_data::{APPROX_CHARS_PER_NUMBER, Num, edges_path_data, path_data, quantize_path},
+  path_data::{Num, NumBuf, edges_path_data, path_data, quantize_path, write_path_data},
   resources::glyph::ResolvedOutlineGlyph,
   shadow::SizedShadow,
   style::{Affine, FillRule, Filter, FilterReference, LineJoin, ToCss},
 };
 
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+const INDENT_SPACES: &str = "                                                                ";
+
 /// Straight-alpha RGBA color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Rgba(pub [u8; 4]);
 
 impl Rgba {
   pub(crate) const TRANSPARENT: Self = Self([0, 0, 0, 0]);
 
-  /// `#rgb` or `#rrggbb` hex; alpha goes in a separate `*-opacity`.
-  fn hex(self) -> String {
+  /// `#rgb` or `#rrggbb` hex written into a stack buffer; alpha goes in a separate `*-opacity`.
+  fn hex_buf(self) -> ([u8; 7], usize) {
     let [r, g, b, _] = self.0;
     let collapsible = |c: u8| c >> 4 == c & 0x0f;
     if collapsible(r) && collapsible(g) && collapsible(b) {
-      format!("#{:x}{:x}{:x}", r & 0x0f, g & 0x0f, b & 0x0f)
+      (
+        [
+          b'#',
+          HEX_DIGITS[(r & 0x0f) as usize],
+          HEX_DIGITS[(g & 0x0f) as usize],
+          HEX_DIGITS[(b & 0x0f) as usize],
+          0,
+          0,
+          0,
+        ],
+        4,
+      )
     } else {
-      format!("#{r:02x}{g:02x}{b:02x}")
+      (
+        [
+          b'#',
+          HEX_DIGITS[(r >> 4) as usize],
+          HEX_DIGITS[(r & 0x0f) as usize],
+          HEX_DIGITS[(g >> 4) as usize],
+          HEX_DIGITS[(g & 0x0f) as usize],
+          HEX_DIGITS[(b >> 4) as usize],
+          HEX_DIGITS[(b & 0x0f) as usize],
+        ],
+        7,
+      )
     }
+  }
+
+  /// `#rgb` or `#rrggbb` hex; alpha goes in a separate `*-opacity`.
+  fn hex(self) -> String {
+    let (buf, len) = self.hex_buf();
+    str::from_utf8(&buf[..len]).unwrap_or("#000").to_owned()
   }
 
   /// Alpha as a 0.0–1.0 opacity value.
@@ -136,16 +164,6 @@ impl Frame {
       bottom: self.y + self.h,
     })
   }
-
-  /// The `x`/`y`/`width`/`height` attributes placing an element on the rectangle.
-  fn attrs(self) -> Vec<(&'static str, Cow<'static, str>)> {
-    vec![
-      ("x", num(self.x).into()),
-      ("y", num(self.y).into()),
-      ("width", num(self.w).into()),
-      ("height", num(self.h).into()),
-    ]
-  }
 }
 
 /// A stroke painted around glyph outlines: `-webkit-text-stroke` or faux bold.
@@ -168,19 +186,23 @@ pub(crate) struct GradientStop {
 /// An SVG document built incrementally: gradients and filters written where defined, glyph and
 /// image definitions deferred to a trailing `<defs>`.
 pub(crate) struct SvgDocument {
-  writer: Writer<Vec<u8>>,
+  out: String,
+  depth: usize,
+  should_line_break: bool,
   next_id: u32,
   /// Interned glyph outlines in glyph space, emitted as `<defs>` by [`Self::finish`].
-  glyph_defs: Vec<String>,
-  glyph_ids: HashMap<String, u32>,
+  glyph_defs: Vec<Rc<str>>,
+  glyph_ids: FxHashMap<Rc<str>, u32>,
   /// Interned ids by outline and the linear part of its placement, so a repeated glyph skips
   /// formatting its path. `None` for an outline that draws nothing.
   glyph_keys: FxHashMap<(u64, [u32; 4]), Option<u32>>,
   /// `data:` URLs by what they encode, `None` for an image that would not encode.
-  image_hrefs: HashMap<ImageKey, Option<Rc<str>>>,
+  image_hrefs: FxHashMap<ImageKey, Option<Rc<str>>>,
   /// Images drawn at their own pixel size, emitted as `<defs>` by [`Self::finish`].
   image_defs: Vec<ImageDef>,
-  image_ids: HashMap<ImageKey, u32>,
+  image_ids: FxHashMap<ImageKey, u32>,
+  /// Interned silhouette filters by flood color.
+  silhouette_filters: FxHashMap<Rgba, String>,
   /// Each open transformed group's transform onto the root, innermost last.
   transforms: Vec<Affine>,
   /// The root viewport in root user space.
@@ -191,28 +213,34 @@ impl SvgDocument {
   /// Creates a document with the given pixel viewport and writes the root
   /// `<svg>` open tag.
   pub(crate) fn new(width: f32, height: f32) -> io::Result<Self> {
-    // Indent so the emitted SVG is one element per line and reviewable in a diff.
-    let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
     let viewport = Frame::new(0.0, 0.0, width, height);
-    let (width, height) = (num(width), num(height));
-    let mut svg = BytesStart::new("svg");
-    svg.push_attribute(("xmlns", "http://www.w3.org/2000/svg"));
-    svg.push_attribute(("width", width.as_str()));
-    svg.push_attribute(("height", height.as_str()));
-    svg.push_attribute(("viewBox", format!("0 0 {width} {height}").as_str()));
-    writer.write_event(Event::Start(svg))?;
-    Ok(Self {
-      writer,
+    let mut doc = Self {
+      out: String::with_capacity(4096),
+      depth: 0,
+      should_line_break: false,
       next_id: 0,
       glyph_defs: Vec::new(),
-      glyph_ids: HashMap::new(),
+      glyph_ids: FxHashMap::default(),
       glyph_keys: FxHashMap::default(),
-      image_hrefs: HashMap::new(),
+      image_hrefs: FxHashMap::default(),
       image_defs: Vec::new(),
-      image_ids: HashMap::new(),
+      image_ids: FxHashMap::default(),
+      silhouette_filters: FxHashMap::default(),
       transforms: Vec::new(),
       viewport,
-    })
+    };
+
+    doc.start_tag("svg");
+    doc.attr_raw("xmlns", "http://www.w3.org/2000/svg");
+    doc.attr_num("width", width);
+    doc.attr_num("height", height);
+    doc.out.push_str(" viewBox=\"0 0 ");
+    doc.push_num(width);
+    doc.out.push(' ');
+    doc.push_num(height);
+    doc.out.push('"');
+    doc.finish_open_tag();
+    Ok(doc)
   }
 
   /// Allocates a document-unique id and its `url(#id)` reference.
@@ -224,45 +252,218 @@ impl SvgDocument {
     (id, reference)
   }
 
-  fn empty(&mut self, name: &str, attrs: &[(&str, Cow<'_, str>)]) -> io::Result<()> {
-    self.writer.write_event(Event::Empty(element(name, attrs)))
+  fn push_indent(&mut self) {
+    self.out.push('\n');
+    let mut spaces = self.depth * 2;
+    while spaces > 0 {
+      let chunk = spaces.min(INDENT_SPACES.len());
+      self.out.push_str(&INDENT_SPACES[..chunk]);
+      spaces -= chunk;
+    }
   }
 
-  fn open(&mut self, name: &str, attrs: &[(&str, Cow<'_, str>)]) -> io::Result<()> {
-    self.writer.write_event(Event::Start(element(name, attrs)))
+  pub(crate) fn start_tag(&mut self, name: &str) {
+    if self.should_line_break {
+      self.push_indent();
+    }
+    self.out.push('<');
+    self.out.push_str(name);
   }
 
-  fn close(&mut self, name: &str) -> io::Result<()> {
-    self.writer.write_event(Event::End(BytesEnd::new(name)))
+  pub(crate) fn finish_open_tag(&mut self) {
+    self.out.push('>');
+    self.depth += 1;
+    self.should_line_break = true;
+  }
+
+  pub(crate) fn finish_empty_tag(&mut self) {
+    self.out.push_str("/>");
+    self.should_line_break = true;
+  }
+
+  pub(crate) fn close_tag(&mut self, name: &str) {
+    self.depth -= 1;
+    if self.should_line_break {
+      self.push_indent();
+    }
+    self.out.push_str("</");
+    self.out.push_str(name);
+    self.out.push('>');
+    self.should_line_break = true;
+  }
+
+  fn push_num(&mut self, value: f32) {
+    let mut buf = NumBuf::new();
+    self.out.push_str(Num(value).format(&mut buf));
+  }
+
+  fn push_u32(&mut self, mut value: u32) {
+    if value == 0 {
+      self.out.push('0');
+      return;
+    }
+    let mut buf = [0_u8; 10];
+    let mut pos = buf.len();
+    while value > 0 {
+      pos -= 1;
+      buf[pos] = b'0' + (value % 10) as u8;
+      value /= 10;
+    }
+    if let Ok(s) = str::from_utf8(&buf[pos..]) {
+      self.out.push_str(s);
+    }
+  }
+
+  pub(crate) fn attr_raw(&mut self, key: &str, value: &str) {
+    self.out.push(' ');
+    self.out.push_str(key);
+    self.out.push_str("=\"");
+    self.out.push_str(value);
+    self.out.push('"');
+  }
+
+  pub(crate) fn attr_path_data(&mut self, key: &str, commands: &[PathCommand], transform: Affine) {
+    self.out.push(' ');
+    self.out.push_str(key);
+    self.out.push_str("=\"");
+    write_path_data(&mut self.out, commands, transform);
+    self.out.push('"');
+  }
+
+  pub(crate) fn attr_escaped(&mut self, key: &str, value: &str) {
+    self.out.push(' ');
+    self.out.push_str(key);
+    self.out.push_str("=\"");
+    push_xml_escaped(&mut self.out, value);
+    self.out.push('"');
+  }
+
+  pub(crate) fn attr_num(&mut self, key: &str, value: f32) {
+    self.out.push(' ');
+    self.out.push_str(key);
+    self.out.push_str("=\"");
+    self.push_num(value);
+    self.out.push('"');
+  }
+
+  pub(crate) fn attr_num_list(&mut self, key: &str, values: &[f32]) {
+    self.out.push(' ');
+    self.out.push_str(key);
+    self.out.push_str("=\"");
+    for (i, &value) in values.iter().enumerate() {
+      if i > 0 {
+        self.out.push(' ');
+      }
+      self.push_num(value);
+    }
+    self.out.push('"');
+  }
+
+  fn attr_hex(&mut self, key: &str, color: Rgba) {
+    let (buf, len) = color.hex_buf();
+    self.out.push(' ');
+    self.out.push_str(key);
+    self.out.push_str("=\"");
+    if let Ok(s) = str::from_utf8(&buf[..len]) {
+      self.out.push_str(s);
+    }
+    self.out.push('"');
+  }
+
+  pub(crate) fn attr_opacity(&mut self, key: &str, opacity: f32) {
+    if opacity < 1.0 {
+      self.attr_num(key, opacity);
+    }
+  }
+
+  pub(crate) fn attr_frame(&mut self, rect: Frame) {
+    self.attr_num("x", rect.x);
+    self.attr_num("y", rect.y);
+    self.attr_num("width", rect.w);
+    self.attr_num("height", rect.h);
+  }
+
+  pub(crate) fn attr_matrix(&mut self, key: &str, transform: Affine) {
+    let [a, b, c, d, e, f] = transform.to_cols_array();
+    self.out.push(' ');
+    self.out.push_str(key);
+    self.out.push_str("=\"matrix(");
+    self.push_num(a);
+    self.out.push(' ');
+    self.push_num(b);
+    self.out.push(' ');
+    self.push_num(c);
+    self.out.push(' ');
+    self.push_num(d);
+    self.out.push(' ');
+    self.push_num(e);
+    self.out.push(' ');
+    self.push_num(f);
+    self.out.push_str(")\"");
+  }
+
+  fn attr_glyph_paint(&mut self, fill: Rgba, stroke: Option<GlyphStroke>) {
+    self.attr_hex("fill", fill);
+    self.attr_opacity("fill-opacity", fill.opacity());
+    if let Some(stroke) = stroke {
+      self.attr_hex("stroke", stroke.color);
+      self.attr_opacity("stroke-opacity", stroke.color.opacity());
+      self.attr_num("stroke-width", stroke.width);
+      if stroke.join != LineJoin::Miter {
+        self.attr_raw("stroke-linejoin", &stroke.join.to_css_string());
+      }
+    }
   }
 
   /// Appends a solid-fill rectangle.
   pub(crate) fn rect(&mut self, rect: Frame, fill: Rgba) -> io::Result<()> {
-    let mut attrs = rect.attrs();
-
-    attrs.push(("fill", fill.hex().into()));
-    push_opacity(&mut attrs, "fill-opacity", fill.opacity());
-    self.empty("rect", &attrs)
+    self.start_tag("rect");
+    self.attr_frame(rect);
+    self.attr_hex("fill", fill);
+    self.attr_opacity("fill-opacity", fill.opacity());
+    self.finish_empty_tag();
+    Ok(())
   }
 
   /// Appends a rectangle filled with a paint reference (e.g. a gradient `url(#id)`).
   pub(crate) fn rect_paint(&mut self, rect: Frame, paint: &str) -> io::Result<()> {
-    let mut attrs = rect.attrs();
-
-    attrs.push(("fill", paint.into()));
-    self.empty("rect", &attrs)
+    self.start_tag("rect");
+    self.attr_frame(rect);
+    self.attr_raw("fill", paint);
+    self.finish_empty_tag();
+    Ok(())
   }
 
   /// Appends a filled path.
   pub(crate) fn fill_path(&mut self, data: &str, fill: Rgba, rule: FillRule) -> io::Result<()> {
-    let mut attrs: Vec<(&str, Cow<'_, str>)> =
-      vec![("d", data.into()), ("fill", fill.hex().into())];
-
-    push_opacity(&mut attrs, "fill-opacity", fill.opacity());
+    self.start_tag("path");
+    self.attr_raw("d", data);
+    self.attr_hex("fill", fill);
+    self.attr_opacity("fill-opacity", fill.opacity());
     if rule == FillRule::EvenOdd {
-      attrs.push(("fill-rule", "evenodd".into()));
+      self.attr_raw("fill-rule", "evenodd");
     }
-    self.empty("path", &attrs)
+    self.finish_empty_tag();
+    Ok(())
+  }
+
+  /// Appends a filled path by streaming `commands` directly into the document buffer.
+  pub(crate) fn fill_path_commands(
+    &mut self,
+    commands: &[PathCommand],
+    transform: Affine,
+    fill: Rgba,
+    rule: FillRule,
+  ) -> io::Result<()> {
+    self.start_tag("path");
+    self.attr_path_data("d", commands, transform);
+    self.attr_hex("fill", fill);
+    self.attr_opacity("fill-opacity", fill.opacity());
+    if rule == FillRule::EvenOdd {
+      self.attr_raw("fill-rule", "evenodd");
+    }
+    self.finish_empty_tag();
+    Ok(())
   }
 
   /// Defines a linear gradient and returns its `url(#id)` reference.
@@ -273,14 +474,12 @@ impl SvgDocument {
     repeating: bool,
     stops: &[GradientStop],
   ) -> io::Result<String> {
-    let geometry = vec![
-      ("x1", num(x1).into()),
-      ("y1", num(y1).into()),
-      ("x2", num(x2).into()),
-      ("y2", num(y2).into()),
-    ];
-
-    self.gradient("linearGradient", "lg", repeating, geometry, stops)
+    self.write_gradient("linearGradient", "lg", repeating, stops, |doc| {
+      doc.attr_num("x1", x1);
+      doc.attr_num("y1", y1);
+      doc.attr_num("x2", x2);
+      doc.attr_num("y2", y2);
+    })
   }
 
   /// Defines a radial gradient, `scale` stretching it through `gradientTransform`.
@@ -292,61 +491,58 @@ impl SvgDocument {
     repeating: bool,
     stops: &[GradientStop],
   ) -> io::Result<String> {
-    let mut geometry = vec![
-      ("cx", num(cx).into()),
-      ("cy", num(cy).into()),
-      ("r", num(r).into()),
-    ];
     let (sx, sy) = scale;
-
-    if (sx - 1.0).abs() > f32::EPSILON || (sy - 1.0).abs() > f32::EPSILON {
-      let [e, f] = [cx - sx * cx, cy - sy * cy].map(Num);
-      let [sx, sy] = [sx, sy].map(Num);
-
-      geometry.push((
-        "gradientTransform",
-        format!("matrix({sx} 0 0 {sy} {e} {f})").into(),
-      ));
-    }
-
-    self.gradient("radialGradient", "rg", repeating, geometry, stops)
+    self.write_gradient("radialGradient", "rg", repeating, stops, |doc| {
+      doc.attr_num("cx", cx);
+      doc.attr_num("cy", cy);
+      doc.attr_num("r", r);
+      if (sx - 1.0).abs() > f32::EPSILON || (sy - 1.0).abs() > f32::EPSILON {
+        doc.attr_matrix(
+          "gradientTransform",
+          Affine {
+            a: sx,
+            b: 0.0,
+            c: 0.0,
+            d: sy,
+            x: cx - sx * cx,
+            y: cy - sy * cy,
+          },
+        );
+      }
+    })
   }
 
   /// Defines a gradient element; `repeating` tiles the stops beyond their range.
-  fn gradient(
+  pub(crate) fn write_gradient(
     &mut self,
     name: &str,
     id_prefix: &str,
     repeating: bool,
-    geometry: Vec<(&str, Cow<'_, str>)>,
     stops: &[GradientStop],
+    geometry: impl FnOnce(&mut Self),
   ) -> io::Result<String> {
     let (id, reference) = self.alloc_id(id_prefix);
-    let mut attrs = vec![
-      ("id", id.into()),
-      ("gradientUnits", "userSpaceOnUse".into()),
-    ];
-
+    self.start_tag(name);
+    self.attr_raw("id", &id);
+    self.attr_raw("gradientUnits", "userSpaceOnUse");
     if repeating {
-      attrs.push(("spreadMethod", "repeat".into()));
+      self.attr_raw("spreadMethod", "repeat");
     }
-    attrs.extend(geometry);
-    self.open(name, &attrs)?;
-    self.write_stops(stops)?;
-    self.close(name)?;
+    geometry(self);
+    self.finish_open_tag();
+    self.write_stops(stops);
+    self.close_tag(name);
     Ok(reference)
   }
 
-  fn write_stops(&mut self, stops: &[GradientStop]) -> io::Result<()> {
+  fn write_stops(&mut self, stops: &[GradientStop]) {
     for stop in stops {
-      let mut attrs: Vec<(&str, Cow<'_, str>)> = vec![
-        ("offset", num(stop.offset).into()),
-        ("stop-color", stop.color.hex().into()),
-      ];
-      push_opacity(&mut attrs, "stop-opacity", stop.color.opacity());
-      self.empty("stop", &attrs)?;
+      self.start_tag("stop");
+      self.attr_num("offset", stop.offset);
+      self.attr_hex("stop-color", stop.color);
+      self.attr_opacity("stop-opacity", stop.color.opacity());
+      self.finish_empty_tag();
     }
-    Ok(())
   }
 
   /// Defines a clip path from SVG path data and returns its `url(#id)`.
@@ -356,34 +552,39 @@ impl SvgDocument {
     rule: FillRule,
     transform: Option<&str>,
   ) -> io::Result<String> {
-    let mut attrs: Vec<(&str, Cow<'_, str>)> = Vec::new();
-
-    if let Some(transform) = transform {
-      attrs.push(("transform", transform.into()));
-    }
-    self.clip_path_with(data, rule, attrs)
+    self.clip_path_with(data, rule, transform, false)
   }
 
   /// Defines a `<clipPath>` from SVG path data whose edges keep only the pixels their centres
   /// cover, and returns its `url(#id)`.
   pub(crate) fn aliased_clip_path(&mut self, data: &str, rule: FillRule) -> io::Result<String> {
-    self.clip_path_with(data, rule, vec![("shape-rendering", "crispEdges".into())])
+    self.clip_path_with(data, rule, None, true)
   }
 
-  fn clip_path_with<'a>(
+  fn clip_path_with(
     &mut self,
-    data: &'a str,
+    data: &str,
     rule: FillRule,
-    mut attrs: Vec<(&'a str, Cow<'a, str>)>,
+    transform: Option<&str>,
+    crisp: bool,
   ) -> io::Result<String> {
     let (id, reference) = self.alloc_id("cp");
-    self.open("clipPath", &[("id", id.into())])?;
-    attrs.push(("d", data.into()));
-    if rule == FillRule::EvenOdd {
-      attrs.push(("clip-rule", "evenodd".into()));
+    self.start_tag("clipPath");
+    self.attr_raw("id", &id);
+    self.finish_open_tag();
+    self.start_tag("path");
+    if crisp {
+      self.attr_raw("shape-rendering", "crispEdges");
     }
-    self.empty("path", &attrs)?;
-    self.close("clipPath")?;
+    if let Some(transform) = transform {
+      self.attr_raw("transform", transform);
+    }
+    self.attr_raw("d", data);
+    if rule == FillRule::EvenOdd {
+      self.attr_raw("clip-rule", "evenodd");
+    }
+    self.finish_empty_tag();
+    self.close_tag("clipPath");
     Ok(reference)
   }
 
@@ -408,17 +609,16 @@ impl SvgDocument {
   /// Defines an elliptical `<clipPath>` and returns its `url(#id)`.
   pub(crate) fn clip_ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32) -> io::Result<String> {
     let (id, reference) = self.alloc_id("cp");
-    self.open("clipPath", &[("id", id.into())])?;
-    self.empty(
-      "ellipse",
-      &[
-        ("cx", num(cx).into()),
-        ("cy", num(cy).into()),
-        ("rx", num(rx).into()),
-        ("ry", num(ry).into()),
-      ],
-    )?;
-    self.close("clipPath")?;
+    self.start_tag("clipPath");
+    self.attr_raw("id", &id);
+    self.finish_open_tag();
+    self.start_tag("ellipse");
+    self.attr_num("cx", cx);
+    self.attr_num("cy", cy);
+    self.attr_num("rx", rx);
+    self.attr_num("ry", ry);
+    self.finish_empty_tag();
+    self.close_tag("clipPath");
     Ok(reference)
   }
 
@@ -438,25 +638,27 @@ impl SvgDocument {
     } else {
       "mask-type:alpha"
     };
-    let mut attrs = vec![
-      ("id", id.into()),
-      ("maskUnits", "userSpaceOnUse".into()),
-      ("style", mask_type.into()),
-    ];
-
-    attrs.extend(self.blur_region(0.0).attrs());
-    self.open("mask", &attrs)?;
+    let region = self.blur_region(0.0);
+    self.start_tag("mask");
+    self.attr_raw("id", &id);
+    self.attr_raw("maskUnits", "userSpaceOnUse");
+    self.attr_raw("style", mask_type);
+    self.attr_frame(region);
+    self.finish_open_tag();
     Ok((GroupToken::default(), reference))
   }
 
   /// Closes the most recently opened mask.
   pub(crate) fn end_mask(&mut self, _token: GroupToken) -> io::Result<()> {
-    self.close("mask")
+    self.close_tag("mask");
+    Ok(())
   }
 
   /// Opens a `<g mask="url(#id)">` and returns its token.
   pub(crate) fn begin_masked_group(&mut self, mask: &str) -> io::Result<GroupToken> {
-    self.open("g", &[("mask", mask.into())])?;
+    self.start_tag("g");
+    self.attr_raw("mask", mask);
+    self.finish_open_tag();
     Ok(GroupToken::default())
   }
 
@@ -464,16 +666,18 @@ impl SvgDocument {
   /// `url(#id)`.
   pub(crate) fn begin_pattern(&mut self, tile: Frame) -> io::Result<(GroupToken, String)> {
     let (id, reference) = self.alloc_id("pat");
-    let mut attrs = vec![("id", id.into()), ("patternUnits", "userSpaceOnUse".into())];
-
-    attrs.extend(tile.attrs());
-    self.open("pattern", &attrs)?;
+    self.start_tag("pattern");
+    self.attr_raw("id", &id);
+    self.attr_raw("patternUnits", "userSpaceOnUse");
+    self.attr_frame(tile);
+    self.finish_open_tag();
     Ok((GroupToken::default(), reference))
   }
 
   /// Closes the most recently opened pattern.
   pub(crate) fn end_pattern(&mut self, _token: GroupToken) -> io::Result<()> {
-    self.close("pattern")
+    self.close_tag("pattern");
+    Ok(())
   }
 
   /// Appends a raster image referenced by a `data:` URL href.
@@ -483,13 +687,14 @@ impl SvgDocument {
     href: &str,
     preserve_aspect_ratio: Option<&str>,
   ) -> io::Result<()> {
-    let mut attrs = rect.attrs();
-
-    attrs.push(("href", href.into()));
+    self.start_tag("image");
+    self.attr_frame(rect);
+    self.attr_escaped("href", href);
     if let Some(par) = preserve_aspect_ratio {
-      attrs.push(("preserveAspectRatio", par.into()));
+      self.attr_escaped("preserveAspectRatio", par);
     }
-    self.empty("image", &attrs)
+    self.finish_empty_tag();
+    Ok(())
   }
 
   /// The `data:` URL of the image `key` names, which `encode` makes the first time it is asked.
@@ -540,12 +745,15 @@ impl SvgDocument {
       x: rect.x,
       y: rect.y,
     };
-    let mut attrs: Vec<(&str, Cow<'_, str>)> = vec![("href", format!("#i{id}").into())];
-
+    self.start_tag("use");
+    self.out.push_str(" href=\"#i");
+    self.push_u32(id);
+    self.out.push('"');
     if !transform.is_identity() {
-      attrs.push(("transform", matrix_attr(transform).into()));
+      self.attr_matrix("transform", transform);
     }
-    self.empty("use", &attrs)
+    self.finish_empty_tag();
+    Ok(())
   }
 
   /// Opens a `<g>` with a transform and optional opacity, clip, and filter.
@@ -556,20 +764,20 @@ impl SvgDocument {
     clip: Option<&str>,
     filter: Option<&str>,
   ) -> io::Result<GroupToken> {
-    let mut attrs: Vec<(&str, Cow<'_, str>)> = Vec::with_capacity(4);
+    self.start_tag("g");
     if !transform.is_identity() {
-      attrs.push(("transform", matrix_attr(transform).into()));
+      self.attr_matrix("transform", transform);
     }
     if opacity < 1.0 {
-      attrs.push(("opacity", num(opacity).into()));
+      self.attr_num("opacity", opacity);
     }
     if let Some(clip) = clip {
-      attrs.push(("clip-path", clip.into()));
+      self.attr_raw("clip-path", clip);
     }
     if let Some(filter) = filter {
-      attrs.push(("filter", filter.into()));
+      self.attr_raw("filter", filter);
     }
-    self.open("g", &attrs)?;
+    self.finish_open_tag();
 
     if transform.is_identity() {
       return Ok(GroupToken::default());
@@ -583,7 +791,8 @@ impl SvgDocument {
     if token.transformed {
       self.transforms.pop();
     }
-    self.close("g")
+    self.close_tag("g");
+    Ok(())
   }
 
   /// Maps what is drawn now onto the root.
@@ -594,16 +803,19 @@ impl SvgDocument {
   /// Opens a `<g>` carrying a `mix-blend-mode` so the wrapped subtree composites
   /// against its backdrop. Returns a token for [`SvgDocument::end_group`].
   pub(crate) fn begin_blend_group(&mut self, mix_blend_mode: &str) -> io::Result<GroupToken> {
-    self.open(
-      "g",
-      &[("style", format!("mix-blend-mode:{mix_blend_mode}").into())],
-    )?;
+    self.start_tag("g");
+    self.out.push_str(" style=\"mix-blend-mode:");
+    self.out.push_str(mix_blend_mode);
+    self.out.push('"');
+    self.finish_open_tag();
     Ok(GroupToken::default())
   }
 
   /// Opens an isolated group for [`SvgDocument::end_group`] to close.
   pub(crate) fn begin_isolate_group(&mut self) -> io::Result<GroupToken> {
-    self.open("g", &[("style", "isolation:isolate".into())])?;
+    self.start_tag("g");
+    self.attr_raw("style", "isolation:isolate");
+    self.finish_open_tag();
     Ok(GroupToken::default())
   }
 
@@ -614,10 +826,11 @@ impl SvgDocument {
     fill: Rgba,
     stroke: Option<GlyphStroke>,
   ) -> io::Result<()> {
-    let mut attrs: Vec<(&str, Cow<'_, str>)> = vec![("d", data.into())];
-
-    attrs.extend(glyph_paint_attrs(fill, stroke));
-    self.empty("path", &attrs)
+    self.start_tag("path");
+    self.attr_raw("d", data);
+    self.attr_glyph_paint(fill, stroke);
+    self.finish_empty_tag();
+    Ok(())
   }
 
   /// The interned id of `outline` placed by `placed`'s linear part, or `None` when it draws nothing.
@@ -650,14 +863,23 @@ impl SvgDocument {
   }
 
   fn glyph_ref(&mut self, data: String) -> u32 {
-    if let Some(&id) = self.glyph_ids.get(&data) {
+    if let Some(&id) = self.glyph_ids.get(data.as_str()) {
       return id;
     }
     let id = self.glyph_defs.len() as u32;
+    let shared: Rc<str> = Rc::from(data);
 
-    self.glyph_ids.insert(data.clone(), id);
-    self.glyph_defs.push(data);
+    self.glyph_ids.insert(Rc::clone(&shared), id);
+    self.glyph_defs.push(shared);
     id
+  }
+
+  fn push_glyph_use_attrs(&mut self, id: u32, x: f32, y: f32) {
+    self.out.push_str(" href=\"#g");
+    self.push_u32(id);
+    self.out.push('"');
+    self.attr_num("x", quantize_path(x));
+    self.attr_num("y", quantize_path(y));
   }
 
   /// Emits and clears a run of interned glyphs as `<use>` references. Fill and
@@ -672,19 +894,21 @@ impl SvgDocument {
       return Ok(());
     }
 
-    let paint = glyph_paint_attrs(fill, stroke);
-
     if let &[(id, x, y)] = uses.as_slice() {
-      let mut attrs = glyph_use_attrs(id, x, y);
-
-      attrs.extend(paint);
-      self.empty("use", &attrs)?;
+      self.start_tag("use");
+      self.push_glyph_use_attrs(id, x, y);
+      self.attr_glyph_paint(fill, stroke);
+      self.finish_empty_tag();
     } else {
-      self.open("g", &paint)?;
+      self.start_tag("g");
+      self.attr_glyph_paint(fill, stroke);
+      self.finish_open_tag();
       for &(id, x, y) in uses.iter() {
-        self.empty("use", &glyph_use_attrs(id, x, y))?;
+        self.start_tag("use");
+        self.push_glyph_use_attrs(id, x, y);
+        self.finish_empty_tag();
       }
-      self.close("g")?;
+      self.close_tag("g");
     }
 
     uses.clear();
@@ -712,36 +936,41 @@ impl SvgDocument {
   /// Defines a filter that fills what it draws with `color`, keeping only the alpha, and returns
   /// its `url(#id)`.
   pub(crate) fn silhouette_filter(&mut self, color: Rgba) -> io::Result<String> {
+    if let Some(reference) = self.silhouette_filters.get(&color) {
+      return Ok(reference.clone());
+    }
+
     let (id, reference) = self.alloc_id("si");
 
-    self.open("filter", &[("id", id.into())])?;
-    self.empty(
-      "feFlood",
-      &[
-        ("flood-color", color.hex().into()),
-        ("flood-opacity", num(color.opacity()).into()),
-      ],
-    )?;
-    self.empty(
-      "feComposite",
-      &[("in2", "SourceAlpha".into()), ("operator", "in".into())],
-    )?;
-    self.close("filter")?;
+    self.start_tag("filter");
+    self.attr_raw("id", &id);
+    self.finish_open_tag();
+    self.start_tag("feFlood");
+    self.attr_hex("flood-color", color);
+    self.attr_num("flood-opacity", color.opacity());
+    self.finish_empty_tag();
+    self.start_tag("feComposite");
+    self.attr_raw("in2", "SourceAlpha");
+    self.attr_raw("operator", "in");
+    self.finish_empty_tag();
+    self.close_tag("filter");
+    self.silhouette_filters.insert(color, reference.clone());
     Ok(reference)
   }
 
   /// Defines a gaussian-blur filter for a shadow and returns its `url(#id)`.
   pub(crate) fn blur_filter(&mut self, std_deviation: f32) -> io::Result<String> {
     let (id, reference) = self.alloc_id("bl");
-    let mut attrs = vec![("id", id.into()), ("filterUnits", "userSpaceOnUse".into())];
-
-    attrs.extend(self.blur_region(std_deviation).attrs());
-    self.open("filter", &attrs)?;
-    self.empty(
-      "feGaussianBlur",
-      &[("stdDeviation", num(std_deviation).into())],
-    )?;
-    self.close("filter")?;
+    let region = self.blur_region(std_deviation);
+    self.start_tag("filter");
+    self.attr_raw("id", &id);
+    self.attr_raw("filterUnits", "userSpaceOnUse");
+    self.attr_frame(region);
+    self.finish_open_tag();
+    self.start_tag("feGaussianBlur");
+    self.attr_num("stdDeviation", std_deviation);
+    self.finish_empty_tag();
+    self.close_tag("filter");
     Ok(reference)
   }
 
@@ -832,14 +1061,17 @@ impl SvgDocument {
     let (id, filter_reference) = self.alloc_id("fr");
     // The parser strips any author id and injects the canonical one, so this
     // textual rewrite always hits.
-    let markup = reference.markup.replacen(
-      &format!(r#"id="{}""#, FilterReference::ID),
-      &format!(r#"id="{id}""#),
-      1,
-    );
-    self
-      .writer
-      .write_event(Event::Text(BytesText::from_escaped(markup)))?;
+    let needle = format!(r#"id="{}""#, FilterReference::ID);
+    if let Some(pos) = reference.markup.find(&needle) {
+      self.out.push_str(&reference.markup[..pos]);
+      self.out.push_str("id=\"");
+      self.out.push_str(&id);
+      self.out.push('"');
+      self.out.push_str(&reference.markup[pos + needle.len()..]);
+    } else {
+      self.out.push_str(&reference.markup);
+    }
+    self.should_line_break = false;
     Ok(filter_reference)
   }
 
@@ -852,33 +1084,32 @@ impl SvgDocument {
     restore_opaque_alpha: bool,
   ) -> io::Result<String> {
     let (id, reference) = self.alloc_id("ft");
-    self.open(
-      "filter",
-      &[
-        ("id", id.into()),
-        ("x", "-50%".into()),
-        ("y", "-50%".into()),
-        ("width", "200%".into()),
-        ("height", "200%".into()),
-        ("color-interpolation-filters", "sRGB".into()),
-      ],
-    )?;
+    self.start_tag("filter");
+    self.attr_raw("id", &id);
+    self.attr_raw("x", "-50%");
+    self.attr_raw("y", "-50%");
+    self.attr_raw("width", "200%");
+    self.attr_raw("height", "200%");
+    self.attr_raw("color-interpolation-filters", "sRGB");
+    self.finish_open_tag();
 
     let mut prev: Cow<'_, str> = "SourceGraphic".into();
     for (index, filter) in filters.iter().copied().enumerate() {
       let result = format!("f{index}");
-      self.filter_primitive(filter, &prev, &result, context, size)?;
+      self.filter_primitive(filter, &prev, &result, context, size);
       prev = result.into();
     }
     if restore_opaque_alpha {
-      self.open("feComponentTransfer", &[("in", prev)])?;
-      self.empty(
-        "feFuncA",
-        &[("type", "discrete".into()), ("tableValues", "1".into())],
-      )?;
-      self.close("feComponentTransfer")?;
+      self.start_tag("feComponentTransfer");
+      self.attr_raw("in", &prev);
+      self.finish_open_tag();
+      self.start_tag("feFuncA");
+      self.attr_raw("type", "discrete");
+      self.attr_raw("tableValues", "1");
+      self.finish_empty_tag();
+      self.close_tag("feComponentTransfer");
     }
-    self.close("filter")?;
+    self.close_tag("filter");
     Ok(reference)
   }
 
@@ -889,121 +1120,107 @@ impl SvgDocument {
     result: &str,
     context: &RenderContext,
     size: Size<f32>,
-  ) -> io::Result<()> {
+  ) {
     let sizing = &context.sizing;
 
     match filter {
-      Filter::Blur(length) => self.empty(
-        "feGaussianBlur",
-        &[
-          ("in", input.into()),
-          ("stdDeviation", num(length.to_px(sizing, 1.0)).into()),
-          ("result", result.into()),
-        ],
-      ),
-      Filter::Brightness(v) => self.component_transfer_rgb(
-        input,
-        result,
-        &[("type", "linear".into()), ("slope", num(v.0).into())],
-      ),
-      Filter::Contrast(v) => self.component_transfer_rgb(
-        input,
-        result,
-        &[
-          ("type", "linear".into()),
-          ("slope", num(v.0).into()),
-          ("intercept", num(0.5 * (1.0 - v.0)).into()),
-        ],
-      ),
-      Filter::Saturate(v) => self.empty(
-        "feColorMatrix",
-        &[
-          ("in", input.into()),
-          ("type", "saturate".into()),
-          ("values", num(v.0).into()),
-          ("result", result.into()),
-        ],
-      ),
-      Filter::HueRotate(angle) => self.empty(
-        "feColorMatrix",
-        &[
-          ("in", input.into()),
-          ("type", "hueRotate".into()),
-          ("values", num(**angle).into()),
-          ("result", result.into()),
-        ],
-      ),
+      Filter::Blur(length) => {
+        self.start_tag("feGaussianBlur");
+        self.attr_raw("in", input);
+        self.attr_num("stdDeviation", length.to_px(sizing, 1.0));
+        self.attr_raw("result", result);
+        self.finish_empty_tag();
+      }
+      Filter::Brightness(v) => self.component_transfer_rgb(input, result, |doc| {
+        doc.attr_raw("type", "linear");
+        doc.attr_num("slope", v.0);
+      }),
+      Filter::Contrast(v) => self.component_transfer_rgb(input, result, |doc| {
+        doc.attr_raw("type", "linear");
+        doc.attr_num("slope", v.0);
+        doc.attr_num("intercept", 0.5 * (1.0 - v.0));
+      }),
+      Filter::Saturate(v) => {
+        self.start_tag("feColorMatrix");
+        self.attr_raw("in", input);
+        self.attr_raw("type", "saturate");
+        self.attr_num("values", v.0);
+        self.attr_raw("result", result);
+        self.finish_empty_tag();
+      }
+      Filter::HueRotate(angle) => {
+        self.start_tag("feColorMatrix");
+        self.attr_raw("in", input);
+        self.attr_raw("type", "hueRotate");
+        self.attr_num("values", **angle);
+        self.attr_raw("result", result);
+        self.finish_empty_tag();
+      }
       Filter::Invert(amount) => {
         let a = amount.0.clamp(0.0, 1.0);
-        let [low, high] = [a, 1.0 - a].map(Num);
-
-        self.component_transfer_rgb(
-          input,
-          result,
-          &[
-            ("type", "table".into()),
-            ("tableValues", format!("{low} {high}").into()),
-          ],
-        )
+        let table = [a, 1.0 - a];
+        self.component_transfer_rgb(input, result, |doc| {
+          doc.attr_raw("type", "table");
+          doc.attr_num_list("tableValues", &table);
+        });
       }
-      Filter::Grayscale(_) | Filter::Sepia(_) => ColorMatrix::from_filter(filter)
-        .map_or(Ok(()), |matrix| {
-          self.color_matrix(input, result, &matrix.fe_color_matrix_values())
-        }),
+      Filter::Grayscale(_) | Filter::Sepia(_) => {
+        if let Some(matrix) = ColorMatrix::from_filter(filter) {
+          self.color_matrix(input, result, &matrix.fe_color_matrix_values());
+        }
+      }
       Filter::Opacity(v) => {
-        self.open(
-          "feComponentTransfer",
-          &[("in", input.into()), ("result", result.into())],
-        )?;
-        self.empty(
-          "feFuncA",
-          &[("type", "linear".into()), ("slope", num(v.0).into())],
-        )?;
-        self.close("feComponentTransfer")
+        self.start_tag("feComponentTransfer");
+        self.attr_raw("in", input);
+        self.attr_raw("result", result);
+        self.finish_open_tag();
+        self.start_tag("feFuncA");
+        self.attr_raw("type", "linear");
+        self.attr_num("slope", v.0);
+        self.finish_empty_tag();
+        self.close_tag("feComponentTransfer");
       }
       Filter::DropShadow(shadow) => {
         let resolved = SizedShadow::from_text_shadow(shadow, sizing, context.current_color, size);
         let color = Rgba(resolved.color.0);
-        self.empty(
-          "feGaussianBlur",
-          &[
-            ("in", "SourceAlpha".into()),
-            ("stdDeviation", num(resolved.blur_radius).into()),
-            ("result", "dsb".into()),
-          ],
-        )?;
-        self.empty(
-          "feOffset",
-          &[
-            ("in", "dsb".into()),
-            ("dx", num(resolved.offset_x.floor()).into()),
-            ("dy", num(resolved.offset_y.floor()).into()),
-            ("result", "dso".into()),
-          ],
-        )?;
-        self.empty(
-          "feFlood",
-          &[
-            ("flood-color", color.hex().into()),
-            ("flood-opacity", num(color.opacity()).into()),
-            ("result", "dsc".into()),
-          ],
-        )?;
-        self.empty(
-          "feComposite",
-          &[
-            ("in", "dsc".into()),
-            ("in2", "dso".into()),
-            ("operator", "in".into()),
-            ("result", "dss".into()),
-          ],
-        )?;
-        self.open("feMerge", &[("result", result.into())])?;
-        self.empty("feMergeNode", &[("in", "dss".into())])?;
-        self.empty("feMergeNode", &[("in", input.into())])?;
-        self.close("feMerge")
+        self.start_tag("feGaussianBlur");
+        self.attr_raw("in", "SourceAlpha");
+        self.attr_num("stdDeviation", resolved.blur_radius);
+        self.attr_raw("result", "dsb");
+        self.finish_empty_tag();
+
+        self.start_tag("feOffset");
+        self.attr_raw("in", "dsb");
+        self.attr_num("dx", resolved.offset_x.floor());
+        self.attr_num("dy", resolved.offset_y.floor());
+        self.attr_raw("result", "dso");
+        self.finish_empty_tag();
+
+        self.start_tag("feFlood");
+        self.attr_hex("flood-color", color);
+        self.attr_num("flood-opacity", color.opacity());
+        self.attr_raw("result", "dsc");
+        self.finish_empty_tag();
+
+        self.start_tag("feComposite");
+        self.attr_raw("in", "dsc");
+        self.attr_raw("in2", "dso");
+        self.attr_raw("operator", "in");
+        self.attr_raw("result", "dss");
+        self.finish_empty_tag();
+
+        self.start_tag("feMerge");
+        self.attr_raw("result", result);
+        self.finish_open_tag();
+        self.start_tag("feMergeNode");
+        self.attr_raw("in", "dss");
+        self.finish_empty_tag();
+        self.start_tag("feMergeNode");
+        self.attr_raw("in", input);
+        self.finish_empty_tag();
+        self.close_tag("feMerge");
       }
-      _ => Ok(()),
+      _ => {}
     }
   }
 
@@ -1011,87 +1228,88 @@ impl SvgDocument {
     &mut self,
     input: &str,
     result: &str,
-    func_attrs: &[(&str, Cow<'_, str>)],
-  ) -> io::Result<()> {
-    self.open(
-      "feComponentTransfer",
-      &[("in", input.into()), ("result", result.into())],
-    )?;
+    mut func_attrs: impl FnMut(&mut Self),
+  ) {
+    self.start_tag("feComponentTransfer");
+    self.attr_raw("in", input);
+    self.attr_raw("result", result);
+    self.finish_open_tag();
     for func in ["feFuncR", "feFuncG", "feFuncB"] {
-      self.empty(func, func_attrs)?;
+      self.start_tag(func);
+      func_attrs(self);
+      self.finish_empty_tag();
     }
-    self.close("feComponentTransfer")
+    self.close_tag("feComponentTransfer");
   }
 
-  fn color_matrix(&mut self, input: &str, result: &str, matrix: &[f32; 20]) -> io::Result<()> {
-    let mut values = String::with_capacity(matrix.len() * APPROX_CHARS_PER_NUMBER);
-    for (i, value) in matrix.iter().enumerate() {
-      if i > 0 {
-        values.push(' ');
-      }
-      let _ = write!(values, "{}", Num(*value));
-    }
-    self.empty(
-      "feColorMatrix",
-      &[
-        ("in", input.into()),
-        ("type", "matrix".into()),
-        ("values", values.into()),
-        ("result", result.into()),
-      ],
-    )
+  fn color_matrix(&mut self, input: &str, result: &str, matrix: &[f32; 20]) {
+    self.start_tag("feColorMatrix");
+    self.attr_raw("in", input);
+    self.attr_raw("type", "matrix");
+    self.attr_num_list("values", matrix);
+    self.attr_raw("result", result);
+    self.finish_empty_tag();
   }
 
-  /// Strokes a path, dashed when the stroke carries a dash pattern.
-  pub(crate) fn stroke_path(&mut self, data: &str, stroke: &StrokeStyle) -> io::Result<()> {
+  /// Strokes a path by streaming `commands` directly into the document buffer.
+  pub(crate) fn stroke_path_commands(
+    &mut self,
+    commands: &[PathCommand],
+    transform: Affine,
+    stroke: &StrokeStyle,
+  ) -> io::Result<()> {
     let color = Rgba(stroke.color.0);
-    let mut attrs: Vec<(&str, Cow<'_, str>)> = vec![
-      ("d", data.into()),
-      ("fill", "none".into()),
-      ("stroke", color.hex().into()),
-    ];
-    push_opacity(&mut attrs, "stroke-opacity", color.opacity());
-    attrs.push(("stroke-width", num(stroke.width).into()));
+    self.start_tag("path");
+    self.attr_path_data("d", commands, transform);
+    self.attr_raw("fill", "none");
+    self.attr_hex("stroke", color);
+    self.attr_opacity("stroke-opacity", color.opacity());
+    self.attr_num("stroke-width", stroke.width);
     if let Some(dash) = stroke.dash {
-      let [dash, gap] = dash.map(Num);
-
-      attrs.push(("stroke-dasharray", format!("{dash} {gap}").into()));
+      self.attr_num_list("stroke-dasharray", &dash);
     }
     if stroke.round_cap {
-      attrs.push(("stroke-linecap", "round".into()));
+      self.attr_raw("stroke-linecap", "round");
     }
-    self.empty("path", &attrs)
+    self.finish_empty_tag();
+    Ok(())
   }
 
   /// Closes the root `<svg>` and serializes the document, glyph outlines in a trailing `<defs>`.
   pub(crate) fn finish(mut self) -> io::Result<String> {
     if !self.glyph_defs.is_empty() || !self.image_defs.is_empty() {
-      self.open("defs", &[])?;
-      for (id, data) in mem::take(&mut self.glyph_defs).iter().enumerate() {
-        self.empty(
-          "path",
-          &[("id", format!("g{id}").into()), ("d", data.as_str().into())],
-        )?;
+      let glyph_defs = mem::take(&mut self.glyph_defs);
+      let image_defs = mem::take(&mut self.image_defs);
+      let defs_bytes: usize = glyph_defs.iter().map(|d| d.len() + 32).sum::<usize>()
+        + image_defs.iter().map(|i| i.href.len() + 96).sum::<usize>()
+        + 32;
+      self.out.reserve(defs_bytes);
+
+      self.start_tag("defs");
+      self.finish_open_tag();
+      for (id, data) in glyph_defs.iter().enumerate() {
+        self.start_tag("path");
+        self.out.push_str(" id=\"g");
+        self.push_u32(id as u32);
+        self.out.push('"');
+        self.attr_raw("d", data);
+        self.finish_empty_tag();
       }
-      for (id, image) in mem::take(&mut self.image_defs).iter().enumerate() {
-        self.empty(
-          "image",
-          &[
-            ("id", format!("i{id}").into()),
-            ("width", num(image.width).into()),
-            ("height", num(image.height).into()),
-            ("preserveAspectRatio", "none".into()),
-            ("href", image.href.as_ref().into()),
-          ],
-        )?;
+      for (id, image) in image_defs.iter().enumerate() {
+        self.start_tag("image");
+        self.out.push_str(" id=\"i");
+        self.push_u32(id as u32);
+        self.out.push('"');
+        self.attr_num("width", image.width);
+        self.attr_num("height", image.height);
+        self.attr_raw("preserveAspectRatio", "none");
+        self.attr_escaped("href", &image.href);
+        self.finish_empty_tag();
       }
-      self.close("defs")?;
+      self.close_tag("defs");
     }
-    self.close("svg")?;
-    Ok(
-      String::from_utf8(self.writer.into_inner())
-        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()),
-    )
+    self.close_tag("svg");
+    Ok(self.out)
   }
 }
 
@@ -1129,63 +1347,6 @@ struct ImageDef {
 #[derive(Default)]
 pub(crate) struct GroupToken {
   transformed: bool,
-}
-
-fn matrix_attr(transform: Affine) -> String {
-  let [a, b, c, d, e, f] = transform.to_cols_array().map(Num);
-
-  format!("matrix({a} {b} {c} {d} {e} {f})")
-}
-
-fn num(value: f32) -> String {
-  Num(value).to_string()
-}
-
-fn element<'a>(name: &'a str, attrs: &[(&str, Cow<'_, str>)]) -> BytesStart<'a> {
-  let mut element = BytesStart::new(name);
-
-  for (key, value) in attrs {
-    element.push_attribute((*key, value.as_ref()));
-  }
-  element
-}
-
-/// Fill plus optional `-webkit-text-stroke` attributes, shared by glyph
-/// `<path>` elements and `<use>` runs.
-fn glyph_paint_attrs(
-  fill: Rgba,
-  stroke: Option<GlyphStroke>,
-) -> Vec<(&'static str, Cow<'static, str>)> {
-  let mut attrs: Vec<(&str, Cow<'_, str>)> = vec![("fill", fill.hex().into())];
-
-  push_opacity(&mut attrs, "fill-opacity", fill.opacity());
-  if let Some(stroke) = stroke {
-    attrs.push(("stroke", stroke.color.hex().into()));
-    push_opacity(&mut attrs, "stroke-opacity", stroke.color.opacity());
-    attrs.push(("stroke-width", num(stroke.width).into()));
-    if stroke.join != LineJoin::Miter {
-      attrs.push(("stroke-linejoin", stroke.join.to_css_string().into()));
-    }
-  }
-  attrs
-}
-
-/// `<use>` attributes referencing an interned glyph outline. The position is
-/// quantized like the path data it replaces.
-fn glyph_use_attrs(id: u32, x: f32, y: f32) -> Vec<(&'static str, Cow<'static, str>)> {
-  vec![
-    ("href", format!("#g{id}").into()),
-    ("x", num(quantize_path(x)).into()),
-    ("y", num(quantize_path(y)).into()),
-  ]
-}
-
-/// Pushes an `*-opacity` attribute only when it differs from the SVG default of
-/// `1` (fully opaque), so opaque fills stay attribute-free.
-fn push_opacity<'a>(attrs: &mut Vec<(&'a str, Cow<'a, str>)>, name: &'a str, opacity: f32) {
-  if opacity < 1.0 {
-    attrs.push((name, num(opacity).into()));
-  }
 }
 
 #[cfg(test)]
@@ -1341,5 +1502,67 @@ mod tests {
         .unwrap()
         .contains("<path d=\"M1 9 L2 1 L3 9 M1.5 5 H2.5\"")
     );
+  }
+}
+
+/// Appends `value` to `out` with the five characters XML reserves written as entities.
+fn push_xml_escaped(out: &mut String, value: &str) {
+  let mut start = 0;
+
+  for (index, byte) in value.bytes().enumerate() {
+    let entity = match byte {
+      b'&' => "&amp;",
+      b'<' => "&lt;",
+      b'>' => "&gt;",
+      b'"' => "&quot;",
+      b'\'' => "&apos;",
+      _ => continue,
+    };
+
+    out.push_str(&value[start..index]);
+    out.push_str(entity);
+    start = index + 1;
+  }
+  out.push_str(&value[start..]);
+}
+
+#[cfg(test)]
+mod escape_tests {
+  use super::push_xml_escaped;
+
+  /// An escaped value reads back as itself from an attribute, whatever markup it carries.
+  #[test]
+  fn an_escaped_value_round_trips_through_an_attribute() {
+    for value in [
+      "",
+      "plain",
+      "\"'<&>",
+      "]]><![CDATA[x]]>",
+      "&amp;&#38;&lt;",
+      "a\u{10FFFF}b\u{FFFD}é漢",
+      "\"><script>alert(1)</script>",
+    ] {
+      let mut markup = String::from("<a v=\"");
+
+      push_xml_escaped(&mut markup, value);
+      markup.push_str("\"/>");
+
+      let mut reader = quick_xml::Reader::from_str(&markup);
+      let quick_xml::events::Event::Empty(element) = reader.read_event().expect("parses") else {
+        panic!("not one empty element: {markup}");
+      };
+      let attribute = element
+        .try_get_attribute("v")
+        .expect("well-formed")
+        .expect("has v");
+
+      assert_eq!(
+        attribute
+          .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+          .expect("unescapes"),
+        value,
+        "{markup}"
+      );
+    }
   }
 }

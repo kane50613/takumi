@@ -565,11 +565,7 @@ impl PaintDevice for DocumentDevice<'_> {
         Frame::new(transform.x, transform.y, size.width, size.height),
         Rgba(color.0),
       ),
-      _ => doc.fill_path(
-        &path_data(&shape.to_commands(), transform),
-        Rgba(color.0),
-        shape.rule(),
-      ),
+      _ => doc.fill_path_commands(&shape.to_commands(), transform, Rgba(color.0), shape.rule()),
     });
   }
 
@@ -577,7 +573,7 @@ impl PaintDevice for DocumentDevice<'_> {
     let (color, transform) = self.shadowed(stroke.color, transform);
     let stroke = StrokeStyle { color, ..*stroke };
 
-    self.write(|doc| doc.stroke_path(&path_data(&shape.to_commands(), transform), &stroke));
+    self.write(|doc| doc.stroke_path_commands(&shape.to_commands(), transform, &stroke));
   }
 
   fn push_clip(&mut self, shape: &FillShape, transform: Affine) {
@@ -972,6 +968,55 @@ mod tests {
   };
 
   use super::*;
+
+  /// Text, attribute values, and numbers built to break the markup leave the document well-formed
+  /// XML with no character XML 1.0 forbids.
+  #[test]
+  fn hostile_input_keeps_the_document_well_formed() {
+    let mut fonts = Fonts::default();
+    let font = std::fs::read(
+      std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf"),
+    )
+    .expect("read test font");
+
+    fonts
+      .register(takumi_core::resources::font::FontResource::new(font))
+      .expect("load test font");
+
+    let hostile = "&quot;'&lt;&amp;&gt;]]&gt;&lt;![CDATA[x]]&gt;\u{1}\u{8}\u{B}\u{C}\u{1F}\u{7F}\u{FFFE}\u{FFFF}\u{10FFFF}";
+    let html = format!(
+      r#"<div style="width:300px;height:200px;filter:drop-shadow(1e30px -1e30px 1e-30px red)" title="{hostile}" id="{hostile}" data-x="{hostile}">
+        <p style="text-shadow:0 0 1e38px blue;transform:scale(1e30)">{hostile}</p>
+        <img src="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'&gt;&lt;text&gt;{hostile}&lt;/text&gt;&lt;/svg&gt;" style="width:20px;height:20px">
+        <svg width="40" height="40"><path d="M0 0L1e39 NaN L-1e-45 3.4e38Z" fill="url(&quot;#x&quot;)"/><text>{hostile}</text></svg>
+      </div>"#
+    );
+    let node = takumi_core::html::from_html(&html, Default::default()).expect("parses");
+    let svg = render(
+      SvgOptions::builder()
+        .node(node)
+        .viewport(Viewport::new((300, 200)))
+        .fonts(&fonts)
+        .build(),
+    )
+    .expect("renders");
+    let mut reader = quick_xml::Reader::from_str(&svg);
+
+    loop {
+      match reader.read_event() {
+        Ok(quick_xml::events::Event::Eof) => break,
+        Ok(_) => {}
+        Err(error) => panic!("{error} at {}: {svg}", reader.buffer_position()),
+      }
+    }
+    assert!(
+      svg
+        .chars()
+        .all(|c| matches!(c, '\t' | '\n' | '\r' | ' '..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)),
+      "{svg}"
+    );
+  }
 
   #[test]
   fn renders_svg_wrapper_at_viewport_size() {

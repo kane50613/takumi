@@ -113,12 +113,17 @@ pub fn quantize_path(value: f32) -> f32 {
   (value * PATH_COORD_FACTOR).round() / PATH_COORD_FACTOR
 }
 
-/// Serializes `commands` under `transform` to relative path data, carrying rounding error forward
-/// so contours stay closed, as SVGO's `convertPathData` does.
-pub fn path_data(commands: &[PathCommand], transform: Affine) -> String {
+/// Appends relative path data for `commands` under `transform` directly into `out`, carrying
+/// rounding error forward so contours stay closed, as SVGO's `convertPathData` does.
+pub fn write_path_data(out: &mut String, commands: &[PathCommand], transform: Affine) {
   let [a, b, c, d, e, f] = transform.to_cols_array();
-  let path =
-    PathData::with_capacity(commands.len() * NUMBERS_PER_COMMAND * APPROX_CHARS_PER_NUMBER);
+  out.reserve(commands.len() * NUMBERS_PER_COMMAND * APPROX_CHARS_PER_NUMBER);
+  let path = PathData {
+    out: std::mem::take(out),
+    prev_was_number: false,
+    prev_had_dot: false,
+    last_command: None,
+  };
   let map = |p: Point<f32>| (a * p.x + c * p.y + e, b * p.x + d * p.y + f);
   let mut emit = RelEmit::new(path);
   for command in commands {
@@ -145,7 +150,15 @@ pub fn path_data(commands: &[PathCommand], transform: Affine) -> String {
       PathCommand::Close => emit.close(),
     }
   }
-  emit.finish()
+  *out = emit.finish();
+}
+
+/// Serializes `commands` under `transform` to relative path data, carrying rounding error forward
+/// so contours stay closed, as SVGO's `convertPathData` does.
+pub fn path_data(commands: &[PathCommand], transform: Affine) -> String {
+  let mut out = String::new();
+  write_path_data(&mut out, commands, transform);
+  out
 }
 
 /// The control point of the previous curve (reconstructed in absolute space),
@@ -308,13 +321,20 @@ pub const APPROX_CHARS_PER_NUMBER: usize = 8;
 pub struct Num(pub f32);
 
 /// Stack buffer for one formatted number. 48 bytes holds any `f32` Display.
-struct NumBuf {
+pub struct NumBuf {
   bytes: [u8; 48],
   len: usize,
 }
 
+impl Default for NumBuf {
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
 impl NumBuf {
-  const fn new() -> Self {
+  /// Creates an empty stack buffer for formatting a [`Num`].
+  pub const fn new() -> Self {
     Self {
       bytes: [0; 48],
       len: 0,
@@ -352,7 +372,9 @@ impl fmt::Write for NumBuf {
 
 impl Num {
   /// Formats the number into `buf` and returns its text.
-  fn format<'b>(&self, buf: &'b mut NumBuf) -> &'b str {
+  pub fn format<'b>(&self, buf: &'b mut NumBuf) -> &'b str {
+    buf.len = 0;
+
     if !self.0.is_finite() {
       return "0";
     }
@@ -986,6 +1008,17 @@ fn single((x, y): (f64, f64)) -> Point<f32> {
 mod tests {
   use super::*;
 
+  /// A reused buffer holds only the latest number, however many it has formatted.
+  #[test]
+  fn a_reused_buffer_formats_each_number_alone() {
+    let mut buf = NumBuf::new();
+
+    for _ in 0..100 {
+      assert_eq!(Num(1.0).format(&mut buf), "1");
+    }
+    assert_eq!(Num(2.5).format(&mut buf), "2.5");
+  }
+
   /// `Num` as float `Display` prints it, the integer-part zero dropped.
   fn displayed(value: f32) -> String {
     if !value.is_finite() {
@@ -1008,8 +1041,13 @@ mod tests {
   #[test]
   fn num_matches_float_display() {
     let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    // `TAKUMI_FUZZ_ITERS` runs the differential longer, as the fuzz host does.
+    let iterations = std::env::var("TAKUMI_FUZZ_ITERS")
+      .ok()
+      .and_then(|iterations| iterations.parse().ok())
+      .unwrap_or(200_000_u64);
 
-    for index in 0..200_000_u64 {
+    for index in 0..iterations {
       state ^= state << 13;
       state ^= state >> 7;
       state ^= state << 17;
@@ -1021,9 +1059,21 @@ mod tests {
         _ => (state as u32 as f32 / u32::MAX as f32 - 0.5) * 4.0,
       };
 
-      assert_eq!(Num(value).to_string(), displayed(value), "{value:?}");
+      assert_formats_as_displayed(value);
     }
     for value in [
+      f32::NAN,
+      -f32::NAN,
+      f32::INFINITY,
+      f32::NEG_INFINITY,
+      -0.0,
+      f32::MIN_POSITIVE,
+      f32::from_bits(1),
+      -f32::from_bits(1),
+      999_999.94,
+      -999_999.94,
+      1_000_000.0,
+      16_777_217.0,
       f32::MAX,
       f32::MIN,
       999.9995,
@@ -1032,7 +1082,59 @@ mod tests {
       0.0005,
       -0.0004,
     ] {
-      assert_eq!(Num(value).to_string(), displayed(value), "{value:?}");
+      assert_formats_as_displayed(value);
+    }
+  }
+
+  /// `value` formats as [`displayed`] prints it, within the stack buffer.
+  fn assert_formats_as_displayed(value: f32) {
+    let mut buf = NumBuf::new();
+    let text = Num(value).format(&mut buf);
+
+    assert_eq!(text, displayed(value), "{value:?}");
+    assert!(text.len() < NumBuf::new().bytes.len(), "{value:?}");
+  }
+
+  /// Path data under any finite or non-finite coordinates and transform holds only the grammar's
+  /// letters, digits, signs, dots, and spaces.
+  #[test]
+  fn hostile_coordinates_keep_path_data_in_its_grammar() {
+    let values = [
+      f32::NAN,
+      f32::INFINITY,
+      f32::NEG_INFINITY,
+      f32::MAX,
+      f32::MIN,
+      f32::from_bits(1),
+      -0.0,
+      1e30,
+    ];
+
+    for &x in &values {
+      for &y in &values {
+        let commands = [
+          PathCommand::MoveTo(Point { x, y }),
+          PathCommand::LineTo(Point { x: y, y: x }),
+          PathCommand::QuadTo(Point { x, y }, Point { x: 1.0, y }),
+          PathCommand::CubicTo(Point { x, y }, Point { x: y, y: x }, Point { x, y: 2.0 }),
+          PathCommand::Close,
+        ];
+
+        for transform in [
+          Affine::IDENTITY,
+          Affine::scale(x, y),
+          Affine::translation(x, y),
+        ] {
+          let data = path_data(&commands, transform);
+
+          assert!(
+            data
+              .bytes()
+              .all(|byte| byte.is_ascii_alphanumeric() || b"-. ".contains(&byte)),
+            "{x:?} {y:?} {transform:?}: {data}"
+          );
+        }
+      }
     }
   }
 
