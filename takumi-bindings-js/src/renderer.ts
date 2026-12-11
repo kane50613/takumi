@@ -6,9 +6,8 @@ import {
   type ImageFetchCache,
 } from "@takumi-rs/helpers";
 import { defaultStore, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
-import type { FallbacksLoader } from "./fallbacks";
 import type { JsonSource } from "./node-source";
-import type { ListedFont, FallbackFontsLoader, PrepareExtras } from "./prepared";
+import type { ListedFont, PrepareExtras } from "./prepared";
 import { warnFontLoadFailed } from "./warning";
 import { unicodeRangeOf } from "./unicode-range";
 
@@ -142,14 +141,7 @@ export type AnimationOutputFormatOptions =
   | { format: "gif" };
 
 /** The wrapper-managed extras every render entry point accepts on top of the binding options. */
-type RenderExtras = {
-  fonts?: FontLoader[] | Promise<FontLoader[]>;
-  signal?: AbortSignal;
-  images?: ImagesInput;
-  loadFallbacks?: FallbacksLoader;
-  /** @deprecated Use `loadFallbacks`. */
-  loadFallbackFonts?: FallbackFontsLoader;
-};
+type RenderExtras = Omit<PrepareExtras, "images"> & { images?: ImagesInput };
 
 /**
  * The binding options the wrapper sets for a render, which its public options leave out.
