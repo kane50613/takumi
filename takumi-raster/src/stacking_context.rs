@@ -9,12 +9,12 @@ use takumi_core::{
 
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
-  DeferredOutline, Error, LayerFit, NodeMask, PlacedMask, RenderContext, Result,
-  apply_filters_to_pixmap, draw_debug_border, draw_table_box_shell, filter_padding,
+  DeferredOutline, Error, NodeMask, PlacedMask, RenderContext, Result,
+  apply_filters_to_pixmap, clamp_to_max_texture_size, draw_debug_border, draw_table_box_shell,
+  filter_padding,
   inline_drawing::draw_own_content,
   layout::tree::RenderNode,
   style::{Affine, BlendMode, ImageScalingAlgorithm, expand_filter_bounds},
-  within_pixmap_pixel_budget,
 };
 
 /// Paints `scene` onto `canvas` chunk by chunk, entering each chunk's clips and effects.
@@ -207,17 +207,17 @@ impl ScenePainter<'_, '_> {
       };
 
     let viewport = canvas.viewport();
-    let layer_fit = match layer_space {
+    let surface = match layer_space {
       Some((scale, residual)) => {
-        match layer_space_fit(viewport, bounds, &context, scale, residual) {
-          Some(fit) => Some(fit),
+        match layer_space_surface(viewport, bounds, &context, scale, residual) {
+          Some(surface) => Some(surface),
           None => return Ok(OpenEffect::Hidden),
         }
       }
       None => None,
     };
-    let placement = match layer_fit {
-      Some(fit) => fit.placement,
+    let placement = match surface {
+      Some(surface) => surface.placement(),
       None => bounds
         .and_then(|bounds| {
           if effect.kind == EffectKind::Filter {
@@ -270,25 +270,18 @@ impl ScenePainter<'_, '_> {
       None
     };
 
-    let layer_space = layer_space.zip(layer_fit).map(|((scale, residual), fit)| {
+    let layer_space = layer_space.map(|(scale, residual)| {
       let outer = self.space;
-      let resolution = fit.resolution;
 
-      // The layer's pixels start at its placement, in the space the residual places at the fit's
-      // resolution.
+      // The layer's pixels start at its placement, in the space the residual places.
       if let Some(to_layer) = residual.invert() {
-        self.space = Affine::scale(resolution, resolution) * to_layer * outer;
+        self.space = to_layer * outer;
       }
 
       LayerSpace {
         outer,
-        scale: Point {
-          x: scale.x * resolution,
-          y: scale.y * resolution,
-        },
-        to_parent: residual
-          * Affine::scale(1.0 / resolution, 1.0 / resolution)
-          * Affine::translation(placement.left as f32, placement.top as f32),
+        scale,
+        to_parent: residual * Affine::translation(placement.left as f32, placement.top as f32),
       }
     });
 
@@ -460,7 +453,7 @@ fn apply_filters(
   let filter_region = bounds.and_then(|bounds| {
     viewport
       .clamp_bounds(bounds, filter_padding)
-      .map(|region| region.translate(-(viewport.origin.x), -(viewport.origin.y)))
+      .map(|region| viewport.to_local(region))
   });
 
   if let Some(region) = filter_region
@@ -498,9 +491,8 @@ fn apply_filters(
 
 /// cc's `RenderSurfaceImpl::CalculateClippedAccumulatedContentRect`: the group's `bounds`, with a
 /// 2px margin, within the viewport grown by what its filters read and write past it
-/// (`CalculateExpandedClipForFilters`), which only a filter that moves pixels grows. Approximate:
-/// cc then clamps the surface to the max texture size, where a layer past takumi's pixmap budget
-/// keeps to the viewport.
+/// (`CalculateExpandedClipForFilters`), which only a filter that moves pixels grows, clamped to the
+/// max texture size.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/layers/render_surface_impl.cc>
 fn layer_placement(
   viewport: CanvasViewport,
@@ -517,26 +509,20 @@ fn layer_placement(
 
   CanvasViewport::covering(expanded)
     .and_then(|clip| clip.clamp_bounds(bounds, 2))
-    .filter(|placement| {
-      within_pixmap_pixel_budget(Size {
-        width: placement.width,
-        height: placement.height,
-      })
-    })
-    .or_else(|| viewport.clamp_bounds(bounds, 2))
+    .map(clamp_to_max_texture_size)
 }
 
 /// cc's render surface for a group drawn in its own layer space: the group's `bounds`, in its
 /// parent's space, in the layer's, with a 2px margin, within the part of the parent's
-/// `viewport` the layer reaches grown by what its filters read and write past it, fitted to the
-/// pixmap budget.
-fn layer_space_fit(
+/// `viewport` the layer reaches grown by what its filters read and write past it, clamped to the
+/// max texture size.
+fn layer_space_surface(
   viewport: CanvasViewport,
   bounds: Option<SceneBounds>,
   context: &RenderContext,
   scale: Point<f32>,
   residual: Affine,
-) -> Option<LayerFit> {
+) -> Option<CanvasViewport> {
   let to_layer = residual.invert()?;
   let visible = viewport.bounds().mapped(to_layer)?;
   let reach = filter_padding(&context.style.misc1_data.filter, &context.sizing, scale);
@@ -544,7 +530,7 @@ fn layer_space_fit(
     .and_then(|bounds| bounds.mapped(to_layer))
     .unwrap_or(visible);
 
-  LayerFit::of(visible, reach, content, 2)
+  CanvasViewport::render_surface(visible, reach, content, 2)
 }
 
 /// Paints `content`, a node's own, and its debug border, an inline formatting context over the
@@ -674,8 +660,8 @@ mod tests {
     Ok(())
   }
 
-  /// A layer whose visible part is past the pixmap budget draws at a lower resolution rather than
-  /// not at all, so a box skewed almost flat still shows.
+  /// A layer whose visible part is past the max texture size draws the part cc's clamp keeps
+  /// rather than nothing, so a box skewed almost flat still shows.
   #[test]
   fn a_filtered_layer_past_the_budget_still_draws() -> TestResult {
     let skewed = r##"{

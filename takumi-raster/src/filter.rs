@@ -15,12 +15,11 @@ use crate::{
   BlurType, BorderProperties, Canvas, CanvasViewport, DrawTarget, OverlayOptions, PaintSource,
   Placement, RenderContext, Result, SizedShadow, apply_blur_alpha_bytes, apply_blur_rgba_bytes,
   canvas::{blit_paint_source_translation, overlay_image},
-  checked_area,
+  checked_area, clamp_to_max_texture_size,
   color_filter::ColorFilters,
   mul_div_255, render_mask,
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{AbsoluteColor, Affine, BlendMode, Filter, ImageScalingAlgorithm, SizingContext},
-  within_pixmap_pixel_budget,
 };
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
@@ -370,22 +369,12 @@ fn filtered_backdrop(
   Ok(Pixmap::from_vec(raw, pixmap_size).map(|image| (image, region)))
 }
 
-/// A layer drawn in an element's own space, as cc draws a render surface, and the resolution it
-/// is drawn at: layer pixels per pixel of that space.
-#[derive(Clone, Copy)]
-pub(crate) struct LayerFit {
-  /// Where the layer sits, in the element's space at `resolution`.
-  pub(crate) placement: Placement,
-  pub(crate) resolution: f32,
-}
-
-impl LayerFit {
-  /// The part of `content` within `visible` grown by `reach` on every side and `margin` past
-  /// `content`, all in the element's space, at the highest resolution of one over a power of two
-  /// that fits the pixmap budget. None only where nothing of `content` is visible.
-  /// Approximate: cc keeps a surface at its contents scale and clamps it to the largest texture,
-  /// where takumi lowers the resolution so the whole visible part still draws.
-  pub(crate) fn of(
+impl CanvasViewport {
+  /// A render surface drawn in an element's own space, as cc draws one: the part of `content`
+  /// within `visible` grown by `reach` on every side and `margin` past `content`, all in the
+  /// element's space, clamped to the max texture size. None only where nothing of `content` is
+  /// visible.
+  pub(crate) fn render_surface(
     visible: SceneBounds,
     reach: i32,
     content: SceneBounds,
@@ -397,35 +386,15 @@ impl LayerFit {
       right: visible.right.saturating_add(reach),
       bottom: visible.bottom.saturating_add(reach),
     })?;
-    let placement = clip.clamp_bounds(content, margin)?;
+    let placement = clamp_to_max_texture_size(clip.clamp_bounds(content, margin)?);
 
-    successors(Some(1.0_f32), |resolution| Some(resolution / 2.0))
-      .take(32)
-      .find_map(|resolution| {
-        let at = |edge: i32| edge as f32 * resolution;
-        let scaled = Placement::from_bounds(
-          at(placement.left).floor() as i32,
-          at(placement.top).floor() as i32,
-          at(placement.right()).ceil() as i32,
-          at(placement.bottom()).ceil() as i32,
-        )?;
-
-        within_pixmap_pixel_budget(Size::new(scaled.width, scaled.height)).then_some(Self {
-          placement: scaled,
-          resolution,
-        })
-      })
-  }
-
-  /// The layer as a viewport over its pixels in the element's space at its resolution.
-  pub(crate) fn viewport(self) -> CanvasViewport {
-    CanvasViewport {
+    Some(Self {
       origin: Point {
-        x: self.placement.left,
-        y: self.placement.top,
+        x: placement.left,
+        y: placement.top,
       },
-      size: Size::new(self.placement.width, self.placement.height),
-    }
+      size: Size::new(placement.width, placement.height),
+    })
   }
 }
 
@@ -438,7 +407,7 @@ fn read_through(canvas: &Canvas, to_upright: Affine, layer: CanvasViewport) -> O
   let to_pixels = Affine::translation(-layer.origin.x as f32, -layer.origin.y as f32) * to_upright;
   let reached = SceneBounds::of_rect(size.map(|v| v as f32), to_pixels.invert()?)?;
   let source = viewport.clamp_bounds(reached, 1)?;
-  let raw = canvas.read_region(source.translate(-viewport.origin.x, -viewport.origin.y));
+  let raw = canvas.read_region(viewport.to_local(source));
   let source_pixmap = Pixmap::from_vec(raw, Size::new(source.width, source.height))?;
   let mut upright = Pixmap::new(size)?;
 
@@ -528,21 +497,15 @@ impl Backdrop {
       layout_size.width * scale.x,
       layout_size.height * scale.y,
     );
-    let Some(fit) = canvas
+    let Some(layer) = canvas
       .viewport()
       .bounds()
       .mapped(to_element)
-      .and_then(|visible| LayerFit::of(visible, reach, border_box, 0))
+      .and_then(|visible| CanvasViewport::render_surface(visible, reach, border_box, 0))
     else {
       return Ok(None);
     };
-    let layer = fit.viewport();
-    let to_upright = Affine::scale(fit.resolution, fit.resolution) * to_element;
-    let scale = Point {
-      x: scale.x * fit.resolution,
-      y: scale.y * fit.resolution,
-    };
-    let Some(upright) = read_through(canvas, to_upright, layer) else {
+    let Some(upright) = read_through(canvas, to_element, layer) else {
       return Ok(None);
     };
     let CoverageMask { alpha, placement } = render_mask(
@@ -553,7 +516,7 @@ impl Backdrop {
     );
     let mask = CoverageMask {
       alpha,
-      placement: placement.translate(-layer.origin.x, -layer.origin.y),
+      placement: layer.to_local(placement),
     };
 
     Ok(
@@ -569,7 +532,6 @@ impl Backdrop {
         origin: Point { x: 0, y: 0 },
         to_layer: Some(
           residual
-            * Affine::scale(1.0 / fit.resolution, 1.0 / fit.resolution)
             * Affine::translation(
               (layer.origin.x + region.left) as f32,
               (layer.origin.y + region.top) as f32,

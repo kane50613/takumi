@@ -334,33 +334,25 @@ impl Affine {
     (self.a.hypot(self.b), self.c.hypot(self.d))
   }
 
-  /// Skia's `Mapping::decomposeCTM` through `SkMatrix::decomposeScale`, as cc sizes a filtered
-  /// render surface: the scale the layer a filter runs in is drawn at, how far the transform
-  /// stretches each axis, and the transform left to place that layer, which is `self` once the
-  /// scale applies first.
-  /// Approximate: Skia rejects a nearly zero scale and falls back to another decomposition, where
-  /// this divides by every nonzero scale and keeps a zero column, which leaves a residual that does
-  /// not invert for callers to reject.
+  /// cc's filtered render surface: its `surface_contents_scale`, how far the transform stretches
+  /// each axis, and the transform left to place the surface, which
+  /// `ConcatInverseSurfaceContentsScale` leaves whole when either scale is zero.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/trees/draw_property_utils.cc>
   pub fn decompose_layer(self) -> (Point<f32>, Self) {
     let (x, y) = self.scale_components();
-    let unit = |component: f32, scale: f32| {
-      if scale == 0.0 {
-        component
-      } else {
-        component / scale
+    let residual = if x != 0.0 && y != 0.0 {
+      Self {
+        a: self.a / x,
+        b: self.b / x,
+        c: self.c / y,
+        d: self.d / y,
+        ..self
       }
+    } else {
+      self
     };
 
-    (
-      Point { x, y },
-      Self {
-        a: unit(self.a, x),
-        b: unit(self.b, x),
-        c: unit(self.c, y),
-        d: unit(self.d, y),
-        ..self
-      },
-    )
+    (Point { x, y }, residual)
   }
 
   /// Whether the transform only moves, exactly, which a layer it places needs no resampling for.

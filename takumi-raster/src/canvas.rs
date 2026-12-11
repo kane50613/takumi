@@ -53,12 +53,27 @@ pub(crate) fn checked_area(width: u32, height: u32, bytes_per_pixel: u32) -> Opt
     .then(|| (pixels * u64::from(bytes_per_pixel)) as usize)
 }
 
-/// Root and offscreen canvases above this pixel count are refused: 8192 × 8192,
+/// cc's max texture size, the most a render surface spans on each side. takumi sets it to the side
+/// of its pixmap budget, so a clamped surface always fits.
+const MAX_TEXTURE_SIZE: u32 = 8192;
+
+/// Root and offscreen canvases above this pixel count are refused: [`MAX_TEXTURE_SIZE`] squared,
 /// or 256 MiB at 4 bytes per pixel.
-const MAX_PIXMAP_PIXELS: u64 = 64 << 20;
+const MAX_PIXMAP_PIXELS: u64 = MAX_TEXTURE_SIZE as u64 * MAX_TEXTURE_SIZE as u64;
 
 pub(crate) fn within_pixmap_pixel_budget(size: Size<u32>) -> bool {
   u64::from(size.width) * u64::from(size.height) <= MAX_PIXMAP_PIXELS
+}
+
+/// cc's `RenderSurfaceImpl::CalculateContentRectFromAccumulatedContentRect`: `placement` with its
+/// width and height each clamped to [`MAX_TEXTURE_SIZE`], keeping its origin.
+/// <https://source.chromium.org/chromium/chromium/src/+/main:cc/layers/render_surface_impl.cc>
+pub(crate) fn clamp_to_max_texture_size(placement: Placement) -> Placement {
+  Placement {
+    width: placement.width.min(MAX_TEXTURE_SIZE),
+    height: placement.height.min(MAX_TEXTURE_SIZE),
+    ..placement
+  }
 }
 
 #[derive(Clone, Copy)]

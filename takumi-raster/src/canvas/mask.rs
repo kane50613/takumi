@@ -50,6 +50,15 @@ impl CanvasViewport {
     self.origin.y.saturating_add_unsigned(self.size.height)
   }
 
+  /// `placement`, which lies inside the viewport, in the viewport's own pixels.
+  pub(crate) fn to_local(self, placement: Placement) -> Placement {
+    Placement {
+      left: placement.left - self.origin.x,
+      top: placement.top - self.origin.y,
+      ..placement
+    }
+  }
+
   pub(crate) fn placement(self) -> Placement {
     Placement {
       left: self.origin.x,
