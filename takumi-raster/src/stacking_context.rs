@@ -13,7 +13,8 @@ use crate::{
   clamp_to_max_texture_size, draw_debug_border, draw_table_box_shell, filter_padding,
   inline_drawing::{draw_inline_outlines, draw_own_content},
   layout::tree::RenderNode,
-  style::{Affine, BlendMode, ImageScalingAlgorithm, expand_filter_bounds},
+  style::{Affine, BlendMode, ImageScalingAlgorithm, MapDirection, map_filter_bounds},
+  surface_with_output,
 };
 
 /// Paints `scene` onto `canvas` chunk by chunk, entering each chunk's clips and effects.
@@ -197,6 +198,9 @@ impl ScenePainter<'_, '_> {
     // The masks read the owner's paint offset, which differs between its fragments.
     let (_, layout, context) = placed(self.scene, paint, self.space)?;
     let bounds = effect.bounds.and_then(|bounds| self.in_space(bounds));
+    let content = effect
+      .content_bounds
+      .and_then(|bounds| self.in_space(bounds));
     let layer_space = (effect.kind == EffectKind::Filter)
       .then(|| context.transform.decompose_layer())
       .filter(|(_, residual)| !residual.is_translation());
@@ -214,7 +218,7 @@ impl ScenePainter<'_, '_> {
 
     let viewport = canvas.viewport();
     let surface = match layer_space {
-      Some((scale, _)) => match layer_space_surface(viewport, bounds, &context, scale) {
+      Some((scale, _)) => match layer_space_surface(viewport, content, &context, scale) {
         None => return Ok(OpenEffect::Hidden),
         surface => surface,
       },
@@ -222,14 +226,11 @@ impl ScenePainter<'_, '_> {
     };
     let placement = match surface {
       Some(surface) => surface.placement(),
+      None if effect.kind == EffectKind::Filter => content
+        .and_then(|content| layer_placement(viewport, content, &context))
+        .unwrap_or_else(|| viewport.placement()),
       None => bounds
-        .and_then(|bounds| {
-          if effect.kind == EffectKind::Filter {
-            layer_placement(viewport, bounds, &context, context.transform)
-          } else {
-            viewport.clamp_bounds(bounds, 2)
-          }
-        })
+        .and_then(|bounds| viewport.clamp_bounds(bounds, 2))
         .unwrap_or_else(|| viewport.placement()),
     };
     let mut count = 0;
@@ -493,27 +494,34 @@ fn apply_filters(
   })
 }
 
-/// cc's `RenderSurfaceImpl::CalculateClippedAccumulatedContentRect`: the group's `bounds`, with a
-/// 2px margin, within the viewport grown by what its filters read and write past it
-/// (`CalculateExpandedClipForFilters`), which only a filter that moves pixels grows, clamped to the
-/// max texture size.
+/// cc's `RenderSurfaceImpl::CalculateClippedAccumulatedContentRect`: the group's source
+/// `content`, with a 2px margin, within the viewport its filters read from
+/// (`CalculateExpandedClipForFilters`), clamped to the max texture size, then grown by the output
+/// its filters write within the viewport.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/layers/render_surface_impl.cc>
 fn layer_placement(
   viewport: CanvasViewport,
-  bounds: SceneBounds,
+  content: SceneBounds,
   context: &RenderContext,
-  transform: Affine,
 ) -> Option<Placement> {
-  let expanded = expand_filter_bounds(
-    &context.style.misc1_data.filter,
-    viewport.bounds(),
-    &context.sizing,
-    transform,
+  let map = |bounds, direction| {
+    map_filter_bounds(
+      &context.style.misc1_data.filter,
+      bounds,
+      &context.sizing,
+      context.transform,
+      direction,
+    )
+  };
+  let source = CanvasViewport::covering(map(viewport.bounds(), MapDirection::Reverse))
+    .and_then(|clip| clip.clamp_bounds(content, 2))
+    .map(clamp_to_max_texture_size)?;
+  let output = viewport.clamp_bounds(
+    map(CanvasViewport::from(source).bounds(), MapDirection::Forward),
+    0,
   );
 
-  CanvasViewport::covering(expanded)
-    .and_then(|clip| clip.clamp_bounds(bounds, 2))
-    .map(clamp_to_max_texture_size)
+  Some(output.map_or(source, |output| surface_with_output(source, output)))
 }
 
 /// cc's render surface for a group drawn in its own layer space: the group's `bounds`, in its
@@ -522,15 +530,15 @@ fn layer_placement(
 /// max texture size.
 fn layer_space_surface(
   viewport: CanvasViewport,
-  bounds: Option<SceneBounds>,
+  content: Option<SceneBounds>,
   context: &RenderContext,
   scale: Point<f32>,
 ) -> Option<CanvasViewport> {
   let to_layer = context.transform.invert_layer_residual()?;
   let visible = viewport.bounds().mapped(to_layer)?;
   let reach = filter_padding(&context.style.misc1_data.filter, &context.sizing, scale);
-  let content = bounds
-    .and_then(|bounds| bounds.mapped(to_layer))
+  let content = content
+    .and_then(|content| content.mapped(to_layer))
     .unwrap_or(visible);
 
   CanvasViewport::render_surface(visible, reach, content, 2)
@@ -682,6 +690,17 @@ mod tests {
     }"##;
 
     assert!(alphas(&render_json(skewed)?).iter().any(|&alpha| alpha > 0));
+    Ok(())
+  }
+
+  /// A shadow cast far off the canvas widens the filter's bounds past the max texture size, and
+  /// the surface still keeps the source the canvas shows, as cc clamps the source alone.
+  #[test]
+  fn a_shadow_cast_far_off_the_canvas_keeps_its_source() -> TestResult {
+    let fill = r#""backgroundColor": "red", "filter": "drop-shadow(-10000px 0 0 black)""#;
+    let alpha = alphas(&render_json(&transformed_box("none", fill))?);
+
+    assert_eq!(alpha[(20 * 100) + 20], 255, "the box is drawn");
     Ok(())
   }
 

@@ -76,6 +76,35 @@ pub(crate) fn clamp_to_max_texture_size(placement: Placement) -> Placement {
   }
 }
 
+/// A render surface holding `source` and the part of `output` its filters write past it, grown
+/// from `source` toward `output` on each axis while the axis fits [`MAX_TEXTURE_SIZE`].
+/// Approximate: cc's surface holds the source alone and draws the filters' output straight onto
+/// its target, where takumi filters a layer in place, so output further than the max texture
+/// size from the source is cut.
+pub(crate) fn surface_with_output(source: Placement, output: Placement) -> Placement {
+  let grow = |start: i32, size: u32, output_start: i32, output_size: u32| {
+    let (start, end) = (i64::from(start), i64::from(start) + i64::from(size));
+    let output_end = i64::from(output_start) + i64::from(output_size);
+    let room = i64::from(MAX_TEXTURE_SIZE.saturating_sub(size));
+    let before = (start - i64::from(output_start)).clamp(0, room);
+    let after = (output_end - end).clamp(0, room - before);
+
+    (
+      (start - before) as i32,
+      (end - start + before + after) as u32,
+    )
+  };
+  let (left, width) = grow(source.left, source.width, output.left, output.width);
+  let (top, height) = grow(source.top, source.height, output.top, output.height);
+
+  Placement {
+    left,
+    top,
+    width,
+    height,
+  }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct SamplingOptions {
   pub logical_to_source: Affine,

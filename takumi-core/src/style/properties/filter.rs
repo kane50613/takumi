@@ -203,7 +203,43 @@ pub fn expand_filter_bounds(
   sizing: &SizingContext,
   transform: Affine,
 ) -> SceneBounds {
-  // Mapping through the layer and back would grow turned bounds to an enclosing rectangle twice.
+  in_filter_layer(filters, bounds, transform, |layer, scale| {
+    let forward = map_in_layer(filters, layer, sizing, scale, MapDirection::Forward);
+
+    forward.union(map_in_layer(
+      filters,
+      layer,
+      sizing,
+      scale,
+      MapDirection::Reverse,
+    ))
+  })
+}
+
+/// cc's `FilterOperations::MapRect` or `MapRectReverse`: the pixels `filters` write from
+/// `bounds`, or those they read to fill them, in the space `transform` maps local px to.
+/// <https://source.chromium.org/chromium/chromium/src/+/main:cc/paint/filter_operations.cc>
+pub fn map_filter_bounds(
+  filters: &[Filter],
+  bounds: SceneBounds,
+  sizing: &SizingContext,
+  transform: Affine,
+  direction: MapDirection,
+) -> SceneBounds {
+  in_filter_layer(filters, bounds, transform, |layer, scale| {
+    map_in_layer(filters, layer, sizing, scale, direction)
+  })
+}
+
+/// `map` run on `bounds` in the render surface `transform` draws a filtered layer into, at its
+/// scale, and mapped back. Bounds come back unchanged when no filter moves a pixel, since mapping
+/// through the layer and back would grow turned bounds to an enclosing rectangle twice.
+fn in_filter_layer(
+  filters: &[Filter],
+  bounds: SceneBounds,
+  transform: Affine,
+  map: impl FnOnce(SceneBounds, Point<f32>) -> SceneBounds,
+) -> SceneBounds {
   if !filters.iter().any(Filter::moves_pixels) {
     return bounds;
   }
@@ -215,16 +251,25 @@ pub fn expand_filter_bounds(
   else {
     return bounds;
   };
-  let map =
-    |bounds, filter: &Filter, direction| filter.map_bounds(bounds, sizing, scale, direction);
-  let forward = filters.iter().fold(layer, |bounds, filter| {
-    map(bounds, filter, MapDirection::Forward)
-  });
-  let reverse = filters.iter().rev().fold(layer, |bounds, filter| {
-    map(bounds, filter, MapDirection::Reverse)
-  });
 
-  forward.union(reverse).mapped(residual).unwrap_or(bounds)
+  map(layer, scale).mapped(residual).unwrap_or(bounds)
+}
+
+/// `filters` mapped over `bounds` in a layer drawn at `scale`, in order forward or in reverse
+/// order back.
+fn map_in_layer(
+  filters: &[Filter],
+  bounds: SceneBounds,
+  sizing: &SizingContext,
+  scale: Point<f32>,
+  direction: MapDirection,
+) -> SceneBounds {
+  let map = |bounds, filter: &Filter| filter.map_bounds(bounds, sizing, scale, direction);
+
+  match direction {
+    MapDirection::Forward => filters.iter().fold(bounds, map),
+    MapDirection::Reverse => filters.iter().rev().fold(bounds, map),
+  }
 }
 
 /// An ordered list of [`Filter`] values.

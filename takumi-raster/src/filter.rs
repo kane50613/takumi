@@ -20,6 +20,7 @@ use crate::{
   mul_div_255, render_mask,
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{AbsoluteColor, Affine, BlendMode, Filter, ImageScalingAlgorithm, SizingContext},
+  surface_with_output,
 };
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
@@ -370,10 +371,10 @@ fn filtered_backdrop(
 }
 
 impl CanvasViewport {
-  /// A render surface drawn in an element's own space, as cc draws one: the part of `content`
-  /// within `visible` grown by `reach` on every side and `margin` past `content`, all in the
-  /// element's space, clamped to the max texture size. None only where nothing of `content` is
-  /// visible.
+  /// A render surface drawn in an element's own space, as cc draws one: the part of the source
+  /// `content` within `visible` grown by `reach` on every side and `margin` past `content`, all
+  /// in the element's space, clamped to the max texture size, then grown by the `reach` its
+  /// filters write within `visible`. None only where nothing of `content` is visible.
   pub(crate) fn render_surface(
     visible: SceneBounds,
     reach: i32,
@@ -386,15 +387,13 @@ impl CanvasViewport {
       right: visible.right.saturating_add(reach),
       bottom: visible.bottom.saturating_add(reach),
     })?;
-    let placement = clamp_to_max_texture_size(clip.clamp_bounds(content, margin)?);
+    let source = clamp_to_max_texture_size(clip.clamp_bounds(content, margin)?);
+    let output = CanvasViewport::covering(visible)
+      .and_then(|visible| visible.clamp_bounds(CanvasViewport::from(source).bounds(), reach));
 
-    Some(Self {
-      origin: Point {
-        x: placement.left,
-        y: placement.top,
-      },
-      size: Size::new(placement.width, placement.height),
-    })
+    Some(Self::from(
+      output.map_or(source, |output| surface_with_output(source, output)),
+    ))
   }
 }
 

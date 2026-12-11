@@ -33,6 +33,18 @@ pub(crate) struct CanvasViewport {
   pub(crate) size: Size<u32>,
 }
 
+impl From<Placement> for CanvasViewport {
+  fn from(placement: Placement) -> Self {
+    Self {
+      origin: Point {
+        x: placement.left,
+        y: placement.top,
+      },
+      size: Size::new(placement.width, placement.height),
+    }
+  }
+}
+
 impl CanvasViewport {
   /// A viewport for coordinates already localized to a buffer's own origin.
   pub(crate) fn local(size: Size<u32>) -> Self {

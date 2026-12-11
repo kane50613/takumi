@@ -804,8 +804,6 @@ mod tests {
   #[cfg(feature = "svg")]
   use crate::viewport::Viewport;
 
-  #[cfg(feature = "svg")]
-
   /// A skew steep enough that the residual's determinant falls under `invert`'s cutoff still
   /// inverts through the whole transform, which `invert` accepts.
   #[test]
@@ -837,6 +835,7 @@ mod tests {
     }
   }
 
+  #[cfg(feature = "svg")]
   #[test]
   fn a_scale_and_its_normal_inverse_multiply_back_to_identity() {
     let scale = Affine::scale(0.2, 0.2);

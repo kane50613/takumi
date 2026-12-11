@@ -1911,7 +1911,11 @@ fn set_effect_bounds(
       *parent_unknown |= unknown;
     }
 
-    properties.set_effect_bounds(id, (!unknown).then_some(grown).flatten());
+    properties.set_effect_bounds(
+      id,
+      (!unknown).then_some(grown).flatten(),
+      (!unknown).then_some(union).flatten(),
+    );
   }
 }
 
