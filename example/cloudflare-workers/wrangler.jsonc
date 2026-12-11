@@ -12,11 +12,4 @@
       "custom_domain": true,
     },
   ],
-  "rules": [
-    {
-      "type": "Data",
-      "globs": ["**/*.ttf", "**/*.woff", "**/*.woff2"],
-      "fallthrough": true,
-    },
-  ],
 }

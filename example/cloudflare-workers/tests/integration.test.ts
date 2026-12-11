@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, test } from "vitest";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 
 const HOST = "127.0.0.1";
@@ -77,6 +77,5 @@ describe("cloudflare-workers integration", () => {
 
   test("worker serves png image output", async () => {
     await waitForImageResponse(`http://${HOST}:${PORT}/?name=CI`, "image/png", 45_000);
-    expect(true).toBe(true);
   }, 60_000);
 });
