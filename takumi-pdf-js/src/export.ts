@@ -492,18 +492,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
   }
 
   /** Reads what a document and its bands need under `options`, then loads their font subsets and fetches their images. */
-  async prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
-    const { inner, fonts } = await this.ready();
-    const {
-      extras,
-      layout: { header, footer, pages, css, ...rest },
-    } = splitExtras(options);
-    const document = await resolveLayout(node, { header, footer, pages, css });
-    const layout = { ...rest, ...document.layout };
-
-    return prepareSource(fonts, document.node, layout, extras, (request) =>
-      inner.needs(document.node, ...needsArgs(layout, request)),
-    );
+  prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+    return this.read(node, options, prepareSource);
   }
 
   /** Renders a node tree, JSX, an HTML string, or a prepared document to PDF bytes. */
@@ -520,7 +510,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
 
     return renderPrepared(
       fonts,
-      node instanceof Prepared ? node : await this.read(node, options),
+      node instanceof Prepared ? node : await this.read(node, options, readSource),
       node instanceof Prepared ? options : { signal: options.signal },
       (native, opts) => inner.render(native, opts),
     );
@@ -564,8 +554,12 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     return renderPrepared(fonts, prepared, {}, (native, opts) => inner.measure(native, opts));
   }
 
-  /** A document and its bands read under `options` without fetching, for {@link render}. */
-  private async read(node: NodeInput, options: RenderOptions): Promise<PreparedSource> {
+  /** A document and its bands read under `options` with `collect`, which fetches their images when it prepares them. */
+  private async read(
+    node: NodeInput,
+    options: PrepareOptions | RenderOptions,
+    collect: typeof prepareSource,
+  ): Promise<PreparedSource> {
     const { inner, fonts } = await this.ready();
     const {
       extras,
@@ -574,7 +568,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     const document = await resolveLayout(node, { header, footer, pages, css });
     const layout = { ...rest, ...document.layout };
 
-    return readSource(fonts, document.node, layout, extras, (request) =>
+    return collect(fonts, document.node, layout, extras, (request) =>
       inner.needs(document.node, ...needsArgs(layout, request)),
     );
   }
