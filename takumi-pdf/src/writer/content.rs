@@ -4,6 +4,7 @@ use std::{cell::RefCell, collections::HashSet, rc::Rc, slice, sync::Arc};
 
 use float_cmp::approx_eq;
 use pdf_writer::{Content, Finish, Name, Str, TextStr, types::TextRenderingMode};
+use smallvec::SmallVec;
 #[cfg(feature = "images")]
 use takumi_core::geometry::Size;
 use takumi_core::{
@@ -31,12 +32,11 @@ use crate::writer::{
   },
   interchange::tagging::ContentTag,
   num::NormalizedF32,
-  resource,
-  resource::{Resource, ResourceDictionaryBuilder},
+  resource::{self, Resource, ResourceDictionaryBuilder, ResourceName},
   serialize::{MaybeDeviceColorSpace, SerializeContext},
   stream::Stream,
   text::{
-    Font, FontContainer, FontIdentifier, Glyph, GlyphId, PDF_UNITS_PER_EM, PdfFont,
+    Font, FontContainer, Glyph, GlyphId, PDF_UNITS_PER_EM, PdfFont,
     group::{GlyphGroup, GlyphGrouper, GlyphSpan, GlyphSpanner, use_text_spanner},
     type3::ColoredGlyph,
   },
@@ -66,7 +66,7 @@ pub(crate) struct ContentBuilder {
 /// the current resource dictionary
 enum ContentColorSpace {
   Device,
-  Named(String),
+  Named(ResourceName),
 }
 
 impl ContentBuilder {
@@ -549,27 +549,24 @@ impl ContentBuilder {
     sc: &mut SerializeContext,
     cur_x: &mut f32,
     cur_y: f32,
-    font_identifier: FontIdentifier,
+    font_resource: crate::writer::resource::Font,
     pdf_font: &dyn PdfFont,
     size: f32,
     context_color: rgb::Color,
     glyphs: &[impl Glyph],
     text: &str,
   ) {
-    let font_name = self
-      .rd_builder
-      .register_resource(sc.register_font_identifier(font_identifier));
+    let font_name = self.rd_builder.register_resource(font_resource);
     self.content.set_font(font_name.to_pdf_name(), size);
     self
       .content
       .set_text_matrix([1.0, 0.0, 0.0, -1.0, *cur_x, cur_y]);
 
+    let is_last_resort = pdf_font.font().postscript_name() == Some("LastResort");
     for glyph in glyphs {
-      if glyph.glyph_id() == GlyphId::new(0)
-        || pdf_font.font().postscript_name() == Some("LastResort")
-      {
+      if glyph.glyph_id() == GlyphId::new(0) || is_last_resort {
         sc.register_validation_error(ValidationError::ContainsNotDefGlyph(
-          pdf_font.font(),
+          pdf_font.font().clone(),
           glyph.location(),
           text[glyph.text_range()].to_string(),
         ));
@@ -624,21 +621,21 @@ impl ContentBuilder {
     let mut adjustment = 0.0;
     let mut positioned = self.content.show_positioned();
     let mut items = positioned.items();
+    let font = pdf_font.font();
+    let pdf_upem = pdf_font.units_per_em();
+    let font_upem = font.units_per_em();
 
     for glyph in glyphs {
-      let Some(pdf_glyph) = pdf_font.get_gid(ColoredGlyph::new(glyph.glyph_id(), context_color))
-      else {
+      let glyph_id = glyph.glyph_id();
+      let Some(pdf_glyph) = pdf_font.get_gid(ColoredGlyph::new(glyph_id, context_color)) else {
         continue;
       };
 
-      let scale = |val| val * pdf_font.units_per_em();
-
-      let x_advance = scale(glyph.x_advance(1.0));
-      let font_advance = pdf_font
-        .font()
-        .advance_width(glyph.glyph_id())
-        .map(|n| scale(n / pdf_font.font().units_per_em()));
-      let x_offset = scale(glyph.x_offset(1.0));
+      let x_advance = glyph.x_advance(1.0) * pdf_upem;
+      let font_advance = font
+        .advance_width(glyph_id)
+        .map(|n| (n / font_upem) * pdf_upem);
+      let x_offset = glyph.x_offset(1.0) * pdf_upem;
 
       adjustment += x_offset;
 
@@ -650,7 +647,7 @@ impl ContentBuilder {
         }
 
         // Adjustment is always in 1000 units, even for Type3 fonts.
-        items.adjust(-(adjustment / pdf_font.units_per_em() * PDF_UNITS_PER_EM));
+        items.adjust(-(adjustment / pdf_upem * PDF_UNITS_PER_EM));
         adjustment = 0.0;
       }
 
@@ -796,9 +793,12 @@ impl ContentBuilder {
     }
 
     let closing = fragment.actual_text().and_then(|_| {
-      let font = font_container.borrow().cid_font().font();
-
-      closing_spacing(fragment.glyphs(), &font, *cur_x, font_size)
+      closing_spacing(
+        fragment.glyphs(),
+        font_container.borrow().cid_font().font(),
+        *cur_x,
+        font_size,
+      )
     });
 
     // Segment into glyph runs that can be encoded in one go using a PDF
@@ -846,8 +846,11 @@ impl ContentBuilder {
     font_size: f32,
     closing: Option<f32>,
   ) {
+    let font_resource = font_container
+      .borrow_mut()
+      .slot_resource(glyph_group.font_slot, sc);
     let borrowed = font_container.borrow();
-    let Some(pdf_font) = borrowed.get_from_identifier(glyph_group.font_identifier.clone()) else {
+    let Some(pdf_font) = borrowed.get_slot(glyph_group.font_slot) else {
       return;
     };
 
@@ -880,7 +883,7 @@ impl ContentBuilder {
         sc,
         cur_x,
         y,
-        glyph_group.font_identifier.clone(),
+        font_resource,
         pdf_font,
         font_size,
         context_color,
@@ -895,7 +898,7 @@ impl ContentBuilder {
         sc,
         cur_x,
         y,
-        glyph_group.font_identifier,
+        font_resource,
         pdf_font,
         font_size,
         context_color,
@@ -1055,7 +1058,7 @@ impl ContentBuilder {
       self.content.transform(transform.to_cols_array());
     }
 
-    let state = self.graphics_states.cur().ext_g_state().clone();
+    let state = *self.graphics_states.cur().ext_g_state();
 
     if !state.empty() {
       let ext = self
@@ -1078,7 +1081,7 @@ impl ContentBuilder {
     opacity: NormalizedF32,
     sc: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
-    mut set_pattern_fn: impl FnMut(&mut Content, String),
+    mut set_pattern_fn: impl FnMut(&mut Content, ResourceName),
     mut set_solid_fn: impl FnMut(&mut Content, ContentColorSpace, &Color),
   ) {
     let pattern_transform =
@@ -1193,7 +1196,7 @@ impl ContentBuilder {
     serializer_context: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
   ) {
-    fn set_pattern_fn(content: &mut Content, color_space: String) {
+    fn set_pattern_fn(content: &mut Content, color_space: ResourceName) {
       content.set_fill_color_space(pdf_writer::types::ColorSpaceOperand::Pattern);
       content.set_fill_pattern(None, color_space.to_pdf_name());
     }
@@ -1234,7 +1237,7 @@ impl ContentBuilder {
     serializer_context: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
   ) {
-    fn set_pattern_fn(content: &mut Content, color_space: String) {
+    fn set_pattern_fn(content: &mut Content, color_space: ResourceName) {
       content.set_stroke_color_space(pdf_writer::types::ColorSpaceOperand::Pattern);
       content.set_stroke_pattern(None, color_space.to_pdf_name());
     }
@@ -1369,24 +1372,25 @@ enum PathOp {
 /// point repeated, from the zero-radius arcs, and with the closing edge written
 /// out before the close. Neither paints anything. What is left of a rectangle is
 /// then four points, which `re` states in one operator.
-fn simplify_path(path_data: impl Iterator<Item = PathCommand>) -> Vec<PathOp> {
-  let mut out = Vec::new();
-  let mut subpath: Vec<PathCommand> = Vec::new();
+fn simplify_path(path_data: impl Iterator<Item = PathCommand>) -> SmallVec<[PathOp; 8]> {
+  let mut out = SmallVec::new();
+  let mut subpath: SmallVec<[PathCommand; 8]> = SmallVec::new();
 
-  let flush = |subpath: &mut Vec<PathCommand>, out: &mut Vec<PathOp>, closed: bool| {
-    // `re` appends a closed subpath, so it stands in for the close as well.
-    if closed && let Some(rect) = as_rect(subpath) {
-      subpath.clear();
-      out.push(rect);
-      return;
-    }
+  let flush =
+    |subpath: &mut SmallVec<[PathCommand; 8]>, out: &mut SmallVec<[PathOp; 8]>, closed: bool| {
+      // `re` appends a closed subpath, so it stands in for the close as well.
+      if closed && let Some(rect) = as_rect(subpath) {
+        subpath.clear();
+        out.push(rect);
+        return;
+      }
 
-    out.extend(subpath.drain(..).map(PathOp::Segment));
+      out.extend(subpath.drain(..).map(PathOp::Segment));
 
-    if closed {
-      out.push(PathOp::Segment(PathCommand::Close));
-    }
-  };
+      if closed {
+        out.push(PathOp::Segment(PathCommand::Close));
+      }
+    };
 
   for segment in path_data {
     match segment {

@@ -5,13 +5,14 @@ use std::collections::hash_map::Entry;
 use std::{cell::RefCell, rc::Rc};
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 #[cfg(all(feature = "svg", feature = "images"))]
 use takumi_core::resources::image::SvgPicture;
 #[cfg(all(feature = "images", feature = "svg"))]
 use takumi_core::resources::image::{ImageSource, SvgSource};
 #[cfg(feature = "images")]
 use takumi_core::{
-  blur::blur_rgba,
+  blur::{blur_alpha, image_filter_sigma},
   context::RenderContext,
   layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
   resources::glyph::ResolvedBitmapGlyph,
@@ -83,7 +84,7 @@ use crate::{
 use crate::{svg::SvgPainter, writer::xobject::XObject};
 
 /// Blob identity, collection index, and the variation coordinates the run was shaped at.
-type FontKey = (u64, u32, Vec<([u8; 4], u32)>);
+type FontKey = (u64, u32, SmallVec<[([u8; 4], u32); 4]>);
 
 /// Writer fonts embedded so far, one per distinct instance.
 type FontMap = FxHashMap<FontKey, Font>;
@@ -2842,18 +2843,20 @@ fn draw_blurred_silhouettes(
     );
     let padded_width = width + 2 * pad;
     let padded_height = height + 2 * pad;
-    let mut alpha = vec![0u8; width * height];
-    let mut pixels = vec![[0u8; 4]; padded_width * padded_height];
+    let mut raw = vec![0u8; width * height];
+    let mut alpha = vec![0u8; padded_width * padded_height];
 
-    bitmap.write_alpha_mask(&mut alpha);
-    for (row, line) in alpha.chunks_exact(width.max(1)).enumerate() {
-      for (column, value) in line.iter().enumerate() {
-        pixels[(row + pad) * padded_width + column + pad][3] = *value;
-      }
+    bitmap.write_alpha_mask(&mut raw);
+    for (row, line) in raw.chunks_exact(width.max(1)).enumerate() {
+      let dst_start = (row + pad) * padded_width + pad;
+      alpha[dst_start..dst_start + width].copy_from_slice(line);
     }
-    blur_rgba(&mut pixels, padded_width, padded_height, sigma);
-
-    let alpha: Vec<u8> = pixels.iter().map(|pixel| pixel[3]).collect();
+    blur_alpha(
+      &mut alpha,
+      padded_width,
+      padded_height,
+      image_filter_sigma(sigma),
+    );
 
     draw_alpha(
       &alpha,
@@ -2882,17 +2885,17 @@ fn draw_alpha(
   let Some(size) = Size::positive(width as f32, height as f32) else {
     return;
   };
-  let data = alpha
-    .iter()
-    .flat_map(|alpha| {
-      let alpha = (u16::from(*alpha) * u16::from(color[3]) + 127) / 255;
+  let mut rgb = Vec::with_capacity(alpha.len() * 3);
+  let mut out_alpha = Vec::with_capacity(alpha.len());
+  for &value in alpha {
+    rgb.extend_from_slice(&color[..3]);
+    out_alpha.push(((u16::from(value) * u16::from(color[3]) + 127) / 255) as u8);
+  }
 
-      [color[0], color[1], color[2], alpha as u8]
-    })
-    .collect();
+  let image = PdfImage::from_rgb8_and_alpha(&rgb, &out_alpha, width, height);
 
   surface.push_transform(&transform);
-  surface.draw_image(PdfImage::from_rgba8(data, width, height), size);
+  surface.draw_image(image, size);
   surface.pop();
 }
 

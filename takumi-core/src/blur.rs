@@ -41,15 +41,16 @@ pub fn blur_rgba(pixels: &mut [[u8; 4]], width: usize, height: usize, sigma: f32
 /// capped as Skia's `SkBlurImageFilter` caps every image filter's blur.
 #[inline]
 pub fn blur_rgba_axes(pixels: &mut [[u8; 4]], width: usize, height: usize, sigma: Point<f32>) {
-  let cap = |sigma: f32| {
-    if sigma > MAX_IMAGE_FILTER_SIGMA {
-      MAX_IMAGE_FILTER_SIGMA
-    } else {
-      sigma
-    }
-  };
+  blur_in_place(pixels, width, height, sigma.map(image_filter_sigma));
+}
 
-  blur_in_place(pixels, width, height, sigma.map(cap));
+/// `sigma` capped as Skia's `SkBlurImageFilter` caps every image filter's blur.
+pub fn image_filter_sigma(sigma: f32) -> f32 {
+  if sigma > MAX_IMAGE_FILTER_SIGMA {
+    MAX_IMAGE_FILTER_SIGMA
+  } else {
+    sigma
+  }
 }
 
 /// Skia's `kMaxSigma` in `SkBlurImageFilter.cpp`.

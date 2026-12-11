@@ -40,11 +40,15 @@ pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<O
 
   for batch in objects.chunks(STREAM_CAPACITY) {
     let stream_ref = next_ref.bump();
-    let mut header = Vec::new();
-    let mut bodies = Vec::new();
+    let bodies_cap: usize = batch.iter().map(|(_, body)| body.len() + 1).sum();
+    let mut header = Vec::with_capacity(batch.len() * 14 + bodies_cap);
+    let mut bodies = Vec::with_capacity(bodies_cap);
 
     for (index, (id, body)) in batch.iter().enumerate() {
-      header.extend_from_slice(format!("{} {} ", id.get(), bodies.len()).as_bytes());
+      push_decimal(&mut header, id.get());
+      header.push(b' ');
+      push_decimal(&mut header, bodies.len());
+      header.push(b' ');
       bodies.extend_from_slice(body);
       bodies.push(b'\n');
       entries.push((id.get(), stream_ref.get(), index as u16));
@@ -122,25 +126,27 @@ fn split(chunk: &Chunk) -> Option<Vec<(Ref, &[u8])>> {
   let ids = chunk.refs().collect::<Vec<_>>();
   let mut objects = Vec::with_capacity(ids.len());
   let mut pos = 0;
+  let mut header_buf = [0u8; 20];
+  let mut next_header_buf = [0u8; 20];
 
   for (i, id) in ids.iter().enumerate() {
-    let header = format!("{} 0 obj", id.get());
+    let header = format_obj_header(id.get(), &mut header_buf);
 
-    if !bytes[pos..].starts_with(header.as_bytes()) {
+    if !bytes[pos..].starts_with(header) {
       return None;
     }
 
     let next_header = ids
       .get(i + 1)
-      .map(|next| format!("{} 0 obj", next.get()).into_bytes());
+      .map(|next| format_obj_header(next.get(), &mut next_header_buf));
     let body_start = pos + header.len();
     let mut search = body_start;
 
     let (end, next) = loop {
-      let found = search + find(&bytes[search..], b"endobj")?;
+      let found = search + find_endobj(&bytes[search..])?;
       let after = skip_whitespace(bytes, found + b"endobj".len());
 
-      let matches = match &next_header {
+      let matches = match next_header {
         Some(next_header) => bytes[after..].starts_with(next_header),
         None => after == bytes.len(),
       };
@@ -159,10 +165,38 @@ fn split(chunk: &Chunk) -> Option<Vec<(Ref, &[u8])>> {
   Some(objects)
 }
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-  haystack
-    .windows(needle.len())
-    .position(|window| window == needle)
+/// `value` in decimal ASCII, appended to `out`.
+fn push_decimal(out: &mut Vec<u8>, value: impl itoa::Integer) {
+  out.extend_from_slice(itoa::Buffer::new().format(value).as_bytes());
+}
+
+/// `<id> 0 obj`, the header an object in a chunk opens with, written into `buf`.
+fn format_obj_header(id: i32, buf: &mut [u8; 20]) -> &[u8] {
+  let mut number = itoa::Buffer::new();
+  let digits = number.format(id).as_bytes();
+  let len = digits.len() + b" 0 obj".len();
+
+  buf[..digits.len()].copy_from_slice(digits);
+  buf[digits.len()..len].copy_from_slice(b" 0 obj");
+  &buf[..len]
+}
+
+fn find_endobj(haystack: &[u8]) -> Option<usize> {
+  const NEEDLE: &[u8; 6] = b"endobj";
+  if haystack.len() < NEEDLE.len() {
+    return None;
+  }
+  let mut pos = 0;
+  // Scan for the rare terminal `'j'` so LLVM auto-vectorizes across 16 bytes/step and avoids
+  // matching frequent `'e'` bytes in PDF names (`/Type`, `/Parent`, ...).
+  while let Some(offset) = haystack[pos + 5..].iter().position(|&b| b == b'j') {
+    let start = pos + offset;
+    if &haystack[start..start + 6] == NEEDLE {
+      return Some(start);
+    }
+    pos = start + 1;
+  }
+  None
 }
 
 fn skip_whitespace(bytes: &[u8], from: usize) -> usize {

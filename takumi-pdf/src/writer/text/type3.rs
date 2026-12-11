@@ -1,4 +1,4 @@
-use std::{collections::HashSet, hash::Hash, ops::DerefMut};
+use std::{hash::Hash, ops::DerefMut};
 
 use pdf_writer::{
   Finish, Name, Ref, Str,
@@ -15,7 +15,7 @@ use crate::writer::{
   configure::PdfVersion,
   geom::{UNIT_RECT, expand, pdf_rect},
   graphics::{paint::Fill, xobject::XObject},
-  resource::ResourceDictionaryBuilder,
+  resource::{ResourceDictionaryBuilder, ResourceName},
   serialize::SerializeContext,
   stream::{FilterStreamBuilder, StreamBuilder},
   surface::Location,
@@ -51,8 +51,8 @@ pub(crate) struct Type3Font {
   font: Font,
   glyphs: Vec<ColoredGlyph>,
   widths: Vec<f32>,
-  cmap_entries: FxHashMap<Gid, (String, Option<Location>)>,
-  glyph_set: HashSet<ColoredGlyph>,
+  cmap_entries: Vec<Option<(String, Option<Location>)>>,
+  glyph_indices: FxHashMap<ColoredGlyph, Gid>,
   index: usize,
 }
 
@@ -61,9 +61,9 @@ impl Type3Font {
     Self {
       font,
       glyphs: Vec::new(),
-      cmap_entries: FxHashMap::default(),
+      cmap_entries: Vec::new(),
       widths: Vec::new(),
-      glyph_set: HashSet::new(),
+      glyph_indices: FxHashMap::default(),
       index,
     }
   }
@@ -82,22 +82,13 @@ impl Type3Font {
   }
 
   #[inline]
-  pub(crate) fn covers(&self, glyph: &ColoredGlyph) -> bool {
-    self.glyph_set.contains(glyph)
-  }
-
-  #[inline]
   pub(crate) fn get_gid(&self, glyph: &ColoredGlyph) -> Option<u8> {
-    self
-      .glyphs
-      .iter()
-      .position(|g| g == glyph)
-      .and_then(|n| u8::try_from(n).ok())
+    self.glyph_indices.get(glyph).copied()
   }
 
   #[inline]
   pub(crate) fn add_glyph(&mut self, glyph: ColoredGlyph) -> u8 {
-    if let Some(pos) = self.get_gid(&glyph) {
+    if let Some(&pos) = self.glyph_indices.get(&glyph) {
       pos
     } else {
       // The mapper starts a new font once this one is full.
@@ -105,7 +96,7 @@ impl Type3Font {
 
       let gid = u8::try_from(self.glyphs.len()).unwrap_or(u8::MAX);
 
-      self.glyph_set.insert(glyph);
+      self.glyph_indices.insert(glyph, gid);
       self.glyphs.push(glyph);
       self
         .widths
@@ -116,17 +107,25 @@ impl Type3Font {
 
   #[inline]
   pub(crate) fn get_codepoints(&self, gid: Gid) -> Option<&str> {
-    self.cmap_entries.get(&gid).map(|s| s.0.as_str())
+    self
+      .cmap_entries
+      .get(gid as usize)
+      .and_then(|entry| entry.as_ref())
+      .map(|s| s.0.as_str())
   }
 
   #[inline]
   pub(crate) fn set_codepoints(&mut self, gid: Gid, text: String, location: Option<Location>) {
-    self.cmap_entries.insert(gid, (text, location));
+    let idx = gid as usize;
+    if idx >= self.cmap_entries.len() {
+      self.cmap_entries.resize_with(idx + 1, || None);
+    }
+    self.cmap_entries[idx] = Some((text, location));
   }
 
   #[inline]
-  pub(crate) fn font(&self) -> Font {
-    self.font.clone()
+  pub(crate) fn font(&self) -> &Font {
+    &self.font
   }
 
   #[inline]
@@ -241,13 +240,6 @@ impl Type3Font {
     let italic_angle = self.font.italic_angle();
     let ascender = font_bbox.bottom;
     let descender = font_bbox.top;
-
-    let mut gids = self
-      .glyph_set
-      .iter()
-      .map(|g| g.glyph_id)
-      .collect::<Vec<_>>();
-    gids.sort();
     let base_font = base_font_name(&self.font);
 
     if let Some(descriptor_ref) = descriptor_ref {
@@ -340,18 +332,19 @@ impl Type3Font {
 
     let mut char_procs = type3_font.char_procs();
     for (gid, ref_) in glyph_streams.iter().enumerate() {
-      char_procs.pair(format!("g{gid}").to_pdf_name(), *ref_);
+      let name = ResourceName::from_prefix_and_number("g", gid as u32);
+      char_procs.pair(name.to_pdf_name(), *ref_);
     }
     char_procs.finish();
 
-    let names = (0..self.glyphs.len() as u16)
-      .map(|gid| format!("g{gid}"))
-      .collect::<Vec<_>>();
+    let names: Vec<ResourceName> = (0..self.glyphs.len() as u32)
+      .map(|gid| ResourceName::from_prefix_and_number("g", gid))
+      .collect();
 
     type3_font
       .encoding_custom()
       .differences()
-      .consecutive(0, names.iter().map(|n| n.to_pdf_name()));
+      .consecutive(0, names.iter().map(NameExt::to_pdf_name));
 
     type3_font.finish();
 
@@ -359,7 +352,7 @@ impl Type3Font {
       let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
 
       for g in (0..=u8::MAX).take(self.glyphs.len()) {
-        let entry = self.cmap_entries.get(&g);
+        let entry = self.cmap_entries.get(g as usize).and_then(Option::as_ref);
         write_cmap_entry(&self.font, entry, sc, &mut cmap, g);
       }
 
@@ -398,32 +391,14 @@ impl Type3FontMapper {
 }
 
 impl Type3FontMapper {
-  /// Given a requested glyph coverage, find the corresponding font identifier of the
-  /// font that contains it.
-  pub(crate) fn id_from_glyph(&self, glyph: &ColoredGlyph) -> Option<FontIdentifier> {
-    self
-      .fonts
-      .iter()
-      .position(|f| f.covers(glyph))
-      .map(|p| self.fonts[p].identifier())
+  #[inline]
+  pub(crate) fn get_slot(&self, id: Type3ID) -> Option<&Type3Font> {
+    self.fonts.get(id)
   }
 
-  /// Given a font identifier, return the corresponding Type3 font if it is part of
-  /// that type 3 font mapper.
-  pub(crate) fn font_from_id(&self, identifier: FontIdentifier) -> Option<&Type3Font> {
-    let pos = self
-      .fonts
-      .iter()
-      .position(|f| f.identifier() == identifier)?;
-    self.fonts.get(pos)
-  }
-
-  pub(crate) fn font_mut_from_id(&mut self, identifier: FontIdentifier) -> Option<&mut Type3Font> {
-    let pos = self
-      .fonts
-      .iter()
-      .position(|f| f.identifier() == identifier)?;
-    self.fonts.get_mut(pos)
+  #[inline]
+  pub(crate) fn get_slot_mut(&mut self, id: Type3ID) -> Option<&mut Type3Font> {
+    self.fonts.get_mut(id)
   }
 
   pub(crate) fn is_empty(&self) -> bool {
@@ -434,38 +409,31 @@ impl Type3FontMapper {
     &self.fonts
   }
 
-  pub(crate) fn add_glyph(&mut self, glyph: ColoredGlyph) -> (FontIdentifier, Gid) {
-    // If the glyph has already been added, return the font identifier of
-    // the type 3 font as well as the Type3 gid in that font.
-    if let Some(id) = self.id_from_glyph(&glyph)
-      && let Some(gid) = self
-        .font_from_id(id.clone())
-        .and_then(|font| font.get_gid(&glyph))
-    {
-      return (id, gid);
+  pub(crate) fn add_glyph_slot(&mut self, glyph: ColoredGlyph) -> (Type3ID, Gid) {
+    for (id, font) in self.fonts.iter().enumerate() {
+      if let Some(gid) = font.get_gid(&glyph) {
+        return (id, gid);
+      }
     }
 
+    let last_id = self.fonts.len().saturating_sub(1);
     if let Some(last_font) = self.fonts.last_mut() {
-      if last_font.is_full() {
-        // If the last Type3 font is full, create a new one.
-        let mut font = Type3Font::new(self.font.clone(), self.fonts.len());
-        let id = font.identifier();
-        let gid = font.add_glyph(glyph);
-        self.fonts.push(font);
-        (id, gid)
-      } else {
-        // Otherwise, insert it into the last Type3 font.
-        let id = last_font.identifier();
-        (id, last_font.add_glyph(glyph))
+      if !last_font.is_full() {
+        return (last_id, last_font.add_glyph(glyph));
       }
-    } else {
-      // If not Type3 font exists yet, create a new one.
-      let mut font = Type3Font::new(self.font.clone(), self.fonts.len());
-      let id = font.identifier();
-      let gid = font.add_glyph(glyph);
-      self.fonts.push(font);
-      (id, gid)
     }
+
+    let id = self.fonts.len();
+    let mut font = Type3Font::new(self.font.clone(), id);
+    let gid = font.add_glyph(glyph);
+    self.fonts.push(font);
+    (id, gid)
+  }
+
+  #[cfg(test)]
+  pub(crate) fn add_glyph(&mut self, glyph: ColoredGlyph) -> (FontIdentifier, Gid) {
+    let (id, gid) = self.add_glyph_slot(glyph);
+    (self.fonts[id].identifier(), gid)
   }
 }
 

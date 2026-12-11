@@ -10,13 +10,17 @@
 //! table for drawing glyphs: All you need to do is to provide the [`Font`] object with
 //! an appropriate index.
 
-use std::{collections::HashMap, fmt::Debug, hash::Hash};
+use std::{fmt::Debug, hash::Hash};
 
 use rustc_hash::FxHashMap;
 
-use crate::writer::text::{
-  cid::CIDFont,
-  type3::{ColoredGlyph, Type3Font, Type3FontMapper, Type3ID},
+use crate::writer::{
+  resource,
+  serialize::SerializeContext,
+  text::{
+    cid::{CIDFont, Cid},
+    type3::{ColoredGlyph, Gid, Type3Font, Type3FontMapper, Type3ID},
+  },
 };
 pub(crate) mod cid;
 pub(crate) mod font;
@@ -47,13 +51,29 @@ pub(crate) enum FontIdentifier {
   Type3(Type3Identifier),
 }
 
+/// Cheap `Copy` handle identifying which PDF font inside a [`FontContainer`] a glyph belongs to,
+/// avoiding [`FontIdentifier`] (`Arc<Font>`) clones on every glyph.
+#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
+pub(crate) enum FontSlot {
+  Cid,
+  Type3(Type3ID),
+}
+
+const UNMAPPED_CID: u32 = u32::MAX;
+
 /// A container that holds all PDF fonts belonging to an OTF font.
 pub(crate) struct FontContainer {
   font: Font,
   type3_mapper: Type3FontMapper,
   cid_font: CIDFont,
-  cid_cache: FxHashMap<u32, (FontIdentifier, PDFGlyph)>,
-  type3_cache: HashMap<ColoredGlyph, (FontIdentifier, PDFGlyph)>,
+  /// Direct lookup from 16-bit GID to CID (`UNMAPPED_CID` when absent).
+  cid_cache: Vec<u32>,
+  /// Fallback for any GID exceeding `u16::MAX`.
+  cid_cache_overflow: FxHashMap<u32, Cid>,
+  type3_cache: FxHashMap<ColoredGlyph, (Type3ID, Gid)>,
+  /// Cached PDF resource ref for this container's CID font, avoiding `Font` cloning and
+  /// `SipHasher13` on every text run.
+  cid_resource: Option<resource::Font>,
 }
 
 impl FontContainer {
@@ -61,9 +81,11 @@ impl FontContainer {
     Self {
       font: font.clone(),
       type3_mapper: Type3FontMapper::new(font.clone()),
-      cid_font: CIDFont::new(font.clone()),
-      cid_cache: Default::default(),
-      type3_cache: Default::default(),
+      cid_font: CIDFont::new(font),
+      cid_cache: Vec::new(),
+      cid_cache_overflow: FxHashMap::default(),
+      type3_cache: FxHashMap::default(),
+      cid_resource: None,
     }
   }
 
@@ -76,59 +98,107 @@ impl FontContainer {
   }
 
   #[inline]
-  pub(crate) fn get_from_identifier_mut(
+  pub(crate) fn has_type3(&self) -> bool {
+    !self.type3_cache.is_empty()
+  }
+
+  #[inline]
+  pub(crate) fn is_cached_cid(&self, glyph_id: GlyphId) -> bool {
+    let raw_id = glyph_id.to_u32();
+    if raw_id <= u16::MAX as u32 {
+      self
+        .cid_cache
+        .get(raw_id as usize)
+        .is_some_and(|&v| v != UNMAPPED_CID)
+    } else {
+      self.cid_cache_overflow.contains_key(&raw_id)
+    }
+  }
+
+  #[inline]
+  pub(crate) fn get_slot_mut(&mut self, slot: FontSlot) -> Option<&mut dyn PdfFont> {
+    match slot {
+      FontSlot::Cid => Some(&mut self.cid_font),
+      FontSlot::Type3(id) => self
+        .type3_mapper
+        .get_slot_mut(id)
+        .map(|f| f as &mut dyn PdfFont),
+    }
+  }
+
+  #[inline]
+  pub(crate) fn get_slot(&self, slot: FontSlot) -> Option<&dyn PdfFont> {
+    match slot {
+      FontSlot::Cid => Some(&self.cid_font),
+      FontSlot::Type3(id) => self.type3_mapper.get_slot(id).map(|f| f as &dyn PdfFont),
+    }
+  }
+
+  #[inline]
+  pub(crate) fn slot_resource(
     &mut self,
-    font_identifier: FontIdentifier,
-  ) -> Option<&mut dyn PdfFont> {
-    if self.cid_font.identifier() == font_identifier {
-      Some(&mut self.cid_font)
-    } else {
-      // If the identifier doesn't match either of CID or Type3, this will
-      // return `None`.
-      Some(self.type3_mapper.font_mut_from_id(font_identifier)?)
+    slot: FontSlot,
+    sc: &mut SerializeContext,
+  ) -> resource::Font {
+    match slot {
+      FontSlot::Cid => {
+        if let Some(res) = self.cid_resource {
+          return res;
+        }
+        let id = self.cid_font.identifier();
+        let res = sc.register_font_identifier(&id);
+        self.cid_resource = Some(res);
+        res
+      }
+      FontSlot::Type3(id) => {
+        let ident = FontIdentifier::Type3(Type3Identifier(self.font.clone(), id));
+        sc.register_font_identifier(&ident)
+      }
     }
   }
 
   #[inline]
-  pub(crate) fn get_from_identifier(
-    &self,
-    font_identifier: FontIdentifier,
-  ) -> Option<&dyn PdfFont> {
-    if self.cid_font.identifier() == font_identifier {
-      Some(&self.cid_font)
-    } else {
-      // If the identifier doesn't match either of CID or Type3, this will
-      // return `None`.
-      Some(self.type3_mapper.font_from_id(font_identifier)?)
+  pub(crate) fn add_glyph_slot(&mut self, glyph: ColoredGlyph) -> (FontSlot, PDFGlyph) {
+    let raw_id = glyph.glyph_id.to_u32();
+    if raw_id <= u16::MAX as u32 {
+      if let Some(&cid) = self.cid_cache.get(raw_id as usize)
+        && cid != UNMAPPED_CID
+      {
+        return (FontSlot::Cid, PDFGlyph::Cid(cid as Cid));
+      }
+    } else if let Some(&cid) = self.cid_cache_overflow.get(&raw_id) {
+      return (FontSlot::Cid, PDFGlyph::Cid(cid));
     }
-  }
 
-  #[inline]
-  pub(crate) fn add_glyph(&mut self, glyph: ColoredGlyph) -> (FontIdentifier, PDFGlyph) {
-    if let Some(e) = self
-      .cid_cache
-      .get(&glyph.glyph_id.to_u32())
-      .or_else(|| self.type3_cache.get(&glyph.to_owned()))
+    if !self.type3_cache.is_empty()
+      && let Some(&(type3_id, gid)) = self.type3_cache.get(&glyph)
     {
-      // We already know whether this glyph uses a CID or Type3 glyph.
-      e.clone()
-    } else if should_outline(&self.font, glyph.glyph_id) {
+      return (FontSlot::Type3(type3_id), PDFGlyph::Type3(gid));
+    }
+
+    if should_outline(&self.font, glyph.glyph_id) {
       let cid = self.cid_font.add_glyph(glyph.glyph_id);
-      let res = (self.cid_font.identifier(), PDFGlyph::Cid(cid));
-      self.cid_cache.insert(glyph.glyph_id.to_u32(), res.clone());
-      res
+      if raw_id <= u16::MAX as u32 {
+        let idx = raw_id as usize;
+        if idx >= self.cid_cache.len() {
+          self.cid_cache.resize(idx + 1, UNMAPPED_CID);
+        }
+        self.cid_cache[idx] = u32::from(cid);
+      } else {
+        self.cid_cache_overflow.insert(raw_id, cid);
+      }
+      (FontSlot::Cid, PDFGlyph::Cid(cid))
     } else {
-      let (identifier, gid) = self.type3_mapper.add_glyph(glyph.to_owned());
-      let res = (identifier, PDFGlyph::Type3(gid));
-      self.type3_cache.insert(glyph.to_owned(), res.clone());
-      res
+      let (type3_id, gid) = self.type3_mapper.add_glyph_slot(glyph);
+      self.type3_cache.insert(glyph, (type3_id, gid));
+      (FontSlot::Type3(type3_id), PDFGlyph::Type3(gid))
     }
   }
 }
 
 pub(crate) trait PdfFont {
   fn units_per_em(&self) -> f32;
-  fn font(&self) -> Font;
+  fn font(&self) -> &Font;
   fn get_codepoints(&self, pdf_glyph: PDFGlyph) -> Option<&str>;
   fn set_codepoints(
     &mut self,
@@ -145,7 +215,7 @@ impl PdfFont for Type3Font {
     self.unit_per_em()
   }
 
-  fn font(&self) -> Font {
+  fn font(&self) -> &Font {
     Type3Font::font(self)
   }
 
@@ -169,7 +239,7 @@ impl PdfFont for Type3Font {
   }
 
   fn get_gid(&self, glyph: ColoredGlyph) -> Option<PDFGlyph> {
-    self.get_gid(&glyph.to_owned()).map(PDFGlyph::Type3)
+    self.get_gid(&glyph).map(PDFGlyph::Type3)
   }
 
   fn force_fill(&self) -> bool {
@@ -182,7 +252,7 @@ impl PdfFont for CIDFont {
     self.units_per_em()
   }
 
-  fn font(&self) -> Font {
+  fn font(&self) -> &Font {
     CIDFont::font(self)
   }
 

@@ -1,6 +1,7 @@
+use std::sync::OnceLock;
+
 use pdf_writer::{Chunk, Finish, Name, Pdf, Ref, Str, TextStr};
 use rustc_hash::FxHashMap;
-use std::sync::OnceLock;
 use xmp_writer::{RenditionClass, XmpWriter};
 
 use crate::writer::{
@@ -13,6 +14,40 @@ use crate::writer::{
 };
 
 type DChunk = Deferred<Chunk>;
+
+/// Flat array mapping old object [`Ref`] numbers to remapped [`Ref`] numbers, avoiding hash
+/// lookups during chunk renumbering.
+struct RefRemapper {
+  slots: Vec<Option<Ref>>,
+}
+
+impl RefRemapper {
+  fn with_capacity(max_ref: i32) -> Self {
+    let len = usize::try_from(max_ref).unwrap_or(0).saturating_add(1);
+    Self {
+      slots: vec![None; len],
+    }
+  }
+
+  #[inline]
+  fn insert(&mut self, old: Ref, new: Ref) -> Option<Ref> {
+    let idx = old.get() as usize;
+    if idx >= self.slots.len() {
+      self.slots.resize(idx + 1, None);
+    }
+    self.slots[idx].replace(new)
+  }
+
+  #[inline]
+  fn get(&self, old: Ref) -> Ref {
+    self
+      .slots
+      .get(old.get() as usize)
+      .copied()
+      .flatten()
+      .unwrap_or(old)
+  }
+}
 
 /// Collects all chunks that we create while building
 /// the PDF and then writes them out in an orderly manner.
@@ -100,7 +135,7 @@ impl ChunkContainer {
     sc: &mut SerializeContext,
   ) -> WriterResult<(Pdf, Ref, Option<ObjectStreams>)> {
     let mut remapped_ref = Ref::new(1);
-    let mut remapper = FxHashMap::default();
+    let mut remapper = RefRemapper::with_capacity(sc.cur_ref.get());
 
     // Allows us to estimate the capacity we will need for the new PDF.
     let mut chunks_byte_len = 0;
@@ -143,7 +178,7 @@ impl ChunkContainer {
     // point at them.
     let object_stream = if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf15 {
       self.non_stream.struct_elements.take().and_then(|chunk| {
-        let renumbered = chunk.renumber(|old| remapper[&old]);
+        let renumbered = chunk.renumber(|old| remapper.get(old));
         let packed = object_stream::pack(&renumbered, &mut remapped_ref, &mut pdf);
 
         // Put the chunk back for the visit below to write as it stands.
@@ -159,7 +194,7 @@ impl ChunkContainer {
 
     // Write the chunks in all the fields.
     self.visit(sc, &mut |chunk| {
-      chunk.renumber_into(&mut pdf, |old| remapper[&old]);
+      chunk.renumber_into(&mut pdf, |old| remapper.get(old));
     })?;
 
     let missing_title = self.metadata.as_ref().is_none_or(|m| m.title.is_none());
@@ -248,7 +283,7 @@ impl ChunkContainer {
       let mut catalog = pdf.catalog(catalog_ref);
 
       if let Some(pt) = &self.non_stream.page_tree {
-        catalog.pages(remapper[&pt.0]);
+        catalog.pages(remapper.get(pt.0));
       }
 
       if let Some(meta_ref) = meta_ref {
@@ -256,7 +291,7 @@ impl ChunkContainer {
       }
 
       if let Some(oi) = &self.non_stream.destination_profiles {
-        catalog.pair(Name(b"OutputIntents"), remapper[&oi.0]);
+        catalog.pair(Name(b"OutputIntents"), remapper.get(oi.0));
       }
 
       if let Some(lang) = self.metadata.as_ref().and_then(|m| m.language.as_ref()) {
@@ -266,7 +301,7 @@ impl ChunkContainer {
       }
 
       if let Some(st) = &self.non_stream.struct_tree_root {
-        catalog.pair(Name(b"StructTreeRoot"), remapper[&st.0]);
+        catalog.pair(Name(b"StructTreeRoot"), remapper.get(st.0));
         let mut mark_info = catalog.mark_info();
         mark_info.marked(true);
         if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf16
@@ -288,7 +323,7 @@ impl ChunkContainer {
       }
 
       if let Some(ol) = &self.non_stream.outline {
-        catalog.outlines(remapper[&ol.0]);
+        catalog.outlines(remapper.get(ol.0));
       }
 
       let settings = sc.serialize_settings();
@@ -302,14 +337,14 @@ impl ChunkContainer {
         let mut embedded_name_entries = embedded_files_name_tree.names();
 
         for (name, _ref) in &embedded_files {
-          embedded_name_entries.insert(Str(name.as_bytes()), remapper[_ref]);
+          embedded_name_entries.insert(Str(name.as_bytes()), remapper.get(*_ref));
         }
       }
 
       if !embedded_files.is_empty() && settings.supports_associated_files() {
         let mut associated_files = catalog.insert(Name(b"AF")).array().typed();
         for _ref in embedded_files.values() {
-          associated_files.item(remapper[_ref]).finish();
+          associated_files.item(remapper.get(*_ref)).finish();
         }
       }
 

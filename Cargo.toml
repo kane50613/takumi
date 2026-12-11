@@ -19,6 +19,7 @@ members = [
 exclude = ["**/node_modules/**", "fuzz"]
 
 [workspace.dependencies]
+itoa = "1"
 arc-swap = "1"
 bitflags = "2.13"
 bumpalo = "3.20"
