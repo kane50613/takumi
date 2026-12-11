@@ -142,8 +142,7 @@ impl GradientTile {
     combined_mask: Option<MaskView<'_>>,
   ) {
     let width = pixmap.width();
-    let Some(bounds) = OverlayBounds::new(Size::new(width, pixmap.height()), offset, self.size)
-    else {
+    let Some(bounds) = OverlayBounds::new(pixmap.size(), offset, self.size) else {
       return;
     };
     let pixels = pixmap.pixels_mut();

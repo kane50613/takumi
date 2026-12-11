@@ -121,8 +121,7 @@ fn blit_sampled_paint_source_translation(
   }
 
   let canvas_width = pixmap.width();
-  let Some(bounds) = OverlayBounds::new(Size::new(canvas_width, pixmap.height()), offset, size)
-  else {
+  let Some(bounds) = OverlayBounds::new(pixmap.size(), offset, size) else {
     return;
   };
 
@@ -415,7 +414,7 @@ pub(crate) fn blit_paint_source_translation(
 
   let canvas_width = pixmap.width();
   let Some(bounds) = OverlayBounds::new(
-    Size::new(canvas_width, pixmap.height()),
+    pixmap.size(),
     offset,
     Size::new(source.width(), source.height()),
   ) else {
@@ -545,7 +544,7 @@ fn blit_solid_translation(
 
   let canvas_width = pixmap.width();
   let Some(bounds) = OverlayBounds::new(
-    Size::new(canvas_width, pixmap.height()),
+    pixmap.size(),
     offset,
     Size::new(source_width, source_height),
   ) else {
