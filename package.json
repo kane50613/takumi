@@ -7,7 +7,6 @@
     "takumi-bindings-js",
     "takumi-napi",
     "takumi-wasm",
-    "takumi-image-response",
     "takumi-pdf-js",
     "takumi-paint",
     "takumi-cli/npm",
@@ -38,7 +37,6 @@
     "typescript": "catalog:"
   },
   "overrides": {
-    "@takumi-rs/image-response": "workspace:*",
     "dompurify": "3.5.1",
     "rolldown-plugin-dts": "0.30.2",
     "takumi-js": "workspace:*",

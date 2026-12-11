@@ -2,7 +2,7 @@
 // declarations the packages publish in `dist`, so it needs them built first.
 import { readFile } from "node:fs/promises";
 import { Renderer as CoreRenderer, type CssInput } from "@takumi-rs/core";
-import init, { Renderer as WasmRenderer } from "@takumi-rs/wasm/no-bundler";
+import init, { Renderer as WasmRenderer } from "@takumi-rs/wasm";
 import { googleFonts } from "takumi-js/helpers";
 import { ImageResponse, type ImageResponseOptions } from "takumi-js/response";
 

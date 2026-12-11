@@ -336,18 +336,6 @@
         "react",
       ],
     },
-    "takumi-image-response": {
-      "name": "@takumi-rs/image-response",
-      "version": "2.23.2",
-      "dependencies": {
-        "takumi-js": "workspace:*",
-      },
-      "devDependencies": {
-        "@types/bun": "catalog:",
-        "tsdown": "catalog:",
-        "unrun": "catalog:",
-      },
-    },
     "takumi-js": {
       "name": "takumi-js",
       "version": "2.23.2",
@@ -453,7 +441,6 @@
     "webgpu",
   ],
   "overrides": {
-    "@takumi-rs/image-response": "workspace:*",
     "dompurify": "3.5.1",
     "rolldown-plugin-dts": "0.30.2",
     "takumi-js": "workspace:*",
@@ -1295,8 +1282,6 @@
     "@takumi-rs/core": ["@takumi-rs/core@workspace:takumi-napi"],
 
     "@takumi-rs/helpers": ["@takumi-rs/helpers@workspace:takumi-helpers"],
-
-    "@takumi-rs/image-response": ["@takumi-rs/image-response@workspace:takumi-image-response"],
 
     "@takumi-rs/wasm": ["@takumi-rs/wasm@workspace:takumi-wasm"],
 

@@ -229,13 +229,12 @@ cargo check -p takumi-wasm --target wasm32-unknown-unknown
 
 Build only the packages affected by the change:
 
-| Package             | Command                                          |
-| ------------------- | ------------------------------------------------ |
-| Helpers             | `bun run --filter ./takumi-helpers build`        |
-| WebAssembly binding | `bun run --filter ./takumi-wasm build:debug`     |
-| Image response      | `bun run --filter ./takumi-image-response build` |
-| PDF package         | `bun run --filter ./takumi-pdf-js build`         |
-| Paint package       | `bun run --filter ./takumi-paint build`          |
+| Package             | Command                                      |
+| ------------------- | -------------------------------------------- |
+| Helpers             | `bun run --filter ./takumi-helpers build`    |
+| WebAssembly binding | `bun run --filter ./takumi-wasm build:debug` |
+| PDF package         | `bun run --filter ./takumi-pdf-js build`     |
+| Paint package       | `bun run --filter ./takumi-paint build`      |
 
 The WebAssembly builds require `wasm-pack`. The PDF and paint packages have only a release build.
 

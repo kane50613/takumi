@@ -70,7 +70,6 @@ body:
         - "takumi-js"
         - "@takumi-rs/core"
         - "@takumi-rs/wasm"
-        - "@takumi-rs/image-response"
         - "@takumi-rs/helpers"
     validations:
       required: true

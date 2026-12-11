@@ -62,7 +62,6 @@ const releaseGroups: [ReleaseGroup, string[]][] = [
       "npm:@takumi-rs/core",
       "npm:@takumi-rs/helpers",
       "npm:@takumi-rs/wasm",
-      "npm:@takumi-rs/image-response",
       "cargo:takumi",
     ],
   ],
