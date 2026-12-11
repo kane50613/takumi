@@ -320,7 +320,7 @@ pub(crate) struct FilterImage {
 impl FilterImage {
   /// The image within `region`, each pixel kept by `mask`'s coverage.
   fn masked(&self, mask: &CoverageMask, region: Placement) -> Option<Pixmap> {
-    let mut out = Pixmap::new(Pixmap::checked_size(region.width, region.height)?)?;
+    let mut out = Pixmap::new(Size::new(region.width, region.height))?;
     let width = region.width as usize;
     let mask_width = mask.placement.width as usize;
 

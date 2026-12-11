@@ -339,9 +339,7 @@ impl<'a> SampledBitmapView<'a> {
   /// The source pixmap when the tile is drawn at exactly the source's size, so destination pixel
   /// `(x, y)` is source pixel `(x, y)`.
   pub(crate) fn identity_source(&self) -> Option<PixmapRef<'a>> {
-    (self.source.width() == self.logical_size.width
-      && self.source.height() == self.logical_size.height)
-      .then_some(self.source)
+    (self.source.size() == self.logical_size).then_some(self.source)
   }
 
   /// Keep the `(x + 0.5) * source / logical` form, casts included.
