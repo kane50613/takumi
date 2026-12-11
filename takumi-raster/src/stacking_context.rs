@@ -602,6 +602,41 @@ mod tests {
     Ok(())
   }
 
+  /// A backdrop wider than the max texture size, on a canvas the pixmap budget still allows,
+  /// filters all of it.
+  #[test]
+  fn a_backdrop_wider_than_the_max_texture_size_filters_whole() -> TestResult {
+    let fonts = Fonts::default();
+    let node: Node = serde_json::from_str(
+      r##"{
+        "type": "container",
+        "style": {
+          "display": "flex", "position": "relative", "width": "100%", "height": "100%",
+          "backgroundColor": "white"
+        },
+        "children": [{
+          "type": "container",
+          "style": {
+            "position": "absolute", "left": "0", "top": "0", "width": "100%",
+            "height": "100%", "backdropFilter": "brightness(0)"
+          },
+          "children": []
+        }]
+      }"##,
+    )?;
+    let image = render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((9000, 100)))
+        .node(node)
+        .fonts(&fonts)
+        .build(),
+    )?;
+
+    assert_eq!(image.get_pixel(8999, 50)[..3], [0, 0, 0]);
+
+    Ok(())
+  }
+
   /// A backdrop blur whose padding passes the max texture size still filters the backdrop under
   /// the element, the padding giving way rather than the element.
   #[test]

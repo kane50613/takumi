@@ -25,6 +25,7 @@ use crate::{
     AbsoluteColor, Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
     SizingContext,
   },
+  within_pixmap_pixel_budget,
 };
 #[cfg(feature = "svg")]
 use takumi_core::resources::image::{ImageError, parse_svg_filter};
@@ -394,7 +395,13 @@ impl FilterImage {
   /// transparent elsewhere, or none where `bounds` covers nothing.
   pub(crate) fn reframed(&self, bounds: SceneBounds) -> Option<Self> {
     let target = CanvasViewport::covering(bounds)?.clamp_bounds(bounds)?;
-    let target = clamp_to_max_texture_size(target);
+    // Bounds past the pixmap budget keep to the max texture size from their corner, as cc clamps a
+    // render surface.
+    let target = if within_pixmap_pixel_budget(Size::new(target.width, target.height)) {
+      target
+    } else {
+      clamp_to_max_texture_size(target)
+    };
     let mut pixmap = Pixmap::new(Size::new(target.width, target.height))?;
     let source = CanvasViewport::from(Placement {
       left: self.origin.x,
