@@ -26,7 +26,7 @@ use crate::{
 };
 
 /// A line item without a bidi level: Blink's `0xff`.
-pub(crate) const NO_BIDI_LEVEL: u8 = 0xff;
+const NO_BIDI_LEVEL: u8 = 0xff;
 
 /// An inline box's fragment: what Blink's `InlineLayoutStateStack::BoxData::CreateBoxFragment`
 /// builds, whose children stay in the line's flat list.
@@ -357,12 +357,12 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
   }
 
   /// Blink's `HasInFlowOrFloatingFragment`.
-  pub(crate) fn has_in_flow_or_floating_fragment(&self) -> bool {
+  fn has_in_flow_or_floating_fragment(&self) -> bool {
     self.inline_item.is_some() || self.layout_result.is_some() || self.layout_object.is_some()
   }
 
   /// Blink's `HasOutOfFlowFragment`.
-  pub(crate) fn has_out_of_flow_fragment(&self) -> bool {
+  fn has_out_of_flow_fragment(&self) -> bool {
     self.out_of_flow_positioned_box.is_some()
   }
 
@@ -372,7 +372,7 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
   }
 
   /// Blink's `HasBidiLevel`.
-  pub(crate) fn has_bidi_level(&self) -> bool {
+  fn has_bidi_level(&self) -> bool {
     self.bidi_level != NO_BIDI_LEVEL
   }
 

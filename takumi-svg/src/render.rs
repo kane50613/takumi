@@ -223,10 +223,7 @@ impl<'n> PlacedBox<'n> {
   }
 
   /// Opens a group clipping the element and its descendants to its `clip-path`.
-  pub(crate) fn begin_clip_path_group(
-    &self,
-    doc: &mut SvgDocument,
-  ) -> io::Result<Option<GroupToken>> {
+  fn begin_clip_path_group(&self, doc: &mut SvgDocument) -> io::Result<Option<GroupToken>> {
     let Some(shape) = self.painter.clip_path() else {
       return Ok(None);
     };

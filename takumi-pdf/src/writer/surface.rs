@@ -247,7 +247,7 @@ impl<'a> Surface<'a> {
   /// the glyphs that make up the text. This means that you must have your own text processing
   /// logic for dealing with bidirectional text, font fallback, text layouting, etc.
   /// Writes `glyphs` as invisible text carrying `text`.
-  pub fn draw_invisible_glyphs(
+  pub(crate) fn draw_invisible_glyphs(
     &mut self,
     start: Point<f32>,
     glyphs: &[impl Glyph],
@@ -596,7 +596,7 @@ impl Builders {
   }
 }
 
-pub(crate) enum PushInstruction {
+enum PushInstruction {
   Transform,
   Opacity(NormalizedF32),
   ClipPath,

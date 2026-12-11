@@ -103,7 +103,7 @@ impl FlexItem {
     self.flexed_content_size + self.main_axis_border_padding + self.main_axis_margin_extent()
   }
 
-  pub(crate) fn main_axis_margin_extent(&self) -> LayoutUnit {
+  fn main_axis_margin_extent(&self) -> LayoutUnit {
     if self.is_horizontal_flow {
       self.initial_margins.horizontal_sum()
     } else {

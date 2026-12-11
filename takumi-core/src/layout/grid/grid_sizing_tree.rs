@@ -229,7 +229,7 @@ impl GridSizingTree {
 
 /// Blink's `GridLayoutTree::GridTreeNode`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct GridLayoutTreeNode {
+struct GridLayoutTreeNode {
   pub(crate) has_unresolved_geometry: bool,
   pub(crate) layout_data: GridLayoutData,
   pub(crate) subtree_size: usize,

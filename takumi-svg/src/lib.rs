@@ -582,7 +582,7 @@ impl SvgDocument {
   }
 
   /// Defines an elliptical `<clipPath>` and returns its `url(#id)`.
-  pub(crate) fn clip_ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32) -> io::Result<String> {
+  fn clip_ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32) -> io::Result<String> {
     let (id, reference) = self.alloc_id("cp");
     self.start_tag("clipPath");
     self.attr_raw("id", &id);

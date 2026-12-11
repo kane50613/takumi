@@ -20,7 +20,7 @@ impl InlineItemTextIndex {
   }
 
   /// Blink's `operator<`, true when either part is less.
-  pub(crate) fn is_less_than(self, other: Self) -> bool {
+  fn is_less_than(self, other: Self) -> bool {
     self.text_offset < other.text_offset || self.item_index < other.item_index
   }
 

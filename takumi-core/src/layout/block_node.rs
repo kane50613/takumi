@@ -1084,7 +1084,7 @@ impl<'r> LayoutTree<'r> {
     }
   }
 
-  pub(crate) fn clear_hoisted_children(&mut self, container: NodeId) {
+  fn clear_hoisted_children(&mut self, container: NodeId) {
     for child in take(&mut self.node_state_mut(container).hoisted_children) {
       self.hoisted_pairs.remove(&(container, child));
       #[cfg(feature = "fragmentation")]

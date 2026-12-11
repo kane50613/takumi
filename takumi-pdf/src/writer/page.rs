@@ -37,7 +37,7 @@ impl PageSettings {
   }
 
   /// The visible area of the surface.
-  pub(crate) fn media_box(&self) -> Rect<f32> {
+  fn media_box(&self) -> Rect<f32> {
     Rect::from_xywh(0.0, 0.0, self.surface_size.width, self.surface_size.height)
       .unwrap_or(UNIT_RECT)
   }

@@ -39,7 +39,7 @@ pub struct NodePaint {
   pub fragment_index: usize,
   /// The fragment index of the root of the stacking context it paints in, which tells the roots
   /// of a fragmented root box apart.
-  pub context_fragment: usize,
+  pub(crate) context_fragment: usize,
   /// Accumulated transform applied when painting.
   pub transform: Affine,
   /// Blink's paint offset of the border box: where it sits in the space paint snaps to pixels in.
@@ -56,10 +56,10 @@ pub struct NodePaint {
   /// When the inline content it paints holds an outlined element, the path of each
   /// block-in-inline in the content and where the outline phase paints its outline among the
   /// elements'.
-  pub inline_outlines: Option<Vec<(Vec<usize>, OutlineOrder)>>,
+  pub(crate) inline_outlines: Option<Vec<(Vec<usize>, OutlineOrder)>>,
   /// Whether it paints an outline of its own, which an inline layer paints among its inline
   /// content's.
-  pub outline: bool,
+  pub(crate) outline: bool,
 }
 
 /// A `display: inline` element painting as a layer of its own, as Blink paints the self-painting

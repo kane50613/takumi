@@ -276,7 +276,7 @@ impl Identifier {
 }
 
 impl Tag {
-  pub(crate) fn write_kind(&self, struct_elem: &mut StructElement, sc: &mut SerializeContext) {
+  fn write_kind(&self, struct_elem: &mut StructElement, sc: &mut SerializeContext) {
     let pdf_version = sc.serialize_settings().pdf_version();
     if pdf_version < self.minimum_version() {
       // Fall back to P in case the tag is not supported with the current
@@ -337,7 +337,7 @@ impl Tag {
     };
   }
 
-  pub(crate) fn minimum_version(&self) -> PdfVersion {
+  fn minimum_version(&self) -> PdfVersion {
     match self.kind {
       TagKind::THead | TagKind::TBody | TagKind::TFoot => PdfVersion::Pdf15,
       // TODO: writing `P` tags in PDF 1.4 will break the table structure.
@@ -347,11 +347,11 @@ impl Tag {
     }
   }
 
-  pub(crate) fn should_have_alt(&self) -> bool {
+  fn should_have_alt(&self) -> bool {
     matches!(self.kind, TagKind::Figure)
   }
 
-  pub(crate) fn can_have_title(&self) -> bool {
+  fn can_have_title(&self) -> bool {
     matches!(self.kind, TagKind::Hn { .. })
   }
 }

@@ -50,7 +50,7 @@ impl LayoutLength {
   }
 
   /// A `max-width` or `max-height`, `none` as `auto`.
-  pub(crate) fn from_max_size(size: &MaxSize, sizing: &SizingContext) -> Self {
+  fn from_max_size(size: &MaxSize, sizing: &SizingContext) -> Self {
     match size {
       MaxSize::None => Self::Auto,
       MaxSize::Length(length) => length.to_layout_length(sizing),

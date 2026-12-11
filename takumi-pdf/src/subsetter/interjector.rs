@@ -104,7 +104,7 @@ pub(crate) mod skrifa {
     }
   }
 
-  pub(crate) struct OutlinePath {
+  struct OutlinePath {
     last_move_to: (f32, f32),
     last_point: (f32, f32),
     path: BezPath,

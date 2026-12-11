@@ -402,7 +402,7 @@ pub(super) fn explicit_value(node: &Node) -> Option<i32> {
     .flatten()
 }
 
-pub(super) fn attribute_number(node: &Node, name: &str) -> Option<i32> {
+fn attribute_number(node: &Node, name: &str) -> Option<i32> {
   node
     .attribute(name)
     .and_then(|value| value.trim().parse::<i32>().ok())

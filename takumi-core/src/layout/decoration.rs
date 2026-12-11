@@ -39,7 +39,11 @@ pub struct ContourOrigin {
 
 impl ClipBox {
   /// The border box of `size` inset by `insets`, its used radii shrunk by them.
-  pub fn inset_border_box(border: BorderProperties, size: Size<f32>, insets: Rect<f32>) -> Self {
+  pub(crate) fn inset_border_box(
+    border: BorderProperties,
+    size: Size<f32>,
+    insets: Rect<f32>,
+  ) -> Self {
     let mut inner = border;
     inner.radius = border.scaled_corner_radii(size);
     inner.expand_by(insets.map(|inset| -inset));

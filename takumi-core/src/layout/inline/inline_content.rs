@@ -118,7 +118,7 @@ impl RenderNode {
   }
 
   /// Where `lines` put this node's boxes, and each of `containers`' padding box, its own `None`.
-  pub(crate) fn inline_geometry<'c>(
+  fn inline_geometry<'c>(
     &'c self,
     items_data: &InlineNodeData<'c>,
     lines: &[LineBoxFragment<'_, 'c>],

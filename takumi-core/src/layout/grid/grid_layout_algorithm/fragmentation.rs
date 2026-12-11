@@ -30,7 +30,7 @@ use crate::{
 
 /// Blink's `GridItemPlacementData`: where an item sits in the grid laid out in one piece.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct GridItemPlacementData {
+struct GridItemPlacementData {
   /// The border box's offset after alignment.
   offset: LogicalOffset,
   relative_offset: Point<LayoutUnit>,

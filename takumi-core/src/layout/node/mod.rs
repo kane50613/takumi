@@ -750,7 +750,7 @@ impl Node {
   }
 
   /// Collects resource URLs referenced by this node tree.
-  pub(crate) fn metadata_image_urls<'a>(&'a self, urls: &mut Xxh3HashSet<&'a str>) {
+  fn metadata_image_urls<'a>(&'a self, urls: &mut Xxh3HashSet<&'a str>) {
     match &self.kind {
       NodeKind::Container { children } => {
         for child in children {
@@ -767,7 +767,7 @@ impl Node {
   }
 
   /// Collects resource URLs referenced by this node tree's styles.
-  pub(crate) fn style_image_urls<'a>(&'a self, urls: &mut Xxh3HashSet<&'a str>) {
+  fn style_image_urls<'a>(&'a self, urls: &mut Xxh3HashSet<&'a str>) {
     if let Some(preset) = self.metadata.preset.as_ref() {
       urls.extend(preset.image_urls());
     }

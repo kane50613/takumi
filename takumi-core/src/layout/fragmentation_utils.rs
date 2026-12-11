@@ -244,10 +244,7 @@ pub(crate) fn block_size_for_fragmentation(result: &LayoutResult) -> LayoutUnit 
 }
 
 /// Blink's `EnterEarlyBreakInChild`: the breakpoint inside `child` that `early_break` names.
-pub(crate) fn enter_early_break_in_child(
-  child: NodeId,
-  early_break: &EarlyBreak,
-) -> Option<Rc<EarlyBreak>> {
+fn enter_early_break_in_child(child: NodeId, early_break: &EarlyBreak) -> Option<Rc<EarlyBreak>> {
   match &early_break.target {
     EarlyBreakTarget::Block {
       node,

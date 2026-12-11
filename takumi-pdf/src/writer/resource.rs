@@ -234,7 +234,7 @@ impl Default for ResourceDictionary {
   }
 }
 
-pub(crate) type ResourceNumber = u32;
+type ResourceNumber = u32;
 
 /// Stack-allocated PDF resource name such as `f0` or `x12`, avoiding heap allocations
 /// on every draw operator.
@@ -356,7 +356,7 @@ where
     ResourceName::from_prefix_and_number(T::get_prefix(), num)
   }
 
-  pub(crate) fn get_entries(&self) -> impl Iterator<Item = (ResourceName, Ref)> + '_ {
+  fn get_entries(&self) -> impl Iterator<Item = (ResourceName, Ref)> + '_ {
     self
       .entries
       .iter()
@@ -395,7 +395,7 @@ where
     })
   }
 
-  pub(crate) fn remap_with_name(&mut self, ref_: Ref) -> ResourceName {
+  fn remap_with_name(&mut self, ref_: Ref) -> ResourceName {
     Self::name_from_number(self.remap(ref_))
   }
 
@@ -403,7 +403,7 @@ where
     ResourceName::from_prefix_and_number(T::get_prefix(), num)
   }
 
-  pub(crate) fn into_resource_list(self) -> ResourceList<T> {
+  fn into_resource_list(self) -> ResourceList<T> {
     ResourceList {
       entries: self.forward,
       phantom: Default::default(),

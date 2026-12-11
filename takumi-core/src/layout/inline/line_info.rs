@@ -226,7 +226,7 @@ impl<'a, 'c> LineInfo<'a, 'c> {
   }
 
   /// Blink's `HangWidthForAlignment`.
-  pub(crate) fn hang_width_for_alignment(&self) -> LayoutUnit {
+  fn hang_width_for_alignment(&self) -> LayoutUnit {
     if self.allow_hang_for_alignment {
       self.hang_width
     } else {
@@ -276,7 +276,7 @@ impl<'a, 'c> LineInfo<'a, 'c> {
   }
 
   /// Blink's `InflowEndOffset`.
-  pub(crate) fn inflow_end_offset(&self) -> usize {
+  fn inflow_end_offset(&self) -> usize {
     self.inflow_end_offset_internal(false)
   }
 

@@ -203,7 +203,7 @@ pub(crate) const fn spread(repeating: bool) -> SpreadMethod {
   }
 }
 
-pub(crate) fn pdf_stop(offset: f32, rgba: [u8; 4]) -> Stop {
+fn pdf_stop(offset: f32, rgba: [u8; 4]) -> Stop {
   Stop {
     offset: NormalizedF32::new(offset.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ZERO),
     color: rgb::Color::new(rgba[0], rgba[1], rgba[2]).into(),

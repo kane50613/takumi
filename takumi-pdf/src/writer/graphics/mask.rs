@@ -89,7 +89,7 @@ impl Mask {
 }
 
 /// The PDF name of `mask_type`.
-pub(crate) fn mask_type_name(mask_type: MaskType) -> Name<'static> {
+fn mask_type_name(mask_type: MaskType) -> Name<'static> {
   match mask_type {
     MaskType::Alpha => Name(b"Alpha"),
     MaskType::Luminance => Name(b"Luminosity"),

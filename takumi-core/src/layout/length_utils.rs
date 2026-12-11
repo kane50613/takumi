@@ -20,7 +20,7 @@ use crate::{
 
 /// Blink's `LengthTypeInternal`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LengthType {
+enum LengthType {
   Min,
   Main,
   Max,
@@ -40,7 +40,7 @@ pub(crate) enum FitContentMode {
 pub(crate) type MinMaxSizesFn<'f> = dyn FnMut(SizeType) -> MinMaxSizesResult + 'f;
 
 /// A box's intrinsic block size, computed on demand, `None` where indefinite.
-pub(crate) type BlockSizeFn<'f> = dyn FnMut(SizeType) -> Option<LayoutUnit> + 'f;
+type BlockSizeFn<'f> = dyn FnMut(SizeType) -> Option<LayoutUnit> + 'f;
 
 /// The replaced content a box lays out, for Blink's `ComputeReplacedSize`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -101,7 +101,7 @@ pub(crate) fn block_size_from_aspect_ratio(
 }
 
 /// Blink's `ComputeTransferredMinMaxInlineSizes`.
-pub(crate) fn transferred_min_max_inline_sizes(
+fn transferred_min_max_inline_sizes(
   aspect_ratio: f32,
   block_min_max: MinMaxSizes,
   border_padding: LogicalBoxStrut,
@@ -248,7 +248,7 @@ impl<'a> LengthResolver<'a> {
 
   /// Blink's `ResolveInlineLengthInternal`.
   #[allow(clippy::too_many_arguments)]
-  pub(crate) fn resolve_inline_length(
+  fn resolve_inline_length(
     &self,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
     original_length: &LayoutLength,
@@ -338,7 +338,7 @@ impl<'a> LengthResolver<'a> {
   }
 
   /// Blink's `ResolveMaxInlineLength`.
-  pub(crate) fn resolve_max_inline_length(
+  fn resolve_max_inline_length(
     &self,
     min_max_sizes: &mut MinMaxSizesFn<'_>,
     length: &LayoutLength,
@@ -376,7 +376,7 @@ impl<'a> LengthResolver<'a> {
   }
 
   /// Blink's `ResolveBlockLengthInternal`.
-  pub(crate) fn resolve_block_length(
+  fn resolve_block_length(
     &self,
     original_length: &LayoutLength,
     auto_length: Option<&LayoutLength>,
@@ -462,7 +462,7 @@ impl<'a> LengthResolver<'a> {
   }
 
   /// Blink's `ResolveMinBlockLength`.
-  pub(crate) fn resolve_min_block_length(
+  fn resolve_min_block_length(
     &self,
     block_size: &mut BlockSizeFn<'_>,
     length: &LayoutLength,
@@ -483,7 +483,7 @@ impl<'a> LengthResolver<'a> {
   }
 
   /// Blink's `ResolveInitialMaxBlockLength`.
-  pub(crate) fn resolve_initial_max_block_length(
+  fn resolve_initial_max_block_length(
     &self,
     length: &LayoutLength,
     override_available_size: Option<LayoutUnit>,
@@ -501,7 +501,7 @@ impl<'a> LengthResolver<'a> {
   }
 
   /// Blink's `ResolveMaxBlockLength`.
-  pub(crate) fn resolve_max_block_length(
+  fn resolve_max_block_length(
     &self,
     length: &LayoutLength,
     block_size: &mut BlockSizeFn<'_>,

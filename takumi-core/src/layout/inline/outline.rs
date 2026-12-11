@@ -99,7 +99,7 @@ pub struct InlineOutlineRect {
 /// `BoxFragmentPainter::PaintInlineItems` walks the lines: after the items before it, and after
 /// the items inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct OutlineOrder {
+pub(crate) struct OutlineOrder {
   line: u32,
   /// The index past the item's last descendant on its line.
   end: u32,

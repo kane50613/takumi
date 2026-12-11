@@ -48,7 +48,7 @@ impl Font {
     Font::new_with_info(data.clone(), Arc::new(font_info))
   }
 
-  pub(crate) fn new_with_info(data: Data, font_info: Arc<FontInfo>) -> Option<Self> {
+  fn new_with_info(data: Data, font_info: Arc<FontInfo>) -> Option<Self> {
     let yoke_data = YokeData {
       data: data.0.clone(),
       location: font_info.location.clone(),

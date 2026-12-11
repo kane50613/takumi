@@ -232,7 +232,7 @@ impl PagePlan {
 
   /// Where `href="#id"` lands, or `None` when nothing carries that id or its
   /// page is dropped.
-  pub(crate) fn anchor_destination(&self, id: &str) -> Option<XyzDestination> {
+  fn anchor_destination(&self, id: &str) -> Option<XyzDestination> {
     self.destinations().anchor(&self.summary.anchors, id)
   }
 }
