@@ -3168,3 +3168,22 @@ fn a_subgrid_repeating_line_names_ten_million_times_lays_out() {
 
   assert_eq!(result.children.len(), 1);
 }
+
+/// Trailing spaces split off an RTL item on an LTR line can end in a hanging U+3000 after a space
+/// that does not hang, which measures against the item's own direction. A fuzzer finding.
+#[test]
+fn test_measure_hanging_space_after_rtl_text() {
+  let html = "<div style=\"text-align: right\">ژ/\u{0}\u{200a}\u{3000}11\u{7}\u{0}\u{0}\u{597}\u{59d}ژ/\u{0}\u{0}\u{59d}3ژ\u{0}\u{0}\u{597}</div>";
+  let node = Node::from_html(html, FromHtmlOptions::default()).unwrap();
+
+  let root = measure(node, Viewport::new((96, 64)));
+  let first_line = &root.runs[..4];
+  let hanging = first_line
+    .iter()
+    .find(|run| run.text == "\u{3000}")
+    .unwrap();
+  let content_width: f32 = first_line.iter().map(|run| run.width).sum::<f32>() - hanging.width;
+
+  // Only U+3000 hangs, so the rest of the line ends at the right edge.
+  assert_close(first_line[0].x, 96.0 - content_width);
+}

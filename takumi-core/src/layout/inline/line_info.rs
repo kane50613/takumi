@@ -367,15 +367,16 @@ impl<'a, 'c> LineInfo<'a, 'c> {
             trailing_item_width = result.inline_size;
             will_continue = true;
           } else if let Some(shape_result_view) = &result.shape_result {
-            debug_assert_eq!(item.direction(), self.base_direction);
-
+            // Blink measures with the base direction and DCHECKs that `item` runs in it, which an
+            // RTL item ending in U+200A U+3000 breaks. Positions are visual, so the shape result's
+            // own direction tells which side the hanging spaces are on.
             let shape_result = shape_result_view.create_shape_result();
             let end_position = shape_result.position_for_offset(
               (end_offset - shape_result.start_index as usize) as u32,
               AdjustMidCluster::ToEnd,
             );
 
-            trailing_item_width = match self.base_direction {
+            trailing_item_width = match shape_result.direction {
               TextDirection::Rtl => LayoutUnit::from_float(end_position),
               TextDirection::Ltr => LayoutUnit::from_float(shape_result.width() - end_position),
             };
