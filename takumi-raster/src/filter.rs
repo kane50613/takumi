@@ -587,7 +587,7 @@ pub(crate) struct FilterImage {
 
 impl FilterImage {
   /// The pixels the image covers.
-  fn bounds(&self) -> SceneBounds {
+  pub(crate) fn bounds(&self) -> SceneBounds {
     SceneBounds {
       left: self.origin.x,
       top: self.origin.y,
@@ -598,7 +598,7 @@ impl FilterImage {
 
   /// The image over the part of `bounds` it can keep, its own pixels where they overlap and
   /// transparent elsewhere, or none where `bounds` covers nothing.
-  fn reframed(&self, bounds: SceneBounds) -> Option<Self> {
+  pub(crate) fn reframed(&self, bounds: SceneBounds) -> Option<Self> {
     let target = CanvasViewport::covering(bounds)?.clamp_bounds(bounds, 0)?;
     let target = clamp_to_max_texture_size(target);
     let mut pixmap = Pixmap::new(Size::new(target.width, target.height))?;

@@ -75,6 +75,9 @@ struct EffectGroup {
   kind: EffectKind,
   /// Where the group's layer sits in the space it draws in.
   origin: Point<i32>,
+  /// What the group paints, filters included, which a filter group in its parent's space runs its
+  /// filters over.
+  filter_bounds: Option<SceneBounds>,
   /// The layer space the group draws in when its filters cannot run in its parent's.
   layer_space: Option<LayerSpace>,
 }
@@ -302,6 +305,7 @@ impl ScenePainter<'_, '_> {
         x: placement.left,
         y: placement.top,
       },
+      filter_bounds: bounds,
       layer_space,
     })))
   }
@@ -320,6 +324,7 @@ impl ScenePainter<'_, '_> {
       context,
       kind,
       origin,
+      filter_bounds,
       layer_space,
     } = *group;
     if let Some(content) = content_layer {
@@ -330,6 +335,7 @@ impl ScenePainter<'_, '_> {
         pixmap: canvas.take_subcanvas(layer),
         origin,
       };
+      let filters = &context.style.misc1_data.filter;
       let (scale, to_parent, desired) = match &layer_space {
         Some(space) => (space.scale, space.to_parent, space.visible),
         None => (
@@ -338,21 +344,33 @@ impl ScenePainter<'_, '_> {
           Some(canvas.viewport().bounds()),
         ),
       };
+      // In its parent's space the chain starts from what the group paints and what its filters
+      // read past it, the region a reference filter's units resolve against.
+      let image = match (&layer_space, filter_bounds) {
+        (None, Some(bounds)) => {
+          let padding = filter_padding(filters, &context.sizing, scale);
+
+          CanvasViewport::covering(image.bounds())
+            .and_then(|layer| layer.clamp_bounds(bounds, padding))
+            .and_then(|region| image.reframed(CanvasViewport::from(region).bounds()))
+        }
+        _ => Some(image),
+      };
 
       if let Some(LayerSpace { outer, .. }) = layer_space {
         self.space = outer;
       }
 
-      let result = match desired {
-        Some(desired) => filter_image(
+      let result = match (image, desired) {
+        (Some(image), Some(desired)) => filter_image(
           image,
-          &context.style.misc1_data.filter,
+          filters,
           &context.sizing,
           scale,
           context.current_color,
           desired,
         ),
-        None => Ok(None),
+        _ => Ok(None),
       };
 
       if let Ok(Some(filtered)) = &result {
