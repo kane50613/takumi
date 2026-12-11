@@ -1,6 +1,8 @@
 import { $ } from "bun";
 
-const BINARYEN_VERSION = "133";
+const BINARYEN_VERSION = "134";
+// Binaryen republished version_134 with its assets under this tag.
+const BINARYEN_RELEASE = "version_134.a";
 
 const flags = [
   "-Oz",
@@ -23,7 +25,7 @@ const version = await $`wasm-opt --version`.nothrow().quiet();
 if (!version.stdout.toString().includes(`version ${BINARYEN_VERSION}`)) {
   throw new Error(
     `wasm-opt from binaryen version_${BINARYEN_VERSION} is required on PATH ` +
-      `(https://github.com/WebAssembly/binaryen/releases/tag/version_${BINARYEN_VERSION}).`,
+      `(https://github.com/WebAssembly/binaryen/releases/tag/${BINARYEN_RELEASE}).`,
   );
 }
 

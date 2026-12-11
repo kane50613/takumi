@@ -7,9 +7,9 @@ runs:
     - name: Install binaryen
       shell: bash
       env:
-        VERSION: version_133
+        VERSION: version_134.a
         TARGET: x86_64-linux
-        SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
+        SHA256: 1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd
       run: |
         set -euo pipefail
         archive="binaryen-$VERSION-$TARGET.tar.gz"

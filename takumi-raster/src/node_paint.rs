@@ -38,8 +38,8 @@ use super::{
 
 use crate::{
   BlurType, CanvasSubcanvas, Error, MaskSamplingOptions, PlacedMask, Placement, Result, Style,
-  alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, cached_glyph_mask,
-  checked_area, draw_bitmap_glyph, draw_glyph, intersect_alpha_masks,
+  alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, checked_area,
+  draw_bitmap_glyph, draw_glyph, glyph_mask, intersect_alpha_masks,
   layout::node::ImageData,
   placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
@@ -553,20 +553,24 @@ impl<'c> CanvasDevice<'c> {
           Some(ResolvedGlyph::Outline(outline)) => {
             let signature = outline.cache_signature();
 
-            coverages.push(cached_glyph_mask(
+            coverages.push(glyph_mask(
               self.canvas.glyphs(),
               signature,
               outline.paths(),
+              glyph_run.font_size,
               transform,
               None,
+              viewport,
             ));
             if let Some(text_stroke) = &text_stroke {
-              coverages.push(cached_glyph_mask(
+              coverages.push(glyph_mask(
                 self.canvas.glyphs(),
                 signature,
                 outline.paths(),
+                glyph_run.font_size,
                 transform,
                 Some(text_stroke),
+                viewport,
               ));
             }
           }
@@ -607,6 +611,7 @@ impl<'c> CanvasDevice<'c> {
             self.canvas,
             style,
             stroke,
+            glyph_run.font_size,
             transform,
             placed(glyph),
             color,
