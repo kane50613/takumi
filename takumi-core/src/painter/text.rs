@@ -272,6 +272,7 @@ impl InlineLines<'_> {
     Self::paint_runs(&runs, frame, device);
   }
 
+  #[cfg(feature = "paint-tree")]
   /// The span fragments that paint a background or a border, in paint order.
   pub(crate) fn background_fragments(&self) -> &[&InlineBackgroundFragment<'_>] {
     &self.background_fragments
@@ -324,6 +325,7 @@ impl InlineLines<'_> {
     );
   }
 
+  #[cfg(feature = "paint-tree")]
   /// Paints the text of the block at `frame`, shadows then glyphs, without the span backgrounds.
   pub(crate) fn paint_glyphs(
     &self,

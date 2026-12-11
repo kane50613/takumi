@@ -25,12 +25,13 @@ use super::{
   },
   text_fit::LineScaleState,
 };
+#[cfg(feature = "paint-tree")]
+use crate::sort_key::sort_by_key;
 use crate::{
   context::{BoxId, RenderContext},
   geometry::{ComputedLayout, Point, Size},
   layout::tree::RenderNode,
   resources::{font::FontError, glyph::ResolvedGlyphs},
-  sort_key::sort_by_key,
 };
 
 /// The laid-out content of an inline formatting context.
@@ -450,6 +451,7 @@ impl FragmentItems {
     &self.inline_boxes
   }
 
+  #[cfg(feature = "paint-tree")]
   /// The baseline of each line its runs sit on, top first, below the content box's top.
   pub(crate) fn run_baselines(&self) -> Vec<f32> {
     let mut baselines: Vec<f32> = self.text_items.iter().map(|item| item.baseline).collect();

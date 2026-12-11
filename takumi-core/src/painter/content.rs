@@ -3,6 +3,8 @@
 use std::rc::Rc;
 
 use super::{BoxFrame, GlyphDevice, InlineLines, InlineOutlines, LineItem};
+#[cfg(feature = "paint-tree")]
+use crate::style::Affine;
 use crate::{
   context::RenderContext,
   font_style::SizedFontStyle,
@@ -15,7 +17,6 @@ use crate::{
   paint_chunk::OutlineRange,
   resources::font::FontError,
   scene::{InlineLayer, NodePaint},
-  style::Affine,
 };
 
 /// A block's inline content laid out in its content box, and the part of it one box paints: the
@@ -45,6 +46,7 @@ impl PaintedInline<'_> {
     BoxFrame::new(self.layout, origin + self.origin)
   }
 
+  #[cfg(feature = "paint-tree")]
   /// The transform placing the block's border box, given the painting box's `transform`, and the
   /// frame of the block at that origin.
   pub(crate) fn block_placement(&self, transform: Affine) -> (Affine, BoxFrame) {
@@ -54,6 +56,7 @@ impl PaintedInline<'_> {
     )
   }
 
+  #[cfg(feature = "paint-tree")]
   /// The baseline of each line of the block, top first, which numbers its lines.
   pub(crate) fn line_baselines(&self) -> Vec<f32> {
     self.items.run_baselines()
