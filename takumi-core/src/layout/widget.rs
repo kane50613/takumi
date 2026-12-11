@@ -21,7 +21,6 @@ use crate::{
     text_content,
   },
   layout::node::{Node, NodeKind},
-  layout_unit::LayoutUnit,
   style::{Length, LineHeight, Style, StyleDeclarationBlock},
 };
 
@@ -74,12 +73,6 @@ const DEFAULT_SUMMARY: &str = "Details";
 static SELECT: Preset = Preset::new(
   "margin:0;font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:13.333333px;font-family:system-ui;color:#000;letter-spacing:0;word-spacing:0;line-height:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;display:inline-block;box-sizing:border-box;white-space:pre;background-color:#fff;border:1px solid #767676;border-radius:0",
 );
-/// `LayoutThemeDefault`'s inline padding around a drop-down box's label: 4px at the start, and 1px
-/// and the 15px arrow at the end, which [`INNER`] lays out.
-pub(crate) const MENU_LIST_INLINE_PADDING: f32 = 20.0;
-/// `LayoutThemeDefault`'s block padding around a drop-down box's label: 1px at the top and bottom.
-pub(crate) const MENU_LIST_BLOCK_PADDING: f32 = 2.0;
-
 /// `html.css`'s disabled form control colors, as `button:disabled` has them.
 static DISABLED_SELECT: Preset = Preset::new(
   "color:rgba(16,16,16,0.3);background-color:rgba(239,239,239,0.3);border-color:rgba(118,118,118,0.3)",
@@ -91,7 +84,7 @@ static DISABLED_SELECT: Preset = Preset::new(
 /// Chrome on macOS takes 12px.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/layout_theme_default.cc>
 static INNER: Preset = Preset::new(
-  "display:grid;grid-template-columns:minmax(0,1fr) 15px;column-gap:1px;align-items:center;padding:1px 0 1px 4px",
+  "display:grid;grid-template-columns:minmax(0,1fr) 15px;column-gap:1px;align-items:center;padding-block:1px;padding-inline:4px 0",
 );
 /// The label the inner box shows, clipped at the arrow.
 static LABEL: Preset = Preset::new("grid-row:1;grid-column:1;overflow:clip;white-space:pre");
@@ -281,35 +274,26 @@ fn preset(mut node: Node, preset: &Preset) -> Node {
   node
 }
 
-/// Blink's `MenuListIntrinsicBlockSize`: a drop-down box's content block size, its primary font's
-/// height and the theme's block padding, whatever it holds.
-pub(crate) fn menu_list_block_size(select: &RenderContext) -> LayoutUnit {
-  let height = select
-    .primary_font_metrics(&select.style, select.sizing.font_size)
-    .map_or(LayoutUnit::ZERO, |metrics| {
-      let height = metrics.font_height();
-
-      height.ascent + height.descent
-    });
-
-  height + LayoutUnit::from_float(MENU_LIST_BLOCK_PADDING)
-}
-
-/// Blink's `MenuListInnerElement`: a line of a drop-down box's inner box with `line-height: normal`
-/// lines up at its primary font's height, without the line gap `normal` adds elsewhere.
+/// Blink's `MenuListInnerElement::AdjustStyle` for a drop-down box's `inner` box: the select's
+/// `text-overflow`, and with `line-height: normal` its primary font's height, without the line gap
+/// `normal` adds elsewhere.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/html/forms/menu_list_inner_element.cc>
-pub(crate) fn fit_menu_list_line_height(line: &mut RenderContext) {
-  if line.style.inherited_data.line_height != LineHeight::Normal {
+pub(crate) fn adjust_menu_list_inner(inner: &mut RenderContext, select: &RenderContext) {
+  inner.style_mut().misc4_data_mut().text_overflow = select.style.misc4_data.text_overflow.clone();
+
+  if inner.style.inherited_data.line_height != LineHeight::Normal {
     return;
   }
 
-  let Some(metrics) = line.primary_font_metrics(&line.style, line.sizing.font_size) else {
+  let Some(metrics) = inner.primary_font_metrics(&inner.style, inner.sizing.font_size) else {
     return;
   };
   let height = metrics.font_height();
+  let height = inner
+    .sizing
+    .to_css((height.ascent + height.descent).to_float());
 
-  line.style_mut().inherited_data_mut().line_height =
-    LineHeight::Length(Length::Px((height.ascent + height.descent).to_float()));
+  inner.style_mut().inherited_data_mut().line_height = LineHeight::Length(Length::Px(height));
 }
 
 fn children(node: &Node) -> &[Node] {

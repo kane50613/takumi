@@ -19,7 +19,7 @@ use crate::layout::{
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
-use crate::layout::widget::{fit_menu_list_line_height, render_widgets, shown_child};
+use crate::layout::widget::{adjust_menu_list_inner, render_widgets, shown_child};
 #[cfg(feature = "fragmentation")]
 use crate::style::page_rule::PageContext;
 use crate::{
@@ -2667,15 +2667,8 @@ impl RenderNode {
           child_pending.make_root_element();
         }
 
-        child_pending.menu_list = if is_drop_down_select(&child_pending.node) {
-          MenuListPart::Select
-        } else if current.menu_list == MenuListPart::Select {
-          MenuListPart::Inner
-        } else {
-          MenuListPart::None
-        };
-        if current.menu_list == MenuListPart::Inner {
-          fit_menu_list_line_height(&mut child_pending.context);
+        if is_drop_down_select(&current.node) {
+          adjust_menu_list_inner(&mut child_pending.context, &current.context);
         }
 
         // Blink's `Element::LayoutObjectIsNeeded`: a `display: none` element gets no box, so its
@@ -3026,16 +3019,6 @@ impl PendingPseudo {
   }
 }
 
-/// The part of a drop-down `<select>` a node is, as Blink builds the box from its shadow tree.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MenuListPart {
-  None,
-  /// The `<select>` itself.
-  Select,
-  /// The inner box the select draws, whose lines take the primary font's height.
-  Inner,
-}
-
 /// A node whose context is resolved while its children are still being built.
 struct PendingRenderNode {
   context: RenderContext,
@@ -3050,8 +3033,7 @@ struct PendingRenderNode {
   next_child: usize,
   /// The one child a closed `<details>` shows, its summary.
   shown_child: Option<usize>,
-  /// Which part of a drop-down box it is, if any.
-  menu_list: MenuListPart,
+
   rendered_children: Vec<RenderNode>,
   /// The `::after`, whose content reads the counters its siblings leave.
   pseudo_after: Option<PendingPseudo>,
@@ -3186,7 +3168,7 @@ impl PendingRenderNode {
       pending_children: children.into_iter(),
       next_child: 0,
       shown_child,
-      menu_list: MenuListPart::None,
+
       pseudo_after,
       entered_counters,
       marker_ordinal,

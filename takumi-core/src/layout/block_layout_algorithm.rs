@@ -17,7 +17,6 @@ use crate::layout::{floats_utils::PositionedFloat, layout_result::StaticPosition
 
 use crate::{
   context::RenderContext,
-  form_control::is_drop_down_select,
   geometry::{AvailableSpace, NodeId, Point, Size},
   layout::{
     bfc_rect::BfcOffset,
@@ -56,7 +55,6 @@ use crate::{
     relative_utils::compute_relative_offset,
     text_control::{TextControl, TextControlBox, baseline_for_empty_line},
     tree::{LayoutTree, RenderNode},
-    widget::menu_list_block_size,
   },
   layout_unit::LayoutUnit,
   style::{AlignItems, Direction, MaxLines, TextFitMode, TextFitTarget, TextWrapStyle},
@@ -1092,17 +1090,6 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   /// block-size-contained box.
   fn default_intrinsic_block_size(&self) -> Option<LayoutUnit> {
     let render_node = self.tree.render_node(self.node);
-
-    // Blink's `MenuListIntrinsicBlockSize`, which size containment does not empty.
-    if self.style.contains_block_size()
-      && render_node.node.as_ref().is_some_and(is_drop_down_select)
-    {
-      return Some(
-        self.border_padding.block_start
-          + menu_list_block_size(&render_node.context)
-          + self.border_padding.block_end,
-      );
-    }
 
     let Some(TextControlBox::Host(control)) = render_node.text_control else {
       return self
