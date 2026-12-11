@@ -198,8 +198,7 @@ impl FontContainer {
 
 pub(crate) trait PdfFont {
   fn units_per_em(&self) -> f32;
-  fn font(&self) -> Font;
-  fn font_borrow(&self) -> &Font;
+  fn font(&self) -> &Font;
   fn get_codepoints(&self, pdf_glyph: PDFGlyph) -> Option<&str>;
   fn set_codepoints(
     &mut self,
@@ -216,12 +215,8 @@ impl PdfFont for Type3Font {
     self.unit_per_em()
   }
 
-  fn font(&self) -> Font {
+  fn font(&self) -> &Font {
     Type3Font::font(self)
-  }
-
-  fn font_borrow(&self) -> &Font {
-    Type3Font::font_borrow(self)
   }
 
   fn get_codepoints(&self, pdf_glyph: PDFGlyph) -> Option<&str> {
@@ -257,12 +252,8 @@ impl PdfFont for CIDFont {
     self.units_per_em()
   }
 
-  fn font(&self) -> Font {
+  fn font(&self) -> &Font {
     CIDFont::font(self)
-  }
-
-  fn font_borrow(&self) -> &Font {
-    CIDFont::font_borrow(self)
   }
 
   fn get_codepoints(&self, pdf_glyph: PDFGlyph) -> Option<&str> {

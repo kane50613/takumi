@@ -140,12 +140,7 @@ impl CIDFont {
     self.is_empty
   }
 
-  pub(crate) fn font(&self) -> Font {
-    self.font.clone()
-  }
-
-  #[inline]
-  pub(crate) fn font_borrow(&self) -> &Font {
+  pub(crate) fn font(&self) -> &Font {
     &self.font
   }
 

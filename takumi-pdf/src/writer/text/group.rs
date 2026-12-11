@@ -79,11 +79,7 @@ where
     context_color: rgb::Color,
     font_container: Rc<RefCell<FontContainer>>,
   ) -> Self {
-    let unicode = cluster_unicode(
-      slice,
-      text,
-      font_container.borrow().cid_font().font_borrow(),
-    );
+    let unicode = cluster_unicode(slice, text, font_container.borrow().cid_font().font());
 
     Self {
       slice,

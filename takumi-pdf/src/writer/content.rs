@@ -532,11 +532,11 @@ impl ContentBuilder {
       .content
       .set_text_matrix([1.0, 0.0, 0.0, -1.0, *cur_x, cur_y]);
 
-    let is_last_resort = pdf_font.font_borrow().postscript_name() == Some("LastResort");
+    let is_last_resort = pdf_font.font().postscript_name() == Some("LastResort");
     for glyph in glyphs {
       if glyph.glyph_id() == GlyphId::new(0) || is_last_resort {
         sc.register_validation_error(ValidationError::ContainsNotDefGlyph(
-          pdf_font.font(),
+          pdf_font.font().clone(),
           glyph.location(),
           text[glyph.text_range()].to_string(),
         ));
@@ -591,7 +591,7 @@ impl ContentBuilder {
     let mut adjustment = 0.0;
     let mut positioned = self.content.show_positioned();
     let mut items = positioned.items();
-    let font = pdf_font.font_borrow();
+    let font = pdf_font.font();
     let pdf_upem = pdf_font.units_per_em();
     let font_upem = font.units_per_em();
 
@@ -763,9 +763,12 @@ impl ContentBuilder {
     }
 
     let closing = fragment.actual_text().and_then(|_| {
-      let font = font_container.borrow().cid_font().font();
-
-      closing_spacing(fragment.glyphs(), &font, *cur_x, font_size)
+      closing_spacing(
+        fragment.glyphs(),
+        font_container.borrow().cid_font().font(),
+        *cur_x,
+        font_size,
+      )
     });
 
     // Segment into glyph runs that can be encoded in one go using a PDF
