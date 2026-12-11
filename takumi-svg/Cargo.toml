@@ -11,6 +11,7 @@ rust-version = "1.91"
 [dependencies]
 rustc-hash.workspace = true
 typed-builder.workspace = true
+xxhash-rust.workspace = true
 
 [dependencies.takumi-core]
 path = "../takumi-core"

@@ -6,7 +6,6 @@ use std::{
   io,
 };
 
-use rustc_hash::FxHasher;
 use takumi_core::{
   paint::SpreadMethod,
   path_data::path_data,
@@ -15,6 +14,7 @@ use takumi_core::{
   },
   style::{Affine, FillRule, ImageScalingAlgorithm, LineCap, LineJoin, ToCss},
 };
+use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{Frame, GradientStop, ImageKey, Rgba, SvgDocument};
 
@@ -253,7 +253,7 @@ impl SvgDocument {
 /// The `data:` URL of an image op's pixels.
 /// A digest of `data`'s bytes or pixels, which keys its one encoding.
 fn digest(data: &SvgImageData) -> u64 {
-  let mut hasher = FxHasher::default();
+  let mut hasher = Xxh3Default::new();
 
   match data {
     SvgImageData::Encoded(bytes) => bytes.hash(&mut hasher),

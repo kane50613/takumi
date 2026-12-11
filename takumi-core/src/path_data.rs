@@ -373,6 +373,8 @@ impl fmt::Write for NumBuf {
 impl Num {
   /// Formats the number into `buf` and returns its text.
   pub fn format<'b>(&self, buf: &'b mut NumBuf) -> &'b str {
+    buf.len = 0;
+
     if !self.0.is_finite() {
       return "0";
     }
@@ -1005,6 +1007,17 @@ fn single((x, y): (f64, f64)) -> Point<f32> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// A reused buffer holds only the latest number, however many it has formatted.
+  #[test]
+  fn a_reused_buffer_formats_each_number_alone() {
+    let mut buf = NumBuf::new();
+
+    for _ in 0..100 {
+      assert_eq!(Num(1.0).format(&mut buf), "1");
+    }
+    assert_eq!(Num(2.5).format(&mut buf), "2.5");
+  }
 
   /// `Num` as float `Display` prints it, the integer-part zero dropped.
   fn displayed(value: f32) -> String {
