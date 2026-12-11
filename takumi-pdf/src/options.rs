@@ -12,7 +12,7 @@ use takumi_core::{
   Fonts,
   error::Error as TakumiError,
   geometry::{Rect, Size},
-  layout::node::Node,
+  layout::{inline::GraphemeImages, node::Node},
   resources::{cache::Cache, font::FontError, image::ImageSource},
   style::{
     Color, FontFamily, Lang, Length, SizingContext, StyleSheet,
@@ -386,6 +386,9 @@ pub struct PdfOptions<'g> {
   /// Resources fetched externally, keyed by URL.
   #[builder(default)]
   pub images: HashMap<Arc<str>, ImageSource>,
+  /// The image `src` each grapheme cluster draws as.
+  #[builder(default)]
+  pub grapheme_images: GraphemeImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(
     via_mutators(init = Cache::shared()),
@@ -1091,6 +1094,9 @@ pub struct MeasureOptions<'g> {
   /// Resources fetched externally, keyed by URL.
   #[builder(default)]
   pub images: HashMap<Arc<str>, ImageSource>,
+  /// The image `src` each grapheme cluster draws as.
+  #[builder(default)]
+  pub grapheme_images: GraphemeImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(
     via_mutators(init = Cache::shared()),

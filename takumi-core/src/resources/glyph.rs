@@ -54,6 +54,22 @@ pub struct ResolvedBitmapGlyph {
 }
 
 impl ResolvedBitmapGlyph {
+  /// `image` stretched over a `width` by `height` box at the glyph's origin, its pixel box
+  /// rounded out.
+  pub fn stretched(image: ImageBuffer, width: f32, height: f32) -> Self {
+    Self {
+      scale_x: width / image.width() as f32,
+      scale_y: height / image.height() as f32,
+      placement: Placement {
+        left: 0,
+        top: 0,
+        width: width.ceil() as u32,
+        height: height.ceil() as u32,
+      },
+      image,
+    }
+  }
+
   /// Where the bitmap's pixels sit in the glyph's space: at its placement, scaled from source
   /// pixels.
   pub fn image_transform(&self) -> Affine {
@@ -141,6 +157,8 @@ pub enum ResolvedOutlineGlyph {
 pub struct ResolvedColorLayer {
   /// Outline path commands for this layer.
   pub paths: Vec<Command>,
+  /// Hash of `paths` alone, which keys the layer's mask in the glyph cache.
+  pub cache_signature: u64,
   /// Index into the font's color palette.
   pub palette_index: u16,
   /// Layer opacity, 0..=1.
@@ -527,6 +545,7 @@ impl ColorPainter for ColorLayerCollector<'_, '_> {
     };
 
     self.layers.push(ResolvedColorLayer {
+      cache_signature: Command::digest(&paths),
       paths,
       palette_index,
       alpha,

@@ -17,7 +17,7 @@ use skrifa::{FontRef, MetadataProvider, instance::LocationRef, raw::types::F2Dot
 use std::{ops::Range, sync::Arc};
 
 use super::{
-  InlineBrush,
+  ImageGlyph, InlineBrush,
   background::InlineBackgroundFragment,
   decorations::{DecorationLine, DecorationPlacement, DecorationSpace},
   metrics::VisualInlineBox,
@@ -107,6 +107,9 @@ pub struct ShapedRun {
   pub(crate) normalized_coords: Vec<F2Dot14>,
   /// The shape a symbol marker's run paints instead of its glyphs, which are spaces.
   pub(crate) symbol_marker: Option<SymbolMarker>,
+  /// The image a grapheme cluster the render draws as an image paints instead of its glyphs,
+  /// which are spaces.
+  pub(crate) image_glyph: Option<ImageGlyph>,
   // Accessor, not a `pub` field: the backing font bytes stay out of the public API.
   pub(super) font_data: FontBlob,
 }
@@ -149,6 +152,8 @@ impl ShapedRun {
       && self.synthetic_skew == other.synthetic_skew
       && self.normalized_coords == other.normalized_coords
       && self.symbol_marker == other.symbol_marker
+      && self.image_glyph.is_none()
+      && other.image_glyph.is_none()
   }
 
   /// Font bytes for `skrifa::FontRef::from_index`, paired with [`Self::font_index`].

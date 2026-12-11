@@ -19,7 +19,7 @@ The table lists every change with the package it affects. Read the section for t
 | ------------------------------------------ | ----------------- | ------------------------------------------- |
 | `display` defaults to `inline`             | templates         | Add `display: flex` to flex containers      |
 | Runtime auto-detection                     | `takumi-js`       | Import from `takumi-js/response`            |
-| `emoji` option                             | `takumi-js`       | Opt into `from-font` if needed              |
+| `emoji` option                             | `takumi-js`       | Set it to `false` if needed                 |
 | Lowercase image formats                    | `@takumi-rs/core` | `"WebP"` -> `"webp"`                        |
 | `putPersistentImage()` takes `ImageSource` | `@takumi-rs/core` | Pass `{ src, data }`                        |
 | Deprecated exports removed                 | `@takumi-rs/core` | Switch to non-deprecated APIs               |
@@ -61,7 +61,7 @@ import { ImageResponse } from "takumi-js/response"; // [!code ++]
 
 ### `emoji` option for dynamic emoji loading
 
-`takumi-js` adds an `emoji` option that selects the emoji provider, matching Next.js's `ImageResponse` API. It defaults to `twemoji`. To draw emoji from a font instead, set it to `from-font` and include an emoji font in `fonts`.
+`takumi-js` adds an `emoji` option that selects the emoji provider, matching Next.js's `ImageResponse` API. It defaults to `twemoji`. To draw emoji from a font instead, set it to `false` and include an emoji font in `fonts`.
 
 See [Image loading & emoji](/docs/images).
 
@@ -71,7 +71,7 @@ import notoEmojiFont from "@fontsource/noto-color-emoji/files/noto-color-emoji-e
 
 export function GET() {
   return new ImageResponse(<div>It works! 😀</div>, {
-    emoji: "from-font", // [!code ++]
+    emoji: false, // [!code ++]
     fonts: [
       {
         name: "Noto Color Emoji",

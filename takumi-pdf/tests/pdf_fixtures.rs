@@ -18,7 +18,10 @@ use flate2::read::ZlibDecoder;
 use takumi_core::{
   Fonts,
   html::{FromHtmlOptions, from_html},
-  layout::node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage},
+  layout::{
+    inline::GraphemeImages,
+    node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage},
+  },
   resources::{
     cache::CacheOptions,
     font::{FontOverride, FontResource},
@@ -7943,4 +7946,38 @@ fn a_justified_wrapped_kerned_arabic_paragraph_keeps_its_text() {
       "{align} changed the text the glyphs map to"
     );
   }
+}
+
+/// A grapheme cluster the render maps to an image draws the image over its em box, an SVG as
+/// vector ops, and its shadow and `background-clip: text` mask take the image's alpha.
+#[test]
+fn image_glyphs() {
+  let cache = CacheOptions::builder().build();
+  let smile = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><circle cx="18" cy="18" r="18" fill="#ffcc4d"/><circle cx="12" cy="14" r="3" fill="#664500"/><circle cx="24" cy="14" r="3" fill="#664500"/></svg>"##;
+  let checker = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/images/checker.png"))
+    .expect("read checker");
+  let images = HashMap::from([(
+    Arc::from("checker.png"),
+    cache
+      .decode_image(&checker, ImageCacheMode::Auto)
+      .expect("decode checker"),
+  )]);
+  let grapheme_images = GraphemeImages::from_iter([("😀", smile), ("👍🏽", "checker.png")]);
+
+  run_pdf_fixture("image-glyphs", |fonts| {
+    let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 32px; color: #2563eb">
+      <div>Hi 😀 there 👍🏽!</div>
+      <div style="text-shadow: 3px 3px 0 #ef4444">Shadow 😀👍🏽</div>
+      <div style="text-shadow: 0 0 4px black">Blur 😀👍🏽</div>
+      <div style="background-image: linear-gradient(90deg, #10b981, #a855f7); background-clip: text; color: transparent">Clip 😀👍🏽</div>
+    </div>"##;
+
+    PdfOptions::builder()
+      .node(from_html(source, FromHtmlOptions::default()).expect("parse image glyph fixture"))
+      .viewport(Viewport::new((420, 220)))
+      .fonts(fonts)
+      .images(images.clone())
+      .grapheme_images(grapheme_images.clone())
+      .build()
+  });
 }

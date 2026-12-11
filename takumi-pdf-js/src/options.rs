@@ -4,7 +4,7 @@
 use serde::Deserialize;
 use takumi_bindings_common::{FontScope, input::ImageSource};
 use takumi_core::{
-  layout::node::Node,
+  layout::{inline::GraphemeImages, node::Node},
   style::{Color, CssSource, FromCssStr},
   viewport::Viewport,
 };
@@ -200,6 +200,8 @@ pub(crate) struct PdfRenderOptions {
   pub(crate) page_ranges: Option<Vec<PageRangeInput>>,
   /// Pre-fetched images keyed by URL.
   pub(crate) images: Option<Vec<ImageSource>>,
+  /// The image `src` each grapheme cluster draws as, in place of its glyphs.
+  pub(crate) grapheme_images: Option<GraphemeImages>,
   /// CSS to apply before layout: stylesheet text, or a rule written as an
   /// object.
   pub(crate) css: Option<Vec<CssSource>>,

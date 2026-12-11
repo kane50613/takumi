@@ -9,15 +9,18 @@ readme = "README.md"
 rust-version = "1.91"
 
 [dependencies]
-quick-xml.workspace = true
 rustc-hash.workspace = true
 typed-builder.workspace = true
+xxhash-rust.workspace = true
 
 [dependencies.takumi-core]
 path = "../takumi-core"
 version = "0.39.0"
 default-features = false
 features = ["svg", "png"]
+
+[dev-dependencies]
+quick-xml.workspace = true
 
 [dev-dependencies.takumi-core]
 path = "../takumi-core"

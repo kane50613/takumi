@@ -2005,6 +2005,7 @@ dependencies = [
  "rustc-hash",
  "takumi-core",
  "typed-builder",
+ "xxhash-rust",
 ]
 
 [[package]]

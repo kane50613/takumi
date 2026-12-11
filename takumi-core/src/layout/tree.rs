@@ -1,6 +1,5 @@
 use std::{
-  borrow::Cow, cell::RefCell, collections::VecDeque, mem::take, rc::Rc, slice, sync::Arc,
-  vec::IntoIter,
+  borrow::Cow, cell::RefCell, collections::VecDeque, mem::take, rc::Rc, sync::Arc, vec::IntoIter,
 };
 #[cfg(feature = "fragmentation")]
 use std::{num::NonZeroUsize, ops::Range};
@@ -65,10 +64,10 @@ use crate::{
     CascadeSource, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem,
     ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
     LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position, PropertyMask, Registrations,
-    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
-    UnicodeBidi, WhiteSpaceCollapse,
+    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, UnicodeBidi,
+    WhiteSpaceCollapse,
   },
-  viewport::{ColorScheme, Viewport},
+  viewport::ColorScheme,
 };
 
 /// Where each of an element's declarations cascades from, in cascade order.
@@ -872,23 +871,6 @@ fn registered_custom_property_parent_style<'a>(
     .custom_properties
     .register_in_scope(registrations);
   Cow::Owned(adjusted_parent)
-}
-
-/// The `@property` rules in force at `viewport`, a later rule for a name replacing an earlier one.
-fn active_registrations(stylesheets: &[StyleSheet], viewport: Viewport) -> Registrations {
-  Arc::new(
-    stylesheets
-      .iter()
-      .flat_map(StyleSheet::property_rules)
-      .filter(|rule| {
-        rule
-          .media_queries
-          .iter()
-          .all(|media_query| media_query.matches(viewport))
-      })
-      .map(|rule| (rule.name.clone(), rule.clone()))
-      .collect(),
-  )
 }
 
 #[cfg(feature = "fragmentation")]
@@ -2419,6 +2401,12 @@ impl RenderNode {
   fn build(parent_context: &RenderContext, mut node: Node, root: MatchRoot) -> Self {
     render_widgets(&mut node);
 
+    if !parent_context.stylesheet().may_query_containers()
+      && !node.may_query_containers(parent_context.cache().tailwind())
+    {
+      return Self::build_in_containers(parent_context, node, root, None);
+    }
+
     let mut tree = Self::build_in_containers(parent_context, node.clone(), root, None);
 
     if !parent_context.stylesheet().has_container_queries()
@@ -3474,10 +3462,7 @@ impl RenderContext {
   /// out of line so the common path stays small.
   #[inline(never)]
   fn registered_inherited_style(&self) -> Cow<'_, ComputedStyle> {
-    let registrations = active_registrations(
-      slice::from_ref(self.stylesheet().as_ref()),
-      self.sizing.viewport,
-    );
+    let registrations = self.stylesheet().active_registrations(self.sizing.viewport);
 
     registered_custom_property_parent_style(&self.style, &registrations)
   }
@@ -3959,8 +3944,8 @@ mod tests {
   use std::{rc::Rc, str::FromStr, sync::Arc};
 
   use super::{
-    NodeId, NodeOrigin, RecentStyles, RenderNode, active_registrations,
-    registered_custom_property_parent_style, sort_children_by_order,
+    NodeId, NodeOrigin, RecentStyles, RenderNode, registered_custom_property_parent_style,
+    sort_children_by_order,
   };
   #[cfg(feature = "fragmentation")]
   use crate::style::{
@@ -4403,17 +4388,17 @@ mod tests {
       .custom_properties
       .set("--box-size".to_owned(), "50px".to_owned());
 
-    let stylesheets = [StyleSheet::from(vec![PropertyRule {
+    let stylesheet = StyleSheet::from(vec![PropertyRule {
       name: "--box-size".to_owned(),
       syntax: PropertySyntax::Universal,
       inherits: false,
       initial_value: Some("10px".to_owned()),
       media_queries: Vec::new(),
-    }])];
+    }]);
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4426,17 +4411,17 @@ mod tests {
   #[test]
   fn a_registered_tw_property_reaches_the_child() {
     let parent = ComputedStyle::default();
-    let stylesheets = [StyleSheet::from(vec![PropertyRule {
+    let stylesheet = StyleSheet::from(vec![PropertyRule {
       name: "--tw-gradient-from-position".to_owned(),
       syntax: "<length-percentage>".parse().unwrap(),
       inherits: false,
       initial_value: Some("0%".to_owned()),
       media_queries: Vec::new(),
-    }])];
+    }]);
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     let child = ComputedStyle::from_parent(&adjusted_parent);
 
@@ -4453,17 +4438,17 @@ mod tests {
       .custom_properties
       .set("--box-size".to_owned(), "50px".to_owned());
 
-    let stylesheets = [StyleSheet::from(vec![PropertyRule {
+    let stylesheet = StyleSheet::from(vec![PropertyRule {
       name: "--box-size".to_owned(),
       syntax: PropertySyntax::Universal,
       inherits: true,
       initial_value: Some("10px".to_owned()),
       media_queries: Vec::new(),
-    }])];
+    }]);
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4475,17 +4460,17 @@ mod tests {
   fn registered_custom_property_uses_initial_value_when_missing_and_inheriting() {
     let parent = ComputedStyle::default();
 
-    let stylesheets = [StyleSheet::from(vec![PropertyRule {
+    let stylesheet = StyleSheet::from(vec![PropertyRule {
       name: "--box-size".to_owned(),
       syntax: PropertySyntax::Universal,
       inherits: true,
       initial_value: Some("10px".to_owned()),
       media_queries: Vec::new(),
-    }])];
+    }]);
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4497,7 +4482,7 @@ mod tests {
   fn registered_custom_property_uses_last_inherited_initial_value_when_parent_is_missing() {
     let parent = ComputedStyle::default();
 
-    let stylesheets = [StyleSheet::from(vec![
+    let stylesheet = StyleSheet::from(vec![
       PropertyRule {
         name: "--box-size".to_owned(),
         syntax: PropertySyntax::Universal,
@@ -4512,11 +4497,11 @@ mod tests {
         initial_value: Some("20px".to_owned()),
         media_queries: Vec::new(),
       },
-    ])];
+    ]);
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4531,7 +4516,7 @@ mod tests {
       .custom_properties
       .set("--box-size".to_owned(), "50px".to_owned());
 
-    let stylesheets = [StyleSheet::from(vec![
+    let stylesheet = StyleSheet::from(vec![
       PropertyRule {
         name: "--box-size".to_owned(),
         syntax: PropertySyntax::Universal,
@@ -4546,11 +4531,11 @@ mod tests {
         initial_value: Some("20px".to_owned()),
         media_queries: Vec::new(),
       },
-    ])];
+    ]);
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     assert_eq!(
       adjusted_parent.custom_properties.get("--box-size"),
@@ -4563,7 +4548,7 @@ mod tests {
    {
     let parent = ComputedStyle::default();
 
-    let stylesheets = [StyleSheet::from(vec![
+    let stylesheet = StyleSheet::from(vec![
       PropertyRule {
         name: "--box-size".to_owned(),
         syntax: PropertySyntax::Universal,
@@ -4578,11 +4563,11 @@ mod tests {
         initial_value: None,
         media_queries: Vec::new(),
       },
-    ])];
+    ]);
 
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&stylesheets, Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     assert_eq!(adjusted_parent.custom_properties.get("--box-size"), None);
   }
@@ -4601,7 +4586,7 @@ mod tests {
     );
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&[stylesheet], Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     let style = Style::default().with(StyleDeclaration::CustomProperty(
       "--box-size".to_owned(),
@@ -4637,7 +4622,7 @@ mod tests {
     );
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&[stylesheet], Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     let style = Style::default()
       .with(StyleDeclaration::CustomProperty(
@@ -4682,7 +4667,7 @@ mod tests {
     );
     let adjusted_parent = registered_custom_property_parent_style(
       &parent,
-      &active_registrations(&[stylesheet], Viewport::default()),
+      &stylesheet.active_registrations(Viewport::default()),
     );
     let declarations = StyleDeclarationBlock::from_str("width: var(--box-size)");
     assert!(

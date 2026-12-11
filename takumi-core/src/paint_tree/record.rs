@@ -2,15 +2,14 @@
 
 use std::mem;
 
-#[cfg(feature = "png")]
-use super::document::{ImageSource, Sampling};
 use super::{
   document::{
-    Drawable, FillRuleName, LineCapName, LineJoinName, Paint, PaintPoint, PaintRect, Role,
-    ShadowSide, Shape, Stroke,
+    Drawable, FillRuleName, ImageSource, LineCapName, LineJoinName, Paint, PaintPoint, PaintRect,
+    Role, Sampling, ShadowSide, Shape, Stroke,
   },
   runs::GlyphPaint,
 };
+use crate::layout::inline::ImageGlyph;
 #[cfg(feature = "png")]
 use crate::resources::image::to_data_url;
 use crate::{
@@ -349,6 +348,33 @@ impl PaintDevice for Recorder {
 }
 
 impl GlyphDevice for Recorder {
+  fn draw_image_glyph(
+    &mut self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    _fill: GlyphFill,
+    transform: Affine,
+  ) {
+    let (width, height) = glyph.image().dimensions();
+
+    // A drawable image has no shadow form, as a bitmap glyph's shadow has none in a run's outlines.
+    if self.shadow.is_some() || width <= 0.0 || height <= 0.0 {
+      return;
+    }
+
+    let src = glyph.src().to_string();
+    let placed = transform * Affine::scale(size.width / width, size.height / height);
+    let rect = PaintRect::bounding(width, height, placed);
+
+    self.drawables.push(Drawable::Image {
+      role: self.role,
+      image: ImageSource { src, width, height },
+      rect,
+      clip: Shape::Rect { rect },
+      sampling: Sampling::Smooth,
+    });
+  }
+
   fn fill_background_layers(
     &mut self,
     background: &StripBackground<'_>,

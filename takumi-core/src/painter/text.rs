@@ -13,7 +13,7 @@ use crate::{
   geometry::{ComputedLayout, Point, Size},
   layout::{
     inline::{
-      DecorationLine, DecorationLink, FragmentBackground, InlineBackgroundFragment,
+      DecorationLine, DecorationLink, FragmentBackground, ImageGlyph, InlineBackgroundFragment,
       InlineRunLayout, PositionedInlineRun, ProcessedInlineSpan,
     },
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
@@ -42,6 +42,21 @@ pub trait GlyphDevice: PaintDevice {
 
   /// Stops painting shadows.
   fn end_shadow(&mut self);
+
+  /// Draws `glyph`'s image stretched over `size` at the origin of `transform`, for a grapheme
+  /// cluster the render draws as an image. Under a shadow it casts the image's alpha.
+  /// A mask fill draws only the image's alpha.
+  fn draw_image_glyph(
+    &mut self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    fill: GlyphFill,
+    transform: Affine,
+  );
+
+  /// Writes `run`'s text for selection and search without painting it, under the image an image
+  /// glyph draws in its place.
+  fn write_hidden_text(&mut self, _run: &PositionedInlineRun, _frame: BoxFrame) {}
 
   /// Draws `run`'s glyphs in the block at `frame`, filled as `fill` says.
   fn draw_glyph_run(
@@ -543,7 +558,10 @@ impl PaintedRun<'_> {
     for decoration in &self.decorations {
       decoration.paint_mask(device);
     }
-    device.draw_glyph_run(self.run, self.style, GlyphFill::Mask, frame);
+    match &self.run.glyph_run.image_glyph {
+      Some(glyph) => paint_image_glyph(self.run, glyph, GlyphFill::Mask, frame, device),
+      None => device.draw_glyph_run(self.run, self.style, GlyphFill::Mask, frame),
+    }
   }
 
   /// Paints what `pass` draws of the run: underline and overline, glyphs, then line-through.
@@ -580,7 +598,15 @@ impl PaintedRun<'_> {
       if !shadow_pass {
         device.set_role(PaintRole::Text);
       }
-      device.draw_glyph_run(run, style, fill, frame);
+      match &run.glyph_run.image_glyph {
+        Some(glyph) => {
+          paint_image_glyph(run, glyph, fill, frame, device);
+          if !shadow_pass {
+            device.write_hidden_text(run, frame);
+          }
+        }
+        None => device.draw_glyph_run(run, style, fill, frame),
+      }
     }
 
     if paints_decorations {
@@ -592,6 +618,32 @@ impl PaintedRun<'_> {
       }
     }
   }
+}
+
+/// Paints the image of `run`, a grapheme cluster the render draws as an image, placed from the pen
+/// on the baseline at the start of its space, which also holds its letter spacing.
+fn paint_image_glyph(
+  run: &PositionedInlineRun,
+  glyph: &ImageGlyph,
+  fill: GlyphFill,
+  frame: BoxFrame,
+  device: &mut dyn GlyphDevice,
+) {
+  let shaped = &run.glyph_run;
+  let (placed, size) = glyph.placement(shaped.font_size);
+  let origin = run.glyph_offset(frame.layout)
+    + Point {
+      x: shaped.offset,
+      y: shaped.baseline,
+    }
+    + placed;
+
+  device.draw_image_glyph(
+    glyph,
+    size,
+    fill,
+    run.transform(frame.translation()) * Affine::translation(origin.x, origin.y),
+  );
 }
 
 impl SymbolMarker {

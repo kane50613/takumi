@@ -51,7 +51,13 @@ export type {
   RendererOptions,
 } from "../pkg/takumi_pdf_wasm";
 export type { FontLoader, ImagesInput, PrepareImagesInput } from "@takumi-rs/bindings-js";
-export { Prepared } from "@takumi-rs/bindings-js";
+export type {
+  DefaultFallbacksOptions,
+  Fallback,
+  FallbackAsset,
+  FallbacksLoader,
+} from "@takumi-rs/bindings-js";
+export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
 export { PageNumber, TargetPageNumber, TotalPages } from "./primitives";
 export type { CounterProps, CounterStyle } from "./primitives";
 

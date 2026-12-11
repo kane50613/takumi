@@ -6,7 +6,7 @@ use serde::Deserialize;
 use takumi_core::{
   Error, Fonts,
   keyframes::deserialize_optional_keyframes,
-  layout::node::Node,
+  layout::{inline::GraphemeImages, node::Node},
   resources::{cache::Cache, image::ImageSource as DecodedImage},
   style::{CssSource, FontFamily, KeyframesRule, StyleSheet},
   viewport::{ColorScheme, Viewport},
@@ -43,6 +43,8 @@ pub struct RenderOptions {
   pub time_ms: Option<i64>,
   /// The images the render looks up by `src`.
   pub images: Option<Vec<ImageSource>>,
+  /// The image `src` each grapheme cluster draws as, in place of its glyphs.
+  pub grapheme_images: Option<GraphemeImages>,
   /// CSS to apply before rendering.
   pub css: Option<Vec<CssSource>>,
   /// Deprecated alias of `css`.
@@ -81,6 +83,7 @@ impl RenderOptions {
         .font_families(self.font_families.clone().map(FontFamily::from_names))
         .lang(parse_lang(self.lang.as_deref())?)
         .images(draw.images)
+        .grapheme_images(self.grapheme_images.clone().unwrap_or_default())
         .cache(draw.cache.clone())
         .stylesheet(draw.stylesheet)
         .fonts(draw.fonts)
@@ -102,6 +105,7 @@ impl RenderOptions {
         .font_families(self.font_families.clone().map(FontFamily::from_names))
         .lang(parse_lang(self.lang.as_deref())?)
         .images(draw.images)
+        .grapheme_images(self.grapheme_images.clone().unwrap_or_default())
         .cache(draw.cache.clone())
         .stylesheet(draw.stylesheet)
         .fonts(draw.fonts)
@@ -143,6 +147,8 @@ pub struct RenderAnimationOptions<S> {
   pub device_pixel_ratio: Option<f32>,
   /// The images the render looks up by `src`.
   pub images: Option<Vec<ImageSource>>,
+  /// The image `src` each grapheme cluster draws as, in place of its glyphs.
+  pub grapheme_images: Option<GraphemeImages>,
   /// CSS to apply before rendering.
   pub css: Option<Vec<CssSource>>,
   /// Deprecated alias of `css`.
@@ -175,6 +181,7 @@ impl<S> RenderAnimationOptions<S> {
       .with_color_scheme(self.color_scheme.unwrap_or_default());
     let font_families = self.font_families.clone().map(FontFamily::from_names);
     let lang = parse_lang(self.lang.as_deref())?;
+    let grapheme_images = self.grapheme_images.clone().unwrap_or_default();
 
     Ok(
       scenes
@@ -186,6 +193,7 @@ impl<S> RenderAnimationOptions<S> {
             .font_families(font_families.clone())
             .lang(lang)
             .images(draw.images.clone())
+            .grapheme_images(grapheme_images.clone())
             .cache(draw.cache.clone())
             .stylesheet(Arc::clone(&draw.stylesheet))
             .fonts(draw.fonts)

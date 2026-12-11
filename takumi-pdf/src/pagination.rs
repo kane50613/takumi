@@ -368,6 +368,7 @@ mod tests {
   use takumi_core::{
     Cache,
     html::{FromHtmlOptions, from_html},
+    layout::inline::GraphemeImages,
     scene::PagedScene,
   };
 
@@ -475,6 +476,7 @@ mod tests {
       fonts: &fonts,
       stylesheet: Default::default(),
       images: Rc::default(),
+      grapheme_images: GraphemeImages::default(),
       cache: Cache::shared(),
       font_families: None,
       lang: None,
@@ -541,6 +543,7 @@ mod tests {
       fonts: &fonts,
       stylesheet: Default::default(),
       images: Rc::default(),
+      grapheme_images: GraphemeImages::default(),
       cache: Cache::shared(),
       font_families: None,
       lang: None,

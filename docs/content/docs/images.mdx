@@ -81,25 +81,29 @@ Set `premultiplied` when the bytes already have premultiplied alpha. Takumi then
 
 ## Emoji
 
-`takumi-js` turns emoji into images by default. It splits each emoji out of the text and fetches its SVG from a CDN, using Twemoji unless you pick another set.
+`takumi-js` draws emoji without any setup. For each emoji in the text, Takumi tries these in order:
 
-### Dynamic fetching
+1. A loaded font that draws it, such as a [color emoji font](#colr--bitmap-fonts) you register.
+2. An image from the emoji set the `emoji` option picks, Twemoji by default, fetched from a CDN.
+3. The fonts again, if the image fails to fetch. The render does not fail, and an emoji no font draws prints the [missing-character warning](/docs/fonts).
 
-Set `emoji` to choose the set. `render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` all take it, and the CDN values match satori's. Each emoji's SVG comes from jsDelivr, at the version the table lists:
+An emoji drawn as an image stays text, so lines wrap and align around it as they do around any other character. A sequence joined by `U+200D`, such as 👨‍👩‍👧, draws as one image.
 
-| Value               | Emoji set                         | Fetched from                                                                                  |
-| :------------------ | :-------------------------------- | :-------------------------------------------------------------------------------------------- |
-| `twemoji` (default) | Twemoji                           | [jdecked/twemoji](https://github.com/jdecked/twemoji) 17.0.2                                  |
-| `blobmoji`          | Blobmoji                          | [`@svgmoji/blob`](https://www.npmjs.com/package/@svgmoji/blob) 2.0.0                          |
-| `noto`              | Noto Emoji                        | [googlefonts/noto-emoji](https://github.com/googlefonts/noto-emoji) v2.051                    |
-| `openmoji`          | OpenMoji                          | [`@svgmoji/openmoji`](https://www.npmjs.com/package/@svgmoji/openmoji) 2.0.0                  |
-| `fluent`            | Fluent Emoji, color               | [shuding/fluentui-emoji-unicode](https://github.com/shuding/fluentui-emoji-unicode) `7a40f1a` |
-| `fluentFlat`        | Fluent Emoji, flat                | [shuding/fluentui-emoji-unicode](https://github.com/shuding/fluentui-emoji-unicode) `7a40f1a` |
-| `from-font`         | Glyphs from a color font you load | No fetch <sup>1</sup>                                                                         |
+### Emoji sets
 
-<sup>1</sup> See [COLR / bitmap fonts](#colr--bitmap-fonts) to load one.
+Set `emoji` to pick the set. `render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` all take it, and the values match satori's. Each emoji's SVG comes from jsDelivr, at the version the table lists:
 
-```tsx twoslash title="Fetch emoji images"
+| Value               | Emoji set           | Fetched from                                                                                  |
+| :------------------ | :------------------ | :-------------------------------------------------------------------------------------------- |
+| `twemoji` (default) | Twemoji             | [jdecked/twemoji](https://github.com/jdecked/twemoji) 17.0.2                                  |
+| `blobmoji`          | Blobmoji            | [`@svgmoji/blob`](https://www.npmjs.com/package/@svgmoji/blob) 2.0.0                          |
+| `noto`              | Noto Emoji          | [googlefonts/noto-emoji](https://github.com/googlefonts/noto-emoji) v2.051                    |
+| `openmoji`          | OpenMoji            | [`@svgmoji/openmoji`](https://www.npmjs.com/package/@svgmoji/openmoji) 2.0.0                  |
+| `fluent`            | Fluent Emoji, color | [shuding/fluentui-emoji-unicode](https://github.com/shuding/fluentui-emoji-unicode) `7a40f1a` |
+| `fluentFlat`        | Fluent Emoji, flat  | [shuding/fluentui-emoji-unicode](https://github.com/shuding/fluentui-emoji-unicode) `7a40f1a` |
+| `false`             | None                | No fetch, so every emoji comes from the fonts                                                 |
+
+```tsx twoslash title="Pick an emoji set"
 import { ImageResponse } from "takumi-js/response";
 
 export function GET() {
@@ -109,18 +113,45 @@ export function GET() {
 }
 ```
 
-Emoji detection follows the Unicode presentation rules. A pictograph that defaults to text presentation, such as `‼` or `▶`, stays text and renders with your fonts. Add `U+FE0F` after it to force the emoji image. Add `U+FE0E` after an emoji to keep the text glyph.
+`emoji: "from-font"` is a deprecated name for `false`.
 
-A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` does not split emoji out of the text. Call `extractEmojis` from `@takumi-rs/helpers/emoji` on the node tree before its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images.
+`takumi-js` draws emoji through a [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters) it builds with `defaultFallbacks({ emoji })`. A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` fetches no emoji unless you pass the same to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images:
+
+```ts twoslash title="Draw emoji on your own renderer"
+import { defaultFallbacks, Renderer } from "takumi-js/node";
+
+declare const html: string;
+// ---cut---
+const prepared = await new Renderer().prepare(html, {
+  loadFallbacks: defaultFallbacks({ emoji: "noto" }), // [!code highlight]
+});
+```
+
+### Images of your own
+
+`graphemeImages` maps a grapheme cluster to the image drawn in its place, as satori's option of the same name does. It applies whatever the fonts draw, and it works for any cluster, not only emoji. Takumi resolves each `src` as it resolves an `<img>`'s, so it can be a URL, a `data:` URI, or SVG markup:
+
+```tsx twoslash title="Draw a cluster as your own image"
+import { render } from "takumi-js";
+
+const image = await render(<div tw="text-3xl">Ship it 🚀</div>, {
+  graphemeImages: { "🚀": "https://example.com/rocket.svg" }, // [!code ++]
+});
+```
+
+To pick the images when the render runs, return `{ type: "image", grapheme, src }` entries from [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters), which gets only the graphemes no loaded font draws.
+
+An image draws one em tall at the font size and keeps its aspect ratio, so a wide image takes more of the line. As Twemoji's inline style places an emoji `<img>`, it takes 0.1em of space before it and 0.05em after it, and sits 0.1em below the baseline.
+
+### Emoji or text
+
+Emoji detection follows the Unicode presentation rules. A pictograph that defaults to text presentation, such as `‼` or `▶`, stays text and renders with your fonts. Add `U+FE0F` after it to ask for emoji presentation. Add `U+FE0E` after an emoji to keep the text glyph.
 
 ### COLR / bitmap fonts
 
-Takumi draws emoji from color fonts, either COLR fonts such as `Twemoji-COLR` or bitmap fonts such as `Noto Color Emoji`. A COLR file is much smaller than a bitmap font. The glyphs come from the loaded font, so no emoji request goes out.
+Takumi draws emoji from color fonts, either COLR fonts such as `Twemoji-COLR` or bitmap fonts such as `Noto Color Emoji`. A COLR file is much smaller than a bitmap font.
 
-To use a color font, do both of these:
-
-- Register the font through [`fonts`](/docs/fonts#the-fonts-option).
-- Set `emoji: "from-font"`.
+Register the font through [`fonts`](/docs/fonts#the-fonts-option). Every emoji the font draws comes from it, and only an emoji it lacks fetches an image. Set `emoji: false` as well to fetch none.
 
 Variation selectors take priority over font order. A code point followed by `U+FE0F` renders as a color emoji, even when a text font comes first in the stack. A code point followed by `U+FE0E` renders as a monochrome glyph, even when a color font comes first. Bare code points follow stack order, as in browsers.
 
@@ -195,7 +226,7 @@ A custom `fetch` must honor the abort signal it receives.
 
 ### Failed fetches
 
-By default, one image that fails to fetch rejects the whole render. Set `throwOnError: false` to leave that image out and draw the rest. An image from an emoji CDN never rejects the render, whatever `throwOnError` says. When one fails to fetch, such as an emoji Twemoji does not draw, the render leaves it out and its space stays empty.
+By default, one image that fails to fetch rejects the whole render. Set `throwOnError: false` to leave that image out and draw the rest. An emoji image never rejects the render, whatever `throwOnError` says. When one fails to fetch, such as an emoji Twemoji does not draw, the emoji falls back to the fonts.
 
 ```tsx twoslash title="Render without the images that failed"
 import { render } from "takumi-js";
@@ -209,7 +240,7 @@ const image = await render(element, {
 });
 ```
 
-Each image left out prints a [warning](/docs/fonts#what-a-render-could-not-draw) through `console.warn` that names its URL and the error. An emoji image that fails to fetch is left out without one.
+Each image left out prints a [warning](/docs/fonts#what-a-render-could-not-draw) through `console.warn` that names its URL and the error. An emoji image that fails to fetch prints none.
 
 ### URLs from user input
 

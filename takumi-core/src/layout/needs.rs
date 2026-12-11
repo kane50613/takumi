@@ -3,6 +3,7 @@
 use std::{collections::BTreeSet, iter::from_fn, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::Serialize;
 
 use crate::{
   context::RenderContext,
@@ -17,7 +18,7 @@ use crate::{
     symbols_iterator::SymbolsIterator,
   },
   layout::{
-    inline::{inline_item::InlineItemType, inline_node::InlineNode},
+    inline::{image_glyph::held_clusters, inline_item::InlineItemType, inline_node::InlineNode},
     node::{ImageSourceInput, NodeKind, is_image_reference, resolve_image},
     tree::RenderNode,
   },
@@ -45,6 +46,9 @@ pub struct RenderNeeds {
   pub loaded_font_files: BTreeSet<String>,
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
+  /// The graphemes of inline text that hold a missing character, each once in document order, for
+  /// a host to load a font or, with [`grapheme_images`](crate::context::RenderContextInit), an image for.
+  pub fallbacks: Vec<Fallback>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
   pub unresolved_families: Vec<String>,
   /// The declarations and at-rules the style parser dropped from the stylesheet and the boxes' styles, each once.
@@ -65,6 +69,12 @@ impl Extend<RenderNeeds> for RenderNeeds {
         }
       }
 
+      for fallback in read.fallbacks {
+        if !self.fallbacks.contains(&fallback) {
+          self.fallbacks.push(fallback);
+        }
+      }
+
       for declaration in read.ignored_declarations {
         if !self.ignored_declarations.contains(&declaration) {
           self.ignored_declarations.push(declaration);
@@ -82,6 +92,34 @@ impl Extend<RenderNeeds> for RenderNeeds {
           self.unresolved_families.push(family);
         }
       }
+    }
+  }
+}
+
+/// A grapheme no face draws, by the presentation font fallback gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Fallback {
+  /// A grapheme in emoji presentation.
+  Emoji {
+    /// The grapheme.
+    grapheme: String,
+  },
+  /// A grapheme in text presentation.
+  Text {
+    /// The grapheme.
+    grapheme: String,
+  },
+}
+
+impl Fallback {
+  /// The fallback for `grapheme`, at the presentation [`SymbolsIterator`] gives its first symbol.
+  fn of(grapheme: &str) -> Self {
+    let grapheme = grapheme.to_owned();
+
+    match SymbolsIterator::new(&grapheme).consume() {
+      Some((_, priority)) if priority.is_emoji() => Self::Emoji { grapheme },
+      _ => Self::Text { grapheme },
     }
   }
 }
@@ -108,6 +146,8 @@ struct NeedsCollector {
   loaded_font_files: FxHashMap<u64, Vec<Arc<str>>>,
   /// The characters `needs.missing_characters` holds.
   missing: FxHashSet<char>,
+  /// The graphemes `needs.fallbacks` holds.
+  fallback_graphemes: FxHashSet<String>,
   /// The families `needs.unresolved_families` holds, folded as family matching folds them.
   unresolved: FxHashSet<String>,
 }
@@ -296,9 +336,17 @@ impl NeedsCollector {
     let _ = (image, context);
   }
 
-  /// Adds the text of the inline formatting context `root` establishes, collected as layout collects it.
+  /// Adds the text of the inline formatting context `root` establishes, collected and split into
+  /// image glyphs as layout does.
   fn add_inline_text(&mut self, root: &RenderNode) {
-    let data = InlineNode::new(root).collect_inlines();
+    let mut data = InlineNode::new(root).collect_inlines();
+    let context = &root.context;
+    let grapheme_images = context.grapheme_images();
+    let text = &data.text_content;
+
+    grapheme_images.split(&mut data.items, text, |cluster| {
+      grapheme_images.get(cluster).is_some()
+    });
 
     for item in &data.items {
       if item.item_type != InlineItemType::Text {
@@ -308,12 +356,40 @@ impl NeedsCollector {
       let Some(object) = item.layout_object else {
         continue;
       };
+      let item_text = &text[item.start_offset()..item.end_offset()];
 
-      self.add_text(
-        root.context.fonts(),
-        &data.fonts.get(object.context()),
-        &data.text_content[item.start_offset()..item.end_offset()],
-      );
+      if item.is_image_glyph()
+        && let Some(src) = grapheme_images.get(item_text)
+      {
+        if is_image_reference(src) {
+          self.needs.images.insert(src.to_string());
+        }
+      } else {
+        self.add_text(
+          context.fonts(),
+          &data.fonts.get(object.context()),
+          item_text,
+        );
+      }
+    }
+
+    if !text
+      .chars()
+      .any(|character| self.missing.contains(&character))
+    {
+      return;
+    }
+
+    for (cluster, _) in held_clusters(&data.items, text) {
+      let cluster = &text[cluster];
+
+      if cluster
+        .chars()
+        .any(|character| self.missing.contains(&character))
+        && self.fallback_graphemes.insert(cluster.to_owned())
+      {
+        self.needs.fallbacks.push(Fallback::of(cluster));
+      }
     }
   }
 
@@ -471,17 +547,26 @@ fn svg_image(src: &ImageSourceInput, context: &RenderContext) -> Option<ImageSou
 
 #[cfg(test)]
 mod tests {
-  use super::RenderNeeds;
+  use std::{collections::BTreeSet, sync::Arc};
+
+  use super::{Fallback, RenderNeeds};
   use crate::{
+    context::RenderContext,
     fonts::shaping::testing::{GEIST_MONO, register},
     layout::{
-      inline::testing::{render_tree, render_with_fonts, span},
+      inline::{
+        GraphemeImages,
+        testing::{render_tree, render_with_fonts, span},
+      },
       node::Node,
+      tree::RenderNode,
     },
     resources::{
       font::{Fonts, PendingFontFace},
       unicode_range::{UnicodeRange, UnicodeRangeSet},
     },
+    style::{SizingContext, StyleSheet},
+    viewport::Viewport,
   };
 
   const POPPINS_REGULAR: &str =
@@ -688,6 +773,61 @@ mod tests {
     .needs();
 
     assert_eq!(needs.missing_characters, ['中', '日']);
+  }
+
+  #[test]
+  fn reads_a_grapheme_image_s_src_in_place_of_its_cluster_s_characters() {
+    let mut fonts = Fonts::default();
+
+    register(&mut fonts, GEIST_MONO, "Geist Mono");
+
+    let context = RenderContext::builder()
+      .fonts(fonts.snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::default())
+          .build(),
+      )
+      .stylesheet(Arc::new(
+        StyleSheet::parse(".container { display: block; font-family: 'Geist Mono' }")
+          .expect("stylesheet parses"),
+      ))
+      .grapheme_images(GraphemeImages::from_iter([
+        ("😀", "https://example.com/smile.svg"),
+        ("🙂", "data:image/svg+xml,<svg/>"),
+        ("👍", "https://example.com/thumb.svg"),
+      ]))
+      .build();
+    let needs_of = |children| {
+      RenderNode::from_node(
+        &context,
+        Node::container(children).with_class_name("container"),
+      )
+      .needs()
+    };
+    let needs = needs_of(vec![Node::text("a😀🙂 👍🏽 中 👍🏽")]);
+    // Split across two text nodes, the cluster is no one item's, so it draws from the fonts.
+    let split = needs_of(vec![Node::text("x👍"), Node::text("🏽")]);
+
+    assert!(split.images.is_empty());
+    assert_eq!(split.missing_characters, ['👍', '🏽']);
+
+    assert_eq!(
+      needs.images,
+      BTreeSet::from(["https://example.com/smile.svg".to_owned()])
+    );
+    assert_eq!(needs.missing_characters, ['👍', '🏽', '中']);
+    assert_eq!(
+      needs.fallbacks,
+      [
+        Fallback::Emoji {
+          grapheme: "👍🏽".to_owned()
+        },
+        Fallback::Text {
+          grapheme: "中".to_owned()
+        },
+      ]
+    );
   }
 
   #[test]

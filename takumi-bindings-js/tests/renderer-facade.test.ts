@@ -831,7 +831,7 @@ describe("the warnings of a prepare", () => {
     await prepareSource(fonts, textNode("中"), {}, {}, () => missing(["中"]));
 
     expect(warnings()).toEqual([
-      'takumi: No font draws "中". Add a font that covers it to `fonts`, or return one from `loadFallbackFonts`.',
+      'takumi: No font draws "中". Add a font that covers it to `fonts`, or return one from `loadFallbacks`.',
       'takumi: No font provides the family "Absent". Add a font named "Absent" to `fonts`, or correct the name.',
     ]);
   });
@@ -1001,7 +1001,7 @@ describe("a render's warnings", () => {
 
     expect(warnings()).toEqual([
       expect.stringContaining("takumi: Failed to load the font face.woff2: "),
-      'takumi: No font draws "中文". Add a font that covers them to `fonts`, or return one from `loadFallbackFonts`.',
+      'takumi: No font draws "中文". Add a font that covers them to `fonts`, or return one from `loadFallbacks`.',
       'takumi: No font provides the family "Absent". Add a font named "Absent" to `fonts`, or correct the name.',
       expect.stringContaining(`takumi: Failed to load the image ${image}: `),
     ]);
@@ -1010,7 +1010,7 @@ describe("a render's warnings", () => {
   test("print again on each render", async () => {
     const warnings = printed();
     const message =
-      'takumi: No font draws "鬱". Add a font that covers it to `fonts`, or return one from `loadFallbackFonts`.';
+      'takumi: No font draws "鬱". Add a font that covers it to `fonts`, or return one from `loadFallbacks`.';
 
     for (let render = 0; render < 2; render++) {
       await prepareSource(fontBackend().fonts, textNode("鬱"), {}, {}, () => ({

@@ -46,7 +46,7 @@ test("fetches what a scene draws under another HTML scene's <style>", async () =
       { node: '<div class="bg"></div>', durationMs: 100 },
     ],
     images: { fetch, throwOnError: false },
-    emoji: "from-font",
+    emoji: false,
   });
 
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://example.com/bg.png"]);

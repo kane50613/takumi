@@ -63,6 +63,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "font_cached"
+path = "fuzz_targets/font_cached.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "pdf_font"
 path = "fuzz_targets/pdf_font.rs"
 test = false

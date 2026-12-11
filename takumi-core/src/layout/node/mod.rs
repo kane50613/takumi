@@ -25,8 +25,8 @@ use crate::{
     image_buffer::ImageBuffer,
   },
   style::{
-    Direction, IgnoredDeclaration, Lang, LangAttribute, Style, StyleDeclaration, TailwindValues,
-    TextAlign, ToCss, TwRule, tw::TailwindCache,
+    Direction, IgnoredDeclaration, Lang, LangAttribute, LonghandId, Style, StyleDeclaration,
+    TailwindValues, TextAlign, ToCss, TwRule, tw::TailwindCache,
   },
   viewport::Viewport,
 };
@@ -949,6 +949,27 @@ impl Node {
         children
           .iter()
           .any(|child| child.has_tw_container_queries(cache))
+      })
+  }
+
+  /// Whether a style or `tw` utility in the subtree asks a container query or may make a query
+  /// container.
+  pub(crate) fn may_query_containers(&self, cache: &TailwindCache) -> bool {
+    [
+      self.metadata.preset.as_deref(),
+      self.metadata.presentation.as_deref(),
+      self.metadata.style.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|style| style.declarations.sets(LonghandId::ContainerType))
+      || self
+        .tw_rules(cache)
+        .any(|rule| !rule.container.is_empty() || rule.declarations.sets(LonghandId::ContainerType))
+      || self.children().is_some_and(|children| {
+        children
+          .iter()
+          .any(|child| child.may_query_containers(cache))
       })
   }
 }

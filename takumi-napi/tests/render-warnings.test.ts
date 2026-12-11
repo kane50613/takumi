@@ -84,7 +84,7 @@ describe("the warnings of a prepare", () => {
     const { warnings } = await prepareWarnings(line("a中 b中文"), options);
 
     expect(warnings).toEqual([
-      'takumi: No font draws "中文". Add a font that covers them to `fonts`, or return one from `loadFallbackFonts`.',
+      'takumi: No font draws "中文". Add a font that covers them to `fonts`, or return one from `loadFallbacks`.',
     ]);
   });
 

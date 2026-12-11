@@ -10,6 +10,7 @@ mod background;
 mod cache;
 pub(crate) mod decorations;
 mod fragment_items;
+pub(crate) mod image_glyph;
 pub(crate) mod inline_box_state;
 pub(crate) mod inline_break_token;
 pub(crate) mod inline_child_layout_context;
@@ -51,6 +52,7 @@ pub use self::{
   background::{FragmentBackground, InlineBackgroundFragment},
   decorations::DecorationLine,
   fragment_items::FragmentItems,
+  image_glyph::{GraphemeImages, ImageGlyph},
   items::{DecorationLink, InlineBoxItem, ProcessedInlineSpan},
   metrics::{InlineBoxKind, VisualInlineBox},
   outline::{InlineOutlineRect, OutlineOrder},

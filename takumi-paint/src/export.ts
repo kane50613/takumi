@@ -31,7 +31,13 @@ import initWasm, {
 import { type PaintTree, PaintTreeView } from "./tree";
 
 export type { FontLoader, ImagesInput, PrepareImagesInput } from "@takumi-rs/bindings-js";
-export { Prepared } from "@takumi-rs/bindings-js";
+export type {
+  DefaultFallbacksOptions,
+  Fallback,
+  FallbackAsset,
+  FallbacksLoader,
+} from "@takumi-rs/bindings-js";
+export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
 export type {
   BlendMode,
   CacheMode,
