@@ -585,10 +585,7 @@ impl Element for ArenaElement<'_> {
   }
 
   fn is_same_type(&self, other: &Self) -> bool {
-    match (
-      self.node().tag_name(),
-      other.node().tag_name(),
-    ) {
+    match (self.node().tag_name(), other.node().tag_name()) {
       (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
       (a, b) => a == b,
     }

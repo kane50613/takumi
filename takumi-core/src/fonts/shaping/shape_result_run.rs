@@ -306,11 +306,7 @@ impl ShapeResultRun {
   }
 
   /// Blink's `XPositionForOffset`.
-  fn x_position_for_offset(
-    &self,
-    offset: u32,
-    adjust_mid_cluster: AdjustMidCluster,
-  ) -> f32 {
+  fn x_position_for_offset(&self, offset: u32, adjust_mid_cluster: AdjustMidCluster) -> f32 {
     debug_assert!(offset <= self.num_characters);
 
     let glyphs = self.glyph_data.glyphs();

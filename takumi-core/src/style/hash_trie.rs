@@ -138,8 +138,7 @@ fn insert<K: Clone + Eq, V: Clone>(
     Node::Leaf(leaf_hash, entries) => {
       let mut slots: [Option<Arc<Node<K, V>>>; WIDTH] = Default::default();
 
-      slots[slot(*leaf_hash, depth)] =
-        Some(Arc::new(Node::Leaf(*leaf_hash, mem::take(entries))));
+      slots[slot(*leaf_hash, depth)] = Some(Arc::new(Node::Leaf(*leaf_hash, mem::take(entries))));
 
       let added = insert(&mut slots[slot(hash, depth)], hash, key, value, depth + 1);
 
