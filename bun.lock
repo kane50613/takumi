@@ -260,7 +260,7 @@
     },
     "takumi-bindings-js": {
       "name": "@takumi-rs/bindings-js",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "dependencies": {
         "@takumi-rs/helpers": "workspace:*",
       },
@@ -272,7 +272,7 @@
     },
     "takumi-cli/npm": {
       "name": "@takumi-rs/cli",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "bin": {
         "takumi": "bin/takumi.js",
       },
@@ -290,31 +290,31 @@
     },
     "takumi-cli/npm/platforms/darwin-arm64": {
       "name": "@takumi-rs/cli-darwin-arm64",
-      "version": "0.3.3",
+      "version": "0.3.4",
     },
     "takumi-cli/npm/platforms/darwin-x64": {
       "name": "@takumi-rs/cli-darwin-x64",
-      "version": "0.3.3",
+      "version": "0.3.4",
     },
     "takumi-cli/npm/platforms/linux-arm64": {
       "name": "@takumi-rs/cli-linux-arm64",
-      "version": "0.3.3",
+      "version": "0.3.4",
     },
     "takumi-cli/npm/platforms/linux-x64": {
       "name": "@takumi-rs/cli-linux-x64",
-      "version": "0.3.3",
+      "version": "0.3.4",
     },
     "takumi-cli/npm/platforms/win32-arm64": {
       "name": "@takumi-rs/cli-win32-arm64",
-      "version": "0.3.3",
+      "version": "0.3.4",
     },
     "takumi-cli/npm/platforms/win32-x64": {
       "name": "@takumi-rs/cli-win32-x64",
-      "version": "0.3.3",
+      "version": "0.3.4",
     },
     "takumi-helpers": {
       "name": "@takumi-rs/helpers",
-      "version": "2.23.1",
+      "version": "2.23.2",
       "devDependencies": {
         "@types/bun": "catalog:",
         "@types/react": "catalog:",
@@ -339,7 +339,7 @@
     },
     "takumi-image-response": {
       "name": "@takumi-rs/image-response",
-      "version": "2.23.1",
+      "version": "2.23.2",
       "dependencies": {
         "takumi-js": "workspace:*",
       },
@@ -351,7 +351,7 @@
     },
     "takumi-js": {
       "name": "takumi-js",
-      "version": "2.23.1",
+      "version": "2.23.2",
       "dependencies": {
         "@takumi-rs/core": "workspace:*",
         "@takumi-rs/helpers": "workspace:*",
@@ -368,7 +368,7 @@
     },
     "takumi-napi": {
       "name": "@takumi-rs/core",
-      "version": "2.23.1",
+      "version": "2.23.2",
       "dependencies": {
         "@takumi-rs/helpers": "workspace:*",
       },
@@ -393,7 +393,7 @@
     },
     "takumi-paint": {
       "name": "takumi-paint",
-      "version": "0.8.1",
+      "version": "0.8.2",
       "dependencies": {
         "@takumi-rs/helpers": "workspace:*",
       },
@@ -412,7 +412,7 @@
     },
     "takumi-pdf-js": {
       "name": "takumi-pdf",
-      "version": "0.22.1",
+      "version": "0.22.2",
       "dependencies": {
         "@takumi-rs/helpers": "workspace:*",
       },
@@ -431,7 +431,7 @@
     },
     "takumi-wasm": {
       "name": "@takumi-rs/wasm",
-      "version": "2.23.1",
+      "version": "2.23.2",
       "dependencies": {
         "@takumi-rs/helpers": "workspace:*",
       },
