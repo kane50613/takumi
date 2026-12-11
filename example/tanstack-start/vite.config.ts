@@ -2,7 +2,7 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import { defineConfig } from "vite";
 
-const config = defineConfig({
+export default defineConfig({
   plugins: [
     tanstackStart(),
     cloudflare({
@@ -11,9 +11,4 @@ const config = defineConfig({
       },
     }),
   ],
-  resolve: {
-    tsconfigPaths: true,
-  },
 });
-
-export default config;
