@@ -2,7 +2,7 @@
 //! image resolution it drives.
 
 use serde::Deserialize;
-use takumi_bindings_common::{FontScope, input::ImageSource};
+use takumi_bindings_common::{FontScope, input::ImageSource, number};
 use takumi_core::{
   layout::{inline::GraphemeImages, node::Node},
   style::{Color, CssSource, FromCssStr},
@@ -25,8 +25,10 @@ struct Dimensions {
 /// laid-out content.
 #[derive(Deserialize, Clone, Copy)]
 struct ViewportInput {
-  width: f32,
-  height: Option<f32>,
+  #[serde(deserialize_with = "number::width")]
+  width: u32,
+  #[serde(default, deserialize_with = "number::optional_height")]
+  height: Option<u32>,
 }
 
 /// A page size: a preset name (`"a4"`, `"letter"`) or explicit dimensions.
@@ -377,13 +379,7 @@ pub(crate) fn resolve_geometry(
     Some(_) if paged_field_set => Err(js_sys::Error::new(
       "viewport is mutually exclusive with the paged options (size, landscape, margin, header, footer, pages, pageRanges)",
     )),
-    Some(input) => Ok((
-      Some(Viewport::new((
-        input.width as u32,
-        input.height.map(|height| height as u32),
-      ))),
-      None,
-    )),
+    Some(input) => Ok((Some(Viewport::new((input.width, input.height))), None)),
     None => Ok((
       None,
       Some(resolve_page(

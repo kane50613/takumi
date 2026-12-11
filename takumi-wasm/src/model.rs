@@ -1,6 +1,7 @@
 //! Data models and types for the WebAssembly bindings.
 
 use serde::Deserialize;
+use takumi_bindings_common::number;
 pub use takumi_bindings_common::{
   input::{Font, ImageSource},
   options::{AnimationOutputFormat, OutputFormat, RenderOptions},
@@ -63,6 +64,7 @@ pub struct AnimationScene {
   #[serde(with = "serde_wasm_bindgen::preserve")]
   pub node: JsValue,
   /// The duration of this scene in milliseconds.
+  #[serde(deserialize_with = "number::duration_ms")]
   pub duration_ms: u32,
 }
 

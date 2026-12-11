@@ -218,7 +218,7 @@ pub struct AnimationScene<'ctx> {
   #[napi(ts_type = "Node | string | { json: string }")]
   pub node: Either<String, Object<'ctx>>,
   /// The duration of this scene in milliseconds.
-  pub duration_ms: u32,
+  pub duration_ms: f64,
 }
 
 #[napi]

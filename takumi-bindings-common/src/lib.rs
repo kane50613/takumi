@@ -32,6 +32,7 @@
 ))]
 pub mod heap;
 pub mod input;
+pub mod number;
 #[cfg(feature = "raster")]
 pub mod options;
 pub mod registrations;

@@ -17,19 +17,22 @@ use takumi_raster::{
 };
 use takumi_svg::SvgOptions;
 
-use crate::{FontScope, device_pixel_ratio, input::ImageSource, parse_lang, time_ms};
+use crate::{FontScope, device_pixel_ratio, input::ImageSource, number, parse_lang, time_ms};
 
 /// Options for rendering an image or an SVG document.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderOptions {
   /// The width of the image in pixels.
+  #[serde(default, deserialize_with = "number::optional_width")]
   pub width: Option<u32>,
   /// The height of the image in pixels.
+  #[serde(default, deserialize_with = "number::optional_height")]
   pub height: Option<u32>,
   /// The output image format.
   pub format: Option<OutputFormat>,
   /// The quality of lossy formats, 0 to 100.
+  #[serde(default, deserialize_with = "number::quality")]
   pub quality: Option<u8>,
   /// Whether WebP encodes losslessly.
   pub lossless: Option<bool>,
@@ -40,6 +43,7 @@ pub struct RenderOptions {
   /// Dithering for gradient fills.
   pub dithering: Option<DitheringAlgorithm>,
   /// The animation timeline time in milliseconds.
+  #[serde(default, deserialize_with = "number::time_ms")]
   pub time_ms: Option<i64>,
   /// The images the render looks up by `src`.
   pub images: Option<Vec<ImageSource>>,
@@ -130,16 +134,20 @@ pub struct RenderAnimationOptions<S> {
   /// The scenes to render in order.
   pub scenes: Vec<S>,
   /// The width of each frame in pixels.
+  #[serde(deserialize_with = "number::width")]
   pub width: u32,
   /// The height of each frame in pixels.
+  #[serde(deserialize_with = "number::height")]
   pub height: u32,
   /// The output animation format.
   pub format: Option<AnimationOutputFormat>,
   /// The quality of lossy WebP, 0 to 100.
+  #[serde(default, deserialize_with = "number::quality")]
   pub quality: Option<u8>,
   /// Whether WebP encodes losslessly.
   pub lossless: Option<bool>,
   /// Frames per second for timeline sampling.
+  #[serde(deserialize_with = "number::fps")]
   pub fps: u32,
   /// Whether to draw debug borders.
   pub draw_debug_border: Option<bool>,

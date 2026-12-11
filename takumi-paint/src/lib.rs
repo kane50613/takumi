@@ -18,6 +18,7 @@ use serde_wasm_bindgen::{Serializer, from_value, to_value};
 use takumi_bindings_common::{
   FontScope, FontStore, NeedsOutput, append_css,
   input::{ImageSource, ListedFonts, decode_images, retain_svg},
+  number,
   registrations::Retention,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
@@ -80,7 +81,9 @@ extern "C" {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct RenderOptions {
+  #[serde(default, deserialize_with = "number::optional_width")]
   width: Option<u32>,
+  #[serde(default, deserialize_with = "number::optional_height")]
   height: Option<u32>,
   device_pixel_ratio: Option<f32>,
   images: Option<Vec<ImageSource>>,
