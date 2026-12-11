@@ -8,7 +8,7 @@
     "takumi-js": "workspace:*"
   },
   "devDependencies": {
-    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
     "typescript": "catalog:"
   }
 }
