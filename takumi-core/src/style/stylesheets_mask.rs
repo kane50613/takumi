@@ -15,20 +15,27 @@ impl PropertyMask {
     }
   }
 
+  /// The word holding `property`'s bit, and that bit.
+  const fn position(property: LonghandId) -> (usize, usize) {
+    (
+      property.index() / Self::BITS_PER_WORD,
+      1 << (property.index() % Self::BITS_PER_WORD),
+    )
+  }
+
   pub fn insert(&mut self, property: LonghandId) -> bool {
-    let word_index = property.index() / Self::BITS_PER_WORD;
-    let bit_index = property.index() % Self::BITS_PER_WORD;
-    let bit = 1usize << bit_index;
+    let (word_index, bit) = Self::position(property);
     let word = &mut self.words[word_index];
     let was_present = (*word & bit) != 0;
+
     *word |= bit;
     !was_present
   }
 
   pub fn contains(&self, property: &LonghandId) -> bool {
-    let word_index = property.index() / Self::BITS_PER_WORD;
-    let bit_index = property.index() % Self::BITS_PER_WORD;
-    (self.words[word_index] & (1usize << bit_index)) != 0
+    let (word_index, bit) = Self::position(*property);
+
+    (self.words[word_index] & bit) != 0
   }
 
   pub(crate) fn union(&mut self, other: &Self) {
@@ -73,11 +80,7 @@ impl PropertyMask {
     PropertyMaskIter {
       mask: self,
       word_index: 0,
-      current_word: if Self::WORD_COUNT > 0 {
-        self.words[0]
-      } else {
-        0
-      },
+      current_word: self.words[0],
     }
   }
 }
