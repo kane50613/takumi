@@ -765,11 +765,6 @@ mod tests {
       .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
   }
 
-  /// Skia's stages come within a level of the formula on every sample: the `lowp` ones divide
-  /// their 16-bit sums by 255 once, and the non-separable modes run `clip_color` on premultiplied
-  /// floats.
-  /// A color past its alpha, which an unclamped OKLCH gradient stores, wraps in Skia's lanes and
-  /// saturates in its `store_8888`.
   /// Under partial coverage, `multiply` blends the whole source and then lerps from the target by
   /// the coverage, as Skia's blitter does, where scaling the source first rounds it to a byte
   /// before the blend and lands a level lower.
@@ -790,6 +785,8 @@ mod tests {
     assert_eq!(prescaled, [0, 254, 0, 255]);
   }
 
+  /// A color past its alpha, which an unclamped OKLCH gradient stores, wraps in Skia's lanes and
+  /// saturates in its `store_8888`.
   #[test]
   fn lowp_lanes_wrap_and_saturate_a_color_past_its_alpha() {
     let pixel = [225, 0, 225, 204];
@@ -815,6 +812,9 @@ mod tests {
     assert_eq!(multiply, [42, 56, 30, 228]);
   }
 
+  /// Skia's stages come within a level of the formula on every sample: the `lowp` ones divide
+  /// their 16-bit sums by 255 once, and the non-separable modes run `clip_color` on premultiplied
+  /// floats.
   #[test]
   fn non_normal_modes_follow_the_compositing_formula() {
     let mut samples = premultiplied_samples(&[0, 1, 32, 77, 128, 200, 254, 255]);
