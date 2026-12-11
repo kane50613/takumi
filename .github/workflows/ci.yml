@@ -1266,7 +1266,8 @@ jobs:
 
   publish:
     name: Publish
-    runs-on: ubuntu-slim
+    # ubuntu-slim stops a job at 15 minutes, which publishing every npm package and crate passes.
+    runs-on: ubuntu-latest
     needs: [pass-test, build-napi-platforms, build-cli]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     permissions:
