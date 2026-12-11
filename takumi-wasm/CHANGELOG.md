@@ -1,3 +1,98 @@
+## @takumi-rs/wasm@2.23.0
+
+### Render dark mode with the `colorScheme` option
+
+`render()`, `renderSvg()`, `measure()`, `renderAnimation()`, and `paint()` take a `colorScheme` option, `"light"` by default or `"dark"`. Under `"dark"`, `@media (prefers-color-scheme: dark)` matches, and `light-dark()` takes its second colour on elements whose `color-scheme` lists `dark`, as the CLI's `--color-scheme dark` already did.
+
+```ts
+const card = await render(page, { width: 1200, height: 630, colorScheme: "dark" });
+```
+
+### One `loadFallbacks` hook loads fonts and images for text no font draws
+
+`loadFallbacks` replaces `loadFallbackFonts`. A render calls it once with the graphemes no loaded font draws, each marked `emoji` or `text`, and it returns fonts to load and images to draw in their place:
+
+```tsx
+await render(<div>Ship it 🚀 出貨</div>, {
+  loadFallbacks: async (fallbacks) => {
+    const text = fallbacks
+      .filter(({ type }) => type === "text")
+      .map(({ grapheme }) => grapheme)
+      .join("");
+    const fonts = await googleFonts({ families: ["Noto Sans TC"], text });
+
+    return [
+      ...fonts.map((font) => ({ type: "font", font })),
+      ...fallbacks
+        .filter(({ type }) => type === "emoji")
+        .map(({ grapheme }) => ({
+          type: "image",
+          grapheme,
+          src: `https://example.com/emoji/${grapheme}.svg`,
+        })),
+    ];
+  },
+});
+```
+
+- `defaultFallbacks({ emoji })` returns the hook that draws each emoji as an image from an emoji set. `takumi-js` builds its `emoji` option on it, so a `loadFallbacks` of your own replaces the emoji images unless it calls `defaultFallbacks()` too.
+- A renderer from `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, or `takumi-paint` draws emoji as images when its `prepare()` takes `loadFallbacks: defaultFallbacks()`.
+- The missing-character warning now points to `loadFallbacks`.
+- In Rust, `RenderNeeds::fallbacks` lists each grapheme no font draws as a `Fallback`, `Emoji` or `Text`.
+
+`loadFallbackFonts` still works and is deprecated.
+
+### Migration
+
+```diff
+- loadFallbackFonts: (characters) => googleFonts({ families: ["Noto Sans JP"], text: characters.join("") }),
++ loadFallbacks: async (fallbacks) => {
++   const text = fallbacks
++     .filter(({ type }) => type === "text")
++     .map(({ grapheme }) => grapheme)
++     .join("");
++
++   return (await googleFonts({ families: ["Noto Sans JP"], text })).map((font) => ({ type: "font", font }));
++ },
+```
+
+### A `{ json }` source reads as `JSON.parse` reads it, and the package is about 56 KB smaller
+
+Text that is not valid JSON now fails with the `SyntaxError` that `JSON.parse` throws, instead of an error that names a line and column. A key written twice in one object now keeps its last value, as it already did for a source passed as an object, where `@takumi-rs/core` still passes both declarations to the cascade.
+
+```json
+{ "type": "container", "style": { "width": "10px !important", "width": "20px" } }
+```
+
+Before, this box was 10px wide. Now it is 20px wide. Write each property once to get the same result from both packages.
+
+### Nitro, Webpack, and Web Worker builds load takumi without extra setup
+
+Nitro's `node-server` and `bun` presets now use the native backend instead of inlining the wasm as base64, and the browser and Vite entries of `takumi-pdf` and `takumi-paint` no longer use top-level `await`, so they load in classic Web Workers and pass Vite's `optimizeDeps`.
+
+- `takumi-js` picks the native backend before `unwasm` on Node and Bun. WebContainer still falls back to wasm at runtime, and edge runtimes such as `edge-light` and `workerd` still pick wasm.
+- The browser and Vite entries of `takumi-pdf` and `takumi-paint` start loading the wasm on import and wait for it on the first call that needs it.
+- The Bun entries of `takumi-pdf`, `takumi-paint`, and `@takumi-rs/wasm` read the wasm synchronously.
+- Webpack builds for the browser bundle `takumi-pdf`, `takumi-paint`, and `@takumi-rs/wasm` without a Vite-only `?url` import that Webpack cannot resolve.
+
+### `graphemeImages` draws a grapheme as an image of your own
+
+The new `graphemeImages` option maps a grapheme to the image drawn in its place, whatever the fonts draw. It takes the same shape as satori's option of that name, so satori code carries over. The `src` can be a URL, a `data:` URI, or SVG markup.
+
+```tsx
+await render(<div>Ship it 🚀</div>, {
+  graphemeImages: { "🚀": "https://example.com/rocket.svg" },
+});
+```
+
+The image draws one em tall and keeps its aspect ratio, with 0.1em of space before it, 0.05em after it, and its bottom 0.1em below the baseline. Shadows and `background-clip: text` take its alpha. In PDF, an SVG image casts no blurred `text-shadow`.
+
+In Rust, the option builders take `grapheme_images`, a `GraphemeImages` collected from `(grapheme, src)` pairs.
+
+### The WebAssembly packages read WOFF fonts
+
+`@takumi-rs/wasm` and the other WebAssembly packages now register WOFF fonts, which used to fail with `This build cannot read WOFF fonts`. A WOFF file whose tables claim more decompressed bytes than their compressed data can hold, or that would decode past 128 MiB, now fails with `FontError::Woff` instead of reserving that memory up front.
+
 ## @takumi-rs/wasm@2.21.0
 
 ### Reuse downloaded bytes across renders, and load Google Fonts for known text

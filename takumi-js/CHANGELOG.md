@@ -1,3 +1,112 @@
+## takumi-js@2.23.0
+
+### Render dark mode with the `colorScheme` option
+
+`render()`, `renderSvg()`, `measure()`, `renderAnimation()`, and `paint()` take a `colorScheme` option, `"light"` by default or `"dark"`. Under `"dark"`, `@media (prefers-color-scheme: dark)` matches, and `light-dark()` takes its second colour on elements whose `color-scheme` lists `dark`, as the CLI's `--color-scheme dark` already did.
+
+```ts
+const card = await render(page, { width: 1200, height: 630, colorScheme: "dark" });
+```
+
+### Emoji stay text while they draw as images
+
+`takumi-js` now draws an emoji image over the space the emoji takes in the text, instead of replacing the emoji with an `<img>` node. Lines wrap and align around the emoji like any other character. Selectors such as `:first-child` and `:empty` match the tree you wrote, and a sequence joined by `U+200D`, such as 👨‍👩‍👧, draws as one image.
+
+- An emoji that a loaded font draws now comes from that font. Only an emoji no font draws fetches an image.
+- An emoji whose image fails to fetch now falls back to the fonts instead of leaving an empty space.
+- `emoji: false` fetches no emoji image. `"from-font"` still works as a deprecated name for it and prints a deprecation warning once.
+- An HTML string goes to the renderer as written, whatever `emoji` says.
+
+`extractEmojis` from `@takumi-rs/helpers/emoji` is deprecated.
+
+### Migration
+
+```diff
+- const prepared = await renderer.prepare(extractEmojis(node, "twemoji"));
++ const prepared = await renderer.prepare(node, { loadFallbacks: defaultFallbacks() });
+```
+
+### One `loadFallbacks` hook loads fonts and images for text no font draws
+
+`loadFallbacks` replaces `loadFallbackFonts`. A render calls it once with the graphemes no loaded font draws, each marked `emoji` or `text`, and it returns fonts to load and images to draw in their place:
+
+```tsx
+await render(<div>Ship it 🚀 出貨</div>, {
+  loadFallbacks: async (fallbacks) => {
+    const text = fallbacks
+      .filter(({ type }) => type === "text")
+      .map(({ grapheme }) => grapheme)
+      .join("");
+    const fonts = await googleFonts({ families: ["Noto Sans TC"], text });
+
+    return [
+      ...fonts.map((font) => ({ type: "font", font })),
+      ...fallbacks
+        .filter(({ type }) => type === "emoji")
+        .map(({ grapheme }) => ({
+          type: "image",
+          grapheme,
+          src: `https://example.com/emoji/${grapheme}.svg`,
+        })),
+    ];
+  },
+});
+```
+
+- `defaultFallbacks({ emoji })` returns the hook that draws each emoji as an image from an emoji set. `takumi-js` builds its `emoji` option on it, so a `loadFallbacks` of your own replaces the emoji images unless it calls `defaultFallbacks()` too.
+- A renderer from `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, or `takumi-paint` draws emoji as images when its `prepare()` takes `loadFallbacks: defaultFallbacks()`.
+- The missing-character warning now points to `loadFallbacks`.
+- In Rust, `RenderNeeds::fallbacks` lists each grapheme no font draws as a `Fallback`, `Emoji` or `Text`.
+
+`loadFallbackFonts` still works and is deprecated.
+
+### Migration
+
+```diff
+- loadFallbackFonts: (characters) => googleFonts({ families: ["Noto Sans JP"], text: characters.join("") }),
++ loadFallbacks: async (fallbacks) => {
++   const text = fallbacks
++     .filter(({ type }) => type === "text")
++     .map(({ grapheme }) => grapheme)
++     .join("");
++
++   return (await googleFonts({ families: ["Noto Sans JP"], text })).map((font) => ({ type: "font", font }));
++ },
+```
+
+### Nitro, Webpack, and Web Worker builds load takumi without extra setup
+
+Nitro's `node-server` and `bun` presets now use the native backend instead of inlining the wasm as base64, and the browser and Vite entries of `takumi-pdf` and `takumi-paint` no longer use top-level `await`, so they load in classic Web Workers and pass Vite's `optimizeDeps`.
+
+- `takumi-js` picks the native backend before `unwasm` on Node and Bun. WebContainer still falls back to wasm at runtime, and edge runtimes such as `edge-light` and `workerd` still pick wasm.
+- The browser and Vite entries of `takumi-pdf` and `takumi-paint` start loading the wasm on import and wait for it on the first call that needs it.
+- The Bun entries of `takumi-pdf`, `takumi-paint`, and `@takumi-rs/wasm` read the wasm synchronously.
+- Webpack builds for the browser bundle `takumi-pdf`, `takumi-paint`, and `@takumi-rs/wasm` without a Vite-only `?url` import that Webpack cannot resolve.
+
+### Render Hono JSX and `html` templates
+
+`render`, `ImageResponse`, and takumi-pdf's `render` draw Hono JSX and Hono's `html` template as Hono's `c.html()` would send them.
+
+- Context reaches its consumers, and `Suspense` and `ErrorBoundary` behave as they do in Hono.
+- A JSX element whose tag is `image`, `text`, or `container`, such as an SVG `<image>`, is no longer taken for a node tree.
+- The markup Hono renders is parsed as HTML in Rust, as an HTML string is, so implied end tags and comments between text parse as a browser parses them.
+
+```tsx
+/** @jsxImportSource hono/jsx */
+import { Suspense } from "hono/jsx/streaming";
+import { ImageResponse } from "takumi-js/response";
+
+const Title = async () => <h1>{await getTitle()}</h1>;
+
+new ImageResponse(
+  <Suspense fallback={<h1>Loading</h1>}>
+    <Title />
+  </Suspense>,
+);
+// Before: draws the markup as text, one character per node
+// After: draws the title
+```
+
 ## takumi-js@2.21.0
 
 ### Reuse downloaded bytes across renders, and load Google Fonts for known text

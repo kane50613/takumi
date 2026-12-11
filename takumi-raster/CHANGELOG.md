@@ -1,3 +1,508 @@
+## takumi-raster@0.10.0
+
+### Downscaled images and bitmap glyphs render closer to Chrome
+
+These draws now scale down the way Chrome usually does.
+
+- `<img>`, background and mask images, and SVG `<image>` drawn at about half their size or less on both axes come out with the detail and edge softness Chrome gives them. takumi used to average every source pixel under each output pixel, which looked slightly different.
+- The same images drawn between about half and full size sample the original bilinearly, as in Chrome, so they are a little sharper than before.
+- Emoji and other bitmap glyphs drawn smaller than their strike scale as Chrome scales them, so their edges can change.
+
+Some draws still differ from Chrome.
+
+- A JPEG scales from its full-size pixels, where Chrome can decode it at a smaller size.
+- An image takumi already decoded at its box size scales from that smaller copy.
+- A background image under a CSS transform scales in two steps, at the box size and then at the transform.
+- A very large image drawn partly scales as a whole, where Chrome cuts out the visible part first.
+
+`image-rendering: pixelated` still picks the nearest pixel.
+
+### Gradients, transformed images, and color-matrix filters match Chromium's pixels on x86 without AVX2 and in WebAssembly
+
+Pixels that came out a level off in Chromium's x86 and WebAssembly builds now match them, and every platform gives the same output. This covers:
+
+- Linear, radial, and conic gradients, and images drawn scaled or rotated.
+- Conic gradients with a start angle, such as `conic-gradient(from 45deg, red, blue)`.
+- Gradients interpolated with a polar hue, such as `in oklch longer hue`.
+- `feColorMatrix` and the CSS filters built on it, such as `sepia()` and `hue-rotate()`.
+
+Chromium on ARM and on x86 with AVX2 fuses each multiply-add, so a few of these pixels can still differ by a level from those builds.
+
+### Blend modes on translucent pixels shade closer to Chromium
+
+`mix-blend-mode` and `background-blend-mode`, in HTML and in SVG, and `feBlend` now blend translucent pixels closer to Chromium. Their edges can shade a level or a few differently, and dark levels a translucent layer used to round away now stay.
+
+```css
+background-color: rgb(1 0 0);
+background-image: linear-gradient(rgb(64 0 0 / 50%), rgb(64 0 0 / 50%));
+background-blend-mode: multiply;
+/* Before: rgb(0 0 0) */
+/* After: rgb(1 0 0) */
+```
+
+### Color functions convert colors as Chromium does
+
+`hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`, relative colors, and `color-mix()` now convert through a port of Chromium's own color conversions, so colors that came out a level off now match Chromium. These functions also follow Chromium's parser:
+
+- Hues wrap into 0 to 360 degrees.
+- The comma-separated `rgb()` and `hsl()` reject `none`, `rgb()` rejects a mix of numbers and percentages, and `hsl()` requires percentages for saturation and lightness.
+- `hsl()` and `hwb()` clamp negative percentages, and the comma-separated `hsl()` also clamps those above 100%. Relative colors keep them.
+
+The `color` crate is no longer a dependency, which makes the WebAssembly build smaller.
+
+### Migration
+
+`ColorInterpolationMethod` now returns takumi's own color space and hue types. `ResolvedGradientItem::replace_hints` still takes the resolved items and now returns stops whose colors are unpremultiplied sRGB as `[f32; 4]`, which `clamp_negative_offsets` takes.
+
+```diff
+-use color::{ColorSpaceTag, HueDirection};
++use takumi_core::style::{ColorSpace, HueDirection};
+
+-if method.color_space() == ColorSpaceTag::LinearSrgb {
++if method.color_space() == ColorSpace::SrgbLinear {
+
+-let [red, green, blue, alpha] = color.components;
++let [red, green, blue, alpha] = color;
+```
+
+### Evenly spaced and duplicate gradient stops interpolate as in Chromium
+
+A gradient whose stops sit a step apart, to within 1/4096, interpolates as evenly spaced stops, as Skia's gradient shader does, so stops written as `33.34%` and `66.67%` no longer leave pixels a level off Chromium's. A run of stops at one position keeps only its first and last, and a padded gradient with evenly spaced stops clamps its position to the gradient.
+
+### `feTile` repeats an input that reaches past the filter region
+
+An SVG filter's `feTile` now tiles its input as Chromium does in two cases:
+
+- An input whose subregion reaches past the filter region repeats at the width and height of its whole subregion, with the part past the region transparent, instead of at the size of the part inside.
+- An input wholly outside the filter region tiles as transparent, and the rest of the filter still draws, instead of the element disappearing.
+
+### Backgrounds continue across page breaks instead of restarting
+
+A box that breaks across pages now paints its background image or gradient once down the whole box, so each page goes on where the page before stopped. Before, the background restarted at the top of every page and fitted only that page's part of the box.
+
+Under `box-decoration-break: clone`, the background still starts again on each page, now sized to the whole box.
+
+A `background-clip: text` background still restarts on each page.
+
+### Inline outlines wrap and paint over the inline-blocks inside them
+
+An `outline` on an inline element now goes around the inline-blocks, images, and floats inside it, as in Chrome. It used to trace only the element's line boxes, so a box taller than the line poked out of the outline, and the outline drew no bump around it.
+
+```html
+<span style="outline: 2px solid red"
+  >text <span style="display: inline-block; height: 50px">box</span> text</span
+>
+```
+
+The box's border box joins the outline after `position: relative` and `transform` move it. An element whose pieces on different lines don't touch now draws them as one outline, so a dashed or dotted outline with rounded corners spaces its dashes along all the pieces at once, as Chrome does.
+
+An `outline` on an inline element now paints over the inline-blocks and images inside it, as in Chrome. It used to paint under them, so an opaque box hid the corners of a rounded outline.
+
+```html
+<span style="outline: 3px solid blue; border-radius: 12px"
+  >text <span style="display: inline-block; background: silver">box</span></span
+>
+```
+
+Overlapping outlines also stack as they do in Chrome:
+
+- A parent's outline paints over its children's outlines, and an outer inline element's over the inline elements inside it.
+- A positioned or transformed child paints over the outlines of the boxes around it.
+- A block inside an inline element paints its outline between the outlines of the inline elements before and after it.
+
+In a tagged PDF, an inline element's outline is now marked as an artifact, like a box's outline.
+
+### Migration
+
+`InlineRunLayout` no longer has an `outline_rects` field, because the text no longer paints inline outlines. `ChunkPart` has a new `InlineOutlines` variant, and `NodePaint` has new `inline_outlines` and `outline` fields. Paint an `InlineOutlines` chunk with `OwnContent::inline_outlines` and `InlineOutlines::paint`.
+
+```diff
+ match chunk.part {
++  ChunkPart::InlineOutlines(range) => {
++    if let Some(outlines) = content.inline_outlines(&font_style, layout, range) {
++      outlines.paint(origin, |_| true, device);
++    }
++  }
+   ChunkPart::Outline => { /* … */ }
+ }
+```
+
+### Nested clips round their edges as Chrome does
+
+Where two clips overlap, such as `overflow: hidden` with rounded corners inside a `clip-path`, an anti-aliased edge pixel now takes the coverage Chrome gives it. It used to come out one step lighter in some pixels along the edge.
+
+### SVG opacity layers fade before their clip
+
+A clipped SVG group with `opacity` now scales by its opacity first and by the clip's coverage second, in the order Chrome draws it. The anti-aliased edge of such a group can change by one level per channel.
+
+### takumi-core returns its own path and geometry types instead of tiny-skia's
+
+Code that passes takumi values to tiny-skia needs to convert them itself. `takumi-core` and `takumi-svg` no longer pull in tiny-skia or tiny-skia-path, and `takumi-raster` no longer pulls in tiny-skia. These APIs changed:
+
+- `PathCommand::build_path` returns an `Option<takumi_core::path::Path>`, still `None` for a path with no segments.
+- `SvgFilters::region` returns an `Option<takumi_core::geometry::Rect<f32>>`.
+- The colour glyph gradients in `ColorPaint` carry their `transform` as an `Affine`.
+- The conversions between takumi types and tiny-skia's `Transform`, `Pixmap`, `PixmapRef`, `BlendMode`, and `FilterQuality` are gone.
+- `SvgStrokeStyle` converts into `takumi_core::path::Stroke` instead of tiny-skia's `Stroke`.
+
+### Migration
+
+Build the tiny-skia values you still need yourself. A transform converts field by field, and a pixmap reads the buffer's premultiplied RGBA bytes.
+
+```diff
+- let transform = tiny_skia_path::Transform::from(affine);
++ let transform = tiny_skia_path::Transform::from_row(affine.a, affine.b, affine.c, affine.d, affine.x, affine.y);
+- let pixmap = tiny_skia::PixmapRef::try_from(&buffer).ok();
++ let pixmap = tiny_skia::PixmapRef::from_bytes(buffer.data(), buffer.width(), buffer.height());
+```
+
+`SvgFilters::region` returns takumi's rect, whose edges are fields rather than methods.
+
+```diff
+- let left = filters.region().map(|region| region.left());
++ let left = filters.region().map(|region| region.left);
+```
+
+`build_path` hands back takumi's path, which walks as `PathCommand` segments. Rebuild a tiny-skia path from them.
+
+```diff
+- let path = PathCommand::build_path(&commands)?;
++ let mut builder = tiny_skia_path::PathBuilder::new();
++ for segment in PathCommand::build_path(&commands)?.segments() {
++   match segment {
++     PathCommand::MoveTo(p) => builder.move_to(p.x, p.y),
++     PathCommand::LineTo(p) => builder.line_to(p.x, p.y),
++     PathCommand::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
++     PathCommand::CubicTo(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
++     PathCommand::Close => builder.close(),
++   }
++ }
++ let path = builder.finish()?;
+```
+
+A `ColorPaint` gradient's `transform` converts the same way as any other `Affine`, field by field.
+
+```diff
+- ColorPaint::Linear { transform, .. } => shader.transform(transform),
++ ColorPaint::Linear { transform, .. } => shader.transform(tiny_skia_path::Transform::from_row(transform.a, transform.b, transform.c, transform.d, transform.x, transform.y)),
+```
+
+An SVG stroke style now converts into takumi's `Stroke`. If you still stroke with tiny-skia, build its stroke from the style's fields.
+
+```diff
++ use takumi_core::style::{LineCap, LineJoin};
++
+- let stroke = tiny_skia::Stroke::from(&style);
++ let stroke = tiny_skia::Stroke {
++   width: style.width,
++   miter_limit: style.miter_limit,
++   line_cap: match style.cap {
++     LineCap::Butt => tiny_skia::LineCap::Butt,
++     LineCap::Round => tiny_skia::LineCap::Round,
++     LineCap::Square => tiny_skia::LineCap::Square,
++   },
++   line_join: match style.join {
++     LineJoin::Miter => tiny_skia::LineJoin::Miter,
++     LineJoin::Round => tiny_skia::LineJoin::Round,
++     LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
++   },
++   dash: style.dash.as_ref().and_then(|(array, offset)| tiny_skia::StrokeDash::new(array.clone(), *offset)),
++ };
+```
+
+takumi no longer converts `BlendMode` and `ImageScalingAlgorithm` to tiny-skia's `BlendMode` and `FilterQuality`, so match the variants you use. `PlusLighter` maps to `Plus`, and `Pixelated` maps to `Nearest`.
+
+### CSS color filters on translucent pixels round as SVG filters do
+
+`grayscale()`, `sepia()`, `saturate()`, `hue-rotate()`, `brightness()`, `contrast()`, `invert()`, and `opacity()` now run through the same color filters as `feColorMatrix` and `feComponentTransfer`. Translucent pixels, such as a blurred edge, no longer lose a level to 8-bit unpremultiplying, and these filters render faster on translucent content.
+
+### Migration
+
+`Filter::categorize`, `Filter::transfer_table`, `FilterCategory`, `TransferChannel`, and `paint::compose_transfer_table` are gone. `Filter::transfer_tables` returns the red, green, blue, and alpha tables of `brightness()`, `contrast()`, `invert()`, and `opacity()`.
+
+```diff
+-if let Some(TransferChannel::Rgb(table)) = filter.transfer_table() {
++if let Some([Some(table), _, _, _]) = filter.transfer_tables() {
+```
+
+### Filters run in the element's own space, as in Chrome
+
+`filter` and `backdrop-filter` now run in the element's own axes at its scale, then turn and skew with it, as Chrome draws a filtered layer. Under `scale(0.5)`, `blur(16px)` blurs by 8 px. Under `rotate(45deg) scaleX(3)`, a blur spreads three times as far along the element's stretched axis as across it. A `drop-shadow()` offset turns and scales with the element too.
+
+- `Affine::decompose_layer` splits a transform into the scale a filter runs at and the transform left to place the result.
+- `Filter::reach` and `Filter::map_bounds` take that scale, and `expand_filter_bounds` maps bounds through the rest.
+- `blur::blur_alpha_axes` blurs an alpha mask with a deviation for each axis.
+
+```rust
+let (scale, residual) = transform.decompose_layer();
+// Under rotate(45deg) scaleX(3), scale is (3.0, 1.0) and residual turns by 45°.
+let sigma = Point { x: 4.0 * scale.x, y: 4.0 * scale.y };
+
+blur::blur_alpha_axes(&mut alpha, width, height, sigma);
+```
+
+### CSS gradients paint as Chrome does
+
+`linear-gradient()`, `radial-gradient()`, `conic-gradient()` and their repeating forms now paint much closer to Chrome. You will see these changes:
+
+- Oblique, radial and conic gradients no longer come out a step or two off from Chrome's colors, and a hard stop no longer jumps half a pixel.
+- Gradients interpolated in `oklab`, `oklch`, `lab`, `lch`, `display-p3` or another color space come out in Chrome's colors, apart from the rounding step noted below.
+- A color hint such as `linear-gradient(black, 25%, white)` curves the transition as Chrome does, in sRGB unless the gradient names a color space with `in`, and a hint midway between its stops changes nothing. SVG and PDF output curve it the same way instead of passing through the sRGB midpoint at the hint.
+- A length stop in an ellipse measures along its horizontal radius, so `radial-gradient(ellipse 10px 40px, red 5px, blue)` stays red until halfway out instead of an eighth of the way.
+- A color stop before the start of the gradient line keeps its offset. A non-repeating radial gradient gives the stop at its center the color the gradient passes through there, as Chrome does, instead of the stop's own color.
+- A percentage stop in a radial gradient of zero size keeps its fraction instead of resolving to 0.
+- With the `dithering` option on, gradients dither with Chrome's 8x8 pattern. Dithering stays off by default.
+
+Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB first, and a `none` component in a stop color counts as 0 instead of taking the neighboring stop's value. Chrome first rounds each stop color through the gradient's color space, so a gradient in a space other than sRGB can still differ from it by a rounding step.
+
+### Migration
+
+`takumi-core` no longer paints CSS gradients itself. `LinearGradientTile`, `RadialGradientTile` and the `GradientOverlayTile` trait they implemented have no replacement. To get a gradient's pixels, render it through takumi, for example as the `background-image` of a node. To draw a gradient with your own renderer, read its geometry and resolved stops instead.
+
+```diff
+- let tile = LinearGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ let (start, end) = gradient.end_points(width as f32, height as f32);
++ let geometry = gradient.resolve_geometry(width as f32, height as f32, &sizing, current_color);
++ let stops = geometry.stops();
+```
+
+```diff
+- let tile = RadialGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ let geometry = gradient.resolve_geometry(width as f32, height as f32, &sizing, current_color);
++ let (center, radii) = ((geometry.cx, geometry.cy), (geometry.radius_x, geometry.radius_y));
+```
+
+`ResolvedGradientStop::resolve` takes the gradient's color interpolation method as its last argument. The stops it returns, like those from `stops()` on a resolved geometry, replace each color hint with the stops Chrome puts in its place, instead of one stop of the midpoint color. The new `ResolvedGradientItem::resolve` returns the stops and the hints, with offsets as fractions of the gradient line, and `ResolvedGradientItem::replace_hints` replaces those hints the same way while keeping the new colors unrounded.
+
+```diff
+- let stops = ResolvedGradientStop::resolve(&gradient.stops, length, &sizing, current_color);
++ let stops = ResolvedGradientStop::resolve(
++   &gradient.stops,
++   length,
++   &sizing,
++   current_color,
++   gradient.interpolation,
++ );
+```
+
+`LinearGradientFastPathKind` told whether a `LinearGradientTile` ran along an axis, and it has no replacement either. The gradient line from `LinearGradient::end_points` shows the same thing, as its start and end share an x or a y coordinate.
+
+`ConicGradientTile::new` and `ColorLut::new` no longer take a `dither` flag. Drop the last argument.
+
+```diff
+- ConicGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ ConicGradientTile::new(&gradient, width, height, &sizing, current_color);
+- ColorLut::new(&stops, axis_length, size, interpolation, false);
++ ColorLut::new(&stops, axis_length, size, interpolation);
+```
+
+### SVG filters read past the filter region and the canvas edge
+
+An SVG `filter: url(...)` now reads its source wherever its primitives reach, so a blur near the edge of the canvas or the filter region blurs what lies past it instead of fading to transparent there. Before, the filter saw only the part of the element inside both.
+
+- A primitive without `x`, `y`, `width`, or `height` defaults to the union of the subregions it reads, so an `feOffset` after another primitive keeps that primitive's subregion.
+- A primitive's result is cut to its subregion within the filter region. An `feOffset` result past the filter region is now cut too.
+
+### Migration
+
+`Filter::map_bounds` and `map_filter_bounds` take the reference box of the content they filter, and `Filter::reach` returns `None` for a reference filter and no longer takes a scale.
+
+```diff
+- filter.map_bounds(bounds, &sizing, scale, MapDirection::Reverse)
++ filter.map_bounds(bounds, &sizing, scale, reference_box, MapDirection::Reverse)
+```
+
+### Translucent gradients blend before they round, as in Chromium
+
+With the `dithering` option on, a translucent gradient now blends its colors with what lies beneath before rounding them, as Chromium does, where about half of its pixels used to come out one level off. The same holds without `dithering` for a gradient interpolated in a color space other than sRGB, and for an SVG gradient whose focal point or start circle sits off its center.
+
+Without `dithering`, other gradients round as Skia rounds them without dithering. A stop color outside sRGB keeps its value past the alpha instead of clamping to it, and a translucent SVG gradient can shade a pixel a level differently.
+
+### Rasterizing an SVG image through `takumi-core` takes an `SvgRasterizer`
+
+Code that turns an SVG `ImageSource` into pixels through `takumi-core` now passes an `SvgRasterizer`, such as `takumi_raster::SvgPixmapRasterizer`. Rendering through `takumi-raster` needs no change. A backend that runs SVG filters itself reads them from `takumi_core::svg_filter`.
+
+- `SvgSource::rasterize_cached` takes the rasterizer that draws a picture the cache does not hold yet.
+- `ImageSource::render_for_layout` returns `ImageError::SvgParseNotSupported` for an SVG.
+- `apply_svg_filter` is gone from `takumi_core::resources::image`, and nothing public replaces it. `takumi-raster` applies a referenced SVG filter itself when it draws the element.
+
+### Migration
+
+```diff
+- let rendered = image.render_for_layout(width, height, algorithm, 0, &host)?;
++ let rendered = if let ImageSource::Svg(svg) = &image {
++   let viewport = Size::new(width as f32, height as f32);
++
++   RenderedImage::Rasterized(svg.rasterize_cached(
++     SvgRaster::whole(viewport, width, height),
++     algorithm,
++     &host,
++     &takumi_raster::SvgPixmapRasterizer,
++   )?)
++ } else {
++   image.render_for_layout(width, height, algorithm, 0, &host)?
++ };
+```
+
+### Bilinear image scaling rounds as Chrome does
+
+An image drawn larger than its pixels, drawn under a transform at no more than twice its size, or drawn as a padded SVG `<image>`, now mixes neighbouring pixels with the rounding of Chrome's CPU rendering. Pixels between two source pixels can change by a level, and a point exactly halfway between black and white is now 128 where it was 127.
+
+An image drawn at less than half its size still uses its box filter, and a repeated SVG `<image>` pattern its float sampler.
+
+### Pixelated images pick Chromium's texel on pixel edges, and blend modes match it at antialiased edges
+
+An image drawn with `image-rendering: pixelated` whose sample point falls exactly on the edge between two pixels now shows the pixel before the edge, as Chromium does. An image shifted by half a pixel at its own size now shows every source pixel once.
+
+Shapes and layers drawn in a blend mode other than `normal` and `plus-lighter` now blend at full strength first and then fade by their edge coverage, so an antialiased edge can land a level closer to Chromium.
+
+### `mix-blend-mode` and `background-blend-mode` round as Chromium does
+
+Elements and images blended with `multiply`, `screen`, `overlay`, `darken`, `lighten`, `hard-light`, `difference`, or `exclusion` now round each channel as Chromium's 8-bit pipeline does, where many pixels used to come out a level off.
+
+### Curves with far-off control points fill correctly
+
+An anti-aliased curve whose control points reach more than 8191 pixels past the drawing used to fill with stray or missing coverage, and one whose control points reach near the float limit, around `3e38`, panicked in a debug build. Such control points are now clipped first, as Skia clips them.
+
+### `graphemeImages` draws a grapheme as an image of your own
+
+The new `graphemeImages` option maps a grapheme to the image drawn in its place, whatever the fonts draw. It takes the same shape as satori's option of that name, so satori code carries over. The `src` can be a URL, a `data:` URI, or SVG markup.
+
+```tsx
+await render(<div>Ship it 🚀</div>, {
+  graphemeImages: { "🚀": "https://example.com/rocket.svg" },
+});
+```
+
+The image draws one em tall and keeps its aspect ratio, with 0.1em of space before it, 0.05em after it, and its bottom 0.1em below the baseline. Shadows and `background-clip: text` take its alpha. In PDF, an SVG image casts no blurred `text-shadow`.
+
+In Rust, the option builders take `grapheme_images`, a `GraphemeImages` collected from `(grapheme, src)` pairs.
+
+### Text with glyphs larger than 256 pixels no longer disappears
+
+A glyph whose em spans more than 256 device pixels, such as text at `font-size: 300px` or smaller text under a large `transform: scale()`, now draws only the part the image shows, as Skia draws such glyphs. Before, a glyph large enough could exceed the coverage limit and draw nothing, and a smaller one allocated coverage for the whole glyph. Its edges sit at its exact position rather than the nearest quarter pixel.
+
+### Repeated COLR emoji render faster, and their edges can shift slightly
+
+Text drawn from a COLR color font, such as Twemoji's, can show antialiased edges a few levels different from before, because each layer now sits at the same quarter-pixel positions as a plain glyph. Each layer's mask is also cached for its size and subpixel position, so a repeated emoji renders faster.
+
+### Migration
+
+In Rust, `ResolvedColorLayer` has a new `cache_signature` field, the hash of its `paths` that keys the layer's mask. A struct literal sets it from the paths:
+
+```diff
+  ResolvedColorLayer {
++   cache_signature: PathCommand::digest(&paths),
+    paths,
+    palette_index,
+    alpha,
+  }
+```
+
+### Gradients under rounded corners blend as in Chromium
+
+A gradient background on a box with `border-radius` now draws through the rounded corners as Chromium does, so a translucent gradient there, dithered or not, comes closer to Chromium's colors.
+
+A `border-box` background under rounded corners also blends its color and images together before the corners clip them once, as Chromium does, when:
+
+- the box has a border that paints, or
+- the top image does not cover a color or another image beneath it.
+
+A repeating background under a scale, a rotation, or a fractional translation no longer shows seams between its tiles. Each background layer also clips to the rounded corners on its own, as Chromium does.
+
+### Image draws past the 16-bit range pick one sampling precision, as Skia does
+
+A smoothly scaled image whose draw maps past ±32767 image pixels now samples every pixel in floating point, as Skia's `SkImageShader` does for the whole draw. Before, only the pixels sampled past that range took floating point and the rest stayed in fixed point, so they could differ from Chrome by one level.
+
+### Transformed images and gradients sample as in Chromium
+
+Transformed images, gradients, and SVG filter regions in raster output now sample as Chromium samples them:
+
+- A few pixels of a transformed image or gradient can shade a level differently.
+- An image or gradient scaled down so far that it used to disappear now draws, such as a gradient in an SVG whose `viewBox` is 100,000 units wide drawn at 20 px.
+- An SVG filter region or primitive subregion with a fractional edge keeps the pixel that edge cuts.
+
+### Large and rect-shaped fills cover their pixels as in Chromium
+
+Fills in raster output now cover the same pixels Chromium covers in a few more cases, and their edges can shade a level differently:
+
+- An aliased fill larger than 16383 pixels covers its whole size instead of leaving the rest empty.
+- An anti-aliased fill larger than 8191 pixels keeps its anti-aliasing.
+- A rect drawn with extra points along its sides or without a closing segment fills as a rect.
+- A curve that crosses the canvas edge shades the pixels along that edge as Chromium does.
+- A canvas stroke drawn under a scale outlines its round caps and joins in as many segments as Chromium does, so they stay smooth.
+- A border side clipped without anti-aliasing keeps a pixel its edge crosses exactly at the centre, where a clip on half pixels used to drop the whole clip.
+
+### Stop a box at the top of a page from painting a line on the page before
+
+A box that starts a page no longer paints a thin line along the bottom of the page before it when the page area is not a whole number of pixels, such as an A4 page of 793.7 × 1122.52 px.
+
+The page area now rounds up to whole pixels, as in Chromium:
+
+- Content lays out on the rounded area, and PDF pages clip to it. The PDF page size does not change.
+- Page images take the rounded size, so they can be a pixel larger.
+- Viewport units take the rounded area too, so `vh` can be a pixel taller than in Chromium.
+
+### SVG images shade edges and gradients closer to Chromium
+
+SVG images in raster output shade a few pixels differently, as Chromium does:
+
+- A shape edge that falls between pixels can shade a pixel 1 to 2 levels differently from before.
+- A padded gradient with a hard stop at its start paints the first stop's colour before it.
+- A `pixelated` image whose texel edges land on pixel centers takes the texel before the edge.
+- A `rect` without radii fills as a rect, so a fractional edge shades its pixel by the area the rect covers.
+
+### Migration
+
+`SvgOp::Draw` has a new `rect` field. Set it to `true` only when `path` outlines a `rect` without radii, which then fills as a rect. Set it to `false` for any other path.
+
+```diff
+  SvgOp::Draw {
+    path,
+    fill,
+    stroke,
+    anti_alias,
++   rect: false,
+  }
+```
+
+### Strokes and dashes are outlined closer to Chromium
+
+Strokes, dashed and dotted borders, and SVG strokes now follow Chromium's outlines more closely. A curve that doubles back on itself gets a rounded point where it turns, a dashed line of no length whose pattern starts in a dash draws its round or square cap, and the edges of round caps and joins can shift by a few colour levels. `takumi_core::path` gains `Path::stroke`, `Path::dash`, `Stroke`, and `StrokeDash`, which outline a path for any backend to fill.
+
+```rust
+use takumi_core::{
+  path::{PathBuilder, Stroke, StrokeDash},
+  style::LineCap,
+};
+
+let mut builder = PathBuilder::new();
+
+builder.move_to(0.0, 10.0);
+builder.line_to(100.0, 10.0);
+
+let stroke = Stroke {
+  width: 4.0,
+  line_cap: LineCap::Round,
+  ..Stroke::default()
+};
+let outline = builder
+  .finish()
+  .zip(StrokeDash::new(vec![8.0, 4.0], 0.0))
+  .and_then(|(path, dash)| path.dash(&dash, 1.0))
+  .and_then(|dashed| dashed.stroke(&stroke, 1.0));
+```
+
+### Rotated and skewed boxes draw with antialiased edges
+
+A rotated or skewed image, gradient, or color box now draws with antialiased edges, as in Chromium. Previously, some rotated or skewed boxes had jagged edges.
+
+A `background-clip: text` background on a box at a fractional position now lines up with the device pixel grid, so the top row of its text no longer fades. A translucent `plus-lighter` layer now adds its colours as Chromium does, where it used to come out too dark.
+
+### Transformed masks draw smoothly
+
+A `mask-image` on a scaled or rotated element now draws the way its background images do, as in Chrome. The mask is sampled smoothly and its edges are anti-aliased, so gradients no longer step at each mask pixel and stripes and rounded corners no longer show jagged edges. Untransformed masks render exactly as before.
+
 ## takumi-raster@0.9.0
 
 ### `takumi image --selector` renders one element at its own size

@@ -1806,7 +1806,7 @@ dependencies = [
 
 [[package]]
 name = "takumi"
-version = "2.22.1"
+version = "2.23.0"
 dependencies = [
  "criterion",
  "gif",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "cap-std",
  "clap",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-core"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
@@ -1937,7 +1937,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-pdf"
-version = "0.21.3"
+version = "0.22.0"
 dependencies = [
  "bumpalo",
  "criterion",
@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-raster"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "bytemuck",
  "gif",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-svg"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "itoa",
  "quick-xml",

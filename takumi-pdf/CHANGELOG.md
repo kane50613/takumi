@@ -1,3 +1,289 @@
+## takumi-pdf@0.22.0
+
+### PDF form bounds around strokes follow the raster stroker
+
+A form's bounding box around a stroke in PDF output now comes from the same stroker raster uses.
+
+- Where a stroke runs along a curve, the box can move by a few thousandths of a point.
+- A dashed stroke's box now covers its whole undashed outline.
+
+### `:root` matches `<html>` in a PDF
+
+In a PDF, `:root` now matches the document's root element, such as `<html>`. It used to match the box takumi-pdf lays the page content out in, which sits above `<html>`. So:
+
+- A `:root` rule beats an `html` rule by specificity, as it does in Chrome.
+- `:root > body` and `html:root` match.
+- Custom properties declared on `:root` resolve after a rule on `<html>` overrides what they refer to, so a theme such as `[data-theme="dark"]` takes effect.
+
+No selector reaches that layout box anymore, so a `*` rule no longer adds its margin or padding around the page content.
+
+### Wrapped right-to-left text in fonts that kern the space glyph renders correctly
+
+When a right-to-left paragraph, such as Arabic text, wrapped onto a second line in a font that kerns the space glyph against letters, PDF output panicked with `byte index is not a char boundary`, and justified lines in images spread their space to the wrong places or not at all. Both now render as they do without kerning.
+
+### One `loadFallbacks` hook loads fonts and images for text no font draws
+
+`loadFallbacks` replaces `loadFallbackFonts`. A render calls it once with the graphemes no loaded font draws, each marked `emoji` or `text`, and it returns fonts to load and images to draw in their place:
+
+```tsx
+await render(<div>Ship it 🚀 出貨</div>, {
+  loadFallbacks: async (fallbacks) => {
+    const text = fallbacks
+      .filter(({ type }) => type === "text")
+      .map(({ grapheme }) => grapheme)
+      .join("");
+    const fonts = await googleFonts({ families: ["Noto Sans TC"], text });
+
+    return [
+      ...fonts.map((font) => ({ type: "font", font })),
+      ...fallbacks
+        .filter(({ type }) => type === "emoji")
+        .map(({ grapheme }) => ({
+          type: "image",
+          grapheme,
+          src: `https://example.com/emoji/${grapheme}.svg`,
+        })),
+    ];
+  },
+});
+```
+
+- `defaultFallbacks({ emoji })` returns the hook that draws each emoji as an image from an emoji set. `takumi-js` builds its `emoji` option on it, so a `loadFallbacks` of your own replaces the emoji images unless it calls `defaultFallbacks()` too.
+- A renderer from `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, or `takumi-paint` draws emoji as images when its `prepare()` takes `loadFallbacks: defaultFallbacks()`.
+- The missing-character warning now points to `loadFallbacks`.
+- In Rust, `RenderNeeds::fallbacks` lists each grapheme no font draws as a `Fallback`, `Emoji` or `Text`.
+
+`loadFallbackFonts` still works and is deprecated.
+
+### Migration
+
+```diff
+- loadFallbackFonts: (characters) => googleFonts({ families: ["Noto Sans JP"], text: characters.join("") }),
++ loadFallbacks: async (fallbacks) => {
++   const text = fallbacks
++     .filter(({ type }) => type === "text")
++     .map(({ grapheme }) => grapheme)
++     .join("");
++
++   return (await googleFonts({ families: ["Noto Sans JP"], text })).map((font) => ({ type: "font", font }));
++ },
+```
+
+### Node trees carrying large images use about the memory of HTML
+
+Rendering a node tree that carries large `data:` URIs, such as one from `fromHtml` or JSX, no longer peaks several times above rendering the same HTML string.
+
+### PDF reuses a bitmap's deflated streams across renders
+
+A PDF that embeds the same decoded bitmap as an earlier render sharing its `Cache` now reuses the deflated color and alpha streams instead of splitting and deflating the image again. A document that repeats a photo renders about 85% faster from the second render on.
+
+`Cache::encoded_image` keeps what a backend encodes from an image, keyed by the encoding's type, `ImageBuffer::content_hash`, and a variant for anything else the encoding depends on.
+
+### Backgrounds continue across page breaks instead of restarting
+
+A box that breaks across pages now paints its background image or gradient once down the whole box, so each page goes on where the page before stopped. Before, the background restarted at the top of every page and fitted only that page's part of the box.
+
+Under `box-decoration-break: clone`, the background still starts again on each page, now sized to the whole box.
+
+A `background-clip: text` background still restarts on each page.
+
+### Nitro, Webpack, and Web Worker builds load takumi without extra setup
+
+Nitro's `node-server` and `bun` presets now use the native backend instead of inlining the wasm as base64, and the browser and Vite entries of `takumi-pdf` and `takumi-paint` no longer use top-level `await`, so they load in classic Web Workers and pass Vite's `optimizeDeps`.
+
+- `takumi-js` picks the native backend before `unwasm` on Node and Bun. WebContainer still falls back to wasm at runtime, and edge runtimes such as `edge-light` and `workerd` still pick wasm.
+- The browser and Vite entries of `takumi-pdf` and `takumi-paint` start loading the wasm on import and wait for it on the first call that needs it.
+- The Bun entries of `takumi-pdf`, `takumi-paint`, and `@takumi-rs/wasm` read the wasm synchronously.
+- Webpack builds for the browser bundle `takumi-pdf`, `takumi-paint`, and `@takumi-rs/wasm` without a Vite-only `?url` import that Webpack cannot resolve.
+
+### Inline outlines wrap and paint over the inline-blocks inside them
+
+An `outline` on an inline element now goes around the inline-blocks, images, and floats inside it, as in Chrome. It used to trace only the element's line boxes, so a box taller than the line poked out of the outline, and the outline drew no bump around it.
+
+```html
+<span style="outline: 2px solid red"
+  >text <span style="display: inline-block; height: 50px">box</span> text</span
+>
+```
+
+The box's border box joins the outline after `position: relative` and `transform` move it. An element whose pieces on different lines don't touch now draws them as one outline, so a dashed or dotted outline with rounded corners spaces its dashes along all the pieces at once, as Chrome does.
+
+An `outline` on an inline element now paints over the inline-blocks and images inside it, as in Chrome. It used to paint under them, so an opaque box hid the corners of a rounded outline.
+
+```html
+<span style="outline: 3px solid blue; border-radius: 12px"
+  >text <span style="display: inline-block; background: silver">box</span></span
+>
+```
+
+Overlapping outlines also stack as they do in Chrome:
+
+- A parent's outline paints over its children's outlines, and an outer inline element's over the inline elements inside it.
+- A positioned or transformed child paints over the outlines of the boxes around it.
+- A block inside an inline element paints its outline between the outlines of the inline elements before and after it.
+
+In a tagged PDF, an inline element's outline is now marked as an artifact, like a box's outline.
+
+### Migration
+
+`InlineRunLayout` no longer has an `outline_rects` field, because the text no longer paints inline outlines. `ChunkPart` has a new `InlineOutlines` variant, and `NodePaint` has new `inline_outlines` and `outline` fields. Paint an `InlineOutlines` chunk with `OwnContent::inline_outlines` and `InlineOutlines::paint`.
+
+```diff
+ match chunk.part {
++  ChunkPart::InlineOutlines(range) => {
++    if let Some(outlines) = content.inline_outlines(&font_style, layout, range) {
++      outlines.paint(origin, |_| true, device);
++    }
++  }
+   ChunkPart::Outline => { /* … */ }
+ }
+```
+
+### PDF document IDs are written in hex
+
+A PDF's document ID and XMP instance ID are now the hash's 32 hex digits instead of base64, as Skia writes its PDF IDs.
+
+### CSS gradients paint as Chrome does
+
+`linear-gradient()`, `radial-gradient()`, `conic-gradient()` and their repeating forms now paint much closer to Chrome. You will see these changes:
+
+- Oblique, radial and conic gradients no longer come out a step or two off from Chrome's colors, and a hard stop no longer jumps half a pixel.
+- Gradients interpolated in `oklab`, `oklch`, `lab`, `lch`, `display-p3` or another color space come out in Chrome's colors, apart from the rounding step noted below.
+- A color hint such as `linear-gradient(black, 25%, white)` curves the transition as Chrome does, in sRGB unless the gradient names a color space with `in`, and a hint midway between its stops changes nothing. SVG and PDF output curve it the same way instead of passing through the sRGB midpoint at the hint.
+- A length stop in an ellipse measures along its horizontal radius, so `radial-gradient(ellipse 10px 40px, red 5px, blue)` stays red until halfway out instead of an eighth of the way.
+- A color stop before the start of the gradient line keeps its offset. A non-repeating radial gradient gives the stop at its center the color the gradient passes through there, as Chrome does, instead of the stop's own color.
+- A percentage stop in a radial gradient of zero size keeps its fraction instead of resolving to 0.
+- With the `dithering` option on, gradients dither with Chrome's 8x8 pattern. Dithering stays off by default.
+
+Some pixels still differ from Chrome. Stop colors outside sRGB clip to sRGB first, and a `none` component in a stop color counts as 0 instead of taking the neighboring stop's value. Chrome first rounds each stop color through the gradient's color space, so a gradient in a space other than sRGB can still differ from it by a rounding step.
+
+### Migration
+
+`takumi-core` no longer paints CSS gradients itself. `LinearGradientTile`, `RadialGradientTile` and the `GradientOverlayTile` trait they implemented have no replacement. To get a gradient's pixels, render it through takumi, for example as the `background-image` of a node. To draw a gradient with your own renderer, read its geometry and resolved stops instead.
+
+```diff
+- let tile = LinearGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ let (start, end) = gradient.end_points(width as f32, height as f32);
++ let geometry = gradient.resolve_geometry(width as f32, height as f32, &sizing, current_color);
++ let stops = geometry.stops();
+```
+
+```diff
+- let tile = RadialGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ let geometry = gradient.resolve_geometry(width as f32, height as f32, &sizing, current_color);
++ let (center, radii) = ((geometry.cx, geometry.cy), (geometry.radius_x, geometry.radius_y));
+```
+
+`ResolvedGradientStop::resolve` takes the gradient's color interpolation method as its last argument. The stops it returns, like those from `stops()` on a resolved geometry, replace each color hint with the stops Chrome puts in its place, instead of one stop of the midpoint color. The new `ResolvedGradientItem::resolve` returns the stops and the hints, with offsets as fractions of the gradient line, and `ResolvedGradientItem::replace_hints` replaces those hints the same way while keeping the new colors unrounded.
+
+```diff
+- let stops = ResolvedGradientStop::resolve(&gradient.stops, length, &sizing, current_color);
++ let stops = ResolvedGradientStop::resolve(
++   &gradient.stops,
++   length,
++   &sizing,
++   current_color,
++   gradient.interpolation,
++ );
+```
+
+`LinearGradientFastPathKind` told whether a `LinearGradientTile` ran along an axis, and it has no replacement either. The gradient line from `LinearGradient::end_points` shows the same thing, as its start and end share an x or a y coordinate.
+
+`ConicGradientTile::new` and `ColorLut::new` no longer take a `dither` flag. Drop the last argument.
+
+```diff
+- ConicGradientTile::new(&gradient, width, height, &sizing, current_color, false);
++ ConicGradientTile::new(&gradient, width, height, &sizing, current_color);
+- ColorLut::new(&stops, axis_length, size, interpolation, false);
++ ColorLut::new(&stops, axis_length, size, interpolation);
+```
+
+### Render Hono JSX and `html` templates
+
+`render`, `ImageResponse`, and takumi-pdf's `render` draw Hono JSX and Hono's `html` template as Hono's `c.html()` would send them.
+
+- Context reaches its consumers, and `Suspense` and `ErrorBoundary` behave as they do in Hono.
+- A JSX element whose tag is `image`, `text`, or `container`, such as an SVG `<image>`, is no longer taken for a node tree.
+- The markup Hono renders is parsed as HTML in Rust, as an HTML string is, so implied end tags and comments between text parse as a browser parses them.
+
+```tsx
+/** @jsxImportSource hono/jsx */
+import { Suspense } from "hono/jsx/streaming";
+import { ImageResponse } from "takumi-js/response";
+
+const Title = async () => <h1>{await getTitle()}</h1>;
+
+new ImageResponse(
+  <Suspense fallback={<h1>Loading</h1>}>
+    <Title />
+  </Suspense>,
+);
+// Before: draws the markup as text, one character per node
+// After: draws the title
+```
+
+### Gradients with transparency draw as CSS does in PDFs
+
+Gradients with transparent or translucent stops now draw in PDFs as they do in browsers:
+
+- A gradient whose alpha changes interpolates premultiplied, as CSS does, so a fade toward `transparent` no longer darkens through black.
+- A linear gradient whose stops are each opaque or transparent, with the alpha changing only at hard stops, such as the highlighter `linear-gradient(transparent 55%, yellow 55%)`, draws without a soft mask. Apple's PDF renderer can draw a soft mask wrong.
+
+### `graphemeImages` draws a grapheme as an image of your own
+
+The new `graphemeImages` option maps a grapheme to the image drawn in its place, whatever the fonts draw. It takes the same shape as satori's option of that name, so satori code carries over. The `src` can be a URL, a `data:` URI, or SVG markup.
+
+```tsx
+await render(<div>Ship it 🚀</div>, {
+  graphemeImages: { "🚀": "https://example.com/rocket.svg" },
+});
+```
+
+The image draws one em tall and keeps its aspect ratio, with 0.1em of space before it, 0.05em after it, and its bottom 0.1em below the baseline. Shadows and `background-clip: text` take its alpha. In PDF, an SVG image casts no blurred `text-shadow`.
+
+In Rust, the option builders take `grapheme_images`, a `GraphemeImages` collected from `(grapheme, src)` pairs.
+
+### Closed rects and dashed paths stroke closer to Chromium
+
+Strokes of closed rects and dashed paths now follow Chromium in these cases:
+
+- A closed rect strokes into an outer rect with mitered, bevelled, or rounded corners and an inner rect where the stroke leaves a hole, so its edges can shade a colour level differently.
+- A dashed stroke with extremely many tiny dashes draws as a solid stroke instead of disappearing.
+- A PDF form around a dashed stroke covers a square cap that reaches past a corner.
+
+`takumi_core::path` gains `Path::rect_contour`, which returns the rect a path of lines traces as a `RectContour`, or `None` when the path is not one rect.
+
+```rust
+use takumi_core::path::PathBuilder;
+
+let mut builder = PathBuilder::new();
+
+builder.move_to(0.0, 0.0);
+builder.line_to(10.0, 0.0);
+builder.line_to(10.0, 5.0);
+builder.line_to(0.0, 5.0);
+builder.close();
+
+if let Some(contour) = builder.finish().and_then(|path| path.rect_contour()) {
+  assert!(contour.closed);
+  assert_eq!(contour.rect.width(), 10.0);
+}
+```
+
+### Stop a box at the top of a page from painting a line on the page before
+
+A box that starts a page no longer paints a thin line along the bottom of the page before it when the page area is not a whole number of pixels, such as an A4 page of 793.7 × 1122.52 px.
+
+The page area now rounds up to whole pixels, as in Chromium:
+
+- Content lays out on the rounded area, and PDF pages clip to it. The PDF page size does not change.
+- Page images take the rounded size, so they can be a pixel larger.
+- Viewport units take the rounded area too, so `vh` can be a pixel taller than in Chromium.
+
+### A flex gap at a page break no longer opens the next page
+
+In a PDF, when a page break falls between two flex items or two flex lines, the `gap` between them is left out, as in Chrome's print. The item after the break now starts at the top of the next page instead of one `gap` lower. This holds for a forced break such as `break-before: page` and for an item or line that moves to the next page because it does not fit.
+
 ## takumi-pdf@0.21.3
 
 ### `render()` returns bytes you can pass to `Response`

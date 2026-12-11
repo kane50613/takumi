@@ -1,3 +1,103 @@
+## takumi@2.23.0
+
+### Colours keep their colour space until they are painted
+
+A colour now keeps the space it was written in, its float values, and any `none` component. It becomes 8-bit sRGB when it is painted. `color-mix()` and relative colours now read their inputs unclipped:
+
+- `color-mix()` and relative colours read an out-of-gamut colour such as `color(display-p3 0 1 0)` without clipping it first.
+- A `none` component in `color-mix()` takes the other colour's value, and stays `none` when both colours lack it.
+- `color(from …)` now parses, for example `color(from red display-p3 r g b)`.
+- `color()` accepts `display-p3-linear`.
+- Animating between colours interpolates in Oklab unless both are legacy `rgb()`, `hsl()` or `hwb()` colours, as in Chrome.
+- Computed colours serialize as Chrome does, for example `oklch(0.7 0.15 none)` and `color(display-p3 0 1 0)`.
+
+Some colours still become 8-bit earlier:
+
+- Gradient stops become 8-bit before the gradient interpolates them.
+- The alpha of a legacy comma `rgba()` rounds to 8 bits when it is parsed, as in Chrome.
+- A translucent colour outside sRGB can paint 1 off from Chrome, for example 127 where Chrome paints 128.
+
+### Migration
+
+`ColorInput::Value` holds an `AbsoluteColor`, and `ColorInput::resolve`, `Animatable::interpolate` and `RenderContext::current_color` use `AbsoluteColor` in place of `Color`. Convert an 8-bit colour with `.into()`, and call `to_rgba8()` for the painted 8-bit colour.
+
+```diff
+- let fill = ColorInput::Value(Color([255, 0, 0, 255]));
+- let painted: Color = fill.resolve(Color::black());
++ let fill = ColorInput::from(Color([255, 0, 0, 255]));
++ let painted: Color = fill.resolve(AbsoluteColor::BLACK).to_rgba8();
+```
+
+### 3D borders and outlines shade colours as Chrome does
+
+`groove`, `ridge`, `inset` and `outset` borders and outlines now compute their light and dark edges from the colour's exact value, as Chrome does. Before, the colour was rounded to 8-bit sRGB first, so these cases painted different shades from Chrome:
+
+- A colour outside sRGB, such as `color(display-p3 0.1 0.9 0.2)`, or one written in `lab()` or `oklch()`.
+- A colour with fractional channels near the dark threshold, such as `rgb(32.4 32.4 32.4)`.
+- A 1px `groove` or `ridge` outline around an inline element that wraps.
+
+Translucent border sides also layer by their exact alpha.
+
+### Migration
+
+`BorderProperties::color` holds `AbsoluteColor` values in place of `Color`. Convert an 8-bit colour with `.into()`.
+
+```diff
+- color: Sides([Color([255, 0, 0, 255]); 4]).into(),
++ color: Sides([AbsoluteColor::from(Color([255, 0, 0, 255])); 4]).into(),
+```
+
+### `color-mix()` and relative colours can read `currentColor`, and system colours render
+
+These declarations used to be dropped as invalid and now render as they do in Chrome:
+
+- `color-mix()` and relative colours with `currentColor`, which resolve against the colour of the element that uses them. In `color` itself, `currentColor` is the parent's colour.
+- System colours such as `Canvas`, `CanvasText`, `ButtonFace` and `LinkText`, with Chromium's light and dark values.
+
+A relative colour whose origin is `light-dark()` now takes the origin in the element's used color scheme instead of the light one.
+
+`color-mix()` percentages follow Chrome too. A number or a percentage below 0% or above 100% makes the declaration invalid, and percentages that sum to zero mix to transparent.
+
+### Migration
+
+`ColorInput` is no longer `Copy`, since `color-mix()` and relative colours keep their arguments, and neither are `Border`, `BoxShadow`, `TextShadow`, and `TextStroke`, which hold one. Clone a value you move twice.
+
+```diff
+- let fill = color;
++ let fill = color.clone();
+  let stroke = color;
+```
+
+### Colour channels accept `calc()` and other math functions
+
+Colour functions now take math functions in their channels and alpha. Before, any colour with one was invalid.
+
+```css
+.swatch {
+  background: rgb(calc(255 / 3) 0 0);
+  color: oklch(from var(--brand) calc(l * 0.9) c calc(h + 120));
+  border-color: rgb(from red r g b / calc(alpha / 3));
+}
+```
+
+A relative colour's channels can use the origin's channel keywords inside the function, such as `r`, `l` or `alpha`. An absolute colour computes its channels in double precision, and a relative colour in single precision. A relative colour that divides by a number can differ from Chrome in the last bit of a channel. A channel that computes to `NaN` becomes 0, and an infinite channel computes as in Chrome:
+
+- In `rgb()`, positive infinity becomes 255 and negative infinity becomes 0.
+- An infinite hue becomes `0deg`.
+- The lightness of `lab()`, `lch()`, `oklab()` and `oklch()` clamps to its range.
+- A channel of `color()`, the chroma of `lch()` and `oklch()`, and the `a` and `b` of `lab()` and `oklab()` stay infinite and serialize as `calc(infinity)`.
+
+```css
+/* rgb(255, 0, 0) */
+color: rgb(calc(infinity) calc(-infinity) calc(NaN));
+/* oklch(0.5 0.1 0) */
+color: oklch(0.5 0.1 calc(infinity * 1deg));
+/* color(srgb calc(infinity) 0 0) */
+color: color(srgb calc(infinity) 0 0);
+```
+
+A `color-mix()` percentage now keeps double precision, so `calc(100% / 3)` mixes the same shares as Chrome.
+
 ## takumi@2.22.0
 
 ### `@media (prefers-color-scheme)` matches, and `takumi --color-scheme dark` renders the dark variant
