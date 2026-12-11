@@ -163,6 +163,45 @@ pub(crate) fn has_attribute(node: &Node, name: &str) -> bool {
   node.attribute(name).is_some()
 }
 
+/// A single-selection `<select>`'s display size: its `size` when a positive integer, else 1.
+/// <https://html.spec.whatwg.org/multipage/form-elements.html#concept-select-size>
+pub(crate) fn select_display_size(select: &Node) -> u32 {
+  select
+    .attribute("size")
+    .and_then(|size| size.trim().parse::<u32>().ok())
+    .filter(|&size| size > 0)
+    .unwrap_or(1)
+}
+
+/// Whether `node` is a `<select>` that HTML renders as a drop-down box: without `multiple`, showing
+/// a single row. <https://html.spec.whatwg.org/multipage/rendering.html#the-select-element-2>
+pub(crate) fn is_drop_down_select(node: &Node) -> bool {
+  is_element(node, "select") && !has_attribute(node, "multiple") && select_display_size(node) == 1
+}
+
+/// The option a single-selection `<select>` of `display_size` shows selected among `options`, in
+/// tree order: the last one `selected` marks, or its first enabled option when none is marked and
+/// it shows a single row.
+/// <https://html.spec.whatwg.org/multipage/form-elements.html#selectedness-setting-algorithm>
+pub(crate) fn selected_option<T: Copy>(
+  options: &[T],
+  display_size: u32,
+  selected: impl Fn(T) -> bool,
+  disabled: impl Fn(T) -> bool,
+) -> Option<T> {
+  options
+    .iter()
+    .rev()
+    .copied()
+    .find(|&option| selected(option))
+    .or_else(|| {
+      options
+        .iter()
+        .copied()
+        .find(|&option| display_size == 1 && !disabled(option))
+    })
+}
+
 /// Whether `node` is a listed form-associated element the `disabled` attribute applies to.
 /// <https://html.spec.whatwg.org/multipage/forms.html#concept-fe-disabled>
 pub(crate) fn is_disableable_form_control(node: &Node) -> bool {

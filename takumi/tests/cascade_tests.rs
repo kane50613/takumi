@@ -2749,3 +2749,38 @@ fn hostile_table_cell_attributes_lay_out_finitely() {
     assert_finite(&measure_with_css(Node::container([node]), ""));
   }
 }
+
+/// A drop-down `<select>` draws only its selected option, in a box as wide as its widest one.
+/// https://github.com/kane50613/takumi/issues/2959
+#[test]
+fn a_drop_down_select_shows_its_selected_option() {
+  let render = |html: &str| {
+    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+
+    crate::test_utils::render_node(node, Viewport::new((300, 60)))
+      .as_raw()
+      .to_vec()
+  };
+  let selected = render("<select><option>ALPHA</option><option selected>BETA</option></select>");
+
+  assert_eq!(
+    selected,
+    render(
+      r#"<select><option style="visibility:hidden">ALPHA</option><option selected>BETA</option></select>"#
+    )
+  );
+  assert_ne!(
+    selected,
+    render("<select><option selected>ALPHA</option><option>BETA</option></select>")
+  );
+
+  let width = |html: &str| measured_html(html).children[0].children[0].width;
+  let wide =
+    width("<select><option>A much wider option</option><option selected>B</option></select>");
+
+  assert_eq!(
+    wide,
+    width("<select><option selected>A much wider option</option></select>")
+  );
+  assert!(wide > width("<select><option selected>B</option></select>"));
+}

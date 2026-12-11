@@ -18,7 +18,7 @@ use smallvec::SmallVec;
 use crate::{
   form_control::{
     InputType, has_attribute, is_disableable_form_control, is_element, is_mutable_text_control,
-    is_placeholder_shown, required_state,
+    is_placeholder_shown, required_state, select_display_size, selected_option,
   },
   geometry::Size,
   layout::node::{Node, NodeKind},
@@ -417,31 +417,17 @@ impl<'a> ArenaElement<'a> {
     }
   }
 
-  /// The option a single-selection `<select>` shows selected: the last one with `selected`, or
-  /// its first enabled option when none has one and it shows a single row.
-  /// <https://html.spec.whatwg.org/multipage/form-elements.html#selectedness-setting-algorithm>
+  /// The option a single-selection `<select>` shows selected.
   fn selected_option(&self) -> Option<usize> {
     let options: SmallVec<[ArenaElement<'a>; 8]> = self.options().collect();
 
-    if let Some(last_selected) = options
-      .iter()
-      .rev()
-      .find(|option| has_attribute(option.node(), "selected"))
-    {
-      return Some(last_selected.index);
-    }
-
-    let display_size = self
-      .node()
-      .attribute("size")
-      .and_then(|size| size.trim().parse::<u32>().ok())
-      .filter(|&size| size > 0)
-      .unwrap_or(1);
-
-    options
-      .iter()
-      .find(|option| display_size == 1 && !option.is_actually_disabled())
-      .map(|option| option.index)
+    selected_option(
+      &options,
+      select_display_size(self.node()),
+      |option| has_attribute(option.node(), "selected"),
+      |option| option.is_actually_disabled(),
+    )
+    .map(|option| option.index)
   }
 
   /// The `<select>` whose list of options holds this `<option>`.

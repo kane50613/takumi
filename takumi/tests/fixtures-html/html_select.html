@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="takumi-presets" content="chromium" />
+    <title>html_select</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 600px; height: 200px; background: white; font-family: Geist">
+    <div
+      style="
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+      "
+    >
+      <div>
+        <select style="font-family: Geist"
+          ><option>ALPHA</option
+          ><option selected>BETA</option></select
+        >
+        <select style="font-family: Geist"
+          ><option>First</option
+          ><option>Second option longer</option></select
+        >
+        <select style="font-family: Geist" disabled
+          ><option>Disabled</option></select
+        >
+        <select style="font-family: Geist; font-size: 24px"
+          ><option>Big</option></select
+        >
+      </div>
+      <div>
+        <select style="font-family: Geist"
+          ><optgroup label="Group"><option>In a group</option></optgroup
+          ><option>Outside</option></select
+        >
+        <select style="font-family: Geist"
+          ><option disabled>Skipped</option
+          ><option>First enabled</option></select
+        >
+        <select style="font-family: Geist"
+          ><option label="From label">Ignored text</option></select
+        >
+        <select style="font-family: Geist; display: block; width: 120px; color: #2563eb"
+          ><option>Blue block</option></select
+        >
+      </div>
+    </div>
+  </body>
+</html>

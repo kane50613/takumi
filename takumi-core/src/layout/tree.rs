@@ -19,14 +19,14 @@ use crate::layout::{
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
-use crate::layout::widget::{closed_details_summary, render_widgets};
+use crate::layout::widget::{adjust_menu_list_inner, render_widgets, shown_child};
 #[cfg(feature = "fragmentation")]
 use crate::style::page_rule::PageContext;
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
   fonts::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList},
-  form_control::{is_element, text_content},
+  form_control::{is_drop_down_select, is_element, text_content},
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Rect, Size},
   layout::{
     block_node::LayoutCache,
@@ -2667,6 +2667,10 @@ impl RenderNode {
           child_pending.make_root_element();
         }
 
+        if is_drop_down_select(&current.node) {
+          adjust_menu_list_inner(&mut child_pending.context, &current.context);
+        }
+
         // Blink's `Element::LayoutObjectIsNeeded`: a `display: none` element gets no box, so its
         // descendants are never styled or counted, though their source order is still passed.
         if child_pending.context.style.base_data.display == Display::None {
@@ -3079,7 +3083,7 @@ impl PendingRenderNode {
     let children = node.take_children();
     let children_is_some = children.is_some();
     let children = children.map_or_else(Vec::new, <[Node]>::into_vec);
-    let shown_child = closed_details_summary(&node, &children);
+    let shown_child = shown_child(&node, &children);
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
     if context.style.base_data.display == Display::Contents && !node.unboxes() {

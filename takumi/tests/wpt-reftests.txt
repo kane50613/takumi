@@ -918,6 +918,9 @@ css/css-break/zero-height-page-break-001-print.html
 !css/css-contain/contain-size-scrollbars-001.html
 !css/css-contain/contain-size-scrollbars-002.html
 !css/css-contain/contain-size-scrollbars-003.html
+!css/css-contain/contain-size-select-001.html
+!css/css-contain/contain-size-select-elem-001.html
+!css/css-contain/contain-size-select-elem-002.html
 !css/css-contain/contain-size-table-caption-001.html
 !css/css-contain/contain-strict-001.html
 !css/css-contain/contain-strict-002.html
