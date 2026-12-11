@@ -99,9 +99,13 @@ pub fn quality<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u8>,
     .transpose()
 }
 
-/// `value` as a quality from 0 to 100, saturating above 100.
+/// `value` as a quality from 0 to 100, saturating a finite value above 100.
 fn clamp_quality<E: Error>(value: f64) -> Result<u8, E> {
-  let saturated = if value > 100.0 { 100.0 } else { value };
+  let saturated = if value.is_finite() && value > 100.0 {
+    100.0
+  } else {
+    value
+  };
 
   round_within("quality", saturated, 0.0, 100.0)
 }
@@ -162,8 +166,9 @@ mod tests {
   }
 
   #[test]
-  fn rejects_a_nan_quality() {
+  fn rejects_a_non_finite_quality() {
     assert!(super::clamp_quality::<ValueError>(f64::NAN).is_err());
+    assert!(super::clamp_quality::<ValueError>(f64::INFINITY).is_err());
   }
 
   #[test]
