@@ -110,7 +110,9 @@ function paint(ms: number) {
 
   // Premultiplied directly, so the renderer takes the buffer as-is.
   const cell = (cx: number, cy: number, alpha: number) => {
-    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return;
+    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) {
+      return;
+    }
     const a = Math.round(Math.min(1, Math.max(0, alpha)) * 255);
     const r = Math.round((FILL.r * a) / 255);
     const g = Math.round((FILL.g * a) / 255);
@@ -151,7 +153,9 @@ function paint(ms: number) {
       (Math.sin(2 * Math.PI * (ms / video.durationMs) * star.cycles + star.phase) + 1) / 2;
     const lift = wink * 0.7;
 
-    if (lift < 0.55) continue;
+    if (lift < 0.55) {
+      continue;
+    }
     cell(star.column, cy, lift);
     // At the peak of a wink the star flares into a 4-point glint.
     if (wink > 0.9) {

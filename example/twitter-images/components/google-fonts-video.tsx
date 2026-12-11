@@ -72,7 +72,9 @@ export default function GoogleFontsVideoStill() {
 function Still({ index }: { index: number }) {
   const seg = segments[index] ?? segments[0];
 
-  if (!seg) return null;
+  if (!seg) {
+    return null;
+  }
 
   return (
     <div

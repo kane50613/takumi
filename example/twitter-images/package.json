@@ -2,7 +2,6 @@
   "name": "example-twitter-images",
   "private": true,
   "type": "module",
-  "module": "index.ts",
   "dependencies": {
     "@icons-pack/react-simple-icons": "^13.16.0",
     "lucide-react": "catalog:",
