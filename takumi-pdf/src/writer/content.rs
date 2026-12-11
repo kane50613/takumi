@@ -366,6 +366,36 @@ impl ContentBuilder {
     self.content.restore_state();
   }
 
+  /// Writes `glyphs` in the invisible text rendering mode, carrying `text`.
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn draw_invisible_glyphs(
+    &mut self,
+    start: Point<f32>,
+    sc: &mut SerializeContext,
+    chunk_container: &mut ChunkContainer,
+    context_color: rgb::Color,
+    glyphs: &[impl Glyph],
+    font: Font,
+    text: &str,
+    font_size: f32,
+  ) {
+    self.graphics_states.save_state();
+    self.fill_stroke_glyph_run(
+      start.x,
+      start.y,
+      sc,
+      chunk_container,
+      TextRenderingMode::Invisible,
+      |_, _, _| {},
+      glyphs,
+      font,
+      context_color,
+      text,
+      font_size,
+    );
+    self.graphics_states.restore_state();
+  }
+
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn draw_glyphs(
     &mut self,
@@ -821,7 +851,11 @@ impl ContentBuilder {
       return;
     };
 
-    if fill_render_mode == TextRenderingMode::Fill || pdf_font.force_fill() {
+    if fill_render_mode == TextRenderingMode::Invisible {
+      self
+        .content
+        .set_text_rendering_mode(TextRenderingMode::Invisible);
+    } else if fill_render_mode == TextRenderingMode::Fill || pdf_font.force_fill() {
       self
         .content
         .set_text_rendering_mode(TextRenderingMode::Fill);

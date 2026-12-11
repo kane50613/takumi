@@ -11,7 +11,7 @@ use takumi_core::{
   layout::{
     background_image_geometry::{BoxBackgroundPaintContext, FillLayers},
     border::BorderProperties,
-    inline::{InlineBoxItem, PositionedInlineRun, VisualInlineBox},
+    inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
     tree::RenderNode,
@@ -39,7 +39,7 @@ use crate::{
   Frame, GlyphStroke, GroupToken, Rgba, SvgDocument,
   box_model::{rounded_rect_path_data, shape_path_data},
   gradient::LayerEmitter,
-  image::emit_image,
+  image::{Drawing, PRESERVE_ASPECT_NONE, emit_image},
   scene_emit::SceneEmitter,
   text::{emit_inline_content, emit_run_glyphs, emit_run_strokes, run_stroke},
 };
@@ -56,6 +56,9 @@ pub struct SvgOptions<'g> {
   /// Resources fetched externally, keyed by URL.
   #[builder(default)]
   pub(crate) images: HashMap<Arc<str>, ImageSource>,
+  /// The image `src` each grapheme cluster draws as.
+  #[builder(default)]
+  pub(crate) grapheme_images: GraphemeImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(default = Cache::shared())]
   pub(crate) cache: Cache,
@@ -85,6 +88,7 @@ pub fn render(options: SvgOptions<'_>) -> Result<String> {
     )
     .sizing(SizingContext::builder().viewport(viewport).build())
     .images(Rc::new(options.images))
+    .grapheme_images(options.grapheme_images)
     .cache(options.cache)
     .stylesheet(options.stylesheet)
     .time_ms(options.time_ms)
@@ -707,6 +711,39 @@ impl GlyphDevice for DocumentDevice<'_> {
   fn end_shadow(&mut self) {
     self.shadow = None;
     self.close_group();
+  }
+
+  fn draw_image_glyph(
+    &mut self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    fill: GlyphFill,
+    transform: Affine,
+  ) {
+    // A shadow or a mask takes only the image's alpha, as a bitmap glyph does.
+    let silhouette = match (self.shadow, fill) {
+      (Some((color, _)), _) => Some(Rgba(color.0)),
+      (None, GlyphFill::Mask) => Some(Rgba(Color::black().0)),
+      (None, GlyphFill::Text) => None,
+    };
+    let transform = self.shadow_moved(transform);
+
+    self.write(|doc| {
+      let Some(drawing) = Drawing::of_glyph(glyph, size, doc) else {
+        return Ok(());
+      };
+      let silhouette = silhouette
+        .map(|color| doc.silhouette_filter(color))
+        .transpose()?;
+      let group = doc.begin_group(transform, 1.0, None, silhouette.as_deref())?;
+
+      doc.draw(
+        &drawing,
+        Frame::new(0.0, 0.0, size.width, size.height),
+        PRESERVE_ASPECT_NONE,
+      )?;
+      doc.end_group(group)
+    });
   }
 
   fn draw_glyph_run(

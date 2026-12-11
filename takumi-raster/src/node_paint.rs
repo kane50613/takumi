@@ -6,7 +6,7 @@ use takumi_core::{
   geometry::{ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size},
   layout::{
     decoration::ClipBox,
-    inline::{PositionedGlyph, PositionedInlineRun},
+    inline::{ImageGlyph, PositionedGlyph, PositionedInlineRun},
   },
   paint_property::{ClipKind, ClipNode},
   painter::{
@@ -21,6 +21,15 @@ use takumi_core::{
   style::{Color, ImageScalingAlgorithm, PaintPhase},
 };
 
+#[cfg(feature = "svg")]
+use takumi_core::resources::{glyph::ResolvedBitmapGlyph, image_buffer::ImageBuffer};
+
+#[cfg(feature = "svg")]
+use crate::{
+  SvgPixmapRasterizer,
+  resources::image::{ImageSource, SvgRaster},
+};
+
 use super::{
   BackgroundTile, BorderProperties, Canvas, CanvasViewport, ColorTile, PaintSource, RenderContext,
   SizedFontStyle, TileLayer, TileLayers, background_image_layers, collect_background_layers,
@@ -30,7 +39,7 @@ use super::{
 use crate::{
   BlurType, CanvasSubcanvas, Error, MaskSamplingOptions, PlacedMask, Placement, Result, Style,
   alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, checked_area,
-  draw_glyph, glyph_mask, intersect_alpha_masks,
+  draw_bitmap_glyph, draw_glyph, glyph_mask, intersect_alpha_masks,
   layout::node::ImageData,
   placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
   style::{Affine, BlendMode},
@@ -976,6 +985,68 @@ impl GlyphDevice for CanvasDevice<'_> {
     if let Err(error) = self.draw_glyphs(run, style, fill, frame) {
       self.error.get_or_insert(error);
     }
+  }
+
+  fn draw_image_glyph(
+    &mut self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    _fill: GlyphFill,
+    transform: Affine,
+  ) {
+    if let Err(error) = self.draw_cluster_image(glyph, size, transform) {
+      self.error.get_or_insert(error);
+    }
+  }
+}
+
+impl CanvasDevice<'_> {
+  /// Draws `glyph`'s image over `size` at `transform` as a bitmap glyph decoded at the size it
+  /// lands at, so it casts a shadow as a colour glyph does.
+  fn draw_cluster_image(
+    &mut self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    transform: Affine,
+  ) -> Result<()> {
+    let (scale_x, scale_y) = (self.transform * transform).scale_components();
+    let width = (size.width * scale_x).ceil().max(1.0) as u32;
+    let height = (size.height * scale_y).ceil().max(1.0) as u32;
+    let rendering = glyph.host().style.misc_inherited_data.image_rendering;
+    let bitmap = match glyph.image() {
+      // An SVG lays out at the em box, as an `<img>` lays out at its container size.
+      #[cfg(feature = "svg")]
+      ImageSource::Svg(svg) if glyph.image().is_drawable_at(width, height) => {
+        Some(ResolvedBitmapGlyph::stretched(
+          ImageBuffer::clone(&*svg.rasterize_cached(
+            SvgRaster::whole(size, width, height),
+            rendering,
+            glyph.host(),
+            &SvgPixmapRasterizer,
+          )?),
+          size.width,
+          size.height,
+        ))
+      }
+      _ => glyph.bitmap(size, width, height)?,
+    };
+    let Some(bitmap) = bitmap else {
+      return Ok(());
+    };
+
+    if let Some(shadow) = self.shadow {
+      let blur_radius = shadow.blur_radius * self.transform.uniform_scale();
+      let viewport = self.shadow_viewport(blur_radius);
+      let cast = self.transform * Affine::translation(shadow.offset_x, shadow.offset_y) * transform;
+
+      if let Some(coverage) = bitmap_coverage(&bitmap, cast, viewport) {
+        self.draw_blurred_coverage(coverage, blur_radius, shadow.color);
+      }
+      return Ok(());
+    }
+
+    draw_bitmap_glyph(self.canvas, &bitmap, self.transform * transform, rendering);
+    Ok(())
   }
 }
 

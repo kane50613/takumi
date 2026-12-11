@@ -104,7 +104,7 @@ Context, `ErrorBoundary`, and the `html` template from `hono/html` work too.
 
 ## Draw text in other scripts
 
-The built-in Geist font covers Latin text. For other characters, `loadFallbackFonts` downloads only the ones the image needs:
+The built-in Geist font covers Latin text. For other characters, `loadFallbacks` downloads only the ones the image needs:
 
 ```tsx title="routes/og.tsx"
 import { googleFonts } from "takumi-js/helpers";
@@ -117,8 +117,16 @@ export const GET = defineHandler((c) => {
   return new ImageResponse(<h1 style={{ fontSize: 72 }}>{title}</h1>, {
     width: 1200,
     height: 630,
-    loadFallbackFonts: (characters) =>
-      googleFonts({ families: ["Noto Sans JP"], text: characters.join("") }), // [!code highlight]
+    loadFallbacks: async (fallbacks) => {
+      // [!code highlight:7]
+      const text = fallbacks
+        .filter(({ type }) => type === "text")
+        .map(({ grapheme }) => grapheme)
+        .join("");
+      const fonts = await googleFonts({ families: ["Noto Sans JP"], text });
+
+      return fonts.map((font) => ({ type: "font", font }));
+    },
   });
 });
 ```

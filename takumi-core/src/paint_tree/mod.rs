@@ -21,7 +21,7 @@ use crate::{
   context::RenderContext,
   error::Result,
   geometry::Size,
-  layout::{needs::RenderNeeds, node::Node, tree::RenderNode},
+  layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node, tree::RenderNode},
   resources::{cache::Cache, image::ImageSource as DecodedImage},
   scene::Scene,
   style::{Affine, ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
@@ -40,6 +40,9 @@ pub struct PaintTreeOptions<'g> {
   /// Pre-decoded images keyed by `src`.
   #[builder(default)]
   pub(crate) images: HashMap<Arc<str>, DecodedImage>,
+  /// The image `src` each grapheme cluster draws as.
+  #[builder(default)]
+  pub(crate) grapheme_images: GraphemeImages,
   /// What the render keeps for the renders after it, [`Cache::shared`] unless it has its own.
   #[builder(default = Cache::shared())]
   pub(crate) cache: Cache,
@@ -88,6 +91,7 @@ impl PaintTreeOptions<'_> {
       )
       .sizing(SizingContext::builder().viewport(self.viewport).build())
       .images(Rc::new(self.images))
+      .grapheme_images(self.grapheme_images)
       .cache(self.cache)
       .stylesheet(self.stylesheet)
       .time_ms(self.time_ms)

@@ -23,7 +23,7 @@ use takumi_core::{
   layout::{
     background_image_geometry::{BoxBackgroundPaintContext, FillLayers, ImageTiling},
     border::BorderProperties,
-    inline::{InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
+    inline::{ImageGlyph, InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
     inline_box::resolve_inline_box,
     tree::{NodeOrigin, RenderNode},
   },
@@ -592,7 +592,15 @@ impl Emitter<'_> {
       };
       #[cfg(feature = "svg")]
       if let ImageSource::Svg(svg) = &source {
-        self.draw_svg(svg, &node.context, at, tiling.image_size, size, surface);
+        self.draw_svg(
+          svg,
+          &node.context,
+          at,
+          tiling.image_size,
+          size,
+          self.color_filter.as_deref(),
+          surface,
+        );
         return;
       }
       let Some(pdf_image) = self.drawable(
@@ -1020,7 +1028,15 @@ impl Emitter<'_> {
         height: dh,
       };
 
-      self.draw_svg(svg, context, Point { x: ix, y: iy }, size, size, surface);
+      self.draw_svg(
+        svg,
+        context,
+        Point { x: ix, y: iy },
+        size,
+        size,
+        self.color_filter.as_deref(),
+        surface,
+      );
     }
     if let Some(pdf_image) = pdf_image {
       surface.push_transform(&Affine::translation(ix, iy));
@@ -1032,9 +1048,34 @@ impl Emitter<'_> {
     }
   }
 
+  #[cfg(feature = "images")]
+  /// Draws `glyph`'s image stretched over `size` at the origin, an SVG as vector ops laid out at
+  /// `size` as an `<img>` lays out at its container size, its colours as `filter` leaves them.
+  fn draw_image_glyph(
+    &self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    filter: Option<&ColorFilter>,
+    surface: &mut Surface,
+  ) {
+    let (image, host) = (glyph.image(), glyph.host());
+
+    #[cfg(feature = "svg")]
+    if let ImageSource::Svg(svg) = image {
+      return self.draw_svg(svg, host, Point::ZERO, size, size, filter, surface);
+    }
+
+    let image = rasterized_image(image, host, filter);
+
+    if let Some(image) = self.drawable(glyph.src(), image) {
+      surface.draw_image(image, size);
+    }
+  }
+
   #[cfg(all(feature = "svg", feature = "images"))]
   /// Draws `svg` laid out at `viewport`, Blink's container size, stretched over `size` at `at` and
-  /// clipped to its canvas.
+  /// clipped to its canvas, its colours as `filter` leaves them.
+  #[allow(clippy::too_many_arguments)]
   fn draw_svg(
     &self,
     svg: &SvgSource,
@@ -1042,6 +1083,7 @@ impl Emitter<'_> {
     at: Point<f32>,
     viewport: Size<f32>,
     size: Size<f32>,
+    filter: Option<&ColorFilter>,
     surface: &mut Surface,
   ) {
     if viewport.width <= 0.0 || viewport.height <= 0.0 {
@@ -1059,11 +1101,11 @@ impl Emitter<'_> {
     });
 
     // A color filter repaints the picture, so only an unfiltered one is shared.
-    match picture.key().filter(|_| self.color_filter.is_none()) {
+    match picture.key().filter(|_| filter.is_none()) {
       Some(key) => match self.document.pictures.borrow_mut().entry(key) {
         Entry::Vacant(entry) => {
           entry.insert(PictureDraws::Once);
-          self.paint_picture(&picture, viewport, surface);
+          self.paint_picture(&picture, viewport, filter, surface);
         }
         Entry::Occupied(mut entry) => {
           let graphic = match entry.get() {
@@ -1071,7 +1113,7 @@ impl Emitter<'_> {
             PictureDraws::InPlace => None,
             PictureDraws::Once => {
               let stream = draw_stream(surface, |content| {
-                self.paint_picture(&picture, viewport, content);
+                self.paint_picture(&picture, viewport, filter, content);
               });
               let graphic = (!stream.uses_mask).then(|| XObject::new(stream, false, false, None));
 
@@ -1086,11 +1128,11 @@ impl Emitter<'_> {
 
           match graphic {
             Some(graphic) => surface.draw_xobject(graphic),
-            None => self.paint_picture(&picture, viewport, surface),
+            None => self.paint_picture(&picture, viewport, filter, surface),
           }
         }
       },
-      None => self.paint_picture(&picture, viewport, surface),
+      None => self.paint_picture(&picture, viewport, filter, surface),
     }
 
     surface.pop();
@@ -1098,14 +1140,20 @@ impl Emitter<'_> {
 
   #[cfg(all(feature = "svg", feature = "images"))]
   /// Paints `picture`, laid out at `viewport`, clipped to its canvas.
-  fn paint_picture(&self, picture: &SvgPicture, viewport: Size<f32>, surface: &mut Surface) {
+  fn paint_picture(
+    &self,
+    picture: &SvgPicture,
+    viewport: Size<f32>,
+    filter: Option<&ColorFilter>,
+    surface: &mut Surface,
+  ) {
     let canvas = Rect::from_xywh(0.0, 0.0, viewport.width, viewport.height).map(Path::from_rect);
 
     if let Some(canvas) = &canvas {
       surface.push_clip_path(canvas, &FillRule::NonZero);
     }
 
-    SvgPainter::new(self.color_filter.as_deref()).draw(surface, picture.ops());
+    SvgPainter::new(filter).draw(surface, picture.ops());
 
     if canvas.is_some() {
       surface.pop();
@@ -2210,6 +2258,31 @@ struct TextDevice<'e, 'x, 's, 'a> {
 }
 
 impl TextDevice<'_, '_, '_, '_> {
+  /// Paints `fill` through the alpha of `glyph`'s image stretched over `size` at `transform`.
+  #[cfg(feature = "images")]
+  fn through_image_glyph(
+    &mut self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    transform: Affine,
+    fill: impl FnOnce(&mut SurfaceDevice<'_, '_>),
+  ) {
+    let emitter = self.emitter;
+    let mask = draw_stream(self.device.surface, |content| {
+      content.push_transform(&transform);
+      // The mask takes the image's own alpha, and the fill it shows takes the filter.
+      emitter.draw_image_glyph(glyph, size, None, content);
+      content.pop();
+    });
+
+    self
+      .device
+      .surface
+      .push_mask(Mask::new(mask, MaskType::Alpha));
+    fill(&mut self.device);
+    self.device.surface.pop();
+  }
+
   /// Runs `draw` once, or once per shadow [`Band`] while a blurred shadow is open.
   fn in_shadow_bands(
     &mut self,
@@ -2408,6 +2481,91 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 
   fn end_shadow(&mut self) {
     self.shadow = None;
+  }
+
+  /// A shadow and a `background-clip: text` mask take the image's alpha, as Blink's
+  /// `DropShadowPaintFilter` and text clip take a bitmap glyph's.
+  #[cfg(feature = "images")]
+  fn draw_image_glyph(
+    &mut self,
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    fill: GlyphFill,
+    transform: Affine,
+  ) {
+    let transform = self.shadow_moved(transform);
+    let rect = FillShape::Rect(size);
+
+    match (self.shadow, &self.through, fill) {
+      (Some(shadow), ..) if shadow.blur_radius > 0.0 => {
+        let Some(bitmap) = glyph
+          .bitmap(size, size.width.ceil() as u32, size.height.ceil() as u32)
+          .ok()
+          .flatten()
+        else {
+          return;
+        };
+        let surface = &mut *self.device.surface;
+
+        surface.push_transform(&transform);
+        draw_blurred_silhouettes(
+          &[(&bitmap, Point::ZERO)],
+          shadow.blur_radius,
+          self.emitter.filtered(shadow.color),
+          surface,
+        );
+        surface.pop();
+      }
+      (Some(shadow), ..) => self.through_image_glyph(glyph, size, transform, |device| {
+        device.fill_shape(&rect, shadow.color, transform);
+      }),
+      (None, Some(fills), GlyphFill::Mask) => {
+        let fills = Rc::clone(fills);
+
+        self.through_image_glyph(glyph, size, transform, |device| {
+          device.fill_shape_with(&rect, &fills, transform);
+        });
+      }
+      (None, ..) => {
+        let surface = &mut *self.device.surface;
+
+        surface.push_transform(&transform);
+        self
+          .emitter
+          .draw_image_glyph(glyph, size, self.emitter.color_filter.as_deref(), surface);
+        surface.pop();
+      }
+    }
+  }
+
+  /// Approximate: without the `images` feature an image glyph draws nothing.
+  #[cfg(not(feature = "images"))]
+  fn draw_image_glyph(&mut self, _: &ImageGlyph, _: Size<f32>, _: GlyphFill, _: Affine) {}
+
+  /// Writes the text only when the run holds the text layer's copy.
+  fn write_hidden_text(&mut self, run: &PositionedInlineRun, frame: BoxFrame) {
+    let Some(GlyphRun {
+      font,
+      text,
+      glyphs,
+      origin,
+      owned,
+    }) = self
+      .emitter
+      .glyph_run(run, self.text, frame, frame.origin.y)
+    else {
+      return;
+    };
+
+    if owned {
+      self.device.surface.draw_invisible_glyphs(
+        origin,
+        &glyphs,
+        font,
+        text,
+        run.glyph_run.font_size,
+      );
+    }
   }
 
   fn draw_glyph_run(

@@ -246,6 +246,29 @@ impl<'a> Surface<'a> {
   /// This is a very low-level method, which gives you full control over how to place
   /// the glyphs that make up the text. This means that you must have your own text processing
   /// logic for dealing with bidirectional text, font fallback, text layouting, etc.
+  /// Writes `glyphs` as invisible text carrying `text`.
+  pub fn draw_invisible_glyphs(
+    &mut self,
+    start: Point<f32>,
+    glyphs: &[impl Glyph],
+    font: Font,
+    text: &str,
+    font_size: f32,
+  ) {
+    let context_color = self.context_color();
+
+    self.bd.get_mut().draw_invisible_glyphs(
+      start,
+      self.sc,
+      self.chunk_container,
+      context_color,
+      glyphs,
+      font,
+      text,
+      font_size,
+    );
+  }
+
   pub fn draw_glyphs(
     &mut self,
     start: Point<f32>,

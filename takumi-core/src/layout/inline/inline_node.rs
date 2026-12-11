@@ -17,7 +17,7 @@ use crate::{
   },
   layout::{
     inline::{
-      InlineContentKind,
+      ImageGlyph, InlineContentKind, image_glyph,
       inline_item::{
         InlineItem, InlineItemType, LayoutObject, inline_box_edges_empty, set_bidi_level,
         set_segment_data, update_index,
@@ -288,6 +288,13 @@ impl<'c> InlineNode<'c> {
   pub(crate) fn segment_text(self, data: &mut InlineNodeData<'c>) {
     self.segment_bidi_runs(data);
     self.segment_script_runs(data);
+    let context = &self.block.context;
+
+    context
+      .grapheme_images()
+      .split(&mut data.items, &data.text_content, |cluster| {
+        ImageGlyph::of(cluster, context).is_some()
+      });
 
     if let Some(segments) = &mut data.segments {
       segments.compute_item_index(&data.items);
@@ -481,7 +488,9 @@ impl<'c> InlineNode<'c> {
             }
 
             // A zero width non-joiner starts its own item, so breaking there prevents kerning.
-            if item.is_symbol_marker()
+            if start_item.is_image_glyph()
+              || item.is_symbol_marker()
+              || item.is_image_glyph()
               || should_break_shaping_before_text(item, start_item, &font, &data.fonts)
               || text[item.start_offset()..].starts_with(ZERO_WIDTH_NON_JOINER)
             {
@@ -517,7 +526,11 @@ impl<'c> InlineNode<'c> {
           shaper.shape_pre_segmented(&font, direction, start_offset, end_offset, &range)
         }
       };
-      let mut shape_result = if allow_shape_cache {
+      let mut shape_result = if let Some(image) =
+        image_glyph::shape(start_item, text, &font, start_offset, end_offset)
+      {
+        Rc::new(image)
+      } else if allow_shape_cache {
         font.fallback_list.shape_cache.get_or_create(
           text,
           start_offset,

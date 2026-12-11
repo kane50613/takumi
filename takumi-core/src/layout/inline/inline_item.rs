@@ -98,6 +98,8 @@ pub(crate) enum TextItemType {
   ForcedLineBreak,
   FlowControl,
   SymbolMarker,
+  /// A grapheme cluster the render draws as an image.
+  ImageGlyph,
 }
 
 /// Blink's `InlineItem`.
@@ -194,6 +196,20 @@ impl<'c> InlineItem<'c> {
 
   pub(crate) fn is_symbol_marker(&self) -> bool {
     self.text_type == TextItemType::SymbolMarker
+  }
+
+  pub(crate) fn is_image_glyph(&self) -> bool {
+    self.text_type == TextItemType::ImageGlyph
+  }
+
+  pub(crate) fn is_normal_text(&self) -> bool {
+    self.text_type == TextItemType::Normal
+  }
+
+  pub(crate) fn set_is_image_glyph(&mut self) {
+    debug_assert_eq!(self.text_type, TextItemType::Normal);
+
+    self.text_type = TextItemType::ImageGlyph;
   }
 
   pub(crate) fn set_is_symbol_marker(&mut self) {

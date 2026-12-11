@@ -20,7 +20,9 @@ use crate::{
   },
   sampler::{ImageFilter, ImageShader},
   shader::Shader,
-  style::{Affine, BlendMode, Color, FillRule, PaintPhase, math::mul_div_255},
+  style::{
+    Affine, BlendMode, Color, FillRule, ImageScalingAlgorithm, PaintPhase, math::mul_div_255,
+  },
 };
 
 /// A glyph transform split into the cached mask's transform and the whole pixels it is blitted at.
@@ -280,32 +282,7 @@ pub(crate) fn draw_glyph(
 
   match (glyph, phase) {
     (ResolvedGlyph::Bitmap(bitmap), PaintPhase::Fill) => {
-      let Ok(source) = PixmapRef::try_from(&bitmap.image) else {
-        return Ok(());
-      };
-      transform *= bitmap.image_transform();
-
-      let level = mipmap_level(source, transform);
-      let (pixels, logical_to_source) = level
-        .as_ref()
-        .map_or((source, Affine::IDENTITY), |(level, image_to_level)| {
-          (level.as_ref(), *image_to_level)
-        });
-
-      canvas.overlay_sampled_pixmap(
-        pixels,
-        Size {
-          width: source.width(),
-          height: source.height(),
-        },
-        Default::default(),
-        transform,
-        SamplingOptions {
-          logical_to_source,
-          algorithm: Default::default(),
-        },
-        BlendMode::Normal,
-      );
+      draw_bitmap_glyph(canvas, bitmap, transform, ImageScalingAlgorithm::default())
     }
     (ResolvedGlyph::Outline(outline), PaintPhase::Fill) => {
       if let Some(color_layers) = outline.color_layers()
@@ -380,6 +357,44 @@ fn draw_color_layer(
 }
 
 /// The alpha coverage `bitmap` leaves on the canvas drawn under `transform`, within `cull`.
+/// Draws `bitmap`'s pixels at its placement under `transform`, sampled with `algorithm` from the
+/// mipmap level nearest the size it lands at.
+pub(crate) fn draw_bitmap_glyph(
+  canvas: &mut Canvas,
+  bitmap: &ResolvedBitmapGlyph,
+  transform: Affine,
+  algorithm: ImageScalingAlgorithm,
+) {
+  let Ok(source) = PixmapRef::try_from(&bitmap.image) else {
+    return;
+  };
+  let transform = transform * bitmap.image_transform();
+  // Pixelated sampling reads the original pixels, as an image's does.
+  let level = (algorithm != ImageScalingAlgorithm::Pixelated)
+    .then(|| mipmap_level(source, transform))
+    .flatten();
+  let (pixels, logical_to_source) = level
+    .as_ref()
+    .map_or((source, Affine::IDENTITY), |(level, image_to_level)| {
+      (level.as_ref(), *image_to_level)
+    });
+
+  canvas.overlay_sampled_pixmap(
+    pixels,
+    Size {
+      width: source.width(),
+      height: source.height(),
+    },
+    Default::default(),
+    transform,
+    SamplingOptions {
+      logical_to_source,
+      algorithm,
+    },
+    BlendMode::Normal,
+  );
+}
+
 pub(crate) fn bitmap_coverage(
   bitmap: &ResolvedBitmapGlyph,
   transform: Affine,

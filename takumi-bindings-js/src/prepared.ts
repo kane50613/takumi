@@ -1,5 +1,6 @@
 import type { FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
 import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import type { Fallback, FallbacksLoader } from "./fallbacks";
 import {
   downloadStore,
   type FontDetails,
@@ -51,15 +52,21 @@ export type PrepareExtras = {
   fonts?: FontLoader[] | Promise<FontLoader[]>;
   images?: PrepareImagesInput;
   signal?: AbortSignal;
+  loadFallbacks?: FallbacksLoader;
+  /** @deprecated Use `loadFallbacks`. */
   loadFallbackFonts?: FallbackFontsLoader;
 };
 
 /**
- * What a render reads its source with: {@link PrepareExtras} and the fallback `fontFamilies`.
+ * What a render reads its source with: {@link PrepareExtras}, the fallback `fontFamilies`, and the
+ * `graphemeImages` the hook adds to.
  *
  * @internal
  */
-export type SourceExtras = PrepareExtras & { fontFamilies?: string[] };
+export type SourceExtras = PrepareExtras & {
+  fontFamilies?: string[];
+  graphemeImages?: Record<string, string>;
+};
 
 /** {@link SourceExtras} apart from the layout options of `T`. */
 type SplitExtras<T> = { extras: SourceExtras; layout: Omit<T, keyof SourceExtras> };
@@ -78,16 +85,30 @@ export function splitExtras<T extends SourceExtras>({
   images,
   signal,
   fontFamilies,
+  loadFallbacks,
   loadFallbackFonts,
+  graphemeImages,
   ...layout
 }: T): SplitExtras<T> {
   return {
-    extras: { fonts, images, signal, fontFamilies, loadFallbackFonts },
+    extras: {
+      fonts,
+      images,
+      signal,
+      fontFamilies,
+      loadFallbacks,
+      loadFallbackFonts,
+      graphemeImages,
+    },
     layout,
   };
 }
 
-/** Returns fonts for the characters no font of a render draws, which then load as part of its `fonts`. */
+/**
+ * Returns fonts for the characters no font of a render draws, which then load as part of its `fonts`.
+ *
+ * @deprecated Use {@link FallbacksLoader}.
+ */
 export type FallbackFontsLoader = (characters: string[]) => Awaitable<FontLoader[] | undefined>;
 
 /**
@@ -116,6 +137,7 @@ type SourceNeeds = {
   fontFiles?: string[];
   loadedFontFiles?: string[];
   missingCharacters?: string[];
+  fallbacks?: Fallback[];
   unresolvedFamilies?: string[];
 };
 
@@ -142,6 +164,8 @@ export type NeedsRequest = {
   fontFamilies?: string[];
   /** The fonts the render lists, and the `@font-face` files and optional fonts that failed, so their rules move on to their next `src`. */
   fontScope: FontScope;
+  /** The image `src` each cluster draws as: the render's own and the hook's, without the ones that failed to fetch. */
+  graphemeImages?: Record<string, string>;
 };
 
 /**
@@ -158,12 +182,36 @@ export type SourceReader = (request: NeedsRequest) => Awaitable<SourceNeeds>;
  */
 export function needsArgs<TLayout>(
   layout: TLayout,
-  { images, fonts, fontFamilies, fontScope }: NeedsRequest,
+  { images, fonts, fontFamilies, fontScope, graphemeImages }: NeedsRequest,
 ): [
-  TLayout & { images?: ImageSource[]; fontFamilies?: string[]; fontScope: FontScope },
+  TLayout & {
+    images?: ImageSource[];
+    fontFamilies?: string[];
+    fontScope: FontScope;
+    graphemeImages?: Record<string, string>;
+  },
   ListedFont[] | undefined,
 ] {
-  return [{ ...layout, images, fontFamilies, fontScope }, fonts];
+  return [{ ...layout, images, fontFamilies, fontScope, graphemeImages }, fonts];
+}
+
+/**
+ * `graphemeImages` without the clusters whose image was `requested` and did not load, so they fall
+ * back to the fonts.
+ */
+function withoutUnloaded(
+  graphemeImages: Record<string, string> | undefined,
+  requested: string[],
+  loaded: { src: string }[],
+): Record<string, string> | undefined {
+  return (
+    graphemeImages &&
+    Object.fromEntries(
+      Object.entries(graphemeImages).filter(
+        ([, src]) => !requested.includes(src) || loaded.some((image) => image.src === src),
+      ),
+    )
+  );
 }
 
 type PreparedState<TSource, TLayout> = {
@@ -176,6 +224,7 @@ type PreparedState<TSource, TLayout> = {
   loadedFonts: FontLoader[] | undefined;
   fontFamilies: string[] | undefined;
   images: ImageSource[];
+  graphemeImages: Record<string, string> | undefined;
   /** The `@font-face` files the source draws with, which a render loads again once the renderer evicted them. */
   fontFiles: string[];
   /** The `@font-face` files and the optional fonts that failed to load, which `fonts` leaves out. */
@@ -332,7 +381,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   needs: SourceReader,
   fetchMissing: boolean,
 ): Promise<PreparedState<TSource, TLayout>> {
-  const { fonts, fontFamilies, images = [], signal, loadFallbackFonts } = extras;
+  const { fonts, fontFamilies, images = [], signal, loadFallbacks, loadFallbackFonts } = extras;
 
   signal?.throwIfAborted();
 
@@ -346,6 +395,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     fonts: listed,
     fontFamilies,
     fontScope: fontScope(listedKeys, []),
+    graphemeImages: extras.graphemeImages,
   };
   let first: Promise<SourceNeeds> | undefined;
   const read = () => (first ??= Promise.resolve(needs(request)));
@@ -365,6 +415,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       sources: provided,
       store: downloadStore(fetchOptions.fetch),
       fetchCache,
+      graphemeImages: new Set(Object.values(request.graphemeImages ?? {})),
       signal,
     };
 
@@ -384,6 +435,49 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const readWithImages = () =>
     entries.length > 0 ? needs({ ...request, images: entries }) : read();
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
+  /**
+   * Hands the graphemes `coverage` finds no font for to `loadFallbacks` and fetches the images it
+   * returns. Returns the read after the images, or `coverage` when it returns none, with its fonts.
+   */
+  const loadFallbackAssets = async (
+    coverage: SourceNeeds | undefined,
+    read: () => Awaitable<SourceNeeds>,
+  ): Promise<{ coverage: SourceNeeds | undefined; fonts: FontLoader[] }> => {
+    const fallbacks = coverage?.fallbacks ?? [];
+    const assets = fallbacks.length > 0 ? ((await loadFallbacks?.(fallbacks)) ?? []) : [];
+
+    signal?.throwIfAborted();
+
+    const fonts = assets.flatMap((asset) => (asset.type === "font" ? [asset.font] : []));
+    const graphemeImages = Object.fromEntries(
+      assets.flatMap((asset) => (asset.type === "image" ? [[asset.grapheme, asset.src]] : [])),
+    );
+    const sources = new Set(Object.values(graphemeImages));
+
+    if (sources.size === 0) {
+      return { coverage, fonts };
+    }
+
+    request.graphemeImages = { ...request.graphemeImages, ...graphemeImages };
+
+    const mapped = await read();
+    const fresh = mapped.images.filter(
+      (src) => sources.has(src) && !entries.some((entry) => entry.src === src),
+    );
+
+    if (!fetchMissing || fresh.length === 0) {
+      return { coverage: mapped, fonts };
+    }
+
+    const fetched = (await loadImages(fresh)).filter((image) => fresh.includes(image.src));
+
+    entries.push(...fetched.map((image) => ({ cache, ...image })));
+
+    // A grapheme whose image failed to fetch falls back to the fonts, which the read after counts.
+    request.graphemeImages = withoutUnloaded(request.graphemeImages, fresh, fetched);
+
+    return { coverage: await read(), fonts };
+  };
 
   const tried = new Set<string>();
   const cached = new Set<number>();
@@ -429,6 +523,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
           images: entries,
           fontFamilies: resolved,
           fontScope: fontScope(keys, failedFontFiles),
+          graphemeImages: request.graphemeImages,
         }),
       implicitFamilies,
     );
@@ -461,8 +556,8 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       const subset = loads ? resolvedFonts?.filter((_, id) => loads.includes(id)) : resolvedFonts;
       const kept = subset && registry.without(subset, failedFontFiles);
 
-      // Without a fetch, a read checks what no font draws only for `loadFallbackFonts`.
-      if (!fetchMissing && !loadFallbackFonts) {
+      // Without a fetch, a read checks what no font draws only for the hooks.
+      if (!fetchMissing && !loadFallbacks && !loadFallbackFonts) {
         return {
           fonts: kept,
           fontFamilies,
@@ -474,15 +569,19 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
       // A read saw each listed font as loading, which a listed font that failed makes wrong, and
       // saw none of the fonts when none is listed.
-      const coverage =
+      const { coverage, fonts: fallbackFonts } = await loadFallbackAssets(
         listed && kept?.length === subset?.length
           ? reached
           : resolvedFonts
             ? await readLoaded(kept, fontFamilies)
-            : (reached ?? (await readWithImages()));
+            : (reached ?? (await readWithImages())),
+        () => (resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles)),
+      );
       const characters = coverage?.missingCharacters ?? [];
-      const added =
-        characters.length > 0 ? ((await loadFallbackFonts?.([...characters])) ?? []) : [];
+      const added = [
+        ...fallbackFonts,
+        ...(characters.length > 0 ? ((await loadFallbackFonts?.([...characters])) ?? []) : []),
+      ];
 
       signal?.throwIfAborted();
 
@@ -544,6 +643,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     fontFamilies: settled.fontFamilies,
     implicitFamilies: settled.implicitFamilies,
     images: entries,
+    graphemeImages: request.graphemeImages,
     fontFiles: [...tried].filter((url) => !failedFontFiles.includes(url)),
     failedFontFiles,
     fontFetch,
@@ -585,6 +685,7 @@ export function renderPrepared<
         images?: ImageSource[];
         fontFamilies?: string[];
         fontScope: FontScope;
+        graphemeImages?: Record<string, string>;
       },
     signal: AbortSignal | undefined,
   ) => Awaitable<TResult>,
@@ -635,6 +736,7 @@ export function renderPrepared<
             images,
             fontFamilies,
             fontScope: fontScope(listed, [...state.failedFontFiles, ...failed]),
+            graphemeImages: state.graphemeImages,
           },
           signal,
         );

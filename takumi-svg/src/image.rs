@@ -11,7 +11,10 @@ use std::{io, rc::Rc, sync::Arc};
 use takumi_core::{
   context::RenderContext,
   geometry::Size,
-  layout::node::{ImageData, ImageSourceInput, resolve_image},
+  layout::{
+    inline::ImageGlyph,
+    node::{ImageData, ImageSourceInput, resolve_image},
+  },
   painter::{BoxFrame, BoxPainter, PaintDevice},
   resources::image::{ImageSource, SvgOp, SvgPicture, SvgSource, sniff_mime, to_data_url},
   style::{Affine, FillRule, ImageScalingAlgorithm},
@@ -126,6 +129,26 @@ impl Drawing {
     };
 
     vector.or_else(|| Self::raster_of(url, &source, context, image_size, doc))
+  }
+
+  /// What `glyph`'s image draws over `size`, the em box its cluster takes.
+  pub(crate) fn of_glyph(
+    glyph: &ImageGlyph,
+    size: Size<f32>,
+    doc: &mut SvgDocument,
+  ) -> Option<Self> {
+    let (image, host) = (glyph.image(), glyph.host());
+
+    if !image.is_drawable_at(size.width.ceil() as u32, size.height.ceil() as u32) {
+      return None;
+    }
+
+    let vector = match image {
+      ImageSource::Svg(svg) => vector_ops(svg, host, size),
+      _ => None,
+    };
+
+    vector.or_else(|| Self::raster_of(glyph.src(), image, host, size, doc))
   }
 
   /// `source`, resolved from `src` and drawn at `viewport`, as a `data:` URL encoded once per

@@ -18,6 +18,7 @@ use crate::{
       decorations::{
         BoxFont, DecoratedLeaf, DecoratedLeaves, DecorationInset, DecorationPlacement,
       },
+      image_glyph::ImageGlyph,
       inline_item::{InlineItem, LayoutObject},
       inline_layout_algorithm::LineBoxFragment,
       inline_node_data::InlineNodeData,
@@ -450,6 +451,11 @@ impl FragmentItems {
     } else {
       None
     };
+    let image_glyph = child
+      .inline_item
+      .is_some_and(InlineItem::is_image_glyph)
+      .then(|| ImageGlyph::of(&self.text[child.text_offset.clone()], object.context()))
+      .flatten();
     let index_offset = match &child.text_content {
       // An ellipsis or hyphen counts its offsets from its own start, and takes the text's end.
       Some(generated) => {
@@ -569,6 +575,7 @@ impl FragmentItems {
         synthetic_skew: synthesis.skew,
         normalized_coords: font_data.normalized_coords(),
         symbol_marker,
+        image_glyph: image_glyph.clone(),
         font_data: face.typeface.blob(),
         brush: brush.clone(),
       };

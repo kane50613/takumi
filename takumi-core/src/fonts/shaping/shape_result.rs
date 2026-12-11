@@ -175,16 +175,42 @@ impl ShapeResult {
     text: &str,
     width: f32,
   ) -> Self {
+    let offsets = text
+      .char_indices()
+      .map(|(offset, _)| offset as u32)
+      .collect();
+
+    Self::create_for_space_glyphs(font, direction, start_index, text, width, offsets)
+  }
+
+  /// One space glyph `width` wide standing for the whole of `text`, a single typographic character
+  /// that letter spacing follows once.
+  pub(crate) fn create_for_cluster(
+    font: &Font,
+    direction: TextDirection,
+    start_index: u32,
+    text: &str,
+    width: f32,
+  ) -> Self {
+    Self::create_for_space_glyphs(font, direction, start_index, text, width, vec![0])
+  }
+
+  /// Space glyphs `width` wide in all, the first carrying the width, one starting at each of
+  /// `offsets` into `text`.
+  fn create_for_space_glyphs(
+    font: &Font,
+    direction: TextDirection,
+    start_index: u32,
+    text: &str,
+    width: f32,
+    offsets: Vec<u32>,
+  ) -> Self {
     debug_assert!(!text.is_empty());
 
     let font_data = font.primary_font();
     let space_glyph = font_data
       .as_ref()
       .map_or(0, |font_data| font_data.space_glyph);
-    let offsets: Vec<u32> = text
-      .char_indices()
-      .map(|(offset, _)| offset as u32)
-      .collect();
     let hb_direction = match direction {
       TextDirection::Ltr => HbDirection::LeftToRight,
       TextDirection::Rtl => HbDirection::RightToLeft,

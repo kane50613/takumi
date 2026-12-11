@@ -19,4 +19,9 @@ impl FontFallbackPriority {
   pub(crate) fn is_non_text(self) -> bool {
     self != Self::Text
   }
+
+  /// Whether the run is in emoji presentation.
+  pub(crate) fn is_emoji(self) -> bool {
+    matches!(self, Self::Emoji | Self::EmojiBySelector)
+  }
 }

@@ -1,5 +1,5 @@
 import { defaultMaxFetchBytes, fetchFollowed, type FetchOptions, readBodyLimited } from "../fetch";
-import { isEmojiImageUrl } from "../emoji";
+import { isEmojiImageUrl } from "../emoji-set";
 import type { FetchedImage, ImageFetchCache, PrepareImagesOptions } from "../images";
 import { fetchBytes } from "./bytes";
 import { FetchDeadline } from "./deadline";
@@ -94,7 +94,17 @@ export type FetchImagesOptions<T extends { src: string } = FetchedImage> = Omit<
    * store for each `fetch` function, 32 MiB at most, and other images to none.
    */
   store?: MemoryStore | null;
+  /**
+   * The `src` of the images drawn in place of glyphs. One that fails to fetch is left out without
+   * rejecting the render, and its cluster falls back to the fonts.
+   */
+  graphemeImages?: ReadonlySet<string>;
 };
+
+/** Whether a failed fetch of `src` leaves the image out instead of rejecting the render. */
+function isOptional(src: string, graphemeImages: ReadonlySet<string> | undefined): boolean {
+  return isEmojiImageUrl(src) || (graphemeImages?.has(src) ?? false);
+}
 
 /**
  * Fetches each of `urls` not already in `sources`, returning the entries with `sources` first.
@@ -110,16 +120,17 @@ export async function fetchImages<T extends { src: string } = FetchedImage>({
   }
 
   const { provided, tasks } = startFetches(options);
-  // An emoji image never rejects the render. One that fails to fetch is left out.
-  const emoji = fulfilled(tasks.filter(({ src }) => isEmojiImageUrl(src)));
+  const optional = fulfilled(tasks.filter(({ src }) => isOptional(src, options.graphemeImages)));
   const fetched = await Promise.all(
-    tasks.filter(({ src }) => !isEmojiImageUrl(src)).map(({ fetched }) => fetched),
+    tasks
+      .filter(({ src }) => !isOptional(src, options.graphemeImages))
+      .map(({ fetched }) => fetched),
   );
-  const emojiFetched = await emoji;
+  const optionalFetched = await optional;
 
   options.signal?.throwIfAborted();
 
-  return [...provided, ...fetched, ...emojiFetched];
+  return [...provided, ...fetched, ...optionalFetched];
 }
 
 /** The images of the `tasks` that fetch, leaving out the ones that fail. */
@@ -131,7 +142,7 @@ async function fulfilled(tasks: ImageFetch[]): Promise<FetchedImage[]> {
 
 /**
  * Fetches as {@link fetchImages} does with `throwOnError: false`, also returning the URLs it left out
- * other than emoji images.
+ * other than emoji and grapheme images.
  *
  * @internal
  */
@@ -153,7 +164,9 @@ export async function fetchImagesSettled<T extends { src: string } = FetchedImag
   return {
     images: [...provided, ...settled.flatMap((result) => ("image" in result ? result.image : []))],
     failed: settled.flatMap((result) =>
-      "failure" in result && !isEmojiImageUrl(result.failure.src) ? result.failure : [],
+      "failure" in result && !isOptional(result.failure.src, options.graphemeImages)
+        ? result.failure
+        : [],
     ),
   };
 }
