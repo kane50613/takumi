@@ -1,22 +1,15 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
-import { defaultFallbacks } from "@takumi-rs/bindings-js";
+import { defaultFallbacks, resolveDocument } from "@takumi-rs/bindings-js";
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import {
-  isNode,
   type CssInput,
   type FetchOptions,
   type ImageFetchCache,
   type Node,
   type ReactElementLike,
 } from "@takumi-rs/helpers";
-import {
-  fromJsx,
-  isEscapedHtml,
-  resolveEscapedHtml,
-  type EscapedHtml,
-  type FromJsxOptions,
-} from "@takumi-rs/helpers/jsx";
+import type { EscapedHtml, FromJsxOptions } from "@takumi-rs/helpers/jsx";
 import { defaultRenderer, type Renderer } from "./backend/renderer";
 import type { ReactNode } from "react";
 
@@ -118,20 +111,6 @@ type PipelineOptions = Partial<SharedRenderExtras> &
 
 export type RenderInput = ReactNode | ReactElementLike | Node | string | EscapedHtml;
 
-async function transformElement(
-  element: Exclude<RenderInput, string | EscapedHtml>,
-  options?: PipelineOptions,
-) {
-  if (isNode(element)) {
-    return {
-      node: element,
-      css: [],
-    };
-  }
-
-  return fromJsx(element, options?.jsx);
-}
-
 /** Resolves a caller-supplied renderer or the default provider. */
 async function resolveRenderer(options?: PipelineOptions): Promise<Renderer> {
   if (options && "renderer" in options && options.renderer) {
@@ -139,25 +118,6 @@ async function resolveRenderer(options?: PipelineOptions): Promise<Renderer> {
   }
 
   return defaultRenderer.get(options?.module);
-}
-
-/**
- * Turns an input into what a renderer takes. A renderer parses an HTML string itself, Hono's
- * markup included once Hono renders it.
- */
-async function resolveContent(
-  element: RenderInput,
-  options?: PipelineOptions,
-): Promise<{ node: Node | string; css: string[] }> {
-  if (typeof element === "string") {
-    return { node: element, css: [] };
-  }
-
-  if (isEscapedHtml(element)) {
-    return { node: await resolveEscapedHtml(element), css: [] };
-  }
-
-  return transformElement(element, options);
 }
 
 /** The emoji set `emoji` names, defaulting to Twemoji. */
@@ -251,7 +211,7 @@ async function prepareScene<T extends PipelineOptions>(
   options?.signal?.throwIfAborted();
 
   const renderer = await resolveRenderer(options);
-  const { node, css } = await resolveContent(element, options);
+  const { node, css } = await resolveDocument(element, options?.jsx);
   const layout = bindingOptions(options, mergeCss(options, css));
   const prepared = await renderer.prepare(node, {
     ...layout,
@@ -362,7 +322,7 @@ async function prepareAnimation(
   const renderer = await resolveRenderer(options);
   const scenes = await Promise.all(
     options.scenes.map(async (scene) => {
-      const { node, css } = await resolveContent(scene.node, options);
+      const { node, css } = await resolveDocument(scene.node, options?.jsx);
       return { node, durationMs: scene.durationMs, css };
     }),
   );
