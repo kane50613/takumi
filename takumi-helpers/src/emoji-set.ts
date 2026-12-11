@@ -43,6 +43,11 @@ const providers: Record<EmojiType, { base: string; file: (code: string) => strin
   },
 };
 
+/**
+ * The URL of the SVG the emoji set `type` draws `icon` with.
+ *
+ * @internal
+ */
 export function getEmojiUrl(icon: string, type: EmojiType): string {
   const { base, file } = providers[type];
 

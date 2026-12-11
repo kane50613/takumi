@@ -1,6 +1,11 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
-import { defaultFallbacks, type EscapedHtml, resolveDocument } from "@takumi-rs/bindings-js";
+import {
+  defaultFallbacks,
+  type EscapedHtml,
+  resolveDocument,
+  sheetsOf,
+} from "@takumi-rs/bindings-js";
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import {
   type CssInput,
@@ -163,11 +168,6 @@ function warnDeprecated(option: string, replacement: string): void {
   console.warn(`takumi: ${option} is deprecated, use ${replacement} instead.`);
 }
 
-/** Narrows the `css` option, which takes one entry or a list of them. */
-function isCssList(css: CssInput | readonly CssInput[]): css is readonly CssInput[] {
-  return Array.isArray(css);
-}
-
 function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInput[] {
   if (options?.css !== undefined && options?.stylesheets !== undefined) {
     throw new Error("pass either `css` or `stylesheets`, not both");
@@ -177,14 +177,7 @@ function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInp
     warnDeprecated("the `stylesheets` option", "`css`");
   }
 
-  const own =
-    options?.css !== undefined
-      ? isCssList(options.css)
-        ? options.css
-        : [options.css]
-      : (options?.stylesheets ?? []);
-
-  return [...own, ...extra];
+  return sheetsOf(options?.css ?? options?.stylesheets, extra) ?? [];
 }
 
 type RenderedImage = Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>;
@@ -204,9 +197,9 @@ type PreparedRenderer = {
 };
 
 /** Readies a single scene for its render, fetching what the renderer reads after the cascade. */
-async function prepareScene<T extends PipelineOptions>(
+async function prepareScene(
   element: RenderInput,
-  options?: T,
+  options?: PipelineOptions,
 ): Promise<{ renderer: PreparedRenderer; prepared: PreparedSource; output: SceneOutput }> {
   options?.signal?.throwIfAborted();
 
@@ -322,7 +315,7 @@ async function prepareAnimation(
   const renderer = await resolveRenderer(options);
   const scenes = await Promise.all(
     options.scenes.map(async (scene) => {
-      const { node, css } = await resolveDocument(scene.node, options?.jsx);
+      const { node, css } = await resolveDocument(scene.node, options.jsx);
       return { node, durationMs: scene.durationMs, css };
     }),
   );

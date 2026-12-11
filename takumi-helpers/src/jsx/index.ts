@@ -424,8 +424,8 @@ function collectText(element: ReactElementLike): string | undefined {
     return;
   }
 
-  if (typeof children === "object" && children !== null && Symbol.iterator in children) {
-    return collectTextFromIterable(children as Iterable<ReactNode>);
+  if (isIterable(children)) {
+    return collectTextFromIterable(children);
   }
 
   if (isValidElement(children) && isFragmentLike(children)) {
@@ -434,7 +434,7 @@ function collectText(element: ReactElementLike): string | undefined {
 }
 
 /** Joins string and number children; `undefined` when empty or when any child is neither. */
-function collectTextFromIterable(children: Iterable<ReactNode>): string | undefined {
+function collectTextFromIterable(children: Iterable<unknown>): string | undefined {
   let text: string | undefined;
 
   for (const child of children) {
@@ -446,7 +446,7 @@ function collectTextFromIterable(children: Iterable<ReactNode>): string | undefi
   return text;
 }
 
-function collectStyleText(node: ReactNode | ReactElementLike): string | undefined {
+function collectStyleText(node: unknown): string | undefined {
   if (typeof node === "string") return node;
   if (typeof node === "number") return String(node);
   if (
@@ -458,8 +458,8 @@ function collectStyleText(node: ReactNode | ReactElementLike): string | undefine
     return "";
   }
 
-  if (typeof node === "object" && Symbol.iterator in node) {
-    return collectStyleTextFromIterable(node as Iterable<ReactNode>);
+  if (isIterable(node)) {
+    return collectStyleTextFromIterable(node);
   }
 
   if (!isValidElement(node)) return;
@@ -467,7 +467,7 @@ function collectStyleText(node: ReactNode | ReactElementLike): string | undefine
   return collectStyleText(getElementChildren(node));
 }
 
-function collectStyleTextFromIterable(children: Iterable<ReactNode>): string | undefined {
+function collectStyleTextFromIterable(children: Iterable<unknown>): string | undefined {
   const chunks: string[] = [];
 
   for (const child of children) {

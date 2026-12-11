@@ -183,15 +183,7 @@ export type SourceReader = (request: NeedsRequest) => Awaitable<SourceNeeds>;
 export function needsArgs<TLayout>(
   layout: TLayout,
   { images, fonts, fontFamilies, fontScope, graphemeImages }: NeedsRequest,
-): [
-  TLayout & {
-    images?: ImageSource[];
-    fontFamilies?: string[];
-    fontScope: FontScope;
-    graphemeImages?: Record<string, string>;
-  },
-  ListedFont[] | undefined,
-] {
+): [TLayout & Omit<NeedsRequest, "fonts">, ListedFont[] | undefined] {
   return [{ ...layout, images, fontFamilies, fontScope, graphemeImages }, fonts];
 }
 
@@ -473,7 +465,6 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
     entries.push(...fetched.map((image) => ({ cache, ...image })));
 
-    // A grapheme whose image failed to fetch falls back to the fonts, which the read after counts.
     request.graphemeImages = withoutUnloaded(request.graphemeImages, fresh, fetched);
 
     return { coverage: await read(), fonts };
@@ -680,13 +671,7 @@ export function renderPrepared<
   output: TOutput,
   call: (
     source: TSource,
-    options: TLayout &
-      Omit<TOutput, "signal"> & {
-        images?: ImageSource[];
-        fontFamilies?: string[];
-        fontScope: FontScope;
-        graphemeImages?: Record<string, string>;
-      },
+    options: TLayout & Omit<TOutput, "signal"> & Omit<NeedsRequest, "fonts">,
     signal: AbortSignal | undefined,
   ) => Awaitable<TResult>,
 ): Promise<TResult> {
