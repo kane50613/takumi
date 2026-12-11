@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { googleFonts } from "@takumi-rs/helpers";
 import { write } from "bun";
 import { measure, render } from "takumi-pdf";
+import { PageNumber, TotalPages } from "takumi-pdf/primitives";
 import { facturXml, facturXmp, invoice } from "./facturx";
 import { InvoiceDocument } from "./invoice";
 
@@ -24,15 +25,13 @@ const footer = (
     <span>
       {invoice.seller.name} · {invoice.number}
     </span>
-    <span tw="flex">
-      Page <span className="pageNumber" /> of <span className="totalPages" />
+    <span>
+      Page <PageNumber /> of <TotalPages />
     </span>
   </div>
 );
 
 const { height } = await measure(footer, { size: "a4", fonts });
-
-const startTime = Date.now();
 
 const pdf = await render(<InvoiceDocument data={invoice} />, {
   size: "a4",
@@ -60,6 +59,6 @@ const pdf = await render(<InvoiceDocument data={invoice} />, {
   ],
 });
 
-console.log(`Rendered output/invoice.pdf in ${Date.now() - startTime}ms`);
-
 await write("output/invoice.pdf", pdf);
+
+console.log("Wrote output/invoice.pdf");

@@ -15,5 +15,5 @@ The script writes `output/invoice.pdf` and `output/receipt.pdf`. It loads Inter 
 
 ## How the two documents differ
 
-- **Invoice:** `size: "a4"` flows content across A4 pages. The footer repeats on every page, and its `pageNumber` and `totalPages` spans receive the page counters.
+- **Invoice:** `size: "a4"` flows content across A4 pages. The footer repeats on every page, and its `PageNumber` and `TotalPages` primitives show the page counters.
 - **Receipt:** `viewport: { width: 302 }` renders one page 80 mm wide at 96 dpi. Without a `height`, the page grows to fit the content.
