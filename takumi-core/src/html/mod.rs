@@ -487,12 +487,7 @@ impl ParsedHtml {
       }
 
       let sheet = match &*name.local {
-        "style" => style_element(node)
-          .map(|style| StyleElement {
-            owner: parent.and_then(style_owner),
-            ..style
-          })
-          .map(DocumentStyleSheet::Inline),
+        "style" => style_element(node, parent).map(DocumentStyleSheet::Inline),
         "link" => stylesheet_href(node).map(|href| {
           DocumentStyleSheet::Link(StyleSheetLink {
             href: href.to_owned(),
@@ -567,7 +562,7 @@ enum DocumentStyleSheet {
 
 /// A `<style>` element with no type or `text/css`. An empty one still takes part in picking the
 /// preferred style sheet set, as in Blink.
-fn style_element(style: NodeRef<'_>) -> Option<StyleElement> {
+fn style_element(style: NodeRef<'_>, parent: Option<NodeRef<'_>>) -> Option<StyleElement> {
   if !is_css_type(style.attribute("type")) {
     return None;
   }
@@ -583,7 +578,7 @@ fn style_element(style: NodeRef<'_>) -> Option<StyleElement> {
   Some(StyleElement {
     text,
     media: media_attribute(style).map(str::to_owned),
-    owner: None,
+    owner: parent.and_then(style_owner),
   })
 }
 
