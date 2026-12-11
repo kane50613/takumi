@@ -647,7 +647,13 @@ fn build_layers(
         Some(layer) => layer.bounds,
         None => paint_bounds
           .then(|| {
-            compute_node_paint_bounds(current, visit.fragment_index, layout, current_transform)
+            compute_node_paint_bounds(
+              current,
+              visit.fragment_index,
+              layout,
+              current_transform,
+              child_base.paint_offset,
+            )
           })
           .flatten(),
       },
@@ -2092,15 +2098,44 @@ fn in_visit_order(mut visits: Vec<StackingContextBuildVisit>) -> Vec<StackingCon
   visits
 }
 
+/// Blink's `BoxFragmentPainter::VisualRect`: the box's ink overflow at `paint_offset`, enclosed in
+/// whole pixels of the space the box paints in, mapped to the canvas. `transform` maps the box's
+/// origin, so the box paints in `transform` moved back by `paint_offset`.
+/// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/box_fragment_painter.cc>
+fn box_visual_rect(
+  size: Size<f32>,
+  reach: f32,
+  paint_offset: Point<f32>,
+  transform: Affine,
+) -> Option<SceneBounds> {
+  let reach = reach.max(0.0);
+  let left = (paint_offset.x - reach).floor();
+  let top = (paint_offset.y - reach).floor();
+  let right = (paint_offset.x + size.width + reach).ceil();
+  let bottom = (paint_offset.y + size.height + reach).ceil();
+  let (min_x, min_y, max_x, max_y) = transformed_rect_extents(
+    Point { x: left, y: top },
+    Size {
+      width: right - left,
+      height: bottom - top,
+    },
+    transform * Affine::translation(-paint_offset.x, -paint_offset.y),
+  )?;
+
+  Some(SceneBounds::enclosing(min_x, min_y, max_x, max_y))
+}
+
 fn compute_node_paint_bounds(
   node: &RenderNode,
   fragment_index: usize,
   layout: ComputedLayout,
   transform: Affine,
+  paint_offset: Point<f32>,
 ) -> Option<SceneBounds> {
-  let mut bounds = outset_bounds(
-    SceneBounds::of_rect(layout.size, transform),
+  let mut bounds = box_visual_rect(
+    layout.size,
     box_ink_reach(&node.context, layout.size),
+    paint_offset,
     transform,
   );
   if !has_inline_paint_content(node) {

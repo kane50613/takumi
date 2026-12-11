@@ -288,7 +288,7 @@ impl<'c> CanvasDevice<'c> {
         .all(|value| value.fract() == 0.0)
     {
       let placement = SceneBounds::of_rect(*size, device)
-        .and_then(|bounds| self.canvas.viewport().clamp_bounds(bounds, 0))
+        .and_then(|bounds| self.canvas.viewport().clamp_bounds(bounds))
         .unwrap_or_default();
 
       return CoverageMask {
@@ -473,7 +473,7 @@ impl<'c> CanvasDevice<'c> {
 
     bounds
       .and_then(|bounds| SceneBounds::of_rect(bounds.size, self.transform * bounds.transform))
-      .and_then(|bounds| viewport.clamp_bounds(bounds, 1))
+      .and_then(|bounds| viewport.clamp_bounds(bounds))
       .unwrap_or_else(|| viewport.placement())
   }
 
@@ -1211,7 +1211,7 @@ pub(crate) fn draw_border_box_layers(
       return draw_frame_layers(layers, background, frame_transform, context, canvas);
     }
     let Some(placement) = SceneBounds::of_rect(background.size, frame_transform)
-      .and_then(|bounds| canvas.viewport().clamp_bounds(bounds, 1))
+      .and_then(|bounds| canvas.viewport().clamp_bounds(bounds))
     else {
       return Ok(());
     };

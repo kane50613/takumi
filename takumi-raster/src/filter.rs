@@ -378,14 +378,13 @@ fn filtered_backdrop(
 
 impl CanvasViewport {
   /// A render surface drawn in an element's own space, as cc draws one: the part of the source
-  /// `content` within `visible` grown by `reach` on every side and `margin` past `content`, all
+  /// `content` within `visible` grown by `reach` on every side, all
   /// in the element's space, clamped to the max texture size. None only where nothing of
   /// `content` is visible.
   pub(crate) fn render_surface(
     visible: SceneBounds,
     reach: i32,
     content: SceneBounds,
-    margin: i32,
   ) -> Option<Self> {
     let clip = CanvasViewport::covering(SceneBounds {
       left: visible.left.saturating_sub(reach),
@@ -394,7 +393,7 @@ impl CanvasViewport {
       bottom: visible.bottom.saturating_add(reach),
     })?;
     Some(Self::from(clamp_to_max_texture_size(
-      clip.clamp_bounds(content, margin)?,
+      clip.clamp_bounds(content)?,
     )))
   }
 }
@@ -413,7 +412,7 @@ fn read_through(
   let viewport = canvas.viewport();
   let size = layer.size;
   let to_pixels = Affine::translation(-layer.origin.x as f32, -layer.origin.y as f32) * to_upright;
-  let source = viewport.clamp_bounds(crop, 0)?;
+  let source = viewport.clamp_bounds(crop)?;
   let raw = canvas.read_region(viewport.to_local(source));
   let source_pixmap = Pixmap::from_vec(raw, Size::new(source.width, source.height))?;
   let shader = ImageShader::new(
@@ -509,7 +508,7 @@ impl Backdrop {
       .viewport()
       .bounds()
       .mapped(to_element)
-      .and_then(|visible| CanvasViewport::render_surface(visible, reach, border_box, 0))
+      .and_then(|visible| CanvasViewport::render_surface(visible, reach, border_box))
     else {
       return Ok(None);
     };
@@ -601,7 +600,7 @@ impl FilterImage {
   /// The image over the part of `bounds` it can keep, its own pixels where they overlap and
   /// transparent elsewhere, or none where `bounds` covers nothing.
   pub(crate) fn reframed(&self, bounds: SceneBounds) -> Option<Self> {
-    let target = CanvasViewport::covering(bounds)?.clamp_bounds(bounds, 0)?;
+    let target = CanvasViewport::covering(bounds)?.clamp_bounds(bounds)?;
     let target = clamp_to_max_texture_size(target);
     let mut pixmap = Pixmap::new(Size::new(target.width, target.height))?;
     let source = CanvasViewport::from(Placement {
@@ -611,7 +610,7 @@ impl FilterImage {
       height: self.pixmap.height(),
     });
 
-    if let Some(overlap) = CanvasViewport::from(target).clamp_bounds(source.bounds(), 0) {
+    if let Some(overlap) = CanvasViewport::from(target).clamp_bounds(source.bounds()) {
       let (from, to) = (
         source.to_local(overlap),
         CanvasViewport::from(target).to_local(overlap),
@@ -693,7 +692,7 @@ pub(crate) fn filter_image(
         let reach = filter.map_bounds(wanted, sizing, scale, MapDirection::Reverse);
         let written = filter.map_bounds(image.bounds(), sizing, scale, MapDirection::Forward);
         let Some(next) = CanvasViewport::covering(reach)
-          .and_then(|reach| reach.clamp_bounds(written, 0))
+          .and_then(|reach| reach.clamp_bounds(written))
           .and_then(|bounds| image.reframed(CanvasViewport::from(bounds).bounds()))
         else {
           return Ok(None);
@@ -727,7 +726,7 @@ pub(crate) fn filter_image(
           .bounds(image.origin)
           .map_or(image.bounds(), |shadow| shadow.union(image.bounds()));
         let Some(next) = CanvasViewport::covering(wanted)
-          .and_then(|wanted| wanted.clamp_bounds(written, 0))
+          .and_then(|wanted| wanted.clamp_bounds(written))
           .and_then(|bounds| image.reframed(CanvasViewport::from(bounds).bounds()))
         else {
           return Ok(None);
@@ -761,7 +760,7 @@ pub(crate) fn filter_image(
           svg.region.bottom + top,
         );
         let Some(next) = CanvasViewport::covering(wanted)
-          .and_then(|wanted| wanted.clamp_bounds(region, 0))
+          .and_then(|wanted| wanted.clamp_bounds(region))
           .and_then(|bounds| image.reframed(CanvasViewport::from(bounds).bounds()))
         else {
           return Ok(None);
