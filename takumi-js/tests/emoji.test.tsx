@@ -1,4 +1,4 @@
-import { expect, mock, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { render } from "../src";
 
 const twemoji = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f600.svg";
@@ -50,12 +50,32 @@ test("leaves an emoji whose image fails to fetch to the fonts", async () => {
   expect(center(image)).not.toEqual([255, 0, 0, 255]);
 });
 
-test.each([false, "from-font"] as const)("fetches no emoji image with emoji: %p", async (emoji) => {
+test("fetches no emoji image with emoji: false", async () => {
   const fetch = stubFetch();
 
-  await render(<div style={{ fontSize: 20 }}>😀</div>, { ...raw, emoji, images: { fetch } });
+  await render(<div style={{ fontSize: 20 }}>😀</div>, { ...raw, emoji: false, images: { fetch } });
 
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test('treats the deprecated emoji: "from-font" as false, warning once', async () => {
+  const fetch = stubFetch();
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const options = { ...raw, emoji: "from-font", images: { fetch } } as const;
+
+  await render(<div style={{ fontSize: 20 }}>😀</div>, options);
+  await render(<div style={{ fontSize: 20 }}>😀</div>, options);
+
+  const deprecations = warn.mock.calls.filter(([message]) =>
+    String(message).includes("deprecated"),
+  );
+
+  warn.mockRestore();
+
+  expect(fetch).not.toHaveBeenCalled();
+  expect(deprecations).toEqual([
+    ['takumi: `emoji: "from-font"` is deprecated, use `emoji: false` instead.'],
+  ]);
 });
 
 test("draws a ZWJ sequence as one image, keeping it text", async () => {

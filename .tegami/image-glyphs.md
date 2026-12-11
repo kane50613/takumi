@@ -18,7 +18,7 @@ packages:
 Other changes to emoji:
 
 - An emoji that a loaded font draws now comes from that font. Only an emoji no font draws fetches an image.
-- `emoji: false` fetches no emoji image. `"from-font"` still works as a deprecated name for it.
+- `emoji: false` fetches no emoji image. `"from-font"` still works as a deprecated name for it, and prints a deprecation warning once.
 - An emoji whose image fails to fetch now falls back to the fonts instead of leaving an empty space.
 - An HTML string goes to the renderer as written, whatever `emoji` says.
 - `graphemeImages`, satori's option, draws a cluster as an image of your own:

@@ -145,7 +145,13 @@ async function resolveContent(
 
 /** The emoji set `emoji` names, defaulting to Twemoji. */
 function emojiSet(emoji: SharedRenderExtras["emoji"] = "twemoji"): EmojiType | false {
-  return emoji === "from-font" ? false : emoji;
+  if (emoji === "from-font") {
+    warnDeprecated('`emoji: "from-font"`', "`emoji: false`");
+
+    return false;
+  }
+
+  return emoji;
 }
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
@@ -168,12 +174,16 @@ function bindingOptions(
   return { ...rest, css };
 }
 
-let warnedStylesheets = false;
+const warnedDeprecations = new Set<string>();
 
-function warnStylesheetsDeprecated(): void {
-  if (warnedStylesheets) return;
-  warnedStylesheets = true;
-  console.warn("takumi: the `stylesheets` option is deprecated, use `css` instead.");
+/** Warns once per process that `option` is deprecated in favor of `replacement`. */
+function warnDeprecated(option: string, replacement: string): void {
+  if (warnedDeprecations.has(option)) {
+    return;
+  }
+
+  warnedDeprecations.add(option);
+  console.warn(`takumi: ${option} is deprecated, use ${replacement} instead.`);
 }
 
 /** Narrows the `css` option, which takes one entry or a list of them. */
@@ -187,7 +197,7 @@ function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInp
   }
 
   if (options?.stylesheets !== undefined) {
-    warnStylesheetsDeprecated();
+    warnDeprecated("the `stylesheets` option", "`css`");
   }
 
   const own =
