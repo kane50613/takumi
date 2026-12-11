@@ -66,7 +66,7 @@ impl FontFaceCache {
   }
 
   /// The buckets of `family`, from the best match for `request` to the worst.
-  pub(crate) fn get_ranked(
+  fn get_ranked(
     &self,
     request: FontSelectionRequest,
     family: &str,

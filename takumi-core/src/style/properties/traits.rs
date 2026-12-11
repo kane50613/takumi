@@ -70,7 +70,7 @@ impl Error for ParseError {}
 
 impl ParseError {
   /// Stringifies an internal `cssparser` error into an owned [`ParseError`].
-  pub(crate) fn from_css_error(error: &CssParseError<ValueError<'_>>) -> Self {
+  fn from_css_error(error: &CssParseError<ValueError<'_>>) -> Self {
     let message = match &error.kind {
       ParseErrorKind::Custom(message) => message.to_string(),
       basic => basic.to_string(),
@@ -82,7 +82,7 @@ impl ParseError {
 
 /// Runs the internal `FromCss` parser over `source`, mapping the borrowed
 /// `cssparser` error into the owned public [`ParseError`].
-pub(crate) fn parse_css_str<T>(source: &str) -> Result<T, ParseError>
+fn parse_css_str<T>(source: &str) -> Result<T, ParseError>
 where
   T: for<'i> FromCss<'i>,
 {

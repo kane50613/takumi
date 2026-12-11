@@ -314,7 +314,7 @@ impl Flex {
   }
 
   /// Create a new Flex from a number.
-  pub(crate) const fn from_number(number: f32) -> Self {
+  const fn from_number(number: f32) -> Self {
     Self {
       grow: number,
       shrink: 1.0,

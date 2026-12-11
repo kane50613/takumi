@@ -60,7 +60,7 @@ impl FilterReference {
 
   /// The first `<filter>` element in `markup`, a filter or an `<svg>` document holding one, as
   /// [`filter_markup`] writes it.
-  pub(crate) fn from_markup(markup: &str) -> Result<Self, FilterReferenceError> {
+  fn from_markup(markup: &str) -> Result<Self, FilterReferenceError> {
     // Inside `<svg>`, the parser keeps a lone `<filter>` and its primitives in the SVG namespace.
     let dom = parse(&format!("<svg>{markup}</svg>"), false);
     let filter = first_filter(dom.document()).ok_or(FilterReferenceError::MissingFilterElement)?;

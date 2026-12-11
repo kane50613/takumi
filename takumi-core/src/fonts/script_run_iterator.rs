@@ -11,14 +11,14 @@ use icu_properties::{
 use crate::text::character::{LEFT_CORNER_BRACKET, script};
 
 /// Blink's `kMaxUnicodeScriptExtensions`.
-pub(crate) const MAX_UNICODE_SCRIPT_EXTENSIONS: usize = 23;
+const MAX_UNICODE_SCRIPT_EXTENSIONS: usize = 23;
 /// Blink's `kMaxScriptCount`.
-pub(crate) const MAX_SCRIPT_COUNT: usize = MAX_UNICODE_SCRIPT_EXTENSIONS + 1;
+const MAX_SCRIPT_COUNT: usize = MAX_UNICODE_SCRIPT_EXTENSIONS + 1;
 /// Blink's `kMaxBrackets`.
 const MAX_BRACKETS: usize = 32;
 
 /// Blink's `UScriptCodeList`.
-pub(crate) type ScriptCodeList = Vec<Script>;
+type ScriptCodeList = Vec<Script>;
 
 /// Blink's `ScriptData::PairedBracketType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,7 +200,7 @@ impl<'a> ScriptRunIterator<'a> {
 }
 
 impl<'a, D: ScriptData> ScriptRunIterator<'a, D> {
-  pub(crate) fn with_script_data(text: &'a str, script_data: D) -> Self {
+  fn with_script_data(text: &'a str, script_data: D) -> Self {
     let mut iterator = Self {
       text,
       brackets: VecDeque::new(),

@@ -31,7 +31,7 @@ impl FontData {
   }
 
   /// Blink's `FontDataForCharacter`, none when the face is pending.
-  pub(crate) fn font_data_for_character(&self, character: char) -> Option<Rc<SimpleFontData>> {
+  fn font_data_for_character(&self, character: char) -> Option<Rc<SimpleFontData>> {
     match self {
       Self::Simple(font_data) => Some(Rc::clone(font_data)),
       Self::Segmented(faces) => faces

@@ -204,7 +204,7 @@ pub(crate) fn write_gradient_css<W: fmt::Write>(
 }
 
 /// Interpolates two premultiplied colors directly in premultiplied RGBA space.
-pub(crate) fn interpolate_rgba_premultiplied(c1: [u8; 4], c2: [u8; 4], t: f32) -> [u8; 4] {
+fn interpolate_rgba_premultiplied(c1: [u8; 4], c2: [u8; 4], t: f32) -> [u8; 4] {
   if t <= f32::EPSILON {
     return c1;
   }

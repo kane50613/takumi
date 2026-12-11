@@ -130,7 +130,7 @@ impl FontFamily {
     &self.tokens
   }
 
-  pub(crate) fn from_generic(generic: GenericFamilyType) -> Self {
+  fn from_generic(generic: GenericFamilyType) -> Self {
     Self::new([FontFamilyToken::Generic(generic)])
   }
 }

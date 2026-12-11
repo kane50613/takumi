@@ -145,7 +145,7 @@ impl PageContext {
 
 /// A page pseudo-class, the one Blink's `ParsePageSelector` takes after a page name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PagePseudoClass {
+enum PagePseudoClass {
   /// `:first`.
   First,
   /// `:left`.
@@ -217,7 +217,7 @@ impl PageSelector {
 
 /// A page size keyword, portrait as css-page-3 writes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PageSizeName {
+enum PageSizeName {
   /// ISO A3.
   A3,
   /// ISO A4.
@@ -262,7 +262,7 @@ impl PageSizeName {
 
 /// The orientation keyword in a `size` value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PageOrientation {
+enum PageOrientation {
   /// The shorter side is the width.
   Portrait,
   /// The longer side is the width.
@@ -271,7 +271,7 @@ pub(crate) enum PageOrientation {
 
 /// The sheet part of a `size` value.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum PageSheet {
+enum PageSheet {
   /// A keyword such as `A4`.
   Named(PageSizeName),
   /// Explicit lengths; one length names a square.

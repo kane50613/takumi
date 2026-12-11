@@ -23,7 +23,7 @@ pub(crate) struct HarfBuzzRunGlyphData {
 
 impl HarfBuzzRunGlyphData {
   /// Blink's `kCharacterIndexBits`.
-  pub(crate) const CHARACTER_INDEX_BITS: u32 = 15;
+  const CHARACTER_INDEX_BITS: u32 = 15;
   /// Blink's `kMaxCharacters`.
   pub(crate) const MAX_CHARACTERS: u32 = 1 << Self::CHARACTER_INDEX_BITS;
   /// Blink's `kMaxCharacterIndex`.

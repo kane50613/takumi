@@ -130,7 +130,7 @@ impl MakeComputed for EllipseShape {
 }
 
 /// Represents a single coordinate pair in a polygon.
-pub(crate) type PolygonCoordinate = SpacePair<Length>;
+type PolygonCoordinate = SpacePair<Length>;
 
 /// Represents a polygon() shape.
 #[derive(Debug, Clone, PartialEq)]
