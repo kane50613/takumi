@@ -16,6 +16,7 @@ export const Route = createFileRoute("/invoice.pdf")({
           />,
           {
             size: "a4",
+            fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"],
           },
         );
 

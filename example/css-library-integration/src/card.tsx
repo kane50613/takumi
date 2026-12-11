@@ -41,7 +41,7 @@ export function TailwindCard({ libraryName, title, description }: CssLibraryCard
             <div className="flex flex-col ml-8 justify-center">
               <h3 className="m-0 text-2xl font-black text-[#f4f4f5]">Class scanning</h3>
               <p className="m-0 mt-2 text-lg text-[#71717a] font-medium leading-normal">
-                Collects every className from the JSX files in src/.
+                Collects quoted className values from the files at the top of src/.
               </p>
             </div>
           </div>

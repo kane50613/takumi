@@ -22,4 +22,4 @@ Open these routes:
 - [`app/route.tsx`](./app/route.tsx) sets `runtime = "nodejs"`, so `takumi-js` uses the native binding. [`app/edge/route.tsx`](./app/edge/route.tsx) sets `runtime = "edge"`, so it uses the WebAssembly binding.
 - [`app/invoice.pdf/route.tsx`](./app/invoice.pdf/route.tsx) imports `render` from `takumi-pdf/next`, which loads its WebAssembly binary on the Node.js and Edge runtimes.
 - [`next.config.ts`](./next.config.ts) lists `@takumi-rs/core` in `serverExternalPackages`. Next.js then loads the native addon from `node_modules` instead of bundling it.
-- Every route uses Geist, the font built into Takumi, so rendering needs no network access.
+- Every route loads the full Geist from `takumi.kane.tw`, so names outside basic Latin still render, and rendering needs network access.

@@ -12,6 +12,7 @@ export async function GET() {
     />,
     {
       size: "a4",
+      fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"],
     },
   );
 

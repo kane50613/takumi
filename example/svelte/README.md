@@ -20,5 +20,5 @@ Open these routes:
 
 - The image route is [`src/routes/+server.ts`](./src/routes/+server.ts). It passes the component's HTML and the compiled Tailwind CSS from `app.css` to `ImageResponse`.
 - The invoice route is [`src/routes/invoice.pdf/+server.ts`](./src/routes/invoice.pdf/+server.ts). The component's own `<style>` block travels in its HTML, since it sets `css="injected"`.
-- Both routes use Geist, the font built into Takumi. The image route downloads the 🔥 emoji from Twemoji on jsDelivr, so it needs network access.
+- Both routes load the full Geist from `takumi.kane.tw`, and the image route downloads the 🔥 emoji from Twemoji on jsDelivr, so rendering needs network access.
 - [`vite.config.ts`](./vite.config.ts) marks `@takumi-rs/core` as an SSR external, so Vite loads the native addon from `node_modules`.
