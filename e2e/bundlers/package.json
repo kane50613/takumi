@@ -9,7 +9,7 @@
   "dependencies": {
     "@cloudflare/vite-plugin": "1.65.0",
     "@sveltejs/adapter-cloudflare": "9.0.1",
-    "@sveltejs/kit": "3.4.1",
+    "@sveltejs/kit": "3.5.0",
     "@sveltejs/vite-plugin-svelte": "7.3.2",
     "@types/node": "^26.4.1",
     "@types/react": "19.2.18",
@@ -21,7 +21,7 @@
     "react-dom": "^19.2.8",
     "svelte": "5.59.2",
     "takumi-js": "file:.packs/takumi-js.tgz",
-    "typescript": "^6.0.3",
+    "typescript": "7.0.2",
     "vite": "8.3.5",
     "wrangler": "4.153.0"
   },
