@@ -45,10 +45,10 @@ The [Rust](./rust) example needs no package build.
 
 | Example                                    | What it shows                                               |
 | ------------------------------------------ | ----------------------------------------------------------- |
-| [Next.js](./nextjs)                        | An App Router route that renders a card from a query.       |
+| [Next.js](./nextjs)                        | App Router routes that render a card and a PDF invoice.     |
 | [Cloudflare Workers](./cloudflare-workers) | A Worker that renders with WebAssembly.                     |
-| [TanStack Start](./tanstack-start)         | A server route running on the Cloudflare Vite plugin.       |
-| [SvelteKit](./svelte)                      | A Svelte component and its CSS rendered as an image.        |
+| [TanStack Start](./tanstack-start)         | Card and PDF routes running on the Cloudflare Vite plugin.  |
+| [SvelteKit](./svelte)                      | Svelte components rendered as an image and a PDF.           |
 | [Waku](./waku-ssr)                         | A dynamic image route using `ImageResponse`.                |
 | [Rust](./rust)                             | Font registration, a node tree, and WebP output in Rust.    |
 | [CSS libraries](./css-library-integration) | Compiled Tailwind CSS and UnoCSS stylesheets.               |
