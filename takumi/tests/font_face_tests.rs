@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, fs};
+use std::fs;
 
 use takumi::{needs, prelude::*};
 
@@ -8,7 +8,7 @@ const MANROPE: &str = "assets/fonts/manrope/manrope-latin-wght-normal.woff2";
 const CODE: &str = "assets/fonts/google-sans-code/GoogleSansCode-VariableFont_wght.woff2";
 
 /// The `@font-face` files a render of `text` in `family` reaches under `css`, with `fonts`.
-fn reached(fonts: &Fonts, css: &str, family: &str, text: &str) -> BTreeSet<String> {
+fn reached(fonts: &Fonts, css: &str, family: &str, text: &str) -> Vec<String> {
   read(fonts, css, family, text).font_files
 }
 
@@ -28,7 +28,7 @@ fn read(fonts: &Fonts, css: &str, family: &str, text: &str) -> RenderNeeds {
   )
 }
 
-fn urls<const N: usize>(urls: [&str; N]) -> BTreeSet<String> {
+fn urls<const N: usize>(urls: [&str; N]) -> Vec<String> {
   urls.into_iter().map(str::to_owned).collect()
 }
 
@@ -41,7 +41,7 @@ fn needs_reports_the_files_the_text_reaches() {
   );
 
   assert_eq!(reached(&CONTEXT, &css, "Face", "abc"), urls([MANROPE]));
-  assert_eq!(reached(&CONTEXT, &css, "Face", "a1"), urls([MANROPE, CODE]));
+  assert_eq!(reached(&CONTEXT, &css, "Face", "a1"), urls([CODE, MANROPE]));
   assert_eq!(reached(&CONTEXT, &css, "Geist", "abc"), urls([]));
 }
 
@@ -66,7 +66,7 @@ fn needs_reports_the_loaded_files_the_text_draws_with() {
 
   assert_eq!(loaded("abc").font_files, urls([]));
   assert_eq!(loaded("abc").loaded_font_files, urls([MANROPE]));
-  assert_eq!(loaded("a1").loaded_font_files, urls([MANROPE, CODE]));
+  assert_eq!(loaded("a1").loaded_font_files, urls([CODE, MANROPE]));
   assert_eq!(
     read(&fonts, &css, "Geist", "abc").loaded_font_files,
     urls([])
@@ -111,7 +111,7 @@ fn needs_reports_the_loaded_file_that_sizes_a_box() {
   // Digits draws every glyph, and Latin, the primary font, sets the metrics.
   assert_eq!(
     read(&fonts, &css, "Digits, Latin", "123").loaded_font_files,
-    urls([MANROPE, CODE])
+    urls([CODE, MANROPE])
   );
   assert_eq!(empty_needs.loaded_font_files, urls([MANROPE]));
 }
@@ -130,7 +130,7 @@ fn needs_reports_every_loaded_file_a_variation_sequence_can_reach() {
   );
   assert_eq!(
     read(&fonts, &css, "Digits, Latin", "1\u{FE00}").loaded_font_files,
-    urls([MANROPE, CODE])
+    urls([CODE, MANROPE])
   );
 }
 
