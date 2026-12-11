@@ -15,7 +15,6 @@ export async function GET() {
 
   const pdf = await render(`${head}${body}`, {
     size: "a4",
-    fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"],
   });
 
   return new Response(pdf, {

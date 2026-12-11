@@ -15,6 +15,5 @@ export async function GET({ url }: RequestEvent) {
     width: 1200,
     height: 630,
     css: style,
-    fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"],
   });
 }
