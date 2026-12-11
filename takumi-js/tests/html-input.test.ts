@@ -51,3 +51,13 @@ test.each(["twemoji", false] as const)(
     expect(call.mock.calls[0]?.[0].scenes[0]?.node).toBe(html);
   },
 );
+
+test("hands Hono's markup to the renderer as the HTML Hono renders", async () => {
+  const renderer = new Renderer();
+  const call = spyOn(renderer, "prepare");
+  const html = "<p>HELLO<!-- --> WORLD</p>";
+
+  await render(Object.assign(new String(html), { isEscaped: true }), { ...raw, renderer });
+
+  expect(call.mock.calls[0]?.[0]).toBe(html);
+});

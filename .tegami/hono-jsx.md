@@ -11,6 +11,7 @@ packages:
 
 - Context reaches its consumers, and `Suspense` and `ErrorBoundary` behave as they do in Hono.
 - A JSX element whose tag is `image`, `text`, or `container`, such as an SVG `<image>`, is no longer taken for a node tree.
+- The markup Hono renders is parsed as HTML in Rust, as an HTML string is, so implied end tags and comments between text parse as a browser parses them.
 
 ```tsx
 /** @jsxImportSource hono/jsx */
