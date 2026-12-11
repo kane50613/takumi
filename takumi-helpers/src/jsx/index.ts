@@ -4,6 +4,7 @@ import { rootResult, type ConvertedNodes } from "../root";
 import type { Node, NodeMetadata, RgbaImage, ReactElementLike } from "../types";
 import { NodeMetadataReader, type HtmlProps } from "./metadata";
 export type { HtmlProps } from "./metadata";
+export { isEscapedHtml, resolveEscapedHtml, type EscapedHtml } from "./escaped-html";
 import { callWithDispatcher, getProperty, readContext, type RenderEnv } from "./dispatcher";
 import type { defaultStylePresets } from "./style-presets";
 import { serializeSvg } from "./svg";

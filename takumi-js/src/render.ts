@@ -10,7 +10,13 @@ import {
   type Node,
   type ReactElementLike,
 } from "@takumi-rs/helpers";
-import { fromJsx, type FromJsxOptions } from "@takumi-rs/helpers/jsx";
+import {
+  fromJsx,
+  isEscapedHtml,
+  resolveEscapedHtml,
+  type EscapedHtml,
+  type FromJsxOptions,
+} from "@takumi-rs/helpers/jsx";
 import { defaultRenderer, type Renderer } from "./backend/renderer";
 import type { ReactNode } from "react";
 
@@ -110,9 +116,12 @@ type PipelineOptions = Partial<SharedRenderExtras> &
     stylesheets?: string[];
   };
 
-export type RenderInput = ReactNode | ReactElementLike | Node | string;
+export type RenderInput = ReactNode | ReactElementLike | Node | string | EscapedHtml;
 
-async function transformElement(element: Exclude<RenderInput, string>, options?: PipelineOptions) {
+async function transformElement(
+  element: Exclude<RenderInput, string | EscapedHtml>,
+  options?: PipelineOptions,
+) {
   if (isNode(element)) {
     return {
       node: element,
@@ -132,13 +141,20 @@ async function resolveRenderer(options?: PipelineOptions): Promise<Renderer> {
   return defaultRenderer.get(options?.module);
 }
 
-/** Turns an input into what a renderer takes. A renderer parses an HTML string itself. */
+/**
+ * Turns an input into what a renderer takes. A renderer parses an HTML string itself, Hono's
+ * markup included once Hono renders it.
+ */
 async function resolveContent(
   element: RenderInput,
   options?: PipelineOptions,
 ): Promise<{ node: Node | string; css: string[] }> {
   if (typeof element === "string") {
     return { node: element, css: [] };
+  }
+
+  if (isEscapedHtml(element)) {
+    return { node: await resolveEscapedHtml(element), css: [] };
   }
 
   return transformElement(element, options);
