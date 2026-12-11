@@ -1946,6 +1946,7 @@ dependencies = [
  "icu_normalizer",
  "image-webp",
  "indexmap",
+ "itoa",
  "kurbo",
  "pdf-writer",
  "png",

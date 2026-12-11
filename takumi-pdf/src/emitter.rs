@@ -12,7 +12,7 @@ use takumi_core::resources::image::SvgPicture;
 use takumi_core::resources::image::{ImageSource, SvgSource};
 #[cfg(feature = "images")]
 use takumi_core::{
-  blur::blur_alpha,
+  blur::{blur_alpha, image_filter_sigma},
   context::RenderContext,
   layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
   resources::glyph::ResolvedBitmapGlyph,
@@ -115,8 +115,6 @@ struct RenderIssues {
 /// What every page of one document shares while it is emitted.
 pub(crate) struct DocumentState<'a> {
   fonts: RefCell<FontMap>,
-  /// One-entry MRU cache for static (no variation coordinates) runs, avoiding repeated hash probes.
-  last_static_font: RefCell<Option<(u64, u32, Font)>>,
   /// Present when the document is tagged.
   pub(crate) tags: Option<RefCell<TagCollector>>,
   /// What the pages could not draw.
@@ -149,7 +147,6 @@ impl<'a> DocumentState<'a> {
   pub(crate) fn new(tagged: bool, lang: Option<&'a str>, uncovered: Uncovered) -> Self {
     Self {
       fonts: RefCell::new(FontMap::default()),
-      last_static_font: RefCell::new(None),
       tags: tagged.then(RefCell::default),
       issues: RefCell::new(RenderIssues {
         uncovered,
@@ -1515,20 +1512,9 @@ impl Emitter<'_> {
   /// A writer font for a run's backing blob, instanced at the run's variation
   /// coordinates, sharing the blob's bytes.
   fn cached_font(&self, shaped: &ShapedRun) -> Option<Font> {
-    let font_id = shaped.font_id();
-    let font_index = shaped.font_index;
-
-    if shaped.variations.is_empty()
-      && let Some((last_id, last_index, ref font)) = *self.document.last_static_font.borrow()
-      && last_id == font_id
-      && last_index == font_index
-    {
-      return Some(font.clone());
-    }
-
     let key = (
-      font_id,
-      font_index,
+      shaped.font_id(),
+      shaped.font_index,
       shaped
         .variations
         .iter()
@@ -1537,9 +1523,6 @@ impl Emitter<'_> {
     );
 
     if let Some(font) = self.document.fonts.borrow().get(&key) {
-      if shaped.variations.is_empty() {
-        *self.document.last_static_font.borrow_mut() = Some((font_id, font_index, font.clone()));
-      }
       return Some(font.clone());
     }
     let variations: Vec<(Tag, f32)> = shaped
@@ -1549,13 +1532,10 @@ impl Emitter<'_> {
       .collect();
     let font = Font::new_variable(
       Data::from(shaped.font_blob().shared_data()),
-      font_index,
+      shaped.font_index,
       &variations,
     )?;
 
-    if shaped.variations.is_empty() {
-      *self.document.last_static_font.borrow_mut() = Some((font_id, font_index, font.clone()));
-    }
     self.document.fonts.borrow_mut().insert(key, font.clone());
     Some(font)
   }
@@ -2713,7 +2693,12 @@ fn draw_blurred_silhouettes(
       let dst_start = (row + pad) * padded_width + pad;
       alpha[dst_start..dst_start + width].copy_from_slice(line);
     }
-    blur_alpha(&mut alpha, padded_width, padded_height, sigma);
+    blur_alpha(
+      &mut alpha,
+      padded_width,
+      padded_height,
+      image_filter_sigma(sigma),
+    );
 
     draw_alpha(
       &alpha,

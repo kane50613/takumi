@@ -245,29 +245,14 @@ pub(crate) struct ResourceName {
 }
 
 impl ResourceName {
-  pub(crate) fn from_prefix_and_number(prefix: &str, mut num: ResourceNumber) -> Self {
+  pub(crate) fn from_prefix_and_number(prefix: &str, num: ResourceNumber) -> Self {
+    let mut number = itoa::Buffer::new();
+    let digits = number.format(num).as_bytes();
     let mut buf = [0u8; 16];
-    let prefix_bytes = prefix.as_bytes();
-    let mut len = prefix_bytes.len();
-    buf[..len].copy_from_slice(prefix_bytes);
+    let len = prefix.len() + digits.len();
 
-    if num == 0 {
-      buf[len] = b'0';
-      len += 1;
-    } else {
-      let mut digits = [0u8; 10];
-      let mut count = 0;
-      while num > 0 {
-        digits[count] = b'0' + (num % 10) as u8;
-        num /= 10;
-        count += 1;
-      }
-      while count > 0 {
-        count -= 1;
-        buf[len] = digits[count];
-        len += 1;
-      }
-    }
+    buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+    buf[prefix.len()..len].copy_from_slice(digits);
 
     Self {
       buf,

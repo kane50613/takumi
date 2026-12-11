@@ -1021,7 +1021,7 @@ impl ContentBuilder {
       self.content.transform(transform.to_cols_array());
     }
 
-    let state = self.graphics_states.cur().ext_g_state().clone();
+    let state = *self.graphics_states.cur().ext_g_state();
 
     if !state.empty() {
       let ext = self

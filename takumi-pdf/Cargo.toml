@@ -21,6 +21,7 @@ bumpalo.workspace = true
 flate2.workspace = true
 float-cmp.workspace = true
 indexmap.workspace = true
+itoa.workspace = true
 pdf-writer.workspace = true
 rustc-hash.workspace = true
 siphasher.workspace = true

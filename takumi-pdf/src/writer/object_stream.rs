@@ -45,9 +45,9 @@ pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<O
     let mut bodies = Vec::with_capacity(bodies_cap);
 
     for (index, (id, body)) in batch.iter().enumerate() {
-      push_i32_ascii(&mut header, id.get());
+      push_decimal(&mut header, id.get());
       header.push(b' ');
-      push_usize_ascii(&mut header, bodies.len());
+      push_decimal(&mut header, bodies.len());
       header.push(b' ');
       bodies.extend_from_slice(body);
       bodies.push(b'\n');
@@ -165,63 +165,19 @@ fn split(chunk: &Chunk) -> Option<Vec<(Ref, &[u8])>> {
   Some(objects)
 }
 
-fn push_usize_ascii(out: &mut Vec<u8>, mut value: usize) {
-  if value == 0 {
-    out.push(b'0');
-    return;
-  }
-  let mut digits = [0u8; 20];
-  let mut count = 0;
-  while value > 0 {
-    digits[count] = b'0' + (value % 10) as u8;
-    value /= 10;
-    count += 1;
-  }
-  while count > 0 {
-    count -= 1;
-    out.push(digits[count]);
-  }
+/// `value` in decimal ASCII, appended to `out`.
+fn push_decimal(out: &mut Vec<u8>, value: impl itoa::Integer) {
+  out.extend_from_slice(itoa::Buffer::new().format(value).as_bytes());
 }
 
-fn push_i32_ascii(out: &mut Vec<u8>, value: i32) {
-  if value < 0 {
-    out.push(b'-');
-    push_usize_ascii(out, value.unsigned_abs() as usize);
-  } else {
-    push_usize_ascii(out, value as usize);
-  }
-}
-
+/// `<id> 0 obj`, the header an object in a chunk opens with, written into `buf`.
 fn format_obj_header(id: i32, buf: &mut [u8; 20]) -> &[u8] {
-  let mut len = 0;
-  let mut v = if id < 0 {
-    buf[len] = b'-';
-    len += 1;
-    id.unsigned_abs()
-  } else {
-    id as u32
-  };
+  let mut number = itoa::Buffer::new();
+  let digits = number.format(id).as_bytes();
+  let len = digits.len() + b" 0 obj".len();
 
-  if v == 0 {
-    buf[len] = b'0';
-    len += 1;
-  } else {
-    let mut digits = [0u8; 10];
-    let mut count = 0;
-    while v > 0 {
-      digits[count] = b'0' + (v % 10) as u8;
-      v /= 10;
-      count += 1;
-    }
-    while count > 0 {
-      count -= 1;
-      buf[len] = digits[count];
-      len += 1;
-    }
-  }
-
-  buf[len..len + 6].copy_from_slice(b" 0 obj");
-  len += 6;
+  buf[..digits.len()].copy_from_slice(digits);
+  buf[digits.len()..len].copy_from_slice(b" 0 obj");
   &buf[..len]
 }
 

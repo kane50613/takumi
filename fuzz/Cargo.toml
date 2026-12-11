@@ -62,6 +62,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "pdf_font"
+path = "fuzz_targets/pdf_font.rs"
+test = false
+doc = false
+bench = false
+
 # Fuzz what ships: the same forks the root workspace patches in. Keep in sync with ../Cargo.toml.
 [patch.crates-io]
 png = { git = "https://github.com/kane50613/image-png", rev = "666af62f375c853e3890f8f41075804ca2ee3597" }
@@ -72,13 +79,3 @@ write-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
 harfrust = { git = "https://github.com/kane50613/harfrust", rev = "e5154572fcbb7fa7c5e9a47b5393f7c309498b72" }
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pdf_font"
-path = "fuzz_targets/pdf_font.rs"
-test = false
-doc = false
-bench = false

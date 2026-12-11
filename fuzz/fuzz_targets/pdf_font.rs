@@ -22,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
           family.clone(),
         ]))),
       )
-    }))
+    }).collect::<Vec<_>>())
   };
   let render = || {
     takumi_pdf::render(
