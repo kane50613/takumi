@@ -465,7 +465,6 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
     entries.push(...fetched.map((image) => ({ cache, ...image })));
 
-    // A grapheme whose image failed to fetch falls back to the fonts, which the read after counts.
     request.graphemeImages = withoutUnloaded(request.graphemeImages, fresh, fetched);
 
     return { coverage: await read(), fonts };
