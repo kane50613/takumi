@@ -16,6 +16,6 @@
     "@types/react": "catalog:",
     "typescript": "catalog:",
     "vitest": "^5.1.2",
-    "wrangler": "^4.170.0"
+    "wrangler": "^4.171.0"
   }
 }

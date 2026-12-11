@@ -150,7 +150,7 @@ version = "1.16"
 features = ["serde"]
 
 [workspace.dependencies.brotli-decompressor]
-version = "6.3"
+version = "6.4"
 
 [workspace.dependencies.wuff]
 version = "0.2"

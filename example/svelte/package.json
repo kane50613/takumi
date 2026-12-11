@@ -1,5 +1,5 @@
 {
-  "name": "svelte",
+  "name": "example-svelte",
   "private": true,
   "type": "module",
   "imports": {
@@ -19,7 +19,7 @@
     "@sveltejs/adapter-vercel": "^7.0.5",
     "@sveltejs/kit": "^3.5.0",
     "@tailwindcss/vite": "catalog:",
-    "svelte": "^5.59.2",
+    "svelte": "^5.60.2",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:"
