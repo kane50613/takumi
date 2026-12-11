@@ -1,19 +1,17 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
 import {
+  type CssInput,
   defaultFallbacks,
+  type EmojiType,
   type EscapedHtml,
+  type FetchOptions,
+  type FromJsxOptions,
+  type Node,
+  type ReactElementLike,
   resolveDocument,
   sheetsOf,
 } from "@takumi-rs/bindings-js";
-import type { EmojiType } from "@takumi-rs/helpers/emoji";
-import {
-  type CssInput,
-  type FetchOptions,
-  type Node,
-  type ReactElementLike,
-} from "@takumi-rs/helpers";
-import type { FromJsxOptions } from "@takumi-rs/helpers/jsx";
 import { defaultRenderer, type Renderer } from "./backend/renderer";
 import type { ReactNode } from "react";
 

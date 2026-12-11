@@ -173,7 +173,7 @@ Run commands for the affected crate or package. A whole-workspace build is slow 
 | ------------------------------------- | ----------------------------------------------------- |
 | Umbrella Rust crate or render goldens | `cargo test -p takumi`                                |
 | Rust engine crate                     | `cargo test -p takumi-core`                           |
-| Helpers package                       | `(cd takumi-helpers && bun test --silent)`            |
+| Shared binding code                   | `(cd takumi-bindings-js && bun test --silent)`        |
 | Native binding package                | `(cd takumi-napi && bun test --silent)`               |
 | WebAssembly binding package           | `(cd takumi-wasm && bun test --silent)`               |
 | JavaScript package                    | `(cd takumi-js && bun test --silent)`                 |
@@ -182,7 +182,7 @@ Run commands for the affected crate or package. A whole-workspace build is slow 
 | Paint package                         | `(cd takumi-paint && bun test --silent)`              |
 | Docs                                  | `(cd docs && bun test app/playground tests --silent)` |
 
-The PDF and paint package tests load the built WebAssembly module and the built helpers. Build both first, as shown in [Focused build commands](#focused-build-commands).
+The PDF and paint package tests load the built WebAssembly module. Build it first, as shown in [Focused build commands](#focused-build-commands).
 
 Run all package tests only when a change crosses package boundaries:
 
@@ -229,14 +229,14 @@ cargo check -p takumi-wasm --target wasm32-unknown-unknown
 
 Build only the packages affected by the change:
 
-| Package             | Command                                      |
-| ------------------- | -------------------------------------------- |
-| Helpers             | `bun run --filter ./takumi-helpers build`    |
-| WebAssembly binding | `bun run --filter ./takumi-wasm build:debug` |
-| PDF package         | `bun run --filter ./takumi-pdf-js build`     |
-| Paint package       | `bun run --filter ./takumi-paint build`      |
+| Package             | Command                                         |
+| ------------------- | ----------------------------------------------- |
+| Google Fonts types  | `bun run --filter ./takumi-bindings-js catalog` |
+| WebAssembly binding | `bun run --filter ./takumi-wasm build:debug`    |
+| PDF package         | `bun run --filter ./takumi-pdf-js build`        |
+| Paint package       | `bun run --filter ./takumi-paint build`         |
 
-The WebAssembly builds require `wasm-pack`. The PDF and paint packages have only a release build.
+The bindings bundle `takumi-bindings-js`, whose `googleFonts` types read a catalog that `catalog` downloads from Google Fonts. Run it once before you type-check or build a binding. The WebAssembly builds require `wasm-pack`. The PDF and paint packages have only a release build.
 
 ### Docs playground builds
 
@@ -244,7 +244,7 @@ The docs playground reads build output instead of package source.
 
 | Source change                                         | Build command                                |
 | ----------------------------------------------------- | -------------------------------------------- |
-| `takumi-helpers/src`                                  | `bun run --filter ./takumi-helpers build`    |
+| `takumi-bindings-js/src`                              | `bun run --filter ./takumi-wasm build:js`    |
 | Rust rendering engine used by the WebAssembly binding | `bun run --filter ./takumi-wasm build:debug` |
 
 ## Goldens and fixtures

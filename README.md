@@ -28,7 +28,7 @@ Takumi is a Rust layout engine whose block, inline, flexbox, grid, and table lay
 | [`takumi`](./takumi) ([docs](https://docs.rs/takumi))                        | Images, animations, and SVG from a node tree or HTML          | Rust                                               |
 | [`takumi-cli`](./takumi-cli) ([docs](https://takumi.kane.tw/docs/cli))       | Images, SVG, and PDF from HTML files in allowed directories   | Terminal                                           |
 
-Low-level bindings and helpers live in [`@takumi-rs/core`](./takumi-napi), [`@takumi-rs/wasm`](./takumi-wasm), and [`@takumi-rs/helpers`](./takumi-helpers). See the [node reference](https://takumi.kane.tw/docs/reference#node-types) for the underlying node-tree format.
+Low-level bindings live in [`@takumi-rs/core`](./takumi-napi) and [`@takumi-rs/wasm`](./takumi-wasm), and each exports the node and font helpers. See the [node reference](https://takumi.kane.tw/docs/reference#node-types) for the underlying node-tree format.
 
 ## Quick Start
 

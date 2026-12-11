@@ -1,8 +1,13 @@
 import type { FetchOptions } from "../fetch";
-import { isEmojiImageUrl } from "../emoji-set";
-import type { FetchedImage } from "../images";
+import { isEmojiImageUrl } from "../emoji";
 import { fetchBytes } from "./bytes";
 import { defaultStore, type MemoryStore } from "./store";
+
+/** A fetched image entry: its source URL and raw bytes. */
+export interface FetchedImage {
+  src: string;
+  data: ArrayBuffer;
+}
 
 /** Whether `value` is an `http:` or `https:` URL, the only kind fetched without a custom `fetch`. */
 function isRemoteUrl(value: string): boolean {

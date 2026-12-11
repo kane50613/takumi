@@ -28,7 +28,6 @@
       ],
       "ignoreDependencies": [
         "@takumi-rs/core",
-        "@takumi-rs/helpers",
         "@takumi-rs/wasm",
         "takumi-paint",
         "takumi-pdf",
@@ -36,12 +35,9 @@
       ],
       "ignoreUnresolved": ["@/components/takumi/image/blog-post"]
     },
-    "takumi-helpers": {
+    "takumi-bindings-js": {
       "entry": ["tests/**/*.test.{ts,tsx}"],
       "ignoreUnresolved": ["./google-fonts-catalog"]
-    },
-    "takumi-bindings-js": {
-      "entry": ["tests/**/*.test.{ts,tsx}"]
     },
     "takumi-js": {
       "entry": ["tests/**/*.test.{ts,tsx}", "tests/types/*.{ts,tsx}"],

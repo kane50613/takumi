@@ -3,7 +3,7 @@ title: Helpers
 description: Look up the helpers that build node trees, convert JSX, and load fonts.
 ---
 
-`takumi-js/helpers` builds node trees and loads fonts for `render`. It re-exports `@takumi-rs/helpers`, which `takumi-pdf` and the renderer bindings import from directly.
+`takumi-js/helpers` builds node trees and loads fonts for `render`. `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, and `takumi-paint` export the same helpers.
 
 ```ts twoslash title="Build a node tree"
 import { container, text } from "takumi-js/helpers";

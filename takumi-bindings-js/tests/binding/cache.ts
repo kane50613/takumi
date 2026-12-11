@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type CacheStats, container, image, type RendererOptions, text } from "@takumi-rs/helpers";
+import { container, image, text } from "../../src/nodes";
+import type { CacheStats, RendererOptions } from "../../src/types";
 import { testFontEviction } from "./font-eviction";
 
 /** A binding's `Renderer`, as the suites every binding runs drive it. */

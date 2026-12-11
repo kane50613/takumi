@@ -4,7 +4,7 @@ import type {
   ElementNode as UltraHtmlElementNode,
   Node as UltraHtmlNode,
 } from "ultrahtml";
-import { container, image, text } from "../helpers";
+import { container, image, text } from "../nodes";
 import type { ConvertedNodes } from "../root";
 import type { Declarations, Node } from "../types";
 import { NodeMetadataReader } from "../jsx/metadata";

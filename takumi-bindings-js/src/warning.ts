@@ -1,4 +1,4 @@
-import type { FailedImage } from "@takumi-rs/helpers/renderer";
+import type { FailedImage } from "./fetch/images";
 
 const shownCharacters = 20;
 

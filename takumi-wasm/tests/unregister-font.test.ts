@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { container, text } from "@takumi-rs/helpers";
+import { container, text } from "../src/export";
 import { Renderer } from "../bundlers/node";
 
 const monoData = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();

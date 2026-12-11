@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
-import { container, text } from "@takumi-rs/helpers";
-import { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import { container, PageNumber, PdfRenderer, text, TotalPages } from "takumi-pdf";
 
 const renderer = new PdfRenderer();
 

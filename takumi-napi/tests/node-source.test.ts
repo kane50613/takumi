@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, type Declarations, image, text } from "@takumi-rs/helpers";
+import { container, type Declarations, image, text } from "../src/export";
 import { type Node, Renderer } from "../index";
 import { toNativeSource } from "@takumi-rs/bindings-js";
 

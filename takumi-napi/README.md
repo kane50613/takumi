@@ -40,7 +40,7 @@ const png = await renderer.render(
 await writeFile("output.png", png);
 ```
 
-`render()` returns a PNG `Buffer` unless you set `format`. To build the tree from JSX or HTML, use [`@takumi-rs/helpers`](https://www.npmjs.com/package/@takumi-rs/helpers).
+`render()` returns a PNG `Buffer` unless you set `format`. `fromJsx()` builds the tree from JSX, and `render()` also takes an HTML string.
 
 ## Fonts
 

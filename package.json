@@ -3,7 +3,6 @@
   "private": true,
   "workspaces": [
     "takumi-js",
-    "takumi-helpers",
     "takumi-bindings-js",
     "takumi-napi",
     "takumi-wasm",

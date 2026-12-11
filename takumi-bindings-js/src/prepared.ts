@@ -1,5 +1,5 @@
-import type { FetchOptions } from "@takumi-rs/helpers";
-import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import type { FetchOptions } from "./fetch";
+import { type FailedImage, fetchImages, fetchImagesSettled } from "./fetch/images";
 import type { Fallback, FallbacksLoader } from "./fallbacks";
 import {
   downloadStore,

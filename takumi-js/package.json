@@ -206,16 +206,6 @@
         "default": "./dist/helpers/index.cjs"
       }
     },
-    "./helpers/emoji": {
-      "import": {
-        "types": "./dist/helpers/emoji.d.mts",
-        "default": "./dist/helpers/emoji.mjs"
-      },
-      "require": {
-        "types": "./dist/helpers/emoji.d.cts",
-        "default": "./dist/helpers/emoji.cjs"
-      }
-    },
     "./helpers/jsx": {
       "import": {
         "types": "./dist/helpers/jsx.d.mts",
@@ -241,7 +231,6 @@
   },
   "dependencies": {
     "@takumi-rs/core": "workspace:*",
-    "@takumi-rs/helpers": "workspace:*",
     "@takumi-rs/wasm": "workspace:*"
   },
   "devDependencies": {
@@ -251,6 +240,14 @@
     "react": "catalog:",
     "tsdown": "catalog:",
     "unrun": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=20.19"

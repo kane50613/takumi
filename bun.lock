@@ -55,7 +55,6 @@
         "@shikijs/transformers": "^4.6.0",
         "@tailwindcss/vite": "catalog:",
         "@takumi-rs/core": "workspace:*",
-        "@takumi-rs/helpers": "workspace:*",
         "@takumi-rs/wasm": "workspace:*",
         "@types/bun": "catalog:",
         "@types/mdx": "^2.0.14",
@@ -102,7 +101,6 @@
     "example/e-invoice": {
       "name": "example-e-invoice",
       "dependencies": {
-        "@takumi-rs/helpers": "workspace:*",
         "react": "catalog:",
         "takumi-pdf": "workspace:*",
       },
@@ -138,7 +136,6 @@
     "example/generate-invoice": {
       "name": "example-generate-invoice",
       "dependencies": {
-        "@takumi-rs/helpers": "workspace:*",
         "react": "catalog:",
         "takumi-pdf": "workspace:*",
       },
@@ -261,12 +258,17 @@
       "name": "@takumi-rs/bindings-js",
       "version": "0.0.7",
       "dependencies": {
-        "@takumi-rs/helpers": "workspace:*",
+        "ultrahtml": "^1.7.0",
       },
       "devDependencies": {
         "@types/bun": "catalog:",
         "@types/react": "catalog:",
+        "@types/react-dom": "catalog:",
+        "hono": "^4.13.23",
+        "lucide-react": "catalog:",
+        "preact": "^11.2.0",
         "react": "catalog:",
+        "react-dom": "catalog:",
       },
     },
     "takumi-cli/npm": {
@@ -311,37 +313,11 @@
       "name": "@takumi-rs/cli-win32-x64",
       "version": "0.3.4",
     },
-    "takumi-helpers": {
-      "name": "@takumi-rs/helpers",
-      "version": "2.23.2",
-      "devDependencies": {
-        "@types/bun": "catalog:",
-        "@types/react": "catalog:",
-        "@types/react-dom": "catalog:",
-        "hono": "^4.13.23",
-        "lucide-react": "catalog:",
-        "preact": "^11.2.0",
-        "react": "catalog:",
-        "react-dom": "catalog:",
-        "tsdown": "catalog:",
-        "ultrahtml": "^1.7.0",
-        "unrun": "catalog:",
-      },
-      "peerDependencies": {
-        "preact": "^10.0.0 || ^11.0.0",
-        "react": "^18.0.0 || ^19.0.0",
-      },
-      "optionalPeers": [
-        "preact",
-        "react",
-      ],
-    },
     "takumi-js": {
       "name": "takumi-js",
       "version": "2.23.2",
       "dependencies": {
         "@takumi-rs/core": "workspace:*",
-        "@takumi-rs/helpers": "workspace:*",
         "@takumi-rs/wasm": "workspace:*",
       },
       "devDependencies": {
@@ -352,13 +328,16 @@
         "tsdown": "catalog:",
         "unrun": "catalog:",
       },
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+      },
+      "optionalPeers": [
+        "react",
+      ],
     },
     "takumi-napi": {
       "name": "@takumi-rs/core",
       "version": "2.23.2",
-      "dependencies": {
-        "@takumi-rs/helpers": "workspace:*",
-      },
       "devDependencies": {
         "@napi-rs/cli": "3.11.1",
         "@takumi-rs/bindings-js": "workspace:*",
@@ -370,13 +349,16 @@
         "tsdown": "catalog:",
         "unrun": "catalog:",
       },
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+      },
+      "optionalPeers": [
+        "react",
+      ],
     },
     "takumi-paint": {
       "name": "takumi-paint",
       "version": "0.8.2",
-      "dependencies": {
-        "@takumi-rs/helpers": "workspace:*",
-      },
       "devDependencies": {
         "@takumi-rs/bindings-js": "workspace:*",
         "@types/bun": "catalog:",
@@ -393,9 +375,6 @@
     "takumi-pdf-js": {
       "name": "takumi-pdf",
       "version": "0.22.2",
-      "dependencies": {
-        "@takumi-rs/helpers": "workspace:*",
-      },
       "devDependencies": {
         "@takumi-rs/bindings-js": "workspace:*",
         "@types/bun": "catalog:",
@@ -412,15 +391,19 @@
     "takumi-wasm": {
       "name": "@takumi-rs/wasm",
       "version": "2.23.2",
-      "dependencies": {
-        "@takumi-rs/helpers": "workspace:*",
-      },
       "devDependencies": {
         "@takumi-rs/bindings-js": "workspace:*",
         "@types/bun": "catalog:",
+        "react": "catalog:",
         "tsdown": "catalog:",
         "unrun": "catalog:",
       },
+      "peerDependencies": {
+        "react": "^18.0.0 || ^19.0.0",
+      },
+      "optionalPeers": [
+        "react",
+      ],
     },
   },
   "trustedDependencies": [
@@ -1266,8 +1249,6 @@
     "@takumi-rs/cli-win32-x64": ["@takumi-rs/cli-win32-x64@workspace:takumi-cli/npm/platforms/win32-x64"],
 
     "@takumi-rs/core": ["@takumi-rs/core@workspace:takumi-napi"],
-
-    "@takumi-rs/helpers": ["@takumi-rs/helpers@workspace:takumi-helpers"],
 
     "@takumi-rs/wasm": ["@takumi-rs/wasm@workspace:takumi-wasm"],
 

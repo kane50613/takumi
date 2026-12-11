@@ -1,7 +1,7 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import ImageResponse from "../src/response";
 import { type Fallback, type FallbackAsset, render } from "../src";
-import type { Node } from "@takumi-rs/helpers";
+import type { Node } from "../src";
 
 describe("ImageResponse", () => {
   test("should accept Takumi Node input in render()", async () => {

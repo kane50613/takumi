@@ -3,7 +3,8 @@ import { prepareSource, readSource, renderPrepared } from "../src/prepared";
 import type { Fallback, FallbackAsset } from "../src/fallbacks";
 import type { ListedFont, PrepareExtras } from "../src/prepared";
 import type { FontLoader, FontScope } from "../src/renderer";
-import { fontFromUrl, googleFonts, type Node } from "@takumi-rs/helpers";
+import { fontFromUrl, googleFonts } from "../src/fonts";
+import type { Node } from "../src/types";
 import { fontBackend } from "./font-backend";
 
 const bytes = () => new Uint8Array([1, 2, 3]);

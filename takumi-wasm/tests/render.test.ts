@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, image, text } from "@takumi-rs/helpers";
+import { container, image, text } from "../src/export";
 import { Renderer } from "../bundlers/node";
 
 const assetsRoot = join(import.meta.dir, "../../assets");

@@ -35,8 +35,7 @@ await browser.close();
 declare const html: string;
 // ---cut---
 // takumi-pdf
-import { googleFonts } from "@takumi-rs/helpers";
-import { prepare, render } from "takumi-pdf";
+import { googleFonts, prepare, render } from "takumi-pdf";
 
 const document = await prepare(html, {
   size: "a4",

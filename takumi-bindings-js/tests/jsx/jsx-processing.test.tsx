@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { User2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { container } from "../../src/helpers";
+import { container } from "../../src/nodes";
 import { fromJsx } from "../../src/jsx";
 import { defaultStylePresets } from "../../src/jsx/style-presets";
 import type { ContainerNode, ImageNode, TextNode } from "../../src/types";

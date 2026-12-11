@@ -52,7 +52,6 @@ body:
         - takumi (Rust core)
         - "@takumi-rs/core"
         - "@takumi-rs/wasm"
-        - "@takumi-rs/helpers"
         - Documentation
 
   - type: textarea

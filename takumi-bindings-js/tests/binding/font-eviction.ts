@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { container, text } from "@takumi-rs/helpers";
+import { container, text } from "../../src/nodes";
 import type { BindingRenderer } from "./cache";
 
 const geistTtf = new Uint8Array(

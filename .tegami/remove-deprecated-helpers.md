@@ -1,7 +1,6 @@
 ---
 packages:
   takumi-js: major
-  "@takumi-rs/helpers": major
 ---
 
 # Helpers that renderers replaced are removed

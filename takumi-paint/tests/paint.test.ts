@@ -1,13 +1,15 @@
 import { describe, expect, it, mock } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, image, text } from "@takumi-rs/helpers";
 import {
   type BoxNode,
+  container,
+  image,
+  Painter,
   type PaintTree,
   type SerializedPaintTree,
+  text,
   type TextRun,
-  Painter,
 } from "takumi-paint";
 
 const painter = new Painter();

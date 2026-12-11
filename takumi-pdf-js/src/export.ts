@@ -1,5 +1,6 @@
-import type { CssInput, Node } from "@takumi-rs/helpers";
 import {
+  type CssInput,
+  type Node,
   type DocumentInput,
   type FallbacksLoader,
   type FontLoader,
@@ -54,6 +55,7 @@ export type {
   FallbacksLoader,
 } from "@takumi-rs/bindings-js";
 export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
+export * from "@takumi-rs/bindings-js/tools";
 export { PageNumber, TargetPageNumber, TotalPages } from "./primitives";
 export type { CounterProps, CounterStyle } from "./primitives";
 

@@ -7,7 +7,7 @@ import type {
   CssInput,
   Node,
   RendererOptions,
-} from "@takumi-rs/helpers";
+} from "@takumi-rs/bindings-js";
 
 export type {
   CacheMode,

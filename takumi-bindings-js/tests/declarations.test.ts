@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createElement, type CSSProperties } from "react";
-import { container, image, style, text } from "../src/helpers";
+import { container, image, style, text } from "../src/nodes";
 import { fromJsx } from "../src/jsx";
 import type { Declarations, NodeMetadata, StyleRule } from "../src/types";
 import { fromMarkup } from "./markup";

@@ -214,8 +214,8 @@ jobs:
         if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/v2')
         run: cargo publish --locked --dry-run --workspace
 
-  build-helpers:
-    name: Build @takumi-rs/helpers
+  bindings-js:
+    name: Test @takumi-rs/bindings-js
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,37 +226,26 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile --filter ./takumi-helpers --filter ./takumi-bindings-js
+        run: bun install --frozen-lockfile --filter ./takumi-bindings-js
+
+      # The bindings' `googleFonts` types read this catalog. Type-checking and building them need it.
+      - name: Generate the Google Fonts catalog
+        working-directory: takumi-bindings-js
+        run: bun run catalog
 
       - name: Test
-        working-directory: takumi-helpers
-        run: bun test
-
-      - name: Build helpers
-        working-directory: takumi-helpers
-        run: bun run build
-
-      - name: Test binding glue
         working-directory: takumi-bindings-js
         run: bun test
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: helpers-dist
-          path: takumi-helpers/dist
-          if-no-files-found: error
-
-      # The build generates the catalog from Google Fonts; type-checking the source needs it.
       - name: Upload Google Fonts catalog
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: helpers-catalog
-          path: takumi-helpers/src/google-fonts-catalog.ts
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src/google-fonts-catalog.ts
           if-no-files-found: error
 
   build-and-test-napi:
-    needs: build-helpers
+    needs: bindings-js
     strategy:
       matrix:
         settings:
@@ -291,11 +280,11 @@ jobs:
         if: ${{ contains(matrix.settings.build, ' -x') }}
         run: pip install cargo-zigbuild==0.24.1 ziglang==0.17.1
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Install dependencies
         run: bun install --frozen-lockfile --filter ./takumi-napi
@@ -339,7 +328,7 @@ jobs:
   # put together, so only the release branches build them, right before they publish.
   build-napi-platforms:
     if: github.event_name != 'pull_request'
-    needs: build-helpers
+    needs: bindings-js
     strategy:
       fail-fast: false
       matrix:
@@ -446,7 +435,7 @@ jobs:
   build-js:
     name: Build takumi-js
     runs-on: ubuntu-slim
-    needs: build-helpers
+    needs: bindings-js
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -455,11 +444,11 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Install dependencies
         run: bun install --frozen-lockfile --filter ./takumi-js
@@ -547,7 +536,7 @@ jobs:
   test-js:
     name: Test takumi-js, templates & examples
     runs-on: ubuntu-slim
-    needs: [build-helpers, build-js, build-and-test-napi, build-wasm, build-pdf-wasm]
+    needs: [bindings-js, build-js, build-and-test-napi, build-wasm, build-pdf-wasm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -556,11 +545,11 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Download N-API bindings artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -625,7 +614,7 @@ jobs:
   test-bundlers:
     name: Test takumi-js through real bundlers
     runs-on: ubuntu-latest
-    needs: [build-helpers, build-js, build-and-test-napi, build-wasm]
+    needs: [bindings-js, build-js, build-and-test-napi, build-wasm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -634,11 +623,11 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Download N-API bindings artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -662,7 +651,6 @@ jobs:
         run: >
           bun install --frozen-lockfile
           --filter ./takumi-js
-          --filter ./takumi-helpers
           --filter ./takumi-napi
           --filter ./takumi-wasm
 
@@ -678,7 +666,7 @@ jobs:
   test-pdf-bundlers:
     name: Test takumi-pdf through real frameworks
     runs-on: ubuntu-latest
-    needs: [build-helpers, build-pdf-wasm]
+    needs: [bindings-js, build-pdf-wasm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -687,11 +675,11 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Download PDF artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -700,7 +688,7 @@ jobs:
           path: takumi-pdf-js
 
       - name: Install workspace dependencies
-        run: bun install --frozen-lockfile --filter ./takumi-pdf-js --filter ./takumi-helpers
+        run: bun install --frozen-lockfile --filter ./takumi-pdf-js
 
       # Packs the built packages into tarballs and installs them into the fixtures.
       - name: Install fixtures
@@ -715,7 +703,7 @@ jobs:
     name: Check packaging (attw + publint + types)
     runs-on: ubuntu-latest
     needs:
-      [build-helpers, build-js, build-and-test-napi, build-wasm, build-pdf-wasm, build-paint-wasm]
+      [bindings-js, build-js, build-and-test-napi, build-wasm, build-pdf-wasm, build-paint-wasm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -724,11 +712,11 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Download N-API bindings artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -759,12 +747,6 @@ jobs:
         with:
           name: paint-package
           path: takumi-paint
-
-      - name: Download Google Fonts catalog
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: helpers-catalog
-          path: takumi-helpers/src
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -867,7 +849,7 @@ jobs:
   build-pdf-wasm:
     name: Build takumi-pdf
     runs-on: ubuntu-latest
-    needs: build-helpers
+    needs: bindings-js
     permissions:
       contents: read
       # To read the base branch's takumi-pdf artifact.
@@ -899,11 +881,11 @@ jobs:
       - name: Install binaryen
         uses: ./.github/actions/setup-binaryen
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Install dependencies
         run: bun install --frozen-lockfile --filter ./takumi-pdf-js
@@ -973,7 +955,7 @@ jobs:
   build-paint-wasm:
     name: Build takumi-paint
     runs-on: ubuntu-latest
-    needs: build-helpers
+    needs: bindings-js
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -998,11 +980,11 @@ jobs:
       - name: Install binaryen
         uses: ./.github/actions/setup-binaryen
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Install dependencies
         run: bun install --frozen-lockfile --filter ./takumi-paint
@@ -1035,7 +1017,7 @@ jobs:
 
   test-wasm:
     name: Test @takumi-rs/wasm for ${{ matrix.settings.target }}
-    needs: [build-wasm, build-helpers]
+    needs: [build-wasm, bindings-js]
     strategy:
       fail-fast: false
       # The wasm bundle is the same bytes everywhere, so a pull request only
@@ -1066,11 +1048,11 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1098,11 +1080,11 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Download all N-API artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1144,7 +1126,6 @@ jobs:
         run: >
           bunx pkg-pr-new@latest publish
           --packageManager=bun
-          ./takumi-helpers
           ./takumi-napi
           ./takumi-wasm
           ./takumi-js
@@ -1228,11 +1209,11 @@ jobs:
         with:
           stage: release
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Download all napi artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1362,11 +1343,11 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Download helpers artifact
+      - name: Download Google Fonts catalog
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helpers-dist
-          path: takumi-helpers/dist
+          name: google-fonts-catalog
+          path: takumi-bindings-js/src
 
       - name: Download N-API bindings artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

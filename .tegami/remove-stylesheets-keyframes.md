@@ -3,7 +3,6 @@ packages:
   takumi-js: major
   "@takumi-rs/core": major
   "@takumi-rs/wasm": major
-  "@takumi-rs/helpers": major
 ---
 
 # `stylesheets` and `keyframes` are removed in favor of `css`

@@ -1,11 +1,14 @@
 import { afterAll, describe, expect, mock, spyOn, test } from "bun:test";
-import { container, fontFromUrl, type Node, text } from "@takumi-rs/helpers";
 import {
+  container,
   type Fallback,
   type FallbackAsset,
+  fontFromUrl,
   type FontLoader,
+  type Node,
   type PrepareOptions,
   Renderer,
+  text,
 } from "../src/export";
 
 const monoData = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();

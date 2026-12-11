@@ -1,5 +1,4 @@
-import type { EmojiType } from "@takumi-rs/helpers/emoji";
-import { getEmojiUrl } from "@takumi-rs/helpers/renderer";
+import { type EmojiType, getEmojiUrl } from "./emoji";
 import type { FontLoader } from "./renderer";
 
 type Awaitable<T> = T | Promise<T>;

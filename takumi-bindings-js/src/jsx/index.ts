@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
-import { container, image, text } from "../helpers";
+import { container, image, text } from "../nodes";
 import { rootResult, type ConvertedNodes } from "../root";
 import type { Node, NodeMetadata, RgbaImage, ReactElementLike } from "../types";
 import { NodeMetadataReader, type HtmlProps } from "./metadata";
@@ -8,7 +8,7 @@ import { callWithDispatcher, getProperty, readContext, type RenderEnv } from "./
 import type { defaultStylePresets } from "./style-presets";
 import { serializeSvg } from "./svg";
 import { fromStaticMarkup } from "../html/markup";
-import { isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
+import { isEscapedHtml, resolveEscapedHtml } from "../escaped-html";
 import {
   isAsciiWhitespace,
   componentRenderer,

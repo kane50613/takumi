@@ -7,7 +7,6 @@ const repo = join(root, "..", "..");
 const packs = join(root, ".packs");
 const packages = {
   "takumi-pdf": "takumi-pdf-js",
-  helpers: "takumi-helpers",
 };
 
 rmSync(packs, { recursive: true, force: true });

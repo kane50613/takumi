@@ -10,7 +10,6 @@ const packages = {
   "takumi-js": "takumi-js",
   core: "takumi-napi",
   wasm: "takumi-wasm",
-  helpers: "takumi-helpers",
 };
 
 // The published core package loads its binary from a per-platform package, so build one from the local `.node`.

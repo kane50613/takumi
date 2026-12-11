@@ -1,7 +1,10 @@
 ---
 packages:
   takumi-js: major
-  "@takumi-rs/helpers": major
+  "@takumi-rs/core": major
+  "@takumi-rs/wasm": major
+  takumi-pdf: major
+  takumi-paint: major
 ---
 
 # `text()` and `googleFonts()` take one options object

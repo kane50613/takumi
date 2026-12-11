@@ -3,7 +3,6 @@ packages:
   takumi-js: major
   "@takumi-rs/core": major
   "@takumi-rs/wasm": major
-  "@takumi-rs/helpers": major
   takumi-pdf: major
   takumi-paint: major
 ---

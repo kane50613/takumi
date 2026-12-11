@@ -4,7 +4,7 @@ import { html } from "hono/html";
 import { createContext, useContext } from "hono/jsx";
 import { Suspense } from "hono/jsx/streaming";
 import { createElement } from "react";
-import { isNode } from "../../src";
+import { isNode } from "../../src/nodes";
 import { fromJsx, type FromJsxOptions } from "../../src/jsx";
 
 const later = <T,>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 1));

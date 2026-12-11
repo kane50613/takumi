@@ -1,10 +1,8 @@
-import {
-  type CacheMode,
-  type FetchOptions,
-  fontFromUrl,
-  type GenericFontFamily,
-} from "@takumi-rs/helpers";
-import { defaultStore, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import type { FetchOptions } from "./fetch";
+import { fetchImagesSettled } from "./fetch/images";
+import { defaultStore } from "./fetch/store";
+import { fontFromUrl, type GenericFontFamily } from "./fonts";
+import type { CacheMode } from "./types";
 import type { JsonSource } from "./node-source";
 import type { ListedFont, PrepareExtras } from "./prepared";
 import { warnFontLoadFailed } from "./warning";
