@@ -488,7 +488,7 @@ impl From<&BlockBreakToken> for FragmentBreak {
 
 /// A fragment, the box it belongs to as if no page broke it, and where it starts in that box.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct StitchedFragment {
+pub struct StitchedFragment {
   pub(crate) layout: ComputedLayout,
   /// The first fragment's layout, grown to the stitched block size and the box's block-end edge.
   pub(crate) stitched: ComputedLayout,
@@ -499,6 +499,11 @@ pub(crate) struct StitchedFragment {
 }
 
 impl StitchedFragment {
+  /// The fragment's layout.
+  pub fn layout(&self) -> ComputedLayout {
+    self.layout
+  }
+
   /// A fragment of a box no page broke.
   pub(crate) fn unbroken(layout: ComputedLayout) -> Self {
     Self {

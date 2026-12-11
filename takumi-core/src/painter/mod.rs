@@ -448,7 +448,8 @@ impl<'c> BoxPainter<'c> {
     ))
   }
 
-  fn of_fragment(context: &'c RenderContext, fragment: StitchedFragment) -> Self {
+  /// Prepares `fragment`, placed among its box's fragments, for painting.
+  pub fn of_fragment(context: &'c RenderContext, fragment: StitchedFragment) -> Self {
     let layout = fragment.layout;
 
     Self {

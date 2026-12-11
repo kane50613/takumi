@@ -11,4 +11,4 @@ A box that breaks across pages now paints its background image or gradient once 
 
 Under `box-decoration-break: clone`, the background still starts again on each page, now sized to the whole box.
 
-A table's own background and a `background-clip: text` background still restart on each page.
+A `background-clip: text` background still restarts on each page.

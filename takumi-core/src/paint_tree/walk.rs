@@ -1065,7 +1065,7 @@ fn decorations(
       paints_border,
       columns,
     } => {
-      let grid_painter = BoxPainter::new(context, *grid);
+      let grid_painter = BoxPainter::of_fragment(context, *grid);
 
       box_decorations(
         &grid_painter,

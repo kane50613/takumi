@@ -11,7 +11,7 @@ use crate::{
     border::BorderSide,
     layout_view::LayoutView,
     table::{TableBorders, TableFragment, style_rank},
-    tree::RenderNode,
+    tree::{RenderNode, StitchedFragment},
   },
   layout_unit::LayoutUnit,
   scene::NodePaint,
@@ -81,8 +81,9 @@ pub enum TableDecorations {
   None,
   /// A table, its decorations filling only `grid` and its columns' backgrounds its cells.
   Table {
-    /// The grid's layout, at the table's location moved by `grid_offset`.
-    grid: ComputedLayout,
+    /// The grid's layout, at the table's location moved by `grid_offset`, placed in the grids of
+    /// the table's fragments stitched together.
+    grid: StitchedFragment,
     /// The grid's top-left in the table's border box.
     grid_offset: Point<f32>,
     /// Whether the table paints its own border.
@@ -125,21 +126,23 @@ impl TableDecorations {
         let layout = results.fragment_layout(node_id, fragment_index)?;
         let (grid_offset, grid_size) = fragment.grid_rect;
 
-        // TODO: position the background in the grids of every fragment stitched together, as
-        // Blink's `OffsetInStitchedTableGrid` does, not in this fragment's grid alone.
         Self::Table {
-          grid: ComputedLayout {
-            location: layout.location
-              + Point {
-                x: 0.0,
-                y: grid_offset,
+          grid: results.stitched_table_grid(
+            node_id,
+            fragment_index,
+            ComputedLayout {
+              location: layout.location
+                + Point {
+                  x: 0.0,
+                  y: grid_offset,
+                },
+              size: Size {
+                width: layout.size.width,
+                height: grid_size,
               },
-            size: Size {
-              width: layout.size.width,
-              height: grid_size,
+              ..layout
             },
-            ..layout
-          },
+          )?,
           grid_offset: Point {
             x: 0.0,
             y: grid_offset,

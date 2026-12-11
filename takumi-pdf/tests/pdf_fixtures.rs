@@ -3515,6 +3515,45 @@ fn paged_rounded_clip_waits_for_the_whole_box() {
 /// page going on where the page before stopped, and a cloned gradient sized to the whole box starts
 /// again at the top of each page. The first page waits for the whole box, though the stream reaches
 /// it before the box ends.
+/// A table's own background spans the grids of its fragments stitched together, as Blink's
+/// `OffsetInStitchedTableGrid` places it, so each page shows the part of one gradient.
+#[test]
+fn a_paged_table_background_spans_its_stitched_grid() {
+  let pdf = run_pdf_fixture("paged-table-background-stitched", |fonts| {
+    let row = r#"<tr><td style="height: 50px; padding: 0"></td></tr>"#.repeat(5);
+    let source = format!(
+      r#"<table style="width: 60px; border-spacing: 0; background-image: linear-gradient(#0d0035, #00a6a0)">{row}</table>"#
+    );
+
+    PdfOptions::builder()
+      .node(from_html(&source, FromHtmlOptions::default()).expect("parse stitched table fixture"))
+      .page(PageOptions {
+        width: 200.0,
+        height: 100.0,
+        margin: PageMargins::uniform(0.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+  let content: String = content_streams(&pdf)
+    .iter()
+    .map(|stream| String::from_utf8_lossy(stream))
+    .collect();
+
+  assert_eq!(page_count(&pdf), 3);
+  // Each page draws the gradient as one tile 250px tall, from the top of the stitched grid.
+  for above in [0, 100, 200] {
+    let top = 75 + above * 3 / 4;
+
+    assert!(
+      content.contains(&format!(
+        "0.75 0 0 -0.75 0 {top} cm/Pattern cs/p0 scn 0 0 60 250 re"
+      )),
+      "{content}"
+    );
+  }
+}
+
 #[test]
 fn paged_backgrounds_span_the_stitched_box() {
   let pdf = run_pdf_fixture("paged-backgrounds-stitched", |fonts| {

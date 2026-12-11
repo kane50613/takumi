@@ -314,11 +314,11 @@ impl Emitter<'_> {
         paints_border,
         columns,
       } => {
-        let grid_frame = BoxFrame::new(grid, frame.origin + grid_offset);
+        let grid_frame = BoxFrame::new(grid.layout(), frame.origin + grid_offset);
 
         self.emit_box(
           node,
-          &BoxPainter::new(&node.context, grid),
+          &BoxPainter::of_fragment(&node.context, grid),
           grid_frame,
           text_clip,
           paints_border,

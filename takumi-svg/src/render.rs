@@ -287,7 +287,7 @@ impl<'n> PlacedBox<'n> {
       } => {
         PlacedBox::new(
           self.node,
-          BoxFrame::new(grid, self.frame.origin + grid_offset),
+          BoxFrame::new(grid.layout(), self.frame.origin + grid_offset),
         )
         .emit_box(text_clip, paints_border, doc)?;
         for column in columns {
