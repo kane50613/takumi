@@ -58,3 +58,16 @@ fn test_nowrap_ellipsis_without_break_opportunity() {
   );
   assert_ne!(clipped.as_raw(), ellipsized.as_raw());
 }
+
+/// Trailing spaces split off an RTL item on a right-aligned LTR line: only the final U+3000 hangs
+/// past the edge, so the U+200A before it stays in the line. A fuzzer finding.
+#[test]
+fn test_rtl_item_hanging_ideographic_space() {
+  let node = Node::from_html(
+    "<div style=\"width: 96px; text-align: right; background-color: white\">ژ/\u{0}\u{200a}\u{3000}11\u{7}\u{0}\u{0}\u{597}\u{59d}ژ/\u{0}\u{0}\u{59d}3ژ\u{0}\u{0}\u{597}</div>",
+    FromHtmlOptions::default(),
+  )
+  .unwrap();
+
+  run_fixture_test(node, "rtl_item_hanging_ideographic_space");
+}

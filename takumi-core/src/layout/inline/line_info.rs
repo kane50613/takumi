@@ -367,15 +367,16 @@ impl<'a, 'c> LineInfo<'a, 'c> {
             trailing_item_width = result.inline_size;
             will_continue = true;
           } else if let Some(shape_result_view) = &result.shape_result {
-            debug_assert_eq!(item.direction(), self.base_direction);
-
+            // Blink assumes `item` runs in the base direction, but a bidi trailing space that does
+            // not hang (U+200A) keeps an RTL item's spaces in it. Positions are visual, so the
+            // item's own direction measures them.
             let shape_result = shape_result_view.create_shape_result();
             let end_position = shape_result.position_for_offset(
               (end_offset - shape_result.start_index as usize) as u32,
               AdjustMidCluster::ToEnd,
             );
 
-            trailing_item_width = match self.base_direction {
+            trailing_item_width = match item.direction() {
               TextDirection::Rtl => LayoutUnit::from_float(end_position),
               TextDirection::Ltr => LayoutUnit::from_float(shape_result.width() - end_position),
             };
