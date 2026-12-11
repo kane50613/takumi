@@ -433,15 +433,12 @@ impl<'r> PagedLayout<'r> {
   }
 
   /// Whether `node` paints a background image in its stitched box, whose height, unknown until its
-  /// last fragment, places the image on every page. A table positions its own in each fragment's
-  /// grid.
+  /// last fragment, places the image on every page.
   fn paints_background_image(&self, node: NodeId) -> bool {
     let render_node = self.tree.render_node(node);
     let style = &render_node.context.style;
 
-    render_node.paints_own_box()
-      && !style.base_data.display.is_table()
-      && style.has_background_image()
+    render_node.paints_own_box() && style.has_background_image()
   }
 
   fn update_pending(&mut self) {

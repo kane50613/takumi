@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 use crate::layout::tree::{BoxFragment, LayoutNodeState};
 use crate::{
   Error, Result,
-  geometry::{ComputedLayout, NodeId},
+  geometry::{ComputedLayout, NodeId, Size},
   layout::{
     table::TableFragment,
     tree::{Fragments, LayoutResults, OrderedChild, StitchedFragment},
@@ -104,17 +104,83 @@ impl<'a> LayoutView<'a> {
     }
 
     #[cfg(feature = "fragmentation")]
-    let placed = fragment_index
+    return Ok(BoxFragment::stitched(
+      &fragments[..self.placed_count(fragments, fragment_index)],
+      fragment_index,
+    ));
+    #[cfg(not(feature = "fragmentation"))]
+    return Ok(StitchedFragment::unbroken(fragments[fragment_index].layout));
+  }
+
+  /// How many of `fragments` a live layout has placed, counting through `fragment_index`.
+  #[cfg(feature = "fragmentation")]
+  fn placed_count(self, fragments: &[BoxFragment], fragment_index: usize) -> usize {
+    fragment_index
       + 1
       + fragments[fragment_index + 1..]
         .iter()
         .take_while(|fragment| self.is_placed(fragment))
-        .count();
+        .count()
+  }
+
+  /// `grid`, the table grid of `node_id`'s fragment `fragment_index`, placed in the grids of all
+  /// the table's fragments stitched together, each below the block size of the fragments before
+  /// it, as Blink's `OffsetInStitchedTableGrid` places it.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/box_background_paint_context.cc>
+  pub(crate) fn stitched_table_grid(
+    self,
+    node_id: NodeId,
+    fragment_index: usize,
+    grid: ComputedLayout,
+  ) -> Result<StitchedFragment> {
+    let (fragments, _) = self.parts(node_id)?;
+
+    if fragment_index >= fragments.len() {
+      return Err(Error::InvalidLayoutNode(node_id.into()));
+    }
 
     #[cfg(feature = "fragmentation")]
-    return Ok(BoxFragment::stitched(&fragments[..placed], fragment_index));
-    #[cfg(not(feature = "fragmentation"))]
-    return Ok(StitchedFragment::unbroken(fragments[fragment_index].layout));
+    let fragments = &fragments[..self.placed_count(fragments, fragment_index)];
+    let mut stitched_block_size = 0.0;
+    let mut united: Option<(f32, f32, f32)> = None;
+    let mut own_top = 0.0;
+
+    for (index, fragment) in fragments.iter().enumerate() {
+      let width = fragment.layout.size.width;
+
+      if let Some(table) = self.table_fragment(node_id, index) {
+        let (offset, size) = table.grid_rect;
+        let top = stitched_block_size + offset;
+
+        united = Some(match united {
+          Some((united_top, bottom, united_width)) => (
+            united_top.min(top),
+            bottom.max(top + size),
+            united_width.max(width),
+          ),
+          None => (top, top + size, width),
+        });
+        if index == fragment_index {
+          own_top = top;
+        }
+      }
+      stitched_block_size += fragment.layout.size.height;
+    }
+
+    let (top, bottom, width) = united.unwrap_or((0.0, grid.size.height, grid.size.width));
+
+    Ok(StitchedFragment {
+      layout: grid,
+      stitched: ComputedLayout {
+        size: Size {
+          width,
+          height: bottom - top,
+        },
+        ..grid
+      },
+      block_offset: own_top - top,
+      has_multiple_fragments: fragments.len() > 1,
+    })
   }
 
   /// Whether the fragment repeats an earlier one, as a table header does on each page.

@@ -104,7 +104,7 @@ pub(crate) fn draw_table_box_shell(
       grid_context.transform =
         context.transform * Affine::translation(grid_offset.x, grid_offset.y);
       draw_box_shell(
-        &BoxPainter::new(&grid_context, grid),
+        &BoxPainter::of_fragment(&grid_context, grid),
         canvas,
         text_clip,
         paints_border,
