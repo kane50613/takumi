@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
-use serde::de::IgnoredAny;
+use serde::de::{IgnoredAny, value::Error as ValueError};
 use takumi_bindings_common::{
   Scenes, css_or_stylesheets,
   input::decode_images,
+  number::round,
   options::{Draw, RenderAnimationOptions},
   stylesheet,
 };
@@ -38,7 +39,12 @@ impl AnimationInput {
       .get::<Vec<AnimationScene>>("scenes")?
       .unwrap_or_default()
       .into_iter()
-      .map(|scene| Ok((NodeSource::from_js(scene.node)?, scene.duration_ms)))
+      .map(|scene| {
+        let duration_ms = round::<u32, ValueError>("durationMs", scene.duration_ms)
+          .map_err(|error| Error::new(Status::InvalidArg, error.to_string()))?;
+
+        Ok((NodeSource::from_js(scene.node)?, duration_ms))
+      })
       .collect::<Result<Vec<_>>>()?;
     let mut options: RenderAnimationOptions<IgnoredAny> = deserialize_with_tracing(options)?;
 

@@ -35,6 +35,18 @@ describe("numeric options", () => {
     expect(image.length).toBeGreaterThan(0);
   });
 
+  test("renders an animation with a fractional durationMs and fps", async () => {
+    const animation = await renderer.renderAnimation({
+      scenes: [{ node, durationMs: 100.4 }],
+      width: 8,
+      height: 8,
+      fps: 9.6,
+      format: "webp",
+    });
+
+    expect(animation.length).toBeGreaterThan(0);
+  });
+
   test("names the option a negative width breaks", async () => {
     expect(() => renderer.render(node, { width: -1, height: 8 })).toThrow(
       "`width` must be a number from 0 to 4294967295, got -1",
