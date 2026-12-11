@@ -619,7 +619,7 @@ impl FilterImage {
       let source_width = self.pixmap.width() as usize;
       let target_width = target.width as usize;
       let width = overlap.width as usize;
-      let pixels = self.pixmap.pixels();
+      let pixels = self.pixmap.as_ref().pixels();
       let target_pixels = pixmap.pixels_mut();
 
       for row in 0..overlap.height as usize {
@@ -660,6 +660,8 @@ pub(crate) fn filter_image(
   // A scale past `f32` spreads nothing it could bound.
   let scale = scale.map(|axis| if axis.is_finite() { axis } else { 0.0 });
   let mut color_filters = ColorFilters::default();
+  #[cfg(not(feature = "svg"))]
+  let _ = reference_box;
 
   for (index, filter) in filters.iter().enumerate() {
     if let Some(tables) = filter.transfer_tables() {
