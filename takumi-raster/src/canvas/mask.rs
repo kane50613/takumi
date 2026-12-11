@@ -122,13 +122,13 @@ impl CanvasViewport {
     })
   }
 
-  /// The part of `bounds`, grown by `padding` on every side, inside the viewport.
-  pub(crate) fn clamp_bounds(self, bounds: SceneBounds, padding: i32) -> Option<Placement> {
+  /// The part of `bounds` inside the viewport.
+  pub(crate) fn clamp_bounds(self, bounds: SceneBounds) -> Option<Placement> {
     Placement::from_bounds(
-      bounds.left.saturating_sub(padding).max(self.origin.x),
-      bounds.top.saturating_sub(padding).max(self.origin.y),
-      bounds.right.saturating_add(padding).min(self.right()),
-      bounds.bottom.saturating_add(padding).min(self.bottom()),
+      bounds.left.max(self.origin.x),
+      bounds.top.max(self.origin.y),
+      bounds.right.min(self.right()),
+      bounds.bottom.min(self.bottom()),
     )
   }
 
@@ -184,7 +184,7 @@ impl NodeMask {
       mask.size,
       context.transform * Affine::translation(mask.offset.x, mask.offset.y),
     )
-    .and_then(|bounds| viewport.clamp_bounds(bounds, 1)) else {
+    .and_then(|bounds| viewport.clamp_bounds(bounds)) else {
       return Ok(Some(Self::Hidden));
     };
     let layer = canvas.begin_effect_subcanvas(placement)?;

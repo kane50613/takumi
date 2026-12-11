@@ -236,7 +236,7 @@ impl ScenePainter<'_, '_> {
         .and_then(|content| layer_placement(viewport, content, &context))
         .unwrap_or_else(|| viewport.placement()),
       None => bounds
-        .and_then(|bounds| viewport.clamp_bounds(bounds, 2))
+        .and_then(|bounds| viewport.clamp_bounds(bounds))
         .unwrap_or_else(|| viewport.placement()),
     };
     let mut count = 0;
@@ -467,7 +467,7 @@ fn placed<'r>(
 }
 
 /// cc's `RenderSurfaceImpl::CalculateClippedAccumulatedContentRect`: the group's source
-/// `content`, with a 2px margin, within the viewport its filters read from
+/// `content` within the viewport its filters read from
 /// (`CalculateExpandedClipForFilters`), clamped to the max texture size.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:cc/layers/render_surface_impl.cc>
 fn layer_placement(
@@ -484,12 +484,12 @@ fn layer_placement(
   );
 
   CanvasViewport::covering(read)
-    .and_then(|clip| clip.clamp_bounds(content, 2))
+    .and_then(|clip| clip.clamp_bounds(content))
     .map(clamp_to_max_texture_size)
 }
 
 /// cc's render surface for a group drawn in its own layer space: the group's `bounds`, in its
-/// parent's space, in the layer's, with a 2px margin, within the part of the parent's
+/// parent's space, in the layer's, within the part of the parent's
 /// `viewport` the layer reaches grown by what its filters read and write past it, clamped to the
 /// max texture size.
 fn layer_space_surface(
@@ -505,7 +505,7 @@ fn layer_space_surface(
     .and_then(|content| content.mapped(to_layer))
     .unwrap_or(visible);
 
-  CanvasViewport::render_surface(visible, reach, content, 2)
+  CanvasViewport::render_surface(visible, reach, content)
 }
 
 /// Paints `content`, a node's own, and its debug border, an inline formatting context over the
