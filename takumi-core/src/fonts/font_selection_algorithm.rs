@@ -15,7 +15,7 @@ pub(crate) struct FontSelectionAlgorithm {
 
 /// Blink's `FontSelectionAlgorithm::DistanceResult`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DistanceResult {
+struct DistanceResult {
   pub(crate) distance: FontSelectionValue,
   pub(crate) value: FontSelectionValue,
 }
@@ -38,7 +38,7 @@ impl FontSelectionAlgorithm {
   }
 
   /// Blink's `StretchDistance`.
-  pub(crate) fn stretch_distance(&self, capabilities: FontSelectionCapabilities) -> DistanceResult {
+  fn stretch_distance(&self, capabilities: FontSelectionCapabilities) -> DistanceResult {
     let width = capabilities.width;
 
     debug_assert!(width.is_valid());
@@ -77,7 +77,7 @@ impl FontSelectionAlgorithm {
   }
 
   /// Blink's `StyleDistance`.
-  pub(crate) fn style_distance(&self, capabilities: FontSelectionCapabilities) -> DistanceResult {
+  fn style_distance(&self, capabilities: FontSelectionCapabilities) -> DistanceResult {
     let slope = capabilities.slope;
     let zero = FontSelectionValue::default();
 
@@ -155,7 +155,7 @@ impl FontSelectionAlgorithm {
   }
 
   /// Blink's `WeightDistance`.
-  pub(crate) fn weight_distance(&self, capabilities: FontSelectionCapabilities) -> DistanceResult {
+  fn weight_distance(&self, capabilities: FontSelectionCapabilities) -> DistanceResult {
     let weight = capabilities.weight;
 
     debug_assert!(weight.is_valid());

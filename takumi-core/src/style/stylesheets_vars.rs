@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, mem};
 
 use cssparser::{ParseError, Parser, Token, TokenSerializationType};
 
@@ -271,7 +271,7 @@ impl<'a> Resolver<'a> {
     };
 
     self.cycles.push(name);
-    let saved_budget = std::mem::replace(&mut self.budget, MAX_VAR_OUTPUT_BYTES);
+    let saved_budget = mem::replace(&mut self.budget, MAX_VAR_OUTPUT_BYTES);
     let value =
       self.resolve_value(specified, depth + 1).and_then(
         |value| match CssWideKeyword::from_css_str(&value) {

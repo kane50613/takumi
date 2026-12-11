@@ -2662,7 +2662,7 @@ pub(crate) enum CascadeOrigin {
 }
 
 impl CascadeOrigin {
-  pub(crate) fn is_important(self) -> bool {
+  fn is_important(self) -> bool {
     self == Self::AuthorImportant
   }
 
@@ -2688,7 +2688,7 @@ pub(crate) struct CascadeSource {
 
 impl CascadeSource {
   /// An author rule's declaration, where nothing says where it cascades from.
-  pub(crate) const AUTHOR: Self = Self {
+  const AUTHOR: Self = Self {
     origin: CascadeOrigin::Author,
     layer: 0,
     rule: 0,
@@ -2774,7 +2774,7 @@ impl DeclarationImportance {
   }
 
   /// Records what a declaration marks important.
-  pub(crate) fn insert_declaration(&mut self, declaration: &StyleDeclaration) {
+  fn insert_declaration(&mut self, declaration: &StyleDeclaration) {
     self
       .longhands
       .extend(declaration.affected_longhands().iter());
@@ -2783,7 +2783,7 @@ impl DeclarationImportance {
   }
 
   /// Merges another importance set.
-  pub(crate) fn extend_from(&mut self, other: &Self) {
+  fn extend_from(&mut self, other: &Self) {
     self.longhands.union(&other.longhands);
     self.has_custom_property |= other.has_custom_property;
   }

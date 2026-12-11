@@ -33,7 +33,7 @@ pub struct AbsoluteColor {
 
 /// The bits of an [`AbsoluteColor`], which hash and compare as Blink's `Color::GetHash` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AbsoluteColorKey {
+pub(crate) struct AbsoluteColorKey {
   color_space: ColorSpace,
   bits: [u32; 4],
   missing: [bool; 4],
@@ -57,7 +57,7 @@ impl AbsoluteColor {
   /// Blink's `Color::kBlack`.
   pub const BLACK: Self = Self::from_rgba8(Color::black());
   /// Blink's `Color::kWhite`.
-  pub const WHITE: Self = Self::from_rgba8(Color::white());
+  pub(crate) const WHITE: Self = Self::from_rgba8(Color::white());
 
   /// Blink's `Color::FromRGBA32`: a legacy `rgb()` colour of 8-bit channels.
   pub const fn from_rgba8(Color([r, g, b, a]): Color) -> Self {
@@ -150,12 +150,12 @@ impl AbsoluteColor {
   }
 
   /// Blink's `Color::IsLegacy`: written in a form that predates CSS Color 4, with nothing missing.
-  pub fn is_legacy(&self) -> bool {
+  pub(crate) fn is_legacy(&self) -> bool {
     self.color_space.is_legacy() && !self.has_missing_components()
   }
 
   /// Blink's `Color::IsFullyTransparent`.
-  pub fn is_fully_transparent(&self) -> bool {
+  pub(crate) fn is_fully_transparent(&self) -> bool {
     self.alpha <= 0.0
   }
 
@@ -200,7 +200,7 @@ impl AbsoluteColor {
   }
 
   /// Blink's `Color::toSkColor4f`: unpremultiplied extended sRGB, the colour painting starts from.
-  pub fn to_srgb_float(self) -> [f32; 4] {
+  pub(crate) fn to_srgb_float(self) -> [f32; 4] {
     let [r, g, b] = self.to_srgb();
 
     [r, g, b, self.alpha]

@@ -33,7 +33,7 @@ pub(crate) enum SegmentSource<'a> {
 
 /// Blink's `RunInfoPart`.
 #[derive(Debug, Clone)]
-pub(crate) struct RunInfoPart {
+struct RunInfoPart {
   /// The result holding the run, and the run's index in it; none for a part without a run.
   run: Option<(Rc<ShapeResult>, usize)>,
   glyph_index: usize,
@@ -63,7 +63,7 @@ impl RunInfoPart {
   }
 
   /// Blink's `GetRunInfo`.
-  pub(crate) fn run_info(&self) -> Option<&ShapeResultRun> {
+  fn run_info(&self) -> Option<&ShapeResultRun> {
     self
       .run
       .as_ref()
@@ -87,7 +87,7 @@ impl RunInfoPart {
   }
 
   /// Blink's `OffsetToRunStartIndex`.
-  pub(crate) fn offset_to_run_start_index(&self) -> u32 {
+  fn offset_to_run_start_index(&self) -> u32 {
     self.offset
   }
 

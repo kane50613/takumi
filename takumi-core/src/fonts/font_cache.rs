@@ -34,11 +34,6 @@ impl FontCache {
     self.fallback_fonts.iter().filter_map(FaceData::loaded)
   }
 
-  /// Whether color faces come first for `font_fallback_priority`.
-  fn prefers_color(font_fallback_priority: FontFallbackPriority) -> bool {
-    font_fallback_priority.is_emoji()
-  }
-
   /// Blink's `FallbackFontForCharacter`.
   pub(crate) fn fallback_font_for_character(
     &self,
@@ -50,7 +45,7 @@ impl FontCache {
         .loaded_fonts()
         .find(|font| font.face.typeface.is_color == is_color && font.has_glyph(hint))
     };
-    let preferred = Self::prefers_color(font_fallback_priority);
+    let preferred = font_fallback_priority.is_emoji();
 
     match self.fallbacks.borrow_mut().entry((hint, preferred)) {
       Entry::Occupied(entry) => entry.get().clone(),
@@ -76,7 +71,7 @@ impl FontCache {
         FaceData::Pending(face) => !is_color && face.range_set.contains(u32::from(hint)),
       })
     };
-    let preferred = Self::prefers_color(font_fallback_priority);
+    let preferred = font_fallback_priority.is_emoji();
 
     match first_with_glyph(preferred).or_else(|| first_with_glyph(!preferred))? {
       FaceData::Loaded(_) => None,

@@ -89,7 +89,7 @@ impl SpacePair<Overflow> {
 }
 
 /// A pair of values for horizontal and vertical border radii.
-pub(crate) type BorderRadiusPair = SpacePair<Length>;
+type BorderRadiusPair = SpacePair<Length>;
 
 impl BorderRadiusPair {
   /// Resolves both radii to non-negative pixels against the border box.

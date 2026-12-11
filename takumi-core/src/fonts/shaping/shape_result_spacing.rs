@@ -57,7 +57,7 @@ impl<'a> ShapeResultSpacing<'a> {
   }
 
   /// Blink's `SetSpacing`.
-  pub(crate) fn set_spacing(
+  fn set_spacing(
     &mut self,
     letter_spacing: TextRunLayoutUnit,
     word_spacing: TextRunLayoutUnit,

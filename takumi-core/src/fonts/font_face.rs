@@ -254,7 +254,7 @@ impl FontFace {
   }
 
   /// Blink's `GetFontVariationSettings`: the descriptor's axes by tag, the last of a tag winning.
-  pub(crate) fn get_font_variation_settings(&self) -> Vec<Variation> {
+  fn get_font_variation_settings(&self) -> Vec<Variation> {
     let mut settings: Vec<Variation> = Vec::new();
 
     for variation in &self.descriptors.variation_settings {

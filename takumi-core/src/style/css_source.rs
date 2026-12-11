@@ -1,7 +1,7 @@
 //! The two shapes a caller can hand the `css` render option: stylesheet text,
 //! or a rule written as an object.
 
-use std::fmt::Write;
+use std::fmt::{self, Write};
 
 use cssparser::{ParseError, Parser};
 use selectors::parser::{ParseRelative, SelectorList};
@@ -42,7 +42,7 @@ impl<'de> Deserialize<'de> for Declarations {
     impl<'de> Visitor<'de> for DeclarationsVisitor {
       type Value = Declarations;
 
-      fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("a style object")
       }
 
@@ -177,8 +177,8 @@ pub enum CssSourceError {
   },
 }
 
-impl std::fmt::Display for CssSourceError {
-  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for CssSourceError {
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Prelude { rule, value } => {
         write!(formatter, "invalid {rule} \"{}\"", value.escape_debug())
@@ -203,7 +203,7 @@ impl<'de> Deserialize<'de> for CssSource {
     impl<'de> Visitor<'de> for SourceVisitor {
       type Value = CssSource;
 
-      fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("stylesheet text or a rule object")
       }
 

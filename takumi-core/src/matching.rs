@@ -193,16 +193,12 @@ impl<'a> StyleArena<'a> {
       root: root_kind,
       tailwind,
     };
-    arena.add_node(root, None, None);
+    arena.add_tree(root);
     arena
   }
 
-  fn add_node(
-    &mut self,
-    node: &'a Node,
-    parent: Option<usize>,
-    prev_sibling: Option<usize>,
-  ) -> usize {
+  /// Adds `root` and its descendants in tree order.
+  fn add_tree(&mut self, root: &'a Node) {
     struct ChildFrame<'a> {
       parent_index: usize,
       children: &'a [Node],
@@ -210,10 +206,10 @@ impl<'a> StyleArena<'a> {
       current_prev: Option<usize>,
     }
 
-    let root_index = self.push_node(node, parent, prev_sibling);
+    let root_index = self.push_node(root, None, None);
     let mut stack = Vec::new();
 
-    if let Some(children) = node.children() {
+    if let Some(children) = root.children() {
       stack.push(ChildFrame {
         parent_index: root_index,
         children,
@@ -247,8 +243,6 @@ impl<'a> StyleArena<'a> {
         });
       }
     }
-
-    root_index
   }
 
   fn push_node(
@@ -541,7 +535,7 @@ impl Element for ArenaElement<'_> {
   type Impl = SelectorImpl;
 
   fn opaque(&self) -> OpaqueElement {
-    OpaqueElement::new(self.style_node().node)
+    OpaqueElement::new(self.node())
   }
 
   fn parent_element(&self) -> Option<Self> {
@@ -591,17 +585,14 @@ impl Element for ArenaElement<'_> {
   }
 
   fn is_same_type(&self, other: &Self) -> bool {
-    match (
-      self.style_node().node.tag_name(),
-      other.style_node().node.tag_name(),
-    ) {
+    match (self.node().tag_name(), other.node().tag_name()) {
       (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
       (a, b) => a == b,
     }
   }
 
   fn has_id(&self, id: &Ident, _case_sensitivity: CaseSensitivity) -> bool {
-    self.style_node().node.id() == Some(&**id)
+    self.node().id() == Some(&**id)
   }
 
   fn has_class(&self, name: &Ident, _case_sensitivity: CaseSensitivity) -> bool {
@@ -689,7 +680,7 @@ impl Element for ArenaElement<'_> {
     // them. With none, `:lang()` never matches.
     let mut current = Some(*self);
     while let Some(element) = current {
-      if let Some(lang) = element.style_node().node.attribute("lang") {
+      if let Some(lang) = element.node().attribute("lang") {
         return lang_matches(lang, range);
       }
       current = element.parent_element();
@@ -715,7 +706,7 @@ impl Element for ArenaElement<'_> {
     false
   }
   fn add_element_unique_hashes(&self, filter: &mut BloomFilter) -> bool {
-    add_node_unique_hashes_to_filter(self.style_node().node, filter)
+    add_node_unique_hashes_to_filter(self.node(), filter)
   }
 }
 
@@ -1569,7 +1560,7 @@ fn scope_roots(
         .any(|&(outer, _)| matches(start, root, outer, ctx)),
       None => {
         (match scope.owner {
-          Some(owner) => root.style_node().node.metadata.style_owner == Some(owner),
+          Some(owner) => root.node().metadata.style_owner == Some(owner),
           None => root.parent_element().is_none(),
         }) && !outer_roots.is_empty()
       }
@@ -1611,27 +1602,21 @@ fn record_matches<'a>(
   };
   let layer = rule.layer_order.map(|layer| layer_offset + layer);
 
-  if !rule.normal_declarations.is_empty() {
-    bucket.push(MatchedRule {
-      important: false,
-      layer_order: layer_order(layer, false, layers),
-      specificity,
-      proximity,
-      source_order,
-      id: RuleId::Sheet(source_order),
-      declarations: MatchedBlock::Sheet(&rule.normal_declarations),
-    });
-  }
-  if !rule.important_declarations.is_empty() {
-    bucket.push(MatchedRule {
-      important: true,
-      layer_order: layer_order(layer, true, layers),
-      specificity,
-      proximity,
-      source_order,
-      id: RuleId::Sheet(source_order),
-      declarations: MatchedBlock::Sheet(&rule.important_declarations),
-    });
+  for (important, declarations) in [
+    (false, &rule.normal_declarations),
+    (true, &rule.important_declarations),
+  ] {
+    if !declarations.is_empty() {
+      bucket.push(MatchedRule {
+        important,
+        layer_order: layer_order(layer, important, layers),
+        specificity,
+        proximity,
+        source_order,
+        id: RuleId::Sheet(source_order),
+        declarations: MatchedBlock::Sheet(declarations),
+      });
+    }
   }
 }
 
@@ -1781,7 +1766,7 @@ struct ReachingTwRule<'a> {
 /// Whether the language `lang` matches `range`, as stable Blink's `SelectorChecker` matches
 /// `:lang()`: a malformed or empty `lang` never matches, and `range` matches it as a prefix that
 /// ends at a subtag.
-pub(crate) fn lang_matches(lang: &str, range: &str) -> bool {
+fn lang_matches(lang: &str, range: &str) -> bool {
   is_valid_language_tag(lang)
     && lang
       .get(..range.len())
@@ -1818,6 +1803,18 @@ mod tests {
     viewport::Viewport,
   };
 
+  fn context(css: &str) -> RenderContext {
+    RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::default())
+          .build(),
+      )
+      .stylesheet(Arc::new(StyleSheet::parse(css).expect("stylesheet parses")))
+      .build()
+  }
+
   #[test]
   fn a_malformed_or_empty_lang_never_matches() {
     assert!(lang_matches("en-US", "en"));
@@ -1830,16 +1827,7 @@ mod tests {
 
   #[test]
   fn a_class_splits_on_ascii_whitespace_only() {
-    let stylesheet = StyleSheet::parse(".a > .c { display: none }").expect("stylesheet parses");
-    let context = RenderContext::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .stylesheet(Arc::new(stylesheet))
-      .build();
+    let context = context(".a > .c { display: none }");
     let parent = |class_name: &str| {
       Node::container([Node::container([]).with_class_name("c")]).with_class_name(class_name)
     };
@@ -1861,20 +1849,10 @@ mod tests {
 
   #[test]
   fn root_matches_the_document_element_under_an_initial_containing_block() {
-    let stylesheet = StyleSheet::parse(
+    let context = context(
       "html { width: 10px } :root { width: 20px } :root > body { width: 30px } \
        * > html { height: 40px } * { padding-left: 5px }",
-    )
-    .expect("stylesheet parses");
-    let context = RenderContext::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .stylesheet(Arc::new(stylesheet))
-      .build();
+    );
     let html = Node::container([Node::container([]).with_tag_name("body")]).with_tag_name("html");
     let initial_containing_block =
       RenderNode::from_initial_containing_block(&context, Node::container([html]));
@@ -1892,16 +1870,7 @@ mod tests {
   }
 
   fn list_is_drawn(css: &str, first_off: bool) -> bool {
-    let stylesheet = StyleSheet::parse(css).expect("stylesheet parses");
-    let context = RenderContext::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::default())
-          .build(),
-      )
-      .stylesheet(Arc::new(stylesheet))
-      .build();
+    let context = context(css);
     let li = |off: bool, children| {
       Node::container(children)
         .with_tag_name("li")

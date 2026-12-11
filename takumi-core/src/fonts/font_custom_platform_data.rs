@@ -214,7 +214,7 @@ impl FontCustomPlatformData {
   }
 
   /// Skia's `SkTypeface::isBold`.
-  pub(crate) fn is_bold(&self) -> bool {
+  fn is_bold(&self) -> bool {
     self.attributes.weight.value() >= SK_SEMI_BOLD_WEIGHT
   }
 

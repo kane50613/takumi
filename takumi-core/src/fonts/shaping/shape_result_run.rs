@@ -83,7 +83,7 @@ impl GlyphDataCollection {
   }
 
   /// Blink's `CopyFrom`.
-  pub(crate) fn copy_from(&mut self, first: &Self, second: &Self) {
+  fn copy_from(&mut self, first: &Self, second: &Self) {
     let first_size = first.size();
     let second_size = second.size();
 
@@ -289,7 +289,7 @@ impl ShapeResultRun {
   }
 
   /// Blink's `NumGraphemes`.
-  pub(crate) fn num_graphemes(&self, start: u32, end: u32) -> u32 {
+  fn num_graphemes(&self, start: u32, end: u32) -> u32 {
     let Some(graphemes) = self.glyph_data.graphemes() else {
       return 0;
     };
@@ -306,11 +306,7 @@ impl ShapeResultRun {
   }
 
   /// Blink's `XPositionForOffset`.
-  pub(crate) fn x_position_for_offset(
-    &self,
-    offset: u32,
-    adjust_mid_cluster: AdjustMidCluster,
-  ) -> f32 {
+  fn x_position_for_offset(&self, offset: u32, adjust_mid_cluster: AdjustMidCluster) -> f32 {
     debug_assert!(offset <= self.num_characters);
 
     let glyphs = self.glyph_data.glyphs();
@@ -667,7 +663,7 @@ impl ShapeResultRun {
   }
 
   /// Blink's `CanMerge`.
-  pub(crate) fn can_merge(&self, other: &Self) -> bool {
+  fn can_merge(&self, other: &Self) -> bool {
     let same_font = match (&self.font_data, &other.font_data) {
       (Some(a), Some(b)) => Rc::ptr_eq(a, b),
       (None, None) => true,

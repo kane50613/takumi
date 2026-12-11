@@ -66,7 +66,7 @@ impl Neg for FontSelectionValue {
 pub(crate) const ITALIC_THRESHOLD: FontSelectionValue = FontSelectionValue::new(14.0);
 
 /// Blink's `kFontSelectionZeroValue`.
-pub(crate) const FONT_SELECTION_ZERO_VALUE: FontSelectionValue = FontSelectionValue::new(0.0);
+const FONT_SELECTION_ZERO_VALUE: FontSelectionValue = FontSelectionValue::new(0.0);
 /// Blink's `kNormalSlopeValue`.
 pub(crate) const NORMAL_SLOPE_VALUE: FontSelectionValue = FontSelectionValue::new(0.0);
 /// Blink's `kItalicSlopeValue`.
@@ -194,7 +194,7 @@ impl FontSelectionRange {
   }
 
   /// Blink's `UniqueValue`.
-  pub(crate) fn unique_value(&self) -> u32 {
+  fn unique_value(&self) -> u32 {
     (u32::from(self.minimum.raw_value() as u16) << 16) | u32::from(self.maximum.raw_value() as u16)
   }
 

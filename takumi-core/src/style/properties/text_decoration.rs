@@ -463,7 +463,7 @@ pub enum TextUnderlineOffset {
 
 impl TextUnderlineOffset {
   /// Resolves the offset to pixels, or `None` for `auto`.
-  pub(crate) fn resolve_px(&self, sizing: &SizingContext) -> Option<f32> {
+  fn resolve_px(&self, sizing: &SizingContext) -> Option<f32> {
     match self {
       Self::Auto => None,
       Self::Length(length) => Some(length.to_px(sizing, sizing.font_size)),

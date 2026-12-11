@@ -21,7 +21,7 @@ use crate::{
 
 /// Blink's `ShapeResultCharacterData`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ShapeResultCharacterData {
+struct ShapeResultCharacterData {
   pub(crate) x_position: LayoutUnit,
   pub(crate) is_cluster_base: bool,
   pub(crate) safe_to_break_before: bool,
@@ -368,7 +368,7 @@ impl ShapeResult {
   }
 
   /// Blink's `OffsetForPosition` with a `GlyphIndexResult`.
-  pub(crate) fn offset_for_position_result(
+  fn offset_for_position_result(
     &self,
     target_x: f32,
     break_glyphs: BreakGlyphsOption,
@@ -955,7 +955,7 @@ impl ShapeResult {
   }
 
   /// Blink's `InsertRun` for a run already filled.
-  pub(crate) fn insert_run(&mut self, run: ShapeResultRun) {
+  fn insert_run(&mut self, run: ShapeResultRun) {
     let position = if run.is_ltr() {
       self
         .runs

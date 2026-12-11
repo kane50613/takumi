@@ -26,7 +26,7 @@ const SAFE_INT_MAX_PX: f32 = i32::MAX as f32;
 /// rest rounds toward zero.
 ///
 /// [snap a length as a border width]: https://drafts.csswg.org/css-values-4/#snap-a-length-as-a-border-width
-pub(crate) fn snap_as_border_width(device_px: f32) -> f32 {
+fn snap_as_border_width(device_px: f32) -> f32 {
   let truncated = device_px.trunc();
 
   if truncated == 0.0 && device_px != 0.0 {
@@ -334,7 +334,7 @@ impl Length {
 
   /// The length of `value` of `unit`, the inverse of [`Self::literal`], or `None` for a unit that
   /// is not a length or percentage.
-  pub(crate) fn from_literal(value: f32, unit: Unit) -> Option<Self> {
+  fn from_literal(value: f32, unit: Unit) -> Option<Self> {
     Some(match unit {
       Unit::Percent => Self::Percentage(value),
       Unit::Px => Self::Px(value),

@@ -428,7 +428,7 @@ impl HorizontalKeyword {
   }
 
   /// Returns the mixed angle in degrees.
-  pub(crate) fn vertical_mixed_degrees(&self) -> f32 {
+  fn vertical_mixed_degrees(&self) -> f32 {
     match self {
       HorizontalKeyword::Left => -45.0,
       HorizontalKeyword::Right => 45.0,
