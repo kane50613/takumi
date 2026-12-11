@@ -91,13 +91,18 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
       type: '"twemoji" | "blobmoji" | "noto" | "openmoji" | "fluent" | "fluentFlat" | false',
       default: '"twemoji"',
       description:
-        'Where the images come from for the emoji no loaded font draws. `false` leaves every emoji to the fonts. `"from-font"` is a deprecated name for `false`.',
+        'Where the images come from for the emoji no loaded font draws. `false` leaves every emoji to the fonts. `"from-font"` is a deprecated name for `false`. A `loadFallbacks` of your own replaces this.',
       typeDescriptionLink: "/docs/images#emoji",
     },
     graphemeImages: {
       type: "Record<string, string>",
       description: "The image `src` each grapheme draws as, in place of its glyphs.",
       typeDescriptionLink: "/docs/images#images-of-your-own",
+    },
+    loadFallbacks: {
+      type: "(fallbacks: Fallback[]) => FallbackAsset[] | undefined",
+      description: "Returns fonts and images for the graphemes no loaded font draws.",
+      typeDescriptionLink: "/docs/fonts#load-fonts-for-missing-characters",
     },
     timeMs: {
       type: "number",
