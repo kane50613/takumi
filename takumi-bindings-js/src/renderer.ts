@@ -8,12 +8,7 @@ import {
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import { defaultStore, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
 import type { JsonSource } from "./node-source";
-import type {
-  ListedFont,
-  FallbackFontsLoader,
-  GraphemeImagesLoader,
-  PrepareExtras,
-} from "./prepared";
+import type { ListedFont, FallbackFontsLoader, PrepareExtras } from "./prepared";
 import { warnFontLoadFailed } from "./warning";
 import { unicodeRangeOf } from "./unicode-range";
 
@@ -152,13 +147,11 @@ type RenderExtras = {
   signal?: AbortSignal;
   images?: ImagesInput;
   loadFallbackFonts?: FallbackFontsLoader;
-  loadGraphemeImages?: GraphemeImagesLoader;
   /**
-   * Where the images come from for the emoji no loaded font draws. `"from-font"` leaves every emoji
-   * to the fonts, and a `loadGraphemeImages` hook replaces this.
-   * @default "from-font"
+   * The emoji set to draw the emoji no loaded font draws from. `false` leaves them to the fonts.
+   * @default false
    */
-  emoji?: EmojiType | "from-font";
+  emoji?: EmojiType | false;
 };
 
 /**

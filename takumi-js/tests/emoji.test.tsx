@@ -50,17 +50,12 @@ test("leaves an emoji whose image fails to fetch to the fonts", async () => {
   expect(center(image)).not.toEqual([255, 0, 0, 255]);
 });
 
-test("draws a cluster as the image a loadGraphemeImages hook returns, in place of emoji", async () => {
+test.each([false, "from-font"] as const)("fetches no emoji image with emoji: %p", async (emoji) => {
   const fetch = stubFetch();
-  const image = await render(<div style={{ fontSize: 20 }}>😀</div>, {
-    ...raw,
-    images: { fetch },
-    loadGraphemeImages: (clusters) =>
-      clusters.includes("😀") ? { "😀": "https://example.com/smile.svg" } : undefined,
-  });
 
-  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://example.com/smile.svg"]);
-  expect(center(image)).toEqual([255, 0, 0, 255]);
+  await render(<div style={{ fontSize: 20 }}>😀</div>, { ...raw, emoji, images: { fetch } });
+
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test("draws a ZWJ sequence as one image, keeping it text", async () => {
@@ -106,7 +101,7 @@ test("leaves a grapheme image of its own that fails to fetch to the fonts, witho
 
   await render(<div style={{ fontSize: 20 }}>中</div>, {
     ...raw,
-    emoji: "from-font",
+    emoji: false,
     images: { fetch },
     graphemeImages: { 中: "https://images.test/zhong.png" },
   });

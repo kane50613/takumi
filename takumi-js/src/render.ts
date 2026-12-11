@@ -36,11 +36,12 @@ type SharedRenderExtras = {
   jsx?: FromJsxOptions;
   images?: ImagesInput;
   /**
-   * Where the images come from for the emoji no loaded font draws. `"from-font"` leaves every emoji
-   * to the fonts, and a `loadGraphemeImages` hook replaces this.
+   * The emoji set to draw the emoji no loaded font draws from. `false` leaves them to the fonts, as
+   * the deprecated `"from-font"` does.
    * @default "twemoji"
    */
-  emoji?: EmojiType | "from-font";
+  // TODO(v3): remove `"from-font"`.
+  emoji?: EmojiType | false | "from-font";
 };
 
 type ManagedRendererOptions = {
@@ -69,17 +70,17 @@ type CssOptions = {
 
 type InnerRenderOptions = DistributiveOmit<
   napi.RenderOptions | wasm.RenderOptions,
-  "images" | "css"
+  "images" | "css" | "emoji"
 > &
   CssOptions;
 type InnerSvgRenderOptions = DistributiveOmit<
   napi.SvgRenderOptions | wasm.SvgRenderOptions,
-  "images" | "css"
+  "images" | "css" | "emoji"
 > &
   CssOptions;
 type InnerRenderAnimationOptions = DistributiveOmit<
   napi.RenderAnimationOptions | wasm.RenderAnimationOptions,
-  "images" | "css"
+  "images" | "css" | "emoji"
 > &
   CssOptions;
 
@@ -140,6 +141,11 @@ async function resolveContent(
   }
 
   return transformElement(element, options);
+}
+
+/** The emoji set `emoji` names, defaulting to Twemoji. */
+function emojiSet(emoji: SharedRenderExtras["emoji"] = "twemoji"): EmojiType | false {
+  return emoji === "from-font" ? false : emoji;
 }
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
@@ -224,10 +230,10 @@ async function prepareScene<T extends PipelineOptions>(
     ...layout,
     images: options?.images,
     signal: options?.signal,
-    emoji: options?.emoji ?? "twemoji",
+    emoji: emojiSet(options?.emoji),
   });
 
-  const { loadFallbackFonts: _, loadGraphemeImages: _hook, ...output } = layout;
+  const { loadFallbackFonts: _, ...output } = layout;
 
   return { renderer, prepared, output: { ...output, signal: options?.signal } };
 }
@@ -336,7 +342,7 @@ async function prepareAnimation(
   const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
-    emoji: options.emoji ?? "twemoji",
+    emoji: emojiSet(options.emoji),
     css: mergeCss(
       options,
       scenes.flatMap((scene) => scene.css),

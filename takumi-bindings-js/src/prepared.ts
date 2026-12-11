@@ -58,8 +58,7 @@ export type PrepareExtras = {
   images?: PrepareImagesInput;
   signal?: AbortSignal;
   loadFallbackFonts?: FallbackFontsLoader;
-  loadGraphemeImages?: GraphemeImagesLoader;
-  emoji?: EmojiType | "from-font";
+  emoji?: EmojiType | false;
 };
 
 /**
@@ -91,7 +90,6 @@ export function splitExtras<T extends SourceExtras>({
   signal,
   fontFamilies,
   loadFallbackFonts,
-  loadGraphemeImages,
   emoji,
   graphemeImages,
   ...layout
@@ -103,7 +101,6 @@ export function splitExtras<T extends SourceExtras>({
       signal,
       fontFamilies,
       loadFallbackFonts,
-      loadGraphemeImages,
       emoji,
       graphemeImages,
     },
@@ -113,14 +110,6 @@ export function splitExtras<T extends SourceExtras>({
 
 /** Returns fonts for the characters no font of a render draws, which then load as part of its `fonts`. */
 export type FallbackFontsLoader = (characters: string[]) => Awaitable<FontLoader[] | undefined>;
-
-/**
- * Returns the image `src` to draw each grapheme cluster no font of a render draws as, such as an
- * emoji's image URL. A cluster left out falls back to the fonts.
- */
-export type GraphemeImagesLoader = (
-  clusters: string[],
-) => Awaitable<Record<string, string> | undefined>;
 
 /**
  * Public `prepare` options for a backend whose binding options are {@link TInternal}.
@@ -392,15 +381,8 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   needs: SourceReader,
   fetchMissing: boolean,
 ): Promise<PreparedState<TSource, TLayout>> {
-  const {
-    fonts,
-    fontFamilies,
-    images = [],
-    signal,
-    loadFallbackFonts,
-    emoji = "from-font",
-    loadGraphemeImages = emoji === "from-font" ? undefined : emojiImages(emoji),
-  } = extras;
+  const { fonts, fontFamilies, images = [], signal, loadFallbackFonts, emoji = false } = extras;
+  const mapEmoji = emoji ? emojiImages(emoji) : undefined;
 
   signal?.throwIfAborted();
 
@@ -455,17 +437,15 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     entries.length > 0 ? needs({ ...request, images: entries }) : read();
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
   /**
-   * Maps the clusters `coverage` finds no font for to images with `loadGraphemeImages`, fetching the
-   * ones a read reports, and returns that read, or `coverage` when the hook maps none.
+   * Maps the emoji `coverage` finds no font for to `emoji`'s images, fetching the ones a read
+   * reports, and returns that read, or `coverage` when it maps none.
    */
-  const mapGraphemeImages = async (
+  const mapEmojiImages = async (
     coverage: SourceNeeds | undefined,
     read: () => Awaitable<SourceNeeds>,
   ): Promise<SourceNeeds | undefined> => {
     const clusters = coverage?.missingClusters ?? [];
-    const graphemeImages = clusters.length > 0 ? await loadGraphemeImages?.(clusters) : undefined;
-
-    signal?.throwIfAborted();
+    const graphemeImages = clusters.length > 0 ? mapEmoji?.(clusters) : undefined;
 
     if (!graphemeImages || Object.keys(graphemeImages).length === 0) {
       return coverage;
@@ -572,7 +552,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       const kept = subset && registry.without(subset, failedFontFiles);
 
       // Without a fetch, a read checks what no font draws only for the hooks.
-      if (!fetchMissing && !loadFallbackFonts && !loadGraphemeImages) {
+      if (!fetchMissing && !loadFallbackFonts && !mapEmoji) {
         return {
           fonts: kept,
           fontFamilies,
@@ -584,7 +564,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
       // A read saw each listed font as loading, which a listed font that failed makes wrong, and
       // saw none of the fonts when none is listed.
-      const coverage = await mapGraphemeImages(
+      const coverage = await mapEmojiImages(
         listed && kept?.length === subset?.length
           ? reached
           : resolvedFonts

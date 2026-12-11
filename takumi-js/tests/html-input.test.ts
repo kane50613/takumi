@@ -4,7 +4,7 @@ import { render, renderAnimation } from "../src";
 
 const raw = { width: 10, height: 10, format: "raw" } as const;
 
-test.each(["twemoji", "from-font"] as const)(
+test.each(["twemoji", false] as const)(
   "hands HTML to the renderer as written with %s emoji",
   async (emoji) => {
     const renderer = new Renderer();
@@ -31,7 +31,7 @@ test("fetches the emoji and stylesheet images HTML draws", async () => {
   ]);
 });
 
-test.each(["twemoji", "from-font"] as const)(
+test.each(["twemoji", false] as const)(
   "hands an HTML scene to the renderer as written with %s emoji",
   async (emoji) => {
     const renderer = new Renderer();

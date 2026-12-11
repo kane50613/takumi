@@ -82,9 +82,9 @@ satori 0.63 draws a variable font at its default instance. Takumi applies `font-
 
 ## Emoji
 
-`next/og` resolves emoji through satori's `loadAdditionalAsset` callback. Takumi's `ImageResponse` and `render` take the same `emoji` option with the same values, and [Image loading & emoji](/docs/images#dynamic-fetching) lists each set and where it comes from.
+`next/og` resolves emoji through satori's `loadAdditionalAsset` callback. Takumi's `ImageResponse` and `render` take the same `emoji` option with the same values, and [Image loading & emoji](/docs/images#emoji-sets) lists each set and where it comes from.
 
-An emoji a registered color font draws comes from that font. Set `emoji: "from-font"` to fetch no emoji image at all. See [Emoji](/docs/images#emoji).
+An emoji a registered color font draws comes from that font. Set `emoji: false` to fetch no emoji image at all. See [Emoji](/docs/images#emoji).
 
 Satori's `graphemeImages` option carries over as written. It maps a grapheme to the image `src` drawn in its place, whatever the fonts draw.
 

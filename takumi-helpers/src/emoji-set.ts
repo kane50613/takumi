@@ -83,7 +83,7 @@ export function isEmojiSegment(segment: string): boolean {
   );
 }
 
-/** A `loadGraphemeImages` hook drawing each emoji among the clusters no font draws as `type`'s image. */
+/** Maps each emoji among `clusters` to `type`'s image of it, leaving out the other clusters. */
 export function emojiImages(type: EmojiType): (clusters: string[]) => Record<string, string> {
   return (clusters) =>
     Object.fromEntries(
