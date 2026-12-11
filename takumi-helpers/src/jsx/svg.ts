@@ -155,6 +155,8 @@ function serializeAttributes(props: Record<string, unknown>): string {
     const text =
       key === "style" && typeof value === "object" ? serializeStyle(value) : String(value);
 
+    if (key === "style" && text === "") continue;
+
     attributes += ` ${name}="${escapeXml(text)}"`;
   }
 
@@ -167,8 +169,11 @@ function attributeName(prop: string): string {
   return propertiesToKebabCase.has(prop) ? camelToKebab(prop) : prop;
 }
 
+// Skips the values React DOM's `pushStyleAttribute` skips:
+// https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/server/ReactFizzConfigDOM.js
 function serializeStyle(style: object): string {
   return Object.entries(style)
+    .filter(([, value]) => value != null && typeof value !== "boolean" && value !== "")
     .map(([key, value]) => {
       const property = camelToKebab(key);
       const text =

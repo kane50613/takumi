@@ -143,10 +143,22 @@ test("serializeSvg keeps valid style values that contain semicolons", () => {
   expect(serializeSvg(<svg style={{ stroke: "blue;" }} />)).toContain('style="stroke:blue;"');
 });
 
-test("serializeSvg keeps an empty style object empty", () => {
-  expect(serializeSvg(<svg style={{}} />)).toBe(
-    '<svg style="" xmlns="http://www.w3.org/2000/svg"></svg>',
+test("serializeSvg drops an empty style object", () => {
+  expectReactDomMarkup(<svg xmlns="http://www.w3.org/2000/svg" style={{}} />);
+});
+
+test("serializeSvg skips nullish, boolean, and empty style values", () => {
+  // Untyped input, such as JSON, reaches the serializer with null and boolean values too.
+  const untyped = JSON.parse('{ "opacity": null, "visibility": false, "fill": "red" }');
+
+  expectReactDomMarkup(<svg xmlns="http://www.w3.org/2000/svg" style={untyped} />);
+  expectReactDomMarkup(
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      style={{ transform: undefined, stroke: "", fill: "red" }}
+    />,
   );
+  expectReactDomMarkup(<svg xmlns="http://www.w3.org/2000/svg" style={{ opacity: undefined }} />);
 });
 
 test("serializeSvg rejects style entries that leave their declaration", () => {
