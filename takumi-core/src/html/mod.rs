@@ -1144,7 +1144,7 @@ mod tests {
   }
 
   /// A `style` attribute is a declaration list, and CSS drops only the declaration it
-  /// cannot read. An unreadable width used to take the whole attribute down with it.
+  /// cannot read.
   #[test]
   fn an_unreadable_declaration_leaves_its_neighbours_alone() {
     let block = StyleDeclarationBlock::parse_loosy("font-size:64px;width:wider;color:red");
