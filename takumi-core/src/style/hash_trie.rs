@@ -4,6 +4,7 @@
 use std::{
   borrow::Borrow,
   hash::{BuildHasher, Hash},
+  iter, mem, slice,
   sync::Arc,
 };
 
@@ -91,9 +92,9 @@ impl<K: Clone + Eq + Hash, V: Clone> HashTrie<K, V> {
   /// Every entry, in no particular order.
   pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
     let mut pending: Vec<&Node<K, V>> = self.root.as_deref().into_iter().collect();
-    let mut entries: std::slice::Iter<'_, (K, V)> = [].iter();
+    let mut entries: slice::Iter<'_, (K, V)> = [].iter();
 
-    std::iter::from_fn(move || {
+    iter::from_fn(move || {
       loop {
         if let Some((key, value)) = entries.next() {
           return Some((key, value));
@@ -138,7 +139,7 @@ fn insert<K: Clone + Eq, V: Clone>(
       let mut slots: [Option<Arc<Node<K, V>>>; WIDTH] = Default::default();
 
       slots[slot(*leaf_hash, depth)] =
-        Some(Arc::new(Node::Leaf(*leaf_hash, std::mem::take(entries))));
+        Some(Arc::new(Node::Leaf(*leaf_hash, mem::take(entries))));
 
       let added = insert(&mut slots[slot(hash, depth)], hash, key, value, depth + 1);
 
