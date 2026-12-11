@@ -87,10 +87,16 @@ impl BlurType {
     }
   }
 
-  /// How far a blur of `radius` carries ink, linear in `radius` so a transform's scale carries it.
+  /// How far a blur of `radius`, in the pixels it blurs, carries ink. A filter's blur reaches only
+  /// as far as its capped sigma, as Skia's `SkBlurImageFilter::kernelBounds` maps it.
   #[inline]
   pub fn extent(self, radius: f32) -> f32 {
-    blur::reach(self.to_sigma(radius))
+    let sigma = self.to_sigma(radius);
+
+    blur::reach(match self {
+      BlurType::Filter => blur::image_filter_sigma(sigma),
+      BlurType::Shadow => sigma,
+    })
   }
 }
 
@@ -158,12 +164,12 @@ impl Filter {
     scale: Point<f32>,
     direction: MapDirection,
   ) -> SceneBounds {
-    // The decimated blur's reach at each scaled deviation, where cc's `MapStdDeviation` takes
-    // three of them.
+    // The decimated blur's reach at each scaled deviation, capped as Skia's `SkBlurImageFilter`
+    // caps it, where cc's `MapStdDeviation` takes three of them.
     let spread = |sigma: f32| {
       (
-        blur::reach((sigma * scale.x).abs()),
-        blur::reach((sigma * scale.y).abs()),
+        BlurType::Filter.extent((sigma * scale.x).abs()),
+        BlurType::Filter.extent((sigma * scale.y).abs()),
       )
     };
     let outset = |(x, y): (f32, f32), (dx, dy): (f32, f32)| {
