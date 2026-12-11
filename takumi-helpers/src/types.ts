@@ -191,15 +191,4 @@ export interface CacheKindStats {
 export interface RendererOptions {
   /** The memory the renderer keeps across renders. */
   cache?: CacheOptions;
-  /** @deprecated Use `cache.maxBytes`. */
-  cacheMaxBytes?: number;
-  /**
-   * `0` keeps no fonts, as `cache.fonts: "none"` does. Any other value has no effect, as fonts
-   * share `cache.maxBytes`.
-   * @deprecated Use `cache.fonts`.
-   */
-  fontCacheMaxBytes?: number;
 }
-
-/** @deprecated Use `RendererOptions`. */
-export type FontCacheOptions = RendererOptions;

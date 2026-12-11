@@ -30,9 +30,7 @@ const png = await new Renderer().render(node, { width: 1200, height: 630, css })
 ## What it exports
 
 - **`@takumi-rs/helpers/jsx`:** `fromJsx()` converts JSX to a node tree and its CSS.
-- **`@takumi-rs/helpers/html`:** `fromHtml()` converts an HTML string to a node tree and its CSS. It is synchronous.
-- **`@takumi-rs/helpers`:** `container()`, `text()`, and `image()` build nodes by hand. `googleFonts()` and `fontFromUrl()` load fonts. `prepareImages()` fetches the remote images a tree uses.
-- **`@takumi-rs/helpers/emoji`:** `extractEmojis()` replaces emoji in text nodes with image nodes from a provider such as Twemoji.
+- **`@takumi-rs/helpers`:** `container()`, `text()`, and `image()` build nodes by hand. `googleFonts()` and `fontFromUrl()` load fonts.
 
 ## License
 

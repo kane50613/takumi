@@ -8,7 +8,6 @@ import type {
   Node,
   RendererOptions,
 } from "@takumi-rs/helpers";
-import type { Properties } from "csstype";
 
 export {
   ContainerNode,
@@ -30,18 +29,6 @@ export type {
 
 export type ByteBuf = Uint8Array | ArrayBuffer | Buffer;
 
-/** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-export type KeyframesMap = Record<string, Record<string, Properties>>;
-/** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-export type KeyframesRuleList = {
-  name: string;
-  keyframes: {
-    offsets: number[];
-    declarations: Record<string, Properties>;
-  }[];
-}[];
-/** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-export type Keyframes = KeyframesMap | KeyframesRuleList;
 export type { CssInput };
 
 /** Output format for static images. */
@@ -98,14 +85,6 @@ export type RenderOptions = {
    * object.
    */
   css?: CssInput[];
-  /**
-   * @deprecated Use `css` instead. Will be removed in v3.
-   */
-  stylesheets?: string[];
-  /**
-   * @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3.
-   */
-  keyframes?: Keyframes;
   /**
    * Whether to draw debug borders.
    */
@@ -178,14 +157,6 @@ export type RenderAnimationOptions = {
    */
   css?: CssInput[];
   /**
-   * @deprecated Use `css` instead. Will be removed in v3.
-   */
-  stylesheets?: string[];
-  /**
-   * @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3.
-   */
-  keyframes?: Keyframes;
-  /**
    * Defines the ratio resolution of the image to the physical pixels.
    * @default 1.0
    */
@@ -221,10 +192,6 @@ export type FontDetails = {
    * subset of a family under the same `name` with its own ranges.
    */
   unicodeRange?: [number, number][];
-  /** @deprecated Register under `name` with `unicodeRange` instead. */
-  subsetOf?: string;
-  /** @deprecated Ignored; `unicodeRange` decides which subset serves a codepoint. */
-  subsetRank?: number;
   /**
    * CSS generic family keyword this font resolves for, so stacks ending in e.g.
    * `monospace` reach it without naming the family.
@@ -250,16 +217,6 @@ export type ImageSource = {
   data: ByteBuf;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
   cache?: ImageCacheMode;
-};
-
-export type KeyframeRule = {
-  offsets: number[];
-  declarations: Record<string, Properties>;
-};
-
-export type KeyframesRule = {
-  name: string;
-  keyframes: KeyframeRule[];
 };
 
 export type Font = FontDetails | ByteBuf;

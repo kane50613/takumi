@@ -1,6 +1,7 @@
 import type { CssInput, Node } from "@takumi-rs/helpers";
 import {
   type DocumentInput,
+  type FallbacksLoader,
   type FontLoader,
   type ImagesInput,
   type JsonSource,
@@ -46,7 +47,6 @@ export type {
   CornerRadii,
   ElementInfo,
   Filter,
-  FontCacheOptions,
   Glyph,
   Gradient,
   IgnoredDeclaration,
@@ -113,6 +113,8 @@ export type PaintOptions = {
 export type PrepareOptions = Omit<PaintOptions, "images"> & {
   /** Images to use as they are, and how to fetch the rest the document draws. */
   images?: PrepareImagesInput;
+  /** Returns fonts and images for the graphemes no font of the document draws. */
+  loadFallbacks?: FallbacksLoader;
   signal?: AbortSignal;
 };
 

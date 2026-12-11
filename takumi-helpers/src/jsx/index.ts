@@ -62,8 +62,6 @@ export interface FromJsxOptions {
 export interface FromJsxResult {
   node: Node;
   css: string[];
-  /** @deprecated Use `css` instead. */
-  stylesheets: string[];
 }
 
 export async function fromJsx(

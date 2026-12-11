@@ -145,7 +145,7 @@ test("page counter primitives fill per page and pull their counter face", async 
     fonts: [
       {
         name: "Primitive CJK",
-        ranges: [[0x4e00, 0x9fff]],
+        unicodeRange: [[0x4e00, 0x9fff]],
         data: () => {
           loaded = true;
           return notoSansTc();
@@ -183,7 +183,7 @@ test("keeps a face the page counter needs but the document never uses", async ()
     fonts: [
       {
         name: "Counter CJK",
-        ranges: [[0x4e00, 0x9fff]],
+        unicodeRange: [[0x4e00, 0x9fff]],
         data: () => notoSansTc(),
       },
     ],

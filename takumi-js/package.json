@@ -225,16 +225,6 @@
         "types": "./dist/helpers/jsx.d.cts",
         "default": "./dist/helpers/jsx.cjs"
       }
-    },
-    "./helpers/html": {
-      "import": {
-        "types": "./dist/helpers/html.d.mts",
-        "default": "./dist/helpers/html.mjs"
-      },
-      "require": {
-        "types": "./dist/helpers/html.d.cts",
-        "default": "./dist/helpers/html.cjs"
-      }
     }
   },
   "publishConfig": {

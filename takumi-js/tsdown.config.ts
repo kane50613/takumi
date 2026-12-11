@@ -12,7 +12,6 @@ const config: UserConfig = defineConfig({
     "helpers/index": "src/helpers/index.ts",
     "helpers/emoji": "src/helpers/emoji.ts",
     "helpers/jsx": "src/helpers/jsx.ts",
-    "helpers/html": "src/helpers/html.ts",
   },
   deps: {
     neverBundle: ["#backend"],

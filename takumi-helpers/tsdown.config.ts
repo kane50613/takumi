@@ -103,7 +103,6 @@ const config: UserConfig = defineConfig({
     index: "src/index.ts",
     emoji: "src/emoji.ts",
     jsx: "src/jsx/index.ts",
-    html: "src/html/index.ts",
     renderer: "src/renderer.ts",
   },
   format: ["esm", "cjs"],

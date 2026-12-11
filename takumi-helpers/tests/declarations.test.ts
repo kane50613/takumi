@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createElement, type CSSProperties } from "react";
 import { container, image, style, text } from "../src/helpers";
-import { fromHtml } from "../src/html";
 import { fromJsx } from "../src/jsx";
 import type { Declarations, NodeMetadata, StyleRule } from "../src/types";
+import { fromMarkup } from "./markup";
 
 test("custom properties pass through every declaration entry point", async () => {
   const declarations: Declarations = style({
@@ -24,7 +24,7 @@ test("custom properties pass through every declaration entry point", async () =>
     expect(node.preset).toEqual(declarations);
   }
   expect(text("hello", { "--accent": "red" }).style).toEqual({ "--accent": "red" });
-  expect(fromHtml('<div style="--accent:red;color:var(--accent)"></div>').node.style).toEqual({
+  expect(fromMarkup('<div style="--accent:red;color:var(--accent)"></div>').node.style).toEqual({
     "--accent": "red",
     color: "var(--accent)",
   });

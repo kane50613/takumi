@@ -40,7 +40,6 @@ export type {
   FontLoader,
   ImageLoader,
   ImagesInput,
-  FallbackFontsLoader,
   OutputFormatOptions,
   PrepareImagesInput,
 } from "@takumi-rs/bindings-js";

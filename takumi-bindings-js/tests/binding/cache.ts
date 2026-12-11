@@ -105,21 +105,8 @@ function testFontCache(Renderer: BindingRenderer) {
     return font;
   };
 
-  describe("fontCacheMaxBytes", () => {
-    test("of 0 releases each font once its render settles, and loads it again when a render lists it", async () => {
-      const renderer = new Renderer({ fontCacheMaxBytes: 0 });
-      const mono = counted("Mono", monoData);
-      const sans = counted("Sans", sansData);
-
-      const first = await renderer.render(node("Mono"), { ...options, fonts: [mono] });
-      await renderer.render(node("Sans"), { ...options, fonts: [sans] });
-      const again = await renderer.render(node("Mono"), { ...options, fonts: [mono] });
-
-      expect(mono.loads).toBe(2);
-      expect(Buffer.compare(again, first)).toBe(0);
-    });
-
-    test("keeps none of them when cache.fonts is none", async () => {
+  describe("cache.fonts", () => {
+    test("of none releases each font once its render settles, and loads it again when a render lists it", async () => {
       const renderer = new Renderer({ cache: { fonts: "none" } });
       const mono = counted("Mono", monoData);
 
@@ -131,7 +118,7 @@ function testFontCache(Renderer: BindingRenderer) {
     });
 
     test("keeps fonts from registerFont", async () => {
-      const renderer = new Renderer({ fontCacheMaxBytes: 1 });
+      const renderer = new Renderer({ cache: { fonts: "none" } });
 
       await renderer.registerFont(monoData);
       const registered = await renderer.render(node("Geist Mono"), options);

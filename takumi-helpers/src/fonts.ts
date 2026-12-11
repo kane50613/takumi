@@ -1,11 +1,9 @@
 import type { GoogleFontShapeFamilies, GoogleFontShapes } from "./google-fonts-catalog";
-import type { CacheMode, Node } from "./types";
+import type { CacheMode } from "./types";
 import type { FetchOptions } from "./fetch";
 import { fetchBytes } from "./fetch/bytes";
 import { defaultStore, type MemoryStore } from "./fetch/store";
 import { loadFontStylesheet, type StylesheetCache } from "./fonts/cache";
-import { decodeHtmlEntities } from "./html/entities";
-import { unicodeRangeOf } from "./unicode-range";
 
 type FontStyle = "normal" | "italic";
 
@@ -306,83 +304,6 @@ function mergeVariableFaces(faces: SubsetFace[]): SubsetFace[] {
   }
 
   return merged;
-}
-
-/** Content trees, HTML markup, or strings whose codepoints count, character references decoded too. */
-export type CodepointSource = string | Node | (string | Node)[];
-
-/**
- * Every character the predefined list markers can generate, mirroring `MARKER_CHARACTERS` in takumi-core.
- *
- * @deprecated Renderers read the characters markers generate themselves.
- */
-export const LIST_MARKER_CHARACTERS =
-  "•◦■▪▸◂▾ 0123456789.-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-
-/** @deprecated Renderers pick font subsets from the text they lay out. */
-export function collectCodepoints(source: CodepointSource): Set<number> {
-  const codepoints = new Set<number>();
-
-  const add = (text: string) => {
-    for (const ch of text) {
-      codepoints.add(ch.codePointAt(0) as number);
-    }
-  };
-  const walk = (node: string | Node) => {
-    if (typeof node === "string") {
-      add(node);
-      add(decodeHtmlEntities(node));
-    } else if (node.type === "text") {
-      add(node.text);
-    } else if (node.type === "container") {
-      node.children?.forEach(walk);
-    }
-  };
-
-  if (Array.isArray(source)) {
-    source.forEach(walk);
-  } else {
-    walk(source);
-  }
-
-  return codepoints;
-}
-
-/** Whether any of the ascending `codepoints` falls in `ranges`; no ranges covers everything. */
-function rangesCover(ranges: [number, number][], codepoints: Uint32Array): boolean {
-  return (
-    ranges.length === 0 ||
-    ranges.some(([lo, hi]) => {
-      const first = codepoints[lowerBound(codepoints, lo)];
-
-      return first !== undefined && first <= hi;
-    })
-  );
-}
-
-/** The index of the first of the ascending `values` at or above `target`. */
-function lowerBound(values: Uint32Array, target: number): number {
-  let low = 0;
-  let high = values.length;
-
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-
-    if ((values[middle] ?? target) < target) {
-      low = middle + 1;
-    } else {
-      high = middle;
-    }
-  }
-
-  return low;
-}
-
-/** @deprecated Pass the fonts to a render, which picks the subsets its text uses. */
-export function subsetFonts<T>({ fonts, source }: { fonts: T[]; source: CodepointSource }): T[] {
-  const codepoints = Uint32Array.from(collectCodepoints(source)).sort();
-
-  return fonts.filter((font) => rangesCover(unicodeRangeOf(font), codepoints));
 }
 
 /** A loader that fetches the font at `url` on demand, its name, weight, and style read from the file. */

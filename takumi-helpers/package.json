@@ -45,16 +45,6 @@
         "default": "./dist/index.cjs"
       }
     },
-    "./html": {
-      "import": {
-        "types": "./dist/html.d.mts",
-        "default": "./dist/html.mjs"
-      },
-      "require": {
-        "types": "./dist/html.d.cts",
-        "default": "./dist/html.cjs"
-      }
-    },
     "./jsx": {
       "import": {
         "types": "./dist/jsx.d.mts",

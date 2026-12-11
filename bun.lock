@@ -364,19 +364,12 @@
         "@takumi-rs/bindings-js": "workspace:*",
         "@types/bun": "catalog:",
         "@types/react": "catalog:",
-        "csstype": "catalog:",
         "lucide-react": "catalog:",
         "mitata": "^1.0.34",
         "react": "catalog:",
         "tsdown": "catalog:",
         "unrun": "catalog:",
       },
-      "peerDependencies": {
-        "csstype": "*",
-      },
-      "optionalPeers": [
-        "csstype",
-      ],
     },
     "takumi-paint": {
       "name": "takumi-paint",
@@ -425,16 +418,9 @@
       "devDependencies": {
         "@takumi-rs/bindings-js": "workspace:*",
         "@types/bun": "catalog:",
-        "csstype": "catalog:",
         "tsdown": "catalog:",
         "unrun": "catalog:",
       },
-      "peerDependencies": {
-        "csstype": "*",
-      },
-      "optionalPeers": [
-        "csstype",
-      ],
     },
   },
   "trustedDependencies": [

@@ -1,6 +1,12 @@
 import { afterAll, describe, expect, mock, spyOn, test } from "bun:test";
 import { container, fontFromUrl, type Node, text } from "@takumi-rs/helpers";
-import { type FontLoader, type PrepareOptions, Renderer } from "../src/export";
+import {
+  type Fallback,
+  type FallbackAsset,
+  type FontLoader,
+  type PrepareOptions,
+  Renderer,
+} from "../src/export";
 
 const monoData = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
 const cjkData = await Bun.file(
@@ -25,6 +31,7 @@ afterAll(() => server.stop());
 
 const options = { width: 128, height: 64 } as const;
 const cjk: FontLoader = { name: "Noto Sans TC", data: cjkData };
+const font = (loader: FontLoader): FallbackAsset => ({ type: "font", font: loader });
 const line = (content: string, fontFamily?: string): Node =>
   container({
     style: { width: 128, height: 64, fontSize: 24, fontFamily, backgroundColor: "#fff" },
@@ -125,18 +132,18 @@ describe("the warnings of a prepare", () => {
   });
 });
 
-describe("loadFallbackFonts", () => {
+describe("loadFallbacks", () => {
   test("loads the fonts it returns into the render, which then raises no warning", async () => {
     const renderer = new Renderer();
-    const loadFallbackFonts = mock((_characters: string[]) => [cjk]);
+    const loadFallbacks = mock((_fallbacks: Fallback[]) => [font(cjk)]);
     const without = await renderer.render(line("a中"), options);
     const { prepared, warnings } = await prepareWarnings(
       line("a中"),
-      { ...options, loadFallbackFonts },
+      { ...options, loadFallbacks },
       renderer,
     );
 
-    expect(loadFallbackFonts.mock.calls).toEqual([[["中"]]]);
+    expect(loadFallbacks.mock.calls).toEqual([[[{ type: "text", grapheme: "中" }]]]);
     expect(warnings).toEqual([]);
     expect(await renderer.render(prepared)).not.toEqual(without);
     expect(await renderer.render(prepared)).toEqual(
@@ -146,12 +153,12 @@ describe("loadFallbackFonts", () => {
 
   test("runs for a render without prepare", async () => {
     const renderer = new Renderer();
-    const loadFallbackFonts = mock(() => [cjk]);
+    const loadFallbacks = mock(() => [font(cjk)]);
 
-    expect(await renderer.render(line("a中"), { ...options, loadFallbackFonts })).toEqual(
+    expect(await renderer.render(line("a中"), { ...options, loadFallbacks })).toEqual(
       await renderer.render(line("a中"), { ...options, fonts: [cjk] }),
     );
-    expect(loadFallbackFonts).toHaveBeenCalledTimes(1);
+    expect(loadFallbacks).toHaveBeenCalledTimes(1);
   });
 
   test("joins an explicit fontFamilies with the families of the fonts it returns", async () => {
@@ -159,7 +166,7 @@ describe("loadFallbackFonts", () => {
       ...options,
       fontFamilies: ["Mono"],
       fonts: [{ name: "Mono", data: monoData }],
-      loadFallbackFonts: () => [cjk],
+      loadFallbacks: () => [font(cjk)],
     });
 
     expect(warnings).toEqual([]);
@@ -168,12 +175,12 @@ describe("loadFallbackFonts", () => {
   test("is not called when every character is covered, and keeps what stays uncovered", async () => {
     const covered = mock(() => undefined);
 
-    await new Renderer().prepare(line("abc"), { ...options, loadFallbackFonts: covered });
+    await new Renderer().prepare(line("abc"), { ...options, loadFallbacks: covered });
     expect(covered).not.toHaveBeenCalled();
 
     const { warnings } = await prepareWarnings(line("a中"), {
       ...options,
-      loadFallbackFonts: () => [{ name: "Mono", data: monoData }],
+      loadFallbacks: () => [font({ name: "Mono", data: monoData })],
     });
 
     expect(missingOf(warnings)).toEqual(["中"]);
@@ -182,8 +189,8 @@ describe("loadFallbackFonts", () => {
   test("leaves the warning's characters alone when it changes the list it receives", async () => {
     const { warnings } = await prepareWarnings(line("a中"), {
       ...options,
-      loadFallbackFonts: (characters) => {
-        characters.splice(0);
+      loadFallbacks: (fallbacks) => {
+        fallbacks.splice(0);
 
         return undefined;
       },
@@ -204,7 +211,7 @@ describe("loadFallbackFonts", () => {
       ],
       fontFamilies: ["Mono"],
       fonts: [{ name: "Mono", data: monoData }],
-      loadFallbackFonts: () => [{ name: "Hook", data: cjkData, weight: 400 }],
+      loadFallbacks: () => [font({ name: "Hook", data: cjkData, weight: 400 })],
     });
 
     expect(hookRequests).toBe(1);
@@ -213,11 +220,11 @@ describe("loadFallbackFonts", () => {
 });
 
 describe("a render without prepare", () => {
-  test("prints what it could not draw when it passes loadFallbackFonts", async () => {
+  test("prints what it could not draw when it passes loadFallbacks", async () => {
     const { warnings } = await printing(() =>
       new Renderer().render(line("a中", "Missing"), {
         ...options,
-        loadFallbackFonts: () => undefined,
+        loadFallbacks: () => undefined,
       }),
     );
 

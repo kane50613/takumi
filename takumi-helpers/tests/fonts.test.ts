@@ -1,6 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { fontFromUrl, googleFonts, subsetFonts } from "../src/fonts";
-import type { Node } from "../src/types";
+import { fontFromUrl, googleFonts } from "../src/fonts";
 
 const bytes = (s: string) => new TextEncoder().encode(s).buffer;
 
@@ -477,111 +476,6 @@ describe("googleFonts", () => {
 
     expect(await googleFonts({ families: [], fetch: fetchMock })).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-});
-
-describe("subsetFonts", () => {
-  test("keeps only the subsets the text renders", async () => {
-    const fonts = await googleFonts({ families: ["Inter"], fetch: mockInter() });
-
-    expect(subsetFonts({ fonts, source: "Hi" }).map(subsetLabel)).toEqual(["Inter latin"]);
-    expect(subsetFonts({ fonts, source: "Привет" }).map(subsetLabel)).toEqual(["Inter cyrillic"]);
-    expect(subsetFonts({ fonts, source: "Hi Привет Γειά" }).map(subsetLabel).sort()).toEqual([
-      "Inter cyrillic",
-      "Inter greek",
-      "Inter latin",
-    ]);
-  });
-
-  test("keeps the subsets HTML character references decode to", async () => {
-    const fonts = await googleFonts({ families: ["Inter"], fetch: mockInter() });
-
-    expect(
-      subsetFonts({ fonts, source: "<p>&#x41F;&#1088;&Gamma;</p>" }).map(subsetLabel).sort(),
-    ).toEqual(["Inter cyrillic", "Inter greek", "Inter latin"]);
-  });
-
-  test("scans a node tree for codepoints", async () => {
-    const fonts = await googleFonts({ families: ["Inter"], fetch: mockInter() });
-    const node: Node = {
-      type: "container",
-      children: [
-        { type: "text", text: "Hello" },
-        { type: "container", children: [{ type: "text", text: "Γειά" }] },
-      ],
-    };
-
-    expect(subsetFonts({ fonts, source: node }).map(subsetLabel).sort()).toEqual([
-      "Inter greek",
-      "Inter latin",
-    ]);
-  });
-
-  test("keeps range-less fallbacks (full fonts, text= subsets) regardless of content", () => {
-    const fallback = { name: "Local", weight: 400, data: () => Promise.resolve(bytes("x")) };
-    const greek = {
-      name: "Inter",
-      unicodeRange: [[0x370, 0x3ff]] as [number, number][],
-      data: () => Promise.resolve(bytes("g")),
-    };
-
-    // "Hi" is Latin only: the ranged Greek subset drops, the range-less fallback stays.
-    expect(subsetFonts({ fonts: [fallback, greek], source: "Hi" })).toEqual([fallback]);
-  });
-
-  test("still reads the deprecated ranges", () => {
-    const greek = { name: "Inter", ranges: [[0x370, 0x3ff]] as [number, number][] };
-
-    expect(subsetFonts({ fonts: [greek], source: "Hi" })).toEqual([]);
-    expect(subsetFonts({ fonts: [greek], source: "Γειά" })).toEqual([greek]);
-  });
-
-  test("keeps the subsets that checking every codepoint against every range keeps", () => {
-    let seed = 1;
-    const random = (limit: number) => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
-
-      return seed % limit;
-    };
-    const codepoint = () => (random(4) === 0 ? 0x1f000 + random(0x1000) : random(0x3000));
-    const fonts = Array.from({ length: 400 }, (_, index) => ({
-      name: `font ${index}`,
-      unicodeRange: Array.from({ length: random(4) }, (): [number, number] => {
-        const lo = codepoint();
-
-        return [lo, random(5) === 0 ? lo - 1 : lo + random(64)];
-      }),
-    }));
-
-    for (let round = 0; round < 50; round++) {
-      const source = String.fromCodePoint(...Array.from({ length: random(40) }, codepoint));
-      const codepoints = [...source].map((ch) => ch.codePointAt(0) ?? 0);
-      const covering = fonts.filter(
-        ({ unicodeRange }) =>
-          unicodeRange.length === 0 ||
-          codepoints.some((cp) => unicodeRange.some(([lo, hi]) => cp >= lo && cp <= hi)),
-      );
-
-      expect(subsetFonts({ fonts, source })).toEqual(covering);
-    }
-  });
-
-  test("keeps a bare URL string (no ranges) regardless of content", () => {
-    const url = "https://example.com/Inter.woff2";
-
-    expect(subsetFonts({ fonts: [url], source: "Hi" })).toEqual([url]);
-  });
-
-  test("regression: a multi-subset family can't tofu — covering subset survives, sibling drops", async () => {
-    // The bug: a glyph routes to a subset file lacking it.
-    // The fix: each subset carries its unicode-range + subsetFonts keeps the covering one.
-    const fonts = subsetFonts({
-      fonts: await googleFonts({ families: ["Inter"], fetch: mockInter() }),
-      source: "Hello",
-    });
-
-    expect(fonts.map(subsetLabel)).toEqual(["Inter latin"]);
-    expect(fonts[0]?.unicodeRange).toEqual([[0x0, 0xff]]);
   });
 });
 

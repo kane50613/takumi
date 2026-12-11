@@ -1,7 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { fontFromUrl } from "../src/fonts";
-import { prepareImages } from "../src/images";
-import { imageTree } from "./image-tree";
+import { fetchImages } from "../src/fetch/images";
 
 const streamOf = (...chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
   new ReadableStream({
@@ -20,8 +19,8 @@ describe("fetch byte caps", () => {
     );
 
     await expect(
-      prepareImages({
-        node: imageTree("https://example.com/big.png"),
+      fetchImages({
+        urls: ["https://example.com/big.png"],
         fetch: fetchMock,
         maxBytes: 100,
       }),
@@ -34,8 +33,8 @@ describe("fetch byte caps", () => {
     );
 
     await expect(
-      prepareImages({
-        node: imageTree("https://example.com/stream.png"),
+      fetchImages({
+        urls: ["https://example.com/stream.png"],
         fetch: fetchMock,
         maxBytes: 100,
       }),
@@ -46,8 +45,8 @@ describe("fetch byte caps", () => {
     const payload = new TextEncoder().encode("hello");
     const fetchMock = mock(() => Promise.resolve(new Response(streamOf(payload))));
 
-    const images = await prepareImages({
-      node: imageTree("https://example.com/ok.png"),
+    const images = await fetchImages({
+      urls: ["https://example.com/ok.png"],
       fetch: fetchMock,
       maxBytes: 100,
     });
@@ -61,8 +60,8 @@ describe("allowUrl policy", () => {
     const fetchMock = mock(() => Promise.resolve(new Response(new Uint8Array())));
 
     await expect(
-      prepareImages({
-        node: imageTree("https://blocked.example.com/a.png"),
+      fetchImages({
+        urls: ["https://blocked.example.com/a.png"],
         fetch: fetchMock,
         allowUrl: () => false,
       }),
@@ -88,8 +87,8 @@ describe("allowUrl policy", () => {
     });
 
     await expect(
-      prepareImages({
-        node: imageTree("https://allowed.example.com/a.png"),
+      fetchImages({
+        urls: ["https://allowed.example.com/a.png"],
         fetch: fetchMock,
         allowUrl: (url) => url.startsWith("https://allowed.example.com/"),
       }),
@@ -105,8 +104,8 @@ describe("allowUrl policy", () => {
     });
     const checked: string[] = [];
 
-    const images = await prepareImages({
-      node: imageTree("https://allowed.example.com/a.png"),
+    const images = await fetchImages({
+      urls: ["https://allowed.example.com/a.png"],
       fetch: fetchMock,
       allowUrl: (url) => {
         checked.push(url);
@@ -127,8 +126,8 @@ describe("allowUrl policy", () => {
     );
 
     await expect(
-      prepareImages({
-        node: imageTree("https://allowed.example.com/loop.png"),
+      fetchImages({
+        urls: ["https://allowed.example.com/loop.png"],
         fetch: fetchMock,
         allowUrl: () => true,
       }),
@@ -142,108 +141,12 @@ describe("allowUrl policy", () => {
       return Promise.resolve(new Response(streamOf(payload)));
     });
 
-    const images = await prepareImages({
-      node: imageTree("https://anywhere.example.com/a.png"),
+    const images = await fetchImages({
+      urls: ["https://anywhere.example.com/a.png"],
       fetch: fetchMock,
     });
 
     expect(images.map((image) => new Uint8Array(image.data))).toEqual([payload]);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("shared fetchCache policy enforcement", () => {
-  test("a cached redirect serves only a caller whose allowUrl accepts where it ended", async () => {
-    const entry = "https://allowed.example.com/image.png";
-    const destination = "https://other.example.com/image.png";
-    const payload = new Uint8Array([1, 2, 3]);
-    const fetchMock = mock((url: string) =>
-      Promise.resolve(
-        url === entry
-          ? new Response(null, { status: 302, headers: { location: destination } })
-          : new Response(payload),
-      ),
-    );
-    const node = imageTree(entry);
-    const fetchCache = new Map<string, Promise<ArrayBuffer>>();
-    await prepareImages({ node, fetchCache, fetch: fetchMock, allowUrl: () => true });
-    const checked: string[] = [];
-    const allowUrl = (url: string) => {
-      checked.push(url);
-      return url === entry;
-    };
-
-    await expect(prepareImages({ node, fetchCache, fetch: fetchMock, allowUrl })).rejects.toThrow(
-      "URL blocked by allowUrl policy",
-    );
-    expect(checked).toEqual([entry, destination, entry, destination]);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-
-    const images = await prepareImages({
-      node,
-      fetchCache,
-      fetch: fetchMock,
-      allowUrl: () => true,
-    });
-    expect(images.map((image) => new Uint8Array(image.data))).toEqual([payload]);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-  });
-
-  test("a cache hit re-runs a stricter maxBytes and keeps the entry reusable", async () => {
-    const fetchMock = mock(() => Promise.resolve(new Response(streamOf(new Uint8Array(60)))));
-    const fetchCache = new Map<string, Promise<ArrayBuffer>>();
-    const node = imageTree("https://example.com/cached.png");
-
-    await prepareImages({ node, fetchCache, fetch: fetchMock, maxBytes: 100 });
-
-    await expect(
-      prepareImages({ node, fetchCache, fetch: fetchMock, maxBytes: 50 }),
-    ).rejects.toThrow(/exceeds 50 bytes/);
-
-    const images = await prepareImages({ node, fetchCache, fetch: fetchMock, maxBytes: 100 });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(images.map((image) => image.data.byteLength)).toEqual([60]);
-  });
-
-  test("a cache hit re-runs a stricter allowUrl and keeps the entry reusable", async () => {
-    const payload = new TextEncoder().encode("pixels");
-    const fetchMock = mock(() => Promise.resolve(new Response(streamOf(payload))));
-    const fetchCache = new Map<string, Promise<ArrayBuffer>>();
-    const node = imageTree("https://allowed.example.com/cached.png");
-
-    await prepareImages({ node, fetchCache, fetch: fetchMock, allowUrl: () => true });
-
-    await expect(
-      prepareImages({ node, fetchCache, fetch: fetchMock, allowUrl: () => false }),
-    ).rejects.toThrow(/blocked by allowUrl/);
-
-    const images = await prepareImages({
-      node,
-      fetchCache,
-      fetch: fetchMock,
-      allowUrl: () => true,
-    });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(images.map((image) => new Uint8Array(image.data))).toEqual([payload]);
-  });
-
-  test("an entry fetched without allowUrl is still checked against its entry url", async () => {
-    const fetchMock = mock(() => Promise.resolve(new Response(new Uint8Array(8))));
-    const fetchCache = new Map<string, Promise<ArrayBuffer>>();
-    const node = imageTree("http://169.254.169.254/meta.png");
-
-    await prepareImages({ node, fetchCache, fetch: fetchMock });
-
-    await expect(
-      prepareImages({
-        node,
-        fetchCache,
-        fetch: fetchMock,
-        allowUrl: (url) => new URL(url).hostname === "allowed.example.com",
-      }),
-    ).rejects.toThrow(/blocked by allowUrl/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

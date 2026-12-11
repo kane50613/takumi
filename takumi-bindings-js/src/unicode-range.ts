@@ -1,5 +1,5 @@
 /**
- * The `unicodeRange` a font descriptor declares, or the deprecated `ranges`.
+ * The `unicodeRange` a font descriptor declares.
  *
  * @internal
  */
@@ -10,10 +10,6 @@ export function unicodeRangeOf(font: unknown): [number, number][] {
 
   if ("unicodeRange" in font && Array.isArray(font.unicodeRange)) {
     return font.unicodeRange;
-  }
-
-  if ("ranges" in font && Array.isArray(font.ranges)) {
-    return font.ranges;
   }
 
   return [];

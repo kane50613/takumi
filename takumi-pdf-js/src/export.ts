@@ -1,6 +1,7 @@
 import type { CssInput, Node } from "@takumi-rs/helpers";
 import {
   type DocumentInput,
+  type FallbacksLoader,
   type FontLoader,
   type ImagesInput,
   type JsonSource,
@@ -44,12 +45,7 @@ export default function init(
 export function initSync(source: { module: SyncInitInput } | SyncInitInput): InitOutput {
   return wasm.initSync(source);
 }
-export type {
-  CacheMode,
-  CacheOptions,
-  FontCacheOptions,
-  RendererOptions,
-} from "../pkg/takumi_pdf_wasm";
+export type { CacheMode, CacheOptions, RendererOptions } from "../pkg/takumi_pdf_wasm";
 export type { FontLoader, ImagesInput, PrepareImagesInput } from "@takumi-rs/bindings-js";
 export type {
   DefaultFallbacksOptions,
@@ -365,6 +361,8 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 export type PrepareOptions = DistributiveOmit<RenderOptions, OutputOnly | "images"> & {
   /** Images to use as they are, and how to fetch the rest the document draws. */
   images?: PrepareImagesInput;
+  /** Returns fonts and images for the graphemes no font of the document draws. */
+  loadFallbacks?: FallbacksLoader;
   signal?: AbortSignal;
 };
 

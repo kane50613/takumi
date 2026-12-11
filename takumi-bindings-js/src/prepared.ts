@@ -1,10 +1,9 @@
-import type { FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
+import type { FetchOptions } from "@takumi-rs/helpers";
 import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
 import type { Fallback, FallbacksLoader } from "./fallbacks";
 import {
   downloadStore,
   type FontDetails,
-  type FontFetch,
   type FontLoad,
   type FontLoader,
   type FontRegistry,
@@ -35,8 +34,6 @@ export type PrepareImagesInput =
   | (Omit<FetchOptions, "signal"> & {
       /** Entries to use as they are; their URLs are not fetched. */
       sources?: ImageLoader[];
-      /** @deprecated A render without its own `fetch` keeps its downloads in a store the renderers share. When set, it keeps the images and `@font-face` files this render downloads instead. */
-      fetchCache?: ImageFetchCache;
       /** Decode-cache default for every image; a source's own `cache` wins. */
       cache?: NonNullable<ImageLoader["cache"]>;
       /** Throw on any fetch failure; if `false`, failed images are left out. @default true */
@@ -53,8 +50,6 @@ export type PrepareExtras = {
   images?: PrepareImagesInput;
   signal?: AbortSignal;
   loadFallbacks?: FallbacksLoader;
-  /** @deprecated Use `loadFallbacks`. */
-  loadFallbackFonts?: FallbackFontsLoader;
 };
 
 /**
@@ -86,7 +81,6 @@ export function splitExtras<T extends SourceExtras>({
   signal,
   fontFamilies,
   loadFallbacks,
-  loadFallbackFonts,
   graphemeImages,
   ...layout
 }: T): SplitExtras<T> {
@@ -97,19 +91,11 @@ export function splitExtras<T extends SourceExtras>({
       signal,
       fontFamilies,
       loadFallbacks,
-      loadFallbackFonts,
       graphemeImages,
     },
     layout,
   };
 }
-
-/**
- * Returns fonts for the characters no font of a render draws, which then load as part of its `fonts`.
- *
- * @deprecated Use {@link FallbacksLoader}.
- */
-export type FallbackFontsLoader = (characters: string[]) => Awaitable<FontLoader[] | undefined>;
 
 /**
  * Public `prepare` options for a backend whose binding options are {@link TInternal}.
@@ -210,7 +196,7 @@ type PreparedState<TSource, TLayout> = {
   source: TSource;
   layout: TLayout;
   fonts: FontLoader[] | undefined;
-  /** `fonts` came from `loadFallbackFonts` alone, so they join the registered fallback chain. */
+  /** `fonts` came from `loadFallbacks` alone, so they join the registered fallback chain. */
   implicitFamilies: boolean;
   /** `fonts` and every listed font a read loaded, which the render forgets once it settles if they use `cache: "none"`. */
   loadedFonts: FontLoader[] | undefined;
@@ -221,7 +207,7 @@ type PreparedState<TSource, TLayout> = {
   fontFiles: string[];
   /** The `@font-face` files and the optional fonts that failed to load, which `fonts` leaves out. */
   failedFontFiles: string[];
-  fontFetch: Omit<FontFetch, "signal">;
+  fontFetch: Omit<FetchOptions, "signal">;
   /** Reads the source again with `failedFontFiles`, so their rules move on to their next `src`. */
   reread: (failedFontFiles: string[]) => Awaitable<SourceNeeds>;
 };
@@ -314,7 +300,7 @@ type Reach = {
   /** The `@font-face` files handled, each at most once. */
   tried: Set<string>;
   /** How to fetch `@font-face` files, which are left alone without it. */
-  fetch?: FontFetch;
+  fetch?: FetchOptions;
   /** The listed fonts a read reaches that are not cached yet. */
   uncachedOf?: (needs: SourceNeeds | undefined) => FontLoader[];
   signal?: AbortSignal;
@@ -373,7 +359,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   needs: SourceReader,
   fetchMissing: boolean,
 ): Promise<PreparedState<TSource, TLayout>> {
-  const { fonts, fontFamilies, images = [], signal, loadFallbacks, loadFallbackFonts } = extras;
+  const { fonts, fontFamilies, images = [], signal, loadFallbacks } = extras;
 
   signal?.throwIfAborted();
 
@@ -395,7 +381,6 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     sources = [],
     cache,
     throwOnError = true,
-    fetchCache,
     ...fetchOptions
   } = Array.isArray(images) ? { sources: images } : images;
   const provided = await resolveImageLoaders({ sources, cache });
@@ -406,7 +391,6 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       urls,
       sources: provided,
       store: downloadStore(fetchOptions.fetch),
-      fetchCache,
       graphemeImages: new Set(Object.values(request.graphemeImages ?? {})),
       signal,
     };
@@ -473,8 +457,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const tried = new Set<string>();
   const cached = new Set<number>();
   const failedFontFiles: string[] = [];
-  const fontFetch = { ...fetchOptions, fetchCache };
-  const fetch = { ...fontFetch, signal };
+  const fetch = { ...fetchOptions, signal };
   const reread = (failed: string[]) =>
     needs({
       ...request,
@@ -548,7 +531,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       const kept = subset && registry.without(subset, failedFontFiles);
 
       // Without a fetch, a read checks what no font draws only for the hooks.
-      if (!fetchMissing && !loadFallbacks && !loadFallbackFonts) {
+      if (!fetchMissing && !loadFallbacks) {
         return {
           fonts: kept,
           fontFamilies,
@@ -568,13 +551,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
             : (reached ?? (await readWithImages())),
         () => (resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles)),
       );
-      const characters = coverage?.missingCharacters ?? [];
-      const added = [
-        ...fallbackFonts,
-        ...(characters.length > 0 ? ((await loadFallbackFonts?.([...characters])) ?? []) : []),
-      ];
-
-      signal?.throwIfAborted();
+      const added = fallbackFonts;
 
       if (added.length === 0) {
         return { fonts: kept, fontFamilies, coverage, added, implicitFamilies: false };
@@ -637,7 +614,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     graphemeImages: request.graphemeImages,
     fontFiles: [...tried].filter((url) => !failedFontFiles.includes(url)),
     failedFontFiles,
-    fontFetch,
+    fontFetch: fetchOptions,
     reread,
   };
 }

@@ -390,8 +390,6 @@ const image = await render(<div>{title}</div>, {
 
 In `takumi-js`, a `loadFallbacks` of your own replaces the one that draws emoji as images. Call [`defaultFallbacks()`](/docs/images#emoji) inside it to keep them.
 
-`loadFallbackFonts`, which takes the missing characters and returns fonts, still works and is deprecated.
-
 Return `undefined` or an empty list to render without more fonts. The fonts the function returns follow the rules of the `fonts` list, so `cache` and `optional` apply to them too. When you pass `fontFamilies`, their families join the end of it, so the render falls back to them.
 
 ## Choosing a font

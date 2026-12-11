@@ -8,26 +8,9 @@ export interface ConvertedNodes {
   css: string[];
 }
 
-let warnedStylesheets = false;
-
-/** Wraps converted nodes in one root, with `stylesheets` as a hidden, deprecated alias of `css`. */
+/** Wraps converted nodes in one root. */
 export function rootResult({ nodes, css }: ConvertedNodes): FromJsxResult {
-  const result = {
-    node: rootNode(nodes),
-    css,
-    get stylesheets() {
-      if (!warnedStylesheets) {
-        warnedStylesheets = true;
-        console.warn("takumi: the `stylesheets` result field is deprecated, use `css` instead.");
-      }
-
-      return css;
-    },
-  };
-
-  Object.defineProperty(result, "stylesheets", { enumerable: false });
-
-  return result;
+  return { node: rootNode(nodes), css };
 }
 
 function rootNode(nodes: Node[]): Node {

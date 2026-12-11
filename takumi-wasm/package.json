@@ -140,17 +140,8 @@
   "devDependencies": {
     "@takumi-rs/bindings-js": "workspace:*",
     "@types/bun": "catalog:",
-    "csstype": "catalog:",
     "tsdown": "catalog:",
     "unrun": "catalog:"
-  },
-  "peerDependencies": {
-    "csstype": "*"
-  },
-  "peerDependenciesMeta": {
-    "csstype": {
-      "optional": true
-    }
   },
   "engines": {
     "node": ">=20.19"

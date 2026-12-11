@@ -1,6 +1,6 @@
 ---
 title: Helpers
-description: Look up the helpers that build node trees, convert JSX and HTML, prepare images, and load fonts.
+description: Look up the helpers that build node trees, convert JSX, and load fonts.
 ---
 
 `takumi-js/helpers` builds node trees and loads fonts for `render`. It re-exports `@takumi-rs/helpers`, which `takumi-pdf` and the renderer bindings import from directly.
@@ -18,11 +18,10 @@ Use it to build node trees or load fonts yourself. For JSX or HTML input, `rende
 
 ## Fonts
 
-| Helper                           | Use                                                     |
-| :------------------------------- | :------------------------------------------------------ |
-| `googleFonts(options)`           | Load Google Fonts families in one request. <sup>1</sup> |
-| `fontFromUrl(url, options?)`     | Turn a font URL into a lazy `fonts` entry. <sup>2</sup> |
-| `subsetFonts({ fonts, source })` | Deprecated. <sup>3</sup>                                |
+| Helper                       | Use                                                     |
+| :--------------------------- | :------------------------------------------------------ |
+| `googleFonts(options)`       | Load Google Fonts families in one request. <sup>1</sup> |
+| `fontFromUrl(url, options?)` | Turn a font URL into a lazy `fonts` entry. <sup>2</sup> |
 
 <sup>1</sup> `render` keeps only the subsets the text uses. See [Fonts &
 text](/docs/fonts#from-google-fonts).
@@ -31,10 +30,7 @@ text](/docs/fonts#from-google-fonts).
 lets a render go on [without the font](/docs/fonts#fonts-that-may-fail) when it fails to load.
 Without options, pass the URL string in `fonts` instead.
 
-<sup>3</sup> `subsetFonts` is no longer needed, since a render keeps the subsets its text uses, the
-text inside SVG images included.
-
-`googleFonts`, `fontFromUrl`, and `prepareImages` share [fetch limits and retry behavior](/docs/images#fetch-limits).
+`googleFonts` and `fontFromUrl` share [fetch limits and retry behavior](/docs/images#fetch-limits).
 
 ## Building nodes
 
@@ -64,25 +60,8 @@ Length and color shorthands return CSS strings. `vw` and `vh` are viewport units
 
 ## Parsing templates
 
-| Helper                       | Import                   | Use                                                |
-| :--------------------------- | :----------------------- | :------------------------------------------------- |
-| `fromJsx(element, options?)` | `takumi-js/helpers/jsx`  | Convert JSX or a React element to `{ node, css }`. |
-| `fromHtml(html)`             | `takumi-js/helpers/html` | Convert an HTML string to `{ node, css }`.         |
+| Helper                       | Import                  | Use                                                |
+| :--------------------------- | :---------------------- | :------------------------------------------------- |
+| `fromJsx(element, options?)` | `takumi-js/helpers/jsx` | Convert JSX or a React element to `{ node, css }`. |
 
 `fromJsx` resolves React hooks and context without `react-dom`. Components that call `useState`, `useContext`, or `use()` render with server semantics: initial state, no effects. Preact trees work only when their components call no Preact hooks.
-
-## Images & emoji
-
-| Helper                           | Import                    | Use                      |
-| :------------------------------- | :------------------------ | :----------------------- |
-| `prepareImages(options)`         | `takumi-js/helpers`       | Deprecated. <sup>1</sup> |
-| `extractEmojis(node, emojiType)` | `takumi-js/helpers/emoji` | Deprecated. <sup>2</sup> |
-
-<sup>1</sup> Use a renderer's `prepare` instead, which reads the images a document draws and fetches
-them.
-
-<sup>2</sup> It replaces emoji with `<img>` nodes, which take them out of the text. Use the
-`emoji` option instead, or pass `loadFallbacks: defaultFallbacks()` to a renderer's `prepare`. See
-[Emoji](/docs/images#emoji).
-
-`emojiType` takes the CDN values of the `emoji` option listed in [Image loading & emoji](/docs/images#emoji-sets). It does not take `false`, which fetches nothing.

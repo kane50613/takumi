@@ -3,10 +3,10 @@ import { User2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { container } from "../../src/helpers";
-import { fromHtml } from "../../src/html";
 import { fromJsx } from "../../src/jsx";
 import { defaultStylePresets } from "../../src/jsx/style-presets";
 import type { ContainerNode, ImageNode, TextNode } from "../../src/types";
+import { fromMarkup } from "../markup";
 
 describe("fromJsx", () => {
   test("handles React like object", async () => {
@@ -998,7 +998,7 @@ describe("select", () => {
     ]) {
       const { node } = await fromJsx(element);
 
-      expect(node).toEqual(fromHtml(renderToStaticMarkup(element)).node);
+      expect(node).toEqual(fromMarkup(renderToStaticMarkup(element)).node);
     }
 
     error.mockRestore();

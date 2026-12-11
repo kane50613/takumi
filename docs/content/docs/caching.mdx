@@ -182,10 +182,6 @@ A stored download remembers the URL it came from after redirects. A render uses 
 
 A render that passes its own `fetch` in `images` skips the store, since that `fetch` may send credentials or answer a relative URL differently for each user. Emoji images are the exception. They go to a store for each `fetch` function, since providers serve them at stable URLs.
 
-### `fetchCache`
-
-`images.fetchCache` is deprecated. It still works, and a render that passes one keeps the images and `@font-face` files it downloads there instead of in the store. Fonts listed as URLs still go through the store.
-
 ## Release fonts
 
 A renderer keeps each font file a render loads in its pool, as one entry the size of the decoded file. A file counts once, however many renders, keys, or families load it. When the pool needs room, the renderer evicts the files renders have not reused, one file at a time, and a later render that lists one loads it again. This applies to fonts from a render's `fonts` list and to files that `@font-face` rules load.

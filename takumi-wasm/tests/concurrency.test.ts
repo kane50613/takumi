@@ -169,7 +169,7 @@ describe("one renderer under concurrent calls", () => {
   }, 120_000);
 
   test("renders the same with a font cache that releases fonts mid-flight", async () => {
-    using renderer = new Renderer({ fontCacheMaxBytes: 1 });
+    using renderer = new Renderer({ cache: { fonts: "none" } });
 
     expect(await concurrently(renderer)).toEqual(expected);
   }, 120_000);
