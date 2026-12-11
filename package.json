@@ -30,7 +30,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
     "@types/bun": "^1.4.5",
-    "knip": "^6.50.0",
+    "knip": "^6.51.1",
     "lefthook": "^2.2.4",
     "oxfmt": "^0.78.0",
     "oxlint": "^1.96.0",
@@ -40,10 +40,13 @@
   },
   "overrides": {
     "@takumi-rs/image-response": "workspace:*",
+    "dompurify": "3.5.1",
     "rolldown-plugin-dts": "0.30.2",
     "takumi-js": "workspace:*",
+    "tar": "8.1.2",
     "vite": "8.3.8",
-    "waku": "1.0.0-rc.4"
+    "waku": "1.0.0-rc.4",
+    "ws": "8.23.1"
   },
   "catalog": {
     "@tailwindcss/vite": "^4.3.5",

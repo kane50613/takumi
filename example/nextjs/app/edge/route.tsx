@@ -11,7 +11,7 @@ export function GET(request: Request) {
   return new ImageResponse(
     <DocsTemplate
       title={`Hello from ${name}!`}
-      description="Try change the ?name parameter to see the change."
+      description="Change the ?name parameter to change this title."
       icon={<Axe color="hsl(354, 90%, 60%)" size={64} />}
       primaryColor="hsla(354, 90%, 54%, 0.3)"
       primaryTextColor="hsl(354, 90%, 60%)"

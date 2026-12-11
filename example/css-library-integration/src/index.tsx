@@ -24,7 +24,7 @@ const stylesheets = [
     outputName: "tailwind.generated.css",
     title: "Compiled stylesheets",
     description:
-      "Tailwind utilities are compiled to CSS, loaded from disk, and applied through Takumi's stylesheet pipeline.",
+      "Tailwind compiles the JSX classes to CSS, and Takumi applies it through the css option.",
   },
   {
     Card: UnoCard,
@@ -34,7 +34,7 @@ const stylesheets = [
     outputName: "unocss.generated.css",
     title: "Generated utilities",
     description:
-      "UnoCSS utilities are generated from the same JSX classes and applied through Takumi's stylesheet pipeline.",
+      "UnoCSS generates utilities from the same JSX classes, and Takumi applies them through the css option.",
   },
 ];
 

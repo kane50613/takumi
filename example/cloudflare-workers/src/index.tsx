@@ -1,14 +1,10 @@
 import { ImageResponse } from "takumi-js/response";
 import DocsTemplate from "../../../docs/app/registry/image/docs";
 
-// Shared across requests: dedupes concurrent fetches of the same URL and reuses the bytes.
-const imageCache = new Map<string, Promise<ArrayBuffer>>();
-
 export default {
-  async fetch(request) {
+  fetch(request) {
     const { pathname, searchParams } = new URL(request.url);
 
-    // stop chrome from requesting favicon.ico
     if (pathname === "/favicon.ico") {
       return new Response(null, { status: 204 });
     }
@@ -24,13 +20,7 @@ export default {
         primaryColor="#F48120"
         primaryTextColor="#fff"
       />,
-      {
-        images: {
-          fetchCache: imageCache,
-        },
-        width: 1200,
-        height: 630,
-      },
+      { width: 1200, height: 630 },
     );
   },
 } satisfies ExportedHandler<Env>;

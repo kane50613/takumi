@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { googleFonts } from "@takumi-rs/helpers";
 import { write } from "bun";
 import { render } from "takumi-pdf";
+import { PageNumber, TotalPages } from "takumi-pdf/primitives";
 import { invoice } from "./data";
 import { InvoiceDocument } from "./invoice";
 import { ReceiptDocument } from "./receipt";
@@ -27,7 +28,9 @@ const invoicePdf = await render(<InvoiceDocument data={invoice} />, {
   fonts,
   footer: (
     <div tw="flex w-full justify-center text-[10px] text-[#6b7280]">
-      Page <span className="pageNumber" /> of <span className="totalPages" />
+      <span>
+        Page <PageNumber /> of <TotalPages />
+      </span>
     </div>
   ),
 });

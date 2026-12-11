@@ -10,9 +10,7 @@
     "takumi-js": "workspace:*"
   },
   "devDependencies": {
-    "@types/bun": "catalog:"
-  },
-  "peerDependencies": {
+    "@types/bun": "catalog:",
     "typescript": "catalog:"
   }
 }

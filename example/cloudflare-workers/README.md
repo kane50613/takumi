@@ -16,5 +16,6 @@ Open the URL Wrangler prints. Add `?name=Kane` to change the title.
 ## Notes
 
 - The request handler is in [`src/index.tsx`](./src/index.tsx).
-- The card loads the Takumi logo from `takumi.kane.tw`, so rendering needs network access. A shared `fetchCache` keeps one copy of the logo across requests.
+- The card loads the Takumi logo from `takumi.kane.tw`, so rendering needs network access. Requests share one downloaded copy of the logo.
+- Run `bun run cf-typegen` once before type checking. It writes `worker-configuration.d.ts`, which declares the `Env` type.
 - `bun run test` builds the Worker, starts it, and checks that it returns a PNG.

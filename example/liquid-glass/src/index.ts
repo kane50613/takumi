@@ -31,9 +31,9 @@ const raw = await render(scene, {
   height: pixelHeight,
   format: "raw",
   devicePixelRatio: dpr,
-  fonts,
   images,
 });
+
 const useCpu = process.argv.includes("--cpu");
 const glassPx = {
   x: glass.x * dpr,
@@ -166,8 +166,8 @@ const webp = await render(composed, {
   devicePixelRatio: dpr,
   fonts,
 });
-const outDir = join(import.meta.dirname, "../output");
 
+const outDir = join(import.meta.dirname, "../output");
 const outFile = useCpu ? "liquid-glass-cpu.webp" : "liquid-glass.webp";
 
 await mkdir(outDir, { recursive: true });

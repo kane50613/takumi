@@ -8,7 +8,7 @@ export type CssLibraryCardProps = {
 
 export function TailwindCard({ libraryName, title, description }: CssLibraryCardProps) {
   return (
-    <div className="flex h-[630px] w-[1200px] bg-takumi-dark font-brand flex-row overflow-hidden border border-takumi-border">
+    <div className="flex h-[630px] w-[1200px] bg-takumi-dark flex-row overflow-hidden border border-takumi-border">
       <div className="flex w-[640px] h-full flex-col p-20 justify-between bg-linear-to-b from-takumi-dark to-takumi-card relative z-10">
         <div className="flex flex-col">
           <div className="flex items-center px-4 py-2 w-max shrink-0 rounded-full bg-brand-primary/10 border border-brand-primary/20">
@@ -34,26 +34,26 @@ export function TailwindCard({ libraryName, title, description }: CssLibraryCard
 
       <div className="flex flex-1 h-full bg-takumi-card flex-col p-16 justify-center border-l border-takumi-border shadow-[-20px_0_60px_-15px_rgba(0,0,0,0.5)]">
         <div className="flex flex-col gap-8">
-          <div className="flex glass-card p-8 rounded-3xl items-start hover:border-brand-primary/50 transition-colors">
+          <div className="flex glass-card p-8 rounded-3xl items-start">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-takumi-card border border-takumi-border text-brand-primary">
               <Code className="w-8 h-8 shrink-0" />
             </div>
             <div className="flex flex-col ml-8 justify-center">
-              <h3 className="m-0 text-2xl font-black text-[#f4f4f5]">Static Resolution</h3>
+              <h3 className="m-0 text-2xl font-black text-[#f4f4f5]">Class scanning</h3>
               <p className="m-0 mt-2 text-lg text-[#71717a] font-medium leading-normal">
-                Optimized AST-based scanning of JSX source files for utility tokens.
+                Collects quoted className values from the files at the top of src/.
               </p>
             </div>
           </div>
 
-          <div className="flex glass-card p-8 rounded-3xl items-start hover:border-brand-primary/50 transition-colors">
+          <div className="flex glass-card p-8 rounded-3xl items-start">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-takumi-card border border-takumi-border text-brand-primary">
               <Zap className="w-8 h-8 shrink-0" />
             </div>
             <div className="flex flex-col ml-8 justify-center">
-              <h3 className="m-0 text-2xl font-black text-[#f4f4f5]">Engine Build</h3>
+              <h3 className="m-0 text-2xl font-black text-[#f4f4f5]">Tailwind compile</h3>
               <p className="m-0 mt-2 text-lg text-[#71717a] font-medium leading-normal">
-                Tailwind v4 JIT compilation into highly optimized raw CSS stylesheets.
+                Builds only the utilities those classes use into one stylesheet.
               </p>
             </div>
           </div>
@@ -65,7 +65,7 @@ export function TailwindCard({ libraryName, title, description }: CssLibraryCard
 
 export function UnoCard({ libraryName, title, description }: CssLibraryCardProps) {
   return (
-    <div className="flex h-[630px] w-[1200px] bg-white font-sans flex-col overflow-hidden relative border border-zinc-200">
+    <div className="flex h-[630px] w-[1200px] bg-white flex-col overflow-hidden relative border border-zinc-200">
       <div className="absolute top-0 right-0 w-[800px] h-[800px] bg-linear-to-bl from-rose-500/20 via-fuchsia-500/20 to-transparent blur-3xl rounded-full translate-x-1/3 -translate-y-1/3" />
       <div className="absolute bottom-0 left-0 w-[600px] h-[600px] bg-linear-to-tr from-cyan-400/20 to-transparent blur-3xl rounded-full -translate-x-1/4 translate-y-1/4" />
 

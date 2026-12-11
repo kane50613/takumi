@@ -78,7 +78,7 @@ const BATCH = 8;
 for (let start = 0; start < frameCount; start += BATCH) {
   const buffers = await Promise.all(
     Array.from({ length: Math.min(BATCH, frameCount - start) }, async (_, offset) => {
-      const ms = ((start + offset) * 1000) / fps;
+      const ms = Math.round(((start + offset) * 1000) / fps);
       const { node, css } = await fromJsx(frameAt(ms));
 
       return renderer.render(node, {

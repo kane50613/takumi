@@ -11,4 +11,6 @@ cd example/waku-ssr
 bunx portless run --name takumi-waku bunx waku dev
 ```
 
-Open `https://takumi-waku.localhost/api/image.png` to see the image.
+Open `https://takumi-waku.localhost/image.png` to see the image. Waku leaves the `_api` folder out of the URL.
+
+`bun run test` builds the app and checks that the server bundle imports the native `@takumi-rs/core` binding.

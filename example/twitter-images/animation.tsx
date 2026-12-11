@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import type { ReactNode } from "react";
 import { renderAnimation, type RenderAnimationOptions } from "takumi-js";
-import { Renderer } from "takumi-js/node";
 import { type AssetModule, loadFonts, loadImages } from "./assets";
 
 type AnimationModule = AssetModule & {
@@ -47,19 +46,10 @@ const frameAt = module.frame ?? (() => <module.default />);
 // A component that animates through `css` keyframes renders once; the engine
 // samples the timeline and the writer merges the frames that come out equal.
 const drivenByCss = !module.frame && !module.timeline;
-const renderer = new Renderer();
 const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
-
-for (const { key: _key, data, ...details } of fonts) {
-  await renderer.registerFont({
-    ...details,
-    data: typeof data === "function" ? await data() : data,
-  });
-}
 
 const start = performance.now();
 const buffer = await renderAnimation({
-  renderer,
   width: module.width * dpr,
   height: module.height * dpr,
   devicePixelRatio: dpr,
@@ -67,6 +57,7 @@ const buffer = await renderAnimation({
   format: "webp",
   quality,
   lossless,
+  fonts,
   images,
   css: module.css,
   scenes: drivenByCss

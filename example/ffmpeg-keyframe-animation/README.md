@@ -17,13 +17,15 @@ The script writes `output/thumbnail.webp`, a still at 2.5 seconds, and `output/a
 
 ## How it works
 
+[`src/Scene.tsx`](./src/Scene.tsx) defines the scene and its `@keyframes` rules. The script passes those rules to `render()` through the `css` option.
+
 Each frame is one `render()` call with `format: "raw"`, which returns RGBA pixels. Frame `i` sets the animation clock to:
 
 ```ts
-const timeMs = (i / fps) * 1000;
+const timeMs = Math.round((i / fps) * 1000);
 ```
 
-Animation properties such as `animation-duration` and `animation-delay` resolve against that time. The script writes each frame to ffmpeg's stdin, and ffmpeg encodes the stream with `libx265`.
+`timeMs` takes whole milliseconds. Animation properties such as `animation-duration` and `animation-delay` resolve against that time. The script writes each frame to ffmpeg's stdin, and ffmpeg encodes the stream with `libx265`.
 
 ## Credits
 

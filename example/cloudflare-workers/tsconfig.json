@@ -6,8 +6,6 @@
     "module": "esnext",
     "moduleResolution": "Bundler",
     "resolveJsonModule": true,
-    "allowJs": true,
-    "checkJs": false,
     "noEmit": true,
     "isolatedModules": true,
     "allowSyntheticDefaultImports": true,
@@ -16,6 +14,5 @@
     "skipLibCheck": true,
     "types": ["./worker-configuration.d.ts"]
   },
-  "exclude": ["test"],
   "include": ["worker-configuration.d.ts", "src/**/*.ts", "src/index.tsx"]
 }

@@ -78,7 +78,9 @@ function samplePath(d: string): [number, number][] {
     cy = y;
   };
   while (i < toks.length) {
-    if (/[a-zA-Z]/.test(toks[i] ?? "")) cmd = toks[i++] ?? "";
+    if (/[a-zA-Z]/.test(toks[i] ?? "")) {
+      cmd = toks[i++] ?? "";
+    }
     const rel = cmd === cmd.toLowerCase();
     const C = cmd.toUpperCase();
     const ox = rel ? cx : 0;

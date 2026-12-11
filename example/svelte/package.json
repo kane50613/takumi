@@ -1,5 +1,5 @@
 {
-  "name": "svelte",
+  "name": "example-svelte",
   "private": true,
   "type": "module",
   "imports": {
@@ -9,9 +9,7 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
-    "prepare": "svelte-kit sync || echo ''",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"
+    "prepare": "svelte-kit sync || echo ''"
   },
   "dependencies": {
     "takumi-js": "workspace:*",
@@ -19,12 +17,11 @@
   },
   "devDependencies": {
     "@sveltejs/adapter-vercel": "^7.0.5",
-    "@sveltejs/kit": "^3.4.1",
+    "@sveltejs/kit": "^3.5.0",
     "@tailwindcss/vite": "catalog:",
-    "svelte": "^5.59.2",
-    "svelte-check": "^4.7.9",
+    "svelte": "^5.60.2",
     "tailwindcss": "catalog:",
-    "typescript": "^6.0.3",
+    "typescript": "catalog:",
     "vite": "catalog:"
   }
 }

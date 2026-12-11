@@ -9,7 +9,6 @@ export function GET() {
         color: "#f9fafb",
         display: "flex",
         flexDirection: "column",
-        fontFamily: "system-ui, sans-serif",
         gap: 16,
         height: "100%",
         justifyContent: "center",
