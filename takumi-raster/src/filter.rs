@@ -439,6 +439,20 @@ pub(crate) fn filter_image(
   #[cfg(not(feature = "svg"))]
   let _ = reference_box;
 
+  // The pixels the filters after each one read to fill `desired`, mapped back once each, as a
+  // reference filter parses its markup to map.
+  let mut wanted_after = vec![desired; filters.len()];
+
+  for index in (0..filters.len().saturating_sub(1)).rev() {
+    wanted_after[index] = filters[index + 1].map_bounds(
+      wanted_after[index + 1],
+      sizing,
+      scale,
+      reference_box,
+      MapDirection::Reverse,
+    );
+  }
+
   for (index, filter) in filters.iter().enumerate() {
     if let Some(tables) = filter.transfer_tables() {
       color_filters.push_tables(tables);
@@ -454,13 +468,7 @@ pub(crate) fn filter_image(
 
     apply_color_filters(&mut image.pixmap.as_mut(), &mut color_filters);
 
-    // The pixels the filters after this one read to fill `desired`.
-    let wanted = filters[index + 1..]
-      .iter()
-      .rev()
-      .fold(desired, |bounds, later| {
-        later.map_bounds(bounds, sizing, scale, reference_box, MapDirection::Reverse)
-      });
+    let wanted = wanted_after[index];
 
     match filter {
       Filter::Blur(blur) => {
