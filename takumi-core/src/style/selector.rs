@@ -2326,6 +2326,7 @@ impl StyleSheet {
   }
 
   /// Whether an `@page` rule nests a page-margin rule.
+  #[deprecated(note = "unused by takumi; removed in v3")]
   pub fn has_page_margin_rules(&self) -> bool {
     self.page_rules.iter().any(|rule| !rule.margins.is_empty())
   }

@@ -83,7 +83,7 @@ impl DecorationLine {
 
   /// Paints the line in opaque black, whatever its colour, into a `background-clip: text` mask, as
   /// Blink's `TextDecorationPainter::LineColorForPhase` does in the `kTextClip` phase.
-  pub fn paint_mask(&self, device: &mut dyn PaintDevice) {
+  pub(crate) fn paint_mask(&self, device: &mut dyn PaintDevice) {
     self.paint_in(Color::black(), device);
   }
 

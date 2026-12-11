@@ -47,7 +47,7 @@ impl PaintedInline<'_> {
 
   /// The transform placing the block's border box, given the painting box's `transform`, and the
   /// frame of the block at that origin.
-  pub fn block_placement(&self, transform: Affine) -> (Affine, BoxFrame) {
+  pub(crate) fn block_placement(&self, transform: Affine) -> (Affine, BoxFrame) {
     (
       transform * Affine::translation(self.origin.x, self.origin.y),
       BoxFrame::new(self.layout, Point::ZERO),
@@ -55,7 +55,7 @@ impl PaintedInline<'_> {
   }
 
   /// The baseline of each line of the block, top first, which numbers its lines.
-  pub fn line_baselines(&self) -> Vec<f32> {
+  pub(crate) fn line_baselines(&self) -> Vec<f32> {
     self.items.run_baselines()
   }
 
