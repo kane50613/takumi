@@ -1,5 +1,11 @@
 import type { FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
-import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import type { EmojiType } from "@takumi-rs/helpers/emoji";
+import {
+  emojiImages,
+  type FailedImage,
+  fetchImages,
+  fetchImagesSettled,
+} from "@takumi-rs/helpers/renderer";
 import {
   downloadStore,
   type FontDetails,
@@ -53,6 +59,7 @@ export type PrepareExtras = {
   signal?: AbortSignal;
   loadFallbackFonts?: FallbackFontsLoader;
   loadGraphemeImages?: GraphemeImagesLoader;
+  emoji?: EmojiType | "from-font";
 };
 
 /**
@@ -85,6 +92,7 @@ export function splitExtras<T extends SourceExtras>({
   fontFamilies,
   loadFallbackFonts,
   loadGraphemeImages,
+  emoji,
   graphemeImages,
   ...layout
 }: T): SplitExtras<T> {
@@ -96,6 +104,7 @@ export function splitExtras<T extends SourceExtras>({
       fontFamilies,
       loadFallbackFonts,
       loadGraphemeImages,
+      emoji,
       graphemeImages,
     },
     layout,
@@ -389,7 +398,8 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     images = [],
     signal,
     loadFallbackFonts,
-    loadGraphemeImages,
+    emoji = "from-font",
+    loadGraphemeImages = emoji === "from-font" ? undefined : emojiImages(emoji),
   } = extras;
 
   signal?.throwIfAborted();

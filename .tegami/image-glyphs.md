@@ -34,12 +34,12 @@ The renderers take this as an option of their own:
 
 - `graphemeImages` maps a grapheme cluster to the image `src` drawn in its place. The `src` resolves as an `<img>`'s does, so it can be a URL, a `data:` URI, or SVG markup. The image draws one em tall and keeps its aspect ratio, with Twemoji's 0.1em and 0.05em margins and 0.1em below the baseline, and shadows and `background-clip: text` take its alpha as they take a color glyph's. In PDF, an SVG image casts no blurred `text-shadow`. The Rust option builders take it as `grapheme_images`, a `GraphemeImages` collected from `(cluster, src)` pairs.
 - `needs` reports `missingClusters`, the grapheme clusters that hold a character no font draws. It also reports the URLs of the grapheme images the text uses with the other images.
-- `prepare` takes `loadGraphemeImages`, a hook that maps `missingClusters` to image `src`s. `emojiGraphemeImages` from `@takumi-rs/helpers/emoji` builds one from an emoji set.
+- `prepare` takes `emoji`, the emoji set to draw the emoji no font draws from, as `takumi-js` does. It also takes `loadGraphemeImages`, a hook that maps `missingClusters` to image `src`s in place of `emoji`.
 
 ```ts
 const prepared = await renderer.prepare(node, {
   graphemeImages: { "★": "https://example.com/star.svg" },
-  loadGraphemeImages: emojiGraphemeImages("twemoji"),
+  emoji: "twemoji",
 });
 ```
 
@@ -47,9 +47,9 @@ const prepared = await renderer.prepare(node, {
 
 #### Migration
 
-Pass `emojiGraphemeImages` to `prepare` in place of rewriting the tree with `extractEmojis`.
+Pass `emoji` to `prepare` in place of rewriting the tree with `extractEmojis`.
 
 ```diff
 - const prepared = await renderer.prepare(extractEmojis(node, "twemoji"));
-+ const prepared = await renderer.prepare(node, { loadGraphemeImages: emojiGraphemeImages("twemoji") });
++ const prepared = await renderer.prepare(node, { emoji: "twemoji" });
 ```

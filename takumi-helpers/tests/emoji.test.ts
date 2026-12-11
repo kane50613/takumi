@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { emojiGraphemeImages, extractEmojis } from "../src/emoji";
+import { extractEmojis } from "../src/emoji";
+import { emojiImages } from "../src/emoji-set";
 import { container, image, text } from "../src/helpers";
 
 const emojiImage = (src: string) =>
@@ -214,9 +215,9 @@ describe("emoji", () => {
     });
   });
 
-  describe("emojiGraphemeImages", () => {
+  describe("emojiImages", () => {
     it("maps each emoji cluster to its provider's image and skips other clusters", () => {
-      const load = emojiGraphemeImages("twemoji");
+      const load = emojiImages("twemoji");
 
       expect(load(["😀", "中", "👨\u200D👩\u200D👧", "#", "❤\uFE0E"])).toEqual({
         "😀": "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f600.svg",

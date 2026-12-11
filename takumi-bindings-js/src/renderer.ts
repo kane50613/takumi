@@ -5,6 +5,7 @@ import {
   type GenericFontFamily,
   type ImageFetchCache,
 } from "@takumi-rs/helpers";
+import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import { defaultStore, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
 import type { JsonSource } from "./node-source";
 import type {
@@ -152,6 +153,12 @@ type RenderExtras = {
   images?: ImagesInput;
   loadFallbackFonts?: FallbackFontsLoader;
   loadGraphemeImages?: GraphemeImagesLoader;
+  /**
+   * Where the images come from for the emoji no loaded font draws. `"from-font"` leaves every emoji
+   * to the fonts, and a `loadGraphemeImages` hook replaces this.
+   * @default "from-font"
+   */
+  emoji?: EmojiType | "from-font";
 };
 
 /**

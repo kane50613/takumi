@@ -1,5 +1,5 @@
 import { defaultMaxFetchBytes, fetchFollowed, type FetchOptions, readBodyLimited } from "../fetch";
-import { isEmojiImageUrl } from "../emoji";
+import { isEmojiImageUrl } from "../emoji-set";
 import type { FetchedImage, ImageFetchCache, PrepareImagesOptions } from "../images";
 import { fetchBytes } from "./bytes";
 import { FetchDeadline } from "./deadline";

@@ -1,6 +1,6 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
-import { emojiGraphemeImages, type EmojiType } from "@takumi-rs/helpers/emoji";
+import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import {
   isNode,
   type CssInput,
@@ -142,13 +142,6 @@ async function resolveContent(
   return transformElement(element, options);
 }
 
-/** The hook drawing the emoji no font draws as `options.emoji` says, or none to leave them to the fonts. */
-function emojiImages(options?: PipelineOptions) {
-  const emoji = options?.emoji ?? "twemoji";
-
-  return emoji === "from-font" ? undefined : emojiGraphemeImages(emoji);
-}
-
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
 function bindingOptions(
   options: PipelineOptions | undefined,
@@ -231,7 +224,7 @@ async function prepareScene<T extends PipelineOptions>(
     ...layout,
     images: options?.images,
     signal: options?.signal,
-    loadGraphemeImages: layout.loadGraphemeImages ?? emojiImages(options),
+    emoji: options?.emoji ?? "twemoji",
   });
 
   const { loadFallbackFonts: _, loadGraphemeImages: _hook, ...output } = layout;
@@ -343,7 +336,7 @@ async function prepareAnimation(
   const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
-    loadGraphemeImages: forward.loadGraphemeImages ?? emojiImages(options),
+    emoji: options.emoji ?? "twemoji",
     css: mergeCss(
       options,
       scenes.flatMap((scene) => scene.css),
