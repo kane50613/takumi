@@ -1,7 +1,4 @@
-use std::sync::OnceLock;
-
 use pdf_writer::{Chunk, Finish, Name, Pdf, Ref, Str, TextStr};
-use rustc_hash::FxHashMap;
 use xmp_writer::{RenditionClass, XmpWriter};
 
 use crate::writer::{
@@ -10,10 +7,8 @@ use crate::writer::{
   interchange::metadata::{Metadata, write_custom_properties},
   object_stream::{self, ObjectStreams},
   serialize::SerializeContext,
-  util::{Deferred, stable_hash_hex},
+  util::stable_hash_hex,
 };
-
-type DChunk = Deferred<Chunk>;
 
 /// Flat array mapping old object [`Ref`] numbers to remapped [`Ref`] numbers, avoiding hash
 /// lookups during chunk renumbering.
@@ -53,7 +48,6 @@ impl RefRemapper {
 /// the PDF and then writes them out in an orderly manner.
 pub(crate) struct ChunkContainer {
   pub(crate) streams: StreamChunks,
-  pub(crate) mixed: MixedChunks,
   pub(crate) metadata: Option<Metadata>,
   pub(crate) non_stream: NonStreamChunks,
 }
@@ -62,15 +56,11 @@ pub(crate) struct StreamChunks {
   pub(crate) fonts: Vec<Chunk>,
   pub(crate) shading_functions: Vec<Chunk>,
   pub(crate) patterns: Vec<Chunk>,
-  pub(crate) pages: Vec<DChunk>,
+  pub(crate) pages: Vec<Chunk>,
   pub(crate) embedded_files: Vec<Chunk>,
   pub(crate) icc_profiles: Vec<Chunk>,
   pub(crate) x_objects: Vec<Chunk>,
-  pub(crate) images: Vec<Deferred<WriterResult<Chunk>>>,
-}
-
-pub(crate) struct MixedChunks {
-  pub(crate) embedded_pdfs: Vec<Deferred<WriterResult<EmbeddedPdfChunk>>>,
+  pub(crate) images: Vec<WriterResult<Chunk>>,
 }
 
 pub(crate) struct NonStreamChunks {
@@ -104,9 +94,6 @@ impl ChunkContainer {
         icc_profiles: vec![],
         x_objects: vec![],
         images: vec![],
-      },
-      mixed: MixedChunks {
-        embedded_pdfs: vec![],
       },
       metadata: None,
       non_stream: NonStreamChunks {
@@ -355,48 +342,14 @@ impl ChunkContainer {
   }
 }
 
-pub(crate) struct EmbeddedPdfChunk {
-  pub(crate) original_chunk: Chunk,
-  pub(crate) root_ref_mappings: FxHashMap<Ref, Ref>,
-  pub(crate) new_chunk: OnceLock<Chunk>,
-}
-
 /// Visits all chunks in a type.
 trait Visit {
   fn visit(&self, sc: &mut SerializeContext, f: &mut impl FnMut(&Chunk)) -> WriterResult<()>;
 }
 
-impl Visit for EmbeddedPdfChunk {
-  fn visit(&self, sc: &mut SerializeContext, f: &mut impl FnMut(&Chunk)) -> WriterResult<()> {
-    // Now, we have a chunk that contains everything we need to fully embed the PDF, including
-    // the pages we wanted to extract into, as well as all their dependencies. The
-    // problem is: during the document creation, we already assigned references to the
-    // pages (stored in `SerializerContex::page_infos`), but `hayro_write` created new references
-    // for those (stored in `result.root_refs`).
-
-    // Because of this, embedded PDF chunks will be renumbered twice: First, we preprocess the
-    // chunk such that page/XObjects are reassigned their original references from the serialize
-    // context, and all other objects are assigned new, unique references provided by the
-    // serialize context. Then, we renumber them once again by treating them like any other chunk.
-
-    // Since we are calling `visit` twice, we also cache the renumbered chunk.
-
-    let renumbered = self.new_chunk.get_or_init(|| {
-      let mut remapper = self.root_ref_mappings.clone();
-
-      self
-        .original_chunk
-        .renumber(|old| *remapper.entry(old).or_insert_with(|| sc.new_ref()))
-    });
-
-    renumbered.visit(sc, f)
-  }
-}
-
 impl Visit for ChunkContainer {
   fn visit(&self, sc: &mut SerializeContext, f: &mut impl FnMut(&Chunk)) -> WriterResult<()> {
     self.non_stream.visit(sc, f)?;
-    self.mixed.visit(sc, f)?;
     self.streams.visit(sc, f)?;
     Ok(())
   }
@@ -412,14 +365,6 @@ impl Visit for StreamChunks {
     self.icc_profiles.visit(sc, f)?;
     self.x_objects.visit(sc, f)?;
     self.images.visit(sc, f)?;
-
-    Ok(())
-  }
-}
-
-impl Visit for MixedChunks {
-  fn visit(&self, sc: &mut SerializeContext, f: &mut impl FnMut(&Chunk)) -> WriterResult<()> {
-    self.embedded_pdfs.visit(sc, f)?;
 
     Ok(())
   }
@@ -470,12 +415,6 @@ impl Visit for Option<(Ref, Chunk)> {
       chunk.visit(sc, f)?;
     }
     Ok(())
-  }
-}
-
-impl<T: Visit + Send + Sync + 'static> Visit for Deferred<T> {
-  fn visit(&self, sc: &mut SerializeContext, f: &mut impl FnMut(&Chunk)) -> WriterResult<()> {
-    self.wait().visit(sc, f)
   }
 }
 

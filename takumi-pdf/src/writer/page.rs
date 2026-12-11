@@ -20,7 +20,6 @@ use crate::writer::{
   serialize::SerializeContext,
   stream::{FilterStreamBuilder, Stream},
   surface::Surface,
-  util::Deferred,
 };
 
 /// The settings of a page.
@@ -183,7 +182,7 @@ impl Drop for Page<'_> {
 pub(crate) struct InternalPage {
   pub stream_ref: Ref,
   pub stream_resources: ResourceDictionary,
-  pub stream_chunk: Deferred<Chunk>,
+  pub stream_chunk: Chunk,
   pub page_settings: PageSettings,
   pub page_index: usize,
   pub struct_parent: Option<i32>,
@@ -192,7 +191,7 @@ pub(crate) struct InternalPage {
 
 impl InternalPage {
   pub(crate) fn new(
-    mut stream: Stream,
+    stream: Stream,
     sc: &mut SerializeContext,
     annotations: Vec<Annotation>,
     struct_parent: Option<i32>,
@@ -204,26 +203,20 @@ impl InternalPage {
     }
 
     let stream_ref = sc.new_ref();
-    let serialize_settings = sc.serialize_settings().clone();
-    let stream_resources = std::mem::take(&mut stream.resource_dictionary);
     let mut chunk = sc.new_chunk();
+    let serialize_settings = sc.serialize_settings();
+    let page_stream =
+      FilterStreamBuilder::new_from_content_stream(&stream.content, &serialize_settings)
+        .finish(&serialize_settings);
+    let mut content = chunk.stream(stream_ref, page_stream.encoded_data());
 
-    let stream_chunk = Deferred::new(move || {
-      let page_stream =
-        FilterStreamBuilder::new_from_content_stream(&stream.content, &serialize_settings)
-          .finish(&serialize_settings.clone());
-
-      let mut stream = chunk.stream(stream_ref, page_stream.encoded_data());
-      page_stream.write_filters(stream.deref_mut());
-
-      stream.finish();
-      chunk
-    });
+    page_stream.write_filters(content.deref_mut());
+    content.finish();
 
     Self {
-      stream_resources,
+      stream_resources: stream.resource_dictionary,
       stream_ref,
-      stream_chunk,
+      stream_chunk: chunk,
       struct_parent,
       annotations,
       page_settings,

@@ -26,7 +26,7 @@ use crate::writer::{
   },
   serialize::{MaybeDeviceColorSpace, SerializeContext},
   stream::{FilterStreamBuilder, deflate_encode},
-  util::{Deferred, NameExt, SipHashable, stable_hash128},
+  util::{NameExt, SipHashable, stable_hash128},
 };
 
 /// The number of bits per color component.
@@ -138,7 +138,7 @@ struct ImageMetadata {
 }
 
 struct ImageRepr {
-  inner: Deferred<Result<Repr, String>>,
+  inner: Result<Repr, String>,
   metadata: ImageMetadata,
   sip: u128,
   interpolate: bool,
@@ -191,7 +191,7 @@ impl Image {
     let metadata = png_metadata(data.as_ref())?;
 
     Ok(Self(Arc::new(ImageRepr {
-      inner: Deferred::new(move || decode_png(data.as_ref())),
+      inner: decode_png(data.as_ref()),
       metadata,
       sip: hash,
       interpolate,
@@ -204,13 +204,11 @@ impl Image {
     let (metadata, invert_cmyk) = jpeg_metadata(data.as_ref())?;
 
     Ok(Self(Arc::new(ImageRepr {
-      inner: Deferred::new(move || {
-        Ok(Repr::Jpeg(JpegRepr {
-          data,
-          bits_per_component: BitsPerComponent::Eight,
-          invert_cmyk,
-        }))
-      }),
+      inner: Ok(Repr::Jpeg(JpegRepr {
+        data,
+        bits_per_component: BitsPerComponent::Eight,
+        invert_cmyk,
+      })),
       metadata,
       sip: hash,
       interpolate,
@@ -224,7 +222,7 @@ impl Image {
     let metadata = webp_metadata(data.as_ref())?;
 
     Ok(Self(Arc::new(ImageRepr {
-      inner: Deferred::new(move || decode_webp(data)),
+      inner: decode_webp(data),
       metadata,
       sip: hash,
       interpolate,
@@ -250,13 +248,11 @@ impl Image {
     };
 
     Self(Arc::new(ImageRepr {
-      inner: Deferred::new(move || {
-        Ok(Repr::Sampled(SampledRepr {
-          color_channel,
-          alpha_channel,
-          bits_per_component: BitsPerComponent::Eight,
-        }))
-      }),
+      inner: Ok(Repr::Sampled(SampledRepr {
+        color_channel,
+        alpha_channel,
+        bits_per_component: BitsPerComponent::Eight,
+      })),
       metadata,
       sip: hash,
       interpolate: false,
@@ -274,17 +270,15 @@ impl Image {
       icc: None,
     };
 
-    Self(Arc::new(ImageRepr {
-      inner: Deferred::new(move || {
-        let (color_channel, alpha_channel, bits_per_component) =
-          handle_u8_image(&data, ColorSpace::RGBA);
+    let (color_channel, alpha_channel, bits_per_component) =
+      handle_u8_image(&data, ColorSpace::RGBA);
 
-        Ok(Repr::Sampled(SampledRepr {
-          color_channel: color_channel.into(),
-          alpha_channel: alpha_channel.map(Into::into),
-          bits_per_component,
-        }))
-      }),
+    Self(Arc::new(ImageRepr {
+      inner: Ok(Repr::Sampled(SampledRepr {
+        color_channel: color_channel.into(),
+        alpha_channel: alpha_channel.map(Into::into),
+        bits_per_component,
+      })),
       metadata,
       sip: hash,
       interpolate: false,
@@ -293,7 +287,7 @@ impl Image {
 
   /// The bytes the encoded streams hold.
   pub(crate) fn estimated_bytes(&self) -> usize {
-    match self.0.inner.wait() {
+    match &self.0.inner {
       Ok(Repr::Sampled(sampled)) => {
         sampled.color_channel.len()
           + sampled
@@ -389,107 +383,112 @@ impl Image {
     let location = sc.location;
     let mut chunk = sc.new_chunk();
 
-    let chunk = Deferred::new(move || {
-      if !supports_bit_depth {
-        return Err(WriterError::SixteenBitImage(self.clone(), location));
+    if !supports_bit_depth {
+      chunk_container
+        .streams
+        .images
+        .push(Err(WriterError::SixteenBitImage(self.clone(), location)));
+      return;
+    }
+
+    let repr = match &self.0.inner {
+      Ok(repr) => repr,
+      Err(error) => {
+        chunk_container.streams.images.push(Err(WriterError::Image(
+          self.clone(),
+          location,
+          error.clone(),
+        )));
+        return;
       }
+    };
 
-      let repr = self
-        .0
-        .inner
-        .wait()
-        .as_ref()
-        .map_err(|e| WriterError::Image(self.clone(), location, e.clone()))?;
+    let alpha_mask = match repr {
+      Repr::Sampled(sampled) => {
+        sampled
+          .alpha_channel
+          .as_ref()
+          .zip(soft_mask_id)
+          .map(|(mask_data, soft_mask_id)| {
+            let mask_stream =
+              FilterStreamBuilder::new_from_deflated(mask_data).finish(&serialize_settings);
+            let mut s_mask = chunk.image_xobject(soft_mask_id, mask_stream.encoded_data());
+            mask_stream.write_filters(s_mask.deref_mut().deref_mut());
+            s_mask.width(self.size().0 as i32);
+            s_mask.height(self.size().1 as i32);
+            s_mask.pair(
+              Name(b"ColorSpace"),
+              // Mask color space must be device gray -- see Table 145.
+              DEVICE_GRAY.to_pdf_name(),
+            );
 
-      let alpha_mask = match repr {
-        Repr::Sampled(sampled) => {
-          sampled
-            .alpha_channel
-            .as_ref()
-            .zip(soft_mask_id)
-            .map(|(mask_data, soft_mask_id)| {
-              let mask_stream =
-                FilterStreamBuilder::new_from_deflated(mask_data).finish(&serialize_settings);
-              let mut s_mask = chunk.image_xobject(soft_mask_id, mask_stream.encoded_data());
-              mask_stream.write_filters(s_mask.deref_mut().deref_mut());
-              s_mask.width(self.size().0 as i32);
-              s_mask.height(self.size().1 as i32);
-              s_mask.pair(
-                Name(b"ColorSpace"),
-                // Mask color space must be device gray -- see Table 145.
-                DEVICE_GRAY.to_pdf_name(),
-              );
+            if self.0.interpolate {
+              s_mask.interpolate(true);
+            }
 
-              if self.0.interpolate {
-                s_mask.interpolate(true);
-              }
-
-              s_mask.bits_per_component(repr.bits_per_component() as i32);
-              soft_mask_id
-            })
-        }
-        Repr::Jpeg(_) | Repr::Png(_) => None,
-      };
-
-      let filter_stream = match repr {
-        Repr::Sampled(s) => {
-          FilterStreamBuilder::new_from_deflated(&s.color_channel).finish(&serialize_settings)
-        }
-        Repr::Jpeg(j) => {
-          FilterStreamBuilder::new_from_jpeg_data(j.data.as_ref()).finish(&serialize_settings)
-        }
-        Repr::Png(p) => FilterStreamBuilder::new_from_png_data(
-          p.data.as_ref(),
-          p.color_type.samples() as i32,
-          p.bit_depth as i32,
-          self.size().0 as i32,
-        )
-        .finish(&serialize_settings),
-      };
-
-      let mut image_x_object = chunk.image_xobject(root_ref, filter_stream.encoded_data());
-      filter_stream.write_filters(image_x_object.deref_mut().deref_mut());
-      image_x_object.width(self.size().0 as i32);
-      image_x_object.height(self.size().1 as i32);
-
-      if let Repr::Png(PngRepr {
-        color_type: ColorType::Indexed,
-        palette: Some(palette),
-        ..
-      }) = repr
-      {
-        set_indexed_colorspace(icc_ref, cs, palette, image_x_object.deref_mut());
-      } else if let Some(icc_ref) = icc_ref {
-        image_x_object.pair(Name(b"ColorSpace"), icc_ref);
-      } else {
-        cs.write(image_x_object.deref_mut().insert(Name(b"ColorSpace")));
+            s_mask.bits_per_component(repr.bits_per_component() as i32);
+            soft_mask_id
+          })
       }
+      Repr::Jpeg(_) | Repr::Png(_) => None,
+    };
 
-      if self.0.interpolate {
-        image_x_object.interpolate(true);
+    let filter_stream = match repr {
+      Repr::Sampled(s) => {
+        FilterStreamBuilder::new_from_deflated(&s.color_channel).finish(&serialize_settings)
       }
-
-      // Photoshop CMYK images need to be inverted, see
-      // https://github.com/sile-typesetter/libtexpdf/blob/1891bee5e0b73165e4a259f910d3ea3fe1df0b42/jpegimage.c#L25-L51
-      // I'm not sure if this applies to all JPEG CMYK images out there, but for now we just
-      // always do it. In libtexpdf, they only seem to do it if they can find the Adobe APP
-      // marker.
-      if let Repr::Jpeg(j) = repr {
-        if j.invert_cmyk {
-          image_x_object.decode([1.0, 0.0].repeat(self.color_space().num_components() as usize));
-        }
+      Repr::Jpeg(j) => {
+        FilterStreamBuilder::new_from_jpeg_data(j.data.as_ref()).finish(&serialize_settings)
       }
+      Repr::Png(p) => FilterStreamBuilder::new_from_png_data(
+        p.data.as_ref(),
+        p.color_type.samples() as i32,
+        p.bit_depth as i32,
+        self.size().0 as i32,
+      )
+      .finish(&serialize_settings),
+    };
 
-      image_x_object.bits_per_component(repr.bits_per_component() as i32);
-      if let Some(soft_mask_id) = alpha_mask {
-        image_x_object.s_mask(soft_mask_id);
+    let mut image_x_object = chunk.image_xobject(root_ref, filter_stream.encoded_data());
+    filter_stream.write_filters(image_x_object.deref_mut().deref_mut());
+    image_x_object.width(self.size().0 as i32);
+    image_x_object.height(self.size().1 as i32);
+
+    if let Repr::Png(PngRepr {
+      color_type: ColorType::Indexed,
+      palette: Some(palette),
+      ..
+    }) = repr
+    {
+      set_indexed_colorspace(icc_ref, cs, palette, image_x_object.deref_mut());
+    } else if let Some(icc_ref) = icc_ref {
+      image_x_object.pair(Name(b"ColorSpace"), icc_ref);
+    } else {
+      cs.write(image_x_object.deref_mut().insert(Name(b"ColorSpace")));
+    }
+
+    if self.0.interpolate {
+      image_x_object.interpolate(true);
+    }
+
+    // Photoshop CMYK images need to be inverted, see
+    // https://github.com/sile-typesetter/libtexpdf/blob/1891bee5e0b73165e4a259f910d3ea3fe1df0b42/jpegimage.c#L25-L51
+    // I'm not sure if this applies to all JPEG CMYK images out there, but for now we just
+    // always do it. In libtexpdf, they only seem to do it if they can find the Adobe APP
+    // marker.
+    if let Repr::Jpeg(j) = repr {
+      if j.invert_cmyk {
+        image_x_object.decode([1.0, 0.0].repeat(self.color_space().num_components() as usize));
       }
-      image_x_object.finish();
+    }
 
-      Ok(chunk)
-    });
+    image_x_object.bits_per_component(repr.bits_per_component() as i32);
+    if let Some(soft_mask_id) = alpha_mask {
+      image_x_object.s_mask(soft_mask_id);
+    }
+    image_x_object.finish();
 
-    chunk_container.streams.images.push(chunk);
+    chunk_container.streams.images.push(Ok(chunk));
   }
 }
 
