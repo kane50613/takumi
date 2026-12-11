@@ -90,7 +90,7 @@ const shown = new Set(
 );
 
 for (const crate of new Set([...crates.keys(), ...(base?.keys() ?? [])])) {
-  if (Math.abs((crates.get(crate) ?? 0) - (base?.get(crate) ?? 0)) >= 1024 && base) {
+  if (base && Math.abs((crates.get(crate) ?? 0) - (base.get(crate) ?? 0)) >= 1024) {
     shown.add(crate);
   }
 }
@@ -102,9 +102,8 @@ const lines = [
 
 for (const crate of [...shown].sort((a, b) => (crates.get(b) ?? 0) - (crates.get(a) ?? 0))) {
   const bytes = crates.get(crate) ?? 0;
-  const change = base
-    ? `${bytes - (base.get(crate) ?? 0) >= 0 ? "+" : ""}${bytes - (base.get(crate) ?? 0)}`
-    : "n/a";
+  const delta = bytes - (base?.get(crate) ?? 0);
+  const change = base ? `${delta >= 0 ? "+" : ""}${delta}` : "n/a";
   lines.push(`| ${crate} | ${bytes} | ${change} |`);
 }
 
