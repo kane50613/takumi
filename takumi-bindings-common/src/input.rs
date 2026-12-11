@@ -20,7 +20,7 @@ use takumi_core::{
       FontError, FontOverride, FontResource, FontSource, LoadedFont, PendingFontFace,
       RegisteredFamily, RegisteredSource,
     },
-    image::{ImageCacheMode, ImageError, ImageSource as DecodedImage, is_svg_bytes},
+    image::{ImageCacheMode, ImageSource as DecodedImage, is_svg_bytes},
     unicode_range::UnicodeRange,
   },
   style::{FontStyle as CssFontStyle, FromCssStr},
@@ -333,17 +333,20 @@ impl RegisteredFont {
   }
 }
 
-/// Decodes the per-render image inputs into a `src`-keyed map through `cache`.
-pub fn decode_images(
-  cache: &Cache,
-  sources: &[ImageSource],
-) -> Result<HashMap<Arc<str>, DecodedImage>, ImageError> {
+/// Decodes the per-render image inputs into a `src`-keyed map, warning of and leaving out each one that fails.
+pub fn decode_images(cache: &Cache, sources: &[ImageSource]) -> HashMap<Arc<str>, DecodedImage> {
   sources
     .iter()
-    .map(|source| {
-      let image = cache.decode_image(&source.data, source.cache.unwrap_or_default())?;
-      Ok((source.src.clone(), image))
-    })
+    .filter_map(
+      |source| match cache.decode_image(&source.data, source.cache.unwrap_or_default()) {
+        Ok(image) => Some((source.src.clone(), image)),
+        Err(error) => {
+          log::warn!(target: "takumi::image", "Failed to decode the image {}, so it is left out: {error}", source.src);
+
+          None
+        }
+      },
+    )
     .collect()
 }
 

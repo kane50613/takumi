@@ -19,6 +19,13 @@ test("throwOnError: false leaves a failed image out", async () => {
   expect(Array.from(image.slice(0, 4))).toEqual([0, 0, 255, 255]);
 });
 
+test("an image that fetches but does not decode is left out", async () => {
+  const notAnImage = async () => new Response("<!doctype html><title>Not Found</title>");
+  const image = await render(node, { ...raw, images: { fetch: notAnImage } });
+
+  expect(Array.from(image.slice(0, 4))).toEqual([0, 0, 255, 255]);
+});
+
 test("fetches an image only a stylesheet names", async () => {
   const fetch = mock(async (_url: string | URL | Request) => new Response(null, { status: 404 }));
 
