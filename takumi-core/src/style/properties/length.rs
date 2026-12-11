@@ -281,11 +281,6 @@ impl Neg for Length {
 }
 
 impl Length {
-  /// Blink's `Length::IsZero`: a zero that no math function computes.
-  pub(crate) fn is_zero(&self) -> bool {
-    self.literal().is_some_and(|(value, _)| value == 0.0)
-  }
-
   /// The value and unit of a length of one unit, Blink's `CSSNumericLiteralValue`.
   pub(crate) fn literal(&self) -> Option<(f32, Unit)> {
     Some(match *self {

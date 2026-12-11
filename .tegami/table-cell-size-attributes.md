@@ -5,7 +5,7 @@ packages:
 
 # Size table cells by their `width`, `height`, and `nowrap` attributes
 
-A `<td>` or `<th>` now reads its `width`, `height`, and `nowrap` attributes, as in a browser. They used to be ignored.
+A `<td>` or `<th>` now reads its `width`, `height`, and `nowrap` attributes. They used to be ignored.
 
 ```html
 <table style="width: 400px">

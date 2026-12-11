@@ -24,13 +24,17 @@ impl Node {
       return;
     }
 
-    let mut declarations = Vec::new();
+    let mut push = |declaration| {
+      presentation
+        .get_or_insert_default()
+        .push(declaration, false);
+    };
 
     if self.attribute("nowrap").is_some() {
-      declarations.push(StyleDeclaration::white_space_collapse(
+      push(StyleDeclaration::white_space_collapse(
         WhiteSpaceCollapse::Collapse,
       ));
-      declarations.push(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap));
+      push(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap));
     }
 
     // Blink's `AddHTMLLengthToStyle` with `kAllowPercentageValues` and `kDontAllowZeroValues`.
@@ -46,18 +50,8 @@ impl Node {
         .and_then(parse_dimension_value)
         .filter(|length| !length.is_zero())
       {
-        declarations.push(declaration(length));
+        push(declaration(length));
       }
-    }
-
-    if declarations.is_empty() {
-      return;
-    }
-
-    let style = presentation.get_or_insert_default();
-
-    for declaration in declarations {
-      style.push(declaration, false);
     }
   }
 }
