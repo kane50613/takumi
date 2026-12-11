@@ -102,12 +102,24 @@ fn split_subpixel(value: f32, steps: i64) -> (i32, f32) {
   )
 }
 
-/// Paints `paths` through the mask cache, falling back to a direct rasterization
-/// for a dashed stroke, which the cache does not key on.
+/// Skia's `SkStrikeSpec::ShouldDrawAsPath`: a glyph whose em spans more than 256 device pixels
+/// along either axis draws as a path rather than a cached mask, to limit memory use.
+fn draws_as_path(font_size: f32, transform: Affine) -> bool {
+  const MAX_SIZE_SQUARED: f32 = 256.0 * 256.0;
+
+  let Affine { a, b, c, d, .. } = transform;
+  let em_squared = font_size * font_size;
+
+  (a * a + b * b) * em_squared > MAX_SIZE_SQUARED || (c * c + d * d) * em_squared > MAX_SIZE_SQUARED
+}
+
+/// Paints `paths`, resolved at `font_size`, through [`glyph_mask`], falling back to a direct
+/// rasterization for a dashed stroke, which the cache does not key on.
 fn draw_mask_with_cache(
   canvas: &mut Canvas,
   glyph_signature: u64,
   paths: &[PathCommand],
+  font_size: f32,
   transform: Affine,
   stroke: Option<&Stroke>,
   color: Color,
@@ -125,19 +137,45 @@ fn draw_mask_with_cache(
     return;
   }
 
-  let mask = cached_glyph_mask(canvas.glyphs(), glyph_signature, paths, transform, stroke);
+  let mask = glyph_mask(
+    canvas.glyphs(),
+    glyph_signature,
+    paths,
+    font_size,
+    transform,
+    stroke,
+    canvas.viewport(),
+  );
 
   canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
 }
 
-/// The glyph cache's mask of `paths` drawn under `transform`, placed where the canvas draws it.
-pub(crate) fn cached_glyph_mask(
+/// The mask of `paths`, resolved at `font_size`, drawn under `transform` and placed where the
+/// canvas draws it: the glyph cache's, or for a glyph that [`draws_as_path`], one drawn within
+/// `cull` alone.
+pub(crate) fn glyph_mask(
   glyphs: &GlyphCache,
   glyph_signature: u64,
   paths: &[PathCommand],
+  font_size: f32,
   transform: Affine,
   stroke: Option<&Stroke>,
+  cull: CanvasViewport,
 ) -> CoverageMask<Arc<Vec<u8>>> {
+  if draws_as_path(font_size, transform) {
+    let mask = render_mask(
+      paths,
+      Some(transform),
+      stroke.cloned().map(Style::Stroke),
+      Some(cull),
+    );
+
+    return CoverageMask {
+      alpha: Arc::new(mask.alpha),
+      placement: mask.placement,
+    };
+  }
+
   let bucket = GlyphBucket::of(transform);
   let mask = glyphs.glyph_mask(bucket.mask_key(glyph_signature, stroke), || {
     bucket.render_mask(paths, stroke)
@@ -157,6 +195,7 @@ struct GlyphPaintCtx<'a, 'b> {
   transform: Affine,
   paths: &'b [PathCommand],
   glyph_signature: u64,
+  font_size: f32,
 }
 
 impl<'a, 'b> GlyphPaintCtx<'a, 'b> {
@@ -164,6 +203,7 @@ impl<'a, 'b> GlyphPaintCtx<'a, 'b> {
     canvas: &'a mut Canvas,
     style: &'a SizedFontStyle<'a>,
     stroke: (f32, Color),
+    font_size: f32,
     transform: Affine,
     outline: &'b ResolvedOutlineGlyph,
   ) -> Self {
@@ -174,6 +214,7 @@ impl<'a, 'b> GlyphPaintCtx<'a, 'b> {
       transform,
       paths: outline.paths(),
       glyph_signature: outline.cache_signature(),
+      font_size,
     }
   }
 
@@ -212,6 +253,7 @@ impl<'a, 'b> GlyphPaintCtx<'a, 'b> {
       self.canvas,
       self.glyph_signature,
       self.paths,
+      self.font_size,
       self.transform,
       Some(&stroke),
       color,
@@ -219,7 +261,8 @@ impl<'a, 'b> GlyphPaintCtx<'a, 'b> {
   }
 }
 
-/// Draws `phase` of `glyph`: its fill, with any synthetic bold, or its `-webkit-text-stroke`.
+/// Draws `phase` of `glyph`, resolved at `font_size`: its fill, with any synthetic bold, or its
+/// `-webkit-text-stroke`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_glyph(
   phase: PaintPhase,
@@ -227,6 +270,7 @@ pub(crate) fn draw_glyph(
   canvas: &mut Canvas,
   style: &SizedFontStyle,
   stroke: (f32, Color),
+  font_size: f32,
   mut transform: Affine,
   inline_offset: Point<f32>,
   color: Color,
@@ -267,12 +311,13 @@ pub(crate) fn draw_glyph(
       if let Some(color_layers) = outline.color_layers()
         && let Some(palette) = palette
       {
-        draw_color_outline_image(canvas, color_layers, palette, color, transform);
+        draw_color_outline_image(canvas, color_layers, palette, color, font_size, transform);
       } else {
         draw_mask_with_cache(
           canvas,
           outline.cache_signature(),
           outline.paths(),
+          font_size,
           transform,
           None,
           color,
@@ -280,12 +325,12 @@ pub(crate) fn draw_glyph(
       }
 
       if let Some(embolden) = outline.embolden() {
-        GlyphPaintCtx::new(canvas, style, stroke, transform, outline)
+        GlyphPaintCtx::new(canvas, style, stroke, font_size, transform, outline)
           .draw_embolden(embolden, color);
       }
     }
     (ResolvedGlyph::Outline(outline), PaintPhase::Stroke) => {
-      GlyphPaintCtx::new(canvas, style, stroke, transform, outline).draw_text_stroke();
+      GlyphPaintCtx::new(canvas, style, stroke, font_size, transform, outline).draw_text_stroke();
     }
     (ResolvedGlyph::Bitmap(_), PaintPhase::Stroke) | (_, PaintPhase::Markers) => {}
   }
@@ -298,6 +343,7 @@ fn draw_color_outline_image(
   color_layers: &[ResolvedColorLayer],
   palette: &ColorPalette,
   foreground_color: Color,
+  font_size: f32,
   transform: Affine,
 ) {
   let foreground_opacity = foreground_color.0[3] as f32 / 255.0;
@@ -306,13 +352,31 @@ fn draw_color_outline_image(
   }
 
   for layer in color_layers {
-    let Some(color) = layer.color(Some(palette), foreground_color) else {
-      continue;
-    };
-
-    let mask = render_mask(&layer.paths, Some(transform), None, Some(canvas.viewport()));
-    canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
+    if let Some(color) = layer.color(Some(palette), foreground_color) {
+      draw_color_layer(canvas, layer, color, font_size, transform);
+    }
   }
+}
+
+/// Paints a COLR `layer`, resolved at `font_size`, through the glyph mask cache as a glyph of its
+/// own, keyed by its paths alone, since a glyph's signature covers its layers' paths run together
+/// and cannot tell how they split.
+fn draw_color_layer(
+  canvas: &mut Canvas,
+  layer: &ResolvedColorLayer,
+  color: Color,
+  font_size: f32,
+  transform: Affine,
+) {
+  draw_mask_with_cache(
+    canvas,
+    layer.cache_signature,
+    &layer.paths,
+    font_size,
+    transform,
+    None,
+    color,
+  );
 }
 
 /// The alpha coverage `bitmap` leaves on the canvas drawn under `transform`, within `cull`.
@@ -383,6 +447,112 @@ pub(crate) fn bitmap_coverage(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn layer(rects: &[(f32, f32)]) -> ResolvedColorLayer {
+    let paths: Vec<PathCommand> = rects
+      .iter()
+      .flat_map(|&(left, right)| {
+        [
+          PathCommand::MoveTo(Point::new(left, 0.0)),
+          PathCommand::LineTo(Point::new(right, 0.0)),
+          PathCommand::LineTo(Point::new(right, 8.0)),
+          PathCommand::LineTo(Point::new(left, 8.0)),
+          PathCommand::Close,
+        ]
+      })
+      .collect();
+
+    ResolvedColorLayer {
+      cache_signature: PathCommand::digest(&paths),
+      paths,
+      palette_index: 0xFFFF,
+      alpha: 1.0,
+    }
+  }
+
+  fn painted(layers: &[ResolvedColorLayer]) -> Vec<u8> {
+    let mut canvas = Canvas::new(Size {
+      width: 16,
+      height: 8,
+    });
+
+    for layer in layers {
+      draw_color_layer(
+        &mut canvas,
+        layer,
+        Color([255, 0, 0, 255]),
+        16.0,
+        Affine::IDENTITY,
+      );
+    }
+
+    canvas
+      .into_inner()
+      .expect("the canvas converts")
+      .as_raw()
+      .to_vec()
+  }
+
+  /// Two glyphs can share a signature by splitting the same paths into layers differently, so a
+  /// layer's mask is keyed by its own paths, never by its glyph's signature and its index.
+  #[test]
+  fn a_color_layer_never_reuses_another_layers_mask() {
+    let left = layer(&[(0.0, 8.0)]);
+    let both = layer(&[(0.0, 8.0), (8.0, 16.0)]);
+
+    assert_eq!(painted(&[left, both.clone()]), painted(&[both]));
+  }
+
+  #[test]
+  fn a_glyph_whose_em_spans_over_256_device_pixels_draws_as_a_path() {
+    assert!(!draws_as_path(256.0, Affine::IDENTITY));
+    assert!(draws_as_path(257.0, Affine::IDENTITY));
+    assert!(draws_as_path(100.0, Affine::scale(1.0, 3.0)));
+    assert!(!draws_as_path(
+      100.0,
+      Affine {
+        a: 0.6,
+        b: 0.8,
+        c: -0.8,
+        d: 0.6,
+        ..Affine::IDENTITY
+      }
+    ));
+  }
+
+  /// A cached mask is uncropped, so a glyph this large would exceed the coverage limit and vanish.
+  #[test]
+  fn a_glyph_drawn_as_a_path_covers_the_canvas_it_overflows() {
+    let paths = [
+      PathCommand::MoveTo(Point::new(0.0, 0.0)),
+      PathCommand::LineTo(Point::new(30_000.0, 0.0)),
+      PathCommand::LineTo(Point::new(30_000.0, 30_000.0)),
+      PathCommand::LineTo(Point::new(0.0, 30_000.0)),
+      PathCommand::Close,
+    ];
+    let canvas = Canvas::new(Size {
+      width: 16,
+      height: 16,
+    });
+    let mask = glyph_mask(
+      canvas.glyphs(),
+      PathCommand::digest(&paths),
+      &paths,
+      30_000.0,
+      Affine::IDENTITY,
+      None,
+      canvas.viewport(),
+    );
+
+    assert!(
+      GlyphBucket::of(Affine::IDENTITY)
+        .render_mask(&paths, None)
+        .alpha
+        .is_empty()
+    );
+    assert!(mask.alpha.contains(&u8::MAX));
+    assert!(canvas.viewport().overlaps(mask.placement));
+  }
 
   #[test]
   fn subpixel_halves_round_up_as_skia_does() {

@@ -53,7 +53,7 @@ pub use self::{
   fragment_items::FragmentItems,
   items::{DecorationLink, InlineBoxItem, ProcessedInlineSpan},
   metrics::{InlineBoxKind, VisualInlineBox},
-  outline::InlineOutlineRect,
+  outline::{InlineOutlineRect, OutlineOrder},
   runs::{
     InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, PositionedInlineRun,
     RunMetrics, ShapedRun,
@@ -63,7 +63,7 @@ pub(crate) use self::{
   fragment_items::{ContentBox, InkBox},
   inline_content::InlineContent,
   items::{InlineContentKind, InlineOutOfFlow},
-  outline::{OutlineIsland, RightAngleContour},
+  outline::{ElementOutlineRects, RightAngleContour, RightAnglePath},
 };
 pub(crate) use cache::InlineLayoutCache;
 

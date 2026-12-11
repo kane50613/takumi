@@ -2155,6 +2155,70 @@ fn tailwind_container_variants_ask_their_container() {
   );
 }
 
+/// An arbitrary variant nests its selector around the utility's class, as Tailwind compiles
+/// `[&_p]:w-20` to `.class p` and `[.wide_&]:w-20` to `.wide .class`, so it styles the elements
+/// the selector reaches, at that selector's specificity.
+#[test]
+fn tailwind_arbitrary_variants_reach_past_the_element() {
+  let widths = |html: &str| {
+    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let root = measure_with_css(Node::container([node]), "");
+
+    root.children[0]
+      .children
+      .iter()
+      .map(|child| child.width)
+      .collect::<Vec<_>>()
+  };
+
+  assert_eq!(
+    widths(r#"<div tw="w-60 [&_p]:w-20"><p>x</p><span tw="block w-10">y</span></div>"#),
+    [80.0, 40.0]
+  );
+  assert_eq!(
+    widths(r#"<div tw="w-60 [&>*]:w-20"><p>x</p><p tw="w-10">y</p></div>"#),
+    [80.0, 80.0]
+  );
+  assert_eq!(
+    widths(r#"<div tw="w-60 [&_p]:first:w-20 hover:[&_p]:w-30"><p>x</p><p>y</p></div>"#),
+    [80.0, 240.0]
+  );
+  // `.class p.x` outweighs `.class.x`, which Tailwind sorts after it.
+  assert_eq!(
+    widths(r#"<div tw="[&_p.x]:w-20"><p class="x" tw="[&.x]:w-10">x</p></div>"#),
+    [80.0]
+  );
+  assert_eq!(
+    widths(
+      r#"<div class="wide"><p tw="w-10 [.wide_&]:w-20">x</p><p tw="w-10 [.narrow_&]:w-20">y</p></div>"#
+    ),
+    [80.0, 40.0]
+  );
+  assert_eq!(
+    widths(r#"<div><p tw="w-10 [p]:w-20">x</p><span tw="block w-10 [p]:w-20">y</span></div>"#),
+    [80.0, 40.0]
+  );
+}
+
+/// A reaching variant's `*` selects elements only, as in Chromium, so `[&>*]:hidden` leaves the
+/// element's own text.
+#[test]
+fn tailwind_reaching_variants_skip_text_nodes() {
+  let node = Node::from_html(
+    r#"<div tw="[&>*]:hidden">keep<b>hide</b></div>"#,
+    FromHtmlOptions::default(),
+  )
+  .expect("parses");
+  let root = measure_with_css(Node::container([node]), "");
+  let text: String = root.children[0]
+    .runs
+    .iter()
+    .map(|run| run.text.as_str())
+    .collect();
+
+  assert_eq!(text.trim(), "keep");
+}
+
 /// Tailwind's `rtl:` and `ltr:` compile to `:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)`, which
 /// also matches under an `rtl` ancestor through a `dir="ltr"` one.
 #[test]
@@ -2485,4 +2549,44 @@ fn a_table_header_preset_centers_only_under_an_initial_text_align() {
   assert_eq!(child_x(serde_json::json!({})), 90.0);
   assert_eq!(child_x(serde_json::json!({ "textAlign": "right" })), 180.0);
   assert_eq!(child_x(serde_json::json!({ "textAlign": "left" })), 0.0);
+}
+
+/// The text every run under `node` holds, in tree order.
+fn run_text(node: &MeasuredNode) -> String {
+  let mut text: String = node.runs.iter().map(|run| run.text.as_str()).collect();
+
+  for child in &node.children {
+    text.push_str(&run_text(child));
+  }
+  text
+}
+
+fn measured_html(html: &str) -> MeasuredNode {
+  let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+
+  measure_with_css(Node::container([node]), "body { margin: 0 }")
+}
+
+/// HTML renders a closed `<details>` as its summary alone, an open one whole, and a `<details>`
+/// without a summary under the default one. https://github.com/kane50613/takumi/issues/2958
+#[test]
+fn a_closed_details_shows_only_its_summary() {
+  let closed = run_text(&measured_html(
+    "<details><summary>FILTER</summary><p>HIDDEN</p>tail</details>",
+  ));
+  let open = run_text(&measured_html(
+    "<details open><summary>FILTER</summary><p>SHOWN</p></details>",
+  ));
+  let unnamed = run_text(&measured_html("<details><p>HIDDEN</p></details>"));
+
+  assert!(closed.contains("FILTER") && !closed.contains("HIDDEN") && !closed.contains("tail"));
+  assert!(open.contains("FILTER") && open.contains("SHOWN"));
+  assert!(unnamed.contains("Details") && !unnamed.contains("HIDDEN"));
+
+  // An author's style cannot bring back what a closed `<details>` hides.
+  let styled = run_text(&measured_html(
+    r#"<details><summary>S</summary><p style="display:block">HIDDEN</p></details>"#,
+  ));
+
+  assert!(!styled.contains("HIDDEN"));
 }

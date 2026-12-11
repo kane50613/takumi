@@ -82,8 +82,9 @@ interface NodeBase {
 }
 
 /**
- * A CSS box, one line's fragment of an inline element, or an inline element painting as a layer
- * of its own, which holds the fragments and text it paints.
+ * A CSS box, one line's fragment of an inline element, an inline element painting as a layer of
+ * its own, which holds the fragments and text it paints, or the outlines of the elements in a
+ * box's inline content.
  */
 export interface BoxNode extends NodeBase {
   readonly type: "box";

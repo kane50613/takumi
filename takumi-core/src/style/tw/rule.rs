@@ -5,7 +5,7 @@
 use crate::sort_key::sort_by_key;
 use std::cmp::{Ordering, Reverse};
 
-use selectors::parser::Selector;
+use selectors::parser::{Selector, SelectorList};
 use smallvec::SmallVec;
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -25,7 +25,7 @@ use crate::{
   viewport::Viewport,
 };
 
-/// Tailwind's sort key for a utility. Approximate: it ignores `--tw-sort`.
+/// Tailwind's sort key for a utility.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TwOrder {
   variants: VariantOrder,
@@ -37,18 +37,35 @@ pub(crate) struct TwOrder {
 }
 
 impl TwOrder {
-  fn new(name: &str, declarations: &StyleDeclarationBlock, variants: VariantOrder) -> Self {
+  /// The key of the utility `name` writing `declarations`, its properties read as Tailwind's
+  /// [`getPropertySort`](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/compile.ts)
+  /// reads them: a `--tw-sort` of `sort` naming a known property stands for every declaration.
+  fn new<'d>(
+    name: &str,
+    declarations: impl ExactSizeIterator<Item = &'d StyleDeclaration>,
+    sort: Option<&str>,
+    variants: VariantOrder,
+  ) -> Self {
     let mut properties = SmallVec::<[u16; 4]>::new();
-    let mut longhands = PropertyMask::default();
+    let count = declarations.len() + usize::from(sort.is_some());
 
-    for declaration in declarations.iter() {
-      match declaration {
-        StyleDeclaration::CustomProperty(name, _) => properties.extend(property_index(name)),
-        _ => longhands.union(&declaration.affected_longhands()),
+    if let Some(index) = sort.and_then(property_index) {
+      properties.push(index);
+    } else {
+      let mut longhands = PropertyMask::default();
+
+      for declaration in declarations {
+        match declaration {
+          StyleDeclaration::CustomProperty(property, _) => {
+            properties.extend(property_index(property));
+          }
+          _ => longhands.union(&declaration.affected_longhands()),
+        }
       }
+
+      properties.extend(property_indices(longhands));
     }
 
-    properties.extend(property_indices(longhands));
     sort_by_key(&mut properties, |&property| property);
     properties.dedup();
     properties.push(u16::MAX);
@@ -56,7 +73,7 @@ impl TwOrder {
     Self {
       variants,
       properties,
-      count: Reverse(declarations.iter().count()),
+      count: Reverse(count),
       name: NaturalName(name.into()),
     }
   }
@@ -137,11 +154,10 @@ pub(crate) struct TwRule {
   pub(crate) container: Vec<ContainerQuery>,
   /// The media queries the late variants require of the viewport.
   pub(crate) media: Vec<MediaQueryList>,
-  /// The pseudo-classes the utility's structural and direction variants require of the element.
-  pub(crate) condition: Option<Selector<SelectorImpl>>,
+  /// Tailwind's selector for the utility.
+  pub(crate) selector: TwSelector,
+  /// The pseudo-element the rule styles on each element its selector matches.
   pub(crate) pseudo_element: Option<PseudoElement>,
-  /// A class's specificity with its variants', as Tailwind's selector for the utility has.
-  pub(crate) specificity: u32,
   pub(crate) order: TwOrder,
   /// A digest of the utility's token, which names the rule among the ones a box matched.
   pub(crate) id: u64,
@@ -166,27 +182,42 @@ impl TwRule {
       )));
     }
 
+    let variant_declarations = builder.declarations.len();
+
     utility::emit(token, &mut builder)?;
 
-    Self::new(source, builder.finish(), important, variants)
+    let sort = builder.sort;
+
+    Self::new(
+      source,
+      builder.finish(),
+      variant_declarations,
+      sort,
+      important,
+      variants,
+    )
   }
 
-  /// The rule `token` compiles to, or `None` when its variants form no selector.
+  /// The rule `token` compiles to, its utility's declarations following the first
+  /// `variant_declarations` and sorting as `sort`, or `None` when its variants form no selector.
   fn new(
     token: &str,
     declarations: StyleDeclarationBlock,
+    variant_declarations: usize,
+    sort: Option<&str>,
     important: bool,
     variants: Variants,
   ) -> Option<Self> {
-    const CLASS_SPECIFICITY: u32 = 1 << 10;
-
-    let condition = variants.condition()?;
-    let specificity = CLASS_SPECIFICITY
-      + condition.as_ref().map_or(0, Selector::specificity)
-      + u32::from(variants.pseudo_element.is_some());
+    let id = xxh3_64(token.as_bytes());
 
     Some(Self {
-      order: TwOrder::new(token, &declarations, variants.order()),
+      selector: variants.selector(id)?,
+      order: TwOrder::new(
+        token,
+        declarations.iter().skip(variant_declarations),
+        sort,
+        variants.order(),
+      ),
       declarations,
       important,
       breakpoint: variants.breakpoint,
@@ -196,11 +227,25 @@ impl TwRule {
         .map(|container| container.query)
         .collect(),
       media: variants.media,
-      condition,
       pseudo_element: variants.pseudo_element,
-      specificity,
-      id: xxh3_64(token.as_bytes()),
+      id,
     })
+  }
+
+  /// The specificity of Tailwind's selector for the rule, given the one of a nested selector list
+  /// that `matched`.
+  pub(crate) fn specificity(&self, matched: Option<&Selector<SelectorImpl>>) -> u32 {
+    const CLASS_SPECIFICITY: u32 = 1 << 10;
+
+    let selector = match (&self.selector, matched) {
+      (_, Some(matched)) => matched.specificity(),
+      (TwSelector::Class(condition), None) => {
+        CLASS_SPECIFICITY + condition.as_ref().map_or(0, Selector::specificity)
+      }
+      (TwSelector::Nested { .. }, None) => CLASS_SPECIFICITY,
+    };
+
+    selector + u32::from(self.pseudo_element.is_some())
   }
 
   /// Whether the rule's breakpoint and media queries, if any, admit the viewport.
@@ -211,4 +256,17 @@ impl TwRule {
       .all(|breakpoint| breakpoint.matches(viewport, breakpoints))
       && self.media.iter().all(|media| media.matches(viewport))
   }
+}
+
+/// Tailwind's selector for a utility.
+#[derive(Debug, PartialEq)]
+pub(crate) enum TwSelector {
+  /// The utility's class, with the pseudo-classes its variants require of the element.
+  Class(Option<Selector<SelectorImpl>>),
+  /// The nesting variants wrapped around the class, `owned` when every selector's subject is the
+  /// class, so only the rule's owner can match.
+  Nested {
+    list: SelectorList<SelectorImpl>,
+    owned: bool,
+  },
 }

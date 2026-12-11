@@ -1,4 +1,4 @@
-use std::{assert_matches, fs, sync::Arc};
+use std::{assert_matches, fs, sync::Arc, time::Instant};
 
 use takumi::{prelude::*, render, render_svg};
 
@@ -457,4 +457,42 @@ fn test_render_last_safe_break_past_the_line_break_does_not_panic() {
     .build();
 
   render(options).unwrap();
+}
+
+/// Fonts whose `morx` state tables claim billions of classes, found by fuzzing, render promptly in
+/// takumi's build, which leaves the AAT tables out. The fork's own
+/// `class_count_is_bounded_by_the_state_array` covers the bound for builds with `aat` on.
+#[test]
+fn fuzzed_morx_fonts_render_promptly() {
+  for name in ["morx-class-count-1.bin", "morx-class-count-2.bin"] {
+    let bytes = fs::read(repo_base_path(&format!(
+      "takumi/tests/fixtures/fonts/{name}"
+    )))
+    .unwrap();
+    let mut fonts = Fonts::default();
+    let Ok(families) = fonts.register(FontResource::new(bytes)) else {
+      continue;
+    };
+    let Some(family) = families.first() else {
+      continue;
+    };
+    let node =
+      Node::text(format!("Fuzz 字 é ﬁ {}", family.name)).with_style(Style::default().with(
+        StyleDeclaration::font_family(FontFamily::from_names([family.name.to_string()])),
+      ));
+    let started = Instant::now();
+    let _ = render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((96, 64)))
+        .node(node)
+        .fonts(&fonts)
+        .build(),
+    );
+
+    assert!(
+      started.elapsed().as_secs() < 10,
+      "{name} took {:?}",
+      started.elapsed()
+    );
+  }
 }

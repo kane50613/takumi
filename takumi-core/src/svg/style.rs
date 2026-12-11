@@ -11,7 +11,7 @@ use crate::{
   context::RenderContext,
   geometry::Size,
   layout::node::Node,
-  matching::{NodeMatchedDeclarations, match_stylesheets_in_containers},
+  matching::{MatchRoot, NodeMatchedDeclarations, match_stylesheets_in_containers},
   resources::{cache::Cache, font::Fonts},
   style::{AbsoluteColor, ComputedStyle, LonghandId, SizingContext},
   viewport::Viewport,
@@ -91,6 +91,7 @@ impl<'a> StyleResolver<'a> {
           root_context.cache().tailwind(),
           None,
           None,
+          MatchRoot::Element,
         );
 
         (root_context, matched, false)
@@ -120,6 +121,7 @@ impl<'a> StyleResolver<'a> {
           root_context.cache().tailwind(),
           None,
           host.style.inherited_language(),
+          MatchRoot::Element,
         );
 
         (root_context, matched, true)

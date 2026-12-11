@@ -527,8 +527,9 @@ pub struct PaintFont {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum NodeKind {
-  /// A CSS box, one line's fragment of an inline element, or an inline element painting as a layer
-  /// of its own, which holds the fragments and text it paints.
+  /// A CSS box, one line's fragment of an inline element, an inline element painting as a layer
+  /// of its own, which holds the fragments and text it paints, or the outlines of the elements in
+  /// a box's inline content.
   #[serde(rename_all = "camelCase")]
   Box {
     /// The box inset by border and padding, in local space.

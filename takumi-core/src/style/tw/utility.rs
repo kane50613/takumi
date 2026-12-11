@@ -54,6 +54,8 @@ pub(super) struct Utility {
   values: &'static [Value],
   /// The theme namespaces an unknown token reads, each with the longhands it fills.
   theme: &'static [(Namespace, &'static [LonghandId])],
+  /// The property every value sorts as, Tailwind's `--tw-sort`.
+  sort: Option<&'static str>,
 }
 
 /// One value form of a root.
@@ -117,6 +119,7 @@ impl Utility {
       modified: None,
       values: &[],
       theme: &[],
+      sort: None,
     }
   }
 
@@ -126,6 +129,7 @@ impl Utility {
       modified: None,
       values,
       theme: &[],
+      sort: None,
     }
   }
 
@@ -147,6 +151,11 @@ impl Utility {
     self
   }
 
+  const fn sort(mut self, property: &'static str) -> Self {
+    self.sort = Some(property);
+    self
+  }
+
   /// Emits `suffix` through the first value form that reads it, or else the variables the
   /// theme groups read.
   fn emit_value(
@@ -163,6 +172,8 @@ impl Utility {
         ValueMatch::NoNegative => return ValueMatch::NoNegative,
         ValueMatch::Emitted => {}
       }
+
+      builder.sort = builtin.sort;
 
       let declarations = builtin.finish().declarations;
 
@@ -238,11 +249,17 @@ pub(super) fn emit(token: &str, builder: &mut TailwindDeclarationBuilder) -> Opt
       continue;
     };
 
-    match utility.emit_value(&token[dash + 1..], negative, builder) {
+    let mut value = TailwindDeclarationBuilder::default();
+
+    match utility.emit_value(&token[dash + 1..], negative, &mut value) {
       ValueMatch::Miss => continue,
       ValueMatch::NoNegative => return None,
-      ValueMatch::Emitted => return Some(()),
+      ValueMatch::Emitted => {}
     }
+
+    builder.sort = value.sort.or(utility.sort);
+    builder.declarations.append(value.declarations);
+    return Some(());
   }
 
   None
@@ -465,6 +482,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     value!(TwGradientPosition, |position, builder| builder
       .push_custom("--tw-gradient-from-position", &position.0.to_css_string())),
     value!(TwVarColor, |color, builder| {
+      builder.sort = Some("--tw-gradient-from");
       builder.push_custom("--tw-gradient-from", &color.0);
       builder.push_custom("--tw-gradient-stops", GRADIENT_STOPS);
     }),
@@ -473,6 +491,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     value!(TwGradientPosition, |position, builder| builder
       .push_custom("--tw-gradient-to-position", &position.0.to_css_string())),
     value!(TwVarColor, |color, builder| {
+      builder.sort = Some("--tw-gradient-to");
       builder.push_custom("--tw-gradient-to", &color.0);
       builder.push_custom("--tw-gradient-stops", GRADIENT_STOPS);
     }),
@@ -481,6 +500,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     value!(TwGradientPosition, |position, builder| builder
       .push_custom("--tw-gradient-via-position", &position.0.to_css_string())),
     value!(TwVarColor, |color, builder| {
+      builder.sort = Some("--tw-gradient-via");
       builder.push_custom("--tw-gradient-via", &color.0);
       builder.push_custom("--tw-gradient-via-stops", GRADIENT_VIA_STOPS);
       builder.push_custom("--tw-gradient-stops", "var(--tw-gradient-via-stops)");
@@ -526,7 +546,8 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   "max-w-screen" => fixed!(max_width(Length::Vw(100.0).into())),
   "max-h-screen" => fixed!(max_height(Length::Vh(100.0).into())),
   "size" => Utility::functional(&[value!(Size: width, height)])
-    .theme(&[(Namespace::Spacing, &[LonghandId::Width, LonghandId::Height])]),
+    .theme(&[(Namespace::Spacing, &[LonghandId::Width, LonghandId::Height])])
+    .sort("size"),
   "font" => Utility::functional(&[
     value!(FontWeight: font_weight),
     value!(FontFamily: font_family),

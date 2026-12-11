@@ -799,6 +799,22 @@ impl UnitRect {
     }
   }
 
+  /// Blink's `PhysicalRect::EnclosingRect`: the smallest rectangle in layout units around `rect`.
+  pub(crate) fn enclosing(rect: Rect<f32>) -> Self {
+    let offset = UnitOffset {
+      left: LayoutUnit::from_float_floor(rect.left),
+      top: LayoutUnit::from_float_floor(rect.top),
+    };
+
+    Self {
+      offset,
+      size: UnitSize {
+        width: LayoutUnit::from_float_ceil(rect.right) - offset.left,
+        height: LayoutUnit::from_float_ceil(rect.bottom) - offset.top,
+      },
+    }
+  }
+
   /// Blink's `ToPixelSnappedRect`, back in layout units, a negative size clamped to zero as
   /// `gfx::Rect` clamps it.
   pub(crate) fn pixel_snapped(self) -> Self {

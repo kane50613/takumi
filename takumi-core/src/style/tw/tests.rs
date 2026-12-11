@@ -1831,6 +1831,23 @@ fn test_gradient_utility_order_does_not_matter() {
   assert_eq!(forward, compute("from-red-500 to-blue-500 bg-linear-to-r"));
 }
 
+/// Each stop sorts as the `--tw-sort` property it names, so `via-*` follows `from-*` and its
+/// `--tw-gradient-stops` wins, whatever the class order.
+#[test]
+fn gradient_stops_sort_as_their_tw_sort() {
+  let values = TailwindValues::from_str("to-green-500 via-blue-500 from-red-500").unwrap();
+  let order = cascade_order(values.rules(None).iter().map(Arc::as_ref))
+    .into_iter()
+    .map(|rule| rule.id)
+    .collect::<Vec<_>>();
+  let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
+
+  assert_eq!(
+    order,
+    vec![id("from-red-500"), id("via-blue-500"), id("to-green-500")]
+  );
+}
+
 /// Stops alone declare no `background-image`, as Tailwind compiles them.
 #[test]
 fn test_stops_without_a_gradient_paint_nothing() {
@@ -2150,16 +2167,63 @@ fn test_equal_utilities_sort_by_name_with_numbers_by_value() {
   assert_eq!(names, vec![id("p-1/2"), id("p-2"), id("p-10")]);
 }
 
+/// A selector whose subject is the utility's class matches only the rule's owner, and one that
+/// reaches past it matches the elements it reaches.
 #[test]
-fn test_arbitrary_variants_on_the_element() {
-  for token in ["[&.active]:p-2", "[&[data-x]]:p-2", "[&:nth-child(4)]:p-2"] {
-    assert!(
-      TwRule::parse(token).is_some_and(|rule| rule.condition.is_some()),
-      "{token}"
-    );
+fn test_arbitrary_variants_reach_past_the_element_by_their_subject() {
+  let owned = |token: &str| {
+    TwRule::parse(token).and_then(|rule| match rule.selector {
+      TwSelector::Class(condition) => condition.map(|_| true),
+      TwSelector::Nested { owned, .. } => Some(owned),
+    })
+  };
+
+  for token in [
+    "[&.active]:p-2",
+    "[&[data-x]]:p-2",
+    "[&:nth-child(4)]:p-2",
+    "[.dark_&]:p-2",
+    "[p]:p-2",
+    "[.dark_&]:first:p-2",
+    "first:p-2",
+  ] {
+    assert_eq!(owned(token), Some(true), "{token}");
   }
 
-  assert!(TwRule::parse("[&_p]:p-2").is_none());
+  for token in [
+    "[&_p]:p-2",
+    "[&>*]:p-2",
+    "[.dark_&]:[&_p]:p-2",
+    "[&_p]:[.dark_&]:p-2",
+    "[&,&_p]:p-2",
+    "[&_p]:first:p-2",
+  ] {
+    assert_eq!(owned(token), Some(false), "{token}");
+  }
+
+  assert_eq!(owned("p-2"), None);
+  assert_eq!(owned(&format!("{}p-2", "[&,&]:".repeat(3))), Some(true));
+  // Each `&`, written or implied, copies the selector so far, so a chain whose selector grows past
+  // 4 KiB is dropped before matching would walk every copy.
+  assert_eq!(owned(&format!("{}p-2", "[&,&]:".repeat(12))), None);
+  assert_eq!(owned(&format!("{}p-2", "[&,p,p,p]:".repeat(8))), None);
+  assert_eq!(owned(&format!("{}p-2", "[&_&]:".repeat(32))), None);
+  assert_eq!(owned(&format!("{}p-2", "[&_p]:".repeat(17))), None);
+  // Combinators nested through the variants multiply matching by the tree's depth, so past three
+  // the class is dropped.
+  assert_eq!(owned("[.a_&]:[&_p]:[&>*]:p-2"), Some(false));
+  assert_eq!(owned("[.a_&]:[&_p]:[&>*]:[&_b]:p-2"), None);
+  assert_eq!(owned(&format!("{}p-2", "[&_*]:".repeat(8))), None);
+  assert_eq!(owned(&format!("[{}]:p-2", vec!["&"; 300].join(","))), None);
+  assert_eq!(
+    owned(&format!(
+      "[&_.{}]:[{}]:p-2",
+      "a".repeat(200),
+      vec!["&"; 40].join(",")
+    )),
+    None
+  );
+  assert!(TwRule::parse("before:[&_p]:p-2").is_none());
 }
 
 #[test]

@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="takumi-presets" content="chromium" />
+    <title>html_details</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 600px; height: 300px; background: white; font-family: Geist">
+    <div style="padding: 10px">
+      <details><summary>Closed summary</summary><p>HIDDEN</p></details>
+      <details open><summary>Open summary</summary><p>SHOWN</p></details>
+      <details><p>HIDDEN without a summary</p></details>
+      <details
+        ><summary>Styled content stays hidden</summary><p style="display: block">HIDDEN</p></details
+      >
+      <details open
+        ><summary>Nested</summary
+        ><details><summary>Closed inside open</summary>HIDDEN</details></details
+      >
+    </div>
+  </body>
+</html>

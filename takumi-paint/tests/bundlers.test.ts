@@ -5,8 +5,13 @@ import { join } from "node:path";
 // Nitro's `bun` preset sets both `bun` and `unwasm`. Under unwasm a `.wasm` import is a
 // `WebAssembly.Module`, which the bun entry would mistake for a file path.
 const cases = [
-  { name: "bun with unwasm", conditions: ["bun", "unwasm"], loader: "?module", other: "Bun.file" },
-  { name: "bun alone", conditions: ["bun"], loader: "Bun.file", other: "?module" },
+  {
+    name: "bun with unwasm",
+    conditions: ["bun", "unwasm"],
+    loader: "?module",
+    other: "readFileSync",
+  },
+  { name: "bun alone", conditions: ["bun"], loader: "readFileSync", other: "?module" },
 ];
 
 test.each(cases)(

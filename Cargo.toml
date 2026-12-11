@@ -27,7 +27,6 @@ criterion = "0.8"
 cssparser = "0.38"
 data-url = "0.3"
 fdeflate = "0.3"
-flate2 = "1.1"
 float-cmp = "0.10"
 gif = "0.14"
 image-webp = "0.2"
@@ -70,6 +69,11 @@ default-features = false
 version = "0.6.9"
 default-features = false
 features = ["rust-allocator"]
+
+[workspace.dependencies.flate2]
+version = "1.1"
+default-features = false
+features = ["zlib-rs"]
 
 [workspace.dependencies.zlib-rs]
 version = "0.6"
@@ -158,6 +162,10 @@ features = ["xxh3"]
 # Lints every crate inherits via `[lints] workspace = true`. Only lints that
 # hold across *all* targets live here; the lib-only `missing_docs`/no-panic
 # denials stay as crate-level `#![deny(...)]` (the table can't scope to lib).
+# `cargo fuzz` builds with `--cfg fuzzing`, which opens the internals the fuzz targets reach.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 [workspace.lints.clippy]
 redundant_closure_for_method_calls = "deny"
 undocumented_unsafe_blocks = "deny"
@@ -297,4 +305,4 @@ font-types = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc8
 write-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
-harfrust = { git = "https://github.com/kane50613/harfrust", rev = "2fe992d09210be7db9b46c689dc874deb14e92e2" }
+harfrust = { git = "https://github.com/kane50613/harfrust", rev = "e5154572fcbb7fa7c5e9a47b5393f7c309498b72" }

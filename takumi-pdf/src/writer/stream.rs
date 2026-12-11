@@ -134,7 +134,6 @@ impl<'a> StreamBuilder<'a> {
 #[derive(Debug, Copy, Clone)]
 pub(crate) enum StreamFilter {
   Flate,
-  FlateMemoized,
   AsciiHex,
   #[cfg(feature = "images")]
   Dct,
@@ -145,7 +144,6 @@ impl StreamFilter {
     match self {
       Self::AsciiHex => Name(b"ASCIIHexDecode"),
       Self::Flate => Name(b"FlateDecode"),
-      Self::FlateMemoized => Name(b"FlateDecode"),
       #[cfg(feature = "images")]
       Self::Dct => Name(b"DCTDecode"),
     }
@@ -154,7 +152,6 @@ impl StreamFilter {
   pub(crate) fn is_binary(&self) -> bool {
     match self {
       StreamFilter::Flate => true,
-      StreamFilter::FlateMemoized => true,
       StreamFilter::AsciiHex => false,
       #[cfg(feature = "images")]
       StreamFilter::Dct => true,
@@ -166,7 +163,6 @@ impl StreamFilter {
   pub(crate) fn apply(&self, content: &[u8]) -> Vec<u8> {
     match self {
       StreamFilter::Flate => deflate_encode(content),
-      StreamFilter::FlateMemoized => deflate_encode_memoized(content),
       StreamFilter::AsciiHex => hex_encode(content),
       // Only JPEGs carry this filter, and they come already encoded.
       #[cfg(feature = "images")]
@@ -285,7 +281,7 @@ impl<'a> FilterStreamBuilder<'a> {
     let mut filter_stream = Self::empty(content);
 
     if serialize_settings.compress_content_streams {
-      filter_stream.add_filter(StreamFilter::FlateMemoized);
+      filter_stream.add_filter(StreamFilter::Flate);
     }
 
     filter_stream
@@ -426,10 +422,6 @@ impl FilterStream<'_> {
       }
     }
   }
-}
-
-fn deflate_encode_memoized(data: &[u8]) -> Vec<u8> {
-  deflate_encode(data)
 }
 
 pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {

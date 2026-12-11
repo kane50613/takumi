@@ -1,9 +1,8 @@
+import { readFileSync } from "node:fs";
 import * as wasm from "../dist/export.mjs";
 import wasmPath from "../pkg/takumi_wasm_bg.wasm";
 
-const wasmBytes = await Bun.file(new URL(wasmPath, import.meta.url)).arrayBuffer();
-
-wasm.initSync({ module: wasmBytes });
+wasm.initSync({ module: readFileSync(new URL(wasmPath, import.meta.url)) });
 
 export * from "../dist/export.mjs";
 export default wasm.default;

@@ -8,7 +8,12 @@ edition = "2024"
 cargo-fuzz = true
 
 [dependencies]
+arbitrary = { version = "1", features = ["derive"] }
 libfuzzer-sys = "0.4"
+takumi-core = { path = "../takumi-core", default-features = false }
+takumi-raster = { path = "../takumi-raster", default-features = false }
+tiny-skia = "0.12"
+tiny-skia-path = "0.12"
 takumi = { path = "../takumi", features = ["from-html"] }
 takumi-pdf = { path = "../takumi-pdf" }
 
@@ -35,3 +40,42 @@ path = "fuzz_targets/pdf.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "coverage"
+path = "fuzz_targets/coverage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stroke"
+path = "fuzz_targets/stroke.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "curve_geometry"
+path = "fuzz_targets/curve_geometry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font_cached"
+path = "fuzz_targets/font_cached.rs"
+test = false
+doc = false
+bench = false
+
+# Fuzz what ships: the same forks the root workspace patches in. Keep in sync with ../Cargo.toml.
+[patch.crates-io]
+png = { git = "https://github.com/kane50613/image-png", rev = "666af62f375c853e3890f8f41075804ca2ee3597" }
+skrifa = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+read-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+font-types = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+write-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+# The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
+# and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
+harfrust = { git = "https://github.com/kane50613/harfrust", rev = "e5154572fcbb7fa7c5e9a47b5393f7c309498b72" }

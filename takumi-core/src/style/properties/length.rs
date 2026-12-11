@@ -165,6 +165,11 @@ impl Length {
       .ok_or_else(|| ValueError::invalid("a negative length is invalid here"))
   }
 
+  /// Blink's `Length::IsZero`: a zero that no math function computes.
+  pub(crate) fn is_zero(&self) -> bool {
+    self.literal().is_some_and(|(value, _)| value == 0.0)
+  }
+
   /// Construct a length from a Tailwind spacing-scale multiplier.
   #[inline]
   pub(crate) fn from_spacing(units: f32) -> Self {

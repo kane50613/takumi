@@ -78,8 +78,6 @@
   </g>
   <g transform="matrix(1.05 0 0 1.05 20 20)">
   </g>
-  <g transform="matrix(1.05 0 0 1.05 20 20)">
-  </g>
   <g transform="matrix(1.05 0 0 1.05 220 20)">
     <pattern id="pat3" patternUnits="userSpaceOnUse" x="0" y="0" width="10" height="10">
       <linearGradient id="lg4" gradientUnits="userSpaceOnUse" x1="5" y1="0" x2="5" y2="10">
@@ -151,8 +149,6 @@
       <rect x="0" y="0" width="10" height="10" fill="url(#lg4)"/>
     </pattern>
     <rect x="0" y="0" width="160" height="100" fill="url(#pat3)"/>
-  </g>
-  <g transform="matrix(1.05 0 0 1.05 220 20)">
   </g>
   <g transform="matrix(1.05 0 0 1.05 220 20)">
   </g>
@@ -232,8 +228,6 @@
       </pattern>
       <rect x="0" y="0" width="160" height="100" fill="url(#pat6)"/>
     </g>
-  </g>
-  <g transform="matrix(.985 .174 -.174 .985 30 160)">
   </g>
   <g transform="matrix(.985 .174 -.174 .985 30 160)">
   </g>

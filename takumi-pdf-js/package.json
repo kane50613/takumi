@@ -82,7 +82,7 @@
         },
         "default": {
           "types": "./bundlers/node.d.ts",
-          "default": "./bundlers/vite.mjs"
+          "default": "./bundlers/browser.mjs"
         }
       },
       "browser": {

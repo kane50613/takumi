@@ -20,6 +20,9 @@ use crate::layout::{
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
+use crate::layout::widget::{closed_details_summary, render_widgets};
+#[cfg(feature = "fragmentation")]
+use crate::style::page_rule::PageContext;
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
@@ -51,8 +54,8 @@ use crate::{
   },
   layout_unit::{BoxStrut, LayoutUnit},
   matching::{
-    MatchedDeclarationsView, NodeMatchedDeclarations, QueryContainer, QueryContainers, QueryFont,
-    RuleId, match_stylesheets_in_containers,
+    MatchRoot, MatchedDeclarationsView, NodeMatchedDeclarations, QueryContainer, QueryContainers,
+    QueryFont, RuleId, match_stylesheets_in_containers,
   },
   painter::OwnContent,
   resources::font::PrimaryFontMetrics,
@@ -63,7 +66,7 @@ use crate::{
     ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
     LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position, PropertyMask, Registrations,
     SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
-    UnicodeBidi, WhiteSpaceCollapse, page_rule::PageContext,
+    UnicodeBidi, WhiteSpaceCollapse,
   },
   viewport::{ColorScheme, Viewport},
 };
@@ -2397,7 +2400,7 @@ impl RenderNode {
 
   /// Builds a render tree from a node under the given parent context.
   pub fn from_node(parent_context: &RenderContext, node: Node) -> Self {
-    Self::build(parent_context, node, false)
+    Self::build(parent_context, node, MatchRoot::Element)
   }
 
   /// Builds a render tree from `initial_containing_block`, a box that stands in for the initial
@@ -2406,12 +2409,17 @@ impl RenderNode {
     parent_context: &RenderContext,
     initial_containing_block: Node,
   ) -> Self {
-    Self::build(parent_context, initial_containing_block, true)
+    Self::build(
+      parent_context,
+      initial_containing_block,
+      MatchRoot::InitialContainingBlock,
+    )
   }
 
-  fn build(parent_context: &RenderContext, node: Node, blockifies_children: bool) -> Self {
-    let mut tree =
-      Self::build_in_containers(parent_context, node.clone(), blockifies_children, None);
+  fn build(parent_context: &RenderContext, mut node: Node, root: MatchRoot) -> Self {
+    render_widgets(&mut node);
+
+    let mut tree = Self::build_in_containers(parent_context, node.clone(), root, None);
 
     if !parent_context.stylesheet().has_container_queries()
       && !node.has_tw_container_queries(parent_context.cache().tailwind())
@@ -2431,12 +2439,7 @@ impl RenderNode {
 
     loop {
       if pass > 0 {
-        tree = Self::build_in_containers(
-          parent_context,
-          node.clone(),
-          blockifies_children,
-          containers.as_ref(),
-        );
+        tree = Self::build_in_containers(parent_context, node.clone(), root, containers.as_ref());
       }
       let sizes = tree.query_containers();
 
@@ -2453,9 +2456,11 @@ impl RenderNode {
   fn build_in_containers(
     parent_context: &RenderContext,
     node: Node,
-    blockifies_children: bool,
+    root: MatchRoot,
     containers: Option<&QueryContainers>,
   ) -> Self {
+    // The initial containing block's children are the root elements, which CSS Display 3 blockifies.
+    let blockifies_children = root == MatchRoot::InitialContainingBlock;
     let matched_styles = match_stylesheets_in_containers(
       &node,
       &[parent_context.stylesheet()],
@@ -2463,6 +2468,7 @@ impl RenderNode {
       parent_context.cache().tailwind(),
       containers,
       parent_context.style.inherited_language(),
+      root,
     );
     let mut list_item_counts = ListItemCounts::default();
 
@@ -2618,6 +2624,17 @@ impl RenderNode {
       };
 
       if let Some(child) = current.pending_children.next() {
+        let index = current.next_child;
+
+        current.next_child += 1;
+
+        // HTML renders a closed `<details>` as its summary alone: what its shadow tree slots
+        // elsewhere gets no box, whatever its style, though its source order is still passed.
+        if current.shown_child.is_some_and(|shown| shown != index) {
+          walk.source_cursor += child.subtree_len();
+          continue;
+        }
+
         let display = current.context.style.base_data.display;
         let mut child_pending = PendingRenderNode::build(
           current
@@ -2998,6 +3015,11 @@ struct PendingRenderNode {
   source_order: usize,
   children_is_some: bool,
   pending_children: IntoIter<Node>,
+  /// The index of the next of its children to build.
+  next_child: usize,
+  /// The one child a closed `<details>` shows, its summary.
+  shown_child: Option<usize>,
+
   rendered_children: Vec<RenderNode>,
   /// The `::after`, whose content reads the counters its siblings leave.
   pseudo_after: Option<PendingPseudo>,
@@ -3047,6 +3069,7 @@ impl PendingRenderNode {
     let children = node.take_children();
     let children_is_some = children.is_some();
     let children = children.map_or_else(Vec::new, <[Node]>::into_vec);
+    let shown_child = closed_details_summary(&node, &children);
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
     if context.style.base_data.display == Display::Contents && !node.unboxes() {
@@ -3129,6 +3152,9 @@ impl PendingRenderNode {
       node,
       rendered_children,
       pending_children: children.into_iter(),
+      next_child: 0,
+      shown_child,
+
       pseudo_after,
       entered_counters,
       marker_ordinal,
@@ -3834,12 +3860,13 @@ impl AnimationOrigin for AnimatedStyle<'_> {
   }
 }
 
+#[cfg(feature = "fragmentation")]
 impl PageContext {
   /// The page context `root` gives as the root element under `parent_context`, as Blink's
   /// `StyleForPage` inherits the root's style. Without an `@page` rule to read it, the root is
   /// not styled and the context is the initial one.
   pub fn from_root(parent_context: &RenderContext, root: &Node) -> Self {
-    let Some(matched) = Self::matched(parent_context, root) else {
+    let Some(matched) = Self::matched(parent_context, root, MatchRoot::Element) else {
       return Self::default();
     };
 
@@ -3852,7 +3879,11 @@ impl PageContext {
     parent_context: &RenderContext,
     initial_containing_block: &Node,
   ) -> Self {
-    let Some(matched) = Self::matched(parent_context, initial_containing_block) else {
+    let Some(matched) = Self::matched(
+      parent_context,
+      initial_containing_block,
+      MatchRoot::InitialContainingBlock,
+    ) else {
       return Self::default();
     };
     let (style, sizing, current_color) = parent_context.resolve_child_style(
@@ -3879,6 +3910,7 @@ impl PageContext {
   fn matched<'s>(
     parent_context: &'s RenderContext,
     tree: &Node,
+    root_kind: MatchRoot,
   ) -> Option<Vec<NodeMatchedDeclarations<'s>>> {
     let stylesheet = parent_context.stylesheet();
 
@@ -3890,6 +3922,7 @@ impl PageContext {
         parent_context.cache().tailwind(),
         None,
         parent_context.style.inherited_language(),
+        root_kind,
       )
     })
   }
@@ -3929,14 +3962,18 @@ mod tests {
     NodeId, NodeOrigin, RecentStyles, RenderNode, active_registrations,
     registered_custom_property_parent_style, sort_children_by_order,
   };
+  #[cfg(feature = "fragmentation")]
+  use crate::style::{
+    Direction, PageName,
+    page_rule::{PageContext, PageKind},
+  };
   use crate::{
     context::RenderContext,
     layout::{floats_utils::Float as LayoutFloat, node::Node},
     resources::font::Fonts,
     style::{
-      ComputedStyle, Direction, Display, Float, Length, LineHeight, PageName, PropertyRule,
-      PropertySyntax, SizingContext, Style, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
-      page_rule::{PageContext, PageKind},
+      ComputedStyle, Display, Float, Length, LineHeight, PropertyRule, PropertySyntax,
+      SizingContext, Style, StyleDeclaration, StyleDeclarationBlock, StyleSheet,
     },
     viewport::Viewport,
   };
@@ -3962,6 +3999,7 @@ mod tests {
     }
   }
 
+  #[cfg(feature = "fragmentation")]
   #[test]
   fn a_page_context_inherits_the_first_root_element() {
     let page = |css: &str| {

@@ -774,7 +774,7 @@ dependencies = [
 [[package]]
 name = "harfrust"
 version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=2fe992d09210be7db9b46c689dc874deb14e92e2#2fe992d09210be7db9b46c689dc874deb14e92e2"
+source = "git+https://github.com/kane50613/harfrust?rev=e5154572fcbb7fa7c5e9a47b5393f7c309498b72#e5154572fcbb7fa7c5e9a47b5393f7c309498b72"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -1868,7 +1868,6 @@ version = "0.39.0"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
- "bytemuck",
  "cssparser",
  "data-url",
  "fdeflate",

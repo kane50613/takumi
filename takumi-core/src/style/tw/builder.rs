@@ -11,6 +11,9 @@ const BOX_SHADOW_STACK: &str = "var(--tw-inset-shadow, 0 0 #0000), var(--tw-inse
 #[derive(Debug, Default)]
 pub(super) struct TailwindDeclarationBuilder {
   pub(super) declarations: StyleDeclarationBlock,
+  /// The property the utility sorts as, Tailwind's `--tw-sort`, which its compiler drops from the
+  /// CSS it writes.
+  pub(super) sort: Option<&'static str>,
 }
 
 impl TailwindDeclarationBuilder {
@@ -21,7 +24,10 @@ impl TailwindDeclarationBuilder {
 
     declarations.reserve(utilities);
 
-    Self { declarations }
+    Self {
+      declarations,
+      sort: None,
+    }
   }
 
   pub(super) fn push(&mut self, declaration: StyleDeclaration) {

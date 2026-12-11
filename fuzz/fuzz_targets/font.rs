@@ -12,11 +12,9 @@ fuzz_target!(|data: &[u8]| {
   let Some(family) = families.first() else {
     return;
   };
-  let node = Node::text(format!("Fuzz 字 é ﬁ {}", family.name)).with_style(
-    Style::default().with(StyleDeclaration::font_family(FontFamily::from_names([
-      family.name.to_string(),
-    ]))),
-  );
+  let node = Node::text(format!("Fuzz 字 é ﬁ {}", family.name)).with_style(Style::default().with(
+    StyleDeclaration::font_family(FontFamily::from_names([family.name.to_string()])),
+  ));
   let options = RenderOptions::builder()
     .viewport(Viewport::new((96, 64)))
     .node(node)

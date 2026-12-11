@@ -121,7 +121,7 @@ export const cells: Cell[] = [
   },
   nitro("node-server", {
     entry: "server/index.mjs",
-    expectedFailure: "unwasm inlines the wasm as base64 into a JS file over 3MB",
+    backend: "native",
   }),
   nitro("node-server", {
     name: "nitro node-server !unwasm",
@@ -132,8 +132,7 @@ export const cells: Cell[] = [
   nitro("bun", {
     runtime: "bun",
     entry: "server/index.mjs",
-    expectedFailure:
-      "unwasm inlines the wasm as base64 into a JS file over 3MB, and Bun's JavaScriptCore on x86-64 rejects the wasm's SIMD v128 types, so the wasm backend cannot load under Bun at all",
+    backend: "native",
   }),
   nitro("bun", {
     name: "nitro bun !unwasm",

@@ -1,161 +1,189 @@
 //! The named character references the HTML tokenizer knows, from
 //! <https://html.spec.whatwg.org/entities.json>, without the leading `&` and sorted by name. A name
-//! without a `;` is one the tokenizer also decodes unterminated. The binary holds them packed into
-//! two strings, as a table of string pairs costs two pointers per entry.
+//! without a `;` is one the tokenizer also decodes unterminated. The binary holds them in
+//! front-coded blocks indexed by block start offset, avoiding per-entry pointers and repeated
+//! name prefixes.
 
-use std::ops::Range;
+use std::cmp::Ordering;
 
 /// The character references the tokenizer looks names up in.
 pub(crate) static NAMED_REFERENCES: NamedReferences = NamedReferences {
-  names: utf8(&NAMES),
-  characters: utf8(&CHARACTERS),
-  entries: &ENTRIES,
+  packed: &TABLES.0,
+  block_offsets: &TABLES.1,
 };
 
-/// A table of names and the characters each stands for, packed into two strings.
+const BLOCK_SIZE: usize = 16;
+const BLOCK_COUNT: usize = REFERENCES.len().div_ceil(BLOCK_SIZE);
+const MAX_NAME_LEN: usize = 64;
+
+/// A table of names and the characters each stands for, front-coded into fixed-size blocks.
 pub(crate) struct NamedReferences {
-  names: &'static str,
-  characters: &'static str,
-  entries: &'static [Entry],
+  packed: &'static [u8],
+  block_offsets: &'static [u16],
 }
 
 impl NamedReferences {
   /// The characters `name` stands for.
   pub(crate) fn get(&self, name: &str) -> Option<&'static str> {
-    let index = self
-      .entries
-      .binary_search_by(|entry| self.names.get(entry.name()).cmp(&Some(name)))
-      .ok()?;
+    let target = name.as_bytes();
+    let block_count = self.block_offsets.len().checked_sub(1)?;
+    let block_index = self
+      .block_offsets
+      .get(..block_count)?
+      .partition_point(|&offset| {
+        let start = usize::from(offset);
+        let first_name = self.first_name(start).unwrap_or_default();
 
-    self.characters.get(self.entries.get(index)?.characters())
-  }
-}
+        first_name <= target
+      });
+    let block = block_index.checked_sub(1)?;
+    let start = usize::from(*self.block_offsets.get(block)?);
+    let end = usize::from(*self.block_offsets.get(block + 1)?);
+    let mut cursor = start;
+    let mut current = [0_u8; MAX_NAME_LEN];
 
-/// Where an entry's name and characters sit in the packed strings.
-#[derive(Clone, Copy)]
-struct Entry {
-  name_start: u16,
-  characters_start: u16,
-  name_len: u8,
-  characters_len: u8,
-}
+    while cursor < end {
+      let header = *self.packed.get(cursor)?;
+      let suffix_len = usize::from(*self.packed.get(cursor + 1)?);
+      let prefix_len = usize::from(header >> 3);
+      let chars_len = usize::from(header & 0x07) + 1;
+      let suffix_start = cursor + 2;
+      let chars_start = suffix_start + suffix_len;
+      let next = chars_start + chars_len;
+      let name_len = prefix_len + suffix_len;
 
-impl Entry {
-  fn name(self) -> Range<usize> {
-    let start = usize::from(self.name_start);
+      current
+        .get_mut(prefix_len..name_len)?
+        .copy_from_slice(self.packed.get(suffix_start..chars_start)?);
 
-    start..start + usize::from(self.name_len)
-  }
-
-  fn characters(self) -> Range<usize> {
-    let start = usize::from(self.characters_start);
-
-    start..start + usize::from(self.characters_len)
-  }
-}
-
-#[derive(Clone, Copy)]
-enum Column {
-  Name,
-  Characters,
-}
-
-#[expect(
-  clippy::indexing_slicing,
-  reason = "evaluated at compile time, where an index out of range fails the build"
-)]
-impl Column {
-  const fn of(self, index: usize) -> &'static [u8] {
-    let (name, characters) = REFERENCES[index];
-
-    match self {
-      Self::Name => name.as_bytes(),
-      Self::Characters => characters.as_bytes(),
-    }
-  }
-
-  const fn total_len(self) -> usize {
-    let mut total = 0;
-    let mut index = 0;
-
-    while index < REFERENCES.len() {
-      total += self.of(index).len();
-      index += 1;
-    }
-
-    total
-  }
-
-  const fn concat<const LEN: usize>(self) -> [u8; LEN] {
-    let mut bytes = [0; LEN];
-    let mut at = 0;
-    let mut index = 0;
-
-    while index < REFERENCES.len() {
-      let text = self.of(index);
-      let mut offset = 0;
-
-      while offset < text.len() {
-        bytes[at] = text[offset];
-        at += 1;
-        offset += 1;
+      match current.get(..name_len)?.cmp(target) {
+        Ordering::Equal => return str::from_utf8(self.packed.get(chars_start..next)?).ok(),
+        Ordering::Greater => return None,
+        Ordering::Less => cursor = next,
       }
-
-      index += 1;
     }
 
-    bytes
+    None
+  }
+
+  fn first_name(&self, start: usize) -> Option<&'static [u8]> {
+    let suffix_len = usize::from(*self.packed.get(start + 1)?);
+
+    self.packed.get(start + 2..start + 2 + suffix_len)
   }
 }
-
-const NAMES_LEN: usize = Column::Name.total_len();
-const CHARACTERS_LEN: usize = Column::Characters.total_len();
-static NAMES: [u8; NAMES_LEN] = Column::Name.concat();
-static CHARACTERS: [u8; CHARACTERS_LEN] = Column::Characters.concat();
 
 #[expect(
   clippy::indexing_slicing,
   reason = "evaluated at compile time, where an index out of range fails the build"
 )]
-static ENTRIES: [Entry; REFERENCES.len()] = {
-  let mut entries = [Entry {
-    name_start: 0,
-    characters_start: 0,
-    name_len: 0,
-    characters_len: 0,
-  }; REFERENCES.len()];
-  let mut name_start = 0;
-  let mut characters_start = 0;
+const fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
+  let limit = if a.len() < b.len() { a.len() } else { b.len() };
+  let limit = if limit < 31 { limit } else { 31 };
+  let mut i = 0;
+
+  while i < limit && a[i] == b[i] {
+    i += 1;
+  }
+
+  i
+}
+
+/// How many leading bytes the name of `REFERENCES[index]` shares with the name before it, none at
+/// the start of a block.
+#[expect(
+  clippy::indexing_slicing,
+  reason = "evaluated at compile time, where an index out of range fails the build"
+)]
+const fn shared_prefix_len(index: usize) -> usize {
+  if index.is_multiple_of(BLOCK_SIZE) {
+    0
+  } else {
+    common_prefix_len(
+      REFERENCES[index - 1].0.as_bytes(),
+      REFERENCES[index].0.as_bytes(),
+    )
+  }
+}
+
+#[expect(
+  clippy::indexing_slicing,
+  reason = "evaluated at compile time, where an index out of range fails the build"
+)]
+const fn packed_len() -> usize {
+  let mut total = 0;
   let mut index = 0;
 
   while index < REFERENCES.len() {
-    let name_len = Column::Name.of(index).len();
-    let characters_len = Column::Characters.of(index).len();
+    let (name, characters) = REFERENCES[index];
+    let name = name.as_bytes();
+    let characters = characters.as_bytes();
+    let prefix_len = shared_prefix_len(index);
 
-    assert!(name_start <= u16::MAX as usize && characters_start <= u16::MAX as usize);
-    assert!(name_len <= u8::MAX as usize && characters_len <= u8::MAX as usize);
-    entries[index] = Entry {
-      name_start: name_start as u16,
-      characters_start: characters_start as u16,
-      name_len: name_len as u8,
-      characters_len: characters_len as u8,
-    };
-    name_start += name_len;
-    characters_start += characters_len;
+    total += 2 + (name.len() - prefix_len) + characters.len();
     index += 1;
   }
 
-  entries
-};
-
-// Only `static` initializers call it, so invalid UTF-8 fails the build instead of a render.
-#[allow(clippy::unreachable)]
-const fn utf8(bytes: &'static [u8]) -> &'static str {
-  match str::from_utf8(bytes) {
-    Ok(text) => text,
-    Err(_) => unreachable!(),
-  }
+  total
 }
+
+const PACKED_LEN: usize = packed_len();
+
+#[expect(
+  clippy::indexing_slicing,
+  reason = "evaluated at compile time, where an index out of range fails the build"
+)]
+const fn build_tables() -> ([u8; PACKED_LEN], [u16; BLOCK_COUNT + 1]) {
+  let mut packed = [0_u8; PACKED_LEN];
+  let mut offsets = [0_u16; BLOCK_COUNT + 1];
+  let mut at = 0;
+  let mut index = 0;
+
+  while index < REFERENCES.len() {
+    let (name, characters) = REFERENCES[index];
+    let name = name.as_bytes();
+    let characters = characters.as_bytes();
+    let prefix_len = shared_prefix_len(index);
+
+    if index.is_multiple_of(BLOCK_SIZE) {
+      assert!(at <= u16::MAX as usize);
+      offsets[index / BLOCK_SIZE] = at as u16;
+    }
+    let suffix_len = name.len() - prefix_len;
+
+    assert!(name.len() <= MAX_NAME_LEN);
+    assert!(prefix_len < 32);
+    assert!(suffix_len <= u8::MAX as usize);
+    assert!(!characters.is_empty() && characters.len() <= 8);
+
+    packed[at] = ((prefix_len as u8) << 3) | ((characters.len() - 1) as u8);
+    packed[at + 1] = suffix_len as u8;
+    at += 2;
+
+    let mut i = prefix_len;
+    while i < name.len() {
+      packed[at] = name[i];
+      at += 1;
+      i += 1;
+    }
+
+    let mut j = 0;
+    while j < characters.len() {
+      packed[at] = characters[j];
+      at += 1;
+      j += 1;
+    }
+
+    index += 1;
+  }
+
+  assert!(at == PACKED_LEN && at <= u16::MAX as usize);
+  offsets[BLOCK_COUNT] = at as u16;
+
+  (packed, offsets)
+}
+
+static TABLES: ([u8; PACKED_LEN], [u16; BLOCK_COUNT + 1]) = build_tables();
 
 // A `const`, so only the packed tables reach the binary.
 #[expect(clippy::large_const_arrays)]

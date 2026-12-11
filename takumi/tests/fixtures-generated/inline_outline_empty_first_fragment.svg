@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200">
+  <rect x="0" y="0" width="300" height="200" fill="#fff"/>
+  <rect x="30" y="62" width="80" height="50" fill="#cbd5e1"/>
+  <path d="M42 59h56c8.28 0 15 6.72 15 15v26c0 8.28-6.72 15-15 15h-56c-8.28 0-15-6.72-15-15v-26c0-8.28 6.72-15 15-15Zm0 3h56c6.63 0 12 5.37 12 12v26c0 6.63-5.37 12-12 12h-56c-6.63 0-12-5.37-12-12v-26c0-6.63 5.37-12 12-12Z" fill="#2563eb" fill-rule="evenodd"/>
+</svg>

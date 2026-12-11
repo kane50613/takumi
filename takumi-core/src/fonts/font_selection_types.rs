@@ -1,7 +1,6 @@
 //! Blink's [`font_selection_types.h`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/font_selection_types.h).
 
 use std::{
-  fmt::{self, Display, Formatter},
   hash::{Hash, Hasher},
   ops::{Add, Neg, Sub},
 };
@@ -60,13 +59,6 @@ impl Neg for FontSelectionValue {
 
   fn neg(self) -> Self {
     Self::from_raw(self.backing.wrapping_neg())
-  }
-}
-
-/// Blink's `FontSelectionValue::ToString`.
-impl Display for FontSelectionValue {
-  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    write!(f, "{:.6}", self.to_f32())
   }
 }
 
@@ -240,17 +232,6 @@ impl FontSelectionRequest {
   }
 }
 
-/// Blink's `FontSelectionRequest::ToString`.
-impl Display for FontSelectionRequest {
-  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    write!(
-      f,
-      "weight={}, width={}, slope={}",
-      self.weight, self.width, self.slope
-    )
-  }
-}
-
 /// Blink's `FontSelectionCapabilities`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FontSelectionCapabilities {
@@ -348,27 +329,6 @@ mod tests {
     }
 
     assert_eq!(hashes.len(), weights.len() * slopes.len() * widths.len());
-  }
-
-  #[test]
-  fn value_to_string() {
-    assert_eq!(FontSelectionValue::new(42.0).to_string(), "42.000000");
-    assert_eq!(FontSelectionValue::new(42.81).to_string(), "42.750000");
-    assert_eq!(FontSelectionValue::new(42.923_46).to_string(), "42.750000");
-  }
-
-  #[test]
-  fn request_to_string() {
-    let request = FontSelectionRequest::new(
-      FontSelectionValue::new(42.0),
-      FontSelectionValue::new(43.0),
-      FontSelectionValue::new(44.0),
-    );
-
-    assert_eq!(
-      request.to_string(),
-      "weight=42.000000, width=43.000000, slope=44.000000"
-    );
   }
 
   #[test]

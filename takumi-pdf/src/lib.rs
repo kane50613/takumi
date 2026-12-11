@@ -199,7 +199,7 @@ use crate::{
   options::{PT_PER_PX, PageSelection},
   page::{PageBands, PageDrawing, PagePlan, band_viewport},
   paint::paint_page_background,
-  tree::{PreparedTree, TreeInputs},
+  tree::{PreparedTree, TreeInputs, fill_root},
   writer::{
     Document, SerializeSettings, configure::ConfigurationBuilder, destination::XyzDestination,
     page::PageSettings,
@@ -274,7 +274,10 @@ pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
 
   substitute_counter_characters(&mut node);
 
-  Ok(RenderNode::from_initial_containing_block(&inputs.context(viewport), node).needs())
+  Ok(
+    RenderNode::from_initial_containing_block(&inputs.context(viewport), fill_root(node, viewport))
+      .needs(),
+  )
 }
 
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged

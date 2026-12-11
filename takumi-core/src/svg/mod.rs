@@ -11,11 +11,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
-use std::{
-  collections::{BTreeMap, HashMap},
-  ops::BitOrAssign,
-  sync::Arc,
-};
+use std::{collections::HashMap, ops::BitOrAssign, sync::Arc};
 
 #[cfg(feature = "svg-raster")]
 use self::filter::SvgFilter;
@@ -343,7 +339,7 @@ impl TreeBuilder {
     };
     let index = self.push_entry(kind, parent);
     let mut node = Node::container([]).with_tag_name(self.names.get(name));
-    let mut attributes = BTreeMap::new();
+    let mut attributes = Vec::new();
     let mut href = None;
     let (mut xml_lang, mut lang) = (None, None);
 
@@ -367,7 +363,7 @@ impl TreeBuilder {
           href = Some(value);
         }
         (Some(XML_NAMESPACE), "space") => {
-          attributes.insert(self.names.get("xml:space"), value.into());
+          attributes.push((self.names.get("xml:space"), value.into()));
         }
         (Some(XML_NAMESPACE), "lang") => {
           xml_lang = Some(value);
@@ -376,14 +372,14 @@ impl TreeBuilder {
           lang = Some(value);
         }
         (None, name) => {
-          attributes.insert(self.names.get(name), value.into());
+          attributes.push((self.names.get(name), value.into()));
         }
         _ => {}
       }
     }
 
     if let Some(href) = href {
-      attributes.insert(self.names.get("href"), href.into());
+      attributes.push((self.names.get("href"), href.into()));
     }
 
     // Blink's `Element::ComputeInheritedLanguage` reads `xml:lang` before `lang`.
@@ -395,7 +391,7 @@ impl TreeBuilder {
         node = node.with_lang(lang);
       }
       if keeps_text {
-        attributes.insert(self.names.get("lang"), text.into());
+        attributes.push((self.names.get("lang"), text.into()));
       }
     }
 

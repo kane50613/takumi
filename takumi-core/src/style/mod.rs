@@ -15,6 +15,7 @@ pub(crate) mod math_expression;
 pub(crate) mod math_functions;
 mod media_query;
 pub(crate) mod number;
+#[cfg(feature = "fragmentation")]
 pub mod page_rule;
 pub(crate) mod properties;
 mod property_syntax;

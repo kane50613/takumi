@@ -78,31 +78,21 @@
   </g>
   <path d="M189 36h94v42h-94v-42Zm3 3h88v36h-88v-36Z" fill="#2563eb" fill-rule="evenodd"/>
   <clipPath id="cp0">
-    <path d="M283 35h238v44h-238Z"/>
+    <path d="M28 146v-44h384v44Zm255-67v-44h238v44Z"/>
   </clipPath>
   <g clip-path="url(#cp0)">
     <clipPath id="cp1">
-      <path d="M285 37h234v40h-234Zm-2-2v44h238v-44Z"/>
+      <path d="M30 144v-40h380v40Zm255-67v-40h234v40Zm-257-42v111h493v-111Z"/>
     </clipPath>
     <g clip-path="url(#cp1)">
-      <path d="M283 36h238" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 4.087"/>
-      <path d="M520 35v44" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 3.5"/>
-      <path d="M283 78h238" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 4.087"/>
-      <path d="M284 35v44" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 3.5"/>
-    </g>
-  </g>
-  <clipPath id="cp2">
-    <path d="M28 102h384v44h-384Z"/>
-  </clipPath>
-  <g clip-path="url(#cp2)">
-    <clipPath id="cp3">
-      <path d="M30 104h380v40h-380Zm-2-2v44h384v-44Z"/>
-    </clipPath>
-    <g clip-path="url(#cp3)">
+      <path d="M29 102v44" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 3.5"/>
       <path d="M28 103h384" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 3.947"/>
       <path d="M411 102v44" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 3.5"/>
       <path d="M28 145h384" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 3.947"/>
-      <path d="M29 102v44" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 3.5"/>
+      <path d="M284 35v44" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 3.5"/>
+      <path d="M283 36h238" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 4.087"/>
+      <path d="M520 35v44" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 3.5"/>
+      <path d="M283 78h238" fill="none" stroke="#e11d48" stroke-width="2" stroke-dasharray="6 4.087"/>
     </g>
   </g>
   <defs>

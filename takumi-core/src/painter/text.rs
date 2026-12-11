@@ -14,7 +14,7 @@ use crate::{
   layout::{
     inline::{
       DecorationLine, DecorationLink, FragmentBackground, InlineBackgroundFragment,
-      InlineOutlineRect, InlineRunLayout, OutlineIsland, PositionedInlineRun, ProcessedInlineSpan,
+      InlineRunLayout, PositionedInlineRun, ProcessedInlineSpan,
     },
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
     tree::RenderNode,
@@ -131,12 +131,11 @@ impl RunPass {
   }
 }
 
-/// Some of an inline layout's lines: the runs, span backgrounds, and outline rects on them.
+/// Some of an inline layout's lines: the runs and span backgrounds on them.
 pub struct InlineLines<'l> {
   cache: &'l Cache,
   runs: Vec<&'l PositionedInlineRun>,
   background_fragments: Vec<&'l InlineBackgroundFragment<'l>>,
-  outline_rects: Vec<InlineOutlineRect>,
 }
 
 /// Where an item of a line sits, in its block's border box: the line's baseline and box, and the
@@ -193,8 +192,8 @@ impl LineItem {
 }
 
 impl InlineRunLayout<'_> {
-  /// The runs, span backgrounds and outline rects of the block at `layout` that `keep` accepts, as
-  /// a page keeps the items it shows.
+  /// The runs and span backgrounds of the block at `layout` that `keep` accepts, as a page keeps
+  /// the items it shows.
   pub fn lines(&self, layout: ComputedLayout, keep: impl Fn(LineItem) -> bool) -> InlineLines<'_> {
     InlineLines {
       cache: &self.cache,
@@ -214,18 +213,6 @@ impl InlineRunLayout<'_> {
           ))
         })
         .collect(),
-      outline_rects: self
-        .outline_rects
-        .iter()
-        .copied()
-        .filter(|rect| {
-          keep(LineItem::spanning(
-            rect.y + rect.height / 2.0,
-            rect.y,
-            rect.y + rect.height,
-          ))
-        })
-        .collect(),
     }
   }
 }
@@ -240,7 +227,6 @@ impl InlineLines<'_> {
     self
       .background_fragments
       .retain(|fragment| fragment.link.layer() == layer);
-    self.outline_rects.retain(|rect| rect.layer == layer);
     self
   }
 
@@ -249,8 +235,8 @@ impl InlineLines<'_> {
     &self.runs
   }
 
-  /// Paints the text of the block at `frame`: span backgrounds, every shadow before any glyph, as
-  /// css-text-decor-3 asks, then outlines.
+  /// Paints the text of the block at `frame`: span backgrounds, then every shadow before any
+  /// glyph, as css-text-decor-3 asks.
   pub fn paint(
     &self,
     spans: &[ProcessedInlineSpan<'_>],
@@ -264,7 +250,7 @@ impl InlineLines<'_> {
       Self::paint_fragment(fragment, &runs, frame, device);
     }
 
-    Self::paint_runs(&self.outline_rects, &runs, frame, device);
+    Self::paint_runs(&runs, frame, device);
   }
 
   /// The span fragments that paint a background or a border, in paint order.
@@ -319,8 +305,7 @@ impl InlineLines<'_> {
     );
   }
 
-  /// Paints the text of the block at `frame`, shadows then glyphs, and its outlines, without the
-  /// span backgrounds.
+  /// Paints the text of the block at `frame`, shadows then glyphs, without the span backgrounds.
   pub fn paint_glyphs(
     &self,
     spans: &[ProcessedInlineSpan<'_>],
@@ -330,16 +315,11 @@ impl InlineLines<'_> {
   ) {
     let runs = self.painted_runs(spans, style, frame, device, None);
 
-    Self::paint_runs(&self.outline_rects, &runs, frame, device);
+    Self::paint_runs(&runs, frame, device);
   }
 
-  /// Paints `runs`' shadows, then their glyphs, then the outline islands of `outline_rects`.
-  fn paint_runs(
-    outline_rects: &[InlineOutlineRect],
-    runs: &[PaintedRun],
-    frame: BoxFrame,
-    device: &mut dyn GlyphDevice,
-  ) {
+  /// Paints `runs`' shadows, then their glyphs.
+  fn paint_runs(runs: &[PaintedRun], frame: BoxFrame, device: &mut dyn GlyphDevice) {
     // Neighbouring runs that cast the same shadows at the same `text-fit` scale share each shadow
     // pass, so the passes stay as few as the element's distinct `text-shadow` lists.
     for batch in runs.chunk_by(|left, right| {
@@ -382,10 +362,6 @@ impl InlineLines<'_> {
 
     for painted in runs {
       painted.paint(GlyphFill::Text, frame, RunPass::Proper, device);
-    }
-
-    for island in OutlineIsland::of(outline_rects) {
-      island.paint(frame.origin, device);
     }
   }
 }

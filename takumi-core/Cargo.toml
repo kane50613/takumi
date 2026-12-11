@@ -43,14 +43,6 @@ optional = true
 workspace = true
 optional = true
 
-[target.'cfg(target_arch = "wasm32")'.dependencies.bytemuck]
-workspace = true
-features = ["wasm_simd", "derive"]
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies.bytemuck]
-workspace = true
-features = ["aarch64_simd", "avx512_simd", "derive"]
-
 [dependencies.serde]
 workspace = true
 features = ["rc"]

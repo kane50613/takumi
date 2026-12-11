@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{BoxFrame, GlyphDevice, InlineLines, LineItem};
+use super::{BoxFrame, GlyphDevice, InlineLines, InlineOutlines, LineItem};
 use crate::{
   context::RenderContext,
   font_style::SizedFontStyle,
@@ -12,6 +12,7 @@ use crate::{
     node::{ImageData, NodeKind},
     tree::RenderNode,
   },
+  paint_chunk::OutlineRange,
   resources::font::FontError,
   scene::{InlineLayer, NodePaint},
   style::Affine,
@@ -162,6 +163,32 @@ impl<'n> OwnContent<'n> {
     node.fragment_items_in(layout)
   }
 
+  /// The span whose layer it paints, none for the block's own content, and where the block's
+  /// border box sits in the box that paints it.
+  fn layer_placement(&self) -> (Option<usize>, Point<f32>) {
+    match self {
+      Self::InlineLayer(_, layer) => (
+        Some(layer.span),
+        Point::new(-layer.layout.location.x, -layer.layout.location.y),
+      ),
+      _ => (None, Point::ZERO),
+    }
+  }
+
+  /// The outlines in `range` of the elements in the inline content laid out in `layout`'s content
+  /// box, styled by `font_style`, the node's own; `None` when it has none.
+  pub fn inline_outlines(
+    &self,
+    font_style: &SizedFontStyle<'_>,
+    layout: ComputedLayout,
+    range: OutlineRange,
+  ) -> Option<InlineOutlines> {
+    let items = self.fragment_items(font_style, layout)?;
+    let (layer, origin) = self.layer_placement();
+
+    InlineOutlines::new(range.of(items.outline_rects_in(layer)).to_vec(), origin)
+  }
+
   /// The block whose inline content it paints, and the block's layout given the box's `layout`.
   fn block(&self, layout: ComputedLayout) -> Option<(&'n RenderNode, ComputedLayout)> {
     match *self {
@@ -183,13 +210,7 @@ impl<'n> OwnContent<'n> {
     let (node, block_layout) = self.block(layout)?;
     let items = self.fragment_items(font_style, layout)?;
     let spans = node.inline_spans(&items);
-    let (layer, origin) = match self {
-      Self::InlineLayer(_, layer) => (
-        Some(layer.span),
-        Point::new(-layer.layout.location.x, -layer.layout.location.y),
-      ),
-      _ => (None, Point::ZERO),
-    };
+    let (layer, origin) = self.layer_placement();
 
     Some(
       items

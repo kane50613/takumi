@@ -27,11 +27,16 @@ use crate::{
   matching::RuleIndex,
   style::{
     BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, FromCssStr,
-    IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, PageName,
-    PropertySyntax, RawDeclaration, RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock,
-    expand_apply,
-    page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
+    IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, PropertySyntax,
+    RawDeclaration, RawDeclarationParser, StyleDeclaration, StyleDeclarationBlock, expand_apply,
     supports::parse_supports_condition,
+  },
+};
+#[cfg(feature = "fragmentation")]
+use crate::{
+  style::{
+    PageName,
+    page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
   },
   viewport::Viewport,
 };
@@ -211,8 +216,20 @@ pub(crate) enum PseudoClass {
   Dir(Ident),
   /// A form control state, such as `:disabled`.
   FormState(FormState),
+  /// `:-takumi-utility("<id>")`, an element owning the `tw` rule `id`, which stands in for the
+  /// utility's class in the selector Tailwind builds around it.
+  Utility(u64),
   /// Any other pseudo-class, parsed but never matched.
   Other(Ident),
+}
+
+impl PseudoClass {
+  const UTILITY: &str = "-takumi-utility";
+
+  /// The selector matching the elements that own the `tw` rule `id`, as Tailwind's `.class` does.
+  pub(crate) fn utility_selector(id: u64) -> String {
+    format!(":{}(\"{id}\")", Self::UTILITY)
+  }
 }
 
 impl ToCss for PseudoClass {
@@ -235,6 +252,7 @@ impl ToCss for PseudoClass {
         dest.write_char(':')?;
         dest.write_str(state.name())
       }
+      Self::Utility(id) => write!(dest, ":{}(\"{id}\")", Self::UTILITY),
       Self::Other(name) => {
         dest.write_char(':')?;
         name.to_css(dest)
@@ -395,6 +413,15 @@ impl<'i> selectors::Parser<'i> for TakumiSelectorParser {
       return Ok(PseudoClass::Lang(Ident::from(range.as_ref())));
     }
 
+    if name == PseudoClass::UTILITY
+      && let Some(id) = parser
+        .expect_string()
+        .ok()
+        .and_then(|id| id.parse::<u64>().ok())
+    {
+      return Ok(PseudoClass::Utility(id));
+    }
+
     if name.eq_ignore_ascii_case("dir") {
       let direction = parser.expect_ident()?;
 
@@ -431,6 +458,7 @@ struct StyleSheetFragment {
   property_rules: Vec<PropertyRule>,
   #[cfg(feature = "font-face")]
   font_faces: Vec<FontFaceRule>,
+  #[cfg(feature = "fragmentation")]
   page_rules: Vec<PageRule>,
   declared_layers: Vec<LayerPath>,
   preflight: bool,
@@ -453,6 +481,7 @@ impl StyleSheetFragment {
     self.property_rules.extend(other.property_rules);
     #[cfg(feature = "font-face")]
     self.font_faces.extend(other.font_faces);
+    #[cfg(feature = "fragmentation")]
     self.page_rules.extend(other.page_rules);
     self.declared_layers.extend(other.declared_layers);
     self.preflight |= other.preflight;
@@ -863,6 +892,7 @@ enum AtRulePrelude {
   Property(String),
   #[cfg(feature = "font-face")]
   FontFace,
+  #[cfg(feature = "fragmentation")]
   Page(PageSelector),
   Supports(bool),
   /// Tailwind's `@theme`, read as the `:root` rule it compiles to, whatever its modifiers.
@@ -1334,9 +1364,12 @@ impl NestingContext<'_> {
       AtRulePrelude::FontFace => Err(ParseError::custom(
         StyleSheetParseErrorKind::UnsupportedNestedAtRule,
       )),
+      #[cfg(feature = "fragmentation")]
+      AtRulePrelude::Page(_) => Err(ParseError::custom(
+        StyleSheetParseErrorKind::UnsupportedNestedAtRule,
+      )),
       AtRulePrelude::Keyframes(_)
       | AtRulePrelude::Property(_)
-      | AtRulePrelude::Page(_)
       | AtRulePrelude::TailwindImport { .. }
       | AtRulePrelude::StyleOwner(_)
       | AtRulePrelude::Apply(_) => Err(ParseError::custom(
@@ -1500,6 +1533,7 @@ fn parse_at_rule_prelude<'i>(
   }
 
   // Blink's `ConsumePageRule` drops a rule whose selector `ParsePageSelector` rejects.
+  #[cfg(feature = "fragmentation")]
   if name.eq_ignore_ascii_case("page")
     && let Ok(selector) = input.try_parse(|input| PageSelector::parse(input).ok_or(()))
   {
@@ -1679,6 +1713,7 @@ impl<'i> AtRuleParser<'i> for RuleParser {
         for font_face in &mut fragment.font_faces {
           font_face.media_queries.push(media_query.clone());
         }
+        #[cfg(feature = "fragmentation")]
         for page_rule in &mut fragment.page_rules {
           page_rule.media_queries.push(media_query.clone());
         }
@@ -1739,6 +1774,7 @@ impl<'i> AtRuleParser<'i> for RuleParser {
           .collect(),
         ..StyleSheetFragment::default()
       }),
+      #[cfg(feature = "fragmentation")]
       AtRulePrelude::Page(selector) => Ok(StyleSheetFragment {
         page_rules: vec![PageRule {
           layer: self.current_layer.clone(),
@@ -1890,6 +1926,7 @@ pub struct StyleSheet {
   #[cfg(feature = "font-face")]
   pub(crate) font_faces: Vec<FontFaceRule>,
   /// `@page` rules, in source order.
+  #[cfg(feature = "fragmentation")]
   pub(crate) page_rules: Vec<PageRule>,
   /// Number of distinct cascade layers.
   pub(crate) layer_count: usize,
@@ -2031,11 +2068,12 @@ impl StyleSheet {
       .iter()
       .flat_map(|rule| &rule.keyframes)
       .map(|keyframe| &keyframe.declarations);
-    let urls: Xxh3HashSet<&str> = rules
+    let urls = rules
       .chain(keyframes)
-      .flat_map(StyleDeclarationBlock::image_urls)
-      .chain(self.page_rules.iter().flat_map(PageRule::image_urls))
-      .collect();
+      .flat_map(StyleDeclarationBlock::image_urls);
+    #[cfg(feature = "fragmentation")]
+    let urls = urls.chain(self.page_rules.iter().flat_map(PageRule::image_urls));
+    let urls: Xxh3HashSet<&str> = urls.collect();
 
     urls.into_iter()
   }
@@ -2054,66 +2092,6 @@ impl StyleSheet {
   #[cfg(feature = "font-face")]
   pub(crate) fn font_faces(&self) -> &[FontFaceRule] {
     &self.font_faces
-  }
-
-  /// The `@page` descriptors that win for a `kind` page named `name` in `context`, with `@media`
-  /// read at `viewport`.
-  pub fn page_descriptors(
-    &self,
-    viewport: Viewport,
-    kind: PageKind,
-    name: &PageName,
-    context: &PageContext,
-  ) -> PageDescriptors {
-    PageRule::cascade(
-      &self.page_rules,
-      self.layer_count,
-      viewport,
-      kind,
-      name,
-      context,
-    )
-  }
-
-  /// The declarations that style the boxes of a `kind` page named `name` in `context`, with
-  /// `@media` read at `viewport`.
-  pub fn page_styles(
-    &self,
-    viewport: Viewport,
-    kind: PageKind,
-    name: &PageName,
-    context: &PageContext,
-  ) -> PageStyles {
-    PageRule::styles(
-      &self.page_rules,
-      self.layer_count,
-      viewport,
-      kind,
-      name,
-      context,
-    )
-  }
-
-  /// Whether an `@page` rule nests a page-margin rule.
-  pub fn has_page_margin_rules(&self) -> bool {
-    self.page_rules.iter().any(|rule| !rule.margins.is_empty())
-  }
-
-  /// Whether a page-margin rule's `content` reads `counter(pages)`, the document's page count.
-  pub fn page_margins_count_pages(&self) -> bool {
-    self.page_rules.iter().any(PageRule::counts_pages)
-  }
-
-  /// The page names the `@page` rules select, each once, in the order they first appear.
-  pub fn page_names(&self) -> Vec<PageName> {
-    let mut names: Vec<PageName> = Vec::new();
-
-    for name in self.page_rules.iter().map(|rule| rule.selector.name()) {
-      if name.is_named() && !names.contains(name) {
-        names.push(name.clone());
-      }
-    }
-    names
   }
 
   /// The declarations and at-rules parsing dropped, each once.
@@ -2194,6 +2172,7 @@ impl StyleSheet {
       property_rules,
       #[cfg(feature = "font-face")]
       mut font_faces,
+      #[cfg(feature = "fragmentation")]
       mut page_rules,
       mut declared_layers,
       preflight,
@@ -2218,6 +2197,7 @@ impl StyleSheet {
     let used_layers = rules.iter().filter_map(|rule| rule.layer.as_ref());
     #[cfg(feature = "font-face")]
     let used_layers = used_layers.chain(font_faces.iter().filter_map(|rule| rule.layer.as_ref()));
+    #[cfg(feature = "fragmentation")]
     let used_layers = used_layers.chain(page_rules.iter().filter_map(|rule| rule.layer.as_ref()));
 
     for layer_name in declared_layers.iter().chain(used_layers) {
@@ -2246,6 +2226,7 @@ impl StyleSheet {
         .and_then(|layer_name| layer_order.get(layer_name).copied());
     }
 
+    #[cfg(feature = "fragmentation")]
     for page_rule in &mut page_rules {
       page_rule.layer_order = page_rule
         .layer
@@ -2266,10 +2247,74 @@ impl StyleSheet {
       property_rules,
       #[cfg(feature = "font-face")]
       font_faces,
+      #[cfg(feature = "fragmentation")]
       page_rules,
       layer_count: layer_order.len(),
       ignored: IgnoredDeclaration::unique(&ignored).into(),
     })
+  }
+}
+
+#[cfg(feature = "fragmentation")]
+impl StyleSheet {
+  /// The `@page` descriptors that win for a `kind` page named `name` in `context`, with `@media`
+  /// read at `viewport`.
+  pub fn page_descriptors(
+    &self,
+    viewport: Viewport,
+    kind: PageKind,
+    name: &PageName,
+    context: &PageContext,
+  ) -> PageDescriptors {
+    PageRule::cascade(
+      &self.page_rules,
+      self.layer_count,
+      viewport,
+      kind,
+      name,
+      context,
+    )
+  }
+
+  /// The declarations that style the boxes of a `kind` page named `name` in `context`, with
+  /// `@media` read at `viewport`.
+  pub fn page_styles(
+    &self,
+    viewport: Viewport,
+    kind: PageKind,
+    name: &PageName,
+    context: &PageContext,
+  ) -> PageStyles {
+    PageRule::styles(
+      &self.page_rules,
+      self.layer_count,
+      viewport,
+      kind,
+      name,
+      context,
+    )
+  }
+
+  /// Whether an `@page` rule nests a page-margin rule.
+  pub fn has_page_margin_rules(&self) -> bool {
+    self.page_rules.iter().any(|rule| !rule.margins.is_empty())
+  }
+
+  /// Whether a page-margin rule's `content` reads `counter(pages)`, the document's page count.
+  pub fn page_margins_count_pages(&self) -> bool {
+    self.page_rules.iter().any(PageRule::counts_pages)
+  }
+
+  /// The page names the `@page` rules select, each once, in the order they first appear.
+  pub fn page_names(&self) -> Vec<PageName> {
+    let mut names: Vec<PageName> = Vec::new();
+
+    for name in self.page_rules.iter().map(|rule| rule.selector.name()) {
+      if name.is_named() && !names.contains(name) {
+        names.push(name.clone());
+      }
+    }
+    names
   }
 }
 

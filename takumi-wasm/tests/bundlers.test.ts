@@ -14,9 +14,9 @@ describe("bun and unwasm conditions", () => {
       name: "bun with unwasm",
       conditions: ["bun", "unwasm"],
       loader: "?module",
-      other: "Bun.file",
+      other: "readFileSync",
     },
-    { name: "bun alone", conditions: ["bun"], loader: "Bun.file", other: "?module" },
+    { name: "bun alone", conditions: ["bun"], loader: "readFileSync", other: "?module" },
   ];
 
   test.each(cases)(
