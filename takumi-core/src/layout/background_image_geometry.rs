@@ -300,9 +300,6 @@ struct SnappedAndUnsnappedOutsets {
 }
 
 /// Blink's `BoxBackgroundPaintContext` for a box, or a fragment of a box broken across pages.
-///
-/// Approximate: a repeated fragment, as a table header on each page, positions as a box in one piece,
-/// where Blink's `IsOnlyForNode` counts it as one of several fragments.
 #[derive(Debug, Clone, Copy)]
 pub struct BoxBackgroundPaintContext {
   /// Where the border box sits in the space it snaps to pixels in.
@@ -351,7 +348,7 @@ impl BoxBackgroundPaintContext {
     paint_offset: Point<f32>,
   ) -> Self {
     let layout = fragment.layout;
-    let box_has_multiple_fragments = fragment.is_broken;
+    let box_has_multiple_fragments = fragment.has_multiple_fragments;
     // Blink's `OffsetInStitchedFragments`: the fragment's inline size by the stitched block size.
     let positioning_size_override = UnitSize {
       width: LayoutUnit::from_float_round(layout.size.width),
@@ -1283,7 +1280,7 @@ mod tests {
         ..layout
       },
       block_offset: 200.0,
-      is_broken: true,
+      has_multiple_fragments: true,
     };
     let mut style = ComputedStyle::default();
 

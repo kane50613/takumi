@@ -493,8 +493,9 @@ pub(crate) struct StitchedFragment {
   /// The first fragment's layout, grown to the stitched block size and the box's block-end edge.
   pub(crate) stitched: ComputedLayout,
   pub(crate) block_offset: f32,
-  /// Whether a page broke its box. A repeated fragment, as a table header on each page, is unbroken.
-  pub(crate) is_broken: bool,
+  /// Blink's `!IsOnlyForNode`: whether its box has other fragments, a repeated table header's
+  /// copies among them.
+  pub(crate) has_multiple_fragments: bool,
 }
 
 impl StitchedFragment {
@@ -504,7 +505,7 @@ impl StitchedFragment {
       layout,
       stitched: layout,
       block_offset: 0.0,
-      is_broken: false,
+      has_multiple_fragments: false,
     }
   }
 }
@@ -534,8 +535,20 @@ impl BoxFragment {
     let fragment = fragments[index].layout;
     let first = &fragments[0];
 
+    // Blink's `StitchedBlockSize` leaves a box in one fragment, or repeated content, unstitched:
+    // its first fragment's block size.
     if first.break_token.is_none_or(|token| token.is_repeated) {
-      return StitchedFragment::unbroken(fragment);
+      return StitchedFragment {
+        stitched: ComputedLayout {
+          size: Size {
+            height: first.layout.size.height,
+            ..fragment.size
+          },
+          ..fragment
+        },
+        has_multiple_fragments: fragments.len() > 1,
+        ..StitchedFragment::unbroken(fragment)
+      };
     }
 
     let mut stitched = ComputedLayout {
@@ -566,7 +579,7 @@ impl BoxFragment {
         .checked_sub(1)
         .and_then(|previous| fragments[previous].break_token)
         .map_or(0.0, |token| token.consumed_block_size.to_float()),
-      is_broken: true,
+      has_multiple_fragments: true,
     }
   }
 }
