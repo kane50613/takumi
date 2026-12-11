@@ -79,7 +79,7 @@ fn mask_bounds(mask: &[u8], width: u32, height: u32) -> Option<Placement> {
   find_nonzero_bounds(mask, width, height, |alpha| *alpha)
 }
 
-/// The widest a filter's padding gets: the side of the largest pixmap the pixel budget allows.
+/// The widest a filter's padding gets: the side of the largest buffer `checked_area` allows.
 const MAX_FILTER_PADDING: i32 = 1 << 14;
 
 /// A filter's `reach` as whole pixels of padding, at most [`MAX_FILTER_PADDING`].
@@ -682,6 +682,8 @@ mod tests {
     viewport::Viewport,
   };
 
+  const UNSCALED: Point<f32> = Point { x: 1.0, y: 1.0 };
+
   #[test]
   fn a_shadow_under_a_clear_pixel_is_premultiplied() {
     let mut pixel = [0, 0, 0, 0];
@@ -760,7 +762,7 @@ mod tests {
     apply_filters_to_pixmap(
       &mut pixmap,
       &sizing,
-      Point { x: 1.0, y: 1.0 },
+      UNSCALED,
       AbsoluteColor::BLACK,
       filters.iter(),
     )
@@ -797,15 +799,13 @@ mod tests {
   /// A blur's radius is local px, so the layer's scale scales it on each axis.
   #[test]
   fn a_layer_scale_scales_a_blur_along_each_axis() {
-    let unscaled = Point { x: 1.0, y: 1.0 };
-
     assert_eq!(
       blurred(16.0, Point { x: 0.5, y: 0.5 }),
-      blurred(8.0, unscaled)
+      blurred(8.0, UNSCALED)
     );
     assert_ne!(
       blurred(4.0, Point { x: 3.0, y: 1.0 }),
-      blurred(4.0, unscaled)
+      blurred(4.0, UNSCALED)
     );
   }
 
@@ -865,6 +865,6 @@ mod tests {
       color: Color::black(),
     };
 
-    apply_drop_shadow_filter(&mut pixmap, &shadow, Point { x: 1.0, y: 1.0 })
+    apply_drop_shadow_filter(&mut pixmap, &shadow, UNSCALED)
   }
 }

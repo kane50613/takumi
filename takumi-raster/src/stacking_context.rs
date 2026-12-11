@@ -9,9 +9,8 @@ use takumi_core::{
 
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
-  DeferredOutline, Error, NodeMask, PlacedMask, RenderContext, Result,
-  apply_filters_to_pixmap, clamp_to_max_texture_size, draw_debug_border, draw_table_box_shell,
-  filter_padding,
+  DeferredOutline, Error, NodeMask, PlacedMask, RenderContext, Result, apply_filters_to_pixmap,
+  clamp_to_max_texture_size, draw_debug_border, draw_table_box_shell, filter_padding,
   inline_drawing::draw_own_content,
   layout::tree::RenderNode,
   style::{Affine, BlendMode, ImageScalingAlgorithm, expand_filter_bounds},
@@ -173,6 +172,7 @@ impl ScenePainter<'_, '_> {
 
   /// Device-space `bounds` in the space the open layers draw in.
   fn in_space(&self, bounds: SceneBounds) -> Option<SceneBounds> {
+    // Mapping goes through `f32`, which would round bounds past 2^24.
     if self.space == Affine::IDENTITY {
       Some(bounds)
     } else {
@@ -210,8 +210,8 @@ impl ScenePainter<'_, '_> {
     let surface = match layer_space {
       Some((scale, residual)) => {
         match layer_space_surface(viewport, bounds, &context, scale, residual) {
-          Some(surface) => Some(surface),
           None => return Ok(OpenEffect::Hidden),
+          surface => surface,
         }
       }
       None => None,
@@ -663,7 +663,7 @@ mod tests {
   /// A layer whose visible part is past the max texture size draws the part cc's clamp keeps
   /// rather than nothing, so a box skewed almost flat still shows.
   #[test]
-  fn a_filtered_layer_past_the_budget_still_draws() -> TestResult {
+  fn a_filtered_layer_past_the_max_texture_size_still_draws() -> TestResult {
     let skewed = r##"{
       "type": "container",
       "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%"},
