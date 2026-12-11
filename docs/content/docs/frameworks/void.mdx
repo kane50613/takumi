@@ -118,8 +118,11 @@ export const GET = defineHandler((c) => {
     width: 1200,
     height: 630,
     loadFallbacks: async (fallbacks) => {
-      // [!code highlight:4]
-      const text = fallbacks.map(({ grapheme }) => grapheme).join("");
+      // [!code highlight:7]
+      const text = fallbacks
+        .filter(({ type }) => type === "text")
+        .map(({ grapheme }) => grapheme)
+        .join("");
       const fonts = await googleFonts({ families: ["Noto Sans JP"], text });
 
       return fonts.map((font) => ({ type: "font", font }));

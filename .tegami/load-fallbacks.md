@@ -15,12 +15,21 @@ packages:
 ```tsx
 await render(<div>Ship it 🚀 出貨</div>, {
   loadFallbacks: async (fallbacks) => {
-    const text = fallbacks.map(({ grapheme }) => grapheme).join("");
+    const text = fallbacks
+      .filter(({ type }) => type === "text")
+      .map(({ grapheme }) => grapheme)
+      .join("");
     const fonts = await googleFonts({ families: ["Noto Sans TC"], text });
 
     return [
       ...fonts.map((font) => ({ type: "font", font })),
-      { type: "image", grapheme: "🚀", src: "https://example.com/rocket.svg" },
+      ...fallbacks
+        .filter(({ type }) => type === "emoji")
+        .map(({ grapheme }) => ({
+          type: "image",
+          grapheme,
+          src: `https://example.com/emoji/${grapheme}.svg`,
+        })),
     ];
   },
 });
@@ -38,7 +47,10 @@ await render(<div>Ship it 🚀 出貨</div>, {
 ```diff
 - loadFallbackFonts: (characters) => googleFonts({ families: ["Noto Sans JP"], text: characters.join("") }),
 + loadFallbacks: async (fallbacks) => {
-+   const text = fallbacks.map(({ grapheme }) => grapheme).join("");
++   const text = fallbacks
++     .filter(({ type }) => type === "text")
++     .map(({ grapheme }) => grapheme)
++     .join("");
 +
 +   return (await googleFonts({ families: ["Noto Sans JP"], text })).map((font) => ({ type: "font", font }));
 + },
