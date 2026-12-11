@@ -8,6 +8,9 @@ const flags = [
   "-Oz",
   "--converge",
   "--code-folding",
+  // The stack grows down from 1 MiB with the data above it, so only a stack within 1 KiB of
+  // overflowing reaches the low memory this lets binaryen assume is unused.
+  "--low-memory-unused",
   "--strip-debug",
   "--strip-dwarf",
   "--strip-producers",
