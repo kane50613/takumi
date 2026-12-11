@@ -1,8 +1,28 @@
 use crate::pixmap::Pixmap;
-use takumi_core::{geometry::Size, resources::image::parse_svg_filter, style::Affine};
+use takumi_core::{
+  geometry::Size,
+  resources::image::{ImageError, parse_svg_filter},
+  style::Affine,
+};
 
-use super::apply;
-use crate::svg::apply_svg_filter;
+use super::{apply, apply_to_layer};
+
+/// Applies the SVG `<filter>` with `id="{filter_id}"` in `markup` to a premultiplied RGBA `layer`
+/// in place. An invalid filter reference hides the element.
+fn apply_svg_filter(
+  layer: &mut [u8],
+  width: u32,
+  height: u32,
+  markup: &str,
+  filter_id: &str,
+) -> Result<(), ImageError> {
+  let Some(filter) = parse_svg_filter(markup, filter_id, width, height)? else {
+    layer.fill(0);
+    return Ok(());
+  };
+
+  apply_to_layer(&filter, layer, width, height, (0, 0)).ok_or(ImageError::InvalidPixmapSize)
+}
 
 fn filtered_layer(filter: &str, size: u32) -> Vec<u8> {
   let mut layer = vec![255u8; (size * size * 4) as usize];
