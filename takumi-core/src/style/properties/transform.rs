@@ -323,12 +323,6 @@ impl Affine {
     )
   }
 
-  /// Skia's `SkMatrix::mapVector`: `(x, y)` under the linear part alone, translation left out.
-  #[deprecated(note = "unused by takumi; removed in v3")]
-  pub fn transform_vector(self, x: f32, y: f32) -> (f32, f32) {
-    (self.a * x + self.c * y, self.b * x + self.d * y)
-  }
-
   /// cc's `MathUtil::ComputeTransform2dScaleComponents`: how far the transform stretches its x
   /// and y axes.
   pub fn scale_components(self) -> (f32, f32) {
