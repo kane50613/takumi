@@ -394,7 +394,7 @@ impl Affine {
 
   /// Returns true if the transform is invertible
   #[inline(always)]
-  pub fn is_invertible(self) -> bool {
+  pub(crate) fn is_invertible(self) -> bool {
     self.determinant().abs() > f32::EPSILON
   }
 

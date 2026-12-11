@@ -554,7 +554,7 @@ pub enum PageMarginKind {
 
 impl PageMarginKind {
   /// Every box, in paint order.
-  pub const ALL: [Self; 16] = [
+  pub(crate) const ALL: [Self; 16] = [
     Self::TopLeftCorner,
     Self::TopLeft,
     Self::TopCenter,
@@ -574,7 +574,7 @@ impl PageMarginKind {
   ];
 
   /// The at-rule that styles the box, without its `@`.
-  pub fn at_rule_name(self) -> &'static str {
+  pub(crate) fn at_rule_name(self) -> &'static str {
     match self {
       Self::TopLeftCorner => "top-left-corner",
       Self::TopLeft => "top-left",

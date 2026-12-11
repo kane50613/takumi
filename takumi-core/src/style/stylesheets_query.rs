@@ -161,7 +161,7 @@ impl ComputedStyle {
 
   /// Whether the element and everything inside it paint nothing: zero opacity or `display:none`.
   /// A `visibility: hidden` element still lets its visible descendants paint.
-  pub fn is_invisible(&self) -> bool {
+  pub(crate) fn is_invisible(&self) -> bool {
     self.svg_data.opacity.0 == 0.0 || self.base_data.display == Display::None
   }
 
@@ -292,7 +292,7 @@ impl ComputedStyle {
   }
 
   /// Whether the element must render to an offscreen layer before compositing.
-  pub fn needs_offscreen_compositing(&self) -> bool {
+  pub(crate) fn needs_offscreen_compositing(&self) -> bool {
     self.needs_effect_group() || !self.misc1_data.filter.is_empty()
   }
 
@@ -307,7 +307,7 @@ impl ComputedStyle {
 
   /// Whether `clip-path` or a non-empty `mask-image` shapes the element's
   /// visible area.
-  pub fn has_shape_mask(&self) -> bool {
+  pub(crate) fn has_shape_mask(&self) -> bool {
     self.misc1_data.clip_path.is_some()
       || self.misc2_data.mask_image.as_ref().is_some_and(|images| {
         images
@@ -386,7 +386,7 @@ impl ComputedStyle {
 
   /// The computed [overflow pair](https://drafts.csswg.org/css-overflow-3/#overflow-properties),
   /// `contain: paint` clipping as Blink's `ComputeOverflowClipAxes`.
-  pub fn resolve_overflows(&self) -> SpacePair<Overflow> {
+  pub(crate) fn resolve_overflows(&self) -> SpacePair<Overflow> {
     let (mut x, mut y) = match (self.base_data.overflow_x, self.base_data.overflow_y) {
       (Overflow::Visible, other) if !other.is_clip_or_visible() => (Overflow::Hidden, other),
       (other, Overflow::Visible) if !other.is_clip_or_visible() => (other, Overflow::Hidden),
@@ -406,7 +406,7 @@ impl ComputedStyle {
   }
 
   /// Whether overflowing content is clipped.
-  pub fn clips_overflow(&self) -> bool {
+  pub(crate) fn clips_overflow(&self) -> bool {
     self.resolve_overflows().should_clip_content()
   }
 

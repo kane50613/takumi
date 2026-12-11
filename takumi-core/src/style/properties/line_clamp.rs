@@ -116,7 +116,7 @@ impl MaxLines {
   }
 
   /// Whether the box also clamps where its block size runs out.
-  pub const fn has_auto(self) -> bool {
+  pub(crate) const fn has_auto(self) -> bool {
     self.auto
   }
 }

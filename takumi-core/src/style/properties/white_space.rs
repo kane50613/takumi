@@ -56,7 +56,7 @@ impl WhiteSpace {
   }
 
   /// Creates a `WhiteSpace` instance with `pre-wrap` behavior.
-  pub const fn pre_wrap() -> Self {
+  pub(crate) const fn pre_wrap() -> Self {
     Self {
       text_wrap_mode: TextWrapMode::Wrap,
       white_space_collapse: WhiteSpaceCollapse::Preserve,
@@ -64,7 +64,7 @@ impl WhiteSpace {
   }
 
   /// Creates a `WhiteSpace` instance with `pre-line` behavior.
-  pub const fn pre_line() -> Self {
+  pub(crate) const fn pre_line() -> Self {
     Self {
       text_wrap_mode: TextWrapMode::Wrap,
       white_space_collapse: WhiteSpaceCollapse::PreserveBreaks,

@@ -50,9 +50,10 @@ impl_css_enum!(
   "verso" => BreakBetween::Verso
 );
 
+#[cfg(feature = "fragmentation")]
 impl BreakBetween {
   /// Whether the value forces a page break, as Blink's `IsForcedBreakValue` decides when paginated.
-  pub fn forces_page_break(self) -> bool {
+  pub(crate) fn forces_page_break(self) -> bool {
     matches!(
       self,
       Self::Page | Self::Left | Self::Right | Self::Recto | Self::Verso
@@ -60,7 +61,7 @@ impl BreakBetween {
   }
 
   /// Whether the value avoids a page break, as Blink's `IsAvoidBreakValue` decides when paginated.
-  pub fn avoids_page_break(self) -> bool {
+  pub(crate) fn avoids_page_break(self) -> bool {
     matches!(self, Self::Avoid | Self::AvoidPage)
   }
 }
@@ -88,9 +89,10 @@ impl_css_enum!(
   "avoid-column" => BreakInside::AvoidColumn
 );
 
+#[cfg(feature = "fragmentation")]
 impl BreakInside {
   /// Whether the value avoids a page break, as Blink's `IsAvoidBreakValue` decides when paginated.
-  pub fn avoids_page_break(self) -> bool {
+  pub(crate) fn avoids_page_break(self) -> bool {
     matches!(self, Self::Avoid | Self::AvoidPage)
   }
 }
@@ -192,7 +194,8 @@ impl PageName {
   }
 
   /// Whether the value names a page, as a non-null Blink `AtomicString` does.
-  pub fn is_named(&self) -> bool {
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn is_named(&self) -> bool {
     self.0.is_some()
   }
 }
@@ -254,6 +257,7 @@ mod tests {
     assert_eq!(BreakBetween::from_css_str("always"), Ok(BreakBetween::Page));
   }
 
+  #[cfg(feature = "fragmentation")]
   #[test]
   fn sided_breaks_force_a_page_break() {
     for value in [
@@ -269,6 +273,7 @@ mod tests {
     assert!(!BreakBetween::Column.forces_page_break());
     assert!(!BreakBetween::AvoidColumn.avoids_page_break());
     assert!(BreakBetween::AvoidPage.avoids_page_break());
+    assert!(!BreakInside::AvoidColumn.avoids_page_break());
   }
 
   #[test]
@@ -312,6 +317,5 @@ mod tests {
       BreakInside::from_css_str("avoid-column"),
       Ok(BreakInside::AvoidColumn)
     );
-    assert!(!BreakInside::AvoidColumn.avoids_page_break());
   }
 }
