@@ -4,7 +4,7 @@ const binary = new Uint8Array([0, 97, 115, 109]);
 const init = mock(async (_input?: { module_or_path: unknown }) => {});
 
 // Stands in for the bindings, so the test checks how often they initialize without compiling them.
-mock.module("@takumi-rs/wasm", () => ({ init, Renderer: class {}, setGlyphCacheMaxBytes() {} }));
+mock.module("@takumi-rs/wasm", () => ({ init, Renderer: class {} }));
 
 const { initWasm } = await import("../src/backend/wasm-init");
 

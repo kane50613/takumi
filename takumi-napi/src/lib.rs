@@ -43,7 +43,6 @@ use serde::de::DeserializeOwned;
 use takumi_bindings_common::{
   append_css,
   input::{FontOptions, node_from_json},
-  renderer::set_default_glyph_mode,
   source_cache::{ParsedSource, SourceCache, SourceKind},
   stylesheet,
 };
@@ -53,15 +52,6 @@ use takumi_core::{
   resources::font::{FontResource, Fonts},
   style::{CssSource, KeyframesRule, StyleSheet},
 };
-
-/// Keeps no glyphs in each `Renderer` created after this call when `bytes` is `0`, and glyphs again
-/// otherwise. Glyphs share the renderer's `cache.maxBytes` with every other kind of data.
-///
-/// @deprecated Use `new Renderer({ cache: { glyphs: "none" } })`.
-#[napi(js_name = "setGlyphCacheMaxBytes")]
-pub fn set_glyph_cache_max_bytes(bytes: f64) {
-  set_default_glyph_mode(bytes);
-}
 
 /// A font family produced by `registerFont`, with the faces it contains.
 #[napi(object)]

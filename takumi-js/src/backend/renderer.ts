@@ -1,6 +1,5 @@
 import type { CacheStats } from "@takumi-rs/core";
 import { loadBackend } from "#backend";
-import { applyGlyphCacheMaxBytes } from "../glyph-cache";
 import { SharedLoad } from "./shared-load";
 import type { Backend, BackendModule, LoadBackend } from "./types";
 
@@ -26,12 +25,10 @@ export class RendererProvider {
   }
 }
 
-export const defaultRenderer: RendererProvider = new RendererProvider(async (module) => {
+export const defaultRenderer: RendererProvider = new RendererProvider((module) =>
   // The WASM glue loads only when a caller passes its binary, so a native-only deployment can
   // leave `@takumi-rs/wasm` out.
-  const backend = await (module === undefined
+  module === undefined
     ? loadBackend()
-    : import("./wasm-init").then(({ initWasm }) => initWasm(module)));
-  applyGlyphCacheMaxBytes(backend);
-  return backend;
-});
+    : import("./wasm-init").then(({ initWasm }) => initWasm(module)),
+);
