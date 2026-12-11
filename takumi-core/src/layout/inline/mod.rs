@@ -55,7 +55,7 @@ pub use self::{
   image_glyph::{GraphemeImages, ImageGlyph},
   items::{DecorationLink, InlineBoxItem, ProcessedInlineSpan},
   metrics::{InlineBoxKind, VisualInlineBox},
-  outline::{InlineOutlineRect, OutlineOrder},
+  outline::InlineOutlineRect,
   runs::{
     InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, PositionedInlineRun,
     RunMetrics, ShapedRun,
@@ -65,7 +65,7 @@ pub(crate) use self::{
   fragment_items::{ContentBox, InkBox},
   inline_content::InlineContent,
   items::{InlineContentKind, InlineOutOfFlow},
-  outline::{ElementOutlineRects, RightAngleContour, RightAnglePath},
+  outline::{ElementOutlineRects, OutlineOrder, RightAngleContour, RightAnglePath},
 };
 pub(crate) use cache::InlineLayoutCache;
 

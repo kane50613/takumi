@@ -6,7 +6,6 @@ use std::{
   ops::Deref,
 };
 
-pub(crate) use deferred::*;
 use pdf_writer::Name;
 use siphasher::sip128::{Hasher128, SipHasher13};
 use takumi_core::{
@@ -190,23 +189,6 @@ pub(crate) fn stable_hash128<T: Hash + ?Sized>(value: &T) -> u128 {
   let mut state = StableHasher(SipHasher13::new());
   value.hash(&mut state);
   state.0.finish128().as_u128()
-}
-
-mod deferred {
-  pub(crate) struct Deferred<T>(T);
-
-  impl<T: Send + Sync + 'static> Deferred<T> {
-    pub fn new<F>(f: F) -> Self
-    where
-      F: FnOnce() -> T + Send + Sync + 'static,
-    {
-      Self(f())
-    }
-
-    pub fn wait(&self) -> &T {
-      &self.0
-    }
-  }
 }
 
 #[cfg(test)]

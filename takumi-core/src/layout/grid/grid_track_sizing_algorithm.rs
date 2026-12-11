@@ -53,7 +53,7 @@ pub(crate) struct FirstSetGeometry {
 }
 
 /// A grid item's contribution of `contribution_type` to the tracks it spans.
-pub(crate) type ContributionSize<'f> =
+type ContributionSize<'f> =
   dyn FnMut(GridItemContributionType, &mut GridItemData) -> LayoutUnit + 'f;
 
 /// Blink's `kFloatEpsilon`.

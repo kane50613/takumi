@@ -18,7 +18,7 @@ use crate::{
 };
 
 pub(super) const LIST_ITEM: &str = "list-item";
-pub(crate) const PAGE_COUNTER: &str = "page";
+const PAGE_COUNTER: &str = "page";
 pub(crate) const PAGES_COUNTER: &str = "pages";
 
 /// Blink's `CountersAttachmentContext::Type`, as a bit mask.

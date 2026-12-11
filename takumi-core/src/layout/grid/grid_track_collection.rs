@@ -43,7 +43,7 @@ bitflags! {
 
 impl TrackSpanProperties {
   /// Blink's `ResetType`: drops all but the range's own kind.
-  pub(crate) fn reset_type(&mut self) {
+  fn reset_type(&mut self) {
     *self &= Self::IS_COLLAPSED | Self::IS_IMPLICIT | Self::IS_AUTO_REPEAT;
   }
 }
@@ -65,7 +65,7 @@ impl GridRange {
     self.properties.contains(TrackSpanProperties::IS_COLLAPSED)
   }
 
-  pub(crate) fn is_implicit(&self) -> bool {
+  fn is_implicit(&self) -> bool {
     self.properties.contains(TrackSpanProperties::IS_IMPLICIT)
   }
 }
@@ -90,7 +90,7 @@ pub(crate) struct GridRangeBuilder<'a> {
 }
 
 /// The ranges an item's start and end lines fall in, by item, as the builder finds them.
-pub(crate) type ItemRangeIndices = Vec<(usize, usize)>;
+type ItemRangeIndices = Vec<(usize, usize)>;
 
 impl<'a> GridRangeBuilder<'a> {
   pub(crate) fn new(
@@ -407,7 +407,7 @@ impl GridSet {
     self.track_size.max_track_breadth.flex() * self.track_count as f32
   }
 
-  pub(crate) fn init_base_size(&mut self, base_size: LayoutUnit) {
+  fn init_base_size(&mut self, base_size: LayoutUnit) {
     self.base_size = base_size;
     self.ensure_growth_limit_is_not_less_than_base_size();
   }
@@ -421,13 +421,13 @@ impl GridSet {
     self.growth_limit = Some(growth_limit);
   }
 
-  pub(crate) fn ensure_growth_limit_is_not_less_than_base_size(&mut self) {
+  fn ensure_growth_limit_is_not_less_than_base_size(&mut self) {
     if self.is_growth_limit_less_than_base_size() {
       self.growth_limit = Some(self.base_size);
     }
   }
 
-  pub(crate) fn is_growth_limit_less_than_base_size(&self) -> bool {
+  fn is_growth_limit_less_than_base_size(&self) -> bool {
     self
       .growth_limit
       .is_some_and(|limit| limit < self.base_size)
@@ -436,7 +436,7 @@ impl GridSet {
 
 /// Blink's `GridLayoutTrackCollection::SetGeometry`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SetGeometry {
+struct SetGeometry {
   pub(crate) offset: LayoutUnit,
   pub(crate) track_count: usize,
 }

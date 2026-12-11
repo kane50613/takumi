@@ -18,7 +18,7 @@ use crate::layout::{
 /// Blink's `SubgridMinMaxSizesCache`: a subgrid's intrinsic sizes in its standalone axis, valid
 /// while the tracks it takes from its parent in the other axis stay the same.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SubgridMinMaxSizesCache {
+struct SubgridMinMaxSizesCache {
   opposite_axis_subgridded_tracks: GridTrackCollection,
   cached_min_max_sizes: MinMaxSizes,
 }
@@ -32,7 +32,7 @@ impl SubgridMinMaxSizesCache {
   }
 
   /// Blink's `IsValidFor`.
-  pub(crate) fn is_valid_for(&self, layout_data: &GridLayoutData) -> bool {
+  fn is_valid_for(&self, layout_data: &GridLayoutData) -> bool {
     *layout_data.only_subgridded_collection() == self.opposite_axis_subgridded_tracks
   }
 }

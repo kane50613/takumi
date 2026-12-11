@@ -19,7 +19,7 @@ use crate::{
 
 /// Blink's `InlineItemSegment`: where a run of one script and fallback priority ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct InlineItemSegment {
+struct InlineItemSegment {
   end_offset: usize,
   segment_data: (Script, FontFallbackPriority),
 }

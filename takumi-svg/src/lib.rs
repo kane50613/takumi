@@ -297,77 +297,70 @@ impl SvgDocument {
     self.out.push_str(Num(value).format(&mut buf));
   }
 
-  fn push_u32(&mut self, mut value: u32) {
-    if value == 0 {
-      self.out.push('0');
-      return;
-    }
-    let mut buf = [0_u8; 10];
-    let mut pos = buf.len();
-    while value > 0 {
-      pos -= 1;
-      buf[pos] = b'0' + (value % 10) as u8;
-      value /= 10;
-    }
-    if let Ok(s) = str::from_utf8(&buf[pos..]) {
-      self.out.push_str(s);
-    }
-  }
-
-  pub(crate) fn attr_raw(&mut self, key: &str, value: &str) {
-    self.out.push(' ');
-    self.out.push_str(key);
-    self.out.push_str("=\"");
-    self.out.push_str(value);
-    self.out.push('"');
-  }
-
-  pub(crate) fn attr_path_data(&mut self, key: &str, commands: &[PathCommand], transform: Affine) {
-    self.out.push(' ');
-    self.out.push_str(key);
-    self.out.push_str("=\"");
-    write_path_data(&mut self.out, commands, transform);
-    self.out.push('"');
-  }
-
-  pub(crate) fn attr_escaped(&mut self, key: &str, value: &str) {
-    self.out.push(' ');
-    self.out.push_str(key);
-    self.out.push_str("=\"");
-    push_xml_escaped(&mut self.out, value);
-    self.out.push('"');
-  }
-
-  pub(crate) fn attr_num(&mut self, key: &str, value: f32) {
-    self.out.push(' ');
-    self.out.push_str(key);
-    self.out.push_str("=\"");
-    self.push_num(value);
-    self.out.push('"');
-  }
-
-  pub(crate) fn attr_num_list(&mut self, key: &str, values: &[f32]) {
-    self.out.push(' ');
-    self.out.push_str(key);
-    self.out.push_str("=\"");
+  /// Writes `values` separated by spaces.
+  fn push_num_list(&mut self, values: &[f32]) {
     for (i, &value) in values.iter().enumerate() {
       if i > 0 {
         self.out.push(' ');
       }
       self.push_num(value);
     }
+  }
+
+  fn push_u32(&mut self, value: u32) {
+    self.out.push_str(itoa::Buffer::new().format(value));
+  }
+
+  /// Writes ` key="`, which the caller follows with the value and a closing `"`.
+  fn open_attr(&mut self, key: &str) {
+    self.out.push(' ');
+    self.out.push_str(key);
+    self.out.push_str("=\"");
+  }
+
+  pub(crate) fn attr_raw(&mut self, key: &str, value: &str) {
+    self.open_attr(key);
+    self.out.push_str(value);
+    self.out.push('"');
+  }
+
+  pub(crate) fn attr_path_data(&mut self, key: &str, commands: &[PathCommand], transform: Affine) {
+    self.open_attr(key);
+    write_path_data(&mut self.out, commands, transform);
+    self.out.push('"');
+  }
+
+  pub(crate) fn attr_escaped(&mut self, key: &str, value: &str) {
+    self.open_attr(key);
+    push_xml_escaped(&mut self.out, value);
+    self.out.push('"');
+  }
+
+  pub(crate) fn attr_num(&mut self, key: &str, value: f32) {
+    self.open_attr(key);
+    self.push_num(value);
+    self.out.push('"');
+  }
+
+  pub(crate) fn attr_num_list(&mut self, key: &str, values: &[f32]) {
+    self.open_attr(key);
+    self.push_num_list(values);
     self.out.push('"');
   }
 
   fn attr_hex(&mut self, key: &str, color: Rgba) {
     let (buf, len) = color.hex_buf();
-    self.out.push(' ');
-    self.out.push_str(key);
-    self.out.push_str("=\"");
+    self.open_attr(key);
     if let Ok(s) = str::from_utf8(&buf[..len]) {
       self.out.push_str(s);
     }
     self.out.push('"');
+  }
+
+  /// Writes `color` as `key` and its alpha as `opacity_key`.
+  fn attr_color(&mut self, key: &str, opacity_key: &str, color: Rgba) {
+    self.attr_hex(key, color);
+    self.attr_opacity(opacity_key, color.opacity());
   }
 
   pub(crate) fn attr_opacity(&mut self, key: &str, opacity: f32) {
@@ -384,30 +377,16 @@ impl SvgDocument {
   }
 
   pub(crate) fn attr_matrix(&mut self, key: &str, transform: Affine) {
-    let [a, b, c, d, e, f] = transform.to_cols_array();
-    self.out.push(' ');
-    self.out.push_str(key);
-    self.out.push_str("=\"matrix(");
-    self.push_num(a);
-    self.out.push(' ');
-    self.push_num(b);
-    self.out.push(' ');
-    self.push_num(c);
-    self.out.push(' ');
-    self.push_num(d);
-    self.out.push(' ');
-    self.push_num(e);
-    self.out.push(' ');
-    self.push_num(f);
+    self.open_attr(key);
+    self.out.push_str("matrix(");
+    self.push_num_list(&transform.to_cols_array());
     self.out.push_str(")\"");
   }
 
   fn attr_glyph_paint(&mut self, fill: Rgba, stroke: Option<GlyphStroke>) {
-    self.attr_hex("fill", fill);
-    self.attr_opacity("fill-opacity", fill.opacity());
+    self.attr_color("fill", "fill-opacity", fill);
     if let Some(stroke) = stroke {
-      self.attr_hex("stroke", stroke.color);
-      self.attr_opacity("stroke-opacity", stroke.color.opacity());
+      self.attr_color("stroke", "stroke-opacity", stroke.color);
       self.attr_num("stroke-width", stroke.width);
       if stroke.join != LineJoin::Miter {
         self.attr_raw("stroke-linejoin", &stroke.join.to_css_string());
@@ -419,8 +398,7 @@ impl SvgDocument {
   pub(crate) fn rect(&mut self, rect: Frame, fill: Rgba) -> io::Result<()> {
     self.start_tag("rect");
     self.attr_frame(rect);
-    self.attr_hex("fill", fill);
-    self.attr_opacity("fill-opacity", fill.opacity());
+    self.attr_color("fill", "fill-opacity", fill);
     self.finish_empty_tag();
     Ok(())
   }
@@ -438,8 +416,7 @@ impl SvgDocument {
   pub(crate) fn fill_path(&mut self, data: &str, fill: Rgba, rule: FillRule) -> io::Result<()> {
     self.start_tag("path");
     self.attr_raw("d", data);
-    self.attr_hex("fill", fill);
-    self.attr_opacity("fill-opacity", fill.opacity());
+    self.attr_color("fill", "fill-opacity", fill);
     if rule == FillRule::EvenOdd {
       self.attr_raw("fill-rule", "evenodd");
     }
@@ -457,8 +434,7 @@ impl SvgDocument {
   ) -> io::Result<()> {
     self.start_tag("path");
     self.attr_path_data("d", commands, transform);
-    self.attr_hex("fill", fill);
-    self.attr_opacity("fill-opacity", fill.opacity());
+    self.attr_color("fill", "fill-opacity", fill);
     if rule == FillRule::EvenOdd {
       self.attr_raw("fill-rule", "evenodd");
     }
@@ -539,8 +515,7 @@ impl SvgDocument {
     for stop in stops {
       self.start_tag("stop");
       self.attr_num("offset", stop.offset);
-      self.attr_hex("stop-color", stop.color);
-      self.attr_opacity("stop-opacity", stop.color.opacity());
+      self.attr_color("stop-color", "stop-opacity", stop.color);
       self.finish_empty_tag();
     }
   }
@@ -607,7 +582,7 @@ impl SvgDocument {
   }
 
   /// Defines an elliptical `<clipPath>` and returns its `url(#id)`.
-  pub(crate) fn clip_ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32) -> io::Result<String> {
+  fn clip_ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32) -> io::Result<String> {
     let (id, reference) = self.alloc_id("cp");
     self.start_tag("clipPath");
     self.attr_raw("id", &id);
@@ -1262,8 +1237,7 @@ impl SvgDocument {
     self.start_tag("path");
     self.attr_path_data("d", commands, transform);
     self.attr_raw("fill", "none");
-    self.attr_hex("stroke", color);
-    self.attr_opacity("stroke-opacity", color.opacity());
+    self.attr_color("stroke", "stroke-opacity", color);
     self.attr_num("stroke-width", stroke.width);
     if let Some(dash) = stroke.dash {
       self.attr_num_list("stroke-dasharray", &dash);

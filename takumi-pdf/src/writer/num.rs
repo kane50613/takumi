@@ -31,7 +31,7 @@ impl NormalizedF32 {
 /// An immutable, finite `f32`.
 #[derive(Copy, Clone, Default, PartialEq, Debug)]
 #[repr(transparent)]
-pub struct FiniteF32(f32);
+pub(crate) struct FiniteF32(f32);
 
 impl FiniteF32 {
   /// The number, none where it is not finite.

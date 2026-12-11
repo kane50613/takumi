@@ -220,7 +220,7 @@ impl Validators {
 
   /// Whether any extension schemata should be descibed using the "pdfaSchema"
   /// namespace.
-  pub(crate) fn requires_xmp_metadata_extension_schema(self) -> bool {
+  fn requires_xmp_metadata_extension_schema(self) -> bool {
     self
       .a
       .is_some_and(Archival::requires_xmp_metadata_extension_schema)

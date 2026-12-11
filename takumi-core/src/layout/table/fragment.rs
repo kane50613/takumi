@@ -34,7 +34,7 @@ pub struct ColumnGeometry {
 
 /// One section's rows in the collapsed-border grid: its index among the table's sections, the
 /// table row it starts at, and each row's block-start edge then the last row's block-end edge.
-pub(crate) type SectionRowOffsets = (usize, usize, Vec<LayoutUnit>);
+type SectionRowOffsets = (usize, usize, Vec<LayoutUnit>);
 
 /// The cells and rows a table's layout hid: collapsed, in collapsed columns, or empty with
 /// `empty-cells: hide`.

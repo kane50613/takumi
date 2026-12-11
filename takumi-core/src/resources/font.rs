@@ -1020,7 +1020,7 @@ impl PrimaryFontMetrics {
   /// Blink's `FontMetrics::XHeight`: the font's x-height, or 56% of the ascent, as Blink's
   /// `SimpleFontData::PlatformInit` guesses for a font without one.
   #[cfg(feature = "svg")]
-  pub(crate) fn float_x_height(self) -> f32 {
+  fn float_x_height(self) -> f32 {
     self
       .x_height
       .filter(|x_height| *x_height > 0.0)

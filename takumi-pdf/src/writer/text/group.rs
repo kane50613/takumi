@@ -460,7 +460,7 @@ pub(crate) struct GlyphProps {
 }
 
 #[inline]
-pub(crate) fn get_glyph_props<U>(
+fn get_glyph_props<U>(
   g: &U,
   context_color: rgb::Color,
   font_container: &mut FontContainer,

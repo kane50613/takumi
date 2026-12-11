@@ -114,12 +114,7 @@ impl<'r, 'a, 'c> LineBreakCandidateContext<'r, 'a, 'c> {
   }
 
   /// Blink's `Append` of a candidate at `position` whether it breaks or not.
-  pub(crate) fn append_at(
-    &mut self,
-    new_state: CandidateState,
-    offset: InlineItemTextIndex,
-    position: f32,
-  ) {
+  fn append_at(&mut self, new_state: CandidateState, offset: InlineItemTextIndex, position: f32) {
     self.append(new_state, offset, offset, position, position, 0.0, false);
   }
 

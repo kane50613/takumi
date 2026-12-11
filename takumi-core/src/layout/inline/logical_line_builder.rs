@@ -441,7 +441,7 @@ fn is_relative_positioned(item: &InlineItem<'_>) -> bool {
 impl LogicalLineItems<'_, '_> {
   /// Blink's `LogicalLineBuilder::BidiReorder`: the items in visual order, by runs rather than
   /// characters. UAX#9 L1 applies only to whole items of trailing spaces.
-  pub(crate) fn bidi_reorder(&mut self, base_direction: TextDirection) {
+  fn bidi_reorder(&mut self, base_direction: TextDirection) {
     if self.is_empty() {
       return;
     }

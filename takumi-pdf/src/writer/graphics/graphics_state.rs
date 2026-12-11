@@ -220,7 +220,7 @@ impl GraphicsStates {
     &self.current
   }
 
-  pub(crate) fn cur_mut(&mut self) -> &mut GraphicsState {
+  fn cur_mut(&mut self) -> &mut GraphicsState {
     &mut self.current
   }
 

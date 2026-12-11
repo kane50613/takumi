@@ -304,9 +304,9 @@ pub(crate) enum StructAttr {
 
 impl StructAttr {
   pub(crate) const ID: usize = 0;
-  pub(crate) const ALT_TEXT: usize = 2;
-  pub(crate) const TITLE: usize = 5;
-  pub(crate) const HEADING_LEVEL: usize = 6;
+  const ALT_TEXT: usize = 2;
+  const TITLE: usize = 5;
+  const HEADING_LEVEL: usize = 6;
 }
 
 impl Ordinal for StructAttr {
@@ -327,7 +327,7 @@ pub(crate) enum ListAttr {
 }
 
 impl ListAttr {
-  pub(crate) const NUMBERING: usize = 7;
+  const NUMBERING: usize = 7;
 }
 
 impl Ordinal for ListAttr {
@@ -349,9 +349,9 @@ pub(crate) enum TableAttr {
 }
 
 impl TableAttr {
-  pub(crate) const HEADER_SCOPE: usize = 9;
-  pub(crate) const ROW_SPAN: usize = 11;
-  pub(crate) const COL_SPAN: usize = 12;
+  const HEADER_SCOPE: usize = 9;
+  const ROW_SPAN: usize = 11;
+  const COL_SPAN: usize = 12;
 }
 
 impl Ordinal for TableAttr {

@@ -132,7 +132,7 @@ impl<'a> StreamBuilder<'a> {
 
 /// A PDF stream filter.
 #[derive(Debug, Copy, Clone)]
-pub(crate) enum StreamFilter {
+enum StreamFilter {
   Flate,
   AsciiHex,
   #[cfg(feature = "images")]
@@ -149,7 +149,7 @@ impl StreamFilter {
     }
   }
 
-  pub(crate) fn is_binary(&self) -> bool {
+  fn is_binary(&self) -> bool {
     match self {
       StreamFilter::Flate => true,
       StreamFilter::AsciiHex => false,

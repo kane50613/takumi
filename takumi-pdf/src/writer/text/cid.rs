@@ -396,7 +396,7 @@ impl CIDFont {
 }
 
 /// Create a tag for a font subset.
-pub(crate) fn subset_tag<T: Hash>(data: &T) -> String {
+fn subset_tag<T: Hash>(data: &T) -> String {
   const BASE: u128 = 26;
   let mut hash = stable_hash128(data);
   let mut letter = [b'A'; SUBSET_TAG_LEN];

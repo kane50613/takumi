@@ -101,7 +101,7 @@ impl ImageBuffer {
 
   /// A hash of the pixels and the width, which keys what
   /// [`Cache::encoded_image`](crate::resources::cache::Cache::encoded_image) keeps of the image.
-  pub fn content_hash(&self) -> u64 {
+  pub(crate) fn content_hash(&self) -> u64 {
     *self.content_hash.get_or_init(|| {
       let mut hasher = Xxh3Default::new();
 
@@ -256,7 +256,7 @@ pub fn premultiply_pixel([red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
 /// Converts premultiplied RGBA bytes to straight alpha in place, truncating
 /// where [`demultiply_pixel`] rounds.
 #[cfg(feature = "png")]
-pub(crate) fn demultiply_truncating_in_place(data: &mut [u8]) {
+fn demultiply_truncating_in_place(data: &mut [u8]) {
   for pixel in data.as_chunks_mut::<4>().0 {
     let alpha = pixel[3];
     if alpha != 0 && alpha != 255 {

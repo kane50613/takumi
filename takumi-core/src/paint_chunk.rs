@@ -135,9 +135,9 @@ fn push_context_chunks<'s>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutlineRange {
   /// Where the block-in-inline the outlines follow paints its outline.
-  pub after: Option<OutlineOrder>,
+  pub(crate) after: Option<OutlineOrder>,
   /// Where the block-in-inline the outlines precede paints its outline.
-  pub before: Option<OutlineOrder>,
+  pub(crate) before: Option<OutlineOrder>,
 }
 
 impl OutlineRange {

@@ -529,10 +529,7 @@ impl GridItemData {
     }
   }
 
-  pub(crate) fn track_span_properties(
-    &self,
-    direction: GridTrackSizingDirection,
-  ) -> TrackSpanProperties {
+  fn track_span_properties(&self, direction: GridTrackSizingDirection) -> TrackSpanProperties {
     match direction {
       GridTrackSizingDirection::ForColumns => self.column_span_properties,
       GridTrackSizingDirection::ForRows => self.row_span_properties,

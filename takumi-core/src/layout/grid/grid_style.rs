@@ -68,7 +68,7 @@ impl TrackBreadth {
     *self == Self::Length(LayoutLength::MinContent)
   }
 
-  pub(crate) fn is_max_content(&self) -> bool {
+  fn is_max_content(&self) -> bool {
     *self == Self::Length(LayoutLength::MaxContent)
   }
 
@@ -197,7 +197,7 @@ impl GridTrackSize {
     self.min_track_breadth.is_max_content()
   }
 
-  pub(crate) fn has_min_content_min_track_breadth(&self) -> bool {
+  fn has_min_content_min_track_breadth(&self) -> bool {
     self.min_track_breadth.is_min_content()
   }
 
@@ -205,7 +205,7 @@ impl GridTrackSize {
     self.has_max_content_min_track_breadth() || self.has_min_content_min_track_breadth()
   }
 
-  pub(crate) fn has_max_content_max_track_breadth(&self) -> bool {
+  fn has_max_content_max_track_breadth(&self) -> bool {
     self.max_track_breadth.is_max_content()
   }
 
@@ -266,7 +266,7 @@ pub(crate) enum RepeatType {
 
 /// Blink's `GridTrackRepeater`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct GridTrackRepeater {
+struct GridTrackRepeater {
   pub(crate) repeat_index: usize,
   pub(crate) repeat_size: usize,
   pub(crate) repeat_count: usize,
@@ -301,7 +301,7 @@ pub(crate) struct GridTrackList {
 
 impl GridTrackList {
   /// A list of one repeated `track_size`, as `grid-auto-rows` and `grid-auto-columns` default to.
-  pub(crate) fn of_track(track_size: GridTrackSize) -> Self {
+  fn of_track(track_size: GridTrackSize) -> Self {
     let mut list = Self::default();
 
     list.add_repeater(&[track_size], RepeatType::NoRepeat, 1);
@@ -358,7 +358,7 @@ impl GridTrackList {
 
   /// Blink's `AddRepeater` for a track list's track sizes: false when the repeater would hold no
   /// tracks or too many.
-  pub(crate) fn add_repeater(
+  fn add_repeater(
     &mut self,
     track_sizes: &[GridTrackSize],
     repeat_type: RepeatType,

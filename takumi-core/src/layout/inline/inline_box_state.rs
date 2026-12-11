@@ -151,7 +151,7 @@ impl<'a, 'c> InlineBoxState<'a, 'c> {
   }
 
   /// Blink's `ResetTextMetrics`.
-  pub(crate) fn reset_text_metrics(&mut self) {
+  fn reset_text_metrics(&mut self) {
     self.metrics = FontHeight::empty();
     self.text_metrics = FontHeight::empty();
     self.text_top = LayoutUnit::ZERO;
@@ -389,7 +389,7 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
   }
 
   /// Blink's `HasBoxFragments`.
-  pub(crate) fn has_box_fragments(&self) -> bool {
+  fn has_box_fragments(&self) -> bool {
     !self.box_data_list.is_empty()
   }
 

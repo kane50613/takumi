@@ -285,7 +285,7 @@ impl<'c> InlineNode<'c> {
   }
 
   /// Blink's `SegmentText`, without font orientation.
-  pub(crate) fn segment_text(self, data: &mut InlineNodeData<'c>) {
+  fn segment_text(self, data: &mut InlineNodeData<'c>) {
     self.segment_bidi_runs(data);
     self.segment_script_runs(data);
     let context = &self.block.context;

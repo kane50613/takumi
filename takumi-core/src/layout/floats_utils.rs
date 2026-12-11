@@ -187,7 +187,7 @@ impl<'c> UnpositionedFloat<'c> {
   }
 
   /// Blink's `IsLineRight`.
-  pub(crate) fn is_line_right(&self) -> bool {
+  fn is_line_right(&self) -> bool {
     self.float_type() == Float::Right
   }
 

@@ -110,7 +110,7 @@ impl InputType {
   }
 
   /// Whether the `placeholder` attribute applies, which is a text field's.
-  pub(crate) fn supports_placeholder(self) -> bool {
+  fn supports_placeholder(self) -> bool {
     self.is_text_field()
   }
 
@@ -252,7 +252,7 @@ pub(crate) fn is_placeholder_shown(node: &Node) -> bool {
 }
 
 /// Whether `node` or a descendant holds any text.
-pub(crate) fn has_text(node: &Node) -> bool {
+fn has_text(node: &Node) -> bool {
   let mut stack = vec![node];
 
   while let Some(node) = stack.pop() {

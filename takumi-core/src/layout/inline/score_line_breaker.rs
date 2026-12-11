@@ -27,7 +27,7 @@ use crate::{
 /// Blink's `kMaxLinesForBalance`.
 pub(crate) const MAX_LINES_FOR_BALANCE: usize = 6;
 /// Blink's `kMaxLinesForOptimal`.
-pub(crate) const MAX_LINES_FOR_OPTIMAL: usize = 4;
+const MAX_LINES_FOR_OPTIMAL: usize = 4;
 
 const SCORE_INFINITY: f32 = f32::MAX;
 const SCORE_OVERFULL: f32 = 1e12;
@@ -53,7 +53,7 @@ impl ScoreLineBreakContext {
   }
 
   /// Blink's `SuspendUntilEndParagraph`.
-  pub(crate) fn suspend_until_end_paragraph(&mut self) {
+  fn suspend_until_end_paragraph(&mut self) {
     self.is_suspended = true;
   }
 

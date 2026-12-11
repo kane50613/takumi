@@ -85,7 +85,7 @@ impl ContentBuilder {
     }
   }
 
-  pub(crate) fn content_save_state(&mut self) {
+  fn content_save_state(&mut self) {
     self.content.save_state();
 
     if self.content.state_nesting_depth() > 28 {
@@ -171,7 +171,7 @@ impl ContentBuilder {
     }
   }
 
-  pub(crate) fn expand_bbox(&mut self, new_bbox: Rect<f32>) {
+  fn expand_bbox(&mut self, new_bbox: Rect<f32>) {
     let new_bbox = self.graphics_states.transform_bbox(new_bbox);
     if let Some(bbox) = &mut self.bbox {
       expand(bbox, &new_bbox);

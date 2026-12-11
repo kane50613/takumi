@@ -254,7 +254,7 @@ fn roman(value: usize) -> String {
 }
 
 /// The counter a node's class hooks request, as Chromium's print templates read them.
-pub(crate) fn counter_text(node: &Node, page: usize, pages: usize) -> Option<String> {
+fn counter_text(node: &Node, page: usize, pages: usize) -> Option<String> {
   let classes = node.class_name()?;
   let value = if has_class(classes, PAGE_HOOK) {
     page
