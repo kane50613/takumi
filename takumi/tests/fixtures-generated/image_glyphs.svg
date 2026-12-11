@@ -84,11 +84,7 @@
         </g>
       </g>
     </g>
-    <filter id="si4">
-      <feFlood flood-color="#ef4444" flood-opacity="1"/>
-      <feComposite in2="SourceAlpha" operator="in"/>
-    </filter>
-    <g transform="matrix(1 0 0 1 388.103 274.4)" filter="url(#si4)">
+    <g transform="matrix(1 0 0 1 388.103 274.4)" filter="url(#si2)">
       <use href="#i0" transform="matrix(.5 0 0 .5 0 0)"/>
     </g>
   </g>
@@ -101,10 +97,10 @@
     <use href="#g12" x="233.66" y="326"/>
   </g>
   <g transform="matrix(1 0 0 1 308.494 268.4)">
-    <clipPath id="cp5">
+    <clipPath id="cp4">
       <path d="M0 0H64V64H0Z"/>
     </clipPath>
-    <g clip-path="url(#cp5)">
+    <g clip-path="url(#cp4)">
       <g style="isolation:isolate">
         <g transform="matrix(1.778 0 0 1.778 0 0)">
           <path d="M36 18c0 9.94-8.06 18-18 18s-18-8.06-18-18 8.06-18 18-18 18 8.06 18 18Z" fill="#ffcc4d"/>
@@ -118,25 +114,25 @@
   <g transform="matrix(1 0 0 1 382.103 268.4)">
     <use href="#i0" transform="matrix(.5 0 0 .5 0 0)"/>
   </g>
-  <filter id="bl6" filterUnits="userSpaceOnUse" x="-12" y="-12" width="1224" height="654">
+  <filter id="bl5" filterUnits="userSpaceOnUse" x="-12" y="-12" width="1224" height="654">
     <feGaussianBlur stdDeviation="4"/>
   </filter>
-  <g filter="url(#bl6)">
+  <g filter="url(#bl5)">
     <g fill="#000">
       <use href="#g16" x="48" y="433"/>
       <use href="#g10" x="90.88" y="433"/>
       <use href="#g17" x="107.33" y="433"/>
       <use href="#g5" x="144.13" y="433"/>
     </g>
-    <filter id="si7">
+    <filter id="si6">
       <feFlood flood-color="#000" flood-opacity="1"/>
       <feComposite in2="SourceAlpha" operator="in"/>
     </filter>
-    <g transform="matrix(1 0 0 1 190.791 375.4)" filter="url(#si7)">
-      <clipPath id="cp8">
+    <g transform="matrix(1 0 0 1 190.791 375.4)" filter="url(#si6)">
+      <clipPath id="cp7">
         <path d="M0 0H64V64H0Z"/>
       </clipPath>
-      <g clip-path="url(#cp8)">
+      <g clip-path="url(#cp7)">
         <g style="isolation:isolate">
           <g transform="matrix(1.778 0 0 1.778 0 0)">
             <path d="M36 18c0 9.94-8.06 18-18 18s-18-8.06-18-18 8.06-18 18-18 18 8.06 18 18Z" fill="#ffcc4d"/>
@@ -147,11 +143,7 @@
         </g>
       </g>
     </g>
-    <filter id="si9">
-      <feFlood flood-color="#000" flood-opacity="1"/>
-      <feComposite in2="SourceAlpha" operator="in"/>
-    </filter>
-    <g transform="matrix(1 0 0 1 264.4 375.4)" filter="url(#si9)">
+    <g transform="matrix(1 0 0 1 264.4 375.4)" filter="url(#si6)">
       <use href="#i0" transform="matrix(.5 0 0 .5 0 0)"/>
     </g>
   </g>
@@ -162,10 +154,10 @@
     <use href="#g5" x="144.13" y="433"/>
   </g>
   <g transform="matrix(1 0 0 1 190.791 375.4)">
-    <clipPath id="cp10">
+    <clipPath id="cp8">
       <path d="M0 0H64V64H0Z"/>
     </clipPath>
-    <g clip-path="url(#cp10)">
+    <g clip-path="url(#cp8)">
       <g style="isolation:isolate">
         <g transform="matrix(1.778 0 0 1.778 0 0)">
           <path d="M36 18c0 9.94-8.06 18-18 18s-18-8.06-18-18 8.06-18 18-18 18 8.06 18 18Z" fill="#ffcc4d"/>
@@ -179,22 +171,18 @@
   <g transform="matrix(1 0 0 1 264.4 375.4)">
     <use href="#i0" transform="matrix(.5 0 0 .5 0 0)"/>
   </g>
-  <mask id="mk11" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="1200" height="630">
+  <mask id="mk9" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="1200" height="630">
     <g fill="#000">
       <use href="#g18" x="48" y="540"/>
       <use href="#g10" x="92.35" y="540"/>
       <use href="#g1" x="108.93" y="540"/>
       <use href="#g19" x="124.93" y="540"/>
     </g>
-    <filter id="si12">
-      <feFlood flood-color="#000" flood-opacity="1"/>
-      <feComposite in2="SourceAlpha" operator="in"/>
-    </filter>
-    <g transform="matrix(1 0 0 1 185.416 482.4)" filter="url(#si12)">
-      <clipPath id="cp13">
+    <g transform="matrix(1 0 0 1 185.416 482.4)" filter="url(#si6)">
+      <clipPath id="cp10">
         <path d="M0 0H64V64H0Z"/>
       </clipPath>
-      <g clip-path="url(#cp13)">
+      <g clip-path="url(#cp10)">
         <g style="isolation:isolate">
           <g transform="matrix(1.778 0 0 1.778 0 0)">
             <path d="M36 18c0 9.94-8.06 18-18 18s-18-8.06-18-18 8.06-18 18-18 18 8.06 18 18Z" fill="#ffcc4d"/>
@@ -205,11 +193,7 @@
         </g>
       </g>
     </g>
-    <filter id="si14">
-      <feFlood flood-color="#000" flood-opacity="1"/>
-      <feComposite in2="SourceAlpha" operator="in"/>
-    </filter>
-    <g transform="matrix(1 0 0 1 259.025 482.4)" filter="url(#si14)">
+    <g transform="matrix(1 0 0 1 259.025 482.4)" filter="url(#si6)">
       <use href="#i0" transform="matrix(.5 0 0 .5 0 0)"/>
     </g>
     <g fill="#000">
@@ -219,12 +203,12 @@
       <use href="#g2" x="433.05" y="540"/>
     </g>
   </mask>
-  <g mask="url(#mk11)">
-    <clipPath id="cp15">
+  <g mask="url(#mk9)">
+    <clipPath id="cp11">
       <path d="M48 476h1104v83h-1104v-83Z"/>
     </clipPath>
-    <g clip-path="url(#cp15)">
-      <linearGradient id="lg16" gradientUnits="userSpaceOnUse" x1="48" y1="517.5" x2="1152" y2="517.5">
+    <g clip-path="url(#cp11)">
+      <linearGradient id="lg12" gradientUnits="userSpaceOnUse" x1="48" y1="517.5" x2="1152" y2="517.5">
         <stop offset="0" stop-color="#10b981"/>
         <stop offset=".016" stop-color="#12b783"/>
         <stop offset=".032" stop-color="#15b685"/>
@@ -290,7 +274,7 @@
         <stop offset=".984" stop-color="#a657f5"/>
         <stop offset="1" stop-color="#a855f7"/>
       </linearGradient>
-      <rect x="48" y="476" width="1104" height="83" fill="url(#lg16)"/>
+      <rect x="48" y="476" width="1104" height="83" fill="url(#lg12)"/>
     </g>
   </g>
   <g fill="#000" fill-opacity="0">
@@ -300,10 +284,10 @@
     <use href="#g19" x="124.93" y="540"/>
   </g>
   <g transform="matrix(1 0 0 1 185.416 482.4)">
-    <clipPath id="cp17">
+    <clipPath id="cp13">
       <path d="M0 0H64V64H0Z"/>
     </clipPath>
-    <g clip-path="url(#cp17)">
+    <g clip-path="url(#cp13)">
       <g style="isolation:isolate">
         <g transform="matrix(1.778 0 0 1.778 0 0)">
           <path d="M36 18c0 9.94-8.06 18-18 18s-18-8.06-18-18 8.06-18 18-18 18 8.06 18 18Z" fill="#ffcc4d"/>
