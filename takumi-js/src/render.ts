@@ -1,6 +1,6 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
-import { defaultFallbacks, resolveDocument } from "@takumi-rs/bindings-js";
+import { defaultFallbacks, type EscapedHtml, resolveDocument } from "@takumi-rs/bindings-js";
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import {
   type CssInput,
@@ -9,7 +9,7 @@ import {
   type Node,
   type ReactElementLike,
 } from "@takumi-rs/helpers";
-import type { EscapedHtml, FromJsxOptions } from "@takumi-rs/helpers/jsx";
+import type { FromJsxOptions } from "@takumi-rs/helpers/jsx";
 import { defaultRenderer, type Renderer } from "./backend/renderer";
 import type { ReactNode } from "react";
 

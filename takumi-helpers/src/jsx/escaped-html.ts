@@ -1,23 +1,9 @@
-/**
- * A Hono JSX element, or the markup Hono's `html` template and components such as `Suspense`
- * return, typed by shape so a caller needs no `hono` types.
- * <https://github.com/honojs/hono/blob/main/src/utils/html.ts>
- */
-export interface EscapedHtml {
-  isEscaped: true;
-  callbacks?: EscapedHtmlCallback[];
-  toString(): string | Promise<string>;
-}
+import type { HtmlEscaped, HtmlEscapedCallbackPhase } from "hono/utils/html";
 
-/** Hono's `HtmlEscapedCallback`, called at the stringify phase. */
-type EscapedHtmlCallback = (options: {
-  phase: typeof STRINGIFY;
-  buffer?: [string];
-  context: object;
-}) => Promise<string> | undefined;
+/** A Hono JSX element, or the markup Hono's `html` template and components such as `Suspense` return. */
+type EscapedHtml = HtmlEscaped & { toString(): string | Promise<string> };
 
-/** Hono's `HtmlEscapedCallbackPhase.Stringify`. */
-const STRINGIFY = 1;
+const STRINGIFY: (typeof HtmlEscapedCallbackPhase)["Stringify"] = 1;
 
 export function isEscapedHtml(value: unknown): value is EscapedHtml {
   return (
