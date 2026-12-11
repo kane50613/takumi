@@ -575,6 +575,33 @@ mod tests {
     Ok(())
   }
 
+  /// A group's layer holds the last column and row a snapped box paints once scaled, which its
+  /// bounds enclose in the box's own space before the scale.
+  #[test]
+  fn a_scaled_group_keeps_its_snapped_edge() -> TestResult {
+    let image = render_json(
+      r##"{
+        "type": "container",
+        "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%"},
+        "children": [{
+          "type": "container",
+          "style": {
+            "position": "absolute", "left": "0", "top": "0", "width": "10.625px",
+            "height": "10.625px", "backgroundColor": "red", "opacity": 0.5,
+            "transform": "scale(3)", "transformOrigin": "0 0"
+          },
+          "children": []
+        }]
+      }"##,
+    )?;
+
+    assert_ne!(image.get_pixel(32, 16)[3], 0);
+    assert_ne!(image.get_pixel(16, 32)[3], 0);
+    assert_eq!(image.get_pixel(33, 16)[3], 0);
+
+    Ok(())
+  }
+
   fn transformed_box(transform: &str, fill: &str) -> String {
     format!(
       r##"{{
