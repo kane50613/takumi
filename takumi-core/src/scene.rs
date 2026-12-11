@@ -1922,19 +1922,6 @@ fn shadow_reach(shadow: &SizedShadow) -> f32 {
     + BlurType::Shadow.extent(shadow.blur_radius)
 }
 
-/// How far the node's filters spread its layer, in local px.
-pub(crate) fn filter_reach(context: &RenderContext) -> f32 {
-  let sizing = &context.sizing;
-
-  context
-    .style
-    .misc1_data
-    .filter
-    .iter()
-    .map(|filter| filter.reach(sizing, Point { x: 1.0, y: 1.0 }))
-    .sum()
-}
-
 /// `bounds` grown by what the node's filters write and read past them under `transform`, each
 /// axis outset in the layer the filters run in and mapped back through the transform left over.
 fn filter_bounds(

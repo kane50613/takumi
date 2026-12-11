@@ -3,13 +3,13 @@
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
-  geometry::Size,
+  geometry::{Point, Size},
   layout::{
     layout_style::{LayoutLength, LayoutStyle},
     out_of_flow::{ContainingBlockClaims, depends_on_containing_block_block_size},
     tree::RenderNode,
   },
-  scene::{box_ink_reach, filter_reach, has_inline_paint_content, text_ink_reach},
+  scene::{box_ink_reach, has_inline_paint_content, text_ink_reach},
   style::{Display, Position},
 };
 
@@ -245,6 +245,19 @@ impl Probes {
     }
     Some(ink)
   }
+}
+
+/// How far the node's filters spread its layer, in local px.
+fn filter_reach(context: &RenderContext) -> f32 {
+  let sizing = &context.sizing;
+
+  context
+    .style
+    .misc1_data
+    .filter
+    .iter()
+    .map(|filter| filter.reach(sizing, Point { x: 1.0, y: 1.0 }))
+    .sum()
 }
 
 fn same(first: f32, second: f32) -> Option<f32> {
