@@ -123,8 +123,6 @@
       "devDependencies": {
         "@types/bun": "catalog:",
         "@types/react": "catalog:",
-      },
-      "peerDependencies": {
         "typescript": "catalog:",
       },
     },

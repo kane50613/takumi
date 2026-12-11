@@ -1,6 +1,4 @@
-import type { Keyframes } from "takumi-js";
-import type { ThemedToken } from "shiki";
-import { createHighlighter } from "shiki";
+import { createHighlighter, type ThemedToken } from "shiki";
 
 const demoCode = `
 @keyframes pulse {
@@ -27,38 +25,40 @@ export const getHighlighterTokens = async () => {
   });
 };
 
-export const keyframes: Keyframes = {
-  windowReveal: {
-    from: {
-      transform: "translateY(20px) scale(0.95)",
-      opacity: 0,
-    },
-    to: {
-      transform: "translateY(0) scale(1)",
-      opacity: 1,
-    },
-  },
-  windowExit: {
-    from: {
-      transform: "translateY(0) scale(1)",
-      opacity: 1,
-    },
-    to: {
-      transform: "translateY(-20px) scale(0.95)",
-      opacity: 0,
-    },
-  },
-  textReveal: {
-    from: {
-      transform: "translateY(10px)",
-      opacity: 0,
-    },
-    to: {
-      transform: "translateY(0)",
-      opacity: 1,
-    },
-  },
-};
+export const css = `
+@keyframes windowReveal {
+  from {
+    transform: translateY(20px) scale(0.95);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes windowExit {
+  from {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-20px) scale(0.95);
+    opacity: 0;
+  }
+}
+
+@keyframes textReveal {
+  from {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+`;
 
 export const Scene = ({
   tokens,
@@ -93,9 +93,9 @@ export const Scene = ({
           <div tw="h-3.5 w-3.5 rounded-full bg-[#27c93f]" />
         </div>
         <div tw="flex flex-col gap-1.5 whitespace-pre-wrap pl-2">
-          {tokens.tokens.map((line: ThemedToken[], i: number) => (
+          {tokens.tokens.map((line, i) => (
             <div key={i} tw="flex">
-              {line.map((token: ThemedToken, j: number) => {
+              {line.map((token, j) => {
                 const delay = 0.3 + tokenAnimationIndex * 0.025;
                 tokenAnimationIndex += 1;
 
