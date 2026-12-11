@@ -891,6 +891,42 @@ mod tests {
     assert_eq!(pixel[3], 128);
   }
 
+  /// A filter's alpha blur, as `drop-shadow()` casts, past Skia's `kMaxSigma` blurs as far as the
+  /// cap, as its bounds do.
+  #[test]
+  fn a_filter_alpha_blur_caps_its_sigma() -> Result<()> {
+    let blurred = |radius: f32| -> Result<Vec<u8>> {
+      let mut alpha = vec![0u8; 1200 * 1200];
+
+      for row in alpha
+        .as_chunks_mut::<1200>()
+        .0
+        .iter_mut()
+        .skip(300)
+        .take(600)
+      {
+        row[300..900].fill(255);
+      }
+      apply_blur_alpha_bytes(
+        &mut alpha,
+        1200,
+        1200,
+        Point {
+          x: radius,
+          y: radius,
+        },
+        BlurType::Filter,
+      )?;
+
+      Ok(alpha)
+    };
+
+    assert_eq!(blurred(1000.0)?, blurred(532.0)?);
+    assert_ne!(blurred(500.0)?, blurred(532.0)?);
+
+    Ok(())
+  }
+
   #[test]
   fn drop_shadow_on_transparent_content_does_not_panic() -> Result<()> {
     let image = Bitmap::new(16, 16);

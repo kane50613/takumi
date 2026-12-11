@@ -78,25 +78,21 @@ pub enum BlurType {
 }
 
 impl BlurType {
-  /// Maps a CSS blur radius to its Gaussian σ.
+  /// Maps a CSS blur radius, in the pixels it blurs, to the Gaussian σ the blur applies, a
+  /// filter's capped as Skia's `SkBlurImageFilter::mapSigma` caps it.
   #[inline]
   pub fn to_sigma(self, css_radius: f32) -> f32 {
     match self {
-      BlurType::Filter => css_radius,
+      BlurType::Filter => blur::image_filter_sigma(css_radius),
       BlurType::Shadow => css_radius * 0.5,
     }
   }
 
-  /// How far a blur of `radius`, in the pixels it blurs, carries ink. A filter's blur reaches only
-  /// as far as its capped sigma, as Skia's `SkBlurImageFilter::kernelBounds` maps it.
+  /// How far a blur of `radius`, in the pixels it blurs, carries ink, as Skia's
+  /// `SkBlurImageFilter::kernelBounds` maps a filter's.
   #[inline]
   pub fn extent(self, radius: f32) -> f32 {
-    let sigma = self.to_sigma(radius);
-
-    blur::reach(match self {
-      BlurType::Filter => blur::image_filter_sigma(sigma),
-      BlurType::Shadow => sigma,
-    })
+    blur::reach(self.to_sigma(radius))
   }
 }
 
