@@ -1,5 +1,5 @@
 //! Registers arbitrary bytes as a font and draws the same text twice, the second time from the
-//! glyph mask cache, which must give the same pixels, so no two masks share a cache key.
+//! glyph masks the first cached, which must give the same pixels.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
