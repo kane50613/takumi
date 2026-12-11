@@ -2729,28 +2729,12 @@ fn draw_alpha(
   };
   let mut rgb = Vec::with_capacity(alpha.len() * 3);
   let mut out_alpha = Vec::with_capacity(alpha.len());
-  let mut all_opaque = true;
-  let c_alpha = u16::from(color[3]);
-
-  for &a in alpha {
+  for &value in alpha {
     rgb.extend_from_slice(&color[..3]);
-    let scaled = if c_alpha == 255 {
-      a
-    } else {
-      ((u16::from(a) * c_alpha + 127) / 255) as u8
-    };
-    if scaled != 255 {
-      all_opaque = false;
-    }
-    out_alpha.push(scaled);
+    out_alpha.push(((u16::from(value) * u16::from(color[3]) + 127) / 255) as u8);
   }
 
-  let image = PdfImage::from_rgb8_and_alpha(
-    &rgb,
-    (!all_opaque).then_some(out_alpha.as_slice()),
-    width,
-    height,
-  );
+  let image = PdfImage::from_rgb8_and_alpha(&rgb, &out_alpha, width, height);
 
   surface.push_transform(&transform);
   surface.draw_image(image, size);

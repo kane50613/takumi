@@ -231,46 +231,18 @@ impl Image {
     })))
   }
 
-  /// Create a new RGB image from pre-split straight 8-bit RGB bytes and an optional alpha channel
-  /// (omitted when all pixels are opaque).
-  pub(crate) fn from_rgb8_and_alpha(
-    rgb: &[u8],
-    alpha: Option<&[u8]>,
-    width: u32,
-    height: u32,
-  ) -> Self {
-    let (color_channel, alpha_channel, hash) =
-      Self::deflate_rgb8_and_alpha(rgb, alpha, width, height);
-
-    Self::from_deflated_rgb8_and_alpha(color_channel, alpha_channel, hash, width, height)
-  }
-
-  /// Deflates straight 8-bit RGB bytes and an optional alpha channel, returning the compressed
-  /// streams and their content hash so callers can cache and reuse them across renders.
-  pub(crate) fn deflate_rgb8_and_alpha(
-    rgb: &[u8],
-    alpha: Option<&[u8]>,
-    width: u32,
-    height: u32,
-  ) -> (Arc<[u8]>, Option<Arc<[u8]>>, u128) {
+  /// Create a new RGB image from straight 8-bit RGB bytes and their alpha channel, as
+  /// [`Self::from_rgba8`] does from interleaved pixels: the alpha stream is left out when every
+  /// pixel is opaque, and the image still counts as having alpha.
+  pub(crate) fn from_rgb8_and_alpha(rgb: &[u8], alpha: &[u8], width: u32, height: u32) -> Self {
     let color_channel: Arc<[u8]> = deflate_encode(rgb).into();
-    let alpha_channel: Option<Arc<[u8]>> = alpha.map(|a| deflate_encode(a).into());
+    let alpha_channel: Option<Arc<[u8]>> = alpha
+      .iter()
+      .any(|&value| value != 255)
+      .then(|| deflate_encode(alpha).into());
     let hash = stable_hash128(&(width, height, &color_channel, &alpha_channel));
-
-    (color_channel, alpha_channel, hash)
-  }
-
-  /// Create a new RGB image from pre-deflated 8-bit RGB + optional alpha streams and their hash.
-  pub(crate) fn from_deflated_rgb8_and_alpha(
-    color_channel: Arc<[u8]>,
-    alpha_channel: Option<Arc<[u8]>>,
-    hash: u128,
-    width: u32,
-    height: u32,
-  ) -> Self {
-    let has_alpha = alpha_channel.is_some();
     let metadata = ImageMetadata {
-      has_alpha,
+      has_alpha: true,
       size: (width, height),
       bits_per_component: BitsPerComponent::Eight,
       color_space: ImageColorspace::Rgb,
