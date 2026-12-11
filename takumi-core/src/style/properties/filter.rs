@@ -78,16 +78,18 @@ pub enum BlurType {
 }
 
 impl BlurType {
-  /// Maps a CSS blur radius to its Gaussian σ.
+  /// Maps a CSS blur radius, in the pixels it blurs, to the Gaussian σ the blur applies, a
+  /// filter's capped as Skia's `SkBlurImageFilter::mapSigma` caps it.
   #[inline]
   pub fn to_sigma(self, css_radius: f32) -> f32 {
     match self {
-      BlurType::Filter => css_radius,
+      BlurType::Filter => blur::image_filter_sigma(css_radius),
       BlurType::Shadow => css_radius * 0.5,
     }
   }
 
-  /// How far a blur of `radius` carries ink, linear in `radius` so a transform's scale carries it.
+  /// How far a blur of `radius`, in the pixels it blurs, carries ink, as Skia's
+  /// `SkBlurImageFilter::kernelBounds` maps a filter's.
   #[inline]
   pub fn extent(self, radius: f32) -> f32 {
     blur::reach(self.to_sigma(radius))
@@ -158,12 +160,12 @@ impl Filter {
     scale: Point<f32>,
     direction: MapDirection,
   ) -> SceneBounds {
-    // The decimated blur's reach at each scaled deviation, where cc's `MapStdDeviation` takes
-    // three of them.
+    // The decimated blur's reach at each scaled deviation, capped as Skia's `SkBlurImageFilter`
+    // caps it, where cc's `MapStdDeviation` takes three of them.
     let spread = |sigma: f32| {
       (
-        blur::reach((sigma * scale.x).abs()),
-        blur::reach((sigma * scale.y).abs()),
+        BlurType::Filter.extent((sigma * scale.x).abs()),
+        BlurType::Filter.extent((sigma * scale.y).abs()),
       )
     };
     let outset = |(x, y): (f32, f32), (dx, dy): (f32, f32)| {

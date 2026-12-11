@@ -30,6 +30,7 @@ use takumi_core::{
   Cache,
   geometry::{Point, Size},
   resources::{glyph_cache::GlyphCache, image_buffer::demultiply_pixel},
+  scene::SceneBounds,
 };
 
 use crate::{
@@ -73,6 +74,44 @@ pub(crate) fn clamp_to_max_texture_size(placement: Placement) -> Placement {
     width: placement.width.min(MAX_TEXTURE_SIZE),
     height: placement.height.min(MAX_TEXTURE_SIZE),
     ..placement
+  }
+}
+
+/// `around` cut, side by side, to what reaches past `wanted`, which a filter's output must cover
+/// whole, only as far as keeps each side within [`MAX_TEXTURE_SIZE`]. A filter reads past its
+/// output for a blur's kernel or a mirrored crop, which Skia samples lazily or rescales and takumi
+/// writes out as pixels, so the reach gives way and the output stays whole.
+pub(crate) fn fit_to_max_texture_size(wanted: SceneBounds, around: SceneBounds) -> SceneBounds {
+  let room = |near: i32, far: i32| {
+    (MAX_TEXTURE_SIZE as i32)
+      .saturating_sub(far.saturating_sub(near))
+      .max(0)
+      / 2
+  };
+  let (x, y) = (
+    room(wanted.left, wanted.right),
+    room(wanted.top, wanted.bottom),
+  );
+
+  let fit = |x: i32, y: i32| SceneBounds {
+    left: around.left.max(wanted.left.saturating_sub(x)),
+    top: around.top.max(wanted.top.saturating_sub(y)),
+    right: around.right.min(wanted.right.saturating_add(x)),
+    bottom: around.bottom.min(wanted.bottom.saturating_add(y)),
+  };
+  let fitted = fit(x, y);
+  let size = |bounds: SceneBounds| {
+    Size::new(
+      bounds.right.abs_diff(bounds.left),
+      bounds.bottom.abs_diff(bounds.top),
+    )
+  };
+
+  // Room on each side can still pass the pixmap budget together, so the reach gives way whole.
+  if within_pixmap_pixel_budget(size(fitted)) {
+    fitted
+  } else {
+    fit(0, 0)
   }
 }
 
@@ -647,6 +686,31 @@ fn dimension_mismatch() -> Error {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// A wide output's reach gives way where the room on each side would pass the pixmap budget
+  /// together, and the output stays whole.
+  #[test]
+  fn a_fitted_reach_stays_within_the_pixmap_budget() {
+    let wanted = SceneBounds {
+      left: 0,
+      top: 0,
+      right: 9000,
+      bottom: 100,
+    };
+    let around = SceneBounds {
+      left: -20_000,
+      top: -20_000,
+      right: 29_000,
+      bottom: 20_100,
+    };
+    let fitted = fit_to_max_texture_size(wanted, around);
+
+    assert!(within_pixmap_pixel_budget(Size::new(
+      fitted.right.abs_diff(fitted.left),
+      fitted.bottom.abs_diff(fitted.top),
+    )));
+    assert!(fitted.left <= 0 && fitted.right >= 9000 && fitted.top <= 0 && fitted.bottom >= 100);
+  }
 
   /// `SkMulDiv255Round(103, 103)` is 42, where adding 128 and shifting by 8 rounds it to 41.
   #[test]

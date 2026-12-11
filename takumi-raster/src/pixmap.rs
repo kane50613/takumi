@@ -192,6 +192,7 @@ impl<'a> PixmapMut<'a> {
     self.data.as_chunks_mut().0
   }
 
+  #[cfg(feature = "svg")]
   pub(crate) fn as_ref(&self) -> PixmapRef<'_> {
     PixmapRef {
       data: self.data,
