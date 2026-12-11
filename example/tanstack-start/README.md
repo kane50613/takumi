@@ -19,5 +19,5 @@ Open these routes:
 ## Notes
 
 - The card route is [`src/routes/index.tsx`](./src/routes/index.tsx), and the invoice route is [`src/routes/invoice[.]pdf.tsx`](./src/routes/invoice[.]pdf.tsx).
-- Both routes load the full Geist from `takumi.kane.tw`, so names outside basic Latin still render, and rendering needs network access.
+- Both routes load the full Geist from `takumi.kane.tw`, so names outside basic Latin still render. Rendering needs network access for the font and for any emoji, which come from Twemoji on jsDelivr.
 - `bun run test` builds the app and checks that the server bundle includes the WebAssembly binary and leaves out the native `@takumi-rs/core` binding.
