@@ -50,8 +50,7 @@ impl RenderJob {
     let images = decode_images(
       &self.state.cache,
       &self.options.images.take().unwrap_or_default(),
-    )
-    .map_err(map_error)?;
+    );
     let draw = Draw {
       fonts: &self.fonts,
       cache: &self.state.cache,

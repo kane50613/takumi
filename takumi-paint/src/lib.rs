@@ -131,8 +131,7 @@ impl Painter {
     let (node, document_css) = read_source(node.into(), &self.sources)?;
 
     options.css = append_css(options.css.take(), document_css);
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default())
-      .map_err(map_error)?;
+    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
     let lang = options
       .lang
       .as_deref()

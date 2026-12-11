@@ -180,8 +180,7 @@ impl PdfRenderer {
   }
 
   fn layout(&self, options: &PdfRenderOptions) -> Result<Layout, js_sys::Error> {
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default())
-      .map_err(map_error)?;
+    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
     let (viewport, page) = resolve_geometry(options)?;
     let lang = parse_lang(options.lang.as_deref()).map_err(map_error)?;
 

@@ -66,13 +66,6 @@ fn raster_options<'fonts>(
 
 #[wasm_bindgen]
 impl Renderer {
-  fn images_map(
-    &self,
-    images: Option<&[ImageSource]>,
-  ) -> Result<HashMap<Arc<str>, LoadedImageSource>, js_sys::Error> {
-    decode_images(&self.cache, images.unwrap_or_default()).map_err(map_error)
-  }
-
   /// Creates a new Renderer instance.
   #[wasm_bindgen(constructor)]
   pub fn new(options: Option<RendererOptionsType>) -> Result<Renderer, js_sys::Error> {
@@ -210,7 +203,7 @@ impl Renderer {
       document_css,
     );
 
-    let images = self.images_map(options.images.as_deref())?;
+    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
     let fonts = self.fonts.for_render(&options.font_scope);
     self.render_internal(&fonts, node, options, images)
   }
@@ -256,7 +249,10 @@ impl Renderer {
       document_css,
     );
 
-    let images = self.images_map(options.images.take().as_deref())?;
+    let images = decode_images(
+      &self.cache,
+      options.images.take().as_deref().unwrap_or_default(),
+    );
     let stylesheet = stylesheet(
       &self.cache,
       options.css.take(),
@@ -293,7 +289,7 @@ impl Renderer {
       document_css,
     );
 
-    let images = self.images_map(options.images.as_deref())?;
+    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
 
     let fonts = self.fonts.for_render(&options.font_scope);
     let render_options = raster_options(&self.cache, &fonts, node, options, images)?;
@@ -325,7 +321,10 @@ impl Renderer {
 
     retain_svg(&mut options.images);
 
-    let images = self.images_map(options.images.take().as_deref())?;
+    let images = decode_images(
+      &self.cache,
+      options.images.take().as_deref().unwrap_or_default(),
+    );
     let fonts = self.fonts.for_needs(
       &mut options.font_families,
       listed.as_ref(),
@@ -363,7 +362,7 @@ impl Renderer {
       ));
     };
 
-    let images = self.images_map(options.images.as_deref())?;
+    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
     let fonts = self.fonts.for_render(&options.font_scope);
     let buffer = self.render_internal(&fonts, node, options, images)?;
 
@@ -440,7 +439,10 @@ impl Renderer {
     fonts: &'fonts Fonts,
     mut options: RenderAnimationOptions,
   ) -> Result<Vec<(takumi_raster::RenderOptions<'fonts>, u32)>, JsValue> {
-    let images = self.images_map(options.images.take().as_deref())?;
+    let images = decode_images(
+      &self.cache,
+      options.images.take().as_deref().unwrap_or_default(),
+    );
     let Scenes { nodes, css } = Scenes::read(
       take(&mut options.scenes)
         .into_iter()

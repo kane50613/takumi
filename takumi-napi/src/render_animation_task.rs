@@ -65,8 +65,7 @@ impl AnimationInput {
     let images = decode_images(
       &self.state.cache,
       &options.images.take().unwrap_or_default(),
-    )
-    .map_err(map_error)?;
+    );
     let Scenes { nodes, css } = Scenes::read(
       scenes,
       css_or_stylesheets(options.css.take(), options.stylesheets.take()),

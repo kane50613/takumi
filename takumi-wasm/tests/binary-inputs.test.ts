@@ -50,6 +50,18 @@ describe("malformed binary inputs", () => {
     await expectRecovery();
   });
 
+  test("bytes that are not an image render without it", async () => {
+    const bytes = new TextEncoder().encode("404 Not Found");
+
+    const result = await renderer.render(withImage("test://not-an-image"), {
+      width: 64,
+      height: 64,
+      images: [{ src: "test://not-an-image", data: bytes }],
+    });
+    expect(result).toBeInstanceOf(Uint8Array);
+    await expectRecovery();
+  });
+
   test("malformed inline SVG bytes render without crashing", async () => {
     const bytes = new TextEncoder().encode("<svg garbage");
 

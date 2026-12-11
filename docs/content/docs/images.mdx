@@ -242,6 +242,8 @@ const image = await render(element, {
 
 Each image left out prints a [warning](/docs/fonts#what-a-render-could-not-draw) through `console.warn` that names its URL and the error. An emoji image that fails to fetch prints none.
 
+An image that downloads but cannot be decoded, such as an error page served with status 200, is always left out with a warning, whatever `throwOnError` says. A browser draws such an image as a broken image and still renders the page.
+
 ### URLs from user input
 
 <Callout type="warn">
