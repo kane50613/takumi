@@ -11,7 +11,7 @@ use takumi_core::{
 };
 
 #[cfg(feature = "svg")]
-use crate::svg::apply_svg_filter;
+use crate::svg::{apply_svg_filter, apply_to_layer};
 use crate::{
   BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, RenderContext,
   Result, SizedShadow, apply_blur_alpha_bytes, apply_blur_rgba_bytes,
@@ -26,6 +26,8 @@ use crate::{
     SizingContext,
   },
 };
+#[cfg(feature = "svg")]
+use takumi_core::resources::image::{ImageError, parse_svg_filter};
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
 /// `under_alpha`, as source-over does.
@@ -642,14 +644,17 @@ impl FilterImage {
 /// Runs `filters` over `image`, a layer drawn at `scale`, as Skia's `FilterResult` evaluates an
 /// image filter graph: a filter that moves pixels writes a new image over what it reaches and
 /// the filters after it read toward `desired`, so a source outside `desired` still casts what
-/// lands inside it. None where nothing reaches `desired`.
+/// lands inside it. A reference filter resolves its units against `reference_box`, Blink's
+/// `FilterReferenceBox`, and paints its filter region. None where nothing reaches `desired`.
 /// <https://github.com/google/skia/blob/main/src/core/SkImageFilterTypes.cpp>
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn filter_image(
   mut image: FilterImage,
   filters: &[Filter],
   sizing: &SizingContext,
   scale: Point<f32>,
   current_color: AbsoluteColor,
+  reference_box: SceneBounds,
   desired: SceneBounds,
 ) -> Result<Option<FilterImage>> {
   // A scale past `f32` spreads nothing it could bound.
@@ -735,16 +740,41 @@ pub(crate) fn filter_image(
       }
       #[cfg(feature = "svg")]
       Filter::Reference(reference) => {
-        let (width, height) = (image.pixmap.width(), image.pixmap.height());
-
-        apply_svg_filter(
-          image.pixmap.data_mut(),
-          width,
-          height,
+        let Some(svg) = parse_svg_filter(
           &reference.markup,
           FilterReference::ID,
+          reference_box.right.abs_diff(reference_box.left),
+          reference_box.bottom.abs_diff(reference_box.top),
         )
-        .map_err(Error::ImageResolveError)?;
+        .map_err(Error::ImageResolveError)?
+        else {
+          // An invalid filter reference hides the element.
+          return Ok(None);
+        };
+        let (left, top) = (reference_box.left as f32, reference_box.top as f32);
+        let region = SceneBounds::enclosing(
+          svg.region.left + left,
+          svg.region.top + top,
+          svg.region.right + left,
+          svg.region.bottom + top,
+        );
+        let Some(next) = CanvasViewport::covering(wanted)
+          .and_then(|wanted| wanted.clamp_bounds(region, 0))
+          .and_then(|bounds| image.reframed(CanvasViewport::from(bounds).bounds()))
+        else {
+          return Ok(None);
+        };
+
+        image = next;
+
+        let (width, height) = (image.pixmap.width(), image.pixmap.height());
+        let at = (
+          reference_box.left - image.origin.x,
+          reference_box.top - image.origin.y,
+        );
+
+        apply_to_layer(&svg, image.pixmap.data_mut(), width, height, at)
+          .ok_or(Error::ImageResolveError(ImageError::InvalidPixmapSize))?;
       }
       _ => {}
     }

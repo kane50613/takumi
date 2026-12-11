@@ -75,9 +75,9 @@ struct EffectGroup {
   kind: EffectKind,
   /// Where the group's layer sits in the space it draws in.
   origin: Point<i32>,
-  /// What the group paints, filters included, which a filter group in its parent's space runs its
-  /// filters over.
-  filter_bounds: Option<SceneBounds>,
+  /// What the group's content paints in the space its filters run in, Blink's
+  /// `FilterReferenceBox`, which a reference filter resolves its units against.
+  reference_box: Option<SceneBounds>,
   /// The layer space the group draws in when its filters cannot run in its parent's.
   layer_space: Option<LayerSpace>,
 }
@@ -94,6 +94,8 @@ struct LayerSpace {
   to_parent: Affine,
   /// The part of the parent's viewport the layer's space reaches, which its filters write toward.
   visible: Option<SceneBounds>,
+  /// What the group's content paints, in the layer's space.
+  reference_box: Option<SceneBounds>,
 }
 
 /// Paints chunks and enters their clips and effects on one canvas.
@@ -292,8 +294,15 @@ impl ScenePainter<'_, '_> {
         scale,
         to_parent: residual,
         visible: to_layer.and_then(|to_layer| viewport.bounds().mapped(to_layer)),
+        reference_box: to_layer
+          .zip(content)
+          .and_then(|(to_layer, content)| content.mapped(to_layer)),
       }
     });
+    let reference_box = match &layer_space {
+      Some(space) => space.reference_box,
+      None => content,
+    };
 
     Ok(OpenEffect::Group(Box::new(EffectGroup {
       layer,
@@ -305,7 +314,7 @@ impl ScenePainter<'_, '_> {
         x: placement.left,
         y: placement.top,
       },
-      filter_bounds: bounds,
+      reference_box,
       layer_space,
     })))
   }
@@ -324,7 +333,7 @@ impl ScenePainter<'_, '_> {
       context,
       kind,
       origin,
-      filter_bounds,
+      reference_box,
       layer_space,
     } = *group;
     if let Some(content) = content_layer {
@@ -344,33 +353,23 @@ impl ScenePainter<'_, '_> {
           Some(canvas.viewport().bounds()),
         ),
       };
-      // In its parent's space the chain starts from what the group paints and what its filters
-      // read past it, the region a reference filter's units resolve against.
-      let image = match (&layer_space, filter_bounds) {
-        (None, Some(bounds)) => {
-          let padding = filter_padding(filters, &context.sizing, scale);
-
-          CanvasViewport::covering(image.bounds())
-            .and_then(|layer| layer.clamp_bounds(bounds, padding))
-            .and_then(|region| image.reframed(CanvasViewport::from(region).bounds()))
-        }
-        _ => Some(image),
-      };
+      let reference_box = reference_box.unwrap_or_else(|| image.bounds());
 
       if let Some(LayerSpace { outer, .. }) = layer_space {
         self.space = outer;
       }
 
-      let result = match (image, desired) {
-        (Some(image), Some(desired)) => filter_image(
+      let result = match desired {
+        Some(desired) => filter_image(
           image,
           filters,
           &context.sizing,
           scale,
           context.current_color,
+          reference_box,
           desired,
         ),
-        _ => Ok(None),
+        None => Ok(None),
       };
 
       if let Ok(Some(filtered)) = &result {
