@@ -306,9 +306,7 @@ impl Rect<f32> {
       y: self.top,
     }
   }
-}
 
-impl Rect<f32> {
   /// The rect between the edges, none unless it is finite and not inverted.
   pub fn from_ltrb(left: f32, top: f32, right: f32, bottom: f32) -> Option<Self> {
     let rect = Self {

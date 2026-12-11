@@ -40,9 +40,9 @@ impl TransferFunction {
   /// `SkNamedTransferFn::kLinear`.
   pub const LINEAR: Self = Self::gamma(1.0);
   /// `SkNamedTransferFn::k2Dot2`, which `kA98RGB` is.
-  pub const TWO_DOT_TWO: Self = Self::gamma(2.2);
+  pub(crate) const TWO_DOT_TWO: Self = Self::gamma(2.2);
   /// `SkNamedTransferFn::kRec2020`.
-  pub const REC2020: Self = Self {
+  pub(crate) const REC2020: Self = Self {
     g: 2.22222,
     a: 0.909672,
     b: 0.0903276,
@@ -52,7 +52,7 @@ impl TransferFunction {
     f: 0.0,
   };
   /// `SkNamedTransferFn::kProPhotoRGB`.
-  pub const PROPHOTO_RGB: Self = Self::gamma(1.8);
+  pub(crate) const PROPHOTO_RGB: Self = Self::gamma(1.8);
 
   const fn gamma(g: f32) -> Self {
     Self {
@@ -240,19 +240,19 @@ impl Matrix3x3 {
     [0x0390, 0x18DA, 0xB6CF],
   ]);
   /// `SkNamedGamut::kAdobeRGB`, in 16.16 fixed point.
-  pub const ADOBE_RGB: Self = Self::fixed([
+  pub(crate) const ADOBE_RGB: Self = Self::fixed([
     [0x9c18, 0x348d, 0x2631],
     [0x4fa5, 0xa02c, 0x102f],
     [0x04fc, 0x0f95, 0xbe9c],
   ]);
   /// `SkNamedGamut::kDisplayP3`.
-  pub const DISPLAY_P3: Self = Self([
+  pub(crate) const DISPLAY_P3: Self = Self([
     [0.515102, 0.291965, 0.157153],
     [0.241182, 0.692236, 0.0665819],
     [-0.00104941, 0.0418818, 0.784378],
   ]);
   /// `SkNamedGamut::kRec2020`.
-  pub const REC2020: Self = Self([
+  pub(crate) const REC2020: Self = Self([
     [0.673459, 0.165661, 0.125100],
     [0.279033, 0.675338, 0.0456288],
     [-0.00193139, 0.0299794, 0.797162],
@@ -279,7 +279,7 @@ impl Matrix3x3 {
   }
 
   /// `SkNamedPrimaries::kProPhotoRGB`'s `toXYZD50`.
-  pub fn prophoto_rgb() -> Option<Self> {
+  pub(crate) fn prophoto_rgb() -> Option<Self> {
     Self::from_primaries(
       [0.7347, 0.2653],
       [0.1596, 0.8404],
@@ -324,7 +324,7 @@ impl Matrix3x3 {
 
   /// `skcms_AdaptToXYZD50`: the Bradford adaptation from the white point at chromaticity `white` to
   /// D50.
-  pub fn adapt_to_xyz_d50(white: [f32; 2]) -> Option<Self> {
+  pub(crate) fn adapt_to_xyz_d50(white: [f32; 2]) -> Option<Self> {
     const XYZ_TO_LMS: Matrix3x3 = Matrix3x3([
       [0.8951, 0.2664, -0.1614],
       [-0.7502, 1.7135, 0.0367],

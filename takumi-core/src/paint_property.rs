@@ -366,7 +366,7 @@ impl PropertyTrees {
   }
 
   /// Whether `ancestor` is `clip` or contains it.
-  pub(crate) fn clip_contains(&self, ancestor: Option<ClipId>, clip: Option<ClipId>) -> bool {
+  fn clip_contains(&self, ancestor: Option<ClipId>, clip: Option<ClipId>) -> bool {
     let Some(ancestor) = ancestor else {
       return true;
     };

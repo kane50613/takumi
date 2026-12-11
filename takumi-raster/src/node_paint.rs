@@ -1056,7 +1056,7 @@ impl CanvasDevice<'_> {
   }
 }
 
-pub(crate) fn draw_background(
+fn draw_background(
   painter: &BoxPainter<'_>,
   canvas: &mut Canvas,
   text_clip: Option<&TextClip>,

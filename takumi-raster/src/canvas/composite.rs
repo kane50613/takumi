@@ -104,7 +104,7 @@ pub(super) fn constant(
     return;
   }
 
-  let Some(region) = DestRegion::new(Size::new(pixmap.width(), pixmap.height()), placement) else {
+  let Some(region) = DestRegion::new(pixmap.size(), placement) else {
     return;
   };
   let pixels = pixmap.pixels_mut();
@@ -141,10 +141,7 @@ pub(super) fn source(
     return;
   }
 
-  let Some(region) = DestRegion::new(
-    Size::new(pixmap.width(), pixmap.height()),
-    options.placement,
-  ) else {
+  let Some(region) = DestRegion::new(pixmap.size(), options.placement) else {
     return;
   };
 
@@ -609,7 +606,7 @@ mod scaled_rows_tests {
       combined_mask: None,
     };
 
-    let region = DestRegion::new(Size::new(canvas.width(), canvas.height()), placement).unwrap();
+    let region = DestRegion::new(canvas.size(), placement).unwrap();
     let bounds = region.bounds;
 
     let mut pixmap = canvas.as_mut();

@@ -71,6 +71,10 @@ impl Pixmap {
     (Some(data.len()) == byte_len(size, 4)).then_some(Self { data, size })
   }
 
+  pub(crate) fn size(&self) -> Size<u32> {
+    self.size
+  }
+
   pub(crate) fn width(&self) -> u32 {
     self.size.width
   }
@@ -128,6 +132,10 @@ impl<'a> PixmapRef<'a> {
     (Some(data.len()) == byte_len(size, 4)).then_some(Self { data, size })
   }
 
+  pub(crate) fn size(self) -> Size<u32> {
+    self.size
+  }
+
   pub(crate) fn width(self) -> u32 {
     self.size.width
   }
@@ -174,6 +182,10 @@ impl<'a> PixmapMut<'a> {
     let size = Pixmap::checked_size(size.width, size.height)?;
 
     (Some(data.len()) == byte_len(size, 4)).then_some(Self { data, size })
+  }
+
+  pub(crate) fn size(&self) -> Size<u32> {
+    self.size
   }
 
   pub(crate) fn width(&self) -> u32 {

@@ -759,7 +759,7 @@ mod tests {
         -(bounds.top as f32),
       ))
       .unwrap();
-    let size = Size::new(bounds.width(), bounds.height());
+    let size = bounds.size();
     let mask = render_mask(&paths, Some(transform), Some(Style::Stroke(stroke)), None).alpha;
 
     assert_eq!(mask, coverage::fill_path(&local, FillRule::NonZero, size));

@@ -1,8 +1,6 @@
 //! A box's `outline`, painted after Blink's
 //! [`OutlinePainter`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/outline_painter.cc).
 
-use crate::style::HueDirection;
-
 use super::{
   BoxBorderPainter, BoxPainter, FillShape, LayerBounds, LineItem, PaintDevice, PaintRole,
   StrokeStyle, border::StyledLine,
@@ -14,7 +12,9 @@ use crate::{
     decoration::OutlineGeometry,
     inline::{ElementOutlineRects, InlineOutlineRect, RightAngleContour, RightAnglePath},
   },
-  style::{AbsoluteColor, Affine, BorderStyle, Color, ColorSpace, FillRule, Sides, SpacePair},
+  style::{
+    AbsoluteColor, Affine, BorderStyle, Color, ColorSpace, FillRule, HueDirection, Sides, SpacePair,
+  },
 };
 
 /// A box's outline, held until the box's content has painted, as CSS 2 Appendix E orders them.

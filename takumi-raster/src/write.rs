@@ -479,7 +479,7 @@ fn ensure_uniform_frame_dimensions(frames: &[AnimationFrame]) -> Result<()> {
 
 /// Streams frames into an animated GIF, encoding each as it arrives so only one
 /// raw frame is held at a time.
-pub(crate) fn encode_animated_gif<W, I>(
+fn encode_animated_gif<W, I>(
   mut frames: I,
   destination: &mut W,
   options: AnimatedGifOptions,
@@ -631,7 +631,7 @@ pub fn write_animated_png<W: Write>(
 
 /// Streams frames into an animated PNG. `frame_count` is passed in because APNG
 /// writes it into the header before the first frame.
-pub(crate) fn encode_animated_png<W, F, I>(
+fn encode_animated_png<W, F, I>(
   mut frames: I,
   frame_count: u32,
   destination: &mut W,

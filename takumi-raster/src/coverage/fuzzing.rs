@@ -22,11 +22,6 @@ pub fn fill_path_aliased(path: &Path, fill_rule: FillRule, size: Size<u32>) -> V
   super::fill_path_aliased(path, fill_rule, size)
 }
 
-/// Whether the edge builder takes `path` as convex.
-pub fn is_path_convex(path: &Path) -> bool {
-  is_convex(path)
-}
-
 /// How many analytic and aliased edges `path` builds into, clipped to `clip` when given.
 pub fn edge_counts(path: &Path, clip: Option<Rect<f32>>) -> (usize, usize) {
   let clipper = clip.map(|clip| EdgeClipper::new(clip, !is_convex(path)));

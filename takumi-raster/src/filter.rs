@@ -320,7 +320,7 @@ pub(crate) struct FilterImage {
 impl FilterImage {
   /// The image within `region`, each pixel kept by `mask`'s coverage.
   fn masked(&self, mask: &CoverageMask, region: Placement) -> Option<Pixmap> {
-    let mut out = Pixmap::new(Pixmap::checked_size(region.width, region.height)?)?;
+    let mut out = Pixmap::new(Size::new(region.width, region.height))?;
     let width = region.width as usize;
     let mask_width = mask.placement.width as usize;
 
@@ -370,7 +370,7 @@ impl FilterImage {
 
   /// The image over the part of `bounds` it can keep, its own pixels where they overlap and
   /// transparent elsewhere, or none where `bounds` covers nothing.
-  pub(crate) fn reframed(&self, bounds: SceneBounds) -> Option<Self> {
+  fn reframed(&self, bounds: SceneBounds) -> Option<Self> {
     let target = CanvasViewport::covering(bounds)?.clamp_bounds(bounds)?;
     // Bounds past the pixmap budget keep to the max texture size from their corner, as cc clamps a
     // render surface.

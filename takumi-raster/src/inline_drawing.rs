@@ -12,7 +12,7 @@ use crate::{
   style::Affine,
 };
 
-pub(crate) fn draw_inline_box(
+fn draw_inline_box(
   inline_box: &VisualInlineBox,
   item: &InlineBoxItem<'_>,
   container: Layout,
@@ -99,7 +99,7 @@ pub(crate) fn draw_inline_outlines(
   })
 }
 
-pub(crate) fn draw_inline_layout(
+fn draw_inline_layout(
   context: &RenderContext,
   canvas: &mut Canvas,
   painted: &PaintedInline<'_>,

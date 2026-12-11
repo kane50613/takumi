@@ -129,7 +129,7 @@ impl Image {
 
   /// A transparent pixmap as large as the image.
   fn blank_like(&self) -> Option<Pixmap> {
-    Pixmap::new(Size::new(self.pixmap.width(), self.pixmap.height()))
+    Pixmap::new(self.pixmap.size())
   }
 
   /// The image with its colors black, as `SourceAlpha` is.

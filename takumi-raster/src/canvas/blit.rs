@@ -79,11 +79,7 @@ impl OverlayBounds {
 
   /// [`Self::new`] for an `offset` already in whole pixels, which `f32` cannot hold past 2^24.
   #[inline(always)]
-  pub(crate) fn at_whole_pixel(
-    canvas: Size<u32>,
-    offset: Point<i32>,
-    size: Size<u32>,
-  ) -> Option<Self> {
+  fn at_whole_pixel(canvas: Size<u32>, offset: Point<i32>, size: Size<u32>) -> Option<Self> {
     if size.width == 0 || size.height == 0 {
       return None;
     }
@@ -125,8 +121,7 @@ fn blit_sampled_paint_source_translation(
   }
 
   let canvas_width = pixmap.width();
-  let Some(bounds) = OverlayBounds::new(Size::new(canvas_width, pixmap.height()), offset, size)
-  else {
+  let Some(bounds) = OverlayBounds::new(pixmap.size(), offset, size) else {
     return;
   };
 
@@ -419,7 +414,7 @@ pub(crate) fn blit_paint_source_translation(
 
   let canvas_width = pixmap.width();
   let Some(bounds) = OverlayBounds::new(
-    Size::new(canvas_width, pixmap.height()),
+    pixmap.size(),
     offset,
     Size::new(source.width(), source.height()),
   ) else {
@@ -506,11 +501,7 @@ fn blit_translucent_translation(
   opacity: f32,
 ) {
   let canvas_width = pixmap.width() as usize;
-  let Some(bounds) = OverlayBounds::at_whole_pixel(
-    Size::new(pixmap.width(), pixmap.height()),
-    offset,
-    Size::new(source.width(), source.height()),
-  ) else {
+  let Some(bounds) = OverlayBounds::at_whole_pixel(pixmap.size(), offset, source.size()) else {
     return;
   };
   let pixels = pixmap.pixels_mut();
@@ -553,7 +544,7 @@ fn blit_solid_translation(
 
   let canvas_width = pixmap.width();
   let Some(bounds) = OverlayBounds::new(
-    Size::new(canvas_width, pixmap.height()),
+    pixmap.size(),
     offset,
     Size::new(source_width, source_height),
   ) else {
