@@ -115,6 +115,18 @@ npm install @takumi-rs/core-linux-x64-gnu
 | Windows x64              | `@takumi-rs/core-win32-x64-msvc`   |
 | Windows arm64            | `@takumi-rs/core-win32-arm64-msvc` |
 
+### Cannot find package '#backend'
+
+Nitro's dependency trace copies `takumi-js` but can leave out the backend file that its `#backend` import picks for your runtime, so the route fails on its first render. Trace the whole package by listing it in `traceDeps` with a trailing `*`:
+
+```ts title="nitro.config.ts"
+export default defineConfig({
+  traceDeps: ["@takumi-rs/core", "takumi-js*"], // [!code ++]
+});
+```
+
+The tracer bug is [unjs/nf3#69](https://github.com/unjs/nf3/issues/69).
+
 ### Module not found: Can't resolve './takumi_pdf_wasm_bg.js'
 
 On Turbopack, remove the rule that causes it:
