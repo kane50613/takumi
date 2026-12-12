@@ -240,7 +240,7 @@ The bindings bundle `takumi-bindings-js`, whose `googleFonts` types read a catal
 
 ### Docs playground builds
 
-The docs playground reads build output instead of package source.
+The docs playground reads build output instead of package source. On a fresh checkout, run `bun run --filter ./takumi-wasm build:debug` once first: `build:js` bundles the WebAssembly module it builds into `takumi-wasm/pkg`.
 
 | Source change                                         | Build command                                                                        |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
