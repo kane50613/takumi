@@ -1,7 +1,8 @@
 #!/bin/sh
 # Appends the raw, gzip, and brotli sizes of a wasm build to the job summary, with the change from
 # the same artifact of the PR base branch's latest successful run.
-# Fails when the raw size grows by more than MAX_DELTA_BYTES, unless the PR has the size-justified label.
+# Fails when the raw size grows by more than MAX_DELTA_BYTES, unless the PR has the size-justified label,
+# and when it passes CEILING_BYTES.
 # Usage: report-wasm-size.sh <label> <wasm path> <artifact name>
 set -eu
 
@@ -57,6 +58,11 @@ if [ -n "$base_raw" ] && [ -n "${MAX_DELTA_BYTES:-}" ] && [ $((raw - base_raw)) 
     echo "::error::$label grew by $((raw - base_raw)) bytes, over the $MAX_DELTA_BYTES limit. Shrink it or add the size-justified label."
     exit 1
   fi
+fi
+
+if [ -n "${CEILING_BYTES:-}" ] && [ "$raw" -gt "$CEILING_BYTES" ]; then
+  echo "::error::$label is $raw bytes, over the $CEILING_BYTES ceiling"
+  exit 1
 fi
 
 if [ -n "$missing" ]; then
