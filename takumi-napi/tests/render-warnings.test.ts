@@ -69,15 +69,19 @@ const printing = async <T>(run: () => Promise<T>) => {
   }
 };
 
-/** Prepares `node` with `renderer`, collecting the warnings it prints. */
+/** Prepares `node` with `renderer` and renders it once, collecting the warnings the render prints. */
 const prepareWarnings = async (
   node: Node,
   prepareOptions: PrepareOptions,
   renderer = new Renderer(),
 ) => {
-  const { result: prepared, warnings } = await printing(() =>
-    renderer.prepare(node, prepareOptions),
-  );
+  const { result: prepared, warnings } = await printing(async () => {
+    const prepared = await renderer.prepare(node, prepareOptions);
+
+    await renderer.render(prepared);
+
+    return prepared;
+  });
 
   return { prepared, warnings };
 };

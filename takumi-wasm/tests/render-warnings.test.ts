@@ -17,7 +17,9 @@ describe("the warnings of a prepare", () => {
   test("name the characters and families no font provides", async () => {
     const warnings = printed();
 
-    await new Renderer().prepare(html, options);
+    const renderer = new Renderer();
+
+    await renderer.render(await renderer.prepare(html, options));
 
     expect(warnings()).toEqual([
       expect.stringContaining('takumi: No font draws "中".'),

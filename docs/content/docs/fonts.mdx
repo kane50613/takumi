@@ -356,7 +356,7 @@ takumi: No font draws "世界". Add a font that covers them to `fonts`, or retur
 
 Generic keywords such as `sans-serif` never count as unresolved, since they resolve to the fonts you load. Emoji that `takumi-js` draws as images never count as missing characters. Spaces and invisible characters, such as a zero-width joiner, do not count either.
 
-Takumi prints every warning each time a render raises it. A renderer's `prepare()` prints the warnings it finds, and a later render of the prepared source warns only about a font that fails when it loads again. To silence them or send them somewhere else, configure the `logger`, as [Handle warnings](/docs/troubleshooting#handle-warnings) shows.
+Takumi prints every warning each time a render raises it. A renderer's `prepare()` holds the warnings it finds, and the first render of the prepared source prints them with its own. A later render of it warns only about what fails again. To silence them or send them somewhere else, configure the `logger`, as [Handle warnings](/docs/troubleshooting#handle-warnings) shows.
 
 A renderer's `render()` called without `prepare()` checks for missing characters and unresolved families only when the render passes `loadFallbacks`.
 

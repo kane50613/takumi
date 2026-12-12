@@ -18,7 +18,7 @@ import {
   type WrapperOptions,
 } from "./renderer";
 import type { Reported, TakumiWarning } from "./types";
-import { warnGiven, warnUndrawn } from "./warning";
+import { emit, fromBinding, undrawn } from "./warning";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -254,7 +254,11 @@ export async function prepareSource<TFamily extends RegisteredFamilyLike, TSourc
       state.fonts && registry.loaders(state.fonts, { ...state.fontFetch, signal: extras.signal }),
       undefined,
       state.fontFamilies,
-      (resolved) => resolved.fontScope.failed ?? [],
+      (resolved) => {
+        state.warnings.push(...resolved.warnings);
+
+        return resolved.fontScope.failed ?? [];
+      },
       { implicitFamilies: state.implicitFamilies },
     );
 
@@ -365,7 +369,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const needs = async (request: NeedsRequest): Promise<SourceNeeds> => {
     const read = await reader(request);
 
-    warnings.push(...read.warnings);
+    warnings.push(...fromBinding(read.warnings));
 
     return read.output;
   };
@@ -486,8 +490,9 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       fonts && registry.loaders(fonts, fetch),
       undefined,
       families,
-      ({ fontFamilies: resolved, fontScope: { listed: keys, failed = [] } }) => {
+      ({ fontFamilies: resolved, fontScope: { listed: keys, failed = [] }, warnings: given }) => {
         failedFontFiles.push(...failed);
+        warnings.push(...given);
 
         return use(resolved, keys);
       },
@@ -513,7 +518,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     );
 
   const fontFileFetch = fetchMissing ? fetch : undefined;
-  const load = (lease: number): FontLoad => ({ lease, failed: failedFontFiles });
+  const load = (lease: number): FontLoad => ({ lease, failed: failedFontFiles, warnings });
 
   // The fonts each read loads stay leased, so the next read sees them however small the cache.
   const settled = await registry.dropOnFailure(resolvedFonts, () =>
@@ -604,10 +609,12 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     }),
   );
 
-  warnUndrawn(
-    settled.coverage?.missingCharacters ?? [],
-    settled.coverage?.unresolvedFamilies ?? [],
-    failedImages,
+  warnings.push(
+    ...undrawn(
+      settled.coverage?.missingCharacters ?? [],
+      settled.coverage?.unresolvedFamilies ?? [],
+      failedImages,
+    ),
   );
 
   return {
@@ -673,8 +680,8 @@ export function renderPrepared<
     state.fontFiles.length > 0
       ? {
           urls: state.fontFiles,
-          load: async (urls, lease) => {
-            const load: FontLoad = { lease, failed: [...state.failedFontFiles] };
+          load: async (urls, held) => {
+            const load: FontLoad = { ...held, failed: [...state.failedFontFiles] };
 
             await registry.loadFontFiles(urls, fetch, load);
 
@@ -698,10 +705,10 @@ export function renderPrepared<
       state.fonts && registry.loaders(state.fonts, fetch),
       state.images,
       state.fontFamilies,
-      ({ images, fontFamilies, fontScope: { listed, failed = [] } }) => {
+      async ({ images, fontFamilies, fontScope: { listed, failed = [] }, warnings }) => {
         signal?.throwIfAborted();
 
-        return call(
+        const rendered = await call(
           state.source,
           {
             ...encoding,
@@ -713,11 +720,13 @@ export function renderPrepared<
           },
           signal,
         );
+
+        return { ...rendered, warnings: [...warnings, ...fromBinding(rendered.warnings)] };
       },
       { files, implicitFamilies: state.implicitFamilies },
     )
     .then(({ output, warnings }) => {
-      warnGiven([...state.warnings.splice(0), ...warnings]);
+      emit([...state.warnings.splice(0), ...warnings]);
 
       return output;
     })

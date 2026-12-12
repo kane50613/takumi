@@ -81,6 +81,14 @@ const printed = () => {
   return () => warn.mock.calls.map(([message]) => String(message));
 };
 
+/** Renders `prepared` once, which prints the warnings it holds. */
+const rendered = async <TSource, TLayout>(
+  registry: ReturnType<typeof fontBackend>["fonts"],
+  prepared: Prepared<TSource, TLayout>,
+) => {
+  await renderPrepared(registry, prepared, {}, () => "png");
+};
+
 const rangedFont = (name: string, unicodeRange: [number, number][]): FontLoader => ({
   name,
   unicodeRange,
@@ -872,7 +880,10 @@ describe("the warnings of a prepare", () => {
     const { fonts } = fontBackend();
     const warnings = printed();
 
-    await prepareSource(fonts, textNode("中"), {}, {}, () => missing(["中"]));
+    await rendered(
+      fonts,
+      await prepareSource(fonts, textNode("中"), {}, {}, () => missing(["中"])),
+    );
 
     expect(warnings()).toEqual([
       'takumi: No font draws "中". Add a font that covers it to `fonts`, or return one from `loadFallbacks`.',
@@ -904,11 +915,14 @@ describe("the warnings of a prepare", () => {
     const fetch = mock(async () => new Response(null, { status: 404 }));
     const warnings = printed();
 
-    await prepareSource(fonts, textNode("a"), {}, { images: { fetch } }, () => ({
-      images: ["https://images.test/a.png"],
-      fonts: [],
-      fontFiles: ["face.woff2"],
-    }));
+    await rendered(
+      fonts,
+      await prepareSource(fonts, textNode("a"), {}, { images: { fetch } }, () => ({
+        images: ["https://images.test/a.png"],
+        fonts: [],
+        fontFiles: ["face.woff2"],
+      })),
+    );
 
     expect(warnings()).toEqual([
       expect.stringContaining("takumi: Failed to load the font face.woff2: "),
@@ -1041,14 +1055,20 @@ describe("a render's warnings", () => {
     missingCharacters: characters,
     unresolvedFamilies: ["Absent"],
   });
-  const prepare = (characters: string[]) =>
-    prepareSource(
-      fontBackend().fonts,
-      textNode("a"),
-      {},
-      { images: { fetch: failing } },
-      reads(characters),
+  const prepare = async (characters: string[]) => {
+    const { fonts } = fontBackend();
+
+    await rendered(
+      fonts,
+      await prepareSource(
+        fonts,
+        textNode("a"),
+        {},
+        { images: { fetch: failing } },
+        reads(characters),
+      ),
     );
+  };
 
   test("print one for each thing the render could not draw", async () => {
     const warnings = printed();
@@ -1069,11 +1089,16 @@ describe("a render's warnings", () => {
       'takumi: No font draws "鬱". Add a font that covers it to `fonts`, or return one from `loadFallbacks`.';
 
     for (let render = 0; render < 2; render++) {
-      await prepareSource(fontBackend().fonts, textNode("鬱"), {}, {}, () => ({
-        images: [],
-        fonts: [],
-        missingCharacters: ["鬱"],
-      }));
+      const { fonts } = fontBackend();
+
+      await rendered(
+        fonts,
+        await prepareSource(fonts, textNode("鬱"), {}, {}, () => ({
+          images: [],
+          fonts: [],
+          missingCharacters: ["鬱"],
+        })),
+      );
     }
 
     expect(warnings()).toEqual([message, message]);
