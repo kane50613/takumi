@@ -30,7 +30,15 @@ The bytes a renderer downloads sit outside the pool, in its [download store](#do
 
 ## Which renderer owns a cache
 
-`render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` share one renderer, which `takumi-js` creates the first time you call any of them. Its pool lives for the life of the process.
+`render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` share one renderer, which `takumi-js` creates the first time you call any of them. Its pool lives for the life of the process, and `cache` from `takumi-js` sets and reads it:
+
+```ts twoslash title="Size the shared renderer's cache"
+import { cache } from "takumi-js";
+
+cache.configure({ maxBytes: 256 * 1024 * 1024 }); // [!code highlight]
+```
+
+Call `cache.configure` at module scope, before the first render, and it costs nothing: the renderer that render creates takes it. Called after the first render, it starts a new renderer with the new cache, so what the old one held starts empty.
 
 A `Renderer`, `PdfRenderer`, or `Painter` you create keeps a pool of its own. Create it once, outside the request handler, so what it keeps survives between renders. Pass it to `ImageResponse` with the `renderer` option.
 
@@ -94,14 +102,14 @@ console.log(images.hits, images.misses, images.evictions);
 
 The `fonts` entry counts the decoded font files the renderer holds, fonts from `registerFont` included. All sizes are the same estimates `maxBytes` counts, not the memory of the process, and the counts start when the renderer is created.
 
-For the renderer that `render` and the other functions share, call `cacheStats` from `takumi-js`. It returns `undefined` until the first render creates that renderer:
+For the renderer that `render` and the other functions share, call `cache.stats()` from `takumi-js`. Before the first render creates that renderer, every count is zero:
 
 ```ts twoslash title="Read the shared renderer's cache stats"
-import { cacheStats } from "takumi-js";
+import { cache } from "takumi-js";
 
-const stats = cacheStats(); // [!code highlight]
+const { memory } = cache.stats(); // [!code highlight]
 
-console.log(stats?.memory.current);
+console.log(memory.current);
 ```
 
 A high miss count with many evictions means renders keep redoing work the cache dropped, so a larger `maxBytes` may help. A kind that holds most of `memory.current` while its hits stay low is a candidate for `"none"`.

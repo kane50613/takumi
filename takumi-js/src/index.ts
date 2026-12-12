@@ -38,7 +38,7 @@ export {
   logger,
   type TakumiWarning,
 } from "@takumi-rs/bindings-js/tools";
-export { cacheStats } from "./cache";
+export { cache } from "./cache";
 export { measure, render, renderAnimation, renderSvg } from "./render";
 
 export type {
