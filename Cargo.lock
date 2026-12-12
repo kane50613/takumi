@@ -1831,7 +1831,6 @@ dependencies = [
  "arc-swap",
  "dlmalloc",
  "js-sys",
- "log",
  "serde",
  "serde-wasm-bindgen",
  "serde_bytes",
