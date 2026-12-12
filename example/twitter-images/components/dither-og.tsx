@@ -1,5 +1,4 @@
-import type { GoogleFontFamily } from "takumi-js/helpers";
-import { Bitmap } from "takumi-js/helpers/jsx";
+import { Bitmap, type GoogleFontFamily } from "takumi-js";
 
 export const name = "dither-og";
 

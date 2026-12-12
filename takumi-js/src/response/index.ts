@@ -9,7 +9,7 @@ export type { ImageResponseOptions, ImageResponseResult } from "./image-response
  *
  * @example
  * ```tsx
- * import { ImageResponse } from "takumi-js/response";
+ * import { ImageResponse } from "takumi-js";
  *
  * export function GET() {
  *   return new ImageResponse(

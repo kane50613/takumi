@@ -9,15 +9,15 @@ Search this page for the error message from your build or server logs. If the fa
 
 Check that your import matches the runtime and bundler. The table lists the import for each target.
 
-| Target                                  | Import                                             |
-| --------------------------------------- | -------------------------------------------------- |
-| Node.js, Bun                            | `takumi-js` / `takumi-pdf`                         |
-| Cloudflare Workers, Deno, edge runtimes | `takumi-js/wasm` / `takumi-pdf`                    |
-| Node.js or Bun without the native addon | `takumi-js/wasm`                                   |
-| A Next.js route on the Node.js runtime  | `takumi-js/response` / `takumi-pdf/next`           |
-| A Next.js route on the Edge runtime     | `takumi-js/wasm/response` / `takumi-pdf/next`      |
-| A browser bundle, image output          | `takumi-js/wasm/no-init` plus `takumi-js/wasm-url` |
-| A browser or web worker bundle, PDF     | `takumi-pdf/no-init` plus `takumi-pdf/wasm-url`    |
+| Target                                  | Import                                            |
+| --------------------------------------- | ------------------------------------------------- |
+| Node.js, Bun                            | `takumi-js` / `takumi-pdf`                        |
+| Cloudflare Workers, Deno, edge runtimes | `takumi-js/wasm` / `takumi-pdf`                   |
+| Node.js or Bun without the native addon | `takumi-js/wasm`                                  |
+| A Next.js route on the Node.js runtime  | `takumi-js` / `takumi-pdf/next`                   |
+| A Next.js route on the Edge runtime     | `takumi-js/wasm` / `takumi-pdf/next`              |
+| A browser bundle, image output          | `@takumi-rs/wasm` plus `@takumi-rs/wasm/wasm-url` |
+| A browser or web worker bundle, PDF     | `takumi-pdf/no-init` plus `takumi-pdf/wasm-url`   |
 
 `takumi-js` always loads the native addon, and `takumi-js/wasm` always renders with WebAssembly, whatever export conditions your bundler sets. Only the WebAssembly binary's loader follows them.
 
@@ -35,15 +35,15 @@ await init({ module_or_path: wasmUrl });
 ```
 
 ```ts title="takumi-js"
-import { init, Renderer } from "takumi-js/wasm/no-init";
-import wasmUrl from "takumi-js/wasm-url";
+import { init, Renderer } from "@takumi-rs/wasm";
+import wasmUrl from "@takumi-rs/wasm/wasm-url";
 
 await init({ module_or_path: wasmUrl });
 
 const renderer = new Renderer();
 ```
 
-`takumi-js/wasm/no-init` exports `init` by name, not as the default export. Its `Renderer` takes a node tree. Build one with [`fromJsx`](/docs/reference/helpers#parsing-templates).
+`@takumi-rs/wasm` exports `init` by name, not as the default export. Its `Renderer` takes a node tree. Build one with [`fromJsx`](/docs/reference/helpers#parsing-templates).
 
 The cause is that your browser bundle resolved the entry made for Vite. That entry imports the binary with a `?url` suffix, which only Vite understands.
 
@@ -291,7 +291,7 @@ Pass the image as a base64 data URL, which skips the fetch. Node.js's fetch, thr
 Set `drawDebugBorder` to outline every node:
 
 ```tsx title="Outline every node"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<div tw="flex w-full h-full p-8">Hello</div>, {

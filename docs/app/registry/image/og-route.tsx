@@ -1,4 +1,4 @@
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 import BlogPostTemplate from "@/components/takumi/image/blog-post";
 

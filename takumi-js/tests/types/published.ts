@@ -10,10 +10,6 @@ import type * as response from "takumi-js/response";
 import type * as responseRequire from "takumi-js/response" with { "resolution-mode": "require" };
 import type * as jsWasm from "takumi-js/wasm";
 import type * as jsWasmRequire from "takumi-js/wasm" with { "resolution-mode": "require" };
-import type * as wasmResponse from "takumi-js/wasm/response";
-import type * as wasmResponseRequire from "takumi-js/wasm/response" with {
-  "resolution-mode": "require",
-};
 
 type Expect<T extends true> = T;
 
@@ -144,8 +140,8 @@ type RendererChoice<Options, Renderer, HasModule extends boolean> = {
 export type Checks = [
   Expect<Passes<RenderFunctions<typeof jsWasm>>>,
   Expect<Passes<RenderFunctions<typeof jsWasmRequire>>>,
-  Expect<Passes<ImageResponseClass<InstanceOf<typeof wasmResponse, "ImageResponse">>>>,
-  Expect<Passes<ImageResponseClass<InstanceOf<typeof wasmResponseRequire, "ImageResponse">>>>,
+  Expect<Passes<ImageResponseClass<InstanceOf<typeof jsWasm, "ImageResponse">>>>,
+  Expect<Passes<ImageResponseClass<InstanceOf<typeof jsWasmRequire, "ImageResponse">>>>,
   Expect<Passes<RendererChoice<js.RenderOptions, InstanceOf<typeof core, "Renderer">, false>>>,
   Expect<Passes<RendererChoice<jsWasm.RenderOptions, InstanceOf<typeof wasm, "Renderer">, true>>>,
   Expect<

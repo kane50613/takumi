@@ -111,7 +111,7 @@ describe("takumi-js/wasm renders through WASM", () => {
 
 // Wrangler loads a bare `.wasm` import as a `WebAssembly.Module`. A `?url` or
 // `?module` suffix, or a `new URL` reference, would not load under workerd.
-describe("takumi-js/wasm/response under workerd", () => {
+describe("takumi-js/wasm's ImageResponse under workerd", () => {
   test.each([[["workerd"]], [["workerd", "worker"]]])(
     "%p imports the bare WASM binary",
     (conditions) => {
@@ -120,7 +120,7 @@ describe("takumi-js/wasm/response under workerd", () => {
 
       writeFileSync(
         responseEntry,
-        "import { ImageResponse } from 'takumi-js/wasm/response';\nglobalThis.__keep = ImageResponse;\n",
+        "import { ImageResponse } from 'takumi-js/wasm';\nglobalThis.__keep = ImageResponse;\n",
       );
 
       try {

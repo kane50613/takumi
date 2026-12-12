@@ -3,7 +3,7 @@ title: Next.js
 description: Generate Open Graph images or PDFs from React components in Next.js App Router route handlers.
 ---
 
-Return an Open Graph image from a Next.js App Router route. `ImageResponse` from `takumi-js/response` renders a React component and answers with the image.
+Return an Open Graph image from a Next.js App Router route. `ImageResponse` from `takumi-js` renders a React component and answers with the image.
 
 <Steps>
   <Step>
@@ -64,7 +64,7 @@ Return an Open Graph image from a Next.js App Router route. `ImageResponse` from
     ### Return the image from a route handler
 
     ```tsx title="app/og/route.tsx"
-    import { ImageResponse } from "takumi-js/response";
+    import { ImageResponse } from "takumi-js";
     import OgImage from "./OgImage";
 
     export function GET(request: Request) {
@@ -89,7 +89,7 @@ Return an Open Graph image from a Next.js App Router route. `ImageResponse` from
 Next.js also reads an `opengraph-image.tsx` file next to a page and adds the meta tags for you. Return an `ImageResponse` from its default export:
 
 ```tsx title="app/opengraph-image.tsx"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 import OgImage from "./og/OgImage";
 
 export const size = { width: 1200, height: 630 };

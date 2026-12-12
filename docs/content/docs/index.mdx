@@ -55,7 +55,7 @@ The entry point you import picks the backend:
 | `takumi-js`      | native (`@takumi-rs/core`)      | Node.js, Bun                                      |
 | `takumi-js/wasm` | WebAssembly (`@takumi-rs/wasm`) | Cloudflare Workers, edge runtimes, Deno, browsers |
 
-Both export the same `render`, `measure`, `renderSvg`, `renderAnimation`, and `cache`. `ImageResponse` comes from `takumi-js/response` and `takumi-js/wasm/response`.
+Both export the same names, `render`, `ImageResponse`, `cache`, and the helpers among them.
 
 ### Use WebAssembly in Node.js
 
@@ -101,7 +101,7 @@ await writeFile("hello.png", png);
 [`ImageResponse`](/docs/reference/image-response) extends the web `Response`. Return it from any route handler that uses `Request` and `Response`. Its API matches `next/og`.
 
 ```tsx twoslash title="app/og/route.tsx"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<div tw="w-full h-full grid place-items-center">Hello Takumi</div>, {
@@ -122,8 +122,7 @@ export function GET() {
 `googleFonts` loads Google Fonts families in one request. A weight range or an `axes` entry loads the variable font. Then `font-weight` and `font-variation-settings` set its axes per element.
 
 ```tsx twoslash title="Load a variable font"
-import { render } from "takumi-js";
-import { googleFonts } from "takumi-js/helpers";
+import { render, googleFonts } from "takumi-js";
 
 const png = await render(
   <div
@@ -154,7 +153,7 @@ const png = await render(
 );
 ```
 
-`googleFonts` comes from `takumi-js/helpers`. `fonts` also takes a font URL, raw bytes, or a descriptor. Every render in the process shares one renderer, so define the list once and later renders reuse its fonts. See [Reusing fonts across renders](/docs/fonts#reusing-fonts-across-renders).
+`googleFonts` comes from `takumi-js`. `fonts` also takes a font URL, raw bytes, or a descriptor. Every render in the process shares one renderer, so define the list once and later renders reuse its fonts. See [Reusing fonts across renders](/docs/fonts#reusing-fonts-across-renders).
 
 ## Coming from satori
 

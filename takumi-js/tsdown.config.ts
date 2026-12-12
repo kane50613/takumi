@@ -6,10 +6,7 @@ const config: UserConfig = defineConfig({
     response: "src/response/index.ts",
     node: "src/node/index.ts",
     wasm: "src/wasm/index.ts",
-    "wasm/response": "src/wasm/response.ts",
-    "wasm/no-init": "src/wasm/no-init.ts",
     "helpers/index": "src/helpers/index.ts",
-    "helpers/jsx": "src/helpers/jsx.ts",
   },
   format: ["esm", "cjs"],
   // `require("takumi-js/wasm")` keeps the names it re-exports beside its default.

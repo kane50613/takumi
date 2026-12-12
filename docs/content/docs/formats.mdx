@@ -114,7 +114,7 @@ SVG is a vector format, so these raster options do not apply to it:
 Pass an `AbortSignal` as `signal` to cancel a render. Takumi checks it before work starts and again after fonts and images load. An aborted signal stops the render with the signal's reason, and it also cancels image fetches that are still running.
 
 ```tsx twoslash title="Cancel with the request"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET(request: Request) {
   return new ImageResponse(<div>Hello Takumi</div>, {
