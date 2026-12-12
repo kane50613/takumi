@@ -1,6 +1,6 @@
 {
   "name": "takumi-js",
-  "version": "2.23.2",
+  "version": "3.0.0-alpha.0",
   "description": "Render images, animations, and SVG from JSX, HTML, and CSS. No headless browser.",
   "keywords": [
     "animated-webp",

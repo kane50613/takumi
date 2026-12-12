@@ -1,6 +1,8 @@
 ---
 packages:
-  takumi-js: major
+  takumi-js:
+    replay:
+      - exit-prerelease(npm:takumi-js)
 ---
 
 # Takumi 3 enters alpha
