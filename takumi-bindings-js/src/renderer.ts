@@ -2,7 +2,7 @@ import type { FetchOptions } from "./fetch";
 import { fetchImagesSettled } from "./fetch/images";
 import { defaultStore } from "./fetch/store";
 import { fontFromUrl, type GenericFontFamily } from "./fonts";
-import type { CacheMode } from "./types";
+import type { CacheMode, RgbaImage } from "./types";
 import type { JsonSource } from "./node-source";
 import type { ListedFont, PrepareExtras } from "./prepared";
 import { warnFontLoadFailed } from "./warning";
@@ -47,10 +47,13 @@ export type FontDetails = {
 /** A registered font, either detailed or raw bytes. */
 export type Font = FontDetails | ByteBuf;
 
-/** An image source with its URL and raw bytes, matching each backend's generated `ImageSource`. */
+/**
+ * An image source with its URL and its encoded bytes or raw RGBA pixels, matching each backend's
+ * generated `ImageSource`.
+ */
 export type ImageSource = {
   src: string;
-  data: ByteBuf;
+  data: ByteBuf | RgbaImage;
   cache?: CacheMode;
 };
 
@@ -219,6 +222,10 @@ function isBuffer(data: unknown): data is ByteBuf {
 }
 
 // The native binding copies bare ArrayBuffers but passes typed-array views zero-copy.
+function isRgbaImage(data: ByteBuf | RgbaImage): data is RgbaImage {
+  return "width" in data && "height" in data && "data" in data;
+}
+
 function asView(data: ByteBuf): Uint8Array {
   return data instanceof ArrayBuffer ? new Uint8Array(data) : data;
 }
@@ -276,11 +283,22 @@ export async function resolveImageLoaders(images: ImagesInput): Promise<ImageSou
   const bySrc = new Map(sources.map((image) => [image.src, image]));
 
   return Promise.all(
-    [...bySrc.values()].map(async ({ src, data, cache: own }) => ({
-      src,
-      data: asView(typeof data === "function" ? await data() : data),
-      cache: own ?? cache,
-    })),
+    [...bySrc.values()].map(async ({ src, data, cache: own }) => {
+      const resolved = typeof data === "function" ? await data() : data;
+
+      return {
+        src,
+        data: isRgbaImage(resolved)
+          ? {
+              width: resolved.width,
+              height: resolved.height,
+              data: asView(resolved.data),
+              premultiplied: resolved.premultiplied,
+            }
+          : asView(resolved),
+        cache: own ?? cache,
+      };
+    }),
   );
 }
 

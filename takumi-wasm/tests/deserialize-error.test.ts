@@ -1,5 +1,6 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
-import { container, type Declarations } from "../src/export";
+import { container } from "@takumi-rs/bindings-js/nodes";
+import { type Declarations } from "../src/export";
 import { Renderer } from "../bundlers/node";
 
 const renderer = new Renderer();

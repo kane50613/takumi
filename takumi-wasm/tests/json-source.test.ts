@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import { container, text } from "../src/export";
+import { container, text } from "@takumi-rs/bindings-js/nodes";
 import { toNativeSource } from "@takumi-rs/bindings-js";
 import { type Node, Renderer } from "../bundlers/node";
 

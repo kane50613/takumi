@@ -7,6 +7,7 @@ import type {
   CssInput,
   Node,
   RendererOptions,
+  RgbaImage,
 } from "@takumi-rs/bindings-js";
 
 export type {
@@ -56,7 +57,8 @@ export type RegisteredFamily = {
 
 export type ImageSource = {
   src: string;
-  data: ByteBuf;
+  /** The encoded image bytes, or raw RGBA pixels used without decoding. */
+  data: ByteBuf | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
   cache?: ImageCacheMode;
 };

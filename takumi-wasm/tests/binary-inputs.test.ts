@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, image } from "../src/export";
+import { container, image } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../bundlers/node";
 
 const fontPath = join(
@@ -77,5 +77,27 @@ describe("malformed binary inputs", () => {
     const result = await renderer.render(withImage(truncated), { width: 64, height: 64 });
     expect(result).toBeInstanceOf(Uint8Array);
     await expectRecovery();
+  });
+});
+
+describe("raw RGBA in images", () => {
+  test("an img draws the pixels of the entry its src names", async () => {
+    const pixels = {
+      width: 2,
+      height: 2,
+      data: new Uint8Array(16).map((_, i) => (i % 4 === 1 ? 0 : 255)),
+    };
+
+    const output = await renderer.render(
+      `<img src="test://pixels" style="width: 2px; height: 2px" />`,
+      {
+        width: 2,
+        height: 2,
+        format: "raw",
+        images: [{ src: "test://pixels", data: pixels }],
+      },
+    );
+
+    expect([...output]).toEqual([...pixels.data]);
   });
 });
