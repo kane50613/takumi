@@ -36,35 +36,62 @@ const ESCAPES: Record<string, string> = {
   "'": "&#39;",
 };
 
-function interpolate(value: HtmlValue): string {
+/** The parts of the markup interpolating `value` adds, and the callbacks its nested markup carries. */
+function interpolate(
+  value: HtmlValue,
+  parts: (string | Promise<string>)[],
+  callbacks: EscapedHtmlCallback[],
+): void {
   if (value === null || value === undefined || typeof value === "boolean") {
-    return "";
+    return;
   }
 
   if (Array.isArray(value)) {
-    return value.map(interpolate).join("");
+    for (const item of value) {
+      interpolate(item, parts, callbacks);
+    }
+
+    return;
   }
 
   if (isEscapedHtml(value)) {
-    return String(value);
+    // Hono's `html` carries nested markup's callbacks up, so they run on the whole document.
+    callbacks.push(...(value.callbacks ?? []));
+    parts.push(value.toString());
+
+    return;
   }
 
-  return String(value).replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char);
+  parts.push(String(value).replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char));
 }
 
 /**
  * HTML markup with each interpolated value escaped, as Hono's `html` template escapes it, so text
  * from a request cannot add elements. Pass the result to `render` as you would an HTML string.
- * <https://hono.dev/docs/helpers/html>
+ * Nested markup that resolves later, such as Hono's `Suspense`, keeps resolving when `render` reads
+ * the result. <https://hono.dev/docs/helpers/html>
  */
 export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): EscapedHtml {
-  let markup = strings[0] ?? "";
+  const parts: (string | Promise<string>)[] = [strings[0] ?? ""];
+  const callbacks: EscapedHtmlCallback[] = [];
 
   for (const [index, value] of values.entries()) {
-    markup += interpolate(value) + (strings[index + 1] ?? "");
+    interpolate(value, parts, callbacks);
+    parts.push(strings[index + 1] ?? "");
   }
 
-  return Object.assign(new String(markup), { isEscaped: true as const });
+  if (parts.every((part) => typeof part === "string")) {
+    return Object.assign(new String(parts.join("")), {
+      isEscaped: true as const,
+      ...(callbacks.length > 0 ? { callbacks } : {}),
+    });
+  }
+
+  return {
+    isEscaped: true,
+    callbacks,
+    toString: async () => (await Promise.all(parts)).join(""),
+  };
 }
 
 /**

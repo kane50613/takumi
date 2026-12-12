@@ -28,3 +28,31 @@ describe("html", () => {
     expect(node).toBe("<div>&lt;x&gt;</div>");
   });
 });
+
+describe("html with nested markup that resolves later", () => {
+  test("keeps resolving nested markup whose text arrives later", async () => {
+    const later = { isEscaped: true as const, toString: async () => "<b>ready</b>" };
+    const { node } = await resolveDocument(html`<div>${later}</div>`);
+
+    expect(node).toBe("<div><b>ready</b></div>");
+  });
+
+  test("carries nested markup's callbacks to the document", async () => {
+    const appended = Object.assign(new String(""), {
+      isEscaped: true as const,
+      callbacks: [
+        ({ buffer }: { buffer?: [string] }) => {
+          if (buffer) {
+            buffer[0] += "<i>late</i>";
+          }
+
+          return undefined;
+        },
+      ],
+    });
+    // prettier-ignore
+    const { node } = await resolveDocument(html`<div>x</div>${appended}`);
+
+    expect(node).toBe("<div>x</div><i>late</i>");
+  });
+});

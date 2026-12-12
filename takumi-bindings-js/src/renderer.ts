@@ -289,7 +289,12 @@ export async function resolveImageLoaders(images: ImagesInput): Promise<ImageSou
       return {
         src,
         data: isRgbaImage(resolved)
-          ? { ...resolved, data: asView(resolved.data) }
+          ? {
+              width: resolved.width,
+              height: resolved.height,
+              data: asView(resolved.data),
+              premultiplied: resolved.premultiplied,
+            }
           : asView(resolved),
         cache: own ?? cache,
       };
