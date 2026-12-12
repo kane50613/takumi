@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the docs and deploys them to Vercel from CI, then writes the preview alias to $GITHUB_OUTPUT.
-# A pull request deploys a preview to its branch alias. A push to master deploys production, or a
+# A pull request deploys a preview to its branch alias. A push to v2 deploys production, or a
 # preview at preview.takumi.kane.tw while a pending changeset means the release PR is still open,
 # so production keeps the docs of the published release.
 set -eu

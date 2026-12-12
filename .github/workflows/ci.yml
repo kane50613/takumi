@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, v2]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -24,8 +24,9 @@ env:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # A cancelled master run saves no Rust cache, the one cache pull requests restore, and can stop publish halfway.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  # A cancelled master run saves no Rust cache, the one cache pull requests restore, and a cancelled
+  # release branch run can stop publish halfway.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/v2' }}
 
 # Jobs are grouped by package
 jobs:
@@ -210,7 +211,7 @@ jobs:
         run: cargo audit
 
       - name: Test Publish (--dry-run)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/v2')
         run: cargo publish --locked --dry-run --workspace
 
   build-helpers:
@@ -335,7 +336,7 @@ jobs:
             oven/bun:alpine bun test
 
   # The targets nothing else in the pipeline reads; they take longer than every other job
-  # put together, so only master builds them, right before it publishes.
+  # put together, so only the release branches build them, right before they publish.
   build-napi-platforms:
     if: github.event_name != 'pull_request'
     needs: build-helpers
@@ -370,7 +371,7 @@ jobs:
     steps: *napi-steps
 
   # The binaries the @takumi-rs/cli platform packages ship, and the archives `cargo binstall`
-  # downloads from the takumi-cli release. Like the N-API platforms, only master builds them.
+  # downloads from the takumi-cli release. Like the N-API platforms, only the release branches build them.
   build-cli:
     if: github.event_name != 'pull_request'
     strategy:
@@ -1238,7 +1239,7 @@ jobs:
   version-pr:
     name: Version PR
     runs-on: ubuntu-slim
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/v2')
     permissions:
       contents: write
       pull-requests: write
@@ -1269,7 +1270,7 @@ jobs:
     # ubuntu-slim stops a job at 15 minutes, which publishing every npm package and crate passes.
     runs-on: ubuntu-latest
     needs: [pass-test, build-napi-platforms, build-cli]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/v2')
     permissions:
       contents: write
       id-token: write
@@ -1363,7 +1364,7 @@ jobs:
     name: Attach takumi-cli archives
     runs-on: ubuntu-slim
     needs: [publish, build-cli]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/v2')
     permissions:
       contents: write
     steps:
@@ -1411,7 +1412,8 @@ jobs:
     name: Deploy docs
     runs-on: ubuntu-slim
     needs: [pass-test, docs-changed]
-    if: github.ref == 'refs/heads/master' || needs.docs-changed.outputs.docs == 'true'
+    # The stable docs deploy from v2 while master carries the v3 alpha.
+    if: github.ref == 'refs/heads/v2' || (github.event_name == 'pull_request' && needs.docs-changed.outputs.docs == 'true')
     permissions:
       contents: read
       pull-requests: write
