@@ -3,12 +3,84 @@ import type { TakumiWarning } from "./types";
 
 const shownCharacters = 20;
 
-/** Prints `message` with `console.warn` in the form takumi's Rust warnings take. */
-function warn(message: string): void {
+/** How much the logger reports: `"warn"` and below print, and `"silent"` prints nothing. */
+export type LogLevel = "debug" | "info" | "warn" | "error" | "silent";
+
+/** A warning the logger hands its handler. */
+export type LogEntry = {
+  level: "warn";
+  warning: TakumiWarning;
+  message: string;
+};
+
+/** Where takumi's warnings go when no caller asked for them. */
+export type LoggerOptions = {
+  /** The least severe entry to report. @default "warn" */
+  level?: LogLevel;
+  /** Receives each entry in place of the console. Passing `undefined` puts the console back. */
+  handler?: (entry: LogEntry) => void;
+};
+
+type LoggerState = { level: LogLevel; handler?: (entry: LogEntry) => void };
+
+/**
+ * Shared through the global object, since each takumi package bundles its own copy of this module
+ * and one `configure` call has to reach them all.
+ */
+const stateKey = Symbol.for("takumi.logger");
+
+function isLoggerState(value: unknown): value is LoggerState {
+  return typeof value === "object" && value !== null && "level" in value;
+}
+
+function loggerState(): LoggerState {
+  const shared: unknown = Reflect.get(globalThis, stateKey);
+
+  if (isLoggerState(shared)) {
+    return shared;
+  }
+
+  const state: LoggerState = { level: "warn" };
+
+  Reflect.set(globalThis, stateKey, state);
+
+  return state;
+}
+
+/** Where takumi prints the warnings no caller asked to receive. */
+export const logger: {
+  /** Changes the level, or hands every entry to `handler` instead of the console. */
+  configure(options: LoggerOptions): void;
+} = {
+  configure(options: LoggerOptions): void {
+    const state = loggerState();
+
+    if (options.level !== undefined) {
+      state.level = options.level;
+    }
+
+    if ("handler" in options) {
+      state.handler = options.handler;
+    }
+  },
+};
+
+/** Hands `warning` to the logger, printing it with `console.warn` unless a handler takes it. */
+function warn(warning: TakumiWarning): void {
+  const { level, handler } = loggerState();
+
+  if (level === "error" || level === "silent") {
+    return;
+  }
+
   try {
-    console.warn(`takumi: ${message}`);
+    if (handler) {
+      handler({ level: "warn", warning, message: warning.message });
+    } else {
+      console.warn(`takumi: ${warning.message}`);
+    }
   } catch {
-    // A `console.warn` that throws must not fail the render that gave the warning.
+    // A handler or `console.warn` that throws must not fail the render that gave the warning.
   }
 }
 
@@ -32,7 +104,10 @@ function messageOf(cause: unknown): string {
  * @internal
  */
 export function warnFontLoadFailed(source: string, error: unknown): void {
-  warn(`Failed to load the font ${source}: ${messageOf(error)}`);
+  warn({
+    code: "font-load-failed",
+    message: `Failed to load the font ${source}: ${messageOf(error)}`,
+  });
 }
 
 /**
@@ -51,32 +126,37 @@ export function warnUndrawn(
     const rest = more > 0 ? ` or ${more} more characters` : "";
     const them = missingCharacters.length > 1 ? "them" : "it";
 
-    warn(
-      `No font draws "${shown}"${rest}. Add a font that covers ${them} to \`fonts\`, or return one from \`loadFallbacks\`.`,
-    );
+    warn({
+      code: "missing-glyph",
+      message: `No font draws "${shown}"${rest}. Add a font that covers ${them} to \`fonts\`, or return one from \`loadFallbacks\`.`,
+    });
   }
 
   for (const family of unresolvedFamilies) {
-    warn(
-      `No font provides the family "${family}". Add a font named "${family}" to \`fonts\`, or correct the name.`,
-    );
+    warn({
+      code: "unresolved-font-family",
+      message: `No font provides the family "${family}". Add a font named "${family}" to \`fonts\`, or correct the name.`,
+    });
   }
 
   for (const { src, error } of failedImages) {
-    warn(`Failed to load the image ${src}: ${messageOf(error)}`);
+    warn({
+      code: "image-load-failed",
+      message: `Failed to load the image ${src}: ${messageOf(error)}`,
+    });
   }
 }
 
 /**
- * Prints the warnings a binding call gave. An unresolved family is left out, since
+ * Hands the warnings a binding call gave to the logger. An unresolved family is left out, since
  * {@link warnUndrawn} names it from what the render needs.
  *
  * @internal
  */
 export function warnGiven(warnings: TakumiWarning[]): void {
-  for (const { code, message } of warnings) {
-    if (code !== "unresolved-font-family") {
-      warn(message);
+  for (const warning of warnings) {
+    if (warning.code !== "unresolved-font-family") {
+      warn(warning);
     }
   }
 }
