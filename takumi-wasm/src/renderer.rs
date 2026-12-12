@@ -174,7 +174,7 @@ impl Renderer {
   #[wasm_bindgen(js_name = clearCache)]
   pub fn clear_cache(
     &self,
-    #[wasm_bindgen(unchecked_param_type = "CacheKind")] kind: Option<String>,
+    #[wasm_bindgen(unchecked_param_type = "CacheKind | undefined")] kind: Option<String>,
   ) -> Result<(), js_sys::Error> {
     let kind = kind
       .map(|name| {
