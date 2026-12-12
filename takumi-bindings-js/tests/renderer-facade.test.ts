@@ -1125,3 +1125,26 @@ test("prints the warnings the read and the render gave, once", async () => {
 
   expect(warnings()).toEqual(["takumi: read", "takumi: render", "takumi: render"]);
 });
+
+test("prints the warnings loading the fonts gave when the render rejects", async () => {
+  const { fonts } = fontBackend();
+  const warnings = printed();
+  const failing = { name: "Flaky", optional: true, data: () => Promise.reject(new Error("gone")) };
+  const prepared = await reported.readSource(
+    fonts,
+    textNode("a"),
+    {},
+    { fonts: [failing] },
+    () => ({
+      output: { images: [], fonts: [] },
+      warnings: [],
+    }),
+  );
+
+  await expect(
+    reported.renderPrepared(fonts, prepared, {}, () => {
+      throw new Error("render failed");
+    }),
+  ).rejects.toThrow("render failed");
+  expect(warnings()).toEqual([expect.stringContaining("takumi: Failed to load the font Flaky")]);
+});

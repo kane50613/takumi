@@ -700,12 +700,16 @@ export function renderPrepared<
         }
       : undefined;
 
+  // The warnings loading the fonts gave, which print even when the render then rejects.
+  const loaded: TakumiWarning[] = [];
+
   return registry
     .resolveResources(
       state.fonts && registry.loaders(state.fonts, fetch),
       state.images,
       state.fontFamilies,
       async ({ images, fontFamilies, fontScope: { listed, failed = [] }, warnings }) => {
+        loaded.push(...warnings);
         signal?.throwIfAborted();
 
         const rendered = await call(
@@ -721,14 +725,21 @@ export function renderPrepared<
           signal,
         );
 
-        return { ...rendered, warnings: [...warnings, ...fromBinding(rendered.warnings)] };
+        return { ...rendered, warnings: [...loaded.splice(0), ...fromBinding(rendered.warnings)] };
       },
       { files, implicitFamilies: state.implicitFamilies },
     )
-    .then(({ output, warnings }) => {
-      emit([...state.warnings.splice(0), ...warnings]);
+    .then(
+      ({ output, warnings }) => {
+        emit([...state.warnings.splice(0), ...warnings]);
 
-      return output;
-    })
+        return output;
+      },
+      (error: unknown) => {
+        emit([...state.warnings.splice(0), ...loaded]);
+
+        throw error;
+      },
+    )
     .finally(() => registry.dropUnkept(state.loadedFonts));
 }
