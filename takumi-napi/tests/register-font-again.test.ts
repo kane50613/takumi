@@ -23,17 +23,17 @@ test("one font registered under two families draws both in it", async () => {
     renderer.render(text("Beta"), options),
   ]);
 
-  expect(Buffer.compare(drawnInAlpha, drawnInBeta)).toBe(0);
+  expect(Buffer.compare(drawnInAlpha.output, drawnInBeta.output)).toBe(0);
 });
 
 test("a font registered again after its family is removed loads its bytes again", async () => {
   const renderer = new Renderer();
 
   await renderer.registerFont({ name: "Alpha", data: fontData });
-  const drawn = await renderer.render(text("Alpha"), options);
+  const drawn = (await renderer.render(text("Alpha"), options)).output;
 
   renderer.unregisterFont("Alpha");
   await renderer.registerFont({ name: "Beta", data: fontData });
 
-  expect(Buffer.compare(await renderer.render(text("Beta"), options), drawn)).toBe(0);
+  expect(Buffer.compare((await renderer.render(text("Beta"), options)).output, drawn)).toBe(0);
 });

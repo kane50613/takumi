@@ -40,6 +40,7 @@ pub mod renderer;
 #[cfg(feature = "wasm")]
 pub mod source;
 pub mod source_cache;
+#[cfg(feature = "wasm")]
 pub mod warning;
 
 #[cfg(feature = "wasm")]

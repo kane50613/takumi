@@ -1,13 +1,17 @@
 use napi::bindgen_prelude::*;
 use takumi_raster::{render, write_image};
 
-use crate::{map_error, pool::install, render_job::RenderJob};
+use crate::{
+  map_error,
+  render_job::RenderJob,
+  warning::{Reported, reported},
+};
 
 pub struct RenderTask(pub(crate) RenderJob);
 
 impl Task for RenderTask {
-  type Output = Vec<u8>;
-  type JsValue = Buffer;
+  type Output = Reported<Vec<u8>>;
+  type JsValue = Reported<Buffer>;
 
   fn compute(&mut self) -> Result<Self::Output> {
     let options = &self.0.options;
@@ -16,7 +20,7 @@ impl Task for RenderTask {
       .unwrap_or_default()
       .raster(options.quality, options.lossless);
 
-    install(|| {
+    reported(|| {
       let image = render(self.0.raster()?).map_err(map_error)?;
       let Some(format) = format else {
         return Ok(image.into_raw());
@@ -30,6 +34,6 @@ impl Task for RenderTask {
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(output.into())
+    Ok(output.map(Into::into))
   }
 }

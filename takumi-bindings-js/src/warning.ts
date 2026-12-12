@@ -1,10 +1,15 @@
 import type { FailedImage } from "./fetch/images";
+import type { TakumiWarning } from "./types";
 
 const shownCharacters = 20;
 
 /** Prints `message` with `console.warn` in the form takumi's Rust warnings take. */
 function warn(message: string): void {
-  console.warn(`takumi: ${message}`);
+  try {
+    console.warn(`takumi: ${message}`);
+  } catch {
+    // A `console.warn` that throws must not fail the render that gave the warning.
+  }
 }
 
 /** The message of `cause`, which can be any thrown value. */
@@ -59,5 +64,19 @@ export function warnUndrawn(
 
   for (const { src, error } of failedImages) {
     warn(`Failed to load the image ${src}: ${messageOf(error)}`);
+  }
+}
+
+/**
+ * Prints the warnings a binding call gave. An unresolved family is left out, since
+ * {@link warnUndrawn} names it from what the render needs.
+ *
+ * @internal
+ */
+export function warnGiven(warnings: TakumiWarning[]): void {
+  for (const { code, message } of warnings) {
+    if (code !== "unresolved-font-family") {
+      warn(message);
+    }
   }
 }

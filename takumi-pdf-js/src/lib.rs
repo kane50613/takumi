@@ -25,7 +25,7 @@ use takumi_bindings_common::{
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
   stylesheet,
-  warning::WarningLog,
+  warning::reported,
 };
 use takumi_core::{
   Fonts,
@@ -216,8 +216,6 @@ impl PdfRenderer {
   /// Creates a renderer with the bundled last-resort fonts.
   #[wasm_bindgen(constructor)]
   pub fn new(options: Option<RendererOptionsType>) -> Result<PdfRenderer, js_sys::Error> {
-    WarningLog::print_to_console();
-
     let options: RendererOptions = options
       .map(|options| from_value(options.into()).map_err(map_error))
       .transpose()?
@@ -336,109 +334,109 @@ impl PdfRenderer {
 
   /// Renders a node tree to PDF bytes. Without options the output is paged A4;
   /// `viewport` renders a single fixed page instead.
-  #[wasm_bindgen(unchecked_return_type = "Uint8Array<ArrayBuffer>")]
+  #[wasm_bindgen(unchecked_return_type = "Reported<Uint8Array<ArrayBuffer>>")]
   pub fn render(
     &self,
     node: NodeType,
     options: Option<PdfRenderOptionsType>,
-  ) -> Result<Vec<u8>, js_sys::Error> {
-    let (node, options) = self.read_document(node, options.map(Into::into))?;
-    let Layout {
-      viewport,
-      page,
-      images,
-      grapheme_images,
-      lang,
-    } = self.layout(&options)?;
-    let fonts = self.fonts.for_render(&options.font_scope);
+  ) -> Result<JsValue, JsValue> {
+    reported(|| -> Result<_, js_sys::Error> {
+      let (node, options) = self.read_document(node, options.map(Into::into))?;
+      let Layout {
+        viewport,
+        page,
+        images,
+        grapheme_images,
+        lang,
+      } = self.layout(&options)?;
+      let fonts = self.fonts.for_render(&options.font_scope);
 
-    takumi_pdf::render(PdfOptions {
-      viewport,
-      fonts: &fonts,
-      node,
-      stylesheet: stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?,
-      images,
-      grapheme_images,
-      cache: self.cache.clone(),
-      page,
-      page_ranges: options
-        .page_ranges
-        .map(|ranges| ranges.into_iter().map(PageRange::from).collect()),
-      background_color: page_background(options.background_color.as_deref())?,
-      header: options.header.map(Band::from).and_then(Band::node),
-      footer: options.footer.map(Band::from).and_then(Band::node),
-      pages: options.pages.map(PageRules::from).unwrap_or_default(),
-      font_families: options.font_families.map(FontFamily::from_names),
-      lang,
-      metadata: options.metadata.map(PdfMetadata::try_from).transpose()?,
-      producer: None,
-      outline: options.outline.unwrap_or(false),
-      standard: options.pdfa.map(PdfStandard::from).unwrap_or_default(),
-      tagged: options.tagged.map(Tagging::from).unwrap_or_default(),
-      attachments: options
-        .attachments
-        .unwrap_or_default()
-        .into_iter()
-        .map(Attachment::try_from)
-        .collect::<Result<_, _>>()?,
-      uncovered_text: options
-        .uncovered_text
-        .map(UncoveredText::from)
-        .unwrap_or_default(),
+      takumi_pdf::render(PdfOptions {
+        viewport,
+        fonts: &fonts,
+        node,
+        stylesheet: stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?,
+        images,
+        grapheme_images,
+        cache: self.cache.clone(),
+        page,
+        page_ranges: options
+          .page_ranges
+          .map(|ranges| ranges.into_iter().map(PageRange::from).collect()),
+        background_color: page_background(options.background_color.as_deref())?,
+        header: options.header.map(Band::from).and_then(Band::node),
+        footer: options.footer.map(Band::from).and_then(Band::node),
+        pages: options.pages.map(PageRules::from).unwrap_or_default(),
+        font_families: options.font_families.map(FontFamily::from_names),
+        lang,
+        metadata: options.metadata.map(PdfMetadata::try_from).transpose()?,
+        producer: None,
+        outline: options.outline.unwrap_or(false),
+        standard: options.pdfa.map(PdfStandard::from).unwrap_or_default(),
+        tagged: options.tagged.map(Tagging::from).unwrap_or_default(),
+        attachments: options
+          .attachments
+          .unwrap_or_default()
+          .into_iter()
+          .map(Attachment::try_from)
+          .collect::<Result<_, _>>()?,
+        uncovered_text: options
+          .uncovered_text
+          .map(UncoveredText::from)
+          .unwrap_or_default(),
+      })
+      .map_err(map_error)
     })
-    .map_err(map_error)
   }
 
   /// Lays out a node tree without rendering and returns its size in CSS px.
   /// Page options lay out at the full page width, like a header/footer band;
   /// `pageNumber` / `totalPages` hooks are filled with three-digit counters.
-  #[wasm_bindgen]
+  #[wasm_bindgen(unchecked_return_type = "Reported<MeasuredSize>")]
   pub fn measure(
     &self,
     node: NodeType,
     options: Option<MeasureOptionsType>,
-  ) -> Result<MeasuredSizeType, js_sys::Error> {
-    let (node, mut options) = self.read_document(node, options.map(Into::into))?;
-    let inputs = self.measure_inputs(&mut options, None)?;
-    let measured = takumi_pdf::measure(inputs.options(node)).map_err(map_error)?;
+  ) -> Result<JsValue, JsValue> {
+    reported(|| -> Result<_, js_sys::Error> {
+      let (node, mut options) = self.read_document(node, options.map(Into::into))?;
+      let inputs = self.measure_inputs(&mut options, None)?;
+      let measured = takumi_pdf::measure(inputs.options(node)).map_err(map_error)?;
 
-    Ok(
       to_value(&MeasuredSizeOutput {
         width: measured.width,
         height: measured.height,
       })
-      .map_err(map_error)?
-      .unchecked_into(),
-    )
+      .map_err(map_error)
+    })
   }
 
   /// Reads the images a document and its bands look up and the pending fonts their text loads.
+  #[wasm_bindgen(unchecked_return_type = "Reported<RenderNeeds>")]
   pub fn needs(
     &self,
     node: NodeType,
     options: Option<PdfRenderOptionsType>,
     fonts: Option<ListedFontsType>,
-  ) -> Result<RenderNeedsType, js_sys::Error> {
-    let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let (node, mut options) = self.read_document(node, options.map(Into::into))?;
+  ) -> Result<JsValue, JsValue> {
+    reported(|| -> Result<_, js_sys::Error> {
+      let listed = self.fonts.listed(fonts.map(Into::into))?;
+      let (node, mut options) = self.read_document(node, options.map(Into::into))?;
 
-    retain_svg(&mut options.images);
+      retain_svg(&mut options.images);
 
-    let inputs = self.measure_inputs(&mut options, listed.as_ref())?;
-    let bands = options
-      .bands_mut()
-      .filter_map(|band| band.node().cloned())
-      .collect::<Vec<_>>();
-    let needs = once(node)
-      .chain(bands)
-      .map(|tree| takumi_pdf::needs(inputs.options(tree)))
-      .collect::<Result<RenderNeeds, _>>()
-      .map_err(map_error)?;
+      let inputs = self.measure_inputs(&mut options, listed.as_ref())?;
+      let bands = options
+        .bands_mut()
+        .filter_map(|band| band.node().cloned())
+        .collect::<Vec<_>>();
+      let needs = once(node)
+        .chain(bands)
+        .map(|tree| takumi_pdf::needs(inputs.options(tree)))
+        .collect::<Result<RenderNeeds, _>>()
+        .map_err(map_error)?;
 
-    Ok(
-      to_value(&NeedsOutput::new(needs, listed.as_ref()))
-        .map_err(map_error)?
-        .unchecked_into(),
-    )
+      to_value(&NeedsOutput::new(needs, listed.as_ref())).map_err(map_error)
+    })
   }
 }
