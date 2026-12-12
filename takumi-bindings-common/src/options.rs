@@ -5,10 +5,9 @@ use std::{collections::HashMap, sync::Arc};
 use serde::Deserialize;
 use takumi_core::{
   Error, Fonts,
-  keyframes::deserialize_optional_keyframes,
   layout::{inline::GraphemeImages, node::Node},
   resources::{cache::Cache, image::ImageSource as DecodedImage},
-  style::{CssSource, FontFamily, KeyframesRule, StyleSheet},
+  style::{CssSource, FontFamily, StyleSheet},
   viewport::{ColorScheme, Viewport},
 };
 use takumi_raster::{
@@ -51,11 +50,6 @@ pub struct RenderOptions {
   pub grapheme_images: Option<GraphemeImages>,
   /// CSS to apply before rendering.
   pub css: Option<Vec<CssSource>>,
-  /// Deprecated alias of `css`.
-  pub stylesheets: Option<Vec<String>>,
-  /// Deprecated top-level keyframes.
-  #[serde(default, deserialize_with = "deserialize_optional_keyframes")]
-  pub keyframes: Option<Vec<KeyframesRule>>,
   /// The families the render falls back through, in order.
   pub font_families: Option<Vec<String>>,
   /// The fonts the render lists and the ones that failed.
@@ -159,11 +153,6 @@ pub struct RenderAnimationOptions<S> {
   pub grapheme_images: Option<GraphemeImages>,
   /// CSS to apply before rendering.
   pub css: Option<Vec<CssSource>>,
-  /// Deprecated alias of `css`.
-  pub stylesheets: Option<Vec<String>>,
-  /// Deprecated top-level keyframes.
-  #[serde(default, deserialize_with = "deserialize_optional_keyframes")]
-  pub keyframes: Option<Vec<KeyframesRule>>,
   /// The families the render falls back through, in order.
   pub font_families: Option<Vec<String>>,
   /// The fonts the render lists and the ones that failed.

@@ -52,7 +52,7 @@ use takumi_core::{
   html::{FromHtmlOptions, parse_html},
   layout::node::Node,
   resources::font::{FontResource, Fonts},
-  style::{CssSource, KeyframesRule, StyleSheet},
+  style::{CssSource, StyleSheet},
 };
 
 /// A font family produced by `registerFont`, with the faces it contains.
@@ -238,31 +238,18 @@ impl NodeSource {
 pub(crate) struct RenderInput {
   source: NodeSource,
   css: Option<Vec<CssSource>>,
-  keyframes: Vec<KeyframesRule>,
 }
 
 impl RenderInput {
-  pub(crate) fn new(
-    source: NodeSource,
-    css: Option<Vec<CssSource>>,
-    keyframes: Vec<KeyframesRule>,
-  ) -> Self {
-    Self {
-      source,
-      css,
-      keyframes,
-    }
+  pub(crate) fn new(source: NodeSource, css: Option<Vec<CssSource>>) -> Self {
+    Self { source, css }
   }
 
   /// The node tree and the stylesheet the render uses, `<style>` elements of HTML included.
   pub(crate) fn resolve(self, state: &RendererState) -> Result<(Node, Arc<StyleSheet>)> {
     let (node, document_css) = self.source.into_parts(&state.sources)?;
-    let stylesheet = stylesheet(
-      &state.cache,
-      append_css(self.css, document_css),
-      self.keyframes,
-    )
-    .map_err(map_error)?;
+    let stylesheet =
+      stylesheet(&state.cache, append_css(self.css, document_css)).map_err(map_error)?;
 
     Ok((node, stylesheet))
   }
