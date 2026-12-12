@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { container, image, text } from "@takumi-rs/helpers";
-import { fromJsx } from "@takumi-rs/helpers/jsx";
+import { container, fromJsx, image, Renderer, type RenderOptions, text } from "../src/export";
 import { Glob } from "bun";
-import { Renderer, type RenderOptions } from "../src/export";
 
 const glob = new Glob("../assets/fonts/**/*.{woff2,ttf}");
 const files = await Array.fromAsync(glob.scan());
@@ -30,7 +28,7 @@ const node = container({
         borderRadius: "50%",
       },
     }),
-    text("Remote"),
+    text({ text: "Remote" }),
     image({
       src: localImagePath,
       width: 96,
@@ -39,7 +37,7 @@ const node = container({
         borderRadius: "25%",
       },
     }),
-    text("Local"),
+    text({ text: "Local" }),
     image({
       src: dataUri,
       width: 96,
@@ -48,7 +46,7 @@ const node = container({
         borderRadius: "25%",
       },
     }),
-    text("Data URI"),
+    text({ text: "Data URI" }),
   ],
   style: {
     justifyContent: "center",
@@ -264,20 +262,7 @@ describe("render", () => {
     expect(animated.width).toBe(150);
   });
 
-  test("measures through the deprecated stylesheets alias", async () => {
-    const node = { type: "container", tagName: "div" } as const;
-    const sheet = "div { width: 120px; height: 40px; }";
-
-    const [viaCss, viaAlias] = await Promise.all([
-      renderer.measure(node, { width: 200, height: 100, css: [sheet] }),
-      renderer.measure(node, { width: 200, height: 100, stylesheets: [sheet] }),
-    ]);
-
-    expect(viaAlias).toEqual(viaCss);
-    expect(viaAlias.width).toBe(120);
-  });
-
-  test("with structured keyframes in render options", async () => {
+  test("with a keyframes rule in css", async () => {
     const animated = await renderer.measure(
       {
         type: "container",
@@ -297,17 +282,14 @@ describe("render", () => {
               animation-fill-mode: both;
             }
           `,
-        ],
-        keyframes: {
-          grow: {
-            from: {
-              width: "100px",
-            },
-            to: {
-              width: "200px",
-            },
+          {
+            keyframes: "grow",
+            steps: [
+              { offset: "from", style: { width: "100px" } },
+              { offset: "to", style: { width: "200px" } },
+            ],
           },
-        },
+        ],
       },
     );
 

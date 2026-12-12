@@ -39,7 +39,7 @@ Interactive pseudo-classes such as `:hover` and `:focus` parse but never match. 
 
 ### Tailwind and `rem`
 
-The built-in parser applies no Tailwind Preflight by default, so elements keep their default margins. In a tree without an `<html>` root, `rem` resolves against the viewport's font size, which is 16px. A full HTML document passed to `fromHtml` keeps its `<html>` element, so a font size there sets the `rem` basis. See [Styles](/docs/styles#preflight) and the [reference](/docs/reference).
+The built-in parser applies no Tailwind Preflight by default, so elements keep their default margins. In a tree without an `<html>` root, `rem` resolves against the viewport's font size, which is 16px. A full HTML document keeps its `<html>` element, so a font size there sets the `rem` basis. See [Styles](/docs/styles#preflight) and the [reference](/docs/reference).
 
 ### Strict style objects
 

@@ -1,7 +1,6 @@
 import { mkdir } from "node:fs/promises";
-import { googleFonts } from "@takumi-rs/helpers";
 import { write } from "bun";
-import { measure, render } from "takumi-pdf";
+import { googleFonts, measure, render } from "takumi-pdf";
 import { PageNumber, TotalPages } from "takumi-pdf/primitives";
 import { facturXml, facturXmp, invoice } from "./facturx";
 import { InvoiceDocument } from "./invoice";
@@ -18,7 +17,7 @@ const images = [
   },
 ];
 
-const fonts = await googleFonts([{ name: "Inter", weight: [400, 500, 600] }]);
+const fonts = await googleFonts({ families: [{ name: "Inter", weight: [400, 500, 600] }] });
 
 const footer = (
   <div tw="flex w-full justify-between px-12 text-[10px] text-[#6b7280]">

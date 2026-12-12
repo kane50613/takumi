@@ -40,7 +40,7 @@ const png = await renderer.render(
 );
 ```
 
-`render()` returns a PNG `Uint8Array` unless you set `format`. WebP output is always lossless in this binding. To build the tree from JSX or HTML, use [`@takumi-rs/helpers`](https://www.npmjs.com/package/@takumi-rs/helpers).
+`render()` returns a PNG `Uint8Array` unless you set `format`. WebP output is always lossless in this binding. `fromJsx()` builds the tree from JSX, and `render()` also takes an HTML string.
 
 ## Load the binary on other runtimes
 

@@ -113,8 +113,6 @@ export function GET() {
 }
 ```
 
-`emoji: "from-font"` is a deprecated name for `false`.
-
 `takumi-js` draws emoji through a [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters) it builds with `defaultFallbacks({ emoji })`. A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` fetches no emoji unless you pass the same to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images:
 
 ```ts twoslash title="Draw emoji on your own renderer"

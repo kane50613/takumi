@@ -5,10 +5,9 @@ import type {
   CacheOptions,
   CacheStats,
   CssInput,
-  FontCacheOptions,
   Node,
   RendererOptions,
-} from "@takumi-rs/helpers";
+} from "@takumi-rs/bindings-js";
 
 export type {
   CacheMode,
@@ -16,7 +15,6 @@ export type {
   CacheMemoryStats,
   CacheOptions,
   CacheStats,
-  FontCacheOptions,
   RendererOptions,
 };
 

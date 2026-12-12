@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type CacheStats, container, image, type RendererOptions, text } from "@takumi-rs/helpers";
+import { container, image, text } from "../../src/nodes";
+import type { CacheStats, RendererOptions } from "../../src/types";
 import { testFontEviction } from "./font-eviction";
 
 /** A binding's `Renderer`, as the suites every binding runs drive it. */
@@ -25,7 +26,7 @@ export function testCache(Renderer: BindingRenderer): void {
 function testCacheStats(Renderer: BindingRenderer) {
   const node = container({
     style: { width: 256, height: 64, fontSize: 32, fontFamily: "Mono", backgroundColor: "#fff" },
-    children: [image({ src: "logo", width: 32, height: 32 }), text("cached 0O1lI")],
+    children: [image({ src: "logo", width: 32, height: 32 }), text({ text: "cached 0O1lI" })],
   });
 
   const options = {
@@ -86,7 +87,7 @@ function testFontCache(Renderer: BindingRenderer) {
   const node = (fontFamily: string) =>
     container({
       style: { width: 256, height: 64, fontFamily, fontSize: 32, backgroundColor: "#fff" },
-      children: [text("mono 0O1lI")],
+      children: [text({ text: "mono 0O1lI" })],
     });
 
   const options = { width: 256, height: 64 } as const;
@@ -105,21 +106,8 @@ function testFontCache(Renderer: BindingRenderer) {
     return font;
   };
 
-  describe("fontCacheMaxBytes", () => {
-    test("of 0 releases each font once its render settles, and loads it again when a render lists it", async () => {
-      const renderer = new Renderer({ fontCacheMaxBytes: 0 });
-      const mono = counted("Mono", monoData);
-      const sans = counted("Sans", sansData);
-
-      const first = await renderer.render(node("Mono"), { ...options, fonts: [mono] });
-      await renderer.render(node("Sans"), { ...options, fonts: [sans] });
-      const again = await renderer.render(node("Mono"), { ...options, fonts: [mono] });
-
-      expect(mono.loads).toBe(2);
-      expect(Buffer.compare(again, first)).toBe(0);
-    });
-
-    test("keeps none of them when cache.fonts is none", async () => {
+  describe("cache.fonts", () => {
+    test("of none releases each font once its render settles, and loads it again when a render lists it", async () => {
       const renderer = new Renderer({ cache: { fonts: "none" } });
       const mono = counted("Mono", monoData);
 
@@ -131,7 +119,7 @@ function testFontCache(Renderer: BindingRenderer) {
     });
 
     test("keeps fonts from registerFont", async () => {
-      const renderer = new Renderer({ fontCacheMaxBytes: 1 });
+      const renderer = new Renderer({ cache: { fonts: "none" } });
 
       await renderer.registerFont(monoData);
       const registered = await renderer.render(node("Geist Mono"), options);

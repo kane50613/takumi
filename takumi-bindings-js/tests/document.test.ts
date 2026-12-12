@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
-import { isNode } from "@takumi-rs/helpers";
+import { isNode } from "../src/nodes";
 import { resolveDocument } from "../src/document";
 import { lazy, sheetsOf } from "../src/wasm-renderer";
 

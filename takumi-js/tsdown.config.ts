@@ -10,9 +10,7 @@ const config: UserConfig = defineConfig({
     "backend/node": "src/backend/node.ts",
     "backend/wasm": "src/backend/wasm.ts",
     "helpers/index": "src/helpers/index.ts",
-    "helpers/emoji": "src/helpers/emoji.ts",
     "helpers/jsx": "src/helpers/jsx.ts",
-    "helpers/html": "src/helpers/html.ts",
   },
   deps: {
     neverBundle: ["#backend"],

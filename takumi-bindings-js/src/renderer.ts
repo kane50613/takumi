@@ -1,11 +1,8 @@
-import {
-  type CacheMode,
-  type FetchOptions,
-  fontFromUrl,
-  type GenericFontFamily,
-  type ImageFetchCache,
-} from "@takumi-rs/helpers";
-import { defaultStore, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import type { FetchOptions } from "./fetch";
+import { fetchImagesSettled } from "./fetch/images";
+import { defaultStore } from "./fetch/store";
+import { fontFromUrl, type GenericFontFamily } from "./fonts";
+import type { CacheMode } from "./types";
 import type { JsonSource } from "./node-source";
 import type { ListedFont, PrepareExtras } from "./prepared";
 import { warnFontLoadFailed } from "./warning";
@@ -40,10 +37,6 @@ export type FontDetails = {
    * subset of a family under the same `name` with its own ranges.
    */
   unicodeRange?: [number, number][];
-  /** @deprecated Register under `name` with `unicodeRange` instead. */
-  subsetOf?: string;
-  /** @deprecated Ignored; `unicodeRange` decides which subset serves a codepoint. */
-  subsetRank?: number;
   /**
    * CSS generic family keyword this font resolves for, so stacks ending in e.g.
    * `monospace` reach it without naming the family.
@@ -95,8 +88,6 @@ export type FontLoader =
   | (Omit<FontDetails, "data"> &
       FontPolicy & {
         data: () => Promise<FontDetails["data"]> | FontDetails["data"];
-        /** @deprecated Use `unicodeRange`. */
-        ranges?: [number, number][];
       } & ({ key: string } | { name: string }));
 
 /** @internal */
@@ -270,13 +261,9 @@ function faceKey(font: Exclude<FontLoader, string | ByteBuf>): string {
     .map(([start, end]) => `${start}-${end}`)
     .join(",");
 
-  return [
-    font.subsetOf ?? font.name ?? "",
-    font.weight ?? "",
-    font.style ?? "",
-    ranges,
-    font.generic ?? "",
-  ].join(":");
+  return [font.name ?? "", font.weight ?? "", font.style ?? "", ranges, font.generic ?? ""].join(
+    ":",
+  );
 }
 
 /**
@@ -351,13 +338,6 @@ type ResolvedResources = {
   /** The render's `fonts` list, with the held `@font-face` files that failed to load again and the optional fonts that failed. */
   fontScope: FontScope;
 };
-
-/**
- * How a render fetches `@font-face` files and the fonts its `fonts` list names by URL.
- *
- * @internal
- */
-export type FontFetch = FetchOptions & { fetchCache?: ImageFetchCache };
 
 /**
  * How a render loads fonts: leased to `lease`, adding the key or URL of each optional font and
@@ -647,7 +627,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   }
 
   /** Fetches the `@font-face` files `urls` with `fetch` and loads each under `load`, adding the ones that fail to it. */
-  async loadFontFiles(urls: string[], fetch: FontFetch, load: FontLoad): Promise<void> {
+  async loadFontFiles(urls: string[], fetch: FetchOptions, load: FontLoad): Promise<void> {
     const { images, failed } = await fetchImagesSettled({
       ...fetch,
       urls,

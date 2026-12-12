@@ -27,7 +27,6 @@
   },
   "overrides": {
     "@takumi-rs/core": "file:.packs/core.tgz",
-    "@takumi-rs/helpers": "file:.packs/helpers.tgz",
     "@takumi-rs/wasm": "file:.packs/wasm.tgz"
   }
 }

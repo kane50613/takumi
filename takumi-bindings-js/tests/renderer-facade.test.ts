@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { prepareSource, readSource, renderPrepared } from "../src/prepared";
+import type { Fallback, FallbackAsset } from "../src/fallbacks";
 import type { ListedFont, PrepareExtras } from "../src/prepared";
 import type { FontLoader, FontScope } from "../src/renderer";
-import { fontFromUrl, googleFonts, type Node } from "@takumi-rs/helpers";
+import { fontFromUrl, googleFonts } from "../src/fonts";
+import type { Node } from "../src/types";
 import { fontBackend } from "./font-backend";
 
 const bytes = () => new Uint8Array([1, 2, 3]);
@@ -109,16 +111,6 @@ const stub = () => {
     },
   };
 };
-
-describe("FontRegistry", () => {
-  test("hands a deprecated ranges loader to the backend as written", async () => {
-    const { backend, fonts } = fontBackend();
-
-    await fonts.register({ name: "Fam", ranges: [[0x41, 0x5a]], data: () => bytes() });
-
-    expect(backend.registerFont.mock.calls[0]?.[0]).toMatchObject({ ranges: [[0x41, 0x5a]] });
-  });
-});
 
 describe("readSource and renderPrepared abort policy", () => {
   test("a pre-aborted signal rejects before resources resolve", async () => {
@@ -821,6 +813,7 @@ describe("the warnings of a prepare", () => {
     images: [],
     fonts: [],
     missingCharacters: characters,
+    fallbacks: characters.map((grapheme): Fallback => ({ type: "text", grapheme })),
     unresolvedFamilies: ["Absent"],
   });
 
@@ -882,11 +875,11 @@ describe("the warnings of a prepare", () => {
       ...missing(images.length > 0 ? ["中"] : []),
       images: ["https://images.test/text.svg"],
     }));
-    const loadFallbackFonts = mock((_characters: string[]) => undefined);
+    const loadFallbacks = mock((_fallbacks: Fallback[]) => undefined);
 
-    await prepareSource(fonts, textNode("a"), {}, { images: { fetch }, loadFallbackFonts }, reads);
+    await prepareSource(fonts, textNode("a"), {}, { images: { fetch }, loadFallbacks }, reads);
 
-    expect(loadFallbackFonts.mock.calls).toEqual([[["中"]]]);
+    expect(loadFallbacks.mock.calls).toEqual([[[{ type: "text", grapheme: "中" }]]]);
   });
 
   test("loads the @font-face files that text in a downloaded image names", async () => {
@@ -904,7 +897,7 @@ describe("the warnings of a prepare", () => {
     expect(fetch.mock.calls.map(([input]) => String(input))).toContain(face);
   });
 
-  test("loadFallbackFonts loads a font under the key of one that failed", async () => {
+  test("loadFallbacks loads a font under the key of one that failed", async () => {
     const { fonts, held } = fontBackend();
     const reads = mock(() => missing(held.has("cjk") ? [] : ["中"]));
     const replacement = { key: "cjk", name: "CJK", data: mock(bytes) };
@@ -920,7 +913,7 @@ describe("the warnings of a prepare", () => {
       fonts,
       textNode("中"),
       {},
-      { fonts: [failing], loadFallbackFonts: () => [replacement] },
+      { fonts: [failing], loadFallbacks: () => [{ type: "font", font: replacement }] },
       reads,
     );
 
@@ -928,7 +921,7 @@ describe("the warnings of a prepare", () => {
     expect(missingOf(warnings())).toEqual([]);
   });
 
-  test("loadFallbackFonts fonts join the registered chain when the render names no fonts", async () => {
+  test("loadFallbacks fonts join the registered chain when the render names no fonts", async () => {
     const { fonts, held } = fontBackend();
     const reads = mock(() => missing(held.has("cjk") ? [] : ["中"]));
     const call = mock(
@@ -938,7 +931,7 @@ describe("the warnings of a prepare", () => {
       fonts,
       textNode("中"),
       {},
-      { loadFallbackFonts: () => [{ key: "cjk", name: "CJK", data: bytes }] },
+      { loadFallbacks: () => [{ type: "font", font: { key: "cjk", name: "CJK", data: bytes } }] },
       reads,
     );
 
@@ -949,11 +942,11 @@ describe("the warnings of a prepare", () => {
     expect(call.mock.calls[0]?.[1].fontScope.listed).toEqual(["cjk"]);
   });
 
-  test("loadFallbackFonts adds its fonts to the render and reads once more", async () => {
+  test("loadFallbacks adds its fonts to the render and reads once more", async () => {
     const { fonts, held } = fontBackend();
     const reads = mock(() => missing(held.has("cjk") ? [] : ["中"]));
-    const loadFallbackFonts = mock((_characters: string[]) => [
-      { key: "cjk", name: "CJK", data: bytes },
+    const loadFallbacks = mock((_fallbacks: Fallback[]): FallbackAsset[] => [
+      { type: "font", font: { key: "cjk", name: "CJK", data: bytes } },
     ]);
     const call = mock((_source: unknown, _options: { fontFamilies?: string[] }) => undefined);
     const warnings = printed();
@@ -961,13 +954,13 @@ describe("the warnings of a prepare", () => {
       fonts,
       textNode("中"),
       {},
-      { fonts: [{ name: "Latin", data: bytes }], fontFamilies: ["Latin"], loadFallbackFonts },
+      { fonts: [{ name: "Latin", data: bytes }], fontFamilies: ["Latin"], loadFallbacks },
       reads,
     );
 
     await renderPrepared(fonts, prepared, {}, call);
 
-    expect(loadFallbackFonts.mock.calls).toEqual([[["中"]]]);
+    expect(loadFallbacks.mock.calls).toEqual([[[{ type: "text", grapheme: "中" }]]]);
     expect(missingOf(warnings())).toEqual([]);
     expect(reads).toHaveBeenCalledTimes(3);
     expect(call.mock.calls[0]?.[1].fontFamilies).toEqual(["Latin", "CJK"]);

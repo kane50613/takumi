@@ -10,14 +10,14 @@
     "takumi-raster",
     "takumi-napi",
     "takumi-wasm",
-    "takumi-helpers"
+    "takumi-bindings-js"
   ],
   "excludeFolders": [
     "takumi/tests",
     "takumi-js/tests",
     "takumi-napi/tests",
     "takumi-wasm/tests",
-    "takumi-helpers/tests"
+    "takumi-bindings-js/tests"
   ],
   "excludeFiles": ["CHANGELOG.md"],
   "rules": [

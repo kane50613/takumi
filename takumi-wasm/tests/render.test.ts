@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, image, text } from "@takumi-rs/helpers";
+import { container, image, text } from "../src/export";
 import { Renderer } from "../bundlers/node";
 
 const assetsRoot = join(import.meta.dir, "../../assets");
@@ -40,7 +40,7 @@ const node = container({
         borderRadius: "25%",
       },
     }),
-    text("Data URI"),
+    text({ text: "Data URI" }),
   ],
   style: {
     justifyContent: "center",
@@ -376,8 +376,12 @@ describe("renderAsDataUrl", () => {
           animationIterationCount: "infinite",
         },
       });
-      const keyframes = {
-        grow: { "0%": { borderRadius: "0px" }, "100%": { borderRadius: "64px" } },
+      const grow = {
+        keyframes: "grow",
+        steps: [
+          { offset: "0%", style: { borderRadius: "0px" } },
+          { offset: "100%", style: { borderRadius: "64px" } },
+        ],
       };
 
       const staticOut = await renderer.renderAnimation({
@@ -393,7 +397,7 @@ describe("renderAsDataUrl", () => {
         height: 128,
         format: "webp",
         fps: 12,
-        keyframes,
+        css: [grow],
       });
 
       // The static timeline dedups to one frame; the animated one keeps distinct
@@ -402,7 +406,7 @@ describe("renderAsDataUrl", () => {
     });
   });
 
-  test("with structured keyframes in render options", async () => {
+  test("with a keyframes rule in css", async () => {
     const animated = await renderer.measure(
       {
         type: "container",
@@ -422,17 +426,14 @@ describe("renderAsDataUrl", () => {
               animation-fill-mode: both;
             }
           `,
-        ],
-        keyframes: {
-          grow: {
-            from: {
-              width: "100px",
-            },
-            to: {
-              width: "200px",
-            },
+          {
+            keyframes: "grow",
+            steps: [
+              { offset: "from", style: { width: "100px" } },
+              { offset: "to", style: { width: "200px" } },
+            ],
           },
-        },
+        ],
       },
     );
 
