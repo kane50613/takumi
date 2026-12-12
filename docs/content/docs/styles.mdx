@@ -65,7 +65,7 @@ Takumi drops a declaration whose property it does not support, as a browser drop
 takumi: ignored the property `widht` at line 1, column 8 of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.
 ```
 
-A vendor-prefixed property, or one that cannot change a static image, such as `cursor`, drops without a warning.
+A `-webkit-` property applies as Chromium reads it, so `-webkit-box-shadow` sets `box-shadow` and `-webkit-border-end-color` sets `border-inline-end-color`. Another vendor prefix, a `-webkit-` name Chromium does not know, or a property that cannot change a static image, such as `cursor`, drops without a warning.
 
 Takumi also ignores a declaration in a `style` object whose value it cannot read, as a browser ignores one in a `style` attribute. The rest of the style still applies, and `console.warn` reports the declaration it dropped:
 

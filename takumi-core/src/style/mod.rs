@@ -26,6 +26,7 @@ mod stamp;
 mod stylesheets;
 mod supports;
 pub(crate) mod tw;
+pub(crate) mod webkit_properties;
 
 pub(crate) use animation::{ElementAnimations, find_keyframes};
 pub use animation::{KeyframeRule, KeyframesRule};
