@@ -13,7 +13,8 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 use crate::{
-  resources::font::{Fonts, MISSING_FAMILY_LOG_TARGET, MatchedFace},
+  diagnostics::{self, Warning, WarningCode},
+  resources::font::{Fonts, MatchedFace},
   style::{FontFamilyToken, GenericFamilyType},
 };
 
@@ -131,7 +132,7 @@ impl FontFallbackList {
       has_pending_faces: fonts.has_pending_faces(),
     };
 
-    if log::log_enabled!(target: "takumi::font", log::Level::Warn) {
+    if diagnostics::wanted(WarningCode::UnresolvedFontFamily) {
       Self::log_missing_families(fonts, key, list.primary_simple_font_data().as_deref());
     }
 
@@ -152,11 +153,9 @@ impl FontFallbackList {
             .any(|alias| name.eq_ignore_ascii_case(alias))
     );
     let later = if asks_for_first {
-      log::warn!(
-        target: MISSING_FAMILY_LOG_TARGET,
-        "no face is loaded for font-family \"{}\", so text falls back to the next family that has one. Load the font, or check the name in font-family.",
-        missing[0].escape_debug()
-      );
+      diagnostics::warn(Warning::UnresolvedFontFamily {
+        family: missing[0].to_owned(),
+      });
 
       &missing[1..]
     } else {
