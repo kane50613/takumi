@@ -106,7 +106,11 @@ const paper = tegami({
     requirePackages,
     oxfmt,
     refreshLockfile,
-    github({ repo: "kane50613/takumi", versionPr: { base: "master" } }),
+    github({
+      repo: "kane50613/takumi",
+      // v2 releases from its own branch, beside the v3 alpha on master.
+      versionPr: { base: "v2", branch: "tegami/version-packages-v2" },
+    }),
     cargo({ updateLockFile: true, bumpDep }),
   ],
   groups: {
