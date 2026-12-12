@@ -8,6 +8,12 @@ import type * as js from "takumi-js";
 import type * as jsRequire from "takumi-js" with { "resolution-mode": "require" };
 import type * as response from "takumi-js/response";
 import type * as responseRequire from "takumi-js/response" with { "resolution-mode": "require" };
+import type * as jsWasm from "takumi-js/wasm";
+import type * as jsWasmRequire from "takumi-js/wasm" with { "resolution-mode": "require" };
+import type * as wasmResponse from "takumi-js/wasm/response";
+import type * as wasmResponseRequire from "takumi-js/wasm/response" with {
+  "resolution-mode": "require",
+};
 
 type Expect<T extends true> = T;
 
@@ -123,7 +129,28 @@ type PublicOptions<Render, Svg, Animation, Prepare, PrepareAnimation> = {
   prepareAnimation: HidesFontScope<PrepareAnimation>;
 };
 
+/** Whether an entry's render options take its own backend's renderer, and a `module` only when `HasModule`. */
+type RendererChoice<Options, Renderer, HasModule extends boolean> = {
+  renderer: Known<Renderer> extends false
+    ? false
+    : [NonNullable<MemberOf<Options, "renderer">>] extends [Renderer]
+      ? true
+      : false;
+  module: ("module" extends keyof Options ? true : false) extends HasModule ? true : false;
+};
+
 export type Checks = [
+  Expect<Passes<RenderFunctions<typeof jsWasm>>>,
+  Expect<Passes<RenderFunctions<typeof jsWasmRequire>>>,
+  Expect<Passes<ImageResponseClass<InstanceOf<typeof wasmResponse, "ImageResponse">>>>,
+  Expect<Passes<ImageResponseClass<InstanceOf<typeof wasmResponseRequire, "ImageResponse">>>>,
+  Expect<Passes<RendererChoice<js.RenderOptions, InstanceOf<typeof core, "Renderer">, false>>>,
+  Expect<Passes<RendererChoice<jsWasm.RenderOptions, InstanceOf<typeof wasm, "Renderer">, true>>>,
+  Expect<
+    Passes<
+      RendererChoice<jsWasmRequire.RenderOptions, InstanceOf<typeof wasmRequire, "Renderer">, true>
+    >
+  >,
   Expect<Passes<RenderFunctions<typeof js>>>,
   Expect<Passes<RenderFunctions<typeof jsRequire>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof response, "ImageResponse">>>>,

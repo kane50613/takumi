@@ -56,22 +56,21 @@ Build an Open Graph image from a node tree and return it from a Nitro route. The
 
 ## Choose the backend
 
-Every Nitro preset renders on the WebAssembly backend by default. While [`wasm`](https://nitro.build/config#wasm) is on, which is the default, Nitro sets the [`unwasm`](https://github.com/unjs/unwasm) export condition. Takumi then ships its WebAssembly binary inside your server bundle. No native addon has to resolve at runtime, so the same route runs on an edge preset and in a WebContainer, such as StackBlitz or CodeSandbox.
+`takumi-js` renders with the native binding, which the Node.js and Bun presets run. An edge preset such as `cloudflare-module` has no native addon, so import from `takumi-js/wasm` and `takumi-js/wasm/response` there instead.
 
-To use the native binding on the Node.js preset, negate the condition:
+To build one app for both, alias the import by preset:
 
 ```ts title="nitro.config.ts"
 import { defineConfig } from "nitro";
 
+const edge = process.env.NITRO_PRESET?.startsWith("cloudflare");
+
 export default defineConfig({
-  exportConditions: ["!unwasm"],
+  alias: { "#takumi": edge ? "takumi-js/wasm/response" : "takumi-js/response" },
 });
 ```
 
-<Callout type="warn">
-  `wasm: false` also selects the native binding, but it removes unwasm from the build. Other `.wasm`
-  imports in your app then stop resolving. Negating the condition keeps the plugin.
-</Callout>
+Then import `ImageResponse` from `#takumi` in your routes.
 
 ## Next steps
 

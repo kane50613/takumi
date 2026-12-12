@@ -1,63 +1,11 @@
-import { render, type RenderInput, type RenderOptions } from "../render";
+import { render } from "../native";
+import type { NativeRendererChoice, RenderInput } from "../render";
+import { ImageResponseBase, type ImageResponseOptions } from "./image-response";
 
-export type ImageResponseResult = Response & {
-  readonly ready: Promise<void>;
-};
-
-export type ImageResponseOptions = RenderOptions &
-  ResponseInit & {
-    onError?: (error: unknown) => void | Promise<void>;
-  };
-
-const contentTypeMap: Record<NonNullable<RenderOptions["format"]>, string> = {
-  png: "image/png",
-  jpeg: "image/jpeg",
-  webp: "image/webp",
-  ico: "image/x-icon",
-  raw: "application/octet-stream",
-};
-
-function defaultErrorHandler(error: unknown) {
-  console.error("Failed to render image.");
-  console.error(error);
-}
-
-/** Streams the rendered image; `ready` settles once the render finishes or fails. */
-function renderStream(element: RenderInput, options?: ImageResponseOptions) {
-  let resolveReady: (value: void | PromiseLike<void>) => void;
-  let rejectReady: (reason?: unknown) => void;
-  const ready = new Promise<void>((resolve, reject) => {
-    resolveReady = resolve;
-    rejectReady = reject;
-  });
-
-  // A rejection is also surfaced via controller.error; without this, callers
-  // that never await `ready` crash the process with an unhandledRejection.
-  ready.catch(() => {});
-
-  const stream = new ReadableStream({
-    async start(controller) {
-      try {
-        const image = await render(element, options);
-        controller.enqueue(image);
-        controller.close();
-        resolveReady();
-      } catch (error) {
-        controller.error(error);
-
-        rejectReady(error);
-        const errorHandler = options?.onError ?? defaultErrorHandler;
-
-        await errorHandler(error);
-      }
-    },
-  });
-
-  return { stream, ready };
-}
+export type { ImageResponseOptions, ImageResponseResult } from "./image-response";
 
 /**
- * A `Response` with a rendered image, compatible with `next/og`'s `ImageResponse`.
+ * A `Response` with an image the native renderer draws, compatible with `next/og`'s `ImageResponse`.
  *
  * @example
  * ```tsx
@@ -73,20 +21,9 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
  * }
  * ```
  */
-export class ImageResponse extends Response {
-  /** Settles when the render succeeds or fails. The body streams, so await this to send a fallback on failure. */
-  readonly ready: Promise<void>;
-
+export class ImageResponse extends ImageResponseBase<NativeRendererChoice> {
   constructor(component: RenderInput, options?: ImageResponseOptions) {
-    const { stream, ready } = renderStream(component, options);
-    const headers = new Headers(options?.headers);
-
-    if (!headers.get("content-type")) {
-      headers.set("content-type", contentTypeMap[options?.format ?? "png"]);
-    }
-
-    super(stream, { headers, status: options?.status, statusText: options?.statusText });
-    this.ready = ready;
+    super(render, component, options);
   }
 }
 

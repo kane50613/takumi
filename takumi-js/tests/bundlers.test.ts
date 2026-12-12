@@ -2,24 +2,27 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// The `#backend` import map must hand each bundler/runtime the right backend by
-// condition alone: native napi on Node/Bun, WASM everywhere else, and the native
-// `.node` binary must never reach a worker/edge bundle. We bundle a tiny consumer
-// under each condition set and assert which backend got pulled in.
+// The entry point picks the backend: `takumi-js` is native, and `takumi-js/wasm` is WASM under every
+// target, so the native `.node` binary never reaches a worker or browser bundle. We bundle a tiny
+// consumer of each entry and assert which backend got pulled in.
 //
-// Each case runs in its own `bun build` process. In-process Bun.build reuses the
-// running process's module resolution, so once another test imports the package
-// at runtime (resolving `#backend` to napi), Bun.build returns that cached backend
-// regardless of `conditions`. A fresh process per case avoids that poisoning.
-// Requires `bun run build` first — `#backend` resolves to ./dist/backend/*. The
-// fixture lives inside the repo so module resolution reaches the workspace.
+// Each case runs in its own `bun build` process, since in-process Bun.build reuses the running
+// process's module resolution. Requires `bun run build` first. The fixture lives inside the repo so
+// module resolution reaches the workspace.
 
 const dir = mkdtempSync(join(import.meta.dir, "..", "node_modules", ".bundler-fixture-"));
-const entry = join(dir, "entry.ts");
 
-// Reference `render` so tree-shaking (the package sets `sideEffects: false`)
-// can't drop the backend import we're asserting on.
-writeFileSync(entry, "import { render } from 'takumi-js';\nglobalThis.__keep = render;\n");
+/** A consumer of `specifier`'s `render`, kept so tree-shaking can't drop the backend import. */
+function consumer(specifier: string): string {
+  const path = join(dir, `${specifier.replaceAll("/", "-")}.ts`);
+
+  writeFileSync(path, `import { render } from '${specifier}';\nglobalThis.__keep = render;\n`);
+
+  return path;
+}
+
+const native = consumer("takumi-js");
+const portable = consumer("takumi-js/wasm");
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -32,7 +35,7 @@ function bundleForReal(opts: { target: string; conditions?: string[] }) {
   const outdir = mkdtempSync(join(import.meta.dir, "..", "node_modules", ".bundler-out-"));
   const args = [
     "build",
-    entry,
+    native,
     `--target=${opts.target}`,
     `--outdir=${outdir}`,
     "--external=@takumi-rs/core",
@@ -49,7 +52,7 @@ function bundleForReal(opts: { target: string; conditions?: string[] }) {
   return result;
 }
 
-function bundle(opts: { target?: string; conditions?: string[] }): string {
+function bundle(entry: string, opts: { target?: string; conditions?: string[] }): string {
   const args = ["build", entry];
 
   if (opts.target) {
@@ -71,39 +74,25 @@ function bundle(opts: { target?: string; conditions?: string[] }): string {
   return result.stdout.toString();
 }
 
-describe("#backend resolution by import condition", () => {
-  // node/bun select napi as the primary backend. The WASM backend is still
-  // reachable as the `module` escape hatch, so it may appear too.
-  test("bun → native core", () => {
-    const code = bundle({ target: "bun" });
-
-    expect(code).toContain("@takumi-rs/core");
-  });
-
-  test("node wins over unwasm → native core (WebContainer falls back at runtime)", () => {
-    // Nitro sets both `unwasm` and `node` on its Node/Bun presets. Selecting the
-    // native backend avoids inlining a >3MB base64 WASM blob into server chunks,
-    // while `backend/node.ts` still falls back to WASM under WebContainer.
-    const code = bundle({ target: "node", conditions: ["unwasm"] });
+describe("takumi-js renders natively", () => {
+  test.each(["bun", "node"])("%s → native core, never WASM auto", (target) => {
+    const code = bundle(native, { target });
 
     expect(code).toContain("@takumi-rs/core");
     expect(code).not.toContain("@takumi-rs/wasm/auto");
   });
 
-  // workerd, worker, and deno all resolve to this same backend.
-  test("browser → WASM auto, never native core", () => {
-    const code = bundle({ target: "browser" });
+  test("Nitro's unwasm condition still renders natively", () => {
+    const code = bundle(native, { target: "node", conditions: ["unwasm"] });
 
-    expect(code).toContain("@takumi-rs/wasm/auto");
-    expect(code).not.toContain("@takumi-rs/core");
+    expect(code).toContain("@takumi-rs/core");
+    expect(code).not.toContain("@takumi-rs/wasm/auto");
   });
 
   // Only the native addon needs externalizing: its `.node` binary must resolve
   // from node_modules. Every other import takumi-js pulls in — including the
   // WebContainer fallback's WASM loader — has to survive a real bundle, so a
-  // host never has to externalize the package itself. (The `unwasm` and `workerd`
-  // loaders import the binary with their own bundler's syntax, which only that
-  // bundler resolves, so they can't be asserted here.)
+  // host never has to externalize the package itself.
   test.each(["node", "bun"])("bundles for %s with only the native addon external", (target) => {
     const result = bundleForReal({ target });
 
@@ -113,8 +102,8 @@ describe("#backend resolution by import condition", () => {
 
   // `@takumi-rs/wasm/node` reads and instantiates the binary when evaluated, and
   // a bundler that inlines lazy chunks would evaluate it in every Node bundle.
-  test("node reaches the WASM binary only through its URL", () => {
-    const code = bundle({ target: "node" });
+  test("reaches the WASM binary only through its URL", () => {
+    const code = bundle(native, { target: "node" });
 
     expect(code).toContain("@takumi-rs/core");
     expect(code).toContain("@takumi-rs/wasm/wasm-url");
@@ -122,9 +111,18 @@ describe("#backend resolution by import condition", () => {
   });
 });
 
+describe("takumi-js/wasm renders through WASM", () => {
+  test.each(["browser", "node", "bun"])("%s → WASM auto, never native core", (target) => {
+    const code = bundle(portable, { target });
+
+    expect(code).toContain("@takumi-rs/wasm/auto");
+    expect(code).not.toContain("@takumi-rs/core");
+  });
+});
+
 // Wrangler loads a bare `.wasm` import as a `WebAssembly.Module`. A `?url` or
 // `?module` suffix, or a `new URL` reference, would not load under workerd.
-describe("takumi-js/response under workerd", () => {
+describe("takumi-js/wasm/response under workerd", () => {
   test.each([[["workerd"]], [["workerd", "worker"]]])(
     "%p imports the bare WASM binary",
     (conditions) => {
@@ -133,7 +131,7 @@ describe("takumi-js/response under workerd", () => {
 
       writeFileSync(
         responseEntry,
-        "import { ImageResponse } from 'takumi-js/response';\nglobalThis.__keep = ImageResponse;\n",
+        "import { ImageResponse } from 'takumi-js/wasm/response';\nglobalThis.__keep = ImageResponse;\n",
       );
 
       try {

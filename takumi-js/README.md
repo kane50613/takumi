@@ -67,12 +67,12 @@ export function GET() {
 
 ## Runtimes
 
-`takumi-js` picks a binding from your runtime's import conditions:
+The entry point you import picks the binding:
 
-- **Node.js and Bun:** the native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core) binding.
-- **Cloudflare Workers, Deno, and browsers:** the WebAssembly [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm) binding.
+- **`takumi-js`, for Node.js and Bun:** the native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core) binding.
+- **`takumi-js/wasm`, for Cloudflare Workers, Deno, and browsers:** the WebAssembly [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm) binding.
 
-To use WebAssembly on Node.js, pass the binary as the `module` option. See [Troubleshooting](https://takumi.kane.tw/docs/troubleshooting) when a bundler picks the wrong entry.
+Both export the same functions. `ImageResponse` comes from `takumi-js/response` and `takumi-js/wasm/response`. See [Troubleshooting](https://takumi.kane.tw/docs/troubleshooting) for the import each target needs.
 
 ## Migrate from another renderer
 
