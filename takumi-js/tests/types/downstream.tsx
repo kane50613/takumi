@@ -41,7 +41,6 @@ function prepareOptions(signal: AbortSignal) {
       fetch: fetchImage,
       allowUrl: (src: string) => src.startsWith("/"),
       timeout: 5000,
-      throwOnError: false,
     },
     signal,
   };

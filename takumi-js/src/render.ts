@@ -25,8 +25,6 @@ export type ImagesInput =
       sources?: ImageLoader[];
       /** Decode-cache default for every image this render; a source's own `cache` wins. */
       cache?: NonNullable<ImageLoader["cache"]>;
-      /** Throw on any fetch failure; if `false`, failed images are left out of the render. @default true */
-      throwOnError?: boolean;
     });
 
 /** The managed-renderer plumbing shared by every entry point. */

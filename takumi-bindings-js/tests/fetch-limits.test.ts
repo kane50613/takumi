@@ -2,6 +2,10 @@ import { describe, expect, mock, test } from "bun:test";
 import { fontFromUrl } from "../src/fonts";
 import { fetchImages } from "../src/fetch/images";
 
+/** The error the one url of `options` failed with. */
+const failure = async (options: Parameters<typeof fetchImages>[0]) =>
+  String((await fetchImages(options)).failed[0]?.error);
+
 const streamOf = (...chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
   new ReadableStream({
     start(controller) {
@@ -13,39 +17,39 @@ const streamOf = (...chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
   });
 
 describe("fetch byte caps", () => {
-  test("rejects an oversized content-length before reading the body", async () => {
+  test("fails an oversized content-length before reading the body", async () => {
     const fetchMock = mock(() =>
       Promise.resolve(new Response(new Uint8Array(8), { headers: { "content-length": "1000" } })),
     );
 
-    await expect(
-      fetchImages({
+    expect(
+      await failure({
         urls: ["https://example.com/big.png"],
         fetch: fetchMock,
         maxBytes: 100,
       }),
-    ).rejects.toThrow(/exceeds 100 bytes/);
+    ).toMatch(/exceeds 100 bytes/);
   });
 
-  test("rejects a streamed body that grows past maxBytes with no content-length", async () => {
+  test("fails a streamed body that grows past maxBytes with no content-length", async () => {
     const fetchMock = mock(() =>
       Promise.resolve(new Response(streamOf(new Uint8Array(60), new Uint8Array(60)))),
     );
 
-    await expect(
-      fetchImages({
+    expect(
+      await failure({
         urls: ["https://example.com/stream.png"],
         fetch: fetchMock,
         maxBytes: 100,
       }),
-    ).rejects.toThrow(/exceeds 100 bytes/);
+    ).toMatch(/exceeds 100 bytes/);
   });
 
   test("resolves a body under the cap with the correct bytes", async () => {
     const payload = new TextEncoder().encode("hello");
     const fetchMock = mock(() => Promise.resolve(new Response(streamOf(payload))));
 
-    const images = await fetchImages({
+    const { images } = await fetchImages({
       urls: ["https://example.com/ok.png"],
       fetch: fetchMock,
       maxBytes: 100,
@@ -59,13 +63,13 @@ describe("allowUrl policy", () => {
   test("never calls fetch for a blocked url", async () => {
     const fetchMock = mock(() => Promise.resolve(new Response(new Uint8Array())));
 
-    await expect(
-      fetchImages({
+    expect(
+      await failure({
         urls: ["https://blocked.example.com/a.png"],
         fetch: fetchMock,
         allowUrl: () => false,
       }),
-    ).rejects.toThrow(/blocked by allowUrl/);
+    ).toMatch(/blocked by allowUrl/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -81,18 +85,18 @@ describe("allowUrl policy", () => {
       return Promise.resolve(route());
     });
 
-  test("rejects a redirect to a disallowed url without fetching it", async () => {
+  test("fails a redirect to a disallowed url without fetching it", async () => {
     const fetchMock = routedFetch({
       "https://allowed.example.com/a.png": () => redirectTo("http://169.254.169.254/meta"),
     });
 
-    await expect(
-      fetchImages({
+    expect(
+      await failure({
         urls: ["https://allowed.example.com/a.png"],
         fetch: fetchMock,
         allowUrl: (url) => url.startsWith("https://allowed.example.com/"),
       }),
-    ).rejects.toThrow(/blocked by allowUrl/);
+    ).toMatch(/blocked by allowUrl/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -104,7 +108,7 @@ describe("allowUrl policy", () => {
     });
     const checked: string[] = [];
 
-    const images = await fetchImages({
+    const { images } = await fetchImages({
       urls: ["https://allowed.example.com/a.png"],
       fetch: fetchMock,
       allowUrl: (url) => {
@@ -120,18 +124,18 @@ describe("allowUrl policy", () => {
     ]);
   });
 
-  test("rejects a redirect chain longer than the hop cap", async () => {
+  test("fails a redirect chain longer than the hop cap", async () => {
     const fetchMock = mock((url: string) =>
       Promise.resolve(redirectTo(`${url.split("?")[0]}?hop=${Math.random()}`)),
     );
 
-    await expect(
-      fetchImages({
+    expect(
+      await failure({
         urls: ["https://allowed.example.com/loop.png"],
         fetch: fetchMock,
         allowUrl: () => true,
       }),
-    ).rejects.toThrow(/Too many redirects/);
+    ).toMatch(/Too many redirects/);
   });
 
   test("without allowUrl a redirecting fetch keeps default handling", async () => {
@@ -141,7 +145,7 @@ describe("allowUrl policy", () => {
       return Promise.resolve(new Response(streamOf(payload)));
     });
 
-    const images = await fetchImages({
+    const { images } = await fetchImages({
       urls: ["https://anywhere.example.com/a.png"],
       fetch: fetchMock,
     });

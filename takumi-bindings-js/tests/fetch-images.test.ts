@@ -12,22 +12,25 @@ describe("fetchImages", () => {
     const fetchMock = mock(() => Promise.resolve(notFound()));
     const urls = [ROCKET];
 
-    expect(await fetchImages({ urls, fetch: fetchMock })).toEqual([]);
+    expect(await fetchImages({ urls, fetch: fetchMock })).toEqual({ images: [], failed: [] });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  test("rejects when an image the markup names fails, beside an emoji that fails", async () => {
+  test("names an image the markup names that fails, and not an emoji that fails", async () => {
     const fetchMock = mock(() => Promise.resolve(notFound()));
     const urls = ["https://example.com/missing.png", ROCKET];
 
-    await expect(fetchImages({ urls, fetch: fetchMock })).rejects.toThrow();
+    const { images, failed } = await fetchImages({ urls, fetch: fetchMock });
+
+    expect(images).toEqual([]);
+    expect(failed.map(({ src }) => src)).toEqual(["https://example.com/missing.png"]);
   });
 
   test("fetches remote images and skips provided sources", async () => {
     const fetchMock = mock((url: string) => Promise.resolve(ok(url)));
     const provided = { src: "https://example.com/a.png", data: new ArrayBuffer(0) };
 
-    const images = await fetchImages({
+    const { images } = await fetchImages({
       urls: ["https://example.com/a.png", "https://example.com/b.png"],
       sources: [provided],
       fetch: fetchMock,
@@ -68,7 +71,7 @@ describe("fetchImages", () => {
     const urls = ["https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f4a5.svg"];
 
     for (let call = 0; call < 2; call++) {
-      expect(await fetchImages({ urls, fetch: fetchMock })).toEqual([]);
+      expect(await fetchImages({ urls, fetch: fetchMock })).toEqual({ images: [], failed: [] });
     }
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -87,17 +90,17 @@ describe("fetchImages", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  test("throwOnError false drops failed urls", async () => {
+  test("leaves a failed url out and keeps the rest", async () => {
     const fetchMock = mock((url: string) =>
       url.includes("bad") ? Promise.reject(new Error("nope")) : Promise.resolve(ok(url)),
     );
 
-    const images = await fetchImages({
+    const { images, failed } = await fetchImages({
       urls: ["https://example.com/good.png", "https://example.com/bad.png"],
       fetch: fetchMock,
-      throwOnError: false,
     });
 
     expect(images.map((i) => i.src)).toEqual(["https://example.com/good.png"]);
+    expect(failed.map(({ src }) => src)).toEqual(["https://example.com/bad.png"]);
   });
 });
