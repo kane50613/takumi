@@ -101,12 +101,18 @@ const bumpDep = ({
   kind: string;
 }): BumpType | false => (dependent.version && kind === "dependencies" ? "patch" : false);
 
+// v2 releases from its own branch beside the v3 alpha on master, each with its own version PR.
+const versionPr =
+  process.env.GITHUB_REF_NAME === "v2"
+    ? { base: "v2", branch: "tegami/version-packages-v2" }
+    : { base: "master" };
+
 const paper = tegami({
   plugins: [
     requirePackages,
     oxfmt,
     refreshLockfile,
-    github({ repo: "kane50613/takumi", versionPr: { base: "master" } }),
+    github({ repo: "kane50613/takumi", versionPr }),
     cargo({ updateLockFile: true, bumpDep }),
   ],
   groups: {
