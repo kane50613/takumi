@@ -1133,6 +1133,7 @@ jobs:
         run: >
           bunx pkg-pr-new@latest publish
           --packageManager=bun
+          --peerDeps
           ./takumi-napi
           ./takumi-wasm
           ./takumi-js
