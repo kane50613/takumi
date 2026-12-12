@@ -246,8 +246,8 @@
     "test": "bun test",
     "test:bundlers": "bun test tests/bundlers.test.ts",
     "publish-lint": "attw --pack . && publint --strict .",
-    "typecheck": "tsc --noEmit",
-    "typecheck:published": "tsc --noEmit -p tests/types"
+    "typecheck": "bun check",
+    "typecheck:published": "bun check -p tests/types"
   },
   "dependencies": {
     "@takumi-rs/core": "workspace:*",

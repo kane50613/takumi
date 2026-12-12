@@ -38,7 +38,7 @@
     "provenance": true
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check"
   },
   "devDependencies": {
     "@types/bun": "catalog:"

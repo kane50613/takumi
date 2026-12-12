@@ -7,7 +7,7 @@
     "dev": "portless run --name takumi waku dev",
     "start": "waku start",
     "test": "bun test app/playground",
-    "typecheck": "fumadocs-mdx && tsc --noEmit"
+    "typecheck": "fumadocs-mdx && bun check"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
