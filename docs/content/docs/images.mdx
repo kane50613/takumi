@@ -24,7 +24,7 @@ Renderers keep the bytes they download in a [download store](/docs/caching#downl
 Give images a key so the renderer never fetches them. Use the key in any `src` or CSS `url()`.
 
 ```tsx twoslash title="Load named image sources"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET(request: Request) {
   return new ImageResponse(<OgImage />, {
@@ -62,8 +62,7 @@ function OgImage() {
 Pass raw RGBA pixels instead of encoding a PNG first, and Takumi skips decoding. The `Bitmap` helper renders a row-major buffer of `width * height * 4` bytes as an `<img>`. This example fills a 64 × 64 image with opaque blue:
 
 ```tsx twoslash title="Render raw RGBA pixels"
-import { render } from "takumi-js";
-import { Bitmap } from "takumi-js/helpers/jsx";
+import { render, Bitmap } from "takumi-js";
 
 const pixels = new Uint8Array(64 * 64 * 4);
 
@@ -104,7 +103,7 @@ Set `emoji` to pick the set. `render`, `renderSvg`, `renderAnimation`, `measure`
 | `false`             | None                | No fetch, so every emoji comes from the fonts                                                 |
 
 ```tsx twoslash title="Pick an emoji set"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<div tw="flex justify-center items-center text-3xl">Hello 👋😁</div>, {

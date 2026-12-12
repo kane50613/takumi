@@ -33,8 +33,7 @@
     "directory": "takumi-js"
   },
   "files": [
-    "dist",
-    "bundlers"
+    "dist"
   ],
   "type": "module",
   "sideEffects": false,
@@ -82,36 +81,6 @@
         "default": "./dist/wasm.cjs"
       }
     },
-    "./wasm/response": {
-      "import": {
-        "types": "./dist/wasm/response.d.mts",
-        "default": "./dist/wasm/response.mjs"
-      },
-      "require": {
-        "types": "./dist/wasm/response.d.cts",
-        "default": "./dist/wasm/response.cjs"
-      }
-    },
-    "./wasm/no-init": {
-      "import": {
-        "types": "./dist/wasm/no-init.d.mts",
-        "default": "./dist/wasm/no-init.mjs"
-      },
-      "require": {
-        "types": "./dist/wasm/no-init.d.cts",
-        "default": "./dist/wasm/no-init.cjs"
-      }
-    },
-    "./wasm-url": {
-      "import": {
-        "types": "./bundlers/wasm-url.d.ts",
-        "default": "./bundlers/wasm-url.mjs"
-      },
-      "require": {
-        "types": "./bundlers/wasm-url.d.cts",
-        "default": "./bundlers/wasm-url.cjs"
-      }
-    },
     "./helpers": {
       "import": {
         "types": "./dist/helpers/index.d.mts",
@@ -120,16 +89,6 @@
       "require": {
         "types": "./dist/helpers/index.d.cts",
         "default": "./dist/helpers/index.cjs"
-      }
-    },
-    "./helpers/jsx": {
-      "import": {
-        "types": "./dist/helpers/jsx.d.mts",
-        "default": "./dist/helpers/jsx.mjs"
-      },
-      "require": {
-        "types": "./dist/helpers/jsx.d.cts",
-        "default": "./dist/helpers/jsx.cjs"
       }
     }
   },

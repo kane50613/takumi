@@ -21,7 +21,7 @@ Add a server file route that returns an `ImageResponse`. The example reads the t
 
     ```tsx title="src/routes/og-image.tsx"
     import { createFileRoute } from "@tanstack/react-router";
-    import ImageResponse from "takumi-js/response";
+    import { ImageResponse } from "takumi-js";
 
     export const Route = createFileRoute("/og-image")({
       server: {

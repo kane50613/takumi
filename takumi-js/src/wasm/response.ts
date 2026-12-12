@@ -14,7 +14,7 @@ export type ImageResponseOptions = Options<WasmRendererChoice>;
  *
  * @example
  * ```tsx
- * import { ImageResponse } from "takumi-js/wasm/response";
+ * import { ImageResponse } from "takumi-js/wasm";
  *
  * export default {
  *   fetch: () => new ImageResponse(<h1 tw="text-6xl">Hello World</h1>, { width: 1200, height: 630 }),
@@ -26,5 +26,3 @@ export class ImageResponse extends ImageResponseBase<WasmRendererChoice> {
     super(render, component, options);
   }
 }
-
-export default ImageResponse;

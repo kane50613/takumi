@@ -34,7 +34,7 @@ description: Return Open Graph images from Void routes written in Hono JSX, on C
     ### Create the route
 
     ```tsx title="routes/og.tsx"
-    import { ImageResponse } from "takumi-js/response";
+    import { ImageResponse } from "takumi-js";
     import { defineHandler } from "void";
 
     export const GET = defineHandler((c) => {
@@ -73,7 +73,7 @@ Takumi waits for async components, so a `Suspense` boundary draws its children, 
 
 ```tsx title="routes/og/[slug].tsx"
 import { Suspense } from "hono/jsx/streaming";
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 import { defineHandler } from "void";
 
 const Title = async ({ slug }: { slug: string }) => {
@@ -107,8 +107,7 @@ Context, `ErrorBoundary`, and the `html` template from `hono/html` work too.
 The built-in Geist font covers Latin text. For other characters, `loadFallbacks` downloads only the ones the image needs:
 
 ```tsx title="routes/og.tsx"
-import { googleFonts } from "takumi-js/helpers";
-import { ImageResponse } from "takumi-js/response";
+import { googleFonts, ImageResponse } from "takumi-js";
 import { defineHandler } from "void";
 
 export const GET = defineHandler((c) => {
@@ -135,7 +134,7 @@ Later renders reuse the downloaded files. See [Fonts](/docs/fonts#load-fonts-for
 
 ## Deploy
 
-On Cloudflare, install `@takumi-rs/wasm` and import `ImageResponse` from `takumi-js/wasm/response` instead of `takumi-js/response`, since a Worker has no native addon. Takumi's WebAssembly binary makes up most of the Worker. See [Cloudflare Workers](/docs/frameworks/cloudflare-workers#size-and-limits) for its size limits.
+On Cloudflare, install `@takumi-rs/wasm` and import `ImageResponse` from `takumi-js/wasm` instead of `takumi-js`, since a Worker has no native addon. Takumi's WebAssembly binary makes up most of the Worker. See [Cloudflare Workers](/docs/frameworks/cloudflare-workers#size-and-limits) for its size limits.
 
 On the [Node.js target](https://void.cloud/integrations/nodejs-bun-deno), keep `takumi-js` in `dependencies` and run `npm install` on the server, so it gets the native addon for that platform.
 
