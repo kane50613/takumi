@@ -215,23 +215,23 @@ Give the tree a height that resolves. A percentage height in a paged render has 
 
 A log line that starts with `takumi: ` is a warning. The render finished, but it went without something its source asks for, such as a font, a family, an image, or a CSS property takumi does not support. [What a render could not draw](/docs/fonts#what-a-render-could-not-draw) lists the font and image warnings. Takumi prints every warning through `console.warn`, so a warning that repeats across renders prints each time.
 
-Takumi has no option to take the warnings or silence them. To send them to your error tracker, wrap `console.warn` before you render:
+Each warning has a code, such as `missing-glyph`, `image-load-failed`, or `unsupported-css`. To send warnings to your error tracker, give `logger` a handler, which takes them in place of the console:
 
 ```ts twoslash title="Send warnings to Sentry"
 declare const Sentry: {
-  captureMessage(message: string, context: { level: "warning" }): void;
+  captureMessage(message: string, context: { level: "warning"; tags: { code: string } }): void;
 };
 // ---cut---
-const warn = console.warn;
+import { logger } from "takumi-js";
 
-console.warn = (...data: unknown[]) => {
-  if (typeof data[0] === "string" && data[0].startsWith("takumi: ")) {
-    Sentry.captureMessage(data[0], { level: "warning" });
-  }
-
-  warn(...data);
-};
+logger.configure({
+  handler: ({ warning }) => {
+    Sentry.captureMessage(warning.message, { level: "warning", tags: { code: warning.code } });
+  },
+});
 ```
+
+`logger.configure({ level: "silent" })` stops printing them. Pass `handler: undefined` to print to the console again. The setting reaches every takumi package in the process.
 
 ## Node.js
 
