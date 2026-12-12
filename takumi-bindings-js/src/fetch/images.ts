@@ -1,7 +1,7 @@
 import type { FetchOptions } from "../fetch";
 import { isEmojiImageUrl } from "../emoji";
 import { fetchBytes } from "./bytes";
-import { defaultStore, type MemoryStore } from "./store";
+import { defaultStore, type DownloadStore } from "./store";
 
 /** A fetched image entry: its source URL and raw bytes. */
 export interface FetchedImage {
@@ -21,7 +21,7 @@ function isRemoteUrl(value: string): boolean {
 function storeFor(
   url: string,
   { store, fetch }: Pick<FetchImagesOptions, "store" | "fetch">,
-): MemoryStore | null {
+): DownloadStore | null {
   if (store !== undefined) {
     return store;
   }
@@ -50,7 +50,7 @@ export type FetchImagesOptions<T extends { src: string } = FetchedImage> = Fetch
    * The store that keeps the downloaded bytes. `null` keeps none. Left out, emoji SVGs go to a
    * store for each `fetch` function, 32 MiB at most, and other images to none.
    */
-  store?: MemoryStore | null;
+  store?: DownloadStore | null;
   /**
    * The `src` of the images drawn in place of glyphs. One that fails to fetch is left out without
    * rejecting the render, and its cluster falls back to the fonts.

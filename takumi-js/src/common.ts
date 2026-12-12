@@ -37,6 +37,7 @@ export {
   type LogLevel,
   type LoggerOptions,
   logger,
+  type DownloadsOptions,
   type TakumiWarning,
 } from "@takumi-rs/bindings-js/tools";
 export type {
@@ -48,7 +49,7 @@ export type {
   StyleRule,
   SupportsRule,
 } from "@takumi-rs/bindings-js/tools";
-export type { Cache } from "./cache";
+export type { Cache, SharedCacheKind, SharedCacheOptions, SharedCacheStats } from "./cache";
 export type { AnimationScene, ImagesInput, RenderInput } from "./render";
 
 declare module "react" {
