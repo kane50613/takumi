@@ -11,6 +11,7 @@
     "@sveltejs/adapter-cloudflare": "9.0.1",
     "@sveltejs/kit": "3.5.0",
     "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "@takumi-rs/wasm": "workspace:*",
     "@types/node": "^26.4.1",
     "@types/react": "19.2.18",
     "esbuild": "0.28.2",

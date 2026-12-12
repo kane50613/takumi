@@ -73,6 +73,7 @@
     "example/cloudflare-workers": {
       "name": "example-cloudflare-workers",
       "dependencies": {
+        "@takumi-rs/wasm": "workspace:*",
         "react": "catalog:",
         "takumi-js": "workspace:*",
       },
@@ -204,6 +205,7 @@
       "name": "example-tanstack-start",
       "dependencies": {
         "@cloudflare/vite-plugin": "^1.72.0",
+        "@takumi-rs/wasm": "workspace:*",
         "@tanstack/react-router": "^1.170.46",
         "@tanstack/react-start": "^1.170.0",
         "lucide-react": "catalog:",
@@ -318,10 +320,10 @@
       "version": "2.23.2",
       "dependencies": {
         "@takumi-rs/core": "workspace:*",
-        "@takumi-rs/wasm": "workspace:*",
       },
       "devDependencies": {
         "@takumi-rs/bindings-js": "workspace:*",
+        "@takumi-rs/wasm": "workspace:*",
         "@types/bun": "catalog:",
         "@types/react": "catalog:",
         "react": "catalog:",
@@ -329,9 +331,11 @@
         "unrun": "catalog:",
       },
       "peerDependencies": {
+        "@takumi-rs/wasm": "workspace:*",
         "react": "^18.0.0 || ^19.0.0",
       },
       "optionalPeers": [
+        "@takumi-rs/wasm",
         "react",
       ],
     },
