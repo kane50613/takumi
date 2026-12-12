@@ -117,17 +117,21 @@ npm install @takumi-rs/core-linux-x64-gnu
 | Windows x64              | `@takumi-rs/core-win32-x64-msvc`   |
 | Windows arm64            | `@takumi-rs/core-win32-arm64-msvc` |
 
-### Cannot find package '#backend'
+### Failed to load the native @takumi-rs/core backend
 
-Nitro's dependency trace copies `takumi-js` but can leave out the backend file that its `#backend` import picks for your runtime, so the route fails on its first render. Trace the whole package by listing it in `traceDeps` with a trailing `*`:
+`takumi-js` always renders with the native binding, and this runtime could not load it. A WebContainer, such as StackBlitz, cannot load native addons at all, and a platform without a prebuilt binding has none to load. Render with WebAssembly there: install `@takumi-rs/wasm` and import from `takumi-js/wasm` instead of `takumi-js`. When the cause says `Cannot find @takumi-rs/core-<platform>`, such as `@takumi-rs/core-linux-x64-gnu`, the package for your platform is missing instead; see [Cannot find native binding](#cannot-find-native-binding).
 
-```ts title="nitro.config.ts"
-export default defineConfig({
-  traceDeps: ["@takumi-rs/core", "takumi-js*"], // [!code ++]
-});
+### Cannot find package '@takumi-rs/wasm'
+
+`takumi-js/wasm` renders with the binary `@takumi-rs/wasm` ships, which `takumi-js` leaves out of its own dependencies so a Node.js install skips it. Install it beside `takumi-js`, at the version `takumi-js` has, since both release together. With `takumi-js` 3.0.0:
+
+```npm
+npm i @takumi-rs/wasm@3.0.0
 ```
 
-The tracer bug is [unjs/nf3#69](https://github.com/unjs/nf3/issues/69).
+### Failed to load url ./takumi_wasm_bg.js
+
+`@sveltejs/adapter-cloudflare` 8.0.3 resolves server code for Workers but leaves out the plugin that loads `.wasm` imports. Install 8.0.4 or 9.0.1 and later, as [SvelteKit](/docs/frameworks/sveltekit#deploy-to-cloudflare) describes.
 
 ### Module not found: Can't resolve './takumi_pdf_wasm_bg.js'
 
