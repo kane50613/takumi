@@ -5,7 +5,6 @@
   "keywords": [
     "cloudflare-workers",
     "css",
-    "edge",
     "image",
     "image-generation",
     "og-image",
@@ -64,10 +63,6 @@
       "workerd": {
         "types": "./bundlers/wasm-module.d.ts",
         "default": "./bundlers/workerd.js"
-      },
-      "edge-light": {
-        "types": "./bundlers/wasm-module.d.ts",
-        "default": "./bundlers/next.mjs"
       },
       "webpack": {
         "node": {

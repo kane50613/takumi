@@ -169,16 +169,4 @@ export const cells: Cell[] = [
     isolated: true,
     backend: "native",
   },
-  {
-    name: "next edge runtime",
-    cwd: "next-edge",
-    build: ["../node_modules/.bin/next", "build", "--turbopack"],
-    out: ".next/standalone",
-    runtime: "node",
-    entry: "next-edge/server.js",
-    mode: "server",
-    path: "/og",
-    isolated: true,
-    backend: "wasm",
-  },
 ];
