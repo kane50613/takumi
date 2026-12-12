@@ -17,6 +17,7 @@ import {
   resolveImageLoaders,
   type WrapperOptions,
 } from "./renderer";
+import { assertStrict, type StrictOption } from "./error";
 import type { Reported, TakumiWarning } from "./types";
 import { emit, fromBinding, undrawn } from "./warning";
 
@@ -49,6 +50,8 @@ export type PrepareExtras = {
   images?: PrepareImagesInput;
   signal?: AbortSignal;
   loadFallbacks?: FallbacksLoader;
+  /** Rejects the render with a `TakumiError` when it gives a warning: any for `true`, or those whose code it lists. */
+  strict?: StrictOption;
 };
 
 /**
@@ -81,6 +84,7 @@ export function splitExtras<T extends SourceExtras>({
   fontFamilies,
   loadFallbacks,
   graphemeImages,
+  strict,
   ...layout
 }: T): SplitExtras<T> {
   return {
@@ -91,6 +95,7 @@ export function splitExtras<T extends SourceExtras>({
       fontFamilies,
       loadFallbacks,
       graphemeImages,
+      strict,
     },
     layout,
   };
@@ -113,7 +118,7 @@ export type BackendPreparedRenderOptions<TInternal> = Pick<
   TInternal,
   Extract<keyof TInternal, "dithering" | "drawDebugBorder">
 > &
-  OutputFormatOptions & { signal?: AbortSignal };
+  OutputFormatOptions & { signal?: AbortSignal; strict?: StrictOption };
 
 /** What a render reads from a source before it lays it out: the images it draws, the ids of the listed fonts it loads, the `@font-face` files it loads, the loaded ones it draws with, and what no font provides. */
 type SourceNeeds = {
@@ -211,6 +216,8 @@ type PreparedState<TSource, TLayout> = {
   reread: (failedFontFiles: string[]) => Awaitable<SourceNeeds>;
   /** The warnings reading the source gave that no render has printed yet. */
   warnings: TakumiWarning[];
+  /** The `strict` the source was read with, which a render's own overrides. */
+  strict: StrictOption | undefined;
 };
 
 let createPrepared: <TSource, TLayout>(
@@ -634,6 +641,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     fontFetch: fetchOptions,
     reread,
     warnings,
+    strict: extras.strict,
   };
 }
 
@@ -658,7 +666,7 @@ export function renderPrepared<
   TFamily extends RegisteredFamilyLike,
   TSource,
   TLayout,
-  TOutput extends { signal?: AbortSignal },
+  TOutput extends { signal?: AbortSignal; strict?: StrictOption },
   TResult,
 >(
   registry: FontRegistry<TFamily>,
@@ -666,12 +674,12 @@ export function renderPrepared<
   output: TOutput,
   call: (
     source: TSource,
-    options: TLayout & Omit<TOutput, "signal"> & Omit<NeedsRequest, "fonts">,
+    options: TLayout & Omit<TOutput, "signal" | "strict"> & Omit<NeedsRequest, "fonts">,
     signal: AbortSignal | undefined,
   ) => Awaitable<Reported<TResult>>,
 ): Promise<TResult> {
   const state = stateOf(prepared);
-  const { signal, ...encoding } = output;
+  const { signal, strict = state.strict, ...encoding } = output;
 
   signal?.throwIfAborted();
 
@@ -730,7 +738,10 @@ export function renderPrepared<
     )
     .then(
       ({ output, warnings }) => {
-        emit([...state.warnings.splice(0), ...warnings]);
+        const given = [...state.warnings.splice(0), ...warnings];
+
+        emit(given);
+        assertStrict(given, strict);
 
         return output;
       },
