@@ -9,7 +9,7 @@ use takumi_bindings_common::{
   renderer::{CacheStats, RendererOptions},
   source_cache::SourceCache,
 };
-use takumi_core::{Cache, layout::needs::Fallback as NeedsFallback};
+use takumi_core::{Cache, layout::needs::Fallback as NeedsFallback, resources::cache::CacheKind};
 
 use crate::{
   JsBytes, NodeSource, RegisteredFamily, deserialize_with_tracing,
@@ -372,6 +372,21 @@ impl Renderer {
   #[napi(js_name = "cacheStats", ts_return_type = "CacheStats")]
   pub fn cache_stats<'env>(&self, env: &'env Env) -> Result<Unknown<'env>> {
     env.to_js_value(&CacheStats::new(&self.state.cache))
+  }
+
+  /// Drops what the cache holds of `kind`, or everything but font files.
+  #[napi(js_name = "clearCache", ts_args_type = "kind?: CacheKind")]
+  pub fn clear_cache(&self, kind: Option<String>) -> Result<()> {
+    let kind = kind
+      .map(|name| {
+        CacheKind::from_name(&name)
+          .ok_or_else(|| Error::from_reason(format!("no cache kind is named {name:?}")))
+      })
+      .transpose()?;
+
+    self.state.cache.clear(kind);
+
+    Ok(())
   }
 
   /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning

@@ -40,6 +40,8 @@ cache.configure({ maxBytes: 256 * 1024 * 1024 }); // [!code highlight]
 
 Call `cache.configure` at module scope, before the first render, and it costs nothing: the renderer that render creates takes it. Called after the first render, it starts a new renderer with the new cache, so what the old one held starts empty.
 
+`cache.clear(kind)` drops what the shared renderer holds of one kind, `"images"`, `"glyphs"`, or `"styles"`, and `cache.clear()` drops all of them. Font files stay, fonts from `registerFont` among them, since [Release fonts](#release-fonts) covers those. A renderer you create has the same `clearCache(kind)` method.
+
 A `Renderer`, `PdfRenderer`, or `Painter` you create keeps a pool of its own. Create it once, outside the request handler, so what it keeps survives between renders. Pass it to `ImageResponse` with the `renderer` option.
 
 ## Set a renderer's cache size

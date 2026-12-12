@@ -1,4 +1,4 @@
-import type { CacheKindStats, CacheOptions, CacheStats } from "@takumi-rs/core";
+import type { CacheKind, CacheKindStats, CacheOptions, CacheStats } from "@takumi-rs/core";
 import { defaultRenderer } from "./backend/renderer";
 
 const unused = (): CacheKindStats => ({ current: 0, hits: 0, misses: 0, evictions: 0 });
@@ -13,9 +13,14 @@ export const cache: {
   configure(options: CacheOptions): void;
   /** What the shared renderer keeps and how often renders found it, all zero before the first render. */
   stats(): CacheStats;
+  /** Drops what the shared renderer's cache holds of `kind`, or everything but font files. */
+  clear(kind?: CacheKind): void;
 } = {
   configure(options: CacheOptions): void {
     defaultRenderer.configure({ cache: options });
+  },
+  clear(kind?: CacheKind): void {
+    defaultRenderer.clearCache(kind);
   },
   stats(): CacheStats {
     return (
