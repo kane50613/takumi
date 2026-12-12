@@ -8,7 +8,7 @@ packages:
 
 # Vercel Edge is no longer a target
 
-The `edge-light` export conditions are removed, so a Next.js route with `runtime = "edge"` no longer resolves takumi's WebAssembly build. Vercel recommends Node.js functions over Edge, and takumi renders there with the native binding.
+Takumi no longer supports Vercel Edge, and its packages drop the `edge-light` export conditions. Vercel recommends Node.js functions over Edge, where `takumi-js` renders with the native binding and `takumi-pdf` and `takumi-paint` load their WebAssembly builds.
 
 #### Migration
 
