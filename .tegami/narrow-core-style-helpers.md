@@ -23,7 +23,7 @@ These takumi-core items were public, reachable from the `takumi` crate's `prelud
 
 #### Migration
 
-Build the value or test the variant directly where you called one of these.
+These served takumi's own layout and paint, and most have no public replacement, including `SizingContext::set_container_size`, whose field is private. Where the type's fields are public, build the value or test the variant directly.
 
 ```diff
 - let gap = SpacePair::from_pair(row, column);

@@ -20,9 +20,15 @@ The items takumi 2 marked `#[deprecated]` are gone:
 - let style = Style::default().with_margin(margin);
 + let style = Style::default().margin(margin);
 
-- let font = FontResource::new(bytes).subset_of("Noto Sans").subset_rank(1);
-+ let font = FontResource::new(bytes)
-+   .override_info(FontOverride { family_name: Some("Noto Sans".into()), ..Default::default() });
+- let font = FontResource::new(bytes)
+-   .override_info(FontOverride { weight: Some(700.0), ..Default::default() })
+-   .subset_of("Noto Sans")
+-   .subset_rank(1);
++ let font = FontResource::new(bytes).override_info(FontOverride {
++   family_name: Some("Noto Sans".into()),
++   weight: Some(700.0),
++   ..Default::default()
++ });
 
 - let (x, y) = transform.transform_vector(dx, dy);
 + let (x, y) = (transform.a * dx + transform.c * dy, transform.b * dx + transform.d * dy);
