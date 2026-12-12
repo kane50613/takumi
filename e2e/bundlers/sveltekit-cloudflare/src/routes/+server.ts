@@ -1,1 +1,1 @@
-export { handle as GET } from "../../../src/app";
+export { handle as GET } from "../../../src/wasm-app";

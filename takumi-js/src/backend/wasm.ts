@@ -1,6 +1,9 @@
-import autoModule from "@takumi-rs/wasm/auto";
-import { initWasm } from "./wasm-init";
-import type { LoadBackend } from "./types";
+import type { Backend } from "./types";
+import { type BackendModule, initWasm } from "./wasm-init";
 
-// Every non-Node condition lands here, and `@takumi-rs/wasm/auto` picks the binary loader.
-export const loadBackend: LoadBackend = (module) => initWasm(module, autoModule);
+/**
+ * Loads the WebAssembly backend from `module`, else the binary `@takumi-rs/wasm/auto` picks. The
+ * import is lazy, since that loader instantiates its binary as soon as Node.js evaluates it.
+ */
+export const loadBackend = (module?: BackendModule): Promise<Backend> =>
+  initWasm(module, () => import("@takumi-rs/wasm/auto"));

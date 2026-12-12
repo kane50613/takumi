@@ -48,30 +48,26 @@ npm i takumi-js react
 
 The examples below write JSX, and `react` provides the JSX runtime that compiles it. If you pass HTML strings or node trees instead, you can leave the `react` runtime out, but a TypeScript project still needs `@types/react`, which the types of `takumi-js` import.
 
-`takumi-js` ships two backends and picks one at runtime:
+The entry point you import picks the backend:
 
-| Runtime                                           | Backend                         |
-| ------------------------------------------------- | ------------------------------- |
-| Node.js, Bun                                      | native (`@takumi-rs/core`)      |
-| Cloudflare Workers, edge runtimes, Deno, browsers | WebAssembly (`@takumi-rs/wasm`) |
+| Import           | Backend                         | Runtimes                                          |
+| ---------------- | ------------------------------- | ------------------------------------------------- |
+| `takumi-js`      | native (`@takumi-rs/core`)      | Node.js, Bun                                      |
+| `takumi-js/wasm` | WebAssembly (`@takumi-rs/wasm`) | Cloudflare Workers, edge runtimes, Deno, browsers |
+
+Both export the same `render`, `measure`, `renderSvg`, `renderAnimation`, and `cache`. `ImageResponse` comes from `takumi-js/response` and `takumi-js/wasm/response`.
 
 ### Use WebAssembly in Node.js
 
-Pass the WebAssembly binary as `module` to render on WebAssembly in Node.js and Bun too, such as when the native addon cannot ship with your server. Takumi then never loads the native addon.
+Import from `takumi-js/wasm` to render on WebAssembly in Node.js and Bun too, such as when the native addon cannot ship with your server. Takumi then never loads the native addon.
 
 ```ts twoslash title="Render on WebAssembly in Node.js"
-import { readFile } from "node:fs/promises";
-import { render } from "takumi-js";
-import wasmUrl from "takumi-js/wasm-url";
+import { render } from "takumi-js/wasm";
 
-const image = await render("<div>Hello</div>", {
-  width: 1200,
-  height: 630,
-  module: readFile(wasmUrl),
-});
+const image = await render("<div>Hello</div>", { width: 1200, height: 630 });
 ```
 
-The first call loads the binary, and later calls in the process reuse it, with or without `module`.
+`takumi-js/wasm` finds the binary itself. To load it another way, pass it as `module`. The first call loads the binary, and later calls in the process reuse it.
 
 ## Render an image
 

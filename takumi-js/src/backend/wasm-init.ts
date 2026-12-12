@@ -1,12 +1,19 @@
-import { init as initBindings, Renderer } from "@takumi-rs/wasm";
+import type { InitInput } from "@takumi-rs/wasm";
 import { SharedLoad } from "./shared-load";
-import type { Backend, BackendModule } from "./types";
+import type { Backend } from "./types";
+
+/** A WASM binary, or something that resolves to one, for manual initialization. */
+export type BackendModule =
+  | InitInput
+  | { default: InitInput }
+  | Promise<InitInput | { default: InitInput }>
+  | (() => Promise<InitInput | { default: InitInput }>);
 
 // Overlapping `init` calls each instantiate the binary, and the later one strands every renderer
 // made on the earlier one, so all callers share the first.
 const initialized = new SharedLoad<Backend>();
 
-/** Initializes the WASM bindings once, from `module`, else the binary the import condition picks. */
+/** Initializes the WASM bindings once, from `module`, else `fallback`. */
 export function initWasm(module?: BackendModule, fallback?: BackendModule): Promise<Backend> {
   return initialized.get(() => instantiate(module ?? fallback));
 }
@@ -18,7 +25,11 @@ async function instantiate(source: BackendModule | undefined): Promise<Backend> 
       ? resolved.default
       : resolved;
 
-  await initBindings(input ? { module_or_path: input } : undefined);
+  // Imported as `@takumi-rs/wasm/auto` is, so a CommonJS build initializes the instance that
+  // loader initialized, not a second CommonJS one.
+  const { init, Renderer } = await import("@takumi-rs/wasm");
+
+  await init(input ? { module_or_path: input } : undefined);
 
   return { Renderer };
 }

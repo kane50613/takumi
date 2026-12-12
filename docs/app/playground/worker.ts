@@ -1,7 +1,8 @@
 import { googleFonts } from "takumi-js/helpers";
 import { fromJsx } from "takumi-js/helpers/jsx";
 import type { Node } from "takumi-js/helpers";
-import wasm, { defaultFallbacks, init, Renderer } from "takumi-js/wasm";
+import wasm from "@takumi-rs/wasm/auto";
+import { defaultFallbacks, init, Renderer } from "takumi-js/wasm";
 import pdfWasm from "takumi-pdf/wasm-url";
 // `no-init` over the entry that instantiates the module: the worker has the
 // asset URL already, and instantiating up front would defeat the lazy fetch.
