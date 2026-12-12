@@ -3,9 +3,14 @@ packages:
   takumi-js: major
 ---
 
-# `takumi-js` and `takumi-js/wasm` export everything
+# `ImageResponse` and the helpers come from `takumi-js` and `takumi-js/wasm`
 
-The helpers and `ImageResponse` now come from the two entries a render already imports: `takumi-js` for the native binding and `takumi-js/wasm` for WebAssembly. `takumi-js/node` keeps the native `Renderer`. `takumi-js/response` and `takumi-js/helpers` stay for v3 as aliases of `takumi-js`, so libraries that import them keep working, and leave in v4.
+`ImageResponse`, `googleFonts`, `fromJsx`, and the other helpers now come from the entry a render already imports:
+
+- `takumi-js` renders with the native binding.
+- `takumi-js/wasm` renders with WebAssembly, and also exports its `init` and `Renderer`.
+- `takumi-js/node` keeps the native `Renderer`.
+- `takumi-js/response` and `takumi-js/helpers` stay for v3 as aliases of `takumi-js`, so libraries that import them keep working. They leave in v4.
 
 #### Migration
 
@@ -13,6 +18,13 @@ The helpers and `ImageResponse` now come from the two entries a render already i
 - import { ImageResponse } from "takumi-js/response";
 - import { googleFonts } from "takumi-js/helpers";
 + import { googleFonts, ImageResponse } from "takumi-js";
+```
+
+`takumi-js/wasm` exports `ImageResponse` by name, so a default import changes too:
+
+```diff
+- import ImageResponse from "takumi-js/wasm/response";
++ import { ImageResponse } from "takumi-js/wasm";
 ```
 
 | Removed                   | Import instead             |

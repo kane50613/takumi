@@ -55,7 +55,7 @@ The entry point you import picks the backend:
 | `takumi-js`      | native (`@takumi-rs/core`)      | Node.js, Bun                                      |
 | `takumi-js/wasm` | WebAssembly (`@takumi-rs/wasm`) | Cloudflare Workers, edge runtimes, Deno, browsers |
 
-Both export the same names, `render`, `ImageResponse`, `cache`, and the helpers among them.
+Both export the rendering functions, `ImageResponse`, `cache`, and the helpers. `takumi-js/wasm` also exports the WebAssembly `init` and `Renderer`.
 
 ### Use WebAssembly in Node.js
 

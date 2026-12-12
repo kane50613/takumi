@@ -43,7 +43,7 @@ await init({ module_or_path: wasmUrl });
 const renderer = new Renderer();
 ```
 
-`@takumi-rs/wasm` exports `init` by name, not as the default export. Its `Renderer` takes a node tree. Build one with [`fromJsx`](/docs/reference/helpers#parsing-templates).
+`@takumi-rs/wasm` exports `init` both by name and as its default export. Its `Renderer` takes a node tree. Build one with [`fromJsx`](/docs/reference/helpers#parsing-templates).
 
 The cause is that your browser bundle resolved the entry made for Vite. That entry imports the binary with a `?url` suffix, which only Vite understands.
 

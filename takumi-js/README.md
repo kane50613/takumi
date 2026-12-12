@@ -72,7 +72,7 @@ The entry point you import picks the binding:
 - **`takumi-js`, for Node.js and Bun:** the native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core) binding.
 - **`takumi-js/wasm`, for Cloudflare Workers, Deno, and browsers:** the WebAssembly [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm) binding.
 
-Both export the same names, `render`, `ImageResponse`, and the helpers among them. See [Troubleshooting](https://takumi.kane.tw/docs/troubleshooting) for the import each target needs.
+Both export the rendering functions, `ImageResponse`, and the helpers. `takumi-js/wasm` also exports the WebAssembly `init` and `Renderer`. See [Troubleshooting](https://takumi.kane.tw/docs/troubleshooting) for the import each target needs.
 
 ## Migrate from another renderer
 
