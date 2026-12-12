@@ -116,7 +116,9 @@ const paper = tegami({
     cargo({ updateLockFile: true, bumpDep }),
   ],
   groups: {
-    takumi: { syncBump: true, syncGitTag: true },
+    // Releases from master are v3 prereleases under npm's `alpha` dist-tag, while v2 ships from
+    // its own branch.
+    takumi: { syncBump: true, syncGitTag: true, prerelease: "alpha" },
     "takumi-pdf": { syncBump: true },
     "takumi-paint": { syncBump: true },
     "takumi-cli": { syncBump: true, syncGitTag: true },
