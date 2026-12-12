@@ -4,12 +4,15 @@ use std::mem::take;
 
 use crate::{
   context::RenderContext,
-  layout::tree::{NodeOrigin, RenderNode},
+  layout::{
+    node::HtmlTag,
+    tree::{NodeOrigin, RenderNode},
+  },
   style::{BorderCollapse, ComputedStyle, Display},
 };
 
 /// The tags of Blink's `HTMLTableCellElement`.
-pub(crate) const TABLE_CELL_TAGS: [&str; 2] = ["td", "th"];
+pub(crate) const TABLE_CELL_TAGS: [HtmlTag; 2] = [HtmlTag::Td, HtmlTag::Th];
 
 /// Blink's `kMaxColSpan` (`core/html/table_constants.h`).
 const MAX_COLSPAN: u32 = 1000;
@@ -265,20 +268,16 @@ impl RenderNode {
   /// to 1000.
   pub(crate) fn table_column_span(&self) -> usize {
     self
-      .span_attribute(&["col", "colgroup"], "span", 1, MAX_COLSPAN)
+      .span_attribute(&[HtmlTag::Col, HtmlTag::Colgroup], "span", 1, MAX_COLSPAN)
       .map_or(1, |span| span as usize)
   }
 
   /// The attribute `name` of an element tagged one of `tags`, parsed by HTML's rules for clamped
   /// non-negative integers, or `None` when it is missing or holds no number.
-  fn span_attribute(&self, tags: &[&str], name: &str, min: u32, max: u32) -> Option<u32> {
+  fn span_attribute(&self, tags: &[HtmlTag], name: &str, min: u32, max: u32) -> Option<u32> {
     let node = self.node.as_ref()?;
-    let tag = node.tag_name()?;
 
-    if !tags
-      .iter()
-      .any(|candidate| tag.eq_ignore_ascii_case(candidate))
-    {
+    if !tags.contains(&node.html_tag()?) {
       return None;
     }
 
