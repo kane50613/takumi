@@ -1,5 +1,5 @@
 {
-  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "ignorePatterns": ["takumi/tests/fixtures-generated/rtl_item_hanging_ideographic_space.html"],
   "overrides": [
     {
       "files": ["takumi/tests/fixtures-html/**"],

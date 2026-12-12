@@ -7,7 +7,7 @@ use std::{
   borrow::Cow,
   collections::HashMap,
   fs::{self, File},
-  io::Cursor,
+  io::{Cursor, ErrorKind},
   path::{Path, PathBuf},
   process::Command,
   result::Result,
@@ -303,27 +303,26 @@ pub fn write_goldens(options: RenderOptions<'_>, fixture_name: &str) -> Result<(
 }
 
 /// Runs the repo's formatter over a generated fixture, so a test run leaves the
-/// tree the way `bun lint` wants it. A checkout without `node_modules` skips.
+/// tree the way `bun lint` wants it. A machine without Bun skips.
 pub fn format_generated(path: impl AsRef<Path>) {
   let path = path.as_ref();
-  let binary = if cfg!(windows) { "oxfmt.exe" } else { "oxfmt" };
-  let oxfmt = repo_base_path(&format!("node_modules/.bin/{binary}"));
-
-  if !oxfmt.exists() {
-    return;
-  }
-
-  let status = Command::new(&oxfmt)
+  // The unmatched-pattern flag lets a fixture `.oxfmtrc.json` ignores pass through untouched.
+  let status = match Command::new("bun")
+    .args([
+      "fmt",
+      "--no-script",
+      "--no-error-on-unmatched-pattern",
+      "--log-level=error",
+    ])
     .arg(path)
     .status()
-    .unwrap_or_else(|error| panic!("{} should run: {error}", oxfmt.display()));
+  {
+    Ok(status) => status,
+    Err(error) if error.kind() == ErrorKind::NotFound => return,
+    Err(error) => panic!("bun should run: {error}"),
+  };
 
-  assert!(
-    status.success(),
-    "{} rejected {}",
-    oxfmt.display(),
-    path.display()
-  );
+  assert!(status.success(), "bun fmt rejected {}", path.display());
 }
 
 pub(crate) fn run_animation_fixture_test<Frames: IntoAnimationFixtureFrames>(

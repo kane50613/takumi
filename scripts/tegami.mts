@@ -12,13 +12,13 @@ import { createCli } from "tegami/cli";
 import { cargo } from "tegami/plugins/cargo";
 import { github } from "tegami/plugins/github";
 
-// tegami serializes changelogs/manifests in a style oxfmt rejects; reformat
+// tegami serializes changelogs/manifests in a style `bun fmt` rejects; reformat
 // before the github plugin stages and commits the version branch.
-const oxfmt: TegamiPlugin = {
-  name: "oxfmt",
+const format: TegamiPlugin = {
+  name: "format",
   enforce: "pre",
   async applyCliDraft() {
-    await $`oxfmt --write .`.quiet();
+    await $`bun fmt --no-script`.quiet();
   },
 };
 
@@ -114,7 +114,7 @@ const prerelease = "alpha";
 const paper = tegami({
   plugins: [
     requirePackages,
-    oxfmt,
+    format,
     refreshLockfile,
     github({ repo: "kane50613/takumi", versionPr }),
     cargo({ updateLockFile: true, bumpDep }),
