@@ -17,7 +17,7 @@ import {
   resolveImageLoaders,
   type WrapperOptions,
 } from "./renderer";
-import { assertStrict, type StrictOption } from "./error";
+import { assertStrict, codedError, type StrictOption } from "./error";
 import type { Reported, TakumiWarning } from "./types";
 import { emit, fromBinding, undrawn } from "./warning";
 
@@ -257,7 +257,11 @@ export async function prepareSource<TFamily extends RegisteredFamilyLike, TSourc
   extras: SourceExtras,
   needs: SourceReader,
 ): Promise<Prepared<TSource, TLayout>> {
-  const state = await collect(registry, source, layout, extras, needs, true);
+  const state = await collect(registry, source, layout, extras, needs, true).catch(
+    (error: unknown) => {
+      throw codedError(error);
+    },
+  );
 
   const failed = await registry.dropOnFailure(state.fonts, async () => {
     const failedFonts = await registry.resolveResources(
@@ -296,7 +300,13 @@ export async function readSource<TFamily extends RegisteredFamilyLike, TSource, 
   extras: SourceExtras,
   needs: SourceReader,
 ): Promise<Prepared<TSource, TLayout>> {
-  return createPrepared(await collect(registry, source, layout, extras, needs, false));
+  const state = await collect(registry, source, layout, extras, needs, false).catch(
+    (error: unknown) => {
+      throw codedError(error);
+    },
+  );
+
+  return createPrepared(state);
 }
 
 /** The `items` not `seen` yet, which join them. */
@@ -752,7 +762,7 @@ export function renderPrepared<
       (error: unknown) => {
         emit([...state.warnings.splice(0), ...loaded]);
 
-        throw error;
+        throw codedError(error);
       },
     )
     .finally(() => registry.dropUnkept(state.loadedFonts));

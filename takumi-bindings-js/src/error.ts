@@ -3,7 +3,32 @@ import type { TakumiWarning } from "./types";
 /** What went wrong, so a caller can branch on it without reading the message. */
 export type TakumiErrorCode =
   /** A render with `strict` gave a warning it names. */
-  "warnings";
+  | "warnings"
+  /** A node tree, markup, style sheet, or option that cannot be read, or a value out of range. */
+  | "invalid-input"
+  /** A font that failed to load or decode where the call needed it. */
+  | "font"
+  /** An image that failed the render instead of being left out. */
+  | "image"
+  /** The output that could not be encoded. */
+  | "encode"
+  /** Anything takumi does not expect to fail. */
+  | "internal";
+
+/** The codes a binding throws its errors with. */
+type BindingErrorCode = Exclude<TakumiErrorCode, "warnings">;
+
+const bindingErrorCodes: ReadonlySet<string> = new Set<BindingErrorCode>([
+  "invalid-input",
+  "font",
+  "image",
+  "encode",
+  "internal",
+]);
+
+function isBindingErrorCode(code: unknown): code is BindingErrorCode {
+  return typeof code === "string" && bindingErrorCodes.has(code);
+}
 
 /**
  * Marks a {@link TakumiError} across the copies of this module each takumi package bundles, where
@@ -57,4 +82,32 @@ export function assertStrict(warnings: TakumiWarning[], strict: StrictOption | u
     `The render gave ${failing.length === 1 ? "a warning" : `${failing.length} warnings`} that strict fails on: ${failing.map(({ message }) => message).join(" ")}`,
     { warnings: failing },
   );
+}
+
+/**
+ * `error` as a {@link TakumiError} when a binding threw it with a code, and as is otherwise.
+ *
+ * @internal
+ */
+export function codedError(error: unknown): unknown {
+  if (!(error instanceof Error) || isTakumiError(error)) {
+    return error;
+  }
+
+  const code: unknown = Reflect.get(error, "code");
+
+  return isBindingErrorCode(code) ? new TakumiError(code, error.message, { cause: error }) : error;
+}
+
+/**
+ * Runs `call`, throwing what it throws as {@link codedError} gives it.
+ *
+ * @internal
+ */
+export function throwingCoded<T>(call: () => T): T {
+  try {
+    return call();
+  } catch (error) {
+    throw codedError(error);
+  }
 }

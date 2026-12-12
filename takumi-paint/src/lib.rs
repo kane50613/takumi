@@ -39,9 +39,7 @@ use wasm_bindgen::prelude::*;
 #[global_allocator]
 static HEAP: takumi_bindings_common::heap::Heap = takumi_bindings_common::heap::Heap::new();
 
-fn map_error(error: impl core::fmt::Display) -> js_sys::Error {
-  js_sys::Error::new(&error.to_string())
-}
+use takumi_bindings_common::error_code::js_error as map_error;
 
 #[wasm_bindgen(typescript_custom_section)]
 const TS_APPEND_CONTENT: &'static str = include_str!("./dts-header.d.ts");
