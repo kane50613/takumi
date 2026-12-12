@@ -345,31 +345,36 @@ impl Renderer {
   /// Renders a node tree, or HTML, into a data URL.
   ///
   /// `raw` format is not supported for data URL.
-  #[wasm_bindgen(js_name = "renderAsDataUrl")]
+  #[wasm_bindgen(
+    js_name = "renderAsDataUrl",
+    unchecked_return_type = "Reported<string>"
+  )]
   pub fn render_as_data_url(
     &self,
     source: SourceType,
     options: RenderOptionsType,
-  ) -> Result<String, js_sys::Error> {
-    let (node, document_css) = read_source(source.into(), &self.sources)?;
-    let mut options: RenderOptions = from_value(options.into()).map_err(map_error)?;
+  ) -> Result<JsValue, JsValue> {
+    reported(|| -> Result<_, js_sys::Error> {
+      let (node, document_css) = read_source(source.into(), &self.sources)?;
+      let mut options: RenderOptions = from_value(options.into()).map_err(map_error)?;
 
-    options.css = append_css(
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      document_css,
-    );
+      options.css = append_css(
+        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
+        document_css,
+      );
 
-    let Some(format) = options.format.unwrap_or_default().raster(None, None) else {
-      return Err(js_sys::Error::new(
-        "Raw format is not supported for data URL",
-      ));
-    };
+      let Some(format) = options.format.unwrap_or_default().raster(None, None) else {
+        return Err(js_sys::Error::new(
+          "Raw format is not supported for data URL",
+        ));
+      };
 
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
-    let fonts = self.fonts.for_render(&options.font_scope);
-    let buffer = self.render_internal(&fonts, node, options, images)?;
+      let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
+      let fonts = self.fonts.for_render(&options.font_scope);
+      let buffer = self.render_internal(&fonts, node, options, images)?;
 
-    Ok(to_data_url(format.content_type(), &buffer))
+      Ok(to_data_url(format.content_type(), &buffer))
+    })
   }
 
   /// Reads what every scene of an animation needs fetched before it renders.

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { container, text } from "@takumi-rs/bindings-js/nodes";
 import { toNativeSource } from "@takumi-rs/bindings-js";
 import { type Node, Renderer } from "../bundlers/node";
@@ -19,7 +19,9 @@ describe("a JSON source", () => {
     const source = toNativeSource(card);
 
     expect(source).toHaveProperty("json");
-    expect(Buffer.compare(inner.render(source, options), inner.render(card, options))).toBe(0);
+    expect(
+      Buffer.compare(inner.render(source, options).output, inner.render(card, options).output),
+    ).toBe(0);
   });
 
   test.each([
@@ -29,17 +31,8 @@ describe("a JSON source", () => {
       text({ text: "x", style: { justifyContent: 123 as unknown as "center" } }),
     ],
   ])("warns about %s as the tree does", (_, node) => {
-    const warnings = (source: Parameters<typeof inner.render>[0]) => {
-      const warn = spyOn(console, "warn").mockImplementation(() => {});
-
-      try {
-        inner.render(source, options);
-
-        return warn.mock.calls.map(([message]) => String(message));
-      } finally {
-        warn.mockRestore();
-      }
-    };
+    const warnings = (source: Parameters<typeof inner.render>[0]) =>
+      inner.render(source, options).warnings.map(({ message }) => message);
     const fromTree = warnings(node);
 
     expect(fromTree).toHaveLength(1);
