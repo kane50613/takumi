@@ -1,4 +1,4 @@
-import type { CacheStats } from "@takumi-rs/core";
+import type { CacheStats, RendererOptions } from "@takumi-rs/core";
 import { loadBackend } from "#backend";
 import { SharedLoad } from "./shared-load";
 import type { Backend, BackendModule, LoadBackend } from "./types";
@@ -9,9 +9,17 @@ export class RendererProvider {
   private readonly load: LoadBackend;
   private readonly backend = new SharedLoad<Backend>();
   private renderer: Renderer | undefined;
+  private options: RendererOptions | undefined;
 
   constructor(load: LoadBackend) {
     this.load = load;
+  }
+
+  /** Sets the options of the renderer the next {@link get} creates, starting a new one if one exists. */
+  configure(options: RendererOptions): void {
+    this.options = options;
+    // Renders still running keep the renderer they started with.
+    this.renderer = undefined;
   }
 
   /** What the renderer's cache holds, none before the renderer exists. */
@@ -21,7 +29,7 @@ export class RendererProvider {
 
   async get(module?: BackendModule): Promise<Renderer> {
     const backend = await this.backend.get(() => this.load(module));
-    return (this.renderer ??= new backend.Renderer());
+    return (this.renderer ??= new backend.Renderer(this.options));
   }
 }
 
