@@ -9,7 +9,7 @@ packages:
 
 # Errors are a `TakumiError` with a code
 
-Every error takumi throws on purpose is now a `TakumiError` whose `code` says what went wrong: `invalid-input`, `font`, `image`, `encode`, or `internal`, beside the `warnings` of a `strict` render. The error the binding threw is its `cause`. An aborted render still rejects with the platform's `AbortError`.
+A render, read, or font registration that the engine fails now rejects with a `TakumiError` whose `code` says what went wrong: `invalid-input`, `font`, `image`, `encode`, or `internal`. The error the binding threw is its `cause`. A `strict` render still fails with the `warnings` code. An aborted render still rejects with the platform's `AbortError`, and a failed download or an argument of the wrong type still throws a plain `Error` or `TypeError`.
 
 ```ts
 import { isTakumiError, render } from "takumi-js";

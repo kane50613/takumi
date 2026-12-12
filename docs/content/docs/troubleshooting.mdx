@@ -251,7 +251,7 @@ try {
 
 Use `isTakumiError` rather than `instanceof`, since each takumi package bundles its own copy of the class.
 
-Every error takumi throws on purpose is a `TakumiError`, with the original error as its `cause`. Branch on its `code`:
+A render, read, or font registration that the engine fails rejects with a `TakumiError` whose `cause` is the error the binding threw. A `strict` render fails with one whose `warnings` list what failed it. Branch on its `code`:
 
 | `code`          | What went wrong                                                                                                        |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -262,7 +262,7 @@ Every error takumi throws on purpose is a `TakumiError`, with the original error
 | `warnings`      | A render with `strict` gave a warning it names.                                                                        |
 | `internal`      | Anything takumi does not expect to fail. Please report it.                                                             |
 
-An aborted render rejects with the platform's `AbortError`, as `fetch` does.
+An aborted render rejects with the platform's `AbortError`, as `fetch` does. A failed download and an argument of the wrong type, such as a PDF page rule that is not an object, throw a plain `Error` or `TypeError`.
 
 To read a render's warnings without the logger, such as to log them with the request they belong to, pass `report: true`. The render resolves to `{ output, warnings }`:
 

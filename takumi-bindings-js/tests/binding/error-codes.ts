@@ -45,20 +45,20 @@ export function testErrorCodes(Renderer: CodedRenderer): void {
       ).toBe("font");
     });
 
-    test("an abort stays the platform's AbortError", async () => {
+    test("an abort rejects with the platform's AbortError", async () => {
       const renderer = new Renderer();
       const controller = new AbortController();
 
       controller.abort();
 
-      const rejected = await renderer
-        .render("<div></div>", { width: 4, height: 4, signal: controller.signal })
-        .then(
-          () => undefined,
-          (error: unknown) => error,
-        );
+      const render = renderer.render("<div></div>", {
+        width: 4,
+        height: 4,
+        signal: controller.signal,
+      });
 
-      expect(isTakumiError(rejected)).toBe(false);
+      await expect(render).rejects.toMatchObject({ name: "AbortError" });
+      await render.catch((error: unknown) => expect(isTakumiError(error)).toBe(false));
     });
   });
 }
