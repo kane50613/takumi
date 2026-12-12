@@ -119,14 +119,14 @@ npm install @takumi-rs/core-linux-x64-gnu
 
 ### Failed to load the native @takumi-rs/core backend
 
-`takumi-js` always renders with the native binding, and this runtime could not load it. A WebContainer, such as StackBlitz, cannot load native addons at all, and a platform without a prebuilt binding has none to load. Render with WebAssembly there: install `@takumi-rs/wasm` and import from `takumi-js/wasm` instead of `takumi-js`. When the cause says `Cannot find native binding`, the package for your platform is missing instead; see [Cannot find native binding](#cannot-find-native-binding).
+`takumi-js` always renders with the native binding, and this runtime could not load it. A WebContainer, such as StackBlitz, cannot load native addons at all, and a platform without a prebuilt binding has none to load. Render with WebAssembly there: install `@takumi-rs/wasm` and import from `takumi-js/wasm` instead of `takumi-js`. When the cause says `Cannot find @takumi-rs/core-<platform>`, such as `@takumi-rs/core-linux-x64-gnu`, the package for your platform is missing instead; see [Cannot find native binding](#cannot-find-native-binding).
 
 ### Cannot find package '@takumi-rs/wasm'
 
-`takumi-js/wasm` renders with the binary `@takumi-rs/wasm` ships, which `takumi-js` leaves out of its own dependencies so a Node.js install skips it. Install it beside `takumi-js`, at the same version:
+`takumi-js/wasm` renders with the binary `@takumi-rs/wasm` ships, which `takumi-js` leaves out of its own dependencies so a Node.js install skips it. Install it beside `takumi-js`, at the version `takumi-js` has, since both release together. With `takumi-js` 3.0.0:
 
 ```npm
-npm i @takumi-rs/wasm
+npm i @takumi-rs/wasm@3.0.0
 ```
 
 ### Failed to load url ./takumi_wasm_bg.js
