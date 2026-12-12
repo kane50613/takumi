@@ -135,7 +135,11 @@ export type AnimationOutputFormatOptions =
   | { format: "gif" };
 
 /** The wrapper-managed extras every render entry point accepts on top of the binding options. */
-type RenderExtras = Omit<PrepareExtras, "images"> & { images?: ImagesInput };
+type RenderExtras = Omit<PrepareExtras, "images"> & {
+  images?: ImagesInput;
+  /** Resolves to `{ output, warnings }` instead of the output alone. */
+  report?: boolean;
+};
 
 /**
  * The binding options the wrapper sets for a render, which its public options leave out.

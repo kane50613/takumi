@@ -63,6 +63,8 @@ export type PrepareExtras = {
 export type SourceExtras = PrepareExtras & {
   fontFamilies?: string[];
   graphemeImages?: Record<string, string>;
+  /** Resolves a render to `{ output, warnings }` instead of its output alone. Only a render reads it. */
+  report?: boolean;
 };
 
 /** {@link SourceExtras} apart from the layout options of `T`. */
@@ -85,6 +87,7 @@ export function splitExtras<T extends SourceExtras>({
   loadFallbacks,
   graphemeImages,
   strict,
+  report: _report,
   ...layout
 }: T): SplitExtras<T> {
   return {
@@ -118,7 +121,7 @@ export type BackendPreparedRenderOptions<TInternal> = Pick<
   TInternal,
   Extract<keyof TInternal, "dithering" | "drawDebugBorder">
 > &
-  OutputFormatOptions & { signal?: AbortSignal; strict?: StrictOption };
+  OutputFormatOptions & { signal?: AbortSignal; strict?: StrictOption; report?: boolean };
 
 /** What a render reads from a source before it lays it out: the images it draws, the ids of the listed fonts it loads, the `@font-face` files it loads, the loaded ones it draws with, and what no font provides. */
 type SourceNeeds = {
@@ -658,7 +661,8 @@ function listedWithout(
 }
 
 /**
- * Calls `call` with the binding options for rendering `prepared` with `output`. The layout `prepared` holds wins.
+ * Calls `call` with the binding options for rendering `prepared` with `output`, answering its output with
+ * every warning the render gave. The layout `prepared` holds wins.
  *
  * @internal
  */
@@ -666,7 +670,7 @@ export function renderPrepared<
   TFamily extends RegisteredFamilyLike,
   TSource,
   TLayout,
-  TOutput extends { signal?: AbortSignal; strict?: StrictOption },
+  TOutput extends { signal?: AbortSignal; strict?: StrictOption; report?: boolean },
   TResult,
 >(
   registry: FontRegistry<TFamily>,
@@ -674,12 +678,12 @@ export function renderPrepared<
   output: TOutput,
   call: (
     source: TSource,
-    options: TLayout & Omit<TOutput, "signal" | "strict"> & Omit<NeedsRequest, "fonts">,
+    options: TLayout & Omit<TOutput, "signal" | "strict" | "report"> & Omit<NeedsRequest, "fonts">,
     signal: AbortSignal | undefined,
   ) => Awaitable<Reported<TResult>>,
-): Promise<TResult> {
+): Promise<Reported<TResult>> {
   const state = stateOf(prepared);
-  const { signal, strict = state.strict, ...encoding } = output;
+  const { signal, strict = state.strict, report: _report, ...encoding } = output;
 
   signal?.throwIfAborted();
 
@@ -743,7 +747,7 @@ export function renderPrepared<
         emit(given);
         assertStrict(given, strict);
 
-        return output;
+        return { output, warnings: given };
       },
       (error: unknown) => {
         emit([...state.warnings.splice(0), ...loaded]);
