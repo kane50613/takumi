@@ -11,7 +11,7 @@ The items takumi 2 marked `#[deprecated]` are gone:
 - The `with_<shorthand>` style setters, such as `Style::with_margin`. Call the setter without the `with_` prefix.
 - `FontResource::subset_of` and `FontResource::subset_rank`.
 - `Affine::transform_vector`.
-- `StyleSheet::has_page_margin_rules`.
+- `StyleSheet::has_page_margin_rules`, which has no public replacement.
 - The `SvgLineCap`, `SvgLineJoin`, and `SvgSpreadMethod` aliases.
 
 #### Migration
@@ -22,8 +22,7 @@ The items takumi 2 marked `#[deprecated]` are gone:
 
 - let font = FontResource::new(bytes).subset_of("Noto Sans").subset_rank(1);
 + let font = FontResource::new(bytes)
-+   .override_info(FontOverride { family_name: Some("Noto Sans".into()), ..Default::default() })
-+   .unicode_range(ranges);
++   .override_info(FontOverride { family_name: Some("Noto Sans".into()), ..Default::default() });
 
 - let (x, y) = transform.transform_vector(dx, dy);
 + let (x, y) = (transform.a * dx + transform.c * dy, transform.b * dx + transform.d * dy);

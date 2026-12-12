@@ -13,11 +13,11 @@ These takumi-core items were public, reachable from the `takumi` crate's `prelud
 - `PageMarginKind::at_rule_name` and `PageMarginKind::ALL`
 - `SizingContext::set_container_size`
 - `WhiteSpace::pre_wrap` and `WhiteSpace::pre_line`
-- `Size::is_auto` and `Size::as_length`, on the `Size` of `max-width` and `max-height`
+- `Size::is_auto` and `Size::as_length`, on the `Size` of `width` and `height`
 - `SpacePair::from_pair` and `SpacePair::should_clip_content`
 - `Sides::map_axis`
 - `BreakBetween::forces_page_break`, `BreakBetween::avoids_page_break`, `BreakInside::avoids_page_break`, and `PageName::is_named`
-- `LineClamp::has_auto`
+- `MaxLines::has_auto`
 - `Tag::to_bytes`
 - `LUMA_WEIGHTS`, `SEPIA_WEIGHTS`, and `expand_filter_bounds`
 
