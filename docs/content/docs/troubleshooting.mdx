@@ -249,6 +249,20 @@ try {
 
 Use `isTakumiError` rather than `instanceof`, since each takumi package bundles its own copy of the class.
 
+To read a render's warnings without the logger, such as to log them with the request they belong to, pass `report: true`. The render resolves to `{ output, warnings }`:
+
+```tsx twoslash title="Read the warnings of one render"
+import { render } from "takumi-js";
+
+const { output, warnings } = await render(<div>Hello</div>, {
+  width: 1200,
+  height: 630,
+  report: true,
+});
+```
+
+The warnings still reach the logger. Set `logger.configure({ level: "silent" })` to read them only from `report`.
+
 ## Node.js
 
 ### TypeError: fetch failed

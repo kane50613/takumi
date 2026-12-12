@@ -21,6 +21,7 @@ import {
   WasmModule,
   WasmRenderer,
   type StrictOption,
+  type Reported,
 } from "@takumi-rs/bindings-js";
 import initWasm, {
   type InitInput,
@@ -323,6 +324,8 @@ export type RenderOptions = (PagedOptions | ViewportOptions) &
     css?: CssInput | readonly CssInput[];
     /** Per-render font stack: ordered family names used as the fallback chain. */
     fontFamilies?: string[];
+    /** Resolves to `{ output, warnings }` instead of the PDF bytes alone. */
+    report?: boolean;
     /** Default BCP-47 language tag applied to the root. */
     lang?: string;
     /** Document metadata; `lang` doubles as the metadata language. */
@@ -378,6 +381,8 @@ export type PreparedRenderOptions = ConformanceOptions &
     signal?: AbortSignal;
     /** Rejects the render with a `TakumiError` when it gives a warning: any for `true`, or those whose code it lists. */
     strict?: StrictOption;
+    /** Resolves to `{ output, warnings }` instead of the PDF bytes alone. */
+    report?: boolean;
   };
 
 /** A document {@link PdfRenderer.prepare} readied, with its fonts and images loaded. */
@@ -502,21 +507,30 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
   /** Renders a node tree, JSX, an HTML string, or a prepared document to PDF bytes. */
   render(
     document: PreparedSource,
+    options: PreparedRenderOptions & { report: true },
+  ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
+  render(
+    node: NodeInput,
+    options: RenderOptions & { report: true },
+  ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
+  render(
+    document: PreparedSource,
     options?: PreparedRenderOptions,
   ): Promise<Uint8Array<ArrayBuffer>>;
   render(node: NodeInput, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
   async render(
     node: PreparedSource | NodeInput,
     options: RenderOptions = {},
-  ): Promise<Uint8Array<ArrayBuffer>> {
+  ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
     const { inner, fonts } = await this.ready();
-
-    return renderPrepared(
+    const reported = await renderPrepared(
       fonts,
       node instanceof Prepared ? node : await this.read(node, options, readSource),
       node instanceof Prepared ? options : { signal: options.signal },
       (native, opts) => inner.render(native, opts),
     );
+
+    return options.report ? reported : reported.output;
   }
 
   /**
@@ -539,7 +553,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     const { inner, fonts } = await this.ready();
 
     if (node instanceof Prepared) {
-      return renderPrepared(fonts, node, {}, (native, opts) => inner.measure(native, opts));
+      return (await renderPrepared(fonts, node, {}, (native, opts) => inner.measure(native, opts)))
+        .output;
     }
 
     const {
@@ -554,7 +569,9 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
       inner.needs(main.node, ...needsArgs(layout, request)),
     );
 
-    return renderPrepared(fonts, prepared, {}, (native, opts) => inner.measure(native, opts));
+    return (
+      await renderPrepared(fonts, prepared, {}, (native, opts) => inner.measure(native, opts))
+    ).output;
   }
 
   /** A document and its bands read under `options` with `collect`, which fetches their images when it prepares them. */
@@ -587,14 +604,32 @@ export function prepare(node: NodeInput, options?: PrepareOptions): Promise<Prep
 /** Renders with a lazily created shared {@link PdfRenderer}. */
 export function render(
   document: PreparedSource,
+  options: PreparedRenderOptions & { report: true },
+): Promise<Reported<Uint8Array<ArrayBuffer>>>;
+export function render(
+  node: NodeInput,
+  options: RenderOptions & { report: true },
+): Promise<Reported<Uint8Array<ArrayBuffer>>>;
+export function render(
+  document: PreparedSource,
   options?: PreparedRenderOptions,
 ): Promise<Uint8Array<ArrayBuffer>>;
 export function render(node: NodeInput, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
 export function render(
   node: PreparedSource | NodeInput,
   options?: RenderOptions,
-): Promise<Uint8Array<ArrayBuffer>> {
-  return node instanceof Prepared ? shared().render(node, options) : shared().render(node, options);
+): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
+  const renderer = shared();
+
+  if (options?.report) {
+    const reporting = { ...options, report: true as const };
+
+    return node instanceof Prepared
+      ? renderer.render(node, reporting)
+      : renderer.render(node, reporting);
+  }
+
+  return node instanceof Prepared ? renderer.render(node, options) : renderer.render(node, options);
 }
 
 /** Measures with a lazily created shared {@link PdfRenderer}. */
