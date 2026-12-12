@@ -107,6 +107,10 @@ const versionPr =
     ? { base: "v2", branch: "tegami/version-packages-v2" }
     : { base: "master" };
 
+// Every group releases from master as a v3 prerelease under npm's `alpha` dist-tag, so no stable
+// release depends on an alpha one. Stable releases ship from the v2 branch.
+const prerelease = "alpha";
+
 const paper = tegami({
   plugins: [
     requirePackages,
@@ -116,10 +120,10 @@ const paper = tegami({
     cargo({ updateLockFile: true, bumpDep }),
   ],
   groups: {
-    takumi: { syncBump: true, syncGitTag: true },
-    "takumi-pdf": { syncBump: true },
-    "takumi-paint": { syncBump: true },
-    "takumi-cli": { syncBump: true, syncGitTag: true },
+    takumi: { syncBump: true, syncGitTag: true, prerelease },
+    "takumi-pdf": { syncBump: true, prerelease },
+    "takumi-paint": { syncBump: true, prerelease },
+    "takumi-cli": { syncBump: true, syncGitTag: true, prerelease },
   },
   packages,
   npm: {
