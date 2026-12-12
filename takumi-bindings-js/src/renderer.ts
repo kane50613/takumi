@@ -347,6 +347,8 @@ type ResolveOptions = {
   files?: HeldFontFiles;
   /** The fonts join the renderer's registered fallback chain instead of naming the render's families. */
   implicitFamilies?: boolean;
+  /** Where loading the fonts adds its warnings, which a caller still holds when the load rejects. */
+  warnings?: TakumiWarning[];
 };
 
 /** The resources a render uses, as the binding expects them. */
@@ -697,13 +699,13 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     images: ImagesInput | undefined,
     fontFamilies: string[] | undefined,
     use: (resources: ResolvedResources) => Awaitable<T>,
-    { files, implicitFamilies = false }: ResolveOptions = {},
+    { files, implicitFamilies = false, warnings = [] }: ResolveOptions = {},
   ): Promise<T> {
     const resolvedImages = images ? await resolveImageLoaders(images) : undefined;
     const loaders = fonts?.map((font) => toLoader(font)) ?? [];
 
     return this.leased(async (lease) => {
-      const load: FontLoad = { lease, failed: [], warnings: [] };
+      const load: FontLoad = { lease, failed: [], warnings };
       const families = await Promise.all(loaders.map((loader) => this.admit(loader, load)));
       const failed = [...load.failed, ...(files ? await this.holdFiles(files, load) : [])];
       const registered =

@@ -708,8 +708,7 @@ export function renderPrepared<
       state.fonts && registry.loaders(state.fonts, fetch),
       state.images,
       state.fontFamilies,
-      async ({ images, fontFamilies, fontScope: { listed, failed = [] }, warnings }) => {
-        loaded.push(...warnings);
+      async ({ images, fontFamilies, fontScope: { listed, failed = [] } }) => {
         signal?.throwIfAborted();
 
         const rendered = await call(
@@ -727,7 +726,7 @@ export function renderPrepared<
 
         return { ...rendered, warnings: [...loaded.splice(0), ...fromBinding(rendered.warnings)] };
       },
-      { files, implicitFamilies: state.implicitFamilies },
+      { files, implicitFamilies: state.implicitFamilies, warnings: loaded },
     )
     .then(
       ({ output, warnings }) => {

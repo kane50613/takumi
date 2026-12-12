@@ -258,7 +258,7 @@ describe("readSource and renderPrepared resource forwarding", () => {
       [{ src: "a", data: bytes(), cache: undefined }],
       ["Explicit"],
       expect.any(Function),
-      { files: undefined, implicitFamilies: false },
+      { files: undefined, implicitFamilies: false, warnings: [] },
     );
   });
 
@@ -272,6 +272,7 @@ describe("readSource and renderPrepared resource forwarding", () => {
     expect(resolve).toHaveBeenCalledWith([font], [], undefined, expect.any(Function), {
       files: undefined,
       implicitFamilies: false,
+      warnings: [],
     });
   });
 
@@ -285,6 +286,7 @@ describe("readSource and renderPrepared resource forwarding", () => {
     expect(resolve).toHaveBeenCalledWith([], [], undefined, expect.any(Function), {
       files: undefined,
       implicitFamilies: false,
+      warnings: [],
     });
   });
 });
@@ -1146,5 +1148,24 @@ test("prints the warnings loading the fonts gave when the render rejects", async
       throw new Error("render failed");
     }),
   ).rejects.toThrow("render failed");
+  expect(warnings()).toEqual([expect.stringContaining("takumi: Failed to load the font Flaky")]);
+});
+
+test("prints the warning of an optional font when a required one rejects the render", async () => {
+  const { fonts } = fontBackend();
+  const warnings = printed();
+  const optional = { name: "Flaky", optional: true, data: () => Promise.reject(new Error("gone")) };
+  const required = { name: "Needed", data: () => Promise.reject(new Error("missing")) };
+  const prepared = await reported.readSource(
+    fonts,
+    textNode("a"),
+    {},
+    { fonts: [optional, required] },
+    () => ({ output: { images: [], fonts: [] }, warnings: [] }),
+  );
+
+  await expect(
+    reported.renderPrepared(fonts, prepared, {}, () => ({ output: "png", warnings: [] })),
+  ).rejects.toThrow("missing");
   expect(warnings()).toEqual([expect.stringContaining("takumi: Failed to load the font Flaky")]);
 });
