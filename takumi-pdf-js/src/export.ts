@@ -324,6 +324,8 @@ export type RenderOptions = (PagedOptions | ViewportOptions) &
     css?: CssInput | readonly CssInput[];
     /** Per-render font stack: ordered family names used as the fallback chain. */
     fontFamilies?: string[];
+    /** Resolves to `{ output, warnings }` instead of the PDF bytes alone. */
+    report?: boolean;
     /** Default BCP-47 language tag applied to the root. */
     lang?: string;
     /** Document metadata; `lang` doubles as the metadata language. */
