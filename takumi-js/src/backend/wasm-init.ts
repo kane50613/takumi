@@ -1,4 +1,4 @@
-import { init as initBindings, Renderer, setGlyphCacheMaxBytes } from "@takumi-rs/wasm";
+import { init as initBindings, Renderer } from "@takumi-rs/wasm";
 import { SharedLoad } from "./shared-load";
 import type { Backend, BackendModule } from "./types";
 
@@ -20,5 +20,5 @@ async function instantiate(source: BackendModule | undefined): Promise<Backend> 
 
   await initBindings(input ? { module_or_path: input } : undefined);
 
-  return { Renderer, setGlyphCacheMaxBytes };
+  return { Renderer };
 }

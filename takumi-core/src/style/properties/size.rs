@@ -43,12 +43,12 @@ impl Size {
   }
 
   /// Whether the value leaves the size to the layout algorithm.
-  pub fn is_auto(&self) -> bool {
+  pub(crate) fn is_auto(&self) -> bool {
     matches!(self, Self::Length(Length::Auto))
   }
 
   /// The length this value carries, if it is one.
-  pub fn as_length(&self) -> Option<Length> {
+  pub(crate) fn as_length(&self) -> Option<Length> {
     match self {
       Self::Length(length) => Some(length.clone()),
       _ => None,

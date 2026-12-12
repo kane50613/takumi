@@ -34,7 +34,7 @@ use crate::{geometry::Size, resources::image::SvgPicture, svg::HostReads};
 use crate::{
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
-    glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey},
+    glyph_cache::{CachedGlyph, GlyphCache, GlyphKey},
     held_fonts::{HeldFont, HeldFonts},
     image::{ImageCacheMode, ImageError, ImageResult, ImageSource},
     image_buffer::ImageBuffer,
@@ -84,10 +84,8 @@ pub struct CacheOptions {
   /// Whether to keep decoded images, and the SVG rasters and downscaled bitmaps drawn from them.
   #[builder(default)]
   pub images: ImageCacheMode,
-  /// Whether to keep resolved glyphs, and the masks rasterized from glyphs and shapes. Without one,
-  /// what the deprecated [`set_glyph_cache_max_bytes`](glyph_cache::set_glyph_cache_max_bytes)
-  /// set.
-  #[builder(default = glyph_cache::default_mode())]
+  /// Whether to keep resolved glyphs, and the masks rasterized from glyphs and shapes.
+  #[builder(default)]
   pub glyphs: ImageCacheMode,
   /// Whether to keep the decoded font files a host holds, such as the fonts a binding registers,
   /// once no render leases or pins them.
@@ -119,7 +117,7 @@ impl Default for CacheOptions {
     Self {
       max_bytes: Self::DEFAULT_MAX_BYTES,
       images: ImageCacheMode::default(),
-      glyphs: glyph_cache::default_mode(),
+      glyphs: ImageCacheMode::default(),
       fonts: ImageCacheMode::default(),
     }
   }
@@ -971,7 +969,6 @@ mod tests {
   use std::{hash::Hasher, sync::Arc};
 
   use super::*;
-  use crate::geometry::{CoverageMask, Placement};
   #[cfg(feature = "svg-raster")]
   use crate::{
     Fonts,
@@ -1034,21 +1031,6 @@ mod tests {
 
     source.push_str(&" ".repeat(bytes / 3 - source.len()));
     cache.parse_stylesheet(vec![source])
-  }
-
-  /// Keeps a glyph mask of about `bytes` bytes, unique to `seed`.
-  fn keep_mask(cache: &Cache, seed: u64, bytes: usize) {
-    let placement = Placement {
-      left: 0,
-      top: 0,
-      width: 1,
-      height: 1,
-    };
-
-    cache.glyphs().glyph_mask(seed, || CoverageMask {
-      alpha: vec![0; bytes - ENTRY_OVERHEAD],
-      placement,
-    });
   }
 
   /// What `cache` holds of the kinds no mode covers, such as stylesheets.
@@ -1387,28 +1369,6 @@ mod tests {
     assert!(stats.images.evictions >= 4, "{}", stats.images.evictions);
     assert!(stats.memory.current <= 1 << 20);
     assert!(stats.memory.high >= stats.memory.current);
-  }
-
-  /// Sets the old process-wide glyph size, which every cache built after it in this process takes.
-  #[test]
-  fn the_old_glyph_setter_turns_glyphs_off_at_zero() {
-    let keeps_glyphs = |cache: Cache| {
-      keep_mask(&cache, 0, 4 << 10);
-      cache.stats().glyphs.current > 0
-    };
-
-    #[allow(deprecated)]
-    glyph_cache::set_glyph_cache_max_bytes(0);
-
-    let off = keeps_glyphs(Cache::default());
-    let kept = keeps_glyphs(CacheOptions::builder().glyphs(ImageCacheMode::Auto).build());
-
-    #[allow(deprecated)]
-    glyph_cache::set_glyph_cache_max_bytes(8 << 20);
-
-    assert!(!off);
-    assert!(kept);
-    assert!(keeps_glyphs(Cache::default()));
   }
 
   #[test]

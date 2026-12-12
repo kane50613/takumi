@@ -1,39 +1,15 @@
 //! Resolved glyphs and the masks rasterized from them and from shapes, as one kind of data in a
 //! [`Cache`](crate::Cache)'s pool.
 
-use std::sync::{
-  Arc,
-  atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 
 use crate::{
   geometry::CoverageMask,
   resources::{
     cache::{ENTRY_OVERHEAD, KindStore, Weighed},
     glyph::ResolvedGlyph,
-    image::ImageCacheMode,
   },
 };
-
-/// Whether caches built without a glyph mode of their own keep glyphs.
-static KEEPS_GLYPHS: AtomicBool = AtomicBool::new(true);
-
-/// Keeps no glyphs in the caches built after this call without a glyph mode of their own when
-/// `bytes` is `0`, which includes [`Cache::shared`](crate::Cache::shared) when nothing used it
-/// yet. Any other value keeps them, in the pool every kind shares.
-#[deprecated(note = "use `CacheOptions::builder().glyphs(ImageCacheMode::None)`")]
-pub fn set_glyph_cache_max_bytes(bytes: usize) {
-  KEEPS_GLYPHS.store(bytes > 0, Ordering::Relaxed);
-}
-
-/// The glyph mode of a cache built without one of its own.
-pub(crate) fn default_mode() -> ImageCacheMode {
-  if KEEPS_GLYPHS.load(Ordering::Relaxed) {
-    ImageCacheMode::Auto
-  } else {
-    ImageCacheMode::None
-  }
-}
 
 /// The share of the glyph bytes one entry may take: a 32nd, what one shard of the cache holds on
 /// an eight-core machine, so a single raster cannot crowd out the glyphs.

@@ -2325,12 +2325,6 @@ impl StyleSheet {
     )
   }
 
-  /// Whether an `@page` rule nests a page-margin rule.
-  #[deprecated(note = "unused by takumi; removed in v3")]
-  pub fn has_page_margin_rules(&self) -> bool {
-    self.page_rules.iter().any(|rule| !rule.margins.is_empty())
-  }
-
   /// Whether a page-margin rule's `content` reads `counter(pages)`, the document's page count.
   pub fn page_margins_count_pages(&self) -> bool {
     self.page_rules.iter().any(PageRule::counts_pages)

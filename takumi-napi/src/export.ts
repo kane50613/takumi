@@ -11,8 +11,6 @@ import type {
 export type * from "../index";
 import { Renderer as RendererInternal } from "../index";
 
-export { setGlyphCacheMaxBytes } from "../index";
-
 import {
   FontRegistry,
   Prepared,

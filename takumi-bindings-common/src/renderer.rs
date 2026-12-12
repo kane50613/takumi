@@ -7,7 +7,6 @@ use takumi_core::resources::{
     Cache, CacheKindStats as PoolKindStats, CacheMemoryStats as PoolMemoryStats,
     CacheOptions as PoolOptions,
   },
-  glyph_cache,
   image::ImageCacheMode,
 };
 
@@ -33,7 +32,7 @@ pub struct CacheOptions {
   pub max_bytes: Option<f64>,
   /// [`PoolOptions`]'s `images`.
   pub images: Option<ImageCacheMode>,
-  /// [`PoolOptions`]'s `glyphs`, what the last [`set_default_glyph_mode`] set when absent.
+  /// [`PoolOptions`]'s `glyphs`.
   pub glyphs: Option<ImageCacheMode>,
   /// [`PoolOptions`]'s `fonts`, the decoded font files registered fonts and `@font-face` files hold.
   pub fonts: Option<ImageCacheMode>,
@@ -127,13 +126,6 @@ impl CacheStats {
       fonts: stats.fonts.into(),
     }
   }
-}
-
-/// Keeps no glyphs in the renderers created after this call when `value` is `0`, and glyphs again
-/// otherwise.
-pub fn set_default_glyph_mode(value: f64) {
-  #[allow(deprecated)]
-  glyph_cache::set_glyph_cache_max_bytes(bytes(value) as usize);
 }
 
 /// A JavaScript byte count, negative ones read as zero.

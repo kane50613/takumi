@@ -24,7 +24,7 @@ pub enum Axis {
 
 impl<T> Sides<T> {
   /// Maps each side to a new value, passing its axis.
-  pub fn map_axis<R, F: Fn(&T, Axis) -> R>(&self, func: F) -> Sides<R> {
+  pub(crate) fn map_axis<R, F: Fn(&T, Axis) -> R>(&self, func: F) -> Sides<R> {
     let [top, right, bottom, left] = &self.0;
 
     Sides([
