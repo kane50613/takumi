@@ -69,7 +69,7 @@ use takumi_core::{
     cache::Cache,
     font::{FontError, FontOverride, FontResource, FontSource, RegisteredFamily},
   },
-  style::{CssSource, CssSourceError, IgnoredDeclaration, KeyframesRule, Lang, StyleSheet},
+  style::{CssSource, CssSourceError, IgnoredDeclaration, Lang, StyleSheet},
   viewport::DEFAULT_DEVICE_PIXEL_RATIO,
 };
 
@@ -437,15 +437,6 @@ pub fn device_pixel_ratio(ratio: Option<f32>) -> f32 {
   ratio.unwrap_or(DEFAULT_DEVICE_PIXEL_RATIO)
 }
 
-/// The CSS for a render, taking the deprecated `stylesheets` alias when `css`
-/// is absent.
-pub fn css_or_stylesheets(
-  css: Option<Vec<CssSource>>,
-  stylesheets: Option<Vec<String>>,
-) -> Option<Vec<CssSource>> {
-  css.or_else(|| stylesheets.map(|sheets| sheets.into_iter().map(CssSource::Text).collect()))
-}
-
 /// The CSS for a render followed by `document`, the CSS of an HTML source's `<style>` elements.
 pub fn append_css(css: Option<Vec<CssSource>>, document: Vec<String>) -> Option<Vec<CssSource>> {
   if document.is_empty() {
@@ -498,7 +489,6 @@ impl Scenes {
 pub fn stylesheet(
   cache: &Cache,
   css: Option<Vec<CssSource>>,
-  keyframes: Vec<KeyframesRule>,
 ) -> Result<Arc<StyleSheet>, CssSourceError> {
   let sheets = css
     .unwrap_or_default()
@@ -506,15 +496,7 @@ pub fn stylesheet(
     .map(CssSource::into_css)
     .collect::<Result<Vec<_>, _>>()?;
 
-  let sheet = cache.parse_stylesheet(sheets);
-
-  if keyframes.is_empty() {
-    return Ok(sheet);
-  }
-
-  let mut extended = (*sheet).clone();
-  extended.extend_keyframes(keyframes);
-  Ok(Arc::new(extended))
+  Ok(cache.parse_stylesheet(sheets))
 }
 
 /// What a node tree needs fetched, as a wasm binding hands it to JavaScript.
