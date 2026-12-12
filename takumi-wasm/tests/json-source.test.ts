@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { container, text } from "@takumi-rs/bindings-js/nodes";
-import { toNativeSource } from "@takumi-rs/bindings-js";
+import { type TakumiWarning, toNativeSource } from "@takumi-rs/bindings-js";
 import { type Node, Renderer } from "../bundlers/node";
 
 const renderer = new Renderer();
@@ -32,7 +32,7 @@ describe("a JSON source", () => {
     ],
   ])("warns about %s as the tree does", (_, node) => {
     const warnings = (source: Parameters<typeof inner.render>[0]) =>
-      inner.render(source, options).warnings.map(({ message }) => message);
+      inner.render(source, options).warnings.map(({ message }: TakumiWarning) => message);
     const fromTree = warnings(node);
 
     expect(fromTree).toHaveLength(1);
