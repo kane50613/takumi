@@ -46,8 +46,6 @@ export type FetchImagesOptions<T extends { src: string } = FetchedImage> = Fetch
   urls?: Iterable<string>;
   /** Entries to use as they are; their URLs are not fetched. */
   sources?: T[];
-  /** Throw on any fetch failure; if `false`, failed URLs are dropped. @default true */
-  throwOnError?: boolean;
   /**
    * The store that keeps the downloaded bytes. `null` keeps none. Left out, emoji SVGs go to a
    * store for each `fetch` function, 32 MiB at most, and other images to none.
@@ -66,47 +64,13 @@ function isOptional(src: string, graphemeImages: ReadonlySet<string> | undefined
 }
 
 /**
- * Fetches each of `urls` not already in `sources`, returning the entries with `sources` first.
+ * Fetches each of `urls` not already in `sources`, returning the entries with `sources` first and
+ * the URLs it left out, other than emoji and grapheme images.
  *
  * @internal
  */
-export async function fetchImages<T extends { src: string } = FetchedImage>({
-  throwOnError = true,
-  ...options
-}: FetchImagesOptions<T>): Promise<(T | FetchedImage)[]> {
-  if (!throwOnError) {
-    return (await fetchImagesSettled(options)).images;
-  }
-
-  const { provided, tasks } = startFetches(options);
-  const optional = fulfilled(tasks.filter(({ src }) => isOptional(src, options.graphemeImages)));
-  const fetched = await Promise.all(
-    tasks
-      .filter(({ src }) => !isOptional(src, options.graphemeImages))
-      .map(({ fetched }) => fetched),
-  );
-  const optionalFetched = await optional;
-
-  options.signal?.throwIfAborted();
-
-  return [...provided, ...fetched, ...optionalFetched];
-}
-
-/** The images of the `tasks` that fetch, leaving out the ones that fail. */
-async function fulfilled(tasks: ImageFetch[]): Promise<FetchedImage[]> {
-  return (await Promise.allSettled(tasks.map(({ fetched }) => fetched))).flatMap((result) =>
-    result.status === "fulfilled" ? [result.value] : [],
-  );
-}
-
-/**
- * Fetches as {@link fetchImages} does with `throwOnError: false`, also returning the URLs it left out
- * other than emoji and grapheme images.
- *
- * @internal
- */
-export async function fetchImagesSettled<T extends { src: string } = FetchedImage>(
-  options: Omit<FetchImagesOptions<T>, "throwOnError">,
+export async function fetchImages<T extends { src: string } = FetchedImage>(
+  options: FetchImagesOptions<T>,
 ): Promise<{ images: (T | FetchedImage)[]; failed: FailedImage[] }> {
   const { provided, tasks } = startFetches(options);
   const settled = await Promise.all(
@@ -143,7 +107,7 @@ function startFetches<T extends { src: string }>({
   signal,
   maxBytes,
   allowUrl,
-}: Omit<FetchImagesOptions<T>, "throwOnError">): {
+}: FetchImagesOptions<T>): {
   provided: T[];
   tasks: ImageFetch[];
 } {

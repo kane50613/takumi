@@ -1,5 +1,5 @@
 import type { FetchOptions } from "./fetch";
-import { fetchImagesSettled } from "./fetch/images";
+import { fetchImages } from "./fetch/images";
 import { defaultStore } from "./fetch/store";
 import { fontFromUrl, type GenericFontFamily } from "./fonts";
 import type { CacheMode, RgbaImage } from "./types";
@@ -646,7 +646,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
   /** Fetches the `@font-face` files `urls` with `fetch` and loads each under `load`, adding the ones that fail to it. */
   async loadFontFiles(urls: string[], fetch: FetchOptions, load: FontLoad): Promise<void> {
-    const { images, failed } = await fetchImagesSettled({
+    const { images, failed } = await fetchImages({
       ...fetch,
       urls,
       store: downloadStore(fetch.fetch),

@@ -224,23 +224,11 @@ A custom `fetch` must honor the abort signal it receives.
 
 ### Failed fetches
 
-By default, one image that fails to fetch rejects the whole render. Set `throwOnError: false` to leave that image out and draw the rest. An emoji image never rejects the render, whatever `throwOnError` says. When one fails to fetch, such as an emoji Twemoji does not draw, the emoji falls back to the fonts.
-
-```tsx twoslash title="Render without the images that failed"
-import { render } from "takumi-js";
-
-const element = <img src="https://example.com/image.png" />;
-
-const image = await render(element, {
-  images: {
-    throwOnError: false, // [!code highlight]
-  },
-});
-```
+An image that fails to fetch is left out, and the render draws the rest, as a browser draws a page around a broken image. So is an image that downloads but cannot be decoded, such as an error page served with status 200. An emoji image that fails falls back to the fonts, such as an emoji Twemoji does not draw.
 
 Each image left out prints a [warning](/docs/fonts#what-a-render-could-not-draw) through `console.warn` that names its URL and the error. An emoji image that fails to fetch prints none.
 
-An image that downloads but cannot be decoded, such as an error page served with status 200, is always left out with a warning, whatever `throwOnError` says. A browser draws such an image as a broken image and still renders the page.
+An image whose URL [`allowUrl`](#urls-from-user-input) refuses rejects the render instead, as satori rejects one. An emoji image it refuses falls back to the fonts, as one that fails to fetch does.
 
 ### URLs from user input
 

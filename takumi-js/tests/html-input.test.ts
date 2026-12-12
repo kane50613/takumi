@@ -22,7 +22,7 @@ test("fetches the emoji and stylesheet images HTML draws", async () => {
 
   await render(
     '<style>.bg { background-image: url(https://example.com/bg.png) }</style><div class="bg">Hi 😀</div>',
-    { ...raw, images: { fetch, throwOnError: false } },
+    { ...raw, images: { fetch } },
   );
 
   expect(fetch.mock.calls.map(([url]) => String(url)).sort()).toEqual([

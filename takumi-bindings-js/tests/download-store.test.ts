@@ -63,9 +63,11 @@ describe("download store", () => {
     );
     const store = new MemoryStore();
 
-    await expect(fetchImages({ urls, fetch, store })).rejects.toThrow("HTTP 404");
+    const { failed } = await fetchImages({ urls, fetch, store });
+
+    expect(String(failed[0]?.error)).toContain("HTTP 404");
     expect(store.get(url)).toBeUndefined();
-    expect(await fetchImages({ urls, fetch, store })).toHaveLength(1);
+    expect((await fetchImages({ urls, fetch, store })).images).toHaveLength(1);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
@@ -87,10 +89,14 @@ describe("download store", () => {
     await load(() => true);
     expect(store.get(entry)?.url).toBe(destination);
 
-    await expect(load(entryOnly)).rejects.toThrow("URL blocked by allowUrl policy");
+    expect(String((await load(entryOnly)).failed[0]?.error)).toContain(
+      "URL blocked by allowUrl policy",
+    );
     expect(fetch).toHaveBeenCalledTimes(3);
 
-    expect((await load(() => true)).map((image) => text(image.data))).toEqual(["redirected"]);
+    expect((await load(() => true)).images.map((image) => text(image.data))).toEqual([
+      "redirected",
+    ]);
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
