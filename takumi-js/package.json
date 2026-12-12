@@ -146,11 +146,11 @@
     "typecheck:published": "bun check -p tests/types"
   },
   "dependencies": {
-    "@takumi-rs/core": "workspace:*",
-    "@takumi-rs/wasm": "workspace:*"
+    "@takumi-rs/core": "workspace:*"
   },
   "devDependencies": {
     "@takumi-rs/bindings-js": "workspace:*",
+    "@takumi-rs/wasm": "workspace:*",
     "@types/bun": "catalog:",
     "@types/react": "catalog:",
     "react": "catalog:",
@@ -158,10 +158,14 @@
     "unrun": "catalog:"
   },
   "peerDependencies": {
+    "@takumi-rs/wasm": "workspace:*",
     "react": "^18.0.0 || ^19.0.0"
   },
   "peerDependenciesMeta": {
     "react": {
+      "optional": true
+    },
+    "@takumi-rs/wasm": {
       "optional": true
     }
   },
