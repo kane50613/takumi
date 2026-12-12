@@ -80,14 +80,14 @@ export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): Esc
     parts.push(strings[index + 1] ?? "");
   }
 
-  const markup = (text: string): EscapedHtml =>
+  const markup = (text: string, carried: EscapedHtmlCallback[]): EscapedHtml =>
     Object.assign(new String(text), {
       isEscaped: true as const,
-      ...(callbacks.length > 0 ? { callbacks } : {}),
+      ...(carried.length > 0 ? { callbacks: carried } : {}),
     });
 
   if (parts.every((part) => typeof part === "string")) {
-    return markup(parts.join(""));
+    return markup(parts.join(""), callbacks);
   }
 
   // Hono's `html` resolves to markup that still carries the callbacks, which run once it resolves.
@@ -95,14 +95,12 @@ export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): Esc
     isEscaped: true,
     toString: async () => {
       const resolved = await Promise.all(parts);
+      const carried = [
+        ...callbacks,
+        ...resolved.flatMap((part) => (isEscapedHtml(part) ? (part.callbacks ?? []) : [])),
+      ];
 
-      for (const part of resolved) {
-        if (isEscapedHtml(part)) {
-          callbacks.push(...(part.callbacks ?? []));
-        }
-      }
-
-      return markup(resolved.join(""));
+      return markup(resolved.join(""), carried);
     },
   };
 }

@@ -75,4 +75,25 @@ describe("html with nested markup that resolves later", () => {
 
     expect(node).toBe("<b>ready</b><i>late</i>");
   });
+
+  test("resolving the same markup twice runs its callbacks once each time", async () => {
+    const later = { isEscaped: true as const, toString: async () => "<b>ready</b>" };
+    const appended = Object.assign(new String(""), {
+      isEscaped: true as const,
+      callbacks: [
+        ({ buffer }: { buffer?: [string] }) => {
+          if (buffer) {
+            buffer[0] += "<i>late</i>";
+          }
+
+          return undefined;
+        },
+      ],
+    });
+    // prettier-ignore
+    const markup = html`<p>${html`${later}${appended}`}</p>`;
+
+    expect((await resolveDocument(markup)).node).toBe("<p><b>ready</b></p><i>late</i>");
+    expect((await resolveDocument(markup)).node).toBe("<p><b>ready</b></p><i>late</i>");
+  });
 });
