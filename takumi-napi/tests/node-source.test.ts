@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { container, image, text } from "@takumi-rs/bindings-js/nodes";
@@ -68,8 +68,8 @@ describe("toNativeSource", () => {
     expect(source).toHaveProperty("json");
     expect(
       Buffer.compare(
-        await renderer.render(source, options),
-        await renderer.render(deepest, options),
+        (await renderer.render(source, options)).output,
+        (await renderer.render(deepest, options)).output,
       ),
     ).toBe(0);
     expect(toNativeSource(deeper)).toEqual(deeper);
@@ -88,16 +88,16 @@ describe("toNativeSource", () => {
 
 describe("a JSON source", () => {
   test("renders the same pixels as the tree", async () => {
-    const fromTree = await renderer.render(card, options);
-    const fromJson = await renderer.render(toNativeSource(card), options);
+    const fromTree = (await renderer.render(card, options)).output;
+    const fromJson = (await renderer.render(toNativeSource(card), options)).output;
 
     expect(Buffer.compare(fromJson, fromTree)).toBe(0);
   });
 
   test("renders a tree nested as deep as the tree allows", async () => {
     const node = nested(512);
-    const fromTree = await renderer.render(node, options);
-    const fromJson = await renderer.render(toNativeSource(node), options);
+    const fromTree = (await renderer.render(node, options)).output;
+    const fromJson = (await renderer.render(toNativeSource(node), options)).output;
 
     expect(Buffer.compare(fromJson, fromTree)).toBe(0);
   });
@@ -109,19 +109,8 @@ describe("a JSON source", () => {
       text({ text: "x", style: { justifyContent: 123 as unknown as "center" } }),
     ],
   ])("warns about %s as the tree does", async (_, node) => {
-    const warnings = async (source: Node | string | { json: string }) => {
-      const warn = spyOn(console, "warn").mockImplementation(() => {});
-
-      try {
-        await renderer.render(source, options);
-        // A warning logged on a worker thread prints on the JS thread's next turn.
-        await new Promise((resolve) => setImmediate(resolve));
-
-        return warn.mock.calls.map(([message]) => String(message));
-      } finally {
-        warn.mockRestore();
-      }
-    };
+    const warnings = async (source: Node | string | { json: string }) =>
+      (await renderer.render(source, options)).warnings.map(({ message }) => message);
     const fromTree = await warnings(node);
 
     expect(fromTree).toHaveLength(1);

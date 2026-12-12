@@ -43,9 +43,11 @@ export type {
   NodeMetadata,
   ReactElementLike,
   RendererOptions,
+  Reported,
   RgbaImage,
   StyleRule,
   SupportsRule,
+  TakumiWarning,
   TextFit,
   TextNode,
 } from "./types";

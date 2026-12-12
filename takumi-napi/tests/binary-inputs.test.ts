@@ -211,7 +211,7 @@ describe("input bytes rewritten after the call returns", () => {
 
   test("render keeps the image bytes it was given", async () => {
     const options = { width: 64, height: 64 };
-    const expected = await new NativeRenderer().render(imageNode, {
+    const { output: expected } = await new NativeRenderer().render(imageNode, {
       ...options,
       images: [{ src: "test://binary-input-image", data: imageBuffer }],
     });
@@ -223,7 +223,7 @@ describe("input bytes rewritten after the call returns", () => {
     });
     data.fill(0);
 
-    expect(Buffer.compare(await rendering, expected)).toBe(0);
+    expect(Buffer.compare((await rendering).output, expected)).toBe(0);
   });
 });
 

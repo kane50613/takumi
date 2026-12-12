@@ -47,6 +47,7 @@ use takumi_bindings_common::{
   stylesheet,
 };
 use takumi_core::{
+  diagnostics::{self, Warning},
   html::{FromHtmlOptions, parse_html},
   layout::node::Node,
   resources::font::{FontResource, Fonts},
@@ -182,10 +183,10 @@ pub(crate) fn read_options<T: DeserializeOwned + Default>(options: Option<Object
 }
 
 /// A node tree from JS: JSON text from a `{ json }` object or HTML from a string, both parsed on
-/// the worker thread, or a tree read from an object.
+/// the worker thread, or a tree read from an object, with the warnings reading it gave.
 pub(crate) enum NodeSource {
   Json(String),
-  Tree(Box<Node>),
+  Tree(Box<Node>, Vec<Warning>),
   Html(String),
 }
 
@@ -201,7 +202,10 @@ impl NodeSource {
       return Ok(Self::Json(json));
     }
 
-    deserialize_with_tracing(object).map(|node| Self::Tree(Box::new(node)))
+    // The tree is read on the JS thread, so its warnings wait for the render that collects them.
+    let (node, warnings) = diagnostics::collect(|| deserialize_with_tracing(object));
+
+    node.map(|node| Self::Tree(Box::new(node), warnings))
   }
 
   /// The node tree and the CSS of an HTML source's `<style>` elements. JSON fails with the
@@ -209,7 +213,11 @@ impl NodeSource {
   /// HTML and JSON come from `sources` when they are the text it parsed last.
   pub(crate) fn into_parts(self, sources: &SourceCache) -> Result<ParsedSource> {
     match self {
-      Self::Tree(node) => Ok((*node, Vec::new())),
+      Self::Tree(node, warnings) => {
+        warnings.into_iter().for_each(diagnostics::warn);
+
+        Ok((*node, Vec::new()))
+      }
       Self::Html(html) => sources.parse(SourceKind::Html, &html, |html| {
         let parsed = parse_html(html, FromHtmlOptions::default()).map_err(map_error)?;
 

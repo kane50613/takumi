@@ -8,7 +8,11 @@ use takumi_bindings_common::{
 };
 use takumi_core::Fonts;
 
-use crate::{NodeSource, RenderInput, map_error, pool::install, renderer::RendererState};
+use crate::{
+  NodeSource, RenderInput, map_error,
+  renderer::RendererState,
+  warning::{Reported, reported},
+};
 
 pub struct SvgRenderTask {
   input: Option<RenderInput>,
@@ -40,11 +44,11 @@ impl SvgRenderTask {
 }
 
 impl Task for SvgRenderTask {
-  type Output = String;
-  type JsValue = String;
+  type Output = Reported<String>;
+  type JsValue = Reported<String>;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    install(|| {
+    reported(|| {
       let Some(input) = self.input.take() else {
         return Err(Error::from_reason("this render already used its input"));
       };

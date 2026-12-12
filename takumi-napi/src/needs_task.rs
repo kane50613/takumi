@@ -10,10 +10,10 @@ use takumi_raster::needs;
 
 use crate::{
   NodeSource,
-  pool::install,
   render_animation_task::AnimationInput,
   render_job::RenderJob,
   renderer::{RenderNeeds, RendererState},
+  warning::{Reported, reported},
 };
 
 /// `fonts` with each font `listed` still loading registered as a pending face.
@@ -49,15 +49,15 @@ impl NeedsTask {
 }
 
 impl Task for NeedsTask {
-  type Output = takumi_raster::RenderNeeds;
-  type JsValue = RenderNeeds;
+  type Output = Reported<takumi_raster::RenderNeeds>;
+  type JsValue = Reported<RenderNeeds>;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    install(|| Ok(needs(self.job.raster()?)))
+    reported(|| Ok(needs(self.job.raster()?)))
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(RenderNeeds::new(output, self.listed.as_ref()))
+    Ok(output.map(|needs| RenderNeeds::new(needs, self.listed.as_ref())))
   }
 }
 
@@ -88,11 +88,11 @@ impl AnimationNeedsTask {
 }
 
 impl Task for AnimationNeedsTask {
-  type Output = takumi_raster::RenderNeeds;
-  type JsValue = RenderNeeds;
+  type Output = Reported<takumi_raster::RenderNeeds>;
+  type JsValue = Reported<RenderNeeds>;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    install(|| {
+    reported(|| {
       Ok(
         self
           .input
@@ -105,6 +105,6 @@ impl Task for AnimationNeedsTask {
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(RenderNeeds::new(output, self.listed.as_ref()))
+    Ok(output.map(|needs| RenderNeeds::new(needs, self.listed.as_ref())))
   }
 }

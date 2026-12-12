@@ -7,6 +7,7 @@ import type {
   CssInput,
   Node,
   RendererOptions,
+  Reported,
   RgbaImage,
 } from "@takumi-rs/bindings-js";
 

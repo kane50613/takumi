@@ -23,7 +23,6 @@ use crate::{
   render_job::RenderJob,
   render_task::RenderTask,
   svg_render_task::SvgRenderTask,
-  warning::forward_warnings,
 };
 
 /// Represents a single run of text in a measured node.
@@ -230,7 +229,6 @@ impl Renderer {
   )]
   pub fn new(env: Env, options: Option<Object>) -> Result<Self> {
     crate::pool::register_cleanup(&env);
-    forward_warnings(&env)?;
 
     let options: RendererOptions = read_options(options)?;
     let cache = options.cache();
@@ -392,7 +390,7 @@ impl Renderer {
   /// Renders a node tree, or HTML, into an image buffer asynchronously.
   #[napi(
     ts_args_type = "source: Node | string | { json: string }, options?: RenderOptions, signal?: AbortSignal",
-    ts_return_type = "Promise<Buffer<ArrayBuffer>>"
+    ts_return_type = "Promise<Reported<Buffer<ArrayBuffer>>>"
   )]
   pub fn render(
     &self,
@@ -409,7 +407,7 @@ impl Renderer {
   /// Renders a node tree, or HTML, into an SVG document string asynchronously.
   #[napi(
     ts_args_type = "source: Node | string | { json: string }, options?: SvgRenderOptions, signal?: AbortSignal",
-    ts_return_type = "Promise<string>"
+    ts_return_type = "Promise<Reported<string>>"
   )]
   pub fn render_svg(
     &self,
@@ -430,7 +428,7 @@ impl Renderer {
   /// Measures a node tree, or HTML, and returns layout information asynchronously.
   #[napi(
     ts_args_type = "source: Node | string | { json: string }, options?: RenderOptions, signal?: AbortSignal",
-    ts_return_type = "Promise<MeasuredNode>"
+    ts_return_type = "Promise<Reported<MeasuredNode>>"
   )]
   pub fn measure(
     &self,
@@ -447,7 +445,7 @@ impl Renderer {
   /// Reads what a node tree, or HTML, needs fetched before it renders, asynchronously.
   #[napi(
     ts_args_type = "source: Node | string | { json: string }, options?: RenderOptions, fonts?: ListedFont[], signal?: AbortSignal",
-    ts_return_type = "Promise<RenderNeeds>"
+    ts_return_type = "Promise<Reported<RenderNeeds>>"
   )]
   pub fn needs(
     &self,
@@ -471,7 +469,7 @@ impl Renderer {
   #[napi(
     js_name = "animationNeeds",
     ts_args_type = "options: RenderAnimationOptions, fonts?: ListedFont[], signal?: AbortSignal",
-    ts_return_type = "Promise<RenderNeeds>"
+    ts_return_type = "Promise<Reported<RenderNeeds>>"
   )]
   pub fn animation_needs(
     &self,
@@ -492,7 +490,7 @@ impl Renderer {
   /// Renders a sequential scene animation into a buffer asynchronously.
   #[napi(
     ts_args_type = "options: RenderAnimationOptions, signal?: AbortSignal",
-    ts_return_type = "Promise<Buffer<ArrayBuffer>>"
+    ts_return_type = "Promise<Reported<Buffer<ArrayBuffer>>>"
   )]
   pub fn render_animation(
     &self,
