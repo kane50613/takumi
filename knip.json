@@ -49,7 +49,8 @@
     },
     "takumi-wasm": {
       "entry": ["tests/**/*.test.{ts,tsx}"],
-      "ignore": ["pkg*/**"]
+      "ignore": ["pkg*/**"],
+      "ignoreDependencies": ["@types/react"]
     },
     "takumi-pdf-js": {
       "entry": ["tests/**/*.test.{ts,tsx}"],
@@ -59,7 +60,7 @@
     "takumi-paint": {
       "entry": ["tests/**/*.test.{ts,tsx}"],
       "ignore": ["pkg*/**"],
-      "ignoreDependencies": ["react"]
+      "ignoreDependencies": ["react", "@types/react"]
     }
   }
 }

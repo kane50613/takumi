@@ -394,7 +394,7 @@
       "devDependencies": {
         "@takumi-rs/bindings-js": "workspace:*",
         "@types/bun": "catalog:",
-        "react": "catalog:",
+        "@types/react": "catalog:",
         "tsdown": "catalog:",
         "unrun": "catalog:",
       },
