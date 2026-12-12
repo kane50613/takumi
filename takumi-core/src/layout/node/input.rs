@@ -10,7 +10,7 @@ use serde::{
 use crate::{
   layout::node::{
     ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Name, Names, Node, NodeKind, NodeMetadata,
-    RgbaImage, TextData, sorted_attributes,
+    RgbaImage, Tag, TextData, sorted_attributes,
   },
   style::{Lang, ParsedValues, Style, StyleSeed},
 };
@@ -321,9 +321,9 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
         NodeField::Width if owns(NodeType::Image) => fields.width = map.next_value()?,
         NodeField::Height if owns(NodeType::Image) => fields.height = map.next_value()?,
         NodeField::TagName => {
-          fields.metadata.tag_name = map
+          fields.metadata.tag = map
             .next_value::<Option<Box<str>>>()?
-            .map(|name| self.tree.names.get(&name));
+            .map(|name| Tag::new(self.tree.names.get(&name)));
         }
         NodeField::ClassName => fields.metadata.class_name = map.next_value()?,
         NodeField::Id => fields.metadata.id = map.next_value()?,

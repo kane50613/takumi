@@ -17,11 +17,11 @@ use smallvec::SmallVec;
 
 use crate::{
   form_control::{
-    InputType, has_attribute, is_disableable_form_control, is_element, is_mutable_text_control,
+    InputType, has_attribute, is_disableable_form_control, is_mutable_text_control,
     is_placeholder_shown, required_state, select_display_size, selected_option,
   },
   geometry::Size,
-  layout::node::{Node, NodeKind},
+  layout::node::{HtmlTag, Node, NodeKind},
   sort_key::{sort_by, sort_by_key},
   style::{
     BreakpointOverrides, ContainerName, ContainerQuery, ContainerType, Direction, FontUnits,
@@ -81,7 +81,7 @@ impl FormControls {
     for (index, style_node) in arena.nodes.iter().enumerate() {
       // Tree order puts every parent before its children.
       let form_owner = style_node.parent.and_then(|parent| {
-        if is_element(arena.nodes[parent].node, "form") {
+        if arena.nodes[parent].node.is_element(HtmlTag::Form) {
           Some(parent)
         } else {
           form_owners[parent]
@@ -92,8 +92,8 @@ impl FormControls {
       form_owners.push(form_owner);
 
       if let Some(parent) = style_node.parent
-        && is_element(node, "legend")
-        && is_element(arena.nodes[parent].node, "fieldset")
+        && node.is_element(HtmlTag::Legend)
+        && arena.nodes[parent].node.is_element(HtmlTag::Fieldset)
       {
         controls.first_legends.entry(parent).or_insert(index);
       }
@@ -114,7 +114,7 @@ impl FormControls {
         }
 
         controls.radio_groups.insert(index, group);
-      } else if is_element(node, "select") && !has_attribute(node, "multiple") {
+      } else if node.is_element(HtmlTag::Select) && !has_attribute(node, "multiple") {
         let select = ArenaElement { tree: arena, index };
 
         controls
@@ -325,15 +325,16 @@ impl<'a> ArenaElement<'a> {
       FormState::Disabled => self.is_actually_disabled(),
       FormState::Enabled => {
         (is_disableable_form_control(node)
-          || ["fieldset", "optgroup", "option"]
-            .iter()
-            .any(|tag| is_element(node, tag)))
+          || matches!(
+            node.html_tag(),
+            Some(HtmlTag::Fieldset | HtmlTag::Optgroup | HtmlTag::Option)
+          ))
           && !self.is_actually_disabled()
       }
       FormState::Checked => self.is_checked(),
       FormState::Indeterminate => match InputType::of(node) {
         Some(InputType::Radio) => self.form_controls().checked_radio(self.index).is_none(),
-        _ => is_element(node, "progress") && !has_attribute(node, "value"),
+        _ => node.is_element(HtmlTag::Progress) && !has_attribute(node, "value"),
       },
       FormState::PlaceholderShown => is_placeholder_shown(node),
       FormState::ReadWrite => self.is_read_write(),
@@ -348,18 +349,18 @@ impl<'a> ArenaElement<'a> {
   fn is_actually_disabled(&self) -> bool {
     let node = self.node();
 
-    if is_disableable_form_control(node) || is_element(node, "fieldset") {
+    if is_disableable_form_control(node) || node.is_element(HtmlTag::Fieldset) {
       return has_attribute(node, "disabled") || self.is_in_disabled_fieldset();
     }
 
-    if is_element(node, "optgroup") {
+    if node.is_element(HtmlTag::Optgroup) {
       return has_attribute(node, "disabled");
     }
 
-    is_element(node, "option")
+    node.is_element(HtmlTag::Option)
       && (has_attribute(node, "disabled")
         || self.parent_element().is_some_and(|parent| {
-          is_element(parent.node(), "optgroup") && has_attribute(parent.node(), "disabled")
+          parent.node().is_element(HtmlTag::Optgroup) && has_attribute(parent.node(), "disabled")
         }))
   }
 
@@ -369,7 +370,7 @@ impl<'a> ArenaElement<'a> {
     let mut child = *self;
 
     while let Some(parent) = child.parent_element() {
-      if is_element(parent.node(), "fieldset")
+      if parent.node().is_element(HtmlTag::Fieldset)
         && has_attribute(parent.node(), "disabled")
         && first_legends.get(&parent.index) != Some(&child.index)
       {
@@ -390,7 +391,7 @@ impl<'a> ArenaElement<'a> {
     match InputType::of(node) {
       Some(InputType::Checkbox) => has_attribute(node, "checked"),
       Some(InputType::Radio) => self.form_controls().checked_radio(self.index) == Some(self.index),
-      _ => is_element(node, "option") && self.is_selected_option(),
+      _ => node.is_element(HtmlTag::Option) && self.is_selected_option(),
     }
   }
 
@@ -428,13 +429,13 @@ impl<'a> ArenaElement<'a> {
   fn owner_select(&self) -> Option<Self> {
     let parent = self.parent_element()?;
 
-    if is_element(parent.node(), "select") {
+    if parent.node().is_element(HtmlTag::Select) {
       return Some(parent);
     }
 
     let grandparent = parent.parent_element()?;
 
-    (is_element(parent.node(), "optgroup") && is_element(grandparent.node(), "select"))
+    (parent.node().is_element(HtmlTag::Optgroup) && grandparent.node().is_element(HtmlTag::Select))
       .then_some(grandparent)
   }
 
@@ -442,13 +443,13 @@ impl<'a> ArenaElement<'a> {
   /// children, in tree order.
   fn options(&self) -> impl Iterator<Item = ArenaElement<'a>> {
     self.element_children().flat_map(|child| {
-      let options: SmallVec<[ArenaElement<'a>; 8]> = if is_element(child.node(), "optgroup") {
+      let options: SmallVec<[ArenaElement<'a>; 8]> = if child.node().is_element(HtmlTag::Optgroup) {
         child
           .element_children()
-          .filter(|option| is_element(option.node(), "option"))
+          .filter(|option| option.node().is_element(HtmlTag::Option))
           .collect()
       } else {
-        SmallVec::from_iter(is_element(child.node(), "option").then_some(child))
+        SmallVec::from_iter(child.node().is_element(HtmlTag::Option).then_some(child))
       };
 
       options
@@ -465,7 +466,7 @@ impl<'a> ArenaElement<'a> {
   fn is_read_write(&self) -> bool {
     let node = self.node();
 
-    if InputType::of(node).is_some() || is_element(node, "textarea") {
+    if InputType::of(node).is_some() || node.is_element(HtmlTag::Textarea) {
       return is_mutable_text_control(node, self.is_actually_disabled());
     }
 

@@ -17,10 +17,9 @@ use std::{
 use crate::{
   context::RenderContext,
   form_control::{
-    has_attribute, is_drop_down_select, is_element, select_display_size, selected_option,
-    text_content,
+    has_attribute, is_drop_down_select, select_display_size, selected_option, text_content,
   },
-  layout::node::{Node, NodeKind},
+  layout::node::{HtmlTag, Node, NodeKind},
   style::{Length, LineHeight, Style, StyleDeclarationBlock},
 };
 
@@ -106,16 +105,16 @@ pub(crate) fn render_widgets(root: &mut Node) {
   let mut stack = vec![(root, false)];
 
   while let Some((node, in_disabled_fieldset)) = stack.pop() {
-    if is_element(node, "details") {
+    if node.is_element(HtmlTag::Details) {
       render_details(node);
     } else if is_drop_down_select(node) {
       render_drop_down(node, in_disabled_fieldset);
     }
 
-    let disables = is_element(node, "fieldset") && has_attribute(node, "disabled");
+    let disables = node.is_element(HtmlTag::Fieldset) && has_attribute(node, "disabled");
     let first_legend = children(node)
       .iter()
-      .position(|child| is_element(child, "legend"));
+      .position(|child| child.is_element(HtmlTag::Legend));
 
     if let NodeKind::Container { children } = &mut node.kind {
       for (index, child) in children.iter_mut().enumerate() {
@@ -135,13 +134,13 @@ pub(crate) fn shown_child(node: &Node, children: &[Node]) -> Option<usize> {
     return children.len().checked_sub(1);
   }
 
-  if !is_element(node, "details") || has_attribute(node, "open") {
+  if !node.is_element(HtmlTag::Details) || has_attribute(node, "open") {
     return None;
   }
 
   children
     .iter()
-    .position(|child| is_element(child, "summary"))
+    .position(|child| child.is_element(HtmlTag::Summary))
 }
 
 /// Marks the first `<summary>` of `details` with its disclosure triangle, giving it the default
@@ -168,7 +167,7 @@ fn render_details(details: &mut Node) {
   };
   let index = match children
     .iter()
-    .position(|child| is_element(child, "summary"))
+    .position(|child| child.is_element(HtmlTag::Summary))
   {
     Some(index) => index,
     None => {
@@ -204,16 +203,16 @@ fn render_drop_down(select: &mut Node, in_disabled_fieldset: bool) {
   let mut options: Vec<(&Node, bool, bool)> = Vec::new();
 
   for child in children(select) {
-    if is_element(child, "optgroup") {
+    if child.is_element(HtmlTag::Optgroup) {
       let group_disabled = has_attribute(child, "disabled");
 
       options.extend(
         children(child)
           .iter()
-          .filter(|option| is_element(option, "option"))
+          .filter(|option| option.is_element(HtmlTag::Option))
           .map(|option| (option, true, group_disabled)),
       );
-    } else if is_element(child, "option") {
+    } else if child.is_element(HtmlTag::Option) {
       options.push((child, false, false));
     }
   }
