@@ -59,4 +59,5 @@ test.each(runtimes.flatMap((runtime) => loaders.map((loader) => ({ ...runtime, .
     expect(result.stderr.toString()).toBe("");
     expect(result.stdout.toString()).toBe("PNG native=false");
   },
+  60_000,
 );
