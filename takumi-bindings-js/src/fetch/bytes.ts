@@ -1,5 +1,5 @@
 import { defaultMaxFetchBytes, fetchOk, type FetchOptions, readBodyLimited } from "../fetch";
-import { fetchStored, type MemoryStore } from "./store";
+import { fetchStored, type DownloadStore } from "./store";
 
 /**
  * Fetches `url`'s body, rejecting past `options.maxBytes`, else past `fallbackMaxBytes`. With a
@@ -7,7 +7,7 @@ import { fetchStored, type MemoryStore } from "./store";
  */
 export function fetchBytes(
   url: string,
-  options: FetchOptions & { init?: RequestInit; store?: MemoryStore | null },
+  options: FetchOptions & { init?: RequestInit; store?: DownloadStore | null },
   fallbackMaxBytes: number = defaultMaxFetchBytes,
 ): Promise<ArrayBuffer> {
   const maxBytes = options.maxBytes ?? fallbackMaxBytes;

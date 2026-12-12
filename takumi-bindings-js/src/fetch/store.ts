@@ -5,6 +5,7 @@ import {
   readBodyLimited,
   UrlBlockedError,
 } from "../fetch";
+import type { CacheKindStats } from "../types";
 
 /** Bytes a store keeps for the URL they were requested at. */
 type StoredDownload = {
@@ -16,6 +17,9 @@ type StoredDownload = {
 /** The bytes a {@link MemoryStore} holds unless it is built with another size. */
 const defaultMaxStoreBytes = 32 * 1024 * 1024;
 
+/** What a store does with downloads: keep one for a URL, and hand it back. */
+export type DownloadStore = Pick<MemoryStore, "get" | "set">;
+
 /**
  * Downloads in memory by the URL they were requested at, dropping the ones used least recently
  * once it holds more than `maxBytes`. Sizes are estimates that add two bytes for each character of
@@ -24,18 +28,24 @@ const defaultMaxStoreBytes = 32 * 1024 * 1024;
  * @internal
  */
 export class MemoryStore {
-  constructor(private readonly maxBytes: number = defaultMaxStoreBytes) {}
+  constructor(private maxBytes: number = defaultMaxStoreBytes) {}
 
   private readonly entries = new Map<string, { download: StoredDownload; bytes: number }>();
   private current = 0;
+  private hits = 0;
+  private misses = 0;
+  private evictions = 0;
 
   get(url: string): StoredDownload | undefined {
     const entry = this.entries.get(url);
 
     if (!entry) {
+      this.misses++;
+
       return undefined;
     }
 
+    this.hits++;
     this.entries.delete(url);
     this.entries.set(url, entry);
 
@@ -53,13 +63,39 @@ export class MemoryStore {
 
     this.entries.set(url, { download, bytes });
     this.current += bytes;
+    this.evictOverflow();
+  }
 
+  /** Holds at most `maxBytes` from now on, dropping the downloads used least recently to fit. */
+  resize(maxBytes: number): void {
+    this.maxBytes = maxBytes;
+    this.evictOverflow();
+  }
+
+  /** Drops every download. */
+  clear(): void {
+    this.entries.clear();
+    this.current = 0;
+  }
+
+  /** What the store holds and how its lookups went. */
+  stats(): CacheKindStats {
+    return {
+      current: this.current,
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+    };
+  }
+
+  private evictOverflow() {
     for (const oldest of this.entries.keys()) {
       if (this.current <= this.maxBytes) {
         break;
       }
 
       this.delete(oldest);
+      this.evictions++;
     }
   }
 
@@ -73,23 +109,108 @@ export class MemoryStore {
   }
 }
 
-const defaultStores = new WeakMap<FetchLike, MemoryStore>();
+/** The process's one download store, and what tells apart the `fetch` functions it serves. */
+type DownloadsState = {
+  store: MemoryStore;
+  scopes: WeakMap<FetchLike, number>;
+  /** The scope the next `fetch` function gets. */
+  nextScope: number;
+  /** Whether `downloads.configure` set the size, which a binding's default leaves alone. */
+  configured: boolean;
+};
 
 /**
- * The store downloads made with `fetch` share, one for each `fetch` function, since a custom
- * `fetch` can answer the same URL differently.
+ * Shared through the global object, since each takumi package bundles its own copy of this module
+ * and every copy has to fill and count the same store.
+ */
+const stateKey = Symbol.for("takumi.downloads");
+
+function isDownloadsState(value: unknown): value is DownloadsState {
+  return typeof value === "object" && value !== null && "store" in value && "scopes" in value;
+}
+
+function downloadsState(): DownloadsState {
+  const shared: unknown = Reflect.get(globalThis, stateKey);
+
+  if (isDownloadsState(shared)) {
+    return shared;
+  }
+
+  const state: DownloadsState = {
+    store: new MemoryStore(),
+    scopes: new WeakMap(),
+    nextScope: 0,
+    configured: false,
+  };
+
+  Reflect.set(globalThis, stateKey, state);
+
+  return state;
+}
+
+/**
+ * The store downloads made with `fetch` go through. Every `fetch` shares the process's one store,
+ * under keys of its own, since a custom `fetch` can answer the same URL differently.
  *
  * @internal
  */
-export function defaultStore(fetch: FetchLike = globalThis.fetch): MemoryStore {
-  let store = defaultStores.get(fetch);
+export function defaultStore(fetch: FetchLike = globalThis.fetch): DownloadStore {
+  const state = downloadsState();
+  let scope = state.scopes.get(fetch);
 
-  if (!store) {
-    store = new MemoryStore();
-    defaultStores.set(fetch, store);
+  if (scope === undefined) {
+    scope = state.nextScope++;
+    state.scopes.set(fetch, scope);
   }
 
-  return store;
+  const key = (url: string) => `${scope} ${url}`;
+
+  return {
+    get: (url) => state.store.get(key(url)),
+    set: (url, download) => state.store.set(key(url), download),
+  };
+}
+
+/** The options for the store downloads go through. */
+export type DownloadsOptions = {
+  /**
+   * The bytes the store keeps, shared by every `fetch` function. `0` keeps nothing.
+   * @default 32 MiB, 16 MiB with WebAssembly
+   */
+  maxBytes?: number;
+};
+
+/** The store fonts, images, and style sheets fetched by URL go through, shared by the process. */
+export const downloads: {
+  /** Sets the bytes the store keeps, dropping the downloads used least recently to fit. */
+  configure(options: DownloadsOptions): void;
+  /** What the store holds and how often renders found a download in it. */
+  stats(): CacheKindStats;
+  /** Drops every download. */
+  clear(): void;
+} = {
+  configure({ maxBytes = defaultMaxStoreBytes }: DownloadsOptions): void {
+    const state = downloadsState();
+
+    state.configured = true;
+    state.store.resize(maxBytes);
+  },
+  stats: (): CacheKindStats => downloadsState().store.stats(),
+  clear: (): void => downloadsState().store.clear(),
+};
+
+/**
+ * Sets the bytes the store keeps unless `downloads.configure` already did, for a binding whose
+ * host has less memory.
+ *
+ * @internal
+ */
+export function defaultDownloadsBytes(maxBytes: number): void {
+  const state = downloadsState();
+
+  if (!state.configured) {
+    state.store.resize(maxBytes);
+  }
 }
 
 /**
@@ -99,7 +220,7 @@ export function defaultStore(fetch: FetchLike = globalThis.fetch): MemoryStore {
 export async function fetchStored(
   url: string,
   options: FetchOptions & { init?: RequestInit },
-  store: MemoryStore,
+  store: DownloadStore,
   maxBytes: number,
 ): Promise<ArrayBuffer> {
   if (options.allowUrl && !options.allowUrl(url)) {
