@@ -23,23 +23,27 @@ const wasmUrl = require("takumi-js/wasm-url");`,
   },
 ];
 
-// A WebContainer cannot load the native addon, so `takumi-js` renders through the WASM binary it
-// reads on demand. `takumi-js/wasm` renders through WASM everywhere, with or without a `module`.
+// `takumi-js/wasm` renders through WASM with or without a `module`. Given one, it never loads the
+// binary `@takumi-rs/wasm/auto` reads from disk.
 const runtimes = [
+  { runtime: "no module", entry: "wasm", options: "", autoReads: true },
   {
-    runtime: "takumi-js in a WebContainer",
-    entry: "index",
-    setup: `Object.defineProperty(process.versions, "webcontainer", { value: "1" });`,
-    options: "",
-  },
-  { runtime: "takumi-js/wasm", entry: "wasm", setup: "", options: "" },
-  {
-    runtime: "takumi-js/wasm with a module",
+    runtime: "a module",
     entry: "wasm",
-    setup: "",
     options: "module: readFile(wasmUrl),",
+    autoReads: false,
   },
 ];
+
+// Counts the synchronous reads of the packaged binary, which only `@takumi-rs/wasm/auto` makes.
+const watchAutoReads = `const fs = require("node:fs");
+const readFileSync = fs.readFileSync;
+let autoReads = 0;
+fs.readFileSync = (path, ...rest) => {
+  if (String(path).endsWith("takumi_wasm_bg.wasm")) autoReads++;
+  return readFileSync(path, ...rest);
+};
+require("node:module").syncBuiltinESMExports();`;
 
 // Prints the PNG signature and whether the process loaded a native addon.
 const renderSquare = (options: string) => `const dlopen = process.dlopen;
@@ -51,24 +55,24 @@ process.dlopen = (...args) => {
 render(
   { type: "container", style: { width: 8, height: 8, backgroundColor: "red" }, children: [] },
   { width: 8, height: 8, ${options} },
-).then((png) => process.stdout.write(Buffer.from(png.subarray(1, 4)).toString() + " native=" + native))`;
+).then((png) => process.stdout.write(Buffer.from(png.subarray(1, 4)).toString() + " native=" + native + " auto=" + (autoReads > 0)))`;
 
 // Runs under Node, after `bun run build`.
 test.each(runtimes.flatMap((runtime) => loaders.map((loader) => ({ ...runtime, ...loader }))))(
-  "renders through WASM with $runtime ($format)",
-  ({ entry, setup, options, format, load }) => {
+  "takumi-js/wasm renders through WASM with $runtime ($format)",
+  ({ entry, options, autoReads, format, load }) => {
     const result = Bun.spawnSync(
       [
         "node",
         `--input-type=${format === "esm" ? "module" : "commonjs"}`,
         "-e",
-        `${setup}\n${load(entry)}\n${renderSquare(options)};`,
+        `${format === "esm" ? 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' : ""}\n${watchAutoReads}\n${load(entry)}\n${renderSquare(options)};`,
       ],
       { cwd: join(import.meta.dir, "..") },
     );
 
     expect(result.stderr.toString()).toBe("");
-    expect(result.stdout.toString()).toBe("PNG native=false");
+    expect(result.stdout.toString()).toBe(`PNG native=false auto=${autoReads}`);
   },
   60_000,
 );

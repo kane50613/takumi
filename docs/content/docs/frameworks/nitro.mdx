@@ -58,7 +58,7 @@ Build an Open Graph image from a node tree and return it from a Nitro route. The
 
 `takumi-js` renders with the native binding, which the Node.js and Bun presets run. An edge preset such as `cloudflare-module` has no native addon, so import from `takumi-js/wasm` and `takumi-js/wasm/response` there instead.
 
-To build one app for both, alias the import by preset:
+To build one app for both, alias the import by `NITRO_PRESET`:
 
 ```ts title="nitro.config.ts"
 import { defineConfig } from "nitro";
@@ -69,6 +69,8 @@ export default defineConfig({
   alias: { "#takumi": edge ? "takumi-js/wasm/response" : "takumi-js/response" },
 });
 ```
+
+Pick the preset through the variable, as in `NITRO_PRESET=cloudflare-module nitro build`. `--preset` and `preset` in the config leave it unset, so the alias would pick the native entry.
 
 Then import `ImageResponse` from `#takumi` in your routes.
 

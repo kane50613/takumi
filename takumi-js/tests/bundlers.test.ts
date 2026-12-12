@@ -75,39 +75,28 @@ function bundle(entry: string, opts: { target?: string; conditions?: string[] })
 }
 
 describe("takumi-js renders natively", () => {
-  test.each(["bun", "node"])("%s → native core, never WASM auto", (target) => {
+  test.each(["bun", "node"])("%s → native core, never WASM", (target) => {
     const code = bundle(native, { target });
 
     expect(code).toContain("@takumi-rs/core");
-    expect(code).not.toContain("@takumi-rs/wasm/auto");
+    expect(code).not.toContain("@takumi-rs/wasm");
   });
 
   test("Nitro's unwasm condition still renders natively", () => {
     const code = bundle(native, { target: "node", conditions: ["unwasm"] });
 
     expect(code).toContain("@takumi-rs/core");
-    expect(code).not.toContain("@takumi-rs/wasm/auto");
+    expect(code).not.toContain("@takumi-rs/wasm");
   });
 
-  // Only the native addon needs externalizing: its `.node` binary must resolve
-  // from node_modules. Every other import takumi-js pulls in — including the
-  // WebContainer fallback's WASM loader — has to survive a real bundle, so a
-  // host never has to externalize the package itself.
+  // Only the native addon needs externalizing: its `.node` binary must resolve from node_modules.
+  // Every other import takumi-js pulls in has to survive a real bundle, so a host never has to
+  // externalize the package itself.
   test.each(["node", "bun"])("bundles for %s with only the native addon external", (target) => {
     const result = bundleForReal({ target });
 
     expect(result.stderr.toString()).toBe("");
     expect(result.exitCode).toBe(0);
-  });
-
-  // `@takumi-rs/wasm/node` reads and instantiates the binary when evaluated, and
-  // a bundler that inlines lazy chunks would evaluate it in every Node bundle.
-  test("reaches the WASM binary only through its URL", () => {
-    const code = bundle(native, { target: "node" });
-
-    expect(code).toContain("@takumi-rs/core");
-    expect(code).toContain("@takumi-rs/wasm/wasm-url");
-    expect(code).not.toContain("@takumi-rs/wasm/node");
   });
 });
 

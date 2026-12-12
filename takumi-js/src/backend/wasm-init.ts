@@ -1,4 +1,4 @@
-import { type InitInput, init as initBindings, Renderer } from "@takumi-rs/wasm";
+import type { InitInput } from "@takumi-rs/wasm";
 import { SharedLoad } from "./shared-load";
 import type { Backend } from "./types";
 
@@ -25,7 +25,11 @@ async function instantiate(source: BackendModule | undefined): Promise<Backend> 
       ? resolved.default
       : resolved;
 
-  await initBindings(input ? { module_or_path: input } : undefined);
+  // Imported as `@takumi-rs/wasm/auto` is, so a CommonJS build initializes the instance that
+  // loader initialized, not a second CommonJS one.
+  const { init, Renderer } = await import("@takumi-rs/wasm");
+
+  await init(input ? { module_or_path: input } : undefined);
 
   return { Renderer };
 }

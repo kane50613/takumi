@@ -133,9 +133,11 @@ type PublicOptions<Render, Svg, Animation, Prepare, PrepareAnimation> = {
 type RendererChoice<Options, Renderer, HasModule extends boolean> = {
   renderer: Known<Renderer> extends false
     ? false
-    : [NonNullable<MemberOf<Options, "renderer">>] extends [Renderer]
-      ? true
-      : false;
+    : Known<NonNullable<MemberOf<Options, "renderer">>> extends false
+      ? false
+      : [NonNullable<MemberOf<Options, "renderer">>] extends [Renderer]
+        ? true
+        : false;
   module: ("module" extends keyof Options ? true : false) extends HasModule ? true : false;
 };
 
