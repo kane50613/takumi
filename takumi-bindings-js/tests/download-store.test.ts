@@ -171,4 +171,16 @@ describe("downloads", () => {
 
     downloads.configure({});
   });
+
+  test("an omitted size takes the binding's default", () => {
+    const store = defaultStore();
+
+    defaultDownloadsBytes(100);
+    downloads.configure({});
+    store.set("large", download("large"));
+
+    expect(store.get("large")).toBeUndefined();
+
+    defaultDownloadsBytes(32 * 1024 * 1024);
+  });
 });

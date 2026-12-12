@@ -115,6 +115,8 @@ type DownloadsState = {
   scopes: WeakMap<FetchLike, number>;
   /** The scope the next `fetch` function gets. */
   nextScope: number;
+  /** The bytes the store keeps when `downloads.configure` sets no size, which a binding may lower. */
+  defaultBytes: number;
   /** Whether `downloads.configure` set the size, which a binding's default leaves alone. */
   configured: boolean;
 };
@@ -140,6 +142,7 @@ function downloadsState(): DownloadsState {
     store: new MemoryStore(),
     scopes: new WeakMap(),
     nextScope: 0,
+    defaultBytes: defaultMaxStoreBytes,
     configured: false,
   };
 
@@ -189,11 +192,11 @@ export const downloads: {
   /** Drops every download. */
   clear(): void;
 } = {
-  configure({ maxBytes = defaultMaxStoreBytes }: DownloadsOptions): void {
+  configure({ maxBytes }: DownloadsOptions): void {
     const state = downloadsState();
 
-    state.configured = true;
-    state.store.resize(maxBytes);
+    state.configured = maxBytes !== undefined;
+    state.store.resize(maxBytes ?? state.defaultBytes);
   },
   stats: (): CacheKindStats => downloadsState().store.stats(),
   clear: (): void => downloadsState().store.clear(),
@@ -207,6 +210,8 @@ export const downloads: {
  */
 export function defaultDownloadsBytes(maxBytes: number): void {
   const state = downloadsState();
+
+  state.defaultBytes = maxBytes;
 
   if (!state.configured) {
     state.store.resize(maxBytes);
