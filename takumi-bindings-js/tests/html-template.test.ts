@@ -55,4 +55,24 @@ describe("html with nested markup that resolves later", () => {
 
     expect(node).toBe("<div>x</div><i>late</i>");
   });
+
+  test("carries nested callbacks through nested markup whose text arrives later", async () => {
+    const later = { isEscaped: true as const, toString: async () => "<b>ready</b>" };
+    const appended = Object.assign(new String(""), {
+      isEscaped: true as const,
+      callbacks: [
+        ({ buffer }: { buffer?: [string] }) => {
+          if (buffer) {
+            buffer[0] += "<i>late</i>";
+          }
+
+          return undefined;
+        },
+      ],
+    });
+    // prettier-ignore
+    const { node } = await resolveDocument(html`${later}${appended}`);
+
+    expect(node).toBe("<b>ready</b><i>late</i>");
+  });
 });

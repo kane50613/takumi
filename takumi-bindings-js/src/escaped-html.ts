@@ -6,7 +6,7 @@
 export interface EscapedHtml {
   isEscaped: true;
   callbacks?: EscapedHtmlCallback[];
-  toString(): string | Promise<string>;
+  toString(): string | Promise<string | EscapedHtml>;
 }
 
 /** Hono's `HtmlEscapedCallback`, called at the stringify phase. */
@@ -39,7 +39,7 @@ const ESCAPES: Record<string, string> = {
 /** The parts of the markup interpolating `value` adds, and the callbacks its nested markup carries. */
 function interpolate(
   value: HtmlValue,
-  parts: (string | Promise<string>)[],
+  parts: (string | Promise<string | EscapedHtml>)[],
   callbacks: EscapedHtmlCallback[],
 ): void {
   if (value === null || value === undefined || typeof value === "boolean") {
@@ -72,7 +72,7 @@ function interpolate(
  * the result. <https://hono.dev/docs/helpers/html>
  */
 export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): EscapedHtml {
-  const parts: (string | Promise<string>)[] = [strings[0] ?? ""];
+  const parts: (string | Promise<string | EscapedHtml>)[] = [strings[0] ?? ""];
   const callbacks: EscapedHtmlCallback[] = [];
 
   for (const [index, value] of values.entries()) {
@@ -80,17 +80,30 @@ export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): Esc
     parts.push(strings[index + 1] ?? "");
   }
 
-  if (parts.every((part) => typeof part === "string")) {
-    return Object.assign(new String(parts.join("")), {
+  const markup = (text: string): EscapedHtml =>
+    Object.assign(new String(text), {
       isEscaped: true as const,
       ...(callbacks.length > 0 ? { callbacks } : {}),
     });
+
+  if (parts.every((part) => typeof part === "string")) {
+    return markup(parts.join(""));
   }
 
+  // Hono's `html` resolves to markup that still carries the callbacks, which run once it resolves.
   return {
     isEscaped: true,
-    callbacks,
-    toString: async () => (await Promise.all(parts)).join(""),
+    toString: async () => {
+      const resolved = await Promise.all(parts);
+
+      for (const part of resolved) {
+        if (isEscapedHtml(part)) {
+          callbacks.push(...(part.callbacks ?? []));
+        }
+      }
+
+      return markup(resolved.join(""));
+    },
   };
 }
 
