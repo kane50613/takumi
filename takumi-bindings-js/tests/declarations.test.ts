@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test";
 import { createElement, type CSSProperties } from "react";
-import { container, image, style, text } from "../src/nodes";
+import { container, image, text } from "../src/nodes";
 import { fromJsx } from "../src/jsx";
 import type { Declarations, NodeMetadata, StyleRule } from "../src/types";
 import { fromMarkup } from "./markup";
 
 test("custom properties pass through every declaration entry point", async () => {
-  const declarations: Declarations = style({
+  const declarations: Declarations = {
     "--accent": "red",
     "--step": 2,
     color: "var(--accent)",
-  });
+  };
   const metadata: NodeMetadata = { style: declarations, preset: declarations };
   const rule: StyleRule = { selector: ".card", style: declarations };
   const nodes = [

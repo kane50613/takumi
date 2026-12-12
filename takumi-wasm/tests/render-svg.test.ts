@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, text } from "../src/export";
+import { container, text } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../bundlers/node";
 
 const fontsRoot = join(import.meta.dir, "../../assets/fonts");

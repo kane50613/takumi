@@ -25,6 +25,48 @@ export function isEscapedHtml(value: unknown): value is EscapedHtml {
   );
 }
 
+/** A value a {@link html} template interpolates: text is escaped, and markup or a list joins as is. */
+export type HtmlValue = EscapedHtml | string | number | boolean | null | undefined | HtmlValue[];
+
+const ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+function interpolate(value: HtmlValue): string {
+  if (value === null || value === undefined || typeof value === "boolean") {
+    return "";
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(interpolate).join("");
+  }
+
+  if (isEscapedHtml(value)) {
+    return String(value);
+  }
+
+  return String(value).replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char);
+}
+
+/**
+ * HTML markup with each interpolated value escaped, as Hono's `html` template escapes it, so text
+ * from a request cannot add elements. Pass the result to `render` as you would an HTML string.
+ * <https://hono.dev/docs/helpers/html>
+ */
+export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): EscapedHtml {
+  let markup = strings[0] ?? "";
+
+  for (const [index, value] of values.entries()) {
+    markup += interpolate(value) + (strings[index + 1] ?? "");
+  }
+
+  return Object.assign(new String(markup), { isEscaped: true as const });
+}
+
 /**
  * The markup `c.html()` sends for `html`, rendered and resolved by Hono, so context, `Suspense`,
  * and `ErrorBoundary` behave as Hono defines them.

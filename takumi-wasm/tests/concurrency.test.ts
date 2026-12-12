@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { container, image, text } from "../src/export";
+import { container, image, text } from "@takumi-rs/bindings-js/nodes";
 import { Renderer, type FontLoader } from "../bundlers/node";
 
 const assets = new URL("../../assets/", import.meta.url);

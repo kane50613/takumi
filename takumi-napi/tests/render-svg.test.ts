@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { container, Renderer, text } from "../src/export";
+import { container, text } from "@takumi-rs/bindings-js/nodes";
+import { Renderer } from "../src/export";
 import { Glob } from "bun";
 
 const repoRoot = join(import.meta.dir, "../..");

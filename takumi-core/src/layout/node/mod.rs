@@ -157,6 +157,11 @@ impl RgbaImage {
       })
       .ok_or(ImageError::MismatchedBufferSize)
   }
+
+  /// The premultiplied bitmap the pixels became.
+  pub fn source(&self) -> &ImageSource {
+    &self.source
+  }
 }
 
 /// The wire shape of [`RgbaImage`], straight alpha unless `premultiplied`.
