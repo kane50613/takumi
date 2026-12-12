@@ -21,6 +21,9 @@ env:
     --remap-path-prefix=/root=~
     --remap-path-prefix=$HOME/.cargo/registry=~/.cargo/registry
     --remap-path-prefix=$HOME/.rustup=~/.rustup
+  # A Cloudflare Worker's uncompressed size limit, the one host limit a WASM build meets. Cloudflare
+  # dropped its compressed limits: https://developers.cloudflare.com/changelog/post/2026-09-04-increased-worker-size-limit/
+  CEILING_BYTES: 67108864
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -985,25 +988,14 @@ jobs:
           path: takumi-pdf-js/pkg/takumi_pdf_wasm_sizes.csv
           if-no-files-found: error
 
-      # A Worker is capped at 3 MB gzip, and takumi-pdf has to leave room for
-      # the code around it. The ceiling catches a step change, not drift; read
-      # the reported numbers to see where the budget is going.
       - name: Report wasm size
         working-directory: takumi-pdf-js
         env:
-          CEILING_BYTES: 2097152
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DELTA_BYTES: 20480
-        run: |
-          set -eu
-          ../.github/scripts/report-wasm-size.sh "takumi-pdf wasm" pkg/takumi_pdf_wasm_bg.wasm pdf-package
-          gz=$(gzip -9 -c pkg/takumi_pdf_wasm_bg.wasm | wc -c)
-          if [ "$gz" -gt "$CEILING_BYTES" ]; then
-            echo "::error::gzipped wasm is $gz bytes, over the $CEILING_BYTES ceiling"
-            exit 1
-          fi
+        run: ../.github/scripts/report-wasm-size.sh "takumi-pdf wasm" pkg/takumi_pdf_wasm_bg.wasm pdf-package
 
       - name: Test takumi-pdf
         working-directory: takumi-pdf-js
