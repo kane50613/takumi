@@ -228,7 +228,7 @@ An image that fails to fetch is left out, and the render draws the rest, as a br
 
 Each image left out prints a [warning](/docs/fonts#what-a-render-could-not-draw) through `console.warn` that names its URL and the error. An emoji image that fails to fetch prints none.
 
-An image whose URL [`allowUrl`](#urls-from-user-input) refuses rejects the render instead, as satori rejects one.
+An image whose URL [`allowUrl`](#urls-from-user-input) refuses rejects the render instead, as satori rejects one. An emoji image it refuses falls back to the fonts, as one that fails to fetch does.
 
 ### URLs from user input
 
