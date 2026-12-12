@@ -9,7 +9,7 @@ packages:
 
 # `images.fetchCache` is removed
 
-A render without its own `fetch` keeps its downloads in a store every renderer in the process shares, so a `Map` passed as `fetchCache` is no longer needed. The `ImageFetchCache` type is gone too.
+A render without its own `fetch` keeps its downloads in a store that the renders of one package share, so a `Map` passed as `fetchCache` is no longer needed. Each binding bundles its own store, so an image and a PDF render can download the same URL once each, and two renders that miss the same URL at once both download it. The `ImageFetchCache` type is gone too.
 
 #### Migration
 

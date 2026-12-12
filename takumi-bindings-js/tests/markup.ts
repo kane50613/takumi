@@ -4,5 +4,5 @@ import { rootResult } from "../src/root";
 
 /** The tree the JSX converter builds from `html`, as it does for `dangerouslySetInnerHTML`. */
 export function fromMarkup(html: string): FromJsxResult {
-  return rootResult(fromStaticMarkup(html.trim()));
+  return rootResult(fromStaticMarkup(html));
 }

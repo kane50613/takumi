@@ -242,10 +242,10 @@ The bindings bundle `takumi-bindings-js`, whose `googleFonts` types read a catal
 
 The docs playground reads build output instead of package source.
 
-| Source change                                         | Build command                                |
-| ----------------------------------------------------- | -------------------------------------------- |
-| `takumi-bindings-js/src`                              | `bun run --filter ./takumi-wasm build:js`    |
-| Rust rendering engine used by the WebAssembly binding | `bun run --filter ./takumi-wasm build:debug` |
+| Source change                                         | Build command                                                                        |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `takumi-bindings-js/src`                              | `bun run --filter ./takumi-wasm build:js`, then `bun run --filter ./takumi-js build` |
+| Rust rendering engine used by the WebAssembly binding | `bun run --filter ./takumi-wasm build:debug`                                         |
 
 ## Goldens and fixtures
 

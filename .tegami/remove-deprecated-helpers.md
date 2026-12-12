@@ -23,7 +23,7 @@ A render reads its images, emoji, and font subsets after the cascade, so these h
 - const tree = extractEmojis(node, "twemoji");
 - const images = await prepareImages({ node: tree });
 - const png = await renderer.render(tree, { css, images });
-+ import { defaultFallbacks } from "@takumi-rs/core";
++ import { defaultFallbacks } from "takumi-js";
 +
 + const prepared = await renderer.prepare(html, { loadFallbacks: defaultFallbacks() });
 + const png = await renderer.render(prepared);
