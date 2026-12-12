@@ -1,3 +1,4 @@
+import { codedError } from "./error";
 import type { FetchOptions } from "./fetch";
 import { fetchImages } from "./fetch/images";
 import { defaultStore } from "./fetch/store";
@@ -462,6 +463,9 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
         return lease === undefined
           ? this.backend.registerFont(input, key)
           : this.backend.cacheFont(input, key, lease);
+      })
+      .catch((error: unknown) => {
+        throw codedError(error);
       })
       .then((families) => {
         if (keeps) {

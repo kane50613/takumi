@@ -42,6 +42,7 @@ use renderer::RendererState;
 use serde::de::DeserializeOwned;
 use takumi_bindings_common::{
   append_css,
+  error_code::{Coded, ErrorCode},
   input::{FontOptions, node_from_json},
   source_cache::{ParsedSource, SourceCache, SourceKind},
   stylesheet,
@@ -169,7 +170,7 @@ pub(crate) fn read_font(env: Env, font: Object, fonts: &Fonts) -> Result<FontRes
 
 pub(crate) fn deserialize_with_tracing<T: DeserializeOwned>(value: Object) -> Result<T> {
   let mut de = De::new(&value);
-  T::deserialize(&mut de).map_err(|e| Error::from_reason(e.to_string()))
+  T::deserialize(&mut de).map_err(|error| tagged(ErrorCode::InvalidInput, error))
 }
 
 /// Options read from `options`, their defaults when it is absent.
@@ -267,6 +268,38 @@ impl RenderInput {
   }
 }
 
-pub(crate) fn map_error<E: Display>(err: E) -> napi::Error {
-  napi::Error::from_reason(err.to_string())
+/// Separates the code a reason is tagged with from its message, until [`throwing`] makes it the
+/// thrown error's `code`. A task's result crosses threads as a Rust error, which has no room for it.
+const CODE_SEPARATOR: char = '\u{1f}';
+
+/// An error with `message`, tagged with `code` for [`throwing`].
+pub(crate) fn tagged(code: ErrorCode, message: impl Display) -> napi::Error {
+  napi::Error::from_reason(format!("{}{CODE_SEPARATOR}{message}", code.as_str()))
+}
+
+pub(crate) fn map_error<E: Display + Coded>(error: E) -> napi::Error {
+  tagged(error.code(), error)
+}
+
+/// `result` with its error made the JavaScript error to throw, whose `code` is the code it was
+/// tagged with.
+pub(crate) fn throwing<T>(env: &Env, result: Result<T>) -> Result<T> {
+  result.map_err(|error| {
+    let Some((code, message)) = error.reason.split_once(CODE_SEPARATOR) else {
+      return error;
+    };
+
+    let thrown = env
+      .create_error(napi::Error::from_reason(message))
+      .and_then(|mut object| {
+        object.set_named_property("code", code)?;
+
+        Ok(object)
+      });
+
+    match thrown {
+      Ok(object) => napi::Error::from(object.to_unknown()),
+      Err(error) => error,
+    }
+  })
 }

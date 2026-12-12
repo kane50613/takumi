@@ -3,6 +3,7 @@
 
 use serde::Deserialize;
 use serde_bytes::ByteBuf;
+use takumi_bindings_common::error_code::{ErrorCode, coded_js_error};
 use takumi_pdf::{
   Attachment, AttachmentRelationship, PdfMetadata, PdfStandard, Tagging, XmpProperty, XmpSchema,
 };
@@ -62,7 +63,10 @@ impl TryFrom<AttachmentInput> for Attachment {
       .as_deref()
       .map(|value| {
         parse_date(value).ok_or_else(|| {
-          js_sys::Error::new("invalid modificationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS")
+          coded_js_error(
+            ErrorCode::InvalidInput,
+            "invalid modificationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS",
+          )
         })
       })
       .transpose()?;
@@ -206,7 +210,10 @@ impl TryFrom<MetadataInput> for PdfMetadata {
       .as_deref()
       .map(|value| {
         parse_date(value).ok_or_else(|| {
-          js_sys::Error::new("invalid creationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS")
+          coded_js_error(
+            ErrorCode::InvalidInput,
+            "invalid creationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS",
+          )
         })
       })
       .transpose()?;

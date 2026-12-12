@@ -4,7 +4,7 @@ use napi::bindgen_prelude::*;
 
 use takumi_core::resources::font::FontSource;
 
-use crate::{JsBytes, map_error, pool::install, renderer::RendererState};
+use crate::{JsBytes, map_error, pool::install, renderer::RendererState, throwing};
 
 /// Loads an `@font-face` file a render's `needs` reported.
 pub struct LoadFontFileTask {
@@ -16,6 +16,9 @@ pub struct LoadFontFileTask {
 }
 
 impl Task for LoadFontFileTask {
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    throwing(&env, Err(error))
+  }
   type Output = (FontSource<'static>, usize);
   type JsValue = ();
 

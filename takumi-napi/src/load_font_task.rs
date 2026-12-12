@@ -5,7 +5,7 @@ use napi::bindgen_prelude::*;
 use takumi_bindings_common::registrations::Retention;
 use takumi_core::resources::font::FontResource;
 
-use crate::{RegisteredFamily, map_error, pool::install, renderer::RendererState};
+use crate::{RegisteredFamily, map_error, pool::install, renderer::RendererState, throwing};
 
 pub struct LoadFontTask {
   pub(crate) state: Arc<RendererState>,
@@ -17,6 +17,9 @@ pub struct LoadFontTask {
 }
 
 impl Task for LoadFontTask {
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    throwing(&env, Err(error))
+  }
   type Output = FontResource<'static>;
   type JsValue = Vec<RegisteredFamily>;
 

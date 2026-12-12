@@ -251,6 +251,19 @@ try {
 
 Use `isTakumiError` rather than `instanceof`, since each takumi package bundles its own copy of the class.
 
+Every error takumi throws on purpose is a `TakumiError`, with the original error as its `cause`. Branch on its `code`:
+
+| `code`          | What went wrong                                                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `invalid-input` | A node tree, markup, style sheet, or option that cannot be read, or a value out of range, such as a canvas of no size. |
+| `font`          | A font that failed to load or decode where the call needed it.                                                         |
+| `image`         | An image that failed the render instead of being left out with a warning.                                              |
+| `encode`        | The output that could not be encoded.                                                                                  |
+| `warnings`      | A render with `strict` gave a warning it names.                                                                        |
+| `internal`      | Anything takumi does not expect to fail. Please report it.                                                             |
+
+An aborted render rejects with the platform's `AbortError`, as `fetch` does.
+
 To read a render's warnings without the logger, such as to log them with the request they belong to, pass `report: true`. The render resolves to `{ output, warnings }`:
 
 ```tsx twoslash title="Read the warnings of one render"
