@@ -1169,3 +1169,26 @@ test("prints the warning of an optional font when a required one rejects the ren
   ).rejects.toThrow("missing");
   expect(warnings()).toEqual([expect.stringContaining("takumi: Failed to load the font Flaky")]);
 });
+
+test("prints the warning of an optional font that fails after a required one rejects", async () => {
+  const { fonts } = fontBackend();
+  const warnings = printed();
+  const optional = {
+    name: "Late",
+    optional: true,
+    data: () => new Promise<never>((_, reject) => setTimeout(() => reject(new Error("late")), 5)),
+  };
+  const required = { name: "Needed", data: () => Promise.reject(new Error("missing")) };
+  const prepared = await reported.readSource(
+    fonts,
+    textNode("a"),
+    {},
+    { fonts: [optional, required] },
+    () => ({ output: { images: [], fonts: [] }, warnings: [] }),
+  );
+
+  await expect(
+    reported.renderPrepared(fonts, prepared, {}, () => ({ output: "png", warnings: [] })),
+  ).rejects.toThrow("missing");
+  expect(warnings()).toEqual([expect.stringContaining("takumi: Failed to load the font Late")]);
+});

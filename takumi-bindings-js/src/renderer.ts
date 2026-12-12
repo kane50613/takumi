@@ -706,7 +706,17 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
     return this.leased(async (lease) => {
       const load: FontLoad = { lease, failed: [], warnings };
-      const families = await Promise.all(loaders.map((loader) => this.admit(loader, load)));
+      // Every load settles first, so an optional font that fails after a required one still warns.
+      const settled = await Promise.allSettled(loaders.map((loader) => this.admit(loader, load)));
+      const rejected = settled.find((result) => result.status === "rejected");
+
+      if (rejected) {
+        throw rejected.reason;
+      }
+
+      const families = settled.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value] : [],
+      );
       const failed = [...load.failed, ...(files ? await this.holdFiles(files, load) : [])];
       const registered =
         fonts && !implicitFamilies
