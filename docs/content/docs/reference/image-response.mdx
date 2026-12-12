@@ -116,7 +116,7 @@ export function GET() {
 }
 ```
 
-`takumi-js/node` exports the native renderer. On WebAssembly runtimes, use the `Renderer` from `takumi-js/wasm`, call its `init` first, and pass it to the `ImageResponse` from `takumi-js/wasm/response`:
+`takumi-js/node` exports the native renderer. On WebAssembly runtimes, install `@takumi-rs/wasm`, use the `Renderer` from `takumi-js/wasm`, call its `init` first, and pass it to the `ImageResponse` from `takumi-js/wasm/response`:
 
 ```ts twoslash title="Create a WebAssembly renderer"
 import wasm from "@takumi-rs/wasm/auto";

@@ -20,19 +20,17 @@ A Worker, an edge runtime, Deno, or a browser imports from `takumi-js/wasm`:
 + import { ImageResponse } from "takumi-js/wasm/response";
 ```
 
-`module` moved from `takumi-js` to `takumi-js/wasm`:
+`module` moved from `takumi-js` to `takumi-js/wasm`. Keep it to load a binary of your own, or drop it to let `takumi-js/wasm` find the packaged one:
 
 ```diff
 - import { render } from "takumi-js";
-- import wasmUrl from "takumi-js/wasm-url";
--
-- await render(node, { module: readFile(wasmUrl) });
 + import { render } from "takumi-js/wasm";
-+
-+ await render(node);
+  import wasmUrl from "takumi-js/wasm-url";
+
+  await render(node, { module: readFile(wasmUrl) });
 ```
 
-The binary moved from `takumi-js/wasm` to `@takumi-rs/wasm/auto`:
+The binary moved from `takumi-js/wasm` to `@takumi-rs/wasm/auto`. Install `@takumi-rs/wasm` as a dependency of your own first, since a package manager that isolates installs keeps it out of your imports otherwise:
 
 ```diff
 - import wasm, { init, Renderer } from "takumi-js/wasm";
