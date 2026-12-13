@@ -130,6 +130,8 @@ export type JobExtras = {
   loadFallbacks?: FallbacksLoader;
   /** Rejects the render with a `TakumiError` when it gives a warning: any for `true`, or those whose code it lists. */
   strict?: StrictOption;
+  /** Receives each warning the render gives, which then does not reach the logger. */
+  onWarning?: (warning: TakumiWarning) => void;
   fontFamilies?: string[];
   graphemeImages?: Record<string, string>;
   /** Resolves a render to `{ output, warnings }` instead of its output alone. */
@@ -156,11 +158,21 @@ export function splitExtras<T extends JobExtras>({
   loadFallbacks,
   graphemeImages,
   strict,
+  onWarning,
   report: _report,
   ...layout
 }: T): SplitExtras<T> {
   return {
-    extras: { fonts, images, signal, fontFamilies, loadFallbacks, graphemeImages, strict },
+    extras: {
+      fonts,
+      images,
+      signal,
+      fontFamilies,
+      loadFallbacks,
+      graphemeImages,
+      strict,
+      onWarning,
+    },
     layout,
   };
 }
@@ -198,7 +210,15 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     loadFallbacks,
     graphemeImages,
     strict,
+    onWarning,
   } = extras;
+  const report = (warnings: TakumiWarning[]) => {
+    if (onWarning) {
+      warnings.forEach(onWarning);
+    } else {
+      emit(warnings);
+    }
+  };
 
   signal?.throwIfAborted();
 
@@ -362,7 +382,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
       const outcome = await engine.step(job, ...next, signal);
 
       if ("error" in outcome) {
-        emit(outcome.warnings);
+        report(outcome.warnings);
 
         throw rejected ? rejected.error : outcome.error;
       }
@@ -372,7 +392,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
           throw new TypeError("The binding answered a job with output of another kind");
         }
 
-        emit(outcome.warnings);
+        report(outcome.warnings);
         assertStrict(outcome.warnings, strict);
 
         return { output: outcome.output, warnings: outcome.warnings };

@@ -1,61 +1,52 @@
-export type {
-  ContainerNode,
-  FetchOptions,
-  ImageNode,
-  Node,
-  NodeAttributes,
-  NodeMetadata,
-  RgbaImage,
-  ReactElementLike,
-  TextNode,
+// The names both entries export. Every name here is public, so a name joins only with a reason.
+
+export {
+  Bitmap,
+  defaultFallbacks,
+  fontFromUrl,
+  fromV2Node,
+  googleFonts,
+  html,
+  isTakumiError,
+  TakumiError,
 } from "@takumi-rs/bindings-js/tools";
 export type {
-  AnimationOutputFormat,
-  CacheKind,
-  CacheMode,
-  CacheOptions,
-  CacheStats,
-  DitheringAlgorithm,
-  Font,
-  FontDetails,
-  FontLoader,
-  ImageSource,
-  MeasuredNode,
-  MeasuredTextRun,
+  BitmapProps,
+  Child,
+  CssInput,
   DefaultFallbacksOptions,
+  Element,
+  EmojiType,
+  EscapedHtml,
   Fallback,
   FallbackAsset,
   FallbacksLoader,
+  FetchOptions,
+  FontSubset,
+  GoogleFontsOptions,
+  HtmlValue,
+  RgbaImage,
+  StrictOption,
+  TakumiErrorCode,
+  TakumiWarning,
+} from "@takumi-rs/bindings-js/tools";
+/** @deprecated A v2 node tree. Convert it with `fromV2Node`, which goes away in v4. */
+export type { ContainerNode, ImageNode, Node, TextNode } from "@takumi-rs/bindings-js/tools";
+export type {
+  AnimationOutputFormat,
+  CacheMode,
+  DitheringAlgorithm,
+  FontLoader,
+  MeasuredNode,
+  MeasuredTextRun,
   OutputFormat,
 } from "@takumi-rs/core";
-export {
-  defaultFallbacks,
-  isTakumiError,
-  TakumiError,
-  type TakumiErrorCode,
-  type LogEntry,
-  type LogLevel,
-  type LoggerOptions,
-  logger,
-  type DownloadsOptions,
-  type TakumiWarning,
-} from "@takumi-rs/bindings-js/tools";
-export type {
-  AnimationRule,
-  CssInput,
-  Declarations,
-  LayerRule,
-  MediaRule,
-  StyleRule,
-  SupportsRule,
-} from "@takumi-rs/bindings-js/tools";
 export type { Cache, SharedCacheKind, SharedCacheOptions, SharedCacheStats } from "./cache";
 export type { AnimationScene, ImagesInput, RenderInput } from "./render";
+export type { RendererOptions } from "./renderer";
 
 declare module "react" {
   interface DOMAttributes<T> {
     tw?: string;
   }
 }
-
-export * from "@takumi-rs/bindings-js/tools";
