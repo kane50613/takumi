@@ -385,17 +385,11 @@ impl Job {
     }
   }
 
-  /// Leases again the fonts and `@font-face` files the render draws with, so the cache counts them
-  /// used as the render runs rather than when the first read found them.
+  /// Leases again the `@font-face` files the render draws with, so the cache counts them used as
+  /// the render runs rather than when the first read found them.
   fn touch(&self, store: &FontStore, needs: &RenderNeeds) {
     for url in &needs.loaded_font_files {
       store.cached_font_file(url, self.lease);
-    }
-
-    for listed in &self.fonts {
-      if matches!(listed.load, Load::Loaded(_)) {
-        store.cached(&listed.font.key, false, Some(self.lease));
-      }
     }
   }
 
