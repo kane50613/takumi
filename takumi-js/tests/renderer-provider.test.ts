@@ -51,3 +51,35 @@ test("renderer construction can retry without reloading the backend", async () =
   expect(await provider.get()).toBeInstanceOf(RetryingRenderer);
   expect(load).toHaveBeenCalledTimes(1);
 });
+
+test("keeps a renderer configure replaced while renders wait for its creation", async () => {
+  const freed: unknown[] = [];
+  const built: unknown[] = [];
+  class CountingRenderer extends backend.Renderer {
+    constructor(options?: ConstructorParameters<typeof backend.Renderer>[0]) {
+      super(options);
+      built.push(options);
+    }
+
+    free(): void {
+      freed.push(this);
+    }
+  }
+  const pending = Promise.withResolvers<Backend>();
+  const provider = new RendererProvider(() => pending.promise);
+  const waiting = provider.use(undefined, async (renderer) => {
+    expect(freed).not.toContain(renderer);
+
+    return renderer;
+  });
+
+  provider.configure({ cache: { maxBytes: 1024 } });
+  pending.resolve({ ...backend, Renderer: CountingRenderer });
+
+  const renderer = await waiting;
+
+  expect(built).toEqual([undefined]);
+  expect(freed).toEqual([renderer]);
+  expect(await provider.use(undefined, async (next) => next)).not.toBe(renderer);
+  expect(built).toEqual([undefined, { cache: { maxBytes: 1024 } }]);
+});
