@@ -172,13 +172,22 @@ export function declarationsText(style: unknown): string | undefined {
   return declarations.length > 0 ? declarations.join(";") : undefined;
 }
 
+/**
+ * The characters {@link isCssDeclarationValue} acts on. The scan jumps between them, since a
+ * value can hold a data URL hundreds of kilobytes long.
+ */
+const cssSignificant = /[\\"'\n\r\f;()[\]{}]|\/\*/g;
+
 /** Whether `value` stays inside one CSS declaration; trailing semicolons are allowed. */
 function isCssDeclarationValue(value: string): boolean {
   const expectedClosers: string[] = [];
   let quote: string | undefined;
 
-  for (let index = 0; index < value.length; index++) {
-    const char = value.charAt(index);
+  cssSignificant.lastIndex = 0;
+
+  for (let match = cssSignificant.exec(value); match; match = cssSignificant.exec(value)) {
+    const { index } = match;
+    const [char] = match;
 
     if (char === "\\") {
       if (index === value.length - 1) {
@@ -186,7 +195,7 @@ function isCssDeclarationValue(value: string): boolean {
       }
 
       // An escaped CRLF is one newline, which continues the string.
-      index += value.startsWith("\r\n", index + 1) ? 2 : 1;
+      cssSignificant.lastIndex = index + (value.startsWith("\r\n", index + 1) ? 3 : 2);
       continue;
     }
 
@@ -207,14 +216,14 @@ function isCssDeclarationValue(value: string): boolean {
       continue;
     }
 
-    if (char === "/" && value.charAt(index + 1) === "*") {
+    if (char === "/*") {
       const commentEnd = value.indexOf("*/", index + 2);
 
       if (commentEnd === -1) {
         return false;
       }
 
-      index = commentEnd + 1;
+      cssSignificant.lastIndex = commentEnd + 2;
       continue;
     }
 
