@@ -6,7 +6,7 @@ import { Renderer } from "../src/export";
 testErrorCodes(Renderer);
 
 // The font fails on the worker thread, past the task's `reject`.
-test("a listed font that fails as a job loads it rejects with the font code", async () => {
+test("a listed font that fails as a job loads it fails with the font code", async () => {
   const renderer = new RendererInternal();
   const job = renderer.begin(
     "<p>a</p>",
@@ -17,12 +17,10 @@ test("a listed font that fails as a job loads it rejects with the font code", as
 
   await renderer.step(job, {}, []);
 
-  const rejected = await renderer
-    .step(job, { fonts: [{ index: 0, blob: 0 }] }, [new TextEncoder().encode("nope")])
-    .then(
-      () => undefined,
-      (error: unknown) => error,
-    );
+  const outcome = await renderer.step(job, { fonts: [{ index: 0, blob: 0 }] }, [
+    new TextEncoder().encode("nope"),
+  ]);
+  const rejected = "error" in outcome ? outcome.error : undefined;
 
   expect(rejected).toMatchObject({ code: "font" });
   expect(rejected).toMatchObject({ message: expect.not.stringContaining("\u001f") });

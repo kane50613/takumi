@@ -322,9 +322,10 @@ impl Job {
     self.take(store, answer, blobs)?;
 
     loop {
-      if !self.subsets {
-        let (pending, _) = self.uncached(store, |_| true);
+      // A held font loads for free, and a held subset never shows up as a pending face to a read.
+      let (pending, _) = self.uncached(store, |_| true);
 
+      if !self.subsets {
         if !pending.is_empty() {
           return Ok(Step::Needs(Needs {
             fonts: pending,
@@ -630,6 +631,19 @@ impl Job {
       return Ok(());
     };
     let font = &listed.font;
+
+    // Another render registered it since this one asked, so its bytes are not needed, and a
+    // render that keeps it is not undone.
+    if let Some(families) = store.cached(&font.key, false, Some(self.lease)) {
+      if !font.transient {
+        store.keep(&font.key, true);
+      }
+
+      listed.load = Load::Loaded(families.into_iter().map(|family| family.name).collect());
+
+      return Ok(());
+    }
+
     let registered = match data {
       Some(data) => store
         .register(
@@ -1004,6 +1018,44 @@ mod tests {
       Some(vec!["Jakarta".to_owned()])
     );
     job.close(&store);
+  }
+
+  #[test]
+  fn a_later_render_draws_with_a_subset_the_store_holds() {
+    let store = store();
+    let subsets =
+      r#"{ "fonts": [{ "key": "latin", "name": "Jakarta", "unicodeRange": [[0, 255]] }] }"#;
+    let mut first = Job::new(&store, plan(subsets), Vec::new());
+    let mut script = Script::new(vec![read(|needs| needs.faces = vec![0])]);
+
+    script
+      .step(&mut first, &store, Answer::default(), Vec::new())
+      .unwrap();
+    script
+      .step(
+        &mut first,
+        &store,
+        answer(r#"{ "fonts": [{ "index": 0, "blob": 0 }] }"#),
+        vec![font_bytes()],
+      )
+      .unwrap();
+    first.close(&store);
+
+    // The held subset is no pending face, so no read reaches it.
+    let mut later = Job::new(&store, plan(subsets), Vec::new());
+    let mut script = Script::new(vec![RenderNeeds::default()]);
+
+    assert_eq!(
+      script
+        .step(&mut later, &store, Answer::default(), Vec::new())
+        .unwrap(),
+      Step::Ready
+    );
+    assert_eq!(
+      later.inputs(&store).font_families,
+      Some(vec!["Jakarta".to_owned()])
+    );
+    later.close(&store);
   }
 
   #[test]

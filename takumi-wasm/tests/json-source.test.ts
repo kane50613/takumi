@@ -8,6 +8,27 @@ const options = { width: 64, height: 32, format: "raw" } as const;
 
 afterAll(() => renderer.free());
 
+/** The output and warnings of a job the wasm binding runs on `source`, throwing what it fails with. */
+function renderInner(source: unknown, layout: typeof options) {
+  const job = inner.begin(source, layout, { fetch: false, fallbacks: false }, "image");
+
+  try {
+    for (;;) {
+      const outcome = inner.step(job, {}, []);
+
+      if ("error" in outcome) {
+        throw outcome.error;
+      }
+
+      if ("output" in outcome) {
+        return outcome;
+      }
+    }
+  } finally {
+    inner.closeJob(job);
+  }
+}
+
 /** `levels` elements deep, with `deepest` as the innermost child. */
 const nested = (levels: number, deepest: unknown = "deep"): unknown =>
   Array.from({ length: levels }).reduce<unknown>(
@@ -24,7 +45,7 @@ const card = {
 /** What rendering `source` throws, or `undefined` once it renders. */
 function failureOf(source: unknown) {
   try {
-    inner.render(source, options);
+    renderInner(source, options);
   } catch (error) {
     return error;
   }
@@ -37,21 +58,21 @@ describe("a JSON source", () => {
     const source = toNativeSource(card);
 
     expect(source).toHaveProperty("json");
-    expect(inner.render(source, options).output).toEqual(inner.render(card, options).output);
+    expect(renderInner(source, options).output).toEqual(renderInner(card, options).output);
   });
 
   test("renders a tree nested as deep as the JSON parser reads", () => {
     const tree = nested(127);
 
-    expect(inner.render({ json: JSON.stringify(tree) }, options).output).toEqual(
-      inner.render(tree, options).output,
+    expect(renderInner({ json: JSON.stringify(tree) }, options).output).toEqual(
+      renderInner(tree, options).output,
     );
   });
 
   test("warns about an unsupported property as the tree does", () => {
     const tree = { tag: "div", style: "widht: 12px", children: "x" };
     const warnings = (source: unknown) =>
-      inner.render(source, options).warnings.map(({ message }: TakumiWarning) => message);
+      renderInner(source, options).warnings.map(({ message }: TakumiWarning) => message);
     const fromTree = warnings(tree);
 
     expect(fromTree).toHaveLength(1);

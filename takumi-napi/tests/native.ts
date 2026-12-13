@@ -12,6 +12,10 @@ export async function renderNative(
     for (;;) {
       const outcome = await renderer.step(job, {}, []);
 
+      if ("error" in outcome) {
+        throw outcome.error;
+      }
+
       if ("output" in outcome) {
         if (!Buffer.isBuffer(outcome.output)) {
           throw new TypeError("The job gave no image");
