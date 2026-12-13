@@ -1,15 +1,19 @@
 //! The main renderer for Takumi image rendering engine.
 
-use std::{collections::HashMap, mem::take, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, mem::take, sync::Arc};
 use takumi_bindings_common::error_code::{ErrorCode, coded_js_error};
 
+use js_sys::{Object, Reflect, Uint8Array};
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
   FontStore, NeedsOutput, Scenes, append_css,
+  document::{Context, ImageDocument, Output, Rendered, Stepped, advance},
   input::{decode_images, retain_svg},
+  job::{Answer, Job, JobPlan},
   options::Draw,
   registrations::Retention,
   source::{JsSourceCache, read_source},
+  source_cache::ParsedSource,
   stylesheet,
   warning::reported,
 };
@@ -33,7 +37,7 @@ use crate::{helper::map_error, model::*};
 /// the font store held, which would otherwise fail all subsequent calls.
 #[wasm_bindgen]
 pub struct Renderer {
-  fonts: FontStore,
+  fonts: Arc<FontStore>,
   cache: Cache,
   sources: JsSourceCache,
 }
@@ -73,7 +77,7 @@ impl Renderer {
     let cache = options.cache();
 
     Ok(Renderer {
-      fonts: FontStore::new(cache.clone()).map_err(map_error)?,
+      fonts: Arc::new(FontStore::new(cache.clone()).map_err(map_error)?),
       cache,
       sources: JsSourceCache::default(),
     })
@@ -404,6 +408,110 @@ impl Renderer {
     })
   }
 
+  /// Starts a job that renders a node tree, or HTML, as `output` once it has every resource.
+  #[wasm_bindgen(js_name = begin)]
+  pub fn begin(
+    &self,
+    source: SourceType,
+    #[wasm_bindgen(unchecked_param_type = "RenderOptions | SvgRenderOptions | undefined")]
+    options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "object")] plan: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "\"image\" | \"dataUrl\" | \"svg\" | \"measure\"")]
+    output: &str,
+  ) -> Result<RenderJob, JsValue> {
+    let output = Output::from_name(output).ok_or_else(|| {
+      coded_js_error(
+        ErrorCode::InvalidInput,
+        format!("no job output is named {output:?}"),
+      )
+    })?;
+    let options: RenderOptions = if options.is_undefined() {
+      RenderOptions::default()
+    } else {
+      from_value(options).map_err(map_error)?
+    };
+
+    self.job(ImageDocument::single(source.into(), options, output), plan)
+  }
+
+  /// Starts a job that renders a sequential animation once it has every resource.
+  #[wasm_bindgen(js_name = beginAnimation)]
+  pub fn begin_animation(
+    &self,
+    options: RenderAnimationOptionsType,
+    #[wasm_bindgen(unchecked_param_type = "object")] plan: JsValue,
+  ) -> Result<RenderJob, JsValue> {
+    let options: RenderAnimationOptions = from_value(options.into()).map_err(map_error)?;
+
+    if let Some(reason) = options.invalid() {
+      return Err(coded_js_error(ErrorCode::InvalidInput, reason).into());
+    }
+
+    let (scenes, options) = options.take_scenes();
+    let scenes = scenes
+      .into_iter()
+      .map(|scene| (scene.node, scene.duration_ms))
+      .collect();
+
+    self.job(ImageDocument::animation(scenes, options), plan)
+  }
+
+  /// Hands `job` the resources `answer` describes, whose bytes `blobs` holds, then advances it
+  /// until it needs more or renders.
+  #[wasm_bindgen(
+    js_name = step,
+    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[] } } | { output: unknown; warnings: TakumiWarning[] }"
+  )]
+  pub fn step(
+    &self,
+    job: &RenderJob,
+    #[wasm_bindgen(unchecked_param_type = "object")] answer: JsValue,
+    blobs: Vec<Uint8Array>,
+  ) -> Result<JsValue, JsValue> {
+    let answer: Answer = from_value(answer).map_err(map_error)?;
+    let blobs = blobs.iter().map(Uint8Array::to_vec).collect();
+    let mut slot = job.flight.borrow_mut();
+    let Some((running, document)) = slot.as_mut() else {
+      return Err(coded_js_error(ErrorCode::Internal, "this job is closed").into());
+    };
+    let stepped = advance(running, self, document, answer, blobs)?;
+    let outcome = Object::new();
+
+    match stepped {
+      Stepped::Needs(needs) => {
+        Reflect::set(
+          &outcome,
+          &"needs".into(),
+          &to_value(&needs).map_err(map_error)?,
+        )?;
+      }
+      Stepped::Output(rendered, warnings) => {
+        let output = match rendered {
+          Rendered::Bytes(bytes) => Uint8Array::from(bytes.as_slice()).into(),
+          Rendered::Text(text) => JsValue::from(text),
+          Rendered::Measured(node) => to_value(&node).map_err(map_error)?,
+        };
+
+        Reflect::set(&outcome, &"output".into(), &output)?;
+        Reflect::set(
+          &outcome,
+          &"warnings".into(),
+          &to_value(&warnings).map_err(map_error)?,
+        )?;
+        drop(slot);
+        job.close();
+      }
+    }
+
+    Ok(outcome.into())
+  }
+
+  /// Ends `job`, releasing the font files it leased.
+  #[wasm_bindgen(js_name = closeJob)]
+  pub fn close_job(&self, job: &RenderJob) {
+    job.close();
+  }
+
   /// Renders a sequential animation timeline into a buffer.
   #[wasm_bindgen(
     js_name = renderAnimation,
@@ -443,6 +551,17 @@ impl Renderer {
 }
 
 impl Renderer {
+  /// A job rendering `document` under `plan`.
+  fn job(&self, mut document: ImageDocument<JsValue>, plan: JsValue) -> Result<RenderJob, JsValue> {
+    let plan: JobPlan = from_value(plan).map_err(map_error)?;
+    let job = Job::new(&self.fonts, plan, document.take_images());
+
+    Ok(RenderJob {
+      flight: RefCell::new(Some((job, document))),
+      fonts: Arc::clone(&self.fonts),
+    })
+  }
+
   /// Each scene's render options under `fonts` and how long it shows, its HTML parsed.
   fn animation_scenes<'fonts>(
     &'fonts self,
@@ -469,5 +588,48 @@ impl Renderer {
     };
 
     Ok(options.frames(nodes, draw).map_err(map_error)?)
+  }
+}
+
+impl Context for Renderer {
+  type Source = JsValue;
+  type Error = JsValue;
+
+  fn fonts(&self) -> &FontStore {
+    &self.fonts
+  }
+
+  fn cache(&self) -> &Cache {
+    &self.cache
+  }
+
+  fn parse(&self, source: JsValue) -> Result<ParsedSource, JsValue> {
+    Ok(read_source(source, &self.sources)?)
+  }
+
+  fn error(code: ErrorCode, message: String) -> JsValue {
+    coded_js_error(code, message).into()
+  }
+}
+
+/// A render in progress, which `step` advances and `closeJob` ends.
+#[wasm_bindgen]
+pub struct RenderJob {
+  flight: RefCell<Option<(Job, ImageDocument<JsValue>)>>,
+  fonts: Arc<FontStore>,
+}
+
+impl RenderJob {
+  /// Ends the job, releasing its leases.
+  fn close(&self) {
+    if let Some((job, _)) = self.flight.borrow_mut().take() {
+      job.close(&self.fonts);
+    }
+  }
+}
+
+impl Drop for RenderJob {
+  fn drop(&mut self) {
+    self.close();
   }
 }

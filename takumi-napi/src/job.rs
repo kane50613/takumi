@@ -81,7 +81,7 @@ impl ToNapiValue for JsStepped {
       Stepped::Output(rendered, warnings) => {
         match rendered {
           Rendered::Bytes(bytes) => object.set_named_property("output", Buffer::from(bytes))?,
-          Rendered::Svg(svg) => object.set_named_property("output", svg)?,
+          Rendered::Text(text) => object.set_named_property("output", text)?,
           Rendered::Measured(node) => {
             object.set_named_property("output", MeasuredNode::from(node))?;
           }

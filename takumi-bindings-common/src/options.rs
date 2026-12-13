@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use takumi_core::{
   Error, Fonts,
   layout::{inline::GraphemeImages, node::Node},
@@ -288,6 +288,50 @@ impl AnimationOutputFormat {
 }
 
 impl<S> RenderAnimationOptions<S> {
+  /// The scenes, and these options without them.
+  pub fn take_scenes(self) -> (Vec<S>, RenderAnimationOptions<IgnoredAny>) {
+    let Self {
+      scenes,
+      width,
+      height,
+      format,
+      quality,
+      lossless,
+      fps,
+      draw_debug_border,
+      device_pixel_ratio,
+      images,
+      grapheme_images,
+      css,
+      font_families,
+      font_scope,
+      lang,
+      color_scheme,
+    } = self;
+
+    (
+      scenes,
+      RenderAnimationOptions {
+        scenes: Vec::new(),
+        width,
+        height,
+        format,
+        quality,
+        lossless,
+        fps,
+        draw_debug_border,
+        device_pixel_ratio,
+        images,
+        grapheme_images,
+        css,
+        font_families,
+        font_scope,
+        lang,
+        color_scheme,
+      },
+    )
+  }
+
   /// Why the animation cannot render, if it cannot.
   pub fn invalid(&self) -> Option<&'static str> {
     if self.scenes.is_empty() {

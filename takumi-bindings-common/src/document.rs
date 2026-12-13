@@ -8,6 +8,7 @@ use takumi_core::{
   Cache,
   diagnostics::{self, Warning},
   layout::{needs::RenderNeeds, node::Node},
+  resources::image::to_data_url,
   style::StyleSheet,
 };
 use takumi_raster::{
@@ -105,6 +106,8 @@ pub fn advance<C: Context, D: Document<C>>(
 #[derive(Clone, Copy)]
 pub enum Output {
   Image,
+  /// The image as a `data:` URL.
+  DataUrl,
   Svg,
   Measure,
 }
@@ -114,6 +117,7 @@ impl Output {
   pub fn from_name(name: &str) -> Option<Self> {
     match name {
       "image" => Some(Self::Image),
+      "dataUrl" => Some(Self::DataUrl),
       "svg" => Some(Self::Svg),
       "measure" => Some(Self::Measure),
       _ => None,
@@ -124,7 +128,8 @@ impl Output {
 /// What an image document rendered.
 pub enum Rendered {
   Bytes(Vec<u8>),
-  Svg(String),
+  /// SVG markup or a `data:` URL.
+  Text(String),
   Measured(MeasuredNode),
 }
 
@@ -349,7 +354,21 @@ impl<C: Context> Document<C> for ImageDocument<C::Source> {
 
           Ok(Rendered::Bytes(buffer))
         }
-        Output::Svg => Ok(Rendered::Svg(
+        Output::DataUrl => {
+          let Some(format) = options.format.unwrap_or_default().raster(None, None) else {
+            return Err(C::error(
+              ErrorCode::InvalidInput,
+              "Raw format is not supported for data URL".to_owned(),
+            ));
+          };
+          let image = render(options.raster(node, draw).map_err(C::fail)?).map_err(C::fail)?;
+          let mut buffer = Vec::new();
+
+          write_image(&image, &mut buffer, format).map_err(C::fail)?;
+
+          Ok(Rendered::Text(to_data_url(format.content_type(), &buffer)))
+        }
+        Output::Svg => Ok(Rendered::Text(
           takumi_svg::render(options.svg(node, draw).map_err(C::fail)?).map_err(C::fail)?,
         )),
         Output::Measure => Ok(Rendered::Measured(
