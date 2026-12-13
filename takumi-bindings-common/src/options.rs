@@ -16,7 +16,7 @@ use takumi_raster::{
 };
 use takumi_svg::SvgOptions;
 
-use crate::{FontScope, device_pixel_ratio, input::ImageSource, number, parse_lang, time_ms};
+use crate::{device_pixel_ratio, input::ImageSource, number, parse_lang, time_ms};
 
 /// Options for rendering an image or an SVG document.
 #[derive(Deserialize, Default)]
@@ -52,9 +52,6 @@ pub struct RenderOptions {
   pub css: Option<Vec<CssSource>>,
   /// The families the render falls back through, in order.
   pub font_families: Option<Vec<String>>,
-  /// The fonts the render lists and the ones that failed.
-  #[serde(default)]
-  pub font_scope: FontScope,
   /// The BCP-47 language of the root.
   pub lang: Option<String>,
   /// The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose
@@ -155,9 +152,6 @@ pub struct RenderAnimationOptions<S> {
   pub css: Option<Vec<CssSource>>,
   /// The families the render falls back through, in order.
   pub font_families: Option<Vec<String>>,
-  /// The fonts the render lists and the ones that failed.
-  #[serde(default)]
-  pub font_scope: FontScope,
   /// The BCP-47 language of the root.
   pub lang: Option<String>,
   /// The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose
@@ -304,7 +298,6 @@ impl<S> RenderAnimationOptions<S> {
       grapheme_images,
       css,
       font_families,
-      font_scope,
       lang,
       color_scheme,
     } = self;
@@ -325,7 +318,6 @@ impl<S> RenderAnimationOptions<S> {
         grapheme_images,
         css,
         font_families,
-        font_scope,
         lang,
         color_scheme,
       },

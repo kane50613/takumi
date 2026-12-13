@@ -8,7 +8,7 @@ test.each(["twemoji", false] as const)(
   "hands HTML to the renderer as written with %s emoji",
   async (emoji) => {
     const renderer = new Renderer();
-    const call = spyOn(renderer, "prepare");
+    const call = spyOn(renderer, "render");
     const html = "<div>a</div>";
 
     await render(html, { ...raw, renderer, emoji });
@@ -35,7 +35,7 @@ test.each(["twemoji", false] as const)(
   "hands an HTML scene to the renderer as written with %s emoji",
   async (emoji) => {
     const renderer = new Renderer();
-    const call = spyOn(renderer, "prepareAnimation");
+    const call = spyOn(renderer, "renderAnimation");
     const html = "<style>p { color: red }</style><p>a</p>";
 
     await renderAnimation({
@@ -54,7 +54,7 @@ test.each(["twemoji", false] as const)(
 
 test("hands Hono's markup to the renderer as the HTML Hono renders", async () => {
   const renderer = new Renderer();
-  const call = spyOn(renderer, "prepare");
+  const call = spyOn(renderer, "render");
   const html = "<p>HELLO<!-- --> WORLD</p>";
 
   await render(Object.assign(new String(html), { isEscaped: true }), { ...raw, renderer });

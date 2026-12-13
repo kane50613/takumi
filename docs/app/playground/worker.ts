@@ -83,7 +83,7 @@ function loadPainter() {
   return painter;
 }
 
-/** Everything a render needs beyond the tree itself. Each renderer's `prepare` fetches the images. */
+/** Everything a render needs beyond the tree itself. Each render fetches the images it draws. */
 async function loadResources(css: CssEntry[], options: PlaygroundOptions) {
   const fonts = await googleFonts({ families: GOOGLE_FONTS }).catch(() => undefined);
 
@@ -125,10 +125,9 @@ async function renderOutput({
 }: RenderInput): Promise<Output> {
   if (options.pdf) {
     const pdf = await loadPdfRenderer();
-    const prepared = await pdf.prepare(node, { ...options.pdf, css, fonts, loadFallbacks });
 
     return {
-      buffer: await pdf.render(prepared),
+      buffer: await pdf.render(node, { ...options.pdf, css, fonts, loadFallbacks }),
       kind: "pdf",
       format: "pdf",
     };
@@ -137,7 +136,7 @@ async function renderOutput({
   if (options.animation) {
     const { durationMs, fps = 30, format = "webp" } = options.animation;
 
-    const prepared = await renderer.prepareAnimation({
+    const buffer = await renderer.renderAnimation({
       scenes: [{ node, durationMs }],
       width: size.width,
       height: size.height,
@@ -151,23 +150,22 @@ async function renderOutput({
     });
 
     return {
-      buffer: await renderer.renderAnimation(prepared),
+      buffer,
       kind: "animation",
       format,
     };
   }
 
-  const prepared = await renderer.prepare(node, {
-    width: options.width,
-    height: options.height,
-    devicePixelRatio: options.devicePixelRatio,
-    css,
-    fonts,
-    loadFallbacks,
-  });
-
   return {
-    buffer: await renderer.render(prepared, outputFormat(options)),
+    buffer: await renderer.render(node, {
+      width: options.width,
+      height: options.height,
+      devicePixelRatio: options.devicePixelRatio,
+      css,
+      fonts,
+      loadFallbacks,
+      ...outputFormat(options),
+    }),
     kind: "image",
     format: options.format ?? "png",
   };
@@ -234,7 +232,7 @@ async function inspectRequest(id: number) {
 
   const { node, options, fonts, css, loadFallbacks } = lastImage.input;
   const paintRenderer = await loadPainter();
-  const prepared = await paintRenderer.prepare(node, {
+  const tree = await paintRenderer.paint(node, {
     width: options.width,
     height: options.height,
     devicePixelRatio: options.devicePixelRatio,
@@ -242,7 +240,6 @@ async function inspectRequest(id: number) {
     css,
     loadFallbacks,
   });
-  const tree = await paintRenderer.paint(prepared);
 
   postMessage({
     type: "inspect-result",

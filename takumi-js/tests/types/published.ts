@@ -62,17 +62,6 @@ type AnyMethods<T> = {
       : never;
 }[keyof T];
 
-/**
- * What `render` of `R` returns for a prepared source and for a node, one per overload, since
- * inferring from an overloaded method sees only its last signature.
- */
-type RenderOverloads<R> = R extends {
-  render(source: infer _Prepared, options?: infer _PreparedOptions): infer FromPrepared;
-  render(source: infer _Node, options?: infer _NodeOptions): infer FromNode;
-}
-  ? [FromPrepared, FromNode]
-  : [never, never];
-
 /** `true` when every check in `Checks` holds, else the names of the ones that fail. */
 type Passes<Checks> = {
   [K in keyof Checks]: Checks[K] extends true ? never : K;
@@ -100,9 +89,6 @@ type ImageResponseClass<R> = {
 type RendererClass<R> = RenderFunctions<R> & {
   known: Known<R>;
   noMethodReturnsAny: [AnyMethods<R>] extends [never] ? true : false;
-  prepare: ResolvesTo<ReturnOf<R, "prepare">, object>;
-  renderPrepared: ResolvesTo<RenderOverloads<R>[0], Uint8Array>;
-  renderNode: ResolvesTo<RenderOverloads<R>[1], Uint8Array>;
 };
 
 type WasmRendererClass<R> = RendererClass<R> & {
@@ -117,12 +103,10 @@ type HidesFontScope<T> =
       ? true
       : false;
 
-type PublicOptions<Render, Svg, Animation, Prepare, PrepareAnimation> = {
+type PublicOptions<Render, Svg, Animation> = {
   render: HidesFontScope<Render>;
   renderSvg: HidesFontScope<Svg>;
   renderAnimation: HidesFontScope<Animation>;
-  prepare: HidesFontScope<Prepare>;
-  prepareAnimation: HidesFontScope<PrepareAnimation>;
 };
 
 /** Whether an entry's render options take its own backend's renderer, and a `module` only when `HasModule`. */
@@ -158,46 +142,26 @@ export type Checks = [
   Expect<Passes<WasmRendererClass<InstanceOf<typeof wasm, "Renderer">>>>,
   Expect<Passes<WasmRendererClass<InstanceOf<typeof wasmRequire, "Renderer">>>>,
   Expect<
-    Passes<
-      PublicOptions<
-        core.RenderOptions,
-        core.SvgRenderOptions,
-        core.RenderAnimationOptions,
-        core.PrepareOptions,
-        core.PrepareAnimationOptions
-      >
-    >
+    Passes<PublicOptions<core.RenderOptions, core.SvgRenderOptions, core.RenderAnimationOptions>>
   >,
   Expect<
     Passes<
       PublicOptions<
         coreRequire.RenderOptions,
         coreRequire.SvgRenderOptions,
-        coreRequire.RenderAnimationOptions,
-        coreRequire.PrepareOptions,
-        coreRequire.PrepareAnimationOptions
+        coreRequire.RenderAnimationOptions
       >
     >
   >,
   Expect<
-    Passes<
-      PublicOptions<
-        wasm.RenderOptions,
-        wasm.SvgRenderOptions,
-        wasm.RenderAnimationOptions,
-        wasm.PrepareOptions,
-        wasm.PrepareAnimationOptions
-      >
-    >
+    Passes<PublicOptions<wasm.RenderOptions, wasm.SvgRenderOptions, wasm.RenderAnimationOptions>>
   >,
   Expect<
     Passes<
       PublicOptions<
         wasmRequire.RenderOptions,
         wasmRequire.SvgRenderOptions,
-        wasmRequire.RenderAnimationOptions,
-        wasmRequire.PrepareOptions,
-        wasmRequire.PrepareAnimationOptions
+        wasmRequire.RenderAnimationOptions
       >
     >
   >,

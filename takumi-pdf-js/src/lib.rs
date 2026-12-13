@@ -14,21 +14,26 @@ mod date;
 mod metadata;
 mod options;
 
-use std::{collections::HashMap, iter::once, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, iter::once, sync::Arc};
 
+use js_sys::{Object, Reflect, Uint8Array};
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
-  FontStore, NeedsOutput, append_css,
-  input::{ListedFonts, decode_images, retain_svg},
+  FontStore, append_css,
+  document::{Context, Document, Stepped, advance},
+  error_code::{ErrorCode, coded_js_error},
+  input::decode_images,
+  job::{Answer, Inputs, Job, JobPlan},
   parse_lang,
   registrations::Retention,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
+  source_cache::ParsedSource,
   stylesheet,
-  warning::reported,
 };
 use takumi_core::{
   Fonts,
+  diagnostics::{self, Warning},
   layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node},
   resources::{cache::Cache, image::ImageSource},
   style::{FontFamily, Lang, StyleSheet},
@@ -144,24 +149,21 @@ impl MeasureInputs {
 /// flag or the font store held.
 #[wasm_bindgen]
 pub struct PdfRenderer {
-  fonts: FontStore,
+  fonts: Arc<FontStore>,
   cache: Cache,
   sources: JsSourceCache,
   bands: JsSourceCache,
 }
 
 impl PdfRenderer {
-  /// The document `node` describes and its options, with HTML bands parsed and `<style>` CSS appended.
+  /// The tree `node` describes, with the HTML bands of `options` parsed and every `<style>` CSS
+  /// appended to its `css`.
   fn read_document(
     &self,
-    node: NodeType,
-    options: Option<JsValue>,
-  ) -> Result<(Node, PdfRenderOptions), js_sys::Error> {
-    let mut options: PdfRenderOptions = options
-      .map(|options| from_value(options).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default();
-    let (node, mut document_css) = read_source(node.into(), &self.sources)?;
+    node: JsValue,
+    options: &mut PdfRenderOptions,
+  ) -> Result<Node, js_sys::Error> {
+    let (node, mut document_css) = read_source(node, &self.sources)?;
 
     for band in options.bands_mut() {
       if let BandInput::Html(html) = band {
@@ -175,11 +177,15 @@ impl PdfRenderer {
 
     options.css = append_css(options.css.take(), document_css);
 
-    Ok((node, options))
+    Ok(node)
   }
 
-  fn layout(&self, options: &PdfRenderOptions) -> Result<Layout, js_sys::Error> {
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
+  fn layout(
+    &self,
+    options: &PdfRenderOptions,
+    images: HashMap<Arc<str>, ImageSource>,
+    grapheme_images: GraphemeImages,
+  ) -> Result<Layout, js_sys::Error> {
     let (viewport, page) = resolve_geometry(options)?;
     let lang = parse_lang(options.lang.as_deref()).map_err(map_error)?;
 
@@ -187,25 +193,8 @@ impl PdfRenderer {
       viewport,
       page,
       images,
-      grapheme_images: options.grapheme_images.clone().unwrap_or_default(),
+      grapheme_images,
       lang,
-    })
-  }
-
-  /// What the document's trees lay out with as `measure` lays them out.
-  fn measure_inputs(
-    &self,
-    options: &mut PdfRenderOptions,
-    listed: Option<&ListedFonts>,
-  ) -> Result<MeasureInputs, js_sys::Error> {
-    Ok(MeasureInputs {
-      layout: self.layout(options)?,
-      fonts: self
-        .fonts
-        .for_needs(&mut options.font_families, listed, &options.font_scope),
-      stylesheet: stylesheet(&self.cache, options.css.take()).map_err(map_error)?,
-      cache: self.cache.clone(),
-      font_families: options.font_families.take().map(FontFamily::from_names),
     })
   }
 }
@@ -223,7 +212,7 @@ impl PdfRenderer {
     let cache = options.cache();
 
     Ok(PdfRenderer {
-      fonts: FontStore::new(cache.clone()).map_err(map_error)?,
+      fonts: Arc::new(FontStore::new(cache.clone()).map_err(map_error)?),
       cache,
       sources: JsSourceCache::default(),
       bands: JsSourceCache::default(),
@@ -243,73 +232,15 @@ impl PdfRenderer {
       .register_value(font, key.as_deref(), Retention::Pinned, None)
   }
 
-  /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and
-  /// evicted once no lease holds it and the renderer's cache needs the room.
-  #[wasm_bindgen(js_name = cacheFont)]
-  pub fn cache_font(
-    &self,
-    font: FontType,
-    key: &str,
-    lease: Option<u32>,
-  ) -> Result<RegisteredFamiliesType, js_sys::Error> {
-    self
-      .fonts
-      .register_value(font, Some(key), Retention::Evictable, lease)
-  }
-
-  /// The families a registration under `key` added, while the renderer holds its file. Leases the
-  /// file to `lease`, or with `pin` keeps it from eviction for good.
+  /// The families a registration under `key` added, while the renderer holds its file. With `pin`
+  /// it keeps the file from eviction for good.
   #[wasm_bindgen(js_name = cachedFonts)]
   pub fn cached_fonts(
     &self,
     key: &str,
     pin: bool,
-    lease: Option<u32>,
   ) -> Result<Option<RegisteredFamiliesType>, js_sys::Error> {
-    self.fonts.cached_value(key, pin, lease)
-  }
-
-  /// Loads the `@font-face` file `url` names, as `needs` reported it, leased to `lease` and evicted
-  /// once no lease holds it and the renderer's cache needs the room.
-  #[wasm_bindgen(js_name = cacheFontFile)]
-  pub fn cache_font_file(
-    &self,
-    url: &str,
-    data: Vec<u8>,
-    lease: Option<u32>,
-  ) -> Result<(), js_sys::Error> {
-    self
-      .fonts
-      .cache_font_file(url, data, lease)
-      .map_err(map_error)
-  }
-
-  /// Whether the renderer still holds the `@font-face` file `url`, leasing it to `lease` when it
-  /// does.
-  #[wasm_bindgen(js_name = cachedFontFile)]
-  pub fn cached_font_file(&self, url: &str, lease: u32) -> bool {
-    self.fonts.cached_font_file(url, lease)
-  }
-
-  /// Opens a set of leases that keeps the font files a render uses from eviction until
-  /// `releaseFonts`.
-  #[wasm_bindgen(js_name = leaseFonts)]
-  pub fn lease_fonts(&self) -> u32 {
-    self.fonts.lease_fonts()
-  }
-
-  /// Releases the leases of the set `lease` names, evicting what no longer fits.
-  #[wasm_bindgen(js_name = releaseFonts)]
-  pub fn release_fonts(&self, lease: u32) {
-    self.fonts.release_fonts(lease);
-  }
-
-  /// Forgets the fonts registered under `keys` whose files no render leases, as a font with
-  /// `cache: "none"` asks once its render settles, returning those keys and the ones nothing is
-  /// registered under.
-  #[wasm_bindgen(js_name = dropFonts)]
-  pub fn drop_fonts(&self, keys: Vec<String>) -> Vec<String> {
-    self.fonts.drop_fonts(&keys)
+    self.fonts.cached_value(key, pin)
   }
 
   /// What the renderer's caches hold and how their lookups went since it was created.
@@ -331,111 +262,299 @@ impl PdfRenderer {
     self.fonts.reset().map_err(map_error)
   }
 
-  /// Renders a node tree to PDF bytes. Without options the output is paged A4;
-  /// `viewport` renders a single fixed page instead.
-  #[wasm_bindgen(unchecked_return_type = "Reported<Uint8Array<ArrayBuffer>>")]
-  pub fn render(
+  /// Starts a job that renders a document to PDF bytes, or measures it, once it has every
+  /// resource.
+  #[wasm_bindgen(js_name = begin)]
+  pub fn begin(
     &self,
     node: NodeType,
-    options: Option<PdfRenderOptionsType>,
-  ) -> Result<JsValue, JsValue> {
-    reported(|| -> Result<_, js_sys::Error> {
-      let (node, options) = self.read_document(node, options.map(Into::into))?;
-      let Layout {
-        viewport,
-        page,
-        images,
-        grapheme_images,
-        lang,
-      } = self.layout(&options)?;
-      let fonts = self.fonts.for_render(&options.font_scope);
+    #[wasm_bindgen(unchecked_param_type = "PdfRenderOptions | MeasureOptions | undefined")]
+    options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "object")] plan: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "\"pdf\" | \"measure\"")] output: &str,
+  ) -> Result<RenderJob, JsValue> {
+    let measure = match output {
+      "pdf" => false,
+      "measure" => true,
+      _ => {
+        return Err(
+          coded_js_error(
+            ErrorCode::InvalidInput,
+            format!("no job output is named {output:?}"),
+          )
+          .into(),
+        );
+      }
+    };
+    // A band given as a tree parses as the options do, so its warnings wait for the first read.
+    let (options, warnings) = diagnostics::collect(|| {
+      if options.is_undefined() {
+        Ok(PdfRenderOptions::default())
+      } else {
+        from_value::<PdfRenderOptions>(options)
+      }
+    });
+    let mut options = options.map_err(map_error)?;
+    let plan: JobPlan = from_value(plan).map_err(map_error)?;
+    let images = options.images.take().unwrap_or_default();
+    let job = Job::new(&self.fonts, plan, images);
+    let document = PdfDocument {
+      source: Some(node.into()),
+      parsed: None,
+      warnings,
+      options,
+      measure,
+    };
 
-      takumi_pdf::render(PdfOptions {
-        viewport,
-        fonts: &fonts,
-        node,
-        stylesheet: stylesheet(&self.cache, options.css).map_err(map_error)?,
-        images,
-        grapheme_images,
-        cache: self.cache.clone(),
-        page,
-        page_ranges: options
-          .page_ranges
-          .map(|ranges| ranges.into_iter().map(PageRange::from).collect()),
-        background_color: page_background(options.background_color.as_deref())?,
-        header: options.header.map(Band::from).and_then(Band::node),
-        footer: options.footer.map(Band::from).and_then(Band::node),
-        pages: options.pages.map(PageRules::from).unwrap_or_default(),
-        font_families: options.font_families.map(FontFamily::from_names),
-        lang,
-        metadata: options.metadata.map(PdfMetadata::try_from).transpose()?,
-        producer: None,
-        outline: options.outline.unwrap_or(false),
-        standard: options.pdfa.map(PdfStandard::from).unwrap_or_default(),
-        tagged: options.tagged.map(Tagging::from).unwrap_or_default(),
-        attachments: options
-          .attachments
-          .unwrap_or_default()
-          .into_iter()
-          .map(Attachment::try_from)
-          .collect::<Result<_, _>>()?,
-        uncovered_text: options
-          .uncovered_text
-          .map(UncoveredText::from)
-          .unwrap_or_default(),
-      })
-      .map_err(map_error)
+    Ok(RenderJob {
+      flight: RefCell::new(Some((job, document))),
+      fonts: Arc::clone(&self.fonts),
     })
   }
 
-  /// Lays out a node tree without rendering and returns its size in CSS px.
-  /// Page options lay out at the full page width, like a header/footer band;
-  /// `pageNumber` / `totalPages` hooks are filled with three-digit counters.
-  #[wasm_bindgen(unchecked_return_type = "Reported<MeasuredSize>")]
-  pub fn measure(
+  /// Hands `job` the resources `answer` describes, whose bytes `blobs` holds, then advances it
+  /// until it needs more or renders.
+  #[wasm_bindgen(
+    js_name = step,
+    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[] } } | { output: unknown; warnings: TakumiWarning[] }"
+  )]
+  pub fn step(
     &self,
-    node: NodeType,
-    options: Option<MeasureOptionsType>,
+    job: &RenderJob,
+    #[wasm_bindgen(unchecked_param_type = "object")] answer: JsValue,
+    blobs: Vec<Uint8Array>,
   ) -> Result<JsValue, JsValue> {
-    reported(|| -> Result<_, js_sys::Error> {
-      let (node, mut options) = self.read_document(node, options.map(Into::into))?;
-      let inputs = self.measure_inputs(&mut options, None)?;
-      let measured = takumi_pdf::measure(inputs.options(node)).map_err(map_error)?;
+    let answer: Answer = from_value(answer).map_err(map_error)?;
+    let blobs = blobs.iter().map(Uint8Array::to_vec).collect();
+    let mut slot = job.flight.borrow_mut();
+    let Some((running, document)) = slot.as_mut() else {
+      return Err(coded_js_error(ErrorCode::Internal, "this job is closed").into());
+    };
+    let stepped = advance(running, self, document, answer, blobs)?;
+    let outcome = Object::new();
 
-      to_value(&MeasuredSizeOutput {
-        width: measured.width,
-        height: measured.height,
-      })
-      .map_err(map_error)
-    })
+    match stepped {
+      Stepped::Needs(needs) => {
+        Reflect::set(
+          &outcome,
+          &"needs".into(),
+          &to_value(&needs).map_err(map_error)?,
+        )?;
+      }
+      Stepped::Output(output, warnings) => {
+        Reflect::set(&outcome, &"output".into(), &output)?;
+        Reflect::set(
+          &outcome,
+          &"warnings".into(),
+          &to_value(&warnings).map_err(map_error)?,
+        )?;
+        drop(slot);
+        job.close();
+      }
+    }
+
+    Ok(outcome.into())
   }
 
-  /// Reads the images a document and its bands look up and the pending fonts their text loads.
-  #[wasm_bindgen(unchecked_return_type = "Reported<RenderNeeds>")]
-  pub fn needs(
+  /// Ends `job`, releasing the font files it leased.
+  #[wasm_bindgen(js_name = closeJob)]
+  pub fn close_job(&self, job: &RenderJob) {
+    job.close();
+  }
+}
+
+impl Context for PdfRenderer {
+  type Source = JsValue;
+  type Error = JsValue;
+
+  fn fonts(&self) -> &FontStore {
+    &self.fonts
+  }
+
+  fn cache(&self) -> &Cache {
+    &self.cache
+  }
+
+  fn parse(&self, source: JsValue) -> Result<ParsedSource, JsValue> {
+    Ok(read_source(source, &self.sources)?)
+  }
+
+  fn error(code: ErrorCode, message: String) -> JsValue {
+    coded_js_error(code, message).into()
+  }
+}
+
+/// A document a job renders to PDF bytes or measures.
+struct PdfDocument {
+  source: Option<JsValue>,
+  /// The warnings reading the options gave, given again as the document parses.
+  warnings: Vec<Warning>,
+  /// The tree, with the bands of the options parsed and their CSS appended, and the stylesheet.
+  parsed: Option<(Node, Arc<StyleSheet>)>,
+  options: PdfRenderOptions,
+  measure: bool,
+}
+
+impl PdfDocument {
+  /// The tree and stylesheet, parsed the first time.
+  fn parsed(&mut self, renderer: &PdfRenderer) -> Result<(Node, Arc<StyleSheet>), JsValue> {
+    if let Some(source) = self.source.take() {
+      self.warnings.drain(..).for_each(diagnostics::warn);
+
+      let node = renderer.read_document(source, &mut self.options)?;
+      let sheet = stylesheet(&renderer.cache, self.options.css.take()).map_err(map_error)?;
+
+      self.parsed = Some((node, sheet));
+    }
+
+    let Some((node, sheet)) = &self.parsed else {
+      return Err(coded_js_error(ErrorCode::Internal, "this job already used its source").into());
+    };
+
+    Ok((node.clone(), Arc::clone(sheet)))
+  }
+
+  /// What every tree of the document lays out with under `inputs`.
+  fn measure_inputs(
     &self,
-    node: NodeType,
-    options: Option<PdfRenderOptionsType>,
-    fonts: Option<ListedFontsType>,
-  ) -> Result<JsValue, JsValue> {
-    reported(|| -> Result<_, js_sys::Error> {
-      let listed = self.fonts.listed(fonts.map(Into::into))?;
-      let (node, mut options) = self.read_document(node, options.map(Into::into))?;
+    renderer: &PdfRenderer,
+    stylesheet: Arc<StyleSheet>,
+    inputs: &Inputs<'_>,
+    images: HashMap<Arc<str>, ImageSource>,
+  ) -> Result<MeasureInputs, JsValue> {
+    Ok(MeasureInputs {
+      layout: renderer.layout(&self.options, images, inputs.grapheme_images.clone())?,
+      fonts: Arc::clone(&inputs.fonts),
+      stylesheet,
+      cache: renderer.cache.clone(),
+      font_families: inputs.font_families.clone().map(FontFamily::from_names),
+    })
+  }
+}
 
-      retain_svg(&mut options.images);
+impl Document<PdfRenderer> for PdfDocument {
+  type Output = JsValue;
 
-      let inputs = self.measure_inputs(&mut options, listed.as_ref())?;
-      let bands = options
-        .bands_mut()
-        .filter_map(|band| band.node().cloned())
-        .collect::<Vec<_>>();
-      let needs = once(node)
+  fn read(&mut self, renderer: &PdfRenderer, inputs: Inputs<'_>) -> Result<RenderNeeds, JsValue> {
+    let (node, sheet) = self.parsed(renderer)?;
+    let images = decode_images(
+      &renderer.cache,
+      inputs.images.iter().filter(|image| image.is_svg()),
+    );
+    let measured = self.measure_inputs(renderer, sheet, &inputs, images)?;
+    let bands = self
+      .options
+      .bands_mut()
+      .filter_map(|band| band.node().cloned())
+      .collect::<Vec<_>>();
+
+    Ok(
+      once(node)
         .chain(bands)
-        .map(|tree| takumi_pdf::needs(inputs.options(tree)))
+        .map(|tree| takumi_pdf::needs(measured.options(tree)))
         .collect::<Result<RenderNeeds, _>>()
-        .map_err(map_error)?;
+        .map_err(map_error)?,
+    )
+  }
 
-      to_value(&NeedsOutput::new(needs, listed.as_ref())).map_err(map_error)
+  fn render(&mut self, renderer: &PdfRenderer, inputs: Inputs<'_>) -> Result<JsValue, JsValue> {
+    let (node, sheet) = self.parsed(renderer)?;
+    let images = decode_images(&renderer.cache, inputs.images);
+
+    if self.measure {
+      let measured = self.measure_inputs(renderer, sheet, &inputs, images)?;
+      let size = takumi_pdf::measure(measured.options(node)).map_err(map_error)?;
+
+      return Ok(
+        to_value(&MeasuredSizeOutput {
+          width: size.width,
+          height: size.height,
+        })
+        .map_err(map_error)?,
+      );
+    }
+
+    let Layout {
+      viewport,
+      page,
+      images,
+      grapheme_images,
+      lang,
+    } = renderer.layout(&self.options, images, inputs.grapheme_images)?;
+    let options = &mut self.options;
+    let pdf = takumi_pdf::render(PdfOptions {
+      viewport,
+      fonts: &inputs.fonts,
+      node,
+      stylesheet: sheet,
+      images,
+      grapheme_images,
+      cache: renderer.cache.clone(),
+      page,
+      page_ranges: options
+        .page_ranges
+        .take()
+        .map(|ranges| ranges.into_iter().map(PageRange::from).collect()),
+      background_color: page_background(options.background_color.as_deref())?,
+      header: options.header.take().map(Band::from).and_then(Band::node),
+      footer: options.footer.take().map(Band::from).and_then(Band::node),
+      pages: options
+        .pages
+        .take()
+        .map(PageRules::from)
+        .unwrap_or_default(),
+      font_families: inputs.font_families.map(FontFamily::from_names),
+      lang,
+      metadata: options
+        .metadata
+        .take()
+        .map(PdfMetadata::try_from)
+        .transpose()?,
+      producer: None,
+      outline: options.outline.unwrap_or(false),
+      standard: options
+        .pdfa
+        .take()
+        .map(PdfStandard::from)
+        .unwrap_or_default(),
+      tagged: options.tagged.take().map(Tagging::from).unwrap_or_default(),
+      attachments: options
+        .attachments
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .map(Attachment::try_from)
+        .collect::<Result<_, _>>()?,
+      uncovered_text: options
+        .uncovered_text
+        .take()
+        .map(UncoveredText::from)
+        .unwrap_or_default(),
     })
+    .map_err(map_error)?;
+
+    Ok(Uint8Array::from(pdf.as_slice()).into())
+  }
+}
+
+/// A render in progress, which `step` advances and `closeJob` ends.
+#[wasm_bindgen]
+pub struct RenderJob {
+  flight: RefCell<Option<(Job, PdfDocument)>>,
+  fonts: Arc<FontStore>,
+}
+
+impl RenderJob {
+  /// Ends the job, releasing its leases.
+  fn close(&self) {
+    if let Some((job, _)) = self.flight.borrow_mut().take() {
+      job.close(&self.fonts);
+    }
+  }
+}
+
+impl Drop for RenderJob {
+  fn drop(&mut self) {
+    self.close();
   }
 }

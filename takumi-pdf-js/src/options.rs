@@ -11,10 +11,10 @@ use serde::{
   },
 };
 use takumi_bindings_common::error_code::{ErrorCode, coded_js_error};
-use takumi_bindings_common::{FontScope, input::ImageSource, number};
+use takumi_bindings_common::{input::ImageSource, number};
 use takumi_core::{
   html::{FromHtmlOptions, ParsedHtml, parse_element},
-  layout::{inline::GraphemeImages, node::Node},
+  layout::node::Node,
   style::{Color, CssSource, FromCssStr},
   viewport::Viewport,
 };
@@ -219,16 +219,9 @@ pub(crate) struct PdfRenderOptions {
   pub(crate) page_ranges: Option<Vec<PageRangeInput>>,
   /// Pre-fetched images keyed by URL.
   pub(crate) images: Option<Vec<ImageSource>>,
-  /// The image `src` each grapheme cluster draws as, in place of its glyphs.
-  pub(crate) grapheme_images: Option<GraphemeImages>,
   /// CSS to apply before layout: stylesheet text, or a rule written as an
   /// object.
   pub(crate) css: Option<Vec<CssSource>>,
-  /// Per-render font stack: ordered family names used as the fallback chain.
-  pub(crate) font_families: Option<Vec<String>>,
-  /// The fonts the render lists and the ones that failed.
-  #[serde(default)]
-  pub(crate) font_scope: FontScope,
   /// Default BCP-47 language tag applied to the root.
   pub(crate) lang: Option<String>,
   /// Document metadata written to the PDF's info dictionary.

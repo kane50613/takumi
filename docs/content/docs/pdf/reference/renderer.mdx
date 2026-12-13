@@ -1,9 +1,9 @@
 ---
 title: PdfRenderer
-description: Keep fonts across renders with PdfRenderer, fetch a document's assets ahead with prepare(), and measure a band with measure().
+description: Keep fonts across renders with PdfRenderer, and measure a band with measure().
 ---
 
-The `render()`, `prepare()`, and `measure()` functions use one renderer shared by every call. Create a `PdfRenderer` to keep a font registry of your own, such as one per tenant.
+The `render()` and `measure()` functions use one renderer shared by every call. Create a `PdfRenderer` to keep a font registry of your own, such as one per tenant.
 
 ```ts twoslash title="Reuse a font registry"
 import { PdfRenderer } from "takumi-pdf";
@@ -19,7 +19,6 @@ A registered font stays until you remove it. A font listed in `fonts` is reused 
 | Method                     | Effect                                                                           |
 | -------------------------- | -------------------------------------------------------------------------------- |
 | `render(input, options?)`  | Renders to PDF bytes. Takes the [`render()` options](/docs/pdf/reference/render) |
-| `prepare(input, options?)` | Loads a document's fonts and images, and returns a prepared document             |
 | `measure(input, options?)` | Returns the laid-out `{ width, height }` in CSS px                               |
 | `registerFont(font)`       | Registers a font that stays until you remove it                                  |
 | `unregisterFont({ name })` | Removes every face of a family                                                   |
@@ -27,21 +26,6 @@ A registered font stays until you remove it. A font listed in `fonts` is reused 
 | `free()`                   | Releases the renderer's WebAssembly memory                                       |
 
 `new PdfRenderer({ cache })` sets the memory the renderer keeps between renders. See [Caching](/docs/caching).
-
-## prepare()
-
-`prepare()` lays nothing out. It downloads every image and `@font-face` file the document draws, and the prepared document keeps the images. A `@font-face` file the cache drops before the render is fetched again. Its options are the layout options of `render()`. Its `images` option also takes the fetch settings `timeout`, `maxBytes`, `allowUrl`, and your own `fetch`.
-
-```ts twoslash title="Fetch assets, then render"
-import { prepare, render } from "takumi-pdf";
-
-declare const html: string;
-// ---cut---
-const document = await prepare(html, { size: "a4", images: { timeout: 5000 } });
-const pdf = await render(document, { outline: true });
-```
-
-A prepared document keeps its page setup. `render()` then takes only the options that change how its pages are written: `metadata`, `outline`, `backgroundColor`, `uncoveredText`, `pdfa`, `tagged`, `attachments`, and `signal`.
 
 ## measure()
 

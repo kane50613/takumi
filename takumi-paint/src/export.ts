@@ -3,20 +3,14 @@ import {
   type DocumentInput,
   type FallbacksLoader,
   type FontLoader,
-  type ImagesInput,
   type JsonSource,
   lazy,
-  needsArgs,
-  Prepared,
-  type PrepareImagesInput,
-  prepareSource,
-  readSource,
-  renderPrepared,
+  type RenderImagesInput,
   resolveDocument,
+  runJob,
   sheetsOf,
-  toNativeSource,
   splitExtras,
-  type SourceExtras,
+  toNativeSource,
   WasmModule,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
@@ -25,20 +19,21 @@ import initWasm, {
   type InitOutput,
   initSync as initWasmSync,
   Painter as PainterInternal,
+  RenderedPaint,
   type RegisteredFamily,
   type RendererOptions,
   type SyncInitInput,
 } from "../pkg/takumi_paint_wasm";
 import { type PaintTree, PaintTreeView } from "./tree";
 
-export type { FontLoader, ImagesInput, PrepareImagesInput } from "@takumi-rs/bindings-js";
+export type { FontLoader, RenderImagesInput } from "@takumi-rs/bindings-js";
 export type {
   DefaultFallbacksOptions,
   Fallback,
   FallbackAsset,
   FallbacksLoader,
 } from "@takumi-rs/bindings-js";
-export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
+export { defaultFallbacks } from "@takumi-rs/bindings-js";
 export * from "@takumi-rs/bindings-js/tools";
 export type {
   BlendMode,
@@ -94,8 +89,8 @@ export type PaintOptions = {
   devicePixelRatio?: number;
   /** Fonts to register before layout, deduped against earlier registrations. */
   fonts?: FontLoader[];
-  /** Images keyed by the `src` nodes reference them with. */
-  images?: ImagesInput;
+  /** Images to use as they are, keyed by the `src` nodes reference them with, and how to fetch the rest. */
+  images?: RenderImagesInput;
   /** CSS to apply before layout: stylesheet text, or rules written as objects. */
   css?: CssInput | readonly CssInput[];
   /** Per-render font stack: ordered family names used as the fallback chain. */
@@ -108,24 +103,11 @@ export type PaintOptions = {
    * @default "light"
    */
   colorScheme?: "light" | "dark";
-};
-
-/** Options for {@link Painter.prepare}: everything {@link PaintOptions} lays out with. */
-export type PrepareOptions = Omit<PaintOptions, "images"> & {
-  /** Images to use as they are, and how to fetch the rest the document draws. */
-  images?: PrepareImagesInput;
   /** Returns fonts and images for the graphemes no font of the document draws. */
   loadFallbacks?: FallbacksLoader;
+  /** Stops the paint before it reads the document. */
   signal?: AbortSignal;
 };
-
-/** A document {@link Painter.prepare} readied, with its fonts and images loaded. */
-export type PreparedSource = Prepared<
-  unknown,
-  Omit<PaintOptions, keyof SourceExtras | "css"> & {
-    css?: CssInput[];
-  }
->;
 
 /** What the wasm side reads `input` as: HTML as written, a tree as JSON when it can, or JSX rendered. */
 async function resolveNode(input: NodeInput): Promise<unknown> {
@@ -151,8 +133,8 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
     super(wasm, () => new PainterInternal(options));
   }
 
-  /** Reads what a node tree, JSX, or HTML needs under `options`, then loads its font subsets and fetches its images. */
-  async prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+  /** Lays out a node tree, JSX, or an HTML string and returns what painting it would draw. */
+  async paint(node: NodeInput, options: PaintOptions = {}): Promise<PaintTree> {
     const { inner, fonts } = await this.ready();
     const {
       extras,
@@ -160,53 +142,26 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
     } = splitExtras(options);
     const main = await resolveNode(node);
     const layout = { ...rest, css: sheetsOf(css, []) };
-
-    return prepareSource(fonts, main, layout, extras, (request) =>
-      inner.needs(main, ...needsArgs(layout, request)),
-    );
-  }
-
-  /** Lays out a node tree, JSX, an HTML string, or a prepared document and returns what painting it would draw. */
-  paint(document: PreparedSource): Promise<PaintTree>;
-  paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
-  async paint(node: PreparedSource | NodeInput, options: PaintOptions = {}): Promise<PaintTree> {
-    const { inner, fonts } = await this.ready();
-    const prepared = node instanceof Prepared ? node : await this.read(node, options);
-    const { output: painted } = await renderPrepared(fonts, prepared, {}, (native, opts) =>
-      inner.paint(native, opts),
+    const { output: painted } = await runJob(
+      fonts,
+      extras,
+      inner,
+      (plan, images) => inner.begin(main, { ...layout, images }, plan),
+      isPainted,
     );
 
     return new PaintTreeView(painted.tree(), painted);
   }
+}
 
-  private async read(node: NodeInput, options: PaintOptions): Promise<PreparedSource> {
-    const { inner, fonts } = await this.ready();
-    const {
-      extras,
-      layout: { css, ...rest },
-    } = splitExtras(options);
-    const main = await resolveNode(node);
-    const layout = { ...rest, css: sheetsOf(css, []) };
-
-    return readSource(fonts, main, layout, extras, (request) =>
-      inner.needs(main, ...needsArgs(layout, request)),
-    );
-  }
+/** Whether `output` is a painted tree. */
+function isPainted(output: unknown): output is RenderedPaint {
+  return output instanceof RenderedPaint;
 }
 
 const shared = lazy(() => new Painter());
 
-/** Prepares with a lazily created shared {@link Painter}. */
-export function prepare(node: NodeInput, options?: PrepareOptions): Promise<PreparedSource> {
-  return shared().prepare(node, options);
-}
-
 /** Paints with a lazily created shared {@link Painter}. */
-export function paint(document: PreparedSource): Promise<PaintTree>;
-export function paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
-export function paint(
-  node: PreparedSource | NodeInput,
-  options?: PaintOptions,
-): Promise<PaintTree> {
-  return node instanceof Prepared ? shared().paint(node) : shared().paint(node, options);
+export function paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree> {
+  return shared().paint(node, options);
 }

@@ -9,27 +9,30 @@
   clippy::unimplemented
 )]
 
-use std::mem::take;
+use std::{cell::RefCell, mem::take, sync::Arc};
 
-use js_sys::Uint8Array;
+use js_sys::{Object, Reflect, Uint8Array};
 
 use serde::{Deserialize, Serialize};
 use serde_wasm_bindgen::{Serializer, from_value, to_value};
 use takumi_bindings_common::{
-  FontScope, FontStore, NeedsOutput, append_css,
-  input::{ImageSource, ListedFonts, decode_images, retain_svg},
+  FontStore, append_css,
+  document::{Context, Document, Stepped, advance},
+  error_code::{ErrorCode, coded_js_error},
+  input::{ImageSource, decode_images},
+  job::{Answer, Inputs, Job, JobPlan},
   number,
   registrations::Retention,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
+  source_cache::ParsedSource,
   stylesheet,
-  warning::reported,
 };
 use takumi_core::{
-  layout::inline::GraphemeImages,
+  layout::{needs::RenderNeeds, node::Node},
   paint_tree::{PaintTree, PaintTreeOptions, paint_tree, paint_tree_needs},
   resources::cache::Cache,
-  style::{CssSource, FontFamily, Lang},
+  style::{CssSource, FontFamily, Lang, StyleSheet},
   viewport::{ColorScheme, DEFAULT_DEVICE_PIXEL_RATIO, Viewport},
 };
 use wasm_bindgen::prelude::*;
@@ -85,27 +88,9 @@ struct RenderOptions {
   height: Option<u32>,
   device_pixel_ratio: Option<f32>,
   images: Option<Vec<ImageSource>>,
-  /// The image `src` each grapheme cluster draws as, in place of its glyphs.
-  grapheme_images: Option<GraphemeImages>,
   css: Option<Vec<CssSource>>,
-  font_families: Option<Vec<String>>,
-  /// The fonts the render lists and the ones that failed.
-  #[serde(default)]
-  font_scope: FontScope,
   lang: Option<String>,
   color_scheme: Option<ColorScheme>,
-}
-
-impl RenderOptions {
-  /// The options JavaScript passed, or the defaults without any.
-  fn read(options: Option<RenderOptionsType>) -> Result<Self, js_sys::Error> {
-    Ok(
-      options
-        .map(|options| from_value(options.into()).map_err(map_error))
-        .transpose()?
-        .unwrap_or_default(),
-    )
-  }
 }
 
 /// A renderer holding registered fonts and a decoded-resource cache.
@@ -115,55 +100,9 @@ impl RenderOptions {
 /// flag or the font store held.
 #[wasm_bindgen]
 pub struct Painter {
-  fonts: FontStore,
+  fonts: Arc<FontStore>,
   cache: Cache,
   sources: JsSourceCache,
-}
-
-impl Painter {
-  /// Calls `run` with the paint options `node` and `options` describe.
-  fn with_tree_options<T>(
-    &self,
-    node: NodeType,
-    mut options: RenderOptions,
-    listed: Option<&ListedFonts>,
-    run: impl FnOnce(PaintTreeOptions<'_>) -> T,
-  ) -> Result<T, js_sys::Error> {
-    let (node, document_css) = read_source(node.into(), &self.sources)?;
-
-    options.css = append_css(options.css.take(), document_css);
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
-    let lang = options
-      .lang
-      .as_deref()
-      .map(Lang::parse)
-      .transpose()
-      .map_err(map_error)?;
-    let fonts = self
-      .fonts
-      .for_needs(&mut options.font_families, listed, &options.font_scope);
-    Ok(run(
-      PaintTreeOptions::builder()
-        .viewport(
-          Viewport::new((options.width, options.height))
-            .with_device_pixel_ratio(
-              options
-                .device_pixel_ratio
-                .unwrap_or(DEFAULT_DEVICE_PIXEL_RATIO),
-            )
-            .with_color_scheme(options.color_scheme.unwrap_or_default()),
-        )
-        .fonts(&fonts)
-        .node(node)
-        .images(images)
-        .grapheme_images(options.grapheme_images.unwrap_or_default())
-        .cache(self.cache.clone())
-        .stylesheet(stylesheet(&self.cache, options.css).map_err(map_error)?)
-        .font_families(options.font_families.map(FontFamily::from_names))
-        .lang(lang)
-        .build(),
-    ))
-  }
 }
 
 #[wasm_bindgen]
@@ -179,7 +118,7 @@ impl Painter {
     let cache = options.cache();
 
     Ok(Painter {
-      fonts: FontStore::new(cache.clone()).map_err(map_error)?,
+      fonts: Arc::new(FontStore::new(cache.clone()).map_err(map_error)?),
       cache,
       sources: JsSourceCache::default(),
     })
@@ -198,73 +137,15 @@ impl Painter {
       .register_value(font, key.as_deref(), Retention::Pinned, None)
   }
 
-  /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and
-  /// evicted once no lease holds it and the renderer's cache needs the room.
-  #[wasm_bindgen(js_name = cacheFont)]
-  pub fn cache_font(
-    &self,
-    font: FontType,
-    key: &str,
-    lease: Option<u32>,
-  ) -> Result<RegisteredFamiliesType, js_sys::Error> {
-    self
-      .fonts
-      .register_value(font, Some(key), Retention::Evictable, lease)
-  }
-
-  /// The families a registration under `key` added, while the renderer holds its file. Leases the
-  /// file to `lease`, or with `pin` keeps it from eviction for good.
+  /// The families a registration under `key` added, while the renderer holds its file. With `pin`
+  /// it keeps the file from eviction for good.
   #[wasm_bindgen(js_name = cachedFonts)]
   pub fn cached_fonts(
     &self,
     key: &str,
     pin: bool,
-    lease: Option<u32>,
   ) -> Result<Option<RegisteredFamiliesType>, js_sys::Error> {
-    self.fonts.cached_value(key, pin, lease)
-  }
-
-  /// Loads the `@font-face` file `url` names, as `needs` reported it, leased to `lease` and evicted
-  /// once no lease holds it and the renderer's cache needs the room.
-  #[wasm_bindgen(js_name = cacheFontFile)]
-  pub fn cache_font_file(
-    &self,
-    url: &str,
-    data: Vec<u8>,
-    lease: Option<u32>,
-  ) -> Result<(), js_sys::Error> {
-    self
-      .fonts
-      .cache_font_file(url, data, lease)
-      .map_err(map_error)
-  }
-
-  /// Whether the renderer still holds the `@font-face` file `url`, leasing it to `lease` when it
-  /// does.
-  #[wasm_bindgen(js_name = cachedFontFile)]
-  pub fn cached_font_file(&self, url: &str, lease: u32) -> bool {
-    self.fonts.cached_font_file(url, lease)
-  }
-
-  /// Opens a set of leases that keeps the font files a render uses from eviction until
-  /// `releaseFonts`.
-  #[wasm_bindgen(js_name = leaseFonts)]
-  pub fn lease_fonts(&self) -> u32 {
-    self.fonts.lease_fonts()
-  }
-
-  /// Releases the leases of the set `lease` names, evicting what no longer fits.
-  #[wasm_bindgen(js_name = releaseFonts)]
-  pub fn release_fonts(&self, lease: u32) {
-    self.fonts.release_fonts(lease);
-  }
-
-  /// Forgets the fonts registered under `keys` whose files no render leases, as a font with
-  /// `cache: "none"` asks once its render settles, returning those keys and the ones nothing is
-  /// registered under.
-  #[wasm_bindgen(js_name = dropFonts)]
-  pub fn drop_fonts(&self, keys: Vec<String>) -> Vec<String> {
-    self.fonts.drop_fonts(&keys)
+    self.fonts.cached_value(key, pin)
   }
 
   /// What the renderer's caches hold and how their lookups went since it was created.
@@ -286,43 +167,205 @@ impl Painter {
     self.fonts.reset().map_err(map_error)
   }
 
-  /// Lays out a node tree and returns what painting it would draw.
-  #[wasm_bindgen(unchecked_return_type = "Reported<RenderedPaint>")]
-  pub fn paint(
+  /// Starts a job that lays out a node tree and returns what painting it would draw, once it has
+  /// every resource.
+  #[wasm_bindgen(js_name = begin)]
+  pub fn begin(
     &self,
     node: NodeType,
-    options: Option<RenderOptionsType>,
-  ) -> Result<JsValue, JsValue> {
-    reported(|| -> Result<_, js_sys::Error> {
-      let mut tree = self
-        .with_tree_options(node, RenderOptions::read(options)?, None, paint_tree)?
-        .map_err(map_error)?;
-      let raw = take(&mut tree.document)
-        .serialize(&Serializer::json_compatible())
-        .map_err(map_error)?;
+    #[wasm_bindgen(unchecked_param_type = "PaintOptions | undefined")] options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "object")] plan: JsValue,
+  ) -> Result<RenderJob, JsValue> {
+    let mut options: RenderOptions = if options.is_undefined() {
+      RenderOptions::default()
+    } else {
+      from_value(options).map_err(map_error)?
+    };
+    let plan: JobPlan = from_value(plan).map_err(map_error)?;
+    let job = Job::new(&self.fonts, plan, options.images.take().unwrap_or_default());
+    let document = PaintDocument {
+      source: Some(node.into()),
+      parsed: None,
+      options,
+    };
 
-      Ok(RenderedPaint { tree, raw })
+    Ok(RenderJob {
+      flight: RefCell::new(Some((job, document))),
+      fonts: Arc::clone(&self.fonts),
     })
   }
 
-  /// Reads the images a node tree looks up and the pending fonts its text loads.
-  #[wasm_bindgen(unchecked_return_type = "Reported<RenderNeeds>")]
-  pub fn needs(
+  /// Hands `job` the resources `answer` describes, whose bytes `blobs` holds, then advances it
+  /// until it needs more or paints.
+  #[wasm_bindgen(
+    js_name = step,
+    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[] } } | { output: unknown; warnings: TakumiWarning[] }"
+  )]
+  pub fn step(
     &self,
-    node: NodeType,
-    options: Option<RenderOptionsType>,
-    fonts: Option<ListedFontsType>,
+    job: &RenderJob,
+    #[wasm_bindgen(unchecked_param_type = "object")] answer: JsValue,
+    blobs: Vec<Uint8Array>,
   ) -> Result<JsValue, JsValue> {
-    reported(|| -> Result<_, js_sys::Error> {
-      let listed = self.fonts.listed(fonts.map(Into::into))?;
-      let mut options = RenderOptions::read(options)?;
+    let answer: Answer = from_value(answer).map_err(map_error)?;
+    let blobs = blobs.iter().map(Uint8Array::to_vec).collect();
+    let mut slot = job.flight.borrow_mut();
+    let Some((running, document)) = slot.as_mut() else {
+      return Err(coded_js_error(ErrorCode::Internal, "this job is closed").into());
+    };
+    let stepped = advance(running, self, document, answer, blobs)?;
+    let outcome = Object::new();
 
-      retain_svg(&mut options.images);
+    match stepped {
+      Stepped::Needs(needs) => {
+        Reflect::set(
+          &outcome,
+          &"needs".into(),
+          &to_value(&needs).map_err(map_error)?,
+        )?;
+      }
+      Stepped::Output(painted, warnings) => {
+        Reflect::set(&outcome, &"output".into(), &painted.into())?;
+        Reflect::set(
+          &outcome,
+          &"warnings".into(),
+          &to_value(&warnings).map_err(map_error)?,
+        )?;
+        drop(slot);
+        job.close();
+      }
+    }
 
-      let needs = self.with_tree_options(node, options, listed.as_ref(), paint_tree_needs)?;
+    Ok(outcome.into())
+  }
 
-      to_value(&NeedsOutput::new(needs, listed.as_ref())).map_err(map_error)
-    })
+  /// Ends `job`, releasing the font files it leased.
+  #[wasm_bindgen(js_name = closeJob)]
+  pub fn close_job(&self, job: &RenderJob) {
+    job.close();
+  }
+}
+
+impl Context for Painter {
+  type Source = JsValue;
+  type Error = JsValue;
+
+  fn fonts(&self) -> &FontStore {
+    &self.fonts
+  }
+
+  fn cache(&self) -> &Cache {
+    &self.cache
+  }
+
+  fn parse(&self, source: JsValue) -> Result<ParsedSource, JsValue> {
+    Ok(read_source(source, &self.sources)?)
+  }
+
+  fn error(code: ErrorCode, message: String) -> JsValue {
+    coded_js_error(code, message).into()
+  }
+}
+
+/// A node tree a job paints.
+struct PaintDocument {
+  source: Option<JsValue>,
+  parsed: Option<(Node, Arc<StyleSheet>)>,
+  options: RenderOptions,
+}
+
+impl PaintDocument {
+  /// Calls `run` with the paint options of the tree under `inputs`, the images `images` keeps.
+  fn run<T>(
+    &mut self,
+    painter: &Painter,
+    inputs: Inputs<'_>,
+    images: impl Fn(&ImageSource) -> bool,
+    run: impl FnOnce(PaintTreeOptions<'_>) -> T,
+  ) -> Result<T, JsValue> {
+    if let Some(source) = self.source.take() {
+      let (node, document_css) = read_source(source, &painter.sources)?;
+      let css = append_css(self.options.css.take(), document_css);
+
+      self.parsed = Some((node, stylesheet(&painter.cache, css).map_err(map_error)?));
+    }
+
+    let Some((node, sheet)) = &self.parsed else {
+      return Err(coded_js_error(ErrorCode::Internal, "this job already used its source").into());
+    };
+    let options = &self.options;
+    let lang = options
+      .lang
+      .as_deref()
+      .map(Lang::parse)
+      .transpose()
+      .map_err(map_error)?;
+
+    Ok(run(
+      PaintTreeOptions::builder()
+        .viewport(
+          Viewport::new((options.width, options.height))
+            .with_device_pixel_ratio(
+              options
+                .device_pixel_ratio
+                .unwrap_or(DEFAULT_DEVICE_PIXEL_RATIO),
+            )
+            .with_color_scheme(options.color_scheme.unwrap_or_default()),
+        )
+        .fonts(&inputs.fonts)
+        .node(node.clone())
+        .images(decode_images(
+          &painter.cache,
+          inputs.images.iter().filter(|image| images(image)),
+        ))
+        .grapheme_images(inputs.grapheme_images)
+        .cache(painter.cache.clone())
+        .stylesheet(Arc::clone(sheet))
+        .font_families(inputs.font_families.map(FontFamily::from_names))
+        .lang(lang)
+        .build(),
+    ))
+  }
+}
+
+impl Document<Painter> for PaintDocument {
+  type Output = RenderedPaint;
+
+  fn read(&mut self, painter: &Painter, inputs: Inputs<'_>) -> Result<RenderNeeds, JsValue> {
+    self.run(painter, inputs, ImageSource::is_svg, paint_tree_needs)
+  }
+
+  fn render(&mut self, painter: &Painter, inputs: Inputs<'_>) -> Result<RenderedPaint, JsValue> {
+    let mut tree = self
+      .run(painter, inputs, |_| true, paint_tree)?
+      .map_err(map_error)?;
+    let raw = take(&mut tree.document)
+      .serialize(&Serializer::json_compatible())
+      .map_err(map_error)?;
+
+    Ok(RenderedPaint { tree, raw })
+  }
+}
+
+/// A paint in progress, which `step` advances and `closeJob` ends.
+#[wasm_bindgen]
+pub struct RenderJob {
+  flight: RefCell<Option<(Job, PaintDocument)>>,
+  fonts: Arc<FontStore>,
+}
+
+impl RenderJob {
+  /// Ends the job, releasing its leases.
+  fn close(&self) {
+    if let Some((job, _)) = self.flight.borrow_mut().take() {
+      job.close(&self.fonts);
+    }
+  }
+}
+
+impl Drop for RenderJob {
+  fn drop(&mut self) {
+    self.close();
   }
 }
 

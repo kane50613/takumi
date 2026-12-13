@@ -7,8 +7,9 @@ use napi::{Env, bindgen_prelude::*, sys};
 use napi_derive::napi;
 use takumi_bindings_common::{
   FontStore,
-  document::{Context, ImageDocument, Rendered, Stepped, advance},
+  document::{Context, Stepped, advance},
   error_code::ErrorCode,
+  image_document::{ImageDocument, Rendered},
   job::{Answer, Job, JobPlan},
   source_cache::ParsedSource,
 };
@@ -87,13 +88,7 @@ impl ToNapiValue for JsStepped {
           }
         }
 
-        let warnings: Vec<TakumiWarning> = warnings
-          .into_iter()
-          .map(|warning| TakumiWarning {
-            code: warning.code,
-            message: warning.message,
-          })
-          .collect();
+        let warnings: Vec<TakumiWarning> = warnings.into_iter().map(Into::into).collect();
 
         object.set_named_property("warnings", warnings)?;
       }

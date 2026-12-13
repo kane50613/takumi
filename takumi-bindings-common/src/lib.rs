@@ -27,7 +27,6 @@
 )]
 #[cfg(feature = "wasm")]
 use crate::error_code::js_error;
-#[cfg(feature = "raster")]
 pub mod document;
 pub mod error_code;
 #[cfg(all(
@@ -36,6 +35,8 @@ pub mod error_code;
   not(target_feature = "atomics")
 ))]
 pub mod heap;
+#[cfg(feature = "raster")]
+pub mod image_document;
 pub mod input;
 pub mod job;
 pub mod number;
@@ -58,24 +59,20 @@ use input::{Font, ListedFont, ListedFonts, RegisteredFont, load_font};
 use registrations::{FontRegistrations, RenderLeases, Retention};
 #[cfg(feature = "wasm")]
 use renderer::CacheStats;
-use serde::{Deserialize, Serialize};
 #[cfg(feature = "wasm")]
-use serde_wasm_bindgen::{from_value, to_value};
+use serde_wasm_bindgen::to_value;
 use source_cache::ParsedSource;
 #[cfg(feature = "wasm")]
 use wasm_bindgen::{JsCast, JsValue};
 
 use takumi_core::{
   Error as CoreError, Fonts,
-  layout::{
-    needs::{Fallback, RenderNeeds},
-    node::Node,
-  },
+  layout::node::Node,
   resources::{
     cache::Cache,
     font::{FontError, FontOverride, FontResource, FontSource, RegisteredFamily},
   },
-  style::{CssSource, CssSourceError, IgnoredDeclaration, Lang, StyleSheet},
+  style::{CssSource, CssSourceError, Lang, StyleSheet},
   viewport::DEFAULT_DEVICE_PIXEL_RATIO,
 };
 
@@ -97,8 +94,7 @@ pub fn default_fonts() -> Result<Fonts, FontError> {
 
 /// The fonts one render sees, as a document's one `FontFaceSet` holds its faces and marks the
 /// ones that failed.
-#[derive(Deserialize, Default, Clone)]
-#[serde(default)]
+#[derive(Default, Clone)]
 pub struct FontScope {
   /// The keys of the render's `fonts` list, in order.
   pub listed: Vec<String>,
@@ -210,27 +206,10 @@ impl FontStore {
 
   /// [`Self::cached`] as the binding's JavaScript type `T`.
   #[cfg(feature = "wasm")]
-  pub fn cached_value<T: JsCast>(
-    &self,
-    key: &str,
-    pin: bool,
-    lease: Option<u32>,
-  ) -> Result<Option<T>, js_sys::Error> {
+  pub fn cached_value<T: JsCast>(&self, key: &str, pin: bool) -> Result<Option<T>, js_sys::Error> {
     self
-      .cached(key, pin, lease)
+      .cached(key, pin, None)
       .map(|registered| Ok(to_value(&registered).map_err(js_error)?.unchecked_into()))
-      .transpose()
-  }
-
-  /// A render's `fonts` list, as JavaScript describes it, read against the fonts this store holds.
-  #[cfg(feature = "wasm")]
-  pub fn listed(&self, listed: Option<JsValue>) -> Result<Option<ListedFonts>, js_sys::Error> {
-    listed
-      .map(|listed| {
-        from_value(listed)
-          .map(|listed| self.read_listed(listed))
-          .map_err(js_error)
-      })
       .transpose()
   }
 
@@ -570,34 +549,4 @@ pub fn stylesheet(
     .collect::<Result<Vec<_>, _>>()?;
 
   Ok(cache.parse_stylesheet(sheets))
-}
-
-/// What a node tree needs fetched, as a wasm binding hands it to JavaScript.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NeedsOutput {
-  images: Vec<String>,
-  fonts: Vec<usize>,
-  font_files: Vec<String>,
-  loaded_font_files: Vec<String>,
-  missing_characters: Vec<char>,
-  fallbacks: Vec<Fallback>,
-  unresolved_families: Vec<String>,
-  ignored_declarations: Vec<IgnoredDeclaration>,
-}
-
-impl NeedsOutput {
-  /// What `needs` reports, with the ids of the `listed` fonts the render loads.
-  pub fn new(needs: RenderNeeds, listed: Option<&ListedFonts>) -> Self {
-    Self {
-      fonts: listed.map_or_else(Vec::new, |listed| listed.to_load(&needs.faces)),
-      images: needs.images,
-      font_files: needs.font_files,
-      loaded_font_files: needs.loaded_font_files,
-      missing_characters: needs.missing_characters,
-      fallbacks: needs.fallbacks,
-      unresolved_families: needs.unresolved_families,
-      ignored_declarations: needs.ignored_declarations,
-    }
-  }
 }

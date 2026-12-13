@@ -6,7 +6,7 @@ import init, { Renderer as WasmRenderer } from "@takumi-rs/wasm";
 import { googleFonts, ImageResponse, type ImageResponseOptions } from "takumi-js";
 
 declare const wasm: WebAssembly.Module;
-declare const nodes: Parameters<CoreRenderer["prepare"]>[0];
+declare const nodes: Parameters<CoreRenderer["render"]>[0];
 declare const css: CssInput[] | undefined;
 declare const style: "normal" | "italic" | "oblique";
 declare const fetchImage: (src: string) => Promise<Response>;
@@ -15,6 +15,7 @@ declare const fetchImage: (src: string) => Promise<Response>;
 export const initWasmPromise: Promise<unknown> = init({ module_or_path: wasm });
 
 // https://github.com/nuxt-modules/og-image/blob/d56c0cfe1a433c9dab7e2212e6d9b4f2f8e53b82/src/runtime/server/og-image/takumi/renderer.ts
+// as Takumi 3 migrates it: each `prepare` and `render` pair becomes one `render`.
 const fontLoaders = [
   {
     key: "binary",
@@ -26,7 +27,7 @@ const fontLoaders = [
   },
 ];
 
-function prepareOptions(signal: AbortSignal) {
+function renderOptions(signal: AbortSignal) {
   return {
     width: 1200,
     height: 630,
@@ -47,21 +48,19 @@ function prepareOptions(signal: AbortSignal) {
 
 export async function renderCore(signal: AbortSignal): Promise<Uint8Array[]> {
   const renderer = new CoreRenderer();
-  const prepared = await renderer.prepare(nodes, prepareOptions(signal));
 
   return [
-    await renderer.render(prepared, { format: "webp", signal }),
-    await renderer.render(prepared, { format: "raw", signal }),
+    await renderer.render(nodes, { ...renderOptions(signal), format: "webp" }),
+    await renderer.render(nodes, { ...renderOptions(signal), format: "raw" }),
   ];
 }
 
 export async function renderWasm(signal: AbortSignal): Promise<Uint8Array[]> {
   const renderer = new WasmRenderer();
-  const prepared = await renderer.prepare(nodes, prepareOptions(signal));
 
   return [
-    await renderer.render(prepared, { format: "png", signal }),
-    await renderer.render(prepared, { format: "raw", signal }),
+    await renderer.render(nodes, { ...renderOptions(signal), format: "png" }),
+    await renderer.render(nodes, { ...renderOptions(signal), format: "raw" }),
   ];
 }
 
