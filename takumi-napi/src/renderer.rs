@@ -4,6 +4,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use takumi_bindings_common::{
   FontStore,
+  document::{ImageDocument, Output},
   input::{ListedFont, ListedFonts},
   registrations::Retention,
   renderer::{CacheStats, RendererOptions},
@@ -15,7 +16,7 @@ use takumi_bindings_common::error_code::ErrorCode;
 
 use crate::{
   JsBytes, NodeSource, RegisteredFamily, deserialize_with_tracing,
-  job::{Output, RenderJob, StepTask},
+  job::{RenderJob, StepTask},
   load_font_file_task::LoadFontFileTask,
   load_font_task::LoadFontTask,
   map_error,
@@ -551,23 +552,18 @@ impl Renderer {
     throwing(
       env,
       (|| {
-        let output = match output.as_str() {
-          "image" => Output::Image,
-          "svg" => Output::Svg,
-          "measure" => Output::Measure,
-          _ => {
-            return Err(tagged(
-              ErrorCode::InvalidInput,
-              format!("no job output is named {output:?}"),
-            ));
-          }
-        };
+        let output = Output::from_name(&output).ok_or_else(|| {
+          tagged(
+            ErrorCode::InvalidInput,
+            format!("no job output is named {output:?}"),
+          )
+        })?;
+        let document =
+          ImageDocument::single(NodeSource::from_js(source)?, read_options(options)?, output);
 
-        Ok(RenderJob::single(
+        Ok(RenderJob::begin(
           Arc::clone(&self.state),
-          NodeSource::from_js(source)?,
-          read_options(options)?,
-          output,
+          document,
           deserialize_with_tracing(plan)?,
         ))
       })(),
@@ -585,10 +581,9 @@ impl Renderer {
       (|| {
         let (sources, options) = read_animation(options)?;
 
-        Ok(RenderJob::animation(
+        Ok(RenderJob::begin(
           Arc::clone(&self.state),
-          sources,
-          options,
+          ImageDocument::animation(sources, options),
           deserialize_with_tracing(plan)?,
         ))
       })(),

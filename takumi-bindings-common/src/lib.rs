@@ -27,6 +27,8 @@
 )]
 #[cfg(feature = "wasm")]
 use crate::error_code::js_error;
+#[cfg(feature = "raster")]
+pub mod document;
 pub mod error_code;
 #[cfg(all(
   feature = "wasm",
