@@ -98,3 +98,35 @@ test("goes on when onWarning throws", async () => {
   ).toBeInstanceOf(Uint8Array);
   expect(seen).toEqual(["missing-glyph"]);
 });
+
+test("frees the renderers cache.configure replaced when disposed", async () => {
+  const freed: string[] = [];
+  const renderer = createRenderer();
+
+  await renderer.render(text, options);
+  renderer.cache.configure({ maxBytes: 1024 * 1024 });
+  await renderer.render(text, options);
+
+  const { Renderer: Native } = await import("@takumi-rs/core");
+  const free = (label: string) => () => freed.push(label);
+
+  // The native renderer has nothing to free, so give both a `free` to count the calls.
+  Object.defineProperty(Native.prototype, "free", { value: free("freed"), configurable: true });
+
+  renderer.dispose();
+  Reflect.deleteProperty(Native.prototype, "free");
+
+  expect(freed).toEqual(["freed", "freed"]);
+});
+
+test("passes jsx.onWarning the conversion's warnings without a top-level onWarning", async () => {
+  const codes: string[] = [];
+
+  await render(<div style={{ color: "red;background:blue" }}>x</div>, {
+    width: 20,
+    height: 20,
+    jsx: { onWarning: (warning) => codes.push(warning.code) },
+  });
+
+  expect(codes).toContain("invalid-css");
+});

@@ -12,6 +12,8 @@ export class RendererProvider<TModule = never> {
   private readonly fonts: FontLoader[];
   private renderer: Promise<BackendRenderer> | undefined;
   private current: BackendRenderer | undefined;
+  /** The renderers `configure` replaced, which renders may still use, freed on `dispose`. */
+  private readonly retired: BackendRenderer[] = [];
   private options: RendererOptions | undefined;
   private disposed = false;
   /** Counts the renderers asked for, so a creation that `configure` overtook does not become current. */
@@ -25,7 +27,12 @@ export class RendererProvider<TModule = never> {
   /** Sets the options of the renderer the next {@link get} creates, starting a new one if one exists. */
   configure(options: RendererOptions): void {
     this.options = options;
+
     // Renders still running keep the renderer they started with.
+    if (this.current) {
+      this.retired.push(this.current);
+    }
+
     this.renderer = undefined;
     this.current = undefined;
     this.generation++;
@@ -46,12 +53,19 @@ export class RendererProvider<TModule = never> {
       throw new Error("This renderer has been disposed");
     }
 
-    // A renderer that failed to start, such as on a font that failed to load, starts again next time.
-    this.renderer ??= this.create(module).catch((error: unknown) => {
-      this.renderer = undefined;
+    if (!this.renderer) {
+      // A renderer that failed to start, such as on a font that failed to load, starts again next
+      // time, unless `configure` already started another.
+      const starting = this.create(module).catch((error: unknown) => {
+        if (this.renderer === starting) {
+          this.renderer = undefined;
+        }
 
-      throw error;
-    });
+        throw error;
+      });
+
+      this.renderer = starting;
+    }
 
     return this.renderer;
   }
@@ -59,7 +73,11 @@ export class RendererProvider<TModule = never> {
   /** Releases the renderer, after which a render rejects. */
   dispose(): void {
     this.disposed = true;
-    this.current?.free?.();
+
+    for (const renderer of [...this.retired.splice(0), this.current]) {
+      renderer?.free?.();
+    }
+
     this.renderer = undefined;
     this.current = undefined;
   }
@@ -83,6 +101,8 @@ export class RendererProvider<TModule = never> {
     // the cache reports on.
     if (generation === this.generation) {
       this.current = renderer;
+    } else {
+      this.retired.push(renderer);
     }
 
     return renderer;
