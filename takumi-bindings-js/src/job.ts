@@ -12,7 +12,7 @@ import {
 } from "./renderer";
 import { assertStrict, codedError, type StrictOption } from "./error";
 import type { CacheMode, Reported, TakumiWarning } from "./types";
-import { emit, messageOf } from "./warning";
+import { messageOf, reporter } from "./warning";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -212,13 +212,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     strict,
     onWarning,
   } = extras;
-  const report = (warnings: TakumiWarning[]) => {
-    if (onWarning) {
-      warnings.forEach(onWarning);
-    } else {
-      emit(warnings);
-    }
-  };
+  const report = reporter(onWarning);
 
   signal?.throwIfAborted();
 

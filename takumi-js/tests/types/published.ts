@@ -73,17 +73,38 @@ type Passes<Checks> = {
 
 type Measured = { width: number; height: number };
 
-type RenderFunctions<M> = {
-  render: ResolvesTo<ReturnOf<M, "render">, Uint8Array>;
+/**
+ * What `render` of `M` returns for image options without `report`, its fourth overload, since
+ * inferring from an overloaded function sees only its last signature.
+ */
+type ImageRender<M> =
+  MemberOf<M, "render"> extends {
+    (...args: infer _A1): infer _R1;
+    (...args: infer _A2): infer _R2;
+    (...args: infer _A3): infer _R3;
+    (...args: infer _A4): infer ImageResult;
+    (...args: infer _A5): infer _R5;
+    (...args: infer _A6): infer _R6;
+  }
+    ? ImageResult
+    : never;
+
+/** What a renderer class and an entry both have. */
+type SharedFunctions<M> = {
   measure: ResolvesTo<ReturnOf<M, "measure">, Measured>;
   renderAnimation: ResolvesTo<ReturnOf<M, "renderAnimation">, Uint8Array>;
 };
 
+type RenderFunctions<M> = SharedFunctions<M> & {
+  render: ResolvesTo<ReturnOf<M, "render">, Uint8Array>;
+};
+
 /** An entry's functions: the render functions, and a renderer of your own that has them too. */
-type EntryFunctions<M> = RenderFunctions<M> & {
+type EntryFunctions<M> = SharedFunctions<M> & {
+  render: ResolvesTo<ImageRender<M>, Uint8Array>;
   /** SVG output is a `format` of `render`, not a function of its own. */
   noRenderSvg: "renderSvg" extends keyof M ? false : true;
-  createRenderer: ResolvesTo<ReturnOf<ReturnOf<M, "createRenderer">, "render">, Uint8Array>;
+  createRenderer: ResolvesTo<ImageRender<ReturnOf<M, "createRenderer">>, Uint8Array>;
 };
 
 type ImageResponseClass<R> = {

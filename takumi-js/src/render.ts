@@ -11,6 +11,7 @@ import {
   type ReactElementLike,
   type Reported,
   resolveDocument,
+  type TakumiWarning,
   sheetsOf,
 } from "@takumi-rs/bindings-js";
 import type { BackendRenderer, RenderedImage } from "./backend/types";
@@ -91,6 +92,7 @@ type PipelineOptions = SharedRenderExtras &
     width?: number;
     height?: number;
     css?: CssInput | readonly CssInput[];
+    onWarning?: (warning: TakumiWarning) => void;
   };
 
 export type RenderInput = ReactNode | ReactElementLike | Element | JsxChild[] | EscapedHtml;
@@ -127,6 +129,11 @@ export type Takumi<TChoice extends RendererChoice> = {
       options: ImageRenderOptions<TChoice> & { report: true },
     ): Promise<Reported<RenderedImage>>;
     (element: RenderInput, options?: ImageRenderOptions<TChoice>): Promise<RenderedImage>;
+    (
+      element: RenderInput,
+      options: RenderOptions<TChoice> & { report: true },
+    ): Promise<Reported<RenderedImage> | Reported<string>>;
+    (element: RenderInput, options?: RenderOptions<TChoice>): Promise<RenderedImage | string>;
   };
   measure: {
     (
@@ -173,6 +180,14 @@ export function createTakumi<TChoice extends RendererChoice>(
     element: RenderInput,
     options?: ImageRenderOptions<TChoice>,
   ): Promise<RenderedImage>;
+  function render(
+    element: RenderInput,
+    options: RenderOptions<TChoice> & { report: true },
+  ): Promise<Reported<RenderedImage> | Reported<string>>;
+  function render(
+    element: RenderInput,
+    options?: RenderOptions<TChoice>,
+  ): Promise<RenderedImage | string>;
   async function render(
     element: RenderInput,
     options?: RenderOptions<TChoice>,
@@ -236,7 +251,7 @@ async function sceneOf(
   element: RenderInput,
   options?: PipelineOptions,
 ): Promise<{ node: unknown; inner: napi.RenderOptions }> {
-  const node = await resolveDocument(element, options?.jsx);
+  const node = await resolveDocument(element, { ...options?.jsx, onWarning: options?.onWarning });
   const layout = bindingOptions(options, mergeCss(options, []));
 
   return {
@@ -257,7 +272,7 @@ async function animationOf(
 ): Promise<napi.RenderAnimationOptions> {
   const scenes = await Promise.all(
     options.scenes.map(async (scene) => ({
-      node: await resolveDocument(scene.node, options.jsx),
+      node: await resolveDocument(scene.node, { ...options.jsx, onWarning: options.onWarning }),
       durationMs: scene.durationMs,
     })),
   );

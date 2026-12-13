@@ -50,7 +50,7 @@ export function cssEntryToText(entry: CssEntry): string {
  * `renderToStaticMarkup` writes style text as it is, without escaping it.
  */
 export function styleTexts(markup: string): string[] {
-  return [...markup.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(([, text = ""]) =>
+  return [...markup.matchAll(/<style(?=[\s>])[^>]*>([\s\S]*?)<\/style>/gi)].map(([, text = ""]) =>
     cssEntryToText(text),
   );
 }

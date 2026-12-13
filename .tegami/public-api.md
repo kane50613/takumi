@@ -7,7 +7,7 @@ packages:
 
 `takumi-js` and `takumi-js/wasm` now export a fixed list of names instead of re-exporting the bindings. Both export `render`, `measure`, `renderAnimation`, `createRenderer`, `cache`, `ImageResponse`, `html`, `TakumiError`, `isTakumiError`, `fontFromUrl`, `googleFonts`, `defaultFallbacks`, `fromV2Node`, and `Bitmap`, with the option and result types they take. A name off that list is internal to `@takumi-rs/core` and `@takumi-rs/wasm`, which make no compatibility promise.
 
-`createRenderer(options)` returns a renderer with its own fonts, cache, and memory, apart from the one `render` shares. It takes `fonts`, registered for good, and `cache`, and on `takumi-js/wasm` the WebAssembly binary as `module`. Its `render`, `measure`, and `renderAnimation` take the same options as the shared ones, and `dispose()`, or a `using` declaration, releases it.
+`createRenderer(options)` returns a renderer with its own fonts, cache, and memory, apart from the one `render` shares. The download store stays one for the whole process, so a renderer's `cache.clear("downloads")` or `cache.configure({ downloads })` reaches every renderer. It takes `fonts`, registered for good, and `cache`, and on `takumi-js/wasm` the WebAssembly binary as `module`. Its `render`, `measure`, and `renderAnimation` take the same options as the shared ones, and `dispose()`, or a `using` declaration, releases it.
 
 - `renderSvg` is removed. Pass `format: "svg"` to `render`.
 - `logger` is removed from `takumi-js`. A render takes `onWarning`, which receives each warning in place of the console.

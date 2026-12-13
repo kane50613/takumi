@@ -26,3 +26,11 @@ describe("styleTexts", () => {
     expect(styleTexts(markup)).toEqual(['a > b { content: "&amp;" }']);
   });
 });
+
+describe("styleTexts tag names", () => {
+  it("leaves out an element whose name only starts with style", () => {
+    expect(
+      styleTexts("<style-panel><style>@theme { --color-brand: red; }</style></style-panel>"),
+    ).toEqual([":root { --color-brand: red; }"]);
+  });
+});

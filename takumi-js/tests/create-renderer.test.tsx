@@ -38,3 +38,63 @@ test("rejects a render once disposed", async () => {
 
   await expect(renderer.render(text, options)).rejects.toThrow("disposed");
 });
+
+test("rejects a render disposed while the renderer starts, and keeps nothing", async () => {
+  const renderer = createRenderer({ fonts: [{ name: "Mono", data: mono }] });
+  const rendering = renderer.render(text, options);
+
+  renderer.dispose();
+
+  await expect(rendering).rejects.toThrow("disposed");
+});
+
+test("starts again after a font it was created with fails to load", async () => {
+  let fail = true;
+  const renderer = createRenderer({
+    fonts: [
+      {
+        name: "Mono",
+        data: () => {
+          if (fail) {
+            fail = false;
+
+            throw new Error("offline");
+          }
+
+          return mono;
+        },
+      },
+    ],
+  });
+
+  await expect(renderer.render(text, options)).rejects.toThrow("offline");
+  expect(await renderer.render(text, options)).toBeInstanceOf(Uint8Array);
+  renderer.dispose();
+});
+
+test("sends the warnings of JSX conversion to onWarning", async () => {
+  const codes: string[] = [];
+
+  await render(<div style={{ color: "red;background:blue" }}>x</div>, {
+    ...options,
+    onWarning: (warning) => codes.push(warning.code),
+  });
+
+  expect(codes).toContain("invalid-css");
+});
+
+test("goes on when onWarning throws", async () => {
+  const seen: string[] = [];
+
+  expect(
+    await render(<div>中</div>, {
+      ...options,
+      onWarning: (warning) => {
+        seen.push(warning.code);
+
+        throw new Error("handler failed");
+      },
+    }),
+  ).toBeInstanceOf(Uint8Array);
+  expect(seen).toEqual(["missing-glyph"]);
+});

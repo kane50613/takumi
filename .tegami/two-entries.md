@@ -9,7 +9,7 @@ packages:
 
 - `takumi-js` renders with the native binding.
 - `takumi-js/wasm` renders with WebAssembly.
-- `takumi-js/node`, `takumi-js/response`, and `takumi-js/helpers` stay for v3 as aliases of `takumi-js`, so libraries that import them keep working. They leave in v4.
+- `takumi-js/node`, `takumi-js/response`, and `takumi-js/helpers` stay for v3 as aliases of `takumi-js`, so an import of a name `takumi-js` still exports keeps working. A name `takumi-js` no longer exports, such as `logger`, needs the migration in its own entry. The aliases leave in v4.
 
 #### Migration
 

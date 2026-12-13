@@ -283,13 +283,15 @@ A render's own `fonts` list reaches only that render, as a page sees only its ow
 
 ### Releasing fonts
 
-A renderer keeps every font it loads. A [renderer you create](/docs/images#render-on-your-own-renderer) keeps the fonts in its `fonts` option for good, and `dispose()` releases all of them with the rest of its memory:
+A renderer keeps every font it loads. A [renderer you create](/docs/images#render-on-your-own-renderer) keeps the fonts in its `fonts` option for good, and `dispose()` releases all of them with the rest of its memory. A disposed renderer rejects every later render, so create another one to render again:
 
 ```ts
 renderer.dispose();
+
+const next = createRenderer({ fonts });
 ```
 
-A later render that lists a released font loads it again. The renderer also evicts the fonts that renders' lists load when it needs room, one file at a time. To let each one go as soon as no render uses it, set [`cache.fonts` to `"none"`](/docs/caching#release-fonts).
+A later render on the shared renderer that lists a font the cache evicted loads it again. The renderer also evicts the fonts that renders' lists load when it needs room, one file at a time. To let each one go as soon as no render uses it, set [`cache.fonts` to `"none"`](/docs/caching#release-fonts).
 
 ### Fonts used once
 

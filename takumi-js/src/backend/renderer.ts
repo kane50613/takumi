@@ -14,6 +14,8 @@ export class RendererProvider<TModule = never> {
   private current: BackendRenderer | undefined;
   private options: RendererOptions | undefined;
   private disposed = false;
+  /** Counts the renderers asked for, so a creation that `configure` overtook does not become current. */
+  private generation = 0;
 
   constructor(load: (module?: TModule) => Promise<Backend>, fonts: FontLoader[] = []) {
     this.load = load;
@@ -26,6 +28,7 @@ export class RendererProvider<TModule = never> {
     // Renders still running keep the renderer they started with.
     this.renderer = undefined;
     this.current = undefined;
+    this.generation++;
   }
 
   /** Drops what the renderer's cache holds of `kind`, or everything but font files. */
@@ -62,11 +65,25 @@ export class RendererProvider<TModule = never> {
   }
 
   private async create(module?: TModule): Promise<BackendRenderer> {
+    const generation = this.generation;
     const backend = await this.backend.get(() => this.load(module));
     const renderer = new backend.Renderer(this.options);
+    const registered = await Promise.allSettled(
+      this.fonts.map((font) => renderer.registerFont(font)),
+    );
+    const failed = registered.find((result) => result.status === "rejected");
 
-    await Promise.all(this.fonts.map((font) => renderer.registerFont(font)));
-    this.current = renderer;
+    if (failed || this.disposed) {
+      renderer.free?.();
+
+      throw failed ? failed.reason : new Error("This renderer has been disposed");
+    }
+
+    // A creation `configure` overtook serves the renders that asked for it, and is not the one
+    // the cache reports on.
+    if (generation === this.generation) {
+      this.current = renderer;
+    }
 
     return renderer;
   }

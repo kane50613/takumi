@@ -35,13 +35,15 @@ await init({ module_or_path: wasmUrl });
 ```
 
 ```ts title="takumi-js"
+import { init, Renderer } from "@takumi-rs/wasm";
 import wasmUrl from "@takumi-rs/wasm/wasm-url";
-import { createRenderer } from "takumi-js/wasm";
 
-const renderer = createRenderer({ module: wasmUrl });
+await init({ module_or_path: wasmUrl });
+
+const renderer = new Renderer();
 ```
 
-Its `render` takes JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees).
+`takumi-js/wasm` keeps the Vite entry as the binary it loads when you pass none, so this case calls `@takumi-rs/wasm`, the package `takumi-js/wasm` renders with, directly. It makes no compatibility promise across releases. Its `Renderer` takes an HTML string or an [element tree](/docs/reference/render#element-trees), and its `fromJsx` converts JSX to one.
 
 The cause is that your browser bundle resolved the entry made for Vite. That entry imports the binary with a `?url` suffix, which only Vite understands.
 
