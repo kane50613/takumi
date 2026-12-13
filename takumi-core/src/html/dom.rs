@@ -160,16 +160,20 @@ impl Dom {
 
   /// Appends a copy of each child of `id` in `from`, and their descendants, to `parent`.
   pub(crate) fn graft(&mut self, parent: NodeId, from: &Self, id: NodeId) {
-    for &child in &from.nodes[id].children {
-      if let NodeData::Text(text) = &from.nodes[child].data {
-        self.append_text(parent, text);
-        continue;
+    let mut pending = vec![(id, parent)];
+
+    while let Some((source, target)) = pending.pop() {
+      for &child in &from.nodes[source].children {
+        if let NodeData::Text(text) = &from.nodes[child].data {
+          self.append_text(target, text);
+          continue;
+        }
+
+        let copy = self.push(from.nodes[child].data.clone());
+
+        self.append_node(target, copy);
+        pending.push((child, copy));
       }
-
-      let copy = self.push(from.nodes[child].data.clone());
-
-      self.append_node(parent, copy);
-      self.graft(copy, from, child);
     }
   }
 
@@ -198,18 +202,22 @@ impl Dom {
   /// one `id`'s children start in, and cases its names as the tree builder does in foreign
   /// content. Expects every element as [`Dom::rename_element`] and [`Dom::add_attributes`] left it.
   pub(crate) fn resolve_namespaces(&mut self, id: NodeId, ns: Namespace) {
-    for child in self.nodes[id].children.clone() {
-      let NodeData::Element { name, attrs } = &mut self.nodes[child].data else {
-        continue;
-      };
-      let local = String::from(take(&mut name.local));
-      let attrs = take(attrs)
-        .into_iter()
-        .map(|attribute| (attribute.qualified_name(), attribute.value.into()))
-        .collect();
+    let mut pending = vec![(id, ns)];
 
-      self.nodes[child].data = NodeData::element(ns.of_element(&local), local, attrs);
-      self.resolve_namespaces(child, Namespace::of_children(self.element_name(child)));
+    while let Some((parent, ns)) = pending.pop() {
+      for child in self.nodes[parent].children.clone() {
+        let NodeData::Element { name, attrs } = &mut self.nodes[child].data else {
+          continue;
+        };
+        let local = String::from(take(&mut name.local));
+        let attrs = take(attrs)
+          .into_iter()
+          .map(|attribute| (attribute.qualified_name(), attribute.value.into()))
+          .collect();
+
+        self.nodes[child].data = NodeData::element(ns.of_element(&local), local, attrs);
+        pending.push((child, Namespace::of_children(self.element_name(child))));
+      }
     }
   }
 }

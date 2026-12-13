@@ -39,6 +39,7 @@ pub fn parse_element<'de, D: Deserializer<'de>>(
     tree: &mut tree,
     parent: Dom::DOCUMENT,
     depth: 0,
+    nesting: 0,
   }
   .deserialize(deserializer)?;
 
@@ -55,10 +56,29 @@ struct ElementTree {
 }
 
 /// The children of `parent`, `depth` elements below the root.
+/// The children of `parent`, `depth` elements below the root and inside `nesting` elements and
+/// lists, which bounds how deep reading recurses.
 struct ChildSeed<'t> {
   tree: &'t mut ElementTree,
   parent: NodeId,
   depth: usize,
+  nesting: usize,
+}
+
+impl ChildSeed<'_> {
+  /// Fails once elements and lists together nest deeper than twice the element limit, which an
+  /// element holding its children in a list reaches only with elements past the limit too.
+  fn enter<E: Error>(&self) -> Result<usize, E> {
+    let limit = self.tree.max_depth * 2;
+
+    if self.nesting >= limit {
+      return Err(E::custom(format_args!(
+        "elements and lists nest deeper than {limit} levels"
+      )));
+    }
+
+    Ok(self.nesting + 1)
+  }
 }
 
 impl<'de> DeserializeSeed<'de> for ChildSeed<'_> {
@@ -106,11 +126,14 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
   }
 
   fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+    let nesting = self.enter()?;
+
     while seq
       .next_element_seed(ChildSeed {
         tree: &mut *self.tree,
         parent: self.parent,
         depth: self.depth,
+        nesting,
       })?
       .is_some()
     {}
@@ -125,6 +148,8 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
         self.tree.max_depth
       )));
     }
+
+    let nesting = self.enter()?;
 
     // The tag and namespace are unknown until read, so the element opens untagged in HTML and
     // `Dom::resolve_namespaces` names it once the whole tree is read.
@@ -147,6 +172,14 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
         "tag" => {
           let tag: String = map.next_value()?;
 
+          if tag.is_empty() {
+            return Err(Error::missing_field("tag"));
+          }
+
+          if !is_tag_name(&tag) {
+            return Err(Error::custom(format_args!("`{tag}` is not a tag name")));
+          }
+
           self.tree.dom.rename_element(id, tag);
         }
         "attrs" => {
@@ -167,6 +200,7 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
             tree: &mut *self.tree,
             parent: id,
             depth: self.depth + 1,
+            nesting,
           })?;
         }
         _ => return Err(Error::unknown_field(&key, ELEMENT_FIELDS)),
@@ -235,6 +269,12 @@ impl<'de> Visitor<'de> for AttributesSeed<'_> {
     let mut attrs = Vec::with_capacity(map.size_hint().unwrap_or(0));
 
     while let Some(name) = map.next_key::<String>()? {
+      if !is_attribute_name(&name) {
+        return Err(Error::custom(format_args!(
+          "`{name}` is not an attribute name"
+        )));
+      }
+
       if let Some(value) = map.next_value_seed(AttributeValueSeed(&mut *self.0))? {
         attrs.push((name, value));
       }
@@ -326,6 +366,26 @@ impl<'de> Visitor<'de> for AttributeValueSeed<'_> {
 
     Ok(self.reference(image))
   }
+}
+
+/// Whether `name` is a name an HTML tag can have: an ASCII letter, then no character that ends a
+/// tag name in the tokenizer. <https://html.spec.whatwg.org/multipage/parsing.html#tag-open-state>
+fn is_tag_name(name: &str) -> bool {
+  name.starts_with(|first: char| first.is_ascii_alphabetic()) && !name.contains(ends_a_name)
+}
+
+/// Whether `name` is a name an HTML attribute can have: not empty, and no character that ends an
+/// attribute name in the tokenizer.
+/// <https://html.spec.whatwg.org/multipage/parsing.html#attribute-name-state>
+fn is_attribute_name(name: &str) -> bool {
+  !name.is_empty() && !name.contains(ends_a_name)
+}
+
+/// Whether the tokenizer ends a tag or attribute name at `character`, or never reads it in one.
+fn ends_a_name(character: char) -> bool {
+  character.is_ascii_whitespace()
+    || character.is_control()
+    || matches!(character, '/' | '>' | '<' | '=' | '"' | '\'')
 }
 
 #[cfg(test)]

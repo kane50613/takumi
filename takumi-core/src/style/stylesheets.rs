@@ -318,6 +318,7 @@ impl Lang {
 
   /// The language a `lang` attribute of `text` gives, and whether its element keeps `text` as an
   /// attribute, which it does unless the language spells `text` as written.
+  #[cfg(feature = "html")]
   pub(crate) fn from_attribute(text: &str) -> (Option<Self>, bool) {
     let lang = Self::parse(text).ok();
 

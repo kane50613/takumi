@@ -1,24 +1,6 @@
-import type { ComponentProps, JSX, ReactElement, ReactNode } from "react";
+import type { ReactNode } from "react";
 export type { ReactElementLike } from "../types";
 import type { ReactElementLike } from "../types";
-
-const unrenderedElements = new Set(["head", "meta", "link", "style", "script"]);
-
-export function isUnrenderedElement(type: string): boolean {
-  return unrenderedElements.has(type);
-}
-
-/** Whether `text` holds nothing but HTML's ASCII white space. */
-export function isAsciiWhitespace(text: string): boolean {
-  return /^[\t\n\f\r ]*$/.test(text);
-}
-
-export function isHtmlElement<T extends keyof JSX.IntrinsicElements>(
-  element: ReactElementLike,
-  type: T,
-): element is ReactElement<ComponentProps<T>, T> {
-  return element.type === type && "props" in element;
-}
 
 export function camelToKebab(camel: string): string {
   return camel.replace(/([A-Z])/g, "-$1").toLowerCase();

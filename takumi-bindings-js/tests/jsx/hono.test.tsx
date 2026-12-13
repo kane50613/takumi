@@ -52,14 +52,17 @@ describe("hono trees", () => {
   });
 
   test("parse an html template with its escaped values", async () => {
-    expect(
-      await fromJsx(
-        html`<div>
-          <p>${"x<y"}</p>
-          <p>${later("awaited")}</p>
-        </div>`,
-      ),
-    ).toEqual([{ html: "<div>\n        <p>x&lt;y</p>\n        <p>awaited</p>\n      </div>" }]);
+    const [child] = await fromJsx(
+      html`<div>
+        <p>${"x<y"}</p>
+        <p>${later("awaited")}</p>
+      </div>`,
+    );
+
+    // The formatter may reflow the template, so only the white space between tags may differ.
+    const markup = typeof child === "object" && "html" in child ? child.html : undefined;
+
+    expect(markup?.replace(/>\s+</g, "><")).toBe("<div><p>x&lt;y</p><p>awaited</p></div>");
   });
 
   test("parse an html template a React element holds", async () => {

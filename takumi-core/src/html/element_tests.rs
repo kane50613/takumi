@@ -178,3 +178,69 @@ fn keeps_prefixed_attributes() {
 
   assert_eq!(tree.node.to_html(), markup.node.to_html());
 }
+
+/// Lists nested in lists count toward the limit, so no input reads deeper than it.
+#[test]
+fn refuses_lists_nested_past_the_limit() {
+  let mut tree = json!("leaf");
+
+  for _ in 0..8 {
+    tree = json!([tree]);
+  }
+
+  let options = FromHtmlOptions::builder().max_depth(3).build();
+  let error = parse_element(tree, options).unwrap_err().to_string();
+
+  assert!(error.contains("nest deeper than 6"), "{error}");
+}
+
+/// An element holding its children in a list reaches the element limit before the nesting one.
+#[test]
+fn reads_elements_in_lists_up_to_the_element_limit() {
+  let mut tree = json!("leaf");
+
+  for _ in 0..3 {
+    tree = json!({ "tag": "div", "children": [tree] });
+  }
+
+  let options = FromHtmlOptions::builder().max_depth(3).build();
+
+  assert!(parse_element(tree, options).is_ok());
+}
+
+/// A tag or attribute name holds no character that would end it in markup.
+#[test]
+fn refuses_names_markup_cannot_hold() {
+  let errors = [
+    json!({ "tag": "rect onload=x" }),
+    json!({ "tag": "1div" }),
+    json!({ "tag": "svg>" }),
+    json!({ "tag": "p", "attrs": { "a b": "x" } }),
+    json!({ "tag": "p", "attrs": { "x=\"y": "x" } }),
+    json!({ "tag": "p", "attrs": { "": "x" } }),
+  ]
+  .map(|tree| {
+    parse_element(tree, FromHtmlOptions::default())
+      .unwrap_err()
+      .to_string()
+  });
+
+  for error in &errors[..3] {
+    assert!(error.contains("is not a tag name"), "{error}");
+  }
+
+  for error in &errors[3..] {
+    assert!(error.contains("is not an attribute name"), "{error}");
+  }
+}
+
+/// Markup nested far past the limit fails the limit instead of the stack.
+#[test]
+fn an_html_child_nested_past_the_limit_fails_the_limit() {
+  let markup = "<div>".repeat(100_000);
+  let error = parse_element(json!({ "html": markup }), FromHtmlOptions::default())
+    .unwrap_err()
+    .to_string();
+
+  assert!(error.contains("512"), "{error}");
+}

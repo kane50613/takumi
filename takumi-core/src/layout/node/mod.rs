@@ -7,7 +7,9 @@ mod table_cell;
 
 pub(crate) use directionality::DirectionStyle;
 
-use std::{cell::RefCell, mem::take, sync::Arc};
+#[cfg(feature = "html")]
+use std::cell::RefCell;
+use std::{mem::take, sync::Arc};
 
 use serde::Deserialize;
 use thin_vec::ThinVec;
@@ -47,9 +49,11 @@ pub(crate) type Name = Arc<str>;
 pub(crate) type Attributes = Box<[(Name, Box<str>)]>;
 
 /// The names a document's elements carry so far, each stored once.
+#[cfg(feature = "html")]
 #[derive(Default)]
 pub(crate) struct Names(RefCell<Xxh3HashSet<Name>>);
 
+#[cfg(feature = "html")]
 impl Names {
   /// `name`, shared with each element before it that carried the same name.
   pub(crate) fn get(&self, name: &str) -> Name {
@@ -999,11 +1003,10 @@ mod tests {
 
   #[test]
   fn sorted_attributes_keep_the_last_value_of_a_name() {
-    let names = Names::default();
     let attributes = sorted_attributes(vec![
-      (names.get("b"), "1".into()),
-      (names.get("a"), "2".into()),
-      (names.get("b"), "3".into()),
+      (Name::from("b"), "1".into()),
+      (Name::from("a"), "2".into()),
+      (Name::from("b"), "3".into()),
     ]);
 
     assert_eq!(
