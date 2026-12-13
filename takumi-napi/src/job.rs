@@ -16,7 +16,7 @@ use takumi_bindings_common::{
 use takumi_core::Cache;
 
 use crate::{
-  JsBytes, NodeSource,
+  JsBytes, NodeSource, coded_error,
   pool::install,
   renderer::{MeasuredNode, RendererState},
   tagged, throwing,
@@ -60,7 +60,7 @@ impl Drop for Flight {
 }
 
 /// What one step gave, as JS receives it.
-pub struct JsStepped(Stepped<Rendered>);
+pub struct JsStepped(Stepped<Rendered, Error>);
 
 impl TypeName for JsStepped {
   fn type_name() -> &'static str {
@@ -90,6 +90,12 @@ impl ToNapiValue for JsStepped {
 
         let warnings: Vec<TakumiWarning> = warnings.into_iter().map(Into::into).collect();
 
+        object.set_named_property("warnings", warnings)?;
+      }
+      Stepped::Failed(error, warnings) => {
+        let warnings: Vec<TakumiWarning> = warnings.into_iter().map(Into::into).collect();
+
+        object.set_named_property("error", coded_error(&env, &error)?)?;
         object.set_named_property("warnings", warnings)?;
       }
     }
@@ -184,7 +190,9 @@ impl Task for StepTask {
     let answer = self.answer.take().unwrap_or_default();
     let blobs = self.blobs.drain(..).map(JsBytes::into_vec).collect();
 
-    install(|| advance(job, &**state, document, answer, blobs)).map(JsStepped)
+    Ok(JsStepped(install(|| {
+      advance(job, &**state, document, answer, blobs)
+    })))
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

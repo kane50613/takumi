@@ -578,10 +578,15 @@ impl Job {
       }
     }
 
+    // Every font loads first, so an optional font that fails after a required one still warns.
+    let mut failure = None;
+
     for fetched in answer.fonts {
       let data = blob(fetched.blob);
 
-      self.load(store, fetched.of.index, data, fetched.error)?;
+      if let Err(error) = self.load(store, fetched.of.index, data, fetched.error) {
+        failure.get_or_insert(error);
+      }
     }
 
     if let Some(assets) = answer.fallbacks {
@@ -601,24 +606,26 @@ impl Job {
 
         let data = blob(fetched.blob);
 
-        self.load(store, self.fonts.len() - 1, data, fetched.error)?;
+        if let Err(error) = self.load(store, self.fonts.len() - 1, data, fetched.error) {
+          failure.get_or_insert(error);
+        }
       }
 
       self.add_fallback_families(added);
     }
 
-    Ok(())
+    failure.map_or(Ok(()), |error| Err(error.into()))
   }
 
   /// Registers the font `id` from `data`, or records why it failed. A font that is not optional
   /// fails the job.
-  fn load<E: From<JobError>>(
+  fn load(
     &mut self,
     store: &FontStore,
     id: usize,
     data: Option<Vec<u8>>,
     error: Option<String>,
-  ) -> Result<(), E> {
+  ) -> Result<(), JobError> {
     let Some(listed) = self.fonts.get_mut(id) else {
       return Ok(());
     };
@@ -645,7 +652,7 @@ impl Job {
       }
       Err(error) => {
         if !font.optional {
-          return Err(error.into());
+          return Err(error);
         }
 
         let reason = match error {

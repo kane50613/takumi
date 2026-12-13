@@ -243,21 +243,26 @@ pub(crate) fn map_error<E: Display + Coded>(error: E) -> napi::Error {
 /// tagged with.
 pub(crate) fn throwing<T>(env: &Env, result: Result<T>) -> Result<T> {
   result.map_err(|error| {
-    let Some((code, message)) = error.reason.split_once(CODE_SEPARATOR) else {
+    if !error.reason.contains(CODE_SEPARATOR) {
       return error;
-    };
+    }
 
-    let thrown = env
-      .create_error(napi::Error::from_reason(message))
-      .and_then(|mut object| {
-        object.set_named_property("code", code)?;
-
-        Ok(object)
-      });
-
-    match thrown {
+    match coded_error(env, &error) {
       Ok(object) => napi::Error::from(object.to_unknown()),
       Err(error) => error,
     }
   })
+}
+
+/// The JavaScript error `error` describes, with the `code` it was tagged with.
+pub(crate) fn coded_error<'env>(env: &'env Env, error: &napi::Error) -> Result<Object<'env>> {
+  let (code, message) = error
+    .reason
+    .split_once(CODE_SEPARATOR)
+    .unwrap_or((ErrorCode::Internal.as_str(), &error.reason));
+  let mut object = env.create_error(napi::Error::from_reason(message))?;
+
+  object.set_named_property("code", code)?;
+
+  Ok(object)
 }

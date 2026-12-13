@@ -166,7 +166,7 @@ impl Renderer {
   /// until it needs more or renders.
   #[wasm_bindgen(
     js_name = step,
-    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[] } } | { output: unknown; warnings: TakumiWarning[] }"
+    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[] } } | { output: unknown; warnings: TakumiWarning[] } | { error: unknown; warnings: TakumiWarning[] }"
   )]
   pub fn step(
     &self,
@@ -180,7 +180,7 @@ impl Renderer {
     let Some((running, document)) = slot.as_mut() else {
       return Err(coded_js_error(ErrorCode::Internal, "this job is closed").into());
     };
-    let stepped = advance(running, self, document, answer, blobs)?;
+    let stepped = advance(running, self, document, answer, blobs);
     let outcome = Object::new();
 
     match stepped {
@@ -199,6 +199,16 @@ impl Renderer {
         };
 
         Reflect::set(&outcome, &"output".into(), &output)?;
+        Reflect::set(
+          &outcome,
+          &"warnings".into(),
+          &to_value(&warnings).map_err(map_error)?,
+        )?;
+        drop(slot);
+        job.close();
+      }
+      Stepped::Failed(error, warnings) => {
+        Reflect::set(&outcome, &"error".into(), &error)?;
         Reflect::set(
           &outcome,
           &"warnings".into(),

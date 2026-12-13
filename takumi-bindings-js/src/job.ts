@@ -75,11 +75,15 @@ export type JobAnswer = {
 };
 
 /**
- * What one step of a job gives.
+ * What one step of a job gives: what it lacks, its output, or why it failed. A failure carries the
+ * warnings the job gave before it.
  *
  * @internal
  */
-export type JobOutcome = { needs: JobNeeds } | { output: unknown; warnings: TakumiWarning[] };
+export type JobOutcome =
+  | { needs: JobNeeds }
+  | { output: unknown; warnings: TakumiWarning[] }
+  | { error: unknown; warnings: TakumiWarning[] };
 
 /**
  * A backend's job operations.
@@ -213,6 +217,8 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     ...(cache ? { imageCache: cache } : {}),
   };
   const all = [...(loaders ?? [])];
+  /** The error of the first font that is not optional and failed to load, which the render rejects with. */
+  let rejected: { error: unknown } | undefined;
   let job: TJob;
 
   try {
@@ -221,7 +227,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     throw codedError(error);
   }
 
-  /** The bytes of the fonts `fonts` names, each as a blob or, for an optional font, its failure. */
+  /** The bytes of the fonts `fonts` names, each as a blob or its failure. */
   const loadFonts = async <K>(
     fonts: { font: Exclude<FontLoader, string>; of: K }[],
     blobs: Uint8Array[],
@@ -236,7 +242,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
       }
 
       if (!registry.isOptional(font)) {
-        throw result?.reason;
+        rejected ??= { error: result?.reason };
       }
 
       return { ...of, error: messageOf(result?.reason) };
@@ -343,6 +349,12 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
 
     for (;;) {
       const outcome = await engine.step(job, ...next, signal);
+
+      if ("error" in outcome) {
+        emit(outcome.warnings);
+
+        throw rejected ? rejected.error : outcome.error;
+      }
 
       if ("output" in outcome) {
         if (!isOutput(outcome.output)) {

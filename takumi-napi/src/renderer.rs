@@ -255,7 +255,7 @@ impl Renderer {
   /// until it needs more or renders.
   #[napi(
     ts_args_type = "job: RenderJob, answer: object, blobs: Uint8Array[], signal?: AbortSignal",
-    ts_return_type = "Promise<{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[] } } | { output: unknown; warnings: NativeWarning[] }>"
+    ts_return_type = "Promise<{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: { type: \"emoji\" | \"text\"; grapheme: string }[] } } | { output: unknown; warnings: NativeWarning[] } | { error: unknown; warnings: NativeWarning[] }>"
   )]
   pub fn step(
     &self,
