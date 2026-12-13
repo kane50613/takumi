@@ -1,7 +1,7 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import { Renderer as NativeRenderer } from "@takumi-rs/core";
 import ImageResponse from "../src/response";
-import { createRenderer, type Fallback, type FallbackAsset, render } from "../src";
+import { createRenderer, type Fallback, type FallbackAsset } from "../src";
 
 describe("ImageResponse", () => {
   test("should accept an element tree in render()", async () => {
