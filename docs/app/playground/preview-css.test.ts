@@ -74,3 +74,17 @@ describe("styleTexts offsets", () => {
     expect(styleTexts(markup)).toEqual(["p { color: red }"]);
   });
 });
+
+describe("styleTexts end tags", () => {
+  it("ends a script only at a complete end tag", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        "script",
+        null,
+        'const sample = "</scripture><style>body { color: red }</style>";',
+      ),
+    );
+
+    expect(styleTexts(markup)).toEqual([]);
+  });
+});

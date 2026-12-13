@@ -58,7 +58,8 @@ export function styleTexts(markup: string): string[] {
     const [tag, name = ""] = open;
     const start = open.index + tag.length;
     // Searched in `markup` itself, since lowercasing can change a string's length and its offsets.
-    const endTag = new RegExp(`</${name}`, "gi");
+    // An end tag's name ends at whitespace, `/`, or `>`, so `</scripture>` ends no script.
+    const endTag = new RegExp(`</${name}(?=[\\s/>])`, "gi");
 
     endTag.lastIndex = start;
 
