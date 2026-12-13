@@ -84,8 +84,12 @@ function warn(warning: TakumiWarning): void {
   }
 }
 
-/** The message of `cause`, which can be any thrown value. */
-function messageOf(cause: unknown): string {
+/**
+ * The message of `cause`, which can be any thrown value.
+ *
+ * @internal
+ */
+export function messageOf(cause: unknown): string {
   if (cause instanceof Error) {
     return cause.message;
   }

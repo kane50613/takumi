@@ -5,7 +5,8 @@ import { defaultStore } from "./fetch/store";
 import { fontFromUrl, type GenericFontFamily } from "./fonts";
 import type { CacheMode, RgbaImage, TakumiWarning } from "./types";
 import type { JsonSource } from "./node-source";
-import type { ListedFont, PrepareExtras } from "./prepared";
+import type { JobExtras, JobFont } from "./job";
+import type { ListedFont } from "./prepared";
 import { fontLoadFailed } from "./warning";
 import { unicodeRangeOf } from "./unicode-range";
 
@@ -136,11 +137,7 @@ export type AnimationOutputFormatOptions =
   | { format: "gif" };
 
 /** The wrapper-managed extras every render entry point accepts on top of the binding options. */
-type RenderExtras = Omit<PrepareExtras, "images"> & {
-  images?: ImagesInput;
-  /** Resolves to `{ output, warnings }` instead of the output alone. */
-  report?: boolean;
-};
+type RenderExtras = Omit<JobExtras, "fontFamilies" | "graphemeImages">;
 
 /**
  * The binding options the wrapper sets for a render, which its public options leave out.
@@ -418,6 +415,8 @@ function hashBytes(bytes: Uint8Array): string {
  */
 export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   private readonly loading = new Map<string, Promise<TFamily[]>>();
+  /** The bytes of the fonts renders are loading, by key. */
+  private readonly fetching = new Map<string, Promise<Uint8Array>>();
   /** A key for each buffer passed as a font, by its bytes, since the backend only takes string keys. */
   private readonly bufferKeys = new WeakMap<ByteBuf, string>();
   /** The keys of fonts loaded with `cache: "none"` that no render has asked to keep since. */
@@ -485,6 +484,52 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       .finally(() => this.loading.delete(key));
 
     this.loading.set(key, load);
+
+    return load;
+  }
+
+  /** `font` described for a job's plan. */
+  describe(font: Exclude<FontLoader, string>): JobFont {
+    const key = this.keyOf(font);
+
+    if (isBuffer(font)) {
+      return { key };
+    }
+
+    const { name, weight, style, generic, cache, optional } = font;
+    const unicodeRange = unicodeRangeOf(font);
+
+    return {
+      key,
+      ...(name === undefined ? {} : { name }),
+      ...(weight === undefined ? {} : { weight }),
+      ...(style === undefined ? {} : { style }),
+      ...(unicodeRange.length > 0 ? { unicodeRange } : {}),
+      ...(generic === undefined ? {} : { generic }),
+      ...(cache === "none" ? { transient: true } : {}),
+      ...(optional ? { optional } : {}),
+    };
+  }
+
+  /** Whether a render goes on without `font` when it fails. */
+  isOptional(font: Exclude<FontLoader, string>): boolean {
+    return !isBuffer(font) && font.optional === true;
+  }
+
+  /** The bytes of `font`, loaded once however many renders ask for it at the same time. */
+  bytes(font: Exclude<FontLoader, string>): Promise<Uint8Array> {
+    const key = this.keyOf(font);
+    const pending = this.fetching.get(key);
+
+    if (pending) {
+      return pending;
+    }
+
+    const load = Promise.resolve(extractFontBuffer(font))
+      .then(asView)
+      .finally(() => this.fetching.delete(key));
+
+    this.fetching.set(key, load);
 
     return load;
   }

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Renderer as RendererInternal } from "../index";
 import { Renderer } from "../src/export";
 
 const renderer = new Renderer();
@@ -15,10 +14,10 @@ const fontBytes = await readFile(
   join(import.meta.dir, "../../assets/fonts/geist/Geist[wght].woff2"),
 );
 
-/** A lazily loaded face of the `Prepared` family covering `range`. */
+/** A lazily loaded face of the `Subset` family covering `range`. */
 const subset = (key: string, range: [number, number]) => ({
-  name: "Prepared",
-  key: `prepare-${key}`,
+  name: "Subset",
+  key: `subset-${key}`,
   unicodeRange: [range],
   data: mock(() => fontBytes),
 });
@@ -27,10 +26,10 @@ afterEach(() => {
   mock.restore();
 });
 
-describe("prepare", () => {
-  test("fetches the images a stylesheet names and renders as a render given them", async () => {
+describe("a render", () => {
+  test("fetches the images a stylesheet names and draws them as images it was given", async () => {
     const fetch = mock(async (_url: string) => new Response(png));
-    const prepared = await renderer.prepare(html, { width: 4, height: 4, images: { fetch } });
+    const fetched = await renderer.render(html, { width: 4, height: 4, images: { fetch } });
 
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["https://example.com/a.png"]);
 
@@ -40,7 +39,7 @@ describe("prepare", () => {
       images: [{ src: "https://example.com/a.png", data: png }],
     });
 
-    expect(Buffer.compare(await renderer.render(prepared), direct)).toBe(0);
+    expect(Buffer.compare(fetched, direct)).toBe(0);
   });
 
   test("hands a relative URL to a caller's fetch only", async () => {
@@ -48,45 +47,26 @@ describe("prepare", () => {
     const fetch = mock(async (_url: string) => new Response(png));
     const global = spyOn(globalThis, "fetch");
 
-    await renderer.prepare(relative, { width: 2, height: 2, images: { fetch } });
-    await renderer.prepare(relative, { width: 2, height: 2 });
+    await renderer.render(relative, { width: 2, height: 2, images: { fetch } });
+    await renderer.render(relative, { width: 2, height: 2 });
 
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/local.png"]);
     expect(global).not.toHaveBeenCalled();
-  });
-
-  test("encodes with the options render takes", async () => {
-    const prepared = await renderer.prepare("<p>hi</p>", { width: 8, height: 8 });
-    const jpeg = await renderer.render(prepared, { format: "jpeg", quality: 50 });
-
-    expect([...jpeg.subarray(0, 2)]).toEqual([0xff, 0xd8]);
-  });
-
-  test("measures and draws an SVG of what it laid out", async () => {
-    const prepared = await renderer.prepare("<p>hi</p>", { width: 40, height: 20 });
-
-    expect(await renderer.measure(prepared)).toEqual(
-      await renderer.measure("<p>hi</p>", { width: 40, height: 20 }),
-    );
-    expect(await renderer.renderSvg(prepared)).toStartWith("<svg");
   });
 
   test("loads the font subsets the text uses, again only on a renderer without them", async () => {
     const latin = subset("latin", [0x20, 0x7f]);
     const greek = subset("greek", [0x370, 0x3ff]);
     const own = new Renderer();
-    const prepared = await own.prepare("<p>a</p>", {
-      width: 20,
-      height: 20,
-      fonts: [latin, greek],
-    });
+    const options = { width: 20, height: 20, fonts: [latin, greek] };
 
-    await own.render(prepared);
+    await own.render("<p>a</p>", options);
+    await own.render("<p>a</p>", options);
 
     expect(latin.data).toHaveBeenCalledTimes(1);
     expect(greek.data).not.toHaveBeenCalled();
 
-    await new Renderer().render(prepared);
+    await new Renderer().render("<p>a</p>", options);
 
     expect(latin.data).toHaveBeenCalledTimes(2);
   });
@@ -98,7 +78,7 @@ describe("prepare", () => {
     const cyrillic = subset("svg-cyrillic", [0x400, 0x4ff]);
     const greek = subset("svg-greek", [0x370, 0x3ff]);
 
-    await new Renderer().prepare(
+    await new Renderer().render(
       '<img src="https://example.com/chart.svg" width="20" height="20">',
       {
         width: 20,
@@ -117,7 +97,7 @@ describe("prepare", () => {
     const svg = `${prolog}<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><text y="15">Ж</text></svg>`;
     const cyrillic = subset("prolog-cyrillic", [0x400, 0x4ff]);
 
-    await new Renderer().prepare(
+    await new Renderer().render(
       '<img src="https://example.com/chart.svg" width="20" height="20">',
       {
         width: 20,
@@ -140,7 +120,7 @@ describe("prepare", () => {
     const first = face("First");
     const second = face("Second");
 
-    await new Renderer().prepare('<p style="font-family: First, Second">Hello</p>', {
+    await new Renderer().render('<p style="font-family: First, Second">Hello</p>', {
       width: 40,
       height: 20,
       fonts: [first, second],
@@ -197,12 +177,12 @@ describe("prepare", () => {
     const renderer = new Renderer();
     const html = '<p style="font-family: Weighted">Hello</p>';
 
-    await renderer.prepare(html, { width: 40, height: 20, fonts: [regular, bold] });
+    await renderer.render(html, { width: 40, height: 20, fonts: [regular, bold] });
 
     expect(regular.data).toHaveBeenCalledTimes(1);
     expect(bold.data).not.toHaveBeenCalled();
 
-    await renderer.prepare(`${html}<b style="font-family: Weighted">Hi</b>`, {
+    await renderer.render(`${html}<b style="font-family: Weighted">Hi</b>`, {
       width: 40,
       height: 20,
       fonts: [regular, bold],
@@ -217,15 +197,7 @@ describe("prepare", () => {
     controller.abort();
 
     await expect(
-      renderer.prepare("<p>hi</p>", { width: 8, height: 8, signal: controller.signal }),
+      renderer.render("<p>hi</p>", { width: 8, height: 8, signal: controller.signal }),
     ).rejects.toThrow();
-  });
-
-  test("leaves a render without font subsets to read nothing ahead", async () => {
-    const needs = spyOn(RendererInternal.prototype, "needs");
-
-    await renderer.render("<p>hi</p>", { width: 8, height: 8 });
-
-    expect(needs).not.toHaveBeenCalled();
   });
 });

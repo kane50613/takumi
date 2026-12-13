@@ -21,6 +21,7 @@
 )]
 #![deny(missing_docs)]
 
+mod job;
 mod load_font_file_task;
 mod load_font_task;
 mod measure_task;

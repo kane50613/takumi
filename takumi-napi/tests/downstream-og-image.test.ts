@@ -27,25 +27,25 @@ describe("nuxt-og-image", () => {
     const latin = loader([0x20, 0x7f], async () => fontBytes);
     const greek = loader([0x370, 0x3ff], async () => fontBytes);
 
-    await new Renderer().prepare(html, { ...layout, fonts: [latin, greek] });
+    await new Renderer().render(html, { ...layout, fonts: [latin, greek] });
 
     expect(latin.data).toHaveBeenCalledTimes(1);
     expect(greek.data).not.toHaveBeenCalled();
   });
 
-  test("rejects prepare when a font loader fails", async () => {
+  test("rejects a render when a font loader fails", async () => {
     const failing = loader([0x20, 0x7f], async () => {
       throw new Error("font loader failed");
     });
 
-    await expect(new Renderer().prepare(html, { ...layout, fonts: [failing] })).rejects.toThrow(
+    await expect(new Renderer().render(html, { ...layout, fonts: [failing] })).rejects.toThrow(
       "font loader failed",
     );
   });
 
   test("renders without an image that answers 404", async () => {
     const renderer = new Renderer();
-    const prepared = await renderer.prepare(`<img src="/missing.png" width="4" height="4">`, {
+    const image = await renderer.render(`<img src="/missing.png" width="4" height="4">`, {
       width: 4,
       height: 4,
       images: {
@@ -54,20 +54,22 @@ describe("nuxt-og-image", () => {
         allowUrl: (src) => src.startsWith("/"),
         timeout: 1000,
       },
+      format: "png",
     });
 
-    expect((await renderer.render(prepared, { format: "png" })).length).toBeGreaterThan(0);
+    expect(image.length).toBeGreaterThan(0);
   });
 
   test("renders raw frames of width * height * 4 bytes", async () => {
     const renderer = new Renderer();
-    const prepared = await renderer.prepare("<p>Hi</p>", {
+    const image = await renderer.render("<p>Hi</p>", {
       width: 40,
       height: 20,
       devicePixelRatio: 2,
       timeMs: 0,
+      format: "raw",
     });
 
-    expect((await renderer.render(prepared, { format: "raw" })).length).toBe(40 * 20 * 4);
+    expect(image.length).toBe(40 * 20 * 4);
   });
 });

@@ -13,21 +13,16 @@ import { Renderer as RendererInternal } from "../index";
 
 import {
   FontRegistry,
-  Prepared,
-  prepareSource,
-  needsArgs,
-  readSource,
+  isBytes,
+  isText,
+  runJob,
   splitExtras,
-  renderPrepared,
   throwingCoded,
   toNativeSource,
 } from "@takumi-rs/bindings-js";
 import type {
   Reported,
   BackendAnimationOptions,
-  BackendPrepareAnimationOptions,
-  BackendPreparedRenderOptions,
-  BackendPrepareOptions,
   BackendRenderOptions,
   BackendSvgOptions,
   FontLoader,
@@ -39,9 +34,8 @@ export type {
   AnimationOutputFormatOptions,
   FontLoader,
   ImageLoader,
-  ImagesInput,
   OutputFormatOptions,
-  PrepareImagesInput,
+  RenderImagesInput,
 } from "@takumi-rs/bindings-js";
 export type {
   DefaultFallbacksOptions,
@@ -49,28 +43,23 @@ export type {
   FallbackAsset,
   FallbacksLoader,
 } from "@takumi-rs/bindings-js";
-export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
+export { defaultFallbacks } from "@takumi-rs/bindings-js";
 export * from "@takumi-rs/bindings-js/tools";
 
 export type RenderOptions = BackendRenderOptions<RenderOptionsInternal>;
 export type RenderAnimationOptions = BackendAnimationOptions<RenderAnimationOptionsInternal>;
 export type SvgRenderOptions = BackendSvgOptions<SvgRenderOptionsInternal>;
-export type PrepareOptions = BackendPrepareOptions<RenderOptionsInternal>;
-export type PreparedRenderOptions = BackendPreparedRenderOptions<RenderOptionsInternal>;
-export type PrepareAnimationOptions =
-  BackendPrepareAnimationOptions<RenderAnimationOptionsInternal>;
 
-/** A source {@link Renderer.prepare} readied, with its fonts and images loaded. */
-export type PreparedSource = Prepared<
-  unknown,
-  Omit<RenderOptionsInternal, "images" | "fontFamilies">
->;
+/** Whether `output` is a measured node. */
+/** Whether `output` is a Node.js buffer. */
+function isBuffer(output: unknown): output is Buffer<ArrayBuffer> {
+  return isBytes(output) && Buffer.isBuffer(output);
+}
 
-/** An animation {@link Renderer.prepareAnimation} readied, with its fonts and images loaded. */
-export type PreparedAnimation = Prepared<
-  RenderAnimationOptionsInternal["scenes"],
-  Omit<RenderAnimationOptionsInternal, "images" | "fontFamilies" | "scenes">
->;
+/** Whether `output` is a measured node. */
+function isMeasured(output: unknown): output is MeasuredNode {
+  return typeof output === "object" && output !== null && "runs" in output;
+}
 
 export class Renderer {
   private inner: RendererInternal;
@@ -81,153 +70,87 @@ export class Renderer {
     this.fonts = new FontRegistry(this.inner);
   }
 
-  /** Reads what `source` needs under `options`, then loads its font subsets and fetches its images. */
-  prepare(source: Child | JsxChild[], options?: PrepareOptions): Promise<PreparedSource> {
-    const { extras, layout } = splitExtras(options ?? {});
-    const native = toNativeSource(source);
-
-    return prepareSource(this.fonts, native, layout, extras, (request) =>
-      this.inner.needs(native, ...needsArgs(layout, request), extras.signal),
-    );
-  }
-
-  render(
-    source: PreparedSource,
-    options: PreparedRenderOptions & { report: true },
-  ): Promise<Reported<Buffer<ArrayBuffer>>>;
   render(
     source: Child | JsxChild[],
     options: RenderOptions & { report: true },
   ): Promise<Reported<Buffer<ArrayBuffer>>>;
-  render(source: PreparedSource, options?: PreparedRenderOptions): Promise<Buffer<ArrayBuffer>>;
   render(source: Child | JsxChild[], options?: RenderOptions): Promise<Buffer<ArrayBuffer>>;
   async render(
-    source: PreparedSource | Child | JsxChild[],
+    source: Child | JsxChild[],
     options: RenderOptions = {},
   ): Promise<Buffer<ArrayBuffer> | Reported<Buffer<ArrayBuffer>>> {
-    const reported = await renderPrepared(
-      this.fonts,
-      source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
-      (native, opts, signal) => this.inner.render(native, opts, signal),
-    );
+    const reported = await this.run(source, options, "image", isBuffer);
 
     return options.report ? reported : reported.output;
   }
 
-  renderSvg(
-    source: PreparedSource,
-    options: { signal?: AbortSignal } & { report: true },
-  ): Promise<Reported<string>>;
   renderSvg(
     source: Child | JsxChild[],
     options: SvgRenderOptions & { report: true },
   ): Promise<Reported<string>>;
-  renderSvg(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<string>;
   renderSvg(source: Child | JsxChild[], options?: SvgRenderOptions): Promise<string>;
   async renderSvg(
-    source: PreparedSource | Child | JsxChild[],
+    source: Child | JsxChild[],
     options: SvgRenderOptions = {},
   ): Promise<string | Reported<string>> {
-    const reported = await renderPrepared(
-      this.fonts,
-      source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
-      (native, opts, signal) => this.inner.renderSvg(native, opts, signal),
-    );
+    const reported = await this.run(source, options, "svg", isText);
 
     return options.report ? reported : reported.output;
   }
 
-  measure(
-    source: PreparedSource,
-    options: { signal?: AbortSignal } & { report: true },
-  ): Promise<Reported<MeasuredNode>>;
   measure(
     source: Child | JsxChild[],
     options: RenderOptions & { report: true },
   ): Promise<Reported<MeasuredNode>>;
-  measure(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<MeasuredNode>;
   measure(source: Child | JsxChild[], options?: RenderOptions): Promise<MeasuredNode>;
   async measure(
-    source: PreparedSource | Child | JsxChild[],
+    source: Child | JsxChild[],
     options: RenderOptions = {},
   ): Promise<MeasuredNode | Reported<MeasuredNode>> {
-    const reported = await renderPrepared(
-      this.fonts,
-      source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
-      (native, opts, signal) => this.inner.measure(native, opts, signal),
-    );
+    const reported = await this.run(source, options, "measure", isMeasured);
 
     return options.report ? reported : reported.output;
   }
 
-  /** `source` read under `options` without fetching, for {@link render} and its siblings. */
-  private read(
-    source: Child | JsxChild[],
-    options: RenderOptions | SvgRenderOptions,
-  ): Promise<PreparedSource> {
-    const { extras, layout } = splitExtras(options);
-    const native = toNativeSource(source);
-
-    return readSource(this.fonts, native, layout, extras, (request) =>
-      this.inner.needs(native, ...needsArgs(layout, request), extras.signal),
-    );
-  }
-
-  /** Reads what every scene needs under `options`, then loads their font subsets and fetches their images. */
-  prepareAnimation(options: PrepareAnimationOptions): Promise<PreparedAnimation> {
-    return this.readAnimation(options, prepareSource);
-  }
-
-  renderAnimation(
-    source: PreparedAnimation,
-    options: { signal?: AbortSignal; report: true },
-  ): Promise<Reported<Buffer<ArrayBuffer>>>;
   renderAnimation(
     options: RenderAnimationOptions & { report: true },
   ): Promise<Reported<Buffer<ArrayBuffer>>>;
-  renderAnimation(
-    source: PreparedAnimation,
-    options?: { signal?: AbortSignal; report?: boolean },
-  ): Promise<Buffer<ArrayBuffer>>;
   renderAnimation(options: RenderAnimationOptions): Promise<Buffer<ArrayBuffer>>;
   async renderAnimation(
-    source: PreparedAnimation | RenderAnimationOptions,
-    options: { signal?: AbortSignal; report?: boolean } = {},
+    options: RenderAnimationOptions,
   ): Promise<Buffer<ArrayBuffer> | Reported<Buffer<ArrayBuffer>>> {
-    const prepared =
-      source instanceof Prepared ? source : await this.readAnimation(source, readSource);
-
-    const reported = await renderPrepared(
-      this.fonts,
-      prepared,
-      { signal: source instanceof Prepared ? options.signal : source.signal },
-      (scenes, opts, signal) => this.inner.renderAnimation({ ...opts, scenes }, signal),
-    );
-
-    return (source instanceof Prepared ? options.report : source.report)
-      ? reported
-      : reported.output;
-  }
-
-  /** The scenes of `options` read with `collect`, which fetches their images when it prepares them. */
-  private readAnimation(
-    options: PrepareAnimationOptions | RenderAnimationOptions,
-    collect: typeof prepareSource,
-  ): Promise<PreparedAnimation> {
     const {
       extras,
       layout: { scenes, ...layout },
     } = splitExtras(options);
     const sources = scenes.map((scene) => ({ ...scene, node: toNativeSource(scene.node) }));
+    const reported = await runJob(
+      this.fonts,
+      extras,
+      this.inner,
+      (plan, images) => this.inner.beginAnimation({ ...layout, scenes: sources, images }, plan),
+      isBuffer,
+    );
 
-    return collect(this.fonts, sources, layout, extras, (request) =>
-      this.inner.animationNeeds(
-        ...needsArgs({ ...layout, scenes: sources }, request),
-        extras.signal,
-      ),
+    return options.report ? reported : reported.output;
+  }
+
+  /** Renders `source` under `options` as `output`, fetching what it draws. */
+  private run<T>(
+    source: Child | JsxChild[],
+    options: RenderOptions | SvgRenderOptions,
+    output: "image" | "svg" | "measure",
+    isOutput: (output: unknown) => output is T,
+  ): Promise<Reported<T>> {
+    const { extras, layout } = splitExtras(options);
+    const native = toNativeSource(source);
+
+    return runJob(
+      this.fonts,
+      extras,
+      this.inner,
+      (plan, images) => this.inner.begin(native, { ...layout, images }, plan, output),
+      isOutput,
     );
   }
 

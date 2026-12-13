@@ -19,9 +19,37 @@ use crate::{
   warning::{Reported, reported},
 };
 
+/// An animation's scene sources, each with how long it shows.
+pub(crate) type AnimationSources = Vec<(NodeSource, u32)>;
+
+/// Reads an animation's `options`, its scenes through napi so a scene's node stays a JS object
+/// until parsed.
+pub(crate) fn read_animation(
+  options: Object,
+) -> Result<(AnimationSources, RenderAnimationOptions<IgnoredAny>)> {
+  let scenes = options
+    .get::<Vec<AnimationScene>>("scenes")?
+    .unwrap_or_default()
+    .into_iter()
+    .map(|scene| {
+      let duration_ms = round::<u32, ValueError>("durationMs", scene.duration_ms)
+        .map_err(|error| Error::new(Status::InvalidArg, error.to_string()))?;
+
+      Ok((NodeSource::from_js(scene.node)?, duration_ms))
+    })
+    .collect::<Result<Vec<_>>>()?;
+  let options: RenderAnimationOptions<IgnoredAny> = deserialize_with_tracing(options)?;
+
+  if let Some(reason) = options.invalid() {
+    return Err(Error::new(Status::InvalidArg, reason.to_owned()));
+  }
+
+  Ok((scenes, options))
+}
+
 /// An animation's scenes and what they lay out with, read on the JS thread.
 pub(crate) struct AnimationInput {
-  scenes: Option<Vec<(NodeSource, u32)>>,
+  scenes: Option<AnimationSources>,
   state: Arc<RendererState>,
   /// The fonts as they were when the call was made, so a later change leaves this one alone.
   pub(crate) fonts: Arc<Fonts>,
@@ -36,22 +64,7 @@ impl AnimationInput {
     listed_families: impl FnOnce(&mut Option<Vec<String>>),
     state: Arc<RendererState>,
   ) -> Result<Self> {
-    let scenes = options
-      .get::<Vec<AnimationScene>>("scenes")?
-      .unwrap_or_default()
-      .into_iter()
-      .map(|scene| {
-        let duration_ms = round::<u32, ValueError>("durationMs", scene.duration_ms)
-          .map_err(|error| Error::new(Status::InvalidArg, error.to_string()))?;
-
-        Ok((NodeSource::from_js(scene.node)?, duration_ms))
-      })
-      .collect::<Result<Vec<_>>>()?;
-    let mut options: RenderAnimationOptions<IgnoredAny> = deserialize_with_tracing(options)?;
-
-    if let Some(reason) = options.invalid() {
-      return Err(Error::new(Status::InvalidArg, reason.to_owned()));
-    }
+    let (scenes, mut options) = read_animation(options)?;
 
     listed_families(&mut options.font_families);
 

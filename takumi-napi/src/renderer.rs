@@ -15,14 +15,15 @@ use takumi_bindings_common::error_code::ErrorCode;
 
 use crate::{
   JsBytes, NodeSource, RegisteredFamily, deserialize_with_tracing,
+  job::{Output, RenderJob, StepTask},
   load_font_file_task::LoadFontFileTask,
   load_font_task::LoadFontTask,
   map_error,
   measure_task::MeasureTask,
   needs_task::{AnimationNeedsTask, NeedsTask},
   read_font, read_options,
-  render_animation_task::{AnimationInput, RenderAnimationTask},
-  render_job::RenderJob,
+  render_animation_task::{AnimationInput, RenderAnimationTask, read_animation},
+  render_job::RenderJob as SourceJob,
   render_task::RenderTask,
   svg_render_task::SvgRenderTask,
   tagged, throwing,
@@ -535,6 +536,100 @@ impl Renderer {
     Ok(AsyncTask::with_optional_signal(task, signal))
   }
 
+  /// Starts a job that renders a node tree, or HTML, as `output` once it has every resource.
+  #[napi(
+    ts_args_type = "source: unknown, options: RenderOptions | SvgRenderOptions | undefined, plan: object, output: \"image\" | \"svg\" | \"measure\""
+  )]
+  pub fn begin(
+    &self,
+    env: &Env,
+    source: Either<String, Object>,
+    options: Option<Object>,
+    plan: Object,
+    output: String,
+  ) -> Result<RenderJob> {
+    throwing(
+      env,
+      (|| {
+        let output = match output.as_str() {
+          "image" => Output::Image,
+          "svg" => Output::Svg,
+          "measure" => Output::Measure,
+          _ => {
+            return Err(tagged(
+              ErrorCode::InvalidInput,
+              format!("no job output is named {output:?}"),
+            ));
+          }
+        };
+
+        Ok(RenderJob::single(
+          Arc::clone(&self.state),
+          NodeSource::from_js(source)?,
+          read_options(options)?,
+          output,
+          deserialize_with_tracing(plan)?,
+        ))
+      })(),
+    )
+  }
+
+  /// Starts a job that renders a sequential scene animation once it has every resource.
+  #[napi(
+    js_name = "beginAnimation",
+    ts_args_type = "options: RenderAnimationOptions, plan: object"
+  )]
+  pub fn begin_animation(&self, env: &Env, options: Object, plan: Object) -> Result<RenderJob> {
+    throwing(
+      env,
+      (|| {
+        let (sources, options) = read_animation(options)?;
+
+        Ok(RenderJob::animation(
+          Arc::clone(&self.state),
+          sources,
+          options,
+          deserialize_with_tracing(plan)?,
+        ))
+      })(),
+    )
+  }
+
+  /// Hands `job` the resources `answer` describes, whose bytes `blobs` holds, then advances it
+  /// until it needs more or renders.
+  #[napi(
+    ts_args_type = "job: RenderJob, answer: object, blobs: Uint8Array[], signal?: AbortSignal",
+    ts_return_type = "Promise<{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[] } } | { output: unknown; warnings: NativeWarning[] }>"
+  )]
+  pub fn step(
+    &self,
+    env: Env,
+    job: &RenderJob,
+    answer: Object,
+    blobs: Vec<Object>,
+    signal: Option<AbortSignal>,
+  ) -> Result<AsyncTask<StepTask>> {
+    let task = throwing(
+      &env,
+      (|| {
+        let blobs = blobs
+          .into_iter()
+          .map(|blob| JsBytes::from_object(env, blob))
+          .collect::<Result<Vec<_>>>()?;
+
+        StepTask::new(job, deserialize_with_tracing(answer)?, blobs)
+      })(),
+    )?;
+
+    Ok(AsyncTask::with_optional_signal(task, signal))
+  }
+
+  /// Ends `job`, releasing the font files it leased.
+  #[napi(js_name = "closeJob")]
+  pub fn close_job(&self, job: &RenderJob) {
+    job.close();
+  }
+
   /// Renders a sequential scene animation into a buffer asynchronously.
   #[napi(
     ts_args_type = "options: RenderAnimationOptions, signal?: AbortSignal",
@@ -560,8 +655,8 @@ impl Renderer {
 
 impl Renderer {
   /// A render of `source` under `options`.
-  fn job(&self, source: Either<String, Object>, options: Option<Object>) -> Result<RenderJob> {
-    Ok(RenderJob::new(
+  fn job(&self, source: Either<String, Object>, options: Option<Object>) -> Result<SourceJob> {
+    Ok(SourceJob::new(
       NodeSource::from_js(source)?,
       read_options(options)?,
       Arc::clone(&self.state),

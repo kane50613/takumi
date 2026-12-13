@@ -377,9 +377,24 @@ impl Job {
         }));
       }
 
+      self.touch(store, &needs);
       self.coverage = Some(needs);
 
       return Ok(Step::Ready);
+    }
+  }
+
+  /// Leases again the fonts and `@font-face` files the render draws with, so the cache counts them
+  /// used as the render runs rather than when the first read found them.
+  fn touch(&self, store: &FontStore, needs: &RenderNeeds) {
+    for url in &needs.loaded_font_files {
+      store.cached_font_file(url, self.lease);
+    }
+
+    for listed in &self.fonts {
+      if matches!(listed.load, Load::Loaded(_)) {
+        store.cached(&listed.font.key, false, Some(self.lease));
+      }
     }
   }
 
@@ -451,7 +466,11 @@ impl Job {
 
       match store.cached(&listed.font.key, false, Some(self.lease)) {
         Some(families) => {
-          store.keep(&listed.font.key, !listed.font.transient);
+          // A font the store held before stays, whatever this render's `cache` says.
+          if !listed.font.transient {
+            store.keep(&listed.font.key, true);
+          }
+
           listed.load = Load::Loaded(families.into_iter().map(|family| family.name).collect());
           held = true;
         }

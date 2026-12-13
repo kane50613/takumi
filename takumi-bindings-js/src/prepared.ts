@@ -76,10 +76,10 @@ type SplitExtras<T> = { extras: SourceExtras; layout: Omit<T, keyof SourceExtras
  *
  * @internal
  */
-export function splitExtras<T extends SourceExtras>(
+export function splitPrepareExtras<T extends SourceExtras>(
   options: T,
 ): T extends unknown ? SplitExtras<T> : never;
-export function splitExtras<T extends SourceExtras>({
+export function splitPrepareExtras<T extends SourceExtras>({
   fonts,
   images,
   signal,
