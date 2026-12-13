@@ -199,12 +199,14 @@ impl FontOptions {
     }
   }
 
-  /// Whether it serves only the codepoints of a `unicodeRange`.
+  /// Whether a read can tell when text reaches it: a named font that serves only the codepoints
+  /// of a `unicodeRange`. A font named only by its file loads before any read.
   pub fn is_subset(&self) -> bool {
-    self
-      .unicode_range
-      .as_ref()
-      .is_some_and(|ranges| !ranges.is_empty())
+    self.name.as_ref().is_some_and(|name| !name.is_empty())
+      && self
+        .unicode_range
+        .as_ref()
+        .is_some_and(|ranges| !ranges.is_empty())
   }
 
   /// The codepoints the font serves, from `unicodeRange`.

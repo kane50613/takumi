@@ -10,7 +10,7 @@
 //! next read reports either. Each URL and listed font loads at most once, so a font the renderer
 //! evicts to fit another cannot loop the reads.
 
-use std::{fmt, mem::take, sync::Arc};
+use std::{collections::HashSet, fmt, mem::take, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use takumi_core::{
@@ -258,11 +258,11 @@ pub struct Job {
   images: Vec<ImageSource>,
   image_cache: Option<ImageCacheMode>,
   /// The image URLs asked for, each at most once.
-  asked_images: Vec<String>,
+  asked_images: HashSet<String>,
   failed_images: Vec<(String, String)>,
   grapheme_images: Vec<GraphemeImage>,
   /// The `@font-face` files handled, each at most once.
-  tried_files: Vec<String>,
+  tried_files: HashSet<String>,
   /// The `@font-face` files and optional fonts that failed, which each read moves on from.
   failed: Vec<String>,
   /// The warnings loading gave.
@@ -305,7 +305,7 @@ impl Job {
       image_cache: plan.image_cache,
       failed_images: Vec::new(),
       grapheme_images: plan.grapheme_images.unwrap_or_default(),
-      tried_files: Vec::new(),
+      tried_files: HashSet::new(),
       failed: Vec::new(),
       warnings: Vec::new(),
       read_warnings: Vec::new(),
@@ -324,6 +324,8 @@ impl Job {
     self.take(store, answer, blobs)?;
 
     loop {
+      self.forget_released(store);
+
       // A held font loads for free, and a held subset never shows up as a pending face to a read.
       let (pending, _) = self.uncached(store, |_| true);
 
@@ -349,13 +351,13 @@ impl Job {
 
       if self.fetch {
         for url in needs.font_files.iter().chain(&needs.loaded_font_files) {
-          if first_time(&mut self.tried_files, url) && !store.cached_font_file(url, self.lease) {
+          if self.tried_files.insert(url.clone()) && !store.cached_font_file(url, self.lease) {
             asked.font_files.push(url.clone());
           }
         }
 
         for url in &needs.images {
-          if first_time(&mut self.asked_images, url) {
+          if self.asked_images.insert(url.clone()) {
             asked.images.push(url.clone());
           }
         }
@@ -475,6 +477,16 @@ impl Job {
     }
 
     (pending, held)
+  }
+
+  /// Marks the loaded fonts no registration holds any more, as after `clearFonts`, as pending, so
+  /// the job loads them again.
+  fn forget_released(&mut self, store: &FontStore) {
+    for listed in &mut self.fonts {
+      if matches!(listed.load, Load::Loaded(_)) && !store.knows(&listed.font.key) {
+        listed.load = Load::Pending;
+      }
+    }
   }
 
   /// The ids of the listed fonts `needs` loads, without the subsets it does not reach.
@@ -634,7 +646,10 @@ impl Job {
 
     // Another render registered it since this one asked, so its bytes are not needed, and a
     // render that keeps it is not undone.
-    if let Some(families) = store.cached(&font.key, false, Some(self.lease)) {
+    if let Some(families) = data
+      .as_ref()
+      .and_then(|_| store.cached(&font.key, false, Some(self.lease)))
+    {
       if !font.transient {
         store.keep(&font.key, true);
       }
@@ -812,16 +827,6 @@ fn without_repeats(warnings: Vec<JobWarning>, seen: &[JobWarning]) -> Vec<JobWar
       },
     )
     .collect()
-}
-
-/// Whether `url` is new to `seen`, which then holds it.
-fn first_time(seen: &mut Vec<String>, url: &str) -> bool {
-  if seen.iter().any(|held| held == url) {
-    return false;
-  }
-
-  seen.push(url.to_owned());
-  true
 }
 
 #[cfg(test)]
@@ -1065,6 +1070,106 @@ mod tests {
       Some(vec!["Jakarta".to_owned()])
     );
     later.close(&store);
+  }
+
+  #[test]
+  fn a_ranged_font_named_only_by_its_file_loads_before_any_read() {
+    let store = store();
+    let mut job = Job::new(
+      &store,
+      plan(r#"{ "fonts": [{ "key": "file", "options": { "unicodeRange": [[65, 65]] } }] }"#),
+      Vec::new(),
+    );
+    let mut script = Script::new(Vec::new());
+
+    assert_eq!(
+      script
+        .step(&mut job, &store, Answer::default(), Vec::new())
+        .unwrap(),
+      Step::Needs(needs(r#"{ "fonts": [0] }"#))
+    );
+    job.close(&store);
+  }
+
+  #[test]
+  fn a_font_cleared_while_the_job_waits_loads_again() {
+    let store = store();
+    let mut job = Job::new(
+      &store,
+      plan(
+        r#"{ "fonts": [{ "key": "jakarta", "options": { "name": "Jakarta" } }], "fetch": true }"#,
+      ),
+      Vec::new(),
+    );
+    let mut script = Script::new(vec![read(|needs| {
+      needs.images = vec!["https://a/b.png".into()]
+    })]);
+
+    script
+      .step(&mut job, &store, Answer::default(), Vec::new())
+      .unwrap();
+    assert_eq!(
+      script
+        .step(
+          &mut job,
+          &store,
+          answer(r#"{ "fonts": [{ "index": 0, "blob": 0 }] }"#),
+          vec![font_bytes()]
+        )
+        .unwrap(),
+      Step::Needs(needs(r#"{ "images": ["https://a/b.png"] }"#))
+    );
+
+    store.reset().unwrap();
+
+    assert_eq!(
+      script
+        .step(
+          &mut job,
+          &store,
+          answer(r#"{ "images": [{ "url": "https://a/b.png", "error": "404" }] }"#),
+          Vec::new()
+        )
+        .unwrap(),
+      Step::Needs(needs(r#"{ "fonts": [0] }"#))
+    );
+    job.close(&store);
+  }
+
+  #[test]
+  fn a_required_font_that_failed_rejects_though_another_render_cached_it() {
+    let store = store();
+    let listed = r#"{ "fonts": [{ "key": "jakarta", "options": { "name": "Jakarta" } }] }"#;
+    let mut other = Job::new(&store, plan(listed), Vec::new());
+    let mut job = Job::new(&store, plan(listed), Vec::new());
+    let mut script = Script::new(Vec::new());
+
+    script
+      .step(&mut job, &store, Answer::default(), Vec::new())
+      .unwrap();
+    script
+      .step(&mut other, &store, Answer::default(), Vec::new())
+      .unwrap();
+    script
+      .step(
+        &mut other,
+        &store,
+        answer(r#"{ "fonts": [{ "index": 0, "blob": 0 }] }"#),
+        vec![font_bytes()],
+      )
+      .unwrap();
+
+    assert!(matches!(
+      script.step(
+        &mut job,
+        &store,
+        answer(r#"{ "fonts": [{ "index": 0, "error": "404" }] }"#),
+        Vec::new()
+      ),
+      Err(JobError::Load { .. })
+    ));
+    other.close(&store);
+    job.close(&store);
   }
 
   #[test]

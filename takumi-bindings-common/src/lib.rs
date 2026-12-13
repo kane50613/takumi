@@ -350,9 +350,12 @@ impl FontStore {
 
   /// Forgets the fonts under `keys` loaded with `cache: "none"` that no render asked to keep, once
   /// no render leases their files. A render calls it after it settles, which also forgets the ones
-  /// an earlier render left because another render leased them then.
+  /// an earlier render left because another render leased them then. It holds the book throughout,
+  /// so a render registering one of the keys meanwhile keeps its own mark.
   pub fn settle(&self, keys: &[String]) {
-    let unkept: Vec<String> = {
+    self.release_evicted();
+
+    {
       let mut book = self.book();
       let book = &mut *book;
 
@@ -362,20 +365,30 @@ impl FontStore {
         }
       }
 
-      book.unkept.iter().cloned().collect()
-    };
+      if book.unkept.is_empty() {
+        return;
+      }
 
-    if unkept.is_empty() {
-      return;
+      let unkept: Vec<String> = book.unkept.iter().cloned().collect();
+      let mut fonts = Fonts::clone(&book.fonts);
+      let mut registrations = book.registrations.clone();
+      let forgotten = registrations.forget_unleased(&mut fonts, &self.cache, &unkept);
+
+      book.fonts = Arc::new(fonts);
+      book.registrations = registrations;
+
+      for key in forgotten {
+        book.transient.remove(&key);
+        book.unkept.remove(&key);
+      }
     }
 
-    let forgotten = self.drop_fonts(&unkept);
-    let mut book = self.book();
+    self.release_evicted();
+  }
 
-    for key in forgotten {
-      book.transient.remove(&key);
-      book.unkept.remove(&key);
-    }
+  /// Whether a registration is under `key`, which counts as no lookup.
+  pub fn knows(&self, key: &str) -> bool {
+    self.book().registrations.families(key).is_some()
   }
 
   /// Removes every face registered under `family`; see [`Fonts::unregister_family`].
