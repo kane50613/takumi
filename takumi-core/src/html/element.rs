@@ -288,7 +288,7 @@ impl<'de> Visitor<'de> for AttributesSeed<'_> {
       match map.next_value_seed(AttributeValueSeed)? {
         AttributeValue::Text(value) => attrs.push((name, value)),
         AttributeValue::Absent => {}
-        AttributeValue::Image(image) if name == "src" => {
+        AttributeValue::Image(image) if name.eq_ignore_ascii_case("src") => {
           self.images.insert(self.element, image);
         }
         AttributeValue::Image(_) => {

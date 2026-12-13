@@ -225,7 +225,15 @@ test("a style entry that would leave its declaration is dropped with a warning",
 
   try {
     const injectedProperty: Record<string, string> = { "fill:red;stroke": "blue", opacity: "0.5" };
-    const fills = ["red;filter:url(#x)", '"red', "url(#x", "red)", "red/*", "red\\"];
+    const fills = [
+      "red;filter:url(#x)",
+      '"red',
+      "url(#x",
+      "red)",
+      "red/*",
+      "red\\",
+      '"red\n;opacity:0;--x:"',
+    ];
 
     expect(await fromJsx(<svg style={injectedProperty} />)).toEqual([
       { tag: "svg", attrs: {}, style: "opacity:0.5", children: [] },

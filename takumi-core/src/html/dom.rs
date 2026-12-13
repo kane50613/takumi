@@ -211,17 +211,18 @@ impl Dom {
         };
         // The tokenizer lowercases names before the tree builder cases foreign ones again.
         let local = take(&mut name.local).to_ascii_lowercase();
-        let attrs = take(attrs)
-          .into_iter()
-          .map(|attribute| {
-            (
-              attribute.qualified_name().to_ascii_lowercase(),
-              attribute.value.into(),
-            )
-          })
-          .collect();
+        let mut lowered: Vec<(String, String)> = Vec::with_capacity(attrs.len());
 
-        self.nodes[child].data = NodeData::element(ns.of_element(&local), local, attrs);
+        // A name that repeats once lowercased keeps its first value, as the tokenizer keeps it.
+        for attribute in take(attrs) {
+          let name = attribute.qualified_name().to_ascii_lowercase();
+
+          if !lowered.iter().any(|(existing, _)| *existing == name) {
+            lowered.push((name, attribute.value.into()));
+          }
+        }
+
+        self.nodes[child].data = NodeData::element(ns.of_element(&local), local, lowered);
         pending.push((child, Namespace::of_children(self.element_name(child))));
       }
     }

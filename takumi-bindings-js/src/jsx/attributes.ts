@@ -186,6 +186,11 @@ function isCssDeclarationValue(value: string): boolean {
     }
 
     if (quote) {
+      // CSS ends a string at a raw line break, so what follows would read as declarations.
+      if (char === "\n" || char === "\r" || char === "\f") {
+        return false;
+      }
+
       if (char === quote) {
         quote = undefined;
       }

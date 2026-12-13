@@ -124,18 +124,27 @@ impl IgnoredDeclaration {
   }
 }
 
-/// Whether `value` opens a `{` block outside a string, which makes its source a rule, not a
-/// declaration.
+/// Whether `value` opens a `{` block outside a string or comment, which makes its source a rule,
+/// not a declaration.
 fn opens_a_block(value: &str) -> bool {
+  let mut characters = value.chars().peekable();
   let mut quote = None;
-  let mut escaped = false;
 
-  for character in value.chars() {
+  while let Some(character) = characters.next() {
     match (quote, character) {
-      _ if escaped => escaped = false,
-      (_, '\\') => escaped = true,
+      (_, '\\') => {
+        characters.next();
+      }
       (Some(open), close) if open == close => quote = None,
+      (Some(_), _) => {}
       (None, '"' | '\'') => quote = Some(character),
+      (None, '/') if characters.next_if_eq(&'*').is_some() => {
+        while let Some(inside) = characters.next() {
+          if inside == '*' && characters.next_if_eq(&'/').is_some() {
+            break;
+          }
+        }
+      }
       (None, '{') => return true,
       _ => {}
     }

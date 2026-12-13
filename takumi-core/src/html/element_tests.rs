@@ -311,3 +311,20 @@ fn reads_a_shallow_tree_under_the_largest_limit() {
 
   assert!(parse_element(json!({ "tag": "div" }), options).is_ok());
 }
+
+/// Attribute names that match once lowercased keep the first value, as HTML keeps it, and image
+/// data follows `src` in any case.
+#[test]
+fn repeated_names_keep_the_first_value_and_src_reads_in_any_case() {
+  let tree = element(json!({ "tag": "p", "attrs": { "ID": "first", "id": "second" } }));
+  let image = element(json!({ "tag": "img", "attrs": { "SRC": [1, 2, 3] } }));
+
+  assert_eq!(
+    tree.node.to_html(),
+    html(r#"<p ID="first" id="second"></p>"#).node.to_html()
+  );
+  assert!(matches!(
+    image.node.kind,
+    NodeKind::Image(ImageData { src: ImageSourceInput::Buffer(ref data), .. }) if data == &[1, 2, 3]
+  ));
+}

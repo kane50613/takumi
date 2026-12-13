@@ -93,12 +93,15 @@ fn a_quoted_brace_in_an_invalid_value_still_warns() {
   });
   let (_, block) =
     diagnostics::collect(|| StyleDeclarationBlock::parse_style_attribute("width: x { }"));
+  let (_, commented) =
+    diagnostics::collect(|| StyleDeclarationBlock::parse_style_attribute("width: banana /* { */"));
 
   assert!(
     matches!(quoted.as_slice(), [Warning::InvalidCss { message }] if message.contains(r#"`width: "{"`"#)),
     "{quoted:?}"
   );
   assert!(block.is_empty(), "{block:?}");
+  assert_eq!(commented.len(), 1, "{commented:?}");
 }
 
 /// Declarations a style sheet or `@page` rule holds drop an invalid value without a warning naming a

@@ -173,14 +173,29 @@ async function renderOutput({
   };
 }
 
+/** The text of each `<style>` element in `children`, in document order. */
+function styleTexts(children: JsxChild[]): string[] {
+  return children.flatMap((child) => {
+    if (typeof child === "string" || !("tag" in child)) {
+      return [];
+    }
+
+    if (child.tag === "style") {
+      return [child.children.filter((text) => typeof text === "string").join("")];
+    }
+
+    return styleTexts(child.children);
+  });
+}
+
 async function renderRequest(renderer: Renderer, id: number, code: string) {
   const { default: component, options } = await evaluateCodeExports(code, renderReact);
   const element = renderReact.createElement(component as JSXElementConstructor<unknown>);
   const node = await fromJsx(element);
   const optionCss =
     options.css === undefined || Array.isArray(options.css) ? options.css : [options.css];
-  const effectiveCss: CssEntry[] = optionCss ?? [];
-  const cssTexts = effectiveCss.map(cssEntryToText);
+  // The renderer reads the tree's `<style>` elements itself, but the preview pane needs their text.
+  const cssTexts = optionCss?.map(cssEntryToText) ?? styleTexts(node);
   const size = imageSize(options);
   const label = options.pdf ? pdfLabel(options.pdf) : `${size.width} × ${size.height}`;
 
@@ -202,7 +217,7 @@ async function renderRequest(renderer: Renderer, id: number, code: string) {
     });
   }
 
-  const { notice, ...resources } = await loadResources(effectiveCss, options);
+  const { notice, ...resources } = await loadResources(optionCss ?? [], options);
   const start = performance.now();
   const output = await renderOutput({ renderer, node, options, size, ...resources });
   const duration = performance.now() - start;

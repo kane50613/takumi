@@ -386,10 +386,12 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 ): Promise<PreparedState<TSource, TLayout>> {
   const { fonts, fontFamilies, images = [], signal, loadFallbacks } = extras;
   const warnings: TakumiWarning[] = [];
+  // Each read gives every warning the source has, so the last one holds them all once.
+  let readWarnings: TakumiWarning[] = [];
   const needs = async (request: NeedsRequest): Promise<SourceNeeds> => {
     const read = await reader(request);
 
-    warnings.push(...fromBinding(read.warnings));
+    readWarnings = fromBinding(read.warnings);
 
     return read.output;
   };
@@ -653,7 +655,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     failedFontFiles,
     fontFetch: fetchOptions,
     reread,
-    warnings,
+    warnings: [...readWarnings, ...warnings],
     strict: extras.strict,
   };
 }
