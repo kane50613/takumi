@@ -6,7 +6,7 @@ import type {
   CacheStats,
   CssInput,
   RendererOptions,
-  Reported,
+  TakumiWarning,
   RgbaImage,
 } from "@takumi-rs/bindings-js";
 
@@ -39,9 +39,6 @@ export type FontDetails = {
 };
 
 export type Font = FontDetails | ByteBuf;
-
-/** A font of a render's `fonts` list, described before its bytes arrive. */
-type ListedFont = Pick<FontDetails, "name" | "weight" | "style" | "unicodeRange"> & { key: string };
 
 export type RegisteredFace = {
   weight: number;
@@ -166,12 +163,6 @@ export type Pdfa = "2a" | "2b" | "2u" | "3a" | "3b" | "3u" | "4" | "4f";
 /** Structure-tree emission: off, on (default), or validated against an accessibility standard. */
 export type Tagged = boolean | "ua1" | "ua2";
 
-/** @internal The fonts one render sees, by the keys of its `fonts` list in order and the `@font-face` files and optional fonts that failed to load. */
-type FontScope = {
-  listed?: string[];
-  failed?: string[];
-};
-
 export type PdfRenderOptions = {
   /**
    * Fixed viewport for single-page output. Mutually exclusive with the paged
@@ -211,8 +202,6 @@ export type PdfRenderOptions = {
   cssVariables?: Record<string, string>;
   /** Per-render font stack: ordered family names used as the fallback chain. */
   fontFamilies?: string[];
-  /** @internal The fonts the render lists and the ones that failed to load. */
-  fontScope?: FontScope;
   /** Default BCP-47 language tag applied to the root. */
   lang?: string;
   /** Document metadata written to the PDF's info dictionary. */
@@ -248,21 +237,6 @@ export type MeasureOptions = (
 
 /** A node tree's laid-out size in CSS px. */
 export type MeasuredSize = { width: number; height: number };
-
-/** The images a node tree looks up by URL and the listed fonts the render loads, read after the cascade. */
-export type RenderNeeds = {
-  images: string[];
-  /** The ids of the listed fonts the render loads, sorted. */
-  fonts: number[];
-  /** The characters no font in their fallback chain draws, each once in document order. */
-  missingCharacters: string[];
-  /** The graphemes holding a missing character, each once in document order. */
-  fallbacks: Fallback[];
-  /** The families `font-family` or `fontFamilies` names that no font provides, each once. */
-  unresolvedFamilies: string[];
-  /** The declarations and at-rules the style parser dropped, each once. */
-  ignoredDeclarations: IgnoredDeclaration[];
-};
 
 /** A grapheme no font draws, by the presentation font fallback gives it. */
 export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; grapheme: string };

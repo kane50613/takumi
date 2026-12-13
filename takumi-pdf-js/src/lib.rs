@@ -79,24 +79,6 @@ extern "C" {
   #[wasm_bindgen(typescript_type = "RegisteredFamily[]")]
   pub type RegisteredFamiliesType;
 
-  /// JavaScript object representing render options.
-  #[wasm_bindgen(typescript_type = "PdfRenderOptions")]
-  pub type PdfRenderOptionsType;
-
-  /// JavaScript object representing measure options.
-  #[wasm_bindgen(typescript_type = "MeasureOptions")]
-  pub type MeasureOptionsType;
-
-  /// JavaScript object representing a measured size.
-  #[wasm_bindgen(typescript_type = "MeasuredSize")]
-  pub type MeasuredSizeType;
-
-  /// JavaScript object listing what a document needs fetched.
-  #[wasm_bindgen(typescript_type = "RenderNeeds")]
-  pub type RenderNeedsType;
-  /// JavaScript list of a render's fonts, described before their bytes arrive.
-  #[wasm_bindgen(typescript_type = "ListedFont[]")]
-  pub type ListedFontsType;
 }
 
 /// The size returned by [`PdfRenderer::measure`].

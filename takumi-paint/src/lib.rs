@@ -64,15 +64,6 @@ extern "C" {
   /// JavaScript type for the families produced by `registerFont`.
   #[wasm_bindgen(typescript_type = "RegisteredFamily[]")]
   pub type RegisteredFamiliesType;
-  /// JavaScript object representing render options.
-  #[wasm_bindgen(typescript_type = "PaintOptions")]
-  pub type RenderOptionsType;
-  /// JavaScript object listing what a node tree needs fetched.
-  #[wasm_bindgen(typescript_type = "RenderNeeds")]
-  pub type RenderNeedsType;
-  /// JavaScript list of a render's fonts, described before their bytes arrive.
-  #[wasm_bindgen(typescript_type = "ListedFont[]")]
-  pub type ListedFontsType;
   /// JavaScript object representing a painted tree.
   #[wasm_bindgen(typescript_type = "RawPaintTree")]
   pub type RawPaintTreeType;
