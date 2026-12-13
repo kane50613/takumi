@@ -222,10 +222,10 @@ impl Renderer {
     Ok(outcome.into())
   }
 
-  /// Ends `job`, releasing the font files it leased.
+  /// Ends `job`, releasing the font files it leased and the job itself.
   #[wasm_bindgen(js_name = closeJob)]
-  pub fn close_job(&self, job: &RenderJob) {
-    job.close();
+  pub fn close_job(&self, job: RenderJob) {
+    drop(job);
   }
 }
 

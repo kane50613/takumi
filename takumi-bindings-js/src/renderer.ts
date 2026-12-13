@@ -325,8 +325,11 @@ function hashBytes(bytes: Uint8Array): string {
  */
 export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   private readonly loading = new Map<string, Promise<TFamily[]>>();
-  /** The bytes of the fonts renders are loading, by key. */
-  private readonly fetching = new Map<string, Promise<Uint8Array>>();
+  /**
+   * The bytes of the fonts renders are loading, by loader. A loader carries its render's `fetch`
+   * and `allowUrl`, so two renders share a download only when they share the loader.
+   */
+  private readonly fetching = new WeakMap<object, Promise<Uint8Array>>();
   /** A key for each buffer passed as a font, by its bytes, since the backend only takes string keys. */
   private readonly bufferKeys = new WeakMap<ByteBuf, string>();
 
@@ -394,10 +397,9 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     return !isBuffer(font) && font.optional === true;
   }
 
-  /** The bytes of `font`, loaded once however many renders ask for it at the same time. */
+  /** The bytes of `font`, loaded once however many renders ask for the same loader at the same time. */
   bytes(font: Exclude<FontLoader, string>): Promise<Uint8Array> {
-    const key = this.keyOf(font);
-    const pending = this.fetching.get(key);
+    const pending = this.fetching.get(font);
 
     if (pending) {
       return pending;
@@ -405,9 +407,9 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
     const load = Promise.resolve(extractFontBuffer(font))
       .then(asView)
-      .finally(() => this.fetching.delete(key));
+      .finally(() => this.fetching.delete(font));
 
-    this.fetching.set(key, load);
+    this.fetching.set(font, load);
 
     return load;
   }
