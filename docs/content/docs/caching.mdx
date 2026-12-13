@@ -9,16 +9,16 @@ Takumi keeps decoded images, fonts, glyphs, and parsed styles between renders, s
 
 A renderer keeps these kinds of work in one pool of memory, 128 MiB by default:
 
-| Work                                            | `cache` key |
-| :---------------------------------------------- | :---------- |
-| Decoded images and the rasters drawn from them  | `images`    |
-| Glyph outlines and rasterized masks             | `glyphs`    |
-| Font files that renders and `registerFont` load | `fonts`     |
-| SVG images laid out to drawing ops              | none        |
-| Parsed stylesheets                              | none        |
-| Compiled Tailwind classes                       | none        |
-| Where glyphs cross a `text-decoration` line     | none        |
-| Faces that `@font-face` rules add               | none        |
+| Work                                                | `cache` key |
+| :-------------------------------------------------- | :---------- |
+| Decoded images and the rasters drawn from them      | `images`    |
+| Glyph outlines and rasterized masks                 | `glyphs`    |
+| Font files that renders and the `fonts` option load | `fonts`     |
+| SVG images laid out to drawing ops                  | none        |
+| Parsed stylesheets                                  | none        |
+| Compiled Tailwind classes                           | none        |
+| Where glyphs cross a `text-decoration` line         | none        |
+| Faces that `@font-face` rules add                   | none        |
 
 Every render on that renderer reads from the pool and adds to it. When the pool is full, the renderer evicts the entries renders have not reused, whatever their kind, and a later render that needs one does the work again. A page heavy with images can use most of the pool, and a page of CJK text can fill it with glyphs, without either needing a setting.
 
@@ -30,7 +30,7 @@ The bytes a renderer downloads sit outside the pool, in its [download store](#do
 
 ## Which renderer owns a cache
 
-`render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` share one renderer, which `takumi-js` creates the first time you call any of them. Its pool lives for the life of the process, and `cache` from `takumi-js` sets and reads it:
+`render`, `renderAnimation`, `measure`, and `ImageResponse` share one renderer, which `takumi-js` creates the first time you call any of them. Its pool lives for the life of the process, and `cache` from `takumi-js` sets and reads it:
 
 ```ts twoslash title="Size the shared renderer's cache"
 import { cache } from "takumi-js";
@@ -40,23 +40,23 @@ cache.configure({ maxBytes: 256 * 1024 * 1024 }); // [!code highlight]
 
 Call `cache.configure` at module scope, before the first render, and it costs nothing: the renderer that render creates takes it. Called after the first render, it starts a new renderer with the new cache, so what the old one held starts empty.
 
-`cache.clear(kind)` drops what the shared renderer holds of one kind, `"images"`, `"glyphs"`, or `"styles"`, or empties the [download store](#downloaded-bytes) with `"downloads"`. `cache.clear()` drops all of them. Font files stay, fonts from `registerFont` among them, since [Release fonts](#release-fonts) covers those. A renderer you create has the same `clearCache(kind)` method.
+`cache.clear(kind)` drops what the shared renderer holds of one kind, `"images"`, `"glyphs"`, or `"styles"`, or empties the [download store](#downloaded-bytes) with `"downloads"`. `cache.clear()` drops all of them. Font files stay, fonts from a renderer's `fonts` option among them, since [Release fonts](#release-fonts) covers those. A renderer you create has the same `cache` object, as `renderer.cache`.
 
-A `Renderer`, `PdfRenderer`, or `Painter` you create keeps a pool of its own. Create it once, outside the request handler, so what it keeps survives between renders. Pass it to `ImageResponse` with the `renderer` option.
+A renderer from `createRenderer()`, a `PdfRenderer`, or a `Painter` keeps a pool of its own. Create it once, outside the request handler, so what it keeps survives between renders.
 
 ## Set a renderer's cache size
 
 Pass `cache.maxBytes` when you create the renderer:
 
 ```ts twoslash title="Cache size"
-import { Renderer } from "takumi-js/node";
+import { createRenderer } from "takumi-js";
 
-const renderer = new Renderer({
+const renderer = createRenderer({
   cache: { maxBytes: 256 * 1024 * 1024 }, // [!code highlight]
 });
 ```
 
-Raise `maxBytes` when renders keep redoing work that earlier renders did, such as decoding the same images. A larger pool helps only when later renders reuse what it keeps, so benchmark your own content first. A `maxBytes` of `0` keeps nothing in the pool between renders, except the fonts from `registerFont`, as [Release fonts](#release-fonts) describes.
+Raise `maxBytes` when renders keep redoing work that earlier renders did, such as decoding the same images. A larger pool helps only when later renders reuse what it keeps, so benchmark your own content first. A `maxBytes` of `0` keeps nothing in the pool between renders, except the fonts from its `fonts` option, as [Release fonts](#release-fonts) describes.
 
 `PdfRenderer` and `Painter` take the same `cache` option.
 
@@ -67,9 +67,9 @@ The options apply when the renderer is created. To change them, create another r
 Set `images`, `glyphs`, or `fonts` to `"none"` to keep none of that kind, while the other kinds still share the pool. Most renderers need none of these. Set one when you measured that one kind pushes out the others, such as a route that draws a different large photo on every request and evicts the glyphs every render reuses:
 
 ```ts twoslash title="Keep no images"
-import { Renderer } from "takumi-js/node";
+import { createRenderer } from "takumi-js";
 
-const renderer = new Renderer({
+const renderer = createRenderer({
   cache: {
     maxBytes: 256 * 1024 * 1024,
     images: "none", // [!code highlight]
@@ -81,14 +81,14 @@ Each key defaults to `"auto"`, which keeps that kind in the pool.
 
 ## See what the cache holds
 
-A renderer's `cacheStats` method reports what its caches hold and how often renders found what they looked up:
+A renderer's `cache.stats()` reports what its caches hold and how often renders found what they looked up:
 
 ```ts twoslash title="Read a renderer's cache stats"
-import { Renderer } from "takumi-js/node";
+import { createRenderer } from "takumi-js";
 
-const renderer = new Renderer();
+const renderer = createRenderer();
 
-const { memory, images } = renderer.cacheStats(); // [!code highlight]
+const { memory, images } = renderer.cache.stats(); // [!code highlight]
 
 console.log(memory.current, memory.high);
 console.log(images.hits, images.misses, images.evictions);
@@ -102,7 +102,7 @@ console.log(images.hits, images.misses, images.evictions);
 - `hits` counts lookups that found an entry, and `misses` counts lookups that had to do the work again.
 - `evictions` counts entries released to stay within `maxBytes`.
 
-The `fonts` entry counts the decoded font files the renderer holds, fonts from `registerFont` included. All sizes are the same estimates `maxBytes` counts, not the memory of the process, and the counts start when the renderer is created.
+The `fonts` entry counts the decoded font files the renderer holds, fonts from its `fonts` option included. All sizes are the same estimates `maxBytes` counts, not the memory of the process, and the counts start when the renderer is created.
 
 For the renderer that `render` and the other functions share, call `cache.stats()` from `takumi-js`. Before the first render creates that renderer, every count is zero:
 
@@ -184,7 +184,7 @@ Renderers keep the bytes they download in a store, keyed by the URL they request
 
 The store holds up to 32 MiB, or 16 MiB with WebAssembly, since a Cloudflare Worker has 128 MiB for everything. When it is full, it drops the downloads that renders used least recently. A failed download never enters it. Every renderer and entry point in the process shares the store, and it lives as long as the process.
 
-Set its size with `downloads` in `cache.configure`, read it as `downloads` in `cache.stats()`, and empty it with `cache.clear("downloads")`:
+Set its size with `downloads` in `cache.configure`, read it as `downloads` in `cache.stats()`, and empty it with `cache.clear("downloads")`. These are the `cache` object of `takumi-js`, and `renderer.cache` shares the same store:
 
 ```ts twoslash title="Size the download store"
 import { cache } from "takumi-js";
@@ -209,16 +209,16 @@ A renderer keeps each font file a render loads in its pool, as one entry the siz
 Set `fonts` to `"none"` to let each file go as soon as no render uses it:
 
 ```ts twoslash title="Release fonts after each render"
-import { Renderer } from "takumi-js/node";
+import { createRenderer } from "takumi-js";
 
-const renderer = new Renderer({ cache: { fonts: "none" } }); // [!code highlight]
+const renderer = createRenderer({ cache: { fonts: "none" } }); // [!code highlight]
 ```
 
 A render holds every font file it uses until it finishes, whether it succeeds or fails, so another render cannot evict them. While renders hold more than `maxBytes`, the renderer keeps them all, and it evicts what no longer fits once they finish. With `fonts: "none"` or a `maxBytes` of `0`, no font a render loaded stays after that render.
 
 A font with [`cache: "none"`](/docs/fonts#fonts-used-once), and a `googleFonts` subset loaded for `text`, leaves once the render that loaded it settles.
 
-Fonts from `registerFont` always stay. They count toward `maxBytes`, so they leave that much less room for the rest. A render keeps the fonts and `@font-face` files it draws with until it finishes, and loads one the renderer evicted since an earlier render again. To release fonts yourself, see [Releasing fonts](/docs/fonts#releasing-fonts).
+Fonts from a renderer's `fonts` option always stay. They count toward `maxBytes`, so they leave that much less room for the rest. A render keeps the fonts and `@font-face` files it draws with until it finishes, and loads one the renderer evicted since an earlier render again. To release fonts yourself, see [Releasing fonts](/docs/fonts#releasing-fonts).
 
 ## Google Fonts downloads
 

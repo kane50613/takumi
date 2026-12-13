@@ -1,6 +1,6 @@
 ---
 title: render()
-description: Render JSX, HTML, or an element tree to image bytes with render(), and every option it, renderSvg(), and ImageResponse take.
+description: Render JSX, HTML, or an element tree to image bytes with render(), and every option it and ImageResponse take.
 ---
 
 `render()` lays out its input and returns the encoded image. It takes JSX, an HTML string, or an [element tree](#element-trees).
@@ -16,7 +16,7 @@ const png = await render(<div tw="w-full h-full bg-white">Hello</div>, {
 
 It resolves to a `Buffer` on the native backend, which Node.js and Bun use unless you pass `module`, and to a `Uint8Array` on WebAssembly. With `format: "raw"` the bytes are the RGBA pixels, four per pixel, row by row.
 
-`renderSvg()` takes the same input and options, except the raster-only `format`, `quality`, `lossless`, `dithering`, `drawDebugBorder`, and `devicePixelRatio`, and resolves to an SVG document string. [`ImageResponse`](/docs/reference/image-response) and [`measure()`](/docs/reference/measure) take them too.
+With `format: "svg"`, `render()` resolves to an SVG document string instead. It takes the same input and options, except the raster-only `quality`, `lossless`, `dithering`, `drawDebugBorder`, and `devicePixelRatio`. [`ImageResponse`](/docs/reference/image-response) and [`measure()`](/docs/reference/measure) take them too.
 
 ## Options
 
@@ -31,9 +31,10 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
       description: "Image height in pixels. Omit it to size the height to the content.",
     },
     format: {
-      type: '"png" | "jpeg" | "webp" | "ico" | "raw"',
+      type: '"png" | "jpeg" | "webp" | "ico" | "raw" | "svg"',
       default: '"png"',
-      description: "The encoder. `raw` returns the RGBA pixels unencoded.",
+      description:
+        "The encoder. `raw` returns the RGBA pixels unencoded, and `svg` returns an SVG document string.",
       typeDescriptionLink: "/docs/formats",
     },
     quality: {
@@ -128,20 +129,21 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
       description: "Cancels the render while it loads fonts and images.",
       typeDescriptionLink: "/docs/formats#cancellation",
     },
-    renderer: {
-      type: "Renderer",
+    onWarning: {
+      type: "(warning: TakumiWarning) => void",
       description:
-        "A renderer you configured yourself. Without it, every render in the process shares one.",
-      typeDescriptionLink: "/docs/reference/image-response#bring-your-own-renderer",
+        "Receives each warning this render raises, as `{ code, message }`, in place of the console.",
+      typeDescriptionLink: "/docs/troubleshooting#handle-warnings",
     },
     module: {
       type: "InitInput | Promise<InitInput>",
-      description:
-        "The WebAssembly binary, for `takumi-js/wasm` only. Ignored when `renderer` is set.",
+      description: "The WebAssembly binary, for `takumi-js/wasm` only.",
       typeDescriptionLink: "/docs#use-webassembly-in-nodejs",
     },
   }}
 />
+
+Every render in the process shares one renderer. For one with its own fonts, cache, and memory, call [`createRenderer()`](/docs/reference/image-response#bring-your-own-renderer). Its `render()` takes the same options.
 
 ## Element trees
 

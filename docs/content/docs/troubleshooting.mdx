@@ -35,15 +35,13 @@ await init({ module_or_path: wasmUrl });
 ```
 
 ```ts title="takumi-js"
-import { init, Renderer } from "@takumi-rs/wasm";
 import wasmUrl from "@takumi-rs/wasm/wasm-url";
+import { createRenderer } from "takumi-js/wasm";
 
-await init({ module_or_path: wasmUrl });
-
-const renderer = new Renderer();
+const renderer = createRenderer({ module: wasmUrl });
 ```
 
-`@takumi-rs/wasm` exports `init` both by name and as its default export. Its `Renderer` takes an HTML string or an [element tree](/docs/reference/render#element-trees). Convert JSX with [`fromJsx`](/docs/reference/helpers#parsing-templates).
+Its `render` takes JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees).
 
 The cause is that your browser bundle resolved the entry made for Vite. That entry imports the binary with a `?url` suffix, which only Vite understands.
 
@@ -238,25 +236,27 @@ A node with no `tagName` becomes a `span`. A `tagName` brings the default styles
 
 ## Handle warnings
 
-A log line that starts with `takumi: ` is a warning. The render finished, but it went without something its source asks for, such as a font, a family, an image, or a CSS property takumi does not support. [What a render could not draw](/docs/fonts#what-a-render-could-not-draw) lists the font and image warnings. Takumi prints every warning through `console.warn`, so a warning that repeats across renders prints each time.
+A log line that starts with `takumi: ` is a warning. The render finished, but it went without something its source asks for, such as a font, a family, an image, or a CSS property takumi does not support. [What a render could not draw](/docs/fonts#what-a-render-could-not-draw) lists the font and image warnings. Takumi prints every warning through `console.warn` unless the render has an `onWarning`, so a warning that repeats across renders prints each time.
 
-Each warning has a code, such as `missing-glyph`, `image-load-failed`, or `unsupported-css`. To send warnings to your error tracker, give `logger` a handler, which takes them in place of the console:
+Each warning has a code, such as `missing-glyph`, `image-load-failed`, or `unsupported-css`. To send warnings to your error tracker, give a render `onWarning`. It receives each warning as `{ code, message }` in place of the console:
 
-```ts twoslash title="Send warnings to Sentry"
+```tsx twoslash title="Send warnings to Sentry"
 declare const Sentry: {
   captureMessage(message: string, context: { level: "warning"; tags: { code: string } }): void;
 };
 // ---cut---
-import { logger } from "takumi-js";
+import { render } from "takumi-js";
 
-logger.configure({
-  handler: ({ warning }) => {
+await render(<div>Hello</div>, {
+  width: 1200,
+  height: 630,
+  onWarning: (warning) => {
     Sentry.captureMessage(warning.message, { level: "warning", tags: { code: warning.code } });
   },
 });
 ```
 
-`logger.configure({ level: "silent" })` stops printing them. Pass `handler: undefined` to print to the console again. The setting reaches every takumi package in the process.
+Pass `onWarning: () => {}` to print nothing. `ImageResponse` takes `onWarning` too. The option applies to one render, so share a handler to cover them all.
 
 To fail a render on a warning instead, such as in CI or a template you iterate on, pass `strict`. It rejects with a `TakumiError` whose `code` is `"warnings"` and whose `warnings` lists the ones that failed it. `true` fails on any warning, and a list of codes fails on those alone:
 
@@ -287,7 +287,7 @@ A render, read, or font registration that the engine fails rejects with a `Takum
 
 An aborted render rejects with the platform's `AbortError`, as `fetch` does. A failed download and an argument of the wrong type, such as a PDF page rule that is not an object, throw a plain `Error` or `TypeError`.
 
-To read a render's warnings without the logger, such as to log them with the request they belong to, pass `report: true`. The render resolves to `{ output, warnings }`:
+To read a render's warnings as a value, such as to log them with the request they belong to, pass `report: true`. The render resolves to `{ output, warnings }`:
 
 ```tsx twoslash title="Read the warnings of one render"
 import { render } from "takumi-js";
@@ -299,7 +299,7 @@ const { output, warnings } = await render(<div>Hello</div>, {
 });
 ```
 
-The warnings still reach the logger. Set `logger.configure({ level: "silent" })` to read them only from `report`.
+The warnings still reach `onWarning`, or the console without it. Pass `onWarning: () => {}` to read them only from `report`.
 
 ## Node.js
 

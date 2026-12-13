@@ -15,4 +15,4 @@ Press `Ctrl+C` to stop.
 
 ## How it works
 
-The script keeps one `Renderer` from `takumi-js/node` and renders each 960 × 540 frame with `format: "raw"`. It pipes the pixels to `ffplay` at a target of 60 fps. The next frame renders while the current one is written. The clock position comes from wall-clock time, so a late frame does not change its path.
+The script keeps one renderer from `createRenderer()` and renders each 960 × 540 frame with `format: "raw"`. It pipes the pixels to `ffplay` at a target of 60 fps. The next frame renders while the current one is written. The clock position comes from wall-clock time, so a late frame does not change its path.

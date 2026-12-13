@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { cssEntryToText, treeStyleTexts } from "./preview-css";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { cssEntryToText, styleTexts } from "./preview-css";
 
 describe("preview css", () => {
   it("rewrites a @theme block to :root", () => {
@@ -9,25 +11,18 @@ describe("preview css", () => {
   });
 });
 
-describe("treeStyleTexts", () => {
-  it("reads each style element of a tree, with @theme as the rule a browser keeps", () => {
+describe("styleTexts", () => {
+  it("reads each style element of the markup, with @theme as the rule a browser keeps", () => {
     expect(
-      treeStyleTexts([
-        {
-          tag: "div",
-          attrs: {},
-          children: [
-            { tag: "style", attrs: {}, children: ["@theme { --color-brand: red; }"] },
-            { tag: "p", attrs: { class: "bg-brand" }, children: ["x"] },
-          ],
-        },
-      ]),
+      styleTexts(
+        '<div><style>@theme { --color-brand: red; }</style><p class="bg-brand">x</p></div>',
+      ),
     ).toEqual([":root { --color-brand: red; }"]);
   });
 
-  it("reads style elements inside markup children", () => {
-    expect(
-      treeStyleTexts([{ html: "<style>@theme { --color-brand: red; }</style><p>x</p>" }]),
-    ).toEqual([":root { --color-brand: red; }"]);
+  it("reads style text as React writes it, without unescaping it", () => {
+    const markup = renderToStaticMarkup(createElement("style", null, 'a > b { content: "&amp;" }'));
+
+    expect(styleTexts(markup)).toEqual(['a > b { content: "&amp;" }']);
   });
 });

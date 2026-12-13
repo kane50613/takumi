@@ -9,14 +9,15 @@ To switch, follow [Migrate from satori](#migrate-from-satori) or [Migrate from `
 
 ## Migrate from satori
 
-`renderSvg` replaces `satori()`. It takes JSX and returns an SVG string. The built-in Latin font makes `fonts` optional.
+`render` with `format: "svg"` replaces `satori()`. It takes JSX and returns an SVG string. The built-in Latin font makes `fonts` optional.
 
-```tsx title="Replace satori with renderSvg"
+```tsx title="Replace satori with render"
 import satori from "satori"; // [!code --]
-import { renderSvg } from "takumi-js"; // [!code ++]
+import { render } from "takumi-js"; // [!code ++]
 
 const svg = await satori(<div style={{ display: "flex" }}>Hello</div>, { // [!code --]
-const svg = await renderSvg(<div style={{ display: "flex" }}>Hello</div>, { // [!code ++]
+const svg = await render(<div style={{ display: "flex" }}>Hello</div>, { // [!code ++]
+  format: "svg", // [!code ++]
   width: 1200,
   height: 630,
   fonts: [{ name: "Inter", data: interBytes, weight: 400, style: "normal" }], // [!code --]
@@ -125,7 +126,7 @@ satori changes quickly, so this table names versions. `next/og` in Next.js 16.4 
 | Built-in font                     | Geist Regular       | None, `fonts` is required                       | Geist, Latin, weights 300 to 800                                  |
 | Output                            | PNG                 | SVG                                             | Raster, SVG, animation, PDF, paint tree                           |
 
-Takumi also takes HTML strings and node trees as input. See [Parsing templates](/docs/reference/helpers#parsing-templates).
+Takumi also takes HTML strings and node trees as input. See [Element trees](/docs/reference/render#element-trees).
 
 ## Rendering on a server
 

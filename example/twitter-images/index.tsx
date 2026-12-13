@@ -1,7 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fromJsx, type OutputFormat } from "takumi-js";
-import { Renderer } from "takumi-js/node";
+import { createRenderer, type OutputFormat } from "takumi-js";
 import { loadFonts, loadImages } from "./assets";
 import * as FiveHundredStars from "./components/500-stars";
 import * as GithubSocialPreview from "./components/github-social-preview";
@@ -57,13 +56,12 @@ async function render(
   // Fresh renderer per component: registered fonts persist on a renderer, so a
   // shared one would leak each component's fonts into the next render's
   // default font stack.
-  const renderer = new Renderer();
-  const jsxPrepareStart = performance.now();
-  const node = await fromJsx(<module.default />);
+  using renderer = createRenderer();
+  const assetsStart = performance.now();
   const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
   const renderStart = performance.now();
 
-  const buffer = await renderer.render(node, {
+  const buffer = await renderer.render(<module.default />, {
     width: module.width * ratio,
     height: module.height * ratio,
     devicePixelRatio: ratio,
@@ -76,12 +74,12 @@ async function render(
   });
 
   const end = performance.now();
-  const jsxPrepareMs = Math.round(renderStart - jsxPrepareStart);
+  const assetsMs = Math.round(renderStart - assetsStart);
   const renderMs = Math.round(end - renderStart);
-  const totalMs = Math.round(end - jsxPrepareStart);
+  const totalMs = Math.round(end - assetsStart);
 
   console.log(
-    `Rendered ${module.name} ${ratio}x in ${totalMs}ms (jsx prepare: ${jsxPrepareMs}ms, render: ${renderMs}ms)`,
+    `Rendered ${module.name} ${ratio}x in ${totalMs}ms (assets: ${assetsMs}ms, render: ${renderMs}ms)`,
   );
 
   const frameSuffix = frameIndex === undefined ? "" : `-${frameIndex}`;
@@ -91,10 +89,10 @@ async function render(
 }
 
 async function renderSvgFile(module: Component) {
-  const renderer = new Renderer();
-  const node = await fromJsx(<module.default />);
+  using renderer = createRenderer();
   const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
-  const svg = await renderer.renderSvg(node, {
+  const svg = await renderer.render(<module.default />, {
+    format: "svg",
     width: module.width,
     height: module.height,
     css: "css" in module ? module.css : [],
