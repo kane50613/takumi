@@ -1,4 +1,4 @@
-import type { Node } from "./types";
+import type { DocumentSource } from "./document";
 
 const LONE_SURROGATE = /\p{Cs}/u;
 
@@ -9,20 +9,22 @@ const MAX_DEPTH = 127;
 const MAX_JSON_STRING = 64 * 1024;
 
 /**
- * JSON text a binding reads in place of a node tree, faster than the tree, and off the main thread in napi.
+ * JSON text a binding reads in place of an element tree, faster than the tree, and off the main
+ * thread in napi.
  *
  * @internal
  */
 export type JsonSource = { json: string };
 
 /**
- * A node tree as {@link JsonSource} when JSON keeps every value in it within {@link MAX_DEPTH} and
- * every string within {@link MAX_JSON_STRING}, a copy of the tree's root otherwise, and HTML as is.
- * The copy gives each read its own object, which a wasm renderer's source cache keys on.
+ * An element tree as {@link JsonSource} when JSON keeps every value in it within
+ * {@link MAX_DEPTH} and every string within {@link MAX_JSON_STRING}, a copy of the tree's root
+ * otherwise, and HTML as is. The copy gives each read its own object, which a wasm renderer's
+ * source cache keys on.
  * @internal
  */
-export function toNativeSource(source: Node | string): Node | string | JsonSource {
-  if (typeof source === "string") {
+export function toNativeSource(source: DocumentSource): DocumentSource | JsonSource {
+  if (typeof source !== "object" || source === null) {
     return source;
   }
 
@@ -49,7 +51,7 @@ export function toNativeSource(source: Node | string): Node | string | JsonSourc
       }),
     };
   } catch {
-    return { ...source };
+    return Array.isArray(source) ? [...source] : { ...source };
   }
 }
 

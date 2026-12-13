@@ -56,7 +56,7 @@ function createNode(progress = 0) {
 function createScenes() {
   return Promise.all(
     [0, 0.33, 0.66, 1].map(async (progress) => {
-      const { node } = await createNode(progress);
+      const node = await createNode(progress);
 
       return { node, durationMs: 250 };
     }),
@@ -66,9 +66,7 @@ function createScenes() {
 const renderer = new Renderer();
 
 async function renderStill(options: RenderOptions) {
-  const { node, css } = await createNode();
-
-  return renderer.render(node, { ...options, css });
+  return renderer.render(await createNode(), options);
 }
 
 bench("createNode", createNode);

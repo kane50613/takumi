@@ -50,7 +50,7 @@ describe.each(["gif", "apng", "webp"] as const)("an animated %s", (format) => {
 
     for (const devicePixelRatio of [1, 2]) {
       const pixels = await renderer.render(
-        { type: "image", src: data },
+        { tag: "img", attrs: { src: data } },
         { devicePixelRatio, format: "raw" },
       );
 
@@ -67,13 +67,9 @@ describe.each(["gif", "apng", "webp"] as const)("an animated %s", (format) => {
     const data = await encoded;
     const pixels = await renderer.render(
       {
-        type: "container",
-        style: {
-          width: 20,
-          height: 20,
-          backgroundImage: "url(marker)",
-          backgroundSize: "100% 100%",
-        },
+        tag: "div",
+        style:
+          "width: 20px; height: 20px; background-image: url(marker); background-size: 100% 100%",
       },
       { width: 20, height: 20, format: "raw", images: [{ src: "marker", data }] },
     );

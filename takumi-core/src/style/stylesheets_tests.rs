@@ -8,6 +8,7 @@ use super::{
   StyleDeclarationBlock, stylesheets_vars::resolve_var_references,
 };
 use crate::{
+  diagnostics::{self, Warning},
   geometry::Size,
   style::{
     ComputedStyle, CssInput, CustomProperties, DeferredDeclaration, IgnoredDeclaration,
@@ -61,6 +62,24 @@ fn an_invalid_value_drops_only_its_declaration() {
       "height",
       "-1.5%"
     ))
+  );
+}
+
+/// An invalid value in a `style` attribute warns, naming the declaration and where it was, and a
+/// supported property is all that warns.
+#[test]
+fn an_invalid_style_attribute_value_warns() {
+  let (block, warnings) =
+    diagnostics::collect(|| StyleDeclarationBlock::parse_loosy("width: banana; height: 1px"));
+
+  assert_eq!(block.ignored.len(), 1);
+  assert!(
+    matches!(
+      warnings.as_slice(),
+      [Warning::InvalidCss { message }]
+        if message == "invalid value `width: banana` at line 1, column 1 of its `style` attribute"
+    ),
+    "{warnings:?}"
   );
 }
 

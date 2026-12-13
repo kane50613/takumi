@@ -1,11 +1,10 @@
 import { afterAll, describe, expect, mock, spyOn, test } from "bun:test";
-import { container, text } from "@takumi-rs/bindings-js/nodes";
+import type { Child } from "@takumi-rs/bindings-js/tools";
 import {
   type Fallback,
   type FallbackAsset,
   fontFromUrl,
   type FontLoader,
-  type Node,
   type PrepareOptions,
   Renderer,
 } from "../src/export";
@@ -34,11 +33,13 @@ afterAll(() => server.stop());
 const options = { width: 128, height: 64 } as const;
 const cjk: FontLoader = { name: "Noto Sans TC", data: cjkData };
 const font = (loader: FontLoader): FallbackAsset => ({ type: "font", font: loader });
-const line = (content: string, fontFamily?: string): Node =>
-  container({
-    style: { width: 128, height: 64, fontSize: 24, fontFamily, backgroundColor: "#fff" },
-    children: [text({ text: content })],
-  });
+const line = (content: string, fontFamily?: string): Child => ({
+  tag: "div",
+  style: `width: 128px; height: 64px; font-size: 24px; background-color: #fff${
+    fontFamily ? `; font-family: ${fontFamily}` : ""
+  }`,
+  children: content,
+});
 
 /** The warning for the font at `url` that failed to load. */
 const fontFailure = (url: string) =>
@@ -71,7 +72,7 @@ const printing = async <T>(run: () => Promise<T>) => {
 
 /** Prepares `node` with `renderer` and renders it once, collecting the warnings the render prints. */
 const prepareWarnings = async (
-  node: Node,
+  node: Child,
   prepareOptions: PrepareOptions,
   renderer = new Renderer(),
 ) => {
@@ -206,10 +207,12 @@ describe("loadFallbacks", () => {
   });
 
   test("loads the @font-face files a family it adds reaches", async () => {
-    const node = container({
-      style: { width: 128, height: 64, fontSize: 24, fontWeight: 700, backgroundColor: "#fff" },
-      children: [text({ text: "a中" })],
-    });
+    const node = {
+      tag: "div",
+      style:
+        "width: 128px; height: 64px; font-size: 24px; font-weight: 700; background-color: #fff",
+      children: "a中",
+    };
     const { warnings } = await prepareWarnings(node, {
       ...options,
       css: [

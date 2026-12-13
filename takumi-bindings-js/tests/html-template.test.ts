@@ -23,7 +23,7 @@ describe("html", () => {
   });
 
   test("reaches the renderer as the HTML it stands for", async () => {
-    const { node } = await resolveDocument(html`<div>${"<x>"}</div>`);
+    const node = await resolveDocument(html`<div>${"<x>"}</div>`);
 
     expect(node).toBe("<div>&lt;x&gt;</div>");
   });
@@ -32,7 +32,7 @@ describe("html", () => {
 describe("html with nested markup that resolves later", () => {
   test("keeps resolving nested markup whose text arrives later", async () => {
     const later = { isEscaped: true as const, toString: async () => "<b>ready</b>" };
-    const { node } = await resolveDocument(html`<div>${later}</div>`);
+    const node = await resolveDocument(html`<div>${later}</div>`);
 
     expect(node).toBe("<div><b>ready</b></div>");
   });
@@ -51,7 +51,7 @@ describe("html with nested markup that resolves later", () => {
       ],
     });
     // prettier-ignore
-    const { node } = await resolveDocument(html`<div>x</div>${appended}`);
+    const node = await resolveDocument(html`<div>x</div>${appended}`);
 
     expect(node).toBe("<div>x</div><i>late</i>");
   });
@@ -71,7 +71,7 @@ describe("html with nested markup that resolves later", () => {
       ],
     });
     // prettier-ignore
-    const { node } = await resolveDocument(html`${later}${appended}`);
+    const node = await resolveDocument(html`${later}${appended}`);
 
     expect(node).toBe("<b>ready</b><i>late</i>");
   });
@@ -93,7 +93,7 @@ describe("html with nested markup that resolves later", () => {
     // prettier-ignore
     const markup = html`<p>${html`${later}${appended}`}</p>`;
 
-    expect((await resolveDocument(markup)).node).toBe("<p><b>ready</b></p><i>late</i>");
-    expect((await resolveDocument(markup)).node).toBe("<p><b>ready</b></p><i>late</i>");
+    expect(await resolveDocument(markup)).toBe("<p><b>ready</b></p><i>late</i>");
+    expect(await resolveDocument(markup)).toBe("<p><b>ready</b></p><i>late</i>");
   });
 });

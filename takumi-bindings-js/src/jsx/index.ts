@@ -1,27 +1,16 @@
-import type { ComponentProps, ReactElement, ReactNode } from "react";
-import { container, image, text } from "../nodes";
-import { rootResult, type ConvertedNodes } from "../root";
-import type { Node, NodeMetadata, RgbaImage, ReactElementLike } from "../types";
-import { NodeMetadataReader, type HtmlProps } from "./metadata";
-export type { HtmlProps } from "./metadata";
+import type { ComponentProps, ReactNode } from "react";
+import type { HtmlChild, RgbaImage, ReactElementLike } from "../types";
+import { elementAttributes } from "./attributes";
 import { callWithDispatcher, getProperty, readContext, type RenderEnv } from "./dispatcher";
-import type { defaultStylePresets } from "./style-presets";
-import { serializeSvg } from "./svg";
-import { fromStaticMarkup } from "../html/markup";
 import { isEscapedHtml, resolveEscapedHtml } from "../escaped-html";
 import {
-  isAsciiWhitespace,
   componentRenderer,
   isFunctionComponent,
-  isHtmlElement,
-  isUnrenderedElement,
   isReactForwardRef,
   isFragmentLike,
   isReactMemo,
   isValidElement,
 } from "./utils";
-
-export * from "./style-presets";
 
 declare module "react" {
   interface DOMAttributes<T> {
@@ -29,28 +18,48 @@ declare module "react" {
   }
 }
 
+/**
+ * An element the JSX front end emits. Its attribute values stay `unknown` past the types React
+ * DOM writes, since only the renderer can tell image data.
+ */
+export interface JsxElement {
+  tag: string;
+  attrs: Record<string, unknown>;
+  style?: string;
+  children: JsxChild[];
+}
+
+/** A child the JSX front end emits. */
+export type JsxChild = JsxElement | HtmlChild | string;
+
+/**
+ * The elements takumi's own components, such as {@link Bitmap}, return in place of JSX. Only these
+ * pass through as children, so an object interpolated into JSX can never inject markup or fetches.
+ */
+const ownElements = new WeakSet<object>();
+
+function isOwnElement(node: object): node is JsxElement {
+  return ownElements.has(node);
+}
+
 export type BitmapProps = RgbaImage & Omit<ComponentProps<"img">, "src" | "width" | "height">;
 
-type BitmapImgProps = Omit<BitmapProps, keyof RgbaImage> & { src: RgbaImage };
-
 /** An `<img>` fed by raw RGBA pixels instead of an encoded file. */
-export function Bitmap({
-  width,
-  height,
-  data,
-  premultiplied,
-  ...props
-}: BitmapProps): ReactElement<BitmapImgProps, "img"> {
-  return {
-    type: "img",
-    props: { ...props, src: { width, height, data, premultiplied } },
-    key: null,
+export function Bitmap({ width, height, data, premultiplied, ...props }: BitmapProps): JsxElement {
+  const { attrs, style } = elementAttributes(props, "tw");
+  const element: JsxElement = {
+    tag: "img",
+    attrs: { ...attrs, src: { width, height, data, premultiplied } },
+    style,
+    children: [],
   };
+
+  ownElements.add(element);
+
+  return element;
 }
 
 export interface FromJsxOptions {
-  /** Style presets replacing Chromium's defaults, or `false` for none. */
-  defaultStyles?: typeof defaultStylePresets | false;
   /**
    * The JSX prop name used to pass Tailwind classes.
    *
@@ -59,18 +68,16 @@ export interface FromJsxOptions {
   tailwindClassesProperty?: string;
 }
 
-export interface FromJsxResult {
-  node: Node;
-  css: string[];
-}
+/**
+ * The element tree JSX renders to, as React DOM would write it: components rendered, context and
+ * hooks resolved, and props written as attributes. A list holds the roots in order.
+ */
+export async function fromJsx(element: unknown, options?: FromJsxOptions): Promise<JsxChild[]> {
+  const builder = new ElementBuilder(options?.tailwindClassesProperty ?? "tw", new Map(), {
+    current: 0,
+  });
 
-export async function fromJsx(
-  element: ReactNode | ReactElementLike,
-  options?: FromJsxOptions,
-): Promise<FromJsxResult> {
-  const builder = new NodeBuilder(new NodeMetadataReader(options), new Map(), { current: 0 });
-
-  return rootResult(await builder.build(element));
+  return builder.build(element);
 }
 
 const REACT_CONTEXT_TYPE = Symbol.for("react.context");
@@ -93,49 +100,67 @@ const selectValueBoundaries = new Set([
   "tr",
 ]);
 
-function emptyResult(): ConvertedNodes {
-  return { nodes: [], css: [] };
-}
-
-function nodeResult(node: Node): ConvertedNodes {
-  return { nodes: [node], css: [] };
-}
-
 /**
- * Converts React elements into Takumi nodes with the context values and hook ids of one traversal,
- * and the value of the `<select>` it is inside.
+ * Renders React elements into element tree children with the context values and hook ids of one
+ * traversal, and the value of the `<select>` it is inside.
  */
-class NodeBuilder implements RenderEnv {
+class ElementBuilder implements RenderEnv {
   constructor(
-    private readonly metadata: NodeMetadataReader,
+    private readonly tailwindProp: string,
     readonly contexts: ReadonlyMap<unknown, unknown>,
     readonly ids: { current: number },
     private readonly selectValue?: unknown,
   ) {}
 
-  async build(element: ReactNode | ReactElementLike): Promise<ConvertedNodes> {
-    if (element === undefined || element === null || element === false) {
-      return emptyResult();
+  /**
+   * The children `node` renders to, told apart by the marks their owners give them: text, Hono's
+   * escaped markup, an iterable, a React or Preact element, or an element one of takumi's own
+   * components returned. Any other object throws, as React throws for one.
+   */
+  async build(node: unknown): Promise<JsxChild[]> {
+    if (node === undefined || node === null || typeof node === "boolean") {
+      return [];
     }
 
-    // If element is a server component, wait for it to resolve first
-    if (element instanceof Promise) return this.build(await element);
-
-    if (isEscapedHtml(element)) {
-      return fromStaticMarkup(await resolveEscapedHtml(element), this.metadata);
+    if (typeof node === "string") {
+      return [node];
     }
 
-    // If element is an iterable, collect the children
-    if (typeof element === "object" && Symbol.iterator in element) return this.iterable(element);
+    if (typeof node === "number" || typeof node === "bigint") {
+      return [String(node)];
+    }
 
-    if (isValidElement(element)) return this.element(element);
+    // A server component resolves first.
+    if (node instanceof Promise) {
+      return this.build(await node);
+    }
 
-    return nodeResult(text({ text: String(element), preset: this.metadata.presets?.span }));
+    if (isEscapedHtml(node)) {
+      return [{ html: await resolveEscapedHtml(node) }];
+    }
+
+    if (isIterable(node)) {
+      return this.iterable(node);
+    }
+
+    if (isValidElement(node)) {
+      return this.element(node);
+    }
+
+    if (typeof node === "object" && isOwnElement(node)) {
+      return [node];
+    }
+
+    throw new TypeError(
+      `Objects are not valid as a JSX child (found ${typeof node === "object" ? "an object" : `a ${typeof node}`}).`,
+    );
   }
 
-  private async element(element: ReactElementLike): Promise<ConvertedNodes> {
+  private async element(element: ReactElementLike): Promise<JsxChild[]> {
     const contextResult = this.tryContext(element);
-    if (contextResult !== undefined) return contextResult;
+    if (contextResult !== undefined) {
+      return contextResult;
+    }
 
     const render = componentRenderer(element.type);
 
@@ -144,72 +169,39 @@ class NodeBuilder implements RenderEnv {
     }
 
     const wrapperResult = this.tryWrapper(element);
-    if (wrapperResult !== undefined) return wrapperResult;
+    if (wrapperResult !== undefined) {
+      return wrapperResult;
+    }
 
     if (isFragmentLike(element)) {
       return this.children(element);
     }
 
-    if (isHtmlElement(element, "style")) {
-      const css = collectStyleText(getElementChildren(element));
-      return {
-        nodes: [],
-        css: css && css.length > 0 ? [css] : [],
-      };
+    if (typeof element.type !== "string") {
+      return [];
     }
 
-    if (isHtmlElement(element, "head")) {
-      const children = await this.children(element);
-      return {
-        nodes: [],
-        css: children.css,
-      };
-    }
+    return [await this.hostElement(element.type, element)];
+  }
 
-    if (typeof element.type !== "string" || isUnrenderedElement(element.type)) {
-      return emptyResult();
-    }
+  /** A `tag` element with the attributes React DOM writes for its props, and its children. */
+  private async hostElement(tag: string, element: ReactElementLike): Promise<JsxElement> {
+    const props = propsOf(element);
+    const { attrs, style } = elementAttributes(this.attributeProps(tag, props), this.tailwindProp);
+    const innerHtml = getProperty(props.dangerouslySetInnerHTML, "__html");
+    const children =
+      typeof innerHtml === "string"
+        ? [{ html: innerHtml }]
+        : await this.childBuilder(tag, props).children(element);
 
-    const metadata = this.elementMetadata(element);
-
-    if (isHtmlElement(element, "br")) {
-      return nodeResult(text({ text: "\n", preset: this.metadata.presets?.br, ...metadata }));
-    }
-
-    if (isHtmlElement(element, "img")) {
-      if (!element.props.src) {
-        throw new Error("Image element must have a 'src' prop.");
-      }
-
-      return nodeResult(
-        image({ src: element.props.src, ...pixelDimensions(element.props), ...metadata }),
-      );
-    }
-
-    if (isHtmlElement(element, "svg")) {
-      return nodeResult(
-        image({ src: serializeSvg(element), ...pixelDimensions(element.props), ...metadata }),
-      );
-    }
-
-    const textChildren = foldedText(element);
-    if (textChildren !== undefined) {
-      return nodeResult(text({ text: textChildren, ...metadata }));
-    }
-
-    const children = await this.childBuilder(element.type, element.props).children(element);
-
-    return {
-      nodes: [container({ children: children.nodes, ...metadata })],
-      css: children.css,
-    };
+    return { tag, attrs, style, children };
   }
 
   /**
    * Resolves context providers and consumers. A `react.context` type is a provider on React 19
    * and a consumer on 18, told apart by its render-prop children.
    */
-  private tryContext(element: ReactElementLike): Promise<ConvertedNodes> | undefined {
+  private tryContext(element: ReactElementLike): Promise<JsxChild[]> | undefined {
     const type = element.type;
     if (typeof type !== "object" || type === null) return;
 
@@ -232,7 +224,7 @@ class NodeBuilder implements RenderEnv {
     }
   }
 
-  private tryWrapper(element: ReactElementLike): Promise<ConvertedNodes> | undefined {
+  private tryWrapper(element: ReactElementLike): Promise<JsxChild[]> | undefined {
     if (isReactForwardRef(element.type)) {
       const { render } = element.type;
       return this.functionComponent((props) => render(props, null), element.props);
@@ -250,33 +242,32 @@ class NodeBuilder implements RenderEnv {
     }
   }
 
-  private childrenWithContext(
-    element: ReactElementLike,
-    context: unknown,
-  ): Promise<ConvertedNodes> {
+  private childrenWithContext(element: ReactElementLike, context: unknown): Promise<JsxChild[]> {
     const contexts = new Map(this.contexts);
     contexts.set(context, getProperty(element.props, "value"));
 
-    return new NodeBuilder(this.metadata, contexts, this.ids, this.selectValue).children(element);
+    return new ElementBuilder(this.tailwindProp, contexts, this.ids, this.selectValue).children(
+      element,
+    );
   }
 
   /** The builder of the children of a `tag` element, with the `<select>` value they see. */
-  private childBuilder(tag: string, props: unknown): NodeBuilder {
+  private childBuilder(tag: string, props: unknown): ElementBuilder {
     if (tag === "select") {
       const value = getProperty(props, "value") ?? getProperty(props, "defaultValue");
 
-      return new NodeBuilder(this.metadata, this.contexts, this.ids, value);
+      return new ElementBuilder(this.tailwindProp, this.contexts, this.ids, value);
     }
 
     if (selectValueBoundaries.has(tag) && this.selectValue != null) {
-      return new NodeBuilder(this.metadata, this.contexts, this.ids);
+      return new ElementBuilder(this.tailwindProp, this.contexts, this.ids);
     }
 
     return this;
   }
 
   /** Whether an `<option>` is selected, as React DOM's `pushStartOption` decides. */
-  private optionSelected(props: HtmlProps): boolean {
+  private optionSelected(props: Record<string, unknown>): boolean {
     if (this.selectValue == null) {
       return Boolean(props.selected);
     }
@@ -289,7 +280,7 @@ class NodeBuilder implements RenderEnv {
     return selectValues.some((selectValue) => String(selectValue) === value);
   }
 
-  private consumer(element: ReactElementLike, context: unknown): Promise<ConvertedNodes> {
+  private consumer(element: ReactElementLike, context: unknown): Promise<JsxChild[]> {
     const children = getElementChildren(element);
     if (!isFunctionComponent(children)) return this.children(element);
 
@@ -299,21 +290,21 @@ class NodeBuilder implements RenderEnv {
   private async functionComponent(
     component: (props: unknown) => ReactNode,
     props: unknown,
-  ): Promise<ConvertedNodes> {
+  ): Promise<JsxChild[]> {
     return this.build(await callWithDispatcher(component, props, this));
   }
 
-  private children(element: ReactElementLike): Promise<ConvertedNodes> {
+  private children(element: ReactElementLike): Promise<JsxChild[]> {
     const children = getElementChildren(element);
     if (children === undefined) {
-      return Promise.resolve(emptyResult());
+      return Promise.resolve([]);
     }
 
     return this.build(children);
   }
 
-  private async iterable(iterable: Iterable<ReactNode>): Promise<ConvertedNodes> {
-    const groupedResults: ConvertedNodes[] = [];
+  private async iterable(iterable: Iterable<unknown>): Promise<JsxChild[]> {
+    const groupedResults: JsxChild[][] = [];
     const inFlight = new Set<Promise<void>>();
     let index = 0;
 
@@ -334,26 +325,11 @@ class NodeBuilder implements RenderEnv {
 
     await Promise.all(inFlight);
 
-    return {
-      nodes: groupedResults.flatMap((group) => group.nodes),
-      css: groupedResults.flatMap((group) => group.css),
-    };
-  }
-
-  private elementMetadata(element: ReactElementLike): NodeMetadata {
-    const props = this.attributeProps(element.type, element.props as HtmlProps);
-    const style = props.style;
-
-    return this.metadata.read(
-      typeof element.type === "string" ? element.type : undefined,
-      props,
-      props.className ?? props.class,
-      typeof style === "object" && style !== null ? style : undefined,
-    );
+    return groupedResults.flat();
   }
 
   /** The props of a `type` element React DOM writes attributes for, with `selected` as its `<select>` decides. */
-  private attributeProps(type: unknown, props: HtmlProps): HtmlProps {
+  private attributeProps(type: string, props: Record<string, unknown>): Record<string, unknown> {
     if (type === "select") {
       const { value: _value, defaultValue: _defaultValue, ...attributes } = props;
 
@@ -368,23 +344,8 @@ class NodeBuilder implements RenderEnv {
   }
 }
 
-/** `width` and `height` given in pixels. The renderer reads every other length from the attributes. */
-function pixelDimensions({
-  width,
-  height,
-}: {
-  width?: number | string;
-  height?: number | string;
-}): { width?: number; height?: number } {
-  return { width: pixels(width), height: pixels(height) };
-}
-
-function pixels(value: number | string | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
-function getElementChildren(element: ReactElementLike): ReactNode | undefined {
-  return getProperty(element.props, "children") as ReactNode | undefined;
+function getElementChildren(element: ReactElementLike): unknown {
+  return getProperty(element.props, "children");
 }
 
 /** An `<option>`'s children joined into its value, as React DOM's `flattenOptionChildren` joins them. */
@@ -404,75 +365,9 @@ function isIterable(value: unknown): value is Iterable<unknown> {
   return typeof value === "object" && value !== null && Symbol.iterator in value;
 }
 
-/** The text an element folds into itself, its children as one string unless that is only white space. */
-function foldedText(element: ReactElementLike): string | undefined {
-  const text = collectText(element);
+/** An element's props as the record JSX gives a host element. */
+function propsOf(element: ReactElementLike): Record<string, unknown> {
+  const props: unknown = element.props;
 
-  return text === undefined || isAsciiWhitespace(text) ? undefined : text;
-}
-
-/** An element's children as one string, when they are all text; fragments are looked through. */
-function collectText(element: ReactElementLike): string | undefined {
-  const children = getElementChildren(element);
-
-  if (typeof children === "string") return children;
-  if (typeof children === "number") return String(children);
-
-  if (isEscapedHtml(children)) {
-    return;
-  }
-
-  if (isIterable(children)) {
-    return collectTextFromIterable(children);
-  }
-
-  if (isValidElement(children) && isFragmentLike(children)) {
-    return collectText(children);
-  }
-}
-
-/** Joins string and number children; `undefined` when empty or when any child is neither. */
-function collectTextFromIterable(children: Iterable<unknown>): string | undefined {
-  let text: string | undefined;
-
-  for (const child of children) {
-    if (typeof child !== "string" && typeof child !== "number") return;
-
-    text = (text ?? "") + child;
-  }
-
-  return text;
-}
-
-function collectStyleText(node: unknown): string | undefined {
-  if (typeof node === "string") return node;
-  if (typeof node === "number") return String(node);
-  if (
-    node === null ||
-    node === undefined ||
-    typeof node === "boolean" ||
-    typeof node === "symbol"
-  ) {
-    return "";
-  }
-
-  if (isIterable(node)) {
-    return collectStyleTextFromIterable(node);
-  }
-
-  if (!isValidElement(node)) return;
-
-  return collectStyleText(getElementChildren(node));
-}
-
-function collectStyleTextFromIterable(children: Iterable<unknown>): string | undefined {
-  const chunks: string[] = [];
-
-  for (const child of children) {
-    const chunk = collectStyleText(child);
-    if (chunk === undefined) return;
-    chunks.push(chunk);
-  }
-
-  return chunks.join("");
+  return typeof props === "object" && props !== null ? { ...props } : {};
 }

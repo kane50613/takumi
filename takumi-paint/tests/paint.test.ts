@@ -1,7 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, image, text } from "@takumi-rs/bindings-js/nodes";
 import {
   type BoxNode,
   Painter,
@@ -25,8 +24,8 @@ describe("Painter.paint", () => {
     const local = new Painter();
 
     try {
-      const first = await local.paint(text({ text: "dispose" }));
-      const second = await local.paint(text({ text: "dispose" }));
+      const first = await local.paint("dispose");
+      const second = await local.paint("dispose");
       const snapshot = first.toJSON();
 
       first.free();
@@ -37,7 +36,7 @@ describe("Painter.paint", () => {
       expect(second.toJSON()).toEqual(snapshot);
       second.free();
 
-      const third = await local.paint(text({ text: "dispose" }));
+      const third = await local.paint("dispose");
 
       {
         using disposed = third;
@@ -53,7 +52,7 @@ describe("Painter.paint", () => {
   it("matches prefers-color-scheme: dark under colorScheme", async () => {
     const paintBackground = async (colorScheme: "light" | "dark" | undefined) => {
       const tree = await painter.paint(
-        container({ id: "scheme", style: { width: 4, height: 4 } }),
+        { tag: "div", attrs: { id: "scheme" }, style: "width: 4px; height: 4px" },
         {
           width: 4,
           height: 4,
@@ -74,10 +73,13 @@ describe("Painter.paint", () => {
   });
 
   it("points each glyph at where its cluster starts in the run's text", async () => {
-    const tree = await painter.paint(text({ text: "café ok", style: { fontSize: 32 } }), {
-      width: 400,
-      height: 100,
-    });
+    const tree = await painter.paint(
+      { tag: "p", style: "font-size: 32px", children: "café ok" },
+      {
+        width: 400,
+        height: 100,
+      },
+    );
     const [run] = runs(tree);
 
     expect(run?.glyphs.map((glyph) => glyph.cluster)).toEqual([0, 1, 2, 3, 4, 5, 6]);
@@ -85,18 +87,20 @@ describe("Painter.paint", () => {
 
   it("writes every node, effect, and glyph outline to JSON", async () => {
     const tree = await painter.paint(
-      container({
-        id: "card",
-        style: { display: "flex", width: 300, padding: 20 },
+      {
+        tag: "div",
+        attrs: { id: "card" },
+        style: "display: flex; width: 300px; padding: 20px",
         children: [
-          container({
-            id: "clipped",
-            style: { width: 100, height: 100, clipPath: "circle(40%)" },
-            children: [text({ text: "clipped" })],
-          }),
-          text({ text: "Hello paint", style: { fontSize: 32 } }),
+          {
+            tag: "div",
+            attrs: { id: "clipped" },
+            style: "width: 100px; height: 100px; clip-path: circle(40%)",
+            children: "clipped",
+          },
+          { tag: "p", style: "font-size: 32px", children: "Hello paint" },
         ],
-      }),
+      },
       { width: 400, height: 200 },
     );
     const json: SerializedPaintTree = JSON.parse(JSON.stringify(tree));
@@ -124,38 +128,43 @@ describe("Painter.paint", () => {
   });
 
   it("outlines each glyph of a run on its own", async () => {
-    const tree = await painter.paint(text({ text: "paint", style: { fontSize: 32 } }), {
-      width: 400,
-      height: 100,
-    });
+    const tree = await painter.paint(
+      { tag: "p", style: "font-size: 32px", children: "paint" },
+      {
+        width: 400,
+        height: 100,
+      },
+    );
     const [run] = runs(tree);
     const outlines = run?.outlines() ?? [];
 
     expect(outlines).toHaveLength(5);
     expect(outlines.every((outline) => outline?.startsWith("M"))).toBe(true);
 
-    const spaced = await painter.paint(text({ text: "a b", style: { fontSize: 32 } }), {
-      width: 400,
-      height: 100,
-    });
+    const spaced = await painter.paint(
+      { tag: "p", style: "font-size: 32px", children: "a b" },
+      {
+        width: 400,
+        height: 100,
+      },
+    );
 
     expect(runs(spaced)[0]?.outlines()[1]).toBe("");
   });
 
   it("resolves a box's decorations into drawables and its text into runs", async () => {
     const tree = await painter.paint(
-      container({
-        id: "card",
-        style: {
-          display: "flex",
-          width: 300,
-          padding: 20,
-          backgroundColor: "#F7F3EC",
-          border: "4px solid #B3261E",
-          borderRadius: 12,
+      {
+        tag: "div",
+        attrs: { id: "card" },
+        style:
+          "display: flex; width: 300px; padding: 20px; background-color: #F7F3EC; border: 4px solid #B3261E; border-radius: 12px",
+        children: {
+          tag: "p",
+          style: "font-size: 32px; color: rgb(0, 0, 255)",
+          children: "Hello paint",
         },
-        children: [text({ text: "Hello paint", style: { fontSize: 32, color: "rgb(0, 0, 255)" } })],
-      }),
+      },
       { width: 600, height: 300 },
     );
 
@@ -202,10 +211,10 @@ describe("Painter.paint", () => {
 
   it("sizes an SVG image from its root element", async () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="2in" viewBox="0 0 4 1"><rect width="4" height="1"/></svg>`;
-    const tree = await painter.paint(container({ id: "wrap", children: [image({ src: svg })] }), {
-      width: 400,
-      height: 200,
-    });
+    const tree = await painter.paint(
+      { tag: "div", attrs: { id: "wrap" }, children: { tag: "img", attrs: { src: svg } } },
+      { width: 400, height: 200 },
+    );
 
     const picture = tree.nodes.find((node) => node.type === "image");
     expect([picture?.width, picture?.height]).toEqual([192, 48]);
@@ -323,12 +332,15 @@ describe("font subsets", () => {
     const cyrillic = subset("cyrillic", [0x400, 0x4ff]);
     const greek = subset("greek", [0x370, 0x3ff]);
 
-    await new Painter().paint(container({ tagName: "div", children: [text({ text: "a" })] }), {
-      width: 20,
-      height: 20,
-      css: ["div::before { content: 'Ж' }"],
-      fonts: [latin, cyrillic, greek],
-    });
+    await new Painter().paint(
+      { tag: "div", children: "a" },
+      {
+        width: 20,
+        height: 20,
+        css: ["div::before { content: 'Ж' }"],
+        fonts: [latin, cyrillic, greek],
+      },
+    );
 
     expect(latin.data).toHaveBeenCalledTimes(1);
     expect(cyrillic.data).toHaveBeenCalledTimes(1);

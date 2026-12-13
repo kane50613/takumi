@@ -6,28 +6,22 @@ describe("preact trees traverse natively", () => {
   test("renders components", async () => {
     const Label = ({ text }: { text: string }) => h("p", { tw: "font-bold" }, text);
 
-    const { node } = await fromJsx(h("div", null, h(Label, { text: "count 7" })));
+    const tree = await fromJsx(h("div", null, h(Label, { text: "count 7" })));
 
-    expect(node).toMatchObject({
-      type: "container",
-      tagName: "div",
-      children: [
-        {
-          type: "text",
-          text: "count 7",
-          tw: "font-bold",
-        },
-      ],
-    });
+    expect(tree).toEqual([
+      {
+        tag: "div",
+        attrs: {},
+        children: [{ tag: "p", attrs: { tw: "font-bold" }, children: ["count 7"] }],
+      },
+    ]);
   });
 
   test("keeps inline styles from preact host elements", async () => {
-    const { node } = await fromJsx(h("div", { style: { backgroundColor: "red" } }, "styled"));
+    const tree = await fromJsx(h("div", { style: { backgroundColor: "red" } }, "styled"));
 
-    expect(node).toMatchObject({
-      type: "text",
-      text: "styled",
-      style: expect.objectContaining({ backgroundColor: "red" }),
-    });
+    expect(tree).toEqual([
+      { tag: "div", attrs: {}, style: "background-color:red", children: ["styled"] },
+    ]);
   });
 });

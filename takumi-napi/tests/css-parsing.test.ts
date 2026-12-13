@@ -7,47 +7,38 @@ describe("CSS style parsing", () => {
   it("parses a broad set of container layout and visual styles", async () => {
     const result = await renderer.measure(
       {
-        type: "container",
-        style: {
-          width: 320,
-          height: 180,
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-          alignItems: "stretch",
-          gap: "12px",
-          padding: "16px 20px",
-          margin: "4px",
-          backgroundColor: "#111827",
-          color: "white",
-          border: "2px solid #374151",
-          borderRadius: "12px / 8px",
-          opacity: 0.95,
-          overflow: "hidden",
-          position: "relative",
-          transform: "translateX(8px) translateY(4px) scale(1)",
-          transformOrigin: "0 0",
-          boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
-          backgroundImage: "linear-gradient(to bottom right, rgba(255,255,255,0.08), transparent)",
-        },
+        tag: "div",
+        style: [
+          "width: 320px",
+          "height: 180px",
+          "display: flex",
+          "flex-direction: column",
+          "justify-content: space-between",
+          "align-items: stretch",
+          "gap: 12px",
+          "padding: 16px 20px",
+          "margin: 4px",
+          "background-color: #111827",
+          "color: white",
+          "border: 2px solid #374151",
+          "border-radius: 12px / 8px",
+          "opacity: 0.95",
+          "overflow: hidden",
+          "position: relative",
+          "transform: translateX(8px) translateY(4px) scale(1)",
+          "transform-origin: 0 0",
+          "box-shadow: 0 8px 24px rgba(0,0,0,0.25)",
+          "background-image: linear-gradient(to bottom right, rgba(255,255,255,0.08), transparent)",
+        ].join("; "),
         children: [
           {
-            type: "container",
-            style: {
-              width: "100%",
-              height: 48,
-              backgroundColor: "rgba(255,255,255,0.08)",
-              borderRadius: 8,
-            },
+            tag: "div",
+            style:
+              "width: 100%; height: 48px; background-color: rgba(255,255,255,0.08); border-radius: 8px",
           },
           {
-            type: "container",
-            style: {
-              width: "60%",
-              height: 24,
-              backgroundColor: "#60a5fa",
-              opacity: 0.8,
-            },
+            tag: "div",
+            style: "width: 60%; height: 24px; background-color: #60a5fa; opacity: 0.8",
           },
         ],
       },
@@ -62,37 +53,32 @@ describe("CSS style parsing", () => {
   it("parses text truncation and typography styles", async () => {
     const result = await renderer.measure(
       {
-        type: "container",
-        style: {
-          width: 360,
-          padding: "12px",
-          backgroundColor: "#f3f4f6",
+        tag: "div",
+        style: "width: 360px; padding: 12px; background-color: #f3f4f6",
+        children: {
+          tag: "div",
+          style: [
+            "width: 100%",
+            "display: flex",
+            "font-size: 20px",
+            "font-weight: 700",
+            "line-height: 1.3",
+            "letter-spacing: -0.02em",
+            "color: #111827",
+            "text-align: left",
+            "text-transform: none",
+            "text-decoration: underline",
+            "text-decoration-thickness: 2px",
+            "text-shadow: 0 1px 2px rgba(0,0,0,0.15)",
+            "text-overflow: ellipsis",
+            "line-clamp: 1",
+            "overflow: hidden",
+            "word-break: break-all",
+            "text-wrap: pretty",
+          ].join("; "),
+          children:
+            "This is a long text node used to validate CSS parsing for typography and truncation related style properties.",
         },
-        children: [
-          {
-            type: "text",
-            text: "This is a long text node used to validate CSS parsing for typography and truncation related style properties.",
-            style: {
-              width: "100%",
-              display: "flex",
-              fontSize: "20px",
-              fontWeight: "700",
-              lineHeight: 1.3,
-              letterSpacing: "-0.02em",
-              color: "#111827",
-              textAlign: "left",
-              textTransform: "none",
-              textDecoration: "underline",
-              textDecorationThickness: "2px",
-              textShadow: "0 1px 2px rgba(0,0,0,0.15)",
-              textOverflow: "ellipsis",
-              lineClamp: "1",
-              overflow: "hidden",
-              wordBreak: "break-all",
-              textWrap: "pretty",
-            },
-          },
-        ],
       },
       { width: 360 },
     );
@@ -101,50 +87,31 @@ describe("CSS style parsing", () => {
     expect(result.children).toHaveLength(1);
   });
 
-  it("parses additional sizing and positioning values as strings", async () => {
+  it("parses additional sizing and positioning values", async () => {
     const result = await renderer.measure(
       {
-        type: "container",
-        style: {
-          width: 400,
-          height: 220,
-          position: "relative",
-          backgroundColor: "white",
-          padding: "8px",
-        },
+        tag: "div",
+        style:
+          "width: 400px; height: 220px; position: relative; background-color: white; padding: 8px",
         children: [
           {
-            type: "container",
-            style: {
-              position: "absolute",
-              top: "10px",
-              right: "12px",
-              width: "50%",
-              minHeight: "32px",
-              maxWidth: "200px",
-              backgroundColor: "tomato",
-              borderRadius: "9999px",
-            },
+            tag: "div",
+            style: [
+              "position: absolute",
+              "top: 10px",
+              "right: 12px",
+              "width: 50%",
+              "min-height: 32px",
+              "max-width: 200px",
+              "background-color: tomato",
+              "border-radius: 9999px",
+            ].join("; "),
           },
           {
-            type: "container",
-            style: {
-              width: "100%",
-              height: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            },
-            children: [
-              {
-                type: "text",
-                text: "ok",
-                style: {
-                  fontSize: 16,
-                  color: "black",
-                },
-              },
-            ],
+            tag: "div",
+            style:
+              "width: 100%; height: 100%; display: flex; align-items: center; justify-content: center",
+            children: { tag: "div", style: "font-size: 16px; color: black", children: "ok" },
           },
         ],
       },

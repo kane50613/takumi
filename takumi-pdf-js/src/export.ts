@@ -1,6 +1,5 @@
 import {
   type CssInput,
-  type Node,
   type DocumentInput,
   type FallbacksLoader,
   type FontLoader,
@@ -386,15 +385,15 @@ export type PreparedRenderOptions = ConformanceOptions &
   };
 
 /** A document {@link PdfRenderer.prepare} readied, with its fonts and images loaded. */
-export type PreparedSource = Prepared<Node | string | JsonSource, DocumentLayout>;
+export type PreparedSource = Prepared<unknown, DocumentLayout>;
 
 /** The binding options a document lays out with, its bands resolved to what the wasm side reads. */
 type DocumentLayout = DistributiveOmit<
   PrepareOptions,
   keyof SourceExtras | "css" | "header" | "footer" | "pages"
 > & {
-  header?: Node | string;
-  footer?: Node | string;
+  header?: unknown;
+  footer?: unknown;
   pages?: PageRules;
   css?: CssInput[];
 };
@@ -441,10 +440,7 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
         page[band] = false;
         continue;
       }
-      const { node, css } = await resolveDocument(value);
-
-      page[band] = node;
-      resolved.css.push(...css);
+      page[band] = await resolveDocument(value);
     }
     resolved.pages[rule] = page;
   }
@@ -452,12 +448,8 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
 }
 
 /** What the wasm side reads a document as: HTML as written, a tree as JSON when it can, or JSX rendered. */
-async function resolveNode(
-  input: NodeInput,
-): Promise<{ node: Node | string | JsonSource; css: string[] }> {
-  const { node, css } = await resolveDocument(input);
-
-  return { node: toNativeSource(node), css };
+async function resolveNode(input: NodeInput): Promise<unknown> {
+  return toNativeSource(await resolveDocument(input));
 }
 
 /** A document's main tree as the wasm side reads it, and the layout options that carry its bands and the CSS they bring. */
@@ -478,17 +470,12 @@ async function resolveLayout(
   ]);
 
   return {
-    node: main.node,
+    node: main,
     layout: {
-      header: headerResult?.node,
-      footer: footerResult?.node,
+      header: headerResult,
+      footer: footerResult,
       pages: pagesResult?.pages,
-      css: sheetsOf(css, [
-        ...main.css,
-        ...(headerResult?.css ?? []),
-        ...(footerResult?.css ?? []),
-        ...(pagesResult?.css ?? []),
-      ]),
+      css: sheetsOf(css, []),
     },
   };
 }
@@ -562,11 +549,11 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
       layout: { css, ...rest },
     } = splitExtras(options);
     const main = await resolveNode(node);
-    const layout = { ...rest, css: sheetsOf(css, main.css) };
+    const layout = { ...rest, css: sheetsOf(css, []) };
 
     // The tree measured may itself be a band, so its counters are always in play.
-    const prepared = await readSource(fonts, main.node, layout, extras, (request) =>
-      inner.needs(main.node, ...needsArgs(layout, request)),
+    const prepared = await readSource(fonts, main, layout, extras, (request) =>
+      inner.needs(main, ...needsArgs(layout, request)),
     );
 
     return (

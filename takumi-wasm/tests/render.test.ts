@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, image, text } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../bundlers/node";
 
 const assetsRoot = join(import.meta.dir, "../../assets");
@@ -30,28 +29,15 @@ const manropeFont = await readFile(join(fontsRoot, fontFiles[0]));
 const localImage = await readFile(localImagePath);
 const dataUri = `data:image/png;base64,${Buffer.from(localImage).toString("base64")}`;
 
-const node = container({
+const node = {
+  tag: "div",
+  style:
+    "display: flex; justify-content: center; align-items: center; gap: 1.5rem; font-size: 1.5rem; background-color: white; width: 100%; height: 100%",
   children: [
-    image({
-      src: dataUri,
-      width: 96,
-      height: 96,
-      style: {
-        borderRadius: "25%",
-      },
-    }),
-    text({ text: "Data URI" }),
+    { tag: "img", attrs: { src: dataUri, width: 96, height: 96 }, style: "border-radius: 25%" },
+    "Data URI",
   ],
-  style: {
-    justifyContent: "center",
-    alignItems: "center",
-    gap: "1.5rem",
-    fontSize: "1.5rem",
-    backgroundColor: "white",
-    width: "100%",
-    height: "100%",
-  },
-});
+};
 
 describe("setup", () => {
   test(`registerFont (${fonts.length})`, async () => {
@@ -132,10 +118,11 @@ describe("render", () => {
     }
 
     const result = await renderer.render(
-      container({
-        children: [image({ src: { width: 8, height: 8, data } })],
-        style: { display: "flex", width: "100%", height: "100%", backgroundColor: "black" },
-      }),
+      {
+        tag: "div",
+        style: "display: flex; width: 100%; height: 100%; background-color: black",
+        children: { tag: "img", attrs: { src: { width: 8, height: 8, data } } },
+      },
       { width: 8, height: 8, format: "raw" },
     );
 
@@ -153,10 +140,14 @@ describe("render", () => {
     }
 
     const result = await renderer.render(
-      container({
-        children: [image({ src: { width: 8, height: 8, data, premultiplied: true } })],
-        style: { display: "flex", width: "100%", height: "100%", backgroundColor: "black" },
-      }),
+      {
+        tag: "div",
+        style: "display: flex; width: 100%; height: 100%; background-color: black",
+        children: {
+          tag: "img",
+          attrs: { src: { width: 8, height: 8, data, premultiplied: true } },
+        },
+      },
       { width: 8, height: 8, format: "raw" },
     );
 
@@ -167,7 +158,13 @@ describe("render", () => {
   test("raw RGBA image source rejects mismatched length", async () => {
     await expect(
       renderer.render(
-        container({ children: [image({ src: { width: 8, height: 8, data: new Uint8Array(4) } })] }),
+        {
+          tag: "div",
+          children: {
+            tag: "img",
+            attrs: { src: { width: 8, height: 8, data: new Uint8Array(4) } },
+          },
+        },
         {
           width: 8,
           height: 8,
@@ -230,13 +227,7 @@ describe("render", () => {
 
   test("with default fonts disabled", async () => {
     const result = await rendererWithoutDefaultFonts.render(
-      text({
-        text: "Manrope",
-        style: {
-          fontFamily: "Manrope",
-          fontSize: "2rem",
-        },
-      }),
+      { tag: "div", style: "font-family: Manrope; font-size: 2rem", children: "Manrope" },
       {
         width: 400,
         height: 120,
@@ -251,10 +242,7 @@ describe("render", () => {
 describe("renderAsDataUrl", () => {
   test("with timeMs applied to stylesheet animation", async () => {
     const animated = await renderer.measure(
-      {
-        type: "container",
-        tagName: "div",
-      },
+      { tag: "div" },
       {
         width: 200,
         height: 100,
@@ -366,16 +354,12 @@ describe("renderAsDataUrl", () => {
     });
 
     test("applies structured keyframes over the timeline", async () => {
-      const base = { width: "128px", height: "128px", backgroundColor: "#ef4444" } as const;
-      const staticNode = container({ style: base });
-      const animatedNode = container({
-        style: {
-          ...base,
-          animationName: "grow",
-          animationDuration: "1000ms",
-          animationIterationCount: "infinite",
-        },
-      });
+      const base = "width: 128px; height: 128px; background-color: #ef4444";
+      const staticNode = { tag: "div", style: base };
+      const animatedNode = {
+        tag: "div",
+        style: `${base}; animation-name: grow; animation-duration: 1000ms; animation-iteration-count: infinite`,
+      };
       const grow = {
         keyframes: "grow",
         steps: [
@@ -408,10 +392,7 @@ describe("renderAsDataUrl", () => {
 
   test("with a keyframes rule in css", async () => {
     const animated = await renderer.measure(
-      {
-        type: "container",
-        tagName: "div",
-      },
+      { tag: "div" },
       {
         width: 200,
         height: 100,

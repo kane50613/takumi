@@ -1,22 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
-import { isNode } from "../src/nodes";
 import { resolveDocument } from "../src/document";
 import { lazy, sheetsOf } from "../src/wasm-renderer";
 
 describe("resolveDocument", () => {
-  test("keeps HTML and node trees as they are", async () => {
-    const tree = { type: "text" as const, text: "a" };
+  test("keeps HTML and element trees as they are", async () => {
+    const tree = { tag: "p", children: "a" };
 
-    expect(await resolveDocument("<p>a</p>")).toEqual({ node: "<p>a</p>", css: [] });
-    expect(await resolveDocument(tree)).toEqual({ node: tree, css: [] });
+    expect(await resolveDocument("<p>a</p>")).toBe("<p>a</p>");
+    expect(await resolveDocument(tree)).toBe(tree);
   });
 
   test("renders JSX whose element type a node tree also uses", async () => {
     const element = createElement("image", { href: "a.png" });
 
-    expect(isNode(element)).toBeFalse();
-    expect((await resolveDocument(element)).node).not.toBe(element);
+    expect(await resolveDocument(element)).toEqual([
+      { tag: "image", attrs: { href: "a.png" }, children: [] },
+    ]);
   });
 });
 

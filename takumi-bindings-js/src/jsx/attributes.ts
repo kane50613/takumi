@@ -1,0 +1,217 @@
+import { camelToKebab } from "./utils";
+
+/** Props React DOM writes no attribute for, or which the element builder reads itself. */
+const nonAttributeProps = new Set([
+  "children",
+  "style",
+  "ref",
+  "key",
+  "dangerouslySetInnerHTML",
+  "suppressHydrationWarning",
+  "suppressContentEditableWarning",
+]);
+
+/** The props React DOM writes `true` and `false` for, as it does any `aria-*` or `data-*` prop. */
+const booleanishProps = new Set(["contentEditable", "draggable", "spellCheck"]);
+
+/** The attribute names React DOM writes for props that spell them otherwise. */
+const attributeNames: Record<string, string> = {
+  acceptCharset: "accept-charset",
+  className: "class",
+  htmlFor: "for",
+  httpEquiv: "http-equiv",
+};
+
+// React DOM's `possibleStandardNames` for SVG presentation attributes, which it writes in kebab case.
+const kebabCaseProps = new Set(
+  "accentHeight alignmentBaseline arabicForm baselineShift capHeight clipPath clipRule colorInterpolation colorInterpolationFilters colorProfile colorRendering dominantBaseline enableBackground fillOpacity fillRule floodColor floodOpacity fontFamily fontSize fontSizeAdjust fontStretch fontStyle fontVariant fontWeight glyphName glyphOrientationHorizontal glyphOrientationVertical horizAdvX horizOriginX imageRendering letterSpacing lightingColor markerEnd markerMid markerStart overlinePosition overlineThickness paintOrder pointerEvents renderingIntent shapeRendering stopColor stopOpacity strikethroughPosition strikethroughThickness strokeDasharray strokeDashoffset strokeLinecap strokeLinejoin strokeMiterlimit strokeOpacity strokeWidth textAnchor textDecoration textRendering transformOrigin underlinePosition underlineThickness unicodeBidi unicodeRange unitsPerEm vAlphabetic vHanging vIdeographic vMathematical vectorEffect vertAdvY vertOriginX vertOriginY wordSpacing writingMode xHeight".split(
+    " ",
+  ),
+);
+
+// React DOM's `unitlessNumbers`, the style properties whose numbers it writes without `px`.
+const unitlessNumbers = new Set(
+  "animationIterationCount aspectRatio borderImageOutset borderImageSlice borderImageWidth boxFlex boxFlexGroup boxOrdinalGroup columnCount columns flex flexGrow flexPositive flexShrink flexNegative flexOrder gridArea gridRow gridRowEnd gridRowSpan gridRowStart gridColumn gridColumnEnd gridColumnSpan gridColumnStart fontWeight lineClamp lineHeight opacity order orphans scale tabSize widows zIndex zoom fillOpacity floodOpacity stopOpacity strokeDasharray strokeDashoffset strokeMiterlimit strokeOpacity strokeWidth MozAnimationIterationCount MozBoxFlex MozBoxFlexGroup MozLineClamp msAnimationIterationCount msFlex msZoom msFlexGrow msFlexNegative msFlexOrder msFlexPositive msFlexShrink msGridColumn msGridColumnSpan msGridRow msGridRowSpan WebkitAnimationIterationCount WebkitBoxFlex WebKitBoxFlexGroup WebkitBoxOrdinalGroup WebkitColumnCount WebkitColumns WebkitFlex WebkitFlexGrow WebkitFlexPositive WebkitFlexShrink WebkitLineClamp".split(
+    " ",
+  ),
+);
+
+const cssPropertyName = /^(?:--|-?[A-Za-z_\u0080-\u{10FFFF}])[\w\u0080-\u{10FFFF}-]*$/u;
+const cssClosingBrackets = new Map([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+]);
+
+/**
+ * What an element's props give its element: the attributes and the `style` text. An attribute
+ * value is `unknown` past the types React DOM writes, since only the renderer can tell image data.
+ */
+export interface ElementAttributes {
+  attrs: Record<string, unknown>;
+  style: string | undefined;
+}
+
+/**
+ * The attributes React DOM writes for `props`, with the prop named `tailwindProp` as `tw`, and
+ * the `style` text its `style` prop sets.
+ */
+export function elementAttributes(
+  props: Record<string, unknown>,
+  tailwindProp: string,
+): ElementAttributes {
+  const attrs: Record<string, unknown> = {};
+
+  for (const [name, value] of Object.entries(props)) {
+    // `className` wins over `class`, as React DOM writes it first and an HTML parser keeps the first.
+    if (nonAttributeProps.has(name) || (name === "class" && props.className != null)) {
+      continue;
+    }
+
+    const attribute = attributeValue(name, value);
+
+    if (attribute !== undefined) {
+      attrs[name === tailwindProp ? "tw" : attributeName(name)] = attribute;
+    }
+  }
+
+  const style = props.style;
+
+  return { attrs, style: typeof style === "string" ? style : declarationsText(style) };
+}
+
+/** The attribute name React DOM writes for the prop `name`. */
+function attributeName(name: string): string {
+  return attributeNames[name] ?? (kebabCaseProps.has(name) ? camelToKebab(name) : name);
+}
+
+/**
+ * The value React DOM writes for the prop `name`, `undefined` when it writes none, as for a
+ * function. Image data passes through, since only the renderer reads it.
+ */
+function attributeValue(name: string, value: unknown): unknown {
+  if (typeof value === "boolean") {
+    if (booleanishProps.has(name) || name.startsWith("aria-") || name.startsWith("data-")) {
+      return String(value);
+    }
+
+    return value;
+  }
+
+  if (typeof value === "string" || typeof value === "number") {
+    return value;
+  }
+
+  if (typeof value === "bigint") {
+    return String(value);
+  }
+
+  if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
+    return value;
+  }
+
+  // An object can only be raw RGBA pixels, which the renderer reads and checks.
+  if (typeof value === "object" && value !== null) {
+    return value;
+  }
+
+  return undefined;
+}
+
+/**
+ * The `style` text a style object sets, as React DOM's `pushStyleAttribute` writes it, `undefined`
+ * when it sets nothing.
+ * <https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/server/ReactFizzConfigDOM.js>
+ */
+export function declarationsText(style: unknown): string | undefined {
+  if (typeof style !== "object" || style === null) {
+    return undefined;
+  }
+
+  const declarations = Object.entries(style)
+    .filter(([, value]) => value != null && typeof value !== "boolean" && value !== "")
+    .map(([key, value]) => {
+      const property = key.startsWith("--") ? key : camelToKebab(key);
+      const text =
+        typeof value === "number" &&
+        value !== 0 &&
+        !key.startsWith("--") &&
+        !unitlessNumbers.has(key)
+          ? `${value}px`
+          : String(value).trim();
+
+      if (!cssPropertyName.test(property)) {
+        throw new Error(`Invalid style property: ${JSON.stringify(key)}`);
+      }
+
+      if (!isCssDeclarationValue(text)) {
+        throw new Error(`Invalid style value: ${JSON.stringify(text)}`);
+      }
+
+      return `${property}:${text}`;
+    });
+
+  return declarations.length > 0 ? declarations.join(";") : undefined;
+}
+
+/** Whether `value` stays inside one CSS declaration; trailing semicolons are allowed. */
+function isCssDeclarationValue(value: string): boolean {
+  const expectedClosers: string[] = [];
+  let quote: string | undefined;
+
+  for (let index = 0; index < value.length; index++) {
+    const char = value.charAt(index);
+
+    if (char === "\\") {
+      if (index === value.length - 1) {
+        return false;
+      }
+
+      index++;
+      continue;
+    }
+
+    if (quote) {
+      if (char === quote) {
+        quote = undefined;
+      }
+      continue;
+    }
+
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+
+    if (char === "/" && value.charAt(index + 1) === "*") {
+      const commentEnd = value.indexOf("*/", index + 2);
+
+      if (commentEnd === -1) {
+        return false;
+      }
+
+      index = commentEnd + 1;
+      continue;
+    }
+
+    const closer = cssClosingBrackets.get(char);
+
+    if (closer) {
+      expectedClosers.push(closer);
+      continue;
+    }
+
+    if (char === ")" || char === "]" || char === "}") {
+      if (expectedClosers.pop() !== char) {
+        return false;
+      }
+      continue;
+    }
+
+    if (char === ";" && expectedClosers.length === 0) {
+      return /^[;\s]*$/.test(value.slice(index));
+    }
+  }
+
+  return quote === undefined && expectedClosers.length === 0;
+}

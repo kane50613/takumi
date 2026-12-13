@@ -6,7 +6,7 @@ import {
   type EscapedHtml,
   type FetchOptions,
   type FromJsxOptions,
-  type Node,
+  type Child,
   type ReactElementLike,
   type Reported,
   resolveDocument,
@@ -87,7 +87,7 @@ type PipelineOptions = SharedRenderExtras &
     css?: CssInput | readonly CssInput[];
   };
 
-export type RenderInput = ReactNode | ReactElementLike | Node | string | EscapedHtml;
+export type RenderInput = ReactNode | ReactElementLike | Child | EscapedHtml;
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
 function bindingOptions(options: PipelineOptions | undefined, css: CssInput[]): napi.RenderOptions {
@@ -232,8 +232,8 @@ async function prepareScene(
   element: RenderInput,
   options?: PipelineOptions,
 ): Promise<{ prepared: unknown; output: SceneOutput }> {
-  const { node, css } = await resolveDocument(element, options?.jsx);
-  const layout = bindingOptions(options, mergeCss(options, css));
+  const node = await resolveDocument(element, options?.jsx);
+  const layout = bindingOptions(options, mergeCss(options, []));
   const prepared = await renderer.prepare(node, {
     ...layout,
     images: options?.images,
@@ -253,8 +253,8 @@ async function prepareAnimation(
 ): Promise<unknown> {
   const scenes = await Promise.all(
     options.scenes.map(async (scene) => {
-      const { node, css } = await resolveDocument(scene.node, options.jsx);
-      return { node, durationMs: scene.durationMs, css };
+      const node = await resolveDocument(scene.node, options.jsx);
+      return { node, durationMs: scene.durationMs, css: [] };
     }),
   );
   const { css: _, emoji: _emoji, renderer: _renderer, module: _module, ...forward } = options;

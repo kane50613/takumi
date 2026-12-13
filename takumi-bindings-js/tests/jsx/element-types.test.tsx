@@ -27,9 +27,7 @@ const guards = {
 describe("element types", () => {
   test("every runtime's element renders", async () => {
     for (const element of Object.values(guards)) {
-      const { node } = await fromJsx(element);
-
-      expect(node).toMatchObject({ type: "text", text: "text" });
+      expect(await fromJsx(element)).toEqual([{ tag: "div", attrs: {}, children: ["text"] }]);
     }
   });
 
@@ -37,12 +35,13 @@ describe("element types", () => {
     const wrappers = [StrictMode, Suspense, Profiler, Symbol.for("custom.fragment")];
 
     for (const type of wrappers) {
-      const { node } = await fromJsx({
+      const tree = await fromJsx({
+        $$typeof: Symbol.for("react.transitional.element"),
         type,
         props: { id: "wrapper", onRender() {}, children: <div>text</div> },
       });
 
-      expect(node).toMatchObject({ type: "text", text: "text" });
+      expect(tree).toEqual([{ tag: "div", attrs: {}, children: ["text"] }]);
     }
   });
 });

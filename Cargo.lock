@@ -1989,7 +1989,6 @@ dependencies = [
  "png",
  "rayon",
  "serde",
- "serde_json",
  "skrifa",
  "smallvec",
  "takumi-core",

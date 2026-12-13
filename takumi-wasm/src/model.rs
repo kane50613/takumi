@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 extern "C" {
   /// A layout node, or HTML markup to parse in its place.
-  #[wasm_bindgen(typescript_type = "Node | string | { json: string }")]
+  #[wasm_bindgen(typescript_type = "unknown")]
   #[derive(Debug)]
   pub type SourceType;
 

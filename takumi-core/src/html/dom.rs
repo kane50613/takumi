@@ -1,5 +1,7 @@
 //! The DOM a parser fills: every node in one `Vec`, addressed by index.
 
+use std::mem::take;
+
 #[cfg(feature = "svg-sizing")]
 use super::markup::svg_element_case;
 
@@ -33,6 +35,19 @@ pub(crate) enum AttributeNamespace {
   Xmlns,
 }
 
+impl AttributeNamespace {
+  /// The prefix serialization writes before an attribute's `local` name in this namespace.
+  /// <https://html.spec.whatwg.org/multipage/parsing.html#attribute's-serialized-name>
+  pub(crate) fn prefix(self, local: &str) -> &'static str {
+    match self {
+      Self::Xlink => "xlink:",
+      Self::Xml => "xml:",
+      Self::Xmlns if local != "xmlns" => "xmlns:",
+      Self::None | Self::Xmlns => "",
+    }
+  }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Attribute {
   pub(crate) ns: AttributeNamespace,
@@ -40,7 +55,15 @@ pub(crate) struct Attribute {
   pub(crate) value: Box<str>,
 }
 
+impl Attribute {
+  /// The name as markup writes it, its namespace prefix included.
+  pub(crate) fn qualified_name(&self) -> String {
+    format!("{}{}", self.ns.prefix(&self.local), self.local)
+  }
+}
+
 /// What a node is, and what it holds.
+#[derive(Clone)]
 pub(crate) enum NodeData {
   Document,
   Doctype {
@@ -128,6 +151,66 @@ impl Dom {
     let child = self.push(NodeData::Text(text.into()));
 
     self.append_node(parent, child);
+  }
+
+  /// Detaches the last child of `parent`.
+  pub(crate) fn remove_last_child(&mut self, parent: NodeId) {
+    self.nodes[parent].children.pop();
+  }
+
+  /// Appends a copy of each child of `id` in `from`, and their descendants, to `parent`.
+  pub(crate) fn graft(&mut self, parent: NodeId, from: &Self, id: NodeId) {
+    for &child in &from.nodes[id].children {
+      if let NodeData::Text(text) = &from.nodes[child].data {
+        self.append_text(parent, text);
+        continue;
+      }
+
+      let copy = self.push(from.nodes[child].data.clone());
+
+      self.append_node(parent, copy);
+      self.graft(copy, from, child);
+    }
+  }
+
+  /// Gives the element `id` the local name `tag`.
+  pub(crate) fn rename_element(&mut self, id: NodeId, tag: String) {
+    if let NodeData::Element { name, .. } = &mut self.nodes[id].data {
+      name.local = tag.into();
+    }
+  }
+
+  /// Appends `attrs` to the element `id` as written, for [`Dom::resolve_namespaces`] to adjust.
+  pub(crate) fn add_attributes(&mut self, id: NodeId, attrs: Vec<(String, String)>) {
+    if let NodeData::Element {
+      attrs: existing, ..
+    } = &mut self.nodes[id].data
+    {
+      existing.extend(attrs.into_iter().map(|(local, value)| Attribute {
+        ns: AttributeNamespace::None,
+        local: local.into(),
+        value: value.into(),
+      }));
+    }
+  }
+
+  /// Puts each element under `id` in the namespace its tag and ancestors give it, `ns` being the
+  /// one `id`'s children start in, and cases its names as the tree builder does in foreign
+  /// content. Expects every element as [`Dom::rename_element`] and [`Dom::add_attributes`] left it.
+  pub(crate) fn resolve_namespaces(&mut self, id: NodeId, ns: Namespace) {
+    for child in self.nodes[id].children.clone() {
+      let NodeData::Element { name, attrs } = &mut self.nodes[child].data else {
+        continue;
+      };
+      let local = String::from(take(&mut name.local));
+      let attrs = take(attrs)
+        .into_iter()
+        .map(|attribute| (attribute.qualified_name(), attribute.value.into()))
+        .collect();
+
+      self.nodes[child].data = NodeData::element(ns.of_element(&local), local, attrs);
+      self.resolve_namespaces(child, Namespace::of_children(self.element_name(child)));
+    }
   }
 }
 
@@ -258,13 +341,7 @@ impl<'a> NodeRef<'a> {
 
             for attr in attrs {
               out.push(b' ');
-              out.extend_from_slice(match attr.ns {
-                AttributeNamespace::None => b"",
-                AttributeNamespace::Xlink => b"xlink:",
-                AttributeNamespace::Xml => b"xml:",
-                AttributeNamespace::Xmlns if &*attr.local == "xmlns" => b"",
-                AttributeNamespace::Xmlns => b"xmlns:",
-              });
+              out.extend_from_slice(attr.ns.prefix(&attr.local).as_bytes());
               out.extend_from_slice(attr.local.as_bytes());
               out.extend_from_slice(b"=\"");
               escape_into(&mut out, &attr.value, true);

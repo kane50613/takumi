@@ -1,9 +1,9 @@
 ---
 title: render()
-description: Render JSX, HTML, or a node tree to image bytes with render(), and every option it, renderSvg(), and ImageResponse take.
+description: Render JSX, HTML, or an element tree to image bytes with render(), and every option it, renderSvg(), and ImageResponse take.
 ---
 
-`render()` lays out its input and returns the encoded image. It takes JSX, an HTML string, or a node tree.
+`render()` lays out its input and returns the encoded image. It takes JSX, an HTML string, or an [element tree](#element-trees).
 
 ```tsx twoslash title="Render a PNG"
 import { render } from "takumi-js";
@@ -121,7 +121,7 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
     },
     jsx: {
       type: "FromJsxOptions",
-      description: "JSX conversion options, such as `{ defaultStyles: false }`.",
+      description: "JSX conversion options.",
     },
     signal: {
       type: "AbortSignal",
@@ -142,6 +142,45 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
     },
   }}
 />
+
+## Element trees
+
+An element tree describes a document as plain objects. Each element has a `tag` and, optionally, `attrs`, `style`, and `children`.
+
+```ts twoslash title="Render an element tree"
+import { render } from "takumi-js";
+
+const png = await render(
+  {
+    tag: "div",
+    attrs: { class: "card" },
+    style: "display: flex; padding: 48px; background: #0f172a; color: white",
+    children: [
+      { tag: "h1", children: "Hello" },
+      { tag: "img", attrs: { src: "https://example.com/logo.png", width: 64, height: 64 } },
+      { html: "<b>Markup</b> parsed in place" },
+    ],
+  },
+  { width: 1200, height: 630 },
+);
+```
+
+| Key        | Value                                                                              |
+| :--------- | :--------------------------------------------------------------------------------- |
+| `tag`      | An HTML or SVG tag name. An unknown tag lays out as `display: inline`, as in HTML. |
+| `attrs`    | Attributes by name, such as `class`, `id`, `lang`, `dir`, `src`, `alt`, and `tw`.  |
+| `style`    | The inline style as CSS text, never an object.                                     |
+| `children` | An element, a string, a number, a list of children, or `{ html: "<markup>" }`.     |
+
+A string or number child is text. `null`, `undefined`, and booleans draw nothing. `{ html }` is an object with no other key, and its markup is parsed in place.
+
+An `<img>` takes its image in `attrs.src`. It is a URL, encoded image bytes as a `Uint8Array` or `ArrayBuffer`, or raw RGBA pixels as `{ width, height, data }`. See [Images](/docs/images).
+
+Every element gets the default styles of its tag, as it does in HTML. Restyle a tag with a `style` or a rule in `css`. A `<style>` element stays in the tree and its CSS applies, as in HTML. A tree whose root is not `<html>` fills the canvas, and `rem` follows the root element. See [Units](/docs/reference#units).
+
+The element keys are a closed set, so an unknown key is rejected with an error that names it. A tree from Takumi v2 fails this way, and [`fromV2Node`](/docs/troubleshooting#unknown-field-type-expected-one-of-tag-attrs-style-children-html) converts it.
+
+`render()` tells its input apart by marks the input's owner defines. A string is HTML. Escaped markup from `html` or Hono JSX is HTML. A React or Preact element, a list, an iterable, or a promise is JSX. Anything else is an element tree, checked strictly.
 
 ## renderAnimation()
 

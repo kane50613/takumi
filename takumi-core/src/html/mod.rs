@@ -20,6 +20,7 @@
 #![deny(clippy::indexing_slicing, clippy::string_slice)]
 #![cfg_attr(test, allow(clippy::indexing_slicing, clippy::string_slice))]
 pub(crate) mod dom;
+mod element;
 mod entities;
 pub(crate) mod markup;
 mod named_references;
@@ -47,9 +48,11 @@ use crate::{
 };
 use typed_builder::TypedBuilder;
 
-#[cfg(feature = "html-svg-nodes")]
-use self::dom::{Attribute, AttributeNamespace};
-use self::dom::{Namespace, NodeData, NodeRef};
+pub use self::element::parse_element;
+use self::{
+  dom::{Dom, Namespace, NodeData, NodeRef},
+  element::IMAGE_REFERENCE,
+};
 
 /// Tags whose subtree never reaches the tree, unlike the `display: none` presets.
 const UNRENDERED_TAGS: [&str; 5] = ["head", "meta", "link", "style", "script"];
@@ -435,36 +438,47 @@ pub struct StyleSheetLink {
 pub fn parse_html(source: &str, options: FromHtmlOptions) -> Result<ParsedHtml, HtmlError> {
   // Decoding drops a leading byte order mark: https://encoding.spec.whatwg.org/#decode
   let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-  let builder = NodeBuilder {
-    presets: &options.presets,
-    tw_property: options.tailwind_property.as_deref().unwrap_or("tw"),
-    max_depth: options.max_depth,
-    styles: RefCell::default(),
-    names: Names::default(),
-    disabling_fieldsets: Cell::new(0),
-  };
   let dom = markup::parse(
     source,
     options.document || (!options.fragment && is_document(source)),
   );
-  let mut nodes = Vec::new();
 
-  builder.build_nodes(dom.document(), 0, &mut nodes)?;
-
-  let mut parsed = ParsedHtml {
-    node: collapse(nodes),
-    css: Vec::new(),
-    styles: Vec::new(),
-    links: Vec::new(),
-    base_href: None,
-  };
-
-  parsed.read_style_sheets(dom.document());
-
-  Ok(parsed)
+  ParsedHtml::from_dom(&dom, Vec::new(), &options)
 }
 
 impl ParsedHtml {
+  /// The node tree `dom` builds, `images` holding the sources its `takumi-image:` references name.
+  fn from_dom(
+    dom: &Dom,
+    images: Vec<ImageSourceInput>,
+    options: &FromHtmlOptions,
+  ) -> Result<Self, HtmlError> {
+    let builder = NodeBuilder {
+      presets: &options.presets,
+      tw_property: options.tailwind_property.as_deref().unwrap_or("tw"),
+      max_depth: options.max_depth,
+      styles: RefCell::default(),
+      names: Names::default(),
+      disabling_fieldsets: Cell::new(0),
+      images: RefCell::new(images.into_iter().map(Some).collect()),
+    };
+    let mut nodes = Vec::new();
+
+    builder.build_nodes(dom.document(), 0, &mut nodes)?;
+
+    let mut parsed = Self {
+      node: collapse(nodes),
+      css: Vec::new(),
+      styles: Vec::new(),
+      links: Vec::new(),
+      base_href: None,
+    };
+
+    parsed.read_style_sheets(dom.document());
+
+    Ok(parsed)
+  }
+
   /// Reads the `<style>`, `<link rel="stylesheet">`, and `<base>` elements under `document`,
   /// keeping the style sheets Blink's `CSSStyleSheet::CanBeActivated` would.
   fn read_style_sheets(&mut self, document: NodeRef<'_>) {
@@ -704,9 +718,26 @@ struct NodeBuilder<'a> {
   names: Names,
   /// How many `<fieldset disabled>` hold the element being built outside their first `<legend>`.
   disabling_fieldsets: Cell<usize>,
+  /// The image sources an element tree held, by the index its `takumi-image:` references name.
+  images: RefCell<Vec<Option<ImageSourceInput>>>,
 }
 
 impl NodeBuilder<'_> {
+  /// The image `src` names: one an element tree held, by its `takumi-image:` reference, or a URL.
+  fn image_source(&self, src: &str) -> ImageSourceInput {
+    src
+      .strip_prefix(IMAGE_REFERENCE)
+      .and_then(|index| index.parse::<usize>().ok())
+      .and_then(|index| {
+        self
+          .images
+          .borrow_mut()
+          .get_mut(index)
+          .and_then(Option::take)
+      })
+      .unwrap_or_else(|| ImageSourceInput::Url(src.into()))
+  }
+
   fn build_nodes(
     &self,
     handle: NodeRef<'_>,
@@ -749,7 +780,7 @@ impl NodeBuilder<'_> {
       "br" => Node::text("\n"),
       "img" => match handle.attribute("src").filter(|src| !src.trim().is_empty()) {
         Some(src) => Node::image(ImageData {
-          src: ImageSourceInput::Url(src.into()),
+          src: self.image_source(src),
           width: pixels(handle, tag, "width"),
           height: pixels(handle, tag, "height"),
         }),
@@ -979,7 +1010,7 @@ impl NodeBuilder<'_> {
       NodeData::Element { name, attrs, .. } => {
         let attributes = attrs
           .iter()
-          .map(|attr| (self.names.get(&qualified_name(attr)), attr.value.clone()))
+          .map(|attr| (self.names.get(&attr.qualified_name()), attr.value.clone()))
           .collect();
         let mut children = Vec::new();
 
@@ -1037,23 +1068,11 @@ fn pixels(handle: NodeRef<'_>, tag: &str, name: &str) -> Option<f32> {
   }
 }
 
-/// An attribute's name as SVG markup writes it, its namespace prefix included, as fragment
-/// serialization names it. <https://html.spec.whatwg.org/multipage/parsing.html#attribute's-serialized-name>
-#[cfg(feature = "html-svg-nodes")]
-fn qualified_name(attr: &Attribute) -> Cow<'_, str> {
-  let local = &*attr.local;
-
-  match attr.ns {
-    AttributeNamespace::Xlink => format!("xlink:{local}").into(),
-    AttributeNamespace::Xml => format!("xml:{local}").into(),
-    AttributeNamespace::Xmlns if local != "xmlns" => format!("xmlns:{local}").into(),
-    AttributeNamespace::None | AttributeNamespace::Xmlns => local.into(),
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[cfg(feature = "html-svg-nodes")]
+  use crate::html::dom::{Attribute, AttributeNamespace};
   use crate::style::StyleDeclaration;
 
   fn parse(source: &str) -> Node {
@@ -1115,19 +1134,19 @@ mod tests {
     };
 
     assert_eq!(
-      &*qualified_name(&attribute(AttributeNamespace::Xmlns, "xlink")),
+      &*attribute(AttributeNamespace::Xmlns, "xlink").qualified_name(),
       "xmlns:xlink"
     );
     assert_eq!(
-      &*qualified_name(&attribute(AttributeNamespace::Xmlns, "xmlns")),
+      &*attribute(AttributeNamespace::Xmlns, "xmlns").qualified_name(),
       "xmlns"
     );
     assert_eq!(
-      &*qualified_name(&attribute(AttributeNamespace::Xlink, "href")),
+      &*attribute(AttributeNamespace::Xlink, "href").qualified_name(),
       "xlink:href"
     );
     assert_eq!(
-      &*qualified_name(&attribute(AttributeNamespace::None, "fill")),
+      &*attribute(AttributeNamespace::None, "fill").qualified_name(),
       "fill"
     );
   }

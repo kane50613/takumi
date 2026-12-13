@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, image, text } from "@takumi-rs/bindings-js/nodes";
-import { type Declarations } from "../src/export";
-import { type Node, Renderer } from "../index";
 import { toNativeSource } from "@takumi-rs/bindings-js";
+import { Renderer } from "../index";
 
 const renderer = new Renderer();
 
@@ -14,64 +12,78 @@ await renderer.registerFont(
 
 const options = { width: 240, height: 120, format: "raw" as const };
 
-/** `levels` nodes deep: 2 * `levels` - 1 JSON levels, one more with `style`. */
-const nested = (levels: number, style?: Declarations): Node =>
-  Array.from({ length: levels - 1 }).reduce<Node>(
-    (child) => container({ children: [child] }),
-    text({ text: "deep", style }),
+/** `levels` elements deep, with `deepest` as the innermost child. */
+const nested = (levels: number, deepest: unknown = "deep"): unknown =>
+  Array.from({ length: levels }).reduce<unknown>(
+    (child) => ({ tag: "div", children: child }),
+    deepest,
   );
 
-const card = container({
-  style: {
-    display: "flex",
-    flexDirection: "column",
-    width: "100%",
-    height: "100%",
-    padding: "10px 14px",
-    borderRadius: 10.25,
-    backgroundColor: "#141b33",
-    opacity: 0.7,
-    gap: 2,
-    fontFamily: undefined,
-  },
+const card = {
+  tag: "div",
+  style:
+    "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 10px 14px; border-radius: 10.25px; background-color: #141b33; opacity: 0.7; gap: 2px",
   children: [
-    text({ text: "CPU · node-07 😀", style: { fontSize: 13.5, color: "#8b93a7" } }),
-    text({ text: "42.7 %", style: { fontSize: 22, fontWeight: 600, letterSpacing: -0.4 } }),
-    image({ src: "https://example.com/a.png", width: undefined, height: 10 }),
+    { tag: "div", style: "font-size: 13.5px; color: #8b93a7", children: "CPU · node-07 😀" },
+    {
+      tag: "div",
+      style: "font-size: 22px; font-weight: 600; letter-spacing: -0.4px",
+      children: ["42.7", " %", null, false],
+    },
+    { tag: "img", attrs: { src: "https://example.com/a.png", width: undefined, height: 10 } },
   ],
-});
+};
+
+/** The pixels and the warnings of a render of `source`. */
+async function renderOf(source: unknown) {
+  const { output, warnings } = await renderer.render(source, options);
+
+  return { output, warnings: warnings.map(({ message }) => message) };
+}
+
+/** What a render of `source` rejects with, or `undefined` once it renders. */
+async function failureOf(source: unknown) {
+  return Promise.resolve()
+    .then(() => renderer.render(source, options))
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+}
 
 describe("toNativeSource", () => {
   test("passes a plain tree as JSON, with undefined kept as null", () => {
     const source = toNativeSource(card);
 
-    expect(source).toHaveProperty("json", expect.stringContaining('"fontFamily":null'));
+    expect(source).toHaveProperty("json", expect.stringContaining('"width":null'));
+  });
+
+  test("passes HTML as it is", () => {
+    expect(toNativeSource("<div>x</div>")).toBe("<div>x</div>");
   });
 
   test.each([
-    ["bytes", image({ src: new Uint8Array([1, 2, 3]) as unknown as string })],
-    ["a lone surrogate", text({ text: "cut \uD83D" })],
-    ["a non-finite number", text({ text: "x", style: { fontSize: Number.NaN } })],
-    ["a class instance", { ...text({ text: "x" }), tagName: new Date(0) } as unknown as Node],
-    ["a bigint", { ...text({ text: "x" }), tagName: 1n } as unknown as Node],
-    ["a function", { ...text({ text: "x" }), tagName: () => "p" } as unknown as Node],
-    ["a string past 64 KiB", image({ src: `data:image/png;base64,${"A".repeat(64 * 1024)}` })],
-  ])("keeps a tree holding %s as the tree", (_, node) => {
-    expect(toNativeSource(node)).toEqual(node);
+    ["bytes", { tag: "img", attrs: { src: new Uint8Array([1, 2, 3]) } }],
+    ["a lone surrogate", { tag: "div", children: "cut \uD83D" }],
+    ["a non-finite number", { tag: "div", children: Number.NaN }],
+    ["a class instance", { tag: "div", attrs: { title: new Date(0) } }],
+    ["a bigint", { tag: "div", attrs: { title: 1n } }],
+    ["a function", { tag: "div", attrs: { title: () => "p" } }],
+    [
+      "a string past 64 KiB",
+      { tag: "img", attrs: { src: `data:image/png;base64,${"A".repeat(64 * 1024)}` } },
+    ],
+  ])("keeps a tree holding %s as the tree", (_, tree) => {
+    expect(toNativeSource(tree)).toEqual(tree);
   });
 
   test("passes JSON only as deep as the native parser reads", async () => {
-    const deepest = nested(64);
-    const deeper = nested(64, { fontSize: 12 });
+    const deepest = nested(127);
+    const deeper = nested(128);
     const source = toNativeSource(deepest);
 
     expect(source).toHaveProperty("json");
-    expect(
-      Buffer.compare(
-        (await renderer.render(source, options)).output,
-        (await renderer.render(deepest, options)).output,
-      ),
-    ).toBe(0);
+    expect((await renderOf(source)).output).toEqual((await renderOf(deepest)).output);
     expect(toNativeSource(deeper)).toEqual(deeper);
     await expect(renderer.render({ json: JSON.stringify(deeper) }, options)).rejects.toThrow(
       "recursion limit exceeded",
@@ -79,59 +91,72 @@ describe("toNativeSource", () => {
   });
 
   test("keeps a cyclic tree as the tree", () => {
-    const node = container({ children: [] });
+    const tree: { tag: string; children: unknown[] } = { tag: "div", children: [] };
 
-    node.children?.push(node);
-    expect(toNativeSource(node)).toEqual(node);
+    tree.children.push(tree);
+    expect(toNativeSource(tree)).toEqual(tree);
   });
 });
 
 describe("a JSON source", () => {
   test("renders the same pixels as the tree", async () => {
-    const fromTree = (await renderer.render(card, options)).output;
-    const fromJson = (await renderer.render(toNativeSource(card), options)).output;
+    const source = toNativeSource(card);
 
-    expect(Buffer.compare(fromJson, fromTree)).toBe(0);
+    expect(source).toHaveProperty("json");
+    expect(await renderOf(source)).toEqual(await renderOf(card));
   });
 
-  test("renders a tree nested as deep as the tree allows", async () => {
-    const node = nested(512);
-    const fromTree = (await renderer.render(node, options)).output;
-    const fromJson = (await renderer.render(toNativeSource(node), options)).output;
+  test("renders a list of trees as the list", async () => {
+    const list = [
+      { tag: "style", children: "p { color: red }" },
+      { tag: "p", children: "x" },
+    ];
 
-    expect(Buffer.compare(fromJson, fromTree)).toBe(0);
+    expect(await renderOf({ json: JSON.stringify(list) })).toEqual(await renderOf(list));
+  });
+
+  test("renders a tree nested as deep as the JSON parser reads", async () => {
+    const tree = nested(127);
+
+    expect(await renderOf({ json: JSON.stringify(tree) })).toEqual(await renderOf(tree));
+  });
+
+  test("warns about an unsupported property as the tree does", async () => {
+    const tree = { tag: "div", style: "widht: 12px", children: "x" };
+    const fromTree = await renderOf(tree);
+
+    expect(fromTree.warnings).toHaveLength(1);
+    expect(await renderOf({ json: JSON.stringify(tree) })).toEqual(fromTree);
   });
 
   test.each([
-    ["an unreadable value", text({ text: "x", style: { width: "wider" } })],
-    [
-      "a value of the wrong type",
-      text({ text: "x", style: { justifyContent: 123 as unknown as "center" } }),
-    ],
-  ])("warns about %s as the tree does", async (_, node) => {
-    const warnings = async (source: Node | string | { json: string }) =>
-      (await renderer.render(source, options)).warnings.map(({ message }) => message);
-    const fromTree = await warnings(node);
+    ["no tag", { children: "x" }],
+    ["a v2 node", { type: "text", text: "x" }],
+    ["a key outside the element", { tag: "div", text: "x" }],
+    ["an html key beside an element key", { tag: "div", html: "<b>x</b>" }],
+  ])("rejects %s as invalid input, as the tree is", async (_, tree) => {
+    const fromTree = await failureOf(tree);
+    const fromJson = await failureOf({ json: JSON.stringify(tree) });
 
-    expect(fromTree).toHaveLength(1);
-    expect(await warnings(toNativeSource(node))).toEqual(fromTree);
+    expect(fromTree).toMatchObject({ code: "invalid-input" });
+    expect(fromJson).toMatchObject({
+      code: "invalid-input",
+      message: fromTree instanceof Error ? fromTree.message : "",
+    });
   });
 
-  test.each([
-    ["no type", { text: "x" } as unknown as Node],
-    ["nesting past the limit", nested(513)],
-  ])("fails on %s with the tree's message", async (_, node) => {
-    const message = (source: Node | string | { json: string }) =>
-      Promise.resolve()
-        .then(() => renderer.render(source, options))
-        .then(
-          () => "rendered",
-          (error: Error) => error.message,
-        );
+  test("rejects malformed JSON as invalid input", async () => {
+    expect(await failureOf({ json: '{ "tag": "div"' })).toMatchObject({ code: "invalid-input" });
+  });
 
-    const fromTree = await message(node);
+  test("rejects a tree nested past the limit", async () => {
+    const tree = nested(513);
+    const source = toNativeSource(tree);
 
-    expect(fromTree).not.toBe("rendered");
-    expect(await message(toNativeSource(node))).toBe(fromTree);
+    expect(source).not.toHaveProperty("json");
+    expect(await failureOf(source)).toMatchObject({
+      code: "invalid-input",
+      message: expect.stringContaining("deeper than"),
+    });
   });
 });

@@ -119,12 +119,11 @@ fn a_style_sheet_reports_its_at_rules_and_declarations() {
 
 #[test]
 fn an_unknown_key_in_a_style_object() {
-  let node: Node = serde_json::from_value(serde_json::json!({
-    "type": "container",
-    "style": { "display": "flex", "writingMode": "vertical-rl", "width": -4 },
-    "children": [],
+  let style: Style = serde_json::from_value(serde_json::json!({
+    "display": "flex", "writingMode": "vertical-rl", "width": -4
   }))
   .unwrap();
+  let node = Node::container([]).with_style(style);
 
   let mut reported = entries(&needs(options(node, "")).ignored_declarations);
 

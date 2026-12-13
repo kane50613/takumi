@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { container, text } from "@takumi-rs/bindings-js/nodes";
 import { fontFromUrl, type FontLoader, Renderer } from "../src/export";
 
 const monoData = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
@@ -12,10 +11,11 @@ const server = Bun.serve({
 afterAll(() => server.stop());
 
 const missing = `${server.url}missing.woff2`;
-const node = container({
-  style: { width: 256, height: 64, fontSize: 32, fontFamily: "Mono", backgroundColor: "#fff" },
-  children: [text({ text: "0O1lI" })],
-});
+const node = {
+  tag: "div",
+  style: "width: 256px; height: 64px; font-size: 32px; font-family: Mono; background-color: #fff",
+  children: "0O1lI",
+};
 const options = { width: 256, height: 64 } as const;
 const mono = { name: "Mono", data: monoData } as const;
 

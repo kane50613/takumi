@@ -2,7 +2,6 @@ import type {
   CacheKind,
   CacheStats,
   MeasuredNode,
-  Node,
   RegisteredFamily,
   RenderAnimationOptions as RenderAnimationOptionsInternal,
   RenderOptions as RenderOptionsInternal,
@@ -32,9 +31,9 @@ import type {
   BackendRenderOptions,
   BackendSvgOptions,
   FontLoader,
-  JsonSource,
   RegisteredFamilyLike,
 } from "@takumi-rs/bindings-js";
+import type { Child, JsxChild } from "@takumi-rs/bindings-js/tools";
 
 export type {
   AnimationOutputFormatOptions,
@@ -63,7 +62,7 @@ export type PrepareAnimationOptions =
 
 /** A source {@link Renderer.prepare} readied, with its fonts and images loaded. */
 export type PreparedSource = Prepared<
-  Node | string | JsonSource,
+  unknown,
   Omit<RenderOptionsInternal, "images" | "fontFamilies">
 >;
 
@@ -83,7 +82,7 @@ export class Renderer {
   }
 
   /** Reads what `source` needs under `options`, then loads its font subsets and fetches its images. */
-  prepare(source: Node | string, options?: PrepareOptions): Promise<PreparedSource> {
+  prepare(source: Child | JsxChild[], options?: PrepareOptions): Promise<PreparedSource> {
     const { extras, layout } = splitExtras(options ?? {});
     const native = toNativeSource(source);
 
@@ -97,13 +96,13 @@ export class Renderer {
     options: PreparedRenderOptions & { report: true },
   ): Promise<Reported<Buffer<ArrayBuffer>>>;
   render(
-    source: Node | string,
+    source: Child | JsxChild[],
     options: RenderOptions & { report: true },
   ): Promise<Reported<Buffer<ArrayBuffer>>>;
   render(source: PreparedSource, options?: PreparedRenderOptions): Promise<Buffer<ArrayBuffer>>;
-  render(source: Node | string, options?: RenderOptions): Promise<Buffer<ArrayBuffer>>;
+  render(source: Child | JsxChild[], options?: RenderOptions): Promise<Buffer<ArrayBuffer>>;
   async render(
-    source: PreparedSource | Node | string,
+    source: PreparedSource | Child | JsxChild[],
     options: RenderOptions = {},
   ): Promise<Buffer<ArrayBuffer> | Reported<Buffer<ArrayBuffer>>> {
     const reported = await renderPrepared(
@@ -121,13 +120,13 @@ export class Renderer {
     options: { signal?: AbortSignal } & { report: true },
   ): Promise<Reported<string>>;
   renderSvg(
-    source: Node | string,
+    source: Child | JsxChild[],
     options: SvgRenderOptions & { report: true },
   ): Promise<Reported<string>>;
   renderSvg(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<string>;
-  renderSvg(source: Node | string, options?: SvgRenderOptions): Promise<string>;
+  renderSvg(source: Child | JsxChild[], options?: SvgRenderOptions): Promise<string>;
   async renderSvg(
-    source: PreparedSource | Node | string,
+    source: PreparedSource | Child | JsxChild[],
     options: SvgRenderOptions = {},
   ): Promise<string | Reported<string>> {
     const reported = await renderPrepared(
@@ -145,13 +144,13 @@ export class Renderer {
     options: { signal?: AbortSignal } & { report: true },
   ): Promise<Reported<MeasuredNode>>;
   measure(
-    source: Node | string,
+    source: Child | JsxChild[],
     options: RenderOptions & { report: true },
   ): Promise<Reported<MeasuredNode>>;
   measure(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<MeasuredNode>;
-  measure(source: Node | string, options?: RenderOptions): Promise<MeasuredNode>;
+  measure(source: Child | JsxChild[], options?: RenderOptions): Promise<MeasuredNode>;
   async measure(
-    source: PreparedSource | Node | string,
+    source: PreparedSource | Child | JsxChild[],
     options: RenderOptions = {},
   ): Promise<MeasuredNode | Reported<MeasuredNode>> {
     const reported = await renderPrepared(
@@ -166,7 +165,7 @@ export class Renderer {
 
   /** `source` read under `options` without fetching, for {@link render} and its siblings. */
   private read(
-    source: Node | string,
+    source: Child | JsxChild[],
     options: RenderOptions | SvgRenderOptions,
   ): Promise<PreparedSource> {
     const { extras, layout } = splitExtras(options);

@@ -1,6 +1,5 @@
 import {
   type CssInput,
-  type Node,
   type DocumentInput,
   type FallbacksLoader,
   type FontLoader,
@@ -122,19 +121,15 @@ export type PrepareOptions = Omit<PaintOptions, "images"> & {
 
 /** A document {@link Painter.prepare} readied, with its fonts and images loaded. */
 export type PreparedSource = Prepared<
-  Node | string | JsonSource,
+  unknown,
   Omit<PaintOptions, keyof SourceExtras | "css"> & {
     css?: CssInput[];
   }
 >;
 
 /** What the wasm side reads `input` as: HTML as written, a tree as JSON when it can, or JSX rendered. */
-async function resolveNode(
-  input: NodeInput,
-): Promise<{ node: Node | string | JsonSource; css: string[] }> {
-  const { node, css } = await resolveDocument(input);
-
-  return { node: toNativeSource(node), css };
+async function resolveNode(input: NodeInput): Promise<unknown> {
+  return toNativeSource(await resolveDocument(input));
 }
 
 const wasm = new WasmModule(initWasm, initWasmSync);
@@ -164,10 +159,10 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
       layout: { css, ...rest },
     } = splitExtras(options);
     const main = await resolveNode(node);
-    const layout = { ...rest, css: sheetsOf(css, main.css) };
+    const layout = { ...rest, css: sheetsOf(css, []) };
 
-    return prepareSource(fonts, main.node, layout, extras, (request) =>
-      inner.needs(main.node, ...needsArgs(layout, request)),
+    return prepareSource(fonts, main, layout, extras, (request) =>
+      inner.needs(main, ...needsArgs(layout, request)),
     );
   }
 
@@ -191,10 +186,10 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
       layout: { css, ...rest },
     } = splitExtras(options);
     const main = await resolveNode(node);
-    const layout = { ...rest, css: sheetsOf(css, main.css) };
+    const layout = { ...rest, css: sheetsOf(css, []) };
 
-    return readSource(fonts, main.node, layout, extras, (request) =>
-      inner.needs(main.node, ...needsArgs(layout, request)),
+    return readSource(fonts, main, layout, extras, (request) =>
+      inner.needs(main, ...needsArgs(layout, request)),
     );
   }
 }

@@ -1,14 +1,83 @@
 import { expect, test } from "bun:test";
-import { createElement, forwardRef, memo, StrictMode } from "react";
+import { createElement, forwardRef, memo, StrictMode, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ELEMENT_NODE, parse, TEXT_NODE, type Node as MarkupNode } from "ultrahtml";
+import { fromJsx, type JsxChild } from "../../src/jsx";
 
-import { serializeSvg } from "../../src/jsx/svg";
+const entities: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', "#x27": "'" };
 
-function expectReactDomMarkup(component: Parameters<typeof serializeSvg>[0]) {
-  expect(serializeSvg(component)).toBe(renderToStaticMarkup(component));
+function decode(text: string): string {
+  return text.replace(/&(lt|gt|amp|quot|#x27);/g, (_, name: string) => entities[name] ?? name);
 }
 
-test("serializeSvg matches react-dom server output for SVG", () => {
+/** Merges neighbouring strings, which React DOM's markup cannot tell apart. */
+function joinText(children: JsxChild[]): JsxChild[] {
+  const joined: JsxChild[] = [];
+
+  for (const child of children) {
+    const last = joined.at(-1);
+
+    if (typeof child === "string" && typeof last === "string") {
+      joined[joined.length - 1] = last + child;
+    } else {
+      joined.push(child);
+    }
+  }
+
+  return joined;
+}
+
+/** The element tree React DOM's markup stands for. */
+function treeOfMarkup(nodes: MarkupNode[]): JsxChild[] {
+  const children: JsxChild[] = [];
+
+  for (const node of nodes) {
+    if (node.type === TEXT_NODE && node.value !== "") {
+      children.push(decode(node.value));
+    } else if (node.type === ELEMENT_NODE) {
+      const { style, ...attributes } = node.attributes;
+      const attrs = Object.fromEntries(
+        Object.entries(attributes).map(([name, value]) => [name, decode(value)]),
+      );
+
+      children.push({
+        tag: node.name,
+        attrs,
+        ...(style === undefined ? {} : { style: decode(style) }),
+        children: treeOfMarkup(node.children),
+      });
+    }
+  }
+
+  return joinText(children);
+}
+
+/** The tree `fromJsx` builds, with attribute values written as text and strings joined. */
+function writeAttributes(children: JsxChild[]): JsxChild[] {
+  return joinText(
+    children.map((child) => {
+      if (typeof child === "string" || "html" in child) {
+        return child;
+      }
+
+      return {
+        ...child,
+        attrs: Object.fromEntries(
+          Object.entries(child.attrs).map(([name, value]) => [name, String(value)]),
+        ),
+        children: writeAttributes(child.children),
+      };
+    }),
+  );
+}
+
+async function expectReactDomTree(component: ReactElement) {
+  const expected = treeOfMarkup(parse(renderToStaticMarkup(component)).children);
+
+  expect(writeAttributes(await fromJsx(component))).toEqual(expected);
+}
+
+test("an svg matches the tree of React DOM's markup", async () => {
   const component = (
     <svg width="60" height="60" viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg">
       <title>Logo</title>
@@ -22,10 +91,10 @@ test("serializeSvg matches react-dom server output for SVG", () => {
     </svg>
   );
 
-  expectReactDomMarkup(component);
+  await expectReactDomTree(component);
 });
 
-test("serializeSvg handles camelCase SVG props and boolean attributes", () => {
+test("an svg handles camelCase SVG props and boolean attributes", async () => {
   const component = (
     <svg xmlns="http://www.w3.org/2000/svg">
       <defs>
@@ -37,10 +106,10 @@ test("serializeSvg handles camelCase SVG props and boolean attributes", () => {
     </svg>
   );
 
-  expectReactDomMarkup(component);
+  await expectReactDomTree(component);
 });
 
-test("serializeSvg preserves style objects and converts camelCase style keys", () => {
+test("an svg preserves style objects and converts camelCase style keys", async () => {
   const component = (
     <svg xmlns="http://www.w3.org/2000/svg">
       <rect style={{ strokeWidth: 2, strokeDasharray: "4 2" }} />
@@ -48,10 +117,10 @@ test("serializeSvg preserves style objects and converts camelCase style keys", (
     </svg>
   );
 
-  expectReactDomMarkup(component);
+  await expectReactDomTree(component);
 });
 
-test("serializeSvg emits fragment children, including from components", () => {
+test("an svg emits fragment children, including from components", async () => {
   const Bars = () => (
     <>
       <rect x="0" width="10" height="10" />
@@ -71,10 +140,10 @@ test("serializeSvg emits fragment children, including from components", () => {
     </svg>
   );
 
-  expectReactDomMarkup(component);
+  await expectReactDomTree(component);
 });
 
-test("serializeSvg renders memo and forwardRef children", () => {
+test("an svg renders memo and forwardRef children", async () => {
   const Memoized = memo(() => <rect x="0" width="10" height="10" />);
   const Forwarded = forwardRef<SVGCircleElement>((_props, ref) => (
     <circle ref={ref} cx="5" cy="5" r="5" />
@@ -87,28 +156,10 @@ test("serializeSvg renders memo and forwardRef children", () => {
     </svg>
   );
 
-  expectReactDomMarkup(component);
+  await expectReactDomTree(component);
 });
 
-test("serializeSvg adds xmlns when not provided", () => {
-  const component = (
-    <svg>
-      <rect x="0" y="0" width="10" height="10" />
-    </svg>
-  );
-
-  const expected = renderToStaticMarkup(
-    <svg xmlns="http://www.w3.org/2000/svg">
-      <rect x="0" y="0" width="10" height="10" />
-    </svg>,
-  );
-
-  const actual = serializeSvg(component);
-
-  expect(actual).toBe(expected);
-});
-
-test("serializeSvg escapes text and attribute values like react-dom", () => {
+test("an svg writes text and attribute values as React DOM does, without making elements of them", async () => {
   const payload = `</title><image href="data:image/png;base64,AAAA" width='9999'/><title>&amp;`;
   const component = (
     <svg xmlns="http://www.w3.org/2000/svg">
@@ -117,63 +168,69 @@ test("serializeSvg escapes text and attribute values like react-dom", () => {
     </svg>
   );
 
-  const expected = renderToStaticMarkup(component);
-  const actual = serializeSvg(component);
-
-  expect(actual).toBe(expected);
-  expect(actual).not.toContain("<image");
+  await expectReactDomTree(component);
+  expect(JSON.stringify(await fromJsx(component))).not.toContain('"tag":"image"');
 });
 
-test("serializeSvg rejects element and attribute names that break out of the tag", () => {
-  expect(() => serializeSvg(<svg>{createElement('g><image href="x"/><g', null)}</svg>)).toThrow(
-    "Invalid SVG element name",
-  );
-  expect(() => serializeSvg(<svg>{createElement("rect", { 'x="0"/><image': 1 })}</svg>)).toThrow(
-    "Invalid SVG attribute name",
-  );
+test("element and attribute names stay one element and one attribute", async () => {
+  const [group] = await fromJsx(<svg>{createElement('g><image href="x"/><g', null)}</svg>);
+  const [rect] = await fromJsx(<svg>{createElement("rect", { 'x="0"/><image': 1 })}</svg>);
+
+  expect(group).toEqual({
+    tag: "svg",
+    attrs: {},
+    children: [{ tag: 'g><image href="x"/><g', attrs: {}, children: [] }],
+  });
+  expect(rect).toEqual({
+    tag: "svg",
+    attrs: {},
+    children: [{ tag: "rect", attrs: { 'x="0"/><image': 1 }, children: [] }],
+  });
 });
 
-test("serializeSvg keeps valid style values that contain semicolons", () => {
+test("an svg keeps valid style values that contain semicolons", async () => {
   const style: Record<string, string> = {
     fontFamily: '"Noto Sans; TC", serif',
     fill: "url(data:image/png;base64,AAAA)",
     "--色": "red",
   };
-  expectReactDomMarkup(<svg xmlns="http://www.w3.org/2000/svg" style={style} />);
-  expect(serializeSvg(<svg style={{ stroke: "blue;" }} />)).toContain('style="stroke:blue;"');
+  await expectReactDomTree(<svg xmlns="http://www.w3.org/2000/svg" style={style} />);
+  expect(await fromJsx(<svg style={{ stroke: "blue;" }} />)).toEqual([
+    { tag: "svg", attrs: {}, style: "stroke:blue;", children: [] },
+  ]);
 });
 
-test("serializeSvg drops an empty style object", () => {
-  expectReactDomMarkup(<svg xmlns="http://www.w3.org/2000/svg" style={{}} />);
+test("an svg drops an empty style object", async () => {
+  await expectReactDomTree(<svg xmlns="http://www.w3.org/2000/svg" style={{}} />);
 });
 
-test("serializeSvg skips nullish, boolean, and empty style values", () => {
+test("an svg skips nullish, boolean, and empty style values", async () => {
   // Untyped input, such as JSON, reaches the serializer with null and boolean values too.
   const untyped = JSON.parse('{ "opacity": null, "visibility": false, "fill": "red" }');
 
-  expectReactDomMarkup(<svg xmlns="http://www.w3.org/2000/svg" style={untyped} />);
-  expectReactDomMarkup(
+  await expectReactDomTree(<svg xmlns="http://www.w3.org/2000/svg" style={untyped} />);
+  await expectReactDomTree(
     <svg
       xmlns="http://www.w3.org/2000/svg"
       style={{ transform: undefined, stroke: "", fill: "red" }}
     />,
   );
-  expectReactDomMarkup(<svg xmlns="http://www.w3.org/2000/svg" style={{ opacity: undefined }} />);
+  await expectReactDomTree(
+    <svg xmlns="http://www.w3.org/2000/svg" style={{ opacity: undefined }} />,
+  );
 });
 
-test("serializeSvg rejects style entries that leave their declaration", () => {
+test("an svg rejects style entries that leave their declaration", async () => {
   const injectedProperty: Record<string, string> = { "fill:red;stroke": "blue" };
 
-  expect(() => serializeSvg(<svg style={injectedProperty} />)).toThrow(
-    "Invalid SVG style property",
-  );
+  await expect(fromJsx(<svg style={injectedProperty} />)).rejects.toThrow("Invalid style property");
 
   for (const fill of ["red;filter:url(#x)", '"red', "url(#x", "red)", "red/*", "red\\"]) {
-    expect(() => serializeSvg(<svg style={{ fill }} />)).toThrow("Invalid SVG style value");
+    await expect(fromJsx(<svg style={{ fill }} />)).rejects.toThrow("Invalid style value");
   }
 });
 
-test("serializeSvg keeps camelCase attributes SVG itself spells in camelCase", () => {
+test("an svg keeps camelCase attributes SVG itself spells in camelCase", async () => {
   const component = (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" preserveAspectRatio="none">
       <clipPath id="c" clipPathUnits="objectBoundingBox">
@@ -191,5 +248,5 @@ test("serializeSvg keeps camelCase attributes SVG itself spells in camelCase", (
     </svg>
   );
 
-  expectReactDomMarkup(component);
+  await expectReactDomTree(component);
 });

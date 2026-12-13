@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, text } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../bundlers/node";
 
 const fontsRoot = join(import.meta.dir, "../../assets/fonts");
@@ -15,16 +14,12 @@ afterAll(() => {
 
 await renderer.registerFont(manropeFont);
 
-const node = container({
-  children: [text({ text: "Vector" })],
-  style: {
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "white",
-    width: "100%",
-    height: "100%",
-  },
-});
+const node = {
+  tag: "div",
+  style:
+    "display: flex; justify-content: center; align-items: center; background-color: white; width: 100%; height: 100%",
+  children: "Vector",
+};
 
 describe("renderSvg", () => {
   test("returns an SVG document string", async () => {
@@ -65,10 +60,7 @@ describe("renderSvg", () => {
     ];
 
     const at = (timeMs: number) =>
-      renderer.renderSvg(
-        { type: "container", tagName: "div" },
-        { width: 220, height: 120, timeMs, css: sheets },
-      );
+      renderer.renderSvg({ tag: "div" }, { width: 220, height: 120, timeMs, css: sheets });
 
     const [start, mid, end] = await Promise.all([at(0), at(500), at(1000)]);
 

@@ -1,11 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
-import { container, text } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../bundlers/node";
 
 const renderer = new Renderer();
 const html = `<style>.a { width: 4px; height: 4px; background-image: url(https://example.com/a.png) }</style><div class="a"></div>`;
 const png = await renderer.render(
-  { type: "container", style: { width: 2, height: 2, backgroundColor: "red" } },
+  { tag: "div", style: "width: 2px; height: 2px; background-color: red" },
   { width: 2, height: 2 },
 );
 
@@ -35,20 +34,24 @@ describe("prepare", () => {
 
   test("reads a tree past what JSON carries once per prepare and its render", async () => {
     let reads = 0;
-    const counted = text({ text: "hi" });
+    const counted = { tag: "div", children: "hi" };
 
     Object.defineProperty(counted, "style", {
       enumerable: true,
       get: () => {
         reads++;
 
-        return { color: "red" };
+        return "color: red";
       },
     });
 
-    const tree = container({
-      children: [text({ text: "x".repeat(64 * 1024 + 1), style: { display: "none" } }), counted],
-    });
+    const tree = {
+      tag: "div",
+      children: [
+        { tag: "div", style: "display: none", children: "x".repeat(64 * 1024 + 1) },
+        counted,
+      ],
+    };
     const read = async () => renderer.render(await renderer.prepare(tree, { width: 8, height: 8 }));
 
     await read();

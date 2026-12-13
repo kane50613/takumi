@@ -16,6 +16,8 @@ pub(crate) use self::image::is_image_reference;
 pub use self::image::resolve_image;
 #[cfg(feature = "html")]
 pub(crate) use self::image::size_attribute;
+#[cfg(feature = "html")]
+pub(crate) use self::input::ImageSourceVisitor;
 use cssparser::match_ignore_ascii_case;
 
 use crate::{

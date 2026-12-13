@@ -13,7 +13,7 @@ pub type ParsedSource = (Node, Vec<String>);
 pub enum SourceKind {
   /// HTML markup.
   Html,
-  /// A node tree as JSON.
+  /// An element tree as JSON.
   Json,
 }
 
