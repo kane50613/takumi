@@ -4,7 +4,6 @@ import {
   type FallbacksLoader,
   type FontLoader,
   isBytes,
-  type JsonSource,
   lazy,
   type RenderImagesInput,
   resolveDocument,

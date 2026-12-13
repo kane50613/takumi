@@ -3,7 +3,6 @@ import {
   type DocumentInput,
   type FallbacksLoader,
   type FontLoader,
-  type JsonSource,
   lazy,
   type RenderImagesInput,
   resolveDocument,
