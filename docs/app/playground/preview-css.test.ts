@@ -24,4 +24,10 @@ describe("treeStyleTexts", () => {
       ]),
     ).toEqual([":root { --color-brand: red; }"]);
   });
+
+  it("reads style elements inside markup children", () => {
+    expect(
+      treeStyleTexts([{ html: "<style>@theme { --color-brand: red; }</style><p>x</p>" }]),
+    ).toEqual([":root { --color-brand: red; }"]);
+  });
 });

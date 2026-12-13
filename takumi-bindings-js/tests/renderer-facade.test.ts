@@ -1180,6 +1180,42 @@ test("prints the warnings of a source read more than once a single time", async 
   expect(warnings().filter((message) => message === "takumi: read")).toHaveLength(1);
 });
 
+test("keeps a warning an earlier read gave that a later read leaves out", async () => {
+  const { fonts } = fontBackend();
+  const warnings = printed();
+  const fetch = mock(async (input: string | URL | Request) =>
+    String(input).endsWith("missing.woff2")
+      ? new Response(null, { status: 404 })
+      : new Response(bytes()),
+  );
+  const reads = mock(({ fontScope: { failed = [] } }: { fontScope: FontScope }) => {
+    const reread = failed.includes("https://fonts.test/missing.woff2");
+
+    return {
+      output: {
+        images: [],
+        fonts: [],
+        fontFiles: reread
+          ? ["https://fonts.test/face.woff2"]
+          : ["https://fonts.test/missing.woff2"],
+      },
+      warnings: reread ? [] : [{ code: "invalid-css", message: "first read only" }],
+    };
+  });
+  const prepared = await reported.prepareSource(
+    fonts,
+    textNode("a"),
+    {},
+    { images: { fetch } },
+    reads,
+  );
+
+  await reported.renderPrepared(fonts, prepared, {}, () => ({ output: "png", warnings: [] }));
+
+  expect(reads.mock.calls.length).toBeGreaterThan(1);
+  expect(warnings()).toContain("takumi: first read only");
+});
+
 test("prints the warnings loading the fonts gave when the render rejects", async () => {
   const { fonts } = fontBackend();
   const warnings = printed();

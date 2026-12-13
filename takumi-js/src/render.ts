@@ -7,6 +7,7 @@ import {
   type FetchOptions,
   type FromJsxOptions,
   type Element,
+  type JsxChild,
   type ReactElementLike,
   type Reported,
   resolveDocument,
@@ -87,7 +88,7 @@ type PipelineOptions = SharedRenderExtras &
     css?: CssInput | readonly CssInput[];
   };
 
-export type RenderInput = ReactNode | ReactElementLike | Element | EscapedHtml;
+export type RenderInput = ReactNode | ReactElementLike | Element | JsxChild[] | EscapedHtml;
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
 function bindingOptions(options: PipelineOptions | undefined, css: CssInput[]): napi.RenderOptions {

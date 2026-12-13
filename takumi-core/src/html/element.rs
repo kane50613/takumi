@@ -1,9 +1,12 @@
 //! The element tree: a DOM written as nested objects, read into the [`Dom`] the HTML parser fills,
 //! so both build their nodes, presets, and style sheets the same way.
 
-use std::{collections::HashMap, fmt};
+use std::{
+  collections::{HashMap, HashSet},
+  fmt,
+};
 
-use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use super::{
   FromHtmlOptions, ParsedHtml,
@@ -271,8 +274,15 @@ impl<'de> Visitor<'de> for AttributesSeed<'_> {
 
   fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
     let mut attrs = Vec::with_capacity(map.size_hint().unwrap_or(0));
+    let mut seen = HashSet::new();
 
     while let Some(name) = map.next_key::<String>()? {
+      // A name that repeats in any case keeps its first value, as the tokenizer keeps it.
+      if !seen.insert(name.to_ascii_lowercase()) {
+        map.next_value::<IgnoredAny>()?;
+        continue;
+      }
+
       if !is_attribute_name(&name) {
         return Err(Error::custom(format_args!(
           "`{name}` is not an attribute name"

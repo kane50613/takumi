@@ -805,6 +805,22 @@ describe("element trees takumi emits", () => {
     ]);
   });
 
+  test("keep image data on an IMG written in any case", async () => {
+    const rgba = { width: 1, height: 1, data: new Uint8Array(4) };
+
+    expect(await fromJsx(createElement("IMG", { src: rgba }))).toMatchObject([
+      { tag: "IMG", attrs: { src: rgba } },
+    ]);
+  });
+
+  test("keep a quoted style value an escaped CRLF continues", async () => {
+    const fontFamily = '"A\\\r\nB"';
+
+    expect(await fromJsx(<p style={{ fontFamily }} />)).toMatchObject([
+      { tag: "p", style: `font-family:${fontFamily}` },
+    ]);
+  });
+
   test("give a Bitmap the configured Tailwind prop", async () => {
     const rgba = { width: 1, height: 1, data: new Uint8Array(4) };
     const props: Record<string, unknown> = { classes: "w-full" };

@@ -71,7 +71,9 @@ export function elementAttributes(
     }
 
     const attribute =
-      tag === "img" && name === "src" ? sourceValue(value) : attributeValue(name, value);
+      tag.toLowerCase() === "img" && name === "src"
+        ? sourceValue(value)
+        : attributeValue(name, value);
 
     if (attribute !== undefined) {
       attrs[name === tailwindProp ? "tw" : attributeName(name)] = attribute;
@@ -183,7 +185,8 @@ function isCssDeclarationValue(value: string): boolean {
         return false;
       }
 
-      index++;
+      // An escaped CRLF is one newline, which continues the string.
+      index += value.startsWith("\r\n", index + 1) ? 2 : 1;
       continue;
     }
 

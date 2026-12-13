@@ -180,7 +180,7 @@ async function renderRequest(renderer: Renderer, id: number, code: string) {
   const optionCss =
     options.css === undefined || Array.isArray(options.css) ? options.css : [options.css];
   // The renderer reads the tree's `<style>` elements itself, but the preview pane needs their text.
-  const cssTexts = optionCss?.map(cssEntryToText) ?? treeStyleTexts(node);
+  const cssTexts = [...(optionCss ?? []).map(cssEntryToText), ...treeStyleTexts(node)];
   const size = imageSize(options);
   const label = options.pdf ? pdfLabel(options.pdf) : `${size.width} × ${size.height}`;
 

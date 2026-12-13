@@ -328,3 +328,18 @@ fn repeated_names_keep_the_first_value_and_src_reads_in_any_case() {
     NodeKind::Image(ImageData { src: ImageSourceInput::Buffer(ref data), .. }) if data == &[1, 2, 3]
   ));
 }
+
+/// A later `src` in another case neither replaces the first one nor brings image data.
+#[test]
+fn a_repeated_src_keeps_the_first() {
+  // JSON text keeps its key order, which a `Value` map would sort.
+  let mut source = serde_json::Deserializer::from_str(
+    r#"{ "tag": "img", "attrs": { "src": "first.png", "SRC": [1, 2, 3] } }"#,
+  );
+  let tree = parse_element(&mut source, FromHtmlOptions::default()).unwrap();
+
+  assert!(matches!(
+    tree.node.kind,
+    NodeKind::Image(ImageData { src: ImageSourceInput::Url(ref src), .. }) if &**src == "first.png"
+  ));
+}
