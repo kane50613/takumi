@@ -76,14 +76,10 @@ describe("styleTexts offsets", () => {
 });
 
 describe("styleTexts end tags", () => {
+  // React escapes `</s` inside script and style text, so the markup here is written by hand.
   it("ends a script only at a complete end tag", () => {
-    const markup = renderToStaticMarkup(
-      createElement(
-        "script",
-        null,
-        'const sample = "</scripture><style>body { color: red }</style>";',
-      ),
-    );
+    const markup =
+      '<script>const sample = "</scripture><style>body { color: red }</style>";</script>';
 
     expect(styleTexts(markup)).toEqual([]);
   });
