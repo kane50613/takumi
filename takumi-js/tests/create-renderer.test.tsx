@@ -166,3 +166,21 @@ test("passes jsx.onWarning the conversion's warnings without a top-level onWarni
 
   expect(codes).toContain("invalid-css");
 });
+
+test("rejects a render after dispose without waiting for its input", async () => {
+  const renderer = createRenderer();
+  const never = new Promise<never>(() => {});
+
+  renderer.dispose();
+
+  await expect(renderer.render(never, options)).rejects.toThrow("disposed");
+  await expect(renderer.measure(never, options)).rejects.toThrow("disposed");
+  await expect(
+    renderer.renderAnimation({
+      ...options,
+      format: "webp",
+      fps: 10,
+      scenes: [{ node: never, durationMs: 100 }],
+    }),
+  ).rejects.toThrow("disposed");
+});
