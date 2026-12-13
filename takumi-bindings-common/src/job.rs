@@ -325,13 +325,12 @@ impl Job {
       // A held font loads for free, and a held subset never shows up as a pending face to a read.
       let (pending, _) = self.uncached(store, |_| true);
 
-      if !self.subsets {
-        if !pending.is_empty() {
-          return Ok(Step::Needs(Needs {
-            fonts: pending,
-            ..Needs::default()
-          }));
-        }
+      // A list without subsets loads every font before the first read.
+      if !self.subsets && !pending.is_empty() {
+        return Ok(Step::Needs(Needs {
+          fonts: pending,
+          ..Needs::default()
+        }));
       }
 
       if !self.reads() {
