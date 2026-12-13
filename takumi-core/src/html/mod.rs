@@ -51,7 +51,9 @@ use typed_builder::TypedBuilder;
 use self::dom::{Dom, Namespace, NodeData, NodeId, NodeRef};
 pub use self::element::parse_element;
 
-/// Tags whose subtree never reaches the tree, unlike the `display: none` presets.
+/// Tags whose contents never reach the tree. Each stays in it as an empty element, which its
+/// `display: none` preset hides, so it still counts as a sibling for `:nth-child` and `+`, as in
+/// the DOM.
 const UNRENDERED_TAGS: [&str; 5] = ["head", "meta", "link", "style", "script"];
 
 const DEFAULT_PRESETS: &[(&str, &str)] = &[
@@ -781,7 +783,7 @@ impl NodeBuilder<'_> {
           height: pixels(handle, tag, "height"),
         }),
       },
-      _ if UNRENDERED_TAGS.contains(&tag) => return Ok(None),
+      _ if UNRENDERED_TAGS.contains(&tag) => Node::container(Vec::new()),
       "svg" => Node::image(ImageData {
         src: self.inline_svg(handle, depth)?,
         width: pixels(handle, tag, "width"),
@@ -891,6 +893,13 @@ impl NodeBuilder<'_> {
 
     let preset = if matches!(tag, "input" | "textarea" | "button") {
       self.form_control_preset(handle, tag)
+    } else if UNRENDERED_TAGS.contains(&tag) {
+      // An element that never draws stays hidden whatever presets the caller chose.
+      self
+        .presets
+        .get(tag)
+        .or_else(|| DEFAULT_STYLE_PRESETS.get(tag))
+        .cloned()
     } else {
       self.presets.get(tag).cloned()
     };
