@@ -35,6 +35,7 @@ pub mod error_code;
 ))]
 pub mod heap;
 pub mod input;
+pub mod job;
 pub mod number;
 #[cfg(feature = "raster")]
 pub mod options;
@@ -46,7 +47,10 @@ pub mod source_cache;
 #[cfg(feature = "wasm")]
 pub mod warning;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{
+  collections::HashSet,
+  sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 use input::{Font, ListedFont, ListedFonts, RegisteredFont, load_font};
 use registrations::{FontRegistrations, RenderLeases, Retention};
@@ -91,7 +95,7 @@ pub fn default_fonts() -> Result<Fonts, FontError> {
 
 /// The fonts one render sees, as a document's one `FontFaceSet` holds its faces and marks the
 /// ones that failed.
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct FontScope {
   /// The keys of the render's `fonts` list, in order.
@@ -114,6 +118,10 @@ struct FontBook {
   fonts: Arc<Fonts>,
   registrations: FontRegistrations,
   leases: RenderLeases,
+  /// The keys of fonts loaded with `cache: "none"` that no render has asked to keep since.
+  transient: HashSet<String>,
+  /// The keys of `transient` whose renders settled, forgotten once no render leases their files.
+  unkept: HashSet<String>,
 }
 
 impl FontStore {
@@ -124,6 +132,8 @@ impl FontStore {
         fonts: Arc::new(default_fonts()?),
         registrations: FontRegistrations::default(),
         leases: RenderLeases::default(),
+        transient: HashSet::new(),
+        unkept: HashSet::new(),
       }),
       cache,
     })
@@ -274,9 +284,15 @@ impl FontStore {
     self.release_evicted();
 
     if pin {
-      return self
+      let pinned = self
         .update(|fonts, registrations| Ok(registrations.pin(fonts, &self.cache, key)))
         .unwrap_or_default();
+
+      if pinned.is_some() {
+        self.keep(key, true);
+      }
+
+      return pinned;
     }
 
     let mut book = self.book();
@@ -328,9 +344,57 @@ impl FontStore {
     })?;
 
     self.book().leases.hold(lease, held);
+
+    if let (Some(key), Retention::Pinned) = (key, retention) {
+      self.keep(key, true);
+    }
+
     self.release_evicted();
 
     Ok(families)
+  }
+
+  /// Marks the font under `key` as one a render asked to keep, or with `keeps` unset as one loaded
+  /// with `cache: "none"`, which [`Self::settle`] forgets.
+  pub fn keep(&self, key: &str, keeps: bool) {
+    let mut book = self.book();
+
+    if keeps {
+      book.transient.remove(key);
+      book.unkept.remove(key);
+    } else {
+      book.transient.insert(key.to_owned());
+    }
+  }
+
+  /// Forgets the fonts under `keys` loaded with `cache: "none"` that no render asked to keep, once
+  /// no render leases their files. A render calls it after it settles, which also forgets the ones
+  /// an earlier render left because another render leased them then.
+  pub fn settle(&self, keys: &[String]) {
+    let unkept: Vec<String> = {
+      let mut book = self.book();
+      let book = &mut *book;
+
+      for key in keys {
+        if book.transient.contains(key) {
+          book.unkept.insert(key.clone());
+        }
+      }
+
+      book.unkept.iter().cloned().collect()
+    };
+
+    if unkept.is_empty() {
+      return;
+    }
+
+    let forgotten = self.drop_fonts(&unkept);
+    let mut book = self.book();
+
+    for key in forgotten {
+      book.transient.remove(&key);
+      book.unkept.remove(&key);
+    }
   }
 
   /// Removes every face registered under `family`; see [`Fonts::unregister_family`].
@@ -418,7 +482,14 @@ impl FontStore {
       registrations.clear(&self.cache);
 
       Ok(())
-    })
+    })?;
+
+    let mut book = self.book();
+
+    book.transient.clear();
+    book.unkept.clear();
+
+    Ok(())
   }
 }
 
