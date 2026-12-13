@@ -54,10 +54,11 @@ export interface ElementAttributes {
 }
 
 /**
- * The attributes React DOM writes for `props`, with the prop named `tailwindProp` as `tw`, and
- * the `style` text its `style` prop sets.
+ * The attributes React DOM writes for the props of a `tag` element, with the prop named
+ * `tailwindProp` as `tw`, and the `style` text its `style` prop sets.
  */
 export function elementAttributes(
+  tag: string,
   props: Record<string, unknown>,
   tailwindProp: string,
 ): ElementAttributes {
@@ -69,7 +70,8 @@ export function elementAttributes(
       continue;
     }
 
-    const attribute = name === "src" ? sourceValue(value) : attributeValue(name, value);
+    const attribute =
+      tag === "img" && name === "src" ? sourceValue(value) : attributeValue(name, value);
 
     if (attribute !== undefined) {
       attrs[name === tailwindProp ? "tw" : attributeName(name)] = attribute;
@@ -116,7 +118,7 @@ function attributeValue(name: string, value: unknown): unknown {
 }
 
 /**
- * The `src` a prop sets: text as {@link attributeValue} writes it, or image data, which passes
+ * The `src` of an `<img>`: text as {@link attributeValue} writes it, or image data, which passes
  * through for the renderer to read and check as bytes or raw RGBA pixels.
  */
 function sourceValue(value: unknown): unknown {

@@ -797,6 +797,14 @@ describe("element trees takumi emits", () => {
     ]);
   });
 
+  test("keep image data to an img src, writing any other src as text", async () => {
+    const props: Record<string, unknown> = { src: { value: "x" } };
+
+    expect(await fromJsx(<div {...props} />)).toEqual([
+      { tag: "div", attrs: { src: "[object Object]" }, style: undefined, children: [] },
+    ]);
+  });
+
   test("give a Bitmap the configured Tailwind prop", async () => {
     const rgba = { width: 1, height: 1, data: new Uint8Array(4) };
     const props: Record<string, unknown> = { classes: "w-full" };

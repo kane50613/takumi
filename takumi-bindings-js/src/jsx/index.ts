@@ -200,7 +200,11 @@ class ElementBuilder implements RenderEnv {
   /** A `tag` element with the attributes React DOM writes for its props, and its children. */
   private async hostElement(tag: string, element: ReactElementLike): Promise<JsxElement> {
     const props = propsOf(element);
-    const { attrs, style } = elementAttributes(this.attributeProps(tag, props), this.tailwindProp);
+    const { attrs, style } = elementAttributes(
+      tag,
+      this.attributeProps(tag, props),
+      this.tailwindProp,
+    );
     const innerHtml = getProperty(props.dangerouslySetInnerHTML, "__html");
     const children =
       typeof innerHtml === "string"
