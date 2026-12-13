@@ -1,4 +1,4 @@
-import { googleFonts, fromJsx, type Node } from "takumi-js";
+import { googleFonts, fromJsx, type JsxChild } from "takumi-js";
 import wasm from "@takumi-rs/wasm/auto";
 import { defaultFallbacks, init, Renderer } from "takumi-js/wasm";
 import pdfWasm from "takumi-pdf/wasm-url";
@@ -99,7 +99,7 @@ type Resources = Awaited<ReturnType<typeof loadResources>>;
 
 type RenderInput = Omit<Resources, "notice"> & {
   renderer: Renderer;
-  node: Node;
+  node: JsxChild[];
   options: PlaygroundOptions;
   size: ImageSize;
 };
@@ -176,10 +176,10 @@ async function renderOutput({
 async function renderRequest(renderer: Renderer, id: number, code: string) {
   const { default: component, options } = await evaluateCodeExports(code, renderReact);
   const element = renderReact.createElement(component as JSXElementConstructor<unknown>);
-  const { node, css: extractedCss } = await fromJsx(element);
+  const node = await fromJsx(element);
   const optionCss =
     options.css === undefined || Array.isArray(options.css) ? options.css : [options.css];
-  const effectiveCss: CssEntry[] = optionCss ?? extractedCss;
+  const effectiveCss: CssEntry[] = optionCss ?? [];
   const cssTexts = effectiveCss.map(cssEntryToText);
   const size = imageSize(options);
   const label = options.pdf ? pdfLabel(options.pdf) : `${size.width} × ${size.height}`;
