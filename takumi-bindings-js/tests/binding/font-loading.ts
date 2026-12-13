@@ -12,6 +12,9 @@ import {
   tinyPng,
 } from "./fixtures";
 
+/** The `cache` mode a render forgets its font under once it settles. */
+const none: "none" = "none";
+
 const latin: [number, number][] = [[0x41, 0x5a]];
 const failure = (name: string) =>
   expect.stringContaining(`takumi: Failed to load the font ${name}`);
@@ -101,7 +104,9 @@ function testSubsets(Renderer: ResourceRenderer) {
       expect(han.data).not.toHaveBeenCalled();
     });
 
-    for (const method of ["render", "renderSvg", "measure"] as const) {
+    const methods: ("render" | "renderSvg" | "measure")[] = ["render", "renderSvg", "measure"];
+
+    for (const method of methods) {
       test(`${method} loads the subsets its text reaches and no others`, async () => {
         const reached = lazyFont("Fam", sansData, latin);
         const unreached = lazyFont("Fam", sansData, [[0x4e00, 0x4e00]]);
@@ -208,7 +213,7 @@ function testFontFace(Renderer: ResourceRenderer) {
 function testTransientFonts(Renderer: ResourceRenderer) {
   const transient = (name: string, data: ArrayBuffer = sansData) => ({
     ...lazyFont(name, data),
-    cache: "none" as const,
+    cache: none,
   });
   const stale = () => ({ ...lineOptions });
 
@@ -228,8 +233,8 @@ function testTransientFonts(Renderer: ResourceRenderer) {
 
     test("a subset a render loaded but its text did not need goes too", async () => {
       const han: [number, number][] = [[0x4e00, 0x9fff]];
-      const sans = { ...lazyFont("Sans", sansData, han), cache: "none" as const };
-      const serif = { ...lazyFont("Serif", cjkData, han), cache: "none" as const };
+      const sans = { ...lazyFont("Sans", sansData, han), cache: none };
+      const serif = { ...lazyFont("Serif", cjkData, han), cache: none };
       const renderer = new Renderer();
 
       await renderer.render(line("中", "Sans, Serif"), { ...stale(), fonts: [sans, serif] });
@@ -286,7 +291,7 @@ function testTransientFonts(Renderer: ResourceRenderer) {
     test("use a font the renderer holds without dropping it", async () => {
       const renderer = new Renderer();
       const kept = lazyFont("Inter", sansData);
-      const dropping = { ...lazyFont("Inter", sansData), cache: "none" as const };
+      const dropping = { ...lazyFont("Inter", sansData), cache: none };
 
       await renderer.render(line("a", "Inter"), { ...stale(), fonts: [kept] });
 
