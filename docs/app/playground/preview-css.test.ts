@@ -44,3 +44,18 @@ describe("styleTexts in scripts", () => {
     expect(styleTexts(markup)).toEqual([]);
   });
 });
+
+describe("styleTexts raw text", () => {
+  it("keeps a style whose text names a script tag, ahead of a script", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement("style", null, 'p::before { content: "<script>" }'),
+        createElement("script", null, "1"),
+      ),
+    );
+
+    expect(styleTexts(markup)).toEqual(['p::before { content: "<script>" }']);
+  });
+});
