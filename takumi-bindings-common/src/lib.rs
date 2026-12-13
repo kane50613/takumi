@@ -245,18 +245,23 @@ impl FontStore {
   }
 
   /// Unregisters what the font files the cache evicted held.
+  ///
+  /// It takes the evicted ids under the book, where every lease and keep happens, so a render that
+  /// keeps the same file again cannot do so between taking an id and releasing what it held.
   fn release_evicted(&self) {
+    let mut book = self.book();
     let evicted = self.cache.fonts().take_evicted();
 
     if evicted.is_empty() {
       return;
     }
 
-    let _ = self.update(|fonts, registrations| {
-      registrations.release(fonts, &evicted);
+    let mut fonts = Fonts::clone(&book.fonts);
+    let mut registrations = book.registrations.clone();
 
-      Ok(())
-    });
+    registrations.release(&mut fonts, &evicted);
+    book.fonts = Arc::new(fonts);
+    book.registrations = registrations;
   }
 
   /// The families a registration under `key` added, while the cache holds its file. Leases the file
@@ -319,6 +324,15 @@ impl FontStore {
     register: impl FnOnce(&mut Fonts) -> Result<RegisteredFont, FontError>,
   ) -> Result<Vec<RegisteredFamily>, FontError> {
     let (families, held) = self.update(|fonts, registrations| {
+      // Two renders on two workers can load one evictable font at once. The later one leases what
+      // the earlier one registered, in the same update that checks, rather than replacing a
+      // registration the earlier render still draws with.
+      if let (Some(key), Retention::Evictable) = (key, retention)
+        && let Some(held) = registrations.lease(&self.cache, key)
+      {
+        return Ok(held);
+      }
+
       let registered = register(fonts)?;
 
       Ok(registrations.admit(fonts, &self.cache, key, registered, retention))
