@@ -471,15 +471,15 @@ impl FontStore {
 
   /// Goes back to the embedded system fonts alone.
   pub fn reset(&self) -> Result<(), FontError> {
-    self.update(|fonts, registrations| {
-      *fonts = default_fonts()?;
-      registrations.clear(&self.cache);
+    let fonts = default_fonts()?;
 
-      Ok(())
-    })?;
-
+    // One lock, so a render registering a font meanwhile keeps its own mark.
     let mut book = self.book();
+    let mut registrations = book.registrations.clone();
 
+    registrations.clear(&self.cache);
+    book.fonts = Arc::new(fonts);
+    book.registrations = registrations;
     book.transient.clear();
     book.unkept.clear();
 
