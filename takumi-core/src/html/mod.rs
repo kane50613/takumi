@@ -895,11 +895,7 @@ impl NodeBuilder<'_> {
       self.form_control_preset(handle, tag)
     } else if UNRENDERED_TAGS.contains(&tag) {
       // An element that never draws stays hidden whatever presets the caller chose.
-      self
-        .presets
-        .get(tag)
-        .or_else(|| DEFAULT_STYLE_PRESETS.get(tag))
-        .cloned()
+      DEFAULT_STYLE_PRESETS.get(tag).cloned()
     } else {
       self.presets.get(tag).cloned()
     };
