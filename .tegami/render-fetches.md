@@ -14,7 +14,7 @@ A renderer's `render`, `renderSvg`, `measure`, `renderAnimation`, and `renderAsD
 
 Every render now reports the characters no font draws, the families no font provides, and the images that failed to load. Before, a render without `prepare` reported them only when it passed `loadFallbacks`.
 
-The renderer keeps the fonts a render loads, so a later render of the same source loads none again. Images are fetched again unless the [download store](https://takumi.kane.tw/docs/caching#downloaded-bytes) holds them.
+The renderer keeps the fonts a render loads while its [cache](https://takumi.kane.tw/docs/caching) has room, so a later render loads a font again only once the cache dropped it. A later render fetches its images again unless the [download store](https://takumi.kane.tw/docs/caching#downloaded-bytes) holds them.
 
 #### Migration
 
