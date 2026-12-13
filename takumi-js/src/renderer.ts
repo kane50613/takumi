@@ -39,7 +39,7 @@ export function rendererOf<TChoice extends RendererChoice, TModule>(
   const dispose = () => provider.dispose();
 
   return {
-    ...createTakumi<TChoice>((choice) => provider.get(module(choice))),
+    ...createTakumi<TChoice>((choice, run) => provider.use(module(choice), run)),
     cache,
     dispose,
     [Symbol.dispose]: dispose,

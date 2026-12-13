@@ -12,8 +12,10 @@ export class RendererProvider<TModule = never> {
   private readonly fonts: FontLoader[];
   private renderer: Promise<BackendRenderer> | undefined;
   private current: BackendRenderer | undefined;
-  /** The renderers `configure` replaced, which renders may still use, freed on `dispose`. */
-  private readonly retired: BackendRenderer[] = [];
+  /** The renderers `configure` replaced, each freed once no render uses it or on `dispose`. */
+  private readonly retired = new Set<BackendRenderer>();
+  /** How many renders use each renderer now. */
+  private readonly active = new Map<BackendRenderer, number>();
   private options: RendererOptions | undefined;
   private disposed = false;
   /** Counts the renderers asked for, so a creation that `configure` overtook does not become current. */
@@ -30,7 +32,7 @@ export class RendererProvider<TModule = never> {
 
     // Renders still running keep the renderer they started with.
     if (this.current) {
-      this.retired.push(this.current);
+      this.retire(this.current);
     }
 
     this.renderer = undefined;
@@ -70,13 +72,52 @@ export class RendererProvider<TModule = never> {
     return this.renderer;
   }
 
+  /** Runs `run` on the renderer, which stays in use until what `run` returns settles. */
+  async use<T>(
+    module: TModule | undefined,
+    run: (renderer: BackendRenderer) => Promise<T>,
+  ): Promise<T> {
+    const renderer = await this.get(module);
+
+    this.active.set(renderer, (this.active.get(renderer) ?? 0) + 1);
+
+    try {
+      return await run(renderer);
+    } finally {
+      const left = (this.active.get(renderer) ?? 1) - 1;
+
+      if (left > 0) {
+        this.active.set(renderer, left);
+      } else {
+        this.active.delete(renderer);
+        this.freeRetired(renderer);
+      }
+    }
+  }
+
+  /** Marks `renderer` replaced, freeing it now when no render uses it. */
+  private retire(renderer: BackendRenderer): void {
+    this.retired.add(renderer);
+    this.freeRetired(renderer);
+  }
+
+  /** Frees `renderer` if it was replaced and no render uses it. */
+  private freeRetired(renderer: BackendRenderer): void {
+    if (this.retired.has(renderer) && !this.active.has(renderer)) {
+      this.retired.delete(renderer);
+      renderer.free?.();
+    }
+  }
+
   /** Releases the renderer, after which a render rejects. */
   dispose(): void {
     this.disposed = true;
 
-    for (const renderer of [...this.retired.splice(0), this.current]) {
+    for (const renderer of [...this.retired, this.current]) {
       renderer?.free?.();
     }
+
+    this.retired.clear();
 
     this.renderer = undefined;
     this.current = undefined;
@@ -102,7 +143,7 @@ export class RendererProvider<TModule = never> {
     if (generation === this.generation) {
       this.current = renderer;
     } else {
-      this.retired.push(renderer);
+      this.retire(renderer);
     }
 
     return renderer;

@@ -155,16 +155,23 @@ function isSvg<TChoice extends RendererChoice>(
   return options?.format === "svg";
 }
 
-/** Builds an entry point's functions on the renderer `resolve` picks for a render's options. */
+/**
+ * Runs `run` on the renderer a render's options pick, which stays in use until what `run` returns
+ * settles.
+ */
+export type UseRenderer<TChoice> = <T>(
+  choice: TChoice | undefined,
+  run: (renderer: BackendRenderer) => Promise<T>,
+) => Promise<T>;
+
+/** Builds an entry point's functions on the renderer `use` picks for a render's options. */
 export function createTakumi<TChoice extends RendererChoice>(
-  resolve: (choice: TChoice | undefined) => Promise<BackendRenderer>,
+  use: UseRenderer<TChoice>,
 ): Takumi<TChoice> {
-  const scene = async (element: RenderInput, options?: RenderOptions<TChoice>) => {
+  const scene = (element: RenderInput, options?: RenderOptions<TChoice>) => {
     options?.signal?.throwIfAborted();
 
-    const renderer = await resolve(options);
-
-    return { renderer, ...(await sceneOf(element, options)) };
+    return sceneOf(element, options);
   };
 
   function render(
@@ -192,19 +199,23 @@ export function createTakumi<TChoice extends RendererChoice>(
     element: RenderInput,
     options?: RenderOptions<TChoice>,
   ): Promise<RenderedImage | string | Reported<RenderedImage> | Reported<string>> {
-    const { renderer, node, inner } = await scene(element, options);
+    const { node, inner } = await scene(element, options);
 
     if (isSvg(options)) {
       const { format: _format, ...svg } = inner;
 
-      return options.report
-        ? renderer.renderSvg(node, { ...svg, report: true })
-        : renderer.renderSvg(node, svg);
+      return use<string | Reported<string>>(options, (renderer) =>
+        options.report
+          ? renderer.renderSvg(node, { ...svg, report: true })
+          : renderer.renderSvg(node, svg),
+      );
     }
 
-    return options?.report
-      ? renderer.render(node, { ...inner, report: true })
-      : renderer.render(node, inner);
+    return use<RenderedImage | Reported<RenderedImage>>(options, (renderer) =>
+      options?.report
+        ? renderer.render(node, { ...inner, report: true })
+        : renderer.render(node, inner),
+    );
   }
 
   function measure(
@@ -219,11 +230,13 @@ export function createTakumi<TChoice extends RendererChoice>(
     element: RenderInput,
     options?: ImageRenderOptions<TChoice>,
   ): Promise<napi.MeasuredNode | Reported<napi.MeasuredNode>> {
-    const { renderer, node, inner } = await scene(element, options);
+    const { node, inner } = await scene(element, options);
 
-    return options?.report
-      ? renderer.measure(node, { ...inner, report: true })
-      : renderer.measure(node, inner);
+    return use<napi.MeasuredNode | Reported<napi.MeasuredNode>>(options, (renderer) =>
+      options?.report
+        ? renderer.measure(node, { ...inner, report: true })
+        : renderer.measure(node, inner),
+    );
   }
 
   function renderAnimation(
@@ -235,12 +248,13 @@ export function createTakumi<TChoice extends RendererChoice>(
   ): Promise<RenderedImage | Reported<RenderedImage>> {
     options.signal?.throwIfAborted();
 
-    const renderer = await resolve(options);
     const animation = await animationOf(options);
 
-    return options.report
-      ? renderer.renderAnimation({ ...animation, report: true })
-      : renderer.renderAnimation(animation);
+    return use<RenderedImage | Reported<RenderedImage>>(options, (renderer) =>
+      options.report
+        ? renderer.renderAnimation({ ...animation, report: true })
+        : renderer.renderAnimation(animation),
+    );
   }
 
   return { render, measure, renderAnimation };

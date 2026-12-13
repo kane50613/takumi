@@ -99,24 +99,60 @@ test("goes on when onWarning throws", async () => {
   expect(seen).toEqual(["missing-glyph"]);
 });
 
-test("frees the renderers cache.configure replaced when disposed", async () => {
-  const freed: string[] = [];
-  const renderer = createRenderer();
-
-  await renderer.render(text, options);
-  renderer.cache.configure({ maxBytes: 1024 * 1024 });
-  await renderer.render(text, options);
-
+test("frees a renderer cache.configure replaced once no render uses it", async () => {
   const { Renderer: Native } = await import("@takumi-rs/core");
-  const free = (label: string) => () => freed.push(label);
+  let freed = 0;
 
-  // The native renderer has nothing to free, so give both a `free` to count the calls.
-  Object.defineProperty(Native.prototype, "free", { value: free("freed"), configurable: true });
+  // The native renderer has nothing to free, so give it a `free` that counts the calls.
+  Object.defineProperty(Native.prototype, "free", {
+    value: () => {
+      freed++;
+    },
+    configurable: true,
+  });
 
-  renderer.dispose();
-  Reflect.deleteProperty(Native.prototype, "free");
+  try {
+    const renderer = createRenderer();
 
-  expect(freed).toEqual(["freed", "freed"]);
+    await renderer.render(text, options);
+    renderer.cache.configure({ maxBytes: 1024 * 1024 });
+    expect(freed).toBe(1);
+
+    // Holds the next render inside its renderer, so `configure` retires a renderer in use.
+    const original: unknown = Reflect.get(Native.prototype, "render");
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+
+    Object.defineProperty(Native.prototype, "render", {
+      configurable: true,
+      writable: true,
+      value: async function (this: unknown, ...args: unknown[]) {
+        Object.defineProperty(Native.prototype, "render", {
+          configurable: true,
+          writable: true,
+          value: original,
+        });
+        entered.resolve();
+        await gate.promise;
+
+        return typeof original === "function" ? Reflect.apply(original, this, args) : undefined;
+      },
+    });
+
+    const running = renderer.render(text, options);
+
+    await entered.promise;
+    renderer.cache.configure({ maxBytes: 2 * 1024 * 1024 });
+    expect(freed).toBe(1);
+    gate.resolve();
+    await running;
+    expect(freed).toBe(2);
+
+    renderer.dispose();
+    expect(freed).toBe(2);
+  } finally {
+    Reflect.deleteProperty(Native.prototype, "free");
+  }
 });
 
 test("passes jsx.onWarning the conversion's warnings without a top-level onWarning", async () => {
