@@ -1,3 +1,4 @@
+import type { JsxChild } from "takumi-js";
 import type { CssEntry } from "./schema";
 
 function declarationsToCss(declarations: object): string {
@@ -43,4 +44,19 @@ export function cssEntryToText(entry: CssEntry): string {
   }
 
   return styleRuleToCss(entry);
+}
+
+/** The text of each `<style>` element in `children`, in document order, as the preview reads it. */
+export function treeStyleTexts(children: JsxChild[]): string[] {
+  return children.flatMap((child) => {
+    if (typeof child === "string" || !("tag" in child)) {
+      return [];
+    }
+
+    if (child.tag === "style") {
+      return [cssEntryToText(child.children.filter((text) => typeof text === "string").join(""))];
+    }
+
+    return treeStyleTexts(child.children);
+  });
 }

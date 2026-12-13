@@ -14,7 +14,7 @@ import { renderReact } from "./render-react";
 import { FALLBACK_FONT_URL, FONT_FAMILIES } from "./fonts";
 import { inspectPaint } from "./inspect-paint";
 import { inspectPdf } from "./inspect-pdf";
-import { cssEntryToText } from "./preview-css";
+import { cssEntryToText, treeStyleTexts } from "./preview-css";
 import { messageSchema, type CssEntry, type OutputKind, type RenderMessageInput } from "./schema";
 
 type PdfOptions = NonNullable<PlaygroundOptions["pdf"]>;
@@ -173,21 +173,6 @@ async function renderOutput({
   };
 }
 
-/** The text of each `<style>` element in `children`, in document order. */
-function styleTexts(children: JsxChild[]): string[] {
-  return children.flatMap((child) => {
-    if (typeof child === "string" || !("tag" in child)) {
-      return [];
-    }
-
-    if (child.tag === "style") {
-      return [child.children.filter((text) => typeof text === "string").join("")];
-    }
-
-    return styleTexts(child.children);
-  });
-}
-
 async function renderRequest(renderer: Renderer, id: number, code: string) {
   const { default: component, options } = await evaluateCodeExports(code, renderReact);
   const element = renderReact.createElement(component as JSXElementConstructor<unknown>);
@@ -195,7 +180,7 @@ async function renderRequest(renderer: Renderer, id: number, code: string) {
   const optionCss =
     options.css === undefined || Array.isArray(options.css) ? options.css : [options.css];
   // The renderer reads the tree's `<style>` elements itself, but the preview pane needs their text.
-  const cssTexts = optionCss?.map(cssEntryToText) ?? styleTexts(node);
+  const cssTexts = optionCss?.map(cssEntryToText) ?? treeStyleTexts(node);
   const size = imageSize(options);
   const label = options.pdf ? pdfLabel(options.pdf) : `${size.width} × ${size.height}`;
 
