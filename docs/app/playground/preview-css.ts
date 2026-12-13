@@ -47,13 +47,25 @@ export function cssEntryToText(entry: CssEntry): string {
 
 /**
  * The text of each `<style>` element in `markup`, in document order, as the preview reads it.
- * `renderToStaticMarkup` writes style text as it is, without escaping it.
+ * `renderToStaticMarkup` writes the text of `<style>` and `<script>` raw, so each one runs to its
+ * own end tag, and a `<style>` written inside a script is no element.
  */
 export function styleTexts(markup: string): string[] {
-  // A script's text is raw too, so a `<style>` written inside a string there is no element.
-  const outsideScripts = markup.replace(/<script(?=[\s>])[^>]*>[\s\S]*?<\/script>/gi, "");
+  const texts: string[] = [];
+  const rawText = /<(style|script)(?=[\s>])[^>]*>/gi;
 
-  return [...outsideScripts.matchAll(/<style(?=[\s>])[^>]*>([\s\S]*?)<\/style>/gi)].map(
-    ([, text = ""]) => cssEntryToText(text),
-  );
+  for (let open = rawText.exec(markup); open; open = rawText.exec(markup)) {
+    const [tag, name = ""] = open;
+    const start = open.index + tag.length;
+    const end = markup.toLowerCase().indexOf(`</${name.toLowerCase()}`, start);
+    const close = end === -1 ? markup.length : end;
+
+    if (name.toLowerCase() === "style") {
+      texts.push(cssEntryToText(markup.slice(start, close)));
+    }
+
+    rawText.lastIndex = close;
+  }
+
+  return texts;
 }
