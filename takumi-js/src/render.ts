@@ -43,7 +43,7 @@ type SharedRenderExtras = {
 export type RendererChoice = { module?: unknown };
 
 /** The native entry point adds no options: its backend is the native addon. */
-export type NativeRendererChoice = { module?: never };
+export type NativeRendererChoice = Record<never, never>;
 
 /** `Omit` that distributes over unions, keeping the `format` tagged union intact. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;

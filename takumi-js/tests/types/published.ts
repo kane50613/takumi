@@ -75,9 +75,15 @@ type Measured = { width: number; height: number };
 
 type RenderFunctions<M> = {
   render: ResolvesTo<ReturnOf<M, "render">, Uint8Array>;
-  renderSvg: ResolvesTo<ReturnOf<M, "renderSvg">, string>;
   measure: ResolvesTo<ReturnOf<M, "measure">, Measured>;
   renderAnimation: ResolvesTo<ReturnOf<M, "renderAnimation">, Uint8Array>;
+};
+
+/** An entry's functions: the render functions, and a renderer of your own that has them too. */
+type EntryFunctions<M> = RenderFunctions<M> & {
+  /** SVG output is a `format` of `render`, not a function of its own. */
+  noRenderSvg: "renderSvg" extends keyof M ? false : true;
+  createRenderer: ResolvesTo<ReturnOf<ReturnOf<M, "createRenderer">, "render">, Uint8Array>;
 };
 
 type ImageResponseClass<R> = {
@@ -109,32 +115,23 @@ type PublicOptions<Render, Svg, Animation> = {
   renderAnimation: HidesFontScope<Animation>;
 };
 
-/** Whether an entry's render options take its own backend's renderer, and a `module` only when `HasModule`. */
-type RendererChoice<Options, Renderer, HasModule extends boolean> = {
-  renderer: Known<Renderer> extends false
-    ? false
-    : Known<NonNullable<MemberOf<Options, "renderer">>> extends false
-      ? false
-      : [NonNullable<MemberOf<Options, "renderer">>] extends [Renderer]
-        ? true
-        : false;
+/** Whether an entry's render options take no renderer, and a `module` only when `HasModule`. */
+type RendererChoice<Options, HasModule extends boolean> = {
+  known: Known<Options>;
+  noRenderer: "renderer" extends keyof Options ? false : true;
   module: ("module" extends keyof Options ? true : false) extends HasModule ? true : false;
 };
 
 export type Checks = [
-  Expect<Passes<RenderFunctions<typeof jsWasm>>>,
-  Expect<Passes<RenderFunctions<typeof jsWasmRequire>>>,
+  Expect<Passes<EntryFunctions<typeof jsWasm>>>,
+  Expect<Passes<EntryFunctions<typeof jsWasmRequire>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof jsWasm, "ImageResponse">>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof jsWasmRequire, "ImageResponse">>>>,
-  Expect<Passes<RendererChoice<js.RenderOptions, InstanceOf<typeof core, "Renderer">, false>>>,
-  Expect<Passes<RendererChoice<jsWasm.RenderOptions, InstanceOf<typeof wasm, "Renderer">, true>>>,
-  Expect<
-    Passes<
-      RendererChoice<jsWasmRequire.RenderOptions, InstanceOf<typeof wasmRequire, "Renderer">, true>
-    >
-  >,
-  Expect<Passes<RenderFunctions<typeof js>>>,
-  Expect<Passes<RenderFunctions<typeof jsRequire>>>,
+  Expect<Passes<RendererChoice<js.ImageRenderOptions, false>>>,
+  Expect<Passes<RendererChoice<jsWasm.ImageRenderOptions, true>>>,
+  Expect<Passes<RendererChoice<jsWasmRequire.ImageRenderOptions, true>>>,
+  Expect<Passes<EntryFunctions<typeof js>>>,
+  Expect<Passes<EntryFunctions<typeof jsRequire>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof response, "ImageResponse">>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof responseRequire, "ImageResponse">>>>,
   Expect<Passes<RendererClass<InstanceOf<typeof core, "Renderer">>>>,
