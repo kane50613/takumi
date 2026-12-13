@@ -268,7 +268,7 @@ impl From<UncoveredTextInput> for UncoveredText {
 }
 
 /// A band as the caller writes it, told apart by its JSON type: `false` for none, a string of HTML,
-/// or an element tree. Reading turns an element tree into its node and the CSS of its `<style>`
+/// a number as its text, or an element tree. Reading turns an element tree into its node and the CSS of its `<style>`
 /// elements, and `read_document` turns HTML into the same before the options convert.
 pub(crate) enum BandInput {
   Off,
@@ -313,6 +313,18 @@ impl<'de> Visitor<'de> for BandVisitor {
 
   fn visit_str<E: de::Error>(self, html: &str) -> Result<BandInput, E> {
     Ok(BandInput::Html(html.into()))
+  }
+
+  fn visit_i64<E: de::Error>(self, number: i64) -> Result<BandInput, E> {
+    Ok(BandInput::Html(number.to_string()))
+  }
+
+  fn visit_u64<E: de::Error>(self, number: u64) -> Result<BandInput, E> {
+    Ok(BandInput::Html(number.to_string()))
+  }
+
+  fn visit_f64<E: de::Error>(self, number: f64) -> Result<BandInput, E> {
+    Ok(BandInput::Html(number.to_string()))
   }
 
   fn visit_string<E: de::Error>(self, html: String) -> Result<BandInput, E> {

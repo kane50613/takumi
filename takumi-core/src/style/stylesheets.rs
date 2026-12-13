@@ -3431,6 +3431,16 @@ impl StyleDeclarationBlock {
 
   /// Parses a declaration list as a `style` attribute is read, dropping only the declarations that fail.
   pub fn parse_loosy(input: &str) -> Self {
+    Self::parse_declarations(input, false)
+  }
+
+  /// Parses a `style` attribute as [`StyleDeclarationBlock::parse_loosy`] does, warning about each
+  /// supported property whose value it drops.
+  pub fn parse_style_attribute(input: &str) -> Self {
+    Self::parse_declarations(input, true)
+  }
+
+  fn parse_declarations(input: &str, warns: bool) -> Self {
     let origin = DeclarationOrigin::StyleAttribute;
     let mut parser = Parser::new(input);
     let mut declaration_parser = StyleDeclarationParser {
@@ -3446,13 +3456,16 @@ impl StyleDeclarationBlock {
           log_ignored(source, location);
 
           if let Some(ignored) = IgnoredDeclaration::invalid_value(source, origin) {
-            diagnostics::warn(Warning::InvalidCss {
-              message: format!(
-                "invalid value `{ignored}` at line {}, column {} of its `style` attribute",
-                location.line + 1,
-                location.column
-              ),
-            });
+            if warns {
+              diagnostics::warn(Warning::InvalidCss {
+                message: format!(
+                  "invalid value `{ignored}` at line {}, column {} of its `style` attribute",
+                  location.line + 1,
+                  location.column
+                ),
+              });
+            }
+
             block.ignored.push(ignored);
           }
         }

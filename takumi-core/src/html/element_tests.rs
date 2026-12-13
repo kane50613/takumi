@@ -244,3 +244,70 @@ fn an_html_child_nested_past_the_limit_fails_the_limit() {
 
   assert!(error.contains("512"), "{error}");
 }
+
+/// A literal `src` that spells an internal name stays a URL, and image data stays with its element.
+#[test]
+fn image_data_belongs_to_its_element() {
+  let tree = element(json!([
+    { "tag": "img", "attrs": { "src": "takumi-image:0" } },
+    { "tag": "img", "attrs": { "src": [1, 2, 3] } },
+  ]));
+  let NodeKind::Container { children } = &tree.node.kind else {
+    panic!("two roots make a container");
+  };
+
+  assert!(matches!(
+    &children[0].kind,
+    NodeKind::Image(ImageData { src: ImageSourceInput::Url(src), .. }) if &**src == "takumi-image:0"
+  ));
+  assert!(matches!(
+    &children[1].kind,
+    NodeKind::Image(ImageData { src: ImageSourceInput::Buffer(data), .. }) if data == &[1, 2, 3]
+  ));
+}
+
+/// Only `src` takes image data, and the inline style has one place.
+#[test]
+fn refuses_image_data_and_styles_where_they_do_not_go() {
+  let image_data = parse_element(
+    json!({ "tag": "div", "attrs": { "data-x": [1, 2] } }),
+    FromHtmlOptions::default(),
+  )
+  .unwrap_err()
+  .to_string();
+  let style_attr = parse_element(
+    json!({ "tag": "div", "attrs": { "style": "color: red" } }),
+    FromHtmlOptions::default(),
+  )
+  .unwrap_err()
+  .to_string();
+
+  assert!(image_data.contains("only `src` takes"), "{image_data}");
+  assert!(style_attr.contains("its `style` key"), "{style_attr}");
+}
+
+/// HTML names read case-insensitively, as the tokenizer lowercases them, and SVG names keep
+/// their SVG casing.
+#[test]
+fn lowercases_html_names_and_cases_svg_ones() {
+  let tree = element(json!({
+    "tag": "DIV",
+    "attrs": { "ID": "x" },
+    "children": { "tag": "svg", "attrs": { "VIEWBOX": "0 0 1 1" } },
+  }));
+
+  assert_eq!(
+    tree.node.to_html(),
+    html(r#"<div id="x"><svg viewBox="0 0 1 1"></svg></div>"#)
+      .node
+      .to_html()
+  );
+}
+
+/// A limit at the top of `usize` still reads a shallow tree.
+#[test]
+fn reads_a_shallow_tree_under_the_largest_limit() {
+  let options = FromHtmlOptions::builder().max_depth(usize::MAX).build();
+
+  assert!(parse_element(json!({ "tag": "div" }), options).is_ok());
+}

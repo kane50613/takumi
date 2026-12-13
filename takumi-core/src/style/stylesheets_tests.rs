@@ -69,8 +69,9 @@ fn an_invalid_value_drops_only_its_declaration() {
 /// supported property is all that warns.
 #[test]
 fn an_invalid_style_attribute_value_warns() {
-  let (block, warnings) =
-    diagnostics::collect(|| StyleDeclarationBlock::parse_loosy("width: banana; height: 1px"));
+  let (block, warnings) = diagnostics::collect(|| {
+    StyleDeclarationBlock::parse_style_attribute("width: banana; height: 1px")
+  });
 
   assert_eq!(block.ignored.len(), 1);
   assert!(
@@ -81,6 +82,34 @@ fn an_invalid_style_attribute_value_warns() {
     ),
     "{warnings:?}"
   );
+}
+
+/// A brace inside a string is part of the value, so the declaration still warns, and a real block
+/// still reads as a rule.
+#[test]
+fn a_quoted_brace_in_an_invalid_value_still_warns() {
+  let (_, quoted) = diagnostics::collect(|| {
+    StyleDeclarationBlock::parse_style_attribute(r#"width: "{"; height: 1px"#)
+  });
+  let (_, block) =
+    diagnostics::collect(|| StyleDeclarationBlock::parse_style_attribute("width: x { }"));
+
+  assert!(
+    matches!(quoted.as_slice(), [Warning::InvalidCss { message }] if message.contains(r#"`width: "{"`"#)),
+    "{quoted:?}"
+  );
+  assert!(block.is_empty(), "{block:?}");
+}
+
+/// Declarations a style sheet or `@page` rule holds drop an invalid value without a warning naming a
+/// `style` attribute.
+#[test]
+fn a_lossy_declaration_list_drops_an_invalid_value_quietly() {
+  let (block, warnings) =
+    diagnostics::collect(|| StyleDeclarationBlock::parse_loosy("margin: banana"));
+
+  assert_eq!(block.ignored.len(), 1);
+  assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 fn inherited_style_from_pairs(

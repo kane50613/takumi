@@ -209,10 +209,16 @@ impl Dom {
         let NodeData::Element { name, attrs } = &mut self.nodes[child].data else {
           continue;
         };
-        let local = String::from(take(&mut name.local));
+        // The tokenizer lowercases names before the tree builder cases foreign ones again.
+        let local = take(&mut name.local).to_ascii_lowercase();
         let attrs = take(attrs)
           .into_iter()
-          .map(|attribute| (attribute.qualified_name(), attribute.value.into()))
+          .map(|attribute| {
+            (
+              attribute.qualified_name().to_ascii_lowercase(),
+              attribute.value.into(),
+            )
+          })
           .collect();
 
         self.nodes[child].data = NodeData::element(ns.of_element(&local), local, attrs);

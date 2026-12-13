@@ -1,3 +1,4 @@
+import { emit } from "../warning";
 import { camelToKebab } from "./utils";
 
 /** Props React DOM writes no attribute for, or which the element builder reads itself. */
@@ -68,7 +69,7 @@ export function elementAttributes(
       continue;
     }
 
-    const attribute = attributeValue(name, value);
+    const attribute = name === "src" ? sourceValue(value) : attributeValue(name, value);
 
     if (attribute !== undefined) {
       attrs[name === tailwindProp ? "tw" : attributeName(name)] = attribute;
@@ -106,16 +107,24 @@ function attributeValue(name: string, value: unknown): unknown {
     return String(value);
   }
 
-  if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
-    return value;
-  }
-
-  // An object can only be raw RGBA pixels, which the renderer reads and checks.
+  // React DOM writes any other object as the string it converts to, such as `a,b` for a list.
   if (typeof value === "object" && value !== null) {
-    return value;
+    return String(value);
   }
 
   return undefined;
+}
+
+/**
+ * The `src` a prop sets: text as {@link attributeValue} writes it, or image data, which passes
+ * through for the renderer to read and check as bytes or raw RGBA pixels.
+ */
+function sourceValue(value: unknown): unknown {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value;
+  }
+
+  return attributeValue("src", value);
 }
 
 /**
@@ -128,28 +137,33 @@ export function declarationsText(style: unknown): string | undefined {
     return undefined;
   }
 
-  const declarations = Object.entries(style)
-    .filter(([, value]) => value != null && typeof value !== "boolean" && value !== "")
-    .map(([key, value]) => {
-      const property = key.startsWith("--") ? key : camelToKebab(key);
-      const text =
-        typeof value === "number" &&
-        value !== 0 &&
-        !key.startsWith("--") &&
-        !unitlessNumbers.has(key)
-          ? `${value}px`
-          : String(value).trim();
+  const declarations: string[] = [];
 
-      if (!cssPropertyName.test(property)) {
-        throw new Error(`Invalid style property: ${JSON.stringify(key)}`);
-      }
+  for (const [key, value] of Object.entries(style)) {
+    if (value == null || typeof value === "boolean" || value === "") {
+      continue;
+    }
 
-      if (!isCssDeclarationValue(text)) {
-        throw new Error(`Invalid style value: ${JSON.stringify(text)}`);
-      }
+    const property = key.startsWith("--") ? key : camelToKebab(key);
+    const text =
+      typeof value === "number" && value !== 0 && !key.startsWith("--") && !unitlessNumbers.has(key)
+        ? `${value}px`
+        : String(value).trim();
 
-      return `${property}:${text}`;
-    });
+    // A declaration that would not stay one in the `style` text is dropped, as the renderer drops
+    // an invalid one, so it cannot add declarations of its own.
+    if (!cssPropertyName.test(property) || !isCssDeclarationValue(text)) {
+      emit([
+        {
+          code: "invalid-css",
+          message: `invalid value \`${property}: ${text}\` in a style object`,
+        },
+      ]);
+      continue;
+    }
+
+    declarations.push(`${property}:${text}`);
+  }
 
   return declarations.length > 0 ? declarations.join(";") : undefined;
 }

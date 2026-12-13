@@ -79,14 +79,14 @@ for (let start = 0; start < frameCount; start += BATCH) {
   const buffers = await Promise.all(
     Array.from({ length: Math.min(BATCH, frameCount - start) }, async (_, offset) => {
       const ms = Math.round(((start + offset) * 1000) / fps);
-      const { node, css } = await fromJsx(frameAt(ms));
+      const node = await fromJsx(frameAt(ms));
 
       return renderer.render(node, {
         width: outWidth,
         height: outHeight,
         devicePixelRatio: dpr,
         format: "raw",
-        css: [...css, ...(module.css ?? [])],
+        css: module.css ?? [],
         images,
         fonts: fonts.length > 0 ? fonts : undefined,
         fontFamilies: module.fontFamilies?.(ms),

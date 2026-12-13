@@ -129,8 +129,14 @@ export function fromV2Node(node: Node): Element {
       break;
     case "image":
       attrs.src = node.src;
-      attrs.width = node.width;
-      attrs.height = node.height;
+
+      if (node.width !== undefined) {
+        attrs.width = node.width;
+      }
+
+      if (node.height !== undefined) {
+        attrs.height = node.height;
+      }
       break;
   }
 

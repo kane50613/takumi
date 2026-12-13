@@ -48,11 +48,8 @@ use crate::{
 };
 use typed_builder::TypedBuilder;
 
+use self::dom::{Dom, Namespace, NodeData, NodeId, NodeRef};
 pub use self::element::parse_element;
-use self::{
-  dom::{Dom, Namespace, NodeData, NodeRef},
-  element::IMAGE_REFERENCE,
-};
 
 /// Tags whose subtree never reaches the tree, unlike the `display: none` presets.
 const UNRENDERED_TAGS: [&str; 5] = ["head", "meta", "link", "style", "script"];
@@ -443,14 +440,14 @@ pub fn parse_html(source: &str, options: FromHtmlOptions) -> Result<ParsedHtml, 
     options.document || (!options.fragment && is_document(source)),
   );
 
-  ParsedHtml::from_dom(&dom, Vec::new(), &options)
+  ParsedHtml::from_dom(&dom, HashMap::new(), &options)
 }
 
 impl ParsedHtml {
-  /// The node tree `dom` builds, `images` holding the sources its `takumi-image:` references name.
+  /// The node tree `dom` builds, with the image data `images` holds for its elements' `src`.
   fn from_dom(
     dom: &Dom,
-    images: Vec<ImageSourceInput>,
+    images: HashMap<NodeId, ImageSourceInput>,
     options: &FromHtmlOptions,
   ) -> Result<Self, HtmlError> {
     let builder = NodeBuilder {
@@ -460,7 +457,7 @@ impl ParsedHtml {
       styles: RefCell::default(),
       names: Names::default(),
       disabling_fieldsets: Cell::new(0),
-      images: RefCell::new(images.into_iter().map(Some).collect()),
+      images: RefCell::new(images),
     };
     let mut nodes = Vec::new();
 
@@ -718,26 +715,11 @@ struct NodeBuilder<'a> {
   names: Names,
   /// How many `<fieldset disabled>` hold the element being built outside their first `<legend>`.
   disabling_fieldsets: Cell<usize>,
-  /// The image sources an element tree held, by the index its `takumi-image:` references name.
-  images: RefCell<Vec<Option<ImageSourceInput>>>,
+  /// The image data an element tree's elements held in `src`, by element.
+  images: RefCell<HashMap<NodeId, ImageSourceInput>>,
 }
 
 impl NodeBuilder<'_> {
-  /// The image `src` names: one an element tree held, by its `takumi-image:` reference, or a URL.
-  fn image_source(&self, src: &str) -> ImageSourceInput {
-    src
-      .strip_prefix(IMAGE_REFERENCE)
-      .and_then(|index| index.parse::<usize>().ok())
-      .and_then(|index| {
-        self
-          .images
-          .borrow_mut()
-          .get_mut(index)
-          .and_then(Option::take)
-      })
-      .unwrap_or_else(|| ImageSourceInput::Url(src.into()))
-  }
-
   fn build_nodes(
     &self,
     handle: NodeRef<'_>,
@@ -778,9 +760,16 @@ impl NodeBuilder<'_> {
 
     let node = match tag {
       "br" => Node::text("\n"),
+      "img" if let Some(src) = self.images.borrow_mut().remove(&handle.id()) => {
+        Node::image(ImageData {
+          src,
+          width: pixels(handle, tag, "width"),
+          height: pixels(handle, tag, "height"),
+        })
+      }
       "img" => match handle.attribute("src").filter(|src| !src.trim().is_empty()) {
         Some(src) => Node::image(ImageData {
-          src: self.image_source(src),
+          src: ImageSourceInput::Url(src.into()),
           width: pixels(handle, tag, "width"),
           height: pixels(handle, tag, "height"),
         }),
@@ -1034,7 +1023,7 @@ impl NodeBuilder<'_> {
       return style.clone();
     }
 
-    let style = Style::from(StyleDeclarationBlock::parse_loosy(css));
+    let style = Style::from(StyleDeclarationBlock::parse_style_attribute(css));
 
     self.styles.borrow_mut().insert(css.into(), style.clone());
     style

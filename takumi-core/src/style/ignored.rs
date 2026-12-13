@@ -100,7 +100,7 @@ impl IgnoredDeclaration {
     let (property, value) = source.split_once(':')?;
     let property = property.trim();
 
-    if PropertyId::from_kebab_case(property) == PropertyId::Ignored || value.contains('{') {
+    if PropertyId::from_kebab_case(property) == PropertyId::Ignored || opens_a_block(value) {
       return None;
     }
 
@@ -122,6 +122,26 @@ impl IgnoredDeclaration {
       .cloned()
       .collect()
   }
+}
+
+/// Whether `value` opens a `{` block outside a string, which makes its source a rule, not a
+/// declaration.
+fn opens_a_block(value: &str) -> bool {
+  let mut quote = None;
+  let mut escaped = false;
+
+  for character in value.chars() {
+    match (quote, character) {
+      _ if escaped => escaped = false,
+      (_, '\\') => escaped = true,
+      (Some(open), close) if open == close => quote = None,
+      (None, '"' | '\'') => quote = Some(character),
+      (None, '{') => return true,
+      _ => {}
+    }
+  }
+
+  false
 }
 
 impl fmt::Display for IgnoredDeclaration {

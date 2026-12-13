@@ -17,7 +17,9 @@ A v2 node tree (`{ type: "container", ... }`) is no longer read, and nothing gue
 
 `defaultStylePresets`, the `defaultStyles` JSX option, and the `preset` field are removed. Restyle a tag with CSS instead. `fromJsx` returns the element tree it renders to, with no separate `css`.
 
-An invalid value in a `style` attribute or JSX style object warns, naming the declaration and where it was. A style sheet still drops an invalid value without a warning, as a browser does.
+An invalid value in a `style` attribute or JSX style object warns, naming the declaration and where it was. A style sheet still drops an invalid value without a warning, as a browser does. A JSX style entry that would not stay one declaration, such as `{ fill: "red;stroke:blue" }`, is dropped with a warning instead of throwing.
+
+Each element's inline style goes in its `style` key, and an element tree with `style` in `attrs` is rejected. Tag and attribute names read case-insensitively, as in HTML. JSX is recognized by React's or Preact's element mark, so a hand-built `{ type, props }` object is no longer JSX. Use `createElement` or an element tree. Each scene of an animation is its own document, so a `<style>` in one scene no longer styles the others. Put shared rules in `css`.
 
 #### Migration
 

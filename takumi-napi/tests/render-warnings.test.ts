@@ -241,3 +241,33 @@ describe("a render without prepare", () => {
     expect(quotedOf(warnings, unresolvedFamily)).toEqual(["Missing"]);
   });
 });
+
+describe("a style attribute's warnings", () => {
+  const html = '<div style="width: banana">x</div>';
+  const options: { width: number; height: number; report: true } = {
+    width: 8,
+    height: 8,
+    report: true,
+  };
+
+  test("give each render of the same source the same report, once", async () => {
+    const renderer = new Renderer();
+    const first = await renderer.render(html, options);
+    const second = await renderer.render(html, options);
+
+    expect(first.warnings.map(({ message }) => message)).toEqual([
+      "ignoring invalid value `width: banana` at line 1, column 1 of its `style` attribute",
+    ]);
+    expect(second.warnings).toEqual(first.warnings);
+  });
+
+  test("print once when a prepared source renders", async () => {
+    const renderer = new Renderer();
+    const prepared = await renderer.prepare(html, { width: 8, height: 8 });
+    const rendered = await renderer.render(prepared, { report: true });
+
+    expect(rendered.warnings.map(({ message }) => message)).toEqual([
+      "ignoring invalid value `width: banana` at line 1, column 1 of its `style` attribute",
+    ]);
+  });
+});

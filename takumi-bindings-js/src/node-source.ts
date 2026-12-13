@@ -24,8 +24,18 @@ export type JsonSource = { json: string };
  * @internal
  */
 export function toNativeSource(source: DocumentSource): DocumentSource | JsonSource {
-  if (typeof source !== "object" || source === null) {
+  if (typeof source === "string") {
     return source;
+  }
+
+  // A number is its text and nullish or a boolean is nothing, as children are, which a binding
+  // reads from a list.
+  if (typeof source === "number" || typeof source === "bigint") {
+    return [String(source)];
+  }
+
+  if (typeof source !== "object" || source === null) {
+    return [];
   }
 
   const depths = new WeakMap<object, number>();

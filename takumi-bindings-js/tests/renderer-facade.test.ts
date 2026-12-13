@@ -1128,6 +1128,26 @@ test("prints the warnings the read and the render gave, once", async () => {
   expect(warnings()).toEqual(["takumi: read", "takumi: render", "takumi: render"]);
 });
 
+test("prints a warning the read gave once when the render reads the source again", async () => {
+  const { fonts } = fontBackend();
+  const warnings = printed();
+  const twice = [
+    { code: "invalid-css", message: "same" },
+    { code: "invalid-css", message: "same" },
+  ];
+  const prepared = await reported.prepareSource(fonts, textNode("a"), {}, {}, () => ({
+    output: { images: [], fonts: [] },
+    warnings: twice,
+  }));
+
+  await reported.renderPrepared(fonts, prepared, {}, () => ({
+    output: "png",
+    warnings: [...twice, { code: "image-decode-failed", message: "render" }],
+  }));
+
+  expect(warnings()).toEqual(["takumi: same", "takumi: same", "takumi: render"]);
+});
+
 test("prints the warnings loading the fonts gave when the render rejects", async () => {
   const { fonts } = fontBackend();
   const warnings = printed();

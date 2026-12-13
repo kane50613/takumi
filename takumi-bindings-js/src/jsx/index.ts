@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 import type { HtmlChild, RgbaImage, ReactElementLike } from "../types";
 import { elementAttributes } from "./attributes";
 import { callWithDispatcher, getProperty, readContext, type RenderEnv } from "./dispatcher";
@@ -10,6 +10,7 @@ import {
   isFragmentLike,
   isReactMemo,
   isValidElement,
+  REACT_ELEMENT_TYPE,
 } from "./utils";
 
 declare module "react" {
@@ -33,28 +34,40 @@ export interface JsxElement {
 export type JsxChild = JsxElement | HtmlChild | string;
 
 /**
- * The elements takumi's own components, such as {@link Bitmap}, return in place of JSX. Only these
- * pass through as children, so an object interpolated into JSX can never inject markup or fetches.
+ * The children this module emitted, which pass through when `fromJsx` output is rendered as JSX
+ * again. No other object does, so one interpolated into JSX can never inject markup or fetches.
  */
-const ownElements = new WeakSet<object>();
+const ownChildren = new WeakSet<object>();
 
-function isOwnElement(node: object): node is JsxElement {
-  return ownElements.has(node);
+function own<T extends JsxElement | HtmlChild>(child: T): T {
+  ownChildren.add(child);
+
+  return child;
+}
+
+function isOwnChild(node: object): node is JsxElement | HtmlChild {
+  return ownChildren.has(node);
 }
 
 export type BitmapProps = RgbaImage & Omit<ComponentProps<"img">, "src" | "width" | "height">;
 
-/** An `<img>` fed by raw RGBA pixels instead of an encoded file. */
-export function Bitmap({ width, height, data, premultiplied, ...props }: BitmapProps): JsxElement {
-  const { attrs, style } = elementAttributes(props, "tw");
-  const element: JsxElement = {
-    tag: "img",
-    attrs: { ...attrs, src: { width, height, data, premultiplied } },
-    style,
-    children: [],
-  };
+type BitmapImgProps = Omit<BitmapProps, keyof RgbaImage> & { src: RgbaImage };
 
-  ownElements.add(element);
+/** An `<img>` fed by raw RGBA pixels instead of an encoded file. */
+export function Bitmap({
+  width,
+  height,
+  data,
+  premultiplied,
+  ...props
+}: BitmapProps): ReactElement<BitmapImgProps, "img"> {
+  // An element as `createElement` makes one, so the builder reads it as it reads any `<img>`.
+  const element: { $$typeof: symbol; type: "img"; props: BitmapImgProps; key: null } = {
+    $$typeof: REACT_ELEMENT_TYPE,
+    type: "img",
+    props: { ...props, src: { width, height, data, premultiplied } },
+    key: null,
+  };
 
   return element;
 }
@@ -114,8 +127,8 @@ class ElementBuilder implements RenderEnv {
 
   /**
    * The children `node` renders to, told apart by the marks their owners give them: text, Hono's
-   * escaped markup, an iterable, a React or Preact element, or an element one of takumi's own
-   * components returned. Any other object throws, as React throws for one.
+   * escaped markup, an iterable, a React or Preact element, or a child this module emitted before.
+   * Any other object throws, as React throws for one.
    */
   async build(node: unknown): Promise<JsxChild[]> {
     if (node === undefined || node === null || typeof node === "boolean") {
@@ -136,7 +149,7 @@ class ElementBuilder implements RenderEnv {
     }
 
     if (isEscapedHtml(node)) {
-      return [{ html: await resolveEscapedHtml(node) }];
+      return [own({ html: await resolveEscapedHtml(node) })];
     }
 
     if (isIterable(node)) {
@@ -147,7 +160,7 @@ class ElementBuilder implements RenderEnv {
       return this.element(node);
     }
 
-    if (typeof node === "object" && isOwnElement(node)) {
+    if (typeof node === "object" && isOwnChild(node)) {
       return [node];
     }
 
@@ -191,10 +204,10 @@ class ElementBuilder implements RenderEnv {
     const innerHtml = getProperty(props.dangerouslySetInnerHTML, "__html");
     const children =
       typeof innerHtml === "string"
-        ? [{ html: innerHtml }]
+        ? [own({ html: innerHtml })]
         : await this.childBuilder(tag, props).children(element);
 
-    return { tag, attrs, style, children };
+    return own({ tag, attrs, style, children });
   }
 
   /**

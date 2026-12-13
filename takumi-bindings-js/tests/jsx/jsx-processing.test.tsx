@@ -2,7 +2,10 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { User2 } from "lucide-react";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { fromJsx, type JsxChild, type JsxElement } from "../../src/jsx";
+import { Bitmap, fromJsx, type JsxChild, type JsxElement } from "../../src/jsx";
+import { resolveDocument } from "../../src/document";
+import { toNativeSource } from "../../src/node-source";
+import { fromV2Node } from "../../src/nodes";
 
 /** Props a test writes as JSON, since React's types know only the props its elements take. */
 function propsOf(json: string): Record<string, unknown> {
@@ -774,5 +777,49 @@ describe("select", () => {
     }
 
     error.mockRestore();
+  });
+});
+
+describe("element trees takumi emits", () => {
+  test("render as JSX again, so fromJsx output can be rendered", async () => {
+    const tree = await fromJsx(
+      <div>
+        <p>a</p>
+      </div>,
+    );
+
+    expect(await resolveDocument(tree)).toEqual(tree);
+  });
+
+  test("write an object prop as the string React DOM writes", async () => {
+    expect(await fromJsx(<div data-tags={["a", "b"]} />)).toEqual([
+      { tag: "div", attrs: { "data-tags": "a,b" }, style: undefined, children: [] },
+    ]);
+  });
+
+  test("give a Bitmap the configured Tailwind prop", async () => {
+    const rgba = { width: 1, height: 1, data: new Uint8Array(4) };
+    const props: Record<string, unknown> = { classes: "w-full" };
+    const [img] = await fromJsx(<Bitmap {...rgba} {...props} />, {
+      tailwindClassesProperty: "classes",
+    });
+
+    expect(img).toMatchObject({ tag: "img", attrs: { tw: "w-full", src: rgba } });
+  });
+});
+
+describe("toNativeSource", () => {
+  test("reads a primitive root as the children it stands for", () => {
+    expect(toNativeSource(42)).toEqual(["42"]);
+    expect(toNativeSource(null)).toEqual([]);
+    expect(toNativeSource(false)).toEqual([]);
+  });
+});
+
+describe("fromV2Node", () => {
+  test("keeps the attribute dimensions of an image without numeric ones", () => {
+    expect(
+      fromV2Node({ type: "image", src: "a.png", tagName: "img", attributes: { width: "32" } }),
+    ).toMatchObject({ tag: "img", attrs: { src: "a.png", width: "32" } });
   });
 });

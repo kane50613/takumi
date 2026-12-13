@@ -1,7 +1,7 @@
 //! The element tree: a DOM written as nested objects, read into the [`Dom`] the HTML parser fills,
 //! so both build their nodes, presets, and style sheets the same way.
 
-use std::fmt;
+use std::{collections::HashMap, fmt};
 
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 
@@ -11,9 +11,6 @@ use super::{
   markup,
 };
 use crate::layout::node::{ImageSourceInput, ImageSourceVisitor};
-
-/// The `src` prefix of an image an element tree holds the source of, before its index.
-pub(crate) const IMAGE_REFERENCE: &str = "takumi-image:";
 
 const ELEMENT_FIELDS: &[&str] = &["tag", "attrs", "style", "children", "html"];
 
@@ -31,7 +28,7 @@ pub fn parse_element<'de, D: Deserializer<'de>>(
 ) -> Result<ParsedHtml, D::Error> {
   let mut tree = ElementTree {
     dom: Dom::default(),
-    images: Vec::new(),
+    images: HashMap::new(),
     max_depth: options.max_depth,
   };
 
@@ -48,10 +45,10 @@ pub fn parse_element<'de, D: Deserializer<'de>>(
   ParsedHtml::from_dom(&tree.dom, tree.images, &options).map_err(D::Error::custom)
 }
 
-/// The DOM an element tree fills, and the image sources its `src` attributes held.
+/// The DOM an element tree fills, and the image data its elements' `src` attributes held.
 struct ElementTree {
   dom: Dom,
-  images: Vec<ImageSourceInput>,
+  images: HashMap<NodeId, ImageSourceInput>,
   max_depth: usize,
 }
 
@@ -69,7 +66,7 @@ impl ChildSeed<'_> {
   /// Fails once elements and lists together nest deeper than twice the element limit, which an
   /// element holding its children in a list reaches only with elements past the limit too.
   fn enter<E: Error>(&self) -> Result<usize, E> {
-    let limit = self.tree.max_depth * 2;
+    let limit = self.tree.max_depth.saturating_mul(2);
 
     if self.nesting >= limit {
       return Err(E::custom(format_args!(
@@ -183,7 +180,10 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
           self.tree.dom.rename_element(id, tag);
         }
         "attrs" => {
-          let attrs = map.next_value_seed(AttributesSeed(&mut self.tree.images))?;
+          let attrs = map.next_value_seed(AttributesSeed {
+            images: &mut self.tree.images,
+            element: id,
+          })?;
 
           self.tree.dom.add_attributes(id, attrs);
         }
@@ -235,8 +235,12 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
   }
 }
 
-/// An element's `attrs`, keeping each image source it holds in the list as a reference.
-struct AttributesSeed<'i>(&'i mut Vec<ImageSourceInput>);
+/// An element's `attrs`, keeping the image data its `src` holds with the element instead of as
+/// text, so no attribute value can name it.
+struct AttributesSeed<'i> {
+  images: &'i mut HashMap<NodeId, ImageSourceInput>,
+  element: NodeId,
+}
 
 impl<'de> DeserializeSeed<'de> for AttributesSeed<'_> {
   type Value = Vec<(String, String)>;
@@ -275,8 +279,23 @@ impl<'de> Visitor<'de> for AttributesSeed<'_> {
         )));
       }
 
-      if let Some(value) = map.next_value_seed(AttributeValueSeed(&mut *self.0))? {
-        attrs.push((name, value));
+      if name.eq_ignore_ascii_case("style") {
+        return Err(Error::custom(
+          "an element's inline style goes in its `style` key, not in `attrs`",
+        ));
+      }
+
+      match map.next_value_seed(AttributeValueSeed)? {
+        AttributeValue::Text(value) => attrs.push((name, value)),
+        AttributeValue::Absent => {}
+        AttributeValue::Image(image) if name == "src" => {
+          self.images.insert(self.element, image);
+        }
+        AttributeValue::Image(_) => {
+          return Err(Error::custom(format_args!(
+            "`{name}` holds image data, which only `src` takes"
+          )));
+        }
       }
     }
 
@@ -284,87 +303,85 @@ impl<'de> Visitor<'de> for AttributesSeed<'_> {
   }
 }
 
-/// One attribute value as text, or none when the attribute is absent.
-struct AttributeValueSeed<'i>(&'i mut Vec<ImageSourceInput>);
-
-impl AttributeValueSeed<'_> {
-  /// A reference to `image`, kept in the list.
-  fn reference(self, image: ImageSourceInput) -> Option<String> {
-    self.0.push(image);
-
-    Some(format!("{IMAGE_REFERENCE}{}", self.0.len() - 1))
-  }
+/// What an attribute value reads as.
+enum AttributeValue {
+  Text(String),
+  Image(ImageSourceInput),
+  Absent,
 }
 
-impl<'de> DeserializeSeed<'de> for AttributeValueSeed<'_> {
-  type Value = Option<String>;
+/// One attribute value: text, image data, or absent.
+struct AttributeValueSeed;
+
+impl<'de> DeserializeSeed<'de> for AttributeValueSeed {
+  type Value = AttributeValue;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
     deserializer.deserialize_any(self)
   }
 }
 
-impl<'de> Visitor<'de> for AttributeValueSeed<'_> {
-  type Value = Option<String>;
+impl<'de> Visitor<'de> for AttributeValueSeed {
+  type Value = AttributeValue;
 
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
     formatter.write_str("a string, a number, a boolean, or image data")
   }
 
   fn visit_str<E: Error>(self, value: &str) -> Result<Self::Value, E> {
-    Ok(Some(value.into()))
+    Ok(AttributeValue::Text(value.into()))
   }
 
   fn visit_string<E: Error>(self, value: String) -> Result<Self::Value, E> {
-    Ok(Some(value))
+    Ok(AttributeValue::Text(value))
   }
 
   fn visit_i64<E: Error>(self, number: i64) -> Result<Self::Value, E> {
-    Ok(Some(number.to_string()))
+    Ok(AttributeValue::Text(number.to_string()))
   }
 
   fn visit_u64<E: Error>(self, number: u64) -> Result<Self::Value, E> {
-    Ok(Some(number.to_string()))
+    Ok(AttributeValue::Text(number.to_string()))
   }
 
   fn visit_f64<E: Error>(self, number: f64) -> Result<Self::Value, E> {
-    Ok(Some(number.to_string()))
+    Ok(AttributeValue::Text(number.to_string()))
   }
 
   fn visit_bool<E: Error>(self, present: bool) -> Result<Self::Value, E> {
-    Ok(present.then(String::new))
+    Ok(if present {
+      AttributeValue::Text(String::new())
+    } else {
+      AttributeValue::Absent
+    })
   }
 
   fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
-    Ok(None)
+    Ok(AttributeValue::Absent)
   }
 
   fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
-    Ok(None)
+    Ok(AttributeValue::Absent)
   }
 
   fn visit_bytes<E: Error>(self, bytes: &[u8]) -> Result<Self::Value, E> {
-    let image = ImageSourceVisitor.visit_bytes(bytes)?;
-
-    Ok(self.reference(image))
+    ImageSourceVisitor
+      .visit_bytes(bytes)
+      .map(AttributeValue::Image)
   }
 
   fn visit_byte_buf<E: Error>(self, bytes: Vec<u8>) -> Result<Self::Value, E> {
-    let image = ImageSourceVisitor.visit_byte_buf(bytes)?;
-
-    Ok(self.reference(image))
+    ImageSourceVisitor
+      .visit_byte_buf(bytes)
+      .map(AttributeValue::Image)
   }
 
   fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-    let image = ImageSourceVisitor.visit_seq(seq)?;
-
-    Ok(self.reference(image))
+    ImageSourceVisitor.visit_seq(seq).map(AttributeValue::Image)
   }
 
   fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-    let image = ImageSourceVisitor.visit_map(map)?;
-
-    Ok(self.reference(image))
+    ImageSourceVisitor.visit_map(map).map(AttributeValue::Image)
   }
 }
 

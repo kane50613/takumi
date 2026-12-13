@@ -9,14 +9,14 @@ use serde_wasm_bindgen::Deserializer;
 use takumi_core::html::{FromHtmlOptions, parse_element, parse_html};
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::source_cache::{ParsedSource, SourceCache, SourceKind};
+use crate::source_cache::{ParsedSource, SourceCache, SourceKind, WarnedParse};
 
 /// The source text and the node tree object a wasm renderer read last, so a render after `needs`
 /// reads each once. Reading the last tree object again returns its earlier parse, so it must not change.
 #[derive(Default)]
 pub struct JsSourceCache {
   texts: SourceCache,
-  tree: Cell<Option<(JsValue, ParsedSource)>>,
+  tree: Cell<Option<(JsValue, WarnedParse)>>,
 }
 
 impl JsSourceCache {
@@ -25,21 +25,26 @@ impl JsSourceCache {
     if let Some((held, parsed)) = self.tree.take()
       && held == source
     {
-      self.tree.set(Some((held, parsed.clone())));
+      let read = parsed.read();
 
-      return Ok(parsed);
+      self.tree.set(Some((held, parsed)));
+
+      return Ok(read);
     }
 
-    let parsed = parse_element(
-      Deserializer::from(source.clone()),
-      FromHtmlOptions::default(),
-    )
-    .map_err(error)?;
-    let parsed: ParsedSource = (parsed.node, parsed.css);
+    let parsed = WarnedParse::run(|| {
+      parse_element(
+        Deserializer::from(source.clone()),
+        FromHtmlOptions::default(),
+      )
+      .map(|parsed| (parsed.node, parsed.css))
+      .map_err(error)
+    })?;
+    let read = parsed.source();
 
-    self.tree.set(Some((source, parsed.clone())));
+    self.tree.set(Some((source, parsed)));
 
-    Ok(parsed)
+    Ok(read)
   }
 }
 

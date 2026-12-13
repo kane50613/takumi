@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createElement, forwardRef, memo, StrictMode, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ELEMENT_NODE, parse, TEXT_NODE, type Node as MarkupNode } from "ultrahtml";
@@ -220,13 +220,27 @@ test("an svg skips nullish, boolean, and empty style values", async () => {
   );
 });
 
-test("an svg rejects style entries that leave their declaration", async () => {
-  const injectedProperty: Record<string, string> = { "fill:red;stroke": "blue" };
+test("a style entry that would leave its declaration is dropped with a warning", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
 
-  await expect(fromJsx(<svg style={injectedProperty} />)).rejects.toThrow("Invalid style property");
+  try {
+    const injectedProperty: Record<string, string> = { "fill:red;stroke": "blue", opacity: "0.5" };
+    const fills = ["red;filter:url(#x)", '"red', "url(#x", "red)", "red/*", "red\\"];
 
-  for (const fill of ["red;filter:url(#x)", '"red', "url(#x", "red)", "red/*", "red\\"]) {
-    await expect(fromJsx(<svg style={{ fill }} />)).rejects.toThrow("Invalid style value");
+    expect(await fromJsx(<svg style={injectedProperty} />)).toEqual([
+      { tag: "svg", attrs: {}, style: "opacity:0.5", children: [] },
+    ]);
+
+    for (const fill of fills) {
+      expect(await fromJsx(<svg style={{ fill }} />)).toEqual([
+        { tag: "svg", attrs: {}, style: undefined, children: [] },
+      ]);
+    }
+
+    expect(warn).toHaveBeenCalledTimes(1 + fills.length);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("invalid value `fill:red;stroke: blue`");
+  } finally {
+    warn.mockRestore();
   }
 });
 

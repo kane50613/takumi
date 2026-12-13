@@ -6,9 +6,12 @@ export function camelToKebab(camel: string): string {
   return camel.replace(/([A-Z])/g, "-$1").toLowerCase();
 }
 
+/** The `$$typeof` React 19 marks an element with. */
+export const REACT_ELEMENT_TYPE: symbol = Symbol.for("react.transitional.element");
+
 /** The `$$typeof` React 19 and React 18 mark an element with. */
 const REACT_ELEMENT_TYPES: ReadonlySet<unknown> = new Set([
-  Symbol.for("react.transitional.element"),
+  REACT_ELEMENT_TYPE,
   Symbol.for("react.element"),
 ]);
 

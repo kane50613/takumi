@@ -752,7 +752,8 @@ export function renderPrepared<
     )
     .then(
       ({ output, warnings }) => {
-        const given = [...state.warnings.splice(0), ...warnings];
+        const read = state.warnings.splice(0);
+        const given = [...read, ...withoutRepeats(warnings, read)];
 
         emit(given);
         assertStrict(given, strict);
@@ -766,4 +767,32 @@ export function renderPrepared<
       },
     )
     .finally(() => registry.dropUnkept(state.loadedFonts));
+}
+
+/**
+ * `warnings` without one copy of each warning in `read`, which a render gives again when it reads
+ * the source a prepare already read. A warning `read` holds twice drops twice, so two elements
+ * with the same problem still give two.
+ */
+function withoutRepeats(warnings: TakumiWarning[], read: TakumiWarning[]): TakumiWarning[] {
+  const pending = new Map<string, number>();
+
+  for (const { code, message } of read) {
+    const key = `${code}\u0000${message}`;
+
+    pending.set(key, (pending.get(key) ?? 0) + 1);
+  }
+
+  return warnings.filter(({ code, message }) => {
+    const key = `${code}\u0000${message}`;
+    const left = pending.get(key) ?? 0;
+
+    if (left === 0) {
+      return true;
+    }
+
+    pending.set(key, left - 1);
+
+    return false;
+  });
 }
