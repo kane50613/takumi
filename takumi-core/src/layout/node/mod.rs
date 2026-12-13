@@ -37,6 +37,10 @@ use crate::{
 /// recurse once per level. Blink's `HTMLConstructionSite::kMaximumHTMLParserDOMTreeDepth`.
 pub const MAXIMUM_DOM_TREE_DEPTH: usize = 512;
 
+/// The stack a thread needs to render a tree [`MAXIMUM_DOM_TREE_DEPTH`] levels deep, which takes
+/// about 5 MiB natively. The 2 MiB a spawned Rust thread gets by default holds about 200 levels.
+pub const RENDER_STACK_SIZE: usize = 8 * 1024 * 1024;
+
 /// An element or attribute name, which the elements of a parsed document carrying it share.
 pub(crate) type Name = Arc<str>;
 
