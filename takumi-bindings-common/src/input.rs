@@ -59,12 +59,10 @@ fn json_message(error: serde_json::Error) -> String {
 }
 
 /// A font a render's `fonts` list names, described before its bytes arrive.
-#[derive(Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
 pub struct ListedFont {
   /// The key it registers under.
   pub key: String,
-  #[serde(flatten)]
   pub options: FontOptions,
 }
 

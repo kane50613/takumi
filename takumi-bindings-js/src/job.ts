@@ -23,11 +23,14 @@ type Awaitable<T> = T | Promise<T>;
  */
 export type JobFont = {
   key: string;
-  name?: string;
-  weight?: number;
-  style?: string;
-  unicodeRange?: [number, number][];
-  generic?: string;
+  /** What overrides the file's own descriptors. */
+  options?: {
+    name?: string;
+    weight?: number;
+    style?: string;
+    unicodeRange?: [number, number][];
+    generic?: string;
+  };
   /** Loaded with `cache: "none"`. */
   transient?: boolean;
   optional?: boolean;
@@ -41,7 +44,7 @@ export type JobFont = {
 export type JobPlan = {
   fonts?: JobFont[];
   fontFamilies?: string[];
-  graphemeImages?: Record<string, string>;
+  graphemeImages?: { grapheme: string; src: string }[];
   fetch: boolean;
   fallbacks: boolean;
   imageCache?: CacheMode;
@@ -71,7 +74,10 @@ export type JobAnswer = {
   images?: ({ url: string } & Fetched)[];
   fontFiles?: ({ url: string } & Fetched)[];
   fonts?: ({ index: number } & Fetched)[];
-  fallbacks?: { fonts: (JobFont & Fetched)[]; images: Record<string, string> };
+  fallbacks?: {
+    fonts: ({ font: JobFont } & Fetched)[];
+    images: { grapheme: string; src: string }[];
+  };
 };
 
 /**
@@ -159,6 +165,11 @@ export function splitExtras<T extends JobExtras>({
   };
 }
 
+/** The image each grapheme of `images` draws as, as a job reads them. */
+function imagesOf(images: Record<string, string>): { grapheme: string; src: string }[] {
+  return Object.entries(images).map(([grapheme, src]) => ({ grapheme, src }));
+}
+
 /** Adds `data` to `blobs`, returning its index. */
 function blobOf(blobs: Uint8Array[], data: ArrayBuffer | Uint8Array): number {
   blobs.push(data instanceof Uint8Array ? data : new Uint8Array(data));
@@ -211,7 +222,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
   const plan: JobPlan = {
     ...(loaders ? { fonts: loaders.map((loader) => registry.describe(loader)) } : {}),
     ...(fontFamilies ? { fontFamilies } : {}),
-    ...(graphemeImages ? { graphemeImages } : {}),
+    ...(graphemeImages ? { graphemeImages: imagesOf(graphemeImages) } : {}),
     fetch: true,
     fallbacks: loadFallbacks !== undefined,
     ...(cache ? { imageCache: cache } : {}),
@@ -324,7 +335,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
         blobs,
       ),
       loadFonts(
-        added.map((font) => ({ font, of: registry.describe(font) })),
+        added.map((font) => ({ font, of: { font: registry.describe(font) } })),
         blobs,
       ),
     ]);
@@ -338,7 +349,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
         fonts,
         ...(fallbacks === undefined
           ? {}
-          : { fallbacks: { fonts: addedFonts, images: fallbackImages } }),
+          : { fallbacks: { fonts: addedFonts, images: imagesOf(fallbackImages) } }),
       },
       blobs,
     ];

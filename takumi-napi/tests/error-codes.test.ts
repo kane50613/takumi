@@ -11,7 +11,7 @@ test("a listed font that fails as a job loads it fails with the font code", asyn
   const job = renderer.begin(
     "<p>a</p>",
     { width: 8, height: 8 },
-    { fonts: [{ key: "broken", name: "Broken" }], fetch: false, fallbacks: false },
+    { fonts: [{ key: "broken", options: { name: "Broken" } }], fetch: false, fallbacks: false },
     "image",
   );
 

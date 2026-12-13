@@ -10,12 +10,7 @@
 //! next read reports either. Each URL and listed font loads at most once, so a font the renderer
 //! evicts to fit another cannot loop the reads.
 
-use std::{
-  collections::{HashMap, HashSet},
-  fmt,
-  mem::take,
-  sync::Arc,
-};
+use std::{fmt, mem::take, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use takumi_core::{
@@ -44,7 +39,7 @@ const SHOWN_CHARACTERS: usize = 20;
 pub struct JobFont {
   /// The key the renderer keeps it under.
   key: String,
-  #[serde(flatten)]
+  #[serde(default)]
   options: FontOptions,
   /// Loaded with `cache: "none"`, so it is forgotten once the renders that loaded it settle.
   #[serde(default)]
@@ -63,7 +58,7 @@ pub struct JobPlan {
   /// The families the render falls back through, or by default the ones its fonts register.
   font_families: Option<Vec<String>>,
   /// The image `src` each grapheme cluster draws as.
-  grapheme_images: Option<HashMap<String, String>>,
+  grapheme_images: Option<Vec<GraphemeImage>>,
   /// Asks for the images and `@font-face` files the source reaches.
   #[serde(default)]
   fetch: bool,
@@ -106,45 +101,52 @@ impl Needs {
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Answer {
-  pub images: Vec<Fetched<Url>>,
-  pub font_files: Vec<Fetched<Url>>,
-  pub fonts: Vec<Fetched<Index>>,
+  pub images: Vec<FetchedUrl>,
+  pub font_files: Vec<FetchedUrl>,
+  pub fonts: Vec<FetchedFont>,
   /// What `loadFallbacks` returned, when the job asked.
   pub fallbacks: Option<FallbackAssets>,
 }
 
-/// One fetched resource: the blob holding its bytes, or why it failed.
+/// A resource fetched by URL: the blob holding its bytes, why it failed, or neither when it was
+/// left out quietly.
 #[derive(Deserialize)]
-pub struct Fetched<K> {
-  #[serde(flatten)]
-  pub of: K,
+pub struct FetchedUrl {
+  pub url: String,
   pub blob: Option<usize>,
   pub error: Option<String>,
 }
 
+/// A font of the plan, by its index: the blob holding its bytes, or why it failed.
 #[derive(Deserialize)]
-pub struct Url {
-  pub url: String,
-}
-
-#[derive(Deserialize)]
-pub struct Index {
+pub struct FetchedFont {
   pub index: usize,
+  pub blob: Option<usize>,
+  pub error: Option<String>,
 }
 
 /// The fonts and grapheme images `loadFallbacks` returned.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct FallbackAssets {
-  pub fonts: Vec<Fetched<FallbackFont>>,
+  pub fonts: Vec<FallbackFont>,
   /// The image `src` each grapheme draws as.
-  pub images: HashMap<String, String>,
+  pub images: Vec<GraphemeImage>,
 }
 
+/// The image a grapheme cluster draws as, in place of its glyphs.
+#[derive(Deserialize)]
+pub struct GraphemeImage {
+  pub grapheme: String,
+  pub src: String,
+}
+
+/// A font `loadFallbacks` returned: the blob holding its bytes, or why it failed.
 #[derive(Deserialize)]
 pub struct FallbackFont {
-  #[serde(flatten)]
   pub font: JobFont,
+  pub blob: Option<usize>,
+  pub error: Option<String>,
 }
 
 /// A warning a job gives, by its code and the text takumi prints for it.
@@ -256,11 +258,11 @@ pub struct Job {
   images: Vec<ImageSource>,
   image_cache: Option<ImageCacheMode>,
   /// The image URLs asked for, each at most once.
-  asked_images: HashSet<String>,
+  asked_images: Vec<String>,
   failed_images: Vec<(String, String)>,
-  grapheme_images: HashMap<String, String>,
+  grapheme_images: Vec<GraphemeImage>,
   /// The `@font-face` files handled, each at most once.
-  tried_files: HashSet<String>,
+  tried_files: Vec<String>,
   /// The `@font-face` files and optional fonts that failed, which each read moves on from.
   failed: Vec<String>,
   /// The warnings loading gave.
@@ -303,7 +305,7 @@ impl Job {
       image_cache: plan.image_cache,
       failed_images: Vec::new(),
       grapheme_images: plan.grapheme_images.unwrap_or_default(),
-      tried_files: HashSet::new(),
+      tried_files: Vec::new(),
       failed: Vec::new(),
       warnings: Vec::new(),
       read_warnings: Vec::new(),
@@ -347,13 +349,13 @@ impl Job {
 
       if self.fetch {
         for url in needs.font_files.iter().chain(&needs.loaded_font_files) {
-          if self.tried_files.insert(url.clone()) && !store.cached_font_file(url, self.lease) {
+          if first_time(&mut self.tried_files, url) && !store.cached_font_file(url, self.lease) {
             asked.font_files.push(url.clone());
           }
         }
 
         for url in &needs.images {
-          if self.asked_images.insert(url.clone()) {
+          if first_time(&mut self.asked_images, url) {
             asked.images.push(url.clone());
           }
         }
@@ -539,24 +541,24 @@ impl Job {
     for fetched in answer.images {
       match blob(fetched.blob) {
         Some(data) => {
-          self.images.push(ImageSource::fetched(
-            &fetched.of.url,
-            data,
-            self.image_cache,
-          ));
+          self
+            .images
+            .push(ImageSource::fetched(&fetched.url, data, self.image_cache));
         }
         None => {
           let reason = fetched.error.unwrap_or_default();
 
           // A grapheme whose image failed falls back to the fonts.
-          self.grapheme_images.retain(|_, src| *src != fetched.of.url);
-          self.failed_images.push((fetched.of.url, reason));
+          self
+            .grapheme_images
+            .retain(|image| image.src != fetched.url);
+          self.failed_images.push((fetched.url, reason));
         }
       }
     }
 
     for fetched in answer.font_files {
-      let url = fetched.of.url;
+      let url = fetched.url;
       let loaded = match blob(fetched.blob) {
         Some(data) => store
           .cache_font_file(&url, data, Some(self.lease))
@@ -578,7 +580,7 @@ impl Job {
     for fetched in answer.fonts {
       let data = blob(fetched.blob);
 
-      if let Err(error) = self.load(store, fetched.of.index, data, fetched.error) {
+      if let Err(error) = self.load(store, fetched.index, data, fetched.error) {
         failure.get_or_insert(error);
       }
     }
@@ -586,10 +588,15 @@ impl Job {
     if let Some(assets) = answer.fallbacks {
       let added = self.fonts.len();
 
-      self.grapheme_images.extend(assets.images);
+      for image in assets.images {
+        self
+          .grapheme_images
+          .retain(|held| held.grapheme != image.grapheme);
+        self.grapheme_images.push(image);
+      }
 
       for fetched in assets.fonts {
-        let font = fetched.of.font;
+        let font = fetched.font;
 
         // An earlier failure under a key the hook returns again does not keep its font out.
         self.failed.retain(|failed| *failed != font.key);
@@ -725,7 +732,7 @@ impl Job {
     self
       .grapheme_images
       .iter()
-      .map(|(grapheme, src)| (grapheme.as_str(), src.as_str()))
+      .map(|image| (image.grapheme.as_str(), image.src.as_str()))
       .collect()
   }
 
@@ -791,22 +798,30 @@ fn reported(warnings: Vec<Warning>) -> Vec<JobWarning> {
 /// `warnings` without one copy of each warning in `seen`, so a warning `seen` holds twice drops
 /// twice and two elements with the same problem still give two.
 fn without_repeats(warnings: Vec<JobWarning>, seen: &[JobWarning]) -> Vec<JobWarning> {
-  let mut pending: HashMap<&JobWarning, usize> = HashMap::new();
-
-  for warning in seen {
-    *pending.entry(warning).or_default() += 1;
-  }
+  let mut pending: Vec<&JobWarning> = seen.iter().collect();
 
   warnings
     .into_iter()
-    .filter(|warning| match pending.get_mut(warning) {
-      Some(left) if *left > 0 => {
-        *left -= 1;
-        false
-      }
-      _ => true,
-    })
+    .filter(
+      |warning| match pending.iter().position(|seen| *seen == warning) {
+        Some(index) => {
+          pending.swap_remove(index);
+          false
+        }
+        None => true,
+      },
+    )
     .collect()
+}
+
+/// Whether `url` is new to `seen`, which then holds it.
+fn first_time(seen: &mut Vec<String>, url: &str) -> bool {
+  if seen.iter().any(|held| held == url) {
+    return false;
+  }
+
+  seen.push(url.to_owned());
+  true
 }
 
 #[cfg(test)]
@@ -929,7 +944,9 @@ mod tests {
     let store = store();
     let mut job = Job::new(
       &store,
-      plan(r#"{ "fonts": [{ "key": "jakarta", "name": "Jakarta" }], "fetch": true }"#),
+      plan(
+        r#"{ "fonts": [{ "key": "jakarta", "options": { "name": "Jakarta" } }], "fetch": true }"#,
+      ),
       Vec::new(),
     );
     let mut script = Script::new(Vec::new());
@@ -961,7 +978,7 @@ mod tests {
     // A later job finds the font the store still holds.
     let mut again = Job::new(
       &store,
-      plan(r#"{ "fonts": [{ "key": "jakarta", "name": "Jakarta" }] }"#),
+      plan(r#"{ "fonts": [{ "key": "jakarta", "options": { "name": "Jakarta" } }] }"#),
       Vec::new(),
     );
 
@@ -981,8 +998,8 @@ mod tests {
       &store,
       plan(
         r#"{ "fonts": [
-          { "key": "latin", "name": "Jakarta", "unicodeRange": [[0, 255]] },
-          { "key": "greek", "name": "Jakarta", "unicodeRange": [[880, 1023]] }
+          { "key": "latin", "options": { "name": "Jakarta", "unicodeRange": [[0, 255]] } },
+          { "key": "greek", "options": { "name": "Jakarta", "unicodeRange": [[880, 1023]] } }
         ] }"#,
       ),
       Vec::new(),
@@ -1016,8 +1033,7 @@ mod tests {
   #[test]
   fn a_later_render_draws_with_a_subset_the_store_holds() {
     let store = store();
-    let subsets =
-      r#"{ "fonts": [{ "key": "latin", "name": "Jakarta", "unicodeRange": [[0, 255]] }] }"#;
+    let subsets = r#"{ "fonts": [{ "key": "latin", "options": { "name": "Jakarta", "unicodeRange": [[0, 255]] } }] }"#;
     let mut first = Job::new(&store, plan(subsets), Vec::new());
     let mut script = Script::new(vec![read(|needs| needs.faces = vec![0])]);
 
@@ -1056,7 +1072,9 @@ mod tests {
     let store = store();
     let mut job = Job::new(
       &store,
-      plan(r#"{ "fetch": true, "graphemeImages": { "😀": "https://e/1.svg" } }"#),
+      plan(
+        r#"{ "fetch": true, "graphemeImages": [{ "grapheme": "😀", "src": "https://e/1.svg" }] }"#,
+      ),
       Vec::new(),
     );
     let mut script = Script::new(vec![read(|needs| {
@@ -1111,7 +1129,8 @@ mod tests {
   #[test]
   fn an_optional_font_that_fails_warns_and_a_required_one_fails_the_job() {
     let store = store();
-    let listed = r#"{ "fonts": [{ "key": "broken", "name": "Broken", "optional": true }] }"#;
+    let listed =
+      r#"{ "fonts": [{ "key": "broken", "optional": true, "options": { "name": "Broken" } }] }"#;
     let mut job = Job::new(&store, plan(listed), Vec::new());
     let mut script = Script::new(Vec::new());
 
@@ -1135,7 +1154,7 @@ mod tests {
 
     let mut job = Job::new(
       &store,
-      plan(r#"{ "fonts": [{ "key": "broken", "name": "Broken" }] }"#),
+      plan(r#"{ "fonts": [{ "key": "broken", "options": { "name": "Broken" } }] }"#),
       Vec::new(),
     );
 
@@ -1186,7 +1205,9 @@ mod tests {
         .step(
           &mut job,
           &store,
-          answer(r#"{ "fallbacks": { "images": { "😀": "https://e/1.svg" } } }"#),
+          answer(
+            r#"{ "fallbacks": { "images": [{ "grapheme": "😀", "src": "https://e/1.svg" }] } }"#
+          ),
           Vec::new()
         )
         .unwrap(),
@@ -1203,7 +1224,7 @@ mod tests {
         .unwrap(),
       Step::Ready
     );
-    assert_eq!(job.grapheme_images["😀"], "https://e/1.svg");
+    assert_eq!(job.grapheme_images[0].src, "https://e/1.svg");
     job.close(&store);
   }
 
@@ -1233,7 +1254,7 @@ mod tests {
           &mut job,
           &store,
           answer(
-            r#"{ "fallbacks": { "fonts": [{ "key": "jakarta", "name": "Jakarta", "blob": 0 }] } }"#
+            r#"{ "fallbacks": { "fonts": [{ "font": { "key": "jakarta", "options": { "name": "Jakarta" } }, "blob": 0 }] } }"#
           ),
           vec![font_bytes()],
         )
@@ -1276,7 +1297,7 @@ mod tests {
     let store = store();
     let mut job = Job::new(
       &store,
-      plan(r#"{ "fonts": [{ "key": "once", "name": "Once", "transient": true }] }"#),
+      plan(r#"{ "fonts": [{ "key": "once", "transient": true, "options": { "name": "Once" } }] }"#),
       Vec::new(),
     );
     let mut script = Script::new(Vec::new());

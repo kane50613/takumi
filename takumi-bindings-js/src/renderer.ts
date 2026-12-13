@@ -377,11 +377,13 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
     return {
       key,
-      ...(name === undefined ? {} : { name }),
-      ...(weight === undefined ? {} : { weight }),
-      ...(style === undefined ? {} : { style }),
-      ...(unicodeRange.length > 0 ? { unicodeRange } : {}),
-      ...(generic === undefined ? {} : { generic }),
+      options: {
+        ...(name === undefined ? {} : { name }),
+        ...(weight === undefined ? {} : { weight }),
+        ...(style === undefined ? {} : { style }),
+        ...(unicodeRange.length > 0 ? { unicodeRange } : {}),
+        ...(generic === undefined ? {} : { generic }),
+      },
       ...(cache === "none" ? { transient: true } : {}),
       ...(optional ? { optional } : {}),
     };

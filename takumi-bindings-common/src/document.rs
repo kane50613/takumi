@@ -155,8 +155,8 @@ mod tests {
     };
     let plan = from_str(
       r#"{ "fonts": [
-        { "key": "spare", "name": "Spare", "optional": true },
-        { "key": "needed", "name": "Needed" }
+        { "key": "spare", "optional": true, "options": { "name": "Spare" } },
+        { "key": "needed", "options": { "name": "Needed" } }
       ] }"#,
     )
     .unwrap();
