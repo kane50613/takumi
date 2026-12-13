@@ -76,7 +76,7 @@ describe("styleTexts offsets", () => {
 });
 
 describe("styleTexts end tags", () => {
-  // React escapes `</s` inside script and style text, so the markup here is written by hand.
+  // React escapes `</script` in script text, so React never writes this markup by itself.
   it("ends a script only at a complete end tag", () => {
     const markup =
       '<script>const sample = "</scripture><style>body { color: red }</style>";</script>';
