@@ -54,29 +54,35 @@ pub enum Rendered {
 }
 
 /// A source parsed the first time a read or the render needs it.
-enum Parsed<S, T> {
-  Source(S),
-  Parsed(T),
-  Gone,
+enum Lazy<S, T> {
+  Pending(S),
+  Ready(T),
+  Taken,
 }
 
-impl<S, T: Clone> Parsed<S, T> {
+/// A tree and the stylesheet it renders with.
+type ParsedTree = (Node, Arc<StyleSheet>);
+
+/// An animation's scenes, each with how long it shows, and the stylesheet they render with.
+type ParsedScenes = (Vec<(Node, u32)>, Arc<StyleSheet>);
+
+impl<S, T: Clone> Lazy<S, T> {
   /// A copy of the parsed value, parsing the source with `parse` the first time.
   fn get<E>(
     &mut self,
     parse: impl FnOnce(S) -> Result<T, E>,
     gone: impl FnOnce() -> E,
   ) -> Result<T, E> {
-    if let Self::Source(_) = self {
-      let Self::Source(source) = replace(self, Self::Gone) else {
+    if let Self::Pending(_) = self {
+      let Self::Pending(source) = replace(self, Self::Taken) else {
         return Err(gone());
       };
 
-      *self = Self::Parsed(parse(source)?);
+      *self = Self::Ready(parse(source)?);
     }
 
     match self {
-      Self::Parsed(parsed) => Ok(parsed.clone()),
+      Self::Ready(parsed) => Ok(parsed.clone()),
       _ => Err(gone()),
     }
   }
@@ -88,11 +94,11 @@ pub struct ImageDocument<S>(Kind<S>);
 enum Kind<S> {
   Single {
     output: Output,
-    tree: Parsed<S, (Node, Arc<StyleSheet>)>,
+    tree: Lazy<S, ParsedTree>,
     options: RenderOptions,
   },
   Animation {
-    scenes: Parsed<Vec<(S, u32)>, (Vec<(Node, u32)>, Arc<StyleSheet>)>,
+    scenes: Lazy<Vec<(S, u32)>, ParsedScenes>,
     options: RenderAnimationOptions<IgnoredAny>,
   },
 }
@@ -102,7 +108,7 @@ impl<S> ImageDocument<S> {
   pub fn single(source: S, options: RenderOptions, output: Output) -> Self {
     Self(Kind::Single {
       output,
-      tree: Parsed::Source(source),
+      tree: Lazy::Pending(source),
       options,
     })
   }
@@ -110,7 +116,7 @@ impl<S> ImageDocument<S> {
   /// An animation of `scenes` under `options`.
   pub fn animation(scenes: Vec<(S, u32)>, options: RenderAnimationOptions<IgnoredAny>) -> Self {
     Self(Kind::Animation {
-      scenes: Parsed::Source(scenes),
+      scenes: Lazy::Pending(scenes),
       options,
     })
   }
