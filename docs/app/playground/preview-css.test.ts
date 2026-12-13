@@ -59,3 +59,18 @@ describe("styleTexts raw text", () => {
     expect(styleTexts(markup)).toEqual(['p::before { content: "<script>" }']);
   });
 });
+
+describe("styleTexts offsets", () => {
+  it("reads a style after text whose lowercase form is longer", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement("p", null, "İİİİ"),
+        createElement("style", null, "p { color: red }"),
+      ),
+    );
+
+    expect(styleTexts(markup)).toEqual(["p { color: red }"]);
+  });
+});

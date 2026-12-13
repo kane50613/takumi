@@ -57,8 +57,12 @@ export function styleTexts(markup: string): string[] {
   for (let open = rawText.exec(markup); open; open = rawText.exec(markup)) {
     const [tag, name = ""] = open;
     const start = open.index + tag.length;
-    const end = markup.toLowerCase().indexOf(`</${name.toLowerCase()}`, start);
-    const close = end === -1 ? markup.length : end;
+    // Searched in `markup` itself, since lowercasing can change a string's length and its offsets.
+    const endTag = new RegExp(`</${name}`, "gi");
+
+    endTag.lastIndex = start;
+
+    const close = endTag.exec(markup)?.index ?? markup.length;
 
     if (name.toLowerCase() === "style") {
       texts.push(cssEntryToText(markup.slice(start, close)));
