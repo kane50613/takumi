@@ -1,6 +1,5 @@
 ---
 packages:
-  takumi-js: minor
   "@takumi-rs/core": minor
   "@takumi-rs/wasm": minor
   takumi-pdf: minor
