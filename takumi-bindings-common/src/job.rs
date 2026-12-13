@@ -664,7 +664,11 @@ impl Job {
         .register(
           Font::new(data, font.options.clone()),
           Some(&font.key),
-          Retention::Evictable,
+          if font.transient {
+            Retention::Transient
+          } else {
+            Retention::Evictable
+          },
           Some(self.lease),
         )
         .map_err(JobError::Font),
@@ -676,7 +680,6 @@ impl Job {
 
     match registered {
       Ok(families) => {
-        store.keep(&font.key, !font.transient);
         listed.load = Load::Loaded(families.into_iter().map(|family| family.name).collect());
       }
       Err(error) => {
@@ -1170,6 +1173,62 @@ mod tests {
     ));
     other.close(&store);
     job.close(&store);
+  }
+
+  #[test]
+  fn a_transient_render_that_reuses_a_kept_font_leaves_it_kept() {
+    let store = store();
+    let kept = r#"{ "fonts": [{ "key": "jakarta", "options": { "name": "Jakarta" } }] }"#;
+    let once =
+      r#"{ "fonts": [{ "key": "jakarta", "transient": true, "options": { "name": "Jakarta" } }] }"#;
+    let mut keeping = Job::new(&store, plan(kept), Vec::new());
+    let mut passing = Job::new(&store, plan(once), Vec::new());
+    let mut script = Script::new(Vec::new());
+    let loaded = || answer(r#"{ "fonts": [{ "index": 0, "blob": 0 }] }"#);
+
+    // Both ask before either registers, so the transient one reuses what the kept one loaded.
+    script
+      .step(&mut keeping, &store, Answer::default(), Vec::new())
+      .unwrap();
+    script
+      .step(&mut passing, &store, Answer::default(), Vec::new())
+      .unwrap();
+    script
+      .step(&mut keeping, &store, loaded(), vec![font_bytes()])
+      .unwrap();
+    script
+      .step(&mut passing, &store, loaded(), vec![font_bytes()])
+      .unwrap();
+    keeping.close(&store);
+    passing.close(&store);
+
+    assert!(store.cached("jakarta", false, None).is_some());
+  }
+
+  #[test]
+  fn a_transient_registration_that_reuses_a_kept_font_leaves_it_kept() {
+    let store = store();
+    let options = || serde_json::from_str::<FontOptions>(r#"{ "name": "Jakarta" }"#).unwrap();
+
+    store
+      .register(
+        Font::new(font_bytes(), options()),
+        Some("jakarta"),
+        Retention::Evictable,
+        None,
+      )
+      .unwrap();
+    store
+      .register(
+        Font::new(font_bytes(), options()),
+        Some("jakarta"),
+        Retention::Transient,
+        None,
+      )
+      .unwrap();
+    store.settle(&["jakarta".to_owned()]);
+
+    assert!(store.cached("jakarta", false, None).is_some());
   }
 
   #[test]

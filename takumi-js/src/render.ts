@@ -251,7 +251,10 @@ async function sceneOf(
   element: RenderInput,
   options?: PipelineOptions,
 ): Promise<{ node: unknown; inner: napi.RenderOptions }> {
-  const node = await resolveDocument(element, { ...options?.jsx, onWarning: options?.onWarning });
+  const node = await resolveDocument(element, {
+    ...options?.jsx,
+    onWarning: options?.onWarning ?? options?.jsx?.onWarning,
+  });
   const layout = bindingOptions(options, mergeCss(options, []));
 
   return {
@@ -272,7 +275,10 @@ async function animationOf(
 ): Promise<napi.RenderAnimationOptions> {
   const scenes = await Promise.all(
     options.scenes.map(async (scene) => ({
-      node: await resolveDocument(scene.node, { ...options.jsx, onWarning: options.onWarning }),
+      node: await resolveDocument(scene.node, {
+        ...options.jsx,
+        onWarning: options.onWarning ?? options.jsx?.onWarning,
+      }),
       durationMs: scene.durationMs,
     })),
   );

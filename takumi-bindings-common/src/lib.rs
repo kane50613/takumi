@@ -316,6 +316,10 @@ impl FontStore {
 
   /// Records the font `register` adds under `key`, its file leased to `lease`, then unregisters the
   /// fonts the cache evicted to make room.
+  ///
+  /// Two renders on two workers can load one evictable font at once. The later one leases what the
+  /// earlier one registered, and a reuse leaves the font kept or transient as it was. The check,
+  /// the registration, and the marks happen under one lock.
   fn admit(
     &self,
     key: Option<&str>,
@@ -323,26 +327,41 @@ impl FontStore {
     lease: Option<u32>,
     register: impl FnOnce(&mut Fonts) -> Result<RegisteredFont, FontError>,
   ) -> Result<Vec<RegisteredFamily>, FontError> {
-    let (families, held) = self.update(|fonts, registrations| {
-      // Two renders on two workers can load one evictable font at once. The later one leases what
-      // the earlier one registered, in the same update that checks, rather than replacing a
-      // registration the earlier render still draws with.
-      if let (Some(key), Retention::Evictable) = (key, retention)
-        && let Some(held) = registrations.lease(&self.cache, key)
-      {
-        return Ok(held);
+    let families = {
+      let mut book = self.book();
+      let book = &mut *book;
+      let reused = key
+        .filter(|_| retention.is_evictable())
+        .and_then(|key| book.registrations.lease(&self.cache, key));
+      let (families, held, fresh) = match reused {
+        Some((families, held)) => (families, held, false),
+        None => {
+          let mut fonts = Fonts::clone(&book.fonts);
+          let mut registrations = book.registrations.clone();
+          let registered = register(&mut fonts)?;
+          let (families, held) =
+            registrations.admit(&mut fonts, &self.cache, key, registered, retention);
+
+          book.fonts = Arc::new(fonts);
+          book.registrations = registrations;
+
+          (families, held, true)
+        }
+      };
+
+      book.leases.hold(lease, held);
+
+      if let Some(key) = key {
+        if retention != Retention::Transient {
+          book.transient.remove(key);
+          book.unkept.remove(key);
+        } else if fresh {
+          book.transient.insert(key.to_owned());
+        }
       }
 
-      let registered = register(fonts)?;
-
-      Ok(registrations.admit(fonts, &self.cache, key, registered, retention))
-    })?;
-
-    self.book().leases.hold(lease, held);
-
-    if let (Some(key), Retention::Pinned) = (key, retention) {
-      self.keep(key, true);
-    }
+      families
+    };
 
     self.release_evicted();
 

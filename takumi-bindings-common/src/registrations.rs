@@ -52,12 +52,21 @@ impl Registration {
   }
 }
 
-/// Whether a registered font stays until it is unregistered, as `registerFont` asks, or leaves
-/// when the cache evicts it, as a render's `fonts` list does.
+/// Whether a registered font stays until it is unregistered, as `registerFont` asks, leaves when
+/// the cache evicts it, as a render's `fonts` list does, or leaves once the renders that loaded it
+/// settle, as a font with `cache: "none"` does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Retention {
   Pinned,
   Evictable,
+  Transient,
+}
+
+impl Retention {
+  /// Whether a font under it leaves when the cache needs the room.
+  pub fn is_evictable(self) -> bool {
+    self != Self::Pinned
+  }
 }
 
 /// The registrations of a renderer's fonts and the `@font-face` files it loaded, each by the font

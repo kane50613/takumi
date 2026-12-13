@@ -34,3 +34,13 @@ describe("styleTexts tag names", () => {
     ).toEqual([":root { --color-brand: red; }"]);
   });
 });
+
+describe("styleTexts in scripts", () => {
+  it("leaves out a style tag written inside a script", () => {
+    const markup = renderToStaticMarkup(
+      createElement("script", null, 'const sample = "<style>body { color: red }</style>"'),
+    );
+
+    expect(styleTexts(markup)).toEqual([]);
+  });
+});

@@ -50,7 +50,10 @@ export function cssEntryToText(entry: CssEntry): string {
  * `renderToStaticMarkup` writes style text as it is, without escaping it.
  */
 export function styleTexts(markup: string): string[] {
-  return [...markup.matchAll(/<style(?=[\s>])[^>]*>([\s\S]*?)<\/style>/gi)].map(([, text = ""]) =>
-    cssEntryToText(text),
+  // A script's text is raw too, so a `<style>` written inside a string there is no element.
+  const outsideScripts = markup.replace(/<script(?=[\s>])[^>]*>[\s\S]*?<\/script>/gi, "");
+
+  return [...outsideScripts.matchAll(/<style(?=[\s>])[^>]*>([\s\S]*?)<\/style>/gi)].map(
+    ([, text = ""]) => cssEntryToText(text),
   );
 }
