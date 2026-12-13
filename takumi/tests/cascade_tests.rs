@@ -2518,8 +2518,8 @@ fn computed_style_takes_a_struct_update() {
   assert_eq!(style, ComputedStyle::default());
 }
 
-/// A `th` whose preset centers it, as the JS helpers' presets do, takes a parent's non-initial
-/// `text-align` instead, as HTML's `th` rule does.
+/// A `th` whose preset centers it with `-internal-center`, as HTML's `th` rule does, takes a
+/// parent's non-initial `text-align` instead.
 #[test]
 fn a_table_header_preset_centers_only_under_an_initial_text_align() {
   let child_x = |parent_style: serde_json::Value| {
@@ -2532,7 +2532,7 @@ fn a_table_header_preset_centers_only_under_an_initial_text_align() {
     .with_tag_name("th")
     .with_preset(
       serde_json::from_value::<Style>(serde_json::json!({
-        "display": "block", "width": 200, "textAlign": "center"
+        "display": "block", "width": 200, "textAlign": "-internal-center"
       }))
       .expect("preset should deserialize"),
     );
