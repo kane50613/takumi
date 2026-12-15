@@ -2533,3 +2533,49 @@ fn a_forced_break_before_a_first_row_reaches_the_flexbox_that_holds_its_table() 
     assert_eq!(boxes["r0"], [placed(1, 0.0, 60.0)], "{direction}");
   }
 }
+
+/// Cards in a column, the first breaking with cloned decorations.
+fn cloned_cards(first: Node) -> BTreeMap<String, Vec<Placed>> {
+  let card = |id: &str, child: Node| {
+    Node::container([child])
+      .with_class_name("column card")
+      .with_id(id)
+  };
+  let tree = render(
+    root([
+      Node::container([card("card1", first), card("card2", block("b", "h40"))])
+        .with_class_name("column"),
+    ]),
+    ".column { display: flex; flex-direction: column } .card { box-decoration-break: clone; padding: 20px } \
+     .h40 { height: 40px } .h60 { height: 60px } .h120 { height: 120px } .h300 { height: 300px } \
+     .avoid { break-inside: avoid }",
+  );
+
+  pages(&tree, 200.0).0
+}
+
+#[test]
+fn an_item_after_a_cloned_item_that_broke_starts_below_its_last_fragment() {
+  let boxes = cloned_cards(block("a", "h300"));
+
+  // The 300px content and the padding of both fragments make 380px.
+  assert_eq!(
+    boxes["card1"],
+    [placed(0, 0.0, 200.0), placed(1, 0.0, 180.0)]
+  );
+  // The 20px left on the second page cannot hold its padding and content, so it moves on.
+  assert_eq!(boxes["card2"], [placed(2, 0.0, 80.0)]);
+}
+
+#[test]
+fn an_item_after_a_cloned_item_that_pushed_a_child_starts_below_its_last_fragment() {
+  let first =
+    Node::container([block("a", "h120"), block("avoid", "h60 avoid")]).with_class_name("block");
+  let boxes = cloned_cards(first);
+
+  assert_eq!(
+    boxes["card1"],
+    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
+  );
+  assert_eq!(boxes["card2"], [placed(1, 100.0, 80.0)]);
+}
