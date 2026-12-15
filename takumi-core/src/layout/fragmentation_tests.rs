@@ -2579,3 +2579,25 @@ fn an_item_after_a_cloned_item_that_pushed_a_child_starts_below_its_last_fragmen
   );
   assert_eq!(boxes["card2"], [placed(1, 100.0, 80.0)]);
 }
+
+/// WPT `css-break/flexbox/single-line-column-flex-fragmentation-072.html` on pages.
+#[test]
+fn a_column_item_that_grew_pushes_later_items_down_while_its_overflow_continues() {
+  let overflowing = Node::container([block("tall", "h100")]).with_class_name("block h0");
+  let first = Node::container([
+    block("a", "h60 avoid"),
+    block("b", "h60 avoid"),
+    overflowing,
+  ])
+  .with_class_name("block")
+  .with_id("first");
+  let tree = render(
+    root([Node::container([first, block("second", "h40")]).with_class_name("column")]),
+    ".column { display: flex; flex-direction: column } .h0 { height: 0 } .h40 { height: 40px } \
+     .h60 { height: 60px } .h100 { height: 100px } .avoid { break-inside: avoid }",
+  );
+  let (boxes, _) = pages(&tree, 100.0);
+
+  assert_eq!(boxes["first"][1], placed(1, 0.0, 60.0));
+  assert_eq!(boxes["second"], [placed(1, 60.0, 40.0)]);
+}
