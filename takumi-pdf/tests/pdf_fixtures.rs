@@ -3430,6 +3430,42 @@ fn paged_clone_decorations() {
   });
 }
 
+/// Cloned cards stacked in a column: the card after one that breaks starts below the
+/// decorations its continuation repeats, not over its last row.
+#[test]
+fn paged_clone_cards_in_column() {
+  run_pdf_fixture("paged-clone-cards-in-column", |fonts| {
+    let rows: String = (1..=9)
+      .map(|i| format!(r#"<div style="font-size: 13px;">Route detail {i}</div>"#))
+      .collect();
+    let card = r#"display: flex; flex-direction: column; row-gap: 4px; padding: 16px; border-radius: 14px; box-decoration-break: clone; background-color: #fef3c7;"#;
+    let source = format!(
+      r#"<div style="display: flex; flex-direction: column; width: 100%; row-gap: 8px; color: #1c1917;">
+        <div style="{card}">
+          {rows}
+          <div style="display: flex; flex-direction: column; row-gap: 4px; break-inside: avoid;">
+            <div style="font-size: 13px;">Kept-together line one</div>
+            <div style="font-size: 13px;">Kept-together last line</div>
+          </div>
+        </div>
+        <div style="{card} background-color: #dcfce7;">
+          <div style="font-size: 13px;">The next card starts below</div>
+        </div>
+      </div>"#
+    );
+
+    PdfOptions::builder()
+      .node(from_html(&source, FromHtmlOptions::default()).expect("parse clone cards fixture"))
+      .page(PageOptions {
+        width: 360.0,
+        height: 260.0,
+        margin: PageMargins::uniform(20.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+}
+
 /// A transformed box breaks across pages like any other, each fragment transformed about its own
 /// border box as Blink's `ComputeReferenceBox` takes it: the rotated card splits at the page end.
 #[test]
