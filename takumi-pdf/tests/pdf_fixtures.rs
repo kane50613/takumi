@@ -3430,8 +3430,7 @@ fn paged_clone_decorations() {
   });
 }
 
-/// Cloned cards stacked in a column: the card after one that breaks starts below the
-/// decorations its continuation repeats, not over its last row.
+/// The card after a cloned card that breaks starts below the decorations its continuation repeats.
 #[test]
 fn paged_clone_cards_in_column() {
   run_pdf_fixture("paged-clone-cards-in-column", |fonts| {
