@@ -451,6 +451,43 @@ fn zero_font_size_container_keeps_sized_child_runs() {
 }
 
 #[test]
+fn runs_record_their_boxs_used_line_height() {
+  let document = build_with(
+    Node::container([
+      Node::container([Node::text("number")]).with_class_name("number"),
+      Node::container([Node::text("length")]).with_class_name("length"),
+      Node::container([
+        Node::text("outer "),
+        Node::container([Node::text("inner")]).with_class_name("inner"),
+      ])
+      .with_class_name("number"),
+    ])
+    .with_id("root"),
+    r#"
+      #root { display: block; font-family: Geist; font-size: 64px; }
+      .number, .length { display: block; }
+      .number { line-height: 1.2; }
+      .length { line-height: 30px; }
+      .inner { display: inline; line-height: 2; }
+    "#,
+  );
+  let root = find(&document, "root");
+  let line_height = |text: &str| {
+    runs(&document, root)
+      .into_iter()
+      .find(|run| run.text == text)
+      .unwrap_or_else(|| panic!("no run {text}"))
+      .line_height
+  };
+
+  // 64px × 1.2, truncated to a layout unit.
+  assert_eq!(line_height("number"), 76.796875);
+  assert_eq!(line_height("length"), 30.0);
+  assert_eq!(line_height("outer "), 76.796875);
+  assert_eq!(line_height("inner"), 128.0);
+}
+
+#[test]
 fn unpainted_root_still_leaves_a_root_box() {
   for class_name in ["card fade-out", "card flatten"] {
     let document = paint_tree(

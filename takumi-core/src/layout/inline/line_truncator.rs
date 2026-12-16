@@ -197,6 +197,7 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
     let Some(layout_object) = ellipsized_child.layout_object() else {
       return LayoutUnit::ZERO;
     };
+    let line_height = ellipsized_child.line_height;
     let ellipsis_inline_offset = match self.line_direction {
       TextDirection::Ltr => {
         ellipsized_child.rect.offset.inline_offset + ellipsized_child.inline_size
@@ -225,6 +226,8 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
         ),
         ellipsis.bidi_level,
       );
+
+      ellipsis_item.line_height = line_height;
 
       // Approximate: Blink leaves the ellipsis of a fitted line unscaled.
       if self.text_fit_scale != 1.0 {

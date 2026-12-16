@@ -558,7 +558,10 @@ impl FragmentItems {
         metrics: RunMetrics {
           ascent: metrics.map_or(0.0, |metrics| metrics.exact.ascent),
           descent: metrics.map_or(0.0, |metrics| metrics.exact.descent),
-          line_height: child.rect.size.block_size.to_float(),
+          line_height: child.line_height.map_or_else(
+            || child.rect.size.block_size.to_float(),
+            |line_height| line_height.of_run(metrics, scale),
+          ),
           underline_offset: metrics
             .and_then(|metrics| metrics.underline)
             .map_or(0.0, |underline| -underline.position),
