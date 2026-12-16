@@ -291,6 +291,7 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
       text_offset,
       text_content: source_item.text_content.clone(),
       rect: source_item.rect,
+      line_height: source_item.line_height,
       bidi_level: source_item.bidi_level,
       // Blink drops the scale, which leaves a truncated fitted text unscaled.
       text_fit_scale: source_item.text_fit_scale.clone(),
