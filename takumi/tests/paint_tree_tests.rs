@@ -471,6 +471,10 @@ fn runs_record_their_boxs_used_line_height() {
       .inner { display: inline; line-height: 2; }
     "#,
   );
+  let path = "tests/fixtures-generated/paint_tree_line_height.json";
+  write(path, serde_json::to_string_pretty(&document).unwrap()).unwrap();
+  format_generated(path);
+
   let root = find(&document, "root");
   let line_height = |text: &str| {
     runs(&document, root)
@@ -485,6 +489,33 @@ fn runs_record_their_boxs_used_line_height() {
   assert_eq!(line_height("length"), 30.0);
   assert_eq!(line_height("outer "), 76.796875);
   assert_eq!(line_height("inner"), 128.0);
+}
+
+#[test]
+fn a_truncated_run_and_its_ellipsis_keep_their_boxs_used_line_height() {
+  let document = build_with(
+    Node::container([Node::text("a line too long to fit")]).with_id("clipped"),
+    r#"
+      #clipped {
+        display: block;
+        width: 200px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-family: Geist;
+        font-size: 64px;
+        line-height: 1.2;
+      }
+    "#,
+  );
+  let clipped = find(&document, "clipped");
+  let runs = runs(&document, clipped);
+
+  // The kept text, then the ellipsis.
+  assert_eq!(
+    runs.iter().map(|run| run.line_height).collect::<Vec<_>>(),
+    [76.796875, 76.796875]
+  );
 }
 
 #[test]
