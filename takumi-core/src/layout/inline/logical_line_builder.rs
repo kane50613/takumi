@@ -163,20 +163,18 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
               line_box.add_child(LogicalLineItem::text(
                 item,
                 item_result,
-                box_state.text_top,
                 LayoutUnit::from_float(
                   (item_result.inline_size - hyphen_inline_size).to_float() * scale,
                 ),
-                box_state.text_height,
+                box_state,
               ));
               place_hyphen(item_result, hyphen, hyphen_inline_size, line_box, box_state);
             }
             _ => line_box.add_child(LogicalLineItem::text(
               item,
               item_result,
-              box_state.text_top,
               LayoutUnit::from_float(item_result.inline_size.to_float() * scale),
-              box_state.text_height,
+              box_state,
             )),
           }
         }
@@ -305,9 +303,8 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
     line_box.add_child(LogicalLineItem::text(
       item,
       item_result,
-      box_state.text_top,
       item_result.inline_size,
-      box_state.text_height,
+      box_state,
     ));
   }
 
@@ -395,9 +392,8 @@ fn place_hyphen<'a, 'c>(
     Rc::new(ShapeResultView::create_from_result(&hyphen.shape_result)),
     hyphen.text.clone(),
     item_result.text_fit_scale.clone(),
-    box_state.text_top,
     hyphen_inline_size,
-    box_state.text_height,
+    box_state,
   ));
 }
 

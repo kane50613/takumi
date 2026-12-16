@@ -451,6 +451,74 @@ fn zero_font_size_container_keeps_sized_child_runs() {
 }
 
 #[test]
+fn runs_record_their_boxs_used_line_height() {
+  let document = build_with(
+    Node::container([
+      Node::container([Node::text("number")]).with_class_name("number"),
+      Node::container([Node::text("length")]).with_class_name("length"),
+      Node::container([
+        Node::text("outer "),
+        Node::container([Node::text("inner")]).with_class_name("inner"),
+      ])
+      .with_class_name("number"),
+    ])
+    .with_id("root"),
+    r#"
+      #root { display: block; font-family: Geist; font-size: 64px; }
+      .number, .length { display: block; }
+      .number { line-height: 1.2; }
+      .length { line-height: 30px; }
+      .inner { display: inline; line-height: 2; }
+    "#,
+  );
+  let path = "tests/fixtures-generated/paint_tree_line_height.json";
+  write(path, serde_json::to_string_pretty(&document).unwrap()).unwrap();
+  format_generated(path);
+
+  let root = find(&document, "root");
+  let line_height = |text: &str| {
+    runs(&document, root)
+      .into_iter()
+      .find(|run| run.text == text)
+      .unwrap_or_else(|| panic!("no run {text}"))
+      .line_height
+  };
+
+  // 64px × 1.2, truncated to a layout unit.
+  assert_eq!(line_height("number"), 76.796875);
+  assert_eq!(line_height("length"), 30.0);
+  assert_eq!(line_height("outer "), 76.796875);
+  assert_eq!(line_height("inner"), 128.0);
+}
+
+#[test]
+fn a_truncated_run_and_its_ellipsis_keep_their_boxs_used_line_height() {
+  let document = build_with(
+    Node::container([Node::text("a line too long to fit")]).with_id("clipped"),
+    r#"
+      #clipped {
+        display: block;
+        width: 200px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-family: Geist;
+        font-size: 64px;
+        line-height: 1.2;
+      }
+    "#,
+  );
+  let clipped = find(&document, "clipped");
+  let runs = runs(&document, clipped);
+
+  // The kept text, then the ellipsis.
+  assert_eq!(
+    runs.iter().map(|run| run.line_height).collect::<Vec<_>>(),
+    [76.796875, 76.796875]
+  );
+}
+
+#[test]
 fn unpainted_root_still_leaves_a_root_box() {
   for class_name in ["card fade-out", "card flatten"] {
     let document = paint_tree(

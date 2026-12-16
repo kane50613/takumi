@@ -40,6 +40,31 @@ fn computed_line_height_as_fixed(context: &RenderContext, font: &Font) -> Layout
   BoxLineHeight::of(&context.style, context).computed_as_fixed(font)
 }
 
+/// The line height a box gives its text, which a run's
+/// [`RunMetrics::line_height`](super::runs::RunMetrics::line_height) reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TextLineHeight {
+  /// The used `line-height` against the box's font, `text-fit` included.
+  pub(crate) used: LayoutUnit,
+  /// Under `line-height: normal`, each font the text uses grows the line to its own leaded height.
+  pub(crate) grows_to_used_fonts: bool,
+}
+
+impl TextLineHeight {
+  /// The line height of a run shaped with a font of `metrics` at `scale`, grown as Blink's
+  /// `AccumulateUsedFonts` grows the box.
+  pub(crate) fn of_run(self, metrics: Option<PrimaryFontMetrics>, scale: f32) -> f32 {
+    let used = self.used.to_float();
+
+    match metrics {
+      Some(metrics) if self.grows_to_used_fonts => {
+        used.max(metrics.used_font_height(scale).line_height().to_float())
+      }
+      _ => used,
+    }
+  }
+}
+
 /// Blink's `PendingPositions`: fragments whose position waits for an ancestor's size.
 #[derive(Debug, Clone, Copy)]
 struct PendingPositions {
@@ -143,6 +168,14 @@ impl<'a, 'c> InlineBoxState<'a, 'c> {
     );
   }
 
+  /// The line height `compute_text_metrics` gave the box's text.
+  pub(crate) fn text_line_height(&self) -> TextLineHeight {
+    TextLineHeight {
+      used: self.text_metrics.line_height(),
+      grows_to_used_fonts: self.include_used_fonts,
+    }
+  }
+
   /// Blink's `EnsureTextMetrics`.
   pub(crate) fn ensure_text_metrics(&mut self, scale: Option<&TextFitBlockScale>) {
     if self.text_metrics.is_empty() {
@@ -165,13 +198,8 @@ impl<'a, 'c> InlineBoxState<'a, 'c> {
       let Some(font_metrics) = used_font.font_metrics() else {
         continue;
       };
-      let mut used_metrics = font_metrics.font_height();
-      let leading_space = calculate_leading_space(font_metrics.fixed_line_spacing(), &used_metrics);
 
-      used_metrics.add_leading(leading_space);
-      used_metrics.ascent *= scale;
-      used_metrics.descent *= scale;
-      self.metrics.unite(&used_metrics);
+      self.metrics.unite(&font_metrics.used_font_height(scale));
     }
   }
 

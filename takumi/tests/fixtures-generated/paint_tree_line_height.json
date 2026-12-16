@@ -1,0 +1,470 @@
+{
+  "width": 600.0,
+  "height": 400.0,
+  "nodes": [
+    {
+      "id": 0,
+      "element": {
+        "id": "root",
+        "path": []
+      },
+      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "width": 600.0,
+      "height": 234.79688,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 600.0,
+        "height": 234.79688
+      },
+      "drawables": [],
+      "children": [1, 2, 3],
+      "type": "box",
+      "contentBox": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 600.0,
+        "height": 234.79688
+      },
+      "outline": []
+    },
+    {
+      "id": 1,
+      "parent": 0,
+      "element": {
+        "className": "number",
+        "path": [0]
+      },
+      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "width": 600.0,
+      "height": 76.796875,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 600.0,
+        "height": 76.796875
+      },
+      "drawables": [],
+      "children": [4],
+      "type": "box",
+      "contentBox": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 600.0,
+        "height": 76.796875
+      },
+      "outline": []
+    },
+    {
+      "id": 2,
+      "parent": 0,
+      "element": {
+        "className": "length",
+        "path": [1]
+      },
+      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 76.796875],
+      "width": 600.0,
+      "height": 30.0,
+      "bounds": {
+        "x": 0.0,
+        "y": 76.796875,
+        "width": 600.0,
+        "height": 30.0
+      },
+      "drawables": [],
+      "children": [5],
+      "type": "box",
+      "contentBox": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 600.0,
+        "height": 30.0
+      },
+      "outline": []
+    },
+    {
+      "id": 3,
+      "parent": 0,
+      "element": {
+        "className": "number",
+        "path": [2]
+      },
+      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 106.796875],
+      "width": 600.0,
+      "height": 128.0,
+      "bounds": {
+        "x": 0.0,
+        "y": 106.796875,
+        "width": 600.0,
+        "height": 128.0
+      },
+      "drawables": [],
+      "children": [6],
+      "type": "box",
+      "contentBox": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 600.0,
+        "height": 128.0
+      },
+      "outline": []
+    },
+    {
+      "id": 4,
+      "parent": 1,
+      "element": {
+        "className": "number",
+        "path": [0]
+      },
+      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "width": 600.0,
+      "height": 76.796875,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 600.0,
+        "height": 76.796875
+      },
+      "drawables": [
+        {
+          "type": "glyphs",
+          "role": "text",
+          "run": 0,
+          "paint": {
+            "type": "color",
+            "color": [0, 0, 0, 255]
+          },
+          "offset": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "blur": 0.0
+        }
+      ],
+      "children": [],
+      "type": "text",
+      "textAlign": "left",
+      "runs": [
+        {
+          "text": "number",
+          "x": 0.0,
+          "y": 60.0,
+          "width": 225.72801,
+          "line": 0,
+          "ascent": 64.32,
+          "descent": 18.880001,
+          "font": 0,
+          "fontSize": 64.0,
+          "lineHeight": 76.796875,
+          "letterSpacing": 0.0,
+          "glyphs": [
+            {
+              "id": 241,
+              "x": 0.0,
+              "y": 0.0,
+              "cluster": 0
+            },
+            {
+              "id": 276,
+              "x": 36.224,
+              "y": 0.0,
+              "cluster": 1
+            },
+            {
+              "id": 240,
+              "x": 73.024,
+              "y": 0.0,
+              "cluster": 2
+            },
+            {
+              "id": 183,
+              "x": 128.768,
+              "y": 0.0,
+              "cluster": 3
+            },
+            {
+              "id": 194,
+              "x": 166.20801,
+              "y": 0.0,
+              "cluster": 4
+            },
+            {
+              "id": 260,
+              "x": 201.47202,
+              "y": 0.0,
+              "cluster": 5
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "parent": 2,
+      "element": {
+        "className": "length",
+        "path": [1]
+      },
+      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 76.796875],
+      "width": 600.0,
+      "height": 30.0,
+      "bounds": {
+        "x": 0.0,
+        "y": 76.796875,
+        "width": 600.0,
+        "height": 30.0
+      },
+      "drawables": [
+        {
+          "type": "glyphs",
+          "role": "text",
+          "run": 0,
+          "paint": {
+            "type": "color",
+            "color": [0, 0, 0, 255]
+          },
+          "offset": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "blur": 0.0
+        }
+      ],
+      "children": [],
+      "type": "text",
+      "textAlign": "left",
+      "runs": [
+        {
+          "text": "length",
+          "x": 0.0,
+          "y": 37.0,
+          "width": 185.856,
+          "line": 0,
+          "ascent": 64.32,
+          "descent": 18.880001,
+          "font": 0,
+          "fontSize": 64.0,
+          "lineHeight": 30.0,
+          "letterSpacing": 0.0,
+          "glyphs": [
+            {
+              "id": 235,
+              "x": 0.0,
+              "y": 0.0,
+              "cluster": 0
+            },
+            {
+              "id": 194,
+              "x": 16.703995,
+              "y": 0.0,
+              "cluster": 1
+            },
+            {
+              "id": 241,
+              "x": 51.968002,
+              "y": 0.0,
+              "cluster": 2
+            },
+            {
+              "id": 206,
+              "x": 88.384,
+              "y": 0.0,
+              "cluster": 3
+            },
+            {
+              "id": 271,
+              "x": 124.608,
+              "y": 0.0,
+              "cluster": 4
+            },
+            {
+              "id": 214,
+              "x": 148.672,
+              "y": 0.0,
+              "cluster": 5
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "parent": 3,
+      "element": {
+        "className": "number",
+        "path": [2]
+      },
+      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 106.796875],
+      "width": 600.0,
+      "height": 128.0,
+      "bounds": {
+        "x": 0.0,
+        "y": 106.796875,
+        "width": 600.0,
+        "height": 128.0
+      },
+      "drawables": [
+        {
+          "type": "glyphs",
+          "role": "text",
+          "run": 0,
+          "paint": {
+            "type": "color",
+            "color": [0, 0, 0, 255]
+          },
+          "offset": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "blur": 0.0
+        },
+        {
+          "type": "glyphs",
+          "role": "text",
+          "run": 1,
+          "paint": {
+            "type": "color",
+            "color": [0, 0, 0, 255]
+          },
+          "offset": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "blur": 0.0
+        }
+      ],
+      "children": [],
+      "type": "text",
+      "textAlign": "left",
+      "runs": [
+        {
+          "text": "outer ",
+          "x": 0.0,
+          "y": 86.0,
+          "width": 170.624,
+          "line": 0,
+          "ascent": 64.32,
+          "descent": 18.880001,
+          "font": 0,
+          "fontSize": 64.0,
+          "lineHeight": 76.796875,
+          "letterSpacing": 0.0,
+          "glyphs": [
+            {
+              "id": 247,
+              "x": 0.0,
+              "y": 0.0,
+              "cluster": 0
+            },
+            {
+              "id": 276,
+              "x": 36.031998,
+              "y": 0.0,
+              "cluster": 1
+            },
+            {
+              "id": 271,
+              "x": 71.03999,
+              "y": 0.0,
+              "cluster": 2
+            },
+            {
+              "id": 194,
+              "x": 95.10399,
+              "y": 0.0,
+              "cluster": 3
+            },
+            {
+              "id": 260,
+              "x": 130.368,
+              "y": 0.0,
+              "cluster": 4
+            },
+            {
+              "id": 601,
+              "x": 154.624,
+              "y": 0.0,
+              "cluster": 5
+            }
+          ]
+        },
+        {
+          "text": "inner",
+          "element": {
+            "className": "inner",
+            "path": [2, 1]
+          },
+          "x": 170.625,
+          "y": 86.0,
+          "width": 147.84001,
+          "line": 0,
+          "ascent": 64.32,
+          "descent": 18.880001,
+          "font": 0,
+          "fontSize": 64.0,
+          "lineHeight": 128.0,
+          "letterSpacing": 0.0,
+          "glyphs": [
+            {
+              "id": 217,
+              "x": 0.0,
+              "y": 0.0,
+              "cluster": 0
+            },
+            {
+              "id": 241,
+              "x": 16.0,
+              "y": 0.0,
+              "cluster": 1
+            },
+            {
+              "id": 241,
+              "x": 51.904007,
+              "y": 0.0,
+              "cluster": 2
+            },
+            {
+              "id": 194,
+              "x": 88.32001,
+              "y": 0.0,
+              "cluster": 3
+            },
+            {
+              "id": 260,
+              "x": 123.584015,
+              "y": 0.0,
+              "cluster": 4
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "fonts": [
+    {
+      "family": "Geist",
+      "weight": 400.0,
+      "style": "normal",
+      "stretch": 100.0,
+      "variationSettings": [],
+      "faceIndex": 0
+    }
+  ],
+  "steps": [
+    {
+      "type": "draw",
+      "node": 4,
+      "part": "drawables"
+    },
+    {
+      "type": "draw",
+      "node": 5,
+      "part": "drawables"
+    },
+    {
+      "type": "draw",
+      "node": 6,
+      "part": "drawables"
+    }
+  ]
+}
