@@ -2,8 +2,11 @@
 //! image resolution it drives.
 
 use serde::Deserialize;
-use takumi_bindings_common::{FontScope, input::ImageSource, number};
+use std::sync::Arc;
+
+use crate::{FontScope, FontStore, input::ImageSource, number};
 use takumi_core::{
+  Fonts,
   layout::{inline::GraphemeImages, node::Node},
   style::{Color, CssSource, FromCssStr},
   viewport::Viewport,
@@ -12,7 +15,8 @@ use takumi_pdf::{
   Band, PageMargin, PageMargins, PageOptions, PageOverride, PageRange, PageRules, UncoveredText,
 };
 
-use crate::metadata::{AttachmentInput, MetadataInput, PdfaInput, TaggedInput};
+use super::Error;
+use super::metadata::{AttachmentInput, MetadataInput, PdfaInput, TaggedInput};
 
 /// Explicit page or viewport dimensions in CSS px.
 #[derive(Deserialize, Clone, Copy)]
@@ -86,7 +90,7 @@ fn resolve_page(
   size: Option<&SizeInput>,
   landscape: bool,
   margin: Option<&MarginInput>,
-) -> Result<PageOptions, js_sys::Error> {
+) -> Result<PageOptions, Error> {
   let mut page = match size {
     None => PageOptions::A4,
     Some(SizeInput::Dimensions(dimensions)) => PageOptions {
@@ -106,7 +110,7 @@ fn resolve_page(
       "legal" => PageOptions::LEGAL,
       "letter" => PageOptions::LETTER,
       other => {
-        return Err(js_sys::Error::new(&format!("unknown page size: {other}")));
+        return Err(Error::new(format!("unknown page size: {other}")));
       }
     },
   };
@@ -146,7 +150,7 @@ fn resolve_page(
 /// One entry of `pageRanges`: a 1-based page number, or an inclusive span.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(untagged)]
-pub(crate) enum PageRangeInput {
+pub(super) enum PageRangeInput {
   Single(usize),
   Span {
     from: Option<usize>,
@@ -164,11 +168,11 @@ impl From<PageRangeInput> for PageRange {
 }
 
 /// The paper color, parsed from a CSS color.
-pub(crate) fn page_background(color: Option<&str>) -> Result<Option<Color>, js_sys::Error> {
+pub(super) fn page_background(color: Option<&str>) -> Result<Option<Color>, Error> {
   color
     .map(|color| {
       Color::from_css_str(color)
-        .map_err(|_| js_sys::Error::new(&format!("backgroundColor is not a color: {color}")))
+        .map_err(|_| Error::new(format!("backgroundColor is not a color: {color}")))
     })
     .transpose()
 }
@@ -176,7 +180,7 @@ pub(crate) fn page_background(color: Option<&str>) -> Result<Option<Color>, js_s
 /// Options for rendering a PDF.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PdfRenderOptions {
+pub struct PdfRenderOptions {
   /// Fixed viewport for single-page output: percentage heights resolve
   /// against it and overflowing content is clipped. Mutually exclusive with
   /// the paged fields.
@@ -188,53 +192,53 @@ pub(crate) struct PdfRenderOptions {
   /// Page margin in CSS px: one number or per-side values.
   margin: Option<MarginInput>,
   /// Paper color as a CSS color, painted under everything on every page.
-  pub(crate) background_color: Option<String>,
+  pub(super) background_color: Option<String>,
   /// Band repeated at the top of every page. Nodes classed `pageNumber` /
   /// `totalPages` receive the counters, optionally formatted by a
   /// supported `@counter-style` name in the same class list.
-  pub(crate) header: Option<BandInput>,
+  pub(super) header: Option<BandInput>,
   /// Band repeated at the bottom of every page; same class hooks as `header`.
-  pub(crate) footer: Option<BandInput>,
+  pub(super) footer: Option<BandInput>,
   /// What some pages draw differently from the rest.
-  pub(crate) pages: Option<PageRulesInput>,
+  pub(super) pages: Option<PageRulesInput>,
   /// The pages the output keeps, 1-based. Page counters keep their full-output
   /// numbers.
-  pub(crate) page_ranges: Option<Vec<PageRangeInput>>,
+  pub(super) page_ranges: Option<Vec<PageRangeInput>>,
   /// Pre-fetched images keyed by URL.
-  pub(crate) images: Option<Vec<ImageSource>>,
+  pub(super) images: Option<Vec<ImageSource>>,
   /// The image `src` each grapheme cluster draws as, in place of its glyphs.
-  pub(crate) grapheme_images: Option<GraphemeImages>,
+  pub(super) grapheme_images: Option<GraphemeImages>,
   /// CSS to apply before layout: stylesheet text, or a rule written as an
   /// object.
-  pub(crate) css: Option<Vec<CssSource>>,
+  pub(super) css: Option<Vec<CssSource>>,
   /// Per-render font stack: ordered family names used as the fallback chain.
-  pub(crate) font_families: Option<Vec<String>>,
+  pub(super) font_families: Option<Vec<String>>,
   /// The fonts the render lists and the ones that failed.
   #[serde(default)]
-  pub(crate) font_scope: FontScope,
+  pub(super) font_scope: FontScope,
   /// Default BCP-47 language tag applied to the root.
-  pub(crate) lang: Option<String>,
+  pub(super) lang: Option<String>,
   /// Document metadata written to the PDF's info dictionary.
-  pub(crate) metadata: Option<MetadataInput>,
+  pub(super) metadata: Option<MetadataInput>,
   /// Generates a PDF outline (bookmarks) from `h1`–`h6` headings.
-  pub(crate) outline: Option<bool>,
+  pub(super) outline: Option<bool>,
   /// PDF/A conformance level: "2a", "2b", "2u", "3a", "3b", "3u", "4" or
   /// "4f".
-  pub(crate) pdfa: Option<PdfaInput>,
+  pub(super) pdfa: Option<PdfaInput>,
   /// Structure-tree emission: `false`, `true` (default), or `"ua1"` / `"ua2"`
   /// to also validate against that accessibility standard.
-  pub(crate) tagged: Option<TaggedInput>,
+  pub(super) tagged: Option<TaggedInput>,
   /// Files attached to the document.
-  pub(crate) attachments: Option<Vec<AttachmentInput>>,
+  pub(super) attachments: Option<Vec<AttachmentInput>>,
   /// What a character no registered font covers turns into: `"error"`
   /// (default), `"placeholder"` or `"blank"`.
-  pub(crate) uncovered_text: Option<UncoveredTextInput>,
+  pub(super) uncovered_text: Option<UncoveredTextInput>,
 }
 
 /// `uncoveredText` names accepted from JS.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum UncoveredTextInput {
+pub(super) enum UncoveredTextInput {
   Error,
   Placeholder,
   Blank,
@@ -253,7 +257,7 @@ impl From<UncoveredTextInput> for UncoveredText {
 /// A band as the caller writes it: a node, HTML, or `false` for none.
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub(crate) enum BandInput {
+pub(super) enum BandInput {
   Off(False),
   Node(Box<Node>),
   Html(String),
@@ -261,7 +265,7 @@ pub(crate) enum BandInput {
 
 impl BandInput {
   /// The tree this band draws, once `read_document` parsed its HTML.
-  pub(crate) fn node(&self) -> Option<&Node> {
+  pub(super) fn node(&self) -> Option<&Node> {
     match self {
       Self::Node(node) => Some(node),
       Self::Off(False) | Self::Html(_) => None,
@@ -272,7 +276,7 @@ impl BandInput {
 /// The one boolean a band takes.
 #[derive(Deserialize)]
 #[serde(try_from = "bool")]
-pub(crate) struct False;
+pub(super) struct False;
 
 impl TryFrom<bool> for False {
   type Error = String;
@@ -303,7 +307,7 @@ impl From<BandInput> for Band {
 /// What one kind of page draws instead of the document's own setting.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PageOverrideInput {
+pub(super) struct PageOverrideInput {
   header: Option<BandInput>,
   footer: Option<BandInput>,
 }
@@ -320,7 +324,7 @@ impl From<PageOverrideInput> for PageOverride {
 /// Overrides keyed by the pages they cover.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PageRulesInput {
+pub(super) struct PageRulesInput {
   first: Option<PageOverrideInput>,
   last: Option<PageOverrideInput>,
   odd: Option<PageOverrideInput>,
@@ -328,8 +332,13 @@ pub(crate) struct PageRulesInput {
 }
 
 impl PdfRenderOptions {
+  /// The fonts a render under these options draws with, as `fonts` holds them now.
+  pub fn render_fonts(&self, fonts: &FontStore) -> Arc<Fonts> {
+    fonts.for_render(&self.font_scope)
+  }
+
   /// Every band, the page rules' included.
-  pub(crate) fn bands_mut(&mut self) -> impl Iterator<Item = &mut BandInput> {
+  pub(super) fn bands_mut(&mut self) -> impl Iterator<Item = &mut BandInput> {
     let rules = self.pages.iter_mut().flat_map(|pages| {
       [
         &mut pages.first,
@@ -364,9 +373,9 @@ impl From<PageRulesInput> for PageRules {
 
 /// Splits the options into single-page viewport or paged geometry, rejecting
 /// a mix of both.
-pub(crate) fn resolve_geometry(
+pub(super) fn resolve_geometry(
   options: &PdfRenderOptions,
-) -> Result<(Option<Viewport>, Option<PageOptions>), js_sys::Error> {
+) -> Result<(Option<Viewport>, Option<PageOptions>), Error> {
   let paged_field_set = options.size.is_some()
     || options.landscape.is_some()
     || options.margin.is_some()
@@ -376,7 +385,7 @@ pub(crate) fn resolve_geometry(
     || options.page_ranges.is_some();
 
   match options.viewport {
-    Some(_) if paged_field_set => Err(js_sys::Error::new(
+    Some(_) if paged_field_set => Err(Error::new(
       "viewport is mutually exclusive with the paged options (size, landscape, margin, header, footer, pages, pageRanges)",
     )),
     Some(input) => Ok((Some(Viewport::new((input.width, input.height))), None)),
