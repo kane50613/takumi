@@ -281,3 +281,9 @@ export interface SvgRenderOptions {
    */
   colorScheme?: "light" | "dark";
 }
+
+/** The options `renderPdf` and `pdfNeeds` read, as `takumi-pdf` writes them. */
+export type PdfRenderOptions = Record<string, unknown>;
+
+/** The options `measurePdf` reads, as `takumi-pdf` writes them. */
+export type PdfMeasureOptions = Record<string, unknown>;
