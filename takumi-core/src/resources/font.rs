@@ -41,7 +41,7 @@ use crate::{
     font_custom_platform_data::FontCustomPlatformData,
     font_description::{FontFallbackKey, FontSelectionDescription},
     font_face::{FaceData, FontFace, FontFaceDescriptors, FontMetricsOverride, PendingSource},
-    font_height::FontHeight,
+    font_height::{FontHeight, calculate_leading_space},
     system_fonts::SystemFonts,
   },
   layout_unit::LayoutUnit,
@@ -1004,6 +1004,17 @@ impl PrimaryFontMetrics {
   /// Blink's `FontMetrics::FixedLineSpacing`.
   pub(crate) fn fixed_line_spacing(self) -> LayoutUnit {
     LayoutUnit::from_float_round(self.line_spacing())
+  }
+
+  /// The height a used font grows a `line-height: normal` box to at `scale`, as Blink's
+  /// `InlineBoxState::AccumulateUsedFonts` leads it.
+  pub(crate) fn used_font_height(self, scale: f32) -> FontHeight {
+    let mut height = self.font_height();
+
+    height.add_leading(calculate_leading_space(self.fixed_line_spacing(), &height));
+    height.ascent *= scale;
+    height.descent *= scale;
+    height
   }
 
   /// The `line-height: normal` these metrics give, as Blink's `FontMetrics::SetLineSpacing`.

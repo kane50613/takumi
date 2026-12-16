@@ -7,6 +7,7 @@ use std::{
 };
 
 use super::{
+  inline_box_state::{InlineBoxState, TextLineHeight},
   inline_item::{InlineItem, LayoutObject},
   inline_item_result::{InlineItemResult, LayoutResult, LineBoxStrut},
   inline_item_text_index::InlineItemTextIndex,
@@ -108,6 +109,8 @@ pub(crate) struct LogicalLineItem<'a, 'c> {
   /// The border box, at first in this child's own coordinates; `ComputeInlinePositions` makes it
   /// the line box's.
   pub(crate) rect: LogicalRect,
+  /// For text, the line height its box gives it; `rect` holds only the font's height.
+  pub(crate) line_height: Option<TextLineHeight>,
   /// A positioned float's offset in the block formatting context.
   pub(crate) bfc_offset: BfcOffset,
   /// The margin box's inline size.
@@ -142,6 +145,7 @@ impl Default for LogicalLineItem<'_, '_> {
       out_of_flow_positioned_box: None,
       unpositioned_float: None,
       rect: LogicalRect::default(),
+      line_height: None,
       bfc_offset: BfcOffset::default(),
       inline_size: LayoutUnit::ZERO,
       margin_line_left: LayoutUnit::ZERO,
@@ -195,13 +199,12 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
     }
   }
 
-  /// An in-flow text fragment from `item_result`.
+  /// An in-flow text fragment from `item_result`, over the text of `box_state`.
   pub(crate) fn text(
     inline_item: &'a InlineItem<'c>,
     item_result: &InlineItemResult<'a, 'c>,
-    block_offset: LayoutUnit,
     inline_size: LayoutUnit,
-    text_height: LayoutUnit,
+    box_state: &InlineBoxState<'_, '_>,
   ) -> Self {
     Self {
       inline_item: Some(inline_item),
@@ -210,10 +213,11 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
       text_offset: item_result.text_offset.clone(),
       rect: LogicalRect::new(
         LayoutUnit::ZERO,
-        block_offset,
+        box_state.text_top,
         LayoutUnit::ZERO,
-        text_height,
+        box_state.text_height,
       ),
+      line_height: Some(box_state.text_line_height()),
       inline_size,
       bidi_level: inline_item.bidi_level(),
       has_only_bidi_trailing_spaces: item_result.has_only_bidi_trailing_spaces,
@@ -221,15 +225,14 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
     }
   }
 
-  /// A generated text fragment, such as a hyphen.
+  /// A generated text fragment, such as a hyphen, over the text of `box_state`.
   pub(crate) fn generated_text(
     inline_item: &'a InlineItem<'c>,
     shape_result: Rc<ShapeResultView>,
     text_content: String,
     text_fit_scale: Option<TextFitScale>,
-    block_offset: LayoutUnit,
     inline_size: LayoutUnit,
-    text_height: LayoutUnit,
+    box_state: &InlineBoxState<'_, '_>,
   ) -> Self {
     Self {
       inline_item: Some(inline_item),
@@ -239,10 +242,11 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
       text_content: Some(text_content),
       rect: LogicalRect::new(
         LayoutUnit::ZERO,
-        block_offset,
+        box_state.text_top,
         LayoutUnit::ZERO,
-        text_height,
+        box_state.text_height,
       ),
+      line_height: Some(box_state.text_line_height()),
       inline_size,
       bidi_level: inline_item.bidi_level(),
       ..Self::default()
@@ -287,6 +291,7 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
       text_offset,
       text_content: source_item.text_content.clone(),
       rect: source_item.rect,
+      line_height: source_item.line_height,
       bidi_level: source_item.bidi_level,
       // Blink drops the scale, which leaves a truncated fitted text unscaled.
       text_fit_scale: source_item.text_fit_scale.clone(),
