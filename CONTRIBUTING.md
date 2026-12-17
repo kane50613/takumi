@@ -148,6 +148,46 @@ Document each layer by where it lives, who shares it, and when its entries go aw
 - Use methods for operations with an owner and functions for stateless transformations. Avoid wrapper types that add no invariant or lifecycle.
 - Measure abstractions on hot paths and check their effect on shipped binary size before adding dependencies.
 
+### API naming and parameters
+
+These rules cover every public API in `takumi-js`, `takumi-pdf`, `takumi-paint`, the bindings, and the `takumi` crate. They follow the [W3C TAG Web Platform Design Principles](https://w3ctag.github.io/design-principles/), the [Deno style guide](https://docs.deno.com/runtime/contributing/style_guide/), and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/). Where these sources disagree, follow the web platform, since takumi's users already write JSX, HTML, and CSS.
+
+#### Names
+
+- Give one concept one name in every package and in both languages, apart from casing. `CacheMode` is `CacheMode` in Rust and TypeScript, and the content a render takes has one type name in `takumi-js`, `takumi-pdf`, and `takumi-paint`.
+- Use the web platform's name for a web concept, such as a CSS property, an HTML element or attribute, `signal` for an `AbortSignal`, and `fetch` for a fetch function.
+- Name a thing for what it does, not for how takumi implements it. Keep `wasm`, `napi`, and crate names out of option names, except in the options that load a WebAssembly binary.
+- Start the name of a function that acts with its verb. `render` writes an image, SVG, or PDF, `measure` returns a size, `paint` returns a paint tree, `parse` reads text into a structure, and `create` returns a resource the caller owns.
+- Name a function that builds a value for the caller to pass back after that value, as `googleFonts()` and `defaultFallbacks()` are.
+- Write initialisms as words in camelCase and PascalCase, as in `fromHtml`, `fontFromUrl`, and `SvgOptions`.
+- Name a boolean option so that its default is `false` and its name is affirmative, as `once` and `passive` are in the DOM. Do not prefix an option with `is`. A method that asks a question about its receiver does take `is`.
+- Use kebab-case strings for enumerated values, as CSS keywords are, such as `"ordered-bayer"`. Use an object for a set of flags, not a bitmask.
+- Measure lengths in CSS pixels and time in milliseconds, and leave the unit out of the name, as in `timeout` and `duration`.
+
+#### Parameters
+
+- Take at most two required arguments, then one optional options object. Put the content first and the options last, so `render(input, options)`, `measure(input, options)`, and `renderAnimation(scenes, options)` read the same way.
+- Put every optional parameter in the options object. Do not add a positional boolean.
+- Name an options type `<Function>Options`, and share one type between functions that take the same options. A factory's options type is named after what it creates, such as `RendererOptions`.
+- Take cancellation as `signal`. Name a callback `on<Event>`, and pass it one object, as `onWarning` receives a warning.
+
+#### Results and errors
+
+- Resolve to the result most callers need, such as the bytes of a render or the size from a measure. With `report: true`, resolve to `{ output, warnings, timings }` plus the facts of that render, such as a PDF's page count. sharp's [`resolveWithObject`](https://sharp.pixelplumbing.com/api-output) sets this precedent.
+- Change a return type only through an option TypeScript can narrow, such as `format` and `report`. Declare one overload per return type, as the [Azure SDK TypeScript guidelines](https://azure.github.io/azure-sdk/typescript_design.html) recommend for correlated parameters.
+- Return a `Promise` from any function that can fetch or render. Add a synchronous variant only for a caller that cannot await.
+- Throw a `TakumiError` whose `code` is a kebab-case string. Give each warning a `code` the same way.
+- Build a resource the caller owns with `create<Thing>(options)`, and return an object with `dispose()` and `Symbol.dispose`. Do not export a class whose constructor loads anything.
+
+#### Rust names
+
+Rust APIs follow the Rust API Guidelines, including these:
+
+- Conversions use `as_`, `to_`, and `into_` (C-CONV), and getters leave out `get_` (C-GETTER).
+- An argument carries its meaning in its type, not in a `bool` or an `Option` (C-CUSTOM-TYPE). A value with many optional fields has a builder (C-BUILDER).
+- A constructor is an associated function named `new` or `from_*` (C-CTOR). A function with a clear receiver is a method (C-METHOD).
+- An error type implements `std::error::Error`, `Send`, and `Sync` (C-GOOD-ERR).
+
 ## Local validation
 
 ### Formatting and linting
