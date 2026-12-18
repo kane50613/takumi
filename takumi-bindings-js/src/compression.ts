@@ -1,5 +1,27 @@
 import type * as NodeZlib from "node:zlib";
-import type BrotliDecoder from "#brotli";
+
+/** Where the brotli decoder reads its compressed bytes from. */
+type BrotliInput = {
+  /** Copies up to `count` bytes into `buffer` at `offset`, returning how many it copied. */
+  read(buffer: Uint8Array, offset: number, count: number): number;
+};
+
+/** Where the brotli decoder writes what it decompresses. */
+type BrotliOutput = {
+  /** The bytes written so far, which the decoder replaces with a larger copy to grow it. */
+  buffer: Uint8Array;
+  /** Appends the first `count` bytes of `chunk`, returning `count`. */
+  write(chunk: Uint8Array, count: number): number;
+};
+
+/**
+ * The decoder of the `brotli` package, which `#brotli` maps to in a runtime that cannot decompress
+ * brotli itself.
+ * <https://github.com/foliojs/brotli.js/blob/v1.3.3/dec/decode.js>
+ *
+ * @internal
+ */
+export type BrotliDecoder = { BrotliDecompress(input: BrotliInput, output: BrotliOutput): void };
 
 /**
  * Data a job asks its host to decompress, as a `DecompressionStream` of `format` would, and the
@@ -96,11 +118,7 @@ async function brotliWithDecoder(data: Uint8Array, length: number): Promise<Uint
  *
  * @internal
  */
-export function decodeBrotli(
-  decoder: NonNullable<typeof BrotliDecoder>,
-  data: Uint8Array,
-  length: number,
-): Uint8Array {
+export function decodeBrotli(decoder: BrotliDecoder, data: Uint8Array, length: number): Uint8Array {
   const out = new Uint8Array(length);
   let read = 0;
   let written = 0;
