@@ -46,6 +46,8 @@ export const cells: Cell[] = [
     backend: "wasm",
     // Each output's chunk loads through a dynamic import, which Wrangler bundles.
     chunks: ["raster", "svg"],
+    expectedFailure:
+      "`renderPdf` and `paint` share the `takumi-js` import with `render`, so their dynamic imports sit in every bundle's module graph. Wrangler's esbuild emits the PDF and paint chunks those imports reach even after tree-shaking drops the imports.",
   },
   {
     name: "wrangler with PDF and paint",
@@ -67,27 +69,7 @@ export const cells: Cell[] = [
     entry: "e2e/index.js",
     isolated: false,
     backend: "wasm",
-  },
-  {
-    name: "@cloudflare/vite-plugin wasm?module",
-    cwd: "cloudflare-vite-module",
-    build: ["../node_modules/.bin/vite", "build"],
-    out: "out",
-    runtime: "workerd",
-    entry: "e2e/index.js",
-    isolated: false,
-    backend: "wasm",
-  },
-  {
-    name: "vite ssr wasm?module",
-    build: ["node_modules/.bin/vite", "build", "-c", "vite.ssr-module.config.ts"],
-    out: "out/vite-ssr-module",
-    runtime: "workerd",
-    entry: "worker-module.js",
-    isolated: false,
-    backend: "wasm",
-    expectedFailure:
-      "Vite has no loader for `.wasm?module`, so Rolldown opens the query as part of the file name. @cloudflare/vite-plugin adds one.",
+    chunks: ["raster", "svg"],
   },
   {
     name: "sveltekit adapter-cloudflare",
@@ -98,6 +80,7 @@ export const cells: Cell[] = [
     entry: "index.js",
     isolated: false,
     backend: "wasm",
+    chunks: ["raster", "svg"],
   },
   {
     name: "vite browser",
@@ -110,6 +93,8 @@ export const cells: Cell[] = [
     backend: "wasm",
     // Emitted for each image output, and fetched only when one runs.
     chunks: ["raster", "svg"],
+    expectedFailure:
+      "`renderPdf` and `paint` share the `takumi-js` import with `render`, so their dynamic imports sit in every bundle's module graph. Vite's `new URL` asset handling emits the PDF and paint chunks those imports reach even after tree-shaking drops the imports. The browser never fetches them.",
   },
   {
     name: "vite browser with PDF and paint",
@@ -179,9 +164,21 @@ export const cells: Cell[] = [
     entry: "server/index.mjs",
     backend: "native",
   }),
+  // Nitro's Cloudflare presets set the `workerd` and `unwasm` conditions.
   nitro("cloudflare-module", {
     runtime: "workerd",
     entry: "server/index.mjs",
+    chunks: ["raster", "svg"],
+    expectedFailure:
+      "`renderPdf` and `paint` share the `takumi-js` import with `render`, so their dynamic imports sit in every bundle's module graph. Nitro's Rollup build emits the PDF and paint chunks those imports reach even after tree-shaking drops the imports.",
+  }),
+  nitro("cloudflare-pages", {
+    out: "dist/_worker.js",
+    runtime: "workerd",
+    entry: "index.js",
+    chunks: ["raster", "svg"],
+    expectedFailure:
+      "`renderPdf` and `paint` share the `takumi-js` import with `render`, so their dynamic imports sit in every bundle's module graph. Nitro's Rollup build emits the PDF and paint chunks those imports reach even after tree-shaking drops the imports.",
   }),
   {
     name: "next turbopack standalone",

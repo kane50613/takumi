@@ -1,6 +1,4 @@
-import { paint } from "takumi-js/paint";
-import { render } from "takumi-js/wasm";
-import { render as renderPdf } from "takumi-js/wasm/pdf";
+import { paint, render, renderPdf } from "takumi-js";
 import { pngResponse, size, square } from "./app";
 
 /** Writes an SVG, a PDF, and a paint tree before the PNG, so a chunk that fails to load fails the cell. */
