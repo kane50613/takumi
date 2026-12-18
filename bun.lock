@@ -64,8 +64,6 @@
         "csstype": "catalog:",
         "portless": "^0.19.0",
         "prettier": "^3.10.2",
-        "takumi-paint": "workspace:*",
-        "takumi-pdf": "workspace:*",
         "typescript": "catalog:",
         "vite": "catalog:",
       },
@@ -103,7 +101,7 @@
       "name": "example-e-invoice",
       "dependencies": {
         "react": "catalog:",
-        "takumi-pdf": "workspace:*",
+        "takumi-js": "workspace:*",
       },
       "devDependencies": {
         "@types/bun": "catalog:",
@@ -138,7 +136,7 @@
       "name": "example-generate-invoice",
       "dependencies": {
         "react": "catalog:",
-        "takumi-pdf": "workspace:*",
+        "takumi-js": "workspace:*",
       },
       "devDependencies": {
         "@types/bun": "catalog:",
@@ -165,7 +163,6 @@
         "react": "catalog:",
         "react-dom": "catalog:",
         "takumi-js": "workspace:*",
-        "takumi-pdf": "workspace:*",
       },
       "devDependencies": {
         "@types/node": "catalog:",
@@ -189,7 +186,6 @@
       "name": "example-svelte",
       "dependencies": {
         "takumi-js": "workspace:*",
-        "takumi-pdf": "workspace:*",
       },
       "devDependencies": {
         "@sveltejs/adapter-vercel": "^7.0.5",
@@ -212,7 +208,6 @@
         "react": "catalog:",
         "react-dom": "catalog:",
         "takumi-js": "workspace:*",
-        "takumi-pdf": "workspace:*",
       },
       "devDependencies": {
         "@types/node": "catalog:",
@@ -231,7 +226,6 @@
         "react": "catalog:",
         "shiki": "catalog:",
         "takumi-js": "workspace:*",
-        "takumi-pdf": "workspace:*",
       },
       "devDependencies": {
         "@types/bun": "catalog:",
@@ -365,40 +359,17 @@
       "name": "takumi-paint",
       "version": "0.8.2",
       "dependencies": {
-        "brotli": "1.3.3",
+        "@takumi-rs/wasm": "workspace:*",
+        "takumi-js": "workspace:*",
       },
-      "devDependencies": {
-        "@takumi-rs/bindings-js": "workspace:*",
-        "@types/bun": "catalog:",
-        "@types/react": "catalog:",
-        "tsdown": "catalog:",
-      },
-      "peerDependencies": {
-        "react": "^18.0.0 || ^19.0.0",
-      },
-      "optionalPeers": [
-        "react",
-      ],
     },
     "takumi-pdf-js": {
       "name": "takumi-pdf",
       "version": "0.22.2",
       "dependencies": {
-        "@takumi-rs/core": "workspace:*",
-        "brotli": "1.3.3",
+        "@takumi-rs/wasm": "workspace:*",
+        "takumi-js": "workspace:*",
       },
-      "devDependencies": {
-        "@takumi-rs/bindings-js": "workspace:*",
-        "@types/bun": "catalog:",
-        "@types/react": "catalog:",
-        "tsdown": "catalog:",
-      },
-      "peerDependencies": {
-        "react": "^18.0.0 || ^19.0.0",
-      },
-      "optionalPeers": [
-        "react",
-      ],
     },
     "takumi-wasm": {
       "name": "@takumi-rs/wasm",

@@ -22,7 +22,14 @@ export function createRenderer(options?: RendererOptions): Renderer<NativeRender
   return rendererOf(new RendererProvider(loadBackend, options?.fonts), () => undefined, options);
 }
 
-const takumi = createRenderer();
+/**
+ * The renderer `render` and the other functions share, which `takumi-js/pdf` renders on too.
+ *
+ * @internal
+ */
+export const sharedProvider: RendererProvider = new RendererProvider(loadBackend);
+
+const takumi = rendererOf<NativeRendererChoice, never>(sharedProvider, () => undefined);
 
 /**
  * Renders a React element, HTML string, or node tree into an image on the native renderer,

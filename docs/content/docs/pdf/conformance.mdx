@@ -9,7 +9,7 @@ description: Choose a PDF/A level and PDF/UA validation for archival and accessi
 import type { ReactNode } from "react";
 declare const invoice: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(invoice, {
   // [!code highlight]
@@ -85,7 +85,7 @@ Set `tagged: "ua1"` to validate against PDF/UA-1:
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(report, {
   // [!code highlight:2]
@@ -142,7 +142,7 @@ Set `tagged: false` only when you do not need a structure tree and the selected 
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(report, {
   // [!code highlight:2]

@@ -535,7 +535,7 @@ jobs:
   test-js:
     name: Test takumi-js, templates & examples
     runs-on: ubuntu-slim
-    needs: [bindings-js, build-js, build-and-test-napi, build-wasm, build-pdf-wasm]
+    needs: [bindings-js, build-js, build-and-test-napi, build-wasm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -569,12 +569,6 @@ jobs:
           path: takumi-js/dist
 
       # The tanstack-start example also serves a PDF.
-      - name: Download takumi-pdf artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pdf-package
-          path: takumi-pdf-js
-
       - name: Install dependencies
         run: >
           bun install --frozen-lockfile
@@ -588,6 +582,13 @@ jobs:
       - name: Test takumi-js
         working-directory: takumi-js
         run: bun test
+
+      # The step above renders PDFs with WebAssembly; this one renders them on the native addon.
+      - name: Test takumi-js/pdf on the native binding
+        working-directory: takumi-js
+        env:
+          TAKUMI_PDF_NATIVE: "1"
+        run: bun test tests/pdf
 
       # Renders every registry card and writes the previews the docs embed.
       - name: Test registry previews
@@ -665,7 +666,7 @@ jobs:
   test-pdf-bundlers:
     name: Test takumi-pdf through real frameworks
     runs-on: ubuntu-latest
-    needs: [bindings-js, build-pdf-wasm]
+    needs: [bindings-js, build-js, build-and-test-napi, build-wasm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -680,14 +681,31 @@ jobs:
           name: google-fonts-catalog
           path: takumi-bindings-js/src
 
-      - name: Download PDF artifact
+      - name: Download N-API bindings artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: pdf-package
-          path: takumi-pdf-js
+          name: bindings-x86_64-unknown-linux-gnu
+          path: takumi-napi
+
+      - name: Download WASM artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-package
+          path: takumi-wasm
+
+      - name: Download takumi-js artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: js-dist
+          path: takumi-js/dist
 
       - name: Install workspace dependencies
-        run: bun install --frozen-lockfile --filter ./takumi-pdf-js
+        run: >
+          bun install --frozen-lockfile
+          --filter ./takumi-pdf-js
+          --filter ./takumi-js
+          --filter ./takumi-napi
+          --filter ./takumi-wasm
 
       # Packs the built packages into tarballs and installs them into the fixtures.
       - name: Install fixtures
@@ -701,8 +719,7 @@ jobs:
   check-packaging:
     name: Check packaging (attw + publint + types)
     runs-on: ubuntu-latest
-    needs:
-      [bindings-js, build-js, build-and-test-napi, build-wasm, build-pdf-wasm, build-paint-wasm]
+    needs: [bindings-js, build-js, build-and-test-napi, build-wasm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -734,18 +751,6 @@ jobs:
         with:
           name: wasm-package
           path: takumi-wasm
-
-      - name: Download PDF artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pdf-package
-          path: takumi-pdf-js
-
-      - name: Download paint artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: paint-package
-          path: takumi-paint
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -862,209 +867,6 @@ jobs:
             takumi-wasm/dist
           if-no-files-found: error
 
-  build-pdf-wasm:
-    name: Build takumi-pdf
-    runs-on: ubuntu-latest
-    needs: bindings-js
-    permissions:
-      contents: read
-      # To read the base branch's takumi-pdf artifact.
-      actions: read
-      # To read the PR's labels.
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Bun
-        uses: ./.github/actions/setup-bun
-
-      - name: Setup Rust
-        uses: ./.github/actions/setup-rust
-        with:
-          # pinned to match build-and-test-napi (see comment there)
-          toolchain: nightly-2026-08-05
-          targets: wasm32-unknown-unknown
-          components: rust-src
-          stage: build
-          build-std: true
-          binstall: twiggy@0.8.0
-
-      - name: Install wasm-pack
-        uses: ./.github/actions/setup-wasm-pack
-
-      - name: Install binaryen
-        uses: ./.github/actions/setup-binaryen
-
-      - name: Download Google Fonts catalog
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: google-fonts-catalog
-          path: takumi-bindings-js/src
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile --filter ./takumi-pdf-js
-
-      - name: Build takumi-pdf
-        working-directory: takumi-pdf-js
-        env:
-          CARGO_UNSTABLE_BUILD_STD: std,panic_abort
-          CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size
-          # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
-          # +simd128 must be repeated here or the published wasm loses SIMD
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
-          WASM_NAMES_OUT: pkg/takumi_pdf_wasm_names.wasm
-        run: bun run build
-
-      - name: Attribute wasm size to crates
-        working-directory: takumi-pdf-js
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_REF: ${{ github.base_ref }}
-        run: bun ../scripts/wasm-attribution.mts pkg/takumi_pdf_wasm_names.wasm pdf-attribution pkg/takumi_pdf_wasm_sizes.csv
-
-      - name: Upload attribution
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pdf-attribution
-          path: takumi-pdf-js/pkg/takumi_pdf_wasm_sizes.csv
-          if-no-files-found: error
-
-      # A Worker is capped at 3 MB gzip, and takumi-pdf has to leave room for
-      # the code around it. The ceiling catches a step change, not drift; read
-      # the reported numbers to see where the budget is going.
-      - name: Report wasm size
-        working-directory: takumi-pdf-js
-        env:
-          CEILING_BYTES: 2097152
-          GH_TOKEN: ${{ github.token }}
-          BASE_REF: ${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          MAX_DELTA_BYTES: 20480
-        run: |
-          set -eu
-          ../.github/scripts/report-wasm-size.sh "takumi-pdf wasm" pkg/takumi_pdf_wasm_bg.wasm pdf-package
-          gz=$(gzip -9 -c pkg/takumi_pdf_wasm_bg.wasm | wc -c)
-          if [ "$gz" -gt "$CEILING_BYTES" ]; then
-            echo "::error::gzipped wasm is $gz bytes, over the $CEILING_BYTES ceiling"
-            exit 1
-          fi
-
-      - name: Test takumi-pdf
-        working-directory: takumi-pdf-js
-        run: bun test
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pdf-package
-          path: |
-            takumi-pdf-js/pkg/takumi_pdf_wasm.d.ts
-            takumi-pdf-js/pkg/takumi_pdf_wasm.js
-            takumi-pdf-js/pkg/takumi_pdf_wasm_bg.wasm
-            takumi-pdf-js/pkg/takumi_pdf_wasm_bg.wasm.d.ts
-            takumi-pdf-js/dist
-            takumi-pdf-js/dist
-          if-no-files-found: error
-
-  # The build-pdf-wasm job tests takumi-pdf on WebAssembly, with no native binary to load.
-  test-pdf-native:
-    name: Test takumi-pdf on the native binding
-    runs-on: ubuntu-latest
-    needs: [build-and-test-napi, build-pdf-wasm]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Bun
-        uses: ./.github/actions/setup-bun
-
-      - name: Download native binding
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: bindings-x86_64-unknown-linux-gnu
-          path: takumi-napi
-
-      - name: Download takumi-pdf artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pdf-package
-          path: takumi-pdf-js
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile --filter ./takumi-napi --filter ./takumi-pdf-js
-
-      - name: Test takumi-pdf
-        working-directory: takumi-pdf-js
-        env:
-          TAKUMI_PDF_EXPECT_NATIVE: "1"
-        run: bun test
-
-  build-paint-wasm:
-    name: Build takumi-paint
-    runs-on: ubuntu-latest
-    needs: bindings-js
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Bun
-        uses: ./.github/actions/setup-bun
-
-      - name: Setup Rust
-        uses: ./.github/actions/setup-rust
-        with:
-          # pinned to match build-and-test-napi (see comment there)
-          toolchain: nightly-2026-08-05
-          targets: wasm32-unknown-unknown
-          components: rust-src
-          stage: build
-          build-std: true
-
-      - name: Install wasm-pack
-        uses: ./.github/actions/setup-wasm-pack
-
-      - name: Install binaryen
-        uses: ./.github/actions/setup-binaryen
-
-      - name: Download Google Fonts catalog
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: google-fonts-catalog
-          path: takumi-bindings-js/src
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile --filter ./takumi-paint
-
-      - name: Build takumi-paint
-        working-directory: takumi-paint
-        env:
-          CARGO_UNSTABLE_BUILD_STD: std,panic_abort
-          CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size
-          # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
-          # +simd128 must be repeated here or the published wasm loses SIMD
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
-        run: bun run build
-
-      - name: Test takumi-paint
-        working-directory: takumi-paint
-        run: bun test
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: paint-package
-          path: |
-            takumi-paint/pkg/takumi_paint_wasm.d.ts
-            takumi-paint/pkg/takumi_paint_wasm.js
-            takumi-paint/pkg/takumi_paint_wasm_bg.wasm
-            takumi-paint/pkg/takumi_paint_wasm_bg.wasm.d.ts
-            takumi-paint/dist
-          if-no-files-found: error
-
   test-wasm:
     name: Test @takumi-rs/wasm for ${{ matrix.settings.target }}
     needs: [build-wasm, bindings-js]
@@ -1160,20 +962,6 @@ jobs:
           name: wasm-package
           path: takumi-wasm
 
-      - name: Download PDF artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pdf-package
-          path: takumi-pdf-js
-
-      - name: Download paint artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: paint-package
-          path: takumi-paint
-
-      # Release ships each binary in its own platform package, which a preview has none of, so the
-      # preview of @takumi-rs/core carries the one binary pull requests build.
       - name: Ship the Linux binary in the @takumi-rs/core preview
         working-directory: takumi-napi
         run: npm pkg set "files[]=core.linux-x64-gnu.node"
@@ -1203,9 +991,6 @@ jobs:
         check-packaging,
         build-and-test-napi,
         test-wasm,
-        build-pdf-wasm,
-        test-pdf-native,
-        build-paint-wasm,
       ]
     steps:
       - name: Verify all checks passed
@@ -1296,18 +1081,6 @@ jobs:
         with:
           name: wasm-package
           path: takumi-wasm
-
-      - name: Download PDF artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pdf-package
-          path: takumi-pdf-js
-
-      - name: Download paint artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: paint-package
-          path: takumi-paint
 
       - name: Download takumi-cli binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1424,18 +1197,6 @@ jobs:
         with:
           name: js-dist
           path: takumi-js/dist
-
-      - name: Download takumi-pdf artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pdf-package
-          path: takumi-pdf-js
-
-      - name: Download takumi-paint artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: paint-package
-          path: takumi-paint
 
       - name: Install dependencies
         run: bun install --frozen-lockfile --filter ./docs

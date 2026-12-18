@@ -6,7 +6,7 @@ description: Keep fonts across renders with createRenderer, and measure a band w
 The `render()` and `measure()` functions use one renderer shared by every call. Call `createRenderer()` to keep fonts and a cache of your own, such as one per tenant.
 
 ```ts twoslash title="Reuse fonts"
-import { createRenderer } from "takumi-pdf";
+import { createRenderer } from "takumi-js/pdf";
 
 using renderer = createRenderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
 
@@ -19,7 +19,7 @@ The renderer registers `fonts` when it first renders and keeps them until you di
 | -------- | --------------------------------------------------------------------------------------------------- |
 | `fonts`  | Fonts every render can use                                                                          |
 | `cache`  | The memory the renderer keeps between renders. See [Caching](/docs/caching)                         |
-| `module` | The WebAssembly binary, for `takumi-pdf/no-init`. See [Runtimes](/docs/pdf/runtimes#in-the-browser) |
+| `module` | The WebAssembly binary, for `takumi-js/wasm/pdf`. See [Runtimes](/docs/pdf/runtimes#in-the-browser) |
 
 | Member                     | Effect                                                                                                     |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -33,7 +33,7 @@ The renderer registers `fonts` when it first renders and keeps them until you di
 `measure()` lays a document out without rendering it and resolves to its size in CSS px. With page options it lays out against the full page width with unbounded height, as a header or footer band does, so the height is the margin the band needs.
 
 ```ts twoslash title="Size a footer's margin"
-import { measure } from "takumi-pdf";
+import { measure } from "takumi-js/pdf";
 
 const { height } = await measure("<footer>Page 1 of 12</footer>", { size: "a4" });
 ```

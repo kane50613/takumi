@@ -1,4 +1,4 @@
-/** Paint explainers for MDX. Each paints its example with takumi-paint while the site builds. */
+/** Paint explainers for MDX. Each paints its example with takumi-js/paint while the site builds. */
 import { type LocalSpaceFrame, LocalSpaceView } from "./local-space";
 import { PaintPipelineView } from "./paint-pipeline";
 import { RenderPipelineView } from "./render-pipeline";

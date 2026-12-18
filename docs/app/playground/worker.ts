@@ -1,15 +1,11 @@
 import { googleFonts } from "takumi-js";
 import wasm from "@takumi-rs/wasm/auto";
 import { createRenderer, defaultFallbacks, type Renderer } from "takumi-js/wasm";
-import pdfWasm from "takumi-pdf/wasm-url";
-// `no-init` over the entry that instantiates the module: the worker has the
-// asset URL already, and instantiating up front would defeat the lazy fetch.
 import {
   createRenderer as createPdfRenderer,
   type Renderer as PdfRenderer,
-} from "takumi-pdf/no-init";
-import paintWasm from "takumi-paint/wasm-url";
-import { createRenderer as createPainter, type Renderer as Painter } from "takumi-paint/no-init";
+} from "takumi-js/wasm/pdf";
+import { createRenderer as createPainter, type Renderer as Painter } from "takumi-js/paint";
 import type { JSXElementConstructor, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { evaluateCodeExports } from "./evaluate";
@@ -66,20 +62,20 @@ let renderer: Renderer | undefined;
   postMessage({ type: "ready" });
 })();
 
-// The wasm module is fetched the first time a template asks for a PDF.
+// The PDF chunk is fetched the first time a template asks for a PDF.
 let pdfRenderer: PdfRenderer | undefined;
 
 function loadPdfRenderer() {
-  pdfRenderer ??= createPdfRenderer({ module: pdfWasm });
+  pdfRenderer ??= createPdfRenderer({ module: wasm });
 
   return pdfRenderer;
 }
 
-// The paint module is fetched the first time the inspector asks for a tree.
+// The paint chunk is fetched the first time the inspector asks for a tree.
 let painter: Painter | undefined;
 
 function loadPainter() {
-  painter ??= createPainter({ module: paintWasm });
+  painter ??= createPainter({ module: wasm });
 
   return painter;
 }

@@ -83,10 +83,10 @@ Render a Svelte component to HTML on the server. Then pass that HTML and its CSS
 
 ## Render a PDF
 
-The same component HTML renders to a PDF with [`takumi-pdf`](/docs/pdf). The component needs `css="injected"` here too, or its styles stay out of `head`. Install the package, then return its bytes from a server route.
+The same component HTML renders to a PDF with [`takumi-js/pdf`](/docs/pdf). The component needs `css="injected"` here too, or its styles stay out of `head`. Install the package, then return its bytes from a server route.
 
 ```npm
-npm i takumi-pdf
+npm i takumi-js
 ```
 
 ```svelte title="src/lib/components/Invoice.svelte"
@@ -105,7 +105,7 @@ npm i takumi-pdf
 
 ```ts title="src/routes/invoice.pdf/+server.ts"
 import { render as renderSvelte } from "svelte/server";
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 import Invoice from "#lib/components/Invoice.svelte";
 
 export async function GET() {

@@ -64,14 +64,14 @@ Takumi renders in a Worker on its WebAssembly backend, which you import from `ta
 
 ## Render a PDF
 
-[`takumi-pdf`](/docs/pdf) also resolves the `workerd` condition, so a Worker returns a PDF with no extra configuration either.
+[`takumi-js/wasm/pdf`](/docs/pdf) renders on the same WebAssembly binary as images, so a Worker returns a PDF with no extra configuration either. The PDF code is a separate chunk that the Worker loads only when it renders a PDF.
 
 ```npm
-npm i takumi-pdf
+npm i takumi-js @takumi-rs/wasm
 ```
 
 ```ts title="src/worker.ts"
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/wasm/pdf";
 
 export default {
   async fetch(): Promise<Response> {

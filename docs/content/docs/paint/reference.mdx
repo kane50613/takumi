@@ -15,7 +15,7 @@ description: Look up paint options, tree methods, and the fields of nodes, runs,
 
 `node` accepts JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees).
 
-`createRenderer({ fonts, cache, module })` registers `fonts` when the renderer first paints, sets the memory it keeps between paints and which kinds of data it keeps, and loads the WebAssembly binary on `takumi-paint/no-init`. See [Caching](/docs/caching).
+`createRenderer({ fonts, cache, module })` registers `fonts` when the renderer first paints, sets the memory it keeps between paints and which kinds of data it keeps, and loads the WebAssembly binary from `module` when you pass one. See [Caching](/docs/caching).
 
 ## Paint options
 

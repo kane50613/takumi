@@ -1,6 +1,6 @@
 ---
 title: From Puppeteer
-description: Move a Puppeteer PDF script to takumi-pdf by mapping each page.pdf() option, setting fetch limits, and checking for browser-only features.
+description: Move a Puppeteer PDF script to takumi-js/pdf by mapping each page.pdf() option, setting fetch limits, and checking for browser-only features.
 ---
 
 Start with the HTML you pass to `page.setContent()`. Pass the same string to `render()`, which fetches its images. Translate the `page.pdf()` options with the [option map](#option-map). A `footerTemplate` or `headerTemplate` that uses only the `pageNumber` and `totalPages` classes passes as it is. Write the values of `date`, `title`, and `url` into the template yourself.
@@ -31,11 +31,11 @@ const pdf = await page.pdf({
 await browser.close();
 ```
 
-```tsx twoslash title="After: takumi-pdf"
+```tsx twoslash title="After: takumi-js/pdf"
 declare const html: string;
 // ---cut---
-// takumi-pdf
-import { googleFonts, render } from "takumi-pdf";
+// takumi-js/pdf
+import { googleFonts, render } from "takumi-js/pdf";
 
 const pdf = await render(html, {
   size: "a4",
@@ -51,7 +51,7 @@ const pdf = await render(html, {
 
 ## Option map
 
-| `page.pdf()`                             | `takumi-pdf`                                                 |
+| `page.pdf()`                             | `takumi-js/pdf`                                              |
 | ---------------------------------------- | ------------------------------------------------------------ |
 | `format: "A4"`                           | `size: "a4"`                                                 |
 | `width`, `height`                        | `size: { width, height }`                                    |
@@ -92,4 +92,4 @@ Takumi supports a subset of browser CSS. Check these differences before you repl
 - PDF output rejects `filter: blur()` and `drop-shadow()`, and does not draw `backdrop-filter`. Blurred `box-shadow` and `text-shadow` are approximated with bands. Grid, flexbox, transforms, gradients, masks, and clip paths all work.
 - `@page` reads `size`, the margins, and margin boxes such as `@top-center`, for `:first`, `:left`, `:right`, and the page names the `page` property gives.
 
-Keep Puppeteer to reproduce a live web page as a browser shows it. Use `takumi-pdf` for documents written for print. See [Comparison](/docs/pdf/comparison) for measured numbers.
+Keep Puppeteer to reproduce a live web page as a browser shows it. Use `takumi-js/pdf` for documents written for print. See [Comparison](/docs/pdf/comparison) for measured numbers.

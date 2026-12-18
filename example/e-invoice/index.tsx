@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { write } from "bun";
-import { googleFonts, measure, render } from "takumi-pdf";
-import { PageNumber, TotalPages } from "takumi-pdf/primitives";
+import { googleFonts, measure, render } from "takumi-js/pdf";
+import { PageNumber, TotalPages } from "takumi-js/pdf";
 import { facturXml, facturXmp, invoice } from "./facturx";
 import { InvoiceDocument } from "./invoice";
 

@@ -2,13 +2,13 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreWorkspaces": ["example/*"],
   "ignore": ["e2e/**"],
-  "ignoreBinaries": ["jq", "twiggy", "wasm-opt", "wasm-pack"],
+  "ignoreBinaries": ["jq", "twiggy", "wasm-opt", "wasm-pack", "wasm-split"],
   "rules": {
     "duplicates": "warn"
   },
   "workspaces": {
     ".": {
-      "entry": [".github/scripts/*.cjs"]
+      "entry": [".github/scripts/*.cjs", "scripts/wasm-opt.mts"]
     },
     "docs": {
       "entry": [
@@ -26,13 +26,7 @@
         "app/registry/image/og-route.tsx",
         "src/app.css"
       ],
-      "ignoreDependencies": [
-        "@takumi-rs/core",
-        "@takumi-rs/wasm",
-        "takumi-paint",
-        "takumi-pdf",
-        "twoslash"
-      ],
+      "ignoreDependencies": ["@takumi-rs/core", "@takumi-rs/wasm", "twoslash"],
       "ignoreUnresolved": ["@/components/takumi/image/blog-post"]
     },
     "takumi-bindings-js": {
@@ -48,19 +42,15 @@
       "ignoreUnresolved": ["../index"]
     },
     "takumi-wasm": {
-      "entry": ["tests/**/*.test.{ts,tsx}"],
+      "entry": ["tests/**/*.test.{ts,tsx}", "src/chunks.ts"],
       "ignore": ["pkg*/**"],
       "ignoreDependencies": ["@types/react"]
     },
     "takumi-pdf-js": {
-      "entry": ["tests/**/*.test.{ts,tsx}"],
-      "ignore": ["pkg*/**"],
-      "ignoreDependencies": ["react"]
+      "entry": ["index.mjs", "index.cjs", "wasm.mjs", "wasm.cjs"]
     },
     "takumi-paint": {
-      "entry": ["tests/**/*.test.{ts,tsx}"],
-      "ignore": ["pkg*/**"],
-      "ignoreDependencies": ["react", "@types/react"]
+      "entry": ["index.mjs", "index.cjs"]
     }
   }
 }

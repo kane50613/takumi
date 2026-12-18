@@ -9,8 +9,8 @@ Pass JSX, an HTML string, an [element tree](/docs/reference/render#element-trees
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
-import { PageNumber, TotalPages } from "takumi-pdf/primitives";
+import { render } from "takumi-js/pdf";
+import { PageNumber, TotalPages } from "takumi-js/pdf";
 
 const pdf = await render(report, {
   // [!code highlight]
@@ -36,8 +36,8 @@ const pdf = await render(report, {
 import type { ReactNode } from "react";
 declare const invoice: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
-import { PageNumber } from "takumi-pdf/primitives";
+import { render } from "takumi-js/pdf";
+import { PageNumber } from "takumi-js/pdf";
 
 const pdf = await render(invoice, {
   header: <p>Acme Ltd</p>,
@@ -74,8 +74,8 @@ To compute a safe margin, call `measure()` with the same page size and fonts as 
 ```tsx twoslash title="Measure a footer margin"
 declare const report: import("react").ReactNode;
 // ---cut---
-import { googleFonts, measure, render } from "takumi-pdf";
-import { PageNumber, TotalPages } from "takumi-pdf/primitives";
+import { googleFonts, measure, render } from "takumi-js/pdf";
+import { PageNumber, TotalPages } from "takumi-js/pdf";
 
 const fonts = await googleFonts({ families: ["Inter"] });
 const footer = (
@@ -132,8 +132,8 @@ The `format` prop names a CSS `@counter-style`. On a class hook, add the style n
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
-import { PageNumber, TotalPages } from "takumi-pdf/primitives";
+import { render } from "takumi-js/pdf";
+import { PageNumber, TotalPages } from "takumi-js/pdf";
 
 const pdf = await render(report, {
   footer: (

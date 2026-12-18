@@ -150,11 +150,11 @@ Document each layer by where it lives, who shares it, and when its entries go aw
 
 ### API naming and parameters
 
-These rules cover every public API in `takumi-js`, `takumi-pdf`, `takumi-paint`, the bindings, and the `takumi` crate. They follow the [W3C TAG Web Platform Design Principles](https://w3ctag.github.io/design-principles/), the [Deno style guide](https://docs.deno.com/runtime/contributing/style_guide/), and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/). Where these sources disagree, follow the web platform, since takumi's users already write JSX, HTML, and CSS. Where the web platform has no answer, follow the libraries web developers already use, such as React and the unified ecosystem's [hast](https://github.com/syntax-tree/hast).
+These rules cover every public API in `takumi-js` and its `pdf` and `paint` entries, the bindings, and the `takumi` crate. They follow the [W3C TAG Web Platform Design Principles](https://w3ctag.github.io/design-principles/), the [Deno style guide](https://docs.deno.com/runtime/contributing/style_guide/), and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/). Where these sources disagree, follow the web platform, since takumi's users already write JSX, HTML, and CSS. Where the web platform has no answer, follow the libraries web developers already use, such as React and the unified ecosystem's [hast](https://github.com/syntax-tree/hast).
 
 #### Names
 
-- Give one concept one name in every package and in both languages, apart from casing. `CacheMode` is `CacheMode` in Rust and TypeScript, and the content a render takes has one type name in `takumi-js`, `takumi-pdf`, and `takumi-paint`.
+- Give one concept one name in every package and in both languages, apart from casing. `CacheMode` is `CacheMode` in Rust and TypeScript, and the content a render takes has one type name in every entry of `takumi-js`.
 - Use the web platform's name for a web concept, such as a CSS property, an HTML element or attribute, `signal` for an `AbortSignal`, and `fetch` for a fetch function.
 - Name the fields of an element tree after the DOM, as hast does: `tagName` in lowercase, `attributes`, and `children`, which holds both elements and text.
 - Name a thing for what it does, not for how takumi implements it. Keep `wasm`, `napi`, and crate names out of option names, except in the options that load a WebAssembly binary.
@@ -219,11 +219,9 @@ Run commands for the affected crate or package. A whole-workspace build is slow 
 | WebAssembly binding package           | `(cd takumi-wasm && bun test --silent)`               |
 | JavaScript package                    | `(cd takumi-js && bun test --silent)`                 |
 | PDF Rust crate                        | `cargo test -p takumi-pdf`                            |
-| PDF package                           | `(cd takumi-pdf-js && bun test --silent)`             |
-| Paint package                         | `(cd takumi-paint && bun test --silent)`              |
 | Docs                                  | `(cd docs && bun test app/playground tests --silent)` |
 
-The PDF and paint package tests load the built WebAssembly module. Build it first, as shown in [Focused build commands](#focused-build-commands).
+The `takumi-js` tests for `takumi-js/wasm/pdf` and `takumi-js/paint` load the built WebAssembly module. Build it first, as shown in [Focused build commands](#focused-build-commands). `TAKUMI_PDF_NATIVE=1` runs the PDF tests on the native addon instead.
 
 Run all package tests only when a change crosses package boundaries:
 
@@ -248,12 +246,12 @@ cargo fmt --all -- --check
 cargo machete
 cargo deny --locked check bans sources
 cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo clippy --locked --target wasm32-unknown-unknown -p takumi-wasm -p takumi-pdf-wasm -p takumi-paint-wasm -- -D warnings
-cargo clippy --locked --target wasm32-unknown-unknown -p takumi-paint-wasm -- -D warnings
+cargo clippy --locked --target wasm32-unknown-unknown -p takumi-wasm -- -D warnings
+cargo clippy --locked --target wasm32-unknown-unknown -p takumi-wasm --no-default-features --features raster -- -D warnings
 cargo test --locked -- --skip wpt_reftests
 ```
 
-The second wasm Clippy pass checks `takumi-paint-wasm` alone, so features that other wasm crates enable cannot hide its errors. The WPT reftests run in their own job. CI also checks the published crate READMEs, as described in [Rust crate READMEs](#rust-crate-readmes).
+The second wasm Clippy pass checks the image-only build, so the `svg`, `pdf`, and `paint` features cannot hide its errors. The WPT reftests run in their own job. CI also checks the published crate READMEs, as described in [Rust crate READMEs](#rust-crate-readmes).
 
 A fresh cache can make Clippy skip an unchanged crate. Touch that crate's existing `src/lib.rs` before the Clippy command. The full flags cover feature-gated code and every target.
 
@@ -274,10 +272,8 @@ Build only the packages affected by the change:
 | ------------------- | ----------------------------------------------- |
 | Google Fonts types  | `bun run --filter ./takumi-bindings-js catalog` |
 | WebAssembly binding | `bun run --filter ./takumi-wasm build:debug`    |
-| PDF package         | `bun run --filter ./takumi-pdf-js build`        |
-| Paint package       | `bun run --filter ./takumi-paint build`         |
 
-The bindings bundle `takumi-bindings-js`, whose `googleFonts` types read a catalog that `catalog` downloads from Google Fonts. Run it once before you type-check or build a binding. The WebAssembly builds require `wasm-pack`. The PDF and paint packages have only a release build.
+The bindings bundle `takumi-bindings-js`, whose `googleFonts` types read a catalog that `catalog` downloads from Google Fonts. Run it once before you type-check or build a binding. The WebAssembly builds require `wasm-pack`. `build:debug` leaves the module whole. The release `build`, which CI runs, splits the SVG, PDF, and paint code into chunks by the rules in `takumi-wasm/chunks.json`, and needs binaryen's `wasm-split` and `RUSTFLAGS` with `-Zmerge-functions=disabled`, as the `build-wasm` job sets them.
 
 ### Docs playground builds
 

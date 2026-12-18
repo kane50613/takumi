@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import type { Matrix, Rect } from "takumi-paint";
+import type { Matrix, Rect } from "takumi-js/paint";
 import { SvgIds, drawableElement, matrixCss, sceneSteps } from "./paint-svg";
 import { Canvas, Choice, Panel, Readout, Stage, Surface, Toolbar } from "./parts";
 import { round } from "~/playground/inspect-paint";

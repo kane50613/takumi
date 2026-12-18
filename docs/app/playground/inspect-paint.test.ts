@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { BoxNode, Matrix, PaintNode, PaintTree, TextNode } from "takumi-paint";
+import type { BoxNode, Matrix, PaintNode, PaintTree, TextNode } from "takumi-js/paint";
 import { inspectPaint, nodeAt } from "./inspect-paint";
 
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];

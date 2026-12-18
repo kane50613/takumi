@@ -9,7 +9,7 @@ Pass `size`, `landscape`, and `margin` to `render()`, or write a `@page` rule in
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(report, {
   // [!code highlight:3]

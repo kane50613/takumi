@@ -1,6 +1,6 @@
 {
   "title": "PDF",
-  "description": "Paged documents with takumi-pdf",
+  "description": "Paged documents with takumi-js/pdf",
   "root": true,
   "icon": "FileText",
   "pages": [

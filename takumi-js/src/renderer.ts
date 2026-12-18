@@ -12,7 +12,10 @@ export type RendererOptions = {
 };
 
 /** A renderer that owns its fonts, cache, and memory, apart from the one `render` shares. */
-export type Renderer<TChoice extends RendererChoice> = Takumi<TChoice> & {
+export type Renderer<TChoice extends RendererChoice> = Takumi<TChoice> & Owned;
+
+/** What a caller owns with a renderer: its cache, and `dispose`, which releases it. */
+export type Owned = {
   /** The renderer's cache. */
   readonly cache: Cache;
   /** Releases the renderer's fonts and memory. A render after this rejects. */
@@ -21,15 +24,14 @@ export type Renderer<TChoice extends RendererChoice> = Takumi<TChoice> & {
 };
 
 /**
- * The render functions and cache of `provider`, whose backend each render picks with `module`.
+ * The cache and disposal of the renderer `provider` gives, with `options.cache` applied.
  *
  * @internal
  */
-export function rendererOf<TChoice extends RendererChoice, TModule>(
+export function ownedBy<TModule>(
   provider: RendererProvider<TModule>,
-  module: (choice: TChoice | undefined) => TModule | undefined,
   options: RendererOptions = {},
-): Renderer<TChoice> {
+): Owned {
   const cache = createCache({
     configure: (options) => provider.configure({ cache: options }),
     clear: (kind) => provider.clearCache(kind),
@@ -42,10 +44,21 @@ export function rendererOf<TChoice extends RendererChoice, TModule>(
 
   const dispose = () => provider.dispose();
 
+  return { cache, dispose, [Symbol.dispose]: dispose };
+}
+
+/**
+ * The render functions and cache of `provider`, whose backend each render picks with `module`.
+ *
+ * @internal
+ */
+export function rendererOf<TChoice extends RendererChoice, TModule>(
+  provider: RendererProvider<TModule>,
+  module: (choice: TChoice | undefined) => TModule | undefined,
+  options: RendererOptions = {},
+): Renderer<TChoice> {
   return {
     ...createTakumi<TChoice>((choice, run) => provider.use(module(choice), run)),
-    cache,
-    dispose,
-    [Symbol.dispose]: dispose,
+    ...ownedBy(provider, options),
   };
 }

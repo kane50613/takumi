@@ -12,7 +12,7 @@ Give `viewport` the paper size in CSS px at 96 dpi. Percentage heights resolve a
 ```tsx twoslash title="Labels and tickets"
 declare const qrSvg: Uint8Array;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 // 4in × 6in shipping label
 const pdf = await render(
@@ -46,7 +46,7 @@ Omit `height` and the page grows to fit the content, so a till receipt is one co
 import type { ReactNode } from "react";
 declare const receipt: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 // [!code highlight]
 const pdf = await render(receipt, { viewport: { width: 302 } }); // 80mm at 96 dpi
@@ -61,7 +61,7 @@ A certificate is a fixed page with artwork behind the text. Gradients, borders, 
 ```tsx twoslash title="Certificates"
 declare const recipient: string;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(
   <div

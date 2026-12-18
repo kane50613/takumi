@@ -40,8 +40,18 @@ export function createRenderer(options?: WasmRendererOptions): Renderer<Record<n
   );
 }
 
+/**
+ * The renderer `render` and the other functions share, which `takumi-js/wasm/pdf` and
+ * `takumi-js/paint` render on too.
+ *
+ * @internal
+ */
+export const sharedProvider: RendererProvider<BackendModule> = new RendererProvider<BackendModule>(
+  loadBackend,
+);
+
 const takumi = rendererOf<WasmRendererChoice, BackendModule>(
-  new RendererProvider<BackendModule>(loadBackend),
+  sharedProvider,
   (choice) => choice?.module,
 );
 
