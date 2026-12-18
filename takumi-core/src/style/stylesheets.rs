@@ -41,14 +41,15 @@ mod stylesheets_query;
 #[path = "stylesheets_vars.rs"]
 mod stylesheets_vars;
 
+pub(crate) use self::{
+  stylesheets_helpers::find_by_name,
+  stylesheets_mask::PropertyMask,
+  stylesheets_vars::{contains_token, contains_var_references, resolve_var_references},
+};
 use self::{
   stylesheets_helpers::*,
   stylesheets_longhands::{FieldSlot, LonghandDescriptor, TypedOps},
   stylesheets_vars::{apply_deferred_declaration, resolve_declared_custom_properties},
-};
-pub(crate) use self::{
-  stylesheets_mask::PropertyMask,
-  stylesheets_vars::{contains_token, contains_var_references, resolve_var_references},
 };
 
 /// Whether a longhand declared `where inherit = true` inherits.
@@ -720,7 +721,9 @@ macro_rules! define_style {
           Self::EXPECT_INFO[self as usize]
         }
 
-        const SNAKE_NAMES: [&'static str; Self::EXPECT_INFO.len()] =
+        const COUNT: usize = Self::EXPECT_INFO.len();
+
+        const SNAKE_NAMES: [&'static str; Self::COUNT] =
           [$(stringify!($shorthand),)*];
 
         /// The property's CSS name, e.g. `border-radius`.
@@ -751,13 +754,16 @@ macro_rules! define_style {
 
       impl PropertyId {
         fn from_normalized_name(name: &str) -> Self {
-          match name {
-            $($(stringify!($longhand) => Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
-            $(stringify!($transient) => Self::Longhand(LonghandId::[<$transient:camel>]),)*
-            $(stringify!($shorthand) => Self::Shorthand(ShorthandId::[<$shorthand:camel>]),)*
-            "all" => Self::All,
-            _ => Self::Ignored,
-          }
+          /// Each property's normalized name and the property, sorted by name.
+          static NAMES: [(&str, PropertyId); LonghandId::COUNT + ShorthandId::COUNT + 1] =
+            sorted_by_name([
+              $($((stringify!($longhand), PropertyId::Longhand(LonghandId::[<$longhand:camel>])),)*)*
+              $((stringify!($transient), PropertyId::Longhand(LonghandId::[<$transient:camel>])),)*
+              $((stringify!($shorthand), PropertyId::Shorthand(ShorthandId::[<$shorthand:camel>])),)*
+              ("all", PropertyId::All),
+            ]);
+
+          find_by_name(&NAMES, name).unwrap_or(Self::Ignored)
         }
 
         pub(crate) fn from_kebab_case(name: &str) -> Self {

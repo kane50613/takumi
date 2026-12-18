@@ -560,6 +560,28 @@ fn custom_properties_map_to_custom_property_id() {
 }
 
 #[test]
+fn each_property_resolves_from_its_name() {
+  for longhand in LonghandId::ALL {
+    assert_eq!(
+      PropertyId::from_normalized_name(LonghandId::SNAKE_NAMES[longhand.index()]),
+      PropertyId::Longhand(longhand)
+    );
+  }
+  for (index, name) in ShorthandId::SNAKE_NAMES.iter().enumerate() {
+    assert!(matches!(
+      PropertyId::from_normalized_name(name),
+      PropertyId::Shorthand(shorthand) if shorthand as usize == index
+    ));
+  }
+  assert_eq!(PropertyId::from_normalized_name("all"), PropertyId::All);
+  assert_eq!(PropertyId::from_normalized_name("al"), PropertyId::Ignored);
+  assert_eq!(
+    PropertyId::from_normalized_name("width_"),
+    PropertyId::Ignored
+  );
+}
+
+#[test]
 fn property_id_accepts_webkit_aliases() {
   let line_clamp = PropertyId::Shorthand(ShorthandId::LineClamp);
 
