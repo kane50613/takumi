@@ -126,7 +126,7 @@ Every image source takes a `cache` mode, which decides whether the renderer keep
 Use `none` for an image shown once, so it does not push out images worth keeping:
 
 ```tsx twoslash title="Skip caching one image"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET(request: Request) {
   return new ImageResponse(<img src="banner" />, {
@@ -144,7 +144,7 @@ export function GET(request: Request) {
 To set the mode for every image in a render, pass `images` as an object instead of an array. The mode then covers the images Takumi fetches itself too, and a source's own `cache` still wins. A route that draws a different avatar on every request can keep the avatars out of the cache while its logo stays in:
 
 ```tsx twoslash title="Cache the logo, skip the avatars"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET(request: Request) {
   const avatar = new URL(request.url).searchParams.get("avatar") ?? "";

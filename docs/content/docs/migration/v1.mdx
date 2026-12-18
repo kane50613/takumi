@@ -56,7 +56,7 @@ Add `display: flex`, or the `flex` Tailwind class, to every container that needs
 
 ```ts title="Unified runtime detection and fallback"
 import { ImageResponse } from "@takumi-rs/image-response"; // [!code --]
-import { ImageResponse } from "takumi-js/response"; // [!code ++]
+import { ImageResponse } from "takumi-js"; // [!code ++]
 ```
 
 ### `emoji` option for dynamic emoji loading
@@ -66,7 +66,7 @@ import { ImageResponse } from "takumi-js/response"; // [!code ++]
 See [Image loading & emoji](/docs/images).
 
 ```tsx title="emoji option for dynamic emoji loading"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 import notoEmojiFont from "@fontsource/noto-color-emoji/files/noto-color-emoji-emoji-400-normal.woff2";
 
 export function GET() {

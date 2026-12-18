@@ -141,7 +141,7 @@ const demoSymbolRows: SymbolRow[] = [
 const maxRows = 25;
 
 const defaultPackageInfo: PackageInfo = {
-  packageName: "takumi-js/helpers",
+  packageName: "takumi-js",
   version: "0.7.0",
   siteName: "takumi.kane.tw",
   repository: "kane50613/takumi",

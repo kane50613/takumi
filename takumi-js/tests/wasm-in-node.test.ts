@@ -11,7 +11,7 @@ const loaders = [
       entry: string,
     ) => `const { render } = await import(${JSON.stringify(pathToFileURL(join(dist, `${entry}.mjs`)).href)});
 const { readFile } = await import("node:fs/promises");
-const { default: wasmUrl } = await import("takumi-js/wasm-url");`,
+const { default: wasmUrl } = await import("@takumi-rs/wasm/wasm-url");`,
   },
   {
     format: "cjs",
@@ -19,7 +19,7 @@ const { default: wasmUrl } = await import("takumi-js/wasm-url");`,
       entry: string,
     ) => `const { render } = require(${JSON.stringify(join(dist, `${entry}.cjs`))});
 const { readFile } = require("node:fs/promises");
-const wasmUrl = require("takumi-js/wasm-url");`,
+const wasmUrl = require("@takumi-rs/wasm/wasm-url");`,
   },
 ];
 

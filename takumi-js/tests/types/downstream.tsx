@@ -3,8 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { Renderer as CoreRenderer, type CssInput } from "@takumi-rs/core";
 import init, { Renderer as WasmRenderer } from "@takumi-rs/wasm";
-import { googleFonts } from "takumi-js/helpers";
-import { ImageResponse, type ImageResponseOptions } from "takumi-js/response";
+import { googleFonts, ImageResponse, type ImageResponseOptions } from "takumi-js";
 
 declare const wasm: WebAssembly.Module;
 declare const nodes: Parameters<CoreRenderer["prepare"]>[0];

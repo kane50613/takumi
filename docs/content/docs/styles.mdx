@@ -184,7 +184,7 @@ Takumi parses each prelude with its rule's grammar. A prelude that contains a bl
 Compile Tailwind with your bundler, then pass the generated CSS through `css`. Tailwind does the compiling, so every directive and class name works. The output is still limited to [what the stylesheet supports](#css). With Vite, import the stylesheet with `?inline`.
 
 ```tsx title="og.tsx"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 // [!code ++]
 import stylesheet from "~/styles/global.css?inline";
 

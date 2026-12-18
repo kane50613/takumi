@@ -1,6 +1,6 @@
 import { render } from "svelte/server";
 import style from "../app.css?inline";
-import ImageResponse from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 import OgImage from "#lib/components/OgImage.svelte";
 import type { RequestEvent } from "./$types";
 

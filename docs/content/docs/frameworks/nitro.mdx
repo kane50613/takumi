@@ -21,8 +21,7 @@ Build an Open Graph image from a node tree and return it from a Nitro route. The
 
     ```ts title="routes/og.png.ts"
     import { defineHandler } from "nitro";
-    import { html } from "takumi-js/helpers";
-    import ImageResponse from "takumi-js/response";
+    import { html, ImageResponse } from "takumi-js";
 
     export default defineHandler((event) => {
       const url = new URL(event.req.url);
@@ -56,7 +55,7 @@ Build an Open Graph image from a node tree and return it from a Nitro route. The
 
 ## Choose the backend
 
-`takumi-js` renders with the native binding, which the Node.js and Bun presets run. The presets for Cloudflare, Vercel Edge, Netlify Edge, and Deno have no native addon, so install `@takumi-rs/wasm` and import from `takumi-js/wasm` and `takumi-js/wasm/response` there instead.
+`takumi-js` renders with the native binding, which the Node.js and Bun presets run. The presets for Cloudflare, Vercel Edge, Netlify Edge, and Deno have no native addon, so install `@takumi-rs/wasm` and import from `takumi-js/wasm` and `takumi-js/wasm` there instead.
 
 To build one app for both, alias the import by `NITRO_PRESET`:
 
@@ -66,7 +65,7 @@ import { defineConfig } from "nitro";
 const edge = /^(cloudflare|vercel-edge|netlify-edge|deno)/.test(process.env.NITRO_PRESET ?? "");
 
 export default defineConfig({
-  alias: { "#takumi": edge ? "takumi-js/wasm/response" : "takumi-js/response" },
+  alias: { "#takumi": edge ? "takumi-js/wasm" : "takumi-js" },
 });
 ```
 

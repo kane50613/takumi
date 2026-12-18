@@ -1,4 +1,4 @@
-import type { GoogleFontFamily } from "takumi-js/helpers";
+import type { GoogleFontFamily } from "takumi-js";
 
 export const name = "google-fonts-showcase";
 
