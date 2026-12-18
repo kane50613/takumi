@@ -159,11 +159,7 @@ impl FontStore {
     Ok(Self {
       lazy,
       book: Mutex::new(FontBook {
-        fonts: Arc::new(if lazy {
-          Fonts::with_system_fonts([])?
-        } else {
-          default_fonts()?
-        }),
+        fonts: Arc::new(Self::starting_fonts(lazy)?),
         awaits_default_font: lazy,
         registrations: FontRegistrations::default(),
         leases: RenderLeases::default(),
@@ -540,6 +536,16 @@ impl FontStore {
       .unwrap_or_default()
   }
 
+  /// The fonts a store starts with, or goes back to, which hold no system font when the host
+  /// gives the default one.
+  fn starting_fonts(lazy: bool) -> Result<Fonts, FontError> {
+    if lazy {
+      Fonts::with_system_fonts([])
+    } else {
+      default_fonts()
+    }
+  }
+
   /// Whether the default font is still to come from the host.
   pub fn awaits_default_font(&self) -> bool {
     self.book().awaits_default_font
@@ -564,11 +570,7 @@ impl FontStore {
 
   /// Goes back to the default system fonts alone.
   pub fn reset(&self) -> Result<(), FontError> {
-    let fonts = if self.lazy {
-      Fonts::with_system_fonts([])?
-    } else {
-      default_fonts()?
-    };
+    let fonts = Self::starting_fonts(self.lazy)?;
 
     // One lock, so a render registering a font meanwhile keeps its own mark.
     let mut book = self.book();
