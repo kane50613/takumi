@@ -70,7 +70,7 @@ export function GET() {
 `takumi-js` picks a binding from your runtime's import conditions:
 
 - **Node.js and Bun:** the native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core) binding.
-- **Cloudflare Workers, Vercel Edge, Deno, and browsers:** the WebAssembly [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm) binding.
+- **Cloudflare Workers, Deno, and browsers:** the WebAssembly [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm) binding.
 
 To use WebAssembly on Node.js, pass the binary as the `module` option. See [Troubleshooting](https://takumi.kane.tw/docs/troubleshooting) when a bundler picks the wrong entry.
 

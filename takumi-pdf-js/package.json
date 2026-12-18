@@ -65,10 +65,6 @@
         "types": "./bundlers/node.d.ts",
         "default": "./bundlers/workerd.mjs"
       },
-      "edge-light": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/next.mjs"
-      },
       "webpack": {
         "node": {
           "require": {
