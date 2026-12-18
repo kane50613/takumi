@@ -37,7 +37,7 @@ test("renders when strict names none of the warnings", async () => {
   const { fonts } = fontBackend();
   const prepared = await prepareSource(fonts, node, {}, { strict: ["unsupported-css"] }, missing);
 
-  expect(await renderPrepared(fonts, prepared, {}, render)).toBe("png");
+  expect((await renderPrepared(fonts, prepared, {}, render)).output).toBe("png");
 });
 
 test("a render's own strict overrides the one the source was read with", async () => {
@@ -47,7 +47,7 @@ test("a render's own strict overrides the one the source was read with", async (
     warnings: [{ code: "unsupported-css", message: "x" }],
   }));
 
-  expect(await renderPrepared(fonts, prepared, { strict: false }, render)).toBe("png");
+  expect((await renderPrepared(fonts, prepared, { strict: false }, render)).output).toBe("png");
 });
 
 test("strict leaves the binding's options", async () => {

@@ -9,6 +9,7 @@ import {
   type FromJsxOptions,
   type Node,
   type ReactElementLike,
+  type Reported,
   resolveDocument,
   sheetsOf,
 } from "@takumi-rs/bindings-js";
@@ -141,9 +142,25 @@ type SceneOutput = ReturnType<typeof bindingOptions> & { signal?: AbortSignal };
 
 /** The calls that take what a renderer prepared, as methods so that either backend's renderer fits. */
 type PreparedRenderer = {
+  render(
+    source: PreparedSource,
+    options: SceneOutput & { report: true },
+  ): Promise<Reported<RenderedImage>>;
   render(source: PreparedSource, options: SceneOutput): Promise<RenderedImage>;
+  renderSvg(
+    source: PreparedSource,
+    options: { signal?: AbortSignal; report: true },
+  ): Promise<Reported<string>>;
   renderSvg(source: PreparedSource, options: { signal?: AbortSignal }): Promise<string>;
+  measure(
+    source: PreparedSource,
+    options: { signal?: AbortSignal; report: true },
+  ): Promise<Reported<napi.MeasuredNode>>;
   measure(source: PreparedSource, options: { signal?: AbortSignal }): Promise<napi.MeasuredNode>;
+  renderAnimation(
+    animation: PreparedAnimation,
+    options: { signal?: AbortSignal; report: true },
+  ): Promise<Reported<RenderedImage>>;
   renderAnimation(
     animation: PreparedAnimation,
     options: { signal?: AbortSignal },
@@ -188,11 +205,18 @@ async function prepareScene(
  */
 export async function render(
   element: RenderInput,
+  options: RenderOptions & { report: true },
+): Promise<Reported<RenderedImage>>;
+export async function render(element: RenderInput, options?: RenderOptions): Promise<RenderedImage>;
+export async function render(
+  element: RenderInput,
   options?: RenderOptions,
-): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
-  const scene = await prepareScene(element, options);
+): Promise<RenderedImage | Reported<RenderedImage>> {
+  const { renderer, prepared, output } = await prepareScene(element, options);
 
-  return scene.renderer.render(scene.prepared, scene.output);
+  return output.report
+    ? renderer.render(prepared, { ...output, report: true })
+    : renderer.render(prepared, output);
 }
 
 /**
@@ -207,11 +231,22 @@ export async function render(
  */
 export async function measure(
   element: RenderInput,
+  options: RenderOptions & { report: true },
+): Promise<Reported<napi.MeasuredNode>>;
+export async function measure(
+  element: RenderInput,
   options?: RenderOptions,
-): Promise<napi.MeasuredNode> {
-  const scene = await prepareScene(element, options);
+): Promise<napi.MeasuredNode>;
+export async function measure(
+  element: RenderInput,
+  options?: RenderOptions,
+): Promise<napi.MeasuredNode | Reported<napi.MeasuredNode>> {
+  const { renderer, prepared } = await prepareScene(element, options);
+  const signal = options?.signal;
 
-  return scene.renderer.measure(scene.prepared, { signal: options?.signal });
+  return options?.report
+    ? renderer.measure(prepared, { signal, report: true })
+    : renderer.measure(prepared, { signal });
 }
 
 /**
@@ -227,10 +262,21 @@ export async function measure(
  * );
  * ```
  */
-export async function renderSvg(element: RenderInput, options?: RenderSvgOptions): Promise<string> {
-  const scene = await prepareScene(element, options);
+export async function renderSvg(
+  element: RenderInput,
+  options: RenderSvgOptions & { report: true },
+): Promise<Reported<string>>;
+export async function renderSvg(element: RenderInput, options?: RenderSvgOptions): Promise<string>;
+export async function renderSvg(
+  element: RenderInput,
+  options?: RenderSvgOptions,
+): Promise<string | Reported<string>> {
+  const { renderer, prepared } = await prepareScene(element, options);
+  const signal = options?.signal;
 
-  return scene.renderer.renderSvg(scene.prepared, { signal: options?.signal });
+  return options?.report
+    ? renderer.renderSvg(prepared, { signal, report: true })
+    : renderer.renderSvg(prepared, { signal });
 }
 
 /**
@@ -253,11 +299,18 @@ export async function renderSvg(element: RenderInput, options?: RenderSvgOptions
  * ```
  */
 export async function renderAnimation(
+  options: RenderAnimationOptions & { report: true },
+): Promise<Reported<RenderedImage>>;
+export async function renderAnimation(options: RenderAnimationOptions): Promise<RenderedImage>;
+export async function renderAnimation(
   options: RenderAnimationOptions,
-): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
+): Promise<RenderedImage | Reported<RenderedImage>> {
   const { renderer, prepared } = await prepareAnimation(options);
+  const signal = options.signal;
 
-  return renderer.renderAnimation(prepared, { signal: options.signal });
+  return options.report
+    ? renderer.renderAnimation(prepared, { signal, report: true })
+    : renderer.renderAnimation(prepared, { signal });
 }
 
 /** Readies every scene of an animation for its render, as {@link prepareScene} does for one. */

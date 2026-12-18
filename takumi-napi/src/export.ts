@@ -22,6 +22,7 @@ import {
   toNativeSource,
 } from "@takumi-rs/bindings-js";
 import type {
+  Reported,
   BackendAnimationOptions,
   BackendPrepareAnimationOptions,
   BackendPreparedRenderOptions,
@@ -89,46 +90,76 @@ export class Renderer {
     );
   }
 
+  render(
+    source: PreparedSource,
+    options: PreparedRenderOptions & { report: true },
+  ): Promise<Reported<Buffer<ArrayBuffer>>>;
+  render(
+    source: Node | string,
+    options: RenderOptions & { report: true },
+  ): Promise<Reported<Buffer<ArrayBuffer>>>;
   render(source: PreparedSource, options?: PreparedRenderOptions): Promise<Buffer<ArrayBuffer>>;
   render(source: Node | string, options?: RenderOptions): Promise<Buffer<ArrayBuffer>>;
   async render(
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
-  ): Promise<Buffer<ArrayBuffer>> {
-    return renderPrepared(
+  ): Promise<Buffer<ArrayBuffer> | Reported<Buffer<ArrayBuffer>>> {
+    const reported = await renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
       source instanceof Prepared ? options : { signal: options.signal },
       (native, opts, signal) => this.inner.render(native, opts, signal),
     );
+
+    return options.report ? reported : reported.output;
   }
 
+  renderSvg(
+    source: PreparedSource,
+    options: { signal?: AbortSignal } & { report: true },
+  ): Promise<Reported<string>>;
+  renderSvg(
+    source: Node | string,
+    options: SvgRenderOptions & { report: true },
+  ): Promise<Reported<string>>;
   renderSvg(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<string>;
   renderSvg(source: Node | string, options?: SvgRenderOptions): Promise<string>;
   async renderSvg(
     source: PreparedSource | Node | string,
     options: SvgRenderOptions = {},
-  ): Promise<string> {
-    return renderPrepared(
+  ): Promise<string | Reported<string>> {
+    const reported = await renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
       source instanceof Prepared ? options : { signal: options.signal },
       (native, opts, signal) => this.inner.renderSvg(native, opts, signal),
     );
+
+    return options.report ? reported : reported.output;
   }
 
+  measure(
+    source: PreparedSource,
+    options: { signal?: AbortSignal } & { report: true },
+  ): Promise<Reported<MeasuredNode>>;
+  measure(
+    source: Node | string,
+    options: RenderOptions & { report: true },
+  ): Promise<Reported<MeasuredNode>>;
   measure(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<MeasuredNode>;
   measure(source: Node | string, options?: RenderOptions): Promise<MeasuredNode>;
   async measure(
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
-  ): Promise<MeasuredNode> {
-    return renderPrepared(
+  ): Promise<MeasuredNode | Reported<MeasuredNode>> {
+    const reported = await renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
       source instanceof Prepared ? options : { signal: options.signal },
       (native, opts, signal) => this.inner.measure(native, opts, signal),
     );
+
+    return options.report ? reported : reported.output;
   }
 
   /** `source` read under `options` without fetching, for {@link render} and its siblings. */
@@ -151,22 +182,33 @@ export class Renderer {
 
   renderAnimation(
     source: PreparedAnimation,
-    options?: { signal?: AbortSignal },
+    options: { signal?: AbortSignal; report: true },
+  ): Promise<Reported<Buffer<ArrayBuffer>>>;
+  renderAnimation(
+    options: RenderAnimationOptions & { report: true },
+  ): Promise<Reported<Buffer<ArrayBuffer>>>;
+  renderAnimation(
+    source: PreparedAnimation,
+    options?: { signal?: AbortSignal; report?: boolean },
   ): Promise<Buffer<ArrayBuffer>>;
   renderAnimation(options: RenderAnimationOptions): Promise<Buffer<ArrayBuffer>>;
   async renderAnimation(
     source: PreparedAnimation | RenderAnimationOptions,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<Buffer<ArrayBuffer>> {
+    options: { signal?: AbortSignal; report?: boolean } = {},
+  ): Promise<Buffer<ArrayBuffer> | Reported<Buffer<ArrayBuffer>>> {
     const prepared =
       source instanceof Prepared ? source : await this.readAnimation(source, readSource);
 
-    return renderPrepared(
+    const reported = await renderPrepared(
       this.fonts,
       prepared,
       { signal: source instanceof Prepared ? options.signal : source.signal },
       (scenes, opts, signal) => this.inner.renderAnimation({ ...opts, scenes }, signal),
     );
+
+    return (source instanceof Prepared ? options.report : source.report)
+      ? reported
+      : reported.output;
   }
 
   /** The scenes of `options` read with `collect`, which fetches their images when it prepares them. */
