@@ -5,7 +5,7 @@ export const fonts = [];
 export const width = 1200;
 export const height = 630;
 
-export const animation = { durationMs: 1200, fps: 24, quality: 82 };
+export const animation = { duration: 1200, fps: 24, quality: 82 };
 
 export const css = [
   `@keyframes pulseBar {

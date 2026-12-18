@@ -92,7 +92,7 @@ export type RenderOptions = {
   /**
    * The animation timeline time in milliseconds.
    */
-  timeMs?: number;
+  time?: number;
   /**
    * Dithers gradient fills before they quantize to 8-bit.
    * @default "none"
@@ -246,5 +246,5 @@ export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; gra
 
 export type AnimationScene = {
   node: unknown;
-  durationMs: number;
+  duration: number;
 };

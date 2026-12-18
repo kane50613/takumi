@@ -47,9 +47,9 @@ test("fetches what a scene draws under another HTML scene's <style>", async () =
     [
       {
         node: "<style>.bg { width: 10px; height: 10px; background-image: url(https://example.com/bg.png) }</style><div></div>",
-        durationMs: 100,
+        duration: 100,
       },
-      { node: '<div class="bg"></div>', durationMs: 100 },
+      { node: '<div class="bg"></div>', duration: 100 },
     ],
     {
       width: 10,

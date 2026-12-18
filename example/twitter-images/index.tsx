@@ -50,7 +50,7 @@ async function render(
   module: Component,
   ratio = 1,
   format: OutputFormat = "png",
-  timeMs?: number,
+  time?: number,
   frameIndex?: number,
 ) {
   // Fresh renderer per component: registered fonts persist on a renderer, so a
@@ -70,7 +70,7 @@ async function render(
     images,
     fonts: fonts.length > 0 ? fonts : undefined,
     format,
-    timeMs,
+    time,
   });
 
   const end = performance.now();
@@ -112,8 +112,8 @@ const selected = components.filter(
 
 for (const component of selected) {
   if ("timestamps" in component) {
-    for (const [index, timeMs] of component.timestamps.entries()) {
-      await render(component, 1, "webp", timeMs, index);
+    for (const [index, time] of component.timestamps.entries()) {
+      await render(component, 1, "webp", time, index);
     }
     continue;
   }

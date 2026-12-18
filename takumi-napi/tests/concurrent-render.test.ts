@@ -67,7 +67,7 @@ test("interleaved concurrent render and measure calls all resolve", async () => 
 test("concurrent animation and static render calls all resolve", async () => {
   const scene = (index: number) => ({
     node: textNode(index),
-    durationMs: 200,
+    duration: 200,
   });
 
   const animationTasks = [

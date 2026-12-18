@@ -244,13 +244,13 @@ describe("render", () => {
 });
 
 describe("renderAsDataUrl", () => {
-  test("with timeMs applied to stylesheet animation", async () => {
+  test("with time applied to stylesheet animation", async () => {
     const animated = await renderer.measure(
       { tagName: "div" },
       {
         width: 200,
         height: 100,
-        timeMs: 500,
+        time: 500,
         css: [
           `
             div {
@@ -317,7 +317,7 @@ describe("renderAsDataUrl", () => {
   describe("renderAnimation", () => {
     const scene = {
       node,
-      durationMs: 1000,
+      duration: 1000,
     };
 
     test("webp", async () => {
@@ -373,14 +373,14 @@ describe("renderAsDataUrl", () => {
       };
 
       const staticOut = await renderer.renderAnimation({
-        scenes: [{ node: staticNode, durationMs: 1000 }],
+        scenes: [{ node: staticNode, duration: 1000 }],
         width: 128,
         height: 128,
         format: "webp",
         fps: 12,
       });
       const animatedOut = await renderer.renderAnimation({
-        scenes: [{ node: animatedNode, durationMs: 1000 }],
+        scenes: [{ node: animatedNode, duration: 1000 }],
         width: 128,
         height: 128,
         format: "webp",
@@ -400,7 +400,7 @@ describe("renderAsDataUrl", () => {
       {
         width: 200,
         height: 100,
-        timeMs: 500,
+        time: 500,
         css: [
           `
             div {

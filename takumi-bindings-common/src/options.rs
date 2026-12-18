@@ -42,8 +42,8 @@ pub struct RenderOptions {
   /// Dithering for gradient fills.
   pub dithering: Option<DitheringAlgorithm>,
   /// The animation timeline time in milliseconds.
-  #[serde(default, deserialize_with = "number::time_ms")]
-  pub time_ms: Option<i64>,
+  #[serde(default, deserialize_with = "number::time")]
+  pub time: Option<i64>,
   /// The images the render looks up by `src`.
   pub images: Option<Vec<ImageSource>>,
   /// The image `src` each grapheme cluster draws as, in place of its glyphs.
@@ -74,7 +74,7 @@ impl RenderOptions {
         .viewport(self.viewport())
         .draw_debug_border(self.draw_debug_border.unwrap_or_default())
         .dithering(self.dithering.unwrap_or_default())
-        .time_ms(time_ms(self.time_ms))
+        .time_ms(time_ms(self.time))
         .font_families(self.font_families.clone().map(FontFamily::from_names))
         .lang(parse_lang(self.lang.as_deref())?)
         .images(draw.images)
@@ -96,7 +96,7 @@ impl RenderOptions {
           Viewport::new((self.width, self.height))
             .with_color_scheme(self.color_scheme.unwrap_or_default()),
         )
-        .time_ms(time_ms(self.time_ms))
+        .time_ms(time_ms(self.time))
         .font_families(self.font_families.clone().map(FontFamily::from_names))
         .lang(parse_lang(self.lang.as_deref())?)
         .images(draw.images)

@@ -173,7 +173,7 @@ import { writeFile } from "node:fs/promises";
 const animation = await renderAnimation(
   [
     {
-      durationMs: 1000,
+      duration: 1000,
       node: (
         <div tw="w-full h-full flex items-center justify-center">
           <div tw="w-32 h-32 bg-blue-500 animate-spin rounded-lg" />

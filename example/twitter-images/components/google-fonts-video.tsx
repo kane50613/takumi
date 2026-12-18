@@ -47,7 +47,7 @@ export const css = [
   }`,
 ];
 
-export const video = { durationMs: segments.length * SEG_MS, fps: 60, dpr: 1.2 };
+export const video = { duration: segments.length * SEG_MS, fps: 60, dpr: 1.2 };
 
 function segmentAt(ms: number) {
   return Math.min(Math.floor(ms / SEG_MS), segments.length - 1);
@@ -68,7 +68,7 @@ export default function GoogleFontsVideoStill() {
 }
 
 // The entrance animation is delayed to the segment's slot on the global
-// timeline, so the shared pipeline's single timeMs drives every segment.
+// timeline, so the shared pipeline's single time drives every segment.
 function Still({ index }: { index: number }) {
   const seg = segments[index] ?? segments[0];
 

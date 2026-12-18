@@ -215,13 +215,13 @@ describe("render", () => {
     expect(result).toBeInstanceOf(Buffer);
   });
 
-  test("with timeMs applied to stylesheet animation", async () => {
+  test("with time applied to stylesheet animation", async () => {
     const animated = await renderer.measure(
       { tagName: "div" },
       {
         width: 200,
         height: 100,
-        timeMs: 500,
+        time: 500,
         css: [
           `
             div {
@@ -250,7 +250,7 @@ describe("render", () => {
       {
         width: 200,
         height: 100,
-        timeMs: 500,
+        time: 500,
         css: [
           `
             div {
@@ -279,7 +279,7 @@ describe("render", () => {
 describe("renderAnimation", () => {
   const scene = {
     node,
-    durationMs: 1000,
+    duration: 1000,
   };
 
   test("gif", async () => {

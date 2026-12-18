@@ -119,8 +119,8 @@ function job(index: number): Job {
         renderer.renderAnimation({
           ...layout,
           scenes: [
-            { node, durationMs: 100 },
-            { node: scene(index + 1, face.name), durationMs: 100 },
+            { node, duration: 100 },
+            { node: scene(index + 1, face.name), duration: 100 },
           ],
           fps: 10,
           format: "apng",

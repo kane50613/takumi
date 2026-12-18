@@ -19,7 +19,7 @@ pub(crate) fn read_animation(
     .unwrap_or_default()
     .into_iter()
     .map(|scene| {
-      let duration_ms = round::<u32, ValueError>("durationMs", scene.duration_ms)
+      let duration_ms = round::<u32, ValueError>("duration", scene.duration)
         .map_err(|error| Error::new(Status::InvalidArg, error.to_string()))?;
 
       Ok((NodeSource::from_js(scene.node)?, duration_ms))

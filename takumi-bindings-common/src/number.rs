@@ -88,8 +88,8 @@ options! {
   optional_width: optional u32 = "width";
   optional_height: optional u32 = "height";
   fps: required u32 = "fps";
-  time_ms: optional i64 = "timeMs";
-  duration_ms: required u32 = "durationMs";
+  time: optional i64 = "time";
+  duration: required u32 = "duration";
 }
 
 /// Deserializes `quality`, which saturates above 100 as `Quality::new` clamps it.
@@ -161,8 +161,8 @@ mod tests {
 
   #[test]
   fn rejects_a_time_past_i64() {
-    assert!(super::round::<i64, ValueError>("timeMs", 9.3e18).is_err());
-    assert!(super::round::<i64, ValueError>("timeMs", i64::MAX as f64).is_err());
+    assert!(super::round::<i64, ValueError>("time", 9.3e18).is_err());
+    assert!(super::round::<i64, ValueError>("time", i64::MAX as f64).is_err());
   }
 
   #[test]

@@ -299,7 +299,7 @@ async function animationOf(
         ...options.jsx,
         onWarning: options.onWarning ?? options.jsx?.onWarning,
       }),
-      durationMs: scene.durationMs,
+      duration: scene.duration,
     })),
   );
   const {

@@ -39,7 +39,7 @@ describe("renderSvg", () => {
     expect(svg).toContain("</svg>");
   });
 
-  test("interpolates a stylesheet animation at timeMs", async () => {
+  test("interpolates a stylesheet animation at time", async () => {
     const sheets = [
       `
         div {
@@ -59,8 +59,8 @@ describe("renderSvg", () => {
       `,
     ];
 
-    const at = (timeMs: number) =>
-      renderer.renderSvg({ tagName: "div" }, { width: 220, height: 120, timeMs, css: sheets });
+    const at = (time: number) =>
+      renderer.renderSvg({ tagName: "div" }, { width: 220, height: 120, time, css: sheets });
 
     const [start, mid, end] = await Promise.all([at(0), at(500), at(1000)]);
 

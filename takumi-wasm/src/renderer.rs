@@ -156,7 +156,7 @@ impl Renderer {
     let (scenes, options) = options.take_scenes();
     let scenes = scenes
       .into_iter()
-      .map(|scene| (scene.node, scene.duration_ms))
+      .map(|scene| (scene.node, scene.duration))
       .collect();
 
     self.job(ImageDocument::animation(scenes, options), plan)

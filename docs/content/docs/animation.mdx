@@ -5,11 +5,11 @@ description: Render CSS keyframe animations as animated WebP, APNG, GIF, a singl
 
 Takumi samples CSS animations at a point in time. The output you need decides which call to use.
 
-| Output                      | Call                                         |
-| :-------------------------- | :------------------------------------------- |
-| Animated WebP, APNG, or GIF | `renderAnimation()`                          |
-| One frame at a given time   | `render()` with `timeMs`                     |
-| Video through ffmpeg        | `render()` with `timeMs` and `format: "raw"` |
+| Output                      | Call                                       |
+| :-------------------------- | :----------------------------------------- |
+| Animated WebP, APNG, or GIF | `renderAnimation()`                        |
+| One frame at a given time   | `render()` with `time`                     |
+| Video through ffmpeg        | `render()` with `time` and `format: "raw"` |
 
 This video was rendered frame by frame and encoded with ffmpeg, and its code is highlighted with shiki.
 
@@ -60,7 +60,7 @@ import { render } from "takumi-js";
 const frame = await render(<div tw="animate-[move_1s_ease-in-out_infinite_alternate]" />, {
   width: 100,
   height: 100,
-  timeMs: 500,
+  time: 500,
   css: {
     keyframes: "move",
     steps: [
@@ -119,9 +119,9 @@ A point without a percentage sits evenly between its neighbours, and a point wit
 
 ### One frame with `render()`
 
-Pass `timeMs` to render the frame at that point of the timeline.
+Pass `time` to render the frame at that point of the timeline.
 
-An animation with `animation-play-state: paused` stays at its start whatever `timeMs` is, as in Chrome. To hold a fixed frame, pause it and pick the frame with a negative `animation-delay`, such as `-250ms`.
+An animation with `animation-play-state: paused` stays at its start whatever `time` is, as in Chrome. To hold a fixed frame, pause it and pick the frame with a negative `animation-delay`, such as `-250ms`.
 
 ```tsx twoslash title="render.tsx"
 // @noErrors
@@ -131,7 +131,7 @@ import { Scene } from "./scene";
 const frame = await render(<Scene />, {
   width: 100,
   height: 100,
-  timeMs: 500,
+  time: 500,
 });
 ```
 
@@ -144,7 +144,7 @@ const frame = await render(<Scene />, {
 import { renderAnimation } from "takumi-js";
 import { Scene } from "./scene";
 
-const webp = await renderAnimation([{ durationMs: 1000, node: <Scene /> }], {
+const webp = await renderAnimation([{ duration: 1000, node: <Scene /> }], {
   width: 100,
   height: 100,
   fps: 30,
@@ -196,7 +196,7 @@ for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
     width,
     height,
     format: "raw",
-    timeMs: (frameIndex / fps) * 1000,
+    time: (frameIndex / fps) * 1000,
   });
 
   ffmpeg.stdin.write(frame);

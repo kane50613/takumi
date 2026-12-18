@@ -47,7 +47,7 @@ describe("colorScheme", () => {
         colorScheme,
         format: "webp",
         fps: 10,
-        scenes: [{ node, durationMs: 100 }],
+        scenes: [{ node, duration: 100 }],
       });
 
     expect(await animation("dark")).not.toEqual(await animation("light"));

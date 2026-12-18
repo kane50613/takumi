@@ -8,14 +8,14 @@ type AnimationModule = AssetModule & {
   width: number;
   height: number;
   animation: {
-    durationMs: number;
+    duration: number;
     fps?: number;
     dpr?: number;
     quality?: number;
     lossless?: boolean;
   };
   css?: RenderAnimationOptions["css"];
-  timeline?: (fps: number) => Array<{ ms: number; durationMs: number }>;
+  timeline?: (fps: number) => Array<{ ms: number; duration: number }>;
   frame?: (ms: number) => ReactNode;
   default: () => ReactNode;
 };
@@ -34,13 +34,13 @@ if (!module.animation) {
   process.exit(1);
 }
 
-const { durationMs, fps = 20, dpr = 1, quality = 82, lossless = false } = module.animation;
+const { duration, fps = 20, dpr = 1, quality = 82, lossless = false } = module.animation;
 const step = 1000 / fps;
 const scenes =
   module.timeline?.(fps) ??
-  Array.from({ length: Math.round((durationMs * fps) / 1000) }, (_, index) => ({
+  Array.from({ length: Math.round((duration * fps) / 1000) }, (_, index) => ({
     ms: index * step,
-    durationMs: Math.round((index + 1) * step) - Math.round(index * step),
+    duration: Math.round((index + 1) * step) - Math.round(index * step),
   }));
 const frameAt = module.frame ?? (() => <module.default />);
 // A component that animates through `css` keyframes renders once; the engine
@@ -51,8 +51,8 @@ const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)
 const start = performance.now();
 const buffer = await renderAnimation(
   drivenByCss
-    ? [{ node: <module.default />, durationMs }]
-    : scenes.map(({ ms, durationMs }) => ({ node: frameAt(ms), durationMs })),
+    ? [{ node: <module.default />, duration }]
+    : scenes.map(({ ms, duration }) => ({ node: frameAt(ms), duration })),
   {
     width: module.width * dpr,
     height: module.height * dpr,

@@ -38,7 +38,7 @@ test.each(["twemoji", false] as const)(
     const call = spyOn(Renderer.prototype, "renderAnimation");
     const html = "<style>p { color: red }</style><p>a</p>";
 
-    await createRenderer().renderAnimation([{ node: html, durationMs: 1000 }], {
+    await createRenderer().renderAnimation([{ node: html, duration: 1000 }], {
       width: 10,
       height: 10,
       fps: 1,

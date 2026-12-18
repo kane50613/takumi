@@ -31,7 +31,7 @@ export function testFontLoading(Renderer: ResourceRenderer): void {
 }
 
 function testAbort(Renderer: ResourceRenderer) {
-  const scenes = [{ node: line("A"), durationMs: 100 }];
+  const scenes = [{ node: line("A"), duration: 100 }];
   const entryPoints = {
     render: (renderer: InstanceType<ResourceRenderer>, extras: object) =>
       renderer.render(line("A"), { ...lineOptions, ...extras }),
@@ -130,8 +130,8 @@ function testSubsets(Renderer: ResourceRenderer) {
         ...lineOptions,
         fps: 10,
         scenes: [
-          { node: line("A", "A"), durationMs: 100 },
-          { node: line("B", "B"), durationMs: 100 },
+          { node: line("A", "A"), duration: 100 },
+          { node: line("B", "B"), duration: 100 },
         ],
         fonts: [fontA, fontB, unreached],
       });

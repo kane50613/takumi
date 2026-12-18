@@ -13,7 +13,7 @@ export const googleFonts: GoogleFontFamily[] = [{ name: "Space Grotesk", weight:
 
 export const images = [{ src: "logo", path: "takumi.svg" }];
 
-export const video = { durationMs: 16000, fps: 60, dpr: 2 };
+export const video = { duration: 16000, fps: 60, dpr: 2 };
 
 type Stops = ReadonlyArray<readonly [number, number, number]>;
 

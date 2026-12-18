@@ -60,8 +60,8 @@ export const measure: Takumi<NativeRendererChoice>["measure"] = takumi.measure;
  *
  * const webp = await renderAnimation(
  *   [
- *     { node: <div tw="bg-red-500 w-full h-full" />, durationMs: 500 },
- *     { node: <div tw="bg-blue-500 w-full h-full" />, durationMs: 500 },
+ *     { node: <div tw="bg-red-500 w-full h-full" />, duration: 500 },
+ *     { node: <div tw="bg-blue-500 w-full h-full" />, duration: 500 },
  *   ],
  *   { width: 600, height: 400, fps: 30, format: "webp" },
  * );
