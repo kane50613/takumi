@@ -1969,10 +1969,8 @@ dependencies = [
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
- "serde_bytes",
  "takumi-bindings-common",
  "takumi-core",
- "takumi-pdf",
  "wasm-bindgen",
 ]
 

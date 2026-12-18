@@ -379,6 +379,9 @@
     "takumi-pdf-js": {
       "name": "takumi-pdf",
       "version": "0.22.2",
+      "dependencies": {
+        "@takumi-rs/core": "workspace:*",
+      },
       "devDependencies": {
         "@takumi-rs/bindings-js": "workspace:*",
         "@types/bun": "catalog:",

@@ -3,12 +3,11 @@
 
 use serde::Deserialize;
 use serde_bytes::ByteBuf;
-use takumi_bindings_common::error_code::{ErrorCode, coded_js_error};
 use takumi_pdf::{
   Attachment, AttachmentRelationship, PdfMetadata, PdfStandard, Tagging, XmpProperty, XmpSchema,
 };
 
-use crate::date::parse_date;
+use super::{InvalidOption, date::parse_date};
 
 /// A file attached to the document.
 #[derive(Deserialize)]
@@ -55,7 +54,7 @@ impl From<RelationshipInput> for AttachmentRelationship {
 }
 
 impl TryFrom<AttachmentInput> for Attachment {
-  type Error = js_sys::Error;
+  type Error = InvalidOption;
 
   fn try_from(input: AttachmentInput) -> Result<Self, Self::Error> {
     let modification_date = input
@@ -63,10 +62,9 @@ impl TryFrom<AttachmentInput> for Attachment {
       .as_deref()
       .map(|value| {
         parse_date(value).ok_or_else(|| {
-          coded_js_error(
-            ErrorCode::InvalidInput,
+          InvalidOption(String::from(
             "invalid modificationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS",
-          )
+          ))
         })
       })
       .transpose()?;
@@ -202,7 +200,7 @@ impl From<XmpPropertyInput> for XmpProperty {
 }
 
 impl TryFrom<MetadataInput> for PdfMetadata {
-  type Error = js_sys::Error;
+  type Error = InvalidOption;
 
   fn try_from(input: MetadataInput) -> Result<Self, Self::Error> {
     let creation_date = input
@@ -210,10 +208,9 @@ impl TryFrom<MetadataInput> for PdfMetadata {
       .as_deref()
       .map(|value| {
         parse_date(value).ok_or_else(|| {
-          coded_js_error(
-            ErrorCode::InvalidInput,
+          InvalidOption(String::from(
             "invalid creationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS",
-          )
+          ))
         })
       })
       .transpose()?;
