@@ -3,6 +3,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use serde::{Deserialize, de::IgnoredAny};
+#[cfg(feature = "svg-output")]
+use takumi_core::resources::deflate::Deflating;
 use takumi_core::{
   Error, Fonts,
   layout::{inline::GraphemeImages, node::Node},
@@ -88,11 +90,13 @@ impl RenderOptions {
     )
   }
 
-  /// The SVG options for drawing `node` under these options, which draw at a device pixel ratio
-  /// of 1.
+  /// The SVG markup of `node` under these options, which draw at a device pixel ratio of 1, once
+  /// the PNG data of its images deflates.
   #[cfg(feature = "svg-output")]
-  pub fn svg<'f>(&self, node: Node, draw: Draw<'f>) -> Result<SvgOptions<'f>, Error> {
-    Ok(
+  // Out of line, so takumi-wasm's `svg` chunk takes the SVG writer instead of the image render.
+  #[inline(never)]
+  pub fn render_svg(&self, node: Node, draw: Draw<'_>) -> Result<Deflating<String>, Error> {
+    takumi_svg::render_deflating(
       SvgOptions::builder()
         .viewport(
           Viewport::new((self.width, self.height))

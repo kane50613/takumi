@@ -13,6 +13,9 @@ import {
 
 export * from "../pkg/takumi_wasm";
 export { default, default as init } from "../pkg/takumi_wasm";
+export { type Chunk, type ChunkSource, loadChunk, readChunksWith } from "./chunks";
+
+import { loadChunk } from "./chunks";
 
 import {
   defaultDownloadsBytes,
@@ -114,6 +117,8 @@ export class Renderer {
     source: Child | JsxChild[],
     options: SvgRenderOptions = {},
   ): Promise<string | Reported<string>> {
+    await loadChunk("svg", () => import("@takumi-rs/wasm/chunks/svg"));
+
     const reported = await this.run(source, options, "svg", isText);
 
     return options.report ? reported : reported.output;

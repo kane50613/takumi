@@ -64,18 +64,8 @@ impl Renderer {
     #[wasm_bindgen(unchecked_param_type = "PaintOptions | undefined")] options: JsValue,
     #[wasm_bindgen(unchecked_param_type = "object")] plan: JsValue,
   ) -> Result<RenderJob, JsValue> {
-    let options: PaintOptions = if options.is_undefined() {
-      PaintOptions::default()
-    } else {
-      from_value(options).map_err(map_error)?
-    };
-
     self.job(
-      JobDocument::Paint(Box::new(PaintDocument {
-        source: Some(source.into()),
-        parsed: None,
-        options,
-      })),
+      JobDocument::Paint(Box::new(PaintDocument::new(source, options)?)),
       plan,
     )
   }
@@ -89,6 +79,24 @@ pub struct PaintDocument {
 }
 
 impl PaintDocument {
+  /// The document a paint job lays out from `source` under `options`.
+  // Out of line, as are the `Document` methods, so the paint chunk takes the work instead of the
+  // exports every output shares.
+  #[inline(never)]
+  fn new(source: SourceType, options: JsValue) -> Result<Self, JsValue> {
+    let options: PaintOptions = if options.is_undefined() {
+      PaintOptions::default()
+    } else {
+      from_value(options).map_err(map_error)?
+    };
+
+    Ok(Self {
+      source: Some(source.into()),
+      parsed: None,
+      options,
+    })
+  }
+
   /// The images the paint provides, taken from its options.
   pub fn take_images(&mut self) -> Vec<ImageSource> {
     self.options.images.take().unwrap_or_default()
@@ -150,10 +158,12 @@ impl PaintDocument {
 impl Document<Renderer> for PaintDocument {
   type Output = RenderedPaint;
 
+  #[inline(never)]
   fn read(&mut self, renderer: &Renderer, inputs: Inputs<'_>) -> Result<RenderNeeds, JsValue> {
     self.run(renderer, inputs, ImageSource::is_svg, paint_tree_needs)
   }
 
+  #[inline(never)]
   fn render(
     &mut self,
     renderer: &Renderer,

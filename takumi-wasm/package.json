@@ -22,6 +22,9 @@
   "files": [
     "pkg/takumi_wasm_bg.wasm.d.ts",
     "pkg/takumi_wasm_bg.wasm",
+    "pkg/takumi_wasm_paint.wasm",
+    "pkg/takumi_wasm_pdf.wasm",
+    "pkg/takumi_wasm_svg.wasm",
     "dist",
     "bundlers"
   ],
@@ -112,6 +115,126 @@
         "default": "./bundlers/vite.mjs"
       }
     },
+    "./chunks/svg": {
+      "unwasm": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.next.mjs"
+      },
+      "bun": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.bun.mjs"
+      },
+      "workerd": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.workerd.mjs"
+      },
+      "webpack": {
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/svg.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/svg.browser.mjs"
+        }
+      },
+      "browser": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.browser.mjs"
+      },
+      "module": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.vite.mjs"
+      },
+      "node": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.node.mjs"
+      },
+      "default": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.vite.mjs"
+      }
+    },
+    "./chunks/pdf": {
+      "unwasm": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.next.mjs"
+      },
+      "bun": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.bun.mjs"
+      },
+      "workerd": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.workerd.mjs"
+      },
+      "webpack": {
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/pdf.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/pdf.browser.mjs"
+        }
+      },
+      "browser": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.browser.mjs"
+      },
+      "module": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.vite.mjs"
+      },
+      "node": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.node.mjs"
+      },
+      "default": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.vite.mjs"
+      }
+    },
+    "./chunks/paint": {
+      "unwasm": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.next.mjs"
+      },
+      "bun": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.bun.mjs"
+      },
+      "workerd": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.workerd.mjs"
+      },
+      "webpack": {
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/paint.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/paint.browser.mjs"
+        }
+      },
+      "browser": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.browser.mjs"
+      },
+      "module": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.vite.mjs"
+      },
+      "node": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.node.mjs"
+      },
+      "default": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.vite.mjs"
+      }
+    },
     "./takumi_wasm_bg.wasm": {
       "types": "./pkg/takumi_wasm_bg.wasm.d.ts",
       "default": "./pkg/takumi_wasm_bg.wasm"
@@ -132,7 +255,7 @@
     }
   },
   "scripts": {
-    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' && bun ../scripts/wasm-opt.mts pkg/takumi_wasm_bg.wasm && bun build:js",
+    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' && bun ../scripts/wasm-split.mts pkg takumi_wasm chunks.json && bun build:js",
     "build:js": "tsdown",
     "build:debug": "wasm-pack build --no-pack --dev --out-dir pkg --target web -- --locked && bun build:js",
     "publish-lint": "attw --pack . && publint --strict .",

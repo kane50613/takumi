@@ -18,6 +18,10 @@ const config: UserConfig = defineConfig({
   },
   clean: true,
   outDir: "dist",
+  // A chunk loads through the package's own subpath, which picks its binary per runtime.
+  deps: {
+    neverBundle: [/^@takumi-rs\/wasm\//],
+  },
   outputOptions: {
     exports: "named",
   },

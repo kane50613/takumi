@@ -337,8 +337,10 @@ impl<S> ImageDocument<S> {
           )
         }
         #[cfg(feature = "svg-output")]
+        #[cfg(feature = "svg-output")]
         Output::Svg => Ok(
-          takumi_svg::render_deflating(options.svg(node, draw).map_err(C::fail)?)
+          options
+            .render_svg(node, draw)
             .map_err(C::fail)?
             .map(|svg| Ok(Rendered::Text(svg))),
         ),

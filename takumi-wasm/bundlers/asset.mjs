@@ -1,0 +1,46 @@
+// `?url` is a browser path; map it to a file for server reads. Vite emits the asset next to the
+// importing server chunk, so resolve relative to the importer's `import.meta.url`, not the
+// framework output dir.
+export async function readAsset(url, base) {
+  if (typeof process !== "undefined" && process.versions?.node != null) {
+    const { readFile } = process.getBuiltinModule("node:fs/promises");
+    const path = decodeURIComponent(url.replace(/[?#].*$/, ""));
+
+    // Dev SSR serves an `/@fs/<abs-path>` URL.
+    if (path.startsWith("/@fs/")) {
+      return readFile(path.slice("/@fs".length));
+    }
+
+    if (!path.startsWith("/")) {
+      return readFile(new URL(path, base));
+    }
+
+    // The last candidate is dev SSR serving a package inside the Vite root by its root-relative path.
+    const basename = path.slice(path.lastIndexOf("/") + 1);
+    const candidates = [
+      `./${basename}`,
+      `.${path}`,
+      `../client${path}`,
+      `../../client${path}`,
+      `../pkg/${basename}`,
+    ];
+
+    let lastError;
+    for (const candidate of candidates) {
+      try {
+        return await readFile(new URL(candidate, base));
+      } catch (error) {
+        if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+          lastError = error;
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new Error(`Unable to locate Takumi WASM asset for SSR: ${url}`, { cause: lastError });
+  }
+
+  return fetch(new URL(url, base)).then((response) => response.arrayBuffer());
+}

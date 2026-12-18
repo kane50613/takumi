@@ -17,7 +17,7 @@ use crate::image::image_output;
 #[cfg(feature = "paint")]
 use crate::paint::PaintDocument;
 #[cfg(feature = "pdf")]
-use crate::pdf::pdf_output;
+use crate::pdf::{pdf_output, read_pdf, render_pdf};
 use crate::renderer::Renderer;
 
 /// What a job renders: an image, SVG, measure, or animation, a PDF, or a paint tree.
@@ -52,7 +52,7 @@ impl Document<Renderer> for JobDocument {
       #[cfg(feature = "raster")]
       Self::Image(document) => document.read(renderer, inputs),
       #[cfg(feature = "pdf")]
-      Self::Pdf(document) => document.read(renderer, inputs),
+      Self::Pdf(document) => read_pdf(document, renderer, inputs),
       #[cfg(feature = "paint")]
       Self::Paint(document) => document.read(renderer, inputs),
     }
@@ -67,7 +67,7 @@ impl Document<Renderer> for JobDocument {
       #[cfg(feature = "raster")]
       Self::Image(document) => converted(document.render(renderer, inputs)?, image_output),
       #[cfg(feature = "pdf")]
-      Self::Pdf(document) => converted(document.render(renderer, inputs)?, pdf_output),
+      Self::Pdf(document) => render_pdf(document, renderer, inputs),
       #[cfg(feature = "paint")]
       Self::Paint(document) => Ok(document.render(renderer, inputs)?.map(Into::into)),
     }
@@ -88,7 +88,7 @@ impl Document<Renderer> for JobDocument {
 }
 
 /// `rendering`, its output as JavaScript receives it.
-fn converted<O>(
+pub(crate) fn converted<O>(
   rendering: Rendering<O>,
   convert: impl FnOnce(O) -> Result<JsValue, JsValue>,
 ) -> Result<Rendering<JsValue>, JsValue> {

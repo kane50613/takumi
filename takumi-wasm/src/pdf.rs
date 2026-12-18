@@ -4,17 +4,19 @@ use js_sys::Uint8Array;
 use serde::Serialize;
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
+  document::{Document, Rendering},
   error_code::{ErrorCode, coded_js_error},
+  job::Inputs,
   pdf::{PdfContext, PdfDocument, PdfOutput, PdfRenderOptions, PdfRendered},
   source::read_source,
   source_cache::ParsedSource,
 };
-use takumi_core::diagnostics;
+use takumi_core::{diagnostics, layout::needs::RenderNeeds};
 use wasm_bindgen::prelude::*;
 
 use crate::{
   helper::map_error,
-  job::JobDocument,
+  job::{JobDocument, converted},
   model::SourceType,
   renderer::{RenderJob, Renderer},
 };
@@ -42,33 +44,63 @@ impl Renderer {
     #[wasm_bindgen(unchecked_param_type = "object")] plan: JsValue,
     #[wasm_bindgen(unchecked_param_type = "\"pdf\" | \"measure\"")] output: &str,
   ) -> Result<RenderJob, JsValue> {
-    let Some(output) = PdfOutput::from_name(output) else {
-      return Err(
-        coded_js_error(
-          ErrorCode::InvalidInput,
-          format!("no job output is named {output:?}"),
-        )
-        .into(),
-      );
-    };
-    // A band given as a tree parses as the options do, so its warnings wait for the first read.
-    let (options, warnings) = diagnostics::collect(|| {
-      if options.is_undefined() {
-        Ok(PdfRenderOptions::default())
-      } else {
-        from_value::<PdfRenderOptions>(options)
-      }
-    });
-    let document = PdfDocument::new(source.into(), options.map_err(map_error)?, warnings, output);
-
-    self.job(JobDocument::Pdf(Box::new(document)), plan)
+    self.job(pdf_document(source, options, output)?, plan)
   }
 }
 
-impl PdfContext for Renderer {
-  fn parse_band(&self, html: &str) -> Result<ParsedSource, JsValue> {
-    Ok(read_source(JsValue::from_str(html), &self.bands)?)
-  }
+/// The document a PDF job renders from `source` under `options`.
+// Out of line, as are `read_pdf` and `render_pdf`, so the PDF chunk takes the work instead of the
+// exports every output shares.
+#[inline(never)]
+fn pdf_document(
+  source: SourceType,
+  options: JsValue,
+  output: &str,
+) -> Result<JobDocument, JsValue> {
+  let Some(output) = PdfOutput::from_name(output) else {
+    return Err(
+      coded_js_error(
+        ErrorCode::InvalidInput,
+        format!("no job output is named {output:?}"),
+      )
+      .into(),
+    );
+  };
+  // A band given as a tree parses as the options do, so its warnings wait for the first read.
+  let (options, warnings) = diagnostics::collect(|| {
+    if options.is_undefined() {
+      Ok(PdfRenderOptions::default())
+    } else {
+      from_value::<PdfRenderOptions>(options)
+    }
+  });
+
+  Ok(JobDocument::Pdf(Box::new(PdfDocument::new(
+    source.into(),
+    options.map_err(map_error)?,
+    warnings,
+    output,
+  ))))
+}
+
+/// What a PDF `document` needs under `inputs`.
+#[inline(never)]
+pub(crate) fn read_pdf(
+  document: &mut PdfDocument<JsValue>,
+  renderer: &Renderer,
+  inputs: Inputs<'_>,
+) -> Result<RenderNeeds, JsValue> {
+  document.read(renderer, inputs)
+}
+
+/// Renders a PDF `document` under `inputs`, as JavaScript receives it.
+#[inline(never)]
+pub(crate) fn render_pdf(
+  document: &mut PdfDocument<JsValue>,
+  renderer: &Renderer,
+  inputs: Inputs<'_>,
+) -> Result<Rendering<JsValue>, JsValue> {
+  converted(document.render(renderer, inputs)?, pdf_output)
 }
 
 /// What a PDF job rendered, as JavaScript receives it.
@@ -82,5 +114,11 @@ pub(crate) fn pdf_output(rendered: PdfRendered) -> Result<JsValue, JsValue> {
       })
       .map_err(map_error)?,
     ),
+  }
+}
+
+impl PdfContext for Renderer {
+  fn parse_band(&self, html: &str) -> Result<ParsedSource, JsValue> {
+    Ok(read_source(JsValue::from_str(html), &self.bands)?)
   }
 }

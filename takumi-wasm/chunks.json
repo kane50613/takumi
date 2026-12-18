@@ -1,0 +1,33 @@
+{
+  "pdf": {
+    "entries": [
+      "takumi_wasm::pdf::pdf_document",
+      "takumi_wasm::pdf::read_pdf",
+      "takumi_wasm::pdf::render_pdf"
+    ],
+    "functions": [
+      "takumi_pdf::",
+      "pdf_writer::",
+      "xmp_writer::",
+      "write_fonts::",
+      "takumi_bindings_common::pdf::",
+      "takumi_wasm::pdf::",
+      "takumi_core::layout::page_area::",
+      "takumi_core::layout::page_container::",
+      "takumi_core::layout::page_sizes::",
+      "takumi_core::layout::paged_layout::",
+      "takumi_core::page_stream::"
+    ]
+  },
+  "paint": {
+    "entries": [
+      "<takumi_wasm::paint::PaintDocument>::new",
+      "<takumi_wasm::paint::PaintDocument as takumi_bindings_common::document::Document<"
+    ],
+    "functions": ["takumi_core::paint_tree::", "takumi_wasm::paint::"]
+  },
+  "svg": {
+    "entries": ["<takumi_bindings_common::options::RenderOptions>::render_svg"],
+    "functions": ["takumi_svg::", "<takumi_bindings_common::options::RenderOptions>::render_svg"]
+  }
+}
