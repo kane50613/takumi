@@ -27,7 +27,14 @@ export type {
   FallbacksLoader,
   OutputFormat,
 } from "@takumi-rs/core";
-export { defaultFallbacks } from "@takumi-rs/bindings-js/tools";
+export {
+  defaultFallbacks,
+  type LogEntry,
+  type LogLevel,
+  type LoggerOptions,
+  logger,
+  type TakumiWarning,
+} from "@takumi-rs/bindings-js/tools";
 export { cacheStats } from "./cache";
 export { measure, render, renderAnimation, renderSvg } from "./render";
 
