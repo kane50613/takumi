@@ -22,9 +22,6 @@ export type {
 
 export type ByteBuf = Uint8Array | ArrayBuffer;
 
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type ImageCacheMode = "auto" | "none";
-
 export type FontDetails = {
   name?: string;
   data: ByteBuf;
@@ -58,7 +55,7 @@ export type ImageInput = {
   /** The encoded image bytes, or raw RGBA pixels used without decoding. */
   data: ByteBuf | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
-  cache?: ImageCacheMode;
+  cache?: CacheMode;
 };
 
 export type PaintOptions = {

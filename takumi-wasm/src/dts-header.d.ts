@@ -44,9 +44,6 @@ export type AnimationOutputFormat = "webp" | "apng" | "gif";
 /** Gradient dithering algorithm. */
 export type DitheringAlgorithm = "none" | "ordered-bayer";
 
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type ImageCacheMode = "auto" | "none";
-
 export type RenderOptions = {
   /**
    * The width of the image. If not provided, the width will be automatically calculated based on the content.
@@ -211,7 +208,7 @@ export type ImageSource = {
   /** The encoded image bytes, or raw RGBA pixels used without decoding. */
   data: ByteBuf | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
-  cache?: ImageCacheMode;
+  cache?: CacheMode;
 };
 
 export type Font = FontDetails | ByteBuf;

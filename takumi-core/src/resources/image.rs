@@ -10,7 +10,6 @@ use std::str::FromStr;
 use std::{borrow::Cow, hash::Hash};
 use std::{str::from_utf8, sync::Arc};
 
-use serde::Deserialize;
 use thiserror::Error;
 #[cfg(feature = "svg")]
 use xxhash_rust::xxh3::Xxh3Default;
@@ -949,24 +948,12 @@ impl ImageError {
   }
 }
 
-/// Whether a cache keeps data: a decoded image per [`Cache::decode_image`] call, or a kind of data
-/// per [`CacheOptions`](crate::resources::cache::CacheOptions).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-#[non_exhaustive]
-pub enum ImageCacheMode {
-  /// Keep it for reuse, until it is evicted.
-  #[default]
-  Auto,
-  /// Keep none of it.
-  None,
-}
-
 #[cfg(all(test, feature = "png"))]
 mod encoded_tests {
   use std::sync::Arc;
 
-  use super::{ImageCacheMode, RenderedImage};
+  use super::RenderedImage;
+  use crate::resources::cache::CacheMode;
   use crate::{
     context::RenderContext,
     resources::{cache::Cache, image::ImageSource, image_buffer::ImageBuffer},
@@ -1025,7 +1012,7 @@ mod encoded_tests {
   fn encoded_decodes_at_draw_size_and_reuses() {
     let cache = Cache::default();
     let bytes = sized_png_bytes(64, 64);
-    let source = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    let source = cache.decode_image(&bytes, CacheMode::Auto).unwrap();
 
     let (first, scale) = rendered_buffer(&source, 16, 16);
     let (second, _) = rendered_buffer(&source, 16, 16);
@@ -1039,7 +1026,7 @@ mod encoded_tests {
   fn encoded_covers_the_larger_axis() {
     let cache = Cache::default();
     let bytes = sized_png_bytes(64, 64);
-    let source = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    let source = cache.decode_image(&bytes, CacheMode::Auto).unwrap();
 
     let (buffer, scale) = rendered_buffer(&source, 32, 16);
 
@@ -1051,7 +1038,7 @@ mod encoded_tests {
   fn encoded_never_upscales() {
     let cache = Cache::default();
     let bytes = sized_png_bytes(8, 8);
-    let source = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    let source = cache.decode_image(&bytes, CacheMode::Auto).unwrap();
 
     let (buffer, scale) = rendered_buffer(&source, 32, 32);
 

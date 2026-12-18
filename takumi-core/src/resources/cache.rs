@@ -24,6 +24,7 @@ use quick_cache::{
   DefaultHashBuilder, Lifecycle, OptionsBuilder, Weighter,
   sync::{Cache as Store, DefaultLifecycle},
 };
+use serde::Deserialize;
 use typed_builder::TypedBuilder;
 use xxhash_rust::xxh3::{Xxh3Builder, Xxh3Default, xxh3_64};
 
@@ -36,7 +37,7 @@ use crate::{
   resources::{
     glyph_cache::{CachedGlyph, GlyphCache, GlyphKey},
     held_fonts::{HeldFont, HeldFonts},
-    image::{ImageCacheMode, ImageError, ImageResult, ImageSource},
+    image::{ImageError, ImageResult, ImageSource},
     image_buffer::ImageBuffer,
   },
   style::{
@@ -73,6 +74,19 @@ struct Caches {
   fonts: HeldFonts,
 }
 
+/// Whether a cache keeps data: a decoded image per [`Cache::decode_image`] call, or a kind of data
+/// per [`CacheOptions`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum CacheMode {
+  /// Keep it for reuse, until it is evicted.
+  #[default]
+  Auto,
+  /// Keep none of it.
+  None,
+}
+
 /// The bytes a [`Cache`] keeps, and which kinds of data it keeps in them. `0` keeps nothing.
 #[derive(TypedBuilder, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -83,14 +97,14 @@ pub struct CacheOptions {
   pub max_bytes: u64,
   /// Whether to keep decoded images, and the SVG rasters and downscaled bitmaps drawn from them.
   #[builder(default)]
-  pub images: ImageCacheMode,
+  pub images: CacheMode,
   /// Whether to keep resolved glyphs, and the masks rasterized from glyphs and shapes.
   #[builder(default)]
-  pub glyphs: ImageCacheMode,
+  pub glyphs: CacheMode,
   /// Whether to keep the decoded font files a host holds, such as the fonts a binding registers,
   /// once no render leases or pins them.
   #[builder(default)]
-  pub fonts: ImageCacheMode,
+  pub fonts: CacheMode,
 }
 
 impl CacheOptions {
@@ -104,10 +118,10 @@ impl CacheOptions {
         Kind::Images => self.images,
         Kind::Glyphs => self.glyphs,
         // A leased font is held whatever the mode, which `HeldFonts` applies once it is not.
-        Kind::Fonts | Kind::Other => ImageCacheMode::Auto,
+        Kind::Fonts | Kind::Other => CacheMode::Auto,
       };
 
-      matches!(mode, ImageCacheMode::Auto)
+      matches!(mode, CacheMode::Auto)
     })
   }
 }
@@ -116,9 +130,9 @@ impl Default for CacheOptions {
   fn default() -> Self {
     Self {
       max_bytes: Self::DEFAULT_MAX_BYTES,
-      images: ImageCacheMode::default(),
-      glyphs: ImageCacheMode::default(),
-      fonts: ImageCacheMode::default(),
+      images: CacheMode::default(),
+      glyphs: CacheMode::default(),
+      fonts: CacheMode::default(),
     }
   }
 }
@@ -176,11 +190,11 @@ impl Cache {
   }
 
   /// The image `bytes` hold, decoded once across concurrent misses, and kept unless `mode` is
-  /// [`ImageCacheMode::None`].
-  pub fn decode_image(&self, bytes: &[u8], mode: ImageCacheMode) -> ImageResult {
+  /// [`CacheMode::None`].
+  pub fn decode_image(&self, bytes: &[u8], mode: CacheMode) -> ImageResult {
     let hash = xxh3_64(bytes);
 
-    if matches!(mode, ImageCacheMode::None) {
+    if matches!(mode, CacheMode::None) {
       return match self.0.images.get(hash) {
         Some(source) => Ok(source),
         None => ImageSource::from_bytes_uncached(bytes),
@@ -584,7 +598,7 @@ impl Pool {
 }
 
 /// Where one kind of data is kept in the pool, keeping nothing when its mode is
-/// [`ImageCacheMode::None`].
+/// [`CacheMode::None`].
 pub(crate) struct KindStore<V> {
   pool: Arc<Pool>,
   kind: PhantomData<fn() -> V>,
@@ -1110,8 +1124,8 @@ mod tests {
     let cache = Cache::default();
     let bytes = png_bytes();
 
-    let first = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-    let second = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    let first = cache.decode_image(&bytes, CacheMode::Auto).unwrap();
+    let second = cache.decode_image(&bytes, CacheMode::Auto).unwrap();
 
     match (&first, &second) {
       (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(Arc::ptr_eq(x, y)),
@@ -1124,8 +1138,8 @@ mod tests {
     let cache = Cache::default();
     let bytes = png_bytes();
 
-    let a = cache.decode_image(&bytes, ImageCacheMode::None).unwrap();
-    let b = cache.decode_image(&bytes, ImageCacheMode::None).unwrap();
+    let a = cache.decode_image(&bytes, CacheMode::None).unwrap();
+    let b = cache.decode_image(&bytes, CacheMode::None).unwrap();
 
     match (&a, &b) {
       (ImageSource::Bitmap(x), ImageSource::Bitmap(y)) => assert!(!Arc::ptr_eq(x, y)),
@@ -1158,7 +1172,7 @@ mod tests {
     let decoding = Cache::default();
     let drawing = Cache::default();
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
-    let source = decoding.decode_image(svg, ImageCacheMode::Auto).unwrap();
+    let source = decoding.decode_image(svg, CacheMode::Auto).unwrap();
     let raster = |cache: &Cache| {
       let host = RenderContext::builder()
         .fonts(Fonts::default().snapshot())
@@ -1197,7 +1211,7 @@ mod tests {
   fn an_svg_raster_without_pixels_is_refused_before_the_rasterizer_runs() {
     let cache = Cache::default();
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
-    let ImageSource::Svg(source) = cache.decode_image(svg, ImageCacheMode::Auto).unwrap() else {
+    let ImageSource::Svg(source) = cache.decode_image(svg, CacheMode::Auto).unwrap() else {
       panic!("expected an svg");
     };
     let host = RenderContext::builder()
@@ -1329,8 +1343,8 @@ mod tests {
     let bytes = png_bytes();
     let sheet = || cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
 
-    let a = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-    let b = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    let a = cache.decode_image(&bytes, CacheMode::Auto).unwrap();
+    let b = cache.decode_image(&bytes, CacheMode::Auto).unwrap();
 
     match (&a, &b) {
       (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(!Arc::ptr_eq(x, y)),
@@ -1346,7 +1360,7 @@ mod tests {
     let sheet = || cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
     let kept = sheet();
 
-    cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    cache.decode_image(&bytes, CacheMode::Auto).unwrap();
     cache.clear(Some(CacheKind::Images));
 
     assert_eq!(cache.stats().images.current, 0);
@@ -1363,7 +1377,7 @@ mod tests {
     let bytes = png_bytes();
     let kept = cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
 
-    cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    cache.decode_image(&bytes, CacheMode::Auto).unwrap();
     cache.clear(None);
 
     assert_eq!(cache.stats().images.current, 0);
@@ -1375,12 +1389,12 @@ mod tests {
 
   #[test]
   fn a_kind_of_mode_none_keeps_none_of_its_kind() {
-    let cache = CacheOptions::builder().images(ImageCacheMode::None).build();
+    let cache = CacheOptions::builder().images(CacheMode::None).build();
     let bytes = png_bytes();
     let sheet = || cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
 
-    let a = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-    let b = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    let a = cache.decode_image(&bytes, CacheMode::Auto).unwrap();
+    let b = cache.decode_image(&bytes, CacheMode::Auto).unwrap();
 
     match (&a, &b) {
       (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(!Arc::ptr_eq(x, y)),
@@ -1434,7 +1448,7 @@ mod tests {
     let bytes = png_bytes();
 
     for _ in 0..2 {
-      cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+      cache.decode_image(&bytes, CacheMode::Auto).unwrap();
       keep_sheet(&cache, 0, 64 << 10);
     }
 
@@ -1463,10 +1477,10 @@ mod tests {
   fn a_shared_cache_is_one_cache() {
     let bytes = png_bytes();
     let first = Cache::shared()
-      .decode_image(&bytes, ImageCacheMode::Auto)
+      .decode_image(&bytes, CacheMode::Auto)
       .unwrap();
     let second = Cache::shared()
-      .decode_image(&bytes, ImageCacheMode::Auto)
+      .decode_image(&bytes, CacheMode::Auto)
       .unwrap();
 
     match (&first, &second) {

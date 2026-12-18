@@ -27,7 +27,8 @@ use crate::{
   context::RenderContext,
   layout::{inline::InlineContentKind, length_utils::NaturalSize},
   resources::{
-    image::{ImageCacheMode, ImageError, ImageResult, ImageSource},
+    cache::CacheMode,
+    image::{ImageError, ImageResult, ImageSource},
     image_buffer::ImageBuffer,
   },
   style::{
@@ -200,7 +201,7 @@ impl ImageSourceInput {
   pub fn resolve(&self, context: &RenderContext) -> ImageResult {
     match self {
       Self::Url(src) => resolve_image(src, context),
-      Self::Buffer(data) => context.cache().decode_image(data, ImageCacheMode::Auto),
+      Self::Buffer(data) => context.cache().decode_image(data, CacheMode::Auto),
       Self::Rgba(raw) => Ok(raw.source.clone()),
       Self::Loaded(source) => Ok(source.clone()),
     }

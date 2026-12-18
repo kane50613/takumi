@@ -2,12 +2,9 @@
 //! every binding reports.
 
 use serde::{Deserialize, Serialize};
-use takumi_core::resources::{
-  cache::{
-    Cache, CacheKindStats as PoolKindStats, CacheMemoryStats as PoolMemoryStats,
-    CacheOptions as PoolOptions,
-  },
-  image::ImageCacheMode,
+use takumi_core::resources::cache::{
+  Cache, CacheKindStats as PoolKindStats, CacheMemoryStats as PoolMemoryStats, CacheMode,
+  CacheOptions as PoolOptions,
 };
 
 /// Options for constructing a renderer.
@@ -19,7 +16,7 @@ pub struct RendererOptions {
   /// The old name of [`CacheOptions::max_bytes`].
   pub cache_max_bytes: Option<f64>,
   /// The old bound on the bytes of fonts, which `0` sets [`CacheOptions::fonts`] to
-  /// [`ImageCacheMode::None`] for, unless `fonts` is set.
+  /// [`CacheMode::None`] for, unless `fonts` is set.
   pub font_cache_max_bytes: Option<f64>,
 }
 
@@ -31,11 +28,11 @@ pub struct CacheOptions {
   /// The bytes every kind of data shares, [`PoolOptions::DEFAULT_MAX_BYTES`] when absent.
   pub max_bytes: Option<f64>,
   /// [`PoolOptions`]'s `images`.
-  pub images: Option<ImageCacheMode>,
+  pub images: Option<CacheMode>,
   /// [`PoolOptions`]'s `glyphs`.
-  pub glyphs: Option<ImageCacheMode>,
+  pub glyphs: Option<CacheMode>,
   /// [`PoolOptions`]'s `fonts`, the decoded font files registered fonts and `@font-face` files hold.
-  pub fonts: Option<ImageCacheMode>,
+  pub fonts: Option<CacheMode>,
 }
 
 impl RendererOptions {
@@ -60,7 +57,7 @@ impl RendererOptions {
     if let Some(fonts) = cache.fonts {
       options.fonts = fonts;
     } else if self.font_cache_max_bytes == Some(0.0) {
-      options.fonts = ImageCacheMode::None;
+      options.fonts = CacheMode::None;
     }
 
     Cache::from(options)
