@@ -214,16 +214,21 @@ impl NodeSource {
 
         Ok(*parsed)
       }
-      Self::Html(html) => sources.parse(SourceKind::Html, &html, |html| {
-        let parsed = parse_html(html, FromHtmlOptions::default()).map_err(map_error)?;
-
-        Ok((parsed.node, parsed.css))
-      }),
+      Self::Html(html) => read_html(&html, sources),
       Self::Json(json) => sources.parse(SourceKind::Json, &json, |json| {
         element_from_json(json).map_err(|message| tagged(ErrorCode::InvalidInput, message))
       }),
     }
   }
+}
+
+/// The node tree and `<style>` CSS of `html`, from `sources` when it is the text it parsed last.
+pub(crate) fn read_html(html: &str, sources: &SourceCache) -> Result<ParsedSource> {
+  sources.parse(SourceKind::Html, html, |html| {
+    let parsed = parse_html(html, FromHtmlOptions::default()).map_err(map_error)?;
+
+    Ok((parsed.node, parsed.css))
+  })
 }
 
 /// Separates the code a reason is tagged with from its message, until [`throwing`] makes it the
