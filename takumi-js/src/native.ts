@@ -1,7 +1,7 @@
+import type { Cache } from "@takumi-rs/bindings-js";
 import type { ElementTree } from "@takumi-rs/bindings-js/tools";
 import { loadBackend } from "./backend/native";
 import { RendererProvider } from "./backend/renderer";
-import type { Cache } from "./cache";
 import type { NativeRendererChoice, Takumi } from "./render";
 import { type Renderer, type RendererOptions, rendererOf } from "./renderer";
 

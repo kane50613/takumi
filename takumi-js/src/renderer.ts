@@ -1,6 +1,6 @@
+import { type Cache, createCache, type SharedCacheOptions } from "@takumi-rs/bindings-js";
 import type { FontLoader } from "@takumi-rs/core";
 import type { RendererProvider } from "./backend/renderer";
-import { type Cache, createCache, type SharedCacheOptions } from "./cache";
 import { createTakumi, type RendererChoice, type Takumi } from "./render";
 
 /** Options for {@link createRenderer}. */
@@ -30,7 +30,11 @@ export function rendererOf<TChoice extends RendererChoice, TModule>(
   module: (choice: TChoice | undefined) => TModule | undefined,
   options: RendererOptions = {},
 ): Renderer<TChoice> {
-  const cache = createCache(provider);
+  const cache = createCache({
+    configure: (options) => provider.configure({ cache: options }),
+    clear: (kind) => provider.clearCache(kind),
+    stats: () => provider.cacheStats(),
+  });
 
   if (options.cache) {
     cache.configure(options.cache);

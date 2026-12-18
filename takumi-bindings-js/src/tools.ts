@@ -1,3 +1,4 @@
+export type { Cache, SharedCacheKind, SharedCacheOptions, SharedCacheStats } from "./cache";
 export type { EmojiType } from "./emoji";
 export type { RenderInput } from "./document";
 export { type EscapedHtml, type HtmlValue, html } from "./escaped-html";

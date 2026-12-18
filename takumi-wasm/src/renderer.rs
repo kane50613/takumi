@@ -14,7 +14,7 @@ use takumi_bindings_common::{
   source::{JsSourceCache, read_source},
   source_cache::ParsedSource,
 };
-use takumi_core::resources::cache::{Cache, CacheKind};
+use takumi_core::resources::cache::Cache;
 use wasm_bindgen::prelude::*;
 
 use crate::{helper::map_error, model::*};
@@ -85,20 +85,7 @@ impl Renderer {
     &self,
     #[wasm_bindgen(unchecked_param_type = "CacheKind | undefined")] kind: Option<String>,
   ) -> Result<(), js_sys::Error> {
-    let kind = kind
-      .map(|name| {
-        CacheKind::from_name(&name).ok_or_else(|| {
-          coded_js_error(
-            ErrorCode::InvalidInput,
-            format!("no cache kind is named {name:?}"),
-          )
-        })
-      })
-      .transpose()?;
-
-    self.cache.clear(kind);
-
-    Ok(())
+    self.fonts.clear_cache(kind)
   }
 
   /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning

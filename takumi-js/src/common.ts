@@ -47,7 +47,12 @@ export type {
   MeasuredTextRun,
   OutputFormat,
 } from "@takumi-rs/core";
-export type { Cache, SharedCacheKind, SharedCacheOptions, SharedCacheStats } from "./cache";
+export type {
+  Cache,
+  SharedCacheKind,
+  SharedCacheOptions,
+  SharedCacheStats,
+} from "@takumi-rs/bindings-js";
 export type { AnimationScene, ImagesInput } from "./render";
 export type { RendererOptions } from "./renderer";
 
