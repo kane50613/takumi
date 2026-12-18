@@ -80,16 +80,16 @@ export default function Showcase() {
               Feature your creation
             </h2>
             <p className="text-muted-foreground text-lg mb-10 max-w-125">
-              Add your project to the showcase so others can see what you built with Takumi.
+              Tell us what you built with Takumi, and we may feature it here.
             </p>
 
             <a
-              href="https://github.com/kane50613/takumi/edit/master/docs/app/data/showcase.ts"
+              href="https://github.com/kane50613/takumi/issues/3074"
               target="_blank"
               rel="noreferrer"
               className="group inline-flex items-center gap-3 px-8 py-4 bg-primary text-primary-foreground font-semibold rounded-full hover:bg-primary/90 transition-all shadow-[0_0_20px_-5px_--theme(--color-primary/0.4)] hover:shadow-[0_0_30px_-5px_--theme(--color-primary/0.6)] hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
             >
-              Add your project
+              Share your project
               <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
             </a>
           </div>

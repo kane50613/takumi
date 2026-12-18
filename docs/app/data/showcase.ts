@@ -1,4 +1,3 @@
-// Add your showcase projects here!
 // If no `title` provided, the hostname will be used as the title (or github owner/repo name).
 export const showcaseProjects: Project[] = [
   {
