@@ -105,10 +105,10 @@ export default function Image() {
 
 ## Render a PDF
 
-[`takumi-pdf`](/docs/pdf) renders the same kind of React component to a PDF. Import it from `takumi-pdf/next`, which loads its WebAssembly binary on the Node.js runtime, so it needs no `serverExternalPackages` entry.
+[`takumi-js/pdf`](/docs/pdf) renders the same kind of React component to a PDF, on the same native addon as images, so the `serverExternalPackages` entry above covers it.
 
 ```npm
-npm i takumi-pdf
+npm i takumi-js
 ```
 
 ```tsx title="app/invoice.pdf/Invoice.tsx"
@@ -123,7 +123,7 @@ export default function Invoice({ id }: { id: number }) {
 ```
 
 ```tsx title="app/invoice.pdf/route.tsx"
-import { render } from "takumi-pdf/next";
+import { render } from "takumi-js/pdf";
 import Invoice from "./Invoice";
 
 export async function GET() {

@@ -69,10 +69,10 @@ Add a server file route that returns an `ImageResponse`. The example reads the t
 
 ## Render a PDF
 
-[`takumi-pdf`](/docs/pdf) renders a React component to a PDF from a server file route. The `[.]` in the file name escapes the dot, so the route answers at `/invoice.pdf`.
+[`takumi-js/pdf`](/docs/pdf) renders a React component to a PDF from a server file route. The `[.]` in the file name escapes the dot, so the route answers at `/invoice.pdf`.
 
 ```npm
-npm i takumi-pdf
+npm i takumi-js
 ```
 
 ```tsx title="src/components/Invoice.tsx"
@@ -88,7 +88,7 @@ export default function Invoice({ id }: { id: number }) {
 
 ```tsx title="src/routes/invoice[.]pdf.tsx"
 import { createFileRoute } from "@tanstack/react-router";
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 import Invoice from "../components/Invoice";
 
 export const Route = createFileRoute("/invoice.pdf")({

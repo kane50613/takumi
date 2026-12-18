@@ -6,7 +6,7 @@ description: Render a one-page PDF at a fixed size or at the height of its conte
 Set `viewport` to render one page, such as a certificate, card, or label. Its size is in CSS px, 96 to the inch, so a 4 × 6 in label is 384 × 576. With both dimensions set, the page works like an image render: percentage heights resolve against the viewport, and content outside it is clipped.
 
 ```tsx twoslash title="Single-page viewport"
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(<div style={{ width: "100%", height: "100%" }}>Certificate</div>, {
   // [!code highlight]
@@ -22,7 +22,7 @@ Omit `height` and the page grows to fit its content, like a thermal receipt. Per
 import type { ReactNode } from "react";
 declare const receipt: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 // [!code highlight]
 const pdf = await render(receipt, { viewport: { width: 302 } }); // 80mm at 96 dpi

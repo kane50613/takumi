@@ -18,7 +18,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./tools": "./src/tools.ts",
-    "./nodes": "./src/nodes.ts"
+    "./nodes": "./src/nodes.ts",
+    "./pdf": "./src/pdf/index.ts"
   },
   "scripts": {
     "catalog": "bun scripts/google-fonts-catalog.ts",

@@ -1,7 +1,7 @@
 {
   "name": "takumi-js",
   "version": "2.23.2",
-  "description": "Render images, animations, and SVG from JSX, HTML, and CSS. No headless browser.",
+  "description": "Render images, animations, SVG, PDFs, and paint trees from JSX, HTML, and CSS. No headless browser.",
   "keywords": [
     "animated-webp",
     "css",
@@ -61,6 +61,16 @@
         "default": "./dist/response.cjs"
       }
     },
+    "./pdf": {
+      "import": {
+        "types": "./dist/pdf/index.d.mts",
+        "default": "./dist/pdf/index.mjs"
+      },
+      "require": {
+        "types": "./dist/pdf/index.d.cts",
+        "default": "./dist/pdf/index.cjs"
+      }
+    },
     "./node": {
       "import": {
         "types": "./dist/node.d.mts",
@@ -79,6 +89,26 @@
       "require": {
         "types": "./dist/wasm.d.cts",
         "default": "./dist/wasm.cjs"
+      }
+    },
+    "./wasm/pdf": {
+      "import": {
+        "types": "./dist/wasm/pdf.d.mts",
+        "default": "./dist/wasm/pdf.mjs"
+      },
+      "require": {
+        "types": "./dist/wasm/pdf.d.cts",
+        "default": "./dist/wasm/pdf.cjs"
+      }
+    },
+    "./paint": {
+      "import": {
+        "types": "./dist/paint/index.d.mts",
+        "default": "./dist/paint/index.mjs"
+      },
+      "require": {
+        "types": "./dist/paint/index.d.cts",
+        "default": "./dist/paint/index.cjs"
       }
     },
     "./helpers": {

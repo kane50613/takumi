@@ -16,8 +16,7 @@
     "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "takumi-js": "workspace:*",
-    "takumi-pdf": "workspace:*"
+    "takumi-js": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

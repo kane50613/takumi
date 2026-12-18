@@ -155,13 +155,13 @@ export default app.config({
             },
             {
               title: "PDF",
-              description: "Paged documents with takumi-pdf",
+              description: "Paged documents with takumi-js/pdf",
               url: "/docs/pdf",
               icon: tabIcon(<FileText size="100%" />, PDF_ACCENT),
             },
             {
               title: "Paint",
-              description: "Boxes, images, and text runs with takumi-paint",
+              description: "Boxes, images, and text runs with takumi-js/paint",
               url: "/docs/paint",
               icon: tabIcon(<Brush size="100%" />, PAINT_ACCENT),
             },

@@ -11,8 +11,7 @@
     "next": "16.5.0",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "takumi-js": "workspace:*",
-    "takumi-pdf": "workspace:*"
+    "takumi-js": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

@@ -10,7 +10,7 @@ Add links with `<a href>`, bookmarks with `outline`, and document properties wit
 An `<a>` with an `href` becomes a clickable link on every page its box touches:
 
 ```tsx twoslash title="Link to a website"
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(
   <p>
@@ -25,7 +25,7 @@ An inline link is clickable on each line it wraps across, while a block-level li
 `http`, `https`, `mailto`, and `tel` links open outside the document. An `href` that starts with `#` jumps to the element with that `id`:
 
 ```tsx twoslash title="Link within the document"
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(
   <div>
@@ -43,8 +43,8 @@ A link to a missing `id` or with another URL scheme gets no annotation.
 `<TargetPageNumber />` prints the page number of an internal link's target. Put it inside an `<a href="#id">`, or pass `href` so it renders its own link. In HTML input, put an element with the `targetPageNumber` class inside the link.
 
 ```tsx twoslash title="Build a table of contents"
-import { render } from "takumi-pdf";
-import { TargetPageNumber } from "takumi-pdf/primitives";
+import { render } from "takumi-js/pdf";
+import { TargetPageNumber } from "takumi-js/pdf";
 
 const pdf = await render(
   <div>
@@ -84,7 +84,7 @@ Set `outline: true` to build PDF bookmarks from `h1`–`h6`. A deeper heading ne
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 // [!code highlight]
 const pdf = await render(report, { outline: true });
@@ -100,7 +100,7 @@ Clicking a bookmark jumps to the page and position of its heading.
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(report, {
   lang: "en",

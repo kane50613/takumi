@@ -26,6 +26,8 @@ interface Outcome {
 interface OutputFiles {
   native: number;
   wasm: number;
+  /** The WebAssembly chunks shipped beside the core binary, by name. */
+  chunks: string[];
   inlined: number;
   referencesAddon: boolean;
 }
@@ -43,7 +45,13 @@ function* walk(directory: string): Generator<string> {
 }
 
 function inspect(out: string): OutputFiles {
-  const files: OutputFiles = { native: 0, wasm: 0, inlined: 0, referencesAddon: false };
+  const files: OutputFiles = {
+    native: 0,
+    wasm: 0,
+    chunks: [],
+    inlined: 0,
+    referencesAddon: false,
+  };
 
   for (const path of walk(out)) {
     // Next's standalone output ships sharp's addon too, which says nothing about takumi.
@@ -51,6 +59,13 @@ function inspect(out: string): OutputFiles {
       files.native += 1;
     } else if (path.endsWith(".wasm")) {
       files.wasm += 1;
+
+      // A bundler may hash the name, as in `takumi_wasm_pdf-Bx2.wasm`.
+      const chunk = /takumi_wasm_([a-z]+)(?:-[\w-]+)?\.wasm$/.exec(path)?.[1];
+
+      if (chunk && chunk !== "bg") {
+        files.chunks.push(chunk);
+      }
     } else if (/\.[cm]?js$/.test(path)) {
       if (statSync(path).size > INLINED_WASM_BYTES) {
         files.inlined += 1;
@@ -160,6 +175,12 @@ async function check(cell: Cell): Promise<Outcome> {
 
   if (backend !== cell.backend) {
     problems.push(`expected ${cell.backend} backend, found ${JSON.stringify(files)}`);
+  }
+
+  if (cell.chunks && files.chunks.toSorted().join() !== cell.chunks.toSorted().join()) {
+    problems.push(
+      `expected the ${cell.chunks.join(", ")} chunks, found ${files.chunks.join(", ")}`,
+    );
   }
 
   if (files.inlined > 0) {

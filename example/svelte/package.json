@@ -12,8 +12,7 @@
     "prepare": "svelte-kit sync || echo ''"
   },
   "dependencies": {
-    "takumi-js": "workspace:*",
-    "takumi-pdf": "workspace:*"
+    "takumi-js": "workspace:*"
   },
   "devDependencies": {
     "@sveltejs/adapter-vercel": "^7.0.5",

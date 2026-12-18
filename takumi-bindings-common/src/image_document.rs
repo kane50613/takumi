@@ -30,6 +30,7 @@ pub enum Output {
   Image,
   /// The image as a `data:` URL.
   DataUrl,
+  #[cfg(feature = "svg-output")]
   Svg,
   Measure,
 }
@@ -40,6 +41,7 @@ impl Output {
     match name {
       "image" => Some(Self::Image),
       "dataUrl" => Some(Self::DataUrl),
+      #[cfg(feature = "svg-output")]
       "svg" => Some(Self::Svg),
       "measure" => Some(Self::Measure),
       _ => None,
@@ -334,8 +336,11 @@ impl<S> ImageDocument<S> {
               }),
           )
         }
+        #[cfg(feature = "svg-output")]
+        #[cfg(feature = "svg-output")]
         Output::Svg => Ok(
-          takumi_svg::render_deflating(options.svg(node, draw).map_err(C::fail)?)
+          options
+            .render_svg(node, draw)
             .map_err(C::fail)?
             .map(|svg| Ok(Rendered::Text(svg))),
         ),

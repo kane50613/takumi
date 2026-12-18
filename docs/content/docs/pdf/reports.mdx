@@ -12,7 +12,7 @@ A report needs chapters that start on fresh pages, bookmarks or a table of conte
 ```tsx twoslash title="Start chapters on new pages"
 declare const chartSvg: string;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(
   <article>
@@ -43,7 +43,7 @@ const pdf = await render(
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(report, {
   // [!code highlight]
@@ -58,7 +58,7 @@ For a table of contents, link each chapter by its `id`. Here `chapters` is your 
 ```tsx twoslash title="Build a table of contents"
 declare const chapters: { id: string; title: string }[];
 // ---cut---
-import { TargetPageNumber } from "takumi-pdf/primitives";
+import { TargetPageNumber } from "takumi-js/pdf";
 
 <nav tw="flex flex-col gap-1 text-sm">
   {chapters.map((chapter) => (
@@ -82,8 +82,8 @@ A report header usually names the document and the period, and the footer carrie
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-pdf";
-import { PageNumber, TotalPages } from "takumi-pdf/primitives";
+import { render } from "takumi-js/pdf";
+import { PageNumber, TotalPages } from "takumi-js/pdf";
 
 const pdf = await render(report, {
   // [!code highlight]
@@ -112,7 +112,7 @@ Use `<table>` markup. Rows break between pages, and columns keep the same positi
 ```tsx twoslash title="Repeat table headers"
 declare const rows: { id: string; label: string; amount: string }[];
 // ---cut---
-import "takumi-pdf";
+import "takumi-js/pdf";
 
 <table tw="w-full text-xs">
   {/* [!code highlight] */}
@@ -145,14 +145,14 @@ declare const accounts: { id: string }[];
 declare function Statement(props: { account: (typeof accounts)[number] }): ReactNode;
 declare function save(id: string, pdf: Uint8Array): Promise<void>;
 // ---cut---
-import { createRenderer, googleFonts } from "takumi-pdf";
+import { createRenderer, googleFonts, render } from "takumi-js/pdf";
 
 // [!code highlight]
 using renderer = createRenderer();
 const fonts = await googleFonts({ families: ["Inter"] });
 
 for (const account of accounts) {
-  const pdf = await renderer.render(<Statement account={account} />, { fonts });
+  const pdf = await render(<Statement account={account} />, { fonts, renderer });
   await save(account.id, pdf);
 }
 ```

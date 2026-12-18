@@ -1927,18 +1927,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "takumi-paint-wasm"
-version = "0.0.0"
-dependencies = [
- "js-sys",
- "serde",
- "serde-wasm-bindgen",
- "takumi-bindings-common",
- "takumi-core",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "takumi-pdf"
 version = "0.22.2"
 dependencies = [
@@ -1964,18 +1952,6 @@ dependencies = [
  "xmp-writer",
  "yoke",
  "zune-jpeg",
-]
-
-[[package]]
-name = "takumi-pdf-wasm"
-version = "0.0.0"
-dependencies = [
- "js-sys",
- "serde",
- "serde-wasm-bindgen",
- "takumi-bindings-common",
- "takumi-core",
- "wasm-bindgen",
 ]
 
 [[package]]

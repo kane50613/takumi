@@ -1,15 +1,8 @@
 import { googleFonts } from "takumi-js";
 import wasm from "@takumi-rs/wasm/auto";
 import { createRenderer, defaultFallbacks, type Renderer } from "takumi-js/wasm";
-import pdfWasm from "takumi-pdf/wasm-url";
-// `no-init` over the entry that instantiates the module: the worker has the
-// asset URL already, and instantiating up front would defeat the lazy fetch.
-import {
-  createRenderer as createPdfRenderer,
-  type Renderer as PdfRenderer,
-} from "takumi-pdf/no-init";
-import paintWasm from "takumi-paint/wasm-url";
-import { createRenderer as createPainter, type Renderer as Painter } from "takumi-paint/no-init";
+import { render as renderPdf } from "takumi-js/wasm/pdf";
+import { paint } from "takumi-js/paint";
 import type { JSXElementConstructor, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { evaluateCodeExports } from "./evaluate";
@@ -66,24 +59,6 @@ let renderer: Renderer | undefined;
   postMessage({ type: "ready" });
 })();
 
-// The wasm module is fetched the first time a template asks for a PDF.
-let pdfRenderer: PdfRenderer | undefined;
-
-function loadPdfRenderer() {
-  pdfRenderer ??= createPdfRenderer({ module: pdfWasm });
-
-  return pdfRenderer;
-}
-
-// The paint module is fetched the first time the inspector asks for a tree.
-let painter: Painter | undefined;
-
-function loadPainter() {
-  painter ??= createPainter({ module: paintWasm });
-
-  return painter;
-}
-
 /** Everything a render needs beyond the tree itself. Each render fetches the images it draws. */
 async function loadResources(css: CssEntry[], options: PlaygroundOptions) {
   const fonts = await googleFonts({ families: GOOGLE_FONTS }).catch(() => undefined);
@@ -125,10 +100,9 @@ async function renderOutput({
   loadFallbacks,
 }: RenderInput): Promise<Output> {
   if (options.pdf) {
-    const pdf = loadPdfRenderer();
-
+    // The PDF chunk is fetched the first time a template asks for a PDF.
     return {
-      buffer: await pdf.render(node, { ...options.pdf, css, fonts, loadFallbacks }),
+      buffer: await renderPdf(node, { ...options.pdf, css, fonts, loadFallbacks, renderer }),
       kind: "pdf",
       format: "pdf",
     };
@@ -232,8 +206,9 @@ async function inspectRequest(id: number) {
   if (lastImage?.id !== id) throw new Error("a newer render replaced the one to inspect");
 
   const { node, options, fonts, css, loadFallbacks } = lastImage.input;
-  const paintRenderer = loadPainter();
-  const tree = await paintRenderer.paint(node, {
+  // The paint chunk is fetched the first time the inspector asks for a tree.
+  const tree = await paint(node, {
+    renderer,
     width: options.width,
     height: options.height,
     devicePixelRatio: options.devicePixelRatio,

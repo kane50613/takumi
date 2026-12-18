@@ -78,10 +78,10 @@ description: Generate Open Graph images for every static Astro page with astro-t
 
 ## Render a PDF
 
-An endpoint can render an Astro component to a PDF with [`takumi-pdf`](/docs/pdf). The Container API turns the component into HTML.
+An endpoint can render an Astro component to a PDF with [`takumi-js/pdf`](/docs/pdf). The Container API turns the component into HTML.
 
 ```npm
-npm i takumi-pdf
+npm i takumi-js
 ```
 
 The Container API returns only the component's markup, and Astro moves a plain `<style>` block to the page head. Mark the block `is:inline` so it stays in the HTML. Inline styles are not scoped, so they apply to the whole PDF.
@@ -102,7 +102,7 @@ const { id, total } = Astro.props;
 ```ts title="src/pages/invoice.pdf.ts"
 import type { APIRoute } from "astro";
 import { experimental_AstroContainer as AstroContainer } from "astro/container";
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 import Invoice from "../components/Invoice.astro";
 
 export const GET: APIRoute = async () => {

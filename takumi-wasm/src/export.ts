@@ -13,6 +13,10 @@ import {
 
 export * from "../pkg/takumi_wasm";
 export { default, default as init } from "../pkg/takumi_wasm";
+export { type Chunk, type ChunkSource, loadChunk, readChunksWith } from "./chunks";
+
+import { bind } from "./binding";
+import { loadChunk } from "./chunks";
 
 import {
   defaultDownloadsBytes,
@@ -58,6 +62,9 @@ export type RenderOptions = BackendRenderOptions<RenderOptionsInternal>;
 export type RenderAnimationOptions = BackendAnimationOptions<RenderAnimationOptionsInternal>;
 export type SvgRenderOptions = BackendSvgOptions<SvgRenderOptionsInternal>;
 
+/** Loads the chunk that draws and encodes images, which every image job runs. */
+const loadRaster = () => loadChunk("raster", () => import("@takumi-rs/wasm/chunks/raster"));
+
 /** Whether `output` is a measured node. */
 function isMeasured(output: unknown): output is MeasuredNode {
   return typeof output === "object" && output !== null && "runs" in output;
@@ -75,6 +82,7 @@ export class Renderer {
   constructor(options?: RendererOptions) {
     this.inner = throwingCoded(() => new RendererInternal(options));
     this.fonts = new FontRegistry(jobFontBackend(this.inner));
+    bind(this, { inner: this.inner, fonts: this.fonts });
   }
 
   render(
@@ -114,6 +122,7 @@ export class Renderer {
     source: Child | JsxChild[],
     options: SvgRenderOptions = {},
   ): Promise<string | Reported<string>> {
+    await loadChunk("svg", () => import("@takumi-rs/wasm/chunks/svg"));
     const reported = await this.run(source, options, "svg", isText);
 
     return options.report ? reported : reported.output;
@@ -145,6 +154,9 @@ export class Renderer {
       layout: { scenes, ...layout },
     } = splitExtras(options);
     const sources = scenes.map((scene) => ({ ...scene, node: toNativeSource(scene.node) }));
+
+    await loadRaster();
+
     const reported = await runJob(
       this.fonts,
       extras,
@@ -157,7 +169,7 @@ export class Renderer {
   }
 
   /** Renders `source` under `options` as `output`, fetching what it draws. */
-  private run<T>(
+  private async run<T>(
     source: Child | JsxChild[],
     options: RenderOptions | SvgRenderOptions,
     output: "image" | "dataUrl" | "svg" | "measure",
@@ -165,6 +177,8 @@ export class Renderer {
   ): Promise<Reported<T>> {
     const { extras, layout } = splitExtras(options);
     const native = toNativeSource(source);
+
+    await loadRaster();
 
     return runJob(
       this.fonts,

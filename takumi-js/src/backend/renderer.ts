@@ -158,3 +158,58 @@ export class RendererProvider<TModule = never> {
     return renderer;
   }
 }
+
+/**
+ * The renderers of one backend: the one an entry's top-level functions share, and each one its
+ * `createRenderer` made, which the PDF and paint entries of that backend render on too.
+ *
+ * @internal
+ */
+export class Renderers<TModule = never> {
+  /** The renderer the top-level functions share. */
+  readonly shared: RendererProvider<TModule>;
+  private readonly created = new WeakMap<
+    object,
+    { provider: RendererProvider<TModule>; module: TModule | undefined }
+  >();
+
+  constructor(private readonly load: (module?: TModule) => Promise<Backend>) {
+    this.shared = new RendererProvider(load);
+  }
+
+  /** The provider of a renderer of its own, with `fonts` registered for good. */
+  provider(fonts?: FontLoader[]): RendererProvider<TModule> {
+    return new RendererProvider(this.load, fonts);
+  }
+
+  /** Records `renderer`, which renders on `provider` with the binary `module`. */
+  adopt(renderer: object, provider: RendererProvider<TModule>, module: TModule | undefined): void {
+    this.created.set(renderer, { provider, module });
+  }
+
+  /**
+   * Runs `run` on `renderer`, which this backend's `createRenderer` made, else on the shared
+   * renderer with the binary `module`.
+   */
+  use<T>(
+    renderer: object | undefined,
+    module: TModule | undefined,
+    run: (renderer: BackendRenderer) => Promise<T>,
+  ): Promise<T> {
+    if (!renderer) {
+      return this.shared.use(module, run);
+    }
+
+    const created = this.created.get(renderer);
+
+    if (!created) {
+      return Promise.reject(
+        new TypeError(
+          "Pass a renderer from createRenderer of the same backend: takumi-js for takumi-js/pdf, takumi-js/wasm for takumi-js/wasm/pdf and takumi-js/paint",
+        ),
+      );
+    }
+
+    return created.provider.use(created.module, run);
+  }
+}

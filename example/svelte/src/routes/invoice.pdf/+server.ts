@@ -1,5 +1,5 @@
 import { render as renderSvelte } from "svelte/server";
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 import Invoice from "#lib/components/Invoice.svelte";
 
 export async function GET() {

@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 declare const invoice: ReactNode;
 declare const csv: string;
 // ---cut---
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render(invoice, {
   // [!code highlight]

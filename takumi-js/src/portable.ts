@@ -3,7 +3,7 @@ import type { ElementTree } from "@takumi-rs/bindings-js/tools";
 import type { InitInput } from "@takumi-rs/wasm";
 import { loadBackend } from "./backend/wasm";
 import type { BackendModule } from "./backend/wasm-init";
-import { RendererProvider } from "./backend/renderer";
+import { Renderers } from "./backend/renderer";
 import type { Takumi } from "./render";
 import { type Renderer, type RendererOptions, rendererOf } from "./renderer";
 
@@ -33,15 +33,27 @@ export type WasmRendererOptions = RendererOptions & {
  * ```
  */
 export function createRenderer(options?: WasmRendererOptions): Renderer<Record<never, never>> {
-  return rendererOf(
-    new RendererProvider<BackendModule>(loadBackend, options?.fonts),
+  const provider = renderers.provider(options?.fonts);
+  const renderer = rendererOf<Record<never, never>, BackendModule>(
+    provider,
     () => options?.module,
     options,
   );
+
+  renderers.adopt(renderer, provider, options?.module);
+
+  return renderer;
 }
 
+/**
+ * The WebAssembly renderers, which `takumi-js/wasm/pdf` and `takumi-js/paint` render on too.
+ *
+ * @internal
+ */
+export const renderers: Renderers<BackendModule> = new Renderers<BackendModule>(loadBackend);
+
 const takumi = rendererOf<WasmRendererChoice, BackendModule>(
-  new RendererProvider<BackendModule>(loadBackend),
+  renderers.shared,
   (choice) => choice?.module,
 );
 

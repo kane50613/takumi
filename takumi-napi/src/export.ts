@@ -10,13 +10,13 @@ import type {
 } from "../index";
 export type * from "../index";
 import { fromHtml as fromHtmlInternal, Renderer as RendererInternal } from "../index";
-
-/**
- * The binding's own renderer, which `takumi-pdf` renders PDFs on.
- *
- * @internal
- */
-export { RendererInternal as PdfBindingRenderer };
+import {
+  type MeasuredSize,
+  type MeasureOptions as PdfMeasureOptions,
+  measurePdfOn,
+  type RenderOptions as PdfRenderOptions,
+  renderPdfOn,
+} from "@takumi-rs/bindings-js/pdf";
 
 import {
   FontRegistry,
@@ -29,6 +29,7 @@ import {
 } from "@takumi-rs/bindings-js";
 import type {
   Reported,
+  RenderInput,
   BackendAnimationOptions,
   BackendRenderOptions,
   BackendSvgOptions,
@@ -73,6 +74,58 @@ export function fromHtml(html: string): ElementTree {
   return throwingCoded(() => fromHtmlInternal(html));
 }
 
+/** The binding behind each `Renderer`, which `renderPdf` and `measurePdf` render on. */
+const bindings = new WeakMap<
+  Renderer,
+  { inner: RendererInternal; fonts: FontRegistry<RegisteredFamily> }
+>();
+
+/** The binding behind `renderer`, which has to come from this package's `Renderer`. */
+function bindingOf(renderer: Renderer) {
+  const binding = bindings.get(renderer);
+
+  if (!binding) {
+    throw new TypeError("Pass a Renderer that @takumi-rs/core created");
+  }
+
+  return binding;
+}
+
+/**
+ * Renders a node tree, JSX, or an HTML string to PDF bytes on `renderer`, with the fonts and cache
+ * its image renders use.
+ */
+export function renderPdf(
+  renderer: Renderer,
+  node: RenderInput,
+  options: PdfRenderOptions & { report: true },
+): Promise<Reported<Uint8Array<ArrayBuffer>>>;
+export function renderPdf(
+  renderer: Renderer,
+  node: RenderInput,
+  options?: PdfRenderOptions,
+): Promise<Uint8Array<ArrayBuffer>>;
+export function renderPdf(
+  renderer: Renderer,
+  node: RenderInput,
+  options?: PdfRenderOptions,
+): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
+  const { inner, fonts } = bindingOf(renderer);
+
+  return renderPdfOn(inner, fonts, node, options);
+}
+
+/** Lays out a node tree on `renderer` as {@link renderPdf} would, and returns its size in CSS px. */
+export function measurePdf(
+  renderer: Renderer,
+  node: RenderInput,
+  options?: PdfMeasureOptions,
+): Promise<MeasuredSize> {
+  const { inner, fonts } = bindingOf(renderer);
+
+  return measurePdfOn(inner, fonts, node, options);
+}
+
 export class Renderer {
   private inner: RendererInternal;
   private fonts: FontRegistry<RegisteredFamily>;
@@ -80,6 +133,7 @@ export class Renderer {
   constructor(options?: RendererOptions) {
     this.inner = throwingCoded(() => new RendererInternal(options));
     this.fonts = new FontRegistry(this.inner);
+    bindings.set(this, { inner: this.inner, fonts: this.fonts });
   }
 
   render(

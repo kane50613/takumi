@@ -1,4 +1,4 @@
-import type { XmpSchema } from "takumi-pdf";
+import type { XmpSchema } from "takumi-js/pdf";
 
 export const invoice = {
   number: "INV-2026-0042",

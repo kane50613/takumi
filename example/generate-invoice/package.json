@@ -5,7 +5,7 @@
   "module": "index.tsx",
   "dependencies": {
     "react": "catalog:",
-    "takumi-pdf": "workspace:*"
+    "takumi-js": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "catalog:",

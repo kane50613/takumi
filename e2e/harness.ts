@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
+import { Glob } from "bun";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { join } from "node:path";
 
 const SERVER_TIMEOUT_MS = 60_000;
 
@@ -94,4 +96,26 @@ export async function serve(
     server.kill();
     await server.exited;
   }
+}
+
+// The published core package loads its binary from a per-platform package, so build one from the local `.node`.
+export function packPlatformPackage(repo: string, packs: string): string {
+  const [binary] = [...new Glob("core.*.node").scanSync(join(repo, "takumi-napi"))];
+
+  if (!binary) {
+    throw new Error("takumi-napi has no built core.*.node binary");
+  }
+
+  const name = `@takumi-rs/core-${binary.slice("core.".length, -".node".length)}`;
+  const directory = join(packs, "platform");
+
+  mkdirSync(directory, { recursive: true });
+  cpSync(join(repo, "takumi-napi", binary), join(directory, binary));
+  writeFileSync(
+    join(directory, "package.json"),
+    JSON.stringify({ name, version: "0.0.0", main: binary }),
+  );
+  run(["bun", "pm", "pack", "--quiet", "--filename", join(packs, "platform.tgz")], directory);
+
+  return join(packs, "platform.tgz");
 }

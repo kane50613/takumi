@@ -174,7 +174,7 @@ const image = await renderer.render(html, {
 
 `images` takes the images you already hold, plus the same [fetch limits](#fetch-limits) as `takumi-js`. The renderer keeps the fonts it loads, so a later render reuses them. Call `renderer.dispose()` to release them, or declare it with `using` to dispose of it at the end of the scope.
 
-Renderers from `createRenderer()` in `takumi-pdf` and `takumi-paint` fetch the same way. A PDF's header, footer, and page bands count as part of the document.
+Renderers from `createRenderer()` in `takumi-js/pdf` and `takumi-js/paint` fetch the same way. A PDF's header, footer, and page bands count as part of the document.
 
 ## Fetch limits
 

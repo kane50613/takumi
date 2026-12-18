@@ -10,5 +10,10 @@
     "nitro": "3.0.260903-beta",
     "nuxt": "4.6.4",
     "takumi-pdf": "file:.packs/takumi-pdf.tgz"
+  },
+  "overrides": {
+    "@takumi-rs/core": "file:.packs/core.tgz",
+    "@takumi-rs/wasm": "file:.packs/wasm.tgz",
+    "takumi-js": "file:.packs/takumi-js.tgz"
   }
 }

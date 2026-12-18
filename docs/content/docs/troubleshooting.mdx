@@ -9,15 +9,16 @@ Search this page for the error message from your build or server logs. If the fa
 
 Check that your import matches the runtime and bundler. The table lists the import for each target.
 
-| Target                                  | Import                                            |
-| --------------------------------------- | ------------------------------------------------- |
-| Node.js, Bun                            | `takumi-js` / `takumi-pdf`                        |
-| Cloudflare Workers, Deno, edge runtimes | `takumi-js/wasm` / `takumi-pdf`                   |
-| Node.js or Bun without the native addon | `takumi-js/wasm`                                  |
-| A Next.js route on the Node.js runtime  | `takumi-js` / `takumi-pdf/next`                   |
-| A Next.js route on the Edge runtime     | `takumi-js/wasm` / `takumi-pdf/next`              |
-| A browser bundle, image output          | `@takumi-rs/wasm` plus `@takumi-rs/wasm/wasm-url` |
-| A browser or web worker bundle, PDF     | `takumi-pdf/no-init` plus `takumi-pdf/wasm-url`   |
+| Target                                  | Import                                               |
+| --------------------------------------- | ---------------------------------------------------- |
+| Node.js, Bun                            | `takumi-js` / `takumi-js/pdf`                        |
+| Cloudflare Workers, Deno, edge runtimes | `takumi-js/wasm` / `takumi-js/wasm/pdf`              |
+| Node.js or Bun without the native addon | `takumi-js/wasm` / `takumi-js/wasm/pdf`              |
+| A Next.js route on the Node.js runtime  | `takumi-js` / `takumi-js/pdf`                        |
+| A Next.js route on the Edge runtime     | `takumi-js/wasm` / `takumi-js/wasm/pdf`              |
+| A browser bundle, image output          | `@takumi-rs/wasm` plus `@takumi-rs/wasm/wasm-url`    |
+| A browser or web worker bundle, PDF     | `takumi-js/wasm/pdf` plus `@takumi-rs/wasm/wasm-url` |
+| A paint tree, on any runtime            | `takumi-js/paint`                                    |
 
 `takumi-js` always loads the native addon, and `takumi-js/wasm` always renders with WebAssembly, whatever export conditions your bundler sets. Only the WebAssembly binary's loader follows them.
 
@@ -27,11 +28,11 @@ Check that your import matches the runtime and bundler. The table lists the impo
 
 Load the WebAssembly binary yourself.
 
-```ts title="takumi-pdf"
-import { render } from "takumi-pdf/no-init";
-import wasmUrl from "takumi-pdf/wasm-url";
+```ts title="takumi-js/wasm/pdf"
+import { render } from "takumi-js/wasm/pdf";
+import wasmUrl from "@takumi-rs/wasm/wasm-url";
 
-const pdf = await render("<h1>Invoice 1042</h1>", { module: wasmUrl });
+const pdf = await render("<h1>Invoice 1042</h1>", { module: fetch(wasmUrl) });
 ```
 
 ```ts title="takumi-js"
@@ -57,7 +58,7 @@ const config: NextConfig = {
 };
 ```
 
-The package holds a native `.node` addon, which no bundler can inline. `takumi-pdf` needs no entry here, because it runs on WebAssembly only.
+The package holds a native `.node` addon, which no bundler can inline. `takumi-js/pdf` renders on the same addon, so the entry covers PDFs too.
 
 ### Cannot find module '@takumi-rs/core-42dc295dcb05a7ef'
 
@@ -148,7 +149,7 @@ const config: NextConfig = {
 On webpack or Rspack with `target: "node"`, upgrade instead:
 
 ```npm
-npm install takumi-pdf@latest @takumi-rs/wasm@latest
+npm install takumi-js@latest @takumi-rs/wasm@latest
 ```
 
 The rule tells the bundler to instantiate the binary itself. The bundler then looks for wasm-bindgen glue next to the binary, but the package ships the glue in `dist` and only the binary in `pkg`.
@@ -158,17 +159,17 @@ The rule tells the bundler to instantiate the binary itself. The bundler then lo
 Upgrade, then build again:
 
 ```npm
-npm install takumi-pdf@latest @takumi-rs/wasm@latest
+npm install takumi-js@latest @takumi-rs/wasm@latest
 ```
 
 Rspack parsed the binary as JavaScript, for the same reason as above.
 
-### ENOENT: no such file or directory, open '.../pkg/takumi_pdf_wasm_bg.wasm'
+### ENOENT: no such file or directory, open '.../pkg/takumi_wasm_bg.wasm'
 
 Mark the package external for that build:
 
 ```js title="esbuild"
-esbuild.build({ external: ["takumi-pdf"] });
+esbuild.build({ external: ["@takumi-rs/wasm"] });
 ```
 
 The Node.js entry finds the binary with `new URL(specifier, import.meta.url)`. esbuild, Rollup, and Bun's bundler flatten that entry into one file and leave the call alone, so the path points next to your output instead of into `node_modules`. Vite, webpack, and Turbopack rewrite the call and copy the binary, so they need no change.
@@ -178,7 +179,7 @@ The Node.js entry finds the binary with `new URL(specifier, import.meta.url)`. e
 Keep the package external for SSR:
 
 ```ts title="vite.config.ts"
-export default { ssr: { external: ["takumi-pdf"] } };
+export default { ssr: { external: ["@takumi-rs/wasm"] } };
 ```
 
 Vite writes the client asset and the server chunk to different directories. The entry checks the usual layouts for the binary, and an external package skips that search. If your framework must bundle the package, [open an issue](https://github.com/kane50613/takumi/issues) with your output layout.
@@ -190,7 +191,7 @@ Vite writes the client asset and the server chunk to different directories. The 
 Check that each font's `unicodeRange` includes the characters the error names, and that its family is in the `font-family` stack. If none of your fonts has them, add one that does to your `fonts` list. Every package you render with exports `googleFonts`:
 
 ```ts title="Add a Devanagari font"
-import { googleFonts, render } from "takumi-pdf";
+import { googleFonts, render } from "takumi-js/pdf";
 
 const pdf = await render(document, {
   fonts: [...fonts, ...(await googleFonts({ families: ["Noto Sans Devanagari"] }))],

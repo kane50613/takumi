@@ -6,8 +6,6 @@
 **Render JSX, HTML, and CSS to images, SVG, PDFs, or a paint tree without a headless browser.**
 
 [![npm version](https://img.shields.io/npm/v/takumi-js?label=takumi-js)](https://www.npmjs.com/package/takumi-js)
-[![npm version](https://img.shields.io/npm/v/takumi-pdf?label=takumi-pdf)](https://www.npmjs.com/package/takumi-pdf)
-[![npm version](https://img.shields.io/npm/v/takumi-paint?label=takumi-paint)](https://www.npmjs.com/package/takumi-paint)
 [![crates.io](https://img.shields.io/crates/v/takumi?label=takumi)](https://crates.io/crates/takumi)
 [![npm downloads](https://img.shields.io/npm/dm/%40takumi-rs%2Fcore?label=downloads)](https://www.npmjs.com/package/@takumi-rs/core)
 [![license](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
@@ -23,8 +21,8 @@ Takumi is a Rust layout engine whose block, inline, flexbox, grid, and table lay
 | Package                                                                      | Output                                                        | Runtime                                            |
 | :--------------------------------------------------------------------------- | :------------------------------------------------------------ | :------------------------------------------------- |
 | [`takumi-js`](./takumi-js) ([docs](https://takumi.kane.tw/docs/))            | PNG, JPEG, WebP, ICO, raw RGBA, SVG, animated WebP, APNG, GIF | Node.js, Bun (native), Workers and browsers (Wasm) |
-| [`takumi-pdf`](./takumi-pdf-js) ([docs](https://takumi.kane.tw/docs/pdf))    | Paged or single-page PDF with selectable text                 | Node.js, Bun, Workers, and browsers (Wasm)         |
-| [`takumi-paint`](./takumi-paint) ([docs](https://takumi.kane.tw/docs/paint)) | Paint tree of boxes, text runs, and images with resolved CSS  | Node.js, Bun, Workers, and browsers (Wasm)         |
+| [`takumi-js/pdf`](./takumi-js) ([docs](https://takumi.kane.tw/docs/pdf))     | Paged or single-page PDF with selectable text                 | Node.js, Bun (native), Workers and browsers (Wasm) |
+| [`takumi-js/paint`](./takumi-js) ([docs](https://takumi.kane.tw/docs/paint)) | Paint tree of boxes, text runs, and images with resolved CSS  | Node.js, Bun, Workers, and browsers (Wasm)         |
 | [`takumi`](./takumi) ([docs](https://docs.rs/takumi))                        | Images, animations, and SVG from a node tree or HTML          | Rust                                               |
 | [`takumi-cli`](./takumi-cli) ([docs](https://takumi.kane.tw/docs/cli))       | Images, SVG, and PDF from HTML files in allowed directories   | Terminal                                           |
 
@@ -35,9 +33,8 @@ Low-level bindings live in [`@takumi-rs/core`](./takumi-napi) and [`@takumi-rs/w
 Install the package for your output. The examples below use Bun to run JSX directly.
 
 ```bash
-bun i takumi-js      # PNG, JPEG, WebP, SVG, animations
-bun i takumi-pdf     # paged PDF
-bun i takumi-paint   # paint tree
+bun i takumi-js                    # images, SVG, animations, and PDF
+bun i takumi-js @takumi-rs/wasm    # paint trees, or any output on WebAssembly
 ```
 
 ### Image
@@ -63,8 +60,8 @@ await writeFile("./output.png", image);
 Save this as `document.tsx` and run `bun document.tsx` to write an A4 PDF with a page-number footer.
 
 ```tsx
-import { render } from "takumi-pdf";
-import { PageNumber, TotalPages } from "takumi-pdf/primitives";
+import { render } from "takumi-js/pdf";
+import { PageNumber, TotalPages } from "takumi-js/pdf";
 import { writeFile } from "node:fs/promises";
 
 const pdf = await render(
@@ -90,7 +87,7 @@ await writeFile("invoice.pdf", pdf);
 Save this as `paint.tsx` and run `bun paint.tsx` to print each text run with its font.
 
 ```tsx
-import { paint } from "takumi-paint";
+import { paint } from "takumi-js/paint";
 
 const tree = await paint(
   <div style={{ width: 240, padding: 16, background: "#F7F3EC" }}>
@@ -225,7 +222,7 @@ Start from the [Rust example](./example/rust) or the [crate docs](https://docs.r
 - **Typography and scripts** handles Arabic shaping, bidirectional text, `lang`-aware CJK glyphs, emoji (with matching fonts), `text-fit`, `text-wrap: balance` and `pretty`, and `offset-path` text.
 - **Images and animations** renders masks, clipping, blend modes, SVG filters (`feTurbulence`, `feDisplacementMap`), conic gradients, and `@keyframes` animations to WebP, APNG, GIF, or video frames.
 - **PDF documents** handles page breaks, widows and orphans (default 2), repeating headers, footers, and table `<thead>`/`<tfoot>`, selectable subsetted text, bookmarks (`outline: true`), Factur-X attachments, and tagged PDF by default ([PDF/A and PDF/UA](https://takumi.kane.tw/docs/pdf/conformance)).
-- **Runtimes** ships prebuilt native bindings for Node.js and Bun (macOS, Linux glibc/musl, Windows on x64 and ARM64), WebAssembly for Cloudflare Workers and browsers (`takumi-pdf` and `takumi-paint` use Wasm everywhere), and the `takumi` Rust crate.
+- **Runtimes** ships prebuilt native bindings for Node.js and Bun (macOS, Linux glibc/musl, Windows on x64 and ARM64), WebAssembly for Cloudflare Workers and browsers, and the `takumi` Rust crate.
 
 ## Migrating & Tradeoffs
 
