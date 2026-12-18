@@ -5,6 +5,6 @@ import { preload } from "../dist/preload.mjs";
 // Have to force override the prototype to be WebAssembly.Module
 Object.setPrototypeOf(module, WebAssembly.Module.prototype);
 
-preload({ module });
+preload(module);
 
 export * from "../dist/export.mjs";
