@@ -723,6 +723,13 @@ macro_rules! define_style {
 
         const COUNT: usize = Self::EXPECT_INFO.len();
 
+        /// The longhands the shorthand expands into.
+        fn longhands(self) -> &'static [LonghandId] {
+          static LONGHANDS: [&[LonghandId]; ShorthandId::COUNT] = [$(&[$(LonghandId::$target),+],)*];
+
+          LONGHANDS[self as usize]
+        }
+
         const SNAKE_NAMES: [&'static str; Self::COUNT] =
           [$(stringify!($shorthand),)*];
 
@@ -923,11 +930,7 @@ macro_rules! define_style {
           match self {
             Self::Ignored | Self::Custom => PropertyMask::default(),
             Self::Longhand(property) => [property].into_iter().collect(),
-            Self::Shorthand(property) => match property {
-              $(ShorthandId::[<$shorthand:camel>] => {
-                [$(LonghandId::$target),+].into_iter().collect()
-              })*
-            },
+            Self::Shorthand(property) => property.longhands().iter().copied().collect(),
             Self::All => LonghandId::affected_by_all(),
           }
         }
