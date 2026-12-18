@@ -1,12 +1,23 @@
 import { expect, test } from "bun:test";
-import { cacheStats, render } from "../src";
+import { cache, render } from "../src";
 
-test("cacheStats reports the shared renderer after its first render", async () => {
-  await render(<div style={{ width: 10, height: 10 }} className="box" />, {
-    width: 10,
-    height: 10,
-    css: ".box { background: rgb(255, 0, 0); }",
-  });
+const box = <div style={{ width: 10, height: 10 }} className="box" />;
+const options = { width: 10, height: 10, css: ".box { background: rgb(255, 0, 0); }" };
 
-  expect(cacheStats()?.memory.current).toBeGreaterThan(0);
+test("cache.stats reports the shared renderer after its first render", async () => {
+  await render(box, options);
+
+  expect(cache.stats().memory.current).toBeGreaterThan(0);
+});
+
+test("cache.configure starts a renderer that keeps the new cache", async () => {
+  await render(box, options);
+  cache.configure({ maxBytes: 0 });
+
+  expect(cache.stats().memory.current).toBe(0);
+
+  await render(box, options);
+
+  expect(cache.stats().images.current).toBe(0);
+  cache.configure({});
 });
