@@ -158,7 +158,7 @@ impl Painter {
         .images(images)
         .grapheme_images(options.grapheme_images.unwrap_or_default())
         .cache(self.cache.clone())
-        .stylesheet(stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?)
+        .stylesheet(stylesheet(&self.cache, options.css).map_err(map_error)?)
         .font_families(options.font_families.map(FontFamily::from_names))
         .lang(lang)
         .build(),

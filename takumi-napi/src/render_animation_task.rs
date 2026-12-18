@@ -3,7 +3,7 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use serde::de::{IgnoredAny, value::Error as ValueError};
 use takumi_bindings_common::{
-  Scenes, css_or_stylesheets,
+  Scenes,
   input::decode_images,
   number::round,
   options::{Draw, RenderAnimationOptions},
@@ -73,17 +73,8 @@ impl AnimationInput {
       &self.state.cache,
       &options.images.take().unwrap_or_default(),
     );
-    let Scenes { nodes, css } = Scenes::read(
-      scenes,
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      NodeSource::into_parts,
-    )?;
-    let stylesheet = stylesheet(
-      &self.state.cache,
-      css,
-      options.keyframes.take().unwrap_or_default(),
-    )
-    .map_err(map_error)?;
+    let Scenes { nodes, css } = Scenes::read(scenes, options.css.take(), NodeSource::into_parts)?;
+    let stylesheet = stylesheet(&self.state.cache, css).map_err(map_error)?;
     let draw = Draw {
       fonts: &self.fonts,
       cache: &self.state.cache,

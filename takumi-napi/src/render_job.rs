@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
 use takumi_bindings_common::{
-  css_or_stylesheets,
   input::decode_images,
   options::{Draw, RenderOptions},
 };
@@ -27,11 +26,7 @@ impl RenderJob {
     mut options: RenderOptions,
     state: Arc<RendererState>,
   ) -> Self {
-    let input = RenderInput::new(
-      source,
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      options.keyframes.take().unwrap_or_default(),
-    );
+    let input = RenderInput::new(source, options.css.take());
 
     Self {
       input: Some(input),

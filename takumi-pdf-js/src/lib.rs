@@ -202,7 +202,7 @@ impl PdfRenderer {
       fonts: self
         .fonts
         .for_needs(&mut options.font_families, listed, &options.font_scope),
-      stylesheet: stylesheet(&self.cache, options.css.take(), Vec::new()).map_err(map_error)?,
+      stylesheet: stylesheet(&self.cache, options.css.take()).map_err(map_error)?,
       cache: self.cache.clone(),
       font_families: options.font_families.take().map(FontFamily::from_names),
     })
@@ -353,7 +353,7 @@ impl PdfRenderer {
         viewport,
         fonts: &fonts,
         node,
-        stylesheet: stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?,
+        stylesheet: stylesheet(&self.cache, options.css).map_err(map_error)?,
         images,
         grapheme_images,
         cache: self.cache.clone(),
