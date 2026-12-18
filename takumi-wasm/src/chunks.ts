@@ -4,11 +4,17 @@
  */
 export type Chunk = "svg" | "pdf" | "paint";
 
-/** A chunk's binary: its compiled module or bytes, or a promise of either or of a module namespace holding one. */
-export type ChunkSource =
+/** A chunk's compiled module or bytes, or a promise of either. */
+type ChunkBinary =
   | WebAssembly.Module
   | BufferSource
-  | PromiseLike<WebAssembly.Module | BufferSource | { default: WebAssembly.Module | BufferSource }>;
+  | PromiseLike<WebAssembly.Module | BufferSource>;
+
+/**
+ * A chunk's binary, or a promise of it or of a module namespace holding it, as a
+ * `@takumi-rs/wasm/chunks/*` entry exports one.
+ */
+export type ChunkSource = ChunkBinary | PromiseLike<ChunkBinary | { default: ChunkBinary }>;
 
 /** The core instance's exports, which every chunk imports as `primary`. */
 let core: WebAssembly.Exports | undefined;
@@ -82,7 +88,7 @@ export function loadChunk(chunk: Chunk, source: () => ChunkSource): Promise<void
   if (!pending) {
     pending = (async () => {
       const resolved = await source();
-      const binary = isModuleNamespace(resolved) ? resolved.default : resolved;
+      const binary = await (isModuleNamespace(resolved) ? resolved.default : resolved);
       const module =
         binary instanceof WebAssembly.Module ? binary : await WebAssembly.compile(binary);
 
@@ -99,8 +105,8 @@ export function loadChunk(chunk: Chunk, source: () => ChunkSource): Promise<void
 }
 
 function isModuleNamespace(
-  value: WebAssembly.Module | BufferSource | { default: WebAssembly.Module | BufferSource },
-): value is { default: WebAssembly.Module | BufferSource } {
+  value: ChunkBinary | { default: ChunkBinary },
+): value is { default: ChunkBinary } {
   return typeof value === "object" && value !== null && "default" in value;
 }
 
