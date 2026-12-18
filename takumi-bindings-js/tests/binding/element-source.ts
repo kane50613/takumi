@@ -50,7 +50,7 @@ export function testElementSource(Renderer: BindingRenderer): void {
 
       await expect(
         renderer.render({ tagName: "", children: ["x"] }, { width: 8, height: 8 }),
-      ).rejects.toThrow(/missing field `tag`/);
+      ).rejects.toThrow(/missing field `tagName`/);
     });
   });
 }
