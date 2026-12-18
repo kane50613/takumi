@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { container, image, text } from "@takumi-rs/helpers";
+import { container, image, text } from "../src/export";
 import { Renderer, type FontLoader } from "../bundlers/node";
 
 const assets = new URL("../../assets/", import.meta.url);
@@ -66,7 +66,7 @@ const scene = (index: number, family: string) =>
     },
     children: [
       image({ src: "logo.png", width: 24 + (index % 3) * 8, height: 24 }),
-      text(`#${index} ${family} renders the quick brown fox`),
+      text({ text: `#${index} ${family} renders the quick brown fox` }),
     ],
   });
 
@@ -169,7 +169,7 @@ describe("one renderer under concurrent calls", () => {
   }, 120_000);
 
   test("renders the same with a font cache that releases fonts mid-flight", async () => {
-    using renderer = new Renderer({ fontCacheMaxBytes: 1 });
+    using renderer = new Renderer({ cache: { fonts: "none" } });
 
     expect(await concurrently(renderer)).toEqual(expected);
   }, 120_000);

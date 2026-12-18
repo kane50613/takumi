@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import { container, text } from "@takumi-rs/helpers";
+import { container, text } from "../src/export";
 import { toNativeSource } from "@takumi-rs/bindings-js";
 import { type Node, Renderer } from "../bundlers/node";
 
@@ -11,7 +11,7 @@ afterAll(() => renderer.free());
 
 const card = container({
   style: { width: 64, height: 32, backgroundColor: "rgb(30, 64, 175)", padding: 4 },
-  children: [text("Hi", { color: "white", fontSize: 12 })],
+  children: [text({ text: "Hi", style: { color: "white", fontSize: 12 } })],
 });
 
 describe("a JSON source", () => {
@@ -23,8 +23,11 @@ describe("a JSON source", () => {
   });
 
   test.each([
-    ["an unreadable value", text("x", { width: "wider" })],
-    ["a value of the wrong type", text("x", { justifyContent: 123 as unknown as "center" })],
+    ["an unreadable value", text({ text: "x", style: { width: "wider" } })],
+    [
+      "a value of the wrong type",
+      text({ text: "x", style: { justifyContent: 123 as unknown as "center" } }),
+    ],
   ])("warns about %s as the tree does", (_, node) => {
     const warnings = (source: Parameters<typeof inner.render>[0]) => {
       const warn = spyOn(console, "warn").mockImplementation(() => {});

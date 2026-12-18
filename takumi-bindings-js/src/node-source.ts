@@ -1,4 +1,4 @@
-import type { Node } from "@takumi-rs/helpers";
+import type { Node } from "./types";
 
 const LONE_SURROGATE = /\p{Cs}/u;
 

@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { container, text } from "@takumi-rs/helpers";
-import { Renderer } from "../src/export";
+import { container, Renderer, text } from "../src/export";
 
 const monoData = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
 
 const node = (fontFamily: string) =>
   container({
     style: { width: 256, height: 64, fontFamily, fontSize: 32, backgroundColor: "#fff" },
-    children: [text("mono 0O1lI")],
+    children: [text({ text: "mono 0O1lI" })],
   });
 
 const options = { width: 256, height: 64 } as const;

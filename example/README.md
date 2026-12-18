@@ -20,10 +20,10 @@ bun install
 
 ### Image examples
 
-Examples that use `takumi-js` need the helpers, both bindings, and `takumi-js` itself:
+Examples that use `takumi-js` need the Google Fonts catalog, both bindings, and `takumi-js` itself:
 
 ```bash
-bun run --filter ./takumi-helpers build
+bun run --filter ./takumi-bindings-js catalog
 bun run --filter ./takumi-napi build
 bun run --filter ./takumi-napi build:js
 bun run --filter ./takumi-wasm build
@@ -32,10 +32,10 @@ bun run --filter ./takumi-js build
 
 ### PDF examples
 
-Examples that use `takumi-pdf` need the helpers and `takumi-pdf`:
+Examples that use `takumi-pdf` need the Google Fonts catalog and `takumi-pdf`:
 
 ```bash
-bun run --filter ./takumi-helpers build
+bun run --filter ./takumi-bindings-js catalog
 bun run --filter ./takumi-pdf-js build
 ```
 

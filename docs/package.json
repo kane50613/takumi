@@ -47,7 +47,6 @@
     "@shikijs/transformers": "^4.6.0",
     "@tailwindcss/vite": "catalog:",
     "@takumi-rs/core": "workspace:*",
-    "@takumi-rs/helpers": "workspace:*",
     "@takumi-rs/wasm": "workspace:*",
     "@types/bun": "catalog:",
     "@types/mdx": "^2.0.14",

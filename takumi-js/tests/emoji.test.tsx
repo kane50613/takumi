@@ -1,4 +1,4 @@
-import { expect, mock, spyOn, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { type Fallback, render } from "../src";
 
 const twemoji = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/svg/1f600.svg";
@@ -56,26 +56,6 @@ test("fetches no emoji image with emoji: false", async () => {
   await render(<div style={{ fontSize: 20 }}>😀</div>, { ...raw, emoji: false, images: { fetch } });
 
   expect(fetch).not.toHaveBeenCalled();
-});
-
-test('treats the deprecated emoji: "from-font" as false, warning once', async () => {
-  const fetch = stubFetch();
-  const warn = spyOn(console, "warn").mockImplementation(() => {});
-  const options = { ...raw, emoji: "from-font", images: { fetch } } as const;
-
-  await render(<div style={{ fontSize: 20 }}>😀</div>, options);
-  await render(<div style={{ fontSize: 20 }}>😀</div>, options);
-
-  const deprecations = warn.mock.calls.filter(([message]) =>
-    String(message).includes("deprecated"),
-  );
-
-  warn.mockRestore();
-
-  expect(fetch).not.toHaveBeenCalled();
-  expect(deprecations).toEqual([
-    ['takumi: `emoji: "from-font"` is deprecated, use `emoji: false` instead.'],
-  ]);
 });
 
 test("draws a ZWJ sequence as one image, keeping it text", async () => {
@@ -153,19 +133,6 @@ test("loads the font loadFallbacks returns with the render", async () => {
 
   expect(fetch).not.toHaveBeenCalled();
   expect(Buffer.from(image).equals(Buffer.from(withoutFont))).toBe(false);
-});
-
-test("hands loadFallbackFonts an emoji whose image fails to fetch", async () => {
-  const fetch = mock(async (_url: string | URL | Request) => new Response(null, { status: 404 }));
-  const loadFallbackFonts = mock((_characters: string[]) => undefined);
-
-  await render(<div style={{ fontSize: 20 }}>😀</div>, {
-    ...raw,
-    images: { fetch },
-    loadFallbackFonts,
-  });
-
-  expect(loadFallbackFonts.mock.calls).toEqual([[["😀"]]]);
 });
 
 test("leaves a grapheme image of its own that fails to fetch to the fonts, without rejecting", async () => {

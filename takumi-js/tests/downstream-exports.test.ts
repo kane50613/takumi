@@ -6,7 +6,7 @@ import { join } from "node:path";
 // https://github.com/fuma-nama/fumadocs/blob/8364cb7ee14b4fa73f56684de6cf18fee8cd3272/packages/radix-ui/src/og/takumi.tsx
 const imported = {
   "takumi-napi": ["."],
-  "takumi-wasm": ["./no-bundler", "./takumi_wasm_bg.wasm"],
+  "takumi-wasm": [".", "./takumi_wasm_bg.wasm"],
   "takumi-js": ["./response", "./helpers"],
 };
 

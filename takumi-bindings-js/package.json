@@ -2,21 +2,28 @@
   "name": "@takumi-rs/bindings-js",
   "version": "0.0.7",
   "private": true,
-  "description": "Font registration, prepared renders, and document input shared by the takumi bindings, which bundle it.",
+  "description": "Node builders, JSX conversion, font and image loading, and prepared renders shared by the takumi bindings, which bundle it.",
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./tools": "./src/tools.ts"
   },
   "scripts": {
+    "catalog": "bun scripts/google-fonts-catalog.ts",
     "typecheck": "bun check"
   },
   "dependencies": {
-    "@takumi-rs/helpers": "workspace:*"
+    "ultrahtml": "^1.7.0"
   },
   "devDependencies": {
     "@types/bun": "catalog:",
     "@types/react": "catalog:",
-    "react": "catalog:"
+    "@types/react-dom": "catalog:",
+    "hono": "^4.13.23",
+    "lucide-react": "catalog:",
+    "preact": "^11.2.0",
+    "react": "catalog:",
+    "react-dom": "catalog:"
   }
 }

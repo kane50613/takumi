@@ -13,7 +13,7 @@ const pixelHeight = height * dpr;
 const glass = { x: 280, y: 320, width: 640, height: 240, radius: 48 };
 
 const assets = join(import.meta.dirname, "../../../assets");
-const fonts = await googleFonts(["Instrument Sans", "Noto Serif", "Noto Sans TC"]);
+const fonts = await googleFonts({ families: ["Instrument Sans", "Noto Serif", "Noto Sans TC"] });
 const images = [
   {
     src: "wallpaper",

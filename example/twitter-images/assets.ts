@@ -19,7 +19,7 @@ export async function loadFonts(module: AssetModule) {
       ...details,
     };
   });
-  const subsets = module.googleFonts ? await googleFonts(module.googleFonts) : [];
+  const subsets = module.googleFonts ? await googleFonts({ families: module.googleFonts }) : [];
 
   return [...loaders, ...subsets];
 }

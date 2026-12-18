@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, image } from "@takumi-rs/helpers";
+import { container, image } from "../src/export";
 import { Renderer } from "../bundlers/node";
 
 const fontPath = join(

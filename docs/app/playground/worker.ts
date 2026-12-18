@@ -1,8 +1,7 @@
-import { googleFonts, prepareImages } from "takumi-js/helpers";
-import { extractEmojis } from "takumi-js/helpers/emoji";
+import { googleFonts } from "takumi-js/helpers";
 import { fromJsx } from "takumi-js/helpers/jsx";
-import type { FetchedImage, Node } from "takumi-js/helpers";
-import wasm, { init, Renderer } from "takumi-js/wasm";
+import type { Node } from "takumi-js/helpers";
+import wasm, { defaultFallbacks, init, Renderer } from "takumi-js/wasm";
 import pdfWasm from "takumi-pdf/wasm-url";
 // `no-init` over the entry that instantiates the module: the worker has the
 // asset URL already, and instantiating up front would defeat the lazy fetch.
@@ -43,7 +42,10 @@ function imageSize({ width = 1200, height = 630 }: PlaygroundOptions): ImageSize
   return { width, height };
 }
 
-const fetchCache = new Map<string, Promise<ArrayBuffer>>();
+/** The encoding `options` asks for, with `quality` only on the formats that read it. */
+function outputFormat({ format = "png", quality }: PlaygroundOptions) {
+  return format === "jpeg" || format === "webp" ? { format, quality } : { format };
+}
 
 function postMessage(message: RenderMessageInput, transfer?: Transferable[]) {
   return self.postMessage(message, { transfer });
@@ -82,17 +84,14 @@ function loadPainter() {
   return painter;
 }
 
-/** Everything a render needs beyond the tree itself, fetched once per request. */
-async function loadResources(node: Node, css: CssEntry[]) {
-  const [images, fonts] = await Promise.all([
-    prepareImages<FetchedImage>({ node, fetchCache }),
-    googleFonts(GOOGLE_FONTS).catch(() => undefined),
-  ]);
+/** Everything a render needs beyond the tree itself. Each renderer's `prepare` fetches the images. */
+async function loadResources(css: CssEntry[], options: PlaygroundOptions) {
+  const fonts = await googleFonts({ families: GOOGLE_FONTS }).catch(() => undefined);
 
   return {
-    images,
     fonts: fonts ?? [FALLBACK_FONT_URL],
     css,
+    loadFallbacks: defaultFallbacks({ emoji: options.emoji ?? "twemoji" }),
     notice: fonts ? undefined : "Google Fonts unreachable · Latin fallback",
   };
 }
@@ -121,20 +120,16 @@ async function renderOutput({
   node,
   options,
   size,
-  images,
   fonts,
   css,
+  loadFallbacks,
 }: RenderInput): Promise<Output> {
   if (options.pdf) {
     const pdf = await loadPdfRenderer();
+    const prepared = await pdf.prepare(node, { ...options.pdf, css, fonts, loadFallbacks });
 
     return {
-      buffer: await pdf.render(node, {
-        ...options.pdf,
-        css,
-        images,
-        fonts,
-      }),
+      buffer: await pdf.render(prepared),
       kind: "pdf",
       format: "pdf",
     };
@@ -143,26 +138,37 @@ async function renderOutput({
   if (options.animation) {
     const { durationMs, fps = 30, format = "webp" } = options.animation;
 
+    const prepared = await renderer.prepareAnimation({
+      scenes: [{ node, durationMs }],
+      width: size.width,
+      height: size.height,
+      format,
+      quality: options.quality,
+      fps,
+      devicePixelRatio: options.devicePixelRatio,
+      fonts,
+      css,
+      loadFallbacks,
+    });
+
     return {
-      buffer: await renderer.renderAnimation({
-        scenes: [{ node, durationMs }],
-        width: size.width,
-        height: size.height,
-        format,
-        fps,
-        quality: options.quality,
-        devicePixelRatio: options.devicePixelRatio,
-        images,
-        fonts,
-        css,
-      }),
+      buffer: await renderer.renderAnimation(prepared),
       kind: "animation",
       format,
     };
   }
 
+  const prepared = await renderer.prepare(node, {
+    width: options.width,
+    height: options.height,
+    devicePixelRatio: options.devicePixelRatio,
+    css,
+    fonts,
+    loadFallbacks,
+  });
+
   return {
-    buffer: await renderer.render(node, { ...options, css, images, fonts }),
+    buffer: await renderer.render(prepared, outputFormat(options)),
     kind: "image",
     format: options.format ?? "png",
   };
@@ -197,15 +203,13 @@ async function renderRequest(renderer: Renderer, id: number, code: string) {
     });
   }
 
-  const emojified = extractEmojis(node, options.emoji ?? "twemoji");
-  const { notice, ...resources } = await loadResources(emojified, effectiveCss);
+  const { notice, ...resources } = await loadResources(effectiveCss, options);
   const start = performance.now();
-  const output = await renderOutput({ renderer, node: emojified, options, size, ...resources });
+  const output = await renderOutput({ renderer, node, options, size, ...resources });
   const duration = performance.now() - start;
   const inspection = output.kind === "pdf" ? await inspectPdf(output.buffer) : undefined;
 
-  lastImage =
-    output.kind === "image" ? { id, input: { node: emojified, options, ...resources } } : undefined;
+  lastImage = output.kind === "image" ? { id, input: { node, options, ...resources } } : undefined;
 
   postMessage(
     {
@@ -229,16 +233,17 @@ async function renderRequest(renderer: Renderer, id: number, code: string) {
 async function inspectRequest(id: number) {
   if (lastImage?.id !== id) throw new Error("a newer render replaced the one to inspect");
 
-  const { node, options, images, fonts, css } = lastImage.input;
+  const { node, options, fonts, css, loadFallbacks } = lastImage.input;
   const paintRenderer = await loadPainter();
-  const tree = await paintRenderer.paint(node, {
+  const prepared = await paintRenderer.prepare(node, {
     width: options.width,
     height: options.height,
     devicePixelRatio: options.devicePixelRatio,
-    images,
     fonts,
     css,
+    loadFallbacks,
   });
+  const tree = await paintRenderer.paint(prepared);
 
   postMessage({
     type: "inspect-result",

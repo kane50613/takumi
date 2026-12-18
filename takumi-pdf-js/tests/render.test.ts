@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
-import { container, text } from "@takumi-rs/helpers";
-import { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import { container, PageNumber, PdfRenderer, text, TotalPages } from "takumi-pdf";
 
 const renderer = new PdfRenderer();
 
@@ -36,13 +35,15 @@ function notoSansTc(): Uint8Array {
 function rows(count: number) {
   return container({
     style: { display: "flex", flexDirection: "column", width: "100%" },
-    children: Array.from({ length: count }, (_, i) => text(`Row ${i + 1}`, { fontSize: 16 })),
+    children: Array.from({ length: count }, (_, i) =>
+      text({ text: `Row ${i + 1}`, style: { fontSize: 16 } }),
+    ),
   });
 }
 
 const doc = container({
   style: { display: "flex", width: "100%", height: "100%", backgroundColor: "#ffffff" },
-  children: [text("Hello PDF", { fontSize: 32 })],
+  children: [text({ text: "Hello PDF", style: { fontSize: 32 } })],
 });
 
 test("renders a single fixed page", async () => {
@@ -71,7 +72,7 @@ test("renders an HTML string with its own stylesheet", async () => {
 });
 
 test("object stylesheet rules match CSS strings in render and measure", async () => {
-  const node = container({ className: "card", children: [text("Hello PDF")] });
+  const node = container({ className: "card", children: [text({ text: "Hello PDF" })] });
   const viewport = { width: 600, height: 300 };
   const css = [{ selector: ".card", style: { width: 200, height: 100, "--accent": "red" } }];
   const stylesheet = ".card { width: 200px; height: 100px; --accent: red }";
@@ -107,9 +108,9 @@ test("paginates and substitutes footer counters", async () => {
     footer: container({
       style: { display: "flex", columnGap: 3, fontSize: 12 },
       children: [
-        text("Page"),
+        text({ text: "Page" }),
         container({ className: "pageNumber" }),
-        text("of"),
+        text({ text: "of" }),
         container({ className: "totalPages trad-chinese-informal" }),
       ],
     }),
@@ -145,7 +146,7 @@ test("page counter primitives fill per page and pull their counter face", async 
     fonts: [
       {
         name: "Primitive CJK",
-        ranges: [[0x4e00, 0x9fff]],
+        unicodeRange: [[0x4e00, 0x9fff]],
         data: () => {
           loaded = true;
           return notoSansTc();
@@ -183,7 +184,7 @@ test("keeps a face the page counter needs but the document never uses", async ()
     fonts: [
       {
         name: "Counter CJK",
-        ranges: [[0x4e00, 0x9fff]],
+        unicodeRange: [[0x4e00, 0x9fff]],
         data: () => notoSansTc(),
       },
     ],
@@ -246,7 +247,7 @@ test("rejects an unknown size keyword", async () => {
 test("measures a band at full page width with counters filled", async () => {
   const footer = container({
     style: { display: "flex", columnGap: 3, fontSize: 12 },
-    children: [text("Page"), container({ className: "pageNumber" })],
+    children: [text({ text: "Page" }), container({ className: "pageNumber" })],
   });
   const size = await renderer.measure(footer, { size: { width: 400, height: 300 } });
 
@@ -363,7 +364,7 @@ test("rejects a filter a PDF cannot express", async () => {
 
 const uncoveredDoc = container({
   style: { display: "flex", padding: 24 },
-  children: [text("uncovered क", { fontSize: 16 })],
+  children: [text({ text: "uncovered क", style: { fontSize: 16 } })],
 });
 
 const uncoveredViewport = { width: 200, height: 100 };
@@ -431,7 +432,7 @@ test("loads font subsets for characters only a stylesheet adds", async () => {
   const cyrillic = subset("cyrillic", [0x400, 0x4ff]);
   const greek = subset("greek", [0x370, 0x3ff]);
 
-  await new PdfRenderer().render(container({ tagName: "div", children: [text("a")] }), {
+  await new PdfRenderer().render(container({ tagName: "div", children: [text({ text: "a" })] }), {
     viewport: { width: 100, height: 100 },
     css: ["div::before { content: 'Ж' }"],
     fonts: [latin, cyrillic, greek],
@@ -464,8 +465,11 @@ test("a header's invalid style value warns and the PDF still renders", async () 
   const warn = spyOn(console, "warn").mockImplementation(() => {});
 
   try {
-    const pdf = await renderer.render(container({ children: [text("Body")] }), {
-      header: container({ children: [text("Header")], style: { justifyContent: "star" } }),
+    const pdf = await renderer.render(container({ children: [text({ text: "Body" })] }), {
+      header: container({
+        children: [text({ text: "Header" })],
+        style: { justifyContent: "star" },
+      }),
     });
 
     expect(pdfHeader(pdf)).toBe("%PDF-");

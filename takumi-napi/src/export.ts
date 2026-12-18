@@ -38,7 +38,6 @@ export type {
   FontLoader,
   ImageLoader,
   ImagesInput,
-  FallbackFontsLoader,
   OutputFormatOptions,
   PrepareImagesInput,
 } from "@takumi-rs/bindings-js";
@@ -49,6 +48,7 @@ export type {
   FallbacksLoader,
 } from "@takumi-rs/bindings-js";
 export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
+export * from "@takumi-rs/bindings-js/tools";
 
 export type RenderOptions = BackendRenderOptions<RenderOptionsInternal>;
 export type RenderAnimationOptions = BackendAnimationOptions<RenderAnimationOptionsInternal>;

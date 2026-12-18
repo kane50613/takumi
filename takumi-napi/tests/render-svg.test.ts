@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { container, text } from "@takumi-rs/helpers";
+import { container, Renderer, text } from "../src/export";
 import { Glob } from "bun";
-import { Renderer } from "../src/export";
 
 const repoRoot = join(import.meta.dir, "../..");
 const glob = new Glob("assets/fonts/**/*.{woff2,ttf}");
@@ -16,7 +15,7 @@ const renderer = new Renderer();
 await Promise.all(fontBuffers.map((font) => renderer.registerFont(font)));
 
 const node = container({
-  children: [text("Vector")],
+  children: [text({ text: "Vector" })],
   style: {
     justifyContent: "center",
     alignItems: "center",

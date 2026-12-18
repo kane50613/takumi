@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, type Declarations, image, text } from "@takumi-rs/helpers";
+import { container, type Declarations, image, text } from "../src/export";
 import { type Node, Renderer } from "../index";
 import { toNativeSource } from "@takumi-rs/bindings-js";
 
@@ -17,7 +17,7 @@ const options = { width: 240, height: 120, format: "raw" as const };
 const nested = (levels: number, style?: Declarations): Node =>
   Array.from({ length: levels - 1 }).reduce<Node>(
     (child) => container({ children: [child] }),
-    text("deep", style),
+    text({ text: "deep", style }),
   );
 
 const card = container({
@@ -34,8 +34,8 @@ const card = container({
     fontFamily: undefined,
   },
   children: [
-    text("CPU · node-07 😀", { fontSize: 13.5, color: "#8b93a7" }),
-    text("42.7 %", { fontSize: 22, fontWeight: 600, letterSpacing: -0.4 }),
+    text({ text: "CPU · node-07 😀", style: { fontSize: 13.5, color: "#8b93a7" } }),
+    text({ text: "42.7 %", style: { fontSize: 22, fontWeight: 600, letterSpacing: -0.4 } }),
     image({ src: "https://example.com/a.png", width: undefined, height: 10 }),
   ],
 });
@@ -49,11 +49,11 @@ describe("toNativeSource", () => {
 
   test.each([
     ["bytes", image({ src: new Uint8Array([1, 2, 3]) as unknown as string })],
-    ["a lone surrogate", text("cut \uD83D")],
-    ["a non-finite number", text("x", { fontSize: Number.NaN })],
-    ["a class instance", { ...text("x"), tagName: new Date(0) } as unknown as Node],
-    ["a bigint", { ...text("x"), tagName: 1n } as unknown as Node],
-    ["a function", { ...text("x"), tagName: () => "p" } as unknown as Node],
+    ["a lone surrogate", text({ text: "cut \uD83D" })],
+    ["a non-finite number", text({ text: "x", style: { fontSize: Number.NaN } })],
+    ["a class instance", { ...text({ text: "x" }), tagName: new Date(0) } as unknown as Node],
+    ["a bigint", { ...text({ text: "x" }), tagName: 1n } as unknown as Node],
+    ["a function", { ...text({ text: "x" }), tagName: () => "p" } as unknown as Node],
     ["a string past 64 KiB", image({ src: `data:image/png;base64,${"A".repeat(64 * 1024)}` })],
   ])("keeps a tree holding %s as the tree", (_, node) => {
     expect(toNativeSource(node)).toEqual(node);
@@ -102,8 +102,11 @@ describe("a JSON source", () => {
   });
 
   test.each([
-    ["an unreadable value", text("x", { width: "wider" })],
-    ["a value of the wrong type", text("x", { justifyContent: 123 as unknown as "center" })],
+    ["an unreadable value", text({ text: "x", style: { width: "wider" } })],
+    [
+      "a value of the wrong type",
+      text({ text: "x", style: { justifyContent: 123 as unknown as "center" } }),
+    ],
   ])("warns about %s as the tree does", async (_, node) => {
     const warnings = async (source: Node | string | { json: string }) => {
       const warn = spyOn(console, "warn").mockImplementation(() => {});

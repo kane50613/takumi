@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, text } from "@takumi-rs/helpers";
+import { container, text } from "../src/export";
 import { Renderer } from "../bundlers/node";
 
 const fontsRoot = join(import.meta.dir, "../../assets/fonts");
@@ -16,7 +16,7 @@ afterAll(() => {
 await renderer.registerFont(manropeFont);
 
 const node = container({
-  children: [text("Vector")],
+  children: [text({ text: "Vector" })],
   style: {
     justifyContent: "center",
     alignItems: "center",

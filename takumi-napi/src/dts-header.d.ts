@@ -7,8 +7,7 @@ import type {
   CssInput,
   Node,
   RendererOptions,
-} from "@takumi-rs/helpers";
-import type { Properties } from "csstype";
+} from "@takumi-rs/bindings-js";
 
 export type {
   ContainerNode,
@@ -16,7 +15,7 @@ export type {
   NodeMetadata,
   RgbaImage,
   TextNode,
-} from "@takumi-rs/helpers";
+} from "@takumi-rs/bindings-js";
 
 export type {
   CacheMode,
@@ -53,10 +52,6 @@ export interface FontDetails {
    * subset of a family under the same `name` with its own ranges.
    */
   unicodeRange?: [number, number][];
-  /** @deprecated Register under `name` with `unicodeRange` instead. */
-  subsetOf?: string;
-  /** @deprecated Ignored; `unicodeRange` decides which subset serves a codepoint. */
-  subsetRank?: number;
   /**
    * CSS generic family keyword this font resolves for, so stacks ending in e.g.
    * `monospace` reach it without naming the family.
@@ -81,19 +76,6 @@ export type Font = FontDetails | ByteBuf;
 
 /** A font of a render's `fonts` list, described before its bytes arrive. */
 type ListedFont = Pick<FontDetails, "name" | "weight" | "style" | "unicodeRange"> & { key: string };
-
-/** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-export type KeyframesMap = Record<string, Record<string, Properties>>;
-/** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-export type KeyframesRuleList = {
-  name: string;
-  keyframes: {
-    offsets: number[];
-    declarations: Record<string, Properties>;
-  }[];
-}[];
-/** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-export type Keyframes = KeyframesMap | KeyframesRuleList;
 
 /** Output format for animated images. */
 export type AnimationOutputFormat = "webp" | "apng" | "gif";
@@ -155,10 +137,6 @@ export interface RenderAnimationOptions {
    * object.
    */
   css?: CssInput[];
-  /** @deprecated Use `css` instead. Will be removed in v3. */
-  stylesheets?: Array<string>;
-  /** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-  keyframes?: Keyframes;
   /**
    * The device pixel ratio.
    * @default 1.0
@@ -210,10 +188,6 @@ export interface RenderOptions {
    * object.
    */
   css?: CssInput[];
-  /** @deprecated Use `css` instead. Will be removed in v3. */
-  stylesheets?: Array<string>;
-  /** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-  keyframes?: Keyframes;
   /**
    * The device pixel ratio.
    * @default 1.0
@@ -259,10 +233,6 @@ export interface SvgRenderOptions {
    * object.
    */
   css?: CssInput[];
-  /** @deprecated Use `css` instead. Will be removed in v3. */
-  stylesheets?: Array<string>;
-  /** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-  keyframes?: Keyframes;
   /** The animation timeline time in milliseconds. */
   timeMs?: number;
   /**

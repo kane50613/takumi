@@ -1,20 +1,17 @@
 import type * as napi from "@takumi-rs/core";
 import type * as wasm from "@takumi-rs/wasm";
 import {
+  type CssInput,
   defaultFallbacks,
+  type EmojiType,
   type EscapedHtml,
+  type FetchOptions,
+  type FromJsxOptions,
+  type Node,
+  type ReactElementLike,
   resolveDocument,
   sheetsOf,
 } from "@takumi-rs/bindings-js";
-import type { EmojiType } from "@takumi-rs/helpers/emoji";
-import {
-  type CssInput,
-  type FetchOptions,
-  type ImageFetchCache,
-  type Node,
-  type ReactElementLike,
-} from "@takumi-rs/helpers";
-import type { FromJsxOptions } from "@takumi-rs/helpers/jsx";
 import { defaultRenderer, type Renderer } from "./backend/renderer";
 import type { ReactNode } from "react";
 
@@ -26,8 +23,6 @@ export type ImagesInput =
   | (FetchOptions & {
       /** Pre-fetched entries, same as the array form. */
       sources?: ImageLoader[];
-      /** @deprecated A render without its own `fetch` keeps its downloads in a store the renderers share. When set, it keeps the images and `@font-face` files this render downloads instead. */
-      fetchCache?: ImageFetchCache;
       /** Decode-cache default for every image this render; a source's own `cache` wins. */
       cache?: NonNullable<ImageLoader["cache"]>;
       /** Throw on any fetch failure; if `false`, failed images are left out of the render. @default true */
@@ -41,12 +36,11 @@ type SharedRenderExtras = {
   jsx?: FromJsxOptions;
   images?: ImagesInput;
   /**
-   * The emoji set to draw the emoji no loaded font draws from. `false` leaves them to the fonts, as
-   * the deprecated `"from-font"` does. A `loadFallbacks` of your own replaces this.
+   * The emoji set to draw the emoji no loaded font draws from. `false` leaves them to the fonts. A
+   * `loadFallbacks` of your own replaces this.
    * @default "twemoji"
    */
-  // TODO(v3): remove `"from-font"`.
-  emoji?: EmojiType | false | "from-font";
+  emoji?: EmojiType | false;
 };
 
 type ManagedRendererOptions = {
@@ -62,15 +56,10 @@ type Managed<TInner> =
 /** `Omit` that distributes over unions, keeping the `format` tagged union intact. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-/** The wrapper-level CSS inputs, replacing the backends' `stylesheets` field. */
+/** The wrapper-level CSS input, which also takes a single entry outside a list. */
 type CssOptions = {
   /** CSS to apply before rendering, one string or a list cascading in order. */
   css?: CssInput | readonly CssInput[];
-  /**
-   * CSS stylesheets to apply before rendering.
-   * @deprecated Use `css` instead. Will be removed in v3.
-   */
-  stylesheets?: string[];
 };
 
 type InnerRenderOptions = DistributiveOmit<
@@ -111,7 +100,6 @@ type PipelineOptions = Partial<SharedRenderExtras> &
     width?: number;
     height?: number;
     css?: CssInput | readonly CssInput[];
-    stylesheets?: string[];
   };
 
 export type RenderInput = ReactNode | ReactElementLike | Node | string | EscapedHtml;
@@ -123,17 +111,6 @@ async function resolveRenderer(options?: PipelineOptions): Promise<Renderer> {
   }
 
   return defaultRenderer.get(options?.module);
-}
-
-/** The emoji set `emoji` names, defaulting to Twemoji. */
-function emojiSet(emoji: SharedRenderExtras["emoji"] = "twemoji"): EmojiType | false {
-  if (emoji === "from-font") {
-    warnDeprecated('`emoji: "from-font"`', "`emoji: false`");
-
-    return false;
-  }
-
-  return emoji;
 }
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
@@ -149,35 +126,14 @@ function bindingOptions(
     images: _images,
     signal: _signal,
     css: _css,
-    stylesheets: _stylesheets,
     ...rest
   } = options ?? {};
 
   return { ...rest, css };
 }
 
-const warnedDeprecations = new Set<string>();
-
-/** Warns once per process that `option` is deprecated in favor of `replacement`. */
-function warnDeprecated(option: string, replacement: string): void {
-  if (warnedDeprecations.has(option)) {
-    return;
-  }
-
-  warnedDeprecations.add(option);
-  console.warn(`takumi: ${option} is deprecated, use ${replacement} instead.`);
-}
-
 function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInput[] {
-  if (options?.css !== undefined && options?.stylesheets !== undefined) {
-    throw new Error("pass either `css` or `stylesheets`, not both");
-  }
-
-  if (options?.stylesheets !== undefined) {
-    warnDeprecated("the `stylesheets` option", "`css`");
-  }
-
-  return sheetsOf(options?.css ?? options?.stylesheets, extra) ?? [];
+  return sheetsOf(options?.css, extra) ?? [];
 }
 
 type RenderedImage = Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>;
@@ -210,10 +166,10 @@ async function prepareScene(
     ...layout,
     images: options?.images,
     signal: options?.signal,
-    loadFallbacks: layout.loadFallbacks ?? defaultFallbacks({ emoji: emojiSet(options?.emoji) }),
+    loadFallbacks: layout.loadFallbacks ?? defaultFallbacks({ emoji: options?.emoji ?? "twemoji" }),
   });
 
-  const { loadFallbacks: _, loadFallbackFonts: _legacy, ...output } = layout;
+  const { loadFallbacks: _, ...output } = layout;
 
   return { renderer, prepared, output: { ...output, signal: options?.signal } };
 }
@@ -319,10 +275,10 @@ async function prepareAnimation(
       return { node, durationMs: scene.durationMs, css };
     }),
   );
-  const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
+  const { css: _, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
-    loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: emojiSet(options.emoji) }),
+    loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: options.emoji ?? "twemoji" }),
     css: mergeCss(
       options,
       scenes.flatMap((scene) => scene.css),

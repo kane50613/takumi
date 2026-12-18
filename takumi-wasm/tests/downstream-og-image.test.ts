@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import init, { type FontLoader, Renderer } from "@takumi-rs/wasm/no-bundler";
+import init, { type FontLoader, Renderer } from "@takumi-rs/wasm";
 
 // The behaviour nuxt-og-image relies on, initialized the way its WASM binding does:
 // https://github.com/nuxt-modules/og-image/blob/5f191b7dbed829a192cd66fffec7426c07fdc9c7/src/runtime/server/og-image/bindings/takumi/wasm.ts

@@ -88,7 +88,7 @@ export default app.config({
         };
       },
       options: {
-        fonts: googleFonts([{ name: "Noto Serif", weight: [600, 800] }]),
+        fonts: googleFonts({ families: [{ name: "Noto Serif", weight: [600, 800] }] }),
         module: wasmModule,
       },
     },
