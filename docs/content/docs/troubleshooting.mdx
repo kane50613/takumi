@@ -233,6 +233,22 @@ logger.configure({
 
 `logger.configure({ level: "silent" })` stops printing them. Pass `handler: undefined` to print to the console again. The setting reaches every takumi package in the process.
 
+To fail a render on a warning instead, such as in CI or a template you iterate on, pass `strict`. It rejects with a `TakumiError` whose `code` is `"warnings"` and whose `warnings` lists the ones that failed it. `true` fails on any warning, and a list of codes fails on those alone:
+
+```tsx twoslash title="Fail on a character no font draws"
+import { isTakumiError, render } from "takumi-js";
+
+try {
+  await render(<div>Hello 世界</div>, { width: 1200, height: 630, strict: ["missing-glyph"] });
+} catch (error) {
+  if (isTakumiError(error) && error.code === "warnings") {
+    console.error(error.warnings);
+  }
+}
+```
+
+Use `isTakumiError` rather than `instanceof`, since each takumi package bundles its own copy of the class.
+
 ## Node.js
 
 ### TypeError: fetch failed

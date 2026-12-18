@@ -20,6 +20,7 @@ import {
   type SourceExtras,
   WasmModule,
   WasmRenderer,
+  type StrictOption,
 } from "@takumi-rs/bindings-js";
 import initWasm, {
   type InitInput,
@@ -375,6 +376,8 @@ export type PreparedRenderOptions = ConformanceOptions &
     "metadata" | "outline" | "backgroundColor" | "uncoveredText"
   > & {
     signal?: AbortSignal;
+    /** Rejects the render with a `TakumiError` when it gives a warning: any for `true`, or those whose code it lists. */
+    strict?: StrictOption;
   };
 
 /** A document {@link PdfRenderer.prepare} readied, with its fonts and images loaded. */

@@ -29,6 +29,9 @@ export type {
 } from "@takumi-rs/core";
 export {
   defaultFallbacks,
+  isTakumiError,
+  TakumiError,
+  type TakumiErrorCode,
   type LogEntry,
   type LogLevel,
   type LoggerOptions,
