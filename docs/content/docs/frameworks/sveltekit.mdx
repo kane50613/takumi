@@ -125,6 +125,8 @@ Content longer than a page flows onto the next one. See [Pagination](/docs/pdf/p
 
 ## Deploy to Cloudflare
 
+A Worker has no native addon, so import `ImageResponse` from `takumi-js/wasm/response` instead of `takumi-js/response`.
+
 `@sveltejs/adapter-cloudflare` 8.0.3 resolves server code for Cloudflare Workers but leaves out the plugin that loads `.wasm` imports. Both `vite dev` and `vite build` then stop with this error:
 
 ```

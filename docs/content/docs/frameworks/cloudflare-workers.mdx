@@ -1,9 +1,9 @@
 ---
 title: Cloudflare Workers
-description: Render images or PDFs in a Cloudflare Worker with Takumi, which picks its WebAssembly backend on workerd without extra configuration.
+description: Render images or PDFs in a Cloudflare Worker with Takumi's WebAssembly backend, which loads its binary on workerd without extra configuration.
 ---
 
-Takumi renders in a Worker on its WebAssembly backend. Wrangler resolves the `workerd` export condition, so `takumi-js` loads the WebAssembly binary with no configuration and no `module` option.
+Takumi renders in a Worker on its WebAssembly backend, which you import from `takumi-js/wasm`. Wrangler resolves the `workerd` export condition, so `takumi-js/wasm` loads the WebAssembly binary with no configuration and no `module` option.
 
 <Steps>
   <Step>
@@ -20,7 +20,7 @@ Takumi renders in a Worker on its WebAssembly backend. Wrangler resolves the `wo
     This Worker renders an HTML string, so it needs no JSX setup.
 
     ```ts title="src/worker.ts"
-    import { render } from "takumi-js";
+    import { render } from "takumi-js/wasm";
 
     // A tag in `title` would otherwise load whatever URL it names.
     const escapeHtml = (text: string) =>

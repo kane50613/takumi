@@ -23,6 +23,9 @@ export default defineConfig({
     plugins: [press({ components: "./app/components/mdx.tsx" }), mdx(), tailwindcss()],
     environments: {
       rsc: {
+        // Open Graph images render here, and the native addon's `.node` binary must resolve from
+        // node_modules at runtime. `ssr.external` covers only the ssr environment.
+        resolve: { external: ["@takumi-rs/core"] },
         build: {
           rolldownOptions: {
             output: {

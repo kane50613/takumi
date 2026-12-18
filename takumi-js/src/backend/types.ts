@@ -1,14 +1,43 @@
-import type * as napi from "@takumi-rs/core";
-import type * as wasm from "@takumi-rs/wasm";
+import type {
+  CacheKind,
+  CacheStats,
+  MeasuredNode,
+  Node,
+  PrepareAnimationOptions,
+  PreparedRenderOptions,
+  PrepareOptions,
+  RendererOptions,
+} from "@takumi-rs/core";
+import type { Reported } from "@takumi-rs/bindings-js";
 
-/** The bindings a renderer needs, from whichever backend the import conditions selected. */
-export type Backend = Pick<typeof napi, "Renderer"> | Pick<typeof wasm, "Renderer">;
+export type RenderedImage = Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>;
 
-/** A WASM binary, or something that resolves to one, for manual initialization. */
-export type BackendModule =
-  | wasm.InitInput
-  | { default: wasm.InitInput }
-  | Promise<wasm.InitInput | { default: wasm.InitInput }>
-  | (() => Promise<wasm.InitInput | { default: wasm.InitInput }>);
+type Signal = { signal?: AbortSignal };
 
-export type LoadBackend = (module?: BackendModule) => Promise<Backend>;
+/**
+ * The calls Takumi makes on a renderer. The prepared handles are `unknown` and the calls are
+ * methods, so that the native and the WebAssembly renderer both fit.
+ */
+export type BackendRenderer = {
+  prepare(source: Node | string, options: PrepareOptions): Promise<unknown>;
+  prepareAnimation(options: PrepareAnimationOptions): Promise<unknown>;
+  render(
+    source: unknown,
+    options: PreparedRenderOptions & { report: true },
+  ): Promise<Reported<RenderedImage>>;
+  render(source: unknown, options: PreparedRenderOptions): Promise<RenderedImage>;
+  renderSvg(source: unknown, options: Signal & { report: true }): Promise<Reported<string>>;
+  renderSvg(source: unknown, options: Signal): Promise<string>;
+  measure(source: unknown, options: Signal & { report: true }): Promise<Reported<MeasuredNode>>;
+  measure(source: unknown, options: Signal): Promise<MeasuredNode>;
+  renderAnimation(
+    animation: unknown,
+    options: Signal & { report: true },
+  ): Promise<Reported<RenderedImage>>;
+  renderAnimation(animation: unknown, options: Signal): Promise<RenderedImage>;
+  clearCache(kind?: CacheKind): void;
+  cacheStats(): CacheStats;
+};
+
+/** The bindings a renderer needs, from the backend an entry point loads. */
+export type Backend = { Renderer: new (options?: RendererOptions) => BackendRenderer };

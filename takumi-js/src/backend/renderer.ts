@@ -1,17 +1,15 @@
 import type { CacheKind, CacheStats, RendererOptions } from "@takumi-rs/core";
-import { loadBackend } from "#backend";
 import { SharedLoad } from "./shared-load";
-import type { Backend, BackendModule, LoadBackend } from "./types";
+import type { Backend, BackendRenderer } from "./types";
 
-export type Renderer = InstanceType<Backend["Renderer"]>;
-
-export class RendererProvider {
-  private readonly load: LoadBackend;
+/** The renderer an entry point's functions share, created on the first render from the backend `load` gives. */
+export class RendererProvider<TModule = never> {
+  private readonly load: (module?: TModule) => Promise<Backend>;
   private readonly backend = new SharedLoad<Backend>();
-  private renderer: Renderer | undefined;
+  private renderer: BackendRenderer | undefined;
   private options: RendererOptions | undefined;
 
-  constructor(load: LoadBackend) {
+  constructor(load: (module?: TModule) => Promise<Backend>) {
     this.load = load;
   }
 
@@ -32,16 +30,9 @@ export class RendererProvider {
     return this.renderer?.cacheStats();
   }
 
-  async get(module?: BackendModule): Promise<Renderer> {
+  async get(module?: TModule): Promise<BackendRenderer> {
     const backend = await this.backend.get(() => this.load(module));
+
     return (this.renderer ??= new backend.Renderer(this.options));
   }
 }
-
-export const defaultRenderer: RendererProvider = new RendererProvider((module) =>
-  // The WASM glue loads only when a caller passes its binary, so a native-only deployment can
-  // leave `@takumi-rs/wasm` out.
-  module === undefined
-    ? loadBackend()
-    : import("./wasm-init").then(({ initWasm }) => initWasm(module)),
-);

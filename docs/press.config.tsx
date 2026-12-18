@@ -7,7 +7,6 @@ import { linkValidationPlugin } from "fumapress/plugins/link-validation";
 import { oramaSearchPlugin } from "fumapress/plugins/orama-search";
 import { Brush, FileText, Image as ImageIcon, Shovel, Sparkles, Terminal } from "lucide-react";
 import { googleFonts } from "takumi-js/helpers";
-import wasmModule from "takumi-js/wasm";
 import { docs } from "./.source/server";
 import sticker from "./public/sticker.svg?raw";
 import { baseOptions, SITE_NAME, SITE_URL } from "./app/layout-config";
@@ -89,7 +88,6 @@ export default app.config({
       },
       options: {
         fonts: googleFonts({ families: [{ name: "Noto Serif", weight: [600, 800] }] }),
-        module: wasmModule,
       },
     },
   }),

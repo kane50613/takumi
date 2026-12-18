@@ -135,7 +135,7 @@ Later renders reuse the downloaded files. See [Fonts](/docs/fonts#load-fonts-for
 
 ## Deploy
 
-On Cloudflare, Takumi's WebAssembly binary makes up most of the Worker. See [Cloudflare Workers](/docs/frameworks/cloudflare-workers#size-and-limits) for its size limits.
+On Cloudflare, import `ImageResponse` from `takumi-js/wasm/response` instead of `takumi-js/response`, since a Worker has no native addon. Takumi's WebAssembly binary makes up most of the Worker. See [Cloudflare Workers](/docs/frameworks/cloudflare-workers#size-and-limits) for its size limits.
 
 On the [Node.js target](https://void.cloud/integrations/nodejs-bun-deno), keep `takumi-js` in `dependencies` and run `npm install` on the server, so it gets the native addon for that platform.
 
