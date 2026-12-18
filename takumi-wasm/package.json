@@ -5,7 +5,6 @@
   "keywords": [
     "cloudflare-workers",
     "css",
-    "edge",
     "image",
     "image-generation",
     "og-image",
@@ -41,16 +40,6 @@
         "default": "./dist/export.cjs"
       }
     },
-    "./no-bundler": {
-      "import": {
-        "types": "./dist/export.d.mts",
-        "default": "./dist/export.mjs"
-      },
-      "require": {
-        "types": "./dist/export.d.cts",
-        "default": "./dist/export.cjs"
-      }
-    },
     "./node": {
       "bun": "./bundlers/bun.mjs",
       "import": {
@@ -74,10 +63,6 @@
       "workerd": {
         "types": "./bundlers/wasm-module.d.ts",
         "default": "./bundlers/workerd.js"
-      },
-      "edge-light": {
-        "types": "./bundlers/wasm-module.d.ts",
-        "default": "./bundlers/next.mjs"
       },
       "webpack": {
         "node": {
@@ -135,16 +120,6 @@
     "./next": {
       "types": "./bundlers/wasm-module.d.ts",
       "default": "./bundlers/next.mjs"
-    },
-    "./vite": {
-      "browser": {
-        "types": "./bundlers/vite-entry.d.ts",
-        "default": "./bundlers/browser.mjs"
-      },
-      "default": {
-        "types": "./bundlers/vite-entry.d.ts",
-        "default": "./bundlers/vite.mjs"
-      }
     }
   },
   "scripts": {
@@ -154,21 +129,18 @@
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "bun check"
   },
-  "dependencies": {
-    "@takumi-rs/helpers": "workspace:*"
-  },
   "devDependencies": {
     "@takumi-rs/bindings-js": "workspace:*",
     "@types/bun": "catalog:",
-    "csstype": "catalog:",
+    "@types/react": "catalog:",
     "tsdown": "catalog:",
     "unrun": "catalog:"
   },
   "peerDependencies": {
-    "csstype": "*"
+    "react": "^18.0.0 || ^19.0.0"
   },
   "peerDependenciesMeta": {
-    "csstype": {
+    "react": {
       "optional": true
     }
   },

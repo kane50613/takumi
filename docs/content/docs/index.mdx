@@ -145,13 +145,15 @@ const png = await render(
     width: 1200,
     height: 630,
     // [!code highlight:7]
-    fonts: googleFonts([
-      {
-        name: "Fraunces",
-        weight: "100..900",
-        axes: { opsz: "9..144" },
-      },
-    ]),
+    fonts: googleFonts({
+      families: [
+        {
+          name: "Fraunces",
+          weight: "100..900",
+          axes: { opsz: "9..144" },
+        },
+      ],
+    }),
   },
 );
 ```

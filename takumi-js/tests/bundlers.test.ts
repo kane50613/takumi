@@ -90,14 +90,7 @@ describe("#backend resolution by import condition", () => {
     expect(code).not.toContain("@takumi-rs/wasm/auto");
   });
 
-  test("edge-light + unwasm → WASM, never native core", () => {
-    const code = bundle({ target: "node", conditions: ["edge-light", "unwasm"] });
-
-    expect(code).toContain("@takumi-rs/wasm/auto");
-    expect(code).not.toContain("@takumi-rs/core");
-  });
-
-  // workerd, worker, deno, and edge-light all resolve to this same backend.
+  // workerd, worker, and deno all resolve to this same backend.
   test("browser → WASM auto, never native core", () => {
     const code = bundle({ target: "browser" });
 
@@ -108,9 +101,9 @@ describe("#backend resolution by import condition", () => {
   // Only the native addon needs externalizing: its `.node` binary must resolve
   // from node_modules. Every other import takumi-js pulls in — including the
   // WebContainer fallback's WASM loader — has to survive a real bundle, so a
-  // host never has to externalize the package itself. (The `unwasm`, `workerd`,
-  // and `edge-light` loaders import the binary with their own bundler's syntax,
-  // which only that bundler resolves, so they can't be asserted here.)
+  // host never has to externalize the package itself. (The `unwasm` and `workerd`
+  // loaders import the binary with their own bundler's syntax, which only that
+  // bundler resolves, so they can't be asserted here.)
   test.each(["node", "bun"])("bundles for %s with only the native addon external", (target) => {
     const result = bundleForReal({ target });
 

@@ -4,7 +4,7 @@ import {
   FontRegistry,
   type RegisteredFamilyLike,
 } from "./renderer";
-import type { CacheStats, CssInput } from "@takumi-rs/helpers";
+import type { CacheStats, CssInput } from "./types";
 
 /**
  * A wasm binding renderer whose fonts a {@link FontRegistry} loads.

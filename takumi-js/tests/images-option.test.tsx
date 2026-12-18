@@ -9,14 +9,16 @@ const node = (
 const raw = { width: 10, height: 10, format: "raw" } as const;
 const notFound = async () => new Response(null, { status: 404 });
 
-test("a failed image fetch rejects the render by default", async () => {
-  await expect(render(node, { ...raw, images: { fetch: notFound } })).rejects.toThrow("HTTP 404");
-});
-
-test("throwOnError: false leaves a failed image out", async () => {
-  const image = await render(node, { ...raw, images: { fetch: notFound, throwOnError: false } });
+test("an image that fails to fetch is left out", async () => {
+  const image = await render(node, { ...raw, images: { fetch: notFound } });
 
   expect(Array.from(image.slice(0, 4))).toEqual([0, 0, 255, 255]);
+});
+
+test("an image allowUrl refuses rejects the render", async () => {
+  await expect(
+    render(node, { ...raw, images: { fetch: notFound, allowUrl: () => false } }),
+  ).rejects.toThrow("URL blocked by allowUrl policy");
 });
 
 test("an image that fetches but does not decode is left out", async () => {
@@ -32,7 +34,7 @@ test("fetches an image only a stylesheet names", async () => {
   await render(<div className="bg" />, {
     ...raw,
     css: ".bg { width: 10px; height: 10px; background-image: url(https://example.com/bg.png) }",
-    images: { fetch, throwOnError: false },
+    images: { fetch },
   });
 
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://example.com/bg.png"]);
@@ -52,7 +54,7 @@ test("fetches what a scene draws under another HTML scene's <style>", async () =
       },
       { node: '<div class="bg"></div>', durationMs: 100 },
     ],
-    images: { fetch, throwOnError: false },
+    images: { fetch },
     emoji: false,
   });
 

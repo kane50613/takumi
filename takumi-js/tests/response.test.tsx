@@ -1,7 +1,7 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import ImageResponse from "../src/response";
-import { render } from "../src";
-import type { Node } from "@takumi-rs/helpers";
+import { type Fallback, type FallbackAsset, render } from "../src";
+import type { Node } from "../src";
 
 describe("ImageResponse", () => {
   test("should accept Takumi Node input in render()", async () => {
@@ -67,18 +67,18 @@ describe("ImageResponse", () => {
     ]);
   });
 
-  test("loads the fonts loadFallbackFonts returns", async () => {
+  test("loads the fonts loadFallbacks returns", async () => {
     const cjk = await Bun.file(
       "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
     ).arrayBuffer();
-    const loadFallbackFonts = mock((_characters: string[]) => [
-      { name: "Noto Sans TC", data: cjk },
+    const loadFallbacks = mock((_fallbacks: Fallback[]): FallbackAsset[] => [
+      { type: "font", font: { name: "Noto Sans TC", data: cjk } },
     ]);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     const response = new ImageResponse(<div>Hello 中</div>, {
       width: 100,
       height: 100,
-      loadFallbackFonts,
+      loadFallbacks,
     });
 
     await response.arrayBuffer();
@@ -87,7 +87,7 @@ describe("ImageResponse", () => {
 
     warn.mockRestore();
 
-    expect(loadFallbackFonts.mock.calls).toEqual([[["中"]]]);
+    expect(loadFallbacks.mock.calls).toEqual([[[{ type: "text", grapheme: "中" }]]]);
     expect(warnings).toEqual([]);
   });
 

@@ -55,17 +55,7 @@ const refreshLockfile: TegamiPlugin = {
 type ReleaseGroup = "takumi" | "takumi-pdf" | "takumi-paint" | "takumi-cli";
 
 const releaseGroups: [ReleaseGroup, string[]][] = [
-  [
-    "takumi",
-    [
-      "npm:takumi-js",
-      "npm:@takumi-rs/core",
-      "npm:@takumi-rs/helpers",
-      "npm:@takumi-rs/wasm",
-      "npm:@takumi-rs/image-response",
-      "cargo:takumi",
-    ],
-  ],
+  ["takumi", ["npm:takumi-js", "npm:@takumi-rs/core", "npm:@takumi-rs/wasm", "cargo:takumi"]],
   // One version, so the `/Producer` the crate writes matches the npm package a
   // reader installed.
   ["takumi-pdf", ["npm:takumi-pdf", "cargo:takumi-pdf"]],

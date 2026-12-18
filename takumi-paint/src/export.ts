@@ -1,6 +1,8 @@
-import type { CssInput, Node } from "@takumi-rs/helpers";
 import {
+  type CssInput,
+  type Node,
   type DocumentInput,
+  type FallbacksLoader,
   type FontLoader,
   type ImagesInput,
   type JsonSource,
@@ -38,6 +40,7 @@ export type {
   FallbacksLoader,
 } from "@takumi-rs/bindings-js";
 export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
+export * from "@takumi-rs/bindings-js/tools";
 export type {
   BlendMode,
   CacheMode,
@@ -46,7 +49,6 @@ export type {
   CornerRadii,
   ElementInfo,
   Filter,
-  FontCacheOptions,
   Glyph,
   Gradient,
   IgnoredDeclaration,
@@ -113,6 +115,8 @@ export type PaintOptions = {
 export type PrepareOptions = Omit<PaintOptions, "images"> & {
   /** Images to use as they are, and how to fetch the rest the document draws. */
   images?: PrepareImagesInput;
+  /** Returns fonts and images for the graphemes no font of the document draws. */
+  loadFallbacks?: FallbacksLoader;
   signal?: AbortSignal;
 };
 

@@ -35,8 +35,7 @@ await browser.close();
 declare const html: string;
 // ---cut---
 // takumi-pdf
-import { googleFonts } from "@takumi-rs/helpers";
-import { prepare, render } from "takumi-pdf";
+import { googleFonts, prepare, render } from "takumi-pdf";
 
 const document = await prepare(html, {
   size: "a4",
@@ -44,7 +43,7 @@ const document = await prepare(html, {
   footer: `<div style="font-size:10px;width:100%;text-align:center">
     Page <span class="pageNumber"></span> of <span class="totalPages"></span>
   </div>`,
-  fonts: await googleFonts(["Inter"]),
+  fonts: await googleFonts({ families: ["Inter"] }),
 });
 
 const pdf = await render(document);

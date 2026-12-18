@@ -5,10 +5,10 @@ import type {
   CacheOptions,
   CacheStats,
   CssInput,
-  FontCacheOptions,
   Node,
   RendererOptions,
-} from "@takumi-rs/helpers";
+  RgbaImage,
+} from "@takumi-rs/bindings-js";
 
 export type {
   CacheMode,
@@ -16,7 +16,6 @@ export type {
   CacheMemoryStats,
   CacheOptions,
   CacheStats,
-  FontCacheOptions,
   RendererOptions,
 };
 
@@ -58,7 +57,8 @@ export type RegisteredFamily = {
 
 export type ImageSource = {
   src: string;
-  data: ByteBuf;
+  /** The encoded image bytes, or raw RGBA pixels used without decoding. */
+  data: ByteBuf | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
   cache?: ImageCacheMode;
 };

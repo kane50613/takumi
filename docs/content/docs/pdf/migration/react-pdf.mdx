@@ -33,8 +33,7 @@ const pdf = await renderToBuffer(
 
 ```tsx twoslash title="After: HTML elements and CSS"
 // takumi-pdf
-import { googleFonts } from "@takumi-rs/helpers";
-import { render } from "takumi-pdf";
+import { googleFonts, render } from "takumi-pdf";
 
 const pdf = await render(
   <div tw="flex justify-between text-gray-500" style={{ fontSize: (10 * 96) / 72 }}>
@@ -42,7 +41,7 @@ const pdf = await render(
     <span>INV-0042</span>
   </div>,
   // [!code highlight]
-  { size: "a4", margin: 64, fonts: await googleFonts(["Inter"]) },
+  { size: "a4", margin: 64, fonts: await googleFonts({ families: ["Inter"] }) },
 );
 ```
 
@@ -68,7 +67,7 @@ const pdf = await render(
 | `orphans`, `widows`                     | the same CSS properties                          |
 | `minPresenceAhead`                      | not supported                                    |
 | `Font.registerHyphenationCallback`      | not supported                                    |
-| `Font.registerEmojiSource`              | `extractEmojis`, then `prepare`                  |
+| `Font.registerEmojiSource`              | `loadFallbacks: defaultFallbacks()` in `prepare` |
 | `<PDFViewer>`, `<PDFDownloadLink>`      | render bytes, then provide a preview or download |
 
 ## Preserve the layout

@@ -1,11 +1,8 @@
-import {
-  type CacheMode,
-  type FetchOptions,
-  fontFromUrl,
-  type GenericFontFamily,
-  type ImageFetchCache,
-} from "@takumi-rs/helpers";
-import { defaultStore, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import type { FetchOptions } from "./fetch";
+import { fetchImages } from "./fetch/images";
+import { defaultStore } from "./fetch/store";
+import { fontFromUrl, type GenericFontFamily } from "./fonts";
+import type { CacheMode, RgbaImage } from "./types";
 import type { JsonSource } from "./node-source";
 import type { ListedFont, PrepareExtras } from "./prepared";
 import { warnFontLoadFailed } from "./warning";
@@ -40,10 +37,6 @@ export type FontDetails = {
    * subset of a family under the same `name` with its own ranges.
    */
   unicodeRange?: [number, number][];
-  /** @deprecated Register under `name` with `unicodeRange` instead. */
-  subsetOf?: string;
-  /** @deprecated Ignored; `unicodeRange` decides which subset serves a codepoint. */
-  subsetRank?: number;
   /**
    * CSS generic family keyword this font resolves for, so stacks ending in e.g.
    * `monospace` reach it without naming the family.
@@ -54,10 +47,13 @@ export type FontDetails = {
 /** A registered font, either detailed or raw bytes. */
 export type Font = FontDetails | ByteBuf;
 
-/** An image source with its URL and raw bytes, matching each backend's generated `ImageSource`. */
+/**
+ * An image source with its URL and its encoded bytes or raw RGBA pixels, matching each backend's
+ * generated `ImageSource`.
+ */
 export type ImageSource = {
   src: string;
-  data: ByteBuf;
+  data: ByteBuf | RgbaImage;
   cache?: CacheMode;
 };
 
@@ -95,8 +91,6 @@ export type FontLoader =
   | (Omit<FontDetails, "data"> &
       FontPolicy & {
         data: () => Promise<FontDetails["data"]> | FontDetails["data"];
-        /** @deprecated Use `unicodeRange`. */
-        ranges?: [number, number][];
       } & ({ key: string } | { name: string }));
 
 /** @internal */
@@ -228,6 +222,10 @@ function isBuffer(data: unknown): data is ByteBuf {
 }
 
 // The native binding copies bare ArrayBuffers but passes typed-array views zero-copy.
+function isRgbaImage(data: ByteBuf | RgbaImage): data is RgbaImage {
+  return "width" in data && "height" in data && "data" in data;
+}
+
 function asView(data: ByteBuf): Uint8Array {
   return data instanceof ArrayBuffer ? new Uint8Array(data) : data;
 }
@@ -270,13 +268,9 @@ function faceKey(font: Exclude<FontLoader, string | ByteBuf>): string {
     .map(([start, end]) => `${start}-${end}`)
     .join(",");
 
-  return [
-    font.subsetOf ?? font.name ?? "",
-    font.weight ?? "",
-    font.style ?? "",
-    ranges,
-    font.generic ?? "",
-  ].join(":");
+  return [font.name ?? "", font.weight ?? "", font.style ?? "", ranges, font.generic ?? ""].join(
+    ":",
+  );
 }
 
 /**
@@ -289,11 +283,22 @@ export async function resolveImageLoaders(images: ImagesInput): Promise<ImageSou
   const bySrc = new Map(sources.map((image) => [image.src, image]));
 
   return Promise.all(
-    [...bySrc.values()].map(async ({ src, data, cache: own }) => ({
-      src,
-      data: asView(typeof data === "function" ? await data() : data),
-      cache: own ?? cache,
-    })),
+    [...bySrc.values()].map(async ({ src, data, cache: own }) => {
+      const resolved = typeof data === "function" ? await data() : data;
+
+      return {
+        src,
+        data: isRgbaImage(resolved)
+          ? {
+              width: resolved.width,
+              height: resolved.height,
+              data: asView(resolved.data),
+              premultiplied: resolved.premultiplied,
+            }
+          : asView(resolved),
+        cache: own ?? cache,
+      };
+    }),
   );
 }
 
@@ -351,13 +356,6 @@ type ResolvedResources = {
   /** The render's `fonts` list, with the held `@font-face` files that failed to load again and the optional fonts that failed. */
   fontScope: FontScope;
 };
-
-/**
- * How a render fetches `@font-face` files and the fonts its `fonts` list names by URL.
- *
- * @internal
- */
-export type FontFetch = FetchOptions & { fetchCache?: ImageFetchCache };
 
 /**
  * How a render loads fonts: leased to `lease`, adding the key or URL of each optional font and
@@ -647,8 +645,8 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   }
 
   /** Fetches the `@font-face` files `urls` with `fetch` and loads each under `load`, adding the ones that fail to it. */
-  async loadFontFiles(urls: string[], fetch: FontFetch, load: FontLoad): Promise<void> {
-    const { images, failed } = await fetchImagesSettled({
+  async loadFontFiles(urls: string[], fetch: FetchOptions, load: FontLoad): Promise<void> {
+    const { images, failed } = await fetchImages({
       ...fetch,
       urls,
       store: downloadStore(fetch.fetch),

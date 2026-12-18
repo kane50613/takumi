@@ -7,8 +7,8 @@ import type {
   CssInput,
   Node,
   RendererOptions,
-} from "@takumi-rs/helpers";
-import type { Properties } from "csstype";
+  RgbaImage,
+} from "@takumi-rs/bindings-js";
 
 export {
   ContainerNode,
@@ -17,7 +17,7 @@ export {
   NodeMetadata,
   RgbaImage,
   TextNode,
-} from "@takumi-rs/helpers";
+} from "@takumi-rs/bindings-js";
 
 export type {
   CacheMode,
@@ -30,18 +30,6 @@ export type {
 
 export type ByteBuf = Uint8Array | ArrayBuffer | Buffer;
 
-/** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-export type KeyframesMap = Record<string, Record<string, Properties>>;
-/** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-export type KeyframesRuleList = {
-  name: string;
-  keyframes: {
-    offsets: number[];
-    declarations: Record<string, Properties>;
-  }[];
-}[];
-/** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-export type Keyframes = KeyframesMap | KeyframesRuleList;
 export type { CssInput };
 
 /** Output format for static images. */
@@ -50,13 +38,8 @@ export type OutputFormat = "png" | "jpeg" | "webp" | "ico" | "raw";
 /** Output format for animated images. */
 export type AnimationOutputFormat = "webp" | "apng" | "gif";
 
-/**
- * Gradient dithering algorithm.
- *
- * `"floyd-steinberg"` is a deprecated alias of `"ordered-bayer"`; it will be
- * removed in v3.
- */
-export type DitheringAlgorithm = "none" | "ordered-bayer" | "floyd-steinberg";
+/** Gradient dithering algorithm. */
+export type DitheringAlgorithm = "none" | "ordered-bayer";
 
 /** Cache policy for a decoded image. Defaults to `"auto"`. */
 export type ImageCacheMode = "auto" | "none";
@@ -103,14 +86,6 @@ export type RenderOptions = {
    * object.
    */
   css?: CssInput[];
-  /**
-   * @deprecated Use `css` instead. Will be removed in v3.
-   */
-  stylesheets?: string[];
-  /**
-   * @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3.
-   */
-  keyframes?: Keyframes;
   /**
    * Whether to draw debug borders.
    */
@@ -183,14 +158,6 @@ export type RenderAnimationOptions = {
    */
   css?: CssInput[];
   /**
-   * @deprecated Use `css` instead. Will be removed in v3.
-   */
-  stylesheets?: string[];
-  /**
-   * @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3.
-   */
-  keyframes?: Keyframes;
-  /**
    * Defines the ratio resolution of the image to the physical pixels.
    * @default 1.0
    */
@@ -226,10 +193,6 @@ export type FontDetails = {
    * subset of a family under the same `name` with its own ranges.
    */
   unicodeRange?: [number, number][];
-  /** @deprecated Register under `name` with `unicodeRange` instead. */
-  subsetOf?: string;
-  /** @deprecated Ignored; `unicodeRange` decides which subset serves a codepoint. */
-  subsetRank?: number;
   /**
    * CSS generic family keyword this font resolves for, so stacks ending in e.g.
    * `monospace` reach it without naming the family.
@@ -252,19 +215,10 @@ export type FontDetails = {
 
 export type ImageSource = {
   src: string;
-  data: ByteBuf;
+  /** The encoded image bytes, or raw RGBA pixels used without decoding. */
+  data: ByteBuf | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
   cache?: ImageCacheMode;
-};
-
-export type KeyframeRule = {
-  offsets: number[];
-  declarations: Record<string, Properties>;
-};
-
-export type KeyframesRule = {
-  name: string;
-  keyframes: KeyframeRule[];
 };
 
 export type Font = FontDetails | ByteBuf;

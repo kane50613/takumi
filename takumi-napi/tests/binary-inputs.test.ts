@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { container, image } from "@takumi-rs/helpers";
-import { Renderer as NativeRenderer } from "../index";
+import { container, image } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../src/export";
+import { Renderer as NativeRenderer } from "../index";
 
 const fontArrayBuffer = await Bun.file("../assets/fonts/geist/Geist[wght].woff2").arrayBuffer();
 const imageArrayBuffer = await Bun.file("../assets/images/yeecord.png").arrayBuffer();
@@ -224,5 +224,28 @@ describe("input bytes rewritten after the call returns", () => {
     data.fill(0);
 
     expect(Buffer.compare(await rendering, expected)).toBe(0);
+  });
+});
+
+describe("raw RGBA in images", () => {
+  test("an img draws the pixels of the entry its src names", async () => {
+    const renderer = new Renderer();
+    const pixels = {
+      width: 2,
+      height: 2,
+      data: new Uint8Array(16).map((_, i) => (i % 4 === 1 ? 0 : 255)),
+    };
+
+    const output = await renderer.render(
+      `<img src="test://pixels" style="width: 2px; height: 2px" />`,
+      {
+        width: 2,
+        height: 2,
+        format: "raw",
+        images: [{ src: "test://pixels", data: pixels }],
+      },
+    );
+
+    expect([...output]).toEqual([...pixels.data]);
   });
 });

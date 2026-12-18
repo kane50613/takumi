@@ -63,10 +63,6 @@
         "types": "./bundlers/node.d.ts",
         "default": "./bundlers/workerd.mjs"
       },
-      "edge-light": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/next.mjs"
-      },
       "webpack": {
         "node": {
           "require": {
@@ -140,9 +136,6 @@
     "build:js": "tsdown",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "bun check"
-  },
-  "dependencies": {
-    "@takumi-rs/helpers": "workspace:*"
   },
   "devDependencies": {
     "@takumi-rs/bindings-js": "workspace:*",

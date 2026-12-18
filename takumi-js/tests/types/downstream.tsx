@@ -2,7 +2,7 @@
 // declarations the packages publish in `dist`, so it needs them built first.
 import { readFile } from "node:fs/promises";
 import { Renderer as CoreRenderer, type CssInput } from "@takumi-rs/core";
-import init, { Renderer as WasmRenderer } from "@takumi-rs/wasm/no-bundler";
+import init, { Renderer as WasmRenderer } from "@takumi-rs/wasm";
 import { googleFonts } from "takumi-js/helpers";
 import { ImageResponse, type ImageResponseOptions } from "takumi-js/response";
 
@@ -41,7 +41,6 @@ function prepareOptions(signal: AbortSignal) {
       fetch: fetchImage,
       allowUrl: (src: string) => src.startsWith("/"),
       timeout: 5000,
-      throwOnError: false,
     },
     signal,
   };
@@ -91,6 +90,8 @@ export async function getImageResponseOptions(name?: string): Promise<ImageRespo
     width: 1200,
     height: 630,
     format: "webp",
-    fonts: name ? [...fonts, ...(await googleFonts([{ name, weight: [400, 600] }]))] : fonts,
+    fonts: name
+      ? [...fonts, ...(await googleFonts({ families: [{ name, weight: [400, 600] }] }))]
+      : fonts,
   };
 }

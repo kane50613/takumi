@@ -1,40 +1,14 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { render } from "../src";
 
 const node = <div style={{ width: 10, height: 10 }} className="box" />;
 const sheet = ".box { background: rgb(255, 0, 0); }";
 const raw = { width: 10, height: 10, format: "raw" } as const;
 
-// Runs first: the deprecation warning fires once per process, and every later
-// test in this file trips it.
-test("stylesheets warns once", async () => {
-  const warn = spyOn(console, "warn").mockImplementation(() => {});
+test("css string renders like a list holding it", async () => {
+  const fromString = await render(node, { ...raw, css: sheet });
+  const fromList = await render(node, { ...raw, css: [sheet] });
 
-  await render(node, { ...raw, stylesheets: [sheet] });
-  await render(node, { ...raw, stylesheets: [sheet] });
-
-  expect(warn.mock.calls).toHaveLength(1);
-  expect(warn.mock.calls[0]?.[0]).toContain("`stylesheets` option is deprecated");
-  warn.mockRestore();
-});
-
-test("css string renders like the stylesheets list", async () => {
-  const fromCss = await render(node, { ...raw, css: sheet });
-  const fromList = await render(node, { ...raw, stylesheets: [sheet] });
-
-  expect(fromCss).toEqual(fromList);
-  expect(Array.from(fromCss.slice(0, 4))).toEqual([255, 0, 0, 255]);
-});
-
-test("css accepts a list", async () => {
-  const fromCss = await render(node, { ...raw, css: [sheet] });
-  const fromList = await render(node, { ...raw, stylesheets: [sheet] });
-
-  expect(fromCss).toEqual(fromList);
-});
-
-test("css next to stylesheets throws", async () => {
-  await expect(
-    render(node, { width: 10, height: 10, css: sheet, stylesheets: [sheet] }),
-  ).rejects.toThrow("pass either `css` or `stylesheets`, not both");
+  expect(fromString).toEqual(fromList);
+  expect(Array.from(fromString.slice(0, 4))).toEqual([255, 0, 0, 255]);
 });

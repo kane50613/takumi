@@ -8,7 +8,7 @@ export type {
   RgbaImage,
   ReactElementLike,
   TextNode,
-} from "@takumi-rs/helpers";
+} from "@takumi-rs/bindings-js/tools";
 export type {
   AnimationOutputFormat,
   CacheMode,
@@ -19,21 +19,16 @@ export type {
   FontDetails,
   FontLoader,
   ImageSource,
-  Keyframes,
-  KeyframesMap,
-  KeyframesRuleList,
   MeasuredNode,
   MeasuredTextRun,
   DefaultFallbacksOptions,
   Fallback,
   FallbackAsset,
-  FallbackFontsLoader,
   FallbacksLoader,
   OutputFormat,
 } from "@takumi-rs/core";
-export { defaultFallbacks } from "@takumi-rs/bindings-js";
+export { defaultFallbacks } from "@takumi-rs/bindings-js/tools";
 export { cacheStats } from "./cache";
-export { setGlyphCacheMaxBytes } from "./glyph-cache";
 export { measure, render, renderAnimation, renderSvg } from "./render";
 
 export type {
@@ -52,7 +47,7 @@ export type {
   MediaRule,
   StyleRule,
   SupportsRule,
-} from "@takumi-rs/helpers";
+} from "@takumi-rs/bindings-js/tools";
 
 declare module "react" {
   interface DOMAttributes<T> {

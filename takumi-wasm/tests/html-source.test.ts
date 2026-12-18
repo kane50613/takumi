@@ -21,14 +21,6 @@ describe("HTML sources", () => {
     expect(pixel).toEqual([0, 0, 255, 255]);
   });
 
-  it("keeps the deprecated stylesheets option", async () => {
-    const measured = await renderer.measure("<div></div>", {
-      stylesheets: ["div { width: 20px; height: 10px }"],
-    });
-
-    expect([measured.width, measured.height]).toEqual([20, 10]);
-  });
-
   it("parses inline styles and attributes", async () => {
     const measured = await renderer.measure('<div style="width: 30px; height: 12px">&amp;</div>');
 

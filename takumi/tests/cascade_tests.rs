@@ -294,7 +294,7 @@ fn important_inline_wins_over_an_animation() {
 #[test]
 fn preflight_hides_the_hidden_attribute() {
   let hidden = Node::container([])
-    .with_attributes([("hidden".into(), "".into())].into_iter().collect())
+    .with_attributes([("hidden", "")])
     .with_tw(tw("block w-64!"));
   let result = measure_with_css(Node::container([hidden]), r#"@import "tailwindcss";"#);
 
@@ -305,11 +305,7 @@ fn preflight_hides_the_hidden_attribute() {
 #[test]
 fn preflight_keeps_hidden_until_found_visible() {
   let node = Node::container([])
-    .with_attributes(
-      [("hidden".into(), "until-found".into())]
-        .into_iter()
-        .collect(),
-    )
+    .with_attributes([("hidden", "until-found")])
     .with_tw(tw("block w-64!"));
   let result = measure_with_css(Node::container([node]), r#"@import "tailwindcss";"#);
 

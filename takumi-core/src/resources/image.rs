@@ -40,9 +40,6 @@ pub use crate::svg_vector::{
   SvgFill, SvgFilters, SvgGradient, SvgGradientStop, SvgImageData, SvgOp, SvgOpPaint,
   SvgRasterizer, SvgStrokeStyle,
 };
-#[cfg(feature = "svg")]
-#[allow(deprecated)]
-pub use crate::svg_vector::{SvgLineCap, SvgLineJoin, SvgSpreadMethod};
 use crate::{
   context::RenderContext,
   resources::{

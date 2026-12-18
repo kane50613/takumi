@@ -1,5 +1,6 @@
-import { isNode, type Node, type ReactElementLike } from "@takumi-rs/helpers";
-import { type FromJsxOptions, fromJsx } from "@takumi-rs/helpers/jsx";
+import { type FromJsxOptions, fromJsx } from "./jsx";
+import { isNode } from "./nodes";
+import type { Node, ReactElementLike } from "./types";
 import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
 import type { ReactNode } from "react";
 

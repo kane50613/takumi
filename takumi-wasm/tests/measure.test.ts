@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { container, text } from "@takumi-rs/helpers";
+import { container, text } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../bundlers/node";
 
 describe("Renderer.measure", () => {
