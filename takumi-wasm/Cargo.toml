@@ -24,7 +24,7 @@ features = ["rc"]
 [dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["woff2-tables", "svg-raster", "image-decoding"]
+features = ["woff2-tables", "svg-raster", "image-decoding", "host-text"]
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

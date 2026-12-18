@@ -1,10 +1,10 @@
 //! Blink's [`Capitalize`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/text/capitalize.cc),
-//! reading ICU4X. Its word breaks skip the dictionaries of complex scripts, which have no case.
+//! reading ICU4X or the host. Its word breaks skip the dictionaries of complex scripts, which have
+//! no case.
 
-use icu_casemap::CaseMapper;
-use icu_segmenter::{WordSegmenter, options::WordBreakInvariantOptions};
-
-use crate::text::character::NO_BREAK_SPACE;
+use crate::text::{
+  case_map::simple_titlecase, character::NO_BREAK_SPACE, segmenter::word_boundaries,
+};
 
 /// Blink's `CapitalizeWithPreviousCodePoint`: titlecases the first character of each word.
 /// `previous_character` ends the text before, so a word that continues across texts keeps its case.
@@ -20,11 +20,7 @@ pub(crate) fn capitalize(string: &str, previous_character: char) -> String {
   let string_with_previous: String = std::iter::once(as_space(previous_character))
     .chain(string.chars().map(as_space))
     .collect();
-  let case_mapper = CaseMapper::new();
-  let mut boundaries =
-    WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default())
-      .segment_str(&string_with_previous)
-      .peekable();
+  let mut boundaries = word_boundaries(&string_with_previous).peekable();
   let mut result = String::with_capacity(string.len());
 
   for ((offset, _), character) in string_with_previous
@@ -39,7 +35,7 @@ pub(crate) fn capitalize(string: &str, previous_character: char) -> String {
       && character != NO_BREAK_SPACE
       && u32::from(character) <= 0xFFFF
     {
-      result.push(case_mapper.simple_titlecase(character));
+      result.push(simple_titlecase(character));
     } else {
       result.push(character);
     }

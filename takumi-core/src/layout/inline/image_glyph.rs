@@ -18,7 +18,6 @@
 
 use std::{collections::HashMap, mem, ops::Range, sync::Arc};
 
-use icu_segmenter::GraphemeClusterSegmenter;
 use serde::Deserialize;
 
 use crate::{
@@ -34,6 +33,7 @@ use crate::{
     image::{ImageError, ImageSource, RenderedImage},
     image_buffer::ImageBuffer,
   },
+  text::segmenter::grapheme_boundaries,
 };
 
 /// Twemoji's inline style for an emoji `<img>`, in ems: `margin: 0 .05em 0 .1em` and
@@ -103,27 +103,24 @@ pub(crate) fn held_clusters<'a>(
   let mut boundary = 0;
   let mut index = 0;
 
-  GraphemeClusterSegmenter::new()
-    .segment_str(text)
-    .skip(1)
-    .filter_map(move |end| {
-      let start = mem::replace(&mut boundary, end);
+  grapheme_boundaries(text).skip(1).filter_map(move |end| {
+    let start = mem::replace(&mut boundary, end);
 
-      while items
-        .get(index)
-        .is_some_and(|item| item.end_offset() <= start)
-      {
-        index += 1;
-      }
+    while items
+      .get(index)
+      .is_some_and(|item| item.end_offset() <= start)
+    {
+      index += 1;
+    }
 
-      let item = items.get(index)?;
+    let item = items.get(index)?;
 
-      (item.item_type == InlineItemType::Text
-        && item.is_normal_text()
-        && item.start_offset() <= start
-        && end <= item.end_offset())
-      .then_some((start..end, index))
-    })
+    (item.item_type == InlineItemType::Text
+      && item.is_normal_text()
+      && item.start_offset() <= start
+      && end <= item.end_offset())
+    .then_some((start..end, index))
+  })
 }
 
 /// A grapheme cluster's image and the context of the text it stands in for, which hosts an SVG

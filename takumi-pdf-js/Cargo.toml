@@ -24,7 +24,7 @@ features = ["wasm", "pdf", "svg"]
 [dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["woff2-tables", "png"]
+features = ["woff2-tables", "png", "host-text"]
 
 [lints]
 workspace = true
