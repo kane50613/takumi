@@ -158,9 +158,10 @@ These rules cover every public API in `takumi-js`, `takumi-pdf`, `takumi-paint`,
 - Use the web platform's name for a web concept, such as a CSS property, an HTML element or attribute, `signal` for an `AbortSignal`, and `fetch` for a fetch function.
 - Name the fields of an element tree after the DOM, as hast does: `tagName` in lowercase, `attributes`, and `children`, which holds both elements and text.
 - Name a thing for what it does, not for how takumi implements it. Keep `wasm`, `napi`, and crate names out of option names, except in the options that load a WebAssembly binary.
-- Start the name of a function that acts with its verb. `render` writes an image, SVG, or PDF, `measure` returns a size, `paint` returns a paint tree, `parse` reads text into a structure, and `create` returns a resource the caller owns.
+- Start the name of a function that acts with its verb. `render` writes an image, SVG, or PDF, `measure` returns a size, `paint` returns a paint tree, and `create` returns a resource the caller owns.
+- Name a function that converts another input into an element tree `from<Input>`, as `fromJsx`, `fromHtml`, and `fromV2Node` are. hast names its HTML reader `fromHtml` the same way.
 - Name a function that builds a value for the caller to pass back after that value, as `googleFonts()` and `defaultFallbacks()` are.
-- Write initialisms as words in camelCase and PascalCase, as in `fromHtml`, `fontFromUrl`, and `SvgOptions`.
+- Write initialisms as words in camelCase and PascalCase, as in `fromHtml`, `fontFromUrl`, and `SvgOptions`. The DOM writes them in capitals, but the libraries closest to takumi, such as sharp, resvg-js, unified, and Vite, write them as words. Keep a DOM name as the DOM spells it, such as `innerHTML`.
 - Name a boolean option so that its default is `false` and its name is affirmative, as `once` and `passive` are in the DOM. Do not prefix an option with `is`. A method that asks a question about its receiver does take `is`.
 - Use kebab-case strings for enumerated values, as CSS keywords are, such as `"ordered-bayer"`. Use an object for a set of flags, not a bitmask.
 - Measure lengths in CSS pixels and time in milliseconds, and leave the unit out of the name, as in `timeout` and `duration`.
