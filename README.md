@@ -170,12 +170,8 @@ export function GET() {
 import { renderAnimation } from "takumi-js";
 import { writeFile } from "node:fs/promises";
 
-const animation = await renderAnimation({
-  width: 400,
-  height: 400,
-  fps: 30,
-  format: "webp",
-  scenes: [
+const animation = await renderAnimation(
+  [
     {
       durationMs: 1000,
       node: (
@@ -185,7 +181,8 @@ const animation = await renderAnimation({
       ),
     },
   ],
-});
+  { width: 400, height: 400, fps: 30, format: "webp" },
+);
 
 await writeFile("./output.webp", animation);
 ```

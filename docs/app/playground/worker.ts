@@ -134,8 +134,7 @@ async function renderOutput({
   if (options.animation) {
     const { durationMs, fps = 30, format = "webp" } = options.animation;
 
-    const buffer = await renderer.renderAnimation({
-      scenes: [{ node, durationMs }],
+    const buffer = await renderer.renderAnimation([{ node, durationMs }], {
       width: size.width,
       height: size.height,
       format,

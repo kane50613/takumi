@@ -43,20 +43,22 @@ test("fetches an image only a stylesheet names", async () => {
 test("fetches what a scene draws under another HTML scene's <style>", async () => {
   const fetch = mock(async (_url: string | URL | Request) => new Response(null, { status: 404 }));
 
-  await renderAnimation({
-    width: 10,
-    height: 10,
-    fps: 10,
-    scenes: [
+  await renderAnimation(
+    [
       {
         node: "<style>.bg { width: 10px; height: 10px; background-image: url(https://example.com/bg.png) }</style><div></div>",
         durationMs: 100,
       },
       { node: '<div class="bg"></div>', durationMs: 100 },
     ],
-    images: { fetch },
-    emoji: false,
-  });
+    {
+      width: 10,
+      height: 10,
+      fps: 10,
+      images: { fetch },
+      emoji: false,
+    },
+  );
 
   expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://example.com/bg.png"]);
 });

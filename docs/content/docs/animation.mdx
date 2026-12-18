@@ -144,16 +144,15 @@ const frame = await render(<Scene />, {
 import { renderAnimation } from "takumi-js";
 import { Scene } from "./scene";
 
-const webp = await renderAnimation({
+const webp = await renderAnimation([{ durationMs: 1000, node: <Scene /> }], {
   width: 100,
   height: 100,
   fps: 30,
   format: "webp",
-  scenes: [{ durationMs: 1000, node: <Scene /> }],
 });
 ```
 
-`scenes` plays several scenes in a row. Each scene starts its own timeline at 0, and Takumi does not tween between scenes.
+The first argument is a list of scenes, and the list plays them in a row. Each scene starts its own timeline at 0, and Takumi does not tween between scenes.
 
 ### Video with ffmpeg
 

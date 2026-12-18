@@ -38,13 +38,12 @@ test.each(["twemoji", false] as const)(
     const call = spyOn(Renderer.prototype, "renderAnimation");
     const html = "<style>p { color: red }</style><p>a</p>";
 
-    await createRenderer().renderAnimation({
+    await createRenderer().renderAnimation([{ node: html, durationMs: 1000 }], {
       width: 10,
       height: 10,
       fps: 1,
       format: "gif",
       emoji,
-      scenes: [{ node: html, durationMs: 1000 }],
     });
 
     expect(call.mock.calls[0]?.[0].scenes[0]?.node).toBe(html);

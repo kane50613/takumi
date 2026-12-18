@@ -176,11 +176,10 @@ test("rejects a render after dispose without waiting for its input", async () =>
   await expect(renderer.render(never, options)).rejects.toThrow("disposed");
   await expect(renderer.measure(never, options)).rejects.toThrow("disposed");
   await expect(
-    renderer.renderAnimation({
+    renderer.renderAnimation([{ node: never, durationMs: 100 }], {
       ...options,
       format: "webp",
       fps: 10,
-      scenes: [{ node: never, durationMs: 100 }],
     }),
   ).rejects.toThrow("disposed");
 });

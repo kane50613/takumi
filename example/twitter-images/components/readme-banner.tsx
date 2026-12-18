@@ -25,10 +25,10 @@ await render(<Invoice />, {
   footer: <PageNumber />,
 });`,
   `// or an animated WebP
-await renderAnimation({
-  fps: 30, format: "webp",
-  scenes: [{ node: <Spinner /> }],
-});`,
+await renderAnimation(
+  [{ node: <Spinner /> }],
+  { fps: 30, format: "webp" },
+);`,
   `// next/og drop-in, Tailwind included
 new ImageResponse(
   <h1 tw="text-6xl">Hello</h1>,

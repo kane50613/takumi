@@ -49,21 +49,23 @@ const drivenByCss = !module.frame && !module.timeline;
 const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
 
 const start = performance.now();
-const buffer = await renderAnimation({
-  width: module.width * dpr,
-  height: module.height * dpr,
-  devicePixelRatio: dpr,
-  fps,
-  format: "webp",
-  quality,
-  lossless,
-  fonts,
-  images,
-  css: module.css,
-  scenes: drivenByCss
+const buffer = await renderAnimation(
+  drivenByCss
     ? [{ node: <module.default />, durationMs }]
     : scenes.map(({ ms, durationMs }) => ({ node: frameAt(ms), durationMs })),
-});
+  {
+    width: module.width * dpr,
+    height: module.height * dpr,
+    devicePixelRatio: dpr,
+    fps,
+    format: "webp",
+    quality,
+    lossless,
+    fonts,
+    images,
+    css: module.css,
+  },
+);
 
 const output = join("output", `${module.name}.webp`);
 
