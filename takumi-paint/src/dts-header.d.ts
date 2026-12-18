@@ -1,4 +1,5 @@
 import type {
+  CacheKind,
   CacheMode,
   CacheKindStats,
   CacheMemoryStats,
@@ -12,6 +13,7 @@ import type {
 } from "@takumi-rs/bindings-js";
 
 export type {
+  CacheKind,
   CacheMode,
   CacheKindStats,
   CacheMemoryStats,

@@ -90,8 +90,8 @@ Without `using`, call `tree.free()` yourself, in a `finally` block if the reads 
 it again does nothing, and the painter and other trees stay usable.
 
 After `free()`, the tree's nodes and their geometry stay readable. `tree.toJSON()`,
-`run.outlines()`, and a `font.data()` you have not read before throw. Call `painter.free()`
-separately once you have finished with a `Painter`.
+`run.outlines()`, and a `font.data()` you have not read before throw. Call `renderer.dispose()`
+separately once you have finished with a renderer.
 
 ## What the tree holds
 

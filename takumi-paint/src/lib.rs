@@ -145,6 +145,15 @@ impl Painter {
     self.fonts.cache_stats_value()
   }
 
+  /// Drops what the cache holds of `kind`, or everything but font files.
+  #[wasm_bindgen(js_name = clearCache)]
+  pub fn clear_cache(
+    &self,
+    #[wasm_bindgen(unchecked_param_type = "CacheKind | undefined")] kind: Option<String>,
+  ) -> Result<(), js_sys::Error> {
+    self.fonts.clear_cache(kind)
+  }
+
   /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning
   /// whether it had any.
   #[wasm_bindgen(js_name = unregisterFont)]

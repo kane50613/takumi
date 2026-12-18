@@ -1,29 +1,28 @@
 import {
+  type Cache,
   type CssInput,
-  type DocumentInput,
   type FallbacksLoader,
   type FontLoader,
-  lazy,
   type RenderImagesInput,
+  type RenderInput,
   resolveDocument,
   runJob,
+  type SharedCacheOptions,
   sheetsOf,
   splitExtras,
   toNativeSource,
-  WasmModule,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
-import initWasm, {
-  type InitInput,
-  type InitOutput,
-  initSync as initWasmSync,
+import {
   Painter as PainterInternal,
-  RenderedPaint,
   type RegisteredFamily,
-  type RendererOptions,
-  type SyncInitInput,
+  type RendererOptions as BindingRendererOptions,
+  RenderedPaint,
 } from "../pkg/takumi_paint_wasm";
 import { type PaintTree, PaintTreeView } from "./tree";
+import { type WasmRendererChoice, type WasmRendererOptions, wasm } from "./wasm";
+
+export type { WasmRendererChoice, WasmRendererOptions } from "./wasm";
 
 export type { FontLoader, RenderImagesInput } from "@takumi-rs/bindings-js";
 export type {
@@ -53,7 +52,6 @@ export type {
   Rect,
   RegisteredFace,
   RegisteredFamily,
-  RendererOptions,
   Rgba,
   Role,
   Sampling,
@@ -75,10 +73,15 @@ export type {
   TextRun,
 } from "./tree";
 
-/** A document input: a takumi node tree, JSX, or an HTML string. */
-export type NodeInput = DocumentInput;
+/** Options for `createRenderer`. */
+export type RendererOptions = Omit<BindingRendererOptions, "cache"> & {
+  /** The cache the renderer keeps across paints, as `cache.configure` sets it. */
+  cache?: SharedCacheOptions;
+  /** Fonts every paint can use, registered once the renderer starts and kept until it is disposed. */
+  fonts?: FontLoader[];
+};
 
-/** Options for {@link Painter.paint}. */
+/** Options for `paint`. */
 export type PaintOptions = {
   /** Canvas width in device pixels. Omit to size the canvas to the content. */
   width?: number;
@@ -109,32 +112,28 @@ export type PaintOptions = {
 };
 
 /** What the wasm side reads `input` as: HTML as written, a tree as JSON when it can, or JSX rendered. */
-async function resolveNode(input: NodeInput): Promise<unknown> {
+async function resolveNode(input: RenderInput): Promise<unknown> {
   return toNativeSource(await resolveDocument(input));
 }
 
-const wasm = new WasmModule(initWasm, initWasmSync);
+class Session extends WasmRenderer<RegisteredFamily, PainterInternal> {
+  private readonly source: WasmRendererChoice["module"];
 
-/** Loads the wasm module for `takumi-paint/no-init`. The other entries load it automatically. */
-export default function init(source: {
-  module_or_path: InitInput | Promise<InitInput>;
-}): Promise<InitOutput> {
-  return wasm.init(source);
-}
-
-/** Loads the wasm module from its bytes or a compiled `WebAssembly.Module`. */
-export function initSync(source: { module: SyncInitInput }): InitOutput {
-  return wasm.initSync(source);
-}
-
-export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
-  constructor(options?: RendererOptions) {
-    super(wasm, () => new PainterInternal(options));
+  constructor({ fonts, module, cache, ...options }: WasmRendererOptions = {}) {
+    super(
+      wasm,
+      (cacheOptions) => new PainterInternal({ ...options, cache: cacheOptions }),
+      fonts,
+      cache,
+    );
+    this.source = module;
   }
 
-  /** Lays out a node tree, JSX, or an HTML string and returns what painting it would draw. */
-  async paint(node: NodeInput, options: PaintOptions = {}): Promise<PaintTree> {
-    const { inner, fonts } = await this.ready();
+  async paint(
+    node: RenderInput,
+    { module, ...options }: PaintOptions & WasmRendererChoice = {},
+  ): Promise<PaintTree> {
+    const { inner, fonts } = await this.ready(module ?? this.source);
     const {
       extras,
       layout: { css, ...rest },
@@ -158,9 +157,50 @@ function isPainted(output: unknown): output is RenderedPaint {
   return output instanceof RenderedPaint;
 }
 
-const shared = lazy(() => new Painter());
+/** A renderer that owns its fonts, cache, and memory, apart from the one `paint` shares. */
+export type Renderer = {
+  /** The renderer's cache. */
+  readonly cache: Cache;
+  /** Lays out a render input and returns what painting it would draw. */
+  paint(node: RenderInput, options?: PaintOptions): Promise<PaintTree>;
+  /** Releases the renderer's fonts and memory. A paint after this rejects. */
+  dispose(): void;
+  [Symbol.dispose](): void;
+};
 
-/** Paints with a lazily created shared {@link Painter}. */
-export function paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree> {
-  return shared().paint(node, options);
+/**
+ * A renderer with its own fonts and memory, apart from the one {@link paint} shares. `dispose`
+ * releases its WebAssembly memory.
+ *
+ * @example
+ * ```tsx
+ * import { createRenderer } from "takumi-paint";
+ *
+ * using renderer = createRenderer({ fonts: ["https://example.com/Inter.woff2"] });
+ * const tree = await renderer.paint(<div tw="text-6xl">Hello</div>);
+ * ```
+ */
+export function createRenderer(options?: WasmRendererOptions): Renderer {
+  const session = new Session(options);
+  const dispose = () => session.free();
+
+  return {
+    paint: (node, paintOptions) => session.paint(node, paintOptions),
+    cache: session.cache,
+    dispose,
+    [Symbol.dispose]: dispose,
+  };
+}
+
+const shared = new Session();
+
+/** The cache of the renderer {@link paint} shares. */
+export const cache: Cache = shared.cache;
+
+/** Lays out a render input and returns what painting it would draw, on a shared renderer. */
+export function paint(
+  node: RenderInput,
+  options?: PaintOptions & WasmRendererChoice,
+): Promise<PaintTree> {
+  return shared.paint(node, options);
 }

@@ -67,24 +67,21 @@ for (const node of tree.nodes) {
 | Place text or lay it out again | [Text runs](/docs/paint/text)            |
 | Check options and field types  | [Paint reference](/docs/paint/reference) |
 
-## Reuse a painter
+## Reuse a renderer
 
-`paint()` uses one shared `Painter`. Create your own `Painter` to keep a separate font registry, and call `free()` to release its WebAssembly memory.
+`paint()` uses one shared renderer. Call `createRenderer()` to keep fonts and a cache of your own. Declare it with `using` to release its WebAssembly memory at the end of the scope, or call `dispose()`.
 
-```tsx twoslash title="painter.tsx"
-import { Painter } from "takumi-paint";
+```tsx twoslash title="renderer.tsx"
+import { createRenderer } from "takumi-paint";
 
-const painter = new Painter();
-try {
-  const tree = await painter.paint(<p>Hello</p>, { width: 320 });
-  console.log(tree.height);
-} finally {
-  painter.free();
-}
+using renderer = createRenderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
+
+const tree = await renderer.paint(<p>Hello</p>, { width: 320 });
+console.log(tree.height);
 ```
 
-`Painter` also has `registerFont()`, `unregisterFont()`, and `clearFonts()`, and takes the same [`cache` option](/docs/caching) as `PdfRenderer`.
+`createRenderer()` takes `fonts`, the same [`cache` option](/docs/caching) as `takumi-pdf`, and `module` for `takumi-paint/no-init`.
 
 ## Runtimes
 
-`takumi-paint` has the same entries as `takumi-pdf`, which are the default import, `takumi-paint/next`, and `takumi-paint/no-init` with `takumi-paint/wasm-url`. See [Runtimes](/docs/pdf/runtimes).
+`takumi-paint` has the same entries as `takumi-pdf`, which are the default import, `takumi-paint/next`, and `takumi-paint/no-init` with `takumi-paint/wasm-url`, passed as `module`. See [Runtimes](/docs/pdf/runtimes).

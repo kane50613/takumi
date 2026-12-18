@@ -4,9 +4,12 @@ import { createRenderer, defaultFallbacks, type Renderer } from "takumi-js/wasm"
 import pdfWasm from "takumi-pdf/wasm-url";
 // `no-init` over the entry that instantiates the module: the worker has the
 // asset URL already, and instantiating up front would defeat the lazy fetch.
-import initPdf, { PdfRenderer } from "takumi-pdf/no-init";
+import {
+  createRenderer as createPdfRenderer,
+  type Renderer as PdfRenderer,
+} from "takumi-pdf/no-init";
 import paintWasm from "takumi-paint/wasm-url";
-import initPaint, { Painter } from "takumi-paint/no-init";
+import { createRenderer as createPainter, type Renderer as Painter } from "takumi-paint/no-init";
 import type { JSXElementConstructor, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { evaluateCodeExports } from "./evaluate";
@@ -64,19 +67,19 @@ let renderer: Renderer | undefined;
 })();
 
 // The wasm module is fetched the first time a template asks for a PDF.
-let pdfRenderer: Promise<PdfRenderer> | undefined;
+let pdfRenderer: PdfRenderer | undefined;
 
 function loadPdfRenderer() {
-  pdfRenderer ??= initPdf({ module_or_path: pdfWasm }).then(() => new PdfRenderer());
+  pdfRenderer ??= createPdfRenderer({ module: pdfWasm });
 
   return pdfRenderer;
 }
 
 // The paint module is fetched the first time the inspector asks for a tree.
-let painter: Promise<Painter> | undefined;
+let painter: Painter | undefined;
 
 function loadPainter() {
-  painter ??= initPaint({ module_or_path: paintWasm }).then(() => new Painter());
+  painter ??= createPainter({ module: paintWasm });
 
   return painter;
 }
@@ -122,7 +125,7 @@ async function renderOutput({
   loadFallbacks,
 }: RenderInput): Promise<Output> {
   if (options.pdf) {
-    const pdf = await loadPdfRenderer();
+    const pdf = loadPdfRenderer();
 
     return {
       buffer: await pdf.render(node, { ...options.pdf, css, fonts, loadFallbacks }),
@@ -229,7 +232,7 @@ async function inspectRequest(id: number) {
   if (lastImage?.id !== id) throw new Error("a newer render replaced the one to inspect");
 
   const { node, options, fonts, css, loadFallbacks } = lastImage.input;
-  const paintRenderer = await loadPainter();
+  const paintRenderer = loadPainter();
   const tree = await paintRenderer.paint(node, {
     width: options.width,
     height: options.height,
