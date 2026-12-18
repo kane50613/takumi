@@ -28,10 +28,10 @@ Check that your import matches the runtime and bundler. The table lists the impo
 Load the WebAssembly binary yourself.
 
 ```ts title="takumi-pdf"
-import init, { render } from "takumi-pdf/no-init";
+import { render } from "takumi-pdf/no-init";
 import wasmUrl from "takumi-pdf/wasm-url";
 
-await init({ module_or_path: wasmUrl });
+const pdf = await render("<h1>Invoice 1042</h1>", { module: wasmUrl });
 ```
 
 ```ts title="takumi-js"

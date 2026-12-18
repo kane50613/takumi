@@ -4,6 +4,7 @@ import { defineConfig, type UserConfig } from "tsdown";
 const config: UserConfig = defineConfig({
   entry: {
     export: "src/export.ts",
+    preload: "src/preload.ts",
     native: "src/native.ts",
     primitives: "src/primitives.ts",
   },

@@ -1,21 +1,42 @@
-import type { RendererOptions } from "../pkg/takumi_pdf_wasm";
-import { BackendPdfRenderer, type SharedRenderer, sharedRenderer } from "./renderer";
-import { wasmBackend } from "./wasm";
+import type { Cache } from "@takumi-rs/bindings-js";
+import {
+  BackendPdfRenderer,
+  type Renderer,
+  type RendererFunctions,
+  renderFunctions,
+  rendererOn,
+} from "./renderer";
+import { type WasmRendererChoice, type WasmRendererOptions, wasmBackend } from "./wasm";
 
 export * from "./api";
-export { default, initSync } from "./wasm";
+export type { WasmRendererChoice, WasmRendererOptions } from "./wasm";
+export type { Renderer } from "./renderer";
 
-/** A PDF renderer holding registered fonts. Reuse one instance across renders. */
-export class PdfRenderer extends BackendPdfRenderer {
-  constructor(options?: RendererOptions) {
-    super(wasmBackend, options);
-  }
+/**
+ * A renderer with its own fonts and memory, apart from the one `render` shares. `dispose` releases
+ * its WebAssembly memory.
+ *
+ * @example
+ * ```tsx
+ * import { createRenderer } from "takumi-pdf/no-init";
+ * import wasmUrl from "takumi-pdf/wasm-url";
+ *
+ * using renderer = createRenderer({ module: fetch(wasmUrl) });
+ * const pdf = await renderer.render(<Invoice />);
+ * ```
+ */
+export function createRenderer(options?: WasmRendererOptions): Renderer {
+  return rendererOn(wasmBackend, options);
 }
 
-const shared = sharedRenderer(() => new PdfRenderer());
+const shared = new BackendPdfRenderer(wasmBackend);
+const functions: RendererFunctions<WasmRendererChoice> = renderFunctions(() => shared);
 
-/** Renders with a lazily created shared {@link PdfRenderer}. */
-export const render: SharedRenderer["render"] = shared.render;
+/** The cache of the renderer {@link render} and {@link measure} share. */
+export const cache: Cache = shared.cache;
 
-/** Measures with a lazily created shared {@link PdfRenderer}. */
-export const measure: SharedRenderer["measure"] = shared.measure;
+/** Renders a node tree, JSX, or an HTML string to PDF bytes with a shared renderer. */
+export const render: RendererFunctions<WasmRendererChoice>["render"] = functions.render;
+
+/** Lays out a node tree as {@link render} would, without rendering it, and returns its size in CSS px. */
+export const measure: RendererFunctions<WasmRendererChoice>["measure"] = functions.measure;

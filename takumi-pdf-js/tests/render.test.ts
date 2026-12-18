@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
-import { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import { createRenderer, PageNumber, TotalPages } from "takumi-pdf";
 import { native } from "./backend";
 
-const renderer = new PdfRenderer();
+const renderer = createRenderer();
 
 const decoder = new TextDecoder("latin1");
 
@@ -108,9 +108,7 @@ test("paginates and substitutes footer counters", async () => {
   // The bundled face is latin only, and `trad-chinese-informal` counts in
   // Chinese numerals. The face registered for it stays on a renderer of its
   // own so the other tests keep the bundled set.
-  const counting = new PdfRenderer();
-
-  await counting.registerFont(notoSansTc());
+  using counting = createRenderer({ fonts: [notoSansTc()] });
 
   const pdf = await counting.render(rows(60), {
     size: { width: 400, height: 300 },
@@ -455,7 +453,7 @@ test("loads font subsets for characters only a stylesheet adds", async () => {
   const cyrillic = subset("cyrillic", [0x400, 0x4ff]);
   const greek = subset("greek", [0x370, 0x3ff]);
 
-  await new PdfRenderer().render(
+  await createRenderer().render(
     { tagName: "div", children: "a" },
     {
       viewport: { width: 100, height: 100 },
@@ -470,21 +468,21 @@ test("loads font subsets for characters only a stylesheet adds", async () => {
 });
 
 test("renders an HTML band with its own <style>", async () => {
-  const pdf = await new PdfRenderer().render("<p>Body</p>", {
+  const pdf = await createRenderer().render("<p>Body</p>", {
     header: '<style>.head { font-size: 20px }</style><div class="head">Head</div>',
   });
 
   expect(new TextDecoder().decode(pdf.subarray(0, 5))).toBe("%PDF-");
 });
 
-test("a using block frees the renderer", () => {
-  const local = new PdfRenderer();
+test("a render after dispose rejects", async () => {
+  const local = createRenderer();
 
   {
     using _disposed = local;
   }
 
-  expect(() => local.clearFonts()).toThrow();
+  await expect(local.render("<p>a</p>")).rejects.toThrow("freed");
 });
 
 test("a header's invalid style value warns and the PDF still renders", async () => {
@@ -503,4 +501,13 @@ test("a header's invalid style value warns and the PDF still renders", async () 
   } finally {
     warn.mockRestore();
   }
+});
+
+test("a renderer registers the fonts it was created with", async () => {
+  using withFonts = createRenderer({ fonts: [notoSansTc()] });
+
+  const pdf = await withFonts.render("<p>繁體中文</p>", { uncoveredText: "error" });
+
+  expect(pdfHeader(pdf)).toBe("%PDF-");
+  await expect(renderer.render("<p>繁體中文</p>", { uncoveredText: "error" })).rejects.toThrow();
 });

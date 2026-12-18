@@ -8,7 +8,7 @@ packages:
 
 # A render fetches what it draws, and `prepare` is removed
 
-A renderer's `render`, `renderSvg`, `measure`, `renderAnimation`, and `renderAsDataUrl` now do what `prepare` did before drawing. Each styles the source, fetches the images and `@font-face` files it draws, loads the `unicodeRange` subsets its text uses, and calls `loadFallbacks`. `PdfRenderer.render`, `PdfRenderer.measure`, and `Painter.paint` do the same. `images` takes the fetch limits `prepare` took: `fetch`, `timeout`, `maxBytes`, and `allowUrl`.
+A renderer's `render`, `renderSvg`, `measure`, `renderAnimation`, and `renderAsDataUrl` now do what `prepare` did before drawing. Each styles the source, fetches the images and `@font-face` files it draws, loads the `unicodeRange` subsets its text uses, and calls `loadFallbacks`. `render` and `measure` in `takumi-pdf` and `paint` in `takumi-paint` do the same. `images` takes the fetch limits `prepare` took: `fetch`, `timeout`, `maxBytes`, and `allowUrl`.
 
 `prepare`, `prepareAnimation`, the `Prepared` class, and their option types `PrepareOptions`, `PreparedRenderOptions`, `PrepareAnimationOptions`, `PreparedSource`, `PreparedAnimation`, and `PrepareImagesInput` are removed. `ImagesInput` is now `RenderImagesInput`.
 

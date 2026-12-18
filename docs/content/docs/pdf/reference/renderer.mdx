@@ -1,31 +1,32 @@
 ---
-title: PdfRenderer
-description: Keep fonts across renders with PdfRenderer, and measure a band with measure().
+title: createRenderer
+description: Keep fonts across renders with createRenderer, and measure a band with measure().
 ---
 
-The `render()` and `measure()` functions use one renderer shared by every call. Create a `PdfRenderer` to keep a font registry of your own, such as one per tenant.
+The `render()` and `measure()` functions use one renderer shared by every call. Call `createRenderer()` to keep fonts and a cache of your own, such as one per tenant.
 
-```ts twoslash title="Reuse a font registry"
-import { PdfRenderer } from "takumi-pdf";
+```ts twoslash title="Reuse fonts"
+import { createRenderer } from "takumi-pdf";
 
-const renderer = new PdfRenderer();
-await renderer.registerFont("https://takumi.kane.tw/fonts/Geist.woff2");
+using renderer = createRenderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
 
 const pdf = await renderer.render("<h1>Invoice 1042</h1>");
 ```
 
-A registered font stays until you remove it. A font listed in `fonts` is reused while the renderer's [cache](/docs/caching) keeps it, and loads again after the cache drops it.
+The renderer registers `fonts` when it first renders and keeps them until you dispose of it. A font listed in a render's `fonts` is reused while the renderer's [cache](/docs/caching) keeps it, and loads again after the cache drops it.
 
-| Method                     | Effect                                                                           |
-| -------------------------- | -------------------------------------------------------------------------------- |
-| `render(input, options?)`  | Renders to PDF bytes. Takes the [`render()` options](/docs/pdf/reference/render) |
-| `measure(input, options?)` | Returns the laid-out `{ width, height }` in CSS px                               |
-| `registerFont(font)`       | Registers a font that stays until you remove it                                  |
-| `unregisterFont({ name })` | Removes every face of a family                                                   |
-| `clearFonts()`             | Removes every registered font except the bundled fallback                        |
-| `free()`                   | Releases the renderer's WebAssembly memory                                       |
+| Option   | Effect                                                                                              |
+| -------- | --------------------------------------------------------------------------------------------------- |
+| `fonts`  | Fonts every render can use                                                                          |
+| `cache`  | The memory the renderer keeps between renders. See [Caching](/docs/caching)                         |
+| `module` | The WebAssembly binary, for `takumi-pdf/no-init`. See [Runtimes](/docs/pdf/runtimes#in-the-browser) |
 
-`new PdfRenderer({ cache })` sets the memory the renderer keeps between renders. See [Caching](/docs/caching).
+| Member                     | Effect                                                                                                     |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `render(input, options?)`  | Renders to PDF bytes. Takes the [`render()` options](/docs/pdf/reference/render)                           |
+| `measure(input, options?)` | Returns the laid-out `{ width, height }` in CSS px                                                         |
+| `cache`                    | The renderer's `configure`, `stats`, and `clear`. See [Caching](/docs/caching#which-renderer-owns-a-cache) |
+| `dispose()`                | Releases the renderer's fonts and WebAssembly memory. A render after it rejects                            |
 
 ## measure()
 

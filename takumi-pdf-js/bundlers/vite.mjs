@@ -1,5 +1,5 @@
 import url from "../pkg/takumi_pdf_wasm_bg.wasm?url";
-import * as wasm from "../dist/export.mjs";
+import { preload } from "../dist/preload.mjs";
 
 // `?url` is a browser path; map it to a file for server reads. Vite emits the asset next to the
 // importing server chunk, so resolve relative to import.meta.url, not the framework output dir.
@@ -53,7 +53,6 @@ async function resolveWasm() {
   return fetch(new URL(url, import.meta.url)).then((response) => response.arrayBuffer());
 }
 
-wasm.default({ module_or_path: resolveWasm() });
+preload(resolveWasm());
 
 export * from "../dist/export.mjs";
-export default wasm.default;
