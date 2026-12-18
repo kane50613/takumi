@@ -18,14 +18,18 @@ use std::{
 
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use takumi::{
-  needs,
+  needs, parse_html,
   prelude::{
     FontSource, Fonts, FromHtml, FromHtmlOptions, Node, RenderOptions, StylePresets, StyleSheet,
     Viewport,
   },
+  render,
+  unstable::html::{ElementTree, parse_element},
 };
 
-use crate::test_utils::{CONTEXT, TEST_IMAGES, matches_fragments, repo_base_path, write_goldens};
+use crate::test_utils::{
+  CONTEXT, TEST_IMAGES, matches_fragments, repo_base_path, svg_of, write_goldens,
+};
 
 #[test]
 fn html_fixtures() {
@@ -65,31 +69,167 @@ fn is_selected(path: &Path, only: Option<&str>) -> bool {
   )
 }
 
-fn render_fixture(path: &Path, name: &str) -> Result<(), String> {
-  let html = fs::read_to_string(path).map_err(|error| error.to_string())?;
-  let body = section(&html, "<body", "</body>")
-    .and_then(|tag_onward| tag_onward.split_once('>'))
-    .map(|(_, inner)| inner.trim())
-    .ok_or("no <body> element")?;
-  let viewport = body_viewport(&html)?;
-  let css = section(&html, "<style>", "</style>").unwrap_or("").trim();
+/// A fixture's body markup, the options it parses under, its `<style>` text, and its viewport.
+struct Fixture {
+  body: String,
+  options: FromHtmlOptions,
+  css: String,
+  viewport: Viewport,
+}
 
-  // A fixture opts into the element presets with `<meta name="takumi-presets" content="chromium">`.
-  let presets = if html.contains(r#"<meta name="takumi-presets" content="chromium" />"#) {
-    StylePresets::chromium()
-  } else {
-    StylePresets::empty()
-  };
-  let options = FromHtmlOptions::builder().presets(presets).build();
-  let node = Node::from_html(body, options).map_err(|error| format!("parse: {error:?}"))?;
-  let stylesheet = StyleSheet::parse(css).map_err(|error| format!("stylesheet: {error:?}"))?;
+impl Fixture {
+  fn read(path: &Path) -> Result<Self, String> {
+    let html = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let body = section(&html, "<body", "</body>")
+      .and_then(|tag_onward| tag_onward.split_once('>'))
+      .map(|(_, inner)| inner.trim())
+      .ok_or("no <body> element")?;
+    let viewport = body_viewport(&html)?;
+    let css = section(&html, "<style>", "</style>").unwrap_or("").trim();
+
+    // A fixture opts into the element presets with `<meta name="takumi-presets" content="chromium">`.
+    let presets = if html.contains(r#"<meta name="takumi-presets" content="chromium" />"#) {
+      StylePresets::chromium()
+    } else {
+      StylePresets::empty()
+    };
+
+    Ok(Self {
+      body: body.to_owned(),
+      options: FromHtmlOptions::builder().presets(presets).build(),
+      css: css.to_owned(),
+      viewport,
+    })
+  }
+
+  /// The fonts `node` reaches, loaded, and the render options that draw it with the fixture's CSS
+  /// and `document_css`, the CSS of its markup's `<style>` elements.
+  fn render_options<'f>(
+    &self,
+    fonts: &'f mut Fonts,
+    node: &Node,
+    document_css: &[String],
+  ) -> Result<RenderOptions<'f>, String> {
+    let css = [self.css.as_str()]
+      .into_iter()
+      .chain(document_css.iter().map(String::as_str))
+      .collect::<Vec<_>>()
+      .join("\n");
+    let stylesheet = StyleSheet::parse(&css).map_err(|error| format!("stylesheet: {error:?}"))?;
+
+    load_font_files(fonts, |fonts| {
+      needs(fixture_options(fonts, self.viewport, node, &stylesheet)).font_files
+    });
+
+    Ok(fixture_options(fonts, self.viewport, node, &stylesheet))
+  }
+
+  /// Renders the fixture's markup, and its element tree read back, and fails where they differ.
+  fn round_trip(&self) -> Result<(), String> {
+    let from_markup =
+      parse_html(&self.body, self.options.clone()).map_err(|error| format!("parse: {error:?}"))?;
+    let tree = ElementTree::from_html(&self.body, self.options.clone())
+      .map_err(|error| format!("element tree: {error:?}"))?;
+    // Text keeps the attributes in order, as a JavaScript object does, where a `Value` sorts them.
+    let json = serde_json::to_string(&tree).map_err(|error| error.to_string())?;
+    let from_tree = parse_element(
+      &mut serde_json::Deserializer::from_str(&json),
+      self.options.clone(),
+    )
+    .map_err(|error| format!("read tree: {error}"))?;
+    let mut fonts = CONTEXT.clone();
+    let markup_options = self.render_options(&mut fonts, &from_markup.node, &from_markup.css)?;
+    let markup_svg = svg_of(&markup_options);
+    let markup_pixels = render(markup_options).map_err(|error| format!("render: {error:?}"))?;
+    let mut fonts = CONTEXT.clone();
+    let tree_options = self.render_options(&mut fonts, &from_tree.node, &from_tree.css)?;
+    let tree_svg = svg_of(&tree_options);
+    let tree_pixels = render(tree_options).map_err(|error| format!("render: {error:?}"))?;
+
+    match (
+      markup_svg == tree_svg,
+      markup_pixels.as_raw() == tree_pixels.as_raw(),
+    ) {
+      (true, true) => Ok(()),
+      (svg, pixels) => Err(format!("same SVG: {svg}, same pixels: {pixels}")),
+    }
+  }
+}
+
+fn render_fixture(path: &Path, name: &str) -> Result<(), String> {
+  let fixture = Fixture::read(path)?;
+  let node = Node::from_html(&fixture.body, fixture.options.clone())
+    .map_err(|error| format!("parse: {error:?}"))?;
   let mut fonts = CONTEXT.clone();
 
-  load_font_files(&mut fonts, |fonts| {
-    needs(fixture_options(fonts, viewport, &node, &stylesheet)).font_files
-  });
+  write_goldens(fixture.render_options(&mut fonts, &node, &[])?, name)
+}
 
-  write_goldens(fixture_options(&fonts, viewport, &node, &stylesheet), name)
+/// Each fixture's markup, written as an element tree and read back, draws the same pixels and SVG
+/// as the markup.
+#[test]
+fn element_trees_of_html_fixtures_render_as_their_markup() {
+  let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures-html");
+  let only = env::var("FIXTURE").ok();
+  let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+    .expect("tests/fixtures-html directory")
+    .filter_map(|entry| {
+      let path = entry.ok()?.path();
+
+      (path.extension()? == "html" && is_selected(&path, only.as_deref())).then_some(path)
+    })
+    .collect();
+
+  files.sort();
+
+  let failures: Vec<String> = files
+    .par_iter()
+    .filter_map(|path| {
+      let name = path.file_stem().unwrap().to_string_lossy();
+
+      Fixture::read(path)
+        .and_then(|fixture| fixture.round_trip())
+        .err()
+        .map(|error| format!("{name}: {error}"))
+    })
+    .collect();
+
+  assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Markup the fixtures leave out, written as an element tree and read back, draws the same pixels
+/// and SVG as the markup.
+#[test]
+fn element_trees_of_markup_render_as_their_markup() {
+  let cases = [
+    "<!doctype html><html><head><style>p { color: red }</style></head><body><p>a</p></body></html>",
+    "<div>a<!-- comment -->b <b>c</b><!-- comment --> d</div>",
+    "<p>&amp; &lt;b&gt; &nbsp;&copy; &#x1F600;</p><template><p>hidden</p></template>",
+    r##"<svg width="40" height="40" viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect id="r" width="5" height="5" fill="url(#g)" style="stroke: black"/><use xlink:href="#r" x="5" y="5"/></svg>"##,
+    "<textarea>a <b>b</b></textarea><style>p + p { color: blue }</style><p>a</p><p>b</p>",
+    "<ul><li>a<li>b</ul><table><tr><td>c<td>d</table>",
+    "<div><p>a</p>\n  <!-- c -->\n  <p>b</p></div>",
+    "<div><span>a</span> <!-- c --> <span>b</span></div>",
+    "<div style=\"display: flex\">a <!-- c --> <span>b</span></div>",
+    "<p>f<!-- c -->i</p>",
+    r#"<div style="color: red" class="a">a</div>"#,
+  ];
+  let failures: Vec<String> = cases
+    .iter()
+    .filter_map(|body| {
+      Fixture {
+        body: (*body).to_owned(),
+        options: FromHtmlOptions::default(),
+        css: String::new(),
+        viewport: Viewport::new((200, 100)),
+      }
+      .round_trip()
+      .err()
+      .map(|error| format!("{body}: {error}"))
+    })
+    .collect();
+
+  assert!(failures.is_empty(), "{failures:#?}");
 }
 
 fn fixture_options<'f>(

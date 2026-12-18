@@ -7,6 +7,7 @@ import {
   type FetchOptions,
   type FromJsxOptions,
   type Element,
+  type Fragment,
   type JsxChild,
   type ReactElementLike,
   type Reported,
@@ -92,7 +93,13 @@ type PipelineOptions = SharedRenderExtras &
     onWarning?: (warning: TakumiWarning) => void;
   };
 
-export type RenderInput = ReactNode | ReactElementLike | Element | JsxChild[] | EscapedHtml;
+export type RenderInput =
+  | ReactNode
+  | ReactElementLike
+  | Element
+  | Fragment
+  | JsxChild[]
+  | EscapedHtml;
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
 function bindingOptions(options: PipelineOptions | undefined, css: CssInput[]): napi.RenderOptions {

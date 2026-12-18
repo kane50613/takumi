@@ -109,7 +109,7 @@ fn reads_keys_in_any_order() {
 #[test]
 fn refuses_malformed_elements() {
   let errors = [
-    json!({ "children": ["x"] }),
+    json!({ "style": "color: red", "children": ["x"] }),
     json!({ "tagName": "" }),
     json!({ "type": "container" }),
   ]
@@ -349,5 +349,167 @@ fn a_repeated_src_keeps_the_first() {
   assert!(matches!(
     tree.node.kind,
     NodeKind::Image(ImageData { src: ImageSourceInput::Url(ref src), .. }) if &**src == "first.png"
+  ));
+}
+
+fn tree_of(source: &str) -> Value {
+  serde_json::to_value(ElementTree::from_html(source, FromHtmlOptions::default()).unwrap()).unwrap()
+}
+
+/// Markup read back from its element tree builds the nodes and style sheets the markup builds.
+#[test]
+fn an_element_tree_of_markup_builds_what_the_markup_builds() {
+  let cases = [
+    r#"<div class="a" id="b" style="color: red" data-x="1">Hi <b>there</b></div>"#,
+    "<style>p:nth-child(2) { color: blue }</style><p>a</p><p>b</p>",
+    r#"<link rel="stylesheet" href="a.css"><meta charset="utf-8"><p>a</p>"#,
+    "<div>  a\n\t<span> b </span>  </div>",
+    "<p>&amp; &lt;b&gt; &nbsp;&copy; &#x1F600;</p>",
+    r##"<svg viewBox="0 0 10 10" style="width: 10px"><defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs><use xlink:href="#g" xml:lang="en"/><foreignObject><p style="color: red">x</p></foreignObject></svg>"##,
+    "<textarea>a <b>b</b> &amp;</textarea><title>a <b></title><script>if (a < b) {}</script><xmp><i></xmp>",
+    "<template><img src=a.png></template><p>b</p>",
+    "<div>a<!-- b -->c <b>d</b><!-- e --> f<!---->g</div>",
+    "<!-- a -->x<!-- b -->y<!-- c -->",
+    "<math><mi>x</mi><annotation-xml><div>y</div></annotation-xml></math>",
+    "<!doctype html><html lang=en><head><style>body { margin: 0 }</style></head><body><p>a</p></body></html>",
+    "\u{feff}<html><body>a<!-- b -->c</body></html>",
+    "<ul><li>a<li>b</ul><table><tr><td>c</table>",
+    r#"<input disabled type=checkbox value=""><img src="a.png" width="4">"#,
+    "",
+    "  text only  ",
+  ];
+
+  for markup in cases {
+    // Text keeps the attributes in order, as a JavaScript object does, where a `Value` sorts them.
+    let tree =
+      serde_json::to_string(&ElementTree::from_html(markup, FromHtmlOptions::default()).unwrap())
+        .unwrap();
+    let from_tree = parse_element(
+      &mut serde_json::Deserializer::from_str(&tree),
+      FromHtmlOptions::default(),
+    )
+    .unwrap();
+    let from_markup = html(markup);
+
+    assert_eq!(
+      from_tree.node.to_html(),
+      from_markup.node.to_html(),
+      "{markup:?} as {tree}"
+    );
+    assert_eq!(from_tree.css, from_markup.css, "{markup:?} as {tree}");
+    assert_eq!(from_tree.links, from_markup.links, "{markup:?} as {tree}");
+  }
+}
+
+/// An element holds its `style` in its own key and its children in a list, comments are left out,
+/// and white space around the top level is dropped.
+#[test]
+fn writes_elements_as_the_element_tree_reads_them() {
+  assert_eq!(
+    tree_of("\n<div class=\"a\" style=\"color: red\" hidden>Hi <!-- x --><b>there</b></div>\n"),
+    json!({
+      "tagName": "div",
+      "attributes": { "class": "a", "hidden": "" },
+      "style": "color: red",
+      "children": ["Hi ", { "tagName": "b", "children": ["there"] }],
+    })
+  );
+  assert_eq!(
+    tree_of("<p>a</p> <p>b</p>"),
+    json!({
+      "children": [{ "tagName": "p", "children": ["a"] }, " ", { "tagName": "p", "children": ["b"] }],
+    })
+  );
+  assert_eq!(
+    tree_of("a<!-- b --><!-- c -->d<!-- e --><i></i><!-- f -->"),
+    json!({ "children": ["a", { "html": "<!-- b -->" }, "d", { "tagName": "i" }] })
+  );
+  assert_eq!(
+    tree_of("<!-- only a comment -->"),
+    json!({ "children": [] })
+  );
+  assert_eq!(
+    tree_of(r##"<svg viewBox="0 0 1 1"><use xlink:href="#a"/></svg>"##),
+    json!({
+      "tagName": "svg",
+      "attributes": { "viewBox": "0 0 1 1" },
+      "children": [{ "tagName": "use", "attributes": { "xlink:href": "#a" } }],
+    })
+  );
+}
+
+/// A document keeps the `html`, `head`, and `body` elements the parser builds, and a fragment
+/// gains none.
+#[test]
+fn a_document_keeps_its_html_element() {
+  assert_eq!(
+    tree_of("<!doctype html><title>a</title><p>b"),
+    json!({
+      "tagName": "html",
+      "children": [
+        { "tagName": "head", "children": [{ "tagName": "title", "children": ["a"] }] },
+        { "tagName": "body", "children": [{ "tagName": "p", "children": ["b"] }] },
+      ],
+    })
+  );
+  assert_eq!(
+    tree_of("<title>a</title><p>b"),
+    json!({
+      "children": [
+        { "tagName": "title", "children": ["a"] },
+        { "tagName": "p", "children": ["b"] },
+      ],
+    })
+  );
+}
+
+/// `{ children }` alone is a fragment: its children take its place, and text on either side of it
+/// joins its text, as it does across the items of a list.
+#[test]
+fn reads_a_fragment_as_its_children() {
+  let markup = |tree| element(tree).node.to_html();
+
+  assert_eq!(
+    markup(json!({ "children": [{ "tagName": "p", "children": "a" }, "b"] })),
+    markup(json!([{ "tagName": "p", "children": "a" }, "b"]))
+  );
+  assert_eq!(
+    markup(
+      json!({ "tagName": "div", "children": ["a", { "children": ["b", { "children": "c" }] }] })
+    ),
+    markup(json!({ "tagName": "div", "children": "abc" }))
+  );
+  assert_eq!(markup(json!({ "children": [] })), markup(json!([])));
+}
+
+/// A name the tokenizer keeps but an element tree refuses fails instead of changing the tree.
+#[test]
+fn refuses_markup_with_names_an_element_tree_cannot_hold() {
+  for markup in [r#"<div a"b="1"></div>"#, "<p<q>x</p<q>"] {
+    let error = ElementTree::from_html(markup, FromHtmlOptions::default());
+
+    assert!(
+      matches!(error, Err(HtmlError::UnrepresentableName(_))),
+      "{markup}"
+    );
+  }
+}
+
+/// Markup nested past the limit fails as building it fails, before it is written.
+#[test]
+fn refuses_markup_deeper_than_the_limit() {
+  let options = FromHtmlOptions::builder().max_depth(3).build();
+
+  assert!(matches!(
+    ElementTree::from_html(
+      "<div><div><div><div></div></div></div></div>",
+      options.clone()
+    ),
+    Err(HtmlError::MaxDepthExceeded(3))
+  ));
+  assert!(ElementTree::from_html("<div><div><div>a</div></div></div>", options).is_ok());
+  assert!(matches!(
+    ElementTree::from_html(&"<div>".repeat(100_000), FromHtmlOptions::default()),
+    Err(HtmlError::MaxDepthExceeded(_))
   ));
 }

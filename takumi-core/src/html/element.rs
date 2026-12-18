@@ -1,17 +1,22 @@
 //! The element tree: a DOM written as nested objects, read into the [`Dom`] the HTML parser fills,
-//! so both build their nodes, presets, and style sheets the same way.
+//! so both build their nodes, presets, and style sheets the same way, and written from that DOM.
 
 use std::{
+  borrow::Cow,
   collections::{HashMap, HashSet},
   fmt,
 };
 
-use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{
+  Serialize, Serializer,
+  de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor},
+  ser::SerializeMap,
+};
 
 use super::{
-  FromHtmlOptions, ParsedHtml,
-  dom::{Dom, Namespace, NodeData, NodeId},
-  markup,
+  FromHtmlOptions, HtmlError, ParsedHtml,
+  dom::{Attribute, AttributeNamespace, Dom, ElementName, Namespace, NodeData, NodeId, NodeRef},
+  markup, parse_dom,
 };
 use crate::layout::node::{ImageSourceInput, ImageSourceVisitor};
 
@@ -19,17 +24,18 @@ const ELEMENT_FIELDS: &[&str] = &["tagName", "attributes", "style", "children", 
 
 /// Read an element tree into a node tree, its `<style>` elements, and the style sheets it links.
 ///
-/// An element is `{ tagName, attributes?, style?, children? }`, its keys in any order, where
-/// `style` is CSS declarations and `children` is a child or a list of them. A string child is text,
-/// a number is its decimal text, a list is its items in order, `{ html }` is the nodes its markup
-/// parses to, and `null` or a boolean is nothing. An attribute value is a string, a number, `true`
-/// for an empty value, or `false` or `null` for none, and an `<img>` `src` can also be encoded
-/// image bytes or raw RGBA pixels.
+/// An element is `{ tagName, attributes?, style?, children? }`, its keys in any order, and
+/// `{ children }` alone is a fragment whose children take its place. In an element, `style` is CSS
+/// declarations and `children` is a child or a list of them. A string child is text, a number is
+/// its decimal text, a list is its items in order, `{ html }` is the nodes its markup parses to,
+/// and `null` or a boolean is nothing. An attribute value is a string, a number, `true` for an
+/// empty value, or `false` or `null` for none, and an `<img>` `src` can also be encoded image bytes
+/// or raw RGBA pixels.
 pub fn parse_element<'de, D: Deserializer<'de>>(
   deserializer: D,
   options: FromHtmlOptions,
 ) -> Result<ParsedHtml, D::Error> {
-  let mut tree = ElementTree {
+  let mut tree = TreeReader {
     dom: Dom::default(),
     images: HashMap::new(),
     max_depth: options.max_depth,
@@ -48,8 +54,187 @@ pub fn parse_element<'de, D: Deserializer<'de>>(
   ParsedHtml::from_dom(&tree.dom, tree.images, &options).map_err(D::Error::custom)
 }
 
+/// HTML markup as the element tree [`parse_element`] reads back into the same DOM, so the tree
+/// builds the nodes and style sheets the markup builds.
+///
+/// It serializes as one child, or a fragment `{ children }` when the markup has another number at
+/// its top: an element is `{ tagName, attributes?, style?, children? }` with `children` always a
+/// list, and text is a string. The doctype and comments, which build nothing, are left out, apart
+/// from a comment between two texts, which stays as an `{ html }` child so the texts stay two text
+/// nodes. White space before the first top-level child and after the last is dropped, as building
+/// drops it.
+pub struct ElementTree {
+  dom: Dom,
+}
+
+impl ElementTree {
+  /// Parse HTML markup as [`parse_html`](super::parse_html) parses it, as a document or a fragment
+  /// as `options` pick. Fails when elements nest deeper than `options` allow, or when a tag or
+  /// attribute name holds a character the tokenizer keeps but an element tree refuses.
+  pub fn from_html(source: &str, options: FromHtmlOptions) -> Result<Self, HtmlError> {
+    let dom = parse_dom(source, &options);
+    let mut pending: Vec<_> = dom.document().children().map(|node| (node, 0)).collect();
+
+    while let Some((node, depth)) = pending.pop() {
+      let NodeData::Element { name, attrs } = node.data() else {
+        continue;
+      };
+
+      if depth >= options.max_depth {
+        return Err(HtmlError::MaxDepthExceeded(options.max_depth));
+      }
+
+      if !is_tag_name(&name.local) {
+        return Err(HtmlError::UnrepresentableName(name.local.clone()));
+      }
+
+      if let Some(attr) = attrs
+        .iter()
+        .find(|attr| !is_attribute_name(&attr.qualified_name()))
+      {
+        return Err(HtmlError::UnrepresentableName(attr.qualified_name().into()));
+      }
+
+      pending.extend(node.children().map(|child| (child, depth + 1)));
+    }
+
+    Ok(Self { dom })
+  }
+}
+
+impl Serialize for ElementTree {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut nodes: Vec<_> = self.dom.document().children().collect();
+    // Building drops the comments and white space text that start or end the top level.
+    let builds_nothing = |node: &NodeRef<'_>| match node.data() {
+      NodeData::Text(text) => text.trim().is_empty(),
+      NodeData::Element { .. } => false,
+      NodeData::Document | NodeData::Doctype { .. } | NodeData::Comment(_) => true,
+    };
+
+    while nodes.first().is_some_and(builds_nothing) {
+      nodes.remove(0);
+    }
+
+    while nodes.last().is_some_and(builds_nothing) {
+      nodes.pop();
+    }
+
+    match TreeChild::children_of(nodes).as_slice() {
+      [root] => root.serialize(serializer),
+      roots => {
+        let mut fragment = serializer.serialize_map(Some(1))?;
+
+        fragment.serialize_entry("children", roots)?;
+        fragment.end()
+      }
+    }
+  }
+}
+
+/// A child an element tree writes: text, an element of the DOM, or a comment.
+enum TreeChild<'a> {
+  Text(Cow<'a, str>),
+  Element {
+    node: NodeRef<'a>,
+    name: &'a ElementName,
+    attrs: &'a [Attribute],
+  },
+  Comment(&'a str),
+}
+
+impl<'a> TreeChild<'a> {
+  /// The texts and elements among `nodes`, adjacent text merged as reading merges it. A comment
+  /// stays only between two texts, which build two text nodes, as an `html` child that keeps them
+  /// apart when read.
+  fn children_of(nodes: impl IntoIterator<Item = NodeRef<'a>>) -> Vec<Self> {
+    let mut children: Vec<Self> = Vec::new();
+    let mut comment = None;
+
+    for node in nodes {
+      match node.data() {
+        NodeData::Text(text) => {
+          let separated = comment.take();
+
+          match children.last_mut() {
+            Some(Self::Text(last)) if separated.is_none() => last.to_mut().push_str(text),
+            Some(Self::Text(_)) => {
+              children.extend(separated.map(Self::Comment));
+              children.push(Self::Text(Cow::Borrowed(text)));
+            }
+            _ => children.push(Self::Text(Cow::Borrowed(text))),
+          }
+        }
+        NodeData::Element { name, attrs } => {
+          comment = None;
+          children.push(Self::Element { node, name, attrs });
+        }
+        NodeData::Comment(data) => comment = comment.or(Some(&**data)),
+        NodeData::Document | NodeData::Doctype { .. } => {}
+      }
+    }
+
+    children
+  }
+}
+
+impl Serialize for TreeChild<'_> {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    let (node, name, attrs) = match self {
+      Self::Text(text) => return serializer.serialize_str(text),
+      Self::Comment(data) => {
+        let mut map = serializer.serialize_map(Some(1))?;
+
+        map.serialize_entry("html", &format!("<!--{data}-->"))?;
+
+        return map.end();
+      }
+      Self::Element { node, name, attrs } => (*node, *name, *attrs),
+    };
+    let style = attrs.iter().find(|attr| is_style(attr));
+    let children = Self::children_of(node.children());
+    let mut map = serializer.serialize_map(None)?;
+
+    map.serialize_entry("tagName", &*name.local)?;
+
+    if attrs.iter().any(|attr| !is_style(attr)) {
+      map.serialize_entry("attributes", &TreeAttributes(attrs))?;
+    }
+
+    if let Some(style) = style {
+      map.serialize_entry("style", &*style.value)?;
+    }
+
+    if !children.is_empty() {
+      map.serialize_entry("children", &children)?;
+    }
+
+    map.end()
+  }
+}
+
+/// An element's attributes but `style`, under the names markup writes.
+struct TreeAttributes<'a>(&'a [Attribute]);
+
+impl Serialize for TreeAttributes<'_> {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(
+      self
+        .0
+        .iter()
+        .filter(|attr| !is_style(attr))
+        .map(|attr| (attr.qualified_name(), &*attr.value)),
+    )
+  }
+}
+
+/// Whether `attr` is the `style` attribute, which an element tree holds in its own key.
+fn is_style(attr: &Attribute) -> bool {
+  attr.ns == AttributeNamespace::None && &*attr.local == "style"
+}
+
 /// The DOM an element tree fills, and the image data its elements' `src` attributes held.
-struct ElementTree {
+struct TreeReader {
   dom: Dom,
   images: HashMap<NodeId, ImageSourceInput>,
   max_depth: usize,
@@ -59,7 +244,7 @@ struct ElementTree {
 /// The children of `parent`, `depth` elements below the root and inside `nesting` elements and
 /// lists, which bounds how deep reading recurses.
 struct ChildSeed<'t> {
-  tree: &'t mut ElementTree,
+  tree: &'t mut TreeReader,
   parent: NodeId,
   depth: usize,
   nesting: usize,
@@ -163,9 +348,13 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
 
     let mut html = None;
     let mut element_keys = false;
+    let mut children = false;
+    let mut element_only_keys = false;
 
     while let Some(key) = map.next_key::<Box<str>>()? {
       element_keys |= &*key != "html";
+      children |= &*key == "children";
+      element_only_keys |= matches!(&*key, "attributes" | "style");
 
       match &*key {
         "html" => html = Some(map.next_value::<String>()?),
@@ -231,6 +420,12 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
       .element_name(id)
       .is_none_or(|name| name.local.is_empty())
     {
+      if children && !element_only_keys {
+        self.tree.dom.unwrap_last_child(self.parent);
+
+        return Ok(());
+      }
+
       return Err(Error::missing_field("tagName"));
     }
 

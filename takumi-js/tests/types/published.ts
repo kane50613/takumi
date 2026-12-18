@@ -105,6 +105,7 @@ type EntryFunctions<M> = SharedFunctions<M> & {
   /** SVG output is a `format` of `render`, not a function of its own. */
   noRenderSvg: "renderSvg" extends keyof M ? false : true;
   createRenderer: ResolvesTo<ImageRender<ReturnOf<M, "createRenderer">>, Uint8Array>;
+  fromHtml: ResolvesTo<ReturnOf<M, "fromHtml">, js.ElementTree>;
 };
 
 type ImageResponseClass<R> = {
@@ -144,6 +145,8 @@ type RendererChoice<Options, HasModule extends boolean> = {
 };
 
 export type Checks = [
+  Expect<Known<js.ElementTree>>,
+  Expect<Known<jsWasm.ElementTree>>,
   Expect<Passes<EntryFunctions<typeof jsWasm>>>,
   Expect<Passes<EntryFunctions<typeof jsWasmRequire>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof jsWasm, "ImageResponse">>>>,

@@ -1,3 +1,4 @@
+import type { ElementTree } from "@takumi-rs/bindings-js/tools";
 import type { InitInput } from "@takumi-rs/wasm";
 import { loadBackend } from "./backend/wasm";
 import type { BackendModule } from "./backend/wasm-init";
@@ -93,3 +94,20 @@ export const renderAnimation: Takumi<WasmRendererChoice>["renderAnimation"] =
 
 /** The cache of the WebAssembly renderer `render` and the other functions share. */
 export const cache: Cache = takumi.cache;
+
+/**
+ * Parses HTML into the element tree {@link render} reads back, as `render` parses an HTML string,
+ * so a render of either draws the same image. It loads the WebAssembly binary first, `module` or
+ * the one `@takumi-rs/wasm/auto` picks, unless a render already loaded one.
+ *
+ * @example
+ * ```ts
+ * import { fromHtml, render } from "takumi-js/wasm";
+ *
+ * const tree = await fromHtml('<div style="color: red">Hello</div>');
+ * const png = await render(tree, { width: 1200, height: 630 });
+ * ```
+ */
+export async function fromHtml(html: string, options?: WasmRendererChoice): Promise<ElementTree> {
+  return (await loadBackend(options?.module)).fromHtml(html);
+}

@@ -177,7 +177,7 @@ const png = await render(
 | `style`      | The inline style as CSS text, never an object.                                              |
 | `children`   | An element, a string, a number, a list of children, or `{ html: "<markup>" }`.              |
 
-A string or number child is text. `null`, `undefined`, and booleans draw nothing. `{ html }` is an object with no other key, and its markup is parsed in place.
+A string or number child is text. `null`, `undefined`, and booleans draw nothing. `{ html }` is an object with no other key, and its markup is parsed in place. `{ children }` without a `tagName` is a fragment, as a `DocumentFragment` is: its children take its place, and it can be the root of a tree.
 
 An `<img>` takes its image in `attributes.src`. It is a URL, encoded image bytes as a `Uint8Array` or `ArrayBuffer`, or raw RGBA pixels as `{ width, height, data }`. See [Images](/docs/images).
 
@@ -186,6 +186,28 @@ Every element gets the default styles of its tag, as it does in HTML. Restyle a 
 The element keys are a closed set, so an unknown key is rejected with an error that names it. A tree from Takumi v2 fails this way, and [`fromV2Node`](/docs/troubleshooting#unknown-field-type-expected-one-of-tagname-attributes-style-children-html) converts it.
 
 `render()` tells its input apart by marks the input's owner defines. A string is HTML. Escaped markup from `html` or Hono JSX is HTML. A React or Preact element, a list, an iterable, or a promise is JSX. Anything else is an element tree, checked strictly.
+
+### Parse HTML into an element tree
+
+`fromHtml()` resolves to the element tree an HTML string parses to. Store the tree, edit it, and pass it to `render()` later. It draws the same image as the HTML, because Takumi parses both with the same parser.
+
+```ts twoslash title="Turn HTML into a tree you can edit"
+import { fromHtml, render } from "takumi-js";
+
+const tree = await fromHtml('<div class="card" style="padding: 48px"><h1>Hello</h1></div>');
+// { tagName: "div", attributes: { class: "card" }, style: "padding: 48px",
+//   children: [{ tagName: "h1", children: ["Hello"] }] }
+
+const png = await render(tree, { width: 1200, height: 630 });
+```
+
+The tree is one element or text, or a fragment, `{ children: [...] }`, when the markup has another number of nodes at its top, such as a `<style>` before a `<div>`. Every element's `children` is a list, and its `style` attribute moves to the `style` key. `<style>`, `<link>`, and the other elements a browser keeps stay in the tree, so their CSS still applies.
+
+HTML that starts with a doctype or `<html>` parses as a whole document, so the tree's root is the `html` element with its `head` and `body`. Anything else parses as a fragment, as `render()` parses it, and gains no wrappers.
+
+The doctype and comments are left out, since they draw nothing. A comment between two runs of text stays as `{ html: "<!-- … -->" }`, which keeps the texts apart as they are in the HTML. `fromHtml()` rejects HTML whose tag or attribute names hold a character an element tree refuses, such as `<div a"b>`.
+
+In `takumi-js/wasm`, `fromHtml(html, { module })` loads the WebAssembly binary first, unless a render already loaded one.
 
 ## renderAnimation()
 

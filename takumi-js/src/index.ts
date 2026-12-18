@@ -1,5 +1,5 @@
 export * from "./common";
-export { cache, createRenderer, measure, render, renderAnimation } from "./native";
+export { cache, createRenderer, measure, fromHtml, render, renderAnimation } from "./native";
 export type {
   ImageRenderOptions,
   NativeRendererChoice,

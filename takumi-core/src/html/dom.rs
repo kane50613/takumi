@@ -158,6 +158,25 @@ impl Dom {
     self.nodes[parent].children.pop();
   }
 
+  /// Replaces the last child of `parent` with its own children, merging text as
+  /// [`Dom::append_text`] does.
+  pub(crate) fn unwrap_last_child(&mut self, parent: NodeId) {
+    let Some(id) = self.nodes[parent].children.pop() else {
+      return;
+    };
+
+    for child in take(&mut self.nodes[id].children) {
+      if let NodeData::Text(text) = &self.nodes[child].data {
+        let text = text.clone();
+
+        self.append_text(parent, &text);
+        continue;
+      }
+
+      self.append_node(parent, child);
+    }
+  }
+
   /// Appends a copy of each child of `id` in `from`, and their descendants, to `parent`.
   pub(crate) fn graft(&mut self, parent: NodeId, from: &Self, id: NodeId) {
     let mut pending = vec![(id, parent)];
