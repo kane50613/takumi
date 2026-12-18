@@ -7,6 +7,9 @@ const config: UserConfig = defineConfig({
     preload: "src/preload.ts",
   },
   format: ["esm", "cjs"],
+  // Each runtime resolves `#brotli` through this package's `imports`, so only a browser bundles
+  // the brotli decoder.
+  deps: { neverBundle: ["#brotli"] },
   dts: true,
   publint: {
     enabled: "ci-only",

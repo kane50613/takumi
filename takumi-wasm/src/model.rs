@@ -28,10 +28,6 @@ extern "C" {
   #[wasm_bindgen(typescript_type = "RenderAnimationOptions")]
   pub type RenderAnimationOptionsType;
 
-  /// JavaScript type for font input (FontDetails or ByteBuf).
-  #[wasm_bindgen(typescript_type = "Font")]
-  pub type FontType;
-
   /// JavaScript type for the families produced by `registerFont`.
   #[wasm_bindgen(typescript_type = "RegisteredFamily[]")]
   pub type RegisteredFamiliesType;

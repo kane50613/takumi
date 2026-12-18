@@ -1829,6 +1829,7 @@ name = "takumi-bindings-common"
 version = "0.0.0"
 dependencies = [
  "arc-swap",
+ "brotli-decompressor",
  "dlmalloc",
  "js-sys",
  "serde",

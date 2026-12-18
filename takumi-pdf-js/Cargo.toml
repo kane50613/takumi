@@ -18,12 +18,13 @@ features = ["rc"]
 
 [dependencies.takumi-bindings-common]
 path = "../takumi-bindings-common"
-features = ["wasm", "pdf"]
+default-features = false
+features = ["wasm", "pdf", "svg"]
 
 [dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["woff2", "png"]
+features = ["woff2-tables", "png"]
 
 [lints]
 workspace = true

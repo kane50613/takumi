@@ -28,7 +28,7 @@ Pass the fonts a render needs through `fonts`. Each entry takes one of three for
 
 <sup>2</sup> A descriptor's fields override what the file reports.
 
-Takumi reads WOFF2, WOFF, TTF, OTF, and TTC files, in the native `@takumi-rs/core` and the WebAssembly packages alike.
+Takumi reads WOFF2, WOFF, TTF, OTF, and TTC files, in the native `@takumi-rs/core` and the WebAssembly packages alike. The WebAssembly packages decompress WOFF2 with `node:zlib` on servers and with `DecompressionStream` in browsers. A browser without brotli support in `DecompressionStream`, such as Chrome, downloads a brotli decoder the first time it reads a WOFF2 file.
 
 `render`, `renderAnimation`, `measure`, and `ImageResponse` all take `fonts`. It also takes a promise of the list, so pass `googleFonts(...)` without `await`. The renderer decodes each file once and keeps it until you [release it](#releasing-fonts), or until the renderer [evicts it](/docs/caching#release-fonts) to make room. Among equally matching faces of one family that cover the character, the one listed last wins, as a later `@font-face` rule does.
 

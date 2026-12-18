@@ -16,11 +16,10 @@ use js_sys::{Object, Reflect, Uint8Array};
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
   FontStore,
-  document::{Context, Stepped, advance},
+  document::{Context, Settled, Stepped, Work, advance},
   error_code::{ErrorCode, coded_js_error},
-  job::{Answer, Job, JobPlan},
+  job::{Answer, Job, JobFont, JobPlan},
   pdf::{PdfContext, PdfDocument, PdfOutput, PdfRenderOptions, PdfRendered},
-  registrations::Retention,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
   source_cache::ParsedSource,
@@ -43,10 +42,6 @@ extern "C" {
   /// A layout node, the `{ json }` text of one, or HTML markup to parse in its place.
   #[wasm_bindgen(typescript_type = "unknown")]
   pub type NodeType;
-
-  /// JavaScript type for font input (details object or raw buffer).
-  #[wasm_bindgen(typescript_type = "Font")]
-  pub type FontType;
 
   /// JavaScript object holding the renderer options.
   #[wasm_bindgen(typescript_type = "RendererOptions")]
@@ -102,17 +97,23 @@ impl PdfRenderer {
     })
   }
 
-  /// Registers a font (raw bytes or a details object), returning the families
-  /// it produced.
-  #[wasm_bindgen(js_name = registerFont)]
-  pub fn register_font(
+  /// Starts a job that registers `font` for good, as `registerFont` does, once its first step
+  /// hands it the font's bytes as the font of index 0. It gives the families the font produced.
+  #[wasm_bindgen(js_name = beginFont)]
+  pub fn begin_font(
     &self,
-    font: FontType,
-    key: Option<String>,
-  ) -> Result<RegisteredFamiliesType, js_sys::Error> {
-    self
-      .fonts
-      .register_value(font, key.as_deref(), Retention::Pinned, None)
+    #[wasm_bindgen(unchecked_param_type = "object")] font: JsValue,
+  ) -> Result<RenderJob, JsValue> {
+    let font: JobFont = from_value(font).map_err(map_error)?;
+    let key = font.key().to_owned();
+
+    Ok(RenderJob {
+      flight: RefCell::new(Some((
+        Job::registration(&self.fonts, font),
+        Work::Register(key),
+      ))),
+      fonts: Arc::clone(&self.fonts),
+    })
   }
 
   /// The families a registration under `key` added, while the renderer holds its file. With `pin`
@@ -187,7 +188,7 @@ impl PdfRenderer {
     let job = Job::new(&self.fonts, plan, document.take_images());
 
     Ok(RenderJob {
-      flight: RefCell::new(Some((job, document))),
+      flight: RefCell::new(Some((job, Work::Render(document)))),
       fonts: Arc::clone(&self.fonts),
     })
   }
@@ -196,7 +197,7 @@ impl PdfRenderer {
   /// until it needs more or renders.
   #[wasm_bindgen(
     js_name = step,
-    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[] } } | { output: unknown; warnings: TakumiWarning[] } | { error: unknown; warnings: TakumiWarning[] }"
+    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[]; decompress?: { format: \"brotli\"; data: Uint8Array<ArrayBuffer>; length: number }[] } } | { output: unknown; warnings: TakumiWarning[] } | { error: unknown; warnings: TakumiWarning[] }"
   )]
   pub fn step(
     &self,
@@ -280,11 +281,12 @@ impl PdfContext for PdfRenderer {
   }
 }
 
-/// What a job rendered, as JavaScript receives it.
-fn output_value(output: PdfRendered) -> Result<JsValue, JsValue> {
+/// What a job gave, as JavaScript receives it.
+fn output_value(output: Settled<PdfRendered>) -> Result<JsValue, JsValue> {
   match output {
-    PdfRendered::Pdf(pdf) => Ok(Uint8Array::from(pdf.as_slice()).into()),
-    PdfRendered::Measured(size) => Ok(
+    Settled::Rendered(PdfRendered::Pdf(pdf)) => Ok(Uint8Array::from(pdf.as_slice()).into()),
+    Settled::Registered(families) => Ok(to_value(&families).map_err(map_error)?),
+    Settled::Rendered(PdfRendered::Measured(size)) => Ok(
       to_value(&MeasuredSizeOutput {
         width: size.width,
         height: size.height,
@@ -297,7 +299,7 @@ fn output_value(output: PdfRendered) -> Result<JsValue, JsValue> {
 /// A render in progress, which `step` advances and `closeJob` ends.
 #[wasm_bindgen]
 pub struct RenderJob {
-  flight: RefCell<Option<(Job, PdfDocument<JsValue>)>>,
+  flight: RefCell<Option<(Job, Work<PdfDocument<JsValue>>)>>,
   fonts: Arc<FontStore>,
 }
 

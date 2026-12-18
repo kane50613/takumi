@@ -5,6 +5,16 @@
   "description": "Node builders, JSX conversion, font and image loading, and prepared renders shared by the takumi bindings, which bundle it.",
   "type": "module",
   "sideEffects": false,
+  "imports": {
+    "#brotli": {
+      "types": "./src/brotli.d.ts",
+      "workerd": "./src/no-brotli.ts",
+      "bun": "./src/no-brotli.ts",
+      "deno": "./src/no-brotli.ts",
+      "node": "./src/no-brotli.ts",
+      "default": "brotli/dec/decode.js"
+    }
+  },
   "exports": {
     ".": "./src/index.ts",
     "./tools": "./src/tools.ts",
@@ -15,6 +25,7 @@
     "typecheck": "bun check"
   },
   "dependencies": {
+    "brotli": "1.3.3",
     "ultrahtml": "^1.7.0"
   },
   "devDependencies": {
