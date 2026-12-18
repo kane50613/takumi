@@ -1,7 +1,14 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { inflateSync } from "node:zlib";
 import { Renderer as NativeRenderer } from "@takumi-rs/core";
-import { Renderer as WasmRenderer } from "@takumi-rs/wasm/node";
+import {
+  animation,
+  documents,
+  gradient,
+  optionsOf,
+  size,
+  withImages,
+} from "./fixtures/deflate-documents";
 
 /** A frame of a PNG: its `fcTL` without the sequence number, if any, and its pixels as RGBA. */
 type Frame = { control: number[] | undefined; rgba: Uint8Array };
@@ -125,56 +132,25 @@ function decodePng(png: Uint8Array): Frame[] {
   });
 }
 
-/** A noisy photograph-like `width` by `height` RGBA image, with alpha when `alpha`. */
-function photo(width: number, height: number, alpha: boolean): Uint8Array {
-  const pixels = new Uint8Array(width * height * 4);
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const noise = (Math.imul(x, 2654435761) ^ Math.imul(y, 40503)) & 0xff;
-
-      pixels.set(
-        [(x * 3 + noise / 8) & 0xff, (y * 5 + noise / 4) & 0xff, noise, alpha ? 255 - x : 255],
-        (y * width + x) * 4,
-      );
-    }
-  }
-
-  return pixels;
-}
-
-const images = [
-  { src: "photo", data: { width: 48, height: 32, data: photo(48, 32, false) } },
-  { src: "translucent", data: { width: 40, height: 24, data: photo(40, 24, true) } },
-];
-
-const gradient = `<div style="width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background-image: linear-gradient(135deg, #0f172a, #db2777 60%, #fbbf24); color: white; font-size: 32px"><div style="padding: 16px; border-radius: 24px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5)">Deflated by the host</div></div>`;
-const flat = `<div style="width: 100%; height: 100%; display: flex; gap: 8px; padding: 8px"><div style="flex: 1; background-color: rgb(255, 0, 0)"></div><div style="flex: 1; background-color: rgba(0, 0, 255, 0.5)"></div></div>`;
-const translucent = `<div style="width: 100%; height: 100%; background-image: radial-gradient(circle, rgba(16, 185, 129, 0.9), transparent 70%)"></div>`;
-const withImages = `<div style="width: 100%; height: 100%; display: flex; gap: 4px; background-color: #eee"><img src="photo" style="width: 96px; height: 64px"><img src="translucent" style="width: 40px; height: 24px"></div>`;
-
-/** Each document with the PNG color type it writes: RGB, palette indices with alpha, or RGBA. */
-const documents = [
-  { name: "gradient", html: gradient, colorType: 2 },
-  { name: "flat", html: flat, colorType: 3 },
-  { name: "translucent", html: translucent, colorType: 6 },
-  { name: "images", html: withImages, colorType: 2 },
-];
-
 const native = new NativeRenderer();
-const wasm = new WasmRenderer();
-const size = { width: 160, height: 96, images };
 
-afterAll(() => {
-  wasm.free();
+/** What the WebAssembly build rendered, from a process of its own. */
+type WasmOutputs = { png: Record<string, string>; ico: string; apng: string; svg: string };
+
+let wasm: WasmOutputs;
+
+beforeAll(async () => {
+  const child = Bun.spawn(["bun", new URL("./fixtures/render-wasm.ts", import.meta.url).pathname], {
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const output = await new Response(child.stdout).text();
+
+  expect(await child.exited).toBe(0);
+  wasm = JSON.parse(output);
 });
 
-/** What the native and the WebAssembly build render `html` as in `format`. */
-async function both(html: string, format: "png" | "ico", width = size.width) {
-  const options = { ...size, width, height: format === "ico" ? width : size.height, format };
-
-  return Promise.all([native.render(html, options), wasm.render(html, options)]);
-}
+const bytes = (base64: string) => new Uint8Array(Buffer.from(base64, "base64"));
 
 /** The `IHDR` of `png`. */
 function headerOf(png: Uint8Array): Uint8Array | undefined {
@@ -184,7 +160,8 @@ function headerOf(png: Uint8Array): Uint8Array | undefined {
 describe("PNG data the host deflates decodes to the native pixels", () => {
   for (const { name, html, colorType } of documents) {
     test(`png: ${name}`, async () => {
-      const [fromNative, fromWasm] = await both(html, "png");
+      const fromNative = await native.render(html, optionsOf("png"));
+      const fromWasm = bytes(wasm.png[name] ?? "");
 
       expect(headerOf(fromWasm)?.[9]).toBe(colorType);
       expect(headerOf(fromWasm)).toEqual(headerOf(fromNative));
@@ -194,7 +171,8 @@ describe("PNG data the host deflates decodes to the native pixels", () => {
   }
 
   test("ico", async () => {
-    const [fromNative, fromWasm] = await both(gradient, "ico", 64);
+    const fromNative = await native.render(gradient, optionsOf("ico", 64));
+    const fromWasm = bytes(wasm.ico);
     const pngLength = new DataView(fromWasm.buffer, fromWasm.byteOffset).getUint32(14, true);
 
     expect(fromWasm.subarray(0, 8)).toEqual(fromNative.subarray(0, 8));
@@ -203,15 +181,8 @@ describe("PNG data the host deflates decodes to the native pixels", () => {
   });
 
   test("apng", async () => {
-    const scenes = ["#0ea5e9", "#f43f5e", "#f43f5e", "#84cc16"].map((color, index) => ({
-      node: `<div style="width: 100%; height: 100%; background-color: white"><div style="width: 40px; height: 40px; margin-left: ${index * 24}px; background-image: linear-gradient(${color}, transparent)"></div></div>`,
-      duration: 100,
-    }));
-    const options = { width: 120, height: 60, fps: 10, format: "apng", scenes } as const;
-    const [fromNative, fromWasm] = await Promise.all([
-      native.renderAnimation(options),
-      wasm.renderAnimation(options),
-    ]);
+    const fromNative = await native.renderAnimation(animation);
+    const fromWasm = bytes(wasm.apng);
     const frames = decodePng(fromWasm);
 
     expect(frames).toHaveLength(4);
@@ -219,10 +190,8 @@ describe("PNG data the host deflates decodes to the native pixels", () => {
   });
 
   test("svg", async () => {
-    const [fromNative, fromWasm] = await Promise.all([
-      native.renderSvg(withImages, size),
-      wasm.renderSvg(withImages, size),
-    ]);
+    const fromNative = await native.renderSvg(withImages, size);
+    const fromWasm = wasm.svg;
     const embedded = /data:image\/png;base64,([A-Za-z0-9+/=]+)/g;
     const pngs = (svg: string) =>
       Array.from(svg.matchAll(embedded), ([, data]) =>
