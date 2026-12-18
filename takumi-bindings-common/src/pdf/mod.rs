@@ -27,7 +27,7 @@ use takumi_pdf::{
 
 use crate::{
   append_css,
-  document::{Context, Document},
+  document::{Context, Document, Rendering},
   error_code::{Coded, ErrorCode},
   input::{ImageSource, decode_images},
   job::Inputs,
@@ -340,7 +340,11 @@ impl<C: PdfContext> Document<C> for PdfDocument<C::Source> {
       .map_err(C::fail)
   }
 
-  fn render(&mut self, context: &C, inputs: Inputs<'_>) -> Result<PdfRendered, C::Error> {
+  fn render(
+    &mut self,
+    context: &C,
+    inputs: Inputs<'_>,
+  ) -> Result<Rendering<PdfRendered>, C::Error> {
     let (node, sheet) = self.parsed(context)?;
     let images = decode_images(context.cache(), inputs.images);
 
@@ -351,12 +355,12 @@ impl<C: PdfContext> Document<C> for PdfDocument<C::Source> {
           .map_err(Failure::thrown::<C>)?;
 
         takumi_pdf::measure(measured.options(node))
-          .map(PdfRendered::Measured)
+          .map(|measured| Rendering::Output(PdfRendered::Measured(measured)))
           .map_err(C::fail)
       }
       PdfOutput::Pdf => self
         .render_pdf(context.cache(), node, sheet, inputs, images)
-        .map(PdfRendered::Pdf)
+        .map(|pdf| Rendering::Output(PdfRendered::Pdf(pdf)))
         .map_err(Failure::thrown::<C>),
     }
   }

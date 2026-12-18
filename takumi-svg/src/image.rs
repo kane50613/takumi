@@ -6,7 +6,7 @@
 //! where takumi-core's replaced-content placement puts it. An image drawn again from the same
 //! `src` reuses its encoding and, when stretched to its box, one `<defs>` entry.
 
-use std::{io, rc::Rc, sync::Arc};
+use std::{io, sync::Arc};
 
 use takumi_core::{
   context::RenderContext,
@@ -16,11 +16,19 @@ use takumi_core::{
     node::{ImageData, ImageSourceInput, resolve_image},
   },
   painter::{BoxFrame, BoxPainter, PaintDevice},
-  resources::image::{ImageSource, SvgOp, SvgPicture, SvgSource, sniff_mime, to_data_url},
+  resources::{
+    deflate::Deflating,
+    image::{ImageSource, SvgOp, SvgPicture, SvgSource, sniff_mime, to_data_url},
+  },
   style::{Affine, FillRule, ImageScalingAlgorithm},
 };
 
-use crate::{Frame, ImageKey, SvgDocument, render::DocumentDevice, svg_image::is_vector};
+use crate::{
+  Frame, ImageKey, SvgDocument,
+  href::{Href, png_data_url},
+  render::DocumentDevice,
+  svg_image::is_vector,
+};
 
 pub(crate) const PRESERVE_ASPECT_NONE: &str = "none";
 
@@ -103,7 +111,7 @@ pub(crate) enum Drawing {
   },
   /// A `data:` URL for an `<image>`, with the key and pixel size it can be defined once under.
   Raster {
-    href: Rc<str>,
+    href: Href,
     definition: Option<(ImageKey, (f32, f32))>,
   },
 }
@@ -195,8 +203,8 @@ fn raster(
     return Drawing::raster_of(url, source, context, viewport, doc);
   }
 
-  data_url(src, context, viewport).map(|href| Drawing::Raster {
-    href: href.into(),
+  data_url(src, context, viewport).map(|url| Drawing::Raster {
+    href: doc.href(url),
     definition: None,
   })
 }
@@ -272,7 +280,7 @@ fn data_url(
   src: &ImageSourceInput,
   context: &RenderContext,
   viewport: Size<f32>,
-) -> Option<String> {
+) -> Option<Deflating<String>> {
   match src {
     // Embed the original encoded bytes losslessly. SVG markup resolves into a
     // parsed source first so the host `color` can reach `currentColor`.
@@ -281,7 +289,7 @@ fn data_url(
         .resolve(context)
         .ok()
         .and_then(|s| loaded_data_url(&s, context, viewport)),
-      mime => Some(to_data_url(mime, bytes)),
+      mime => Some(Deflating::ready(to_data_url(mime, bytes))),
     },
     ImageSourceInput::Loaded(source) => loaded_data_url(source, context, viewport),
     // Only resolvable when the render supplied a resource map (usually empty).
@@ -297,25 +305,22 @@ fn loaded_data_url(
   source: &ImageSource,
   context: &RenderContext,
   viewport: Size<f32>,
-) -> Option<String> {
+) -> Option<Deflating<String>> {
   match source {
-    ImageSource::Bitmap(buffer) => buffer
-      .encode_png()
-      .map(|png| to_data_url("image/png", &png)),
-    ImageSource::Encoded(encoded) => {
-      Some(to_data_url(sniff_mime(encoded.bytes()), encoded.bytes()))
-    }
+    ImageSource::Bitmap(buffer) => png_data_url(buffer),
+    ImageSource::Encoded(encoded) => Some(Deflating::ready(to_data_url(
+      sniff_mime(encoded.bytes()),
+      encoded.bytes(),
+    ))),
     ImageSource::Animated(animated) => {
       let (width, height) = animated.dimensions();
-      animated
-        .frame_at_time_covering(0, width, height, ImageScalingAlgorithm::Auto)
-        .encode_png()
-        .map(|png| to_data_url("image/png", &png))
+
+      png_data_url(&animated.frame_at_time_covering(0, width, height, ImageScalingAlgorithm::Auto))
     }
-    ImageSource::Svg(svg) => Some(to_data_url(
+    ImageSource::Svg(svg) => Some(Deflating::ready(to_data_url(
       "image/svg+xml",
       svg.embedded_source(context, viewport).as_bytes(),
-    )),
+    ))),
     _ => None,
   }
 }

@@ -11,9 +11,16 @@
 //! evicts to fit another cannot loop the reads.
 //!
 //! A build without the `brotli` feature asks its host to decompress the brotli stream of each WOFF2
-//! font it is handed, and rebuilds the font from what the host returns.
+//! font it is handed, and rebuilds the font from what the host returns. A build without the `zlib`
+//! feature asks its host to deflate the PNG data of a render's output, and holds the render's
+//! warnings until it has.
 
-use std::{collections::HashSet, fmt, mem::replace, sync::Arc};
+use std::{
+  collections::HashSet,
+  fmt,
+  mem::{replace, take},
+  sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 use takumi_core::{
@@ -25,6 +32,7 @@ use takumi_core::{
   },
   resources::{
     cache::CacheMode,
+    deflate::Deflate,
     font::{
       FontError,
       woff2::{Woff2, Woff2Error},
@@ -107,6 +115,9 @@ pub struct Needs {
   /// The data the host decompresses, in the order the next answer's `decompressed` follows.
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub decompress: Vec<Compressed>,
+  /// The data the host compresses, in the order the next answer's `compressed` follows.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub compress: Vec<Uncompressed>,
 }
 
 impl Needs {
@@ -116,6 +127,7 @@ impl Needs {
       && self.fonts.is_empty()
       && self.fallbacks.is_empty()
       && self.decompress.is_empty()
+      && self.compress.is_empty()
   }
 }
 
@@ -130,6 +142,27 @@ pub struct Compressed {
   pub length: usize,
 }
 
+/// Data the host compresses, as a `CompressionStream` of `format` would.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Uncompressed {
+  /// The `CompressionStream` format, `"deflate"` for a zlib stream.
+  pub format: &'static str,
+  #[serde(with = "serde_bytes")]
+  pub data: Vec<u8>,
+  /// The zlib level, from 0 to 9, for a host that can choose one.
+  pub level: u8,
+}
+
+impl From<Deflate> for Uncompressed {
+  fn from(deflate: Deflate) -> Self {
+    Self {
+      format: "deflate",
+      data: deflate.data,
+      level: deflate.level,
+    }
+  }
+}
+
 /// What the host fetched for the last [`Needs`], each entry naming a blob by its index or the
 /// reason it failed.
 #[derive(Deserialize, Default)]
@@ -141,7 +174,9 @@ pub struct Answer {
   /// What `loadFallbacks` returned, when the job asked.
   pub fallbacks: Option<FallbackAssets>,
   /// What the host decompressed, in the order the job asked.
-  pub decompressed: Vec<Decompressed>,
+  pub decompressed: Vec<Processed>,
+  /// What the host compressed, in the order the job asked.
+  pub compressed: Vec<Processed>,
 }
 
 impl Answer {
@@ -159,9 +194,9 @@ impl Answer {
   }
 }
 
-/// The blob holding data the host decompressed, or why it failed.
+/// The blob holding what the host made of data the job handed it, or why it failed.
 #[derive(Deserialize)]
-pub struct Decompressed {
+pub struct Processed {
   pub blob: Option<usize>,
   pub error: Option<String>,
 }
@@ -318,6 +353,8 @@ pub struct Job {
   /// Asks the host to decompress the stream of each WOFF2 font, which this build cannot.
   decompresses: bool,
   held: Option<Held>,
+  /// The warnings of a render whose output waits on the host to compress its data.
+  compressing: Option<Vec<JobWarning>>,
   fonts: Vec<Listed>,
   /// The render listed fonts, so it falls back through the families they register.
   listed: bool,
@@ -366,6 +403,7 @@ impl Job {
       pins: false,
       decompresses: !cfg!(feature = "brotli"),
       held: None,
+      compressing: None,
       subsets: fonts.iter().any(|listed| listed.font.options.is_subset()),
       fonts,
       listed,
@@ -420,7 +458,7 @@ impl Job {
   ) -> Result<Step, E> {
     let (answer, blobs) = match self.unpack(answer, blobs) {
       Ok(unpacked) => unpacked,
-      Err(needs) => return Ok(Step::Needs(needs)),
+      Err(needs) => return Ok(Step::Needs(*needs)),
     };
 
     self.take(store, answer, blobs)?;
@@ -488,6 +526,46 @@ impl Job {
 
       return Ok(Step::Ready);
     }
+  }
+
+  /// Asks the host to deflate `data` for a render that gave `warnings`, which the job holds until
+  /// [`Self::compressed`].
+  pub fn compress(&mut self, data: Vec<Deflate>, warnings: Vec<JobWarning>) -> Needs {
+    self.compressing = Some(warnings);
+
+    Needs {
+      compress: data.into_iter().map(Uncompressed::from).collect(),
+      ..Needs::default()
+    }
+  }
+
+  /// Whether the job waits on the host to compress the data of a render.
+  pub fn is_compressing(&self) -> bool {
+    self.compressing.is_some()
+  }
+
+  /// The warnings of the render whose data the job asked the host to compress, with the streams in
+  /// `answer` and `blobs`, or why the host failed to compress one.
+  pub fn compressed(
+    &mut self,
+    answer: Answer,
+    mut blobs: Vec<Vec<u8>>,
+  ) -> (Vec<JobWarning>, Result<Vec<Vec<u8>>, String>) {
+    let warnings = self.compressing.take().unwrap_or_default();
+    let streams = answer
+      .compressed
+      .into_iter()
+      .map(|compressed| match (compressed.blob, compressed.error) {
+        (_, Some(error)) => Err(error),
+        (Some(blob), None) => blobs
+          .get_mut(blob)
+          .map(take)
+          .ok_or_else(|| format!("the answer has no blob {blob}")),
+        (None, None) => Err("the answer names no blob".to_owned()),
+      })
+      .collect();
+
+    (warnings, streams)
   }
 
   /// Leases again the `@font-face` files the render draws with, so the cache counts them used as
@@ -645,7 +723,11 @@ impl Job {
 
   /// `answer` and its blobs, each WOFF2 font among them rebuilt from the stream the host
   /// decompressed, or what the host decompresses first, holding the answer until it has.
-  fn unpack(&mut self, answer: Answer, blobs: Vec<Vec<u8>>) -> Result<(Answer, Vec<Blob>), Needs> {
+  fn unpack(
+    &mut self,
+    answer: Answer,
+    blobs: Vec<Vec<u8>>,
+  ) -> Result<(Answer, Vec<Blob>), Box<Needs>> {
     if let Some(mut held) = self.held.take() {
       for (&index, decompressed) in held.fonts.iter().zip(answer.decompressed) {
         let stream = decompressed.blob.and_then(|blob| blobs.get(blob));
@@ -706,10 +788,10 @@ impl Job {
       fonts,
     });
 
-    Err(Needs {
+    Err(Box::new(Needs {
       decompress,
       ..Needs::default()
-    })
+    }))
   }
 
   /// Registers what the host fetched.
@@ -1067,6 +1149,7 @@ mod tests {
         .unwrap_or_default(),
       fallbacks: Vec::new(),
       decompress: Vec::new(),
+      compress: Vec::new(),
     }
   }
 

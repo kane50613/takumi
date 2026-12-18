@@ -3,7 +3,11 @@
 #[cfg(feature = "wasm")]
 use std::fmt::Display;
 
-use takumi_core::{Error, resources::font::FontError, style::CssSourceError};
+use takumi_core::{
+  Error,
+  resources::{deflate::DeflateError, font::FontError},
+  style::CssSourceError,
+};
 
 use crate::job::JobError;
 
@@ -76,6 +80,12 @@ impl Coded for JobError {
 impl Coded for FontError {
   fn code(&self) -> ErrorCode {
     ErrorCode::Font
+  }
+}
+
+impl Coded for DeflateError {
+  fn code(&self) -> ErrorCode {
+    ErrorCode::Encode
   }
 }
 

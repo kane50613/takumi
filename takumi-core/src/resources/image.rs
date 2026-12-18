@@ -948,7 +948,7 @@ impl ImageError {
   }
 }
 
-#[cfg(all(test, feature = "png"))]
+#[cfg(all(test, feature = "zlib"))]
 mod encoded_tests {
   use std::sync::Arc;
 

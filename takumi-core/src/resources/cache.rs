@@ -1032,7 +1032,7 @@ fn guard_wait() -> Option<Duration> {
   None
 }
 
-#[cfg(all(test, feature = "png"))]
+#[cfg(all(test, feature = "zlib"))]
 mod tests {
   use std::{hash::Hasher, sync::Arc};
 

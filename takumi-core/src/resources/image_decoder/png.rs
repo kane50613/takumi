@@ -4,9 +4,8 @@ use std::{io::Cursor, iter::from_fn, sync::Arc};
 
 use png::{
   BitDepth, BlendOp, ColorType, Decoder as PngRowDecoder, DecodingError, DisposeOp, FrameControl,
-  Reader as PngReader, Transformations,
+  Reader as PngReader, Transformations, chunk::ChunkType,
 };
-use zlib_rs::crc32::crc32;
 
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
@@ -16,6 +15,7 @@ use super::{
 use crate::resources::{
   image_buffer::{ImageBuffer, premultiply_rgba_in_place},
   image_resampler::StreamResampler,
+  png_encoder::{PngFile, chunk_crc},
 };
 
 /// Decodes a PNG still as 8-bit RGBA, whatever its color type and depth.
@@ -146,11 +146,6 @@ fn png_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8], u32)> {
       u32::from_be_bytes(crc),
     ))
   })
-}
-
-/// The CRC a PNG chunk of type `id` holding `data` carries.
-fn chunk_crc(id: &[u8; 4], data: &[u8]) -> u32 {
-  crc32(crc32(0, id), data)
 }
 
 pub(crate) fn apng_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
@@ -340,17 +335,14 @@ fn apng_subframe(
   frame_header[4..8].copy_from_slice(&frame.height.to_be_bytes());
   frame_header[8..].copy_from_slice(&header[8..]);
 
-  let mut stream = PNG_SIGNATURE.to_vec();
-  for (id, data) in [(*b"IHDR", &frame_header[..])]
-    .into_iter()
-    .chain(palette_chunks)
-    .chain([(*b"IDAT", &image_data[..]), (*b"IEND", &[][..])])
-  {
-    stream.extend_from_slice(&u32::try_from(data.len()).ok()?.to_be_bytes());
-    stream.extend_from_slice(&id);
-    stream.extend_from_slice(data);
-    stream.extend_from_slice(&chunk_crc(&id, data).to_be_bytes());
+  let mut png = PngFile::with_header(&frame_header);
+
+  for (id, data) in palette_chunks {
+    png.chunk(ChunkType(id), data);
   }
+  png.image_data(&image_data, None);
+
+  let stream = png.finish();
 
   let mut reader = row_decoder(&stream).read_info().ok()?;
   let channels = output_channels(&reader)?;

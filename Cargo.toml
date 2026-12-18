@@ -41,6 +41,7 @@ napi-build = "2"
 napi-derive = "3"
 pastey = "0.2"
 pdf-writer = "0.15"
+png = "0.18"
 precomputed-hash = "0.1"
 pretty_assertions = "1"
 quick-xml = "0.42"
@@ -80,10 +81,6 @@ features = ["zlib-rs"]
 version = "0.6"
 default-features = false
 features = ["std", "rust-allocator"]
-
-[workspace.dependencies.png]
-version = "0.18"
-features = ["zlib-rs"]
 
 [workspace.dependencies.clap]
 version = "4.6"

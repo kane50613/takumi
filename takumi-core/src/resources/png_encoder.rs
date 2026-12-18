@@ -1,80 +1,127 @@
-//! PNG image data as takumi writes it, with scanlines filtered as the content calls for and
-//! deflated by zlib-rs a segment at a time.
+//! PNG files as takumi writes them, with scanlines filtered as the content calls for and deflated
+//! by zlib-rs a segment at a time, or by the host in a build without `zlib`.
 
+mod crc;
 mod scanline;
+#[cfg(feature = "zlib")]
 mod zlib;
 
-use std::io::{self, Write};
+use std::io;
 
 use png::{
-  EncodingError, Filter, Writer,
-  chunk::{IDAT, fdAT},
+  ColorType,
+  chunk::{ChunkType, IDAT, IEND, IHDR, PLTE, fdAT, tRNS},
 };
 
+pub(crate) use self::crc::chunk_crc;
 pub use self::scanline::Pixels;
-use self::{
-  scanline::{Rows, Scanlines},
-  zlib::compress_segmented,
-};
+use self::scanline::{Filtering, Rows, Scanlines};
+#[cfg(feature = "zlib")]
+use self::zlib::compress_segmented;
+#[cfg(not(feature = "zlib"))]
+use crate::resources::deflate::Deflate;
+use crate::resources::{deflate::Deflating, image_decoder::PNG_SIGNATURE};
 
-/// The zlib level, scanline filter, and segments an image's data deflates with, chosen once and
+/// The zlib level, scanline filtering, and segments an image's data deflates with, chosen once and
 /// reused for every frame of an animation.
 #[derive(Clone, Copy)]
 pub struct PngEncoding {
   level: u8,
-  filter: Filter,
+  filtering: Filtering,
   /// Segments the image data deflates in at once.
+  #[cfg(feature = "zlib")]
   segments: usize,
 }
 
 /// Flat art deflates best unfiltered, where long runs repeat across rows.
+#[cfg(feature = "zlib")]
 const FLAT_PNG: PngEncoding = PngEncoding {
   level: 7,
-  filter: Filter::NoFilter,
+  filtering: Filtering::None,
   segments: 1,
 };
 
 /// Photographs deflate best filtered, and level 3 already captures most of it.
+#[cfg(feature = "zlib")]
 const PHOTO_PNG: PngEncoding = PngEncoding {
   level: 3,
-  filter: Filter::Adaptive,
+  filtering: Filtering::Adaptive,
   segments: 1,
+};
+
+/// libpng's defaults for color, which choose without deflating a sample: zlib's default level,
+/// and libpng's filter heuristic.
+#[cfg(not(feature = "zlib"))]
+const HOST_PNG: PngEncoding = PngEncoding {
+  level: 6,
+  filtering: Filtering::Libpng,
+};
+
+/// libpng's defaults for palette indices, which it leaves unfiltered.
+#[cfg(not(feature = "zlib"))]
+const HOST_INDEXED_PNG: PngEncoding = PngEncoding {
+  level: 6,
+  filtering: Filtering::None,
 };
 
 /// Compressed bytes each segment should come to, so the block header and flush a segment adds stay
 /// a small share of it.
+#[cfg(feature = "zlib")]
 const SEGMENT_OUTPUT: usize = 2048;
 
 /// Most segments an image splits into. It does not follow the machine's cores, so every machine
 /// writes the same bytes.
+#[cfg(feature = "zlib")]
 const MAX_SEGMENTS: usize = 8;
 
 /// Rows between the ones a [`PngEncoding`] samples.
+#[cfg(feature = "zlib")]
 const ROW_STRIDE: usize = 32;
 
 impl PngEncoding {
   /// The encoding that suits `pixels`: flat art's for palette indices, and for RGBA whichever of
   /// flat art's and a photograph's makes a 1-in-32 row sample smaller.
+  #[cfg(feature = "zlib")]
   pub fn for_pixels(pixels: Pixels<'_>) -> Self {
-    match pixels.0 {
+    match pixels.rows {
       Rows::Rgba { rgba, width, .. } => Self::pick(rgba, width),
       Rows::Indexed { indices, width } => Self::indexed(indices, width),
     }
   }
 
-  /// Writes `pixels` as image data in this encoding: `IDAT` chunks, or with `sequence`, an
-  /// animation frame's `fdAT` chunks, each leading with the next sequence number.
-  pub fn write<W: Write>(
-    self,
-    writer: &mut Writer<W>,
-    pixels: Pixels<'_>,
-    sequence: Option<&mut u32>,
-  ) -> Result<(), EncodingError> {
-    write_image_chunks(writer, &self.deflate(pixels.0)?, sequence)
+  /// libpng's encoding for `pixels`, which a build without `zlib` takes, since sampling would
+  /// wait on its host.
+  #[cfg(not(feature = "zlib"))]
+  pub fn for_pixels(pixels: Pixels<'_>) -> Self {
+    match pixels.rows {
+      Rows::Rgba { .. } => HOST_PNG,
+      Rows::Indexed { .. } => HOST_INDEXED_PNG,
+    }
+  }
+
+  /// The zlib stream of `pixels`' scanlines in this encoding.
+  #[cfg(feature = "zlib")]
+  pub fn deflate(self, pixels: Pixels<'_>) -> io::Result<Deflating<Vec<u8>>> {
+    self.compress(pixels.rows).map(Deflating::ready)
+  }
+
+  /// The zlib stream of `pixels`' scanlines in this encoding, which the host deflates.
+  #[cfg(not(feature = "zlib"))]
+  pub fn deflate(self, pixels: Pixels<'_>) -> io::Result<Deflating<Vec<u8>>> {
+    let scanlines = Scanlines::new(pixels.rows, self.filtering);
+    let rows = pixels.rows.rows();
+    let mut data = Vec::with_capacity(rows * scanlines.len());
+
+    scanlines.append(0..rows, &mut data);
+    Ok(Deflating::stream(Deflate {
+      data,
+      level: self.level,
+    }))
   }
 
   /// Picks the encoding that makes a 1-in-32 row sample of `rgba` smaller, and the segments the
   /// sample's size says the whole image deflates in.
+  #[cfg(feature = "zlib")]
   fn pick(rgba: &[u8], width: usize) -> Self {
     let Some(band) = RowSample::rgba(rgba, width) else {
       return FLAT_PNG;
@@ -97,6 +144,7 @@ impl PngEncoding {
 
   /// Flat art's encoding for palette `indices`, which deflate best unfiltered too, with the
   /// segments a 1-in-32 row sample of them says the image deflates in.
+  #[cfg(feature = "zlib")]
   fn indexed(indices: &[u8], width: usize) -> Self {
     RowSample::indexed(indices, width)
       .and_then(|band| band.encoded_len(FLAT_PNG))
@@ -104,6 +152,7 @@ impl PngEncoding {
   }
 
   /// This encoding in the segments a 1-in-32 row sample deflating to `sample` bytes calls for.
+  #[cfg(feature = "zlib")]
   fn with_segments(self, sample: usize) -> Self {
     PngEncoding {
       segments: (sample * ROW_STRIDE / SEGMENT_OUTPUT).clamp(1, MAX_SEGMENTS),
@@ -112,8 +161,9 @@ impl PngEncoding {
   }
 
   /// The zlib stream `pixels` deflate to under this encoding, in its segments at once.
-  fn deflate(self, pixels: Rows<'_>) -> io::Result<Vec<u8>> {
-    let scanlines = Scanlines::new(pixels, matches!(self.filter, Filter::Adaptive));
+  #[cfg(feature = "zlib")]
+  fn compress(self, pixels: Rows<'_>) -> io::Result<Vec<u8>> {
+    let scanlines = Scanlines::new(pixels, self.filtering);
 
     compress_segmented(
       pixels.rows(),
@@ -125,12 +175,107 @@ impl PngEncoding {
   }
 }
 
+impl Pixels<'_> {
+  /// These pixels as a PNG file of their own encoding, its palette included.
+  pub fn encode(self) -> io::Result<Deflating<Vec<u8>>> {
+    let width = u32::try_from(self.rows.width()).map_err(io::Error::other)?;
+    let height = u32::try_from(self.rows.rows()).map_err(io::Error::other)?;
+    let color_type = self.color_type();
+    let palette = self
+      .palette
+      .map(|(palette, alphas)| (palette.to_vec(), alphas.map(<[u8]>::to_vec)));
+
+    Ok(
+      PngEncoding::for_pixels(self)
+        .deflate(self)?
+        .map(move |stream| {
+          let mut png = PngFile::new(width, height, color_type);
+
+          if let Some((palette, alphas)) = palette {
+            png.chunk(PLTE, &palette);
+            if let Some(alphas) = alphas {
+              png.chunk(tRNS, &alphas);
+            }
+          }
+          png.image_data(&stream, None);
+          png.finish()
+        }),
+    )
+  }
+}
+
+/// Longest chunk payload PNG allows.
+const MAX_CHUNK_LEN: usize = i32::MAX as usize;
+
+/// A PNG file written a chunk at a time.
+pub struct PngFile(Vec<u8>);
+
+impl PngFile {
+  /// A file whose header describes an image of 8-bit `color_type` samples, `width` by `height`
+  /// pixels.
+  pub fn new(width: u32, height: u32, color_type: ColorType) -> Self {
+    let mut header = [0; 13];
+
+    header[..4].copy_from_slice(&width.to_be_bytes());
+    header[4..8].copy_from_slice(&height.to_be_bytes());
+    header[8] = 8;
+    header[9] = color_type as u8;
+    Self::with_header(&header)
+  }
+
+  /// A file whose `IHDR` chunk holds `header`.
+  pub(crate) fn with_header(header: &[u8; 13]) -> Self {
+    let mut png = Self(PNG_SIGNATURE.to_vec());
+
+    png.chunk(IHDR, header);
+    png
+  }
+
+  /// Writes a chunk of type `id` holding `data`, at most [`MAX_CHUNK_LEN`] bytes.
+  pub fn chunk(&mut self, id: ChunkType, data: &[u8]) {
+    self.0.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    self.0.extend_from_slice(&id.0);
+    self.0.extend_from_slice(data);
+    self
+      .0
+      .extend_from_slice(&chunk_crc(&id.0, data).to_be_bytes());
+  }
+
+  /// Writes a zlib `stream` as `IDAT` chunks, or with `sequence`, as an animation frame's `fdAT`
+  /// chunks, each leading with the next sequence number.
+  pub fn image_data(&mut self, stream: &[u8], sequence: Option<&mut u32>) {
+    let Some(sequence) = sequence else {
+      for chunk in stream.chunks(MAX_CHUNK_LEN) {
+        self.chunk(IDAT, chunk);
+      }
+      return;
+    };
+
+    for chunk in stream.chunks(MAX_CHUNK_LEN - 4) {
+      let mut frame_data = Vec::with_capacity(4 + chunk.len());
+
+      frame_data.extend_from_slice(&sequence.to_be_bytes());
+      frame_data.extend_from_slice(chunk);
+      self.chunk(fdAT, &frame_data);
+      *sequence += 1;
+    }
+  }
+
+  /// The file, ended with `IEND`.
+  pub fn finish(mut self) -> Vec<u8> {
+    self.chunk(IEND, &[]);
+    self.0
+  }
+}
+
 /// Every 32nd row of an image, stacked into a band for an encoding to be tried on.
+#[cfg(feature = "zlib")]
 enum RowSample {
   Rgba { rgba: Vec<u8>, width: usize },
   Indexed { indices: Vec<u8>, width: usize },
 }
 
+#[cfg(feature = "zlib")]
 impl RowSample {
   /// The sample of RGBA `rgba` rows `width` pixels wide, or `None` when it has under two rows.
   fn rgba(rgba: &[u8], width: usize) -> Option<Self> {
@@ -157,11 +302,12 @@ impl RowSample {
       },
     };
 
-    encoding.deflate(pixels).ok().map(|stream| stream.len())
+    encoding.compress(pixels).ok().map(|stream| stream.len())
   }
 }
 
 /// Every [`ROW_STRIDE`]th row of `data`, rows `row_bytes` long, or `None` under two rows.
+#[cfg(feature = "zlib")]
 fn sample_rows(data: &[u8], row_bytes: usize) -> Option<Vec<u8>> {
   if row_bytes == 0 {
     return None;
@@ -177,38 +323,9 @@ fn sample_rows(data: &[u8], row_bytes: usize) -> Option<Vec<u8>> {
   (band.len() >= 2 * row_bytes).then_some(band)
 }
 
-/// Longest chunk payload PNG allows.
-const MAX_CHUNK_LEN: usize = i32::MAX as usize;
-
-/// Writes a zlib `stream` as `IDAT` chunks, or with `sequence`, as `fdAT` chunks.
-fn write_image_chunks<W: Write>(
-  writer: &mut Writer<W>,
-  stream: &[u8],
-  sequence: Option<&mut u32>,
-) -> Result<(), EncodingError> {
-  let Some(sequence) = sequence else {
-    for chunk in stream.chunks(MAX_CHUNK_LEN) {
-      writer.write_chunk(IDAT, chunk)?;
-    }
-    return Ok(());
-  };
-
-  for chunk in stream.chunks(MAX_CHUNK_LEN - 4) {
-    let mut frame_data = Vec::with_capacity(4 + chunk.len());
-
-    frame_data.extend_from_slice(&sequence.to_be_bytes());
-    frame_data.extend_from_slice(chunk);
-    writer.write_chunk(fdAT, &frame_data)?;
-    *sequence += 1;
-  }
-  Ok(())
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "zlib"))]
 mod tests {
-  use png::Filter;
-
-  use super::{MAX_SEGMENTS, PngEncoding};
+  use super::{Filtering, MAX_SEGMENTS, PngEncoding};
 
   fn band(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
     let pixel = &pixel;
@@ -227,10 +344,7 @@ mod tests {
       }
     });
 
-    assert!(matches!(
-      PngEncoding::pick(&rgba, 256).filter,
-      Filter::NoFilter
-    ));
+    assert_eq!(PngEncoding::pick(&rgba, 256).filtering, Filtering::None);
   }
 
   #[test]
@@ -258,7 +372,7 @@ mod tests {
     });
     let encoding = PngEncoding::pick(&rgba, 1200);
 
-    assert!(matches!(encoding.filter, Filter::NoFilter));
+    assert_eq!(encoding.filtering, Filtering::None);
     assert_eq!(encoding.segments, MAX_SEGMENTS);
   }
 
@@ -274,9 +388,6 @@ mod tests {
       ]
     });
 
-    assert!(matches!(
-      PngEncoding::pick(&rgba, 256).filter,
-      Filter::Adaptive
-    ));
+    assert_eq!(PngEncoding::pick(&rgba, 256).filtering, Filtering::Adaptive);
   }
 }

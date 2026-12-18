@@ -11,8 +11,9 @@ use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
 use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
 use png::chunk::{acTL, fcTL};
 use takumi_core::resources::{
+  deflate::Deflating,
   image_buffer::rgba_len,
-  png_encoder::{Pixels, PngEncoding},
+  png_encoder::{Pixels, PngEncoding, PngFile},
 };
 use typed_builder::TypedBuilder;
 
@@ -346,14 +347,27 @@ fn duration_ms_to_apng_delay(duration_ms: u32) -> u16 {
 }
 
 /// Writes a single rendered image to `destination` using `format`.
+#[cfg(feature = "zlib")]
 pub fn write_image<T: Write>(
   image: &Bitmap,
   destination: &mut T,
   format: OutputFormat,
 ) -> Result<()> {
+  destination.write_all(&write_image_deflating(image, format)?.into_ready()?)?;
+
+  Ok(())
+}
+
+/// The bytes [`write_image`] writes, finished once the PNG data among them deflates.
+pub fn write_image_deflating(
+  image: &Bitmap,
+  format: OutputFormat,
+) -> Result<Deflating<Result<Vec<u8>>>> {
+  let mut buffer = Vec::new();
+
   match format {
     OutputFormat::Jpeg { quality } => {
-      let mut encoder = JpegEncoder::new(destination, quality.get());
+      let mut encoder = JpegEncoder::new(&mut buffer, quality.get());
 
       // 4:2:0 blurs colored text edges, and zune-jpeg 0.5 misreads the
       // optimized Huffman tables jpeg-encoder writes alongside it.
@@ -370,42 +384,43 @@ pub fn write_image<T: Write>(
         )
         .map_err(Error::encode)?;
     }
-    OutputFormat::Png => {
-      let mut encoder = png::Encoder::new(destination, image.width(), image.height());
-      let palette = Palette::of(image);
-      let pixels = match &palette {
-        Some(palette) => {
-          encoder.set_palette(palette.rgb());
-          if let Some(alphas) = palette.alphas() {
-            encoder.set_trns(alphas);
-          }
-          Pixels::indexed(&palette.indices, image.width() as usize)
-        }
-        None if has_any_alpha_pixel(image) => Pixels::rgba(image.as_raw(), image.width() as usize),
-        None => Pixels::rgb(image.as_raw(), image.width() as usize),
-      }
-      .ok_or_else(empty_image)?;
-
-      encoder.set_color(pixels.color_type());
-
-      let mut writer = encoder.write_header().map_err(Error::encode)?;
-
-      PngEncoding::for_pixels(pixels)
-        .write(&mut writer, pixels, None)
-        .map_err(Error::encode)?;
-      writer.finish().map_err(Error::encode)?;
-    }
+    OutputFormat::Png => return Ok(encode_png(image)?.map(Ok)),
     #[cfg(not(target_arch = "wasm32"))]
     OutputFormat::WebP { quality } => {
-      write_webp_lossy(Cow::Borrowed(image), destination, quality)?;
+      write_webp_lossy(Cow::Borrowed(image), &mut buffer, quality)?;
     }
     OutputFormat::WebPLossless => {
-      write_webp_lossless(Cow::Borrowed(image), destination)?;
+      write_webp_lossless(Cow::Borrowed(image), &mut buffer)?;
     }
-    OutputFormat::Ico => write_ico(image, destination)?,
+    OutputFormat::Ico => return encode_ico(image),
   }
 
-  Ok(())
+  Ok(Deflating::ready(Ok(buffer)))
+}
+
+/// `image` as a PNG of palette indices where it has few enough colors, and otherwise of RGB, or
+/// RGBA when some pixel has alpha.
+fn encode_png(image: &Bitmap) -> Result<Deflating<Vec<u8>>> {
+  let palette = Palette::of(image);
+  let colors;
+  let alphas;
+  let pixels = match &palette {
+    Some(palette) => {
+      colors = palette.rgb();
+      alphas = palette.alphas();
+      Pixels::indexed(
+        &palette.indices,
+        image.width() as usize,
+        &colors,
+        alphas.as_deref(),
+      )
+    }
+    None if has_any_alpha_pixel(image) => Pixels::rgba(image.as_raw(), image.width() as usize),
+    None => Pixels::rgb(image.as_raw(), image.width() as usize),
+  }
+  .ok_or_else(empty_image)?;
+
+  Ok(pixels.encode()?)
 }
 
 /// The error for an image with no pixels to write.
@@ -416,9 +431,9 @@ fn empty_image() -> Error {
   ))
 }
 
-/// Writes `image` as an ICO holding one PNG-compressed icon, as the ICO format allows from
-/// Windows Vista on. <https://learn.microsoft.com/en-us/previous-versions/ms997538(v=msdn.10)>
-fn write_ico(image: &Bitmap, destination: &mut impl Write) -> Result<()> {
+/// `image` as an ICO holding one PNG-compressed icon, as the ICO format allows from Windows Vista
+/// on. <https://learn.microsoft.com/en-us/previous-versions/ms997538(v=msdn.10)>
+fn encode_ico(image: &Bitmap) -> Result<Deflating<Result<Vec<u8>>>> {
   let side = |length: u32| match length {
     1..=255 => Ok(length as u8),
     256 => Ok(0),
@@ -428,24 +443,22 @@ fn write_ico(image: &Bitmap, destination: &mut impl Write) -> Result<()> {
     ))),
   };
   let (width, height) = (side(image.width())?, side(image.height())?);
-  let mut png = Vec::new();
 
-  write_image(image, &mut png, OutputFormat::Png)?;
+  Ok(encode_png(image)?.map(move |png| {
+    let size = u32::try_from(png.len()).map_err(Error::encode)?;
 
-  let size = u32::try_from(png.len()).map_err(Error::encode)?;
-  // ICONDIR (reserved, type 1 for icons, one image), then its ICONDIRENTRY: size, no palette,
-  // 32 bits per pixel, and the PNG's length and offset past these 22 bytes.
-  let header = [
-    &[0, 0, 1, 0, 1, 0, width, height, 0, 0, 0, 0, 32, 0][..],
-    &size.to_le_bytes(),
-    &22_u32.to_le_bytes(),
-  ]
-  .concat();
-
-  destination.write_all(&header)?;
-  destination.write_all(&png)?;
-
-  Ok(())
+    // ICONDIR (reserved, type 1 for icons, one image), then its ICONDIRENTRY: size, no palette,
+    // 32 bits per pixel, and the PNG's length and offset past these 22 bytes.
+    Ok(
+      [
+        &[0, 0, 1, 0, 1, 0, width, height, 0, 0, 0, 0, 32, 0][..],
+        &size.to_le_bytes(),
+        &22_u32.to_le_bytes(),
+        &png,
+      ]
+      .concat(),
+    )
+  }))
 }
 
 /// Encode a sequence of RGBA frames into an animated GIF and write to `destination`.
@@ -611,6 +624,7 @@ impl<I: Iterator<Item = Result<AnimationFrame>>> Iterator for HeldFrames<I> {
 }
 
 /// Encode a sequence of RGBA frames into an animated PNG and write to `destination`.
+#[cfg(feature = "zlib")]
 pub fn write_animated_png<W: Write>(
   frames: &[AnimationFrame],
   destination: &mut W,
@@ -621,24 +635,21 @@ pub fn write_animated_png<W: Write>(
   }
   ensure_uniform_frame_dimensions(frames)?;
 
-  encode_animated_png(
-    frames.iter().map(Ok),
-    frames.len() as u32,
-    destination,
-    options,
-  )
+  let png = encode_animated_png(frames.iter().map(Ok), frames.len() as u32, options)?;
+
+  destination.write_all(&png.into_ready())?;
+
+  Ok(())
 }
 
-/// Streams frames into an animated PNG. `frame_count` is passed in because APNG
-/// writes it into the header before the first frame.
-fn encode_animated_png<W, F, I>(
+/// Encodes frames into an animated PNG, finished once their data deflates. `frame_count` is
+/// passed in because APNG writes it into the header before the first frame.
+fn encode_animated_png<F, I>(
   mut frames: I,
   frame_count: u32,
-  destination: &mut W,
   options: AnimatedPngOptions,
-) -> Result<()>
+) -> Result<Deflating<Vec<u8>>>
 where
-  W: Write,
   F: Borrow<AnimationFrame>,
   I: Iterator<Item = Result<F>>,
 {
@@ -649,21 +660,9 @@ where
   let (width, height) = (first_image.width(), first_image.height());
   let first_pixels = Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?;
   let encoding = PngEncoding::for_pixels(first_pixels);
-  let mut encoder = png::Encoder::new(destination, width, height);
-
-  encoder.set_color(first_pixels.color_type());
-
-  let mut writer = encoder.write_header().map_err(Error::encode)?;
-  let mut animation_control = [0; 8];
-
-  animation_control[..4].copy_from_slice(&frame_count.to_be_bytes());
-  animation_control[4..].copy_from_slice(&u32::from(options.loop_count.unwrap_or(0)).to_be_bytes());
-  writer
-    .write_chunk(acTL, &animation_control)
-    .map_err(Error::encode)?;
-
-  let mut sequence = 0_u32;
-  let mut written = 0_u32;
+  let color_type = first_pixels.color_type();
+  let mut controls = Vec::new();
+  let mut streams = Vec::new();
   let mut previous: Option<F> = None;
 
   for frame in once(Ok(first)).chain(frames) {
@@ -673,7 +672,7 @@ where
     if image.width() != width || image.height() != height {
       return Err(Error::MixedAnimationFrameDimensions);
     }
-    if written == frame_count {
+    if streams.len() == frame_count as usize {
       return Err(frame_count_mismatch());
     }
 
@@ -685,12 +684,6 @@ where
       })
       .unwrap_or(FrameRegion::ORIGIN),
     };
-
-    writer
-      .write_chunk(fcTL, &frame_control(sequence, region, *duration_ms))
-      .map_err(Error::encode)?;
-    sequence += 1;
-
     let part;
     let pixels = if region == FrameRegion::full(width, height) {
       image
@@ -701,22 +694,32 @@ where
     let frame_pixels =
       Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
 
-    encoding
-      .write(
-        &mut writer,
-        frame_pixels,
-        (written > 0).then_some(&mut sequence),
-      )
-      .map_err(Error::encode)?;
-    written += 1;
+    streams.push(encoding.deflate(frame_pixels)?);
+    controls.push((region, *duration_ms));
     previous = Some(frame);
   }
 
-  if written != frame_count {
+  if streams.len() != frame_count as usize {
     return Err(frame_count_mismatch());
   }
 
-  writer.finish().map_err(Error::encode)
+  let mut animation_control = [0; 8];
+
+  animation_control[..4].copy_from_slice(&frame_count.to_be_bytes());
+  animation_control[4..].copy_from_slice(&u32::from(options.loop_count.unwrap_or(0)).to_be_bytes());
+
+  Ok(Deflating::all(streams).map(move |streams| {
+    let mut png = PngFile::new(width, height, color_type);
+    let mut sequence = 0_u32;
+
+    png.chunk(acTL, &animation_control);
+    for (index, ((region, duration_ms), stream)) in controls.into_iter().zip(streams).enumerate() {
+      png.chunk(fcTL, &frame_control(sequence, region, duration_ms));
+      sequence += 1;
+      png.image_data(&stream, (index > 0).then_some(&mut sequence));
+    }
+    png.finish()
+  }))
 }
 
 /// The pixels of the canvas a frame of an animation replaces.
@@ -839,14 +842,14 @@ impl AnimationFormat {
   }
 }
 
-/// Renders a timeline at `fps` and streams each frame straight into `format`,
+/// Renders a timeline at `fps` and encodes each frame into `format` as it renders,
 /// holding one raw frame at a time instead of the whole animation.
 ///
 /// Every scene must render to the same frame size. `write_animation` encodes each
 /// frame as it renders it, so it cannot reject mismatched sizes up front: a
-/// timeline whose scenes use different viewports may write partial GIF or APNG
-/// output before failing with
-/// [`MixedAnimationFrameDimensions`](Error::MixedAnimationFrameDimensions).
+/// timeline whose scenes use different viewports fails with
+/// [`MixedAnimationFrameDimensions`](Error::MixedAnimationFrameDimensions) at the
+/// first frame of another size.
 ///
 /// `fps` must not exceed [`AnimationFormat::max_fps`]. Above that ceiling frames
 /// fall to a duration decoders clamp to 100ms, so `write_animation` rejects it
@@ -855,13 +858,25 @@ impl AnimationFormat {
 ///
 /// [`render_animation`](crate::render_animation) plus a `write_animated_*` call is
 /// the eager alternative. It holds every frame at once but rejects mismatched
-/// dimensions before writing.
+/// dimensions before encoding.
+#[cfg(feature = "zlib")]
 pub fn write_animation<W: Write>(
   scenes: &[SequentialScene<'_>],
   fps: u32,
   format: AnimationFormat,
   destination: &mut W,
 ) -> Result<()> {
+  destination.write_all(&write_animation_deflating(scenes, fps, format)?.into_ready()?)?;
+
+  Ok(())
+}
+
+/// The bytes [`write_animation`] writes, finished once the PNG data among them deflates.
+pub fn write_animation_deflating(
+  scenes: &[SequentialScene<'_>],
+  fps: u32,
+  format: AnimationFormat,
+) -> Result<Deflating<Result<Vec<u8>>>> {
   let max_fps = format.max_fps();
   if fps > max_fps {
     return Err(Error::AnimationFrameRateTooHigh { fps, max_fps });
@@ -874,12 +889,7 @@ pub fn write_animation<W: Write>(
 
   #[cfg(feature = "rayon")]
   {
-    encode_frames(
-      ChunkedFrames::new(scenes, &spans),
-      &spans,
-      format,
-      destination,
-    )
+    encode_frames(ChunkedFrames::new(scenes, &spans), &spans, format)
   }
   #[cfg(not(feature = "rayon"))]
   {
@@ -888,24 +898,26 @@ pub fn write_animation<W: Write>(
       spans.iter().map(|&span| render_frame(&prepared, span)),
       &spans,
       format,
-      destination,
     )
   }
 }
 
-fn encode_frames<W: Write>(
+fn encode_frames(
   frames: impl Iterator<Item = Result<AnimationFrame>>,
   spans: &[FrameSpan],
   format: AnimationFormat,
-  destination: &mut W,
-) -> Result<()> {
+) -> Result<Deflating<Result<Vec<u8>>>> {
+  let mut buffer = Vec::new();
+
   match format {
-    AnimationFormat::WebP(options) => encode_animated_webp(frames, destination, options),
-    AnimationFormat::Gif(options) => encode_animated_gif(frames, destination, options),
+    AnimationFormat::WebP(options) => encode_animated_webp(frames, &mut buffer, options)?,
+    AnimationFormat::Gif(options) => encode_animated_gif(frames, &mut buffer, options)?,
     AnimationFormat::Apng(options) => {
-      encode_animated_png(frames, spans.len() as u32, destination, options)
+      return Ok(encode_animated_png(frames, spans.len() as u32, options)?.map(Ok));
     }
   }
+
+  Ok(Deflating::ready(Ok(buffer)))
 }
 
 /// Frames rendered or quantized at once: one for each `rayon` thread.
