@@ -14,6 +14,7 @@ use std::{
 use arc_swap::ArcSwapOption;
 use napi::Env;
 use rayon::{ThreadPool, ThreadPoolBuilder};
+use takumi_core::layout::node::RENDER_STACK_SIZE;
 
 /// The pool and its workers' handles, joined once the pool is dropped.
 struct Pool {
@@ -29,6 +30,7 @@ impl Pool {
     // `spawn_handler` is `FnMut` and called synchronously during `build`, so the
     // handles can be collected without interior mutability.
     let pool = ThreadPoolBuilder::new()
+      .stack_size(RENDER_STACK_SIZE)
       .spawn_handler(|thread| {
         let mut builder = Builder::new();
         if let Some(name) = thread.name() {

@@ -104,6 +104,7 @@ pub mod prelude {
   };
   #[cfg(feature = "from-html")]
   pub use takumi_core::layout::node::MAXIMUM_DOM_TREE_DEPTH as DEFAULT_MAX_DEPTH;
+  pub use takumi_core::layout::node::RENDER_STACK_SIZE;
   pub use takumi_core::{
     Cache, Error, Fonts, Result,
     layout::{
