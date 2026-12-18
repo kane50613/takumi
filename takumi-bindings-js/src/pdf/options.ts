@@ -1,35 +1,9 @@
-import type {
-  CssInput,
-  FallbacksLoader,
-  FontLoader,
-  RenderImagesInput,
-  RenderInput,
-  SharedCacheOptions,
-  StrictOption,
-} from "@takumi-rs/bindings-js";
-
-import type { RendererOptions as BindingRendererOptions } from "../pkg/takumi_pdf_wasm";
-
-export type { CacheMode, CacheOptions } from "../pkg/takumi_pdf_wasm";
-export type { FontLoader, RenderImagesInput } from "@takumi-rs/bindings-js";
-export type {
-  DefaultFallbacksOptions,
-  Fallback,
-  FallbackAsset,
-  FallbacksLoader,
-} from "@takumi-rs/bindings-js";
-export { defaultFallbacks } from "@takumi-rs/bindings-js";
-export * from "@takumi-rs/bindings-js/tools";
-export { PageNumber, TargetPageNumber, TotalPages } from "./primitives";
-export type { CounterProps, CounterStyle } from "./primitives";
-
-/** Options for `createRenderer`. */
-export type RendererOptions = Omit<BindingRendererOptions, "cache"> & {
-  /** The cache the renderer keeps across renders, as `cache.configure` sets it. */
-  cache?: SharedCacheOptions;
-  /** Fonts every render can use, registered once the renderer starts and kept until it is disposed. */
-  fonts?: FontLoader[];
-};
+import type { RenderInput } from "../document";
+import type { StrictOption } from "../error";
+import type { FallbacksLoader } from "../fallbacks";
+import type { RenderImagesInput } from "../job";
+import type { FontLoader } from "../renderer";
+import type { CssInput } from "../types";
 
 /** A band on a page: a render input, or `false` for none. */
 export type BandInput = RenderInput | false;

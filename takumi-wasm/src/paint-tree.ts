@@ -3,7 +3,7 @@ import type {
   ElementInfo,
   Glyph,
   IgnoredDeclaration,
-  ImageSource,
+  DecodedImage,
   Matrix,
   RawDrawable,
   RawEffects,
@@ -13,7 +13,7 @@ import type {
   RawTextRun,
   Rect,
   Shape,
-} from "../pkg/takumi_paint_wasm";
+} from "../pkg/takumi_wasm";
 
 /** Something to draw, in the owning node's local space. */
 export type Drawable = RawDrawable<TextRun>;
@@ -115,7 +115,7 @@ export interface TextNode extends NodeBase {
 /** A replaced image. Its local space is the content box. */
 export interface ImageNode extends NodeBase {
   readonly type: "image";
-  readonly image: ImageSource;
+  readonly image: DecodedImage;
 }
 
 /** One step of painting the tree, bottom to top. */
@@ -505,7 +505,7 @@ class TextView extends NodeView<RawNode<"text">> implements TextNode {
 class ImageView extends NodeView<RawNode<"image">> implements ImageNode {
   readonly type = "image";
 
-  get image(): ImageSource {
+  get image(): DecodedImage {
     return this.raw.image;
   }
 }

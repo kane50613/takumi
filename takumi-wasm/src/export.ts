@@ -15,6 +15,7 @@ export * from "../pkg/takumi_wasm";
 export { default, default as init } from "../pkg/takumi_wasm";
 export { type Chunk, type ChunkSource, loadChunk, readChunksWith } from "./chunks";
 
+import { bind } from "./binding";
 import { loadChunk } from "./chunks";
 
 import {
@@ -78,6 +79,7 @@ export class Renderer {
   constructor(options?: RendererOptions) {
     this.inner = throwingCoded(() => new RendererInternal(options));
     this.fonts = new FontRegistry(jobFontBackend(this.inner));
+    bind(this, { inner: this.inner, fonts: this.fonts });
   }
 
   render(

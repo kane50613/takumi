@@ -1,11 +1,11 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { defineConfig, type UserConfig } from "tsdown";
-
-const exportOutputs = ["export.mjs", "export.cjs"];
 
 const config: UserConfig = defineConfig({
   entry: {
     export: "src/export.ts",
+    pdf: "src/pdf.ts",
+    paint: "src/paint.ts",
   },
   format: ["esm", "cjs"],
   // Each runtime resolves `#brotli` through this package's `imports`, so only a browser bundles
@@ -29,7 +29,11 @@ const config: UserConfig = defineConfig({
     // Drop wasm-bindgen's default `module_or_path` fallback; the binary only ever
     // comes through `@takumi-rs/wasm/auto`. Verify every shipped output, not one.
     "build:done": () => {
-      for (const name of exportOutputs) {
+      const outputs = readdirSync(new URL("dist", import.meta.url)).filter((name) =>
+        /\.(mjs|cjs)$/.test(name),
+      );
+
+      for (const name of outputs) {
         const file = new URL(`dist/${name}`, import.meta.url);
         const patched = patchGeneratedExportScript(readFileSync(file, "utf8"));
         writeFileSync(file, patched);
