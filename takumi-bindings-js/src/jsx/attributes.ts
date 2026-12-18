@@ -50,7 +50,7 @@ const cssClosingBrackets = new Map([
  * value is `unknown` past the types React DOM writes, since only the renderer can tell image data.
  */
 export interface ElementAttributes {
-  attrs: Record<string, unknown>;
+  attributes: Record<string, unknown>;
   style: string | undefined;
 }
 
@@ -64,7 +64,7 @@ export function elementAttributes(
   tailwindProp: string,
   report: (warnings: TakumiWarning[]) => void = emit,
 ): ElementAttributes {
-  const attrs: Record<string, unknown> = {};
+  const attributes: Record<string, unknown> = {};
 
   for (const [name, value] of Object.entries(props)) {
     // `className` wins over `class`, as React DOM writes it first and an HTML parser keeps the first.
@@ -78,13 +78,13 @@ export function elementAttributes(
         : attributeValue(name, value);
 
     if (attribute !== undefined) {
-      attrs[name === tailwindProp ? "tw" : attributeName(name)] = attribute;
+      attributes[name === tailwindProp ? "tw" : attributeName(name)] = attribute;
     }
   }
 
   const style = props.style;
 
-  return { attrs, style: typeof style === "string" ? style : declarationsText(style, report) };
+  return { attributes, style: typeof style === "string" ? style : declarationsText(style, report) };
 }
 
 /** The attribute name React DOM writes for the prop `name`. */

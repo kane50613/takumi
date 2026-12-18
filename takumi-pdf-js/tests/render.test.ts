@@ -39,10 +39,10 @@ function invalid(json: string) {
 
 function rows(count: number) {
   return {
-    tag: "div",
+    tagName: "div",
     style: "display: flex; flex-direction: column; width: 100%",
     children: Array.from({ length: count }, (_, i) => ({
-      tag: "div",
+      tagName: "div",
       style: "font-size: 16px",
       children: `Row ${i + 1}`,
     })),
@@ -50,9 +50,9 @@ function rows(count: number) {
 }
 
 const doc = {
-  tag: "div",
+  tagName: "div",
   style: "display: flex; width: 100%; height: 100%; background-color: #ffffff",
-  children: { tag: "div", style: "font-size: 32px", children: "Hello PDF" },
+  children: { tagName: "div", style: "font-size: 32px", children: "Hello PDF" },
 };
 
 test("renders a single fixed page", async () => {
@@ -81,7 +81,7 @@ test("renders an HTML string with its own stylesheet", async () => {
 });
 
 test("object stylesheet rules match CSS strings in render and measure", async () => {
-  const node = { tag: "div", attrs: { class: "card" }, children: "Hello PDF" };
+  const node = { tagName: "div", attributes: { class: "card" }, children: "Hello PDF" };
   const viewport = { width: 600, height: 300 };
   const css = [{ selector: ".card", style: { width: 200, height: 100, "--accent": "red" } }];
   const stylesheet = ".card { width: 200px; height: 100px; --accent: red }";
@@ -115,13 +115,13 @@ test("paginates and substitutes footer counters", async () => {
     size: { width: 400, height: 300 },
     margin: 24,
     footer: {
-      tag: "div",
+      tagName: "div",
       style: "display: flex; column-gap: 3px; font-size: 12px",
       children: [
-        { tag: "div", children: "Page" },
-        { tag: "div", attrs: { class: "pageNumber" } },
-        { tag: "div", children: "of" },
-        { tag: "div", attrs: { class: "totalPages trad-chinese-informal" } },
+        { tagName: "div", children: "Page" },
+        { tagName: "div", attributes: { class: "pageNumber" } },
+        { tagName: "div", children: "of" },
+        { tagName: "div", attributes: { class: "totalPages trad-chinese-informal" } },
       ],
     },
   });
@@ -196,9 +196,9 @@ test("keeps a face the page counter needs but the document never uses", async ()
       },
     ],
     footer: {
-      tag: "div",
+      tagName: "div",
       style: "display: flex; font-size: 12px",
-      children: { tag: "div", attrs: { class: "totalPages trad-chinese-informal" } },
+      children: { tagName: "div", attributes: { class: "totalPages trad-chinese-informal" } },
     },
   });
 
@@ -254,11 +254,11 @@ test("rejects an unknown size keyword", async () => {
 
 test("measures a band at full page width with counters filled", async () => {
   const footer = {
-    tag: "div",
+    tagName: "div",
     style: "display: flex; column-gap: 3px; font-size: 12px",
     children: [
-      { tag: "div", children: "Page" },
-      { tag: "div", attrs: { class: "pageNumber" } },
+      { tagName: "div", children: "Page" },
+      { tagName: "div", attributes: { class: "pageNumber" } },
     ],
   };
   const size = await renderer.measure(footer, { size: { width: 400, height: 300 } });
@@ -372,9 +372,9 @@ test("rejects a filter a PDF cannot express", async () => {
 });
 
 const uncoveredDoc = {
-  tag: "div",
+  tagName: "div",
   style: "display: flex; padding: 24px",
-  children: { tag: "div", style: "font-size: 16px", children: "uncovered क" },
+  children: { tagName: "div", style: "font-size: 16px", children: "uncovered क" },
 };
 
 const uncoveredViewport = { width: 200, height: 100 };
@@ -443,7 +443,7 @@ test("loads font subsets for characters only a stylesheet adds", async () => {
   const greek = subset("greek", [0x370, 0x3ff]);
 
   await new PdfRenderer().render(
-    { tag: "div", children: "a" },
+    { tagName: "div", children: "a" },
     {
       viewport: { width: 100, height: 100 },
       css: ["div::before { content: 'Ж' }"],
@@ -479,8 +479,8 @@ test("a header's invalid style value warns and the PDF still renders", async () 
 
   try {
     const pdf = await renderer.render(
-      { tag: "div", children: "Body" },
-      { header: { tag: "div", style: "justify-content: star", children: "Header" } },
+      { tagName: "div", children: "Body" },
+      { header: { tagName: "div", style: "justify-content: star", children: "Header" } },
     );
 
     expect(pdfHeader(pdf)).toBe("%PDF-");

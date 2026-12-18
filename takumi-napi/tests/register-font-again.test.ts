@@ -5,7 +5,7 @@ import { renderNative } from "./native";
 const fontData = await Bun.file("../assets/fonts/geist/Geist[wght].woff2").arrayBuffer();
 const options = { width: 240, height: 64, format: "png" as const };
 const text = (fontFamily: string) => ({
-  tag: "div",
+  tagName: "div",
   style: `font-family: ${fontFamily}; font-size: 32px`,
   children: "Again",
 });

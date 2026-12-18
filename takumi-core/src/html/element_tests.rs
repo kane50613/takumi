@@ -19,23 +19,23 @@ fn html(source: &str) -> ParsedHtml {
 fn builds_what_the_same_markup_builds() {
   let cases = [
     (
-      json!({ "tag": "div", "style": "color: red", "children": ["Hi ", { "tag": "b", "children": "there" }] }),
+      json!({ "tagName": "div", "style": "color: red", "children": ["Hi ", { "tagName": "b", "children": "there" }] }),
       r#"<div style="color: red">Hi <b>there</b></div>"#,
     ),
     (
-      json!({ "tag": "ul", "attrs": { "class": "list", "id": "x", "dir": "rtl", "lang": "ja" }, "children": [{ "tag": "li", "children": [1, " ", 2.5] }] }),
+      json!({ "tagName": "ul", "attributes": { "class": "list", "id": "x", "dir": "rtl", "lang": "ja" }, "children": [{ "tagName": "li", "children": [1, " ", 2.5] }] }),
       r#"<ul class="list" id="x" dir="rtl" lang="ja"><li>1 2.5</li></ul>"#,
     ),
     (
-      json!({ "tag": "svg", "attrs": { "viewBox": "0 0 1 1", "width": 10 }, "children": [{ "tag": "foreignObject", "children": [{ "tag": "p", "children": "x" }] }] }),
+      json!({ "tagName": "svg", "attributes": { "viewBox": "0 0 1 1", "width": 10 }, "children": [{ "tagName": "foreignObject", "children": [{ "tagName": "p", "children": "x" }] }] }),
       r#"<svg viewBox="0 0 1 1" width="10"><foreignObject><p>x</p></foreignObject></svg>"#,
     ),
     (
-      json!([{ "tag": "style", "children": "p { color: blue }" }, { "tag": "p", "children": "a" }, { "tag": "p", "children": "b" }]),
+      json!([{ "tagName": "style", "children": "p { color: blue }" }, { "tagName": "p", "children": "a" }, { "tagName": "p", "children": "b" }]),
       "<style>p { color: blue }</style><p>a</p><p>b</p>",
     ),
     (
-      json!({ "tag": "input", "attrs": { "disabled": true, "hidden": false, "value": null, "type": "checkbox" } }),
+      json!({ "tagName": "input", "attributes": { "disabled": true, "hidden": false, "value": null, "type": "checkbox" } }),
       r#"<input disabled="" type="checkbox">"#,
     ),
   ];
@@ -56,7 +56,7 @@ fn builds_what_the_same_markup_builds() {
 /// `null`, booleans, and nested lists render as React renders them: nothing, and their items.
 #[test]
 fn skips_empty_children_and_flattens_lists() {
-  let tree = element(json!({ "tag": "p", "children": [null, false, true, ["a", ["b"]], "c"] }));
+  let tree = element(json!({ "tagName": "p", "children": [null, false, true, ["a", ["b"]], "c"] }));
 
   assert_eq!(tree.node.to_html(), html("<p>abc</p>").node.to_html());
 }
@@ -64,11 +64,11 @@ fn skips_empty_children_and_flattens_lists() {
 /// An `<img>` `src` of image bytes or RGBA pixels reaches the image node, and a URL stays a URL.
 #[test]
 fn keeps_image_data_a_src_holds() {
-  let bytes = element(json!({ "tag": "img", "attrs": { "src": [1, 2, 3], "width": 4 } }));
+  let bytes = element(json!({ "tagName": "img", "attributes": { "src": [1, 2, 3], "width": 4 } }));
   let rgba = element(
-    json!({ "tag": "img", "attrs": { "src": { "width": 1, "height": 1, "data": [0, 0, 0, 255] } } }),
+    json!({ "tagName": "img", "attributes": { "src": { "width": 1, "height": 1, "data": [0, 0, 0, 255] } } }),
   );
-  let url = element(json!({ "tag": "img", "attrs": { "src": "a.png" } }));
+  let url = element(json!({ "tagName": "img", "attributes": { "src": "a.png" } }));
 
   assert!(matches!(
     bytes.node.kind,
@@ -92,7 +92,7 @@ fn keeps_image_data_a_src_holds() {
 fn reads_keys_in_any_order() {
   let tag_last = element(
     serde_json::from_str(
-      r#"{ "children": [{ "attrs": { "viewbox": "0 0 1 1" }, "tag": "svg" }], "style": "color: red", "tag": "div" }"#,
+      r#"{ "children": [{ "attributes": { "viewbox": "0 0 1 1" }, "tagName": "svg" }], "style": "color: red", "tagName": "div" }"#,
     )
     .unwrap(),
   );
@@ -110,7 +110,7 @@ fn reads_keys_in_any_order() {
 fn refuses_malformed_elements() {
   let errors = [
     json!({ "children": ["x"] }),
-    json!({ "tag": "" }),
+    json!({ "tagName": "" }),
     json!({ "type": "container" }),
   ]
   .map(|tree| {
@@ -119,8 +119,16 @@ fn refuses_malformed_elements() {
       .to_string()
   });
 
-  assert!(errors[0].contains("missing field `tag`"), "{}", errors[0]);
-  assert!(errors[1].contains("missing field `tag`"), "{}", errors[1]);
+  assert!(
+    errors[0].contains("missing field `tagName`"),
+    "{}",
+    errors[0]
+  );
+  assert!(
+    errors[1].contains("missing field `tagName`"),
+    "{}",
+    errors[1]
+  );
   assert!(errors[2].contains("unknown field `type`"), "{}", errors[2]);
 }
 
@@ -130,7 +138,7 @@ fn refuses_trees_deeper_than_the_limit() {
   let mut tree = json!("leaf");
 
   for _ in 0..4 {
-    tree = json!({ "tag": "div", "children": tree });
+    tree = json!({ "tagName": "div", "children": tree });
   }
 
   let options = FromHtmlOptions::builder().max_depth(3).build();
@@ -143,7 +151,7 @@ fn refuses_trees_deeper_than_the_limit() {
 #[test]
 fn an_html_child_builds_its_markup_in_place() {
   let tree = element(json!({
-    "tag": "div",
+    "tagName": "div",
     "children": ["a", { "html": "<b>b</b><style>b { color: red }</style>" }, "c"],
   }));
   let markup = html("<div>a<b>b</b><style>b { color: red }</style>c</div>");
@@ -156,7 +164,7 @@ fn an_html_child_builds_its_markup_in_place() {
 #[test]
 fn refuses_an_html_child_with_element_keys() {
   let error = parse_element(
-    json!({ "html": "<b></b>", "tag": "p" }),
+    json!({ "html": "<b></b>", "tagName": "p" }),
     FromHtmlOptions::default(),
   )
   .unwrap_err()
@@ -169,9 +177,9 @@ fn refuses_an_html_child_with_element_keys() {
 #[test]
 fn keeps_prefixed_attributes() {
   let tree = element(json!({
-    "tag": "svg",
-    "attrs": { "xmlns:xlink": "http://www.w3.org/1999/xlink" },
-    "children": { "tag": "use", "attrs": { "xlink:href": "#a" } },
+    "tagName": "svg",
+    "attributes": { "xmlns:xlink": "http://www.w3.org/1999/xlink" },
+    "children": { "tagName": "use", "attributes": { "xlink:href": "#a" } },
   }));
   let markup =
     html(r##"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#a"></use></svg>"##);
@@ -200,7 +208,7 @@ fn reads_elements_in_lists_up_to_the_element_limit() {
   let mut tree = json!("leaf");
 
   for _ in 0..3 {
-    tree = json!({ "tag": "div", "children": [tree] });
+    tree = json!({ "tagName": "div", "children": [tree] });
   }
 
   let options = FromHtmlOptions::builder().max_depth(3).build();
@@ -212,12 +220,12 @@ fn reads_elements_in_lists_up_to_the_element_limit() {
 #[test]
 fn refuses_names_markup_cannot_hold() {
   let errors = [
-    json!({ "tag": "rect onload=x" }),
-    json!({ "tag": "1div" }),
-    json!({ "tag": "svg>" }),
-    json!({ "tag": "p", "attrs": { "a b": "x" } }),
-    json!({ "tag": "p", "attrs": { "x=\"y": "x" } }),
-    json!({ "tag": "p", "attrs": { "": "x" } }),
+    json!({ "tagName": "rect onload=x" }),
+    json!({ "tagName": "1div" }),
+    json!({ "tagName": "svg>" }),
+    json!({ "tagName": "p", "attributes": { "a b": "x" } }),
+    json!({ "tagName": "p", "attributes": { "x=\"y": "x" } }),
+    json!({ "tagName": "p", "attributes": { "": "x" } }),
   ]
   .map(|tree| {
     parse_element(tree, FromHtmlOptions::default())
@@ -249,8 +257,8 @@ fn an_html_child_nested_past_the_limit_fails_the_limit() {
 #[test]
 fn image_data_belongs_to_its_element() {
   let tree = element(json!([
-    { "tag": "img", "attrs": { "src": "takumi-image:0" } },
-    { "tag": "img", "attrs": { "src": [1, 2, 3] } },
+    { "tagName": "img", "attributes": { "src": "takumi-image:0" } },
+    { "tagName": "img", "attributes": { "src": [1, 2, 3] } },
   ]));
   let NodeKind::Container { children } = &tree.node.kind else {
     panic!("two roots make a container");
@@ -270,13 +278,13 @@ fn image_data_belongs_to_its_element() {
 #[test]
 fn refuses_image_data_and_styles_where_they_do_not_go() {
   let image_data = parse_element(
-    json!({ "tag": "div", "attrs": { "data-x": [1, 2] } }),
+    json!({ "tagName": "div", "attributes": { "data-x": [1, 2] } }),
     FromHtmlOptions::default(),
   )
   .unwrap_err()
   .to_string();
   let style_attr = parse_element(
-    json!({ "tag": "div", "attrs": { "style": "color: red" } }),
+    json!({ "tagName": "div", "attributes": { "style": "color: red" } }),
     FromHtmlOptions::default(),
   )
   .unwrap_err()
@@ -291,9 +299,9 @@ fn refuses_image_data_and_styles_where_they_do_not_go() {
 #[test]
 fn lowercases_html_names_and_cases_svg_ones() {
   let tree = element(json!({
-    "tag": "DIV",
-    "attrs": { "ID": "x" },
-    "children": { "tag": "svg", "attrs": { "VIEWBOX": "0 0 1 1" } },
+    "tagName": "DIV",
+    "attributes": { "ID": "x" },
+    "children": { "tagName": "svg", "attributes": { "VIEWBOX": "0 0 1 1" } },
   }));
 
   assert_eq!(
@@ -309,15 +317,15 @@ fn lowercases_html_names_and_cases_svg_ones() {
 fn reads_a_shallow_tree_under_the_largest_limit() {
   let options = FromHtmlOptions::builder().max_depth(usize::MAX).build();
 
-  assert!(parse_element(json!({ "tag": "div" }), options).is_ok());
+  assert!(parse_element(json!({ "tagName": "div" }), options).is_ok());
 }
 
 /// Attribute names that match once lowercased keep the first value, as HTML keeps it, and image
 /// data follows `src` in any case.
 #[test]
 fn repeated_names_keep_the_first_value_and_src_reads_in_any_case() {
-  let tree = element(json!({ "tag": "p", "attrs": { "ID": "first", "id": "second" } }));
-  let image = element(json!({ "tag": "img", "attrs": { "SRC": [1, 2, 3] } }));
+  let tree = element(json!({ "tagName": "p", "attributes": { "ID": "first", "id": "second" } }));
+  let image = element(json!({ "tagName": "img", "attributes": { "SRC": [1, 2, 3] } }));
 
   assert_eq!(
     tree.node.to_html(),
@@ -334,7 +342,7 @@ fn repeated_names_keep_the_first_value_and_src_reads_in_any_case() {
 fn a_repeated_src_keeps_the_first() {
   // JSON text keeps its key order, which a `Value` map would sort.
   let mut source = serde_json::Deserializer::from_str(
-    r#"{ "tag": "img", "attrs": { "src": "first.png", "SRC": [1, 2, 3] } }"#,
+    r#"{ "tagName": "img", "attributes": { "src": "first.png", "SRC": [1, 2, 3] } }"#,
   );
   let tree = parse_element(&mut source, FromHtmlOptions::default()).unwrap();
 

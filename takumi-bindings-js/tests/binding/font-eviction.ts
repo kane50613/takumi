@@ -18,7 +18,7 @@ const geist = (tail: number) => {
 const font = (path: string) => Bun.file(`../assets/fonts/${path}`).arrayBuffer();
 
 const node = (fontFamily: string) => ({
-  tag: "div",
+  tagName: "div",
   style: `width: 320px; height: 48px; font-family: "${fontFamily}"; font-size: 32px; background-color: #fff`,
   children: "Hamburgefonstiv 0O1lI",
 });
@@ -88,12 +88,20 @@ export function testFontEviction(Renderer: BindingRenderer): void {
       ) =>
         renderer.render(
           {
-            tag: "div",
+            tagName: "div",
             style:
               "width: 320px; height: 96px; font-size: 32px; display: flex; flex-direction: column",
             children: [
-              { tag: "div", style: `font-family: "${first.name}"`, children: "Hamburgefonstiv" },
-              { tag: "div", style: `font-family: "${second.name}"`, children: "Hamburgefonstiv" },
+              {
+                tagName: "div",
+                style: `font-family: "${first.name}"`,
+                children: "Hamburgefonstiv",
+              },
+              {
+                tagName: "div",
+                style: `font-family: "${second.name}"`,
+                children: "Hamburgefonstiv",
+              },
             ],
           },
           { width: 320, height: 96, fonts: [late(first), late(second)] },

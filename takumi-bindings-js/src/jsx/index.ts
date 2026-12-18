@@ -25,8 +25,8 @@ declare module "react" {
  * DOM writes, since only the renderer can tell image data.
  */
 export interface JsxElement {
-  tag: string;
-  attrs: Record<string, unknown>;
+  tagName: string;
+  attributes: Record<string, unknown>;
   style?: string;
   children: JsxChild[];
 }
@@ -207,7 +207,7 @@ class ElementBuilder implements RenderEnv {
   /** A `tag` element with the attributes React DOM writes for its props, and its children. */
   private async hostElement(tag: string, element: ReactElementLike): Promise<JsxElement> {
     const props = propsOf(element);
-    const { attrs, style } = elementAttributes(
+    const { attributes, style } = elementAttributes(
       tag,
       this.attributeProps(tag, props),
       this.tailwindProp,
@@ -219,7 +219,7 @@ class ElementBuilder implements RenderEnv {
         ? [own({ html: innerHtml })]
         : await this.childBuilder(tag, props).children(element);
 
-    return own({ tag, attrs, style, children });
+    return own({ tagName: tag, attributes, style, children });
   }
 
   /**

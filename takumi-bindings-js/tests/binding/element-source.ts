@@ -6,26 +6,26 @@ const cases: [name: string, element: unknown, html: string][] = [
   [
     "styled text",
     {
-      tag: "div",
+      tagName: "div",
       style: "width: 64px; height: 32px; background: #123456; color: white",
-      children: ["Hi ", { tag: "b", children: "there" }],
+      children: ["Hi ", { tagName: "b", children: "there" }],
     },
     '<div style="width: 64px; height: 32px; background: #123456; color: white">Hi <b>there</b></div>',
   ],
   [
     "a style element",
     [
-      { tag: "style", children: "p { margin: 0; color: rgb(200, 0, 0) }" },
-      { tag: "p", attrs: { id: "x" }, children: "red" },
+      { tagName: "style", children: "p { margin: 0; color: rgb(200, 0, 0) }" },
+      { tagName: "p", attributes: { id: "x" }, children: "red" },
     ],
     '<style>p { margin: 0; color: rgb(200, 0, 0) }</style><p id="x">red</p>',
   ],
   [
     "inline svg",
     {
-      tag: "svg",
-      attrs: { viewBox: "0 0 2 2", width: 32, height: 32 },
-      children: { tag: "rect", attrs: { width: 1, height: 1, fill: "red" } },
+      tagName: "svg",
+      attributes: { viewBox: "0 0 2 2", width: 32, height: 32 },
+      children: { tagName: "rect", attributes: { width: 1, height: 1, fill: "red" } },
     },
     '<svg viewBox="0 0 2 2" width="32" height="32"><rect width="1" height="1" fill="red"></rect></svg>',
   ],
@@ -49,7 +49,7 @@ export function testElementSource(Renderer: BindingRenderer): void {
       const renderer = new Renderer();
 
       await expect(
-        renderer.render({ tag: "", children: ["x"] }, { width: 8, height: 8 }),
+        renderer.render({ tagName: "", children: ["x"] }, { width: 8, height: 8 }),
       ).rejects.toThrow(/missing field `tag`/);
     });
   });

@@ -8,7 +8,7 @@ describe("Renderer.measure", () => {
 
   it("should measure a simple container", async () => {
     const node = {
-      tag: "div",
+      tagName: "div",
       style: "width: 100px; height: 100px; background-color: red",
     };
 
@@ -25,11 +25,11 @@ describe("Renderer.measure", () => {
 
   it("should measure nested children with layout", async () => {
     const node = {
-      tag: "div",
+      tagName: "div",
       style: "display: flex; width: 200px; height: 200px; padding: 10px",
       children: [
-        { tag: "div", style: "display: flex; width: 50px; height: 50px", children: "Hello" },
-        { tag: "div", style: "flex: 1; height: 50px" },
+        { tagName: "div", style: "display: flex; width: 50px; height: 50px", children: "Hello" },
+        { tagName: "div", style: "flex: 1; height: 50px" },
       ],
     };
 

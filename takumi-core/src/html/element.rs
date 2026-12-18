@@ -15,16 +15,16 @@ use super::{
 };
 use crate::layout::node::{ImageSourceInput, ImageSourceVisitor};
 
-const ELEMENT_FIELDS: &[&str] = &["tag", "attrs", "style", "children", "html"];
+const ELEMENT_FIELDS: &[&str] = &["tagName", "attributes", "style", "children", "html"];
 
 /// Read an element tree into a node tree, its `<style>` elements, and the style sheets it links.
 ///
-/// An element is `{ tag, attrs?, style?, children? }`, its keys in any order, where `style` is CSS
-/// declarations and `children` is a child or a list of them. A string child is text, a number is its
-/// decimal text, a list is its items in order, `{ html }` is the nodes its markup parses to, and
-/// `null` or a boolean is nothing. An attribute value is a string, a number, `true` for an empty
-/// value, or `false` or `null` for none, and an `<img>` `src` can also be encoded image bytes or raw
-/// RGBA pixels.
+/// An element is `{ tagName, attributes?, style?, children? }`, its keys in any order, where
+/// `style` is CSS declarations and `children` is a child or a list of them. A string child is text,
+/// a number is its decimal text, a list is its items in order, `{ html }` is the nodes its markup
+/// parses to, and `null` or a boolean is nothing. An attribute value is a string, a number, `true`
+/// for an empty value, or `false` or `null` for none, and an `<img>` `src` can also be encoded
+/// image bytes or raw RGBA pixels.
 pub fn parse_element<'de, D: Deserializer<'de>>(
   deserializer: D,
   options: FromHtmlOptions,
@@ -169,11 +169,11 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
 
       match &*key {
         "html" => html = Some(map.next_value::<String>()?),
-        "tag" => {
+        "tagName" => {
           let tag: String = map.next_value()?;
 
           if tag.is_empty() {
-            return Err(Error::missing_field("tag"));
+            return Err(Error::missing_field("tagName"));
           }
 
           if !is_tag_name(&tag) {
@@ -182,7 +182,7 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
 
           self.tree.dom.rename_element(id, tag);
         }
-        "attrs" => {
+        "attributes" => {
           let attrs = map.next_value_seed(AttributesSeed {
             images: &mut self.tree.images,
             element: id,
@@ -231,14 +231,14 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
       .element_name(id)
       .is_none_or(|name| name.local.is_empty())
     {
-      return Err(Error::missing_field("tag"));
+      return Err(Error::missing_field("tagName"));
     }
 
     Ok(())
   }
 }
 
-/// An element's `attrs`, keeping the image data its `src` holds with the element instead of as
+/// An element's `attributes`, keeping the image data its `src` holds with the element instead of as
 /// text, so no attribute value can name it.
 struct AttributesSeed<'i> {
   images: &'i mut HashMap<NodeId, ImageSourceInput>,
@@ -291,7 +291,7 @@ impl<'de> Visitor<'de> for AttributesSeed<'_> {
 
       if name.eq_ignore_ascii_case("style") {
         return Err(Error::custom(
-          "an element's inline style goes in its `style` key, not in `attrs`",
+          "an element's inline style goes in its `style` key, not in `attributes`",
         ));
       }
 

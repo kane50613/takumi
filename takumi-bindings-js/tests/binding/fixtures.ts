@@ -20,11 +20,11 @@ export const cjkData: ArrayBuffer = await Bun.file(
 ).arrayBuffer();
 
 /** A node as {@link line} builds it. */
-export type LineNode = { tag: string; style: string; children: string };
+export type LineNode = { tagName: string; style: string; children: string };
 
 /** A node of a fixed size that draws `content`, in `fontFamily` when given. */
 export const line = (content: string, fontFamily?: string): LineNode => ({
-  tag: "div",
+  tagName: "div",
   style: `width: 128px; height: 64px; font-size: 24px; background-color: #fff${
     fontFamily ? `; font-family: ${fontFamily}` : ""
   }`,
@@ -64,7 +64,7 @@ export const printed = (): (() => string[]) => {
 export const tinyPng = async (Renderer: ResourceRenderer): Promise<Uint8Array<ArrayBuffer>> =>
   Uint8Array.from(
     await new Renderer().render(
-      { tag: "div", style: "width: 2px; height: 2px; background-color: red" },
+      { tagName: "div", style: "width: 2px; height: 2px; background-color: red" },
       { width: 2, height: 2 },
     ),
   );

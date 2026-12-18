@@ -41,8 +41,8 @@ function treeOfMarkup(nodes: MarkupNode[]): JsxChild[] {
       );
 
       children.push({
-        tag: node.name,
-        attrs,
+        tagName: node.name,
+        attributes: attrs,
         ...(style === undefined ? {} : { style: decode(style) }),
         children: treeOfMarkup(node.children),
       });
@@ -62,8 +62,8 @@ function writeAttributes(children: JsxChild[]): JsxChild[] {
 
       return {
         ...child,
-        attrs: Object.fromEntries(
-          Object.entries(child.attrs).map(([name, value]) => [name, String(value)]),
+        attributes: Object.fromEntries(
+          Object.entries(child.attributes).map(([name, value]) => [name, String(value)]),
         ),
         children: writeAttributes(child.children),
       };
@@ -169,7 +169,7 @@ test("an svg writes text and attribute values as React DOM does, without making 
   );
 
   await expectReactDomTree(component);
-  expect(JSON.stringify(await fromJsx(component))).not.toContain('"tag":"image"');
+  expect(JSON.stringify(await fromJsx(component))).not.toContain('"tagName":"image"');
 });
 
 test("element and attribute names stay one element and one attribute", async () => {
@@ -177,14 +177,14 @@ test("element and attribute names stay one element and one attribute", async () 
   const [rect] = await fromJsx(<svg>{createElement("rect", { 'x="0"/><image': 1 })}</svg>);
 
   expect(group).toEqual({
-    tag: "svg",
-    attrs: {},
-    children: [{ tag: 'g><image href="x"/><g', attrs: {}, children: [] }],
+    tagName: "svg",
+    attributes: {},
+    children: [{ tagName: 'g><image href="x"/><g', attributes: {}, children: [] }],
   });
   expect(rect).toEqual({
-    tag: "svg",
-    attrs: {},
-    children: [{ tag: "rect", attrs: { 'x="0"/><image': 1 }, children: [] }],
+    tagName: "svg",
+    attributes: {},
+    children: [{ tagName: "rect", attributes: { 'x="0"/><image': 1 }, children: [] }],
   });
 });
 
@@ -196,7 +196,7 @@ test("an svg keeps valid style values that contain semicolons", async () => {
   };
   await expectReactDomTree(<svg xmlns="http://www.w3.org/2000/svg" style={style} />);
   expect(await fromJsx(<svg style={{ stroke: "blue;" }} />)).toEqual([
-    { tag: "svg", attrs: {}, style: "stroke:blue;", children: [] },
+    { tagName: "svg", attributes: {}, style: "stroke:blue;", children: [] },
   ]);
 });
 
@@ -236,12 +236,12 @@ test("a style entry that would leave its declaration is dropped with a warning",
     ];
 
     expect(await fromJsx(<svg style={injectedProperty} />)).toEqual([
-      { tag: "svg", attrs: {}, style: "opacity:0.5", children: [] },
+      { tagName: "svg", attributes: {}, style: "opacity:0.5", children: [] },
     ]);
 
     for (const fill of fills) {
       expect(await fromJsx(<svg style={{ fill }} />)).toEqual([
-        { tag: "svg", attrs: {}, style: undefined, children: [] },
+        { tagName: "svg", attributes: {}, style: undefined, children: [] },
       ]);
     }
 

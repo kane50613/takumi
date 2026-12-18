@@ -7,7 +7,7 @@ describe("CSS style parsing", () => {
   it("parses a broad set of container layout and visual styles", async () => {
     const result = await renderer.measure(
       {
-        tag: "div",
+        tagName: "div",
         style: [
           "width: 320px",
           "height: 180px",
@@ -32,12 +32,12 @@ describe("CSS style parsing", () => {
         ].join("; "),
         children: [
           {
-            tag: "div",
+            tagName: "div",
             style:
               "width: 100%; height: 48px; background-color: rgba(255,255,255,0.08); border-radius: 8px",
           },
           {
-            tag: "div",
+            tagName: "div",
             style: "width: 60%; height: 24px; background-color: #60a5fa; opacity: 0.8",
           },
         ],
@@ -53,10 +53,10 @@ describe("CSS style parsing", () => {
   it("parses text truncation and typography styles", async () => {
     const result = await renderer.measure(
       {
-        tag: "div",
+        tagName: "div",
         style: "width: 360px; padding: 12px; background-color: #f3f4f6",
         children: {
-          tag: "div",
+          tagName: "div",
           style: [
             "width: 100%",
             "display: flex",
@@ -90,12 +90,12 @@ describe("CSS style parsing", () => {
   it("parses additional sizing and positioning values", async () => {
     const result = await renderer.measure(
       {
-        tag: "div",
+        tagName: "div",
         style:
           "width: 400px; height: 220px; position: relative; background-color: white; padding: 8px",
         children: [
           {
-            tag: "div",
+            tagName: "div",
             style: [
               "position: absolute",
               "top: 10px",
@@ -108,10 +108,10 @@ describe("CSS style parsing", () => {
             ].join("; "),
           },
           {
-            tag: "div",
+            tagName: "div",
             style:
               "width: 100%; height: 100%; display: flex; align-items: center; justify-content: center",
-            children: { tag: "div", style: "font-size: 16px; color: black", children: "ok" },
+            children: { tagName: "div", style: "font-size: 16px; color: black", children: "ok" },
           },
         ],
       },

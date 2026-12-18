@@ -6,7 +6,7 @@ import { Renderer } from "../src/export";
 const renderer = new Renderer();
 const html = `<style>.a { width: 4px; height: 4px; background-image: url(https://example.com/a.png) }</style><div class="a"></div>`;
 const png = await renderer.render(
-  { tag: "div", style: "width: 2px; height: 2px; background-color: red" },
+  { tagName: "div", style: "width: 2px; height: 2px; background-color: red" },
   { width: 2, height: 2 },
 );
 

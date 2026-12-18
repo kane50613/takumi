@@ -15,7 +15,7 @@ afterAll(() => {
 await renderer.registerFont(manropeFont);
 
 const node = {
-  tag: "div",
+  tagName: "div",
   style:
     "display: flex; justify-content: center; align-items: center; background-color: white; width: 100%; height: 100%",
   children: "Vector",
@@ -60,7 +60,7 @@ describe("renderSvg", () => {
     ];
 
     const at = (timeMs: number) =>
-      renderer.renderSvg({ tag: "div" }, { width: 220, height: 120, timeMs, css: sheets });
+      renderer.renderSvg({ tagName: "div" }, { width: 220, height: 120, timeMs, css: sheets });
 
     const [start, mid, end] = await Promise.all([at(0), at(500), at(1000)]);
 

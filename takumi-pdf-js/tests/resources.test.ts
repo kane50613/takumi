@@ -81,7 +81,7 @@ test("loads the font subsets only the bands' text uses", async () => {
 
 test("a render reports a band's style warning once", async () => {
   const rendered = await renderer.render("<p>Body</p>", {
-    header: { tag: "div", style: "justify-content: star", children: "Header" },
+    header: { tagName: "div", style: "justify-content: star", children: "Header" },
     report: true,
   });
 

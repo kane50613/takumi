@@ -13,12 +13,12 @@ const fontUint8Array = new Uint8Array(fontArrayBuffer.slice(0));
 const imageBuffer = Buffer.from(imageArrayBuffer);
 const imageUint8Array = new Uint8Array(imageArrayBuffer.slice(0));
 
-const recoveryNode = { tag: "div", style: "width: 8px; height: 8px; background-color: black" };
+const recoveryNode = { tagName: "div", style: "width: 8px; height: 8px; background-color: black" };
 
 const withImage = (src: string | Uint8Array | ArrayBuffer) => ({
-  tag: "div",
+  tagName: "div",
   style: "width: 64px; height: 64px",
-  children: { tag: "img", attrs: { src, width: 64, height: 64 } },
+  children: { tagName: "img", attributes: { src, width: 64, height: 64 } },
 });
 
 const imageNode = withImage("test://binary-input-image");
@@ -129,9 +129,9 @@ describe("binary inputs", () => {
       return data;
     };
     const over = (src: AttributeValue) => ({
-      tag: "div",
+      tagName: "div",
       style: "display: flex; width: 8px; height: 8px; background-color: black",
-      children: { tag: "img", attrs: { src } },
+      children: { tagName: "img", attributes: { src } },
     });
     const centerOf = async (src: AttributeValue) => {
       const raw = await renderer.render(over(src), { width: 8, height: 8, format: "raw" });

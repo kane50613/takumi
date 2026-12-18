@@ -259,11 +259,11 @@ function testTransientFonts(Renderer: ResourceRenderer) {
       const [title] = await googleFonts({ families: ["Title"], text: "a", fetch });
       const [body] = await googleFonts({ families: ["Body"], fetch });
       const node = {
-        tag: "div",
+        tagName: "div",
         style: "width: 128px; height: 64px; font-size: 24px",
         children: [
-          { tag: "span", style: "font-family: Title", children: "a" },
-          { tag: "span", style: "font-family: Body", children: "b" },
+          { tagName: "span", style: "font-family: Title", children: "a" },
+          { tagName: "span", style: "font-family: Body", children: "b" },
         ],
       };
       const renderer = new Renderer();

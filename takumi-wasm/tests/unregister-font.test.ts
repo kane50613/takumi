@@ -4,7 +4,7 @@ import { Renderer } from "../bundlers/node";
 const monoData = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
 
 const node = (fontFamily: string) => ({
-  tag: "div",
+  tagName: "div",
   style: `width: 256px; height: 64px; font-family: "${fontFamily}"; font-size: 32px; background-color: #fff`,
   children: "mono 0O1lI",
 });

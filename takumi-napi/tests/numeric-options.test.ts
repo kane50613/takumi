@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Renderer } from "../src/export";
 
-const node = { tag: "div", style: "width: 100%; height: 100%; background-color: red" };
+const node = { tagName: "div", style: "width: 100%; height: 100%; background-color: red" };
 
 describe("numeric options", () => {
   const renderer = new Renderer();

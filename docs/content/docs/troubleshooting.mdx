@@ -217,7 +217,7 @@ Shrink the viewport. 8192 × 8192 is the largest square that fits. A zero-sized 
 
 Give the tree a height that resolves. A percentage height in a paged render has nothing to resolve against, so the content grows until the page limit stops it.
 
-### `` unknown field `type`, expected one of `tag`, `attrs`, `style`, `children`, `html` ``
+### `` unknown field `type`, expected one of `tagName`, `attributes`, `style`, `children`, `html` ``
 
 You passed a Takumi v2 node, such as `{ type: "container", style: { ... } }`. An [element tree](/docs/reference/render#element-trees) has a closed set of keys, and `render` does not detect v2 nodes. Convert the node with `fromV2Node`, or write the element tree directly.
 

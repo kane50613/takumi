@@ -95,7 +95,7 @@ export function image(props: Omit<ImageNode, "type">): ImageNode {
  * @deprecated Write element trees, or JSX, instead. Removed in v4.
  */
 export function fromV2Node(node: Node): Element {
-  const attrs: Record<string, AttributeValue> = { ...node.attributes };
+  const attributes: Record<string, AttributeValue> = { ...node.attributes };
   const style = [declarationsText(node.preset), declarationsText(node.style)]
     .filter((text) => text !== undefined)
     .join(";");
@@ -110,13 +110,13 @@ export function fromV2Node(node: Node): Element {
 
   for (const [name, value] of lifted) {
     if (value !== undefined) {
-      attrs[name] = value;
+      attributes[name] = value;
     }
   }
 
   const element: Element = {
-    tag: node.tagName ?? (node.type === "image" ? "img" : "span"),
-    attrs,
+    tagName: node.tagName ?? (node.type === "image" ? "img" : "span"),
+    attributes,
     style: style === "" ? undefined : style,
   };
 
@@ -128,14 +128,14 @@ export function fromV2Node(node: Node): Element {
       element.children = node.text;
       break;
     case "image":
-      attrs.src = node.src;
+      attributes.src = node.src;
 
       if (node.width !== undefined) {
-        attrs.width = node.width;
+        attributes.width = node.width;
       }
 
       if (node.height !== undefined) {
-        attrs.height = node.height;
+        attributes.height = node.height;
       }
       break;
   }
