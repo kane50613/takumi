@@ -6,6 +6,7 @@ import type {
   CacheOptions,
   CacheStats,
   CssInput,
+  ElementTree,
   Node,
   RendererOptions,
   RgbaImage,

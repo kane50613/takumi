@@ -41,7 +41,7 @@ use takumi_bindings_common::{
 };
 use takumi_core::{
   diagnostics::{self, Warning},
-  html::{FromHtmlOptions, parse_element, parse_html},
+  html::{ElementTree, FromHtmlOptions, parse_element, parse_html},
   resources::font::{FontResource, Fonts},
 };
 
@@ -229,6 +229,17 @@ pub(crate) fn read_html(html: &str, sources: &SourceCache) -> Result<ParsedSourc
 
     Ok((parsed.node, parsed.css))
   })
+}
+
+/// Parses HTML into the element tree a render of it reads back, as `render` parses an HTML source.
+#[napi(js_name = "fromHtml", ts_return_type = "ElementTree")]
+pub fn from_html(env: &Env, html: String) -> Result<Unknown<'_>> {
+  throwing(
+    env,
+    ElementTree::from_html(&html, FromHtmlOptions::default())
+      .map_err(map_error)
+      .and_then(|tree| env.to_js_value(&tree)),
+  )
 }
 
 /// Separates the code a reason is tagged with from its message, until [`throwing`] makes it the

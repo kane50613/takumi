@@ -9,7 +9,7 @@ import type {
   SvgRenderOptions as SvgRenderOptionsInternal,
 } from "../index";
 export type * from "../index";
-import { Renderer as RendererInternal } from "../index";
+import { fromHtml as fromHtmlInternal, Renderer as RendererInternal } from "../index";
 
 /**
  * The binding's own renderer, which `takumi-pdf` renders PDFs on.
@@ -35,7 +35,7 @@ import type {
   FontLoader,
   RegisteredFamilyLike,
 } from "@takumi-rs/bindings-js";
-import type { Child, JsxChild } from "@takumi-rs/bindings-js/tools";
+import type { Child, ElementTree, JsxChild } from "@takumi-rs/bindings-js/tools";
 
 export type {
   AnimationOutputFormatOptions,
@@ -66,6 +66,11 @@ function isBuffer(output: unknown): output is Buffer<ArrayBuffer> {
 /** Whether `output` is a measured node. */
 function isMeasured(output: unknown): output is MeasuredNode {
   return typeof output === "object" && output !== null && "runs" in output;
+}
+
+/** Parses HTML into the element tree a render reads back, as `render` parses an HTML source. */
+export function fromHtml(html: string): ElementTree {
+  return throwingCoded(() => fromHtmlInternal(html));
 }
 
 export class Renderer {

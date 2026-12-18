@@ -26,6 +26,8 @@ export type {
   AttributeValue,
   Child,
   Element,
+  ElementTree,
+  Fragment,
   HtmlChild,
   CacheKind,
   CacheKindStats,

@@ -16,6 +16,8 @@ export type {
   CssInput,
   DefaultFallbacksOptions,
   Element,
+  ElementTree,
+  Fragment,
   EmojiType,
   EscapedHtml,
   Fallback,

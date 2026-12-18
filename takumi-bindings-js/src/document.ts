@@ -1,6 +1,6 @@
 import { type FromJsxOptions, fromJsx, type JsxChild } from "./jsx";
 import { isValidElement } from "./jsx/utils";
-import type { Element, ReactElementLike } from "./types";
+import type { Element, Fragment, ReactElementLike } from "./types";
 import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
 import type { ReactNode } from "react";
 
@@ -10,7 +10,13 @@ import type { ReactNode } from "react";
  *
  * @internal
  */
-export type DocumentInput = Element | JsxChild[] | ReactNode | ReactElementLike | EscapedHtml;
+export type DocumentInput =
+  | Element
+  | Fragment
+  | JsxChild[]
+  | ReactNode
+  | ReactElementLike
+  | EscapedHtml;
 
 /**
  * A document as a binding reads it: HTML markup, or an element tree, which only the binding can

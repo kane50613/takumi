@@ -1,3 +1,4 @@
+import type { ElementTree } from "@takumi-rs/bindings-js/tools";
 import { loadBackend } from "./backend/native";
 import { RendererProvider } from "./backend/renderer";
 import type { Cache } from "./cache";
@@ -72,3 +73,19 @@ export const renderAnimation: Takumi<NativeRendererChoice>["renderAnimation"] =
 
 /** The cache of the renderer `render` and the other functions share. */
 export const cache: Cache = takumi.cache;
+
+/**
+ * Parses HTML into the element tree {@link render} reads back, as `render` parses an HTML string,
+ * so a render of either draws the same image.
+ *
+ * @example
+ * ```ts
+ * import { fromHtml, render } from "takumi-js";
+ *
+ * const tree = await fromHtml('<div style="color: red">Hello</div>');
+ * const png = await render(tree, { width: 1200, height: 630 });
+ * ```
+ */
+export async function fromHtml(html: string): Promise<ElementTree> {
+  return (await loadBackend()).fromHtml(html);
+}
