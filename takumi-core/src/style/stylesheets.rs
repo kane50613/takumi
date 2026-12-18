@@ -52,26 +52,13 @@ use self::{
   stylesheets_vars::{apply_deferred_declaration, resolve_declared_custom_properties},
 };
 
-/// Whether a longhand declared `where inherit = true` inherits.
-macro_rules! longhand_inherits {
-  ($inherit:tt) => {
+/// Whether a longhand sets a `where` flag such as `inherit = true`.
+macro_rules! longhand_flag {
+  ($flag:tt) => {
     true
   };
   () => {
     false
-  };
-}
-
-/// What an anonymous box takes from its box: inherited properties and the ones flagged `anonymous`.
-macro_rules! define_anonymous_default {
-  ($parent:expr, $default:expr, inherit $inherit:tt $(, anonymous $anonymous:tt)?) => {
-    $parent.to_owned()
-  };
-  ($parent:expr, $default:expr, anonymous $anonymous:tt) => {
-    $parent.to_owned()
-  };
-  ($parent:expr, $default:expr) => {
-    $default
   };
 }
 
@@ -89,21 +76,6 @@ const fn group_inherits(fields: &[bool]) -> bool {
     index += 1;
   }
   inherits
-}
-
-/// `group`, or the parent's or the initial one when it holds the same values.
-fn share_group<T: PartialEq>(
-  group: T,
-  parent: &Rc<Stamped<T>>,
-  initial: &Rc<Stamped<T>>,
-) -> Rc<Stamped<T>> {
-  if group == ***parent {
-    Rc::clone(parent)
-  } else if group == ***initial {
-    Rc::clone(initial)
-  } else {
-    Rc::new(Stamped::new(group))
-  }
 }
 
 type ParsedDeclarations = SmallVec<[StyleDeclaration; 8]>;
@@ -565,9 +537,16 @@ macro_rules! define_style {
           $(stringify!($transient),)*
         ];
 
+        /// Whether an anonymous box takes each longhand from its box: an inherited one, or one
+        /// flagged `anonymous`.
+        const ANONYMOUS_FROM_BOX: [bool; Self::COUNT] = [
+          $($(longhand_flag!($($longhand_inherit)?) || longhand_flag!($($longhand_anonymous)?),)*)*
+          $({ let _ = stringify!($transient); false },)*
+        ];
+
         /// Whether each longhand inherits, which decides what `unset` resets it to.
         const INHERITED: [bool; Self::COUNT] = [
-          $($(longhand_inherits!($($longhand_inherit)?),)*)*
+          $($(longhand_flag!($($longhand_inherit)?),)*)*
           $({ let _ = stringify!($transient); false },)*
         ];
 
@@ -1260,7 +1239,7 @@ macro_rules! define_style {
 
         impl $group_ty {
           /// Whether this group's fields inherit.
-          const INHERITED: bool = group_inherits(&[$(longhand_inherits!($($longhand_inherit)?)),*]);
+          const INHERITED: bool = group_inherits(&[$(longhand_flag!($($longhand_inherit)?)),*]);
 
           /// Resolves relative units against the sizing context.
           fn make_computed(&mut self, sizing: &SizingContext) {
@@ -1487,16 +1466,19 @@ macro_rules! define_style {
             lang: parent.lang,
             lang_text: parent.lang_text.clone(),
             original_display: Display::default(),
-            $(
-              $group: share_group(
-                $group_ty {
-                  $($longhand: define_anonymous_default!(parent.$group.$longhand, define_style!(@default $($longhand_default)?) $(, inherit $longhand_inherit)? $(, anonymous $longhand_anonymous)?),)*
-                },
-                &parent.$group,
-                &initial.$group,
-              ),
-            )*
+            $($group: Rc::clone(&initial.$group),)*
           });
+
+          for longhand in LonghandId::ALL {
+            if LonghandId::ANONYMOUS_FROM_BOX[longhand.index()] {
+              style.copy_longhand(longhand, parent);
+            }
+          }
+          $(
+            if style.$group == parent.$group {
+              style.$group = Rc::clone(&parent.$group);
+            }
+          )*
 
           // css 2.1 9.2.1.1: an anonymous box is a block container, and `display` starts
           // at its initial `inline`.
