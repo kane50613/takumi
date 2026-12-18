@@ -83,7 +83,7 @@ Render a Svelte component to HTML on the server. Then pass that HTML and its CSS
 
 ## Render a PDF
 
-The same component HTML renders to a PDF with [`takumi-js/pdf`](/docs/pdf). The component needs `css="injected"` here too, or its styles stay out of `head`. Install the package, then return its bytes from a server route.
+The same component HTML renders to a PDF with [`renderPdf`](/docs/pdf). The component needs `css="injected"` here too, or its styles stay out of `head`. Install the package, then return its bytes from a server route.
 
 ```npm
 npm i takumi-js
@@ -105,7 +105,7 @@ npm i takumi-js
 
 ```ts title="src/routes/invoice.pdf/+server.ts"
 import { render as renderSvelte } from "svelte/server";
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 import Invoice from "#lib/components/Invoice.svelte";
 
 export async function GET() {
@@ -113,7 +113,7 @@ export async function GET() {
     props: { id: 1042 },
   });
 
-  const pdf = await render(`${head}${body}`, { size: "a4" });
+  const pdf = await renderPdf(`${head}${body}`, { size: "a4" });
 
   return new Response(pdf, {
     headers: { "content-type": "application/pdf" },
@@ -125,7 +125,7 @@ Content longer than a page flows onto the next one. See [Pagination](/docs/pdf/p
 
 ## Deploy to Cloudflare
 
-A Worker has no native addon, so install `@takumi-rs/wasm` and import `ImageResponse` from `takumi-js/wasm` instead of `takumi-js`.
+A Worker has no native addon, so install `@takumi-rs/wasm`. SvelteKit's Cloudflare adapter resolves the `workerd` condition, and `takumi-js` renders with WebAssembly there. The build leaves out the PDF and paint chunks when no route imports `renderPdf` or `paint`.
 
 `@sveltejs/adapter-cloudflare` 8.0.3 resolves server code for Cloudflare Workers but leaves out the plugin that loads `.wasm` imports. Both `vite dev` and `vite build` then stop with this error:
 

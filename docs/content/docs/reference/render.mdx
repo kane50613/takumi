@@ -14,7 +14,7 @@ const png = await render(<div tw="w-full h-full bg-white">Hello</div>, {
 });
 ```
 
-It resolves to a `Buffer` on the native backend, which Node.js and Bun use unless you pass `module`, and to a `Uint8Array` on WebAssembly. With `format: "raw"` the bytes are the RGBA pixels, four per pixel, row by row.
+It resolves to a `Buffer` on the native backend, which Node.js and Bun use, and to a `Uint8Array` on WebAssembly. With `format: "raw"` the bytes are the RGBA pixels, four per pixel, row by row.
 
 With `format: "svg"`, `render()` resolves to an SVG document string instead. It takes the same input and options, except the raster-only `quality`, `lossless`, `dithering`, `drawDebugBorder`, and `devicePixelRatio`. Only `render()` writes SVG. [`ImageResponse`](/docs/reference/image-response) and [`measure()`](/docs/reference/measure) take the image options.
 
@@ -135,15 +135,10 @@ With `format: "svg"`, `render()` resolves to an SVG document string instead. It 
         "Receives each warning this render raises, as `{ code, message }`, in place of the console.",
       typeDescriptionLink: "/docs/troubleshooting#handle-warnings",
     },
-    module: {
-      type: "InitInput | Promise<InitInput>",
-      description: "The WebAssembly binary, for `takumi-js/wasm` only.",
-      typeDescriptionLink: "/docs#use-webassembly-in-nodejs",
-    },
   }}
 />
 
-Every render in the process shares one renderer. For one with its own fonts, cache, and memory, call [`createRenderer()`](/docs/reference/image-response#bring-your-own-renderer). Its `render()` takes the same options. Every renderer shares the process's [download store](/docs/caching#downloaded-bytes), so a renderer's `cache.clear("downloads")` or `cache.configure({ downloads })` reaches them all.
+Every render in the process shares one renderer. For one with its own fonts, cache, and memory, create a [`Renderer`](/docs/reference/image-response#bring-your-own-renderer). Its `render()` takes the same options. Every renderer shares the process's [download store](/docs/caching#downloaded-bytes), so a renderer's `cache.clear("downloads")` or `cache.configure({ downloads })` reaches them all.
 
 ## Element trees
 
@@ -206,8 +201,6 @@ The tree is one element or text, or a fragment, `{ children: [...] }`, when the 
 HTML that starts with a doctype or `<html>` parses as a whole document, so the tree's root is the `html` element with its `head` and `body`. Anything else parses as a fragment, as `render()` parses it, and gains no wrappers.
 
 The doctype and comments are left out, since they draw nothing. A comment between two runs of text stays as `{ html: "<!-- … -->" }`, which keeps the texts apart as they are in the HTML. `fromHtml()` rejects HTML whose tag or attribute names hold a character an element tree refuses, such as `<div a"b>`.
-
-In `takumi-js/wasm`, `fromHtml(html, { module })` loads the WebAssembly binary first, unless a render already loaded one.
 
 ## renderAnimation()
 

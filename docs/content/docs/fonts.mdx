@@ -279,7 +279,7 @@ The renderer recognizes an entry it already holds by a key:
 
 A list defined at module level passes the same entries on every render, so the renderer finds each one by its key and loads nothing. A buffer read again inside the handler is a new key, so every render reads the file again and the renderer compares its bytes with the fonts it holds. A match reuses that decoded font, and the file decodes again only when no held font matches, such as after you release it.
 
-A render's own `fonts` list reaches only that render, as a page sees only its own `@font-face` rules, so renders that list different fonts never change each other's output. Every render also draws with the fonts a renderer registered through the `fonts` option of `createRenderer()`.
+A render's own `fonts` list reaches only that render, as a page sees only its own `@font-face` rules, so renders that list different fonts never change each other's output. Every render also draws with the fonts a renderer registered through the `fonts` option of `new Renderer()`.
 
 ### Releasing fonts
 
@@ -288,7 +288,7 @@ A renderer keeps every font it loads. A [renderer you create](/docs/images#rende
 ```ts
 renderer.dispose();
 
-const next = createRenderer({ fonts });
+const next = new Renderer({ fonts });
 ```
 
 A later render on the shared renderer that lists a font the cache evicted loads it again. The renderer also evicts the fonts that renders' lists load when it needs room, one file at a time. To let each one go as soon as no render uses it, set [`cache.fonts` to `"none"`](/docs/caching#release-fonts).

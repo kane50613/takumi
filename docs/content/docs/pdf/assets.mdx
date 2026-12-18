@@ -12,9 +12,9 @@ import type { ReactNode } from "react";
 declare const doc: ReactNode;
 declare const fontBytes: Uint8Array;
 // ---cut---
-import { googleFonts, render } from "takumi-js/pdf";
+import { googleFonts, renderPdf } from "takumi-js";
 
-const pdf = await render(doc, {
+const pdf = await renderPdf(doc, {
   // [!code highlight:2]
   fonts: [
     ...(await googleFonts({ families: ["Inter"] })),
@@ -24,7 +24,7 @@ const pdf = await render(doc, {
 });
 ```
 
-`fonts` takes font URLs, raw bytes, descriptors, or [`googleFonts()`](/docs/fonts#from-google-fonts) entries. It takes an array, not a promise, so await `googleFonts()` here. The image guides import the same helper from `takumi-js`. `fontFamilies` sets the fallback chain. A reused renderer loads each font once. An [`@font-face` rule](/docs/fonts#from-font-face-rules) in `css` also loads a font, its files downloaded by `render()`.
+`fonts` takes font URLs, raw bytes, descriptors, or [`googleFonts()`](/docs/fonts#from-google-fonts) entries. It takes an array, not a promise, so await `googleFonts()` here. The image guides import the same helper from `takumi-js`. `fontFamilies` sets the fallback chain. A reused renderer loads each font once. An [`@font-face` rule](/docs/fonts#from-font-face-rules) in `css` also loads a font, its files downloaded by `renderPdf()`.
 
 For offline renders, [bundle font files](/docs/fonts#fonts-in-ci-and-offline-renders). Google Fonts requests use the shared [fetch limits and retries](/docs/images#fetch-limits).
 
@@ -56,9 +56,9 @@ Neither `"placeholder"` nor `"blank"` reflows the line. The character keeps the 
 import type { ReactNode } from "react";
 declare const doc: ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(doc, { uncoveredText: "placeholder" });
+const pdf = await renderPdf(doc, { uncoveredText: "placeholder" });
 ```
 
 ### Standards forbid the placeholder
@@ -78,26 +78,26 @@ Whether an uncovered character survives in copied text depends on its shaping cl
 
 ## Images
 
-`render()` fetches each remote image the document draws. To draw bytes you already hold instead, pass them in `images` under the URL the document uses:
+`renderPdf()` fetches each remote image the document draws. To draw bytes you already hold instead, pass them in `images` under the URL the document uses:
 
 ```tsx twoslash title="Images"
 import type { ReactNode } from "react";
 declare const doc: ReactNode;
 declare const logoUrl: string;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
 const response = await fetch(logoUrl);
 if (!response.ok) throw new Error(`Logo request failed: ${response.status}`);
 const logoBytes = new Uint8Array(await response.arrayBuffer());
 
-const pdf = await render(doc, {
+const pdf = await renderPdf(doc, {
   // [!code highlight]
   images: [{ src: logoUrl, data: logoBytes }],
 });
 ```
 
-`images` also takes the [fetch limits](/docs/images#fetch-limits) for the images `render()` fetches.
+`images` also takes the [fetch limits](/docs/images#fetch-limits) for the images `renderPdf()` fetches.
 
 ### Formats
 

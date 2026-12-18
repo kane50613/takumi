@@ -55,23 +55,9 @@ Build an Open Graph image from an HTML template and return it from a Nitro route
 
 ## Choose the backend
 
-`takumi-js` renders with the native binding, which the Node.js and Bun presets run. The presets for Cloudflare, Vercel Edge, Netlify Edge, and Deno have no native addon, so install `@takumi-rs/wasm` and import from `takumi-js/wasm` and `takumi-js/wasm` there instead.
+`takumi-js` renders with the native binding on the Node.js and Bun presets. Nitro's Cloudflare presets set the `workerd` export condition, so the same import renders with WebAssembly there. Install `@takumi-rs/wasm` for those presets.
 
-To build one app for both, alias the import by `NITRO_PRESET`:
-
-```ts title="nitro.config.ts"
-import { defineConfig } from "nitro";
-
-const edge = /^(cloudflare|vercel-edge|netlify-edge|deno)/.test(process.env.NITRO_PRESET ?? "");
-
-export default defineConfig({
-  alias: { "#takumi": edge ? "takumi-js/wasm" : "takumi-js" },
-});
-```
-
-Pick the preset through the variable, as in `NITRO_PRESET=cloudflare-module nitro build`. `--preset` and `preset` in the config leave it unset, so the alias would pick the native entry.
-
-Then import `ImageResponse` from `#takumi` in your routes.
+Import `ImageResponse` from `takumi-js` in your routes. See [Install](/docs#install) for how export conditions pick the backend.
 
 ## Next steps
 

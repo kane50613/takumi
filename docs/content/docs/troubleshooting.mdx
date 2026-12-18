@@ -5,48 +5,19 @@ description: Search an error message from your build or server logs and apply th
 
 Search this page for the error message from your build or server logs. If the failure depends on your runtime, start with the import table in the next section.
 
-## Pick the right entry
+## Pick the backend
 
-Check that your import matches the runtime and bundler. The table lists the import for each target.
+`takumi-js` picks the backend from the export condition your runtime or bundler resolves. Check that the condition matches where the code runs.
 
-| Target                                  | Import                                               |
-| --------------------------------------- | ---------------------------------------------------- |
-| Node.js, Bun                            | `takumi-js` / `takumi-js/pdf`                        |
-| Cloudflare Workers, Deno, edge runtimes | `takumi-js/wasm` / `takumi-js/wasm/pdf`              |
-| Node.js or Bun without the native addon | `takumi-js/wasm` / `takumi-js/wasm/pdf`              |
-| A Next.js route on the Node.js runtime  | `takumi-js` / `takumi-js/pdf`                        |
-| A Next.js route on the Edge runtime     | `takumi-js/wasm` / `takumi-js/wasm/pdf`              |
-| A browser bundle, image output          | `@takumi-rs/wasm` plus `@takumi-rs/wasm/wasm-url`    |
-| A browser or web worker bundle, PDF     | `takumi-js/wasm/pdf` plus `@takumi-rs/wasm/wasm-url` |
-| A paint tree, on any runtime            | `takumi-js/paint`                                    |
+| Condition         | Backend                         | Runtimes                                 |
+| ----------------- | ------------------------------- | ---------------------------------------- |
+| `workerd`         | WebAssembly (`@takumi-rs/wasm`) | Cloudflare Workers                       |
+| `browser`         | WebAssembly (`@takumi-rs/wasm`) | Browsers, web workers, and WebContainers |
+| none of the above | native (`@takumi-rs/core`)      | Node.js, Bun, Deno                       |
 
-`takumi-js` always loads the native addon, and `takumi-js/wasm` always renders with WebAssembly, whatever export conditions your bundler sets. Only the WebAssembly binary's loader follows them.
+A Next.js route on the Node.js runtime renders natively. To use the other backend, set the condition, such as `node --conditions=browser app.js` or `resolve.conditions` in your bundler. See [Install](/docs#install).
 
 ## Bundler errors
-
-### Export default doesn't exist in target module
-
-Load the WebAssembly binary yourself.
-
-```ts title="takumi-js/wasm/pdf"
-import { render } from "takumi-js/wasm/pdf";
-import wasmUrl from "@takumi-rs/wasm/wasm-url";
-
-const pdf = await render("<h1>Invoice 1042</h1>", { module: fetch(wasmUrl) });
-```
-
-```ts title="takumi-js"
-import { init, Renderer } from "@takumi-rs/wasm";
-import wasmUrl from "@takumi-rs/wasm/wasm-url";
-
-await init({ module_or_path: wasmUrl });
-
-const renderer = new Renderer();
-```
-
-`takumi-js/wasm` keeps the Vite entry as the binary it loads when you pass none, so this case calls `@takumi-rs/wasm`, the package `takumi-js/wasm` renders with, directly. It makes no compatibility promise across releases. Its `Renderer` takes an HTML string or an [element tree](/docs/reference/render#element-trees), and its `fromJsx` converts JSX to one.
-
-The cause is that your browser bundle resolved the entry made for Vite. That entry imports the binary with a `?url` suffix, which only Vite understands.
 
 ### non-ecmascript placeable asset
 
@@ -58,7 +29,7 @@ const config: NextConfig = {
 };
 ```
 
-The package holds a native `.node` addon, which no bundler can inline. `takumi-js/pdf` renders on the same addon, so the entry covers PDFs too.
+The package holds a native `.node` addon, which no bundler can inline. `renderPdf` renders on the same addon, so the entry covers PDFs too.
 
 ### Cannot find module '@takumi-rs/core-42dc295dcb05a7ef'
 
@@ -120,11 +91,25 @@ npm install @takumi-rs/core-linux-x64-gnu
 
 ### Failed to load the native @takumi-rs/core backend
 
-`takumi-js` always renders with the native binding, and this runtime could not load it. A WebContainer, such as StackBlitz, cannot load native addons at all, and a platform without a prebuilt binding has none to load. Render with WebAssembly there: install `@takumi-rs/wasm` and import from `takumi-js/wasm` instead of `takumi-js`. When the cause says `Cannot find @takumi-rs/core-<platform>`, such as `@takumi-rs/core-linux-x64-gnu`, the package for your platform is missing instead; see [Cannot find native binding](#cannot-find-native-binding).
+On Node.js, Bun, and Deno, `takumi-js` renders with the native binding, and this runtime could not load it. A WebContainer, such as StackBlitz, cannot load native addons at all, and a platform without a prebuilt binding has none to load. Run with the `browser` export condition to render with WebAssembly there. Install `@takumi-rs/wasm`, then start the process with the condition:
+
+```sh
+node --conditions=browser app.js
+```
+
+When the cause says `Cannot find @takumi-rs/core-<platform>`, such as `@takumi-rs/core-linux-x64-gnu`, the package for your platform is missing instead. See [Cannot find native binding](#cannot-find-native-binding).
 
 ### Cannot find package '@takumi-rs/wasm'
 
-`takumi-js/wasm` renders with the binary `@takumi-rs/wasm` ships, which `takumi-js` leaves out of its own dependencies so a Node.js install skips it. Install it beside `takumi-js`, at the version `takumi-js` has, since both release together. With `takumi-js` 3.0.0:
+The WebAssembly backend renders with the binary `@takumi-rs/wasm` ships, which `takumi-js` leaves out of its own dependencies so a Node.js install skips it. Install it beside `takumi-js`, at the version `takumi-js` has, since both release together. With `takumi-js` 3.0.0:
+
+```npm
+npm i @takumi-rs/wasm@3.0.0
+```
+
+### Painting a tree runs on WebAssembly, even beside the native addon. Install @takumi-rs/wasm at the version of takumi-js.
+
+`paint` always renders with WebAssembly, so on Node.js and Bun it needs `@takumi-rs/wasm` beside the native addon. Install it at the version of `takumi-js`:
 
 ```npm
 npm i @takumi-rs/wasm@3.0.0
@@ -188,12 +173,12 @@ Vite writes the client asset and the server chunk to different directories. The 
 
 ### No font the text can use draws क (U+0915)
 
-Check that each font's `unicodeRange` includes the characters the error names, and that its family is in the `font-family` stack. If none of your fonts has them, add one that does to your `fonts` list. Every package you render with exports `googleFonts`:
+Check that each font's `unicodeRange` includes the characters the error names, and that its family is in the `font-family` stack. If none of your fonts has them, add one that does to your `fonts` list. `takumi-js` exports `googleFonts`:
 
 ```ts title="Add a Devanagari font"
-import { googleFonts, render } from "takumi-js/pdf";
+import { googleFonts, renderPdf } from "takumi-js";
 
-const pdf = await render(document, {
+const pdf = await renderPdf(document, {
   fonts: [...fonts, ...(await googleFonts({ families: ["Noto Sans Devanagari"] }))],
 });
 ```

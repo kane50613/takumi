@@ -1,13 +1,13 @@
 import type * as React from "react";
 import { transform } from "sucrase";
-import { PageNumber, TargetPageNumber, TotalPages } from "takumi-js/wasm/pdf";
+import { PageNumber, TargetPageNumber, TotalPages } from "takumi-js";
 import * as z from "zod/mini";
 import { optionsSchema } from "./schema";
 
-/// Modules a template may import. The wasm entry stays out: the playground
+/// Modules a template may import. They hold only the page counters, since the playground
 /// renders through its own worker.
 const MODULES: Record<string, unknown> = {
-  "takumi-js/pdf": { PageNumber, TargetPageNumber, TotalPages },
+  "takumi-js": { PageNumber, TargetPageNumber, TotalPages },
 };
 
 // zrender reads the Node `global`, which a worker does not define.

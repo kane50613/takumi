@@ -3,15 +3,15 @@ title: Page setup
 description: Set the page size, orientation, and margins with options or CSS @page rules, and give some content its own named pages.
 ---
 
-Pass `size`, `landscape`, and `margin` to `render()`, or write a `@page` rule in your CSS, which wins over the options.
+Pass `size`, `landscape`, and `margin` to `renderPdf()`, or write a `@page` rule in your CSS, which wins over the options.
 
 ```tsx twoslash title="Set page geometry"
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(report, {
+const pdf = await renderPdf(report, {
   // [!code highlight:3]
   size: "letter", // a page keyword, or { width, height } in CSS px at 96 dpi
   landscape: true,

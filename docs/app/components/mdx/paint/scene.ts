@@ -11,7 +11,7 @@ import type {
   Rect,
   Shape,
   TextRun,
-} from "takumi-js/paint";
+} from "takumi-js";
 import { inspectPaint, type Quad } from "~/playground/inspect-paint";
 
 type SceneRun = {

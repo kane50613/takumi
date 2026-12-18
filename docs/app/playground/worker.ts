@@ -1,8 +1,4 @@
-import { googleFonts } from "takumi-js";
-import wasm from "@takumi-rs/wasm/auto";
-import { createRenderer, defaultFallbacks, type Renderer } from "takumi-js/wasm";
-import { render as renderPdf } from "takumi-js/wasm/pdf";
-import { paint } from "takumi-js/paint";
+import { defaultFallbacks, googleFonts, Renderer } from "takumi-js";
 import type { JSXElementConstructor, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { evaluateCodeExports } from "./evaluate";
@@ -51,13 +47,10 @@ function postMessage(message: RenderMessageInput, transfer?: Transferable[]) {
 // variable weight axis lets any `font-weight` render with a real face instead of faux bold.
 const GOOGLE_FONTS = FONT_FAMILIES.map((name) => ({ name, weight: "100..900" as const }));
 
-let renderer: Renderer | undefined;
+// The binary loads on the first render, so the worker is ready at once.
+const renderer = new Renderer();
 
-(async () => {
-  renderer = createRenderer({ module: wasm });
-
-  postMessage({ type: "ready" });
-})();
+postMessage({ type: "ready" });
 
 /** Everything a render needs beyond the tree itself. Each render fetches the images it draws. */
 async function loadResources(css: CssEntry[], options: PlaygroundOptions) {
@@ -102,7 +95,7 @@ async function renderOutput({
   if (options.pdf) {
     // The PDF chunk is fetched the first time a template asks for a PDF.
     return {
-      buffer: await renderPdf(node, { ...options.pdf, css, fonts, loadFallbacks, renderer }),
+      buffer: await renderer.renderPdf(node, { ...options.pdf, css, fonts, loadFallbacks }),
       kind: "pdf",
       format: "pdf",
     };
@@ -207,8 +200,7 @@ async function inspectRequest(id: number) {
 
   const { node, options, fonts, css, loadFallbacks } = lastImage.input;
   // The paint chunk is fetched the first time the inspector asks for a tree.
-  const tree = await paint(node, {
-    renderer,
+  const tree = await renderer.paint(node, {
     width: options.width,
     height: options.height,
     devicePixelRatio: options.devicePixelRatio,
@@ -228,8 +220,6 @@ self.onmessage = async (event: MessageEvent) => {
 
   switch (payload.type) {
     case "render-request": {
-      if (!renderer) throw new Error("WASM is not ready yet!");
-
       try {
         await renderRequest(renderer, payload.id, payload.code);
       } catch (error) {

@@ -3,7 +3,7 @@
  * their first stop, and an image paint outside a pattern draws nothing.
  */
 import type { CSSProperties, ReactNode } from "react";
-import type { CornerRadii, Gradient, Matrix, Paint, Rect, Shape, Stroke } from "takumi-js/paint";
+import type { CornerRadii, Gradient, Matrix, Paint, Rect, Shape, Stroke } from "takumi-js";
 import { cssColor } from "~/playground/inspect-paint";
 import type { PaintScene, SceneDrawable, SceneStep } from "./scene";
 

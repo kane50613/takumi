@@ -1,9 +1,9 @@
 ---
 title: From react-pdf
-description: Move a @react-pdf/renderer template to takumi-js/pdf by mapping each component and option, converting units, and registering fonts and images.
+description: Move a @react-pdf/renderer template to takumi-js by mapping each component and option, converting units, and registering fonts and images.
 ---
 
-To migrate, replace react-pdf's primitives with HTML elements, move page settings into `render()` options, and convert lengths from pt to CSS px. The resulting JSX also renders as an image with [`takumi-js`](/docs).
+To migrate, replace react-pdf's primitives with HTML elements, move page settings into `renderPdf()` options, and convert lengths from pt to CSS px. The resulting JSX also renders as an image with [`takumi-js`](/docs).
 
 ## Before and after
 
@@ -32,10 +32,10 @@ const pdf = await renderToBuffer(
 ```
 
 ```tsx twoslash title="After: HTML elements and CSS"
-// takumi-js/pdf
-import { googleFonts, render } from "takumi-js/pdf";
+// takumi-js
+import { googleFonts, renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <div tw="flex justify-between text-gray-500" style={{ fontSize: (10 * 96) / 72 }}>
     <span>Invoice</span>
     <span>INV-0042</span>
@@ -47,28 +47,28 @@ const pdf = await render(
 
 ## Component map
 
-| `@react-pdf/renderer`                   | `takumi-js/pdf`                                  |
-| --------------------------------------- | ------------------------------------------------ |
-| `<Document>`                            | none, since `render()` takes the tree            |
-| `<Page size="A4">`                      | the `size` option                                |
-| `<View>`                                | `<div>`                                          |
-| `<Text>`                                | `<span>`, `<p>`, or bare text                    |
-| `<Image src>`                           | `<img src>` plus the `images` option             |
-| `<Link src>`                            | `<a href>`                                       |
-| `<Svg>` primitives                      | `<svg>`, or an SVG through `images`              |
-| `StyleSheet.create`                     | `style` objects or `tw` classes                  |
-| `Font.register`                         | the `fonts` option                               |
-| `renderToBuffer`                        | `render()` returns a `Uint8Array`                |
-| `renderToStream`, `renderToFile`        | write the returned bytes yourself                |
-| a `fixed` header or footer `<View>`     | the `header` and `footer` options                |
-| `render={({ pageNumber, totalPages })}` | `<PageNumber />` and `<TotalPages />`            |
-| the `break` prop                        | `break-before: page`                             |
-| `wrap={false}`                          | `break-inside: avoid`                            |
-| `orphans`, `widows`                     | the same CSS properties                          |
-| `minPresenceAhead`                      | not supported                                    |
-| `Font.registerHyphenationCallback`      | not supported                                    |
-| `Font.registerEmojiSource`              | `loadFallbacks: defaultFallbacks()` in `render`  |
-| `<PDFViewer>`, `<PDFDownloadLink>`      | render bytes, then provide a preview or download |
+| `@react-pdf/renderer`                   | `takumi-js`                                        |
+| --------------------------------------- | -------------------------------------------------- |
+| `<Document>`                            | none, since `renderPdf()` takes the tree           |
+| `<Page size="A4">`                      | the `size` option                                  |
+| `<View>`                                | `<div>`                                            |
+| `<Text>`                                | `<span>`, `<p>`, or bare text                      |
+| `<Image src>`                           | `<img src>` plus the `images` option               |
+| `<Link src>`                            | `<a href>`                                         |
+| `<Svg>` primitives                      | `<svg>`, or an SVG through `images`                |
+| `StyleSheet.create`                     | `style` objects or `tw` classes                    |
+| `Font.register`                         | the `fonts` option                                 |
+| `renderToBuffer`                        | `renderPdf()` returns a `Uint8Array`               |
+| `renderToStream`, `renderToFile`        | write the returned bytes yourself                  |
+| a `fixed` header or footer `<View>`     | the `header` and `footer` options                  |
+| `render={({ pageNumber, totalPages })}` | `<PageNumber />` and `<TotalPages />`              |
+| the `break` prop                        | `break-before: page`                               |
+| `wrap={false}`                          | `break-inside: avoid`                              |
+| `orphans`, `widows`                     | the same CSS properties                            |
+| `minPresenceAhead`                      | not supported                                      |
+| `Font.registerHyphenationCallback`      | not supported                                      |
+| `Font.registerEmojiSource`              | `loadFallbacks: defaultFallbacks()` in `renderPdf` |
+| `<PDFViewer>`, `<PDFDownloadLink>`      | render bytes, then provide a preview or download   |
 
 ## Preserve the layout
 
@@ -92,10 +92,9 @@ react-pdf repeats a band by marking a `<View>` inside the page as `fixed`. Takum
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { PageNumber, renderPdf, TotalPages } from "takumi-js";
 
-const pdf = await render(report, {
+const pdf = await renderPdf(report, {
   // [!code highlight]
   footer: (
     <div tw="flex w-full justify-center text-[10px] text-gray-500">
@@ -120,4 +119,4 @@ See [Fonts & images](/docs/pdf/assets) for the loaders.
 
 ## Known gaps
 
-Takumi has no equivalent for `minPresenceAhead`, hyphenation callbacks, or react-pdf's preview and download components. Render a `Uint8Array` and deliver it from your application. In a browser bundle, use the [manual initialization entry](/docs/pdf/runtimes#in-the-browser). `widows` and `orphans` do work, as CSS properties, and [Pagination](/docs/pdf/pagination#widows-and-orphans) covers them. For archival output and accessibility validation, see [PDF/A & PDF/UA](/docs/pdf/conformance).
+Takumi has no equivalent for `minPresenceAhead`, hyphenation callbacks, or react-pdf's preview and download components. Render a `Uint8Array` and deliver it from your application. In a browser bundle, see [Runtimes & frameworks](/docs/pdf/runtimes#in-the-browser). `widows` and `orphans` do work, as CSS properties, and [Pagination](/docs/pdf/pagination#widows-and-orphans) covers them. For archival output and accessibility validation, see [PDF/A & PDF/UA](/docs/pdf/conformance).

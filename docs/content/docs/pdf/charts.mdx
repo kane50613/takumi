@@ -12,9 +12,9 @@ Pass the SVG string to `src` and set its size in CSS px.
 ```tsx twoslash title="Add a chart"
 declare const svg: string;
 // ---cut---
-import { googleFonts, render } from "takumi-js/pdf";
+import { googleFonts, renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <figure style={{ margin: 0, breakInside: "avoid" }}>
     <img
       src={svg}
@@ -31,14 +31,14 @@ Replace `svg` with your generated chart. `breakInside: "avoid"` keeps the chart 
 
 ## Fonts for chart labels
 
-`render()` reads the text inside an SVG image, so a font that only chart labels use still loads. Pass fonts that cover every label, tick, and legend entry through `fonts`:
+`renderPdf()` reads the text inside an SVG image, so a font that only chart labels use still loads. Pass fonts that cover every label, tick, and legend entry through `fonts`:
 
 ```tsx twoslash title="Load chart label fonts"
 declare const svg: string;
 // ---cut---
-import { googleFonts, render } from "takumi-js/pdf";
+import { googleFonts, renderPdf } from "takumi-js";
 
-const pdf = await render(<img src={svg} alt="營收" style={{ width: 560, height: 360 }} />, {
+const pdf = await renderPdf(<img src={svg} alt="營收" style={{ width: 560, height: 360 }} />, {
   fonts: await googleFonts({ families: ["Noto Sans TC"] }), // [!code highlight]
 });
 ```

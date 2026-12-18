@@ -29,9 +29,9 @@ const coreTypings = () =>
     import("../../../node_modules/@takumi-rs/wasm/pkg/takumi_wasm_bg.wasm.d.ts?raw").then(
       extraLib("file:///node_modules/@takumi-rs/wasm/index.d.ts"),
     ),
-    // The page counters are all a template imports from `takumi-js/pdf`.
+    // The page counters are all a template imports from `takumi-js`.
     import("../../../../takumi-bindings-js/src/pdf/primitives.ts?raw").then(
-      extraLib("file:///node_modules/takumi-js/pdf.ts"),
+      extraLib("file:///node_modules/takumi-js/index.ts"),
     ),
     import("../../playground/options.ts?raw").then(extraLib("file:///options.d.ts")),
   ]);
