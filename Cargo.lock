@@ -1869,6 +1869,7 @@ version = "0.40.1"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
+ "crc32fast",
  "cssparser",
  "data-url",
  "fdeflate",
