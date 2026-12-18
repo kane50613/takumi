@@ -27,7 +27,7 @@ const options = { width, height, devicePixelRatio, css, images };
 const thumbnail = await render(<Scene tokens={tokens} showPlayButton />, {
   ...options,
   format: "webp",
-  timeMs: 2500,
+  time: 2500,
 });
 
 await Bun.write(thumbnailPath, thumbnail);
@@ -67,7 +67,7 @@ const scene = <Scene tokens={tokens} />;
 console.log(`Rendering ${totalFrames} frames...`);
 
 const frames = Array.from({ length: totalFrames }, (_, i) =>
-  render(scene, { ...options, format: "raw", timeMs: Math.round((i / fps) * 1000) }),
+  render(scene, { ...options, format: "raw", time: Math.round((i / fps) * 1000) }),
 );
 
 for (const frame of frames) {

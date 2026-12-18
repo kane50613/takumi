@@ -45,7 +45,7 @@ export const options: PlaygroundOptions = {
     ],
   },
   animation: {
-    durationMs: DURATION_MS,
+    duration: DURATION_MS,
     fps: 30,
     format: "webp",
   },

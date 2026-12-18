@@ -46,8 +46,8 @@ pub struct AnimationScene {
   #[serde(with = "serde_wasm_bindgen::preserve")]
   pub node: JsValue,
   /// The duration of this scene in milliseconds.
-  #[serde(deserialize_with = "number::duration_ms")]
-  pub duration_ms: u32,
+  #[serde(deserialize_with = "number::duration")]
+  pub duration: u32,
 }
 
 /// Options for rendering an animated image.

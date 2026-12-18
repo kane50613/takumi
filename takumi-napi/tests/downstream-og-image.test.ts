@@ -66,7 +66,7 @@ describe("nuxt-og-image", () => {
       width: 40,
       height: 20,
       devicePixelRatio: 2,
-      timeMs: 0,
+      time: 0,
       format: "raw",
     });
 

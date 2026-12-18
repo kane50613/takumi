@@ -183,7 +183,7 @@ export interface RenderOptions {
    */
   devicePixelRatio?: number;
   /** The animation timeline time in milliseconds. */
-  timeMs?: number;
+  time?: number;
   /** Dithers gradient fills before they quantize to 8-bit. */
   dithering?: DitheringAlgorithm;
   /**
@@ -221,7 +221,7 @@ export interface SvgRenderOptions {
    */
   css?: CssInput[];
   /** The animation timeline time in milliseconds. */
-  timeMs?: number;
+  time?: number;
   /**
    * Per-render font stack: ordered family names used as the fallback chain.
    * Defaults to all registered families in registration order.

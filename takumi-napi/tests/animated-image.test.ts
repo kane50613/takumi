@@ -42,7 +42,7 @@ describe.each(["gif", "apng", "webp"] as const)("an animated %s", (format) => {
     height: 20,
     fps: 1,
     format,
-    scenes: [{ node: marker, durationMs: 1000 }],
+    scenes: [{ node: marker, duration: 1000 }],
   });
 
   test("draws across its box at each device pixel ratio", async () => {

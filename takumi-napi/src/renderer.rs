@@ -95,7 +95,7 @@ pub struct AnimationScene<'ctx> {
   #[napi(ts_type = "unknown")]
   pub node: Either<String, Object<'ctx>>,
   /// The duration of this scene in milliseconds.
-  pub duration_ms: f64,
+  pub duration: f64,
 }
 
 #[napi]

@@ -13,7 +13,7 @@ export const googleFonts: GoogleFontFamily[] = [
   { name: "Silkscreen", weight: 700 },
 ];
 
-export const video = { durationMs: 8000, fps: 30 };
+export const video = { duration: 8000, fps: 30 };
 
 const BACKDROP = "#0a0a0b";
 const FG = "#ffffff";
@@ -71,7 +71,7 @@ function curveAt(values: number[], u: number) {
 // Per-column top row of the value line at `ms`: lerp the current snapshot pair,
 // then sample the smooth curve at each backing column.
 function surface(ms: number) {
-  const segment = video.durationMs / SNAPSHOTS.length;
+  const segment = video.duration / SNAPSHOTS.length;
   const index = Math.floor(ms / segment) % SNAPSHOTS.length;
   const from = SNAPSHOTS[index] ?? [];
   const to = SNAPSHOTS[(index + 1) % SNAPSHOTS.length] ?? from;
@@ -148,8 +148,7 @@ function paint(ms: number) {
   for (const star of STARS) {
     const top = tops[star.column] ?? 0;
     const cy = Math.round(top + star.depth * (ROWS - top));
-    const wink =
-      (Math.sin(2 * Math.PI * (ms / video.durationMs) * star.cycles + star.phase) + 1) / 2;
+    const wink = (Math.sin(2 * Math.PI * (ms / video.duration) * star.cycles + star.phase) + 1) / 2;
     const lift = wink * 0.7;
 
     if (lift < 0.55) {

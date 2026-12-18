@@ -79,16 +79,13 @@ export const measure: Takumi<WasmRendererChoice>["measure"] = takumi.measure;
  * ```tsx
  * import { renderAnimation } from "takumi-js/wasm";
  *
- * const webp = await renderAnimation({
- *   width: 600,
- *   height: 400,
- *   fps: 30,
- *   format: "webp",
- *   scenes: [
- *     { node: <div tw="bg-red-500 w-full h-full" />, durationMs: 500 },
- *     { node: <div tw="bg-blue-500 w-full h-full" />, durationMs: 500 },
+ * const webp = await renderAnimation(
+ *   [
+ *     { node: <div tw="bg-red-500 w-full h-full" />, duration: 500 },
+ *     { node: <div tw="bg-blue-500 w-full h-full" />, duration: 500 },
  *   ],
- * });
+ *   { width: 600, height: 400, fps: 30, format: "webp" },
+ * );
  * ```
  */
 export const renderAnimation: Takumi<WasmRendererChoice>["renderAnimation"] =

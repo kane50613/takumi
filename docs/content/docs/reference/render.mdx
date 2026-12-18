@@ -105,7 +105,7 @@ With `format: "svg"`, `render()` resolves to an SVG document string instead. It 
       description: "Returns fonts and images for the graphemes no loaded font draws.",
       typeDescriptionLink: "/docs/fonts#load-fonts-for-missing-characters",
     },
-    timeMs: {
+    time: {
       type: "number",
       default: "0",
       description: "The point on the animation timeline to render, in milliseconds.",
@@ -189,4 +189,4 @@ The element keys are a closed set, so an unknown key is rejected with an error t
 
 ## renderAnimation()
 
-`renderAnimation()` encodes a list of scenes as an animated WebP, APNG, or GIF. It takes one options object that holds `scenes` and requires `width`, `height`, and `fps`, and its `format` is `"webp"`, `"apng"`, or `"gif"` rather than the static formats above. See [Animation](/docs/animation#an-animated-image-with-renderanimation).
+`renderAnimation()` encodes a list of scenes as an animated WebP, APNG, or GIF. It takes the scenes first and an options object second that requires `width`, `height`, and `fps`, and its `format` is `"webp"`, `"apng"`, or `"gif"` rather than the static formats above. See [Animation](/docs/animation#an-animated-image-with-renderanimation).
