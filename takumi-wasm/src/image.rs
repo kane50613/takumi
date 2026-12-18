@@ -3,14 +3,16 @@
 use js_sys::Uint8Array;
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
+  document::{Document, Rendering},
   error_code::{ErrorCode, coded_js_error},
   image_document::{ImageDocument, Output, Rendered},
+  job::Inputs,
 };
 use wasm_bindgen::prelude::*;
 
 use crate::{
   helper::map_error,
-  job::JobDocument,
+  job::{JobDocument, converted},
   model::*,
   renderer::{RenderJob, Renderer},
 };
@@ -76,8 +78,29 @@ impl Renderer {
   }
 }
 
+/// Renders an image `document` under `inputs`, as JavaScript receives it.
+// Out of line, as is `finish_image`, so the raster chunk takes the drawing and encoding instead of
+// the job's `step`.
+#[inline(never)]
+pub(crate) fn render_image(
+  document: &mut ImageDocument<JsValue>,
+  renderer: &Renderer,
+  inputs: Inputs<'_>,
+) -> Result<Rendering<JsValue>, JsValue> {
+  converted(document.render(renderer, inputs)?, image_output)
+}
+
+/// The output an image `document` held, from the zlib streams of its PNG data.
+#[inline(never)]
+pub(crate) fn finish_image(
+  document: &mut ImageDocument<JsValue>,
+  streams: Vec<Vec<u8>>,
+) -> Result<JsValue, JsValue> {
+  image_output(Document::<Renderer>::finish(document, streams)?)
+}
+
 /// What an image job rendered, as JavaScript receives it.
-pub(crate) fn image_output(rendered: Rendered) -> Result<JsValue, JsValue> {
+fn image_output(rendered: Rendered) -> Result<JsValue, JsValue> {
   Ok(match rendered {
     Rendered::Bytes(bytes) => Uint8Array::from(bytes.as_slice()).into(),
     Rendered::Text(text) => JsValue::from(text),

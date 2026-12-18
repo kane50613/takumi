@@ -1,8 +1,8 @@
 /**
  * The outputs whose code ships as a WebAssembly chunk apart from the core binary, so a render that
- * never writes one never loads it.
+ * never writes one never loads it. `raster` draws and encodes images.
  */
-export type Chunk = "svg" | "pdf" | "paint";
+export type Chunk = "raster" | "svg" | "pdf" | "paint";
 
 /** A chunk's compiled module or bytes, or a promise of either. */
 type ChunkBinary =

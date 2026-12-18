@@ -848,7 +848,7 @@ jobs:
         run: |
           set -eu
           ../.github/scripts/report-wasm-size.sh "takumi wasm" pkg/takumi_wasm_bg.wasm wasm-package
-          for chunk in svg pdf paint; do
+          for chunk in raster svg pdf paint; do
             ../.github/scripts/report-wasm-size.sh "takumi wasm $chunk chunk" "pkg/takumi_wasm_$chunk.wasm" wasm-package
           done
 
@@ -861,6 +861,7 @@ jobs:
             takumi-wasm/pkg/takumi_wasm.js
             takumi-wasm/pkg/takumi_wasm_bg.wasm
             takumi-wasm/pkg/takumi_wasm_bg.wasm.d.ts
+            takumi-wasm/pkg/takumi_wasm_raster.wasm
             takumi-wasm/pkg/takumi_wasm_svg.wasm
             takumi-wasm/pkg/takumi_wasm_pdf.wasm
             takumi-wasm/pkg/takumi_wasm_paint.wasm

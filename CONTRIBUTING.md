@@ -273,7 +273,7 @@ Build only the packages affected by the change:
 | Google Fonts types  | `bun run --filter ./takumi-bindings-js catalog` |
 | WebAssembly binding | `bun run --filter ./takumi-wasm build:debug`    |
 
-The bindings bundle `takumi-bindings-js`, whose `googleFonts` types read a catalog that `catalog` downloads from Google Fonts. Run it once before you type-check or build a binding. The WebAssembly builds require `wasm-pack`. `build:debug` leaves the module whole. The release `build`, which CI runs, splits the SVG, PDF, and paint code into chunks by the rules in `takumi-wasm/chunks.json`, and needs binaryen's `wasm-split` and `RUSTFLAGS` with `-Zmerge-functions=disabled`, as the `build-wasm` job sets them.
+The bindings bundle `takumi-bindings-js`, whose `googleFonts` types read a catalog that `catalog` downloads from Google Fonts. Run it once before you type-check or build a binding. The WebAssembly builds require `wasm-pack`. `build:debug` leaves the module whole. The release `build`, which CI runs, splits the image drawing, SVG, PDF, and paint code into chunks by the rules in `takumi-wasm/chunks.json`, and needs binaryen's `wasm-split` and `RUSTFLAGS` with `-Zmerge-functions=disabled`, as the `build-wasm` job sets them.
 
 ### Docs playground builds
 

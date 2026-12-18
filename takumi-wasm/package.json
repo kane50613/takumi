@@ -22,6 +22,7 @@
   "files": [
     "pkg/takumi_wasm_bg.wasm.d.ts",
     "pkg/takumi_wasm_bg.wasm",
+    "pkg/takumi_wasm_raster.wasm",
     "pkg/takumi_wasm_paint.wasm",
     "pkg/takumi_wasm_pdf.wasm",
     "pkg/takumi_wasm_svg.wasm",
@@ -133,6 +134,46 @@
       "default": {
         "types": "./bundlers/wasm-module.d.ts",
         "default": "./bundlers/vite.mjs"
+      }
+    },
+    "./chunks/raster": {
+      "unwasm": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.next.mjs"
+      },
+      "bun": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.bun.mjs"
+      },
+      "workerd": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.workerd.mjs"
+      },
+      "webpack": {
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/raster.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/raster.browser.mjs"
+        }
+      },
+      "browser": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.browser.mjs"
+      },
+      "module": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.vite.mjs"
+      },
+      "node": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.node.mjs"
+      },
+      "default": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.vite.mjs"
       }
     },
     "./chunks/svg": {

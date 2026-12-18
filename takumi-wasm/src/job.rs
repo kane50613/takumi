@@ -13,7 +13,7 @@ use takumi_core::layout::needs::RenderNeeds;
 use wasm_bindgen::JsValue;
 
 #[cfg(feature = "raster")]
-use crate::image::image_output;
+use crate::image::{finish_image, render_image};
 #[cfg(feature = "paint")]
 use crate::paint::PaintDocument;
 #[cfg(feature = "pdf")]
@@ -65,7 +65,7 @@ impl Document<Renderer> for JobDocument {
   ) -> Result<Rendering<JsValue>, JsValue> {
     match self {
       #[cfg(feature = "raster")]
-      Self::Image(document) => converted(document.render(renderer, inputs)?, image_output),
+      Self::Image(document) => render_image(document, renderer, inputs),
       #[cfg(feature = "pdf")]
       Self::Pdf(document) => render_pdf(document, renderer, inputs),
       #[cfg(feature = "paint")]
@@ -76,9 +76,7 @@ impl Document<Renderer> for JobDocument {
   fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<JsValue, JsValue> {
     match self {
       #[cfg(feature = "raster")]
-      Self::Image(document) => {
-        image_output(Document::<Renderer>::finish(&mut **document, streams)?)
-      }
+      Self::Image(document) => finish_image(document, streams),
       #[cfg(feature = "pdf")]
       Self::Pdf(document) => pdf_output(Document::<Renderer>::finish(&mut **document, streams)?),
       #[cfg(feature = "paint")]
