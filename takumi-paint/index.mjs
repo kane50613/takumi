@@ -1,1 +1,1 @@
-export * from "takumi-js/paint";
+export * from "takumi-js";

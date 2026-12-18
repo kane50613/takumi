@@ -35,11 +35,7 @@
     "index.mjs",
     "index.cjs",
     "index.d.mts",
-    "index.d.cts",
-    "wasm.mjs",
-    "wasm.cjs",
-    "wasm.d.mts",
-    "wasm.d.cts"
+    "index.d.cts"
   ],
   "type": "module",
   "main": "./index.cjs",
@@ -47,85 +43,13 @@
   "types": "./index.d.mts",
   "exports": {
     ".": {
-      "workerd": {
-        "import": {
-          "types": "./wasm.d.mts",
-          "default": "./wasm.mjs"
-        },
-        "require": {
-          "types": "./wasm.d.cts",
-          "default": "./wasm.cjs"
-        }
+      "import": {
+        "types": "./index.d.mts",
+        "default": "./index.mjs"
       },
-      "browser": {
-        "import": {
-          "types": "./wasm.d.mts",
-          "default": "./wasm.mjs"
-        },
-        "require": {
-          "types": "./wasm.d.cts",
-          "default": "./wasm.cjs"
-        }
-      },
-      "worker": {
-        "import": {
-          "types": "./wasm.d.mts",
-          "default": "./wasm.mjs"
-        },
-        "require": {
-          "types": "./wasm.d.cts",
-          "default": "./wasm.cjs"
-        }
-      },
-      "edge-light": {
-        "import": {
-          "types": "./wasm.d.mts",
-          "default": "./wasm.mjs"
-        },
-        "require": {
-          "types": "./wasm.d.cts",
-          "default": "./wasm.cjs"
-        }
-      },
-      "node": {
-        "import": {
-          "types": "./index.d.mts",
-          "default": "./index.mjs"
-        },
-        "require": {
-          "types": "./index.d.cts",
-          "default": "./index.cjs"
-        }
-      },
-      "bun": {
-        "import": {
-          "types": "./index.d.mts",
-          "default": "./index.mjs"
-        },
-        "require": {
-          "types": "./index.d.cts",
-          "default": "./index.cjs"
-        }
-      },
-      "deno": {
-        "import": {
-          "types": "./index.d.mts",
-          "default": "./index.mjs"
-        },
-        "require": {
-          "types": "./index.d.cts",
-          "default": "./index.cjs"
-        }
-      },
-      "default": {
-        "import": {
-          "types": "./wasm.d.mts",
-          "default": "./wasm.mjs"
-        },
-        "require": {
-          "types": "./wasm.d.cts",
-          "default": "./wasm.cjs"
-        }
+      "require": {
+        "types": "./index.d.cts",
+        "default": "./index.cjs"
       }
     },
     "./primitives": {
