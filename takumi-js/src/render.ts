@@ -3,20 +3,15 @@ import {
   type CssInput,
   defaultFallbacks,
   type EmojiType,
-  type EscapedHtml,
   type FetchOptions,
   type FromJsxOptions,
-  type Element,
-  type Fragment,
-  type JsxChild,
-  type ReactElementLike,
+  type RenderInput,
   type Reported,
   resolveDocument,
   type TakumiWarning,
   sheetsOf,
 } from "@takumi-rs/bindings-js";
 import type { BackendRenderer, RenderedImage } from "./backend/types";
-import type { ReactNode } from "react";
 
 /** Pre-fetched images, or options for fetching and caching remote images and emoji. */
 export type ImagesInput =
@@ -92,14 +87,6 @@ type PipelineOptions = SharedRenderExtras &
     css?: CssInput | readonly CssInput[];
     onWarning?: (warning: TakumiWarning) => void;
   };
-
-export type RenderInput =
-  | ReactNode
-  | ReactElementLike
-  | Element
-  | Fragment
-  | JsxChild[]
-  | EscapedHtml;
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
 function bindingOptions(options: PipelineOptions | undefined, css: CssInput[]): napi.RenderOptions {

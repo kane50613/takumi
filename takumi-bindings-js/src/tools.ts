@@ -1,4 +1,5 @@
 export type { EmojiType } from "./emoji";
+export type { RenderInput } from "./document";
 export { type EscapedHtml, type HtmlValue, html } from "./escaped-html";
 export { isTakumiError, type StrictOption, TakumiError, type TakumiErrorCode } from "./error";
 export { type LogEntry, type LogLevel, type LoggerOptions, logger } from "./warning";

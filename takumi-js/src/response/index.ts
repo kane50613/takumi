@@ -1,5 +1,6 @@
 import { render } from "../native";
-import type { NativeRendererChoice, RenderInput } from "../render";
+import type { RenderInput } from "@takumi-rs/bindings-js";
+import type { NativeRendererChoice } from "../render";
 import { ImageResponseBase, type ImageResponseOptions } from "./image-response";
 
 export type { ImageResponseOptions, ImageResponseResult } from "./image-response";
