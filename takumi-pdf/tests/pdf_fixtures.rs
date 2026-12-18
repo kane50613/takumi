@@ -23,9 +23,9 @@ use takumi_core::{
     node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage},
   },
   resources::{
-    cache::CacheOptions,
+    cache::{CacheMode, CacheOptions},
     font::{FontOverride, FontResource},
-    image::{ImageCacheMode, ImageSource, to_data_url},
+    image::{ImageSource, to_data_url},
     image_buffer::ImageBuffer,
     unicode_range::{UnicodeRange, UnicodeRangeSet},
   },
@@ -6580,7 +6580,7 @@ fn encoded_bitmaps_embed_their_own_bytes() {
     .into_iter()
     .map(|(name, bytes)| {
       let source = cache
-        .decode_image(bytes, ImageCacheMode::Auto)
+        .decode_image(bytes, CacheMode::Auto)
         .expect("decode test image");
 
       (name.into(), source)
@@ -6629,7 +6629,7 @@ fn opaque_pngs_embed_their_own_streams() {
     .into_iter()
     .map(|(name, bytes)| {
       let source = cache
-        .decode_image(bytes, ImageCacheMode::Auto)
+        .decode_image(bytes, CacheMode::Auto)
         .expect("decode test image");
 
       (name.into(), source)
@@ -6737,7 +6737,7 @@ fn an_undecodable_image_stops_the_render() {
 
   let cache = CacheOptions::builder().max_bytes(1 << 20).build();
   let source = cache
-    .decode_image(&bytes, ImageCacheMode::Auto)
+    .decode_image(&bytes, CacheMode::Auto)
     .expect("the png header still parses");
   let doc = r#"<img src="broken" style="filter: grayscale(1); width: 32px; height: 32px;" />"#;
   let error = render(
@@ -8070,7 +8070,7 @@ fn image_glyphs() {
   let images = HashMap::from([(
     Arc::from("checker.png"),
     cache
-      .decode_image(&checker, ImageCacheMode::Auto)
+      .decode_image(&checker, CacheMode::Auto)
       .expect("decode checker"),
   )]);
   let grapheme_images = GraphemeImages::from_iter([("😀", smile), ("👍🏽", "checker.png")]);

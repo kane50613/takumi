@@ -11,10 +11,7 @@ use std::{
   },
 };
 
-use crate::resources::{
-  cache::{KindStore, Weighed},
-  image::ImageCacheMode,
-};
+use crate::resources::cache::{CacheMode, KindStore, Weighed};
 
 /// The font files a host holds, each evicted on its own once no lease or pin keeps it. The cache
 /// never touches a registry. The host takes what was evicted with [`Self::take_evicted`] and
@@ -67,10 +64,10 @@ impl Drop for FontLease {
 }
 
 impl HeldFonts {
-  pub(crate) fn new(fonts: KindStore<Arc<HeldFont>>, mode: ImageCacheMode) -> Self {
+  pub(crate) fn new(fonts: KindStore<Arc<HeldFont>>, mode: CacheMode) -> Self {
     Self {
       fonts,
-      keeps: matches!(mode, ImageCacheMode::Auto),
+      keeps: matches!(mode, CacheMode::Auto),
     }
   }
 
@@ -184,7 +181,7 @@ impl HeldFonts {
 mod tests {
   use crate::{
     Cache,
-    resources::{cache::CacheOptions, image::ImageCacheMode},
+    resources::cache::{CacheMode, CacheOptions},
   };
 
   const FONT: u64 = 64 << 10;
@@ -194,7 +191,7 @@ mod tests {
     cache.fonts().fonts.peek(id).is_some()
   }
 
-  fn cache(max_bytes: u64, fonts: ImageCacheMode) -> Cache {
+  fn cache(max_bytes: u64, fonts: CacheMode) -> Cache {
     Cache::from(CacheOptions {
       max_bytes,
       fonts,
@@ -204,12 +201,12 @@ mod tests {
 
   /// A cache that keeps no font once nothing holds it.
   fn keeping_none() -> Cache {
-    cache(1 << 20, ImageCacheMode::None)
+    cache(1 << 20, CacheMode::None)
   }
 
   #[test]
   fn the_same_bytes_count_once() {
-    let cache = cache(1 << 20, ImageCacheMode::Auto);
+    let cache = cache(1 << 20, CacheMode::Auto);
     let first = cache.fonts().keep(1, FONT);
     let second = cache.fonts().keep(1, FONT);
 
@@ -244,7 +241,7 @@ mod tests {
 
   #[test]
   fn a_lease_keeps_a_font_past_the_size_until_it_drops() {
-    let cache = cache(0, ImageCacheMode::Auto);
+    let cache = cache(0, CacheMode::Auto);
     let lease = cache.fonts().keep(1, FONT);
 
     assert!(holds(&cache, 1));
@@ -256,7 +253,7 @@ mod tests {
 
   #[test]
   fn fonts_past_the_size_go_least_recently_used_first() {
-    let cache = cache(3 * FONT, ImageCacheMode::Auto);
+    let cache = cache(3 * FONT, CacheMode::Auto);
 
     for id in 0..8 {
       drop(cache.fonts().keep(id, FONT));
@@ -275,7 +272,7 @@ mod tests {
 
   #[test]
   fn a_font_is_held_while_leased_or_pinned() {
-    let cache = cache(1 << 20, ImageCacheMode::Auto);
+    let cache = cache(1 << 20, CacheMode::Auto);
     let lease = cache.fonts().keep(1, FONT);
 
     assert!(cache.fonts().is_held(1));
@@ -342,7 +339,7 @@ mod tests {
 
   #[test]
   fn a_forgotten_font_counts_as_no_eviction() {
-    let cache = cache(1 << 20, ImageCacheMode::Auto);
+    let cache = cache(1 << 20, CacheMode::Auto);
 
     drop(cache.fonts().keep(1, FONT));
     cache.fonts().forget(1);

@@ -84,12 +84,12 @@ fn render_once(cache: &Cache, photo_png: &[u8]) {
     (
       Arc::from("logo.svg"),
       cache
-        .decode_image(SVG_LOGO.as_bytes(), ImageCacheMode::Auto)
+        .decode_image(SVG_LOGO.as_bytes(), CacheMode::Auto)
         .unwrap(),
     ),
     (
       Arc::from("photo.png"),
-      cache.decode_image(photo_png, ImageCacheMode::Auto).unwrap(),
+      cache.decode_image(photo_png, CacheMode::Auto).unwrap(),
     ),
   ]
   .into();

@@ -233,7 +233,7 @@ use takumi::prelude::*;
 
 let cache = CacheOptions::builder()
   .max_bytes(256 << 20)
-  .images(ImageCacheMode::None)
+  .images(CacheMode::None)
   .build();
 
 let options = RenderOptions::builder()
@@ -244,4 +244,4 @@ let options = RenderOptions::builder()
   .build();
 ```
 
-`max_bytes` sets the pool in bytes, and `images`, `glyphs`, and `fonts` take an `ImageCacheMode`, where `ImageCacheMode::None` keeps none of that kind. `Cache::stats` returns a `CacheStats` with the fields `cacheStats` reports. A render without `cache` uses `Cache::shared()`, one 128 MiB cache for the whole process. `Cache::decode_image` and `Cache::parse_stylesheet` decode images and parse CSS through a cache before a render, as the JavaScript renderers do.
+`max_bytes` sets the pool in bytes, and `images`, `glyphs`, and `fonts` take an `CacheMode`, where `CacheMode::None` keeps none of that kind. `Cache::stats` returns a `CacheStats` with the fields `cacheStats` reports. A render without `cache` uses `Cache::shared()`, one 128 MiB cache for the whole process. `Cache::decode_image` and `Cache::parse_stylesheet` decode images and parse CSS through a cache before a render, as the JavaScript renderers do.

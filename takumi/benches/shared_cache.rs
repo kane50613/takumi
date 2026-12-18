@@ -7,7 +7,7 @@ use std::{collections::HashMap, hint::black_box, num::NonZero, sync::Arc, thread
 use criterion::{Criterion, criterion_group, criterion_main};
 use takumi::{
   prelude::{
-    Cache, Display, FlexWrap, Fonts, ImageCacheMode, ImageSource, LengthUnit, Node, RenderOptions,
+    Cache, CacheMode, Display, FlexWrap, Fonts, ImageSource, LengthUnit, Node, RenderOptions,
     Style, Viewport,
   },
   render,
@@ -76,7 +76,7 @@ fn bench_shared_cache(c: &mut Criterion) {
   let images = HashMap::from([(
     Arc::from(ICON_SRC),
     cache
-      .decode_image(ICON.as_bytes(), ImageCacheMode::Auto)
+      .decode_image(ICON.as_bytes(), CacheMode::Auto)
       .unwrap(),
   )]);
   let threads = thread::available_parallelism().map_or(4, NonZero::get);

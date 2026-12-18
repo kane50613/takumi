@@ -122,7 +122,7 @@ pub static TEST_IMAGES: LazyLock<HashMap<Arc<str>, ImageSource>> = LazyLock::new
 
       (
         Arc::from(*path),
-        cache.decode_image(&data, ImageCacheMode::Auto).unwrap(),
+        cache.decode_image(&data, CacheMode::Auto).unwrap(),
       )
     })
     .collect()

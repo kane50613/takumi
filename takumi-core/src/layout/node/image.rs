@@ -7,7 +7,10 @@ use crate::{
     node::{ImageData, ImageSourceInput, Node, NodeKind, html_dimension::parse_dimension_value},
   },
   layout_unit::LayoutUnit,
-  resources::image::{ImageCacheMode, ImageError, ImageResult, decode_data_uri, is_svg_like},
+  resources::{
+    cache::CacheMode,
+    image::{ImageError, ImageResult, decode_data_uri, is_svg_like},
+  },
   style::{FromCssStr, Length, NonNegative, Style, StyleDeclaration},
 };
 
@@ -118,14 +121,14 @@ pub fn resolve_image(src: &str, context: &RenderContext) -> ImageResult {
 
     return context
       .cache()
-      .decode_image(&decoded.bytes, ImageCacheMode::Auto);
+      .decode_image(&decoded.bytes, CacheMode::Auto);
   }
 
   if is_svg_like(src) {
     #[cfg(feature = "svg-sizing")]
     return context
       .cache()
-      .decode_image(src.as_bytes(), ImageCacheMode::Auto);
+      .decode_image(src.as_bytes(), CacheMode::Auto);
     #[cfg(not(feature = "svg-sizing"))]
     return Err(ImageError::SvgParseNotSupported);
   }

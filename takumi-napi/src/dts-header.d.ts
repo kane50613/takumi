@@ -83,7 +83,7 @@ export type AnimationOutputFormat = "webp" | "apng" | "gif";
 export type DitheringAlgorithm = "none" | "ordered-bayer";
 
 /** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type ImageCacheMode = "auto" | "none";
+export type CacheMode = "auto" | "none";
 
 /** An image source with its URL and raw data. */
 export interface ImageSource {
@@ -92,7 +92,7 @@ export interface ImageSource {
   /** The encoded image bytes, or raw RGBA pixels used without decoding. */
   data: Uint8Array | ArrayBuffer | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
-  cache?: ImageCacheMode;
+  cache?: CacheMode;
 }
 
 /** Output format for static images. */

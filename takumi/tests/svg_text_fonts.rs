@@ -34,9 +34,7 @@ fn fonts_with(path: &str) -> Fonts {
 }
 
 fn decode(cache: &Cache, svg: &str) -> ImageSource {
-  cache
-    .decode_image(svg.as_bytes(), ImageCacheMode::Auto)
-    .unwrap()
+  cache.decode_image(svg.as_bytes(), CacheMode::Auto).unwrap()
 }
 
 fn raster(source: &ImageSource, fonts: &Fonts) -> Vec<u8> {
