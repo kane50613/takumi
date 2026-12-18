@@ -1,7 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { write } from "bun";
-import { googleFonts, measure, render } from "takumi-js/pdf";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { googleFonts, measurePdf, PageNumber, renderPdf, TotalPages } from "takumi-js";
 import { facturXml, facturXmp, invoice } from "./facturx";
 import { InvoiceDocument } from "./invoice";
 
@@ -30,9 +29,9 @@ const footer = (
   </div>
 );
 
-const { height } = await measure(footer, { size: "a4", fonts });
+const { height } = await measurePdf(footer, { size: "a4", fonts });
 
-const pdf = await render(<InvoiceDocument data={invoice} />, {
+const pdf = await renderPdf(<InvoiceDocument data={invoice} />, {
   size: "a4",
   margin: { top: 48, bottom: height + 32, left: 48, right: 48 },
   footer,

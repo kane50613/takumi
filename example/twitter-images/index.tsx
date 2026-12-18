@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createRenderer, type OutputFormat } from "takumi-js";
+import { type OutputFormat, Renderer } from "takumi-js";
 import { loadFonts, loadImages } from "./assets";
 import * as FiveHundredStars from "./components/500-stars";
 import * as GithubSocialPreview from "./components/github-social-preview";
@@ -56,7 +56,7 @@ async function render(
   // Fresh renderer per component: registered fonts persist on a renderer, so a
   // shared one would leak each component's fonts into the next render's
   // default font stack.
-  using renderer = createRenderer();
+  using renderer = new Renderer();
   const assetsStart = performance.now();
   const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
   const renderStart = performance.now();
@@ -89,7 +89,7 @@ async function render(
 }
 
 async function renderSvgFile(module: Component) {
-  using renderer = createRenderer();
+  using renderer = new Renderer();
   const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
   const svg = await renderer.render(<module.default />, {
     format: "svg",

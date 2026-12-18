@@ -11,7 +11,7 @@
 
 `@takumi-rs/wasm` renders Takumi node trees to images where native addons cannot load: Cloudflare Workers, edge runtimes, and browsers. Most apps should install [`takumi-js`](https://www.npmjs.com/package/takumi-js) instead. It loads this package on those runtimes, and it also accepts JSX and HTML and fetches remote images.
 
-On Node.js and Bun, use the native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core) binding. `@takumi-rs/wasm/pdf` and `@takumi-rs/wasm/paint` render PDFs and paint trees on the same `Renderer`, each loading its own chunk of the binary the first time it runs. `takumi-js/wasm/pdf` and `takumi-js/paint` wrap them.
+On Node.js and Bun, use the native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core) binding. `@takumi-rs/wasm/pdf` and `@takumi-rs/wasm/paint` render PDFs and paint trees on the same `Renderer`, each loading its own chunk of the binary the first time it runs. `renderPdf` and `paint` of `takumi-js` wrap them under the `workerd` and `browser` export conditions.
 
 ## Install
 

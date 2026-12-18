@@ -1,6 +1,6 @@
 # Generate a Factur-X PDF invoice
 
-Render a Factur-X MINIMUM invoice from JSX with [`takumi-pdf`](../../takumi-pdf-js).
+Render a Factur-X MINIMUM invoice from JSX with `renderPdf` from [`takumi-js`](../../takumi-js).
 
 A Factur-X invoice is one file with two readers. A person opens the PDF and sees an invoice. Software reads `factur-x.xml`, the structured invoice data attached inside the PDF. Factur-X requires a PDF/A-3 container.
 

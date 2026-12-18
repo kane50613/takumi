@@ -11,7 +11,7 @@
 
 `@takumi-rs/core` renders Takumi node trees to images in Node.js and Bun. Most apps should install [`takumi-js`](https://www.npmjs.com/package/takumi-js) instead. It uses this package on Node.js and Bun, and it also accepts JSX and HTML and fetches remote images. Use `@takumi-rs/core` directly when you build node trees yourself.
 
-For Cloudflare Workers and browsers, use [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm). Its `renderPdf` renders PDF documents, which `takumi-js/pdf` wraps.
+For Cloudflare Workers and browsers, use [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm). Its `renderPdf` renders PDF documents, which `renderPdf` of `takumi-js` wraps.
 
 ## Install
 

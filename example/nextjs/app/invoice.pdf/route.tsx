@@ -1,8 +1,8 @@
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 import Invoice from "./Invoice";
 
 export async function GET() {
-  const pdf = await render(
+  const pdf = await renderPdf(
     <Invoice
       id={1042}
       items={[

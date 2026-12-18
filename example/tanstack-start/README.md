@@ -1,6 +1,6 @@
 # Generate images and PDFs in TanStack Start
 
-TanStack Start server routes that return a 1200 × 630 WebP card with `ImageResponse` from `takumi-js`, and an A4 invoice with `takumi-pdf`. The dev server runs the routes in the Cloudflare Workers runtime through the Cloudflare Vite plugin.
+TanStack Start server routes that return a 1200 × 630 WebP card with `ImageResponse` from `takumi-js`, and an A4 invoice with `renderPdf`. The dev server runs the routes in the Cloudflare Workers runtime through the Cloudflare Vite plugin.
 
 ## Run
 

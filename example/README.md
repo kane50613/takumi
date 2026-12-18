@@ -32,11 +32,10 @@ bun run --filter ./takumi-js build
 
 ### PDF examples
 
-Examples that use `takumi-pdf` need the Google Fonts catalog and `takumi-pdf`:
+Examples that render PDFs need the Google Fonts catalog:
 
 ```bash
 bun run --filter ./takumi-bindings-js catalog
-bun run --filter ./takumi-pdf-js build
 ```
 
 The [Rust](./rust) example needs no package build.
