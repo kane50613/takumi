@@ -2099,7 +2099,7 @@ define_style! {
       target.push(StyleDeclaration::animation_timing_function(
         value
           .iter()
-          .map(|animation| animation.timing_function)
+          .map(|animation| animation.timing_function.clone())
           .collect(),
       ));
       target.push(StyleDeclaration::animation_iteration_count(

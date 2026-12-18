@@ -8,7 +8,6 @@ mod custom_properties;
 pub(crate) mod font_face_rule;
 mod hash_trie;
 mod ignored;
-mod interner;
 mod matched_style_cache;
 pub mod math;
 pub(crate) mod math_expression;

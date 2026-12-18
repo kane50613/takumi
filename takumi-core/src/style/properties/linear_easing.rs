@@ -3,34 +3,51 @@
 
 use std::{
   fmt::{self, Write},
-  sync::{LazyLock, RwLock},
+  hash::{Hash, Hasher},
+  sync::Arc,
 };
 
 use cssparser::{ParseError as CssParseError, Parser};
 
 use crate::style::{
-  ParseResult, ToCss,
-  interner::{self, Interner},
-  lerp,
+  ParseResult, ToCss, lerp,
   number::{DEFAULT_PRECISION, FixedPrecision},
   parse_comma_separated, parse_number_value, parse_percentage_value,
 };
 
-/// A `linear()` curve, by its index among the interned curves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LinearEasing(u32);
+/// How many points a curve may have.
+const MAX_POINTS: usize = 1 << 10;
+
+/// A `linear()` curve.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LinearEasing(Arc<[Point]>);
 
 /// A control point: the output at an input progress.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 struct Point {
   output: f32,
   input: f32,
 }
 
-// TODO(v3): hold the points in an `Arc<[Point]>` and drop the interner. Its handle keeps
-// `AnimationTimingFunction` `Copy`, which the 2.x prelude exposes, so a curve is never freed and a
-// process that has interned `interner::MAX_TOTAL_PARTS` points rejects every new curve.
-static CURVES: LazyLock<RwLock<Interner<Box<[Point]>>>> = LazyLock::new(RwLock::default);
+impl Point {
+  fn bits(self) -> (u32, u32) {
+    (self.output.to_bits(), self.input.to_bits())
+  }
+}
+
+impl PartialEq for Point {
+  fn eq(&self, other: &Self) -> bool {
+    self.bits() == other.bits()
+  }
+}
+
+impl Eq for Point {}
+
+impl Hash for Point {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.bits().hash(state);
+  }
+}
 
 impl LinearEasing {
   /// The curve the arguments of `linear()` in `input` name, its points canonicalized as
@@ -41,55 +58,41 @@ impl LinearEasing {
     for stop in parse_comma_separated(input, parse_stop)? {
       points.extend(stop);
     }
-    if !(2..=interner::MAX_PARTS).contains(&points.len()) {
+    if !(2..=MAX_POINTS).contains(&points.len()) {
       return Err(CssParseError::unexpected_token());
     }
 
-    let points = canonicalize(points);
-    let parts = points.len();
-    // Serialization rounds to six digits, so the key keeps every bit of each point.
-    let key = points
-      .iter()
-      .map(|point| format!("{:x}:{:x}", point.output.to_bits(), point.input.to_bits()))
-      .collect::<Vec<_>>()
-      .join(",");
-
-    interner::intern(&CURVES, key, points.into(), parts)
-      .map(Self)
-      .ok_or_else(CssParseError::unexpected_token)
+    Ok(Self(canonicalize(points).into()))
   }
 
   /// The output progress at `progress`, extrapolated from the outermost points past either end.
-  pub(crate) fn apply(self, progress: f32) -> f32 {
-    interner::with(&CURVES, self.0, |points| {
-      let last = points.len() - 1;
-      let start = points
-        .iter()
-        .rposition(|point| point.input <= progress)
-        .unwrap_or(0)
-        .min(last - 1);
-      let (from, to) = (points[start], points[start + 1]);
+  pub(crate) fn apply(&self, progress: f32) -> f32 {
+    let last = self.0.len() - 1;
+    let start = self
+      .0
+      .iter()
+      .rposition(|point| point.input <= progress)
+      .unwrap_or(0)
+      .min(last - 1);
+    let (from, to) = (self.0[start], self.0[start + 1]);
 
-      if from.input == to.input {
-        return to.output;
-      }
+    if from.input == to.input {
+      return to.output;
+    }
 
-      lerp(
-        from.output,
-        to.output,
-        (progress - from.input) / (to.input - from.input),
-      )
-    })
+    lerp(
+      from.output,
+      to.output,
+      (progress - from.input) / (to.input - from.input),
+    )
   }
 }
 
 impl ToCss for LinearEasing {
   fn to_css<W: Write>(&self, dest: &mut W) -> fmt::Result {
-    interner::with(&CURVES, self.0, |points| {
-      dest.write_str("linear(")?;
-      write_points(points, dest)?;
-      dest.write_char(')')
-    })
+    dest.write_str("linear(")?;
+    write_points(&self.0, dest)?;
+    dest.write_char(')')
   }
 }
 
