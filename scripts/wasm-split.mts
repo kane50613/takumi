@@ -111,6 +111,60 @@ function functionNames(bytes: Uint8Array): Map<number, string> {
   return names;
 }
 
+/** Skips a constant expression, such as a segment's offset. */
+function skipExpression(reader: Reader): void {
+  for (let opcode = reader.byte(); opcode !== 0x0b; opcode = reader.byte()) {
+    // `ref.null` takes a type byte. `i32.const`, `i64.const`, `global.get`, and `ref.func` each take
+    // one LEB128 immediate.
+    if (opcode === 0xd0) {
+      reader.byte();
+    } else {
+      reader.u32();
+    }
+  }
+}
+
+/** The functions the module's element segments hold, which code can reach through a table. */
+function tableTargets(bytes: Uint8Array): Set<number> {
+  const targets = new Set<number>();
+
+  for (const [id, section] of new Reader(bytes).sections()) {
+    if (id !== 9) {
+      continue;
+    }
+
+    for (let count = section.u32(); count > 0; count--) {
+      const flags = section.u32();
+
+      if (flags === 2 || flags === 6) {
+        section.u32();
+      }
+
+      if (!(flags & 1)) {
+        skipExpression(section);
+      }
+
+      if (flags & 3) {
+        section.byte();
+      }
+
+      for (let elements = section.u32(); elements > 0; elements--) {
+        if (flags & 4) {
+          if (section.byte() === 0xd2) {
+            targets.add(section.u32());
+          }
+
+          skipExpression(section);
+        } else {
+          targets.add(section.u32());
+        }
+      }
+    }
+  }
+
+  return targets;
+}
+
 /**
  * The name the primary module exports the table a chunk's element segment fills, which holds the
  * placeholders until the chunk replaces them.
@@ -173,6 +227,7 @@ const named = (name: string, kind: "functions" | "entries") =>
 const input = readFileSync(primary);
 const names = functionNames(input);
 const callers = new Map<string, string[]>();
+const callees = new Map<string, string[]>();
 const exported = new Set<string>();
 const imported = new Set<string>();
 
@@ -183,6 +238,7 @@ for (const line of (
 
   if (call) {
     callers.set(call[2], [...(callers.get(call[2]) ?? []), call[1]]);
+    callees.set(call[1], [...(callees.get(call[1]) ?? []), call[2]]);
   } else if (line.includes('fillcolor="gray"')) {
     exported.add(/^\s*"(.+)" \[/.exec(line)?.[1] ?? "");
   } else if (line.includes('fillcolor="turquoise"')) {
@@ -206,6 +262,9 @@ for (const name of names.values()) {
   }
 }
 
+// Why each candidate stayed in the primary module, for `WASM_SPLIT_REPORT`.
+const kept = new Map<string, string>();
+
 for (let changed = true; changed;) {
   changed = false;
 
@@ -214,14 +273,59 @@ for (let changed = true; changed;) {
       continue;
     }
 
-    const reached =
-      exported.has(name) ||
-      (callers.get(name) ?? []).some((caller) => chunkOf.get(caller) !== chunk);
+    const caller = (callers.get(name) ?? []).find((caller) => chunkOf.get(caller) !== chunk);
 
-    if (reached) {
+    if (exported.has(name) || caller) {
+      kept.set(name, caller ? `called by ${caller}` : "exported");
       chunkOf.delete(name);
       changed = true;
     }
+  }
+}
+
+// A function the rules do not name joins a chunk when only that chunk's code calls it, directly
+// and never through a table or an export, so nothing outside the chunk can reach it. A candidate
+// the pass above left out comes back the same way. Each chunk
+// starts from every such function its code reaches and drops those something else calls, which
+// keeps a recursive helper together with its callers.
+const indirect = new Set([...tableTargets(input)].map((index) => names.get(index)));
+// A table holds a function the rules name for the chunk only through code that has its types.
+const eligible = (name: string, chunk: string) =>
+  !chunkOf.has(name) &&
+  !imported.has(name) &&
+  !exported.has(name) &&
+  (!indirect.has(name) || named(name, "functions").join() === chunk);
+
+for (const chunk of chunks) {
+  const joined = new Set<string>();
+  const pending = [...chunkOf].filter(([, owner]) => owner === chunk).map(([name]) => name);
+
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    for (const callee of callees.get(name) ?? []) {
+      if (eligible(callee, chunk) && !joined.has(callee)) {
+        joined.add(callee);
+        pending.push(callee);
+      }
+    }
+  }
+
+  for (let changed = true; changed;) {
+    changed = false;
+
+    for (const name of joined) {
+      const outside = (callers.get(name) ?? []).some(
+        (caller) => chunkOf.get(caller) !== chunk && !joined.has(caller),
+      );
+
+      if (outside) {
+        joined.delete(name);
+        changed = true;
+      }
+    }
+  }
+
+  for (const name of joined) {
+    chunkOf.set(name, chunk);
   }
 }
 
@@ -231,6 +335,13 @@ for (const [name, chunk] of chunkOf) {
   members.get(chunk)?.push(name);
 }
 
+if (process.env.WASM_SPLIT_REPORT) {
+  writeFileSync(
+    process.env.WASM_SPLIT_REPORT,
+    [...kept].map(([name, reason]) => `${name}\n  ${reason}`).join("\n"),
+  );
+}
+
 const manifest = join(tmpdir(), `takumi-split-${process.pid}.txt`);
 
 writeFileSync(
@@ -238,25 +349,45 @@ writeFileSync(
   [...members].map(([chunk, names]) => [chunk, ...names].join("\n")).join("\n\n"),
 );
 
+const split = (input: string, output: string, prefix: string, ...flags: string[]) =>
+  $`wasm-split --multi-split ${input} --manifest=${manifest} ${flags} -o ${output} --out-prefix=${prefix} --import-namespace=primary --placeholder-namespace-prefix=placeholder --export-prefix=split.`;
+const optimize = (file: string, names: string) =>
+  $`bun ${join(import.meta.dir, "wasm-opt.mts")} ${file} ${optFlags}`.env({
+    ...process.env,
+    WASM_NAMES_OUT: names,
+  });
+// CI sets this to keep copies with function names for `twiggy`.
+const namesFile = process.env.WASM_NAMES_OUT;
+
 try {
-  // Names stay for wasm-opt, which writes the copies `twiggy` reads and strips the rest.
-  await $`wasm-split --multi-split ${primary} --manifest=${manifest} -g -o ${primary} --out-prefix=${join(pkgDir, `${baseName}_`)} --import-namespace=primary --placeholder-namespace-prefix=placeholder --export-prefix=split.`;
+  if (namesFile) {
+    // A split that keeps names also names the exports it adds after each function, so the copies
+    // with names come from a split of their own.
+    const named = join(tmpdir(), `takumi-split-${process.pid}`);
+
+    await split(primary, `${named}.wasm`, `${named}_`, "-g");
+
+    for (const [file, copy] of [
+      [`${named}.wasm`, namesFile],
+      ...chunks.map((chunk) => [
+        `${named}_${chunk}.wasm`,
+        namesFile.replace(/\.wasm$/, `_${chunk}.wasm`),
+      ]),
+    ]) {
+      await optimize(file, copy);
+      rmSync(file, { force: true });
+    }
+  }
+
+  await split(primary, primary, join(pkgDir, `${baseName}_`));
 } finally {
   rmSync(manifest, { force: true });
 }
 
 const table = placeholderTable(readFileSync(chunkFile(chunks[0])));
-// CI sets this to keep copies with function names for `twiggy`.
-const namesFile = process.env.WASM_NAMES_OUT;
 
-for (const [file, names] of [
-  [primary, namesFile],
-  ...chunks.map((chunk) => [chunkFile(chunk), namesFile?.replace(/\.wasm$/, `_${chunk}.wasm`)]),
-]) {
-  await $`bun ${join(import.meta.dir, "wasm-opt.mts")} ${file} ${optFlags}`.env({
-    ...process.env,
-    WASM_NAMES_OUT: names ?? "",
-  });
+for (const file of [primary, ...chunks.map(chunkFile)]) {
+  await optimize(file, "");
 }
 
 // The glue instantiates the primary module, so it hands over the placeholders the chunks replace
