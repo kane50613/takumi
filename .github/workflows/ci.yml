@@ -81,12 +81,11 @@ jobs:
       # The host pass never sees the `target_arch = "wasm32"` half of the
       # decoders, so it is blind to whatever the published wasm compiles.
       - name: Run Clippy for wasm
-        run: cargo clippy --locked --target wasm32-unknown-unknown -p takumi-wasm -p takumi-pdf-wasm -p takumi-paint-wasm -- -D warnings
+        run: cargo clippy --locked --target wasm32-unknown-unknown -p takumi-wasm -- -D warnings
 
-      # Alone, so feature unification with the other wasm crates cannot hide
-      # what the paint build compiles.
-      - name: Run Clippy for the paint build
-        run: cargo clippy --locked --target wasm32-unknown-unknown -p takumi-paint-wasm -- -D warnings
+      # Images alone, so the other outputs' features cannot hide what that build compiles.
+      - name: Run Clippy for the image-only wasm build
+        run: cargo clippy --locked --target wasm32-unknown-unknown -p takumi-wasm --no-default-features --features raster -- -D warnings
 
       # Feature gates the all-features pass cannot see: an item or import only some features use.
       - name: Run Clippy without default features

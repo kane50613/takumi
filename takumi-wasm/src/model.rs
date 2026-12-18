@@ -1,10 +1,13 @@
 //! Data models and types for the WebAssembly bindings.
 
+#[cfg(feature = "raster")]
 use serde::Deserialize;
+#[cfg(feature = "raster")]
 use takumi_bindings_common::number;
+#[cfg(feature = "raster")]
+pub use takumi_bindings_common::options::{AnimationOutputFormat, OutputFormat, RenderOptions};
 pub use takumi_bindings_common::{
   input::{Font, ImageSource},
-  options::{AnimationOutputFormat, OutputFormat, RenderOptions},
   renderer::RendererOptions,
 };
 use wasm_bindgen::prelude::*;
@@ -25,6 +28,7 @@ extern "C" {
   pub type CacheStatsType;
 
   /// JavaScript object representing animation render options.
+  #[cfg(feature = "raster")]
   #[wasm_bindgen(typescript_type = "RenderAnimationOptions")]
   pub type RenderAnimationOptionsType;
 
@@ -35,6 +39,7 @@ extern "C" {
 }
 
 /// A single scene in a sequential animation timeline.
+#[cfg(feature = "raster")]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnimationScene {
@@ -47,5 +52,6 @@ pub struct AnimationScene {
 }
 
 /// Options for rendering an animated image.
+#[cfg(feature = "raster")]
 pub type RenderAnimationOptions =
   takumi_bindings_common::options::RenderAnimationOptions<AnimationScene>;

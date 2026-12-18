@@ -65,7 +65,9 @@ wasm = ["html", "dep:js-sys", "dep:serde-wasm-bindgen", "dep:dlmalloc", "dep:was
 # Reading a node tree from JSON text with `serde_json`, which a wasm binding leaves to `JSON.parse`.
 json = ["dep:serde_json"]
 # Options for the bindings that render images.
-raster = ["dep:takumi-raster", "dep:takumi-svg", "takumi-raster/svg"]
+raster = ["dep:takumi-raster", "takumi-raster/svg"]
+# SVG markup as an image output.
+svg-output = ["raster", "dep:takumi-svg"]
 # Reading HTML markup, whose errors a binding throws as invalid input.
 html = ["takumi-core/html"]
 # The bindings that write PDFs.

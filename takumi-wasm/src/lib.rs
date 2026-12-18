@@ -1,4 +1,4 @@
-//! WebAssembly bindings for Takumi.
+//! WebAssembly bindings for Takumi: images, PDFs, and paint trees from one renderer.
 
 #![deny(
   clippy::unwrap_used,
@@ -22,7 +22,14 @@
 #![deny(missing_docs)]
 
 mod helper;
+#[cfg(feature = "raster")]
+mod image;
+mod job;
 mod model;
+#[cfg(feature = "paint")]
+mod paint;
+#[cfg(feature = "pdf")]
+mod pdf;
 mod renderer;
 
 pub use helper::*;

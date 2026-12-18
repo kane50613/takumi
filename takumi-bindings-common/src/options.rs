@@ -14,6 +14,7 @@ use takumi_raster::{
   AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, DitheringAlgorithm,
   OutputFormat as RasterOutputFormat, Quality, RenderOptions as RasterRenderOptions,
 };
+#[cfg(feature = "svg-output")]
 use takumi_svg::SvgOptions;
 
 use crate::{device_pixel_ratio, input::ImageSource, number, parse_lang, time_ms};
@@ -89,6 +90,7 @@ impl RenderOptions {
 
   /// The SVG options for drawing `node` under these options, which draw at a device pixel ratio
   /// of 1.
+  #[cfg(feature = "svg-output")]
   pub fn svg<'f>(&self, node: Node, draw: Draw<'f>) -> Result<SvgOptions<'f>, Error> {
     Ok(
       SvgOptions::builder()

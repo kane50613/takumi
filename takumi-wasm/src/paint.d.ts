@@ -1,65 +1,3 @@
-import type {
-  CacheKind,
-  CacheMode,
-  CacheKindStats,
-  CacheMemoryStats,
-  CacheOptions,
-  CacheStats,
-  CssInput,
-  Node,
-  RendererOptions,
-  TakumiWarning,
-  RgbaImage,
-} from "@takumi-rs/bindings-js";
-
-export type {
-  CacheKind,
-  CacheMode,
-  CacheKindStats,
-  CacheMemoryStats,
-  CacheOptions,
-  CacheStats,
-  RendererOptions,
-};
-
-export type ByteBuf = Uint8Array | ArrayBuffer;
-
-export type FontDetails = {
-  name?: string;
-  data: ByteBuf;
-  weight?: number;
-  style?: "normal" | "italic" | "oblique" | `oblique ${number}deg` | (string & {});
-  /**
-   * Inclusive codepoint ranges the font serves, as `@font-face` `unicode-range`. Register each
-   * subset of a family under the same `name` with its own ranges.
-   */
-  unicodeRange?: [number, number][];
-  /** CSS generic family keyword this font resolves for. */
-  generic?: string;
-};
-
-export type FontInput = FontDetails | ByteBuf;
-
-export type RegisteredFace = {
-  weight: number;
-  style: string;
-  width: number;
-  index: number;
-};
-
-export type RegisteredFamily = {
-  name: string;
-  faces: RegisteredFace[];
-};
-
-export type ImageInput = {
-  src: string;
-  /** The encoded image bytes, or raw RGBA pixels used without decoding. */
-  data: ByteBuf | RgbaImage;
-  /** Cache policy for the decoded image. Defaults to `"auto"`. */
-  cache?: CacheMode;
-};
-
 export type PaintOptions = {
   /** Canvas width in device pixels. Omit to size the canvas to the content. */
   width?: number;
@@ -68,7 +6,7 @@ export type PaintOptions = {
   /** Device pixels per CSS px; scales every CSS length. @default 1 */
   devicePixelRatio?: number;
   /** Pre-fetched images keyed by URL. */
-  images?: ImageInput[];
+  images?: ImageSource[];
   /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
   graphemeImages?: Record<string, string>;
   /** CSS to apply before layout. */
@@ -158,7 +96,7 @@ export type Gradient =
     };
 
 /** A decoded image. */
-export type ImageSource = {
+export type DecodedImage = {
   /** The `src` the document referenced, or a `data:` URL for image bytes passed inline. */
   readonly src: string;
   readonly width: number;
@@ -170,7 +108,7 @@ export type Sampling = "smooth" | "pixelated";
 
 export type ImagePaint = {
   readonly type: "image";
-  readonly image: ImageSource;
+  readonly image: DecodedImage;
   readonly sampling: Sampling;
 };
 
@@ -284,7 +222,7 @@ export type RawDrawable<Run = number> =
   | {
       readonly type: "image";
       readonly role: Role;
-      readonly image: ImageSource;
+      readonly image: DecodedImage;
       readonly rect: Rect;
       readonly clip: Shape;
       readonly sampling: Sampling;
@@ -402,7 +340,7 @@ export type RawPaintNode =
       readonly textAlign: "left" | "right" | "center" | "justify";
       readonly runs: readonly RawTextRun[];
     })
-  | (RawNodeBase & { readonly type: "image"; readonly image: ImageSource });
+  | (RawNodeBase & { readonly type: "image"; readonly image: DecodedImage });
 
 export type RawPaintStep =
   | { readonly type: "draw"; readonly node: number; readonly part: "drawables" | "outline" }
@@ -410,21 +348,6 @@ export type RawPaintStep =
       readonly type: "begin-group" | "end-group" | "begin-clip" | "end-clip";
       readonly node: number;
     };
-
-/** A grapheme no font draws, by the presentation font fallback gives it. */
-export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; grapheme: string };
-
-/** A declaration or at-rule the style parser dropped. */
-export type IgnoredDeclaration = {
-  /** The property as written, or the at-rule's name with its `@`. */
-  property: string;
-  /** The value as written, or the at-rule's prelude. */
-  value: string;
-  /** Why it was dropped. */
-  reason: "unknown-property" | "invalid-value" | "unknown-at-rule";
-  /** Where it was written. */
-  origin: "style-attribute" | "style-sheet" | "style-object";
-};
 
 /** The tree as the wasm module serializes it, nodes and runs named by index. */
 export type RawPaintTree = {
