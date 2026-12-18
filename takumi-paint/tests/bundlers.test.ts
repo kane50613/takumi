@@ -20,7 +20,10 @@ test.each(cases)(
     const dir = mkdtempSync(join(import.meta.dir, "..", "node_modules", ".conditions-"));
     const entry = join(dir, "entry.mjs");
 
-    writeFileSync(entry, `import { default as wasm } from "takumi-paint";\n\nconsole.log(wasm);\n`);
+    writeFileSync(
+      entry,
+      `import { createRenderer } from "takumi-paint";\n\nconsole.log(createRenderer);\n`,
+    );
 
     try {
       const built = Bun.spawnSync(

@@ -26,7 +26,7 @@
   )
 )]
 #[cfg(feature = "wasm")]
-use crate::error_code::js_error;
+use crate::error_code::{ErrorCode, coded_js_error, js_error};
 pub mod document;
 pub mod error_code;
 #[cfg(all(
@@ -71,7 +71,7 @@ use takumi_core::{
   Error as CoreError, Fonts,
   layout::node::Node,
   resources::{
-    cache::Cache,
+    cache::{Cache, CacheKind},
     font::{FontError, FontOverride, FontResource, FontSource, RegisteredFamily},
   },
   style::{CssSource, CssSourceError, Lang, StyleSheet},
@@ -223,6 +223,25 @@ impl FontStore {
         .map_err(js_error)?
         .unchecked_into(),
     )
+  }
+
+  /// Drops what the cache holds of the kind named `kind`, or everything but font files.
+  #[cfg(feature = "wasm")]
+  pub fn clear_cache(&self, kind: Option<String>) -> Result<(), js_sys::Error> {
+    let kind = kind
+      .map(|name| {
+        CacheKind::from_name(&name).ok_or_else(|| {
+          coded_js_error(
+            ErrorCode::InvalidInput,
+            format!("no cache kind is named {name:?}"),
+          )
+        })
+      })
+      .transpose()?;
+
+    self.cache.clear(kind);
+
+    Ok(())
   }
 
   fn book(&self) -> MutexGuard<'_, FontBook> {

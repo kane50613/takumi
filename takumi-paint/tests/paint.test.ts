@@ -3,13 +3,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type BoxNode,
-  Painter,
+  createRenderer,
   type PaintTree,
   type SerializedPaintTree,
   type TextRun,
 } from "takumi-paint";
 
-const painter = new Painter();
+const painter = createRenderer();
 
 function box(tree: PaintTree, id: string): BoxNode | undefined {
   return tree.nodes.find((node): node is BoxNode => node.type === "box" && node.element?.id === id);
@@ -19,9 +19,9 @@ function runs(tree: PaintTree): TextRun[] {
   return tree.nodes.flatMap((node) => (node.type === "text" ? node.runs : []));
 }
 
-describe("Painter.paint", () => {
+describe("paint", () => {
   it("frees one tree without freeing the painter or another tree", async () => {
-    const local = new Painter();
+    const local = createRenderer();
 
     try {
       const first = await local.paint("dispose");
@@ -45,7 +45,7 @@ describe("Painter.paint", () => {
       }
       expect(() => third.toJSON()).toThrow("The paint tree was freed");
     } finally {
-      local.free();
+      local.dispose();
     }
   });
 
@@ -336,7 +336,7 @@ describe("font subsets", () => {
     const cyrillic = subset("cyrillic", [0x400, 0x4ff]);
     const greek = subset("greek", [0x370, 0x3ff]);
 
-    await new Painter().paint(
+    await createRenderer().paint(
       { tagName: "div", children: "a" },
       {
         width: 20,
@@ -352,7 +352,7 @@ describe("font subsets", () => {
   });
 });
 
-describe("Painter.paint", () => {
+describe("paint", () => {
   it("fetches the images a <style> element names and paints them", async () => {
     const src = "https://example.com/a.svg";
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>`;
@@ -364,5 +364,26 @@ describe("Painter.paint", () => {
 
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([src]);
     expect(JSON.stringify(tree.toJSON())).toContain(src);
+  });
+});
+
+describe("createRenderer", () => {
+  it("rejects a paint after dispose", async () => {
+    const local = createRenderer();
+
+    local.dispose();
+    await expect(local.paint("x")).rejects.toThrow("freed");
+  });
+
+  it("registers the fonts it was created with once", async () => {
+    const bytes = await readFile(
+      join(import.meta.dir, "../../assets/fonts/geist/Geist[wght].woff2"),
+    );
+    const data = mock(() => bytes);
+    using local = createRenderer({ fonts: [{ name: "Held", data }] });
+
+    await local.paint("a");
+    await local.paint("b");
+    expect(data).toHaveBeenCalledTimes(1);
   });
 });

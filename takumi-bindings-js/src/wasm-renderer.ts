@@ -1,10 +1,11 @@
+import { type Cache, createCache, type SharedCacheOptions } from "./cache";
 import {
   type FontBackend,
   type FontLoader,
   FontRegistry,
   type RegisteredFamilyLike,
 } from "./renderer";
-import type { CacheStats, CssInput } from "./types";
+import type { CacheKind, CacheOptions, CacheStats, CssInput } from "./types";
 
 /**
  * A wasm binding renderer whose fonts a {@link FontRegistry} loads.
@@ -12,11 +13,30 @@ import type { CacheStats, CssInput } from "./types";
  * @internal
  */
 export type WasmBinding<TFamily extends RegisteredFamilyLike> = FontBackend<TFamily> & {
-  unregisterFont(family: string): boolean;
-  clearFonts(): void;
   cacheStats(): CacheStats;
+  clearCache(kind?: CacheKind): void;
   free(): void;
 };
+
+/**
+ * A WebAssembly binary, or something that resolves to one: its module namespace, a promise of
+ * either, or a function returning one.
+ *
+ * @internal
+ */
+export type WasmSource<TInit> =
+  | TInit
+  | { default: TInit }
+  | Promise<TInit | { default: TInit }>
+  | (() => Promise<TInit | { default: TInit }>);
+
+async function unwrapSource<TInit>(source: WasmSource<TInit>): Promise<TInit> {
+  const resolved = source instanceof Function ? await source() : await source;
+
+  return typeof resolved === "object" && resolved !== null && "default" in resolved
+    ? resolved.default
+    : resolved;
+}
 
 /**
  * A wasm-bindgen module that loads once, from `init`, `initSync`, or a bundler entry that calls
@@ -82,14 +102,26 @@ export class WasmModule<TInit, TSync, TOutput> {
     return this.output !== undefined;
   }
 
-  /** Settles once the module has loaded, and rejects when nothing has started loading it. */
-  whenLoaded(): Promise<unknown> {
-    return this.loading ?? Promise.reject(new Error("Call init() before rendering"));
+  /**
+   * Settles once the module has loaded. A load not yet started begins from `source`, and rejects
+   * when there is none. Once a load is under way or done, `source` is never read.
+   */
+  whenLoaded(source?: WasmSource<TInit>): Promise<unknown> {
+    if (source !== undefined && this.output === undefined && (!this.loading || this.failed)) {
+      return this.init({ module_or_path: unwrapSource(source) });
+    }
+
+    return (
+      this.loading ??
+      Promise.reject(
+        new Error("The WebAssembly module has not loaded. Pass its binary as `module`"),
+      )
+    );
   }
 }
 
 /**
- * The fonts and memory of a wasm document renderer, such as a PDF renderer or a painter.
+ * The fonts, cache, and memory of a wasm document renderer, such as a PDF renderer or a painter.
  *
  * @internal
  */
@@ -97,24 +129,53 @@ export class WasmRenderer<
   TFamily extends RegisteredFamilyLike,
   TInner extends WasmBinding<TFamily>,
 > {
+  /** The renderer's cache, which starts empty again when `configure` sets it. */
+  readonly cache: Cache;
   private bound: { inner: TInner; fonts: FontRegistry<TFamily> } | undefined;
+  private registering: Promise<unknown> | undefined;
+  private cacheOptions: CacheOptions | undefined;
   private freed = false;
 
   constructor(
     private readonly module: Pick<WasmModule<unknown, unknown, unknown>, "isLoaded" | "whenLoaded">,
-    private readonly create: () => TInner,
+    private readonly create: (cache: CacheOptions | undefined) => TInner,
+    private readonly initialFonts: FontLoader[] = [],
+    cache?: SharedCacheOptions,
   ) {
-    if (module.isLoaded()) {
-      this.bind();
+    this.cache = createCache({
+      configure: (options) => {
+        this.cacheOptions = options;
+        // The renderer it replaces frees its memory once collected, since a render may still use it.
+        this.bound = undefined;
+        this.registering = undefined;
+      },
+      clear: (kind) => this.bound?.inner.clearCache(kind),
+      stats: () => this.bound?.inner.cacheStats(),
+    });
+
+    if (cache) {
+      this.cache.configure(cache);
     }
   }
 
-  /** The renderer and its fonts, made once the module has loaded. */
-  protected async ready(): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
+  /** The renderer and its fonts, made once the module has loaded from `source` or an earlier load. */
+  protected async ready(
+    source?: WasmSource<unknown>,
+  ): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
     this.live();
-    await this.module.whenLoaded();
+    await this.module.whenLoaded(source);
 
-    return this.bind();
+    const bound = this.bind();
+
+    // A registration that failed starts again on the next render.
+    this.registering ??= Promise.all(this.initialFonts.map((font) => bound.fonts.register(font)));
+    await this.registering.catch((error: unknown) => {
+      this.registering = undefined;
+
+      throw error;
+    });
+
+    return bound;
   }
 
   /** The renderer if it has been made, throwing once it has been freed. */
@@ -133,39 +194,11 @@ export class WasmRenderer<
       return bound;
     }
 
-    const inner = this.create();
+    const inner = this.create(this.cacheOptions);
 
     this.bound = { inner, fonts: new FontRegistry(inner) };
 
     return this.bound;
-  }
-
-  /** Registers a font ahead of time, deduped against earlier registrations. */
-  async registerFont(font: FontLoader): Promise<TFamily[]> {
-    const { fonts } = await this.ready();
-
-    return fonts.register(font);
-  }
-
-  /** Removes every face registered under the family `name`, returning whether it had any. */
-  unregisterFont(family: RegisteredFamilyLike): boolean {
-    return this.live()?.inner.unregisterFont(family.name) ?? false;
-  }
-
-  /** What the renderer's caches hold and how their lookups went since it was created. */
-  cacheStats(): CacheStats {
-    if (this.live() || this.module.isLoaded()) {
-      return this.bind().inner.cacheStats();
-    }
-
-    const empty = { current: 0, hits: 0, misses: 0, evictions: 0 };
-
-    return { memory: { current: 0, high: 0 }, images: empty, glyphs: empty, fonts: empty };
-  }
-
-  /** Removes every registered font, leaving the bundled fallback font. */
-  clearFonts(): void {
-    this.live()?.inner.clearFonts();
   }
 
   /** Releases the underlying wasm memory. */

@@ -1,8 +1,10 @@
 import {
+  type Cache,
   type JobEngine,
   type JobPlan,
   isBytes,
   lazy,
+  type RenderInput,
   type Reported,
   resolveDocument,
   runJob,
@@ -12,20 +14,22 @@ import {
   type WasmBinding,
   type WasmModule,
   WasmRenderer,
+  type WasmSource,
 } from "@takumi-rs/bindings-js";
 import type {
   BandInput,
   MeasuredSize,
   MeasureOptions,
-  NodeInput,
   PageRulesInput,
   RenderOptions,
+  RendererOptions,
 } from "./api";
+import type { WasmRendererChoice } from "./wasm";
 import type {
   PageOverride,
   PageRules,
   RegisteredFamily,
-  RendererOptions,
+  RendererOptions as BindingRendererOptions,
 } from "../pkg/takumi_pdf_wasm";
 
 const PAGE_RULES = ["first", "last", "odd", "even"] as const;
@@ -78,13 +82,13 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
 }
 
 /** What the binding reads a document as: HTML as written, a tree as JSON when it can, or JSX rendered. */
-async function resolveNode(input: NodeInput): Promise<unknown> {
+async function resolveNode(input: RenderInput): Promise<unknown> {
   return toNativeSource(await resolveDocument(input));
 }
 
 /** A document's main tree as the binding reads it, and the layout options that carry its bands and the CSS they bring. */
 async function resolveLayout(
-  node: NodeInput,
+  node: RenderInput,
   {
     header,
     footer,
@@ -139,7 +143,9 @@ export type PdfBinding<TJob = unknown> = WasmBinding<RegisteredFamily> &
  */
 export type PdfBackend = {
   module: Pick<WasmModule<unknown, unknown, unknown>, "isLoaded" | "whenLoaded">;
-  create(options?: RendererOptions): PdfBinding;
+  create(options?: BindingRendererOptions): PdfBinding;
+  /** The binary to load when neither the renderer nor an earlier load names one. */
+  source?: () => Promise<WasmSource<unknown>>;
 };
 
 /**
@@ -148,21 +154,34 @@ export type PdfBackend = {
  * @internal
  */
 export class BackendPdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
-  protected constructor(backend: PdfBackend, options?: RendererOptions) {
-    super(backend.module, () => backend.create(options));
+  private readonly source: WasmSource<unknown> | undefined;
+
+  constructor(backend: PdfBackend, options: RendererOptions & WasmRendererChoice = {}) {
+    const { fonts, module, cache, ...binding } = options;
+
+    super(
+      backend.module,
+      (cacheOptions) => backend.create({ ...binding, cache: cacheOptions }),
+      fonts,
+      cache,
+    );
+    this.source = module ?? backend.source;
   }
 
   /** Renders a node tree, JSX, or an HTML string to PDF bytes. */
   render(
-    node: NodeInput,
-    options: RenderOptions & { report: true },
+    node: RenderInput,
+    options: RenderOptions & WasmRendererChoice & { report: true },
   ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-  render(node: NodeInput, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
+  render(
+    node: RenderInput,
+    options?: RenderOptions & WasmRendererChoice,
+  ): Promise<Uint8Array<ArrayBuffer>>;
   async render(
-    node: NodeInput,
-    options: RenderOptions = {},
+    node: RenderInput,
+    { module, ...options }: RenderOptions & WasmRendererChoice = {},
   ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
-    const { inner, fonts } = await this.ready();
+    const { inner, fonts } = await this.ready(module ?? this.source);
     const {
       extras,
       layout: { header, footer, pages, css, ...rest },
@@ -192,8 +211,11 @@ export class BackendPdfRenderer extends WasmRenderer<RegisteredFamily, PdfBindin
    * The returned size is the tree's own, not the space it was laid out
    * against: a box with `width: 100px` measures 100 wide on any page.
    */
-  async measure(node: NodeInput, options: MeasureOptions = {}): Promise<MeasuredSize> {
-    const { inner, fonts } = await this.ready();
+  async measure(
+    node: RenderInput,
+    { module, ...options }: MeasureOptions & WasmRendererChoice = {},
+  ): Promise<MeasuredSize> {
+    const { inner, fonts } = await this.ready(module ?? this.source);
     const {
       extras,
       layout: { css, ...rest },
@@ -224,46 +246,76 @@ function plainBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
     : new Uint8Array(bytes);
 }
 
-/**
- * The functions an entry point exports, each on a renderer `create` makes on first use.
- *
- * @internal
- */
-export type SharedRenderer = {
-  /** Renders with a lazily created shared renderer. */
+/** The functions a renderer has, and a wasm entry's top-level functions with `TChoice` as their `module`. */
+export type RendererFunctions<TChoice extends WasmRendererChoice = Record<never, never>> = {
+  /** Renders a node tree, JSX, or an HTML string to PDF bytes. */
   render(
-    node: NodeInput,
-    options: RenderOptions & { report: true },
+    node: RenderInput,
+    options: RenderOptions & TChoice & { report: true },
   ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-  render(node: NodeInput, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
-  /** Measures with a lazily created shared renderer. */
-  measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
+  render(node: RenderInput, options?: RenderOptions & TChoice): Promise<Uint8Array<ArrayBuffer>>;
+  /** Lays out a node tree without rendering and returns its size in CSS px. */
+  measure(node: RenderInput, options?: MeasureOptions & TChoice): Promise<MeasuredSize>;
 };
 
 /**
- * The functions an entry point exports on a renderer `create` makes on first use.
+ * The functions of the renderer `create` makes on first use.
  *
  * @internal
  */
-export function sharedRenderer(create: () => BackendPdfRenderer): SharedRenderer {
-  const shared = lazy(create);
+export function renderFunctions<TChoice extends WasmRendererChoice = Record<never, never>>(
+  create: () => BackendPdfRenderer,
+): RendererFunctions<TChoice> {
+  const renderer = lazy(create);
 
   function render(
-    node: NodeInput,
-    options: RenderOptions & { report: true },
+    node: RenderInput,
+    options: RenderOptions & TChoice & { report: true },
   ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-  function render(node: NodeInput, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
   function render(
-    node: NodeInput,
-    options?: RenderOptions,
+    node: RenderInput,
+    options?: RenderOptions & TChoice,
+  ): Promise<Uint8Array<ArrayBuffer>>;
+  function render(
+    node: RenderInput,
+    options?: RenderOptions & WasmRendererChoice,
   ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
     return options?.report
-      ? shared().render(node, { ...options, report: true })
-      : shared().render(node, options);
+      ? renderer().render(node, { ...options, report: true })
+      : renderer().render(node, options);
   }
 
   return {
     render,
-    measure: (node: NodeInput, options?: MeasureOptions) => shared().measure(node, options),
+    measure: (node, options) => renderer().measure(node, options),
+  };
+}
+
+/** A renderer that owns its fonts, cache, and memory, apart from the one the top-level functions share. */
+export type Renderer = RendererFunctions & {
+  /** The renderer's cache. */
+  readonly cache: Cache;
+  /** Releases the renderer's fonts and memory. A render after this rejects. */
+  dispose(): void;
+  [Symbol.dispose](): void;
+};
+
+/**
+ * A renderer of its own on `backend`.
+ *
+ * @internal
+ */
+export function rendererOn(
+  backend: PdfBackend,
+  options?: RendererOptions & WasmRendererChoice,
+): Renderer {
+  const renderer = new BackendPdfRenderer(backend, options);
+  const dispose = () => renderer.free();
+
+  return {
+    ...renderFunctions(() => renderer),
+    cache: renderer.cache,
+    dispose,
+    [Symbol.dispose]: dispose,
   };
 }

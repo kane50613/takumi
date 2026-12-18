@@ -5,19 +5,17 @@ description: Look up paint options, tree methods, and the fields of nodes, runs,
 
 ## Entry points
 
-| API                              | Result                                                    |
-| -------------------------------- | --------------------------------------------------------- |
-| `paint(node, options?)`          | A `Promise<PaintTree>` from a shared painter              |
-| `new Painter(options?)`          | A painter with its own registered fonts                   |
-| `painter.paint(node, options?)`  | A `Promise<PaintTree>` from that painter                  |
-| `painter.registerFont(font)`     | Registers a font that stays until you remove it           |
-| `painter.unregisterFont(family)` | Removes every face of a family                            |
-| `painter.clearFonts()`           | Removes every registered font except the bundled fallback |
-| `painter.free()`                 | Releases the painter's WebAssembly memory                 |
+| API                              | Result                                               |
+| -------------------------------- | ---------------------------------------------------- |
+| `paint(node, options?)`          | A `Promise<PaintTree>` from a shared renderer        |
+| `createRenderer(options?)`       | A renderer with its own fonts and cache              |
+| `renderer.paint(node, options?)` | A `Promise<PaintTree>` from that renderer            |
+| `renderer.cache`                 | The renderer's `configure`, `stats`, and `clear`     |
+| `renderer.dispose()`             | Releases the renderer's fonts and WebAssembly memory |
 
 `node` accepts JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees).
 
-`new Painter({ cache })` sets the memory the painter keeps between renders, and which kinds of data it keeps. See [Caching](/docs/caching).
+`createRenderer({ fonts, cache, module })` registers `fonts` when the renderer first paints, sets the memory it keeps between paints and which kinds of data it keeps, and loads the WebAssembly binary on `takumi-paint/no-init`. See [Caching](/docs/caching).
 
 ## Paint options
 

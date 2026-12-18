@@ -1,9 +1,9 @@
+import type { Cache } from "@takumi-rs/bindings-js";
 import type { ElementTree } from "@takumi-rs/bindings-js/tools";
 import type { InitInput } from "@takumi-rs/wasm";
 import { loadBackend } from "./backend/wasm";
 import type { BackendModule } from "./backend/wasm-init";
 import { RendererProvider } from "./backend/renderer";
-import type { Cache } from "./cache";
 import type { Takumi } from "./render";
 import { type Renderer, type RendererOptions, rendererOf } from "./renderer";
 

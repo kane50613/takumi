@@ -49,12 +49,41 @@ describe("WasmModule", () => {
     expect(() => module.initSync({ module: undefined })).toThrow("already loading");
   });
 
-  test("rendering before anything loads the module asks for init", async () => {
+  test("rendering before anything loads the module asks for the binary", async () => {
     const module = new WasmModule(
       async () => "output",
       () => "sync",
     );
 
-    await expect(module.whenLoaded()).rejects.toThrow("Call init()");
+    await expect(module.whenLoaded()).rejects.toThrow("Pass its binary as `module`");
+  });
+});
+
+describe("WasmModule.whenLoaded", () => {
+  test("starts a load from a source, awaiting a function or a module namespace", async () => {
+    const sources: unknown[] = [];
+    const module = new WasmModule<string, string, string>(
+      async (source) => {
+        sources.push(
+          await (typeof source === "object" && "module_or_path" in source
+            ? source.module_or_path
+            : source),
+        );
+
+        return "output";
+      },
+      () => "sync",
+    );
+
+    let read = false;
+
+    await module.whenLoaded(async () => ({ default: "binary" }));
+    await module.whenLoaded(async () => {
+      read = true;
+
+      return "other";
+    });
+    expect(sources).toEqual(["binary"]);
+    expect(read).toBe(false);
   });
 });

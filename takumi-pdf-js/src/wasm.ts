@@ -1,11 +1,10 @@
-import { WasmModule } from "@takumi-rs/bindings-js";
+import { WasmModule, type WasmSource } from "@takumi-rs/bindings-js";
 import initWasm, {
   type InitInput,
-  type InitOutput,
   initSync as initWasmSync,
   PdfRenderer as PdfRendererInternal,
-  type SyncInitInput,
 } from "../pkg/takumi_pdf_wasm";
+import type { RendererOptions } from "./api";
 import type { PdfBackend } from "./renderer";
 
 const wasm = new WasmModule(initWasm, initWasmSync);
@@ -16,14 +15,16 @@ export const wasmBackend: PdfBackend = {
   create: (options) => new PdfRendererInternal(options),
 };
 
-/** Loads the wasm module for `takumi-pdf/no-init`. The other entries load it automatically. */
-export default function init(
-  source?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>,
-): Promise<InitOutput> {
-  return wasm.init(source);
-}
+/** The WebAssembly entry's choice of binary, which the first render or renderer to load it decides. */
+export type WasmRendererChoice = {
+  /** The WebAssembly binary, loaded once for every renderer. */
+  module?: WasmSource<InitInput>;
+};
 
-/** Loads the wasm module from its bytes or a compiled `WebAssembly.Module`. */
-export function initSync(source: { module: SyncInitInput } | SyncInitInput): InitOutput {
-  return wasm.initSync(source);
+/** Options for `createRenderer` on WebAssembly. */
+export type WasmRendererOptions = RendererOptions & WasmRendererChoice;
+
+/** Starts loading the binary a bundler entry carries, which renders then wait for. */
+export function preload(source: WasmSource<InitInput>): void {
+  void wasm.whenLoaded(source);
 }

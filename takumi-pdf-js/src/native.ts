@@ -1,18 +1,21 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import type { Cache } from "@takumi-rs/bindings-js";
 import type { PdfBindingRenderer, RenderJob as NativeJob } from "@takumi-rs/core";
-import type { RendererOptions } from "../pkg/takumi_pdf_wasm";
+import type { RendererOptions } from "./api";
 import {
   BackendPdfRenderer,
   type PdfBackend,
   type PdfBinding,
-  type SharedRenderer,
-  sharedRenderer,
+  type Renderer,
+  type RendererFunctions,
+  renderFunctions,
+  rendererOn,
 } from "./renderer";
-import { initSync, wasmBackend } from "./wasm";
+import { wasmBackend } from "./wasm";
 
 export * from "./api";
-export { default, initSync } from "./wasm";
+export type { Renderer } from "./renderer";
 
 const require = createRequire(import.meta.url);
 
@@ -33,9 +36,8 @@ function nativeBinding(renderer: PdfBindingRenderer): PdfBinding<NativeJob> {
   return {
     registerFont: (font, key) => renderer.registerFont(font, key),
     cachedFonts: (key, pin) => renderer.cachedFonts(key, pin),
-    unregisterFont: (family) => renderer.unregisterFont(family),
-    clearFonts: () => renderer.clearFonts(),
     cacheStats: () => renderer.cacheStats(),
+    clearCache: (kind) => renderer.clearCache(kind),
     // The addon frees the renderer when it is collected.
     free: () => {},
     begin: (source, options, plan, output) => renderer.beginPdf(source, options, plan, output),
@@ -52,23 +54,34 @@ const backend: PdfBackend = Native
       module: { isLoaded: () => true, whenLoaded: () => Promise.resolve() },
       create: (options) => nativeBinding(new Native(options)),
     }
-  : wasmBackend;
+  : {
+      ...wasmBackend,
+      source: async () => readFileSync(new URL("../pkg/takumi_pdf_wasm_bg.wasm", import.meta.url)),
+    };
 
-if (!Native) {
-  initSync({ module: readFileSync(new URL("../pkg/takumi_pdf_wasm_bg.wasm", import.meta.url)) });
+/**
+ * A renderer with its own fonts and memory, apart from the one {@link render} shares.
+ *
+ * @example
+ * ```tsx
+ * import { createRenderer } from "takumi-pdf";
+ *
+ * using renderer = createRenderer({ fonts: ["https://example.com/Inter.woff2"] });
+ * const pdf = await renderer.render(<Invoice />);
+ * ```
+ */
+export function createRenderer(options?: RendererOptions): Renderer {
+  return rendererOn(backend, options);
 }
 
-/** A PDF renderer holding registered fonts. Reuse one instance across renders. */
-export class PdfRenderer extends BackendPdfRenderer {
-  constructor(options?: RendererOptions) {
-    super(backend, options);
-  }
-}
+const shared = new BackendPdfRenderer(backend);
+const functions: RendererFunctions = renderFunctions(() => shared);
 
-const shared = sharedRenderer(() => new PdfRenderer());
+/** The cache of the renderer {@link render} and {@link measure} share. */
+export const cache: Cache = shared.cache;
 
-/** Renders with a lazily created shared {@link PdfRenderer}. */
-export const render: SharedRenderer["render"] = shared.render;
+/** Renders a node tree, JSX, or an HTML string to PDF bytes with a shared renderer. */
+export const render: RendererFunctions["render"] = functions.render;
 
-/** Measures with a lazily created shared {@link PdfRenderer}. */
-export const measure: SharedRenderer["measure"] = shared.measure;
+/** Lays out a node tree as {@link render} would, without rendering it, and returns its size in CSS px. */
+export const measure: RendererFunctions["measure"] = functions.measure;

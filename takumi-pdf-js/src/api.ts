@@ -1,13 +1,16 @@
 import type {
   CssInput,
-  DocumentInput,
   FallbacksLoader,
   FontLoader,
   RenderImagesInput,
+  RenderInput,
+  SharedCacheOptions,
   StrictOption,
 } from "@takumi-rs/bindings-js";
 
-export type { CacheMode, CacheOptions, RendererOptions } from "../pkg/takumi_pdf_wasm";
+import type { RendererOptions as BindingRendererOptions } from "../pkg/takumi_pdf_wasm";
+
+export type { CacheMode, CacheOptions } from "../pkg/takumi_pdf_wasm";
 export type { FontLoader, RenderImagesInput } from "@takumi-rs/bindings-js";
 export type {
   DefaultFallbacksOptions,
@@ -20,11 +23,16 @@ export * from "@takumi-rs/bindings-js/tools";
 export { PageNumber, TargetPageNumber, TotalPages } from "./primitives";
 export type { CounterProps, CounterStyle } from "./primitives";
 
-/** A document input: a takumi node tree, JSX, or an HTML string. */
-export type NodeInput = DocumentInput;
+/** Options for `createRenderer`. */
+export type RendererOptions = Omit<BindingRendererOptions, "cache"> & {
+  /** The cache the renderer keeps across renders, as `cache.configure` sets it. */
+  cache?: SharedCacheOptions;
+  /** Fonts every render can use, registered once the renderer starts and kept until it is disposed. */
+  fonts?: FontLoader[];
+};
 
-/** A band on a page: a document input, or `false` for none. */
-export type BandInput = NodeInput | false;
+/** A band on a page: a render input, or `false` for none. */
+export type BandInput = RenderInput | false;
 
 /** What some pages draw instead of the document's own bands. A field left out falls through. */
 export type PageOverrideInput = {
@@ -140,7 +148,7 @@ type ViewportOptions = {
 };
 
 /**
- * Options for {@link PdfRenderer.measure}: page geometry (or a viewport) plus
+ * Options for `measure`: page geometry (or a viewport) plus
  * layout resources. Margins do not affect the result.
  */
 export type MeasureOptions = (
