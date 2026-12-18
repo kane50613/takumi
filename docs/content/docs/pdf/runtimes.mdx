@@ -5,7 +5,7 @@ description: Import takumi-js/pdf on Node.js and Bun, or takumi-js/wasm/pdf on C
 
 Pick the entry by runtime, as you do for images. `takumi-js/pdf` renders on the native addon in Node.js, Bun, and Deno. `takumi-js/wasm/pdf` renders with WebAssembly anywhere else, such as Cloudflare Workers and the browser. Both export the same `render`, `measure`, `createRenderer`, and `cache`.
 
-The top-level functions render on the renderer that `takumi-js` or `takumi-js/wasm` renders images on, so a PDF and an image share registered fonts and caches. On WebAssembly, the PDF code is a separate chunk of the binary, fetched the first time you render a PDF. An app that only renders images never loads it.
+The top-level functions render on the renderer that `takumi-js` or `takumi-js/wasm` renders images on, and on a renderer of your own when you pass `renderer`, so a PDF and an image share registered fonts and caches. On WebAssembly, the PDF code is a separate chunk of the binary, fetched the first time you render a PDF. An app that only renders images never loads it.
 
 A server route returns the bytes with the `application/pdf` content type:
 
@@ -32,7 +32,7 @@ import wasmUrl from "@takumi-rs/wasm/wasm-url";
 const pdf = await render("<h1>Invoice 1042</h1>", { module: fetch(wasmUrl) });
 ```
 
-The binary loads once per page, so only the first render needs `module`. `createRenderer({ module })` takes it the same way. To save the bytes as a file, wrap them in a `Blob`:
+The binary loads once per page, so only the first render needs `module`. `createRenderer({ module })` takes it the same way, and a render that passes that renderer needs no `module`. To save the bytes as a file, wrap them in a `Blob`:
 
 ```ts title="Download the PDF"
 import { render } from "takumi-js/wasm/pdf";

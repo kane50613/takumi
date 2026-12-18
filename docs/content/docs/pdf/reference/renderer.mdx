@@ -3,14 +3,15 @@ title: createRenderer
 description: Keep fonts across renders with createRenderer, and measure a band with measure().
 ---
 
-The `render()` and `measure()` functions use one renderer shared by every call. Call `createRenderer()` to keep fonts and a cache of your own, such as one per tenant.
+The `render()` and `measure()` functions use the renderer `takumi-js` renders images on, shared by every call. To keep fonts and a cache of your own, such as one per tenant, call `createRenderer()` and pass the renderer as `renderer`. It renders images, PDFs, and paint trees alike, so they register fonts and cache glyphs once.
 
-```ts twoslash title="Reuse fonts"
-import { createRenderer } from "takumi-js/pdf";
+```tsx twoslash title="Reuse fonts"
+import { createRenderer, render } from "takumi-js/pdf";
 
 using renderer = createRenderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
 
-const pdf = await renderer.render("<h1>Invoice 1042</h1>");
+const pdf = await render("<h1>Invoice 1042</h1>", { renderer });
+const png = await renderer.render(<h1>Invoice 1042</h1>, { width: 1200, height: 630 });
 ```
 
 The renderer registers `fonts` when it first renders and keeps them until you dispose of it. A font listed in a render's `fonts` is reused while the renderer's [cache](/docs/caching) keeps it, and loads again after the cache drops it.
@@ -21,12 +22,7 @@ The renderer registers `fonts` when it first renders and keeps them until you di
 | `cache`  | The memory the renderer keeps between renders. See [Caching](/docs/caching)                         |
 | `module` | The WebAssembly binary, for `takumi-js/wasm/pdf`. See [Runtimes](/docs/pdf/runtimes#in-the-browser) |
 
-| Member                     | Effect                                                                                                     |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `render(input, options?)`  | Renders to PDF bytes. Takes the [`render()` options](/docs/pdf/reference/render)                           |
-| `measure(input, options?)` | Returns the laid-out `{ width, height }` in CSS px                                                         |
-| `cache`                    | The renderer's `configure`, `stats`, and `clear`. See [Caching](/docs/caching#which-renderer-owns-a-cache) |
-| `dispose()`                | Releases the renderer's fonts and WebAssembly memory. A render after it rejects                            |
+`createRenderer` in `takumi-js/pdf` is the one from `takumi-js`, and in `takumi-js/wasm/pdf` the one from `takumi-js/wasm`. Pass `renderer` only to the entry of the backend that made it. Its members are those of [`createRenderer`](/docs/reference/render), with `render` writing images. `render()` and `measure()` from the PDF entry take it as `renderer`, and `dispose()` releases it for every output.
 
 ## measure()
 

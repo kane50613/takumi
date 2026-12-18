@@ -12,10 +12,7 @@ export type RendererOptions = {
 };
 
 /** A renderer that owns its fonts, cache, and memory, apart from the one `render` shares. */
-export type Renderer<TChoice extends RendererChoice> = Takumi<TChoice> & Owned;
-
-/** What a caller owns with a renderer: its cache, and `dispose`, which releases it. */
-export type Owned = {
+export type Renderer<TChoice extends RendererChoice> = Takumi<TChoice> & {
   /** The renderer's cache. */
   readonly cache: Cache;
   /** Releases the renderer's fonts and memory. A render after this rejects. */
@@ -24,14 +21,15 @@ export type Owned = {
 };
 
 /**
- * The cache and disposal of the renderer `provider` gives, with `options.cache` applied.
+ * The render functions and cache of `provider`, whose backend each render picks with `module`.
  *
  * @internal
  */
-export function ownedBy<TModule>(
+export function rendererOf<TChoice extends RendererChoice, TModule>(
   provider: RendererProvider<TModule>,
+  module: (choice: TChoice | undefined) => TModule | undefined,
   options: RendererOptions = {},
-): Owned {
+): Renderer<TChoice> {
   const cache = createCache({
     configure: (options) => provider.configure({ cache: options }),
     clear: (kind) => provider.clearCache(kind),
@@ -44,21 +42,10 @@ export function ownedBy<TModule>(
 
   const dispose = () => provider.dispose();
 
-  return { cache, dispose, [Symbol.dispose]: dispose };
-}
-
-/**
- * The render functions and cache of `provider`, whose backend each render picks with `module`.
- *
- * @internal
- */
-export function rendererOf<TChoice extends RendererChoice, TModule>(
-  provider: RendererProvider<TModule>,
-  module: (choice: TChoice | undefined) => TModule | undefined,
-  options: RendererOptions = {},
-): Renderer<TChoice> {
   return {
     ...createTakumi<TChoice>((choice, run) => provider.use(module(choice), run)),
-    ...ownedBy(provider, options),
+    cache,
+    dispose,
+    [Symbol.dispose]: dispose,
   };
 }

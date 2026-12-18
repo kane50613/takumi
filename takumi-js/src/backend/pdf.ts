@@ -4,7 +4,7 @@ import type {
   MeasureOptions,
   RenderOptions as PdfRenderOptions,
 } from "@takumi-rs/bindings-js/pdf";
-import type { RendererProvider } from "./renderer";
+import type { Renderers } from "./renderer";
 import type { BackendRenderer } from "./types";
 
 /** The PDF functions of a backend, which render on a renderer it made. */
@@ -21,7 +21,7 @@ export type PdfBackend = {
   ): Promise<MeasuredSize>;
 };
 
-/** The PDF functions of a renderer, and of an entry's top-level ones with `TChoice` beside their options. */
+/** An entry's PDF functions, with `TChoice` beside their options. */
 export type PdfFunctions<TChoice = Record<never, never>> = {
   /** Renders a node tree, JSX, or an HTML string to PDF bytes. */
   render(
@@ -34,13 +34,13 @@ export type PdfFunctions<TChoice = Record<never, never>> = {
 };
 
 /**
- * The PDF functions on the renderer `provider` gives, whose binary each call picks with `module`,
- * calling the backend `load` resolves to.
+ * The PDF functions of a backend's `renderers`: on the renderer a call names as `renderer`, else on
+ * the shared one with the binary `module` picks, calling the backend `load` resolves to.
  *
  * @internal
  */
-export function pdfFunctions<TChoice extends { module?: unknown }, TModule>(
-  provider: RendererProvider<TModule>,
+export function pdfFunctions<TChoice extends { module?: unknown; renderer?: object }, TModule>(
+  renderers: Renderers<TModule>,
   load: () => Promise<PdfBackend>,
   module: (choice: TChoice | undefined) => TModule | undefined,
 ): PdfFunctions<TChoice> {
@@ -56,8 +56,8 @@ export function pdfFunctions<TChoice extends { module?: unknown }, TModule>(
     node: RenderInput,
     options?: PdfRenderOptions & TChoice,
   ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
-    // The binding ignores `module`, which picks the binary the renderer loads.
-    return provider.use(module(options), async (renderer) =>
+    // The binding ignores `module` and `renderer`, which pick the renderer.
+    return renderers.use(options?.renderer, module(options), async (renderer) =>
       (await load()).renderPdf(renderer, node, options),
     );
   }
@@ -65,7 +65,7 @@ export function pdfFunctions<TChoice extends { module?: unknown }, TModule>(
   return {
     render,
     measure: (node, options) =>
-      provider.use(module(options), async (renderer) =>
+      renderers.use(options?.renderer, module(options), async (renderer) =>
         (await load()).measurePdf(renderer, node, options),
       ),
   };

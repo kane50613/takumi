@@ -1,11 +1,8 @@
 import type { PaintOptions, PaintTree } from "@takumi-rs/wasm/paint";
 import type { RenderInput } from "@takumi-rs/bindings-js";
-import { RendererProvider } from "../backend/renderer";
-import { loadBackend } from "../backend/wasm";
-import type { BackendModule } from "../backend/wasm-init";
 import type { BackendRenderer } from "../backend/types";
-import { sharedProvider, type WasmRendererChoice, type WasmRendererOptions } from "../portable";
-import { type Owned, ownedBy } from "../renderer";
+import { renderers, type WasmRendererChoice } from "../portable";
+import type { Renderer } from "../renderer";
 
 export {
   defaultFallbacks,
@@ -26,7 +23,8 @@ export type {
   TakumiWarning,
 } from "@takumi-rs/bindings-js/tools";
 export type { FontLoader } from "@takumi-rs/core";
-export { cache } from "../portable";
+export { cache, createRenderer } from "../portable";
+export type { Renderer, RendererOptions } from "../renderer";
 export type { WasmRendererChoice, WasmRendererOptions } from "../portable";
 export type {
   BlendMode,
@@ -68,61 +66,34 @@ type PaintBackend = {
   paint(renderer: BackendRenderer, node: RenderInput, options?: PaintOptions): Promise<PaintTree>;
 };
 
-/** Paints `node` on the renderer `provider` gives, whose binary `module` picks. */
-function paintOn(
-  provider: RendererProvider<BackendModule>,
-  node: RenderInput,
-  options: (PaintOptions & WasmRendererChoice) | undefined,
-  module: BackendModule | undefined,
-): Promise<PaintTree> {
-  // Its own entry, so a render that never paints never loads the paint chunk.
-  return provider.use(module, async (renderer) => {
-    const backend: PaintBackend = await import("@takumi-rs/wasm/paint");
-
-    return backend.paint(renderer, node, options);
-  });
-}
-
-/** A painter that owns its fonts, cache, and memory, apart from the one `paint` shares. */
-export type Renderer = Owned & {
-  /** Lays out a render input and returns what painting it would draw. */
-  paint(node: RenderInput, options?: PaintOptions): Promise<PaintTree>;
+/** The entry's choice of binary, and of renderer: one `createRenderer` made, else the shared one. */
+export type PaintRendererChoice = WasmRendererChoice & {
+  /** A renderer from `createRenderer`, whose fonts and cache the tree shares with its images. */
+  renderer?: Renderer<Record<never, never>>;
 };
 
 /**
- * A painter with its own fonts, cache, and memory, apart from the one {@link paint} shares.
- *
- * @example
- * ```tsx
- * import { createRenderer } from "takumi-js/paint";
- *
- * using renderer = createRenderer({ fonts: ["https://example.com/Inter.woff2"] });
- * const tree = await renderer.paint(<div tw="text-6xl">Hello</div>);
- * ```
- */
-export function createRenderer(options?: WasmRendererOptions): Renderer {
-  const provider = new RendererProvider<BackendModule>(loadBackend, options?.fonts);
-
-  return {
-    paint: (node, paintOptions) => paintOn(provider, node, paintOptions, options?.module),
-    ...ownedBy(provider, options),
-  };
-}
-
-/**
  * Lays out a render input and returns what painting it would draw, on the WebAssembly renderer
- * `takumi-js/wasm` renders images on, so the two share fonts, caches, and memory.
+ * `takumi-js/wasm` renders images on, or on `renderer`, so the two share fonts, caches, and memory.
  *
  * @example
  * ```tsx
- * import { paint } from "takumi-js/paint";
+ * import { createRenderer, paint } from "takumi-js/paint";
  *
  * const tree = await paint(<div tw="text-6xl">Hello</div>, { width: 1200, height: 630 });
+ *
+ * using renderer = createRenderer({ fonts: ["https://example.com/Inter.woff2"] });
+ * const own = await paint(<p>Hello</p>, { renderer });
  * ```
  */
 export function paint(
   node: RenderInput,
-  options?: PaintOptions & WasmRendererChoice,
+  options?: PaintOptions & PaintRendererChoice,
 ): Promise<PaintTree> {
-  return paintOn(sharedProvider, node, options, options?.module);
+  // Its own entry, so a render that never paints never loads the paint chunk.
+  return renderers.use(options?.renderer, options?.module, async (renderer) => {
+    const backend: PaintBackend = await import("@takumi-rs/wasm/paint");
+
+    return backend.paint(renderer, node, options);
+  });
 }

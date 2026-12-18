@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { cache, createRenderer } from "takumi-js/paint";
+import { cache } from "takumi-js/paint";
+import { createRenderer } from "./renderer";
 
 const doc = { tagName: "div", children: "Hello" };
 

@@ -145,14 +145,14 @@ declare const accounts: { id: string }[];
 declare function Statement(props: { account: (typeof accounts)[number] }): ReactNode;
 declare function save(id: string, pdf: Uint8Array): Promise<void>;
 // ---cut---
-import { createRenderer, googleFonts } from "takumi-js/pdf";
+import { createRenderer, googleFonts, render } from "takumi-js/pdf";
 
 // [!code highlight]
 using renderer = createRenderer();
 const fonts = await googleFonts({ families: ["Inter"] });
 
 for (const account of accounts) {
-  const pdf = await renderer.render(<Statement account={account} />, { fonts });
+  const pdf = await render(<Statement account={account} />, { fonts, renderer });
   await save(account.id, pdf);
 }
 ```

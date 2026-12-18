@@ -3,11 +3,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type BoxNode,
-  createRenderer,
   type PaintTree,
   type SerializedPaintTree,
   type TextRun,
 } from "takumi-js/paint";
+import { createRenderer } from "./renderer";
 
 const painter = createRenderer();
 

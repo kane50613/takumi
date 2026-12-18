@@ -5,13 +5,12 @@ description: Look up paint options, tree methods, and the fields of nodes, runs,
 
 ## Entry points
 
-| API                              | Result                                               |
-| -------------------------------- | ---------------------------------------------------- |
-| `paint(node, options?)`          | A `Promise<PaintTree>` from a shared renderer        |
-| `createRenderer(options?)`       | A renderer with its own fonts and cache              |
-| `renderer.paint(node, options?)` | A `Promise<PaintTree>` from that renderer            |
-| `renderer.cache`                 | The renderer's `configure`, `stats`, and `clear`     |
-| `renderer.dispose()`             | Releases the renderer's fonts and WebAssembly memory |
+| API                        | Result                                                                    |
+| -------------------------- | ------------------------------------------------------------------------- |
+| `paint(node, options?)`    | A `Promise<PaintTree>` from a shared renderer, or from `options.renderer` |
+| `createRenderer(options?)` | A renderer with its own fonts and cache, from `takumi-js/wasm`            |
+| `renderer.cache`           | The renderer's `configure`, `stats`, and `clear`                          |
+| `renderer.dispose()`       | Releases the renderer's fonts and WebAssembly memory                      |
 
 `node` accepts JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees).
 

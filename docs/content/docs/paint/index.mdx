@@ -69,18 +69,18 @@ for (const node of tree.nodes) {
 
 ## Reuse a renderer
 
-`paint()` uses one shared renderer. Call `createRenderer()` to keep fonts and a cache of your own. Declare it with `using` to release its WebAssembly memory at the end of the scope, or call `dispose()`.
+`paint()` uses the renderer `takumi-js/wasm` renders images on. To keep fonts and a cache of your own, call `createRenderer()` and pass the renderer as `renderer`. Declare it with `using` to release its WebAssembly memory at the end of the scope, or call `dispose()`.
 
 ```tsx twoslash title="renderer.tsx"
-import { createRenderer } from "takumi-js/paint";
+import { createRenderer, paint } from "takumi-js/paint";
 
 using renderer = createRenderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
 
-const tree = await renderer.paint(<p>Hello</p>, { width: 320 });
+const tree = await paint(<p>Hello</p>, { width: 320, renderer });
 console.log(tree.height);
 ```
 
-`createRenderer()` takes `fonts`, the same [`cache` option](/docs/caching) as every renderer, and the WebAssembly binary as `module`.
+`createRenderer` here is the one from `takumi-js/wasm`, so the same renderer also renders images and PDFs. It takes `fonts`, the [`cache` option](/docs/caching), and the WebAssembly binary as `module`.
 
 ## Runtimes
 

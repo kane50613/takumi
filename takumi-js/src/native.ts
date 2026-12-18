@@ -1,7 +1,7 @@
 import type { Cache } from "@takumi-rs/bindings-js";
 import type { ElementTree } from "@takumi-rs/bindings-js/tools";
 import { loadBackend } from "./backend/native";
-import { RendererProvider } from "./backend/renderer";
+import { Renderers } from "./backend/renderer";
 import type { NativeRendererChoice, Takumi } from "./render";
 import { type Renderer, type RendererOptions, rendererOf } from "./renderer";
 
@@ -19,17 +19,22 @@ import { type Renderer, type RendererOptions, rendererOf } from "./renderer";
  * ```
  */
 export function createRenderer(options?: RendererOptions): Renderer<NativeRendererChoice> {
-  return rendererOf(new RendererProvider(loadBackend, options?.fonts), () => undefined, options);
+  const provider = renderers.provider(options?.fonts);
+  const renderer = rendererOf<NativeRendererChoice, never>(provider, () => undefined, options);
+
+  renderers.adopt(renderer, provider, undefined);
+
+  return renderer;
 }
 
 /**
- * The renderer `render` and the other functions share, which `takumi-js/pdf` renders on too.
+ * The native renderers, which `takumi-js/pdf` renders on too.
  *
  * @internal
  */
-export const sharedProvider: RendererProvider = new RendererProvider(loadBackend);
+export const renderers: Renderers = new Renderers(loadBackend);
 
-const takumi = rendererOf<NativeRendererChoice, never>(sharedProvider, () => undefined);
+const takumi = rendererOf<NativeRendererChoice, never>(renderers.shared, () => undefined);
 
 /**
  * Renders a React element, HTML string, or node tree into an image on the native renderer,
