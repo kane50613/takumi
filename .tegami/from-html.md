@@ -8,7 +8,7 @@ packages:
 
 # `fromHtml` turns HTML into the element tree `render` reads
 
-`takumi-js` and `takumi-js/wasm` export `fromHtml`, which resolves to the element tree an HTML string parses to. Store that tree, edit it, and render it later: it draws the same image as the HTML, since Takumi's own parser builds it. It takes over from `fromHtml` in the v2 `@takumi-rs/helpers/html`.
+`takumi-js` exports `fromHtml`, which resolves to the element tree an HTML string parses to. Store that tree, edit it, and render it later: it draws the same image as the HTML, since Takumi's own parser builds it. It takes over from `fromHtml` in the v2 `@takumi-rs/helpers/html`.
 
 Markup with several nodes at its top, such as a `<style>` before a `<div>`, resolves to a fragment, `{ children: [...] }`, which an element tree accepts anywhere a child goes.
 

@@ -16,6 +16,6 @@ The API and the bytes are the same. Rendering a long report five times in a row 
 | Memory while rendering                        | 124–144 MB  | 59–62 MB |
 | Memory once idle                              | 90 MB       | 57 MB    |
 
-Where `@takumi-rs/core` has no binary for the platform, `takumi-pdf` falls back to WebAssembly as before. Browsers, Cloudflare Workers, and the other entries keep WebAssembly.
+Browsers and Cloudflare Workers keep WebAssembly.
 
-The native binding also decodes JPEG, so a CSS `filter` on a JPEG image now renders there. The WebAssembly build still rejects it with `Image could not be decoded`.
+The native binding also decodes JPEG, so a CSS `filter` on a JPEG image now renders there.
