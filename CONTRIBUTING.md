@@ -150,12 +150,13 @@ Document each layer by where it lives, who shares it, and when its entries go aw
 
 ### API naming and parameters
 
-These rules cover every public API in `takumi-js`, `takumi-pdf`, `takumi-paint`, the bindings, and the `takumi` crate. They follow the [W3C TAG Web Platform Design Principles](https://w3ctag.github.io/design-principles/), the [Deno style guide](https://docs.deno.com/runtime/contributing/style_guide/), and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/). Where these sources disagree, follow the web platform, since takumi's users already write JSX, HTML, and CSS.
+These rules cover every public API in `takumi-js`, `takumi-pdf`, `takumi-paint`, the bindings, and the `takumi` crate. They follow the [W3C TAG Web Platform Design Principles](https://w3ctag.github.io/design-principles/), the [Deno style guide](https://docs.deno.com/runtime/contributing/style_guide/), and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/). Where these sources disagree, follow the web platform, since takumi's users already write JSX, HTML, and CSS. Where the web platform has no answer, follow the libraries web developers already use, such as React and the unified ecosystem's [hast](https://github.com/syntax-tree/hast).
 
 #### Names
 
 - Give one concept one name in every package and in both languages, apart from casing. `CacheMode` is `CacheMode` in Rust and TypeScript, and the content a render takes has one type name in `takumi-js`, `takumi-pdf`, and `takumi-paint`.
 - Use the web platform's name for a web concept, such as a CSS property, an HTML element or attribute, `signal` for an `AbortSignal`, and `fetch` for a fetch function.
+- Name the fields of an element tree after the DOM, as hast does: `tagName` in lowercase, `attributes`, and `children`, which holds both elements and text.
 - Name a thing for what it does, not for how takumi implements it. Keep `wasm`, `napi`, and crate names out of option names, except in the options that load a WebAssembly binary.
 - Start the name of a function that acts with its verb. `render` writes an image, SVG, or PDF, `measure` returns a size, `paint` returns a paint tree, `parse` reads text into a structure, and `create` returns a resource the caller owns.
 - Name a function that builds a value for the caller to pass back after that value, as `googleFonts()` and `defaultFallbacks()` are.
@@ -174,7 +175,7 @@ These rules cover every public API in `takumi-js`, `takumi-pdf`, `takumi-paint`,
 #### Results and errors
 
 - Resolve to the result most callers need, such as the bytes of a render or the size from a measure. With `report: true`, resolve to `{ output, warnings, timings }` plus the facts of that render, such as a PDF's page count. sharp's [`resolveWithObject`](https://sharp.pixelplumbing.com/api-output) sets this precedent.
-- Change a return type only through an option TypeScript can narrow, such as `format` and `report`. Declare one overload per return type, as the [Azure SDK TypeScript guidelines](https://azure.github.io/azure-sdk/typescript_design.html) recommend for correlated parameters.
+- Change a return type only through an option TypeScript can narrow, such as `format` and `report`. Declare one overload per return type, as `ReadableStream.getReader({ mode: "byob" })` returns a different reader for its `mode`. When the behavior differs beyond the return type, add a separate function instead.
 - Return a `Promise` from any function that can fetch or render. Add a synchronous variant only for a caller that cannot await.
 - Throw a `TakumiError` whose `code` is a kebab-case string. Give each warning a `code` the same way.
 - Build a resource the caller owns with `create<Thing>(options)`, and return an object with `dispose()` and `Symbol.dispose`. Do not export a class whose constructor loads anything.
