@@ -17,7 +17,8 @@ import {
   resolveImageLoaders,
   type WrapperOptions,
 } from "./renderer";
-import { warnUndrawn } from "./warning";
+import type { Reported, TakumiWarning } from "./types";
+import { warnGiven, warnUndrawn } from "./warning";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -157,7 +158,7 @@ export type NeedsRequest = {
  *
  * @internal
  */
-export type SourceReader = (request: NeedsRequest) => Awaitable<SourceNeeds>;
+export type SourceReader = (request: NeedsRequest) => Awaitable<Reported<SourceNeeds>>;
 
 /**
  * The options and listed fonts a binding's `needs` takes for `request` on top of `layout`.
@@ -208,6 +209,8 @@ type PreparedState<TSource, TLayout> = {
   fontFetch: Omit<FetchOptions, "signal">;
   /** Reads the source again with `failedFontFiles`, so their rules move on to their next `src`. */
   reread: (failedFontFiles: string[]) => Awaitable<SourceNeeds>;
+  /** The warnings reading the source gave that no render has printed yet. */
+  warnings: TakumiWarning[];
 };
 
 let createPrepared: <TSource, TLayout>(
@@ -354,10 +357,18 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   source: TSource,
   layout: TLayout,
   extras: SourceExtras,
-  needs: SourceReader,
+  reader: SourceReader,
   fetchMissing: boolean,
 ): Promise<PreparedState<TSource, TLayout>> {
   const { fonts, fontFamilies, images = [], signal, loadFallbacks } = extras;
+  const warnings: TakumiWarning[] = [];
+  const needs = async (request: NeedsRequest): Promise<SourceNeeds> => {
+    const read = await reader(request);
+
+    warnings.push(...read.warnings);
+
+    return read.output;
+  };
 
   signal?.throwIfAborted();
 
@@ -615,6 +626,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     failedFontFiles,
     fontFetch: fetchOptions,
     reread,
+    warnings,
   };
 }
 
@@ -649,7 +661,7 @@ export function renderPrepared<
     source: TSource,
     options: TLayout & Omit<TOutput, "signal"> & Omit<NeedsRequest, "fonts">,
     signal: AbortSignal | undefined,
-  ) => Awaitable<TResult>,
+  ) => Awaitable<Reported<TResult>>,
 ): Promise<TResult> {
   const state = stateOf(prepared);
   const { signal, ...encoding } = output;
@@ -704,5 +716,10 @@ export function renderPrepared<
       },
       { files, implicitFamilies: state.implicitFamilies },
     )
+    .then(({ output, warnings }) => {
+      warnGiven([...state.warnings.splice(0), ...warnings]);
+
+      return output;
+    })
     .finally(() => registry.dropUnkept(state.loadedFonts));
 }

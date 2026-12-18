@@ -1,72 +1,72 @@
-//! Takumi's warnings, printed with `console.warn` on the JS thread.
+//! The warnings a call gives, handed to JS with its output.
 
-use std::{ptr, sync::Arc};
+use napi::{Env, bindgen_prelude::*, sys};
+use napi_derive::napi;
+use takumi_core::diagnostics::{self, Warning};
 
-use arc_swap::ArcSwapOption;
-use napi::{
-  Env,
-  bindgen_prelude::*,
-  sys,
-  threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
-};
-use takumi_bindings_common::warning::WarningLog;
+use crate::pool::install;
 
-/// Calls into the JS thread with a warning, without keeping its event loop alive.
-type PrintWarning = ThreadsafeFunction<String, (), String, Status, false, true>;
-
-/// The function warnings logged on any thread reach a live JS thread through.
-static PRINT: ArcSwapOption<PrintWarning> = ArcSwapOption::const_empty();
-
-/// Prints takumi's warnings, such as an unsupported CSS property, with `console.warn`.
-pub(crate) fn forward_warnings(env: &Env) -> Result<()> {
-  if PRINT.load().is_some() {
-    return Ok(());
-  }
-
-  let print = Arc::new(
-    env
-      .create_function_from_closure("printTakumiWarning", |ctx| {
-        // A `console.warn` that throws must not fail the render that logged the warning.
-        let _ = console_warn(ctx.env, ctx.first_arg()?);
-
-        Ok(())
-      })?
-      .build_threadsafe_function()
-      .weak::<true>()
-      .callee_handled::<false>()
-      .build()?,
-  );
-
-  PRINT.store(Some(Arc::clone(&print)));
-  // An exiting environment, such as a worker thread, takes its function back, so the next renderer
-  // in a live one installs its own.
-  env.add_env_cleanup_hook(Some(print), |print| {
-    PRINT.compare_and_swap(&print, None);
-  })?;
-  WarningLog::install(send);
-
-  Ok(())
+/// A warning a call gave, by its code and the text takumi prints for it.
+#[napi(object, js_name = "NativeWarning")]
+pub struct TakumiWarning {
+  /// The warning's kind, such as `unsupported-css`.
+  pub code: String,
+  /// What went wrong and what to do about it.
+  pub message: String,
 }
 
-fn send(message: String) {
-  if let Some(print) = PRINT.load().as_ref() {
-    print.call(message, ThreadsafeFunctionCallMode::NonBlocking);
+impl From<Warning> for TakumiWarning {
+  fn from(warning: Warning) -> Self {
+    Self {
+      code: warning.code().as_str().to_owned(),
+      message: warning.to_string(),
+    }
   }
 }
 
-fn console_warn(env: &Env, message: String) -> Result<()> {
-  let console: Object = env.get_global()?.get_named_property("console")?;
-  let warn: Function<String, Unknown> = console.get_named_property("warn")?;
+/// A call's output with the warnings it gave, which reaches JS as `{ output, warnings }`.
+pub struct Reported<T> {
+  output: T,
+  warnings: Vec<Warning>,
+}
 
-  if let Err(error) = warn.apply(console, message) {
-    let mut exception = ptr::null_mut();
+impl<T> Reported<T> {
+  /// The same warnings with `output` turned into what JS receives.
+  pub(crate) fn map<U>(self, map: impl FnOnce(T) -> U) -> Reported<U> {
+    Reported {
+      output: map(self.output),
+      warnings: self.warnings,
+    }
+  }
+}
 
-    // SAFETY: `env` is the live environment of this JS thread, where the failed call left its
-    // exception pending.
-    unsafe { sys::napi_get_and_clear_last_exception(env.raw(), &mut exception) };
-
-    return Err(error);
+impl<T> TypeName for Reported<T> {
+  fn type_name() -> &'static str {
+    "Reported"
   }
 
-  Ok(())
+  fn value_type() -> ValueType {
+    ValueType::Object
+  }
+}
+
+impl<T: ToNapiValue> ToNapiValue for Reported<T> {
+  unsafe fn to_napi_value(env: sys::napi_env, value: Self) -> Result<sys::napi_value> {
+    let env = Env::from_raw(env);
+    let mut object = Object::new(&env)?;
+    let warnings: Vec<TakumiWarning> = value.warnings.into_iter().map(Into::into).collect();
+
+    object.set_named_property("output", value.output)?;
+    object.set_named_property("warnings", warnings)?;
+
+    // SAFETY: `env` is the live environment this conversion was called with.
+    unsafe { Object::to_napi_value(env.raw(), object) }
+  }
+}
+
+/// Runs `op` on the owned pool, collecting the warnings it gives there.
+pub(crate) fn reported<T: Send>(op: impl FnOnce() -> Result<T> + Send) -> Result<Reported<T>> {
+  let (output, warnings) = install(|| diagnostics::collect(op));
+
+  output.map(|output| Reported { output, warnings })
 }

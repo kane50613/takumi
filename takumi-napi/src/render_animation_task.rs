@@ -14,8 +14,8 @@ use takumi_raster::{RenderOptions, SequentialScene, write_animation};
 
 use crate::{
   NodeSource, deserialize_with_tracing, map_error,
-  pool::install,
   renderer::{AnimationScene, RendererState},
+  warning::{Reported, reported},
 };
 
 /// An animation's scenes and what they lay out with, read on the JS thread.
@@ -97,8 +97,8 @@ impl AnimationInput {
 pub struct RenderAnimationTask(pub(crate) AnimationInput);
 
 impl Task for RenderAnimationTask {
-  type Output = Vec<u8>;
-  type JsValue = Buffer;
+  type Output = Reported<Vec<u8>>;
+  type JsValue = Reported<Buffer>;
 
   fn compute(&mut self) -> Result<Self::Output> {
     let options = &self.0.options;
@@ -108,7 +108,7 @@ impl Task for RenderAnimationTask {
       .raster(options.quality, options.lossless);
     let fps = options.fps;
 
-    install(move || {
+    reported(move || {
       let scenes = self
         .0
         .scenes()?
@@ -129,6 +129,6 @@ impl Task for RenderAnimationTask {
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(output.into())
+    Ok(output.map(Into::into))
   }
 }

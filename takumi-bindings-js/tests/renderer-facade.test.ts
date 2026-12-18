@@ -1,11 +1,62 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { prepareSource, readSource, renderPrepared } from "../src/prepared";
+import * as reported from "../src/prepared";
 import type { Fallback, FallbackAsset } from "../src/fallbacks";
-import type { ListedFont, PrepareExtras } from "../src/prepared";
-import type { FontLoader, FontScope } from "../src/renderer";
+import type { ListedFont, PrepareExtras, Prepared, SourceExtras } from "../src/prepared";
+import type { FontLoader, FontRegistry, FontScope, RegisteredFamilyLike } from "../src/renderer";
 import { fontFromUrl, googleFonts } from "../src/fonts";
 import type { Node } from "../src/types";
 import { fontBackend } from "./font-backend";
+
+type Awaitable<T> = T | Promise<T>;
+type SourceReader = Parameters<typeof reported.prepareSource>[4];
+/** A reader as a test writes it, answering what the source needs without warnings. */
+type Read = (
+  ...args: Parameters<SourceReader>
+) => Awaitable<Awaited<ReturnType<SourceReader>>["output"]>;
+
+/** `read` as a binding answers, with the warnings it gave: none here. */
+const unreported =
+  <A extends unknown[], T>(read: (...args: A) => Awaitable<T>) =>
+  async (...args: A) => ({ output: await read(...args), warnings: [] });
+
+function prepareSource<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
+  registry: FontRegistry<TFamily>,
+  source: TSource,
+  layout: TLayout,
+  extras: SourceExtras,
+  read: Read,
+) {
+  return reported.prepareSource(registry, source, layout, extras, unreported(read));
+}
+
+function readSource<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
+  registry: FontRegistry<TFamily>,
+  source: TSource,
+  layout: TLayout,
+  extras: SourceExtras,
+  read: Read,
+) {
+  return reported.readSource(registry, source, layout, extras, unreported(read));
+}
+
+function renderPrepared<
+  TFamily extends RegisteredFamilyLike,
+  TSource,
+  TLayout,
+  TOutput extends { signal?: AbortSignal },
+  TResult,
+>(
+  registry: FontRegistry<TFamily>,
+  prepared: Prepared<TSource, TLayout>,
+  output: TOutput,
+  call: (
+    ...args: Parameters<
+      Parameters<typeof reported.renderPrepared<TFamily, TSource, TLayout, TOutput, TResult>>[3]
+    >
+  ) => Awaitable<TResult>,
+) {
+  return reported.renderPrepared(registry, prepared, output, unreported(call));
+}
 
 const bytes = () => new Uint8Array([1, 2, 3]);
 
@@ -1027,4 +1078,25 @@ describe("a render's warnings", () => {
 
     expect(warnings()).toEqual([message, message]);
   });
+});
+
+test("prints the warnings the read and the render gave, once", async () => {
+  const { fonts } = fontBackend();
+  const warnings = printed();
+  const prepared = await reported.prepareSource(fonts, textNode("a"), {}, {}, () => ({
+    output: { images: [], fonts: [] },
+    warnings: [
+      { code: "unsupported-css", message: "read" },
+      { code: "unresolved-font-family", message: "family" },
+    ],
+  }));
+  const render = () => ({
+    output: "png",
+    warnings: [{ code: "image-decode-failed", message: "render" }],
+  });
+
+  await reported.renderPrepared(fonts, prepared, {}, render);
+  await reported.renderPrepared(fonts, prepared, {}, render);
+
+  expect(warnings()).toEqual(["takumi: read", "takumi: render", "takumi: render"]);
 });
