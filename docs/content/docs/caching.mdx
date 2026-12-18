@@ -218,7 +218,7 @@ A render holds every font file it uses until it finishes, whether it succeeds or
 
 A font with [`cache: "none"`](/docs/fonts#fonts-used-once), and a `googleFonts` subset loaded for `text`, leaves once the render that loaded it settles.
 
-Fonts from `registerFont` always stay. They count toward `maxBytes`, so they leave that much less room for the rest. A prepared render loads any `@font-face` file it draws with that the renderer evicted after `prepare`, and tries a rule's next `src` when that file fails to load again. To release fonts yourself, see [Releasing fonts](/docs/fonts#releasing-fonts).
+Fonts from `registerFont` always stay. They count toward `maxBytes`, so they leave that much less room for the rest. A render keeps the fonts and `@font-face` files it draws with until it finishes, and loads one the renderer evicted since an earlier render again. To release fonts yourself, see [Releasing fonts](/docs/fonts#releasing-fonts).
 
 ## Google Fonts downloads
 

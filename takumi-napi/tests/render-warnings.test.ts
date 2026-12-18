@@ -5,7 +5,7 @@ import {
   type FallbackAsset,
   fontFromUrl,
   type FontLoader,
-  type PrepareOptions,
+  type RenderOptions,
   Renderer,
 } from "../src/export";
 
@@ -70,32 +70,26 @@ const printing = async <T>(run: () => Promise<T>) => {
   }
 };
 
-/** Prepares `node` with `renderer` and renders it once, collecting the warnings the render prints. */
-const prepareWarnings = async (
+/** Renders `node` with `renderer`, collecting the warnings the render prints. */
+const renderWarnings = async (
   node: Child,
-  prepareOptions: PrepareOptions,
+  renderOptions: RenderOptions,
   renderer = new Renderer(),
 ) => {
-  const { result: prepared, warnings } = await printing(async () => {
-    const prepared = await renderer.prepare(node, prepareOptions);
+  const { result: image, warnings } = await printing(() => renderer.render(node, renderOptions));
 
-    await renderer.render(prepared);
-
-    return prepared;
-  });
-
-  return { prepared, warnings };
+  return { image, warnings };
 };
 
-describe("the warnings of a prepare", () => {
+describe("the warnings of a render", () => {
   test("is empty when the built-in font draws every character", async () => {
-    const { warnings } = await prepareWarnings(line("Hello"), options);
+    const { warnings } = await renderWarnings(line("Hello"), options);
 
     expect(warnings).toEqual([]);
   });
 
   test("names each character no font draws once", async () => {
-    const { warnings } = await prepareWarnings(line("a中 b中文"), options);
+    const { warnings } = await renderWarnings(line("a中 b中文"), options);
 
     expect(warnings).toEqual([
       'takumi: No font draws "中文". Add a font that covers them to `fonts`, or return one from `loadFallbacks`.',
@@ -103,14 +97,14 @@ describe("the warnings of a prepare", () => {
   });
 
   test("leaves out the characters a listed font draws", async () => {
-    const { warnings } = await prepareWarnings(line("a中"), { ...options, fonts: [cjk] });
+    const { warnings } = await renderWarnings(line("a中"), { ...options, fonts: [cjk] });
 
     expect(missingOf(warnings)).toEqual([]);
   });
 
   test("leaves out the characters a listed subset draws, and keeps the ones past its range", async () => {
     const subset: FontLoader = { name: "Mono", data: monoData, unicodeRange: [[0x20, 0x7e]] };
-    const { warnings } = await prepareWarnings(line("a中", "Mono"), {
+    const { warnings } = await renderWarnings(line("a中", "Mono"), {
       ...options,
       fonts: [subset],
     });
@@ -119,7 +113,7 @@ describe("the warnings of a prepare", () => {
   });
 
   test("names the families no font provides, but no generic keyword", async () => {
-    const { warnings } = await prepareWarnings(line("a", "Missing, sans-serif"), {
+    const { warnings } = await renderWarnings(line("a", "Missing, sans-serif"), {
       ...options,
       fontFamilies: ["Mono", "Absent"],
       fonts: [{ name: "Mono", data: monoData }],
@@ -130,7 +124,7 @@ describe("the warnings of a prepare", () => {
 
   test("names an optional font that failed to load", async () => {
     const url = `${server.url}missing.woff2`;
-    const { warnings } = await prepareWarnings(line("a"), {
+    const { warnings } = await renderWarnings(line("a"), {
       ...options,
       fonts: [fontFromUrl(url, { optional: true })],
     });
@@ -143,8 +137,8 @@ describe("loadFallbacks", () => {
   test("loads the fonts it returns into the render, which then raises no warning", async () => {
     const renderer = new Renderer();
     const loadFallbacks = mock((_fallbacks: Fallback[]) => [font(cjk)]);
-    const without = await renderer.render(line("a中"), options);
-    const { prepared, warnings } = await prepareWarnings(
+    const without = await printing(() => renderer.render(line("a中"), options));
+    const { image, warnings } = await renderWarnings(
       line("a中"),
       { ...options, loadFallbacks },
       renderer,
@@ -152,24 +146,12 @@ describe("loadFallbacks", () => {
 
     expect(loadFallbacks.mock.calls).toEqual([[[{ type: "text", grapheme: "中" }]]]);
     expect(warnings).toEqual([]);
-    expect(await renderer.render(prepared)).not.toEqual(without);
-    expect(await renderer.render(prepared)).toEqual(
-      await renderer.render(line("a中"), { ...options, fonts: [cjk] }),
-    );
-  });
-
-  test("runs for a render without prepare", async () => {
-    const renderer = new Renderer();
-    const loadFallbacks = mock(() => [font(cjk)]);
-
-    expect(await renderer.render(line("a中"), { ...options, loadFallbacks })).toEqual(
-      await renderer.render(line("a中"), { ...options, fonts: [cjk] }),
-    );
-    expect(loadFallbacks).toHaveBeenCalledTimes(1);
+    expect(image).not.toEqual(without.result);
+    expect(image).toEqual(await renderer.render(line("a中"), { ...options, fonts: [cjk] }));
   });
 
   test("joins an explicit fontFamilies with the families of the fonts it returns", async () => {
-    const { warnings } = await prepareWarnings(line("a中"), {
+    const { warnings } = await renderWarnings(line("a中"), {
       ...options,
       fontFamilies: ["Mono"],
       fonts: [{ name: "Mono", data: monoData }],
@@ -182,10 +164,10 @@ describe("loadFallbacks", () => {
   test("is not called when every character is covered, and keeps what stays uncovered", async () => {
     const covered = mock(() => undefined);
 
-    await new Renderer().prepare(line("abc"), { ...options, loadFallbacks: covered });
+    await new Renderer().render(line("abc"), { ...options, loadFallbacks: covered });
     expect(covered).not.toHaveBeenCalled();
 
-    const { warnings } = await prepareWarnings(line("a中"), {
+    const { warnings } = await renderWarnings(line("a中"), {
       ...options,
       loadFallbacks: () => [font({ name: "Mono", data: monoData })],
     });
@@ -194,7 +176,7 @@ describe("loadFallbacks", () => {
   });
 
   test("leaves the warning's characters alone when it changes the list it receives", async () => {
-    const { warnings } = await prepareWarnings(line("a中"), {
+    const { warnings } = await renderWarnings(line("a中"), {
       ...options,
       loadFallbacks: (fallbacks) => {
         fallbacks.splice(0);
@@ -213,7 +195,7 @@ describe("loadFallbacks", () => {
         "width: 128px; height: 64px; font-size: 24px; font-weight: 700; background-color: #fff",
       children: "a中",
     };
-    const { warnings } = await prepareWarnings(node, {
+    const { warnings } = await renderWarnings(node, {
       ...options,
       css: [
         `@font-face { font-family: Hook; font-weight: 700; src: url(${server.url}hook.woff2) }`,
@@ -228,8 +210,8 @@ describe("loadFallbacks", () => {
   });
 });
 
-describe("a render without prepare", () => {
-  test("prints what it could not draw when it passes loadFallbacks", async () => {
+describe("a render with loadFallbacks", () => {
+  test("prints what it could not draw", async () => {
     const { warnings } = await printing(() =>
       new Renderer().render(line("a中", "Missing"), {
         ...options,
@@ -259,15 +241,5 @@ describe("a style attribute's warnings", () => {
       "ignoring invalid value `width: banana` at line 1, column 1 of its `style` attribute",
     ]);
     expect(second.warnings).toEqual(first.warnings);
-  });
-
-  test("print once when a prepared source renders", async () => {
-    const renderer = new Renderer();
-    const prepared = await renderer.prepare(html, { width: 8, height: 8 });
-    const rendered = await renderer.render(prepared, { report: true });
-
-    expect(rendered.warnings.map(({ message }) => message)).toEqual([
-      "ignoring invalid value `width: banana` at line 1, column 1 of its `style` attribute",
-    ]);
   });
 });

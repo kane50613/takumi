@@ -110,8 +110,6 @@ function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInp
   return sheetsOf(options?.css, extra) ?? [];
 }
 
-type SceneOutput = ReturnType<typeof bindingOptions> & { signal?: AbortSignal };
-
 /** The functions an entry point exports, each rendering on the renderer its options pick. */
 export type Takumi<TChoice extends RendererChoice> = {
   render: {
@@ -150,7 +148,7 @@ export function createTakumi<TChoice extends RendererChoice>(
 
     const renderer = await resolve(options);
 
-    return { renderer, ...(await prepareScene(renderer, element, options)) };
+    return { renderer, ...(await sceneOf(element, options)) };
   };
 
   function render(
@@ -162,11 +160,11 @@ export function createTakumi<TChoice extends RendererChoice>(
     element: RenderInput,
     options?: RenderOptions<TChoice>,
   ): Promise<RenderedImage | Reported<RenderedImage>> {
-    const { renderer, prepared, output } = await scene(element, options);
+    const { renderer, node, inner } = await scene(element, options);
 
-    return output.report
-      ? renderer.render(prepared, { ...output, report: true })
-      : renderer.render(prepared, output);
+    return options?.report
+      ? renderer.render(node, { ...inner, report: true })
+      : renderer.render(node, inner);
   }
 
   function measure(
@@ -181,12 +179,11 @@ export function createTakumi<TChoice extends RendererChoice>(
     element: RenderInput,
     options?: RenderOptions<TChoice>,
   ): Promise<napi.MeasuredNode | Reported<napi.MeasuredNode>> {
-    const { renderer, prepared } = await scene(element, options);
-    const signal = options?.signal;
+    const { renderer, node, inner } = await scene(element, options);
 
     return options?.report
-      ? renderer.measure(prepared, { signal, report: true })
-      : renderer.measure(prepared, { signal });
+      ? renderer.measure(node, { ...inner, report: true })
+      : renderer.measure(node, inner);
   }
 
   function renderSvg(
@@ -198,12 +195,11 @@ export function createTakumi<TChoice extends RendererChoice>(
     element: RenderInput,
     options?: RenderSvgOptions<TChoice>,
   ): Promise<string | Reported<string>> {
-    const { renderer, prepared } = await scene(element, options);
-    const signal = options?.signal;
+    const { renderer, node, inner } = await scene(element, options);
 
     return options?.report
-      ? renderer.renderSvg(prepared, { signal, report: true })
-      : renderer.renderSvg(prepared, { signal });
+      ? renderer.renderSvg(node, { ...inner, report: true })
+      : renderer.renderSvg(node, inner);
   }
 
   function renderAnimation(
@@ -216,56 +212,60 @@ export function createTakumi<TChoice extends RendererChoice>(
     options.signal?.throwIfAborted();
 
     const renderer = await resolve(options);
-    const prepared = await prepareAnimation(renderer, options);
-    const signal = options.signal;
+    const animation = await animationOf(options);
 
     return options.report
-      ? renderer.renderAnimation(prepared, { signal, report: true })
-      : renderer.renderAnimation(prepared, { signal });
+      ? renderer.renderAnimation({ ...animation, report: true })
+      : renderer.renderAnimation(animation);
   }
 
   return { render, measure, renderSvg, renderAnimation };
 }
 
-/** Readies a single scene for its render, fetching what the renderer reads after the cascade. */
-async function prepareScene(
-  renderer: BackendRenderer,
+/** A scene's source as the renderer reads it, and the options its render takes. */
+async function sceneOf(
   element: RenderInput,
   options?: PipelineOptions,
-): Promise<{ prepared: unknown; output: SceneOutput }> {
+): Promise<{ node: unknown; inner: napi.RenderOptions }> {
   const node = await resolveDocument(element, options?.jsx);
   const layout = bindingOptions(options, mergeCss(options, []));
-  const prepared = await renderer.prepare(node, {
-    ...layout,
-    images: options?.images,
-    signal: options?.signal,
-    loadFallbacks: layout.loadFallbacks ?? defaultFallbacks({ emoji: options?.emoji ?? "twemoji" }),
-  });
 
-  const { loadFallbacks: _, ...output } = layout;
-
-  return { prepared, output: { ...output, signal: options?.signal } };
+  return {
+    node,
+    inner: {
+      ...layout,
+      images: options?.images,
+      signal: options?.signal,
+      loadFallbacks:
+        layout.loadFallbacks ?? defaultFallbacks({ emoji: options?.emoji ?? "twemoji" }),
+    },
+  };
 }
 
-/** Readies every scene of an animation for its render, as {@link prepareScene} does for one. */
-async function prepareAnimation(
-  renderer: BackendRenderer,
+/** An animation's options as the renderer reads them, each scene's source resolved. */
+async function animationOf(
   options: RenderAnimationOptions<RendererChoice>,
-): Promise<unknown> {
+): Promise<napi.RenderAnimationOptions> {
   const scenes = await Promise.all(
-    options.scenes.map(async (scene) => {
-      const node = await resolveDocument(scene.node, options.jsx);
-      return { node, durationMs: scene.durationMs, css: [] };
-    }),
+    options.scenes.map(async (scene) => ({
+      node: await resolveDocument(scene.node, options.jsx),
+      durationMs: scene.durationMs,
+    })),
   );
-  const { css: _, emoji: _emoji, renderer: _renderer, module: _module, ...forward } = options;
-  return renderer.prepareAnimation({
+  const {
+    css: _,
+    emoji: _emoji,
+    renderer: _renderer,
+    module: _module,
+    jsx: _jsx,
+    report: _report,
+    ...forward
+  } = options;
+
+  return {
     ...forward,
     loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: options.emoji ?? "twemoji" }),
-    css: mergeCss(
-      options,
-      scenes.flatMap((scene) => scene.css),
-    ),
-    scenes: scenes.map(({ node, durationMs }) => ({ node, durationMs })),
-  });
+    css: mergeCss(options, []),
+    scenes,
+  };
 }

@@ -1920,7 +1920,6 @@ dependencies = [
  "takumi-bindings-common",
  "takumi-core",
  "takumi-raster",
- "takumi-svg",
 ]
 
 [[package]]
@@ -2017,8 +2016,6 @@ dependencies = [
  "serde-wasm-bindgen",
  "takumi-bindings-common",
  "takumi-core",
- "takumi-raster",
- "takumi-svg",
  "wasm-bindgen",
 ]
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AttributeValue } from "@takumi-rs/bindings-js/tools";
 import { Renderer } from "../src/export";
 import { Renderer as NativeRenderer } from "../index";
+import { renderNative } from "./native";
 
 const fontArrayBuffer = await Bun.file("../assets/fonts/geist/Geist[wght].woff2").arrayBuffer();
 const imageArrayBuffer = await Bun.file("../assets/images/yeecord.png").arrayBuffer();
@@ -211,13 +212,13 @@ describe("input bytes rewritten after the call returns", () => {
 
   test("render keeps the image bytes it was given", async () => {
     const options = { width: 64, height: 64 };
-    const { output: expected } = await new NativeRenderer().render(imageNode, {
+    const { output: expected } = await renderNative(new NativeRenderer(), imageNode, {
       ...options,
       images: [{ src: "test://binary-input-image", data: imageBuffer }],
     });
     const data = new Uint8Array(imageArrayBuffer.slice(0));
 
-    const rendering = new NativeRenderer().render(imageNode, {
+    const rendering = renderNative(new NativeRenderer(), imageNode, {
       ...options,
       images: [{ src: "test://binary-input-image", data }],
     });

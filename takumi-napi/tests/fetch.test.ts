@@ -18,8 +18,8 @@ const fetchPng = () => mock(async (_url: string) => new Response(png));
 
 const fetched = (fetch: ReturnType<typeof fetchPng>) => fetch.mock.calls.map(([url]) => url).sort();
 
-describe("needs", () => {
-  test("reads images after the cascade", async () => {
+describe("a render fetches", () => {
+  test("the images left after the cascade", async () => {
     const html = `<style>
       .bg { background-image: url(https://example.com/bg.png) }
       .hidden { display: none }
@@ -32,15 +32,15 @@ describe("needs", () => {
     <p>ab</p>`;
     const fetch = fetchPng();
 
-    await renderer.prepare(html, { width: 100, height: 100, images: { fetch } });
+    await renderer.render(html, { width: 100, height: 100, images: { fetch } });
 
     expect(fetched(fetch)).toEqual(["https://example.com/bg.png", "https://example.com/img.png"]);
   });
 
-  test("reads an element tree the same way", async () => {
+  test("the images of an element tree the same way", async () => {
     const fetch = fetchPng();
 
-    await renderer.prepare(
+    await renderer.render(
       {
         tag: "div",
         style: "background-image: url(https://example.com/a.png)",
@@ -52,9 +52,9 @@ describe("needs", () => {
     expect(fetched(fetch)).toEqual(["https://example.com/a.png"]);
   });
 
-  test("reads every scene of an animation, styled by every scene's <style>", async () => {
+  test("the images of every scene of an animation, styled by every scene's <style>", async () => {
     const fetch = fetchPng();
-    const prepared = await renderer.prepareAnimation({
+    const animation = await renderer.renderAnimation({
       width: 10,
       height: 10,
       fps: 10,
@@ -69,10 +69,10 @@ describe("needs", () => {
     });
 
     expect(fetched(fetch)).toEqual(["https://example.com/b.png", "https://example.com/c.png"]);
-    expect((await renderer.renderAnimation(prepared)).length).toBeGreaterThan(0);
+    expect(animation.length).toBeGreaterThan(0);
   });
 
-  test("loads the font subsets only a later scene uses", async () => {
+  test("the font subsets only a later scene uses", async () => {
     const subset = (key: string, range: [number, number]) => ({
       name: "Scene Subset",
       key: `scene-${key}`,
@@ -136,7 +136,7 @@ describe("font subsets", () => {
 });
 
 describe("@font-face", () => {
-  test("prepare downloads the files the text reaches, moving past a failed src it retries later", async () => {
+  test("a render downloads the files the text reaches, moving past a failed src it retries later", async () => {
     const fontRenderer = new Renderer();
     const fetch = mock(async (url: string) =>
       url.endsWith("missing.woff2") ? new Response(null, { status: 404 }) : new Response(fontBytes),
@@ -151,14 +151,14 @@ describe("@font-face", () => {
     </style>
     <p>Hello</p>`;
 
-    await fontRenderer.prepare(html, { width: 100, height: 100, images: { fetch } });
+    await fontRenderer.render(html, { width: 100, height: 100, images: { fetch } });
 
     expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual([
       "https://fonts.test/face.woff2",
       "https://fonts.test/missing.woff2",
     ]);
 
-    await fontRenderer.prepare(html, { width: 100, height: 100, images: { fetch } });
+    await fontRenderer.render(html, { width: 100, height: 100, images: { fetch } });
 
     // The loaded file stays with the renderer, and the failed one is tried again.
     expect(fetch.mock.calls.slice(2).map(([url]) => url)).toEqual([
@@ -179,20 +179,14 @@ describe("@font-face rendering", () => {
 
     const fromRule = new Renderer();
     const ruled = await fromRule.render(
-      await fromRule.prepare(
-        page("@font-face { font-family: Face; src: url(https://fonts.test/manrope.woff2) }"),
-        { ...options, images: { fetch } },
-      ),
-      options,
+      page("@font-face { font-family: Face; src: url(https://fonts.test/manrope.woff2) }"),
+      { ...options, images: { fetch } },
     );
     const fromOption = new Renderer();
-    const listed = await fromOption.render(
-      await fromOption.prepare(page(""), {
-        ...options,
-        fonts: [{ name: "Face", data: manrope }],
-      }),
-      options,
-    );
+    const listed = await fromOption.render(page(""), {
+      ...options,
+      fonts: [{ name: "Face", data: manrope }],
+    });
     const fallback = await new Renderer().render(page(""), options);
 
     expect(Buffer.compare(ruled, listed)).toBe(0);

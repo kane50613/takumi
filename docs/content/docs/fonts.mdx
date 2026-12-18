@@ -192,7 +192,7 @@ Put all the text a render shows in one `text`. Splitting a run of Arabic, Devana
 
 ### From `@font-face` rules
 
-An `@font-face` rule in `css` or a `<style>` element loads its font as a browser does. `render`, `ImageResponse`, and each renderer's `prepare()` download the `src` files the text reaches, and skip the rest.
+An `@font-face` rule in `css` or a `<style>` element loads its font as a browser does. `render`, `ImageResponse`, and each renderer's `render()` download the `src` files the text reaches, and skip the rest.
 
 ```tsx twoslash title="Load a font from CSS"
 import { render } from "takumi-js";
@@ -210,9 +210,7 @@ const image = await render(<div style={{ fontFamily: "Brand" }}>Hello</div>, {
 });
 ```
 
-The rule's descriptors, such as `font-weight`, `unicode-range`, and `size-adjust`, apply as they do in Chrome. When a `src` fails to download, the rule moves on to its next source for that render, and the next `prepare()` tries the file again. A `local()` source names a font you loaded through `fonts`, by its full name or PostScript name. Takumi downloads the files with the `fetch`, `timeout`, `maxBytes`, and `allowUrl` you pass in `images`, so a relative URL needs your own `fetch`. The renderer keeps the files in its [download store](/docs/caching#downloaded-bytes).
-
-A renderer's `render()` called without `prepare()` downloads nothing. It draws with the `@font-face` files the renderer already holds, and falls back past the rest.
+The rule's descriptors, such as `font-weight`, `unicode-range`, and `size-adjust`, apply as they do in Chrome. When a `src` fails to download, the rule moves on to its next source for that render, and the next render tries the file again. A `local()` source names a font you loaded through `fonts`, by its full name or PostScript name. Takumi downloads the files with the `fetch`, `timeout`, `maxBytes`, and `allowUrl` you pass in `images`, so a relative URL needs your own `fetch`. The renderer keeps the files in its [download store](/docs/caching#downloaded-bytes).
 
 ### Fonts in CI and offline renders
 
@@ -285,7 +283,7 @@ A render's own `fonts` list reaches only that render, as a page sees only its ow
 
 ### Releasing fonts
 
-A renderer keeps every font it loads. On a [renderer you create](/docs/images#prepare-on-your-own-renderer), release the ones you no longer need:
+A renderer keeps every font it loads. On a [renderer you create](/docs/images#render-on-your-own-renderer), release the ones you no longer need:
 
 ```ts
 renderer.unregisterFont({ name: "Inter" }); // every face and subset of Inter
@@ -335,8 +333,6 @@ const image = await render(<div style={{ fontFamily: "Brand, Inter" }}>Hello</di
 
 A descriptor takes the field directly, such as `{ name: "Brand", data: loadBrand, optional: true }`.
 
-A prepared source picks its `unicodeRange` subsets once, in `prepare`. When an optional font it picked loads there but fails when a later render loads it again, as after the renderer released it, that render draws without it and does not reach the next family for those characters. Prepare the source again to pick its subsets anew.
-
 ### What a render could not draw
 
 A render that cannot draw something as its source asks goes on without it and prints a warning through `console.warn`. Each warning starts with `takumi: `, as the warnings for unsupported CSS do. A render prints one for each of these:
@@ -352,9 +348,7 @@ takumi: No font draws "世界". Add a font that covers them to `fonts`, or retur
 
 Generic keywords such as `sans-serif` never count as unresolved, since they resolve to the fonts you load. Emoji that `takumi-js` draws as images never count as missing characters. Spaces and invisible characters, such as a zero-width joiner, do not count either.
 
-Takumi prints every warning each time a render raises it. A renderer's `prepare()` holds the warnings it finds, and the first render of the prepared source prints them with its own. A later render of it warns only about what fails again. To silence them or send them somewhere else, configure the `logger`, as [Handle warnings](/docs/troubleshooting#handle-warnings) shows.
-
-A renderer's `render()` called without `prepare()` checks for missing characters and unresolved families only when the render passes `loadFallbacks`.
+Takumi prints every warning each time a render raises it. To silence them or send them somewhere else, configure the `logger`, as [Handle warnings](/docs/troubleshooting#handle-warnings) shows.
 
 Takumi finds these warnings before layout, with the same font matching that draws the text. It checks one character at a time, so a character that shaping draws from a decomposed form, such as an accented letter built from a base letter and a combining mark, can still show up as missing.
 

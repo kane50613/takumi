@@ -27,6 +27,7 @@
 )]
 #[cfg(feature = "wasm")]
 use crate::error_code::js_error;
+pub mod document;
 pub mod error_code;
 #[cfg(all(
   feature = "wasm",
@@ -34,7 +35,10 @@ pub mod error_code;
   not(target_feature = "atomics")
 ))]
 pub mod heap;
+#[cfg(feature = "raster")]
+pub mod image_document;
 pub mod input;
+pub mod job;
 pub mod number;
 #[cfg(feature = "raster")]
 pub mod options;
@@ -46,30 +50,29 @@ pub mod source_cache;
 #[cfg(feature = "wasm")]
 pub mod warning;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{
+  collections::HashSet,
+  sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 use input::{Font, ListedFont, ListedFonts, RegisteredFont, load_font};
 use registrations::{FontRegistrations, RenderLeases, Retention};
 #[cfg(feature = "wasm")]
 use renderer::CacheStats;
-use serde::{Deserialize, Serialize};
 #[cfg(feature = "wasm")]
-use serde_wasm_bindgen::{from_value, to_value};
+use serde_wasm_bindgen::to_value;
 use source_cache::ParsedSource;
 #[cfg(feature = "wasm")]
 use wasm_bindgen::{JsCast, JsValue};
 
 use takumi_core::{
   Error as CoreError, Fonts,
-  layout::{
-    needs::{Fallback, RenderNeeds},
-    node::Node,
-  },
+  layout::node::Node,
   resources::{
     cache::Cache,
     font::{FontError, FontOverride, FontResource, FontSource, RegisteredFamily},
   },
-  style::{CssSource, CssSourceError, IgnoredDeclaration, Lang, StyleSheet},
+  style::{CssSource, CssSourceError, Lang, StyleSheet},
   viewport::DEFAULT_DEVICE_PIXEL_RATIO,
 };
 
@@ -91,8 +94,7 @@ pub fn default_fonts() -> Result<Fonts, FontError> {
 
 /// The fonts one render sees, as a document's one `FontFaceSet` holds its faces and marks the
 /// ones that failed.
-#[derive(Deserialize, Default)]
-#[serde(default)]
+#[derive(Default, Clone)]
 pub struct FontScope {
   /// The keys of the render's `fonts` list, in order.
   pub listed: Vec<String>,
@@ -114,6 +116,10 @@ struct FontBook {
   fonts: Arc<Fonts>,
   registrations: FontRegistrations,
   leases: RenderLeases,
+  /// The keys of fonts loaded with `cache: "none"` that no render has asked to keep since.
+  transient: HashSet<String>,
+  /// The keys of `transient` whose renders settled, forgotten once no render leases their files.
+  unkept: HashSet<String>,
 }
 
 impl FontStore {
@@ -124,6 +130,8 @@ impl FontStore {
         fonts: Arc::new(default_fonts()?),
         registrations: FontRegistrations::default(),
         leases: RenderLeases::default(),
+        transient: HashSet::new(),
+        unkept: HashSet::new(),
       }),
       cache,
     })
@@ -198,27 +206,10 @@ impl FontStore {
 
   /// [`Self::cached`] as the binding's JavaScript type `T`.
   #[cfg(feature = "wasm")]
-  pub fn cached_value<T: JsCast>(
-    &self,
-    key: &str,
-    pin: bool,
-    lease: Option<u32>,
-  ) -> Result<Option<T>, js_sys::Error> {
+  pub fn cached_value<T: JsCast>(&self, key: &str, pin: bool) -> Result<Option<T>, js_sys::Error> {
     self
-      .cached(key, pin, lease)
+      .cached(key, pin, None)
       .map(|registered| Ok(to_value(&registered).map_err(js_error)?.unchecked_into()))
-      .transpose()
-  }
-
-  /// A render's `fonts` list, as JavaScript describes it, read against the fonts this store holds.
-  #[cfg(feature = "wasm")]
-  pub fn listed(&self, listed: Option<JsValue>) -> Result<Option<ListedFonts>, js_sys::Error> {
-    listed
-      .map(|listed| {
-        from_value(listed)
-          .map(|listed| self.read_listed(listed))
-          .map_err(js_error)
-      })
       .transpose()
   }
 
@@ -254,18 +245,23 @@ impl FontStore {
   }
 
   /// Unregisters what the font files the cache evicted held.
+  ///
+  /// It takes the evicted ids under the book, where every lease and keep happens, so a render that
+  /// keeps the same file again cannot do so between taking an id and releasing what it held.
   fn release_evicted(&self) {
+    let mut book = self.book();
     let evicted = self.cache.fonts().take_evicted();
 
     if evicted.is_empty() {
       return;
     }
 
-    let _ = self.update(|fonts, registrations| {
-      registrations.release(fonts, &evicted);
+    let mut fonts = Fonts::clone(&book.fonts);
+    let mut registrations = book.registrations.clone();
 
-      Ok(())
-    });
+    registrations.release(&mut fonts, &evicted);
+    book.fonts = Arc::new(fonts);
+    book.registrations = registrations;
   }
 
   /// The families a registration under `key` added, while the cache holds its file. Leases the file
@@ -274,9 +270,15 @@ impl FontStore {
     self.release_evicted();
 
     if pin {
-      return self
+      let pinned = self
         .update(|fonts, registrations| Ok(registrations.pin(fonts, &self.cache, key)))
         .unwrap_or_default();
+
+      if pinned.is_some() {
+        self.keep(key, true);
+      }
+
+      return pinned;
     }
 
     let mut book = self.book();
@@ -314,6 +316,10 @@ impl FontStore {
 
   /// Records the font `register` adds under `key`, its file leased to `lease`, then unregisters the
   /// fonts the cache evicted to make room.
+  ///
+  /// Two renders on two workers can load one evictable font at once. The later one leases what the
+  /// earlier one registered, and a reuse leaves the font kept or transient as it was. The check,
+  /// the registration, and the marks happen under one lock.
   fn admit(
     &self,
     key: Option<&str>,
@@ -321,16 +327,101 @@ impl FontStore {
     lease: Option<u32>,
     register: impl FnOnce(&mut Fonts) -> Result<RegisteredFont, FontError>,
   ) -> Result<Vec<RegisteredFamily>, FontError> {
-    let (families, held) = self.update(|fonts, registrations| {
-      let registered = register(fonts)?;
+    let families = {
+      let mut book = self.book();
+      let book = &mut *book;
+      let reused = key
+        .filter(|_| retention.is_evictable())
+        .and_then(|key| book.registrations.lease(&self.cache, key));
+      let (families, held, fresh) = match reused {
+        Some((families, held)) => (families, held, false),
+        None => {
+          let mut fonts = Fonts::clone(&book.fonts);
+          let mut registrations = book.registrations.clone();
+          let registered = register(&mut fonts)?;
+          let (families, held) =
+            registrations.admit(&mut fonts, &self.cache, key, registered, retention);
 
-      Ok(registrations.admit(fonts, &self.cache, key, registered, retention))
-    })?;
+          book.fonts = Arc::new(fonts);
+          book.registrations = registrations;
 
-    self.book().leases.hold(lease, held);
+          (families, held, true)
+        }
+      };
+
+      book.leases.hold(lease, held);
+
+      if let Some(key) = key {
+        if retention != Retention::Transient {
+          book.transient.remove(key);
+          book.unkept.remove(key);
+        } else if fresh {
+          book.transient.insert(key.to_owned());
+        }
+      }
+
+      families
+    };
+
     self.release_evicted();
 
     Ok(families)
+  }
+
+  /// Marks the font under `key` as one a render asked to keep, or with `keeps` unset as one loaded
+  /// with `cache: "none"`, which [`Self::settle`] forgets.
+  pub fn keep(&self, key: &str, keeps: bool) {
+    let mut book = self.book();
+
+    if keeps {
+      book.transient.remove(key);
+      book.unkept.remove(key);
+    } else {
+      book.transient.insert(key.to_owned());
+    }
+  }
+
+  /// Forgets the fonts under `keys` loaded with `cache: "none"` that no render asked to keep, once
+  /// no render leases their files. A render calls it after it settles, which also forgets the ones
+  /// an earlier render left because another render leased them then. It holds the book throughout,
+  /// so a render registering one of the keys meanwhile keeps its own mark.
+  pub fn settle(&self, keys: &[String]) {
+    self.release_evicted();
+
+    {
+      let mut book = self.book();
+      let book = &mut *book;
+
+      for key in keys {
+        if book.transient.contains(key) {
+          book.unkept.insert(key.clone());
+        }
+      }
+
+      if book.unkept.is_empty() {
+        return;
+      }
+
+      let unkept: Vec<String> = book.unkept.iter().cloned().collect();
+      let mut fonts = Fonts::clone(&book.fonts);
+      let mut registrations = book.registrations.clone();
+      let forgotten = registrations.forget_unleased(&mut fonts, &self.cache, &unkept);
+
+      book.fonts = Arc::new(fonts);
+      book.registrations = registrations;
+
+      for key in forgotten {
+        book.transient.remove(&key);
+        book.unkept.remove(&key);
+      }
+    }
+
+    self.release_evicted();
+  }
+
+  /// Whether a registration is under `key`, which counts as no lookup.
+  pub fn knows(&self, key: &str) -> bool {
+    self.book().registrations.families(key).is_some()
   }
 
   /// Removes every face registered under `family`; see [`Fonts::unregister_family`].
@@ -413,12 +504,19 @@ impl FontStore {
 
   /// Goes back to the embedded system fonts alone.
   pub fn reset(&self) -> Result<(), FontError> {
-    self.update(|fonts, registrations| {
-      *fonts = default_fonts()?;
-      registrations.clear(&self.cache);
+    let fonts = default_fonts()?;
 
-      Ok(())
-    })
+    // One lock, so a render registering a font meanwhile keeps its own mark.
+    let mut book = self.book();
+    let mut registrations = book.registrations.clone();
+
+    registrations.clear(&self.cache);
+    book.fonts = Arc::new(fonts);
+    book.registrations = registrations;
+    book.transient.clear();
+    book.unkept.clear();
+
+    Ok(())
   }
 }
 
@@ -497,34 +595,4 @@ pub fn stylesheet(
     .collect::<Result<Vec<_>, _>>()?;
 
   Ok(cache.parse_stylesheet(sheets))
-}
-
-/// What a node tree needs fetched, as a wasm binding hands it to JavaScript.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NeedsOutput {
-  images: Vec<String>,
-  fonts: Vec<usize>,
-  font_files: Vec<String>,
-  loaded_font_files: Vec<String>,
-  missing_characters: Vec<char>,
-  fallbacks: Vec<Fallback>,
-  unresolved_families: Vec<String>,
-  ignored_declarations: Vec<IgnoredDeclaration>,
-}
-
-impl NeedsOutput {
-  /// What `needs` reports, with the ids of the `listed` fonts the render loads.
-  pub fn new(needs: RenderNeeds, listed: Option<&ListedFonts>) -> Self {
-    Self {
-      fonts: listed.map_or_else(Vec::new, |listed| listed.to_load(&needs.faces)),
-      images: needs.images,
-      font_files: needs.font_files,
-      loaded_font_files: needs.loaded_font_files,
-      missing_characters: needs.missing_characters,
-      fallbacks: needs.fallbacks,
-      unresolved_families: needs.unresolved_families,
-      ignored_declarations: needs.ignored_declarations,
-    }
-  }
 }

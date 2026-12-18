@@ -21,38 +21,28 @@
 )]
 #![deny(missing_docs)]
 
-mod load_font_file_task;
+mod animation;
+mod job;
 mod load_font_task;
-mod measure_task;
-mod needs_task;
 mod pool;
-mod render_animation_task;
-mod render_job;
-mod render_task;
 pub(crate) mod renderer;
-mod svg_render_task;
 mod warning;
 
-use std::{fmt::Display, sync::Arc};
+use std::fmt::Display;
 
 use napi::{De, Env, Error, bindgen_prelude::*};
 use napi_derive::napi;
 pub use renderer::Renderer;
-use renderer::RendererState;
 use serde::de::DeserializeOwned;
 use takumi_bindings_common::{
-  append_css,
   error_code::{Coded, ErrorCode},
   input::{FontOptions, element_from_json},
   source_cache::{ParsedSource, SourceCache, SourceKind},
-  stylesheet,
 };
 use takumi_core::{
   diagnostics::{self, Warning},
   html::{FromHtmlOptions, parse_element, parse_html},
-  layout::node::Node,
   resources::font::{FontResource, Fonts},
-  style::{CssSource, StyleSheet},
 };
 
 /// A font family produced by `registerFont`, with the faces it contains.
@@ -236,27 +226,6 @@ impl NodeSource {
   }
 }
 
-/// A render's source and the CSS that styles it, read on the main thread and parsed on the worker.
-pub(crate) struct RenderInput {
-  source: NodeSource,
-  css: Option<Vec<CssSource>>,
-}
-
-impl RenderInput {
-  pub(crate) fn new(source: NodeSource, css: Option<Vec<CssSource>>) -> Self {
-    Self { source, css }
-  }
-
-  /// The node tree and the stylesheet the render uses, `<style>` elements of HTML included.
-  pub(crate) fn resolve(self, state: &RendererState) -> Result<(Node, Arc<StyleSheet>)> {
-    let (node, document_css) = self.source.into_parts(&state.sources)?;
-    let stylesheet =
-      stylesheet(&state.cache, append_css(self.css, document_css)).map_err(map_error)?;
-
-    Ok((node, stylesheet))
-  }
-}
-
 /// Separates the code a reason is tagged with from its message, until [`throwing`] makes it the
 /// thrown error's `code`. A task's result crosses threads as a Rust error, which has no room for it.
 const CODE_SEPARATOR: char = '\u{1f}';
@@ -274,21 +243,26 @@ pub(crate) fn map_error<E: Display + Coded>(error: E) -> napi::Error {
 /// tagged with.
 pub(crate) fn throwing<T>(env: &Env, result: Result<T>) -> Result<T> {
   result.map_err(|error| {
-    let Some((code, message)) = error.reason.split_once(CODE_SEPARATOR) else {
+    if !error.reason.contains(CODE_SEPARATOR) {
       return error;
-    };
+    }
 
-    let thrown = env
-      .create_error(napi::Error::from_reason(message))
-      .and_then(|mut object| {
-        object.set_named_property("code", code)?;
-
-        Ok(object)
-      });
-
-    match thrown {
+    match coded_error(env, &error) {
       Ok(object) => napi::Error::from(object.to_unknown()),
       Err(error) => error,
     }
   })
+}
+
+/// The JavaScript error `error` describes, with the `code` it was tagged with.
+pub(crate) fn coded_error<'env>(env: &'env Env, error: &napi::Error) -> Result<Object<'env>> {
+  let (code, message) = error
+    .reason
+    .split_once(CODE_SEPARATOR)
+    .unwrap_or((ErrorCode::Internal.as_str(), &error.reason));
+  let mut object = env.create_error(napi::Error::from_reason(message))?;
+
+  object.set_named_property("code", code)?;
+
+  Ok(object)
 }

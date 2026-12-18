@@ -86,15 +86,9 @@ function job(index: number): Job {
         renderer.render(node, { ...layout, format, images, fonts: [lazyFont(face, wait)] });
     case 1:
       return async (renderer) => {
-        const prepared = await renderer.prepare(node, {
-          ...layout,
-          images,
-          fonts: [lazyFont(face, wait)],
-        });
-
         await delay(wait);
 
-        return renderer.render(prepared, { format });
+        return renderer.render(node, { ...layout, format, images, fonts: [lazyFont(face, wait)] });
       };
     case 2:
       // A family of its own, since pinning one keeps all of its faces out of the font cache budget.

@@ -8,10 +8,10 @@ const png = await renderer.render(
   { width: 2, height: 2 },
 );
 
-describe("prepare", () => {
-  test("fetches the images a stylesheet names and renders as a render given them", async () => {
+describe("a render", () => {
+  test("fetches the images a stylesheet names and draws them as images it was given", async () => {
     const fetch = mock(async (_url: string) => new Response(png));
-    const prepared = await renderer.prepare(html, { width: 4, height: 4, images: { fetch } });
+    const fetched = await renderer.render(html, { width: 4, height: 4, images: { fetch } });
 
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["https://example.com/a.png"]);
 
@@ -21,18 +21,10 @@ describe("prepare", () => {
       images: [{ src: "https://example.com/a.png", data: png }],
     });
 
-    expect(await renderer.render(prepared)).toEqual(direct);
+    expect(fetched).toEqual(direct);
   });
 
-  test("measures what it laid out", async () => {
-    const prepared = await renderer.prepare("<p>hi</p>", { width: 40, height: 20 });
-
-    expect(await renderer.measure(prepared)).toEqual(
-      await renderer.measure("<p>hi</p>", { width: 40, height: 20 }),
-    );
-  });
-
-  test("reads a tree past what JSON carries once per prepare and its render", async () => {
+  test("reads a tree past what JSON carries once per render", async () => {
     let reads = 0;
     const counted = { tag: "div", children: "hi" };
 
@@ -52,7 +44,7 @@ describe("prepare", () => {
         counted,
       ],
     };
-    const read = async () => renderer.render(await renderer.prepare(tree, { width: 8, height: 8 }));
+    const read = () => renderer.render(tree, { width: 8, height: 8 });
 
     await read();
     expect(reads).toBe(1);

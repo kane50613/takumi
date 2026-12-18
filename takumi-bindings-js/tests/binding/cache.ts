@@ -6,7 +6,6 @@ import { testFontEviction } from "./font-eviction";
 export type BindingRenderer = new (options?: RendererOptions) => {
   /** `options` stays loose, since each binding types its render options apart. */
   render(source: unknown, options?: object): Promise<Uint8Array>;
-  prepare(source: string, options: object): Promise<unknown>;
   registerFont(font: ArrayBuffer | { name: string; data: Uint8Array }): Promise<unknown>;
   cacheStats(): CacheStats;
 };

@@ -6,14 +6,9 @@ describe("ImageResponse", () => {
   test("should accept an element tree in render()", async () => {
     const node = { tag: "div", children: ["Hello from node"] };
     const mockedImage = new Uint8Array([1, 2, 3]);
-    const prepared = {};
     const renderer = {
-      prepare: mock(async (inputNode) => {
+      render: mock(async (inputNode) => {
         expect(inputNode).toEqual(node);
-        return prepared;
-      }),
-      render: mock(async (inputPrepared) => {
-        expect(inputPrepared).toBe(prepared);
         return mockedImage;
       }),
     } as any;

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { toNativeSource } from "@takumi-rs/bindings-js";
 import { Renderer } from "../index";
+import { renderNative } from "./native";
 
 const renderer = new Renderer();
 
@@ -36,7 +37,7 @@ const card = {
 
 /** The pixels and the warnings of a render of `source`. */
 async function renderOf(source: unknown) {
-  const { output, warnings } = await renderer.render(source, options);
+  const { output, warnings } = await renderNative(renderer, source, options);
 
   return { output, warnings: warnings.map(({ message }) => message) };
 }
@@ -44,7 +45,7 @@ async function renderOf(source: unknown) {
 /** What a render of `source` rejects with, or `undefined` once it renders. */
 async function failureOf(source: unknown) {
   return Promise.resolve()
-    .then(() => renderer.render(source, options))
+    .then(() => renderNative(renderer, source, options))
     .then(
       () => undefined,
       (error: unknown) => error,
@@ -85,7 +86,7 @@ describe("toNativeSource", () => {
     expect(source).toHaveProperty("json");
     expect((await renderOf(source)).output).toEqual((await renderOf(deepest)).output);
     expect(toNativeSource(deeper)).toEqual(deeper);
-    await expect(renderer.render({ json: JSON.stringify(deeper) }, options)).rejects.toThrow(
+    await expect(renderNative(renderer, { json: JSON.stringify(deeper) }, options)).rejects.toThrow(
       "recursion limit exceeded",
     );
   });

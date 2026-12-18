@@ -59,15 +59,21 @@ fn json_message(error: serde_json::Error) -> String {
 }
 
 /// A font a render's `fonts` list names, described before its bytes arrive.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
 pub struct ListedFont {
   /// The key it registers under.
-  key: String,
-  name: Option<String>,
-  weight: Option<f64>,
-  style: Option<FontStyle>,
-  unicode_range: Option<Vec<(u32, u32)>>,
+  pub key: String,
+  pub options: FontOptions,
+}
+
+impl ListedFont {
+  /// The font under `key` with no descriptors, so a read reaches the family after it.
+  pub fn bare(key: String) -> Self {
+    Self {
+      key,
+      options: FontOptions::default(),
+    }
+  }
 }
 
 /// A render's `fonts` list as a needs pass reads it.
@@ -95,22 +101,23 @@ impl ListedFonts {
         continue;
       }
 
-      let Some(name) = font.name.filter(|name| !name.is_empty()) else {
+      let options = font.options;
+      let Some(name) = options.name.filter(|name| !name.is_empty()) else {
         continue;
       };
       let mut face = PendingFontFace::new(id, name.as_str());
 
       families.push(name);
 
-      if let Some(weight) = font.weight {
+      if let Some(weight) = options.weight {
         face = face.weight(weight as f32, weight as f32);
       }
 
-      if let Some(FontStyle(style)) = font.style {
+      if let Some(FontStyle(style)) = options.style {
         face = face.style(style);
       }
 
-      if let Some(ranges) = font.unicode_range.filter(|ranges| !ranges.is_empty()) {
+      if let Some(ranges) = options.unicode_range.filter(|ranges| !ranges.is_empty()) {
         subsets.push(id);
         face = face.unicode_range(
           ranges
@@ -156,7 +163,7 @@ impl ListedFonts {
 }
 
 /// How to register a font's bytes, each field overriding what the file says.
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct FontOptions {
   /// The family name to register the font under.
@@ -192,6 +199,16 @@ impl FontOptions {
     }
   }
 
+  /// Whether a read can tell when text reaches it: a named font that serves only the codepoints
+  /// of a `unicodeRange`. A font named only by its file loads before any read.
+  pub fn is_subset(&self) -> bool {
+    self.name.as_ref().is_some_and(|name| !name.is_empty())
+      && self
+        .unicode_range
+        .as_ref()
+        .is_some_and(|ranges| !ranges.is_empty())
+  }
+
   /// The codepoints the font serves, from `unicodeRange`.
   fn served_ranges(&self) -> impl Iterator<Item = UnicodeRange> + '_ {
     self
@@ -209,6 +226,16 @@ pub struct FontDetails {
   data: ByteBuf,
   /// How to register the bytes.
   options: FontOptions,
+}
+
+impl Font {
+  /// `data` registered as `options` describe.
+  pub fn new(data: Vec<u8>, options: FontOptions) -> Self {
+    Self::Object(FontDetails {
+      data: ByteBuf::from(data),
+      options,
+    })
+  }
 }
 
 /// Font input, either a details object or raw bytes.
@@ -277,6 +304,27 @@ pub struct ImageSource {
   cache: Option<ImageCacheMode>,
 }
 
+impl ImageSource {
+  /// The encoded image `data` fetched from `src`, decoded as `cache` says.
+  pub fn fetched(src: &str, data: Vec<u8>, cache: Option<ImageCacheMode>) -> Self {
+    Self {
+      src: src.into(),
+      data: ImageData::Bytes(ByteBuf::from(data)),
+      cache,
+    }
+  }
+
+  /// The `src` nodes reference it with.
+  pub fn src(&self) -> &str {
+    &self.src
+  }
+
+  /// Whether it is an SVG document, whose `text` elements the fonts draw.
+  pub fn is_svg(&self) -> bool {
+    matches!(&self.data, ImageData::Bytes(bytes) if is_svg_bytes(bytes))
+  }
+}
+
 /// An image's encoded bytes, or raw RGBA pixels used without decoding.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -288,7 +336,7 @@ enum ImageData {
 /// Keeps the SVG images a needs pass reads, whose `text` elements the fonts draw.
 pub fn retain_svg(images: &mut Option<Vec<ImageSource>>) {
   if let Some(images) = images {
-    images.retain(|image| matches!(&image.data, ImageData::Bytes(bytes) if is_svg_bytes(bytes)));
+    images.retain(ImageSource::is_svg);
   }
 }
 
@@ -346,9 +394,12 @@ impl RegisteredFont {
 }
 
 /// Decodes the per-render image inputs into a `src`-keyed map, warning of and leaving out each one that fails.
-pub fn decode_images(cache: &Cache, sources: &[ImageSource]) -> HashMap<Arc<str>, DecodedImage> {
+pub fn decode_images<'a>(
+  cache: &Cache,
+  sources: impl IntoIterator<Item = &'a ImageSource>,
+) -> HashMap<Arc<str>, DecodedImage> {
   sources
-    .iter()
+    .into_iter()
     .filter_map(|source| {
       let decoded = match &source.data {
         ImageData::Pixels(pixels) => Ok(pixels.source().clone()),
