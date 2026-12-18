@@ -16,22 +16,25 @@ const options = { width: 240, height: 120, format: "raw" as const };
 /** `levels` elements deep, with `deepest` as the innermost child. */
 const nested = (levels: number, deepest: unknown = "deep"): unknown =>
   Array.from({ length: levels }).reduce<unknown>(
-    (child) => ({ tag: "div", children: child }),
+    (child) => ({ tagName: "div", children: child }),
     deepest,
   );
 
 const card = {
-  tag: "div",
+  tagName: "div",
   style:
     "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 10px 14px; border-radius: 10.25px; background-color: #141b33; opacity: 0.7; gap: 2px",
   children: [
-    { tag: "div", style: "font-size: 13.5px; color: #8b93a7", children: "CPU · node-07 😀" },
+    { tagName: "div", style: "font-size: 13.5px; color: #8b93a7", children: "CPU · node-07 😀" },
     {
-      tag: "div",
+      tagName: "div",
       style: "font-size: 22px; font-weight: 600; letter-spacing: -0.4px",
       children: ["42.7", " %", null, false],
     },
-    { tag: "img", attrs: { src: "https://example.com/a.png", width: undefined, height: 10 } },
+    {
+      tagName: "img",
+      attributes: { src: "https://example.com/a.png", width: undefined, height: 10 },
+    },
   ],
 };
 
@@ -64,15 +67,15 @@ describe("toNativeSource", () => {
   });
 
   test.each([
-    ["bytes", { tag: "img", attrs: { src: new Uint8Array([1, 2, 3]) } }],
-    ["a lone surrogate", { tag: "div", children: "cut \uD83D" }],
-    ["a non-finite number", { tag: "div", children: Number.NaN }],
-    ["a class instance", { tag: "div", attrs: { title: new Date(0) } }],
-    ["a bigint", { tag: "div", attrs: { title: 1n } }],
-    ["a function", { tag: "div", attrs: { title: () => "p" } }],
+    ["bytes", { tagName: "img", attributes: { src: new Uint8Array([1, 2, 3]) } }],
+    ["a lone surrogate", { tagName: "div", children: "cut \uD83D" }],
+    ["a non-finite number", { tagName: "div", children: Number.NaN }],
+    ["a class instance", { tagName: "div", attributes: { title: new Date(0) } }],
+    ["a bigint", { tagName: "div", attributes: { title: 1n } }],
+    ["a function", { tagName: "div", attributes: { title: () => "p" } }],
     [
       "a string past 64 KiB",
-      { tag: "img", attrs: { src: `data:image/png;base64,${"A".repeat(64 * 1024)}` } },
+      { tagName: "img", attributes: { src: `data:image/png;base64,${"A".repeat(64 * 1024)}` } },
     ],
   ])("keeps a tree holding %s as the tree", (_, tree) => {
     expect(toNativeSource(tree)).toEqual(tree);
@@ -92,7 +95,7 @@ describe("toNativeSource", () => {
   });
 
   test("keeps a cyclic tree as the tree", () => {
-    const tree: { tag: string; children: unknown[] } = { tag: "div", children: [] };
+    const tree: { tagName: string; children: unknown[] } = { tagName: "div", children: [] };
 
     tree.children.push(tree);
     expect(toNativeSource(tree)).toEqual(tree);
@@ -109,8 +112,8 @@ describe("a JSON source", () => {
 
   test("renders a list of trees as the list", async () => {
     const list = [
-      { tag: "style", children: "p { color: red }" },
-      { tag: "p", children: "x" },
+      { tagName: "style", children: "p { color: red }" },
+      { tagName: "p", children: "x" },
     ];
 
     expect(await renderOf({ json: JSON.stringify(list) })).toEqual(await renderOf(list));
@@ -123,7 +126,7 @@ describe("a JSON source", () => {
   });
 
   test("warns about an unsupported property as the tree does", async () => {
-    const tree = { tag: "div", style: "widht: 12px", children: "x" };
+    const tree = { tagName: "div", style: "widht: 12px", children: "x" };
     const fromTree = await renderOf(tree);
 
     expect(fromTree.warnings).toHaveLength(1);
@@ -133,8 +136,8 @@ describe("a JSON source", () => {
   test.each([
     ["no tag", { children: "x" }],
     ["a v2 node", { type: "text", text: "x" }],
-    ["a key outside the element", { tag: "div", text: "x" }],
-    ["an html key beside an element key", { tag: "div", html: "<b>x</b>" }],
+    ["a key outside the element", { tagName: "div", text: "x" }],
+    ["an html key beside an element key", { tagName: "div", html: "<b>x</b>" }],
   ])("rejects %s as invalid input, as the tree is", async (_, tree) => {
     const fromTree = await failureOf(tree);
     const fromJson = await failureOf({ json: JSON.stringify(tree) });
@@ -147,7 +150,9 @@ describe("a JSON source", () => {
   });
 
   test("rejects malformed JSON as invalid input", async () => {
-    expect(await failureOf({ json: '{ "tag": "div"' })).toMatchObject({ code: "invalid-input" });
+    expect(await failureOf({ json: '{ "tagName": "div"' })).toMatchObject({
+      code: "invalid-input",
+    });
   });
 
   test("rejects a tree nested past the limit", async () => {

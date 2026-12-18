@@ -30,7 +30,7 @@ test("concurrent registerFont calls on one renderer", async () => {
   await renderer.registerFont({ name: "Geist Concurrent", data: fontData });
 
   const output = await renderer.render({
-    tag: "div",
+    tagName: "div",
     style: "color: #111827; font-size: 48px",
     children: "concurrent loadFont",
   });

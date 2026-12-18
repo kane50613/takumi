@@ -9,7 +9,7 @@ const fontBytes = await readFile(
 
 const renderer = new Renderer();
 const png = await renderer.render(
-  { tag: "div", style: "width: 2px; height: 2px; background-color: red" },
+  { tagName: "div", style: "width: 2px; height: 2px; background-color: red" },
   { width: 2, height: 2 },
 );
 
@@ -42,7 +42,7 @@ describe("a render fetches", () => {
 
     await renderer.render(
       {
-        tag: "div",
+        tagName: "div",
         style: "background-image: url(https://example.com/a.png)",
         children: "hi",
       },

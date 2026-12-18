@@ -12,7 +12,7 @@ afterAll(() => server.stop());
 
 const missing = `${server.url}missing.woff2`;
 const node = {
-  tag: "div",
+  tagName: "div",
   style: "width: 256px; height: 64px; font-size: 32px; font-family: Mono; background-color: #fff",
   children: "0O1lI",
 };

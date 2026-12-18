@@ -2,7 +2,7 @@ import type { Element } from "takumi-js";
 
 /** The element every cell renders. */
 export const square: Element = {
-  tag: "div",
+  tagName: "div",
   style: "width: 200px; height: 100px; background-color: #F48120; color: white; font-size: 32px",
   children: "Hello",
 };

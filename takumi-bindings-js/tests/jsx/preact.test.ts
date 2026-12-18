@@ -10,9 +10,9 @@ describe("preact trees traverse natively", () => {
 
     expect(tree).toEqual([
       {
-        tag: "div",
-        attrs: {},
-        children: [{ tag: "p", attrs: { tw: "font-bold" }, children: ["count 7"] }],
+        tagName: "div",
+        attributes: {},
+        children: [{ tagName: "p", attributes: { tw: "font-bold" }, children: ["count 7"] }],
       },
     ]);
   });
@@ -21,7 +21,7 @@ describe("preact trees traverse natively", () => {
     const tree = await fromJsx(h("div", { style: { backgroundColor: "red" } }, "styled"));
 
     expect(tree).toEqual([
-      { tag: "div", attrs: {}, style: "background-color:red", children: ["styled"] },
+      { tagName: "div", attributes: {}, style: "background-color:red", children: ["styled"] },
     ]);
   });
 });

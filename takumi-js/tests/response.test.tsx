@@ -5,7 +5,7 @@ import { createRenderer, type Fallback, type FallbackAsset } from "../src";
 
 describe("ImageResponse", () => {
   test("should accept an element tree in render()", async () => {
-    const node = { tag: "div", children: ["Hello from node"] };
+    const node = { tagName: "div", children: ["Hello from node"] };
     const call = spyOn(NativeRenderer.prototype, "render");
 
     const output = await createRenderer().render(node, { width: 8, height: 8 });
@@ -16,7 +16,7 @@ describe("ImageResponse", () => {
   });
 
   test("rejects without invoking the renderer when the signal is already aborted", async () => {
-    const node = { tag: "div", children: ["x"] };
+    const node = { tagName: "div", children: ["x"] };
     const call = spyOn(NativeRenderer.prototype, "render");
     const controller = new AbortController();
     controller.abort();

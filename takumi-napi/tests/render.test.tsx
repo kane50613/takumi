@@ -19,19 +19,27 @@ const imageBuffer = await Bun.file(localImagePath).arrayBuffer();
 const dataUri = `data:image/png;base64,${Buffer.from(imageBuffer).toString("base64")}`;
 
 const node = {
-  tag: "div",
+  tagName: "div",
   style:
     "display: flex; justify-content: center; align-items: center; gap: 1.5rem; background-color: white; width: 100%; height: 100%",
   children: [
-    { tag: "img", attrs: { src: remoteUrl, width: 96, height: 96 }, style: "border-radius: 50%" },
+    {
+      tagName: "img",
+      attributes: { src: remoteUrl, width: 96, height: 96 },
+      style: "border-radius: 50%",
+    },
     "Remote",
     {
-      tag: "img",
-      attrs: { src: localImagePath, width: 96, height: 96 },
+      tagName: "img",
+      attributes: { src: localImagePath, width: 96, height: 96 },
       style: "border-radius: 25%",
     },
     "Local",
-    { tag: "img", attrs: { src: dataUri, width: 96, height: 96 }, style: "border-radius: 25%" },
+    {
+      tagName: "img",
+      attributes: { src: dataUri, width: 96, height: 96 },
+      style: "border-radius: 25%",
+    },
     "Data URI",
   ],
 };
@@ -209,7 +217,7 @@ describe("render", () => {
 
   test("with timeMs applied to stylesheet animation", async () => {
     const animated = await renderer.measure(
-      { tag: "div" },
+      { tagName: "div" },
       {
         width: 200,
         height: 100,
@@ -238,7 +246,7 @@ describe("render", () => {
 
   test("with a keyframes rule in css", async () => {
     const animated = await renderer.measure(
-      { tag: "div" },
+      { tagName: "div" },
       {
         width: 200,
         height: 100,

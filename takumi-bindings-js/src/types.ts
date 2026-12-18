@@ -86,10 +86,10 @@ export type NodeMetadata = {
 
 /** An element of an element tree, the document a renderer reads. */
 export type Element = {
-  /** The tag name, such as `div` or `svg`. */
-  tag: string;
+  /** The lowercase tag name, such as `div` or `svg`. */
+  tagName: string;
   /** The attributes. `true` writes an empty value, and `false`, `null`, and `undefined` write none. */
-  attrs?: Record<string, AttributeValue>;
+  attributes?: Record<string, AttributeValue>;
   /** CSS declarations, as a `style` attribute holds them. */
   style?: string;
   children?: Child;

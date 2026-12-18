@@ -53,7 +53,7 @@ process.dlopen = (...args) => {
   return dlopen.apply(process, args);
 };
 render(
-  { tag: "div", style: "width: 8px; height: 8px; background-color: red" },
+  { tagName: "div", style: "width: 8px; height: 8px; background-color: red" },
   { width: 8, height: 8, ${options} },
 ).then((png) => process.stdout.write(Buffer.from(png.subarray(1, 4)).toString() + " native=" + native + " auto=" + (autoReads > 0)))`;
 

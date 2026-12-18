@@ -67,7 +67,7 @@ describe("hono trees", () => {
 
   test("parse an html template a React element holds", async () => {
     expect(await fromJsx(createElement("div", null, html`<p>hi</p>`))).toEqual([
-      { tag: "div", attrs: {}, children: [{ html: "<p>hi</p>" }] },
+      { tagName: "div", attributes: {}, children: [{ html: "<p>hi</p>" }] },
     ]);
   });
 

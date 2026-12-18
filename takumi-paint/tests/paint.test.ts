@@ -52,7 +52,7 @@ describe("Painter.paint", () => {
   it("matches prefers-color-scheme: dark under colorScheme", async () => {
     const paintBackground = async (colorScheme: "light" | "dark" | undefined) => {
       const tree = await painter.paint(
-        { tag: "div", attrs: { id: "scheme" }, style: "width: 4px; height: 4px" },
+        { tagName: "div", attributes: { id: "scheme" }, style: "width: 4px; height: 4px" },
         {
           width: 4,
           height: 4,
@@ -74,7 +74,7 @@ describe("Painter.paint", () => {
 
   it("points each glyph at where its cluster starts in the run's text", async () => {
     const tree = await painter.paint(
-      { tag: "p", style: "font-size: 32px", children: "café ok" },
+      { tagName: "p", style: "font-size: 32px", children: "café ok" },
       {
         width: 400,
         height: 100,
@@ -88,17 +88,17 @@ describe("Painter.paint", () => {
   it("writes every node, effect, and glyph outline to JSON", async () => {
     const tree = await painter.paint(
       {
-        tag: "div",
-        attrs: { id: "card" },
+        tagName: "div",
+        attributes: { id: "card" },
         style: "display: flex; width: 300px; padding: 20px",
         children: [
           {
-            tag: "div",
-            attrs: { id: "clipped" },
+            tagName: "div",
+            attributes: { id: "clipped" },
             style: "width: 100px; height: 100px; clip-path: circle(40%)",
             children: "clipped",
           },
-          { tag: "p", style: "font-size: 32px", children: "Hello paint" },
+          { tagName: "p", style: "font-size: 32px", children: "Hello paint" },
         ],
       },
       { width: 400, height: 200 },
@@ -129,7 +129,7 @@ describe("Painter.paint", () => {
 
   it("outlines each glyph of a run on its own", async () => {
     const tree = await painter.paint(
-      { tag: "p", style: "font-size: 32px", children: "paint" },
+      { tagName: "p", style: "font-size: 32px", children: "paint" },
       {
         width: 400,
         height: 100,
@@ -142,7 +142,7 @@ describe("Painter.paint", () => {
     expect(outlines.every((outline) => outline?.startsWith("M"))).toBe(true);
 
     const spaced = await painter.paint(
-      { tag: "p", style: "font-size: 32px", children: "a b" },
+      { tagName: "p", style: "font-size: 32px", children: "a b" },
       {
         width: 400,
         height: 100,
@@ -155,12 +155,12 @@ describe("Painter.paint", () => {
   it("resolves a box's decorations into drawables and its text into runs", async () => {
     const tree = await painter.paint(
       {
-        tag: "div",
-        attrs: { id: "card" },
+        tagName: "div",
+        attributes: { id: "card" },
         style:
           "display: flex; width: 300px; padding: 20px; background-color: #F7F3EC; border: 4px solid #B3261E; border-radius: 12px",
         children: {
-          tag: "p",
+          tagName: "p",
           style: "font-size: 32px; color: rgb(0, 0, 255)",
           children: "Hello paint",
         },
@@ -212,7 +212,11 @@ describe("Painter.paint", () => {
   it("sizes an SVG image from its root element", async () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="2in" viewBox="0 0 4 1"><rect width="4" height="1"/></svg>`;
     const tree = await painter.paint(
-      { tag: "div", attrs: { id: "wrap" }, children: { tag: "img", attrs: { src: svg } } },
+      {
+        tagName: "div",
+        attributes: { id: "wrap" },
+        children: { tagName: "img", attributes: { src: svg } },
+      },
       { width: 400, height: 200 },
     );
 
@@ -333,7 +337,7 @@ describe("font subsets", () => {
     const greek = subset("greek", [0x370, 0x3ff]);
 
     await new Painter().paint(
-      { tag: "div", children: "a" },
+      { tagName: "div", children: "a" },
       {
         width: 20,
         height: 20,

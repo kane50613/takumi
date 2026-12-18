@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Renderer } from "../src/export";
 
 const renderer = new Renderer();
-const node = { tag: "div", style: "width: 4px; height: 4px" };
+const node = { tagName: "div", style: "width: 4px; height: 4px" };
 const css = [
   "div { background: rgb(255, 0, 0); }",
   "@media (prefers-color-scheme: dark) { div { background: rgb(0, 0, 255); } }",

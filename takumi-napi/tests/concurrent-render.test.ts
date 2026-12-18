@@ -16,7 +16,7 @@ await renderer.registerFont({
 
 function textNode(index: number) {
   return {
-    tag: "div",
+    tagName: "div",
     style: `color: #111827; background-color: rgb(${index * 8}, ${255 - index * 8}, 128); font-size: 32px`,
     children: `concurrent render ${index}`,
   };

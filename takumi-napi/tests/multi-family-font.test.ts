@@ -6,7 +6,7 @@ const ttcData = await Bun.file(
 ).arrayBuffer();
 
 const node = {
-  tag: "div",
+  tagName: "div",
   style: "color: #111827; font-size: 32px",
   children: "multi family 0123",
 };
