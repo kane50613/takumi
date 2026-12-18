@@ -540,6 +540,36 @@ fn property_id_accepts_webkit_aliases() {
   );
 }
 
+/// Only the `-webkit-` names Blink parses apply, each as the property Blink maps it to.
+#[test]
+fn property_id_accepts_only_blinks_webkit_names() {
+  for name in [
+    "-moz-box-shadow",
+    "-ms-flex",
+    "-o-transition",
+    "-webkit-made-up-color",
+  ] {
+    assert_eq!(
+      PropertyId::from_kebab_case(name),
+      PropertyId::Ignored,
+      "{name}"
+    );
+  }
+
+  assert_eq!(
+    PropertyId::from_kebab_case("-webkit-box-shadow"),
+    PropertyId::from_kebab_case("box-shadow")
+  );
+  assert_eq!(
+    PropertyId::from_kebab_case("-webkit-border-end-color"),
+    PropertyId::from_kebab_case("border-inline-end-color")
+  );
+  assert_ne!(
+    PropertyId::from_kebab_case("-webkit-border-end-color"),
+    PropertyId::Ignored
+  );
+}
+
 /// `-webkit-line-clamp` collapses lines only in a vertical legacy box.
 #[test]
 fn webkit_line_clamp_needs_a_vertical_webkit_box() {

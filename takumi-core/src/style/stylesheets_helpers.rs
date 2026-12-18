@@ -7,7 +7,7 @@ use cssparser::{
 use super::{LonghandId, ParsedDeclarations, PropertyId, ShorthandId};
 use crate::style::{
   CssInput, CssNumber, CssUnexpected, CssWideKeyword, FromCss, ParseResult, ValueError,
-  unexpected_token,
+  unexpected_token, webkit_properties::blink_webkit_property,
 };
 
 #[derive(Debug, Clone)]
@@ -181,7 +181,7 @@ impl PropertyId {
     let normalized = normalize(name);
 
     Self::resolve(normalized.as_ref())
-      .or_else(|| strip_vendor_prefix(normalized.as_ref()).and_then(Self::resolve))
+      .or_else(|| blink_webkit_property(normalized.as_ref()).and_then(Self::resolve))
       .unwrap_or(PropertyId::Ignored)
   }
 
@@ -211,12 +211,6 @@ fn legacy_alias_property_id(name: &str) -> Option<PropertyId> {
     "page_break_inside" => Some(PropertyId::Longhand(LonghandId::BreakInside)),
     _ => None,
   }
-}
-
-fn strip_vendor_prefix(normalized: &str) -> Option<&str> {
-  ["webkit_", "moz_", "ms_", "o_"]
-    .into_iter()
-    .find_map(|prefix| normalized.strip_prefix(prefix))
 }
 
 pub(crate) fn expand_shorthand<T>(
