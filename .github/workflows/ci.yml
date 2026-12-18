@@ -1129,10 +1129,17 @@ jobs:
           name: paint-package
           path: takumi-paint
 
+      # Release ships each binary in its own platform package, which a preview has none of, so the
+      # preview of @takumi-rs/core carries the one binary pull requests build.
+      - name: Ship the Linux binary in the @takumi-rs/core preview
+        working-directory: takumi-napi
+        run: npm pkg set "files[]=core.linux-x64-gnu.node"
+
       - name: Publish PR previews
         run: >
           bunx pkg-pr-new@latest publish
           --packageManager=bun
+          --peerDeps
           ./takumi-napi
           ./takumi-wasm
           ./takumi-js
