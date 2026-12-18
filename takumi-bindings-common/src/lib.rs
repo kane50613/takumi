@@ -25,6 +25,9 @@
     clippy::unimplemented
   )
 )]
+#[cfg(feature = "wasm")]
+use crate::error_code::js_error;
+pub mod error_code;
 #[cfg(all(
   feature = "wasm",
   target_arch = "wasm32",
@@ -43,8 +46,6 @@ pub mod source_cache;
 #[cfg(feature = "wasm")]
 pub mod warning;
 
-#[cfg(feature = "wasm")]
-use std::fmt::Display;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use input::{Font, ListedFont, ListedFonts, RegisteredFont, load_font};
@@ -419,12 +420,6 @@ impl FontStore {
       Ok(())
     })
   }
-}
-
-/// `error` as the JavaScript error a wasm binding throws.
-#[cfg(feature = "wasm")]
-fn js_error(error: impl Display) -> js_sys::Error {
-  js_sys::Error::new(&error.to_string())
 }
 
 /// A render's default language, parsed from its BCP-47 tag.

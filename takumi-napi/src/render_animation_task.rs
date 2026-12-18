@@ -15,6 +15,7 @@ use takumi_raster::{RenderOptions, SequentialScene, write_animation};
 use crate::{
   NodeSource, deserialize_with_tracing, map_error,
   renderer::{AnimationScene, RendererState},
+  throwing,
   warning::{Reported, reported},
 };
 
@@ -97,6 +98,9 @@ impl AnimationInput {
 pub struct RenderAnimationTask(pub(crate) AnimationInput);
 
 impl Task for RenderAnimationTask {
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    throwing(&env, Err(error))
+  }
   type Output = Reported<Vec<u8>>;
   type JsValue = Reported<Buffer>;
 

@@ -4,12 +4,16 @@ use takumi_raster::{render, write_image};
 use crate::{
   map_error,
   render_job::RenderJob,
+  throwing,
   warning::{Reported, reported},
 };
 
 pub struct RenderTask(pub(crate) RenderJob);
 
 impl Task for RenderTask {
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    throwing(&env, Err(error))
+  }
   type Output = Reported<Vec<u8>>;
   type JsValue = Reported<Buffer>;
 

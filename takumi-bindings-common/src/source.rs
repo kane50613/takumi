@@ -1,6 +1,8 @@
 //! The source a wasm binding renders: a node tree, the `{ json }` text of one, or HTML.
 
+use crate::error_code::{ErrorCode, coded_js_error};
 use std::cell::Cell;
+use std::fmt::Display;
 
 use js_sys::{Error, JSON, Reflect};
 use serde_wasm_bindgen::from_value;
@@ -61,6 +63,6 @@ pub fn read_source(source: JsValue, sources: &JsSourceCache) -> Result<ParsedSou
   sources.read_tree(source)
 }
 
-fn error(message: impl ToString) -> Error {
-  Error::new(&message.to_string())
+fn error(message: impl Display) -> Error {
+  coded_js_error(ErrorCode::InvalidInput, message)
 }

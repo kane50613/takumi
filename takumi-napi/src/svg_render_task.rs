@@ -11,6 +11,7 @@ use takumi_core::Fonts;
 use crate::{
   NodeSource, RenderInput, map_error,
   renderer::RendererState,
+  throwing,
   warning::{Reported, reported},
 };
 
@@ -44,6 +45,9 @@ impl SvgRenderTask {
 }
 
 impl Task for SvgRenderTask {
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    throwing(&env, Err(error))
+  }
   type Output = Reported<String>;
   type JsValue = Reported<String>;
 

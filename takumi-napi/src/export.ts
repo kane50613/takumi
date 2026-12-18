@@ -20,6 +20,7 @@ import {
   readSource,
   splitExtras,
   renderPrepared,
+  throwingCoded,
   toNativeSource,
 } from "@takumi-rs/bindings-js";
 import type {
@@ -77,7 +78,7 @@ export class Renderer {
   private fonts: FontRegistry<RegisteredFamily>;
 
   constructor(options?: RendererOptions) {
-    this.inner = new RendererInternal(options);
+    this.inner = throwingCoded(() => new RendererInternal(options));
     this.fonts = new FontRegistry(this.inner);
   }
 
@@ -251,7 +252,7 @@ export class Renderer {
 
   /** Drops what the cache holds of `kind`, or everything but font files. Registered fonts stay. */
   clearCache(kind?: CacheKind): void {
-    this.inner.clearCache(kind);
+    throwingCoded(() => this.inner.clearCache(kind));
   }
 
   /** Removes every registered font, leaving the bundled fallback font. */

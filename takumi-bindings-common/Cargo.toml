@@ -18,6 +18,11 @@ path = "../takumi-core"
 default-features = false
 features = ["woff2", "woff", "font-face"]
 
+[dependencies.takumi-pdf]
+path = "../takumi-pdf"
+default-features = false
+optional = true
+
 [dependencies.takumi-raster]
 path = "../takumi-raster"
 default-features = false
@@ -50,17 +55,15 @@ workspace = true
 default = ["svg"]
 svg = ["takumi-core/svg", "takumi-core/html-svg-nodes"]
 # A wasm binding's source: a node tree, `{ json }` text, or HTML.
-wasm = [
-  "takumi-core/html",
-  "dep:js-sys",
-  "dep:serde-wasm-bindgen",
-  "dep:dlmalloc",
-  "dep:wasm-bindgen",
-]
+wasm = ["html", "dep:js-sys", "dep:serde-wasm-bindgen", "dep:dlmalloc", "dep:wasm-bindgen"]
 # Reading a node tree from JSON text with `serde_json`, which a wasm binding leaves to `JSON.parse`.
 json = ["dep:serde_json"]
 # Options for the bindings that render images.
 raster = ["dep:takumi-raster", "dep:takumi-svg"]
+# Reading HTML markup, whose errors a binding throws as invalid input.
+html = ["takumi-core/html"]
+# The bindings that write PDFs.
+pdf = ["dep:takumi-pdf"]
 
 [dev-dependencies.serde_json]
 workspace = true

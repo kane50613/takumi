@@ -1,6 +1,7 @@
 //! The main renderer for Takumi image rendering engine.
 
 use std::{collections::HashMap, mem::take, sync::Arc};
+use takumi_bindings_common::error_code::{ErrorCode, coded_js_error};
 
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
@@ -178,8 +179,12 @@ impl Renderer {
   ) -> Result<(), js_sys::Error> {
     let kind = kind
       .map(|name| {
-        CacheKind::from_name(&name)
-          .ok_or_else(|| js_sys::Error::new(&format!("no cache kind is named {name:?}")))
+        CacheKind::from_name(&name).ok_or_else(|| {
+          coded_js_error(
+            ErrorCode::InvalidInput,
+            format!("no cache kind is named {name:?}"),
+          )
+        })
       })
       .transpose()?;
 
@@ -382,7 +387,8 @@ impl Renderer {
       );
 
       let Some(format) = options.format.unwrap_or_default().raster(None, None) else {
-        return Err(js_sys::Error::new(
+        return Err(coded_js_error(
+          ErrorCode::InvalidInput,
           "Raw format is not supported for data URL",
         ));
       };
