@@ -24,12 +24,13 @@ const ELEMENT_FIELDS: &[&str] = &["tagName", "attributes", "style", "children", 
 
 /// Read an element tree into a node tree, its `<style>` elements, and the style sheets it links.
 ///
-/// An element is `{ tagName, attributes?, style?, children? }`, its keys in any order, where
-/// `style` is CSS declarations and `children` is a child or a list of them. A string child is text,
-/// a number is its decimal text, a list is its items in order, `{ html }` is the nodes its markup
-/// parses to, and `null` or a boolean is nothing. An attribute value is a string, a number, `true`
-/// for an empty value, or `false` or `null` for none, and an `<img>` `src` can also be encoded
-/// image bytes or raw RGBA pixels.
+/// An element is `{ tagName, attributes?, style?, children? }`, its keys in any order, and
+/// `{ children }` alone is a fragment whose children take its place. In an element, `style` is CSS
+/// declarations and `children` is a child or a list of them. A string child is text, a number is
+/// its decimal text, a list is its items in order, `{ html }` is the nodes its markup parses to,
+/// and `null` or a boolean is nothing. An attribute value is a string, a number, `true` for an
+/// empty value, or `false` or `null` for none, and an `<img>` `src` can also be encoded image bytes
+/// or raw RGBA pixels.
 pub fn parse_element<'de, D: Deserializer<'de>>(
   deserializer: D,
   options: FromHtmlOptions,
@@ -56,12 +57,12 @@ pub fn parse_element<'de, D: Deserializer<'de>>(
 /// HTML markup as the element tree [`parse_element`] reads back into the same DOM, so the tree
 /// builds the nodes and style sheets the markup builds.
 ///
-/// It serializes as one child, or a list of them when the markup has more than one at its top:
-/// an element is `{ tagName, attributes?, style?, children? }` with `children` always a list, and
-/// text is a string. The doctype and comments, which build nothing, are left out, apart from a
-/// comment between two texts, which stays as an `{ html }` child so the texts stay two text nodes.
-/// White space before the first top-level child and after the last is dropped, as building drops
-/// it.
+/// It serializes as one child, or a fragment `{ children }` when the markup has another number at
+/// its top: an element is `{ tagName, attributes?, style?, children? }` with `children` always a
+/// list, and text is a string. The doctype and comments, which build nothing, are left out, apart
+/// from a comment between two texts, which stays as an `{ html }` child so the texts stay two text
+/// nodes. White space before the first top-level child and after the last is dropped, as building
+/// drops it.
 pub struct ElementTree {
   dom: Dom,
 }
@@ -121,7 +122,12 @@ impl Serialize for ElementTree {
 
     match TreeChild::children_of(nodes).as_slice() {
       [root] => root.serialize(serializer),
-      roots => serializer.collect_seq(roots),
+      roots => {
+        let mut fragment = serializer.serialize_map(Some(1))?;
+
+        fragment.serialize_entry("children", roots)?;
+        fragment.end()
+      }
     }
   }
 }
@@ -342,9 +348,13 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
 
     let mut html = None;
     let mut element_keys = false;
+    let mut children = false;
+    let mut element_only_keys = false;
 
     while let Some(key) = map.next_key::<Box<str>>()? {
       element_keys |= &*key != "html";
+      children |= &*key == "children";
+      element_only_keys |= matches!(&*key, "attributes" | "style");
 
       match &*key {
         "html" => html = Some(map.next_value::<String>()?),
@@ -410,6 +420,12 @@ impl<'de> Visitor<'de> for ChildSeed<'_> {
       .element_name(id)
       .is_none_or(|name| name.local.is_empty())
     {
+      if children && !element_only_keys {
+        self.tree.dom.unwrap_last_child(self.parent);
+
+        return Ok(());
+      }
+
       return Err(Error::missing_field("tagName"));
     }
 

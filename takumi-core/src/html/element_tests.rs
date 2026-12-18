@@ -109,7 +109,7 @@ fn reads_keys_in_any_order() {
 #[test]
 fn refuses_malformed_elements() {
   let errors = [
-    json!({ "children": ["x"] }),
+    json!({ "style": "color: red", "children": ["x"] }),
     json!({ "tagName": "" }),
     json!({ "type": "container" }),
   ]
@@ -416,13 +416,18 @@ fn writes_elements_as_the_element_tree_reads_them() {
   );
   assert_eq!(
     tree_of("<p>a</p> <p>b</p>"),
-    json!([{ "tagName": "p", "children": ["a"] }, " ", { "tagName": "p", "children": ["b"] }])
+    json!({
+      "children": [{ "tagName": "p", "children": ["a"] }, " ", { "tagName": "p", "children": ["b"] }],
+    })
   );
   assert_eq!(
     tree_of("a<!-- b --><!-- c -->d<!-- e --><i></i><!-- f -->"),
-    json!(["a", { "html": "<!-- b -->" }, "d", { "tagName": "i" }])
+    json!({ "children": ["a", { "html": "<!-- b -->" }, "d", { "tagName": "i" }] })
   );
-  assert_eq!(tree_of("<!-- only a comment -->"), json!([]));
+  assert_eq!(
+    tree_of("<!-- only a comment -->"),
+    json!({ "children": [] })
+  );
   assert_eq!(
     tree_of(r##"<svg viewBox="0 0 1 1"><use xlink:href="#a"/></svg>"##),
     json!({
@@ -449,11 +454,32 @@ fn a_document_keeps_its_html_element() {
   );
   assert_eq!(
     tree_of("<title>a</title><p>b"),
-    json!([
-      { "tagName": "title", "children": ["a"] },
-      { "tagName": "p", "children": ["b"] },
-    ])
+    json!({
+      "children": [
+        { "tagName": "title", "children": ["a"] },
+        { "tagName": "p", "children": ["b"] },
+      ],
+    })
   );
+}
+
+/// `{ children }` alone is a fragment: its children take its place, and text on either side of it
+/// joins its text, as it does across the items of a list.
+#[test]
+fn reads_a_fragment_as_its_children() {
+  let markup = |tree| element(tree).node.to_html();
+
+  assert_eq!(
+    markup(json!({ "children": [{ "tagName": "p", "children": "a" }, "b"] })),
+    markup(json!([{ "tagName": "p", "children": "a" }, "b"]))
+  );
+  assert_eq!(
+    markup(
+      json!({ "tagName": "div", "children": ["a", { "children": ["b", { "children": "c" }] }] })
+    ),
+    markup(json!({ "tagName": "div", "children": "abc" }))
+  );
+  assert_eq!(markup(json!({ "children": [] })), markup(json!([])));
 }
 
 /// A name the tokenizer keeps but an element tree refuses fails instead of changing the tree.
