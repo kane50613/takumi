@@ -116,7 +116,7 @@ pub(crate) type AnimationDurations = Box<[AnimationTime]>;
 impl_comma_list_from_css!(AnimationDurations, AnimationTime);
 
 /// Supported CSS timing functions for animations.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub enum AnimationTimingFunction {
   /// Uses linear interpolation.
@@ -634,8 +634,8 @@ impl AnimationTimingFunction {
   /// the interval before the animation's active phase, where a step function
   /// sitting exactly on a jump takes the lower step.
   /// https://drafts.csswg.org/css-easing-1/#step-easing-algo
-  pub(crate) fn apply(self, progress: f32, before: bool) -> f32 {
-    match self {
+  pub(crate) fn apply(&self, progress: f32, before: bool) -> f32 {
+    match *self {
       Self::Linear => progress,
       Self::Ease => cubic_bezier_sample(0.25, 0.1, 0.25, 1.0, progress),
       Self::EaseIn => cubic_bezier_sample(0.42, 0.0, 1.0, 1.0, progress),
@@ -645,7 +645,7 @@ impl AnimationTimingFunction {
       Self::StepEnd => steps_sample(1, StepPosition::End, progress, before),
       Self::Steps(count, position) => steps_sample(count, position, progress, before),
       Self::CubicBezier(x1, y1, x2, y2) => cubic_bezier_sample(x1, y1, x2, y2, progress),
-      Self::LinearCurve(curve) => curve.apply(progress),
+      Self::LinearCurve(ref curve) => curve.apply(progress),
     }
   }
 }

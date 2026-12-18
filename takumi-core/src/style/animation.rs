@@ -101,7 +101,7 @@ impl<'s> ElementAnimations<'s> {
       for interval in keyframes.intervals(&animated, animation.sample.progress) {
         let eased_progress = keyframes
           .timing_function(interval.from)
-          .unwrap_or(animation.timing_function)
+          .unwrap_or(&animation.timing_function)
           .apply(interval.progress, animation.sample.before);
 
         style.apply_interpolated_properties(
@@ -143,7 +143,8 @@ impl<'s> ElementAnimations<'s> {
         };
         let (from, to) = (resolve(from), resolve(to));
         let progress = timing_function
-          .unwrap_or(animation.timing_function)
+          .as_ref()
+          .unwrap_or(&animation.timing_function)
           .apply(progress, animation.sample.before);
         let interpolated = from.as_deref().zip(to.as_deref()).and_then(|(from, to)| {
           style
@@ -694,8 +695,8 @@ impl ResolvedKeyframes {
   }
 
   /// The timing function the keyframe at `index` declares, which an implicit keyframe has none of.
-  fn timing_function(&self, index: Option<usize>) -> Option<AnimationTimingFunction> {
-    index.and_then(|index| self.frames[index].timing_function)
+  fn timing_function(&self, index: Option<usize>) -> Option<&AnimationTimingFunction> {
+    index.and_then(|index| self.frames[index].timing_function.as_ref())
   }
 
   /// The style of the keyframe at `index`, or `base_style` for an implicit keyframe.
