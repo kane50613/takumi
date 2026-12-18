@@ -2533,3 +2533,71 @@ fn a_forced_break_before_a_first_row_reaches_the_flexbox_that_holds_its_table() 
     assert_eq!(boxes["r0"], [placed(1, 0.0, 60.0)], "{direction}");
   }
 }
+
+/// Cards in a column, the first breaking with cloned decorations.
+fn cloned_cards(first: Node) -> BTreeMap<String, Vec<Placed>> {
+  let card = |id: &str, child: Node| {
+    Node::container([child])
+      .with_class_name("column card")
+      .with_id(id)
+  };
+  let tree = render(
+    root([
+      Node::container([card("card1", first), card("card2", block("b", "h40"))])
+        .with_class_name("column"),
+    ]),
+    ".column { display: flex; flex-direction: column } .card { box-decoration-break: clone; padding: 20px } \
+     .h40 { height: 40px } .h60 { height: 60px } .h120 { height: 120px } .h300 { height: 300px } \
+     .avoid { break-inside: avoid }",
+  );
+
+  pages(&tree, 200.0).0
+}
+
+#[test]
+fn an_item_after_a_cloned_item_that_broke_starts_below_its_last_fragment() {
+  let boxes = cloned_cards(block("a", "h300"));
+
+  // The 300px content and the padding of both fragments make 380px.
+  assert_eq!(
+    boxes["card1"],
+    [placed(0, 0.0, 200.0), placed(1, 0.0, 180.0)]
+  );
+  // The 20px left on the second page cannot hold its padding and content, so it moves on.
+  assert_eq!(boxes["card2"], [placed(2, 0.0, 80.0)]);
+}
+
+#[test]
+fn an_item_after_a_cloned_item_that_pushed_a_child_starts_below_its_last_fragment() {
+  let first =
+    Node::container([block("a", "h120"), block("avoid", "h60 avoid")]).with_class_name("block");
+  let boxes = cloned_cards(first);
+
+  assert_eq!(
+    boxes["card1"],
+    [placed(0, 0.0, 200.0), placed(1, 0.0, 100.0)]
+  );
+  assert_eq!(boxes["card2"], [placed(1, 100.0, 80.0)]);
+}
+
+/// WPT `css-break/flexbox/single-line-column-flex-fragmentation-072.html` on pages.
+#[test]
+fn a_column_item_that_grew_pushes_later_items_down_while_its_overflow_continues() {
+  let overflowing = Node::container([block("tall", "h100")]).with_class_name("block h0");
+  let first = Node::container([
+    block("a", "h60 avoid"),
+    block("b", "h60 avoid"),
+    overflowing,
+  ])
+  .with_class_name("block")
+  .with_id("first");
+  let tree = render(
+    root([Node::container([first, block("second", "h40")]).with_class_name("column")]),
+    ".column { display: flex; flex-direction: column } .h0 { height: 0 } .h40 { height: 40px } \
+     .h60 { height: 60px } .h100 { height: 100px } .avoid { break-inside: avoid }",
+  );
+  let (boxes, _) = pages(&tree, 100.0);
+
+  assert_eq!(boxes["first"][1], placed(1, 0.0, 60.0));
+  assert_eq!(boxes["second"], [placed(1, 60.0, 40.0)]);
+}
