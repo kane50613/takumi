@@ -90,7 +90,7 @@ An emoji drawn as an image stays text, so lines wrap and align around it as they
 
 ### Emoji sets
 
-Set `emoji` to pick the set. `render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` all take it, and the values match satori's. Each emoji's SVG comes from jsDelivr, at the version the table lists:
+Set `emoji` to pick the set. `render`, `renderAnimation`, `measure`, and `ImageResponse` all take it, and the values match satori's. Each emoji's SVG comes from jsDelivr, at the version the table lists:
 
 | Value               | Emoji set           | Fetched from                                                                                  |
 | :------------------ | :------------------ | :-------------------------------------------------------------------------------------------- |
@@ -112,10 +112,11 @@ export function GET() {
 }
 ```
 
-`takumi-js` draws emoji through a [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters) it builds with `defaultFallbacks({ emoji })`. A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` fetches no emoji unless you pass the same to its [`render()`](#render-on-your-own-renderer), which then fetches the emoji with the other images:
+`takumi-js` draws emoji through a [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters) it builds with `defaultFallbacks({ emoji })`. A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` fetches no emoji unless you pass the same to its `render()`, which then fetches the emoji with the other images:
 
-```ts twoslash title="Draw emoji on your own renderer"
-import { defaultFallbacks, Renderer } from "takumi-js/node";
+```ts twoslash title="Draw emoji on a core renderer"
+import { Renderer } from "@takumi-rs/core";
+import { defaultFallbacks } from "takumi-js";
 
 declare const html: string;
 // ---cut---
@@ -154,14 +155,14 @@ Variation selectors take priority over font order. A code point followed by `U+F
 
 ## Render on your own renderer
 
-A renderer you create yourself fetches what each render draws, as `render()` from `takumi-js` does. Its `render`, `renderSvg`, `measure`, and `renderAnimation` style the source, fetch the images it draws, and load the font subsets its text uses, then draw:
+`createRenderer()` makes a renderer with its own fonts, cache, and memory. Its `render`, `measure`, and `renderAnimation` fetch what each render draws, as `render()` from `takumi-js` does. They style the source, fetch the images it draws, and load the font subsets its text uses, then draw:
 
 ```tsx twoslash title="Render on your own renderer"
-import { Renderer } from "takumi-js/node";
+import { createRenderer } from "takumi-js";
 
 declare const html: string;
 // ---cut---
-const renderer = new Renderer();
+const renderer = createRenderer();
 
 const image = await renderer.render(html, {
   width: 1200,
@@ -171,7 +172,7 @@ const image = await renderer.render(html, {
 });
 ```
 
-`images` takes the images you already hold, plus the same [fetch limits](#fetch-limits) as `takumi-js`. The renderer keeps the fonts it loads, so a later render reuses them. Only emoji differ from `takumi-js`: a renderer draws them from images only when you pass `loadFallbacks`.
+`images` takes the images you already hold, plus the same [fetch limits](#fetch-limits) as `takumi-js`. The renderer keeps the fonts it loads, so a later render reuses them. Call `renderer.dispose()` to release them, or declare it with `using` to dispose of it at the end of the scope.
 
 `PdfRenderer` from `takumi-pdf` and `Painter` from `takumi-paint` fetch the same way. A PDF's header, footer, and page bands count as part of the document.
 

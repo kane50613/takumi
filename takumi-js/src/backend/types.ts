@@ -1,6 +1,7 @@
 import type {
   CacheKind,
   CacheStats,
+  FontLoader,
   MeasuredNode,
   RenderAnimationOptions,
   RendererOptions,
@@ -35,8 +36,11 @@ export type BackendRenderer = {
     options: RenderAnimationOptions & { report: true },
   ): Promise<Reported<RenderedImage>>;
   renderAnimation(options: RenderAnimationOptions): Promise<RenderedImage>;
+  registerFont(font: FontLoader): Promise<unknown>;
   clearCache(kind?: CacheKind): void;
   cacheStats(): CacheStats;
+  /** Releases the WebAssembly memory a renderer holds. The native renderer has none to release. */
+  free?(): void;
 };
 
 /** The bindings a renderer needs, from the backend an entry point loads. */

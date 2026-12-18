@@ -99,6 +99,30 @@ export function messageOf(cause: unknown): string {
 }
 
 /**
+ * Where a render's warnings go: `onWarning` when the caller gave one, each warning on its own so a
+ * handler that throws cannot fail the render or keep the rest from it, else the logger.
+ *
+ * @internal
+ */
+export function reporter(
+  onWarning: ((warning: TakumiWarning) => void) | undefined,
+): (warnings: TakumiWarning[]) => void {
+  if (!onWarning) {
+    return emit;
+  }
+
+  return (warnings) => {
+    for (const warning of warnings) {
+      try {
+        onWarning(warning);
+      } catch {
+        // A handler that throws must not fail the render that gave the warning.
+      }
+    }
+  };
+}
+
+/**
  * Hands a render's warnings to the logger.
  *
  * @internal

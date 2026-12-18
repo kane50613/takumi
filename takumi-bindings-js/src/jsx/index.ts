@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
-import type { HtmlChild, RgbaImage, ReactElementLike } from "../types";
+import type { HtmlChild, RgbaImage, ReactElementLike, TakumiWarning } from "../types";
+import { reporter } from "../warning";
 import { elementAttributes } from "./attributes";
 import { callWithDispatcher, getProperty, readContext, type RenderEnv } from "./dispatcher";
 import { isEscapedHtml, resolveEscapedHtml } from "../escaped-html";
@@ -79,6 +80,8 @@ export interface FromJsxOptions {
    * @default "tw"
    */
   tailwindClassesProperty?: string;
+  /** Receives each warning the conversion gives, which then does not reach the logger. */
+  onWarning?: (warning: TakumiWarning) => void;
 }
 
 /**
@@ -86,9 +89,12 @@ export interface FromJsxOptions {
  * hooks resolved, and props written as attributes. A list holds the roots in order.
  */
 export async function fromJsx(element: unknown, options?: FromJsxOptions): Promise<JsxChild[]> {
-  const builder = new ElementBuilder(options?.tailwindClassesProperty ?? "tw", new Map(), {
-    current: 0,
-  });
+  const builder = new ElementBuilder(
+    options?.tailwindClassesProperty ?? "tw",
+    reporter(options?.onWarning),
+    new Map(),
+    { current: 0 },
+  );
 
   return builder.build(element);
 }
@@ -120,6 +126,7 @@ const selectValueBoundaries = new Set([
 class ElementBuilder implements RenderEnv {
   constructor(
     private readonly tailwindProp: string,
+    private readonly report: (warnings: TakumiWarning[]) => void,
     readonly contexts: ReadonlyMap<unknown, unknown>,
     readonly ids: { current: number },
     private readonly selectValue?: unknown,
@@ -204,6 +211,7 @@ class ElementBuilder implements RenderEnv {
       tag,
       this.attributeProps(tag, props),
       this.tailwindProp,
+      this.report,
     );
     const innerHtml = getProperty(props.dangerouslySetInnerHTML, "__html");
     const children =
@@ -263,9 +271,13 @@ class ElementBuilder implements RenderEnv {
     const contexts = new Map(this.contexts);
     contexts.set(context, getProperty(element.props, "value"));
 
-    return new ElementBuilder(this.tailwindProp, contexts, this.ids, this.selectValue).children(
-      element,
-    );
+    return new ElementBuilder(
+      this.tailwindProp,
+      this.report,
+      contexts,
+      this.ids,
+      this.selectValue,
+    ).children(element);
   }
 
   /** The builder of the children of a `tag` element, with the `<select>` value they see. */
@@ -273,11 +285,11 @@ class ElementBuilder implements RenderEnv {
     if (tag === "select") {
       const value = getProperty(props, "value") ?? getProperty(props, "defaultValue");
 
-      return new ElementBuilder(this.tailwindProp, this.contexts, this.ids, value);
+      return new ElementBuilder(this.tailwindProp, this.report, this.contexts, this.ids, value);
     }
 
     if (selectValueBoundaries.has(tag) && this.selectValue != null) {
-      return new ElementBuilder(this.tailwindProp, this.contexts, this.ids);
+      return new ElementBuilder(this.tailwindProp, this.report, this.contexts, this.ids);
     }
 
     return this;

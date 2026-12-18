@@ -1,17 +1,22 @@
 import type { RenderedImage } from "../backend/types";
-import type { NativeRendererChoice, RenderInput, RenderOptions, RendererChoice } from "../render";
+import type {
+  ImageRenderOptions,
+  NativeRendererChoice,
+  RenderInput,
+  RendererChoice,
+} from "../render";
 
 export type ImageResponseResult = Response & {
   readonly ready: Promise<void>;
 };
 
 export type ImageResponseOptions<TChoice extends RendererChoice = NativeRendererChoice> =
-  RenderOptions<TChoice> &
+  ImageRenderOptions<TChoice> &
     ResponseInit & {
       onError?: (error: unknown) => void | Promise<void>;
     };
 
-const contentTypeMap: Record<NonNullable<RenderOptions["format"]>, string> = {
+const contentTypeMap: Record<NonNullable<ImageRenderOptions["format"]>, string> = {
   png: "image/png",
   jpeg: "image/jpeg",
   webp: "image/webp",
@@ -26,7 +31,7 @@ function defaultErrorHandler(error: unknown) {
 
 /** Streams the rendered image; `ready` settles once the render finishes or fails. */
 function renderStream<TChoice extends RendererChoice>(
-  render: (element: RenderInput, options?: RenderOptions<TChoice>) => Promise<RenderedImage>,
+  render: (element: RenderInput, options?: ImageRenderOptions<TChoice>) => Promise<RenderedImage>,
   element: RenderInput,
   options?: ImageResponseOptions<TChoice>,
 ) {
@@ -68,7 +73,7 @@ export class ImageResponseBase<TChoice extends RendererChoice> extends Response 
   readonly ready: Promise<void>;
 
   constructor(
-    render: (element: RenderInput, options?: RenderOptions<TChoice>) => Promise<RenderedImage>,
+    render: (element: RenderInput, options?: ImageRenderOptions<TChoice>) => Promise<RenderedImage>,
     component: RenderInput,
     options?: ImageResponseOptions<TChoice>,
   ) {

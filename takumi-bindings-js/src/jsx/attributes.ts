@@ -1,3 +1,4 @@
+import type { TakumiWarning } from "../types";
 import { emit } from "../warning";
 import { camelToKebab } from "./utils";
 
@@ -61,6 +62,7 @@ export function elementAttributes(
   tag: string,
   props: Record<string, unknown>,
   tailwindProp: string,
+  report: (warnings: TakumiWarning[]) => void = emit,
 ): ElementAttributes {
   const attrs: Record<string, unknown> = {};
 
@@ -82,7 +84,7 @@ export function elementAttributes(
 
   const style = props.style;
 
-  return { attrs, style: typeof style === "string" ? style : declarationsText(style) };
+  return { attrs, style: typeof style === "string" ? style : declarationsText(style, report) };
 }
 
 /** The attribute name React DOM writes for the prop `name`. */
@@ -136,7 +138,10 @@ function sourceValue(value: unknown): unknown {
  * when it sets nothing.
  * <https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/server/ReactFizzConfigDOM.js>
  */
-export function declarationsText(style: unknown): string | undefined {
+export function declarationsText(
+  style: unknown,
+  report: (warnings: TakumiWarning[]) => void = emit,
+): string | undefined {
   if (typeof style !== "object" || style === null) {
     return undefined;
   }
@@ -157,7 +162,7 @@ export function declarationsText(style: unknown): string | undefined {
     // A declaration that would not stay one in the `style` text is dropped, as the renderer drops
     // an invalid one, so it cannot add declarations of its own.
     if (!cssPropertyName.test(property) || !isCssDeclarationValue(text)) {
-      emit([
+      report([
         {
           code: "invalid-css",
           message: `invalid value \`${property}: ${text}\` in a style object`,

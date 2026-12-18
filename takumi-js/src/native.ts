@@ -1,16 +1,31 @@
 import { loadBackend } from "./backend/native";
 import { RendererProvider } from "./backend/renderer";
-import { type Cache, createCache } from "./cache";
-import { createTakumi, type NativeRendererChoice, type Takumi } from "./render";
+import type { Cache } from "./cache";
+import type { NativeRendererChoice, Takumi } from "./render";
+import { type Renderer, type RendererOptions, rendererOf } from "./renderer";
 
-const provider = new RendererProvider(loadBackend);
-const takumi = createTakumi<NativeRendererChoice>(
-  async (choice) => choice?.renderer ?? provider.get(),
-);
+/**
+ * A native renderer with its own fonts, cache, and memory, apart from the one {@link render} shares.
+ *
+ * @example
+ * ```tsx
+ * import { createRenderer } from "takumi-js";
+ *
+ * const renderer = createRenderer({ fonts: ["https://example.com/Inter.woff2"] });
+ * const png = await renderer.render(<div tw="text-6xl">Hello</div>, { width: 1200, height: 630 });
+ *
+ * renderer.dispose();
+ * ```
+ */
+export function createRenderer(options?: RendererOptions): Renderer<NativeRendererChoice> {
+  return rendererOf(new RendererProvider(loadBackend, options?.fonts), () => undefined, options);
+}
+
+const takumi = createRenderer();
 
 /**
  * Renders a React element, HTML string, or node tree into an image on the native renderer,
- * fetching its fonts, images, and emoji.
+ * fetching its fonts, images, and emoji. With `format: "svg"` it renders an SVG document instead.
  *
  * @example
  * ```tsx
@@ -37,21 +52,6 @@ export const render: Takumi<NativeRendererChoice>["render"] = takumi.render;
 export const measure: Takumi<NativeRendererChoice>["measure"] = takumi.measure;
 
 /**
- * Renders a React element, HTML string, or node tree as {@link render} would, into an SVG document.
- *
- * @example
- * ```tsx
- * import { renderSvg } from "takumi-js";
- *
- * const svg = await renderSvg(
- *   <div tw="bg-blue-500 text-white p-4">Hello World</div>,
- *   { width: 1200, height: 630 }
- * );
- * ```
- */
-export const renderSvg: Takumi<NativeRendererChoice>["renderSvg"] = takumi.renderSvg;
-
-/**
  * Renders scenes in sequence into an animated WebP, APNG, or GIF, fetching their images once.
  *
  * @example
@@ -74,4 +74,4 @@ export const renderAnimation: Takumi<NativeRendererChoice>["renderAnimation"] =
   takumi.renderAnimation;
 
 /** The cache of the renderer `render` and the other functions share. */
-export const cache: Cache = createCache(provider);
+export const cache: Cache = takumi.cache;

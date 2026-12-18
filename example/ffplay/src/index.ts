@@ -1,6 +1,5 @@
 import { spawn } from "bun";
-import { html } from "takumi-js";
-import { Renderer } from "takumi-js/node";
+import { createRenderer, html } from "takumi-js";
 
 const fps = 60;
 const width = 960;
@@ -9,7 +8,7 @@ const speedX = 180;
 const speedY = 120;
 const clockTw = "text-white text-7xl font-semibold font-mono";
 
-const renderer = new Renderer();
+const renderer = createRenderer();
 const renderOptions = { width, height, format: "raw" } as const;
 
 const ffplay = spawn(

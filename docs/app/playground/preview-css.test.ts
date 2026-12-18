@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { cssEntryToText, treeStyleTexts } from "./preview-css";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { cssEntryToText, styleTexts } from "./preview-css";
 
 describe("preview css", () => {
   it("rewrites a @theme block to :root", () => {
@@ -9,25 +11,76 @@ describe("preview css", () => {
   });
 });
 
-describe("treeStyleTexts", () => {
-  it("reads each style element of a tree, with @theme as the rule a browser keeps", () => {
+describe("styleTexts", () => {
+  it("reads each style element of the markup, with @theme as the rule a browser keeps", () => {
     expect(
-      treeStyleTexts([
-        {
-          tag: "div",
-          attrs: {},
-          children: [
-            { tag: "style", attrs: {}, children: ["@theme { --color-brand: red; }"] },
-            { tag: "p", attrs: { class: "bg-brand" }, children: ["x"] },
-          ],
-        },
-      ]),
+      styleTexts(
+        '<div><style>@theme { --color-brand: red; }</style><p class="bg-brand">x</p></div>',
+      ),
     ).toEqual([":root { --color-brand: red; }"]);
   });
 
-  it("reads style elements inside markup children", () => {
+  it("reads style text as React writes it, without unescaping it", () => {
+    const markup = renderToStaticMarkup(createElement("style", null, 'a > b { content: "&amp;" }'));
+
+    expect(styleTexts(markup)).toEqual(['a > b { content: "&amp;" }']);
+  });
+});
+
+describe("styleTexts tag names", () => {
+  it("leaves out an element whose name only starts with style", () => {
     expect(
-      treeStyleTexts([{ html: "<style>@theme { --color-brand: red; }</style><p>x</p>" }]),
+      styleTexts("<style-panel><style>@theme { --color-brand: red; }</style></style-panel>"),
     ).toEqual([":root { --color-brand: red; }"]);
+  });
+});
+
+describe("styleTexts in scripts", () => {
+  it("leaves out a style tag written inside a script", () => {
+    const markup = renderToStaticMarkup(
+      createElement("script", null, 'const sample = "<style>body { color: red }</style>"'),
+    );
+
+    expect(styleTexts(markup)).toEqual([]);
+  });
+});
+
+describe("styleTexts raw text", () => {
+  it("keeps a style whose text names a script tag, ahead of a script", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement("style", null, 'p::before { content: "<script>" }'),
+        createElement("script", null, "1"),
+      ),
+    );
+
+    expect(styleTexts(markup)).toEqual(['p::before { content: "<script>" }']);
+  });
+});
+
+describe("styleTexts offsets", () => {
+  it("reads a style after text whose lowercase form is longer", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement("p", null, "İİİİ"),
+        createElement("style", null, "p { color: red }"),
+      ),
+    );
+
+    expect(styleTexts(markup)).toEqual(["p { color: red }"]);
+  });
+});
+
+describe("styleTexts end tags", () => {
+  // React escapes `</script` in script text, so React never writes this markup by itself.
+  it("ends a script only at a complete end tag", () => {
+    const markup =
+      '<script>const sample = "</scripture><style>body { color: red }</style>";</script>';
+
+    expect(styleTexts(markup)).toEqual([]);
   });
 });

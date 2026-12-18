@@ -1,4 +1,11 @@
 export * from "./common";
-export { cache, measure, render, renderAnimation, renderSvg } from "./native";
-export type { RenderAnimationOptions, RenderOptions, RenderSvgOptions } from "./render";
+export { cache, createRenderer, measure, render, renderAnimation } from "./native";
+export type {
+  ImageRenderOptions,
+  NativeRendererChoice,
+  RenderAnimationOptions,
+  RenderOptions,
+  SvgRenderOptions,
+} from "./render";
+export type { Renderer } from "./renderer";
 export { ImageResponse, type ImageResponseOptions, type ImageResponseResult } from "./response";

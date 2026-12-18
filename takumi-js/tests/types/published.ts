@@ -73,11 +73,38 @@ type Passes<Checks> = {
 
 type Measured = { width: number; height: number };
 
-type RenderFunctions<M> = {
-  render: ResolvesTo<ReturnOf<M, "render">, Uint8Array>;
-  renderSvg: ResolvesTo<ReturnOf<M, "renderSvg">, string>;
+/**
+ * What `render` of `M` returns for image options without `report`, its fourth overload, since
+ * inferring from an overloaded function sees only its last signature.
+ */
+type ImageRender<M> =
+  MemberOf<M, "render"> extends {
+    (...args: infer _A1): infer _R1;
+    (...args: infer _A2): infer _R2;
+    (...args: infer _A3): infer _R3;
+    (...args: infer _A4): infer ImageResult;
+    (...args: infer _A5): infer _R5;
+    (...args: infer _A6): infer _R6;
+  }
+    ? ImageResult
+    : never;
+
+/** What a renderer class and an entry both have. */
+type SharedFunctions<M> = {
   measure: ResolvesTo<ReturnOf<M, "measure">, Measured>;
   renderAnimation: ResolvesTo<ReturnOf<M, "renderAnimation">, Uint8Array>;
+};
+
+type RenderFunctions<M> = SharedFunctions<M> & {
+  render: ResolvesTo<ReturnOf<M, "render">, Uint8Array>;
+};
+
+/** An entry's functions: the render functions, and a renderer of your own that has them too. */
+type EntryFunctions<M> = SharedFunctions<M> & {
+  render: ResolvesTo<ImageRender<M>, Uint8Array>;
+  /** SVG output is a `format` of `render`, not a function of its own. */
+  noRenderSvg: "renderSvg" extends keyof M ? false : true;
+  createRenderer: ResolvesTo<ImageRender<ReturnOf<M, "createRenderer">>, Uint8Array>;
 };
 
 type ImageResponseClass<R> = {
@@ -109,32 +136,23 @@ type PublicOptions<Render, Svg, Animation> = {
   renderAnimation: HidesFontScope<Animation>;
 };
 
-/** Whether an entry's render options take its own backend's renderer, and a `module` only when `HasModule`. */
-type RendererChoice<Options, Renderer, HasModule extends boolean> = {
-  renderer: Known<Renderer> extends false
-    ? false
-    : Known<NonNullable<MemberOf<Options, "renderer">>> extends false
-      ? false
-      : [NonNullable<MemberOf<Options, "renderer">>] extends [Renderer]
-        ? true
-        : false;
+/** Whether an entry's render options take no renderer, and a `module` only when `HasModule`. */
+type RendererChoice<Options, HasModule extends boolean> = {
+  known: Known<Options>;
+  noRenderer: "renderer" extends keyof Options ? false : true;
   module: ("module" extends keyof Options ? true : false) extends HasModule ? true : false;
 };
 
 export type Checks = [
-  Expect<Passes<RenderFunctions<typeof jsWasm>>>,
-  Expect<Passes<RenderFunctions<typeof jsWasmRequire>>>,
+  Expect<Passes<EntryFunctions<typeof jsWasm>>>,
+  Expect<Passes<EntryFunctions<typeof jsWasmRequire>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof jsWasm, "ImageResponse">>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof jsWasmRequire, "ImageResponse">>>>,
-  Expect<Passes<RendererChoice<js.RenderOptions, InstanceOf<typeof core, "Renderer">, false>>>,
-  Expect<Passes<RendererChoice<jsWasm.RenderOptions, InstanceOf<typeof wasm, "Renderer">, true>>>,
-  Expect<
-    Passes<
-      RendererChoice<jsWasmRequire.RenderOptions, InstanceOf<typeof wasmRequire, "Renderer">, true>
-    >
-  >,
-  Expect<Passes<RenderFunctions<typeof js>>>,
-  Expect<Passes<RenderFunctions<typeof jsRequire>>>,
+  Expect<Passes<RendererChoice<js.ImageRenderOptions, false>>>,
+  Expect<Passes<RendererChoice<jsWasm.ImageRenderOptions, true>>>,
+  Expect<Passes<RendererChoice<jsWasmRequire.ImageRenderOptions, true>>>,
+  Expect<Passes<EntryFunctions<typeof js>>>,
+  Expect<Passes<EntryFunctions<typeof jsRequire>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof response, "ImageResponse">>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof responseRequire, "ImageResponse">>>>,
   Expect<Passes<RendererClass<InstanceOf<typeof core, "Renderer">>>>,
