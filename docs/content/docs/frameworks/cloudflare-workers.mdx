@@ -10,8 +10,10 @@ Takumi renders in a Worker on its WebAssembly backend, which you import from `ta
     ### Install Takumi
 
     ```npm
-    npm i takumi-js
+    npm i takumi-js @takumi-rs/wasm
     ```
+
+    `takumi-js/wasm` renders with the binary `@takumi-rs/wasm` ships. `takumi-js` leaves that package out of its own dependencies, so a Node.js install skips it.
 
   </Step>
   <Step>

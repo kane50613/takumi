@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@takumi-rs/wasm": "workspace:*",
     "react": "catalog:",
     "takumi-js": "workspace:*"
   },

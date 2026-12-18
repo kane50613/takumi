@@ -59,7 +59,7 @@ Both export the same `render`, `measure`, `renderSvg`, `renderAnimation`, and `c
 
 ### Use WebAssembly in Node.js
 
-Import from `takumi-js/wasm` to render on WebAssembly in Node.js and Bun too, such as when the native addon cannot ship with your server. Takumi then never loads the native addon.
+Import from `takumi-js/wasm` to render on WebAssembly in Node.js and Bun too, such as when the native addon cannot ship with your server. Takumi then never loads the native addon. `takumi-js/wasm` needs `@takumi-rs/wasm` installed beside `takumi-js`.
 
 ```ts twoslash title="Render on WebAssembly in Node.js"
 import { render } from "takumi-js/wasm";
