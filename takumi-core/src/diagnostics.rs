@@ -1,0 +1,235 @@
+//! The warnings a render gives when it goes on without something its source asks for, collected
+//! for the render that gave them.
+
+use std::{cell::RefCell, fmt};
+
+use crate::resources::font::MISSING_FAMILY_LOG_TARGET;
+
+/// Something a render could not draw as its source asks, and went on without.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Warning {
+  /// A declaration of a property takumi does not support, which could change the render.
+  UnsupportedProperty {
+    /// The property as written.
+    property: String,
+    /// The zero-based line of its style sheet or `style` attribute.
+    line: u32,
+    /// The column on that line.
+    column: u32,
+  },
+  /// A declaration of a supported property whose value does not parse.
+  InvalidCss {
+    /// What the parser reports of the declaration.
+    message: String,
+  },
+  /// A `font-family` whose first family no loaded face provides.
+  UnresolvedFontFamily {
+    /// The family as written.
+    family: String,
+  },
+  /// An image whose bytes, or one frame of them, do not decode.
+  ImageDecodeFailed {
+    /// The image's `src`, when the render knows it.
+    src: Option<String>,
+    /// The animation frame that failed, `None` for the whole image.
+    frame: Option<usize>,
+    /// The decoder's error.
+    error: String,
+  },
+}
+
+/// The kind of a [`Warning`], shared with the bindings' warning codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WarningCode {
+  /// [`Warning::UnsupportedProperty`].
+  UnsupportedCss,
+  /// [`Warning::InvalidCss`].
+  InvalidCss,
+  /// [`Warning::UnresolvedFontFamily`].
+  UnresolvedFontFamily,
+  /// [`Warning::ImageDecodeFailed`].
+  ImageDecodeFailed,
+}
+
+impl WarningCode {
+  /// The code in kebab case, such as `unsupported-css`.
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::UnsupportedCss => "unsupported-css",
+      Self::InvalidCss => "invalid-css",
+      Self::UnresolvedFontFamily => "unresolved-font-family",
+      Self::ImageDecodeFailed => "image-decode-failed",
+    }
+  }
+
+  /// The `log` target a warning of this kind is logged under without a collector.
+  fn log_target(self) -> &'static str {
+    match self {
+      Self::UnsupportedCss | Self::InvalidCss => "takumi::style",
+      Self::UnresolvedFontFamily => MISSING_FAMILY_LOG_TARGET,
+      Self::ImageDecodeFailed => "takumi::image",
+    }
+  }
+}
+
+impl Warning {
+  /// The warning's kind.
+  pub fn code(&self) -> WarningCode {
+    match self {
+      Self::UnsupportedProperty { .. } => WarningCode::UnsupportedCss,
+      Self::InvalidCss { .. } => WarningCode::InvalidCss,
+      Self::UnresolvedFontFamily { .. } => WarningCode::UnresolvedFontFamily,
+      Self::ImageDecodeFailed { .. } => WarningCode::ImageDecodeFailed,
+    }
+  }
+}
+
+impl fmt::Display for Warning {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::UnsupportedProperty {
+        property,
+        line,
+        column,
+      } => write!(
+        f,
+        "ignored the property `{property}` at line {}, column {column} of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
+        line + 1
+      ),
+      Self::InvalidCss { message } => write!(f, "ignoring {message}"),
+      Self::UnresolvedFontFamily { family } => write!(
+        f,
+        "no face is loaded for font-family \"{}\", so text falls back to the next family that has one. Load the font, or check the name in font-family.",
+        family.escape_debug()
+      ),
+      Self::ImageDecodeFailed {
+        src: Some(src),
+        error,
+        ..
+      } => write!(
+        f,
+        "Failed to decode the image {src}, so it is left out: {error}"
+      ),
+      Self::ImageDecodeFailed {
+        src: None,
+        frame: Some(frame),
+        error,
+      } => write!(
+        f,
+        "Failed to decode frame {frame} of an animated image: {error}"
+      ),
+      Self::ImageDecodeFailed {
+        src: None,
+        frame: None,
+        ..
+      } => f.write_str("Failed to decode any frame of an animated image, drawing nothing."),
+    }
+  }
+}
+
+thread_local! {
+  /// The warnings of the render running on this thread, when its caller collects them.
+  static COLLECTED: RefCell<Option<Vec<Warning>>> = const { RefCell::new(None) };
+}
+
+/// Puts back the collection a [`collect`] call replaced, even when the render panics.
+struct Restore(Option<Vec<Warning>>);
+
+impl Drop for Restore {
+  fn drop(&mut self) {
+    COLLECTED.with(|collected| collected.replace(self.0.take()));
+  }
+}
+
+/// Runs `render`, returning its output with the warnings it gave instead of logging them.
+///
+/// A render gives its warnings on the thread that calls it, so a caller collects each render's
+/// own, whatever renders run on other threads.
+pub fn collect<T>(render: impl FnOnce() -> T) -> (T, Vec<Warning>) {
+  let restore = Restore(COLLECTED.with(|collected| collected.replace(Some(Vec::new()))));
+  let output = render();
+  let warnings = COLLECTED.with(RefCell::take).unwrap_or_default();
+
+  drop(restore);
+
+  (output, warnings)
+}
+
+/// Whether a warning of kind `code` reaches anyone: a render collecting on this thread, or a logger
+/// that takes its target. A caller checks it before working out a warning that costs time to find.
+pub(crate) fn wanted(code: WarningCode) -> bool {
+  COLLECTED.with(|collected| collected.borrow().is_some())
+    || log::log_enabled!(target: code.log_target(), log::Level::Warn)
+}
+
+/// Gives `warning` to the render collecting on this thread, or logs it under `takumi::` when none
+/// is.
+pub fn warn(warning: Warning) {
+  let unclaimed = COLLECTED.with(|collected| match collected.borrow_mut().as_mut() {
+    Some(warnings) => {
+      warnings.push(warning);
+      None
+    }
+    None => Some(warning),
+  });
+
+  if let Some(warning) = unclaimed {
+    log::warn!(target: warning.code().log_target(), "{warning}");
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::panic::catch_unwind;
+
+  use super::*;
+
+  fn decode_failure(frame: usize) -> Warning {
+    Warning::ImageDecodeFailed {
+      src: None,
+      frame: Some(frame),
+      error: "bad".into(),
+    }
+  }
+
+  #[test]
+  fn collects_the_warnings_of_the_render_it_runs() {
+    let ((), warnings) = collect(|| warn(decode_failure(1)));
+
+    assert_eq!(warnings, [decode_failure(1)]);
+  }
+
+  #[test]
+  fn a_nested_render_keeps_its_own_warnings() {
+    let ((), outer) = collect(|| {
+      warn(decode_failure(1));
+
+      let ((), inner) = collect(|| warn(decode_failure(2)));
+
+      assert_eq!(inner, [decode_failure(2)]);
+      warn(decode_failure(3));
+    });
+
+    assert_eq!(outer, [decode_failure(1), decode_failure(3)]);
+  }
+
+  #[test]
+  fn a_panicking_render_puts_the_outer_collection_back() {
+    let ((), outer) = collect(|| {
+      let panicked = catch_unwind(|| collect(|| panic!("render failed")));
+
+      assert!(panicked.is_err());
+      warn(decode_failure(1));
+    });
+
+    assert_eq!(outer, [decode_failure(1)]);
+  }
+
+  #[test]
+  fn codes_are_kebab_case() {
+    assert_eq!(WarningCode::UnsupportedCss.as_str(), "unsupported-css");
+    assert_eq!(decode_failure(0).code().as_str(), "image-decode-failed");
+  }
+}
