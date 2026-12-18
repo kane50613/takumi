@@ -8,8 +8,6 @@ import type * as js from "takumi-js";
 import type * as jsRequire from "takumi-js" with { "resolution-mode": "require" };
 import type * as response from "takumi-js/response";
 import type * as responseRequire from "takumi-js/response" with { "resolution-mode": "require" };
-import type * as jsWasm from "takumi-js/wasm";
-import type * as jsWasmRequire from "takumi-js/wasm" with { "resolution-mode": "require" };
 
 type Expect<T extends true> = T;
 
@@ -99,14 +97,33 @@ type RenderFunctions<M> = SharedFunctions<M> & {
   render: ResolvesTo<ReturnOf<M, "render">, Uint8Array>;
 };
 
-/** An entry's functions: the render functions, and a renderer of your own that has them too. */
-type EntryFunctions<M> = SharedFunctions<M> & {
-  render: ResolvesTo<ImageRender<M>, Uint8Array>;
-  /** SVG output is a `format` of `render`, not a function of its own. */
-  noRenderSvg: "renderSvg" extends keyof M ? false : true;
-  createRenderer: ResolvesTo<ImageRender<ReturnOf<M, "createRenderer">>, Uint8Array>;
-  fromHtml: ResolvesTo<ReturnOf<M, "fromHtml">, js.ElementTree>;
+/** The PDF and paint functions, which a renderer of your own has too. */
+type DocumentFunctions<M> = {
+  renderPdf: ResolvesTo<ReturnOf<M, "renderPdf">, Uint8Array>;
+  measurePdf: ResolvesTo<ReturnOf<M, "measurePdf">, Measured>;
+  paint: ResolvesTo<ReturnOf<M, "paint">, js.PaintTree>;
 };
+
+/** An entry's functions: the render functions, and a renderer of your own that has them too. */
+type EntryFunctions<M> = SharedFunctions<M> &
+  DocumentFunctions<M> & {
+    render: ResolvesTo<ImageRender<M>, Uint8Array>;
+    /** SVG output is a `format` of `render`, not a function of its own. */
+    noRenderSvg: "renderSvg" extends keyof M ? false : true;
+    /** A renderer of your own comes from `new Renderer()`. */
+    noCreateRenderer: "createRenderer" extends keyof M ? false : true;
+    renderer: Passes<OwnRenderer<InstanceOf<M, "Renderer">>>;
+    fromHtml: ResolvesTo<ReturnOf<M, "fromHtml">, js.ElementTree>;
+  };
+
+/** A renderer from `new Renderer()`: every output, its cache, and disposal. */
+type OwnRenderer<R> = SharedFunctions<R> &
+  DocumentFunctions<R> & {
+    known: Known<R>;
+    render: ResolvesTo<ImageRender<R>, Uint8Array>;
+    cache: Known<MemberOf<R, "cache">>;
+    dispose: [MemberOf<R, typeof Symbol.dispose>] extends [() => void] ? true : false;
+  };
 
 type ImageResponseClass<R> = {
   known: Known<R>;
@@ -137,23 +154,17 @@ type PublicOptions<Render, Svg, Animation> = {
   renderAnimation: HidesFontScope<Animation>;
 };
 
-/** Whether an entry's render options take no renderer, and a `module` only when `HasModule`. */
-type RendererChoice<Options, HasModule extends boolean> = {
+/** Whether render options leave the renderer and the WebAssembly binary to the export conditions. */
+type NoRendererChoice<Options> = {
   known: Known<Options>;
   noRenderer: "renderer" extends keyof Options ? false : true;
-  module: ("module" extends keyof Options ? true : false) extends HasModule ? true : false;
+  noModule: "module" extends keyof Options ? false : true;
 };
 
 export type Checks = [
   Expect<Known<js.ElementTree>>,
-  Expect<Known<jsWasm.ElementTree>>,
-  Expect<Passes<EntryFunctions<typeof jsWasm>>>,
-  Expect<Passes<EntryFunctions<typeof jsWasmRequire>>>,
-  Expect<Passes<ImageResponseClass<InstanceOf<typeof jsWasm, "ImageResponse">>>>,
-  Expect<Passes<ImageResponseClass<InstanceOf<typeof jsWasmRequire, "ImageResponse">>>>,
-  Expect<Passes<RendererChoice<js.ImageRenderOptions, false>>>,
-  Expect<Passes<RendererChoice<jsWasm.ImageRenderOptions, true>>>,
-  Expect<Passes<RendererChoice<jsWasmRequire.ImageRenderOptions, true>>>,
+  Expect<Passes<NoRendererChoice<js.ImageRenderOptions>>>,
+  Expect<Passes<NoRendererChoice<js.RenderPdfOptions>>>,
   Expect<Passes<EntryFunctions<typeof js>>>,
   Expect<Passes<EntryFunctions<typeof jsRequire>>>,
   Expect<Passes<ImageResponseClass<InstanceOf<typeof response, "ImageResponse">>>>,

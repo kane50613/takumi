@@ -4,12 +4,12 @@ import { join } from "node:path";
 import {
   type BoxNode,
   type PaintTree,
+  Renderer,
   type SerializedPaintTree,
   type TextRun,
-} from "takumi-js/paint";
-import { createRenderer } from "./renderer";
+} from "takumi-js";
 
-const painter = createRenderer();
+const painter = new Renderer();
 
 function box(tree: PaintTree, id: string): BoxNode | undefined {
   return tree.nodes.find((node): node is BoxNode => node.type === "box" && node.element?.id === id);
@@ -21,7 +21,7 @@ function runs(tree: PaintTree): TextRun[] {
 
 describe("paint", () => {
   it("frees one tree without freeing the painter or another tree", async () => {
-    const local = createRenderer();
+    const local = new Renderer();
 
     try {
       const first = await local.paint("dispose");
@@ -336,7 +336,7 @@ describe("font subsets", () => {
     const cyrillic = subset("cyrillic", [0x400, 0x4ff]);
     const greek = subset("greek", [0x370, 0x3ff]);
 
-    await createRenderer().paint(
+    await new Renderer().paint(
       { tagName: "div", children: "a" },
       {
         width: 20,
@@ -367,9 +367,9 @@ describe("paint", () => {
   });
 });
 
-describe("createRenderer", () => {
+describe("Renderer", () => {
   it("rejects a paint after dispose", async () => {
-    const local = createRenderer();
+    const local = new Renderer();
 
     local.dispose();
     await expect(local.paint("x")).rejects.toThrow("disposed");
@@ -380,7 +380,7 @@ describe("createRenderer", () => {
       join(import.meta.dir, "../../../assets/fonts/geist/Geist[wght].woff2"),
     );
     const data = mock(() => bytes);
-    using local = createRenderer({ fonts: [{ name: "Held", data }] });
+    using local = new Renderer({ fonts: [{ name: "Held", data }] });
 
     await local.paint("a");
     await local.paint("b");

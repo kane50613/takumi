@@ -1,16 +1,18 @@
 import type { RenderInput } from "@takumi-rs/bindings-js";
-import type { RenderedImage } from "../backend/types";
-import type { ImageRenderOptions, NativeRendererChoice, RendererChoice } from "../render";
+import type { ImageRenderOptions } from "./render";
+import type { Renderer } from "./renderer";
+import { render } from "./shared";
 
 export type ImageResponseResult = Response & {
   readonly ready: Promise<void>;
 };
 
-export type ImageResponseOptions<TChoice extends RendererChoice = NativeRendererChoice> =
-  ImageRenderOptions<TChoice> &
-    ResponseInit & {
-      onError?: (error: unknown) => void | Promise<void>;
-    };
+export type ImageResponseOptions = ImageRenderOptions &
+  ResponseInit & {
+    /** The renderer to draw on, the one {@link render} shares when omitted. */
+    renderer?: Renderer;
+    onError?: (error: unknown) => void | Promise<void>;
+  };
 
 const contentTypeMap: Record<NonNullable<ImageRenderOptions["format"]>, string> = {
   png: "image/png",
@@ -26,11 +28,15 @@ function defaultErrorHandler(error: unknown) {
 }
 
 /** Streams the rendered image; `ready` settles once the render finishes or fails. */
-function renderStream<TChoice extends RendererChoice>(
-  render: (element: RenderInput, options?: ImageRenderOptions<TChoice>) => Promise<RenderedImage>,
-  element: RenderInput,
-  options?: ImageResponseOptions<TChoice>,
-) {
+function renderStream(element: RenderInput, options?: ImageResponseOptions) {
+  const {
+    renderer,
+    onError,
+    headers: _headers,
+    status: _status,
+    statusText: _statusText,
+    ...rest
+  } = options ?? {};
   let resolveReady: (value: void | PromiseLike<void>) => void;
   let rejectReady: (reason?: unknown) => void;
   const ready = new Promise<void>((resolve, reject) => {
@@ -45,7 +51,7 @@ function renderStream<TChoice extends RendererChoice>(
   const stream = new ReadableStream({
     async start(controller) {
       try {
-        const image = await render(element, options);
+        const image = await (renderer?.render ?? render)(element, rest);
         controller.enqueue(image);
         controller.close();
         resolveReady();
@@ -53,9 +59,7 @@ function renderStream<TChoice extends RendererChoice>(
         controller.error(error);
 
         rejectReady(error);
-        const errorHandler = options?.onError ?? defaultErrorHandler;
-
-        await errorHandler(error);
+        await (onError ?? defaultErrorHandler)(error);
       }
     },
   });
@@ -63,17 +67,30 @@ function renderStream<TChoice extends RendererChoice>(
   return { stream, ready };
 }
 
-/** A `Response` whose body streams the image `render` draws, compatible with `next/og`'s `ImageResponse`. */
-export class ImageResponseBase<TChoice extends RendererChoice> extends Response {
+/**
+ * A `Response` whose body streams the image a render draws, compatible with `next/og`'s
+ * `ImageResponse`.
+ *
+ * @example
+ * ```tsx
+ * import { ImageResponse } from "takumi-js";
+ *
+ * export function GET() {
+ *   return new ImageResponse(
+ *     <div tw="flex h-full w-full items-center justify-center bg-white">
+ *       <h1 tw="text-6xl font-bold">Hello World</h1>
+ *     </div>,
+ *     { width: 1200, height: 630 }
+ *   );
+ * }
+ * ```
+ */
+export class ImageResponse extends Response {
   /** Settles when the render succeeds or fails. The body streams, so await this to send a fallback on failure. */
   readonly ready: Promise<void>;
 
-  constructor(
-    render: (element: RenderInput, options?: ImageRenderOptions<TChoice>) => Promise<RenderedImage>,
-    component: RenderInput,
-    options?: ImageResponseOptions<TChoice>,
-  ) {
-    const { stream, ready } = renderStream(render, component, options);
+  constructor(component: RenderInput, options?: ImageResponseOptions) {
+    const { stream, ready } = renderStream(component, options);
     const headers = new Headers(options?.headers);
 
     if (!headers.get("content-type")) {
@@ -84,3 +101,5 @@ export class ImageResponseBase<TChoice extends RendererChoice> extends Response 
     this.ready = ready;
   }
 }
+
+export default ImageResponse;

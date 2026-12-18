@@ -1,26 +1,48 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, type UserConfig } from "tsdown";
 
-const config: UserConfig = defineConfig({
-  entry: {
-    index: "src/index.ts",
-    response: "src/response/index.ts",
-    node: "src/node/index.ts",
-    wasm: "src/wasm/index.ts",
-    "pdf/index": "src/pdf/index.ts",
-    "wasm/pdf": "src/wasm/pdf.ts",
-    "paint/index": "src/paint/index.ts",
-    "helpers/index": "src/helpers/index.ts",
-  },
+const selectedBackend = fileURLToPath(new URL("src/backend/index.ts", import.meta.url));
+const wasmBackend = fileURLToPath(new URL("src/backend/wasm.ts", import.meta.url));
+
+const shared = {
+  entry: { index: "src/index.ts", response: "src/response.ts" },
   format: ["esm", "cjs"],
-  // `require("takumi-js/wasm")` keeps the names it re-exports beside its default.
+  // `require("takumi-js/response")` keeps the names it exports beside its default.
   cjsDefault: false,
-  dts: true,
   publint: {
     enabled: "ci-only",
     level: "error",
   },
-  clean: true,
-  outDir: "dist",
-});
+  // The paint types come from `@takumi-rs/wasm`, an optional peer a Node.js install leaves out.
+  deps: { dts: { alwaysBundle: [/^@takumi-rs\/wasm/] } },
+} satisfies UserConfig;
+
+// Two builds of one source: `takumi-js` resolves to the native one by default, and to the
+// WebAssembly one under the `workerd` and `browser` export conditions. The WebAssembly build swaps
+// the module that picks the backend, so the declarations both share are written once.
+const config: UserConfig[] = defineConfig([
+  {
+    ...shared,
+    dts: true,
+    clean: true,
+    outDir: "dist",
+  },
+  {
+    ...shared,
+    dts: false,
+    clean: false,
+    outDir: "dist/wasm",
+    plugins: [
+      {
+        name: "takumi-wasm-backend",
+        async resolveId(source, importer, options) {
+          const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+
+          return resolved?.id === selectedBackend ? wasmBackend : null;
+        },
+      },
+    ],
+  },
+]);
 
 export default config;

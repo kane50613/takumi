@@ -8,8 +8,14 @@ import type {
   RenderOptions,
   SvgRenderOptions,
 } from "@takumi-rs/core";
-import type { Reported } from "@takumi-rs/bindings-js";
+import type { RenderInput, Reported } from "@takumi-rs/bindings-js";
+import type {
+  MeasuredSize,
+  MeasureOptions,
+  RenderOptions as PdfRenderOptions,
+} from "@takumi-rs/bindings-js/pdf";
 import type { ElementTree } from "@takumi-rs/bindings-js/tools";
+import type { PaintOptions, PaintTree } from "@takumi-rs/wasm/paint";
 
 export type RenderedImage = Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>;
 
@@ -44,8 +50,27 @@ export type BackendRenderer = {
   free?(): void;
 };
 
-/** The bindings a renderer needs, from the backend an entry point loads. */
+/** The bindings a renderer needs, from the backend the build loads. */
 export type Backend = {
   Renderer: new (options?: RendererOptions) => BackendRenderer;
   fromHtml(html: string): ElementTree;
+};
+
+/** The PDF functions of a backend, which render on a renderer it made. */
+export type PdfBackend = {
+  renderPdf(
+    renderer: BackendRenderer,
+    node: RenderInput,
+    options?: PdfRenderOptions,
+  ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>>;
+  measurePdf(
+    renderer: BackendRenderer,
+    node: RenderInput,
+    options?: MeasureOptions,
+  ): Promise<MeasuredSize>;
+};
+
+/** The paint function of `@takumi-rs/wasm/paint`, which paints on a renderer that binding made. */
+export type PaintBackend = {
+  paint(renderer: BackendRenderer, node: RenderInput, options?: PaintOptions): Promise<PaintTree>;
 };

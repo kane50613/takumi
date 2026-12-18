@@ -42,6 +42,26 @@
   "types": "./dist/index.d.mts",
   "exports": {
     ".": {
+      "workerd": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/wasm/index.mjs"
+        },
+        "require": {
+          "types": "./dist/index.d.cts",
+          "default": "./dist/wasm/index.cjs"
+        }
+      },
+      "browser": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/wasm/index.mjs"
+        },
+        "require": {
+          "types": "./dist/index.d.cts",
+          "default": "./dist/wasm/index.cjs"
+        }
+      },
       "import": {
         "types": "./dist/index.d.mts",
         "default": "./dist/index.mjs"
@@ -52,6 +72,26 @@
       }
     },
     "./response": {
+      "workerd": {
+        "import": {
+          "types": "./dist/response.d.mts",
+          "default": "./dist/wasm/response.mjs"
+        },
+        "require": {
+          "types": "./dist/response.d.cts",
+          "default": "./dist/wasm/response.cjs"
+        }
+      },
+      "browser": {
+        "import": {
+          "types": "./dist/response.d.mts",
+          "default": "./dist/wasm/response.mjs"
+        },
+        "require": {
+          "types": "./dist/response.d.cts",
+          "default": "./dist/wasm/response.cjs"
+        }
+      },
       "import": {
         "types": "./dist/response.d.mts",
         "default": "./dist/response.mjs"
@@ -61,64 +101,64 @@
         "default": "./dist/response.cjs"
       }
     },
-    "./pdf": {
-      "import": {
-        "types": "./dist/pdf/index.d.mts",
-        "default": "./dist/pdf/index.mjs"
-      },
-      "require": {
-        "types": "./dist/pdf/index.d.cts",
-        "default": "./dist/pdf/index.cjs"
-      }
-    },
     "./node": {
+      "workerd": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/wasm/index.mjs"
+        },
+        "require": {
+          "types": "./dist/index.d.cts",
+          "default": "./dist/wasm/index.cjs"
+        }
+      },
+      "browser": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/wasm/index.mjs"
+        },
+        "require": {
+          "types": "./dist/index.d.cts",
+          "default": "./dist/wasm/index.cjs"
+        }
+      },
       "import": {
-        "types": "./dist/node.d.mts",
-        "default": "./dist/node.mjs"
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
       },
       "require": {
-        "types": "./dist/node.d.cts",
-        "default": "./dist/node.cjs"
-      }
-    },
-    "./wasm": {
-      "import": {
-        "types": "./dist/wasm.d.mts",
-        "default": "./dist/wasm.mjs"
-      },
-      "require": {
-        "types": "./dist/wasm.d.cts",
-        "default": "./dist/wasm.cjs"
-      }
-    },
-    "./wasm/pdf": {
-      "import": {
-        "types": "./dist/wasm/pdf.d.mts",
-        "default": "./dist/wasm/pdf.mjs"
-      },
-      "require": {
-        "types": "./dist/wasm/pdf.d.cts",
-        "default": "./dist/wasm/pdf.cjs"
-      }
-    },
-    "./paint": {
-      "import": {
-        "types": "./dist/paint/index.d.mts",
-        "default": "./dist/paint/index.mjs"
-      },
-      "require": {
-        "types": "./dist/paint/index.d.cts",
-        "default": "./dist/paint/index.cjs"
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
       }
     },
     "./helpers": {
+      "workerd": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/wasm/index.mjs"
+        },
+        "require": {
+          "types": "./dist/index.d.cts",
+          "default": "./dist/wasm/index.cjs"
+        }
+      },
+      "browser": {
+        "import": {
+          "types": "./dist/index.d.mts",
+          "default": "./dist/wasm/index.mjs"
+        },
+        "require": {
+          "types": "./dist/index.d.cts",
+          "default": "./dist/wasm/index.cjs"
+        }
+      },
       "import": {
-        "types": "./dist/helpers/index.d.mts",
-        "default": "./dist/helpers/index.mjs"
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
       },
       "require": {
-        "types": "./dist/helpers/index.d.cts",
-        "default": "./dist/helpers/index.cjs"
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
       }
     }
   },

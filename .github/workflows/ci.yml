@@ -583,12 +583,11 @@ jobs:
         working-directory: takumi-js
         run: bun test
 
-      # The step above renders PDFs with WebAssembly; this one renders them on the native addon.
-      - name: Test takumi-js/pdf on the native binding
+      # The step above renders on the native addon. The browser condition resolves `takumi-js` to
+      # its WebAssembly build.
+      - name: Test takumi-js PDFs and paint trees on WebAssembly
         working-directory: takumi-js
-        env:
-          TAKUMI_PDF_NATIVE: "1"
-        run: bun test tests/pdf
+        run: bun test --conditions=browser tests/pdf tests/paint
 
       # Renders every registry card and writes the previews the docs embed.
       - name: Test registry previews
