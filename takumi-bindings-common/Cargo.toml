@@ -54,7 +54,9 @@ optional = true
 workspace = true
 
 [features]
-default = ["svg", "brotli", "zlib"]
+default = ["svg", "brotli", "zlib", "default-font"]
+# The Geist font in the binary, the system font a render falls back to. Without it, a job asks its host for the font once a render needs it.
+default-font = []
 # Decompressing the brotli stream of a WOFF2 font in Rust. Without it, a job asks its host to.
 brotli = ["takumi-core/woff2"]
 # Deflating the PNG data of an output in Rust. Without it, a job asks its host to.
@@ -82,3 +84,11 @@ workspace = true
 [dev-dependencies.wuff]
 workspace = true
 features = ["brotli"]
+
+[dev-dependencies.takumi-raster]
+path = "../takumi-raster"
+default-features = false
+
+[[test]]
+name = "lazy_default_font"
+required-features = ["raster"]

@@ -65,6 +65,8 @@ export type JobNeeds = {
   fontFiles?: string[];
   fonts?: number[];
   fallbacks?: Fallback[];
+  /** The default font's bytes, which text no registered font draws falls back to. */
+  defaultFont?: true;
   /** Data to decompress, in the order the answer's `decompressed` follows. */
   decompress?: Compressed[];
   /** Data to compress, in the order the answer's `compressed` follows. */
@@ -87,6 +89,7 @@ export type JobAnswer = {
     fonts: ({ font: JobFont } & Fetched)[];
     images: { grapheme: string; src: string }[];
   };
+  defaultFont?: Fetched;
   decompressed?: Fetched[];
   compressed?: Fetched[];
 };
@@ -382,29 +385,31 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     all.push(...added);
 
     const quiet = new Set(Object.values(graphemes));
-    const [images, fontFiles, fonts, addedFonts, decompressed, compressed] = await Promise.all([
-      loadUrls(needs.images ?? [], blobs, quiet, () => undefined),
-      loadUrls(
-        needs.fontFiles ?? [],
-        blobs,
-        new Set(),
-        (url) => `Fetching ${url} needs your own fetch`,
-      ),
-      loadFonts(
-        (needs.fonts ?? []).flatMap((index) => {
-          const font = all[index];
+    const [images, fontFiles, fonts, addedFonts, defaultFont, decompressed, compressed] =
+      await Promise.all([
+        loadUrls(needs.images ?? [], blobs, quiet, () => undefined),
+        loadUrls(
+          needs.fontFiles ?? [],
+          blobs,
+          new Set(),
+          (url) => `Fetching ${url} needs your own fetch`,
+        ),
+        loadFonts(
+          (needs.fonts ?? []).flatMap((index) => {
+            const font = all[index];
 
-          return font ? [{ font, of: { index } }] : [];
-        }),
-        blobs,
-      ),
-      loadFonts(
-        added.map((font) => ({ font, of: { font: registry.describe(font) } })),
-        blobs,
-      ),
-      processAll(needs.decompress ?? [], decompress, blobs),
-      processAll(needs.compress ?? [], compress, blobs),
-    ]);
+            return font ? [{ font, of: { index } }] : [];
+          }),
+          blobs,
+        ),
+        loadFonts(
+          added.map((font) => ({ font, of: { font: registry.describe(font) } })),
+          blobs,
+        ),
+        processAll(needs.defaultFont ? [true] : [], () => registry.defaultFont(), blobs),
+        processAll(needs.decompress ?? [], decompress, blobs),
+        processAll(needs.compress ?? [], compress, blobs),
+      ]);
 
     signal?.throwIfAborted();
 
@@ -413,6 +418,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
         images,
         fontFiles,
         fonts,
+        ...(defaultFont[0] ? { defaultFont: defaultFont[0] } : {}),
         decompressed,
         compressed,
         ...(fallbacks === undefined
@@ -460,14 +466,17 @@ export type FontJobEngine<TFamily extends RegisteredFamilyLike, TJob> = JobEngin
 
 /**
  * The {@link FontBackend} of `engine`, registering each font through a job, which asks for the
- * fonts it cannot decompress itself to be decompressed.
+ * fonts it cannot decompress itself to be decompressed. `defaultFont` gives the bytes of the font
+ * a render falls back to, when the engine leaves it out of its binary.
  *
  * @internal
  */
 export function jobFontBackend<TFamily extends RegisteredFamilyLike, TJob>(
   engine: FontJobEngine<TFamily, TJob>,
+  defaultFont?: FontBackend<TFamily>["defaultFont"],
 ): FontBackend<TFamily> {
   return {
+    defaultFont,
     registerFont: async (font: Font, key: string): Promise<TFamily[]> => {
       const data = fontBytesOf(font);
       const job = engine.beginFont({ key, options: fontOptionsOf(font) });

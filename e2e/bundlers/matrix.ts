@@ -45,7 +45,7 @@ export const cells: Cell[] = [
     isolated: false,
     backend: "wasm",
     // Each output's chunk loads through a dynamic import, which Wrangler bundles.
-    chunks: ["raster", "svg"],
+    chunks: ["raster", "svg", "font"],
   },
   {
     name: "wrangler with PDF and paint",
@@ -56,7 +56,7 @@ export const cells: Cell[] = [
     entry: "worker-documents.js",
     isolated: false,
     backend: "wasm",
-    chunks: ["raster", "svg", "pdf", "paint"],
+    chunks: ["raster", "svg", "pdf", "paint", "font"],
   },
   {
     name: "@cloudflare/vite-plugin",
@@ -109,7 +109,7 @@ export const cells: Cell[] = [
     isolated: true,
     backend: "wasm",
     // Emitted for each image output, and fetched only when one runs.
-    chunks: ["raster", "svg"],
+    chunks: ["raster", "svg", "font"],
   },
   {
     name: "vite browser with PDF and paint",
@@ -120,7 +120,7 @@ export const cells: Cell[] = [
     entry: "index.js",
     isolated: true,
     backend: "wasm",
-    chunks: ["raster", "svg", "pdf", "paint"],
+    chunks: ["raster", "svg", "pdf", "paint", "font"],
   },
   {
     name: "vite ssr noExternal",

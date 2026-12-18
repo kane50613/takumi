@@ -311,6 +311,8 @@ export type FontBackend<TFamily extends RegisteredFamilyLike> = {
   registerFont(font: Font, key: string): Awaitable<TFamily[]>;
   /** The families a registration under `key` added while the backend holds its file, which `pin` keeps for good. */
   cachedFonts(key: string, pin: boolean): TFamily[] | null | undefined;
+  /** The bytes of the font a render falls back to, for a backend whose binary leaves it out. */
+  defaultFont?(): Awaitable<Uint8Array>;
 };
 
 /**
@@ -365,6 +367,15 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
   private readonly bufferKeys = new WeakMap<ByteBuf, string>();
 
   constructor(private readonly backend: FontBackend<TFamily>) {}
+
+  /** The bytes of the font a render falls back to, which the backend asks for when its text needs it. */
+  async defaultFont(): Promise<Uint8Array> {
+    if (!this.backend.defaultFont) {
+      throw new Error("The backend has no default font to give");
+    }
+
+    return this.backend.defaultFont();
+  }
 
   /** Registers one font for good unless the backend still holds it, which it then keeps for good. */
   async register(font: FontLoader): Promise<TFamily[]> {

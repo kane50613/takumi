@@ -78,20 +78,34 @@ use takumi_core::{
   viewport::DEFAULT_DEVICE_PIXEL_RATIO,
 };
 
-/// The system fonts every renderer starts with, by family name.
-const EMBEDDED_FONTS: &[(&[u8], &str)] = &[(
-  include_bytes!("../../assets/fonts/geist/geist-latin-wght-300-800.ttf"),
-  "Geist",
-)];
+/// The family the default font registers under.
+pub(crate) const DEFAULT_FONT_FAMILY: &str = "Geist";
 
-/// The default font set, with the embedded fonts as its system fonts.
+/// The default font, which a build with the `default-font` feature embeds.
+#[cfg(feature = "default-font")]
+const EMBEDDED_FONT: &[u8] =
+  include_bytes!("../../assets/fonts/geist/geist-latin-wght-300-800.ttf");
+
+/// The default font from `source`, as the system font every render falls back to.
+fn default_font(source: FontSource<'_>) -> FontResource<'_> {
+  FontResource::new(source).override_info(FontOverride {
+    family_name: Some(DEFAULT_FONT_FAMILY.into()),
+    ..Default::default()
+  })
+}
+
+/// The font set a renderer starts with, holding the embedded default font as its system font, or
+/// none when the build leaves it to the host.
+#[cfg(feature = "default-font")]
 pub fn default_fonts() -> Result<Fonts, FontError> {
-  Fonts::with_system_fonts(EMBEDDED_FONTS.iter().map(|(bytes, name)| {
-    FontResource::new(FontSource::from_static(bytes)).override_info(FontOverride {
-      family_name: Some((*name).into()),
-      ..Default::default()
-    })
-  }))
+  Fonts::with_system_fonts([default_font(FontSource::from_static(EMBEDDED_FONT))])
+}
+
+/// The font set a renderer starts with, holding the embedded default font as its system font, or
+/// none when the build leaves it to the host.
+#[cfg(not(feature = "default-font"))]
+pub fn default_fonts() -> Result<Fonts, FontError> {
+  Fonts::with_system_fonts([])
 }
 
 /// The fonts one render sees, as a document's one `FontFaceSet` holds its faces and marks the
@@ -108,6 +122,8 @@ pub struct FontScope {
 /// hold, for every binding. A change publishes a new registry, so a render keeps the fonts it
 /// started with.
 pub struct FontStore {
+  /// The default font comes from the host, now and after [`Self::reset`].
+  lazy: bool,
   /// Every call comes from the binding's JS thread, so the lock never waits. It makes the store
   /// `Sync` for the napi tasks that carry it, and render workers never take it.
   book: Mutex<FontBook>,
@@ -122,14 +138,33 @@ struct FontBook {
   transient: HashSet<String>,
   /// The keys of `transient` whose renders settled, forgotten once no render leases their files.
   unkept: HashSet<String>,
+  /// Whether the default font is still to come from the host, which a render asks for once its
+  /// text needs it.
+  awaits_default_font: bool,
 }
 
 impl FontStore {
-  /// A store holding the embedded system fonts, whose font files `cache` holds.
+  /// A store holding the embedded default font, or awaiting it from the host in a build without
+  /// the `default-font` feature, whose font files `cache` holds.
   pub fn new(cache: Cache) -> Result<Self, FontError> {
+    Self::with_default_font(cache, !cfg!(feature = "default-font"))
+  }
+
+  /// A store that awaits the default font from the host whichever way the build embeds it.
+  pub fn lazy(cache: Cache) -> Result<Self, FontError> {
+    Self::with_default_font(cache, true)
+  }
+
+  pub(crate) fn with_default_font(cache: Cache, lazy: bool) -> Result<Self, FontError> {
     Ok(Self {
+      lazy,
       book: Mutex::new(FontBook {
-        fonts: Arc::new(default_fonts()?),
+        fonts: Arc::new(if lazy {
+          Fonts::with_system_fonts([])?
+        } else {
+          default_fonts()?
+        }),
+        awaits_default_font: lazy,
         registrations: FontRegistrations::default(),
         leases: RenderLeases::default(),
         transient: HashSet::new(),
@@ -505,9 +540,35 @@ impl FontStore {
       .unwrap_or_default()
   }
 
-  /// Goes back to the embedded system fonts alone.
+  /// Whether the default font is still to come from the host.
+  pub fn awaits_default_font(&self) -> bool {
+    self.book().awaits_default_font
+  }
+
+  /// Installs the default font from `data` as the system font, unless a render did already.
+  pub fn install_default_font(&self, data: Vec<u8>) -> Result<(), FontError> {
+    let mut book = self.book();
+
+    if !book.awaits_default_font {
+      return Ok(());
+    }
+
+    let mut fonts = Fonts::clone(&book.fonts);
+
+    fonts.install_system_fonts([default_font(FontSource::from(data))])?;
+    book.fonts = Arc::new(fonts);
+    book.awaits_default_font = false;
+
+    Ok(())
+  }
+
+  /// Goes back to the default system fonts alone.
   pub fn reset(&self) -> Result<(), FontError> {
-    let fonts = default_fonts()?;
+    let fonts = if self.lazy {
+      Fonts::with_system_fonts([])?
+    } else {
+      default_fonts()?
+    };
 
     // One lock, so a render registering a font meanwhile keeps its own mark.
     let mut book = self.book();
@@ -518,6 +579,7 @@ impl FontStore {
     book.registrations = registrations;
     book.transient.clear();
     book.unkept.clear();
+    book.awaits_default_font = self.lazy;
 
     Ok(())
   }

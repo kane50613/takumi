@@ -691,6 +691,19 @@ impl Fonts {
   pub fn with_system_fonts<'a>(
     fonts: impl IntoIterator<Item = FontResource<'a>>,
   ) -> Result<Self, FontError> {
+    let mut registry = Self::default();
+
+    registry.install_system_fonts(fonts)?;
+
+    Ok(registry)
+  }
+
+  /// Replaces the system fonts with `fonts`, as [`Self::with_system_fonts`] sets them, keeping
+  /// every registered face.
+  pub fn install_system_fonts<'a>(
+    &mut self,
+    fonts: impl IntoIterator<Item = FontResource<'a>>,
+  ) -> Result<(), FontError> {
     let mut system_fonts = SystemFonts::default();
 
     for font in fonts {
@@ -700,17 +713,12 @@ impl Fonts {
       system_fonts.install(&data, id, &descriptors);
     }
 
-    let mut registry = FontRegistry {
-      system_fonts: Arc::new(system_fonts),
-      ..FontRegistry::default()
-    };
+    let registry = Arc::make_mut(&mut self.registry);
 
+    registry.system_fonts = Arc::new(system_fonts);
     registry.revise();
 
-    Ok(Self {
-      registry: Arc::new(registry),
-      fallback_families: None,
-    })
+    Ok(())
   }
 
   /// Registers a font, decoding it and skipping faces already registered under the same family

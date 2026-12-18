@@ -41,7 +41,7 @@ use takumi_core::{
 };
 
 use crate::{
-  FontScope, FontStore,
+  DEFAULT_FONT_FAMILY, FontScope, FontStore,
   input::{Font, FontOptions, ImageSource, ListedFont},
   registrations::Retention,
 };
@@ -51,6 +51,16 @@ const SHOWN_CHARACTERS: usize = 20;
 
 /// The magic number a WOFF2 file starts with.
 const WOFF2_SIGNATURE: &[u8] = b"wOF2";
+
+/// Whether a render that read as `needs` draws with the default font once registered fonts are
+/// all it lacks: some character no registered font draws, or a text naming the font's family.
+pub fn falls_back_to_default_font(needs: &RenderNeeds) -> bool {
+  !needs.missing_characters.is_empty()
+    || needs
+      .unresolved_families
+      .iter()
+      .any(|family| family.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY))
+}
 
 /// A font of a render's `fonts` list, or one its `loadFallbacks` returned, described before its
 /// bytes arrive.
@@ -112,6 +122,9 @@ pub struct Needs {
   /// The graphemes no font draws, for the host's `loadFallbacks`.
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub fallbacks: Vec<Fallback>,
+  /// The default font's bytes, which text no registered font draws falls back to.
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  pub default_font: bool,
   /// The data the host decompresses, in the order the next answer's `decompressed` follows.
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub decompress: Vec<Compressed>,
@@ -126,6 +139,7 @@ impl Needs {
       && self.font_files.is_empty()
       && self.fonts.is_empty()
       && self.fallbacks.is_empty()
+      && !self.default_font
       && self.decompress.is_empty()
       && self.compress.is_empty()
   }
@@ -173,6 +187,8 @@ pub struct Answer {
   pub fonts: Vec<FetchedFont>,
   /// What `loadFallbacks` returned, when the job asked.
   pub fallbacks: Option<FallbackAssets>,
+  /// The default font, when the job asked.
+  pub default_font: Option<Processed>,
   /// What the host decompressed, in the order the job asked.
   pub decompressed: Vec<Processed>,
   /// What the host compressed, in the order the job asked.
@@ -189,6 +205,7 @@ impl Answer {
       .iter()
       .filter_map(|fetched| fetched.blob)
       .chain(self.fonts.iter().filter_map(|fetched| fetched.blob))
+      .chain(self.default_font.iter().filter_map(|fetched| fetched.blob))
       .chain(fallbacks.filter_map(|fetched| fetched.blob))
       .collect()
   }
@@ -366,6 +383,8 @@ pub struct Job {
   font_families: Option<Vec<String>>,
   fetch: bool,
   fallbacks: Fallbacks,
+  /// The default font was asked for, which the job does once.
+  asked_default_font: bool,
   images: Vec<ImageSource>,
   image_cache: Option<CacheMode>,
   /// The image URLs asked for, each at most once.
@@ -415,6 +434,7 @@ impl Job {
       } else {
         Fallbacks::Off
       },
+      asked_default_font: false,
       asked_images: images.iter().map(|image| image.src().to_owned()).collect(),
       images,
       image_cache: plan.image_cache,
@@ -477,7 +497,7 @@ impl Job {
         }));
       }
 
-      if !self.reads() {
+      if !self.reads(store) {
         return Ok(Step::Ready);
       }
 
@@ -510,6 +530,15 @@ impl Job {
       // The read saw the fonts the store held as loading.
       if held {
         continue;
+      }
+
+      if self.draws_default_font(store, &needs) {
+        self.asked_default_font = true;
+
+        return Ok(Step::Needs(Needs {
+          default_font: true,
+          ..Needs::default()
+        }));
       }
 
       if self.fallbacks == Fallbacks::Waiting && !needs.fallbacks.is_empty() {
@@ -626,9 +655,21 @@ impl Job {
     );
   }
 
-  /// Whether the job reads its source at all, which only fetching, subsets, and `loadFallbacks` need.
-  fn reads(&self) -> bool {
-    self.fetch || self.subsets || self.fallbacks != Fallbacks::Off
+  /// Whether the job reads its source at all, which only fetching, subsets, `loadFallbacks`, and a
+  /// default font the host has yet to give need.
+  fn reads(&self, store: &FontStore) -> bool {
+    self.fetch
+      || self.subsets
+      || self.fallbacks != Fallbacks::Off
+      || (!self.pins && store.awaits_default_font())
+  }
+
+  /// Whether the render falls back to the default font, which the job then asks the host for.
+  fn draws_default_font(&self, store: &FontStore, needs: &RenderNeeds) -> bool {
+    !self.asked_default_font
+      && !self.pins
+      && store.awaits_default_font()
+      && falls_back_to_default_font(needs)
   }
 
   /// The pending fonts `wanted` keeps that the store does not hold, and whether it held any, which
@@ -852,6 +893,21 @@ impl Job {
 
       if let Err(error) = self.load(store, fetched.index, data, fetched.error) {
         failure.get_or_insert(error);
+      }
+    }
+
+    if let Some(fetched) = answer.default_font {
+      match blob(fetched.blob) {
+        Some(Ok(data)) => store.install_default_font(data).map_err(JobError::Font)?,
+        _ => {
+          return Err(
+            JobError::Load {
+              source: DEFAULT_FONT_FAMILY.to_owned(),
+              reason: fetched.error.unwrap_or_default(),
+            }
+            .into(),
+          );
+        }
       }
     }
 
@@ -1110,7 +1166,7 @@ mod tests {
   }
 
   fn store() -> FontStore {
-    FontStore::new(Cache::default()).unwrap()
+    FontStore::with_default_font(Cache::default(), false).unwrap()
   }
 
   fn plan(json: &str) -> JobPlan {
@@ -1148,8 +1204,22 @@ mod tests {
         })
         .unwrap_or_default(),
       fallbacks: Vec::new(),
+      default_font: false,
       decompress: Vec::new(),
       compress: Vec::new(),
+    }
+  }
+
+  const DEFAULT_FONT_FILE: &str = "../assets/fonts/geist/geist-latin-wght-300-800.ttf";
+
+  fn lazy_store() -> FontStore {
+    FontStore::lazy(Cache::default()).unwrap()
+  }
+
+  fn default_font_needs() -> Needs {
+    Needs {
+      default_font: true,
+      ..Needs::default()
     }
   }
 
@@ -1194,6 +1264,155 @@ mod tests {
 
     build(&mut needs);
     needs
+  }
+
+  #[test]
+  fn asks_for_the_default_font_once_text_falls_back_to_it() {
+    let store = lazy_store();
+    let mut job = Job::new(&store, plan(r#"{ "fetch": true }"#), Vec::new());
+    let mut script = Script::new(vec![
+      read(|needs| needs.missing_characters = vec!['a']),
+      RenderNeeds::default(),
+    ]);
+
+    assert_eq!(
+      script
+        .step(&mut job, &store, Answer::default(), Vec::new())
+        .unwrap(),
+      Step::Needs(default_font_needs())
+    );
+    assert!(store.awaits_default_font());
+    assert_eq!(
+      script
+        .step(
+          &mut job,
+          &store,
+          answer(r#"{ "defaultFont": { "blob": 0 } }"#),
+          vec![fs::read(DEFAULT_FONT_FILE).unwrap()]
+        )
+        .unwrap(),
+      Step::Ready
+    );
+    assert!(!store.awaits_default_font());
+    job.close(&store);
+
+    let mut next = Job::new(&store, plan(r#"{ "fetch": true }"#), Vec::new());
+    let mut script = Script::new(vec![read(|needs| needs.missing_characters = vec!['a'])]);
+
+    assert_eq!(
+      script
+        .step(&mut next, &store, Answer::default(), Vec::new())
+        .unwrap(),
+      Step::Ready
+    );
+    next.close(&store);
+  }
+
+  #[test]
+  fn asks_for_the_default_font_by_its_family_name() {
+    let store = lazy_store();
+    let mut job = Job::new(&store, plan(r#"{ "fetch": true }"#), Vec::new());
+    let mut script = Script::new(vec![read(|needs| {
+      needs.unresolved_families = vec!["geist".into()]
+    })]);
+
+    assert_eq!(
+      script
+        .step(&mut job, &store, Answer::default(), Vec::new())
+        .unwrap(),
+      Step::Needs(default_font_needs())
+    );
+    job.close(&store);
+  }
+
+  #[test]
+  fn leaves_the_default_font_when_registered_fonts_draw_the_text() {
+    let store = lazy_store();
+    let mut job = Job::new(&store, plan(r#"{ "fetch": true }"#), Vec::new());
+    let mut script = Script::new(vec![read(|needs| {
+      needs.unresolved_families = vec!["Inter".into()]
+    })]);
+
+    assert_eq!(
+      script
+        .step(&mut job, &store, Answer::default(), Vec::new())
+        .unwrap(),
+      Step::Ready
+    );
+    assert!(store.awaits_default_font());
+    job.close(&store);
+  }
+
+  #[test]
+  fn an_embedded_default_font_is_never_asked_for() {
+    let store = FontStore::new(Cache::default()).unwrap();
+    let mut job = Job::new(&store, plan(r#"{ "fetch": true }"#), Vec::new());
+    let mut script = Script::new(vec![read(|needs| needs.missing_characters = vec!['a'])]);
+
+    assert_eq!(store.awaits_default_font(), !cfg!(feature = "default-font"));
+
+    if cfg!(feature = "default-font") {
+      assert_eq!(
+        script
+          .step(&mut job, &store, Answer::default(), Vec::new())
+          .unwrap(),
+        Step::Ready
+      );
+    }
+
+    job.close(&store);
+  }
+
+  #[test]
+  fn a_default_font_the_host_fails_to_give_fails_the_job() {
+    let store = lazy_store();
+    let mut job = Job::new(&store, plan(r#"{ "fetch": true }"#), Vec::new());
+    let mut script = Script::new(vec![read(|needs| needs.missing_characters = vec!['a'])]);
+
+    script
+      .step(&mut job, &store, Answer::default(), Vec::new())
+      .unwrap();
+
+    let error = script
+      .step(
+        &mut job,
+        &store,
+        answer(r#"{ "defaultFont": { "error": "no chunk" } }"#),
+        Vec::new(),
+      )
+      .unwrap_err();
+
+    assert_eq!(
+      error.to_string(),
+      "Failed to load the font Geist: no chunk"
+    );
+    job.close(&store);
+  }
+
+  #[test]
+  fn a_registration_never_asks_for_the_default_font() {
+    let store = lazy_store();
+    let mut job = Job::registration(
+      &store,
+      JobFont {
+        key: "k".into(),
+        options: FontOptions::default(),
+        transient: false,
+        optional: false,
+      },
+    );
+    let mut script = Script::new(vec![read(|needs| needs.missing_characters = vec!['a'])]);
+
+    script
+      .step(
+        &mut job,
+        &store,
+        answer(r#"{ "fonts": [{ "index": 0, "blob": 0 }] }"#),
+        vec![font_bytes()],
+      )
+      .unwrap();
+    assert!(store.awaits_default_font());
+    job.close(&store);
   }
 
   #[test]

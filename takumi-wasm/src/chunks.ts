@@ -154,3 +154,36 @@ function placeholderTable(): WebAssembly.Table {
 
   return table;
 }
+
+let defaultFont: Promise<Uint8Array<ArrayBuffer>> | undefined;
+
+/**
+ * The bytes of the font a render falls back to, which the core binary leaves out. `source` gives
+ * the `@takumi-rs/wasm/chunks/font` entry, a module holding the font in its memory. It loads once.
+ *
+ * @internal
+ */
+export function loadDefaultFont(source: () => ChunkSource): Promise<Uint8Array<ArrayBuffer>> {
+  if (!defaultFont) {
+    const loading = (async () => {
+      const resolved = await source();
+      const binary = await (isModuleNamespace(resolved) ? resolved.default : resolved);
+      const module =
+        binary instanceof WebAssembly.Module ? binary : await WebAssembly.compile(binary);
+      const { memory, length } = new WebAssembly.Instance(module).exports;
+
+      if (!(memory instanceof WebAssembly.Memory) || !(length instanceof WebAssembly.Global)) {
+        throw new Error("takumi's default font chunk exports no memory and length");
+      }
+
+      return new Uint8Array(memory.buffer, 0, Number(length.value)).slice();
+    })();
+
+    loading.catch(() => {
+      defaultFont = undefined;
+    });
+    defaultFont = loading;
+  }
+
+  return defaultFont;
+}

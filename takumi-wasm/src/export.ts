@@ -16,7 +16,7 @@ export { default, default as init } from "../pkg/takumi_wasm";
 export { type Chunk, type ChunkSource, loadChunk, readChunksWith } from "./chunks";
 
 import { bind } from "./binding";
-import { loadChunk } from "./chunks";
+import { loadChunk, loadDefaultFont } from "./chunks";
 
 import {
   defaultDownloadsBytes,
@@ -65,6 +65,9 @@ export type SvgRenderOptions = BackendSvgOptions<SvgRenderOptionsInternal>;
 /** Loads the chunk that draws and encodes images, which every image job runs. */
 const loadRaster = () => loadChunk("raster", () => import("@takumi-rs/wasm/chunks/raster"));
 
+/** Loads the font a render falls back to, which the core binary leaves out. */
+const loadGeist = () => loadDefaultFont(() => import("@takumi-rs/wasm/chunks/font"));
+
 /** Whether `output` is a measured node. */
 function isMeasured(output: unknown): output is MeasuredNode {
   return typeof output === "object" && output !== null && "runs" in output;
@@ -81,7 +84,7 @@ export class Renderer {
 
   constructor(options?: RendererOptions) {
     this.inner = throwingCoded(() => new RendererInternal(options));
-    this.fonts = new FontRegistry(jobFontBackend(this.inner));
+    this.fonts = new FontRegistry(jobFontBackend(this.inner, loadGeist));
     bind(this, { inner: this.inner, fonts: this.fonts });
   }
 

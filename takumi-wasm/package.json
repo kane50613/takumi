@@ -26,6 +26,7 @@
     "pkg/takumi_wasm_paint.wasm",
     "pkg/takumi_wasm_pdf.wasm",
     "pkg/takumi_wasm_svg.wasm",
+    "pkg/takumi_wasm_font.wasm",
     "dist",
     "bundlers"
   ],
@@ -296,6 +297,46 @@
         "default": "./bundlers/paint.vite.mjs"
       }
     },
+    "./chunks/font": {
+      "unwasm": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/font.next.mjs"
+      },
+      "bun": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/font.bun.mjs"
+      },
+      "workerd": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/font.workerd.mjs"
+      },
+      "webpack": {
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/font.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/font.browser.mjs"
+        }
+      },
+      "browser": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/font.browser.mjs"
+      },
+      "module": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/font.vite.mjs"
+      },
+      "node": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/font.node.mjs"
+      },
+      "default": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/font.vite.mjs"
+      }
+    },
     "./takumi_wasm_bg.wasm": {
       "types": "./pkg/takumi_wasm_bg.wasm.d.ts",
       "default": "./pkg/takumi_wasm_bg.wasm"
@@ -316,9 +357,10 @@
     }
   },
   "scripts": {
-    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' && bun ../scripts/wasm-split.mts pkg takumi_wasm chunks.json && bun build:js",
+    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' && bun ../scripts/wasm-split.mts pkg takumi_wasm chunks.json && bun build:font && bun build:js",
+    "build:font": "bun ../scripts/wasm-font.mts ../assets/fonts/geist/geist-latin-wght-300-800.ttf pkg/takumi_wasm_font.wasm",
     "build:js": "tsdown",
-    "build:debug": "wasm-pack build --no-pack --dev --out-dir pkg --target web -- --locked && bun build:js",
+    "build:debug": "wasm-pack build --no-pack --dev --out-dir pkg --target web -- --locked && bun build:font && bun build:js",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "bun check"
   },
