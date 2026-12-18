@@ -1,4 +1,4 @@
-import type { CacheStats, RendererOptions } from "@takumi-rs/core";
+import type { CacheKind, CacheStats, RendererOptions } from "@takumi-rs/core";
 import { loadBackend } from "#backend";
 import { SharedLoad } from "./shared-load";
 import type { Backend, BackendModule, LoadBackend } from "./types";
@@ -20,6 +20,11 @@ export class RendererProvider {
     this.options = options;
     // Renders still running keep the renderer they started with.
     this.renderer = undefined;
+  }
+
+  /** Drops what the renderer's cache holds of `kind`, or everything but font files. */
+  clearCache(kind?: CacheKind): void {
+    this.renderer?.clearCache(kind);
   }
 
   /** What the renderer's cache holds, none before the renderer exists. */

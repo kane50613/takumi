@@ -29,6 +29,7 @@ export {
 } from "./jsx";
 export type {
   AnimationRule,
+  CacheKind,
   CacheKindStats,
   CacheMemoryStats,
   CacheMode,

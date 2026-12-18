@@ -1,5 +1,6 @@
 import {
   Renderer as RendererInternal,
+  type CacheKind,
   type CacheStats,
   type MeasuredNode,
   type Node,
@@ -269,6 +270,11 @@ export class Renderer {
   /** What the renderer's caches hold and how their lookups went since it was created. */
   cacheStats(): CacheStats {
     return this.inner.cacheStats();
+  }
+
+  /** Drops what the cache holds of `kind`, or everything but font files. Registered fonts stay. */
+  clearCache(kind?: CacheKind): void {
+    this.inner.clearCache(kind);
   }
 
   /** Removes every registered font, leaving the bundled fallback font. */

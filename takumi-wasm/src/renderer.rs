@@ -16,7 +16,7 @@ use takumi_core::{
   Fonts,
   layout::{needs::RenderNeeds, node::Node},
   resources::{
-    cache::Cache,
+    cache::{Cache, CacheKind},
     image::{ImageSource as LoadedImageSource, to_data_url},
   },
 };
@@ -168,6 +168,24 @@ impl Renderer {
   #[wasm_bindgen(js_name = cacheStats)]
   pub fn cache_stats(&self) -> Result<CacheStatsType, js_sys::Error> {
     self.fonts.cache_stats_value()
+  }
+
+  /// Drops what the cache holds of `kind`, or everything but font files.
+  #[wasm_bindgen(js_name = clearCache)]
+  pub fn clear_cache(
+    &self,
+    #[wasm_bindgen(unchecked_param_type = "CacheKind | undefined")] kind: Option<String>,
+  ) -> Result<(), js_sys::Error> {
+    let kind = kind
+      .map(|name| {
+        CacheKind::from_name(&name)
+          .ok_or_else(|| js_sys::Error::new(&format!("no cache kind is named {name:?}")))
+      })
+      .transpose()?;
+
+    self.cache.clear(kind);
+
+    Ok(())
   }
 
   /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning

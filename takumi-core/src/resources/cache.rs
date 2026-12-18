@@ -166,6 +166,15 @@ impl Cache {
     self.0.pool.stats()
   }
 
+  /// Drops what the cache holds of `kind`, or everything but font files when `None`. Font files
+  /// and `@font-face` registrations stay, since the host tracks the font files it holds.
+  pub fn clear(&self, kind: Option<CacheKind>) {
+    self.0.pool.store.retain(|key, _| match kind {
+      Some(kind) => !kind.holds(key),
+      None => matches!(key, PoolKey::Font(_)) || is_font_faces(key),
+    });
+  }
+
   /// The image `bytes` hold, decoded once across concurrent misses, and kept unless `mode` is
   /// [`ImageCacheMode::None`].
   pub fn decode_image(&self, bytes: &[u8], mode: ImageCacheMode) -> ImageResult {
@@ -395,6 +404,51 @@ pub struct CacheKindStats {
   pub misses: u64,
   /// Entries dropped to stay within the bytes, counting entries too large to keep at all.
   pub evictions: u64,
+}
+
+/// What [`Cache::clear`] drops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CacheKind {
+  /// Decoded images and the bitmaps drawn from them.
+  Images,
+  /// Resolved glyphs and their masks.
+  Glyphs,
+  /// Parsed style sheets and compiled Tailwind classes.
+  Styles,
+}
+
+impl CacheKind {
+  /// The kind `name` names: `images`, `glyphs`, or `styles`.
+  pub fn from_name(name: &str) -> Option<Self> {
+    match name {
+      "images" => Some(Self::Images),
+      "glyphs" => Some(Self::Glyphs),
+      "styles" => Some(Self::Styles),
+      _ => None,
+    }
+  }
+
+  fn holds(self, key: &PoolKey) -> bool {
+    match self {
+      Self::Images => key.kind() == Kind::Images,
+      Self::Glyphs => key.kind() == Kind::Glyphs,
+      Self::Styles => matches!(key, PoolKey::Stylesheet(_) | PoolKey::Tailwind(_)),
+    }
+  }
+}
+
+/// Whether `key` is a document's `@font-face` registrations, which only exist with the `font-face`
+/// feature.
+fn is_font_faces(key: &PoolKey) -> bool {
+  #[cfg(feature = "font-face")]
+  if matches!(key, PoolKey::FontFaces(_)) {
+    return true;
+  }
+
+  let _ = key;
+
+  false
 }
 
 /// A kind of data, one for each mode of [`CacheOptions`], and the data no mode covers.
@@ -1283,6 +1337,40 @@ mod tests {
       _ => panic!("expected encoded bitmaps"),
     }
     assert!(!Arc::ptr_eq(&sheet(), &sheet()));
+  }
+
+  #[test]
+  fn clearing_a_kind_drops_only_that_kind() {
+    let cache = Cache::default();
+    let bytes = png_bytes();
+    let sheet = || cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
+    let kept = sheet();
+
+    cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    cache.clear(Some(CacheKind::Images));
+
+    assert_eq!(cache.stats().images.current, 0);
+    assert!(Arc::ptr_eq(&kept, &sheet()));
+
+    cache.clear(Some(CacheKind::Styles));
+
+    assert!(!Arc::ptr_eq(&kept, &sheet()));
+  }
+
+  #[test]
+  fn clearing_everything_drops_all_but_font_files() {
+    let cache = Cache::default();
+    let bytes = png_bytes();
+    let kept = cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
+
+    cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    cache.clear(None);
+
+    assert_eq!(cache.stats().images.current, 0);
+    assert!(!Arc::ptr_eq(
+      &kept,
+      &cache.parse_stylesheet(vec![".a { color: red }".to_owned()])
+    ));
   }
 
   #[test]
