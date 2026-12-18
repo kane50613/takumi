@@ -116,13 +116,9 @@ css/
 !css/CSS2/generated-content/content-033.xht
 !css/CSS2/generated-content/content-048.xht
 !css/CSS2/generated-content/content-067.xht
-!css/CSS2/generated-content/content-072.xht
 !css/CSS2/generated-content/content-085.xht
-!css/CSS2/generated-content/content-090.xht
 !css/CSS2/generated-content/content-096.xht
-!css/CSS2/generated-content/content-123.xht
 !css/CSS2/generated-content/content-131.xht
-!css/CSS2/generated-content/content-138.xht
 !css/CSS2/generated-content/content-141.xht
 !css/CSS2/generated-content/content-145.xht
 !css/CSS2/generated-content/content-156.xht

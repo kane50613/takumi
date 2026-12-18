@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{collections::HashMap, str::FromStr};
 
 use takumi::{prelude::*, unstable::base::style::ComputedStyle};
 
@@ -2518,8 +2518,8 @@ fn computed_style_takes_a_struct_update() {
   assert_eq!(style, ComputedStyle::default());
 }
 
-/// A `th` whose preset centers it, as the JS helpers' presets do, takes a parent's non-initial
-/// `text-align` instead, as HTML's `th` rule does.
+/// A `th` whose preset centers it with `-internal-center`, as HTML's `th` rule does, takes a
+/// parent's non-initial `text-align` instead.
 #[test]
 fn a_table_header_preset_centers_only_under_an_initial_text_align() {
   let child_x = |parent_style: serde_json::Value| {
@@ -2532,7 +2532,7 @@ fn a_table_header_preset_centers_only_under_an_initial_text_align() {
     .with_tag_name("th")
     .with_preset(
       serde_json::from_value::<Style>(serde_json::json!({
-        "display": "block", "width": 200, "textAlign": "center"
+        "display": "block", "width": 200, "textAlign": "-internal-center"
       }))
       .expect("preset should deserialize"),
     );
@@ -2779,4 +2779,30 @@ fn a_drop_down_select_shows_its_selected_option() {
     width("<select><option selected>A much wider option</option></select>")
   );
   assert!(wide > width("<select><option selected>B</option></select>"));
+}
+
+/// An element that never draws stays hidden even when the caller's presets give its tag a box.
+#[test]
+fn caller_presets_keep_unrendered_elements_hidden() {
+  let sized = Style::default()
+    .with(StyleDeclaration::display(Display::Block))
+    .with(StyleDeclaration::width(Length::Px(100.0)))
+    .with(StyleDeclaration::height(Length::Px(100.0)));
+  let presets = StylePresets::from(HashMap::from([
+    (Box::from("script"), sized.clone()),
+    (Box::from("style"), sized),
+  ]));
+  let html = r#"<div style="display: flex"><script></script><style></style><div style="width: 5px; height: 5px"></div></div>"#;
+  let node =
+    Node::from_html(html, FromHtmlOptions::builder().presets(presets).build()).expect("parses");
+  let measured = measure_with_css(Node::container([node]), "");
+  let wrapper = &measured.children[0];
+  let boxes: Vec<(f32, f32, f32)> = wrapper
+    .children
+    .iter()
+    .map(|child| (child.width, child.height, child.transform[4]))
+    .collect();
+
+  assert_eq!(boxes, [(5.0, 5.0, 0.0)]);
+  assert_eq!(wrapper.height, 5.0);
 }
