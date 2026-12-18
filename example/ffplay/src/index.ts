@@ -1,6 +1,6 @@
 import { spawn } from "bun";
-import { container, text } from "takumi-js/helpers";
-import { type Node, Renderer } from "takumi-js/node";
+import { html } from "takumi-js/helpers";
+import { Renderer } from "takumi-js/node";
 
 const fps = 60;
 const width = 960;
@@ -68,10 +68,12 @@ function bounce(distance: number, range: number) {
   return phase < range ? phase : 2 * range - phase;
 }
 
-const clock = await renderer.measure(text({ tw: clockTw, text: formatTime(Date.now()) }));
+const clock = await renderer.measure(
+  String(html`<span tw="${clockTw}">${formatTime(Date.now())}</span>`),
+);
 const animationStart = Date.now();
 
-function createFrame(): Node {
+function createFrame(): string {
   const time = Date.now();
   const elapsed = (time - animationStart) / 1000;
   const left = bounce(width / 2 + elapsed * speedX, width - clock.width);
@@ -79,19 +81,17 @@ function createFrame(): Node {
   const hue = (elapsed * 36) % 360;
   const angle = (elapsed * 10) % 360;
 
-  return container({
-    tw: "w-full h-full relative bg-gray-950",
-    style: {
-      backgroundImage: `linear-gradient(${angle}deg, hsl(${hue}, 80%, 45%) 0%, hsl(${(hue + 120) % 360}, 80%, 55%) 50%, hsl(${(hue + 240) % 360}, 80%, 35%) 100%)`,
-    },
-    children: [
-      text({
-        tw: `${clockTw} absolute`,
-        style: { left, top, textShadow: "0 0 10px rgb(0 0 0 / 0.5)" },
-        text: formatTime(time),
-      }),
-    ],
-  });
+  const background = `linear-gradient(${angle}deg, hsl(${hue}, 80%, 45%) 0%, hsl(${(hue + 120) % 360}, 80%, 55%) 50%, hsl(${(hue + 240) % 360}, 80%, 35%) 100%)`;
+
+  return String(
+    html`<div tw="w-full h-full relative bg-gray-950" style="background-image: ${background}">
+      <span
+        tw="${clockTw} absolute"
+        style="left: ${left}px; top: ${top}px; text-shadow: 0 0 10px rgb(0 0 0 / 0.5)"
+        >${formatTime(time)}</span
+      >
+    </div>`,
+  );
 }
 
 // The next frame renders while ffplay consumes the current one, and `flush()` holds the loop

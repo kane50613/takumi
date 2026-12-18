@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { container } from "../src/export";
+import { container } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../bundlers/node";
 
 const node = container({ style: { width: "100%", height: "100%", backgroundColor: "red" } });

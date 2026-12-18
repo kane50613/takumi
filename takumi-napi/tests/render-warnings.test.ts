@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, mock, spyOn, test } from "bun:test";
+import { container, text } from "@takumi-rs/bindings-js/nodes";
 import {
-  container,
   type Fallback,
   type FallbackAsset,
   fontFromUrl,
@@ -8,7 +8,6 @@ import {
   type Node,
   type PrepareOptions,
   Renderer,
-  text,
 } from "../src/export";
 
 const monoData = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();

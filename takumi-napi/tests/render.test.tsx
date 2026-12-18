@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { container, fromJsx, image, Renderer, type RenderOptions, text } from "../src/export";
+import { container, image, text } from "@takumi-rs/bindings-js/nodes";
+import { fromJsx, Renderer, type RenderOptions } from "../src/export";
 import { Glob } from "bun";
 
 const glob = new Glob("../assets/fonts/**/*.{woff2,ttf}");

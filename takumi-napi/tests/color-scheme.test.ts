@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { container, Renderer } from "../src/export";
+import { container } from "@takumi-rs/bindings-js/nodes";
+import { Renderer } from "../src/export";
 
 const renderer = new Renderer();
 const node = container({ tagName: "div", style: { width: 4, height: 4 } });

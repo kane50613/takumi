@@ -13,6 +13,7 @@ use serde_bytes::ByteBuf;
 use serde_wasm_bindgen::{Error as JsError, from_value};
 #[cfg(feature = "json")]
 use takumi_core::layout::node::Node;
+use takumi_core::layout::node::RgbaImage;
 use takumi_core::{
   Cache, Fonts,
   resources::{
@@ -267,16 +268,23 @@ impl<'de> Deserialize<'de> for FontStyle {
 pub struct ImageSource {
   /// The source URL of the image.
   src: Arc<str>,
-  /// The raw image bytes.
-  data: ByteBuf,
+  data: ImageData,
   /// Cache policy for the decoded image. Defaults to `"auto"`.
   cache: Option<ImageCacheMode>,
+}
+
+/// An image's encoded bytes, or raw RGBA pixels used without decoding.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ImageData {
+  Pixels(RgbaImage),
+  Bytes(ByteBuf),
 }
 
 /// Keeps the SVG images a needs pass reads, whose `text` elements the fonts draw.
 pub fn retain_svg(images: &mut Option<Vec<ImageSource>>) {
   if let Some(images) = images {
-    images.retain(|image| is_svg_bytes(&image.data));
+    images.retain(|image| matches!(&image.data, ImageData::Bytes(bytes) if is_svg_bytes(bytes)));
   }
 }
 
@@ -337,16 +345,21 @@ impl RegisteredFont {
 pub fn decode_images(cache: &Cache, sources: &[ImageSource]) -> HashMap<Arc<str>, DecodedImage> {
   sources
     .iter()
-    .filter_map(
-      |source| match cache.decode_image(&source.data, source.cache.unwrap_or_default()) {
+    .filter_map(|source| {
+      let decoded = match &source.data {
+        ImageData::Pixels(pixels) => Ok(pixels.source().clone()),
+        ImageData::Bytes(bytes) => cache.decode_image(bytes, source.cache.unwrap_or_default()),
+      };
+
+      match decoded {
         Ok(image) => Some((source.src.clone(), image)),
         Err(error) => {
           log::warn!(target: "takumi::image", "Failed to decode the image {}, so it is left out: {error}", source.src);
 
           None
         }
-      },
-    )
+      }
+    })
     .collect()
 }
 

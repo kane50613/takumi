@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { container, Renderer, text } from "../src/export";
+import { container, text } from "@takumi-rs/bindings-js/nodes";
+import { Renderer } from "../src/export";
 
 describe("Renderer.measure", () => {
   const renderer = new Renderer();

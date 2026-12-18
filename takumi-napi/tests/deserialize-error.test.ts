@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
-import { container, type Declarations, Renderer } from "../src/export";
+import { container } from "@takumi-rs/bindings-js/nodes";
+import { type Declarations, Renderer } from "../src/export";
 
 const renderer = new Renderer();
 

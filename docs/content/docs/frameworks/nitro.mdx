@@ -21,7 +21,7 @@ Build an Open Graph image from a node tree and return it from a Nitro route. The
 
     ```ts title="routes/og.png.ts"
     import { defineHandler } from "nitro";
-    import { container, text } from "takumi-js/helpers";
+    import { html } from "takumi-js/helpers";
     import ImageResponse from "takumi-js/response";
 
     export default defineHandler((event) => {
@@ -31,21 +31,12 @@ Build an Open Graph image from a node tree and return it from a Nitro route. The
         url.searchParams.get("description") ?? "Render OG images from a Nitro route.";
 
       return new ImageResponse(
-        container({
-          style: {
-            width: "100%",
-            height: "100%",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
-            padding: "64px",
-            backgroundImage: "linear-gradient(to bottom right, #fff1f2, #fecdd3)",
-          },
-          children: [
-            text({ text: title, style: { fontSize: 72, fontWeight: 700, color: "#111827" } }),
-            text({ text: description, style: { fontSize: 42, fontWeight: 500, color: "#4b5563" } }),
-          ],
-        }),
+        html`<div
+          style="width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 64px; background-image: linear-gradient(to bottom right, #fff1f2, #fecdd3)"
+        >
+          <div style="font-size: 72px; font-weight: 700; color: #111827">${title}</div>
+          <div style="font-size: 42px; font-weight: 500; color: #4b5563">${description}</div>
+        </div>`,
         {
           width: 1200,
           height: 630,

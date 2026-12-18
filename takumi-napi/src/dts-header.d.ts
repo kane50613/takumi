@@ -7,6 +7,7 @@ import type {
   CssInput,
   Node,
   RendererOptions,
+  RgbaImage,
 } from "@takumi-rs/bindings-js";
 
 export type {
@@ -89,8 +90,8 @@ export type ImageCacheMode = "auto" | "none";
 export interface ImageSource {
   /** The source URL of the image. */
   src: string;
-  /** The raw image data (Uint8Array or ArrayBuffer). */
-  data: Uint8Array | ArrayBuffer;
+  /** The encoded image bytes, or raw RGBA pixels used without decoding. */
+  data: Uint8Array | ArrayBuffer | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
   cache?: ImageCacheMode;
 }

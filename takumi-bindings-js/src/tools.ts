@@ -1,4 +1,5 @@
 export type { EmojiType } from "./emoji";
+export { type EscapedHtml, type HtmlValue, html } from "./escaped-html";
 export {
   type DefaultFallbacksOptions,
   defaultFallbacks,
@@ -24,7 +25,6 @@ export {
   fromJsx,
   type HtmlProps,
 } from "./jsx";
-export { container, em, fr, image, percentage, rem, rgba, style, text, vh, vw } from "./nodes";
 export type {
   AnimationRule,
   CacheKindStats,
