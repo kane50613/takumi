@@ -49,7 +49,7 @@ describe("prepare", () => {
     const global = spyOn(globalThis, "fetch");
 
     await renderer.prepare(relative, { width: 2, height: 2, images: { fetch } });
-    await renderer.prepare(relative, { width: 2, height: 2, images: { throwOnError: false } });
+    await renderer.prepare(relative, { width: 2, height: 2 });
 
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/local.png"]);
     expect(global).not.toHaveBeenCalled();

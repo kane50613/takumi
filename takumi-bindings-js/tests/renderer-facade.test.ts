@@ -848,23 +848,35 @@ describe("the warnings of a prepare", () => {
     ]);
   });
 
-  test("names the images left out under throwOnError: false and the @font-face files that failed", async () => {
+  test("names the images left out and the @font-face files that failed", async () => {
     const { fonts } = fontBackend();
     const fetch = mock(async () => new Response(null, { status: 404 }));
     const warnings = printed();
 
-    await prepareSource(
-      fonts,
-      textNode("a"),
-      {},
-      { images: { fetch, throwOnError: false } },
-      () => ({ images: ["https://images.test/a.png"], fonts: [], fontFiles: ["face.woff2"] }),
-    );
+    await prepareSource(fonts, textNode("a"), {}, { images: { fetch } }, () => ({
+      images: ["https://images.test/a.png"],
+      fonts: [],
+      fontFiles: ["face.woff2"],
+    }));
 
     expect(warnings()).toEqual([
       expect.stringContaining("takumi: Failed to load the font face.woff2: "),
       expect.stringContaining("takumi: Failed to load the image https://images.test/a.png: "),
     ]);
+  });
+
+  test("rejects an image allowUrl refuses, as satori does", async () => {
+    const { fonts } = fontBackend();
+    const fetch = mock(async () => new Response(bytes()));
+
+    await expect(
+      prepareSource(fonts, textNode("a"), {}, { images: { fetch, allowUrl: () => false } }, () => ({
+        images: ["https://images.test/a.png"],
+        fonts: [],
+        fontFiles: [],
+      })),
+    ).rejects.toThrow("URL blocked by allowUrl policy: https://images.test/a.png");
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   test("finds missing characters in the images it downloaded", async () => {
@@ -983,7 +995,7 @@ describe("a render's warnings", () => {
       fontBackend().fonts,
       textNode("a"),
       {},
-      { images: { fetch: failing, throwOnError: false } },
+      { images: { fetch: failing } },
       reads(characters),
     );
 

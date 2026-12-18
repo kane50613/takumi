@@ -22,6 +22,14 @@ export type FetchOptions = {
   allowUrl?: (url: string) => boolean;
 };
 
+/** A URL a fetch's `allowUrl` refused, which rejects the render instead of leaving the image out. */
+export class UrlBlockedError extends Error {
+  constructor(url: string) {
+    super(`URL blocked by allowUrl policy: ${url}`);
+    this.name = "UrlBlockedError";
+  }
+}
+
 /** Fetches a URL, applying a timeout signal and throwing on a non-OK status. */
 export async function fetchOk(
   url: string,
@@ -49,7 +57,7 @@ class FetchRequest {
 
   constructor(url: string, options: FetchOptions & { init?: RequestInit }) {
     if (options.allowUrl && !options.allowUrl(url)) {
-      throw new Error(`URL blocked by allowUrl policy: ${url}`);
+      throw new UrlBlockedError(url);
     }
     this.url = url;
     this.allowUrl = options.allowUrl;
@@ -156,7 +164,7 @@ class FetchRequest {
       const next = new URL(location, current);
 
       if (!allowUrl(next.href)) {
-        throw new Error(`URL blocked by allowUrl policy: ${next.href}`);
+        throw new UrlBlockedError(next.href);
       }
       if (
         (next.protocol !== "https:" && next.protocol !== "http:") ||

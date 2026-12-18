@@ -50,7 +50,7 @@ describe("nuxt-og-image", () => {
     );
   });
 
-  test("renders without an image that answers 404 when throwOnError is false", async () => {
+  test("renders without an image that answers 404", async () => {
     const renderer = new Renderer();
     const prepared = await renderer.prepare(`<img src="/missing.png" width="4" height="4">`, {
       width: 4,
@@ -60,7 +60,6 @@ describe("nuxt-og-image", () => {
         fetch: async () => new Response(null, { status: 404 }),
         allowUrl: (src) => src.startsWith("/"),
         timeout: 1000,
-        throwOnError: false,
       },
     });
 

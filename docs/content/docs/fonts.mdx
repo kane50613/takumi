@@ -348,7 +348,7 @@ A render that cannot draw something as its source asks goes on without it and pr
 - The characters no font in their fallback chain draws, the built-in Geist included, in one warning per render.
 - Each family that `font-family` or `fontFamilies` names and no registered or listed font provides.
 - Each optional font or `@font-face` file that failed to load.
-- Each image left out under [`throwOnError: false`](/docs/images#failed-fetches).
+- Each image [left out](/docs/images#failed-fetches) because it failed to fetch or decode.
 
 ```txt
 takumi: No font draws "世界". Add a font that covers them to `fonts`, or return one from `loadFallbacks`.

@@ -1,4 +1,10 @@
-import { fetchFollowed, type FetchLike, type FetchOptions, readBodyLimited } from "../fetch";
+import {
+  fetchFollowed,
+  type FetchLike,
+  type FetchOptions,
+  readBodyLimited,
+  UrlBlockedError,
+} from "../fetch";
 
 /** Bytes a store keeps for the URL they were requested at. */
 type StoredDownload = {
@@ -97,7 +103,7 @@ export async function fetchStored(
   maxBytes: number,
 ): Promise<ArrayBuffer> {
   if (options.allowUrl && !options.allowUrl(url)) {
-    throw new Error(`URL blocked by allowUrl policy: ${url}`);
+    throw new UrlBlockedError(url);
   }
 
   options.signal?.throwIfAborted();

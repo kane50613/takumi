@@ -1,5 +1,5 @@
-import type { FetchOptions } from "./fetch";
-import { type FailedImage, fetchImages, fetchImagesSettled } from "./fetch/images";
+import { type FetchOptions, UrlBlockedError } from "./fetch";
+import { type FailedImage, fetchImages } from "./fetch/images";
 import type { Fallback, FallbacksLoader } from "./fallbacks";
 import {
   downloadStore,
@@ -36,8 +36,6 @@ export type PrepareImagesInput =
       sources?: ImageLoader[];
       /** Decode-cache default for every image; a source's own `cache` wins. */
       cache?: NonNullable<ImageLoader["cache"]>;
-      /** Throw on any fetch failure; if `false`, failed images are left out. @default true */
-      throwOnError?: boolean;
     });
 
 /**
@@ -380,7 +378,6 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const {
     sources = [],
     cache,
-    throwOnError = true,
     ...fetchOptions
   } = Array.isArray(images) ? { sources: images } : images;
   const provided = await resolveImageLoaders({ sources, cache });
@@ -395,15 +392,17 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       signal,
     };
 
-    if (throwOnError) {
-      return fetchImages(options);
+    const fetched = await fetchImages(options);
+    // A URL `allowUrl` refuses rejects the render, as satori rejects one.
+    const blocked = fetched.failed.find(({ error }) => error instanceof UrlBlockedError);
+
+    if (blocked) {
+      throw blocked.error;
     }
 
-    const settled = await fetchImagesSettled(options);
+    failedImages.push(...fetched.failed);
 
-    failedImages.push(...settled.failed);
-
-    return settled.images;
+    return fetched.images;
   };
   const loaded = fetchMissing ? await loadImages((await read()).images) : provided;
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
