@@ -6,6 +6,7 @@ use takumi_core::{
   Cache,
   diagnostics::{self, Warning},
   layout::needs::RenderNeeds,
+  resources::font::RegisteredFamily,
 };
 
 use crate::{
@@ -43,6 +44,47 @@ pub trait Document<C: Context> {
   fn read(&mut self, context: &C, inputs: Inputs<'_>) -> Result<RenderNeeds, C::Error>;
   /// Renders the source under `inputs`.
   fn render(&mut self, context: &C, inputs: Inputs<'_>) -> Result<Self::Output, C::Error>;
+}
+
+/// What a job does once it has every resource.
+pub enum Work<D> {
+  /// Renders the document.
+  Render(D),
+  /// Gives the families of the font a registration loaded under the key, as `registerFont` does.
+  Register(String),
+}
+
+/// What a [`Work`] gave.
+pub enum Settled<O> {
+  Rendered(O),
+  Registered(Vec<RegisteredFamily>),
+}
+
+impl<C: Context, D: Document<C>> Document<C> for Work<D> {
+  type Output = Settled<D::Output>;
+
+  fn read(&mut self, context: &C, inputs: Inputs<'_>) -> Result<RenderNeeds, C::Error> {
+    match self {
+      Self::Render(document) => document.read(context, inputs),
+      Self::Register(_) => Ok(RenderNeeds::default()),
+    }
+  }
+
+  fn render(&mut self, context: &C, inputs: Inputs<'_>) -> Result<Self::Output, C::Error> {
+    match self {
+      Self::Render(document) => document.render(context, inputs).map(Settled::Rendered),
+      Self::Register(key) => context
+        .fonts()
+        .cached(key, true, None)
+        .map(Settled::Registered)
+        .ok_or_else(|| {
+          C::error(
+            ErrorCode::Internal,
+            format!("the font under {key:?} left before its registration settled"),
+          )
+        }),
+    }
+  }
 }
 
 /// What one step gave: the resources the job lacks, its output with every warning, or why it

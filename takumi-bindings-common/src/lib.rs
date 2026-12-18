@@ -65,7 +65,7 @@ use renderer::CacheStats;
 use serde_wasm_bindgen::to_value;
 use source_cache::ParsedSource;
 #[cfg(feature = "wasm")]
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsCast;
 
 use takumi_core::{
   Error as CoreError, Fonts,
@@ -186,24 +186,6 @@ impl FontStore {
     self.release_evicted();
 
     ListedFonts::read(&self.book().registrations, listed)
-  }
-
-  /// Registers the font JavaScript describes under `key`, its file leased to `lease`, kept as
-  /// `retention` says.
-  #[cfg(feature = "wasm")]
-  pub fn register_value<T: JsCast>(
-    &self,
-    font: impl Into<JsValue>,
-    key: Option<&str>,
-    retention: Retention,
-    lease: Option<u32>,
-  ) -> Result<T, js_sys::Error> {
-    let font = Font::from_js(font.into()).map_err(js_error)?;
-    let registered = self
-      .register(font, key, retention, lease)
-      .map_err(js_error)?;
-
-    Ok(to_value(&registered).map_err(js_error)?.unchecked_into())
   }
 
   /// [`Self::cached`] as the binding's JavaScript type `T`.

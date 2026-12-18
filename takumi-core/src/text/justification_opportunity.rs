@@ -1,10 +1,11 @@
 //! Blink's [`JustificationContext`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/text/justification_opportunity.cc).
 
-use icu_segmenter::GraphemeClusterSegmenter;
-
-use super::character::{
-  OBJECT_REPLACEMENT_CHARACTER, is_cjk_ideograph_or_symbol, is_cursive_script,
-  is_default_ignorable, treat_as_space,
+use super::{
+  character::{
+    OBJECT_REPLACEMENT_CHARACTER, is_cjk_ideograph_or_symbol, is_cursive_script,
+    is_default_ignorable, treat_as_space,
+  },
+  segmenter::grapheme_boundaries,
 };
 use crate::style::{Direction as TextDirection, TextJustify};
 
@@ -132,8 +133,7 @@ impl JustificationContext {
     text: &str,
     direction: TextDirection,
   ) -> usize {
-    let starts: Vec<usize> = GraphemeClusterSegmenter::new()
-      .segment_str(text)
+    let starts: Vec<usize> = grapheme_boundaries(text)
       .filter(|&start| start < text.len())
       .collect();
     let mut count = 0;

@@ -7,10 +7,9 @@ use js_sys::{Object, Reflect, Uint8Array};
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
   FontStore,
-  document::{Context, Stepped, advance},
+  document::{Context, Settled, Stepped, Work, advance},
   image_document::{ImageDocument, Output, Rendered},
-  job::{Answer, Job, JobPlan},
-  registrations::Retention,
+  job::{Answer, Job, JobFont, JobPlan},
   source::{JsSourceCache, read_source},
   source_cache::ParsedSource,
 };
@@ -50,16 +49,23 @@ impl Renderer {
     })
   }
 
-  /// Registers fonts into the renderer, returning the families each font produced.
-  #[wasm_bindgen(js_name = registerFont)]
-  pub fn register_font(
+  /// Starts a job that registers `font` for good, as `registerFont` does, once its first step
+  /// hands it the font's bytes as the font of index 0. It gives the families the font produced.
+  #[wasm_bindgen(js_name = beginFont)]
+  pub fn begin_font(
     &self,
-    font: FontType,
-    key: Option<String>,
-  ) -> Result<RegisteredFamiliesType, js_sys::Error> {
-    self
-      .fonts
-      .register_value(font, key.as_deref(), Retention::Pinned, None)
+    #[wasm_bindgen(unchecked_param_type = "object")] font: JsValue,
+  ) -> Result<RenderJob, JsValue> {
+    let font: JobFont = from_value(font).map_err(map_error)?;
+    let key = font.key().to_owned();
+
+    Ok(RenderJob {
+      flight: RefCell::new(Some((
+        Job::registration(&self.fonts, font),
+        Work::Register(key),
+      ))),
+      fonts: Arc::clone(&self.fonts),
+    })
   }
 
   /// The families a registration under `key` added, while the renderer holds its file. With `pin`
@@ -153,7 +159,7 @@ impl Renderer {
   /// until it needs more or renders.
   #[wasm_bindgen(
     js_name = step,
-    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[] } } | { output: unknown; warnings: TakumiWarning[] } | { error: unknown; warnings: TakumiWarning[] }"
+    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[]; decompress?: { format: \"brotli\"; data: Uint8Array<ArrayBuffer>; length: number }[] } } | { output: unknown; warnings: TakumiWarning[] } | { error: unknown; warnings: TakumiWarning[] }"
   )]
   pub fn step(
     &self,
@@ -178,11 +184,12 @@ impl Renderer {
           &to_value(&needs).map_err(map_error)?,
         )?;
       }
-      Stepped::Output(rendered, warnings) => {
-        let output = match rendered {
-          Rendered::Bytes(bytes) => Uint8Array::from(bytes.as_slice()).into(),
-          Rendered::Text(text) => JsValue::from(text),
-          Rendered::Measured(node) => to_value(&node).map_err(map_error)?,
+      Stepped::Output(settled, warnings) => {
+        let output = match settled {
+          Settled::Rendered(Rendered::Bytes(bytes)) => Uint8Array::from(bytes.as_slice()).into(),
+          Settled::Rendered(Rendered::Text(text)) => JsValue::from(text),
+          Settled::Rendered(Rendered::Measured(node)) => to_value(&node).map_err(map_error)?,
+          Settled::Registered(families) => to_value(&families).map_err(map_error)?,
         };
 
         Reflect::set(&outcome, &"output".into(), &output)?;
@@ -223,7 +230,7 @@ impl Renderer {
     let job = Job::new(&self.fonts, plan, document.take_images());
 
     Ok(RenderJob {
-      flight: RefCell::new(Some((job, document))),
+      flight: RefCell::new(Some((job, Work::Render(document)))),
       fonts: Arc::clone(&self.fonts),
     })
   }
@@ -253,7 +260,7 @@ impl Context for Renderer {
 /// A render in progress, which `step` advances and `closeJob` ends.
 #[wasm_bindgen]
 pub struct RenderJob {
-  flight: RefCell<Option<(Job, ImageDocument<JsValue>)>>,
+  flight: RefCell<Option<(Job, Work<ImageDocument<JsValue>>)>>,
   fonts: Arc<FontStore>,
 }
 

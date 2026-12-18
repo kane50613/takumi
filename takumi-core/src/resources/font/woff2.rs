@@ -1,6 +1,7 @@
 //! WOFF 2.0 decoding into the sfnt or collection it wraps, per <https://www.w3.org/TR/WOFF2/>.
 //! Brotli output streams straight into each table's final place, and only transformed tables are
-//! buffered. A rebuilt `glyf` and its `loca` sit after every other table rather than in tag order,
+//! buffered. Without the `woff2` feature, the caller decompresses the brotli stream, as a
+//! WebAssembly build's host does. A rebuilt `glyf` and its `loca` sit after every other table rather than in tag order,
 //! so the output matches Google's decoder table by table but not byte for byte. Duplicate tags
 //! within a font are rejected, where Google's decoder keeps them.
 
@@ -8,6 +9,7 @@ mod glyf;
 
 use std::{mem, ops::Range};
 
+#[cfg(feature = "woff2")]
 use brotli_decompressor::{BrotliDecompressStream, BrotliResult, BrotliState, StandardAlloc};
 use thiserror::Error;
 
@@ -39,7 +41,8 @@ const KNOWN_TAGS: [[u8; 4]; 63] = [
 
 /// Why a WOFF2 file failed to decode.
 #[derive(Debug, Error)]
-pub(crate) enum Woff2Error {
+#[non_exhaustive]
+pub enum Woff2Error {
   /// The header, a directory, or a transformed table breaks the WOFF 2.0 format.
   #[error("malformed WOFF2 header, table directory, or transformed table")]
   Malformed,
@@ -63,7 +66,7 @@ fn join<A, B>(a: impl FnOnce() -> A, b: impl FnOnce() -> B) -> (A, B) {
 }
 
 /// A WOFF 2.0 file whose sfnt and transformed tables take at most 100 times its size and 128 MiB.
-pub(crate) struct Woff2<'a> {
+pub struct Woff2<'a> {
   /// The TTC header version, for a collection.
   collection: Option<u32>,
   fonts: Vec<Font>,
@@ -75,7 +78,8 @@ pub(crate) struct Woff2<'a> {
 }
 
 impl<'a> Woff2<'a> {
-  pub(crate) fn parse(data: &'a [u8]) -> Result<Self, Woff2Error> {
+  /// Reads the headers and table directory of the WOFF2 file `data`.
+  pub fn parse(data: &'a [u8]) -> Result<Self, Woff2Error> {
     let mut cursor = Cursor { data };
 
     if cursor.bytes(4)? != b"wOF2" {
@@ -152,7 +156,35 @@ impl<'a> Woff2<'a> {
     Ok(woff2)
   }
 
+  /// The brotli stream holding every table.
+  pub fn compressed(&self) -> &'a [u8] {
+    self.compressed
+  }
+
+  /// The length the brotli stream decompresses to, which [`Self::parse`] bounded.
+  pub fn decompressed_len(&self) -> usize {
+    self
+      .tables
+      .iter()
+      .map(|table| table.stream_len as usize)
+      .sum()
+  }
+
+  /// The sfnt or collection the file wraps, decompressing its brotli stream.
+  #[cfg(feature = "woff2")]
   pub(crate) fn into_sfnt(self) -> Result<Vec<u8>, Woff2Error> {
+    let compressed = self.compressed;
+
+    self.rebuild(Stream::brotli(compressed))
+  }
+
+  /// The sfnt or collection the file wraps, from `stream`, its brotli stream decompressed.
+  pub fn into_sfnt_from(self, stream: &[u8]) -> Result<Vec<u8>, Woff2Error> {
+    self.rebuild(Stream::Decompressed(stream))
+  }
+
+  /// The sfnt or collection the file wraps, its tables read from `stream`.
+  fn rebuild(self, mut stream: Stream<'_>) -> Result<Vec<u8>, Woff2Error> {
     let mut layout = self.layout(self.glyph_tables()?);
     let mut sfnt = vec![0; layout.total_len()?];
     let mut transformed = vec![Vec::new(); self.tables.len()];
@@ -165,7 +197,6 @@ impl<'a> Woff2<'a> {
       .max()
       .unwrap_or(self.tables.len());
     let rebuilt = {
-      let mut stream = Stream::new(self.compressed);
       let (fixed, rebuilt_tables) = sfnt.split_at_mut(layout.fixed_end);
 
       self.decode_tables(
@@ -877,68 +908,110 @@ fn checksum(data: &[u8]) -> u32 {
   })
 }
 
-/// The brotli stream, decompressed into one destination slice at a time.
-struct Stream<'a> {
-  input: &'a [u8],
-  input_offset: usize,
-  state: BrotliState<StandardAlloc, StandardAlloc, StandardAlloc>,
+/// The tables' stream, read into one destination slice at a time.
+enum Stream<'a> {
+  /// The brotli stream, decompressed as it is read.
+  #[cfg(feature = "woff2")]
+  Brotli {
+    input: &'a [u8],
+    input_offset: usize,
+    state: Box<BrotliState<StandardAlloc, StandardAlloc, StandardAlloc>>,
+  },
+  /// What is left of the stream the caller decompressed.
+  Decompressed(&'a [u8]),
 }
 
 impl<'a> Stream<'a> {
-  fn new(input: &'a [u8]) -> Self {
-    Self {
+  #[cfg(feature = "woff2")]
+  fn brotli(input: &'a [u8]) -> Self {
+    Self::Brotli {
       input,
       input_offset: 0,
-      state: BrotliState::new(
+      state: Box::new(BrotliState::new(
         StandardAlloc::default(),
         StandardAlloc::default(),
         StandardAlloc::default(),
-      ),
+      )),
     }
-  }
-
-  fn step(&mut self, out: &mut [u8], output_offset: &mut usize) -> BrotliResult {
-    let mut available_in = self.input.len() - self.input_offset;
-    let mut available_out = out.len() - *output_offset;
-    let mut total_out = 0;
-
-    BrotliDecompressStream(
-      &mut available_in,
-      &mut self.input_offset,
-      self.input,
-      &mut available_out,
-      output_offset,
-      out,
-      &mut total_out,
-      &mut self.state,
-    )
   }
 
   /// Fills `out` exactly from the stream.
   fn fill(&mut self, out: &mut [u8]) -> Result<(), Woff2Error> {
-    let mut output_offset = 0;
+    match self {
+      #[cfg(feature = "woff2")]
+      Self::Brotli {
+        input,
+        input_offset,
+        state,
+      } => {
+        let mut output_offset = 0;
 
-    while output_offset < out.len() {
-      match self.step(out, &mut output_offset) {
-        BrotliResult::NeedsMoreOutput => {}
-        BrotliResult::ResultSuccess if output_offset == out.len() => {}
-        _ => return Err(Brotli),
+        while output_offset < out.len() {
+          match brotli_step(input, input_offset, state, out, &mut output_offset) {
+            BrotliResult::NeedsMoreOutput => {}
+            BrotliResult::ResultSuccess if output_offset == out.len() => {}
+            _ => return Err(Brotli),
+          }
+        }
+
+        Ok(())
+      }
+      Self::Decompressed(rest) => {
+        let (head, tail) = rest.split_at_checked(out.len()).ok_or(Brotli)?;
+
+        out.copy_from_slice(head);
+        *rest = tail;
+
+        Ok(())
       }
     }
-
-    Ok(())
   }
 
   /// Checks that the stream ends after the last table.
   fn finish(&mut self) -> Result<(), Woff2Error> {
-    match self.step(&mut [], &mut 0) {
-      BrotliResult::ResultSuccess => Ok(()),
-      _ => Err(Brotli),
-    }
+    let ended = match self {
+      #[cfg(feature = "woff2")]
+      Self::Brotli {
+        input,
+        input_offset,
+        state,
+      } => matches!(
+        brotli_step(input, input_offset, state, &mut [], &mut 0),
+        BrotliResult::ResultSuccess
+      ),
+      Self::Decompressed(rest) => rest.is_empty(),
+    };
+
+    if ended { Ok(()) } else { Err(Brotli) }
   }
 }
 
-#[cfg(test)]
+/// Decompresses from `input` at `input_offset` into `out` at `output_offset` until either runs out.
+#[cfg(feature = "woff2")]
+fn brotli_step(
+  input: &[u8],
+  input_offset: &mut usize,
+  state: &mut BrotliState<StandardAlloc, StandardAlloc, StandardAlloc>,
+  out: &mut [u8],
+  output_offset: &mut usize,
+) -> BrotliResult {
+  let mut available_in = input.len() - *input_offset;
+  let mut available_out = out.len() - *output_offset;
+  let mut total_out = 0;
+
+  BrotliDecompressStream(
+    &mut available_in,
+    input_offset,
+    input,
+    &mut available_out,
+    output_offset,
+    out,
+    &mut total_out,
+    state,
+  )
+}
+
+#[cfg(all(test, feature = "woff2"))]
 mod tests {
   use std::{fs, path::Path};
 
@@ -1169,6 +1242,46 @@ mod tests {
   }
 
   #[test]
+  fn a_stream_decompressed_by_the_caller_decodes_like_the_brotli_one() {
+    for path in [
+      "geist/geist-latin-wght-300-800.woff2",
+      "twemoji/TwemojiMozilla-colr.woff2",
+    ] {
+      let woff2 = asset(path);
+      let parsed = Woff2::parse(&woff2).unwrap();
+      let mut stream = Vec::new();
+
+      BrotliDecompress(&mut parsed.compressed(), &mut stream).unwrap();
+
+      assert_eq!(stream.len(), parsed.decompressed_len(), "{path}");
+      assert_eq!(
+        parsed.into_sfnt_from(&stream).unwrap(),
+        decode(&woff2).unwrap(),
+        "{path}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_short_or_long_decompressed_stream_fails() {
+    let woff2 = asset("geist/geist-latin-wght-300-800.woff2");
+    let mut stream = Vec::new();
+
+    BrotliDecompress(&mut Woff2::parse(&woff2).unwrap().compressed(), &mut stream).unwrap();
+
+    let short = Woff2::parse(&woff2)
+      .unwrap()
+      .into_sfnt_from(&stream[..stream.len() - 1]);
+
+    stream.push(0);
+
+    let long = Woff2::parse(&woff2).unwrap().into_sfnt_from(&stream);
+
+    assert!(matches!(short, Err(Brotli)));
+    assert!(matches!(long, Err(Brotli)));
+  }
+
+  #[test]
   fn stored_streams_decode_like_compressed_ones() {
     let woff2 = asset("geist/geist-latin-wght-300-800.woff2");
 
@@ -1268,7 +1381,7 @@ mod tests {
 
     parsed
       .decode_tables(
-        &mut Stream::new(parsed.compressed),
+        &mut Stream::brotli(parsed.compressed),
         0..parsed.tables.len(),
         &mut fixed,
         &layout.offsets,

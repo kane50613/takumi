@@ -97,6 +97,14 @@ workspace = true
 [dependencies.unicode-bidi]
 workspace = true
 
+[target.'cfg(target_arch = "wasm32")'.dependencies.js-sys]
+workspace = true
+optional = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.wasm-bindgen]
+workspace = true
+optional = true
+
 [dependencies.brotli-decompressor]
 workspace = true
 optional = true
@@ -116,11 +124,18 @@ svg = ["svg-sizing"]
 html-svg-nodes = ["svg"]
 # Rasterizing an SVG: the filter pipeline and `SvgSource::rasterize_cached`. A backend that does not rasterize goes without.
 svg-raster = ["svg"]
-woff2 = ["dep:brotli-decompressor"]
+# Reading WOFF2 fonts, decompressing their brotli stream with brotli-decompressor.
+woff2 = ["woff2-tables", "dep:brotli-decompressor"]
+# Rebuilding a WOFF2 font's tables from the brotli stream its caller decompressed, through
+# `resources::font::woff2::Woff2`. A build without `woff2` leaves the decompression to its host.
+woff2-tables = []
 woff = ["dep:fdeflate"]
 rayon = ["dep:rayon"]
 # The paint tree: what the backends paint, as data. Off by default; `takumi-paint` turns it on.
 paint-tree = []
+# Case mapping and grapheme and word segmentation through the JavaScript host's `String` and
+# `Intl.Segmenter` in a WebAssembly build, in place of ICU4X. Line breaking stays with ICU4X.
+host-text = ["dep:js-sys", "dep:wasm-bindgen"]
 # `@font-face` rules: their faces join a render's fonts, and `RenderNeeds::fonts` reports the files
 # they load.
 font-face = []

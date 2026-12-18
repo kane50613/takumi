@@ -19,6 +19,7 @@ import {
   FontRegistry,
   isBytes,
   isText,
+  jobFontBackend,
   runJob,
   splitExtras,
   throwingCoded,
@@ -73,7 +74,7 @@ export class Renderer {
 
   constructor(options?: RendererOptions) {
     this.inner = throwingCoded(() => new RendererInternal(options));
-    this.fonts = new FontRegistry(this.inner);
+    this.fonts = new FontRegistry(jobFontBackend(this.inner));
   }
 
   render(
