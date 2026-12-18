@@ -52,3 +52,26 @@ test.if(split)(
     readChunksWith(read);
   },
 );
+
+// A browser has no way to read a chunk synchronously, so a call that reaches one before it loaded
+// throws instead. A process of its own, since this one already registered a reader.
+test.if(split)("a call into a chunk before it loads throws an error naming the chunk", () => {
+  const script = `
+    import { readFileSync } from "node:fs";
+    import { initSync, Renderer } from "./pkg/takumi_wasm.js";
+
+    initSync({ module: readFileSync("./pkg/takumi_wasm_bg.wasm") });
+
+    try {
+      new Renderer().beginPdf("<p>a</p>", undefined, {}, "pdf");
+      console.log("no error");
+    } catch (error) {
+      console.log(error.message);
+    }
+  `;
+  const run = Bun.spawnSync(["bun", "-e", script], {
+    cwd: new URL("..", import.meta.url).pathname,
+  });
+
+  expect(run.stdout.toString()).toContain("takumi's pdf code has not loaded");
+});

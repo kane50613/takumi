@@ -26,12 +26,12 @@ if (!process.env.RUSTFLAGS?.includes("-Zmerge-functions=disabled")) {
 const primary = join(pkgDir, `${baseName}_bg.wasm`);
 const glue = join(pkgDir, `${baseName}.js`);
 /**
- * Each chunk, the path fragments of the functions it may take, such as `takumi_pdf::`, and those of
- * its entries, which code outside the chunk calls once the chunk has loaded.
+ * Each chunk, the path fragments of the functions it may take, such as `takumi_pdf::`, those of its
+ * entries, which code outside the chunk calls once the chunk has loaded, and the wasm-opt flags it
+ * adds.
  */
-const rules: Record<string, { entries: string[]; functions: string[] }> = JSON.parse(
-  readFileSync(rulesFile, "utf8"),
-);
+const rules: Record<string, { entries: string[]; functions: string[]; optimize?: string[] }> =
+  JSON.parse(readFileSync(rulesFile, "utf8"));
 const chunks = Object.keys(rules);
 const chunkFile = (chunk: string) => join(pkgDir, `${baseName}_${chunk}.wasm`);
 
@@ -285,9 +285,9 @@ for (let changed = true; changed;) {
 
 // A function the rules do not name joins a chunk when only that chunk's code calls it, directly
 // and never through a table or an export, so nothing outside the chunk can reach it. A candidate
-// the pass above left out comes back the same way. Each chunk
-// starts from every such function its code reaches and drops those something else calls, which
-// keeps a recursive helper together with its callers.
+// the pass above left out comes back the same way. Each chunk starts from every such function its
+// code reaches and drops those something else calls, which keeps a recursive helper together with
+// its callers.
 const indirect = new Set([...tableTargets(input)].map((index) => names.get(index)));
 // A table holds a function the rules name for the chunk only through code that has its types.
 const eligible = (name: string, chunk: string) =>
@@ -351,8 +351,8 @@ writeFileSync(
 
 const split = (input: string, output: string, prefix: string, ...flags: string[]) =>
   $`wasm-split --multi-split ${input} --manifest=${manifest} ${flags} -o ${output} --out-prefix=${prefix} --import-namespace=primary --placeholder-namespace-prefix=placeholder --export-prefix=split.`;
-const optimize = (file: string, names: string) =>
-  $`bun ${join(import.meta.dir, "wasm-opt.mts")} ${file} ${optFlags}`.env({
+const optimize = (file: string, names: string, flags: readonly string[] = []) =>
+  $`bun ${join(import.meta.dir, "wasm-opt.mts")} ${file} ${optFlags} ${flags}`.env({
     ...process.env,
     WASM_NAMES_OUT: names,
   });
@@ -367,14 +367,18 @@ try {
 
     await split(primary, `${named}.wasm`, `${named}_`, "-g");
 
-    for (const [file, copy] of [
-      [`${named}.wasm`, namesFile],
-      ...chunks.map((chunk) => [
-        `${named}_${chunk}.wasm`,
-        namesFile.replace(/\.wasm$/, `_${chunk}.wasm`),
-      ]),
+    for (const [file, copy, flags] of [
+      [`${named}.wasm`, namesFile, []] as const,
+      ...chunks.map(
+        (chunk) =>
+          [
+            `${named}_${chunk}.wasm`,
+            namesFile.replace(/\.wasm$/, `_${chunk}.wasm`),
+            rules[chunk].optimize,
+          ] as const,
+      ),
     ]) {
-      await optimize(file, copy);
+      await optimize(file, copy, flags);
       rmSync(file, { force: true });
     }
   }
@@ -386,8 +390,10 @@ try {
 
 const table = placeholderTable(readFileSync(chunkFile(chunks[0])));
 
-for (const file of [primary, ...chunks.map(chunkFile)]) {
-  await optimize(file, "");
+await optimize(primary, "");
+
+for (const chunk of chunks) {
+  await optimize(chunkFile(chunk), "", rules[chunk].optimize);
 }
 
 // The glue instantiates the primary module, so it hands over the placeholders the chunks replace
