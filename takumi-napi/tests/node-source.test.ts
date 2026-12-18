@@ -119,6 +119,15 @@ describe("a JSON source", () => {
     expect(await renderOf({ json: JSON.stringify(list) })).toEqual(await renderOf(list));
   });
 
+  test("renders a fragment as its children", async () => {
+    const list = [
+      { tagName: "style", children: "p { color: red }" },
+      { tagName: "p", children: "x" },
+    ];
+
+    expect(await renderOf({ children: list })).toEqual(await renderOf(list));
+  });
+
   test("renders a tree nested as deep as the JSON parser reads", async () => {
     const tree = nested(127);
 
@@ -134,7 +143,7 @@ describe("a JSON source", () => {
   });
 
   test.each([
-    ["no tag", { children: "x" }],
+    ["no tag", { style: "color: red", children: "x" }],
     ["a v2 node", { type: "text", text: "x" }],
     ["a key outside the element", { tagName: "div", text: "x" }],
     ["an html key beside an element key", { tagName: "div", html: "<b>x</b>" }],

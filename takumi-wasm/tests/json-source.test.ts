@@ -84,7 +84,7 @@ describe("a JSON source", () => {
   });
 
   test.each([
-    ["no tag", { children: "x" }],
+    ["no tag", { style: "color: red", children: "x" }],
     ["a v2 node", { type: "text", text: "x" }],
     ["a key outside the element", { tagName: "div", text: "x" }],
     ["an html key beside an element key", { tagName: "div", html: "<b>x</b>" }],
