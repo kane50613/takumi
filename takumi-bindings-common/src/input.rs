@@ -11,8 +11,8 @@ use serde::{Deserialize, Deserializer, de::Error as DeError};
 use serde_bytes::ByteBuf;
 #[cfg(feature = "wasm")]
 use serde_wasm_bindgen::{Error as JsError, from_value};
-#[cfg(feature = "json")]
-use takumi_core::layout::node::Node;
+#[cfg(all(feature = "json", feature = "html"))]
+use takumi_core::html::{FromHtmlOptions, parse_element};
 use takumi_core::layout::node::RgbaImage;
 use takumi_core::{
   Cache, Fonts,
@@ -31,19 +31,31 @@ use takumi_core::{
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::registrations::FontRegistrations;
+#[cfg(all(feature = "json", feature = "html"))]
+use crate::source_cache::ParsedSource;
 
-/// The node tree in `json`, failing with the message reading the tree from an object reports,
-/// which carries no line and column.
+/// The element tree in `json` and the CSS of its `<style>` elements, failing with the message
+/// reading the tree from an object reports, which carries no line and column.
+#[cfg(all(feature = "json", feature = "html"))]
+pub fn element_from_json(json: &str) -> Result<ParsedSource, String> {
+  let mut deserializer = serde_json::Deserializer::from_str(json);
+  let parsed =
+    parse_element(&mut deserializer, FromHtmlOptions::default()).map_err(json_message)?;
+
+  deserializer.end().map_err(json_message)?;
+
+  Ok((parsed.node, parsed.css))
+}
+
+/// The message of `error` without the line and column JSON text has and an object does not.
 #[cfg(feature = "json")]
-pub fn node_from_json(json: &str) -> Result<Node, String> {
-  serde_json::from_str(json).map_err(|error| {
-    let message = error.to_string();
-    let position = format!(" at line {} column {}", error.line(), error.column());
+fn json_message(error: serde_json::Error) -> String {
+  let message = error.to_string();
+  let position = format!(" at line {} column {}", error.line(), error.column());
 
-    message
-      .strip_suffix(&position)
-      .map_or(message.clone(), str::to_owned)
-  })
+  message
+    .strip_suffix(&position)
+    .map_or(message.clone(), str::to_owned)
 }
 
 /// A font a render's `fonts` list names, described before its bytes arrive.

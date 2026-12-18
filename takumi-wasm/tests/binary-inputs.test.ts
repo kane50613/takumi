@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { container, image } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../bundlers/node";
 
 const fontPath = join(
@@ -16,13 +15,13 @@ afterAll(() => {
   renderer.free();
 });
 
-const recoveryNode = container({ style: { width: 8, height: 8, backgroundColor: "black" } });
+const recoveryNode = { tag: "div", style: "width: 8px; height: 8px; background-color: black" };
 
-const withImage = (src: Parameters<typeof image>[0]["src"]) =>
-  container({
-    style: { width: 64, height: 64 },
-    children: [image({ src, width: 64, height: 64 })],
-  });
+const withImage = (src: string | Uint8Array) => ({
+  tag: "div",
+  style: "width: 64px; height: 64px",
+  children: { tag: "img", attrs: { src, width: 64, height: 64 } },
+});
 
 // Undecodable image sources are skipped at paint like a browser's broken
 // image, so renders complete instead of rejecting; these cases pin that no

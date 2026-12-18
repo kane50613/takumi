@@ -55,7 +55,7 @@ const TS_APPEND_CONTENT: &'static str = include_str!("./dts-header.d.ts");
 #[wasm_bindgen]
 extern "C" {
   /// A layout node, the `{ json }` text of one, or HTML markup to parse in its place.
-  #[wasm_bindgen(typescript_type = "Node | string | { json: string }")]
+  #[wasm_bindgen(typescript_type = "unknown")]
   pub type NodeType;
 
   /// JavaScript type for font input (details object or raw buffer).
@@ -165,10 +165,11 @@ impl PdfRenderer {
 
     for band in options.bands_mut() {
       if let BandInput::Html(html) = band {
-        let (parsed, css) = read_source(JsValue::from_str(html), &self.bands)?;
+        *band = BandInput::Parsed(Box::new(read_source(JsValue::from_str(html), &self.bands)?));
+      }
 
-        document_css.extend(css);
-        *band = BandInput::Node(Box::new(parsed));
+      if let BandInput::Parsed(parsed) = band {
+        document_css.append(&mut parsed.1);
       }
     }
 

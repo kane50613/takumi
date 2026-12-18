@@ -1,9 +1,8 @@
 //! An inline `<svg>` in HTML styled by the page, as Blink styles the SVG elements of an HTML
 //! document.
 
-use serde_json::json;
 use takumi::{
-  prelude::{FromHtml, FromHtmlOptions, Node, RenderOptions, StyleSheet, Viewport},
+  prelude::{FromHtml, FromHtmlOptions, Node, RenderOptions, Style, StyleSheet, Viewport},
   render,
 };
 
@@ -129,19 +128,14 @@ fn sized_svgs(width: &str, height: &str) -> (Node, Node) {
   )
   .unwrap();
   let pixels = |value: &str| value.parse::<f32>().ok();
-  let jsx = serde_json::from_value(json!({
-    "type": "container",
-    "style": { "display": "flex", "width": "20px", "height": "10px" },
-    "children": [{
-      "type": "image",
-      "tagName": "svg",
-      "src": markup,
-      "width": pixels(width),
-      "height": pixels(height),
-      "attributes": { "width": width, "height": height },
-    }],
-  }))
-  .unwrap();
+  let jsx = Node::container([Node::image((markup, pixels(width), pixels(height)))
+    .with_tag_name("svg")
+    .with_attributes([("width", width), ("height", height)])])
+  .with_style(
+    "display: flex; width: 20px; height: 10px"
+      .parse::<Style>()
+      .unwrap(),
+  );
 
   (html, jsx)
 }

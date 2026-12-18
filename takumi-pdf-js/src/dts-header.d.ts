@@ -5,7 +5,6 @@ import type {
   CacheOptions,
   CacheStats,
   CssInput,
-  Node,
   RendererOptions,
   Reported,
   RgbaImage,
@@ -93,8 +92,11 @@ export type PageSize = PageSizeName | Dimensions;
  */
 export type PageMarginSide = number | "auto";
 
-/** A band on a page: a node tree, or `false` for none. */
-export type Band = Node | string | false;
+/**
+ * A band on a page as the binding reads it: an element tree, HTML, or `false` for none. The binding
+ * checks it, so its type stays `unknown`.
+ */
+export type Band = unknown;
 
 /** What some pages draw instead of the document's own bands. A field left out falls through. */
 export type PageOverride = {

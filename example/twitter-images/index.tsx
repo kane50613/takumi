@@ -59,7 +59,7 @@ async function render(
   // default font stack.
   const renderer = new Renderer();
   const jsxPrepareStart = performance.now();
-  const { node, css } = await fromJsx(<module.default />);
+  const node = await fromJsx(<module.default />);
   const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
   const renderStart = performance.now();
 
@@ -67,7 +67,7 @@ async function render(
     width: module.width * ratio,
     height: module.height * ratio,
     devicePixelRatio: ratio,
-    css: [...css, ...("css" in module ? module.css : [])],
+    css: "css" in module ? module.css : [],
     drawDebugBorder: process.argv.includes("--debug"),
     images,
     fonts: fonts.length > 0 ? fonts : undefined,
@@ -92,12 +92,12 @@ async function render(
 
 async function renderSvgFile(module: Component) {
   const renderer = new Renderer();
-  const { node, css } = await fromJsx(<module.default />);
+  const node = await fromJsx(<module.default />);
   const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
   const svg = await renderer.renderSvg(node, {
     width: module.width,
     height: module.height,
-    css: [...css, ...("css" in module ? module.css : [])],
+    css: "css" in module ? module.css : [],
     images,
     fonts: fonts.length > 0 ? fonts : undefined,
   });

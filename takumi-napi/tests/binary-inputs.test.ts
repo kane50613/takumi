@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { container, image } from "@takumi-rs/bindings-js/nodes";
+import type { AttributeValue } from "@takumi-rs/bindings-js/tools";
 import { Renderer } from "../src/export";
 import { Renderer as NativeRenderer } from "../index";
 
@@ -12,13 +12,13 @@ const fontUint8Array = new Uint8Array(fontArrayBuffer.slice(0));
 const imageBuffer = Buffer.from(imageArrayBuffer);
 const imageUint8Array = new Uint8Array(imageArrayBuffer.slice(0));
 
-const recoveryNode = container({ style: { width: 8, height: 8, backgroundColor: "black" } });
+const recoveryNode = { tag: "div", style: "width: 8px; height: 8px; background-color: black" };
 
-const withImage = (src: Parameters<typeof image>[0]["src"]) =>
-  container({
-    style: { width: 64, height: 64 },
-    children: [image({ src, width: 64, height: 64 })],
-  });
+const withImage = (src: string | Uint8Array | ArrayBuffer) => ({
+  tag: "div",
+  style: "width: 64px; height: 64px",
+  children: { tag: "img", attrs: { src, width: 64, height: 64 } },
+});
 
 const imageNode = withImage("test://binary-input-image");
 
@@ -127,12 +127,12 @@ describe("binary inputs", () => {
       }
       return data;
     };
-    const over = (src: Parameters<typeof image>[0]["src"]) =>
-      container({
-        style: { display: "flex", width: 8, height: 8, backgroundColor: "black" },
-        children: [image({ src })],
-      });
-    const centerOf = async (src: Parameters<typeof image>[0]["src"]) => {
+    const over = (src: AttributeValue) => ({
+      tag: "div",
+      style: "display: flex; width: 8px; height: 8px; background-color: black",
+      children: { tag: "img", attrs: { src } },
+    });
+    const centerOf = async (src: AttributeValue) => {
       const raw = await renderer.render(over(src), { width: 8, height: 8, format: "raw" });
       return [...raw.subarray(0, 4)];
     };

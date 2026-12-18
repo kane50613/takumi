@@ -9,7 +9,7 @@ const fontBytes = await readFile(
 
 const renderer = new Renderer();
 const png = await renderer.render(
-  { type: "container", style: { width: 2, height: 2, backgroundColor: "red" } },
+  { tag: "div", style: "width: 2px; height: 2px; background-color: red" },
   { width: 2, height: 2 },
 );
 
@@ -37,14 +37,14 @@ describe("needs", () => {
     expect(fetched(fetch)).toEqual(["https://example.com/bg.png", "https://example.com/img.png"]);
   });
 
-  test("reads a node tree the same way", async () => {
+  test("reads an element tree the same way", async () => {
     const fetch = fetchPng();
 
     await renderer.prepare(
       {
-        type: "container",
-        style: { backgroundImage: "url(https://example.com/a.png)" },
-        children: [{ type: "text", text: "hi" }],
+        tag: "div",
+        style: "background-image: url(https://example.com/a.png)",
+        children: "hi",
       },
       { width: 10, height: 10, images: { fetch } },
     );

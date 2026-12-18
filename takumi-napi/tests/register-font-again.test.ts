@@ -4,9 +4,9 @@ import { Renderer } from "../index";
 const fontData = await Bun.file("../assets/fonts/geist/Geist[wght].woff2").arrayBuffer();
 const options = { width: 240, height: 64, format: "png" as const };
 const text = (fontFamily: string) => ({
-  type: "text" as const,
-  text: "Again",
-  style: { fontFamily, fontSize: 32 },
+  tag: "div",
+  style: `font-family: ${fontFamily}; font-size: 32px`,
+  children: "Again",
 });
 
 test("one font registered under two families draws both in it", async () => {

@@ -43,7 +43,7 @@ await init({ module_or_path: wasmUrl });
 const renderer = new Renderer();
 ```
 
-`@takumi-rs/wasm` exports `init` both by name and as its default export. Its `Renderer` takes a node tree. Build one with [`fromJsx`](/docs/reference/helpers#parsing-templates).
+`@takumi-rs/wasm` exports `init` both by name and as its default export. Its `Renderer` takes an HTML string or an [element tree](/docs/reference/render#element-trees). Convert JSX with [`fromJsx`](/docs/reference/helpers#parsing-templates).
 
 The cause is that your browser bundle resolved the entry made for Vite. That entry imports the binary with a `?url` suffix, which only Vite understands.
 
@@ -217,6 +217,25 @@ Shrink the viewport. 8192 × 8192 is the largest square that fits. A zero-sized 
 
 Give the tree a height that resolves. A percentage height in a paged render has nothing to resolve against, so the content grows until the page limit stops it.
 
+### `` unknown field `type`, expected one of `tag`, `attrs`, `style`, `children`, `html` ``
+
+You passed a Takumi v2 node, such as `{ type: "container", style: { ... } }`. An [element tree](/docs/reference/render#element-trees) has a closed set of keys, and `render` does not detect v2 nodes. Convert the node with `fromV2Node`, or write the element tree directly.
+
+```ts twoslash
+import { fromV2Node, render } from "takumi-js";
+
+const png = await render(
+  fromV2Node({
+    type: "container",
+    tagName: "h1",
+    style: { fontSize: 48 },
+    children: [{ type: "text", text: "Hello" }],
+  }),
+);
+```
+
+A node with no `tagName` becomes a `span`. A `tagName` brings the default styles of that tag, as it does in HTML, and a `preset` becomes leading declarations in `style`.
+
 ## Handle warnings
 
 A log line that starts with `takumi: ` is a warning. The render finished, but it went without something its source asks for, such as a font, a family, an image, or a CSS property takumi does not support. [What a render could not draw](/docs/fonts#what-a-render-could-not-draw) lists the font and image warnings. Takumi prints every warning through `console.warn`, so a warning that repeats across renders prints each time.
@@ -257,14 +276,14 @@ Use `isTakumiError` rather than `instanceof`, since each takumi package bundles 
 
 A render, read, or font registration that the engine fails rejects with a `TakumiError` whose `cause` is the error the binding threw. A `strict` render fails with one whose `warnings` list what failed it. Branch on its `code`:
 
-| `code`          | What went wrong                                                                                                        |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `invalid-input` | A node tree, markup, style sheet, or option that cannot be read, or a value out of range, such as a canvas of no size. |
-| `font`          | A font that failed to load or decode where the call needed it.                                                         |
-| `image`         | An image that failed the render instead of being left out with a warning.                                              |
-| `encode`        | The output that could not be encoded.                                                                                  |
-| `warnings`      | A render with `strict` gave a warning it names.                                                                        |
-| `internal`      | Anything takumi does not expect to fail. Please report it.                                                             |
+| `code`          | What went wrong                                                                                                            |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `invalid-input` | An element tree, markup, style sheet, or option that cannot be read, or a value out of range, such as a canvas of no size. |
+| `font`          | A font that failed to load or decode where the call needed it.                                                             |
+| `image`         | An image that failed the render instead of being left out with a warning.                                                  |
+| `encode`        | The output that could not be encoded.                                                                                      |
+| `warnings`      | A render with `strict` gave a warning it names.                                                                            |
+| `internal`      | Anything takumi does not expect to fail. Please report it.                                                                 |
 
 An aborted render rejects with the platform's `AbortError`, as `fetch` does. A failed download and an argument of the wrong type, such as a PDF page rule that is not an object, throw a plain `Error` or `TypeError`.
 

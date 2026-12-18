@@ -86,3 +86,20 @@ test("loads the font subsets only the bands' text uses", async () => {
   expect(greek.data).toHaveBeenCalledTimes(1);
   expect(armenian.data).not.toHaveBeenCalled();
 });
+
+test("a prepared render reports a band's style warning once", async () => {
+  const prepared = await renderer.prepare("<p>Body</p>", {
+    header: { tag: "div", style: "justify-content: star", children: "Header" },
+  });
+  const rendered = await renderer.render(prepared, { report: true });
+
+  expect(rendered.warnings.map(({ message }) => message)).toEqual([
+    "ignoring invalid value `justify-content: star` at line 1, column 1 of its `style` attribute",
+  ]);
+});
+
+test("a number band draws as its text", async () => {
+  const pdf = await render("<p>Body</p>", { header: 123 });
+
+  expect(decoder.decode(pdf.subarray(0, 5))).toBe("%PDF-");
+});

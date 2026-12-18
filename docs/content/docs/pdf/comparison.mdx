@@ -18,16 +18,16 @@ The environment is Apple M1 Pro, macOS 15.7.4, Bun 1.3.14, and Chrome 151.
 
 The [bench source](https://github.com/kane50613/takumi/tree/fe44b833fcfca53fbf042f498368624a14e523a1/example/pdf-bench), at its last revision, depends on newer package versions than this table records. Run `bun bench` there to measure them on your machine.
 
-|                               | takumi-pdf 0.4                              | @react-pdf/renderer 4.5.1                             | Puppeteer + Chrome              |
-| :---------------------------- | :------------------------------------------ | :---------------------------------------------------- | :------------------------------ |
-| Cold start to first PDF       | 176 ms                                      | 495 ms                                                | 0.7–2.8 s                       |
-| Warm render (median)          | 26 ms                                       | 236 ms                                                | 198 ms                          |
-| Output size                   | 19 KB (15 KB with `tagged: false`)          | 16 KB                                                 | 52 KB                           |
-| Deploy needs                  | 1.5 MB gzip wasm                            | pure JS                                               | Chrome install (hundreds of MB) |
-| Template language             | JSX, HTML, node trees with CSS and Tailwind | its own primitives (`<View>`, `<Text>`, `StyleSheet`) | HTML with full CSS              |
-| Selectable text, subset fonts | yes                                         | yes                                                   | yes                             |
-| Arabic and bidi text          | yes                                         | shaping only, manual direction                        | yes                             |
-| Runs on edge runtimes         | yes (Cloudflare Workers)                    | no (Node)                                             | no                              |
+|                               | takumi-pdf 0.4                                 | @react-pdf/renderer 4.5.1                             | Puppeteer + Chrome              |
+| :---------------------------- | :--------------------------------------------- | :---------------------------------------------------- | :------------------------------ |
+| Cold start to first PDF       | 176 ms                                         | 495 ms                                                | 0.7–2.8 s                       |
+| Warm render (median)          | 26 ms                                          | 236 ms                                                | 198 ms                          |
+| Output size                   | 19 KB (15 KB with `tagged: false`)             | 16 KB                                                 | 52 KB                           |
+| Deploy needs                  | 1.5 MB gzip wasm                               | pure JS                                               | Chrome install (hundreds of MB) |
+| Template language             | JSX, HTML, element trees with CSS and Tailwind | its own primitives (`<View>`, `<Text>`, `StyleSheet`) | HTML with full CSS              |
+| Selectable text, subset fonts | yes                                            | yes                                                   | yes                             |
+| Arabic and bidi text          | yes                                            | shaping only, manual direction                        | yes                             |
+| Runs on edge runtimes         | yes (Cloudflare Workers)                       | no (Node)                                             | no                              |
 
 ## Bundle and install size
 
@@ -73,6 +73,6 @@ The three renderers differ in what they accept as input.
 
 - Puppeteer uses browser layout and runs page scripts.
 - react-pdf uses its own document components.
-- takumi-pdf takes HTML, JSX, and node trees with its supported CSS.
+- takumi-pdf takes HTML, JSX, and element trees with its supported CSS.
 
 Run your own documents through the benchmark before you use these timings to plan capacity.

@@ -217,7 +217,7 @@ impl RendererState {
 #[napi(object)]
 pub struct AnimationScene<'ctx> {
   /// The node tree to render for this scene, the `{ json }` text of one, or HTML markup.
-  #[napi(ts_type = "Node | string | { json: string }")]
+  #[napi(ts_type = "unknown")]
   pub node: Either<String, Object<'ctx>>,
   /// The duration of this scene in milliseconds.
   pub duration_ms: f64,
@@ -422,7 +422,7 @@ impl Renderer {
 
   /// Renders a node tree, or HTML, into an image buffer asynchronously.
   #[napi(
-    ts_args_type = "source: Node | string | { json: string }, options?: RenderOptions, signal?: AbortSignal",
+    ts_args_type = "source: unknown, options?: RenderOptions, signal?: AbortSignal",
     ts_return_type = "Promise<Reported<Buffer<ArrayBuffer>>>"
   )]
   pub fn render(
@@ -439,7 +439,7 @@ impl Renderer {
 
   /// Renders a node tree, or HTML, into an SVG document string asynchronously.
   #[napi(
-    ts_args_type = "source: Node | string | { json: string }, options?: SvgRenderOptions, signal?: AbortSignal",
+    ts_args_type = "source: unknown, options?: SvgRenderOptions, signal?: AbortSignal",
     ts_return_type = "Promise<Reported<string>>"
   )]
   pub fn render_svg(
@@ -465,7 +465,7 @@ impl Renderer {
 
   /// Measures a node tree, or HTML, and returns layout information asynchronously.
   #[napi(
-    ts_args_type = "source: Node | string | { json: string }, options?: RenderOptions, signal?: AbortSignal",
+    ts_args_type = "source: unknown, options?: RenderOptions, signal?: AbortSignal",
     ts_return_type = "Promise<Reported<MeasuredNode>>"
   )]
   pub fn measure(
@@ -482,7 +482,7 @@ impl Renderer {
 
   /// Reads what a node tree, or HTML, needs fetched before it renders, asynchronously.
   #[napi(
-    ts_args_type = "source: Node | string | { json: string }, options?: RenderOptions, fonts?: ListedFont[], signal?: AbortSignal",
+    ts_args_type = "source: unknown, options?: RenderOptions, fonts?: ListedFont[], signal?: AbortSignal",
     ts_return_type = "Promise<Reported<RenderNeeds>>"
   )]
   pub fn needs(

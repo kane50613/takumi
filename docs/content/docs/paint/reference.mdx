@@ -15,7 +15,7 @@ description: Look up paint options, tree methods, and the fields of nodes, runs,
 | `painter.clearFonts()`           | Removes every registered font except the bundled fallback |
 | `painter.free()`                 | Releases the painter's WebAssembly memory                 |
 
-`node` accepts JSX, an HTML string, or a takumi node tree.
+`node` accepts JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees).
 
 `new Painter({ cache })` sets the memory the painter keeps between renders, and which kinds of data it keeps. See [Caching](/docs/caching).
 

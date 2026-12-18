@@ -1,4 +1,4 @@
-import { googleFonts, fromJsx, type Node } from "takumi-js";
+import { googleFonts, fromJsx, type JsxChild } from "takumi-js";
 import wasm from "@takumi-rs/wasm/auto";
 import { defaultFallbacks, init, Renderer } from "takumi-js/wasm";
 import pdfWasm from "takumi-pdf/wasm-url";
@@ -14,7 +14,7 @@ import { renderReact } from "./render-react";
 import { FALLBACK_FONT_URL, FONT_FAMILIES } from "./fonts";
 import { inspectPaint } from "./inspect-paint";
 import { inspectPdf } from "./inspect-pdf";
-import { cssEntryToText } from "./preview-css";
+import { cssEntryToText, treeStyleTexts } from "./preview-css";
 import { messageSchema, type CssEntry, type OutputKind, type RenderMessageInput } from "./schema";
 
 type PdfOptions = NonNullable<PlaygroundOptions["pdf"]>;
@@ -99,7 +99,7 @@ type Resources = Awaited<ReturnType<typeof loadResources>>;
 
 type RenderInput = Omit<Resources, "notice"> & {
   renderer: Renderer;
-  node: Node;
+  node: JsxChild[];
   options: PlaygroundOptions;
   size: ImageSize;
 };
@@ -176,11 +176,11 @@ async function renderOutput({
 async function renderRequest(renderer: Renderer, id: number, code: string) {
   const { default: component, options } = await evaluateCodeExports(code, renderReact);
   const element = renderReact.createElement(component as JSXElementConstructor<unknown>);
-  const { node, css: extractedCss } = await fromJsx(element);
+  const node = await fromJsx(element);
   const optionCss =
     options.css === undefined || Array.isArray(options.css) ? options.css : [options.css];
-  const effectiveCss: CssEntry[] = optionCss ?? extractedCss;
-  const cssTexts = effectiveCss.map(cssEntryToText);
+  // The renderer reads the tree's `<style>` elements itself, but the preview pane needs their text.
+  const cssTexts = [...(optionCss ?? []).map(cssEntryToText), ...treeStyleTexts(node)];
   const size = imageSize(options);
   const label = options.pdf ? pdfLabel(options.pdf) : `${size.width} × ${size.height}`;
 
@@ -202,7 +202,7 @@ async function renderRequest(renderer: Renderer, id: number, code: string) {
     });
   }
 
-  const { notice, ...resources } = await loadResources(effectiveCss, options);
+  const { notice, ...resources } = await loadResources(optionCss ?? [], options);
   const start = performance.now();
   const output = await renderOutput({ renderer, node, options, size, ...resources });
   const duration = performance.now() - start;

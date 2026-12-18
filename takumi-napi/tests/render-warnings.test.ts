@@ -1,11 +1,10 @@
 import { afterAll, describe, expect, mock, spyOn, test } from "bun:test";
-import { container, text } from "@takumi-rs/bindings-js/nodes";
+import type { Child } from "@takumi-rs/bindings-js/tools";
 import {
   type Fallback,
   type FallbackAsset,
   fontFromUrl,
   type FontLoader,
-  type Node,
   type PrepareOptions,
   Renderer,
 } from "../src/export";
@@ -34,11 +33,13 @@ afterAll(() => server.stop());
 const options = { width: 128, height: 64 } as const;
 const cjk: FontLoader = { name: "Noto Sans TC", data: cjkData };
 const font = (loader: FontLoader): FallbackAsset => ({ type: "font", font: loader });
-const line = (content: string, fontFamily?: string): Node =>
-  container({
-    style: { width: 128, height: 64, fontSize: 24, fontFamily, backgroundColor: "#fff" },
-    children: [text({ text: content })],
-  });
+const line = (content: string, fontFamily?: string): Child => ({
+  tag: "div",
+  style: `width: 128px; height: 64px; font-size: 24px; background-color: #fff${
+    fontFamily ? `; font-family: ${fontFamily}` : ""
+  }`,
+  children: content,
+});
 
 /** The warning for the font at `url` that failed to load. */
 const fontFailure = (url: string) =>
@@ -71,7 +72,7 @@ const printing = async <T>(run: () => Promise<T>) => {
 
 /** Prepares `node` with `renderer` and renders it once, collecting the warnings the render prints. */
 const prepareWarnings = async (
-  node: Node,
+  node: Child,
   prepareOptions: PrepareOptions,
   renderer = new Renderer(),
 ) => {
@@ -206,10 +207,12 @@ describe("loadFallbacks", () => {
   });
 
   test("loads the @font-face files a family it adds reaches", async () => {
-    const node = container({
-      style: { width: 128, height: 64, fontSize: 24, fontWeight: 700, backgroundColor: "#fff" },
-      children: [text({ text: "a中" })],
-    });
+    const node = {
+      tag: "div",
+      style:
+        "width: 128px; height: 64px; font-size: 24px; font-weight: 700; background-color: #fff",
+      children: "a中",
+    };
     const { warnings } = await prepareWarnings(node, {
       ...options,
       css: [
@@ -236,5 +239,35 @@ describe("a render without prepare", () => {
 
     expect(missingOf(warnings)).toEqual(["中"]);
     expect(quotedOf(warnings, unresolvedFamily)).toEqual(["Missing"]);
+  });
+});
+
+describe("a style attribute's warnings", () => {
+  const html = '<div style="width: banana">x</div>';
+  const options: { width: number; height: number; report: true } = {
+    width: 8,
+    height: 8,
+    report: true,
+  };
+
+  test("give each render of the same source the same report, once", async () => {
+    const renderer = new Renderer();
+    const first = await renderer.render(html, options);
+    const second = await renderer.render(html, options);
+
+    expect(first.warnings.map(({ message }) => message)).toEqual([
+      "ignoring invalid value `width: banana` at line 1, column 1 of its `style` attribute",
+    ]);
+    expect(second.warnings).toEqual(first.warnings);
+  });
+
+  test("print once when a prepared source renders", async () => {
+    const renderer = new Renderer();
+    const prepared = await renderer.prepare(html, { width: 8, height: 8 });
+    const rendered = await renderer.render(prepared, { report: true });
+
+    expect(rendered.warnings.map(({ message }) => message)).toEqual([
+      "ignoring invalid value `width: banana` at line 1, column 1 of its `style` attribute",
+    ]);
   });
 });

@@ -1,14 +1,10 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import ImageResponse from "../src/response";
 import { type Fallback, type FallbackAsset, render } from "../src";
-import type { Node } from "../src";
 
 describe("ImageResponse", () => {
-  test("should accept Takumi Node input in render()", async () => {
-    const node: Node = {
-      type: "container",
-      children: [{ type: "text", text: "Hello from node" }],
-    };
+  test("should accept an element tree in render()", async () => {
+    const node = { tag: "div", children: ["Hello from node"] };
     const mockedImage = new Uint8Array([1, 2, 3]);
     const prepared = {};
     const renderer = {
@@ -29,7 +25,7 @@ describe("ImageResponse", () => {
   });
 
   test("rejects without invoking the renderer when the signal is already aborted", async () => {
-    const node: Node = { type: "container", children: [{ type: "text", text: "x" }] };
+    const node = { tag: "div", children: ["x"] };
     const renderer = { render: mock(async () => new Uint8Array()) } as any;
     const controller = new AbortController();
     controller.abort();

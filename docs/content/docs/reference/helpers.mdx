@@ -1,6 +1,6 @@
 ---
 title: Helpers
-description: Look up the helpers that write markup, convert JSX, and load fonts.
+description: Look up the helpers that write markup, convert JSX and v2 nodes, and load fonts.
 ---
 
 `takumi-js` writes markup and loads fonts for `render`. `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, and `takumi-paint` export the same helpers.
@@ -44,8 +44,11 @@ An `<img>` takes a URL, or the `src` of an entry in [`images`](/docs/images). An
 
 ## Parsing templates
 
-| Helper                       | Import      | Use                                                |
-| :--------------------------- | :---------- | :------------------------------------------------- |
-| `fromJsx(element, options?)` | `takumi-js` | Convert JSX or a React element to `{ node, css }`. |
+| Helper                       | Import      | Use                                                                                                                                                         |
+| :--------------------------- | :---------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fromJsx(element, options?)` | `takumi-js` | Convert JSX or a React element to the children of an [element tree](/docs/reference/render#element-trees), as a `Promise<JsxChild[]>`.                      |
+| `fromV2Node(node)`           | `takumi-js` | Convert a Takumi v2 node to an element tree. See [Troubleshooting](/docs/troubleshooting#unknown-field-type-expected-one-of-tag-attrs-style-children-html). |
+
+`<style>` elements stay in the converted tree, and their CSS applies as it does in HTML. `fromJsx` writes a style object as CSS text the way React DOM does, so numbers get `px` except for unitless properties. A plain object as a JSX child throws, as in React, and `dangerouslySetInnerHTML` renders its markup.
 
 `fromJsx` resolves React hooks and context without `react-dom`. Components that call `useState`, `useContext`, or `use()` render with server semantics: initial state, no effects. Preact trees work only when their components call no Preact hooks.

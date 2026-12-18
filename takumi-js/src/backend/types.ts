@@ -2,7 +2,6 @@ import type {
   CacheKind,
   CacheStats,
   MeasuredNode,
-  Node,
   PrepareAnimationOptions,
   PreparedRenderOptions,
   PrepareOptions,
@@ -19,7 +18,7 @@ type Signal = { signal?: AbortSignal };
  * methods, so that the native and the WebAssembly renderer both fit.
  */
 export type BackendRenderer = {
-  prepare(source: Node | string, options: PrepareOptions): Promise<unknown>;
+  prepare(source: unknown, options: PrepareOptions): Promise<unknown>;
   prepareAnimation(options: PrepareAnimationOptions): Promise<unknown>;
   render(
     source: unknown,

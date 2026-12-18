@@ -689,10 +689,10 @@ mod tests {
   use crate::Bitmap;
 
   use super::*;
+  use takumi_core::html::{FromHtmlOptions, from_html};
+
   use crate::{
-    Fonts, RenderOptions,
-    layout::node::Node,
-    render,
+    Fonts, RenderOptions, render,
     style::{Angle, Color, Length, PercentageNumber},
     viewport::Viewport,
   };
@@ -731,10 +731,11 @@ mod tests {
 
   #[test]
   fn a_huge_backdrop_blur_stays_within_the_canvas() {
-    let node: Node = serde_json::from_str(
-      r##"{"type": "container", "style": {"width": "100%", "height": "100%", "backgroundColor": "#ffffff"}, "children": [
-        {"type": "container", "style": {"position": "absolute", "left": "10px", "top": "10px", "width": "40px", "height": "40px", "backdropFilter": "blur(20000px)"}, "children": []}
-      ]}"##,
+    let node = from_html(
+      r##"<span style="width: 100%; height: 100%; background-color: #ffffff">
+        <span style="position: absolute; left: 10px; top: 10px; width: 40px; height: 40px; backdrop-filter: blur(20000px)"></span>
+      </span>"##,
+      FromHtmlOptions::default(),
     )
     .unwrap();
     let fonts = Fonts::default();

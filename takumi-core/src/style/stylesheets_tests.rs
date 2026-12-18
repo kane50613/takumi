@@ -8,6 +8,7 @@ use super::{
   StyleDeclarationBlock, stylesheets_vars::resolve_var_references,
 };
 use crate::{
+  diagnostics::{self, Warning},
   geometry::Size,
   style::{
     ComputedStyle, CssInput, CustomProperties, DeferredDeclaration, IgnoredDeclaration,
@@ -62,6 +63,56 @@ fn an_invalid_value_drops_only_its_declaration() {
       "-1.5%"
     ))
   );
+}
+
+/// An invalid value in a `style` attribute warns, naming the declaration and where it was, and a
+/// supported property is all that warns.
+#[test]
+fn an_invalid_style_attribute_value_warns() {
+  let (block, warnings) = diagnostics::collect(|| {
+    StyleDeclarationBlock::parse_style_attribute("width: banana; height: 1px")
+  });
+
+  assert_eq!(block.ignored.len(), 1);
+  assert!(
+    matches!(
+      warnings.as_slice(),
+      [Warning::InvalidCss { message }]
+        if message == "invalid value `width: banana` at line 1, column 1 of its `style` attribute"
+    ),
+    "{warnings:?}"
+  );
+}
+
+/// A brace inside a string is part of the value, so the declaration still warns, and a real block
+/// still reads as a rule.
+#[test]
+fn a_quoted_brace_in_an_invalid_value_still_warns() {
+  let (_, quoted) = diagnostics::collect(|| {
+    StyleDeclarationBlock::parse_style_attribute(r#"width: "{"; height: 1px"#)
+  });
+  let (_, block) =
+    diagnostics::collect(|| StyleDeclarationBlock::parse_style_attribute("width: x { }"));
+  let (_, commented) =
+    diagnostics::collect(|| StyleDeclarationBlock::parse_style_attribute("width: banana /* { */"));
+
+  assert!(
+    matches!(quoted.as_slice(), [Warning::InvalidCss { message }] if message.contains(r#"`width: "{"`"#)),
+    "{quoted:?}"
+  );
+  assert!(block.is_empty(), "{block:?}");
+  assert_eq!(commented.len(), 1, "{commented:?}");
+}
+
+/// Declarations a style sheet or `@page` rule holds drop an invalid value without a warning naming a
+/// `style` attribute.
+#[test]
+fn a_lossy_declaration_list_drops_an_invalid_value_quietly() {
+  let (block, warnings) =
+    diagnostics::collect(|| StyleDeclarationBlock::parse_loosy("margin: banana"));
+
+  assert_eq!(block.ignored.len(), 1);
+  assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 fn inherited_style_from_pairs(

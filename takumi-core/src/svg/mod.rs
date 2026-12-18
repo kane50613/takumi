@@ -354,7 +354,9 @@ impl TreeBuilder {
           self.last_ids.insert(value.into(), index);
         }
         (None, "style") => {
-          node = node.with_style(Style::from(StyleDeclarationBlock::parse_loosy(value)));
+          node = node.with_style(Style::from(StyleDeclarationBlock::parse_style_attribute(
+            value,
+          )));
         }
         (Some(XLINK_NAMESPACE), "href") => {
           href.get_or_insert(value);

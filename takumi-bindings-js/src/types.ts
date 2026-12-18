@@ -84,6 +84,40 @@ export type NodeMetadata = {
   preset?: Declarations;
 };
 
+/** An element of an element tree, the document a renderer reads. */
+export type Element = {
+  /** The tag name, such as `div` or `svg`. */
+  tag: string;
+  /** The attributes. `true` writes an empty value, and `false`, `null`, and `undefined` write none. */
+  attrs?: Record<string, AttributeValue>;
+  /** CSS declarations, as a `style` attribute holds them. */
+  style?: string;
+  children?: Child;
+};
+
+/**
+ * An attribute value. An `<img>` `src` can also be encoded image bytes or raw RGBA pixels.
+ */
+export type AttributeValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | Uint8Array
+  | ArrayBuffer
+  | RgbaImage;
+
+/** Markup the renderer parses in place of a child, as `innerHTML` does. */
+export type HtmlChild = { html: string };
+
+/**
+ * A child of an element: an element, markup, text, a number as its text, a list of children in
+ * order, or nothing for `null`, `undefined`, and booleans.
+ */
+export type Child = Element | HtmlChild | string | number | boolean | null | undefined | Child[];
+
+/** A v2 node tree, which `fromV2Node` turns into an element tree. */
 export type Node = ContainerNode | TextNode | ImageNode;
 
 export type ContainerNode = NodeMetadata & {

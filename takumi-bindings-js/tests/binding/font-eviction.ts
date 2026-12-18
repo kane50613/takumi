@@ -1,5 +1,4 @@
 import { describe, expect, mock, test } from "bun:test";
-import { container, text } from "../../src/nodes";
 import type { BindingRenderer } from "./cache";
 
 const geistTtf = new Uint8Array(
@@ -18,11 +17,11 @@ const geist = (tail: number) => {
 
 const font = (path: string) => Bun.file(`../assets/fonts/${path}`).arrayBuffer();
 
-const node = (fontFamily: string) =>
-  container({
-    style: { width: 320, height: 48, fontFamily, fontSize: 32, backgroundColor: "#fff" },
-    children: [text({ text: "Hamburgefonstiv 0O1lI" })],
-  });
+const node = (fontFamily: string) => ({
+  tag: "div",
+  style: `width: 320px; height: 48px; font-family: "${fontFamily}"; font-size: 32px; background-color: #fff`,
+  children: "Hamburgefonstiv 0O1lI",
+});
 
 const options = { width: 320, height: 48 } as const;
 const MiB = 1024 * 1024;
@@ -88,19 +87,15 @@ export function testFontEviction(Renderer: BindingRenderer): void {
         [first, second]: (typeof pairs)[number],
       ) =>
         renderer.render(
-          container({
-            style: {
-              width: 320,
-              height: 96,
-              fontSize: 32,
-              display: "flex",
-              flexDirection: "column",
-            },
+          {
+            tag: "div",
+            style:
+              "width: 320px; height: 96px; font-size: 32px; display: flex; flex-direction: column",
             children: [
-              text({ text: "Hamburgefonstiv", style: { fontFamily: first.name } }),
-              text({ text: "Hamburgefonstiv", style: { fontFamily: second.name } }),
+              { tag: "div", style: `font-family: "${first.name}"`, children: "Hamburgefonstiv" },
+              { tag: "div", style: `font-family: "${second.name}"`, children: "Hamburgefonstiv" },
             ],
-          }),
+          },
           { width: 320, height: 96, fonts: [late(first), late(second)] },
         );
       const unbounded = new Renderer();

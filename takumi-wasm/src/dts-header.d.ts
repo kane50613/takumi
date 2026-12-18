@@ -293,6 +293,6 @@ export type IgnoredDeclaration = {
 };
 
 export type AnimationScene = {
-  node: Node | string | { json: string };
+  node: unknown;
   durationMs: number;
 };

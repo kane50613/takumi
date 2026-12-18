@@ -19,17 +19,14 @@ export {
   type GoogleFontsOptions,
   googleFonts,
 } from "./fonts";
-export {
-  Bitmap,
-  type BitmapProps,
-  defaultStylePresets,
-  type FromJsxOptions,
-  type FromJsxResult,
-  fromJsx,
-  type HtmlProps,
-} from "./jsx";
+export { Bitmap, type BitmapProps, type FromJsxOptions, fromJsx, type JsxChild } from "./jsx";
+export { fromV2Node } from "./nodes";
 export type {
   AnimationRule,
+  AttributeValue,
+  Child,
+  Element,
+  HtmlChild,
   CacheKind,
   CacheKindStats,
   CacheMemoryStats,

@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { container } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../src/export";
 
 const renderer = new Renderer();
-const node = container({ tagName: "div", style: { width: 4, height: 4 } });
+const node = { tag: "div", style: "width: 4px; height: 4px" };
 const css = [
   "div { background: rgb(255, 0, 0); }",
   "@media (prefers-color-scheme: dark) { div { background: rgb(0, 0, 255); } }",

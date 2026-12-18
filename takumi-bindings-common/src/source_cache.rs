@@ -3,17 +3,50 @@
 use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
-use takumi_core::layout::node::Node;
+use takumi_core::{
+  diagnostics::{self, Warning},
+  layout::node::Node,
+};
 
 /// What a source text holds: the node tree, and the CSS of its `<style>` elements.
 pub type ParsedSource = (Node, Vec<String>);
+
+/// A parsed source with the warnings parsing it gave, which every read of a cached parse gives again.
+#[derive(Clone)]
+pub struct WarnedParse {
+  parsed: ParsedSource,
+  warnings: Vec<Warning>,
+}
+
+impl WarnedParse {
+  /// What `parse` returns, giving its warnings now and keeping them for [`WarnedParse::read`].
+  pub fn run<E>(parse: impl FnOnce() -> Result<ParsedSource, E>) -> Result<Self, E> {
+    let (parsed, warnings) = diagnostics::collect(parse);
+
+    warnings.iter().cloned().for_each(diagnostics::warn);
+
+    parsed.map(|parsed| Self { parsed, warnings })
+  }
+
+  /// The parsed source, for the read [`WarnedParse::run`] already gave the warnings of.
+  pub fn source(&self) -> ParsedSource {
+    self.parsed.clone()
+  }
+
+  /// The parsed source, giving the warnings parsing it gave.
+  pub fn read(&self) -> ParsedSource {
+    self.warnings.iter().cloned().for_each(diagnostics::warn);
+
+    self.parsed.clone()
+  }
+}
 
 /// How a source text reads, which keeps the same text read two ways apart.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
   /// HTML markup.
   Html,
-  /// A node tree as JSON.
+  /// An element tree as JSON.
   Json,
 }
 
@@ -21,7 +54,7 @@ pub enum SourceKind {
 struct CachedSource {
   kind: SourceKind,
   text: Box<str>,
-  parsed: ParsedSource,
+  parsed: WarnedParse,
 }
 
 /// The one source text a renderer parsed last.
@@ -40,18 +73,19 @@ impl SourceCache {
       && held.kind == kind
       && *held.text == *text
     {
-      return Ok(held.parsed.clone());
+      return Ok(held.parsed.read());
     }
 
-    let parsed = parse(text)?;
+    let parsed = WarnedParse::run(|| parse(text))?;
+    let source = parsed.source();
 
     self.0.store(Some(Arc::new(CachedSource {
       kind,
       text: text.into(),
-      parsed: parsed.clone(),
+      parsed,
     })));
 
-    Ok(parsed)
+    Ok(source)
   }
 }
 
@@ -76,5 +110,26 @@ mod tests {
     cache.parse(SourceKind::Json, "b", parse).unwrap();
 
     assert_eq!(parses.get(), 3);
+  }
+
+  /// A read the cache answers gives the warnings the parse gave, as the first read did.
+  #[test]
+  fn a_cached_read_gives_the_parse_warnings_again() {
+    let cache = SourceCache::default();
+    let read = || {
+      diagnostics::collect(|| {
+        cache.parse(SourceKind::Html, "a", |_| {
+          diagnostics::warn(Warning::InvalidCss {
+            message: "x".into(),
+          });
+
+          Ok::<_, ()>((Node::default(), Vec::new()))
+        })
+      })
+      .1
+    };
+
+    assert_eq!(read().len(), 1);
+    assert_eq!(read().len(), 1);
   }
 }

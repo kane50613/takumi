@@ -35,7 +35,7 @@ describe("HTML sources", () => {
     const tree = await renderer.renderAnimation({
       ...options,
       css: [css],
-      scenes: [{ node: { type: "container", tagName: "div", children: [] }, durationMs: 1000 }],
+      scenes: [{ node: { tag: "div" }, durationMs: 1000 }],
     });
 
     expect(Buffer.compare(html, tree)).toBe(0);

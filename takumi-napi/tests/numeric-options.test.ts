@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { container } from "@takumi-rs/bindings-js/nodes";
 import { Renderer } from "../src/export";
 
-const node = container({ style: { width: "100%", height: "100%", backgroundColor: "red" } });
+const node = { tag: "div", style: "width: 100%; height: 100%; background-color: red" };
 
 describe("numeric options", () => {
   const renderer = new Renderer();

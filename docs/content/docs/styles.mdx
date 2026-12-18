@@ -17,7 +17,7 @@ You can mix them. Each section below says which declaration wins.
 
 ## Inline styles
 
-The `style` prop sets `CSSProperties` on one node. It beats the tag default and every matching stylesheet rule of the same importance.
+The `style` prop sets `CSSProperties` on one element. In an element tree, `style` is CSS text instead. It beats the default styles of its tag and every matching stylesheet rule of the same importance.
 
 ```tsx twoslash title="Style one element"
 <div style={{ display: "flex", padding: 48, background: "#0f172a" }}>Hello</div>

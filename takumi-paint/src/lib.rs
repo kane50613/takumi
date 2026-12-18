@@ -47,7 +47,7 @@ const TS_APPEND_CONTENT: &'static str = include_str!("./dts-header.d.ts");
 #[wasm_bindgen]
 extern "C" {
   /// A layout node, the `{ json }` text of one, or HTML markup to parse in its place.
-  #[wasm_bindgen(typescript_type = "Node | string | { json: string }")]
+  #[wasm_bindgen(typescript_type = "unknown")]
   pub type NodeType;
   /// JavaScript type for font input (details object or raw buffer).
   #[wasm_bindgen(typescript_type = "FontInput")]
