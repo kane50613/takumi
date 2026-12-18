@@ -1,9 +1,6 @@
 {
   "raster": {
-    "entries": [
-      "takumi_wasm::image::render_image",
-      "takumi_wasm::image::finish_image"
-    ],
+    "entries": ["takumi_wasm::image::render_image", "takumi_wasm::image::finish_image"],
     "functions": [
       "takumi_raster::",
       "takumi_wasm::image::render_image",
@@ -27,7 +24,10 @@
       "takumi_core::layout::page_container::",
       "takumi_core::layout::page_sizes::",
       "takumi_core::layout::paged_layout::",
-      "takumi_core::page_stream::"
+      "takumi_core::page_stream::",
+      "flate2::",
+      "libz_rs_sys::",
+      "zlib_rs::"
     ],
     "optimize": ["--inline-max-combined-binary-size=65536"]
   },
@@ -36,18 +36,10 @@
       "<takumi_wasm::paint::PaintDocument>::new",
       "<takumi_wasm::paint::PaintDocument as takumi_bindings_common::document::Document<"
     ],
-    "functions": [
-      "takumi_core::paint_tree::",
-      "takumi_wasm::paint::"
-    ]
+    "functions": ["takumi_core::paint_tree::", "takumi_wasm::paint::"]
   },
   "svg": {
-    "entries": [
-      "<takumi_bindings_common::options::RenderOptions>::render_svg"
-    ],
-    "functions": [
-      "takumi_svg::",
-      "<takumi_bindings_common::options::RenderOptions>::render_svg"
-    ]
+    "entries": ["<takumi_bindings_common::options::RenderOptions>::render_svg"],
+    "functions": ["takumi_svg::", "<takumi_bindings_common::options::RenderOptions>::render_svg"]
   }
 }
