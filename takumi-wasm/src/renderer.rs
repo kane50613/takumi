@@ -159,7 +159,7 @@ impl Renderer {
   /// until it needs more or renders.
   #[wasm_bindgen(
     js_name = step,
-    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[]; decompress?: { format: \"brotli\"; data: Uint8Array<ArrayBuffer>; length: number }[] } } | { output: unknown; warnings: TakumiWarning[] } | { error: unknown; warnings: TakumiWarning[] }"
+    unchecked_return_type = "{ needs: { images?: string[]; fontFiles?: string[]; fonts?: number[]; fallbacks?: Fallback[]; decompress?: { format: \"brotli\"; data: Uint8Array<ArrayBuffer>; length: number }[]; compress?: { format: \"deflate\"; data: Uint8Array<ArrayBuffer>; level: number }[] } } | { output: unknown; warnings: TakumiWarning[] } | { error: unknown; warnings: TakumiWarning[] }"
   )]
   pub fn step(
     &self,

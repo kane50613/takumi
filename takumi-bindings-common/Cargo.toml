@@ -31,6 +31,7 @@ optional = true
 
 [dependencies.takumi-svg]
 path = "../takumi-svg"
+default-features = false
 optional = true
 
 [dependencies.js-sys]
@@ -53,9 +54,11 @@ optional = true
 workspace = true
 
 [features]
-default = ["svg", "brotli"]
+default = ["svg", "brotli", "zlib"]
 # Decompressing the brotli stream of a WOFF2 font in Rust. Without it, a job asks its host to.
 brotli = ["takumi-core/woff2"]
+# Deflating the PNG data of an output in Rust. Without it, a job asks its host to.
+zlib = ["takumi-raster?/zlib", "takumi-svg?/zlib"]
 svg = ["takumi-core/svg", "takumi-core/html-svg-nodes"]
 # A wasm binding's source: a node tree, `{ json }` text, or HTML.
 wasm = ["html", "dep:js-sys", "dep:serde-wasm-bindgen", "dep:dlmalloc", "dep:wasm-bindgen"]

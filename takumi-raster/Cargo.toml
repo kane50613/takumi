@@ -46,7 +46,10 @@ workspace = true
 optional = true
 
 [features]
-default = ["svg", "rayon"]
+default = ["svg", "rayon", "zlib"]
+# Deflating PNG data with zlib-rs, which `write_image` and `write_animation` need. Without it, a
+# caller finishes `write_image_deflating` and `write_animation_deflating` with streams it deflates.
+zlib = ["takumi-core/zlib"]
 svg = ["takumi-core/svg-raster"]
 png = ["takumi-core/png"]
 gif = ["takumi-core/gif"]

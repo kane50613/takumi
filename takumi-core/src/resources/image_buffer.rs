@@ -2,12 +2,10 @@
 
 use std::{array, sync::OnceLock};
 
-#[cfg(feature = "png")]
-use png::Encoder;
 use xxhash_rust::xxh3::Xxh3Default;
 
 #[cfg(feature = "png")]
-use crate::resources::png_encoder::{Pixels, PngEncoding};
+use crate::resources::{deflate::Deflating, png_encoder::Pixels};
 use crate::style::math::mul_div_255;
 
 /// A decoded image as premultiplied, row-major RGBA bytes.
@@ -59,7 +57,7 @@ impl ImageBuffer {
   }
 
   /// Allocates a transparent (all-zero) buffer of the given size.
-  #[cfg(all(test, feature = "png"))]
+  #[cfg(all(test, feature = "zlib"))]
   pub(crate) fn new(width: u32, height: u32) -> Option<Self> {
     Some(Self {
       data: vec![0; rgba_len(width, height)?],
@@ -120,25 +118,19 @@ impl ImageBuffer {
 
   /// Encodes the image as straight-alpha PNG bytes, for embedding in an SVG
   /// `<image>` data URL. Returns `None` if encoding fails.
-  #[cfg(feature = "png")]
+  #[cfg(feature = "zlib")]
   pub fn encode_png(&self) -> Option<Vec<u8>> {
+    self.encode_png_deflating().map(Deflating::into_ready)
+  }
+
+  /// [`Self::encode_png`], finished once the image data deflates.
+  #[cfg(feature = "png")]
+  pub fn encode_png_deflating(&self) -> Option<Deflating<Vec<u8>>> {
     let mut straight = self.data.clone();
 
     demultiply_truncating_in_place(&mut straight);
 
-    let pixels = Pixels::rgba(&straight, self.width as usize)?;
-    let mut out = Vec::new();
-    let mut encoder = Encoder::new(&mut out, self.width, self.height);
-
-    encoder.set_color(pixels.color_type());
-
-    let mut writer = encoder.write_header().ok()?;
-
-    PngEncoding::for_pixels(pixels)
-      .write(&mut writer, pixels, None)
-      .ok()?;
-    writer.finish().ok()?;
-    Some(out)
+    Pixels::rgba(&straight, self.width as usize)?.encode().ok()
   }
 
   /// Reads the premultiplied RGBA value at `(x, y)`, or `[0; 4]` if out of bounds.

@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { brotliCompressSync } from "node:zlib";
+import { brotliCompressSync, inflateSync } from "node:zlib";
 import { createRequire } from "node:module";
-import { brotliInBrowser, decodeBrotli, decompress } from "../src/compression";
+import {
+  brotliInBrowser,
+  compress,
+  decodeBrotli,
+  decompress,
+  deflateInBrowser,
+} from "../src/compression";
 
 const font = new Uint8Array(
   readFileSync(new URL("../../assets/fonts/geist/geist-latin-wght-300-800.ttf", import.meta.url)),
@@ -51,5 +57,21 @@ describe("decodeBrotli", () => {
 
   test("stops writing past the length it is given", () => {
     expect(() => decodeBrotli(decoder, compressed, 1024)).toThrow(RangeError);
+  });
+});
+
+describe("compress", () => {
+  test("deflates to a zlib stream of the data", async () => {
+    const deflated = await compress({ format: "deflate", data: font, level: 6 });
+
+    expect(deflated[0]).toBe(0x78);
+    expect(new Uint8Array(inflateSync(deflated))).toEqual(font);
+  });
+
+  test("deflates to a zlib stream with CompressionStream", async () => {
+    const deflated = await deflateInBrowser(font);
+
+    expect(deflated[0]).toBe(0x78);
+    expect(new Uint8Array(inflateSync(deflated))).toEqual(font);
   });
 });

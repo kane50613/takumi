@@ -20,6 +20,12 @@ version = "0.40.1"
 default-features = false
 features = ["svg", "png"]
 
+[features]
+default = ["zlib"]
+# Deflating the PNG data of embedded images with zlib-rs, which `render` needs. Without it, a caller
+# finishes `render_deflating` with the streams it deflates.
+zlib = ["takumi-core/zlib"]
+
 [dev-dependencies]
 quick-xml.workspace = true
 

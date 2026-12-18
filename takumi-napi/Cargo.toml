@@ -29,7 +29,7 @@ features = ["woff2", "woff", "svg-raster", "image-decoding", "html", "html-svg-n
 [dependencies.takumi-raster]
 path = "../takumi-raster"
 default-features = false
-features = ["svg", "rayon"]
+features = ["svg", "rayon", "zlib"]
 
 [build-dependencies]
 napi-build.workspace = true

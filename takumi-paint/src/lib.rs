@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_wasm_bindgen::{Serializer, from_value, to_value};
 use takumi_bindings_common::{
   FontStore, append_css,
-  document::{Context, Document, Settled, Stepped, Work, advance},
+  document::{Context, Document, Rendering, Settled, Stepped, Work, advance},
   error_code::{ErrorCode, coded_js_error},
   input::{ImageSource, decode_images},
   job::{Answer, Inputs, Job, JobFont, JobPlan},
@@ -352,7 +352,11 @@ impl Document<Painter> for PaintDocument {
     self.run(painter, inputs, ImageSource::is_svg, paint_tree_needs)
   }
 
-  fn render(&mut self, painter: &Painter, inputs: Inputs<'_>) -> Result<RenderedPaint, JsValue> {
+  fn render(
+    &mut self,
+    painter: &Painter,
+    inputs: Inputs<'_>,
+  ) -> Result<Rendering<RenderedPaint>, JsValue> {
     let mut tree = self
       .run(painter, inputs, |_| true, paint_tree)?
       .map_err(map_error)?;
@@ -360,7 +364,7 @@ impl Document<Painter> for PaintDocument {
       .serialize(&Serializer::json_compatible())
       .map_err(map_error)?;
 
-    Ok(RenderedPaint { tree, raw })
+    Ok(Rendering::Output(RenderedPaint { tree, raw }))
   }
 }
 

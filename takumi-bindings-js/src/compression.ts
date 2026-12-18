@@ -31,6 +31,14 @@ export type BrotliDecoder = { BrotliDecompress(input: BrotliInput, output: Brotl
  */
 export type Compressed = { format: "brotli"; data: Uint8Array<ArrayBuffer>; length: number };
 
+/**
+ * Data a job asks its host to compress, as a `CompressionStream` of `format` would, at the zlib
+ * `level` where the host can choose one.
+ *
+ * @internal
+ */
+export type Uncompressed = { format: "deflate"; data: Uint8Array<ArrayBuffer>; level: number };
+
 type Zlib = typeof NodeZlib;
 
 /** `node:zlib`, which Node.js, Bun, Deno, and Cloudflare Workers have. */
@@ -53,6 +61,41 @@ export async function decompress({ data, length }: Compressed): Promise<Uint8Arr
     zlib ? await brotliWithZlib(zlib, data, length) : await brotliInBrowser(data, length),
     length,
   );
+}
+
+/**
+ * `uncompressed` as a zlib stream, deflated with `node:zlib` where the runtime has it, and
+ * otherwise with `CompressionStream`, which picks its own level.
+ *
+ * @internal
+ */
+export async function compress({ data, level }: Uncompressed): Promise<Uint8Array> {
+  const zlib = nodeZlib();
+
+  return zlib ? deflateWithZlib(zlib, data, level) : deflateInBrowser(data);
+}
+
+function deflateWithZlib(zlib: Zlib, data: Uint8Array, level: number): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    zlib.deflate(data, { level }, (error, result) => {
+      if (error) {
+        reject(error);
+      } else {
+        resolve(new Uint8Array(result.buffer, result.byteOffset, result.byteLength));
+      }
+    });
+  });
+}
+
+/**
+ * `data` as a zlib stream deflated with `CompressionStream`.
+ *
+ * @internal
+ */
+export async function deflateInBrowser(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  const stream = new Blob([data]).stream().pipeThrough(new CompressionStream("deflate"));
+
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 /** `data` as it is, rejecting unless it holds `length` bytes. */

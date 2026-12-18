@@ -2,6 +2,8 @@
 mod animated;
 pub mod cache;
 pub mod color_glyph;
+/// Values built from zlib streams, which the host deflates in a build without `zlib`.
+pub mod deflate;
 /// Font loading and processing functionality
 pub mod font;
 /// Glyph rasterization: shaped glyph ids to bitmaps or vector outlines.
@@ -15,7 +17,7 @@ pub mod image;
 pub mod image_buffer;
 pub(crate) mod image_decoder;
 mod image_resampler;
-/// PNG image data as takumi writes it, shared by `ImageBuffer::encode_png` and the raster backend.
+/// PNG files as takumi writes them, shared by `ImageBuffer::encode_png` and the raster backend.
 #[cfg(feature = "png")]
 pub mod png_encoder;
 #[cfg(feature = "svg-sizing")]

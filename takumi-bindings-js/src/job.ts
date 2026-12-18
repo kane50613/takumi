@@ -1,4 +1,4 @@
-import { type Compressed, decompress } from "./compression";
+import { type Compressed, type Uncompressed, compress, decompress } from "./compression";
 import { UrlBlockedError, type FetchOptions } from "./fetch";
 import { fetchImages } from "./fetch/images";
 import type { Fallback, FallbacksLoader } from "./fallbacks";
@@ -67,6 +67,8 @@ export type JobNeeds = {
   fallbacks?: Fallback[];
   /** Data to decompress, in the order the answer's `decompressed` follows. */
   decompress?: Compressed[];
+  /** Data to compress, in the order the answer's `compressed` follows. */
+  compress?: Uncompressed[];
 };
 
 /** A blob holding a resource's bytes, why it failed, or neither when it is left out quietly. */
@@ -86,6 +88,7 @@ export type JobAnswer = {
     images: { grapheme: string; src: string }[];
   };
   decompressed?: Fetched[];
+  compressed?: Fetched[];
 };
 
 /**
@@ -197,9 +200,13 @@ function blobOf(blobs: Uint8Array[], data: ArrayBuffer | Uint8Array): number {
   return blobs.length - 1;
 }
 
-/** Decompresses each of `requests`, answered with its blob or why it failed. */
-async function decompressAll(requests: Compressed[], blobs: Uint8Array[]): Promise<Fetched[]> {
-  const settled = await Promise.allSettled(requests.map(decompress));
+/** Runs `process` on each of `requests`, answered with the blob it gives or why it failed. */
+async function processAll<T>(
+  requests: T[],
+  process: (request: T) => Promise<Uint8Array>,
+  blobs: Uint8Array[],
+): Promise<Fetched[]> {
+  const settled = await Promise.allSettled(requests.map(process));
 
   return settled.map((result) =>
     result.status === "fulfilled"
@@ -375,7 +382,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     all.push(...added);
 
     const quiet = new Set(Object.values(graphemes));
-    const [images, fontFiles, fonts, addedFonts, decompressed] = await Promise.all([
+    const [images, fontFiles, fonts, addedFonts, decompressed, compressed] = await Promise.all([
       loadUrls(needs.images ?? [], blobs, quiet, () => undefined),
       loadUrls(
         needs.fontFiles ?? [],
@@ -395,7 +402,8 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
         added.map((font) => ({ font, of: { font: registry.describe(font) } })),
         blobs,
       ),
-      decompressAll(needs.decompress ?? [], blobs),
+      processAll(needs.decompress ?? [], decompress, blobs),
+      processAll(needs.compress ?? [], compress, blobs),
     ]);
 
     signal?.throwIfAborted();
@@ -406,6 +414,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
         fontFiles,
         fonts,
         decompressed,
+        compressed,
         ...(fallbacks === undefined
           ? {}
           : { fallbacks: { fonts: addedFonts, images: imagesOf(fallbackImages) } }),
@@ -470,7 +479,7 @@ export function jobFontBackend<TFamily extends RegisteredFamilyLike, TJob>(
           [{ fonts: [{ index: 0, blob: 0 }] }, [data]],
           async (needs) => {
             const blobs: Uint8Array[] = [];
-            const decompressed = await decompressAll(needs.decompress ?? [], blobs);
+            const decompressed = await processAll(needs.decompress ?? [], decompress, blobs);
 
             return [{ decompressed }, blobs];
           },

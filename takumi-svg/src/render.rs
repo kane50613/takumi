@@ -24,7 +24,7 @@ use takumi_core::{
     PaintDevice, ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip, UNBOUNDED,
   },
   path_data::{edges_path_data, path_data},
-  resources::{cache::Cache, image::ImageSource},
+  resources::{cache::Cache, deflate::Deflating, image::ImageSource},
   scene::Scene,
   shadow::SizedShadow,
   style::{
@@ -77,7 +77,13 @@ pub struct SvgOptions<'g> {
 }
 
 /// Renders a node tree to a vector SVG string.
+#[cfg(feature = "zlib")]
 pub fn render(options: SvgOptions<'_>) -> Result<String> {
+  render_deflating(options).map(Deflating::into_ready)
+}
+
+/// [`render`]'s SVG, finished once the PNG data of its embedded images deflates.
+pub fn render_deflating(options: SvgOptions<'_>) -> Result<Deflating<String>> {
   let viewport = options.viewport;
 
   let context = RenderContext::builder()
