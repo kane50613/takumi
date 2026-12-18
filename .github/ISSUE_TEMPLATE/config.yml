@@ -3,6 +3,9 @@ contact_links:
   - name: Documentation
     url: https://takumi.kane.tw/docs
     about: Check the documentation for guides and API reference
+  - name: Who's using Takumi?
+    url: https://github.com/kane50613/takumi/issues/3074
+    about: Share a project that uses Takumi
   - name: Playground
     url: https://takumi.kane.tw/playground
     about: Try Takumi in the browser without installation
