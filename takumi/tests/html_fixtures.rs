@@ -12,7 +12,6 @@
 //! formatter cannot re-wrap.
 
 use std::{
-  collections::BTreeSet,
   env, fs,
   path::{Path, PathBuf},
 };
@@ -111,7 +110,7 @@ fn fixture_options<'f>(
 /// Loads each `@font-face` file the render reaches from the repository root, as the fixtures'
 /// `<base href>` resolves it, until none is left. A missing file fails, which moves its rule on
 /// to its next `src`.
-fn load_font_files(fonts: &mut Fonts, mut reached: impl FnMut(&Fonts) -> BTreeSet<String>) {
+fn load_font_files(fonts: &mut Fonts, mut reached: impl FnMut(&Fonts) -> Vec<String>) {
   loop {
     let urls = reached(fonts);
 

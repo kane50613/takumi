@@ -243,7 +243,8 @@ impl SizingContext {
   }
 
   /// Sets the nearest query container size (content box), in device pixels.
-  pub fn set_container_size(&mut self, width: Option<f32>, height: Option<f32>) {
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn set_container_size(&mut self, width: Option<f32>, height: Option<f32>) {
     self.container_size = Size { width, height };
   }
 

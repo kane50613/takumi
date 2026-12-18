@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use takumi::prelude::*;
 
 use crate::test_utils::{measure_with_css, run_texts};
@@ -94,7 +92,7 @@ fn list_items_count_the_list_item_counter_from_the_list_start() {
   let item = || Node::container([]).with_tag_name("li");
   let list = Node::container([item(), item()])
     .with_tag_name("ol")
-    .with_attributes(BTreeMap::from([("start".into(), "5".into())]));
+    .with_attributes([("start", "5")]);
 
   assert_eq!(counted(css, list), ["5", "6"]);
 }
@@ -113,7 +111,7 @@ fn a_reversed_list_counts_the_list_item_counter_down() {
   let item = || Node::container([]).with_tag_name("li");
   let list = Node::container([item(), item(), item()])
     .with_tag_name("ol")
-    .with_attributes(BTreeMap::from([("reversed".into(), "".into())]));
+    .with_attributes([("reversed", "")]);
 
   assert_eq!(counted(css, list), ["3", "2", "1"]);
 }

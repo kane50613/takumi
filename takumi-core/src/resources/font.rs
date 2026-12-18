@@ -1378,25 +1378,6 @@ impl<'a> FontResource<'a> {
     }
   }
 
-  /// Registers the font under the family `logical`.
-  #[deprecated(note = "register every subset under its family name with `unicode_range` instead")]
-  pub fn subset_of(self, logical: impl Into<Arc<str>>) -> Self {
-    let mut info_override = self.info_override.unwrap_or_default();
-
-    info_override.family_name = Some(logical.into());
-
-    Self {
-      info_override: Some(info_override),
-      ..self
-    }
-  }
-
-  /// Does nothing; `unicode_range` decides which subset serves a codepoint.
-  #[deprecated(note = "use `unicode_range` instead")]
-  pub fn subset_rank(self, _rank: u32) -> Self {
-    self
-  }
-
   /// The `@font-face` descriptors the font's faces take.
   fn descriptors(&self) -> FontFaceDescriptors {
     FontFaceDescriptors {

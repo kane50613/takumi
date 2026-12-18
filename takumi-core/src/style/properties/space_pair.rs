@@ -47,7 +47,7 @@ impl<T: Clone> SpacePair<T> {
 impl<T> SpacePair<T> {
   /// Create a new [`SpacePair`] from a pair of values.
   #[inline]
-  pub const fn from_pair(x: T, y: T) -> Self {
+  pub(crate) const fn from_pair(x: T, y: T) -> Self {
     Self { x, y }
   }
 }
@@ -83,7 +83,7 @@ impl<T: Animatable> Animatable for SpacePair<T> {
 
 impl SpacePair<Overflow> {
   /// Whether either axis clips content (not `visible`).
-  pub fn should_clip_content(&self) -> bool {
+  pub(crate) fn should_clip_content(&self) -> bool {
     self.x != Overflow::Visible || self.y != Overflow::Visible
   }
 }

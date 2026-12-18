@@ -17,7 +17,8 @@ impl Tag {
   }
 
   /// Returns this tag as 4 bytes.
-  pub const fn to_bytes(self) -> [u8; 4] {
+  #[cfg(test)]
+  pub(crate) const fn to_bytes(self) -> [u8; 4] {
     self.0
   }
 

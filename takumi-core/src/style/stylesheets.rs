@@ -1033,12 +1033,6 @@ macro_rules! define_style {
           pub fn $shorthand(self, value: impl Into<$shorthand_ty>) -> Self {
             self.with_declarations(StyleDeclaration::[<expand_ $shorthand>](value.into()), false)
           }
-
-          /// Returns a new style with this shorthand expanded and appended in source order.
-          #[deprecated(note = "use the method of the same name without the `with_` prefix")]
-          pub fn [<with_ $shorthand>](self, value: $shorthand_ty) -> Self {
-            self.$shorthand(value)
-          }
         )*
 
         /// Returns a new style with one `!important` declaration appended in source order.

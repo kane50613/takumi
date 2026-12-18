@@ -137,7 +137,7 @@ export interface CacheOptions {
   images?: CacheMode;
   /**
    * Whether to keep resolved glyphs, and the masks rasterized from glyphs and shapes.
-   * @default "auto", or `"none"` after `setGlyphCacheMaxBytes(0)` where the package exports it
+   * @default "auto"
    */
   glyphs?: CacheMode;
   /**
