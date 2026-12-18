@@ -42,3 +42,15 @@ test("cache.clear before the first render does nothing", () => {
 
   expect(() => cache.clear("images")).not.toThrow();
 });
+
+test("cache reports and clears the download store beside the renderer", () => {
+  cache.configure({ downloads: { maxBytes: 1024 } });
+
+  expect(cache.stats().downloads).toEqual(expect.objectContaining({ current: expect.any(Number) }));
+
+  cache.clear("downloads");
+
+  expect(cache.stats().downloads.current).toBe(0);
+
+  cache.configure({ downloads: {} });
+});

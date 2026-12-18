@@ -40,7 +40,7 @@ cache.configure({ maxBytes: 256 * 1024 * 1024 }); // [!code highlight]
 
 Call `cache.configure` at module scope, before the first render, and it costs nothing: the renderer that render creates takes it. Called after the first render, it starts a new renderer with the new cache, so what the old one held starts empty.
 
-`cache.clear(kind)` drops what the shared renderer holds of one kind, `"images"`, `"glyphs"`, or `"styles"`, and `cache.clear()` drops all of them. Font files stay, fonts from `registerFont` among them, since [Release fonts](#release-fonts) covers those. A renderer you create has the same `clearCache(kind)` method.
+`cache.clear(kind)` drops what the shared renderer holds of one kind, `"images"`, `"glyphs"`, or `"styles"`, or empties the [download store](#downloaded-bytes) with `"downloads"`. `cache.clear()` drops all of them. Font files stay, fonts from `registerFont` among them, since [Release fonts](#release-fonts) covers those. A renderer you create has the same `clearCache(kind)` method.
 
 A `Renderer`, `PdfRenderer`, or `Painter` you create keeps a pool of its own. Create it once, outside the request handler, so what it keeps survives between renders. Pass it to `ImageResponse` with the `renderer` option.
 
@@ -182,7 +182,17 @@ The decoded-image cache is keyed by a hash of the image's bytes, so the same ima
 
 Renderers keep the bytes they download in a store, keyed by the URL they requested. That covers the images they fetch, the files `@font-face` rules load, and the fonts you list as URLs. A later render that needs one of them reads it from the store and skips the download, even after the pool evicted the decoded copy.
 
-The store holds up to 32 MiB. When it is full, it drops the downloads that renders used least recently. A failed download never enters it. Every renderer in the process shares the store, and it lives as long as the process.
+The store holds up to 32 MiB, or 16 MiB with WebAssembly, since a Cloudflare Worker has 128 MiB for everything. When it is full, it drops the downloads that renders used least recently. A failed download never enters it. Every renderer and entry point in the process shares the store, and it lives as long as the process.
+
+Set its size with `downloads` in `cache.configure`, read it as `downloads` in `cache.stats()`, and empty it with `cache.clear("downloads")`:
+
+```ts twoslash title="Size the download store"
+import { cache } from "takumi-js";
+
+cache.configure({ downloads: { maxBytes: 8 * 1024 * 1024 } }); // [!code highlight]
+
+const { downloads } = cache.stats();
+```
 
 The store keeps downloads that resources with [`cache: "none"`](#skip-caching-an-image) use too, since that mode only skips the decoded copy. The store's size does not count toward `maxBytes`, and its sizes are estimates that count the bytes and the URLs. The decoded copy of the same image or font counts in the pool as usual.
 
@@ -190,7 +200,7 @@ Renders that ask for the same URL at the same time each download it.
 
 A stored download remembers the URL it came from after redirects. A render uses it only when its own `allowUrl` accepts that URL. Otherwise, the render downloads it again under its own policy and leaves the stored copy for other renders. Routes with different URL policies can share a renderer.
 
-A render that passes its own `fetch` in `images` skips the store, since that `fetch` may send credentials or answer a relative URL differently for each user. Emoji images are the exception. They go to a store for each `fetch` function, since providers serve them at stable URLs.
+A render that passes its own `fetch` in `images` skips the store, since that `fetch` may send credentials or answer a relative URL differently for each user. Emoji images are the exception. They go to the store under keys of their `fetch` function, since providers serve them at stable URLs.
 
 ## Release fonts
 
@@ -212,7 +222,7 @@ Fonts from `registerFont` always stay. They count toward `maxBytes`, so they lea
 
 ## Google Fonts downloads
 
-`googleFonts` keeps its CSS responses and the font files its subsets download in the [download store](#downloaded-bytes) of its `fetch` function. A request with `signal` or `allowUrl` uses the store too, under the same rules as a render's. `maxBytes` applies to stored responses as well. Its `cache` option takes your own `Map` of CSS responses in place of the store.
+`googleFonts` keeps its CSS responses and the font files its subsets download in the [download store](#downloaded-bytes), under keys of its `fetch` function. A request with `signal` or `allowUrl` uses the store too, under the same rules as a render's. `maxBytes` applies to stored responses as well. Its `cache` option takes your own `Map` of CSS responses in place of the store.
 
 ## In Rust
 

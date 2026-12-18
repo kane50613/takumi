@@ -1,6 +1,6 @@
 import type { FetchOptions } from "../fetch";
 import { fetchBytes } from "../fetch/bytes";
-import type { MemoryStore } from "../fetch/store";
+import type { DownloadStore } from "../fetch/store";
 
 const chromeUserAgent =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -13,7 +13,7 @@ const stylesheetInit: RequestInit = { headers: { "User-Agent": chromeUserAgent }
 /** A cache of stylesheet text by URL. */
 export type StylesheetCache = Pick<Map<string, Promise<string>>, "get" | "set" | "delete">;
 
-function readStylesheet(url: string, options: FetchOptions & { store: MemoryStore | null }) {
+function readStylesheet(url: string, options: FetchOptions & { store: DownloadStore | null }) {
   return fetchBytes(url, { ...options, init: stylesheetInit }, maxCssBytes).then((buffer) =>
     new TextDecoder().decode(buffer),
   );
@@ -25,7 +25,7 @@ function readStylesheet(url: string, options: FetchOptions & { store: MemoryStor
  */
 export function loadFontStylesheet(
   url: string,
-  options: FetchOptions & { cache?: StylesheetCache; store: MemoryStore | null },
+  options: FetchOptions & { cache?: StylesheetCache; store: DownloadStore | null },
 ): Promise<string> {
   options.signal?.throwIfAborted();
 

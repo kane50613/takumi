@@ -15,6 +15,7 @@ export * from "../pkg/takumi_wasm";
 export { default, default as init } from "../pkg/takumi_wasm";
 
 import {
+  defaultDownloadsBytes,
   FontRegistry,
   Prepared,
   prepareSource,
@@ -53,6 +54,9 @@ export type {
 } from "@takumi-rs/bindings-js";
 export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
 export * from "@takumi-rs/bindings-js/tools";
+
+// A Worker has 128 MiB for everything, so downloads keep less than in Node.js.
+defaultDownloadsBytes(16 * 1024 * 1024);
 
 export type RenderOptions = BackendRenderOptions<RenderOptionsInternal>;
 export type RenderAnimationOptions = BackendAnimationOptions<RenderAnimationOptionsInternal>;
