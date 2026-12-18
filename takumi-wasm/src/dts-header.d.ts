@@ -44,9 +44,6 @@ export type AnimationOutputFormat = "webp" | "apng" | "gif";
 /** Gradient dithering algorithm. */
 export type DitheringAlgorithm = "none" | "ordered-bayer";
 
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type CacheMode = "auto" | "none";
-
 export type RenderOptions = {
   /**
    * The width of the image. If not provided, the width will be automatically calculated based on the content.

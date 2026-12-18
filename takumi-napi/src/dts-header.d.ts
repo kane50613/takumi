@@ -82,9 +82,6 @@ export type AnimationOutputFormat = "webp" | "apng" | "gif";
 
 export type DitheringAlgorithm = "none" | "ordered-bayer";
 
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type CacheMode = "auto" | "none";
-
 /** An image source with its URL and raw data. */
 export interface ImageSource {
   /** The source URL of the image. */

@@ -22,9 +22,6 @@ export type {
 
 export type ByteBuf = Uint8Array | ArrayBuffer;
 
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type CacheMode = "auto" | "none";
-
 export type FontDetails = {
   name?: string;
   data: ByteBuf;
