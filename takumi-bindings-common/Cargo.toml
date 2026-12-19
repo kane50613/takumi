@@ -55,11 +55,12 @@ version = "0.2"
 optional = true
 
 # The harfrust fork takumi patches in takes script, combining class, and mirroring from the
-# `icu_properties` data takumi-core already ships. crates.io's harfrust has no such feature, so only
-# this crate, which is never published, turns it on.
+# `icu_properties` data takumi-core already ships, and drops vertical shaping, which takumi never
+# asks for. crates.io's harfrust has neither feature, so only this crate, which is never published,
+# turns them on.
 [dependencies.harfrust]
 workspace = true
-features = ["icu_properties"]
+features = ["icu_properties", "horizontal-only"]
 
 [lints]
 workspace = true
