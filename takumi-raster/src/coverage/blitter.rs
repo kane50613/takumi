@@ -119,10 +119,8 @@ impl Coverage {
   pub(super) fn blit_anti_h(&mut self, x: i32, y: i32, alphas: &[u8]) {
     let (span, skip) = self.span(x, y, alphas.len() as i32);
 
-    for (pixel, alpha) in span.iter_mut().zip(&alphas[skip..]) {
-      if *alpha != 0 {
-        *pixel = *alpha;
-      }
+    for (pixel, &alpha) in span.iter_mut().zip(&alphas[skip..]) {
+      *pixel = if alpha == 0 { *pixel } else { alpha };
     }
   }
 

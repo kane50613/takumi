@@ -252,9 +252,16 @@ const ALPHA_MASK_U128: u128 =
   u128::from_ne_bytes([0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF]);
 
 fn has_opaque_alpha(raw: &[u8]) -> bool {
-  let (chunks, remainder) = raw.as_chunks::<16>();
-  for chunk in chunks {
-    if u128::from_ne_bytes(*chunk) & ALPHA_MASK_U128 != ALPHA_MASK_U128 {
+  let (blocks, remainder) = raw.as_chunks::<64>();
+
+  for block in blocks {
+    let words = block.as_chunks::<16>().0;
+    let combined = u128::from_ne_bytes(words[0])
+      & u128::from_ne_bytes(words[1])
+      & u128::from_ne_bytes(words[2])
+      & u128::from_ne_bytes(words[3]);
+
+    if combined & ALPHA_MASK_U128 != ALPHA_MASK_U128 {
       return false;
     }
   }
