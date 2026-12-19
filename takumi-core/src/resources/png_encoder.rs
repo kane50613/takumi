@@ -6,6 +6,9 @@ mod scanline;
 #[cfg(feature = "zlib")]
 mod zlib;
 
+#[cfg(feature = "zlib")]
+pub(crate) use self::zlib::compress;
+
 use std::io;
 
 use png::{

@@ -34,6 +34,15 @@ struct Segment {
   len: u64,
 }
 
+/// The zlib stream of `data` at `level`, deflated in one segment.
+pub(crate) fn compress(data: &[u8], level: u32) -> Result<Vec<u8>> {
+  compress_segmented(1, data.len().max(1), level, 1, |rows, out| {
+    if !rows.is_empty() {
+      out.extend_from_slice(data);
+    }
+  })
+}
+
 /// Compresses `rows` into one zlib stream of up to `segments` primed DEFLATE segments.
 pub(super) fn compress_segmented(
   rows: usize,
