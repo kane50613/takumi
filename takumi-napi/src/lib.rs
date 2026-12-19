@@ -25,6 +25,7 @@ mod load_font_file_task;
 mod load_font_task;
 mod measure_task;
 mod needs_task;
+mod pdf_task;
 mod pool;
 mod render_animation_task;
 mod render_job;

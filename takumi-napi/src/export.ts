@@ -13,6 +13,13 @@ import { Renderer as RendererInternal } from "../index";
 
 export { setGlyphCacheMaxBytes } from "../index";
 
+/**
+ * The binding's own renderer, which `takumi-pdf` renders PDFs on.
+ *
+ * @internal
+ */
+export { RendererInternal as PdfBindingRenderer };
+
 import {
   FontRegistry,
   Prepared,

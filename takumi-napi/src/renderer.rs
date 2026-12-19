@@ -18,6 +18,7 @@ use crate::{
   map_error,
   measure_task::MeasureTask,
   needs_task::{AnimationNeedsTask, NeedsTask},
+  pdf_task::{PdfJob, PdfMeasureTask, PdfNeedsTask, PdfRenderTask},
   read_font, read_options,
   render_animation_task::{AnimationInput, RenderAnimationTask},
   render_job::RenderJob,
@@ -182,6 +183,15 @@ impl RenderNeeds {
   }
 }
 
+/// A PDF document's laid-out size in CSS px.
+#[napi(object)]
+pub struct PdfMeasuredSize {
+  /// The width.
+  pub width: f64,
+  /// The height.
+  pub height: f64,
+}
+
 /// The main renderer for Takumi image rendering engine (Node.js version).
 #[napi]
 pub struct Renderer {
@@ -192,6 +202,8 @@ pub(crate) struct RendererState {
   pub(crate) fonts: FontStore,
   pub(crate) cache: Cache,
   pub(crate) sources: SourceCache,
+  /// The HTML of a PDF's bands, parsed apart from its main tree so each stays cached.
+  pub(crate) bands: SourceCache,
 }
 
 impl RendererState {
@@ -240,6 +252,7 @@ impl Renderer {
         fonts: FontStore::new(cache.clone()).map_err(map_error)?,
         cache,
         sources: SourceCache::default(),
+        bands: SourceCache::default(),
       }),
     })
   }
@@ -505,6 +518,74 @@ impl Renderer {
         |_| {},
         Arc::clone(&self.state),
       )?),
+      signal,
+    ))
+  }
+
+  /// Renders a node tree or HTML to PDF bytes on a worker.
+  #[napi(
+    js_name = "renderPdf",
+    ts_args_type = "source: Node | string | { json: string }, options?: PdfRenderOptions, signal?: AbortSignal",
+    ts_return_type = "Promise<Buffer<ArrayBuffer>>"
+  )]
+  pub fn render_pdf(
+    &self,
+    source: Either<String, Object>,
+    options: Option<Object>,
+    signal: Option<AbortSignal>,
+  ) -> Result<AsyncTask<PdfRenderTask>> {
+    Ok(AsyncTask::with_optional_signal(
+      PdfRenderTask::new(
+        NodeSource::from_js(source)?,
+        read_options(options)?,
+        Arc::clone(&self.state),
+      ),
+      signal,
+    ))
+  }
+
+  /// Lays out a node tree, or HTML, as a PDF page and returns its size in CSS px asynchronously.
+  #[napi(
+    js_name = "measurePdf",
+    ts_args_type = "source: Node | string | { json: string }, options?: PdfMeasureOptions, signal?: AbortSignal",
+    ts_return_type = "Promise<PdfMeasuredSize>"
+  )]
+  pub fn measure_pdf(
+    &self,
+    source: Either<String, Object>,
+    options: Option<Object>,
+    signal: Option<AbortSignal>,
+  ) -> Result<AsyncTask<PdfMeasureTask>> {
+    Ok(AsyncTask::with_optional_signal(
+      PdfMeasureTask(PdfJob::new(
+        NodeSource::from_js(source)?,
+        read_options(options)?,
+        Arc::clone(&self.state),
+      )),
+      signal,
+    ))
+  }
+
+  /// Reads what a PDF document and its bands need fetched before it renders, asynchronously.
+  #[napi(
+    js_name = "pdfNeeds",
+    ts_args_type = "source: Node | string | { json: string }, options?: PdfRenderOptions, fonts?: ListedFont[], signal?: AbortSignal",
+    ts_return_type = "Promise<RenderNeeds>"
+  )]
+  pub fn pdf_needs(
+    &self,
+    source: Either<String, Object>,
+    options: Option<Object>,
+    fonts: Option<Object>,
+    signal: Option<AbortSignal>,
+  ) -> Result<AsyncTask<PdfNeedsTask>> {
+    Ok(AsyncTask::with_optional_signal(
+      PdfNeedsTask::new(
+        NodeSource::from_js(source)?,
+        read_options(options)?,
+        fonts.map(deserialize_with_tracing).transpose()?,
+        Arc::clone(&self.state),
+      ),
       signal,
     ))
   }
