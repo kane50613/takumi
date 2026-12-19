@@ -2,7 +2,7 @@
 
 use std::{
   ops::{Deref, DerefMut},
-  sync::Arc,
+  sync::{Arc, LazyLock},
 };
 
 use pdf_writer::{Finish, Name, Ref};
@@ -217,4 +217,32 @@ impl ICCMetadata {
 struct Repr {
   data: Vec<u8>,
   metadata: ICCMetadata,
+}
+
+/// The ICC v4 profile for the SRGB color space.
+#[expect(
+  clippy::unwrap_used,
+  reason = "the bundled profile parses, as a test checks"
+)]
+pub(crate) static SRGB_ICC: LazyLock<ICCProfile<3>> =
+  LazyLock::new(|| ICCProfile::new(include_bytes!("../../../icc/sRGB-v4.icc")).unwrap());
+/// The ICC v4 profile for the sgray color space.
+#[expect(
+  clippy::unwrap_used,
+  reason = "the bundled profile parses, as a test checks"
+)]
+pub(crate) static GREY_ICC: LazyLock<ICCProfile<1>> =
+  LazyLock::new(|| ICCProfile::new(include_bytes!("../../../icc/sGrey-v4.icc")).unwrap());
+
+#[cfg(test)]
+mod bundled_profile_tests {
+  use std::sync::LazyLock;
+
+  use super::{GREY_ICC, SRGB_ICC};
+
+  #[test]
+  fn every_bundled_profile_parses() {
+    LazyLock::force(&SRGB_ICC);
+    LazyLock::force(&GREY_ICC);
+  }
 }

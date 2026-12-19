@@ -21,10 +21,10 @@ use crate::writer::{
   chunk_container::ChunkContainer,
   color::{CieBasedColorSpace, DeviceColorSpace},
   configure::{Configuration, PdfVersion, ValidationError, Validators},
-  error::{LimitError, WriterError, WriterResult},
+  error::{WriterError, WriterResult},
   graphics::{
     color::{ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB},
-    icc::ICCBasedColorSpace,
+    icc::{GREY_ICC, ICCBasedColorSpace, SRGB_ICC},
   },
   interactive::destination::XyzDestination,
   interchange::{
@@ -43,11 +43,6 @@ use crate::writer::{
 
 const STR_LEN: usize = 32767;
 const NAME_LEN: usize = 127;
-
-// These only apply to PDF 1.4 and PDF/A-1.
-const MAX_FLOAT: f32 = 32767.0;
-const DICT_LEN: usize = 4095;
-const ARRAY_LEN: usize = 8191;
 
 /// Settings that should be applied when creating a PDF document.
 #[derive(Clone, Debug)]
@@ -364,10 +359,6 @@ impl SerializeContext {
       return Err(WriterError::Validation(errors));
     }
 
-    if let Some(limit_error) = self.check_version_limits() {
-      return Err(WriterError::Limit(limit_error));
-    }
-
     // Just a sanity check that we've actually processed all items.
     Ok((pdf, next_ref, object_stream))
   }
@@ -498,18 +489,12 @@ impl SerializeContext {
     cs: ColorSpace,
   ) -> MaybeDeviceColorSpace {
     match cs {
-      ColorSpace::CieBased(CieBasedColorSpace::Srgb) => {
-        MaybeDeviceColorSpace::ColorSpace(self.register_resourceable(
-          chunk_container,
-          ICCBasedColorSpace(self.serialize_settings.pdf_version().rgb_icc()),
-        ))
-      }
-      ColorSpace::CieBased(CieBasedColorSpace::Luma) => {
-        MaybeDeviceColorSpace::ColorSpace(self.register_resourceable(
-          chunk_container,
-          ICCBasedColorSpace(self.serialize_settings.pdf_version().grey_icc()),
-        ))
-      }
+      ColorSpace::CieBased(CieBasedColorSpace::Srgb) => MaybeDeviceColorSpace::ColorSpace(
+        self.register_resourceable(chunk_container, ICCBasedColorSpace(SRGB_ICC.clone())),
+      ),
+      ColorSpace::CieBased(CieBasedColorSpace::Luma) => MaybeDeviceColorSpace::ColorSpace(
+        self.register_resourceable(chunk_container, ICCBasedColorSpace(GREY_ICC.clone())),
+      ),
       ColorSpace::Device(DeviceColorSpace::Gray) => MaybeDeviceColorSpace::DeviceGray,
       ColorSpace::Device(DeviceColorSpace::Rgb) => MaybeDeviceColorSpace::DeviceRgb,
       ColorSpace::Device(DeviceColorSpace::Cmyk) => MaybeDeviceColorSpace::DeviceCMYK,
@@ -528,7 +513,7 @@ impl SerializeContext {
 
       let oi_ref = self.new_ref();
       let mut oi = chunk.indirect(oi_ref).start::<OutputIntent>();
-      let icc_profile = self.serialize_settings.pdf_version().rgb_icc();
+      let icc_profile = SRGB_ICC.clone();
 
       oi.dest_output_profile(self.register_cacheable(chunk_container, icc_profile.clone()))
         .subtype(subtype)
@@ -750,38 +735,6 @@ impl SerializeContext {
     if self.limits.name_len() > NAME_LEN {
       self.register_validation_error(ValidationError::TooLongName);
     }
-
-    if self.limits.real() > MAX_FLOAT {
-      self.register_validation_error(ValidationError::TooLargeFloat);
-    }
-
-    if self.limits.array_len() > ARRAY_LEN {
-      self.register_validation_error(ValidationError::TooLongArray);
-    }
-
-    if self.limits.dict_entries() > DICT_LEN {
-      self.register_validation_error(ValidationError::TooLongDictionary);
-    }
-  }
-
-  fn check_version_limits(&self) -> Option<LimitError> {
-    if self.serialize_settings.pdf_version() != PdfVersion::Pdf14 {
-      return None;
-    }
-
-    if self.limits.real() > MAX_FLOAT {
-      return Some(LimitError::TooLargeFloat);
-    }
-
-    if self.limits.array_len() > ARRAY_LEN {
-      return Some(LimitError::TooLongArray);
-    }
-
-    if self.limits.dict_entries() > DICT_LEN {
-      return Some(LimitError::TooLongDictionary);
-    }
-
-    None
   }
 }
 

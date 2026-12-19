@@ -151,24 +151,18 @@ impl ChunkContainer {
     sc.serialize_settings().pdf_version().set_version(&mut pdf);
 
     // The structure tree's dictionaries compress well together and are the
-    // bulk of a tagged document, so they move into object streams, which
-    // exist from PDF 1.5 onwards like the cross-reference stream that has to
-    // point at them.
-    let object_stream = if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf15 {
-      self.non_stream.struct_elements.take().and_then(|chunk| {
-        let renumbered = chunk.renumber(|old| remapper.get(old));
-        let packed = object_stream::pack(&renumbered, &mut remapped_ref, &mut pdf);
+    // bulk of a tagged document, so they move into object streams.
+    let object_stream = self.non_stream.struct_elements.take().and_then(|chunk| {
+      let renumbered = chunk.renumber(|old| remapper.get(old));
+      let packed = object_stream::pack(&renumbered, &mut remapped_ref, &mut pdf);
 
-        // Put the chunk back for the visit below to write as it stands.
-        if packed.is_none() {
-          self.non_stream.struct_elements = Some(chunk);
-        }
+      // Put the chunk back for the visit below to write as it stands.
+      if packed.is_none() {
+        self.non_stream.struct_elements = Some(chunk);
+      }
 
-        packed
-      })
-    } else {
-      None
-    };
+      packed
+    });
 
     // Write the chunks in all the fields.
     self.visit(sc, &mut |chunk| {
@@ -275,9 +269,7 @@ impl ChunkContainer {
         catalog.pair(Name(b"StructTreeRoot"), remapper.get(st.0));
         let mut mark_info = catalog.mark_info();
         mark_info.marked(true);
-        if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf16
-          && sc.serialize_settings().pdf_version() < PdfVersion::Pdf20
-        {
+        if sc.serialize_settings().pdf_version() == PdfVersion::Pdf17 {
           // We always set suspects to false because it's required by PDF/UA.
           mark_info.suspects(false);
         }

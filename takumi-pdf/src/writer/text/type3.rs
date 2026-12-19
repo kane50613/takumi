@@ -12,7 +12,6 @@ use super::{FontIdentifier, Type3Identifier};
 use crate::writer::{
   chunk_container::ChunkContainer,
   color::rgb,
-  configure::PdfVersion,
   geom::{UNIT_RECT, expand, pdf_rect},
   graphics::{paint::Fill, xobject::XObject},
   resource::{ResourceDictionaryBuilder, ResourceName},
@@ -215,11 +214,7 @@ impl Type3Font {
     let resource_dictionary = rd_builder.finish();
     let chunk = &mut chunk_container.non_stream.fonts;
 
-    let descriptor_ref = if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf15 {
-      Some(sc.new_ref())
-    } else {
-      None
-    };
+    let descriptor_ref = sc.new_ref();
     let cmap_ref = sc.new_ref();
 
     let mut flags = FontFlags::empty();
@@ -240,68 +235,64 @@ impl Type3Font {
     let descender = font_bbox.top;
     let base_font = base_font_name(&self.font);
 
-    if let Some(descriptor_ref) = descriptor_ref {
-      // Write the font descriptor (contains metrics about the font).
-      let mut font_descriptor = chunk.font_descriptor(descriptor_ref);
-      font_descriptor
-        .name(Name(base_font.as_bytes()))
-        .flags(flags)
-        .bbox(pdf_rect(font_bbox))
-        .italic_angle(italic_angle)
-        .ascent(ascender)
-        .descent(descender)
-        // Adobe recommends these for tagged PDF for 1.5+ (descriptors for Type3 fonts
-        // are only written for 1.5+ in the first place, so no additional checks needed)
-        // so we write them as well.
-        // Unfortunately we have no way of determining the actual family name, so we just
-        // take the next best thing
-        .family(Str(base_font.as_bytes()))
-        .stretch(
-          match skrifa::attribute::Stretch::new(self.font().stretch()) {
-            skrifa::attribute::Stretch::ULTRA_CONDENSED => {
-              pdf_writer::types::FontStretch::UltraCondensed
-            }
-            skrifa::attribute::Stretch::EXTRA_CONDENSED => {
-              pdf_writer::types::FontStretch::ExtraCondensed
-            }
-            skrifa::attribute::Stretch::CONDENSED => pdf_writer::types::FontStretch::Condensed,
-            skrifa::attribute::Stretch::SEMI_CONDENSED => {
-              pdf_writer::types::FontStretch::SemiCondensed
-            }
-            skrifa::attribute::Stretch::NORMAL => pdf_writer::types::FontStretch::Normal,
-            skrifa::attribute::Stretch::SEMI_EXPANDED => {
-              pdf_writer::types::FontStretch::SemiExpanded
-            }
-            skrifa::attribute::Stretch::EXPANDED => pdf_writer::types::FontStretch::Expanded,
-            skrifa::attribute::Stretch::EXTRA_EXPANDED => {
-              pdf_writer::types::FontStretch::ExtraExpanded
-            }
-            skrifa::attribute::Stretch::ULTRA_EXPANDED => {
-              pdf_writer::types::FontStretch::UltraExpanded
-            }
-            // Fallback
-            _ => pdf_writer::types::FontStretch::Normal,
-          },
-        )
-        .weight(match self.font.weight() as i32 {
-          150..250 => 200,
-          250..350 => 300,
-          350..450 => 400,
-          450..550 => 500,
-          550..650 => 600,
-          650..750 => 700,
-          750..850 => 800,
-          other => {
-            if other < 150 {
-              100
-            } else {
-              900
-            }
+    // Write the font descriptor (contains metrics about the font).
+    let mut font_descriptor = chunk.font_descriptor(descriptor_ref);
+    font_descriptor
+      .name(Name(base_font.as_bytes()))
+      .flags(flags)
+      .bbox(pdf_rect(font_bbox))
+      .italic_angle(italic_angle)
+      .ascent(ascender)
+      .descent(descender)
+      // Adobe recommends these for tagged PDF for 1.5+ (descriptors for Type3 fonts
+      // are only written for 1.5+ in the first place, so no additional checks needed)
+      // so we write them as well.
+      // Unfortunately we have no way of determining the actual family name, so we just
+      // take the next best thing
+      .family(Str(base_font.as_bytes()))
+      .stretch(
+        match skrifa::attribute::Stretch::new(self.font().stretch()) {
+          skrifa::attribute::Stretch::ULTRA_CONDENSED => {
+            pdf_writer::types::FontStretch::UltraCondensed
           }
-        });
+          skrifa::attribute::Stretch::EXTRA_CONDENSED => {
+            pdf_writer::types::FontStretch::ExtraCondensed
+          }
+          skrifa::attribute::Stretch::CONDENSED => pdf_writer::types::FontStretch::Condensed,
+          skrifa::attribute::Stretch::SEMI_CONDENSED => {
+            pdf_writer::types::FontStretch::SemiCondensed
+          }
+          skrifa::attribute::Stretch::NORMAL => pdf_writer::types::FontStretch::Normal,
+          skrifa::attribute::Stretch::SEMI_EXPANDED => pdf_writer::types::FontStretch::SemiExpanded,
+          skrifa::attribute::Stretch::EXPANDED => pdf_writer::types::FontStretch::Expanded,
+          skrifa::attribute::Stretch::EXTRA_EXPANDED => {
+            pdf_writer::types::FontStretch::ExtraExpanded
+          }
+          skrifa::attribute::Stretch::ULTRA_EXPANDED => {
+            pdf_writer::types::FontStretch::UltraExpanded
+          }
+          // Fallback
+          _ => pdf_writer::types::FontStretch::Normal,
+        },
+      )
+      .weight(match self.font.weight() as i32 {
+        150..250 => 200,
+        250..350 => 300,
+        350..450 => 400,
+        450..550 => 500,
+        550..650 => 600,
+        650..750 => 700,
+        750..850 => 800,
+        other => {
+          if other < 150 {
+            100
+          } else {
+            900
+          }
+        }
+      });
 
-      font_descriptor.finish();
-    }
+    font_descriptor.finish();
 
     let mut type3_font = chunk.type3_font(root_ref);
     resource_dictionary.to_pdf_resources(
@@ -324,9 +315,7 @@ impl Type3Font {
     type3_font.first_char(0);
     type3_font.last_char(u8::try_from(self.glyphs.len().saturating_sub(1)).unwrap_or(u8::MAX));
     type3_font.widths(self.widths.iter().copied());
-    if let Some(descriptor_ref) = descriptor_ref {
-      type3_font.font_descriptor(descriptor_ref);
-    }
+    type3_font.font_descriptor(descriptor_ref);
 
     let mut char_procs = type3_font.char_procs();
     for (gid, ref_) in glyph_streams.iter().enumerate() {

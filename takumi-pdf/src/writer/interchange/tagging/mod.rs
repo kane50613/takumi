@@ -140,7 +140,7 @@ use smallvec::SmallVec;
 
 use crate::writer::{
   chunk_container::ChunkContainer,
-  configure::{PdfVersion, ValidationError, validate::VersionedFeature},
+  configure::{PdfVersion, ValidationError},
   error::{WriterError, WriterResult},
   serialize::SerializeContext,
 };
@@ -277,12 +277,6 @@ impl Identifier {
 impl Tag {
   fn write_kind(&self, struct_elem: &mut StructElement, sc: &mut SerializeContext) {
     let pdf_version = sc.serialize_settings().pdf_version();
-    if pdf_version < self.minimum_version() {
-      // Fall back to P in case the tag is not supported with the current
-      // PDF version
-      struct_elem.kind(StructRole::P);
-      return;
-    }
 
     match &self.kind {
       TagKind::Article => write_kind_1_7(struct_elem, StructRole::Art),
@@ -334,16 +328,6 @@ impl Tag {
         }
       }
     };
-  }
-
-  fn minimum_version(&self) -> PdfVersion {
-    match self.kind {
-      TagKind::THead | TagKind::TBody | TagKind::TFoot => PdfVersion::Pdf15,
-      // TODO: writing `P` tags in PDF 1.4 will break the table structure.
-      // Instead consider just transparently inserting all children, which
-      // should be `TR`s anyway.
-      _ => PdfVersion::Pdf14,
-    }
   }
 
   fn should_have_alt(&self) -> bool {
@@ -476,8 +460,6 @@ impl TagGroup {
     self.tag.write_kind(&mut struct_elem, sc);
     struct_elem.parent(parent_ref);
 
-    let pdf_version = sc.serialize_settings().pdf_version();
-
     if let Some(id) = self.tag.id() {
       match id_tree.entry(id.clone()) {
         Entry::Vacant(vacant) => {
@@ -543,15 +525,7 @@ impl TagGroup {
       };
       match attr {
         TableAttr::HeaderScope(scope) => {
-          if pdf_version >= VersionedFeature::TableHeaderScope.minimum_pdf_version() {
-            table_attributes.scope(scope.to_pdf());
-          } else if scope == &TableHeaderScope::Row {
-            // Without `Scope`, the correct cell to point to is ambiguous.
-            sc.register_validation_error(ValidationError::RequiresNewerPdfVersion(
-              VersionedFeature::TableHeaderScope,
-              self.tag.location,
-            ));
-          }
+          table_attributes.scope(scope.to_pdf());
         }
         TableAttr::RowSpan(n) => {
           table_attributes.row_span(n.get() as i32);
@@ -651,9 +625,7 @@ impl TagTree {
     write_kind_compat(sc, &mut struct_elem, StructRole2::Document);
     struct_elem.parent(struct_tree_ref);
     if let Some(lang) = &self.lang {
-      if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf14 {
-        struct_elem.lang(TextStr(lang));
-      }
+      struct_elem.lang(TextStr(lang));
     }
     serialize_children(
       sc,

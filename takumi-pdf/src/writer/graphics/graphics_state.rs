@@ -5,7 +5,6 @@ use takumi_core::{geometry::Rect, style::Affine};
 
 use crate::writer::{
   chunk_container::ChunkContainer,
-  configure::ValidationError,
   graphics::mask::Mask,
   num::NormalizedF32,
   resource,
@@ -111,7 +110,7 @@ impl ExtGState {
 impl Cacheable for ExtGState {
   fn serialize(
     self,
-    sc: &mut SerializeContext,
+    _: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
     root_ref: Ref,
   ) {
@@ -119,32 +118,18 @@ impl Cacheable for ExtGState {
 
     let mut ext_st = chunk.ext_graphics(root_ref);
     if let Some(nsa) = self.non_stroking_alpha {
-      if nsa != NormalizedF32::ONE {
-        sc.register_validation_error(ValidationError::Transparency(sc.location));
-      }
-
       ext_st.non_stroking_alpha(nsa.get());
     }
 
     if let Some(sa) = self.stroking_alpha {
-      if sa != NormalizedF32::ONE {
-        sc.register_validation_error(ValidationError::Transparency(sc.location));
-      }
-
       ext_st.stroking_alpha(sa.get());
     }
 
     if let Some(bm) = self.blend_mode {
-      if bm != BlendMode::Normal {
-        sc.register_validation_error(ValidationError::Transparency(sc.location));
-      }
-
       ext_st.blend_mode(bm);
     }
 
     if let Some(mask_ref) = self.mask {
-      sc.register_validation_error(ValidationError::Transparency(sc.location));
-
       ext_st.pair(Name(b"SMask"), mask_ref);
     }
 
