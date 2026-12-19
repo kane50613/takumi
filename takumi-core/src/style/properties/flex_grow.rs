@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::decimal::ParseDecimal;
 use cssparser::Parser;
 
 use crate::style::{
@@ -41,7 +42,7 @@ impl<'i> FromCss<'i> for FlexGrow {
 
 impl TailwindPropertyParser for FlexGrow {
   fn parse_tw(token: &str) -> Option<Self> {
-    token.parse().ok().map(FlexGrow)
+    f32::parse_decimal(token).map(FlexGrow)
   }
 }
 

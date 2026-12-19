@@ -3,6 +3,7 @@
 //! <https://drafts.csswg.org/css-values-4/#math>
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/css_math_expression_node.cc>
 
+use crate::decimal::ParseDecimal;
 use std::{
   collections::HashMap,
   f64::consts::{E, PI},
@@ -2713,7 +2714,7 @@ pub(crate) fn numeric_value(text: &str) -> f64 {
     }
   }
 
-  text[..end].parse::<f64>().map_or(f64::NAN, |value| {
+  f64::parse_decimal(&text[..end]).map_or(f64::NAN, |value| {
     value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX))
   })
 }

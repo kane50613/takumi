@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::decimal::ParseDecimal;
 use cssparser::{Parser, match_ignore_ascii_case};
 
 use crate::style::{
@@ -40,10 +41,7 @@ impl TailwindPropertyParser for LineHeight {
       "normal" => Some(LineHeight::Unitless(1.5)),
       "relaxed" => Some(LineHeight::Unitless(1.625)),
       "loose" => Some(LineHeight::Unitless(2.0)),
-      _ => token
-        .parse()
-        .ok()
-        .map(|value| LineHeight::Length(Length::from_spacing(value))),
+      _ => f32::parse_decimal(token).map(|value| LineHeight::Length(Length::from_spacing(value))),
     }
   }
 }

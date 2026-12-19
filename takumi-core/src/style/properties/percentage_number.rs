@@ -3,6 +3,7 @@ use std::{
   ops::{Deref, Neg},
 };
 
+use crate::decimal::ParseDecimal;
 use cssparser::Parser;
 
 use crate::style::{
@@ -60,10 +61,7 @@ impl Neg for PercentageNumber {
 
 impl TailwindPropertyParser for PercentageNumber {
   fn parse_tw(token: &str) -> Option<Self> {
-    token
-      .parse()
-      .ok()
-      .map(|value: f32| PercentageNumber(value / 100.0))
+    f32::parse_decimal(token).map(|value| PercentageNumber(value / 100.0))
   }
 }
 

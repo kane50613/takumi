@@ -1,3 +1,4 @@
+use crate::decimal::ParseDecimal;
 use std::sync::Arc;
 
 use crate::{
@@ -99,9 +100,7 @@ pub(crate) fn size_attribute(tag: &str, value: &str) -> Option<Length> {
       Length::from_css_str(value)
         .ok()
         .or_else(|| {
-          value
-            .parse::<f32>()
-            .ok()
+          f32::parse_decimal(value)
             .filter(|number| number.is_finite())
             .map(Length::Px)
         })

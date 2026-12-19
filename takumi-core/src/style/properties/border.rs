@@ -1,3 +1,4 @@
+use crate::decimal::ParseDecimal;
 use std::fmt;
 
 use cssparser::Parser;
@@ -146,10 +147,7 @@ impl Animatable for LineWidth {
 
 impl TailwindPropertyParser for LineWidth {
   fn parse_tw(token: &str) -> Option<Self> {
-    token
-      .parse::<f32>()
-      .ok()
-      .map(|value| Self::Length(Length::Px(value)))
+    f32::parse_decimal(token).map(|value| Self::Length(Length::Px(value)))
   }
 }
 

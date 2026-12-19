@@ -1,3 +1,4 @@
+use crate::decimal::ParseDecimal;
 use std::borrow::Cow;
 
 use crate::layout::node::{Node, NodeKind};
@@ -287,7 +288,7 @@ pub(crate) fn text_content(node: &Node) -> String {
 fn is_valid_number(value: &str) -> bool {
   value.starts_with(|first: char| first == '-' || first == '.' || first.is_ascii_digit())
     && !value.ends_with('.')
-    && value.parse::<f64>().is_ok_and(f64::is_finite)
+    && f64::parse_decimal(value).is_some_and(f64::is_finite)
 }
 
 fn strip_line_breaks(value: &str) -> Cow<'_, str> {

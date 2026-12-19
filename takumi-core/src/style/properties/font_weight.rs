@@ -1,3 +1,4 @@
+use crate::decimal::ParseDecimal;
 use std::fmt;
 
 use cssparser::{Parser, Token, match_ignore_ascii_case};
@@ -96,7 +97,7 @@ impl TailwindPropertyParser for FontWeight {
   const NAMESPACES: &'static [Namespace] = &[Namespace::FontWeight];
 
   fn parse_tw(token: &str) -> Option<Self> {
-    if let Ok(value) = token.parse::<f32>() {
+    if let Some(value) = f32::parse_decimal(token) {
       return Some(value.into());
     }
 
