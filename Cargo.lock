@@ -763,6 +763,7 @@ source = "git+https://github.com/kane50613/harfrust?rev=e5154572fcbb7fa7c5e9a47b
 dependencies = [
  "bitflags",
  "bytemuck",
+ "icu_properties",
  "read-fonts",
  "smallvec",
 ]

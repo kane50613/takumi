@@ -134,7 +134,7 @@ features = ["derive"]
 [workspace.dependencies.harfrust]
 version = "0.14"
 default-features = false
-features = ["std"]
+features = ["std", "icu_properties"]
 
 [workspace.dependencies.skrifa]
 version = "0.48"
