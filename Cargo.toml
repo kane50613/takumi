@@ -281,8 +281,11 @@ opt-level = "z"
 # dead-code elimination through runtime branches. The fork gates them behind
 # `hinting`, `harfbuzz_path_style`, and `type1` (in read-fonts), and erases the
 # pen in `OutlineGlyph::draw` so every pen type shares one instantiation of the
-# scalers.
+# scalers. In WebAssembly, the image-png fork builds its CRC tables on first
+# use, and the pdf-writer fork writes decimals through `Display` instead of
+# `ryu`, so neither links tables into the binary.
 [patch.crates-io]
+pdf-writer = { git = "https://github.com/kane50613/pdf-writer", rev = "ce64887601172bc5c2fb3aad897e22e3a748635f" }
 png = { git = "https://github.com/kane50613/image-png", rev = "48461b1104921b190de16f250f4e3a4fdbfb2c49" }
 skrifa = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
 read-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
