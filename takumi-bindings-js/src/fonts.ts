@@ -2,7 +2,7 @@ import type { GoogleFontShapeFamilies, GoogleFontShapes } from "./google-fonts-c
 import type { CacheMode } from "./types";
 import type { FetchOptions } from "./fetch";
 import { fetchBytes } from "./fetch/bytes";
-import { defaultStore, type MemoryStore } from "./fetch/store";
+import { defaultStore, type DownloadStore } from "./fetch/store";
 import { loadFontStylesheet, type StylesheetCache } from "./fonts/cache";
 
 type FontStyle = "normal" | "italic";
@@ -191,7 +191,7 @@ export type FontSubset = {
 
 function toSubset(
   face: SubsetFace,
-  options: FetchOptions & { store: MemoryStore | null; cache?: CacheMode },
+  options: FetchOptions & { store: DownloadStore | null; cache?: CacheMode },
   generic: GenericFontFamily | undefined,
   text: string | undefined,
 ): FontSubset {

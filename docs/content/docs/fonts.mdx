@@ -33,7 +33,7 @@ Takumi reads WOFF2, WOFF, TTF, OTF, and TTC files, in the native `@takumi-rs/cor
 `render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` all take `fonts`. It also takes a promise of the list, so pass `googleFonts(...)` without `await`. The renderer decodes each file once and keeps it until you [release it](#releasing-fonts), or until the renderer [evicts it](/docs/caching#release-fonts) to make room. Among equally matching faces of one family that cover the character, the one listed last wins, as a later `@font-face` rule does.
 
 ```tsx twoslash title="Load a font URL"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<div>Hello Takumi</div>, {
@@ -45,7 +45,7 @@ export function GET() {
 A descriptor's `data` is raw bytes or a function that returns them:
 
 ```tsx twoslash title="Override font metadata"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<div>Hello Takumi</div>, {
@@ -67,7 +67,7 @@ Leave `weight` out for a variable font. The font then serves every weight along 
 `generic` assigns the font to a CSS generic family keyword. A stack that ends in `monospace` or `serif` then reaches the font without naming it. This is how Tailwind's `font-mono` finds it:
 
 ```tsx twoslash title="Assign a generic font family"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<div tw="font-mono">let x = 1;</div>, {
@@ -85,8 +85,7 @@ export function GET() {
 ### From Google Fonts
 
 ```tsx twoslash title="Load multilingual fonts"
-import { render } from "takumi-js";
-import { googleFonts } from "takumi-js/helpers";
+import { render, googleFonts } from "takumi-js";
 
 const image = await render(<div style={{ fontFamily: "Inter" }}>Hello 你好 こんにちは</div>, {
   width: 1200,
@@ -101,7 +100,7 @@ const image = await render(<div style={{ fontFamily: "Inter" }}>Hello 你好 こ
 Pass an object instead of a name to set a family's weight, style, or variable axes:
 
 ```tsx twoslash title="Choose font weights and axes"
-import { googleFonts } from "takumi-js/helpers";
+import { googleFonts } from "takumi-js";
 
 await googleFonts({
   families: [
@@ -143,7 +142,7 @@ it.
 Pass an object instead of an array for request options:
 
 ```ts twoslash title="Limit font requests"
-import { googleFonts } from "takumi-js/helpers";
+import { googleFonts } from "takumi-js";
 
 const fonts = await googleFonts({
   families: ["Inter"],
@@ -171,8 +170,7 @@ const fonts = await googleFonts({
 When you know the text before you load the fonts, pass it as `text`. Google then answers with one file for each face that holds those characters, plus the ones shaping them needs:
 
 ```tsx twoslash title="Load only the title's characters"
-import { render } from "takumi-js";
-import { googleFonts } from "takumi-js/helpers";
+import { render, googleFonts } from "takumi-js";
 
 const title = "東京の夜景";
 
@@ -256,7 +254,7 @@ Before a subset downloads, font matching knows only the weight and style declare
 
 ```tsx twoslash title="Share one fonts list"
 import { readFile } from "node:fs/promises";
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 const fonts = [
   "https://example.com/Inter.woff2",
@@ -303,8 +301,7 @@ A font in the `fonts` list takes a `cache` mode, as an image does, and `googleFo
 A subset that `googleFonts` loads for `text` drops the same way under the default `"auto"`, since another render rarely asks for the same characters. Every other font under `"auto"` stays until the renderer needs the room:
 
 ```tsx twoslash title="Drop a font after its render"
-import { render } from "takumi-js";
-import { googleFonts } from "takumi-js/helpers";
+import { render, googleFonts } from "takumi-js";
 
 declare const title: string;
 // ---cut---
@@ -324,8 +321,7 @@ A font in the `fonts` list takes `optional: true`. When it fails to download, `a
 A URL string cannot carry options, so pass `fontFromUrl(url, { optional: true })` to mark a URL optional. That loader downloads with the fetch options you give `fontFromUrl`, not the ones in the render's `images`:
 
 ```tsx twoslash title="Render without a font that fails"
-import { render } from "takumi-js";
-import { fontFromUrl } from "takumi-js/helpers";
+import { render, fontFromUrl } from "takumi-js";
 
 const image = await render(<div style={{ fontFamily: "Brand, Inter" }}>Hello</div>, {
   width: 1200,
@@ -369,8 +365,7 @@ Takumi finds these warnings before layout, with the same font matching that draw
 The function returns what covers them. A `{ type: "font", font }` loads as part of the render's `fonts`, and the render reads the text again with it. An `{ type: "image", grapheme, src }` draws that grapheme as an image, as [`graphemeImages`](/docs/images#images-of-your-own) does. Graphemes that stay uncovered still print the warning.
 
 ```tsx twoslash title="Load a CJK font only when the text needs it"
-import { render } from "takumi-js";
-import { googleFonts } from "takumi-js/helpers";
+import { render, googleFonts } from "takumi-js";
 
 declare const title: string;
 // ---cut---
@@ -401,8 +396,7 @@ Return `undefined` or an empty list to render without more fonts. The fonts the 
 An element's own `font-family` comes first. When none of its families covers a character, Takumi tries `fontFamilies` in order, where a browser would try the system's fonts. So you don't need to append these families to every element's `font-family`. For an emoji, a color font anywhere in `fontFamilies` wins over an earlier font without color glyphs, as in Chromium.
 
 ```tsx twoslash title="Choose font fallback order"
-import { render } from "takumi-js";
-import { googleFonts } from "takumi-js/helpers";
+import { render, googleFonts } from "takumi-js";
 
 const image = await render(<div>Hello こんにちは</div>, {
   fonts: googleFonts({ families: ["Inter", "Noto Sans JP"] }),

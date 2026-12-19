@@ -1,5 +1,6 @@
 import {
   Renderer as RendererInternal,
+  type CacheKind,
   type CacheStats,
   type MeasuredNode,
   type Node,
@@ -14,6 +15,7 @@ export * from "../pkg/takumi_wasm";
 export { default, default as init } from "../pkg/takumi_wasm";
 
 import {
+  defaultDownloadsBytes,
   FontRegistry,
   Prepared,
   prepareSource,
@@ -21,6 +23,7 @@ import {
   readSource,
   splitExtras,
   renderPrepared,
+  throwingCoded,
   toNativeSource,
 } from "@takumi-rs/bindings-js";
 import type {
@@ -53,6 +56,9 @@ export type {
 export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
 export * from "@takumi-rs/bindings-js/tools";
 
+// A Worker has 128 MiB for everything, so downloads keep less than in Node.js.
+defaultDownloadsBytes(16 * 1024 * 1024);
+
 export type RenderOptions = BackendRenderOptions<RenderOptionsInternal>;
 export type RenderAnimationOptions = BackendAnimationOptions<RenderAnimationOptionsInternal>;
 export type SvgRenderOptions = BackendSvgOptions<SvgRenderOptionsInternal>;
@@ -78,7 +84,7 @@ export class Renderer {
   private fonts: FontRegistry<RegisteredFamily>;
 
   constructor(options?: RendererOptions) {
-    this.inner = new RendererInternal(options);
+    this.inner = throwingCoded(() => new RendererInternal(options));
     this.fonts = new FontRegistry(this.inner);
   }
 
@@ -269,6 +275,11 @@ export class Renderer {
   /** What the renderer's caches hold and how their lookups went since it was created. */
   cacheStats(): CacheStats {
     return this.inner.cacheStats();
+  }
+
+  /** Drops what the cache holds of `kind`, or everything but font files. Registered fonts stay. */
+  clearCache(kind?: CacheKind): void {
+    throwingCoded(() => this.inner.clearCache(kind));
   }
 
   /** Removes every registered font, leaving the bundled fallback font. */

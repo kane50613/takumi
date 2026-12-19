@@ -1,4 +1,4 @@
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js/wasm";
 import DocsTemplate from "../../../docs/app/registry/image/docs";
 
 export default {

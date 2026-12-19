@@ -2,6 +2,7 @@ export type { EmojiType } from "./emoji";
 export { type EscapedHtml, type HtmlValue, html } from "./escaped-html";
 export { isTakumiError, type StrictOption, TakumiError, type TakumiErrorCode } from "./error";
 export { type LogEntry, type LogLevel, type LoggerOptions, logger } from "./warning";
+export { type DownloadsOptions, downloads } from "./fetch/store";
 export {
   type DefaultFallbacksOptions,
   defaultFallbacks,
@@ -29,6 +30,7 @@ export {
 } from "./jsx";
 export type {
   AnimationRule,
+  CacheKind,
   CacheKindStats,
   CacheMemoryStats,
   CacheMode,

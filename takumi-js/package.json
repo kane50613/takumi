@@ -33,98 +33,13 @@
     "directory": "takumi-js"
   },
   "files": [
-    "dist",
-    "bundlers"
+    "dist"
   ],
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.mts",
-  "imports": {
-    "#backend": {
-      "workerd": {
-        "import": {
-          "types": "./dist/backend/wasm.d.mts",
-          "default": "./dist/backend/wasm.mjs"
-        },
-        "require": {
-          "types": "./dist/backend/wasm.d.cts",
-          "default": "./dist/backend/wasm.cjs"
-        }
-      },
-      "worker": {
-        "import": {
-          "types": "./dist/backend/wasm.d.mts",
-          "default": "./dist/backend/wasm.mjs"
-        },
-        "require": {
-          "types": "./dist/backend/wasm.d.cts",
-          "default": "./dist/backend/wasm.cjs"
-        }
-      },
-      "deno": {
-        "import": {
-          "types": "./dist/backend/wasm.d.mts",
-          "default": "./dist/backend/wasm.mjs"
-        },
-        "require": {
-          "types": "./dist/backend/wasm.d.cts",
-          "default": "./dist/backend/wasm.cjs"
-        }
-      },
-      "browser": {
-        "import": {
-          "types": "./dist/backend/wasm.d.mts",
-          "default": "./dist/backend/wasm.mjs"
-        },
-        "require": {
-          "types": "./dist/backend/wasm.d.cts",
-          "default": "./dist/backend/wasm.cjs"
-        }
-      },
-      "bun": {
-        "import": {
-          "types": "./dist/backend/node.d.mts",
-          "default": "./dist/backend/node.mjs"
-        },
-        "require": {
-          "types": "./dist/backend/node.d.cts",
-          "default": "./dist/backend/node.cjs"
-        }
-      },
-      "node": {
-        "import": {
-          "types": "./dist/backend/node.d.mts",
-          "default": "./dist/backend/node.mjs"
-        },
-        "require": {
-          "types": "./dist/backend/node.d.cts",
-          "default": "./dist/backend/node.cjs"
-        }
-      },
-      "unwasm": {
-        "import": {
-          "types": "./dist/backend/wasm.d.mts",
-          "default": "./dist/backend/wasm.mjs"
-        },
-        "require": {
-          "types": "./dist/backend/wasm.d.cts",
-          "default": "./dist/backend/wasm.cjs"
-        }
-      },
-      "default": {
-        "import": {
-          "types": "./dist/backend/wasm.d.mts",
-          "default": "./dist/backend/wasm.mjs"
-        },
-        "require": {
-          "types": "./dist/backend/wasm.d.cts",
-          "default": "./dist/backend/wasm.cjs"
-        }
-      }
-    }
-  },
   "exports": {
     ".": {
       "import": {
@@ -166,26 +81,6 @@
         "default": "./dist/wasm.cjs"
       }
     },
-    "./wasm/no-init": {
-      "import": {
-        "types": "./dist/wasm/no-init.d.mts",
-        "default": "./dist/wasm/no-init.mjs"
-      },
-      "require": {
-        "types": "./dist/wasm/no-init.d.cts",
-        "default": "./dist/wasm/no-init.cjs"
-      }
-    },
-    "./wasm-url": {
-      "import": {
-        "types": "./bundlers/wasm-url.d.ts",
-        "default": "./bundlers/wasm-url.mjs"
-      },
-      "require": {
-        "types": "./bundlers/wasm-url.d.cts",
-        "default": "./bundlers/wasm-url.cjs"
-      }
-    },
     "./helpers": {
       "import": {
         "types": "./dist/helpers/index.d.mts",
@@ -194,16 +89,6 @@
       "require": {
         "types": "./dist/helpers/index.d.cts",
         "default": "./dist/helpers/index.cjs"
-      }
-    },
-    "./helpers/jsx": {
-      "import": {
-        "types": "./dist/helpers/jsx.d.mts",
-        "default": "./dist/helpers/jsx.mjs"
-      },
-      "require": {
-        "types": "./dist/helpers/jsx.d.cts",
-        "default": "./dist/helpers/jsx.cjs"
       }
     }
   },
@@ -220,11 +105,11 @@
     "typecheck:published": "bun check -p tests/types"
   },
   "dependencies": {
-    "@takumi-rs/core": "workspace:*",
-    "@takumi-rs/wasm": "workspace:*"
+    "@takumi-rs/core": "workspace:*"
   },
   "devDependencies": {
     "@takumi-rs/bindings-js": "workspace:*",
+    "@takumi-rs/wasm": "workspace:*",
     "@types/bun": "catalog:",
     "@types/react": "catalog:",
     "react": "catalog:",
@@ -232,10 +117,14 @@
     "unrun": "catalog:"
   },
   "peerDependencies": {
+    "@takumi-rs/wasm": "workspace:*",
     "react": "^18.0.0 || ^19.0.0"
   },
   "peerDependenciesMeta": {
     "react": {
+      "optional": true
+    },
+    "@takumi-rs/wasm": {
       "optional": true
     }
   },

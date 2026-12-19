@@ -121,6 +121,9 @@ export type ImageNode = NodeMetadata & {
  */
 export type CacheMode = "auto" | "none";
 
+/** What `clearCache` drops: decoded images, resolved glyphs, or parsed style sheets and Tailwind classes. */
+export type CacheKind = "images" | "glyphs" | "styles";
+
 /** The memory a renderer keeps across renders, one pool of bytes every kind of data shares. */
 export interface CacheOptions {
   /**

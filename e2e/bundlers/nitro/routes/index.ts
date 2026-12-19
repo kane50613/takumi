@@ -1,4 +1,4 @@
 import { defineHandler } from "nitro/h3";
-import { handle } from "../../src/app";
+import { handle } from "#app";
 
 export default defineHandler(handle);

@@ -1,10 +1,11 @@
 //! The main renderer for Takumi image rendering engine.
 
 use std::{collections::HashMap, mem::take, sync::Arc};
+use takumi_bindings_common::error_code::{ErrorCode, coded_js_error};
 
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
-  FontStore, NeedsOutput, Scenes, append_css, css_or_stylesheets,
+  FontStore, NeedsOutput, Scenes, append_css,
   input::{decode_images, retain_svg},
   options::Draw,
   registrations::Retention,
@@ -16,7 +17,7 @@ use takumi_core::{
   Fonts,
   layout::{needs::RenderNeeds, node::Node},
   resources::{
-    cache::Cache,
+    cache::{Cache, CacheKind},
     image::{ImageSource as LoadedImageSource, to_data_url},
   },
 };
@@ -44,12 +45,7 @@ fn raster_options<'fonts>(
   mut options: RenderOptions,
   images: HashMap<Arc<str>, LoadedImageSource>,
 ) -> Result<takumi_raster::RenderOptions<'fonts>, js_sys::Error> {
-  let stylesheet = stylesheet(
-    cache,
-    css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-    options.keyframes.take().unwrap_or_default(),
-  )
-  .map_err(map_error)?;
+  let stylesheet = stylesheet(cache, options.css.take()).map_err(map_error)?;
 
   options
     .raster(
@@ -170,6 +166,28 @@ impl Renderer {
     self.fonts.cache_stats_value()
   }
 
+  /// Drops what the cache holds of `kind`, or everything but font files.
+  #[wasm_bindgen(js_name = clearCache)]
+  pub fn clear_cache(
+    &self,
+    #[wasm_bindgen(unchecked_param_type = "CacheKind | undefined")] kind: Option<String>,
+  ) -> Result<(), js_sys::Error> {
+    let kind = kind
+      .map(|name| {
+        CacheKind::from_name(&name).ok_or_else(|| {
+          coded_js_error(
+            ErrorCode::InvalidInput,
+            format!("no cache kind is named {name:?}"),
+          )
+        })
+      })
+      .transpose()?;
+
+    self.cache.clear(kind);
+
+    Ok(())
+  }
+
   /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning
   /// whether it had any.
   #[wasm_bindgen(js_name = unregisterFont)]
@@ -197,10 +215,7 @@ impl Renderer {
         .transpose()?
         .unwrap_or_default();
 
-      options.css = append_css(
-        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-        document_css,
-      );
+      options.css = append_css(options.css.take(), document_css);
 
       let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
       let fonts = self.fonts.for_render(&options.font_scope);
@@ -245,21 +260,13 @@ impl Renderer {
         .transpose()?
         .unwrap_or_default();
 
-      options.css = append_css(
-        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-        document_css,
-      );
+      options.css = append_css(options.css.take(), document_css);
 
       let images = decode_images(
         &self.cache,
         options.images.take().as_deref().unwrap_or_default(),
       );
-      let stylesheet = stylesheet(
-        &self.cache,
-        options.css.take(),
-        options.keyframes.take().unwrap_or_default(),
-      )
-      .map_err(map_error)?;
+      let stylesheet = stylesheet(&self.cache, options.css.take()).map_err(map_error)?;
       let fonts = self.fonts.for_render(&options.font_scope);
       let draw = Draw {
         fonts: &fonts,
@@ -288,10 +295,7 @@ impl Renderer {
         .transpose()?
         .unwrap_or_default();
 
-      options.css = append_css(
-        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-        document_css,
-      );
+      options.css = append_css(options.css.take(), document_css);
 
       let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
 
@@ -320,10 +324,7 @@ impl Renderer {
         .transpose()?
         .unwrap_or_default();
 
-      options.css = append_css(
-        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-        document_css,
-      );
+      options.css = append_css(options.css.take(), document_css);
 
       retain_svg(&mut options.images);
 
@@ -358,13 +359,11 @@ impl Renderer {
       let (node, document_css) = read_source(source.into(), &self.sources)?;
       let mut options: RenderOptions = from_value(options.into()).map_err(map_error)?;
 
-      options.css = append_css(
-        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-        document_css,
-      );
+      options.css = append_css(options.css.take(), document_css);
 
       let Some(format) = options.format.unwrap_or_default().raster(None, None) else {
-        return Err(js_sys::Error::new(
+        return Err(coded_js_error(
+          ErrorCode::InvalidInput,
           "Raw format is not supported for data URL",
         ));
       };
@@ -458,15 +457,10 @@ impl Renderer {
       take(&mut options.scenes)
         .into_iter()
         .map(|scene| (scene.node, scene.duration_ms)),
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
+      options.css.take(),
       read_source,
     )?;
-    let stylesheet = stylesheet(
-      &self.cache,
-      css,
-      options.keyframes.take().unwrap_or_default(),
-    )
-    .map_err(map_error)?;
+    let stylesheet = stylesheet(&self.cache, css).map_err(map_error)?;
     let draw = Draw {
       fonts,
       cache: &self.cache,

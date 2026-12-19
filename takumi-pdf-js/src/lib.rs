@@ -14,7 +14,7 @@ mod date;
 mod metadata;
 mod options;
 
-use std::{collections::HashMap, fmt::Display, iter::once, sync::Arc};
+use std::{collections::HashMap, iter::once, sync::Arc};
 
 use serde_wasm_bindgen::{from_value, to_value};
 use takumi_bindings_common::{
@@ -47,9 +47,7 @@ use crate::options::{BandInput, PdfRenderOptions, page_background, resolve_geome
 #[global_allocator]
 static HEAP: takumi_bindings_common::heap::Heap = takumi_bindings_common::heap::Heap::new();
 
-pub(crate) fn map_error(error: impl Display) -> js_sys::Error {
-  js_sys::Error::new(&error.to_string())
-}
+use takumi_bindings_common::error_code::js_error as map_error;
 
 #[wasm_bindgen(typescript_custom_section)]
 const TS_APPEND_CONTENT: &'static str = include_str!("./dts-header.d.ts");
@@ -204,7 +202,7 @@ impl PdfRenderer {
       fonts: self
         .fonts
         .for_needs(&mut options.font_families, listed, &options.font_scope),
-      stylesheet: stylesheet(&self.cache, options.css.take(), Vec::new()).map_err(map_error)?,
+      stylesheet: stylesheet(&self.cache, options.css.take()).map_err(map_error)?,
       cache: self.cache.clone(),
       font_families: options.font_families.take().map(FontFamily::from_names),
     })
@@ -355,7 +353,7 @@ impl PdfRenderer {
         viewport,
         fonts: &fonts,
         node,
-        stylesheet: stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?,
+        stylesheet: stylesheet(&self.cache, options.css).map_err(map_error)?,
         images,
         grapheme_images,
         cache: self.cache.clone(),

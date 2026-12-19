@@ -48,30 +48,26 @@ npm i takumi-js react
 
 The examples below write JSX, and `react` provides the JSX runtime that compiles it. If you pass HTML strings or node trees instead, you can leave the `react` runtime out, but a TypeScript project still needs `@types/react`, which the types of `takumi-js` import.
 
-`takumi-js` ships two backends and picks one at runtime:
+The entry point you import picks the backend:
 
-| Runtime                                           | Backend                         |
-| ------------------------------------------------- | ------------------------------- |
-| Node.js, Bun                                      | native (`@takumi-rs/core`)      |
-| Cloudflare Workers, edge runtimes, Deno, browsers | WebAssembly (`@takumi-rs/wasm`) |
+| Import           | Backend                         | Runtimes                                          |
+| ---------------- | ------------------------------- | ------------------------------------------------- |
+| `takumi-js`      | native (`@takumi-rs/core`)      | Node.js, Bun                                      |
+| `takumi-js/wasm` | WebAssembly (`@takumi-rs/wasm`) | Cloudflare Workers, edge runtimes, Deno, browsers |
+
+Both export the rendering functions, `ImageResponse`, `cache`, and the helpers. `takumi-js/wasm` also exports the WebAssembly `init` and `Renderer`.
 
 ### Use WebAssembly in Node.js
 
-Pass the WebAssembly binary as `module` to render on WebAssembly in Node.js and Bun too, such as when the native addon cannot ship with your server. Takumi then never loads the native addon.
+Import from `takumi-js/wasm` to render on WebAssembly in Node.js and Bun too, such as when the native addon cannot ship with your server. Takumi then never loads the native addon. `takumi-js/wasm` needs `@takumi-rs/wasm` installed beside `takumi-js`.
 
 ```ts twoslash title="Render on WebAssembly in Node.js"
-import { readFile } from "node:fs/promises";
-import { render } from "takumi-js";
-import wasmUrl from "takumi-js/wasm-url";
+import { render } from "takumi-js/wasm";
 
-const image = await render("<div>Hello</div>", {
-  width: 1200,
-  height: 630,
-  module: readFile(wasmUrl),
-});
+const image = await render("<div>Hello</div>", { width: 1200, height: 630 });
 ```
 
-The first call loads the binary, and later calls in the process reuse it, with or without `module`.
+`takumi-js/wasm` finds the binary itself. To load it another way, pass it as `module`. The first call loads the binary, and later calls in the process reuse it.
 
 ## Render an image
 
@@ -105,7 +101,7 @@ await writeFile("hello.png", png);
 [`ImageResponse`](/docs/reference/image-response) extends the web `Response`. Return it from any route handler that uses `Request` and `Response`. Its API matches `next/og`.
 
 ```tsx twoslash title="app/og/route.tsx"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<div tw="w-full h-full grid place-items-center">Hello Takumi</div>, {
@@ -126,8 +122,7 @@ export function GET() {
 `googleFonts` loads Google Fonts families in one request. A weight range or an `axes` entry loads the variable font. Then `font-weight` and `font-variation-settings` set its axes per element.
 
 ```tsx twoslash title="Load a variable font"
-import { render } from "takumi-js";
-import { googleFonts } from "takumi-js/helpers";
+import { render, googleFonts } from "takumi-js";
 
 const png = await render(
   <div
@@ -158,7 +153,7 @@ const png = await render(
 );
 ```
 
-`googleFonts` comes from `takumi-js/helpers`. `fonts` also takes a font URL, raw bytes, or a descriptor. Every render in the process shares one renderer, so define the list once and later renders reuse its fonts. See [Reusing fonts across renders](/docs/fonts#reusing-fonts-across-renders).
+`googleFonts` comes from `takumi-js`. `fonts` also takes a font URL, raw bytes, or a descriptor. Every render in the process shares one renderer, so define the list once and later renders reuse its fonts. See [Reusing fonts across renders](/docs/fonts#reusing-fonts-across-renders).
 
 ## Coming from satori
 

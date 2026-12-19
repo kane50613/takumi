@@ -46,7 +46,7 @@ Takumi never reads system fonts. A built-in Geist font covers Latin text. Load f
 `ImageResponse` extends the web `Response`, so any runtime with `Request` and `Response` can return it. Its API matches `next/og`.
 
 ```tsx
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<div tw="w-full h-full flex items-center justify-center">Hello</div>, {
@@ -67,12 +67,12 @@ export function GET() {
 
 ## Runtimes
 
-`takumi-js` picks a binding from your runtime's import conditions:
+The entry point you import picks the binding:
 
-- **Node.js and Bun:** the native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core) binding.
-- **Cloudflare Workers, Deno, and browsers:** the WebAssembly [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm) binding.
+- **`takumi-js`, for Node.js and Bun:** the native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core) binding.
+- **`takumi-js/wasm`, for Cloudflare Workers, Deno, and browsers:** the WebAssembly [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm) binding.
 
-To use WebAssembly on Node.js, pass the binary as the `module` option. See [Troubleshooting](https://takumi.kane.tw/docs/troubleshooting) when a bundler picks the wrong entry.
+Both export the rendering functions, `ImageResponse`, and the helpers. `takumi-js/wasm` also exports the WebAssembly `init` and `Renderer`. See [Troubleshooting](https://takumi.kane.tw/docs/troubleshooting) for the import each target needs.
 
 ## Migrate from another renderer
 

@@ -3,10 +3,10 @@ title: Helpers
 description: Look up the helpers that write markup, convert JSX, and load fonts.
 ---
 
-`takumi-js/helpers` writes markup and loads fonts for `render`. `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, and `takumi-paint` export the same helpers.
+`takumi-js` writes markup and loads fonts for `render`. `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, and `takumi-paint` export the same helpers.
 
 ```ts twoslash title="Write markup without JSX"
-import { html } from "takumi-js/helpers";
+import { html } from "takumi-js";
 
 const title = "Hello <Takumi>";
 const markup = html`<div style="padding: 32px; background: white">
@@ -44,8 +44,8 @@ An `<img>` takes a URL, or the `src` of an entry in [`images`](/docs/images). An
 
 ## Parsing templates
 
-| Helper                       | Import                  | Use                                                |
-| :--------------------------- | :---------------------- | :------------------------------------------------- |
-| `fromJsx(element, options?)` | `takumi-js/helpers/jsx` | Convert JSX or a React element to `{ node, css }`. |
+| Helper                       | Import      | Use                                                |
+| :--------------------------- | :---------- | :------------------------------------------------- |
+| `fromJsx(element, options?)` | `takumi-js` | Convert JSX or a React element to `{ node, css }`. |
 
 `fromJsx` resolves React hooks and context without `react-dom`. Components that call `useState`, `useContext`, or `use()` render with server semantics: initial state, no effects. Preact trees work only when their components call no Preact hooks.

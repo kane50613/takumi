@@ -1,4 +1,4 @@
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 import { Axe } from "lucide-react";
 import DocsTemplate from "../../../docs/app/registry/image/docs";
 

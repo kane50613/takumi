@@ -5,12 +5,16 @@ use crate::{
   map_error,
   render_job::RenderJob,
   renderer::MeasuredNode,
+  throwing,
   warning::{Reported, reported},
 };
 
 pub struct MeasureTask(pub(crate) RenderJob);
 
 impl Task for MeasureTask {
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    throwing(&env, Err(error))
+  }
   type Output = Reported<takumi_raster::MeasuredNode>;
   type JsValue = Reported<MeasuredNode>;
 

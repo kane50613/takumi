@@ -13,6 +13,7 @@ use crate::{
   render_animation_task::AnimationInput,
   render_job::RenderJob,
   renderer::{RenderNeeds, RendererState},
+  throwing,
   warning::{Reported, reported},
 };
 
@@ -49,6 +50,9 @@ impl NeedsTask {
 }
 
 impl Task for NeedsTask {
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    throwing(&env, Err(error))
+  }
   type Output = Reported<takumi_raster::RenderNeeds>;
   type JsValue = Reported<RenderNeeds>;
 
@@ -88,6 +92,9 @@ impl AnimationNeedsTask {
 }
 
 impl Task for AnimationNeedsTask {
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    throwing(&env, Err(error))
+  }
   type Output = Reported<takumi_raster::RenderNeeds>;
   type JsValue = Reported<RenderNeeds>;
 

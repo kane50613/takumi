@@ -9,7 +9,9 @@ use takumi_bindings_common::{
   renderer::{CacheStats, RendererOptions},
   source_cache::SourceCache,
 };
-use takumi_core::{Cache, layout::needs::Fallback as NeedsFallback};
+use takumi_core::{Cache, layout::needs::Fallback as NeedsFallback, resources::cache::CacheKind};
+
+use takumi_bindings_common::error_code::ErrorCode;
 
 use crate::{
   JsBytes, NodeSource, RegisteredFamily, deserialize_with_tracing,
@@ -23,6 +25,7 @@ use crate::{
   render_job::RenderJob,
   render_task::RenderTask,
   svg_render_task::SvgRenderTask,
+  tagged, throwing,
 };
 
 /// Represents a single run of text in a measured node.
@@ -230,16 +233,20 @@ impl Renderer {
   pub fn new(env: Env, options: Option<Object>) -> Result<Self> {
     crate::pool::register_cleanup(&env);
 
-    let options: RendererOptions = read_options(options)?;
-    let cache = options.cache();
+    let built = (|| {
+      let options: RendererOptions = read_options(options)?;
+      let cache = options.cache();
 
-    Ok(Self {
-      state: Arc::new(RendererState {
-        fonts: FontStore::new(cache.clone()).map_err(map_error)?,
-        cache,
-        sources: SourceCache::default(),
-      }),
-    })
+      Ok(Self {
+        state: Arc::new(RendererState {
+          fonts: FontStore::new(cache.clone()).map_err(map_error)?,
+          cache,
+          sources: SourceCache::default(),
+        }),
+      })
+    })();
+
+    throwing(&env, built)
   }
 
   /// Register font into the renderer, under `key` when its loader gives one, returning the
@@ -256,7 +263,10 @@ impl Renderer {
     key: Option<String>,
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<LoadFontTask>> {
-    self.load_font(env, font, key, Retention::Pinned, None, signal)
+    throwing(
+      &env,
+      self.load_font(env, font, key, Retention::Pinned, None, signal),
+    )
   }
 
   /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and
@@ -274,7 +284,10 @@ impl Renderer {
     lease: Option<u32>,
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<LoadFontTask>> {
-    self.load_font(env, font, Some(key), Retention::Evictable, lease, signal)
+    throwing(
+      &env,
+      self.load_font(env, font, Some(key), Retention::Evictable, lease, signal),
+    )
   }
 
   /// The families a registration under `key` added, while the renderer holds its file. Leases the
@@ -374,6 +387,26 @@ impl Renderer {
     env.to_js_value(&CacheStats::new(&self.state.cache))
   }
 
+  /// Drops what the cache holds of `kind`, or everything but font files.
+  #[napi(js_name = "clearCache", ts_args_type = "kind?: CacheKind")]
+  pub fn clear_cache(&self, env: &Env, kind: Option<String>) -> Result<()> {
+    let kind = kind
+      .map(|name| {
+        CacheKind::from_name(&name).ok_or_else(|| {
+          tagged(
+            ErrorCode::InvalidInput,
+            format!("no cache kind is named {name:?}"),
+          )
+        })
+      })
+      .transpose();
+    let kind = throwing(env, kind)?;
+
+    self.state.cache.clear(kind);
+
+    Ok(())
+  }
+
   /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning
   /// whether it had any.
   #[napi(js_name = "unregisterFont")]
@@ -383,8 +416,8 @@ impl Renderer {
 
   /// Removes every registered font, leaving the bundled fallback font.
   #[napi(js_name = "clearFonts")]
-  pub fn clear_fonts(&self) -> Result<()> {
-    self.state.fonts.reset().map_err(map_error)
+  pub fn clear_fonts(&self, env: &Env) -> Result<()> {
+    throwing(env, self.state.fonts.reset().map_err(map_error))
   }
 
   /// Renders a node tree, or HTML, into an image buffer asynchronously.
@@ -394,14 +427,14 @@ impl Renderer {
   )]
   pub fn render(
     &self,
+    env: &Env,
     source: Either<String, Object>,
     options: Option<Object>,
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<RenderTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      RenderTask(self.job(source, options)?),
-      signal,
-    ))
+    let job = throwing(env, self.job(source, options))?;
+
+    Ok(AsyncTask::with_optional_signal(RenderTask(job), signal))
   }
 
   /// Renders a node tree, or HTML, into an SVG document string asynchronously.
@@ -411,18 +444,23 @@ impl Renderer {
   )]
   pub fn render_svg(
     &self,
+    env: &Env,
     source: Either<String, Object>,
     options: Option<Object>,
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<SvgRenderTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      SvgRenderTask::new(
-        NodeSource::from_js(source)?,
-        read_options(options)?,
-        Arc::clone(&self.state),
-      ),
-      signal,
-    ))
+    let task = throwing(
+      env,
+      (|| {
+        Ok(SvgRenderTask::new(
+          NodeSource::from_js(source)?,
+          read_options(options)?,
+          Arc::clone(&self.state),
+        ))
+      })(),
+    )?;
+
+    Ok(AsyncTask::with_optional_signal(task, signal))
   }
 
   /// Measures a node tree, or HTML, and returns layout information asynchronously.
@@ -432,14 +470,14 @@ impl Renderer {
   )]
   pub fn measure(
     &self,
+    env: &Env,
     source: Either<String, Object>,
     options: Option<Object>,
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<MeasureTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      MeasureTask(self.job(source, options)?),
-      signal,
-    ))
+    let job = throwing(env, self.job(source, options))?;
+
+    Ok(AsyncTask::with_optional_signal(MeasureTask(job), signal))
   }
 
   /// Reads what a node tree, or HTML, needs fetched before it renders, asynchronously.
@@ -449,20 +487,25 @@ impl Renderer {
   )]
   pub fn needs(
     &self,
+    env: &Env,
     source: Either<String, Object>,
     options: Option<Object>,
     fonts: Option<Object>,
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<NeedsTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      NeedsTask::new(
-        NodeSource::from_js(source)?,
-        read_options(options)?,
-        fonts.map(deserialize_with_tracing).transpose()?,
-        Arc::clone(&self.state),
-      ),
-      signal,
-    ))
+    let task = throwing(
+      env,
+      (|| {
+        Ok(NeedsTask::new(
+          NodeSource::from_js(source)?,
+          read_options(options)?,
+          fonts.map(deserialize_with_tracing).transpose()?,
+          Arc::clone(&self.state),
+        ))
+      })(),
+    )?;
+
+    Ok(AsyncTask::with_optional_signal(task, signal))
   }
 
   /// Reads what every scene of an animation needs fetched before it renders, asynchronously.
@@ -473,18 +516,23 @@ impl Renderer {
   )]
   pub fn animation_needs(
     &self,
+    env: &Env,
     options: Object,
     fonts: Option<Object>,
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<AnimationNeedsTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      AnimationNeedsTask::read(
-        options,
-        fonts.map(deserialize_with_tracing).transpose()?,
-        Arc::clone(&self.state),
-      )?,
-      signal,
-    ))
+    let task = throwing(
+      env,
+      (|| {
+        AnimationNeedsTask::read(
+          options,
+          fonts.map(deserialize_with_tracing).transpose()?,
+          Arc::clone(&self.state),
+        )
+      })(),
+    )?;
+
+    Ok(AsyncTask::with_optional_signal(task, signal))
   }
 
   /// Renders a sequential scene animation into a buffer asynchronously.
@@ -494,15 +542,17 @@ impl Renderer {
   )]
   pub fn render_animation(
     &self,
+    env: &Env,
     options: Object,
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<RenderAnimationTask>> {
+    let input = throwing(
+      env,
+      AnimationInput::read(options, |_| {}, Arc::clone(&self.state)),
+    )?;
+
     Ok(AsyncTask::with_optional_signal(
-      RenderAnimationTask(AnimationInput::read(
-        options,
-        |_| {},
-        Arc::clone(&self.state),
-      )?),
+      RenderAnimationTask(input),
       signal,
     ))
   }

@@ -118,8 +118,7 @@ for (const node of tree.nodes) {
 <summary>Google Fonts</summary>
 
 ```tsx
-import { render } from "takumi-js";
-import { googleFonts } from "takumi-js/helpers";
+import { render, googleFonts } from "takumi-js";
 
 const image = await render(
   <div
@@ -150,7 +149,7 @@ const image = await render(
 <summary>API route (<code>next/og</code>-compatible)</summary>
 
 ```tsx
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(

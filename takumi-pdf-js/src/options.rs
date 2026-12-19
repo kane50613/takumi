@@ -2,6 +2,7 @@
 //! image resolution it drives.
 
 use serde::Deserialize;
+use takumi_bindings_common::error_code::{ErrorCode, coded_js_error};
 use takumi_bindings_common::{FontScope, input::ImageSource, number};
 use takumi_core::{
   layout::{inline::GraphemeImages, node::Node},
@@ -106,7 +107,10 @@ fn resolve_page(
       "legal" => PageOptions::LEGAL,
       "letter" => PageOptions::LETTER,
       other => {
-        return Err(js_sys::Error::new(&format!("unknown page size: {other}")));
+        return Err(coded_js_error(
+          ErrorCode::InvalidInput,
+          format!("unknown page size: {other}"),
+        ));
       }
     },
   };
@@ -167,8 +171,12 @@ impl From<PageRangeInput> for PageRange {
 pub(crate) fn page_background(color: Option<&str>) -> Result<Option<Color>, js_sys::Error> {
   color
     .map(|color| {
-      Color::from_css_str(color)
-        .map_err(|_| js_sys::Error::new(&format!("backgroundColor is not a color: {color}")))
+      Color::from_css_str(color).map_err(|_| {
+        coded_js_error(
+          ErrorCode::InvalidInput,
+          format!("backgroundColor is not a color: {color}"),
+        )
+      })
     })
     .transpose()
 }
@@ -376,7 +384,8 @@ pub(crate) fn resolve_geometry(
     || options.page_ranges.is_some();
 
   match options.viewport {
-    Some(_) if paged_field_set => Err(js_sys::Error::new(
+    Some(_) if paged_field_set => Err(coded_js_error(
+      ErrorCode::InvalidInput,
       "viewport is mutually exclusive with the paged options (size, landscape, margin, header, footer, pages, pageRanges)",
     )),
     Some(input) => Ok((Some(Viewport::new((input.width, input.height))), None)),

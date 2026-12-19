@@ -155,10 +155,6 @@ pub struct FontOptions {
   style: Option<FontStyle>,
   /// Inclusive codepoint ranges the font serves, as `@font-face` `unicode-range`.
   unicode_range: Option<Vec<(u32, u32)>>,
-  /// Deprecated: the codepoint ranges in place of `unicodeRange`.
-  ranges: Option<Vec<(u32, u32)>>,
-  /// Deprecated: the family to register under in place of `name`.
-  subset_of: Option<String>,
   /// CSS generic family keyword this font resolves for.
   generic: Option<String>,
 }
@@ -171,11 +167,7 @@ impl FontOptions {
   ) -> Result<FontResource<'a>, FontError> {
     let resource = FontResource::new(bytes)
       .override_info(FontOverride {
-        family_name: self
-          .subset_of
-          .as_deref()
-          .or(self.name.as_deref())
-          .map(Into::into),
+        family_name: self.name.as_deref().map(Into::into),
         weight: self.weight.map(|weight| weight as f32),
         style: self.style.map(|style| style.0),
         ..Default::default()
@@ -188,12 +180,11 @@ impl FontOptions {
     }
   }
 
-  /// The codepoints the font serves, from `unicodeRange` or else the deprecated `ranges`.
+  /// The codepoints the font serves, from `unicodeRange`.
   fn served_ranges(&self) -> impl Iterator<Item = UnicodeRange> + '_ {
     self
       .unicode_range
       .as_ref()
-      .or(self.ranges.as_ref())
       .into_iter()
       .flatten()
       .map(|&(from, to)| UnicodeRange::new(from, to))
@@ -379,11 +370,8 @@ mod tests {
   }
 
   #[test]
-  fn reads_the_deprecated_ranges_when_unicode_range_is_absent() {
-    assert_eq!(
-      served_ranges(r#"{ "ranges": [[65, 90]] }"#),
-      [UnicodeRange::new(65, 90)]
-    );
+  fn ignores_the_removed_ranges_option() {
+    assert_eq!(served_ranges(r#"{ "ranges": [[65, 90]] }"#), []);
     assert_eq!(
       served_ranges(r#"{ "unicodeRange": [[48, 57]], "ranges": [[65, 90]] }"#),
       [UnicodeRange::new(48, 57)]

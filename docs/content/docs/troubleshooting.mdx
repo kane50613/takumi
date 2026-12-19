@@ -9,15 +9,17 @@ Search this page for the error message from your build or server logs. If the fa
 
 Check that your import matches the runtime and bundler. The table lists the import for each target.
 
-| Target                                  | Import                                                                                   |
-| --------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Node.js, Bun, Deno, Cloudflare Workers  | `takumi-js` / `takumi-pdf`                                                               |
-| Node.js or Bun without the native addon | `takumi-js` with a [`module`](/docs#use-webassembly-in-nodejs) from `takumi-js/wasm-url` |
-| A Next.js route, either runtime         | `takumi-js` / `takumi-pdf/next`                                                          |
-| A browser bundle, image output          | `takumi-js/wasm/no-init` plus `takumi-js/wasm-url`                                       |
-| A browser or web worker bundle, PDF     | `takumi-pdf/no-init` plus `takumi-pdf/wasm-url`                                          |
+| Target                                  | Import                                            |
+| --------------------------------------- | ------------------------------------------------- |
+| Node.js, Bun                            | `takumi-js` / `takumi-pdf`                        |
+| Cloudflare Workers, Deno, edge runtimes | `takumi-js/wasm` / `takumi-pdf`                   |
+| Node.js or Bun without the native addon | `takumi-js/wasm`                                  |
+| A Next.js route on the Node.js runtime  | `takumi-js` / `takumi-pdf/next`                   |
+| A Next.js route on the Edge runtime     | `takumi-js/wasm` / `takumi-pdf/next`              |
+| A browser bundle, image output          | `@takumi-rs/wasm` plus `@takumi-rs/wasm/wasm-url` |
+| A browser or web worker bundle, PDF     | `takumi-pdf/no-init` plus `takumi-pdf/wasm-url`   |
 
-The default entry follows the export conditions your bundler sets. If it picks the wrong build, use the runtime-specific entry.
+`takumi-js` always loads the native addon, and `takumi-js/wasm` always renders with WebAssembly, whatever export conditions your bundler sets. Only the WebAssembly binary's loader follows them.
 
 ## Bundler errors
 
@@ -33,15 +35,15 @@ await init({ module_or_path: wasmUrl });
 ```
 
 ```ts title="takumi-js"
-import { init, Renderer } from "takumi-js/wasm/no-init";
-import wasmUrl from "takumi-js/wasm-url";
+import { init, Renderer } from "@takumi-rs/wasm";
+import wasmUrl from "@takumi-rs/wasm/wasm-url";
 
 await init({ module_or_path: wasmUrl });
 
 const renderer = new Renderer();
 ```
 
-`takumi-js/wasm/no-init` exports `init` by name, not as the default export. Its `Renderer` takes a node tree. Build one with [`fromJsx`](/docs/reference/helpers#parsing-templates).
+`@takumi-rs/wasm` exports `init` both by name and as its default export. Its `Renderer` takes a node tree. Build one with [`fromJsx`](/docs/reference/helpers#parsing-templates).
 
 The cause is that your browser bundle resolved the entry made for Vite. That entry imports the binary with a `?url` suffix, which only Vite understands.
 
@@ -115,17 +117,21 @@ npm install @takumi-rs/core-linux-x64-gnu
 | Windows x64              | `@takumi-rs/core-win32-x64-msvc`   |
 | Windows arm64            | `@takumi-rs/core-win32-arm64-msvc` |
 
-### Cannot find package '#backend'
+### Failed to load the native @takumi-rs/core backend
 
-Nitro's dependency trace copies `takumi-js` but can leave out the backend file that its `#backend` import picks for your runtime, so the route fails on its first render. Trace the whole package by listing it in `traceDeps` with a trailing `*`:
+`takumi-js` always renders with the native binding, and this runtime could not load it. A WebContainer, such as StackBlitz, cannot load native addons at all, and a platform without a prebuilt binding has none to load. Render with WebAssembly there: install `@takumi-rs/wasm` and import from `takumi-js/wasm` instead of `takumi-js`. When the cause says `Cannot find @takumi-rs/core-<platform>`, such as `@takumi-rs/core-linux-x64-gnu`, the package for your platform is missing instead; see [Cannot find native binding](#cannot-find-native-binding).
 
-```ts title="nitro.config.ts"
-export default defineConfig({
-  traceDeps: ["@takumi-rs/core", "takumi-js*"], // [!code ++]
-});
+### Cannot find package '@takumi-rs/wasm'
+
+`takumi-js/wasm` renders with the binary `@takumi-rs/wasm` ships, which `takumi-js` leaves out of its own dependencies so a Node.js install skips it. Install it beside `takumi-js`, at the version `takumi-js` has, since both release together. With `takumi-js` 3.0.0:
+
+```npm
+npm i @takumi-rs/wasm@3.0.0
 ```
 
-The tracer bug is [unjs/nf3#69](https://github.com/unjs/nf3/issues/69).
+### Failed to load url ./takumi_wasm_bg.js
+
+`@sveltejs/adapter-cloudflare` 8.0.3 resolves server code for Workers but leaves out the plugin that loads `.wasm` imports. Install 8.0.4 or 9.0.1 and later, as [SvelteKit](/docs/frameworks/sveltekit#deploy-to-cloudflare) describes.
 
 ### Module not found: Can't resolve './takumi_pdf_wasm_bg.js'
 
@@ -249,6 +255,19 @@ try {
 
 Use `isTakumiError` rather than `instanceof`, since each takumi package bundles its own copy of the class.
 
+A render, read, or font registration that the engine fails rejects with a `TakumiError` whose `cause` is the error the binding threw. A `strict` render fails with one whose `warnings` list what failed it. Branch on its `code`:
+
+| `code`          | What went wrong                                                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `invalid-input` | A node tree, markup, style sheet, or option that cannot be read, or a value out of range, such as a canvas of no size. |
+| `font`          | A font that failed to load or decode where the call needed it.                                                         |
+| `image`         | An image that failed the render instead of being left out with a warning.                                              |
+| `encode`        | The output that could not be encoded.                                                                                  |
+| `warnings`      | A render with `strict` gave a warning it names.                                                                        |
+| `internal`      | Anything takumi does not expect to fail. Please report it.                                                             |
+
+An aborted render rejects with the platform's `AbortError`, as `fetch` does. A failed download and an argument of the wrong type, such as a PDF page rule that is not an object, throw a plain `Error` or `TypeError`.
+
 To read a render's warnings without the logger, such as to log them with the request they belong to, pass `report: true`. The render resolves to `{ output, warnings }`:
 
 ```tsx twoslash title="Read the warnings of one render"
@@ -276,7 +295,7 @@ Pass the image as a base64 data URL, which skips the fetch. Node.js's fetch, thr
 Set `drawDebugBorder` to outline every node:
 
 ```tsx title="Outline every node"
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET() {
   return new ImageResponse(<div tw="flex w-full h-full p-8">Hello</div>, {

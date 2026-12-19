@@ -1,3 +1,3 @@
-import { handle } from "./app";
+import { handle } from "./wasm-app";
 
 export default { fetch: handle };

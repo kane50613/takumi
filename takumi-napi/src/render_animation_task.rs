@@ -3,7 +3,7 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use serde::de::{IgnoredAny, value::Error as ValueError};
 use takumi_bindings_common::{
-  Scenes, css_or_stylesheets,
+  Scenes,
   input::decode_images,
   number::round,
   options::{Draw, RenderAnimationOptions},
@@ -15,6 +15,7 @@ use takumi_raster::{RenderOptions, SequentialScene, write_animation};
 use crate::{
   NodeSource, deserialize_with_tracing, map_error,
   renderer::{AnimationScene, RendererState},
+  throwing,
   warning::{Reported, reported},
 };
 
@@ -72,17 +73,8 @@ impl AnimationInput {
       &self.state.cache,
       &options.images.take().unwrap_or_default(),
     );
-    let Scenes { nodes, css } = Scenes::read(
-      scenes,
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      NodeSource::into_parts,
-    )?;
-    let stylesheet = stylesheet(
-      &self.state.cache,
-      css,
-      options.keyframes.take().unwrap_or_default(),
-    )
-    .map_err(map_error)?;
+    let Scenes { nodes, css } = Scenes::read(scenes, options.css.take(), NodeSource::into_parts)?;
+    let stylesheet = stylesheet(&self.state.cache, css).map_err(map_error)?;
     let draw = Draw {
       fonts: &self.fonts,
       cache: &self.state.cache,
@@ -97,6 +89,9 @@ impl AnimationInput {
 pub struct RenderAnimationTask(pub(crate) AnimationInput);
 
 impl Task for RenderAnimationTask {
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    throwing(&env, Err(error))
+  }
   type Output = Reported<Vec<u8>>;
   type JsValue = Reported<Buffer>;
 

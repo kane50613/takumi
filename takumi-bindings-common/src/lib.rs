@@ -25,6 +25,9 @@
     clippy::unimplemented
   )
 )]
+#[cfg(feature = "wasm")]
+use crate::error_code::js_error;
+pub mod error_code;
 #[cfg(all(
   feature = "wasm",
   target_arch = "wasm32",
@@ -43,8 +46,6 @@ pub mod source_cache;
 #[cfg(feature = "wasm")]
 pub mod warning;
 
-#[cfg(feature = "wasm")]
-use std::fmt::Display;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use input::{Font, ListedFont, ListedFonts, RegisteredFont, load_font};
@@ -68,7 +69,7 @@ use takumi_core::{
     cache::Cache,
     font::{FontError, FontOverride, FontResource, FontSource, RegisteredFamily},
   },
-  style::{CssSource, CssSourceError, IgnoredDeclaration, KeyframesRule, Lang, StyleSheet},
+  style::{CssSource, CssSourceError, IgnoredDeclaration, Lang, StyleSheet},
   viewport::DEFAULT_DEVICE_PIXEL_RATIO,
 };
 
@@ -421,12 +422,6 @@ impl FontStore {
   }
 }
 
-/// `error` as the JavaScript error a wasm binding throws.
-#[cfg(feature = "wasm")]
-fn js_error(error: impl Display) -> js_sys::Error {
-  js_sys::Error::new(&error.to_string())
-}
-
 /// A render's default language, parsed from its BCP-47 tag.
 pub fn parse_lang(tag: Option<&str>) -> Result<Option<Lang>, CoreError> {
   tag.map(Lang::parse).transpose()
@@ -440,15 +435,6 @@ pub fn time_ms(time_ms: Option<i64>) -> u64 {
 /// The device pixel ratio, defaulting to [`DEFAULT_DEVICE_PIXEL_RATIO`].
 pub fn device_pixel_ratio(ratio: Option<f32>) -> f32 {
   ratio.unwrap_or(DEFAULT_DEVICE_PIXEL_RATIO)
-}
-
-/// The CSS for a render, taking the deprecated `stylesheets` alias when `css`
-/// is absent.
-pub fn css_or_stylesheets(
-  css: Option<Vec<CssSource>>,
-  stylesheets: Option<Vec<String>>,
-) -> Option<Vec<CssSource>> {
-  css.or_else(|| stylesheets.map(|sheets| sheets.into_iter().map(CssSource::Text).collect()))
 }
 
 /// The CSS for a render followed by `document`, the CSS of an HTML source's `<style>` elements.
@@ -503,7 +489,6 @@ impl Scenes {
 pub fn stylesheet(
   cache: &Cache,
   css: Option<Vec<CssSource>>,
-  keyframes: Vec<KeyframesRule>,
 ) -> Result<Arc<StyleSheet>, CssSourceError> {
   let sheets = css
     .unwrap_or_default()
@@ -511,15 +496,7 @@ pub fn stylesheet(
     .map(CssSource::into_css)
     .collect::<Result<Vec<_>, _>>()?;
 
-  let sheet = cache.parse_stylesheet(sheets);
-
-  if keyframes.is_empty() {
-    return Ok(sheet);
-  }
-
-  let mut extended = (*sheet).clone();
-  extended.extend_keyframes(keyframes);
-  Ok(Arc::new(extended))
+  Ok(cache.parse_stylesheet(sheets))
 }
 
 /// What a node tree needs fetched, as a wasm binding hands it to JavaScript.

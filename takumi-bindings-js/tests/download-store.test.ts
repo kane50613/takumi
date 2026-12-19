@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { defaultStore, MemoryStore } from "../src/fetch/store";
+import { defaultDownloadsBytes, defaultStore, downloads, MemoryStore } from "../src/fetch/store";
 import { fetchImages } from "../src/fetch/images";
 import { fontFromUrl } from "../src/fonts";
 
@@ -19,6 +19,35 @@ describe("MemoryStore", () => {
     expect(store.get("a")).toBeDefined();
     expect(store.get("b")).toBeUndefined();
     expect(store.get("c")).toBeDefined();
+  });
+
+  test("counts hits, misses, and the downloads it drops to fit", () => {
+    const store = new MemoryStore(250);
+    const download = (url: string) => ({ bytes: new ArrayBuffer(100), url });
+
+    store.set("a", download("a"));
+    store.get("a");
+    store.get("b");
+    store.set("b", download("b"));
+    store.set("c", download("c"));
+
+    expect(store.stats()).toEqual({ current: 208, hits: 1, misses: 1, evictions: 1 });
+  });
+
+  test("shrinking drops the downloads used least recently, and clearing drops them all", () => {
+    const store = new MemoryStore();
+    const download = (url: string) => ({ bytes: new ArrayBuffer(100), url });
+
+    store.set("a", download("a"));
+    store.set("b", download("b"));
+    store.resize(150);
+
+    expect(store.get("a")).toBeUndefined();
+    expect(store.get("b")).toBeDefined();
+
+    store.clear();
+
+    expect(store.stats().current).toBe(0);
   });
 
   test("keeps nothing at a size of 0", () => {
@@ -109,5 +138,49 @@ describe("download store", () => {
 
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(defaultStore(fetch).get(font)?.url).toBe(font);
+  });
+});
+
+describe("downloads", () => {
+  const download = (url: string) => ({ bytes: new ArrayBuffer(100), url });
+
+  test("every fetch shares one store, under keys of its own", () => {
+    const first = defaultStore(() => Promise.resolve(ok("")));
+    const second = defaultStore(() => Promise.resolve(ok("")));
+
+    downloads.clear();
+    first.set("u", download("from first"));
+
+    expect(second.get("u")).toBeUndefined();
+    expect(first.get("u")?.url).toBe("from first");
+    expect(downloads.stats().current).toBeGreaterThan(100);
+
+    downloads.clear();
+
+    expect(downloads.stats().current).toBe(0);
+  });
+
+  test("a binding's default leaves a configured size alone", () => {
+    const store = defaultStore();
+
+    downloads.configure({ maxBytes: 1000 });
+    defaultDownloadsBytes(0);
+    store.set("kept", download("kept"));
+
+    expect(store.get("kept")).toBeDefined();
+
+    downloads.configure({});
+  });
+
+  test("an omitted size takes the binding's default", () => {
+    const store = defaultStore();
+
+    defaultDownloadsBytes(100);
+    downloads.configure({});
+    store.set("large", download("large"));
+
+    expect(store.get("large")).toBeUndefined();
+
+    defaultDownloadsBytes(32 * 1024 * 1024);
   });
 });

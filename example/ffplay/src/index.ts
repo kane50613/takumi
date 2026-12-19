@@ -1,5 +1,5 @@
 import { spawn } from "bun";
-import { html } from "takumi-js/helpers";
+import { html } from "takumi-js";
 import { Renderer } from "takumi-js/node";
 
 const fps = 60;
