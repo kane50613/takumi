@@ -26,12 +26,16 @@ if [ -n "${BASE_REF:-}" ]; then
 
   if [ -z "$run" ]; then
     echo "::warning::$label has no successful $BASE_REF run to compare with, so the size gate was not applied"
-  elif gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$wasm" ]; then
+  # Every module of one artifact reads the same download, which `gh run download` refuses to
+  # write over.
+  elif [ ! -d "$base" ] && ! gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1; then
+    missing=1
+  elif [ -f "$base/$wasm" ]; then
     base_raw=$(wc -c < "$base/$wasm")
     base_gz=$(gzip -9 -c "$base/$wasm" | wc -c)
     base_br=$(brotli -q 11 -c "$base/$wasm" | wc -c)
   else
-    missing=1
+    echo "::notice::$label is new in this PR, so $BASE_REF has no size to compare it with"
   fi
 fi
 

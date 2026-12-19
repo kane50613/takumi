@@ -198,6 +198,37 @@ function asView(data: ByteBuf): Uint8Array {
   return data instanceof ArrayBuffer ? new Uint8Array(data) : data;
 }
 
+/**
+ * What `font` says over its file's own descriptors, as a job's plan takes it.
+ *
+ * @internal
+ */
+export function fontOptionsOf(font: Exclude<FontLoader, string>): NonNullable<JobFont["options"]> {
+  if (isBuffer(font)) {
+    return {};
+  }
+
+  const { name, weight, style, generic } = font;
+  const unicodeRange = unicodeRangeOf(font);
+
+  return {
+    ...(name === undefined ? {} : { name }),
+    ...(weight === undefined ? {} : { weight }),
+    ...(style === undefined ? {} : { style }),
+    ...(unicodeRange.length > 0 ? { unicodeRange } : {}),
+    ...(generic === undefined ? {} : { generic }),
+  };
+}
+
+/**
+ * The bytes of `font`, which a {@link FontBackend} receives loaded.
+ *
+ * @internal
+ */
+export function fontBytesOf(font: Font): Uint8Array {
+  return asView(isBuffer(font) ? font : font.data);
+}
+
 function extractFontBuffer(font: Exclude<FontLoader, string>) {
   if (isBuffer(font)) {
     return font;
@@ -375,18 +406,11 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       return { key };
     }
 
-    const { name, weight, style, generic, cache, optional } = font;
-    const unicodeRange = unicodeRangeOf(font);
+    const { cache, optional } = font;
 
     return {
       key,
-      options: {
-        ...(name === undefined ? {} : { name }),
-        ...(weight === undefined ? {} : { weight }),
-        ...(style === undefined ? {} : { style }),
-        ...(unicodeRange.length > 0 ? { unicodeRange } : {}),
-        ...(generic === undefined ? {} : { generic }),
-      },
+      options: fontOptionsOf(font),
       ...(cache === "none" ? { transient: true } : {}),
       ...(optional ? { optional } : {}),
     };

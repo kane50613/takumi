@@ -1,10 +1,16 @@
-import { expect, mock, test } from "bun:test";
+import { afterAll, expect, mock, test } from "bun:test";
 
 const binary = new Uint8Array([0, 97, 115, 109]);
 const init = mock(async (_input?: { module_or_path: unknown }) => {});
 
 // Stands in for the bindings, so the test checks how often they initialize without compiling them.
+// The mock outlives this file, so the real module comes back for the files that render after it.
+const bindings = { ...(await import("@takumi-rs/wasm")) };
+
 mock.module("@takumi-rs/wasm", () => ({ init, Renderer: class {} }));
+afterAll(() => {
+  mock.module("@takumi-rs/wasm", () => bindings);
+});
 
 const { initWasm } = await import("../src/backend/wasm-init");
 

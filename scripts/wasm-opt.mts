@@ -4,8 +4,8 @@ const BINARYEN_VERSION = "134";
 // Binaryen republished version_134 with its assets under this tag.
 const BINARYEN_RELEASE = "version_134.a";
 
-// A package passes its own flags after the file. takumi-pdf-js caps inlining, which otherwise grows
-// its render export past 130 KB and costs a reused renderer's TurboFan compile about 18 MiB.
+// A caller passes its own flags after the file, as scripts/wasm-split.mts passes its own on to
+// every module it writes.
 const [wasmFile, ...extraFlags] = process.argv.slice(2);
 
 if (!wasmFile) {

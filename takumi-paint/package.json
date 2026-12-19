@@ -30,126 +30,33 @@
     "directory": "takumi-paint"
   },
   "files": [
-    "pkg/takumi_paint_wasm_bg.wasm",
-    "pkg/takumi_paint_wasm_bg.wasm.d.ts",
-    "dist",
-    "bundlers"
+    "index.mjs",
+    "index.cjs",
+    "index.d.mts",
+    "index.d.cts"
   ],
   "type": "module",
-  "main": "./dist/export.cjs",
-  "module": "./dist/export.mjs",
-  "types": "./dist/export.d.mts",
+  "main": "./index.cjs",
+  "module": "./index.mjs",
+  "types": "./index.d.mts",
   "exports": {
     ".": {
-      "unwasm": {
-        "node": {
-          "development": {
-            "types": "./bundlers/node.d.ts",
-            "default": "./bundlers/nitro-dev.mjs"
-          },
-          "default": {
-            "types": "./bundlers/node.d.ts",
-            "default": "./bundlers/next.mjs"
-          }
-        },
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/next.mjs"
-      },
-      "bun": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/bun.mjs"
-      },
-      "workerd": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/workerd.mjs"
-      },
-      "webpack": {
-        "node": {
-          "require": {
-            "types": "./bundlers/node.d.cts",
-            "default": "./bundlers/node.cjs"
-          },
-          "default": {
-            "types": "./bundlers/node.d.ts",
-            "default": "./bundlers/node.mjs"
-          }
-        },
-        "default": {
-          "types": "./bundlers/node.d.ts",
-          "default": "./bundlers/browser.mjs"
-        }
-      },
-      "browser": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/browser.mjs"
-      },
-      "module": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/vite.mjs"
-      },
-      "node": {
-        "require": {
-          "types": "./bundlers/node.d.cts",
-          "default": "./bundlers/node.cjs"
-        },
-        "default": {
-          "types": "./bundlers/node.d.ts",
-          "default": "./bundlers/node.mjs"
-        }
-      },
-      "default": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/vite.mjs"
-      }
-    },
-    "./next": {
-      "types": "./bundlers/node.d.ts",
-      "default": "./bundlers/next.mjs"
-    },
-    "./no-init": {
       "import": {
-        "types": "./dist/export.d.mts",
-        "default": "./dist/export.mjs"
+        "types": "./index.d.mts",
+        "default": "./index.mjs"
       },
       "require": {
-        "types": "./dist/export.d.cts",
-        "default": "./dist/export.cjs"
-      }
-    },
-    "./takumi_paint_wasm_bg.wasm": {
-      "types": "./pkg/takumi_paint_wasm_bg.wasm.d.ts",
-      "default": "./pkg/takumi_paint_wasm_bg.wasm"
-    },
-    "./wasm-url": {
-      "import": {
-        "types": "./bundlers/wasm-url.d.ts",
-        "default": "./bundlers/wasm-url.mjs"
-      },
-      "require": {
-        "types": "./bundlers/wasm-url.d.cts",
-        "default": "./bundlers/wasm-url.cjs"
+        "types": "./index.d.cts",
+        "default": "./index.cjs"
       }
     }
   },
   "scripts": {
-    "build": "wasm-pack build . --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' && bun ../scripts/wasm-opt.mts pkg/takumi_paint_wasm_bg.wasm && bun build:js",
-    "build:js": "tsdown",
-    "publish-lint": "attw --pack . && publint --strict .",
-    "typecheck": "bun check"
+    "publish-lint": "attw --pack . && publint --strict ."
   },
-  "devDependencies": {
-    "@takumi-rs/bindings-js": "workspace:*",
-    "@types/bun": "catalog:",
-    "@types/react": "catalog:",
-    "tsdown": "catalog:"
-  },
-  "peerDependencies": {
-    "react": "^18.0.0 || ^19.0.0"
-  },
-  "peerDependenciesMeta": {
-    "react": {
-      "optional": true
-    }
+  "dependencies": {
+    "@takumi-rs/wasm": "workspace:*",
+    "takumi-js": "workspace:*"
   },
   "engines": {
     "node": ">=20.19"

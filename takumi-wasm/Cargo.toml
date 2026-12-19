@@ -7,6 +7,17 @@ license = "MIT OR Apache-2.0"
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+default = ["raster", "svg", "pdf", "paint"]
+# Images and animations.
+raster = ["takumi-bindings-common/raster", "takumi-core/svg-raster", "takumi-core/image-decoding"]
+# SVG markup as an output.
+svg = ["raster", "takumi-bindings-common/svg-output"]
+# Paged PDF documents.
+pdf = ["takumi-bindings-common/pdf", "takumi-core/png"]
+# Paint trees: what a render would draw, as data.
+paint = ["takumi-core/paint-tree", "takumi-core/svg-sizing"]
+
 [dependencies]
 serde-wasm-bindgen.workspace = true
 wasm-bindgen.workspace = true
@@ -14,7 +25,8 @@ js-sys.workspace = true
 
 [dependencies.takumi-bindings-common]
 path = "../takumi-bindings-common"
-features = ["wasm", "raster"]
+default-features = false
+features = ["wasm", "svg"]
 
 [dependencies.serde]
 workspace = true
@@ -23,12 +35,10 @@ features = ["rc"]
 [dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["woff2", "svg-raster", "image-decoding"]
+features = ["woff2-tables", "host-text"]
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false
 
 [lints]
 workspace = true
-
-

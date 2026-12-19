@@ -32,139 +32,119 @@
     "directory": "takumi-pdf-js"
   },
   "files": [
-    "pkg/takumi_pdf_wasm_bg.wasm",
-    "pkg/takumi_pdf_wasm_bg.wasm.d.ts",
-    "dist",
-    "bundlers"
+    "index.mjs",
+    "index.cjs",
+    "index.d.mts",
+    "index.d.cts",
+    "wasm.mjs",
+    "wasm.cjs",
+    "wasm.d.mts",
+    "wasm.d.cts"
   ],
   "type": "module",
-  "main": "./dist/export.cjs",
-  "module": "./dist/export.mjs",
-  "types": "./dist/export.d.mts",
+  "main": "./index.cjs",
+  "module": "./index.mjs",
+  "types": "./index.d.mts",
   "exports": {
     ".": {
-      "unwasm": {
-        "node": {
-          "development": {
-            "types": "./bundlers/node.d.ts",
-            "default": "./bundlers/nitro-dev.mjs"
-          },
-          "default": {
-            "types": "./bundlers/node.d.ts",
-            "default": "./bundlers/next.mjs"
-          }
-        },
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/next.mjs"
-      },
-      "bun": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/bun.mjs"
-      },
       "workerd": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/workerd.mjs"
-      },
-      "webpack": {
-        "node": {
-          "require": {
-            "types": "./bundlers/node.d.cts",
-            "default": "./bundlers/node.cjs"
-          },
-          "default": {
-            "types": "./bundlers/node.d.ts",
-            "default": "./bundlers/node.mjs"
-          }
+        "import": {
+          "types": "./wasm.d.mts",
+          "default": "./wasm.mjs"
         },
-        "default": {
-          "types": "./bundlers/node.d.ts",
-          "default": "./bundlers/browser.mjs"
+        "require": {
+          "types": "./wasm.d.cts",
+          "default": "./wasm.cjs"
         }
       },
       "browser": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/browser.mjs"
+        "import": {
+          "types": "./wasm.d.mts",
+          "default": "./wasm.mjs"
+        },
+        "require": {
+          "types": "./wasm.d.cts",
+          "default": "./wasm.cjs"
+        }
       },
-      "module": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/vite.mjs"
+      "worker": {
+        "import": {
+          "types": "./wasm.d.mts",
+          "default": "./wasm.mjs"
+        },
+        "require": {
+          "types": "./wasm.d.cts",
+          "default": "./wasm.cjs"
+        }
+      },
+      "edge-light": {
+        "import": {
+          "types": "./wasm.d.mts",
+          "default": "./wasm.mjs"
+        },
+        "require": {
+          "types": "./wasm.d.cts",
+          "default": "./wasm.cjs"
+        }
       },
       "node": {
-        "require": {
-          "types": "./bundlers/node.d.cts",
-          "default": "./bundlers/node.cjs"
+        "import": {
+          "types": "./index.d.mts",
+          "default": "./index.mjs"
         },
-        "default": {
-          "types": "./bundlers/node.d.ts",
-          "default": "./bundlers/node.mjs"
+        "require": {
+          "types": "./index.d.cts",
+          "default": "./index.cjs"
+        }
+      },
+      "bun": {
+        "import": {
+          "types": "./index.d.mts",
+          "default": "./index.mjs"
+        },
+        "require": {
+          "types": "./index.d.cts",
+          "default": "./index.cjs"
+        }
+      },
+      "deno": {
+        "import": {
+          "types": "./index.d.mts",
+          "default": "./index.mjs"
+        },
+        "require": {
+          "types": "./index.d.cts",
+          "default": "./index.cjs"
         }
       },
       "default": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/vite.mjs"
+        "import": {
+          "types": "./wasm.d.mts",
+          "default": "./wasm.mjs"
+        },
+        "require": {
+          "types": "./wasm.d.cts",
+          "default": "./wasm.cjs"
+        }
       }
-    },
-    "./next": {
-      "types": "./bundlers/node.d.ts",
-      "default": "./bundlers/next.mjs"
     },
     "./primitives": {
       "import": {
-        "types": "./dist/primitives.d.mts",
-        "default": "./dist/primitives.mjs"
+        "types": "./index.d.mts",
+        "default": "./index.mjs"
       },
       "require": {
-        "types": "./dist/primitives.d.cts",
-        "default": "./dist/primitives.cjs"
-      }
-    },
-    "./no-init": {
-      "import": {
-        "types": "./dist/export.d.mts",
-        "default": "./dist/export.mjs"
-      },
-      "require": {
-        "types": "./dist/export.d.cts",
-        "default": "./dist/export.cjs"
-      }
-    },
-    "./takumi_pdf_wasm_bg.wasm": {
-      "types": "./pkg/takumi_pdf_wasm_bg.wasm.d.ts",
-      "default": "./pkg/takumi_pdf_wasm_bg.wasm"
-    },
-    "./wasm-url": {
-      "import": {
-        "types": "./bundlers/wasm-url.d.ts",
-        "default": "./bundlers/wasm-url.mjs"
-      },
-      "require": {
-        "types": "./bundlers/wasm-url.d.cts",
-        "default": "./bundlers/wasm-url.cjs"
+        "types": "./index.d.cts",
+        "default": "./index.cjs"
       }
     }
   },
   "scripts": {
-    "build": "wasm-pack build . --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' && bun ../scripts/wasm-opt.mts pkg/takumi_pdf_wasm_bg.wasm --inline-max-combined-binary-size=65536 && bun build:js",
-    "build:js": "tsdown",
-    "publish-lint": "attw --pack . && publint --strict .",
-    "typecheck": "bun check"
+    "publish-lint": "attw --pack . && publint --strict ."
   },
   "dependencies": {
-    "@takumi-rs/core": "workspace:*"
-  },
-  "devDependencies": {
-    "@takumi-rs/bindings-js": "workspace:*",
-    "@types/bun": "catalog:",
-    "@types/react": "catalog:",
-    "tsdown": "catalog:"
-  },
-  "peerDependencies": {
-    "react": "^18.0.0 || ^19.0.0"
-  },
-  "peerDependenciesMeta": {
-    "react": {
-      "optional": true
-    }
+    "@takumi-rs/wasm": "workspace:*",
+    "takumi-js": "workspace:*"
   },
   "engines": {
     "node": ">=20.19"

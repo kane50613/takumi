@@ -61,7 +61,7 @@ pub const MISSING_FAMILY_LOG_TARGET: &str = "takumi::font::missing";
 #[non_exhaustive]
 pub enum FontError {
   /// Error occurred during WOFF conversion
-  #[cfg(any(feature = "woff", feature = "woff2"))]
+  #[cfg(any(feature = "woff", feature = "woff2-tables"))]
   #[error("WOFF conversion failed: {0}")]
   Woff(#[source] Box<dyn std::error::Error + Send + Sync + 'static>),
   /// Unsupported Font Format
@@ -489,8 +489,8 @@ pub struct FontsSnapshot(Fonts);
 mod font_face_set;
 #[cfg(feature = "woff")]
 mod woff;
-#[cfg(feature = "woff2")]
-mod woff2;
+#[cfg(feature = "woff2-tables")]
+pub mod woff2;
 #[cfg(feature = "font-face")]
 use font_face_set::FontFile;
 #[cfg(feature = "font-face")]

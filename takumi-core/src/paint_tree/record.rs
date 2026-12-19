@@ -10,7 +10,7 @@ use super::{
   runs::GlyphPaint,
 };
 use crate::layout::inline::ImageGlyph;
-#[cfg(feature = "png")]
+#[cfg(feature = "zlib")]
 use crate::resources::image::to_data_url;
 use crate::{
   font_style::SizedFontStyle,
@@ -641,7 +641,7 @@ impl Recorder {
   }
 
   /// Records a bitmap glyph placed by `transform`.
-  #[cfg(feature = "png")]
+  #[cfg(feature = "zlib")]
   fn record_bitmap(&mut self, bitmap: &ResolvedBitmapGlyph, transform: Affine) {
     let Some(png) = bitmap.image.encode_png() else {
       return;
@@ -666,7 +666,7 @@ impl Recorder {
   }
 
   /// Approximate: without an encoder for the bitmap, it draws nothing.
-  #[cfg(not(feature = "png"))]
+  #[cfg(not(feature = "zlib"))]
   fn record_bitmap(&mut self, _bitmap: &ResolvedBitmapGlyph, _transform: Affine) {}
 
   /// The run's `-webkit-text-stroke` and its colour, when it shows.

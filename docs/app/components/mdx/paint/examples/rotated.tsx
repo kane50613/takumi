@@ -1,4 +1,4 @@
-import { paint } from "takumi-paint";
+import { paint } from "takumi-js/paint";
 
 export const ROTATIONS = [0, 15, 30] as const;
 

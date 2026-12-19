@@ -7,8 +7,7 @@
     "lucide-react": "catalog:",
     "react": "catalog:",
     "shiki": "catalog:",
-    "takumi-js": "workspace:*",
-    "takumi-pdf": "workspace:*"
+    "takumi-js": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "catalog:",

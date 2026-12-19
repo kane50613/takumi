@@ -30,7 +30,7 @@ The bytes a renderer downloads sit outside the pool, in its [download store](#do
 
 ## Which renderer owns a cache
 
-`render`, `renderAnimation`, `measure`, and `ImageResponse` share one renderer, which `takumi-js` creates the first time you call any of them. Its pool lives for the life of the process, and `cache` from `takumi-js` sets and reads it. `takumi-pdf` and `takumi-paint` export the same `cache` for the renderer behind their `render`, `measure`, and `paint`:
+`render`, `renderAnimation`, `measure`, and `ImageResponse` share one renderer, which `takumi-js` creates the first time you call any of them. Its pool lives for the life of the process, and `cache` from `takumi-js` sets and reads it. `takumi-js/pdf` and `takumi-js/paint` export the same `cache` for the renderer behind their `render`, `measure`, and `paint`:
 
 ```ts twoslash title="Size the shared renderer's cache"
 import { cache } from "takumi-js";
@@ -42,7 +42,7 @@ Call `cache.configure` at module scope, before the first render, and it costs no
 
 `cache.clear(kind)` drops what the shared renderer holds of one kind, `"images"`, `"glyphs"`, or `"styles"`, or empties the [download store](#downloaded-bytes) with `"downloads"`. `cache.clear()` drops all of them. Font files stay, fonts from a renderer's `fonts` option among them, since [Release fonts](#release-fonts) covers those. A renderer you create has the same `cache` object, as `renderer.cache`.
 
-A renderer from `createRenderer()`, in `takumi-js`, `takumi-pdf`, or `takumi-paint`, keeps a pool of its own. Create it once, outside the request handler, so what it keeps survives between renders.
+A renderer from `createRenderer()`, in `takumi-js`, `takumi-js/pdf`, or `takumi-js/paint`, keeps a pool of its own. Create it once, outside the request handler, so what it keeps survives between renders.
 
 ## Set a renderer's cache size
 
@@ -58,7 +58,7 @@ const renderer = createRenderer({
 
 Raise `maxBytes` when renders keep redoing work that earlier renders did, such as decoding the same images. A larger pool helps only when later renders reuse what it keeps, so benchmark your own content first. A `maxBytes` of `0` keeps nothing in the pool between renders, except the fonts from its `fonts` option, as [Release fonts](#release-fonts) describes.
 
-`createRenderer()` in `takumi-pdf` and `takumi-paint` takes the same `cache` option.
+`createRenderer()` in `takumi-js/pdf` and `takumi-js/paint` takes the same `cache` option.
 
 The options apply when the renderer is created. To change them, create another renderer.
 

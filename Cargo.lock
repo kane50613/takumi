@@ -1829,6 +1829,7 @@ name = "takumi-bindings-common"
 version = "0.0.0"
 dependencies = [
  "arc-swap",
+ "brotli-decompressor",
  "dlmalloc",
  "js-sys",
  "serde",
@@ -1868,6 +1869,7 @@ version = "0.40.1"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
+ "crc32fast",
  "cssparser",
  "data-url",
  "fdeflate",
@@ -1880,6 +1882,7 @@ dependencies = [
  "icu_segmenter",
  "image-webp",
  "imagesize",
+ "js-sys",
  "libwebp-sys",
  "libz-rs-sys",
  "log",
@@ -1900,6 +1903,7 @@ dependencies = [
  "thiserror",
  "typed-builder",
  "unicode-bidi",
+ "wasm-bindgen",
  "wuff",
  "xxhash-rust",
  "zlib-rs",
@@ -1920,18 +1924,6 @@ dependencies = [
  "takumi-bindings-common",
  "takumi-core",
  "takumi-raster",
-]
-
-[[package]]
-name = "takumi-paint-wasm"
-version = "0.0.0"
-dependencies = [
- "js-sys",
- "serde",
- "serde-wasm-bindgen",
- "takumi-bindings-common",
- "takumi-core",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1960,18 +1952,6 @@ dependencies = [
  "xmp-writer",
  "yoke",
  "zune-jpeg",
-]
-
-[[package]]
-name = "takumi-pdf-wasm"
-version = "0.0.0"
-dependencies = [
- "js-sys",
- "serde",
- "serde-wasm-bindgen",
- "takumi-bindings-common",
- "takumi-core",
- "wasm-bindgen",
 ]
 
 [[package]]

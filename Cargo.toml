@@ -6,8 +6,6 @@ members = [
   "takumi-raster",
   "takumi-svg",
   "takumi-pdf",
-  "takumi-pdf-js",
-  "takumi-paint",
   "takumi-cli",
   "takumi-bindings-common",
   "takumi-napi",
@@ -41,6 +39,7 @@ napi-build = "2"
 napi-derive = "3"
 pastey = "0.2"
 pdf-writer = "0.15"
+png = "0.18"
 precomputed-hash = "0.1"
 pretty_assertions = "1"
 quick-xml = "0.42"
@@ -71,6 +70,9 @@ version = "0.6.9"
 default-features = false
 features = ["rust-allocator"]
 
+[workspace.dependencies.crc32fast]
+version = "1.5"
+
 [workspace.dependencies.flate2]
 version = "1.1"
 default-features = false
@@ -80,10 +82,6 @@ features = ["zlib-rs"]
 version = "0.6"
 default-features = false
 features = ["std", "rust-allocator"]
-
-[workspace.dependencies.png]
-version = "0.18"
-features = ["zlib-rs"]
 
 [workspace.dependencies.clap]
 version = "4.6"
@@ -266,15 +264,10 @@ opt-level = "s"
 opt-level = "s"
 
 # PDF serialization and font subsetting: runs once per document, never per
-# pixel. Only reachable from takumi-pdf-wasm (napi graph excludes takumi-pdf).
+# pixel. Reachable from takumi-wasm's `pdf` feature and the napi binding.
 # takumi-pdf includes the vendored krilla fork.
 [profile.release.package.takumi-pdf]
 opt-level = "s"
-[profile.release.package.takumi-pdf-wasm]
-strip = "debuginfo"
-opt-level = "z"
-[profile.release.package.takumi-paint-wasm]
-opt-level = "z"
 [profile.release.package.write-fonts]
 opt-level = "z"
 [profile.release.package.pdf-writer]

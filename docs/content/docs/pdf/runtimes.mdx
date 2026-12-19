@@ -1,14 +1,16 @@
 ---
 title: Runtimes & frameworks
-description: Import takumi-pdf on Node.js, Bun, Cloudflare Workers, Next.js, or in the browser, and return a PDF from your framework's server route.
+description: Import takumi-js/pdf on Node.js and Bun, or takumi-js/wasm/pdf on Cloudflare Workers and in the browser, and return a PDF from your framework's server route.
 ---
 
-Use the default import on Node.js, Bun, and Cloudflare Workers. It loads the WebAssembly binary itself. To pass the binary yourself, import `takumi-pdf/no-init`.
+Pick the entry by runtime, as you do for images. `takumi-js/pdf` renders on the native addon in Node.js, Bun, and Deno. `takumi-js/wasm/pdf` renders with WebAssembly anywhere else, such as Cloudflare Workers and the browser. Both export the same `render`, `measure`, `createRenderer`, and `cache`.
 
-A server route returns the bytes with the `application/pdf` content type. In Next.js, import from `takumi-pdf/next` instead:
+The top-level functions render on the renderer that `takumi-js` or `takumi-js/wasm` renders images on, and on a renderer of your own when you pass `renderer`, so a PDF and an image share registered fonts and caches. On WebAssembly, the PDF code is a separate chunk of the binary, fetched the first time you render a PDF. An app that only renders images never loads it.
+
+A server route returns the bytes with the `application/pdf` content type:
 
 ```ts title="Return a PDF"
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 export async function GET() {
   const pdf = await render("<h1>Invoice 1042</h1>");
@@ -19,33 +21,24 @@ export async function GET() {
 
 The shape of the route depends on the framework, and a Worker answers from `fetch` instead. Each framework guide shows its own: [Next.js](/docs/frameworks/nextjs#render-a-pdf), [SvelteKit](/docs/frameworks/sveltekit#render-a-pdf), [TanStack Start](/docs/frameworks/tanstack-start#render-a-pdf), [Astro](/docs/frameworks/astro#render-a-pdf), and [Cloudflare Workers](/docs/frameworks/cloudflare-workers#render-a-pdf).
 
-## Next.js
-
-Import `takumi-pdf/next` in a Next.js route handler. It works on the Node.js runtime without a `serverExternalPackages` entry.
-
-```ts title="app/api/pdf/route.ts"
-import { render } from "takumi-pdf/next";
-```
-
 ## In the browser
 
-In a browser bundle, import from `takumi-pdf/no-init` and pass the binary from `takumi-pdf/wasm-url` as `module`:
+In a browser bundle, import from `takumi-js/wasm/pdf`. Pass the WebAssembly binary as `module` when your bundler cannot resolve `@takumi-rs/wasm/auto` for you:
 
-```ts title="Initialize in the browser"
-import { render } from "takumi-pdf/no-init";
-import wasmUrl from "takumi-pdf/wasm-url";
+```ts title="Render in the browser"
+import { render } from "takumi-js/wasm/pdf";
+import wasmUrl from "@takumi-rs/wasm/wasm-url";
 
-const pdf = await render("<h1>Invoice 1042</h1>", { module: wasmUrl });
+const pdf = await render("<h1>Invoice 1042</h1>", { module: fetch(wasmUrl) });
 ```
 
-The binary loads once per page load, so only the first render needs `module`. `createRenderer({ module: wasmUrl })` takes it the same way. `takumi-pdf/no-init` exports the same API as the default entry, so `render()` also takes a React element such as `<Invoice />`. To save the bytes as a file, wrap them in a `Blob`:
+The binary loads once per page, so only the first render needs `module`. `createRenderer({ module })` takes it the same way, and a render that passes that renderer needs no `module`. To save the bytes as a file, wrap them in a `Blob`:
 
 ```ts title="Download the PDF"
-import { render } from "takumi-pdf/no-init";
-import wasmUrl from "takumi-pdf/wasm-url";
+import { render } from "takumi-js/wasm/pdf";
 
 export async function downloadInvoice() {
-  const pdf = await render("<h1>Invoice 1042</h1>", { module: wasmUrl });
+  const pdf = await render("<h1>Invoice 1042</h1>");
   const link = document.createElement("a");
 
   link.href = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
@@ -55,11 +48,6 @@ export async function downloadInvoice() {
 }
 ```
 
-`takumi-pdf/wasm-url` resolves the binary with `new URL(specifier, import.meta.url)`, and Vite, webpack, and Turbopack rewrite that call to the asset they emit. The module has no top-level `await`, so it also works in a worker bundled as an IIFE.
+## The `takumi-pdf` package
 
-<Callout type="warn">
-  Keep the default entry in server code. A Vite SSR build leaves the URL pointing at the server
-  chunk, where the asset is not emitted.
-</Callout>
-
-On Turbopack, remove any `turbopack.rules` entry that maps `*.wasm` to `type: "wasm"`. That rule makes Turbopack instantiate the binary and look for wasm-bindgen glue the package does not ship.
+`takumi-pdf` re-exports `takumi-js/pdf` on Node.js, Bun, and Deno, and `takumi-js/wasm/pdf` everywhere else. Its `no-init`, `next`, and `wasm-url` entries are gone. Import from `takumi-js/pdf` or `takumi-js/wasm/pdf` in new code.

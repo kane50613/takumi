@@ -6,7 +6,7 @@ description: Every option render() takes, grouped by what it sets, and what it r
 `render()` lays out JSX, an HTML string, or a node tree across pages and resolves to the PDF bytes, a `Uint8Array`.
 
 ```ts twoslash title="Render a document"
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 const pdf = await render("<h1>Invoice 1042</h1>", { size: "letter", outline: true });
 ```

@@ -1,17 +1,17 @@
 ---
 title: Generate PDFs
-description: Install takumi-pdf, render your first PDF from JSX or HTML, and find the guide for your document.
+description: Install takumi-js, render your first PDF from JSX or HTML, and find the guide for your document.
 index: true
 ---
 
-`takumi-pdf` is takumi's PDF output, for invoices, reports, and other paged documents. Pass JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees), and style it with CSS or Tailwind. The renderer runs in WebAssembly and does not launch a browser.
+`takumi-js/pdf` is takumi's PDF output, for invoices, reports, and other paged documents. Pass JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees), and style it with CSS or Tailwind. The renderer runs in WebAssembly and does not launch a browser.
 
 It shares one layout engine, a port of Chromium's layout, with [image output](/docs) and the [paint tree](/docs/paint). Each output applies the same layout rules to a template. To turn an HTML file into a PDF without writing code, use the [command line](/docs/cli/pdf) instead.
 
 ## Install
 
 ```npm
-npm i takumi-pdf
+npm i takumi-js
 ```
 
 JSX input also needs `react`, which supplies the JSX runtime.
@@ -21,8 +21,8 @@ JSX input also needs `react`, which supplies the JSX runtime.
 Save this as `invoice.tsx` and run `bun invoice.tsx` to write `invoice.pdf`. On Node.js, compile the JSX first.
 
 ```tsx twoslash title="invoice.tsx"
-import { googleFonts, render } from "takumi-pdf";
-import { PageNumber, TotalPages } from "takumi-pdf/primitives";
+import { googleFonts, render } from "takumi-js/pdf";
+import { PageNumber, TotalPages } from "takumi-js/pdf";
 import { writeFile } from "node:fs/promises";
 
 const pdf = await render(
@@ -54,7 +54,7 @@ await writeFile("invoice.pdf", pdf);
 An HTML string goes through the same parser as `takumi-js`. A `<style>` tag in the string applies only to that render:
 
 ```ts twoslash title="Render HTML"
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 
 // [!code highlight:4]
 const pdf = await render(`
@@ -81,5 +81,5 @@ Headers, footers, and `measure()` take the same inputs.
 | Embed invoice XML or another file              | [Attachments](/docs/pdf/attachments)                                                                                                           |
 | Build a complete document                      | [Invoices](/docs/pdf/invoices), [Reports & statements](/docs/pdf/reports), [Charts](/docs/pdf/charts), [Tickets & receipts](/docs/pdf/tickets) |
 | Move from Puppeteer or react-pdf               | [From Puppeteer](/docs/pdf/migration/puppeteer), [From react-pdf](/docs/pdf/migration/react-pdf)                                               |
-| Compare takumi-pdf with other tools            | [Comparison](/docs/pdf/comparison)                                                                                                             |
+| Compare takumi with other tools                | [Comparison](/docs/pdf/comparison)                                                                                                             |
 | Look up every option                           | [`render()` reference](/docs/pdf/reference/render)                                                                                             |

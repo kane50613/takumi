@@ -10,12 +10,13 @@ use takumi_core::{
   layout::inline::{InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
   painter::{BoxFrame, OwnContent, PaintedInline},
   path_data::path_data,
-  resources::{font::FontError, glyph::ResolvedGlyph, image::to_data_url},
+  resources::{font::FontError, glyph::ResolvedGlyph},
   style::Affine,
 };
 
 use crate::{
   Frame, GlyphStroke, ImageKey, Rgba, SvgDocument,
+  href::png_data_url,
   render::{DocumentDevice, emit_inline_box},
 };
 
@@ -179,12 +180,7 @@ pub(crate) fn emit_run_glyphs(
           glyph: glyph_id,
           size: run.glyph_run.font_size.to_bits(),
         };
-        let Some(href) = doc.image_href(&key, || {
-          bitmap
-            .image
-            .encode_png()
-            .map(|png| to_data_url("image/png", &png))
-        }) else {
+        let Some(href) = doc.image_href(&key, || png_data_url(&bitmap.image)) else {
           continue;
         };
         doc.flush_glyph_uses(&mut uses, fill, stroke)?;

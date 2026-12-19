@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/pdf";
 import { loadFonts, loadImages } from "./assets";
 import * as Certificate from "./components/home-usecase-certificate";
 import * as Invoice from "./components/home-usecase-invoice";

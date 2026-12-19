@@ -9,14 +9,17 @@ use std::{
 use takumi_core::{
   paint::SpreadMethod,
   path_data::path_data,
-  resources::image::{
-    SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle, sniff_mime, to_data_url,
+  resources::{
+    deflate::Deflating,
+    image::{
+      SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle, sniff_mime, to_data_url,
+    },
   },
   style::{Affine, FillRule, ImageScalingAlgorithm, LineCap, LineJoin, ToCss},
 };
 use xxhash_rust::xxh3::Xxh3Default;
 
-use crate::{Frame, GradientStop, ImageKey, Rgba, SvgDocument};
+use crate::{Frame, GradientStop, ImageKey, Rgba, SvgDocument, href::png_data_url};
 
 /// Whether SVG elements can express all of `ops`, which leaves out filters.
 pub(crate) fn is_vector(ops: &[SvgOp]) -> bool {
@@ -121,7 +124,7 @@ impl SvgDocument {
           if *rendering == ImageScalingAlgorithm::Pixelated {
             self.start_tag("image");
             self.attr_frame(rect);
-            self.attr_escaped("href", &href);
+            self.attr_href(&href);
             self.attr_raw("image-rendering", "pixelated");
             self.finish_empty_tag();
           } else {
@@ -264,12 +267,10 @@ fn digest(data: &SvgImageData) -> u64 {
   hasher.finish()
 }
 
-fn image_href(data: &SvgImageData) -> Option<String> {
+fn image_href(data: &SvgImageData) -> Option<Deflating<String>> {
   match data {
-    SvgImageData::Encoded(bytes) => Some(to_data_url(sniff_mime(bytes), bytes)),
-    SvgImageData::Bitmap(buffer) => buffer
-      .encode_png()
-      .map(|png| to_data_url("image/png", &png)),
+    SvgImageData::Encoded(bytes) => Some(Deflating::ready(to_data_url(sniff_mime(bytes), bytes))),
+    SvgImageData::Bitmap(buffer) => png_data_url(buffer),
   }
 }
 

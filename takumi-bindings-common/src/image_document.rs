@@ -4,17 +4,19 @@ use std::{mem::replace, sync::Arc};
 
 use serde::de::IgnoredAny;
 use takumi_core::{
+  Result as CoreResult,
   layout::{needs::RenderNeeds, node::Node},
-  resources::image::to_data_url,
+  resources::{deflate::Deflating, image::to_data_url},
   style::StyleSheet,
 };
 use takumi_raster::{
-  MeasuredNode, SequentialScene, measure, needs, render, write_animation, write_image,
+  MeasuredNode, SequentialScene, measure, needs, render, write_animation_deflating,
+  write_image_deflating,
 };
 
 use crate::{
   Scenes, append_css,
-  document::{Context, Document},
+  document::{Context, Document, Rendering, nothing_held},
   error_code::ErrorCode,
   input::{ImageSource, decode_images},
   job::Inputs,
@@ -28,6 +30,7 @@ pub enum Output {
   Image,
   /// The image as a `data:` URL.
   DataUrl,
+  #[cfg(feature = "svg-output")]
   Svg,
   Measure,
 }
@@ -38,6 +41,7 @@ impl Output {
     match name {
       "image" => Some(Self::Image),
       "dataUrl" => Some(Self::DataUrl),
+      #[cfg(feature = "svg-output")]
       "svg" => Some(Self::Svg),
       "measure" => Some(Self::Measure),
       _ => None,
@@ -88,8 +92,12 @@ impl<S, T: Clone> Lazy<S, T> {
   }
 }
 
-/// A raster or SVG document: one tree, or an animation's scenes.
-pub struct ImageDocument<S>(Kind<S>);
+/// A raster or SVG document: one tree, or an animation's scenes, and the output it holds while
+/// its host deflates the PNG data in it.
+pub struct ImageDocument<S> {
+  kind: Kind<S>,
+  held: Option<Deflating<CoreResult<Rendered>>>,
+}
 
 enum Kind<S> {
   Single {
@@ -106,7 +114,7 @@ enum Kind<S> {
 impl<S> ImageDocument<S> {
   /// `source` rendered as `output` under `options`.
   pub fn single(source: S, options: RenderOptions, output: Output) -> Self {
-    Self(Kind::Single {
+    Self::new(Kind::Single {
       output,
       tree: Lazy::Pending(source),
       options,
@@ -115,15 +123,19 @@ impl<S> ImageDocument<S> {
 
   /// An animation of `scenes` under `options`.
   pub fn animation(scenes: Vec<(S, u32)>, options: RenderAnimationOptions<IgnoredAny>) -> Self {
-    Self(Kind::Animation {
+    Self::new(Kind::Animation {
       scenes: Lazy::Pending(scenes),
       options,
     })
   }
 
+  fn new(kind: Kind<S>) -> Self {
+    Self { kind, held: None }
+  }
+
   /// The images the render provides, taken from its options.
   pub fn take_images(&mut self) -> Vec<ImageSource> {
-    match &mut self.0 {
+    match &mut self.kind {
       Kind::Single { options, .. } => options.images.take(),
       Kind::Animation { options, .. } => options.images.take(),
     }
@@ -139,7 +151,7 @@ impl<S> ImageDocument<S> {
       )
     };
 
-    match &mut self.0 {
+    match &mut self.kind {
       Kind::Single { tree, options, .. } => {
         let css = options.css.take();
 
@@ -177,7 +189,7 @@ impl<S> ImageDocument<S> {
 
   /// The families and grapheme images of `inputs` set on the options.
   fn apply(&mut self, inputs: &Inputs<'_>) {
-    match &mut self.0 {
+    match &mut self.kind {
       Kind::Single { options, .. } => {
         options.font_families.clone_from(&inputs.font_families);
         options.grapheme_images = Some(inputs.grapheme_images.clone());
@@ -209,7 +221,7 @@ impl<C: Context> Document<C> for ImageDocument<C::Source> {
       inputs.images.iter().filter(|image| image.is_svg()),
     );
 
-    match (tree, &mut self.0) {
+    match (tree, &mut self.kind) {
       (Tree::Single(node, stylesheet), Kind::Single { options, .. }) => {
         let draw = Draw {
           fonts: &inputs.fonts,
@@ -244,7 +256,32 @@ impl<C: Context> Document<C> for ImageDocument<C::Source> {
     }
   }
 
-  fn render(&mut self, context: &C, inputs: Inputs<'_>) -> Result<Rendered, C::Error> {
+  fn render(&mut self, context: &C, inputs: Inputs<'_>) -> Result<Rendering<Rendered>, C::Error> {
+    match self.draw(context, inputs)?.try_ready() {
+      Ok(rendered) => rendered.map(Rendering::Output).map_err(C::fail),
+      Err(mut held) => {
+        let data = held.take_needs();
+
+        self.held = Some(held);
+        Ok(Rendering::Deflate(data))
+      }
+    }
+  }
+
+  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Rendered, C::Error> {
+    let held = self.held.take().ok_or_else(nothing_held::<C>)?;
+
+    held.finish(streams).map_err(C::fail)?.map_err(C::fail)
+  }
+}
+
+impl<S> ImageDocument<S> {
+  /// The output under `inputs`, finished once its PNG data deflates.
+  fn draw<C: Context<Source = S>>(
+    &mut self,
+    context: &C,
+    inputs: Inputs<'_>,
+  ) -> Result<Deflating<CoreResult<Rendered>>, C::Error> {
     let tree = self.parsed(context)?;
 
     self.apply(&inputs);
@@ -258,7 +295,7 @@ impl<C: Context> Document<C> for ImageDocument<C::Source> {
       images: decode_images(context.cache(), inputs.images),
     };
 
-    match (tree, &mut self.0) {
+    match (tree, &mut self.kind) {
       (
         Tree::Single(node, _),
         Kind::Single {
@@ -272,13 +309,14 @@ impl<C: Context> Document<C> for ImageDocument<C::Source> {
             .raster(options.quality, options.lossless);
           let image = render(options.raster(node, draw).map_err(C::fail)?).map_err(C::fail)?;
           let Some(format) = format else {
-            return Ok(Rendered::Bytes(image.into_raw()));
+            return Ok(Deflating::ready(Ok(Rendered::Bytes(image.into_raw()))));
           };
-          let mut buffer = Vec::new();
 
-          write_image(&image, &mut buffer, format).map_err(C::fail)?;
-
-          Ok(Rendered::Bytes(buffer))
+          Ok(
+            write_image_deflating(&image, format)
+              .map_err(C::fail)?
+              .map(|bytes| bytes.map(Rendered::Bytes)),
+          )
         }
         Output::DataUrl => {
           let Some(format) = options.format.unwrap_or_default().raster(None, None) else {
@@ -288,18 +326,27 @@ impl<C: Context> Document<C> for ImageDocument<C::Source> {
             ));
           };
           let image = render(options.raster(node, draw).map_err(C::fail)?).map_err(C::fail)?;
-          let mut buffer = Vec::new();
+          let content_type = format.content_type();
 
-          write_image(&image, &mut buffer, format).map_err(C::fail)?;
-
-          Ok(Rendered::Text(to_data_url(format.content_type(), &buffer)))
+          Ok(
+            write_image_deflating(&image, format)
+              .map_err(C::fail)?
+              .map(move |bytes| {
+                bytes.map(|bytes| Rendered::Text(to_data_url(content_type, &bytes)))
+              }),
+          )
         }
-        Output::Svg => Ok(Rendered::Text(
-          takumi_svg::render(options.svg(node, draw).map_err(C::fail)?).map_err(C::fail)?,
-        )),
-        Output::Measure => Ok(Rendered::Measured(
+        #[cfg(feature = "svg-output")]
+        #[cfg(feature = "svg-output")]
+        Output::Svg => Ok(
+          options
+            .render_svg(node, draw)
+            .map_err(C::fail)?
+            .map(|svg| Ok(Rendered::Text(svg))),
+        ),
+        Output::Measure => Ok(Deflating::ready(Ok(Rendered::Measured(
           measure(options.raster(node, draw).map_err(C::fail)?).map_err(C::fail)?,
-        )),
+        )))),
       },
       (Tree::Scenes(nodes, _), Kind::Animation { options, .. }) => {
         let format = options
@@ -317,11 +364,12 @@ impl<C: Context> Document<C> for ImageDocument<C::Source> {
               .build()
           })
           .collect::<Vec<_>>();
-        let mut buffer = Vec::new();
 
-        write_animation(&scenes, options.fps, format, &mut buffer).map_err(C::fail)?;
-
-        Ok(Rendered::Bytes(buffer))
+        Ok(
+          write_animation_deflating(&scenes, options.fps, format)
+            .map_err(C::fail)?
+            .map(|bytes| bytes.map(Rendered::Bytes)),
+        )
       }
       _ => Err(C::error(
         ErrorCode::Internal,

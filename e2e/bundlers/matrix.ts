@@ -15,6 +15,8 @@ export interface Cell {
   /** Runs from a copy of `out` with no parent node_modules. Off for outputs that import their dependencies. */
   isolated: boolean;
   backend: "native" | "wasm";
+  /** The WebAssembly chunks the output ships, such as `pdf`. The others must stay out. */
+  chunks?: string[];
   /** Why the cell fails. A cell that passes while it has one fails the job. */
   expectedFailure?: string;
 }
@@ -42,6 +44,19 @@ export const cells: Cell[] = [
     entry: "worker.js",
     isolated: false,
     backend: "wasm",
+    // Each output's chunk loads through a dynamic import, which Wrangler bundles.
+    chunks: ["raster", "svg"],
+  },
+  {
+    name: "wrangler with PDF and paint",
+    cwd: "wrangler-documents",
+    build: ["../node_modules/.bin/wrangler", "deploy", "--dry-run", "--outdir", "out"],
+    out: "out",
+    runtime: "workerd",
+    entry: "worker-documents.js",
+    isolated: false,
+    backend: "wasm",
+    chunks: ["raster", "svg", "pdf", "paint"],
   },
   {
     name: "@cloudflare/vite-plugin",
@@ -83,6 +98,29 @@ export const cells: Cell[] = [
     entry: "index.js",
     isolated: false,
     backend: "wasm",
+  },
+  {
+    name: "vite browser",
+    env: { E2E_ENTRY: "browser" },
+    build: ["node_modules/.bin/vite", "build", "-c", "vite.browser.config.ts"],
+    out: "out/vite-browser-browser",
+    runtime: "bun",
+    entry: "index.js",
+    isolated: true,
+    backend: "wasm",
+    // Emitted for each image output, and fetched only when one runs.
+    chunks: ["raster", "svg"],
+  },
+  {
+    name: "vite browser with PDF and paint",
+    env: { E2E_ENTRY: "browser-documents" },
+    build: ["node_modules/.bin/vite", "build", "-c", "vite.browser.config.ts"],
+    out: "out/vite-browser-browser-documents",
+    runtime: "bun",
+    entry: "index.js",
+    isolated: true,
+    backend: "wasm",
+    chunks: ["raster", "svg", "pdf", "paint"],
   },
   {
     name: "vite ssr noExternal",

@@ -7,7 +7,7 @@ use napi::{Env, bindgen_prelude::*, sys};
 use napi_derive::napi;
 use takumi_bindings_common::{
   FontStore,
-  document::{Context, Document, Stepped, advance},
+  document::{Context, Document, Rendering, Stepped, advance},
   error_code::ErrorCode,
   image_document::{ImageDocument, Rendered},
   input::ImageSource,
@@ -85,10 +85,25 @@ impl Document<RendererState> for JobDocument {
     }
   }
 
-  fn render(&mut self, context: &RendererState, inputs: Inputs<'_>) -> Result<JobOutput> {
+  fn render(
+    &mut self,
+    context: &RendererState,
+    inputs: Inputs<'_>,
+  ) -> Result<Rendering<JobOutput>> {
     match self {
-      Self::Image(document) => document.render(context, inputs).map(JobOutput::Image),
-      Self::Pdf(document) => document.render(context, inputs).map(JobOutput::Pdf),
+      Self::Image(document) => Ok(document.render(context, inputs)?.map(JobOutput::Image)),
+      Self::Pdf(document) => Ok(document.render(context, inputs)?.map(JobOutput::Pdf)),
+    }
+  }
+
+  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<JobOutput> {
+    match self {
+      Self::Image(document) => {
+        Document::<RendererState>::finish(&mut **document, streams).map(JobOutput::Image)
+      }
+      Self::Pdf(document) => {
+        Document::<RendererState>::finish(&mut **document, streams).map(JobOutput::Pdf)
+      }
     }
   }
 }

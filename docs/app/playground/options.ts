@@ -1,5 +1,5 @@
 import type { CssEntry } from "./schema";
-import type { RenderOptions } from "takumi-pdf";
+import type { RenderOptions } from "takumi-js/pdf";
 
 // `Omit` collapses a union, which would lose the paged/viewport split that makes
 // the PDF options self-documenting in the editor.

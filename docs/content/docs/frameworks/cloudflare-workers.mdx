@@ -52,8 +52,10 @@ Takumi renders in a Worker on its WebAssembly backend, which you import from `ta
     The default configuration works:
 
     ```jsonc title="wrangler.jsonc"
-    { "name": "og", "main": "src/worker.ts", "compatibility_date": "2025-10-30" }
+    { "name": "og", "main": "src/worker.ts", "compatibility_date": "2026-08-04" }
     ```
+
+    Takumi decompresses WOFF2 fonts with `node:zlib`, which Workers provide by default from compatibility date `2026-08-04`. With an earlier date, add `"compatibility_flags": ["nodejs_compat"]`.
 
     Run `npx wrangler dev`, then open `/?title=Hello`.
 
@@ -62,14 +64,14 @@ Takumi renders in a Worker on its WebAssembly backend, which you import from `ta
 
 ## Render a PDF
 
-[`takumi-pdf`](/docs/pdf) also resolves the `workerd` condition, so a Worker returns a PDF with no extra configuration either.
+[`takumi-js/wasm/pdf`](/docs/pdf) renders on the same WebAssembly binary as images, so a Worker returns a PDF with no extra configuration either. The PDF code is a separate chunk that the Worker loads only when it renders a PDF.
 
 ```npm
-npm i takumi-pdf
+npm i takumi-js @takumi-rs/wasm
 ```
 
 ```ts title="src/worker.ts"
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/wasm/pdf";
 
 export default {
   async fetch(): Promise<Response> {

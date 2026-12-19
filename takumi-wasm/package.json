@@ -22,6 +22,10 @@
   "files": [
     "pkg/takumi_wasm_bg.wasm.d.ts",
     "pkg/takumi_wasm_bg.wasm",
+    "pkg/takumi_wasm_raster.wasm",
+    "pkg/takumi_wasm_paint.wasm",
+    "pkg/takumi_wasm_pdf.wasm",
+    "pkg/takumi_wasm_svg.wasm",
     "dist",
     "bundlers"
   ],
@@ -29,6 +33,15 @@
   "main": "./dist/export.cjs",
   "module": "./dist/export.mjs",
   "types": "./dist/export.d.mts",
+  "imports": {
+    "#brotli": {
+      "workerd": "./bundlers/no-brotli.mjs",
+      "bun": "./bundlers/no-brotli.mjs",
+      "deno": "./bundlers/no-brotli.mjs",
+      "node": "./bundlers/no-brotli.mjs",
+      "default": "brotli/dec/decode.js"
+    }
+  },
   "exports": {
     ".": {
       "import": {
@@ -38,6 +51,26 @@
       "require": {
         "types": "./dist/export.d.cts",
         "default": "./dist/export.cjs"
+      }
+    },
+    "./pdf": {
+      "import": {
+        "types": "./dist/pdf.d.mts",
+        "default": "./dist/pdf.mjs"
+      },
+      "require": {
+        "types": "./dist/pdf.d.cts",
+        "default": "./dist/pdf.cjs"
+      }
+    },
+    "./paint": {
+      "import": {
+        "types": "./dist/paint.d.mts",
+        "default": "./dist/paint.mjs"
+      },
+      "require": {
+        "types": "./dist/paint.d.cts",
+        "default": "./dist/paint.cjs"
       }
     },
     "./node": {
@@ -103,6 +136,166 @@
         "default": "./bundlers/vite.mjs"
       }
     },
+    "./chunks/raster": {
+      "unwasm": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.next.mjs"
+      },
+      "bun": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.bun.mjs"
+      },
+      "workerd": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.workerd.mjs"
+      },
+      "webpack": {
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/raster.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/raster.browser.mjs"
+        }
+      },
+      "browser": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.browser.mjs"
+      },
+      "module": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.vite.mjs"
+      },
+      "node": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.node.mjs"
+      },
+      "default": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/raster.vite.mjs"
+      }
+    },
+    "./chunks/svg": {
+      "unwasm": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.next.mjs"
+      },
+      "bun": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.bun.mjs"
+      },
+      "workerd": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.workerd.mjs"
+      },
+      "webpack": {
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/svg.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/svg.browser.mjs"
+        }
+      },
+      "browser": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.browser.mjs"
+      },
+      "module": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.vite.mjs"
+      },
+      "node": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.node.mjs"
+      },
+      "default": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/svg.vite.mjs"
+      }
+    },
+    "./chunks/pdf": {
+      "unwasm": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.next.mjs"
+      },
+      "bun": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.bun.mjs"
+      },
+      "workerd": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.workerd.mjs"
+      },
+      "webpack": {
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/pdf.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/pdf.browser.mjs"
+        }
+      },
+      "browser": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.browser.mjs"
+      },
+      "module": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.vite.mjs"
+      },
+      "node": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.node.mjs"
+      },
+      "default": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/pdf.vite.mjs"
+      }
+    },
+    "./chunks/paint": {
+      "unwasm": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.next.mjs"
+      },
+      "bun": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.bun.mjs"
+      },
+      "workerd": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.workerd.mjs"
+      },
+      "webpack": {
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/paint.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/paint.browser.mjs"
+        }
+      },
+      "browser": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.browser.mjs"
+      },
+      "module": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.vite.mjs"
+      },
+      "node": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.node.mjs"
+      },
+      "default": {
+        "types": "./bundlers/chunk.d.ts",
+        "default": "./bundlers/paint.vite.mjs"
+      }
+    },
     "./takumi_wasm_bg.wasm": {
       "types": "./pkg/takumi_wasm_bg.wasm.d.ts",
       "default": "./pkg/takumi_wasm_bg.wasm"
@@ -123,11 +316,14 @@
     }
   },
   "scripts": {
-    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' && bun ../scripts/wasm-opt.mts pkg/takumi_wasm_bg.wasm && bun build:js",
+    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' && bun ../scripts/wasm-split.mts pkg takumi_wasm chunks.json && bun build:js",
     "build:js": "tsdown",
     "build:debug": "wasm-pack build --no-pack --dev --out-dir pkg --target web -- --locked && bun build:js",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "bun check"
+  },
+  "dependencies": {
+    "brotli": "1.3.3"
   },
   "devDependencies": {
     "@takumi-rs/bindings-js": "workspace:*",

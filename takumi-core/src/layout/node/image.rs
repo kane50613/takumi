@@ -209,7 +209,7 @@ mod tests {
     assert_matches!(source, ImageSource::Svg(_));
   }
 
-  #[cfg(feature = "png")]
+  #[cfg(feature = "zlib")]
   #[test]
   fn a_data_uri_decodes_once_per_cache() {
     use std::sync::Arc;

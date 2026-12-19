@@ -9,8 +9,18 @@
 //! glyph its `unicodeRange` claims moves the character on to the next family, as a browser does. The
 //! next read reports either. Each URL and listed font loads at most once, so a font the renderer
 //! evicts to fit another cannot loop the reads.
+//!
+//! A build without the `brotli` feature asks its host to decompress the brotli stream of each WOFF2
+//! font it is handed, and rebuilds the font from what the host returns. A build without the `zlib`
+//! feature asks its host to deflate the PNG data of a render's output, and holds the render's
+//! warnings until it has.
 
-use std::{collections::HashSet, fmt, mem::take, sync::Arc};
+use std::{
+  collections::HashSet,
+  fmt,
+  mem::{replace, take},
+  sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 use takumi_core::{
@@ -20,7 +30,14 @@ use takumi_core::{
     inline::GraphemeImages,
     needs::{Fallback, RenderNeeds},
   },
-  resources::{cache::CacheMode, font::FontError},
+  resources::{
+    cache::CacheMode,
+    deflate::Deflate,
+    font::{
+      FontError,
+      woff2::{Woff2, Woff2Error},
+    },
+  },
 };
 
 use crate::{
@@ -31,6 +48,9 @@ use crate::{
 
 /// The characters a missing-glyph warning names before it counts the rest.
 const SHOWN_CHARACTERS: usize = 20;
+
+/// The magic number a WOFF2 file starts with.
+const WOFF2_SIGNATURE: &[u8] = b"wOF2";
 
 /// A font of a render's `fonts` list, or one its `loadFallbacks` returned, described before its
 /// bytes arrive.
@@ -47,6 +67,13 @@ pub struct JobFont {
   /// The render goes on without it when it fails, as `@font-face` moves on past a failed `src`.
   #[serde(default)]
   optional: bool,
+}
+
+impl JobFont {
+  /// The key the renderer keeps it under.
+  pub fn key(&self) -> &str {
+    &self.key
+  }
 }
 
 /// What a job reads its source with besides the source and its layout.
@@ -85,6 +112,12 @@ pub struct Needs {
   /// The graphemes no font draws, for the host's `loadFallbacks`.
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub fallbacks: Vec<Fallback>,
+  /// The data the host decompresses, in the order the next answer's `decompressed` follows.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub decompress: Vec<Compressed>,
+  /// The data the host compresses, in the order the next answer's `compressed` follows.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub compress: Vec<Uncompressed>,
 }
 
 impl Needs {
@@ -93,6 +126,40 @@ impl Needs {
       && self.font_files.is_empty()
       && self.fonts.is_empty()
       && self.fallbacks.is_empty()
+      && self.decompress.is_empty()
+      && self.compress.is_empty()
+  }
+}
+
+/// Data the host decompresses, as a `DecompressionStream` of `format` would.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Compressed {
+  /// The `DecompressionStream` format, `"brotli"` for the stream of a WOFF2 font.
+  pub format: &'static str,
+  #[serde(with = "serde_bytes")]
+  pub data: Vec<u8>,
+  /// The exact length the data decompresses to, past which the host stops.
+  pub length: usize,
+}
+
+/// Data the host compresses, as a `CompressionStream` of `format` would.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Uncompressed {
+  /// The `CompressionStream` format, `"deflate"` for a zlib stream.
+  pub format: &'static str,
+  #[serde(with = "serde_bytes")]
+  pub data: Vec<u8>,
+  /// The zlib level, from 0 to 9, for a host that can choose one.
+  pub level: u8,
+}
+
+impl From<Deflate> for Uncompressed {
+  fn from(deflate: Deflate) -> Self {
+    Self {
+      format: "deflate",
+      data: deflate.data,
+      level: deflate.level,
+    }
   }
 }
 
@@ -106,6 +173,32 @@ pub struct Answer {
   pub fonts: Vec<FetchedFont>,
   /// What `loadFallbacks` returned, when the job asked.
   pub fallbacks: Option<FallbackAssets>,
+  /// What the host decompressed, in the order the job asked.
+  pub decompressed: Vec<Processed>,
+  /// What the host compressed, in the order the job asked.
+  pub compressed: Vec<Processed>,
+}
+
+impl Answer {
+  /// The indices of the blobs that hold fonts.
+  fn font_blobs(&self) -> Vec<usize> {
+    let fallbacks = self.fallbacks.iter().flat_map(|assets| &assets.fonts);
+
+    self
+      .font_files
+      .iter()
+      .filter_map(|fetched| fetched.blob)
+      .chain(self.fonts.iter().filter_map(|fetched| fetched.blob))
+      .chain(fallbacks.filter_map(|fetched| fetched.blob))
+      .collect()
+  }
+}
+
+/// The blob holding what the host made of data the job handed it, or why it failed.
+#[derive(Deserialize)]
+pub struct Processed {
+  pub blob: Option<usize>,
+  pub error: Option<String>,
 }
 
 /// A resource fetched by URL: the blob holding its bytes, why it failed, or neither when it was
@@ -241,9 +334,27 @@ enum Fallbacks {
   Asked,
 }
 
+/// A blob the host sent, or why the WOFF2 font it held failed to rebuild.
+type Blob = Result<Vec<u8>, FontError>;
+
+/// An answer held while the host decompresses the WOFF2 fonts among its blobs.
+struct Held {
+  answer: Answer,
+  blobs: Vec<Blob>,
+  /// The index of each blob the host decompresses the stream of, in the order the job asked.
+  fonts: Vec<usize>,
+}
+
 /// A render in progress. It holds a lease on every font file it uses until [`Job::close`].
 pub struct Job {
   lease: u32,
+  /// Registers its fonts for good, as `registerFont` does.
+  pins: bool,
+  /// Asks the host to decompress the stream of each WOFF2 font, which this build cannot.
+  decompresses: bool,
+  held: Option<Held>,
+  /// The warnings of a render whose output waits on the host to compress its data.
+  compressing: Option<Vec<JobWarning>>,
   fonts: Vec<Listed>,
   /// The render listed fonts, so it falls back through the families they register.
   listed: bool,
@@ -289,6 +400,10 @@ impl Job {
 
     Self {
       lease: store.lease_fonts(),
+      pins: false,
+      decompresses: !cfg!(feature = "brotli"),
+      held: None,
+      compressing: None,
       subsets: fonts.iter().any(|listed| listed.font.options.is_subset()),
       fonts,
       listed,
@@ -313,6 +428,26 @@ impl Job {
     }
   }
 
+  /// A job registering `font` for good, as `registerFont` does, whose first step takes its bytes
+  /// as the font of index 0.
+  pub fn registration(store: &FontStore, font: JobFont) -> Self {
+    let mut job = Self::new(
+      store,
+      JobPlan {
+        fonts: Some(vec![JobFont {
+          transient: false,
+          optional: false,
+          ..font
+        }]),
+        ..JobPlan::default()
+      },
+      Vec::new(),
+    );
+
+    job.pins = true;
+    job
+  }
+
   /// Takes what the host fetched, then reads with `read` until the job needs more or is ready.
   pub fn step<E: From<JobError>>(
     &mut self,
@@ -321,6 +456,11 @@ impl Job {
     blobs: Vec<Vec<u8>>,
     read: &mut dyn FnMut(Inputs<'_>) -> Result<RenderNeeds, E>,
   ) -> Result<Step, E> {
+    let (answer, blobs) = match self.unpack(answer, blobs) {
+      Ok(unpacked) => unpacked,
+      Err(needs) => return Ok(Step::Needs(*needs)),
+    };
+
     self.take(store, answer, blobs)?;
 
     loop {
@@ -386,6 +526,46 @@ impl Job {
 
       return Ok(Step::Ready);
     }
+  }
+
+  /// Asks the host to deflate `data` for a render that gave `warnings`, which the job holds until
+  /// [`Self::compressed`].
+  pub fn compress(&mut self, data: Vec<Deflate>, warnings: Vec<JobWarning>) -> Needs {
+    self.compressing = Some(warnings);
+
+    Needs {
+      compress: data.into_iter().map(Uncompressed::from).collect(),
+      ..Needs::default()
+    }
+  }
+
+  /// Whether the job waits on the host to compress the data of a render.
+  pub fn is_compressing(&self) -> bool {
+    self.compressing.is_some()
+  }
+
+  /// The warnings of the render whose data the job asked the host to compress, with the streams in
+  /// `answer` and `blobs`, or why the host failed to compress one.
+  pub fn compressed(
+    &mut self,
+    answer: Answer,
+    mut blobs: Vec<Vec<u8>>,
+  ) -> (Vec<JobWarning>, Result<Vec<Vec<u8>>, String>) {
+    let warnings = self.compressing.take().unwrap_or_default();
+    let streams = answer
+      .compressed
+      .into_iter()
+      .map(|compressed| match (compressed.blob, compressed.error) {
+        (_, Some(error)) => Err(error),
+        (Some(blob), None) => blobs
+          .get_mut(blob)
+          .map(take)
+          .ok_or_else(|| format!("the answer has no blob {blob}")),
+        (None, None) => Err("the answer names no blob".to_owned()),
+      })
+      .collect();
+
+    (warnings, streams)
   }
 
   /// Leases again the `@font-face` files the render draws with, so the cache counts them used as
@@ -462,7 +642,7 @@ impl Job {
         continue;
       }
 
-      match store.cached(&listed.font.key, false, Some(self.lease)) {
+      match store.cached(&listed.font.key, self.pins, Some(self.lease)) {
         Some(families) => {
           // A font the store held before stays, whatever this render's `cache` says.
           if !listed.font.transient {
@@ -541,23 +721,100 @@ impl Job {
     needs
   }
 
+  /// `answer` and its blobs, each WOFF2 font among them rebuilt from the stream the host
+  /// decompressed, or what the host decompresses first, holding the answer until it has.
+  fn unpack(
+    &mut self,
+    answer: Answer,
+    blobs: Vec<Vec<u8>>,
+  ) -> Result<(Answer, Vec<Blob>), Box<Needs>> {
+    if let Some(mut held) = self.held.take() {
+      for (&index, decompressed) in held.fonts.iter().zip(answer.decompressed) {
+        let stream = decompressed.blob.and_then(|blob| blobs.get(blob));
+
+        if let Some(Ok(file)) = held.blobs.get(index) {
+          let rebuilt = match stream {
+            Some(stream) => Woff2::parse(file).and_then(|woff2| woff2.into_sfnt_from(stream)),
+            None => Err(Woff2Error::Brotli),
+          };
+
+          held.blobs[index] = rebuilt.map_err(|error| FontError::Woff(Box::new(error)));
+        }
+      }
+
+      return Ok((held.answer, held.blobs));
+    }
+
+    let mut blobs: Vec<Blob> = blobs.into_iter().map(Ok).collect();
+
+    if !self.decompresses {
+      return Ok((answer, blobs));
+    }
+
+    let mut fonts = Vec::new();
+    let mut decompress = Vec::new();
+
+    for index in answer.font_blobs() {
+      let Some(Ok(file)) = blobs.get(index) else {
+        continue;
+      };
+
+      if !file.starts_with(WOFF2_SIGNATURE) || fonts.contains(&index) {
+        continue;
+      }
+
+      let stream = Woff2::parse(file).map(|woff2| Compressed {
+        format: "brotli",
+        data: woff2.compressed().to_vec(),
+        length: woff2.decompressed_len(),
+      });
+
+      match stream {
+        Ok(stream) => {
+          decompress.push(stream);
+          fonts.push(index);
+        }
+        Err(error) => blobs[index] = Err(FontError::Woff(Box::new(error))),
+      }
+    }
+
+    if fonts.is_empty() {
+      return Ok((answer, blobs));
+    }
+
+    self.held = Some(Held {
+      answer,
+      blobs,
+      fonts,
+    });
+
+    Err(Box::new(Needs {
+      decompress,
+      ..Needs::default()
+    }))
+  }
+
   /// Registers what the host fetched.
   fn take<E: From<JobError>>(
     &mut self,
     store: &FontStore,
     answer: Answer,
-    mut blobs: Vec<Vec<u8>>,
+    mut blobs: Vec<Blob>,
   ) -> Result<(), E> {
-    let mut blob = |index: Option<usize>| index.and_then(|index| blobs.get_mut(index)).map(take);
+    let mut blob = |index: Option<usize>| {
+      index
+        .and_then(|index| blobs.get_mut(index))
+        .map(|blob| replace(blob, Ok(Vec::new())))
+    };
 
     for fetched in answer.images {
       match blob(fetched.blob) {
-        Some(data) => {
+        Some(Ok(data)) => {
           self
             .images
             .push(ImageSource::fetched(&fetched.url, data, self.image_cache));
         }
-        None => {
+        _ => {
           let reason = fetched.error.unwrap_or_default();
 
           // A grapheme whose image failed falls back to the fonts.
@@ -572,9 +829,10 @@ impl Job {
     for fetched in answer.font_files {
       let url = fetched.url;
       let loaded = match blob(fetched.blob) {
-        Some(data) => store
+        Some(Ok(data)) => store
           .cache_font_file(&url, data, Some(self.lease))
           .map_err(|error| error.to_string()),
+        Some(Err(error)) => Err(error.to_string()),
         None => Err(fetched.error.unwrap_or_default()),
       };
 
@@ -636,7 +894,7 @@ impl Job {
     &mut self,
     store: &FontStore,
     id: usize,
-    data: Option<Vec<u8>>,
+    data: Option<Blob>,
     error: Option<String>,
   ) -> Result<(), JobError> {
     let Some(listed) = self.fonts.get_mut(id) else {
@@ -648,7 +906,7 @@ impl Job {
     // render that keeps it is not undone.
     if let Some(families) = data
       .as_ref()
-      .and_then(|_| store.cached(&font.key, false, Some(self.lease)))
+      .and_then(|_| store.cached(&font.key, self.pins, Some(self.lease)))
     {
       if !font.transient {
         store.keep(&font.key, true);
@@ -659,19 +917,23 @@ impl Job {
       return Ok(());
     }
 
+    let retention = if self.pins {
+      Retention::Pinned
+    } else if font.transient {
+      Retention::Transient
+    } else {
+      Retention::Evictable
+    };
     let registered = match data {
-      Some(data) => store
+      Some(Ok(data)) => store
         .register(
           Font::new(data, font.options.clone()),
           Some(&font.key),
-          if font.transient {
-            Retention::Transient
-          } else {
-            Retention::Evictable
-          },
+          retention,
           Some(self.lease),
         )
         .map_err(JobError::Font),
+      Some(Err(error)) => Err(JobError::Font(error)),
       None => Err(JobError::Load {
         source: font.key.clone(),
         reason: error.unwrap_or_default(),
@@ -836,6 +1098,7 @@ fn without_repeats(warnings: Vec<JobWarning>, seen: &[JobWarning]) -> Vec<JobWar
 mod tests {
   use std::{collections::VecDeque, fs};
 
+  use brotli_decompressor::BrotliDecompress;
   use takumi_core::{Cache, layout::needs::Fallback};
 
   use super::*;
@@ -885,6 +1148,8 @@ mod tests {
         })
         .unwrap_or_default(),
       fallbacks: Vec::new(),
+      decompress: Vec::new(),
+      compress: Vec::new(),
     }
   }
 
@@ -1137,6 +1402,148 @@ mod tests {
       Step::Needs(needs(r#"{ "fonts": [0] }"#))
     );
     job.close(&store);
+  }
+
+  /// The brotli stream of the WOFF2 file `woff2`, decompressed.
+  fn decompressed(woff2: &[u8]) -> Vec<u8> {
+    let mut stream = Vec::new();
+
+    BrotliDecompress(&mut Woff2::parse(woff2).unwrap().compressed(), &mut stream).unwrap();
+    stream
+  }
+
+  #[test]
+  fn asks_the_host_to_decompress_a_woff2_font_and_registers_what_it_rebuilds() {
+    let store = store();
+    let mut job = Job::new(
+      &store,
+      plan(r#"{ "fonts": [{ "key": "jakarta", "options": { "name": "Jakarta" } }] }"#),
+      Vec::new(),
+    );
+    let mut script = Script::new(Vec::new());
+    let bytes = font_bytes();
+    let woff2 = Woff2::parse(&bytes).unwrap();
+
+    job.decompresses = true;
+    script
+      .step(&mut job, &store, Answer::default(), Vec::new())
+      .unwrap();
+
+    assert_eq!(
+      script
+        .step(
+          &mut job,
+          &store,
+          answer(r#"{ "fonts": [{ "index": 0, "blob": 0 }] }"#),
+          vec![font_bytes()]
+        )
+        .unwrap(),
+      Step::Needs(Needs {
+        decompress: vec![Compressed {
+          format: "brotli",
+          data: woff2.compressed().to_vec(),
+          length: woff2.decompressed_len(),
+        }],
+        ..Needs::default()
+      })
+    );
+    assert_eq!(
+      script
+        .step(
+          &mut job,
+          &store,
+          answer(r#"{ "decompressed": [{ "blob": 0 }] }"#),
+          vec![decompressed(&bytes)]
+        )
+        .unwrap(),
+      Step::Ready
+    );
+    assert_eq!(
+      job.inputs(&store).font_families,
+      Some(vec!["Jakarta".to_owned()])
+    );
+    job.close(&store);
+  }
+
+  #[test]
+  fn a_woff2_font_the_host_fails_to_decompress_fails_as_a_bad_stream() {
+    let store = store();
+    let mut job = Job::new(
+      &store,
+      plan(r#"{ "fonts": [{ "key": "jakarta", "options": { "name": "Jakarta" } }] }"#),
+      Vec::new(),
+    );
+    let mut script = Script::new(Vec::new());
+
+    job.decompresses = true;
+    script
+      .step(&mut job, &store, Answer::default(), Vec::new())
+      .unwrap();
+    script
+      .step(
+        &mut job,
+        &store,
+        answer(r#"{ "fonts": [{ "index": 0, "blob": 0 }] }"#),
+        vec![font_bytes()],
+      )
+      .unwrap();
+
+    let failed = script.step(
+      &mut job,
+      &store,
+      answer(r#"{ "decompressed": [{ "error": "corrupt" }] }"#),
+      Vec::new(),
+    );
+
+    assert_eq!(
+      failed.unwrap_err().to_string(),
+      JobError::Font(FontError::Woff(Box::new(Woff2Error::Brotli))).to_string()
+    );
+    job.close(&store);
+  }
+
+  #[test]
+  fn a_registration_pins_its_font_and_ignores_its_cache_policy() {
+    let store = store();
+    let font: JobFont = serde_json::from_str(
+      r#"{ "key": "jakarta", "options": { "name": "Jakarta" }, "transient": true, "optional": true }"#,
+    )
+    .unwrap();
+    let mut job = Job::registration(&store, font);
+    let mut script = Script::new(Vec::new());
+
+    assert!(matches!(
+      script.step(
+        &mut job,
+        &store,
+        answer(r#"{ "fonts": [{ "index": 0, "error": "404" }] }"#),
+        Vec::new()
+      ),
+      Err(JobError::Load { .. })
+    ));
+    job.close(&store);
+
+    let font: JobFont = serde_json::from_str(
+      r#"{ "key": "jakarta", "options": { "name": "Jakarta" }, "transient": true }"#,
+    )
+    .unwrap();
+    let mut job = Job::registration(&store, font);
+
+    assert_eq!(
+      script
+        .step(
+          &mut job,
+          &store,
+          answer(r#"{ "fonts": [{ "index": 0, "blob": 0 }] }"#),
+          vec![font_bytes()]
+        )
+        .unwrap(),
+      Step::Ready
+    );
+    job.close(&store);
+    store.settle(&["jakarta".to_owned()]);
+
+    assert!(store.knows("jakarta"));
   }
 
   #[test]

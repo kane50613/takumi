@@ -46,7 +46,7 @@ A native text API reads `run.glyphs` instead. Each glyph has an `id` in `run.fon
 A slide writer can rebuild a text box from the paragraph box and the run fields.
 
 ```tsx twoslash title="slides.tsx"
-import { paint } from "takumi-paint";
+import { paint } from "takumi-js/paint";
 
 const tree = await paint(
   <div style={{ width: 240, padding: 12, textAlign: "center", lineHeight: "30px" }}>Title</div>,

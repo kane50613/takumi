@@ -8,8 +8,8 @@ import type { PaintScene } from "./scene";
 
 const OUTPUTS = [
   { pkg: "takumi-js", output: "Image" },
-  { pkg: "takumi-pdf", output: "PDF" },
-  { pkg: "takumi-paint", output: "Paint tree" },
+  { pkg: "takumi-js/pdf", output: "PDF" },
+  { pkg: "takumi-js/paint", output: "Paint tree" },
 ];
 
 function Nodes({ scene }: { scene: PaintScene }) {

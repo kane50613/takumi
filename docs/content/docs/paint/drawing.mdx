@@ -38,7 +38,7 @@ The order already accounts for `z-index`, including negative values. An outline 
 This loop replays the steps onto a canvas:
 
 ```ts twoslash title="replay.ts"
-import type { Drawable, PaintTree } from "takumi-paint";
+import type { Drawable, PaintTree } from "takumi-js/paint";
 
 declare function draw(ctx: CanvasRenderingContext2D, drawable: Drawable): void;
 declare function newLayer(): CanvasRenderingContext2D;

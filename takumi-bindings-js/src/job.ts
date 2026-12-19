@@ -1,13 +1,18 @@
+import { type Compressed, type Uncompressed, compress, decompress } from "./compression";
 import { UrlBlockedError, type FetchOptions } from "./fetch";
 import { fetchImages } from "./fetch/images";
 import type { Fallback, FallbacksLoader } from "./fallbacks";
 import {
   downloadStore,
+  type Font,
+  type FontBackend,
   type FontLoader,
   type FontRegistry,
   type ImageLoader,
   type ImageSource,
   type RegisteredFamilyLike,
+  fontBytesOf,
+  fontOptionsOf,
   resolveImageLoaders,
 } from "./renderer";
 import { assertStrict, codedError, type StrictOption } from "./error";
@@ -60,6 +65,10 @@ export type JobNeeds = {
   fontFiles?: string[];
   fonts?: number[];
   fallbacks?: Fallback[];
+  /** Data to decompress, in the order the answer's `decompressed` follows. */
+  decompress?: Compressed[];
+  /** Data to compress, in the order the answer's `compressed` follows. */
+  compress?: Uncompressed[];
 };
 
 /** A blob holding a resource's bytes, why it failed, or neither when it is left out quietly. */
@@ -78,6 +87,8 @@ export type JobAnswer = {
     fonts: ({ font: JobFont } & Fetched)[];
     images: { grapheme: string; src: string }[];
   };
+  decompressed?: Fetched[];
+  compressed?: Fetched[];
 };
 
 /**
@@ -187,6 +198,45 @@ function blobOf(blobs: Uint8Array[], data: ArrayBuffer | Uint8Array): number {
   blobs.push(data instanceof Uint8Array ? data : new Uint8Array(data));
 
   return blobs.length - 1;
+}
+
+/** Runs `process` on each of `requests`, answered with the blob it gives or why it failed. */
+async function processAll<T>(
+  requests: T[],
+  process: (request: T) => Promise<Uint8Array>,
+  blobs: Uint8Array[],
+): Promise<Fetched[]> {
+  const settled = await Promise.allSettled(requests.map(process));
+
+  return settled.map((result) =>
+    result.status === "fulfilled"
+      ? { blob: blobOf(blobs, result.value) }
+      : { error: messageOf(result.reason) },
+  );
+}
+
+/** A step that gives no more needs: the job's output, or why it failed. */
+type Settled = Exclude<JobOutcome, { needs: JobNeeds }>;
+
+/** Steps `job` from `first` until it gives its output or fails, answering each need with `answer`. */
+async function settle<TJob>(
+  engine: JobEngine<TJob>,
+  job: TJob,
+  first: [JobAnswer, Uint8Array[]],
+  answer: (needs: JobNeeds) => Promise<[JobAnswer, Uint8Array[]]>,
+  signal?: AbortSignal,
+): Promise<Settled> {
+  let next = first;
+
+  for (;;) {
+    const outcome = await engine.step(job, ...next, signal);
+
+    if (!("needs" in outcome)) {
+      return outcome;
+    }
+
+    next = await answer(outcome.needs);
+  }
 }
 
 /**
@@ -332,7 +382,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     all.push(...added);
 
     const quiet = new Set(Object.values(graphemes));
-    const [images, fontFiles, fonts, addedFonts] = await Promise.all([
+    const [images, fontFiles, fonts, addedFonts, decompressed, compressed] = await Promise.all([
       loadUrls(needs.images ?? [], blobs, quiet, () => undefined),
       loadUrls(
         needs.fontFiles ?? [],
@@ -352,6 +402,8 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
         added.map((font) => ({ font, of: { font: registry.describe(font) } })),
         blobs,
       ),
+      processAll(needs.decompress ?? [], decompress, blobs),
+      processAll(needs.compress ?? [], compress, blobs),
     ]);
 
     signal?.throwIfAborted();
@@ -361,6 +413,8 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
         images,
         fontFiles,
         fonts,
+        decompressed,
+        compressed,
         ...(fallbacks === undefined
           ? {}
           : { fallbacks: { fonts: addedFonts, images: imagesOf(fallbackImages) } }),
@@ -370,35 +424,87 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
   };
 
   try {
-    let next: [JobAnswer, Uint8Array[]] = [{}, []];
+    const outcome = await settle(engine, job, [{}, []], answer, signal);
 
-    for (;;) {
-      const outcome = await engine.step(job, ...next, signal);
+    if ("error" in outcome) {
+      report(outcome.warnings);
 
-      if ("error" in outcome) {
-        report(outcome.warnings);
-
-        throw rejected ? rejected.error : outcome.error;
-      }
-
-      if ("output" in outcome) {
-        if (!isOutput(outcome.output)) {
-          throw new TypeError("The binding answered a job with output of another kind");
-        }
-
-        report(outcome.warnings);
-        assertStrict(outcome.warnings, strict);
-
-        return { output: outcome.output, warnings: outcome.warnings };
-      }
-
-      next = await answer(outcome.needs);
+      throw rejected ? rejected.error : outcome.error;
     }
+
+    if (!isOutput(outcome.output)) {
+      throw new TypeError("The binding answered a job with output of another kind");
+    }
+
+    report(outcome.warnings);
+    assertStrict(outcome.warnings, strict);
+
+    return { output: outcome.output, warnings: outcome.warnings };
   } catch (error) {
     throw codedError(error);
   } finally {
     engine.closeJob(job);
   }
+}
+
+/**
+ * A backend that registers fonts through jobs, as the wasm bindings do.
+ *
+ * @internal
+ */
+export type FontJobEngine<TFamily extends RegisteredFamilyLike, TJob> = JobEngine<TJob> &
+  Pick<FontBackend<TFamily>, "cachedFonts"> & {
+    /** Starts a job that registers `font` once its first step hands it the bytes as font 0. */
+    beginFont(font: JobFont): TJob;
+  };
+
+/**
+ * The {@link FontBackend} of `engine`, registering each font through a job, which asks for the
+ * fonts it cannot decompress itself to be decompressed.
+ *
+ * @internal
+ */
+export function jobFontBackend<TFamily extends RegisteredFamilyLike, TJob>(
+  engine: FontJobEngine<TFamily, TJob>,
+): FontBackend<TFamily> {
+  return {
+    registerFont: async (font: Font, key: string): Promise<TFamily[]> => {
+      const data = fontBytesOf(font);
+      const job = engine.beginFont({ key, options: fontOptionsOf(font) });
+
+      try {
+        const outcome = await settle(
+          engine,
+          job,
+          [{ fonts: [{ index: 0, blob: 0 }] }, [data]],
+          async (needs) => {
+            const blobs: Uint8Array[] = [];
+            const decompressed = await processAll(needs.decompress ?? [], decompress, blobs);
+
+            return [{ decompressed }, blobs];
+          },
+        );
+
+        if ("error" in outcome) {
+          throw outcome.error;
+        }
+
+        if (!isFamilies<TFamily>(outcome.output)) {
+          throw new TypeError("The binding answered a font registration with no families");
+        }
+
+        return outcome.output;
+      } finally {
+        engine.closeJob(job);
+      }
+    },
+    cachedFonts: (key, pin) => engine.cachedFonts(key, pin),
+  };
+}
+
+/** Whether `output` is the families a font registered. */
+function isFamilies<TFamily>(output: unknown): output is TFamily[] {
+  return Array.isArray(output);
 }
 
 /** Whether `output` is the bytes of an image. @internal */

@@ -19,7 +19,7 @@ features = ["napi5"]
 
 [dependencies.takumi-bindings-common]
 path = "../takumi-bindings-common"
-features = ["raster", "json", "html", "pdf"]
+features = ["svg-output", "json", "html", "pdf"]
 
 [dependencies.takumi-core]
 path = "../takumi-core"
@@ -29,7 +29,7 @@ features = ["woff2", "woff", "svg-raster", "image-decoding", "html", "html-svg-n
 [dependencies.takumi-raster]
 path = "../takumi-raster"
 default-features = false
-features = ["svg", "rayon"]
+features = ["svg", "rayon", "zlib"]
 
 [build-dependencies]
 napi-build.workspace = true

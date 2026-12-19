@@ -1,4 +1,5 @@
 import { type Cache, createCache, type SharedCacheOptions } from "./cache";
+import { type JobEngine, type JobFont, jobFontBackend } from "./job";
 import {
   type FontBackend,
   type FontLoader,
@@ -8,15 +9,37 @@ import {
 import type { CacheKind, CacheOptions, CacheStats, CssInput } from "./types";
 
 /**
- * A wasm binding renderer whose fonts a {@link FontRegistry} loads.
+ * A renderer binding whose fonts a {@link FontRegistry} loads: a wasm one, which registers a font
+ * through a job, or a native one, which registers it at once.
  *
  * @internal
  */
-export type WasmBinding<TFamily extends RegisteredFamilyLike> = FontBackend<TFamily> & {
-  cacheStats(): CacheStats;
-  clearCache(kind?: CacheKind): void;
-  free(): void;
-};
+export type WasmBinding<TFamily extends RegisteredFamilyLike> = Pick<
+  FontBackend<TFamily>,
+  "cachedFonts"
+> &
+  (
+    | Pick<FontBackend<TFamily>, "registerFont">
+    | {
+        /** Starts a job that registers `font` once its first step hands it the bytes as font 0. */
+        beginFont(font: JobFont): unknown;
+      }
+  ) & {
+    cacheStats(): CacheStats;
+    clearCache(kind?: CacheKind): void;
+    free(): void;
+  };
+
+/** How `binding` registers fonts. */
+function fontBackendOf<TFamily extends RegisteredFamilyLike>(
+  binding: WasmBinding<TFamily> & JobEngine<never>,
+): FontBackend<TFamily> {
+  if ("beginFont" in binding) {
+    return jobFontBackend(binding);
+  }
+
+  return binding;
+}
 
 /**
  * A WebAssembly binary, or something that resolves to one: its module namespace, a promise of
@@ -127,7 +150,7 @@ export class WasmModule<TInit, TSync, TOutput> {
  */
 export class WasmRenderer<
   TFamily extends RegisteredFamilyLike,
-  TInner extends WasmBinding<TFamily>,
+  TInner extends WasmBinding<TFamily> & JobEngine<never>,
 > {
   /** The renderer's cache, which starts empty again when `configure` sets it. */
   readonly cache: Cache;
@@ -196,7 +219,7 @@ export class WasmRenderer<
 
     const inner = this.create(this.cacheOptions);
 
-    this.bound = { inner, fonts: new FontRegistry(inner) };
+    this.bound = { inner, fonts: new FontRegistry(fontBackendOf<TFamily>(inner)) };
 
     return this.bound;
   }

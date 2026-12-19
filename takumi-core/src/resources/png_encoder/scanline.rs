@@ -7,7 +7,11 @@ use png::ColorType;
 
 /// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]
-pub struct Pixels<'a>(pub(super) Rows<'a>);
+pub struct Pixels<'a> {
+  pub(super) rows: Rows<'a>,
+  /// The `PLTE` data of palette indices, and their `tRNS` data when some color has alpha.
+  pub(super) palette: Option<(&'a [u8], Option<&'a [u8]>)>,
+}
 
 impl<'a> Pixels<'a> {
   /// Straight-alpha RGBA bytes `width` pixels to a row, written with their alpha, or none unless
@@ -24,7 +28,7 @@ impl<'a> Pixels<'a> {
 
   /// The PNG color type these pixels are written as, for the image header.
   pub fn color_type(self) -> ColorType {
-    match self.0 {
+    match self.rows {
       Rows::Rgba {
         keep_alpha: true, ..
       } => ColorType::Rgba,
@@ -34,16 +38,28 @@ impl<'a> Pixels<'a> {
   }
 
   fn four_channel(rgba: &'a [u8], width: usize, keep_alpha: bool) -> Option<Self> {
-    whole_rows(rgba, width.checked_mul(4)?).then_some(Self(Rows::Rgba {
-      rgba,
-      width,
-      keep_alpha,
-    }))
+    whole_rows(rgba, width.checked_mul(4)?).then_some(Self {
+      rows: Rows::Rgba {
+        rgba,
+        width,
+        keep_alpha,
+      },
+      palette: None,
+    })
   }
 
-  /// Palette indices `width` pixels to a row, or none unless they make at least one whole row.
-  pub fn indexed(indices: &'a [u8], width: usize) -> Option<Self> {
-    whole_rows(indices, width).then_some(Self(Rows::Indexed { indices, width }))
+  /// Indices into `palette`, RGB triples with `alphas` when some color has alpha, `width` pixels
+  /// to a row, or none unless they make at least one whole row.
+  pub fn indexed(
+    indices: &'a [u8],
+    width: usize,
+    palette: &'a [u8],
+    alphas: Option<&'a [u8]>,
+  ) -> Option<Self> {
+    whole_rows(indices, width).then_some(Self {
+      rows: Rows::Indexed { indices, width },
+      palette: Some((palette, alphas)),
+    })
   }
 }
 
@@ -67,10 +83,23 @@ pub(super) enum Rows<'a> {
   },
 }
 
-/// An image's rows as PNG scanlines, unfiltered or filtered adaptively.
+/// An image's rows as PNG scanlines, each filtered as `filtering` picks.
 pub(super) struct Scanlines<'a> {
   pixels: Rows<'a>,
-  adaptive: bool,
+  filtering: Filtering,
+}
+
+/// How scanlines pick the filter of each row.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Filtering {
+  /// Every row unfiltered.
+  None,
+  /// The png crate's `Filter::Adaptive`.
+  #[cfg(feature = "zlib")]
+  Adaptive,
+  /// libpng's `png_write_find_filter`.
+  #[cfg(any(test, not(feature = "zlib")))]
+  Libpng,
 }
 
 /// A PNG filter type other than None.
@@ -84,9 +113,9 @@ enum RowFilter {
 }
 
 impl<'a> Scanlines<'a> {
-  /// The scanlines of `pixels`, filtered adaptively when `adaptive`.
-  pub(super) fn new(pixels: Rows<'a>, adaptive: bool) -> Self {
-    Self { pixels, adaptive }
+  /// The scanlines of `pixels`, filtered as `filtering` picks.
+  pub(super) fn new(pixels: Rows<'a>, filtering: Filtering) -> Self {
+    Self { pixels, filtering }
   }
 
   /// Bytes in one scanline, its filter-type byte included.
@@ -97,13 +126,19 @@ impl<'a> Scanlines<'a> {
   /// Appends the scanlines of `rows`. A filtered row reads the one before it, so a range that
   /// starts mid-image writes what the whole image would there.
   pub(super) fn append(&self, rows: Range<usize>, out: &mut Vec<u8>) {
-    if !self.adaptive {
-      for row in rows {
-        out.push(0);
-        self.pixels.extend_row(row, out);
+    let choose = match self.filtering {
+      Filtering::None => {
+        for row in rows {
+          out.push(0);
+          self.pixels.extend_row(row, out);
+        }
+        return;
       }
-      return;
-    }
+      #[cfg(feature = "zlib")]
+      Filtering::Adaptive => adaptive_filter,
+      #[cfg(any(test, not(feature = "zlib")))]
+      Filtering::Libpng => libpng_filter,
+    };
 
     let bpp = self.pixels.bytes_per_pixel();
     let row_len = self.pixels.row_len();
@@ -119,7 +154,7 @@ impl<'a> Scanlines<'a> {
     for row in rows {
       current.clear();
       self.pixels.extend_row(row, &mut current);
-      out.push(adaptive_filter(bpp, &previous, &current, &mut best, &mut trial) as u8);
+      out.push(choose(bpp, &previous, &current, &mut best, &mut trial));
       out.extend_from_slice(&best);
       swap(&mut previous, &mut current);
     }
@@ -141,13 +176,16 @@ impl Rows<'_> {
     }
   }
 
+  /// Pixels in one row.
+  pub(super) fn width(self) -> usize {
+    match self {
+      Self::Rgba { width, .. } | Self::Indexed { width, .. } => width,
+    }
+  }
+
   /// Bytes in one row of pixels.
   fn row_len(self) -> usize {
-    let width = match self {
-      Self::Rgba { width, .. } | Self::Indexed { width, .. } => width,
-    };
-
-    width * self.bytes_per_pixel()
+    self.width() * self.bytes_per_pixel()
   }
 
   /// Rows of pixels.
@@ -194,13 +232,15 @@ impl Rows<'_> {
 
 /// Filters `current` into `best` as the png crate's `Filter::Adaptive` does: Up, Sub, Average and
 /// Paeth in turn, keeping the last with the least summed magnitude, and stopping at a zero row.
+/// Returns the filter type.
+#[cfg(feature = "zlib")]
 fn adaptive_filter(
   bpp: usize,
   previous: &[u8],
   current: &[u8],
   best: &mut Vec<u8>,
   trial: &mut Vec<u8>,
-) -> RowFilter {
+) -> u8 {
   let mut least = u64::MAX;
   let mut choice = RowFilter::Up;
 
@@ -217,6 +257,40 @@ fn adaptive_filter(
       if cost == 0 {
         break;
       }
+    }
+  }
+  choice as u8
+}
+
+/// Filters `current` into `best` as libpng's `png_write_find_filter` does: None, Sub, Up, Average
+/// and Paeth in turn, keeping the first with the least summed magnitude. Returns the filter type.
+/// <https://github.com/pnggroup/libpng/blob/libpng16/pngwutil.c>
+#[cfg(any(test, not(feature = "zlib")))]
+fn libpng_filter(
+  bpp: usize,
+  previous: &[u8],
+  current: &[u8],
+  best: &mut Vec<u8>,
+  trial: &mut Vec<u8>,
+) -> u8 {
+  let mut least: u64 = current.iter().map(|&byte| u64::from(magnitude(byte))).sum();
+  let mut choice = 0;
+
+  best.copy_from_slice(current);
+  for filter in [
+    RowFilter::Sub,
+    RowFilter::Up,
+    RowFilter::Average,
+    RowFilter::Paeth,
+  ] {
+    let Some(limit) = least.checked_sub(1) else {
+      break;
+    };
+
+    if let Some(cost) = filter.apply(bpp, previous, current, trial, limit) {
+      least = cost;
+      choice = filter as u8;
+      swap(best, trial);
     }
   }
   choice
@@ -317,19 +391,21 @@ fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
 
 #[cfg(test)]
 mod tests {
+  #[cfg(feature = "zlib")]
   use png::{ColorType, Filter};
+  #[cfg(feature = "zlib")]
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
-  use super::{Pixels, Rows, Scanlines};
+  use super::{Filtering, Pixels, RowFilter, Rows, Scanlines, magnitude};
 
   #[test]
   fn pixels_need_a_whole_row() {
     assert!(Pixels::rgba(&[], usize::MAX).is_none());
     assert!(Pixels::rgba(&[0; 8], 0).is_none());
     assert!(Pixels::rgba(&[0; 7], 1).is_none());
-    assert!(Pixels::indexed(&[], 1).is_none());
+    assert!(Pixels::indexed(&[], 1, &[0; 3], None).is_none());
     assert!(Pixels::rgb(&[0; 8], 2).is_some());
-    assert!(Pixels::indexed(&[0; 6], 3).is_some());
+    assert!(Pixels::indexed(&[0; 6], 3, &[0; 3], None).is_some());
   }
 
   fn photo(width: u32, height: u32, alpha: bool) -> Vec<u8> {
@@ -350,6 +426,7 @@ mod tests {
   }
 
   /// What the png crate's adaptive filter writes for `rgba`, read back out of its IDAT.
+  #[cfg(feature = "zlib")]
   fn png_crate_scanlines(rgba: &[u8], width: u32, height: u32, keep_alpha: bool) -> Vec<u8> {
     let data: Vec<u8> = if keep_alpha {
       rgba.to_vec()
@@ -396,6 +473,7 @@ mod tests {
     inflated.to_vec()
   }
 
+  #[cfg(feature = "zlib")]
   #[test]
   fn adaptive_rows_match_the_png_crate() {
     // Rows within one pixel, and rows around the 256 bytes scored at a time.
@@ -410,7 +488,7 @@ mod tests {
             width: width as usize,
             keep_alpha,
           },
-          true,
+          Filtering::Adaptive,
         )
         .append(0..23, &mut ours);
         assert!(ours == png_crate_scanlines(&rgba, width, 23, keep_alpha));
@@ -427,7 +505,7 @@ mod tests {
         width: 40,
         keep_alpha: false,
       },
-      true,
+      Filtering::Libpng,
     );
     let mut whole = Vec::new();
     let mut tail = Vec::new();
@@ -435,5 +513,56 @@ mod tests {
     scanlines.append(0..12, &mut whole);
     scanlines.append(5..12, &mut tail);
     assert!(tail == whole[5 * scanlines.len()..]);
+  }
+
+  #[test]
+  fn libpng_rows_take_the_first_filter_of_least_magnitude() {
+    for width in [1, 2, 63, 64, 65, 97] {
+      for keep_alpha in [false, true] {
+        let rgba = photo(width, 9, keep_alpha);
+        let rows = Rows::Rgba {
+          rgba: &rgba,
+          width: width as usize,
+          keep_alpha,
+        };
+        let scanlines = Scanlines::new(rows, Filtering::Libpng);
+        let row_len = scanlines.len() - 1;
+        let bpp = if keep_alpha { 4 } else { 3 };
+        let mut ours = Vec::new();
+        let mut previous = vec![0; row_len];
+
+        scanlines.append(0..9, &mut ours);
+        for (row, line) in ours.chunks(row_len + 1).enumerate() {
+          let mut current = Vec::new();
+
+          rows.extend_row(row, &mut current);
+
+          let mut filtered = vec![current.clone()];
+
+          for filter in [
+            RowFilter::Sub,
+            RowFilter::Up,
+            RowFilter::Average,
+            RowFilter::Paeth,
+          ] {
+            let mut out = vec![0; row_len];
+
+            filter.apply(bpp, &previous, &current, &mut out, u64::MAX);
+            filtered.push(out);
+          }
+
+          let sums: Vec<u64> = filtered
+            .iter()
+            .map(|row| row.iter().map(|&byte| u64::from(magnitude(byte))).sum())
+            .collect();
+          let least = sums.iter().min().copied().unwrap();
+          let first = sums.iter().position(|&sum| sum == least).unwrap();
+
+          assert_eq!(usize::from(line[0]), first);
+          assert!(line[1..] == filtered[first]);
+          previous = current;
+        }
+      }
+    }
   }
 }

@@ -42,6 +42,7 @@
 
 mod box_model;
 mod gradient;
+mod href;
 mod image;
 mod render;
 mod scene_emit;
@@ -50,7 +51,10 @@ mod text;
 
 use std::{borrow::Cow, io, mem, rc::Rc, str, sync::Arc};
 
-pub use render::{SvgOptions, render};
+use href::{Href, fill_holes};
+#[cfg(feature = "zlib")]
+pub use render::render;
+pub use render::{SvgOptions, render_deflating};
 use rustc_hash::FxHashMap;
 use takumi_core::{
   context::RenderContext,
@@ -58,7 +62,7 @@ use takumi_core::{
   geometry::{PathCommand, Rect, Size},
   painter::{BoxFrame, FillShape, StrokeStyle},
   path_data::{Num, NumBuf, edges_path_data, path_data, quantize_path, write_path_data},
-  resources::glyph::ResolvedOutlineGlyph,
+  resources::{deflate::Deflating, glyph::ResolvedOutlineGlyph},
   shadow::SizedShadow,
   style::{Affine, FillRule, Filter, FilterReference, LineJoin, ToCss},
 };
@@ -197,7 +201,11 @@ pub(crate) struct SvgDocument {
   /// formatting its path. `None` for an outline that draws nothing.
   glyph_keys: FxHashMap<(u64, [u32; 4]), Option<u32>>,
   /// `data:` URLs by what they encode, `None` for an image that would not encode.
-  image_hrefs: FxHashMap<ImageKey, Option<Rc<str>>>,
+  image_hrefs: FxHashMap<ImageKey, Option<Href>>,
+  /// The `data:` URLs whose PNG data still deflates, which [`Href::Deflating`] indexes.
+  deflating: Vec<Deflating<String>>,
+  /// Where in `out` each URL of `deflating` goes, by offset and index, the offsets in order.
+  holes: Vec<(usize, usize)>,
   /// Images drawn at their own pixel size, emitted as `<defs>` by [`Self::finish`].
   image_defs: Vec<ImageDef>,
   image_ids: FxHashMap<ImageKey, u32>,
@@ -223,6 +231,8 @@ impl SvgDocument {
       glyph_ids: FxHashMap::default(),
       glyph_keys: FxHashMap::default(),
       image_hrefs: FxHashMap::default(),
+      deflating: Vec::new(),
+      holes: Vec::new(),
       image_defs: Vec::new(),
       image_ids: FxHashMap::default(),
       silhouette_filters: FxHashMap::default(),
@@ -659,12 +669,12 @@ impl SvgDocument {
   pub(crate) fn image(
     &mut self,
     rect: Frame,
-    href: &str,
+    href: &Href,
     preserve_aspect_ratio: Option<&str>,
   ) -> io::Result<()> {
     self.start_tag("image");
     self.attr_frame(rect);
-    self.attr_escaped("href", href);
+    self.attr_href(href);
     if let Some(par) = preserve_aspect_ratio {
       self.attr_escaped("preserveAspectRatio", par);
     }
@@ -676,13 +686,13 @@ impl SvgDocument {
   pub(crate) fn image_href(
     &mut self,
     key: &ImageKey,
-    encode: impl FnOnce() -> Option<String>,
-  ) -> Option<Rc<str>> {
+    encode: impl FnOnce() -> Option<Deflating<String>>,
+  ) -> Option<Href> {
     if let Some(href) = self.image_hrefs.get(key) {
       return href.clone();
     }
 
-    let href = encode().map(Rc::from);
+    let href = encode().map(|url| self.href(url));
 
     self.image_hrefs.insert(key.clone(), href.clone());
     href
@@ -693,7 +703,7 @@ impl SvgDocument {
   pub(crate) fn image_use(
     &mut self,
     key: &ImageKey,
-    href: &Rc<str>,
+    href: &Href,
     natural: (f32, f32),
     rect: Frame,
   ) -> io::Result<()> {
@@ -703,7 +713,7 @@ impl SvgDocument {
         let id = self.image_defs.len() as u32;
 
         self.image_defs.push(ImageDef {
-          href: Rc::clone(href),
+          href: href.clone(),
           width: natural.0,
           height: natural.1,
         });
@@ -1249,13 +1259,17 @@ impl SvgDocument {
     Ok(())
   }
 
-  /// Closes the root `<svg>` and serializes the document, glyph outlines in a trailing `<defs>`.
-  pub(crate) fn finish(mut self) -> io::Result<String> {
+  /// Closes the root `<svg>` and serializes the document, glyph outlines in a trailing `<defs>`,
+  /// once the PNG data of its images deflates.
+  pub(crate) fn finish(mut self) -> io::Result<Deflating<String>> {
     if !self.glyph_defs.is_empty() || !self.image_defs.is_empty() {
       let glyph_defs = mem::take(&mut self.glyph_defs);
       let image_defs = mem::take(&mut self.image_defs);
       let defs_bytes: usize = glyph_defs.iter().map(|d| d.len() + 32).sum::<usize>()
-        + image_defs.iter().map(|i| i.href.len() + 96).sum::<usize>()
+        + image_defs
+          .iter()
+          .map(|i| i.href.known_len() + 96)
+          .sum::<usize>()
         + 32;
       self.out.reserve(defs_bytes);
 
@@ -1277,13 +1291,21 @@ impl SvgDocument {
         self.attr_num("width", image.width);
         self.attr_num("height", image.height);
         self.attr_raw("preserveAspectRatio", "none");
-        self.attr_escaped("href", &image.href);
+        self.attr_href(&image.href);
         self.finish_empty_tag();
       }
       self.close_tag("defs");
     }
     self.close_tag("svg");
-    Ok(self.out)
+
+    let Self {
+      out,
+      deflating,
+      holes,
+      ..
+    } = self;
+
+    Ok(Deflating::all(deflating).map(move |urls| fill_holes(&out, &holes, &urls)))
   }
 }
 
@@ -1310,7 +1332,7 @@ pub(crate) enum ImageKey {
 
 /// An image written once into `<defs>` at its own pixel size.
 struct ImageDef {
-  href: Rc<str>,
+  href: Href,
   width: f32,
   height: f32,
 }
@@ -1334,7 +1356,7 @@ mod tests {
   fn solid_rect_is_native_svg() {
     let mut doc = SvgDocument::new(100.0, 50.0).unwrap();
     doc.rect(Frame::new(0.0, 0.0, 100.0, 50.0), RED).unwrap();
-    let svg = doc.finish().unwrap();
+    let svg = doc.finish().unwrap().into_ready();
     assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
     assert!(svg.contains(r##"<rect x="0" y="0" width="100" height="50" fill="#f00""##));
     assert!(!svg.contains("fill-opacity"));
@@ -1349,6 +1371,7 @@ mod tests {
       doc
         .finish()
         .unwrap()
+        .into_ready()
         .contains(r##"fill="#00f" fill-opacity=".502""##)
     );
   }
@@ -1377,7 +1400,7 @@ mod tests {
     doc
       .fill_path("M0 0 H10 V10 H0 Z", RED, FillRule::NonZero)
       .unwrap();
-    let svg = doc.finish().unwrap();
+    let svg = doc.finish().unwrap().into_ready();
     assert!(svg.contains(r#"<linearGradient id="lg0""#));
     assert!(svg.contains(r#"<stop offset="0""#));
   }
@@ -1393,7 +1416,7 @@ mod tests {
       .unwrap();
     doc.rect(Frame::new(0.0, 0.0, 10.0, 10.0), RED).unwrap();
     doc.end_group(token).unwrap();
-    let svg = doc.finish().unwrap();
+    let svg = doc.finish().unwrap().into_ready();
     assert!(svg.contains("<clipPath id=\"cp0\">"));
     assert!(
       svg.contains(r#"<g transform="matrix(1 0 0 1 3 4)" opacity=".5" clip-path="url(#cp0)">"#)
@@ -1415,7 +1438,7 @@ mod tests {
     doc.blur_filter(4.5).unwrap();
     doc.end_group(token).unwrap();
 
-    assert!(doc.finish().unwrap().contains(
+    assert!(doc.finish().unwrap().into_ready().contains(
       r#"<filter id="bl0" filterUnits="userSpaceOnUse" x="-24" y="-14" width="78" height="53">"#
     ));
   }
@@ -1425,7 +1448,13 @@ mod tests {
     let mut doc = SvgDocument::new(10.0, 10.0).unwrap();
     let token = doc.begin_group(Affine::IDENTITY, 0.5, None, None).unwrap();
     doc.end_group(token).unwrap();
-    assert!(doc.finish().unwrap().contains("<g opacity=\".5\">"));
+    assert!(
+      doc
+        .finish()
+        .unwrap()
+        .into_ready()
+        .contains("<g opacity=\".5\">")
+    );
   }
 
   #[test]
@@ -1434,11 +1463,11 @@ mod tests {
     doc
       .image(
         Frame::new(0.0, 0.0, 10.0, 10.0),
-        "data:image/png;base64,AAAA",
+        &Href::Ready("data:image/png;base64,AAAA".into()),
         None,
       )
       .unwrap();
-    let svg = doc.finish().unwrap();
+    let svg = doc.finish().unwrap().into_ready();
     assert!(
       svg
         .contains(r#"<image x="0" y="0" width="10" height="10" href="data:image/png;base64,AAAA""#)
@@ -1451,11 +1480,11 @@ mod tests {
     doc
       .image(
         Frame::new(0.0, 0.0, 10.0, 10.0),
-        r#"x"/><script>alert(1)</script>"#,
+        &Href::Ready(r#"x"/><script>alert(1)</script>"#.into()),
         None,
       )
       .unwrap();
-    let svg = doc.finish().unwrap();
+    let svg = doc.finish().unwrap().into_ready();
     assert!(!svg.contains("<script>"));
     assert!(svg.contains("&quot;"));
   }
@@ -1474,6 +1503,7 @@ mod tests {
       doc
         .finish()
         .unwrap()
+        .into_ready()
         .contains("<path d=\"M1 9 L2 1 L3 9 M1.5 5 H2.5\"")
     );
   }

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { render } from "takumi-pdf";
+import { render } from "takumi-js/wasm/pdf";
 import Invoice from "../components/Invoice";
 
 export const Route = createFileRoute("/invoice.pdf")({

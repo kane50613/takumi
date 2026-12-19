@@ -9,11 +9,13 @@ readme = "README.md"
 rust-version = "1.91"
 
 [features]
-default = ["images", "svg", "font-face"]
+default = ["images", "svg", "font-face", "woff2"]
 images = ["dep:png", "dep:zune-jpeg", "dep:image-webp"]
 svg = ["takumi-core/svg"]
 # `@font-face` rules, whose files `needs` reports and `Fonts::load_font_file` takes.
 font-face = ["takumi-core/font-face"]
+# Reading WOFF2 fonts.
+woff2 = ["takumi-core/woff2"]
 
 [dependencies]
 typed-builder.workspace = true
@@ -54,7 +56,7 @@ optional = true
 path = "../takumi-core"
 version = "0.40.1"
 default-features = false
-features = ["woff2", "png", "fragmentation"]
+features = ["png", "fragmentation"]
 
 
 [lints]
@@ -63,7 +65,7 @@ workspace = true
 [dev-dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["html"]
+features = ["html", "zlib"]
 
 [dev-dependencies]
 criterion.workspace = true
