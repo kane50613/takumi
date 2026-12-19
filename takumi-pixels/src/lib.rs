@@ -13,4 +13,5 @@
 )]
 //! Pixel operations shared by Takumi's image codecs and resampler.
 
+pub mod alpha;
 pub mod png;
