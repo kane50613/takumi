@@ -17,7 +17,7 @@ use crate::writer::{
   resource,
   resource::Resourceable,
   serialize::{Cacheable, SerializeContext},
-  stream::{FilterStreamBuilder, Stream, StreamBuilder},
+  stream::{FilterStream, Stream, StreamBuilder},
 };
 
 #[derive(Debug, PartialEq)]
@@ -90,9 +90,7 @@ impl Cacheable for TilingPattern {
       sc.register_validation_error(validation_error);
     }
 
-    let pattern_stream =
-      FilterStreamBuilder::new_from_content_stream(&self.stream.content, &sc.serialize_settings())
-        .finish(&sc.serialize_settings());
+    let pattern_stream = FilterStream::deflate(&self.stream.content);
     let mut tiling_pattern = chunk.tiling_pattern(root_ref, pattern_stream.encoded_data());
     pattern_stream.write_filters(tiling_pattern.deref_mut().deref_mut());
 

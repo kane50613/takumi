@@ -28,7 +28,7 @@ use crate::writer::{
     icc::{GenericICCProfile, ICCBasedColorSpace, ICCProfile},
   },
   serialize::{MaybeDeviceColorSpace, SerializeContext},
-  stream::{FilterStreamBuilder, deflate_encode},
+  stream::{FilterStream, deflate_encode},
   util::{NameExt, SipHashable, stable_hash128},
 };
 
@@ -359,8 +359,6 @@ impl Image {
       sc.register_validation_error(ValidationError::ImageInterpolation(sc.location));
     }
 
-    let serialize_settings = sc.serialize_settings().clone();
-
     let cs = {
       let cs = match self.color_space() {
         ImageColorspace::Rgb => rgb::color_space(sc.serialize_settings().no_device_cs).into(),
@@ -413,8 +411,7 @@ impl Image {
           .as_ref()
           .zip(soft_mask_id)
           .map(|(mask_data, soft_mask_id)| {
-            let mask_stream =
-              FilterStreamBuilder::new_from_deflated(mask_data).finish(&serialize_settings);
+            let mask_stream = FilterStream::new_from_deflated(mask_data);
             let mut s_mask = chunk.image_xobject(soft_mask_id, mask_stream.encoded_data());
             mask_stream.write_filters(s_mask.deref_mut().deref_mut());
             s_mask.width(self.size().0 as i32);
@@ -437,19 +434,14 @@ impl Image {
     };
 
     let filter_stream = match repr {
-      Repr::Sampled(s) => {
-        FilterStreamBuilder::new_from_deflated(&s.color_channel).finish(&serialize_settings)
-      }
-      Repr::Jpeg(j) => {
-        FilterStreamBuilder::new_from_jpeg_data(j.data.as_ref()).finish(&serialize_settings)
-      }
-      Repr::Png(p) => FilterStreamBuilder::new_from_png_data(
+      Repr::Sampled(s) => FilterStream::new_from_deflated(&s.color_channel),
+      Repr::Jpeg(j) => FilterStream::new_from_jpeg_data(j.data.as_ref()),
+      Repr::Png(p) => FilterStream::new_from_png_data(
         p.data.as_ref(),
         p.color_type.samples() as i32,
         p.bit_depth as i32,
         self.size().0 as i32,
-      )
-      .finish(&serialize_settings),
+      ),
     };
 
     let mut image_x_object = chunk.image_xobject(root_ref, filter_stream.encoded_data());

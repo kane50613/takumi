@@ -150,15 +150,6 @@ impl ChunkContainer {
     let mut pdf = sc.new_pdf_with_capacity(capacity);
     sc.serialize_settings().pdf_version().set_version(&mut pdf);
 
-    if sc.serialize_settings().ascii_compatible
-      && !sc
-        .serialize_settings()
-        .validators()
-        .requires_binary_header()
-    {
-      pdf.set_binary_marker(b"AAAA")
-    }
-
     // The structure tree's dictionaries compress well together and are the
     // bulk of a tagged document, so they move into object streams, which
     // exist from PDF 1.5 onwards like the cross-reference stream that has to
@@ -253,17 +244,12 @@ impl ChunkContainer {
       || self.non_stream.destination_profiles.is_some()
       || self.non_stream.struct_tree_root.is_some()
     {
-      let meta_ref = if sc.serialize_settings().xmp_metadata {
-        let meta_ref = remapped_ref.bump();
-        let xmp_buf = xmp.finish(None);
-        pdf
-          .stream(meta_ref, xmp_buf.as_bytes())
-          .pair(Name(b"Type"), Name(b"Metadata"))
-          .pair(Name(b"Subtype"), Name(b"XML"));
-        Some(meta_ref)
-      } else {
-        None
-      };
+      let meta_ref = remapped_ref.bump();
+      let xmp_buf = xmp.finish(None);
+      pdf
+        .stream(meta_ref, xmp_buf.as_bytes())
+        .pair(Name(b"Type"), Name(b"Metadata"))
+        .pair(Name(b"Subtype"), Name(b"XML"));
 
       let catalog_ref = remapped_ref.bump();
 
@@ -273,9 +259,7 @@ impl ChunkContainer {
         catalog.pages(remapper.get(pt.0));
       }
 
-      if let Some(meta_ref) = meta_ref {
-        catalog.metadata(meta_ref);
-      }
+      catalog.metadata(meta_ref);
 
       if let Some(oi) = &self.non_stream.destination_profiles {
         catalog.pair(Name(b"OutputIntents"), remapper.get(oi.0));

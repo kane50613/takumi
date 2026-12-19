@@ -23,7 +23,7 @@ use crate::writer::{
   configure::{Configuration, PdfVersion, ValidationError, Validators},
   error::{LimitError, WriterError, WriterResult},
   graphics::{
-    color::{ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb},
+    color::{ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB},
     icc::ICCBasedColorSpace,
   },
   interactive::destination::XyzDestination,
@@ -36,8 +36,8 @@ use crate::writer::{
   page::InternalPage,
   resource,
   resource::{Resource, Resourceable},
-  surface::{Location, Surface},
-  text::{Font, FontContainer, FontIdentifier, GlyphId},
+  surface::Location,
+  text::{Font, FontContainer, FontIdentifier},
   util::{NameExt, SipHashable},
 };
 
@@ -52,12 +52,6 @@ const ARRAY_LEN: usize = 8191;
 /// Settings that should be applied when creating a PDF document.
 #[derive(Clone, Debug)]
 pub struct SerializeSettings {
-  /// Whether to write PDFs in a way that is easier to inspect manually. This
-  /// will result in larger file sizes.
-  pub pretty: bool,
-  /// Whether content streams should be compressed. Leads to significantly smaller file sizes,
-  /// but also longer running times. It is highly recommended that you set this to `true`.
-  pub compress_content_streams: bool,
   /// Whether device-independent colors should be used instead of
   /// device-dependent ones.
   ///
@@ -65,21 +59,6 @@ pub struct SerializeSettings {
   /// you use. For example, when exporting to PDF/A, this value will be set to
   /// true, regardless of what value will be passed.
   pub no_device_cs: bool,
-  /// Whether the PDF should be ASCII-compatible, i.e. only consist of
-  /// characters in the ASCII range.
-  ///
-  /// Note that this only on a best-effort basis. For example, XMP metadata always
-  /// contains a binary marker. In addition to that, some validators,
-  /// like PDF/A, require that the file header be a binary marker, meaning
-  /// that the header itself will not be ASCII-compatible. Finally, embedded PDFs will
-  /// be embedded as is and not re-encoded with ASCII-compatible encoding.
-  pub ascii_compatible: bool,
-  /// Whether the PDF should include XMP metadata.
-  ///
-  /// Note that this value might be overridden depending on which validator
-  /// you use. For example, when exporting to PDF/A, this value will be set to
-  /// true, regardless of what value will be passed.
-  pub xmp_metadata: bool,
   /// A validator and PDF version used for export.
   ///
   /// In case validation fails, export will fail, and a list of validation errors that
@@ -96,30 +75,10 @@ pub struct SerializeSettings {
   ///
   /// [`validate`]: crate::writer::configure::validate
   pub configuration: Configuration,
-  /// Whether to enable the creation of tagged documents. See the module documentation
-  /// of [`tagging`] for more information about tagged PDF documents.
-  ///
-  /// Note that enabling this does not automatically make your documents tagged, as tagging implies
-  /// enriching the document with semantic information, which the writer cannot do
-  /// for you, since it's content-agnostic. All this setting does is to allow you
-  /// to dynamically disable tagging if you wish to do so. This allows you to write
-  /// your code primarily with tagging in mind, but still allows you to
-  /// disable it dynamically, without having to make any changes to your code.
-  ///
-  /// Note that this value might be overridden depending on which validator
-  /// you use. For example, when exporting with PDF/UA, this value will always
-  /// be set to `true`.
-  ///
-  /// [`tagging`]: crate::writer::interchange::tagging
-  pub enable_tagging: bool,
   /// Written as `/Producer` and `pdf:Producer`, whether or not the document
   /// carries metadata.
   pub producer: String,
-  /// Draws an SVG glyph. The default draws nothing.
-  pub render_svg_glyph_fn: RenderSvgGlyphFn,
 }
-
-pub type RenderSvgGlyphFn = fn(&[u8], rgb::Color, GlyphId, (f32, f32), &mut Surface) -> Option<()>;
 
 impl SerializeSettings {
   pub(crate) fn pdf_version(&self) -> PdfVersion {
@@ -140,15 +99,9 @@ impl SerializeSettings {
 impl Default for SerializeSettings {
   fn default() -> Self {
     Self {
-      pretty: false,
-      ascii_compatible: false,
-      compress_content_streams: true,
       no_device_cs: false,
-      xmp_metadata: true,
       configuration: Configuration::default(),
-      enable_tagging: true,
       producer: crate::PRODUCER.to_string(),
-      render_svg_glyph_fn: |_, _, _, _, _| None,
     }
   }
 }
@@ -258,16 +211,12 @@ impl SerializeContext {
   pub(crate) fn new(mut serialize_settings: SerializeSettings) -> Self {
     // Override flags as required by the validator
     serialize_settings.no_device_cs |= serialize_settings.validators().requires_no_device_cs();
-    serialize_settings.enable_tagging |= serialize_settings.validators().requires_tagging();
-    serialize_settings.xmp_metadata |= serialize_settings.validators().requires_xmp_metadata();
 
     let mut cur_ref = Ref::new(1);
     let page_tree_ref = cur_ref.bump();
     let ssn_ref = cur_ref.bump();
 
-    let chunk_settings = Settings {
-      pretty: serialize_settings.pretty,
-    };
+    let chunk_settings = Settings { pretty: false };
 
     Self {
       cached_mappings: FxHashMap::default(),
@@ -332,10 +281,7 @@ impl SerializeContext {
   }
 
   pub(crate) fn set_tag_tree(&mut self, root: TagTree) {
-    // Only set the tag tree if the user actually enabled tagging.
-    if self.serialize_settings.enable_tagging {
-      self.global_objects.tag_tree = Some(root)
-    }
+    self.global_objects.tag_tree = Some(root)
   }
 
   pub(crate) fn new_ref(&mut self) -> Ref {
@@ -444,35 +390,27 @@ impl SerializeContext {
     page_index: usize,
     num_mcids: i32,
   ) -> Option<i32> {
-    if self.serialize_settings.enable_tagging {
-      if num_mcids == 0 {
-        return None;
-      }
-
-      let id = self.global_objects.struct_parents.len();
-      self
-        .global_objects
-        .struct_parents
-        .push(StructParentElement::Page(page_index, num_mcids));
-      Some(i32::try_from(id).unwrap_or(i32::MAX))
-    } else {
-      None
+    if num_mcids == 0 {
+      return None;
     }
+
+    let id = self.global_objects.struct_parents.len();
+    self
+      .global_objects
+      .struct_parents
+      .push(StructParentElement::Page(page_index, num_mcids));
+    Some(i32::try_from(id).unwrap_or(i32::MAX))
   }
 
   /// Register the struct parent integer in the parent tree.
   /// The annotation parent must be later set using [`Self::set_annotation_parent`].
   pub(crate) fn register_annotation_parent(&mut self, ai: AnnotationIdentifier) -> Option<i32> {
-    if self.serialize_settings.enable_tagging {
-      let id = self.global_objects.struct_parents.len();
-      self
-        .global_objects
-        .struct_parents
-        .push(StructParentElement::Annotation(ai));
-      Some(i32::try_from(id).unwrap_or(i32::MAX))
-    } else {
-      None
-    }
+    let id = self.global_objects.struct_parents.len();
+    self
+      .global_objects
+      .struct_parents
+      .push(StructParentElement::Annotation(ai));
+    Some(i32::try_from(id).unwrap_or(i32::MAX))
   }
 
   pub(crate) fn register_page(&mut self, page: InternalPage) {

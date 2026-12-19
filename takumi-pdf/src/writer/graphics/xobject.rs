@@ -11,7 +11,7 @@ use crate::writer::{
   resource,
   resource::{Resource, Resourceable},
   serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
-  stream::{FilterStreamBuilder, Stream},
+  stream::{FilterStream, Stream},
   util::{NameExt, Prehashed},
 };
 
@@ -99,9 +99,7 @@ impl Cacheable for XObject {
       None
     };
 
-    let x_object_stream =
-      FilterStreamBuilder::new_from_content_stream(&self.0.stream.content, &serialize_settings)
-        .finish(&serialize_settings);
+    let x_object_stream = FilterStream::deflate(&self.0.stream.content);
     let mut x_object = chunk.form_xobject(root_ref, x_object_stream.encoded_data());
     x_object_stream.write_filters(x_object.deref_mut().deref_mut());
 

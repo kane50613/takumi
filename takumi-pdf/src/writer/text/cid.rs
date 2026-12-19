@@ -22,7 +22,7 @@ use crate::{
     error::{WriterError, WriterResult},
     geom::{UNIT_RECT, pdf_rect},
     serialize::SerializeContext,
-    stream::FilterStreamBuilder,
+    stream::FilterStream,
     surface::Location,
     text::{Font, GlyphId},
     util::{SliceExt, stable_hash128},
@@ -255,7 +255,7 @@ impl CIDFont {
         None => subsetted_data.as_slice(),
       };
 
-      FilterStreamBuilder::new_from_binary_data(data).finish(&sc.serialize_settings())
+      FilterStream::deflate(data)
     };
 
     let base_font = base_font_name(&self.font, &self.glyph_remapper);
@@ -374,9 +374,7 @@ impl CIDFont {
     };
 
     let cmap_stream = cmap.finish();
-    let cmap_stream =
-      FilterStreamBuilder::new_from_content_stream(&cmap_stream, &sc.serialize_settings())
-        .finish(&sc.serialize_settings());
+    let cmap_stream = FilterStream::deflate(&cmap_stream);
     let mut cmap = stream_chunk.cmap(cmap_ref, cmap_stream.encoded_data());
     cmap_stream.write_filters(cmap.deref_mut().deref_mut());
     cmap.writing_mode(WMode::Horizontal);

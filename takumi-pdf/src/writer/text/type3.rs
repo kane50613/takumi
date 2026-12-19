@@ -17,7 +17,7 @@ use crate::writer::{
   graphics::{paint::Fill, xobject::XObject},
   resource::{ResourceDictionaryBuilder, ResourceName},
   serialize::SerializeContext,
-  stream::{FilterStreamBuilder, StreamBuilder},
+  stream::{FilterStream, StreamBuilder},
   surface::Location,
   text::{
     self, Font, GlyphId,
@@ -202,9 +202,7 @@ impl Type3Font {
 
         let stream = content.finish();
 
-        let font_stream =
-          FilterStreamBuilder::new_from_content_stream(stream.as_slice(), &sc.serialize_settings())
-            .finish(&sc.serialize_settings());
+        let font_stream = FilterStream::deflate(stream.as_slice());
 
         let stream_ref = sc.new_ref();
         let mut stream = stream_chunk.stream(stream_ref, font_stream.encoded_data());
@@ -360,9 +358,7 @@ impl Type3Font {
     };
 
     let cmap_stream = cmap.finish();
-    let cmap_stream =
-      FilterStreamBuilder::new_from_content_stream(&cmap_stream, &sc.serialize_settings())
-        .finish(&sc.serialize_settings());
+    let cmap_stream = FilterStream::deflate(&cmap_stream);
     let mut cmap = stream_chunk.cmap(cmap_ref, cmap_stream.encoded_data());
     cmap_stream.write_filters(cmap.deref_mut().deref_mut());
     cmap.writing_mode(WMode::Horizontal);

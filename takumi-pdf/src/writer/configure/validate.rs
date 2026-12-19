@@ -213,11 +213,6 @@ impl Validators {
     self.into_iter().any(Validator::requires_tagging)
   }
 
-  /// Whether XMP metadata must be written.
-  pub(crate) fn requires_xmp_metadata(self) -> bool {
-    self.into_iter().any(Validator::requires_xmp_metadata)
-  }
-
   /// Whether any extension schemata should be descibed using the "pdfaSchema"
   /// namespace.
   fn requires_xmp_metadata_extension_schema(self) -> bool {
@@ -243,11 +238,6 @@ impl Validators {
   /// Whether the `/Info` dictionary is allowed in the file trailer.
   pub(crate) fn prohibits_info_dict(self) -> bool {
     self.a.is_some_and(Archival::prohibits_info_dict)
-  }
-
-  /// Whether a non-printable file header is mandatory.
-  pub(crate) fn requires_binary_header(self) -> bool {
-    self.a.is_some_and(Archival::requires_binary_header)
   }
 
   /// Whether the `EmbeddedFiles` key in the name dictionary of the document
@@ -361,13 +351,6 @@ impl Validator {
     match self {
       Self::A(a) => a.requires_tagging(),
       Self::Ua(ua) => ua.requires_tagging(),
-    }
-  }
-
-  fn requires_xmp_metadata(self) -> bool {
-    match self {
-      Self::A(a) => a.requires_xmp_metadata(),
-      Self::Ua(ua) => ua.requires_xmp_metadata(),
     }
   }
 
@@ -686,22 +669,6 @@ impl Archival {
     }
   }
 
-  fn requires_xmp_metadata(self) -> bool {
-    match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A3_A
-      | Self::A3_B
-      | Self::A3_U
-      | Self::A4
-      | Self::A4F
-      | Self::A4E => true,
-    }
-  }
-
   fn requires_xmp_metadata_extension_schema(self) -> bool {
     match self {
       Self::A1_A
@@ -762,22 +729,6 @@ impl Archival {
       | Self::A3_B
       | Self::A3_U => false,
       Self::A4 | Self::A4F | Self::A4E => true,
-    }
-  }
-
-  fn requires_binary_header(self) -> bool {
-    match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A3_A
-      | Self::A3_B
-      | Self::A3_U
-      | Self::A4
-      | Self::A4F
-      | Self::A4E => true,
     }
   }
 
@@ -1076,12 +1027,6 @@ impl Accessibility {
 
   const fn requires_tagging(self) -> bool {
     true
-  }
-
-  fn requires_xmp_metadata(self) -> bool {
-    match self {
-      Self::UA1 | Self::UA2 => true,
-    }
   }
 
   fn write_xmp(self, xmp: &mut XmpWriter) {
