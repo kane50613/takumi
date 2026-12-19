@@ -15,3 +15,4 @@
 
 pub mod alpha;
 pub mod png;
+pub mod resampling;
