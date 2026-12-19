@@ -165,25 +165,13 @@ pub fn demultiply_pixel(pixel: &mut [u8; 4]) {
     return;
   }
 
-  let reciprocal = u64::from(DEMULTIPLY_RECIPROCALS[alpha as usize]);
+  // `2^32 / (2 * alpha)` rounded up divides `channel * 510 + alpha` exactly for every byte.
+  let reciprocal = (1_u64 << 32).div_ceil(2 * u64::from(alpha));
 
   for channel in &mut pixel[..3] {
     *channel = ((u64::from(*channel as u32 * 510 + alpha) * reciprocal) >> 32) as u8;
   }
 }
-
-/// `2^32 / (2 * alpha)` rounded up, which divides `channel * 510 + alpha` exactly for every
-/// byte, so [`demultiply_pixel`] multiplies instead of dividing.
-const DEMULTIPLY_RECIPROCALS: [u32; 256] = {
-  let mut reciprocals = [0; 256];
-  let mut alpha = 1;
-
-  while alpha < 256 {
-    reciprocals[alpha] = (1_u64 << 32).div_ceil(2 * alpha as u64) as u32;
-    alpha += 1;
-  }
-  reciprocals
-};
 
 /// Premultiplied source-over of each pixel of `src` onto `dst`, which keeps `dst` under a clear
 /// source and takes `src` over a clear destination. A run of pixels blends first and picks after,
