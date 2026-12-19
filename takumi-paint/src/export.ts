@@ -177,7 +177,7 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
   async paint(node: PreparedSource | NodeInput, options: PaintOptions = {}): Promise<PaintTree> {
     const { inner, fonts } = await this.ready();
     const prepared = node instanceof Prepared ? node : await this.read(node, options);
-    const painted = await renderPrepared(fonts, prepared, {}, (native, opts) =>
+    const { output: painted } = await renderPrepared(fonts, prepared, {}, (native, opts) =>
       inner.paint(native, opts),
     );
 

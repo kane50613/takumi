@@ -22,7 +22,10 @@ use super::{
     DecodeError, DecodeTarget, FrameInfo, MAX_ANIMATION_FRAMES, needs_previous_frame,
   },
 };
-use crate::style::ImageScalingAlgorithm;
+use crate::{
+  diagnostics::{self, Warning},
+  style::ImageScalingAlgorithm,
+};
 
 /// An animated image kept encoded, each frame decoding at draw size on demand.
 #[derive(Debug, Clone)]
@@ -253,7 +256,11 @@ impl AnimatedSource {
       .decode_frame(index, target)
       .or_else(|| self.decode_frame(0, target))
       .unwrap_or_else(|| {
-        log::warn!(target: "takumi::image", "Failed to decode any frame of an animated image, drawing nothing.");
+        diagnostics::warn(Warning::ImageDecodeFailed {
+          src: None,
+          frame: None,
+          error: String::new(),
+        });
         Arc::new(ImageBuffer::transparent_pixel())
       })
   }
@@ -274,7 +281,11 @@ impl AnimatedSource {
       .format
       .frame(&self.inner.bytes, index, Some(target))
       .unwrap_or_else(|error| {
-        log::warn!(target: "takumi::image", "Failed to decode frame {index} of an animated image: {error}");
+        diagnostics::warn(Warning::ImageDecodeFailed {
+          src: None,
+          frame: Some(index),
+          error: error.to_string(),
+        });
         None
       })
   }

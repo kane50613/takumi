@@ -17,6 +17,7 @@ use thin_vec::ThinVec;
 
 use crate::{
   Error, Xxh3HashSet,
+  diagnostics::{self, Warning},
   error::StyleDeclarationBlockParseError,
   style::{
     CssInput, CssNumber, CssUnexpected, CssValueSeed, CustomProperties, DeclarationOrigin,
@@ -431,12 +432,11 @@ fn log_unsupported_property(name: &str, location: SourceLocation) {
     return;
   }
 
-  log::warn!(
-    target: "takumi::style",
-    "ignored the property `{name}` at line {}, column {} of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
-    location.line + 1,
-    location.column
-  );
+  diagnostics::warn(Warning::UnsupportedProperty {
+    property: name.to_owned(),
+    line: location.line,
+    column: location.column,
+  });
 }
 
 fn restrict_to_range<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, ParsedDeclarations> {
@@ -3236,7 +3236,9 @@ impl StyleDeclarationBlock {
           self.append_parsed_declarations(declarations, important);
         }
         Err(error) => {
-          log::warn!(target: "takumi::style", "ignoring {}", error.message(&key));
+          diagnostics::warn(Warning::InvalidCss {
+            message: error.message(&key),
+          });
           self.ignored.push(IgnoredDeclaration::new(
             key.as_ref(),
             &error.value(),

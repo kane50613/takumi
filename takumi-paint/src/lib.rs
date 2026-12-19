@@ -23,7 +23,7 @@ use takumi_bindings_common::{
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
   stylesheet,
-  warning::WarningLog,
+  warning::reported,
 };
 use takumi_core::{
   layout::inline::GraphemeImages,
@@ -173,8 +173,6 @@ impl Painter {
   /// Creates a renderer with the bundled last-resort fonts.
   #[wasm_bindgen(constructor)]
   pub fn new(options: Option<RendererOptionsType>) -> Result<Painter, js_sys::Error> {
-    WarningLog::print_to_console();
-
     let options: RendererOptions = options
       .map(|options| from_value(options.into()).map_err(map_error))
       .transpose()?
@@ -291,40 +289,42 @@ impl Painter {
   }
 
   /// Lays out a node tree and returns what painting it would draw.
+  #[wasm_bindgen(unchecked_return_type = "Reported<RenderedPaint>")]
   pub fn paint(
     &self,
     node: NodeType,
     options: Option<RenderOptionsType>,
-  ) -> Result<RenderedPaint, js_sys::Error> {
-    let mut tree = self
-      .with_tree_options(node, RenderOptions::read(options)?, None, paint_tree)?
-      .map_err(map_error)?;
-    let raw = take(&mut tree.document)
-      .serialize(&Serializer::json_compatible())
-      .map_err(map_error)?;
+  ) -> Result<JsValue, JsValue> {
+    reported(|| -> Result<_, js_sys::Error> {
+      let mut tree = self
+        .with_tree_options(node, RenderOptions::read(options)?, None, paint_tree)?
+        .map_err(map_error)?;
+      let raw = take(&mut tree.document)
+        .serialize(&Serializer::json_compatible())
+        .map_err(map_error)?;
 
-    Ok(RenderedPaint { tree, raw })
+      Ok(RenderedPaint { tree, raw })
+    })
   }
 
   /// Reads the images a node tree looks up and the pending fonts its text loads.
+  #[wasm_bindgen(unchecked_return_type = "Reported<RenderNeeds>")]
   pub fn needs(
     &self,
     node: NodeType,
     options: Option<RenderOptionsType>,
     fonts: Option<ListedFontsType>,
-  ) -> Result<RenderNeedsType, js_sys::Error> {
-    let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let mut options = RenderOptions::read(options)?;
+  ) -> Result<JsValue, JsValue> {
+    reported(|| -> Result<_, js_sys::Error> {
+      let listed = self.fonts.listed(fonts.map(Into::into))?;
+      let mut options = RenderOptions::read(options)?;
 
-    retain_svg(&mut options.images);
+      retain_svg(&mut options.images);
 
-    let needs = self.with_tree_options(node, options, listed.as_ref(), paint_tree_needs)?;
+      let needs = self.with_tree_options(node, options, listed.as_ref(), paint_tree_needs)?;
 
-    Ok(
-      to_value(&NeedsOutput::new(needs, listed.as_ref()))
-        .map_err(map_error)?
-        .unchecked_into(),
-    )
+      to_value(&NeedsOutput::new(needs, listed.as_ref())).map_err(map_error)
+    })
   }
 }
 

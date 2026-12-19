@@ -17,7 +17,9 @@ import {
   resolveImageLoaders,
   type WrapperOptions,
 } from "./renderer";
-import { warnUndrawn } from "./warning";
+import { assertStrict, type StrictOption } from "./error";
+import type { Reported, TakumiWarning } from "./types";
+import { emit, fromBinding, undrawn } from "./warning";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -48,6 +50,8 @@ export type PrepareExtras = {
   images?: PrepareImagesInput;
   signal?: AbortSignal;
   loadFallbacks?: FallbacksLoader;
+  /** Rejects the render with a `TakumiError` when it gives a warning: any for `true`, or those whose code it lists. */
+  strict?: StrictOption;
 };
 
 /**
@@ -59,6 +63,8 @@ export type PrepareExtras = {
 export type SourceExtras = PrepareExtras & {
   fontFamilies?: string[];
   graphemeImages?: Record<string, string>;
+  /** Resolves a render to `{ output, warnings }` instead of its output alone. Only a render reads it. */
+  report?: boolean;
 };
 
 /** {@link SourceExtras} apart from the layout options of `T`. */
@@ -80,6 +86,8 @@ export function splitExtras<T extends SourceExtras>({
   fontFamilies,
   loadFallbacks,
   graphemeImages,
+  strict,
+  report: _report,
   ...layout
 }: T): SplitExtras<T> {
   return {
@@ -90,6 +98,7 @@ export function splitExtras<T extends SourceExtras>({
       fontFamilies,
       loadFallbacks,
       graphemeImages,
+      strict,
     },
     layout,
   };
@@ -112,7 +121,7 @@ export type BackendPreparedRenderOptions<TInternal> = Pick<
   TInternal,
   Extract<keyof TInternal, "dithering" | "drawDebugBorder">
 > &
-  OutputFormatOptions & { signal?: AbortSignal };
+  OutputFormatOptions & { signal?: AbortSignal; strict?: StrictOption; report?: boolean };
 
 /** What a render reads from a source before it lays it out: the images it draws, the ids of the listed fonts it loads, the `@font-face` files it loads, the loaded ones it draws with, and what no font provides. */
 type SourceNeeds = {
@@ -157,7 +166,7 @@ export type NeedsRequest = {
  *
  * @internal
  */
-export type SourceReader = (request: NeedsRequest) => Awaitable<SourceNeeds>;
+export type SourceReader = (request: NeedsRequest) => Awaitable<Reported<SourceNeeds>>;
 
 /**
  * The options and listed fonts a binding's `needs` takes for `request` on top of `layout`.
@@ -208,6 +217,10 @@ type PreparedState<TSource, TLayout> = {
   fontFetch: Omit<FetchOptions, "signal">;
   /** Reads the source again with `failedFontFiles`, so their rules move on to their next `src`. */
   reread: (failedFontFiles: string[]) => Awaitable<SourceNeeds>;
+  /** The warnings reading the source gave that no render has printed yet. */
+  warnings: TakumiWarning[];
+  /** The `strict` the source was read with, which a render's own overrides. */
+  strict: StrictOption | undefined;
 };
 
 let createPrepared: <TSource, TLayout>(
@@ -251,7 +264,11 @@ export async function prepareSource<TFamily extends RegisteredFamilyLike, TSourc
       state.fonts && registry.loaders(state.fonts, { ...state.fontFetch, signal: extras.signal }),
       undefined,
       state.fontFamilies,
-      (resolved) => resolved.fontScope.failed ?? [],
+      (resolved) => {
+        state.warnings.push(...resolved.warnings);
+
+        return resolved.fontScope.failed ?? [];
+      },
       { implicitFamilies: state.implicitFamilies },
     );
 
@@ -354,10 +371,18 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   source: TSource,
   layout: TLayout,
   extras: SourceExtras,
-  needs: SourceReader,
+  reader: SourceReader,
   fetchMissing: boolean,
 ): Promise<PreparedState<TSource, TLayout>> {
   const { fonts, fontFamilies, images = [], signal, loadFallbacks } = extras;
+  const warnings: TakumiWarning[] = [];
+  const needs = async (request: NeedsRequest): Promise<SourceNeeds> => {
+    const read = await reader(request);
+
+    warnings.push(...fromBinding(read.warnings));
+
+    return read.output;
+  };
 
   signal?.throwIfAborted();
 
@@ -475,8 +500,9 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       fonts && registry.loaders(fonts, fetch),
       undefined,
       families,
-      ({ fontFamilies: resolved, fontScope: { listed: keys, failed = [] } }) => {
+      ({ fontFamilies: resolved, fontScope: { listed: keys, failed = [] }, warnings: given }) => {
         failedFontFiles.push(...failed);
+        warnings.push(...given);
 
         return use(resolved, keys);
       },
@@ -502,7 +528,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     );
 
   const fontFileFetch = fetchMissing ? fetch : undefined;
-  const load = (lease: number): FontLoad => ({ lease, failed: failedFontFiles });
+  const load = (lease: number): FontLoad => ({ lease, failed: failedFontFiles, warnings });
 
   // The fonts each read loads stay leased, so the next read sees them however small the cache.
   const settled = await registry.dropOnFailure(resolvedFonts, () =>
@@ -593,10 +619,12 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     }),
   );
 
-  warnUndrawn(
-    settled.coverage?.missingCharacters ?? [],
-    settled.coverage?.unresolvedFamilies ?? [],
-    failedImages,
+  warnings.push(
+    ...undrawn(
+      settled.coverage?.missingCharacters ?? [],
+      settled.coverage?.unresolvedFamilies ?? [],
+      failedImages,
+    ),
   );
 
   return {
@@ -615,6 +643,8 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     failedFontFiles,
     fontFetch: fetchOptions,
     reread,
+    warnings,
+    strict: extras.strict,
   };
 }
 
@@ -631,7 +661,8 @@ function listedWithout(
 }
 
 /**
- * Calls `call` with the binding options for rendering `prepared` with `output`. The layout `prepared` holds wins.
+ * Calls `call` with the binding options for rendering `prepared` with `output`, answering its output with
+ * every warning the render gave. The layout `prepared` holds wins.
  *
  * @internal
  */
@@ -639,7 +670,7 @@ export function renderPrepared<
   TFamily extends RegisteredFamilyLike,
   TSource,
   TLayout,
-  TOutput extends { signal?: AbortSignal },
+  TOutput extends { signal?: AbortSignal; strict?: StrictOption; report?: boolean },
   TResult,
 >(
   registry: FontRegistry<TFamily>,
@@ -647,12 +678,12 @@ export function renderPrepared<
   output: TOutput,
   call: (
     source: TSource,
-    options: TLayout & Omit<TOutput, "signal"> & Omit<NeedsRequest, "fonts">,
+    options: TLayout & Omit<TOutput, "signal" | "strict" | "report"> & Omit<NeedsRequest, "fonts">,
     signal: AbortSignal | undefined,
-  ) => Awaitable<TResult>,
-): Promise<TResult> {
+  ) => Awaitable<Reported<TResult>>,
+): Promise<Reported<TResult>> {
   const state = stateOf(prepared);
-  const { signal, ...encoding } = output;
+  const { signal, strict = state.strict, report: _report, ...encoding } = output;
 
   signal?.throwIfAborted();
 
@@ -661,8 +692,8 @@ export function renderPrepared<
     state.fontFiles.length > 0
       ? {
           urls: state.fontFiles,
-          load: async (urls, lease) => {
-            const load: FontLoad = { lease, failed: [...state.failedFontFiles] };
+          load: async (urls, held) => {
+            const load: FontLoad = { ...held, failed: [...state.failedFontFiles] };
 
             await registry.loadFontFiles(urls, fetch, load);
 
@@ -681,15 +712,18 @@ export function renderPrepared<
         }
       : undefined;
 
+  // The warnings loading the fonts gave, which print even when the render then rejects.
+  const loaded: TakumiWarning[] = [];
+
   return registry
     .resolveResources(
       state.fonts && registry.loaders(state.fonts, fetch),
       state.images,
       state.fontFamilies,
-      ({ images, fontFamilies, fontScope: { listed, failed = [] } }) => {
+      async ({ images, fontFamilies, fontScope: { listed, failed = [] } }) => {
         signal?.throwIfAborted();
 
-        return call(
+        const rendered = await call(
           state.source,
           {
             ...encoding,
@@ -701,8 +735,25 @@ export function renderPrepared<
           },
           signal,
         );
+
+        return { ...rendered, warnings: [...loaded.splice(0), ...fromBinding(rendered.warnings)] };
       },
-      { files, implicitFamilies: state.implicitFamilies },
+      { files, implicitFamilies: state.implicitFamilies, warnings: loaded },
+    )
+    .then(
+      ({ output, warnings }) => {
+        const given = [...state.warnings.splice(0), ...warnings];
+
+        emit(given);
+        assertStrict(given, strict);
+
+        return { output, warnings: given };
+      },
+      (error: unknown) => {
+        emit([...state.warnings.splice(0), ...loaded]);
+
+        throw error;
+      },
     )
     .finally(() => registry.dropUnkept(state.loadedFonts));
 }
