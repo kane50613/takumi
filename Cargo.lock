@@ -1795,6 +1795,7 @@ dependencies = [
  "arc-swap",
  "brotli-decompressor",
  "dlmalloc",
+ "harfrust",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
@@ -1833,6 +1834,7 @@ version = "0.40.1"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
+ "crc32fast",
  "cssparser",
  "data-url",
  "fdeflate",
