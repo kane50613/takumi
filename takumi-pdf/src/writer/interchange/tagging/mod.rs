@@ -301,13 +301,8 @@ impl Tag {
       // PDF 2.0 structure roles that are conditionally registered.
       TagKind::Hn { level } => {
         let role2 = StructRole2::Heading(*level);
+        // `tags` nests headings no deeper than `H6`, which PDF 1.7 names too.
         if pdf_version < PdfVersion::Pdf20 {
-          // Dynamically register custom headings `Hn` if the level
-          // (`n >= 7`) isn't supported by PDF 1.7 and below.
-          let compat = role2.compatibility_1_7(RoleMapOpts::default());
-          if compat.into_pdf_1_7().is_none() {
-            sc.global_objects.custom_heading_roles.insert(*level);
-          }
           struct_elem.custom_kind(role2.to_name(&mut [0; 6]));
         } else {
           struct_elem.kind_2(role2, sc.ssn_ref);
