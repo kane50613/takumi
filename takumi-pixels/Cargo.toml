@@ -1,0 +1,12 @@
+[package]
+name = "takumi-pixels"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Pixel operations for image decoding, resampling, and PNG encoding in Takumi."
+repository = "https://github.com/kane50613/takumi"
+readme = "README.md"
+rust-version = "1.91"
+
+[lints]
+workspace = true

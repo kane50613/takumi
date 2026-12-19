@@ -31,6 +31,10 @@ selectors.workspace = true
 thin-vec.workspace = true
 rustc-hash.workspace = true
 
+[dependencies.takumi-pixels]
+path = "../takumi-pixels"
+version = "0.1.0"
+
 [dependencies.gif]
 workspace = true
 optional = true
