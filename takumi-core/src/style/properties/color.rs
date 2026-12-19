@@ -1,3 +1,4 @@
+use crate::decimal::ParseDecimal;
 use std::{
   array::from_fn,
   fmt::{self, Display},
@@ -721,7 +722,7 @@ impl TailwindPropertyParser for Color {
   fn parse_tw(token: &str) -> Option<Self> {
     if let Some((color, opacity)) = token.split_once('/') {
       let color = Color::parse_tw(color)?;
-      let opacity = (opacity.parse::<f32>().ok()? * 2.55).round() as u8;
+      let opacity = (f32::parse_decimal(opacity)? * 2.55).round() as u8;
 
       return Some(color.with_opacity(opacity));
     }

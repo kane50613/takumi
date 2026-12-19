@@ -2,6 +2,7 @@
 //! (`third_party/blink/renderer/core/html/html_dimension.cc`).
 //! <https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-dimension-values>
 
+use crate::decimal::ParseDecimal;
 use crate::style::Length;
 
 /// Blink's `ParseDimensionValue` as `AddHTMLLengthToStyle` maps it: a number of pixels or a
@@ -20,7 +21,7 @@ pub(crate) fn parse_dimension_value(value: &str) -> Option<Length> {
     Some(fraction) => integer_end + 1 + ascii_digits_len(fraction),
     None => integer_end,
   };
-  let number: f64 = value[..number_end].parse().ok()?;
+  let number = f64::parse_decimal(&value[..number_end])?;
   let number = number.min(f64::from(f32::MAX)) as f32;
 
   match value[number_end..].chars().next() {

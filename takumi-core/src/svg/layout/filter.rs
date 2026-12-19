@@ -1,5 +1,6 @@
 //! An element's `filter` resolved to user space, after Blink's `SVGFilterBuilder`.
 
+use crate::decimal::ParseDecimal;
 use std::{collections::HashSet, sync::Arc};
 
 use super::{
@@ -595,7 +596,7 @@ impl SvgLayout<'_> {
       .or_else(|| {
         default
           .split_ascii_whitespace()
-          .map(|number| number.parse().ok())
+          .map(f32::parse_decimal)
           .collect()
       })
       .unwrap_or_default();
