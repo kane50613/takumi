@@ -3,15 +3,15 @@ packages:
   takumi-js: major
 ---
 
-# `takumi-js` exports a small, fixed API, with `createRenderer` for a renderer of your own
+# `takumi-js` exports a small, fixed API, with `Renderer` for a renderer of your own
 
-`takumi-js` and `takumi-js/wasm` now export a fixed list of names instead of re-exporting the bindings. Both export `render`, `measure`, `renderAnimation`, `createRenderer`, `cache`, `ImageResponse`, `html`, `TakumiError`, `isTakumiError`, `fontFromUrl`, `googleFonts`, `defaultFallbacks`, `fromV2Node`, and `Bitmap`, with the option and result types they take. A name off that list is internal to `@takumi-rs/core` and `@takumi-rs/wasm`, which make no compatibility promise.
+`takumi-js` now exports a fixed list of names instead of re-exporting the bindings. It exports `render`, `measure`, `renderAnimation`, `renderPdf`, `measurePdf`, `paint`, `Renderer`, `cache`, `ImageResponse`, `html`, `TakumiError`, `isTakumiError`, `fontFromUrl`, `googleFonts`, `defaultFallbacks`, `fromV2Node`, and `Bitmap`, with the option and result types they take. A name off that list is internal to `@takumi-rs/core` and `@takumi-rs/wasm`, which make no compatibility promise.
 
-`createRenderer(options)` returns a renderer with its own fonts, cache, and memory, apart from the one `render` shares. The download store stays one for the whole process, so a renderer's `cache.clear("downloads")` or `cache.configure({ downloads })` reaches every renderer. It takes `fonts`, registered for good, and `cache`, and on `takumi-js/wasm` the WebAssembly binary as `module`. Its `render`, `measure`, and `renderAnimation` take the same options as the shared ones, and `dispose()`, or a `using` declaration, releases it.
+`new Renderer(options)` creates a renderer with its own fonts, cache, and memory, apart from the one `render` shares. It takes `fonts`, registered on its first render and kept until it is disposed, and `cache`. The constructor loads nothing, so you can create a renderer in a Worker's global scope. Its `render`, `measure`, `renderAnimation`, `renderPdf`, `measurePdf`, and `paint` take the same options as the top-level functions and stay bound when you destructure them. `dispose()`, or a `using` declaration, releases it. The download store stays one for the whole process, so a renderer's `cache.clear("downloads")` or `cache.configure({ downloads })` reaches every renderer. `ImageResponse` draws on a renderer you pass as `renderer`.
 
 - `renderSvg` is removed. Pass `format: "svg"` to `render`.
 - `logger` is removed from `takumi-js`. A render takes `onWarning`, which receives each warning in place of the console.
-- The `renderer` render option, the `init` and `Renderer` exports of `takumi-js/wasm`, and the native `Renderer` of `takumi-js/node` are replaced by `createRenderer`.
+- The `renderer` render option, the `init` export of `takumi-js/wasm`, and the native `Renderer` of `takumi-js/node` are replaced by `new Renderer()`.
 - `fromJsx` and `downloads` are no longer exported. `render` takes JSX directly, and `cache` covers the download store.
 
 #### Migration
@@ -19,7 +19,7 @@ packages:
 ```diff
 - import { renderSvg, logger } from "takumi-js";
 - import { Renderer } from "takumi-js/node";
-+ import { createRenderer, render } from "takumi-js";
++ import { render, Renderer } from "takumi-js";
 
 - logger.configure({ handler: report });
 - const svg = await renderSvg(<Card />, { width: 1200, height: 630 });
@@ -28,6 +28,6 @@ packages:
 - const renderer = new Renderer();
 - await renderer.registerFont(font);
 - const png = await render(<Card />, { renderer });
-+ using renderer = createRenderer({ fonts: [font] });
++ using renderer = new Renderer({ fonts: [font] });
 + const png = await renderer.render(<Card />);
 ```

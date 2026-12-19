@@ -25,15 +25,13 @@ test("independent providers do not share renderer instances", async () => {
   expect(load).toHaveBeenCalledTimes(2);
 });
 
-test("failed loading can retry with the requested module", async () => {
-  const load = mock()
+test("failed loading retries on the next render", async () => {
+  const load = mock<() => Promise<Backend>>()
     .mockRejectedValueOnce(new Error("backend unavailable"))
     .mockResolvedValue(backend);
   const provider = new RendererProvider(load);
   await expect(provider.get()).rejects.toThrow("backend unavailable");
-  const module = new Uint8Array([0, 97, 115, 109]);
-  expect(await provider.get(module)).toBeInstanceOf(backend.Renderer);
-  expect(load).toHaveBeenLastCalledWith(module);
+  expect(await provider.get()).toBeInstanceOf(backend.Renderer);
   expect(load).toHaveBeenCalledTimes(2);
 });
 
@@ -67,7 +65,7 @@ test("keeps a renderer configure replaced while renders wait for its creation", 
   }
   const pending = Promise.withResolvers<Backend>();
   const provider = new RendererProvider(() => pending.promise);
-  const waiting = provider.use(undefined, async (renderer) => {
+  const waiting = provider.use(async (renderer) => {
     expect(freed).not.toContain(renderer);
 
     return renderer;
@@ -80,6 +78,6 @@ test("keeps a renderer configure replaced while renders wait for its creation", 
 
   expect(built).toEqual([undefined]);
   expect(freed).toEqual([renderer]);
-  expect(await provider.use(undefined, async (next) => next)).not.toBe(renderer);
+  expect(await provider.use(async (next) => next)).not.toBe(renderer);
   expect(built).toEqual([undefined, { cache: { maxBytes: 1024 } }]);
 });

@@ -12,9 +12,9 @@ A report needs chapters that start on fresh pages, bookmarks or a table of conte
 ```tsx twoslash title="Start chapters on new pages"
 declare const chartSvg: string;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <article>
     {/* [!code highlight] */}
     <section style={{ breakBefore: "page" }}>
@@ -43,9 +43,9 @@ const pdf = await render(
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(report, {
+const pdf = await renderPdf(report, {
   // [!code highlight]
   outline: true,
   lang: "en",
@@ -58,7 +58,7 @@ For a table of contents, link each chapter by its `id`. Here `chapters` is your 
 ```tsx twoslash title="Build a table of contents"
 declare const chapters: { id: string; title: string }[];
 // ---cut---
-import { TargetPageNumber } from "takumi-js/pdf";
+import { TargetPageNumber } from "takumi-js";
 
 <nav tw="flex flex-col gap-1 text-sm">
   {chapters.map((chapter) => (
@@ -82,10 +82,9 @@ A report header usually names the document and the period, and the footer carrie
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { PageNumber, renderPdf, TotalPages } from "takumi-js";
 
-const pdf = await render(report, {
+const pdf = await renderPdf(report, {
   // [!code highlight]
   header: (
     <div tw="flex w-full justify-between px-12 text-[10px] text-gray-500">
@@ -112,7 +111,7 @@ Use `<table>` markup. Rows break between pages, and columns keep the same positi
 ```tsx twoslash title="Repeat table headers"
 declare const rows: { id: string; label: string; amount: string }[];
 // ---cut---
-import "takumi-js/pdf";
+import "takumi-js";
 
 <table tw="w-full text-xs">
   {/* [!code highlight] */}
@@ -137,7 +136,7 @@ Tagged output maps the markup to `Table`, `TR`, `TH`, and `TD` structure element
 
 ## Batches
 
-A statement run renders the same template many times. Create one renderer with `createRenderer()` and one `fonts` list outside the loop, so each font loads once for the whole batch. Bytes read again inside the loop count as a new font and are compared on every render. Pass a logo the same way, as `images` bytes fetched once. Here `accounts` holds your records, `Statement` is your template, and `save(id, pdf)` stores each result:
+A statement run renders the same template many times. Create one `Renderer` and one `fonts` list outside the loop, so each font loads once for the whole batch. Bytes read again inside the loop count as a new font and are compared on every render. Pass a logo the same way, as `images` bytes fetched once. Here `accounts` holds your records, `Statement` is your template, and `save(id, pdf)` stores each result:
 
 ```tsx twoslash title="Render a batch of statements"
 import type { ReactNode } from "react";
@@ -145,14 +144,14 @@ declare const accounts: { id: string }[];
 declare function Statement(props: { account: (typeof accounts)[number] }): ReactNode;
 declare function save(id: string, pdf: Uint8Array): Promise<void>;
 // ---cut---
-import { createRenderer, googleFonts, render } from "takumi-js/pdf";
+import { googleFonts, Renderer } from "takumi-js";
 
 // [!code highlight]
-using renderer = createRenderer();
+using renderer = new Renderer();
 const fonts = await googleFonts({ families: ["Inter"] });
 
 for (const account of accounts) {
-  const pdf = await render(<Statement account={account} />, { fonts, renderer });
+  const pdf = await renderer.renderPdf(<Statement account={account} />, { fonts });
   await save(account.id, pdf);
 }
 ```

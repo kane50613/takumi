@@ -19,13 +19,13 @@ Each package runs the same layout engine. Pick the one that produces your output
   <Card
     title="PDF documents"
     href="/docs/pdf"
-    description="takumi-js/pdf writes paged documents such as invoices, reports, and tickets."
+    description="renderPdf writes paged documents such as invoices, reports, and tickets."
     icon={<BookOpen />}
   />
   <Card
     title="Paint"
     href="/docs/paint"
-    description="takumi-js/paint returns every box, text run, and image with its position. Draw them with Canvas, slides, or a native API, or read the layout."
+    description="paint returns every box, text run, and image with its position. Draw them with Canvas, slides, or a native API, or read the layout."
     icon={<Palette />}
   />
   <Card
@@ -48,26 +48,40 @@ npm i takumi-js react
 
 The examples below write JSX, and `react` provides the JSX runtime that compiles it. If you pass HTML strings or element trees instead, you can leave the `react` runtime out, but a TypeScript project still needs `@types/react`, which the types of `takumi-js` import.
 
-The entry point you import picks the backend:
+Everything imports from `takumi-js`. The export condition your runtime or bundler resolves picks the backend:
 
-| Import           | Backend                         | Runtimes                                          |
-| ---------------- | ------------------------------- | ------------------------------------------------- |
-| `takumi-js`      | native (`@takumi-rs/core`)      | Node.js, Bun                                      |
-| `takumi-js/wasm` | WebAssembly (`@takumi-rs/wasm`) | Cloudflare Workers, edge runtimes, Deno, browsers |
+| Condition         | Backend                         | Runtimes                                 |
+| ----------------- | ------------------------------- | ---------------------------------------- |
+| `workerd`         | WebAssembly (`@takumi-rs/wasm`) | Cloudflare Workers                       |
+| `browser`         | WebAssembly (`@takumi-rs/wasm`) | Browsers, web workers, and WebContainers |
+| none of the above | native (`@takumi-rs/core`)      | Node.js, Bun, Deno                       |
 
-Both export the rendering functions, `createRenderer`, `ImageResponse`, `cache`, and the helpers. On `takumi-js/wasm`, `createRenderer` also takes the WebAssembly binary as `module`.
+WebAssembly needs `@takumi-rs/wasm` installed beside `takumi-js`, which leaves it out of its own dependencies so a Node.js install skips it. Nitro's Cloudflare presets set `workerd` themselves, and its Node.js and Bun presets render natively.
 
-### Use WebAssembly in Node.js
+### Use the other backend
 
-Import from `takumi-js/wasm` to render on WebAssembly in Node.js and Bun too, such as when the native addon cannot ship with your server. Takumi then never loads the native addon. `takumi-js/wasm` needs `@takumi-rs/wasm` installed beside `takumi-js`.
+Set the condition to render with WebAssembly in Node.js, such as in a WebContainer or when the native addon cannot ship with your server. Takumi then never loads the native addon.
 
-```ts twoslash title="Render on WebAssembly in Node.js"
-import { render } from "takumi-js/wasm";
-
-const image = await render("<div>Hello</div>", { width: 1200, height: 630 });
+```sh title="Render on WebAssembly in Node.js"
+node --conditions=browser app.js
 ```
 
-`takumi-js/wasm` finds the binary itself. To load it another way, pass it as `module`. The first call loads the binary, and later calls in the process reuse it.
+A bundler takes the condition in its own setting, such as `ssr.resolve.conditions` in Vite, `resolve.conditionNames` in webpack, and `--conditions` in esbuild. In Vite, add it beside the default server conditions, and to `externalConditions` too when Node.js loads `takumi-js` from `node_modules`:
+
+```ts title="vite.config.ts"
+import { defaultServerConditions, defineConfig } from "vite";
+
+export default defineConfig({
+  ssr: {
+    resolve: {
+      conditions: ["browser", ...defaultServerConditions],
+      externalConditions: ["browser"],
+    },
+  },
+});
+```
+
+The first render loads the binary, and later renders in the process reuse it.
 
 ## Render an image
 

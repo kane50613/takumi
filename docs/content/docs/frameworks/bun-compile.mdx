@@ -47,5 +47,6 @@ The addon package matches the platform it was built for, such as `@takumi-rs/cor
 <Callout type="warn">
   On an x86-64 CPU without AVX, such as some virtual machines, the WebAssembly backend is no way
   around this. JavaScriptCore, Bun's engine, turns WebAssembly SIMD off on such CPUs, and Takumi's
-  WebAssembly binary uses SIMD, so a `module` option fails with `WebAssembly.Module doesn't parse`.
+  WebAssembly binary uses SIMD, so the WebAssembly backend fails with `WebAssembly.Module doesn't
+  parse`.
 </Callout>

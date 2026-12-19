@@ -38,4 +38,4 @@ bun video.tsx dither-og
 bun usecases-pdf.tsx
 ```
 
-The script renders the ticket, invoice, and certificate templates as single-page PDFs with `takumi-pdf`.
+The script renders the ticket, invoice, and certificate templates as single-page PDFs with `renderPdf`.

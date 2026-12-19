@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { BoxNode, Matrix, PaintNode, PaintTree, TextNode } from "takumi-js/paint";
+import type { BoxNode, Matrix, PaintNode, PaintTree, PaintTextNode } from "takumi-js";
 import { inspectPaint, nodeAt } from "./inspect-paint";
 
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
@@ -49,7 +49,7 @@ function card(): PaintTree {
     contentBox: { x: 10, y: 5, width: 80, height: 30 },
     parent: root,
   });
-  const text: TextNode = {
+  const text: PaintTextNode = {
     type: "text",
     element: padded.element,
     transform: padded.transform,

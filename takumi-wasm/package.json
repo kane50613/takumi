@@ -114,8 +114,20 @@
         }
       },
       "browser": {
-        "types": "./bundlers/vite.d.ts",
-        "default": "./bundlers/browser.mjs"
+        "node": {
+          "require": {
+            "types": "./bundlers/node.d.cts",
+            "default": "./bundlers/node.cjs"
+          },
+          "default": {
+            "types": "./bundlers/node.d.ts",
+            "default": "./bundlers/node.mjs"
+          }
+        },
+        "default": {
+          "types": "./bundlers/vite.d.ts",
+          "default": "./bundlers/browser.mjs"
+        }
       },
       "module": {
         "types": "./bundlers/vite.d.ts",
@@ -160,8 +172,14 @@
         }
       },
       "browser": {
-        "types": "./bundlers/chunk.d.ts",
-        "default": "./bundlers/raster.browser.mjs"
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/raster.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/raster.browser.mjs"
+        }
       },
       "module": {
         "types": "./bundlers/chunk.d.ts",
@@ -200,8 +218,14 @@
         }
       },
       "browser": {
-        "types": "./bundlers/chunk.d.ts",
-        "default": "./bundlers/svg.browser.mjs"
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/svg.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/svg.browser.mjs"
+        }
       },
       "module": {
         "types": "./bundlers/chunk.d.ts",
@@ -240,8 +264,14 @@
         }
       },
       "browser": {
-        "types": "./bundlers/chunk.d.ts",
-        "default": "./bundlers/pdf.browser.mjs"
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/pdf.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/pdf.browser.mjs"
+        }
       },
       "module": {
         "types": "./bundlers/chunk.d.ts",
@@ -280,8 +310,14 @@
         }
       },
       "browser": {
-        "types": "./bundlers/chunk.d.ts",
-        "default": "./bundlers/paint.browser.mjs"
+        "node": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/paint.node.mjs"
+        },
+        "default": {
+          "types": "./bundlers/chunk.d.ts",
+          "default": "./bundlers/paint.browser.mjs"
+        }
       },
       "module": {
         "types": "./bundlers/chunk.d.ts",

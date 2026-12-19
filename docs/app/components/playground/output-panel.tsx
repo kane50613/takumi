@@ -2,7 +2,7 @@ import { Loader2Icon } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
-import type { Rect } from "takumi-js/paint";
+import type { Rect } from "takumi-js";
 import type { PdfInspection, PdfObject } from "~/playground/inspect-pdf";
 import type { RenderError, RenderSuccess } from "./use-render-worker";
 

@@ -18,19 +18,19 @@ Takumi is a Rust layout engine whose block, inline, flexbox, grid, and table lay
 
 ## Packages
 
-| Package                                                                      | Output                                                        | Runtime                                            |
-| :--------------------------------------------------------------------------- | :------------------------------------------------------------ | :------------------------------------------------- |
-| [`takumi-js`](./takumi-js) ([docs](https://takumi.kane.tw/docs/))            | PNG, JPEG, WebP, ICO, raw RGBA, SVG, animated WebP, APNG, GIF | Node.js, Bun (native), Workers and browsers (Wasm) |
-| [`takumi-js/pdf`](./takumi-js) ([docs](https://takumi.kane.tw/docs/pdf))     | Paged or single-page PDF with selectable text                 | Node.js, Bun (native), Workers and browsers (Wasm) |
-| [`takumi-js/paint`](./takumi-js) ([docs](https://takumi.kane.tw/docs/paint)) | Paint tree of boxes, text runs, and images with resolved CSS  | Node.js, Bun, Workers, and browsers (Wasm)         |
-| [`takumi`](./takumi) ([docs](https://docs.rs/takumi))                        | Images, animations, and SVG from a node tree or HTML          | Rust                                               |
-| [`takumi-cli`](./takumi-cli) ([docs](https://takumi.kane.tw/docs/cli))       | Images, SVG, and PDF from HTML files in allowed directories   | Terminal                                           |
+| Package                                                                             | Output                                                        | Runtime                                            |
+| :---------------------------------------------------------------------------------- | :------------------------------------------------------------ | :------------------------------------------------- |
+| [`takumi-js`](./takumi-js) ([docs](https://takumi.kane.tw/docs/))                   | PNG, JPEG, WebP, ICO, raw RGBA, SVG, animated WebP, APNG, GIF | Node.js, Bun (native), Workers and browsers (Wasm) |
+| `renderPdf` in [`takumi-js`](./takumi-js) ([docs](https://takumi.kane.tw/docs/pdf)) | Paged or single-page PDF with selectable text                 | Node.js, Bun (native), Workers and browsers (Wasm) |
+| `paint` in [`takumi-js`](./takumi-js) ([docs](https://takumi.kane.tw/docs/paint))   | Paint tree of boxes, text runs, and images with resolved CSS  | Node.js, Bun, Workers, and browsers (Wasm)         |
+| [`takumi`](./takumi) ([docs](https://docs.rs/takumi))                               | Images, animations, and SVG from a node tree or HTML          | Rust                                               |
+| [`takumi-cli`](./takumi-cli) ([docs](https://takumi.kane.tw/docs/cli))              | Images, SVG, and PDF from HTML files in allowed directories   | Terminal                                           |
 
 Low-level bindings live in [`@takumi-rs/core`](./takumi-napi) and [`@takumi-rs/wasm`](./takumi-wasm), and each exports the node and font helpers. See the [node reference](https://takumi.kane.tw/docs/reference#node-types) for the underlying node-tree format.
 
 ## Quick Start
 
-Install the package for your output. The examples below use Bun to run JSX directly.
+Install `takumi-js`. Every output comes from it, and the export conditions of your bundler or runtime pick the native or WebAssembly binding. The examples below use Bun to run JSX directly.
 
 ```bash
 bun i takumi-js                    # images, SVG, animations, and PDF
@@ -60,11 +60,10 @@ await writeFile("./output.png", image);
 Save this as `document.tsx` and run `bun document.tsx` to write an A4 PDF with a page-number footer.
 
 ```tsx
-import { render } from "takumi-js/pdf";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { PageNumber, renderPdf, TotalPages } from "takumi-js";
 import { writeFile } from "node:fs/promises";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <main>
     <h1>Invoice</h1>
     <p>Total: $1,250.00</p>
@@ -87,7 +86,7 @@ await writeFile("invoice.pdf", pdf);
 Save this as `paint.tsx` and run `bun paint.tsx` to print each text run with its font.
 
 ```tsx
-import { paint } from "takumi-js/paint";
+import { paint } from "takumi-js";
 
 const tree = await paint(
   <div style={{ width: 240, padding: 16, background: "#F7F3EC" }}>
@@ -232,7 +231,7 @@ Takumi implements a subset of browser CSS and does not run page scripts. In PDF 
 | :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `satori`                | Replace `satori()` with `render()` and `format: "svg"`, or call `render()` for encoded image bytes. [Compare the renderers](https://takumi.kane.tw/docs/migration/satori).                                     |
 | `next/og`               | Swap the `ImageResponse` import, keep explicit Flexbox styles, and compare the output. [Read the migration guide](https://takumi.kane.tw/docs/migration/satori#migrate-from-nextog).                           |
-| Puppeteer or Playwright | Replace `page.pdf()` with `render()`. You must preload remote assets, and Takumi supports less CSS than Chrome. [Read the migration guide](https://takumi.kane.tw/docs/pdf/migration/puppeteer).               |
+| Puppeteer or Playwright | Replace `page.pdf()` with `renderPdf()`. You must preload remote assets, and Takumi supports less CSS than Chrome. [Read the migration guide](https://takumi.kane.tw/docs/pdf/migration/puppeteer).            |
 | `@react-pdf/renderer`   | Replace `Document`, `View`, and `Text` with HTML elements and CSS. Browser viewers and some text controls have no equivalent. [Read the migration guide](https://takumi.kane.tw/docs/pdf/migration/react-pdf). |
 | `pdfkit`                | Use JSX or HTML instead of positioning each line. Keep `pdfkit` when you need low-level drawing control.                                                                                                       |
 

@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, test } from "bun:test";
-import { createRenderer, render } from "./backend";
+import { Renderer, renderPdf } from "./backend";
 
-const renderer = createRenderer();
+const renderer = new Renderer();
 const png = readFileSync(
   join(
     import.meta.dir,
@@ -14,7 +14,7 @@ const decoder = new TextDecoder("latin1");
 
 test("fetches the images the document and its bands draw", async () => {
   const fetch = mock(async (_url: string) => new Response(png));
-  const pdf = await renderer.render(
+  const pdf = await renderer.renderPdf(
     '<style>.logo { width: 10px; height: 10px; background-image: url(https://example.com/body.png) }</style><div class="logo"></div>',
     {
       header: '<img src="https://example.com/header.png" width="10" height="10">',
@@ -30,13 +30,13 @@ test("fetches the images the document and its bands draw", async () => {
 });
 
 test("writes the outline render asks for", async () => {
-  const pdf = await render("<h1>Title</h1>", { outline: true });
+  const pdf = await renderPdf("<h1>Title</h1>", { outline: true });
 
   expect(decoder.decode(pdf)).toContain("/Outlines");
 });
 
 test("measures a tree's own size", async () => {
-  expect(await renderer.measure('<div style="width: 120px; height: 30px"></div>')).toEqual({
+  expect(await renderer.measurePdf('<div style="width: 120px; height: 30px"></div>')).toEqual({
     width: 120,
     height: 30,
   });
@@ -49,7 +49,7 @@ test("a render stops when its signal aborts before reading the document", async 
   controller.abort();
 
   await expect(
-    renderer.render("<p>hi</p>", {
+    renderer.renderPdf("<p>hi</p>", {
       signal: controller.signal,
       images: [{ src: "https://example.com/a.jpeg", data }],
     }),
@@ -72,7 +72,7 @@ test("loads the font subsets only the bands' text uses", async () => {
   const armenian = subset("band-armenian", [0x530, 0x58f]);
 
   // Geist draws neither script, so the render leaves their characters blank.
-  await createRenderer().render("<p>a</p>", {
+  await new Renderer().renderPdf("<p>a</p>", {
     uncoveredText: "blank",
     footer: "<p>Ж</p>",
     pages: { first: { header: "<p>α</p>" } },
@@ -85,7 +85,7 @@ test("loads the font subsets only the bands' text uses", async () => {
 });
 
 test("a render reports a band's style warning once", async () => {
-  const rendered = await renderer.render("<p>Body</p>", {
+  const rendered = await renderer.renderPdf("<p>Body</p>", {
     header: { tagName: "div", style: "justify-content: star", children: "Header" },
     report: true,
   });
@@ -96,7 +96,7 @@ test("a render reports a band's style warning once", async () => {
 });
 
 test("a number band draws as its text", async () => {
-  const pdf = await render("<p>Body</p>", { header: 123 });
+  const pdf = await renderPdf("<p>Body</p>", { header: 123 });
 
   expect(decoder.decode(pdf.subarray(0, 5))).toBe("%PDF-");
 });

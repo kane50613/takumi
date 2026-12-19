@@ -1,17 +1,17 @@
 ---
-title: render()
-description: Every option render() takes, grouped by what it sets, and what it returns.
+title: renderPdf()
+description: Every option renderPdf() takes, grouped by what it sets, and what it returns.
 ---
 
-`render()` lays out JSX, an HTML string, or a node tree across pages and resolves to the PDF bytes, a `Uint8Array`.
+`renderPdf()` lays out JSX, an HTML string, or a node tree across pages and resolves to the PDF bytes, a `Uint8Array`.
 
 ```ts twoslash title="Render a document"
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render("<h1>Invoice 1042</h1>", { size: "letter", outline: true });
+const pdf = await renderPdf("<h1>Invoice 1042</h1>", { size: "letter", outline: true });
 ```
 
-It uses one renderer shared by every call. To keep a font registry of your own, call `render()` on a [renderer from `createRenderer()`](/docs/pdf/reference/renderer), which takes the same options.
+It uses one renderer shared by every call. To keep a font registry of your own, call `renderPdf()` on a [`Renderer`](/docs/pdf/reference/renderer), which takes the same options.
 
 ## Page
 

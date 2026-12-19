@@ -1,4 +1,4 @@
-import { paint } from "takumi-js/paint";
+import { paint } from "takumi-js";
 
 export const tree = await paint(
   <p style={{ width: 260, padding: 24, margin: 0, fontSize: 20, lineHeight: "30px" }}>

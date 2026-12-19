@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { render } from "takumi-js/wasm/pdf";
+import { renderPdf } from "takumi-js";
 import Invoice from "../components/Invoice";
 
 export const Route = createFileRoute("/invoice.pdf")({
   server: {
     handlers: {
       async GET() {
-        const pdf = await render(
+        const pdf = await renderPdf(
           <Invoice
             id={1042}
             items={[

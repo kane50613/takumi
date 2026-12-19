@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
-import { createRenderer, PageNumber, TotalPages } from "./backend";
+import { PageNumber, Renderer, TotalPages } from "./backend";
 import { native } from "./backend";
 
-const renderer = createRenderer();
+const renderer = new Renderer();
 
 const decoder = new TextDecoder("latin1");
 
@@ -60,7 +60,7 @@ const doc = {
 };
 
 test("renders a single fixed page", async () => {
-  const pdf = await renderer.render(doc, { viewport: { width: 600, height: 300 } });
+  const pdf = await renderer.renderPdf(doc, { viewport: { width: 600, height: 300 } });
 
   expect(pdf).toBeInstanceOf(Uint8Array);
   expect(pdfHeader(pdf)).toBe("%PDF-");
@@ -68,14 +68,14 @@ test("renders a single fixed page", async () => {
 });
 
 test("defaults to paged A4 without options", async () => {
-  const pdf = await renderer.render(doc);
+  const pdf = await renderer.renderPdf(doc);
 
   expect(pdfHeader(pdf)).toBe("%PDF-");
   expect(pageCount(pdf)).toBe(1);
 });
 
 test("renders an HTML string with its own stylesheet", async () => {
-  const pdf = await renderer.render(
+  const pdf = await renderer.renderPdf(
     `<style>.title { font-size: 32px }</style><div class="title">Hello PDF</div>`,
     { viewport: { width: 600, height: 300 } },
   );
@@ -89,17 +89,17 @@ test("object stylesheet rules match CSS strings in render and measure", async ()
   const viewport = { width: 600, height: 300 };
   const css = [{ selector: ".card", style: { width: 200, height: 100, "--accent": "red" } }];
   const stylesheet = ".card { width: 200px; height: 100px; --accent: red }";
-  expect(await renderer.measure(node, { viewport, css })).toEqual({ width: 200, height: 100 });
-  expect(await renderer.measure(node, { viewport, css })).toEqual(
-    await renderer.measure(node, { viewport, css: stylesheet }),
+  expect(await renderer.measurePdf(node, { viewport, css })).toEqual({ width: 200, height: 100 });
+  expect(await renderer.measurePdf(node, { viewport, css })).toEqual(
+    await renderer.measurePdf(node, { viewport, css: stylesheet }),
   );
-  expect(await renderer.render(node, { viewport, css })).toEqual(
-    await renderer.render(node, { viewport, css: stylesheet }),
+  expect(await renderer.renderPdf(node, { viewport, css })).toEqual(
+    await renderer.renderPdf(node, { viewport, css: stylesheet }),
   );
 });
 
 test("css takes one string", async () => {
-  const pdf = await renderer.render(`<div class="title">Hello PDF</div>`, {
+  const pdf = await renderer.renderPdf(`<div class="title">Hello PDF</div>`, {
     viewport: { width: 600, height: 300 },
     css: ".title { font-size: 32px }",
   });
@@ -111,9 +111,9 @@ test("paginates and substitutes footer counters", async () => {
   // The bundled face is latin only, and `trad-chinese-informal` counts in
   // Chinese numerals. The face registered for it stays on a renderer of its
   // own so the other tests keep the bundled set.
-  using counting = createRenderer({ fonts: [notoSansTc()] });
+  using counting = new Renderer({ fonts: [notoSansTc()] });
 
-  const pdf = await counting.render(rows(60), {
+  const pdf = await counting.renderPdf(rows(60), {
     size: { width: 400, height: 300 },
     margin: 24,
     footer: {
@@ -134,22 +134,22 @@ test("paginates and substitutes footer counters", async () => {
 test("pageRanges keeps only the listed pages", async () => {
   const content = rows(60);
   const options = { size: { width: 400, height: 300 }, margin: 24 };
-  const full = await renderer.render(content, options);
-  const ranged = await renderer.render(content, { ...options, pageRanges: [1, { from: 3 }] });
+  const full = await renderer.renderPdf(content, options);
+  const ranged = await renderer.renderPdf(content, { ...options, pageRanges: [1, { from: 3 }] });
 
   expect(pageCount(full)).toBeGreaterThan(3);
   expect(pageCount(ranged)).toBe(pageCount(full) - 1);
   await expect(
-    renderer.render(content, { ...options, pageRanges: [{ from: 99 }] }),
+    renderer.renderPdf(content, { ...options, pageRanges: [{ from: 99 }] }),
   ).rejects.toThrow("select none");
   await expect(
-    renderer.render(doc, invalid('{"viewport":{"width":600,"height":300},"pageRanges":[1]}')),
+    renderer.renderPdf(doc, invalid('{"viewport":{"width":600,"height":300},"pageRanges":[1]}')),
   ).rejects.toThrow("mutually exclusive");
 });
 
 test("page counter primitives fill per page and pull their counter face", async () => {
   let loaded = false;
-  const pdf = await renderer.render(rows(60), {
+  const pdf = await renderer.renderPdf(rows(60), {
     size: { width: 400, height: 300 },
     margin: 24,
     fonts: [
@@ -187,7 +187,7 @@ test("page counter primitives fill per page and pull their counter face", async 
 test("keeps a face the page counter needs but the document never uses", async () => {
   // `fonts` are filtered by whether their range covers the render, and a
   // chinese counter is the only thing on the page outside latin.
-  const pdf = await renderer.render(rows(60), {
+  const pdf = await renderer.renderPdf(rows(60), {
     size: { width: 400, height: 300 },
     margin: 24,
     fonts: [
@@ -208,7 +208,7 @@ test("keeps a face the page counter needs but the document never uses", async ()
 });
 
 test("auto-height viewport sizes the page to content", async () => {
-  const pdf = await renderer.render(rows(40), { viewport: { width: 300 } });
+  const pdf = await renderer.renderPdf(rows(40), { viewport: { width: 300 } });
 
   expect(pageCount(pdf)).toBe(1);
 
@@ -221,14 +221,14 @@ test("auto-height viewport sizes the page to content", async () => {
 });
 
 test("letter landscape", async () => {
-  const pdf = await renderer.render(doc, { size: "letter", landscape: true });
+  const pdf = await renderer.renderPdf(doc, { size: "letter", landscape: true });
 
   expect(pageCount(pdf)).toBe(1);
   expect(mediaBox(pdf)).toEqual([792, 612]);
 });
 
 test("accepts case-insensitive presets and per-side margins", async () => {
-  const pdf = await renderer.render(doc, {
+  const pdf = await renderer.renderPdf(doc, {
     size: invalid('"A4"'),
     margin: { top: 60, bottom: 40 },
   });
@@ -239,8 +239,8 @@ test("accepts case-insensitive presets and per-side margins", async () => {
 test("a side left out of the margin object is auto", async () => {
   const content = rows(40);
   const size = { width: 400, height: 300 };
-  const auto = await renderer.render(content, { size, margin: { left: 0 } });
-  const zero = await renderer.render(content, {
+  const auto = await renderer.renderPdf(content, { size, margin: { left: 0 } });
+  const zero = await renderer.renderPdf(content, {
     size,
     margin: { top: 0, right: 0, bottom: 0, left: 0 },
   });
@@ -249,7 +249,7 @@ test("a side left out of the margin object is auto", async () => {
 });
 
 test("rejects an unknown size keyword", async () => {
-  await expect(renderer.render(doc, { size: invalid('"tabloid"') })).rejects.toThrow(
+  await expect(renderer.renderPdf(doc, { size: invalid('"tabloid"') })).rejects.toThrow(
     "unknown page size",
   );
 });
@@ -263,14 +263,14 @@ test("measures a band at full page width with counters filled", async () => {
       { tagName: "div", attributes: { class: "pageNumber" } },
     ],
   };
-  const size = await renderer.measure(footer, { size: { width: 400, height: 300 } });
+  const size = await renderer.measurePdf(footer, { size: { width: 400, height: 300 } });
 
   expect(size.width).toBe(400);
   expect(size.height).toBeGreaterThanOrEqual(12);
 });
 
 test("measure defaults to paged A4", async () => {
-  const size = await renderer.measure(doc);
+  const size = await renderer.measurePdf(doc);
 
   // A4 at 96 dpi is 793.7px wide; the layout viewport truncates to 793.
   expect(size.width).toBe(793);
@@ -279,12 +279,12 @@ test("measure defaults to paged A4", async () => {
 
 test("rejects viewport combined with paged options", async () => {
   await expect(
-    renderer.render(doc, invalid('{"viewport":{"width":600,"height":300},"size":"a4"}')),
+    renderer.renderPdf(doc, invalid('{"viewport":{"width":600,"height":300},"size":"a4"}')),
   ).rejects.toThrow("mutually exclusive");
 });
 
 test("embeds attachments from string and Uint8Array data", async () => {
-  const pdf = await renderer.render(doc, {
+  const pdf = await renderer.renderPdf(doc, {
     pdfa: "3b",
     metadata: { title: "Invoice", creationDate: "2026-08-06" },
     attachments: [
@@ -313,20 +313,20 @@ test("embeds attachments from string and Uint8Array data", async () => {
 test("rejects duplicate attachment names", async () => {
   const attachment = { name: "dup.txt", data: "x" };
 
-  await expect(renderer.render(doc, { attachments: [attachment, attachment] })).rejects.toThrow(
+  await expect(renderer.renderPdf(doc, { attachments: [attachment, attachment] })).rejects.toThrow(
     "Two attachments are named dup.txt",
   );
 });
 
 test("rejects an invalid attachment mime type", async () => {
   await expect(
-    renderer.render(doc, { attachments: [{ name: "a.txt", data: "x", mimeType: "nope" }] }),
+    renderer.renderPdf(doc, { attachments: [{ name: "a.txt", data: "x", mimeType: "nope" }] }),
   ).rejects.toThrow("Attachment mime type is not a type/subtype pair: nope");
 });
 
 test("rejects an invalid attachment modificationDate", async () => {
   await expect(
-    renderer.render(doc, {
+    renderer.renderPdf(doc, {
       attachments: [{ name: "a.txt", data: "x", modificationDate: "yesterday" }],
     }),
   ).rejects.toThrow("modificationDate");
@@ -338,7 +338,7 @@ test("embeds JPEG and WebP image bytes", async () => {
       readFileSync(new URL(`../../../takumi-pdf/tests/images/${name}`, import.meta.url)),
     );
   const jpeg = image("checker.jpg");
-  const pdf = await renderer.render(
+  const pdf = await renderer.renderPdf(
     `<div style="display:flex"><img src="jpeg" style="width:32px;height:32px" /><img src="webp" style="width:32px;height:32px" /></div>`,
     {
       viewport: { width: 120, height: 48 },
@@ -365,7 +365,7 @@ test("filters a JPEG", async () => {
   const jpeg = new Uint8Array(
     readFileSync(new URL("../../../takumi-pdf/tests/images/checker.jpg", import.meta.url)),
   );
-  const pdf = await renderer.render(
+  const pdf = await renderer.renderPdf(
     `<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`,
     {
       viewport: { width: 48, height: 48 },
@@ -378,9 +378,12 @@ test("filters a JPEG", async () => {
 
 test("rejects a filter a PDF cannot express", async () => {
   await expect(
-    renderer.render(`<div style="filter:blur(4px);width:40px;height:40px;background:#000"></div>`, {
-      viewport: { width: 80, height: 80 },
-    }),
+    renderer.renderPdf(
+      `<div style="filter:blur(4px);width:40px;height:40px;background:#000"></div>`,
+      {
+        viewport: { width: 80, height: 80 },
+      },
+    ),
   ).rejects.toThrow("A PDF cannot draw filter: blur(4px)");
 });
 
@@ -393,15 +396,15 @@ const uncoveredDoc = {
 const uncoveredViewport = { width: 200, height: 100 };
 
 test("uncoveredText renders through uncovered characters", async () => {
-  await expect(renderer.render(uncoveredDoc, { viewport: uncoveredViewport })).rejects.toThrow(
+  await expect(renderer.renderPdf(uncoveredDoc, { viewport: uncoveredViewport })).rejects.toThrow(
     "No font the text can use draws क (U+0915)",
   );
 
-  const placeholder = await renderer.render(uncoveredDoc, {
+  const placeholder = await renderer.renderPdf(uncoveredDoc, {
     viewport: uncoveredViewport,
     uncoveredText: "placeholder",
   });
-  const blank = await renderer.render(uncoveredDoc, {
+  const blank = await renderer.renderPdf(uncoveredDoc, {
     viewport: uncoveredViewport,
     uncoveredText: "blank",
   });
@@ -412,14 +415,14 @@ test("uncoveredText renders through uncovered characters", async () => {
 
 test("only the placeholder policy trips the standard that forbids it", async () => {
   await expect(
-    renderer.render(uncoveredDoc, {
+    renderer.renderPdf(uncoveredDoc, {
       viewport: uncoveredViewport,
       uncoveredText: "placeholder",
       pdfa: "2b",
     }),
   ).rejects.toThrow("PDF/A-2b forbids the placeholder glyph");
 
-  const blank = await renderer.render(uncoveredDoc, {
+  const blank = await renderer.renderPdf(uncoveredDoc, {
     viewport: uncoveredViewport,
     uncoveredText: "blank",
     pdfa: "2b",
@@ -429,16 +432,16 @@ test("only the placeholder policy trips the standard that forbids it", async () 
 });
 
 test("rejects a pages value that is not an object", async () => {
-  await expect(renderer.render(doc, { pages: invalid("false") })).rejects.toThrow(
+  await expect(renderer.renderPdf(doc, { pages: invalid("false") })).rejects.toThrow(
     "pages takes an object",
   );
-  await expect(renderer.render(doc, { pages: invalid("[]") })).rejects.toThrow(
+  await expect(renderer.renderPdf(doc, { pages: invalid("[]") })).rejects.toThrow(
     "pages takes an object",
   );
-  await expect(renderer.render(doc, { pages: { first: invalid("false") } })).rejects.toThrow(
+  await expect(renderer.renderPdf(doc, { pages: { first: invalid("false") } })).rejects.toThrow(
     "pages.first takes an object",
   );
-  await expect(renderer.render(doc, { pages: invalid('{"nope":{}}') })).rejects.toThrow(
+  await expect(renderer.renderPdf(doc, { pages: invalid('{"nope":{}}') })).rejects.toThrow(
     "unknown page rule: nope",
   );
 });
@@ -457,7 +460,7 @@ test("loads font subsets for characters only a stylesheet adds", async () => {
   const cyrillic = subset("cyrillic", [0x400, 0x4ff]);
   const greek = subset("greek", [0x370, 0x3ff]);
 
-  await createRenderer().render(
+  await new Renderer().renderPdf(
     { tagName: "div", children: "a" },
     {
       viewport: { width: 100, height: 100 },
@@ -472,7 +475,7 @@ test("loads font subsets for characters only a stylesheet adds", async () => {
 });
 
 test("renders an HTML band with its own <style>", async () => {
-  const pdf = await createRenderer().render("<p>Body</p>", {
+  const pdf = await new Renderer().renderPdf("<p>Body</p>", {
     header: '<style>.head { font-size: 20px }</style><div class="head">Head</div>',
   });
 
@@ -480,20 +483,20 @@ test("renders an HTML band with its own <style>", async () => {
 });
 
 test("a render after dispose rejects", async () => {
-  const local = createRenderer();
+  const local = new Renderer();
 
   {
     using _disposed = local;
   }
 
-  await expect(local.render("<p>a</p>")).rejects.toThrow("disposed");
+  await expect(local.renderPdf("<p>a</p>")).rejects.toThrow("disposed");
 });
 
 test("a header's invalid style value warns and the PDF still renders", async () => {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
 
   try {
-    const pdf = await renderer.render(
+    const pdf = await renderer.renderPdf(
       { tagName: "div", children: "Body" },
       { header: { tagName: "div", style: "justify-content: star", children: "Header" } },
     );
@@ -508,10 +511,10 @@ test("a header's invalid style value warns and the PDF still renders", async () 
 });
 
 test("a renderer registers the fonts it was created with", async () => {
-  using withFonts = createRenderer({ fonts: [notoSansTc()] });
+  using withFonts = new Renderer({ fonts: [notoSansTc()] });
 
-  const pdf = await withFonts.render("<p>繁體中文</p>", { uncoveredText: "error" });
+  const pdf = await withFonts.renderPdf("<p>繁體中文</p>", { uncoveredText: "error" });
 
   expect(pdfHeader(pdf)).toBe("%PDF-");
-  await expect(renderer.render("<p>繁體中文</p>", { uncoveredText: "error" })).rejects.toThrow();
+  await expect(renderer.renderPdf("<p>繁體中文</p>", { uncoveredText: "error" })).rejects.toThrow();
 });

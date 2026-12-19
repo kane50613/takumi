@@ -3,7 +3,7 @@ title: Cloudflare Workers
 description: Render images or PDFs in a Cloudflare Worker with Takumi's WebAssembly backend, which loads its binary on workerd without extra configuration.
 ---
 
-Takumi renders in a Worker on its WebAssembly backend, which you import from `takumi-js/wasm`. Wrangler resolves the `workerd` export condition, so `takumi-js/wasm` loads the WebAssembly binary with no configuration and no `module` option.
+Takumi renders in a Worker on its WebAssembly backend. Wrangler resolves the `workerd` export condition, so `takumi-js` loads the WebAssembly binary with no configuration.
 
 <Steps>
   <Step>
@@ -13,7 +13,7 @@ Takumi renders in a Worker on its WebAssembly backend, which you import from `ta
     npm i takumi-js @takumi-rs/wasm
     ```
 
-    `takumi-js/wasm` renders with the binary `@takumi-rs/wasm` ships. `takumi-js` leaves that package out of its own dependencies, so a Node.js install skips it.
+    In a Worker, `takumi-js` renders with the binary `@takumi-rs/wasm` ships. `takumi-js` leaves that package out of its own dependencies, so a Node.js install skips it.
 
   </Step>
   <Step>
@@ -22,7 +22,7 @@ Takumi renders in a Worker on its WebAssembly backend, which you import from `ta
     This Worker renders an HTML string, so it needs no JSX setup.
 
     ```ts title="src/worker.ts"
-    import { render } from "takumi-js/wasm";
+    import { render } from "takumi-js";
 
     // A tag in `title` would otherwise load whatever URL it names.
     const escapeHtml = (text: string) =>
@@ -64,18 +64,18 @@ Takumi renders in a Worker on its WebAssembly backend, which you import from `ta
 
 ## Render a PDF
 
-[`takumi-js/wasm/pdf`](/docs/pdf) renders on the same WebAssembly binary as images, so a Worker returns a PDF with no extra configuration either. The PDF code is a separate chunk that the Worker loads only when it renders a PDF.
+[`renderPdf`](/docs/pdf) renders on the same WebAssembly binary as images, so a Worker returns a PDF with no extra configuration either. The PDF code is a separate chunk that the Worker loads only when it renders a PDF.
 
 ```npm
 npm i takumi-js @takumi-rs/wasm
 ```
 
 ```ts title="src/worker.ts"
-import { render } from "takumi-js/wasm/pdf";
+import { renderPdf } from "takumi-js";
 
 export default {
   async fetch(): Promise<Response> {
-    const pdf = await render(
+    const pdf = await renderPdf(
       `<style>h1 { font-family: Geist }</style><h1>Invoice 1042</h1><p>Total: $1,290</p>`,
       { size: "a4" },
     );
@@ -91,4 +91,4 @@ The WebAssembly binary is about 4.3 MB, or 1.9 MB compressed, and makes up most 
 
 - A Worker's first render in each isolate compiles the code it runs, so it takes longer than the renders after it.
 - Takumi's built-in Geist covers Latin text. Pass fonts for other scripts through `fonts`. See [Fonts](/docs/fonts).
-- With `@cloudflare/vite-plugin`, the same code works unchanged.
+- With `@cloudflare/vite-plugin`, the same code works unchanged, and the build leaves out the PDF and paint chunks when the Worker never imports `renderPdf` or `paint`. Wrangler, plain Vite, and Nitro still copy those chunk files into the output, but the Worker never loads them.

@@ -1,7 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { write } from "bun";
-import { googleFonts, render } from "takumi-js/pdf";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { googleFonts, PageNumber, renderPdf, TotalPages } from "takumi-js";
 import { invoice } from "./data";
 import { InvoiceDocument } from "./invoice";
 import { ReceiptDocument } from "./receipt";
@@ -22,7 +21,7 @@ const fonts = await googleFonts({
   ],
 });
 
-const invoicePdf = await render(<InvoiceDocument data={invoice} />, {
+const invoicePdf = await renderPdf(<InvoiceDocument data={invoice} />, {
   size: "a4",
   margin: 48,
   images,
@@ -38,7 +37,7 @@ const invoicePdf = await render(<InvoiceDocument data={invoice} />, {
 
 await write("output/invoice.pdf", invoicePdf);
 
-const receiptPdf = await render(<ReceiptDocument data={invoice} />, {
+const receiptPdf = await renderPdf(<ReceiptDocument data={invoice} />, {
   viewport: { width: 302 },
   images,
   fonts,

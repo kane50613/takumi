@@ -105,7 +105,7 @@ export default function Image() {
 
 ## Render a PDF
 
-[`takumi-js/pdf`](/docs/pdf) renders the same kind of React component to a PDF, on the same native addon as images, so the `serverExternalPackages` entry above covers it.
+[`renderPdf`](/docs/pdf) renders the same kind of React component to a PDF, on the same native addon as images, so the `serverExternalPackages` entry above covers it.
 
 ```npm
 npm i takumi-js
@@ -123,11 +123,11 @@ export default function Invoice({ id }: { id: number }) {
 ```
 
 ```tsx title="app/invoice.pdf/route.tsx"
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 import Invoice from "./Invoice";
 
 export async function GET() {
-  const pdf = await render(<Invoice id={1042} />, { size: "a4" });
+  const pdf = await renderPdf(<Invoice id={1042} />, { size: "a4" });
 
   return new Response(pdf, {
     headers: { "content-type": "application/pdf" },

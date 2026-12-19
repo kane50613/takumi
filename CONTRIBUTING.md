@@ -150,15 +150,20 @@ Document each layer by where it lives, who shares it, and when its entries go aw
 
 ### API naming and parameters
 
-These rules cover every public API in `takumi-js` and its `pdf` and `paint` entries, the bindings, and the `takumi` crate. They follow the [W3C TAG Web Platform Design Principles](https://w3ctag.github.io/design-principles/), the [Deno style guide](https://docs.deno.com/runtime/contributing/style_guide/), and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/). Where these sources disagree, follow the web platform, since takumi's users already write JSX, HTML, and CSS. Where the web platform has no answer, follow the libraries web developers already use, such as React and the unified ecosystem's [hast](https://github.com/syntax-tree/hast).
+These rules cover every public API in `takumi-js`, the bindings, and the `takumi` crate. They follow the [W3C TAG Web Platform Design Principles](https://w3ctag.github.io/design-principles/), the [Deno style guide](https://docs.deno.com/runtime/contributing/style_guide/), and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/). Where these sources disagree, follow the web platform, since takumi's users already write JSX, HTML, and CSS. Where the web platform has no answer, follow the libraries web developers already use, such as React and the unified ecosystem's [hast](https://github.com/syntax-tree/hast).
+
+#### Packages and entries
+
+- Give a package one import path. Pick the backend with export conditions in `package.json`, not with a subpath, so a caller imports `takumi-js` on every runtime. Keep the conditions few and unambiguous. `workerd` and `browser` pick WebAssembly, and everything else picks the native addon. A caller who needs the other backend sets the condition in their bundler or runtime.
+- Keep a separate output, such as PDF or paint, behind a dynamic import inside its function, and keep the package `"sideEffects": false`, so a bundle that never calls that function leaves its code out.
 
 #### Names
 
-- Give one concept one name in every package and in both languages, apart from casing. `CacheMode` is `CacheMode` in Rust and TypeScript, and the content a render takes has one type name in every entry of `takumi-js`.
+- Give one concept one name in every package and in both languages, apart from casing. `CacheMode` is `CacheMode` in Rust and TypeScript, and the content a render takes is `RenderInput` in every function of `takumi-js`.
 - Use the web platform's name for a web concept, such as a CSS property, an HTML element or attribute, `signal` for an `AbortSignal`, and `fetch` for a fetch function.
 - Name the fields of an element tree after the DOM, as hast does: `tagName` in lowercase, `attributes`, and `children`, which holds both elements and text.
-- Name a thing for what it does, not for how takumi implements it. Keep `wasm`, `napi`, and crate names out of option names, except in the options that load a WebAssembly binary.
-- Start the name of a function that acts with its verb. `render` writes an image, SVG, or PDF, `measure` returns a size, `paint` returns a paint tree, and `create` returns a resource the caller owns.
+- Name a thing for what it does, not for how takumi implements it. Keep `wasm`, `napi`, and crate names out of option names.
+- Start the name of a function that acts with its verb. `render` writes an image or SVG, `renderPdf` writes a PDF, `measure` returns a size, and `paint` returns a paint tree.
 - Name a function that converts another input into an element tree `from<Input>`, as `fromJsx`, `fromHtml`, and `fromV2Node` are. hast names its HTML reader `fromHtml` the same way.
 - Name a function that builds a value for the caller to pass back after that value, as `googleFonts()` and `defaultFallbacks()` are.
 - Write initialisms as words in camelCase and PascalCase, as in `fromHtml`, `fontFromUrl`, and `SvgOptions`. The DOM writes them in capitals, but the libraries closest to takumi, such as sharp, resvg-js, unified, and Vite, write them as words. Keep a DOM name as the DOM spells it, such as `innerHTML`.
@@ -170,7 +175,7 @@ These rules cover every public API in `takumi-js` and its `pdf` and `paint` entr
 
 - Take at most two required arguments, then one optional options object. Put the content first and the options last, so `render(input, options)`, `measure(input, options)`, and `renderAnimation(scenes, options)` read the same way.
 - Put every optional parameter in the options object. Do not add a positional boolean.
-- Name an options type `<Function>Options`, and share one type between functions that take the same options. A factory's options type is named after what it creates, such as `RendererOptions`.
+- Name an options type `<Function>Options`, and share one type between functions that take the same options. A constructor's options type is named after its class, such as `RendererOptions`.
 - Take cancellation as `signal`. Name a callback `on<Event>`, and pass it one object, as `onWarning` receives a warning.
 
 #### Results and errors
@@ -179,7 +184,7 @@ These rules cover every public API in `takumi-js` and its `pdf` and `paint` entr
 - Change a return type only through an option TypeScript can narrow, such as `format` and `report`. Declare one overload per return type, as `ReadableStream.getReader({ mode: "byob" })` returns a different reader for its `mode`. When the behavior differs beyond the return type, add a separate function instead.
 - Return a `Promise` from any function that can fetch or render. Add a synchronous variant only for a caller that cannot await.
 - Throw a `TakumiError` whose `code` is a kebab-case string. Give each warning a `code` the same way.
-- Build a resource the caller owns with `create<Thing>(options)`, and return an object with `dispose()` and `Symbol.dispose`. Do not export a class whose constructor loads anything.
+- Build a resource the caller owns with a constructor, such as `new Renderer(options)`, as the W3C TAG's [Classes should have constructors when possible](https://w3ctag.github.io/design-principles/#constructors) says. The constructor does no I/O and leaves loading to the first call that needs it, so a caller can build the resource where I/O is not allowed, such as a Worker's global scope. Give the class `dispose()` and `Symbol.dispose`, and bind its methods so a caller can pass one on alone.
 
 #### Rust names
 

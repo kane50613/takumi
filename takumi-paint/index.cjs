@@ -1,1 +1,1 @@
-module.exports = require("takumi-js/paint");
+module.exports = require("takumi-js");

@@ -2,7 +2,7 @@ import { init, use } from "echarts/core";
 import { BarChart, LineChart } from "echarts/charts";
 import { GridComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { PageNumber, TotalPages } from "takumi-js";
 
 use([BarChart, LineChart, GridComponent, SVGRenderer]);
 

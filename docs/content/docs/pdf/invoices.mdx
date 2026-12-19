@@ -14,8 +14,7 @@ import type { ReactNode } from "react";
 declare const invoice: { number: string };
 declare function InvoiceDocument(props: { data: typeof invoice }): ReactNode;
 // ---cut---
-import { googleFonts, render } from "takumi-js/pdf";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { googleFonts, PageNumber, renderPdf, TotalPages } from "takumi-js";
 
 const footer = (
   <div tw="flex w-full justify-between px-12 text-[10px] text-[#6b7280]">
@@ -26,7 +25,7 @@ const footer = (
   </div>
 );
 
-const pdf = await render(<InvoiceDocument data={invoice} />, {
+const pdf = await renderPdf(<InvoiceDocument data={invoice} />, {
   size: "a4",
   // [!code highlight]
   margin: { top: 48, left: 48, right: 48 },
@@ -41,7 +40,7 @@ Use `break-inside: avoid`, or `break-inside-avoid` in Tailwind, to keep a line i
 
 ```tsx twoslash title="Keep a line item together"
 declare const item: { description: string; amount: string };
-import "takumi-js/pdf";
+import "takumi-js";
 // ---cut---
 
 // [!code highlight]
@@ -69,14 +68,14 @@ The example attaches a MINIMUM profile as `factur-x.xml` with the `text/xml` typ
 
 ```tsx twoslash title="Attach invoice XML"
 import type { ReactNode } from "react";
-import type { XmpSchema } from "takumi-js/pdf";
+import type { XmpSchema } from "takumi-js";
 declare const invoice: ReactNode;
 declare const xml: string;
 declare const facturXmp: XmpSchema;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(invoice, {
+const pdf = await renderPdf(invoice, {
   lang: "en",
   // [!code highlight:2]
   pdfa: "3b",

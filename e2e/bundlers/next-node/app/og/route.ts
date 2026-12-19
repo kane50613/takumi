@@ -1,3 +1,3 @@
-import { handle } from "../../../src/native-app";
+import { handle } from "../../../src/app";
 
 export const GET = handle;

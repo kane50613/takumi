@@ -1,5 +1,5 @@
 /**
- * Flattens a takumi-js/paint tree into plain data the page can hold: one entry per
+ * Flattens a paint tree into plain data the page can hold: one entry per
  * node with its frame on the canvas and its properties already worded, so the
  * inspector draws frames and lists layers without the tree's live objects.
  */
@@ -15,7 +15,7 @@ import type {
   Rect,
   Rgba,
   Shape,
-} from "takumi-js/paint";
+} from "takumi-js";
 
 type Point = { x: number; y: number };
 

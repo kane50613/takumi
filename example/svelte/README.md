@@ -1,6 +1,6 @@
 # Render Svelte components as an image and a PDF
 
-A SvelteKit app with two routes. Each server-renders a Svelte component to HTML. One returns it as a 1200 × 630 image with `ImageResponse` from `takumi-js`, and the other returns an A4 invoice with `takumi-pdf`.
+A SvelteKit app with two routes. Each server-renders a Svelte component to HTML. One returns it as a 1200 × 630 image with `ImageResponse` from `takumi-js`, and the other returns an A4 invoice with `renderPdf`.
 
 ## Run
 

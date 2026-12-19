@@ -1,4 +1,4 @@
-import type { Element } from "takumi-js";
+import { type Element, render } from "takumi-js";
 
 /** The element every cell renders. */
 export const square: Element = {
@@ -11,4 +11,9 @@ export const size = { width: 200, height: 100 };
 
 export function pngResponse(png: Uint8Array<ArrayBuffer>): Response {
   return new Response(png, { headers: { "content-type": "image/png" } });
+}
+
+/** The PNG every cell serves, from the backend the bundler's export conditions pick. */
+export async function handle(): Promise<Response> {
+  return pngResponse(await render(square, size));
 }

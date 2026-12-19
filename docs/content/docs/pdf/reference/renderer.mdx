@@ -1,37 +1,36 @@
 ---
-title: createRenderer
-description: Keep fonts across renders with createRenderer, and measure a band with measure().
+title: Renderer
+description: Keep fonts and a cache across renders with new Renderer, and measure a band with measurePdf().
 ---
 
-The `render()` and `measure()` functions use the renderer `takumi-js` renders images on, shared by every call. To keep fonts and a cache of your own, such as one per tenant, call `createRenderer()` and pass the renderer as `renderer`. It renders images, PDFs, and paint trees alike, so they register fonts and cache glyphs once.
+`renderPdf()` and `measurePdf()` run on one renderer that every call in the process shares. To keep fonts and a cache of your own, such as one per tenant, create a `Renderer`. It renders images, PDFs, and paint trees alike, so they register fonts and cache glyphs once.
 
 ```tsx twoslash title="Reuse fonts"
-import { createRenderer, render } from "takumi-js/pdf";
+import { Renderer } from "takumi-js";
 
-using renderer = createRenderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
+using renderer = new Renderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
 
-const pdf = await render("<h1>Invoice 1042</h1>", { renderer });
+const pdf = await renderer.renderPdf("<h1>Invoice 1042</h1>");
 const png = await renderer.render(<h1>Invoice 1042</h1>, { width: 1200, height: 630 });
 ```
 
-The renderer registers `fonts` when it first renders and keeps them until you dispose of it. A font listed in a render's `fonts` is reused while the renderer's [cache](/docs/caching) keeps it, and loads again after the cache drops it.
+The constructor does no I/O, so a renderer can live in a Worker's global scope. The backend and `fonts` load on the first render, and the renderer keeps the fonts until you dispose of it. A font listed in a render's `fonts` is reused while the renderer's [cache](/docs/caching) keeps it, and loads again after the cache drops it.
 
-| Option   | Effect                                                                                              |
-| -------- | --------------------------------------------------------------------------------------------------- |
-| `fonts`  | Fonts every render can use                                                                          |
-| `cache`  | The memory the renderer keeps between renders. See [Caching](/docs/caching)                         |
-| `module` | The WebAssembly binary, for `takumi-js/wasm/pdf`. See [Runtimes](/docs/pdf/runtimes#in-the-browser) |
+| Option  | Effect                                                                      |
+| ------- | --------------------------------------------------------------------------- |
+| `fonts` | Fonts every render can use                                                  |
+| `cache` | The memory the renderer keeps between renders. See [Caching](/docs/caching) |
 
-`createRenderer` in `takumi-js/pdf` is the one from `takumi-js`, and in `takumi-js/wasm/pdf` the one from `takumi-js/wasm`. Pass `renderer` only to the entry of the backend that made it. Its members are those of [`createRenderer`](/docs/reference/render), with `render` writing images. `render()` and `measure()` from the PDF entry take it as `renderer`, and `dispose()` releases it for every output.
+A renderer has `render`, `measure`, `renderAnimation`, `renderPdf`, `measurePdf`, and `paint`, which take the same arguments as the top-level functions. Each method stays bound, so you can destructure it. `cache` is the renderer's own [cache](/docs/caching), and `dispose()` releases its fonts and memory for every output. `using` calls `dispose()` for you.
 
-## measure()
+## measurePdf()
 
-`measure()` lays a document out without rendering it and resolves to its size in CSS px. With page options it lays out against the full page width with unbounded height, as a header or footer band does, so the height is the margin the band needs.
+`measurePdf()` lays a document out without rendering it and resolves to its size in CSS px. With page options it lays out against the full page width with unbounded height, as a header or footer band does, so the height is the margin the band needs.
 
 ```ts twoslash title="Size a footer's margin"
-import { measure } from "takumi-js/pdf";
+import { measurePdf } from "takumi-js";
 
-const { height } = await measure("<footer>Page 1 of 12</footer>", { size: "a4" });
+const { height } = await measurePdf("<footer>Page 1 of 12</footer>", { size: "a4" });
 ```
 
 The size is the document's own, not the space it laid out in. A box with `width: 100px` measures 100 wide on any page. See [Sizing the margin](/docs/pdf/headers#sizing-the-margin).

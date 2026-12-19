@@ -5,16 +5,16 @@ description: Look up paint options, tree methods, and the fields of nodes, runs,
 
 ## Entry points
 
-| API                        | Result                                                                    |
-| -------------------------- | ------------------------------------------------------------------------- |
-| `paint(node, options?)`    | A `Promise<PaintTree>` from a shared renderer, or from `options.renderer` |
-| `createRenderer(options?)` | A renderer with its own fonts and cache, from `takumi-js/wasm`            |
-| `renderer.cache`           | The renderer's `configure`, `stats`, and `clear`                          |
-| `renderer.dispose()`       | Releases the renderer's fonts and WebAssembly memory                      |
+| API                      | Result                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| `paint(node, options?)`  | A `Promise<PaintTree>` from the shared renderer                               |
+| `new Renderer(options?)` | A renderer with its own fonts and cache. Its `paint` takes the same arguments |
+| `renderer.cache`         | The renderer's `configure`, `stats`, and `clear`                              |
+| `renderer.dispose()`     | Releases the renderer's fonts and WebAssembly memory                          |
 
 `node` accepts JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees).
 
-`createRenderer({ fonts, cache, module })` registers `fonts` when the renderer first paints, sets the memory it keeps between paints and which kinds of data it keeps, and loads the WebAssembly binary from `module` when you pass one. See [Caching](/docs/caching).
+`new Renderer({ fonts, cache })` registers `fonts` when the renderer first paints and sets the memory it keeps between paints and which kinds of data it keeps. See [Caching](/docs/caching). The tree's node types are exported as `PaintNode`, `BoxNode`, `PaintTextNode`, and `PaintImageNode`.
 
 ## Paint options
 

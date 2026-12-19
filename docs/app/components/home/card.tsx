@@ -1,5 +1,5 @@
 /** The homepage card, laid out once while the site builds; the forge stage and paint workbench read from it. */
-import { paint } from "takumi-js/paint";
+import { paint } from "takumi-js";
 import { type PaintScene, paintScene } from "~/components/mdx/paint/scene";
 import DemoCard, { height, width } from "./demo-card";
 

@@ -1,5 +1,5 @@
 import { render as renderSvelte } from "svelte/server";
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 import Invoice from "#lib/components/Invoice.svelte";
 
 export async function GET() {
@@ -13,7 +13,7 @@ export async function GET() {
     },
   });
 
-  const pdf = await render(`${head}${body}`, {
+  const pdf = await renderPdf(`${head}${body}`, {
     size: "a4",
     fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"],
   });

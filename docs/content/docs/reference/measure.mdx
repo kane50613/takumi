@@ -14,7 +14,7 @@ const { width, height } = await measure(<span tw="text-xl">I'm a text node</span
 
 `measure()` takes the same input and options as `render()`: JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees), with `css`, `fonts`, and `images`. It runs on the same default renderer, so fonts loaded for rendering measure the same way. Without `width` and `height`, the root sizes to its content.
 
-Use `measure()` for sizes and positions. To draw the laid-out boxes and text yourself, use [`takumi-js/paint`](/docs/paint), which returns the shapes, text runs, and images to draw, in order, with every CSS value resolved.
+Use `measure()` for sizes and positions. To draw the laid-out boxes and text yourself, use [`paint`](/docs/paint), which returns the shapes, text runs, and images to draw, in order, with every CSS value resolved.
 
 ## Returned fields
 

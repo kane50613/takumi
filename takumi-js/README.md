@@ -3,15 +3,15 @@
 
 # takumi-js
 
-**Render JSX, HTML, and CSS to images and animations. No headless browser.**
+**Render JSX, HTML, and CSS to images, animations, PDFs, and paint trees. No headless browser.**
 
 [Documentation](https://takumi.kane.tw/docs/) · [Playground](https://takumi.kane.tw/playground)
 
 </div>
 
-`takumi-js` is Takumi's package for images. It renders PNG, JPEG, WebP, SVG, and animated WebP, APNG, or GIF. Use it for social cards, banners, charts, and other generated graphics.
+`takumi-js` renders PNG, JPEG, WebP, SVG, and animated WebP, APNG, or GIF, writes paged PDFs, and returns paint trees of the laid-out boxes and text. Use it for social cards, banners, charts, invoices, reports, and other generated graphics.
 
-Takumi's packages share one layout engine, with text and inline layout ported from Chromium. For PDF documents, import `takumi-js/pdf`, or `takumi-js/wasm/pdf` for WebAssembly. To draw the laid-out boxes and text with your own renderer, import `takumi-js/paint`.
+Every output comes from one layout engine, with text and inline layout ported from Chromium, and every function comes from the `takumi-js` import.
 
 ## Install
 
@@ -64,15 +64,23 @@ export function GET() {
 | [`render()`](https://takumi.kane.tw/docs/formats) with `format: "svg"` | An SVG document string                     |
 | [`renderAnimation()`](https://takumi.kane.tw/docs/animation)           | Animated WebP, APNG, or GIF bytes          |
 | [`measure()`](https://takumi.kane.tw/docs/reference/measure)           | The laid-out node tree, without drawing it |
+| [`renderPdf()`](https://takumi.kane.tw/docs/pdf)                       | Paged PDF bytes with selectable text       |
+| [`paint()`](https://takumi.kane.tw/docs/paint)                         | A paint tree to draw with your own API     |
+
+A bundle that never imports `renderPdf` or `paint` leaves their code out.
 
 ## Runtimes
 
-The entry point you import picks the binding:
+You import `takumi-js` everywhere, and the export conditions your bundler or runtime sets pick the binding:
 
-- **`takumi-js`, for Node.js and Bun:** the native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core) binding.
-- **`takumi-js/wasm`, for Cloudflare Workers, Deno, and browsers:** the WebAssembly [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm) binding.
+| Condition            | Binding                                                                        | Runtimes                     |
+| :------------------- | :----------------------------------------------------------------------------- | :--------------------------- |
+| `workerd`, `browser` | WebAssembly [`@takumi-rs/wasm`](https://www.npmjs.com/package/@takumi-rs/wasm) | Cloudflare Workers, browsers |
+| any other            | native [`@takumi-rs/core`](https://www.npmjs.com/package/@takumi-rs/core)      | Node.js, Bun, Deno           |
 
-Both export the rendering functions, `ImageResponse`, and the helpers. `createRenderer()` makes a renderer with its own fonts, cache, and memory, and on `takumi-js/wasm` it takes the WebAssembly binary as `module`. See [Troubleshooting](https://takumi.kane.tw/docs/troubleshooting) for the import each target needs.
+Install `@takumi-rs/wasm` beside `takumi-js` for a WebAssembly build, and for `paint()`, which runs on WebAssembly on every runtime. To render with the other binding, add its condition to your bundler's `resolve.conditions`, or run Node.js with `--conditions=browser`.
+
+`new Renderer({ fonts, cache })` makes a renderer with its own fonts, cache, and memory. It loads nothing until its first render.
 
 ## Migrate from another renderer
 

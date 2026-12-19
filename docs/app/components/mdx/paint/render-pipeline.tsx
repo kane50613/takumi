@@ -7,9 +7,9 @@ import { Pipeline } from "./pipeline";
 import type { PaintScene } from "./scene";
 
 const OUTPUTS = [
-  { pkg: "takumi-js", output: "Image" },
-  { pkg: "takumi-js/pdf", output: "PDF" },
-  { pkg: "takumi-js/paint", output: "Paint tree" },
+  { pkg: "render()", output: "Image" },
+  { pkg: "renderPdf()", output: "PDF" },
+  { pkg: "paint()", output: "Paint tree" },
 ];
 
 function Nodes({ scene }: { scene: PaintScene }) {
