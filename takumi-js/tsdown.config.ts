@@ -14,7 +14,10 @@ const shared = {
     level: "error",
   },
   // The paint types come from `@takumi-rs/wasm`, an optional peer a Node.js install leaves out.
-  deps: { dts: { alwaysBundle: [/^@takumi-rs\/wasm/] } },
+  deps: {
+    neverBundle: [/^#backend\//],
+    dts: { alwaysBundle: [/^@takumi-rs\/wasm/] },
+  },
 } satisfies UserConfig;
 
 // Two builds of one source: `takumi-js` resolves to the native one by default, and to the

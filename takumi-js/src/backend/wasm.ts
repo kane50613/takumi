@@ -6,13 +6,13 @@ import { initWasm } from "./wasm-init";
 // initializes the instance the loader initialized, not a second CommonJS one.
 export const loadBackend = (): Promise<Backend> =>
   initWasm(
-    () => import("@takumi-rs/wasm"),
+    () => import("#backend/wasm"),
     () => import("@takumi-rs/wasm/auto"),
   );
 
 // Each output's code loads on its first use, so a bundle that never writes a PDF or paints a tree
 // leaves out that chunk of the binary.
-export const loadPdf = (): Promise<PdfBackend> => import("@takumi-rs/wasm/pdf");
+export const loadPdf = (): Promise<PdfBackend> => import("#backend/pdf");
 
 /** Paint trees paint on the renderer images render on. */
 export const loadPaintBackend: (() => Promise<Backend>) | undefined = undefined;

@@ -4,7 +4,7 @@ import { initWasm, type WasmBinary, type WasmBindings } from "./wasm-init";
 // A dynamic import keeps bundlers from inlining the addon, whose `.node` binary must resolve from
 // node_modules at runtime.
 export const loadBackend = (): Promise<Backend> =>
-  import("@takumi-rs/core").catch((cause) => {
+  import("#backend/core").catch((cause) => {
     throw new Error(
       'Failed to load the native @takumi-rs/core backend. On a runtime without the native addon, such as a WebContainer, run with the "browser" export condition to render with WebAssembly.',
       { cause },
@@ -12,7 +12,7 @@ export const loadBackend = (): Promise<Backend> =>
   });
 
 /** The addon's module holds the PDF functions beside the renderer. */
-export const loadPdf = (): Promise<PdfBackend> => import("@takumi-rs/core");
+export const loadPdf = (): Promise<PdfBackend> => import("#backend/core");
 
 /**
  * Imports `specifier` once the code runs, where no bundler follows it, so a Node.js bundle that

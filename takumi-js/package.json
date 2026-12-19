@@ -33,6 +33,7 @@
     "directory": "takumi-js"
   },
   "files": [
+    "backend",
     "dist"
   ],
   "type": "module",
@@ -40,6 +41,9 @@
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.mts",
+  "imports": {
+    "#backend/*": "./backend/*.mjs"
+  },
   "exports": {
     ".": {
       "workerd": {
