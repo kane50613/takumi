@@ -13,7 +13,10 @@ use std::{
 
 use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Finish, Name, Ref, Str};
-use zune_jpeg::{JpegDecoder, zune_core::colorspace::ColorSpace};
+use zune_jpeg::{
+  JpegDecoder,
+  zune_core::{bytestream::ZCursor, colorspace::ColorSpace},
+};
 
 use crate::writer::{
   Data,
@@ -599,8 +602,7 @@ fn set_indexed_colorspace(
 }
 
 fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
-  let reader = Cursor::new(data);
-  let mut decoder = JpegDecoder::new(reader);
+  let mut decoder = JpegDecoder::new(ZCursor::new(data));
   decoder
     .decode_headers()
     .map_err(|e| e.to_string().to_ascii_lowercase())?;
