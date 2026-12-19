@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 
+use takumi_pixels::resampling::{accumulate_vertical, sample_horizontal};
+
 use crate::{resources::image_buffer::ImageBuffer, style::ImageScalingAlgorithm};
 
 fn sinc(t: f32) -> f32 {
@@ -204,28 +206,16 @@ impl StreamResampler {
     self.intermediate.fill(0.0);
     for (offset, weight) in self.weights.iter().enumerate() {
       let row = &self.ring[(left - self.ring_start) as usize + offset];
-      for (accumulator, value) in self.intermediate.iter_mut().zip(row.iter()) {
-        *accumulator += *value as f32 * weight;
-      }
+
+      accumulate_vertical(row, *weight, &mut self.intermediate);
     }
 
     let out_row = self.next_target_row as usize * self.target_width as usize * 4;
-    for (out_x, window) in self.horizontal.iter().enumerate() {
-      let pixels = self.intermediate.as_chunks::<4>().0;
-      let mut t = [0.0_f32, 0.0, 0.0, 0.0];
+    let pixels = self.intermediate.as_chunks::<4>().0;
+    let output = self.output[out_row..].as_chunks_mut::<4>().0;
 
-      for (offset, &weight) in window.weights.iter().enumerate() {
-        let pixel = &pixels[window.left as usize + offset];
-
-        t[0] += pixel[0] * weight;
-        t[1] += pixel[1] * weight;
-        t[2] += pixel[2] * weight;
-        t[3] += pixel[3] * weight;
-      }
-      let dst = out_row + out_x * 4;
-      for (out, value) in self.output[dst..dst + 4].iter_mut().zip(t) {
-        *out = value.clamp(0.0, 255.0).round() as u8;
-      }
+    for (out, window) in output.iter_mut().zip(&self.horizontal) {
+      *out = sample_horizontal(pixels, window.left as usize, &window.weights);
     }
   }
 

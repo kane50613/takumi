@@ -4,6 +4,9 @@
 use std::{mem::swap, ops::Range};
 
 use png::ColorType;
+use takumi_pixels::png::RowFilter;
+#[cfg(any(test, not(feature = "zlib")))]
+use takumi_pixels::png::score;
 
 /// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]
@@ -100,16 +103,6 @@ pub(super) enum Filtering {
   /// libpng's `png_write_find_filter`.
   #[cfg(any(test, not(feature = "zlib")))]
   Libpng,
-}
-
-/// A PNG filter type other than None.
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum RowFilter {
-  Sub = 1,
-  Up = 2,
-  Average = 3,
-  Paeth = 4,
 }
 
 impl<'a> Scanlines<'a> {
@@ -273,7 +266,7 @@ fn libpng_filter(
   best: &mut Vec<u8>,
   trial: &mut Vec<u8>,
 ) -> u8 {
-  let mut least: u64 = current.iter().map(|&byte| u64::from(magnitude(byte))).sum();
+  let mut least: u64 = score(current);
   let mut choice = 0;
 
   best.copy_from_slice(current);
@@ -296,99 +289,6 @@ fn libpng_filter(
   choice
 }
 
-impl RowFilter {
-  /// Writes `current` filtered against `previous` into `out` and returns its summed magnitude, or
-  /// `None` once that passes `limit`.
-  fn apply(
-    self,
-    bpp: usize,
-    previous: &[u8],
-    current: &[u8],
-    out: &mut [u8],
-    limit: u64,
-  ) -> Option<u64> {
-    match self {
-      Self::Sub => filter_row(bpp, previous, current, out, limit, |left, _, _| left),
-      Self::Up => filter_row(bpp, previous, current, out, limit, |_, up, _| up),
-      Self::Average => filter_row(bpp, previous, current, out, limit, |left, up, _| {
-        ((u16::from(left) + u16::from(up)) >> 1) as u8
-      }),
-      Self::Paeth => filter_row(bpp, previous, current, out, limit, paeth),
-    }
-  }
-}
-
-/// Bytes filtered between checks of the running magnitude against the limit.
-const SCORE_BLOCK: usize = 256;
-
-/// Writes each byte of `current` less what `predict` makes of its left, upper and upper-left
-/// neighbors, and returns the summed magnitude of the result, or `None` once that passes `limit`.
-fn filter_row(
-  bpp: usize,
-  previous: &[u8],
-  current: &[u8],
-  out: &mut [u8],
-  limit: u64,
-  predict: impl Fn(u8, u8, u8) -> u8,
-) -> Option<u64> {
-  let head = bpp.min(current.len());
-  let mut cost = 0;
-
-  // The first pixel has no left neighbors, which PNG reads as zero.
-  for ((out, &value), &up) in out[..head]
-    .iter_mut()
-    .zip(&current[..head])
-    .zip(&previous[..head])
-  {
-    *out = value.wrapping_sub(predict(0, up, 0));
-    cost += u64::from(magnitude(*out));
-  }
-
-  let blocks = out[head..]
-    .chunks_mut(SCORE_BLOCK)
-    .zip(current[head..].chunks(SCORE_BLOCK))
-    .zip(current.chunks(SCORE_BLOCK))
-    .zip(previous[head..].chunks(SCORE_BLOCK))
-    .zip(previous.chunks(SCORE_BLOCK));
-
-  for ((((out, value), left), up), upper_left) in blocks {
-    let mut block_cost = 0;
-
-    for ((((out, &value), &left), &up), &upper_left) in
-      out.iter_mut().zip(value).zip(left).zip(up).zip(upper_left)
-    {
-      *out = value.wrapping_sub(predict(left, up, upper_left));
-      block_cost += magnitude(*out);
-    }
-    cost += u64::from(block_cost);
-    if cost > limit {
-      return None;
-    }
-  }
-  (cost <= limit).then_some(cost)
-}
-
-/// A filtered byte's distance from zero, read as signed.
-fn magnitude(byte: u8) -> u32 {
-  u32::from((byte as i8).unsigned_abs())
-}
-
-/// The Paeth predictor: whichever of `left`, `up` and `upper_left` lies nearest their gradient.
-fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
-  let (left16, up16, upper_left16) = (i16::from(left), i16::from(up), i16::from(upper_left));
-  let to_left = (up16 - upper_left16).abs();
-  let to_up = (left16 - upper_left16).abs();
-  let to_upper_left = (left16 + up16 - 2 * upper_left16).abs();
-
-  if to_left <= to_up && to_left <= to_upper_left {
-    left
-  } else if to_up <= to_upper_left {
-    up
-  } else {
-    upper_left
-  }
-}
-
 #[cfg(test)]
 mod tests {
   #[cfg(feature = "zlib")]
@@ -396,7 +296,7 @@ mod tests {
   #[cfg(feature = "zlib")]
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
-  use super::{Filtering, Pixels, RowFilter, Rows, Scanlines, magnitude};
+  use super::{Filtering, Pixels, RowFilter, Rows, Scanlines, score};
 
   #[test]
   fn pixels_need_a_whole_row() {
@@ -551,10 +451,7 @@ mod tests {
             filtered.push(out);
           }
 
-          let sums: Vec<u64> = filtered
-            .iter()
-            .map(|row| row.iter().map(|&byte| u64::from(magnitude(byte))).sum())
-            .collect();
+          let sums: Vec<u64> = filtered.iter().map(|row| score(row)).collect();
           let least = sums.iter().min().copied().unwrap();
           let first = sums.iter().position(|&sum| sum == least).unwrap();
 
