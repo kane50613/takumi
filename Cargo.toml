@@ -68,6 +68,9 @@ version = "0.6.9"
 default-features = false
 features = ["rust-allocator"]
 
+[workspace.dependencies.crc32fast]
+version = "1.5"
+
 [workspace.dependencies.flate2]
 version = "1.1"
 default-features = false
@@ -131,7 +134,7 @@ features = ["derive"]
 [workspace.dependencies.harfrust]
 version = "0.14"
 default-features = false
-features = ["std", "icu_properties"]
+features = ["std"]
 
 [workspace.dependencies.skrifa]
 version = "0.48"
