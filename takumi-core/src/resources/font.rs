@@ -27,7 +27,7 @@ use skrifa::{
   },
 };
 use thiserror::Error;
-use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
+use xxhash_rust::xxh3::Xxh3Default;
 
 #[cfg(feature = "svg")]
 use std::iter::once;
@@ -52,6 +52,7 @@ use crate::{
   },
   style::{FontFamily, FontFamilyToken, FontStyle as CssFontStyle, GenericFamilyType},
 };
+use crate::{hash64, hash128};
 
 /// The log target of the warning that a style's first `font-family` has no loaded face.
 pub const MISSING_FAMILY_LOG_TARGET: &str = "takumi::font::missing";
@@ -150,7 +151,7 @@ fn resolved_glyph_cache_key(prefix: u64, glyph_id: u32) -> u64 {
 
   key[..8].copy_from_slice(&prefix.to_le_bytes());
   key[8..].copy_from_slice(&glyph_id.to_le_bytes());
-  xxh3_64(&key)
+  hash64(&key)
 }
 
 /// A font family produced by [`Fonts::register`], with the faces it contains.
@@ -391,7 +392,7 @@ impl ResolvedSource {
   fn matching(&self, bytes: &[u8], digest: &OnceCell<u128>) -> Option<FontSource<'static>> {
     let data = self.data.upgrade()?;
     let is_same = match self.digest {
-      Some(resolved) => *digest.get_or_init(|| xxh3_128(bytes)) == resolved,
+      Some(resolved) => *digest.get_or_init(|| hash128(bytes)) == resolved,
       None => (*data).as_ref() == bytes,
     };
 
@@ -1191,7 +1192,7 @@ impl<'a> FontSource<'a> {
 
     // The id keys the shared glyph caches, so registering the same face again — a second
     // renderer, a rebuilt one — keeps every glyph it had already resolved.
-    let id = cache_id.unwrap_or_else(|| xxh3_64((*decoded).as_ref()));
+    let id = cache_id.unwrap_or_else(|| hash64((*decoded).as_ref()));
 
     Ok((decoded, id))
   }
@@ -1419,7 +1420,7 @@ impl<'a> FontResource<'a> {
     let bytes = self.source.as_ref();
     let origin = SourceOrigin {
       len: bytes.len(),
-      digest: (!self.source.is_sfnt()).then(|| xxh3_128(bytes)),
+      digest: (!self.source.is_sfnt()).then(|| hash128(bytes)),
     };
     let (data, id) = self.source.into_sfnt_with_id()?;
 

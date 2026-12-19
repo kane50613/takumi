@@ -26,8 +26,9 @@ use quick_cache::{
 };
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
-use xxhash_rust::xxh3::{Xxh3Builder, Xxh3Default, xxh3_64};
+use xxhash_rust::xxh3::{Xxh3Default, Xxh3DefaultBuilder};
 
+use crate::hash64;
 #[cfg(feature = "font-face")]
 use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
 #[cfg(feature = "svg")]
@@ -192,7 +193,7 @@ impl Cache {
   /// The image `bytes` hold, decoded once across concurrent misses, and kept unless `mode` is
   /// [`CacheMode::None`].
   pub fn decode_image(&self, bytes: &[u8], mode: CacheMode) -> ImageResult {
-    let hash = xxh3_64(bytes);
+    let hash = hash64(bytes);
 
     if matches!(mode, CacheMode::None) {
       return match self.0.images.get(hash) {
@@ -344,7 +345,7 @@ impl Cache {
     let key = (
       TypeId::of::<(V, T)>(),
       image.content_hash(),
-      Xxh3Builder::new().hash_one(&variant),
+      Xxh3DefaultBuilder::new().hash_one(&variant),
     );
     let mut variant = Some(variant);
     let mut encode = Some(encode);
