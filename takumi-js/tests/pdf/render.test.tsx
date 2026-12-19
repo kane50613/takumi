@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
-import { PageNumber, Renderer, TotalPages } from "./backend";
+import { isTakumiError, PageNumber, Renderer, TotalPages } from "./backend";
 import { native } from "./backend";
 
 const renderer = new Renderer();
@@ -145,6 +145,28 @@ test("pageRanges keeps only the listed pages", async () => {
   await expect(
     renderer.renderPdf(doc, invalid('{"viewport":{"width":600,"height":300},"pageRanges":[1]}')),
   ).rejects.toThrow("mutually exclusive");
+});
+
+// The WebAssembly build reads options field by field, where the native build reads them through serde.
+test.skipIf(native)("pageRanges rejects a range it cannot read as invalid input", async () => {
+  const unreadable = {
+    from: 1,
+    get to(): number {
+      throw new Error("unavailable");
+    },
+  };
+
+  const sparse: number[] = [];
+
+  sparse.length = 0x40000000;
+
+  for (const pageRanges of [[unreadable], sparse]) {
+    const error = await renderer
+      .renderPdf(rows(60), { size: { width: 400, height: 300 }, margin: 24, pageRanges })
+      .catch((caught: unknown) => caught);
+
+    expect(isTakumiError(error) && error.code).toBe("invalid-input");
+  }
 });
 
 test("page counter primitives fill per page and pull their counter face", async () => {

@@ -23,11 +23,13 @@ impl<'a> JsFields<'a> {
     Ok(Self { object, path })
   }
 
-  /// The value at `key`, unless it is missing, `undefined`, or `null`.
-  pub(crate) fn get(&self, key: &str) -> Option<JsValue> {
-    Reflect::get(self.object, &JsValue::from_str(key))
-      .ok()
-      .filter(|value| !value.is_undefined() && !value.is_null())
+  /// The value at `key`, unless it is missing, `undefined`, or `null`, or an error when reading it
+  /// throws, as a getter can.
+  pub(crate) fn get(&self, key: &str) -> Result<Option<JsValue>, InvalidOption> {
+    let value = Reflect::get(self.object, &JsValue::from_str(key))
+      .map_err(|_| InvalidOption(format!("`{}` could not be read", self.name(key))))?;
+
+    Ok(Some(value).filter(|value| !value.is_undefined() && !value.is_null()))
   }
 
   /// The name of the field `key` in errors.
@@ -42,7 +44,7 @@ impl<'a> JsFields<'a> {
   /// The string at `key`.
   pub(crate) fn string(&self, key: &str) -> Result<Option<String>, InvalidOption> {
     self
-      .get(key)
+      .get(key)?
       .map(|value| string(&value, &self.name(key)))
       .transpose()
   }
@@ -50,7 +52,7 @@ impl<'a> JsFields<'a> {
   /// The boolean at `key`.
   pub(crate) fn bool(&self, key: &str) -> Result<Option<bool>, InvalidOption> {
     self
-      .get(key)
+      .get(key)?
       .map(|value| {
         value
           .as_bool()
@@ -62,7 +64,7 @@ impl<'a> JsFields<'a> {
   /// The number at `key`.
   pub(crate) fn number(&self, key: &str) -> Result<Option<f64>, InvalidOption> {
     self
-      .get(key)
+      .get(key)?
       .map(|value| number(&value, &self.name(key)))
       .transpose()
   }
@@ -73,7 +75,7 @@ impl<'a> JsFields<'a> {
     key: &str,
     read: impl Fn(&JsValue, &str) -> Result<T, InvalidOption>,
   ) -> Result<Option<Vec<T>>, InvalidOption> {
-    let Some(value) = self.get(key) else {
+    let Some(value) = self.get(key)? else {
       return Ok(None);
     };
     let name = self.name(key);
@@ -83,7 +85,8 @@ impl<'a> JsFields<'a> {
     }
 
     let array = value.unchecked_into::<Array>();
-    let mut items = Vec::with_capacity(array.length() as usize);
+    // A sparse array's length can be far larger than the items it holds.
+    let mut items = Vec::new();
 
     for index in 0..array.length() {
       items.push(read(&array.get(index), &format!("{name}[{index}]"))?);
