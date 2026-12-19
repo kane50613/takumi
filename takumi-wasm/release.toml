@@ -2,6 +2,7 @@
 [profile.release.package]
 takumi-core.opt-level = "z"
 takumi-pdf.opt-level = "z"
+takumi-pixels.opt-level = 3
 takumi-svg.opt-level = "z"
 takumi-wasm.opt-level = "z"
 harfrust.opt-level = "z"
