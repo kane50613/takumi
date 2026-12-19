@@ -10,14 +10,16 @@ pub fn accumulate_vertical(row: &[u8], weight: f32, sum: &mut [f32]) {
 }
 
 /// Samples a horizontal window and rounds the result to RGBA8.
-pub fn sample_horizontal(row: &[[f32; 4]], weights: &[f32]) -> [u8; 4] {
-  quantize(weighted_sum(row, weights))
+pub fn sample_horizontal(row: &[[f32; 4]], left: usize, weights: &[f32]) -> [u8; 4] {
+  quantize(weighted_sum(row, left, weights))
 }
 
-fn weighted_sum(row: &[[f32; 4]], weights: &[f32]) -> [f32; 4] {
+fn weighted_sum(row: &[[f32; 4]], left: usize, weights: &[f32]) -> [f32; 4] {
   let mut sum = [0.0; 4];
 
-  for (pixel, &weight) in row[..weights.len()].iter().zip(weights) {
+  for (offset, &weight) in weights.iter().enumerate() {
+    let pixel = row[left + offset];
+
     sum[0] += pixel[0] * weight;
     sum[1] += pixel[1] * weight;
     sum[2] += pixel[2] * weight;
@@ -28,7 +30,7 @@ fn weighted_sum(row: &[[f32; 4]], weights: &[f32]) -> [f32; 4] {
 
 fn quantize(pixel: [f32; 4]) -> [u8; 4] {
   // Adding 0.5 first would round the f32 just below 0.5 up to 1.
-  pixel.map(|v| ((v * 2.0) as u16).min(510).div_ceil(2) as u8)
+  pixel.map(|v| ((((v * 2.0) as i32).clamp(0, 510) + 1) >> 1) as u8)
 }
 
 #[cfg(test)]
@@ -39,8 +41,8 @@ mod tests {
 
   #[test]
   fn quantization_matches_clamp_and_round() {
-    for i in 0..=255 {
-      let half = f32::from(i as u8) + 0.5;
+    for i in 0..=u8::MAX {
+      let half = f32::from(i) + 0.5;
 
       check([half.next_down(), half, half.next_up(), -half]);
     }
@@ -53,6 +55,14 @@ mod tests {
         bits = bits.wrapping_mul(1664525).wrapping_add(1013904223);
         f32::from_bits(bits)
       }));
+    }
+  }
+
+  #[test]
+  #[ignore = "checks all 2^32 float bit patterns"]
+  fn every_float_rounds_like_the_original_conversion() {
+    for start in (0..=u32::MAX).step_by(4) {
+      check(array::from_fn(|lane| f32::from_bits(start + lane as u32)));
     }
   }
 
@@ -82,7 +92,7 @@ mod tests {
 
     for start in 0..=sum.len() / 4 - weights.len() {
       for n in 0..=weights.len() {
-        let actual = weighted_sum(&sum.as_chunks::<4>().0[start..], &weights[..n]);
+        let actual = weighted_sum(sum.as_chunks::<4>().0, start, &weights[..n]);
 
         for lane in 0..4 {
           let mut expected = 0.0f32;

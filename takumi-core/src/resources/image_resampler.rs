@@ -215,7 +215,7 @@ impl StreamResampler {
     let output = self.output[out_row..].as_chunks_mut::<4>().0;
 
     for (out, window) in output.iter_mut().zip(&self.horizontal) {
-      *out = sample_horizontal(&pixels[window.left as usize..], &window.weights);
+      *out = sample_horizontal(pixels, window.left as usize, &window.weights);
     }
   }
 
