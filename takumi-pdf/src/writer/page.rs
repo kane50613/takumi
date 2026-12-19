@@ -10,7 +10,6 @@ use takumi_core::{
 
 use crate::writer::{
   chunk_container::ChunkContainer,
-  configure::{ValidationError, validate::VersionedFeature},
   content::ContentBuilder,
   error::WriterResult,
   geom::{UNIT_RECT, pdf_rect},
@@ -273,32 +272,16 @@ impl InternalPage {
     // accessibility validator or one requiring tags to decide whether to
     // force the key.
     //
-    // Since forcing `/Tabs S` unconditionally for PDF/A and PDF/UA files
-    // targeting PDF 1.4 and below would unconditionally raise a
-    // `RequiresNewerPdfVersion(StructureOrderTabbing, _)` error, we also
-    // check the target version.
-    //
     // [1]: https://helpx.adobe.com/acrobat/using/create-verify-pdf-accessibility.html#TabOrder "Create and verify PDF accessibility (Acrobat Pro): Tab order"
     if !self.annotations.is_empty()
-      || ((sc
+      || sc
         .serialize_settings()
         .validators()
         .accessibility()
         .is_some()
-        || sc.serialize_settings().validators().requires_tagging())
-        && sc.serialize_settings().pdf_version()
-          >= VersionedFeature::StructureOrderTabbing.minimum_pdf_version())
+      || sc.serialize_settings().validators().requires_tagging()
     {
-      if sc.serialize_settings().pdf_version()
-        >= VersionedFeature::StructureOrderTabbing.minimum_pdf_version()
-      {
-        page.tab_order(TabOrder::StructureOrder);
-      } else {
-        sc.register_validation_error(ValidationError::RequiresNewerPdfVersion(
-          VersionedFeature::StructureOrderTabbing,
-          sc.location,
-        ));
-      }
+      page.tab_order(TabOrder::StructureOrder);
     }
 
     page.parent(sc.page_tree_ref());
