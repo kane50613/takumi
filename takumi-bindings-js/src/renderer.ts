@@ -20,7 +20,12 @@ import { unicodeRangeOf } from "./unicode-range";
  * backend fails to compile if they diverge.
  */
 
-type Awaitable<T> = T | Promise<T>;
+/**
+ * A value, or a promise of one, as a wasm binding returns it at once and a native one later.
+ *
+ * @internal
+ */
+export type Awaitable<T> = T | Promise<T>;
 
 /**
  * Font byte payloads accepted across environments.
