@@ -13,9 +13,6 @@ pub struct LoadFontTask {
   pub(crate) state: Arc<RendererState>,
   pub(crate) resource: Option<FontResource<'static>>,
   pub(crate) key: Option<String>,
-  pub(crate) retention: Retention,
-  /// The leases of the render that loads it, which hold its file.
-  pub(crate) lease: Option<u32>,
 }
 
 impl Task for LoadFontTask {
@@ -42,7 +39,7 @@ impl Task for LoadFontTask {
     let families = self
       .state
       .fonts
-      .register_resolved(resource, self.key.as_deref(), self.retention, self.lease)
+      .register_resolved(resource, self.key.as_deref(), Retention::Pinned, None)
       .map_err(|error| tagged(ErrorCode::Font, format!("Failed to register font: {error}")));
 
     Ok(

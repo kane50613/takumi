@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 extern "C" {
   /// A layout node, or HTML markup to parse in its place.
-  #[wasm_bindgen(typescript_type = "Node | string | { json: string }")]
+  #[wasm_bindgen(typescript_type = "unknown")]
   #[derive(Debug)]
   pub type SourceType;
 
@@ -23,14 +23,6 @@ extern "C" {
   /// JavaScript object reporting what a renderer's caches hold.
   #[wasm_bindgen(typescript_type = "CacheStats")]
   pub type CacheStatsType;
-
-  /// JavaScript object representing render options.
-  #[wasm_bindgen(typescript_type = "RenderOptions")]
-  pub type RenderOptionsType;
-
-  /// JavaScript object representing SVG render options.
-  #[wasm_bindgen(typescript_type = "SvgRenderOptions")]
-  pub type SvgRenderOptionsType;
 
   /// JavaScript object representing animation render options.
   #[wasm_bindgen(typescript_type = "RenderAnimationOptions")]
@@ -44,16 +36,6 @@ extern "C" {
   #[wasm_bindgen(typescript_type = "RegisteredFamily[]")]
   pub type RegisteredFamiliesType;
 
-  /// JavaScript object representing a measured node tree.
-  #[wasm_bindgen(typescript_type = "MeasuredNode")]
-  pub type MeasuredNodeType;
-
-  /// JavaScript object listing what a node tree needs fetched.
-  #[wasm_bindgen(typescript_type = "RenderNeeds")]
-  pub type RenderNeedsType;
-  /// JavaScript list of a render's fonts, described before their bytes arrive.
-  #[wasm_bindgen(typescript_type = "ListedFont[]")]
-  pub type ListedFontsType;
 }
 
 /// A single scene in a sequential animation timeline.

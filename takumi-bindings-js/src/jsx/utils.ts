@@ -1,31 +1,39 @@
-import type { ComponentProps, JSX, ReactElement, ReactNode } from "react";
+import type { ReactNode } from "react";
 export type { ReactElementLike } from "../types";
 import type { ReactElementLike } from "../types";
-
-const unrenderedElements = new Set(["head", "meta", "link", "style", "script"]);
-
-export function isUnrenderedElement(type: string): boolean {
-  return unrenderedElements.has(type);
-}
-
-/** Whether `text` holds nothing but HTML's ASCII white space. */
-export function isAsciiWhitespace(text: string): boolean {
-  return /^[\t\n\f\r ]*$/.test(text);
-}
-
-export function isHtmlElement<T extends keyof JSX.IntrinsicElements>(
-  element: ReactElementLike,
-  type: T,
-): element is ReactElement<ComponentProps<T>, T> {
-  return element.type === type && "props" in element;
-}
 
 export function camelToKebab(camel: string): string {
   return camel.replace(/([A-Z])/g, "-$1").toLowerCase();
 }
 
-export function isValidElement(object: unknown): object is ReactElementLike {
-  return typeof object === "object" && object !== null && "type" in object;
+/** The `$$typeof` React 19 marks an element with. */
+export const REACT_ELEMENT_TYPE: symbol = Symbol.for("react.transitional.element");
+
+/** The `$$typeof` React 19 and React 18 mark an element with. */
+const REACT_ELEMENT_TYPES: ReadonlySet<unknown> = new Set([
+  REACT_ELEMENT_TYPE,
+  Symbol.for("react.element"),
+]);
+
+/** The `constructor` Preact 11 marks a vnode with. Preact 10 sets an own `constructor` of `undefined`. */
+const PREACT_VNODE = Symbol.for("pv");
+
+/** Whether `value` is an element by the mark React or Preact gives one, never by its fields alone. */
+export function isValidElement(value: unknown): value is ReactElementLike {
+  if (typeof value !== "object" || value === null || !("type" in value) || !("props" in value)) {
+    return false;
+  }
+
+  if ("$$typeof" in value && REACT_ELEMENT_TYPES.has(value.$$typeof)) {
+    return true;
+  }
+
+  const constructor: unknown = Object.getOwnPropertyDescriptor(value, "constructor")?.value;
+
+  return (
+    Object.hasOwn(value, "constructor") &&
+    (constructor === PREACT_VNODE || constructor === undefined)
+  );
 }
 
 export function isFunctionComponent(value: unknown): value is (props: unknown) => ReactNode {

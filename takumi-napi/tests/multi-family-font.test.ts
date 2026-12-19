@@ -6,9 +6,9 @@ const ttcData = await Bun.file(
 ).arrayBuffer();
 
 const node = {
-  type: "text" as const,
-  text: "multi family 0123",
-  style: { color: "#111827", fontSize: 32 },
+  tag: "div",
+  style: "color: #111827; font-size: 32px",
+  children: "multi family 0123",
 };
 const options = { width: 400, height: 100, format: "png" as const };
 

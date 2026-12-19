@@ -1,23 +1,16 @@
 import {
   type CssInput,
-  type Node,
   type DocumentInput,
   type FallbacksLoader,
   type FontLoader,
-  type ImagesInput,
-  type JsonSource,
+  isBytes,
   lazy,
-  needsArgs,
-  Prepared,
-  type PrepareImagesInput,
-  prepareSource,
-  readSource,
-  renderPrepared,
+  type RenderImagesInput,
   resolveDocument,
+  runJob,
   sheetsOf,
-  toNativeSource,
   splitExtras,
-  type SourceExtras,
+  toNativeSource,
   WasmModule,
   WasmRenderer,
   type StrictOption,
@@ -49,14 +42,14 @@ export function initSync(source: { module: SyncInitInput } | SyncInitInput): Ini
   return wasm.initSync(source);
 }
 export type { CacheMode, CacheOptions, RendererOptions } from "../pkg/takumi_pdf_wasm";
-export type { FontLoader, ImagesInput, PrepareImagesInput } from "@takumi-rs/bindings-js";
+export type { FontLoader, RenderImagesInput } from "@takumi-rs/bindings-js";
 export type {
   DefaultFallbacksOptions,
   Fallback,
   FallbackAsset,
   FallbacksLoader,
 } from "@takumi-rs/bindings-js";
-export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
+export { defaultFallbacks } from "@takumi-rs/bindings-js";
 export * from "@takumi-rs/bindings-js/tools";
 export { PageNumber, TargetPageNumber, TotalPages } from "./primitives";
 export type { CounterProps, CounterStyle } from "./primitives";
@@ -190,14 +183,18 @@ export type MeasureOptions = (
 ) & {
   /** Fonts to register before layout, deduped across calls. */
   fonts?: FontLoader[];
-  /** Pre-fetched images for `src` URLs in the tree. */
-  images?: ImagesInput;
+  /** Images to use as they are, and how to fetch the rest the tree draws. */
+  images?: RenderImagesInput;
   /** CSS to apply before layout, one string or a list cascading in order. */
   css?: CssInput | readonly CssInput[];
   /** Per-render font stack: ordered family names used as the fallback chain. */
   fontFamilies?: string[];
   /** Default BCP-47 language tag applied to the root. */
   lang?: string;
+  /** Returns fonts and images for the graphemes no font of the tree draws. */
+  loadFallbacks?: FallbacksLoader;
+  /** Stops the layout before it reads the tree. */
+  signal?: AbortSignal;
 };
 
 /** A node tree's laid-out size in CSS px. */
@@ -316,10 +313,10 @@ export type RenderOptions = (PagedOptions | ViewportOptions) &
     /** Fonts to register before rendering, deduped across calls. */
     fonts?: FontLoader[];
     /**
-     * Pre-fetched images for `src` URLs in the tree, e.g.
-     * `[{ src: "https://…/logo.png", data: bytes }]`.
+     * Images to use as they are, e.g. `[{ src: "https://…/logo.png", data: bytes }]`, and how to
+     * fetch the rest the document draws.
      */
-    images?: ImagesInput;
+    images?: RenderImagesInput;
     /** CSS to apply before layout, one string or a list cascading in order. */
     css?: CssInput | readonly CssInput[];
     /** Per-render font stack: ordered family names used as the fallback chain. */
@@ -346,58 +343,13 @@ export type RenderOptions = (PagedOptions | ViewportOptions) &
      * `"ua2"`, which forbid glyph 0.
      */
     uncoveredText?: UncoveredText;
+    /** Returns fonts and images for the graphemes no font of the document draws. */
+    loadFallbacks?: FallbacksLoader;
+    /** Rejects the render with a `TakumiError` when it gives a warning: any for `true`, or those whose code it lists. */
+    strict?: StrictOption;
     /** Stops the render before it reads the document or draws it. */
     signal?: AbortSignal;
   };
-
-/** The render options that only change how laid-out pages are written to the file. */
-type OutputOnly =
-  | "metadata"
-  | "outline"
-  | "backgroundColor"
-  | "uncoveredText"
-  | "pdfa"
-  | "tagged"
-  | "attachments";
-
-/** `Omit` that distributes over unions, so the page and conformance variants survive. */
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-
-/** Options for {@link PdfRenderer.prepare}: everything {@link RenderOptions} lays out with. */
-export type PrepareOptions = DistributiveOmit<RenderOptions, OutputOnly | "images"> & {
-  /** Images to use as they are, and how to fetch the rest the document draws. */
-  images?: PrepareImagesInput;
-  /** Returns fonts and images for the graphemes no font of the document draws. */
-  loadFallbacks?: FallbacksLoader;
-  signal?: AbortSignal;
-};
-
-/** Options for rendering a {@link PreparedSource}: how its pages are written to the file. */
-export type PreparedRenderOptions = ConformanceOptions &
-  Pick<
-    PagedOptions & RenderOptions,
-    "metadata" | "outline" | "backgroundColor" | "uncoveredText"
-  > & {
-    signal?: AbortSignal;
-    /** Rejects the render with a `TakumiError` when it gives a warning: any for `true`, or those whose code it lists. */
-    strict?: StrictOption;
-    /** Resolves to `{ output, warnings }` instead of the PDF bytes alone. */
-    report?: boolean;
-  };
-
-/** A document {@link PdfRenderer.prepare} readied, with its fonts and images loaded. */
-export type PreparedSource = Prepared<Node | string | JsonSource, DocumentLayout>;
-
-/** The binding options a document lays out with, its bands resolved to what the wasm side reads. */
-type DocumentLayout = DistributiveOmit<
-  PrepareOptions,
-  keyof SourceExtras | "css" | "header" | "footer" | "pages"
-> & {
-  header?: Node | string;
-  footer?: Node | string;
-  pages?: PageRules;
-  css?: CssInput[];
-};
 
 const PAGE_RULES = ["first", "last", "odd", "even"] as const;
 const PAGE_OVERRIDE_FIELDS = ["header", "footer"] as const;
@@ -441,10 +393,7 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
         page[band] = false;
         continue;
       }
-      const { node, css } = await resolveDocument(value);
-
-      page[band] = node;
-      resolved.css.push(...css);
+      page[band] = await resolveDocument(value);
     }
     resolved.pages[rule] = page;
   }
@@ -452,12 +401,8 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
 }
 
 /** What the wasm side reads a document as: HTML as written, a tree as JSON when it can, or JSX rendered. */
-async function resolveNode(
-  input: NodeInput,
-): Promise<{ node: Node | string | JsonSource; css: string[] }> {
-  const { node, css } = await resolveDocument(input);
-
-  return { node: toNativeSource(node), css };
+async function resolveNode(input: NodeInput): Promise<unknown> {
+  return toNativeSource(await resolveDocument(input));
 }
 
 /** A document's main tree as the wasm side reads it, and the layout options that carry its bands and the CSS they bring. */
@@ -478,17 +423,12 @@ async function resolveLayout(
   ]);
 
   return {
-    node: main.node,
+    node: main,
     layout: {
-      header: headerResult?.node,
-      footer: footerResult?.node,
+      header: headerResult,
+      footer: footerResult,
       pages: pagesResult?.pages,
-      css: sheetsOf(css, [
-        ...main.css,
-        ...(headerResult?.css ?? []),
-        ...(footerResult?.css ?? []),
-        ...(pagesResult?.css ?? []),
-      ]),
+      css: sheetsOf(css, []),
     },
   };
 }
@@ -499,35 +439,29 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     super(wasm, () => new PdfRendererInternal(options));
   }
 
-  /** Reads what a document and its bands need under `options`, then loads their font subsets and fetches their images. */
-  prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
-    return this.read(node, options, prepareSource);
-  }
-
-  /** Renders a node tree, JSX, an HTML string, or a prepared document to PDF bytes. */
-  render(
-    document: PreparedSource,
-    options: PreparedRenderOptions & { report: true },
-  ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
+  /** Renders a node tree, JSX, or an HTML string to PDF bytes. */
   render(
     node: NodeInput,
     options: RenderOptions & { report: true },
   ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-  render(
-    document: PreparedSource,
-    options?: PreparedRenderOptions,
-  ): Promise<Uint8Array<ArrayBuffer>>;
   render(node: NodeInput, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
   async render(
-    node: PreparedSource | NodeInput,
+    node: NodeInput,
     options: RenderOptions = {},
   ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
     const { inner, fonts } = await this.ready();
-    const reported = await renderPrepared(
+    const {
+      extras,
+      layout: { header, footer, pages, css, ...rest },
+    } = splitExtras(options);
+    const document = await resolveLayout(node, { header, footer, pages, css });
+    const reported = await runJob(
       fonts,
-      node instanceof Prepared ? node : await this.read(node, options, readSource),
-      node instanceof Prepared ? options : { signal: options.signal },
-      (native, opts) => inner.render(native, opts),
+      extras,
+      inner,
+      (plan, images) =>
+        inner.begin(document.node, { ...rest, ...document.layout, images }, plan, "pdf"),
+      isBytes,
     );
 
     return options.report ? reported : reported.output;
@@ -544,100 +478,49 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
    * The returned size is the tree's own, not the space it was laid out
    * against: a box with `width: 100px` measures 100 wide on any page.
    */
-  measure(document: PreparedSource): Promise<MeasuredSize>;
-  measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
-  async measure(
-    node: PreparedSource | NodeInput,
-    options: MeasureOptions = {},
-  ): Promise<MeasuredSize> {
+  async measure(node: NodeInput, options: MeasureOptions = {}): Promise<MeasuredSize> {
     const { inner, fonts } = await this.ready();
-
-    if (node instanceof Prepared) {
-      return (await renderPrepared(fonts, node, {}, (native, opts) => inner.measure(native, opts)))
-        .output;
-    }
-
     const {
       extras,
       layout: { css, ...rest },
     } = splitExtras(options);
     const main = await resolveNode(node);
-    const layout = { ...rest, css: sheetsOf(css, main.css) };
-
-    // The tree measured may itself be a band, so its counters are always in play.
-    const prepared = await readSource(fonts, main.node, layout, extras, (request) =>
-      inner.needs(main.node, ...needsArgs(layout, request)),
-    );
-
-    return (
-      await renderPrepared(fonts, prepared, {}, (native, opts) => inner.measure(native, opts))
-    ).output;
-  }
-
-  /** A document and its bands read under `options` with `collect`, which fetches their images when it prepares them. */
-  private async read(
-    node: NodeInput,
-    options: PrepareOptions | RenderOptions,
-    collect: typeof prepareSource,
-  ): Promise<PreparedSource> {
-    const { inner, fonts } = await this.ready();
-    const {
+    const layout = { ...rest, css: sheetsOf(css, []) };
+    const measured = await runJob(
+      fonts,
       extras,
-      layout: { header, footer, pages, css, ...rest },
-    } = splitExtras(options);
-    const document = await resolveLayout(node, { header, footer, pages, css });
-    const layout = { ...rest, ...document.layout };
-
-    return collect(fonts, document.node, layout, extras, (request) =>
-      inner.needs(document.node, ...needsArgs(layout, request)),
+      inner,
+      (plan, images) => inner.begin(main, { ...layout, images }, plan, "measure"),
+      isMeasuredSize,
     );
+
+    return measured.output;
   }
+}
+
+/** Whether `output` is a measured size. */
+function isMeasuredSize(output: unknown): output is MeasuredSize {
+  return typeof output === "object" && output !== null && "width" in output && "height" in output;
 }
 
 const shared = lazy(() => new PdfRenderer());
 
-/** Prepares with a lazily created shared {@link PdfRenderer}. */
-export function prepare(node: NodeInput, options?: PrepareOptions): Promise<PreparedSource> {
-  return shared().prepare(node, options);
-}
-
 /** Renders with a lazily created shared {@link PdfRenderer}. */
-export function render(
-  document: PreparedSource,
-  options: PreparedRenderOptions & { report: true },
-): Promise<Reported<Uint8Array<ArrayBuffer>>>;
 export function render(
   node: NodeInput,
   options: RenderOptions & { report: true },
 ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-export function render(
-  document: PreparedSource,
-  options?: PreparedRenderOptions,
-): Promise<Uint8Array<ArrayBuffer>>;
 export function render(node: NodeInput, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
 export function render(
-  node: PreparedSource | NodeInput,
+  node: NodeInput,
   options?: RenderOptions,
 ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
-  const renderer = shared();
-
-  if (options?.report) {
-    const reporting = { ...options, report: true as const };
-
-    return node instanceof Prepared
-      ? renderer.render(node, reporting)
-      : renderer.render(node, reporting);
-  }
-
-  return node instanceof Prepared ? renderer.render(node, options) : renderer.render(node, options);
+  return options?.report
+    ? shared().render(node, { ...options, report: true })
+    : shared().render(node, options);
 }
 
 /** Measures with a lazily created shared {@link PdfRenderer}. */
-export function measure(document: PreparedSource): Promise<MeasuredSize>;
-export function measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
-export function measure(
-  node: PreparedSource | NodeInput,
-  options?: MeasureOptions,
-): Promise<MeasuredSize> {
-  return node instanceof Prepared ? shared().measure(node) : shared().measure(node, options);
+export function measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize> {
+  return shared().measure(node, options);
 }

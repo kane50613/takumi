@@ -1,11 +1,20 @@
 //! Deserialization of the render/measure option object, and the geometry and
 //! image resolution it drives.
 
-use serde::Deserialize;
+use std::fmt;
+
+use serde::{
+  Deserialize, Deserializer,
+  de::{
+    self, MapAccess, SeqAccess, Visitor,
+    value::{MapAccessDeserializer, SeqAccessDeserializer},
+  },
+};
 use takumi_bindings_common::error_code::{ErrorCode, coded_js_error};
-use takumi_bindings_common::{FontScope, input::ImageSource, number};
+use takumi_bindings_common::{input::ImageSource, number};
 use takumi_core::{
-  layout::{inline::GraphemeImages, node::Node},
+  html::{FromHtmlOptions, ParsedHtml, parse_element},
+  layout::node::Node,
   style::{Color, CssSource, FromCssStr},
   viewport::Viewport,
 };
@@ -210,16 +219,9 @@ pub(crate) struct PdfRenderOptions {
   pub(crate) page_ranges: Option<Vec<PageRangeInput>>,
   /// Pre-fetched images keyed by URL.
   pub(crate) images: Option<Vec<ImageSource>>,
-  /// The image `src` each grapheme cluster draws as, in place of its glyphs.
-  pub(crate) grapheme_images: Option<GraphemeImages>,
   /// CSS to apply before layout: stylesheet text, or a rule written as an
   /// object.
   pub(crate) css: Option<Vec<CssSource>>,
-  /// Per-render font stack: ordered family names used as the fallback chain.
-  pub(crate) font_families: Option<Vec<String>>,
-  /// The fonts the render lists and the ones that failed.
-  #[serde(default)]
-  pub(crate) font_scope: FontScope,
   /// Default BCP-47 language tag applied to the root.
   pub(crate) lang: Option<String>,
   /// Document metadata written to the PDF's info dictionary.
@@ -258,46 +260,89 @@ impl From<UncoveredTextInput> for UncoveredText {
   }
 }
 
-/// A band as the caller writes it: a node, HTML, or `false` for none.
-#[derive(Deserialize)]
-#[serde(untagged)]
+/// A band as the caller writes it, told apart by its JSON type: `false` for none, a string of HTML,
+/// a number as its text, or an element tree. Reading turns an element tree into its node and the CSS of its `<style>`
+/// elements, and `read_document` turns HTML into the same before the options convert.
 pub(crate) enum BandInput {
-  Off(False),
-  Node(Box<Node>),
+  Off,
   Html(String),
+  Parsed(Box<(Node, Vec<String>)>),
 }
 
 impl BandInput {
   /// The tree this band draws, once `read_document` parsed its HTML.
   pub(crate) fn node(&self) -> Option<&Node> {
     match self {
-      Self::Node(node) => Some(node),
-      Self::Off(False) | Self::Html(_) => None,
+      Self::Parsed(parsed) => Some(&parsed.0),
+      Self::Off | Self::Html(_) => None,
     }
   }
 }
 
-/// The one boolean a band takes.
-#[derive(Deserialize)]
-#[serde(try_from = "bool")]
-pub(crate) struct False;
-
-impl TryFrom<bool> for False {
-  type Error = String;
-
-  fn try_from(value: bool) -> Result<Self, Self::Error> {
-    match value {
-      false => Ok(Self),
-      true => Err("a band is a node, HTML, or false; true names nothing".into()),
-    }
+impl<'de> Deserialize<'de> for BandInput {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    deserializer.deserialize_any(BandVisitor)
   }
+}
+
+struct BandVisitor;
+
+impl<'de> Visitor<'de> for BandVisitor {
+  type Value = BandInput;
+
+  fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+    formatter.write_str("an element tree, HTML, or false")
+  }
+
+  fn visit_bool<E: de::Error>(self, value: bool) -> Result<BandInput, E> {
+    if value {
+      return Err(E::custom(
+        "a band is an element tree, HTML, or false; true names nothing",
+      ));
+    }
+
+    Ok(BandInput::Off)
+  }
+
+  fn visit_str<E: de::Error>(self, html: &str) -> Result<BandInput, E> {
+    Ok(BandInput::Html(html.into()))
+  }
+
+  fn visit_i64<E: de::Error>(self, number: i64) -> Result<BandInput, E> {
+    Ok(BandInput::Html(number.to_string()))
+  }
+
+  fn visit_u64<E: de::Error>(self, number: u64) -> Result<BandInput, E> {
+    Ok(BandInput::Html(number.to_string()))
+  }
+
+  fn visit_f64<E: de::Error>(self, number: f64) -> Result<BandInput, E> {
+    Ok(BandInput::Html(number.to_string()))
+  }
+
+  fn visit_string<E: de::Error>(self, html: String) -> Result<BandInput, E> {
+    Ok(BandInput::Html(html))
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<BandInput, A::Error> {
+    parse_element(MapAccessDeserializer::new(map), FromHtmlOptions::default()).map(parsed_band)
+  }
+
+  fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<BandInput, A::Error> {
+    parse_element(SeqAccessDeserializer::new(seq), FromHtmlOptions::default()).map(parsed_band)
+  }
+}
+
+/// The band an element tree parsed to.
+fn parsed_band(parsed: ParsedHtml) -> BandInput {
+  BandInput::Parsed(Box::new((parsed.node, parsed.css)))
 }
 
 impl From<BandInput> for Band {
   fn from(input: BandInput) -> Self {
     match input {
-      BandInput::Off(False) => Self::Off,
-      BandInput::Node(node) => Self::from(*node),
+      BandInput::Off => Self::Off,
+      BandInput::Parsed(parsed) => Self::from(parsed.0),
       // `read_document` parses every HTML band into a node before the options convert.
       BandInput::Html(_) => {
         debug_assert!(false, "an HTML band reached conversion unparsed");

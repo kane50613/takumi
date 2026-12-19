@@ -137,7 +137,7 @@ const frame = await render(<Scene />, {
 
 ### An animated image with `renderAnimation()`
 
-`renderAnimation()` samples each scene at `fps` and encodes the frames. It converts each scene's JSX, HTML string, or node tree, extracts its `<style>` tags, and fetches images once across every scene.
+`renderAnimation()` samples each scene at `fps` and encodes the frames. It converts each scene's JSX, HTML string, or [element tree](/docs/reference/render#element-trees), and fetches images once across every scene.
 
 ```tsx twoslash title="render.tsx"
 // @noErrors

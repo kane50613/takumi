@@ -7,7 +7,9 @@ mod table_cell;
 
 pub(crate) use directionality::DirectionStyle;
 
-use std::{cell::RefCell, mem::take, sync::Arc};
+#[cfg(feature = "html")]
+use std::cell::RefCell;
+use std::{mem::take, sync::Arc};
 
 use serde::Deserialize;
 use thin_vec::ThinVec;
@@ -16,6 +18,8 @@ pub(crate) use self::image::is_image_reference;
 pub use self::image::resolve_image;
 #[cfg(feature = "html")]
 pub(crate) use self::image::size_attribute;
+#[cfg(feature = "html")]
+pub(crate) use self::input::ImageSourceVisitor;
 use cssparser::match_ignore_ascii_case;
 
 use crate::{
@@ -28,7 +32,7 @@ use crate::{
   },
   style::{
     Direction, IgnoredDeclaration, Lang, LangAttribute, LonghandId, Style, StyleDeclaration,
-    TailwindValues, TextAlign, ToCss, TwRule, tw::TailwindCache,
+    TailwindValues, ToCss, TwRule, tw::TailwindCache,
   },
   viewport::Viewport,
 };
@@ -45,9 +49,11 @@ pub(crate) type Name = Arc<str>;
 pub(crate) type Attributes = Box<[(Name, Box<str>)]>;
 
 /// The names a document's elements carry so far, each stored once.
+#[cfg(feature = "html")]
 #[derive(Default)]
 pub(crate) struct Names(RefCell<Xxh3HashSet<Name>>);
 
+#[cfg(feature = "html")]
 impl Names {
   /// `name`, shared with each element before it that carried the same name.
   pub(crate) fn get(&self, name: &str) -> Name {
@@ -689,36 +695,10 @@ impl Node {
     }
   }
 
-  /// A `th` preset's `text-align: center` as Blink's `-internal-center`, which gives way to a
-  /// parent's non-initial alignment. The JS presets are typed as React's `CSSProperties`, which
-  /// cannot write `-internal-center`.
-  // TODO(v3): drop once element presets live in core and `th`'s names `-internal-center` itself.
-  fn center_table_header_preset(&self, preset: &mut Option<Arc<Style>>) {
-    let is_table_header = self
-      .tag_name()
-      .is_some_and(|tag| tag.eq_ignore_ascii_case("th"));
-    let centered = |declaration: &StyleDeclaration| {
-      matches!(declaration, StyleDeclaration::TextAlign(TextAlign::Center))
-    };
-    let Some(preset) = preset
-      .as_mut()
-      .filter(|preset| is_table_header && preset.declarations.declarations.iter().any(centered))
-    else {
-      return;
-    };
-
-    for declaration in &mut Arc::make_mut(preset).declarations.declarations {
-      if let StyleDeclaration::TextAlign(align @ TextAlign::Center) = declaration {
-        *align = TextAlign::InternalCenter;
-      }
-    }
-  }
-
   pub(crate) fn take_style_layers(&mut self) -> NodeStyleLayers {
     let mut preset = self.metadata.preset.take();
 
     self.push_image_size_preset(&mut preset);
-    self.center_table_header_preset(&mut preset);
 
     let mut presentation = self.metadata.presentation.take();
 
@@ -997,11 +977,10 @@ mod tests {
 
   #[test]
   fn sorted_attributes_keep_the_last_value_of_a_name() {
-    let names = Names::default();
     let attributes = sorted_attributes(vec![
-      (names.get("b"), "1".into()),
-      (names.get("a"), "2".into()),
-      (names.get("b"), "3".into()),
+      (Name::from("b"), "1".into()),
+      (Name::from("a"), "2".into()),
+      (Name::from("b"), "3".into()),
     ]);
 
     assert_eq!(

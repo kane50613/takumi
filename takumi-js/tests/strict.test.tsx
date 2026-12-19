@@ -1,19 +1,13 @@
 import { expect, test } from "bun:test";
-import { isTakumiError, logger, render } from "../src";
+import { isTakumiError, render } from "../src";
+
+const quiet = { width: 20, height: 20, onWarning: () => {} };
 
 test("strict rejects a render whose characters no font draws", async () => {
-  logger.configure({ handler: () => {} });
+  const error = await render(<div>中</div>, { ...quiet, strict: ["missing-glyph"] }).catch(
+    (caught: unknown) => caught,
+  );
 
-  try {
-    const error = await render(<div>中</div>, {
-      width: 20,
-      height: 20,
-      strict: ["missing-glyph"],
-    }).catch((caught: unknown) => caught);
-
-    expect(isTakumiError(error) && error.code).toBe("warnings");
-    expect(await render(<div>中</div>, { width: 20, height: 20 })).toBeInstanceOf(Uint8Array);
-  } finally {
-    logger.configure({ handler: undefined });
-  }
+  expect(isTakumiError(error) && error.code).toBe("warnings");
+  expect(await render(<div>中</div>, quiet)).toBeInstanceOf(Uint8Array);
 });

@@ -3,7 +3,6 @@ import { createElement, type CSSProperties } from "react";
 import { container, image, text } from "../src/nodes";
 import { fromJsx } from "../src/jsx";
 import type { Declarations, NodeMetadata, StyleRule } from "../src/types";
-import { fromMarkup } from "./markup";
 
 test("custom properties pass through every declaration entry point", async () => {
   const declarations: Declarations = {
@@ -26,11 +25,9 @@ test("custom properties pass through every declaration entry point", async () =>
   expect(text({ text: "hello", style: { "--accent": "red" } }).style).toEqual({
     "--accent": "red",
   });
-  expect(fromMarkup('<div style="--accent:red;color:var(--accent)"></div>').node.style).toEqual({
-    "--accent": "red",
-    color: "var(--accent)",
-  });
   const reactStyle: CSSProperties = declarations;
   const jsx = await fromJsx(createElement("div", { style: reactStyle }));
-  expect(jsx.node.style).toEqual(declarations);
+  expect(jsx).toEqual([
+    { tag: "div", attrs: {}, style: "--accent:red;--step:2;color:var(--accent)", children: [] },
+  ]);
 });

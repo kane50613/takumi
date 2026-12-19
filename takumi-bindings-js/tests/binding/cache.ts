@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { container, image, text } from "../../src/nodes";
 import type { CacheStats, RendererOptions } from "../../src/types";
 import { testFontEviction } from "./font-eviction";
 
@@ -7,7 +6,6 @@ import { testFontEviction } from "./font-eviction";
 export type BindingRenderer = new (options?: RendererOptions) => {
   /** `options` stays loose, since each binding types its render options apart. */
   render(source: unknown, options?: object): Promise<Uint8Array>;
-  prepare(source: string, options: object): Promise<unknown>;
   registerFont(font: ArrayBuffer | { name: string; data: Uint8Array }): Promise<unknown>;
   cacheStats(): CacheStats;
 };
@@ -24,10 +22,11 @@ export function testCache(Renderer: BindingRenderer): void {
 }
 
 function testCacheStats(Renderer: BindingRenderer) {
-  const node = container({
-    style: { width: 256, height: 64, fontSize: 32, fontFamily: "Mono", backgroundColor: "#fff" },
-    children: [image({ src: "logo", width: 32, height: 32 }), text({ text: "cached 0O1lI" })],
-  });
+  const node = {
+    tag: "div",
+    style: "width: 256px; height: 64px; font-size: 32px; font-family: Mono; background-color: #fff",
+    children: [{ tag: "img", attrs: { src: "logo", width: 32, height: 32 } }, "cached 0O1lI"],
+  };
 
   const options = {
     width: 256,
@@ -84,11 +83,11 @@ function testCacheStats(Renderer: BindingRenderer) {
 }
 
 function testFontCache(Renderer: BindingRenderer) {
-  const node = (fontFamily: string) =>
-    container({
-      style: { width: 256, height: 64, fontFamily, fontSize: 32, backgroundColor: "#fff" },
-      children: [text({ text: "mono 0O1lI" })],
-    });
+  const node = (fontFamily: string) => ({
+    tag: "div",
+    style: `width: 256px; height: 64px; font-family: "${fontFamily}"; font-size: 32px; background-color: #fff`,
+    children: "mono 0O1lI",
+  });
 
   const options = { width: 256, height: 64 } as const;
 

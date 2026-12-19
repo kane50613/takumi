@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import { join } from "node:path";
-import { render, renderSvg } from "takumi-js";
+import { render } from "takumi-js";
 import { file, gzipSync, write } from "bun";
 import type { ReactNode } from "react";
 import BlogPostTemplate from "../app/registry/image/blog-post";
@@ -27,7 +27,7 @@ function testRender(name: string, template: ReactNode) {
       format: "webp",
       dithering: "ordered-bayer",
     });
-    const svg = await renderSvg(template, options);
+    const svg = await render(template, { ...options, format: "svg" });
 
     const webpSize = webp.buffer.byteLength;
     const svgSize = Buffer.byteLength(svg);

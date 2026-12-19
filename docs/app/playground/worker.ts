@@ -1,20 +1,20 @@
-import { googleFonts, fromJsx, type Node } from "takumi-js";
+import { googleFonts } from "takumi-js";
 import wasm from "@takumi-rs/wasm/auto";
-import { defaultFallbacks, init, Renderer } from "takumi-js/wasm";
+import { createRenderer, defaultFallbacks, type Renderer } from "takumi-js/wasm";
 import pdfWasm from "takumi-pdf/wasm-url";
 // `no-init` over the entry that instantiates the module: the worker has the
 // asset URL already, and instantiating up front would defeat the lazy fetch.
 import initPdf, { PdfRenderer } from "takumi-pdf/no-init";
 import paintWasm from "takumi-paint/wasm-url";
 import initPaint, { Painter } from "takumi-paint/no-init";
-import type { JSXElementConstructor } from "react";
+import type { JSXElementConstructor, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { evaluateCodeExports } from "./evaluate";
 import { renderReact } from "./render-react";
 import { FALLBACK_FONT_URL, FONT_FAMILIES } from "./fonts";
 import { inspectPaint } from "./inspect-paint";
 import { inspectPdf } from "./inspect-pdf";
-import { cssEntryToText } from "./preview-css";
+import { cssEntryToText, styleTexts } from "./preview-css";
 import { messageSchema, type CssEntry, type OutputKind, type RenderMessageInput } from "./schema";
 
 type PdfOptions = NonNullable<PlaygroundOptions["pdf"]>;
@@ -58,9 +58,7 @@ const GOOGLE_FONTS = FONT_FAMILIES.map((name) => ({ name, weight: "100..900" as 
 let renderer: Renderer | undefined;
 
 (async () => {
-  await init({ module_or_path: wasm });
-
-  renderer = new Renderer();
+  renderer = createRenderer({ module: wasm });
 
   postMessage({ type: "ready" });
 })();
@@ -83,7 +81,7 @@ function loadPainter() {
   return painter;
 }
 
-/** Everything a render needs beyond the tree itself. Each renderer's `prepare` fetches the images. */
+/** Everything a render needs beyond the tree itself. Each render fetches the images it draws. */
 async function loadResources(css: CssEntry[], options: PlaygroundOptions) {
   const fonts = await googleFonts({ families: GOOGLE_FONTS }).catch(() => undefined);
 
@@ -99,7 +97,7 @@ type Resources = Awaited<ReturnType<typeof loadResources>>;
 
 type RenderInput = Omit<Resources, "notice"> & {
   renderer: Renderer;
-  node: Node;
+  node: ReactElement;
   options: PlaygroundOptions;
   size: ImageSize;
 };
@@ -125,10 +123,9 @@ async function renderOutput({
 }: RenderInput): Promise<Output> {
   if (options.pdf) {
     const pdf = await loadPdfRenderer();
-    const prepared = await pdf.prepare(node, { ...options.pdf, css, fonts, loadFallbacks });
 
     return {
-      buffer: await pdf.render(prepared),
+      buffer: await pdf.render(node, { ...options.pdf, css, fonts, loadFallbacks }),
       kind: "pdf",
       format: "pdf",
     };
@@ -137,7 +134,7 @@ async function renderOutput({
   if (options.animation) {
     const { durationMs, fps = 30, format = "webp" } = options.animation;
 
-    const prepared = await renderer.prepareAnimation({
+    const buffer = await renderer.renderAnimation({
       scenes: [{ node, durationMs }],
       width: size.width,
       height: size.height,
@@ -151,23 +148,22 @@ async function renderOutput({
     });
 
     return {
-      buffer: await renderer.renderAnimation(prepared),
+      buffer,
       kind: "animation",
       format,
     };
   }
 
-  const prepared = await renderer.prepare(node, {
-    width: options.width,
-    height: options.height,
-    devicePixelRatio: options.devicePixelRatio,
-    css,
-    fonts,
-    loadFallbacks,
-  });
-
   return {
-    buffer: await renderer.render(prepared, outputFormat(options)),
+    buffer: await renderer.render(node, {
+      width: options.width,
+      height: options.height,
+      devicePixelRatio: options.devicePixelRatio,
+      css,
+      fonts,
+      loadFallbacks,
+      ...outputFormat(options),
+    }),
     kind: "image",
     format: options.format ?? "png",
   };
@@ -176,21 +172,21 @@ async function renderOutput({
 async function renderRequest(renderer: Renderer, id: number, code: string) {
   const { default: component, options } = await evaluateCodeExports(code, renderReact);
   const element = renderReact.createElement(component as JSXElementConstructor<unknown>);
-  const { node, css: extractedCss } = await fromJsx(element);
   const optionCss =
     options.css === undefined || Array.isArray(options.css) ? options.css : [options.css];
-  const effectiveCss: CssEntry[] = optionCss ?? extractedCss;
-  const cssTexts = effectiveCss.map(cssEntryToText);
   const size = imageSize(options);
   const label = options.pdf ? pdfLabel(options.pdf) : `${size.width} × ${size.height}`;
 
   // A PDF renders pages, which a single HTML flow cannot stand in for, so the
   // playground gives the whole pane to the viewer instead.
   if (!options.pdf) {
+    const html = renderToStaticMarkup(element);
+    const cssTexts = [...(optionCss ?? []).map(cssEntryToText), ...styleTexts(html)];
+
     postMessage({
       type: "preview-result",
       id,
-      html: renderToStaticMarkup(element),
+      html,
       width: size.width,
       height: size.height,
       cssContents: cssTexts,
@@ -202,13 +198,14 @@ async function renderRequest(renderer: Renderer, id: number, code: string) {
     });
   }
 
-  const { notice, ...resources } = await loadResources(effectiveCss, options);
+  const { notice, ...resources } = await loadResources(optionCss ?? [], options);
   const start = performance.now();
-  const output = await renderOutput({ renderer, node, options, size, ...resources });
+  const output = await renderOutput({ renderer, node: element, options, size, ...resources });
   const duration = performance.now() - start;
   const inspection = output.kind === "pdf" ? await inspectPdf(output.buffer) : undefined;
 
-  lastImage = output.kind === "image" ? { id, input: { node, options, ...resources } } : undefined;
+  lastImage =
+    output.kind === "image" ? { id, input: { node: element, options, ...resources } } : undefined;
 
   postMessage(
     {
@@ -234,7 +231,7 @@ async function inspectRequest(id: number) {
 
   const { node, options, fonts, css, loadFallbacks } = lastImage.input;
   const paintRenderer = await loadPainter();
-  const prepared = await paintRenderer.prepare(node, {
+  const tree = await paintRenderer.paint(node, {
     width: options.width,
     height: options.height,
     devicePixelRatio: options.devicePixelRatio,
@@ -242,7 +239,6 @@ async function inspectRequest(id: number) {
     css,
     loadFallbacks,
   });
-  const tree = await paintRenderer.paint(prepared);
 
   postMessage({
     type: "inspect-result",

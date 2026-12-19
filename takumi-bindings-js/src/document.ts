@@ -1,34 +1,52 @@
-import { type FromJsxOptions, fromJsx } from "./jsx";
-import { isNode } from "./nodes";
-import type { Node, ReactElementLike } from "./types";
+import { type FromJsxOptions, fromJsx, type JsxChild } from "./jsx";
+import { isValidElement } from "./jsx/utils";
+import type { Element, ReactElementLike } from "./types";
 import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
 import type { ReactNode } from "react";
 
 /**
- * A document a takumi package renders: a node tree, JSX, Hono's markup, or HTML markup.
+ * A document a takumi package renders: JSX, Hono's markup, HTML markup, an element, or the tree
+ * `fromJsx` returns. A list is JSX, so a list of elements needs a parent element.
  *
  * @internal
  */
-export type DocumentInput = Node | ReactNode | ReactElementLike | EscapedHtml | string;
+export type DocumentInput = Element | JsxChild[] | ReactNode | ReactElementLike | EscapedHtml;
 
 /**
- * `input` as a node tree or HTML a binding reads, with the CSS JSX brings: JSX rendered with
- * `jsx`, Hono's markup as the HTML Hono renders, which the binding parses as it does any HTML,
- * and the rest as is.
+ * A document as a binding reads it: HTML markup, or an element tree, which only the binding can
+ * check, so its type stays `unknown`.
+ *
+ * @internal
+ */
+export type DocumentSource = unknown;
+
+/**
+ * `input` as a binding reads it, told apart by the mark each kind of input carries, in order:
+ * a string is HTML, Hono's escaped markup is the HTML Hono renders, a React or Preact element,
+ * a list, an iterable, or a promise is JSX rendered with `jsx`, and anything else is an element
+ * tree, which the binding checks against the element schema.
  *
  * @internal
  */
 export async function resolveDocument(
   input: DocumentInput,
   jsx?: FromJsxOptions,
-): Promise<{ node: Node | string; css: string[] }> {
-  if (typeof input === "string" || isNode(input)) {
-    return { node: input, css: [] };
+): Promise<DocumentSource> {
+  if (typeof input === "string") {
+    return input;
   }
 
   if (isEscapedHtml(input)) {
-    return { node: await resolveEscapedHtml(input), css: [] };
+    return resolveEscapedHtml(input);
   }
 
-  return fromJsx(input, jsx);
+  if (
+    isValidElement(input) ||
+    input instanceof Promise ||
+    (typeof input === "object" && input !== null && Symbol.iterator in input)
+  ) {
+    return fromJsx(input, jsx);
+  }
+
+  return input;
 }

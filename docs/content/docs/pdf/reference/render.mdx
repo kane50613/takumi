@@ -95,8 +95,9 @@ These options lay content out across pages. They can't be combined with `viewpor
       typeDescriptionLink: "/docs/fonts",
     },
     images: {
-      type: "ImageLoader[] | { sources?, cache? }",
-      description: "Images by `src`, so the render doesn't fetch them.",
+      type: "ImageLoader[] | { sources?, cache?, fetch?, timeout?, maxBytes?, allowUrl? }",
+      description:
+        "Images by `src` that the render draws without fetching, and how it fetches the rest.",
       typeDescriptionLink: "/docs/pdf/assets#images",
     },
     lang: {

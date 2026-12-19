@@ -32,12 +32,13 @@ describe("hook resolution through the installed dispatcher", () => {
       );
     };
 
-    const { node } = await fromJsx(<Component />);
-
-    expect(node).toMatchObject({
-      type: "text",
-      text: "3 6 ref reduced server",
-    });
+    expect(await fromJsx(<Component />)).toEqual([
+      {
+        tag: "p",
+        attrs: {},
+        children: ["3", " ", "6", " ", "ref", " ", "reduced", " ", "server"],
+      },
+    ]);
   });
 
   test("useId is deterministic per render", async () => {
@@ -54,8 +55,8 @@ describe("hook resolution through the installed dispatcher", () => {
 
     const [a, b] = await Promise.all([fromJsx(<Component />), fromJsx(<Component />)]);
 
-    expect(a.node).toMatchObject({ type: "text", text: ":t0-0: :t0-1:" });
-    expect(a.node).toEqual(b.node);
+    expect(a).toEqual([{ tag: "p", attrs: {}, children: [":t0-0:", " ", ":t0-1:"] }]);
+    expect(a).toEqual(b);
   });
 
   test("useId is stable across use() replays", async () => {
@@ -70,18 +71,16 @@ describe("hook resolution through the installed dispatcher", () => {
       );
     };
 
-    const { node } = await fromJsx(<Component />);
-
-    expect(node).toMatchObject({ type: "text", text: ":t0-0: late" });
+    expect(await fromJsx(<Component />)).toEqual([
+      { tag: "p", attrs: {}, children: [":t0-0:", " ", "late"] },
+    ]);
   });
 
   test("use() suspends on a pending promise and replays", async () => {
     const value = Promise.resolve("resolved");
     const Component = () => <p>{use(value)}</p>;
 
-    const { node } = await fromJsx(<Component />);
-
-    expect(node).toMatchObject({ type: "text", text: "resolved" });
+    expect(await fromJsx(<Component />)).toEqual([{ tag: "p", attrs: {}, children: ["resolved"] }]);
   });
 
   test("useContext reads nested provider values natively", async () => {
@@ -89,7 +88,7 @@ describe("hook resolution through the installed dispatcher", () => {
 
     const Inner = () => <p>{useContext(Greeting)}</p>;
 
-    const { node } = await fromJsx(
+    const tree = await fromJsx(
       <div>
         <Inner />
         <Greeting.Provider value="outer">
@@ -101,26 +100,29 @@ describe("hook resolution through the installed dispatcher", () => {
       </div>,
     );
 
-    expect(node).toMatchObject({
-      type: "container",
-      children: [
-        { type: "text", text: "default" },
-        { type: "text", text: "outer" },
-        { type: "text", text: "inner" },
-      ],
-    });
+    expect(tree).toEqual([
+      {
+        tag: "div",
+        attrs: {},
+        children: [
+          { tag: "p", attrs: {}, children: ["default"] },
+          { tag: "p", attrs: {}, children: ["outer"] },
+          { tag: "p", attrs: {}, children: ["inner"] },
+        ],
+      },
+    ]);
   });
 
   test("consumer render prop receives the provided value", async () => {
     const Greeting = createContext("default");
 
-    const { node } = await fromJsx(
+    const tree = await fromJsx(
       <Greeting.Provider value="provided">
         <Greeting.Consumer>{(value) => <p>{value}</p>}</Greeting.Consumer>
       </Greeting.Provider>,
     );
 
-    expect(node).toMatchObject({ type: "text", text: "provided" });
+    expect(tree).toEqual([{ tag: "p", attrs: {}, children: ["provided"] }]);
   });
 
   test("hooks and context compose across component boundaries", async () => {
@@ -133,16 +135,12 @@ describe("hook resolution through the installed dispatcher", () => {
       return <p tw="font-bold">{label}</p>;
     };
 
-    const { node } = await fromJsx(
+    const tree = await fromJsx(
       <Theme.Provider value="dark">
         <Label suffix="mode" />
       </Theme.Provider>,
     );
 
-    expect(node).toMatchObject({
-      type: "text",
-      text: "dark-mode",
-      tw: "font-bold",
-    });
+    expect(tree).toEqual([{ tag: "p", attrs: { tw: "font-bold" }, children: ["dark-mode"] }]);
   });
 });

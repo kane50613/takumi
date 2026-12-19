@@ -1,41 +1,31 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
+import { Renderer as NativeRenderer } from "@takumi-rs/core";
 import ImageResponse from "../src/response";
-import { type Fallback, type FallbackAsset, render } from "../src";
-import type { Node } from "../src";
+import { createRenderer, type Fallback, type FallbackAsset } from "../src";
 
 describe("ImageResponse", () => {
-  test("should accept Takumi Node input in render()", async () => {
-    const node: Node = {
-      type: "container",
-      children: [{ type: "text", text: "Hello from node" }],
-    };
-    const mockedImage = new Uint8Array([1, 2, 3]);
-    const prepared = {};
-    const renderer = {
-      prepare: mock(async (inputNode) => {
-        expect(inputNode).toEqual(node);
-        return prepared;
-      }),
-      render: mock(async (inputPrepared) => {
-        expect(inputPrepared).toBe(prepared);
-        return mockedImage;
-      }),
-    } as any;
+  test("should accept an element tree in render()", async () => {
+    const node = { tag: "div", children: ["Hello from node"] };
+    const call = spyOn(NativeRenderer.prototype, "render");
 
-    const output = await render(node, { renderer });
+    const output = await createRenderer().render(node, { width: 8, height: 8 });
 
-    expect(output).toEqual(mockedImage);
-    expect(renderer.render).toHaveBeenCalledTimes(1);
+    expect(output).toBeInstanceOf(Uint8Array);
+    expect(call.mock.calls[0]?.[0]).toEqual(node);
+    call.mockRestore();
   });
 
   test("rejects without invoking the renderer when the signal is already aborted", async () => {
-    const node: Node = { type: "container", children: [{ type: "text", text: "x" }] };
-    const renderer = { render: mock(async () => new Uint8Array()) } as any;
+    const node = { tag: "div", children: ["x"] };
+    const call = spyOn(NativeRenderer.prototype, "render");
     const controller = new AbortController();
     controller.abort();
 
-    await expect(render(node, { renderer, signal: controller.signal })).rejects.toThrow();
-    expect(renderer.render).not.toHaveBeenCalled();
+    await expect(
+      createRenderer().render(node, { width: 8, height: 8, signal: controller.signal }),
+    ).rejects.toThrow();
+    expect(call).not.toHaveBeenCalled();
+    call.mockRestore();
   });
 
   test("should not crash", async () => {
@@ -129,19 +119,10 @@ describe("ImageResponse", () => {
 
   test("should expose rendering errors through ready promise and call onError", async () => {
     const error = new Error("primary render failed");
-    const renderer = {
-      prepare: mock(async () => ({})),
-      render: mock(async () => {
-        throw error;
-      }),
-    } as any;
-
+    const call = spyOn(NativeRenderer.prototype, "render").mockRejectedValue(error);
     const onError = mock();
 
-    const response = new ImageResponse(<div>Hello</div>, {
-      renderer,
-      onError,
-    });
+    const response = new ImageResponse(<div>Hello</div>, { onError });
 
     const readyResult = response.ready.catch((caughtError) => caughtError);
     const bodyResult = response.arrayBuffer().catch((caughtError) => caughtError);
@@ -150,6 +131,7 @@ describe("ImageResponse", () => {
     expect(await bodyResult).toBe(error);
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls[0]?.[0]).toBe(error);
+    call.mockRestore();
   });
 
   test("does not emit an unhandledRejection when ready is never awaited", async () => {

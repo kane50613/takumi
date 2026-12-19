@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { container, image, text } from "@takumi-rs/bindings-js/nodes";
 import { Renderer, type FontLoader } from "../bundlers/node";
 
 const assets = new URL("../../assets/", import.meta.url);
@@ -50,25 +49,25 @@ const lazyFont = (face: Face, wait: number): FontLoader => ({
   },
 });
 
-const scene = (index: number, family: string) =>
-  container({
-    style: {
-      width: "100%",
-      height: "100%",
-      display: "flex",
-      alignItems: "center",
-      gap: 8,
-      padding: 8,
-      fontFamily: family,
-      fontSize: 14 + (index % 7) * 2,
-      fontWeight: 300 + (index % 6) * 100,
-      backgroundColor: `hsl(${(index * 37) % 360} 70% 92%)`,
-    },
-    children: [
-      image({ src: "logo.png", width: 24 + (index % 3) * 8, height: 24 }),
-      text({ text: `#${index} ${family} renders the quick brown fox` }),
-    ],
-  });
+const scene = (index: number, family: string) => ({
+  tag: "div",
+  style: [
+    "width: 100%",
+    "height: 100%",
+    "display: flex",
+    "align-items: center",
+    "gap: 8px",
+    "padding: 8px",
+    `font-family: "${family}"`,
+    `font-size: ${14 + (index % 7) * 2}px`,
+    `font-weight: ${300 + (index % 6) * 100}`,
+    `background-color: hsl(${(index * 37) % 360} 70% 92%)`,
+  ].join("; "),
+  children: [
+    { tag: "img", attrs: { src: "logo.png", width: 24 + (index % 3) * 8, height: 24 } },
+    `#${index} ${family} renders the quick brown fox`,
+  ],
+});
 
 type Job = (renderer: Renderer) => Promise<Uint8Array | string>;
 
@@ -87,15 +86,9 @@ function job(index: number): Job {
         renderer.render(node, { ...layout, format, images, fonts: [lazyFont(face, wait)] });
     case 1:
       return async (renderer) => {
-        const prepared = await renderer.prepare(node, {
-          ...layout,
-          images,
-          fonts: [lazyFont(face, wait)],
-        });
-
         await delay(wait);
 
-        return renderer.render(prepared, { format });
+        return renderer.render(node, { ...layout, format, images, fonts: [lazyFont(face, wait)] });
       };
     case 2:
       // A family of its own, since pinning one keeps all of its faces out of the font cache budget.

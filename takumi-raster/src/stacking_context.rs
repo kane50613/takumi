@@ -550,15 +550,15 @@ fn draw_node_content(
 mod tests {
   use std::error::Error;
 
-  use crate::{
-    Bitmap, Fonts, RenderOptions, layout::node::Node, mul_div_255, render, viewport::Viewport,
-  };
+  use takumi_core::html::{FromHtmlOptions, from_html};
+
+  use crate::{Bitmap, Fonts, RenderOptions, mul_div_255, render, viewport::Viewport};
 
   type TestResult = Result<(), Box<dyn Error>>;
 
-  fn render_json(json: &str) -> Result<Bitmap, Box<dyn Error>> {
+  fn render_html(html: &str) -> Result<Bitmap, Box<dyn Error>> {
     let fonts = Fonts::default();
-    let node: Node = serde_json::from_str(json)?;
+    let node = from_html(html, FromHtmlOptions::default())?;
     let options = RenderOptions::builder()
       .viewport(Viewport::new((100, 100)))
       .node(node)
@@ -569,19 +569,10 @@ mod tests {
 
   #[test]
   fn a_filter_reaching_past_the_pixmap_budget_keeps_to_the_canvas() -> TestResult {
-    let image = render_json(
-      r##"{
-        "type": "container",
-        "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%"},
-        "children": [{
-          "type": "container",
-          "style": {
-            "position": "absolute", "left": "-50px", "top": "0px", "width": "100px",
-            "height": "100px", "backgroundColor": "#ffffff", "filter": "blur(100000px)"
-          },
-          "children": []
-        }]
-      }"##,
+    let image = render_html(
+      r##"<span style="display: flex; position: relative; width: 100%; height: 100%">
+        <span style="position: absolute; left: -50px; top: 0px; width: 100px; height: 100px; background-color: #ffffff; filter: blur(100000px)"></span>
+      </span>"##,
     )?;
 
     assert_eq!(image.dimensions(), (100, 100));
@@ -592,20 +583,10 @@ mod tests {
   /// bounds enclose in the box's own space before the scale.
   #[test]
   fn a_scaled_group_keeps_its_snapped_edge() -> TestResult {
-    let image = render_json(
-      r##"{
-        "type": "container",
-        "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%"},
-        "children": [{
-          "type": "container",
-          "style": {
-            "position": "absolute", "left": "0", "top": "0", "width": "10.625px",
-            "height": "10.625px", "backgroundColor": "red", "opacity": 0.5,
-            "transform": "scale(3)", "transformOrigin": "0 0"
-          },
-          "children": []
-        }]
-      }"##,
+    let image = render_html(
+      r##"<span style="display: flex; position: relative; width: 100%; height: 100%">
+        <span style="position: absolute; left: 0; top: 0; width: 10.625px; height: 10.625px; background-color: red; opacity: 0.5; transform: scale(3); transform-origin: 0 0"></span>
+      </span>"##,
     )?;
 
     assert_ne!(image.get_pixel(32, 16)[3], 0);
@@ -620,22 +601,11 @@ mod tests {
   #[test]
   fn a_backdrop_wider_than_the_max_texture_size_filters_whole() -> TestResult {
     let fonts = Fonts::default();
-    let node: Node = serde_json::from_str(
-      r##"{
-        "type": "container",
-        "style": {
-          "display": "flex", "position": "relative", "width": "100%", "height": "100%",
-          "backgroundColor": "white"
-        },
-        "children": [{
-          "type": "container",
-          "style": {
-            "position": "absolute", "left": "0", "top": "0", "width": "100%",
-            "height": "100%", "backdropFilter": "brightness(0)"
-          },
-          "children": []
-        }]
-      }"##,
+    let node = from_html(
+      r##"<span style="display: flex; position: relative; width: 100%; height: 100%; background-color: white">
+        <span style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; backdrop-filter: brightness(0)"></span>
+      </span>"##,
+      FromHtmlOptions::default(),
     )?;
     let image = render(
       RenderOptions::builder()
@@ -654,22 +624,10 @@ mod tests {
   /// the element, the padding giving way rather than the element.
   #[test]
   fn a_huge_backdrop_blur_keeps_the_element() -> TestResult {
-    let image = render_json(
-      r##"{
-        "type": "container",
-        "style": {
-          "display": "flex", "position": "relative", "width": "100%", "height": "100%",
-          "backgroundImage": "linear-gradient(to right, red 30px, blue 30px)"
-        },
-        "children": [{
-          "type": "container",
-          "style": {
-            "position": "absolute", "left": "10px", "top": "10px", "width": "40px",
-            "height": "40px", "backdropFilter": "blur(20000px)"
-          },
-          "children": []
-        }]
-      }"##,
+    let image = render_html(
+      r##"<span style="display: flex; position: relative; width: 100%; height: 100%; background-image: linear-gradient(to right, red 30px, blue 30px)">
+        <span style="position: absolute; left: 10px; top: 10px; width: 40px; height: 40px; backdrop-filter: blur(20000px)"></span>
+      </span>"##,
     )?;
     let [red, _, blue, _] = *image.get_pixel(20, 30);
 
@@ -680,18 +638,9 @@ mod tests {
 
   fn transformed_box(transform: &str, fill: &str) -> String {
     format!(
-      r##"{{
-        "type": "container",
-        "style": {{"display": "flex", "position": "relative", "width": "100%", "height": "100%"}},
-        "children": [{{
-          "type": "container",
-          "style": {{
-            "position": "absolute", "left": "10px", "top": "10px", "width": "20px",
-            "height": "20px", "transform": "{transform}", "transformOrigin": "0 0", {fill}
-          }},
-          "children": []
-        }}]
-      }}"##
+      r##"<span style="display: flex; position: relative; width: 100%; height: 100%">
+        <span style="position: absolute; left: 10px; top: 10px; width: 20px; height: 20px; transform: {transform}; transform-origin: 0 0; {fill}"></span>
+      </span>"##
     )
   }
 
@@ -710,9 +659,9 @@ mod tests {
   #[test]
   fn a_filter_under_an_unbounded_scale_renders() -> TestResult {
     let filters = [
-      r#""filter": "blur(4px) drop-shadow(3px 2px 2px red) blur(2px)""#,
-      r#""backdropFilter": "blur(4px) grayscale(1)""#,
-      r#""filter": "drop-shadow(30000px 0 0 black)""#,
+      "filter: blur(4px) drop-shadow(3px 2px 2px red) blur(2px)",
+      "backdrop-filter: blur(4px) grayscale(1)",
+      "filter: drop-shadow(30000px 0 0 black)",
     ];
 
     for transform in [
@@ -725,10 +674,10 @@ mod tests {
       "scale(1e-30)",
     ] {
       for filter in filters {
-        let fill = format!(r#""backgroundColor": "red", {filter}"#);
+        let fill = format!("background-color: red; {filter}");
 
         assert_eq!(
-          render_json(&transformed_box(transform, &fill))?.dimensions(),
+          render_html(&transformed_box(transform, &fill))?.dimensions(),
           (100, 100),
           "{transform} {filter}"
         );
@@ -742,21 +691,11 @@ mod tests {
   /// rather than nothing, so a box skewed almost flat still shows.
   #[test]
   fn a_filtered_layer_past_the_max_texture_size_still_draws() -> TestResult {
-    let skewed = r##"{
-      "type": "container",
-      "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%"},
-      "children": [{
-        "type": "container",
-        "style": {
-          "position": "absolute", "left": "0px", "top": "0px", "width": "100px",
-          "height": "100px", "backgroundColor": "red", "transformOrigin": "0 0",
-          "transform": "skewX(89deg)", "filter": "brightness(1)"
-        },
-        "children": []
-      }]
-    }"##;
+    let skewed = r##"<span style="display: flex; position: relative; width: 100%; height: 100%">
+      <span style="position: absolute; left: 0px; top: 0px; width: 100px; height: 100px; background-color: red; transform-origin: 0 0; transform: skewX(89deg); filter: brightness(1)"></span>
+    </span>"##;
 
-    assert!(alphas(&render_json(skewed)?).iter().any(|&alpha| alpha > 0));
+    assert!(alphas(&render_html(skewed)?).iter().any(|&alpha| alpha > 0));
     Ok(())
   }
 
@@ -764,8 +703,8 @@ mod tests {
   /// the surface still keeps the source the canvas shows, as cc clamps the source alone.
   #[test]
   fn a_shadow_cast_far_off_the_canvas_keeps_its_source() -> TestResult {
-    let fill = r#""backgroundColor": "red", "filter": "drop-shadow(-10000px 0 0 black)""#;
-    let alpha = alphas(&render_json(&transformed_box("none", fill))?);
+    let fill = "background-color: red; filter: drop-shadow(-10000px 0 0 black)";
+    let alpha = alphas(&render_html(&transformed_box("none", fill))?);
 
     assert_eq!(alpha[(20 * 100) + 20], 255, "the box is drawn");
     Ok(())
@@ -775,20 +714,10 @@ mod tests {
   /// a new image over what reaches the canvas, as Skia's `FilterResult` does.
   #[test]
   fn a_source_far_off_the_canvas_casts_its_shadow_onto_it() -> TestResult {
-    let offscreen = r##"{
-      "type": "container",
-      "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%"},
-      "children": [{
-        "type": "container",
-        "style": {
-          "position": "absolute", "left": "-9990px", "top": "10px", "width": "20px",
-          "height": "20px", "backgroundColor": "red",
-          "filter": "drop-shadow(10000px 0 0 black)"
-        },
-        "children": []
-      }]
-    }"##;
-    let image = render_json(offscreen)?;
+    let offscreen = r##"<span style="display: flex; position: relative; width: 100%; height: 100%">
+      <span style="position: absolute; left: -9990px; top: 10px; width: 20px; height: 20px; background-color: red; filter: drop-shadow(10000px 0 0 black)"></span>
+    </span>"##;
+    let image = render_html(offscreen)?;
     let pixel = image.as_raw().as_chunks::<4>().0[(20 * 100) + 20];
 
     assert_eq!(pixel, [0, 0, 0, 255], "the shadow is drawn");
@@ -799,21 +728,10 @@ mod tests {
   /// edge samples the backdrop there rather than the transparency past it.
   #[test]
   fn a_turned_backdrop_blur_mirrors_the_canvas_edge() -> TestResult {
-    let turned = r##"{
-      "type": "container",
-      "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%",
-        "backgroundColor": "white"},
-      "children": [{
-        "type": "container",
-        "style": {
-          "position": "absolute", "left": "-30px", "top": "30px", "width": "60px",
-          "height": "40px", "transform": "rotate(45deg)",
-          "backdropFilter": "blur(4px) brightness(0)"
-        },
-        "children": []
-      }]
-    }"##;
-    let image = render_json(turned)?;
+    let turned = r##"<span style="display: flex; position: relative; width: 100%; height: 100%; background-color: white">
+      <span style="position: absolute; left: -30px; top: 30px; width: 60px; height: 40px; transform: rotate(45deg); backdrop-filter: blur(4px) brightness(0)"></span>
+    </span>"##;
+    let image = render_html(turned)?;
     let pixel = image.as_raw().as_chunks::<4>().0[(50 * 100) + 2];
 
     assert_eq!(pixel, [0, 0, 0, 255], "the edge is black");
@@ -824,8 +742,8 @@ mod tests {
   /// the narrow one's shadow.
   #[test]
   fn a_stretched_drop_shadow_keeps_its_narrow_axis() -> TestResult {
-    let fill = r#""backgroundColor": "red", "filter": "drop-shadow(0 0 4px black)""#;
-    let image = render_json(&transformed_box("scale(200, 1)", fill))?;
+    let fill = "background-color: red; filter: drop-shadow(0 0 4px black)";
+    let image = render_html(&transformed_box("scale(200, 1)", fill))?;
     let alpha = alphas(&image);
 
     // Just below the box, inside the vertical blur.
@@ -837,22 +755,11 @@ mod tests {
   /// upright layer stays within the pixmap budget.
   #[test]
   fn a_huge_turned_backdrop_filter_keeps_to_the_viewport() -> TestResult {
-    let huge = r##"{
-      "type": "container",
-      "style": {"display": "flex", "position": "relative", "width": "100%", "height": "100%",
-        "backgroundColor": "blue"},
-      "children": [{
-        "type": "container",
-        "style": {
-          "position": "absolute", "left": "0px", "top": "0px", "width": "100000px",
-          "height": "100000px", "transform": "rotate(30deg) scale(40, 0.5)",
-          "backdropFilter": "blur(20000px)", "filter": "blur(3px)"
-        },
-        "children": []
-      }]
-    }"##;
+    let huge = r##"<span style="display: flex; position: relative; width: 100%; height: 100%; background-color: blue">
+      <span style="position: absolute; left: 0px; top: 0px; width: 100000px; height: 100000px; transform: rotate(30deg) scale(40, 0.5); backdrop-filter: blur(20000px); filter: blur(3px)"></span>
+    </span>"##;
 
-    assert_eq!(render_json(huge)?.dimensions(), (100, 100));
+    assert_eq!(render_html(huge)?.dimensions(), (100, 100));
     Ok(())
   }
 
@@ -860,12 +767,12 @@ mod tests {
   /// stretched axis rather than the canvas's.
   #[test]
   fn a_turned_stretched_blur_follows_the_element() -> TestResult {
-    let fill = r#""backgroundColor": "red", "filter": "blur(2px)""#;
-    let turned = alphas(&render_json(&transformed_box(
+    let fill = "background-color: red; filter: blur(2px)";
+    let turned = alphas(&render_html(&transformed_box(
       "translate(50px, 20px) rotate(90deg) scale(3, 1)",
       fill,
     ))?);
-    let upright = alphas(&render_json(&transformed_box(
+    let upright = alphas(&render_html(&transformed_box(
       "translate(30px, 20px) scale(1, 3)",
       fill,
     ))?);
@@ -885,13 +792,11 @@ mod tests {
 
     for transform in ["scale(3)", "scale(2.5) rotate(20deg)"] {
       let render_fill = |fill: &str| -> Result<Vec<u8>, Box<dyn Error>> {
-        Ok(alphas(&render_json(&transformed_box(transform, fill))?))
+        Ok(alphas(&render_html(&transformed_box(transform, fill))?))
       };
-      let masked = render_fill(&format!(
-        r#""backgroundColor": "white", "maskImage": "{gradient}""#
-      ))?;
-      let painted = render_fill(&format!(r#""backgroundImage": "{gradient}""#))?;
-      let coverage = render_fill(r#""backgroundColor": "white""#)?;
+      let masked = render_fill(&format!("background-color: white; mask-image: {gradient}"))?;
+      let painted = render_fill(&format!("background-image: {gradient}"))?;
+      let coverage = render_fill("background-color: white")?;
       // The content's edge and the mask's edge each cover a pixel of the box's edge.
       let diffs: Vec<u8> = masked
         .iter()
@@ -916,9 +821,9 @@ mod tests {
   #[test]
   fn a_mask_image_that_fails_to_load_hides_the_box() -> TestResult {
     let render_mask = |mask: &str| -> Result<Vec<u8>, Box<dyn Error>> {
-      Ok(alphas(&render_json(&transformed_box(
+      Ok(alphas(&render_html(&transformed_box(
         "none",
-        &format!(r#""backgroundColor": "white", "maskImage": "{mask}""#),
+        &format!("background-color: white; mask-image: {mask}"),
       ))?))
     };
 
@@ -933,16 +838,16 @@ mod tests {
 
   #[test]
   fn zero_sized_opacity_node_does_not_change_output() -> TestResult {
-    let bar = r##"{"type": "container", "style": {"width": "20px", "height": "50px", "backgroundColor": "#3b82f6", "opacity": 0.9}, "children": []}"##;
-    let zero_bar = r##"{"type": "container", "style": {"width": "20px", "height": "0px", "backgroundColor": "#3b82f6", "opacity": 0.9}, "children": []}"##;
+    let bar = r##"<span style="width: 20px; height: 50px; background-color: #3b82f6; opacity: 0.9"></span>"##;
+    let zero_bar = r##"<span style="width: 20px; height: 0px; background-color: #3b82f6; opacity: 0.9"></span>"##;
     let tree = |bars: &str| {
       format!(
-        r##"{{"type": "container", "style": {{"display": "flex", "alignItems": "flex-end", "width": "100%", "height": "100%", "backgroundColor": "#ffffff"}}, "children": [{bars}]}}"##
+        r##"<span style="display: flex; align-items: flex-end; width: 100%; height: 100%; background-color: #ffffff">{bars}</span>"##
       )
     };
 
-    let with_zero = render_json(&tree(&format!("{bar}, {zero_bar}")))?;
-    let without_zero = render_json(&tree(bar))?;
+    let with_zero = render_html(&tree(&format!("{bar}{zero_bar}")))?;
+    let without_zero = render_html(&tree(bar))?;
 
     assert_eq!(with_zero.as_raw(), without_zero.as_raw());
     Ok(())
@@ -950,14 +855,10 @@ mod tests {
 
   #[test]
   fn zero_sized_opacity_parent_still_paints_overflowing_child() -> TestResult {
-    let image = render_json(
-      r##"{
-        "type": "container",
-        "style": {"display": "flex", "width": "0px", "height": "0px", "opacity": 0.5},
-        "children": [
-          {"type": "container", "style": {"width": "50px", "height": "50px", "flexShrink": 0, "backgroundColor": "#ff0000"}, "children": []}
-        ]
-      }"##,
+    let image = render_html(
+      r##"<span style="display: flex; width: 0px; height: 0px; opacity: 0.5">
+        <span style="width: 50px; height: 50px; flex-shrink: 0; background-color: #ff0000"></span>
+      </span>"##,
     )?;
 
     let pixel = image.get_pixel(10, 10);

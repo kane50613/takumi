@@ -25,7 +25,7 @@ Takumi lays out tables with a port of [Chromium's table layout](https://source.c
 
 ## Elements
 
-- `<table>`, `<caption>`, `<colgroup>`, `<col>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, `<td>`, and `<th>` have presets in HTML and JSX.
+- `<table>`, `<caption>`, `<colgroup>`, `<col>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, `<td>`, and `<th>` have the same default styles in HTML, JSX, and element trees.
 - Header groups render first. Footer groups render last.
 - `caption` renders above the table. `caption-side: bottom` moves it below.
 - `display: inline-table` sits on a line. Its first row's baseline aligns with the text.
@@ -64,7 +64,7 @@ Takumi lays out tables with a port of [Chromium's table layout](https://source.c
 ## PDF pages
 
 - Rows split across pages.
-- Header and footer groups with `break-inside: avoid` repeat on every page. The presets set it.
+- Header and footer groups with `break-inside: avoid` repeat on every page. The default styles set it.
 - Columns keep the same positions on every page.
 
 ## Where it drifts

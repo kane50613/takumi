@@ -1,9 +1,12 @@
 use std::{fs, hint::black_box, path::Path};
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use serde_json::{Value, json};
 use takumi::{
-  prelude::{FontOverride, FontResource, Fonts, GenericFamily, Node, RenderOptions, Viewport},
+  from_html,
+  prelude::{
+    FontOverride, FontResource, Fonts, FromHtmlOptions, GenericFamily, Node, RenderOptions,
+    Viewport,
+  },
   render,
 };
 use takumi_core::paint_tree::{PaintTreeOptions, paint_tree};
@@ -50,42 +53,45 @@ fn fonts() -> Fonts {
   fonts
 }
 
-fn text(i: usize) -> Value {
+fn text(i: usize) -> String {
   let words: Vec<&str> = (0..12).map(|k| WORDS[(i * 7 + k) % WORDS.len()]).collect();
-  json!({
-    "type": "text",
-    "text": words.join(" "),
-    "style": {
-      "fontSize": 14 + (i % 5) * 2,
-      "color": if !i.is_multiple_of(2) { "rgb(20,20,20)" } else { "#B3261E" },
-      "fontWeight": if i.is_multiple_of(3) { 700 } else { 400 },
-      "textDecoration": if i.is_multiple_of(4) { "underline" } else { "none" },
-    }
-  })
+  let font_size = 14 + (i % 5) * 2;
+  let color = if !i.is_multiple_of(2) {
+    "rgb(20,20,20)"
+  } else {
+    "#B3261E"
+  };
+  let font_weight = if i.is_multiple_of(3) { 700 } else { 400 };
+  let decoration = if i.is_multiple_of(4) {
+    "underline"
+  } else {
+    "none"
+  };
+
+  format!(
+    r#"<span style="font-size: {font_size}px; color: {color}; font-weight: {font_weight}; text-decoration: {decoration}">{}</span>"#,
+    words.join(" ")
+  )
 }
 
-fn card(i: usize) -> Value {
-  json!({
-    "type": "container",
-    "style": {
-      "display": "flex", "flexDirection": "column", "padding": 12, "gap": 6,
-      "backgroundColor": "#F7F3EC", "border": "2px solid #B3261E", "borderRadius": 8,
-      "boxShadow": "0 2px 4px rgba(0,0,0,.2)", "width": 280,
-    },
-    "children": [
-      text(i), text(i + 1),
-      { "type": "container", "style": { "display": "flex", "gap": 8 }, "children": [text(i + 2), text(i + 3)] },
-    ]
-  })
+fn card(i: usize) -> String {
+  format!(
+    r#"<span style="display: flex; flex-direction: column; padding: 12px; gap: 6px; background-color: #F7F3EC; border: 2px solid #B3261E; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,.2); width: 280px">{}{}<span style="display: flex; gap: 8px">{}{}</span></span>"#,
+    text(i),
+    text(i + 1),
+    text(i + 2),
+    text(i + 3)
+  )
 }
 
 fn cards() -> Node {
-  let tree = json!({
-    "type": "container",
-    "tw": "flex flex-wrap gap-4 p-6 bg-white",
-    "children": (0..24).map(card).collect::<Vec<_>>(),
-  });
-  serde_json::from_value(tree).expect("valid node")
+  let cards: String = (0..24).map(card).collect();
+
+  from_html(
+    &format!(r#"<span tw="flex flex-wrap gap-4 p-6 bg-white">{cards}</span>"#),
+    FromHtmlOptions::default(),
+  )
+  .expect("valid markup")
 }
 
 fn bench_paint_tree(c: &mut Criterion) {

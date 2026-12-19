@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, test } from "bun:test";
-import { PdfRenderer, prepare, render } from "takumi-pdf";
+import { PdfRenderer, render } from "takumi-pdf";
 
 const renderer = new PdfRenderer();
 const png = readFileSync(
@@ -11,7 +11,7 @@ const decoder = new TextDecoder("latin1");
 
 test("fetches the images the document and its bands draw", async () => {
   const fetch = mock(async (_url: string) => new Response(png));
-  const prepared = await renderer.prepare(
+  const pdf = await renderer.render(
     '<style>.logo { width: 10px; height: 10px; background-image: url(https://example.com/body.png) }</style><div class="logo"></div>',
     {
       header: '<img src="https://example.com/header.png" width="10" height="10">',
@@ -23,30 +23,20 @@ test("fetches the images the document and its bands draw", async () => {
     "https://example.com/body.png",
     "https://example.com/header.png",
   ]);
-  expect(decoder.decode((await renderer.render(prepared)).subarray(0, 5))).toBe("%PDF-");
+  expect(decoder.decode(pdf.subarray(0, 5))).toBe("%PDF-");
 });
 
-test("writes the file with the options render takes", async () => {
-  const prepared = await prepare("<h1>Title</h1>");
-  const pdf = await render(prepared, { outline: true });
+test("writes the outline render asks for", async () => {
+  const pdf = await render("<h1>Title</h1>", { outline: true });
 
   expect(decoder.decode(pdf)).toContain("/Outlines");
 });
 
-test("measures the document it prepared", async () => {
-  const html = '<div style="width: 120px; height: 30px"></div>';
-
-  expect(await renderer.measure(await renderer.prepare(html))).toEqual(
-    await renderer.measure(html),
-  );
-});
-
-test("stops when its signal aborts", async () => {
-  const controller = new AbortController();
-
-  controller.abort();
-
-  await expect(renderer.prepare("<p>hi</p>", { signal: controller.signal })).rejects.toThrow();
+test("measures a tree's own size", async () => {
+  expect(await renderer.measure('<div style="width: 120px; height: 30px"></div>')).toEqual({
+    width: 120,
+    height: 30,
+  });
 });
 
 test("a render stops when its signal aborts before reading the document", async () => {
@@ -76,7 +66,9 @@ test("loads the font subsets only the bands' text uses", async () => {
   const greek = subset("band-greek", [0x370, 0x3ff]);
   const armenian = subset("band-armenian", [0x530, 0x58f]);
 
-  await new PdfRenderer().prepare("<p>a</p>", {
+  // Geist draws neither script, so the render leaves their characters blank.
+  await new PdfRenderer().render("<p>a</p>", {
+    uncoveredText: "blank",
     footer: "<p>Ж</p>",
     pages: { first: { header: "<p>α</p>" } },
     fonts: [cyrillic, greek, armenian],
@@ -85,4 +77,21 @@ test("loads the font subsets only the bands' text uses", async () => {
   expect(cyrillic.data).toHaveBeenCalledTimes(1);
   expect(greek.data).toHaveBeenCalledTimes(1);
   expect(armenian.data).not.toHaveBeenCalled();
+});
+
+test("a render reports a band's style warning once", async () => {
+  const rendered = await renderer.render("<p>Body</p>", {
+    header: { tag: "div", style: "justify-content: star", children: "Header" },
+    report: true,
+  });
+
+  expect(rendered.warnings.map(({ message }) => message)).toEqual([
+    "ignoring invalid value `justify-content: star` at line 1, column 1 of its `style` attribute",
+  ]);
+});
+
+test("a number band draws as its text", async () => {
+  const pdf = await render("<p>Body</p>", { header: 123 });
+
+  expect(decoder.decode(pdf.subarray(0, 5))).toBe("%PDF-");
 });

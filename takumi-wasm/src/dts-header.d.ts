@@ -8,7 +8,7 @@ import type {
   CssInput,
   Node,
   RendererOptions,
-  Reported,
+  TakumiWarning,
   RgbaImage,
 } from "@takumi-rs/bindings-js";
 
@@ -46,12 +46,6 @@ export type DitheringAlgorithm = "none" | "ordered-bayer";
 
 /** Cache policy for a decoded image. Defaults to `"auto"`. */
 export type ImageCacheMode = "auto" | "none";
-
-/** @internal The fonts one render sees, by the keys of its `fonts` list in order and the `@font-face` files and optional fonts that failed to load. */
-type FontScope = {
-  listed?: string[];
-  failed?: string[];
-};
 
 export type RenderOptions = {
   /**
@@ -112,8 +106,6 @@ export type RenderOptions = {
    * Defaults to all registered families in registration order.
    */
   fontFamilies?: string[];
-  /** @internal The fonts the render lists and the ones that failed to load. */
-  fontScope?: FontScope;
   /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
   lang?: string;
   /**
@@ -174,8 +166,6 @@ export type RenderAnimationOptions = {
    * Defaults to all registered families in registration order.
    */
   fontFamilies?: string[];
-  /** @internal The fonts the render lists and the ones that failed to load. */
-  fontScope?: FontScope;
   /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
   lang?: string;
   /**
@@ -226,9 +216,6 @@ export type ImageSource = {
 
 export type Font = FontDetails | ByteBuf;
 
-/** A font of a render's `fonts` list, described before its bytes arrive. */
-type ListedFont = Pick<FontDetails, "name" | "weight" | "style" | "unicodeRange"> & { key: string };
-
 export type RegisteredFace = {
   weight: number;
   style: string;
@@ -257,42 +244,10 @@ export type MeasuredNode = {
   runs: MeasuredTextRun[];
 };
 
-/** The images a node tree looks up by URL and the listed fonts the render loads, read after the cascade. */
-export type RenderNeeds = {
-  /** The URLs of image elements and computed background, mask, and list marker images, except `data:` URIs and inline SVG, sorted. */
-  images: string[];
-  /** The ids of the listed fonts the render loads, sorted. */
-  fonts: number[];
-  /** The `@font-face` file URLs the render loads, sorted. */
-  fontFiles: string[];
-  /** The URLs of the loaded `@font-face` files the render draws with, sorted. */
-  loadedFontFiles: string[];
-  /** The characters no font in their fallback chain draws, each once in document order. */
-  missingCharacters: string[];
-  /** The graphemes holding a missing character, each once in document order. */
-  fallbacks: Fallback[];
-  /** The families `font-family` or `fontFamilies` names that no font provides, each once. */
-  unresolvedFamilies: string[];
-  /** The declarations and at-rules the style parser dropped, each once. */
-  ignoredDeclarations: IgnoredDeclaration[];
-};
-
 /** A grapheme no font draws, by the presentation font fallback gives it. */
 export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; grapheme: string };
 
-/** A declaration or at-rule the style parser dropped. */
-export type IgnoredDeclaration = {
-  /** The property as written, or the at-rule's name with its `@`. */
-  property: string;
-  /** The value as written, or the at-rule's prelude. */
-  value: string;
-  /** Why it was dropped. */
-  reason: "unknown-property" | "invalid-value" | "unknown-at-rule";
-  /** Where it was written. */
-  origin: "style-attribute" | "style-sheet" | "style-object";
-};
-
 export type AnimationScene = {
-  node: Node | string | { json: string };
+  node: unknown;
   durationMs: number;
 };

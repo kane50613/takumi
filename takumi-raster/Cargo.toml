@@ -54,9 +54,6 @@ webp = ["takumi-core/webp"]
 rayon = ["dep:rayon", "takumi-core/rayon"]
 pages = ["takumi-core/fragmentation"]
 
-[dev-dependencies]
-serde_json.workspace = true
-
 [dev-dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false

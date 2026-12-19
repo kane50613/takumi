@@ -6,10 +6,12 @@ import {
   type EscapedHtml,
   type FetchOptions,
   type FromJsxOptions,
-  type Node,
+  type Element,
+  type JsxChild,
   type ReactElementLike,
   type Reported,
   resolveDocument,
+  type TakumiWarning,
   sheetsOf,
 } from "@takumi-rs/bindings-js";
 import type { BackendRenderer, RenderedImage } from "./backend/types";
@@ -38,14 +40,11 @@ type SharedRenderExtras = {
   emoji?: EmojiType | false;
 };
 
-/** The options an entry point adds to pick its renderer. */
-export type RendererChoice = { renderer?: unknown; module?: unknown };
+/** The options an entry point adds to pick its backend. */
+export type RendererChoice = { module?: unknown };
 
-/** The native entry point's choice: a renderer of your own instead of the shared one. */
-export type NativeRendererChoice = {
-  /** The renderer to use instead of the one `takumi-js` shares. */
-  renderer?: napi.Renderer;
-};
+/** The native entry point adds no options: its backend is the native addon. */
+export type NativeRendererChoice = Record<never, never>;
 
 /** `Omit` that distributes over unions, keeping the `format` tagged union intact. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -61,10 +60,18 @@ type InnerSvgRenderOptions = DistributiveOmit<napi.SvgRenderOptions, "images" | 
 type InnerRenderAnimationOptions = DistributiveOmit<napi.RenderAnimationOptions, "images" | "css"> &
   CssOptions;
 
-export type RenderOptions<TChoice extends RendererChoice = NativeRendererChoice> =
+/** Options for a render to an image. */
+export type ImageRenderOptions<TChoice extends RendererChoice = NativeRendererChoice> =
   InnerRenderOptions & SharedRenderExtras & TChoice;
-export type RenderSvgOptions<TChoice extends RendererChoice = NativeRendererChoice> =
-  InnerSvgRenderOptions & SharedRenderExtras & TChoice;
+
+/** Options for a render to an SVG document. */
+export type SvgRenderOptions<TChoice extends RendererChoice = NativeRendererChoice> =
+  InnerSvgRenderOptions & { format: "svg" } & SharedRenderExtras & TChoice;
+
+/** Options for a render: to an image, or with `format: "svg"` to an SVG document. */
+export type RenderOptions<TChoice extends RendererChoice = NativeRendererChoice> =
+  | ImageRenderOptions<TChoice>
+  | SvgRenderOptions<TChoice>;
 
 /** A single animation scene whose content is any renderable input. */
 export type AnimationScene = Omit<napi.AnimationScene, "node"> & {
@@ -85,14 +92,14 @@ type PipelineOptions = SharedRenderExtras &
     width?: number;
     height?: number;
     css?: CssInput | readonly CssInput[];
+    onWarning?: (warning: TakumiWarning) => void;
   };
 
-export type RenderInput = ReactNode | ReactElementLike | Node | string | EscapedHtml;
+export type RenderInput = ReactNode | ReactElementLike | Element | JsxChild[] | EscapedHtml;
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
 function bindingOptions(options: PipelineOptions | undefined, css: CssInput[]): napi.RenderOptions {
   const {
-    renderer: _renderer,
     jsx: _jsx,
     module: _module,
     emoji: _emoji,
@@ -109,30 +116,31 @@ function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInp
   return sheetsOf(options?.css, extra) ?? [];
 }
 
-type SceneOutput = ReturnType<typeof bindingOptions> & { signal?: AbortSignal };
-
 /** The functions an entry point exports, each rendering on the renderer its options pick. */
 export type Takumi<TChoice extends RendererChoice> = {
   render: {
     (
       element: RenderInput,
-      options: RenderOptions<TChoice> & { report: true },
+      options: SvgRenderOptions<TChoice> & { report: true },
+    ): Promise<Reported<string>>;
+    (element: RenderInput, options: SvgRenderOptions<TChoice>): Promise<string>;
+    (
+      element: RenderInput,
+      options: ImageRenderOptions<TChoice> & { report: true },
     ): Promise<Reported<RenderedImage>>;
-    (element: RenderInput, options?: RenderOptions<TChoice>): Promise<RenderedImage>;
+    (element: RenderInput, options?: ImageRenderOptions<TChoice>): Promise<RenderedImage>;
+    (
+      element: RenderInput,
+      options: RenderOptions<TChoice> & { report: true },
+    ): Promise<Reported<RenderedImage> | Reported<string>>;
+    (element: RenderInput, options?: RenderOptions<TChoice>): Promise<RenderedImage | string>;
   };
   measure: {
     (
       element: RenderInput,
-      options: RenderOptions<TChoice> & { report: true },
+      options: ImageRenderOptions<TChoice> & { report: true },
     ): Promise<Reported<napi.MeasuredNode>>;
-    (element: RenderInput, options?: RenderOptions<TChoice>): Promise<napi.MeasuredNode>;
-  };
-  renderSvg: {
-    (
-      element: RenderInput,
-      options: RenderSvgOptions<TChoice> & { report: true },
-    ): Promise<Reported<string>>;
-    (element: RenderInput, options?: RenderSvgOptions<TChoice>): Promise<string>;
+    (element: RenderInput, options?: ImageRenderOptions<TChoice>): Promise<napi.MeasuredNode>;
   };
   renderAnimation: {
     (options: RenderAnimationOptions<TChoice> & { report: true }): Promise<Reported<RenderedImage>>;
@@ -140,69 +148,95 @@ export type Takumi<TChoice extends RendererChoice> = {
   };
 };
 
-/** Builds an entry point's functions on the renderer `resolve` picks for a render's options. */
+/** Whether `options` asks for an SVG document. */
+function isSvg<TChoice extends RendererChoice>(
+  options: RenderOptions<TChoice> | undefined,
+): options is SvgRenderOptions<TChoice> {
+  return options?.format === "svg";
+}
+
+/**
+ * Runs `run` on the renderer a render's options pick, which stays in use until what `run` returns
+ * settles.
+ */
+export type UseRenderer<TChoice> = <T>(
+  choice: TChoice | undefined,
+  run: (renderer: BackendRenderer) => Promise<T>,
+) => Promise<T>;
+
+/** Builds an entry point's functions on the renderer `use` picks for a render's options. */
 export function createTakumi<TChoice extends RendererChoice>(
-  resolve: (choice: TChoice | undefined) => Promise<BackendRenderer>,
+  use: UseRenderer<TChoice>,
 ): Takumi<TChoice> {
-  const scene = async (element: RenderInput, options?: RenderOptions<TChoice>) => {
-    options?.signal?.throwIfAborted();
-
-    const renderer = await resolve(options);
-
-    return { renderer, ...(await prepareScene(renderer, element, options)) };
-  };
-
+  function render(
+    element: RenderInput,
+    options: SvgRenderOptions<TChoice> & { report: true },
+  ): Promise<Reported<string>>;
+  function render(element: RenderInput, options: SvgRenderOptions<TChoice>): Promise<string>;
+  function render(
+    element: RenderInput,
+    options: ImageRenderOptions<TChoice> & { report: true },
+  ): Promise<Reported<RenderedImage>>;
+  function render(
+    element: RenderInput,
+    options?: ImageRenderOptions<TChoice>,
+  ): Promise<RenderedImage>;
   function render(
     element: RenderInput,
     options: RenderOptions<TChoice> & { report: true },
-  ): Promise<Reported<RenderedImage>>;
-  function render(element: RenderInput, options?: RenderOptions<TChoice>): Promise<RenderedImage>;
+  ): Promise<Reported<RenderedImage> | Reported<string>>;
+  function render(
+    element: RenderInput,
+    options?: RenderOptions<TChoice>,
+  ): Promise<RenderedImage | string>;
   async function render(
     element: RenderInput,
     options?: RenderOptions<TChoice>,
-  ): Promise<RenderedImage | Reported<RenderedImage>> {
-    const { renderer, prepared, output } = await scene(element, options);
+  ): Promise<RenderedImage | string | Reported<RenderedImage> | Reported<string>> {
+    options?.signal?.throwIfAborted();
 
-    return output.report
-      ? renderer.render(prepared, { ...output, report: true })
-      : renderer.render(prepared, output);
+    // The input converts once the renderer is in use, so a disposed renderer rejects first.
+    return use<RenderedImage | string | Reported<RenderedImage> | Reported<string>>(
+      options,
+      async (renderer) => {
+        const { node, inner } = await sceneOf(element, options);
+
+        if (isSvg(options)) {
+          const { format: _format, ...svg } = inner;
+
+          return options.report
+            ? renderer.renderSvg(node, { ...svg, report: true })
+            : renderer.renderSvg(node, svg);
+        }
+
+        return options?.report
+          ? renderer.render(node, { ...inner, report: true })
+          : renderer.render(node, inner);
+      },
+    );
   }
 
   function measure(
     element: RenderInput,
-    options: RenderOptions<TChoice> & { report: true },
+    options: ImageRenderOptions<TChoice> & { report: true },
   ): Promise<Reported<napi.MeasuredNode>>;
   function measure(
     element: RenderInput,
-    options?: RenderOptions<TChoice>,
+    options?: ImageRenderOptions<TChoice>,
   ): Promise<napi.MeasuredNode>;
   async function measure(
     element: RenderInput,
-    options?: RenderOptions<TChoice>,
+    options?: ImageRenderOptions<TChoice>,
   ): Promise<napi.MeasuredNode | Reported<napi.MeasuredNode>> {
-    const { renderer, prepared } = await scene(element, options);
-    const signal = options?.signal;
+    options?.signal?.throwIfAborted();
 
-    return options?.report
-      ? renderer.measure(prepared, { signal, report: true })
-      : renderer.measure(prepared, { signal });
-  }
+    return use<napi.MeasuredNode | Reported<napi.MeasuredNode>>(options, async (renderer) => {
+      const { node, inner } = await sceneOf(element, options);
 
-  function renderSvg(
-    element: RenderInput,
-    options: RenderSvgOptions<TChoice> & { report: true },
-  ): Promise<Reported<string>>;
-  function renderSvg(element: RenderInput, options?: RenderSvgOptions<TChoice>): Promise<string>;
-  async function renderSvg(
-    element: RenderInput,
-    options?: RenderSvgOptions<TChoice>,
-  ): Promise<string | Reported<string>> {
-    const { renderer, prepared } = await scene(element, options);
-    const signal = options?.signal;
-
-    return options?.report
-      ? renderer.renderSvg(prepared, { signal, report: true })
-      : renderer.renderSvg(prepared, { signal });
+      return options?.report
+        ? renderer.measure(node, { ...inner, report: true })
+        : renderer.measure(node, inner);
+    });
   }
 
   function renderAnimation(
@@ -214,57 +248,67 @@ export function createTakumi<TChoice extends RendererChoice>(
   ): Promise<RenderedImage | Reported<RenderedImage>> {
     options.signal?.throwIfAborted();
 
-    const renderer = await resolve(options);
-    const prepared = await prepareAnimation(renderer, options);
-    const signal = options.signal;
+    return use<RenderedImage | Reported<RenderedImage>>(options, async (renderer) => {
+      const animation = await animationOf(options);
 
-    return options.report
-      ? renderer.renderAnimation(prepared, { signal, report: true })
-      : renderer.renderAnimation(prepared, { signal });
+      return options.report
+        ? renderer.renderAnimation({ ...animation, report: true })
+        : renderer.renderAnimation(animation);
+    });
   }
 
-  return { render, measure, renderSvg, renderAnimation };
+  return { render, measure, renderAnimation };
 }
 
-/** Readies a single scene for its render, fetching what the renderer reads after the cascade. */
-async function prepareScene(
-  renderer: BackendRenderer,
+/** A scene's source as the renderer reads it, and the options its render takes. */
+async function sceneOf(
   element: RenderInput,
   options?: PipelineOptions,
-): Promise<{ prepared: unknown; output: SceneOutput }> {
-  const { node, css } = await resolveDocument(element, options?.jsx);
-  const layout = bindingOptions(options, mergeCss(options, css));
-  const prepared = await renderer.prepare(node, {
-    ...layout,
-    images: options?.images,
-    signal: options?.signal,
-    loadFallbacks: layout.loadFallbacks ?? defaultFallbacks({ emoji: options?.emoji ?? "twemoji" }),
+): Promise<{ node: unknown; inner: napi.RenderOptions }> {
+  const node = await resolveDocument(element, {
+    ...options?.jsx,
+    onWarning: options?.onWarning ?? options?.jsx?.onWarning,
   });
+  const layout = bindingOptions(options, mergeCss(options, []));
 
-  const { loadFallbacks: _, ...output } = layout;
-
-  return { prepared, output: { ...output, signal: options?.signal } };
+  return {
+    node,
+    inner: {
+      ...layout,
+      images: options?.images,
+      signal: options?.signal,
+      loadFallbacks:
+        layout.loadFallbacks ?? defaultFallbacks({ emoji: options?.emoji ?? "twemoji" }),
+    },
+  };
 }
 
-/** Readies every scene of an animation for its render, as {@link prepareScene} does for one. */
-async function prepareAnimation(
-  renderer: BackendRenderer,
+/** An animation's options as the renderer reads them, each scene's source resolved. */
+async function animationOf(
   options: RenderAnimationOptions<RendererChoice>,
-): Promise<unknown> {
+): Promise<napi.RenderAnimationOptions> {
   const scenes = await Promise.all(
-    options.scenes.map(async (scene) => {
-      const { node, css } = await resolveDocument(scene.node, options.jsx);
-      return { node, durationMs: scene.durationMs, css };
-    }),
+    options.scenes.map(async (scene) => ({
+      node: await resolveDocument(scene.node, {
+        ...options.jsx,
+        onWarning: options.onWarning ?? options.jsx?.onWarning,
+      }),
+      durationMs: scene.durationMs,
+    })),
   );
-  const { css: _, emoji: _emoji, renderer: _renderer, module: _module, ...forward } = options;
-  return renderer.prepareAnimation({
+  const {
+    css: _,
+    emoji: _emoji,
+    module: _module,
+    jsx: _jsx,
+    report: _report,
+    ...forward
+  } = options;
+
+  return {
     ...forward,
     loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: options.emoji ?? "twemoji" }),
-    css: mergeCss(
-      options,
-      scenes.flatMap((scene) => scene.css),
-    ),
-    scenes: scenes.map(({ node, durationMs }) => ({ node, durationMs })),
-  });
+    css: mergeCss(options, []),
+    scenes,
+  };
 }

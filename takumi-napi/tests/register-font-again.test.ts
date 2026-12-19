@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { Renderer } from "../index";
+import { renderNative } from "./native";
 
 const fontData = await Bun.file("../assets/fonts/geist/Geist[wght].woff2").arrayBuffer();
 const options = { width: 240, height: 64, format: "png" as const };
 const text = (fontFamily: string) => ({
-  type: "text" as const,
-  text: "Again",
-  style: { fontFamily, fontSize: 32 },
+  tag: "div",
+  style: `font-family: ${fontFamily}; font-size: 32px`,
+  children: "Again",
 });
 
 test("one font registered under two families draws both in it", async () => {
@@ -19,8 +20,8 @@ test("one font registered under two families draws both in it", async () => {
   expect(beta.map((family) => family.name)).toEqual(["Beta"]);
 
   const [drawnInAlpha, drawnInBeta] = await Promise.all([
-    renderer.render(text("Alpha"), options),
-    renderer.render(text("Beta"), options),
+    renderNative(renderer, text("Alpha"), options),
+    renderNative(renderer, text("Beta"), options),
   ]);
 
   expect(Buffer.compare(drawnInAlpha.output, drawnInBeta.output)).toBe(0);
@@ -30,10 +31,12 @@ test("a font registered again after its family is removed loads its bytes again"
   const renderer = new Renderer();
 
   await renderer.registerFont({ name: "Alpha", data: fontData });
-  const drawn = (await renderer.render(text("Alpha"), options)).output;
+  const drawn = (await renderNative(renderer, text("Alpha"), options)).output;
 
   renderer.unregisterFont("Alpha");
   await renderer.registerFont({ name: "Beta", data: fontData });
 
-  expect(Buffer.compare((await renderer.render(text("Beta"), options)).output, drawn)).toBe(0);
+  expect(Buffer.compare((await renderNative(renderer, text("Beta"), options)).output, drawn)).toBe(
+    0,
+  );
 });

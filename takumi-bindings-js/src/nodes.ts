@@ -1,4 +1,14 @@
-import type { ContainerNode, Declarations, ImageNode, Node, NodeMetadata, TextNode } from "./types";
+import { declarationsText } from "./jsx/attributes";
+import type {
+  AttributeValue,
+  ContainerNode,
+  Declarations,
+  Element,
+  ImageNode,
+  Node,
+  NodeMetadata,
+  TextNode,
+} from "./types";
 
 function applyMetadata(node: Node, props: Partial<NodeMetadata>) {
   if (props.tw) {
@@ -42,21 +52,6 @@ function hasDeclarations(declarations: Declarations | undefined): declarations i
   return declarations !== undefined && Object.keys(declarations).length > 0;
 }
 
-/**
- * Whether `value` is a node tree rather than a JSX element, which also carries a `type` but has `props`.
- *
- * @internal
- */
-export function isNode(value: unknown): value is Node {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    (value.type === "container" || value.type === "text" || value.type === "image") &&
-    !("props" in value)
-  );
-}
-
 export function container(props: Omit<ContainerNode, "type">): ContainerNode {
   const node: ContainerNode = {
     type: "container",
@@ -90,4 +85,60 @@ export function image(props: Omit<ImageNode, "type">): ImageNode {
   applyMetadata(node, props);
 
   return node;
+}
+
+/**
+ * The element tree a v2 node tree stands for. A node without a `tagName` becomes a `span`, whose
+ * only default style is the initial `display: inline` a v2 node had, and a `tagName` brings the
+ * default styles its tag has in HTML. A `preset` becomes declarations ahead of `style`.
+ *
+ * @deprecated Write element trees, or JSX, instead. Removed in v4.
+ */
+export function fromV2Node(node: Node): Element {
+  const attrs: Record<string, AttributeValue> = { ...node.attributes };
+  const style = [declarationsText(node.preset), declarationsText(node.style)]
+    .filter((text) => text !== undefined)
+    .join(";");
+
+  const lifted: [name: string, value: string | undefined][] = [
+    ["class", node.className],
+    ["id", node.id],
+    ["dir", node.dir],
+    ["lang", node.lang],
+    ["tw", node.tw],
+  ];
+
+  for (const [name, value] of lifted) {
+    if (value !== undefined) {
+      attrs[name] = value;
+    }
+  }
+
+  const element: Element = {
+    tag: node.tagName ?? (node.type === "image" ? "img" : "span"),
+    attrs,
+    style: style === "" ? undefined : style,
+  };
+
+  switch (node.type) {
+    case "container":
+      element.children = node.children?.map(fromV2Node);
+      break;
+    case "text":
+      element.children = node.text;
+      break;
+    case "image":
+      attrs.src = node.src;
+
+      if (node.width !== undefined) {
+        attrs.width = node.width;
+      }
+
+      if (node.height !== undefined) {
+        attrs.height = node.height;
+      }
+      break;
+  }
+
+  return element;
 }

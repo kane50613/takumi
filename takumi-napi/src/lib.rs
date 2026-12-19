@@ -21,38 +21,28 @@
 )]
 #![deny(missing_docs)]
 
-mod load_font_file_task;
+mod animation;
+mod job;
 mod load_font_task;
-mod measure_task;
-mod needs_task;
 mod pool;
-mod render_animation_task;
-mod render_job;
-mod render_task;
 pub(crate) mod renderer;
-mod svg_render_task;
 mod warning;
 
-use std::{fmt::Display, sync::Arc};
+use std::fmt::Display;
 
 use napi::{De, Env, Error, bindgen_prelude::*};
 use napi_derive::napi;
 pub use renderer::Renderer;
-use renderer::RendererState;
 use serde::de::DeserializeOwned;
 use takumi_bindings_common::{
-  append_css,
   error_code::{Coded, ErrorCode},
-  input::{FontOptions, node_from_json},
+  input::{FontOptions, element_from_json},
   source_cache::{ParsedSource, SourceCache, SourceKind},
-  stylesheet,
 };
 use takumi_core::{
   diagnostics::{self, Warning},
-  html::{FromHtmlOptions, parse_html},
-  layout::node::Node,
+  html::{FromHtmlOptions, parse_element, parse_html},
   resources::font::{FontResource, Fonts},
-  style::{CssSource, StyleSheet},
 };
 
 /// A font family produced by `registerFont`, with the faces it contains.
@@ -183,11 +173,12 @@ pub(crate) fn read_options<T: DeserializeOwned + Default>(options: Option<Object
   )
 }
 
-/// A node tree from JS: JSON text from a `{ json }` object or HTML from a string, both parsed on
-/// the worker thread, or a tree read from an object, with the warnings reading it gave.
+/// A document from JS: an element tree's JSON text from a `{ json }` object or HTML from a
+/// string, both parsed on the worker thread, or an element tree read from any other object, with
+/// the CSS of its `<style>` elements and the warnings reading it gave.
 pub(crate) enum NodeSource {
   Json(String),
-  Tree(Box<Node>, Vec<Warning>),
+  Tree(Box<ParsedSource>, Vec<Warning>),
   Html(String),
 }
 
@@ -204,9 +195,13 @@ impl NodeSource {
     }
 
     // The tree is read on the JS thread, so its warnings wait for the render that collects them.
-    let (node, warnings) = diagnostics::collect(|| deserialize_with_tracing(object));
+    let (parsed, warnings) = diagnostics::collect(|| {
+      parse_element(&mut De::new(&object), FromHtmlOptions::default())
+        .map(|parsed| (parsed.node, parsed.css))
+        .map_err(|error| tagged(ErrorCode::InvalidInput, error.reason))
+    });
 
-    node.map(|node| Self::Tree(Box::new(node), warnings))
+    parsed.map(|parsed| Self::Tree(Box::new(parsed), warnings))
   }
 
   /// The node tree and the CSS of an HTML source's `<style>` elements. JSON fails with the
@@ -214,10 +209,10 @@ impl NodeSource {
   /// HTML and JSON come from `sources` when they are the text it parsed last.
   pub(crate) fn into_parts(self, sources: &SourceCache) -> Result<ParsedSource> {
     match self {
-      Self::Tree(node, warnings) => {
+      Self::Tree(parsed, warnings) => {
         warnings.into_iter().for_each(diagnostics::warn);
 
-        Ok((*node, Vec::new()))
+        Ok(*parsed)
       }
       Self::Html(html) => sources.parse(SourceKind::Html, &html, |html| {
         let parsed = parse_html(html, FromHtmlOptions::default()).map_err(map_error)?;
@@ -225,33 +220,9 @@ impl NodeSource {
         Ok((parsed.node, parsed.css))
       }),
       Self::Json(json) => sources.parse(SourceKind::Json, &json, |json| {
-        let node = node_from_json(json)
-          .map_err(|message| Error::from_reason(format!("{}, {message}", Status::InvalidArg)))?;
-
-        Ok((node, Vec::new()))
+        element_from_json(json).map_err(|message| tagged(ErrorCode::InvalidInput, message))
       }),
     }
-  }
-}
-
-/// A render's source and the CSS that styles it, read on the main thread and parsed on the worker.
-pub(crate) struct RenderInput {
-  source: NodeSource,
-  css: Option<Vec<CssSource>>,
-}
-
-impl RenderInput {
-  pub(crate) fn new(source: NodeSource, css: Option<Vec<CssSource>>) -> Self {
-    Self { source, css }
-  }
-
-  /// The node tree and the stylesheet the render uses, `<style>` elements of HTML included.
-  pub(crate) fn resolve(self, state: &RendererState) -> Result<(Node, Arc<StyleSheet>)> {
-    let (node, document_css) = self.source.into_parts(&state.sources)?;
-    let stylesheet =
-      stylesheet(&state.cache, append_css(self.css, document_css)).map_err(map_error)?;
-
-    Ok((node, stylesheet))
   }
 }
 
@@ -272,21 +243,26 @@ pub(crate) fn map_error<E: Display + Coded>(error: E) -> napi::Error {
 /// tagged with.
 pub(crate) fn throwing<T>(env: &Env, result: Result<T>) -> Result<T> {
   result.map_err(|error| {
-    let Some((code, message)) = error.reason.split_once(CODE_SEPARATOR) else {
+    if !error.reason.contains(CODE_SEPARATOR) {
       return error;
-    };
+    }
 
-    let thrown = env
-      .create_error(napi::Error::from_reason(message))
-      .and_then(|mut object| {
-        object.set_named_property("code", code)?;
-
-        Ok(object)
-      });
-
-    match thrown {
+    match coded_error(env, &error) {
       Ok(object) => napi::Error::from(object.to_unknown()),
       Err(error) => error,
     }
   })
+}
+
+/// The JavaScript error `error` describes, with the `code` it was tagged with.
+pub(crate) fn coded_error<'env>(env: &'env Env, error: &napi::Error) -> Result<Object<'env>> {
+  let (code, message) = error
+    .reason
+    .split_once(CODE_SEPARATOR)
+    .unwrap_or((ErrorCode::Internal.as_str(), &error.reason));
+  let mut object = env.create_error(napi::Error::from_reason(message))?;
+
+  object.set_named_property("code", code)?;
+
+  Ok(object)
 }

@@ -1,5 +1,4 @@
 import { describe, expect, mock, test } from "bun:test";
-import { container, text } from "../../src/nodes";
 import type { BindingRenderer } from "./cache";
 
 const geistTtf = new Uint8Array(
@@ -18,11 +17,11 @@ const geist = (tail: number) => {
 
 const font = (path: string) => Bun.file(`../assets/fonts/${path}`).arrayBuffer();
 
-const node = (fontFamily: string) =>
-  container({
-    style: { width: 320, height: 48, fontFamily, fontSize: 32, backgroundColor: "#fff" },
-    children: [text({ text: "Hamburgefonstiv 0O1lI" })],
-  });
+const node = (fontFamily: string) => ({
+  tag: "div",
+  style: `width: 320px; height: 48px; font-family: "${fontFamily}"; font-size: 32px; background-color: #fff`,
+  children: "Hamburgefonstiv 0O1lI",
+});
 
 const options = { width: 320, height: 48 } as const;
 const MiB = 1024 * 1024;
@@ -88,19 +87,15 @@ export function testFontEviction(Renderer: BindingRenderer): void {
         [first, second]: (typeof pairs)[number],
       ) =>
         renderer.render(
-          container({
-            style: {
-              width: 320,
-              height: 96,
-              fontSize: 32,
-              display: "flex",
-              flexDirection: "column",
-            },
+          {
+            tag: "div",
+            style:
+              "width: 320px; height: 96px; font-size: 32px; display: flex; flex-direction: column",
             children: [
-              text({ text: "Hamburgefonstiv", style: { fontFamily: first.name } }),
-              text({ text: "Hamburgefonstiv", style: { fontFamily: second.name } }),
+              { tag: "div", style: `font-family: "${first.name}"`, children: "Hamburgefonstiv" },
+              { tag: "div", style: `font-family: "${second.name}"`, children: "Hamburgefonstiv" },
             ],
-          }),
+          },
           { width: 320, height: 96, fonts: [late(first), late(second)] },
         );
       const unbounded = new Renderer();
@@ -203,10 +198,7 @@ export function testFontEviction(Renderer: BindingRenderer): void {
       const probe = new Renderer();
       const fetch = async (_url: string) => new Response(data);
 
-      await probe.render(
-        await probe.prepare(page, { ...pageOptions, images: { fetch } }),
-        pageOptions,
-      );
+      await probe.render(page, { ...pageOptions, images: { fetch } });
 
       return new Renderer({ cache: { maxBytes: probe.cacheStats().memory.current + 4096 } });
     };
@@ -215,39 +207,36 @@ export function testFontEviction(Renderer: BindingRenderer): void {
     const crowd = (renderer: InstanceType<BindingRenderer>) =>
       renderer.render(node("Crowd"), { ...options, fonts: [{ name: "Crowd", data: geist(9) }] });
 
-    test("a prepared render loads a file the renderer evicted since prepare", async () => {
+    test("a renderer that keeps no fonts draws a file for the render that fetched it", async () => {
       const fetch = mock(async (_url: string) => new Response(geist(7)));
-      const unbounded = new Renderer();
-      const expected = await unbounded.render(
-        await unbounded.prepare(page, { ...pageOptions, images: { fetch } }),
-        pageOptions,
-      );
+      const expected = await new Renderer().render(page, { ...pageOptions, images: { fetch } });
       const tight = new Renderer({ cache: { fonts: "none" } });
-      const prepared = await tight.prepare(page, { ...pageOptions, images: { fetch } });
+      const drawn = await tight.render(page, { ...pageOptions, images: { fetch } });
 
       expect(tight.cacheStats().fonts.current).toBe(0);
-      expect(Buffer.compare(await tight.render(prepared, pageOptions), expected)).toBe(0);
-      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(Buffer.compare(drawn, expected)).toBe(0);
+      expect(fetch).toHaveBeenCalledTimes(2);
     });
 
-    test("a prepare made while the renderer held a file loads it again once evicted", async () => {
+    test("a render loads a file again once the renderer evicted it", async () => {
       const manrope = await font("manrope/manrope-latin-wght-normal.woff2");
       const fetch = mock(async (_url: string) => new Response(manrope));
       const renderer = await fitting(manrope);
-      const expected = await renderer.render(
-        await renderer.prepare(page, { ...pageOptions, images: { fetch } }),
-        pageOptions,
-      );
-      const warm = await renderer.prepare(page, { ...pageOptions, images: { fetch } });
+      const expected = await renderer.render(page, { ...pageOptions, images: { fetch } });
 
       await crowd(renderer);
 
       expect(fetch).toHaveBeenCalledTimes(1);
-      expect(Buffer.compare(await renderer.render(warm, pageOptions), expected)).toBe(0);
+      expect(
+        Buffer.compare(
+          await renderer.render(page, { ...pageOptions, images: { fetch } }),
+          expected,
+        ),
+      ).toBe(0);
       expect(fetch).toHaveBeenCalledTimes(2);
     });
 
-    test("a file that fails to load again moves its rule on to its next src", async () => {
+    test("a file that fails once the renderer evicted it moves its rule on to its next src", async () => {
       const next = "https://fonts.test/next.ttf";
       const twoSources = page.replace(`url(${url})`, `url(${url}), url(${next})`);
       const [manrope, mono] = await Promise.all([
@@ -260,21 +249,26 @@ export function testFontEviction(Renderer: BindingRenderer): void {
           ? new Response(null, { status: 404 })
           : new Response(requested === url ? manrope : mono),
       );
-      const fallback = new Renderer();
-      const expected = await fallback.render(
-        await fallback.prepare(twoSources, { ...pageOptions, images: { fetch } }),
-        pageOptions,
-      );
+      const expected = await new Renderer().render(twoSources, {
+        ...pageOptions,
+        images: { fetch },
+      });
 
       firstFails = false;
 
       const renderer = await fitting(manrope);
-      const prepared = await renderer.prepare(twoSources, { ...pageOptions, images: { fetch } });
+
+      await renderer.render(twoSources, { ...pageOptions, images: { fetch } });
 
       firstFails = true;
       await crowd(renderer);
 
-      expect(Buffer.compare(await renderer.render(prepared, pageOptions), expected)).toBe(0);
+      expect(
+        Buffer.compare(
+          await renderer.render(twoSources, { ...pageOptions, images: { fetch } }),
+          expected,
+        ),
+      ).toBe(0);
     });
 
     test("a file a render uses stays over fonts no render uses again", async () => {
@@ -282,19 +276,19 @@ export function testFontEviction(Renderer: BindingRenderer): void {
       const renderer = new Renderer({
         cache: { maxBytes: Math.floor(geistTtf.length * 3.5) },
       });
-      const prepared = await renderer.prepare(page, { ...pageOptions, images: { fetch } });
-      const expected = await renderer.render(prepared, pageOptions);
+      const draw = () => renderer.render(page, { ...pageOptions, images: { fetch } });
+      const expected = await draw();
 
       for (const tail of [1, 2, 3]) {
         await renderer.render(node("Other"), {
           ...options,
           fonts: [{ name: "Other", data: geist(tail) }],
         });
-        await renderer.render(prepared, pageOptions);
+        await draw();
       }
 
       expect(fetch).toHaveBeenCalledTimes(1);
-      expect(Buffer.compare(await renderer.render(prepared, pageOptions), expected)).toBe(0);
+      expect(Buffer.compare(await draw(), expected)).toBe(0);
     });
   });
 }

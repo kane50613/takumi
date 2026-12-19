@@ -1,42 +1,46 @@
 import type {
   CacheKind,
   CacheStats,
+  FontLoader,
   MeasuredNode,
-  Node,
-  PrepareAnimationOptions,
-  PreparedRenderOptions,
-  PrepareOptions,
+  RenderAnimationOptions,
   RendererOptions,
+  RenderOptions,
+  SvgRenderOptions,
 } from "@takumi-rs/core";
 import type { Reported } from "@takumi-rs/bindings-js";
 
 export type RenderedImage = Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>;
 
-type Signal = { signal?: AbortSignal };
-
 /**
- * The calls Takumi makes on a renderer. The prepared handles are `unknown` and the calls are
- * methods, so that the native and the WebAssembly renderer both fit.
+ * The calls Takumi makes on a renderer. The sources are `unknown` and the calls are methods, so
+ * that the native and the WebAssembly renderer both fit.
  */
 export type BackendRenderer = {
-  prepare(source: Node | string, options: PrepareOptions): Promise<unknown>;
-  prepareAnimation(options: PrepareAnimationOptions): Promise<unknown>;
   render(
     source: unknown,
-    options: PreparedRenderOptions & { report: true },
+    options: RenderOptions & { report: true },
   ): Promise<Reported<RenderedImage>>;
-  render(source: unknown, options: PreparedRenderOptions): Promise<RenderedImage>;
-  renderSvg(source: unknown, options: Signal & { report: true }): Promise<Reported<string>>;
-  renderSvg(source: unknown, options: Signal): Promise<string>;
-  measure(source: unknown, options: Signal & { report: true }): Promise<Reported<MeasuredNode>>;
-  measure(source: unknown, options: Signal): Promise<MeasuredNode>;
+  render(source: unknown, options: RenderOptions): Promise<RenderedImage>;
+  renderSvg(
+    source: unknown,
+    options: SvgRenderOptions & { report: true },
+  ): Promise<Reported<string>>;
+  renderSvg(source: unknown, options: SvgRenderOptions): Promise<string>;
+  measure(
+    source: unknown,
+    options: RenderOptions & { report: true },
+  ): Promise<Reported<MeasuredNode>>;
+  measure(source: unknown, options: RenderOptions): Promise<MeasuredNode>;
   renderAnimation(
-    animation: unknown,
-    options: Signal & { report: true },
+    options: RenderAnimationOptions & { report: true },
   ): Promise<Reported<RenderedImage>>;
-  renderAnimation(animation: unknown, options: Signal): Promise<RenderedImage>;
+  renderAnimation(options: RenderAnimationOptions): Promise<RenderedImage>;
+  registerFont(font: FontLoader): Promise<unknown>;
   clearCache(kind?: CacheKind): void;
   cacheStats(): CacheStats;
+  /** Releases the WebAssembly memory a renderer holds. The native renderer has none to release. */
+  free?(): void;
 };
 
 /** The bindings a renderer needs, from the backend an entry point loads. */

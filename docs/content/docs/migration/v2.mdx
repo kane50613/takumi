@@ -19,7 +19,7 @@ If you use `@takumi-rs/core` or `@takumi-rs/wasm` directly, update those package
 
 ### Top-level functions are async
 
-The top-level `takumi-js` functions `render`, `renderSvg`, and `renderAnimation` load fonts and images before they render, so they return promises. `await` them. The [napi](https://www.npmjs.com/package/@takumi-rs/core) and [WebAssembly](https://www.npmjs.com/package/@takumi-rs/wasm) `Renderer` methods are async too.
+The top-level `takumi-js` functions `render` and `renderAnimation` load fonts and images before they render, so they return promises. `await` them. The [napi](https://www.npmjs.com/package/@takumi-rs/core) and [WebAssembly](https://www.npmjs.com/package/@takumi-rs/wasm) `Renderer` methods are async too.
 
 ```ts title="Top-level functions are async"
 const image = render(node, options); // [!code --]
@@ -116,16 +116,16 @@ export function GET() {
 
 ### Render to vector SVG
 
-`takumi-js` now exports `renderSvg()` next to `render()`. It takes the same input (JSX, an HTML string, or a node tree) and the same resources, but returns an `<svg>` document instead of a raster image. It replaces [satori](https://github.com/vercel/satori)'s SVG output. Use `render()` for PNG or WebP.
+`render()` in `takumi-js` now takes `format: "svg"`. It takes the same input (JSX, an HTML string, or a node tree) and the same resources, but returns an `<svg>` document instead of a raster image. It replaces [satori](https://github.com/vercel/satori)'s SVG output. Use `render()` for PNG or WebP.
 
 ```tsx title="Render to vector SVG"
-import { render, renderSvg } from "takumi-js";
+import { render } from "takumi-js";
 
 const png = await render(<OgImage />, { width: 1200, height: 630 });
-const svg = await renderSvg(<OgImage />, { width: 1200, height: 630 }); // [!code ++]
+const svg = await render(<OgImage />, { width: 1200, height: 630, format: "svg" }); // [!code ++]
 ```
 
-`render`, `renderSvg`, and `renderAnimation` are all top-level exports, so a raster image, vector SVG, or animation needs no `Renderer`.
+`render` and `renderAnimation` are top-level exports, so a raster image, vector SVG, or animation needs no `Renderer`.
 
 ### Bare URL strings in `fonts`
 

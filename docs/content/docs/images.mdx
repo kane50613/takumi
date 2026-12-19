@@ -76,7 +76,7 @@ const image = await render(<Bitmap width={64} height={64} data={pixels} />, {
 });
 ```
 
-Set `premultiplied` when the bytes already have premultiplied alpha. Takumi then uses them as they are. Outside JSX, an image node's `src` takes the same `{ width, height, data, premultiplied? }` object.
+Set `premultiplied` when the bytes already have premultiplied alpha. Takumi then uses them as they are. Outside JSX, an `<img>` element's `attrs.src` takes the same `{ width, height, data, premultiplied? }` object.
 
 ## Emoji
 
@@ -90,7 +90,7 @@ An emoji drawn as an image stays text, so lines wrap and align around it as they
 
 ### Emoji sets
 
-Set `emoji` to pick the set. `render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` all take it, and the values match satori's. Each emoji's SVG comes from jsDelivr, at the version the table lists:
+Set `emoji` to pick the set. `render`, `renderAnimation`, `measure`, and `ImageResponse` all take it, and the values match satori's. Each emoji's SVG comes from jsDelivr, at the version the table lists:
 
 | Value               | Emoji set           | Fetched from                                                                                  |
 | :------------------ | :------------------ | :-------------------------------------------------------------------------------------------- |
@@ -112,14 +112,15 @@ export function GET() {
 }
 ```
 
-`takumi-js` draws emoji through a [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters) it builds with `defaultFallbacks({ emoji })`. A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` fetches no emoji unless you pass the same to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images:
+`takumi-js` draws emoji through a [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters) it builds with `defaultFallbacks({ emoji })`. A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` fetches no emoji unless you pass the same to its `render()`, which then fetches the emoji with the other images:
 
-```ts twoslash title="Draw emoji on your own renderer"
-import { defaultFallbacks, Renderer } from "takumi-js/node";
+```ts twoslash title="Draw emoji on a core renderer"
+import { Renderer } from "@takumi-rs/core";
+import { defaultFallbacks } from "takumi-js";
 
 declare const html: string;
 // ---cut---
-const prepared = await new Renderer().prepare(html, {
+const image = await new Renderer().render(html, {
   loadFallbacks: defaultFallbacks({ emoji: "noto" }), // [!code highlight]
 });
 ```
@@ -152,32 +153,28 @@ Register the font through [`fonts`](/docs/fonts#the-fonts-option). Every emoji t
 
 Variation selectors take priority over font order. A code point followed by `U+FE0F` renders as a color emoji, even when a text font comes first in the stack. A code point followed by `U+FE0E` renders as a monochrome glyph, even when a color font comes first. Bare code points follow stack order, as in browsers.
 
-## Prepare on your own renderer
+## Render on your own renderer
 
-A renderer you create yourself fetches nothing on its own. Its `prepare()` does what `render()` does before drawing. It styles the source, fetches the images it draws, and loads the font subsets its text uses. Pass the result to the renderer's `render`, `renderSvg`, or `measure`:
+`createRenderer()` makes a renderer with its own fonts, cache, and memory. Its `render`, `measure`, and `renderAnimation` fetch what each render draws, as `render()` from `takumi-js` does. They style the source, fetch the images it draws, and load the font subsets its text uses, then draw:
 
-```tsx twoslash title="Prepare, then render"
-import { Renderer } from "takumi-js/node";
+```tsx twoslash title="Render on your own renderer"
+import { createRenderer } from "takumi-js";
 
 declare const html: string;
 // ---cut---
-const renderer = new Renderer();
+const renderer = createRenderer();
 
-const prepared = await renderer.prepare(html, {
+const image = await renderer.render(html, {
   width: 1200,
   height: 630,
+  format: "webp",
+  images: { timeout: 5000 },
 });
-
-const image = await renderer.render(prepared, { format: "webp" });
 ```
 
-`prepare` takes the layout options of `render`, such as the size, `css`, `lang`, and `fonts`, plus `images` with the same [fetch limits](#fetch-limits). Rendering the result takes only output options such as `format`, so the layout stays the one you prepared.
+`images` takes the images you already hold, plus the same [fetch limits](#fetch-limits) as `takumi-js`. The renderer keeps the fonts it loads, so a later render reuses them. Call `renderer.dispose()` to release them, or declare it with `using` to dispose of it at the end of the scope.
 
-- A prepared source renders on any renderer from the same package, which loads the fonts again if it no longer holds them.
-- Leave a node tree unchanged once you prepare it. A render of the prepared source can draw the tree as `prepare` read it, so prepare a changed tree again.
-- `prepareAnimation` prepares every scene of an animation from the options of `renderAnimation`, which then takes its result.
-
-`PdfRenderer` from `takumi-pdf` and `Painter` from `takumi-paint` have the same `prepare`. A PDF's header, footer, and page bands count as part of the document, and rendering a prepared PDF takes the file options such as `metadata`, `outline`, and `pdfa`.
+`PdfRenderer` from `takumi-pdf` and `Painter` from `takumi-paint` fetch the same way. A PDF's header, footer, and page bands count as part of the document.
 
 ## Fetch limits
 

@@ -5,6 +5,8 @@ use std::fmt::Display;
 
 use takumi_core::{Error, resources::font::FontError, style::CssSourceError};
 
+use crate::job::JobError;
+
 /// What went wrong, as `TakumiError.code` names it in JavaScript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorCode {
@@ -62,6 +64,12 @@ impl Coded for Error {
       // A variant added later counts as unexpected until it gets its own code.
       _ => ErrorCode::Internal,
     }
+  }
+}
+
+impl Coded for JobError {
+  fn code(&self) -> ErrorCode {
+    ErrorCode::Font
   }
 }
 

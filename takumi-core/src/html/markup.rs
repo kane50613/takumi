@@ -267,11 +267,7 @@ impl<'a> Parser<'a> {
   }
 
   fn start_tag(&mut self, tag: Tag) {
-    let ns = match (self.child_namespace(), tag.name.as_str()) {
-      (Namespace::Html, "svg") => Namespace::Svg,
-      (Namespace::Html, "math") => Namespace::MathMl,
-      (ns, _) => ns,
-    };
+    let ns = self.child_namespace().of_element(&tag.name);
 
     if ns == Namespace::Html {
       if matches!(tag.name.as_str(), "html" | "head" | "body") {
@@ -590,42 +586,63 @@ impl<'a> Parser<'a> {
   /// The namespace of an element opened at the current position, before the `svg` and `math`
   /// tags switch it.
   fn child_namespace(&self) -> Namespace {
-    let Some(parent) = self.open.last().and_then(|&top| self.dom.element_name(top)) else {
-      return Namespace::Html;
+    Namespace::of_children(self.open.last().and_then(|&top| self.dom.element_name(top)))
+  }
+
+  fn element(&mut self, ns: Namespace, tag: Tag) -> NodeId {
+    self.dom.push(NodeData::element(ns, tag.name, tag.attrs))
+  }
+}
+
+impl Namespace {
+  /// The namespace of an element's children, before the `svg` and `math` tags switch it: HTML
+  /// at an integration point or under no element, and the parent's otherwise.
+  pub(super) fn of_children(parent: Option<&ElementName>) -> Self {
+    let Some(parent) = parent else {
+      return Self::Html;
     };
     let integration_point = match parent.ns {
-      Namespace::Html => true,
-      Namespace::Svg => matches!(&*parent.local, "foreignObject" | "desc" | "title"),
-      Namespace::MathMl => matches!(&*parent.local, "mi" | "mo" | "mn" | "ms" | "mtext"),
+      Self::Html => true,
+      Self::Svg => matches!(&*parent.local, "foreignObject" | "desc" | "title"),
+      Self::MathMl => matches!(&*parent.local, "mi" | "mo" | "mn" | "ms" | "mtext"),
     };
 
     if integration_point {
-      Namespace::Html
+      Self::Html
     } else {
       parent.ns
     }
   }
 
-  /// A new element in `ns`, its names cased as the tree builder adjusts them in foreign content.
-  /// <https://html.spec.whatwg.org/multipage/parsing.html#creating-and-inserting-nodes>
-  fn element(&mut self, ns: Namespace, tag: Tag) -> NodeId {
-    let local = match ns {
-      Namespace::Svg => adjust_case(&SVG_ELEMENTS, tag.name),
-      _ => tag.name,
-    };
-    let attrs = tag
-      .attrs
-      .into_iter()
-      .map(|(name, value)| foreign_attribute(ns, name, value))
-      .collect();
+  /// The namespace of a `tag` element opened where children take `self`.
+  pub(super) fn of_element(self, tag: &str) -> Self {
+    match (self, tag) {
+      (Self::Html, "svg") => Self::Svg,
+      (Self::Html, "math") => Self::MathMl,
+      (ns, _) => ns,
+    }
+  }
+}
 
-    self.dom.push(NodeData::Element {
+impl NodeData {
+  /// A `name` element in `ns`, its names cased as the tree builder adjusts them in foreign content.
+  /// <https://html.spec.whatwg.org/multipage/parsing.html#creating-and-inserting-nodes>
+  pub(super) fn element(ns: Namespace, name: String, attrs: Vec<(String, String)>) -> Self {
+    let local = match ns {
+      Namespace::Svg => adjust_case(&SVG_ELEMENTS, name),
+      _ => name,
+    };
+
+    Self::Element {
       name: ElementName {
         ns,
         local: local.into(),
       },
-      attrs,
-    })
+      attrs: attrs
+        .into_iter()
+        .map(|(name, value)| foreign_attribute(ns, name, value))
+        .collect(),
+    }
   }
 }
 
@@ -662,7 +679,7 @@ fn split_or_whole(text: &str, index: usize) -> (&str, &str) {
 
 /// An attribute of an element in `ns`, with the namespace and casing the tree builder gives it.
 /// <https://html.spec.whatwg.org/multipage/parsing.html#adjust-foreign-attributes>
-fn foreign_attribute(ns: Namespace, name: String, value: String) -> Attribute {
+pub(super) fn foreign_attribute(ns: Namespace, name: String, value: String) -> Attribute {
   let (attribute_ns, local) = if ns == Namespace::Html {
     (AttributeNamespace::None, name)
   } else if let Some(local) = name

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { container, image, text } from "@takumi-rs/bindings-js/nodes";
 import { fromJsx, Renderer, type RenderOptions } from "../src/export";
 import { Glob } from "bun";
 
@@ -19,45 +18,23 @@ const imageBuffer = await Bun.file(localImagePath).arrayBuffer();
 
 const dataUri = `data:image/png;base64,${Buffer.from(imageBuffer).toString("base64")}`;
 
-const node = container({
+const node = {
+  tag: "div",
+  style:
+    "display: flex; justify-content: center; align-items: center; gap: 1.5rem; background-color: white; width: 100%; height: 100%",
   children: [
-    image({
-      src: remoteUrl,
-      width: 96,
-      height: 96,
-      style: {
-        borderRadius: "50%",
-      },
-    }),
-    text({ text: "Remote" }),
-    image({
-      src: localImagePath,
-      width: 96,
-      height: 96,
-      style: {
-        borderRadius: "25%",
-      },
-    }),
-    text({ text: "Local" }),
-    image({
-      src: dataUri,
-      width: 96,
-      height: 96,
-      style: {
-        borderRadius: "25%",
-      },
-    }),
-    text({ text: "Data URI" }),
+    { tag: "img", attrs: { src: remoteUrl, width: 96, height: 96 }, style: "border-radius: 50%" },
+    "Remote",
+    {
+      tag: "img",
+      attrs: { src: localImagePath, width: 96, height: 96 },
+      style: "border-radius: 25%",
+    },
+    "Local",
+    { tag: "img", attrs: { src: dataUri, width: 96, height: 96 }, style: "border-radius: 25%" },
+    "Data URI",
   ],
-  style: {
-    justifyContent: "center",
-    alignItems: "center",
-    gap: "1.5rem",
-    backgroundColor: "white",
-    width: "100%",
-    height: "100%",
-  },
-});
+};
 
 describe("setup", () => {
   test("registerFont", async () => {
@@ -188,7 +165,7 @@ describe("render", () => {
   });
 
   test("does not panic when inline text contains a nested flex span", async () => {
-    const { node, css } = await fromJsx(
+    const tree = await fromJsx(
       <div
         style={{
           display: "flex",
@@ -221,11 +198,10 @@ describe("render", () => {
       </div>,
     );
 
-    const result = await renderer.render(node, {
+    const result = await renderer.render(tree, {
       width: 1200,
       height: 630,
       format: "png",
-      css,
     });
 
     expect(result).toBeInstanceOf(Buffer);
@@ -233,10 +209,7 @@ describe("render", () => {
 
   test("with timeMs applied to stylesheet animation", async () => {
     const animated = await renderer.measure(
-      {
-        type: "container",
-        tagName: "div",
-      },
+      { tag: "div" },
       {
         width: 200,
         height: 100,
@@ -265,10 +238,7 @@ describe("render", () => {
 
   test("with a keyframes rule in css", async () => {
     const animated = await renderer.measure(
-      {
-        type: "container",
-        tagName: "div",
-      },
+      { tag: "div" },
       {
         width: 200,
         height: 100,

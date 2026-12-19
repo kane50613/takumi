@@ -13,13 +13,13 @@ const printed = () => {
   return () => warn.mock.calls.map(([message]) => String(message));
 };
 
-describe("the warnings of a prepare", () => {
+describe("the warnings of a render", () => {
   test("name the characters and families no font provides", async () => {
     const warnings = printed();
 
     const renderer = new Renderer();
 
-    await renderer.render(await renderer.prepare(html, options));
+    await renderer.render(html, options);
 
     expect(warnings()).toEqual([
       expect.stringContaining('takumi: No font draws "中".'),

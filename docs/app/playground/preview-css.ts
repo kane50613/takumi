@@ -44,3 +44,33 @@ export function cssEntryToText(entry: CssEntry): string {
 
   return styleRuleToCss(entry);
 }
+
+/**
+ * The text of each `<style>` element in `markup`, in document order, as the preview reads it.
+ * `renderToStaticMarkup` writes the text of `<style>` and `<script>` raw, so each one runs to its
+ * own end tag, and a `<style>` written inside a script is no element.
+ */
+export function styleTexts(markup: string): string[] {
+  const texts: string[] = [];
+  const rawText = /<(style|script)(?=[\s>])[^>]*>/gi;
+
+  for (let open = rawText.exec(markup); open; open = rawText.exec(markup)) {
+    const [tag, name = ""] = open;
+    const start = open.index + tag.length;
+    // Searched in `markup` itself, since lowercasing can change a string's length and its offsets.
+    // An end tag's name ends at whitespace, `/`, or `>`, so `</scripture>` ends no script.
+    const endTag = new RegExp(`</${name}(?=[\\s/>])`, "gi");
+
+    endTag.lastIndex = start;
+
+    const close = endTag.exec(markup)?.index ?? markup.length;
+
+    if (name.toLowerCase() === "style") {
+      texts.push(cssEntryToText(markup.slice(start, close)));
+    }
+
+    rawText.lastIndex = close;
+  }
+
+  return texts;
+}

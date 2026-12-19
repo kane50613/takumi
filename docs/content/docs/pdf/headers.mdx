@@ -3,7 +3,7 @@ title: Headers & footers
 description: Repeat headers, footers, and page numbers on every PDF page, and size the margins they need.
 ---
 
-Pass JSX, an HTML string, or a node tree to `header` or `footer`. The band repeats in the top or bottom margin of every page, and automatic margins grow to fit it.
+Pass JSX, an HTML string, an [element tree](/docs/reference/render#element-trees), or `false` to `header` or `footer`. The band repeats in the top or bottom margin of every page, and automatic margins grow to fit it.
 
 ```tsx twoslash title="Repeat a page footer"
 import type { ReactNode } from "react";

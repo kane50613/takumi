@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type * as warning from "../src/warning";
-import { emit, logger, undrawn } from "../src/warning";
+import { emit, logger } from "../src/warning";
 import type { LogEntry } from "../src/warning";
 
 afterEach(() => {
@@ -12,7 +12,11 @@ test("hands each warning to a handler with its code", () => {
 
   logger.configure({ handler: (entry) => entries.push(entry) });
   emit([
-    ...undrawn(["中"], [], [{ src: "https://images.test/a.png", error: new Error("HTTP 404") }]),
+    { code: "missing-glyph", message: 'No font draws "中".' },
+    {
+      code: "image-load-failed",
+      message: "Failed to load the image https://images.test/a.png: HTTP 404",
+    },
     { code: "unsupported-css", message: "ignored the property `x`" },
   ]);
 

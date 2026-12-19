@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import type { ReactNode } from "react";
-import { fromJsx } from "takumi-js";
-import { Renderer } from "takumi-js/node";
+import { createRenderer } from "takumi-js";
 import { type AssetModule, loadFonts, loadImages } from "./assets";
 
 type VideoModule = AssetModule & {
@@ -34,7 +33,7 @@ const frameCount = Math.round((fps * durationMs) / 1000);
 const outWidth = module.width * dpr;
 const outHeight = module.height * dpr;
 const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
-const renderer = new Renderer();
+using renderer = createRenderer();
 
 // CSS animations drive a plain component through timeMs; a `frame` export
 // rebuilds the tree per frame instead.
@@ -79,14 +78,13 @@ for (let start = 0; start < frameCount; start += BATCH) {
   const buffers = await Promise.all(
     Array.from({ length: Math.min(BATCH, frameCount - start) }, async (_, offset) => {
       const ms = Math.round(((start + offset) * 1000) / fps);
-      const { node, css } = await fromJsx(frameAt(ms));
-
-      return renderer.render(node, {
+      // A fragment keeps a frame that is a string as text, not HTML.
+      return renderer.render(<>{frameAt(ms)}</>, {
         width: outWidth,
         height: outHeight,
         devicePixelRatio: dpr,
         format: "raw",
-        css: [...css, ...(module.css ?? [])],
+        css: module.css ?? [],
         images,
         fonts: fonts.length > 0 ? fonts : undefined,
         fontFamilies: module.fontFamilies?.(ms),

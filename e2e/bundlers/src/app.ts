@@ -1,10 +1,10 @@
-import type { Node } from "takumi-js";
+import type { Element } from "takumi-js";
 
-/** The node every cell renders. */
-export const square: Node = {
-  type: "container",
-  style: { width: 200, height: 100, backgroundColor: "#F48120", color: "white", fontSize: 32 },
-  children: [{ type: "text", text: "Hello" }],
+/** The element every cell renders. */
+export const square: Element = {
+  tag: "div",
+  style: "width: 200px; height: 100px; background-color: #F48120; color: white; font-size: 32px",
+  children: "Hello",
 };
 
 export const size = { width: 200, height: 100 };

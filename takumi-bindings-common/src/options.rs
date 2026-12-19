@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use takumi_core::{
   Error, Fonts,
   layout::{inline::GraphemeImages, node::Node},
@@ -16,7 +16,7 @@ use takumi_raster::{
 };
 use takumi_svg::SvgOptions;
 
-use crate::{FontScope, device_pixel_ratio, input::ImageSource, number, parse_lang, time_ms};
+use crate::{device_pixel_ratio, input::ImageSource, number, parse_lang, time_ms};
 
 /// Options for rendering an image or an SVG document.
 #[derive(Deserialize, Default)]
@@ -52,9 +52,6 @@ pub struct RenderOptions {
   pub css: Option<Vec<CssSource>>,
   /// The families the render falls back through, in order.
   pub font_families: Option<Vec<String>>,
-  /// The fonts the render lists and the ones that failed.
-  #[serde(default)]
-  pub font_scope: FontScope,
   /// The BCP-47 language of the root.
   pub lang: Option<String>,
   /// The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose
@@ -155,9 +152,6 @@ pub struct RenderAnimationOptions<S> {
   pub css: Option<Vec<CssSource>>,
   /// The families the render falls back through, in order.
   pub font_families: Option<Vec<String>>,
-  /// The fonts the render lists and the ones that failed.
-  #[serde(default)]
-  pub font_scope: FontScope,
   /// The BCP-47 language of the root.
   pub lang: Option<String>,
   /// The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose
@@ -288,6 +282,48 @@ impl AnimationOutputFormat {
 }
 
 impl<S> RenderAnimationOptions<S> {
+  /// The scenes, and these options without them.
+  pub fn take_scenes(self) -> (Vec<S>, RenderAnimationOptions<IgnoredAny>) {
+    let Self {
+      scenes,
+      width,
+      height,
+      format,
+      quality,
+      lossless,
+      fps,
+      draw_debug_border,
+      device_pixel_ratio,
+      images,
+      grapheme_images,
+      css,
+      font_families,
+      lang,
+      color_scheme,
+    } = self;
+
+    (
+      scenes,
+      RenderAnimationOptions {
+        scenes: Vec::new(),
+        width,
+        height,
+        format,
+        quality,
+        lossless,
+        fps,
+        draw_debug_border,
+        device_pixel_ratio,
+        images,
+        grapheme_images,
+        css,
+        font_families,
+        lang,
+        color_scheme,
+      },
+    )
+  }
+
   /// Why the animation cannot render, if it cannot.
   pub fn invalid(&self) -> Option<&'static str> {
     if self.scenes.is_empty() {

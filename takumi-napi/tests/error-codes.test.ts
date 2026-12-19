@@ -5,17 +5,22 @@ import { Renderer } from "../src/export";
 
 testErrorCodes(Renderer);
 
-// The magic number passes on the worker thread, and the missing tables fail on the JavaScript
-// thread, past the task's `reject`.
-test("a font file that fails as it is handed over rejects with the font code", async () => {
+// The font fails on the worker thread, past the task's `reject`.
+test("a listed font that fails as a job loads it fails with the font code", async () => {
   const renderer = new RendererInternal();
-  const lease = renderer.leaseFonts();
-  const rejected = await renderer
-    .cacheFontFile("https://example.com/a.ttf", new Uint8Array([0, 1, 0, 0]), lease)
-    .then(
-      () => undefined,
-      (error: unknown) => error,
-    );
+  const job = renderer.begin(
+    "<p>a</p>",
+    { width: 8, height: 8 },
+    { fonts: [{ key: "broken", options: { name: "Broken" } }], fetch: false, fallbacks: false },
+    "image",
+  );
+
+  await renderer.step(job, {}, []);
+
+  const outcome = await renderer.step(job, { fonts: [{ index: 0, blob: 0 }] }, [
+    new TextEncoder().encode("nope"),
+  ]);
+  const rejected = "error" in outcome ? outcome.error : undefined;
 
   expect(rejected).toMatchObject({ code: "font" });
   expect(rejected).toMatchObject({ message: expect.not.stringContaining("\u001f") });
