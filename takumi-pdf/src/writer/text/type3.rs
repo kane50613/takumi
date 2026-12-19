@@ -6,11 +6,11 @@ use pdf_writer::{
   writers::WMode,
 };
 use rustc_hash::FxHashMap;
-use takumi_core::style::Affine;
+use takumi_core::{resources::deflate::Deflating, style::Affine};
 
 use super::{FontIdentifier, Type3Identifier};
 use crate::writer::{
-  chunk_container::ChunkContainer,
+  chunk_container::{ChunkContainer, StreamChunk},
   color::rgb,
   geom::{UNIT_RECT, expand, pdf_rect},
   graphics::{paint::Fill, xobject::XObject},
@@ -138,12 +138,10 @@ impl Type3Font {
     chunk_container: &mut ChunkContainer,
     root_ref: Ref,
   ) {
-    let mut stream_chunk = sc.new_chunk();
-
     let mut rd_builder = ResourceDictionaryBuilder::new();
     let mut font_bbox = UNIT_RECT;
 
-    let glyph_streams = self
+    let (glyph_streams, glyph_data): (Vec<Ref>, Vec<_>) = self
       .glyphs
       .iter()
       .enumerate()
@@ -201,15 +199,9 @@ impl Type3Font {
 
         let stream = content.finish();
 
-        let font_stream = FilterStream::deflate(stream.as_slice());
-
-        let stream_ref = sc.new_ref();
-        let mut stream = stream_chunk.stream(stream_ref, font_stream.encoded_data());
-        font_stream.write_filters(stream.deref_mut());
-
-        stream_ref
+        (sc.new_ref(), FilterStream::deflate(stream.as_slice()))
       })
-      .collect::<Vec<Ref>>();
+      .unzip();
 
     let resource_dictionary = rd_builder.finish();
     let chunk = &mut chunk_container.non_stream.fonts;
@@ -346,12 +338,28 @@ impl Type3Font {
       cmap
     };
 
-    let cmap_stream = cmap.finish();
-    let cmap_stream = FilterStream::deflate(&cmap_stream);
-    let mut cmap = stream_chunk.cmap(cmap_ref, cmap_stream.encoded_data());
-    cmap_stream.write_filters(cmap.deref_mut().deref_mut());
-    cmap.writing_mode(WMode::Horizontal);
-    cmap.finish();
+    let refs = glyph_streams.iter().copied().chain([cmap_ref]).collect();
+    let streams = Deflating::all(
+      glyph_data
+        .into_iter()
+        .chain([FilterStream::deflate(cmap.finish().as_slice())]),
+    );
+    let stream_chunk = StreamChunk::write(sc, refs, streams, move |stream_chunk, streams| {
+      let Some((cmap_stream, glyph_data)) = streams.split_last() else {
+        return;
+      };
+
+      for (&stream_ref, font_stream) in glyph_streams.iter().zip(glyph_data) {
+        let mut stream = stream_chunk.stream(stream_ref, font_stream.encoded_data());
+        font_stream.write_filters(stream.deref_mut());
+      }
+
+      let mut cmap = stream_chunk.cmap(cmap_ref, cmap_stream.encoded_data());
+      cmap_stream.write_filters(cmap.deref_mut().deref_mut());
+      cmap.writing_mode(WMode::Horizontal);
+      cmap.finish();
+    });
+
     chunk_container.streams.fonts.push(stream_chunk);
   }
 }

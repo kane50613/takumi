@@ -21,13 +21,13 @@ use takumi_core::{
   viewport::Viewport,
 };
 use takumi_pdf::{
-  Attachment, Band, MeasureOptions, MeasuredSize, PageOptions, PageRange, PageRules, PdfMetadata,
-  PdfOptions, PdfStandard, Tagging, UncoveredText,
+  Attachment, Band, DeflatingPdf, MeasureOptions, MeasuredSize, PageOptions, PageRange, PageRules,
+  PdfMetadata, PdfOptions, PdfStandard, Tagging, UncoveredText, Written,
 };
 
 use crate::{
   append_css,
-  document::{Context, Document, Rendering},
+  document::{Context, Document, Rendering, nothing_held},
   error_code::{Coded, ErrorCode},
   input::{ImageSource, decode_images},
   job::Inputs,
@@ -152,6 +152,8 @@ pub struct PdfDocument<S> {
   parsed: Option<(Node, Arc<StyleSheet>)>,
   options: PdfRenderOptions,
   output: PdfOutput,
+  /// The PDF the last render waits on the host to deflate the streams of.
+  held: Option<DeflatingPdf>,
 }
 
 impl<S> PdfDocument<S> {
@@ -168,6 +170,7 @@ impl<S> PdfDocument<S> {
       parsed: None,
       options,
       output,
+      held: None,
     }
   }
 
@@ -229,7 +232,8 @@ impl<S> PdfDocument<S> {
     })
   }
 
-  /// The document as PDF bytes, drawn under `inputs` with `stylesheet`.
+  /// The document as PDF bytes, drawn under `inputs` with `stylesheet`, once the host deflates
+  /// what it waits on.
   fn render_pdf(
     &mut self,
     cache: &Cache,
@@ -237,7 +241,7 @@ impl<S> PdfDocument<S> {
     stylesheet: Arc<StyleSheet>,
     inputs: Inputs<'_>,
     images: HashMap<Arc<str>, DecodedImage>,
-  ) -> Result<Vec<u8>, Failure> {
+  ) -> Result<Written, Failure> {
     let Layout {
       viewport,
       page,
@@ -247,7 +251,7 @@ impl<S> PdfDocument<S> {
     } = Layout::new(&self.options, images, inputs.grapheme_images)?;
     let options = &mut self.options;
 
-    Ok(takumi_pdf::render(PdfOptions {
+    Ok(takumi_pdf::render_deflating(PdfOptions {
       viewport,
       fonts: &inputs.fonts,
       node,
@@ -296,6 +300,21 @@ impl<S> PdfDocument<S> {
         .map(UncoveredText::from)
         .unwrap_or_default(),
     })?)
+  }
+}
+
+impl<S> PdfDocument<S> {
+  /// The PDF `written` holds, or the data it waits on the host to deflate, holding the rest.
+  fn rendering(&mut self, written: Written) -> Rendering<PdfRendered> {
+    match written {
+      Written::Pdf(pdf) => Rendering::Output(PdfRendered::Pdf(pdf)),
+      Written::Deflating(mut pdf) => {
+        let data = pdf.take_needs();
+
+        self.held = Some(pdf);
+        Rendering::Deflate(data)
+      }
+    }
   }
 }
 
@@ -360,8 +379,14 @@ impl<C: PdfContext> Document<C> for PdfDocument<C::Source> {
       }
       PdfOutput::Pdf => self
         .render_pdf(context.cache(), node, sheet, inputs, images)
-        .map(|pdf| Rendering::Output(PdfRendered::Pdf(pdf)))
+        .map(|written| self.rendering(written))
         .map_err(Failure::thrown::<C>),
     }
+  }
+
+  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Rendering<PdfRendered>, C::Error> {
+    let held = self.held.take().ok_or_else(nothing_held::<C>)?;
+
+    Ok(self.rendering(held.finish(streams).map_err(C::fail)?))
   }
 }

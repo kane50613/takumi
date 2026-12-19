@@ -146,8 +146,7 @@ impl<T: Send + 'static> Deflating<T> {
 
 impl Deflating<Vec<u8>> {
   /// The zlib stream `deflate` deflates to.
-  #[cfg(all(feature = "png", not(feature = "zlib")))]
-  pub(crate) fn stream(deflate: Deflate) -> Self {
+  pub fn stream(deflate: Deflate) -> Self {
     Self {
       lens: vec![deflate.data.len()],
       needs: vec![deflate],

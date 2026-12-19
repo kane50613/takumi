@@ -12,7 +12,7 @@ use pdf_writer::{
 use takumi_core::style::Affine;
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
+  chunk_container::{ChunkContainer, StreamChunk},
   num::NormalizedF32,
   resource,
   resource::Resourceable,
@@ -84,34 +84,40 @@ impl Cacheable for TilingPattern {
     chunk_container: &mut ChunkContainer,
     root_ref: Ref,
   ) {
-    let mut chunk = sc.new_chunk();
-
     for validation_error in self.stream.validation_errors {
       sc.register_validation_error(validation_error);
     }
 
-    let pattern_stream = FilterStream::deflate(&self.stream.content);
-    let mut tiling_pattern = chunk.tiling_pattern(root_ref, pattern_stream.encoded_data());
-    pattern_stream.write_filters(tiling_pattern.deref_mut().deref_mut());
+    let resources = self
+      .stream
+      .resource_dictionary
+      .write_pdf_resources(sc, &mut chunk_container.non_stream.resource_dictionaries);
+    let final_bbox = pdf_writer::Rect::new(0.0, 0.0, self.width, self.height);
+    let matrix = self.transform.to_cols_array();
 
-    self.stream.resource_dictionary.to_pdf_resources(
-      &mut tiling_pattern,
+    let pattern = StreamChunk::write(
       sc,
-      &mut chunk_container.non_stream.resource_dictionaries,
+      vec![root_ref],
+      FilterStream::deflate(self.stream.content),
+      move |chunk, pattern_stream| {
+        let mut tiling_pattern = chunk.tiling_pattern(root_ref, pattern_stream.encoded_data());
+        pattern_stream.write_filters(tiling_pattern.deref_mut().deref_mut());
+
+        resources.link(&mut tiling_pattern);
+
+        tiling_pattern
+          .tiling_type(TilingType::ConstantSpacing)
+          .paint_type(PaintType::Colored)
+          .bbox(final_bbox)
+          .matrix(matrix)
+          .x_step(final_bbox.x2 - final_bbox.x1)
+          .y_step(final_bbox.y2 - final_bbox.y1);
+
+        tiling_pattern.finish();
+      },
     );
 
-    let final_bbox = pdf_writer::Rect::new(0.0, 0.0, self.width, self.height);
-
-    tiling_pattern
-      .tiling_type(TilingType::ConstantSpacing)
-      .paint_type(PaintType::Colored)
-      .bbox(final_bbox)
-      .matrix(self.transform.to_cols_array())
-      .x_step(final_bbox.x2 - final_bbox.x1)
-      .y_step(final_bbox.y2 - final_bbox.y1);
-
-    tiling_pattern.finish();
-    chunk_container.streams.patterns.push(chunk);
+    chunk_container.streams.patterns.push(pattern);
   }
 }
 

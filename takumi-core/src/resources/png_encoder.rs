@@ -13,7 +13,7 @@ use png::{
   chunk::{ChunkType, IDAT, IEND, IHDR, PLTE, fdAT, tRNS},
 };
 
-pub(crate) use self::crc::chunk_crc;
+pub use self::crc::chunk_crc;
 pub use self::scanline::Pixels;
 use self::scanline::{Filtering, Rows, Scanlines};
 #[cfg(feature = "zlib")]

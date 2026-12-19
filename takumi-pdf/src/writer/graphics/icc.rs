@@ -8,11 +8,11 @@ use std::{
 use pdf_writer::{Finish, Name, Ref};
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
+  chunk_container::{ChunkContainer, StreamChunk},
   resource,
   resource::Resourceable,
   serialize::{Cacheable, SerializeContext},
-  stream::{FilterStream, deflate_encode},
+  stream::FilterStream,
   util::Prehashed,
 };
 
@@ -34,7 +34,7 @@ impl<const C: u8> ICCProfile<C> {
     }
 
     Some(Self(Arc::new(Prehashed::new(Repr {
-      data: deflate_encode(data),
+      data: data.to_vec(),
       metadata,
     }))))
   }
@@ -51,14 +51,19 @@ impl<const C: u8> Cacheable for ICCProfile<C> {
     chunk_container: &mut ChunkContainer,
     root_ref: Ref,
   ) {
-    let mut chunk = sc.new_chunk();
-    let icc_stream = FilterStream::new_from_deflated(&self.0.deref().data);
+    let profile = StreamChunk::write(
+      sc,
+      vec![root_ref],
+      FilterStream::deflate(&self.0.deref().data[..]),
+      move |chunk, icc_stream| {
+        let mut icc_profile = chunk.icc_profile(root_ref, icc_stream.encoded_data());
+        icc_profile.n(C as i32).range([0.0, 1.0].repeat(C as usize));
+        icc_stream.write_filters(icc_profile.deref_mut().deref_mut());
+        icc_profile.finish();
+      },
+    );
 
-    let mut icc_profile = chunk.icc_profile(root_ref, icc_stream.encoded_data());
-    icc_profile.n(C as i32).range([0.0, 1.0].repeat(C as usize));
-    icc_stream.write_filters(icc_profile.deref_mut().deref_mut());
-    icc_profile.finish();
-    chunk_container.streams.icc_profiles.push(chunk);
+    chunk_container.streams.icc_profiles.push(profile);
   }
 }
 

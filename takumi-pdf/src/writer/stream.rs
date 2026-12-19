@@ -26,10 +26,14 @@
 
 use std::{borrow::Cow, ops::DerefMut};
 
+#[cfg(feature = "zlib")]
 use flate2::{Compression, write::ZlibEncoder};
 #[cfg(feature = "images")]
 use pdf_writer::Finish;
 use pdf_writer::{Dict, Name};
+#[cfg(not(feature = "zlib"))]
+use takumi_core::resources::deflate::Deflate;
+use takumi_core::resources::deflate::Deflating;
 use takumi_core::{geometry::Rect, style::Affine};
 
 use crate::writer::{
@@ -206,6 +210,34 @@ pub(crate) struct FilterStream<'a> {
   filter: Option<Filter>,
 }
 
+impl FilterStream<'static> {
+  /// `content` deflated.
+  pub(crate) fn deflate<'c>(content: impl Into<Cow<'c, [u8]>>) -> Deflating<Self> {
+    deflated(content.into())
+      .map(|data| Self::filtered(Cow::Owned(data), Filter::new(StreamFilter::Flate)))
+  }
+
+  /// `content` deflated, or as it is when deflating saves under a quarter of it.
+  pub(crate) fn new_auto_compressed(content: &[u8]) -> Deflating<Self> {
+    const MAX_COMPRESSED_SIZE: usize = 75;
+
+    let len = content.len();
+    let content = content.to_vec();
+
+    if len == 0 {
+      return Deflating::ready(Self::new_from_uncompressed(content));
+    }
+
+    deflated(Cow::Borrowed(&content)).map(move |data| {
+      if 100 * data.len() / len > MAX_COMPRESSED_SIZE {
+        Self::new_from_uncompressed(content)
+      } else {
+        Self::filtered(Cow::Owned(data), Filter::new(StreamFilter::Flate))
+      }
+    })
+  }
+}
+
 impl<'a> FilterStream<'a> {
   fn unfiltered(content: Cow<'a, [u8]>) -> Self {
     Self {
@@ -221,32 +253,12 @@ impl<'a> FilterStream<'a> {
     }
   }
 
-  /// `content` deflated.
-  pub(crate) fn deflate(content: &'a [u8]) -> Self {
-    Self::filtered(
-      Cow::Owned(deflate_encode(content)),
-      Filter::new(StreamFilter::Flate),
-    )
-  }
-
   pub(crate) fn new_from_deflated(content: &'a [u8]) -> Self {
     Self::filtered(Cow::Borrowed(content), Filter::new(StreamFilter::Flate))
   }
 
-  pub(crate) fn new_auto_compressed(content: &'a [u8]) -> Self {
-    let filter_stream = Self::deflate(content);
-
-    const MAX_COMPRESSED_SIZE: usize = 75;
-    if content.is_empty() || 100 * filter_stream.content.len() / content.len() > MAX_COMPRESSED_SIZE
-    {
-      return Self::new_from_uncompressed(content);
-    }
-
-    filter_stream
-  }
-
-  pub(crate) fn new_from_uncompressed(content: &'a [u8]) -> Self {
-    Self::unfiltered(Cow::Borrowed(content))
+  pub(crate) fn new_from_uncompressed(content: impl Into<Cow<'a, [u8]>>) -> Self {
+    Self::unfiltered(content.into())
   }
 
   #[cfg(feature = "images")]
@@ -296,6 +308,19 @@ impl<'a> FilterStream<'a> {
   }
 }
 
+/// `data` as a zlib stream: deflated at once with zlib-rs, or by the host in a build without `zlib`.
+pub(crate) fn deflated(data: Cow<'_, [u8]>) -> Deflating<Vec<u8>> {
+  #[cfg(feature = "zlib")]
+  return Deflating::ready(deflate_encode(&data));
+
+  #[cfg(not(feature = "zlib"))]
+  Deflating::stream(Deflate {
+    data: data.into_owned(),
+    level: 6,
+  })
+}
+
+#[cfg(feature = "zlib")]
 pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {
   use std::io::Write;
 

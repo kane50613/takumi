@@ -103,8 +103,17 @@ pub(crate) fn render_pdf(
   converted(document.render(renderer, inputs)?, pdf_output)
 }
 
+/// The PDF a `document` held, from the zlib streams of the data it gave, or its next round.
+#[inline(never)]
+pub(crate) fn finish_pdf(
+  document: &mut PdfDocument<JsValue>,
+  streams: Vec<Vec<u8>>,
+) -> Result<Rendering<JsValue>, JsValue> {
+  converted(Document::<Renderer>::finish(document, streams)?, pdf_output)
+}
+
 /// What a PDF job rendered, as JavaScript receives it.
-pub(crate) fn pdf_output(rendered: PdfRendered) -> Result<JsValue, JsValue> {
+fn pdf_output(rendered: PdfRendered) -> Result<JsValue, JsValue> {
   match rendered {
     PdfRendered::Pdf(pdf) => Ok(Uint8Array::from(pdf.as_slice()).into()),
     PdfRendered::Measured(size) => Ok(

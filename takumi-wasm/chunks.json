@@ -11,7 +11,8 @@
     "entries": [
       "takumi_wasm::pdf::pdf_document",
       "takumi_wasm::pdf::read_pdf",
-      "takumi_wasm::pdf::render_pdf"
+      "takumi_wasm::pdf::render_pdf",
+      "takumi_wasm::pdf::finish_pdf"
     ],
     "functions": [
       "takumi_pdf::",

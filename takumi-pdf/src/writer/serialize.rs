@@ -1,6 +1,7 @@
 use std::{
   cell::{OnceCell, RefCell},
   collections::{BTreeMap, BTreeSet, HashSet},
+  mem::take,
   num::NonZeroU16,
   rc::Rc,
   sync::Arc,
@@ -8,17 +9,17 @@ use std::{
 
 use indexmap::IndexMap;
 use pdf_writer::{
-  Chunk, Content, Finish, Limits, Name, Obj, Pdf, Ref, Settings, Str, TextStr,
+  Chunk, Content, Finish, Limits, Name, Obj, Ref, Settings, Str, TextStr,
   types::{StructRole, StructRole2},
   writers::{OutputIntent, StructTreeRoot},
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use takumi_core::geometry::Size;
+use takumi_core::{geometry::Size, resources::deflate::Deflating};
 
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
 use crate::writer::{
-  chunk_container::ChunkContainer,
+  chunk_container::{Assembly, ChunkContainer},
   color::{CieBasedColorSpace, DeviceColorSpace},
   configure::{Configuration, PdfVersion, ValidationError, Validators},
   error::{WriterError, WriterResult},
@@ -32,7 +33,6 @@ use crate::writer::{
     outline::Outline,
     tagging::{AnnotationIdentifier, PageTagIdentifier, TagId, TagTree},
   },
-  object_stream::ObjectStreams,
   page::InternalPage,
   resource,
   resource::{Resource, Resourceable},
@@ -299,10 +299,6 @@ impl SerializeContext {
     Content::with_settings(self.chunk_settings)
   }
 
-  pub(crate) fn new_pdf_with_capacity(&self, capacity: usize) -> Pdf {
-    Pdf::with_settings_and_capacity(self.chunk_settings, capacity)
-  }
-
   pub(crate) fn page_tree_ref(&mut self) -> Ref {
     self.page_tree_ref
   }
@@ -319,7 +315,7 @@ impl SerializeContext {
   pub(crate) fn finish(
     mut self,
     mut chunk_container: ChunkContainer,
-  ) -> WriterResult<(Pdf, Ref, Option<ObjectStreams>)> {
+  ) -> WriterResult<Deflating<Assembly>> {
     // We need to be careful here that we serialize the objects in the right order,
     // as in some cases we use MaybeTake::take to remove an object, which means that
     // no object that is serialized afterwards must depend on it.
@@ -338,29 +334,70 @@ impl SerializeContext {
     self.serialize_tag_tree(&mut chunk_container)?;
     self.serialize_xyz_destinations(&mut chunk_container)?;
 
-    // Create the final PDF.
-    let (pdf, next_ref, object_stream) = chunk_container.finish(&mut self)?;
-    self.register_limits(pdf.limits());
+    chunk_container.finish(&mut self)
+  }
 
-    self.check_validator_limits();
+  pub(crate) fn chunk_settings(&self) -> Settings {
+    self.chunk_settings
+  }
 
-    if !self.validation_errors.is_empty() {
-      // Deduplicate errors, while still preserving order.
-      let mut errors = vec![];
-      let mut seen = HashSet::new();
+  /// What validating the document still checks once its bytes are written, with the errors it
+  /// gave so far.
+  pub(crate) fn validation(&mut self) -> Validation {
+    Validation {
+      validators: self.serialize_settings.validators(),
+      limits: self.limits.clone(),
+      last_ref: self.cur_ref,
+      errors: take(&mut self.validation_errors),
+    }
+  }
+}
 
-      for error in self.validation_errors {
-        if !seen.contains(&error) {
-          seen.insert(error.clone());
-          errors.push(error);
-        }
+/// The validation errors a document gave while it was written, and what it checks of the bytes
+/// its assembly writes.
+pub(crate) struct Validation {
+  validators: Validators,
+  limits: Limits,
+  last_ref: Ref,
+  errors: Vec<(ValidationError, Validators)>,
+}
+
+impl Validation {
+  /// Every validation error the document gives once its bytes reach `written`, without duplicates
+  /// and in the order it gave them.
+  pub(crate) fn check(&self, written: &Limits) -> WriterResult<()> {
+    let mut limits = self.limits.clone();
+    let mut errors = self.errors.clone();
+
+    limits.merge(written);
+
+    let mut register = |error: ValidationError| {
+      if let Some(validators) = self.validators.prohibits(&error) {
+        errors.push((error, validators));
       }
+    };
 
-      return Err(WriterError::Validation(errors));
+    if self.last_ref > Ref::new(8388607) {
+      register(ValidationError::TooManyIndirectObjects);
     }
 
-    // Just a sanity check that we've actually processed all items.
-    Ok((pdf, next_ref, object_stream))
+    if limits.str_len() > STR_LEN {
+      register(ValidationError::TooLongString);
+    }
+
+    if limits.name_len() > NAME_LEN {
+      register(ValidationError::TooLongName);
+    }
+
+    if errors.is_empty() {
+      return Ok(());
+    }
+
+    let mut seen = HashSet::new();
+
+    errors.retain(|error| seen.insert(error.clone()));
+
+    Err(WriterError::Validation(errors))
   }
 }
 
@@ -721,20 +758,6 @@ impl SerializeContext {
     }
 
     Ok(())
-  }
-
-  fn check_validator_limits(&mut self) {
-    if self.cur_ref > Ref::new(8388607) {
-      self.register_validation_error(ValidationError::TooManyIndirectObjects)
-    }
-
-    if self.limits.str_len() > STR_LEN {
-      self.register_validation_error(ValidationError::TooLongString);
-    }
-
-    if self.limits.name_len() > NAME_LEN {
-      self.register_validation_error(ValidationError::TooLongName);
-    }
   }
 }
 

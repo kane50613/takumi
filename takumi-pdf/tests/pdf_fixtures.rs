@@ -8,13 +8,13 @@
 use std::{
   collections::{HashMap, HashSet},
   fs,
-  io::Read,
+  io::{Read, Write},
   iter,
   path::Path,
   sync::Arc,
 };
 
-use flate2::read::ZlibDecoder;
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use takumi_core::{
   Fonts,
   html::{FromHtmlOptions, from_html},
@@ -38,8 +38,34 @@ use takumi_core::{
 use takumi_pdf::{
   Attachment, AttachmentRelationship, Band, MeasureOptions, PageBand, PageMargin, PageMargins,
   PageOptions, PageOverride, PageRange, PageRules, PdfDate, PdfError, PdfMetadata, PdfOptions,
-  PdfStandard, Tagging, UncoveredText, XmpProperty, XmpSchema, measure, render,
+  PdfStandard, Tagging, UncoveredText, Written, XmpProperty, XmpSchema, measure, render_deflating,
 };
+
+/// Renders a PDF, deflating each round its streams wait on as a host would, so a build without
+/// `zlib` writes the same goldens a build with it does.
+fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
+  let mut written = render_deflating(options)?;
+
+  loop {
+    match written {
+      Written::Pdf(pdf) => return Ok(pdf),
+      Written::Deflating(mut pdf) => {
+        let streams = pdf
+          .take_needs()
+          .iter()
+          .map(|need| {
+            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::new(need.level.into()));
+
+            encoder.write_all(&need.data).expect("deflate into memory");
+            encoder.finish().expect("deflate into memory")
+          })
+          .collect();
+
+        written = pdf.finish(streams)?;
+      }
+    }
+  }
+}
 
 fn latin_font() -> Fonts {
   let mut fonts = Fonts::default();
