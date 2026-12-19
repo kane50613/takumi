@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
 import { container, text } from "@takumi-rs/helpers";
 import { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import { native } from "./backend";
 
 const renderer = new PdfRenderer();
 
@@ -340,17 +341,29 @@ test("embeds JPEG and WebP image bytes", async () => {
   expect(bytes).toContain(decoder.decode(jpeg));
 });
 
-test("rejects a filter it cannot apply to a JPEG", async () => {
+// CI sets this where it built the native binary, so a binding that fails to load cannot pass as wasm.
+test.if(process.env.TAKUMI_PDF_EXPECT_NATIVE === "1")("renders on the native binding", () => {
+  expect(native).toBe(true);
+});
+
+// The wasm build leaves out the JPEG decoder to stay small, so it cannot read the pixels a filter changes.
+test("filters a JPEG only where the binding decodes JPEG", async () => {
   const jpeg = new Uint8Array(
     readFileSync(new URL("../../takumi-pdf/tests/images/checker.jpg", import.meta.url)),
   );
-
-  await expect(
-    renderer.render(`<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`, {
+  const rendering = renderer.render(
+    `<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`,
+    {
       viewport: { width: 48, height: 48 },
       images: [{ src: "photo", data: jpeg }],
-    }),
-  ).rejects.toThrow("Image could not be decoded");
+    },
+  );
+
+  if (native) {
+    expect(pdfHeader(await rendering)).toBe("%PDF-");
+  } else {
+    await expect(rendering).rejects.toThrow("Image could not be decoded");
+  }
 });
 
 test("rejects a filter a PDF cannot express", async () => {

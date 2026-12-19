@@ -35,6 +35,8 @@ pub mod input;
 pub mod number;
 #[cfg(feature = "raster")]
 pub mod options;
+#[cfg(feature = "pdf")]
+pub mod pdf;
 pub mod registrations;
 pub mod renderer;
 #[cfg(feature = "wasm")]
