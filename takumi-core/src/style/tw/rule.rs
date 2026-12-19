@@ -2,12 +2,12 @@
 //! orders among the others as Tailwind's [`compileCandidates`](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/compile.ts)
 //! sorts them.
 
+use crate::hash64;
 use crate::sort_key::sort_by_key;
 use std::cmp::{Ordering, Reverse};
 
 use selectors::parser::{Selector, SelectorList};
 use smallvec::SmallVec;
-use xxhash_rust::xxh3::xxh3_64;
 
 use super::{
   Breakpoint, BreakpointOverrides,
@@ -214,7 +214,7 @@ impl TwRule {
     important: bool,
     variants: Variants,
   ) -> Option<Self> {
-    let id = xxh3_64(token.as_bytes());
+    let id = hash64(token.as_bytes());
 
     Some(Self {
       selector: variants.selector(id)?,

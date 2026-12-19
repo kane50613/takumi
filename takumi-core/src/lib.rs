@@ -108,9 +108,25 @@ pub mod paint {
 use std::collections::HashSet;
 
 pub use error::{Error, Result};
-use xxhash_rust::xxh3::Xxh3DefaultBuilder;
+use xxhash_rust::xxh3::{Xxh3Default, Xxh3DefaultBuilder};
 
 pub use crate::resources::{cache::Cache, font::Fonts};
 
 /// Type alias for HashSet using XXH3 hasher
 pub(crate) type Xxh3HashSet<T> = HashSet<T, Xxh3DefaultBuilder>;
+
+/// The XXH3 64-bit hash of `bytes`, through the one streaming hasher the binaries carry.
+pub(crate) fn hash64(bytes: &[u8]) -> u64 {
+  let mut hasher = Xxh3Default::new();
+
+  hasher.update(bytes);
+  hasher.digest()
+}
+
+/// The XXH3 128-bit hash of `bytes`, through the one streaming hasher the binaries carry.
+pub(crate) fn hash128(bytes: &[u8]) -> u128 {
+  let mut hasher = Xxh3Default::new();
+
+  hasher.update(bytes);
+  hasher.digest128()
+}

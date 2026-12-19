@@ -13,12 +13,12 @@ use std::{str::from_utf8, sync::Arc};
 use thiserror::Error;
 #[cfg(feature = "svg")]
 use xxhash_rust::xxh3::Xxh3Default;
-use xxhash_rust::xxh3::xxh3_64;
 
 #[cfg(feature = "svg-raster")]
 use crate::geometry::Point;
 #[cfg(feature = "svg")]
 use crate::geometry::Size;
+use crate::hash64;
 #[cfg(feature = "svg")]
 use crate::layout::node::Node;
 pub use crate::resources::image_decoder::DecodeFailure;
@@ -480,7 +480,7 @@ impl SvgRaster {
 
   /// What sets it apart from another raster of the same bitmap size.
   fn hash(self) -> u64 {
-    xxh3_64(
+    hash64(
       &[
         self.viewport.width,
         self.viewport.height,
@@ -580,7 +580,7 @@ impl FromStr for SvgSource {
   type Err = ImageError;
 
   fn from_str(src: &str) -> Result<Self, Self::Err> {
-    Self::parse(src, Some(xxh3_64(src.as_bytes())))
+    Self::parse(src, Some(hash64(src.as_bytes())))
   }
 }
 
@@ -601,7 +601,7 @@ impl ImageSource {
 
   /// Loads an image from bytes, as an SVG document when they look like one.
   pub fn from_bytes(bytes: &[u8]) -> ImageResult {
-    Self::from_svg_or_animated_bytes(bytes, || Some(xxh3_64(bytes)))
+    Self::from_svg_or_animated_bytes(bytes, || Some(hash64(bytes)))
       .unwrap_or_else(|| Self::from_still_bytes(bytes))
   }
 
