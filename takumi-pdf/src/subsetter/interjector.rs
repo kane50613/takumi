@@ -15,16 +15,17 @@ impl Interjector<'_> {
 }
 
 pub(crate) mod skrifa {
-  use crate::subsetter::{MaxpData, Tag};
+  use crate::subsetter::{MaxpData, Tag, write::Writer};
   use kurbo::{BezPath, CubicBez};
   use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{Location, LocationRef},
     outline::{DrawSettings, OutlinePen},
     prelude::Size,
+    raw::tables::glyf::SimpleGlyphFlags,
   };
   use takumi_core::resources::glyph::draw_outline;
-  use write_fonts::{dump_table, tables::glyf::SimpleGlyph};
+  use write_fonts::tables::glyf::{Contour, SimpleGlyph};
 
   pub(crate) struct SkrifaInterjector<'a> {
     font_ref: FontRef<'a>,
@@ -98,9 +99,157 @@ pub(crate) mod skrifa {
         .max_contours
         .max(simple_glyph.contours.len() as u16);
 
-      let data = dump_table(&simple_glyph).ok()?;
+      Some((advance, lsb, glyph_data(&simple_glyph)))
+    }
+  }
 
-      Some((advance, lsb, data))
+  /// `glyph` in the `glyf` table's simple glyph format, as write-fonts' `dump_table` writes it,
+  /// without the offset graph packing a table with no offsets never needs.
+  fn glyph_data(glyph: &SimpleGlyph) -> Vec<u8> {
+    if glyph.contours.is_empty() {
+      return Vec::new();
+    }
+
+    let mut data = Writer::new();
+
+    data.write(glyph.contours.len() as i16);
+    data.write([
+      glyph.bbox.x_min,
+      glyph.bbox.y_min,
+      glyph.bbox.x_max,
+      glyph.bbox.y_max,
+    ]);
+
+    let mut end = 0;
+
+    for contour in &glyph.contours {
+      end += contour.len();
+      data.write((end - 1) as u16);
+    }
+
+    data.write(glyph.instructions.len() as u16);
+    data.extend(&glyph.instructions);
+
+    let mut flags = Vec::new();
+    let mut xs = Writer::new();
+    let mut ys = Writer::new();
+    let (mut last_x, mut last_y) = (0, 0);
+
+    for point in glyph.contours.iter().flat_map(Contour::iter) {
+      let mut flag = SimpleGlyphFlags::empty();
+
+      if point.on_curve {
+        flag |= SimpleGlyphFlags::ON_CURVE_POINT;
+      }
+
+      flag |= coordinate_delta(
+        point.x - last_x,
+        SimpleGlyphFlags::X_SHORT_VECTOR,
+        SimpleGlyphFlags::X_IS_SAME_OR_POSITIVE_X_SHORT_VECTOR,
+        &mut xs,
+      );
+      flag |= coordinate_delta(
+        point.y - last_y,
+        SimpleGlyphFlags::Y_SHORT_VECTOR,
+        SimpleGlyphFlags::Y_IS_SAME_OR_POSITIVE_Y_SHORT_VECTOR,
+        &mut ys,
+      );
+      (last_x, last_y) = (point.x, point.y);
+      flags.push(flag);
+    }
+
+    if glyph.overlaps
+      && let Some(first) = flags.first_mut()
+    {
+      *first |= SimpleGlyphFlags::OVERLAP_SIMPLE;
+    }
+
+    // A run of one repeat writes its flag twice, as fontmake does, which costs the same bytes.
+    for run in flags.chunk_by(|a, b| a == b) {
+      for piece in run.chunks(usize::from(u8::MAX) + 1) {
+        if piece.len() < 3 {
+          piece.iter().for_each(|flag| data.write(flag.bits()));
+        } else {
+          data.write((piece[0] | SimpleGlyphFlags::REPEAT_FLAG).bits());
+          data.write((piece.len() - 1) as u8);
+        }
+      }
+    }
+
+    data.extend(&xs.finish());
+    data.extend(&ys.finish());
+    data.align(2);
+    data.finish()
+  }
+
+  /// Writes the change in one coordinate to `deltas` in the shortest form, and returns the flags
+  /// that read it back: `short` for one byte, and `same_or_positive` for its sign or for no change.
+  fn coordinate_delta(
+    delta: i16,
+    short: SimpleGlyphFlags,
+    same_or_positive: SimpleGlyphFlags,
+    deltas: &mut Writer,
+  ) -> SimpleGlyphFlags {
+    match delta {
+      0 => same_or_positive,
+      -255..=-1 => {
+        deltas.write(delta.unsigned_abs() as u8);
+        short
+      }
+      1..=255 => {
+        deltas.write(delta as u8);
+        short | same_or_positive
+      }
+      _ => {
+        deltas.write(delta);
+        SimpleGlyphFlags::empty()
+      }
+    }
+  }
+
+  #[cfg(test)]
+  mod tests {
+    use std::fs;
+
+    use skrifa::raw::TableProvider;
+
+    use super::*;
+
+    #[test]
+    fn glyph_data_matches_write_fonts() {
+      let font = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf"
+      ))
+      .unwrap();
+      let font_ref = FontRef::new(&font).unwrap();
+      let location = font_ref.axes().location([("wght", 640.0), ("wdth", 80.0)]);
+      let outlines = font_ref.outline_glyphs();
+      let mut compared = 0;
+
+      for glyph in 0..font_ref.maxp().unwrap().num_glyphs() {
+        let mut pen = OutlinePath::new();
+
+        if let Some(outline) = outlines.get(GlyphId::new(glyph.into())) {
+          let _ = outline.draw(
+            DrawSettings::unhinted(Size::unscaled(), &location),
+            &mut pen,
+          );
+        }
+
+        let Ok(simple_glyph) = SimpleGlyph::from_bezpath(&pen.path) else {
+          continue;
+        };
+
+        assert_eq!(
+          glyph_data(&simple_glyph),
+          write_fonts::dump_table(&simple_glyph).unwrap(),
+          "glyph {glyph}"
+        );
+        compared += 1;
+      }
+
+      assert!(compared > 500);
     }
   }
 
