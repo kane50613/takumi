@@ -4,6 +4,9 @@ use std::{mem::take, vec::IntoIter};
 
 use thiserror::Error;
 
+#[cfg(feature = "zlib")]
+use crate::resources::png_encoder::compress;
+
 /// Data deflated into a zlib stream at a zlib compression `level`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Deflate {
@@ -145,8 +148,14 @@ impl<T: Send + 'static> Deflating<T> {
 }
 
 impl Deflating<Vec<u8>> {
-  /// The zlib stream `deflate` deflates to.
+  /// The zlib stream `deflate` deflates to, which a build with `zlib` deflates at once, so
+  /// [`Self::into_ready`] holds the stream.
   pub fn stream(deflate: Deflate) -> Self {
+    #[cfg(feature = "zlib")]
+    if let Ok(stream) = compress(&deflate.data, u32::from(deflate.level)) {
+      return Self::ready(stream);
+    }
+
     Self {
       lens: vec![deflate.data.len()],
       needs: vec![deflate],
@@ -178,6 +187,25 @@ fn is_zlib_header(stream: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[cfg(feature = "zlib")]
+  #[test]
+  fn a_zlib_build_deflates_a_stream_at_once() {
+    use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
+
+    for data in [Vec::new(), b"takumi".repeat(5000)] {
+      let stream = Deflating::stream(Deflate {
+        data: data.clone(),
+        level: 6,
+      })
+      .into_ready();
+      let mut inflated = vec![0; data.len()];
+      let (inflated, code) = decompress_slice(&mut inflated, &stream, InflateConfig::default());
+
+      assert_eq!(code, ReturnCode::Ok);
+      assert_eq!(inflated, data.as_slice());
+    }
+  }
 
   /// A value finished from one stream, as an image's data is.
   fn one_stream(len: usize) -> Deflating<Vec<u8>> {
