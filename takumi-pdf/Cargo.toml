@@ -16,6 +16,9 @@ svg = ["takumi-core/svg"]
 font-face = ["takumi-core/font-face"]
 # Reading WOFF2 fonts.
 woff2 = ["takumi-core/woff2"]
+# Decomposing text through the JavaScript host's `String.prototype.normalize` in a WebAssembly build,
+# in place of ICU4X.
+host-text = ["dep:js-sys"]
 
 [dependencies]
 typed-builder.workspace = true
@@ -35,6 +38,10 @@ yoke.workspace = true
 
 [dependencies.icu_normalizer]
 workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.js-sys]
+workspace = true
+optional = true
 
 [dependencies.image-webp]
 workspace = true

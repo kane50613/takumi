@@ -72,6 +72,9 @@ svg-output = ["raster", "dep:takumi-svg"]
 html = ["takumi-core/html"]
 # The bindings that write PDFs.
 pdf = ["dep:takumi-pdf"]
+# Decomposing PDF text through the JavaScript host in a WebAssembly build, as `takumi-pdf`'s
+# `host-text` does.
+host-text = ["takumi-pdf?/host-text"]
 
 [dev-dependencies]
 brotli-decompressor.workspace = true
