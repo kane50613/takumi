@@ -236,7 +236,7 @@ impl CIDFont {
     }
 
     let base_font = base_font_name(&self.font, &self.glyph_remapper);
-    let program = font_program(&self.font, glyph_remapper, &base_font)
+    let program = font_program(&self.font, glyph_remapper, &self.widths, &base_font)
       .ok_or_else(|| WriterError::Font(self.font.clone(), "failed to draw a glyph".to_string()))?;
     let font_stream = FilterStream::deflate(program);
     let global_bbox = self.font.bbox();
@@ -379,7 +379,7 @@ fn subset_tag<T: Hash>(data: &T) -> String {
 }
 
 /// The width the most glyphs share, which `/DW` then states once.
-fn most_common_width(widths: &[f32]) -> f32 {
+pub(super) fn most_common_width(widths: &[f32]) -> f32 {
   let mut counts: FxHashMap<u32, usize> = FxHashMap::default();
 
   for width in widths {
