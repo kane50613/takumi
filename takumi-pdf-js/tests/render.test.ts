@@ -341,6 +341,11 @@ test("embeds JPEG and WebP image bytes", async () => {
   expect(bytes).toContain(decoder.decode(jpeg));
 });
 
+// CI sets this where it built the native binary, so a binding that fails to load cannot pass as wasm.
+test.if(process.env.TAKUMI_PDF_EXPECT_NATIVE === "1")("renders on the native binding", () => {
+  expect(native).toBe(true);
+});
+
 // The wasm build leaves out the JPEG decoder to stay small, so it cannot read the pixels a filter changes.
 test("filters a JPEG only where the binding decodes JPEG", async () => {
   const jpeg = new Uint8Array(
