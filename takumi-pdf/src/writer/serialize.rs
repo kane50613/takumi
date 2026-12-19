@@ -1,8 +1,7 @@
 use std::{
   cell::{OnceCell, RefCell},
-  collections::{BTreeMap, BTreeSet, HashSet},
+  collections::{BTreeMap, HashSet},
   mem::take,
-  num::NonZeroU16,
   rc::Rc,
   sync::Arc,
 };
@@ -10,7 +9,7 @@ use std::{
 use indexmap::IndexMap;
 use pdf_writer::{
   Chunk, Content, Finish, Limits, Name, Obj, Ref, Settings, Str, TextStr,
-  types::{StructRole, StructRole2},
+  types::StructRole,
   writers::{OutputIntent, StructTreeRoot},
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -666,10 +665,6 @@ impl SerializeContext {
         // PDF 2.0 exclusive structure elements.
         role_map.insert(Name(b"Strong"), StructRole::Span);
         role_map.insert(Name(b"Em"), StructRole::Span);
-        for level in self.global_objects.custom_heading_roles.iter() {
-          let role2 = StructRole2::Heading(*level);
-          role_map.insert(role2.to_name(&mut [0; 6]), StructRole::P);
-        }
       } else {
         let mut namespaces = tree.namespaces();
 
@@ -783,8 +778,6 @@ pub(crate) struct GlobalObjects {
   /// Stores the association of the names of embedded files to their refs,
   /// for the catalog dictionary.
   pub(crate) embedded_files: BTreeMap<String, Ref>,
-  /// A list of custom headings numbers used in the document.
-  pub(crate) custom_heading_roles: BTreeSet<NonZeroU16>,
 }
 
 pub(crate) trait Cacheable: SipHashable {
