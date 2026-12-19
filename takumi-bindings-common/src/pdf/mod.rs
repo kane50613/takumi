@@ -2,6 +2,8 @@
 //! napi and wasm bindings render the same bytes from the same input.
 
 mod date;
+#[cfg(feature = "wasm")]
+mod js;
 mod metadata;
 mod options;
 
