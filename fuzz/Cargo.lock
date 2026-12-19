@@ -346,11 +346,10 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 [[package]]
 name = "harfrust"
 version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=e5154572fcbb7fa7c5e9a47b5393f7c309498b72#e5154572fcbb7fa7c5e9a47b5393f7c309498b72"
+source = "git+https://github.com/kane50613/harfrust?rev=441a32e23cec4ad85ebe74b61b3692927e67c912#441a32e23cec4ad85ebe74b61b3692927e67c912"
 dependencies = [
  "bitflags",
  "bytemuck",
- "icu_properties",
  "read-fonts",
  "smallvec",
 ]
@@ -1006,6 +1005,7 @@ version = "0.40.1"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
+ "crc32fast",
  "cssparser",
  "data-url",
  "fdeflate",
