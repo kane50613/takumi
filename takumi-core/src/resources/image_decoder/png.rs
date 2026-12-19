@@ -6,6 +6,7 @@ use png::{
   BitDepth, BlendOp, ColorType, Decoder as PngRowDecoder, DecodingError, DisposeOp, FrameControl,
   Reader as PngReader, Transformations, chunk::ChunkType,
 };
+use takumi_pixels::alpha::premultiply_rgba_in_place;
 
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
@@ -13,7 +14,7 @@ use super::{
   check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
 };
 use crate::resources::{
-  image_buffer::{ImageBuffer, premultiply_rgba_in_place},
+  image_buffer::ImageBuffer,
   image_resampler::StreamResampler,
   png_encoder::{PngFile, chunk_crc},
 };
