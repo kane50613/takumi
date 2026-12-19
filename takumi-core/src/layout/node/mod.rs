@@ -4,8 +4,10 @@ mod html_dimension;
 mod image;
 mod input;
 mod table_cell;
+mod tag;
 
 pub(crate) use directionality::DirectionStyle;
+pub(crate) use tag::{HtmlTag, Tag};
 
 use std::{cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
 
@@ -79,7 +81,7 @@ const LIFTED_ATTRIBUTES: [&str; 5] = ["id", "class", "lang", "dir", "src"];
 #[derive(Debug, Clone, Default)]
 pub(crate) struct NodeMetadata {
   /// The element's tag name.
-  pub tag_name: Option<Name>,
+  pub tag: Option<Tag>,
   /// The element's class name.
   pub class_name: Option<Box<str>>,
   /// The element's id.
@@ -383,7 +385,7 @@ impl Node {
   pub(crate) fn styling_clone(&self) -> Self {
     Self {
       metadata: NodeMetadata {
-        tag_name: self.metadata.tag_name.clone(),
+        tag: self.metadata.tag.clone(),
         preset: self.metadata.preset.clone(),
         presentation: self.metadata.presentation.clone(),
         style: self.metadata.style.clone(),
@@ -417,31 +419,40 @@ impl Node {
 
   /// Blink's `IsBR`: a `<br>`, which takumi carries as a text node holding its line feed.
   pub(crate) fn is_br(&self) -> bool {
-    matches!(self.kind, NodeKind::Text(_))
-      && self
-        .tag_name()
-        .is_some_and(|tag| tag.eq_ignore_ascii_case("br"))
+    matches!(self.kind, NodeKind::Text(_)) && self.is_element(HtmlTag::Br)
   }
 
   /// Whether `display: contents` leaves the node out and renders its children, where the
   /// [elements CSS Display §2.5 lists](https://drafts.csswg.org/css-display-3/#unbox-html) render
   /// nothing. Blink's `AdjustStyleForHTMLElement`.
   pub(crate) fn unboxes(&self) -> bool {
-    const BOXED: [&str; 15] = [
-      "audio", "br", "canvas", "embed", "iframe", "img", "input", "meter", "object", "progress",
-      "select", "svg", "textarea", "video", "wbr",
-    ];
-
     !matches!(self.kind, NodeKind::Image(_))
-      && !self
-        .tag_name()
-        .is_some_and(|name| BOXED.into_iter().any(|tag| name.eq_ignore_ascii_case(tag)))
+      && !matches!(
+        self.html_tag(),
+        Some(
+          HtmlTag::Audio
+            | HtmlTag::Br
+            | HtmlTag::Canvas
+            | HtmlTag::Embed
+            | HtmlTag::Iframe
+            | HtmlTag::Img
+            | HtmlTag::Input
+            | HtmlTag::Meter
+            | HtmlTag::Object
+            | HtmlTag::Progress
+            | HtmlTag::Select
+            | HtmlTag::Svg
+            | HtmlTag::Textarea
+            | HtmlTag::Video
+            | HtmlTag::Wbr
+        )
+      )
   }
 
   /// Whether the node is text alone, as a DOM text node is, and no element holding text.
   pub(crate) fn is_text_run(&self) -> bool {
     let NodeMetadata {
-      tag_name,
+      tag,
       class_name,
       id,
       attributes,
@@ -456,7 +467,7 @@ impl Node {
     } = &self.metadata;
 
     matches!(self.kind, NodeKind::Text(_))
-      && tag_name.is_none()
+      && tag.is_none()
       && class_name.is_none()
       && id.is_none()
       && attributes.is_none()
@@ -482,7 +493,7 @@ impl Node {
 
   /// Sets the tag name and returns the updated node.
   pub fn with_tag_name(mut self, tag_name: impl Into<Arc<str>>) -> Self {
-    self.metadata.tag_name = Some(tag_name.into());
+    self.metadata.tag = Some(Tag::new(tag_name.into()));
     self
   }
 
@@ -549,15 +560,11 @@ impl Node {
   // Internal, do not use in production.
   #[doc(hidden)]
   pub fn to_html(&self) -> String {
-    let tag = self
-      .metadata
-      .tag_name
-      .as_deref()
-      .unwrap_or(match &self.kind {
-        NodeKind::Text(_) => "span",
-        NodeKind::Image(_) => "img",
-        NodeKind::Container { .. } => "div",
-      });
+    let tag = self.tag_name().unwrap_or(match &self.kind {
+      NodeKind::Text(_) => "span",
+      NodeKind::Image(_) => "img",
+      NodeKind::Container { .. } => "div",
+    });
 
     let escape_attr = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;");
 
@@ -686,9 +693,7 @@ impl Node {
   /// cannot write `-internal-center`.
   // TODO(v3): drop once element presets live in core and `th`'s names `-internal-center` itself.
   fn center_table_header_preset(&self, preset: &mut Option<Arc<Style>>) {
-    let is_table_header = self
-      .tag_name()
-      .is_some_and(|tag| tag.eq_ignore_ascii_case("th"));
+    let is_table_header = self.is_element(HtmlTag::Th);
     let centered = |declaration: &StyleDeclaration| {
       matches!(declaration, StyleDeclaration::TextAlign(TextAlign::Center))
     };
@@ -881,7 +886,17 @@ impl NodeStyleLayers {
 impl Node {
   /// The element's tag name.
   pub fn tag_name(&self) -> Option<&str> {
-    self.metadata.tag_name.as_deref()
+    self.metadata.tag.as_ref().map(Tag::name)
+  }
+
+  /// The HTML element the node is, when takumi gives that element behavior.
+  pub(crate) fn html_tag(&self) -> Option<HtmlTag> {
+    self.metadata.tag.as_ref().and_then(Tag::html)
+  }
+
+  /// Whether the node is the HTML element `tag`.
+  pub(crate) fn is_element(&self, tag: HtmlTag) -> bool {
+    self.html_tag() == Some(tag)
   }
 
   /// The element's `id` attribute, when present.
@@ -929,10 +944,7 @@ impl Node {
       return None;
     };
 
-    self
-      .tag_name()
-      .is_some_and(|tag| tag.eq_ignore_ascii_case("img"))
-      .then_some(src)
+    self.is_element(HtmlTag::Img).then_some(src)
   }
 
   /// The rules the element's `tw` utilities compile to through `cache`, in the order they were

@@ -4,9 +4,9 @@
 use crate::{
   context::RenderContext,
   font_style::BoxLineHeight,
-  form_control::{InputType, has_attribute, is_element, text_content},
+  form_control::{InputType, has_attribute, text_content},
   layout::{
-    node::Node,
+    node::{HtmlTag, Node},
     tree::{NodeOrigin, RenderNode},
   },
   layout_unit::LayoutUnit,
@@ -96,7 +96,7 @@ const MAX_ROWS_OR_COLS: u32 = 0x7fff_ffff;
 impl TextControl {
   /// The text control `node` is, if any.
   pub(crate) fn of(node: &Node) -> Option<Self> {
-    if is_element(node, "textarea") {
+    if node.is_element(HtmlTag::Textarea) {
       let positive = |name: &str, default: u32| {
         node
           .attribute(name)
