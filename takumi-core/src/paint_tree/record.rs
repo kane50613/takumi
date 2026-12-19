@@ -37,7 +37,9 @@ struct Clip {
 }
 
 /// The paint a mask's drawables take, which shows its content wherever they draw.
-const MASK_INK: [u8; 4] = [0, 0, 0, 255];
+const MASK_PAINT: Paint = Paint::Color {
+  color: [0, 0, 0, 255],
+};
 
 /// Records draws in a node's local space as [`Drawable`]s.
 ///
@@ -590,7 +592,6 @@ impl Recorder {
     style: &SizedFontStyle,
     frame: BoxFrame,
   ) {
-    let paint = Paint::Color { color: MASK_INK };
     let join = style.parent.misc_inherited_data.stroke_linejoin;
     let stroke_width = run.glyph_run.brush.stroke_width;
 
@@ -606,7 +607,7 @@ impl Recorder {
           self.drawables.push(Drawable::Fill {
             role: self.role,
             shape: shape(paths),
-            paint: paint.clone(),
+            paint: MASK_PAINT,
             blend_mode: None,
             clips: Vec::new(),
           });
@@ -616,7 +617,7 @@ impl Recorder {
                 role: self.role,
                 shape: shape(paths),
                 stroke: Stroke::outline(width, join),
-                paint: paint.clone(),
+                paint: MASK_PAINT,
                 clips: Vec::new(),
               });
             }
@@ -628,7 +629,7 @@ impl Recorder {
               self.drawables.push(Drawable::Fill {
                 role: self.role,
                 shape: shape(paths),
-                paint: paint.clone(),
+                paint: MASK_PAINT,
                 blend_mode: None,
                 clips: Vec::new(),
               });

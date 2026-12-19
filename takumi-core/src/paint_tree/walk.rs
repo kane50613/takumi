@@ -686,13 +686,13 @@ impl Walker {
   /// draws it.
   fn record_collapsed_borders(&mut self, table: usize, drawables: Vec<Drawable>, path: Vec<usize>) {
     let id = self.nodes.len();
-    let PaintNode {
+    let &PaintNode {
       transform,
       width,
       height,
       bounds,
       ..
-    } = self.nodes[table].clone();
+    } = &self.nodes[table];
 
     self.add(
       PaintNode {
