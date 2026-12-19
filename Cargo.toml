@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "takumi",
   "takumi-core",
+  "takumi-pixels",
   "takumi-raster",
   "takumi-svg",
   "takumi-pdf",

@@ -1864,6 +1864,7 @@ dependencies = [
  "serde_json",
  "skrifa",
  "smallvec",
+ "takumi-pixels",
  "thin-vec",
  "thiserror",
  "typed-builder",
@@ -1917,6 +1918,10 @@ dependencies = [
  "yoke",
  "zune-jpeg",
 ]
+
+[[package]]
+name = "takumi-pixels"
+version = "0.1.0"
 
 [[package]]
 name = "takumi-raster"
