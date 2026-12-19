@@ -95,8 +95,11 @@ pub(crate) fn render_image(
 pub(crate) fn finish_image(
   document: &mut ImageDocument<JsValue>,
   streams: Vec<Vec<u8>>,
-) -> Result<JsValue, JsValue> {
-  image_output(Document::<Renderer>::finish(document, streams)?)
+) -> Result<Rendering<JsValue>, JsValue> {
+  converted(
+    Document::<Renderer>::finish(document, streams)?,
+    image_output,
+  )
 }
 
 /// What an image job rendered, as JavaScript receives it.

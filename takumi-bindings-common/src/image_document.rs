@@ -268,10 +268,14 @@ impl<C: Context> Document<C> for ImageDocument<C::Source> {
     }
   }
 
-  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Rendered, C::Error> {
+  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Rendering<Rendered>, C::Error> {
     let held = self.held.take().ok_or_else(nothing_held::<C>)?;
 
-    held.finish(streams).map_err(C::fail)?.map_err(C::fail)
+    held
+      .finish(streams)
+      .map_err(C::fail)?
+      .map(Rendering::Output)
+      .map_err(C::fail)
   }
 }
 

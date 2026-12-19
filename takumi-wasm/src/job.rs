@@ -73,14 +73,17 @@ impl Document<Renderer> for JobDocument {
     }
   }
 
-  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<JsValue, JsValue> {
+  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Rendering<JsValue>, JsValue> {
     match self {
       #[cfg(feature = "raster")]
       Self::Image(document) => finish_image(document, streams),
       #[cfg(feature = "pdf")]
-      Self::Pdf(document) => pdf_output(Document::<Renderer>::finish(&mut **document, streams)?),
+      Self::Pdf(document) => converted(
+        Document::<Renderer>::finish(&mut **document, streams)?,
+        pdf_output,
+      ),
       #[cfg(feature = "paint")]
-      Self::Paint(document) => document.finish(streams).map(Into::into),
+      Self::Paint(document) => Ok(document.finish(streams)?.map(Into::into)),
     }
   }
 }
