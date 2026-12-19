@@ -3,7 +3,7 @@
 use crc32fast::Hasher;
 
 /// The CRC a chunk of type `id` holding `data` carries.
-pub(crate) fn chunk_crc(id: &[u8; 4], data: &[u8]) -> u32 {
+pub fn chunk_crc(id: &[u8; 4], data: &[u8]) -> u32 {
   let mut hasher = Hasher::new();
 
   hasher.update(id);

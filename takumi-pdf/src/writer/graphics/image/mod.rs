@@ -4,23 +4,30 @@
 mod png;
 
 use std::{
+  borrow::Cow,
   fmt::{Debug, Formatter},
   hash::{Hash, Hasher},
   io::Cursor,
+  iter::once,
   ops::DerefMut,
   sync::Arc,
 };
 
 use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Finish, Name, Ref, Str};
+use takumi_core::resources::deflate::Deflating;
 use zune_jpeg::{
   JpegDecoder,
   zune_core::{bytestream::ZCursor, colorspace::ColorSpace},
 };
 
+#[cfg(feature = "zlib")]
+use crate::writer::stream::deflate_encode;
+#[cfg(not(feature = "zlib"))]
+use crate::writer::stream::deflated;
 use crate::writer::{
   Data,
-  chunk_container::ChunkContainer,
+  chunk_container::{ChunkContainer, StreamChunk},
   configure::ValidationError,
   error::WriterError,
   graphics::{
@@ -28,7 +35,7 @@ use crate::writer::{
     icc::{GenericICCProfile, ICCBasedColorSpace, ICCProfile},
   },
   serialize::{MaybeDeviceColorSpace, SerializeContext},
-  stream::{FilterStream, deflate_encode},
+  stream::FilterStream,
   util::{NameExt, SipHashable, stable_hash128},
 };
 
@@ -235,11 +242,11 @@ impl Image {
   /// [`Self::from_rgba8`] does from interleaved pixels: the alpha stream is left out when every
   /// pixel is opaque, and the image still counts as having alpha.
   pub(crate) fn from_rgb8_and_alpha(rgb: &[u8], alpha: &[u8], width: u32, height: u32) -> Self {
-    let color_channel: Arc<[u8]> = deflate_encode(rgb).into();
-    let alpha_channel: Option<Arc<[u8]>> = alpha
+    let color_channel = channel(Cow::Borrowed(rgb));
+    let alpha_channel = alpha
       .iter()
       .any(|&value| value != 255)
-      .then(|| deflate_encode(alpha).into());
+      .then(|| channel(Cow::Borrowed(alpha)));
     let hash = stable_hash128(&(width, height, &color_channel, &alpha_channel));
     let metadata = ImageMetadata {
       has_alpha: true,
@@ -371,7 +378,6 @@ impl Image {
     };
 
     let location = sc.location;
-    let mut chunk = sc.new_chunk();
 
     let repr = match &self.0.inner {
       Ok(repr) => repr,
@@ -385,84 +391,105 @@ impl Image {
       }
     };
 
-    let alpha_mask = match repr {
+    let (channels, soft_mask_id) = match repr {
       Repr::Sampled(sampled) => {
-        sampled
-          .alpha_channel
-          .as_ref()
-          .zip(soft_mask_id)
-          .map(|(mask_data, soft_mask_id)| {
-            let mask_stream = FilterStream::new_from_deflated(mask_data);
-            let mut s_mask = chunk.image_xobject(soft_mask_id, mask_stream.encoded_data());
-            mask_stream.write_filters(s_mask.deref_mut().deref_mut());
-            s_mask.width(self.size().0 as i32);
-            s_mask.height(self.size().1 as i32);
-            s_mask.pair(
-              Name(b"ColorSpace"),
-              // Mask color space must be device gray -- see Table 145.
-              DEVICE_GRAY.to_pdf_name(),
-            );
+        let mask = sampled.alpha_channel.as_ref().zip(soft_mask_id);
 
-            if self.0.interpolate {
-              s_mask.interpolate(true);
-            }
-
-            s_mask.bits_per_component(repr.bits_per_component() as i32);
-            soft_mask_id
-          })
+        (
+          Deflating::all(
+            once(&sampled.color_channel)
+              .chain(mask.map(|(alpha, _)| alpha))
+              .map(deflated_channel),
+          ),
+          mask.map(|(_, soft_mask_id)| soft_mask_id),
+        )
       }
-      Repr::Jpeg(_) | Repr::Png(_) => None,
+      Repr::Jpeg(_) | Repr::Png(_) => (Deflating::ready(Vec::new()), None),
     };
+    let refs = soft_mask_id.into_iter().chain([root_ref]).collect();
+    let image = self;
 
-    let filter_stream = match repr {
-      Repr::Sampled(s) => FilterStream::new_from_deflated(&s.color_channel),
-      Repr::Jpeg(j) => FilterStream::new_from_jpeg_data(j.data.as_ref()),
-      Repr::Png(p) => FilterStream::new_from_png_data(
-        p.data.as_ref(),
-        p.color_type.samples() as i32,
-        p.bit_depth as i32,
-        self.size().0 as i32,
-      ),
-    };
+    let chunk = StreamChunk::write(sc, refs, channels, move |chunk, channels| {
+      let Ok(repr) = &image.0.inner else {
+        return;
+      };
+      let (width, height) = image.size();
+      let mut channels = channels.iter();
+      let color_channel = channels.next();
 
-    let mut image_x_object = chunk.image_xobject(root_ref, filter_stream.encoded_data());
-    filter_stream.write_filters(image_x_object.deref_mut().deref_mut());
-    image_x_object.width(self.size().0 as i32);
-    image_x_object.height(self.size().1 as i32);
+      let alpha_mask = soft_mask_id
+        .zip(channels.next())
+        .map(|(soft_mask_id, mask_data)| {
+          let mask_stream = FilterStream::new_from_deflated(mask_data);
+          let mut s_mask = chunk.image_xobject(soft_mask_id, mask_stream.encoded_data());
+          mask_stream.write_filters(s_mask.deref_mut().deref_mut());
+          s_mask.width(width as i32);
+          s_mask.height(height as i32);
+          s_mask.pair(
+            Name(b"ColorSpace"),
+            // Mask color space must be device gray -- see Table 145.
+            DEVICE_GRAY.to_pdf_name(),
+          );
 
-    if let Repr::Png(PngRepr {
-      color_type: ColorType::Indexed,
-      palette: Some(palette),
-      ..
-    }) = repr
-    {
-      set_indexed_colorspace(icc_ref, cs, palette, image_x_object.deref_mut());
-    } else if let Some(icc_ref) = icc_ref {
-      image_x_object.pair(Name(b"ColorSpace"), icc_ref);
-    } else {
-      cs.write(image_x_object.deref_mut().insert(Name(b"ColorSpace")));
-    }
+          if image.0.interpolate {
+            s_mask.interpolate(true);
+          }
 
-    if self.0.interpolate {
-      image_x_object.interpolate(true);
-    }
+          s_mask.bits_per_component(repr.bits_per_component() as i32);
+          soft_mask_id
+        });
 
-    // Photoshop CMYK images need to be inverted, see
-    // https://github.com/sile-typesetter/libtexpdf/blob/1891bee5e0b73165e4a259f910d3ea3fe1df0b42/jpegimage.c#L25-L51
-    // I'm not sure if this applies to all JPEG CMYK images out there, but for now we just
-    // always do it. In libtexpdf, they only seem to do it if they can find the Adobe APP
-    // marker.
-    if let Repr::Jpeg(j) = repr {
-      if j.invert_cmyk {
-        image_x_object.decode([1.0, 0.0].repeat(self.color_space().num_components() as usize));
+      let filter_stream = match (repr, color_channel) {
+        (Repr::Sampled(_), Some(color_channel)) => FilterStream::new_from_deflated(color_channel),
+        (Repr::Sampled(_), None) => return,
+        (Repr::Jpeg(j), _) => FilterStream::new_from_jpeg_data(j.data.as_ref()),
+        (Repr::Png(p), _) => FilterStream::new_from_png_data(
+          p.data.as_ref(),
+          p.color_type.samples() as i32,
+          p.bit_depth as i32,
+          width as i32,
+        ),
+      };
+
+      let mut image_x_object = chunk.image_xobject(root_ref, filter_stream.encoded_data());
+      filter_stream.write_filters(image_x_object.deref_mut().deref_mut());
+      image_x_object.width(width as i32);
+      image_x_object.height(height as i32);
+
+      if let Repr::Png(PngRepr {
+        color_type: ColorType::Indexed,
+        palette: Some(palette),
+        ..
+      }) = repr
+      {
+        set_indexed_colorspace(icc_ref, cs, palette, image_x_object.deref_mut());
+      } else if let Some(icc_ref) = icc_ref {
+        image_x_object.pair(Name(b"ColorSpace"), icc_ref);
+      } else {
+        cs.write(image_x_object.deref_mut().insert(Name(b"ColorSpace")));
       }
-    }
 
-    image_x_object.bits_per_component(repr.bits_per_component() as i32);
-    if let Some(soft_mask_id) = alpha_mask {
-      image_x_object.s_mask(soft_mask_id);
-    }
-    image_x_object.finish();
+      if image.0.interpolate {
+        image_x_object.interpolate(true);
+      }
+
+      // Photoshop CMYK images need to be inverted, see
+      // https://github.com/sile-typesetter/libtexpdf/blob/1891bee5e0b73165e4a259f910d3ea3fe1df0b42/jpegimage.c#L25-L51
+      // I'm not sure if this applies to all JPEG CMYK images out there, but for now we just
+      // always do it. In libtexpdf, they only seem to do it if they can find the Adobe APP
+      // marker.
+      if let Repr::Jpeg(j) = repr
+        && j.invert_cmyk
+      {
+        image_x_object.decode([1.0, 0.0].repeat(image.color_space().num_components() as usize));
+      }
+
+      image_x_object.bits_per_component(repr.bits_per_component() as i32);
+      if let Some(soft_mask_id) = alpha_mask {
+        image_x_object.s_mask(soft_mask_id);
+      }
+      image_x_object.finish();
+    });
 
     chunk_container.streams.images.push(Ok(chunk));
   }
@@ -653,7 +680,30 @@ fn decode_webp(data: Data) -> Result<Repr, String> {
   }))
 }
 
-fn handle_u8_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, BitsPerComponent) {
+/// An image channel as the image keeps it: deflated at once in a build with `zlib`, so a render
+/// cache holds it deflated, and otherwise as it is, for the host to deflate as the image is
+/// written.
+fn channel(data: Cow<'_, [u8]>) -> Arc<[u8]> {
+  #[cfg(feature = "zlib")]
+  return deflate_encode(&data).into();
+
+  #[cfg(not(feature = "zlib"))]
+  data.into_owned().into()
+}
+
+/// The zlib stream of a channel [`channel`] kept.
+fn deflated_channel(channel: &Arc<[u8]>) -> Deflating<Arc<[u8]>> {
+  #[cfg(feature = "zlib")]
+  return Deflating::ready(Arc::clone(channel));
+
+  #[cfg(not(feature = "zlib"))]
+  deflated(Cow::Borrowed(channel)).map(Arc::from)
+}
+
+fn handle_u8_image(
+  data: &[u8],
+  cs: ColorSpace,
+) -> (Arc<[u8]>, Option<Arc<[u8]>>, BitsPerComponent) {
   let mut alphas = if cs.has_alpha() {
     Vec::with_capacity(data.len() / cs.num_components())
   } else {
@@ -661,31 +711,31 @@ fn handle_u8_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, Bi
   };
 
   let color_channel = match cs {
-    ColorSpace::RGB => deflate_encode(data),
+    ColorSpace::RGB => channel(Cow::Borrowed(data)),
     ColorSpace::RGBA => {
       let mut buf = Vec::with_capacity(data.len() * 3 / 4);
       data.chunks_exact(4).for_each(|data| {
         buf.extend_from_slice(&data[0..3]);
         alphas.push(data[3]);
       });
-      deflate_encode(&buf)
+      channel(Cow::Owned(buf))
     }
-    ColorSpace::Luma => deflate_encode(data),
+    ColorSpace::Luma => channel(Cow::Borrowed(data)),
     ColorSpace::LumaA => {
       let mut buf = Vec::with_capacity(data.len() / 2);
       data.chunks_exact(2).for_each(|data| {
         buf.push(data[0]);
         alphas.push(data[1]);
       });
-      deflate_encode(&buf)
+      channel(Cow::Owned(buf))
     }
     // The decoders here hand over only RGB, RGBA, luma, and luma with alpha, so any other space
     // is kept whole.
-    _ => deflate_encode(data),
+    _ => channel(Cow::Borrowed(data)),
   };
 
   let alpha_channel = if !alphas.is_empty() && alphas.iter().any(|v| *v != 255) {
-    Some(deflate_encode(&alphas))
+    Some(channel(Cow::Owned(alphas)))
   } else {
     None
   };
@@ -693,7 +743,10 @@ fn handle_u8_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, Bi
   (color_channel, alpha_channel, BitsPerComponent::Eight)
 }
 
-fn handle_u16_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, BitsPerComponent) {
+fn handle_u16_image(
+  data: &[u8],
+  cs: ColorSpace,
+) -> (Arc<[u8]>, Option<Arc<[u8]>>, BitsPerComponent) {
   let mut alphas = if cs.has_alpha() {
     Vec::with_capacity(data.len() / cs.num_components())
   } else {
@@ -701,31 +754,31 @@ fn handle_u16_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, B
   };
 
   let encoded_image = match cs {
-    ColorSpace::RGB => deflate_encode(data),
+    ColorSpace::RGB => channel(Cow::Borrowed(data)),
     ColorSpace::RGBA => {
       let mut buf = Vec::with_capacity(data.len() * 3 / 4);
       data.chunks_exact(8).for_each(|data| {
         buf.extend_from_slice(&data[0..6]);
         alphas.extend_from_slice(&data[6..]);
       });
-      deflate_encode(&buf)
+      channel(Cow::Owned(buf))
     }
-    ColorSpace::Luma => deflate_encode(data),
+    ColorSpace::Luma => channel(Cow::Borrowed(data)),
     ColorSpace::LumaA => {
       let mut buf = Vec::with_capacity(data.len() / 2);
       data.chunks_exact(4).for_each(|data| {
         buf.extend_from_slice(&data[0..2]);
         alphas.extend_from_slice(&data[2..]);
       });
-      deflate_encode(&buf)
+      channel(Cow::Owned(buf))
     }
     // The decoders here hand over only RGB, RGBA, luma, and luma with alpha, so any other space
     // is kept whole.
-    _ => deflate_encode(data),
+    _ => channel(Cow::Borrowed(data)),
   };
 
   let encoded_mask = if !alphas.is_empty() {
-    Some(deflate_encode(&alphas))
+    Some(channel(Cow::Owned(alphas)))
   } else {
     None
   };

@@ -2,14 +2,14 @@
 
 use std::{cell::OnceCell, ops::DerefMut};
 
-use pdf_writer::{Chunk, Finish, Ref, types::TabOrder};
+use pdf_writer::{Finish, Ref, types::TabOrder};
 use takumi_core::{
   geometry::{Rect, Size},
   style::Affine,
 };
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
+  chunk_container::{ChunkContainer, StreamChunk},
   content::ContentBuilder,
   error::WriterResult,
   geom::{UNIT_RECT, pdf_rect},
@@ -177,7 +177,7 @@ impl Drop for Page<'_> {
 pub(crate) struct InternalPage {
   pub stream_ref: Ref,
   pub stream_resources: ResourceDictionary,
-  pub stream_chunk: Chunk,
+  pub stream_chunk: StreamChunk,
   pub page_settings: PageSettings,
   pub page_index: usize,
   pub struct_parent: Option<i32>,
@@ -198,17 +198,22 @@ impl InternalPage {
     }
 
     let stream_ref = sc.new_ref();
-    let mut chunk = sc.new_chunk();
-    let page_stream = FilterStream::deflate(&stream.content);
-    let mut content = chunk.stream(stream_ref, page_stream.encoded_data());
+    let stream_chunk = StreamChunk::write(
+      sc,
+      vec![stream_ref],
+      FilterStream::deflate(stream.content),
+      move |chunk, page_stream| {
+        let mut content = chunk.stream(stream_ref, page_stream.encoded_data());
 
-    page_stream.write_filters(content.deref_mut());
-    content.finish();
+        page_stream.write_filters(content.deref_mut());
+        content.finish();
+      },
+    );
 
     Self {
       stream_resources: stream.resource_dictionary,
       stream_ref,
-      stream_chunk: chunk,
+      stream_chunk,
       struct_parent,
       annotations,
       page_settings,

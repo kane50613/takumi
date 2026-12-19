@@ -1,8 +1,8 @@
 //! Reads a PNG's chunks to decide whether its IDAT stream can be embedded as
 //! is. See the PNG spec: https://www.libpng.org/pub/png/spec/1.2/PNG-Chunks.html
 
-use flate2::Crc;
 use png::chunk;
+use takumi_core::resources::png_encoder::chunk_crc;
 
 pub(super) struct PngData {
   pub(super) idat: Vec<u8>,
@@ -142,11 +142,7 @@ struct PngChunk<'a> {
 
 impl PngChunk<'_> {
   fn has_valid_crc(&self) -> bool {
-    let mut hasher = Crc::new();
-
-    hasher.update(&self.kind.0);
-    hasher.update(self.data);
-    hasher.sum() == self.crc
+    chunk_crc(&self.kind.0, self.data) == self.crc
   }
 }
 

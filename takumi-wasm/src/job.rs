@@ -17,7 +17,7 @@ use crate::image::{finish_image, render_image};
 #[cfg(feature = "paint")]
 use crate::paint::PaintDocument;
 #[cfg(feature = "pdf")]
-use crate::pdf::{pdf_output, read_pdf, render_pdf};
+use crate::pdf::{finish_pdf, read_pdf, render_pdf};
 use crate::renderer::Renderer;
 
 /// What a job renders: an image, SVG, measure, or animation, a PDF, or a paint tree.
@@ -78,10 +78,7 @@ impl Document<Renderer> for JobDocument {
       #[cfg(feature = "raster")]
       Self::Image(document) => finish_image(document, streams),
       #[cfg(feature = "pdf")]
-      Self::Pdf(document) => converted(
-        Document::<Renderer>::finish(&mut **document, streams)?,
-        pdf_output,
-      ),
+      Self::Pdf(document) => finish_pdf(document, streams),
       #[cfg(feature = "paint")]
       Self::Paint(document) => Ok(document.finish(streams)?.map(Into::into)),
     }

@@ -11,13 +11,13 @@ use skrifa::{
   instance::{LocationRef, Size},
   raw::{TableProvider, TopLevelTable, tables::cff::Cff},
 };
-use takumi_core::geometry::Rect;
+use takumi_core::{geometry::Rect, resources::deflate::Deflating};
 
 use super::{CIDIdentifier, FontIdentifier, PDF_UNITS_PER_EM};
 use crate::{
   subsetter::{GlyphRemapper, Tag as SubsetTag, subset},
   writer::{
-    chunk_container::ChunkContainer,
+    chunk_container::{ChunkContainer, StreamChunk},
     configure::ValidationError,
     error::{WriterError, WriterResult},
     geom::{UNIT_RECT, pdf_rect},
@@ -205,7 +205,6 @@ impl CIDFont {
     root_ref: Ref,
   ) -> WriterResult<()> {
     let chunk = &mut chunk_container.non_stream.fonts;
-    let mut stream_chunk = sc.new_chunk();
 
     let cid_ref = sc.new_ref();
     let descriptor_ref = sc.new_ref();
@@ -373,20 +372,30 @@ impl CIDFont {
       cmap
     };
 
-    let cmap_stream = cmap.finish();
-    let cmap_stream = FilterStream::deflate(&cmap_stream);
-    let mut cmap = stream_chunk.cmap(cmap_ref, cmap_stream.encoded_data());
-    cmap_stream.write_filters(cmap.deref_mut().deref_mut());
-    cmap.writing_mode(WMode::Horizontal);
-    cmap.finish();
+    let streams = Deflating::all([FilterStream::deflate(cmap.finish().as_slice()), font_stream]);
+    let stream_chunk = StreamChunk::write(
+      sc,
+      vec![cmap_ref, data_ref],
+      streams,
+      move |stream_chunk, streams| {
+        let [cmap_stream, font_stream] = streams.as_slice() else {
+          return;
+        };
+        let mut cmap = stream_chunk.cmap(cmap_ref, cmap_stream.encoded_data());
+        cmap_stream.write_filters(cmap.deref_mut().deref_mut());
+        cmap.writing_mode(WMode::Horizontal);
+        cmap.finish();
 
-    let mut stream = stream_chunk.stream(data_ref, font_stream.encoded_data());
-    font_stream.write_filters(stream.deref_mut());
-    if is_cff {
-      stream.pair(Name(b"Subtype"), Name(b"CIDFontType0C"));
-    }
+        let mut stream = stream_chunk.stream(data_ref, font_stream.encoded_data());
+        font_stream.write_filters(stream.deref_mut());
+        if is_cff {
+          stream.pair(Name(b"Subtype"), Name(b"CIDFontType0C"));
+        }
 
-    stream.finish();
+        stream.finish();
+      },
+    );
+
     chunk_container.streams.fonts.push(stream_chunk);
 
     Ok(())

@@ -9,9 +9,9 @@
 //! and occupied rows. [`ObjectStreams::patch_xref`] rewrites the rows afterwards,
 //! which the fixed row layout of a cross-reference stream makes exact.
 
-use pdf_writer::{Chunk, Filter, Finish, Name, Pdf, Ref};
+use std::mem::take;
 
-use crate::writer::stream::deflate_encode;
+use pdf_writer::{Chunk, Filter, Finish, Name, Ref};
 
 /// The most objects one stream holds: a cross-reference row gives the index
 /// two bytes.
@@ -23,13 +23,42 @@ pub(crate) struct ObjectStreams {
   entries: Vec<(i32, i32, u16)>,
 }
 
-/// Moves a chunk's objects into object streams written to `pdf`, numbered from
-/// `next_ref`.
+/// One object stream: its number, how many objects it holds, where their bodies start, and its
+/// data before deflating.
+pub(crate) struct ObjectStream {
+  stream_ref: Ref,
+  len: usize,
+  first: usize,
+  data: Vec<u8>,
+}
+
+impl ObjectStream {
+  /// Writes the stream to `chunk` with its data deflated to `deflated`.
+  pub(crate) fn write(&self, deflated: &[u8], chunk: &mut Chunk) {
+    let mut stream = chunk.stream(self.stream_ref, deflated);
+
+    stream.pair(Name(b"Type"), Name(b"ObjStm"));
+    stream.pair(Name(b"N"), self.len as i32);
+    stream.pair(Name(b"First"), self.first as i32);
+    stream.filter(Filter::FlateDecode);
+    stream.finish();
+  }
+
+  /// The data the stream deflates.
+  pub(crate) fn take_data(&mut self) -> Vec<u8> {
+    take(&mut self.data)
+  }
+}
+
+/// Moves a chunk's objects into object streams, numbered from `next_ref`.
 ///
 /// Returns `None` when the chunk holds nothing to pack, or when its bytes do
 /// not read back as the plain sequence of dictionaries this expects, in which
 /// case the caller writes the chunk as it stands.
-pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<ObjectStreams> {
+pub(crate) fn pack(
+  chunk: &Chunk,
+  next_ref: &mut Ref,
+) -> Option<(Vec<ObjectStream>, ObjectStreams)> {
   let objects = split(chunk)?;
 
   if objects.len() < 2 {
@@ -37,6 +66,7 @@ pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<O
   }
 
   let mut entries = Vec::with_capacity(objects.len());
+  let mut streams = Vec::new();
 
   for batch in objects.chunks(STREAM_CAPACITY) {
     let stream_ref = next_ref.bump();
@@ -57,18 +87,15 @@ pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<O
     let first = header.len();
 
     header.extend_from_slice(&bodies);
-
-    let data = deflate_encode(&header);
-    let mut stream = pdf.stream(stream_ref, &data);
-
-    stream.pair(Name(b"Type"), Name(b"ObjStm"));
-    stream.pair(Name(b"N"), batch.len() as i32);
-    stream.pair(Name(b"First"), first as i32);
-    stream.filter(Filter::FlateDecode);
-    stream.finish();
+    streams.push(ObjectStream {
+      stream_ref,
+      len: batch.len(),
+      first,
+      data: header,
+    });
   }
 
-  Some(ObjectStreams { entries })
+  Some((streams, ObjectStreams { entries }))
 }
 
 impl ObjectStreams {
@@ -223,9 +250,10 @@ mod tests {
     }
 
     let mut next_ref = Ref::new(count + 1);
-    let streams = pack(&chunk, &mut next_ref, &mut Pdf::new()).unwrap();
+    let (written, streams) = pack(&chunk, &mut next_ref).unwrap();
 
     assert_eq!(next_ref.get(), count + 3);
+    assert_eq!(written.len(), 2);
     assert_eq!(streams.entries.len(), count as usize);
     assert_eq!(streams.entries[0], (1, count + 1, 0));
     assert_eq!(streams.entries.last(), Some(&(count, count + 2, 0)));

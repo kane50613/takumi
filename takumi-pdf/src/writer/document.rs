@@ -14,15 +14,14 @@
 //!
 //! [`Page`]: Page
 
-use pdf_writer::{Filter, XRefFilter};
+use takumi_core::resources::deflate::Deflating;
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
+  chunk_container::{Assembly, ChunkContainer},
   error::WriterResult,
   interchange::{embed::EmbeddedFile, metadata::Metadata, outline::Outline, tagging::TagTree},
   page::{Page, PageSettings},
   serialize::{SerializeContext, SerializeSettings},
-  stream::deflate_encode,
 };
 
 /// A PDF document.
@@ -107,8 +106,9 @@ impl Document {
       .embed_file(&mut self.chunk_container, file)
   }
 
-  /// Attempt to export the document to a PDF file.
-  pub fn finish(mut self) -> WriterResult<Vec<u8>> {
+  /// The document's chunks, once the host deflates their streams, ready to assemble into a
+  /// PDF.
+  pub(crate) fn finish(mut self) -> WriterResult<Deflating<Assembly>> {
     // Write empty page if none has been created yet.
     if self.serializer_context.page_infos().is_empty() {
       self.start_page();
@@ -119,22 +119,6 @@ impl Document {
       chunk_container,
     } = self;
 
-    let (pdf, xref_ref, object_stream) = serializer_context.finish(chunk_container)?;
-
-    // The xref stream is the last object, so its number is the row count.
-    let xref_len = xref_ref.get() as usize + 1;
-
-    Ok(pdf.finish_with_xref_stream_and_filter(xref_ref, |data| {
-      let mut rows = data.to_vec();
-
-      if let Some(object_stream) = &object_stream {
-        object_stream.patch_xref(&mut rows, xref_len);
-      }
-
-      (
-        deflate_encode(&rows),
-        XRefFilter::Single(Filter::FlateDecode),
-      )
-    }))
+    serializer_context.finish(chunk_container)
   }
 }
