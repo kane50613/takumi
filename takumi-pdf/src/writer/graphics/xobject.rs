@@ -4,14 +4,13 @@ use pdf_writer::{Finish, Name, Ref};
 use takumi_core::geometry::Rect;
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
-  configure::ValidationError,
+  chunk_container::{ChunkContainer, StreamChunk},
   geom::pdf_rect,
   graphics::color::{DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb},
   resource,
   resource::{Resource, Resourceable},
   serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
-  stream::{FilterStreamBuilder, Stream},
+  stream::{FilterStream, Stream},
   util::{NameExt, Prehashed},
 };
 
@@ -69,17 +68,11 @@ impl Cacheable for XObject {
     chunk_container: &mut ChunkContainer,
     root_ref: Ref,
   ) {
-    let mut chunk = sc.new_chunk();
-
     for validation_error in &self.0.stream.validation_errors {
       sc.register_validation_error(validation_error.clone());
     }
 
     let use_transparency_group = self.0.isolated || self.0.transparency_group_color_space;
-
-    if use_transparency_group {
-      sc.register_validation_error(ValidationError::Transparency(sc.location));
-    }
 
     let serialize_settings = sc.serialize_settings();
 
@@ -99,44 +92,54 @@ impl Cacheable for XObject {
       None
     };
 
-    let x_object_stream =
-      FilterStreamBuilder::new_from_content_stream(&self.0.stream.content, &serialize_settings)
-        .finish(&serialize_settings);
-    let mut x_object = chunk.form_xobject(root_ref, x_object_stream.encoded_data());
-    x_object_stream.write_filters(x_object.deref_mut().deref_mut());
+    let resources = self
+      .0
+      .stream
+      .resource_dictionary
+      .write_pdf_resources(sc, &mut chunk_container.non_stream.resource_dictionaries);
+    let bbox = pdf_rect(self.bbox());
+    let isolated = self.0.isolated;
+    let content = FilterStream::deflate(&self.0.stream.content[..]);
 
-    self.0.stream.resource_dictionary.to_pdf_resources(
-      &mut x_object,
+    let x_object = StreamChunk::write(
       sc,
-      &mut chunk_container.non_stream.resource_dictionaries,
-    );
-    x_object.bbox(pdf_rect(self.bbox()));
+      vec![root_ref],
+      content,
+      move |chunk, x_object_stream| {
+        let mut x_object = chunk.form_xobject(root_ref, x_object_stream.encoded_data());
+        x_object_stream.write_filters(x_object.deref_mut().deref_mut());
 
-    if use_transparency_group {
-      let mut group = x_object.group();
-      let transparency = group.transparency();
+        resources.link(&mut x_object);
+        x_object.bbox(bbox);
 
-      if self.0.isolated {
-        transparency.isolated(self.0.isolated);
-      }
+        if use_transparency_group {
+          let mut group = x_object.group();
+          let transparency = group.transparency();
 
-      if let Some(transparency_group_cs) = transparency_group_cs {
-        let pdf_cs = transparency.insert(Name(b"CS"));
+          if isolated {
+            transparency.isolated(isolated);
+          }
 
-        match transparency_group_cs {
-          MaybeDeviceColorSpace::DeviceRgb => pdf_cs.primitive(DEVICE_RGB.to_pdf_name()),
-          MaybeDeviceColorSpace::ColorSpace(cs) => pdf_cs.primitive(cs.get_ref()),
-          MaybeDeviceColorSpace::DeviceGray => pdf_cs.primitive(DEVICE_GRAY.to_pdf_name()),
-          MaybeDeviceColorSpace::DeviceCMYK => pdf_cs.primitive(DEVICE_CMYK.to_pdf_name()),
+          if let Some(transparency_group_cs) = transparency_group_cs {
+            let pdf_cs = transparency.insert(Name(b"CS"));
+
+            match transparency_group_cs {
+              MaybeDeviceColorSpace::DeviceRgb => pdf_cs.primitive(DEVICE_RGB.to_pdf_name()),
+              MaybeDeviceColorSpace::ColorSpace(cs) => pdf_cs.primitive(cs.get_ref()),
+              MaybeDeviceColorSpace::DeviceGray => pdf_cs.primitive(DEVICE_GRAY.to_pdf_name()),
+              MaybeDeviceColorSpace::DeviceCMYK => pdf_cs.primitive(DEVICE_CMYK.to_pdf_name()),
+            }
+          }
+
+          transparency.finish();
+          group.finish();
         }
-      }
 
-      transparency.finish();
-      group.finish();
-    }
+        x_object.finish();
+      },
+    );
 
-    x_object.finish();
-    chunk_container.streams.x_objects.push(chunk);
+    chunk_container.streams.x_objects.push(x_object);
   }
 }
 

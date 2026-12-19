@@ -32,7 +32,6 @@ image-webp = "0.2"
 indexmap = "2.14"
 jpeg-encoder = "0.7"
 js-sys = "0.3"
-kurbo = "0.13"
 libwebp-sys = "0.14"
 log = "0.4"
 napi-build = "2"
@@ -55,7 +54,6 @@ thin-vec = "0.2"
 thiserror = "2.0"
 typed-builder = "0.23"
 wasm-bindgen = "0.2"
-write-fonts = "0.54"
 xmp-writer = "0.3"
 yoke = "0.8"
 zune-core = "0.5"
@@ -268,8 +266,6 @@ opt-level = "s"
 # takumi-pdf includes the vendored krilla fork.
 [profile.release.package.takumi-pdf]
 opt-level = "s"
-[profile.release.package.write-fonts]
-opt-level = "z"
 [profile.release.package.pdf-writer]
 opt-level = "z"
 [profile.release.package.xmp-writer]
@@ -281,8 +277,6 @@ opt-level = "z"
 opt-level = "s"
 [profile.release.package.unicode-bidi]
 opt-level = "z"
-[profile.release.package.kurbo]
-opt-level = "z"
 
 
 # skrifa's TrueType hinting interpreter, autohinter, and HarfBuzz-style scaler
@@ -290,13 +284,15 @@ opt-level = "z"
 # dead-code elimination through runtime branches. The fork gates them behind
 # `hinting`, `harfbuzz_path_style`, and `type1` (in read-fonts), and erases the
 # pen in `OutlineGlyph::draw` so every pen type shares one instantiation of the
-# scalers.
+# scalers. In WebAssembly, the image-png fork builds its CRC tables on first
+# use, and the pdf-writer fork writes decimals through `Display` instead of
+# `ryu`, so neither links tables into the binary.
 [patch.crates-io]
-png = { git = "https://github.com/kane50613/image-png", rev = "666af62f375c853e3890f8f41075804ca2ee3597" }
+pdf-writer = { git = "https://github.com/kane50613/pdf-writer", rev = "ce64887601172bc5c2fb3aad897e22e3a748635f" }
+png = { git = "https://github.com/kane50613/image-png", rev = "48461b1104921b190de16f250f4e3a4fdbfb2c49" }
 skrifa = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
 read-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
 font-types = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
-write-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
-harfrust = { git = "https://github.com/kane50613/harfrust", rev = "e5154572fcbb7fa7c5e9a47b5393f7c309498b72" }
+harfrust = { git = "https://github.com/kane50613/harfrust", rev = "441a32e23cec4ad85ebe74b61b3692927e67c912" }

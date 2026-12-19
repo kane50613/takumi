@@ -26,14 +26,17 @@
 
 use std::{borrow::Cow, ops::DerefMut};
 
+#[cfg(feature = "zlib")]
 use flate2::{Compression, write::ZlibEncoder};
-use pdf_writer::{Array, Dict, Name};
 #[cfg(feature = "images")]
-use pdf_writer::{Finish, Null};
+use pdf_writer::Finish;
+use pdf_writer::{Dict, Name};
+#[cfg(not(feature = "zlib"))]
+use takumi_core::resources::deflate::Deflate;
+use takumi_core::resources::deflate::Deflating;
 use takumi_core::{geometry::Rect, style::Affine};
 
 use crate::writer::{
-  SerializeSettings,
   chunk_container::ChunkContainer,
   configure::ValidationError,
   content::ContentBuilder,
@@ -134,7 +137,6 @@ impl<'a> StreamBuilder<'a> {
 #[derive(Debug, Copy, Clone)]
 enum StreamFilter {
   Flate,
-  AsciiHex,
   #[cfg(feature = "images")]
   Dct,
 }
@@ -142,31 +144,9 @@ enum StreamFilter {
 impl StreamFilter {
   pub(crate) fn to_name(self) -> Name<'static> {
     match self {
-      Self::AsciiHex => Name(b"ASCIIHexDecode"),
       Self::Flate => Name(b"FlateDecode"),
       #[cfg(feature = "images")]
       Self::Dct => Name(b"DCTDecode"),
-    }
-  }
-
-  fn is_binary(&self) -> bool {
-    match self {
-      StreamFilter::Flate => true,
-      StreamFilter::AsciiHex => false,
-      #[cfg(feature = "images")]
-      StreamFilter::Dct => true,
-    }
-  }
-}
-
-impl StreamFilter {
-  pub(crate) fn apply(&self, content: &[u8]) -> Vec<u8> {
-    match self {
-      StreamFilter::Flate => deflate_encode(content),
-      StreamFilter::AsciiHex => hex_encode(content),
-      // Only JPEGs carry this filter, and they come already encoded.
-      #[cfg(feature = "images")]
-      StreamFilter::Dct => content.to_vec(),
     }
   }
 }
@@ -225,105 +205,66 @@ impl DecodeParams {
   }
 }
 
-/// Allows us to keep track of the filters that a stream has and
-/// apply them in an orderly fashion.
-#[derive(Debug, Clone)]
-enum StreamFilters {
-  None,
-  Single(Filter),
-  Multiple(Vec<Filter>),
-}
-
-impl StreamFilters {
-  fn add(&mut self, filter: Filter) {
-    match self {
-      StreamFilters::None => *self = StreamFilters::Single(filter),
-      StreamFilters::Single(cur) => *self = StreamFilters::Multiple(vec![*cur, filter]),
-      StreamFilters::Multiple(cur) => cur.push(filter),
-    }
-  }
-
-  fn is_binary(&self) -> bool {
-    match self {
-      StreamFilters::None => false,
-      StreamFilters::Single(filter) => filter.kind.is_binary(),
-      StreamFilters::Multiple(filters) => filters.last().is_some_and(|f| f.kind.is_binary()),
-    }
-  }
-}
-
-pub(crate) struct FilterStreamBuilder<'a> {
+pub(crate) struct FilterStream<'a> {
   content: Cow<'a, [u8]>,
-  filters: StreamFilters,
-  is_binary: bool,
+  filter: Option<Filter>,
 }
 
-impl<'a> FilterStreamBuilder<'a> {
-  fn empty(content: &'a [u8]) -> Self {
+impl FilterStream<'static> {
+  /// `content` deflated.
+  pub(crate) fn deflate<'c>(content: impl Into<Cow<'c, [u8]>>) -> Deflating<Self> {
+    deflated(content.into())
+      .map(|data| Self::filtered(Cow::Owned(data), Filter::new(StreamFilter::Flate)))
+  }
+
+  /// `content` deflated, or as it is when deflating saves under a quarter of it.
+  pub(crate) fn new_auto_compressed(content: &[u8]) -> Deflating<Self> {
+    const MAX_COMPRESSED_SIZE: usize = 75;
+
+    let len = content.len();
+    let content = content.to_vec();
+
+    if len == 0 {
+      return Deflating::ready(Self::new_from_uncompressed(content));
+    }
+
+    deflated(Cow::Borrowed(&content)).map(move |data| {
+      if 100 * data.len() / len > MAX_COMPRESSED_SIZE {
+        Self::new_from_uncompressed(content)
+      } else {
+        Self::filtered(Cow::Owned(data), Filter::new(StreamFilter::Flate))
+      }
+    })
+  }
+}
+
+impl<'a> FilterStream<'a> {
+  fn unfiltered(content: Cow<'a, [u8]>) -> Self {
     Self {
-      content: Cow::Borrowed(content),
-      filters: StreamFilters::None,
-      is_binary: false,
+      content,
+      filter: None,
     }
   }
 
-  fn binary(content: &'a [u8]) -> Self {
+  fn filtered(content: Cow<'a, [u8]>, filter: Filter) -> Self {
     Self {
-      is_binary: true,
-      ..Self::empty(content)
+      content,
+      filter: Some(filter),
     }
-  }
-
-  pub(crate) fn new_from_content_stream(
-    content: &'a [u8],
-    serialize_settings: &SerializeSettings,
-  ) -> Self {
-    let mut filter_stream = Self::empty(content);
-
-    if serialize_settings.compress_content_streams {
-      filter_stream.add_filter(StreamFilter::Flate);
-    }
-
-    filter_stream
   }
 
   pub(crate) fn new_from_deflated(content: &'a [u8]) -> Self {
-    let mut filter_stream = Self::empty(content);
-    filter_stream.add_unapplied_filter(StreamFilter::Flate);
-
-    filter_stream
+    Self::filtered(Cow::Borrowed(content), Filter::new(StreamFilter::Flate))
   }
 
-  pub(crate) fn new_from_binary_data(content: &'a [u8]) -> Self {
-    let mut filter_stream = Self::binary(content);
-    filter_stream.add_filter(StreamFilter::Flate);
-
-    filter_stream
-  }
-
-  pub(crate) fn new_auto_compressed(content: &'a [u8]) -> Self {
-    let filter_stream = Self::new_from_binary_data(content);
-
-    const MAX_COMPRESSED_SIZE: usize = 75;
-    if content.is_empty() || 100 * filter_stream.content.len() / content.len() > MAX_COMPRESSED_SIZE
-    {
-      return Self::binary(content);
-    }
-
-    filter_stream
-  }
-
-  pub(crate) fn new_from_uncompressed(content: &'a [u8]) -> Self {
-    Self::binary(content)
+  pub(crate) fn new_from_uncompressed(content: impl Into<Cow<'a, [u8]>>) -> Self {
+    Self::unfiltered(content.into())
   }
 
   #[cfg(feature = "images")]
   pub(crate) fn new_from_jpeg_data(content: &'a [u8]) -> Self {
-    let mut filter_stream = Self::empty(content);
     // JPEG data already is DCT encoded.
-    filter_stream.add_unapplied_filter(StreamFilter::Dct);
-
-    filter_stream
+    Self::filtered(Cow::Borrowed(content), Filter::new(StreamFilter::Dct))
   }
 
   /// A PNG IDAT stream, already deflated with the PNG row predictors applied.
@@ -334,51 +275,16 @@ impl<'a> FilterStreamBuilder<'a> {
     bits_per_component: i32,
     columns: i32,
   ) -> Self {
-    let mut filter_stream = Self::empty(content);
-    filter_stream
-      .filters
-      .add(
-        Filter::new(StreamFilter::Flate).with_decode_params(DecodeParams::PngPredictor {
-          colors,
-          bits_per_component,
-          columns,
-        }),
-      );
-
-    filter_stream
+    Self::filtered(
+      Cow::Borrowed(content),
+      Filter::new(StreamFilter::Flate).with_decode_params(DecodeParams::PngPredictor {
+        colors,
+        bits_per_component,
+        columns,
+      }),
+    )
   }
 
-  pub(crate) fn finish(mut self, serialize_settings: &SerializeSettings) -> FilterStream<'a> {
-    if serialize_settings.ascii_compatible
-      && !self.content.is_empty()
-      && (self.filters.is_binary()
-        || (self.is_binary && self.content.iter().any(|byte| !byte.is_ascii())))
-    {
-      self.add_filter(StreamFilter::AsciiHex);
-    }
-
-    FilterStream {
-      content: self.content,
-      filters: self.filters,
-    }
-  }
-
-  fn add_filter(&mut self, filter: StreamFilter) {
-    self.content = Cow::Owned(filter.apply(&self.content));
-    self.filters.add(Filter::new(filter));
-  }
-
-  fn add_unapplied_filter(&mut self, filter: StreamFilter) {
-    self.filters.add(Filter::new(filter));
-  }
-}
-
-pub(crate) struct FilterStream<'a> {
-  content: Cow<'a, [u8]>,
-  filters: StreamFilters,
-}
-
-impl FilterStream<'_> {
   pub(crate) fn encoded_data(&self) -> &[u8] {
     &self.content
   }
@@ -387,43 +293,34 @@ impl FilterStream<'_> {
   where
     T: DerefMut<Target = Dict<'b>>,
   {
-    match &self.filters {
-      StreamFilters::None => {}
-      StreamFilters::Single(filter) => {
-        dict
-          .deref_mut()
-          .pair(Name(b"Filter"), filter.kind.to_name());
+    let Some(filter) = self.filter else {
+      return;
+    };
 
-        #[cfg(feature = "images")]
-        if let Some(params) = filter.decode_params {
-          params.write(dict.deref_mut().insert(Name(b"DecodeParms")).dict());
-        }
-      }
-      StreamFilters::Multiple(filters) => {
-        dict
-          .deref_mut()
-          .insert(Name(b"Filter"))
-          .start::<Array>()
-          .items(filters.iter().rev().map(|filter| filter.kind.to_name()));
+    dict
+      .deref_mut()
+      .pair(Name(b"Filter"), filter.kind.to_name());
 
-        #[cfg(feature = "images")]
-        if filters.iter().any(|filter| filter.decode_params.is_some()) {
-          let mut decode_params = dict.deref_mut().insert(Name(b"DecodeParms")).array();
-
-          for filter in filters.iter().rev() {
-            match filter.decode_params {
-              Some(params) => params.write(decode_params.push().dict()),
-              None => decode_params.push().primitive(Null),
-            }
-          }
-
-          decode_params.finish();
-        }
-      }
+    #[cfg(feature = "images")]
+    if let Some(params) = filter.decode_params {
+      params.write(dict.deref_mut().insert(Name(b"DecodeParms")).dict());
     }
   }
 }
 
+/// `data` as a zlib stream: deflated at once with zlib-rs, or by the host in a build without `zlib`.
+pub(crate) fn deflated(data: Cow<'_, [u8]>) -> Deflating<Vec<u8>> {
+  #[cfg(feature = "zlib")]
+  return Deflating::ready(deflate_encode(&data));
+
+  #[cfg(not(feature = "zlib"))]
+  Deflating::stream(Deflate {
+    data: data.into_owned(),
+    level: 6,
+  })
+}
+
+#[cfg(feature = "zlib")]
 pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {
   use std::io::Write;
 
@@ -432,21 +329,4 @@ pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {
   // Writing into a `Vec` cannot fail.
   let _ = e.write_all(data);
   e.finish().unwrap_or_default()
-}
-
-fn hex_encode(data: &[u8]) -> Vec<u8> {
-  use std::fmt::Write;
-
-  const COLUMNS: usize = 35;
-  let len = data.len();
-  let capacity = 2 * len + len / COLUMNS;
-  let mut output = String::with_capacity(capacity);
-  for (index, byte) in data.iter().enumerate() {
-    // Writing into a `String` cannot fail.
-    let _ = write!(output, "{byte:02X}");
-    if index % COLUMNS == COLUMNS - 1 {
-      output.push('\n');
-    }
-  }
-  output.into_bytes()
 }

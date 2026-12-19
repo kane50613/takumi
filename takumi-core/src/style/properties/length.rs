@@ -1,3 +1,4 @@
+use crate::decimal::ParseDecimal;
 use std::{fmt, ops::Neg};
 
 pub(crate) use crate::units::{
@@ -204,7 +205,7 @@ impl TailwindPropertyParser for Length {
   const NAMESPACES: &'static [Namespace] = &[Namespace::Spacing];
 
   fn parse_tw(token: &str) -> Option<Self> {
-    if let Ok(value) = token.parse::<f32>() {
+    if let Some(value) = f32::parse_decimal(token) {
       return Some(Length::from_spacing(value));
     }
 

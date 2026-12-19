@@ -1,3 +1,4 @@
+use crate::decimal::ParseDecimal;
 use std::{fmt, sync::Arc};
 
 use bitflags::bitflags;
@@ -419,7 +420,7 @@ impl<'i> FromCss<'i> for TextDecorationThickness {
 
 impl TailwindPropertyParser for TextDecorationThickness {
   fn parse_tw(token: &str) -> Option<Self> {
-    if let Ok(number) = token.parse::<f32>() {
+    if let Some(number) = f32::parse_decimal(token) {
       return Some(Self::Length(Length::Px(number)));
     }
 

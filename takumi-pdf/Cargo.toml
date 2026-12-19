@@ -9,18 +9,23 @@ readme = "README.md"
 rust-version = "1.91"
 
 [features]
-default = ["images", "svg", "font-face", "woff2"]
+default = ["images", "svg", "font-face", "woff2", "zlib"]
 images = ["dep:png", "dep:zune-jpeg", "dep:image-webp"]
 svg = ["takumi-core/svg"]
 # `@font-face` rules, whose files `needs` reports and `Fonts::load_font_file` takes.
 font-face = ["takumi-core/font-face"]
 # Reading WOFF2 fonts.
 woff2 = ["takumi-core/woff2"]
+# Deflating streams with zlib-rs. Without it, a render is a `Deflating` value its caller finishes
+# with the streams its host deflates.
+zlib = ["dep:flate2"]
+# Decomposing text through the JavaScript host's `String.prototype.normalize` in a WebAssembly build,
+# in place of ICU4X.
+host-text = ["dep:js-sys"]
 
 [dependencies]
 typed-builder.workspace = true
 bumpalo.workspace = true
-flate2.workspace = true
 float-cmp.workspace = true
 indexmap.workspace = true
 itoa.workspace = true
@@ -28,13 +33,19 @@ pdf-writer.workspace = true
 rustc-hash.workspace = true
 siphasher.workspace = true
 skrifa.workspace = true
-kurbo.workspace = true
-write-fonts.workspace = true
 xmp-writer.workspace = true
 yoke.workspace = true
 
+[dependencies.flate2]
+workspace = true
+optional = true
+
 [dependencies.icu_normalizer]
 workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.js-sys]
+workspace = true
+optional = true
 
 [dependencies.image-webp]
 workspace = true
@@ -69,12 +80,24 @@ features = ["html", "zlib"]
 
 [dev-dependencies]
 criterion.workspace = true
+flate2.workspace = true
 pretty_assertions.workspace = true
 
+# The examples and benches render whole PDFs, which needs a build that deflates.
 [[bench]]
 name = "images"
 harness = false
+required-features = ["zlib"]
 
 [[bench]]
 name = "pagination"
 harness = false
+required-features = ["zlib"]
+
+[[example]]
+name = "profile"
+required-features = ["zlib"]
+
+[[example]]
+name = "scratch_doc"
+required-features = ["zlib"]

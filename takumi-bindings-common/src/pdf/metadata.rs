@@ -9,6 +9,9 @@ use takumi_pdf::{
 
 use super::{InvalidOption, date::parse_date};
 
+#[cfg(feature = "wasm")]
+mod from_js;
+
 /// A file attached to the document.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,7 +35,7 @@ enum AttachmentData {
 
 /// AFRelationship names accepted from JS.
 #[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String")]
 enum RelationshipInput {
   Source,
   Data,
@@ -93,7 +96,7 @@ pub(crate) enum TaggedInput {
 
 /// The accessibility standard names accepted from JS.
 #[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String")]
 pub(crate) enum AccessibilityInput {
   Ua1,
   Ua2,
@@ -112,23 +115,71 @@ impl From<TaggedInput> for Tagging {
 
 /// PDF/A conformance level names accepted from JS.
 #[derive(Deserialize, Clone, Copy)]
+#[serde(try_from = "String")]
 pub(crate) enum PdfaInput {
-  #[serde(rename = "2a")]
   A2a,
-  #[serde(rename = "3a")]
   A3a,
-  #[serde(rename = "2b")]
   A2b,
-  #[serde(rename = "2u")]
   A2u,
-  #[serde(rename = "3b")]
   A3b,
-  #[serde(rename = "3u")]
   A3u,
-  #[serde(rename = "4")]
   A4,
-  #[serde(rename = "4f")]
   A4f,
+}
+
+impl TryFrom<String> for PdfaInput {
+  type Error = String;
+
+  fn try_from(name: String) -> Result<Self, String> {
+    Ok(match name.as_str() {
+      "2a" => Self::A2a,
+      "3a" => Self::A3a,
+      "2b" => Self::A2b,
+      "2u" => Self::A2u,
+      "3b" => Self::A3b,
+      "3u" => Self::A3u,
+      "4" => Self::A4,
+      "4f" => Self::A4f,
+      _ => {
+        return Err(format!(
+          "`pdfa` must be 2a, 2b, 2u, 3a, 3b, 3u, 4, or 4f, got {name}"
+        ));
+      }
+    })
+  }
+}
+
+impl TryFrom<String> for AccessibilityInput {
+  type Error = String;
+
+  fn try_from(name: String) -> Result<Self, String> {
+    match name.as_str() {
+      "ua1" => Ok(Self::Ua1),
+      "ua2" => Ok(Self::Ua2),
+      _ => Err(format!(
+        "`tagged` must be true, false, ua1, or ua2, got {name}"
+      )),
+    }
+  }
+}
+
+impl TryFrom<String> for RelationshipInput {
+  type Error = String;
+
+  fn try_from(name: String) -> Result<Self, String> {
+    Ok(match name.as_str() {
+      "source" => Self::Source,
+      "data" => Self::Data,
+      "alternative" => Self::Alternative,
+      "supplement" => Self::Supplement,
+      "unspecified" => Self::Unspecified,
+      _ => {
+        return Err(format!(
+          "`relationship` must be source, data, alternative, supplement, or unspecified, got {name}"
+        ));
+      }
+    })
+  }
 }
 
 impl From<PdfaInput> for PdfStandard {

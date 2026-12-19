@@ -1,30 +1,30 @@
 use std::{
   cell::{OnceCell, RefCell},
-  collections::{BTreeMap, BTreeSet, HashSet},
-  num::NonZeroU16,
+  collections::{BTreeMap, HashSet},
+  mem::take,
   rc::Rc,
   sync::Arc,
 };
 
 use indexmap::IndexMap;
 use pdf_writer::{
-  Chunk, Content, Finish, Limits, Name, Obj, Pdf, Ref, Settings, Str, TextStr,
-  types::{StructRole, StructRole2},
+  Chunk, Content, Finish, Limits, Name, Obj, Ref, Settings, Str, TextStr,
+  types::StructRole,
   writers::{OutputIntent, StructTreeRoot},
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use takumi_core::geometry::Size;
+use takumi_core::{geometry::Size, resources::deflate::Deflating};
 
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
 use crate::writer::{
-  chunk_container::ChunkContainer,
+  chunk_container::{Assembly, ChunkContainer},
   color::{CieBasedColorSpace, DeviceColorSpace},
   configure::{Configuration, PdfVersion, ValidationError, Validators},
-  error::{LimitError, WriterError, WriterResult},
+  error::{WriterError, WriterResult},
   graphics::{
-    color::{ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb},
-    icc::ICCBasedColorSpace,
+    color::{ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB},
+    icc::{GREY_ICC, ICCBasedColorSpace, SRGB_ICC},
   },
   interactive::destination::XyzDestination,
   interchange::{
@@ -32,32 +32,20 @@ use crate::writer::{
     outline::Outline,
     tagging::{AnnotationIdentifier, PageTagIdentifier, TagId, TagTree},
   },
-  object_stream::ObjectStreams,
   page::InternalPage,
   resource,
   resource::{Resource, Resourceable},
-  surface::{Location, Surface},
-  text::{Font, FontContainer, FontIdentifier, GlyphId},
+  surface::Location,
+  text::{Font, FontContainer, FontIdentifier},
   util::{NameExt, SipHashable},
 };
 
 const STR_LEN: usize = 32767;
 const NAME_LEN: usize = 127;
 
-// These only apply to PDF 1.4 and PDF/A-1.
-const MAX_FLOAT: f32 = 32767.0;
-const DICT_LEN: usize = 4095;
-const ARRAY_LEN: usize = 8191;
-
 /// Settings that should be applied when creating a PDF document.
 #[derive(Clone, Debug)]
 pub struct SerializeSettings {
-  /// Whether to write PDFs in a way that is easier to inspect manually. This
-  /// will result in larger file sizes.
-  pub pretty: bool,
-  /// Whether content streams should be compressed. Leads to significantly smaller file sizes,
-  /// but also longer running times. It is highly recommended that you set this to `true`.
-  pub compress_content_streams: bool,
   /// Whether device-independent colors should be used instead of
   /// device-dependent ones.
   ///
@@ -65,21 +53,6 @@ pub struct SerializeSettings {
   /// you use. For example, when exporting to PDF/A, this value will be set to
   /// true, regardless of what value will be passed.
   pub no_device_cs: bool,
-  /// Whether the PDF should be ASCII-compatible, i.e. only consist of
-  /// characters in the ASCII range.
-  ///
-  /// Note that this only on a best-effort basis. For example, XMP metadata always
-  /// contains a binary marker. In addition to that, some validators,
-  /// like PDF/A, require that the file header be a binary marker, meaning
-  /// that the header itself will not be ASCII-compatible. Finally, embedded PDFs will
-  /// be embedded as is and not re-encoded with ASCII-compatible encoding.
-  pub ascii_compatible: bool,
-  /// Whether the PDF should include XMP metadata.
-  ///
-  /// Note that this value might be overridden depending on which validator
-  /// you use. For example, when exporting to PDF/A, this value will be set to
-  /// true, regardless of what value will be passed.
-  pub xmp_metadata: bool,
   /// A validator and PDF version used for export.
   ///
   /// In case validation fails, export will fail, and a list of validation errors that
@@ -96,30 +69,10 @@ pub struct SerializeSettings {
   ///
   /// [`validate`]: crate::writer::configure::validate
   pub configuration: Configuration,
-  /// Whether to enable the creation of tagged documents. See the module documentation
-  /// of [`tagging`] for more information about tagged PDF documents.
-  ///
-  /// Note that enabling this does not automatically make your documents tagged, as tagging implies
-  /// enriching the document with semantic information, which the writer cannot do
-  /// for you, since it's content-agnostic. All this setting does is to allow you
-  /// to dynamically disable tagging if you wish to do so. This allows you to write
-  /// your code primarily with tagging in mind, but still allows you to
-  /// disable it dynamically, without having to make any changes to your code.
-  ///
-  /// Note that this value might be overridden depending on which validator
-  /// you use. For example, when exporting with PDF/UA, this value will always
-  /// be set to `true`.
-  ///
-  /// [`tagging`]: crate::writer::interchange::tagging
-  pub enable_tagging: bool,
   /// Written as `/Producer` and `pdf:Producer`, whether or not the document
   /// carries metadata.
   pub producer: String,
-  /// Draws an SVG glyph. The default draws nothing.
-  pub render_svg_glyph_fn: RenderSvgGlyphFn,
 }
-
-pub type RenderSvgGlyphFn = fn(&[u8], rgb::Color, GlyphId, (f32, f32), &mut Surface) -> Option<()>;
 
 impl SerializeSettings {
   pub(crate) fn pdf_version(&self) -> PdfVersion {
@@ -140,15 +93,9 @@ impl SerializeSettings {
 impl Default for SerializeSettings {
   fn default() -> Self {
     Self {
-      pretty: false,
-      ascii_compatible: false,
-      compress_content_streams: true,
       no_device_cs: false,
-      xmp_metadata: true,
       configuration: Configuration::default(),
-      enable_tagging: true,
       producer: crate::PRODUCER.to_string(),
-      render_svg_glyph_fn: |_, _, _, _, _| None,
     }
   }
 }
@@ -258,16 +205,12 @@ impl SerializeContext {
   pub(crate) fn new(mut serialize_settings: SerializeSettings) -> Self {
     // Override flags as required by the validator
     serialize_settings.no_device_cs |= serialize_settings.validators().requires_no_device_cs();
-    serialize_settings.enable_tagging |= serialize_settings.validators().requires_tagging();
-    serialize_settings.xmp_metadata |= serialize_settings.validators().requires_xmp_metadata();
 
     let mut cur_ref = Ref::new(1);
     let page_tree_ref = cur_ref.bump();
     let ssn_ref = cur_ref.bump();
 
-    let chunk_settings = Settings {
-      pretty: serialize_settings.pretty,
-    };
+    let chunk_settings = Settings { pretty: false };
 
     Self {
       cached_mappings: FxHashMap::default(),
@@ -332,10 +275,7 @@ impl SerializeContext {
   }
 
   pub(crate) fn set_tag_tree(&mut self, root: TagTree) {
-    // Only set the tag tree if the user actually enabled tagging.
-    if self.serialize_settings.enable_tagging {
-      self.global_objects.tag_tree = Some(root)
-    }
+    self.global_objects.tag_tree = Some(root)
   }
 
   pub(crate) fn new_ref(&mut self) -> Ref {
@@ -358,10 +298,6 @@ impl SerializeContext {
     Content::with_settings(self.chunk_settings)
   }
 
-  pub(crate) fn new_pdf_with_capacity(&self, capacity: usize) -> Pdf {
-    Pdf::with_settings_and_capacity(self.chunk_settings, capacity)
-  }
-
   pub(crate) fn page_tree_ref(&mut self) -> Ref {
     self.page_tree_ref
   }
@@ -378,7 +314,7 @@ impl SerializeContext {
   pub(crate) fn finish(
     mut self,
     mut chunk_container: ChunkContainer,
-  ) -> WriterResult<(Pdf, Ref, Option<ObjectStreams>)> {
+  ) -> WriterResult<Deflating<Assembly>> {
     // We need to be careful here that we serialize the objects in the right order,
     // as in some cases we use MaybeTake::take to remove an object, which means that
     // no object that is serialized afterwards must depend on it.
@@ -397,33 +333,70 @@ impl SerializeContext {
     self.serialize_tag_tree(&mut chunk_container)?;
     self.serialize_xyz_destinations(&mut chunk_container)?;
 
-    // Create the final PDF.
-    let (pdf, next_ref, object_stream) = chunk_container.finish(&mut self)?;
-    self.register_limits(pdf.limits());
+    chunk_container.finish(&mut self)
+  }
 
-    self.check_validator_limits();
+  pub(crate) fn chunk_settings(&self) -> Settings {
+    self.chunk_settings
+  }
 
-    if !self.validation_errors.is_empty() {
-      // Deduplicate errors, while still preserving order.
-      let mut errors = vec![];
-      let mut seen = HashSet::new();
+  /// What validating the document still checks once its bytes are written, with the errors it
+  /// gave so far.
+  pub(crate) fn validation(&mut self) -> Validation {
+    Validation {
+      validators: self.serialize_settings.validators(),
+      limits: self.limits.clone(),
+      last_ref: self.cur_ref,
+      errors: take(&mut self.validation_errors),
+    }
+  }
+}
 
-      for error in self.validation_errors {
-        if !seen.contains(&error) {
-          seen.insert(error.clone());
-          errors.push(error);
-        }
+/// The validation errors a document gave while it was written, and what it checks of the bytes
+/// its assembly writes.
+pub(crate) struct Validation {
+  validators: Validators,
+  limits: Limits,
+  last_ref: Ref,
+  errors: Vec<(ValidationError, Validators)>,
+}
+
+impl Validation {
+  /// Every validation error the document gives once its bytes reach `written`, without duplicates
+  /// and in the order it gave them.
+  pub(crate) fn check(&self, written: &Limits) -> WriterResult<()> {
+    let mut limits = self.limits.clone();
+    let mut errors = self.errors.clone();
+
+    limits.merge(written);
+
+    let mut register = |error: ValidationError| {
+      if let Some(validators) = self.validators.prohibits(&error) {
+        errors.push((error, validators));
       }
+    };
 
-      return Err(WriterError::Validation(errors));
+    if self.last_ref > Ref::new(8388607) {
+      register(ValidationError::TooManyIndirectObjects);
     }
 
-    if let Some(limit_error) = self.check_version_limits() {
-      return Err(WriterError::Limit(limit_error));
+    if limits.str_len() > STR_LEN {
+      register(ValidationError::TooLongString);
     }
 
-    // Just a sanity check that we've actually processed all items.
-    Ok((pdf, next_ref, object_stream))
+    if limits.name_len() > NAME_LEN {
+      register(ValidationError::TooLongName);
+    }
+
+    if errors.is_empty() {
+      return Ok(());
+    }
+
+    let mut seen = HashSet::new();
+
+    errors.retain(|error| seen.insert(error.clone()));
+
+    Err(WriterError::Validation(errors))
   }
 }
 
@@ -444,35 +417,27 @@ impl SerializeContext {
     page_index: usize,
     num_mcids: i32,
   ) -> Option<i32> {
-    if self.serialize_settings.enable_tagging {
-      if num_mcids == 0 {
-        return None;
-      }
-
-      let id = self.global_objects.struct_parents.len();
-      self
-        .global_objects
-        .struct_parents
-        .push(StructParentElement::Page(page_index, num_mcids));
-      Some(i32::try_from(id).unwrap_or(i32::MAX))
-    } else {
-      None
+    if num_mcids == 0 {
+      return None;
     }
+
+    let id = self.global_objects.struct_parents.len();
+    self
+      .global_objects
+      .struct_parents
+      .push(StructParentElement::Page(page_index, num_mcids));
+    Some(i32::try_from(id).unwrap_or(i32::MAX))
   }
 
   /// Register the struct parent integer in the parent tree.
   /// The annotation parent must be later set using [`Self::set_annotation_parent`].
   pub(crate) fn register_annotation_parent(&mut self, ai: AnnotationIdentifier) -> Option<i32> {
-    if self.serialize_settings.enable_tagging {
-      let id = self.global_objects.struct_parents.len();
-      self
-        .global_objects
-        .struct_parents
-        .push(StructParentElement::Annotation(ai));
-      Some(i32::try_from(id).unwrap_or(i32::MAX))
-    } else {
-      None
-    }
+    let id = self.global_objects.struct_parents.len();
+    self
+      .global_objects
+      .struct_parents
+      .push(StructParentElement::Annotation(ai));
+    Some(i32::try_from(id).unwrap_or(i32::MAX))
   }
 
   pub(crate) fn register_page(&mut self, page: InternalPage) {
@@ -560,18 +525,12 @@ impl SerializeContext {
     cs: ColorSpace,
   ) -> MaybeDeviceColorSpace {
     match cs {
-      ColorSpace::CieBased(CieBasedColorSpace::Srgb) => {
-        MaybeDeviceColorSpace::ColorSpace(self.register_resourceable(
-          chunk_container,
-          ICCBasedColorSpace(self.serialize_settings.pdf_version().rgb_icc()),
-        ))
-      }
-      ColorSpace::CieBased(CieBasedColorSpace::Luma) => {
-        MaybeDeviceColorSpace::ColorSpace(self.register_resourceable(
-          chunk_container,
-          ICCBasedColorSpace(self.serialize_settings.pdf_version().grey_icc()),
-        ))
-      }
+      ColorSpace::CieBased(CieBasedColorSpace::Srgb) => MaybeDeviceColorSpace::ColorSpace(
+        self.register_resourceable(chunk_container, ICCBasedColorSpace(SRGB_ICC.clone())),
+      ),
+      ColorSpace::CieBased(CieBasedColorSpace::Luma) => MaybeDeviceColorSpace::ColorSpace(
+        self.register_resourceable(chunk_container, ICCBasedColorSpace(GREY_ICC.clone())),
+      ),
       ColorSpace::Device(DeviceColorSpace::Gray) => MaybeDeviceColorSpace::DeviceGray,
       ColorSpace::Device(DeviceColorSpace::Rgb) => MaybeDeviceColorSpace::DeviceRgb,
       ColorSpace::Device(DeviceColorSpace::Cmyk) => MaybeDeviceColorSpace::DeviceCMYK,
@@ -590,7 +549,7 @@ impl SerializeContext {
 
       let oi_ref = self.new_ref();
       let mut oi = chunk.indirect(oi_ref).start::<OutputIntent>();
-      let icc_profile = self.serialize_settings.pdf_version().rgb_icc();
+      let icc_profile = SRGB_ICC.clone();
 
       oi.dest_output_profile(self.register_cacheable(chunk_container, icc_profile.clone()))
         .subtype(subtype)
@@ -706,10 +665,6 @@ impl SerializeContext {
         // PDF 2.0 exclusive structure elements.
         role_map.insert(Name(b"Strong"), StructRole::Span);
         role_map.insert(Name(b"Em"), StructRole::Span);
-        for level in self.global_objects.custom_heading_roles.iter() {
-          let role2 = StructRole2::Heading(*level);
-          role_map.insert(role2.to_name(&mut [0; 6]), StructRole::P);
-        }
       } else {
         let mut namespaces = tree.namespaces();
 
@@ -799,52 +754,6 @@ impl SerializeContext {
 
     Ok(())
   }
-
-  fn check_validator_limits(&mut self) {
-    if self.cur_ref > Ref::new(8388607) {
-      self.register_validation_error(ValidationError::TooManyIndirectObjects)
-    }
-
-    if self.limits.str_len() > STR_LEN {
-      self.register_validation_error(ValidationError::TooLongString);
-    }
-
-    if self.limits.name_len() > NAME_LEN {
-      self.register_validation_error(ValidationError::TooLongName);
-    }
-
-    if self.limits.real() > MAX_FLOAT {
-      self.register_validation_error(ValidationError::TooLargeFloat);
-    }
-
-    if self.limits.array_len() > ARRAY_LEN {
-      self.register_validation_error(ValidationError::TooLongArray);
-    }
-
-    if self.limits.dict_entries() > DICT_LEN {
-      self.register_validation_error(ValidationError::TooLongDictionary);
-    }
-  }
-
-  fn check_version_limits(&self) -> Option<LimitError> {
-    if self.serialize_settings.pdf_version() != PdfVersion::Pdf14 {
-      return None;
-    }
-
-    if self.limits.real() > MAX_FLOAT {
-      return Some(LimitError::TooLargeFloat);
-    }
-
-    if self.limits.array_len() > ARRAY_LEN {
-      return Some(LimitError::TooLongArray);
-    }
-
-    if self.limits.dict_entries() > DICT_LEN {
-      return Some(LimitError::TooLongDictionary);
-    }
-
-    None
-  }
 }
 
 #[derive(Default)]
@@ -869,8 +778,6 @@ pub(crate) struct GlobalObjects {
   /// Stores the association of the names of embedded files to their refs,
   /// for the catalog dictionary.
   pub(crate) embedded_files: BTreeMap<String, Ref>,
-  /// A list of custom headings numbers used in the document.
-  pub(crate) custom_heading_roles: BTreeSet<NonZeroU16>,
 }
 
 pub(crate) trait Cacheable: SipHashable {

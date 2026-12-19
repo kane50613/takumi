@@ -69,7 +69,6 @@ impl Font {
     .ok()?;
 
     Some(Font(Arc::new(Prehashed::new(Repr {
-      font_data: data,
       font_ref_yoke,
       font_info,
       advance_widths: AdvanceWidths::default(),
@@ -81,17 +80,8 @@ impl Font {
     self.0.font_info.postscript_name.as_deref()
   }
 
-  /// Return the index of the font.
-  pub(crate) fn index(&self) -> u32 {
-    self.font_info().index
-  }
-
   pub(crate) fn font_info(&self) -> Arc<FontInfo> {
     self.0.font_info.clone()
-  }
-
-  pub(crate) fn variation_coordinates(&self) -> &[(Tag, FiniteF32)] {
-    &self.0.font_info.var_coords
   }
 
   pub(crate) fn cap_height(&self) -> Option<f32> {
@@ -149,10 +139,6 @@ impl Font {
 
   pub(crate) fn outline_glyphs(&self) -> &OutlineGlyphCollection<'_> {
     &self.0.font_ref_yoke.get().outline_glyphs
-  }
-
-  pub(crate) fn font_data(&self) -> Data {
-    self.0.font_data.clone()
   }
 
   /// The lowest codepoint the font's `cmap` maps to `glyph_id`.
@@ -233,8 +219,7 @@ pub(crate) struct FontInfo {
   index: u32,
   checksum: u32,
   data_len: usize,
-  // `location` is derived from `var_coords`, but we need to store `var_coords` it explicitly
-  // so we can later pass it to the subsetter.
+  // `location` is derived from `var_coords`, which also tell instances of one font apart.
   var_coords: Vec<(Tag, FiniteF32)>,
   location: Location,
   units_per_em: u16,
@@ -255,7 +240,6 @@ pub(crate) struct FontInfo {
 
 struct Repr {
   font_info: Arc<FontInfo>,
-  font_data: Data,
   font_ref_yoke: Yoke<FontRefYoke<'static>, Box<YokeData>>,
   /// Each glyph's advance once read: a variable font recomputes it from its variation store on
   /// every read, and a document reads the same few glyphs again and again.

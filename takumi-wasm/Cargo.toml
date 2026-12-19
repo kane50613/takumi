@@ -26,7 +26,7 @@ js-sys.workspace = true
 [dependencies.takumi-bindings-common]
 path = "../takumi-bindings-common"
 default-features = false
-features = ["wasm", "svg"]
+features = ["wasm", "svg", "host-text"]
 
 [dependencies.serde]
 workspace = true

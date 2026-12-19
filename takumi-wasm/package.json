@@ -352,7 +352,7 @@
     }
   },
   "scripts": {
-    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' && bun ../scripts/wasm-split.mts pkg takumi_wasm chunks.json && bun build:js",
+    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' --config 'profile.release.package.takumi-pdf.opt-level=\"z\"' --config 'profile.release.package.pdf-writer.opt-level=\"z\"' --config 'profile.release.package.xmp-writer.opt-level=\"z\"' --config 'profile.release.package.takumi-bindings-common.opt-level=\"z\"' --config 'profile.release.package.takumi-wasm.opt-level=\"z\"' && bun ../scripts/wasm-split.mts pkg takumi_wasm chunks.json && bun build:js",
     "build:js": "tsdown",
     "build:debug": "wasm-pack build --no-pack --dev --out-dir pkg --target web -- --locked && bun build:js",
     "publish-lint": "attw --pack . && publint --strict .",

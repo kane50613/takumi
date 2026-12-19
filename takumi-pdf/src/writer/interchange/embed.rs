@@ -3,15 +3,16 @@
 use std::ops::DerefMut;
 
 use pdf_writer::{Finish, Name, Ref, Str, TextStr};
+use takumi_core::resources::deflate::Deflating;
 
 use crate::writer::{
   Data,
-  chunk_container::ChunkContainer,
-  configure::{PdfVersion, ValidationError},
+  chunk_container::{ChunkContainer, StreamChunk},
+  configure::ValidationError,
   interchange::metadata::pdf_date,
   metadata::DateTime,
   serialize::{Cacheable, SerializeContext},
-  stream::FilterStreamBuilder,
+  stream::FilterStream,
   surface::Location,
   util::NameExt,
 };
@@ -65,59 +66,68 @@ impl Cacheable for EmbeddedFile {
       self.location,
     ));
 
-    let chunk = &mut chunk_container.non_stream.embedded_files;
-    let mut stream_chunk = sc.new_chunk();
     let stream_ref = sc.new_ref();
-
     let file_stream = match self.compress {
-      Some(true) => FilterStreamBuilder::new_from_binary_data(self.data.as_ref()),
-      Some(false) => FilterStreamBuilder::new_from_uncompressed(self.data.as_ref()),
-      None => FilterStreamBuilder::new_auto_compressed(self.data.as_ref()),
-    }
-    .finish(&sc.serialize_settings());
+      Some(true) => FilterStream::deflate(self.data.as_ref()),
+      Some(false) => Deflating::ready(FilterStream::new_from_uncompressed(
+        self.data.as_ref().to_vec(),
+      )),
+      None => FilterStream::new_auto_compressed(self.data.as_ref()),
+    };
 
-    let mut embedded_file_stream =
-      stream_chunk.embedded_file(stream_ref, file_stream.encoded_data());
-    file_stream.write_filters(embedded_file_stream.deref_mut().deref_mut());
-
-    if let Some(mime_type) = &self.mime_type {
-      embedded_file_stream.subtype(mime_type.0.to_pdf_name());
-    } else {
+    if self.mime_type.is_none() {
       sc.register_validation_error(ValidationError::EmbeddedFile(
         EmbedError::MissingMimeType,
         self.location,
       ));
     }
 
-    let mut params = embedded_file_stream.params();
-    params.size(self.data.as_ref().len() as i32);
-
-    if let Some(date_time) = &self.modification_date {
-      let date = pdf_date(*date_time);
-      params.modification_date(date);
-    } else {
+    if self.modification_date.is_none() {
       sc.register_validation_error(ValidationError::EmbeddedFile(
         EmbedError::MissingDate,
         self.location,
       ));
     }
 
-    params.finish();
-    embedded_file_stream.finish();
+    let mime_type = self.mime_type.clone();
+    let size = self.data.as_ref().len() as i32;
+    let date = self.modification_date.map(pdf_date);
+    let stream_chunk = StreamChunk::write(
+      sc,
+      vec![stream_ref],
+      file_stream,
+      move |stream_chunk, file_stream| {
+        let mut embedded_file_stream =
+          stream_chunk.embedded_file(stream_ref, file_stream.encoded_data());
+        file_stream.write_filters(embedded_file_stream.deref_mut().deref_mut());
+
+        if let Some(mime_type) = &mime_type {
+          embedded_file_stream.subtype(mime_type.0.to_pdf_name());
+        }
+
+        let mut params = embedded_file_stream.params();
+        params.size(size);
+
+        if let Some(date) = date {
+          params.modification_date(date);
+        }
+
+        params.finish();
+        embedded_file_stream.finish();
+      },
+    );
+
+    let chunk = &mut chunk_container.non_stream.embedded_files;
 
     let mut file_spec = chunk.file_spec(root_ref);
     file_spec.path(Str(self.path.as_bytes()));
 
-    if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf17 {
-      file_spec.unic_file(TextStr(&self.path));
-    }
+    file_spec.unic_file(TextStr(&self.path));
 
     let mut ef = file_spec.insert(Name(b"EF")).dict();
     ef.pair(Name(b"F"), stream_ref);
 
-    if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf17 {
-      ef.pair(Name(b"UF"), stream_ref);
-    }
+    ef.pair(Name(b"UF"), stream_ref);
 
     ef.finish();
 

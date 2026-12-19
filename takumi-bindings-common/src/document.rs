@@ -65,8 +65,9 @@ pub trait Document<C: Context> {
     inputs: Inputs<'_>,
   ) -> Result<Rendering<Self::Output>, C::Error>;
 
-  /// The output the last render held, from the zlib streams of the data it gave in order.
-  fn finish(&mut self, _streams: Vec<Vec<u8>>) -> Result<Self::Output, C::Error> {
+  /// The output the last render held, from the zlib streams of the data it gave in order, or more
+  /// data to deflate before the output finishes.
+  fn finish(&mut self, _streams: Vec<Vec<u8>>) -> Result<Rendering<Self::Output>, C::Error> {
     Err(nothing_held::<C>())
   }
 }
@@ -123,9 +124,9 @@ impl<C: Context, D: Document<C>> Document<C> for Work<D> {
     }
   }
 
-  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Self::Output, C::Error> {
+  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Rendering<Self::Output>, C::Error> {
     match self {
-      Self::Render(document) => document.finish(streams).map(Settled::Rendered),
+      Self::Render(document) => Ok(document.finish(streams)?.map(Settled::Rendered)),
       Self::Register(_) => Err(nothing_held::<C>()),
     }
   }
@@ -174,7 +175,8 @@ pub fn advance<C: Context, D: Document<C>>(
       .and_then(|streams| document.finish(streams));
 
     return match finished {
-      Ok(output) => Stepped::Output(output, warnings),
+      Ok(Rendering::Output(output)) => Stepped::Output(output, warnings),
+      Ok(Rendering::Deflate(data)) => Stepped::Needs(job.compress(data, warnings)),
       Err(error) => Stepped::Failed(error, warnings),
     };
   }
@@ -306,8 +308,46 @@ mod tests {
       }]))
     }
 
-    fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Vec<Vec<u8>>, String> {
-      Ok(streams)
+    fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Rendering<Vec<Vec<u8>>>, String> {
+      Ok(Rendering::Output(streams))
+    }
+  }
+
+  /// A document that deflates in two rounds, as a PDF deflates its streams and then the
+  /// cross-reference stream their lengths place.
+  #[derive(Default)]
+  struct DeflatedTwice {
+    first: Option<Vec<Vec<u8>>>,
+  }
+
+  impl Document<Host> for DeflatedTwice {
+    type Output = Vec<Vec<u8>>;
+
+    fn read(&mut self, _: &Host, _: Inputs<'_>) -> Result<RenderNeeds, String> {
+      Ok(RenderNeeds::default())
+    }
+
+    fn render(
+      &mut self,
+      context: &Host,
+      inputs: Inputs<'_>,
+    ) -> Result<Rendering<Self::Output>, String> {
+      Deflated.render(context, inputs)
+    }
+
+    fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Rendering<Self::Output>, String> {
+      let Some(first) = self.first.take() else {
+        self.first = Some(streams);
+
+        return Ok(Rendering::Deflate(vec![Deflate {
+          data: b"xref".to_vec(),
+          level: 6,
+        }]));
+      };
+
+      Ok(Rendering::Output(
+        first.into_iter().chain(streams).collect(),
+      ))
     }
   }
 
@@ -355,6 +395,47 @@ mod tests {
     };
 
     assert_eq!(streams, [b"stream".to_vec()]);
+    job.close(&host.fonts);
+  }
+
+  #[test]
+  fn a_finish_that_deflates_again_asks_the_host_once_more() {
+    let host = host();
+    let mut job = Job::new(&host.fonts, JobPlan::default(), Vec::new());
+    let mut document = DeflatedTwice::default();
+    let answer = || from_str(r#"{ "compressed": [{ "blob": 0 }] }"#).unwrap();
+
+    advance(
+      &mut job,
+      &host,
+      &mut document,
+      Answer::default(),
+      Vec::new(),
+    );
+
+    let Stepped::Needs(needs) = advance(
+      &mut job,
+      &host,
+      &mut document,
+      answer(),
+      vec![b"stream".to_vec()],
+    ) else {
+      panic!("the second round asked for nothing");
+    };
+
+    assert_eq!(needs.compress[0].data, b"xref");
+
+    let Stepped::Output(streams, _) = advance(
+      &mut job,
+      &host,
+      &mut document,
+      answer(),
+      vec![b"xref stream".to_vec()],
+    ) else {
+      panic!("the job did not finish");
+    };
+
+    assert_eq!(streams, [b"stream".to_vec(), b"xref stream".to_vec()]);
     job.close(&host.fonts);
   }
 

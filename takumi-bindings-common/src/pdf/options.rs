@@ -21,6 +21,9 @@ use takumi_pdf::{
   Band, PageMargin, PageMargins, PageOptions, PageOverride, PageRange, PageRules, UncoveredText,
 };
 
+#[cfg(feature = "wasm")]
+mod from_js;
+
 use super::{
   InvalidOption,
   metadata::{AttachmentInput, MetadataInput, PdfaInput, TaggedInput},
@@ -75,10 +78,21 @@ enum SideInput {
 
 /// A margin the renderer sizes itself.
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String")]
 enum MarginKeyword {
   /// The space the band on that side takes.
   Auto,
+}
+
+impl TryFrom<String> for MarginKeyword {
+  type Error = String;
+
+  fn try_from(name: String) -> Result<Self, String> {
+    match name.as_str() {
+      "auto" => Ok(Self::Auto),
+      _ => Err(format!("a margin keyword must be auto, got {name}")),
+    }
+  }
 }
 
 impl SideInput {
@@ -238,11 +252,26 @@ pub struct PdfRenderOptions {
 
 /// `uncoveredText` names accepted from JS.
 #[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String")]
 pub(crate) enum UncoveredTextInput {
   Error,
   Placeholder,
   Blank,
+}
+
+impl TryFrom<String> for UncoveredTextInput {
+  type Error = String;
+
+  fn try_from(name: String) -> Result<Self, String> {
+    match name.as_str() {
+      "error" => Ok(Self::Error),
+      "placeholder" => Ok(Self::Placeholder),
+      "blank" => Ok(Self::Blank),
+      _ => Err(format!(
+        "`uncoveredText` must be error, placeholder, or blank, got {name}"
+      )),
+    }
+  }
 }
 
 impl From<UncoveredTextInput> for UncoveredText {
@@ -436,5 +465,46 @@ pub(crate) fn resolve_geometry(
         options.margin.as_ref(),
       )?),
     )),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use serde_json::from_str;
+
+  use super::*;
+
+  #[test]
+  fn names_read_into_their_variants() {
+    let options: PdfRenderOptions =
+      from_str(r#"{"pdfa":"2b","tagged":"ua1","uncoveredText":"blank","margin":{"top":"auto"}}"#)
+        .unwrap();
+
+    assert!(matches!(options.pdfa, Some(PdfaInput::A2b)));
+    assert!(matches!(
+      options.tagged,
+      Some(TaggedInput::Accessibility(_))
+    ));
+    assert!(matches!(
+      options.uncovered_text,
+      Some(UncoveredTextInput::Blank)
+    ));
+    assert!(matches!(
+      options.margin,
+      Some(MarginInput::Sides {
+        top: Some(SideInput::Keyword(MarginKeyword::Auto)),
+        ..
+      })
+    ));
+  }
+
+  #[test]
+  fn an_unknown_name_names_the_option() {
+    let error = from_str::<PdfRenderOptions>(r#"{"pdfa":"9z"}"#)
+      .err()
+      .unwrap()
+      .to_string();
+
+    assert!(error.starts_with("`pdfa` must be 2a, 2b, 2u, 3a, 3b, 3u, 4, or 4f, got 9z"));
   }
 }

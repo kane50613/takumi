@@ -16,7 +16,7 @@ use takumi_core::{
 };
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
+  chunk_container::{ChunkContainer, StreamChunk},
   configure::ValidationError,
   geom::{expand, rotation_at},
   graphics::{
@@ -27,7 +27,7 @@ use crate::writer::{
   resource,
   resource::Resourceable,
   serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
-  stream::FilterStreamBuilder,
+  stream::FilterStream,
 };
 
 #[derive(Debug, Hash, Eq, PartialEq, Clone, Copy)]
@@ -260,8 +260,6 @@ impl Cacheable for ShadingFunction {
     chunk_container: &mut ChunkContainer,
     root_ref: Ref,
   ) {
-    let mut stream_chunk = sc.new_chunk();
-
     match &self.0.properties {
       GradientProperties::RadialAxialGradient(rag) => {
         let shading_cs = shading_color_space(sc, rag.stops[0].color.clone(), self.0.use_opacities);
@@ -281,20 +279,18 @@ impl Cacheable for ShadingFunction {
         let shading_cs = shading_color_space(sc, psg.stops[0].color.clone(), self.0.use_opacities);
         let registered_cs = sc.register_colorspace(chunk_container, shading_cs);
         let chunk = &mut chunk_container.non_stream.shading_functions;
-        serialize_postscript_shading(
+        let function = serialize_postscript_shading(
           sc,
           chunk,
-          &mut stream_chunk,
           root_ref,
           psg,
           self.0.use_opacities,
           registered_cs,
-        )
+        );
+
+        chunk_container.streams.shading_functions.push(function);
       }
     }
-
-    // Note: The stream chunk might be empty.
-    chunk_container.streams.shading_functions.push(stream_chunk);
   }
 }
 
@@ -313,17 +309,16 @@ fn shading_color_space(sc: &mut SerializeContext, color: Color, use_opacities: b
 fn serialize_postscript_shading(
   sc: &mut SerializeContext,
   chunk: &mut Chunk,
-  stream_chunk: &mut Chunk,
   root_ref: Ref,
   post_script_gradient: &PostScriptGradient,
   use_opacities: bool,
   cs: MaybeDeviceColorSpace,
-) {
+) -> StreamChunk {
   let domain = post_script_gradient.domain;
 
   let bump = Bump::new();
-  let function_ref =
-    select_postscript_function(post_script_gradient, stream_chunk, sc, &bump, use_opacities);
+  let (function_ref, function) =
+    select_postscript_function(post_script_gradient, sc, &bump, use_opacities);
   let mut shading = chunk.function_shading(root_ref);
   shading.shading_type(FunctionShadingType::Function);
 
@@ -337,6 +332,8 @@ fn serialize_postscript_shading(
 
   shading.domain([domain.left, domain.right, domain.top, domain.bottom]);
   shading.finish();
+
+  function
 }
 
 fn serialize_axial_radial_shading(
@@ -466,17 +463,54 @@ fn separate_coincident_stops(stops: &mut Vec<Stop>) {
 
 fn select_postscript_function(
   properties: &PostScriptGradient,
-  chunk: &mut Chunk,
   sc: &mut SerializeContext,
   bump: &Bump,
   use_opacities: bool,
-) -> Ref {
+) -> (Ref, StreamChunk) {
   debug_assert!(properties.stops.len() > 1);
 
   match properties.gradient_type {
-    GradientType::Linear => serialize_linear_postscript(properties, chunk, sc, use_opacities),
-    GradientType::Sweep => serialize_sweep_postscript(properties, chunk, sc, bump, use_opacities),
+    GradientType::Linear => serialize_linear_postscript(properties, sc, use_opacities),
+    GradientType::Sweep => serialize_sweep_postscript(properties, sc, bump, use_opacities),
   }
+}
+
+/// The PostScript function `code` encodes over the gradient's domain, written once it deflates.
+fn postscript_function(
+  sc: &mut SerializeContext,
+  code: &[PostScriptOp],
+  properties: &PostScriptGradient,
+  use_opacities: bool,
+) -> (Ref, StreamChunk) {
+  let root_ref = sc.new_ref();
+  let encoded = PostScriptOp::encode(code);
+  let domain = [
+    properties.domain.left,
+    properties.domain.right,
+    properties.domain.top,
+    properties.domain.bottom,
+  ];
+
+  sc.register_limits(encoded.limits());
+
+  let chunk = StreamChunk::write(
+    sc,
+    vec![root_ref],
+    FilterStream::deflate(encoded.as_slice()),
+    move |chunk, encoded| {
+      let mut postscript_function = chunk.post_script_function(root_ref, encoded.encoded_data());
+      encoded.write_filters(postscript_function.deref_mut().deref_mut());
+      postscript_function.domain(domain);
+
+      if use_opacities {
+        postscript_function.range([0.0, 1.0]);
+      } else {
+        postscript_function.range([0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
+      }
+    },
+  );
+
+  (root_ref, chunk)
 }
 
 // Not working yet
@@ -511,14 +545,11 @@ fn select_postscript_function(
 
 fn serialize_sweep_postscript(
   properties: &PostScriptGradient,
-  chunk: &mut Chunk,
   sc: &mut SerializeContext,
   bump: &Bump,
   use_opacities: bool,
-) -> Ref {
+) -> (Ref, StreamChunk) {
   use pdf_writer::types::PostScriptOp::*;
-
-  let root_ref = sc.new_ref();
 
   let min: f32 = properties.min;
   let max: f32 = properties.max;
@@ -551,26 +582,7 @@ fn serialize_sweep_postscript(
   encode_spread_method(min, max, &mut code, bump, properties.spread_method);
   encode_postscript_stops(&properties.stops, min, max, &mut code, bump, use_opacities);
 
-  let encoded = PostScriptOp::encode(&code);
-  sc.register_limits(encoded.limits());
-  let encoded = FilterStreamBuilder::new_from_content_stream(&encoded, &sc.serialize_settings())
-    .finish(&sc.serialize_settings());
-  let mut postscript_function = chunk.post_script_function(root_ref, encoded.encoded_data());
-  encoded.write_filters(postscript_function.deref_mut().deref_mut());
-  postscript_function.domain([
-    properties.domain.left,
-    properties.domain.right,
-    properties.domain.top,
-    properties.domain.bottom,
-  ]);
-
-  if use_opacities {
-    postscript_function.range([0.0, 1.0]);
-  } else {
-    postscript_function.range([0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
-  }
-
-  root_ref
+  postscript_function(sc, &code, properties, use_opacities)
 }
 
 const MAX_POSTSCRIPT_STOPS: usize = 97;
@@ -594,14 +606,12 @@ fn trim_stops(stops: &[Stop]) -> Vec<Stop> {
 
 fn serialize_linear_postscript(
   properties: &PostScriptGradient,
-  chunk: &mut Chunk,
   sc: &mut SerializeContext,
   use_opacities: bool,
-) -> Ref {
+) -> (Ref, StreamChunk) {
   use pdf_writer::types::PostScriptOp::*;
 
   let bump = Bump::new();
-  let root_ref = sc.new_ref();
 
   let min: f32 = properties.min;
   let max: f32 = properties.max;
@@ -617,26 +627,7 @@ fn serialize_linear_postscript(
   encode_spread_method(min, max, &mut code, &bump, properties.spread_method);
   encode_postscript_stops(&properties.stops, min, max, &mut code, &bump, use_opacities);
 
-  let encoded = PostScriptOp::encode(&code);
-  sc.register_limits(encoded.limits());
-  let encoded = FilterStreamBuilder::new_from_content_stream(&encoded, &sc.serialize_settings())
-    .finish(&sc.serialize_settings());
-  let mut postscript_function = chunk.post_script_function(root_ref, encoded.encoded_data());
-  encoded.write_filters(postscript_function.deref_mut().deref_mut());
-  postscript_function.domain([
-    properties.domain.left,
-    properties.domain.right,
-    properties.domain.top,
-    properties.domain.bottom,
-  ]);
-
-  if use_opacities {
-    postscript_function.range([0.0, 1.0]);
-  } else {
-    postscript_function.range([0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
-  }
-
-  root_ref
+  postscript_function(sc, &code, properties, use_opacities)
 }
 
 /// Postscript code that, given an arbitrary x coordinate, normalizes it to an x coordinate

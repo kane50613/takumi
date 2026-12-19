@@ -104,7 +104,7 @@ impl Coded for takumi_pdf::PdfError {
       PdfError::Render(error) => error.code(),
       PdfError::Font(_) | PdfError::UncoveredCharacters(_) => ErrorCode::Font,
       PdfError::UndrawableImage(_) => ErrorCode::Image,
-      PdfError::Writer(_) => ErrorCode::Encode,
+      PdfError::Writer(_) | PdfError::Deflate(_) => ErrorCode::Encode,
       PdfError::InvalidPageSize
       | PdfError::MissingViewport
       | PdfError::InvalidStandard

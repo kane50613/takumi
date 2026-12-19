@@ -2,15 +2,14 @@
 
 use std::{cell::OnceCell, ops::DerefMut};
 
-use pdf_writer::{Chunk, Finish, Ref, types::TabOrder};
+use pdf_writer::{Finish, Ref, types::TabOrder};
 use takumi_core::{
   geometry::{Rect, Size},
   style::Affine,
 };
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
-  configure::{ValidationError, validate::VersionedFeature},
+  chunk_container::{ChunkContainer, StreamChunk},
   content::ContentBuilder,
   error::WriterResult,
   geom::{UNIT_RECT, pdf_rect},
@@ -18,7 +17,7 @@ use crate::writer::{
   interchange::tagging::{AnnotationIdentifier, Identifier, PageTagIdentifier},
   resource::ResourceDictionary,
   serialize::SerializeContext,
-  stream::{FilterStreamBuilder, Stream},
+  stream::{FilterStream, Stream},
   surface::Surface,
 };
 
@@ -125,11 +124,7 @@ impl<'a> Page<'a> {
       self.num_mcids = num_mcids;
     });
 
-    let page_identifier = if self.sc.serialize_settings().enable_tagging {
-      Some(PageTagIdentifier::new(self.page_index, 0))
-    } else {
-      None
-    };
+    let page_identifier = Some(PageTagIdentifier::new(self.page_index, 0));
 
     Surface::new(
       self.sc,
@@ -182,7 +177,7 @@ impl Drop for Page<'_> {
 pub(crate) struct InternalPage {
   pub stream_ref: Ref,
   pub stream_resources: ResourceDictionary,
-  pub stream_chunk: Chunk,
+  pub stream_chunk: StreamChunk,
   pub page_settings: PageSettings,
   pub page_index: usize,
   pub struct_parent: Option<i32>,
@@ -203,20 +198,22 @@ impl InternalPage {
     }
 
     let stream_ref = sc.new_ref();
-    let mut chunk = sc.new_chunk();
-    let serialize_settings = sc.serialize_settings();
-    let page_stream =
-      FilterStreamBuilder::new_from_content_stream(&stream.content, &serialize_settings)
-        .finish(&serialize_settings);
-    let mut content = chunk.stream(stream_ref, page_stream.encoded_data());
+    let stream_chunk = StreamChunk::write(
+      sc,
+      vec![stream_ref],
+      FilterStream::deflate(stream.content),
+      move |chunk, page_stream| {
+        let mut content = chunk.stream(stream_ref, page_stream.encoded_data());
 
-    page_stream.write_filters(content.deref_mut());
-    content.finish();
+        page_stream.write_filters(content.deref_mut());
+        content.finish();
+      },
+    );
 
     Self {
       stream_resources: stream.resource_dictionary,
       stream_ref,
-      stream_chunk: chunk,
+      stream_chunk,
       struct_parent,
       annotations,
       page_settings,
@@ -280,33 +277,16 @@ impl InternalPage {
     // accessibility validator or one requiring tags to decide whether to
     // force the key.
     //
-    // Since forcing `/Tabs S` unconditionally for PDF/A and PDF/UA files
-    // targeting PDF 1.4 and below would unconditionally raise a
-    // `RequiresNewerPdfVersion(StructureOrderTabbing, _)` error, we also
-    // check the target version.
-    //
     // [1]: https://helpx.adobe.com/acrobat/using/create-verify-pdf-accessibility.html#TabOrder "Create and verify PDF accessibility (Acrobat Pro): Tab order"
-    if (!self.annotations.is_empty()
-      || ((sc
+    if !self.annotations.is_empty()
+      || sc
         .serialize_settings()
         .validators()
         .accessibility()
         .is_some()
-        || sc.serialize_settings().validators().requires_tagging())
-        && sc.serialize_settings().pdf_version()
-          >= VersionedFeature::StructureOrderTabbing.minimum_pdf_version()))
-      && sc.serialize_settings().enable_tagging
+      || sc.serialize_settings().validators().requires_tagging()
     {
-      if sc.serialize_settings().pdf_version()
-        >= VersionedFeature::StructureOrderTabbing.minimum_pdf_version()
-      {
-        page.tab_order(TabOrder::StructureOrder);
-      } else {
-        sc.register_validation_error(ValidationError::RequiresNewerPdfVersion(
-          VersionedFeature::StructureOrderTabbing,
-          sc.location,
-        ));
-      }
+      page.tab_order(TabOrder::StructureOrder);
     }
 
     page.parent(sc.page_tree_ref());

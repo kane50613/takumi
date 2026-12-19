@@ -50,19 +50,6 @@ pub enum ValidationError {
   ///
   /// Can for example occur if the font name is too long.
   TooLongName,
-  /// There was an array that was longer than the maximum allowed length (8191).
-  /// Can only occur for PDF 1.4.
-  ///
-  /// Can for example occur if a text too long was written.
-  TooLongArray,
-  /// There was a dictionary with more entries than the maximum allowed (4095).
-  /// Can only occur for PDF 1.4.
-  ///
-  /// Can for example occur if too many annotations are added to a page.
-  TooLongDictionary,
-  /// There was a float that is higher than the maximum allowed (32767).
-  /// Can only occur for PDF 1.4.
-  TooLargeFloat,
   /// The PDF exceeds the upper limit for indirect objects (8388607).
   ///
   /// Occurs if the PDF is simply too long.
@@ -122,40 +109,12 @@ pub enum ValidationError {
   // We need this because for some standards we need to add the
   // xmp:History attribute.
   MissingDocumentDate,
-  /// The PDF contains transparency, which is forbidden by some standards (e.g. PDF/A-1).
-  Transparency(Option<Location>),
   /// The PDF contains an image with `interpolate` set to `true`.
   ImageInterpolation(Option<Location>),
   /// The PDF contains an embedded file.
   EmbeddedFile(EmbedError, Option<Location>),
   /// The PDF contains no tagging.
   MissingTagging,
-  /// The PDF contains another embedded PDF.
-  ///
-  /// This is currently forbidden in validated export because we cannot manually verify
-  /// whether the file actually fulfills all the criteria for the export mode.
-  EmbeddedPDF(Option<Location>),
-  /// A feature only available in a later PDF version was required.
-  RequiresNewerPdfVersion(VersionedFeature, Option<Location>),
-}
-
-/// Features that may require a later PDF version than the current one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum VersionedFeature {
-  /// Tabbing through the document according to the structure order.
-  StructureOrderTabbing,
-  /// Scope attribute for table header cells.
-  TableHeaderScope,
-}
-
-impl VersionedFeature {
-  /// Get the minimum PDF version required for this feature.
-  pub fn minimum_pdf_version(&self) -> PdfVersion {
-    match self {
-      VersionedFeature::StructureOrderTabbing => PdfVersion::Pdf15,
-      VersionedFeature::TableHeaderScope => PdfVersion::Pdf15,
-    }
-  }
 }
 
 /// Collection of validators with at most one validator for each standard.
@@ -213,24 +172,12 @@ impl Validators {
     self.into_iter().any(Validator::requires_tagging)
   }
 
-  /// Whether XMP metadata must be written.
-  pub(crate) fn requires_xmp_metadata(self) -> bool {
-    self.into_iter().any(Validator::requires_xmp_metadata)
-  }
-
   /// Whether any extension schemata should be descibed using the "pdfaSchema"
   /// namespace.
   fn requires_xmp_metadata_extension_schema(self) -> bool {
     self
       .a
       .is_some_and(Archival::requires_xmp_metadata_extension_schema)
-  }
-
-  /// Whether the `instanceID` field is allowed in XMP.
-  pub(crate) fn prohibits_instance_id_in_xmp_metadata(self) -> bool {
-    self
-      .a
-      .is_some_and(Archival::prohibits_instance_id_in_xmp_metadata)
   }
 
   /// Whether the xmpMM:History entry is required.
@@ -243,11 +190,6 @@ impl Validators {
   /// Whether the `/Info` dictionary is allowed in the file trailer.
   pub(crate) fn prohibits_info_dict(self) -> bool {
     self.a.is_some_and(Archival::prohibits_info_dict)
-  }
-
-  /// Whether a non-printable file header is mandatory.
-  pub(crate) fn requires_binary_header(self) -> bool {
-    self.a.is_some_and(Archival::requires_binary_header)
   }
 
   /// Whether the `EmbeddedFiles` key in the name dictionary of the document
@@ -364,13 +306,6 @@ impl Validator {
     }
   }
 
-  fn requires_xmp_metadata(self) -> bool {
-    match self {
-      Self::A(a) => a.requires_xmp_metadata(),
-      Self::Ua(ua) => ua.requires_xmp_metadata(),
-    }
-  }
-
   /// Minimum PDF version required to use this validator, if any.
   pub fn min(self) -> Option<PdfVersion> {
     match self {
@@ -412,30 +347,6 @@ impl From<Accessibility> for Validator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[allow(non_camel_case_types)]
 pub enum Archival {
-  /// The validator for the PDF/A-1a standard.
-  ///
-  /// **Requirements**:
-  /// - All requirements of PDF/A-1b.
-  /// - You need to follow all requirements outlined in the _Other Notes_ section of the
-  ///   [`tagging`] module.
-  /// - You need to follow all best practices when using [tags](`crate::writer::interchange::tagging::Tag`), as outlined in the documentation
-  ///   of each tag.
-  /// - Artifacts such as page numbers, backgrounds, cut marks and color bars should be specified
-  ///   correspondingly as artifacts.
-  /// - Word boundaries need to be explicitly specified with a space. The same applies to words at
-  ///   the end of a line that are not followed by punctuation.
-  /// - To the fullest extent possible, the logical structure of the document should be encoded
-  ///   correspondingly in the tag tree using appropriate grouping tags.
-  /// - Language identifiers used must be valid according to RFC 3066.
-  /// - You should provide an alternate text to span content tags, if applicable.
-  /// - You should provide the expansion of abbreviations to span content tags, if applicable.
-  ///
-  /// [`tagging`]: crate::writer::interchange::tagging
-  A1_A,
-  /// The validator for the PDF/A-1b standard.
-  ///
-  /// **Requirements**: -
-  A1_B,
   /// The validator for the PDF/A-2a standard.
   ///
   /// **Requirements**:
@@ -492,60 +403,11 @@ pub enum Archival {
   /// **Requirements**:
   /// - All requirements of PDF/A-4
   A4F,
-  /// The validator for the PDF/A-4e standard.
-  ///
-  /// **Requirements**:
-  /// - All requirements of PDF/A-4
-  A4E,
 }
 
 impl Archival {
   fn prohibits(self, error: &ValidationError) -> bool {
     match (self, error) {
-      // Forbidden under all PDF/A-1 profiles.
-      (
-        Self::A1_A | Self::A1_B,
-        ValidationError::TooLongString
-        | ValidationError::TooLongName
-        | ValidationError::TooLongArray
-        | ValidationError::TooLongDictionary
-        | ValidationError::TooLargeFloat
-        | ValidationError::TooManyIndirectObjects
-        | ValidationError::TooHighQNestingLevel
-        | ValidationError::ContainsPostScript(_)
-        | ValidationError::MissingCMYKProfile
-        | ValidationError::RestrictedLicense(_)
-        | ValidationError::MissingDocumentDate
-        | ValidationError::Transparency(_)
-        | ValidationError::ImageInterpolation(_)
-        | ValidationError::EmbeddedFile(EmbedError::Existence, _)
-        | ValidationError::EmbeddedPDF(_),
-      ) => true,
-      // Allowed under all PDF/A-1 profiles.
-      (
-        Self::A1_A | Self::A1_B,
-        ValidationError::InvalidCodepointMapping(_, _, _, _)
-        | ValidationError::UnicodePrivateArea(_, _, _, _)
-        | ValidationError::NoDocumentTitle
-        | ValidationError::MissingHeadingTitle
-        | ValidationError::MissingDocumentOutline
-        | ValidationError::EmbeddedFile(_, _)
-        | ValidationError::RequiresNewerPdfVersion(
-          VersionedFeature::StructureOrderTabbing | VersionedFeature::TableHeaderScope,
-          _,
-        ),
-      ) => false,
-      // Forbidden under PDF/A-1a but allowed under PDF/A-1b.
-      (
-        Self::A1_A | Self::A1_B,
-        ValidationError::ContainsNotDefGlyph(_, _, _)
-        | ValidationError::NoCodepointMapping(_, _, _)
-        | ValidationError::NoDocumentLanguage
-        | ValidationError::MissingAltText(_)
-        | ValidationError::MissingAnnotationAltText(_)
-        | ValidationError::MissingTagging,
-      ) => self == Self::A1_A,
-
       // Forbidden under all PDF/A-2 and PDF/A-3 profiles.
       (
         Self::A2_A | Self::A2_B | Self::A2_U | Self::A3_A | Self::A3_B | Self::A3_U,
@@ -558,23 +420,14 @@ impl Archival {
         | ValidationError::ContainsNotDefGlyph(_, _, _)
         | ValidationError::RestrictedLicense(_)
         | ValidationError::MissingDocumentDate
-        | ValidationError::ImageInterpolation(_)
-        | ValidationError::EmbeddedPDF(_),
+        | ValidationError::ImageInterpolation(_),
       ) => true,
       // Allowed under all PDF/A-2 and PDF/A-3 profiles.
       (
         Self::A2_A | Self::A2_B | Self::A2_U | Self::A3_A | Self::A3_B | Self::A3_U,
-        ValidationError::TooLongArray
-        | ValidationError::TooLongDictionary
-        | ValidationError::TooLargeFloat
-        | ValidationError::NoDocumentTitle
-        | ValidationError::Transparency(_)
+        ValidationError::NoDocumentTitle
         | ValidationError::MissingHeadingTitle
-        | ValidationError::MissingDocumentOutline
-        | ValidationError::RequiresNewerPdfVersion(
-          VersionedFeature::StructureOrderTabbing | VersionedFeature::TableHeaderScope,
-          _,
-        ),
+        | ValidationError::MissingDocumentOutline,
       ) => false,
       // Forbidden under PDF/A-2 but allowed under PDF/A-3.
       (
@@ -607,7 +460,7 @@ impl Archival {
 
       // Forbidden under all PDF/A-4 profiles.
       (
-        Self::A4 | Self::A4F | Self::A4E,
+        Self::A4 | Self::A4F,
         ValidationError::MissingCMYKProfile
         | ValidationError::ContainsNotDefGlyph(_, _, _)
         | ValidationError::NoCodepointMapping(_, _, _)
@@ -615,17 +468,13 @@ impl Archival {
         | ValidationError::UnicodePrivateArea(_, _, _, _)
         | ValidationError::RestrictedLicense(_)
         | ValidationError::MissingDocumentDate
-        | ValidationError::ImageInterpolation(_)
-        | ValidationError::EmbeddedPDF(_),
+        | ValidationError::ImageInterpolation(_),
       ) => true,
       // Allowed under all PDF/A-4 profiles.
       (
-        Self::A4 | Self::A4F | Self::A4E,
+        Self::A4 | Self::A4F,
         ValidationError::TooLongString
         | ValidationError::TooLongName
-        | ValidationError::TooLongArray
-        | ValidationError::TooLongDictionary
-        | ValidationError::TooLargeFloat
         | ValidationError::TooManyIndirectObjects
         | ValidationError::TooHighQNestingLevel
         | ValidationError::ContainsPostScript(_)
@@ -635,94 +484,22 @@ impl Archival {
         | ValidationError::MissingHeadingTitle
         | ValidationError::MissingDocumentOutline
         | ValidationError::MissingAnnotationAltText(_)
-        | ValidationError::Transparency(_)
         | ValidationError::EmbeddedFile(EmbedError::MissingDate | EmbedError::MissingMimeType, _)
-        | ValidationError::MissingTagging
-        | ValidationError::RequiresNewerPdfVersion(
-          VersionedFeature::StructureOrderTabbing | VersionedFeature::TableHeaderScope,
-          _,
-        ),
+        | ValidationError::MissingTagging,
       ) => false,
       // Forbidden under PDF/A-4 but allowed under other PDF/A-4 profiles.
-      (
-        Self::A4 | Self::A4F | Self::A4E,
-        ValidationError::EmbeddedFile(EmbedError::Existence, _),
-      ) => self == Self::A4,
+      (Self::A4 | Self::A4F, ValidationError::EmbeddedFile(EmbedError::Existence, _)) => {
+        self == Self::A4
+      }
       // Allowed under PDF/A-4 but forbidden under other profiles.
-      (
-        Self::A4 | Self::A4F | Self::A4E,
-        ValidationError::EmbeddedFile(EmbedError::MissingDescription, _),
-      ) => self == Self::A4,
+      (Self::A4 | Self::A4F, ValidationError::EmbeddedFile(EmbedError::MissingDescription, _)) => {
+        self == Self::A4
+      }
     }
   }
 
   fn requires_no_device_cs(self) -> bool {
     match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A3_A
-      | Self::A3_B
-      | Self::A3_U
-      | Self::A4
-      | Self::A4F
-      | Self::A4E => true,
-    }
-  }
-
-  fn requires_tagging(self) -> bool {
-    match self {
-      Self::A1_A | Self::A2_A | Self::A3_A => true,
-      Self::A1_B
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A3_B
-      | Self::A3_U
-      | Self::A4
-      | Self::A4F
-      | Self::A4E => false,
-    }
-  }
-
-  fn requires_xmp_metadata(self) -> bool {
-    match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A3_A
-      | Self::A3_B
-      | Self::A3_U
-      | Self::A4
-      | Self::A4F
-      | Self::A4E => true,
-    }
-  }
-
-  fn requires_xmp_metadata_extension_schema(self) -> bool {
-    match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A3_A
-      | Self::A3_B
-      | Self::A3_U => true,
-      // Clause 6.7.2.3 of PDF/A-4 recommends ("should") a RELAX NG
-      // definition of its metadata contents to be embedded as an
-      // associated file. It no longer uses the inline schema definition
-      // using the "pdfaSchema" namespaces for extension schemata.
-      Self::A4 | Self::A4F | Self::A4E => false,
-    }
-  }
-
-  fn prohibits_instance_id_in_xmp_metadata(self) -> bool {
-    match self {
-      Self::A1_A | Self::A1_B => true,
       Self::A2_A
       | Self::A2_B
       | Self::A2_U
@@ -730,69 +507,53 @@ impl Archival {
       | Self::A3_B
       | Self::A3_U
       | Self::A4
-      | Self::A4F
-      | Self::A4E => false,
+      | Self::A4F => true,
+    }
+  }
+
+  fn requires_tagging(self) -> bool {
+    match self {
+      Self::A2_A | Self::A3_A => true,
+      Self::A2_B | Self::A2_U | Self::A3_B | Self::A3_U | Self::A4 | Self::A4F => false,
+    }
+  }
+
+  fn requires_xmp_metadata_extension_schema(self) -> bool {
+    match self {
+      Self::A2_A | Self::A2_B | Self::A2_U | Self::A3_A | Self::A3_B | Self::A3_U => true,
+      // Clause 6.7.2.3 of PDF/A-4 recommends ("should") a RELAX NG
+      // definition of its metadata contents to be embedded as an
+      // associated file. It no longer uses the inline schema definition
+      // using the "pdfaSchema" namespaces for extension schemata.
+      Self::A4 | Self::A4F => false,
     }
   }
 
   fn requires_file_provenance_information(self) -> bool {
     match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
+      Self::A2_A
       | Self::A2_B
       | Self::A2_U
       | Self::A3_A
       | Self::A3_B
       | Self::A3_U
       | Self::A4
-      | Self::A4F
-      | Self::A4E => true,
+      | Self::A4F => true,
     }
   }
 
   fn prohibits_info_dict(self) -> bool {
     match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A3_A
-      | Self::A3_B
-      | Self::A3_U => false,
-      Self::A4 | Self::A4F | Self::A4E => true,
-    }
-  }
-
-  fn requires_binary_header(self) -> bool {
-    match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A3_A
-      | Self::A3_B
-      | Self::A3_U
-      | Self::A4
-      | Self::A4F
-      | Self::A4E => true,
+      Self::A2_A | Self::A2_B | Self::A2_U | Self::A3_A | Self::A3_B | Self::A3_U => false,
+      Self::A4 | Self::A4F => true,
     }
   }
 
   fn requires_embedded_files_when_empty(self) -> bool {
     match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A3_A
-      | Self::A3_B
-      | Self::A3_U
-      | Self::A4
-      | Self::A4E => false,
+      Self::A2_A | Self::A2_B | Self::A2_U | Self::A3_A | Self::A3_B | Self::A3_U | Self::A4 => {
+        false
+      }
       Self::A4F => true,
     }
   }
@@ -805,43 +566,25 @@ impl Archival {
   fn specifies_associated_files(self) -> bool {
     match self {
       Self::A3_A | Self::A3_B | Self::A3_U => true,
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
-      | Self::A2_B
-      | Self::A2_U
-      | Self::A4
-      | Self::A4F
-      | Self::A4E => false,
+      Self::A2_A | Self::A2_B | Self::A2_U | Self::A4 | Self::A4F => false,
     }
   }
 
   fn output_intent(self) -> OutputIntentSubtype<'static> {
     match self {
-      Self::A1_A
-      | Self::A1_B
-      | Self::A2_A
+      Self::A2_A
       | Self::A2_B
       | Self::A2_U
       | Self::A3_A
       | Self::A3_B
       | Self::A3_U
       | Self::A4
-      | Self::A4F
-      | Self::A4E => OutputIntentSubtype::PDFA,
+      | Self::A4F => OutputIntentSubtype::PDFA,
     }
   }
 
   fn write_xmp(self, xmp: &mut XmpWriter) {
     match self {
-      Self::A1_A => {
-        xmp.pdfa_part(1);
-        xmp.pdfa_conformance("A");
-      }
-      Self::A1_B => {
-        xmp.pdfa_part(1);
-        xmp.pdfa_conformance("B");
-      }
       Self::A2_A => {
         xmp.pdfa_part(2);
         xmp.pdfa_conformance("A");
@@ -875,11 +618,6 @@ impl Archival {
         xmp.pdfa_rev(2020);
         xmp.pdfa_conformance("F");
       }
-      Self::A4E => {
-        xmp.pdfa_part(4);
-        xmp.pdfa_rev(2020);
-        xmp.pdfa_conformance("E");
-      }
     }
   }
 
@@ -901,8 +639,6 @@ impl Archival {
   /// Returns a human-readable string representation of the conformance level.
   pub fn as_str(self) -> &'static str {
     match self {
-      Self::A1_A => "PDF/A-1a",
-      Self::A1_B => "PDF/A-1b",
       Self::A2_A => "PDF/A-2a",
       Self::A2_B => "PDF/A-2b",
       Self::A2_U => "PDF/A-2u",
@@ -911,29 +647,25 @@ impl Archival {
       Self::A3_U => "PDF/A-3u",
       Self::A4 => "PDF/A-4",
       Self::A4F => "PDF/A-4f",
-      Self::A4E => "PDF/A-4e",
     }
   }
 
   /// Minimum PDF version required to use this standard, if any.
   pub const fn min(self) -> Option<PdfVersion> {
     match self {
-      // PDF/A-1 through 3 require XMP `/Metadata` streams, which require PDF 1.4.
-      Self::A1_A | Self::A1_B => Some(PdfVersion::Pdf14),
-      Self::A2_A | Self::A2_B | Self::A2_U => Some(PdfVersion::Pdf14),
-      Self::A3_A | Self::A3_B | Self::A3_U => Some(PdfVersion::Pdf14),
-      Self::A4 | Self::A4F | Self::A4E => Some(PdfVersion::Pdf20),
+      Self::A2_A | Self::A2_B | Self::A2_U => Some(PdfVersion::Pdf17),
+      Self::A3_A | Self::A3_B | Self::A3_U => Some(PdfVersion::Pdf17),
+      Self::A4 | Self::A4F => Some(PdfVersion::Pdf20),
     }
   }
 
   /// Maximum PDF version this standard can be used with.
   pub const fn max(self) -> PdfVersion {
     match self {
-      Self::A1_A | Self::A1_B => PdfVersion::Pdf14,
       Self::A2_A | Self::A2_B | Self::A2_U | Self::A3_A | Self::A3_B | Self::A3_U => {
         PdfVersion::Pdf17
       }
-      Self::A4 | Self::A4F | Self::A4E => PdfVersion::Pdf20,
+      Self::A4 | Self::A4F => PdfVersion::Pdf20,
     }
   }
 }
@@ -1037,27 +769,18 @@ impl Accessibility {
         | ValidationError::MissingDocumentOutline
         | ValidationError::MissingAnnotationAltText(_)
         | ValidationError::EmbeddedFile(EmbedError::MissingDescription, _)
-        | ValidationError::MissingTagging
-        | ValidationError::EmbeddedPDF(_)
-        | ValidationError::RequiresNewerPdfVersion(
-          VersionedFeature::StructureOrderTabbing | VersionedFeature::TableHeaderScope,
-          _,
-        ),
+        | ValidationError::MissingTagging,
       ) => true,
       (
         Self::UA1 | Self::UA2,
         ValidationError::TooLongString
         | ValidationError::TooLongName
-        | ValidationError::TooLongArray
-        | ValidationError::TooLongDictionary
-        | ValidationError::TooLargeFloat
         | ValidationError::TooManyIndirectObjects
         | ValidationError::TooHighQNestingLevel
         | ValidationError::ContainsPostScript(_)
         | ValidationError::MissingCMYKProfile
         | ValidationError::UnicodePrivateArea(_, _, _, _)
         | ValidationError::NoDocumentLanguage
-        | ValidationError::Transparency(_)
         | ValidationError::ImageInterpolation(_)
         | ValidationError::EmbeddedFile(
           EmbedError::Existence | EmbedError::MissingDate | EmbedError::MissingMimeType,
@@ -1076,12 +799,6 @@ impl Accessibility {
 
   const fn requires_tagging(self) -> bool {
     true
-  }
-
-  fn requires_xmp_metadata(self) -> bool {
-    match self {
-      Self::UA1 | Self::UA2 => true,
-    }
   }
 
   fn write_xmp(self, xmp: &mut XmpWriter) {
@@ -1122,7 +839,7 @@ impl Accessibility {
   pub const fn min(self) -> Option<PdfVersion> {
     match self {
       // PDF/UA-1 requires Tagged PDF and XMP `/Metadata` streams, which both require PDF 1.4.
-      Self::UA1 => Some(PdfVersion::Pdf14),
+      Self::UA1 => Some(PdfVersion::Pdf17),
       // PDF/UA-2 is specified against PDF 2.0.
       Self::UA2 => Some(PdfVersion::Pdf20),
     }

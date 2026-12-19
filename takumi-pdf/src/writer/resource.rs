@@ -277,6 +277,16 @@ impl ResourceDictionary {
   ) where
     T: ResourcesExt,
   {
+    self.write_pdf_resources(sc, resources_chunk).link(parent);
+  }
+
+  /// Writes the dictionary to `resources_chunk` as an indirect object, unless it is empty, for a
+  /// stream to [link](PdfResources::link).
+  pub(crate) fn write_pdf_resources(
+    &self,
+    sc: &mut SerializeContext,
+    resources_chunk: &mut Chunk,
+  ) -> PdfResources {
     let write_proc_sets = !sc.serialize_settings().pdf_version().deprecates_proc_sets();
     let has_resource_entries = self.color_spaces.len() > 0
       || self.ext_g_states.len() > 0
@@ -286,12 +296,7 @@ impl ResourceDictionary {
       || self.fonts.len() > 0;
 
     if !write_proc_sets && !has_resource_entries {
-      // `Resources` dictionary is mandatory (or rather, it's mandatory if
-      // there isn't a parent resource dictionary to inherit from, but we just
-      // assume it is always mandatory), so just write an empty one as a direct
-      // object instead of an indirect object, for aesthetic reasons.
-      parent.resources().finish();
-      return;
+      return PdfResources(None);
     }
 
     let resources_ref = sc.new_ref();
@@ -312,7 +317,26 @@ impl ResourceDictionary {
     write_resource_type::<XObject>(&mut resources, &self.x_objects);
     write_resource_type::<Shading>(&mut resources, &self.shadings);
     write_resource_type::<Font>(&mut resources, &self.fonts);
-    parent.set_resources(resources_ref);
+
+    PdfResources(Some(resources_ref))
+  }
+}
+
+/// The `Resources` a stream links: the indirect dictionary written for it, if any.
+#[derive(Clone, Copy)]
+pub(crate) struct PdfResources(Option<Ref>);
+
+impl PdfResources {
+  /// Writes `parent`'s `Resources`.
+  pub(crate) fn link<T: ResourcesExt>(self, parent: &mut T) {
+    match self.0 {
+      Some(resources_ref) => parent.set_resources(resources_ref),
+      // `Resources` dictionary is mandatory (or rather, it's mandatory if
+      // there isn't a parent resource dictionary to inherit from, but we just
+      // assume it is always mandatory), so just write an empty one as a direct
+      // object instead of an indirect object, for aesthetic reasons.
+      None => parent.resources().finish(),
+    }
   }
 }
 

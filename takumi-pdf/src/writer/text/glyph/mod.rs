@@ -41,7 +41,6 @@ pub(crate) fn draw_color_glyph(
   surface.push_transform(&base_transform);
   surface.push_transform(&Affine::scale(1.0, -1.0));
 
-  // COLR is tried before SVG because drawing SVG glyphs is slow, notably Noto Color Emoji's.
   let drawn = crate::color_glyph::draw(
     font.font_ref(),
     font.location_ref(),
@@ -49,7 +48,6 @@ pub(crate) fn draw_color_glyph(
     context_color,
     surface,
   )
-  .or_else(|| svg::draw_glyph(font.clone(), context_color, glyph, surface))
   .or_else(|| {
     #[cfg(feature = "images")]
     let res = bitmap::draw_glyph(font.clone(), glyph, surface);

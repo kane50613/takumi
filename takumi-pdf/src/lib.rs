@@ -147,7 +147,7 @@ mod filter;
 mod glyph;
 mod inline;
 mod interactive;
-#[cfg(test)]
+#[cfg(all(test, feature = "zlib"))]
 mod memory_tests;
 mod options;
 mod page;
@@ -157,7 +157,7 @@ mod paint;
 #[cfg(feature = "images")]
 mod raster;
 mod shadow;
-#[cfg(test)]
+#[cfg(all(test, feature = "zlib"))]
 mod streaming_tests;
 #[cfg(all(feature = "svg", feature = "images"))]
 mod svg;
@@ -166,9 +166,8 @@ mod tags;
 mod test_support;
 mod tree;
 mod window;
+mod written;
 
-#[allow(missing_docs, clippy::all, clippy::redundant_closure_for_method_calls)]
-mod subsetter;
 #[allow(missing_docs, clippy::all, clippy::redundant_closure_for_method_calls)]
 // The writer's raster image half has no caller without the `images` feature.
 #[cfg_attr(not(feature = "images"), allow(dead_code, unused_imports))]
@@ -190,6 +189,7 @@ pub use crate::options::{
   PageMargins, PageOptions, PageOverride, PageRange, PageRules, PdfDate, PdfError, PdfMetadata,
   PdfOptions, PdfStandard, Tagging, UncoveredText, XmpProperty, XmpSchema,
 };
+pub use crate::written::{DeflatingPdf, Written};
 use crate::{
   counters::substitute_counter_characters,
   emitter::{DocumentState, Emitter},
@@ -284,13 +284,26 @@ pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
 
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
 /// when [`PdfOptions::page`] is set.
+#[cfg(feature = "zlib")]
 pub fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
-  render_settling(options, SETTLED_PAGES)
+  render_deflating(options)?.into_pdf()
 }
 
-/// [`render`] with `settle`, given the layout, saying how many of the first pages of a document
-/// that streams are safe to draw.
-fn render_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Vec<u8>, PdfError> {
+/// Renders a node tree to a PDF as [`render`] does, which a build without `zlib` finishes once its
+/// host deflates the PDF's streams.
+pub fn render_deflating(options: PdfOptions<'_>) -> Result<Written, PdfError> {
+  write_settling(options, SETTLED_PAGES)
+}
+
+/// [`render`] with `settle`.
+#[cfg(all(test, feature = "zlib"))]
+fn render_settling(options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Vec<u8>, PdfError> {
+  write_settling(options, settle)?.into_pdf()
+}
+
+/// [`render_deflating`] with `settle`, given the layout, saying how many of the first pages of a
+/// document that streams are safe to draw.
+fn write_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Written, PdfError> {
   let attachments = take(&mut options.attachments);
   let mut pdf = open_document(&options, attachments)?;
   let tagged = options.writes_structure();
@@ -371,7 +384,7 @@ fn render_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Ve
     return Err(error);
   }
 
-  pdf.finish().map_err(PdfError::Writer)
+  Written::from_streams(pdf.finish().map_err(PdfError::Writer)?)
 }
 
 /// A document with its validators, metadata and attachments set, before any

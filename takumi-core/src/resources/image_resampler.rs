@@ -211,12 +211,16 @@ impl StreamResampler {
 
     let out_row = self.next_target_row as usize * self.target_width as usize * 4;
     for (out_x, window) in self.horizontal.iter().enumerate() {
-      let mut t = [0.0_f32; 4];
-      for (offset, weight) in window.weights.iter().enumerate() {
-        let src = (window.left as usize + offset) * 4;
-        for (accumulator, value) in t.iter_mut().zip(&self.intermediate[src..src + 4]) {
-          *accumulator += value * weight;
-        }
+      let pixels = self.intermediate.as_chunks::<4>().0;
+      let mut t = [0.0_f32, 0.0, 0.0, 0.0];
+
+      for (offset, &weight) in window.weights.iter().enumerate() {
+        let pixel = &pixels[window.left as usize + offset];
+
+        t[0] += pixel[0] * weight;
+        t[1] += pixel[1] * weight;
+        t[2] += pixel[2] * weight;
+        t[3] += pixel[3] * weight;
       }
       let dst = out_row + out_x * 4;
       for (out, value) in self.output[dst..dst + 4].iter_mut().zip(t) {

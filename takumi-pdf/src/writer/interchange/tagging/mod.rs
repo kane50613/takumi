@@ -61,11 +61,10 @@
 //!
 //! If you want to create a tagged document, you need to follow the following steps:
 //!
-//! 1) Ensure that you activate the `enable_tagging` attribute in [`SerializeSettings`].
-//! 2) Create a [tag tree](TagTree), which represents the "root" of a tag tree.
-//! 3) As you create your document, create new [tag groups](TagGroup) with corresponding [tags](Tag).
+//! 1) Create a [tag tree](TagTree), which represents the "root" of a tag tree.
+//! 2) As you create your document, create new [tag groups](TagGroup) with corresponding [tags](Tag).
 //!    Nest them with other tag groups, if necessary, by using the `push` method.
-//! 4) Populate tag groups with [identifiers](Identifier), which represent the leaf nodes
+//! 3) Populate tag groups with [identifiers](Identifier), which represent the leaf nodes
 //!    in the tag tree. Identifiers are unique and point to a sequence of content on the
 //!    page. If you push an identifier to a tag group, then all content that is marked by
 //!    that identifier belongs semantically to that tag group. There are currently two ways
@@ -87,7 +86,7 @@
 //!      or use the same identifier in two different parts of the tree (1+ parents). Otherwise,
 //!      export will fail.
 //!
-//! 5) Once you have built your tag tree, simply call `set_tag_tree` on [`Document`]. That's it!
+//! 4) Once you have built your tag tree, simply call `set_tag_tree` on [`Document`]. That's it!
 //!
 //! # Other notes
 //!
@@ -141,7 +140,7 @@ use smallvec::SmallVec;
 
 use crate::writer::{
   chunk_container::ChunkContainer,
-  configure::{PdfVersion, ValidationError, validate::VersionedFeature},
+  configure::{PdfVersion, ValidationError},
   error::{WriterError, WriterResult},
   serialize::SerializeContext,
 };
@@ -278,12 +277,6 @@ impl Identifier {
 impl Tag {
   fn write_kind(&self, struct_elem: &mut StructElement, sc: &mut SerializeContext) {
     let pdf_version = sc.serialize_settings().pdf_version();
-    if pdf_version < self.minimum_version() {
-      // Fall back to P in case the tag is not supported with the current
-      // PDF version
-      struct_elem.kind(StructRole::P);
-      return;
-    }
 
     match &self.kind {
       TagKind::Article => write_kind_1_7(struct_elem, StructRole::Art),
@@ -308,13 +301,8 @@ impl Tag {
       // PDF 2.0 structure roles that are conditionally registered.
       TagKind::Hn { level } => {
         let role2 = StructRole2::Heading(*level);
+        // `tags` nests headings no deeper than `H6`, which PDF 1.7 names too.
         if pdf_version < PdfVersion::Pdf20 {
-          // Dynamically register custom headings `Hn` if the level
-          // (`n >= 7`) isn't supported by PDF 1.7 and below.
-          let compat = role2.compatibility_1_7(RoleMapOpts::default());
-          if compat.into_pdf_1_7().is_none() {
-            sc.global_objects.custom_heading_roles.insert(*level);
-          }
           struct_elem.custom_kind(role2.to_name(&mut [0; 6]));
         } else {
           struct_elem.kind_2(role2, sc.ssn_ref);
@@ -335,16 +323,6 @@ impl Tag {
         }
       }
     };
-  }
-
-  fn minimum_version(&self) -> PdfVersion {
-    match self.kind {
-      TagKind::THead | TagKind::TBody | TagKind::TFoot => PdfVersion::Pdf15,
-      // TODO: writing `P` tags in PDF 1.4 will break the table structure.
-      // Instead consider just transparently inserting all children, which
-      // should be `TR`s anyway.
-      _ => PdfVersion::Pdf14,
-    }
   }
 
   fn should_have_alt(&self) -> bool {
@@ -477,8 +455,6 @@ impl TagGroup {
     self.tag.write_kind(&mut struct_elem, sc);
     struct_elem.parent(parent_ref);
 
-    let pdf_version = sc.serialize_settings().pdf_version();
-
     if let Some(id) = self.tag.id() {
       match id_tree.entry(id.clone()) {
         Entry::Vacant(vacant) => {
@@ -544,15 +520,7 @@ impl TagGroup {
       };
       match attr {
         TableAttr::HeaderScope(scope) => {
-          if pdf_version >= VersionedFeature::TableHeaderScope.minimum_pdf_version() {
-            table_attributes.scope(scope.to_pdf());
-          } else if scope == &TableHeaderScope::Row {
-            // Without `Scope`, the correct cell to point to is ambiguous.
-            sc.register_validation_error(ValidationError::RequiresNewerPdfVersion(
-              VersionedFeature::TableHeaderScope,
-              self.tag.location,
-            ));
-          }
+          table_attributes.scope(scope.to_pdf());
         }
         TableAttr::RowSpan(n) => {
           table_attributes.row_span(n.get() as i32);
@@ -652,9 +620,7 @@ impl TagTree {
     write_kind_compat(sc, &mut struct_elem, StructRole2::Document);
     struct_elem.parent(struct_tree_ref);
     if let Some(lang) = &self.lang {
-      if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf14 {
-        struct_elem.lang(TextStr(lang));
-      }
+      struct_elem.lang(TextStr(lang));
     }
     serialize_children(
       sc,

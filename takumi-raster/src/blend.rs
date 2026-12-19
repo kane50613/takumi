@@ -193,16 +193,6 @@ fn composite_float(
   result
 }
 
-const DEMUL: [f32; 256] = {
-  let mut t = [0.0f32; 256];
-  let mut i = 1usize;
-  while i < 256 {
-    t[i] = 255.0 / i as f32;
-    i += 1;
-  }
-  t
-};
-
 #[inline(always)]
 pub(crate) fn blend_premultiplied_pixel(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMode) {
   if src[3] == 0 {
@@ -619,14 +609,14 @@ fn clip_color(rgb: [f32; 3], alpha: f32) -> [f32; 3] {
   })
 }
 
-/// Straight alpha from a premultiplied pixel, through the `DEMUL` reciprocal table.
+/// Straight alpha from a premultiplied pixel.
 #[inline(always)]
 fn demultiplied([red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
   match alpha {
     0 => [0, 0, 0, 0],
     u8::MAX => [red, green, blue, alpha],
     _ => {
-      let inverse = DEMUL[alpha as usize];
+      let inverse = 255.0 / alpha as f32;
       let scale = |channel: u8| (channel as f32 * inverse + 0.5) as u8;
 
       [scale(red), scale(green), scale(blue), alpha]
