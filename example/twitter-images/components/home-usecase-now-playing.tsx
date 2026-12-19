@@ -7,7 +7,7 @@ export const height = 360;
 
 export const googleFonts: GoogleFontFamily[] = [{ name: "Manrope", weight: [500, 800] }];
 
-export const animation = { durationMs: 1200, fps: 20, quality: 80 };
+export const animation = { duration: 1200, fps: 20, quality: 80 };
 
 export const css = [
   `@keyframes level {
@@ -22,7 +22,7 @@ export const css = [
 // Every duration divides the 1200 ms loop, so the last frame meets the first.
 const durations = [600, 1200, 400, 600, 1200];
 const bars = Array.from({ length: 34 }, (_, index) => ({
-  durationMs: durations[index % durations.length] ?? 600,
+  duration: durations[index % durations.length] ?? 600,
   delayMs: -((index * 173) % 1200),
 }));
 
@@ -90,7 +90,7 @@ export default function NowPlaying() {
               tw="w-[10px] rounded-full"
               style={{
                 backgroundColor: index < 16 ? ACCENT : "#4a403c",
-                animation: `level ${bar.durationMs}ms ease-in-out ${bar.delayMs}ms infinite`,
+                animation: `level ${bar.duration}ms ease-in-out ${bar.delayMs}ms infinite`,
               }}
             />
           ))}

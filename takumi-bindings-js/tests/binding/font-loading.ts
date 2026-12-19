@@ -31,7 +31,7 @@ export function testFontLoading(Renderer: ResourceRenderer): void {
 }
 
 function testAbort(Renderer: ResourceRenderer) {
-  const scenes = [{ node: line("A"), durationMs: 100 }];
+  const scenes = [{ node: line("A"), duration: 100 }];
   const entryPoints = {
     render: (renderer: InstanceType<ResourceRenderer>, extras: object) =>
       renderer.render(line("A"), { ...lineOptions, ...extras }),
@@ -130,8 +130,8 @@ function testSubsets(Renderer: ResourceRenderer) {
         ...lineOptions,
         fps: 10,
         scenes: [
-          { node: line("A", "A"), durationMs: 100 },
-          { node: line("B", "B"), durationMs: 100 },
+          { node: line("A", "A"), duration: 100 },
+          { node: line("B", "B"), duration: 100 },
         ],
         fonts: [fontA, fontB, unreached],
       });
@@ -259,11 +259,11 @@ function testTransientFonts(Renderer: ResourceRenderer) {
       const [title] = await googleFonts({ families: ["Title"], text: "a", fetch });
       const [body] = await googleFonts({ families: ["Body"], fetch });
       const node = {
-        tag: "div",
+        tagName: "div",
         style: "width: 128px; height: 64px; font-size: 24px",
         children: [
-          { tag: "span", style: "font-family: Title", children: "a" },
-          { tag: "span", style: "font-family: Body", children: "b" },
+          { tagName: "span", style: "font-family: Title", children: "a" },
+          { tagName: "span", style: "font-family: Body", children: "b" },
         ],
       };
       const renderer = new Renderer();

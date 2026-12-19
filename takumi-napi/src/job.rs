@@ -7,17 +7,20 @@ use napi::{Env, bindgen_prelude::*, sys};
 use napi_derive::napi;
 use takumi_bindings_common::{
   FontStore,
-  document::{Context, Stepped, advance},
+  document::{Context, Document, Stepped, advance},
   error_code::ErrorCode,
   image_document::{ImageDocument, Rendered},
-  job::{Answer, Job, JobPlan},
+  input::ImageSource,
+  job::{Answer, Inputs, Job, JobPlan},
+  pdf::{PdfContext, PdfDocument, PdfRendered},
   source_cache::ParsedSource,
 };
-use takumi_core::Cache;
+use takumi_core::{Cache, layout::needs::RenderNeeds};
 
 use crate::{
   JsBytes, NodeSource, coded_error,
   pool::install,
+  read_html,
   renderer::{MeasuredNode, RendererState},
   tagged, throwing,
   warning::TakumiWarning,
@@ -44,10 +47,56 @@ impl Context for RendererState {
   }
 }
 
+impl PdfContext for RendererState {
+  fn parse_band(&self, html: &str) -> Result<ParsedSource> {
+    read_html(html, &self.bands)
+  }
+}
+
+/// What a job renders: an image, SVG, measure, or animation, or a PDF.
+pub enum JobDocument {
+  Image(Box<ImageDocument<NodeSource>>),
+  Pdf(Box<PdfDocument<NodeSource>>),
+}
+
+impl JobDocument {
+  /// The images the render provides, taken from its options.
+  fn take_images(&mut self) -> Vec<ImageSource> {
+    match self {
+      Self::Image(document) => document.take_images(),
+      Self::Pdf(document) => document.take_images(),
+    }
+  }
+}
+
+/// What a job rendered.
+pub enum JobOutput {
+  Image(Rendered),
+  Pdf(PdfRendered),
+}
+
+impl Document<RendererState> for JobDocument {
+  type Output = JobOutput;
+
+  fn read(&mut self, context: &RendererState, inputs: Inputs<'_>) -> Result<RenderNeeds> {
+    match self {
+      Self::Image(document) => document.read(context, inputs),
+      Self::Pdf(document) => document.read(context, inputs),
+    }
+  }
+
+  fn render(&mut self, context: &RendererState, inputs: Inputs<'_>) -> Result<JobOutput> {
+    match self {
+      Self::Image(document) => document.render(context, inputs).map(JobOutput::Image),
+      Self::Pdf(document) => document.render(context, inputs).map(JobOutput::Pdf),
+    }
+  }
+}
+
 /// A job with its document, closed when dropped, so a step a signal aborted releases its leases.
 pub struct Flight {
   job: Option<Job>,
-  document: ImageDocument<NodeSource>,
+  document: JobDocument,
   state: Arc<RendererState>,
 }
 
@@ -60,7 +109,7 @@ impl Drop for Flight {
 }
 
 /// What one step gave, as JS receives it.
-pub struct JsStepped(Stepped<Rendered, Error>);
+pub struct JsStepped(Stepped<JobOutput, Error>);
 
 impl TypeName for JsStepped {
   fn type_name() -> &'static str {
@@ -81,10 +130,19 @@ impl ToNapiValue for JsStepped {
       Stepped::Needs(needs) => object.set_named_property("needs", env.to_js_value(&needs)?)?,
       Stepped::Output(rendered, warnings) => {
         match rendered {
-          Rendered::Bytes(bytes) => object.set_named_property("output", Buffer::from(bytes))?,
-          Rendered::Text(text) => object.set_named_property("output", text)?,
-          Rendered::Measured(node) => {
+          JobOutput::Image(Rendered::Bytes(bytes)) | JobOutput::Pdf(PdfRendered::Pdf(bytes)) => {
+            object.set_named_property("output", Buffer::from(bytes))?;
+          }
+          JobOutput::Image(Rendered::Text(text)) => object.set_named_property("output", text)?,
+          JobOutput::Image(Rendered::Measured(node)) => {
             object.set_named_property("output", MeasuredNode::from(node))?;
+          }
+          JobOutput::Pdf(PdfRendered::Measured(size)) => {
+            let mut measured = Object::new(&env)?;
+
+            measured.set_named_property("width", f64::from(size.width))?;
+            measured.set_named_property("height", f64::from(size.height))?;
+            object.set_named_property("output", measured)?;
           }
         }
 
@@ -114,11 +172,7 @@ pub struct RenderJob {
 impl RenderJob {
   /// A job rendering `document` under `plan`, the images the render provides taken from its
   /// options.
-  pub(crate) fn begin(
-    state: Arc<RendererState>,
-    mut document: ImageDocument<NodeSource>,
-    plan: JobPlan,
-  ) -> Self {
+  pub(crate) fn begin(state: Arc<RendererState>, mut document: JobDocument, plan: JobPlan) -> Self {
     let job = Job::new(&state.fonts, plan, document.take_images());
 
     Self {

@@ -30,11 +30,15 @@ const localImage = await readFile(localImagePath);
 const dataUri = `data:image/png;base64,${Buffer.from(localImage).toString("base64")}`;
 
 const node = {
-  tag: "div",
+  tagName: "div",
   style:
     "display: flex; justify-content: center; align-items: center; gap: 1.5rem; font-size: 1.5rem; background-color: white; width: 100%; height: 100%",
   children: [
-    { tag: "img", attrs: { src: dataUri, width: 96, height: 96 }, style: "border-radius: 25%" },
+    {
+      tagName: "img",
+      attributes: { src: dataUri, width: 96, height: 96 },
+      style: "border-radius: 25%",
+    },
     "Data URI",
   ],
 };
@@ -119,9 +123,9 @@ describe("render", () => {
 
     const result = await renderer.render(
       {
-        tag: "div",
+        tagName: "div",
         style: "display: flex; width: 100%; height: 100%; background-color: black",
-        children: { tag: "img", attrs: { src: { width: 8, height: 8, data } } },
+        children: { tagName: "img", attributes: { src: { width: 8, height: 8, data } } },
       },
       { width: 8, height: 8, format: "raw" },
     );
@@ -141,11 +145,11 @@ describe("render", () => {
 
     const result = await renderer.render(
       {
-        tag: "div",
+        tagName: "div",
         style: "display: flex; width: 100%; height: 100%; background-color: black",
         children: {
-          tag: "img",
-          attrs: { src: { width: 8, height: 8, data, premultiplied: true } },
+          tagName: "img",
+          attributes: { src: { width: 8, height: 8, data, premultiplied: true } },
         },
       },
       { width: 8, height: 8, format: "raw" },
@@ -159,10 +163,10 @@ describe("render", () => {
     await expect(
       renderer.render(
         {
-          tag: "div",
+          tagName: "div",
           children: {
-            tag: "img",
-            attrs: { src: { width: 8, height: 8, data: new Uint8Array(4) } },
+            tagName: "img",
+            attributes: { src: { width: 8, height: 8, data: new Uint8Array(4) } },
           },
         },
         {
@@ -227,7 +231,7 @@ describe("render", () => {
 
   test("with default fonts disabled", async () => {
     const result = await rendererWithoutDefaultFonts.render(
-      { tag: "div", style: "font-family: Manrope; font-size: 2rem", children: "Manrope" },
+      { tagName: "div", style: "font-family: Manrope; font-size: 2rem", children: "Manrope" },
       {
         width: 400,
         height: 120,
@@ -240,13 +244,13 @@ describe("render", () => {
 });
 
 describe("renderAsDataUrl", () => {
-  test("with timeMs applied to stylesheet animation", async () => {
+  test("with time applied to stylesheet animation", async () => {
     const animated = await renderer.measure(
-      { tag: "div" },
+      { tagName: "div" },
       {
         width: 200,
         height: 100,
-        timeMs: 500,
+        time: 500,
         css: [
           `
             div {
@@ -313,7 +317,7 @@ describe("renderAsDataUrl", () => {
   describe("renderAnimation", () => {
     const scene = {
       node,
-      durationMs: 1000,
+      duration: 1000,
     };
 
     test("webp", async () => {
@@ -355,9 +359,9 @@ describe("renderAsDataUrl", () => {
 
     test("applies structured keyframes over the timeline", async () => {
       const base = "width: 128px; height: 128px; background-color: #ef4444";
-      const staticNode = { tag: "div", style: base };
+      const staticNode = { tagName: "div", style: base };
       const animatedNode = {
-        tag: "div",
+        tagName: "div",
         style: `${base}; animation-name: grow; animation-duration: 1000ms; animation-iteration-count: infinite`,
       };
       const grow = {
@@ -369,14 +373,14 @@ describe("renderAsDataUrl", () => {
       };
 
       const staticOut = await renderer.renderAnimation({
-        scenes: [{ node: staticNode, durationMs: 1000 }],
+        scenes: [{ node: staticNode, duration: 1000 }],
         width: 128,
         height: 128,
         format: "webp",
         fps: 12,
       });
       const animatedOut = await renderer.renderAnimation({
-        scenes: [{ node: animatedNode, durationMs: 1000 }],
+        scenes: [{ node: animatedNode, duration: 1000 }],
         width: 128,
         height: 128,
         format: "webp",
@@ -392,11 +396,11 @@ describe("renderAsDataUrl", () => {
 
   test("with a keyframes rule in css", async () => {
     const animated = await renderer.measure(
-      { tag: "div" },
+      { tagName: "div" },
       {
         width: 200,
         height: 100,
-        timeMs: 500,
+        time: 500,
         css: [
           `
             div {

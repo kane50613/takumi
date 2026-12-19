@@ -149,6 +149,9 @@
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "bun check"
   },
+  "dependencies": {
+    "@takumi-rs/core": "workspace:*"
+  },
   "devDependencies": {
     "@takumi-rs/bindings-js": "workspace:*",
     "@types/bun": "catalog:",

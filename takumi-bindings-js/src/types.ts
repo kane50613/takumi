@@ -86,10 +86,10 @@ export type NodeMetadata = {
 
 /** An element of an element tree, the document a renderer reads. */
 export type Element = {
-  /** The tag name, such as `div` or `svg`. */
-  tag: string;
+  /** The lowercase tag name, such as `div` or `svg`. */
+  tagName: string;
   /** The attributes. `true` writes an empty value, and `false`, `null`, and `undefined` write none. */
-  attrs?: Record<string, AttributeValue>;
+  attributes?: Record<string, AttributeValue>;
   /** CSS declarations, as a `style` attribute holds them. */
   style?: string;
   children?: Child;
@@ -111,11 +111,29 @@ export type AttributeValue =
 /** Markup the renderer parses in place of a child, as `innerHTML` does. */
 export type HtmlChild = { html: string };
 
+/** Nodes without an element around them, as a `DocumentFragment` holds them. */
+export type Fragment = { children: Child };
+
 /**
- * A child of an element: an element, markup, text, a number as its text, a list of children in
- * order, or nothing for `null`, `undefined`, and booleans.
+ * A child of an element: an element, a fragment, markup, text, a number as its text, a list of
+ * children in order, or nothing for `null`, `undefined`, and booleans.
  */
-export type Child = Element | HtmlChild | string | number | boolean | null | undefined | Child[];
+export type Child =
+  | Element
+  | Fragment
+  | HtmlChild
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | Child[];
+
+/**
+ * The element tree `fromHtml` returns: one element or text, or a fragment when the markup has
+ * another number of nodes at its top.
+ */
+export type ElementTree = Element | Fragment | string;
 
 /** A v2 node tree, which `fromV2Node` turns into an element tree. */
 export type Node = ContainerNode | TextNode | ImageNode;

@@ -1,10 +1,6 @@
+import type { RenderInput } from "@takumi-rs/bindings-js";
 import type { RenderedImage } from "../backend/types";
-import type {
-  ImageRenderOptions,
-  NativeRendererChoice,
-  RenderInput,
-  RendererChoice,
-} from "../render";
+import type { ImageRenderOptions, NativeRendererChoice, RendererChoice } from "../render";
 
 export type ImageResponseResult = Response & {
   readonly ready: Promise<void>;

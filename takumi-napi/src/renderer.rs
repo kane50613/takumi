@@ -5,10 +5,11 @@ use napi_derive::napi;
 use takumi_bindings_common::{
   FontStore,
   image_document::{ImageDocument, Output},
+  pdf::{PdfDocument, PdfOutput, PdfRenderOptions},
   renderer::{CacheStats, RendererOptions},
   source_cache::SourceCache,
 };
-use takumi_core::{Cache, resources::cache::CacheKind};
+use takumi_core::{Cache, diagnostics, resources::cache::CacheKind};
 
 use takumi_bindings_common::error_code::ErrorCode;
 
@@ -16,7 +17,7 @@ use crate::{
   JsBytes, NodeSource, RegisteredFamily,
   animation::read_animation,
   deserialize_with_tracing,
-  job::{RenderJob, StepTask},
+  job::{JobDocument, RenderJob, StepTask},
   load_font_task::LoadFontTask,
   map_error, read_font, read_options, tagged, throwing,
 };
@@ -86,6 +87,8 @@ pub(crate) struct RendererState {
   pub(crate) fonts: FontStore,
   pub(crate) cache: Cache,
   pub(crate) sources: SourceCache,
+  /// The HTML of a PDF's bands, parsed apart from its main source so each stays cached.
+  pub(crate) bands: SourceCache,
 }
 
 /// Represents a single scene in a sequential animation timeline.
@@ -95,7 +98,7 @@ pub struct AnimationScene<'ctx> {
   #[napi(ts_type = "unknown")]
   pub node: Either<String, Object<'ctx>>,
   /// The duration of this scene in milliseconds.
-  pub duration_ms: f64,
+  pub duration: f64,
 }
 
 #[napi]
@@ -117,6 +120,7 @@ impl Renderer {
           fonts: FontStore::new(cache.clone()).map_err(map_error)?,
           cache,
           sources: SourceCache::default(),
+          bands: SourceCache::default(),
         }),
       })
     })();
@@ -224,7 +228,7 @@ impl Renderer {
 
         Ok(RenderJob::begin(
           Arc::clone(&self.state),
-          document,
+          JobDocument::Image(Box::new(document)),
           deserialize_with_tracing(plan)?,
         ))
       })(),
@@ -244,7 +248,44 @@ impl Renderer {
 
         Ok(RenderJob::begin(
           Arc::clone(&self.state),
-          ImageDocument::animation(sources, options),
+          JobDocument::Image(Box::new(ImageDocument::animation(sources, options))),
+          deserialize_with_tracing(plan)?,
+        ))
+      })(),
+    )
+  }
+
+  /// Starts a job that renders a node tree, or HTML, to PDF bytes, or measures it, once it has
+  /// every resource.
+  #[napi(
+    js_name = "beginPdf",
+    ts_args_type = "source: unknown, options: object | undefined, plan: object, output: \"pdf\" | \"measure\""
+  )]
+  pub fn begin_pdf(
+    &self,
+    env: &Env,
+    source: Either<String, Object>,
+    options: Option<Object>,
+    plan: Object,
+    output: String,
+  ) -> Result<RenderJob> {
+    throwing(
+      env,
+      (|| {
+        let output = PdfOutput::from_name(&output).ok_or_else(|| {
+          tagged(
+            ErrorCode::InvalidInput,
+            format!("no job output is named {output:?}"),
+          )
+        })?;
+        // A band given as a tree parses as the options do, so its warnings wait for the first read.
+        let (options, warnings) =
+          diagnostics::collect(|| read_options::<PdfRenderOptions>(options));
+        let document = PdfDocument::new(NodeSource::from_js(source)?, options?, warnings, output);
+
+        Ok(RenderJob::begin(
+          Arc::clone(&self.state),
+          JobDocument::Pdf(Box::new(document)),
           deserialize_with_tracing(plan)?,
         ))
       })(),

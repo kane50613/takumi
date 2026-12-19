@@ -49,7 +49,7 @@ use crate::{
 use typed_builder::TypedBuilder;
 
 use self::dom::{Dom, Namespace, NodeData, NodeId, NodeRef};
-pub use self::element::parse_element;
+pub use self::element::{ElementTree, parse_element};
 
 /// Tags whose contents never reach the tree. Each stays in it as an empty element, which its
 /// `display: none` preset hides, so it still counts as a sibling for `:nth-child` and `+`, as in
@@ -245,6 +245,9 @@ pub enum HtmlError {
   /// Element nesting exceeded [`FromHtmlOptions::max_depth`].
   #[error("element nesting exceeded the maximum depth of {0}")]
   MaxDepthExceeded(usize),
+  /// The markup holds a tag or attribute name, such as `a"b`, that an element tree cannot hold.
+  #[error("`{0}` is a name the markup holds but an element tree cannot")]
+  UnrepresentableName(Box<str>),
 }
 
 /// Per-tag default styles applied at the lowest cascade layer.
@@ -435,14 +438,18 @@ pub struct StyleSheetLink {
 
 /// Parse HTML markup into a node tree, its `<style>` elements, and the style sheets it links.
 pub fn parse_html(source: &str, options: FromHtmlOptions) -> Result<ParsedHtml, HtmlError> {
+  ParsedHtml::from_dom(&parse_dom(source, &options), HashMap::new(), &options)
+}
+
+/// The DOM `source` parses to, as a document or a fragment as `options` pick.
+fn parse_dom(source: &str, options: &FromHtmlOptions) -> Dom {
   // Decoding drops a leading byte order mark: https://encoding.spec.whatwg.org/#decode
   let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-  let dom = markup::parse(
+
+  markup::parse(
     source,
     options.document || (!options.fragment && is_document(source)),
-  );
-
-  ParsedHtml::from_dom(&dom, HashMap::new(), &options)
+  )
 }
 
 impl ParsedHtml {

@@ -1,4 +1,5 @@
 import {
+  fromHtml as fromHtmlInternal,
   Renderer as RendererInternal,
   type CacheKind,
   type CacheStats,
@@ -31,7 +32,7 @@ import type {
   FontLoader,
   RegisteredFamilyLike,
 } from "@takumi-rs/bindings-js";
-import type { Child, JsxChild } from "@takumi-rs/bindings-js/tools";
+import type { Child, ElementTree, JsxChild } from "@takumi-rs/bindings-js/tools";
 
 export type {
   AnimationOutputFormatOptions,
@@ -59,6 +60,11 @@ export type SvgRenderOptions = BackendSvgOptions<SvgRenderOptionsInternal>;
 /** Whether `output` is a measured node. */
 function isMeasured(output: unknown): output is MeasuredNode {
   return typeof output === "object" && output !== null && "runs" in output;
+}
+
+/** Parses HTML into the element tree a render reads back, as `render` parses an HTML source. */
+export function fromHtml(html: string): ElementTree {
+  return throwingCoded(() => fromHtmlInternal(html));
 }
 
 export class Renderer {

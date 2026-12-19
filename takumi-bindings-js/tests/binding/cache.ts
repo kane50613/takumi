@@ -23,9 +23,12 @@ export function testCache(Renderer: BindingRenderer): void {
 
 function testCacheStats(Renderer: BindingRenderer) {
   const node = {
-    tag: "div",
+    tagName: "div",
     style: "width: 256px; height: 64px; font-size: 32px; font-family: Mono; background-color: #fff",
-    children: [{ tag: "img", attrs: { src: "logo", width: 32, height: 32 } }, "cached 0O1lI"],
+    children: [
+      { tagName: "img", attributes: { src: "logo", width: 32, height: 32 } },
+      "cached 0O1lI",
+    ],
   };
 
   const options = {
@@ -84,7 +87,7 @@ function testCacheStats(Renderer: BindingRenderer) {
 
 function testFontCache(Renderer: BindingRenderer) {
   const node = (fontFamily: string) => ({
-    tag: "div",
+    tagName: "div",
     style: `width: 256px; height: 64px; font-family: "${fontFamily}"; font-size: 32px; background-color: #fff`,
     children: "mono 0O1lI",
   });

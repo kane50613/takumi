@@ -3,13 +3,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type BoxNode,
-  Painter,
+  createRenderer,
   type PaintTree,
   type SerializedPaintTree,
   type TextRun,
 } from "takumi-paint";
 
-const painter = new Painter();
+const painter = createRenderer();
 
 function box(tree: PaintTree, id: string): BoxNode | undefined {
   return tree.nodes.find((node): node is BoxNode => node.type === "box" && node.element?.id === id);
@@ -19,9 +19,9 @@ function runs(tree: PaintTree): TextRun[] {
   return tree.nodes.flatMap((node) => (node.type === "text" ? node.runs : []));
 }
 
-describe("Painter.paint", () => {
+describe("paint", () => {
   it("frees one tree without freeing the painter or another tree", async () => {
-    const local = new Painter();
+    const local = createRenderer();
 
     try {
       const first = await local.paint("dispose");
@@ -45,14 +45,14 @@ describe("Painter.paint", () => {
       }
       expect(() => third.toJSON()).toThrow("The paint tree was freed");
     } finally {
-      local.free();
+      local.dispose();
     }
   });
 
   it("matches prefers-color-scheme: dark under colorScheme", async () => {
     const paintBackground = async (colorScheme: "light" | "dark" | undefined) => {
       const tree = await painter.paint(
-        { tag: "div", attrs: { id: "scheme" }, style: "width: 4px; height: 4px" },
+        { tagName: "div", attributes: { id: "scheme" }, style: "width: 4px; height: 4px" },
         {
           width: 4,
           height: 4,
@@ -74,7 +74,7 @@ describe("Painter.paint", () => {
 
   it("points each glyph at where its cluster starts in the run's text", async () => {
     const tree = await painter.paint(
-      { tag: "p", style: "font-size: 32px", children: "café ok" },
+      { tagName: "p", style: "font-size: 32px", children: "café ok" },
       {
         width: 400,
         height: 100,
@@ -88,17 +88,17 @@ describe("Painter.paint", () => {
   it("writes every node, effect, and glyph outline to JSON", async () => {
     const tree = await painter.paint(
       {
-        tag: "div",
-        attrs: { id: "card" },
+        tagName: "div",
+        attributes: { id: "card" },
         style: "display: flex; width: 300px; padding: 20px",
         children: [
           {
-            tag: "div",
-            attrs: { id: "clipped" },
+            tagName: "div",
+            attributes: { id: "clipped" },
             style: "width: 100px; height: 100px; clip-path: circle(40%)",
             children: "clipped",
           },
-          { tag: "p", style: "font-size: 32px", children: "Hello paint" },
+          { tagName: "p", style: "font-size: 32px", children: "Hello paint" },
         ],
       },
       { width: 400, height: 200 },
@@ -129,7 +129,7 @@ describe("Painter.paint", () => {
 
   it("outlines each glyph of a run on its own", async () => {
     const tree = await painter.paint(
-      { tag: "p", style: "font-size: 32px", children: "paint" },
+      { tagName: "p", style: "font-size: 32px", children: "paint" },
       {
         width: 400,
         height: 100,
@@ -142,7 +142,7 @@ describe("Painter.paint", () => {
     expect(outlines.every((outline) => outline?.startsWith("M"))).toBe(true);
 
     const spaced = await painter.paint(
-      { tag: "p", style: "font-size: 32px", children: "a b" },
+      { tagName: "p", style: "font-size: 32px", children: "a b" },
       {
         width: 400,
         height: 100,
@@ -155,12 +155,12 @@ describe("Painter.paint", () => {
   it("resolves a box's decorations into drawables and its text into runs", async () => {
     const tree = await painter.paint(
       {
-        tag: "div",
-        attrs: { id: "card" },
+        tagName: "div",
+        attributes: { id: "card" },
         style:
           "display: flex; width: 300px; padding: 20px; background-color: #F7F3EC; border: 4px solid #B3261E; border-radius: 12px",
         children: {
-          tag: "p",
+          tagName: "p",
           style: "font-size: 32px; color: rgb(0, 0, 255)",
           children: "Hello paint",
         },
@@ -212,7 +212,11 @@ describe("Painter.paint", () => {
   it("sizes an SVG image from its root element", async () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="2in" viewBox="0 0 4 1"><rect width="4" height="1"/></svg>`;
     const tree = await painter.paint(
-      { tag: "div", attrs: { id: "wrap" }, children: { tag: "img", attrs: { src: svg } } },
+      {
+        tagName: "div",
+        attributes: { id: "wrap" },
+        children: { tagName: "img", attributes: { src: svg } },
+      },
       { width: 400, height: 200 },
     );
 
@@ -332,8 +336,8 @@ describe("font subsets", () => {
     const cyrillic = subset("cyrillic", [0x400, 0x4ff]);
     const greek = subset("greek", [0x370, 0x3ff]);
 
-    await new Painter().paint(
-      { tag: "div", children: "a" },
+    await createRenderer().paint(
+      { tagName: "div", children: "a" },
       {
         width: 20,
         height: 20,
@@ -348,7 +352,7 @@ describe("font subsets", () => {
   });
 });
 
-describe("Painter.paint", () => {
+describe("paint", () => {
   it("fetches the images a <style> element names and paints them", async () => {
     const src = "https://example.com/a.svg";
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>`;
@@ -360,5 +364,26 @@ describe("Painter.paint", () => {
 
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([src]);
     expect(JSON.stringify(tree.toJSON())).toContain(src);
+  });
+});
+
+describe("createRenderer", () => {
+  it("rejects a paint after dispose", async () => {
+    const local = createRenderer();
+
+    local.dispose();
+    await expect(local.paint("x")).rejects.toThrow("freed");
+  });
+
+  it("registers the fonts it was created with once", async () => {
+    const bytes = await readFile(
+      join(import.meta.dir, "../../assets/fonts/geist/Geist[wght].woff2"),
+    );
+    const data = mock(() => bytes);
+    using local = createRenderer({ fonts: [{ name: "Held", data }] });
+
+    await local.paint("a");
+    await local.paint("b");
+    expect(data).toHaveBeenCalledTimes(1);
   });
 });

@@ -47,7 +47,7 @@ declare global {
       /**
        * @description total timeline duration in milliseconds.
        */
-      durationMs: number;
+      duration: number;
       /**
        * @description frames per second used to sample keyframes.
        * @default 30

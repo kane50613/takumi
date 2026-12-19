@@ -28,6 +28,11 @@ test("custom properties pass through every declaration entry point", async () =>
   const reactStyle: CSSProperties = declarations;
   const jsx = await fromJsx(createElement("div", { style: reactStyle }));
   expect(jsx).toEqual([
-    { tag: "div", attrs: {}, style: "--accent:red;--step:2;color:var(--accent)", children: [] },
+    {
+      tagName: "div",
+      attributes: {},
+      style: "--accent:red;--step:2;color:var(--accent)",
+      children: [],
+    },
   ]);
 });

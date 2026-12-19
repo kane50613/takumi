@@ -30,12 +30,12 @@ describe("HTML sources", () => {
     const css = "div { width: 8px; height: 8px; background: red }";
     const html = await renderer.renderAnimation({
       ...options,
-      scenes: [{ node: `<style>${css}</style><div></div>`, durationMs: 1000 }],
+      scenes: [{ node: `<style>${css}</style><div></div>`, duration: 1000 }],
     });
     const tree = await renderer.renderAnimation({
       ...options,
       css: [css],
-      scenes: [{ node: { tag: "div" }, durationMs: 1000 }],
+      scenes: [{ node: { tagName: "div" }, duration: 1000 }],
     });
 
     expect(Buffer.compare(html, tree)).toBe(0);

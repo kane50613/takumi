@@ -9,7 +9,7 @@ const fontBytes = await readFile(
 
 const renderer = new Renderer();
 const png = await renderer.render(
-  { tag: "div", style: "width: 2px; height: 2px; background-color: red" },
+  { tagName: "div", style: "width: 2px; height: 2px; background-color: red" },
   { width: 2, height: 2 },
 );
 
@@ -42,7 +42,7 @@ describe("a render fetches", () => {
 
     await renderer.render(
       {
-        tag: "div",
+        tagName: "div",
         style: "background-image: url(https://example.com/a.png)",
         children: "hi",
       },
@@ -61,9 +61,9 @@ describe("a render fetches", () => {
       scenes: [
         {
           node: '<style>.b { width: 4px; height: 4px; background-image: url(https://example.com/b.png) }</style><div class="a"></div>',
-          durationMs: 100,
+          duration: 100,
         },
-        { node: '<div class="b"></div><img src="https://example.com/c.png">', durationMs: 100 },
+        { node: '<div class="b"></div><img src="https://example.com/c.png">', duration: 100 },
       ],
       images: { fetch },
     });
@@ -87,8 +87,8 @@ describe("a render fetches", () => {
       height: 20,
       fps: 10,
       scenes: [
-        { node: "<p>a</p>", durationMs: 100 },
-        { node: "<p>Ж</p>", durationMs: 100 },
+        { node: "<p>a</p>", duration: 100 },
+        { node: "<p>Ж</p>", duration: 100 },
       ],
       fonts: [cyrillic, greek],
     });

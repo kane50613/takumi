@@ -11,7 +11,7 @@ export const images = [{ src: "takumi.svg", path: "takumi.svg" }];
 
 export const fonts = ["geist/Geist[wght].woff2", "geist/GeistMono[wght].woff2"];
 
-export const animation = { durationMs: 10000, fps: 30, dpr: 2, lossless: true };
+export const animation = { duration: 10000, fps: 30, dpr: 2, lossless: true };
 
 const SNIPPETS = [
   `// the code behind this banner
@@ -25,10 +25,10 @@ await render(<Invoice />, {
   footer: <PageNumber />,
 });`,
   `// or an animated WebP
-await renderAnimation({
-  fps: 30, format: "webp",
-  scenes: [{ node: <Spinner /> }],
-});`,
+await renderAnimation(
+  [{ node: <Spinner /> }],
+  { fps: 30, format: "webp" },
+);`,
   `// next/og drop-in, Tailwind included
 new ImageResponse(
   <h1 tw="text-6xl">Hello</h1>,
@@ -46,7 +46,7 @@ const SLIDES: ThemedToken[][][] = await Promise.all(
 const FEATURES = ["Images", "PDFs", "Animations", "next/og"];
 const LINE_HEIGHT = 30;
 const SLIDE_HEIGHT = LINE_HEIGHT * 5;
-const SLIDE_MS = animation.durationMs / SNIPPETS.length;
+const SLIDE_MS = animation.duration / SNIPPETS.length;
 
 export const css = [
   {
@@ -84,7 +84,7 @@ export const css = [
     style: {
       display: "flex",
       color: "#484f58",
-      animation: `active ${animation.durationMs}ms ease-in-out infinite`,
+      animation: `active ${animation.duration}ms ease-in-out infinite`,
     },
   },
   { selector: ".logo", style: { width: "64px", height: "64px" } },
@@ -120,7 +120,7 @@ export const css = [
       flexDirection: "column",
       justifyContent: "center",
       opacity: 0,
-      animation: `fade ${animation.durationMs}ms ease-in-out infinite`,
+      animation: `fade ${animation.duration}ms ease-in-out infinite`,
     },
   },
   { selector: ".slide span", style: { display: "flex" } },
@@ -172,7 +172,7 @@ function Slide({ lines, index }: { lines: ThemedToken[][]; index: number }) {
   return (
     <div
       className="slide"
-      style={{ animationDelay: `${index * SLIDE_MS - animation.durationMs - 300}ms` }}
+      style={{ animationDelay: `${index * SLIDE_MS - animation.duration - 300}ms` }}
     >
       {lines.map((line, row) => (
         <span key={row}>
@@ -201,7 +201,7 @@ export default function Banner() {
             <span
               key={label}
               className="feature"
-              style={{ animationDelay: `${index * SLIDE_MS - animation.durationMs - 300}ms` }}
+              style={{ animationDelay: `${index * SLIDE_MS - animation.duration - 300}ms` }}
             >
               {label}
             </span>

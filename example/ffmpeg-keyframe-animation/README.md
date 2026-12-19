@@ -22,10 +22,10 @@ The script writes `output/thumbnail.webp`, a still at 2.5 seconds, and `output/a
 Each frame is one `render()` call with `format: "raw"`, which returns RGBA pixels. Frame `i` sets the animation clock to:
 
 ```ts
-const timeMs = Math.round((i / fps) * 1000);
+const time = Math.round((i / fps) * 1000);
 ```
 
-`timeMs` takes whole milliseconds. Animation properties such as `animation-duration` and `animation-delay` resolve against that time. The script writes each frame to ffmpeg's stdin, and ffmpeg encodes the stream with `libx265`.
+`time` takes whole milliseconds. Animation properties such as `animation-duration` and `animation-delay` resolve against that time. The script writes each frame to ffmpeg's stdin, and ffmpeg encodes the stream with `libx265`.
 
 ## Credits
 

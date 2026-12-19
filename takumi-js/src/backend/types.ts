@@ -9,6 +9,7 @@ import type {
   SvgRenderOptions,
 } from "@takumi-rs/core";
 import type { Reported } from "@takumi-rs/bindings-js";
+import type { ElementTree } from "@takumi-rs/bindings-js/tools";
 
 export type RenderedImage = Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>;
 
@@ -44,4 +45,7 @@ export type BackendRenderer = {
 };
 
 /** The bindings a renderer needs, from the backend an entry point loads. */
-export type Backend = { Renderer: new (options?: RendererOptions) => BackendRenderer };
+export type Backend = {
+  Renderer: new (options?: RendererOptions) => BackendRenderer;
+  fromHtml(html: string): ElementTree;
+};

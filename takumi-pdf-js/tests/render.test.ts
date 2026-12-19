@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
-import { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import { createRenderer, PageNumber, TotalPages } from "takumi-pdf";
+import { native } from "./backend";
 
-const renderer = new PdfRenderer();
+const renderer = createRenderer();
 
 const decoder = new TextDecoder("latin1");
 
@@ -39,10 +40,10 @@ function invalid(json: string) {
 
 function rows(count: number) {
   return {
-    tag: "div",
+    tagName: "div",
     style: "display: flex; flex-direction: column; width: 100%",
     children: Array.from({ length: count }, (_, i) => ({
-      tag: "div",
+      tagName: "div",
       style: "font-size: 16px",
       children: `Row ${i + 1}`,
     })),
@@ -50,9 +51,9 @@ function rows(count: number) {
 }
 
 const doc = {
-  tag: "div",
+  tagName: "div",
   style: "display: flex; width: 100%; height: 100%; background-color: #ffffff",
-  children: { tag: "div", style: "font-size: 32px", children: "Hello PDF" },
+  children: { tagName: "div", style: "font-size: 32px", children: "Hello PDF" },
 };
 
 test("renders a single fixed page", async () => {
@@ -81,7 +82,7 @@ test("renders an HTML string with its own stylesheet", async () => {
 });
 
 test("object stylesheet rules match CSS strings in render and measure", async () => {
-  const node = { tag: "div", attrs: { class: "card" }, children: "Hello PDF" };
+  const node = { tagName: "div", attributes: { class: "card" }, children: "Hello PDF" };
   const viewport = { width: 600, height: 300 };
   const css = [{ selector: ".card", style: { width: 200, height: 100, "--accent": "red" } }];
   const stylesheet = ".card { width: 200px; height: 100px; --accent: red }";
@@ -107,21 +108,19 @@ test("paginates and substitutes footer counters", async () => {
   // The bundled face is latin only, and `trad-chinese-informal` counts in
   // Chinese numerals. The face registered for it stays on a renderer of its
   // own so the other tests keep the bundled set.
-  const counting = new PdfRenderer();
-
-  await counting.registerFont(notoSansTc());
+  using counting = createRenderer({ fonts: [notoSansTc()] });
 
   const pdf = await counting.render(rows(60), {
     size: { width: 400, height: 300 },
     margin: 24,
     footer: {
-      tag: "div",
+      tagName: "div",
       style: "display: flex; column-gap: 3px; font-size: 12px",
       children: [
-        { tag: "div", children: "Page" },
-        { tag: "div", attrs: { class: "pageNumber" } },
-        { tag: "div", children: "of" },
-        { tag: "div", attrs: { class: "totalPages trad-chinese-informal" } },
+        { tagName: "div", children: "Page" },
+        { tagName: "div", attributes: { class: "pageNumber" } },
+        { tagName: "div", children: "of" },
+        { tagName: "div", attributes: { class: "totalPages trad-chinese-informal" } },
       ],
     },
   });
@@ -196,9 +195,9 @@ test("keeps a face the page counter needs but the document never uses", async ()
       },
     ],
     footer: {
-      tag: "div",
+      tagName: "div",
       style: "display: flex; font-size: 12px",
-      children: { tag: "div", attrs: { class: "totalPages trad-chinese-informal" } },
+      children: { tagName: "div", attributes: { class: "totalPages trad-chinese-informal" } },
     },
   });
 
@@ -254,11 +253,11 @@ test("rejects an unknown size keyword", async () => {
 
 test("measures a band at full page width with counters filled", async () => {
   const footer = {
-    tag: "div",
+    tagName: "div",
     style: "display: flex; column-gap: 3px; font-size: 12px",
     children: [
-      { tag: "div", children: "Page" },
-      { tag: "div", attrs: { class: "pageNumber" } },
+      { tagName: "div", children: "Page" },
+      { tagName: "div", attributes: { class: "pageNumber" } },
     ],
   };
   const size = await renderer.measure(footer, { size: { width: 400, height: 300 } });
@@ -350,17 +349,29 @@ test("embeds JPEG and WebP image bytes", async () => {
   expect(bytes).toContain(decoder.decode(jpeg));
 });
 
-test("rejects a filter it cannot apply to a JPEG", async () => {
+// CI sets this where it built the native binary, so a binding that fails to load cannot pass as wasm.
+test.if(process.env.TAKUMI_PDF_EXPECT_NATIVE === "1")("renders on the native binding", () => {
+  expect(native).toBe(true);
+});
+
+// The wasm build leaves out the JPEG decoder to stay small, so it cannot read the pixels a filter changes.
+test("filters a JPEG only where the binding decodes JPEG", async () => {
   const jpeg = new Uint8Array(
     readFileSync(new URL("../../takumi-pdf/tests/images/checker.jpg", import.meta.url)),
   );
-
-  await expect(
-    renderer.render(`<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`, {
+  const rendering = renderer.render(
+    `<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`,
+    {
       viewport: { width: 48, height: 48 },
       images: [{ src: "photo", data: jpeg }],
-    }),
-  ).rejects.toThrow("Image could not be decoded");
+    },
+  );
+
+  if (native) {
+    expect(pdfHeader(await rendering)).toBe("%PDF-");
+  } else {
+    await expect(rendering).rejects.toThrow("Image could not be decoded");
+  }
 });
 
 test("rejects a filter a PDF cannot express", async () => {
@@ -372,9 +383,9 @@ test("rejects a filter a PDF cannot express", async () => {
 });
 
 const uncoveredDoc = {
-  tag: "div",
+  tagName: "div",
   style: "display: flex; padding: 24px",
-  children: { tag: "div", style: "font-size: 16px", children: "uncovered क" },
+  children: { tagName: "div", style: "font-size: 16px", children: "uncovered क" },
 };
 
 const uncoveredViewport = { width: 200, height: 100 };
@@ -442,8 +453,8 @@ test("loads font subsets for characters only a stylesheet adds", async () => {
   const cyrillic = subset("cyrillic", [0x400, 0x4ff]);
   const greek = subset("greek", [0x370, 0x3ff]);
 
-  await new PdfRenderer().render(
-    { tag: "div", children: "a" },
+  await createRenderer().render(
+    { tagName: "div", children: "a" },
     {
       viewport: { width: 100, height: 100 },
       css: ["div::before { content: 'Ж' }"],
@@ -457,21 +468,21 @@ test("loads font subsets for characters only a stylesheet adds", async () => {
 });
 
 test("renders an HTML band with its own <style>", async () => {
-  const pdf = await new PdfRenderer().render("<p>Body</p>", {
+  const pdf = await createRenderer().render("<p>Body</p>", {
     header: '<style>.head { font-size: 20px }</style><div class="head">Head</div>',
   });
 
   expect(new TextDecoder().decode(pdf.subarray(0, 5))).toBe("%PDF-");
 });
 
-test("a using block frees the renderer", () => {
-  const local = new PdfRenderer();
+test("a render after dispose rejects", async () => {
+  const local = createRenderer();
 
   {
     using _disposed = local;
   }
 
-  expect(() => local.clearFonts()).toThrow();
+  await expect(local.render("<p>a</p>")).rejects.toThrow("freed");
 });
 
 test("a header's invalid style value warns and the PDF still renders", async () => {
@@ -479,8 +490,8 @@ test("a header's invalid style value warns and the PDF still renders", async () 
 
   try {
     const pdf = await renderer.render(
-      { tag: "div", children: "Body" },
-      { header: { tag: "div", style: "justify-content: star", children: "Header" } },
+      { tagName: "div", children: "Body" },
+      { header: { tagName: "div", style: "justify-content: star", children: "Header" } },
     );
 
     expect(pdfHeader(pdf)).toBe("%PDF-");
@@ -490,4 +501,13 @@ test("a header's invalid style value warns and the PDF still renders", async () 
   } finally {
     warn.mockRestore();
   }
+});
+
+test("a renderer registers the fonts it was created with", async () => {
+  using withFonts = createRenderer({ fonts: [notoSansTc()] });
+
+  const pdf = await withFonts.render("<p>繁體中文</p>", { uncoveredText: "error" });
+
+  expect(pdfHeader(pdf)).toBe("%PDF-");
+  await expect(renderer.render("<p>繁體中文</p>", { uncoveredText: "error" })).rejects.toThrow();
 });

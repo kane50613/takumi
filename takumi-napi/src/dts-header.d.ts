@@ -6,6 +6,7 @@ import type {
   CacheOptions,
   CacheStats,
   CssInput,
+  ElementTree,
   Node,
   RendererOptions,
   RgbaImage,
@@ -82,9 +83,6 @@ export type AnimationOutputFormat = "webp" | "apng" | "gif";
 
 export type DitheringAlgorithm = "none" | "ordered-bayer";
 
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type ImageCacheMode = "auto" | "none";
-
 /** An image source with its URL and raw data. */
 export interface ImageSource {
   /** The source URL of the image. */
@@ -92,7 +90,7 @@ export interface ImageSource {
   /** The encoded image bytes, or raw RGBA pixels used without decoding. */
   data: Uint8Array | ArrayBuffer | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
-  cache?: ImageCacheMode;
+  cache?: CacheMode;
 }
 
 /** Output format for static images. */
@@ -186,7 +184,7 @@ export interface RenderOptions {
    */
   devicePixelRatio?: number;
   /** The animation timeline time in milliseconds. */
-  timeMs?: number;
+  time?: number;
   /** Dithers gradient fills before they quantize to 8-bit. */
   dithering?: DitheringAlgorithm;
   /**
@@ -224,7 +222,7 @@ export interface SvgRenderOptions {
    */
   css?: CssInput[];
   /** The animation timeline time in milliseconds. */
-  timeMs?: number;
+  time?: number;
   /**
    * Per-render font stack: ordered family names used as the fallback chain.
    * Defaults to all registered families in registration order.

@@ -10,7 +10,10 @@ async function warningsOf(style: string, options: { format?: "raw" } = {}) {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
 
   try {
-    const image = await renderer.render({ tag: "div", style }, { width: 4, height: 4, ...options });
+    const image = await renderer.render(
+      { tagName: "div", style },
+      { width: 4, height: 4, ...options },
+    );
 
     return { image, messages: warn.mock.calls.map(([message]) => String(message)) };
   } finally {

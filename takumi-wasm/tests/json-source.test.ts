@@ -32,14 +32,18 @@ function renderInner(source: unknown, layout: typeof options) {
 /** `levels` elements deep, with `deepest` as the innermost child. */
 const nested = (levels: number, deepest: unknown = "deep"): unknown =>
   Array.from({ length: levels }).reduce<unknown>(
-    (child) => ({ tag: "div", children: child }),
+    (child) => ({ tagName: "div", children: child }),
     deepest,
   );
 
 const card = {
-  tag: "div",
+  tagName: "div",
   style: "width: 64px; height: 32px; background-color: rgb(30, 64, 175); padding: 4px",
-  children: { tag: "div", style: "color: white; font-size: 12px", children: ["Hi", null, false] },
+  children: {
+    tagName: "div",
+    style: "color: white; font-size: 12px",
+    children: ["Hi", null, false],
+  },
 };
 
 /** What rendering `source` throws, or `undefined` once it renders. */
@@ -70,7 +74,7 @@ describe("a JSON source", () => {
   });
 
   test("warns about an unsupported property as the tree does", () => {
-    const tree = { tag: "div", style: "widht: 12px", children: "x" };
+    const tree = { tagName: "div", style: "widht: 12px", children: "x" };
     const warnings = (source: unknown) =>
       renderInner(source, options).warnings.map(({ message }: TakumiWarning) => message);
     const fromTree = warnings(tree);
@@ -80,10 +84,10 @@ describe("a JSON source", () => {
   });
 
   test.each([
-    ["no tag", { children: "x" }],
+    ["no tag", { style: "color: red", children: "x" }],
     ["a v2 node", { type: "text", text: "x" }],
-    ["a key outside the element", { tag: "div", text: "x" }],
-    ["an html key beside an element key", { tag: "div", html: "<b>x</b>" }],
+    ["a key outside the element", { tagName: "div", text: "x" }],
+    ["an html key beside an element key", { tagName: "div", html: "<b>x</b>" }],
   ])("rejects %s as invalid input, as the tree is", (_, tree) => {
     const fromTree = failureOf(tree);
 
@@ -95,7 +99,7 @@ describe("a JSON source", () => {
   });
 
   test("rejects malformed JSON as invalid input", () => {
-    expect(failureOf({ json: '{ "tag": "div"' })).toMatchObject({ code: "invalid-input" });
+    expect(failureOf({ json: '{ "tagName": "div"' })).toMatchObject({ code: "invalid-input" });
   });
 
   test("rejects a tree nested past the limit", () => {

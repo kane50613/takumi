@@ -3,7 +3,7 @@ title: Runtimes & frameworks
 description: Import takumi-pdf on Node.js, Bun, Cloudflare Workers, Next.js, or in the browser, and return a PDF from your framework's server route.
 ---
 
-Use the default import on Node.js, Bun, and Cloudflare Workers. It loads the WebAssembly binary itself. For manual initialization, import `takumi-pdf/no-init`.
+Use the default import on Node.js, Bun, and Cloudflare Workers. It loads the WebAssembly binary itself. To pass the binary yourself, import `takumi-pdf/no-init`.
 
 A server route returns the bytes with the `application/pdf` content type. In Next.js, import from `takumi-pdf/next` instead:
 
@@ -29,27 +29,23 @@ import { render } from "takumi-pdf/next";
 
 ## In the browser
 
-In a browser bundle, initialize the renderer with `takumi-pdf/no-init` and `takumi-pdf/wasm-url`:
+In a browser bundle, import from `takumi-pdf/no-init` and pass the binary from `takumi-pdf/wasm-url` as `module`:
 
 ```ts title="Initialize in the browser"
-import init, { render } from "takumi-pdf/no-init";
+import { render } from "takumi-pdf/no-init";
 import wasmUrl from "takumi-pdf/wasm-url";
 
-await init({ module_or_path: wasmUrl });
+const pdf = await render("<h1>Invoice 1042</h1>", { module: wasmUrl });
 ```
 
-Call `init()` once per page load and await it before the first render. `takumi-pdf/no-init` exports the same API as the default entry, so `render()` also takes a React element such as `<Invoice />`. To save the bytes as a file, wrap them in a `Blob`:
+The binary loads once per page load, so only the first render needs `module`. `createRenderer({ module: wasmUrl })` takes it the same way. `takumi-pdf/no-init` exports the same API as the default entry, so `render()` also takes a React element such as `<Invoice />`. To save the bytes as a file, wrap them in a `Blob`:
 
 ```ts title="Download the PDF"
-import init, { render } from "takumi-pdf/no-init";
+import { render } from "takumi-pdf/no-init";
 import wasmUrl from "takumi-pdf/wasm-url";
 
-const ready = init({ module_or_path: wasmUrl });
-
 export async function downloadInvoice() {
-  await ready;
-
-  const pdf = await render("<h1>Invoice 1042</h1>");
+  const pdf = await render("<h1>Invoice 1042</h1>", { module: wasmUrl });
   const link = document.createElement("a");
 
   link.href = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));

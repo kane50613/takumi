@@ -122,7 +122,7 @@ pub static TEST_IMAGES: LazyLock<HashMap<Arc<str>, ImageSource>> = LazyLock::new
 
       (
         Arc::from(*path),
-        cache.decode_image(&data, ImageCacheMode::Auto).unwrap(),
+        cache.decode_image(&data, CacheMode::Auto).unwrap(),
       )
     })
     .collect()
@@ -280,8 +280,9 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
 
 /// Writes the raster golden and, when the SVG backend can draw the fixture, the
 /// vector one. The SVG backend does not cover every paint feature yet.
-pub fn write_goldens(options: RenderOptions<'_>, fixture_name: &str) -> Result<(), String> {
-  if let Ok(svg) = svg_render(
+/// The SVG document of what `options` draw, when the vector backend can draw it.
+pub fn svg_of(options: &RenderOptions<'_>) -> Option<String> {
+  svg_render(
     SvgOptions::builder()
       .node(options.node().clone())
       .viewport(*options.viewport())
@@ -290,7 +291,12 @@ pub fn write_goldens(options: RenderOptions<'_>, fixture_name: &str) -> Result<(
       .images(options.images().clone())
       .grapheme_images(options.grapheme_images().clone())
       .build(),
-  ) {
+  )
+  .ok()
+}
+
+pub fn write_goldens(options: RenderOptions<'_>, fixture_name: &str) -> Result<(), String> {
+  if let Some(svg) = svg_of(&options) {
     fs::write(generated_path(&format!("{fixture_name}.svg")), svg)
       .map_err(|error| error.to_string())?;
   }

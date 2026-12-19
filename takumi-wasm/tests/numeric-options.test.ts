@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Renderer } from "../bundlers/node";
 
-const node = { tag: "div", style: "width: 100%; height: 100%; background-color: red" };
+const node = { tagName: "div", style: "width: 100%; height: 100%; background-color: red" };
 
 describe("numeric options", () => {
   const renderer = new Renderer();
@@ -12,12 +12,12 @@ describe("numeric options", () => {
     expect(image.length).toBe(34 * 20 * 4);
   });
 
-  test("renders at a fractional timeMs", async () => {
+  test("renders at a fractional time", async () => {
     const image = await renderer.render(node, {
       width: 8,
       height: 8,
       format: "raw",
-      timeMs: 33.33,
+      time: 33.33,
     });
 
     expect(image.length).toBe(8 * 8 * 4);
@@ -34,9 +34,9 @@ describe("numeric options", () => {
     expect(image.length).toBeGreaterThan(0);
   });
 
-  test("renders an animation with a fractional durationMs and fps", async () => {
+  test("renders an animation with a fractional duration and fps", async () => {
     const animation = await renderer.renderAnimation({
-      scenes: [{ node, durationMs: 100.4 }],
+      scenes: [{ node, duration: 100.4 }],
       width: 8,
       height: 8,
       fps: 9.6,

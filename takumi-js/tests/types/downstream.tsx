@@ -35,7 +35,7 @@ function renderOptions(signal: AbortSignal) {
     fonts: fontLoaders,
     fontFamilies: ["Inter"],
     css,
-    timeMs: 0,
+    time: 0,
     images: {
       sources: [{ src: "/logo.png", data: new Uint8Array() }],
       fetch: fetchImage,

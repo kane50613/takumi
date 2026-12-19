@@ -34,7 +34,7 @@ const options = { width: 128, height: 64 } as const;
 const cjk: FontLoader = { name: "Noto Sans TC", data: cjkData };
 const font = (loader: FontLoader): FallbackAsset => ({ type: "font", font: loader });
 const line = (content: string, fontFamily?: string): Child => ({
-  tag: "div",
+  tagName: "div",
   style: `width: 128px; height: 64px; font-size: 24px; background-color: #fff${
     fontFamily ? `; font-family: ${fontFamily}` : ""
   }`,
@@ -190,7 +190,7 @@ describe("loadFallbacks", () => {
 
   test("loads the @font-face files a family it adds reaches", async () => {
     const node = {
-      tag: "div",
+      tagName: "div",
       style:
         "width: 128px; height: 64px; font-size: 24px; font-weight: 700; background-color: #fff",
       children: "a中",

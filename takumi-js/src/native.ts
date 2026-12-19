@@ -1,6 +1,7 @@
+import type { Cache } from "@takumi-rs/bindings-js";
+import type { ElementTree } from "@takumi-rs/bindings-js/tools";
 import { loadBackend } from "./backend/native";
 import { RendererProvider } from "./backend/renderer";
-import type { Cache } from "./cache";
 import type { NativeRendererChoice, Takumi } from "./render";
 import { type Renderer, type RendererOptions, rendererOf } from "./renderer";
 
@@ -58,16 +59,13 @@ export const measure: Takumi<NativeRendererChoice>["measure"] = takumi.measure;
  * ```tsx
  * import { renderAnimation } from "takumi-js";
  *
- * const webp = await renderAnimation({
- *   width: 600,
- *   height: 400,
- *   fps: 30,
- *   format: "webp",
- *   scenes: [
- *     { node: <div tw="bg-red-500 w-full h-full" />, durationMs: 500 },
- *     { node: <div tw="bg-blue-500 w-full h-full" />, durationMs: 500 },
+ * const webp = await renderAnimation(
+ *   [
+ *     { node: <div tw="bg-red-500 w-full h-full" />, duration: 500 },
+ *     { node: <div tw="bg-blue-500 w-full h-full" />, duration: 500 },
  *   ],
- * });
+ *   { width: 600, height: 400, fps: 30, format: "webp" },
+ * );
  * ```
  */
 export const renderAnimation: Takumi<NativeRendererChoice>["renderAnimation"] =
@@ -75,3 +73,19 @@ export const renderAnimation: Takumi<NativeRendererChoice>["renderAnimation"] =
 
 /** The cache of the renderer `render` and the other functions share. */
 export const cache: Cache = takumi.cache;
+
+/**
+ * Parses HTML into the element tree {@link render} reads back, as `render` parses an HTML string,
+ * so a render of either draws the same image.
+ *
+ * @example
+ * ```ts
+ * import { fromHtml, render } from "takumi-js";
+ *
+ * const tree = await fromHtml('<div style="color: red">Hello</div>');
+ * const png = await render(tree, { width: 1200, height: 630 });
+ * ```
+ */
+export async function fromHtml(html: string): Promise<ElementTree> {
+  return (await loadBackend()).fromHtml(html);
+}

@@ -8,7 +8,10 @@ async function warningsOf(style: string, options: { format?: "raw" } = {}) {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
 
   try {
-    const image = await renderer.render({ tag: "div", style }, { width: 4, height: 4, ...options });
+    const image = await renderer.render(
+      { tagName: "div", style },
+      { width: 4, height: 4, ...options },
+    );
     // A warning logged on a worker thread prints on the JS thread's next turn.
     await new Promise((resolve) => setImmediate(resolve));
 

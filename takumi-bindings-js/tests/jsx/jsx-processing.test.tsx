@@ -15,7 +15,7 @@ function propsOf(json: string): Record<string, unknown> {
 function elementOf(tree: JsxChild[]): JsxElement {
   const [child] = tree;
 
-  if (typeof child !== "object" || !("tag" in child)) {
+  if (typeof child !== "object" || !("tagName" in child)) {
     throw new Error("Expected an element");
   }
 
@@ -25,18 +25,20 @@ function elementOf(tree: JsxChild[]): JsxElement {
 /** The `selected` flags of the options in `children`, in order. */
 function selectedFlags(children: JsxChild[]): boolean[] {
   return children.flatMap((child) => {
-    if (typeof child === "string" || !("tag" in child)) {
+    if (typeof child === "string" || !("tagName" in child)) {
       return [];
     }
 
-    return child.tag === "option" ? [Boolean(child.attrs.selected)] : selectedFlags(child.children);
+    return child.tagName === "option"
+      ? [Boolean(child.attributes.selected)]
+      : selectedFlags(child.children);
   });
 }
 
 describe("fromJsx", () => {
   test("renders an element as its tag with the text as a child", async () => {
     expect(await fromJsx(createElement("div", null, "Hello World"))).toEqual([
-      { tag: "div", attrs: {}, children: ["Hello World"] },
+      { tagName: "div", attributes: {}, children: ["Hello World"] },
     ]);
   });
 
@@ -58,7 +60,9 @@ describe("fromJsx", () => {
   });
 
   test("leaves the default style of a tag to the renderer", async () => {
-    expect(await fromJsx(<h1>Hello</h1>)).toEqual([{ tag: "h1", attrs: {}, children: ["Hello"] }]);
+    expect(await fromJsx(<h1>Hello</h1>)).toEqual([
+      { tagName: "h1", attributes: {}, children: ["Hello"] },
+    ]);
     expect(elementOf(await fromJsx(<pre>Hello</pre>)).style).toBeUndefined();
   });
 
@@ -77,7 +81,9 @@ describe("fromJsx", () => {
   });
 
   test("keeps the text of an element holding only white space", async () => {
-    expect(await fromJsx(<div> </div>)).toEqual([{ tag: "div", attrs: {}, children: [" "] }]);
+    expect(await fromJsx(<div> </div>)).toEqual([
+      { tagName: "div", attributes: {}, children: [" "] },
+    ]);
   });
 
   test("passes id and className to text elements", async () => {
@@ -87,7 +93,9 @@ describe("fromJsx", () => {
           Hello
         </p>,
       ),
-    ).toEqual([{ tag: "p", attrs: { id: "headline", class: "text-xl" }, children: ["Hello"] }]);
+    ).toEqual([
+      { tagName: "p", attributes: { id: "headline", class: "text-xl" }, children: ["Hello"] },
+    ]);
   });
 
   test("passes id and className to container elements", async () => {
@@ -100,11 +108,11 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "div",
-        attrs: { id: "wrapper", class: "stack" },
+        tagName: "div",
+        attributes: { id: "wrapper", class: "stack" },
         children: [
-          { tag: "span", attrs: {}, children: ["First"] },
-          { tag: "span", attrs: {}, children: ["Second"] },
+          { tagName: "span", attributes: {}, children: ["First"] },
+          { tagName: "span", attributes: {}, children: ["Second"] },
         ],
       },
     ]);
@@ -117,9 +125,9 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "div",
-        attrs: { id: "wrapper", class: "stack" },
-        children: [{ tag: "span", attrs: {}, children: ["First"] }],
+        tagName: "div",
+        attributes: { id: "wrapper", class: "stack" },
+        children: [{ tagName: "span", attributes: {}, children: ["First"] }],
       },
     ]);
   });
@@ -129,9 +137,9 @@ describe("fromJsx", () => {
 
     expect(await fromJsx(createElement("div", props, <span>Content</span>))).toEqual([
       {
-        tag: "div",
-        attrs: { class: "from-className" },
-        children: [{ tag: "span", attrs: {}, children: ["Content"] }],
+        tagName: "div",
+        attributes: { class: "from-className" },
+        children: [{ tagName: "span", attributes: {}, children: ["Content"] }],
       },
     ]);
   });
@@ -140,7 +148,7 @@ describe("fromJsx", () => {
     const MyComponent = ({ name }: { name: string }) => <div>Hello {name}</div>;
 
     expect(await fromJsx(<MyComponent name="World" />)).toEqual([
-      { tag: "div", attrs: {}, children: ["Hello ", "World"] },
+      { tagName: "div", attributes: {}, children: ["Hello ", "World"] },
     ]);
   });
 
@@ -162,8 +170,8 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "p",
-        attrs: {},
+        tagName: "p",
+        attributes: {},
         style:
           "-webkit-text-stroke:1px red;width:10px;opacity:0.5;margin-top:0;line-height:1.5;background-color:red",
         children: ["Hello"],
@@ -175,7 +183,7 @@ describe("fromJsx", () => {
     const AsyncComponent = async ({ name }: { name: string }) => <div>Hello {name}</div>;
 
     expect(await fromJsx(<AsyncComponent name="Async" />)).toEqual([
-      { tag: "div", attrs: {}, children: ["Hello ", "Async"] },
+      { tagName: "div", attributes: {}, children: ["Hello ", "Async"] },
     ]);
   });
 
@@ -188,8 +196,8 @@ describe("fromJsx", () => {
         </>,
       ),
     ).toEqual([
-      { tag: "div", attrs: {}, children: ["First"] },
-      { tag: "div", attrs: {}, children: ["Second"] },
+      { tagName: "div", attributes: {}, children: ["First"] },
+      { tagName: "div", attributes: {}, children: ["Second"] },
     ]);
   });
 
@@ -206,28 +214,32 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "div",
-        attrs: {},
-        children: items.map((item) => ({ tag: "span", attrs: {}, children: [item] })),
+        tagName: "div",
+        attributes: {},
+        children: items.map((item) => ({ tagName: "span", attributes: {}, children: [item] })),
       },
     ]);
   });
 
   test("flattens nested array children", async () => {
     expect(await fromJsx(<p>{["Hello", [" World"]]}</p>)).toEqual([
-      { tag: "p", attrs: {}, children: ["Hello", " World"] },
+      { tagName: "p", attributes: {}, children: ["Hello", " World"] },
     ]);
   });
 
   test("leaves out null children in iterables", async () => {
     expect(await fromJsx(<p>{["Hello", null]}</p>)).toEqual([
-      { tag: "p", attrs: {}, children: ["Hello"] },
+      { tagName: "p", attributes: {}, children: ["Hello"] },
     ]);
   });
 
   test("keeps img elements with their attributes", async () => {
     expect(await fromJsx(<img src="https://example.com/image.jpg" alt="Test" />)).toEqual([
-      { tag: "img", attrs: { src: "https://example.com/image.jpg", alt: "Test" }, children: [] },
+      {
+        tagName: "img",
+        attributes: { src: "https://example.com/image.jpg", alt: "Test" },
+        children: [],
+      },
     ]);
   });
 
@@ -238,8 +250,8 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "img",
-        attrs: {
+        tagName: "img",
+        attributes: {
           src: "https://example.com/image.jpg",
           id: "hero-image",
           class: "rounded",
@@ -257,8 +269,8 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "img",
-        attrs: { src: "https://example.com/image.jpg", width: 100, height: 100, alt: "Test" },
+        tagName: "img",
+        attributes: { src: "https://example.com/image.jpg", width: 100, height: 100, alt: "Test" },
         children: [],
       },
     ]);
@@ -275,14 +287,18 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "div",
-        attrs: {},
+        tagName: "div",
+        attributes: {},
         children: [
-          { tag: "svg", attrs: { width: "100%", height: "2em", viewBox: "0 0 2 1" }, children: [] },
-          { tag: "svg", attrs: { width: "24px", height: 12 }, children: [] },
           {
-            tag: "img",
-            attrs: { src: "https://example.com/image.jpg", width: "50%", height: "" },
+            tagName: "svg",
+            attributes: { width: "100%", height: "2em", viewBox: "0 0 2 1" },
+            children: [],
+          },
+          { tagName: "svg", attributes: { width: "24px", height: 12 }, children: [] },
+          {
+            tagName: "img",
+            attributes: { src: "https://example.com/image.jpg", width: "50%", height: "" },
             children: [],
           },
         ],
@@ -292,7 +308,7 @@ describe("fromJsx", () => {
 
   test("maps default tw property to the tw attribute", async () => {
     expect(await fromJsx(<p tw="text-red-500">Hello</p>)).toEqual([
-      { tag: "p", attrs: { tw: "text-red-500" }, children: ["Hello"] },
+      { tagName: "p", attributes: { tw: "text-red-500" }, children: ["Hello"] },
     ]);
   });
 
@@ -301,12 +317,12 @@ describe("fromJsx", () => {
 
     expect(
       await fromJsx(createElement("p", props, "Hello"), { tailwindClassesProperty: "classes" }),
-    ).toEqual([{ tag: "p", attrs: { tw: "text-red-500" }, children: ["Hello"] }]);
+    ).toEqual([{ tagName: "p", attributes: { tw: "text-red-500" }, children: ["Hello"] }]);
   });
 
   test("keeps an img without src for the renderer to reject", async () => {
     expect(await fromJsx(<img alt="No src" />)).toEqual([
-      { tag: "img", attrs: { alt: "No src" }, children: [] },
+      { tagName: "img", attributes: { alt: "No src" }, children: [] },
     ]);
   });
 
@@ -314,11 +330,11 @@ describe("fromJsx", () => {
     const svg = elementOf(await fromJsx(<User2 />));
 
     expect(svg).toMatchObject({
-      tag: "svg",
-      attrs: { viewBox: "0 0 24 24", "stroke-width": 2 },
+      tagName: "svg",
+      attributes: { viewBox: "0 0 24 24", "stroke-width": 2 },
       children: [
-        { tag: "circle", attrs: { cx: "12", cy: "8", r: "5" }, children: [] },
-        { tag: "path", children: [] },
+        { tagName: "circle", attributes: { cx: "12", cy: "8", r: "5" }, children: [] },
+        { tagName: "path", children: [] },
       ],
     });
   });
@@ -334,7 +350,7 @@ describe("fromJsx", () => {
     );
 
     expect(div.style).toBe("font-feature-settings:'ss01' on");
-    expect(div.children).toEqual([expect.objectContaining({ tag: "svg" }), "Hello"]);
+    expect(div.children).toEqual([expect.objectContaining({ tagName: "svg" }), "Hello"]);
   });
 
   test("handles deeply nested structures", async () => {
@@ -355,29 +371,29 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "div",
-        attrs: {},
+        tagName: "div",
+        attributes: {},
         children: [
-          { tag: "h1", attrs: {}, children: ["Title"] },
+          { tagName: "h1", attributes: {}, children: ["Title"] },
           {
-            tag: "div",
-            attrs: {},
+            tagName: "div",
+            attributes: {},
             children: [
               {
-                tag: "p",
-                attrs: {},
+                tagName: "p",
+                attributes: {},
                 children: [
                   "Paragraph with ",
-                  { tag: "strong", attrs: {}, children: ["bold"] },
+                  { tagName: "strong", attributes: {}, children: ["bold"] },
                   " text",
                 ],
               },
               {
-                tag: "ul",
-                attrs: {},
+                tagName: "ul",
+                attributes: {},
                 children: [
-                  { tag: "li", attrs: {}, children: ["Item 1"] },
-                  { tag: "li", attrs: {}, children: ["Item 2"] },
+                  { tagName: "li", attributes: {}, children: ["Item 1"] },
+                  { tagName: "li", attributes: {}, children: ["Item 2"] },
                 ],
               },
             ],
@@ -405,19 +421,23 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "div",
-        attrs: {},
+        tagName: "div",
+        attributes: {},
         children: [
-          { tag: "h1", attrs: {}, children: ["Welcome"] },
+          { tagName: "h1", attributes: {}, children: ["Welcome"] },
           {
-            tag: "div",
-            attrs: {},
+            tagName: "div",
+            attributes: {},
             children: [
-              { tag: "span", attrs: {}, children: ["Item 1"] },
-              { tag: "span", attrs: {}, children: ["Item 2"] },
+              { tagName: "span", attributes: {}, children: ["Item 1"] },
+              { tagName: "span", attributes: {}, children: ["Item 2"] },
             ],
           },
-          { tag: "img", attrs: { src: "https://example.com/logo.png", alt: "Logo" }, children: [] },
+          {
+            tagName: "img",
+            attributes: { src: "https://example.com/logo.png", alt: "Logo" },
+            children: [],
+          },
         ],
       },
     ]);
@@ -448,8 +468,8 @@ describe("fromJsx", () => {
 
     expect(await fromJsx(component)).toEqual([
       {
-        tag: "svg",
-        attrs: {
+        tagName: "svg",
+        attributes: {
           width: "60",
           height: "60",
           viewBox: "0 0 180 180",
@@ -457,23 +477,23 @@ describe("fromJsx", () => {
           xmlns: "http://www.w3.org/2000/svg",
         },
         children: [
-          { tag: "title", attrs: {}, children: ["Logo"] },
+          { tagName: "title", attributes: {}, children: ["Logo"] },
           {
-            tag: "circle",
-            attrs: { cx: "90", cy: "90", r: "86", fill: "url(#logo-iconGradient)" },
+            tagName: "circle",
+            attributes: { cx: "90", cy: "90", r: "86", fill: "url(#logo-iconGradient)" },
             children: [],
           },
           {
-            tag: "defs",
-            attrs: {},
+            tagName: "defs",
+            attributes: {},
             children: [
               {
-                tag: "filter",
-                attrs: { id: "logo-shadow", "color-interpolation-filters": "sRGB" },
+                tagName: "filter",
+                attributes: { id: "logo-shadow", "color-interpolation-filters": "sRGB" },
                 children: [
                   {
-                    tag: "feDropShadow",
-                    attrs: {
+                    tagName: "feDropShadow",
+                    attributes: {
                       dx: "0",
                       dy: "0",
                       stdDeviation: "4",
@@ -485,11 +505,19 @@ describe("fromJsx", () => {
                 ],
               },
               {
-                tag: "linearGradient",
-                attrs: { id: "logo-iconGradient", gradientTransform: "rotate(45)" },
+                tagName: "linearGradient",
+                attributes: { id: "logo-iconGradient", gradientTransform: "rotate(45)" },
                 children: [
-                  { tag: "stop", attrs: { offset: "45%", "stop-color": "black" }, children: [] },
-                  { tag: "stop", attrs: { offset: "100%", "stop-color": "white" }, children: [] },
+                  {
+                    tagName: "stop",
+                    attributes: { offset: "45%", "stop-color": "black" },
+                    children: [],
+                  },
+                  {
+                    tagName: "stop",
+                    attributes: { offset: "100%", "stop-color": "white" },
+                    children: [],
+                  },
                 ],
               },
             ],
@@ -508,22 +536,22 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "svg",
-        attrs: {
+        tagName: "svg",
+        attributes: {
           id: "logo",
           class: "icon",
           width: "10",
           height: "12",
           xmlns: "http://www.w3.org/2000/svg",
         },
-        children: [{ tag: "rect", attrs: { width: "10", height: "12" }, children: [] }],
+        children: [{ tagName: "rect", attributes: { width: "10", height: "12" }, children: [] }],
       },
     ]);
   });
 
   test("passes id and className to br elements", async () => {
     expect(await fromJsx(<br id="line-break" className="spacer" />)).toEqual([
-      { tag: "br", attrs: { id: "line-break", class: "spacer" }, children: [] },
+      { tagName: "br", attributes: { id: "line-break", class: "spacer" }, children: [] },
     ]);
   });
 
@@ -536,8 +564,8 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "button",
-        attrs: {
+        tagName: "button",
+        attributes: {
           type: "button",
           "data-kind": "hero",
           "aria-label": "Promo",
@@ -546,8 +574,8 @@ describe("fromJsx", () => {
         },
         children: [
           {
-            tag: "img",
-            attrs: { src: "https://example.com/a.png", alt: "Preview", draggable: "true" },
+            tagName: "img",
+            attributes: { src: "https://example.com/a.png", alt: "Preview", draggable: "true" },
             children: [],
           },
         ],
@@ -576,8 +604,8 @@ describe("fromJsx", () => {
     );
     expect(await fromJsx(element)).toEqual([
       {
-        tag: "label",
-        attrs: {
+        tagName: "label",
+        attributes: {
           for: "name",
           "data-on": "false",
           "aria-hidden": "true",
@@ -598,14 +626,14 @@ describe("fromJsx", () => {
 
     expect(renderToStaticMarkup(form)).toBe('<form accept-charset="utf-8"></form>');
     expect(renderToStaticMarkup(meta)).toBe('<meta http-equiv="refresh"/>');
-    expect(elementOf(await fromJsx(form)).attrs).toEqual({ "accept-charset": "utf-8" });
-    expect(elementOf(await fromJsx(meta)).attrs).toEqual({ "http-equiv": "refresh" });
+    expect(elementOf(await fromJsx(form)).attributes).toEqual({ "accept-charset": "utf-8" });
+    expect(elementOf(await fromJsx(meta)).attributes).toEqual({ "http-equiv": "refresh" });
   });
 
   test("keeps a number id and lang for the renderer to write as text", async () => {
     const props = propsOf('{"id":5,"lang":5}');
 
-    expect(elementOf(await fromJsx(createElement("div", props, "a"))).attrs).toEqual({
+    expect(elementOf(await fromJsx(createElement("div", props, "a"))).attributes).toEqual({
       id: 5,
       lang: 5,
     });
@@ -621,11 +649,11 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "div",
-        attrs: {},
+        tagName: "div",
+        attributes: {},
         children: [
-          { tag: "style", attrs: {}, children: [".box { color: red; }"] },
-          { tag: "span", attrs: {}, children: ["Hello"] },
+          { tagName: "style", attributes: {}, children: [".box { color: red; }"] },
+          { tagName: "span", attributes: {}, children: ["Hello"] },
         ],
       },
     ]);
@@ -646,12 +674,12 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "div",
-        attrs: {},
+        tagName: "div",
+        attributes: {},
         children: [
-          { tag: "style", attrs: {}, children: [".a { color: red; }"] },
-          { tag: "style", attrs: {}, children: [".b { color: blue; }"] },
-          { tag: "span", attrs: {}, children: ["Content"] },
+          { tagName: "style", attributes: {}, children: [".a { color: red; }"] },
+          { tagName: "style", attributes: {}, children: [".b { color: blue; }"] },
+          { tagName: "span", attributes: {}, children: ["Content"] },
         ],
       },
     ]);
@@ -671,18 +699,20 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "html",
-        attrs: {},
+        tagName: "html",
+        attributes: {},
         children: [
           {
-            tag: "head",
-            attrs: {},
-            children: [{ tag: "style", attrs: {}, children: [".box{background:#2c82c9}"] }],
+            tagName: "head",
+            attributes: {},
+            children: [
+              { tagName: "style", attributes: {}, children: [".box{background:#2c82c9}"] },
+            ],
           },
           {
-            tag: "body",
-            attrs: {},
-            children: [{ tag: "div", attrs: { class: "box" }, children: ["x"] }],
+            tagName: "body",
+            attributes: {},
+            children: [{ tagName: "div", attributes: { class: "box" }, children: ["x"] }],
           },
         ],
       },
@@ -698,12 +728,12 @@ describe("fromJsx", () => {
           {"color:red;}"}
         </style>,
       ),
-    ).toEqual([{ tag: "style", attrs: {}, children: ["body{", "color:red;}"] }]);
+    ).toEqual([{ tagName: "style", attributes: {}, children: ["body{", "color:red;}"] }]);
   });
 
   test("passes the html dir attribute on text elements", async () => {
     expect(await fromJsx(<div dir="rtl">Hello</div>)).toEqual([
-      { tag: "div", attrs: { dir: "rtl" }, children: ["Hello"] },
+      { tagName: "div", attributes: { dir: "rtl" }, children: ["Hello"] },
     ]);
   });
 
@@ -716,24 +746,24 @@ describe("fromJsx", () => {
       ),
     ).toEqual([
       {
-        tag: "div",
-        attrs: { dir: "ltr" },
-        children: [{ tag: "span", attrs: {}, children: ["Content"] }],
+        tagName: "div",
+        attributes: { dir: "ltr" },
+        children: [{ tagName: "span", attributes: {}, children: ["Content"] }],
       },
     ]);
   });
 
   test("passes a dir other than ltr or rtl as it is", async () => {
     expect(await fromJsx(<div dir="auto">Hello</div>)).toEqual([
-      { tag: "div", attrs: { dir: "auto" }, children: ["Hello"] },
+      { tagName: "div", attributes: { dir: "auto" }, children: ["Hello"] },
     ]);
   });
 
   test("passes the html dir attribute on img elements", async () => {
     expect(await fromJsx(<img src="https://example.com/a.png" dir="rtl" alt="test" />)).toEqual([
       {
-        tag: "img",
-        attrs: { src: "https://example.com/a.png", dir: "rtl", alt: "test" },
+        tagName: "img",
+        attributes: { src: "https://example.com/a.png", dir: "rtl", alt: "test" },
         children: [],
       },
     ]);
@@ -793,7 +823,7 @@ describe("element trees takumi emits", () => {
 
   test("write an object prop as the string React DOM writes", async () => {
     expect(await fromJsx(<div data-tags={["a", "b"]} />)).toEqual([
-      { tag: "div", attrs: { "data-tags": "a,b" }, style: undefined, children: [] },
+      { tagName: "div", attributes: { "data-tags": "a,b" }, style: undefined, children: [] },
     ]);
   });
 
@@ -801,7 +831,7 @@ describe("element trees takumi emits", () => {
     const props: Record<string, unknown> = { src: { value: "x" } };
 
     expect(await fromJsx(<div {...props} />)).toEqual([
-      { tag: "div", attrs: { src: "[object Object]" }, style: undefined, children: [] },
+      { tagName: "div", attributes: { src: "[object Object]" }, style: undefined, children: [] },
     ]);
   });
 
@@ -809,7 +839,7 @@ describe("element trees takumi emits", () => {
     const rgba = { width: 1, height: 1, data: new Uint8Array(4) };
 
     expect(await fromJsx(createElement("IMG", { src: rgba }))).toMatchObject([
-      { tag: "IMG", attrs: { src: rgba } },
+      { tagName: "IMG", attributes: { src: rgba } },
     ]);
   });
 
@@ -817,7 +847,7 @@ describe("element trees takumi emits", () => {
     const fontFamily = '"A\\\r\nB"';
 
     expect(await fromJsx(<p style={{ fontFamily }} />)).toMatchObject([
-      { tag: "p", style: `font-family:${fontFamily}` },
+      { tagName: "p", style: `font-family:${fontFamily}` },
     ]);
   });
 
@@ -828,7 +858,7 @@ describe("element trees takumi emits", () => {
       tailwindClassesProperty: "classes",
     });
 
-    expect(img).toMatchObject({ tag: "img", attrs: { tw: "w-full", src: rgba } });
+    expect(img).toMatchObject({ tagName: "img", attributes: { tw: "w-full", src: rgba } });
   });
 });
 
@@ -844,6 +874,6 @@ describe("fromV2Node", () => {
   test("keeps the attribute dimensions of an image without numeric ones", () => {
     expect(
       fromV2Node({ type: "image", src: "a.png", tagName: "img", attributes: { width: "32" } }),
-    ).toMatchObject({ tag: "img", attrs: { src: "a.png", width: "32" } });
+    ).toMatchObject({ tagName: "img", attributes: { src: "a.png", width: "32" } });
   });
 });

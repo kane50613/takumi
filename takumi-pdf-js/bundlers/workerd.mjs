@@ -1,7 +1,6 @@
 import module from "../pkg/takumi_pdf_wasm_bg.wasm";
-import * as wasm from "../dist/export.mjs";
+import { preload } from "../dist/preload.mjs";
 
-wasm.initSync({ module });
+preload(module);
 
 export * from "../dist/export.mjs";
-export default wasm.default;

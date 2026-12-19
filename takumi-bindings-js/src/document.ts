@@ -1,16 +1,21 @@
 import { type FromJsxOptions, fromJsx, type JsxChild } from "./jsx";
 import { isValidElement } from "./jsx/utils";
-import type { Element, ReactElementLike } from "./types";
+import type { Element, Fragment, ReactElementLike } from "./types";
 import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
 import type { ReactNode } from "react";
 
 /**
- * A document a takumi package renders: JSX, Hono's markup, HTML markup, an element, or the tree
- * `fromJsx` returns. A list is JSX, so a list of elements needs a parent element.
- *
- * @internal
+ * The content a render takes: JSX, Hono's markup, an HTML string, an element, a fragment
+ * (`{ children }`), or the tree `fromJsx` returns. A list is JSX, so a list of elements needs a
+ * parent element.
  */
-export type DocumentInput = Element | JsxChild[] | ReactNode | ReactElementLike | EscapedHtml;
+export type RenderInput =
+  | Element
+  | Fragment
+  | JsxChild[]
+  | ReactNode
+  | ReactElementLike
+  | EscapedHtml;
 
 /**
  * A document as a binding reads it: HTML markup, or an element tree, which only the binding can
@@ -29,7 +34,7 @@ export type DocumentSource = unknown;
  * @internal
  */
 export async function resolveDocument(
-  input: DocumentInput,
+  input: RenderInput,
   jsx?: FromJsxOptions,
 ): Promise<DocumentSource> {
   if (typeof input === "string") {

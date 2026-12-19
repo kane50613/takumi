@@ -9,7 +9,7 @@ packages:
 `RenderOptions` in `takumi-pdf` and `PaintOptions` in `takumi-paint` now list `loadFallbacks`, so a PDF or a paint tree can draw emoji as images without a type error:
 
 ```ts
-import { defaultFallbacks, PdfRenderer } from "takumi-pdf";
+import { defaultFallbacks, render } from "takumi-pdf";
 
-const pdf = await new PdfRenderer().render(<Invoice />, { loadFallbacks: defaultFallbacks() });
+const pdf = await render(<Invoice />, { loadFallbacks: defaultFallbacks() });
 ```

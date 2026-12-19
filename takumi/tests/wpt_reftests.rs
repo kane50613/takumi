@@ -37,8 +37,8 @@ use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterato
 use roxmltree::{Document, Node as XmlNode};
 use takumi::{
   prelude::{
-    Bitmap, FontOverride, FontResource, Fonts, FromHtml, FromHtmlOptions, ImageCacheMode,
-    ImageSource, Node, OutputFormat, RenderOptions, StyleSheet, Viewport,
+    Bitmap, CacheMode, FontOverride, FontResource, Fonts, FromHtml, FromHtmlOptions, ImageSource,
+    Node, OutputFormat, RenderOptions, StyleSheet, Viewport,
   },
   render,
   unstable::raster::{render_pages, render_scene},
@@ -1181,7 +1181,7 @@ impl Runner {
     let images: HashMap<Arc<str>, ImageSource> = sources
       .filter_map(|(url, base)| {
         let data = fs::read(self.resolve(base, url)).ok()?;
-        let image = self.images.decode_image(&data, ImageCacheMode::Auto).ok()?;
+        let image = self.images.decode_image(&data, CacheMode::Auto).ok()?;
 
         Some((Arc::from(url), image))
       })

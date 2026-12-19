@@ -34,8 +34,8 @@ describe("hook resolution through the installed dispatcher", () => {
 
     expect(await fromJsx(<Component />)).toEqual([
       {
-        tag: "p",
-        attrs: {},
+        tagName: "p",
+        attributes: {},
         children: ["3", " ", "6", " ", "ref", " ", "reduced", " ", "server"],
       },
     ]);
@@ -55,7 +55,7 @@ describe("hook resolution through the installed dispatcher", () => {
 
     const [a, b] = await Promise.all([fromJsx(<Component />), fromJsx(<Component />)]);
 
-    expect(a).toEqual([{ tag: "p", attrs: {}, children: [":t0-0:", " ", ":t0-1:"] }]);
+    expect(a).toEqual([{ tagName: "p", attributes: {}, children: [":t0-0:", " ", ":t0-1:"] }]);
     expect(a).toEqual(b);
   });
 
@@ -72,7 +72,7 @@ describe("hook resolution through the installed dispatcher", () => {
     };
 
     expect(await fromJsx(<Component />)).toEqual([
-      { tag: "p", attrs: {}, children: [":t0-0:", " ", "late"] },
+      { tagName: "p", attributes: {}, children: [":t0-0:", " ", "late"] },
     ]);
   });
 
@@ -80,7 +80,9 @@ describe("hook resolution through the installed dispatcher", () => {
     const value = Promise.resolve("resolved");
     const Component = () => <p>{use(value)}</p>;
 
-    expect(await fromJsx(<Component />)).toEqual([{ tag: "p", attrs: {}, children: ["resolved"] }]);
+    expect(await fromJsx(<Component />)).toEqual([
+      { tagName: "p", attributes: {}, children: ["resolved"] },
+    ]);
   });
 
   test("useContext reads nested provider values natively", async () => {
@@ -102,12 +104,12 @@ describe("hook resolution through the installed dispatcher", () => {
 
     expect(tree).toEqual([
       {
-        tag: "div",
-        attrs: {},
+        tagName: "div",
+        attributes: {},
         children: [
-          { tag: "p", attrs: {}, children: ["default"] },
-          { tag: "p", attrs: {}, children: ["outer"] },
-          { tag: "p", attrs: {}, children: ["inner"] },
+          { tagName: "p", attributes: {}, children: ["default"] },
+          { tagName: "p", attributes: {}, children: ["outer"] },
+          { tagName: "p", attributes: {}, children: ["inner"] },
         ],
       },
     ]);
@@ -122,7 +124,7 @@ describe("hook resolution through the installed dispatcher", () => {
       </Greeting.Provider>,
     );
 
-    expect(tree).toEqual([{ tag: "p", attrs: {}, children: ["provided"] }]);
+    expect(tree).toEqual([{ tagName: "p", attributes: {}, children: ["provided"] }]);
   });
 
   test("hooks and context compose across component boundaries", async () => {
@@ -141,6 +143,8 @@ describe("hook resolution through the installed dispatcher", () => {
       </Theme.Provider>,
     );
 
-    expect(tree).toEqual([{ tag: "p", attrs: { tw: "font-bold" }, children: ["dark-mode"] }]);
+    expect(tree).toEqual([
+      { tagName: "p", attributes: { tw: "font-bold" }, children: ["dark-mode"] },
+    ]);
   });
 });

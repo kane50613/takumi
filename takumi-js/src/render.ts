@@ -3,19 +3,15 @@ import {
   type CssInput,
   defaultFallbacks,
   type EmojiType,
-  type EscapedHtml,
   type FetchOptions,
   type FromJsxOptions,
-  type Element,
-  type JsxChild,
-  type ReactElementLike,
+  type RenderInput,
   type Reported,
   resolveDocument,
   type TakumiWarning,
   sheetsOf,
 } from "@takumi-rs/bindings-js";
 import type { BackendRenderer, RenderedImage } from "./backend/types";
-import type { ReactNode } from "react";
 
 /** Pre-fetched images, or options for fetching and caching remote images and emoji. */
 export type ImagesInput =
@@ -79,12 +75,9 @@ export type AnimationScene = Omit<napi.AnimationScene, "node"> & {
   node: RenderInput;
 };
 
+/** Options for rendering scenes to an animated image. */
 export type RenderAnimationOptions<TChoice extends RendererChoice = NativeRendererChoice> =
-  DistributiveOmit<InnerRenderAnimationOptions, "scenes"> & {
-    /** The scenes to render sequentially. */
-    scenes: AnimationScene[];
-  } & SharedRenderExtras &
-    TChoice;
+  DistributiveOmit<InnerRenderAnimationOptions, "scenes"> & SharedRenderExtras & TChoice;
 
 /** The subset of options the shared pipeline reads, across every entry point. */
 type PipelineOptions = SharedRenderExtras &
@@ -94,8 +87,6 @@ type PipelineOptions = SharedRenderExtras &
     css?: CssInput | readonly CssInput[];
     onWarning?: (warning: TakumiWarning) => void;
   };
-
-export type RenderInput = ReactNode | ReactElementLike | Element | JsxChild[] | EscapedHtml;
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
 function bindingOptions(options: PipelineOptions | undefined, css: CssInput[]): napi.RenderOptions {
@@ -143,8 +134,11 @@ export type Takumi<TChoice extends RendererChoice> = {
     (element: RenderInput, options?: ImageRenderOptions<TChoice>): Promise<napi.MeasuredNode>;
   };
   renderAnimation: {
-    (options: RenderAnimationOptions<TChoice> & { report: true }): Promise<Reported<RenderedImage>>;
-    (options: RenderAnimationOptions<TChoice>): Promise<RenderedImage>;
+    (
+      scenes: AnimationScene[],
+      options: RenderAnimationOptions<TChoice> & { report: true },
+    ): Promise<Reported<RenderedImage>>;
+    (scenes: AnimationScene[], options: RenderAnimationOptions<TChoice>): Promise<RenderedImage>;
   };
 };
 
@@ -240,16 +234,21 @@ export function createTakumi<TChoice extends RendererChoice>(
   }
 
   function renderAnimation(
+    scenes: AnimationScene[],
     options: RenderAnimationOptions<TChoice> & { report: true },
   ): Promise<Reported<RenderedImage>>;
-  function renderAnimation(options: RenderAnimationOptions<TChoice>): Promise<RenderedImage>;
+  function renderAnimation(
+    scenes: AnimationScene[],
+    options: RenderAnimationOptions<TChoice>,
+  ): Promise<RenderedImage>;
   async function renderAnimation(
+    scenes: AnimationScene[],
     options: RenderAnimationOptions<TChoice>,
   ): Promise<RenderedImage | Reported<RenderedImage>> {
     options.signal?.throwIfAborted();
 
     return use<RenderedImage | Reported<RenderedImage>>(options, async (renderer) => {
-      const animation = await animationOf(options);
+      const animation = await animationOf(scenes, options);
 
       return options.report
         ? renderer.renderAnimation({ ...animation, report: true })
@@ -285,15 +284,16 @@ async function sceneOf(
 
 /** An animation's options as the renderer reads them, each scene's source resolved. */
 async function animationOf(
+  scenes: AnimationScene[],
   options: RenderAnimationOptions<RendererChoice>,
 ): Promise<napi.RenderAnimationOptions> {
-  const scenes = await Promise.all(
-    options.scenes.map(async (scene) => ({
+  const resolved = await Promise.all(
+    scenes.map(async (scene) => ({
       node: await resolveDocument(scene.node, {
         ...options.jsx,
         onWarning: options.onWarning ?? options.jsx?.onWarning,
       }),
-      durationMs: scene.durationMs,
+      duration: scene.duration,
     })),
   );
   const {
@@ -309,6 +309,6 @@ async function animationOf(
     ...forward,
     loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: options.emoji ?? "twemoji" }),
     css: mergeCss(options, []),
-    scenes,
+    scenes: resolved,
   };
 }

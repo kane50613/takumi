@@ -50,7 +50,7 @@ const lazyFont = (face: Face, wait: number): FontLoader => ({
 });
 
 const scene = (index: number, family: string) => ({
-  tag: "div",
+  tagName: "div",
   style: [
     "width: 100%",
     "height: 100%",
@@ -64,7 +64,7 @@ const scene = (index: number, family: string) => ({
     `background-color: hsl(${(index * 37) % 360} 70% 92%)`,
   ].join("; "),
   children: [
-    { tag: "img", attrs: { src: "logo.png", width: 24 + (index % 3) * 8, height: 24 } },
+    { tagName: "img", attributes: { src: "logo.png", width: 24 + (index % 3) * 8, height: 24 } },
     `#${index} ${family} renders the quick brown fox`,
   ],
 });
@@ -119,8 +119,8 @@ function job(index: number): Job {
         renderer.renderAnimation({
           ...layout,
           scenes: [
-            { node, durationMs: 100 },
-            { node: scene(index + 1, face.name), durationMs: 100 },
+            { node, duration: 100 },
+            { node: scene(index + 1, face.name), duration: 100 },
           ],
           fps: 10,
           format: "apng",

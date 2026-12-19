@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use crate::{input::ImageSource, number};
 use serde::{
   Deserialize, Deserializer,
   de::{
@@ -10,8 +11,6 @@ use serde::{
     value::{MapAccessDeserializer, SeqAccessDeserializer},
   },
 };
-use takumi_bindings_common::error_code::{ErrorCode, coded_js_error};
-use takumi_bindings_common::{input::ImageSource, number};
 use takumi_core::{
   html::{FromHtmlOptions, ParsedHtml, parse_element},
   layout::node::Node,
@@ -22,7 +21,10 @@ use takumi_pdf::{
   Band, PageMargin, PageMargins, PageOptions, PageOverride, PageRange, PageRules, UncoveredText,
 };
 
-use crate::metadata::{AttachmentInput, MetadataInput, PdfaInput, TaggedInput};
+use super::{
+  InvalidOption,
+  metadata::{AttachmentInput, MetadataInput, PdfaInput, TaggedInput},
+};
 
 /// Explicit page or viewport dimensions in CSS px.
 #[derive(Deserialize, Clone, Copy)]
@@ -96,7 +98,7 @@ fn resolve_page(
   size: Option<&SizeInput>,
   landscape: bool,
   margin: Option<&MarginInput>,
-) -> Result<PageOptions, js_sys::Error> {
+) -> Result<PageOptions, InvalidOption> {
   let mut page = match size {
     None => PageOptions::A4,
     Some(SizeInput::Dimensions(dimensions)) => PageOptions {
@@ -116,10 +118,7 @@ fn resolve_page(
       "legal" => PageOptions::LEGAL,
       "letter" => PageOptions::LETTER,
       other => {
-        return Err(coded_js_error(
-          ErrorCode::InvalidInput,
-          format!("unknown page size: {other}"),
-        ));
+        return Err(InvalidOption(format!("unknown page size: {other}")));
       }
     },
   };
@@ -177,15 +176,11 @@ impl From<PageRangeInput> for PageRange {
 }
 
 /// The paper color, parsed from a CSS color.
-pub(crate) fn page_background(color: Option<&str>) -> Result<Option<Color>, js_sys::Error> {
+pub(crate) fn page_background(color: Option<&str>) -> Result<Option<Color>, InvalidOption> {
   color
     .map(|color| {
-      Color::from_css_str(color).map_err(|_| {
-        coded_js_error(
-          ErrorCode::InvalidInput,
-          format!("backgroundColor is not a color: {color}"),
-        )
-      })
+      Color::from_css_str(color)
+        .map_err(|_| InvalidOption(format!("backgroundColor is not a color: {color}")))
     })
     .transpose()
 }
@@ -193,7 +188,7 @@ pub(crate) fn page_background(color: Option<&str>) -> Result<Option<Color>, js_s
 /// Options for rendering a PDF.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PdfRenderOptions {
+pub struct PdfRenderOptions {
   /// Fixed viewport for single-page output: percentage heights resolve
   /// against it and overflowing content is clipped. Mutually exclusive with
   /// the paged fields.
@@ -419,7 +414,7 @@ impl From<PageRulesInput> for PageRules {
 /// a mix of both.
 pub(crate) fn resolve_geometry(
   options: &PdfRenderOptions,
-) -> Result<(Option<Viewport>, Option<PageOptions>), js_sys::Error> {
+) -> Result<(Option<Viewport>, Option<PageOptions>), InvalidOption> {
   let paged_field_set = options.size.is_some()
     || options.landscape.is_some()
     || options.margin.is_some()
@@ -429,10 +424,9 @@ pub(crate) fn resolve_geometry(
     || options.page_ranges.is_some();
 
   match options.viewport {
-    Some(_) if paged_field_set => Err(coded_js_error(
-      ErrorCode::InvalidInput,
+    Some(_) if paged_field_set => Err(InvalidOption(String::from(
       "viewport is mutually exclusive with the paged options (size, landscape, margin, header, footer, pages, pageRanges)",
-    )),
+    ))),
     Some(input) => Ok((Some(Viewport::new((input.width, input.height))), None)),
     None => Ok((
       None,

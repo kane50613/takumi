@@ -7,7 +7,7 @@ type VideoModule = AssetModule & {
   name: string;
   width: number;
   height: number;
-  video: { durationMs: number; fps?: number; dpr?: number };
+  video: { duration: number; fps?: number; dpr?: number };
   css?: string[];
   frame?: (ms: number) => ReactNode;
   fontFamilies?: (ms: number) => string[];
@@ -28,14 +28,14 @@ if (!module.video) {
   process.exit(1);
 }
 
-const { durationMs, fps = 30, dpr = 1 } = module.video;
-const frameCount = Math.round((fps * durationMs) / 1000);
+const { duration, fps = 30, dpr = 1 } = module.video;
+const frameCount = Math.round((fps * duration) / 1000);
 const outWidth = module.width * dpr;
 const outHeight = module.height * dpr;
 const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
 using renderer = createRenderer();
 
-// CSS animations drive a plain component through timeMs; a `frame` export
+// CSS animations drive a plain component through time; a `frame` export
 // rebuilds the tree per frame instead.
 const frameAt = module.frame ?? (() => <module.default />);
 const output = join("output", `${module.name}.mp4`);
@@ -88,7 +88,7 @@ for (let start = 0; start < frameCount; start += BATCH) {
         images,
         fonts: fonts.length > 0 ? fonts : undefined,
         fontFamilies: module.fontFamilies?.(ms),
-        timeMs: ms,
+        time: ms,
       });
     }),
   );

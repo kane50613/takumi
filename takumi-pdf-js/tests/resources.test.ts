@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, test } from "bun:test";
-import { PdfRenderer, render } from "takumi-pdf";
+import { createRenderer, render } from "takumi-pdf";
 
-const renderer = new PdfRenderer();
+const renderer = createRenderer();
 const png = readFileSync(
   join(import.meta.dir, "../../assets/images/luma-cover-0dfbf65d-0f58-4941-947c-d84a5b131dc0.jpeg"),
 );
@@ -67,7 +67,7 @@ test("loads the font subsets only the bands' text uses", async () => {
   const armenian = subset("band-armenian", [0x530, 0x58f]);
 
   // Geist draws neither script, so the render leaves their characters blank.
-  await new PdfRenderer().render("<p>a</p>", {
+  await createRenderer().render("<p>a</p>", {
     uncoveredText: "blank",
     footer: "<p>Ж</p>",
     pages: { first: { header: "<p>α</p>" } },
@@ -81,7 +81,7 @@ test("loads the font subsets only the bands' text uses", async () => {
 
 test("a render reports a band's style warning once", async () => {
   const rendered = await renderer.render("<p>Body</p>", {
-    header: { tag: "div", style: "justify-content: star", children: "Header" },
+    header: { tagName: "div", style: "justify-content: star", children: "Header" },
     report: true,
   });
 

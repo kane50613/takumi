@@ -818,8 +818,8 @@ mod tests {
     context::RenderContext,
     geometry::Size,
     resources::{
-      cache::Cache,
-      image::{ImageCacheMode, ImageError, ImageSource, SvgOp, SvgRaster, SvgSource, to_data_url},
+      cache::{Cache, CacheMode},
+      image::{ImageError, ImageSource, SvgOp, SvgRaster, SvgSource, to_data_url},
       image_buffer::ImageBuffer,
     },
     style::{Color, ImageScalingAlgorithm, SizingContext},
@@ -1276,7 +1276,7 @@ mod tests {
   fn a_cached_raster_keeps_each_host_color() -> Result<(), ImageError> {
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" color="currentColor"><rect width="4" height="4" fill="currentColor"/></svg>"#;
     let cache = Cache::default();
-    let image = cache.decode_image(svg, ImageCacheMode::Auto)?;
+    let image = cache.decode_image(svg, CacheMode::Auto)?;
     let draw = |color: Color| {
       let host = RenderContext::builder()
         .fonts(Fonts::default().snapshot())

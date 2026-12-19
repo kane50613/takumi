@@ -25,8 +25,8 @@ packages:
 ```diff
 - import { container, googleFonts, text } from "@takumi-rs/helpers";
 - import { fromJsx } from "@takumi-rs/helpers/jsx";
-- import { PdfRenderer } from "takumi-pdf";
-+ import { container, fromJsx, googleFonts, PdfRenderer, text } from "takumi-pdf";
+- import { render } from "takumi-pdf";
++ import { container, fromJsx, googleFonts, render, text } from "takumi-pdf";
 ```
 
 ```diff

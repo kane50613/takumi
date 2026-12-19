@@ -27,7 +27,9 @@ const guards = {
 describe("element types", () => {
   test("every runtime's element renders", async () => {
     for (const element of Object.values(guards)) {
-      expect(await fromJsx(element)).toEqual([{ tag: "div", attrs: {}, children: ["text"] }]);
+      expect(await fromJsx(element)).toEqual([
+        { tagName: "div", attributes: {}, children: ["text"] },
+      ]);
     }
   });
 
@@ -41,7 +43,7 @@ describe("element types", () => {
         props: { id: "wrapper", onRender() {}, children: <div>text</div> },
       });
 
-      expect(tree).toEqual([{ tag: "div", attrs: {}, children: ["text"] }]);
+      expect(tree).toEqual([{ tagName: "div", attributes: {}, children: ["text"] }]);
     }
   });
 });

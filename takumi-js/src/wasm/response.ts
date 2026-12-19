@@ -1,5 +1,5 @@
 import { render, type WasmRendererChoice } from "../portable";
-import type { RenderInput } from "../render";
+import type { RenderInput } from "@takumi-rs/bindings-js";
 import {
   ImageResponseBase,
   type ImageResponseOptions as Options,

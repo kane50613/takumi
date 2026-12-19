@@ -15,12 +15,12 @@ afterAll(() => {
   renderer.free();
 });
 
-const recoveryNode = { tag: "div", style: "width: 8px; height: 8px; background-color: black" };
+const recoveryNode = { tagName: "div", style: "width: 8px; height: 8px; background-color: black" };
 
 const withImage = (src: string | Uint8Array) => ({
-  tag: "div",
+  tagName: "div",
   style: "width: 64px; height: 64px",
-  children: { tag: "img", attrs: { src, width: 64, height: 64 } },
+  children: { tagName: "img", attributes: { src, width: 64, height: 64 } },
 });
 
 // Undecodable image sources are skipped at paint like a browser's broken

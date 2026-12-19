@@ -20,7 +20,7 @@ use takumi_core::{
     inline::GraphemeImages,
     needs::{Fallback, RenderNeeds},
   },
-  resources::{font::FontError, image::ImageCacheMode},
+  resources::{cache::CacheMode, font::FontError},
 };
 
 use crate::{
@@ -66,7 +66,7 @@ pub struct JobPlan {
   #[serde(default)]
   fallbacks: bool,
   /// How the images the job asks for are kept once decoded.
-  image_cache: Option<ImageCacheMode>,
+  image_cache: Option<CacheMode>,
 }
 
 /// What a job still lacks, which its host fetches and hands to the next [`Job::step`].
@@ -256,7 +256,7 @@ pub struct Job {
   fetch: bool,
   fallbacks: Fallbacks,
   images: Vec<ImageSource>,
-  image_cache: Option<ImageCacheMode>,
+  image_cache: Option<CacheMode>,
   /// The image URLs asked for, each at most once.
   asked_images: HashSet<String>,
   failed_images: Vec<(String, String)>,

@@ -31,18 +31,20 @@ class Dot extends Component {
 describe("class components", () => {
   test("a class component renders through its render method", async () => {
     expect(await fromJsx(<Greeting name="Takumi" />)).toEqual([
-      { tag: "div", attrs: {}, children: ["Hello ", "Takumi"] },
+      { tagName: "div", attributes: {}, children: ["Hello ", "Takumi"] },
     ]);
   });
 
   test("default props and derived state apply before render, as React mounts them", async () => {
-    expect(await fromJsx(<Badge />)).toEqual([{ tag: "span", attrs: {}, children: ["NEW"] }]);
+    expect(await fromJsx(<Badge />)).toEqual([
+      { tagName: "span", attributes: {}, children: ["NEW"] },
+    ]);
   });
 
   test("a memoized class component renders", async () => {
     const Memoized = memo(Greeting);
     expect(await fromJsx(<Memoized name="memo" />)).toEqual([
-      { tag: "div", attrs: {}, children: ["Hello ", "memo"] },
+      { tagName: "div", attributes: {}, children: ["Hello ", "memo"] },
     ]);
   });
 
@@ -55,9 +57,9 @@ describe("class components", () => {
 
     expect(await fromJsx(svg)).toEqual([
       {
-        tag: "svg",
-        attrs: { xmlns: "http://www.w3.org/2000/svg" },
-        children: [{ tag: "circle", attrs: { cx: "5", cy: "5", r: "5" }, children: [] }],
+        tagName: "svg",
+        attributes: { xmlns: "http://www.w3.org/2000/svg" },
+        children: [{ tagName: "circle", attributes: { cx: "5", cy: "5", r: "5" }, children: [] }],
       },
     ]);
   });

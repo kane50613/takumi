@@ -11,7 +11,7 @@ import { render } from "takumi-pdf";
 const pdf = await render("<h1>Invoice 1042</h1>", { size: "letter", outline: true });
 ```
 
-It uses one renderer shared by every call. To keep a font registry of your own, call `render()` on a [`PdfRenderer`](/docs/pdf/reference/renderer), which takes the same options.
+It uses one renderer shared by every call. To keep a font registry of your own, call `render()` on a [renderer from `createRenderer()`](/docs/pdf/reference/renderer), which takes the same options.
 
 ## Page
 

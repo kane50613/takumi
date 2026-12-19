@@ -1,6 +1,5 @@
-import type { CacheKind, CacheKindStats, CacheOptions, CacheStats } from "@takumi-rs/core";
-import { type DownloadsOptions, downloads } from "@takumi-rs/bindings-js/tools";
-import type { RendererProvider } from "./backend/renderer";
+import { type DownloadsOptions, downloads } from "./fetch/store";
+import type { CacheKind, CacheKindStats, CacheOptions, CacheStats } from "./types";
 
 const unused = (): CacheKindStats => ({ current: 0, hits: 0, misses: 0, evictions: 0 });
 
@@ -19,7 +18,7 @@ export type SharedCacheStats = CacheStats & {
 /** A kind of data `cache.clear` drops. */
 export type SharedCacheKind = CacheKind | "downloads";
 
-/** The cache of the renderer an entry point's `render` and other functions share. */
+/** The cache of a renderer, or of the one an entry point's functions share. */
 export type Cache = {
   /**
    * Sets the cache the shared renderer keeps. Called before the first render, it costs nothing:
@@ -34,15 +33,25 @@ export type Cache = {
   clear(kind?: SharedCacheKind): void;
 };
 
-/** The cache of `provider`'s renderer. */
-export function createCache<TModule>(provider: RendererProvider<TModule>): Cache {
+/** The renderer side of a {@link Cache}. */
+export type CacheTarget = {
+  /** Sets the cache the renderer keeps, starting it empty. */
+  configure(options: CacheOptions): void;
+  /** Drops what the renderer's cache holds of `kind`, or everything but font files. */
+  clear(kind?: CacheKind): void;
+  /** What the renderer's cache holds, or `undefined` before the renderer exists. */
+  stats(): CacheStats | undefined;
+};
+
+/** The cache of the renderer `target` reaches, with the download store beside it. */
+export function createCache(target: CacheTarget): Cache {
   return {
     configure({ downloads: downloadOptions, ...options }: SharedCacheOptions): void {
       if (downloadOptions) {
         downloads.configure(downloadOptions);
       }
 
-      provider.configure({ cache: options });
+      target.configure(options);
     },
     clear(kind?: SharedCacheKind): void {
       if (kind === undefined || kind === "downloads") {
@@ -50,11 +59,11 @@ export function createCache<TModule>(provider: RendererProvider<TModule>): Cache
       }
 
       if (kind !== "downloads") {
-        provider.clearCache(kind);
+        target.clear(kind);
       }
     },
     stats(): SharedCacheStats {
-      const renderer = provider.cacheStats() ?? {
+      const renderer = target.stats() ?? {
         memory: { current: 0, high: 0 },
         images: unused(),
         glyphs: unused(),

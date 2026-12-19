@@ -111,9 +111,9 @@ pub mod prelude {
       node::{ImageData, ImageSourceInput, Node, NodeKind, RgbaImage, TextData},
     },
     resources::{
-      cache::{CacheKind, CacheKindStats, CacheMemoryStats, CacheOptions, CacheStats},
+      cache::{CacheKind, CacheKindStats, CacheMemoryStats, CacheMode, CacheOptions, CacheStats},
       font::{FontError, FontOverride, FontResource, FontSource, GenericFamily, RegisteredFamily},
-      image::{ImageCacheMode, ImageSource},
+      image::ImageSource,
       unicode_range::{UnicodeRange, UnicodeRangeSet},
     },
     style::*,

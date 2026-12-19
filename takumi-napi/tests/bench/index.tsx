@@ -58,7 +58,7 @@ function createScenes() {
     [0, 0.33, 0.66, 1].map(async (progress) => {
       const node = await createNode(progress);
 
-      return { node, durationMs: 250 };
+      return { node, duration: 250 };
     }),
   );
 }

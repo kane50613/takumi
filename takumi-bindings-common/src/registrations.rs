@@ -395,9 +395,8 @@ mod tests {
   use std::fs;
 
   use takumi_core::resources::{
-    cache::CacheOptions,
+    cache::{CacheMode, CacheOptions},
     font::{FontOverride, FontResource},
-    image::ImageCacheMode,
   };
 
   use super::*;
@@ -590,7 +589,7 @@ mod tests {
 
   #[test]
   fn a_leased_file_stays_until_its_render_settles() {
-    let cache = CacheOptions::builder().fonts(ImageCacheMode::None).build();
+    let cache = CacheOptions::builder().fonts(CacheMode::None).build();
     let mut leases = RenderLeases::default();
     let lease = leases.open();
     let mut fonts = Fonts::default();
@@ -659,7 +658,7 @@ mod tests {
 
   #[test]
   fn a_pinned_registration_stays_past_the_budget() {
-    let cache = CacheOptions::builder().fonts(ImageCacheMode::None).build();
+    let cache = CacheOptions::builder().fonts(CacheMode::None).build();
     let mut fonts = Fonts::default();
     let mut registrations = FontRegistrations::default();
 

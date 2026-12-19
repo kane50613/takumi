@@ -5,7 +5,7 @@ import { lazy, sheetsOf } from "../src/wasm-renderer";
 
 describe("resolveDocument", () => {
   test("keeps HTML and element trees as they are", async () => {
-    const tree = { tag: "p", children: "a" };
+    const tree = { tagName: "p", children: "a" };
 
     expect(await resolveDocument("<p>a</p>")).toBe("<p>a</p>");
     expect(await resolveDocument(tree)).toBe(tree);
@@ -15,7 +15,7 @@ describe("resolveDocument", () => {
     const element = createElement("image", { href: "a.png" });
 
     expect(await resolveDocument(element)).toEqual([
-      { tag: "image", attrs: { href: "a.png" }, children: [] },
+      { tagName: "image", attributes: { href: "a.png" }, children: [] },
     ]);
   });
 });

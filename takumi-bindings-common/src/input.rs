@@ -18,11 +18,12 @@ use takumi_core::{
   Cache, Fonts,
   diagnostics::{self, Warning},
   resources::{
+    cache::CacheMode,
     font::{
       FontError, FontOverride, FontResource, FontSource, LoadedFont, PendingFontFace,
       RegisteredFamily, RegisteredSource,
     },
-    image::{ImageCacheMode, ImageSource as DecodedImage, is_svg_bytes},
+    image::{ImageSource as DecodedImage, is_svg_bytes},
     unicode_range::UnicodeRange,
   },
   style::{FontStyle as CssFontStyle, FromCssStr},
@@ -301,12 +302,12 @@ pub struct ImageSource {
   src: Arc<str>,
   data: ImageData,
   /// Cache policy for the decoded image. Defaults to `"auto"`.
-  cache: Option<ImageCacheMode>,
+  cache: Option<CacheMode>,
 }
 
 impl ImageSource {
   /// The encoded image `data` fetched from `src`, decoded as `cache` says.
-  pub fn fetched(src: &str, data: Vec<u8>, cache: Option<ImageCacheMode>) -> Self {
+  pub fn fetched(src: &str, data: Vec<u8>, cache: Option<CacheMode>) -> Self {
     Self {
       src: src.into(),
       data: ImageData::Bytes(ByteBuf::from(data)),

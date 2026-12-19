@@ -1,4 +1,5 @@
 import type {
+  CacheKind,
   CacheMode,
   CacheKindStats,
   CacheMemoryStats,
@@ -11,6 +12,7 @@ import type {
 } from "@takumi-rs/bindings-js";
 
 export type {
+  CacheKind,
   CacheMode,
   CacheKindStats,
   CacheMemoryStats,
@@ -20,9 +22,6 @@ export type {
 };
 
 export type ByteBuf = Uint8Array | ArrayBuffer | Buffer;
-
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type ImageCacheMode = "auto" | "none";
 
 export type FontDetails = {
   name?: string;
@@ -57,7 +56,7 @@ export type ImageSource = {
   /** The encoded image bytes, or raw RGBA pixels used without decoding. */
   data: ByteBuf | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
-  cache?: ImageCacheMode;
+  cache?: CacheMode;
 };
 
 /** Explicit page or viewport dimensions in CSS px (96 dpi). */

@@ -28,10 +28,10 @@ Check that your import matches the runtime and bundler. The table lists the impo
 Load the WebAssembly binary yourself.
 
 ```ts title="takumi-pdf"
-import init, { render } from "takumi-pdf/no-init";
+import { render } from "takumi-pdf/no-init";
 import wasmUrl from "takumi-pdf/wasm-url";
 
-await init({ module_or_path: wasmUrl });
+const pdf = await render("<h1>Invoice 1042</h1>", { module: wasmUrl });
 ```
 
 ```ts title="takumi-js"
@@ -217,7 +217,7 @@ Shrink the viewport. 8192 × 8192 is the largest square that fits. A zero-sized 
 
 Give the tree a height that resolves. A percentage height in a paged render has nothing to resolve against, so the content grows until the page limit stops it.
 
-### `` unknown field `type`, expected one of `tag`, `attrs`, `style`, `children`, `html` ``
+### `` unknown field `type`, expected one of `tagName`, `attributes`, `style`, `children`, `html` ``
 
 You passed a Takumi v2 node, such as `{ type: "container", style: { ... } }`. An [element tree](/docs/reference/render#element-trees) has a closed set of keys, and `render` does not detect v2 nodes. Convert the node with `fromV2Node`, or write the element tree directly.
 

@@ -20,7 +20,6 @@ features = ["woff2", "woff", "font-face"]
 
 [dependencies.takumi-pdf]
 path = "../takumi-pdf"
-default-features = false
 optional = true
 
 [dependencies.takumi-raster]

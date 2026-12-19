@@ -6,6 +6,7 @@ import type {
   CacheOptions,
   CacheStats,
   CssInput,
+  ElementTree,
   Node,
   RendererOptions,
   TakumiWarning,
@@ -43,9 +44,6 @@ export type AnimationOutputFormat = "webp" | "apng" | "gif";
 
 /** Gradient dithering algorithm. */
 export type DitheringAlgorithm = "none" | "ordered-bayer";
-
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type ImageCacheMode = "auto" | "none";
 
 export type RenderOptions = {
   /**
@@ -95,7 +93,7 @@ export type RenderOptions = {
   /**
    * The animation timeline time in milliseconds.
    */
-  timeMs?: number;
+  time?: number;
   /**
    * Dithers gradient fills before they quantize to 8-bit.
    * @default "none"
@@ -211,7 +209,7 @@ export type ImageSource = {
   /** The encoded image bytes, or raw RGBA pixels used without decoding. */
   data: ByteBuf | RgbaImage;
   /** Cache policy for the decoded image. Defaults to `"auto"`. */
-  cache?: ImageCacheMode;
+  cache?: CacheMode;
 };
 
 export type Font = FontDetails | ByteBuf;
@@ -249,5 +247,5 @@ export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; gra
 
 export type AnimationScene = {
   node: unknown;
-  durationMs: number;
+  duration: number;
 };

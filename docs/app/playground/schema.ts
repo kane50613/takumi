@@ -57,7 +57,7 @@ export const optionsSchema = z.object({
   css: z.optional(z.union([cssInputSchema, z.array(cssInputSchema)])),
   animation: z.optional(
     z.object({
-      durationMs: positiveInt,
+      duration: positiveInt,
       fps: z.optional(positiveInt),
       format: z.optional(z.enum(["webp", "apng", "gif"])),
     }),

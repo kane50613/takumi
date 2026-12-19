@@ -3,7 +3,7 @@ import type * as renderer from "../renderer";
 import type { WasmRendererChoice } from "../portable";
 
 export * from "../common";
-export { cache, createRenderer, measure, render, renderAnimation } from "../portable";
+export { cache, createRenderer, measure, fromHtml, render, renderAnimation } from "../portable";
 export type { WasmRendererChoice, WasmRendererOptions } from "../portable";
 export { ImageResponse, type ImageResponseOptions, type ImageResponseResult } from "./response";
 

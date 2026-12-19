@@ -1,2 +1,1 @@
-export * from "../dist/export.mjs";
-export { default } from "../dist/export.mjs";
+export * from "../dist/native.mjs";
