@@ -1,6 +1,9 @@
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc};
 
+#[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
 use icu_normalizer::DecomposingNormalizerBorrowed;
+#[cfg(all(target_arch = "wasm32", feature = "host-text"))]
+use js_sys::JsString;
 
 use crate::writer::{
   color::rgb,
@@ -281,7 +284,6 @@ fn cluster_unicode(glyphs: &[impl Glyph], text: &str, font: &Font) -> Vec<Option
     return Vec::new();
   }
 
-  let nfd = DecomposingNormalizerBorrowed::new_nfd();
   let mut unicode = vec![None; glyphs.len()];
   let mut start = 0;
 
@@ -294,7 +296,7 @@ fn cluster_unicode(glyphs: &[impl Glyph], text: &str, font: &Font) -> Vec<Option
         .count();
 
     if end - start > 1 {
-      let mut rest = nfd.normalize(&text[range]).chars().collect::<Vec<_>>();
+      let mut rest = decompose(&text[range]).chars().collect::<Vec<_>>();
       let mut uncovered = Vec::new();
 
       for (index, glyph) in (start..end).zip(&glyphs[start..end]) {
@@ -303,7 +305,7 @@ fn cluster_unicode(glyphs: &[impl Glyph], text: &str, font: &Font) -> Vec<Option
           continue;
         };
 
-        for decomposed in nfd.normalize(character.encode_utf8(&mut [0; 4])).chars() {
+        for decomposed in decompose(character.encode_utf8(&mut [0; 4])).chars() {
           if let Some(at) = rest.iter().position(|&left| left == decomposed) {
             rest.remove(at);
           }
@@ -326,6 +328,18 @@ fn cluster_unicode(glyphs: &[impl Glyph], text: &str, font: &Font) -> Vec<Option
   }
 
   unicode
+}
+
+/// `text` in Unicode Normalization Form D, through ICU4X.
+#[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
+fn decompose(text: &str) -> Cow<'_, str> {
+  DecomposingNormalizerBorrowed::new_nfd().normalize(text)
+}
+
+/// `text` in Unicode Normalization Form D, through the host's `String.prototype.normalize`.
+#[cfg(all(target_arch = "wasm32", feature = "host-text"))]
+fn decompose(text: &str) -> Cow<'_, str> {
+  String::from(JsString::from(text).normalize("NFD")).into()
 }
 
 pub(crate) struct GlyphGroup<'a, T>

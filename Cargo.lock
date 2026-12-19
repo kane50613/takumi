@@ -1938,6 +1938,7 @@ dependencies = [
  "image-webp",
  "indexmap",
  "itoa",
+ "js-sys",
  "kurbo",
  "pdf-writer",
  "png",
