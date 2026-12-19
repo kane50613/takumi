@@ -18,7 +18,7 @@ use crate::writer::{
   interchange::tagging::{AnnotationIdentifier, Identifier, PageTagIdentifier},
   resource::ResourceDictionary,
   serialize::SerializeContext,
-  stream::{FilterStreamBuilder, Stream},
+  stream::{FilterStream, Stream},
   surface::Surface,
 };
 
@@ -125,11 +125,7 @@ impl<'a> Page<'a> {
       self.num_mcids = num_mcids;
     });
 
-    let page_identifier = if self.sc.serialize_settings().enable_tagging {
-      Some(PageTagIdentifier::new(self.page_index, 0))
-    } else {
-      None
-    };
+    let page_identifier = Some(PageTagIdentifier::new(self.page_index, 0));
 
     Surface::new(
       self.sc,
@@ -204,10 +200,7 @@ impl InternalPage {
 
     let stream_ref = sc.new_ref();
     let mut chunk = sc.new_chunk();
-    let serialize_settings = sc.serialize_settings();
-    let page_stream =
-      FilterStreamBuilder::new_from_content_stream(&stream.content, &serialize_settings)
-        .finish(&serialize_settings);
+    let page_stream = FilterStream::deflate(&stream.content);
     let mut content = chunk.stream(stream_ref, page_stream.encoded_data());
 
     page_stream.write_filters(content.deref_mut());
@@ -286,7 +279,7 @@ impl InternalPage {
     // check the target version.
     //
     // [1]: https://helpx.adobe.com/acrobat/using/create-verify-pdf-accessibility.html#TabOrder "Create and verify PDF accessibility (Acrobat Pro): Tab order"
-    if (!self.annotations.is_empty()
+    if !self.annotations.is_empty()
       || ((sc
         .serialize_settings()
         .validators()
@@ -294,8 +287,7 @@ impl InternalPage {
         .is_some()
         || sc.serialize_settings().validators().requires_tagging())
         && sc.serialize_settings().pdf_version()
-          >= VersionedFeature::StructureOrderTabbing.minimum_pdf_version()))
-      && sc.serialize_settings().enable_tagging
+          >= VersionedFeature::StructureOrderTabbing.minimum_pdf_version())
     {
       if sc.serialize_settings().pdf_version()
         >= VersionedFeature::StructureOrderTabbing.minimum_pdf_version()

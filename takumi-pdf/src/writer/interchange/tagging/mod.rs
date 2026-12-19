@@ -61,11 +61,10 @@
 //!
 //! If you want to create a tagged document, you need to follow the following steps:
 //!
-//! 1) Ensure that you activate the `enable_tagging` attribute in [`SerializeSettings`].
-//! 2) Create a [tag tree](TagTree), which represents the "root" of a tag tree.
-//! 3) As you create your document, create new [tag groups](TagGroup) with corresponding [tags](Tag).
+//! 1) Create a [tag tree](TagTree), which represents the "root" of a tag tree.
+//! 2) As you create your document, create new [tag groups](TagGroup) with corresponding [tags](Tag).
 //!    Nest them with other tag groups, if necessary, by using the `push` method.
-//! 4) Populate tag groups with [identifiers](Identifier), which represent the leaf nodes
+//! 3) Populate tag groups with [identifiers](Identifier), which represent the leaf nodes
 //!    in the tag tree. Identifiers are unique and point to a sequence of content on the
 //!    page. If you push an identifier to a tag group, then all content that is marked by
 //!    that identifier belongs semantically to that tag group. There are currently two ways
@@ -87,7 +86,7 @@
 //!      or use the same identifier in two different parts of the tree (1+ parents). Otherwise,
 //!      export will fail.
 //!
-//! 5) Once you have built your tag tree, simply call `set_tag_tree` on [`Document`]. That's it!
+//! 4) Once you have built your tag tree, simply call `set_tag_tree` on [`Document`]. That's it!
 //!
 //! # Other notes
 //!

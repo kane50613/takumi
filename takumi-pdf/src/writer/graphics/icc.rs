@@ -12,7 +12,7 @@ use crate::writer::{
   resource,
   resource::Resourceable,
   serialize::{Cacheable, SerializeContext},
-  stream::{FilterStreamBuilder, deflate_encode},
+  stream::{FilterStream, deflate_encode},
   util::Prehashed,
 };
 
@@ -52,8 +52,7 @@ impl<const C: u8> Cacheable for ICCProfile<C> {
     root_ref: Ref,
   ) {
     let mut chunk = sc.new_chunk();
-    let icc_stream =
-      FilterStreamBuilder::new_from_deflated(&self.0.deref().data).finish(&sc.serialize_settings());
+    let icc_stream = FilterStream::new_from_deflated(&self.0.deref().data);
 
     let mut icc_profile = chunk.icc_profile(root_ref, icc_stream.encoded_data());
     icc_profile.n(C as i32).range([0.0, 1.0].repeat(C as usize));

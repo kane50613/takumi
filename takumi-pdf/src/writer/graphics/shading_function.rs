@@ -27,7 +27,7 @@ use crate::writer::{
   resource,
   resource::Resourceable,
   serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
-  stream::FilterStreamBuilder,
+  stream::FilterStream,
 };
 
 #[derive(Debug, Hash, Eq, PartialEq, Clone, Copy)]
@@ -553,8 +553,7 @@ fn serialize_sweep_postscript(
 
   let encoded = PostScriptOp::encode(&code);
   sc.register_limits(encoded.limits());
-  let encoded = FilterStreamBuilder::new_from_content_stream(&encoded, &sc.serialize_settings())
-    .finish(&sc.serialize_settings());
+  let encoded = FilterStream::deflate(&encoded);
   let mut postscript_function = chunk.post_script_function(root_ref, encoded.encoded_data());
   encoded.write_filters(postscript_function.deref_mut().deref_mut());
   postscript_function.domain([
@@ -619,8 +618,7 @@ fn serialize_linear_postscript(
 
   let encoded = PostScriptOp::encode(&code);
   sc.register_limits(encoded.limits());
-  let encoded = FilterStreamBuilder::new_from_content_stream(&encoded, &sc.serialize_settings())
-    .finish(&sc.serialize_settings());
+  let encoded = FilterStream::deflate(&encoded);
   let mut postscript_function = chunk.post_script_function(root_ref, encoded.encoded_data());
   encoded.write_filters(postscript_function.deref_mut().deref_mut());
   postscript_function.domain([

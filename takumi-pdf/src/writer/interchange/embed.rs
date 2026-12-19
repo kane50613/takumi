@@ -11,7 +11,7 @@ use crate::writer::{
   interchange::metadata::pdf_date,
   metadata::DateTime,
   serialize::{Cacheable, SerializeContext},
-  stream::FilterStreamBuilder,
+  stream::FilterStream,
   surface::Location,
   util::NameExt,
 };
@@ -70,11 +70,10 @@ impl Cacheable for EmbeddedFile {
     let stream_ref = sc.new_ref();
 
     let file_stream = match self.compress {
-      Some(true) => FilterStreamBuilder::new_from_binary_data(self.data.as_ref()),
-      Some(false) => FilterStreamBuilder::new_from_uncompressed(self.data.as_ref()),
-      None => FilterStreamBuilder::new_auto_compressed(self.data.as_ref()),
-    }
-    .finish(&sc.serialize_settings());
+      Some(true) => FilterStream::deflate(self.data.as_ref()),
+      Some(false) => FilterStream::new_from_uncompressed(self.data.as_ref()),
+      None => FilterStream::new_auto_compressed(self.data.as_ref()),
+    };
 
     let mut embedded_file_stream =
       stream_chunk.embedded_file(stream_ref, file_stream.encoded_data());
