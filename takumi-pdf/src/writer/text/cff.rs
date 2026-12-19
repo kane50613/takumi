@@ -14,7 +14,7 @@ use skrifa::{
 };
 use takumi_core::resources::glyph::draw_outline;
 
-use crate::writer::text::{Font, remapper::GlyphRemapper};
+use crate::writer::text::{Font, cid::most_common_width, remapper::GlyphRemapper};
 
 /// The first string id past the standard strings.
 const FIRST_CUSTOM_SID: i32 = 391;
@@ -32,6 +32,7 @@ const CHARSET: u8 = 15;
 const CHAR_STRINGS: u8 = 17;
 const PRIVATE: u8 = 18;
 const DEFAULT_WIDTH_X: u8 = 20;
+const NOMINAL_WIDTH_X: u8 = 21;
 
 /// Charstring operators.
 const VMOVETO: u8 = 4;
@@ -47,15 +48,29 @@ const HHCURVETO: u8 = 27;
 const VHCURVETO: u8 = 30;
 const HVCURVETO: u8 = 31;
 
-/// The CFF font program of `font`'s `glyphs`, named `name`, whose CIDs are the glyphs' new ids, or
-/// `None` when a glyph fails to draw.
-pub(crate) fn font_program(font: &Font, glyphs: &GlyphRemapper, name: &str) -> Option<Vec<u8>> {
+/// The CFF font program of `font`'s `glyphs`, named `name`, whose CIDs are the glyphs' new ids and
+/// advance by `widths` in font units, indexed by CID, or `None` when a glyph fails to draw.
+pub(crate) fn font_program(
+  font: &Font,
+  glyphs: &GlyphRemapper,
+  widths: &[f32],
+  name: &str,
+) -> Option<Vec<u8>> {
   let font_ref = font.font_ref();
   let outlines = font_ref.outline_glyphs();
+  let widths: Vec<f32> = widths.iter().map(|width| width.round()).collect();
+  // PDF/A requires the font program's widths to match `/W`, so each glyph states its own unless it
+  // has the width most glyphs share.
+  let nominal_width = most_common_width(&widths) as i32;
   let mut char_strings = Vec::with_capacity(usize::from(glyphs.num_gids()));
 
-  for gid in glyphs.remapped_gids() {
+  for (cid, gid) in glyphs.remapped_gids().enumerate() {
     let mut pen = Charstring::default();
+    let width = widths.get(cid).map_or(nominal_width, |&width| width as i32);
+
+    if width != nominal_width {
+      number(&mut pen.data, width - nominal_width);
+    }
 
     if let Some(outline) = outlines.get(GlyphId::new(gid.into())) {
       draw_outline(
@@ -102,8 +117,10 @@ pub(crate) fn font_program(font: &Font, glyphs: &GlyphRemapper, name: &str) -> O
   let private = {
     let mut dict = Dict::default();
 
-    dict.int(0);
+    dict.int(nominal_width);
     dict.op(&[DEFAULT_WIDTH_X]);
+    dict.int(nominal_width);
+    dict.op(&[NOMINAL_WIDTH_X]);
     dict.0
   };
   let font_dict = |private_offset: usize| {
