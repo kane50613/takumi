@@ -23,7 +23,7 @@ impl AttachmentInput {
   pub(crate) fn from_js(value: &JsValue, name: &str) -> Result<Self, InvalidOption> {
     let fields = JsFields::new(value, name)?;
     let data = fields
-      .get("data")
+      .get("data")?
       .ok_or_else(|| expected(&fields.name("data"), "a Uint8Array or a string"))?;
 
     Ok(Self {

@@ -35,38 +35,38 @@ impl PdfRenderOptions {
     let fields = JsFields::new(value, "options")?;
     let band = |key: &str| {
       fields
-        .get(key)
+        .get(key)?
         .map(|value| BandInput::from_js(&value, &fields.name(key)))
         .transpose()
     };
 
     Ok(Self {
       viewport: fields
-        .get("viewport")
+        .get("viewport")?
         .map(|value| ViewportInput::from_js(&value))
         .transpose()?,
       size: fields
-        .get("size")
+        .get("size")?
         .map(|value| SizeInput::from_js(&value))
         .transpose()?,
       landscape: fields.bool("landscape")?,
       margin: fields
-        .get("margin")
+        .get("margin")?
         .map(|value| MarginInput::from_js(&value))
         .transpose()?,
       background_color: fields.string("backgroundColor")?,
       header: band("header")?,
       footer: band("footer")?,
       pages: fields
-        .get("pages")
+        .get("pages")?
         .map(|value| PageRulesInput::from_js(&value))
         .transpose()?,
       page_ranges: fields.list("pageRanges", PageRangeInput::from_js)?,
-      images: deserialized(fields.get("images"))?,
-      css: deserialized(fields.get("css"))?,
+      images: deserialized(fields.get("images")?)?,
+      css: deserialized(fields.get("css")?)?,
       lang: fields.string("lang")?,
       metadata: fields
-        .get("metadata")
+        .get("metadata")?
         .map(|value| MetadataInput::from_js(&value))
         .transpose()?,
       outline: fields.bool("outline")?,
@@ -75,7 +75,7 @@ impl PdfRenderOptions {
         .map(|name| PdfaInput::try_from(name).map_err(InvalidOption))
         .transpose()?,
       tagged: fields
-        .get("tagged")
+        .get("tagged")?
         .map(|value| TaggedInput::from_js(&value))
         .transpose()?,
       attachments: fields.list("attachments", AttachmentInput::from_js)?,
@@ -149,7 +149,7 @@ impl MarginInput {
     let fields = JsFields::new(value, "margin")?;
     let side = |key: &str| {
       fields
-        .get(key)
+        .get(key)?
         .map(|value| SideInput::from_js(&value, &fields.name(key)))
         .transpose()
     };
@@ -226,7 +226,7 @@ impl PageRulesInput {
     let fields = JsFields::new(value, "pages")?;
     let rule = |key: &str| {
       fields
-        .get(key)
+        .get(key)?
         .map(|value| PageOverrideInput::from_js(&value, &fields.name(key)))
         .transpose()
     };
@@ -245,7 +245,7 @@ impl PageOverrideInput {
     let fields = JsFields::new(value, name)?;
     let band = |key: &str| {
       fields
-        .get(key)
+        .get(key)?
         .map(|value| BandInput::from_js(&value, &fields.name(key)))
         .transpose()
     };
@@ -276,7 +276,7 @@ impl PageRangeInput {
     let fields = JsFields::new(value, name)?;
     let end = |key: &str| {
       fields
-        .get(key)
+        .get(key)?
         .map(|value| page(&value, &fields.name(key)))
         .transpose()
     };
