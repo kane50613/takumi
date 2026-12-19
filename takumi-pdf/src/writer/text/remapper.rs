@@ -100,12 +100,6 @@ where
   pub fn len(&self) -> C {
     self.counter
   }
-
-  /// Returns an iterator over the old values, in ascending order that is defined
-  /// by the remapping.
-  pub fn sorted_iter(&self) -> impl Iterator<Item = T> + '_ {
-    self.backward.iter().copied()
-  }
 }
 
 /// A remapper that allows to assign a new ordering to a subset of glyphs.
