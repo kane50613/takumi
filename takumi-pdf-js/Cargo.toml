@@ -24,7 +24,7 @@ features = ["wasm"]
 [dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["woff2", "png"]
+features = ["woff2", "png", "host-text"]
 
 [dependencies.takumi-pdf]
 path = "../takumi-pdf"

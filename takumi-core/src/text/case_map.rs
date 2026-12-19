@@ -1,13 +1,17 @@
-//! Blink's [`CaseMap`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/wtf/text/case_map.cc), reading ICU4X.
+//! Blink's [`CaseMap`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/wtf/text/case_map.cc).
 
 use std::borrow::Cow;
 
+#[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
 use icu_casemap::CaseMapper;
+#[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
 use icu_locale_core::{LanguageIdentifier, langid};
+#[cfg(all(target_arch = "wasm32", feature = "host-text"))]
+use js_sys::JsString;
 
 /// Blink's `CaseMap`: case conversion under a language's rules.
 pub(crate) struct CaseMap {
-  case_map_locale: LanguageIdentifier,
+  case_map_locale: Option<&'static str>,
 }
 
 impl CaseMap {
@@ -16,29 +20,109 @@ impl CaseMap {
   pub(crate) fn new(locale: Option<&str>) -> Self {
     let matches_lang = |lang| locale.is_some_and(|locale| locale_id_matches_lang(locale, lang));
     let case_map_locale = if matches_lang("tr") || matches_lang("az") {
-      langid!("tr")
+      Some("tr")
     } else if matches_lang("el") {
-      langid!("el")
+      Some("el")
     } else if matches_lang("lt") {
-      langid!("lt")
+      Some("lt")
     } else if matches_lang("nl") {
-      langid!("nl")
+      Some("nl")
     } else {
-      LanguageIdentifier::UNKNOWN
+      None
     };
 
     Self { case_map_locale }
   }
 
   /// Blink's `ToLower`.
+  #[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
   pub(crate) fn to_lower<'s>(&self, source: &'s str) -> Cow<'s, str> {
-    CaseMapper::new().lowercase_to_string(source, &self.case_map_locale)
+    CaseMapper::new().lowercase_to_string(source, &self.language())
   }
 
   /// Blink's `ToUpper`.
+  #[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
   pub(crate) fn to_upper<'s>(&self, source: &'s str) -> Cow<'s, str> {
-    CaseMapper::new().uppercase_to_string(source, &self.case_map_locale)
+    CaseMapper::new().uppercase_to_string(source, &self.language())
   }
+
+  #[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
+  fn language(&self) -> LanguageIdentifier {
+    match self.case_map_locale {
+      Some("tr") => langid!("tr"),
+      Some("el") => langid!("el"),
+      Some("lt") => langid!("lt"),
+      Some("nl") => langid!("nl"),
+      _ => LanguageIdentifier::UNKNOWN,
+    }
+  }
+
+  /// Blink's `ToLower`.
+  #[cfg(all(target_arch = "wasm32", feature = "host-text"))]
+  pub(crate) fn to_lower<'s>(&self, source: &'s str) -> Cow<'s, str> {
+    let source = JsString::from(source);
+    let lower = match self.case_map_locale {
+      Some(locale) => source.to_locale_lower_case(Some(locale)),
+      None => source.to_lower_case(),
+    };
+
+    Cow::Owned(lower.into())
+  }
+
+  /// Blink's `ToUpper`.
+  #[cfg(all(target_arch = "wasm32", feature = "host-text"))]
+  pub(crate) fn to_upper<'s>(&self, source: &'s str) -> Cow<'s, str> {
+    let source = JsString::from(source);
+    let upper = match self.case_map_locale {
+      Some(locale) => source.to_locale_upper_case(Some(locale)),
+      None => source.to_upper_case(),
+    };
+
+    Cow::Owned(upper.into())
+  }
+}
+
+/// ICU's `u_totitle`: the simple titlecase mapping of `character`.
+#[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
+pub(crate) fn simple_titlecase(character: char) -> char {
+  CaseMapper::new().simple_titlecase(character)
+}
+
+/// ICU's `u_totitle`: the simple titlecase mapping of `character`, from the host's uppercase.
+#[cfg(all(target_arch = "wasm32", feature = "host-text"))]
+pub(crate) fn simple_titlecase(character: char) -> char {
+  titlecase_from_uppercase(character, |character| {
+    String::from(JsString::from(character).to_upper_case())
+  })
+}
+
+/// Derives simple titlecase from full uppercase within the Basic Multilingual Plane.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "host-text")))]
+fn titlecase_from_uppercase(character: char, uppercase: impl FnOnce(char) -> String) -> char {
+  let code = u32::from(character);
+  let title = match code {
+    // The titlecase forms of DŽ, LJ, NJ, and DZ sit between their capital and small forms.
+    0x01C4..=0x01C6 => 0x01C5,
+    0x01C7..=0x01C9 => 0x01C8,
+    0x01CA..=0x01CC => 0x01CB,
+    0x01F1..=0x01F3 => 0x01F2,
+    // Mkhedruli uppercases to Mtavruli and titlecases to itself.
+    0x10D0..=0x10FA | 0x10FD..=0x10FF => code,
+    // Greek with ypogegrammeni uppercases to two letters and titlecases to prosgegrammeni.
+    0x1F80..=0x1F87 | 0x1F90..=0x1F97 | 0x1FA0..=0x1FA7 => code + 8,
+    0x1FB3 | 0x1FC3 | 0x1FF3 => code + 9,
+    _ => {
+      let upper = uppercase(character);
+      let mut chars = upper.chars();
+
+      return match (chars.next(), chars.next()) {
+        (Some(single), None) => single,
+        _ => character,
+      };
+    }
+  };
+
+  char::from_u32(title).unwrap_or(character)
 }
 
 /// Blink's `LocaleIdMatchesLang`: whether `locale_id` is `lang`, alone or before a delimiter.
@@ -54,7 +138,30 @@ fn locale_id_matches_lang(locale_id: &str, lang: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-  use super::CaseMap;
+  use icu_casemap::CaseMapper;
+  use icu_locale_core::LanguageIdentifier;
+
+  use super::{CaseMap, titlecase_from_uppercase};
+
+  #[test]
+  fn titlecase_from_uppercase_matches_icu_in_the_basic_multilingual_plane() {
+    let mapper = CaseMapper::new();
+
+    for character in (0..=0xFFFF).filter_map(char::from_u32) {
+      let title = titlecase_from_uppercase(character, |character| {
+        mapper
+          .uppercase_to_string(&character.to_string(), &LanguageIdentifier::UNKNOWN)
+          .into_owned()
+      });
+
+      assert_eq!(
+        title,
+        mapper.simple_titlecase(character),
+        "U+{:04X}",
+        u32::from(character)
+      );
+    }
+  }
 
   const TURKIC_INPUT: &str = "isI\u{130} \u{131}s\u{130}I";
   const GREEK_INPUT: &str = "\u{39F}\u{394}\u{38C}\u{3A3} \u{39F}\u{3B4}\u{3CC}\u{3C2} \u{3A3}\u{3BF} \u{3A3}\u{39F} o\u{3A3} \u{39F}\u{3A3} \u{3C3} \u{1F15}\u{3BE}";
