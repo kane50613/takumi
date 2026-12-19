@@ -63,6 +63,10 @@ pub(crate) fn font_program(
   // has the width most glyphs share.
   let nominal_width = most_common_width(&widths) as i32;
   let mut char_strings = Vec::with_capacity(usize::from(glyphs.num_gids()));
+  let bbox = font.bbox();
+  // A variation instance can draw past the default instance's `head` bounds, so the box also
+  // covers every point the charstrings draw.
+  let mut bbox = [bbox.left, bbox.top, bbox.right, bbox.bottom].map(|v| v.round() as i32);
 
   for (cid, gid) in glyphs.remapped_gids().enumerate() {
     let mut pen = Charstring::default();
@@ -81,13 +85,20 @@ pub(crate) fn font_program(
       .ok()?;
     }
 
+    if let Some([left, bottom, right, top]) = pen.bounds {
+      bbox = [
+        bbox[0].min(left),
+        bbox[1].min(bottom),
+        bbox[2].max(right),
+        bbox[3].max(top),
+      ];
+    }
+
     char_strings.push(pen.finish());
   }
 
   let count = glyphs.num_gids();
   let units_per_em = font.units_per_em();
-  let bbox = font.bbox();
-  let bbox = [bbox.left, bbox.top, bbox.right, bbox.bottom].map(|v| v.round() as i32);
   let copyright = font_ref
     .localized_strings(StringId::COPYRIGHT_NOTICE)
     .english_or_first()
@@ -339,6 +350,8 @@ struct Charstring {
   written: (i32, i32),
   /// The contour's segments not yet written.
   segments: Vec<Segment>,
+  /// The left, bottom, right, and top of the points written, once there is one.
+  bounds: Option<[i32; 4]>,
 }
 
 /// A segment's deltas in whole font units.
@@ -380,10 +393,31 @@ impl Charstring {
   fn delta(&mut self, x: f32, y: f32) -> [i32; 2] {
     let point = (x.round() as i32, y.round() as i32);
     let delta = [point.0 - self.written.0, point.1 - self.written.1];
+    let [left, bottom, right, top] = self
+      .bounds
+      .get_or_insert([point.0, point.1, point.0, point.1]);
 
+    *left = (*left).min(point.0);
+    *bottom = (*bottom).min(point.1);
+    *right = (*right).max(point.0);
+    *top = (*top).max(point.1);
     self.written = point;
     self.last = (x, y);
     delta
+  }
+
+  /// Whether the deltas from the last point written through `points`, rounded, all fit the 16-bit
+  /// operands a charstring holds, where a longer one must be drawn in parts.
+  fn fits(&self, points: &[(f32, f32)]) -> bool {
+    let mut from = self.written;
+
+    points.iter().all(|&(x, y)| {
+      let to = (x.round() as i32, y.round() as i32);
+      let fits = i16::try_from(to.0 - from.0).is_ok() && i16::try_from(to.1 - from.1).is_ok();
+
+      from = to;
+      fits
+    })
   }
 
   /// Writes the contour's segments with the shortest operators.
@@ -531,6 +565,14 @@ impl OutlinePen for Charstring {
   fn move_to(&mut self, x: f32, y: f32) {
     self.flush();
 
+    if !self.fits(&[(x, y)]) {
+      let (from_x, from_y) = (self.written.0 as f32, self.written.1 as f32);
+
+      self.move_to((from_x + x) / 2.0, (from_y + y) / 2.0);
+
+      return self.move_to(x, y);
+    }
+
     match self.delta(x, y) {
       [dx, 0] => {
         number(&mut self.data, dx);
@@ -549,6 +591,14 @@ impl OutlinePen for Charstring {
   }
 
   fn line_to(&mut self, x: f32, y: f32) {
+    if !self.fits(&[(x, y)]) {
+      let (x0, y0) = self.last;
+
+      self.line_to((x0 + x) / 2.0, (y0 + y) / 2.0);
+
+      return self.line_to(x, y);
+    }
+
     let delta = self.delta(x, y);
 
     self.segments.push(Segment::Line(delta));
@@ -568,6 +618,21 @@ impl OutlinePen for Charstring {
   }
 
   fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+    if !self.fits(&[(cx0, cy0), (cx1, cy1), (x, y)]) {
+      let mid = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+      let (m01, m12, m23) = (
+        mid(self.last, (cx0, cy0)),
+        mid((cx0, cy0), (cx1, cy1)),
+        mid((cx1, cy1), (x, y)),
+      );
+      let (a, b) = (mid(m01, m12), mid(m12, m23));
+      let m = mid(a, b);
+
+      self.curve_to(m01.0, m01.1, a.0, a.1, m.0, m.1);
+
+      return self.curve_to(b.0, b.1, m23.0, m23.1, x, y);
+    }
+
     let [dx1, dy1] = self.delta(cx0, cy0);
     let [dx2, dy2] = self.delta(cx1, cy1);
     let [dx3, dy3] = self.delta(x, y);
@@ -605,6 +670,33 @@ fn number(data: &mut Vec<u8>, value: i32) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn draws_deltas_past_16_bits_in_parts() {
+    let mut pen = Charstring::default();
+
+    pen.move_to(-20000.0, 0.0);
+    pen.line_to(20000.0, 1.0);
+    pen.curve_to(-20000.0, 5.0, 20000.0, 9.0, -20000.0, 12.0);
+
+    let mut end = pen.written;
+
+    for segment in &pen.segments {
+      let deltas: &[i32] = match segment {
+        Segment::Line(deltas) => deltas,
+        Segment::Curve(deltas) => deltas,
+      };
+
+      assert!(deltas.iter().all(|&delta| i16::try_from(delta).is_ok()));
+    }
+
+    assert_eq!(end, (-20000, 12));
+    assert_eq!(pen.bounds, Some([-20000, 0, 20000, 12]));
+
+    pen.move_to(20000.0, -20000.0);
+    end = pen.written;
+    assert_eq!(end, (20000, -20000));
+  }
 
   #[test]
   fn reals_encode_in_nibbles() {
