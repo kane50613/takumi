@@ -6000,12 +6000,17 @@ fn font_format_standards() {
     });
     let haystack = inflated_text(&pdf);
 
-    for subtype in ["/CIDFontType0", "/CIDFontType2", "/Type3"] {
+    for subtype in ["/CIDFontType0", "/Type3"] {
       assert!(
         haystack.contains(subtype),
         "missing {subtype} font in font-formats-pdfa-{name}"
       );
     }
+    // TrueType, CFF, and variable faces all embed as CFF font programs.
+    assert!(
+      !haystack.contains("/CIDFontType2"),
+      "TrueType font program in font-formats-pdfa-{name}"
+    );
     // A paragraph in another language says so, so a reader switches voice
     // rather than reading Arabic aloud in English.
     for lang in ["/Lang(zh)", "/Lang(ar)", "/Lang(hi)"] {
@@ -6130,6 +6135,8 @@ fn embedded_subsets(haystack: &str, family: &str) -> usize {
         .split_once('+')
         .is_some_and(|(_, rest)| rest.starts_with(family))
     })
+    // The Type 0 font names its CIDFont's font with the encoding appended.
+    .map(|name| name.trim_end_matches("-Identity-H"))
     .collect::<HashSet<_>>()
     .len()
 }

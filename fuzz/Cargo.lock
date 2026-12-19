@@ -262,15 +262,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "euclid"
-version = "0.22.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1a05365e3b1c6d1650318537c7460c6923f1abdd272ad6842baa2b509957a06"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -575,18 +566,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
-name = "kurbo"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b60dfc32f652b926df6192e55525b16d186c69d47876c3ead4da5cc9f8450e2"
-dependencies = [
- "arrayvec",
- "euclid",
- "polycool",
- "smallvec",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -747,15 +726,6 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide",
-]
-
-[[package]]
-name = "polycool"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50596ddc09eb5ad5f75cacd40209568e66df71baf86e1499a0e99c4cff12a5a6"
-dependencies = [
- "arrayvec",
 ]
 
 [[package]]
@@ -1023,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "takumi"
-version = "2.23.1"
+version = "2.23.2"
 dependencies = [
  "takumi-core",
  "takumi-raster",
@@ -1035,6 +1005,7 @@ version = "0.40.1"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
+ "crc32fast",
  "cssparser",
  "data-url",
  "fdeflate",
@@ -1087,7 +1058,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-pdf"
-version = "0.22.1"
+version = "0.22.2"
 dependencies = [
  "bumpalo",
  "flate2",
@@ -1096,7 +1067,6 @@ dependencies = [
  "image-webp",
  "indexmap",
  "itoa",
- "kurbo",
  "pdf-writer",
  "png",
  "rustc-hash",
@@ -1105,7 +1075,6 @@ dependencies = [
  "smallvec",
  "takumi-core",
  "typed-builder",
- "write-fonts",
  "xmp-writer",
  "yoke",
  "zune-jpeg",
@@ -1245,18 +1214,6 @@ name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
-
-[[package]]
-name = "write-fonts"
-version = "0.54.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
-dependencies = [
- "font-types",
- "indexmap",
- "kurbo",
- "log",
- "read-fonts",
-]
 
 [[package]]
 name = "writeable"
