@@ -124,9 +124,10 @@ function skipExpression(reader: Reader): void {
   }
 }
 
-/** The functions the module's element segments hold, which code can reach through a table. */
-function tableTargets(bytes: Uint8Array): Set<number> {
-  const targets = new Set<number>();
+/** The function in each slot the module's element segments fill, which code can reach through a table. */
+function tableSlots(bytes: Uint8Array): number[] {
+  const slots: number[] = [];
+  const add = (index: number) => slots.push(index);
 
   for (const [id, section] of new Reader(bytes).sections()) {
     if (id !== 9) {
@@ -151,18 +152,18 @@ function tableTargets(bytes: Uint8Array): Set<number> {
       for (let elements = section.u32(); elements > 0; elements--) {
         if (flags & 4) {
           if (section.byte() === 0xd2) {
-            targets.add(section.u32());
+            add(section.u32());
           }
 
           skipExpression(section);
         } else {
-          targets.add(section.u32());
+          add(section.u32());
         }
       }
     }
   }
 
-  return targets;
+  return slots;
 }
 
 /**
@@ -224,29 +225,79 @@ const pathOf = (name: string) => name.replaceAll(/\[[0-9a-f]+\]/g, "");
 const named = (name: string, kind: "functions" | "entries") =>
   chunks.filter((chunk) => rules[chunk][kind].some((fragment) => pathOf(name).includes(fragment)));
 
-const input = readFileSync(primary);
-const names = functionNames(input);
-const callers = new Map<string, string[]>();
-const callees = new Map<string, string[]>();
-const exported = new Set<string>();
-const imported = new Set<string>();
+/** The calls between `file`'s functions, and the functions it exports and imports, by name. */
+async function callGraph(file: string) {
+  const callers = new Map<string, string[]>();
+  const callees = new Map<string, string[]>();
+  const exported = new Set<string>();
+  const imported = new Set<string>();
+  const output = join(tmpdir(), `takumi-split-${process.pid}.wasm`);
 
-for (const line of (
-  await $`wasm-opt ${primary} --print-call-graph -o ${join(tmpdir(), `takumi-split-${process.pid}.wasm`)}`.text()
-).split("\n")) {
-  const call = /^\s*"(.+)" -> "(.+)";/.exec(line);
+  for (const line of (await $`wasm-opt ${file} --print-call-graph -o ${output}`.text()).split(
+    "\n",
+  )) {
+    const call = /^\s*"(.+)" -> "(.+)";/.exec(line);
 
-  if (call) {
-    callers.set(call[2], [...(callers.get(call[2]) ?? []), call[1]]);
-    callees.set(call[1], [...(callees.get(call[1]) ?? []), call[2]]);
-  } else if (line.includes('fillcolor="gray"')) {
-    exported.add(/^\s*"(.+)" \[/.exec(line)?.[1] ?? "");
-  } else if (line.includes('fillcolor="turquoise"')) {
-    imported.add(/^\s*"(.+)" \[/.exec(line)?.[1] ?? "");
+    if (call) {
+      callers.set(call[2], [...(callers.get(call[2]) ?? []), call[1]]);
+      callees.set(call[1], [...(callees.get(call[1]) ?? []), call[2]]);
+    } else if (line.includes('fillcolor="gray"')) {
+      exported.add(/^\s*"(.+)" \[/.exec(line)?.[1] ?? "");
+    } else if (line.includes('fillcolor="turquoise"')) {
+      imported.add(/^\s*"(.+)" \[/.exec(line)?.[1] ?? "");
+    }
   }
+
+  rmSync(output, { force: true });
+
+  return { callers, callees, exported, imported };
 }
 
-rmSync(join(tmpdir(), `takumi-split-${process.pid}.wasm`), { force: true });
+/** The name of the function in each table slot of `bytes`. */
+function slotNames(bytes: Uint8Array): string[] {
+  const names = functionNames(bytes);
+
+  return tableSlots(bytes).map((index) => names.get(index) ?? "");
+}
+
+// Rust builds a function per type it monomorphizes, so identical bodies repeat across the outputs.
+// Binaryen keeps one of each, and a function that takes over another takes its callers and its
+// table slots too. Callers stay in view of the rules below, but a slot is not: a function that
+// took over the slot of one the rules give another home would load its chunk on whatever render
+// calls through that slot, so it stays in the primary module.
+const slotsBefore = slotNames(readFileSync(primary));
+const callersBefore = (await callGraph(primary)).callers;
+
+await $`wasm-opt ${primary} -g --duplicate-function-elimination -o ${primary}`;
+
+const input = readFileSync(primary);
+const names = functionNames(input);
+const { callers, callees, exported, imported } = await callGraph(primary);
+const slotsAfter = slotNames(input);
+
+if (slotsAfter.length !== slotsBefore.length) {
+  throw new Error("duplicate function elimination changed the table's slots");
+}
+
+const home = (name: string) => named(name, "functions").join();
+const pinned = new Set(
+  slotsAfter.filter((name, slot) => home(name) !== home(slotsBefore[slot] ?? "")),
+);
+
+// An entry runs once its chunk loads, so one that took over a function the core binary calls would
+// load the chunk on renders that never asked for it.
+for (const name of names.values()) {
+  if (named(name, "entries").length === 0) {
+    continue;
+  }
+
+  const known = new Set(callersBefore.get(name));
+  const taken = (callers.get(name) ?? []).filter((caller) => !known.has(caller));
+
+  if (taken.length > 0) {
+    throw new Error(`the entry ${name} took over a function ${taken.join(", ")} call`);
+  }
+}
 
 // The rules name the candidates. One stays in the primary module when code outside its chunk can
 // call it, through an export or directly, unless the rules name it an entry. A function a table
@@ -257,7 +308,7 @@ const chunkOf = new Map<string, string>();
 for (const name of names.values()) {
   const [chunk, ...others] = named(name, "functions");
 
-  if (chunk && others.length === 0 && !imported.has(name)) {
+  if (chunk && others.length === 0 && !imported.has(name) && !pinned.has(name)) {
     chunkOf.set(name, chunk);
   }
 }
@@ -288,11 +339,12 @@ for (let changed = true; changed;) {
 // the pass above left out comes back the same way. Each chunk starts from every such function its
 // code reaches and drops those something else calls, which keeps a recursive helper together with
 // its callers.
-const indirect = new Set([...tableTargets(input)].map((index) => names.get(index)));
+const indirect = new Set(slotsAfter);
 // A table holds a function the rules name for the chunk only through code that has its types.
 const eligible = (name: string, chunk: string) =>
   !chunkOf.has(name) &&
   !imported.has(name) &&
+  !pinned.has(name) &&
   !exported.has(name) &&
   (!indirect.has(name) || named(name, "functions").join() === chunk);
 
