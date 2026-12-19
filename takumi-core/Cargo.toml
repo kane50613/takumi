@@ -59,10 +59,6 @@ optional = true
 workspace = true
 optional = true
 
-[dependencies.crc32fast]
-workspace = true
-optional = true
-
 [dependencies.libz-rs-sys]
 workspace = true
 optional = true
@@ -116,7 +112,7 @@ optional = true
 [features]
 default = ["woff2", "woff", "svg-raster", "image-decoding", "zlib"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
-png = ["dep:png", "dep:crc32fast"]
+png = ["dep:png"]
 # Deflating the PNG data takumi writes with zlib-rs. Without it, a value that holds PNG data is a
 # `resources::deflate::Deflating` its caller finishes with the streams its host deflates.
 zlib = ["png", "dep:libz-rs-sys", "dep:zlib-rs"]

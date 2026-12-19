@@ -1,14 +1,14 @@
-//! The CRC-32 of a PNG chunk, from `crc32fast`, which the PNG decoder already links.
+//! The CRC-32 of a PNG chunk, from the PNG decoder's own.
 
-use crc32fast::Hasher;
+use png::Crc32;
 
 /// The CRC a chunk of type `id` holding `data` carries.
 pub fn chunk_crc(id: &[u8; 4], data: &[u8]) -> u32 {
-  let mut hasher = Hasher::new();
+  let mut crc = Crc32::new();
 
-  hasher.update(id);
-  hasher.update(data);
-  hasher.finalize()
+  crc.update(id);
+  crc.update(data);
+  crc.sum()
 }
 
 #[cfg(test)]
