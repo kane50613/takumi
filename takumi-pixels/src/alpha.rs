@@ -169,8 +169,16 @@ pub fn demultiply_pixel(pixel: &mut [u8; 4]) {
   let alpha = pixel[3];
 
   if alpha != 0 && alpha != 255 {
-    *pixel = straight_channels(*pixel, alpha / 2).map(|value| value as u8);
-    pixel[3] = alpha;
+    // Odd divisors have no ties. Center the scale error within half a step (1/510).
+    let bias = if alpha.is_multiple_of(2) {
+      32768
+    } else {
+      32768 - 128
+    };
+
+    let [r, g, b] = straight_channels(*pixel, bias).map(|value| value as u8);
+
+    *pixel = [r, g, b, alpha];
   }
 }
 
@@ -180,18 +188,19 @@ pub fn demultiply_truncating_in_place(raw: &mut [u8]) {
     let alpha = pixel[3];
 
     if alpha != 0 && alpha != 255 {
-      *pixel = straight_channels(*pixel, 0).map(|value| value.min(255) as u8);
-      pixel[3] = alpha;
+      let [r, g, b] = straight_channels(*pixel, 0).map(|value| value.min(255) as u8);
+
+      *pixel = [r, g, b, alpha];
     }
   }
 }
 
 #[inline]
-fn straight_channels(pixel: [u8; 4], bias: u8) -> [i32; 4] {
-  let alpha = f32::from(pixel[3]);
+fn straight_channels([r, g, b, alpha]: [u8; 4], bias: u32) -> [u32; 3] {
+  // Rounding the scale up adds less than 255/65536, below the smallest nonzero step (1/255).
+  let scale = 1 + ((255_u32 << 16) - 1) / u32::from(alpha);
 
-  // The numerator fits in 16 bits, so f32 division cannot round across an integer boundary.
-  pixel.map(|value| ((f32::from(value) * 255.0 + f32::from(bias)) / alpha) as i32)
+  [r, g, b].map(|value| (u32::from(value) * scale + bias) >> 16)
 }
 
 #[cfg(test)]

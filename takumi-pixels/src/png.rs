@@ -148,6 +148,24 @@ mod tests {
   }
 
   #[test]
+  fn average_rounds_down_for_every_pair() {
+    let current: [u8; 257] = array::from_fn(|i| i as u8);
+    let mut out = [0; 257];
+
+    for up in 0..=255 {
+      RowFilter::Average.apply(1, &[up; 257], &current, &mut out, u64::MAX);
+      for left in 0..=255 {
+        let i = usize::from(left) + 1;
+
+        assert_eq!(
+          out[i],
+          current[i].wrapping_sub(reference(RowFilter::Average, left, up, 0))
+        );
+      }
+    }
+  }
+
+  #[test]
   fn paeth_matches_the_spec_for_every_neighborhood() {
     for left in 0..=255 {
       for up in 0..=255 {
