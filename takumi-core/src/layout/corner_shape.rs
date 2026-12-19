@@ -1,6 +1,8 @@
 //! Superellipse `corner-shape` contours in a unit square, from `(0, 1)` to `(1, 0)` around the
 //! outer corner at `(1, 1)`.
 
+use std::f64::consts::LN_2;
+
 use crate::style::Superellipse;
 
 /// Control-point ratio that turns four cubics into a circle.
@@ -84,7 +86,8 @@ fn approximate_half_corner(exponent: f64) -> (f32, f32, f32) {
   let logistic = 1.0 / (1.0 + (-slope * (s - P[1])).exp());
   let a = (logistic - base) / (1.0 - base);
   let b = P[2] * (-P[3] * s.powf(P[4])).exp();
-  let half = 0.5f64.powf(1.0 / exponent);
+  // `0.5^(1 / exponent)` through `exp`, which this already links, where `powf` compiles to `exp2`.
+  let half = (-LN_2 / exponent).exp();
 
   (a as f32, b as f32, half as f32)
 }
