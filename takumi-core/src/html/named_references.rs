@@ -1,189 +1,313 @@
-//! The named character references the HTML tokenizer knows, from
-//! <https://html.spec.whatwg.org/entities.json>, without the leading `&` and sorted by name. A name
-//! without a `;` is one the tokenizer also decodes unterminated. The binary holds them in
-//! front-coded blocks indexed by block start offset, avoiding per-entry pointers and repeated
-//! name prefixes.
+//! HTML character references from <https://html.spec.whatwg.org/entities.json>.
+//! The binary groups aliases by output. Only the first lookup builds the name index.
 
-use std::cmp::Ordering;
+use std::{slice::Iter, sync::OnceLock};
 
 /// The character references the tokenizer looks names up in.
-pub(crate) static NAMED_REFERENCES: NamedReferences = NamedReferences {
-  packed: &TABLES.0,
-  block_offsets: &TABLES.1,
-};
+pub(crate) static NAMED_REFERENCES: NamedReferences = NamedReferences;
 
-const BLOCK_SIZE: usize = 16;
-const BLOCK_COUNT: usize = REFERENCES.len().div_ceil(BLOCK_SIZE);
-const MAX_NAME_LEN: usize = 64;
+/// A shared index into the packed names and their decoded UTF-8 strings.
+pub(crate) struct NamedReferences;
 
-/// A table of names and the characters each stands for, front-coded into fixed-size blocks.
-pub(crate) struct NamedReferences {
-  packed: &'static [u8],
-  block_offsets: &'static [u16],
+const OPTIONAL: u8 = 1;
+const LAST: u8 = 2;
+const SLOTS: usize = 4096;
+
+struct Index {
+  slots: Vec<Entry>,
+  characters: String,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Entry {
+  name: u16,
+  output: u16,
+  name_len: u8,
+  output_len: u8,
 }
 
 impl NamedReferences {
   /// The characters `name` stands for.
   pub(crate) fn get(&self, name: &str) -> Option<&'static str> {
-    let target = name.as_bytes();
-    let block_count = self.block_offsets.len().checked_sub(1)?;
-    let block_index = self
-      .block_offsets
-      .get(..block_count)?
-      .partition_point(|&offset| {
-        let start = usize::from(offset);
-        let first_name = self.first_name(start).unwrap_or_default();
+    static INDEX: OnceLock<Option<Index>> = OnceLock::new();
 
-        first_name <= target
-      });
-    let block = block_index.checked_sub(1)?;
-    let start = usize::from(*self.block_offsets.get(block)?);
-    let end = usize::from(*self.block_offsets.get(block + 1)?);
-    let mut cursor = start;
-    let mut current = [0_u8; MAX_NAME_LEN];
+    let index = INDEX.get_or_init(Index::new).as_ref()?;
+    let base = name.strip_suffix(';').unwrap_or(name);
+    let entry = index.slots.get(index.slot(base.as_bytes())?)?;
+    let end = usize::from(entry.name) + usize::from(entry.name_len);
 
-    while cursor < end {
-      let header = *self.packed.get(cursor)?;
-      let suffix_len = usize::from(*self.packed.get(cursor + 1)?);
-      let prefix_len = usize::from(header >> 3);
-      let chars_len = usize::from(header & 0x07) + 1;
-      let suffix_start = cursor + 2;
-      let chars_start = suffix_start + suffix_len;
-      let next = chars_start + chars_len;
-      let name_len = prefix_len + suffix_len;
+    if entry.name_len == 0 || (base.len() == name.len() && TABLES.names.get(end)? & OPTIONAL == 0) {
+      return None;
+    }
 
-      current
-        .get_mut(prefix_len..name_len)?
-        .copy_from_slice(self.packed.get(suffix_start..chars_start)?);
+    let start = usize::from(entry.output);
 
-      match current.get(..name_len)?.cmp(target) {
-        Ordering::Equal => return str::from_utf8(self.packed.get(chars_start..next)?).ok(),
-        Ordering::Greater => return None,
-        Ordering::Less => cursor = next,
+    index
+      .characters
+      .get(start..start + usize::from(entry.output_len))
+  }
+}
+
+impl Index {
+  fn new() -> Option<Self> {
+    let mut index = Self {
+      slots: vec![Entry::default(); SLOTS],
+      characters: String::with_capacity(4374),
+    };
+    let mut deltas = TABLES.deltas.iter();
+    let mut seconds = TABLES.seconds.iter();
+    let mut first = 0;
+    let mut start = 0;
+    let mut output = 0;
+
+    for (end, &control) in TABLES.names.iter().enumerate() {
+      if control > OPTIONAL | LAST {
+        continue;
+      }
+
+      if output == index.characters.len() {
+        first += read_integer(&mut deltas)?;
+        index.characters.push(char::from_u32(first)?);
+
+        let second = read_integer(&mut seconds)?;
+
+        if second != 0 {
+          index.characters.push(char::from_u32(second)?);
+        }
+      }
+
+      let name = TABLES.names.get(start..end)?;
+      let slot = index.slot(name)?;
+
+      *index.slots.get_mut(slot)? = Entry {
+        name: start as u16,
+        output: output as u16,
+        name_len: name.len() as u8,
+        output_len: (index.characters.len() - output) as u8,
+      };
+      start = end + 1;
+
+      if control & LAST != 0 {
+        output = index.characters.len();
       }
     }
 
-    None
+    Some(index)
   }
 
-  fn first_name(&self, start: usize) -> Option<&'static [u8]> {
-    let suffix_len = usize::from(*self.packed.get(start + 1)?);
+  fn slot(&self, name: &[u8]) -> Option<usize> {
+    let hash = name.iter().fold(2166136261_u32, |hash, &byte| {
+      (hash ^ u32::from(byte)).wrapping_mul(16777619)
+    });
+    let mut slot = hash as usize % SLOTS;
 
-    self.packed.get(start + 2..start + 2 + suffix_len)
-  }
-}
+    // The encoder guarantees at least one empty slot.
+    loop {
+      let entry = self.slots.get(slot)?;
+      let start = usize::from(entry.name);
 
-#[expect(
-  clippy::indexing_slicing,
-  reason = "evaluated at compile time, where an index out of range fails the build"
-)]
-const fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
-  let limit = if a.len() < b.len() { a.len() } else { b.len() };
-  let limit = if limit < 31 { limit } else { 31 };
-  let mut i = 0;
+      if entry.name_len == 0
+        || TABLES
+          .names
+          .get(start..start + usize::from(entry.name_len))?
+          == name
+      {
+        return Some(slot);
+      }
 
-  while i < limit && a[i] == b[i] {
-    i += 1;
-  }
-
-  i
-}
-
-/// How many leading bytes the name of `REFERENCES[index]` shares with the name before it, none at
-/// the start of a block.
-#[expect(
-  clippy::indexing_slicing,
-  reason = "evaluated at compile time, where an index out of range fails the build"
-)]
-const fn shared_prefix_len(index: usize) -> usize {
-  if index.is_multiple_of(BLOCK_SIZE) {
-    0
-  } else {
-    common_prefix_len(
-      REFERENCES[index - 1].0.as_bytes(),
-      REFERENCES[index].0.as_bytes(),
-    )
-  }
-}
-
-#[expect(
-  clippy::indexing_slicing,
-  reason = "evaluated at compile time, where an index out of range fails the build"
-)]
-const fn packed_len() -> usize {
-  let mut total = 0;
-  let mut index = 0;
-
-  while index < REFERENCES.len() {
-    let (name, characters) = REFERENCES[index];
-    let name = name.as_bytes();
-    let characters = characters.as_bytes();
-    let prefix_len = shared_prefix_len(index);
-
-    total += 2 + (name.len() - prefix_len) + characters.len();
-    index += 1;
-  }
-
-  total
-}
-
-const PACKED_LEN: usize = packed_len();
-
-#[expect(
-  clippy::indexing_slicing,
-  reason = "evaluated at compile time, where an index out of range fails the build"
-)]
-const fn build_tables() -> ([u8; PACKED_LEN], [u16; BLOCK_COUNT + 1]) {
-  let mut packed = [0_u8; PACKED_LEN];
-  let mut offsets = [0_u16; BLOCK_COUNT + 1];
-  let mut at = 0;
-  let mut index = 0;
-
-  while index < REFERENCES.len() {
-    let (name, characters) = REFERENCES[index];
-    let name = name.as_bytes();
-    let characters = characters.as_bytes();
-    let prefix_len = shared_prefix_len(index);
-
-    if index.is_multiple_of(BLOCK_SIZE) {
-      assert!(at <= u16::MAX as usize);
-      offsets[index / BLOCK_SIZE] = at as u16;
+      slot = (slot + 1) % SLOTS;
     }
-    let suffix_len = name.len() - prefix_len;
+  }
+}
 
-    assert!(name.len() <= MAX_NAME_LEN);
-    assert!(prefix_len < 32);
-    assert!(suffix_len <= u8::MAX as usize);
-    assert!(!characters.is_empty() && characters.len() <= 8);
+fn read_integer(bytes: &mut Iter<'_, u8>) -> Option<u32> {
+  let mut value = 0;
+  let mut shift = 0;
 
-    packed[at] = ((prefix_len as u8) << 3) | ((characters.len() - 1) as u8);
-    packed[at + 1] = suffix_len as u8;
-    at += 2;
+  loop {
+    let byte = *bytes.next()?;
 
-    let mut i = prefix_len;
-    while i < name.len() {
-      packed[at] = name[i];
-      at += 1;
+    value |= u32::from(byte & 0x7f) << shift;
+    if byte < 128 {
+      return Some(value);
+    }
+
+    shift += 7;
+  }
+}
+
+struct Tables {
+  names: [u8; 16129],
+  deltas: [u8; 1521],
+  seconds: [u8; 1589],
+}
+
+static TABLES: Tables = Tables::build();
+
+#[expect(
+  clippy::indexing_slicing,
+  reason = "evaluated at compile time, where an index out of range fails the build"
+)]
+impl Tables {
+  const fn build() -> Self {
+    let mut tables = Self {
+      names: [0; 16129],
+      deltas: [0; 1521],
+      seconds: [0; 1589],
+    };
+    let order = Self::by_output();
+    let mut names = 0;
+    let mut deltas = 0;
+    let mut seconds = 0;
+    let mut outputs = 0;
+    let mut previous = 0;
+    let mut optional = false;
+    let mut i = 0;
+
+    assert!(REFERENCES.len() < SLOTS && tables.names.len() <= u16::MAX as usize);
+    while i < order.len() {
+      let (name, characters) = REFERENCES[order[i]];
+      let name = name.as_bytes();
+      let value = characters.as_bytes();
+
+      i += 1;
+      if name[name.len() - 1] != b';' {
+        let (next, next_value) = REFERENCES[order[i]];
+
+        assert!(next.len() == name.len() + 1);
+        assert!(Self::equal(name, next.as_bytes().split_at(name.len()).0));
+        assert!(Self::equal(value, next_value.as_bytes()));
+        optional = true;
+        continue;
+      }
+
+      assert!(name.len() > 1 && name.len() <= u8::MAX as usize);
+      let mut at = 0;
+
+      while at < name.len() - 1 {
+        assert!(name[at].is_ascii_alphanumeric());
+        tables.names[names] = name[at];
+        names += 1;
+        at += 1;
+      }
+
+      let last = i == order.len() || !Self::equal(value, REFERENCES[order[i]].1.as_bytes());
+
+      tables.names[names] = (optional as u8 * OPTIONAL) | (last as u8 * LAST);
+      names += 1;
+      optional = false;
+
+      if last {
+        let (first, rest) = Self::code_point(value);
+        let (second, rest) = Self::code_point(rest);
+
+        assert!(first != 0 && rest.is_empty());
+        Self::write_integer(&mut tables.deltas, &mut deltas, first - previous);
+        Self::write_integer(&mut tables.seconds, &mut seconds, second);
+        previous = first;
+        outputs += value.len();
+      }
+    }
+
+    assert!(names == tables.names.len() && deltas == tables.deltas.len());
+    assert!(seconds == tables.seconds.len() && outputs == 4374);
+    tables
+  }
+
+  // Stable radix passes preserve the adjacency of a bare name and its terminated spelling.
+  const fn by_output() -> [usize; REFERENCES.len()] {
+    let mut order = [0; REFERENCES.len()];
+    let mut i = 0;
+
+    while i < order.len() {
+      order[i] = i;
+      assert!(REFERENCES[i].1.len() <= 6);
       i += 1;
     }
 
-    let mut j = 0;
-    while j < characters.len() {
-      packed[at] = characters[j];
-      at += 1;
-      j += 1;
+    let mut column = 6;
+
+    while column > 0 {
+      column -= 1;
+      let mut counts = [0; 256];
+      let mut digits = [0; REFERENCES.len()];
+      let mut next = [0; REFERENCES.len()];
+      i = 0;
+
+      while i < order.len() {
+        let bytes = REFERENCES[order[i]].1.as_bytes();
+        let digit = if column < bytes.len() {
+          bytes[column]
+        } else {
+          0
+        };
+
+        digits[i] = digit;
+        counts[digit as usize] += 1;
+        i += 1;
+      }
+
+      i = 1;
+      while i < counts.len() {
+        counts[i] += counts[i - 1];
+        i += 1;
+      }
+
+      i = order.len();
+      while i > 0 {
+        i -= 1;
+        let count = &mut counts[digits[i] as usize];
+
+        *count -= 1;
+        next[*count] = order[i];
+      }
+
+      order = next;
     }
 
-    index += 1;
+    order
   }
 
-  assert!(at == PACKED_LEN && at <= u16::MAX as usize);
-  offsets[BLOCK_COUNT] = at as u16;
+  const fn equal(a: &[u8], b: &[u8]) -> bool {
+    let mut i = 0;
 
-  (packed, offsets)
+    while i < a.len() && i < b.len() && a[i] == b[i] {
+      i += 1;
+    }
+
+    i == a.len() && i == b.len()
+  }
+
+  // The input comes from str literals, but str::chars is not const.
+  const fn code_point(bytes: &[u8]) -> (u32, &[u8]) {
+    let Some((&lead, mut rest)) = bytes.split_first() else {
+      return (0, bytes);
+    };
+    let mut value = if lead < 128 {
+      lead
+    } else {
+      lead & (0x7f >> lead.leading_ones())
+    } as u32;
+
+    while let [byte @ 0x80..=0xbf, tail @ ..] = rest {
+      value = (value << 6) | (*byte & 63) as u32;
+      rest = tail;
+    }
+
+    (value, rest)
+  }
+
+  const fn write_integer(bytes: &mut [u8], at: &mut usize, mut value: u32) {
+    while value >= 128 {
+      bytes[*at] = value as u8 | 128;
+      *at += 1;
+      value >>= 7;
+    }
+
+    bytes[*at] = value as u8;
+    *at += 1;
+  }
 }
-
-static TABLES: ([u8; PACKED_LEN], [u16; BLOCK_COUNT + 1]) = build_tables();
 
 // A `const`, so only the packed tables reach the binary.
 #[expect(clippy::large_const_arrays)]
@@ -2423,6 +2547,8 @@ const REFERENCES: [(&str, &str); 2231] = [
 
 #[cfg(test)]
 mod tests {
+  use std::collections::HashSet;
+
   use super::{NAMED_REFERENCES, REFERENCES};
 
   #[test]
@@ -2433,5 +2559,28 @@ mod tests {
 
     assert_eq!(NAMED_REFERENCES.get("notaname;"), None);
     assert_eq!(NAMED_REFERENCES.get("AEli"), None);
+  }
+
+  #[test]
+  fn no_other_prefix_or_spelling_finds_anything() {
+    let names: HashSet<&str> = REFERENCES.iter().map(|(name, _)| *name).collect();
+    let mut candidates = Vec::new();
+
+    for (name, _) in REFERENCES {
+      for end in 1..name.len() {
+        candidates.push(name[..end].to_owned());
+        candidates.push(format!("{};", &name[..end]));
+      }
+
+      candidates.push(format!("{name};"));
+      candidates.push(name.to_ascii_uppercase());
+      candidates.push(name.to_ascii_lowercase());
+    }
+
+    for candidate in candidates {
+      if !names.contains(candidate.as_str()) {
+        assert_eq!(NAMED_REFERENCES.get(&candidate), None, "{candidate}");
+      }
+    }
   }
 }
