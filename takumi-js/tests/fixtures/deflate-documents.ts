@@ -29,7 +29,7 @@ function photo(width: number, height: number, alpha: boolean): Uint8Array {
   return pixels;
 }
 
-export const images: ImageEntry[] = [
+const images: ImageEntry[] = [
   { src: "photo", data: { width: 48, height: 32, data: photo(48, 32, false) } },
   { src: "translucent", data: { width: 40, height: 24, data: photo(40, 24, true) } },
 ];
