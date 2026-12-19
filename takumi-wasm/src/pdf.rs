@@ -2,7 +2,7 @@
 
 use js_sys::Uint8Array;
 use serde::Serialize;
-use serde_wasm_bindgen::{from_value, to_value};
+use serde_wasm_bindgen::to_value;
 use takumi_bindings_common::{
   document::{Document, Rendering},
   error_code::{ErrorCode, coded_js_error},
@@ -67,17 +67,11 @@ fn pdf_document(
     );
   };
   // A band given as a tree parses as the options do, so its warnings wait for the first read.
-  let (options, warnings) = diagnostics::collect(|| {
-    if options.is_undefined() {
-      Ok(PdfRenderOptions::default())
-    } else {
-      from_value::<PdfRenderOptions>(options)
-    }
-  });
+  let (options, warnings) = diagnostics::collect(|| PdfRenderOptions::from_js(&options));
 
   Ok(JobDocument::Pdf(Box::new(PdfDocument::new(
     source.into(),
-    options.map_err(map_error)?,
+    options?,
     warnings,
     output,
   ))))
