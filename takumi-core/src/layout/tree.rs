@@ -2693,16 +2693,18 @@ impl RenderNode {
         parent.list_ordinals = finished.list_ordinals;
       }
 
-      let boxes = finished.finish(&mut walk.counters);
+      let mut roots = Vec::new();
+      let boxes = stack
+        .last_mut()
+        .map_or(&mut roots, |parent| &mut parent.rendered_children);
 
-      let Some(parent) = stack.last_mut() else {
-        return boxes
+      finished.finish(&mut walk.counters, boxes);
+      if stack.is_empty() {
+        return roots
           .into_iter()
           .next()
           .unwrap_or_else(|| RenderNode::empty(parent_context));
-      };
-
-      parent.rendered_children.extend(boxes);
+      }
     }
   }
 
@@ -3130,8 +3132,9 @@ impl PendingRenderNode {
 
     let has_generated_children =
       marker_ordinal.is_some() || pseudo_before.is_some() || pseudo_after.is_some();
-    let mut rendered_children = Vec::with_capacity(children.len() + 3);
-    rendered_children.extend(pseudo_before.into_iter().flatten());
+    let mut rendered_children = pseudo_before.map_or_else(Vec::new, Vec::from);
+
+    rendered_children.reserve_exact(children.len() + usize::from(pseudo_after.is_some()));
 
     // As Blink's `CanHaveWhitespaceChildren` does, a flex or grid container drops white-space-only
     // text that no text precedes, whatever its `white-space`. The element's own text comes first.
@@ -3169,9 +3172,8 @@ impl PendingRenderNode {
     }
   }
 
-  /// Closes the node once every child is rendered, leaving it in `counters`. It gives the boxes
-  /// that take its place in its parent: itself, or its children when it is `display: contents`.
-  fn finish(mut self, counters: &mut CountersAttachmentContext) -> Vec<RenderNode> {
+  /// Appends this box to its parent, or its children for `display: contents`.
+  fn finish(mut self, counters: &mut CountersAttachmentContext, boxes: &mut Vec<RenderNode>) {
     let control = TextControl::of(&self.node);
 
     if control.is_none()
@@ -3187,11 +3189,13 @@ impl PendingRenderNode {
     }
 
     if self.context.style.base_data.display == Display::Contents {
-      return self.finish_contents();
+      boxes.extend(self.finish_contents());
+      return;
     }
 
     if let Some(control) = control {
-      return vec![self.finish_text_control(control)];
+      boxes.push(self.finish_text_control(control));
+      return;
     }
 
     // Text a table part holds itself goes into an anonymous child, as a run of text would. White
@@ -3239,7 +3243,7 @@ impl PendingRenderNode {
       render_node.attach_marker(marker);
     }
 
-    vec![render_node]
+    boxes.push(render_node);
   }
 
   /// Closes a `display: contents` element, whose own text becomes an anonymous inline of its
