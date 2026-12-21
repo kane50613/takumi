@@ -1,6 +1,6 @@
 # Generate PDF invoices and receipts
 
-Render a paged A4 invoice and a single-page receipt from the same sample data with [`takumi-pdf`](../../takumi-pdf-js).
+Render a paged A4 invoice and a single-page receipt from the same sample data with `renderPdf` from [`takumi-js`](../../takumi-js).
 
 ## Run
 

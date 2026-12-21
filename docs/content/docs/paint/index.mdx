@@ -1,12 +1,12 @@
 ---
 title: Paint
-description: Lay out JSX or HTML with takumi-js/paint and get the shapes, text runs, and images to draw with your own renderer.
+description: Lay out JSX or HTML with paint and get the shapes, text runs, and images to draw with your own renderer.
 index: true
 ---
 
-Use `takumi-js/paint` when you want the laid-out boxes, text runs, and images and plan to draw them with your own renderer. You can draw the tree on Canvas, write it into editable slides such as PPTX, or pass it to a native drawing API.
+Use `paint()` when you want the laid-out boxes, text runs, and images and plan to draw them with your own renderer. You can draw the tree on Canvas, write it into editable slides such as PPTX, or pass it to a native drawing API.
 
-`takumi-js/paint` shares one layout engine, a port of Chromium's layout, with [image output](/docs) and [PDF output](/docs/pdf). Those produce pixels or pages. `takumi-js/paint` returns a paint tree that says what to draw, where, and in which order, with every CSS value resolved.
+`paint()` shares one layout engine, a port of Chromium's layout, with [image output](/docs) and [PDF output](/docs/pdf). Those produce pixels or pages. `paint()` returns a paint tree that says what to draw, where, and in which order, with every CSS value resolved.
 
 <PaintPipeline />
 
@@ -29,7 +29,7 @@ npm i takumi-js @takumi-rs/wasm
 `tree.nodes` lists every node in document order.
 
 ```tsx twoslash title="inspect.tsx"
-import { paint } from "takumi-js/paint";
+import { paint } from "takumi-js";
 
 const tree = await paint(
   <div id="card" style={{ width: 240, padding: 16, background: "#F7F3EC" }}>
@@ -69,19 +69,19 @@ for (const node of tree.nodes) {
 
 ## Reuse a renderer
 
-`paint()` uses the renderer `takumi-js/wasm` renders images on. To keep fonts and a cache of your own, call `createRenderer()` and pass the renderer as `renderer`. Declare it with `using` to release its WebAssembly memory at the end of the scope, or call `dispose()`.
+`paint()` runs on the renderer that images share. To keep fonts and a cache of your own, create a `Renderer` and call its `paint()`. Declare it with `using` to release its memory at the end of the scope, or call `dispose()`.
 
 ```tsx twoslash title="renderer.tsx"
-import { createRenderer, paint } from "takumi-js/paint";
+import { Renderer } from "takumi-js";
 
-using renderer = createRenderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
+using renderer = new Renderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
 
-const tree = await paint(<p>Hello</p>, { width: 320, renderer });
+const tree = await renderer.paint(<p>Hello</p>, { width: 320 });
 console.log(tree.height);
 ```
 
-`createRenderer` here is the one from `takumi-js/wasm`, so the same renderer also renders images and PDFs. It takes `fonts`, the [`cache` option](/docs/caching), and the WebAssembly binary as `module`.
+The same renderer also renders images and PDFs. It takes `fonts` and the [`cache` option](/docs/caching).
 
 ## Runtimes
 
-`takumi-js/paint` renders with WebAssembly on every runtime, on the renderer `takumi-js/wasm` renders images on. The paint code is a separate chunk of the binary, fetched the first time you paint. In a browser bundle, pass the binary as `module` as [`takumi-js/wasm/pdf` does](/docs/pdf/runtimes#in-the-browser). The `takumi-paint` package re-exports `takumi-js/paint`.
+`paint()` renders with WebAssembly on every runtime. On Node.js and Bun it runs on a WebAssembly renderer beside the native addon, so install `@takumi-rs/wasm` at the version of `takumi-js`. The paint code is a separate chunk of the binary, fetched the first time you paint. A bundle that never imports `paint` leaves it out. The `takumi-paint` package re-exports `takumi-js`, with the paint tree's `PaintTextNode` and `PaintImageNode` named `TextNode` and `ImageNode`.

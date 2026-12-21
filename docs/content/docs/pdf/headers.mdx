@@ -9,10 +9,9 @@ Pass JSX, an HTML string, an [element tree](/docs/reference/render#element-trees
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { PageNumber, renderPdf, TotalPages } from "takumi-js";
 
-const pdf = await render(report, {
+const pdf = await renderPdf(report, {
   // [!code highlight]
   footer: (
     <div tw="flex w-full justify-center text-[10px] text-gray-500">
@@ -36,10 +35,9 @@ const pdf = await render(report, {
 import type { ReactNode } from "react";
 declare const invoice: ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
-import { PageNumber } from "takumi-js/pdf";
+import { PageNumber, renderPdf } from "takumi-js";
 
-const pdf = await render(invoice, {
+const pdf = await renderPdf(invoice, {
   header: <p>Acme Ltd</p>,
   footer: <PageNumber />,
   // [!code highlight:11]
@@ -69,13 +67,12 @@ const margin = { top: 96 };
 
 <Callout type="warn">A numeric margin that is too small lets the band overlap the body.</Callout>
 
-To compute a safe margin, call `measure()` with the same page size and fonts as the render. It lays the band out at full page width with three-digit page counters. Add the 20px inset to the returned height.
+To compute a safe margin, call `measurePdf()` with the same page size and fonts as the render. It lays the band out at full page width with three-digit page counters. Add the 20px inset to the returned height.
 
 ```tsx twoslash title="Measure a footer margin"
 declare const report: import("react").ReactNode;
 // ---cut---
-import { googleFonts, measure, render } from "takumi-js/pdf";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { googleFonts, measurePdf, PageNumber, renderPdf, TotalPages } from "takumi-js";
 
 const fonts = await googleFonts({ families: ["Inter"] });
 const footer = (
@@ -84,8 +81,8 @@ const footer = (
   </div>
 );
 
-const { height } = await measure(footer, { size: "a4", fonts }); // [!code highlight]
-const pdf = await render(report, {
+const { height } = await measurePdf(footer, { size: "a4", fonts }); // [!code highlight]
+const pdf = await renderPdf(report, {
   size: "a4",
   fonts,
   footer,
@@ -132,10 +129,9 @@ The `format` prop names a CSS `@counter-style`. On a class hook, add the style n
 import type { ReactNode } from "react";
 declare const report: ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { PageNumber, renderPdf, TotalPages } from "takumi-js";
 
-const pdf = await render(report, {
+const pdf = await renderPdf(report, {
   footer: (
     <div style={{ fontSize: 12 }}>
       {/* [!code highlight:2] */}

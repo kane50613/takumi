@@ -1,4 +1,4 @@
-import { ImageResponse } from "takumi-js/wasm";
+import { ImageResponse } from "takumi-js";
 import { createFileRoute } from "@tanstack/react-router";
 import { Axe } from "lucide-react";
 import DocsTemplate from "../../../../docs/app/registry/image/docs";

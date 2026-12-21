@@ -90,20 +90,20 @@ Satori's `graphemeImages` option carries over as written. It maps a grapheme to 
 
 ## How Takumi differs
 
-Takumi is one Rust engine. Its text and inline layout port Chromium's Blink, and the same layout feeds three packages.
+Takumi is one Rust engine. Its text and inline layout port Chromium's Blink, and the same layout feeds three outputs.
 
-| Package           | Output                                                                   |
-| :---------------- | :----------------------------------------------------------------------- |
-| `takumi-js`       | PNG, JPEG, WebP, ICO, raw pixels, SVG, and animated WebP, APNG, or GIF   |
-| `takumi-js/pdf`   | Paged [PDF](/docs/pdf) with selectable text                              |
-| `takumi-js/paint` | A [paint tree](/docs/paint) to draw with Canvas, slides, or a native API |
+| Function    | Output                                                                   |
+| :---------- | :----------------------------------------------------------------------- |
+| `render`    | PNG, JPEG, WebP, ICO, raw pixels, SVG, and animated WebP, APNG, or GIF   |
+| `renderPdf` | Paged [PDF](/docs/pdf) with selectable text                              |
+| `paint`     | A [paint tree](/docs/paint) to draw with Canvas, slides, or a native API |
 
 ```mermaid
 flowchart LR
     J1[JSX] --> S[satori] --> V[SVG string] --> R[resvg / sharp] --> P1[PNG]
-    J2[JSX / HTML] --> T[Takumi layout] --> I["takumi-js: images, SVG, animations"]
-    T --> D["takumi-js/pdf: PDF"]
-    T --> G["takumi-js/paint: paint tree"]
+    J2[JSX / HTML] --> T[Takumi layout] --> I["render: images, SVG, animations"]
+    T --> D["renderPdf: PDF"]
+    T --> G["paint: paint tree"]
 ```
 
 Compare rendered output across renderers at [image-bench.kane.tw](https://image-bench.kane.tw).

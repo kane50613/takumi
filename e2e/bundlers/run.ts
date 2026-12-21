@@ -60,10 +60,11 @@ function inspect(out: string): OutputFiles {
     } else if (path.endsWith(".wasm")) {
       files.wasm += 1;
 
-      // A bundler may hash the name, as in `takumi_wasm_pdf-Bx2.wasm`.
-      const chunk = /takumi_wasm_([a-z]+)(?:-[\w-]+)?\.wasm$/.exec(path)?.[1];
+      // A bundler may hash the name, as in `takumi_wasm_pdf-Bx2.wasm` or `takumi_wasm_pdf.Bx2.wasm`.
+      const chunk = /takumi_wasm_([a-z]+)(?:[-.][\w-]+)?\.wasm$/.exec(path)?.[1];
 
-      if (chunk && chunk !== "bg") {
+      // An output may hold a chunk twice, such as SvelteKit's server and Worker copies.
+      if (chunk && chunk !== "bg" && !files.chunks.includes(chunk)) {
         files.chunks.push(chunk);
       }
     } else if (/\.[cm]?js$/.test(path)) {

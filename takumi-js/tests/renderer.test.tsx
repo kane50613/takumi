@@ -1,12 +1,12 @@
-import { expect, test } from "bun:test";
-import { createRenderer, render } from "../src";
+import { expect, mock, test } from "bun:test";
+import { Renderer, render } from "../src";
 
 const mono = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
 const options = { width: 120, height: 40, onWarning: () => {} };
 const text = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
 
-test("draws with the fonts it was created with", async () => {
-  const renderer = createRenderer({ fonts: [{ name: "Mono", data: mono }] });
+test("draws with the fonts it was built with", async () => {
+  const renderer = new Renderer({ fonts: [{ name: "Mono", data: mono }] });
 
   expect(await renderer.render(text, options)).toEqual(
     await render(text, { ...options, fonts: [{ name: "Mono", data: mono }] }),
@@ -15,7 +15,7 @@ test("draws with the fonts it was created with", async () => {
 });
 
 test("keeps a cache of its own", async () => {
-  const renderer = createRenderer();
+  const renderer = new Renderer();
 
   await renderer.render(text, options);
 
@@ -26,13 +26,13 @@ test("keeps a cache of its own", async () => {
 });
 
 test("renders SVG with format svg", async () => {
-  using renderer = createRenderer();
+  using renderer = new Renderer();
 
   expect(await renderer.render(text, { ...options, format: "svg" })).toStartWith("<svg");
 });
 
 test("rejects a render once disposed", async () => {
-  const renderer = createRenderer();
+  const renderer = new Renderer();
 
   renderer.dispose();
 
@@ -40,7 +40,7 @@ test("rejects a render once disposed", async () => {
 });
 
 test("rejects a render disposed while the renderer starts, and keeps nothing", async () => {
-  const renderer = createRenderer({ fonts: [{ name: "Mono", data: mono }] });
+  const renderer = new Renderer({ fonts: [{ name: "Mono", data: mono }] });
   const rendering = renderer.render(text, options);
 
   renderer.dispose();
@@ -48,9 +48,9 @@ test("rejects a render disposed while the renderer starts, and keeps nothing", a
   await expect(rendering).rejects.toThrow("disposed");
 });
 
-test("starts again after a font it was created with fails to load", async () => {
+test("starts again after a font it was built with fails to load", async () => {
   let fail = true;
-  const renderer = createRenderer({
+  const renderer = new Renderer({
     fonts: [
       {
         name: "Mono",
@@ -112,7 +112,7 @@ test("frees a renderer cache.configure replaced once no render uses it", async (
   });
 
   try {
-    const renderer = createRenderer();
+    const renderer = new Renderer();
 
     await renderer.render(text, options);
     renderer.cache.configure({ maxBytes: 1024 * 1024 });
@@ -168,7 +168,7 @@ test("passes jsx.onWarning the conversion's warnings without a top-level onWarni
 });
 
 test("rejects a render after dispose without waiting for its input", async () => {
-  const renderer = createRenderer();
+  const renderer = new Renderer();
   const never = new Promise<never>(() => {});
 
   renderer.dispose();
@@ -182,4 +182,21 @@ test("rejects a render after dispose without waiting for its input", async () =>
       fps: 10,
     }),
   ).rejects.toThrow("disposed");
+});
+
+test("loads nothing until the first render", async () => {
+  const data = mock(() => mono);
+  using renderer = new Renderer({ fonts: [{ name: "Mono", data }] });
+
+  expect(data).not.toHaveBeenCalled();
+  await renderer.render(text, options);
+  expect(data).toHaveBeenCalledTimes(1);
+});
+
+test("keeps its methods bound when destructured", async () => {
+  using renderer = new Renderer();
+  const { render: renderOwn, measure } = renderer;
+
+  expect(await renderOwn(text, options)).toBeInstanceOf(Uint8Array);
+  expect((await measure(text, options)).width).toBeGreaterThan(0);
 });

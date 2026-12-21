@@ -1,5 +1,5 @@
 import type { CssEntry } from "./schema";
-import type { RenderOptions } from "takumi-js/pdf";
+import type { RenderPdfOptions } from "takumi-js";
 
 // `Omit` collapses a union, which would lose the paged/viewport split that makes
 // the PDF options self-documenting in the editor.
@@ -7,7 +7,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 /** PDF options the playground forwards; it supplies fonts, images and CSS itself. */
 export type PlaygroundPdfOptions = DistributiveOmit<
-  RenderOptions,
+  RenderPdfOptions,
   "fonts" | "images" | "css" | "fontFamilies"
 >;
 

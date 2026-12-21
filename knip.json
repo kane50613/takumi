@@ -34,8 +34,7 @@
       "ignoreUnresolved": ["./google-fonts-catalog"]
     },
     "takumi-js": {
-      "entry": ["tests/**/*.test.{ts,tsx}", "tests/types/*.{ts,tsx}"],
-      "ignoreUnresolved": ["#backend"]
+      "entry": ["tests/**/*.test.{ts,tsx}", "tests/types/*.{ts,tsx}", "src/backend/wasm.ts"]
     },
     "takumi-napi": {
       "entry": ["tests/**/*.test.{ts,tsx}"],
@@ -47,7 +46,7 @@
       "ignoreDependencies": ["@types/react"]
     },
     "takumi-pdf-js": {
-      "entry": ["index.mjs", "index.cjs", "wasm.mjs", "wasm.cjs"]
+      "entry": ["index.mjs", "index.cjs"]
     },
     "takumi-paint": {
       "entry": ["index.mjs", "index.cjs"]

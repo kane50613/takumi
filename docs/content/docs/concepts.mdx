@@ -3,7 +3,7 @@ title: How Takumi works
 description: Learn how Takumi turns JSX, HTML, and CSS into images, PDFs, or paint trees, and where it behaves differently from a browser.
 ---
 
-Takumi is one Rust engine. Its text and inline layout port Chromium's Blink, and the same layout feeds three packages.
+Takumi is one Rust engine. Its text and inline layout port Chromium's Blink, and the same layout feeds three outputs.
 
 <RenderPipeline />
 
@@ -21,11 +21,11 @@ Styles come from the `style` prop, a stylesheet, or Tailwind utilities. A styles
 
 Layout covers Flexbox, Grid, block, float, tables, and inline layout from Blink. The same layout produces every output:
 
-| Package           | Output                                                                   |
-| :---------------- | :----------------------------------------------------------------------- |
-| `takumi-js`       | PNG, JPEG, WebP, ICO, raw pixels, SVG, and animated WebP, APNG, or GIF   |
-| `takumi-js/pdf`   | Paged [PDF](/docs/pdf) with selectable text                              |
-| `takumi-js/paint` | A [paint tree](/docs/paint) to draw with Canvas, slides, or a native API |
+| Function    | Output                                                                   |
+| :---------- | :----------------------------------------------------------------------- |
+| `render`    | PNG, JPEG, WebP, ICO, raw pixels, SVG, and animated WebP, APNG, or GIF   |
+| `renderPdf` | Paged [PDF](/docs/pdf) with selectable text                              |
+| `paint`     | A [paint tree](/docs/paint) to draw with Canvas, slides, or a native API |
 
 ## Where it differs from a browser
 
@@ -43,7 +43,7 @@ The built-in parser applies no Tailwind Preflight by default, so elements keep t
 
 ### Strict styles
 
-A property name outside the supported list is dropped, and so is a listed name whose value does not parse. The rest of the style still applies. An invalid value in a `style` attribute or a JSX `style` prop also prints a warning, such as ``ignoring invalid value `justify-content: star` at line 1, column 1 of its `style` attribute``. Style sheets, which are the `css` option and `<style>` elements, drop an invalid value without a warning, as a browser does. Only `writing-mode: horizontal-tb` is laid out. To see what a render dropped, read `ignoredDeclarations` on a `takumi-js/paint` tree, or the `ignored` list that `takumi paint` prints. See the [reference](/docs/reference).
+A property name outside the supported list is dropped, and so is a listed name whose value does not parse. The rest of the style still applies. An invalid value in a `style` attribute or a JSX `style` prop also prints a warning, such as ``ignoring invalid value `justify-content: star` at line 1, column 1 of its `style` attribute``. Style sheets, which are the `css` option and `<style>` elements, drop an invalid value without a warning, as a browser does. Only `writing-mode: horizontal-tb` is laid out. To see what a render dropped, read `ignoredDeclarations` on a `paint` tree, or the `ignored` list that `takumi paint` prints. See the [reference](/docs/reference).
 
 ### Tables
 

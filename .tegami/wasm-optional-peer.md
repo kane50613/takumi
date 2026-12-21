@@ -5,7 +5,7 @@ packages:
 
 # `@takumi-rs/wasm` is an optional peer of `takumi-js`
 
-`takumi-js` no longer installs `@takumi-rs/wasm`, so a Node.js install skips its 4.4 MB package. A deployment that imports `takumi-js/wasm`, `takumi-js/wasm/response`, `takumi-js/wasm/no-init`, or `takumi-js/wasm-url`, such as a Cloudflare Worker, a browser, or a WebContainer, installs it beside `takumi-js`, at the same version.
+`takumi-js` no longer installs `@takumi-rs/wasm`, so a Node.js install skips its 4.4 MB package. A deployment that renders with WebAssembly, under the `workerd` or `browser` export condition, installs it beside `takumi-js` at the same version, and so does an app that calls `paint`. Cloudflare Workers, browsers, and WebContainers render with WebAssembly.
 
 #### Migration
 
@@ -14,4 +14,4 @@ packages:
 + npm i takumi-js @takumi-rs/wasm
 ```
 
-Only a deployment that imports one of those entries needs the change. Node.js and Bun with the native binding need none.
+Node.js and Bun with the native binding need no change unless they paint trees.

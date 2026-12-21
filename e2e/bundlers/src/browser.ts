@@ -1,4 +1,4 @@
-import { handle } from "./wasm-app";
+import { handle } from "./app";
 
 const response = await handle();
 

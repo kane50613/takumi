@@ -12,10 +12,10 @@ Give `viewport` the paper size in CSS px at 96 dpi. Percentage heights resolve a
 ```tsx twoslash title="Labels and tickets"
 declare const qrSvg: Uint8Array;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
 // 4in × 6in shipping label
-const pdf = await render(
+const pdf = await renderPdf(
   <div tw="flex h-full w-full flex-col justify-between bg-white p-6">
     <span tw="text-2xl font-semibold">ACME · Priority</span>
     <img src="qr.svg" alt="Tracking code" tw="h-40 w-40 self-center" />
@@ -46,10 +46,10 @@ Omit `height` and the page grows to fit the content, so a till receipt is one co
 import type { ReactNode } from "react";
 declare const receipt: ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
 // [!code highlight]
-const pdf = await render(receipt, { viewport: { width: 302 } }); // 80mm at 96 dpi
+const pdf = await renderPdf(receipt, { viewport: { width: 302 } }); // 80mm at 96 dpi
 ```
 
 Percentage heights do not resolve in this mode, because the page height is known only after layout.
@@ -61,9 +61,9 @@ A certificate is a fixed page with artwork behind the text. Gradients, borders, 
 ```tsx twoslash title="Certificates"
 declare const recipient: string;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <div
     tw="flex h-full w-full flex-col items-center justify-center"
     // [!code highlight]
@@ -78,7 +78,7 @@ const pdf = await render(
 
 <Callout type="warn">
   Content that overflows the page is clipped, as in an image render. Size the text to fit, or check
-  it first with `measure()`.
+  it first with `measurePdf()`.
 </Callout>
 
 The same component also renders as a PNG with [`takumi-js`](/docs). Pass `width` and `height` to the image renderer instead of `viewport`.

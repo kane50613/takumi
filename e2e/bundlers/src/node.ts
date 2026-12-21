@@ -1,4 +1,4 @@
-import { handle } from "./native-app";
+import { handle } from "./app";
 
 const response = await handle();
 

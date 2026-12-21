@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
-import { cache } from "takumi-js/paint";
-import { createRenderer } from "./renderer";
+import { cache, Renderer } from "takumi-js";
 
 const doc = { tagName: "div", children: "Hello" };
 
 test("a renderer reports zeros before its first paint and clears without throwing", async () => {
-  using renderer = createRenderer();
+  using renderer = new Renderer();
 
   expect(renderer.cache.stats().memory.current).toBe(0);
   renderer.cache.clear("images");
@@ -15,7 +14,7 @@ test("a renderer reports zeros before its first paint and clears without throwin
 });
 
 test("clearing a kind that does not exist rejects by name", async () => {
-  using renderer = createRenderer();
+  using renderer = new Renderer();
 
   (await renderer.paint(doc)).free();
   // @ts-expect-error a kind that `clear` does not take
@@ -23,7 +22,7 @@ test("clearing a kind that does not exist rejects by name", async () => {
 });
 
 test("a paint after configure starts a renderer with the new cache", async () => {
-  using renderer = createRenderer({ cache: { images: "none" } });
+  using renderer = new Renderer({ cache: { images: "none" } });
 
   (await renderer.paint(doc)).free();
   renderer.cache.configure({ maxBytes: 1024 * 1024 });

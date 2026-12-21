@@ -1,14 +1,14 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import { Renderer as NativeRenderer } from "@takumi-rs/core";
 import ImageResponse from "../src/response";
-import { createRenderer, type Fallback, type FallbackAsset } from "../src";
+import { type Fallback, type FallbackAsset, Renderer } from "../src";
 
 describe("ImageResponse", () => {
   test("should accept an element tree in render()", async () => {
     const node = { tagName: "div", children: ["Hello from node"] };
     const call = spyOn(NativeRenderer.prototype, "render");
 
-    const output = await createRenderer().render(node, { width: 8, height: 8 });
+    const output = await new Renderer().render(node, { width: 8, height: 8 });
 
     expect(output).toBeInstanceOf(Uint8Array);
     expect(call.mock.calls[0]?.[0]).toEqual(node);
@@ -22,7 +22,7 @@ describe("ImageResponse", () => {
     controller.abort();
 
     await expect(
-      createRenderer().render(node, { width: 8, height: 8, signal: controller.signal }),
+      new Renderer().render(node, { width: 8, height: 8, signal: controller.signal }),
     ).rejects.toThrow();
     expect(call).not.toHaveBeenCalled();
     call.mockRestore();
@@ -35,6 +35,20 @@ describe("ImageResponse", () => {
     expect(response.headers.get("content-type")).toBe("image/png");
 
     expect(await response.arrayBuffer()).toBeDefined();
+  });
+
+  test("draws on the renderer passed as renderer", async () => {
+    const mono = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
+    const node = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
+    const options = { width: 120, height: 40 };
+
+    using renderer = new Renderer({ fonts: [{ name: "Mono", data: mono }] });
+    const response = new ImageResponse(node, { ...options, renderer });
+
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+      new Uint8Array(await renderer.render(node, options)),
+    );
+    expect(renderer.cache.stats().glyphs.current).toBeGreaterThan(0);
   });
 
   test("prints what the render could not draw, and resolves ready", async () => {

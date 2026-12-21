@@ -27,6 +27,11 @@ The first argument takes what `render()` takes: JSX, an HTML string, or an [elem
     },
     status: { type: "number", description: "Response status code." },
     statusText: { type: "string", description: "Response status text." },
+    renderer: {
+      type: "Renderer",
+      description: "The renderer to draw on. Defaults to the one every response shares.",
+      typeDescriptionLink: "#bring-your-own-renderer",
+    },
     onError: {
       type: "(error: unknown) => void | Promise<void>",
       description: "Runs after a render fails. Defaults to logging the error with console.error.",
@@ -99,27 +104,14 @@ export function GET() {
 
 ## Bring your own renderer
 
-Every response in the process shares one default renderer and its caches, so the fonts a `fonts` list loads [stay loaded](/docs/fonts#reusing-fonts-across-renders) for later responses. `createRenderer()` makes a renderer with its own fonts, cache, and memory. Set its [cache size](/docs/caching#set-a-renderers-cache-size), or [register fonts up front](/docs/fonts#preloading-with-registerfont) with `fonts`.
+Every response in the process shares one default renderer and its caches, so the fonts a `fonts` list loads [stay loaded](/docs/fonts#reusing-fonts-across-renders) for later responses. `new Renderer()` makes a renderer with its own fonts, cache, and memory. Set its [cache size](/docs/caching#set-a-renderers-cache-size), or [register fonts up front](/docs/fonts#preloading-with-registerfont) with `fonts`. Pass it as `renderer` to draw a response on it:
 
-`ImageResponse` always uses the shared renderer. Call `render()` on your renderer and wrap the bytes in a `Response`:
+```tsx twoslash title="Reuse a renderer"
+import { ImageResponse, Renderer } from "takumi-js";
 
-```tsx twoslash title="Reuse a native renderer"
-import { createRenderer } from "takumi-js";
+const renderer = new Renderer({ cache: { maxBytes: 256 * 1024 * 1024 } }); // [!code highlight]
 
-const renderer = createRenderer({ cache: { maxBytes: 256 * 1024 * 1024 } }); // [!code highlight]
-
-export async function GET() {
-  const png = await renderer.render(<div>Hello Takumi</div>, { width: 1200, height: 630 });
-
-  return new Response(png, { headers: { "content-type": "image/png" } });
+export function GET() {
+  return new ImageResponse(<div>Hello Takumi</div>, { width: 1200, height: 630, renderer });
 }
-```
-
-On WebAssembly runtimes, install `@takumi-rs/wasm` and use `createRenderer` from `takumi-js/wasm`. Its `module` option takes the WebAssembly binary:
-
-```ts twoslash title="Create a WebAssembly renderer"
-import wasm from "@takumi-rs/wasm/auto";
-import { createRenderer } from "takumi-js/wasm";
-
-const renderer = createRenderer({ module: wasm, cache: { maxBytes: 128 * 1024 * 1024 } });
 ```

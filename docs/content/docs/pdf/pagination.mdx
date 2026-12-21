@@ -8,9 +8,9 @@ Content lays out at the width inside the margins, rounded up to a whole pixel as
 ## Break properties
 
 ```tsx twoslash title="Break properties"
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <article>
     {/* [!code highlight:2] */}
     <h1 style={{ breakBefore: "page" }}>Chapter two</h1>
@@ -33,9 +33,9 @@ const pdf = await render(
 A `100vh` box fills the page area, so the next box starts on the following page. That suits a cover or any page laid out by hand:
 
 ```tsx twoslash title="Full-page cover"
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <article>
     {/* [!code highlight] */}
     <section style={{ height: "100vh", display: "flex", alignItems: "flex-end" }}>
@@ -54,9 +54,9 @@ Like `vh`, `vw`, `vmin`, and `vmax` resolve against the page area. In the `heade
 When a page break cuts a paragraph, at least `orphans` lines stay at the bottom of the page and at least `widows` lines move to the top of the next. Both default to 2, like Chromium. Set them to 1 to allow single lines:
 
 ```tsx twoslash title="Widows and orphans"
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   // [!code highlight]
   <article style={{ widows: 3, orphans: 3 }}>
     A long report body wraps into many lines across the page boundary.
@@ -74,9 +74,9 @@ const pdf = await render(
 A box that crosses a page break slices its border and background by default. A background image or gradient then runs once down the whole box, and each page shows the part of it that falls there. A `background-clip: text` background still starts again on each page. `box-decoration-break: clone` gives each fragment complete decorations, and starts the background again at the top of each page, still sized to the whole box:
 
 ```tsx twoslash title="Split decorations"
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <section
     style={{
       border: "1px solid #d1d5db",
@@ -98,9 +98,9 @@ A `<thead>` repeats at the top of each continuation page. A `<tfoot>` repeats be
 declare const rows: import("react").ReactNode;
 declare const total: string;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <table>
     <thead>
       <tr>
@@ -142,9 +142,9 @@ A row taller than a whole page still splits.
 ```tsx twoslash title="Page ranges"
 declare const rows: import("react").ReactNode;
 // ---cut---
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(<main>{rows}</main>, {
+const pdf = await renderPdf(<main>{rows}</main>, {
   // [!code highlight]
   pageRanges: [1, { from: 4, to: 8 }, { from: 12 }],
 });
@@ -157,9 +157,9 @@ An unset `from` starts at the first page, and an unset `to` runs to the last. Th
 A `position: fixed` box paints on every page. It lays out against the page area, outside the content flow.
 
 ```tsx twoslash title="Watermarks"
-import { render } from "takumi-js/pdf";
+import { renderPdf } from "takumi-js";
 
-const pdf = await render(
+const pdf = await renderPdf(
   <main>
     <div
       style={{

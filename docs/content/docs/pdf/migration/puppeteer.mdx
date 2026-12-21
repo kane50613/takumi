@@ -1,9 +1,9 @@
 ---
 title: From Puppeteer
-description: Move a Puppeteer PDF script to takumi-js/pdf by mapping each page.pdf() option, setting fetch limits, and checking for browser-only features.
+description: Move a Puppeteer PDF script to takumi-js by mapping each page.pdf() option, setting fetch limits, and checking for browser-only features.
 ---
 
-Start with the HTML you pass to `page.setContent()`. Pass the same string to `render()`, which fetches its images. Translate the `page.pdf()` options with the [option map](#option-map). A `footerTemplate` or `headerTemplate` that uses only the `pageNumber` and `totalPages` classes passes as it is. Write the values of `date`, `title`, and `url` into the template yourself.
+Start with the HTML you pass to `page.setContent()`. Pass the same string to `renderPdf()`, which fetches its images. Translate the `page.pdf()` options with the [option map](#option-map). A `footerTemplate` or `headerTemplate` that uses only the `pageNumber` and `totalPages` classes passes as it is. Write the values of `date`, `title`, and `url` into the template yourself.
 
 <Callout type="warn">
   Takumi does not load a page or run its scripts. Generate dynamic content and fetch document images
@@ -31,13 +31,13 @@ const pdf = await page.pdf({
 await browser.close();
 ```
 
-```tsx twoslash title="After: takumi-js/pdf"
+```tsx twoslash title="After: takumi-js"
 declare const html: string;
 // ---cut---
-// takumi-js/pdf
-import { googleFonts, render } from "takumi-js/pdf";
+// takumi-js
+import { googleFonts, renderPdf } from "takumi-js";
 
-const pdf = await render(html, {
+const pdf = await renderPdf(html, {
   size: "a4",
   margin: { top: 48, bottom: 64, left: 48, right: 48 },
   footer: `<div style="font-size:10px;width:100%;text-align:center">
@@ -47,11 +47,11 @@ const pdf = await render(html, {
 });
 ```
 
-`render()` parses HTML strings, including `<style>` tags. It also takes JSX and node trees, and so do `header` and `footer`.
+`renderPdf()` parses HTML strings, including `<style>` tags. It also takes JSX and node trees, and so do `header` and `footer`.
 
 ## Option map
 
-| `page.pdf()`                             | `takumi-js/pdf`                                              |
+| `page.pdf()`                             | `takumi-js`                                                  |
 | ---------------------------------------- | ------------------------------------------------------------ |
 | `format: "A4"`                           | `size: "a4"`                                                 |
 | `width`, `height`                        | `size: { width, height }`                                    |
@@ -75,13 +75,13 @@ Margins take numbers in CSS px, not length strings. For Chromium's `"0.5in"`, pa
 
 ## Fetching
 
-`render()` styles the document, fetches the images it draws, and loads the fonts its text uses. An image that fails to fetch is left out with a warning.
+`renderPdf()` styles the document, fetches the images it draws, and loads the fonts its text uses. An image that fails to fetch is left out with a warning.
 
-`render()` fetches every remote `http` or `https` URL in `<img src>`, `background-image`, `mask-image`, and `list-style-image`, including those that `<style>` rules set and those in the header and footer.
+`renderPdf()` fetches every remote `http` or `https` URL in `<img src>`, `background-image`, `mask-image`, and `list-style-image`, including those that `<style>` rules set and those in the header and footer.
 
 - Its `images` option takes `timeout`, `maxBytes`, an `allowUrl` predicate, and your own `fetch`. Your `fetch` also receives relative URLs such as `/logo.png`. The renderer keeps what it downloads in the [download store](/docs/caching#downloaded-bytes).
 
-Fonts come from the `fonts` option or from CSS `@font-face` rules, whose files `render()` downloads with the `images` fetch options. See [Fonts & images](/docs/pdf/assets). Font URL loaders and `googleFonts()` make their own requests, so give them their own fetch limits.
+Fonts come from the `fonts` option or from CSS `@font-face` rules, whose files `renderPdf()` downloads with the `images` fetch options. See [Fonts & images](/docs/pdf/assets). Font URL loaders and `googleFonts()` make their own requests, so give them their own fetch limits.
 
 ## Known gaps
 
@@ -92,4 +92,4 @@ Takumi supports a subset of browser CSS. Check these differences before you repl
 - PDF output rejects `filter: blur()` and `drop-shadow()`, and does not draw `backdrop-filter`. Blurred `box-shadow` and `text-shadow` are approximated with bands. Grid, flexbox, transforms, gradients, masks, and clip paths all work.
 - `@page` reads `size`, the margins, and margin boxes such as `@top-center`, for `:first`, `:left`, `:right`, and the page names the `page` property gives.
 
-Keep Puppeteer to reproduce a live web page as a browser shows it. Use `takumi-js/pdf` for documents written for print. See [Comparison](/docs/pdf/comparison) for measured numbers.
+Keep Puppeteer to reproduce a live web page as a browser shows it. Use `takumi-js` for documents written for print. See [Comparison](/docs/pdf/comparison) for measured numbers.

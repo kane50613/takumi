@@ -1,4 +1,4 @@
-import { PageNumber, TotalPages } from "takumi-js/pdf";
+import { PageNumber, TotalPages } from "takumi-js";
 
 const clauses = [
   {

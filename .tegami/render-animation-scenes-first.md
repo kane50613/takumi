@@ -5,7 +5,7 @@ packages:
 
 # `renderAnimation` takes its scenes first
 
-`renderAnimation(scenes, options)` takes the scenes as its first argument, as `render(input, options)` and `measure(input, options)` take their content. `RenderAnimationOptions` no longer has `scenes`. The renderer from `createRenderer()` changes the same way.
+`renderAnimation(scenes, options)` takes the scenes as its first argument, as `render(input, options)` and `measure(input, options)` take their content. `RenderAnimationOptions` no longer has `scenes`. A `Renderer`'s `renderAnimation` changes the same way.
 
 #### Migration
 

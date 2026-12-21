@@ -251,7 +251,7 @@ export function Stage() {
                 {sceneSteps(scene, scene.steps.length, intactIds)}
               </g>
 
-              {/* 1. Strike I — Real Layout Boxes from takumi-js/paint */}
+              {/* 1. Strike I — Real Layout Boxes from takumi-js */}
               <g
                 data-layer="layout"
                 className="will-change-opacity"
@@ -312,7 +312,7 @@ export function Stage() {
                 })}
               </g>
 
-              {/* 2. Strike II — Real Shaped Glyph Outlines & Metrics from takumi-js/paint */}
+              {/* 2. Strike II — Real Shaped Glyph Outlines & Metrics from takumi-js */}
               <g
                 data-layer="text"
                 className="will-change-opacity"
@@ -370,7 +370,7 @@ export function Stage() {
                 ))}
               </g>
 
-              {/* 3. Strike III — Real Ordered Paint Draw Steps from takumi-js/paint */}
+              {/* 3. Strike III — Real Ordered Paint Draw Steps from takumi-js */}
               <g
                 data-layer="paint"
                 className="will-change-opacity"

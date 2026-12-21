@@ -1,1 +1,3 @@
-module.exports = require("takumi-js/pdf");
+const takumi = require("takumi-js");
+
+module.exports = { ...takumi, render: takumi.renderPdf, measure: takumi.measurePdf };

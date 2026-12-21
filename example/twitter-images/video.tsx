@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { ReactNode } from "react";
-import { createRenderer } from "takumi-js";
+import { Renderer } from "takumi-js";
 import { type AssetModule, loadFonts, loadImages } from "./assets";
 
 type VideoModule = AssetModule & {
@@ -33,7 +33,7 @@ const frameCount = Math.round((fps * duration) / 1000);
 const outWidth = module.width * dpr;
 const outHeight = module.height * dpr;
 const [fonts, images] = await Promise.all([loadFonts(module), loadImages(module)]);
-using renderer = createRenderer();
+using renderer = new Renderer();
 
 // CSS animations drive a plain component through time; a `frame` export
 // rebuilds the tree per frame instead.

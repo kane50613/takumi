@@ -9,9 +9,9 @@
 
 </div>
 
-`takumi-paint` re-exports `takumi-js/paint` from [`takumi-js`](https://www.npmjs.com/package/takumi-js). Install `takumi-js` with `@takumi-rs/wasm` and import from that entry instead. It paints on the same WebAssembly renderer as `takumi-js/wasm`, so a paint tree and an image share registered fonts and caches.
+`takumi-paint` re-exports [`takumi-js`](https://www.npmjs.com/package/takumi-js), and keeps the paint tree's `TextNode` and `ImageNode` under their old names. It stays for v3 and is removed in v4. Install `takumi-js` with `@takumi-rs/wasm` and import `paint` from it instead. A paint tree paints on WebAssembly, with the fonts of the renderer that renders images.
 
 ```diff
-- import { paint } from "takumi-paint";
-+ import { paint } from "takumi-js/paint";
+- import { paint, type TextNode } from "takumi-paint";
++ import { paint, type PaintTextNode } from "takumi-js";
 ```
