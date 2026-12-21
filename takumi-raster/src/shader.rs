@@ -4,7 +4,7 @@
 use takumi_core::style::BlendMode;
 
 use crate::{
-  blend::{blends_in_lowp, store_unorm, unit_pixel},
+  blend::{blends_in_lowp, round_unorm, unit_pixel},
   gradient::{ConstantAxis, Gradient},
   pipeline::Rgba,
   sampler::ImageShader,
@@ -38,9 +38,7 @@ impl ShadedPixel for [u8; 4] {
   /// `store_8888`.
   #[inline(always)]
   fn store_highp(color: Rgba, pixels: &mut [Self]) {
-    for (lane, pixel) in pixels.iter_mut().enumerate() {
-      *pixel = store_unorm(color.lane(lane));
-    }
+    color.store(pixels, round_unorm, false);
   }
 }
 

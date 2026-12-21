@@ -6,6 +6,6 @@ packages:
   "@takumi-rs/core": patch
 ---
 
-# Speed up PNG filtering, image resampling and gradients in WebAssembly
+# Speed up PNG filtering, resampling, blurs and gradients in WebAssembly
 
-Takumi also premultiplies RGBA images faster on WebAssembly, aarch64, and x86_64. The output pixels and PNG filter choices stay the same.
+Takumi reuses rows when rendering shadows and skips filter trials on repeated PNG rows. RGBA premultiplication also runs faster on WebAssembly, aarch64 and x86_64. The pixels and PNG filter choices stay the same.

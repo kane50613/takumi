@@ -13,7 +13,6 @@ use std::array::from_fn;
 
 use crate::{
   blend::unorm_to_byte,
-  mul_div_255,
   pipeline::{F, LANES, Rgba, lanes, seed_and_map},
   shader::ShadedPixel,
 };
@@ -94,25 +93,61 @@ pub(crate) struct Gradient {
 
 /// The stage `AppendGradientFillStages` appends for a gradient's stops.
 enum Fill {
-  /// `evenly_spaced_2_stop_gradient`: the colors `factor * t + bias`.
-  TwoStops { factor: [f32; 4], bias: [f32; 4] },
-  /// `evenly_spaced_gradient`: interval `i` of the evenly spaced ones holds the colors
-  /// `factors[i] * t + biases[i]`, and the last entry the color at 1.
-  EvenlySpaced {
-    factors: Vec<[f32; 4]>,
-    biases: Vec<[f32; 4]>,
-  },
-  /// `gradient`.
+  /// Skia's `evenly_spaced_2_stop_gradient`.
+  TwoStops(Equation),
+  /// Skia's `evenly_spaced_gradient`.
+  EvenlySpaced(Vec<Equation>),
+  /// Skia's `gradient`.
   Stops(Intervals),
 }
 
-/// `AppendGradientFillStages`' arbitrary-stop equations: `starts[i]` starts interval `i`, whose
-/// colors are `factors[i] * t + biases[i]`, for `i >= 1`. Interval 0 holds the color before the
-/// first stop.
+/// Each start separates two equations. The first and last hold the outer colors.
 struct Intervals {
   starts: Vec<f32>,
-  factors: Vec<[f32; 4]>,
-  biases: Vec<[f32; 4]>,
+  equations: Vec<Equation>,
+}
+
+/// The four channel coefficients for a gradient interval.
+#[derive(Clone, Copy)]
+struct Equation {
+  factor: [f32; 4],
+  bias: [f32; 4],
+}
+
+impl Equation {
+  fn constant(color: [f32; 4]) -> Self {
+    Self {
+      factor: [0.0; 4],
+      bias: color,
+    }
+  }
+
+  fn between(left: [f32; 4], right: [f32; 4], start: f32, scale: f32) -> Self {
+    let factor = from_fn(|channel| (right[channel] - left[channel]) * scale);
+    let bias = from_fn(|channel| left[channel] - factor[channel] * start);
+
+    Self { factor, bias }
+  }
+
+  #[inline(always)]
+  fn colors(&self, t: &F) -> Rgba {
+    Rgba::from_channels(|channel| lanes(|lane| t[lane] * self.factor[channel] + self.bias[channel]))
+  }
+
+  #[inline(always)]
+  fn lookup(equations: &[Self], t: &F, index: &[u32; LANES]) -> Rgba {
+    if index.iter().all(|&i| i == index[0]) {
+      return equations[index[0] as usize].colors(t);
+    }
+
+    Rgba::from_channels(|channel| {
+      lanes(|lane| {
+        let equation = &equations[index[lane] as usize];
+
+        t[lane] * equation.factor[channel] + equation.bias[channel]
+      })
+    })
+  }
 }
 
 /// How a gradient turns a point into `t`.
@@ -512,24 +547,8 @@ impl Gradient {
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
       // Only the `highp` conical stages leave a lane undefined.
       let (color, _) = self.colors_at(x + (chunk * LANES) as i32, y);
-      // `round_F_to_U16`, which takes the alpha to be in range already.
-      let alpha = lanes(|lane| unorm_to_byte(color.a[lane]));
-      let mut rgb = [[0; LANES]; 3];
 
-      for (bytes, channel) in rgb.iter_mut().zip([&color.r, &color.g, &color.b]) {
-        *bytes = lanes(|lane| unorm_to_byte(channel[lane].clamp(0.0, 1.0)));
-
-        if premul {
-          // `lowp`'s `premul`.
-          *bytes = lanes(|lane| mul_div_255(bytes[lane], alpha[lane]));
-        }
-      }
-
-      let [red, green, blue] = rgb;
-
-      for (lane, pixel) in pixels.iter_mut().enumerate() {
-        *pixel = [red[lane], green[lane], blue[lane], alpha[lane]];
-      }
+      color.store(pixels, unorm_to_byte, premul);
     }
   }
 
@@ -564,7 +583,7 @@ impl Gradient {
 
   /// The colors the stages interpolate over the [`LANES`] pixels from device pixel `(x, y)` on,
   /// and the lanes where a conical gradient is defined.
-  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+  #[inline(always)]
   fn colors_at(&self, x: i32, y: i32) -> (Rgba, [bool; LANES]) {
     let (ux, uy) = seed_and_map(&self.device_to_unit, x, y);
     let mut defined = [true; LANES];
@@ -846,44 +865,38 @@ impl Fill {
   /// `init_stop_evenly` between each pair of `colors`, or the two-stop stage for two.
   fn evenly_spaced(colors: &[[f32; 4]]) -> Self {
     if let [left, right] = colors {
-      return Self::TwoStops {
+      return Self::TwoStops(Equation {
         factor: from_fn(|channel| right[channel] - left[channel]),
         bias: *left,
-      };
+      });
     }
 
     let gaps = (colors.len() - 1) as f32;
-    let mut factors = Vec::with_capacity(colors.len());
-    let mut biases = Vec::with_capacity(colors.len());
+    let mut equations = Vec::with_capacity(colors.len());
 
     for (stop, pair) in colors.windows(2).enumerate() {
-      let factor: [f32; 4] = from_fn(|channel| (pair[1][channel] - pair[0][channel]) * gaps);
-
-      factors.push(factor);
-      biases.push(from_fn(|channel| {
-        pair[0][channel] - factor[channel] * (stop as f32 / gaps)
-      }));
+      equations.push(Equation::between(
+        pair[0],
+        pair[1],
+        stop as f32 / gaps,
+        gaps,
+      ));
     }
-    // `add_const_color`.
-    factors.push([0.0; 4]);
-    biases.push(colors[colors.len() - 1]);
+    equations.push(Equation::constant(colors[colors.len() - 1]));
 
-    Self::EvenlySpaced { factors, biases }
+    Self::EvenlySpaced(equations)
   }
 
-  /// The stage's colors at each lane's `t`.
   #[inline(always)]
   fn colors(&self, t: &F) -> Rgba {
     match self {
-      Self::TwoStops { factor, bias } => {
-        Rgba::from_channels(|channel| lanes(|lane| t[lane] * factor[channel] + bias[channel]))
-      }
-      Self::EvenlySpaced { factors, biases } => {
-        let last = (factors.len() - 1) as u32;
+      Self::TwoStops(equation) => equation.colors(t),
+      Self::EvenlySpaced(equations) => {
+        let last = (equations.len() - 1) as u32;
         // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
         let index = lanes(|lane| ((t[lane] * last as f32) as u32).min(last));
 
-        lookup(t, &index, factors, biases)
+        Equation::lookup(equations, t, &index)
       }
       Self::Stops(intervals) => intervals.colors(t),
     }
@@ -904,9 +917,11 @@ impl Intervals {
     } else {
       count - 1
     };
-    let mut starts = vec![0.0];
-    let mut factors = vec![[0.0; 4]];
-    let mut biases = vec![colors[first]];
+    let mut starts = Vec::with_capacity(count);
+    let mut equations = Vec::with_capacity(count + 1);
+
+    equations.push(Equation::constant(colors[first]));
+
     let mut t_left = positions[first];
     let mut color_left = colors[first];
 
@@ -918,14 +933,8 @@ impl Intervals {
         let scale = 1.0 / (t_right - t_left);
 
         if scale.is_finite() {
-          let factor: [f32; 4] =
-            from_fn(|channel| (color_right[channel] - color_left[channel]) * scale);
-
           starts.push(t_left);
-          factors.push(factor);
-          biases.push(from_fn(|channel| {
-            color_left[channel] - factor[channel] * t_left
-          }));
+          equations.push(Equation::between(color_left, color_right, t_left, scale));
         }
       }
 
@@ -934,42 +943,24 @@ impl Intervals {
     }
 
     starts.push(t_left);
-    factors.push([0.0; 4]);
-    biases.push(color_left);
+    equations.push(Equation::constant(color_left));
 
-    Self {
-      starts,
-      factors,
-      biases,
-    }
+    Self { starts, equations }
   }
 
-  /// The `gradient` stage: the colors of the intervals the lanes' `t` fall
-  /// in.
   #[inline(always)]
   fn colors(&self, t: &F) -> Rgba {
     let mut index = [0u32; LANES];
 
     // Interval 0 holds the color before the first stop.
-    for &start in &self.starts[1..] {
+    for &start in &self.starts {
       for (index, &t) in index.iter_mut().zip(t) {
         *index += u32::from(t >= start);
       }
     }
 
-    lookup(t, &index, &self.factors, &self.biases)
+    Equation::lookup(&self.equations, t, &index)
   }
-}
-
-/// `gradient_lookup`: each lane's color on the equation `factors[index] * t + biases[index]`.
-#[inline(always)]
-fn lookup(t: &F, index: &[u32; LANES], factors: &[[f32; 4]], biases: &[[f32; 4]]) -> Rgba {
-  Rgba::from_channels(|channel| {
-    let factor: F = lanes(|lane| factors[index[lane] as usize][channel]);
-    let bias: F = lanes(|lane| biases[index[lane] as usize][channel]);
-
-    lanes(|lane| t[lane] * factor[lane] + bias[lane])
-  })
 }
 
 /// The color `MakeDegenerateGradient` paints for `stops`, the last stop under `Pad` and their
