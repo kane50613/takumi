@@ -267,6 +267,16 @@ fn libpng_filter(
   best: &mut Vec<u8>,
   trial: &mut Vec<u8>,
 ) -> u8 {
+  if previous == current {
+    // Up scores zero. Only an all-zero row ties it with an earlier filter.
+    best.fill(0);
+    return if current.iter().all(|&byte| byte == 0) {
+      0
+    } else {
+      RowFilter::Up as u8
+    };
+  }
+
   let mut least: u64 = score(current);
   let mut choice = 0;
 
@@ -414,6 +424,32 @@ mod tests {
     scanlines.append(0..12, &mut whole);
     scanlines.append(5..12, &mut tail);
     assert!(tail == whole[5 * scanlines.len()..]);
+  }
+
+  #[test]
+  fn repeated_scanlines_prefer_none_for_zeroes_and_up_otherwise() {
+    for keep_alpha in [false, true] {
+      let mut rgba = [0; 8 * 4];
+      rgba[23] = 42;
+      rgba[31] = 42;
+
+      let rows = Rows::Rgba {
+        rgba: &rgba,
+        width: 2,
+        keep_alpha,
+      };
+      let scanlines = Scanlines::new(rows, Filtering::Libpng);
+      let mut data = Vec::new();
+
+      scanlines.append(0..4, &mut data);
+      for (n, row) in data.chunks_exact(scanlines.len()).enumerate() {
+        if n == 2 {
+          continue;
+        }
+        assert_eq!(row[0], if keep_alpha && n == 3 { 2 } else { 0 });
+        assert!(row[1..].iter().all(|&byte| byte == 0));
+      }
+    }
   }
 
   #[test]
