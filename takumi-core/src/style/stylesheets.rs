@@ -419,11 +419,7 @@ fn restrict_to_range<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, Pa
     .into_iter()
     .map(StyleDeclaration::in_property_range)
     .collect::<Option<_>>()
-    .ok_or_else(|| {
-      cssparser::ParseError::custom(ValueError::from(Cow::Borrowed(
-        "a negative value is invalid here",
-      )))
-    })
+    .ok_or_else(|| ValueError::invalid("a negative value is invalid here"))
 }
 
 macro_rules! define_style {

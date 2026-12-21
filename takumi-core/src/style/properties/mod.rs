@@ -109,7 +109,7 @@ pub use container::*;
 pub use content::*;
 pub use corner_shape::*;
 pub use counter::*;
-use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
+use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case};
 pub use filter::{
   BlurType, Filter, Filters, MapDirection, TransferTable, map_filter_bounds,
   map_filter_bounds_in_layer,
@@ -272,7 +272,7 @@ macro_rules! unexpected_token {
     $crate::style::unexpected_token!(Self, $token)
   };
   ($type:ty, $token:expr $(,)?) => {
-    $crate::style::build_unexpected_token(
+    $crate::style::ValueError::unexpected_token(
       $token,
       <$type as $crate::style::FromCss>::EXPECT_MESSAGE,
       <$type as $crate::style::FromCss>::VALID_TOKENS,
@@ -281,21 +281,6 @@ macro_rules! unexpected_token {
 }
 
 pub(crate) use unexpected_token;
-
-/// Builds the `ParseError` for an unexpected token, out-of-line and `#[cold]` to keep the many `FromCss` call sites tiny.
-#[cold]
-#[inline(never)]
-pub(crate) fn build_unexpected_token<'i>(
-  token: &Token<'i>,
-  expect: CssExpectedMessage,
-  valid_tokens: &'static [&'static str],
-) -> CssParseError<ValueError<'i>> {
-  CssParseError::custom(ValueError::UnexpectedToken {
-    token: token.clone(),
-    expect,
-    valid_tokens,
-  })
-}
 
 /// `tokens` as an error message lists them: keywords quoted, `<syntax>` as is, the last joined
 /// with `or`.

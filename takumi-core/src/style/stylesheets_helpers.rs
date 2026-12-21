@@ -153,9 +153,7 @@ impl CssInputParseFailure {
   /// The token a parse stopped at, when its error names one.
   pub(crate) fn new(error: &ParseError<ValueError<'_>>) -> Self {
     let detail = match &error.kind {
-      ParseErrorKind::Custom(ValueError::UnexpectedToken { token, .. }) => {
-        Some(token.to_css_string())
-      }
+      ParseErrorKind::Custom(error) => error.token().map(CssParserToCss::to_css_string),
       _ => None,
     }
     .map(|token| {
