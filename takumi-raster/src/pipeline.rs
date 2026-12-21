@@ -98,6 +98,29 @@ impl Rgba {
     }
   }
 
+  /// Skia's `dither` stage clamps each offset channel to the lane's alpha.
+  #[inline(always)]
+  pub(crate) fn dither(&mut self, offsets: &F) {
+    let dithered = |values: &F| {
+      lanes(|i| {
+        let channel = values[i] + offsets[i];
+        let alpha = self.a[i];
+        // These comparisons let LLVM vectorize min and max with their NaN behavior.
+        let capped = if (channel < alpha) | alpha.is_nan() {
+          channel
+        } else {
+          alpha
+        };
+
+        if capped > 0.0 { capped } else { 0.0 }
+      })
+    };
+
+    self.r = dithered(&self.r);
+    self.g = dithered(&self.g);
+    self.b = dithered(&self.b);
+  }
+
   /// `clamp_01`.
   #[inline(always)]
   pub(crate) fn clamp_01(&mut self) {

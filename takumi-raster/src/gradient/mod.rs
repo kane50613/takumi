@@ -555,19 +555,22 @@ impl Gradient {
   /// The `out.len()` pixels from device pixel `(x, y)` along a row as the `highp` stages hand them
   /// to `P`.
   pub(crate) fn shade_row_highp<P: ShadedPixel>(&self, x: i32, y: i32, out: &mut [P]) {
+    const { assert!(LANES.is_multiple_of(DITHER_PERIOD)) }
+
+    let offsets = self.dither.then(|| dither_offsets(x, y));
+
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
       let first = x + (chunk * LANES) as i32;
       let (mut color, defined) = self.colors_at(first, y);
 
-      self.highp_stages(&mut color, &defined, first, y);
+      self.highp_stages(&mut color, &defined, offsets.as_ref());
       P::store_highp(color, pixels);
     }
   }
 
-  /// The `highp` stages after the `gradient` stage on `color`, the lanes from device pixel `(x, y)`,
-  /// with the lanes `defined` leaves out cleared as `apply_vector_mask` clears them.
+  /// Clears undefined lanes before adding the dither offsets for the row.
   #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-  fn highp_stages(&self, color: &mut Rgba, defined: &[bool; LANES], x: i32, y: i32) {
+  fn highp_stages(&self, color: &mut Rgba, defined: &[bool; LANES], offsets: Option<&F>) {
     self
       .interpolation
       .to_premultiplied_srgb(color, self.colors_are_opaque, &self.steps_to_srgb);
@@ -575,9 +578,8 @@ impl Gradient {
     if matches!(self.kind, Kind::Strip { .. } | Kind::Focal(_)) {
       color.apply_mask(defined);
     }
-    if self.dither {
-      dither(color, x, y);
-      clamp_to_alpha(color);
+    if let Some(offsets) = offsets {
+      color.dither(offsets);
     }
   }
 
@@ -651,14 +653,11 @@ impl Gradient {
   }
 }
 
-/// The `dither` stage at an 8-bit destination's rate: device pixel `(x + lane, y)`'s entry of an
-/// 8x8 ordered pattern, within half a step either way, added to each color channel. The stage's
-/// clamp is [`clamp_to_alpha`].
-#[inline(always)]
-fn dither(color: &mut Rgba, x: i32, y: i32) {
+/// Skia's 8×8 ordered pattern starting at device pixel `(x, y)` for an 8-bit destination.
+fn dither_offsets(x: i32, y: i32) -> F {
   const RATE: f32 = 1.0 / 255.0;
 
-  let offsets: F = lanes(|lane| {
+  lanes(|lane| {
     // A lane past the row's end can pass `i32::MAX`, and its pixel is never stored.
     let x = (x as u32).wrapping_add(lane as u32);
     let y = y as u32 ^ x;
@@ -666,19 +665,7 @@ fn dither(color: &mut Rgba, x: i32, y: i32) {
       (y & 1) << 5 | (x & 1) << 4 | (y & 2) << 2 | (x & 2) << 1 | (y & 4) >> 1 | (x & 4) >> 2;
 
     (entry as f32 * (2.0 / 128.0) - 63.0 / 128.0) * RATE
-  });
-
-  for channel in [&mut color.r, &mut color.g, &mut color.b] {
-    for (value, offset) in channel.iter_mut().zip(offsets) {
-      *value += offset;
-    }
-  }
-}
-
-/// Each color channel clamped to 0 to the alpha, as the `dither` stage ends.
-#[inline(always)]
-fn clamp_to_alpha(color: &mut Rgba) {
-  color.map_rgb(|channel, alpha| channel.min(alpha).max(0.0));
+  })
 }
 
 /// The stops Skia's degenerate cases paint with: the first color up to the end and the last after
@@ -1137,7 +1124,7 @@ pub(crate) mod tests {
     let dithered = |x: i32, y: i32, value: f32| {
       let mut color = Rgba::splat([value, value, value, 1.0]);
 
-      dither(&mut color, x, y);
+      color.dither(&dither_offsets(x, y));
       unorm_to_byte(color.r[0])
     };
     let first_row: Vec<u8> = (0..8).map(|x| dithered(x, 0, 0.5 / 255.0)).collect();
@@ -1159,9 +1146,38 @@ pub(crate) mod tests {
   fn dithering_comes_before_the_clamp_to_alpha() {
     let mut color = Rgba::splat([0.6, 0.0, 0.0, 0.5]);
 
-    dither(&mut color, 0, 0);
-    clamp_to_alpha(&mut color);
+    color.dither(&dither_offsets(0, 0));
     assert_eq!(color.lane(0).map(unorm_to_byte), [128, 0, 0, 128]);
+  }
+
+  #[test]
+  fn dither_matches_the_scalar_clamp_at_channel_and_alpha_boundaries() {
+    let values = [
+      f32::NEG_INFINITY,
+      -1.0,
+      -0.0,
+      0.0,
+      0.5,
+      1.0,
+      2.0,
+      f32::INFINITY,
+      f32::NAN,
+    ];
+    let offsets = dither_offsets(-1, 3);
+
+    for channel in values {
+      for alpha in values {
+        let mut color = Rgba::splat([channel, channel, channel, alpha]);
+
+        color.dither(&offsets);
+        for (lane, &offset) in offsets.iter().enumerate() {
+          let expected = (channel + offset).min(alpha).max(0.0);
+
+          assert_eq!(color.lane(lane)[..3], [expected; 3]);
+          assert_eq!(color.a[lane].to_bits(), alpha.to_bits());
+        }
+      }
+    }
   }
 
   #[test]
