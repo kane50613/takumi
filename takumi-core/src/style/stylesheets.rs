@@ -365,8 +365,6 @@ macro_rules! push_four_side_declarations {
   }};
 }
 
-/// `declarations`, or the error Blink's `kNonNegative` raises when one of them is negative on a
-/// property that must not be.
 /// Whether an unsupported property changes nothing in a render, which has no pointer, scrolling, or elapsed time.
 fn is_inert_property(name: &str) -> bool {
   let name = name.to_ascii_lowercase();
@@ -415,6 +413,7 @@ fn log_unsupported_property(name: &str, location: SourceLocation) {
   });
 }
 
+/// Rejects negative literals on properties Blink parses in the `kNonNegative` range.
 fn restrict_to_range<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, ParsedDeclarations> {
   declarations
     .into_iter()
@@ -682,13 +681,18 @@ macro_rules! define_style {
           input: &mut cssparser::Parser<'i>,
           mode: ParseMode,
         ) -> ParseResult<'i, ParsedDeclarations> {
+          let mut declarations = ParsedDeclarations::new();
+
           match self {
             $(
-              Self::[<$shorthand:camel>] => restrict_to_range(StyleDeclaration::[<expand_ $shorthand>](
+              Self::[<$shorthand:camel>] => StyleDeclaration::[<push_ $shorthand>](
                 <$shorthand_ty as FromCss>::from_css_in(input, mode)?,
-              )),
+                &mut declarations,
+              ),
             )*
           }
+
+          restrict_to_range(declarations)
         }
 
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]);
@@ -1594,8 +1598,13 @@ macro_rules! define_style {
         $(
           /// The longhand declarations this shorthand value expands into.
           pub(crate) fn [<expand_ $shorthand>](value: $shorthand_ty) -> ParsedDeclarations {
-            expand_shorthand(value, |$value, $target_var| $expand)
+            let mut declarations = ParsedDeclarations::new();
+
+            Self::[<push_ $shorthand>](value, &mut declarations);
+            declarations
           }
+
+          fn [<push_ $shorthand>]($value: $shorthand_ty, $target_var: &mut ParsedDeclarations) $expand
         )*
 
         /// A declaration of each longhand's initial value, in `LonghandId` order, built from its

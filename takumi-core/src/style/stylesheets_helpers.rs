@@ -4,7 +4,7 @@ use cssparser::{
   Delimiter, ParseError, ParseErrorKind, Parser, ToCss as CssParserToCss, Token, parse_important,
 };
 
-use super::{LonghandId, ParsedDeclarations, PropertyId, ShorthandId};
+use super::{LonghandId, PropertyId, ShorthandId};
 use crate::style::{
   CssInput, CssNumber, CssUnexpected, CssWideKeyword, FromCss, ParseResult, ValueError,
   unexpected_token, webkit_properties::blink_webkit_property,
@@ -251,15 +251,6 @@ pub(crate) fn find_by_name<V: Copy>(table: &[(&str, V)], name: &str) -> Option<V
     .binary_search_by(|(candidate, _)| (*candidate).cmp(name))
     .ok()
     .map(|index| table[index].1)
-}
-
-pub(crate) fn expand_shorthand<T>(
-  value: T,
-  expand: impl FnOnce(T, &mut ParsedDeclarations),
-) -> ParsedDeclarations {
-  let mut declarations = ParsedDeclarations::new();
-  expand(value, &mut declarations);
-  declarations
 }
 
 pub(crate) fn normalize_kebab_property_name(name: &str) -> Cow<'_, str> {
