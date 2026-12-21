@@ -1,0 +1,8 @@
+# Only the WebAssembly build uses these overrides. Pixel loops keep the workspace's opt-level 3.
+[profile.release.package]
+takumi-core.opt-level = "z"
+takumi-pdf.opt-level = "z"
+takumi-svg.opt-level = "z"
+takumi-wasm.opt-level = "z"
+harfrust.opt-level = "z"
+skrifa.opt-level = "z"

@@ -274,12 +274,17 @@ cargo check -p takumi-wasm --target wasm32-unknown-unknown
 
 Build only the packages affected by the change:
 
-| Package             | Command                                         |
-| ------------------- | ----------------------------------------------- |
-| Google Fonts types  | `bun run --filter ./takumi-bindings-js catalog` |
-| WebAssembly binding | `bun run --filter ./takumi-wasm build:debug`    |
+| Package                             | Command                                                              |
+| ----------------------------------- | -------------------------------------------------------------------- |
+| Google Fonts types                  | `bun run --filter ./takumi-bindings-js catalog`                      |
+| WebAssembly binding for development | `bun run --filter ./takumi-wasm build:debug`                         |
+| WebAssembly release                 | `rustup run nightly-2026-08-05 bun run --filter ./takumi-wasm build` |
 
-The bindings bundle `takumi-bindings-js`, whose `googleFonts` types read a catalog that `catalog` downloads from Google Fonts. Run it once before you type-check or build a binding. The WebAssembly builds require `wasm-pack`. `build:debug` leaves the module whole. The release `build`, which CI runs, splits the image drawing, SVG, PDF, and paint code into chunks by the rules in `takumi-wasm/chunks.json`, and needs binaryen's `wasm-split` and `RUSTFLAGS` with `-Zmerge-functions=disabled`, as the `build-wasm` job sets them.
+Run `catalog` once before you type-check or build a binding. It downloads the Google Fonts catalog that the `googleFonts` types in `takumi-bindings-js` read.
+
+Both WebAssembly builds need `wasm-pack`. The debug build leaves the module whole. The release build needs the [Binaryen version CI installs](.github/actions/setup-binaryen/action.yml) with `wasm-opt` and `wasm-split` on your `PATH`. Install the Rust toolchain with `rustup toolchain install nightly-2026-08-05 --component rust-src --target wasm32-unknown-unknown`.
+
+[The release script](scripts/wasm-build.mts) sets the compiler flags for local and CI builds. [The release profile](takumi-wasm/release.toml) sets the optimization level for each crate, and [the chunk rules](takumi-wasm/chunks.json) select which functions load on the first image, SVG, PDF, or paint render.
 
 ### Docs playground builds
 

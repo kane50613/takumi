@@ -3,8 +3,8 @@ packages:
   "@takumi-rs/wasm": patch
 ---
 
-# Shrink the PDF chunk of the WebAssembly package, and deflate its streams with the runtime
+# Shrink the WebAssembly core and the PDF chunk
 
-The chunk that writes PDFs is 202 KB brotli instead of 304 KB, and the core binary is 24 KB smaller. The WebAssembly package no longer carries a zlib encoder for PDFs: their streams are deflated with `node:zlib` in Node.js, Bun, Deno, and Cloudflare Workers, and with `CompressionStream` in browsers, which also makes PDF renders faster. The pages and text are the same as before, but the bytes differ, since the runtime picks the compression.
+With Brotli compression, the core is about 117 KB smaller and the PDF chunk shrinks by about 40%. The runtime now compresses PDF streams with `node:zlib` where available and `CompressionStream` elsewhere. The PDF bytes depend on the runtime.
 
-The text a reader copies out of a cluster shaped into several glyphs now takes its Unicode decomposition from the runtime's `String.prototype.normalize`, so a runtime whose Unicode data is older than takumi's can decompose a character added since then differently.
+When several glyphs represent a single text cluster, the PDF writer uses `String.prototype.normalize` to reconstruct the text a reader copies. Runtimes with older Unicode data may decompose newer characters differently.
