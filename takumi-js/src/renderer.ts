@@ -44,7 +44,7 @@ export class Renderer {
   readonly measurePdf: PdfFunctions["measurePdf"];
   /** Returns a paint tree, as the top-level `paint` does. */
   readonly paint: PaintFunction;
-  /** Releases the renderer's fonts and memory. A render after this rejects. */
+  /** Rejects new calls and releases the renderer once its active calls settle. */
   readonly dispose: () => void;
 
   constructor(options: RendererOptions = {}) {

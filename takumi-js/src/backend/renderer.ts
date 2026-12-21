@@ -8,10 +8,8 @@ class Generation {
   readonly ready: Promise<BackendRenderer>;
   /** The renderer once created, which the cache reports on. */
   renderer: BackendRenderer | undefined;
-  /** How many renders wait for or run on the renderer. */
-  users = 0;
-  /** Whether `configure` replaced it, so it is freed once no render uses it. */
-  retired = false;
+  /** The provider holds one reference until reconfiguration or disposal. Each call holds another. */
+  private references = 1;
 
   constructor(creating: Promise<BackendRenderer>) {
     this.ready = creating.then((renderer) => {
@@ -21,15 +19,13 @@ class Generation {
     });
   }
 
-  /** Frees the renderer now, or once created when it is still on its way. */
-  free(): void {
-    if (this.renderer) {
-      this.renderer.free?.();
-    } else {
-      this.ready.then(
-        (renderer) => renderer.free?.(),
-        () => {},
-      );
+  retain(): void {
+    this.references++;
+  }
+
+  release(): void {
+    if (--this.references === 0) {
+      this.renderer?.free?.();
     }
   }
 }
@@ -50,8 +46,6 @@ export class RendererProvider {
   private readonly backend = new SharedLoad<Backend>();
   private readonly fonts: FontLoader[];
   private generation: Generation | undefined;
-  /** The generations `configure` replaced that renders still use. */
-  private readonly retired = new Set<Generation>();
   private options: RendererOptions | undefined;
   private disposed = false;
   private paintProvider: RendererProvider | undefined;
@@ -91,19 +85,11 @@ export class RendererProvider {
     return this.paintProvider;
   }
 
-  /** Sets the options of the renderer the next {@link get} creates, starting a new one if one exists. */
+  /** Starts the next call on a new renderer with these options. */
   configure(options: RendererOptions): void {
     this.options = options;
     this.paintProvider?.configure(options);
-
-    // Renders still waiting for or running on the renderer keep it.
-    if (this.generation) {
-      this.generation.retired = true;
-      this.retired.add(this.generation);
-      this.release(this.generation);
-    }
-
-    this.generation = undefined;
+    this.releaseCurrent();
   }
 
   /** Drops what the renderer's cache holds of `kind`, or everything but font files. */
@@ -117,21 +103,16 @@ export class RendererProvider {
     return this.generation?.renderer?.cacheStats();
   }
 
-  get(): Promise<BackendRenderer> {
-    return this.current().ready;
-  }
-
   /** Runs `run` on the renderer, which stays in use until what `run` returns settles. */
   async use<T>(run: (renderer: BackendRenderer) => Promise<T>): Promise<T> {
     const generation = this.current();
 
-    generation.users++;
+    generation.retain();
 
     try {
       return await run(await generation.ready);
     } finally {
-      generation.users--;
-      this.release(generation);
+      generation.release();
     }
   }
 
@@ -139,13 +120,13 @@ export class RendererProvider {
   dispose(): void {
     this.disposed = true;
 
-    for (const generation of [...this.retired, this.generation]) {
-      generation?.free();
-    }
-
-    this.retired.clear();
-    this.generation = undefined;
+    this.releaseCurrent();
     this.paintProvider?.dispose();
+  }
+
+  private releaseCurrent(): void {
+    this.generation?.release();
+    this.generation = undefined;
   }
 
   /** The generation renders use now, starting its renderer on the first render. */
@@ -161,7 +142,7 @@ export class RendererProvider {
       // time, unless `configure` already started another.
       generation.ready.catch(() => {
         if (this.generation === generation) {
-          this.generation = undefined;
+          this.releaseCurrent();
         }
       });
 
@@ -169,13 +150,6 @@ export class RendererProvider {
     }
 
     return this.generation;
-  }
-
-  /** Frees a replaced generation's renderer once no render uses it. */
-  private release(generation: Generation): void {
-    if (generation.retired && generation.users === 0 && this.retired.delete(generation)) {
-      generation.free();
-    }
   }
 
   private async create(): Promise<BackendRenderer> {

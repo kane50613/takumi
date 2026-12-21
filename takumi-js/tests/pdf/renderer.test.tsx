@@ -42,3 +42,20 @@ test("a disposed Renderer rejects PDFs and paint trees", async () => {
   await expect(renderer.renderPdf("<p>a</p>")).rejects.toThrow("disposed");
   await expect(renderer.paint("<p>a</p>")).rejects.toThrow("disposed");
 });
+
+test("dispose lets a render using the renderer finish", async () => {
+  const renderer = new Renderer();
+  const input = Promise.withResolvers<string>();
+  const options = { width: 48, height: 24 };
+  const expected = await renderer.render(<span>ok</span>, options);
+  const pending = renderer.render(
+    input.promise.then((text) => <span>{text}</span>),
+    options,
+  );
+
+  renderer.dispose();
+  input.resolve("ok");
+
+  expect(await pending).toEqual(expected);
+  await expect(renderer.render("later", options)).rejects.toThrow("disposed");
+});
