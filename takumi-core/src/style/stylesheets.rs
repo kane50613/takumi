@@ -9,9 +9,7 @@ use std::{
   sync::{Arc, LazyLock, OnceLock},
 };
 
-use cssparser::{
-  Delimiter, Parser, RuleBodyParser, SourceLocation, Token, match_ignore_ascii_case,
-};
+use cssparser::{Delimiter, Parser, RuleBodyParser, SourceLocation};
 use pastey::paste;
 use serde::{Deserialize, de::Error as DeError};
 use smallvec::{SmallVec, smallvec};
@@ -26,7 +24,6 @@ use crate::{
     IgnoredDeclaration, IgnoredReason, SizingContext, Stamped,
     properties::*,
     selector::{StyleDeclarationParser, log_ignored},
-    unexpected_token,
   },
   viewport::Viewport,
 };
@@ -49,7 +46,9 @@ pub(crate) use self::{
 use self::{
   stylesheets_helpers::*,
   stylesheets_longhands::{FieldSlot, LonghandDescriptor, TypedOps},
-  stylesheets_vars::{apply_deferred_declaration, resolve_declared_custom_properties},
+  stylesheets_vars::{
+    apply_deferred_declaration, needs_var_resolution, resolve_declared_custom_properties,
+  },
 };
 
 /// Whether a longhand sets a `where` flag such as `inherit = true`.
@@ -643,24 +642,6 @@ macro_rules! define_style {
       }
 
       impl LonghandId {
-        fn parse_declarations<'i>(
-          self,
-          input: &mut cssparser::Parser<'i>,
-          mode: ParseMode,
-        ) -> ParseResult<'i, ParsedDeclarations> {
-          let state = input.state();
-          let keyword = input.try_parse(CssWideKeyword::parse_whole_value).ok();
-
-          if let Some(keyword) = keyword {
-            return Ok(smallvec![StyleDeclaration::CssWideKeyword(self, keyword)]);
-          }
-
-          input.reset(&state);
-          let declaration = self.parse_value(input, mode)?;
-
-          restrict_to_range(smallvec![declaration])
-        }
-
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]); Self::COUNT] = [
           $($((<$longhand_ty as FromCss>::EXPECT_MESSAGE, <$longhand_ty as FromCss>::VALID_TOKENS),)*)*
           $((<$transient_ty as FromCss>::EXPECT_MESSAGE, <$transient_ty as FromCss>::VALID_TOKENS),)*
@@ -791,18 +772,29 @@ macro_rules! define_style {
                 input.slice_from(start).trim().to_owned(),
               )])
             }
-            Self::Shorthand(property) => {
-              let state = input.state();
-
-              if let Ok(keyword) = input.try_parse(CssWideKeyword::parse_whole_value) {
-                return Ok(self.expand_keyword(keyword));
-              }
-
-              input.reset(&state);
-              property.parse_declarations(input, ParseMode::Css)
-            }
             Self::All => Ok(self.expand_keyword(CssWideKeyword::parse_whole_value(input)?)),
-            Self::Longhand(property) => property.parse_declarations(input, ParseMode::Css),
+            Self::Longhand(_) | Self::Shorthand(_) => self.parse_typed_value(input, ParseMode::Css),
+          }
+        }
+
+        fn parse_typed_value<'i>(
+          self,
+          input: &mut Parser<'i>,
+          mode: ParseMode,
+        ) -> ParseResult<'i, ParsedDeclarations> {
+          if let Some(keyword) = CssWideKeyword::take(input) {
+            return Ok(self.expand_keyword(keyword));
+          }
+
+          match self {
+            Self::Longhand(property) => {
+              let declaration = property.parse_value(input, mode)?;
+
+              restrict_to_range(smallvec![declaration])
+            }
+            Self::Shorthand(property) => property.parse_declarations(input, mode),
+            Self::All => Ok(self.expand_keyword(CssWideKeyword::from_css(input)?)),
+            Self::Ignored | Self::Custom => unreachable!(),
           }
         }
 
@@ -821,7 +813,7 @@ macro_rules! define_style {
             CssInput::Number(_) | CssInput::Unexpected(_) => None,
           };
 
-          if css_string.is_some_and(contains_var_function) {
+          if css_string.is_some_and(needs_var_resolution) {
             return Ok(smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
               property: self,
               specified_value: css_input.into_string(),
@@ -830,10 +822,6 @@ macro_rules! define_style {
 
           if matches!(self, Self::Ignored | Self::Custom) {
             return Ok(ParsedDeclarations::new());
-          }
-
-          if let Some(keyword) = CssWideKeyword::from_css_input(&css_input) {
-            return Ok(self.expand_keyword(keyword));
           }
 
           if let CssInput::Unexpected(unexpected) = css_input {
@@ -854,12 +842,7 @@ macro_rules! define_style {
 
             // `parse_entirely`, because a declaration list drops a value with
             // anything left over and a lone value has no `;` to stop at.
-            parser.parse_entirely(|parser| match self {
-              Self::Shorthand(property) => property.parse_declarations(parser, mode),
-              Self::Longhand(property) => property.parse_declarations(parser, mode),
-              Self::All => Ok(self.expand_keyword(CssWideKeyword::from_css(parser)?)),
-              Self::Ignored | Self::Custom => unreachable!(),
-            })
+            parser.parse_entirely(|parser| self.parse_typed_value(parser, mode))
           }
           .map_err(|error| {
             (
@@ -916,6 +899,10 @@ macro_rules! define_style {
 
         /// `keyword` set on every longhand this property expands into.
         fn expand_keyword(self, keyword: CssWideKeyword) -> ParsedDeclarations {
+          if let Self::Longhand(longhand) = self {
+            return smallvec![StyleDeclaration::CssWideKeyword(longhand, keyword)];
+          }
+
           self
             .target_longhands()
             .iter()
@@ -1717,15 +1704,9 @@ macro_rules! define_style {
             Self::VarRef(var_ref) => var_ref.deferred.to_css(dest),
             Self::Deferred(deferred) => deferred.to_css(dest),
             Self::CssWideKeyword(id, keyword) => {
-              let keyword_str = match keyword {
-                CssWideKeyword::Initial => "initial",
-                CssWideKeyword::Inherit => "inherit",
-                CssWideKeyword::Unset => "unset",
-                CssWideKeyword::Revert => "revert",
-                CssWideKeyword::RevertLayer => "revert-layer",
-                CssWideKeyword::RevertRule => "revert-rule",
-              };
-              write!(dest, "{}: {};", id.css_name(), keyword_str)
+              write!(dest, "{}: ", id.css_name())?;
+              keyword.to_css(dest)?;
+              dest.write_str(";")
             }
           }
         }
@@ -2601,9 +2582,7 @@ impl CssWideKeyword {
   /// Whether `ident` spells a CSS-wide keyword, which no name an author picks may be.
   /// <https://drafts.csswg.org/css-values-4/#common-keywords>
   pub(crate) fn spells(ident: &str) -> bool {
-    Self::VALID_TOKENS
-      .iter()
-      .any(|keyword| ident.eq_ignore_ascii_case(keyword))
+    Self::from_keyword(ident).is_some()
   }
 
   /// Whether the cascade rolls this back to a weaker declaration.
@@ -2695,30 +2674,15 @@ fn revert_target<T>(
   Some(index)
 }
 
-impl<'i> FromCss<'i> for CssWideKeyword {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let ident = input.expect_ident_cloned()?;
-
-    match_ignore_ascii_case! { ident.as_ref(),
-      "initial" => Ok(Self::Initial),
-      "inherit" => Ok(Self::Inherit),
-      "unset" => Ok(Self::Unset),
-      "revert" => Ok(Self::Revert),
-      "revert-layer" => Ok(Self::RevertLayer),
-      "revert-rule" => Ok(Self::RevertRule),
-      _ => Err(unexpected_token!(&Token::Ident(ident))),
-    }
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "initial",
-    "inherit",
-    "unset",
-    "revert",
-    "revert-layer",
-    "revert-rule",
-  ];
-}
+impl_css_enum!(
+  ident keyword CssWideKeyword,
+  "initial" => CssWideKeyword::Initial,
+  "inherit" => CssWideKeyword::Inherit,
+  "unset" => CssWideKeyword::Unset,
+  "revert" => CssWideKeyword::Revert,
+  "revert-layer" => CssWideKeyword::RevertLayer,
+  "revert-rule" => CssWideKeyword::RevertRule,
+);
 
 /// The set of properties marked `!important`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -3397,7 +3361,7 @@ impl StyleDeclarationBlock {
       let state = input.state();
       skip_to_bang(input);
       let specified_value = input.slice_from(start).trim();
-      if contains_var_function(specified_value) {
+      if needs_var_resolution(specified_value) {
         return Ok(Self::from_parsed_declarations(
           smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
             property,

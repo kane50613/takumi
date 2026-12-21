@@ -1,7 +1,7 @@
 use std::{borrow::Cow, fmt::Write};
 
 use cssparser::{
-  Delimiter, ParseError, ParseErrorKind, Parser, ToCss as CssParserToCss, Token, parse_important,
+  Delimiter, ParseError, ParseErrorKind, Parser, ToCss as CssParserToCss, parse_important,
 };
 
 use super::{LonghandId, PropertyId, ShorthandId};
@@ -113,39 +113,41 @@ impl<'de> CssInputParseError<'de> {
 }
 
 impl CssWideKeyword {
-  /// The keyword a string input spells, if it is the whole value.
-  pub(crate) fn from_css_input(css_input: &CssInput<'_>) -> Option<Self> {
-    let CssInput::Str(value) = css_input else {
-      return None;
-    };
-    let mut parser = Parser::new(value.as_ref());
+  /// Checks a value without allocating a diagnostic when it starts with a different identifier.
+  pub(super) fn take(input: &mut Parser<'_>) -> Option<Self> {
+    input
+      .try_parse(|input| {
+        let ident = input.expect_ident().map_err(|_| ())?;
+        let keyword = Self::from_keyword(ident).ok_or(())?;
 
-    parser.parse_entirely(Self::from_css).ok()
+        Self::at_end(input).then_some(keyword).ok_or(())
+      })
+      .ok()
   }
 
-  /// The keyword when it is the whole value but for a trailing `!important`, which it leaves
-  /// unread, as Blink's `CSSPropertyParser::ConsumeCSSWideKeyword` takes one, so `revert-rule
-  /// Display` stays a family name.
-  pub(crate) fn parse_whole_value<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self> {
+  pub(super) fn parse_whole_value<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self> {
     let keyword = Self::from_css(input)?;
-    let state = input.state();
-    let ends = input.is_exhausted()
-      || input
-        .try_parse(|input| {
-          parse_important(input)?;
-          input.expect_exhausted()
-        })
-        .is_ok();
 
-    input.reset(&state);
-
-    if ends {
+    if Self::at_end(input) {
       return Ok(keyword);
     }
 
     let token = input.next()?.clone();
 
     Err(unexpected_token!(&token))
+  }
+
+  /// A trailing `!important` belongs to the declaration parser.
+  fn at_end(input: &mut Parser<'_>) -> bool {
+    if input.is_exhausted() {
+      return true;
+    }
+
+    let state = input.state();
+    let important = parse_important(input).is_ok() && input.is_exhausted();
+
+    input.reset(&state);
+    important
   }
 }
 
@@ -293,37 +295,6 @@ fn without_leading_underscores(mut normalized: String) -> Cow<'static, str> {
 
   normalized.drain(..leading);
   Cow::Owned(normalized)
-}
-
-pub(crate) fn contains_var_function(specified_value: &str) -> bool {
-  fn contains_in_parser(input: &mut Parser<'_>) -> bool {
-    loop {
-      let should_check_nested_block = match input.next_including_whitespace_and_comments() {
-        Ok(Token::Function(name)) if name.eq_ignore_ascii_case("var") => return true,
-        Ok(
-          Token::Function(_)
-          | Token::ParenthesisBlock
-          | Token::SquareBracketBlock
-          | Token::CurlyBracketBlock,
-        ) => true,
-        Ok(_) => false,
-        Err(_) => break,
-      };
-
-      if should_check_nested_block
-        && input
-          .parse_nested_block(|input| Ok::<_, ParseError<Cow<'_, str>>>(contains_in_parser(input)))
-          .unwrap_or(true)
-      {
-        return true;
-      }
-    }
-
-    false
-  }
-
-  let mut parser = Parser::new(specified_value);
-  contains_in_parser(&mut parser)
 }
 
 /// Advances to the first top-level `!`, leaving it unread.
