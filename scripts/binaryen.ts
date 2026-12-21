@@ -8,6 +8,8 @@ const defaults = [
   "-Oz",
   "--converge",
   "--code-folding",
+  // Brotli and gzip compress runs of zeros better than thousands of data segment headers.
+  "--skip-pass=memory-packing",
   // Inlining every function with one caller scatters the instruction sequences Brotli shares.
   "--one-caller-inline-max-function-size=0",
   // The stack grows down from 1 MiB with the data above it, so only a stack within 1 KiB of
