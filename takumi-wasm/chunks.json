@@ -29,8 +29,7 @@
       "flate2::",
       "libz_rs_sys::",
       "zlib_rs::"
-    ],
-    "optimize": ["--inline-max-combined-binary-size=65536"]
+    ]
   },
   "paint": {
     "entries": [
