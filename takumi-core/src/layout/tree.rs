@@ -54,7 +54,7 @@ use crate::{
   layout_unit::{BoxStrut, LayoutUnit},
   matching::{
     MatchRoot, MatchedDeclarationsView, NodeMatchedDeclarations, QueryContainer, QueryContainers,
-    QueryFont, RuleId, match_stylesheets_in_containers,
+    QueryFont, match_stylesheets_in_containers,
   },
   painter::OwnContent,
   resources::font::PrimaryFontMetrics,
@@ -3352,18 +3352,6 @@ impl RenderContext {
     // A matched rule keeps one identity across its normal and important blocks, after the
     // identities of the blocks that are no stylesheet's rule.
     const STYLE_ATTRIBUTE: usize = 4;
-    let mut matched_rules: SmallVec<[RuleId; 8]> = SmallVec::new();
-    let mut rule_ids = matched_declarations.rules().iter().map(|&(id, _)| {
-      let position = matched_rules
-        .iter()
-        .position(|&seen| seen == id)
-        .unwrap_or_else(|| {
-          matched_rules.push(id);
-          matched_rules.len() - 1
-        });
-
-      STYLE_ATTRIBUTE + 1 + position
-    });
 
     let direction = node_layers.direction;
 
@@ -3402,19 +3390,13 @@ impl RenderContext {
 
     source(&style, CascadeOrigin::PresentationalHint, 0, 3);
 
-    let mut layers = matched_declarations.layers().iter().copied();
-
-    for declarations in matched_declarations
-      .layered_normal()
-      .iter()
-      .chain(matched_declarations.unlayered_normal())
-    {
+    for declarations in matched_declarations.normal() {
       style.merge_matched_block(declarations);
       source(
         &style,
         CascadeOrigin::Author,
-        layers.next().unwrap_or_default(),
-        rule_ids.next().unwrap_or_default(),
+        declarations.layer,
+        STYLE_ATTRIBUTE + 1 + declarations.position,
       );
     }
 
@@ -3430,18 +3412,13 @@ impl RenderContext {
       source(&style, CascadeOrigin::Author, usize::MAX, STYLE_ATTRIBUTE);
     }
 
-    // Important declarations reverse layer order.
-    for declarations in matched_declarations
-      .unlayered_important()
-      .iter()
-      .chain(matched_declarations.layered_important())
-    {
+    for declarations in matched_declarations.important() {
       style.merge_matched_block(declarations);
       source(
         &style,
         CascadeOrigin::AuthorImportant,
-        layers.next().unwrap_or_default(),
-        rule_ids.next().unwrap_or_default(),
+        declarations.layer,
+        STYLE_ATTRIBUTE + 1 + declarations.position,
       );
     }
 

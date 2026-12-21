@@ -1070,7 +1070,7 @@ macro_rules! define_style {
           self
             .declarations
             .iter()
-            .any(|declaration| declaration.affected_longhands().contains(&LonghandId::AnimationName))
+            .any(|declaration| declaration.affects(LonghandId::AnimationName))
         }
 
         /// Blink's `StyleCascade::Apply`, with `animations` cascading as the animation origin: above
@@ -1118,75 +1118,77 @@ macro_rules! define_style {
             custom_properties.push((name.clone(), value.clone(), animation));
           }
 
-          let declared_custom_properties =
-            declare_custom_properties(&mut style, parent, &custom_properties, &[]);
-          // The `var()` values of `font-size` and `line-height`, which a registered custom property
-          // reads through its font-relative units, a revert keyword's taken from what it rolls back
-          // to.
-          let fonts = [LonghandId::FontSize, LonghandId::LineHeight].map(|longhand| {
-            let sets = |(declaration, _): &(StyleDeclaration, CascadeSource)| {
-              declaration.affected_longhands().contains(&longhand)
-            };
-            let winner = declarations.iter().rposition(sets)?;
-            let target = revert_target(
-              &declarations,
-              winner,
-              |(_, source)| *source,
-              |(declaration, _)| match declaration {
-                StyleDeclaration::CssWideKeyword(_, keyword) => Some(*keyword),
-                _ => None,
-              },
-              sets,
-            )?;
+          if !custom_properties.is_empty() || style.custom_properties.has_registrations() {
+            let declared_custom_properties =
+              declare_custom_properties(&mut style, parent, &custom_properties, &[]);
+            // The `var()` values of `font-size` and `line-height`, which a registered custom property
+            // reads through its font-relative units, a revert keyword's taken from what it rolls back
+            // to.
+            let fonts = [LonghandId::FontSize, LonghandId::LineHeight].map(|longhand| {
+              let sets = |(declaration, _): &(StyleDeclaration, CascadeSource)| {
+                declaration.affects(longhand)
+              };
+              let winner = declarations.iter().rposition(sets)?;
+              let target = revert_target(
+                &declarations,
+                winner,
+                |(_, source)| *source,
+                |(declaration, _)| match declaration {
+                  StyleDeclaration::CssWideKeyword(_, keyword) => Some(*keyword),
+                  _ => None,
+                },
+                sets,
+              )?;
 
-            declarations[target].0.deferred()
-          });
-          let font_values =
-            fonts.map(|deferred| deferred.map(|deferred| deferred.specified_value.as_str()));
-          let mut cycles = resolve_declared_custom_properties(
-            &mut style,
-            &declared_custom_properties,
-            parent,
-            font_values,
-            is_document_root,
-          );
-          // A CSS-wide keyword `var()` substitutes applies as one written out does, as Blink reads
-          // it after substitution, so the element's custom properties resolve again with the
-          // values it gives them.
-          let rolled_back = substituted_rollbacks(&style, &custom_properties);
-
-          if !rolled_back.is_empty() {
-            declare_custom_properties(&mut style, parent, &custom_properties, &rolled_back);
-            cycles = resolve_declared_custom_properties(
+              declarations[target].0.deferred()
+            });
+            let font_values =
+              fonts.map(|deferred| deferred.map(|deferred| deferred.specified_value.as_str()));
+            let mut cycles = resolve_declared_custom_properties(
               &mut style,
               &declared_custom_properties,
               parent,
               font_values,
               is_document_root,
             );
-          }
+            // A CSS-wide keyword `var()` substitutes applies as one written out does, as Blink reads
+            // it after substitution, so the element's custom properties resolve again with the
+            // values it gives them.
+            let rolled_back = substituted_rollbacks(&style, &custom_properties);
 
-          if cycles.contains(&true) {
-            let invalid: SmallVec<[DeferredDeclaration; 2]> = fonts
-              .into_iter()
-              .zip(cycles)
-              .filter_map(|(deferred, cycle)| deferred.filter(|_| cycle).cloned())
-              .collect();
+            if !rolled_back.is_empty() {
+              declare_custom_properties(&mut style, parent, &custom_properties, &rolled_back);
+              cycles = resolve_declared_custom_properties(
+                &mut style,
+                &declared_custom_properties,
+                parent,
+                font_values,
+                is_document_root,
+              );
+            }
 
-            declarations = declarations
-              .into_iter()
-              .flat_map(|(declaration, source)| -> SmallVec<[(StyleDeclaration, CascadeSource); 8]> {
-                let unset = declaration
-                  .deferred()
-                  .filter(|deferred| invalid.contains(deferred))
-                  .map(|deferred| deferred.property.expand_keyword(CssWideKeyword::Unset));
+            if cycles.contains(&true) {
+              let invalid: SmallVec<[DeferredDeclaration; 2]> = fonts
+                .into_iter()
+                .zip(cycles)
+                .filter_map(|(deferred, cycle)| deferred.filter(|_| cycle).cloned())
+                .collect();
 
-                match unset {
-                  Some(unset) => unset.into_iter().map(|declaration| (declaration, source)).collect(),
-                  None => smallvec![(declaration, source)],
-                }
-              })
-              .collect();
+              declarations = declarations
+                .into_iter()
+                .flat_map(|(declaration, source)| -> SmallVec<[(StyleDeclaration, CascadeSource); 8]> {
+                  let unset = declaration
+                    .deferred()
+                    .filter(|deferred| invalid.contains(deferred))
+                    .map(|deferred| deferred.property.expand_keyword(CssWideKeyword::Unset));
+
+                  match unset {
+                    Some(unset) => unset.into_iter().map(|declaration| (declaration, source)).collect(),
+                    None => smallvec![(declaration, source)],
+                  }
+                })
+                .collect();
+            }
           }
 
           apply_winning_declarations(&mut style, parent, declarations, animations);
@@ -1626,6 +1628,10 @@ macro_rules! define_style {
 
         /// Whether applying this declaration sets `longhand`.
         pub(crate) fn affects(&self, longhand: LonghandId) -> bool {
+          if let Some(value) = self.value_longhand() {
+            return value == longhand;
+          }
+
           self.affected_longhands().contains(&longhand)
         }
 
@@ -2906,18 +2912,14 @@ pub(crate) trait AnimationOrigin {
 fn apply_winning_declarations(
   style: &mut ComputedStyle,
   parent: &ComputedStyle,
-  declarations: SmallVec<[(StyleDeclaration, CascadeSource); 8]>,
+  mut declarations: SmallVec<[(StyleDeclaration, CascadeSource); 8]>,
   animations: Option<&dyn AnimationOrigin>,
 ) {
   static HIGH_PRIORITY: LazyLock<[PropertyMask; 2]> = LazyLock::new(LonghandId::high_priority);
 
   let custom_properties = style.custom_properties.clone();
-  // The longhand declarations the one at `index` stands for once `var()` substitutes into it, each
-  // with the physical longhand it sets, the last first. Substituted on demand, so that a value
-  // that loses is never kept.
-  let expand = |index: usize, rtl: bool| {
-    let (declaration, source) = &declarations[index];
-
+  // A rollback can reach a declaration hidden by the winner, including a shorthand with `var()`.
+  let expand = |&(ref declaration, source): &(StyleDeclaration, CascadeSource), rtl: bool| {
     declaration
       .clone()
       .substituted(&custom_properties)
@@ -2926,56 +2928,54 @@ fn apply_winning_declarations(
       .map(move |declaration| {
         let longhand = declaration.longhand_id().physical(rtl);
 
-        (declaration, *source, longhand)
+        (declaration, source, longhand)
       })
   };
-  // What the declaration `declaration` at `index` from `source` for the physical `target` cascades
-  // to: itself, the weaker declaration its revert keyword rolls back to, or `unset` on `target`,
-  // with the source it lands on, `None` for `unset`.
   let resolve = |mut declaration: StyleDeclaration,
                  mut source: CascadeSource,
-                 index: usize,
+                 earlier: &[(StyleDeclaration, CascadeSource)],
                  target: LonghandId,
                  rtl: bool| {
-    let mut before = index;
+    let mut before = earlier.len();
 
     while let StyleDeclaration::CssWideKeyword(_, keyword) = declaration
       && keyword.reverts()
     {
-      let rollback = (0..before).rev().find_map(|earlier| {
-        expand(earlier, rtl)
+      let rollback = (0..before).rev().find_map(|i| {
+        expand(&earlier[i], rtl)
           .find(|(_, _, longhand)| *longhand == target)
           .filter(|(_, candidate, _)| source.reverts_to(keyword, *candidate))
-          .map(|(candidate, candidate_source, _)| (earlier, candidate, candidate_source))
+          .map(|(candidate, candidate_source, _)| (i, candidate, candidate_source))
       });
-      let Some((earlier, candidate, candidate_source)) = rollback else {
+      let Some((index, candidate, candidate_source)) = rollback else {
         return (
           StyleDeclaration::CssWideKeyword(target, CssWideKeyword::Unset),
           None,
         );
       };
 
-      (before, declaration, source) = (earlier, candidate, candidate_source);
+      (before, declaration, source) = (index, candidate, candidate_source);
     }
     (declaration, Some(source))
   };
   if let Some((index, (declaration, source, _))) = (0..declarations.len())
     .rev()
-    .filter(|&index| {
-      declarations[index]
-        .0
-        .affected_longhands()
-        .contains(&LonghandId::Direction)
-    })
+    .filter(|&index| declarations[index].0.affects(LonghandId::Direction))
     .find_map(|index| {
-      expand(index, false)
+      expand(&declarations[index], false)
         .find(|(_, _, longhand)| *longhand == LonghandId::Direction)
         .map(|expanded| (index, expanded))
     })
   {
-    resolve(declaration, source, index, LonghandId::Direction, false)
-      .0
-      .apply(style, Some(parent));
+    resolve(
+      declaration,
+      source,
+      &declarations[..index],
+      LonghandId::Direction,
+      false,
+    )
+    .0
+    .apply(style, Some(parent));
   }
 
   // Approximate: the declared `direction` maps the logical longhands, where Blink applies an
@@ -2992,21 +2992,25 @@ fn apply_winning_declarations(
   let mut animated = animations.map_or_else(PropertyMask::new, AnimationOrigin::longhands);
   let mut winners: SmallVec<[(usize, usize, LonghandId, StyleDeclaration); 8]> = SmallVec::new();
 
-  for index in (0..declarations.len()).rev() {
-    // A declaration that sets only longhands a later one won is not substituted.
-    if declarations[index]
-      .0
-      .affected_longhands()
-      .iter()
-      .all(|longhand| seen.contains(&longhand.physical(rtl)))
+  while let Some((declaration, source)) = declarations.pop() {
+    let index = declarations.len();
+
+    if declaration.deferred().is_some()
+      && declaration
+        .affected_longhands()
+        .iter()
+        .all(|longhand| seen.contains(&longhand.physical(rtl)))
     {
       continue;
     }
-    for (declaration, source, longhand) in expand(index, rtl) {
+
+    let mut accept = |declaration: StyleDeclaration| {
+      let longhand = declaration.longhand_id().physical(rtl);
+
       if !seen.insert(longhand) {
-        continue;
+        return;
       }
-      let (resolved, landed) = resolve(declaration, source, index, longhand, rtl);
+      let (resolved, landed) = resolve(declaration, source, &declarations, longhand, rtl);
 
       // An important declaration hides the animation origin below it, unless its revert keyword
       // rolls back past it to a normal declaration or to none, as Blink's `FindRevertRule` then
@@ -3015,6 +3019,18 @@ fn apply_winning_declarations(
         important.insert(longhand);
       }
       winners.push((phase(longhand), index, longhand, resolved));
+    };
+
+    if declaration.deferred().is_some() {
+      for expanded in declaration
+        .substituted(&custom_properties)
+        .into_iter()
+        .rev()
+      {
+        accept(expanded);
+      }
+    } else {
+      accept(declaration);
     }
   }
   winners.sort_unstable_by_key(|&(phase, index, ..)| (phase, index));

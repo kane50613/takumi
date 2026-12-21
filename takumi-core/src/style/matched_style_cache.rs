@@ -39,7 +39,7 @@ impl MatchedStyleKey {
     parent_color: AbsoluteColor,
   ) -> Self {
     Self {
-      rules: matched.rules().into(),
+      rules: matched.rules().collect(),
       isolate,
       parent_color: parent_color.key(),
       parent_font_size: parent_sizing.font_size.to_bits(),

@@ -349,7 +349,7 @@ mod tests {
     tree_order(root)
       .iter()
       .zip(&matched)
-      .filter(|(_, matched)| !matched.element().unlayered_normal().is_empty())
+      .filter(|(_, matched)| !matched.element().normal().is_empty())
       .filter_map(|(node, _)| node.id().map(str::to_owned))
       .collect()
   }
