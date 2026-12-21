@@ -8,6 +8,7 @@ mod rule;
 mod utility;
 mod variant;
 
+use crate::decimal::ParseDecimal;
 use std::{
   borrow::Cow,
   convert::Infallible,
@@ -19,8 +20,8 @@ pub(crate) use namespace::Namespace;
 pub(crate) use rule::{TwRule, TwSelector};
 use serde::{Deserialize, Deserializer, de::Error as DeError};
 pub(crate) use variant::{Breakpoint, BreakpointOverrides};
-use xxhash_rust::xxh3::xxh3_64;
 
+use crate::hash64;
 use crate::{
   resources::cache::{ENTRY_OVERHEAD, KindStore, Weighed},
   sort_key::sort_by,
@@ -100,7 +101,7 @@ impl TailwindCache {
   /// The rules `source` compiles to, compiled once across the renders that send it.
   pub(crate) fn compile(&self, source: &str) -> Rules {
     let compiled = self
-      .get_or_insert_with(xxh3_64(source.as_bytes()), || {
+      .get_or_insert_with(hash64(source.as_bytes()), || {
         let rules = compile(source);
         // Counts the compiled rules, not the heap their declarations own.
         let bytes = source.len()
@@ -216,10 +217,7 @@ impl<'de> Deserialize<'de> for TailwindValues {
 
 /// The percentage a `/50` colour modifier spells, within `0..=100`.
 pub(crate) fn parse_opacity_modifier(modifier: &str) -> Option<f32> {
-  modifier
-    .parse::<f32>()
-    .ok()
-    .filter(|percentage| (0.0..=100.0).contains(percentage))
+  f32::parse_decimal(modifier).filter(|percentage| (0.0..=100.0).contains(percentage))
 }
 
 /// `color` mixed with transparent the way Tailwind's opacity modifier compiles.

@@ -3,6 +3,9 @@
 
 use std::rc::Rc;
 
+use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
+
 use super::{
   font_data_for_range_set::FontDataForRangeSet,
   font_face::PendingFace,
@@ -11,10 +14,9 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 use crate::text::character::has_likely_script;
-use rustc_hash::FxHashSet;
 
 /// Blink's `HintCharList`.
-pub(crate) type HintCharList = Vec<char>;
+pub(crate) type HintCharList = SmallVec<[char; 16]>;
 
 /// Blink's `FallbackStage`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +37,7 @@ pub(crate) struct FontFallbackIterator<'a> {
   fallback_stage: FallbackStage,
   font_fallback_priority: FontFallbackPriority,
   previously_asked_for_hint: FxHashSet<char>,
-  /// The faces returned whole, by font blob id and face index: Blink's typeface ids.
+  /// Faces returned whole after the first candidate, by font blob id and face index.
   unique_font_data_for_range_sets_returned: FxHashSet<(u64, u32)>,
   first_candidate: Option<FontDataForRangeSet>,
   /// Blink's `tracked_loading_range_sets_`.
@@ -144,11 +146,21 @@ impl<'a> FontFallbackIterator<'a> {
     let Some(font_data) = candidate.font_data() else {
       return self.next(hint_list);
     };
-    let candidate_id = (font_data.face.typeface.id, font_data.face.typeface.index);
+    let id = |font: &SimpleFontData| (font.face.typeface.id, font.face.typeface.index);
+    let candidate_id = id(font_data);
 
-    if self
-      .unique_font_data_for_range_sets_returned
-      .contains(&candidate_id)
+    let Some(first) = &self.first_candidate else {
+      self.first_candidate = Some(candidate.clone());
+      return candidate;
+    };
+
+    if (first.is_entire_range()
+      && first
+        .font_data()
+        .is_some_and(|font| id(font) == candidate_id))
+      || self
+        .unique_font_data_for_range_sets_returned
+        .contains(&candidate_id)
     {
       return self.next(hint_list);
     }
@@ -157,10 +169,6 @@ impl<'a> FontFallbackIterator<'a> {
       self
         .unique_font_data_for_range_sets_returned
         .insert(candidate_id);
-    }
-
-    if self.first_candidate.is_none() {
-      self.first_candidate = Some(candidate.clone());
     }
 
     candidate

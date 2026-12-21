@@ -3,8 +3,8 @@
 use std::{borrow::Cow, collections::VecDeque, rc::Rc};
 
 use harfrust::{
-  Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphId, GlyphInfo,
-  GlyphPosition, Language, ShapeOptions, ShaperFont, shape,
+  Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphId, Language, ShapeOptions,
+  ShaperFont, shape,
 };
 use icu_properties::{PropertyNamesShort, props::Script};
 use skrifa::MetadataProvider;
@@ -38,23 +38,6 @@ use crate::{
 
 /// Blink's `ShouldSubpixelPosition`.
 const SHOULD_SUBPIXEL_POSITION: bool = true;
-
-/// A shaped `hb_buffer_t`: its glyphs, and their positions in 16.16 pixels.
-pub(crate) struct HarfBuzzBuffer {
-  pub(crate) infos: Vec<GlyphInfo>,
-  pub(crate) positions: Vec<GlyphPosition>,
-  direction: HbDirection,
-}
-
-impl HarfBuzzBuffer {
-  /// `HB_DIRECTION_IS_FORWARD`.
-  pub(crate) fn is_forward(&self) -> bool {
-    matches!(
-      self.direction,
-      HbDirection::LeftToRight | HbDirection::TopToBottom
-    )
-  }
-}
 
 /// Blink's `ReshapeQueueItemAction`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,7 +83,7 @@ struct RangeContext<'a> {
   text_direction: TextDirection,
   start: usize,
   end: usize,
-  font_features: Vec<Feature>,
+  buffer: Buffer,
   reshape_queue: VecDeque<ReshapeQueueItem>,
 }
 
@@ -113,7 +96,7 @@ impl<'a> RangeContext<'a> {
       text_direction,
       start,
       end,
-      font_features: font.description.features.clone(),
+      buffer: Buffer::new(),
       reshape_queue: VecDeque::new(),
     }
   }
@@ -205,15 +188,14 @@ fn round_harfbuzz_position(value: &mut i32) {
 }
 
 /// Blink's `ShapeRange`.
-#[allow(clippy::too_many_arguments)]
 fn shape_range(
-  mut buffer: Buffer,
+  buffer: &mut Buffer,
   font_features: &[Feature],
   current_font: &SimpleFontData,
   current_run_script: Script,
   direction: HbDirection,
   language: Option<&Language>,
-) -> Option<HarfBuzzBuffer> {
+) -> Option<()> {
   let range_funcs = current_font
     .face
     .unicode_range
@@ -229,7 +211,7 @@ fn shape_range(
   buffer.set_direction(direction);
   shape(
     &shaper_font,
-    &mut buffer,
+    buffer,
     ShapeOptions::new()
       .plan(Some(&plan))
       .features(font_features)
@@ -237,51 +219,37 @@ fn shape_range(
   )
   .ok()?;
 
-  let glyphs = buffer;
   // Approximate: Blink's HarfBuzz scales Skia's advances; see #2001.
   let scale = f64::from(current_font.size) * 65536.0 / f64::from(current_font.units_per_em);
   let to_harfbuzz_position = |units: i32| (f64::from(units) * scale).round() as i32;
-  let positions = glyphs
-    .glyph_positions()
-    .iter()
-    .map(|position| {
-      let mut position = *position;
+  for position in buffer.glyph_positions_mut() {
+    position.x_advance = to_harfbuzz_position(position.x_advance);
+    position.y_advance = to_harfbuzz_position(position.y_advance);
+    position.x_offset = to_harfbuzz_position(position.x_offset);
+    position.y_offset = to_harfbuzz_position(position.y_offset);
 
-      position.x_advance = to_harfbuzz_position(position.x_advance);
-      position.y_advance = to_harfbuzz_position(position.y_advance);
-      position.x_offset = to_harfbuzz_position(position.x_offset);
-      position.y_offset = to_harfbuzz_position(position.y_offset);
+    if !SHOULD_SUBPIXEL_POSITION {
+      round_harfbuzz_position(&mut position.x_offset);
+      round_harfbuzz_position(&mut position.y_offset);
+      round_harfbuzz_position(&mut position.x_advance);
+      round_harfbuzz_position(&mut position.y_advance);
+    }
+  }
 
-      if !SHOULD_SUBPIXEL_POSITION {
-        round_harfbuzz_position(&mut position.x_offset);
-        round_harfbuzz_position(&mut position.y_offset);
-        round_harfbuzz_position(&mut position.x_advance);
-        round_harfbuzz_position(&mut position.y_advance);
-      }
-
-      position
-    })
-    .collect();
-
-  Some(HarfBuzzBuffer {
-    infos: glyphs.glyph_infos().to_vec(),
-    positions,
-    direction,
-  })
+  Some(())
 }
 
 /// Blink's `ComputeSlice`.
 fn compute_slice(
   range_data: &RangeContext<'_>,
   current_queue_item: &ReshapeQueueItem,
-  buffer: &HarfBuzzBuffer,
   old_glyph_index: usize,
   new_glyph_index: usize,
 ) -> BufferSlice {
-  let glyph_info = &buffer.infos;
+  let glyph_info = range_data.buffer.glyph_infos();
   let num_glyphs = glyph_info.len();
   let shape_end = range_data.shape_end(current_queue_item);
-  let (start_character_index, num_characters) = if buffer.is_forward() {
+  let (start_character_index, num_characters) = if range_data.text_direction == TextDirection::Ltr {
     let start_character_index = glyph_info[old_glyph_index].cluster as usize;
     let num_characters = if new_glyph_index == num_glyphs {
       shape_end - start_character_index
@@ -311,25 +279,23 @@ fn compute_slice(
 
 /// Blink's `QueueCharacters`.
 fn queue_characters(
-  range_data: &mut RangeContext<'_>,
+  reshape_queue: &mut VecDeque<ReshapeQueueItem>,
   font_cycle_queued: &mut bool,
   slice: &BufferSlice,
   font_stage: FallbackFontStage,
 ) {
   if !*font_cycle_queued {
-    range_data
-      .reshape_queue
-      .push_back(if font_stage.needs_queue_reset() {
-        ReshapeQueueItem::RESET
-      } else {
-        ReshapeQueueItem::NEXT_FONT
-      });
+    reshape_queue.push_back(if font_stage.needs_queue_reset() {
+      ReshapeQueueItem::RESET
+    } else {
+      ReshapeQueueItem::NEXT_FONT
+    });
     *font_cycle_queued = true;
   }
 
   debug_assert!(slice.num_characters > 0);
 
-  range_data.reshape_queue.push_back(ReshapeQueueItem::range(
+  reshape_queue.push_back(ReshapeQueueItem::range(
     slice.start_character_index,
     slice.num_characters,
   ));
@@ -619,10 +585,10 @@ impl<'t> HarfBuzzShaper<'t> {
         }
       }
 
-      let mut buffer = Buffer::new();
+      range_data.buffer.reset();
 
       case_map_intend.fill_buffer(
-        &mut buffer,
+        &mut range_data.buffer,
         language.map(Language::as_str),
         self.text,
         shape_start,
@@ -645,21 +611,23 @@ impl<'t> HarfBuzzShaper<'t> {
         .filter(|feature| !font.description.feature_setting_tags.contains(&feature.tag));
       let font_features: Cow<'_, [Feature]> =
         if caps_features.is_empty() && adjusted_font.face.feature_settings.is_empty() {
-          Cow::Borrowed(&range_data.font_features)
+          Cow::Borrowed(&font.description.features)
         } else {
           resolved_features
             .copied()
             .chain(caps_features.into_iter().map(FontFeature::into_harfrust))
-            .chain(range_data.font_features.iter().copied())
+            .chain(font.description.features.iter().copied())
             .collect()
         };
 
-      let Some(buffer) = shape_range(
-        buffer,
+      let direction = range_data.harfbuzz_direction();
+
+      let Some(()) = shape_range(
+        &mut range_data.buffer,
         &font_features,
         &adjusted_font,
         segment.script,
-        range_data.harfbuzz_direction(),
+        direction,
         shaping_language.as_ref(),
       ) else {
         continue;
@@ -674,7 +642,6 @@ impl<'t> HarfBuzzShaper<'t> {
         &mut fallback_stage,
         ignore_variation_selectors,
         result,
-        &buffer,
       );
     }
   }
@@ -719,12 +686,11 @@ impl<'t> HarfBuzzShaper<'t> {
     fallback_stage: &mut FallbackFontStage,
     ignore_variation_selectors: bool,
     shape_result: &mut ShapeResult,
-    buffer: &HarfBuzzBuffer,
   ) {
     let mut current_cluster_result = ClusterResult::Unknown;
     let mut previous_cluster_result = ClusterResult::Unknown;
     let mut current_cluster = 0;
-    let glyph_info = &buffer.infos;
+    let glyph_info = range_data.buffer.glyph_infos();
     let num_glyphs = glyph_info.len();
     let mut last_change_glyph_index = 0;
     let mut previous_cluster_start_glyph_index = 0;
@@ -742,7 +708,6 @@ impl<'t> HarfBuzzShaper<'t> {
         current_run_script,
         slice,
         shape_result,
-        buffer,
       );
     };
 
@@ -780,7 +745,6 @@ impl<'t> HarfBuzzShaper<'t> {
           let slice = compute_slice(
             range_data,
             current_queue_item,
-            buffer,
             last_change_glyph_index,
             previous_cluster_start_glyph_index,
           );
@@ -788,7 +752,12 @@ impl<'t> HarfBuzzShaper<'t> {
           if current_cluster_result == ClusterResult::Shaped
             && !fallback_stage.is_last_font_to_shape()
           {
-            queue_characters(range_data, font_cycle_queued, &slice, *fallback_stage);
+            queue_characters(
+              &mut range_data.reshape_queue,
+              font_cycle_queued,
+              &slice,
+              *fallback_stage,
+            );
           } else {
             commit(range_data, shape_result, slice);
           }
@@ -819,24 +788,32 @@ impl<'t> HarfBuzzShaper<'t> {
       let before = compute_slice(
         range_data,
         current_queue_item,
-        buffer,
         last_change_glyph_index,
         previous_cluster_start_glyph_index,
       );
       let last = compute_slice(
         range_data,
         current_queue_item,
-        buffer,
         previous_cluster_start_glyph_index,
         num_glyphs,
       );
 
       if current_cluster_result == ClusterResult::Shaped {
-        queue_characters(range_data, font_cycle_queued, &before, *fallback_stage);
+        queue_characters(
+          &mut range_data.reshape_queue,
+          font_cycle_queued,
+          &before,
+          *fallback_stage,
+        );
         commit(range_data, shape_result, last);
       } else {
         commit(range_data, shape_result, before);
-        queue_characters(range_data, font_cycle_queued, &last, *fallback_stage);
+        queue_characters(
+          &mut range_data.reshape_queue,
+          font_cycle_queued,
+          &last,
+          *fallback_stage,
+        );
       }
 
       return;
@@ -845,13 +822,17 @@ impl<'t> HarfBuzzShaper<'t> {
     let slice = compute_slice(
       range_data,
       current_queue_item,
-      buffer,
       last_change_glyph_index,
       num_glyphs,
     );
 
     if current_cluster_result == ClusterResult::NotDef && !fallback_stage.is_last_font_to_shape() {
-      queue_characters(range_data, font_cycle_queued, &slice, *fallback_stage);
+      queue_characters(
+        &mut range_data.reshape_queue,
+        font_cycle_queued,
+        &slice,
+        *fallback_stage,
+      );
     } else {
       commit(range_data, shape_result, slice);
     }
@@ -865,7 +846,6 @@ impl<'t> HarfBuzzShaper<'t> {
     current_run_script: Script,
     slice: BufferSlice,
     shape_result: &mut ShapeResult,
-    buffer: &HarfBuzzBuffer,
   ) {
     let direction = range_data.harfbuzz_direction();
     let script = icu_script_to_hb_script(current_run_script);
@@ -885,7 +865,7 @@ impl<'t> HarfBuzzShaper<'t> {
         run,
         current_slice.start_glyph_index,
         current_slice.num_glyphs,
-        buffer,
+        &range_data.buffer,
       );
 
       debug_assert!(current_slice.start_glyph_index + current_slice.num_glyphs >= next_start_glyph);
@@ -908,7 +888,7 @@ impl<'t> HarfBuzzShaper<'t> {
         num_glyphs: next_num_glyphs,
       };
 
-      if buffer.is_forward() {
+      if range_data.text_direction == TextDirection::Ltr {
         run_start_index = current_slice.start_character_index;
       }
     }

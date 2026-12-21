@@ -11,7 +11,7 @@ use std::{
 
 use rustc_hash::FxHashMap;
 use skrifa::{FontRef, raw::TableProvider};
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::Xxh3Default;
 
 use super::{FontError, FontRegistry, FontSource, Fonts, FontsSnapshot, SharedBytes};
 use crate::{
@@ -50,7 +50,7 @@ pub(crate) struct DocumentKey {
 }
 
 fn digest(value: &impl Hash) -> u64 {
-  let mut hasher = Xxh3::new();
+  let mut hasher = Xxh3Default::new();
 
   value.hash(&mut hasher);
   hasher.finish()

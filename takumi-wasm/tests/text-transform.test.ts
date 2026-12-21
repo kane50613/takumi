@@ -41,13 +41,19 @@ describe("text the host case maps and segments", () => {
     expect(
       await runsOf(`<p style="text-transform: capitalize">ǆungla ᾳδω ﬁne ბავშვი o'neil</p>`),
     ).toEqual(["ǅungla ᾼδω ﬁne ბავშვი O'neil"]);
+    expect(
+      await runsOf(`<p style="text-transform: capitalize">𝔞bc déjà o’neil ǆungla</p>`),
+    ).toEqual(["𝔞bc Déjà O’neil ǅungla"]);
   });
 
   test("breaks anywhere only between grapheme clusters", async () => {
-    expect(await runsOf(`<p style="width: 1px; line-break: anywhere">e\u0301a👩‍👩‍👧</p>`)).toEqual([
-      "e\u0301",
+    expect(await runsOf(`<p style="width: 1px; line-break: anywhere">abc</p>`)).toEqual([
       "a",
-      "👩‍👩‍👧",
+      "b",
+      "c",
     ]);
+    expect(await runsOf(`<p style="width: 1px; line-break: anywhere">🪐be\u0301c👩‍👩‍👧xy</p>`)).toEqual(
+      ["🪐", "b", "e\u0301", "c", "👩‍👩‍👧", "x", "y"],
+    );
   });
 });

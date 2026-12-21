@@ -1,6 +1,6 @@
 //! Blink's [`InlineNode`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node.cc).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, mem::take, rc::Rc};
 
 use icu_properties::props::Script;
 
@@ -52,7 +52,9 @@ struct Frame<'c> {
   node: &'c RenderNode,
   parent: Option<&'c RenderNode>,
   is_inline: bool,
-  children: Vec<Child<'c>>,
+  marker: Option<&'c RenderNode>,
+  own_text: bool,
+  children: &'c [RenderNode],
 }
 
 impl<'c> Frame<'c> {
@@ -78,22 +80,30 @@ impl<'c> Frame<'c> {
     is_inline: bool,
     has_inline_children: bool,
   ) -> Self {
-    let mut children: Vec<Child<'c>> = node.marker().map(Child::Box).into_iter().collect();
-
-    children.push(Child::OwnText);
-
-    if has_inline_children {
-      children.extend(node.children_after_marker().iter().map(Child::Box));
-    }
-
-    children.reverse();
-
     Self {
       node,
       parent,
       is_inline,
-      children,
+      marker: node.marker(),
+      own_text: true,
+      children: if has_inline_children {
+        node.children_after_marker()
+      } else {
+        &[]
+      },
     }
+  }
+
+  fn next_child(&mut self) -> Option<Child<'c>> {
+    if let Some(marker) = self.marker.take() {
+      return Some(Child::Box(marker));
+    }
+
+    if take(&mut self.own_text) {
+      return Some(Child::OwnText);
+    }
+
+    self.children.split_off_first().map(Child::Box)
   }
 
   /// Blink's `FindSymbolMarkerLayoutText`: whether this box's text is a symbol marker's.
@@ -208,11 +218,12 @@ impl<'c> InlineNode<'c> {
 
     builder.enter_block(self.block);
 
-    while let Some(mut frame) = stack.pop() {
-      let Some(child) = frame.children.pop() else {
+    while let Some(frame) = stack.last_mut() {
+      let Some(child) = frame.next_child() else {
         if frame.is_inline {
           builder.exit_inline(frame.node);
         }
+        stack.pop();
 
         continue;
       };
@@ -229,12 +240,8 @@ impl<'c> InlineNode<'c> {
               builder.set_is_symbol_marker();
             }
           }
-
-          stack.push(frame);
         }
         Child::Box(node) => {
-          stack.push(frame);
-
           // An out-of-flow box does not float: CSS 2.1 §9.7 computes its `float` to `none`, which
           // takumi's computed style leaves as specified.
           if node.is_out_of_flow() {

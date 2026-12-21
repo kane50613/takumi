@@ -1,7 +1,7 @@
 //! Soft wrap opportunities from ICU4X's UAX #14 segmenter with Chromium's overrides, in place of
 //! Blink's LGPL `LazyLineBreakIterator`.
 
-use std::{ops::RangeInclusive, rc::Rc};
+use std::rc::Rc;
 
 use icu_segmenter::{
   LineSegmenter,
@@ -13,104 +13,64 @@ use crate::text::{
   segmenter::grapheme_boundaries,
 };
 
-/// Whether a line breaks between two ASCII characters where a table overrides UAX #14.
+/// Chromium's printable ASCII pairs from `LineBreakData::FillAscii`.
 struct AsciiLineBreakTable {
-  /// For each `before` character, a bit for each `after` character the table overrides.
-  overridden: [u128; 128],
-  /// For each `before` character, a bit for each `after` character it breaks before.
-  allow: [u128; 128],
+  before: [u8; 128],
+  after: [u8; 128],
 }
 
 impl AsciiLineBreakTable {
   const fn new() -> Self {
-    Self {
-      overridden: [0; 128],
-      allow: [0; 128],
-    }
-  }
+    const HYPHEN: u8 = 1;
+    const QUESTION: u8 = 2;
+    const OTHER: u8 = 4;
 
-  /// Overrides every pair of a character in `before` and one in `after`, a later call winning.
-  const fn with_pairs(
-    mut self,
-    before: RangeInclusive<char>,
-    after: RangeInclusive<char>,
-    allow: bool,
-  ) -> Self {
-    let mut mask = 0_u128;
-    let mut after_char = *after.start() as u32;
+    let mut table = Self {
+      before: [0; 128],
+      after: [0; 128],
+    };
+    let mut byte = b'!';
 
-    while after_char <= *after.end() as u32 {
-      mask |= 1 << after_char;
-      after_char += 1;
-    }
-
-    let mut before_char = *before.start() as usize;
-
-    while before_char <= *before.end() as usize {
-      self.overridden[before_char] |= mask;
-      self.allow[before_char] = if allow {
-        self.allow[before_char] | mask
-      } else {
-        self.allow[before_char] & !mask
+    while byte < 128 {
+      table.before[byte as usize] = match byte {
+        b'-' => HYPHEN,
+        b'?' => QUESTION,
+        b'$'
+        | b'\''
+        | b'('
+        | b'/'
+        | b'0'..=b'9'
+        | b'<'
+        | b'@'
+        | b'A'..=b'Z'
+        | b'['
+        | b'^'..=b'`'
+        | b'a'..=b'z'
+        | b'{'
+        | 127 => 0,
+        _ => OTHER,
       };
-      before_char += 1;
+      table.after[byte as usize] = match byte {
+        b'(' | b'<' | b'[' | b'{' => HYPHEN | QUESTION | OTHER,
+        b'!' | b')' | b',' | b'.' | b'/' | b':' | b';' | b'?' | b']' | b'}' => 0,
+        b'"' | b'\'' => HYPHEN,
+        b'$' | b'0'..=b'9' => QUESTION,
+        _ => HYPHEN | QUESTION,
+      };
+      byte += 1;
     }
-
-    self
+    table
   }
 
   const fn lookup(&self, before: char, after: char) -> Option<bool> {
-    let (before, after) = (before as u32, after as u32);
-
-    if before >= 128 || after >= 128 || self.overridden[before as usize] & (1 << after) == 0 {
+    if before < '!' || before > '\u{7f}' || after < '!' || after > '\u{7f}' {
       return None;
     }
-
-    Some(self.allow[before as usize] & (1 << after) != 0)
+    Some(self.before[before as usize] & self.after[after as usize] != 0)
   }
 }
 
-/// Chromium's breaks between printable ASCII characters, as parley_engine's
-/// `CHROMIUM_LINE_BREAK_OVERRIDE` builds them from Chromium's `kLineBreakTable`.
-static CHROMIUM_LINE_BREAK_TABLE: AsciiLineBreakTable = {
-  const ALL: RangeInclusive<char> = '!'..='\u{7f}';
-
-  AsciiLineBreakTable::new()
-    .with_pairs(ALL, ALL, false)
-    .with_pairs(ALL, '('..='(', true)
-    .with_pairs(ALL, '<'..='<', true)
-    .with_pairs(ALL, '['..='[', true)
-    .with_pairs(ALL, '{'..='{', true)
-    .with_pairs('-'..='-', ALL, true)
-    .with_pairs('?'..='?', ALL, true)
-    .with_pairs('-'..='-', '$'..='$', false)
-    .with_pairs(ALL, '!'..='!', false)
-    .with_pairs('?'..='?', '"'..='"', false)
-    .with_pairs('?'..='?', '\''..='\'', false)
-    .with_pairs(ALL, ')'..=')', false)
-    .with_pairs(ALL, ','..=',', false)
-    .with_pairs(ALL, '.'..='.', false)
-    .with_pairs(ALL, '/'..='/', false)
-    .with_pairs('-'..='-', '0'..='9', false)
-    .with_pairs(ALL, ':'..=':', false)
-    .with_pairs(ALL, ';'..=';', false)
-    .with_pairs(ALL, '?'..='?', false)
-    .with_pairs(ALL, ']'..=']', false)
-    .with_pairs(ALL, '}'..='}', false)
-    .with_pairs('$'..='$', ALL, false)
-    .with_pairs('\''..='\'', ALL, false)
-    .with_pairs('('..='(', ALL, false)
-    .with_pairs('/'..='/', ALL, false)
-    .with_pairs('0'..='9', ALL, false)
-    .with_pairs('<'..='<', ALL, false)
-    .with_pairs('@'..='@', ALL, false)
-    .with_pairs('A'..='Z', ALL, false)
-    .with_pairs('['..='[', ALL, false)
-    .with_pairs('^'..='`', ALL, false)
-    .with_pairs('a'..='z', ALL, false)
-    .with_pairs('{'..='{', ALL, false)
-    .with_pairs('\u{7f}'..='\u{7f}', ALL, false)
-};
+static CHROMIUM_LINE_BREAK_TABLE: AsciiLineBreakTable = AsciiLineBreakTable::new();
 
 /// Whether Chromium breaks between `before` and `after` where it overrides UAX #14.
 fn chromium_line_break_override(
@@ -130,6 +90,13 @@ fn chromium_line_break_override(
   // A minus sign before a digit reads as a negative number unless it follows a word.
   if before == '-' && after.is_ascii_digit() {
     return Some(before_before.is_some_and(|character| character.is_ascii_alphanumeric()));
+  }
+
+  // UAX #14 LB19 and LB19a. U+0085 is a mandatory break, handled by the caller.
+  if (after == '\u{2019}' && ('!'..='\u{ff}').contains(&before) && before != '-')
+    || (before == '\u{2019}' && ('!'..='\u{ff}').contains(&after))
+  {
+    return Some(false);
   }
 
   CHROMIUM_LINE_BREAK_TABLE.lookup(before, after)
@@ -239,20 +206,7 @@ impl<'a> LineBreakIterator<'a> {
         LineBreakType::Normal | LineBreakType::BreakCharacter => LineBreakWordOption::Normal,
       });
 
-      // Blink asks ICU only where its ASCII table cannot decide, so segment the text once, on the
-      // first such pair.
-      let mut icu_breakable: Option<Vec<bool>> = None;
-      let mut icu_breaks_before = |position: usize| {
-        icu_breakable.get_or_insert_with(|| {
-          let mut icu_breakable = vec![false; text.len() + 1];
-
-          for position in LineSegmenter::new_for_non_complex_scripts(options).segment_str(text) {
-            icu_breakable[position] = true;
-          }
-
-          icu_breakable
-        })[position]
-      };
+      let mut segmented = false;
 
       // Under `word-break: break-all`, Chromium's table allows breaks but no longer prevents them.
       let line_break_override = |before_before, before, after| {
@@ -271,9 +225,21 @@ impl<'a> LineBreakIterator<'a> {
           Some((before, _)) if is_mandatory_break(before) || is_mandatory_break(character) => false,
           Some((SOFT_HYPHEN, _)) if disable_soft_hyphen => false,
           Some((before, before_before)) => {
-            line_break_override(before_before, before, character)
-              .unwrap_or_else(|| icu_breaks_before(position))
-              || after_break_space
+            line_break_override(before_before, before, character).unwrap_or_else(|| {
+              if !segmented {
+                for boundary in
+                  LineSegmenter::new_for_non_complex_scripts(options).segment_str(text)
+                {
+                  // Earlier positions already have Chromium's overrides.
+                  if boundary >= position {
+                    breakable[boundary] = true;
+                  }
+                }
+                segmented = true;
+              }
+
+              breakable[position]
+            }) || after_break_space
           }
           None => false,
         };
@@ -337,7 +303,7 @@ mod tests {
     options::{LineBreakOptions, LineBreakStrictness as IcuStrictness, LineBreakWordOption},
   };
 
-  use super::{BreakOptions, LineBreakIterator, LineBreakStrictness};
+  use super::{BreakOptions, LineBreakIterator, LineBreakStrictness, LineBreakType};
   use crate::text::character::is_mandatory_break;
 
   fn breaks(text: &str, options: BreakOptions) -> Vec<usize> {
@@ -346,6 +312,60 @@ mod tests {
     (1..text.len())
       .filter(|&offset| opportunities[offset])
       .collect()
+  }
+
+  #[test]
+  fn right_single_quotation_mark_matches_icu() {
+    let mut text: String = (b'!'..=0xff)
+      .flat_map(|byte| [char::from(byte), '’'])
+      .collect();
+
+    text.push_str("あ’一’、’。’，’");
+    for (strictness, icu_strictness) in [
+      (LineBreakStrictness::Strict, IcuStrictness::Strict),
+      (LineBreakStrictness::Normal, IcuStrictness::Normal),
+      (LineBreakStrictness::Loose, IcuStrictness::Loose),
+    ] {
+      for (break_type, word_option) in [
+        (LineBreakType::Normal, LineBreakWordOption::Normal),
+        (LineBreakType::BreakAll, LineBreakWordOption::BreakAll),
+        (LineBreakType::KeepAll, LineBreakWordOption::KeepAll),
+      ] {
+        let mut options = LineBreakOptions::default();
+
+        options.strictness = Some(icu_strictness);
+        options.word_option = Some(word_option);
+        let expected: Vec<_> = LineSegmenter::new_for_non_complex_scripts(options)
+          .segment_str(&text)
+          .filter(|&i| {
+            i > 0
+              && i < text.len()
+              && !text[..i]
+                .chars()
+                .next_back()
+                .is_some_and(is_mandatory_break)
+          })
+          .collect();
+
+        assert_eq!(
+          breaks(
+            &text,
+            BreakOptions {
+              strictness,
+              break_type,
+              ..BreakOptions::default()
+            }
+          ),
+          expected
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn icu_preserves_overrides_before_and_after_the_first_non_ascii_pair() {
+    assert_eq!(breaks("a\nb中c\nd", BreakOptions::default()), [3, 6]);
+    assert_eq!(breaks("a-1中a-1", BreakOptions::default()), [2, 3, 6, 8]);
   }
 
   /// `line-break: strict` keeps a small kana with the character before it, as UAX #14 classes it

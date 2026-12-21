@@ -6,10 +6,11 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
+import { optimizeWasm } from "./binaryen";
 
 const [pkgDir, baseName, rulesFile, ...optFlags] = process.argv.slice(2);
 
-if (!rulesFile) {
+if (!pkgDir || !baseName || !rulesFile) {
   throw new Error(
     "usage: bun scripts/wasm-split.mts <pkg dir> <glue base name> <chunk rules> [wasm-opt flags...]",
   );
@@ -25,15 +26,17 @@ if (!process.env.RUSTFLAGS?.includes("-Zmerge-functions=disabled")) {
 
 const primary = join(pkgDir, `${baseName}_bg.wasm`);
 const glue = join(pkgDir, `${baseName}.js`);
-/**
- * Each chunk, the path fragments of the functions it may take, such as `takumi_pdf::`, those of its
- * entries, which code outside the chunk calls once the chunk has loaded, and the wasm-opt flags it
- * adds.
- */
-const rules: Record<string, { entries: string[]; functions: string[]; optimize?: string[] }> =
-  JSON.parse(readFileSync(rulesFile, "utf8"));
-const chunks = Object.keys(rules);
+/** The name fragments that identify a chunk's functions and the entries callers reach from outside. */
+const rules = Object.entries<{ entries: string[]; functions: string[] }>(
+  JSON.parse(readFileSync(rulesFile, "utf8")),
+);
+const chunks = rules.map(([chunk]) => chunk);
+const [firstChunk] = chunks;
 const chunkFile = (chunk: string) => join(pkgDir, `${baseName}_${chunk}.wasm`);
+
+if (!firstChunk) {
+  throw new Error(`${rulesFile} must name at least one chunk`);
+}
 
 /** A cursor over a module's bytes. */
 class Reader {
@@ -43,7 +46,13 @@ class Reader {
   ) {}
 
   byte(): number {
-    return this.bytes[this.offset++];
+    const byte = this.bytes[this.offset++];
+
+    if (byte === undefined) {
+      throw new Error("unexpected end of WebAssembly module");
+    }
+
+    return byte;
   }
 
   /** An unsigned LEB128 integer. */
@@ -124,9 +133,10 @@ function skipExpression(reader: Reader): void {
   }
 }
 
-/** The functions the module's element segments hold, which code can reach through a table. */
-function tableTargets(bytes: Uint8Array): Set<number> {
-  const targets = new Set<number>();
+/** The function in each slot the module's element segments fill, which code can reach through a table. */
+function tableSlots(bytes: Uint8Array): number[] {
+  const slots: number[] = [];
+  const add = (index: number) => slots.push(index);
 
   for (const [id, section] of new Reader(bytes).sections()) {
     if (id !== 9) {
@@ -151,18 +161,18 @@ function tableTargets(bytes: Uint8Array): Set<number> {
       for (let elements = section.u32(); elements > 0; elements--) {
         if (flags & 4) {
           if (section.byte() === 0xd2) {
-            targets.add(section.u32());
+            add(section.u32());
           }
 
           skipExpression(section);
         } else {
-          targets.add(section.u32());
+          add(section.u32());
         }
       }
     }
   }
 
-  return targets;
+  return slots;
 }
 
 /**
@@ -217,36 +227,91 @@ function placeholderTable(bytes: Uint8Array): string {
   throw new Error("no chunk fills a table the primary module exports");
 }
 
-/** A function's name without the crate hashes, as in `takumi_pdf[0123abcd]::`, which change between builds. */
-const pathOf = (name: string) => name.replaceAll(/\[[0-9a-f]+\]/g, "");
+/** The chunks whose rules match a function after stripping the crate hashes that change between builds. */
+function named(name: string, kind: "functions" | "entries"): string[] {
+  const path = name.replaceAll(/\[[0-9a-f]+\]/g, "");
+  const matches: string[] = [];
 
-/** The chunks whose `fragments` of `kind` name a function. */
-const named = (name: string, kind: "functions" | "entries") =>
-  chunks.filter((chunk) => rules[chunk][kind].some((fragment) => pathOf(name).includes(fragment)));
+  for (const [chunk, rule] of rules) {
+    if (rule[kind].some((fragment) => path.includes(fragment))) {
+      matches.push(chunk);
+    }
+  }
+
+  return matches;
+}
+
+/** The calls between `file`'s functions, and the functions it exports and imports, by name. */
+async function callGraph(file: string) {
+  const callers = new Map<string, string[]>();
+  const callees = new Map<string, string[]>();
+  const exported = new Set<string>();
+  const imported = new Set<string>();
+  const graph = await $`wasm-opt ${file} --print-call-graph --quiet`.text();
+
+  for (const line of graph.split("\n")) {
+    const call = /^\s*"(.+)" -> "(.+)";/.exec(line);
+
+    if (call?.[1] && call[2]) {
+      callers.getOrInsertComputed(call[2], () => []).push(call[1]);
+      callees.getOrInsertComputed(call[1], () => []).push(call[2]);
+    } else if (line.includes('fillcolor="gray"')) {
+      exported.add(/^\s*"(.+)" \[/.exec(line)?.[1] ?? "");
+    } else if (line.includes('fillcolor="turquoise"')) {
+      imported.add(/^\s*"(.+)" \[/.exec(line)?.[1] ?? "");
+    }
+  }
+
+  return { callers, callees, exported, imported };
+}
+
+/** The name of the function in each table slot of `bytes`. */
+function slotNames(bytes: Uint8Array): string[] {
+  const names = functionNames(bytes);
+
+  return tableSlots(bytes).map((index) => names.get(index) ?? "");
+}
+
+// Rust builds a function per type it monomorphizes, so identical bodies repeat across the outputs.
+// Binaryen keeps one of each, and a function that takes over another takes its callers and its
+// table slots too. Callers stay in view of the rules below, but a slot is not: a function that
+// took over the slot of one the rules give another home would load its chunk on whatever render
+// calls through that slot, so it stays in the primary module.
+const slotsBefore = slotNames(readFileSync(primary));
+const callersBefore = (await callGraph(primary)).callers;
+
+// The split strips names. Sorting here keeps the remaining instantiations of each generic
+// close enough for Brotli to reuse their instruction sequences.
+await $`wasm-opt ${primary} -g --duplicate-function-elimination --reorder-functions-by-name -o ${primary}`;
 
 const input = readFileSync(primary);
 const names = functionNames(input);
-const callers = new Map<string, string[]>();
-const callees = new Map<string, string[]>();
-const exported = new Set<string>();
-const imported = new Set<string>();
+const { callers, callees, exported, imported } = await callGraph(primary);
+const slotsAfter = slotNames(input);
 
-for (const line of (
-  await $`wasm-opt ${primary} --print-call-graph -o ${join(tmpdir(), `takumi-split-${process.pid}.wasm`)}`.text()
-).split("\n")) {
-  const call = /^\s*"(.+)" -> "(.+)";/.exec(line);
-
-  if (call) {
-    callers.set(call[2], [...(callers.get(call[2]) ?? []), call[1]]);
-    callees.set(call[1], [...(callees.get(call[1]) ?? []), call[2]]);
-  } else if (line.includes('fillcolor="gray"')) {
-    exported.add(/^\s*"(.+)" \[/.exec(line)?.[1] ?? "");
-  } else if (line.includes('fillcolor="turquoise"')) {
-    imported.add(/^\s*"(.+)" \[/.exec(line)?.[1] ?? "");
-  }
+if (slotsAfter.length !== slotsBefore.length) {
+  throw new Error("duplicate function elimination changed the table's slots");
 }
 
-rmSync(join(tmpdir(), `takumi-split-${process.pid}.wasm`), { force: true });
+const home = (name: string) => named(name, "functions").join();
+const pinned = new Set(
+  slotsAfter.filter((name, slot) => home(name) !== home(slotsBefore[slot] ?? "")),
+);
+
+// An entry runs once its chunk loads, so one that took over a function the core binary calls would
+// load the chunk on renders that never asked for it.
+for (const name of names.values()) {
+  if (named(name, "entries").length === 0) {
+    continue;
+  }
+
+  const known = new Set(callersBefore.get(name));
+  const taken = (callers.get(name) ?? []).filter((caller) => !known.has(caller));
+
+  if (taken.length > 0) {
+    throw new Error(`the entry ${name} took over a function ${taken.join(", ")} call`);
+  }
+}
 
 // The rules name the candidates. One stays in the primary module when code outside its chunk can
 // call it, through an export or directly, unless the rules name it an entry. A function a table
@@ -257,7 +322,7 @@ const chunkOf = new Map<string, string>();
 for (const name of names.values()) {
   const [chunk, ...others] = named(name, "functions");
 
-  if (chunk && others.length === 0 && !imported.has(name)) {
+  if (chunk && others.length === 0 && !imported.has(name) && !pinned.has(name)) {
     chunkOf.set(name, chunk);
   }
 }
@@ -288,11 +353,12 @@ for (let changed = true; changed;) {
 // the pass above left out comes back the same way. Each chunk starts from every such function its
 // code reaches and drops those something else calls, which keeps a recursive helper together with
 // its callers.
-const indirect = new Set([...tableTargets(input)].map((index) => names.get(index)));
+const indirect = new Set(slotsAfter);
 // A table holds a function the rules name for the chunk only through code that has its types.
 const eligible = (name: string, chunk: string) =>
   !chunkOf.has(name) &&
   !imported.has(name) &&
+  !pinned.has(name) &&
   !exported.has(name) &&
   (!indirect.has(name) || named(name, "functions").join() === chunk);
 
@@ -351,11 +417,6 @@ writeFileSync(
 
 const split = (input: string, output: string, prefix: string, ...flags: string[]) =>
   $`wasm-split --multi-split ${input} --manifest=${manifest} ${flags} -o ${output} --out-prefix=${prefix} --import-namespace=primary --placeholder-namespace-prefix=placeholder --export-prefix=split.`;
-const optimize = (file: string, names: string, flags: readonly string[] = []) =>
-  $`bun ${join(import.meta.dir, "wasm-opt.mts")} ${file} ${optFlags} ${flags}`.env({
-    ...process.env,
-    WASM_NAMES_OUT: names,
-  });
 // CI sets this to keep copies with function names for `twiggy`.
 const namesFile = process.env.WASM_NAMES_OUT;
 
@@ -364,22 +425,25 @@ try {
     // A split that keeps names also names the exports it adds after each function, so the copies
     // with names come from a split of their own.
     const named = join(tmpdir(), `takumi-split-${process.pid}`);
+    const base = namesFile.replace(/\.wasm$/, "");
+    const copies = [
+      { file: `${named}.wasm`, output: namesFile },
+      ...chunks.map((chunk) => ({
+        file: `${named}_${chunk}.wasm`,
+        output: `${base}_${chunk}.wasm`,
+      })),
+    ];
 
-    await split(primary, `${named}.wasm`, `${named}_`, "-g");
+    try {
+      await split(primary, `${named}.wasm`, `${named}_`, "-g");
 
-    for (const [file, copy, flags] of [
-      [`${named}.wasm`, namesFile, []] as const,
-      ...chunks.map(
-        (chunk) =>
-          [
-            `${named}_${chunk}.wasm`,
-            namesFile.replace(/\.wasm$/, `_${chunk}.wasm`),
-            rules[chunk].optimize,
-          ] as const,
-      ),
-    ]) {
-      await optimize(file, copy, flags);
-      rmSync(file, { force: true });
+      for (const { file, output } of copies) {
+        await optimizeWasm(file, optFlags, output);
+      }
+    } finally {
+      for (const { file } of copies) {
+        rmSync(file, { force: true });
+      }
     }
   }
 
@@ -388,12 +452,10 @@ try {
   rmSync(manifest, { force: true });
 }
 
-const table = placeholderTable(readFileSync(chunkFile(chunks[0])));
+const table = placeholderTable(readFileSync(chunkFile(firstChunk)));
 
-await optimize(primary, "");
-
-for (const chunk of chunks) {
-  await optimize(chunkFile(chunk), "", rules[chunk].optimize);
+for (const file of [primary, ...chunks.map(chunkFile)]) {
+  await optimizeWasm(file, optFlags);
 }
 
 // The glue instantiates the primary module, so it hands over the placeholders the chunks replace
@@ -422,7 +484,7 @@ for (const [from, to] of edits) {
 const lines = source.split("\n");
 
 lines.splice(
-  lines[0].startsWith("/* @ts-self-types") ? 1 : 0,
+  source.startsWith("/* @ts-self-types") ? 1 : 0,
   0,
   'import { bindChunks, chunkImports } from "../src/chunks";',
 );

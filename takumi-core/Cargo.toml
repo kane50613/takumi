@@ -35,7 +35,7 @@ rustc-hash.workspace = true
 workspace = true
 optional = true
 
-[dependencies.image-webp]
+[target.'cfg(target_arch = "wasm32")'.dependencies.image-webp]
 workspace = true
 optional = true
 
@@ -55,11 +55,11 @@ features = ["png", "jpeg", "webp", "gif"]
 workspace = true
 optional = true
 
-[dependencies.png]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.crc32fast]
 workspace = true
 optional = true
 
-[dependencies.crc32fast]
+[dependencies.png]
 workspace = true
 optional = true
 
@@ -152,6 +152,7 @@ fragmentation = []
 
 [dev-dependencies]
 flate2.workspace = true
+image-webp.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies.wuff]

@@ -119,12 +119,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arrayvec"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -500,7 +494,7 @@ checksum = "ad5208a115eaba24916f7456929832e310a81518c641f93fee4f89aa93aa3675"
 dependencies = [
  "cfg-if",
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -551,16 +545,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "euclid"
-version = "0.22.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1a05365e3b1c6d1650318537c7460c6923f1abdd272ad6842baa2b509957a06"
-dependencies = [
- "num-traits",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -642,7 +627,7 @@ checksum = "7faf4684e58845f735514afb09ff7404ab7c26faf9f4d84dbc783a691256ee07"
 dependencies = [
  "io-lifetimes",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -774,10 +759,11 @@ dependencies = [
 [[package]]
 name = "harfrust"
 version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=e5154572fcbb7fa7c5e9a47b5393f7c309498b72#e5154572fcbb7fa7c5e9a47b5393f7c309498b72"
+source = "git+https://github.com/kane50613/harfrust?rev=441a32e23cec4ad85ebe74b61b3692927e67c912#441a32e23cec4ad85ebe74b61b3692927e67c912"
 dependencies = [
  "bitflags",
  "bytemuck",
+ "icu_properties",
  "read-fonts",
  "smallvec",
 ]
@@ -1069,18 +1055,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kurbo"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b60dfc32f652b926df6192e55525b16d186c69d47876c3ead4da5cc9f8450e2"
-dependencies = [
- "arrayvec",
- "euclid",
- "polycool",
- "smallvec",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1286,8 +1260,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 [[package]]
 name = "pdf-writer"
 version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753"
+source = "git+https://github.com/kane50613/pdf-writer?rev=ce64887601172bc5c2fb3aad897e22e3a748635f#ce64887601172bc5c2fb3aad897e22e3a748635f"
 dependencies = [
  "bitflags",
  "itoa",
@@ -1387,21 +1360,12 @@ dependencies = [
 [[package]]
 name = "png"
 version = "0.18.1"
-source = "git+https://github.com/kane50613/image-png?rev=666af62f375c853e3890f8f41075804ca2ee3597#666af62f375c853e3890f8f41075804ca2ee3597"
+source = "git+https://github.com/kane50613/image-png?rev=48461b1104921b190de16f250f4e3a4fdbfb2c49#48461b1104921b190de16f250f4e3a4fdbfb2c49"
 dependencies = [
  "bitflags",
  "fdeflate",
  "flate2",
  "miniz_oxide",
-]
-
-[[package]]
-name = "polycool"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50596ddc09eb5ad5f75cacd40209568e66df71baf86e1499a0e99c4cff12a5a6"
-dependencies = [
- "arrayvec",
 ]
 
 [[package]]
@@ -1574,7 +1538,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1831,6 +1795,7 @@ dependencies = [
  "arc-swap",
  "brotli-decompressor",
  "dlmalloc",
+ "harfrust",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
@@ -1938,7 +1903,7 @@ dependencies = [
  "image-webp",
  "indexmap",
  "itoa",
- "kurbo",
+ "js-sys",
  "pdf-writer",
  "png",
  "pretty_assertions",
@@ -1948,7 +1913,6 @@ dependencies = [
  "smallvec",
  "takumi-core",
  "typed-builder",
- "write-fonts",
  "xmp-writer",
  "yoke",
  "zune-jpeg",
@@ -2207,7 +2171,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2311,19 +2275,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "18e241e21bf0690cf99541caedf959c02c24f36f0bafec8f142ed4e6505ba774"
 dependencies = [
  "bitflags",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "write-fonts"
-version = "0.54.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
-dependencies = [
- "font-types",
- "indexmap",
- "kurbo",
- "log",
- "read-fonts",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -30,8 +30,6 @@ pub enum WriterError {
   ///
   /// [`SerializeSettings`]: crate::writer::SerializeSettings
   Validation(Vec<(ValidationError, Validators)>),
-  /// A hard limit of the selected PDF version was exceeded.
-  Limit(LimitError),
   /// A duplicate [`Tag::id`] was provided.
   ///
   /// [`Tag::id`]: crate::writer::interchange::tagging::Tag::id
@@ -46,10 +44,6 @@ pub enum WriterError {
   /// The third argument contains the error message.
   #[cfg(feature = "images")]
   Image(Image, Option<Location>, String),
-  /// A sixteen bit image was used, even though it isn't
-  /// supported by the used PDF version (only available in PDF 1.5+).
-  #[cfg(feature = "images")]
-  SixteenBitImage(Image, Option<Location>),
 }
 
 impl Display for WriterError {
@@ -64,7 +58,6 @@ impl Display for WriterError {
           if count == 1 { "error" } else { "errors" }
         )
       }
-      WriterError::Limit(error) => write!(f, "PDF version limit exceeded: {error}"),
       WriterError::DuplicateTagId(id, location) => {
         write!(
           f,
@@ -80,77 +73,16 @@ impl Display for WriterError {
         write_location(f, *location)?;
         write!(f, ": {message}")
       }
-      #[cfg(feature = "images")]
-      WriterError::SixteenBitImage(_, location) => {
-        write!(
-          f,
-          "sixteen bit images require PDF 1.5 or newer, but the selected PDF version does not support them"
-        )?;
-        write_location(f, *location)
-      }
     }
   }
 }
 
-impl Error for WriterError {
-  fn source(&self) -> Option<&(dyn Error + 'static)> {
-    match self {
-      WriterError::Limit(error) => Some(error),
-      _ => None,
-    }
-  }
-}
-
-/// A limit imposed by the selected PDF version.
-#[derive(Debug, PartialEq, Eq, Clone)]
-pub enum LimitError {
-  /// A float exceeded the maximum allowed size for the PDF version.
-  TooLargeFloat,
-  /// An array exceeded the maximum allowed length for the PDF version.
-  TooLongArray,
-  /// A dictionary exceeded the maximum allowed number of entries for the PDF version.
-  TooLongDictionary,
-}
-
-impl Display for LimitError {
-  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    match self {
-      LimitError::TooLargeFloat => write!(f, "a float exceeded the maximum allowed size"),
-      LimitError::TooLongArray => write!(f, "an array exceeded the maximum allowed length"),
-      LimitError::TooLongDictionary => {
-        write!(
-          f,
-          "a dictionary exceeded the maximum allowed number of entries"
-        )
-      }
-    }
-  }
-}
-
-impl Error for LimitError {}
+impl Error for WriterError {}
 
 fn write_location(f: &mut Formatter<'_>, location: Option<Location>) -> fmt::Result {
   if let Some(location) = location {
     write!(f, " at location {location}")
   } else {
     Ok(())
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use std::error::Error as _;
-
-  use super::{LimitError, WriterError};
-
-  #[test]
-  fn writer_error_implements_error() {
-    let error = WriterError::Limit(LimitError::TooLongArray);
-
-    assert_eq!(
-      error.to_string(),
-      "PDF version limit exceeded: an array exceeded the maximum allowed length"
-    );
-    assert!(error.source().is_some());
   }
 }

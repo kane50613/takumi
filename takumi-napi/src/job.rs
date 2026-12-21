@@ -96,13 +96,13 @@ impl Document<RendererState> for JobDocument {
     }
   }
 
-  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<JobOutput> {
+  fn finish(&mut self, streams: Vec<Vec<u8>>) -> Result<Rendering<JobOutput>> {
     match self {
       Self::Image(document) => {
-        Document::<RendererState>::finish(&mut **document, streams).map(JobOutput::Image)
+        Ok(Document::<RendererState>::finish(&mut **document, streams)?.map(JobOutput::Image))
       }
       Self::Pdf(document) => {
-        Document::<RendererState>::finish(&mut **document, streams).map(JobOutput::Pdf)
+        Ok(Document::<RendererState>::finish(&mut **document, streams)?.map(JobOutput::Pdf))
       }
     }
   }

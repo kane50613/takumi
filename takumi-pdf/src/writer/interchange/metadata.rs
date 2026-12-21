@@ -15,7 +15,7 @@ use crate::options::XmpSchema;
 
 use crate::writer::{
   configure::{Configuration, PdfVersion, ValidationError},
-  serialize::SerializeContext,
+  serialize::{SerializeContext, SerializeSettings},
 };
 
 /// Metadata for a PDF document.
@@ -146,10 +146,18 @@ impl Metadata {
     self
   }
 
+  /// Registers the validation errors the metadata gives `sc`, which writing it to XMP no longer
+  /// sees.
+  pub(crate) fn validate(&self, sc: &mut SerializeContext) {
+    if self.creation_date.is_none() {
+      sc.register_validation_error(ValidationError::MissingDocumentDate);
+    }
+  }
+
   pub(crate) fn serialize_xmp_metadata(
     &self,
     xmp: &mut XmpWriter,
-    sc: &mut SerializeContext,
+    settings: &SerializeSettings,
     instance_id: &str,
   ) {
     if let Some(title) = &self.title {
@@ -166,7 +174,7 @@ impl Metadata {
     }
 
     match &self.authors {
-      Some(authors) if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf20 => {
+      Some(authors) if settings.pdf_version() >= PdfVersion::Pdf20 => {
         // PDF 2.0+ deprecates the document information dictionary, so
         // we can use the array here.
         xmp.creator(authors.iter().map(String::as_str));
@@ -209,11 +217,7 @@ impl Metadata {
       xmp.modify_date(date);
       xmp.create_date(date);
 
-      if sc
-        .serialize_settings()
-        .validators()
-        .requires_file_provenance_information()
-      {
+      if settings.validators().requires_file_provenance_information() {
         let mut history = xmp.history();
         let mut saved = history.add_event();
 
@@ -221,13 +225,7 @@ impl Metadata {
           .action(xmp_writer::ResourceEventAction::Saved)
           .when(date);
 
-        if !sc
-          .serialize_settings()
-          .validators()
-          .prohibits_instance_id_in_xmp_metadata()
-        {
-          saved.instance_id(&format!("{instance_id}_source"));
-        }
+        saved.instance_id(&format!("{instance_id}_source"));
 
         saved.finish();
 
@@ -241,16 +239,8 @@ impl Metadata {
           converted.software_agent(creator);
         }
 
-        if !sc
-          .serialize_settings()
-          .validators()
-          .prohibits_instance_id_in_xmp_metadata()
-        {
-          converted.instance_id(&format!("{instance_id}_source"));
-        }
+        converted.instance_id(&format!("{instance_id}_source"));
       }
-    } else {
-      sc.register_validation_error(ValidationError::MissingDocumentDate);
     }
   }
 

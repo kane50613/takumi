@@ -576,6 +576,12 @@ fn has_unit(value: &str, units: &[&str]) -> bool {
   )
 }
 
+/// Defers a declaration when the nesting limit prevents ruling out a variable.
+pub(super) fn needs_var_resolution(value: &str) -> bool {
+  value.bytes().any(|byte| matches!(byte, b'(' | b'[' | b'{'))
+    && contains_token_in(&mut Parser::new(value), &is_var_function, true)
+}
+
 pub(crate) fn contains_var_references(value: &str) -> bool {
   // A reference spells `var(`, or escapes it, so text with neither skips tokenizing.
   let bytes = value.as_bytes();
@@ -597,10 +603,14 @@ fn is_var_function(token: &Token<'_>) -> bool {
 
 /// Whether any token of `value`, at any depth of its blocks and functions, `matches`.
 pub(crate) fn contains_token(value: &str, matches: impl Fn(&Token<'_>) -> bool) -> bool {
-  contains_token_in(&mut Parser::new(value), &matches)
+  contains_token_in(&mut Parser::new(value), &matches, false)
 }
 
-fn contains_token_in(input: &mut Parser<'_>, matches: &impl Fn(&Token<'_>) -> bool) -> bool {
+fn contains_token_in(
+  input: &mut Parser<'_>,
+  matches: &dyn Fn(&Token<'_>) -> bool,
+  match_at_limit: bool,
+) -> bool {
   while let Ok(token) = input.next_including_whitespace_and_comments() {
     if matches(token) {
       return true;
@@ -613,13 +623,13 @@ fn contains_token_in(input: &mut Parser<'_>, matches: &impl Fn(&Token<'_>) -> bo
         | Token::CurlyBracketBlock
     ) && input
       .parse_nested_block(|input| {
-        let found = contains_token_in(input, matches);
+        let found = contains_token_in(input, matches, match_at_limit);
 
         // `parse_nested_block` fails a block its closure leaves unread.
         while input.next_including_whitespace_and_comments().is_ok() {}
         Ok::<_, ParseError<()>>(found)
       })
-      .unwrap_or(false)
+      .unwrap_or(match_at_limit)
     {
       return true;
     }
@@ -659,7 +669,7 @@ mod tests {
   use cssparser::Token;
 
   use super::{
-    contains_token, contains_var_references, is_var_function,
+    contains_token, contains_var_references, is_var_function, needs_var_resolution,
     strip_trailing_whitespace_and_comments,
   };
 
@@ -709,6 +719,16 @@ mod tests {
       strip_trailing_whitespace_and_comments("foo\\  \t"),
       "foo\\ "
     );
+  }
+
+  #[test]
+  fn unresolved_nesting_defers_without_reporting_a_reference() {
+    let nested = format!("{}7px{}", "(".repeat(100), ")".repeat(100));
+
+    assert!(needs_var_resolution(&nested));
+    assert!(!contains_var_references(&nested));
+    assert!(!needs_var_resolution("calc(1px + 2px)"));
+    assert!(needs_var_resolution(r"calc(1px + v\61r(--width))"));
   }
 
   #[test]

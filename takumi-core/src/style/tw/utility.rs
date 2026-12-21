@@ -1,6 +1,7 @@
 //! The utilities, keyed by root as Tailwind's [`Utilities`](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/src/utilities.ts)
 //! registers them: a root alone, as `border` is, or a root and a value, as `border-2` is.
 
+use crate::decimal::ParseDecimal;
 use std::sync::Arc;
 
 use phf::phf_map;
@@ -346,7 +347,7 @@ fn var_expression(
   }
 
   // `max-w-4` multiplies `--spacing` where `max-w-prose` reads `--container-prose`.
-  if suffix.parse::<f32>().is_ok() && namespaces.contains(&Namespace::Spacing) {
+  if f32::parse_decimal(suffix).is_some() && namespaces.contains(&Namespace::Spacing) {
     let sign = if negative { "-" } else { "" };
 
     return Some((

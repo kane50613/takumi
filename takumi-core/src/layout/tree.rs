@@ -54,7 +54,7 @@ use crate::{
   layout_unit::{BoxStrut, LayoutUnit},
   matching::{
     MatchRoot, MatchedDeclarationsView, NodeMatchedDeclarations, QueryContainer, QueryContainers,
-    QueryFont, RuleId, match_stylesheets_in_containers,
+    QueryFont, match_stylesheets_in_containers,
   },
   painter::OwnContent,
   resources::font::PrimaryFontMetrics,
@@ -1816,10 +1816,7 @@ pub(crate) fn push_tight<T>(entries: &mut Vec<T>, item: T) {
 }
 
 /// Stable-sorts flex/grid children by `order`, keeping source order for ties.
-fn sort_children_by_order(children: &mut [NodeId], mut child_order: impl FnMut(NodeId) -> i32) {
-  if children.iter().all(|&child_id| child_order(child_id) == 0) {
-    return;
-  }
+fn sort_children_by_order(children: &mut [NodeId], child_order: impl Fn(NodeId) -> i32) {
   sort_by_key(children, |&child_id| child_order(child_id));
 }
 
@@ -2696,16 +2693,18 @@ impl RenderNode {
         parent.list_ordinals = finished.list_ordinals;
       }
 
-      let boxes = finished.finish(&mut walk.counters);
+      let mut roots = Vec::new();
+      let boxes = stack
+        .last_mut()
+        .map_or(&mut roots, |parent| &mut parent.rendered_children);
 
-      let Some(parent) = stack.last_mut() else {
-        return boxes
+      finished.finish(&mut walk.counters, boxes);
+      if stack.is_empty() {
+        return roots
           .into_iter()
           .next()
           .unwrap_or_else(|| RenderNode::empty(parent_context));
-      };
-
-      parent.rendered_children.extend(boxes);
+      }
     }
   }
 
@@ -3133,8 +3132,9 @@ impl PendingRenderNode {
 
     let has_generated_children =
       marker_ordinal.is_some() || pseudo_before.is_some() || pseudo_after.is_some();
-    let mut rendered_children = Vec::with_capacity(children.len() + 3);
-    rendered_children.extend(pseudo_before.into_iter().flatten());
+    let mut rendered_children = pseudo_before.map_or_else(Vec::new, Vec::from);
+
+    rendered_children.reserve_exact(children.len() + usize::from(pseudo_after.is_some()));
 
     // As Blink's `CanHaveWhitespaceChildren` does, a flex or grid container drops white-space-only
     // text that no text precedes, whatever its `white-space`. The element's own text comes first.
@@ -3172,9 +3172,8 @@ impl PendingRenderNode {
     }
   }
 
-  /// Closes the node once every child is rendered, leaving it in `counters`. It gives the boxes
-  /// that take its place in its parent: itself, or its children when it is `display: contents`.
-  fn finish(mut self, counters: &mut CountersAttachmentContext) -> Vec<RenderNode> {
+  /// Appends this box to its parent, or its children for `display: contents`.
+  fn finish(mut self, counters: &mut CountersAttachmentContext, boxes: &mut Vec<RenderNode>) {
     let control = TextControl::of(&self.node);
 
     if control.is_none()
@@ -3190,11 +3189,13 @@ impl PendingRenderNode {
     }
 
     if self.context.style.base_data.display == Display::Contents {
-      return self.finish_contents();
+      boxes.extend(self.finish_contents());
+      return;
     }
 
     if let Some(control) = control {
-      return vec![self.finish_text_control(control)];
+      boxes.push(self.finish_text_control(control));
+      return;
     }
 
     // Text a table part holds itself goes into an anonymous child, as a run of text would. White
@@ -3242,7 +3243,7 @@ impl PendingRenderNode {
       render_node.attach_marker(marker);
     }
 
-    vec![render_node]
+    boxes.push(render_node);
   }
 
   /// Closes a `display: contents` element, whose own text becomes an anonymous inline of its
@@ -3355,18 +3356,6 @@ impl RenderContext {
     // A matched rule keeps one identity across its normal and important blocks, after the
     // identities of the blocks that are no stylesheet's rule.
     const STYLE_ATTRIBUTE: usize = 4;
-    let mut matched_rules: SmallVec<[RuleId; 8]> = SmallVec::new();
-    let mut rule_ids = matched_declarations.rules().iter().map(|&(id, _)| {
-      let position = matched_rules
-        .iter()
-        .position(|&seen| seen == id)
-        .unwrap_or_else(|| {
-          matched_rules.push(id);
-          matched_rules.len() - 1
-        });
-
-      STYLE_ATTRIBUTE + 1 + position
-    });
 
     let direction = node_layers.direction;
 
@@ -3405,19 +3394,13 @@ impl RenderContext {
 
     source(&style, CascadeOrigin::PresentationalHint, 0, 3);
 
-    let mut layers = matched_declarations.layers().iter().copied();
-
-    for declarations in matched_declarations
-      .layered_normal()
-      .iter()
-      .chain(matched_declarations.unlayered_normal())
-    {
+    for declarations in matched_declarations.normal() {
       style.merge_matched_block(declarations);
       source(
         &style,
         CascadeOrigin::Author,
-        layers.next().unwrap_or_default(),
-        rule_ids.next().unwrap_or_default(),
+        declarations.layer,
+        STYLE_ATTRIBUTE + 1 + declarations.position,
       );
     }
 
@@ -3433,18 +3416,13 @@ impl RenderContext {
       source(&style, CascadeOrigin::Author, usize::MAX, STYLE_ATTRIBUTE);
     }
 
-    // Important declarations reverse layer order.
-    for declarations in matched_declarations
-      .unlayered_important()
-      .iter()
-      .chain(matched_declarations.layered_important())
-    {
+    for declarations in matched_declarations.important() {
       style.merge_matched_block(declarations);
       source(
         &style,
         CascadeOrigin::AuthorImportant,
-        layers.next().unwrap_or_default(),
-        rule_ids.next().unwrap_or_default(),
+        declarations.layer,
+        STYLE_ATTRIBUTE + 1 + declarations.position,
       );
     }
 

@@ -352,10 +352,11 @@
     }
   },
   "scripts": {
-    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' && bun ../scripts/wasm-split.mts pkg takumi_wasm chunks.json && bun build:js",
+    "build": "bun ../scripts/wasm-build.mts && bun build:js",
     "build:js": "tsdown",
     "build:debug": "wasm-pack build --no-pack --dev --out-dir pkg --target web -- --locked && bun build:js",
     "publish-lint": "attw --pack . && publint --strict .",
+    "size": "bun ../scripts/wasm-size.mts",
     "typecheck": "bun check"
   },
   "dependencies": {

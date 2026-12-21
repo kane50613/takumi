@@ -109,9 +109,10 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
   fn step(&mut self) {
     let rest = self.rest;
-    let markup = rest.as_bytes().windows(2).position(|pair| match *pair {
-      [b'<', next] => next.is_ascii_alphabetic() || matches!(next, b'/' | b'!' | b'?'),
-      _ => false,
+    let markup = rest.match_indices('<').find_map(|(index, _)| {
+      let &next = rest.as_bytes().get(index + 1)?;
+
+      (next.is_ascii_alphabetic() || matches!(next, b'/' | b'!' | b'?')).then_some(index)
     });
 
     match markup {
@@ -374,19 +375,13 @@ impl<'a> Parser<'a> {
     let Some(name) = self.dom.element_name(element) else {
       return "";
     };
-    let close = format!("</{}", name.local);
-    let end = rest
-      .char_indices()
-      .filter(|&(_, character)| character == '<')
-      .map(|(index, _)| index)
-      .find(|&index| {
-        rest
-          .get(index..index + close.len())
-          .is_some_and(|candidate| candidate.eq_ignore_ascii_case(&close))
-          && rest
-            .get(index + close.len()..)
-            .is_some_and(|after| after.chars().next().is_none_or(is_tag_delimiter))
-      });
+    let end = rest.match_indices('<').find_map(|(index, _)| {
+      let closing = rest.get(index..)?.strip_prefix("</")?;
+      let (tag, after) = closing.split_at_checked(name.local.len())?;
+
+      (tag.eq_ignore_ascii_case(&name.local) && after.chars().next().is_none_or(is_tag_delimiter))
+        .then_some(index)
+    });
 
     let Some(end) = end else {
       self.rest = "";

@@ -1,3 +1,4 @@
+use crate::decimal::ParseDecimal;
 use std::{
   f32::consts::PI,
   fmt,
@@ -317,7 +318,7 @@ impl TailwindPropertyParser for Angle {
       return Some(Angle::zero());
     }
 
-    let angle = token.parse::<f32>().ok()?;
+    let angle = f32::parse_decimal(token)?;
 
     Some(Angle::new(angle))
   }

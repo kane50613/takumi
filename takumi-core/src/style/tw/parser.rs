@@ -1,3 +1,4 @@
+use crate::decimal::ParseDecimal;
 use std::{ops::Neg, sync::Arc};
 
 use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case};
@@ -235,7 +236,7 @@ impl<'i> FromCss<'i> for TwGradientPosition {
 impl TailwindPropertyParser for TwGradientPosition {
   fn parse_tw(token: &str) -> Option<Self> {
     let stripped = token.strip_suffix('%')?;
-    let value = stripped.parse::<f32>().ok()?;
+    let value = f32::parse_decimal(stripped)?;
     Some(TwGradientPosition(Length::Percentage(value)))
   }
 }

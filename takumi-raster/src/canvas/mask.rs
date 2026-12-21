@@ -280,6 +280,12 @@ impl AlphaOverlap {
   }
 }
 
+fn mask_row_is_empty(row: &[u8]) -> bool {
+  let (blocks, tail) = row.as_chunks::<16>();
+
+  blocks.iter().all(|block| *block == [0; 16]) && tail.iter().all(|&alpha| alpha == 0)
+}
+
 pub(crate) fn intersect_alpha_masks(
   lhs: &[u8],
   lhs_placement: Placement,
@@ -297,7 +303,7 @@ pub(crate) fn intersect_alpha_masks(
     let lhs_row = &lhs[lhs_row_start..lhs_row_start + width];
     let rhs_row = &rhs[rhs_row_start..rhs_row_start + width];
 
-    if lhs_row.iter().all(|&alpha| alpha == 0) || rhs_row.iter().all(|&alpha| alpha == 0) {
+    if mask_row_is_empty(lhs_row) || mask_row_is_empty(rhs_row) {
       continue;
     }
 
@@ -383,7 +389,7 @@ pub(crate) fn attenuate_alpha_by_mask(
     let dst_row = &mut dst[dst_row_start..dst_row_start + width];
     let mask_row = &mask[mask_row_start..mask_row_start + width];
 
-    if mask_row.iter().all(|&alpha| alpha == 0) {
+    if mask_row_is_empty(mask_row) {
       continue;
     }
 

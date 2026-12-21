@@ -1,5 +1,6 @@
 //! Compact SVG path `d` data, as SVG output and the paint document write it.
 
+use crate::decimal::ParseDecimal;
 use std::{
   f64::consts::{FRAC_PI_2, TAU},
   fmt::{self, Write as _},
@@ -536,10 +537,7 @@ impl<'a> Scanner<'a> {
       }
     }
 
-    let number = str::from_utf8(self.bytes.get(start..self.position)?)
-      .ok()?
-      .parse::<f64>()
-      .ok()?;
+    let number = f64::parse_decimal(str::from_utf8(self.bytes.get(start..self.position)?).ok()?)?;
 
     (number as f32).is_finite().then_some(number)
   }

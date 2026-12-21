@@ -2,7 +2,7 @@
 
 use js_sys::Uint8Array;
 use serde::Serialize;
-use serde_wasm_bindgen::{from_value, to_value};
+use serde_wasm_bindgen::to_value;
 use takumi_bindings_common::{
   document::{Document, Rendering},
   error_code::{ErrorCode, coded_js_error},
@@ -67,17 +67,11 @@ fn pdf_document(
     );
   };
   // A band given as a tree parses as the options do, so its warnings wait for the first read.
-  let (options, warnings) = diagnostics::collect(|| {
-    if options.is_undefined() {
-      Ok(PdfRenderOptions::default())
-    } else {
-      from_value::<PdfRenderOptions>(options)
-    }
-  });
+  let (options, warnings) = diagnostics::collect(|| PdfRenderOptions::from_js(&options));
 
   Ok(JobDocument::Pdf(Box::new(PdfDocument::new(
     source.into(),
-    options.map_err(map_error)?,
+    options?,
     warnings,
     output,
   ))))
@@ -103,8 +97,17 @@ pub(crate) fn render_pdf(
   converted(document.render(renderer, inputs)?, pdf_output)
 }
 
+/// The PDF a `document` held, from the zlib streams of the data it gave, or its next round.
+#[inline(never)]
+pub(crate) fn finish_pdf(
+  document: &mut PdfDocument<JsValue>,
+  streams: Vec<Vec<u8>>,
+) -> Result<Rendering<JsValue>, JsValue> {
+  converted(Document::<Renderer>::finish(document, streams)?, pdf_output)
+}
+
 /// What a PDF job rendered, as JavaScript receives it.
-pub(crate) fn pdf_output(rendered: PdfRendered) -> Result<JsValue, JsValue> {
+fn pdf_output(rendered: PdfRendered) -> Result<JsValue, JsValue> {
   match rendered {
     PdfRendered::Pdf(pdf) => Ok(Uint8Array::from(pdf.as_slice()).into()),
     PdfRendered::Measured(size) => Ok(

@@ -13,7 +13,7 @@ use takumi_core::{
   error::Error as TakumiError,
   geometry::{Rect, Size},
   layout::{inline::GraphemeImages, node::Node},
-  resources::{cache::Cache, font::FontError, image::ImageSource},
+  resources::{cache::Cache, deflate::DeflateError, font::FontError, image::ImageSource},
   style::{
     Color, FontFamily, Lang, Length, SizingContext, StyleSheet,
     page_rule::{PageContext, PageSize},
@@ -77,6 +77,8 @@ pub enum PdfError {
   InvalidPageRange(String),
   /// The page ranges select none of the document's pages.
   PageRangesOutOfBounds(usize),
+  /// The streams a host deflated do not finish the PDF.
+  Deflate(DeflateError),
 }
 
 impl Display for PdfError {
@@ -126,6 +128,7 @@ impl Display for PdfError {
         f,
         "The page ranges select none of the document's {pages} pages"
       ),
+      Self::Deflate(error) => write!(f, "Failed to compress the PDF's streams: {error}"),
     }
   }
 }
@@ -136,6 +139,7 @@ impl Error for PdfError {
       Self::Render(error) => Some(error),
       Self::Font(error) => Some(error),
       Self::Writer(error) => Some(error),
+      Self::Deflate(error) => Some(error),
       _ => None,
     }
   }

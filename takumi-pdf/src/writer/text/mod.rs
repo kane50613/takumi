@@ -22,10 +22,12 @@ use crate::writer::{
     type3::{ColoredGlyph, Gid, Type3Font, Type3FontMapper, Type3ID},
   },
 };
+pub(crate) mod cff;
 pub(crate) mod cid;
 pub(crate) mod font;
 pub(crate) mod glyph;
 pub(crate) mod group;
+pub(crate) mod remapper;
 pub(crate) mod type3;
 
 pub use font::*;

@@ -1,6 +1,7 @@
 use std::{assert_matches, collections::HashMap, ptr, sync::Arc};
 
 use super::{builder::TailwindDeclarationBuilder, parser::*, *};
+use crate::hash64;
 use crate::{
   Cache,
   style::{ComputedStyle, LonghandId, PropertyRule, Stamped, Style, properties::BackgroundImage},
@@ -1840,7 +1841,7 @@ fn gradient_stops_sort_as_their_tw_sort() {
     .into_iter()
     .map(|rule| rule.id)
     .collect::<Vec<_>>();
-  let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
+  let id = |token: &str| hash64(token.as_bytes());
 
   assert_eq!(
     order,
@@ -2165,7 +2166,7 @@ fn test_equal_utilities_sort_by_name_with_numbers_by_value() {
     .into_iter()
     .map(|rule| rule.id)
     .collect::<Vec<_>>();
-  let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
+  let id = |token: &str| hash64(token.as_bytes());
 
   assert_eq!(names, vec![id("p-1/2"), id("p-2"), id("p-10")]);
 }

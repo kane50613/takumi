@@ -8,7 +8,7 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
-mod chunk_container;
+pub(crate) mod chunk_container;
 mod graphics;
 mod interactive;
 mod interchange;

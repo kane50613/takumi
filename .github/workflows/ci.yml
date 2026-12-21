@@ -813,13 +813,6 @@ jobs:
       - name: Build WASM
         working-directory: takumi-wasm
         env:
-          CARGO_UNSTABLE_BUILD_STD: std,panic_abort
-          CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size
-          # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
-          # +simd128 must be repeated here or the published wasm loses SIMD
-          # Functions stay unmerged, so a chunk's function name never stands for a body the
-          # core binary shares; see scripts/wasm-split.mts.
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128 -Zmerge-functions=disabled
           WASM_NAMES_OUT: pkg/takumi_wasm_names.wasm
         run: bun run build
 
@@ -844,12 +837,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DELTA_BYTES: 20480
-        run: |
-          set -eu
-          ../.github/scripts/report-wasm-size.sh "takumi wasm" pkg/takumi_wasm_bg.wasm wasm-package
-          for chunk in raster svg pdf paint; do
-            ../.github/scripts/report-wasm-size.sh "takumi wasm $chunk chunk" "pkg/takumi_wasm_$chunk.wasm" wasm-package
-          done
+        run: bun run size
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

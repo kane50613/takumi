@@ -1,6 +1,7 @@
 //! Tailwind's variants, such as `md:`, `first:`, and `before:`: the conditions a utility applies
 //! under, and where they sort it.
 
+use crate::decimal::ParseDecimal;
 use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 
 use cssparser::{Parser, ToCss as _};
@@ -172,7 +173,7 @@ fn leading_number(text: &str) -> f64 {
     })
     .map_or(text.len(), |(index, _)| index);
 
-  text[..end].parse().unwrap_or(f64::NAN)
+  f64::parse_decimal(&text[..end]).unwrap_or(f64::NAN)
 }
 
 impl ContainerVariant {
