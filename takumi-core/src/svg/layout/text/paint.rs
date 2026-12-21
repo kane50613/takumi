@@ -123,7 +123,7 @@ impl SvgLayout<'_> {
 impl<'e> LaidOutSpan<'e> {
   /// The spans of `text`, each the consecutive fragments of one element.
   fn of(text: &LaidOutText<'e, '_>) -> Vec<Self> {
-    let mut faces: Vec<(Rc<SimpleFontData>, Rc<ResolvedFont>)> = Vec::new();
+    let mut faces: Vec<(&SimpleFontData, Rc<ResolvedFont>)> = Vec::new();
     let mut spans: Vec<(Self, Vec<&PlacedFragment<'_, '_>>)> = Vec::new();
 
     for placed in &text.fragments {
@@ -138,15 +138,12 @@ impl<'e> LaidOutSpan<'e> {
           let Some(font_data) = font_data else {
             return;
           };
-          let font = match faces
-            .iter()
-            .find(|(cached, _)| Rc::ptr_eq(cached, font_data))
-          {
+          let font = match faces.iter().find(|(cached, _)| ptr::eq(*cached, font_data)) {
             Some((_, font)) => Rc::clone(font),
             None => {
               let font = Rc::new(ResolvedFont::new(font_data));
 
-              faces.push((Rc::clone(font_data), Rc::clone(&font)));
+              faces.push((font_data, Rc::clone(&font)));
               font
             }
           };

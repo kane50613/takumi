@@ -266,16 +266,20 @@ impl GlyphStore {
     if clusters.len() != glyphs.len() || !adjoining {
       return None;
     }
-    let encoded = glyphs
-      .iter()
-      .zip(clusters)
-      .map(|(glyph, cluster)| SimpleGlyph::of(glyph, cluster.start - cluster_start, y))
-      .collect::<Option<Vec<_>>>()?;
-    let start = self.simple.len() as u32;
+    let start = self.simple.len();
 
-    self.simple.extend(encoded);
+    self.simple.reserve(glyphs.len());
+    for (glyph, cluster) in glyphs.iter().zip(clusters) {
+      let Some(encoded) = SimpleGlyph::of(glyph, cluster.start - cluster_start, y) else {
+        self.simple.truncate(start);
+        return None;
+      };
+
+      self.simple.push(encoded);
+    }
+
     Some(RunGlyphs::Simple {
-      glyphs: start..self.simple.len() as u32,
+      glyphs: start as u32..self.simple.len() as u32,
       y,
       cluster_start,
       cluster_end,

@@ -5,11 +5,10 @@ use std::{
   rc::Rc,
 };
 
-use harfrust::{Direction as HbDirection, GlyphInfo, Script as HbScript};
+use harfrust::{Buffer, Direction as HbDirection, GlyphInfo, Script as HbScript};
 
 use super::{
   glyph_data::{GlyphOffset, HarfBuzzRunGlyphData, SafeToBreak},
-  harfbuzz_shaper::HarfBuzzBuffer,
   shape_result_run::{AdjustMidCluster, BreakGlyphsOption, GlyphIndexResult, ShapeResultRun},
   shape_result_spacing::ShapeResultSpacing,
 };
@@ -888,12 +887,12 @@ impl ShapeResult {
     mut run: ShapeResultRun,
     start_glyph: usize,
     num_glyphs: usize,
-    buffer: &HarfBuzzBuffer,
+    buffer: &Buffer,
   ) -> (usize, u32) {
     debug_assert!(num_glyphs > 0);
 
     let (num_glyphs, num_glyphs_removed) =
-      run.limit_num_glyphs(start_glyph, num_glyphs, buffer.is_forward(), &buffer.infos);
+      run.limit_num_glyphs(start_glyph, num_glyphs, run.is_ltr(), buffer.glyph_infos());
     let next_start_glyph = start_glyph + run.num_glyphs() as usize + num_glyphs_removed;
 
     self.compute_glyph_positions(&mut run, start_glyph, num_glyphs, buffer);
@@ -912,11 +911,11 @@ impl ShapeResult {
     run: &mut ShapeResultRun,
     start_glyph: usize,
     num_glyphs: usize,
-    buffer: &HarfBuzzBuffer,
+    buffer: &Buffer,
   ) {
     let start_cluster = run.start_index;
-    let glyph_infos = &buffer.infos[start_glyph..start_glyph + num_glyphs];
-    let glyph_positions = &buffer.positions[start_glyph..start_glyph + num_glyphs];
+    let glyph_infos = &buffer.glyph_infos()[start_glyph..start_glyph + num_glyphs];
+    let glyph_positions = &buffer.glyph_positions()[start_glyph..start_glyph + num_glyphs];
     let mut total_advance = InlineLayoutUnit::ZERO;
     let mut has_vertical_offsets = false;
 
