@@ -5,7 +5,7 @@ use typed_builder::TypedBuilder;
 
 use crate::{
   Xxh3HashSet,
-  sort_key::sort_by_key,
+  sort_key::sort_by,
   style::{
     StyleDeclarationBlock,
     selector::{MediaQueryList, StyleSheet},
@@ -315,7 +315,7 @@ impl KeyframesRule {
       .flatten()
       .collect();
 
-    sort_by_key(&mut points, |&(offset, _)| offset);
+    sort_by(&mut points, |a, b| a.0.total_cmp(&b.0));
 
     let (from, to, local) = property_interval(points, progress);
 
@@ -622,7 +622,7 @@ impl ResolvedKeyframes {
       })
       .collect::<Vec<_>>();
 
-    sort_by_key(&mut points, |&(offset, _)| offset);
+    sort_by(&mut points, |a, b| a.0.total_cmp(&b.0));
 
     let mut frames: Vec<ResolvedKeyframe> = Vec::with_capacity(points.len());
 

@@ -26,7 +26,7 @@ use super::{
   text_fit::LineScaleState,
 };
 #[cfg(feature = "paint-tree")]
-use crate::sort_key::sort_by_key;
+use crate::sort_key::sort_by;
 use crate::{
   context::{BoxId, RenderContext},
   geometry::{ComputedLayout, Point, Size},
@@ -456,7 +456,7 @@ impl FragmentItems {
   pub(crate) fn run_baselines(&self) -> Vec<f32> {
     let mut baselines: Vec<f32> = self.text_items.iter().map(|item| item.baseline).collect();
 
-    sort_by_key(&mut baselines, |&baseline| baseline);
+    sort_by(&mut baselines, f32::total_cmp);
     baselines.dedup_by(|a, b| (*a - *b).abs() < 0.01);
     baselines
   }

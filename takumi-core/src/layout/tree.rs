@@ -1816,10 +1816,7 @@ pub(crate) fn push_tight<T>(entries: &mut Vec<T>, item: T) {
 }
 
 /// Stable-sorts flex/grid children by `order`, keeping source order for ties.
-fn sort_children_by_order(children: &mut [NodeId], mut child_order: impl FnMut(NodeId) -> i32) {
-  if children.iter().all(|&child_id| child_order(child_id) == 0) {
-    return;
-  }
+fn sort_children_by_order(children: &mut [NodeId], child_order: impl Fn(NodeId) -> i32) {
   sort_by_key(children, |&child_id| child_order(child_id));
 }
 
