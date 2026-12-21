@@ -3,7 +3,6 @@ resolver = "3"
 members = [
   "takumi",
   "takumi-core",
-  "takumi-pixels",
   "takumi-raster",
   "takumi-svg",
   "takumi-pdf",
@@ -162,7 +161,7 @@ features = ["xxh3"]
 # denials stay as crate-level `#![deny(...)]` (the table can't scope to lib).
 # `cargo fuzz` builds with `--cfg fuzzing`, which opens the internals the fuzz targets reach.
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(takumi_wasm_release)"] }
 
 [workspace.lints.clippy]
 redundant_closure_for_method_calls = "deny"

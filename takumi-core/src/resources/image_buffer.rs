@@ -2,12 +2,12 @@
 
 use std::{array, sync::OnceLock};
 
-#[cfg(feature = "png")]
-use takumi_pixels::alpha::demultiply_truncating_in_place;
-pub use takumi_pixels::alpha::{demultiply_pixel, premultiply_pixel};
-use takumi_pixels::alpha::{has_opaque_alpha, premultiply_rgba_in_place};
 use xxhash_rust::xxh3::Xxh3Default;
 
+#[cfg(feature = "png")]
+use super::alpha::demultiply_truncating_in_place;
+pub use super::alpha::{demultiply_pixel, premultiply_pixel};
+use super::alpha::{has_opaque_alpha, premultiply_rgba_in_place};
 #[cfg(feature = "png")]
 use crate::resources::{deflate::Deflating, png_encoder::Pixels};
 use crate::style::math::mul_div_255;

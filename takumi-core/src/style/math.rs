@@ -1,6 +1,19 @@
 //! Small numeric helpers shared across style resolution and paint backends.
 
-pub use takumi_pixels::alpha::{div_255, mul_div_255};
+/// `v / 255` rounded to nearest for `v` up to `255 * 255`, the product of two bytes, by shifts
+/// alone: Skia's `div255` on NEON, `vrshrq_n_u16(vrsraq_n_u16(v, v, 8), 8)`.
+#[inline(always)]
+pub fn div_255(v: u16) -> u8 {
+  debug_assert!(v <= 255 * 255, "{v} is past the product of two bytes");
+
+  ((v + ((v + 128) >> 8) + 128) >> 8) as u8
+}
+
+/// [`div_255`] of `a * b`, in 16-bit lanes so a loop over bytes vectorizes twice as wide.
+#[inline(always)]
+pub fn mul_div_255(a: u8, b: u8) -> u8 {
+  div_255(u16::from(a) * u16::from(b))
+}
 
 pub(crate) fn lerp(lhs: f32, rhs: f32, progress: f32) -> f32 {
   lhs + (rhs - lhs) * progress

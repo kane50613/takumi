@@ -1,31 +1,19 @@
 //! Straight and premultiplied RGBA pixels.
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-use core::arch::aarch64::*;
+use std::arch::aarch64::*;
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-use core::arch::wasm32::*;
+use std::arch::wasm32::*;
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-use core::arch::x86_64::*;
+use std::arch::x86_64::*;
 
-/// Rounds the product of two bytes divided by 255 to the nearest integer.
-#[inline(always)]
-pub fn div_255(v: u16) -> u8 {
-  debug_assert!(v <= 255 * 255, "{v} is past the product of two bytes");
-
-  ((v + ((v + 128) >> 8) + 128) >> 8) as u8
-}
-
-/// [`div_255`] of `a * b`, in 16-bit lanes so a loop over bytes vectorizes twice as wide.
-#[inline(always)]
-pub fn mul_div_255(a: u8, b: u8) -> u8 {
-  div_255(u16::from(a) * u16::from(b))
-}
+use crate::style::math::mul_div_255;
 
 const ALPHA_MASK_U128: u128 =
   u128::from_ne_bytes([0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF]);
 
 /// Whether every complete RGBA pixel has alpha 255.
-pub fn has_opaque_alpha(raw: &[u8]) -> bool {
+pub(super) fn has_opaque_alpha(raw: &[u8]) -> bool {
   let (blocks, remainder) = raw.as_chunks::<64>();
 
   for block in blocks {
@@ -53,7 +41,7 @@ pub fn premultiply_pixel([r, g, b, a]: [u8; 4]) -> [u8; 4] {
 }
 
 /// Premultiplies complete RGBA pixels, leaving any trailing bytes alone.
-pub fn premultiply_rgba_in_place(raw: &mut [u8]) {
+pub(super) fn premultiply_rgba_in_place(raw: &mut [u8]) {
   let (blocks, tail) = raw.as_chunks_mut::<16>();
 
   for block in blocks {
@@ -176,36 +164,34 @@ pub fn demultiply_pixel(pixel: &mut [u8; 4]) {
       32768 - 128
     };
 
-    let [r, g, b] = straight_channels(*pixel, bias).map(|value| value as u8);
-
-    *pixel = [r, g, b, alpha];
+    *pixel = straight_pixel(*pixel, bias, |value| value as u8);
   }
 }
 
 /// Converts RGBA pixels to straight alpha for PNG, truncating and saturating each channel.
-pub fn demultiply_truncating_in_place(raw: &mut [u8]) {
+#[cfg(any(feature = "png", test))]
+pub(super) fn demultiply_truncating_in_place(raw: &mut [u8]) {
   for pixel in raw.as_chunks_mut::<4>().0 {
     let alpha = pixel[3];
 
     if alpha != 0 && alpha != 255 {
-      let [r, g, b] = straight_channels(*pixel, 0).map(|value| value.min(255) as u8);
-
-      *pixel = [r, g, b, alpha];
+      *pixel = straight_pixel(*pixel, 0, |value| value.min(255) as u8);
     }
   }
 }
 
 #[inline]
-fn straight_channels([r, g, b, alpha]: [u8; 4], bias: u32) -> [u32; 3] {
+fn straight_pixel([r, g, b, alpha]: [u8; 4], bias: u32, pack: impl Fn(u32) -> u8) -> [u8; 4] {
   // Rounding the scale up adds less than 255/65536, below the smallest nonzero step (1/255).
   let scale = 1 + ((255_u32 << 16) - 1) / u32::from(alpha);
+  let channel = |value| pack((u32::from(value) * scale + bias) >> 16);
 
-  [r, g, b].map(|value| (u32::from(value) * scale + bias) >> 16)
+  [channel(r), channel(g), channel(b), alpha]
 }
 
 #[cfg(test)]
 mod tests {
-  use core::array;
+  use std::array;
 
   use super::{
     demultiply_pixel, demultiply_truncating_in_place, has_opaque_alpha, premultiply_portable,

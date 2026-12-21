@@ -4,9 +4,10 @@
 use std::{mem::swap, ops::Range};
 
 use png::ColorType;
-use takumi_pixels::png::RowFilter;
+
+use super::filter::RowFilter;
 #[cfg(any(test, not(feature = "zlib")))]
-use takumi_pixels::png::score;
+use super::filter::score;
 
 /// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]

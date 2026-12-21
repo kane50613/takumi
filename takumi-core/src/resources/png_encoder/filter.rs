@@ -1,22 +1,26 @@
 //! [PNG scanline filters](https://www.w3.org/TR/png-3/#9Filters) and their scores.
 
 /// Sum of the absolute values of the row's signed bytes.
-pub fn score(row: &[u8]) -> u64 {
-  row
-    .chunks(SCORE_BLOCK)
-    .map(|block| {
-      let sum: u32 = block.iter().copied().map(magnitude).sum();
+#[cfg(any(test, not(feature = "zlib")))]
+#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+pub(super) fn score(row: &[u8]) -> u64 {
+  let mut total = 0;
 
-      u64::from(sum)
-    })
-    .sum()
+  for block in row.chunks(SCORE_BLOCK) {
+    let mut sum = 0;
+
+    for &byte in block {
+      sum += magnitude(byte);
+    }
+    total += u64::from(sum);
+  }
+  total
 }
 
 /// A PNG filter type other than None.
 #[derive(Clone, Copy)]
 #[repr(u8)]
-#[non_exhaustive]
-pub enum RowFilter {
+pub(super) enum RowFilter {
   /// The byte to the left.
   Sub = 1,
   /// The byte above.
@@ -29,7 +33,8 @@ pub enum RowFilter {
 
 impl RowFilter {
   /// Filters equal-length rows into `out`, stopping when the score exceeds `limit`.
-  pub fn apply(
+  #[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+  pub(super) fn apply(
     self,
     bpp: usize,
     previous: &[u8],
@@ -54,6 +59,7 @@ impl RowFilter {
 /// Bytes filtered between checks of the running magnitude against the limit.
 const SCORE_BLOCK: usize = 256;
 
+#[inline(always)]
 fn filter_row(
   bpp: usize,
   previous: &[u8],
@@ -104,7 +110,7 @@ fn magnitude(byte: u8) -> u32 {
   u32::from((byte as i8).unsigned_abs())
 }
 
-/// The Paeth predictor: whichever of `left`, `up` and `upper_left` lies nearest their gradient.
+/// Returns the neighbor closest to the linear prediction, breaking ties in PNG order.
 fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
   let (left16, up16, upper_left16) = (i16::from(left), i16::from(up), i16::from(upper_left));
   let to_left = (up16 - upper_left16).abs();
@@ -122,8 +128,9 @@ fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
 
 #[cfg(test)]
 mod tests {
+  use std::array;
+
   use super::{RowFilter, SCORE_BLOCK, paeth, score};
-  use core::array;
 
   fn reference(filter: RowFilter, left: u8, up: u8, diagonal: u8) -> u8 {
     match filter {

@@ -547,7 +547,7 @@ impl Gradient {
 
   /// The `highp` stages after the `gradient` stage on `color`, the lanes from device pixel `(x, y)`,
   /// with the lanes `defined` leaves out cleared as `apply_vector_mask` clears them.
-  #[inline(always)]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn highp_stages(&self, color: &mut Rgba, defined: &[bool; LANES], x: i32, y: i32) {
     self
       .interpolation
@@ -564,7 +564,7 @@ impl Gradient {
 
   /// The colors the stages interpolate over the [`LANES`] pixels from device pixel `(x, y)` on,
   /// and the lanes where a conical gradient is defined.
-  #[inline(always)]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn colors_at(&self, x: i32, y: i32) -> (Rgba, [bool; LANES]) {
     let (ux, uy) = seed_and_map(&self.device_to_unit, x, y);
     let mut defined = [true; LANES];
