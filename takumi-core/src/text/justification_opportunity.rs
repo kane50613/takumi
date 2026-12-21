@@ -133,20 +133,18 @@ impl JustificationContext {
     text: &str,
     direction: TextDirection,
   ) -> usize {
-    let starts: Vec<usize> = grapheme_boundaries(text)
-      .filter(|&start| start < text.len())
-      .collect();
+    let starts = grapheme_boundaries(text).filter(|&start| start < text.len());
     let mut count = 0;
-    let mut visit = |start: usize| {
+    let visit = |start: usize| {
       if let Some(ch) = text[start..].chars().next() {
         count += self.count_opportunity(method, ch);
       }
     };
 
     if direction == TextDirection::Ltr {
-      starts.iter().copied().for_each(&mut visit);
+      starts.for_each(visit);
     } else {
-      starts.iter().rev().copied().for_each(&mut visit);
+      starts.collect::<Vec<_>>().into_iter().rev().for_each(visit);
     }
 
     count

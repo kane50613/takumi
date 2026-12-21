@@ -103,6 +103,10 @@ pub(crate) fn simple_titlecase(character: char) -> char {
 /// with it in the Basic Multilingual Plane but for the characters this lists.
 #[cfg(any(test, all(target_arch = "wasm32", feature = "host-text")))]
 fn titlecase_from_uppercase(character: char, uppercase: impl FnOnce(char) -> String) -> char {
+  if character.is_ascii() {
+    return character.to_ascii_uppercase();
+  }
+
   let code = u32::from(character);
   let title = match code {
     // The titlecase forms of DŽ, LJ, NJ, and DZ sit between their capital and small forms.
