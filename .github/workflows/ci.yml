@@ -837,12 +837,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DELTA_BYTES: 20480
-        run: |
-          set -eu
-          ../.github/scripts/report-wasm-size.sh "takumi wasm" pkg/takumi_wasm_bg.wasm wasm-package
-          for chunk in raster svg pdf paint; do
-            ../.github/scripts/report-wasm-size.sh "takumi wasm $chunk chunk" "pkg/takumi_wasm_$chunk.wasm" wasm-package
-          done
+        run: bun run size
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

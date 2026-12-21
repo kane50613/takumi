@@ -1,15 +1,15 @@
-import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { $ } from "bun";
+import { downloadBase } from "./wasm-artifact";
 
 const [wasm, artifact, csvPath] = process.argv.slice(2);
 
-if (!csvPath) {
+if (!wasm || !artifact || !csvPath) {
   throw new Error("usage: bun scripts/wasm-attribution.mts <names wasm> <artifact> <csv path>");
 }
 
-const { BASE_REF, GITHUB_REPOSITORY, GITHUB_STEP_SUMMARY } = process.env;
+const { BASE_REF, GITHUB_STEP_SUMMARY } = process.env;
 const rustPath = /^[<&*[ ]*(?:dyn |mut |const )?([A-Za-z_]\w*)(?:\[[0-9a-f]+\])?::([A-Za-z_]\w*)?/;
 const row = /^(?:"((?:[^"]|"")*)"|([^,]*)),(\d+),/;
 const sizes = new Map<string, number>();
@@ -42,7 +42,8 @@ const byCrate = (entries: Iterable<[string, number]>) => {
   const crates = new Map<string, number>();
 
   for (const [key, bytes] of entries) {
-    const crate = key.split(",")[0];
+    const crate = key.slice(0, key.indexOf(","));
+
     crates.set(crate, (crates.get(crate) ?? 0) + bytes);
   }
 
@@ -50,24 +51,15 @@ const byCrate = (entries: Iterable<[string, number]>) => {
 };
 
 const readBase = async () => {
-  if (!BASE_REF) {
+  const directory = await downloadBase(artifact).catch(() => undefined);
+
+  if (!directory) {
     return undefined;
   }
 
-  const run = (
-    await $`gh run list -R ${GITHUB_REPOSITORY} --workflow ci.yml --branch ${BASE_REF} --status success -L 1 --json databaseId -q ${".[0].databaseId"}`
-      .nothrow()
-      .text()
-  ).trim();
-  const directory = mkdtempSync(join(tmpdir(), "base-"));
-  const download = run
-    ? await $`gh run download ${run} -R ${GITHUB_REPOSITORY} -n ${artifact} -D ${directory}`
-        .nothrow()
-        .quiet()
-    : undefined;
   const file = join(directory, basename(csvPath));
 
-  if (download?.exitCode !== 0 || !existsSync(file)) {
+  if (!existsSync(file)) {
     return undefined;
   }
 

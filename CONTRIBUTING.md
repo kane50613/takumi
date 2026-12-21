@@ -369,18 +369,14 @@ bun run --filter ./takumi-napi bench
 
 Do not use one native micro-benchmark as the gate. Measure a WebAssembly change in WebAssembly. Native results do not carry over.
 
-Measure binary size through the shipped pipeline:
-
-- Build the release WebAssembly package. Its build script runs `wasm-opt` from binaryen [`version_134`](https://github.com/WebAssembly/binaryen/releases/tag/version_134.a), which must be on `PATH`.
-- Compress the resulting `.wasm` file with `gzip -9`.
-- Report the size difference. Do not report only the absolute size.
-
-For `takumi-wasm`, use:
+To compare WebAssembly sizes, install the [release build tools](#focused-build-commands), `gzip`, and `brotli`. Run these commands on each revision:
 
 ```bash
-bun run --filter ./takumi-wasm build
-gzip -9 -c takumi-wasm/pkg/takumi_wasm_bg.wasm | wc -c
+rustup run nightly-2026-08-05 bun run --filter ./takumi-wasm build
+bun run --filter ./takumi-wasm size
 ```
+
+Report the difference for the core and the full package. The [size report](scripts/wasm-size.mts) measures each published module in bytes before compression, with `gzip -9` and with `brotli -q 11`. CI uses the same report and checks the raw size of each module against the base branch.
 
 ## Documentation and changelogs
 
