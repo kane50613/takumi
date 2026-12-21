@@ -1,6 +1,18 @@
-# Only the WebAssembly build uses these overrides. Pixel loops keep the workspace's opt-level 3.
+[unstable]
+profile-rustflags = true
+
 [profile.release.package]
+# Run the vectorizers before fat LTO can inline pixel loops into size-optimized callers.
 takumi-core.opt-level = "z"
+takumi-core.rustflags = [
+  "--cfg=takumi_wasm_release",
+  "-Cpasses=function(loop(loop-rotate),loop-vectorize,slp-vectorizer)",
+]
+takumi-raster.opt-level = 2
+takumi-raster.rustflags = [
+  "-Cpasses=function(loop-vectorize,slp-vectorizer)",
+  "-Cllvm-args=-inline-threshold=50",
+]
 takumi-pdf.opt-level = "z"
 takumi-svg.opt-level = "z"
 takumi-wasm.opt-level = "z"

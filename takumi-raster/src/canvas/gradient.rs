@@ -7,7 +7,7 @@ use takumi_core::geometry::{Point, Size};
 
 use super::{
   MaskView,
-  blit::{HighpBlend, OpaqueSource, OverlayBounds, RowBlend, blit_rows},
+  blit::{HighpBlend, OverlayBounds, RowBlend, blit_rows},
 };
 use crate::{
   BackgroundTile, RenderContext,
@@ -147,21 +147,24 @@ impl GradientTile {
     };
     let pixels = pixmap.pixels_mut();
 
-    let opaque = mode == BlendMode::Normal && self.shader.is_opaque();
+    // Skia reduces src-over to src for an opaque shader at full coverage.
+    if mode == BlendMode::Normal && combined_mask.is_none() && self.shader.is_opaque() {
+      let rows = self.rows(bounds.source_x(), bounds.width());
 
-    if self.shader.draws_in_highp(mode) {
+      for y in bounds.y_min..bounds.y_max {
+        rows.fill(
+          (y - bounds.offset_y) as u32,
+          0,
+          bounds.row_mut(pixels, width, y),
+        );
+      }
+    } else if self.shader.draws_in_highp(mode) {
       let blend = HighpBlend {
         mode,
         dithered: self.shader.dithers(),
       };
 
-      if opaque {
-        self.blit_rows(pixels, width, bounds, OpaqueSource(blend), combined_mask);
-      } else {
-        self.blit_rows(pixels, width, bounds, blend, combined_mask);
-      }
-    } else if opaque {
-      self.blit_rows(pixels, width, bounds, OpaqueSource(mode), combined_mask);
+      self.blit_rows(pixels, width, bounds, blend, combined_mask);
     } else {
       self.blit_rows(pixels, width, bounds, mode, combined_mask);
     }
@@ -178,10 +181,7 @@ impl GradientTile {
   ) where
     B::Pixel: ShadedPixel,
   {
-    let rows = self.rows(
-      (bounds.x_min - bounds.offset_x) as u32,
-      (bounds.x_max - bounds.x_min) as u32,
-    );
+    let rows = self.rows(bounds.source_x(), bounds.width());
 
     blit_rows(
       pixels,
@@ -221,11 +221,19 @@ impl<P: ShadedPixel> GradientRows<'_, P> {
         out.copy_from_slice(&row[offset..offset + out.len()]);
       }
       RowRepeat::Pixels { period } => {
-        let shaded = (*period).min(out.len());
+        let mut written = (*period).min(out.len());
 
-        P::shade_row(self.shader, x, device_y, &mut out[..shaded]);
-        for index in shaded..out.len() {
-          out[index] = out[index - period];
+        P::shade_row(self.shader, x, device_y, &mut out[..written]);
+        if written == 1 {
+          out.fill(out[0]);
+          return;
+        }
+
+        while written < out.len() {
+          let copy = written.min(out.len() - written);
+
+          out.copy_within(..copy, written);
+          written += copy;
         }
       }
       RowRepeat::None => P::shade_row(self.shader, x, device_y, out),
@@ -605,6 +613,48 @@ mod tests {
             assert_eq!(
               copied, full,
               "{css} dither {dither} from {x_start} + {offset} row {y}"
+            );
+          }
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn clipped_opaque_rows_match_shading_one_device_pixel_at_a_time() {
+    let size = Size::new(155, 19);
+    let canvas = Size::new(143, 14);
+
+    for css in [
+      "linear-gradient(to right, #123, #abc)",
+      "linear-gradient(to bottom, #aaa, #bbb)",
+      "linear-gradient(63deg in oklab, red, lime, blue)",
+      "radial-gradient(ellipse at 25% 55%, red, blue)",
+      "conic-gradient(from 21deg, #234, #345, #aef)",
+    ] {
+      for dither in [false, true] {
+        let tile = placed_tile(css, size, Point::new(-7, 13), dither);
+        let mut pixmap = Pixmap::new(canvas).unwrap();
+
+        assert!(tile.shader.is_opaque(), "{css}");
+        pixmap.pixels_mut().fill([30, 10, 50, 71]);
+        tile.overlay(
+          &mut pixmap.as_mut(),
+          Point::new(-3.0, -2.0),
+          BlendMode::Normal,
+          None,
+        );
+
+        for (y, row) in pixmap
+          .pixels()
+          .chunks_exact(canvas.width as usize)
+          .enumerate()
+        {
+          for (x, &pixel) in row.iter().enumerate() {
+            assert_eq!(
+              pixel,
+              tile.get_pixel(x as u32 + 3, y as u32 + 2),
+              "{css} dither {dither} at {x},{y}"
             );
           }
         }

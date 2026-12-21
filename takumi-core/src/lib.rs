@@ -1,3 +1,4 @@
+#![cfg_attr(takumi_wasm_release, feature(optimize_attribute))]
 #![deny(
   clippy::unwrap_used,
   clippy::expect_used,

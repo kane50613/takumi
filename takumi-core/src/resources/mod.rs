@@ -1,3 +1,4 @@
+mod alpha;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 mod animated;
 pub mod cache;

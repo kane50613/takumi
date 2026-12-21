@@ -10,7 +10,7 @@ use crate::{
 /// A unit-range value as a byte, rounded and saturating, with NaN as 0, as Skia's `store_8888` does.
 #[inline(always)]
 pub(crate) fn unorm_to_byte(value: f32) -> u8 {
-  (value * 255.0 + 0.5) as u8
+  to_byte(value * 255.0 + 0.5)
 }
 
 #[inline(always)]
@@ -352,11 +352,22 @@ pub(crate) fn unit_pixel(pixel: [u8; 4]) -> [f32; 4] {
   pixel.map(|channel| f32::from(channel) * (1.0 / 255.0))
 }
 
-/// `store_8888`'s `to_unorm`: each channel clamped, scaled, and rounded. The saturating cast
-/// clamps, as it takes a value below 0 or NaN to 0 and one above 255 to 255.
+/// Saturates to a byte through a 32-bit integer so LLVM can use vector truncation.
+#[inline(always)]
+fn to_byte(value: f32) -> u8 {
+  (value as u32).min(255) as u8
+}
+
+/// Skia's `highp` conversion rounds ties to even.
+#[inline(always)]
+pub(crate) fn round_unorm(value: f32) -> u8 {
+  to_byte((value * 255.0).round_ties_even())
+}
+
+/// `store_8888`'s `to_unorm` for one pixel.
 #[inline(always)]
 pub(crate) fn store_unorm(pixel: [f32; 4]) -> [u8; 4] {
-  pixel.map(|value| (value * 255.0).round_ties_even() as u8)
+  pixel.map(round_unorm)
 }
 
 /// Skia's `highp` blit of `src`, a premultiplied float color from a shader's color pipeline, which
@@ -637,6 +648,37 @@ mod tests {
     source_over::{scale_premultiplied_pixel, tests::premultiplied_samples},
     style::BlendMode,
   };
+
+  #[test]
+  fn byte_rounding_matches_saturating_casts_at_every_transition() {
+    let check = |value: f32| {
+      assert_eq!(unorm_to_byte(value), (value * 255.0 + 0.5) as u8);
+      assert_eq!(
+        store_unorm([value; 4]),
+        [(value * 255.0).round_ties_even() as u8; 4]
+      );
+    };
+
+    for value in [
+      f32::NEG_INFINITY,
+      -1.0,
+      -0.0,
+      0.0,
+      1.0,
+      2.0,
+      f32::INFINITY,
+      f32::NAN,
+    ] {
+      check(value);
+    }
+    for byte in 0..=255 {
+      let half = (byte as f32 + 0.5) / 255.0;
+
+      check(half.next_down());
+      check(half);
+      check(half.next_up());
+    }
+  }
 
   /// The W3C compositing formula in doubles, on straight colors.
   fn compositing_reference(dst: [u8; 4], src: [u8; 4], mode: BlendMode) -> [u8; 4] {

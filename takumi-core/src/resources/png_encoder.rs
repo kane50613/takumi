@@ -2,6 +2,7 @@
 //! by zlib-rs a segment at a time, or by the host in a build without `zlib`.
 
 mod crc;
+mod filter;
 mod scanline;
 #[cfg(feature = "zlib")]
 mod zlib;

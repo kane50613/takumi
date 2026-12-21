@@ -13,7 +13,8 @@ use super::{
   check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
 };
 use crate::resources::{
-  image_buffer::{ImageBuffer, premultiply_rgba_in_place},
+  alpha::premultiply_rgba_in_place,
+  image_buffer::ImageBuffer,
   image_resampler::StreamResampler,
   png_encoder::{PngFile, chunk_crc},
 };

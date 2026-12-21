@@ -5,6 +5,10 @@ use std::{array, sync::OnceLock};
 use xxhash_rust::xxh3::Xxh3Default;
 
 #[cfg(feature = "png")]
+use super::alpha::demultiply_truncating_in_place;
+pub use super::alpha::{demultiply_pixel, premultiply_pixel};
+use super::alpha::{has_opaque_alpha, premultiply_rgba_in_place};
+#[cfg(feature = "png")]
 use crate::resources::{deflate::Deflating, png_encoder::Pixels};
 use crate::style::math::mul_div_255;
 
@@ -156,23 +160,6 @@ pub fn rgba_len(width: u32, height: u32) -> Option<usize> {
     .checked_mul(height as usize)
 }
 
-/// Converts one premultiplied pixel to straight alpha in integers, the same on every target.
-#[inline]
-pub fn demultiply_pixel(pixel: &mut [u8; 4]) {
-  let alpha = pixel[3] as u32;
-
-  if alpha == u8::MAX as u32 || alpha == 0 {
-    return;
-  }
-
-  // `2^32 / (2 * alpha)` rounded up divides `channel * 510 + alpha` exactly for every byte.
-  let reciprocal = (1_u64 << 32).div_ceil(2 * u64::from(alpha));
-
-  for channel in &mut pixel[..3] {
-    *channel = ((u64::from(*channel as u32 * 510 + alpha) * reciprocal) >> 32) as u8;
-  }
-}
-
 /// Premultiplied source-over of each pixel of `src` onto `dst`, which keeps `dst` under a clear
 /// source and takes `src` over a clear destination. A run of pixels blends first and picks after,
 /// with word selects instead of branches, so both passes vectorize.
@@ -218,66 +205,6 @@ pub fn premultiplied_or_transparent(pixel: [u8; 4]) -> [u8; 4] {
     pixel
   } else {
     [0; 4]
-  }
-}
-
-/// Converts one straight-alpha RGBA pixel to premultiplied alpha.
-#[inline(always)]
-pub fn premultiply_pixel([red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
-  if alpha == u8::MAX {
-    return [red, green, blue, alpha];
-  }
-
-  let scale = |channel: u8| mul_div_255(channel, alpha);
-
-  [scale(red), scale(green), scale(blue), alpha]
-}
-
-/// Converts premultiplied RGBA bytes to straight alpha in place, truncating
-/// where [`demultiply_pixel`] rounds.
-#[cfg(feature = "png")]
-fn demultiply_truncating_in_place(data: &mut [u8]) {
-  for pixel in data.as_chunks_mut::<4>().0 {
-    let alpha = pixel[3];
-    if alpha != 0 && alpha != 255 {
-      let alpha = alpha as u16;
-      pixel[0] = (pixel[0] as u16 * 255 / alpha).min(255) as u8;
-      pixel[1] = (pixel[1] as u16 * 255 / alpha).min(255) as u8;
-      pixel[2] = (pixel[2] as u16 * 255 / alpha).min(255) as u8;
-    }
-  }
-}
-
-const ALPHA_MASK_U128: u128 =
-  u128::from_ne_bytes([0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF]);
-
-fn has_opaque_alpha(raw: &[u8]) -> bool {
-  let (blocks, remainder) = raw.as_chunks::<64>();
-
-  for block in blocks {
-    let words = block.as_chunks::<16>().0;
-    let combined = u128::from_ne_bytes(words[0])
-      & u128::from_ne_bytes(words[1])
-      & u128::from_ne_bytes(words[2])
-      & u128::from_ne_bytes(words[3]);
-
-    if combined & ALPHA_MASK_U128 != ALPHA_MASK_U128 {
-      return false;
-    }
-  }
-  remainder
-    .as_chunks::<4>()
-    .0
-    .iter()
-    .all(|pixel| pixel[3] == u8::MAX)
-}
-
-#[inline(always)]
-pub(crate) fn premultiply_rgba_in_place(raw: &mut [u8]) {
-  for pixel in raw.as_chunks_mut::<4>().0 {
-    if pixel[3] != u8::MAX {
-      *pixel = premultiply_pixel(*pixel);
-    }
   }
 }
 

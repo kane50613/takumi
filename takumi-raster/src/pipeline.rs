@@ -1,6 +1,6 @@
 //! The lanes Skia's raster pipeline stages run over, and the stages gradients and images share.
 
-use takumi_core::style::Affine;
+use takumi_core::{resources::image_buffer::premultiply_pixel, style::Affine};
 
 /// How many pixels a stage runs over before the next stage starts, as each of Skia's stages runs
 /// over `N` lanes, which it also picks per instruction set. Wider than a register, so a stage
@@ -63,6 +63,32 @@ impl Rgba {
     [self.r[lane], self.g[lane], self.b[lane], self.a[lane]]
   }
 
+  /// Writes the active lanes, quantizing a whole channel at a time.
+  #[inline(always)]
+  pub(crate) fn store(&self, pixels: &mut [[u8; 4]], quantize: impl Fn(f32) -> u8, premul: bool) {
+    let channel = |values: &F| lanes(|lane| quantize(values[lane]));
+    let (r, g, b, a) = (
+      channel(&self.r),
+      channel(&self.g),
+      channel(&self.b),
+      channel(&self.a),
+    );
+    let mut packed = lanes(|lane| [r[lane], g[lane], b[lane], a[lane]]);
+
+    if premul {
+      for pixel in &mut packed {
+        *pixel = premultiply_pixel(*pixel);
+      }
+    }
+
+    // A fixed-size copy lets LLVM store the packed lanes directly.
+    if pixels.len() == LANES {
+      pixels.copy_from_slice(&packed);
+    } else {
+      pixels.copy_from_slice(&packed[..pixels.len()]);
+    }
+  }
+
   /// Each lane's `r`, `g` and `b` under `convert`.
   #[inline(always)]
   pub(crate) fn convert_rgb(&mut self, convert: impl Fn([f32; 3]) -> [f32; 3]) {
@@ -70,6 +96,29 @@ impl Rgba {
       [self.r[lane], self.g[lane], self.b[lane]] =
         convert([self.r[lane], self.g[lane], self.b[lane]]);
     }
+  }
+
+  /// Skia's `dither` stage clamps each offset channel to the lane's alpha.
+  #[inline(always)]
+  pub(crate) fn dither(&mut self, offsets: &F) {
+    let dithered = |values: &F| {
+      lanes(|i| {
+        let channel = values[i] + offsets[i];
+        let alpha = self.a[i];
+        // These comparisons let LLVM vectorize min and max with their NaN behavior.
+        let capped = if (channel < alpha) | alpha.is_nan() {
+          channel
+        } else {
+          alpha
+        };
+
+        if capped > 0.0 { capped } else { 0.0 }
+      })
+    };
+
+    self.r = dithered(&self.r);
+    self.g = dithered(&self.g);
+    self.b = dithered(&self.b);
   }
 
   /// `clamp_01`.
