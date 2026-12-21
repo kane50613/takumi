@@ -65,13 +65,15 @@ use renderer::CacheStats;
 use serde_wasm_bindgen::to_value;
 use source_cache::ParsedSource;
 #[cfg(feature = "wasm")]
+use takumi_core::resources::cache::CacheKind;
+#[cfg(feature = "wasm")]
 use wasm_bindgen::JsCast;
 
 use takumi_core::{
   Error as CoreError, Fonts,
   layout::node::Node,
   resources::{
-    cache::{Cache, CacheKind},
+    cache::Cache,
     font::{FontError, FontOverride, FontResource, FontSource, RegisteredFamily},
   },
   style::{CssSource, CssSourceError, Lang, StyleSheet},

@@ -50,7 +50,7 @@ optional = true
 workspace = true
 optional = true
 
-[dependencies.dlmalloc]
+[target.'cfg(target_arch = "wasm32")'.dependencies.dlmalloc]
 version = "0.2"
 optional = true
 

@@ -1,10 +1,14 @@
 //! Bitmap decoding behind one format sniff: still images, animation timelines, and scaled decodes
 //! that never hold a full-size frame.
 
-use std::fmt::{self, Display, Formatter};
-#[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
-use std::io::ErrorKind;
+use std::{
+  fmt::{self, Display, Formatter},
+  io::ErrorKind,
+};
 
+use imagesize::ImageError as ImageSizeError;
+#[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
+use imagesize::blob_size;
 use thiserror::Error;
 
 use crate::{
@@ -128,6 +132,15 @@ pub enum DecodeFailure {
   /// The image uses a feature the decoder does not support.
   #[error("it uses an unsupported feature")]
   Unsupported,
+}
+
+impl From<ImageSizeError> for DecodeFailure {
+  fn from(error: ImageSizeError) -> Self {
+    match error {
+      ImageSizeError::IoError(io) if io.kind() == ErrorKind::UnexpectedEof => Self::Truncated,
+      _ => Self::Malformed,
+    }
+  }
 }
 
 impl DecodeFailure {
@@ -307,16 +320,7 @@ pub(crate) fn decoder_compiled_out(bytes: &[u8]) -> bool {
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 pub(super) fn header_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   let format = detect_image_format(bytes).ok_or(DecodeError::Unsupported)?;
-  let size = imagesize::blob_size(bytes).map_err(|error| {
-    let cause = match error {
-      imagesize::ImageError::IoError(io) if io.kind() == ErrorKind::UnexpectedEof => {
-        DecodeFailure::Truncated
-      }
-      _ => DecodeFailure::Malformed,
-    };
-
-    DecodeError::format(format, cause)
-  })?;
+  let size = blob_size(bytes).map_err(|error| DecodeError::format(format, error))?;
   let (width, height) = (size.width as u32, size.height as u32);
 
   check_dimensions(width, height)?;
