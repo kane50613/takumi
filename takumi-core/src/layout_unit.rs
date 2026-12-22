@@ -335,6 +335,7 @@ macro_rules! fixed_point {
     impl Add for $name {
       type Output = Self;
 
+      #[cfg_attr(takumi_wasm_release, inline(never))]
       fn add(self, other: Self) -> Self {
         Self(self.0.saturating_add(other.0))
       }
@@ -349,6 +350,7 @@ macro_rules! fixed_point {
     impl Sub for $name {
       type Output = Self;
 
+      #[cfg_attr(takumi_wasm_release, inline(never))]
       fn sub(self, other: Self) -> Self {
         Self(self.0.saturating_sub(other.0))
       }
