@@ -71,6 +71,33 @@ describe("render", () => {
     expect(result).toBeInstanceOf(Uint8Array);
   });
 
+  test.each(["still", "animated"])("reads %s lossless WebP pixels back as RGBA", async (kind) => {
+    const tile = (color: string) => ({
+      tagName: "div",
+      style: `width: 2px; height: 2px; background: ${color}`,
+    });
+    const scenes = ["red", "blue"].map((color) => ({ node: tile(color), duration: 100 }));
+    const size = { width: 2, height: 2 };
+    const data =
+      kind === "still"
+        ? await renderer.render(tile("red"), { ...size, format: "webp" })
+        : await renderer.renderAnimation({ ...size, format: "webp", fps: 10, scenes });
+    const images = [{ src: "tile.webp", data }];
+    const red = [255, 0, 0, 255];
+    const colors = kind === "still" ? [red] : [red, [0, 0, 255, 255]];
+
+    for (const [index, color] of colors.entries()) {
+      const pixels = await renderer.render('<img src="tile.webp" width="2" height="2">', {
+        ...size,
+        format: "raw",
+        images,
+        time: index * 100,
+      });
+
+      expect([...pixels]).toEqual([...color, ...color, ...color, ...color]);
+    }
+  });
+
   test("png", async () => {
     const result = await renderer.render(node, {
       width: 1200,
