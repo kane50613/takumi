@@ -1,120 +1,93 @@
 //! GIF sizing and timelines, composited the way browsers do.
 
-use std::{io::Cursor, mem::take, sync::Arc};
-
-use gif::{
-  ColorOutput, DecodeOptions, Decoder as GifDecoder, DecodingError, DisposalMethod, Frame,
-};
+use std::{mem::take, sync::Arc};
 
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
   MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, check_dimensions, detect_image_format,
   fit_to_target,
 };
-use crate::{geometry::Rect, resources::image_buffer::ImageBuffer};
+use crate::{
+  geometry::Rect,
+  resources::{
+    gif_reader::{GifFrame, GifReader},
+    image_buffer::ImageBuffer,
+  },
+};
 
 pub(crate) fn is_gif(bytes: &[u8]) -> bool {
   matches!(detect_image_format(bytes), Some(DetectedImageFormat::Gif))
 }
 
-fn gif_decode_error(error: DecodingError) -> DecodeError {
-  let cause = match error {
-    DecodingError::OutOfMemory | DecodingError::MemoryLimit => DecodeFailure::TooLarge,
-    DecodingError::UnexpectedEof | DecodingError::Io(_) => DecodeFailure::Truncated,
-    _ => DecodeFailure::Malformed,
-  };
-
+fn gif_decode_error(cause: DecodeFailure) -> DecodeError {
   DecodeError::format(DetectedImageFormat::Gif, cause)
 }
 
-fn gif_decoder(bytes: &[u8]) -> DecodeResult<GifDecoder<Cursor<&[u8]>>> {
-  let mut options = DecodeOptions::new();
-  options.set_color_output(ColorOutput::RGBA);
+/// A reader of a GIF whose logical screen is within the dimension limit.
+fn open(bytes: &[u8]) -> DecodeResult<GifReader<'_>> {
+  let reader = GifReader::new(bytes).map_err(gif_decode_error)?;
 
-  read_gif(options, bytes)
+  check_dimensions(reader.width, reader.height)?;
+  Ok(reader)
 }
 
-/// Reads the GIF header under `options`, rejecting a logical screen over the dimension limit.
-fn read_gif(options: DecodeOptions, bytes: &[u8]) -> DecodeResult<GifDecoder<Cursor<&[u8]>>> {
-  let decoder = options
-    .read_info(Cursor::new(bytes))
-    .map_err(gif_decode_error)?;
-  check_dimensions(u32::from(decoder.width()), u32::from(decoder.height()))?;
-  Ok(decoder)
-}
+/// The next frame, unless it is over the dimension limit, which the logical screen's check does
+/// not cover.
+fn next_frame<'a>(reader: &mut GifReader<'a>) -> DecodeResult<Option<GifFrame<'a>>> {
+  let frame = reader.next_frame().map_err(gif_decode_error)?;
 
-/// Rejects a frame over the dimension limit, which the logical screen's check does not cover.
-fn check_frame_size(frame: &Frame) -> DecodeResult<()> {
-  check_dimensions(u32::from(frame.width), u32::from(frame.height))
+  if let Some(frame) = &frame {
+    check_dimensions(frame.width, frame.height)?;
+  }
+  Ok(frame)
 }
 
 /// The frame's rectangle within the logical screen.
-fn frame_rect(frame: &Frame) -> Rect<u32> {
+fn frame_rect(frame: &GifFrame<'_>) -> Rect<u32> {
   Rect {
-    left: frame.left as u32,
-    top: frame.top as u32,
-    right: frame.left as u32 + frame.width as u32,
-    bottom: frame.top as u32 + frame.height as u32,
+    left: frame.left,
+    top: frame.top,
+    right: frame.left + frame.width,
+    bottom: frame.top + frame.height,
   }
 }
 
 /// GIF logical screen dimensions from the header; decodes no frame.
 pub(crate) fn gif_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  let decoder = gif_decoder(bytes)?;
-  Ok((decoder.width() as u32, decoder.height() as u32))
+  let reader = open(bytes)?;
+
+  Ok((reader.width, reader.height))
 }
 
 /// Per-frame delays in milliseconds, in stream order (first frame included), without decoding any
 /// pixels.
 pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
-  let mut options = DecodeOptions::new();
-  options.skip_frame_decoding(true);
-  let mut decoder = read_gif(options, bytes)?;
+  let mut reader = open(bytes)?;
 
   // Stop at the same budgets as `decode_gif_frames`, so the timeline covers
   // exactly the frames that are decodable.
-  let frame_pixels = decoder.width() as u64 * decoder.height() as u64;
+  let frame_pixels = reader.width as u64 * reader.height as u64;
   let mut total_pixels = 0_u64;
   let mut frames = Vec::new();
-  loop {
-    if frames.len() >= MAX_ANIMATION_FRAMES {
+
+  while frames.len() < MAX_ANIMATION_FRAMES {
+    let frame = match next_frame(&mut reader) {
+      Ok(Some(frame)) => frame,
+      Err(error) if frames.is_empty() => return Err(error),
+      _ => break,
+    };
+
+    total_pixels += frame_pixels;
+    if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
       break;
     }
-
-    match decoder.read_next_frame() {
-      Ok(Some(frame)) => {
-        if let Err(error) = check_frame_size(frame) {
-          if frames.is_empty() {
-            return Err(error);
-          }
-          break;
-        }
-
-        total_pixels += frame_pixels;
-        if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
-          break;
-        }
-        frames.push(FrameInfo {
-          rect: (
-            frame.left as u32,
-            frame.top as u32,
-            frame.width as u32,
-            frame.height as u32,
-          ),
-          duration_ms: (frame.delay as u32 * 10).max(1),
-          // A transparent index lets what is under the frame show through.
-          blends: frame.transparent.is_some(),
-          dispose: match frame.dispose {
-            DisposalMethod::Background => Dispose::Background,
-            DisposalMethod::Previous => Dispose::Previous,
-            _ => Dispose::Keep,
-          },
-        });
-      }
-      Ok(None) => break,
-      Err(error) if frames.is_empty() => return Err(gif_decode_error(error)),
-      Err(_) => break,
-    }
+    frames.push(FrameInfo {
+      rect: (frame.left, frame.top, frame.width, frame.height),
+      duration_ms: (u32::from(frame.delay) * 10).max(1),
+      // A transparent index lets what is under the frame show through.
+      blends: frame.transparent.is_some(),
+      dispose: frame.dispose,
+    });
   }
 
   Ok(frames.into())
@@ -167,13 +140,12 @@ pub(crate) fn decode_gif_frames(
   target: Option<DecodeTarget>,
   push: &mut dyn FnMut(Arc<ImageBuffer>),
 ) -> DecodeResult<bool> {
-  let mut decoder = gif_decoder(bytes)?;
-  let (width, height) = (decoder.width() as u32, decoder.height() as u32);
+  let mut reader = open(bytes)?;
+  let (width, height) = (reader.width, reader.height);
   let target = target.filter(|target| target.shrinks(width, height));
 
   // GIF alpha is 0 or 255, so the canvas is already premultiplied.
   let mut canvas = vec![0_u8; width as usize * height as usize * 4];
-  let mut scratch = Vec::new();
   let mut total_pixels: u64 = 0;
   let mut pushed = 0_usize;
   let mut index = 0_usize;
@@ -188,45 +160,35 @@ pub(crate) fn decode_gif_frames(
       return Ok(false);
     }
 
-    let frame = match decoder.next_frame_info() {
+    let frame = match next_frame(&mut reader) {
       Ok(Some(frame)) => frame,
       Ok(None) => break,
-      Err(error) if index == 0 => return Err(gif_decode_error(error)),
+      Err(error) if index == 0 => return Err(error),
       Err(_) => return Ok(true),
     };
     let current = index;
     index += 1;
-
-    if let Err(error) = check_frame_size(frame) {
-      if current == 0 {
-        return Err(error);
-      }
-      return Ok(true);
-    }
 
     total_pixels += width as u64 * height as u64;
     if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
       return Ok(true);
     }
 
-    let rect = frame_rect(frame);
+    let rect = frame_rect(&frame);
     let dispose = frame.dispose;
-
-    scratch.resize(decoder.buffer_size(), 0);
-    if let Err(error) = decoder.read_into_buffer(&mut scratch) {
-      if current == 0 {
-        return Err(gif_decode_error(error));
-      }
-      return Ok(true);
-    }
+    let pixels = match frame.read_rgba() {
+      Ok(pixels) => pixels,
+      Err(failure) if current == 0 => return Err(gif_decode_error(failure)),
+      Err(_) => return Ok(true),
+    };
 
     // The emitted frame is the canvas after compositing, before disposal.
     // With a target, the composited canvas resamples down instead of cloning.
     let keep = current >= skip;
     let last_needed = keep && limit.is_some_and(|limit| pushed + 1 >= limit);
     let buffer = match dispose {
-      DisposalMethod::Any | DisposalMethod::Keep => {
-        blit_frame(&mut canvas, (width, height), rect, &scratch);
+      Dispose::Keep => {
+        blit_frame(&mut canvas, (width, height), rect, &pixels);
         if !keep {
           None
         } else if let Some(target) = target {
@@ -246,16 +208,16 @@ pub(crate) fn decode_gif_frames(
           ))
         }
       }
-      DisposalMethod::Background | DisposalMethod::Previous => {
+      Dispose::Background | Dispose::Previous => {
         let buffer = keep.then(|| {
           let mut out = canvas.clone();
-          blit_frame(&mut out, (width, height), rect, &scratch);
+          blit_frame(&mut out, (width, height), rect, &pixels);
           match target {
             Some(target) => target.resample(&out, (width, height)),
             None => ImageBuffer::from_premultiplied_rgba(out, width, height),
           }
         });
-        if matches!(dispose, DisposalMethod::Background) {
+        if matches!(dispose, Dispose::Background) {
           clear_rect(&mut canvas, (width, height), rect);
         }
         buffer
@@ -281,20 +243,16 @@ pub(crate) fn decode_gif_frame_alone(
   index: usize,
   target: Option<DecodeTarget>,
 ) -> Option<ImageBuffer> {
-  let mut decoder = gif_decoder(bytes).ok()?;
-  let (canvas_width, canvas_height) = (decoder.width() as u32, decoder.height() as u32);
+  let mut reader = open(bytes).ok()?;
+  let (canvas_width, canvas_height) = (reader.width, reader.height);
 
   for _ in 0..index {
-    decoder.next_frame_info().ok()??;
+    reader.next_frame().ok()??;
   }
 
-  let frame = decoder.next_frame_info().ok()??;
-  check_frame_size(frame).ok()?;
-
-  let rect = frame_rect(frame);
-
-  let mut pixels = vec![0; decoder.buffer_size()];
-  decoder.read_into_buffer(&mut pixels).ok()?;
+  let frame = next_frame(&mut reader).ok()??;
+  let rect = frame_rect(&frame);
+  let pixels = frame.read_rgba().ok()?;
 
   // GIF alpha is 0 or 255, so a frame over a cleared canvas is already valid
   // premultiplied RGBA.
@@ -315,6 +273,10 @@ pub(crate) fn decode_gif_frame_alone(
 
 #[cfg(test)]
 mod tests {
+  use std::io::Cursor;
+
+  use gif::{ColorOutput, DecodeOptions, DisposalMethod};
+
   use super::*;
 
   #[test]
