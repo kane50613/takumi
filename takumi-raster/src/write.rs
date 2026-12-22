@@ -4,7 +4,6 @@ use std::{
   borrow::{Borrow, Cow},
   io::{self, Write},
   iter::once,
-  num::NonZeroU16,
   slice::ChunksExact,
   sync::Arc,
 };
@@ -371,19 +370,15 @@ pub fn write_image_deflating(
 
   match format {
     OutputFormat::Jpeg { quality } => {
-      let side = |side: u32| {
-        u16::try_from(side)
-          .and_then(NonZeroU16::try_from)
-          .map(NonZeroU16::get)
-          .map_err(Error::encode)
-      };
+      let side = |side: u32| u16::try_from(side).map_err(Error::encode);
 
       buffer = encode_jpeg(
         image.as_raw(),
         (side(image.width())?, side(image.height())?),
         quality.get(),
         u64::from(image.width()) * u64::from(image.height()) <= OPTIMIZED_JPEG_MAX_PIXELS,
-      );
+      )
+      .ok_or_else(|| Error::encode(io::Error::from(io::ErrorKind::InvalidInput)))?;
     }
     OutputFormat::Png => return Ok(encode_png(image)?.map(Ok)),
     #[cfg(not(target_arch = "wasm32"))]

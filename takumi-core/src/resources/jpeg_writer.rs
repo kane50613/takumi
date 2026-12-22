@@ -23,14 +23,21 @@ const RECIPROCAL_BITS: u32 = 15;
 /// The coefficients of a block, in the order a scan gives them.
 type Block = [i16; 64];
 
-/// A JPEG file of rows of RGBA, whose alpha is ignored. At least one pixel across and down.
+/// A JPEG file of rows of RGBA, whose alpha is ignored. `None` unless the rows have at least
+/// one pixel across and down.
 /// `optimizes` builds Huffman codes for the image, which holds all of its coefficients until then.
 pub fn encode_jpeg(
   rgba: &[u8],
   (width, height): (u16, u16),
   quality: u8,
   optimizes: bool,
-) -> Vec<u8> {
+) -> Option<Vec<u8>> {
+  let count = usize::from(width) * usize::from(height);
+
+  if count == 0 || rgba.len() != count * 4 {
+    return None;
+  }
+
   let steps = QUANTIZATION.map(|table| Steps::new(&table, quality));
   let pixels = Pixels {
     pixels: rgba.as_chunks().0,
@@ -100,7 +107,7 @@ pub fn encode_jpeg(
   }
 
   file.0.extend_from_slice(&[0xFF, 0xD9]);
-  file.0
+  Some(file.0)
 }
 
 /// The bytes of a file up to the data of a scan.
@@ -557,13 +564,26 @@ mod tests {
         for quality in [1, 30, 50, 75, 90, 99] {
           for optimizes in [false, true] {
             assert!(
-              encode_jpeg(&rgba, size, quality, optimizes)
+              encode_jpeg(&rgba, size, quality, optimizes).unwrap()
                 == encode_by_crate(&rgba, size, quality, optimizes),
               "pattern {pattern}, {size:?}, quality {quality}, optimizes {optimizes}"
             );
           }
         }
       }
+    }
+  }
+
+  #[test]
+  fn rows_that_do_not_fill_an_image_give_no_file() {
+    for (length, size) in [
+      (0, (1, 1)),
+      (0, (0, 0)),
+      (4, (0, 1)),
+      (7, (2, 1)),
+      (12, (2, 1)),
+    ] {
+      assert!(encode_jpeg(&vec![0; length], size, 80, true).is_none());
     }
   }
 }
