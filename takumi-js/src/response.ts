@@ -3,7 +3,10 @@ import type { ImageRenderOptions } from "./render";
 import type { Renderer } from "./renderer";
 import { render } from "./shared";
 
-export type ImageResponseResult = ImageResponse;
+export type ImageResponseResult = Response & {
+  readonly ready: Promise<void>;
+  readonly warnings?: readonly TakumiWarning[];
+};
 
 export type ImageResponseOptions = ImageRenderOptions &
   ResponseInit & {

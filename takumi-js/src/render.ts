@@ -7,6 +7,7 @@ import {
   type FromJsxOptions,
   type RenderInput,
   type Reported,
+  reporter,
   resolveDocument,
   type TakumiWarning,
   sheetsOf,
@@ -76,6 +77,7 @@ type PipelineOptions = SharedRenderExtras & {
   height?: number;
   css?: CssInput | readonly CssInput[];
   onWarning?: (warning: TakumiWarning) => void;
+  report?: boolean;
 };
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
@@ -159,18 +161,18 @@ export function renderFunctions(provider: RendererProvider): RenderFunctions {
     // The input converts once the renderer is in use, so a disposed renderer rejects first.
     return provider.use<RenderedImage | string | Reported<RenderedImage> | Reported<string>>(
       async (renderer) => {
-        const { node, inner } = await sceneOf(element, options);
+        const { node, inner, warnings } = await sceneOf(element, options);
 
         if (isSvg(options)) {
           const { format: _format, ...svg } = inner;
 
           return options.report
-            ? renderer.renderSvg(node, { ...svg, report: true })
+            ? withWarnings(warnings, await renderer.renderSvg(node, { ...svg, report: true }))
             : renderer.renderSvg(node, svg);
         }
 
         return options?.report
-          ? renderer.render(node, { ...inner, report: true })
+          ? withWarnings(warnings, await renderer.render(node, { ...inner, report: true }))
           : renderer.render(node, inner);
       },
     );
@@ -188,10 +190,10 @@ export function renderFunctions(provider: RendererProvider): RenderFunctions {
     options?.signal?.throwIfAborted();
 
     return provider.use<napi.MeasuredNode | Reported<napi.MeasuredNode>>(async (renderer) => {
-      const { node, inner } = await sceneOf(element, options);
+      const { node, inner, warnings } = await sceneOf(element, options);
 
       return options?.report
-        ? renderer.measure(node, { ...inner, report: true })
+        ? withWarnings(warnings, await renderer.measure(node, { ...inner, report: true }))
         : renderer.measure(node, inner);
     });
   }
@@ -211,10 +213,10 @@ export function renderFunctions(provider: RendererProvider): RenderFunctions {
     options.signal?.throwIfAborted();
 
     return provider.use<RenderedImage | Reported<RenderedImage>>(async (renderer) => {
-      const animation = await animationOf(scenes, options);
+      const { animation, warnings } = await animationOf(scenes, options);
 
       return options.report
-        ? renderer.renderAnimation({ ...animation, report: true })
+        ? withWarnings(warnings, await renderer.renderAnimation({ ...animation, report: true }))
         : renderer.renderAnimation(animation);
     });
   }
@@ -222,19 +224,47 @@ export function renderFunctions(provider: RendererProvider): RenderFunctions {
   return { render, measure, renderAnimation };
 }
 
+function withWarnings<T>(warnings: TakumiWarning[] | undefined, result: Reported<T>): Reported<T> {
+  return warnings?.length ? { ...result, warnings: warnings.concat(result.warnings) } : result;
+}
+
+function conversion(options?: PipelineOptions): {
+  jsx: FromJsxOptions;
+  warnings?: TakumiWarning[];
+} {
+  const onWarning = options?.onWarning ?? options?.jsx?.onWarning;
+
+  if (!options?.report) {
+    return { jsx: { ...options?.jsx, onWarning } };
+  }
+
+  const warnings: TakumiWarning[] = [];
+  const notify = reporter(onWarning);
+
+  return {
+    warnings,
+    jsx: {
+      ...options.jsx,
+      onWarning(warning) {
+        warnings.push(warning);
+        notify([warning]);
+      },
+    },
+  };
+}
+
 /** A scene's source as the renderer reads it, and the options its render takes. */
 async function sceneOf(
   element: RenderInput,
   options?: PipelineOptions,
-): Promise<{ node: unknown; inner: napi.RenderOptions }> {
-  const node = await resolveDocument(element, {
-    ...options?.jsx,
-    onWarning: options?.onWarning ?? options?.jsx?.onWarning,
-  });
+): Promise<{ node: unknown; inner: napi.RenderOptions; warnings?: TakumiWarning[] }> {
+  const { jsx, warnings } = conversion(options);
+  const node = await resolveDocument(element, jsx);
   const layout = bindingOptions(options, mergeCss(options, []));
 
   return {
     node,
+    warnings,
     inner: {
       ...layout,
       images: options?.images,
@@ -249,22 +279,22 @@ async function sceneOf(
 async function animationOf(
   scenes: AnimationScene[],
   options: RenderAnimationOptions,
-): Promise<napi.RenderAnimationOptions> {
+): Promise<{ animation: napi.RenderAnimationOptions; warnings?: TakumiWarning[] }> {
+  const { jsx, warnings } = conversion(options);
   const resolved = await Promise.all(
     scenes.map(async (scene) => ({
-      node: await resolveDocument(scene.node, {
-        ...options.jsx,
-        onWarning: options.onWarning ?? options.jsx?.onWarning,
-      }),
+      node: await resolveDocument(scene.node, jsx),
       duration: scene.duration,
     })),
   );
   const { css: _, emoji: _emoji, jsx: _jsx, report: _report, ...forward } = options;
 
-  return {
+  const animation = {
     ...forward,
     loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: options.emoji ?? "twemoji" }),
     css: mergeCss(options, []),
     scenes: resolved,
   };
+
+  return { animation, warnings };
 }

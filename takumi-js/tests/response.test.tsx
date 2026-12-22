@@ -76,6 +76,26 @@ describe("ImageResponse", () => {
     expect(renderer.cache.stats().glyphs.current).toBeGreaterThan(0);
   });
 
+  test("includes conversion and rendering warnings once each", async () => {
+    const codes: string[] = [];
+    const response = new ImageResponse(
+      <div style={{ color: "red;background:blue", background: "red" }}>中</div>,
+      {
+        width: 1,
+        height: 1,
+        format: "raw",
+        report: true,
+        onWarning: (warning) => codes.push(warning.code),
+      },
+    );
+
+    await response.ready;
+
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([255, 0, 0, 255]));
+    expect(codes).toEqual(["invalid-css", "missing-glyph"]);
+    expect(response.warnings.map(({ code }) => code)).toEqual(codes);
+  });
+
   test("prints what the render could not draw, and resolves ready", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     const response = new ImageResponse(<div style={{ fontFamily: "Missing" }}>Hello 中</div>, {
