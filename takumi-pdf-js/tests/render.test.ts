@@ -340,6 +340,18 @@ test("embeds JPEG and WebP image bytes", async () => {
   expect(bytes).toContain(decoder.decode(jpeg));
 });
 
+test.each(["gradient-lossless.webp", "gradient-alpha.webp"])("embeds %s", async (name) => {
+  const data = new Uint8Array(
+    readFileSync(new URL(`../../takumi-pdf/tests/images/${name}`, import.meta.url)),
+  );
+  const pdf = await renderer.render(`<img src="image" style="width:64px;height:64px" />`, {
+    viewport: { width: 64, height: 64 },
+    images: [{ src: "image", data }],
+  });
+
+  expect(decoder.decode(pdf)).toContain("/Subtype/Image");
+});
+
 test("rejects a filter it cannot apply to a JPEG", async () => {
   const jpeg = new Uint8Array(
     readFileSync(new URL("../../takumi-pdf/tests/images/checker.jpg", import.meta.url)),
