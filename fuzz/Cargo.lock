@@ -720,9 +720,11 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "png"
 version = "0.18.1"
-source = "git+https://github.com/kane50613/image-png?rev=48461b1104921b190de16f250f4e3a4fdbfb2c49#48461b1104921b190de16f250f4e3a4fdbfb2c49"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
 dependencies = [
  "bitflags",
+ "crc32fast",
  "fdeflate",
  "flate2",
  "miniz_oxide",
@@ -1008,7 +1010,6 @@ dependencies = [
  "crc32fast",
  "cssparser",
  "data-url",
- "fdeflate",
  "gif",
  "harfrust",
  "icu_casemap",
@@ -1022,7 +1023,6 @@ dependencies = [
  "log",
  "pastey",
  "phf",
- "png",
  "precomputed-hash",
  "quick_cache",
  "rayon",
@@ -1068,7 +1068,6 @@ dependencies = [
  "indexmap",
  "itoa",
  "pdf-writer",
- "png",
  "rustc-hash",
  "siphasher",
  "skrifa",
@@ -1090,7 +1089,6 @@ dependencies = [
  "image-webp",
  "jpeg-encoder",
  "libwebp-sys",
- "png",
  "rayon",
  "serde",
  "skrifa",

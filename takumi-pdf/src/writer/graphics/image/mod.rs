@@ -7,15 +7,17 @@ use std::{
   borrow::Cow,
   fmt::{Debug, Formatter},
   hash::{Hash, Hasher},
-  io::Cursor,
   iter::once,
   ops::DerefMut,
   sync::Arc,
 };
 
-use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Finish, Name, Ref, Str};
-use takumi_core::resources::deflate::Deflating;
+use takumi_core::resources::{
+  deflate::Deflating,
+  image::DecodeFailure,
+  png_reader::{ColorType, Header, PngReader},
+};
 use zune_jpeg::{
   JpegDecoder,
   zune_core::{bytestream::ZCursor, colorspace::ColorSpace},
@@ -118,8 +120,7 @@ struct JpegRepr {
 /// A PNG whose IDAT stream is embedded verbatim, without a decode round trip.
 struct PngRepr {
   data: Vec<u8>,
-  bit_depth: BitDepth,
-  color_type: ColorType,
+  header: Header,
   palette: Option<Vec<u8>>,
 }
 
@@ -134,7 +135,7 @@ impl Repr {
     match self {
       Repr::Sampled(s) => s.bits_per_component.as_u8(),
       Repr::Jpeg(j) => j.bits_per_component.as_u8(),
-      Repr::Png(p) => p.bit_depth as u8,
+      Repr::Png(p) => p.header.bit_depth,
     }
   }
 }
@@ -445,8 +446,8 @@ impl Image {
         (Repr::Jpeg(j), _) => FilterStream::new_from_jpeg_data(j.data.as_ref()),
         (Repr::Png(p), _) => FilterStream::new_from_png_data(
           p.data.as_ref(),
-          p.color_type.samples() as i32,
-          p.bit_depth as i32,
+          p.header.color_type.channels() as i32,
+          i32::from(p.header.bit_depth),
           width as i32,
         ),
       };
@@ -457,7 +458,10 @@ impl Image {
       image_x_object.height(height as i32);
 
       if let Repr::Png(PngRepr {
-        color_type: ColorType::Indexed,
+        header: Header {
+          color_type: ColorType::Indexed,
+          ..
+        },
         palette: Some(palette),
         ..
       }) = repr
@@ -495,84 +499,107 @@ impl Image {
   }
 }
 
-const PNG_TRANSFORMATIONS: Transformations = Transformations::EXPAND;
-
 fn png_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
-  let cursor = Cursor::new(data);
-  let mut decoder = ::png::Decoder::new(cursor);
-  decoder.set_transformations(PNG_TRANSFORMATIONS);
-  let reader = decoder
-    .read_info()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-  let info = reader.info();
-
-  let size = (info.width, info.height);
-  let (color_type, _) = reader.output_color_type();
-
-  let (image_color_space, has_alpha) = match color_type {
-    ColorType::Grayscale => (ImageColorspace::Luma, false),
-    ColorType::GrayscaleAlpha => (ImageColorspace::Luma, true),
-    ColorType::Rgb => (ImageColorspace::Rgb, false),
-    ColorType::Rgba => (ImageColorspace::Rgb, true),
-    ColorType::Indexed => {
-      return Err("image uses an indexed color space, which is unsupported".to_string());
-    }
-  };
-  let icc = info
-    .icc_profile
-    .as_ref()
-    .and_then(|i| get_icc_profile_type(i, image_color_space));
+  let reader = PngReader::new(data).map_err(|error| error.to_string())?;
+  let color_space = png_color_space(reader.header.color_type);
 
   Ok(ImageMetadata {
-    has_alpha,
-    size,
-    color_space: image_color_space,
-    icc,
+    has_alpha: reader.has_alpha(),
+    size: reader.size(),
+    color_space,
+    icc: reader
+      .icc_profile()
+      .and_then(|profile| get_icc_profile_type(&profile, color_space)),
   })
+}
+
+fn png_color_space(color_type: ColorType) -> ImageColorspace {
+  match color_type {
+    ColorType::Grayscale | ColorType::GrayscaleAlpha => ImageColorspace::Luma,
+    ColorType::Rgb | ColorType::Rgba | ColorType::Indexed => ImageColorspace::Rgb,
+  }
 }
 
 fn decode_png(data: &[u8]) -> Result<Repr, String> {
   if let Some(png_data) = png::PngData::new(data) {
     return Ok(Repr::Png(PngRepr {
       data: png_data.idat,
-      bit_depth: png_data.bit_depth,
-      color_type: png_data.color_type,
+      header: png_data.header,
       palette: png_data.palette,
     }));
   }
 
-  let cursor = Cursor::new(data);
-  let mut decoder = ::png::Decoder::new(cursor);
-  decoder.set_transformations(PNG_TRANSFORMATIONS);
-  let mut reader = decoder
-    .read_info()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
+  let mut reader = PngReader::new(data).map_err(|error| error.to_string())?;
+  let (color_channel, alpha_channel, bits_per_component) = if reader.header.bit_depth == 16 {
+    decode_png_16(&mut reader)
+  } else {
+    reader.read_rgba().map(|rgba| {
+      if png_color_space(reader.header.color_type) == ImageColorspace::Rgb {
+        return handle_u8_image(&rgba, ColorSpace::RGBA);
+      }
 
-  let mut img_data = vec![0; reader.output_buffer_size().ok_or("image is too large")?];
-  let _ = reader
-    .next_frame(&mut img_data)
-    .map_err(|e| e.to_string())?;
-  let (color_type, bit_depth) = reader.output_color_type();
+      let luma: Vec<u8> = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[gray, .., alpha]| [gray, alpha])
+        .collect();
 
-  let color_space = match color_type {
-    ColorType::Rgb => ColorSpace::RGB,
-    ColorType::Rgba => ColorSpace::RGBA,
-    ColorType::Grayscale => ColorSpace::Luma,
-    ColorType::GrayscaleAlpha => ColorSpace::LumaA,
-    ColorType::Indexed => return Err("unsupported PNG color type Indexed".into()),
-  };
-
-  let (color_channel, alpha_channel, bits_per_component) = match bit_depth {
-    BitDepth::Eight => handle_u8_image(&img_data, color_space),
-    BitDepth::Sixteen => handle_u16_image(&img_data, color_space),
-    _ => return Err("image has an unsupported bit-depth".to_string()),
-  };
+      handle_u8_image(&luma, ColorSpace::LumaA)
+    })
+  }
+  .map_err(|error| error.to_string())?;
 
   Ok(Repr::Sampled(SampledRepr {
     color_channel: color_channel.into(),
     alpha_channel: alpha_channel.map(Into::into),
     bits_per_component,
   }))
+}
+
+/// The channels of a PNG with 16-bit samples, which a PDF stores as they are.
+fn decode_png_16(reader: &mut PngReader<'_>) -> Result<Channels, DecodeFailure> {
+  let (width, height) = reader.size();
+  let pixels = width as usize * height as usize;
+  let color_type = reader.header.color_type;
+  let color_bytes = if png_color_space(color_type) == ImageColorspace::Rgb {
+    6
+  } else {
+    2
+  };
+  let colors = reader.colors();
+  let mut color = vec![0; pixels * color_bytes];
+  let mut alpha = vec![0; if reader.has_alpha() { pixels * 2 } else { 0 }];
+
+  reader.read_rows(&mut |row| {
+    let start = row.y * width as usize + row.x;
+
+    for (index, samples) in row
+      .samples
+      .chunks_exact(color_type.channels() * 2)
+      .enumerate()
+    {
+      let pixel = start + index * row.step;
+      let (samples, own_alpha) = samples.split_at(color_bytes);
+
+      color[pixel * color_bytes..][..color_bytes].copy_from_slice(samples);
+      if let Some(alpha) = alpha.get_mut(pixel * 2..pixel * 2 + 2) {
+        alpha.copy_from_slice(if !own_alpha.is_empty() {
+          own_alpha
+        } else if colors.is_transparent(samples) {
+          &[0, 0]
+        } else {
+          &[255, 255]
+        });
+      }
+    }
+  })?;
+
+  Ok((
+    channel(Cow::Owned(color)),
+    (!alpha.is_empty()).then(|| channel(Cow::Owned(alpha))),
+    BitsPerComponent::Sixteen,
+  ))
 }
 
 fn set_indexed_colorspace(
@@ -700,10 +727,10 @@ fn deflated_channel(channel: &Arc<[u8]>) -> Deflating<Arc<[u8]>> {
   deflated(Cow::Borrowed(channel)).map(Arc::from)
 }
 
-fn handle_u8_image(
-  data: &[u8],
-  cs: ColorSpace,
-) -> (Arc<[u8]>, Option<Arc<[u8]>>, BitsPerComponent) {
+/// An image's color samples, its alpha samples if any are not opaque, and their size.
+type Channels = (Arc<[u8]>, Option<Arc<[u8]>>, BitsPerComponent);
+
+fn handle_u8_image(data: &[u8], cs: ColorSpace) -> Channels {
   let mut alphas = if cs.has_alpha() {
     Vec::with_capacity(data.len() / cs.num_components())
   } else {
@@ -741,49 +768,6 @@ fn handle_u8_image(
   };
 
   (color_channel, alpha_channel, BitsPerComponent::Eight)
-}
-
-fn handle_u16_image(
-  data: &[u8],
-  cs: ColorSpace,
-) -> (Arc<[u8]>, Option<Arc<[u8]>>, BitsPerComponent) {
-  let mut alphas = if cs.has_alpha() {
-    Vec::with_capacity(data.len() / cs.num_components())
-  } else {
-    Vec::new()
-  };
-
-  let encoded_image = match cs {
-    ColorSpace::RGB => channel(Cow::Borrowed(data)),
-    ColorSpace::RGBA => {
-      let mut buf = Vec::with_capacity(data.len() * 3 / 4);
-      data.chunks_exact(8).for_each(|data| {
-        buf.extend_from_slice(&data[0..6]);
-        alphas.extend_from_slice(&data[6..]);
-      });
-      channel(Cow::Owned(buf))
-    }
-    ColorSpace::Luma => channel(Cow::Borrowed(data)),
-    ColorSpace::LumaA => {
-      let mut buf = Vec::with_capacity(data.len() / 2);
-      data.chunks_exact(4).for_each(|data| {
-        buf.extend_from_slice(&data[0..2]);
-        alphas.extend_from_slice(&data[2..]);
-      });
-      channel(Cow::Owned(buf))
-    }
-    // The decoders here hand over only RGB, RGBA, luma, and luma with alpha, so any other space
-    // is kept whole.
-    _ => channel(Cow::Borrowed(data)),
-  };
-
-  let encoded_mask = if !alphas.is_empty() {
-    Some(channel(Cow::Owned(alphas)))
-  } else {
-    None
-  };
-
-  (encoded_image, encoded_mask, BitsPerComponent::Sixteen)
 }
 
 fn get_icc_profile_type(data: &[u8], color_space: ImageColorspace) -> Option<GenericICCProfile> {

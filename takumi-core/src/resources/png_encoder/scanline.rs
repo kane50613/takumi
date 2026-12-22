@@ -3,11 +3,10 @@
 
 use std::{mem::swap, ops::Range};
 
-use png::ColorType;
-
 use super::filter::RowFilter;
 #[cfg(any(test, not(feature = "zlib")))]
 use super::filter::{same_row, score};
+use crate::resources::png_reader::ColorType;
 
 /// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]

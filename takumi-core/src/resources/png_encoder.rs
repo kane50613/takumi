@@ -12,11 +12,6 @@ pub(crate) use self::zlib::compress;
 
 use std::io;
 
-use png::{
-  ColorType,
-  chunk::{ChunkType, IDAT, IEND, IHDR, PLTE, fdAT, tRNS},
-};
-
 pub use self::crc::chunk_crc;
 pub use self::scanline::Pixels;
 use self::scanline::{Filtering, Rows, Scanlines};
@@ -24,7 +19,7 @@ use self::scanline::{Filtering, Rows, Scanlines};
 use self::zlib::compress_segmented;
 #[cfg(not(feature = "zlib"))]
 use crate::resources::deflate::Deflate;
-use crate::resources::{deflate::Deflating, image_decoder::PNG_SIGNATURE};
+use crate::resources::{deflate::Deflating, image_decoder::PNG_SIGNATURE, png_reader::ColorType};
 
 /// The zlib level, scanline filtering, and segments an image's data deflates with, chosen once and
 /// reused for every frame of an animation.
@@ -228,9 +223,9 @@ impl Pixels<'_> {
           let mut png = PngFile::new(width, height, color_type);
 
           if let Some((palette, alphas)) = palette {
-            png.chunk(PLTE, &palette);
+            png.chunk(b"PLTE", &palette);
             if let Some(alphas) = alphas {
-              png.chunk(tRNS, &alphas);
+              png.chunk(b"tRNS", &alphas);
             }
           }
           png.image_data(&stream, None);
@@ -256,25 +251,19 @@ impl PngFile {
     header[4..8].copy_from_slice(&height.to_be_bytes());
     header[8] = 8;
     header[9] = color_type as u8;
-    Self::with_header(&header)
-  }
 
-  /// A file whose `IHDR` chunk holds `header`.
-  pub(crate) fn with_header(header: &[u8; 13]) -> Self {
     let mut png = Self(PNG_SIGNATURE.to_vec());
 
-    png.chunk(IHDR, header);
+    png.chunk(b"IHDR", &header);
     png
   }
 
   /// Writes a chunk of type `id` holding `data`, at most [`MAX_CHUNK_LEN`] bytes.
-  pub fn chunk(&mut self, id: ChunkType, data: &[u8]) {
+  pub fn chunk(&mut self, id: &[u8; 4], data: &[u8]) {
     self.0.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    self.0.extend_from_slice(&id.0);
+    self.0.extend_from_slice(id);
     self.0.extend_from_slice(data);
-    self
-      .0
-      .extend_from_slice(&chunk_crc(&id.0, data).to_be_bytes());
+    self.0.extend_from_slice(&chunk_crc(id, data).to_be_bytes());
   }
 
   /// Writes a zlib `stream` as `IDAT` chunks, or with `sequence`, as an animation frame's `fdAT`
@@ -282,7 +271,7 @@ impl PngFile {
   pub fn image_data(&mut self, stream: &[u8], sequence: Option<&mut u32>) {
     let Some(sequence) = sequence else {
       for chunk in stream.chunks(MAX_CHUNK_LEN) {
-        self.chunk(IDAT, chunk);
+        self.chunk(b"IDAT", chunk);
       }
       return;
     };
@@ -292,14 +281,14 @@ impl PngFile {
 
       frame_data.extend_from_slice(&sequence.to_be_bytes());
       frame_data.extend_from_slice(chunk);
-      self.chunk(fdAT, &frame_data);
+      self.chunk(b"fdAT", &frame_data);
       *sequence += 1;
     }
   }
 
   /// The file, ended with `IEND`.
   pub fn finish(mut self) -> Vec<u8> {
-    self.chunk(IEND, &[]);
+    self.chunk(b"IEND", &[]);
     self.0
   }
 }
