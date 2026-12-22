@@ -192,26 +192,36 @@ impl<'a> WebpReader<'a> {
     }
 
     self.canvas.resize(self.width * self.height, [0; 4]);
-    let previous = self
+    let cleared = self
       .next_frame
       .checked_sub(1)
-      .map(|index| self.frames[index]);
+      .map(|index| self.frames[index])
+      .filter(|previous| previous.clears);
 
-    if let Some(previous) = previous.filter(|previous| previous.clears) {
-      for row in previous.rows(&mut self.canvas, self.width) {
+    if let Some(cleared) = cleared {
+      for row in cleared.rows(&mut self.canvas, self.width) {
         row.fill([0; 4]);
       }
     }
-    for (row, pixels) in frame
+    for (y, (row, pixels)) in frame
       .rows(&mut self.canvas, self.width)
       .zip(pixels.chunks_exact(frame.width))
+      .enumerate()
     {
-      if blends {
-        for (below, &pixel) in row.iter_mut().zip(pixels) {
-          *below = blend(pixel, *below);
-        }
-      } else {
+      if !blends {
         row.copy_from_slice(pixels);
+        continue;
+      }
+
+      for (x, (below, &pixel)) in row.iter_mut().zip(pixels).enumerate() {
+        let is_cleared =
+          cleared.is_some_and(|frame_before| frame_before.contains(frame.x + x, frame.y + y));
+
+        *below = if is_cleared {
+          pixel
+        } else {
+          blend(pixel, *below)
+        };
       }
     }
     Ok(())
@@ -219,6 +229,10 @@ impl<'a> WebpReader<'a> {
 }
 
 impl Frame<'_> {
+  fn contains(self, x: usize, y: usize) -> bool {
+    (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
+  }
+
   /// The frame's part of each row of a canvas.
   fn rows(self, canvas: &mut [Pixel], width: usize) -> impl Iterator<Item = &mut [Pixel]> {
     canvas
@@ -370,18 +384,17 @@ fn blend(pixel: Pixel, below: Pixel) -> Pixel {
 /// The files here come from libwebp, whose decoder gives the pixels to expect.
 #[cfg(all(test, feature = "webp"))]
 mod tests {
-  use std::{mem::MaybeUninit, slice};
+  use std::{mem::MaybeUninit, ptr, slice};
 
   use libwebp_sys::{
-    WebPConfig, WebPEncode, WebPMemoryWrite, WebPMemoryWriter, WebPMemoryWriterClear,
-    WebPMemoryWriterInit, WebPPicture, WebPPictureFree, WebPPictureImportRGBA,
+    WebPAnimDecoderDelete, WebPAnimDecoderGetNext, WebPAnimDecoderHasMoreFrames,
+    WebPAnimDecoderNew, WebPConfig, WebPData, WebPDecodeRGBA, WebPEncode, WebPFree,
+    WebPMemoryWrite, WebPMemoryWriter, WebPMemoryWriterClear, WebPMemoryWriterInit, WebPPicture,
+    WebPPictureFree, WebPPictureImportRGBA,
   };
 
   use super::{Chunks, Frame, WebpReader};
-  use crate::resources::{
-    alpha::premultiply_rgba_in_place,
-    image_decoder::{DecodeFailure, decode_image, decode_webp_frames},
-  };
+  use crate::resources::image_decoder::DecodeFailure;
 
   const SIZE: (usize, usize) = (45, 38);
 
@@ -442,17 +455,51 @@ mod tests {
     WebpReader::new(bytes)?.read_rgba()
   }
 
-  /// The pixels libwebp reads, multiplied by their alpha.
+  /// The pixels libwebp reads.
   fn read_by_libwebp(bytes: &[u8]) -> Vec<u8> {
-    decode_image(bytes).unwrap().data().to_vec()
+    let (mut width, mut height) = (0, 0);
+
+    // SAFETY: libwebp reads within `bytes`, and its buffer of the size it gives is copied before it
+    // is freed.
+    unsafe {
+      let pixels = WebPDecodeRGBA(bytes.as_ptr(), bytes.len(), &mut width, &mut height);
+
+      assert!(!pixels.is_null());
+
+      let copy = slice::from_raw_parts(pixels, width as usize * height as usize * 4).to_vec();
+
+      WebPFree(pixels.cast());
+      copy
+    }
+  }
+
+  /// The canvas after each frame, as libwebp draws it.
+  fn animate_by_libwebp(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let data = WebPData {
+      bytes: bytes.as_ptr(),
+      size: bytes.len(),
+    };
+    let mut frames = Vec::new();
+
+    // SAFETY: `bytes` outlives the decoder, and each canvas is copied before the next is drawn.
+    unsafe {
+      let decoder = WebPAnimDecoderNew(&data, ptr::null());
+
+      assert!(!decoder.is_null());
+      while WebPAnimDecoderHasMoreFrames(decoder) != 0 {
+        let (mut canvas, mut time) = (ptr::null_mut(), 0);
+
+        assert_ne!(WebPAnimDecoderGetNext(decoder, &mut canvas, &mut time), 0);
+        frames.push(slice::from_raw_parts(canvas, SIZE.0 * SIZE.1 * 4).to_vec());
+      }
+      WebPAnimDecoderDelete(decoder);
+    }
+    frames
   }
 
   #[track_caller]
   fn assert_reads_as_libwebp(bytes: &[u8]) {
-    let mut pixels = read(bytes).unwrap();
-
-    premultiply_rgba_in_place(&mut pixels);
-    assert!(pixels == read_by_libwebp(bytes));
+    assert!(read(bytes).unwrap() == read_by_libwebp(bytes));
   }
 
   #[test]
@@ -589,7 +636,9 @@ mod tests {
         frame(&holes, (24, 20), part, false, false),
         frame(&lossy, (2, 2), part, true, false),
         frame(&glass, (6, 4), part, true, false),
-        frame(&glass, (12, 10), part, true, false),
+        frame(&glass, (12, 10), part, true, true),
+        // Partly over the area that the one before leaves cleared.
+        frame(&glass, (20, 16), part, true, false),
       ],
       // Frames on an empty canvas, which the first two leave.
       vec![
@@ -607,21 +656,14 @@ mod tests {
 
   #[track_caller]
   fn assert_animation_reads_as_libwebp(bytes: &[u8], count: usize) {
-    let mut expected = Vec::new();
+    let expected = animate_by_libwebp(bytes);
 
-    decode_webp_frames(bytes, 0, None, None, &mut |frame| {
-      expected.push(frame.data().to_vec())
-    })
-    .unwrap();
     assert_eq!(expected.len(), count);
 
     let mut reader = WebpReader::new(bytes).unwrap();
 
     for (index, expected) in expected.iter().enumerate() {
-      let mut pixels = reader.next_frame().unwrap().unwrap().to_vec();
-
-      premultiply_rgba_in_place(&mut pixels);
-      assert!(pixels == *expected, "frame {index}");
+      assert!(reader.next_frame() == Some(Ok(expected)), "frame {index}");
     }
     assert!(reader.next_frame().is_none());
   }
