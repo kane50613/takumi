@@ -371,7 +371,7 @@ mod tests {
     WebPMemoryWriterInit, WebPPicture, WebPPictureFree, WebPPictureImportRGBA,
   };
 
-  use super::{Chunks, WebpReader};
+  use super::{Chunks, Frame, WebpReader};
   use crate::resources::image_decoder::{DecodeFailure, decode_image, decode_webp_frames};
 
   const SIZE: (usize, usize) = (45, 38);
@@ -526,47 +526,26 @@ mod tests {
     chunk
   }
 
-  /// An animation of pictures at offsets, with the flags of each.
-  fn animation(frames: &[((u8, u8), (usize, usize), u8, Vec<u8>)]) -> Vec<u8> {
+  /// An animation whose frames hold the pictures of whole files.
+  fn animation(frames: &[Frame<'_>]) -> Vec<u8> {
+    let bytes = |number: usize| (number as u32).to_le_bytes()[..3].to_vec();
+    let size = [bytes(SIZE.0 - 1), bytes(SIZE.1 - 1)].concat();
     let mut body = b"WEBP".to_vec();
 
-    body.extend(chunk(
-      b"VP8X",
-      &[
-        0x12,
-        0,
-        0,
-        0,
-        SIZE.0 as u8 - 1,
-        0,
-        0,
-        SIZE.1 as u8 - 1,
-        0,
-        0,
-      ],
-    ));
+    body.extend(chunk(b"VP8X", &[&[0x12, 0, 0, 0][..], &size].concat()));
     body.extend(chunk(b"ANIM", &[0; 6]));
-    for ((x, y), (width, height), flags, picture) in frames {
-      let mut data = vec![
-        x / 2,
-        0,
-        0,
-        y / 2,
-        0,
-        0,
-        *width as u8 - 1,
-        0,
-        0,
-        *height as u8 - 1,
-        0,
-        0,
-        40,
-        0,
-        0,
-        *flags,
-      ];
+    for frame in frames {
+      let mut data = [
+        bytes(frame.x / 2),
+        bytes(frame.y / 2),
+        bytes(frame.width - 1),
+        bytes(frame.height - 1),
+        bytes(40),
+      ]
+      .concat();
 
-      for (id, picture) in Chunks(&picture[12..]) {
+      data.push(u8::from(!frame.blends) * 2 + u8::from(frame.clears));
+      for (id, picture) in Chunks(&frame.picture[12..]) {
         if &id != b"VP8X" {
           data.extend(chunk(&id, picture));
         }
@@ -583,12 +562,20 @@ mod tests {
     let holes = pixels(part, |x, y| if (x / 3 + y / 3) % 2 == 0 { 255 } else { 0 });
     let holes = encoded(&holes, part, |config| config.lossless = 1);
     let lossy = encoded(&pixels(part, |_, _| 255), part, |_| {});
-    let (blends, replaces, clears) = (0, 2, 1);
+    let frame = |picture, (x, y), (width, height), blends, clears| Frame {
+      x,
+      y,
+      width,
+      height,
+      blends,
+      clears,
+      picture,
+    };
     let bytes = animation(&[
-      ((0, 0), SIZE, blends, whole),
-      ((4, 6), part, blends | clears, holes.clone()),
-      ((24, 20), part, replaces, holes),
-      ((2, 2), part, blends, lossy),
+      frame(&whole, (0, 0), SIZE, true, false),
+      frame(&holes, (4, 6), part, true, true),
+      frame(&holes, (24, 20), part, false, false),
+      frame(&lossy, (2, 2), part, true, false),
     ]);
     let mut expected = Vec::new();
 
@@ -624,12 +611,16 @@ mod tests {
 
   #[test]
   fn a_canvas_too_large_to_address_is_an_error() {
-    let mut bytes = animation(&[(
-      (0, 0),
-      SIZE,
-      0,
-      encoded(&pixels(SIZE, |_, _| 255), SIZE, |_| {}),
-    )]);
+    let picture = encoded(&pixels(SIZE, |_, _| 255), SIZE, |_| {});
+    let mut bytes = animation(&[Frame {
+      x: 0,
+      y: 0,
+      width: SIZE.0,
+      height: SIZE.1,
+      blends: false,
+      clears: false,
+      picture: &picture,
+    }]);
 
     bytes[24..30].fill(0xFF);
     assert_eq!(read(&bytes), Err(DecodeFailure::TooLarge));
