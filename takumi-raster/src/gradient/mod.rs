@@ -594,7 +594,7 @@ impl Gradient {
   /// The colors the stages interpolate over the [`LANES`] pixels from device pixel `(x, y)` on,
   /// and the lanes where a conical gradient is defined. `interval` is the one the row last read.
   ///
-  /// What few rows need is out of line behind copies, so a loop over the rest stays in registers.
+  /// What few rows need is out of line and takes copies, so a loop over the rest stays in registers.
   #[inline(always)]
   fn colors_at(&self, x: i32, y: i32, interval: &mut Interval) -> (Rgba, [bool; LANES]) {
     let (x, y) = seed_and_map(&self.device_to_unit, x, y);
@@ -605,8 +605,7 @@ impl Gradient {
         lanes(|lane| (x[lane] * x[lane] + y[lane] * y[lane]).sqrt() * scale + bias)
       }
       Kind::Strip { .. } | Kind::Focal(_) | Kind::Sweep { .. } => {
-        let (x, y) = (x, y);
-        let (t, inside) = self.far_t(&x, &y);
+        let (t, inside) = self.far_t(x, y);
 
         defined = lanes(|lane| inside[lane]);
         lanes(|lane| t[lane])
@@ -618,8 +617,7 @@ impl Gradient {
       SpreadMethod::Pad if !self.clamps => t,
       SpreadMethod::Pad => lanes(|lane| clamp_unit(t[lane])),
       SpreadMethod::Repeat | SpreadMethod::Reflect => {
-        let t = t;
-        let t = self.wrap(&t);
+        let t = self.wrap(t);
 
         lanes(|lane| t[lane])
       }
@@ -629,8 +627,7 @@ impl Gradient {
       return (interval.equation.colors(&t), defined);
     }
 
-    let t = t;
-    let (color, last) = self.intervals.colors(&t);
+    let (color, last) = self.intervals.colors(t);
 
     *interval = last;
     (color, defined)
@@ -639,7 +636,7 @@ impl Gradient {
   /// The gradient's `t` at each lane's `(x, y)` of its unit space, and the lanes where a conical
   /// gradient is defined.
   #[inline(never)]
-  fn far_t(&self, x: &F, y: &F) -> (F, [bool; LANES]) {
+  fn far_t(&self, x: F, y: F) -> (F, [bool; LANES]) {
     if let Kind::Sweep { scale, bias } = self.kind {
       let angle: F = lanes(|lane| xy_to_unit_angle(x[lane], y[lane]));
 
@@ -667,7 +664,7 @@ impl Gradient {
 
   /// `repeat_x_1` or `mirror_x_1`.
   #[inline(never)]
-  fn wrap(&self, t: &F) -> F {
+  fn wrap(&self, t: F) -> F {
     if self.spread == SpreadMethod::Repeat {
       return lanes(|lane| clamp_unit(t[lane] - t[lane].floor()));
     }
@@ -953,7 +950,7 @@ impl Intervals {
 
   /// The colors at `t` and the interval of the last lane, which a row needs where one ends.
   #[inline(never)]
-  fn colors(&self, t: &F) -> (Rgba, Interval) {
+  fn colors(&self, t: F) -> (Rgba, Interval) {
     // NaN counts as before the first start.
     let index = t.map(|t| self.starts.iter().filter(|&&start| t >= start).count());
     let last = index[LANES - 1];
@@ -1104,6 +1101,19 @@ pub(crate) mod tests {
 
     assert_eq!(pixels[0], [255, 0, 0, 255]);
     assert_eq!(pixels[9], [0, 0, 255, 255]);
+  }
+
+  #[test]
+  fn an_even_interval_starts_where_the_multiplied_index_does() {
+    for gaps in 1..=300 {
+      for stop in 1..=gaps {
+        let start = first_reaching(stop as f32, gaps as f32);
+
+        assert!(start <= 1.0);
+        assert_eq!((start * gaps as f32) as u32, stop);
+        assert_eq!((start.next_down() * gaps as f32) as u32, stop - 1);
+      }
+    }
   }
 
   #[test]
