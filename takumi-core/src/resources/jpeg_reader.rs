@@ -52,6 +52,7 @@ pub struct JpegReader<'a> {
   dc_codes: [Option<Code>; 4],
   ac_codes: [Option<Code>; 4],
   restart_interval: usize,
+  is_jfif: bool,
   adobe_transform: Option<u8>,
   icc_chunks: Vec<&'a [u8]>,
   components: Vec<Component>,
@@ -103,6 +104,7 @@ impl<'a> JpegReader<'a> {
       dc_codes: [const { None }; 4],
       ac_codes: [const { None }; 4],
       restart_interval: 0,
+      is_jfif: false,
       adobe_transform: None,
       icc_chunks: Vec::new(),
       components: Vec::new(),
@@ -156,6 +158,7 @@ impl<'a> JpegReader<'a> {
 
           self.restart_interval = usize::from(u16::from_be_bytes(interval));
         }
+        0xE0 if data.starts_with(b"JFIF\0") => self.is_jfif = true,
         0xE2 => {
           if let Some(chunk) = data.strip_prefix(b"ICC_PROFILE\0")
             && chunk.len() >= 2
@@ -249,9 +252,11 @@ impl<'a> JpegReader<'a> {
     )
   }
 
+  /// Decided as libjpeg does it, by the JFIF marker, then Adobe's, then the names of components.
   fn color_model(&self) -> Result<ColorModel, DecodeFailure> {
     match (self.components.len(), self.adobe_transform) {
       (1, _) => Ok(ColorModel::Luma),
+      (3, _) if self.is_jfif => Ok(ColorModel::YCbCr),
       (3, Some(0)) => Ok(ColorModel::Rgb),
       (3, None)
         if self
@@ -263,8 +268,8 @@ impl<'a> JpegReader<'a> {
         Ok(ColorModel::Rgb)
       }
       (3, _) => Ok(ColorModel::YCbCr),
-      (4, Some(2)) => Ok(ColorModel::Ycck),
-      (4, _) => Ok(ColorModel::Cmyk),
+      (4, None | Some(0)) => Ok(ColorModel::Cmyk),
+      (4, _) => Ok(ColorModel::Ycck),
       _ => Err(Unsupported),
     }
   }
@@ -1331,36 +1336,58 @@ mod tests {
     }
   }
 
-  /// As libjpeg decides it, what Adobe's software declares counts before the names.
-  #[test]
-  fn three_components_are_rgb_by_name_or_as_adobe_declares() {
-    let mut file = encoded(ColorType::Rgb, 3, |_| {});
-    let color = |file: &[u8]| JpegReader::new(file).unwrap().color;
+  /// `file` whose components have these names.
+  fn named(file: &[u8], names: &[u8]) -> Vec<u8> {
+    let mut file = file.to_vec();
 
-    assert_eq!(color(&file), ColorModel::YCbCr);
     for (marker, first, step) in [(0xC0, 10, 3), (0xDA, 5, 2)] {
       let segment = file
         .windows(2)
         .position(|pair| pair == [0xFF, marker])
         .unwrap();
 
-      for (index, name) in b"RGB".iter().enumerate() {
+      for (index, name) in names.iter().enumerate() {
         file[segment + first + step * index] = *name;
       }
     }
-    assert_eq!(color(&file), ColorModel::Rgb);
+    file
+  }
 
-    for (transform, expected) in [(0, ColorModel::Rgb), (1, ColorModel::YCbCr)] {
-      let mut file = file.clone();
-      let adobe = [
+  #[test]
+  fn markers_decide_the_color_model_before_names() {
+    let adobe = |file: &[u8], transform| {
+      let mut file = file.to_vec();
+      let segment = [
         &[0xFF, 0xEE, 0, 14][..],
         b"Adobe",
         &[0, 100, 0, 0, 0, 0, transform],
       ]
       .concat();
 
-      file.splice(2..2, adobe);
-      assert_eq!(color(&file), expected);
+      file.splice(2..2, segment);
+      file
+    };
+    let color = |file: &[u8]| JpegReader::new(file).unwrap().color;
+
+    let jfif = encoded(ColorType::Rgb, 3, |_| {});
+    let bare = without(&jfif, 0xE0);
+    let rgb = named(&bare, b"RGB");
+
+    assert_eq!(color(&named(&jfif, b"RGB")), ColorModel::YCbCr);
+    assert_eq!(color(&bare), ColorModel::YCbCr);
+    assert_eq!(color(&adobe(&bare, 0)), ColorModel::Rgb);
+    assert_eq!(color(&rgb), ColorModel::Rgb);
+    assert_eq!(color(&adobe(&rgb, 1)), ColorModel::YCbCr);
+
+    let inks = without(&encoded(ColorType::Cmyk, 4, |_| {}), 0xEE);
+
+    assert_eq!(color(&inks), ColorModel::Cmyk);
+    for (transform, expected) in [
+      (0, ColorModel::Cmyk),
+      (1, ColorModel::Ycck),
+      (2, ColorModel::Ycck),
+    ] {
+      assert_eq!(color(&adobe(&inks, transform)), expected);
     }
   }
 
