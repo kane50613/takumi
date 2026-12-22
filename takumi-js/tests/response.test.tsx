@@ -37,6 +37,31 @@ describe("ImageResponse", () => {
     expect(await response.arrayBuffer()).toBeDefined();
   });
 
+  test.each([true, false, undefined])(
+    "streams only image bytes with report set to %s",
+    async (report) => {
+      const onWarning = mock(() => {});
+      const html = '<div style="width:1px;height:1px;background:red;unknown:1"></div>';
+      const response = new ImageResponse(html, {
+        width: 1,
+        height: 1,
+        onWarning,
+        ...(report === undefined ? {} : { report }),
+        format: "raw",
+      });
+
+      await response.ready;
+
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+        new Uint8Array([255, 0, 0, 255]),
+      );
+      expect(onWarning).toHaveBeenCalledTimes(1);
+      expect(response.warnings.map((warning) => warning.code)).toEqual(
+        report ? ["unsupported-css"] : [],
+      );
+    },
+  );
+
   test("draws on the renderer passed as renderer", async () => {
     const mono = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
     const node = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
@@ -49,6 +74,26 @@ describe("ImageResponse", () => {
       new Uint8Array(await renderer.render(node, options)),
     );
     expect(renderer.cache.stats().glyphs.current).toBeGreaterThan(0);
+  });
+
+  test("includes conversion and rendering warnings once each", async () => {
+    const codes: string[] = [];
+    const response = new ImageResponse(
+      <div style={{ color: "red;background:blue", background: "red" }}>中</div>,
+      {
+        width: 1,
+        height: 1,
+        format: "raw",
+        report: true,
+        onWarning: (warning) => codes.push(warning.code),
+      },
+    );
+
+    await response.ready;
+
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([255, 0, 0, 255]));
+    expect(codes).toEqual(["invalid-css", "missing-glyph"]);
+    expect(response.warnings.map(({ code }) => code)).toEqual(codes);
   });
 
   test("prints what the render could not draw, and resolves ready", async () => {

@@ -129,6 +129,11 @@ type ImageResponseClass<R> = {
   known: Known<R>;
   response: [R] extends [Response] ? true : false;
   ready: ResolvesTo<MemberOf<R, "ready">, void>;
+  warnings: Known<MemberOf<R, "warnings">> extends true
+    ? MemberOf<R, "warnings"> extends readonly js.TakumiWarning[]
+      ? true
+      : false
+    : false;
 };
 
 type RendererClass<R> = RenderFunctions<R> & {
