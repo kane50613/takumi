@@ -152,9 +152,8 @@ export type JobExtras = {
  * @internal
  */
 export function observeFonts(options?: Pick<JobExtras, "fonts">): void {
-  if (options?.fonts instanceof Promise) {
-    options.fonts.catch(() => {});
-  }
+  // A Promise of another realm, such as an iframe's, is no instance of this one's.
+  Promise.resolve(options?.fonts).catch(() => {});
 }
 
 /** {@link JobExtras} apart from the layout options of `T`. */

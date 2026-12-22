@@ -127,16 +127,21 @@ export class RendererProvider {
   /** Registers `font` on the renderer in use and on each one after it. */
   async registerFont(font: FontLoader): Promise<void> {
     let generation: Generation | undefined;
+    let painter: RendererProvider | undefined;
 
-    // A `configure` meanwhile starts a renderer without the font, which then needs it too.
+    // A `configure` or a first `paint` meanwhile starts a renderer without the font, which then
+    // needs it too. Renderers after this copy `fonts`, so a font that fails here stays out of it.
     do {
       generation = this.current();
       await this.use((renderer) => renderer.registerFont(font));
-    } while (this.generation && this.generation !== generation);
+
+      if (this.paintProvider !== painter) {
+        painter = this.paintProvider;
+        await painter?.registerFont(font);
+      }
+    } while ((this.generation && this.generation !== generation) || this.paintProvider !== painter);
 
     this.fonts.push(font);
-    // One created from here on copies `fonts`, so only one that already exists lacks the font.
-    await this.paintProvider?.registerFont(font);
   }
 
   /** Releases the renderer, after which a render rejects. */

@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { runInNewContext } from "node:vm";
 import { Renderer, render } from "../src";
 
 const mono = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
@@ -267,6 +268,20 @@ test("a font registerFont fails to load leaves the renderer working", async () =
   expect(await renderer.render(<div>a</div>, { width: 8, height: 8 })).toBeInstanceOf(Uint8Array);
 });
 
+test("a font registerFont fails to load for paint trees stays out of later renderers", async () => {
+  const size = { width: 8, height: 8 };
+  const load = mock(() => Promise.reject<ArrayBuffer>(new Error("gone")));
+  using renderer = new Renderer();
+
+  load.mockResolvedValueOnce(mono);
+  await renderer.paint(<div>a</div>, size);
+  await expect(renderer.registerFont({ name: "Mono", data: load })).rejects.toThrow("gone");
+
+  renderer.cache.configure({ maxBytes: 1024 * 1024 });
+  expect(await renderer.render(<div>a</div>, size)).toBeInstanceOf(Uint8Array);
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
 test("registerFont reaches the renderers that start while the font loads", async () => {
   const styled = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
   const size = { width: 120, height: 40 };
@@ -318,6 +333,9 @@ test("fonts that fail while a component is pending reject the call alone", async
       (fonts: Promise<never>) => renderer.paint(<Slow />, { ...size, fonts }),
     ]) {
       await expect(call(Promise.reject(new Error("gone")))).rejects.toThrow("gone");
+      await expect(call(runInNewContext('Promise.reject(new Error("gone"))'))).rejects.toThrow(
+        "gone",
+      );
     }
   } finally {
     process.off("unhandledRejection", unhandled);
