@@ -1,6 +1,8 @@
 mod alpha;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 mod animated;
+#[cfg(any(feature = "png", feature = "woff", feature = "webp-reader"))]
+mod bits;
 pub mod cache;
 pub mod color_glyph;
 /// Values built from zlib streams, which the host deflates in a build without `zlib`.
@@ -33,3 +35,6 @@ pub mod png_reader;
 pub(crate) mod svg_size;
 /// `@font-face` `unicode-range` coverage
 pub mod unicode_range;
+#[cfg(feature = "webp-reader")]
+#[doc(hidden)]
+pub mod webp_reader;

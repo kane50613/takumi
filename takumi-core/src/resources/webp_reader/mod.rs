@@ -1,0 +1,621 @@
+//! WebP images and animations, whose [container](https://developers.google.com/speed/webp/docs/riff_container)
+//! holds lossy or lossless pictures.
+
+mod lossless;
+mod lossy;
+
+use lossless::Pixel;
+
+use crate::resources::image_decoder::DecodeFailure::{self, Malformed, TooLarge, Truncated};
+
+/// The most pixels a canvas has: 1 GiB of RGBA.
+const MAX_PIXELS: usize = 1 << 28;
+
+/// A WebP file, which gives the images of its frames one after another. A still has one.
+pub struct WebpReader<'a> {
+  width: usize,
+  height: usize,
+  /// Whether the file says it has pixels that are not opaque.
+  pub has_alpha: bool,
+  pub icc_profile: Option<&'a [u8]>,
+  frames: Vec<Frame<'a>>,
+  next_frame: usize,
+  canvas: Vec<Pixel>,
+}
+
+/// Where a frame's picture goes on the canvas.
+#[derive(Clone, Copy)]
+struct Frame<'a> {
+  x: usize,
+  y: usize,
+  width: usize,
+  height: usize,
+  /// Whether the picture blends with what the canvas holds.
+  blends: bool,
+  /// Whether the frame's area is cleared before the next frame.
+  clears: bool,
+  picture: &'a [u8],
+}
+
+impl<'a> WebpReader<'a> {
+  pub fn new(input: &'a [u8]) -> Result<Self, DecodeFailure> {
+    let header = input.first_chunk::<12>().ok_or(Truncated)?;
+
+    if !header.starts_with(b"RIFF") || !header.ends_with(b"WEBP") {
+      return Err(Malformed);
+    }
+
+    let input = &input[12..];
+    let mut reader = Self {
+      width: 0,
+      height: 0,
+      has_alpha: false,
+      icc_profile: None,
+      frames: Vec::new(),
+      next_frame: 0,
+      canvas: Vec::new(),
+    };
+    let mut is_animated = false;
+
+    for (id, data) in Chunks(input) {
+      match &id {
+        b"VP8X" => {
+          let &[flags, _, _, _, w0, w1, w2, h0, h1, h2] = data.first_chunk().ok_or(Truncated)?;
+
+          is_animated = flags & 2 != 0;
+          reader.has_alpha = flags & 16 != 0;
+          reader.width = number([w0, w1, w2]) + 1;
+          reader.height = number([h0, h1, h2]) + 1;
+        }
+        b"ICCP" => reader.icc_profile = Some(data),
+        b"ANMF" if is_animated => {
+          // A frame cut short ends the animation, unless it is the first.
+          let Some((
+            &[
+              x0,
+              x1,
+              x2,
+              y0,
+              y1,
+              y2,
+              w0,
+              w1,
+              w2,
+              h0,
+              h1,
+              h2,
+              _,
+              _,
+              _,
+              flags,
+            ],
+            picture,
+          )) = data.split_first_chunk()
+          else {
+            break;
+          };
+
+          reader.frames.push(Frame {
+            x: number([x0, x1, x2]) * 2,
+            y: number([y0, y1, y2]) * 2,
+            width: number([w0, w1, w2]) + 1,
+            height: number([h0, h1, h2]) + 1,
+            blends: flags & 2 == 0,
+            clears: flags & 1 != 0,
+            picture,
+          });
+        }
+        b"VP8 " | b"VP8L" if !is_animated => {
+          let (width, height) = if &id == b"VP8 " {
+            lossy::size(data)?
+          } else {
+            let (header, _) = lossless::Header::read(data)?;
+
+            reader.has_alpha |= header.has_alpha;
+            (header.width, header.height)
+          };
+
+          if reader.width == 0 {
+            (reader.width, reader.height) = (width, height);
+          }
+          reader.frames.push(Frame {
+            x: 0,
+            y: 0,
+            width,
+            height,
+            blends: false,
+            clears: false,
+            picture: input,
+          });
+          break;
+        }
+        b"ALPH" => reader.has_alpha = true,
+        _ => {}
+      }
+    }
+
+    if reader.frames.is_empty() {
+      return Err(Malformed);
+    }
+    if reader
+      .width
+      .checked_mul(reader.height)
+      .is_none_or(|pixels| pixels > MAX_PIXELS)
+    {
+      return Err(TooLarge);
+    }
+    Ok(reader)
+  }
+
+  /// The width and height of the canvas.
+  pub fn size(&self) -> (u32, u32) {
+    (self.width as u32, self.height as u32)
+  }
+
+  /// Reads the next frame and returns the canvas with it as RGBA, `None` after the last.
+  pub fn next_frame(&mut self) -> Option<Result<&[u8], DecodeFailure>> {
+    let frame = *self.frames.get(self.next_frame)?;
+
+    Some(match self.draw(frame) {
+      Ok(()) => {
+        self.next_frame += 1;
+        Ok(self.canvas.as_flattened())
+      }
+      Err(failure) => Err(failure),
+    })
+  }
+
+  /// Reads the first frame as rows of RGBA.
+  pub fn read_rgba(mut self) -> Result<Vec<u8>, DecodeFailure> {
+    self.draw(self.frames[0])?;
+    Ok(self.canvas.into_flattened())
+  }
+
+  fn draw(&mut self, frame: Frame<'a>) -> Result<(), DecodeFailure> {
+    if frame.x + frame.width > self.width || frame.y + frame.height > self.height {
+      return Err(Malformed);
+    }
+
+    let pixels = read_picture(frame.picture, (frame.width, frame.height))?;
+    let covers = (frame.width, frame.height) == (self.width, self.height);
+
+    if covers && !frame.blends {
+      self.canvas = pixels;
+      return Ok(());
+    }
+
+    self.canvas.resize(self.width * self.height, [0; 4]);
+    let previous = self
+      .next_frame
+      .checked_sub(1)
+      .map(|index| self.frames[index]);
+
+    if let Some(previous) = previous.filter(|previous| previous.clears) {
+      for row in previous.rows(&mut self.canvas, self.width) {
+        row.fill([0; 4]);
+      }
+    }
+    for (row, pixels) in frame
+      .rows(&mut self.canvas, self.width)
+      .zip(pixels.chunks_exact(frame.width))
+    {
+      if frame.blends {
+        for (below, &pixel) in row.iter_mut().zip(pixels) {
+          *below = blend(pixel, *below);
+        }
+      } else {
+        row.copy_from_slice(pixels);
+      }
+    }
+    Ok(())
+  }
+}
+
+impl Frame<'_> {
+  /// The frame's part of each row of a canvas.
+  fn rows(self, canvas: &mut [Pixel], width: usize) -> impl Iterator<Item = &mut [Pixel]> {
+    canvas
+      .chunks_exact_mut(width)
+      .skip(self.y)
+      .take(self.height)
+      .map(move |row| &mut row[self.x..][..self.width])
+  }
+}
+
+/// The identifier and data of each chunk of a file. The last may be cut short.
+struct Chunks<'a>(&'a [u8]);
+
+impl<'a> Iterator for Chunks<'a> {
+  type Item = ([u8; 4], &'a [u8]);
+
+  fn next(&mut self) -> Option<Self::Item> {
+    let (id, rest) = self.0.split_first_chunk()?;
+    let (size, rest) = rest.split_first_chunk()?;
+    let size = u32::from_le_bytes(*size) as usize;
+    let (data, _) = rest.split_at(size.min(rest.len()));
+
+    // A chunk of odd size has a byte of padding after it.
+    self.0 = rest
+      .get(size.saturating_add(size & 1)..)
+      .unwrap_or_default();
+    Some((*id, data))
+  }
+}
+
+fn number([a, b, c]: [u8; 3]) -> usize {
+  u32::from_le_bytes([a, b, c, 0]) as usize
+}
+
+/// Reads the picture among `chunks`, with the alpha that may come before it.
+fn read_picture(chunks: &[u8], size: (usize, usize)) -> Result<Vec<Pixel>, DecodeFailure> {
+  let mut alpha = None;
+
+  for (id, data) in Chunks(chunks) {
+    match &id {
+      b"ALPH" => alpha = Some(data),
+      b"VP8L" => return lossless::read(data, size),
+      b"VP8 " => {
+        let mut pixels = lossy::read(data, size)?;
+
+        if let Some(alpha) = alpha {
+          read_alpha(alpha, size, &mut pixels)?;
+        }
+        return Ok(pixels);
+      }
+      _ => {}
+    }
+  }
+  Err(Truncated)
+}
+
+/// Fills in the alpha that an `ALPH` chunk holds.
+fn read_alpha(
+  data: &[u8],
+  (width, height): (usize, usize),
+  pixels: &mut [Pixel],
+) -> Result<(), DecodeFailure> {
+  let (&header, data) = data.split_first().ok_or(Truncated)?;
+
+  match header & 3 {
+    0 => {
+      let data = data.get(..width * height).ok_or(Truncated)?;
+
+      for (pixel, &alpha) in pixels.iter_mut().zip(data) {
+        pixel[3] = alpha;
+      }
+    }
+    1 => {
+      for (pixel, levels) in pixels
+        .iter_mut()
+        .zip(lossless::read_bare(data, (width, height))?)
+      {
+        pixel[3] = levels[1];
+      }
+    }
+    _ => return Err(Malformed),
+  }
+
+  let filter = header >> 2 & 3;
+
+  if filter == 0 {
+    return Ok(());
+  }
+
+  for index in 1..pixels.len() {
+    let is_first = index % width == 0;
+    let left = pixels[index - 1][3];
+    let above = index.checked_sub(width).map(|above| pixels[above][3]);
+    let predicted = match (filter, above) {
+      (_, None) => left,
+      (_, Some(above)) if is_first || filter == 2 => above,
+      (1, _) => left,
+      (_, Some(above)) => {
+        let corner = pixels[index - width - 1][3];
+
+        (i16::from(left) + i16::from(above) - i16::from(corner)).clamp(0, 255) as u8
+      }
+    };
+
+    pixels[index][3] = pixels[index][3].wrapping_add(predicted);
+  }
+  Ok(())
+}
+
+/// A pixel over the one below, neither multiplied by its alpha, as
+/// [libwebp](https://github.com/webmproject/libwebp/blob/e4f7a9f0c7c9fbfae1568bc7fa5c94b989b50872/src/demux/anim_decode.c#L215-L267)
+/// blends them.
+fn blend(pixel: Pixel, below: Pixel) -> Pixel {
+  let alpha = u32::from(pixel[3]);
+
+  if alpha == 255 {
+    return pixel;
+  }
+  if alpha == 0 {
+    return below;
+  }
+
+  let rest = u32::from(below[3]) * (255 - alpha) + 128;
+  let rest = (rest + (rest >> 8)) >> 8;
+  let sum = alpha + rest;
+  let scale = (1 << 24) / sum + 1;
+  let channel = |index: usize| {
+    (((u32::from(pixel[index]) * alpha + u32::from(below[index]) * rest) * scale) >> 24) as u8
+  };
+
+  [channel(0), channel(1), channel(2), sum as u8]
+}
+
+/// The files here come from libwebp, whose decoder gives the pixels to expect.
+#[cfg(all(test, feature = "webp"))]
+mod tests {
+  use std::{mem::MaybeUninit, slice};
+
+  use libwebp_sys::{
+    WebPConfig, WebPEncode, WebPMemoryWrite, WebPMemoryWriter, WebPMemoryWriterClear,
+    WebPMemoryWriterInit, WebPPicture, WebPPictureFree, WebPPictureImportRGBA,
+  };
+
+  use super::{Chunks, WebpReader};
+  use crate::resources::image_decoder::{DecodeFailure, decode_image, decode_webp_frames};
+
+  const SIZE: (usize, usize) = (45, 38);
+
+  /// Smooth colors with an edge through them, and alpha that `alpha` gives.
+  fn pixels((width, height): (usize, usize), alpha: impl Fn(usize, usize) -> u8) -> Vec<u8> {
+    (0..width * height)
+      .flat_map(|index| {
+        let (x, y) = (index % width, index / width);
+        let edge = if x > y { 90 } else { 0 };
+
+        [
+          (x * 5 + edge) as u8,
+          (y * 6 + 40) as u8,
+          (x * y / 7 + edge) as u8,
+          alpha(x, y),
+        ]
+      })
+      .collect()
+  }
+
+  fn encoded(
+    rgba: &[u8],
+    (width, height): (usize, usize),
+    set: impl Fn(&mut WebPConfig),
+  ) -> Vec<u8> {
+    let mut config = WebPConfig::new().unwrap();
+    let mut picture = WebPPicture::new().unwrap();
+    let mut writer = MaybeUninit::<WebPMemoryWriter>::uninit();
+
+    config.quality = 60.0;
+    set(&mut config);
+    assert_eq!(rgba.len(), width * height * 4);
+    picture.width = width as i32;
+    picture.height = height as i32;
+    picture.use_argb = 1;
+    // SAFETY: `rgba` holds the picture's rows, `writer` is initialized before use and outlives the
+    // encoder, and its bytes are copied before they are freed.
+    unsafe {
+      WebPMemoryWriterInit(writer.as_mut_ptr());
+      picture.writer = Some(WebPMemoryWrite);
+      picture.custom_ptr = writer.as_mut_ptr().cast();
+      assert_ne!(
+        WebPPictureImportRGBA(&mut picture, rgba.as_ptr(), width as i32 * 4),
+        0
+      );
+      assert_ne!(WebPEncode(&config, &mut picture), 0);
+
+      let mut writer = writer.assume_init();
+      let bytes = slice::from_raw_parts(writer.mem, writer.size).to_vec();
+
+      WebPMemoryWriterClear(&mut writer);
+      WebPPictureFree(&mut picture);
+      bytes
+    }
+  }
+
+  fn read(bytes: &[u8]) -> Result<Vec<u8>, DecodeFailure> {
+    WebpReader::new(bytes)?.read_rgba()
+  }
+
+  /// The pixels libwebp reads, multiplied by their alpha.
+  fn read_by_libwebp(bytes: &[u8]) -> Vec<u8> {
+    decode_image(bytes).unwrap().data().to_vec()
+  }
+
+  #[track_caller]
+  fn assert_reads_as_libwebp(bytes: &[u8]) {
+    let mut pixels = read(bytes).unwrap();
+
+    crate::resources::alpha::premultiply_rgba_in_place(&mut pixels);
+    assert!(pixels == read_by_libwebp(bytes));
+  }
+
+  #[test]
+  fn lossy_pictures_read_as_libwebp_reads_them() {
+    let opaque = pixels(SIZE, |_, _| 255);
+
+    for quality in [0.0, 30.0, 75.0, 100.0] {
+      for (is_strong, sharpness, strength) in
+        [(1, 0, 60), (0, 0, 60), (1, 7, 100), (1, 3, 20), (1, 0, 0)]
+      {
+        assert_reads_as_libwebp(&encoded(&opaque, SIZE, |config| {
+          config.quality = quality;
+          config.filter_type = is_strong;
+          config.filter_sharpness = sharpness;
+          config.filter_strength = strength;
+          config.sns_strength = 100;
+          config.partitions = (sharpness % 4).min(3);
+        }));
+      }
+    }
+    for size in [(1, 1), (2, 3), (16, 16), (17, 1), (1, 33)] {
+      assert_reads_as_libwebp(&encoded(&pixels(size, |_, _| 255), size, |_| {}));
+    }
+  }
+
+  #[test]
+  fn alpha_reads_as_libwebp_reads_it() {
+    let translucent = pixels(SIZE, |x, y| (x * 7 + y * 3) as u8);
+
+    for compression in [0, 1] {
+      for filtering in [0, 1, 2] {
+        for quality in [20, 100] {
+          assert_reads_as_libwebp(&encoded(&translucent, SIZE, |config| {
+            config.alpha_compression = compression;
+            config.alpha_filtering = filtering;
+            config.alpha_quality = quality;
+          }));
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn lossless_pictures_read_as_libwebp_reads_them() {
+    let translucent = pixels(SIZE, |x, y| (x * 7 + y * 3) as u8);
+    let noise: Vec<u8> = (0..SIZE.0 * SIZE.1 * 4)
+      .map(|index| (index as u32).wrapping_mul(2_654_435_761).to_be_bytes()[1])
+      .collect();
+
+    for method in [0, 3, 6] {
+      let set = |config: &mut WebPConfig| {
+        config.lossless = 1;
+        config.method = method;
+        config.exact = 1;
+      };
+
+      for pixels in [&translucent, &noise] {
+        assert_reads_as_libwebp(&encoded(pixels, SIZE, set));
+      }
+      for colors in [1, 2, 4, 13, 100] {
+        let indexed: Vec<u8> = (0..SIZE.0 * SIZE.1)
+          .flat_map(|index| {
+            let color = (index * index / 11 % colors) as u8;
+
+            [color * 2, 255 - color, color / 2, 255]
+          })
+          .collect();
+
+        assert_reads_as_libwebp(&encoded(&indexed, SIZE, set));
+      }
+    }
+  }
+
+  fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut chunk = id.to_vec();
+
+    chunk.extend((data.len() as u32).to_le_bytes());
+    chunk.extend(data);
+    chunk.resize(chunk.len().next_multiple_of(2), 0);
+    chunk
+  }
+
+  /// An animation of pictures at offsets, with the flags of each.
+  fn animation(frames: &[((u8, u8), (usize, usize), u8, Vec<u8>)]) -> Vec<u8> {
+    let mut body = b"WEBP".to_vec();
+
+    body.extend(chunk(
+      b"VP8X",
+      &[
+        0x12,
+        0,
+        0,
+        0,
+        SIZE.0 as u8 - 1,
+        0,
+        0,
+        SIZE.1 as u8 - 1,
+        0,
+        0,
+      ],
+    ));
+    body.extend(chunk(b"ANIM", &[0; 6]));
+    for ((x, y), (width, height), flags, picture) in frames {
+      let mut data = vec![
+        x / 2,
+        0,
+        0,
+        y / 2,
+        0,
+        0,
+        *width as u8 - 1,
+        0,
+        0,
+        *height as u8 - 1,
+        0,
+        0,
+        40,
+        0,
+        0,
+        *flags,
+      ];
+
+      for (id, picture) in Chunks(&picture[12..]) {
+        if &id != b"VP8X" {
+          data.extend(chunk(&id, picture));
+        }
+      }
+      body.extend(chunk(b"ANMF", &data));
+    }
+    chunk(b"RIFF", &body)
+  }
+
+  #[test]
+  fn frames_draw_over_and_clear_as_libwebp_does_it() {
+    let whole = encoded(&pixels(SIZE, |_, _| 255), SIZE, |_| {});
+    let part = (20, 17);
+    let holes = pixels(part, |x, y| if (x / 3 + y / 3) % 2 == 0 { 255 } else { 0 });
+    let holes = encoded(&holes, part, |config| config.lossless = 1);
+    let lossy = encoded(&pixels(part, |_, _| 255), part, |_| {});
+    let (blends, replaces, clears) = (0, 2, 1);
+    let bytes = animation(&[
+      ((0, 0), SIZE, blends, whole),
+      ((4, 6), part, blends | clears, holes.clone()),
+      ((24, 20), part, replaces, holes),
+      ((2, 2), part, blends, lossy),
+    ]);
+    let mut expected = Vec::new();
+
+    decode_webp_frames(&bytes, 0, None, None, &mut |frame| {
+      expected.push(frame.data().to_vec())
+    })
+    .unwrap();
+    assert_eq!(expected.len(), 4);
+
+    let mut reader = WebpReader::new(&bytes).unwrap();
+
+    for (index, expected) in expected.iter().enumerate() {
+      let mut pixels = reader.next_frame().unwrap().unwrap().to_vec();
+
+      crate::resources::alpha::premultiply_rgba_in_place(&mut pixels);
+      assert!(pixels == *expected, "frame {index}");
+    }
+    assert!(reader.next_frame().is_none());
+  }
+
+  #[test]
+  fn data_cut_short_is_truncated() {
+    let opaque = pixels(SIZE, |_, _| 255);
+
+    for lossless in [0, 1] {
+      let bytes = encoded(&opaque, SIZE, |config| config.lossless = lossless);
+
+      for end in 0..bytes.len() - 8 {
+        assert!(read(&bytes[..end]).is_err(), "cut at {end}");
+      }
+    }
+  }
+
+  #[test]
+  fn a_canvas_too_large_to_address_is_an_error() {
+    let mut bytes = animation(&[(
+      (0, 0),
+      SIZE,
+      0,
+      encoded(&pixels(SIZE, |_, _| 255), SIZE, |_| {}),
+    )]);
+
+    bytes[24..30].fill(0xFF);
+    assert_eq!(read(&bytes), Err(DecodeFailure::TooLarge));
+  }
+}

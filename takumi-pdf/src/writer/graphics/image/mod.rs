@@ -18,6 +18,7 @@ use takumi_core::resources::{
   image::DecodeFailure,
   jpeg_reader::{ColorModel, JpegReader},
   png_reader::{ColorType, Header, PngReader},
+  webp_reader::WebpReader,
 };
 
 #[cfg(feature = "zlib")]
@@ -209,10 +210,11 @@ impl Image {
   /// read.
   pub fn from_webp(data: Data, interpolate: bool) -> Result<Image, String> {
     let hash = data.as_ref().sip_hash();
-    let metadata = webp_metadata(data.as_ref())?;
+    let reader = WebpReader::new(data.as_ref()).map_err(|error| error.to_string())?;
+    let metadata = webp_metadata(&reader);
 
     Ok(Self(Arc::new(ImageRepr {
-      inner: decode_webp(data),
+      inner: decode_webp(reader),
       metadata,
       sip: hash,
       interpolate,
@@ -624,38 +626,28 @@ fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
   ))
 }
 
-fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
-  let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data))
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-  let size = decoder.dimensions();
+fn webp_metadata(reader: &WebpReader<'_>) -> ImageMetadata {
   let color_space = ImageColorspace::Rgb;
-  let icc = decoder
-    .icc_profile()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?
-    .and_then(|d| get_icc_profile_type(&d, color_space));
 
-  Ok(ImageMetadata {
-    has_alpha: decoder.has_alpha(),
-    size,
+  ImageMetadata {
+    has_alpha: reader.has_alpha,
+    size: reader.size(),
     color_space,
-    icc,
-  })
+    icc: reader
+      .icc_profile
+      .and_then(|profile| get_icc_profile_type(profile, color_space)),
+  }
 }
 
-fn decode_webp(data: Data) -> Result<Repr, String> {
-  let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data.as_ref()))
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-  let mut first_frame = vec![0; decoder.output_buffer_size().ok_or("image is too large")?];
-  decoder
-    .read_image(&mut first_frame)
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-
+fn decode_webp(reader: WebpReader<'_>) -> Result<Repr, String> {
+  let has_alpha = reader.has_alpha;
+  let pixels = reader.read_rgba().map_err(|error| error.to_string())?;
   let (color_channel, alpha_channel, bits_per_component) =
-    handle_u8_image(&first_frame, ImageColorspace::Rgb, decoder.has_alpha());
+    handle_u8_image(&pixels, ImageColorspace::Rgb, true);
 
   Ok(Repr::Sampled(SampledRepr {
-    color_channel: color_channel.into(),
-    alpha_channel: alpha_channel.map(Into::into),
+    color_channel,
+    alpha_channel: alpha_channel.filter(|_| has_alpha),
     bits_per_component,
   }))
 }

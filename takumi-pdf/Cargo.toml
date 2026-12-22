@@ -10,7 +10,7 @@ rust-version = "1.91"
 
 [features]
 default = ["images", "svg", "font-face", "woff2", "zlib"]
-images = ["takumi-core/png", "takumi-core/jpeg", "dep:image-webp"]
+images = ["takumi-core/png", "takumi-core/jpeg", "takumi-core/webp-reader"]
 svg = ["takumi-core/svg"]
 # `@font-face` rules, whose files `needs` reports and `Fonts::load_font_file` takes.
 font-face = ["takumi-core/font-face"]
@@ -44,10 +44,6 @@ optional = true
 workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies.js-sys]
-workspace = true
-optional = true
-
-[dependencies.image-webp]
 workspace = true
 optional = true
 
