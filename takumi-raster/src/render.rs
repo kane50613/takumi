@@ -303,14 +303,15 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
 
     Ok(Sample {
       image,
-      sampled_time: context.sampled_time(),
+      valid_until_ms: context.valid_until_ms(),
     })
   }
 }
 
+#[derive(Clone)]
 struct Sample {
   image: Bitmap,
-  sampled_time: bool,
+  valid_until_ms: u64,
 }
 
 /// The active scene for successive samples in playback order.
@@ -378,14 +379,15 @@ pub(crate) fn frame_batch_len() -> usize {
 
 #[derive(Default)]
 struct HeldScene {
-  image: Option<(usize, Bitmap)>,
+  sample: Option<(usize, Sample)>,
 }
 
 impl HeldScene {
   fn get(&self, span: FrameSpan) -> Option<AnimationFrame> {
-    let (scene, image) = self.image.as_ref()?;
+    let (scene, sample) = self.sample.as_ref()?;
 
-    (*scene == span.scene).then(|| AnimationFrame::new(image.clone(), span.duration_ms))
+    (*scene == span.scene && span.local_ms < sample.valid_until_ms)
+      .then(|| AnimationFrame::new(sample.image.clone(), span.duration_ms))
   }
 
   fn finish(&mut self, span: FrameSpan, sample: Result<Sample>) -> Result<AnimationFrame> {
@@ -396,13 +398,13 @@ impl HeldScene {
       return Ok(frame);
     }
 
-    self.image = (!sample.sampled_time).then(|| (span.scene, sample.image.clone()));
+    self.sample = (sample.valid_until_ms > 0).then(|| (span.scene, sample.clone()));
 
     Ok(AnimationFrame::new(sample.image, span.duration_ms))
   }
 }
 
-/// Streams samples in playback order, reusing the image while the scene ignores the clock.
+/// Streams samples in playback order, reusing the image until the first change in the scene.
 pub(crate) fn animation_frames<'a>(
   scenes: &'a [SequentialScene<'_>],
   fps: u32,
@@ -476,15 +478,17 @@ mod tests {
 
   use super::{RenderOptions, SceneCursor, SequentialScene, render, render_animation};
   use crate::{
-    Fonts,
+    AnimatedPngOptions, AnimationFrame, Bitmap, Fonts,
     layout::node::Node,
     measure,
+    resources::image::ImageSource,
     style::{
       AnimationFillMode, AnimationTime, AnimationTimingFunction, Color, ColorInput, Display,
       FromCssStr, KeyframeRule, KeyframesRule, Length, Length::Px, Position, Style,
       StyleDeclaration, StyleSheet,
     },
     viewport::Viewport,
+    write_animated_png,
   };
 
   fn resolve_scene_at_time<'a, 'g>(
@@ -639,8 +643,8 @@ mod tests {
     use std::borrow::Cow;
 
     use crate::{
-      AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat,
-      write_animated_gif, write_animated_png, write_animated_webp, write_animation,
+      AnimatedGifOptions, AnimatedWebpOptions, AnimationFormat, write_animated_gif,
+      write_animated_webp, write_animation,
     };
 
     let fonts = Fonts::default();
@@ -784,6 +788,37 @@ mod tests {
         render(options).unwrap().as_raw(),
         "frame {index}"
       );
+    }
+  }
+
+  #[test]
+  fn the_first_image_to_change_ends_a_hold_across_loops() {
+    let fonts = Fonts::default();
+    let image = |duration_ms| {
+      let frames = [[255, 0, 0, 255], [0, 0, 255, 255]]
+        .map(|color| AnimationFrame::new(Bitmap::from_pixel(4, 4, color), duration_ms));
+      let mut bytes = Vec::new();
+
+      write_animated_png(&frames, &mut bytes, AnimatedPngOptions::default()).unwrap();
+
+      Node::image(ImageSource::from_bytes(&bytes).unwrap())
+    };
+    let mut scene = make_scene(&fonts, 500);
+
+    scene.options.node = Node::container([image(100), image(60)])
+      .with_style(Style::default().with(StyleDeclaration::display(Display::Flex)));
+
+    let frames = render_animation(&[scene], 50).unwrap();
+
+    assert_eq!(frames.len(), 25);
+    for (index, pair) in frames.windows(2).enumerate() {
+      let time_ms = (index + 1) * 20;
+      let changed = time_ms.is_multiple_of(60) || time_ms.is_multiple_of(100);
+      let before = pair[0].image.as_raw();
+      let after = pair[1].image.as_raw();
+
+      assert_eq!(before != after, changed, "{time_ms}ms");
+      assert_eq!(before.as_ptr() != after.as_ptr(), changed, "{time_ms}ms");
     }
   }
 

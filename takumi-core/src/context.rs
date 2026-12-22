@@ -42,7 +42,7 @@ struct RenderShared {
   inline_cache: InlineLayoutCache,
   matched_styles: MatchedStyleCache,
   time_ms: u64,
-  sampled_time: Cell<bool>,
+  valid_until_ms: Cell<u64>,
   draw_debug_border: bool,
   dither_gradients: bool,
 }
@@ -103,7 +103,7 @@ impl From<RenderContextInit> for RenderContext {
         inline_cache: InlineLayoutCache::default(),
         matched_styles: MatchedStyleCache::default(),
         time_ms: init.time_ms,
-        sampled_time: Cell::new(false),
+        valid_until_ms: Cell::new(u64::MAX),
         draw_debug_border: init.draw_debug_border,
         dither_gradients: init.dither_gradients,
       }),
@@ -234,14 +234,21 @@ impl RenderContext {
 
   /// The active time for animation sampling.
   pub fn time_ms(&self) -> u64 {
-    self.shared.sampled_time.set(true);
-
-    self.shared.time_ms
+    self.sample_time(|time_ms| (time_ms, 0))
   }
 
-  /// Whether any part of this render has read the animation clock.
-  pub fn sampled_time(&self) -> bool {
-    self.shared.sampled_time.get()
+  /// A sample stays valid until the first of its inputs changes.
+  pub(crate) fn sample_time<T>(&self, sample: impl FnOnce(u64) -> (T, u64)) -> T {
+    let (value, until) = sample(self.shared.time_ms);
+    let deadline = &self.shared.valid_until_ms;
+
+    deadline.set(deadline.get().min(until));
+    value
+  }
+
+  /// The first local time a later sample may paint a different image.
+  pub fn valid_until_ms(&self) -> u64 {
+    self.shared.valid_until_ms.get()
   }
 
   /// Whether to draw debug borders.
