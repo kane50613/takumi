@@ -1,50 +1,43 @@
 use std::{borrow::Cow, io::Write};
 
-use image_webp::{ColorType, EncoderParams, WebPEncoder};
+use takumi_core::resources::webp_writer::{MAX_SIDE, encode_webp_lossless};
 
 use crate::{
   Result,
-  error::{Error, WebPError},
+  error::WebPError,
   webp::{EncodedFrame, U24_MAX, UniqueFrame, has_any_alpha_pixel, write_riff_container},
   write::{AnimatedWebpOptions, AnimationFrame, Bitmap},
 };
 
-fn predictor_encoder<W: Write>(destination: W) -> WebPEncoder<W> {
-  let mut encoder = WebPEncoder::new(destination);
-  let mut params = EncoderParams::default();
-  params.use_predictor_transform = true;
-  encoder.set_params(params);
-  encoder
+fn encode(image: &Bitmap, has_alpha: bool) -> Result<Vec<u8>> {
+  for (name, value) in [
+    ("WebP width", image.width()),
+    ("WebP height", image.height()),
+  ] {
+    if !(1..=MAX_SIDE).contains(&value) {
+      return Err(
+        WebPError::InvalidDimension {
+          name,
+          value,
+          max: MAX_SIDE,
+        }
+        .into(),
+      );
+    }
+  }
+
+  Ok(encode_webp_lossless(
+    image.as_raw(),
+    image.dimensions(),
+    has_alpha,
+  ))
 }
 
 pub(crate) fn write_webp_lossless(
   image: Cow<'_, Bitmap>,
   destination: &mut impl Write,
 ) -> Result<()> {
-  let encoder = predictor_encoder(destination);
-  let width = image.width();
-  let height = image.height();
-  let has_alpha = has_any_alpha_pixel(&image);
-
-  let image_data = if has_alpha {
-    Cow::Borrowed(image.as_raw())
-  } else {
-    Cow::Owned(strip_alpha_channel(image))
-  };
-
-  encoder
-    .encode(
-      &image_data,
-      width,
-      height,
-      if has_alpha {
-        ColorType::Rgba8
-      } else {
-        ColorType::Rgb8
-      },
-    )
-    .map_err(Error::encode)?;
-
+  destination.write_all(&encode(&image, has_any_alpha_pixel(&image))?)?;
   Ok(())
 }
 
@@ -113,17 +106,7 @@ where
       &cropped
     };
 
-    let mut buf = Vec::new();
-    predictor_encoder(&mut buf)
-      .encode(
-        source.as_raw(),
-        region.width,
-        region.height,
-        ColorType::Rgba8,
-      )
-      .map_err(|_| WebPError::EncodeFailed)?;
-
-    EncodedFrame::new(buf, frame.placement, frame.duration_ms)
+    EncodedFrame::new(encode(source, true)?, frame.placement, frame.duration_ms)
       .ok_or_else(|| WebPError::InvalidEncodedData.into())
   };
 
@@ -144,34 +127,4 @@ where
   destination.flush()?;
 
   Ok(())
-}
-
-fn strip_alpha_channel(image: Cow<'_, Bitmap>) -> Vec<u8> {
-  match image {
-    Cow::Owned(image) => {
-      let mut rgba = image.into_raw();
-      let pixels = rgba.len() / 4;
-
-      for pixel_index in 0..pixels {
-        let src_offset = pixel_index * 4;
-        let dst_offset = pixel_index * 3;
-        rgba[dst_offset] = rgba[src_offset];
-        rgba[dst_offset + 1] = rgba[src_offset + 1];
-        rgba[dst_offset + 2] = rgba[src_offset + 2];
-      }
-
-      rgba.truncate(pixels * 3);
-      rgba
-    }
-    Cow::Borrowed(image) => {
-      let pixels = bytemuck::cast_slice::<u8, [u8; 4]>(image.as_raw());
-      let mut rgb = Vec::with_capacity(pixels.len() * 3);
-
-      for [r, g, b, _] in pixels {
-        rgb.extend_from_slice(&[*r, *g, *b]);
-      }
-
-      rgb
-    }
-  }
 }
