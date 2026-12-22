@@ -16,10 +16,20 @@ use super::{
   font_selection_algorithm::FontSelectionAlgorithm,
   font_selection_types::{FontSelectionCapabilities, FontSelectionRequest},
 };
+use crate::text::case_map::lowercase;
 
 /// The key a family name looks up under, as Blink's `DeprecatedCaseFoldingHashTraits` compares.
-pub(crate) fn fold_family_name(family: &str) -> String {
-  family.chars().flat_map(char::to_lowercase).collect()
+pub fn fold_family_name(family: &str) -> String {
+  let mut folded = String::with_capacity(family.len());
+
+  for character in family.chars() {
+    if character.is_ascii() {
+      folded.push(character.to_ascii_lowercase());
+    } else {
+      folded.push_str(&lowercase(character));
+    }
+  }
+  folded
 }
 
 /// Adds `family` to `families` unless it is there under any case.

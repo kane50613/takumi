@@ -87,6 +87,30 @@ impl CaseMap {
   }
 }
 
+/// The full lowercase mapping of `character` on its own, without the context rules of [`CaseMap`].
+#[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
+pub(crate) fn lowercase(character: char) -> String {
+  character.to_lowercase().collect()
+}
+
+/// The full lowercase mapping of `character` on its own, without the context rules of [`CaseMap`].
+#[cfg(all(target_arch = "wasm32", feature = "host-text"))]
+pub(crate) fn lowercase(character: char) -> String {
+  JsString::from(character).to_lower_case().into()
+}
+
+/// The full uppercase mapping of `character` on its own.
+#[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
+pub(crate) fn uppercase(character: char) -> String {
+  character.to_uppercase().collect()
+}
+
+/// The full uppercase mapping of `character` on its own.
+#[cfg(all(target_arch = "wasm32", feature = "host-text"))]
+pub(crate) fn uppercase(character: char) -> String {
+  JsString::from(character).to_upper_case().into()
+}
+
 /// ICU's `u_totitle`: the simple titlecase mapping of `character`.
 #[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
 pub(crate) fn simple_titlecase(character: char) -> char {
@@ -96,9 +120,7 @@ pub(crate) fn simple_titlecase(character: char) -> char {
 /// ICU's `u_totitle`: the simple titlecase mapping of `character`, from the host's uppercase.
 #[cfg(all(target_arch = "wasm32", feature = "host-text"))]
 pub(crate) fn simple_titlecase(character: char) -> char {
-  titlecase_from_uppercase(character, |character| {
-    String::from(JsString::from(character).to_upper_case())
-  })
+  titlecase_from_uppercase(character, uppercase)
 }
 
 /// Unicode's `Changes_When_Uppercased` property.

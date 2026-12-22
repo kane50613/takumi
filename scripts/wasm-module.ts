@@ -597,6 +597,49 @@ export class WasmModule {
   }
 }
 
+/** Gives the functions `bytes` imports from the module `source` the names `rename` returns. */
+export function renameImports(
+  bytes: Uint8Array,
+  source: string,
+  rename: (name: string) => string,
+): Uint8Array {
+  const output = new Rewriter(new Reader(bytes));
+
+  output.reader.skip(8);
+  output.finish();
+
+  for (const [id, section] of new Reader(bytes).sections()) {
+    output.output.push(id);
+    output.blob(id === 2 ? renamedImports(section, source, rename) : section.bytes);
+  }
+
+  return Uint8Array.from(output.output);
+}
+
+function renamedImports(
+  section: Reader,
+  source: string,
+  rename: (name: string) => string,
+): ArrayLike<number> {
+  const list = new Rewriter(new Reader(new Uint8Array()));
+  const count = section.u32();
+
+  list.u32(count);
+
+  for (let index = 0; index < count; index++) {
+    const from = section.name();
+    const name = section.name();
+    const start = section.offset;
+    const isFunction = importedKind(section) === 0;
+
+    list.blob(Buffer.from(from));
+    list.blob(Buffer.from(isFunction && from === source ? rename(name) : name));
+    list.output.push(...section.bytes.subarray(start, section.offset));
+  }
+
+  return list.output;
+}
+
 function importedFunctions(section: Reader): number {
   let functions = 0;
 
@@ -604,27 +647,35 @@ function importedFunctions(section: Reader): number {
     section.blob();
     section.blob();
 
-    const kind = section.byte();
-
-    if (kind === 0) {
+    if (importedKind(section) === 0) {
       functions++;
-      section.u32();
-    } else if (kind === 3) {
-      section.skip(2);
-    } else {
-      if (kind === 1) {
-        section.byte();
-      }
-
-      const flags = section.byte();
-
-      section.u32();
-
-      if (flags & 1) {
-        section.u32();
-      }
     }
   }
 
   return functions;
+}
+
+/** Passes over what an import is, and returns its kind, `0` for a function. */
+function importedKind(section: Reader): number {
+  const kind = section.byte();
+
+  if (kind === 0) {
+    section.u32();
+  } else if (kind === 3) {
+    section.skip(2);
+  } else {
+    if (kind === 1) {
+      section.byte();
+    }
+
+    const flags = section.byte();
+
+    section.u32();
+
+    if (flags & 1) {
+      section.u32();
+    }
+  }
+
+  return kind;
 }
