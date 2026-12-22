@@ -140,7 +140,8 @@ fn blit_sampled_paint_source_translation(
   };
 
   let pixels = pixmap.pixels_mut();
-  let resolved = source.resolve();
+  let mut raster = None;
+  let resolved = source.resolve_for_sampling(bounds, sampling.algorithm, &mut raster);
   let bilerp = Bilerp::for_draw(
     Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32),
     sampling.logical_to_source,
@@ -343,24 +344,28 @@ fn blend_masked(dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8], mode: Blend
   }
 }
 
-/// Whether every pixel of `row` is opaque, which makes source-over of it a copy.
+/// Every alpha bit set in the run and every bit set in at least one pixel.
 #[inline(always)]
-fn is_opaque_row(row: &[[u8; 4]]) -> bool {
-  // Each pixel as a little-endian word, its alpha in the top byte, so the fold vectorizes.
-  row
-    .iter()
-    .fold(u32::MAX, |all, &pixel| all & u32::from_le_bytes(pixel))
-    >> 24
-    == u32::from(u8::MAX)
+fn alpha_bits(row: &[[u8; 4]]) -> (u8, u8) {
+  // Folding whole words keeps the alpha in the high byte and lets LLVM vectorize both reductions.
+  let (all, any) = row.iter().fold((u32::MAX, 0), |(all, any), &pixel| {
+    let word = u32::from_le_bytes(pixel);
+
+    (all & word, any | word)
+  });
+
+  ((all >> 24) as u8, (any >> 24) as u8)
 }
 
 /// `row` over `dst` in `mode`, the row compositor's vectorized source-over in normal mode.
 fn blend_row(dst: &mut [[u8; 4]], row: &[[u8; 4]], mode: BlendMode) {
   if mode == BlendMode::Normal {
-    if is_opaque_row(row) {
-      dst.copy_from_slice(row);
-    } else {
-      composite_premultiplied_over_row(dst, row);
+    for (dst, row) in dst.chunks_mut(64).zip(row.chunks(64)) {
+      match alpha_bits(row) {
+        (_, 0) => {}
+        (u8::MAX, _) => dst.copy_from_slice(row),
+        _ => composite_premultiplied_over_row(dst, row),
+      }
     }
     return;
   }
@@ -411,9 +416,10 @@ pub(crate) fn blit_paint_source_translation(
       for dest_y in bounds.y_min..bounds.y_max {
         let src_start = (dest_y - bounds.offset_y) as usize * source_width + x_start as usize;
 
-        composite_premultiplied_over_row(
+        blend_row(
           bounds.row_mut(pixels, canvas_width, dest_y),
           &source_pixels[src_start..src_start + copy_width],
+          BlendMode::Normal,
         );
       }
     }
@@ -486,23 +492,24 @@ fn blit_translucent_translation(
   let source_width = source.width() as usize;
   let width = bounds.width() as usize;
   let alpha = unorm_to_byte(opacity);
+  let mut scaled = vec![[0; 4]; width];
 
   for dest_y in bounds.y_min..bounds.y_max {
     let source_start =
       (dest_y - bounds.offset_y) as usize * source_width + bounds.source_x() as usize;
 
-    for (dest, source) in bounds
-      .row_mut(pixels, canvas_width, dest_y)
-      .chunks_mut(MASK_RUN)
-      .zip(source_pixels[source_start..source_start + width].chunks(MASK_RUN))
+    for (dest, &source) in scaled
+      .iter_mut()
+      .zip(&source_pixels[source_start..source_start + width])
     {
-      composite_premultiplied_over_run(
-        dest,
-        source
-          .iter()
-          .map(|&pixel| scale_premultiplied_pixel(pixel, alpha)),
-      );
+      *dest = scale_premultiplied_pixel(source, alpha);
     }
+
+    blend_row(
+      bounds.row_mut(pixels, canvas_width, dest_y),
+      &scaled,
+      BlendMode::Normal,
+    );
   }
 }
 
@@ -753,13 +760,32 @@ mod tests {
 
         blend_row(&mut blended, &row, BlendMode::Normal);
         composite_premultiplied_over_row(&mut composited, &row);
-        assert_eq!(is_opaque_row(&row), translucent_at.is_none());
+        assert_eq!(alpha_bits(&row).0 == u8::MAX, translucent_at.is_none());
         assert_eq!(
           blended, composited,
           "width {width}, hole {translucent_at:?}"
         );
       }
     }
+  }
+
+  #[test]
+  fn mixed_alpha_runs_match_source_over() {
+    let source: Vec<_> = (0..277)
+      .map(|x| match x / 64 {
+        0 => [32, 16, 4, 255],
+        1 => [0; 4],
+        2 => [10, 42, 60, 80],
+        3 => [41, 31, 22, x as u8],
+        _ => [128, 40, 50, 0],
+      })
+      .collect();
+    let mut result = vec![[20, 5, 80, 90]; source.len()];
+    let mut expected = result.clone();
+
+    blend_row(&mut result, &source, BlendMode::Normal);
+    composite_premultiplied_over_row(&mut expected, &source);
+    assert_eq!(result, expected);
   }
 
   #[test]

@@ -358,7 +358,8 @@ fn source_general(
 ) {
   let bounds = region.bounds;
   let bias = options.sampling.sample_bias;
-  let resolved = source.resolve();
+  let mut raster = None;
+  let resolved = source.resolve_for_sampling(bounds, options.sampling.algorithm, &mut raster);
   let bilerp = options.bilerp();
 
   if let Some(rows) = ScaledRows::new(
@@ -535,7 +536,15 @@ fn blend_sampled(
 #[inline(always)]
 fn blend_clipped(dst: &mut [u8; 4], src: [u8; 4], coverage: u8, clip: u8, mode: BlendMode) {
   if mode == BlendMode::Normal {
-    let src = scale_premultiplied_pixel(scale_premultiplied_pixel(src, coverage), clip);
+    if src[3] == 0 {
+      return;
+    }
+
+    let src = if coverage & clip == u8::MAX {
+      src
+    } else {
+      scale_premultiplied_pixel(scale_premultiplied_pixel(src, coverage), clip)
+    };
 
     blend_premultiplied_pixel(dst, src, mode);
     return;
