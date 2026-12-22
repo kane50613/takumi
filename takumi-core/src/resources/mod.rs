@@ -45,3 +45,5 @@ pub mod unicode_range;
 #[cfg(feature = "webp-reader")]
 #[doc(hidden)]
 pub mod webp_reader;
+#[doc(hidden)]
+pub mod webp_writer;

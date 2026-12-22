@@ -225,8 +225,7 @@ incremental = true
 
 # Crates that run at most once per image (parse/decode/encode), never per pixel.
 # Size-optimizing them is perf-neutral (verified via the napi JS bench). Hot
-# raster/shaping and image-webp (wasm webp encode) stay at opt-level 3, as do
-# the exception below.
+# raster/shaping stay at opt-level 3, as does the exception below.
 [profile.release.package.imagesize]
 opt-level = "z"
 [profile.release.package.cssparser]

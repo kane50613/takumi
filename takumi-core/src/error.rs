@@ -16,10 +16,6 @@ pub enum WebPError {
   #[error("WebP encoder setup failed")]
   EncoderSetupFailed,
 
-  /// Encoding failed.
-  #[error("WebP encode failed")]
-  EncodeFailed,
-
   /// Encoding failed with a libwebp error code.
   #[error("WebP encode failed ({error_code})")]
   EncodeFailedWithCode {
