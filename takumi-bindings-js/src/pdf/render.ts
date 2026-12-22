@@ -1,9 +1,8 @@
-import { type RenderInput, resolveDocument } from "../document";
+import { type RenderInput, resolveDocument, sheetsOf } from "../document";
 import type { FromJsxOptions } from "../jsx";
 import { isBytes, type JobEngine, type JobPlan, runJob, splitExtras } from "../job";
 import { toNativeSource } from "../node-source";
 import type { FontRegistry, RegisteredFamilyLike } from "../renderer";
-import { sheetsOf } from "../wasm-renderer";
 import type {
   BandInput,
   MeasuredSize,
@@ -118,7 +117,7 @@ async function resolveLayout(
       header: headerResult,
       footer: footerResult,
       pages: pagesResult?.pages,
-      css: sheetsOf(css, []),
+      css: sheetsOf(css),
     },
   };
 }
@@ -172,7 +171,7 @@ export async function measurePdfOn<TFamily extends RegisteredFamilyLike, TJob>(
     layout: { css, ...rest },
   } = splitExtras(options);
   const main = await resolveNode(node, { onWarning: extras.onWarning });
-  const layout = { ...rest, css: sheetsOf(css, []) };
+  const layout = { ...rest, css: sheetsOf(css) };
 
   return runJob(
     fonts,

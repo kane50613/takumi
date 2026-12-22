@@ -5,11 +5,8 @@ use serde::Deserialize;
 #[cfg(feature = "raster")]
 use takumi_bindings_common::number;
 #[cfg(feature = "raster")]
-pub use takumi_bindings_common::options::{AnimationOutputFormat, OutputFormat, RenderOptions};
-pub use takumi_bindings_common::{
-  input::{Font, ImageSource},
-  renderer::RendererOptions,
-};
+pub use takumi_bindings_common::options::RenderOptions;
+pub use takumi_bindings_common::renderer::RendererOptions;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]

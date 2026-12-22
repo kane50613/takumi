@@ -8,4 +8,3 @@ export * from "./node-source";
 export * from "./renderer";
 export * from "./tools";
 export { reporter } from "./warning";
-export * from "./wasm-renderer";

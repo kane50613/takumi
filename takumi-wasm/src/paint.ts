@@ -108,7 +108,7 @@ export async function paint(
 
   const { inner, fonts } = bindingOf(renderer);
   const main = toNativeSource(await resolveDocument(node, { onWarning: extras.onWarning }));
-  const layout = { ...rest, css: sheetsOf(css, []) };
+  const layout = { ...rest, css: sheetsOf(css) };
   const painted = await runJob(
     fonts,
     extras,

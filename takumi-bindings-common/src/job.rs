@@ -42,7 +42,7 @@ use takumi_core::{
 
 use crate::{
   FontScope, FontStore,
-  input::{Font, FontOptions, ImageSource, ListedFont},
+  input::{FontOptions, ImageSource, ListedFont},
   registrations::Retention,
 };
 
@@ -927,7 +927,8 @@ impl Job {
     let registered = match data {
       Some(Ok(data)) => store
         .register(
-          Font::new(data, font.options.clone()),
+          data,
+          &font.options,
           Some(&font.key),
           retention,
           Some(self.lease),
@@ -1619,7 +1620,8 @@ mod tests {
 
     store
       .register(
-        Font::new(font_bytes(), options()),
+        font_bytes(),
+        &options(),
         Some("jakarta"),
         Retention::Evictable,
         None,
@@ -1627,7 +1629,8 @@ mod tests {
       .unwrap();
     store
       .register(
-        Font::new(font_bytes(), options()),
+        font_bytes(),
+        &options(),
         Some("jakarta"),
         Retention::Transient,
         None,

@@ -21,9 +21,6 @@ use crate::{
   renderer::{RenderJob, Renderer},
 };
 
-#[wasm_bindgen(typescript_custom_section)]
-const TS_PDF: &'static str = include_str!("./pdf.d.ts");
-
 /// The size a PDF measure job outputs.
 #[derive(Serialize)]
 struct MeasuredSizeOutput {
@@ -39,8 +36,7 @@ impl Renderer {
   pub fn begin_pdf(
     &self,
     source: SourceType,
-    #[wasm_bindgen(unchecked_param_type = "PdfRenderOptions | MeasureOptions | undefined")]
-    options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "object | undefined")] options: JsValue,
     #[wasm_bindgen(unchecked_param_type = "object")] plan: JsValue,
     #[wasm_bindgen(unchecked_param_type = "\"pdf\" | \"measure\"")] output: &str,
   ) -> Result<RenderJob, JsValue> {

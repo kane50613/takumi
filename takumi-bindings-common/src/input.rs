@@ -77,18 +77,13 @@ pub struct ListedFonts {
   /// The families a render falls back through, in order.
   /// Approximate: an unnamed font not held yet, such as a URL, is left out.
   pub families: Option<Vec<String>>,
-  len: usize,
-  /// The listed `unicodeRange` subsets still loading.
-  subsets: Vec<usize>,
 }
 
 impl ListedFonts {
   /// `listed` read against `registrations`, which know the fonts a renderer still holds.
   pub fn read(registrations: &FontRegistrations, listed: Vec<ListedFont>) -> Self {
-    let len = listed.len();
     let mut pending = Vec::new();
     let mut families: Vec<String> = Vec::new();
-    let mut subsets = Vec::new();
 
     for (id, font) in listed.into_iter().enumerate() {
       if let Some(held) = registrations.families(&font.key) {
@@ -113,7 +108,6 @@ impl ListedFonts {
       }
 
       if let Some(ranges) = options.unicode_range.filter(|ranges| !ranges.is_empty()) {
-        subsets.push(id);
         face = face.unicode_range(
           ranges
             .into_iter()
@@ -132,8 +126,6 @@ impl ListedFonts {
     Self {
       pending,
       families: (!families.is_empty()).then_some(families),
-      len,
-      subsets,
     }
   }
 
@@ -146,14 +138,6 @@ impl ListedFonts {
     }
 
     fonts
-  }
-
-  /// The ids of the listed fonts a render loads, without the `unicodeRange` subsets it does not reach.
-  /// <https://drafts.csswg.org/css-fonts-4/#unicode-range-desc>
-  pub fn to_load(&self, faces: &[usize]) -> Vec<usize> {
-    (0..self.len)
-      .filter(|id| !self.subsets.contains(id) || faces.binary_search(id).is_ok())
-      .collect()
   }
 }
 
@@ -215,32 +199,6 @@ impl FontOptions {
   }
 }
 
-/// Details for loading a custom font.
-pub struct FontDetails {
-  /// The raw font bytes.
-  data: ByteBuf,
-  /// How to register the bytes.
-  options: FontOptions,
-}
-
-impl Font {
-  /// `data` registered as `options` describe.
-  pub fn new(data: Vec<u8>, options: FontOptions) -> Self {
-    Self::Object(FontDetails {
-      data: ByteBuf::from(data),
-      options,
-    })
-  }
-}
-
-/// Font input, either a details object or raw bytes.
-pub enum Font {
-  /// Font loaded with detailed configuration.
-  Object(FontDetails),
-  /// Raw font bytes.
-  Buffer(ByteBuf),
-}
-
 /// A `font-style` value parsed from its CSS text.
 #[derive(Clone, Copy)]
 struct FontStyle(CssFontStyle);
@@ -297,13 +255,6 @@ enum ImageData {
   Bytes(ByteBuf),
 }
 
-/// Keeps the SVG images a needs pass reads, whose `text` elements the fonts draw.
-pub fn retain_svg(images: &mut Option<Vec<ImageSource>>) {
-  if let Some(images) = images {
-    images.retain(ImageSource::is_svg);
-  }
-}
-
 /// What registering one font adds, and the font file it holds.
 pub struct RegisteredFont {
   /// The families it produced.
@@ -316,18 +267,8 @@ pub struct RegisteredFont {
   pub font: LoadedFont,
 }
 
-/// Decodes a font input into faces that no registry holds yet.
-pub fn load_font(fonts: &mut Fonts, font: Font) -> Result<RegisteredFont, FontError> {
-  match font {
-    Font::Buffer(buffer) => load_resource(fonts, FontResource::new(buffer.into_vec())),
-    Font::Object(details) => {
-      load_resource(fonts, details.options.resource(details.data.into_vec())?)
-    }
-  }
-}
-
 /// Decodes `resource` into faces that no registry holds yet, sharing the bytes `fonts` decoded.
-pub fn load_resource(
+pub(crate) fn load_resource(
   fonts: &mut Fonts,
   resource: FontResource<'_>,
 ) -> Result<RegisteredFont, FontError> {

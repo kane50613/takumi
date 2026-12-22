@@ -1,28 +1,3 @@
-export type PaintOptions = {
-  /** Canvas width in device pixels. Omit to size the canvas to the content. */
-  width?: number;
-  /** Canvas height in device pixels. Omit to size the canvas to the content. */
-  height?: number;
-  /** Device pixels per CSS px; scales every CSS length. @default 1 */
-  devicePixelRatio?: number;
-  /** Pre-fetched images keyed by URL. */
-  images?: ImageSource[];
-  /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
-  graphemeImages?: Record<string, string>;
-  /** CSS to apply before layout. */
-  css?: CssInput[];
-  /** Per-render font stack: ordered family names used as the fallback chain. */
-  fontFamilies?: string[];
-  /** Default BCP-47 language tag applied to the root. */
-  lang?: string;
-  /**
-   * The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements
-   * whose `color-scheme` lists it.
-   * @default "light"
-   */
-  colorScheme?: "light" | "dark";
-};
-
 /** `[r, g, b, a]`, each `0..=255`, in sRGB. */
 export type Rgba = [number, number, number, number];
 /** `[a, b, c, d, e, f]`, the order `CanvasRenderingContext2D.setTransform` takes. */

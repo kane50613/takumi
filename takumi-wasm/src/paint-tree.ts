@@ -1,4 +1,3 @@
-import { lazy } from "@takumi-rs/bindings-js";
 import type {
   ElementInfo,
   Glyph,
@@ -508,4 +507,11 @@ class ImageView extends NodeView<RawNode<"image">> implements ImageNode {
   get image(): DecodedImage {
     return this.raw.image;
   }
+}
+
+/** A function returning the one value `create` makes on the first call. */
+function lazy<T>(create: () => T): () => T {
+  let value: T | undefined;
+
+  return () => (value ??= create());
 }

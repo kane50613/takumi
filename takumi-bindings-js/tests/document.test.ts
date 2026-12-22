@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
-import { resolveDocument } from "../src/document";
-import { lazy, sheetsOf } from "../src/wasm-renderer";
+import { resolveDocument, sheetsOf } from "../src/document";
 
 describe("resolveDocument", () => {
   test("keeps HTML and element trees as they are", async () => {
@@ -20,15 +19,9 @@ describe("resolveDocument", () => {
   });
 });
 
-test("sheetsOf puts the option's sheets before the document's", () => {
-  expect(sheetsOf("a {}", ["b {}"])).toEqual(["a {}", "b {}"]);
-  expect(sheetsOf(["a {}"], [])).toEqual(["a {}"]);
-  expect(sheetsOf(undefined, [])).toBeUndefined();
-});
-
-test("lazy creates its value once", () => {
-  let made = 0;
-  const value = lazy(() => ++made);
-
-  expect([value(), value()]).toEqual([1, 1]);
+test("sheetsOf lists one sheet or many", () => {
+  expect(sheetsOf("a {}")).toEqual(["a {}"]);
+  expect(sheetsOf(["a {}", "b {}"])).toEqual(["a {}", "b {}"]);
+  expect(sheetsOf([])).toBeUndefined();
+  expect(sheetsOf(undefined)).toBeUndefined();
 });
