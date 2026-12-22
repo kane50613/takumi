@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { brotliCompressSync, inflateSync } from "node:zlib";
+import { brotliCompressSync, constants, inflateSync } from "node:zlib";
 import { createRequire } from "node:module";
 import {
   brotliInBrowser,
@@ -61,6 +61,40 @@ describe("decodeBrotli", () => {
 });
 
 describe("compress", () => {
+  test.each([655359, 655360, 655361, 983041, 2621441])(
+    "deflates %i bytes into one stream with the original checksum",
+    async (length) => {
+      const data = new Uint8Array(length);
+      const count = Math.min(Math.floor(length / (320 * 1024)), 8);
+      const stride = Math.ceil(length / count);
+
+      for (let i = 1; i < count; i++) {
+        data.set([i, 255, 128, 1], i * stride - 2);
+      }
+      data[length - 1] = 42;
+
+      const single = await compress({ format: "deflate", data, level: 6 }, false);
+      const stream = Buffer.from(await compress({ format: "deflate", data, level: 6 }));
+
+      expect(stream.subarray(-4)).toEqual(Buffer.from(single.subarray(-4)));
+      expect(inflateSync(stream).equals(data)).toBe(true);
+
+      if (count === 1) {
+        expect(stream.equals(single)).toBe(true);
+        return;
+      }
+
+      const boundary = stream.indexOf(Buffer.from([0, 0, 255, 255]));
+
+      expect(boundary).toBeGreaterThan(0);
+      const first = inflateSync(stream.subarray(0, boundary + 4), {
+        finishFlush: constants.Z_SYNC_FLUSH,
+      });
+
+      expect(first.equals(data.subarray(0, stride))).toBe(true);
+    },
+  );
+
   test("deflates to a zlib stream of the data", async () => {
     const deflated = await compress({ format: "deflate", data: font, level: 6 });
 

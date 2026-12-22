@@ -61,6 +61,25 @@ describe("setup", () => {
 });
 
 describe("render", () => {
+  test("reads the same pixels across PNG compression boundaries", async () => {
+    const html =
+      '<div style="width:100%;height:100%;background:#14364b;padding:64px 128px"><div style="width:100%;height:100%;background:#ff9f75"></div></div>';
+    const size = { width: 1024, height: 640 };
+    const expected = await renderer.render(html, { ...size, format: "raw" });
+    const png = await renderer.render(html, { ...size, format: "png" });
+    const golden = await readFile(join(import.meta.dir, "fixtures/segmented.png"));
+
+    for (const data of [golden, png]) {
+      const pixels = await renderer.render('<img src="tile.png" width="1024" height="640">', {
+        ...size,
+        format: "raw",
+        images: [{ src: "tile.png", data, cache: "none" }],
+      });
+
+      expect(pixels).toEqual(expected);
+    }
+  });
+
   test("webp", async () => {
     const result = await renderer.render(node, {
       width: 1200,
