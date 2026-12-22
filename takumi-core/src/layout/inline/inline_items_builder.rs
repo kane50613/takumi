@@ -8,8 +8,8 @@ use super::{
   outline::InlineOutline,
 };
 use crate::{
-  geometry::{Rect, Size},
-  layout::{border::BorderProperties, tree::RenderNode},
+  geometry::Rect,
+  layout::tree::RenderNode,
   style::{
     ComputedStyle, Direction as TextDirection, UnicodeBidi, VerticalAlign, WhiteSpaceCollapse,
   },
@@ -38,11 +38,22 @@ fn is_control_item_character(c: char) -> bool {
 /// Blink's `MoveToEndOfCollapsibleSpaces`: the end of the space run at `offset`, and whether it
 /// holds a newline.
 fn move_to_end_of_collapsible_spaces(string: &str, offset: usize) -> (usize, bool) {
-  let end = string[offset..]
-    .find(|c| !is_collapsible_space(c))
-    .map_or(string.len(), |run| offset + run);
+  let end = end_of_run(string, offset, true);
 
-  (end, string[offset..end].contains(LINE_FEED))
+  (end, string.as_bytes()[offset..end].contains(&b'\n'))
+}
+
+/// The end of the run at `offset` of bytes that are collapsible spaces, or of bytes that are not.
+/// The spaces are ASCII, so no byte of a longer character is one.
+fn end_of_run(string: &str, offset: usize, of_spaces: bool) -> usize {
+  let mut end = offset;
+
+  while let Some(&byte) = string.as_bytes().get(end)
+    && is_collapsible_space(char::from(byte)) == of_spaces
+  {
+    end += 1;
+  }
+  end
 }
 
 /// Blink's `ShouldRemoveNewline`, per the segment break transformation rules: a newline next to a
@@ -115,6 +126,33 @@ impl RenderNode {
     self.padding_px() != Rect::ZERO
   }
 
+  /// Whether a side of the border shows, without resolving its colours and corners.
+  fn has_visible_border(&self) -> bool {
+    let data = &self.context.style.box_data;
+    let styles = [
+      data.border_top_style,
+      data.border_right_style,
+      data.border_bottom_style,
+      data.border_left_style,
+    ];
+
+    if !styles.iter().any(|style| style.is_rendered()) {
+      return false;
+    }
+
+    let Rect {
+      top,
+      right,
+      bottom,
+      left,
+    } = self.border_px();
+
+    styles
+      .iter()
+      .zip([top, right, bottom, left])
+      .any(|(style, width)| style.is_rendered() && width > 0.0)
+  }
+
   /// Blink's `HasBoxDecorationBackground`: a background, a border, or a shadow.
   pub(crate) fn has_box_decoration_background(&self) -> bool {
     let style = &self.context.style;
@@ -125,8 +163,7 @@ impl RenderNode {
       .resolve(self.context.current_color)
       .is_fully_transparent()
       || style.has_background_image()
-      || BorderProperties::from_context(&self.context, Size::ZERO, self.border_px())
-        .has_visible_sides()
+      || self.has_visible_border()
       || style
         .misc1_data
         .box_shadow
@@ -368,9 +405,7 @@ impl<'c> InlineItemsBuilder<'c> {
 
       let start_of_non_space = i;
 
-      i = string[i..]
-        .find(is_collapsible_space)
-        .map_or(string.len(), |run| i + run);
+      i = end_of_run(string, i, false);
       self.text.push_str(&string[start_of_non_space..i]);
 
       if i == string.len() {
