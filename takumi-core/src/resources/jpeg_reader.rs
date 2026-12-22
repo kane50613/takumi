@@ -253,7 +253,7 @@ impl<'a> JpegReader<'a> {
     match (self.components.len(), self.adobe_transform) {
       (1, _) => Ok(ColorModel::Luma),
       (3, Some(0)) => Ok(ColorModel::Rgb),
-      (3, _)
+      (3, None)
         if self
           .components
           .iter()
@@ -1328,6 +1328,39 @@ mod tests {
       );
 
       assert!(worst < 40, "{model:?} is off by {worst}");
+    }
+  }
+
+  /// As libjpeg decides it, what Adobe's software declares counts before the names.
+  #[test]
+  fn three_components_are_rgb_by_name_or_as_adobe_declares() {
+    let mut file = encoded(ColorType::Rgb, 3, |_| {});
+    let color = |file: &[u8]| JpegReader::new(file).unwrap().color;
+
+    assert_eq!(color(&file), ColorModel::YCbCr);
+    for (marker, first, step) in [(0xC0, 10, 3), (0xDA, 5, 2)] {
+      let segment = file
+        .windows(2)
+        .position(|pair| pair == [0xFF, marker])
+        .unwrap();
+
+      for (index, name) in b"RGB".iter().enumerate() {
+        file[segment + first + step * index] = *name;
+      }
+    }
+    assert_eq!(color(&file), ColorModel::Rgb);
+
+    for (transform, expected) in [(0, ColorModel::Rgb), (1, ColorModel::YCbCr)] {
+      let mut file = file.clone();
+      let adobe = [
+        &[0xFF, 0xEE, 0, 14][..],
+        b"Adobe",
+        &[0, 100, 0, 0, 0, 0, transform],
+      ]
+      .concat();
+
+      file.splice(2..2, adobe);
+      assert_eq!(color(&file), expected);
     }
   }
 
