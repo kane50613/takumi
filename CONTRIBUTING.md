@@ -282,7 +282,7 @@ Build only the packages affected by the change:
 
 Run `catalog` once before you type-check or build a binding. It downloads the Google Fonts catalog that the `googleFonts` types in `takumi-bindings-js` read.
 
-Both WebAssembly builds need `wasm-pack`. The debug build leaves the module whole. The release build needs the [Binaryen version CI installs](.github/actions/setup-binaryen/action.yml) with `wasm-opt` and `wasm-split` on your `PATH`. Install the Rust toolchain with `rustup toolchain install nightly-2026-08-05 --component rust-src --target wasm32-unknown-unknown`.
+Both WebAssembly builds need `wasm-pack`. The debug build leaves the module whole. The release build needs the [Binaryen version CI installs](.github/actions/setup-binaryen/action.yml) with `wasm-opt` and `wasm-split` on your `PATH`. Install the Rust toolchain with `rustup toolchain install nightly-2026-08-05 --component rust-src --target wasm32-unknown-unknown`, and the one the release links with, `rustup toolchain install 1.100.1 --profile minimal`.
 
 [The release script](scripts/wasm-build.mts) sets the compiler flags for local and CI builds. [The release profile](takumi-wasm/release.toml) sets the optimization level for each crate, and [the chunk rules](takumi-wasm/chunks.json) select which functions load on the first image, SVG, PDF, or paint render.
 

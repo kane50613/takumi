@@ -368,14 +368,23 @@ impl CIDFont {
 
 /// Create a tag for a font subset.
 fn subset_tag<T: Hash>(data: &T) -> String {
-  const BASE: u128 = 26;
-  let mut hash = stable_hash128(data);
+  let mut tag = subset_tag_index(stable_hash128(data));
   let mut letter = [b'A'; SUBSET_TAG_LEN];
   for l in letter.iter_mut() {
-    *l = b'A' + (hash % BASE) as u8;
-    hash /= BASE;
+    *l = b'A' + (tag % 26) as u8;
+    tag /= 26;
   }
   letter.iter().copied().map(char::from).collect()
+}
+
+/// `hash % 26^SUBSET_TAG_LEN` without 128-bit division, which WebAssembly has to emulate.
+fn subset_tag_index(hash: u128) -> u64 {
+  const TAGS: u64 = 26u64.pow(SUBSET_TAG_LEN as u32);
+
+  let high = (hash >> 64) as u64 % TAGS;
+  let low = hash as u64 % TAGS;
+
+  (high * (u64::MAX % TAGS + 1) + low) % TAGS
 }
 
 /// The width the most glyphs share, which `/DW` then states once.
@@ -402,4 +411,24 @@ pub(crate) fn base_font_name<T: Hash>(font: &Font, data: &T) -> String {
   let subset_tag = subset_tag(&data);
 
   format!("{subset_tag}+{trimmed}")
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{SUBSET_TAG_LEN, subset_tag_index};
+
+  #[test]
+  fn subset_tag_index_is_the_hash_modulo_every_tag() {
+    let tags = 26u128.pow(SUBSET_TAG_LEN as u32);
+
+    for shift in 0..u128::BITS {
+      for hash in [
+        u128::MAX >> shift,
+        u128::MAX << shift,
+        0x9e37_79b9_7f4a_7c15 << shift,
+      ] {
+        assert_eq!(u128::from(subset_tag_index(hash)), hash % tags);
+      }
+    }
+  }
 }

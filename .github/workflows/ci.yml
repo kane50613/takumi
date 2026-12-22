@@ -795,6 +795,10 @@ jobs:
           build-std: true
           binstall: twiggy@0.8.0
 
+      # `scripts/wasm-build.mts` links with its LLD.
+      - name: Install the linker
+        run: rustup toolchain install 1.100.1 --profile minimal
+
       - name: Install wasm-pack
         uses: ./.github/actions/setup-wasm-pack
 
