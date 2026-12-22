@@ -1,4 +1,8 @@
-use std::{collections::HashMap, mem, rc::Rc, sync::Arc};
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+use std::{collections::HashMap, iter::from_fn, mem, rc::Rc, sync::Arc};
+#[cfg(feature = "rayon")]
+use std::{collections::VecDeque, iter::once};
 
 pub use takumi_core::layout::{
   measure::{MeasuredNode, MeasuredTextRun},
@@ -193,7 +197,7 @@ pub fn needs(mut options: RenderOptions<'_>) -> RenderNeeds {
 pub fn render<'g>(mut options: RenderOptions<'g>) -> Result<Bitmap> {
   let render_context = options.take_render_context();
 
-  render_with_context(render_context, options.node, options.viewport)
+  render_with_context(&render_context, options.node, options.viewport)
 }
 
 /// Paints a laid-out scene to an image the size of `scene.size`.
@@ -267,17 +271,17 @@ pub(crate) fn render_pages_settling<'g>(
 
 /// Rasterizes `node` under a [`RenderContext`] frames share.
 fn render_with_context(
-  render_context: RenderContext,
+  render_context: &RenderContext,
   node: Node,
   viewport: Viewport,
 ) -> Result<Bitmap> {
-  let scene = Scene::lay_out(RenderNode::from_node(&render_context, node), viewport, true)?;
+  let scene = Scene::lay_out(RenderNode::from_node(render_context, node), viewport, true)?;
 
   render_scene(&scene)
 }
 
 /// A scene with the state its frames share built once.
-pub(crate) struct PreparedScene<'a, 'g> {
+struct PreparedScene<'a, 'g> {
   scene: &'a SequentialScene<'g>,
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
@@ -292,81 +296,168 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
     }
   }
 
-  fn render_at_time(&self, time_ms: u64) -> Result<Bitmap> {
+  fn render_at_time(&self, time_ms: u64) -> Result<Sample> {
     let options = &self.scene.options;
-    let render_context = options.render_context(self.fonts.clone(), self.images.clone(), time_ms);
+    let context = options.render_context(self.fonts.clone(), self.images.clone(), time_ms);
+    let image = render_with_context(&context, options.node.clone(), options.viewport)?;
 
-    render_with_context(render_context, options.node.clone(), options.viewport)
-  }
-}
-
-/// Precomputes the per-frame-invariant state for every scene in a timeline.
-pub(crate) fn prepare_scenes<'a, 'g>(
-  scenes: &'a [SequentialScene<'g>],
-) -> Vec<PreparedScene<'a, 'g>> {
-  scenes.iter().map(PreparedScene::new).collect()
-}
-
-fn resolve_prepared_at_time<'p, 'a, 'g>(
-  prepared: &'p [PreparedScene<'a, 'g>],
-  time_ms: u64,
-) -> Option<(&'p PreparedScene<'a, 'g>, u64)> {
-  resolve_at_time(
-    prepared.len(),
-    |index| prepared[index].scene.duration_ms,
-    time_ms,
-  )
-  .map(|(index, local_time_ms)| (&prepared[index], local_time_ms))
-}
-
-/// A frame's start offset and displayed duration, both in milliseconds. Computed
-/// from the timeline and frame rate without rendering any pixels.
-#[derive(Clone, Copy)]
-pub(crate) struct FrameSpan {
-  pub(crate) start_ms: u64,
-  pub(crate) duration_ms: u32,
-}
-
-/// The frame schedule for a timeline at a fixed frame rate: one [`FrameSpan`] per
-/// visible frame, dropping any that round to a zero-millisecond duration.
-pub(crate) fn frame_spans<'g>(scenes: &[SequentialScene<'g>], fps: u32) -> Vec<FrameSpan> {
-  if scenes.is_empty() || fps == 0 {
-    return Vec::new();
-  }
-
-  let total_duration_ms = total_sequence_duration(scenes);
-  if total_duration_ms == 0 {
-    return Vec::new();
-  }
-
-  let frame_count = total_duration_ms
-    .saturating_mul(u64::from(fps))
-    .div_ceil(1000);
-
-  (0..frame_count)
-    .filter_map(|frame_index| {
-      let start_ms = frame_index * 1000 / u64::from(fps);
-      let end_ms = ((frame_index + 1) * 1000 / u64::from(fps)).min(total_duration_ms);
-      let duration_ms = end_ms.saturating_sub(start_ms);
-      (duration_ms != 0).then_some(FrameSpan {
-        start_ms,
-        duration_ms: duration_ms as u32,
-      })
+    Ok(Sample {
+      image,
+      sampled_time: context.sampled_time(),
     })
-    .collect()
+  }
 }
 
-/// Renders one frame of the timeline for the given [`FrameSpan`].
-pub(crate) fn render_frame(
-  prepared: &[PreparedScene<'_, '_>],
-  span: FrameSpan,
-) -> Result<AnimationFrame> {
-  let Some((scene, local_time_ms)) = resolve_prepared_at_time(prepared, span.start_ms) else {
-    return Err(Error::InvalidViewport);
-  };
+struct Sample {
+  image: Bitmap,
+  sampled_time: bool,
+}
 
-  let image = scene.render_at_time(local_time_ms)?;
-  Ok(AnimationFrame::new(image, span.duration_ms))
+/// The active scene for successive samples in playback order.
+#[derive(Default)]
+struct SceneCursor {
+  index: usize,
+  start_ms: u64,
+}
+
+impl SceneCursor {
+  fn advance(&mut self, scenes: &[SequentialScene<'_>], time_ms: u64) -> Option<(usize, u64)> {
+    while let Some(scene) = scenes.get(self.index) {
+      let duration = u64::from(scene.duration_ms);
+      let elapsed = time_ms - self.start_ms;
+
+      if elapsed < duration || self.index + 1 == scenes.len() {
+        return Some((self.index, elapsed.min(duration.saturating_sub(1))));
+      }
+
+      self.index += 1;
+      self.start_ms += duration;
+    }
+
+    None
+  }
+}
+
+#[derive(Clone, Copy)]
+struct FrameSpan {
+  scene: usize,
+  local_ms: u64,
+  duration_ms: u32,
+}
+
+/// Only one sample per millisecond can have a nonzero duration.
+fn frame_spans<'a>(
+  scenes: &'a [SequentialScene<'_>],
+  fps: u32,
+) -> impl Iterator<Item = FrameSpan> + 'a {
+  let total_ms = scenes
+    .iter()
+    .map(|scene| u64::from(scene.duration_ms))
+    .sum::<u64>();
+  let fps = u64::from(fps.min(1000));
+  let frame_count = total_ms.saturating_mul(fps).div_ceil(1000);
+  let mut cursor = SceneCursor::default();
+
+  (0..frame_count).filter_map(move |frame| {
+    let start_ms = frame * 1000 / fps;
+    let end_ms = ((frame + 1) * 1000 / fps).min(total_ms);
+    let (scene, local_ms) = cursor.advance(scenes, start_ms)?;
+
+    Some(FrameSpan {
+      scene,
+      local_ms,
+      duration_ms: (end_ms - start_ms) as u32,
+    })
+  })
+}
+
+#[cfg(feature = "rayon")]
+pub(crate) fn frame_batch_len() -> usize {
+  rayon::current_num_threads().max(1)
+}
+
+#[derive(Default)]
+struct HeldScene {
+  image: Option<(usize, Bitmap)>,
+}
+
+impl HeldScene {
+  fn get(&self, span: FrameSpan) -> Option<AnimationFrame> {
+    let (scene, image) = self.image.as_ref()?;
+
+    (*scene == span.scene).then(|| AnimationFrame::new(image.clone(), span.duration_ms))
+  }
+
+  fn finish(&mut self, span: FrameSpan, sample: Result<Sample>) -> Result<AnimationFrame> {
+    let sample = sample?;
+
+    #[cfg(feature = "rayon")]
+    if let Some(frame) = self.get(span) {
+      return Ok(frame);
+    }
+
+    self.image = (!sample.sampled_time).then(|| (span.scene, sample.image.clone()));
+
+    Ok(AnimationFrame::new(sample.image, span.duration_ms))
+  }
+}
+
+/// Streams samples in playback order, reusing the image while the scene ignores the clock.
+pub(crate) fn animation_frames<'a>(
+  scenes: &'a [SequentialScene<'_>],
+  fps: u32,
+) -> impl Iterator<Item = Result<AnimationFrame>> + 'a {
+  let mut spans = frame_spans(scenes, fps);
+  let mut held = HeldScene::default();
+  #[cfg(feature = "rayon")]
+  let mut ready = VecDeque::new();
+  #[cfg(not(feature = "rayon"))]
+  let mut prepared: Option<(usize, PreparedScene<'_, '_>)> = None;
+
+  from_fn(move || {
+    #[cfg(feature = "rayon")]
+    if let Some(frame) = ready.pop_front() {
+      return Some(frame);
+    }
+
+    let span = spans.next()?;
+
+    if let Some(frame) = held.get(span) {
+      return Some(Ok(frame));
+    }
+
+    #[cfg(feature = "rayon")]
+    {
+      let batch: Vec<_> = once(span)
+        .chain(spans.by_ref())
+        .take(frame_batch_len())
+        .collect();
+      let samples: Vec<_> = batch
+        .par_iter()
+        .map(|span| PreparedScene::new(&scenes[span.scene]).render_at_time(span.local_ms))
+        .collect();
+
+      for (span, sample) in batch.into_iter().zip(samples) {
+        ready.push_back(held.finish(span, sample));
+      }
+
+      ready.pop_front()
+    }
+    #[cfg(not(feature = "rayon"))]
+    {
+      if prepared
+        .as_ref()
+        .is_some_and(|(index, _)| *index != span.scene)
+      {
+        prepared = None;
+      }
+
+      let (_, scene) =
+        prepared.get_or_insert_with(|| (span.scene, PreparedScene::new(&scenes[span.scene])));
+
+      Some(held.finish(span, scene.render_at_time(span.local_ms)))
+    }
+  })
 }
 
 /// Renders all frames for a sequential animation timeline at a fixed frame rate.
@@ -377,53 +468,13 @@ pub fn render_animation<'g>(
   scenes: &[SequentialScene<'g>],
   fps: u32,
 ) -> Result<Vec<AnimationFrame>> {
-  let prepared = prepare_scenes(scenes);
-
-  frame_spans(scenes, fps)
-    .into_iter()
-    .map(|span| render_frame(&prepared, span))
-    .collect()
-}
-
-fn total_sequence_duration<'g>(scenes: &[SequentialScene<'g>]) -> u64 {
-  scenes
-    .iter()
-    .map(|scene| u64::from(scene.duration_ms))
-    .sum::<u64>()
-}
-
-/// The scene active at `time_ms` and the time into it, clamped to the last scene.
-fn resolve_at_time(
-  count: usize,
-  duration_ms: impl Fn(usize) -> u32,
-  time_ms: u64,
-) -> Option<(usize, u64)> {
-  if count == 0 {
-    return None;
-  }
-
-  let total_ms = (0..count)
-    .map(|index| u64::from(duration_ms(index)))
-    .sum::<u64>();
-  let clamped_time_ms = time_ms.min(total_ms.saturating_sub(1));
-  let mut elapsed_ms = 0_u64;
-
-  for index in 0..count {
-    let next_elapsed_ms = elapsed_ms + u64::from(duration_ms(index));
-    if clamped_time_ms < next_elapsed_ms {
-      return Some((index, clamped_time_ms - elapsed_ms));
-    }
-    elapsed_ms = next_elapsed_ms;
-  }
-
-  let last = count - 1;
-  Some((last, u64::from(duration_ms(last).saturating_sub(1))))
+  animation_frames(scenes, fps).collect()
 }
 
 #[cfg(test)]
 mod tests {
 
-  use super::{RenderOptions, SequentialScene, render, render_animation, resolve_at_time};
+  use super::{RenderOptions, SceneCursor, SequentialScene, render, render_animation};
   use crate::{
     Fonts,
     layout::node::Node,
@@ -440,7 +491,8 @@ mod tests {
     scenes: &'a [SequentialScene<'g>],
     time_ms: u64,
   ) -> Option<(&'a SequentialScene<'g>, u64)> {
-    resolve_at_time(scenes.len(), |index| scenes[index].duration_ms, time_ms)
+    SceneCursor::default()
+      .advance(scenes, time_ms)
       .map(|(index, local_time_ms)| (&scenes[index], local_time_ms))
   }
 
@@ -688,6 +740,83 @@ mod tests {
     );
     assert!(at_cap.is_ok());
     assert!(!sink.is_empty());
+  }
+
+  #[test]
+  fn delayed_animation_keeps_sampling_after_identical_frames() {
+    let fonts = Fonts::default();
+    let mut animated = make_scene(&fonts, 400);
+
+    animated.options.node = Node::container([]).with_tag_name("div");
+    animated.options.stylesheet = StyleSheet::parse_list_loosy([
+      "@keyframes tint { from { background-color: red } to { background-color: blue } }
+       div { width: 10px; height: 10px; animation: tint 200ms linear 100ms both }"
+        .to_owned(),
+    ])
+    .into();
+
+    let scenes = [
+      make_scene(&fonts, 41),
+      make_scene(&fonts, 0),
+      animated,
+      make_scene(&fonts, 39),
+    ];
+    let frames = render_animation(&scenes, 50).unwrap();
+
+    assert_eq!(frames.len(), 24);
+    assert_eq!(frames[3].image.as_raw(), frames[6].image.as_raw());
+    assert_ne!(frames[3].image.as_raw(), frames[18].image.as_raw());
+
+    for (index, frame) in frames.iter().enumerate() {
+      let start_ms = index as u64 * 20;
+      let (scene, local_ms) = match start_ms {
+        0..41 => (&scenes[0], start_ms),
+        41..441 => (&scenes[2], start_ms - 41),
+        _ => (&scenes[3], start_ms - 441),
+      };
+      let mut options = scene.options.clone();
+
+      options.time_ms = local_ms;
+
+      assert_eq!(frame.duration_ms, 20);
+      assert_eq!(
+        frame.image.as_raw(),
+        render(options).unwrap().as_raw(),
+        "frame {index}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_static_scene_shares_pixels_without_merging_frame_times() {
+    let fonts = Fonts::default();
+    let scene = make_scene(&fonts, 5000);
+    let frames = render_animation(&[scene], 30).unwrap();
+
+    assert_eq!(frames.len(), 150);
+    assert_eq!(frames[148].duration_ms, 33);
+    assert_eq!(frames[149].duration_ms, 34);
+    for frame in &frames[1..] {
+      assert_eq!(
+        frame.image.as_raw().as_ptr(),
+        frames[0].image.as_raw().as_ptr()
+      );
+    }
+  }
+
+  #[test]
+  fn only_samples_with_a_nonzero_duration_produce_frames() {
+    let fonts = Fonts::default();
+    let scenes = [make_scene(&fonts, 7)];
+
+    assert!(render_animation(&scenes, 0).unwrap().is_empty());
+
+    for fps in [1000, 1001, 2400, 10_000] {
+      let frames = render_animation(&scenes, fps).unwrap();
+
+      assert_eq!(frames.len(), 7);
+      assert!(frames.iter().all(|frame| frame.duration_ms == 1));
+    }
   }
 
   #[test]

@@ -80,11 +80,9 @@ fn process_image_for_object_fit(
 
   // A bitmap decodes at the size the whole image draws at, and only the crop of it draws, as
   // Blink's `ImagePainter::PaintIntoRect` maps the visible part back to a source rect of the image.
-  let rendered = match image.render_for_layout(
+  let rendered = match image.render_in_context(
     (placement.size.width.round() as u32).max(1),
     (placement.size.height.round() as u32).max(1),
-    context.style.misc_inherited_data.image_rendering,
-    context.time_ms(),
     context,
   )? {
     RenderedImage::Sampled {
@@ -99,13 +97,7 @@ fn process_image_for_object_fit(
       algorithm,
       source_scale,
     },
-    RenderedImage::Rasterized(_) => image.render_for_layout(
-      width,
-      height,
-      context.style.misc_inherited_data.image_rendering,
-      context.time_ms(),
-      context,
-    )?,
+    RenderedImage::Rasterized(_) => image.render_in_context(width, height, context)?,
   };
   // One division from the drawn buffer's size, so a buffer decoded at the placement's size maps
   // back through exactly the identity.

@@ -42,6 +42,7 @@ struct RenderShared {
   inline_cache: InlineLayoutCache,
   matched_styles: MatchedStyleCache,
   time_ms: u64,
+  sampled_time: Cell<bool>,
   draw_debug_border: bool,
   dither_gradients: bool,
 }
@@ -102,6 +103,7 @@ impl From<RenderContextInit> for RenderContext {
         inline_cache: InlineLayoutCache::default(),
         matched_styles: MatchedStyleCache::default(),
         time_ms: init.time_ms,
+        sampled_time: Cell::new(false),
         draw_debug_border: init.draw_debug_border,
         dither_gradients: init.dither_gradients,
       }),
@@ -232,7 +234,14 @@ impl RenderContext {
 
   /// The active time for animation sampling.
   pub fn time_ms(&self) -> u64 {
+    self.shared.sampled_time.set(true);
+
     self.shared.time_ms
+  }
+
+  /// Whether any part of this render has read the animation clock.
+  pub fn sampled_time(&self) -> bool {
+    self.shared.sampled_time.get()
   }
 
   /// Whether to draw debug borders.

@@ -63,19 +63,6 @@ fn validate_u24_dimension(name: &'static str, value: u32) -> Result<()> {
   )
 }
 
-/// Encode a sequence of RGBA frames into an animated WebP and write to `destination`.
-pub fn write_animated_webp<W: Write>(
-  frames: Cow<'_, [AnimationFrame]>,
-  destination: &mut W,
-  options: AnimatedWebpOptions,
-) -> Result<()> {
-  encode_animated_webp(
-    frames.into_owned().into_iter().map(Ok),
-    destination,
-    options,
-  )
-}
-
 /// Encodes frames into an animated WebP as they arrive, holding the pending and next raw frames
 /// and every encoded frame until the container is written.
 pub(crate) fn encode_animated_webp<W, I>(
@@ -116,7 +103,7 @@ where
     Ok(())
   };
 
-  let encode_frame = |frame: UniqueFrame<Bitmap>| -> Result<EncodedFrame<Vec<u8>>> {
+  let encode_frame = |frame: UniqueFrame| -> Result<EncodedFrame<Vec<u8>>> {
     let region = frame.placement.region;
     let cropped;
     let source = if region.covers(&frame.image) {
@@ -140,27 +127,18 @@ where
       .ok_or_else(|| WebPError::InvalidEncodedData.into())
   };
 
-  // Merge runs of identical frames, matching the native encoder, so a static
-  // stretch encodes and stores once.
   validate_frame(&first.image, 0)?;
-  let mut encoded = Vec::new();
-  let mut pending = UniqueFrame::first(first.image, first.duration_ms, &options);
 
-  for (offset, frame) in frames.enumerate() {
+  let frames = frames.enumerate().map(|(offset, frame)| {
     let frame = frame?;
+
     validate_frame(&frame.image, offset + 1)?;
 
-    if let Some(finished) = pending.push(
-      frame.image,
-      frame.duration_ms,
-      canvas_width,
-      canvas_height,
-      &options,
-    ) {
-      encoded.push(encode_frame(finished)?);
-    }
-  }
-  encoded.push(encode_frame(pending)?);
+    Ok(frame)
+  });
+  let encoded = UniqueFrame::coalesce(first, frames, options)
+    .map(|frame| encode_frame(frame?))
+    .collect::<Result<Vec<_>>>()?;
 
   write_riff_container(&encoded, canvas_width, canvas_height, destination, &options)?;
   destination.flush()?;

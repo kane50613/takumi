@@ -10,6 +10,7 @@ rust-version = "1.91"
 
 [dependencies]
 png.workspace = true
+color_quant.workspace = true
 gif.workspace = true
 jpeg-encoder.workspace = true
 typed-builder.workspace = true
