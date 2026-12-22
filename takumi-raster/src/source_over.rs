@@ -1,13 +1,10 @@
-//! Premultiplied 8-bit source-over and coverage scaling: one formula, the per-pixel and row forms
-//! of [`composite_premultiplied_over_row`], and the vectorized runs the canvas blits, each checked
-//! against a per-pixel reference in the tests. [`composite_scaled_color_over_run`] restates the
-//! formula in 16-bit lanes, so those tests are what keep it equal to the row form.
+//! Premultiplied 8-bit source-over and coverage scaling: the per-pixel and row forms of
+//! [`composite_premultiplied_over_row`], each checked against a per-pixel reference in the tests.
 
-use std::{array, slice};
+use std::slice;
 
 use crate::{
   canvas::MASK_RUN, mul_div_255, resources::image_buffer::composite_premultiplied_over_row,
-  style::math::div_255,
 };
 
 /// `pixel` scaled by `alpha`, without a branch so a loop over pixels vectorizes.
@@ -55,45 +52,12 @@ pub(crate) fn composite_premultiplied_over_run(
   }
 }
 
-/// `color` scaled by `mask` over a whole run, [`scale_premultiplied_pixel`] then
-/// [`composite_premultiplied_over_row`] one channel plane at a time in 16-bit lanes, which
-/// vectorizes.
-#[inline(always)]
-pub(crate) fn composite_scaled_color_over_run(
-  dst: &mut [[u8; 4]; MASK_RUN],
-  mask: &[u8; MASK_RUN],
-  color: [u8; 4],
-) {
-  let div = |v: u16| u16::from(div_255(v));
-  let below: [[u16; MASK_RUN]; 4] =
-    array::from_fn(|channel| array::from_fn(|pixel| u16::from(dst[pixel][channel])));
-  let source: [[u16; MASK_RUN]; 4] = array::from_fn(|channel| {
-    array::from_fn(|pixel| div(u16::from(color[channel]) * u16::from(mask[pixel])))
-  });
-  let out: [[u16; MASK_RUN]; 4] = array::from_fn(|channel| {
-    array::from_fn(|pixel| {
-      let alpha = source[3][pixel];
-      let below_alpha = below[3][pixel];
-      let over = (source[channel][pixel] + div(below[channel][pixel] * (255 - alpha))).min(255);
-      let keep = u16::from(alpha == 0).wrapping_neg();
-      let replace = u16::from(alpha != 0 && below_alpha == 0).wrapping_neg();
-
-      (below[channel][pixel] & keep)
-        | (source[channel][pixel] & replace)
-        | (over & !(keep | replace))
-    })
-  });
-
-  for (pixel, slot) in dst.iter_mut().enumerate() {
-    *slot = array::from_fn(|channel| out[channel][pixel] as u8);
-  }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
-  use std::iter;
+  use std::{array, iter};
 
   use super::*;
+  use crate::resources::image_buffer::composite_masked_over_run;
 
   /// Premultiplied pixels with alpha, red, and green from `levels`, and blue at half the alpha.
   pub(crate) fn premultiplied_samples(levels: &[u8]) -> Vec<[u8; 4]> {
@@ -184,7 +148,7 @@ pub(crate) mod tests {
           let mut scaled = below;
           let mut gathered = below;
 
-          composite_scaled_color_over_run(&mut scaled, mask, color);
+          composite_masked_over_run(&mut scaled, &[color; MASK_RUN], mask);
           composite_premultiplied_over_run(
             &mut gathered,
             mask

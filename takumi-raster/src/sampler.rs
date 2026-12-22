@@ -79,11 +79,13 @@ struct BilinearRow<'p> {
 pub(crate) struct BilinearColumns<'a> {
   source: PixmapRef<'a>,
   columns: Vec<BilinearAxis>,
+  /// Each column's offset, once per channel.
+  offsets: Vec<[u16; 4]>,
   lerped: RefCell<LerpedRows>,
 }
 
-/// The last two source rows lerped across the columns by [`BilinearAxis::lerp_x`], each by its
-/// row index.
+/// The last two source rows lerped across the columns by [`lerp_x`], each by its row
+/// index.
 #[derive(Default)]
 struct LerpedRows([(Option<usize>, Vec<[u16; 4]>); 2]);
 
@@ -92,6 +94,7 @@ impl<'a> BilinearColumns<'a> {
   pub(crate) fn new(source: PixmapRef<'a>, columns: Vec<BilinearAxis>) -> Self {
     Self {
       source,
+      offsets: columns.iter().map(|column| [column.offset; 4]).collect(),
       columns,
       lerped: RefCell::default(),
     }
@@ -109,45 +112,86 @@ impl<'a> BilinearColumns<'a> {
     }
 
     let mut lerped = self.lerped.borrow_mut();
-    let top = lerped.slot(self.source, &self.columns, row.floor, row.ceil);
-    let bottom = lerped.slot(self.source, &self.columns, row.ceil, row.floor);
+    let top = lerped.slot(self, row.floor, row.ceil);
+    let bottom = lerped.slot(self, row.ceil, row.floor);
     let [top, bottom] = [top, bottom].map(|slot| &lerped.0[slot].1);
 
-    for ((out, top), bottom) in out.iter_mut().zip(top).zip(bottom) {
-      *out = array::from_fn(|channel| row.lerp_y(top[channel], bottom[channel]));
+    for ((out, &top), &bottom) in out
+      .as_flattened_mut()
+      .iter_mut()
+      .zip(top.as_flattened())
+      .zip(bottom.as_flattened())
+    {
+      *out = lerp_y(top, bottom, row.offset);
     }
   }
 }
 
 impl LerpedRows {
-  /// The slot holding source row `index` lerped across `columns`, lerping it into the slot that
-  /// does not hold row `keep` when neither has it.
-  fn slot(
-    &mut self,
-    source: PixmapRef<'_>,
-    columns: &[BilinearAxis],
-    index: usize,
-    keep: usize,
-  ) -> usize {
+  /// The slot holding row `index` of the source lerped across `columns`, lerping it into the slot
+  /// that does not hold row `keep` when neither has it.
+  fn slot(&mut self, columns: &BilinearColumns<'_>, index: usize, keep: usize) -> usize {
+    const RUN: usize = 32;
+
     if let Some(slot) = self.0.iter().position(|(row, _)| *row == Some(index)) {
       return slot;
     }
 
     let slot = usize::from(self.0[0].0 == Some(keep) && index != keep);
-    let stride = source.width() as usize;
-    let pixels = &source.pixels()[index * stride..][..stride];
+    let stride = columns.source.width() as usize;
+    let pixels = &columns.source.pixels()[index * stride..][..stride];
     let (row, lerped) = &mut self.0[slot];
 
     *row = Some(index);
-    lerped.clear();
-    lerped.extend(
-      columns
-        .iter()
-        .map(|column| column.lerp_x(pixels[column.floor], pixels[column.ceil])),
-    );
+    lerped.resize(columns.columns.len(), [0; 4]);
+
+    // The texels are gathered first, so the arithmetic on them vectorizes.
+    for ((out, offsets), columns) in lerped
+      .chunks_mut(RUN)
+      .zip(columns.offsets.chunks(RUN))
+      .zip(columns.columns.chunks(RUN))
+    {
+      let mut left = [[0; 4]; RUN];
+      let mut right = [[0; 4]; RUN];
+
+      for ((left, right), column) in left.iter_mut().zip(&mut right).zip(columns) {
+        *left = pixels[column.floor];
+        *right = pixels[column.ceil];
+      }
+      for (((out, &left), &right), &offset) in out
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(left.as_flattened())
+        .zip(right.as_flattened())
+        .zip(offsets.as_flattened())
+      {
+        *out = lerp_x(left, right, offset);
+      }
+    }
 
     slot
   }
+}
+
+/// `lerpX`: `left` toward `right` by a [`BilinearAxis::offset`], on `[0, 255 << 7]`.
+#[inline(always)]
+fn lerp_x(left: u8, right: u8, offset: u16) -> u16 {
+  let left = i32::from(left);
+  let right = i32::from(right);
+
+  // Skia's Q15 multiply rounds before the halving add rounds. Both biases survive the shift.
+  (((left << 16) + i32::from(offset) * (right - left) + (1 << 7) + (1 << 8)) >> 9) as u16
+}
+
+/// `lerpY`: `top` toward `bottom`, each a [`lerp_x`] result, by a [`BilinearAxis::offset`], back on
+/// `[0, 255]`.
+#[inline(always)]
+fn lerp_y(top: u16, bottom: u16, offset: u16) -> u8 {
+  let top = i32::from(top);
+  let bottom = i32::from(bottom);
+
+  // lerp_x tops out at 255 << 7, so the weighted sum and both rounding biases fit in i32.
+  (((top << 16) + i32::from(offset) * (bottom - top) + (1 << 14) + (1 << 22)) >> 23) as u8
 }
 
 impl BilinearAxis {
@@ -185,29 +229,6 @@ impl BilinearAxis {
   /// Whether the sample point lands on the `floor` texel, which the lerps then return exactly.
   fn on_texel(self) -> bool {
     self.lowp && self.offset == 0
-  }
-
-  /// `lerpX`: `left` toward `right` by this axis's offset, on `[0, 255 << 7]`.
-  #[inline(always)]
-  fn lerp_x(self, left: [u8; 4], right: [u8; 4]) -> [u16; 4] {
-    array::from_fn(|channel| {
-      let left = i32::from(left[channel]);
-      let right = i32::from(right[channel]);
-
-      // Skia's Q15 multiply rounds before the halving add rounds. Both biases survive the shift.
-      (((left << 16) + i32::from(self.offset) * (right - left) + (1 << 7) + (1 << 8)) >> 9) as u16
-    })
-  }
-
-  /// `lerpY`: `top` toward `bottom`, each a [`Self::lerp_x`] result, by this axis's offset, back
-  /// on `[0, 255]`.
-  #[inline(always)]
-  fn lerp_y(self, top: u16, bottom: u16) -> u8 {
-    let top = i32::from(top);
-    let bottom = i32::from(bottom);
-
-    // lerp_x tops out at 255 << 7, so the weighted sum and both rounding biases fit in i32.
-    (((top << 16) + i32::from(self.offset) * (bottom - top) + (1 << 14) + (1 << 22)) >> 23) as u8
   }
 
   fn rows(self, source: PixmapRef<'_>) -> BilinearRow<'_> {
@@ -250,10 +271,13 @@ impl BilinearAxis {
       return top_left;
     }
 
-    let top = self.lerp_x(top_left, top_right);
-    let bottom = self.lerp_x(bottom_left, bottom_right);
-
-    array::from_fn(|channel| row.lerp_y(top[channel], bottom[channel]))
+    array::from_fn(|channel| {
+      lerp_y(
+        lerp_x(top_left[channel], top_right[channel], self.offset),
+        lerp_x(bottom_left[channel], bottom_right[channel], self.offset),
+        row.offset,
+      )
+    })
   }
 
   /// `bilerp_clamp_large`: each tap weighted by the area it overlaps in floats, stored as
@@ -710,6 +734,8 @@ impl<'a> ImageShader<'a> {
 
 #[cfg(test)]
 mod tests {
+  use std::array;
+
   use crate::pixmap::Pixmap;
   use takumi_core::geometry::{Rect, Size};
 
@@ -717,7 +743,7 @@ mod tests {
 
   use super::{
     Bilerp, BilinearAxis, BilinearColumns, ImageFilter, ImageShader, PixmapRef, ScaledColumns,
-    ScaledRows, interpolate, interpolate_bilinear,
+    ScaledRows, interpolate, interpolate_bilinear, lerp_x, lerp_y,
   };
   use crate::style::{Affine, ImageScalingAlgorithm};
 
@@ -955,7 +981,8 @@ mod tests {
       let scaled = |width: i32| ((i32::from(offset) - 32768) * width + (1 << 14)) >> 15;
       let left = [0, 255, 74, offset as u8];
       let right = [255, 0, 74, (offset >> 8) as u8];
-      let result = axis.lerp_x(left, right);
+      let result: [u16; 4] =
+        array::from_fn(|channel| lerp_x(left[channel], right[channel], axis.offset));
 
       for ((x, left), right) in result.into_iter().zip(left).zip(right) {
         let left = i32::from(left) << 7;
@@ -974,7 +1001,7 @@ mod tests {
         let width = i32::from(bottom) - i32::from(top);
         let expected = (i32::from(top + bottom) + scaled(width) + 128) >> 8;
 
-        assert_eq!(i32::from(axis.lerp_y(top, bottom)), expected);
+        assert_eq!(i32::from(lerp_y(top, bottom, axis.offset)), expected);
       }
     }
   }

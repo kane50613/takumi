@@ -14,7 +14,8 @@ use crate::{
   Placement,
   blend::*,
   resources::image_buffer::{
-    composite_premultiplied_over_row, premultiplied_or_transparent, premultiply_pixel,
+    composite_masked_over_run, composite_premultiplied_over_row, premultiplied_or_transparent,
+    premultiply_pixel,
   },
   sampler::{Bilerp, ScaledRows},
   source_over::{
@@ -327,6 +328,7 @@ pub(super) fn blend_row_masked(
       0 => {}
       u64::MAX if mode == BlendMode::Normal => blend_run(dst, row),
       u64::MAX => blend_row(dst, row, mode),
+      _ if mode == BlendMode::Normal => composite_masked_over_run(dst, row, alphas),
       _ => blend_masked(dst, row, alphas, mode),
     }
   }
