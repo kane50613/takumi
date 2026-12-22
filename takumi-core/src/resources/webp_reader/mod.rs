@@ -21,6 +21,8 @@ pub struct WebpReader<'a> {
   frames: Vec<Frame<'a>>,
   next_frame: usize,
   canvas: Vec<Pixel>,
+  /// Whether the next frame goes on an empty canvas.
+  is_blank: bool,
 }
 
 /// Where a frame's picture goes on the canvas.
@@ -54,6 +56,7 @@ impl<'a> WebpReader<'a> {
       frames: Vec::new(),
       next_frame: 0,
       canvas: Vec::new(),
+      is_blank: true,
     };
     let mut is_animated = false;
 
@@ -179,7 +182,11 @@ impl<'a> WebpReader<'a> {
     let pixels = read_picture(frame.picture, (frame.width, frame.height))?;
     let covers = (frame.width, frame.height) == (self.width, self.height);
 
-    if covers && !frame.blends {
+    // Over nothing, blending would only round the colors.
+    let blends = frame.blends && !self.is_blank;
+
+    self.is_blank = frame.clears && (covers || self.is_blank);
+    if covers && !blends {
       self.canvas = pixels;
       return Ok(());
     }
@@ -199,7 +206,7 @@ impl<'a> WebpReader<'a> {
       .rows(&mut self.canvas, self.width)
       .zip(pixels.chunks_exact(frame.width))
     {
-      if frame.blends {
+      if blends {
         for (below, &pixel) in row.iter_mut().zip(pixels) {
           *below = blend(pixel, *below);
         }
@@ -371,7 +378,10 @@ mod tests {
   };
 
   use super::{Chunks, Frame, WebpReader};
-  use crate::resources::image_decoder::{DecodeFailure, decode_image, decode_webp_frames};
+  use crate::resources::{
+    alpha::premultiply_rgba_in_place,
+    image_decoder::{DecodeFailure, decode_image, decode_webp_frames},
+  };
 
   const SIZE: (usize, usize) = (45, 38);
 
@@ -441,7 +451,7 @@ mod tests {
   fn assert_reads_as_libwebp(bytes: &[u8]) {
     let mut pixels = read(bytes).unwrap();
 
-    crate::resources::alpha::premultiply_rgba_in_place(&mut pixels);
+    premultiply_rgba_in_place(&mut pixels);
     assert!(pixels == read_by_libwebp(bytes));
   }
 
@@ -572,28 +582,45 @@ mod tests {
       clears,
       picture,
     };
-    let bytes = animation(&[
-      frame(&whole, (0, 0), SIZE, true, false),
-      frame(&holes, (4, 6), part, true, true),
-      frame(&holes, (24, 20), part, false, false),
-      frame(&lossy, (2, 2), part, true, false),
-      frame(&glass, (6, 4), part, true, false),
-      frame(&glass, (12, 10), part, true, false),
-    ]);
+    let animations = [
+      vec![
+        frame(&whole, (0, 0), SIZE, true, false),
+        frame(&holes, (4, 6), part, true, true),
+        frame(&holes, (24, 20), part, false, false),
+        frame(&lossy, (2, 2), part, true, false),
+        frame(&glass, (6, 4), part, true, false),
+        frame(&glass, (12, 10), part, true, false),
+      ],
+      // Frames on an empty canvas, which the first two leave.
+      vec![
+        frame(&glass, (6, 4), part, true, true),
+        frame(&glass, (12, 10), part, true, true),
+        frame(&glass, (8, 8), part, true, false),
+        frame(&glass, (10, 2), part, true, false),
+      ],
+    ];
+
+    for frames in animations {
+      assert_animation_reads_as_libwebp(&animation(&frames), frames.len());
+    }
+  }
+
+  #[track_caller]
+  fn assert_animation_reads_as_libwebp(bytes: &[u8], count: usize) {
     let mut expected = Vec::new();
 
-    decode_webp_frames(&bytes, 0, None, None, &mut |frame| {
+    decode_webp_frames(bytes, 0, None, None, &mut |frame| {
       expected.push(frame.data().to_vec())
     })
     .unwrap();
-    assert_eq!(expected.len(), 6);
+    assert_eq!(expected.len(), count);
 
-    let mut reader = WebpReader::new(&bytes).unwrap();
+    let mut reader = WebpReader::new(bytes).unwrap();
 
     for (index, expected) in expected.iter().enumerate() {
       let mut pixels = reader.next_frame().unwrap().unwrap().to_vec();
 
-      crate::resources::alpha::premultiply_rgba_in_place(&mut pixels);
+      premultiply_rgba_in_place(&mut pixels);
       assert!(pixels == *expected, "frame {index}");
     }
     assert!(reader.next_frame().is_none());
