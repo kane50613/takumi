@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { optimizeWasm } from "./binaryen";
 import { Reader, renameImports, skipExpression, WasmModule } from "./wasm-module";
+import { nameLinks } from "./wasm-order";
 
 const [pkgDir, baseName, rulesFile, ...optFlags] = process.argv.slice(2);
 
@@ -25,6 +26,8 @@ if (!process.env.RUSTFLAGS?.includes("-Zmerge-functions=disabled")) {
   );
 }
 
+/** What starts the name of each thing the primary module exports for the chunks. */
+const LINK = "split.";
 const primary = join(pkgDir, `${baseName}_bg.wasm`);
 const glue = join(pkgDir, `${baseName}.js`);
 /** The name fragments that identify a chunk's functions and the entries callers reach from outside. */
@@ -361,7 +364,7 @@ writeFileSync(
 );
 
 const split = (input: string, output: string, prefix: string, ...flags: string[]) =>
-  $`wasm-split --multi-split ${input} --manifest=${manifest} ${flags} -o ${output} --out-prefix=${prefix} --import-namespace=primary --placeholder-namespace-prefix=placeholder --export-prefix=split.`;
+  $`wasm-split --multi-split ${input} --manifest=${manifest} ${flags} -o ${output} --out-prefix=${prefix} --import-namespace=primary --placeholder-namespace-prefix=placeholder --export-prefix=${LINK}`;
 // CI sets this to keep copies with function names for `twiggy`.
 const namesFile = process.env.WASM_NAMES_OUT;
 
@@ -397,7 +400,19 @@ try {
 
 const table = placeholderTable(readFileSync(chunkFile(firstChunk)));
 
-await Promise.all([primary, ...chunks.map(chunkFile)].map((file) => optimizeWasm(file, optFlags)));
+const chunkFiles = chunks.map(chunkFile);
+
+await Promise.all([primary, ...chunkFiles].map((file) => optimizeWasm(file, optFlags)));
+
+const linkedModules = nameLinks(
+  readFileSync(primary),
+  chunkFiles.map((file) => readFileSync(file)),
+  LINK,
+);
+
+for (const [index, file] of [primary, ...chunkFiles].entries()) {
+  writeFileSync(file, linkedModules[index] ?? "");
+}
 
 // The glue instantiates the primary module, so it hands over the placeholders the chunks replace
 // and the instance they load into. Each edit must match, or the build fails here.

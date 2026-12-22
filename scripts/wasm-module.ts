@@ -285,6 +285,37 @@ function rewriteExports(section: Reader, rewrite: Rewrite): number[] {
   return rewriter.finish();
 }
 
+/** The exports with the functions last, in the order of their indices under their `links` names. */
+function linkedExports(section: Reader, links: ReadonlyMap<string, string>, rewrite: Rewrite) {
+  const list = new Rewriter(new Reader(new Uint8Array()));
+  const entries = readExports(section).map(({ name, kind, index }) => ({
+    name: kind === 0 ? (links.get(name) ?? name) : name,
+    kind,
+    index: kind === 0 ? rewrite.function(index) : index,
+  }));
+
+  list.u32(entries.length);
+
+  for (const { name, kind, index } of [
+    ...entries.filter(({ kind }) => kind !== 0),
+    ...entries.filter(({ kind }) => kind === 0).sort((a, b) => a.index - b.index),
+  ]) {
+    list.blob(Buffer.from(name));
+    list.output.push(kind);
+    list.u32(index);
+  }
+
+  return list.output;
+}
+
+function readExports(section: Reader): { name: string; kind: number; index: number }[] {
+  return Array.from({ length: section.u32() }, () => ({
+    name: section.name(),
+    kind: section.byte(),
+    index: section.u32(),
+  }));
+}
+
 function rewriteGlobals(section: Reader, rewrite: Rewrite): number[] {
   const rewriter = new Rewriter(section);
 
@@ -351,6 +382,20 @@ type Layout = {
   /** The local to name at each use, for each body. */
   locals?: readonly (readonly number[])[];
   alignment?: Rewrite["alignment"];
+  /**
+   * New names for functions that link modules together. A module exports its functions in the order
+   * of their indices, and imports the ones named here in the order they are listed.
+   */
+  links?: ReadonlyMap<string, string>;
+};
+
+/** An entry of an import section. */
+type Import = {
+  source: string;
+  name: string;
+  isFunction: boolean;
+  /** Its kind and type, encoded. */
+  description: Uint8Array;
 };
 
 /** A module's functions and the sections that refer to them, for writing it another way. */
@@ -360,6 +405,7 @@ export class WasmModule {
   readonly #types: number[] = [];
   /** The encoded parameters and results of each type. */
   readonly #signatures: Uint8Array[] = [];
+  #imports: Import[] = [];
   #imported = 0;
 
   constructor(bytes: Uint8Array) {
@@ -379,7 +425,8 @@ export class WasmModule {
           this.#signatures.push(section.bytes.subarray(start, section.offset));
         }
       } else if (id === 2) {
-        this.#imported = importedFunctions(section);
+        this.#imports = readImports(section);
+        this.#imported = this.#imports.filter(({ isFunction }) => isFunction).length;
       } else if (id === 3) {
         for (let count = section.u32(); count > 0; count--) {
           this.#types.push(section.u32());
@@ -390,6 +437,20 @@ export class WasmModule {
         }
       }
     }
+  }
+
+  /** The names of the functions the module exports, in the order of their indices. */
+  exportedFunctions(): string[] {
+    for (const [id, section] of new Reader(this.#bytes).sections()) {
+      if (id === 7) {
+        return readExports(section)
+          .filter(({ kind }) => kind === 0)
+          .sort((a, b) => a.index - b.index)
+          .map(({ name }) => name);
+      }
+    }
+
+    return [];
   }
 
   /** Adds a function that takes `parameters` and returns nothing, and returns its index. */
@@ -532,8 +593,16 @@ export class WasmModule {
     order = [...this.bodies.keys()],
     locals,
     alignment = KEEP.alignment,
+    links = new Map(),
   }: Layout): Uint8Array {
-    const moved = new Map(order.map((from, to) => [from + this.#imported, to + this.#imported]));
+    const imports = linkedImports(this.#imports, links);
+    const importedFunctions = this.#imports.filter(({ isFunction }) => isFunction);
+    const moved = new Map([
+      ...imports
+        .filter(({ isFunction }) => isFunction)
+        .map((entry, to): [number, number] => [importedFunctions.indexOf(entry), to]),
+      ...order.map((from, to): [number, number] => [from + this.#imported, to + this.#imported]),
+    ]);
     const rewrite: Rewrite = {
       ...KEEP,
       function: (index) => moved.get(index) ?? index,
@@ -546,7 +615,7 @@ export class WasmModule {
 
     for (const [id, section] of new Reader(this.#bytes).sections()) {
       output.output.push(id);
-      output.blob(this.#section(id, section, order, locals, rewrite));
+      output.blob(this.#section(id, section, { order, locals, links, imports }, rewrite));
     }
 
     return Uint8Array.from(output.output);
@@ -555,8 +624,13 @@ export class WasmModule {
   #section(
     id: number,
     section: Reader,
-    order: readonly number[],
-    locals: Layout["locals"],
+    {
+      order,
+      locals,
+      links,
+      imports,
+    }: Required<Pick<Layout, "order" | "links">> &
+      Pick<Layout, "locals"> & { imports: readonly Import[] },
     rewrite: Rewrite,
   ): ArrayLike<number> {
     const list = new Rewriter(new Reader(new Uint8Array()));
@@ -565,6 +639,8 @@ export class WasmModule {
       case 0:
       case 8:
         throw new Error(`section ${id} can refer to functions by index`);
+      case 2:
+        return encodeImports(imports, (entry) => links.get(entry.name) ?? entry.name);
       case 3:
         list.u32(order.length);
 
@@ -576,7 +652,9 @@ export class WasmModule {
       case 6:
         return rewriteGlobals(section, rewrite);
       case 7:
-        return rewriteExports(section, rewrite);
+        return links.size > 0
+          ? linkedExports(section, links, rewrite)
+          : rewriteExports(section, rewrite);
       case 9:
         return rewriteElements(section, rewrite);
       case 10:
@@ -610,49 +688,57 @@ export function renameImports(
 
   for (const [id, section] of new Reader(bytes).sections()) {
     output.output.push(id);
-    output.blob(id === 2 ? renamedImports(section, source, rename) : section.bytes);
+    output.blob(
+      id === 2
+        ? encodeImports(readImports(section), (entry) =>
+            entry.source === source ? rename(entry.name) : entry.name,
+          )
+        : section.bytes,
+    );
   }
 
   return Uint8Array.from(output.output);
 }
 
-function renamedImports(
-  section: Reader,
-  source: string,
-  rename: (name: string) => string,
-): ArrayLike<number> {
-  const list = new Rewriter(new Reader(new Uint8Array()));
-  const count = section.u32();
-
-  list.u32(count);
-
-  for (let index = 0; index < count; index++) {
-    const from = section.name();
+function readImports(section: Reader): Import[] {
+  return Array.from({ length: section.u32() }, () => {
+    const source = section.name();
     const name = section.name();
     const start = section.offset;
     const isFunction = importedKind(section) === 0;
 
-    list.blob(Buffer.from(from));
-    list.blob(Buffer.from(isFunction && from === source ? rename(name) : name));
-    list.output.push(...section.bytes.subarray(start, section.offset));
+    return {
+      source,
+      name,
+      isFunction,
+      description: section.bytes.subarray(start, section.offset),
+    };
+  });
+}
+
+/** The imports with those `links` names moved last, in its order. */
+function linkedImports(
+  imports: readonly Import[],
+  links: ReadonlyMap<string, string>,
+): readonly Import[] {
+  const ranks = new Map(links.keys().map((name, rank) => [name, rank]));
+  const rank = ({ name, isFunction }: Import) => (isFunction ? (ranks.get(name) ?? -1) : -1);
+
+  return imports.toSorted((a, b) => rank(a) - rank(b));
+}
+
+function encodeImports(imports: readonly Import[], name: (entry: Import) => string): number[] {
+  const list = new Rewriter(new Reader(new Uint8Array()));
+
+  list.u32(imports.length);
+
+  for (const entry of imports) {
+    list.blob(Buffer.from(entry.source));
+    list.blob(Buffer.from(entry.isFunction ? name(entry) : entry.name));
+    list.output.push(...entry.description);
   }
 
   return list.output;
-}
-
-function importedFunctions(section: Reader): number {
-  let functions = 0;
-
-  for (let count = section.u32(); count > 0; count--) {
-    section.blob();
-    section.blob();
-
-    if (importedKind(section) === 0) {
-      functions++;
-    }
-  }
-
-  return functions;
 }
 
 /** Passes over what an import is, and returns its kind, `0` for a function. */
