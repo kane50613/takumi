@@ -313,16 +313,16 @@ impl FontFuncs for SimpleFontData {
       .flatten()
   }
 
-  /// Blink's `HarfBuzzGetGlyphExtents`, rounded the way HarfBuzz rounds a scaled box.
+  /// Blink's `HarfBuzzGetGlyphExtents`, rounded by HarfBuzz's `round_glyph_extents`.
   fn glyph_extents(&self, _font: &ShaperFont, glyph: GlyphId) -> Option<GlyphExtents> {
     let bounds = self.outline_bounds(glyph)?;
-    let (left, top) = (bounds.left.floor(), bounds.bottom.floor());
+    let (left, top) = (bounds.left.floor(), bounds.bottom.ceil());
 
     Some(GlyphExtents {
       x_bearing: left as i32,
       y_bearing: top as i32,
       width: (bounds.right.ceil() - left) as i32,
-      height: (bounds.top.ceil() - top) as i32,
+      height: (bounds.top.floor() - top) as i32,
     })
   }
 
