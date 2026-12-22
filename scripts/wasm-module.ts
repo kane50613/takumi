@@ -122,12 +122,14 @@ class Rewriter {
 type Rewrite = {
   function: (index: number) => number;
   local: (index: number) => number;
+  label: (depth: number) => number;
   alignment: (log2: number) => number;
 };
 
 const KEEP: Rewrite = {
   function: (index) => index,
   local: (index) => index,
+  label: (depth) => depth,
   alignment: (log2) => log2,
 };
 
@@ -155,9 +157,11 @@ function instruction(rewriter: Rewriter, rewrite: Rewrite): number {
   } else if (opcode === 0x11 || opcode === 0x13) {
     reader.u32();
     reader.u32();
+  } else if (opcode === 0x0c || opcode === 0x0d) {
+    rewriter.replace(rewrite.label);
   } else if (opcode === 0x0e) {
     for (let labels = reader.u32(); labels >= 0; labels--) {
-      reader.u32();
+      rewriter.replace(rewrite.label);
     }
   } else if (opcode === 0x1c) {
     reader.skip(reader.u32());
@@ -169,8 +173,6 @@ function instruction(rewriter: Rewriter, rewrite: Rewrite): number {
     reader.skip(8);
   } else if (
     (opcode >= 0x02 && opcode <= 0x04) ||
-    opcode === 0x0c ||
-    opcode === 0x0d ||
     (opcode >= 0x23 && opcode <= 0x26) ||
     (opcode >= 0x3f && opcode <= 0x42) ||
     opcode === 0xd0
@@ -324,20 +326,29 @@ function rewriteElements(section: Reader, rewrite: Rewrite): number[] {
   return rewriter.finish();
 }
 
-/** A function's code with zeros for its locals, and where each of those was. */
-export type LocalUses = {
+/** An instruction that uses a local or changes where execution goes. */
+export type Step = {
+  opcode: number;
+  /** The local a `local.get`, `local.set` or `local.tee` names, and where in the code it does. */
+  local?: { index: number; offset: number };
+  /** The blocks a branch can leave, counted outward from the innermost. */
+  labels: number[];
+};
+
+export type FunctionCode = {
+  /** The body with a zero for each local's index. */
   code: Uint8Array;
   parameters: number;
-  /** The types of the locals after the parameters. */
-  declared: number[];
-  uses: { offset: number; local: number }[];
+  /** The types of the parameters and of the locals after them. */
+  types: number[];
+  steps: Step[];
 };
 
 /** What to change when writing a module, which stays as it is otherwise. */
 type Layout = {
   /** The functions as indices into `bodies`. */
   order?: readonly number[];
-  /** What to call each body's locals. */
+  /** The local to name at each use, for each body. */
   locals?: readonly (readonly number[])[];
   alignment?: Rewrite["alignment"];
 };
@@ -431,29 +442,43 @@ export class WasmModule {
     );
   }
 
-  localUses(): LocalUses[] {
+  functions(): FunctionCode[] {
     return this.bodies.map((body, index) => {
-      const uses: LocalUses["uses"] = [];
+      const signature = new Reader(this.#signatures[this.#types[index] ?? 0] ?? new Uint8Array());
+      const parameters = [...signature.blob()];
       const rewriter = new Rewriter(new Reader(body));
-      const declared = declaredLocals(rewriter.reader);
-      const rewrite: Rewrite = {
-        ...KEEP,
-        local: (local) => {
-          uses.push({ offset: rewriter.output.length, local });
+      const { reader } = rewriter;
+      const types = [...parameters, ...declaredLocals(reader)];
+      const steps: Step[] = [];
 
-          return 0;
-        },
-      };
+      while (!reader.done) {
+        const step: Step = { opcode: 0, labels: [] };
 
-      while (!rewriter.reader.done) {
-        instruction(rewriter, rewrite);
+        step.opcode = instruction(rewriter, {
+          ...KEEP,
+          local: (local) => {
+            step.local = { index: local, offset: rewriter.output.length };
+
+            return 0;
+          },
+          label: (depth) => {
+            step.labels.push(depth);
+
+            return depth;
+          },
+        });
+
+        // Up to `0x13` are the control instructions, most of which move execution.
+        if (step.local || step.opcode <= 0x13) {
+          steps.push(step);
+        }
       }
 
       return {
         code: Uint8Array.from(rewriter.finish()),
-        parameters: new Reader(this.#signatures[this.#types[index] ?? 0] ?? body).u32(),
-        declared,
-        uses,
+        parameters: parameters.length,
+        types,
+        steps,
       };
     });
   }
@@ -515,8 +540,9 @@ export class WasmModule {
         for (const index of order) {
           const names = locals?.[index];
           const body = this.bodies[index] ?? new Uint8Array();
+          let use = 0;
 
-          list.blob(rewriteBody(body, { ...rewrite, local: (local) => names?.[local] ?? local }));
+          list.blob(rewriteBody(body, { ...rewrite, local: (local) => names?.[use++] ?? local }));
         }
 
         return list.output;
