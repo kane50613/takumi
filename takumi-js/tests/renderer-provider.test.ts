@@ -56,6 +56,33 @@ test("renderer construction can retry without reloading the backend", async () =
   expect(load).toHaveBeenCalledTimes(1);
 });
 
+test("a retry cannot overlap constructor fonts left by a failed backend load", async () => {
+  const pending = Promise.withResolvers<ArrayBuffer>();
+  const started = Promise.withResolvers<void>();
+  const font = mock(() => {
+    started.resolve();
+
+    return pending.promise;
+  });
+  const load = mock<() => Promise<Backend>>()
+    .mockRejectedValueOnce(new Error("backend unavailable"))
+    .mockResolvedValue(backend);
+  const provider = new RendererProvider(load, [{ name: "Mono", data: font }]);
+  const first = current(provider);
+  const retry = first.catch(() => current(provider));
+
+  await started.promise;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const attempts = font.mock.calls.length;
+
+  pending.resolve(await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer());
+  await expect(first).rejects.toThrow("backend unavailable");
+  expect(await retry).toBeInstanceOf(backend.Renderer);
+  expect(attempts).toBe(1);
+  provider.dispose();
+});
+
 test("keeps a renderer configure replaced while renders wait for its creation", async () => {
   const freed: unknown[] = [];
   const built: unknown[] = [];

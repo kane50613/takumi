@@ -155,15 +155,24 @@ export class RendererProvider {
   private async create(): Promise<BackendRenderer> {
     // Read before the backend loads, since a `configure` meanwhile belongs to the next generation.
     const options = this.options;
-    const [backend, fonts] = await Promise.all([
+    const [backend, fonts] = await Promise.allSettled([
       this.backend.get(this.load),
       // The generation must be visible before a user loader can call back into this provider.
       this.fonts.length ? Promise.resolve().then(() => resolveFontLoaders(this.fonts)) : this.fonts,
     ]);
-    const renderer = new backend.Renderer(options);
+
+    if (backend.status === "rejected") {
+      throw backend.reason;
+    }
+
+    if (fonts.status === "rejected") {
+      throw fonts.reason;
+    }
+
+    const renderer = new backend.value.Renderer(options);
 
     try {
-      for (const font of fonts) {
+      for (const font of fonts.value) {
         await renderer.registerFont(font);
       }
 
