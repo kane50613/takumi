@@ -16,7 +16,7 @@ use crate::{
   resources::image_buffer::{premultiplied_or_transparent, premultiply_pixel},
   sampler::{Bilerp, ScaledRows},
   source_over::{
-    composite_masked_over_run, composite_premultiplied_over_color,
+    alpha_bits, composite_masked_over_run, composite_premultiplied_over_color,
     composite_premultiplied_over_row, composite_premultiplied_over_run, scale_premultiplied_pixel,
   },
   style::{Affine, BlendMode, ImageScalingAlgorithm},
@@ -350,19 +350,6 @@ fn blend_masked(dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8], mode: Blend
       blend_premultiplied_pixel_covered(dst, src, alpha, mode);
     }
   }
-}
-
-/// Every alpha bit set in the run and every bit set in at least one pixel.
-#[inline(always)]
-fn alpha_bits(row: &[[u8; 4]]) -> (u8, u8) {
-  // Folding whole words keeps the alpha in the high byte and lets LLVM vectorize both reductions.
-  let (all, any) = row.iter().fold((u32::MAX, 0), |(all, any), &pixel| {
-    let word = u32::from_le_bytes(pixel);
-
-    (all & word, any | word)
-  });
-
-  ((all >> 24) as u8, (any >> 24) as u8)
 }
 
 #[inline(always)]

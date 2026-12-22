@@ -1,13 +1,6 @@
 //! Straight and premultiplied RGBA pixels.
 
-#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-use std::arch::aarch64::*;
-#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-use std::arch::wasm32::*;
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-use std::arch::x86_64::*;
-
-use crate::style::math::mul_div_255;
+use crate::style::math::scale_channels;
 
 const ALPHA_MASK_U128: u128 =
   u128::from_ne_bytes([0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF]);
@@ -36,118 +29,32 @@ pub(super) fn has_opaque_alpha(raw: &[u8]) -> bool {
 
 /// Converts a straight-alpha pixel to premultiplied RGBA.
 #[inline]
-pub fn premultiply_pixel([r, g, b, a]: [u8; 4]) -> [u8; 4] {
-  [mul_div_255(r, a), mul_div_255(g, a), mul_div_255(b, a), a]
+pub fn premultiply_pixel(pixel: [u8; 4]) -> [u8; 4] {
+  let pixel = u32::from_le_bytes(pixel);
+
+  // An opaque alpha channel scales to the pixel's own alpha.
+  scale_channels(pixel | 0xFF00_0000, pixel >> 24).to_le_bytes()
 }
 
 /// Premultiplies complete RGBA pixels, leaving any trailing bytes alone.
+#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
 pub(super) fn premultiply_rgba_in_place(raw: &mut [u8]) {
-  let (blocks, tail) = raw.as_chunks_mut::<16>();
+  let (runs, tail) = raw.as_chunks_mut::<4>().0.as_chunks_mut::<16>();
 
-  for block in blocks {
-    premultiply_block(block);
+  for run in runs {
+    let alphas = run.iter().fold(u32::MAX, |alphas, pixel| {
+      alphas & u32::from_le_bytes(*pixel)
+    });
+
+    if alphas >> 24 == 0xFF {
+      continue;
+    }
+    for pixel in run {
+      *pixel = premultiply_pixel(*pixel);
+    }
   }
-  premultiply_portable(tail);
-}
-
-fn premultiply_portable(raw: &mut [u8]) {
-  for pixel in raw.as_chunks_mut::<4>().0 {
+  for pixel in tail {
     *pixel = premultiply_pixel(*pixel);
-  }
-}
-
-#[cfg(not(any(
-  all(target_arch = "wasm32", target_feature = "simd128"),
-  all(target_arch = "aarch64", target_feature = "neon"),
-  all(target_arch = "x86_64", target_feature = "sse2")
-)))]
-fn premultiply_block(block: &mut [u8; 16]) {
-  premultiply_portable(block);
-}
-
-// Each vector uses 255 in the alpha lane so scaling by alpha preserves it.
-#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-fn premultiply_block(block: &mut [u8; 16]) {
-  // SAFETY: The load and store cover exactly one 16-byte block.
-  unsafe {
-    let ptr = block.as_mut_ptr().cast();
-    let rgba = v128_load(ptr);
-
-    if !v128_any_true(u32x4_lt(rgba, u32x4_splat(0xff00_0000))) {
-      return;
-    }
-    let alpha = i8x16_shuffle::<3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15>(rgba, rgba);
-    let rgb = v128_or(rgba, u32x4_splat(0xff00_0000));
-    let round = |product| {
-      let biased = i16x8_add(product, i16x8_splat(128));
-
-      u16x8_shr(i16x8_add(biased, u16x8_shr(biased, 8)), 8)
-    };
-    let low = round(u16x8_extmul_low_u8x16(rgb, alpha));
-    let high = round(u16x8_extmul_high_u8x16(rgb, alpha));
-
-    v128_store(ptr, u8x16_narrow_i16x8(low, high));
-  }
-}
-
-#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-fn premultiply_block(block: &mut [u8; 16]) {
-  // SAFETY: The block spans exactly 16 bytes and NEON is enabled.
-  unsafe {
-    let rgba = vld1q_u8(block.as_ptr());
-    let alpha = vqtbl1q_u8(
-      rgba,
-      vld1q_u8([3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15].as_ptr()),
-    );
-
-    if vminvq_u8(alpha) == 255 {
-      return;
-    }
-    let rgb = vorrq_u8(
-      rgba,
-      vreinterpretq_u8_u32(vdupq_n_u32(u32::from_ne_bytes([0, 0, 0, 255]))),
-    );
-    let round = |product| {
-      let biased = vaddq_u16(product, vdupq_n_u16(128));
-
-      vshrn_n_u16::<8>(vsraq_n_u16::<8>(biased, biased))
-    };
-    let low = round(vmull_u8(vget_low_u8(rgb), vget_low_u8(alpha)));
-    let high = round(vmull_high_u8(rgb, alpha));
-
-    vst1q_u8(block.as_mut_ptr(), vcombine_u8(low, high));
-  }
-}
-
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
-fn premultiply_block(block: &mut [u8; 16]) {
-  // SAFETY: The block spans exactly 16 bytes and SSE2 is enabled.
-  unsafe {
-    let ptr = block.as_mut_ptr().cast();
-    let rgba = _mm_loadu_si128(ptr);
-    let mask = _mm_set1_epi32(i32::from_le_bytes([0, 0, 0, 255]));
-
-    if _mm_movemask_epi8(_mm_cmpeq_epi8(rgba, mask)) & 0x8888 == 0x8888 {
-      return;
-    }
-    let rgb = _mm_or_si128(rgba, mask);
-    let alpha = _mm_srli_epi32::<24>(rgba);
-    let scale = |value, factor| {
-      let biased = _mm_add_epi16(_mm_mullo_epi16(value, factor), _mm_set1_epi16(128));
-
-      _mm_srli_epi16::<8>(_mm_add_epi16(biased, _mm_srli_epi16::<8>(biased)))
-    };
-    let factors = _mm_or_si128(alpha, _mm_slli_epi32::<16>(alpha));
-    let low = scale(
-      _mm_unpacklo_epi8(rgb, _mm_setzero_si128()),
-      _mm_unpacklo_epi32(factors, factors),
-    );
-    let high = scale(
-      _mm_unpackhi_epi8(rgb, _mm_setzero_si128()),
-      _mm_unpackhi_epi32(factors, factors),
-    );
-
-    _mm_storeu_si128(ptr, _mm_packus_epi16(low, high));
   }
 }
 
@@ -193,10 +100,17 @@ fn straight_pixel([r, g, b, alpha]: [u8; 4], bias: u32, pack: impl Fn(u32) -> u8
 mod tests {
   use std::array;
 
+  use crate::style::math::mul_div_255;
+
   use super::{
-    demultiply_pixel, demultiply_truncating_in_place, has_opaque_alpha, premultiply_portable,
-    premultiply_rgba_in_place,
+    demultiply_pixel, demultiply_truncating_in_place, has_opaque_alpha, premultiply_rgba_in_place,
   };
+
+  fn premultiply_by_channel(raw: &mut [u8]) {
+    for [r, g, b, a] in raw.as_chunks_mut::<4>().0 {
+      [*r, *g, *b] = [*r, *g, *b].map(|channel| mul_div_255(channel, *a));
+    }
+  }
 
   #[test]
   fn every_channel_and_alpha_matches_scalar_arithmetic() {
@@ -210,7 +124,7 @@ mod tests {
       let mut multiplied = pixels;
       let mut truncated = pixels;
 
-      premultiply_portable(reference.as_flattened_mut());
+      premultiply_by_channel(reference.as_flattened_mut());
       premultiply_rgba_in_place(multiplied.as_flattened_mut());
       assert_eq!(multiplied, reference);
       demultiply_truncating_in_place(truncated.as_flattened_mut());
@@ -244,7 +158,7 @@ mod tests {
       let mut actual = bytes;
       let mut expected = bytes;
 
-      premultiply_portable(&mut expected[..n]);
+      premultiply_by_channel(&mut expected[..n]);
       premultiply_rgba_in_place(&mut actual[..n]);
       assert_eq!(actual, expected);
       demultiply_truncating_in_place(&mut actual[..n]);
