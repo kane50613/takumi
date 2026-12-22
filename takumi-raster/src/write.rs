@@ -372,8 +372,7 @@ pub fn write_image_deflating(
     OutputFormat::Jpeg { quality } => {
       let mut encoder = JpegEncoder::new(&mut buffer, quality.get());
 
-      // 4:2:0 blurs colored text edges, and zune-jpeg 0.5 misreads the
-      // optimized Huffman tables jpeg-encoder writes alongside it.
+      // 4:2:0 blurs colored text edges.
       encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
       encoder.set_optimized_huffman_tables(
         u64::from(image.width()) * u64::from(image.height()) <= OPTIMIZED_JPEG_MAX_PIXELS,
