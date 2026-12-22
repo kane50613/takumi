@@ -26,11 +26,8 @@ fn encode(image: &Bitmap, has_alpha: bool) -> Result<Vec<u8>> {
     }
   }
 
-  Ok(encode_webp_lossless(
-    image.as_raw(),
-    image.dimensions(),
-    has_alpha,
-  ))
+  encode_webp_lossless(image.as_raw(), image.dimensions(), has_alpha)
+    .ok_or_else(|| WebPError::InvalidEncodedData.into())
 }
 
 pub(crate) fn write_webp_lossless(

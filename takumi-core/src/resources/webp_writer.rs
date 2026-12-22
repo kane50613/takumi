@@ -25,8 +25,22 @@ const LENGTH_ORDER: [u8; 19] = [
   17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
 ];
 
-/// A WebP file of rows of RGBA, at least one pixel and at most [`MAX_SIDE`] across and down, of which `has_alpha` says whether some are not opaque.
-pub fn encode_webp_lossless(rgba: &[u8], (width, height): (u32, u32), has_alpha: bool) -> Vec<u8> {
+/// A WebP file of rows of RGBA, of which `has_alpha` says whether some pixels are not opaque. `None`
+/// unless the rows have 1 to [`MAX_SIDE`] pixels across and down.
+pub fn encode_webp_lossless(
+  rgba: &[u8],
+  (width, height): (u32, u32),
+  has_alpha: bool,
+) -> Option<Vec<u8>> {
+  let sides = 1..=MAX_SIDE;
+
+  if !sides.contains(&width)
+    || !sides.contains(&height)
+    || rgba.len() != width as usize * height as usize * 4
+  {
+    return None;
+  }
+
   let mut bits = Bits::new(b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0".to_vec());
 
   bits.write(0x2F, 8);
@@ -77,7 +91,7 @@ pub fn encode_webp_lossless(rgba: &[u8], (width, height): (u32, u32), has_alpha:
 
   file[4..8].copy_from_slice(&(size as u32).to_le_bytes());
   file[16..20].copy_from_slice(&(data as u32).to_le_bytes());
-  file
+  Some(file)
 }
 
 /// Each pixel less the one above, or in the first row the one to the left, both with green taken
@@ -404,7 +418,7 @@ impl Bits {
 mod tests {
   use image_webp::{ColorType, EncoderParams, WebPEncoder};
 
-  use super::{MAX_RUN, encode_webp_lossless};
+  use super::{MAX_RUN, MAX_SIDE, encode_webp_lossless};
 
   /// What the image-webp crate writes, whose bytes this module repeats.
   fn encode_by_crate(rgba: &[u8], (width, height): (u32, u32), has_alpha: bool) -> Vec<u8> {
@@ -468,11 +482,26 @@ mod tests {
             .collect();
 
           assert!(
-            encode_webp_lossless(&rgba, size, has_alpha) == encode_by_crate(&rgba, size, has_alpha),
+            encode_webp_lossless(&rgba, size, has_alpha).unwrap()
+              == encode_by_crate(&rgba, size, has_alpha),
             "pattern {pattern}, {size:?}, alpha {has_alpha}"
           );
         }
       }
+    }
+  }
+
+  #[test]
+  fn rows_that_do_not_fill_an_image_give_no_file() {
+    for (length, size) in [
+      (0, (1, 1)),
+      (0, (0, 0)),
+      (4, (0, 1)),
+      (7, (2, 1)),
+      (12, (2, 1)),
+      (4 * (MAX_SIDE as usize + 1), (MAX_SIDE + 1, 1)),
+    ] {
+      assert!(encode_webp_lossless(&vec![0; length], size, true).is_none());
     }
   }
 }
