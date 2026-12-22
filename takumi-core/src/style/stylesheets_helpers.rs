@@ -213,38 +213,6 @@ fn legacy_alias_property_id(name: &str) -> Option<PropertyId> {
   }
 }
 
-/// `table` sorted by name, for [`find_by_name`].
-pub(crate) const fn sorted_by_name<V: Copy, const N: usize>(
-  mut table: [(&'static str, V); N],
-) -> [(&'static str, V); N] {
-  let mut sorted = 1;
-
-  while sorted < N {
-    let mut index = sorted;
-
-    while index > 0 && name_precedes(table[index].0, table[index - 1].0) {
-      table.swap(index, index - 1);
-      index -= 1;
-    }
-    sorted += 1;
-  }
-  table
-}
-
-/// Whether `name` sorts before `other` byte by byte, as `str`'s `Ord` sorts it.
-const fn name_precedes(name: &str, other: &str) -> bool {
-  let (name, other) = (name.as_bytes(), other.as_bytes());
-  let mut index = 0;
-
-  while index < name.len() && index < other.len() {
-    if name[index] != other[index] {
-      return name[index] < other[index];
-    }
-    index += 1;
-  }
-  name.len() < other.len()
-}
-
 /// The value `name` has in `table`, which is sorted by name.
 pub(crate) fn find_by_name<V: Copy>(table: &[(&str, V)], name: &str) -> Option<V> {
   table

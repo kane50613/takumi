@@ -11,6 +11,7 @@ use std::{
 
 use cssparser::{Delimiter, Parser, RuleBodyParser, SourceLocation};
 use pastey::paste;
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, de::Error as DeError};
 use smallvec::{SmallVec, smallvec};
 use thin_vec::ThinVec;
@@ -682,6 +683,7 @@ macro_rules! define_style {
         }
 
         const COUNT: usize = Self::EXPECT_INFO.len();
+        const ALL: [Self; Self::COUNT] = [$(Self::[<$shorthand:camel>]),*];
 
         /// The longhands the shorthand expands into.
         fn longhands(self) -> &'static [LonghandId] {
@@ -721,16 +723,29 @@ macro_rules! define_style {
 
       impl PropertyId {
         fn from_normalized_name(name: &str) -> Self {
-          /// Each property's normalized name and the property, sorted by name.
-          static NAMES: [(&str, PropertyId); LonghandId::COUNT + ShorthandId::COUNT + 1] =
-            sorted_by_name([
-              $($((stringify!($longhand), PropertyId::Longhand(LonghandId::[<$longhand:camel>])),)*)*
-              $((stringify!($transient), PropertyId::Longhand(LonghandId::[<$transient:camel>])),)*
-              $((stringify!($shorthand), PropertyId::Shorthand(ShorthandId::[<$shorthand:camel>])),)*
-              ("all", PropertyId::All),
-            ]);
+          /// Each property's index by normalized name, the longhands before the shorthands.
+          static INDEX: LazyLock<FxHashMap<&'static str, u16>> = LazyLock::new(|| {
+            LonghandId::SNAKE_NAMES
+              .iter()
+              .chain(&ShorthandId::SNAKE_NAMES)
+              .enumerate()
+              .map(|(index, name)| (*name, index as u16))
+              .collect()
+          });
 
-          find_by_name(&NAMES, name).unwrap_or(Self::Ignored)
+          if name == "all" {
+            return Self::All;
+          }
+
+          let Some(&index) = INDEX.get(name) else {
+            return Self::Ignored;
+          };
+          let index = usize::from(index);
+
+          match LonghandId::ALL.get(index) {
+            Some(&longhand) => Self::Longhand(longhand),
+            None => Self::Shorthand(ShorthandId::ALL[index - LonghandId::COUNT]),
+          }
         }
 
         pub(crate) fn from_kebab_case(name: &str) -> Self {

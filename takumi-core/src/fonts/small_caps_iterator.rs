@@ -1,9 +1,8 @@
 //! Blink's [`SmallCapsIterator`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/small_caps_iterator.cc).
 
-use icu_properties::{
-  CodePointMapData, CodePointSetData,
-  props::{CanonicalCombiningClass, ChangesWhenUppercased},
-};
+use icu_properties::{CodePointMapData, props::CanonicalCombiningClass};
+
+use crate::text::case_map::changes_when_uppercased;
 
 /// Blink's `SmallCapsBehavior`: whether a run's letters change when uppercased.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,14 +40,13 @@ impl<'t> SmallCapsIterator<'t> {
     }
 
     let combining_class = CodePointMapData::<CanonicalCombiningClass>::new();
-    let changes_when_uppercased = CodePointSetData::new::<ChangesWhenUppercased>();
 
     while let Some(ch) = self.text[self.offset..].chars().next() {
       self.previous_small_caps_behavior = self.current_small_caps_behavior;
 
       // Combining marks combine with the uppercased letters too.
       if combining_class.get(ch) == CanonicalCombiningClass::NotReordered {
-        self.current_small_caps_behavior = if changes_when_uppercased.contains(ch) {
+        self.current_small_caps_behavior = if changes_when_uppercased(ch) {
           SmallCapsBehavior::UppercaseNeeded
         } else {
           SmallCapsBehavior::SameCase
