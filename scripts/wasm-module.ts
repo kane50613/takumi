@@ -115,7 +115,14 @@ class Rewriter {
 /** What to write over the immediates that carry no meaning of their own. */
 type Rewrite = {
   function: (index: number) => number;
+  local: (index: number) => number;
   alignment: (log2: number) => number;
+};
+
+const KEEP: Rewrite = {
+  function: (index) => index,
+  local: (index) => index,
+  alignment: (log2) => log2,
 };
 
 function memoryArgument(rewriter: Rewriter, rewrite: Rewrite): void {
@@ -137,6 +144,8 @@ function instruction(rewriter: Rewriter, rewrite: Rewrite): number {
 
   if (opcode === 0x10 || opcode === 0x12 || opcode === 0xd2) {
     rewriter.replace(rewrite.function);
+  } else if (opcode >= 0x20 && opcode <= 0x22) {
+    rewriter.replace(rewrite.local);
   } else if (opcode === 0x11 || opcode === 0x13) {
     reader.u32();
     reader.u32();
@@ -156,7 +165,7 @@ function instruction(rewriter: Rewriter, rewrite: Rewrite): number {
     (opcode >= 0x02 && opcode <= 0x04) ||
     opcode === 0x0c ||
     opcode === 0x0d ||
-    (opcode >= 0x20 && opcode <= 0x26) ||
+    (opcode >= 0x23 && opcode <= 0x26) ||
     (opcode >= 0x3f && opcode <= 0x42) ||
     opcode === 0xd0
   ) {
@@ -221,19 +230,31 @@ function expression(rewriter: Rewriter, rewrite: Rewrite): void {
 }
 
 export function skipExpression(reader: Reader): void {
-  expression(new Rewriter(reader), { function: (index) => index, alignment: (log2) => log2 });
+  expression(new Rewriter(reader), KEEP);
+}
+
+/** Reads the types of the locals a body declares, which follow its parameters. */
+function declaredLocals(reader: Reader): number[] {
+  const types: number[] = [];
+
+  for (let groups = reader.u32(); groups > 0; groups--) {
+    const count = reader.u32();
+    const type = reader.byte();
+
+    for (let local = 0; local < count; local++) {
+      types.push(type);
+    }
+  }
+
+  return types;
 }
 
 function rewriteBody(body: Uint8Array, rewrite: Rewrite): number[] {
   const rewriter = new Rewriter(new Reader(body));
-  const { reader } = rewriter;
 
-  for (let groups = reader.u32(); groups > 0; groups--) {
-    reader.u32();
-    reader.byte();
-  }
+  declaredLocals(rewriter.reader);
 
-  while (!reader.done) {
+  while (!rewriter.reader.done) {
     instruction(rewriter, rewrite);
   }
 
@@ -297,18 +318,47 @@ function rewriteElements(section: Reader, rewrite: Rewrite): number[] {
   return rewriter.finish();
 }
 
-/** A module's functions and the sections that refer to them, for writing it in another order. */
+/** A function's code with zeros for its locals, and where each of those was. */
+export type LocalUses = {
+  code: Uint8Array;
+  parameters: number;
+  /** The types of the locals after the parameters. */
+  declared: number[];
+  uses: { offset: number; local: number }[];
+};
+
+/** What to change when writing a module, which stays as it is otherwise. */
+type Layout = {
+  /** The functions as indices into `bodies`. */
+  order?: readonly number[];
+  /** What to call each body's locals. */
+  locals?: readonly (readonly number[])[];
+  alignment?: Rewrite["alignment"];
+};
+
+/** A module's functions and the sections that refer to them, for writing it another way. */
 export class WasmModule {
   readonly bodies: Uint8Array[] = [];
   readonly #bytes: Uint8Array;
   readonly #types: number[] = [];
+  /** How many parameters each type takes. */
+  readonly #parameters: number[] = [];
   #imported = 0;
 
   constructor(bytes: Uint8Array) {
     this.#bytes = bytes;
 
     for (const [id, section] of new Reader(bytes).sections()) {
-      if (id === 2) {
+      if (id === 1) {
+        for (let count = section.u32(); count > 0; count--) {
+          if (section.byte() !== 0x60) {
+            throw new Error("only function types are supported");
+          }
+
+          this.#parameters.push(section.blob().length);
+          section.blob();
+        }
+      } else if (id === 2) {
         this.#imported = importedFunctions(section);
       } else if (id === 3) {
         for (let count = section.u32(); count > 0; count--) {
@@ -325,14 +375,48 @@ export class WasmModule {
   /** Each body without the immediates that depend on where functions are. */
   shapes(): Uint8Array[] {
     return this.bodies.map((body) =>
-      Uint8Array.from(rewriteBody(body, { function: () => 0, alignment: () => 0 })),
+      Uint8Array.from(rewriteBody(body, { ...KEEP, function: () => 0, alignment: () => 0 })),
     );
   }
 
-  /** The module with its functions in `order`, given as indices into `bodies`. */
-  write(order: readonly number[], alignment: Rewrite["alignment"]): Uint8Array {
+  localUses(): LocalUses[] {
+    return this.bodies.map((body, index) => {
+      const uses: LocalUses["uses"] = [];
+      const rewriter = new Rewriter(new Reader(body));
+      const declared = declaredLocals(rewriter.reader);
+      const rewrite: Rewrite = {
+        ...KEEP,
+        local: (local) => {
+          uses.push({ offset: rewriter.output.length, local });
+
+          return 0;
+        },
+      };
+
+      while (!rewriter.reader.done) {
+        instruction(rewriter, rewrite);
+      }
+
+      return {
+        code: Uint8Array.from(rewriter.finish()),
+        parameters: this.#parameters[this.#types[index] ?? 0] ?? 0,
+        declared,
+        uses,
+      };
+    });
+  }
+
+  write({
+    order = [...this.bodies.keys()],
+    locals,
+    alignment = KEEP.alignment,
+  }: Layout): Uint8Array {
     const moved = new Map(order.map((from, to) => [from + this.#imported, to + this.#imported]));
-    const rewrite: Rewrite = { function: (index) => moved.get(index) ?? index, alignment };
+    const rewrite: Rewrite = {
+      ...KEEP,
+      function: (index) => moved.get(index) ?? index,
+      alignment,
+    };
     const output = new Rewriter(new Reader(this.#bytes));
 
     output.reader.skip(8);
@@ -340,7 +424,7 @@ export class WasmModule {
 
     for (const [id, section] of new Reader(this.#bytes).sections()) {
       output.output.push(id);
-      output.blob(this.#section(id, section, order, rewrite));
+      output.blob(this.#section(id, section, order, locals, rewrite));
     }
 
     return Uint8Array.from(output.output);
@@ -350,6 +434,7 @@ export class WasmModule {
     id: number,
     section: Reader,
     order: readonly number[],
+    locals: Layout["locals"],
     rewrite: Rewrite,
   ): ArrayLike<number> {
     const list = new Rewriter(new Reader(new Uint8Array()));
@@ -376,7 +461,10 @@ export class WasmModule {
         list.u32(order.length);
 
         for (const index of order) {
-          list.blob(rewriteBody(this.bodies[index] ?? new Uint8Array(), rewrite));
+          const names = locals?.[index];
+          const body = this.bodies[index] ?? new Uint8Array();
+
+          list.blob(rewriteBody(body, { ...rewrite, local: (local) => names?.[local] ?? local }));
         }
 
         return list.output;

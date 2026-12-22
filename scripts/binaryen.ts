@@ -1,5 +1,5 @@
 import { $ } from "bun";
-import { orderForCompression } from "./wasm-order";
+import { rewriteForCompression } from "./wasm-order";
 
 const BINARYEN_VERSION = "134";
 // Binaryen republished version_134 with its assets under this tag.
@@ -39,6 +39,6 @@ export async function optimizeWasm(
   await $`wasm-opt ${defaults} ${extraFlags} ${debug} ${file} -o ${namesFile ?? file}`;
 
   if (!namesFile) {
-    await Bun.write(file, orderForCompression(await Bun.file(file).bytes()));
+    await Bun.write(file, rewriteForCompression(await Bun.file(file).bytes()));
   }
 }
