@@ -18,9 +18,14 @@ pub mod image;
 pub mod image_buffer;
 pub(crate) mod image_decoder;
 mod image_resampler;
+#[cfg(any(feature = "png", feature = "woff"))]
+mod inflate;
 /// PNG files as takumi writes them, shared by `ImageBuffer::encode_png` and the raster backend.
 #[cfg(feature = "png")]
 pub mod png_encoder;
+#[cfg(feature = "png")]
+#[doc(hidden)]
+pub mod png_reader;
 #[cfg(feature = "svg-sizing")]
 pub(crate) mod svg_size;
 /// `@font-face` `unicode-range` coverage

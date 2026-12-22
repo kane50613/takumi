@@ -10,7 +10,6 @@ use std::{
 
 use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
 use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
-use png::chunk::{acTL, fcTL};
 use takumi_core::resources::{
   deflate::Deflating,
   image_buffer::rgba_len,
@@ -705,9 +704,9 @@ where
     let mut png = PngFile::new(width, height, color_type);
     let mut sequence = 0_u32;
 
-    png.chunk(acTL, &animation_control);
+    png.chunk(b"acTL", &animation_control);
     for (index, ((region, duration_ms), stream)) in controls.into_iter().zip(streams).enumerate() {
-      png.chunk(fcTL, &frame_control(sequence, region, duration_ms));
+      png.chunk(b"fcTL", &frame_control(sequence, region, duration_ms));
       sequence += 1;
       png.image_data(&stream, (index > 0).then_some(&mut sequence));
     }

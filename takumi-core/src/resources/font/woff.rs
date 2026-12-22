@@ -3,8 +3,9 @@
 //! overlapping tables whose compressed lengths still fit in the file all decode, and the sfnt's
 //! `checksumAdjustment` is left as the font had it.
 
-use fdeflate::Decompressor;
 use thiserror::Error;
+
+use crate::resources::inflate::{OVERRUN, inflate_exact};
 
 /// The largest sfnt a WOFF file decodes to.
 const MAX_SFNT_LEN: u64 = 128 << 20;
@@ -153,7 +154,7 @@ impl<'a> Woff<'a> {
     let num_tables = self.tables.len() as u16;
     let entry_selector = num_tables.ilog2() as u16;
     let search_range = (1u16 << entry_selector).wrapping_mul(16);
-    let mut sfnt = vec![0; self.sfnt_len];
+    let mut sfnt = vec![0; self.sfnt_len + OVERRUN + 1];
 
     sfnt[0..4].copy_from_slice(&self.flavor);
     sfnt[4..6].copy_from_slice(&num_tables.to_be_bytes());
@@ -178,44 +179,23 @@ impl<'a> Woff<'a> {
       record[12..16].copy_from_slice(&table.original_len.to_be_bytes());
 
       let data = &self.data[table.offset as usize..][..table.compressed_len as usize];
-      let out = &mut sfnt[offset..][..table.original_len as usize];
+      let out = &mut sfnt[offset..];
+      let len = table.original_len as usize;
 
       if table.is_compressed() {
-        inflate(data, out)?;
+        inflate_exact(data, out, len).map_err(|_| WoffError::Deflate)?;
       } else {
-        out.copy_from_slice(data);
+        out[..len].copy_from_slice(data);
       }
 
+      // Inflating writes past the table.
+      out[len..][..OVERRUN + 1].fill(0);
       offset += table.padded_original_len() as usize;
     }
 
+    sfnt.truncate(self.sfnt_len);
+
     Ok(sfnt)
-  }
-}
-
-/// Decompresses the zlib stream `compressed` into exactly `out`.
-fn inflate(compressed: &[u8], out: &mut [u8]) -> Result<(), WoffError> {
-  let mut decompressor = Decompressor::new();
-  let mut consumed = 0;
-  let mut produced = 0;
-
-  while !decompressor.is_done() {
-    let (input_read, output_written) = decompressor
-      .read(&compressed[consumed..], out, produced, true)
-      .map_err(|_| WoffError::Deflate)?;
-
-    if input_read == 0 && output_written == 0 {
-      return Err(WoffError::Deflate);
-    }
-
-    consumed += input_read;
-    produced += output_written;
-  }
-
-  if produced == out.len() {
-    Ok(())
-  } else {
-    Err(WoffError::Deflate)
   }
 }
 

@@ -9,7 +9,6 @@ readme = "README.md"
 rust-version = "1.91"
 
 [dependencies]
-png.workspace = true
 color_quant.workspace = true
 gif.workspace = true
 jpeg-encoder.workspace = true
@@ -57,6 +56,9 @@ gif = ["takumi-core/gif"]
 webp = ["takumi-core/webp"]
 rayon = ["dep:rayon", "takumi-core/rayon"]
 pages = ["takumi-core/fragmentation"]
+
+[dev-dependencies]
+png.workspace = true
 
 [dev-dependencies.takumi-core]
 path = "../takumi-core"

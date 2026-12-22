@@ -51,15 +51,7 @@ features = ["rc"]
 workspace = true
 features = ["png", "jpeg", "webp", "gif"]
 
-[dependencies.fdeflate]
-workspace = true
-optional = true
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.crc32fast]
-workspace = true
-optional = true
-
-[dependencies.png]
 workspace = true
 optional = true
 
@@ -116,7 +108,7 @@ optional = true
 [features]
 default = ["woff2", "woff", "svg-raster", "image-decoding", "zlib"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
-png = ["dep:png", "dep:crc32fast"]
+png = ["dep:crc32fast"]
 # Deflating the PNG data takumi writes with zlib-rs. Without it, a value that holds PNG data is a
 # `resources::deflate::Deflating` its caller finishes with the streams its host deflates.
 zlib = ["png", "dep:libz-rs-sys", "dep:zlib-rs"]
@@ -136,7 +128,7 @@ woff2 = ["woff2-tables", "dep:brotli-decompressor"]
 # Rebuilding a WOFF2 font's tables from the brotli stream its caller decompressed, through
 # `resources::font::woff2::Woff2`. A build without `woff2` leaves the decompression to its host.
 woff2-tables = []
-woff = ["dep:fdeflate"]
+woff = []
 rayon = ["dep:rayon"]
 # The paint tree: what the backends paint, as data. Off by default; `takumi-paint` turns it on.
 paint-tree = []
@@ -151,6 +143,7 @@ font-face = []
 fragmentation = []
 
 [dev-dependencies]
+png.workspace = true
 flate2.workspace = true
 image-webp.workspace = true
 serde_json.workspace = true
