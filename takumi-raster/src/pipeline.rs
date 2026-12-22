@@ -81,11 +81,16 @@ impl Rgba {
       }
     }
 
-    // A fixed-size copy lets LLVM store the packed lanes directly.
-    if pixels.len() == LANES {
-      pixels.copy_from_slice(&packed);
+    // One pixel at a time, which vectorizes for a whole chunk. As two copies the branches would
+    // merge into one of any length, which calls `memcpy`.
+    if let Some(pixels) = pixels.first_chunk_mut::<LANES>() {
+      for (pixel, packed) in pixels.iter_mut().zip(packed) {
+        *pixel = packed;
+      }
     } else {
-      pixels.copy_from_slice(&packed[..pixels.len()]);
+      for (pixel, packed) in pixels.iter_mut().zip(packed) {
+        *pixel = packed;
+      }
     }
   }
 

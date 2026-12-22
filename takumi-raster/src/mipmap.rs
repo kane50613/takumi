@@ -262,26 +262,38 @@ fn downsample(source: PixmapRef<'_>) -> Option<Pixmap> {
   let stride = source.width() as usize;
   let pixels = source.pixels();
   let mut level = Pixmap::new(size)?;
+  let mut sums = vec![[0_u16; 4]; stride];
+  // Four 16-bit channels to a word, none of which carries into the next.
+  let mut halves = vec![0_u64; size.width as usize];
 
   for (y, row) in level
     .pixels_mut()
     .chunks_exact_mut(size.width as usize)
     .enumerate()
   {
-    for (x, out) in row.iter_mut().enumerate() {
-      let mut sum = [0_u16; 4];
+    sums.fill([0; 4]);
+    halves.fill(0);
 
-      for (dy, row_weight) in rows.iter().enumerate() {
-        for (dx, column_weight) in columns.iter().enumerate() {
-          let texel = pixels[(2 * y + dy) * stride + 2 * x + dx];
-
-          for (sum, channel) in sum.iter_mut().zip(texel) {
-            *sum += row_weight * column_weight * u16::from(channel);
-          }
-        }
+    for (texels, weight) in pixels[2 * y * stride..].chunks_exact(stride).zip(rows) {
+      for (sum, &channel) in sums
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(texels.as_flattened())
+      {
+        *sum += weight * u16::from(channel);
       }
-
-      *out = sum.map(|sum| (sum >> shift) as u8);
+    }
+    for (dx, &weight) in columns.iter().enumerate() {
+      for (half, &sum) in halves.iter_mut().zip(sums[dx..].iter().step_by(2)) {
+        *half += u64::from(weight) * bytemuck::cast::<[u16; 4], u64>(sum);
+      }
+    }
+    for (out, sum) in row
+      .as_flattened_mut()
+      .iter_mut()
+      .zip(bytemuck::cast_slice::<u64, u16>(&halves))
+    {
+      *out = (sum >> shift) as u8;
     }
   }
 

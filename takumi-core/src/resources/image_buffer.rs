@@ -1,6 +1,6 @@
 //! Backend-agnostic decoded-image storage.
 
-use std::{array, sync::OnceLock};
+use std::sync::OnceLock;
 
 use xxhash_rust::xxh3::Xxh3Default;
 
@@ -10,7 +10,6 @@ pub use super::alpha::{demultiply_pixel, premultiply_pixel};
 use super::alpha::{has_opaque_alpha, premultiply_rgba_in_place};
 #[cfg(feature = "png")]
 use crate::resources::{deflate::Deflating, png_encoder::Pixels};
-use crate::style::math::mul_div_255;
 
 /// A decoded image as premultiplied, row-major RGBA bytes.
 #[derive(Debug, Clone)]
@@ -158,38 +157,6 @@ pub fn rgba_len(width: u32, height: u32) -> Option<usize> {
   (width as usize)
     .checked_mul(4)?
     .checked_mul(height as usize)
-}
-
-/// Premultiplied source-over of each pixel of `src` onto `dst`, which keeps `dst` under a clear
-/// source and takes `src` over a clear destination. A run of pixels blends first and picks after,
-/// with word selects instead of branches, so both passes vectorize.
-#[inline(always)]
-pub fn composite_premultiplied_over_row(dst: &mut [[u8; 4]], src: &[[u8; 4]]) {
-  const RUN: usize = 64;
-
-  for (dst, src) in dst.chunks_mut(RUN).zip(src.chunks(RUN)) {
-    let mut over = [[0; 4]; RUN];
-
-    for ((over, dst), src) in over.iter_mut().zip(&*dst).zip(src) {
-      let inverse = u8::MAX - src[3];
-
-      *over = array::from_fn(|lane| src[lane].saturating_add(mul_div_255(dst[lane], inverse)));
-    }
-
-    for ((dst, src), over) in dst.iter_mut().zip(src).zip(&over) {
-      // Each pixel as a little-endian word, its alpha in the top byte.
-      let [destination, source, over] = [*dst, *src, *over].map(u32::from_le_bytes);
-      let picked = if source >> 24 == 0 {
-        destination
-      } else if destination >> 24 == 0 {
-        source
-      } else {
-        over
-      };
-
-      *dst = picked.to_le_bytes();
-    }
-  }
 }
 
 /// `pixel` converted to straight alpha by [`demultiply_pixel`].

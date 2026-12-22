@@ -1,26 +1,110 @@
-//! Premultiplied 8-bit source-over and coverage scaling: one formula, the per-pixel and row forms
-//! of [`composite_premultiplied_over_row`], and the vectorized runs the canvas blits, each checked
-//! against a per-pixel reference in the tests. [`composite_scaled_color_over_run`] restates the
-//! formula in 16-bit lanes, so those tests are what keep it equal to the row form.
+//! Premultiplied 8-bit source-over and coverage scaling: the per-pixel and row forms of
+//! [`composite_premultiplied_over_row`], each checked against a per-pixel reference in the tests.
 
-use std::{array, slice};
+use crate::canvas::MASK_RUN;
 
-use crate::{
-  canvas::MASK_RUN, mul_div_255, resources::image_buffer::composite_premultiplied_over_row,
-  style::math::div_255,
-};
+/// The channels of `pixel`, an RGBA pixel as a little-endian word, times `factor` over 255, each
+/// rounded as `mul_div_255` rounds it. Two channels share a multiplication, so a loop over pixels
+/// vectorizes without widening or shuffling them.
+#[inline(always)]
+fn scale_word(pixel: u32, factor: u32) -> u32 {
+  const CHANNELS: u32 = 0x00FF_00FF;
+
+  let scale = |channels: u32| {
+    let biased = channels * factor + 0x0080_0080;
+
+    biased + ((biased >> 8) & CHANNELS)
+  };
+
+  ((scale(pixel & CHANNELS) >> 8) & CHANNELS) | (scale((pixel >> 8) & CHANNELS) & !CHANNELS)
+}
 
 /// `pixel` scaled by `alpha`, without a branch so a loop over pixels vectorizes.
 #[inline(always)]
 pub(crate) fn scale_premultiplied_pixel(pixel: [u8; 4], alpha: u8) -> [u8; 4] {
-  pixel.map(|channel| mul_div_255(channel, alpha))
+  scale_word(u32::from_le_bytes(pixel), u32::from(alpha)).to_le_bytes()
 }
 
-/// `src` over `dst`, skipping a transparent `src`.
+/// Premultiplied source-over of each pixel of `src` onto a `dst` as long, which keeps `dst` under a
+/// clear source and takes `src` over a clear destination.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn composite_premultiplied_over_row(dst: &mut [[u8; 4]], src: &[[u8; 4]]) {
+  let (dst, src) = composite_over_runs::<16>(dst, src);
+  let (dst, src) = composite_over_runs::<4>(dst, src);
+
+  composite_over_runs::<1>(dst, src);
+}
+
+/// [`composite_premultiplied_over_row`] of one pixel.
 #[inline(always)]
 pub(crate) fn composite_premultiplied_over(dst: &mut [u8; 4], src: [u8; 4]) {
-  if src[3] != 0 {
-    composite_premultiplied_over_row(slice::from_mut(dst), &[src]);
+  let mut run = [*dst];
+
+  composite_over_run(&mut run, &[src]);
+  [*dst] = run;
+}
+
+/// Composites whole runs of `N` pixels, whose fixed length vectorizes, and returns the rest.
+#[inline(always)]
+fn composite_over_runs<'a, 'b, const N: usize>(
+  dst: &'a mut [[u8; 4]],
+  src: &'b [[u8; 4]],
+) -> (&'a mut [[u8; 4]], &'b [[u8; 4]]) {
+  let (dst, dst_tail) = dst.as_chunks_mut::<N>();
+  let (src, src_tail) = src.as_chunks::<N>();
+
+  for (dst, src) in dst.iter_mut().zip(src) {
+    composite_over_run(dst, src);
+  }
+  (dst_tail, src_tail)
+}
+
+/// [`composite_premultiplied_over_row`] of `src` with each pixel scaled by its alpha in `mask`.
+#[inline(always)]
+pub(crate) fn composite_masked_over_run(
+  dst: &mut [[u8; 4]; MASK_RUN],
+  src: &[[u8; 4]; MASK_RUN],
+  mask: &[u8; MASK_RUN],
+) {
+  let mut scaled = [[0; 4]; MASK_RUN];
+
+  // Widened first, so the loop after it works on words alone.
+  for ((scaled, src), alpha) in scaled.iter_mut().zip(src).zip(mask.map(u32::from)) {
+    *scaled = scale_word(u32::from_le_bytes(*src), alpha).to_le_bytes();
+  }
+  composite_over_run(dst, &scaled);
+}
+
+/// Each step is a loop of its own over lanes of one width, which is how each one vectorizes.
+#[inline(always)]
+fn composite_over_run<const N: usize>(dst: &mut [[u8; 4]; N], src: &[[u8; 4]; N]) {
+  let mut kept = [[0; 4]; N];
+  let mut over = [[0; 4]; N];
+
+  for ((kept, dst), src) in kept.iter_mut().zip(&*dst).zip(src) {
+    let [destination, source] = [*dst, *src].map(u32::from_le_bytes);
+
+    *kept = scale_word(destination, 255 - (source >> 24)).to_le_bytes();
+  }
+  for ((over, src), kept) in over
+    .as_flattened_mut()
+    .iter_mut()
+    .zip(src.as_flattened())
+    .zip(kept.as_flattened())
+  {
+    *over = src.saturating_add(*kept);
+  }
+  for ((dst, src), over) in dst.iter_mut().zip(src).zip(&over) {
+    let [destination, source, over] = [*dst, *src, *over].map(u32::from_le_bytes);
+    let picked = if source >> 24 == 0 {
+      destination
+    } else if destination >> 24 == 0 {
+      source
+    } else {
+      over
+    };
+
+    *dst = picked.to_le_bytes();
   }
 }
 
@@ -55,43 +139,9 @@ pub(crate) fn composite_premultiplied_over_run(
   }
 }
 
-/// `color` scaled by `mask` over a whole run, [`scale_premultiplied_pixel`] then
-/// [`composite_premultiplied_over_row`] one channel plane at a time in 16-bit lanes, which
-/// vectorizes.
-#[inline(always)]
-pub(crate) fn composite_scaled_color_over_run(
-  dst: &mut [[u8; 4]; MASK_RUN],
-  mask: &[u8; MASK_RUN],
-  color: [u8; 4],
-) {
-  let div = |v: u16| u16::from(div_255(v));
-  let below: [[u16; MASK_RUN]; 4] =
-    array::from_fn(|channel| array::from_fn(|pixel| u16::from(dst[pixel][channel])));
-  let source: [[u16; MASK_RUN]; 4] = array::from_fn(|channel| {
-    array::from_fn(|pixel| div(u16::from(color[channel]) * u16::from(mask[pixel])))
-  });
-  let out: [[u16; MASK_RUN]; 4] = array::from_fn(|channel| {
-    array::from_fn(|pixel| {
-      let alpha = source[3][pixel];
-      let below_alpha = below[3][pixel];
-      let over = (source[channel][pixel] + div(below[channel][pixel] * (255 - alpha))).min(255);
-      let keep = u16::from(alpha == 0).wrapping_neg();
-      let replace = u16::from(alpha != 0 && below_alpha == 0).wrapping_neg();
-
-      (below[channel][pixel] & keep)
-        | (source[channel][pixel] & replace)
-        | (over & !(keep | replace))
-    })
-  });
-
-  for (pixel, slot) in dst.iter_mut().enumerate() {
-    *slot = array::from_fn(|channel| out[channel][pixel] as u8);
-  }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
-  use std::iter;
+  use std::{array, iter};
 
   use super::*;
 
@@ -184,7 +234,7 @@ pub(crate) mod tests {
           let mut scaled = below;
           let mut gathered = below;
 
-          composite_scaled_color_over_run(&mut scaled, mask, color);
+          composite_masked_over_run(&mut scaled, &[color; MASK_RUN], mask);
           composite_premultiplied_over_run(
             &mut gathered,
             mask

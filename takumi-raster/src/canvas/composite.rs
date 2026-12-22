@@ -14,10 +14,10 @@ use crate::{
   Placement,
   blend::{blend_premultiplied_pixel, blend_premultiplied_pixel_covered},
   mul_div_255,
-  resources::image_buffer::composite_premultiplied_over_row,
   sampler::{Bilerp, ScaledRows, interpolate},
   source_over::{
-    composite_premultiplied_over_run, composite_scaled_color_over_run, scale_premultiplied_pixel,
+    composite_masked_over_run, composite_premultiplied_over_row, composite_premultiplied_over_run,
+    scale_premultiplied_pixel,
   },
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
@@ -187,7 +187,7 @@ fn constant_over(dst: &mut [[u8; 4]], mask: &[u8], color: [u8; 4]) {
     <&mut [[u8; 4]; MASK_RUN]>::try_from(&mut *dst),
     <&[u8; MASK_RUN]>::try_from(mask),
   ) {
-    return composite_scaled_color_over_run(run, alphas, color);
+    return composite_masked_over_run(run, &[color; MASK_RUN], alphas);
   }
 
   composite_premultiplied_over_run(
