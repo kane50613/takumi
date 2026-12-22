@@ -13,13 +13,11 @@ use super::{
 use crate::{
   Placement,
   blend::*,
-  resources::image_buffer::{
-    composite_masked_over_run, composite_premultiplied_over_row, premultiplied_or_transparent,
-    premultiply_pixel,
-  },
+  resources::image_buffer::{premultiplied_or_transparent, premultiply_pixel},
   sampler::{Bilerp, ScaledRows},
   source_over::{
-    composite_premultiplied_over_color, composite_premultiplied_over_run, scale_premultiplied_pixel,
+    composite_masked_over_run, composite_premultiplied_over_color,
+    composite_premultiplied_over_row, composite_premultiplied_over_run, scale_premultiplied_pixel,
   },
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };

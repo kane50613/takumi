@@ -952,7 +952,7 @@ impl Intervals {
   #[inline(never)]
   fn colors(&self, t: F) -> (Rgba, Interval) {
     // NaN counts as before the first start.
-    let index = t.map(|t| self.starts.iter().filter(|&&start| t >= start).count());
+    let index = t.map(|t| self.starts.partition_point(|&start| t >= start));
     let last = index[LANES - 1];
 
     let interval = Interval {

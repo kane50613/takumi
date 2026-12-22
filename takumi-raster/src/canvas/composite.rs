@@ -14,9 +14,11 @@ use crate::{
   Placement,
   blend::{blend_premultiplied_pixel, blend_premultiplied_pixel_covered},
   mul_div_255,
-  resources::image_buffer::{composite_masked_over_run, composite_premultiplied_over_row},
   sampler::{Bilerp, ScaledRows, interpolate},
-  source_over::{composite_premultiplied_over_run, scale_premultiplied_pixel},
+  source_over::{
+    composite_masked_over_run, composite_premultiplied_over_row, composite_premultiplied_over_run,
+    scale_premultiplied_pixel,
+  },
   style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 
