@@ -1,9 +1,9 @@
-use std::{borrow::Borrow, io::Write, mem, ops::Range};
+use std::{borrow::Cow, io::Write, iter::from_fn, mem, ops::Range};
 
 use crate::{
   Result,
   error::{Error, WebPError},
-  write::{AnimatedWebpOptions, Bitmap, FrameRegion},
+  write::{AnimatedWebpOptions, AnimationFrame, Bitmap, FrameRegion},
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -12,15 +12,24 @@ mod image_webp;
 mod libwebp;
 
 #[cfg(target_arch = "wasm32")]
-pub use image_webp::write_animated_webp;
-#[cfg(target_arch = "wasm32")]
 pub(crate) use image_webp::{encode_animated_webp, write_webp_lossless};
-#[cfg(not(target_arch = "wasm32"))]
-pub use libwebp::write_animated_webp;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use libwebp::{encode_animated_webp, write_webp_lossless, write_webp_lossy};
 
 pub(super) const U24_MAX: u32 = 0xffffff;
+
+/// Encodes a sequence of RGBA frames into an animated WebP.
+pub fn write_animated_webp<W: Write>(
+  frames: Cow<'_, [AnimationFrame]>,
+  destination: &mut W,
+  options: AnimatedWebpOptions,
+) -> Result<()> {
+  encode_animated_webp(
+    frames.into_owned().into_iter().map(Ok),
+    destination,
+    options,
+  )
+}
 
 fn pixels_visibly_equal(a: &[u8; 4], b: &[u8; 4]) -> bool {
   a == b || (a[3] == 0 && b[3] == 0)
@@ -93,7 +102,7 @@ impl FramePlacement {
       });
     }
 
-    if same_dimensions && previous.as_raw() == current.as_raw() {
+    if previous == current {
       return None;
     }
 
@@ -104,52 +113,53 @@ impl FramePlacement {
   }
 }
 
-/// A run of identical frames merged into one, with where it lands on the canvas.
-pub(super) struct UniqueFrame<T> {
-  pub image: T,
+/// Frames that differ from the preceding image, with identical runs held for their total delay.
+pub(super) struct UniqueFrame {
+  pub image: Bitmap,
   pub placement: FramePlacement,
   pub duration_ms: u32,
 }
 
-impl<T: Borrow<Bitmap>> UniqueFrame<T> {
-  pub(super) fn first(image: T, duration_ms: u32, options: &AnimatedWebpOptions) -> Self {
+impl UniqueFrame {
+  fn new(frame: AnimationFrame, placement: FramePlacement) -> Self {
     Self {
-      placement: FramePlacement::first(image.borrow(), options),
-      duration_ms: duration_ms.clamp(0, U24_MAX),
-      image,
+      image: frame.image,
+      placement,
+      duration_ms: frame.duration_ms.min(U24_MAX),
     }
   }
 
-  /// Lengthens this frame when `image` looks the same, or starts the next frame
-  /// from `image` and returns this one finished.
-  pub(super) fn push(
-    &mut self,
-    image: T,
-    duration_ms: u32,
-    canvas_width: u32,
-    canvas_height: u32,
-    options: &AnimatedWebpOptions,
-  ) -> Option<Self> {
-    let duration_ms = duration_ms.clamp(0, U24_MAX);
-    let Some(placement) = FramePlacement::next(
-      self.image.borrow(),
-      image.borrow(),
-      canvas_width,
-      canvas_height,
-      options,
-    ) else {
-      self.duration_ms = self.duration_ms.saturating_add(duration_ms);
-      return None;
-    };
+  pub(super) fn coalesce(
+    first: AnimationFrame,
+    mut frames: impl Iterator<Item = Result<AnimationFrame>>,
+    options: AnimatedWebpOptions,
+  ) -> impl Iterator<Item = Result<Self>> {
+    let (width, height) = first.image.dimensions();
+    let placement = FramePlacement::first(&first.image, &options);
+    let mut pending = Some(Self::new(first, placement));
 
-    Some(mem::replace(
-      self,
-      Self {
-        image,
-        placement,
-        duration_ms,
-      },
-    ))
+    from_fn(move || {
+      let current = pending.as_mut()?;
+
+      for frame in frames.by_ref() {
+        let frame = match frame {
+          Ok(frame) => frame,
+          Err(error) => return Some(Err(error)),
+        };
+
+        if let Some(placement) =
+          FramePlacement::next(&current.image, &frame.image, width, height, &options)
+        {
+          return Some(Ok(mem::replace(current, Self::new(frame, placement))));
+        }
+
+        current.duration_ms = current
+          .duration_ms
+          .saturating_add(frame.duration_ms.min(U24_MAX));
+      }
+
+      pending.take().map(Ok)
+    })
   }
 }
 

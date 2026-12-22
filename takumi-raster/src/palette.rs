@@ -1,8 +1,11 @@
-//! Images of at most 256 colors, which PNG stores as one palette index per pixel.
+//! Indexed colors for PNG and GIF.
 
-use crate::Bitmap;
+use color_quant::NeuQuant;
+use gif::Frame as GifFrame;
 
-/// Most colors a PNG palette holds.
+use crate::{Bitmap, webp::has_any_alpha_pixel};
+
+/// Most colors a palette holds.
 const MAX_COLORS: usize = 256;
 
 /// Rows between the ones checked before the whole image is, so most images with more colors stop
@@ -64,6 +67,94 @@ impl Palette {
       .any(|color| color[3] != u8::MAX)
       .then(|| self.colors.iter().map(|color| color[3]).collect())
   }
+
+  /// GIF's exact palette orders colors by RGBA, including the transparent entry.
+  fn sort_colors(&mut self) {
+    let original = self.colors.clone();
+    let mut indices = [0; MAX_COLORS];
+
+    self.colors.sort_unstable();
+
+    for (index, color) in original.iter().enumerate() {
+      indices[index] = self.sorted_index(color);
+    }
+
+    for index in &mut self.indices {
+      *index = indices[*index as usize];
+    }
+  }
+
+  /// The color must already occur in the sorted palette.
+  fn sorted_index(&self, color: &[u8; 4]) -> u8 {
+    self.colors.partition_point(|entry| entry < color) as u8
+  }
+}
+
+impl Bitmap {
+  /// Matches `gif::Frame::from_rgba_speed` after the encoder has checked both dimensions.
+  pub(crate) fn into_gif_frame(mut self) -> GifFrame<'static> {
+    let mut transparent = None;
+
+    if has_any_alpha_pixel(&self) {
+      for pixel in self.pixels_mut() {
+        if pixel[3] == 0 {
+          *pixel = *transparent.get_or_insert(*pixel);
+        } else {
+          pixel[3] = u8::MAX;
+        }
+      }
+    }
+
+    let (colors, indices, transparent) = if let Some(mut palette) = Palette::of(&self) {
+      palette.sort_colors();
+
+      let transparent = transparent.map(|color| palette.sorted_index(&color));
+
+      (palette.rgb(), palette.indices, transparent)
+    } else {
+      let quantizer = NeuQuant::new(28, MAX_COLORS, self.as_raw());
+      let indices = self.quantized_indices(&quantizer);
+      let transparent = transparent.map(|color| quantizer.index_of(&color) as u8);
+
+      (quantizer.color_map_rgb(), indices, transparent)
+    };
+
+    GifFrame::from_palette_pixels(
+      self.width() as u16,
+      self.height() as u16,
+      indices,
+      colors,
+      transparent,
+    )
+  }
+
+  fn quantized_indices(&self, quantizer: &NeuQuant) -> Vec<u8> {
+    const SLOTS: usize = 8192;
+
+    // Every GIF pixel now has alpha 0 or 255, so alpha 1 marks an empty slot.
+    let mut cache = vec![([0, 0, 0, 1], 0); SLOTS];
+
+    self
+      .pixels()
+      .iter()
+      .map(|pixel| {
+        let slot = color_slot(u32::from_ne_bytes(*pixel), SLOTS);
+        let entry = &mut cache[slot];
+
+        if entry.0 != *pixel {
+          *entry = (*pixel, quantizer.index_of(pixel) as u8);
+        }
+
+        entry.1
+      })
+      .collect()
+  }
+}
+
+fn color_slot(key: u32, slots: usize) -> usize {
+  debug_assert!(slots.is_power_of_two());
+
+  (key.wrapping_mul(0x9E37_79B1) >> (32 - slots.trailing_zeros())) as usize
 }
 
 /// Slots in a [`ColorTable`]: four per color, so a probe rarely runs past one.
@@ -89,7 +180,7 @@ impl ColorTable {
   /// The index of `color`, appended to `colors` if new, or `None` once that would pass 256.
   fn index(&mut self, color: [u8; 4], colors: &mut Vec<[u8; 4]>) -> Option<u8> {
     let key = u32::from_ne_bytes(color);
-    let mut slot = (key.wrapping_mul(0x9E37_79B1) >> (32 - SLOTS.trailing_zeros())) as usize;
+    let mut slot = color_slot(key, SLOTS);
 
     loop {
       match self.entries[slot] {
@@ -111,9 +202,45 @@ impl ColorTable {
 
 #[cfg(test)]
 mod tests {
+  use gif::Frame as GifFrame;
+
   use crate::Bitmap;
 
   use super::Palette;
+
+  #[test]
+  fn gif_matches_the_encoder_across_the_palette_limit() {
+    let compare = |bitmap: Bitmap| {
+      let mut bytes = bitmap.as_raw().to_vec();
+      let expected = GifFrame::from_rgba_speed(
+        bitmap.width() as u16,
+        bitmap.height() as u16,
+        &mut bytes,
+        28,
+      );
+      let actual = bitmap.clone().into_gif_frame();
+
+      assert_eq!(actual.transparent, expected.transparent);
+      assert_eq!(actual.palette, expected.palette);
+      assert_eq!(actual.buffer, expected.buffer);
+    };
+
+    for width in [1, 2, 255, 256, 257] {
+      compare(Bitmap::from_fn(width, 1, |x, _| {
+        [(x * 97) as u8, (x >> 8) as u8, 3, 255]
+      }));
+    }
+    for (width, height) in [(1, 1), (31, 9), (257, 67)] {
+      compare(Bitmap::from_fn(width, height, |x, y| {
+        [
+          x as u8,
+          y as u8,
+          (x >> 8) as u8,
+          [0, 1, 128, 255][((x + y) % 4) as usize],
+        ]
+      }));
+    }
+  }
 
   #[test]
   fn indices_map_back_to_every_pixel() {

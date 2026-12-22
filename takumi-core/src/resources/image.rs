@@ -696,11 +696,38 @@ impl ImageSource {
     width: u32,
     height: u32,
     image_rendering: ImageScalingAlgorithm,
+    time_ms: u64,
+    host: &RenderContext,
+  ) -> Result<RenderedImage, ImageError> {
+    self.render_with_clock(width, height, image_rendering, Some(time_ms), host)
+  }
+
+  /// Renders a bitmap with the host's image rendering mode and animation clock.
+  pub fn render_in_context(
+    &self,
+    width: u32,
+    height: u32,
+    host: &RenderContext,
+  ) -> Result<RenderedImage, ImageError> {
+    self.render_with_clock(
+      width,
+      height,
+      host.style.misc_inherited_data.image_rendering,
+      None,
+      host,
+    )
+  }
+
+  fn render_with_clock(
+    &self,
+    width: u32,
+    height: u32,
+    image_rendering: ImageScalingAlgorithm,
     #[cfg_attr(
       not(any(feature = "png", feature = "gif", feature = "webp")),
       allow(unused_variables)
     )]
-    time_ms: u64,
+    time_ms: Option<u64>,
     host: &RenderContext,
   ) -> Result<RenderedImage, ImageError> {
     match self {
@@ -713,8 +740,13 @@ impl ImageSource {
       }),
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
       ImageSource::Animated(animated) => {
-        let source = animated.frame_at_time_covering(time_ms, width, height, image_rendering);
+        let sample = |time| animated.sample(time, width, height, image_rendering);
+        let source = match time_ms {
+          Some(time) => sample(time).0,
+          None => host.sample_time(sample),
+        };
         let (native_width, native_height) = animated.dimensions();
+
         Ok(RenderedImage::Sampled {
           source_scale: (
             source.width() as f32 / native_width as f32,

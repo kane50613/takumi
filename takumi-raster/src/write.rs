@@ -1,10 +1,11 @@
 #[cfg(feature = "rayon")]
-use std::collections::VecDeque;
+use crate::render::frame_batch_len;
 use std::{
   borrow::{Borrow, Cow},
   io::{self, Write},
   iter::once,
   slice::ChunksExact,
+  sync::Arc,
 };
 
 use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
@@ -25,7 +26,7 @@ use crate::{
   Result,
   error::Error,
   palette::Palette,
-  render::{FrameSpan, SequentialScene, frame_spans, prepare_scenes, render_frame},
+  render::{SequentialScene, animation_frames},
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
 };
 
@@ -101,11 +102,11 @@ impl OutputFormat {
 ///
 /// Encode it with [`write_image`], or reach the raw bytes via [`as_raw`](Bitmap::as_raw) /
 /// [`into_raw`](Bitmap::into_raw).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bitmap {
   width: u32,
   height: u32,
-  data: Vec<u8>,
+  data: Arc<Vec<u8>>,
 }
 
 impl Bitmap {
@@ -126,16 +127,16 @@ impl Bitmap {
 
   /// Consumes the bitmap into its raw RGBA byte buffer.
   pub fn into_raw(self) -> Vec<u8> {
-    self.data
+    Arc::unwrap_or_clone(self.data)
   }
 
   /// Builds a bitmap from raw RGBA bytes, row-major, 4 bytes per pixel. Returns
   /// `None` when `data.len()` is not `width * height * 4`.
   pub fn from_raw(width: u32, height: u32, data: Vec<u8>) -> Option<Self> {
-    (data.len() == rgba_len(width, height)?).then_some(Self {
+    (data.len() == rgba_len(width, height)?).then(|| Self {
       width,
       height,
-      data,
+      data: Arc::new(data),
     })
   }
 
@@ -153,7 +154,7 @@ impl Bitmap {
     Self {
       width,
       height,
-      data: pixel.repeat(len / 4),
+      data: Arc::new(pixel.repeat(len / 4)),
     }
   }
 
@@ -168,7 +169,7 @@ impl Bitmap {
     Self {
       width,
       height,
-      data,
+      data: Arc::new(data),
     }
   }
 
@@ -190,6 +191,10 @@ impl Bitmap {
   /// The pixels, row-major.
   pub(crate) fn pixels(&self) -> &[[u8; 4]] {
     self.data.as_chunks().0
+  }
+
+  pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
+    Arc::make_mut(&mut self.data).as_chunks_mut().0
   }
 
   /// The pixels with their coordinates, row-major.
@@ -215,7 +220,7 @@ impl Bitmap {
   pub(crate) fn put_pixel(&mut self, x: u32, y: u32, pixel: [u8; 4]) {
     let index = self.index(x, y);
 
-    self.data.as_chunks_mut().0[index] = pixel;
+    self.pixels_mut()[index] = pixel;
   }
 
   /// The `width` by `height` region whose top-left pixel is `(x, y)`, or none when it is empty or
@@ -244,7 +249,7 @@ impl Bitmap {
     Self {
       width,
       height,
-      data,
+      data: Arc::new(data),
     }
   }
 
@@ -529,8 +534,7 @@ where
       return Err(Error::MixedAnimationFrameDimensions);
     }
 
-    let mut pixels = frame.image.into_raw();
-    let mut gif_frame = GifFrame::from_rgba_speed(width, height, &mut pixels, 28);
+    let mut gif_frame = frame.image.into_gif_frame();
 
     gif_frame.delay = delay;
     gif_frame.make_lzw_pre_encoded();
@@ -607,9 +611,8 @@ impl<I: Iterator<Item = Result<AnimationFrame>>> Iterator for HeldFrames<I> {
         Some((held, held_delay))
           if *held_delay > BROWSER_RAISED_GIF_DELAY
             && delay > BROWSER_RAISED_GIF_DELAY
-            && held.image.dimensions() == frame.image.dimensions()
             && held_delay.checked_add(delay).is_some()
-            && held.image.as_raw() == frame.image.as_raw() =>
+            && held.image == frame.image =>
         {
           *held_delay += delay;
         }
@@ -635,18 +638,16 @@ pub fn write_animated_png<W: Write>(
   }
   ensure_uniform_frame_dimensions(frames)?;
 
-  let png = encode_animated_png(frames.iter().map(Ok), frames.len() as u32, options)?;
+  let png = encode_animated_png(frames.iter().map(Ok), options)?;
 
   destination.write_all(&png.into_ready())?;
 
   Ok(())
 }
 
-/// Encodes frames into an animated PNG, finished once their data deflates. `frame_count` is
-/// passed in because APNG writes it into the header before the first frame.
+/// Collects one stream per displayed frame before writing the APNG header.
 fn encode_animated_png<F, I>(
   mut frames: I,
-  frame_count: u32,
   options: AnimatedPngOptions,
 ) -> Result<Deflating<Vec<u8>>>
 where
@@ -672,10 +673,6 @@ where
     if image.width() != width || image.height() != height {
       return Err(Error::MixedAnimationFrameDimensions);
     }
-    if streams.len() == frame_count as usize {
-      return Err(frame_count_mismatch());
-    }
-
     // A held frame still writes its own `fcTL`, so the count in `acTL` stays the caller's.
     let region = match &previous {
       None => FrameRegion::full(width, height),
@@ -699,10 +696,7 @@ where
     previous = Some(frame);
   }
 
-  if streams.len() != frame_count as usize {
-    return Err(frame_count_mismatch());
-  }
-
+  let frame_count = u32::try_from(streams.len()).map_err(Error::encode)?;
   let mut animation_control = [0; 8];
 
   animation_control[..4].copy_from_slice(&frame_count.to_be_bytes());
@@ -757,6 +751,10 @@ impl FrameRegion {
     current: &Bitmap,
     same: impl Fn(&[u8; 4], &[u8; 4]) -> bool,
   ) -> Option<Self> {
+    if Arc::ptr_eq(&previous.data, &current.data) {
+      return None;
+    }
+
     let mut rows: Option<(u32, u32)> = None;
     let (mut left, mut right) = (current.width(), 0);
 
@@ -790,10 +788,6 @@ impl FrameRegion {
       height: bottom + 1 - top,
     })
   }
-}
-
-fn frame_count_mismatch() -> Error {
-  Error::encode(io::Error::other("APNG frames do not match the frame count"))
 }
 
 /// An `fcTL` for a frame shown for `duration_ms` that replaces `region` of the canvas and leaves
@@ -842,23 +836,16 @@ impl AnimationFormat {
   }
 }
 
-/// Renders a timeline at `fps` and encodes each frame into `format` as it renders,
-/// holding one raw frame at a time instead of the whole animation.
+/// Renders a timeline at `fps` and passes frames to the encoder in bounded batches.
 ///
-/// Every scene must render to the same frame size. `write_animation` encodes each
-/// frame as it renders it, so it cannot reject mismatched sizes up front: a
-/// timeline whose scenes use different viewports fails with
-/// [`MixedAnimationFrameDimensions`](Error::MixedAnimationFrameDimensions) at the
-/// first frame of another size.
+/// Every scene must render to the same frame size. The encoder checks dimensions as frames arrive.
 ///
 /// `fps` must not exceed [`AnimationFormat::max_fps`]. Above that ceiling frames
 /// fall to a duration decoders clamp to 100ms, so `write_animation` rejects it
 /// with [`AnimationFrameRateTooHigh`](Error::AnimationFrameRateTooHigh) before
 /// rendering anything.
 ///
-/// [`render_animation`](crate::render_animation) plus a `write_animated_*` call is
-/// the eager alternative. It holds every frame at once but rejects mismatched
-/// dimensions before encoding.
+/// To inspect or edit every frame before encoding, call [`render_animation`](crate::render_animation) first.
 #[cfg(feature = "zlib")]
 pub fn write_animation<W: Write>(
   scenes: &[SequentialScene<'_>],
@@ -882,94 +869,22 @@ pub fn write_animation_deflating(
     return Err(Error::AnimationFrameRateTooHigh { fps, max_fps });
   }
 
-  let spans = frame_spans(scenes, fps);
-  if spans.is_empty() {
+  if fps == 0 || scenes.iter().all(|scene| scene.duration_ms == 0) {
     return Err(Error::EmptyAnimationFrames);
   }
 
-  #[cfg(feature = "rayon")]
-  {
-    encode_frames(ChunkedFrames::new(scenes, &spans), &spans, format)
-  }
-  #[cfg(not(feature = "rayon"))]
-  {
-    let prepared = prepare_scenes(scenes);
-    encode_frames(
-      spans.iter().map(|&span| render_frame(&prepared, span)),
-      &spans,
-      format,
-    )
-  }
-}
-
-fn encode_frames(
-  frames: impl Iterator<Item = Result<AnimationFrame>>,
-  spans: &[FrameSpan],
-  format: AnimationFormat,
-) -> Result<Deflating<Result<Vec<u8>>>> {
+  let frames = animation_frames(scenes, fps);
   let mut buffer = Vec::new();
 
   match format {
     AnimationFormat::WebP(options) => encode_animated_webp(frames, &mut buffer, options)?,
     AnimationFormat::Gif(options) => encode_animated_gif(frames, &mut buffer, options)?,
     AnimationFormat::Apng(options) => {
-      return Ok(encode_animated_png(frames, spans.len() as u32, options)?.map(Ok));
+      return Ok(encode_animated_png(frames, options)?.map(Ok));
     }
   }
 
   Ok(Deflating::ready(Ok(buffer)))
-}
-
-/// Frames rendered or quantized at once: one for each `rayon` thread.
-#[cfg(feature = "rayon")]
-fn frame_batch_len() -> usize {
-  rayon::current_num_threads().max(1)
-}
-
-/// Frames rendered a chunk at a time in parallel, `next()` rendering a chunk once the last is used.
-#[cfg(feature = "rayon")]
-struct ChunkedFrames<'a, 'g> {
-  scenes: &'a [SequentialScene<'g>],
-  spans: &'a [FrameSpan],
-  next: usize,
-  ready: VecDeque<Result<AnimationFrame>>,
-}
-
-#[cfg(feature = "rayon")]
-impl<'a, 'g> ChunkedFrames<'a, 'g> {
-  fn new(scenes: &'a [SequentialScene<'g>], spans: &'a [FrameSpan]) -> Self {
-    Self {
-      scenes,
-      spans,
-      next: 0,
-      ready: VecDeque::new(),
-    }
-  }
-}
-
-#[cfg(feature = "rayon")]
-impl Iterator for ChunkedFrames<'_, '_> {
-  type Item = Result<AnimationFrame>;
-
-  fn next(&mut self) -> Option<Self::Item> {
-    use rayon::prelude::*;
-
-    if self.ready.is_empty() && self.next < self.spans.len() {
-      let chunk = &self.spans[self.next..(self.next + frame_batch_len()).min(self.spans.len())];
-      self.next += chunk.len();
-
-      // `PreparedScene` is not `Send`: each worker prepares and reuses its own copy.
-      self.ready = chunk
-        .par_iter()
-        .map_init(
-          || prepare_scenes(self.scenes),
-          |prepared, &span| render_frame(prepared, span),
-        )
-        .collect();
-    }
-
-    self.ready.pop_front()
-  }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

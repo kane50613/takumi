@@ -1923,6 +1923,7 @@ name = "takumi-raster"
 version = "0.10.1"
 dependencies = [
  "bytemuck",
+ "color_quant",
  "gif",
  "image-webp",
  "jpeg-encoder",

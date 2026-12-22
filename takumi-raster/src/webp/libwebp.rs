@@ -1,9 +1,4 @@
-use std::{
-  borrow::{Borrow, Cow},
-  io::Write,
-  mem::MaybeUninit,
-  slice,
-};
+use std::{borrow::Cow, io::Write, mem::MaybeUninit, slice};
 
 use libwebp_sys::*;
 #[cfg(feature = "rayon")]
@@ -188,11 +183,11 @@ fn encode_picture(
   Ok(writer)
 }
 
-fn encode_single_frame<T: Borrow<Bitmap>>(
-  frame: &UniqueFrame<T>,
+fn encode_single_frame(
+  frame: &UniqueFrame,
   config: &WebPConfig,
 ) -> Result<EncodedFrame<WebPMemoryBuffer>> {
-  let encoded = encode_picture(frame.image.borrow(), &frame.placement.region, config)?;
+  let encoded = encode_picture(&frame.image, &frame.placement.region, config)?;
 
   EncodedFrame::new(encoded, frame.placement, frame.duration_ms)
     .ok_or_else(|| WebPError::InvalidEncodedData.into())
@@ -233,56 +228,54 @@ fn write_webp(
   Ok(())
 }
 
-fn collect_unique_frames<'a>(
-  frames: &'a [AnimationFrame],
-  frame_width: u32,
-  frame_height: u32,
-  options: &AnimatedWebpOptions,
-) -> Result<Vec<UniqueFrame<&'a Bitmap>>> {
-  let mut unique_frames = Vec::with_capacity(frames.len());
-  let mut pending = UniqueFrame::first(&frames[0].image, frames[0].duration_ms, options);
+fn encode_frames(
+  first: AnimationFrame,
+  frames: impl Iterator<Item = Result<AnimationFrame>>,
+  options: AnimatedWebpOptions,
+  config: &WebPConfig,
+) -> Result<Vec<EncodedFrame<WebPMemoryBuffer>>> {
+  let (width, height) = first.image.dimensions();
+  let frames = frames.map(|frame| {
+    let frame = frame?;
 
-  for frame in &frames[1..] {
-    if frame.image.width() != frame_width || frame.image.height() != frame_height {
+    if frame.image.dimensions() != (width, height) {
       return Err(WebPError::MixedFrameDimensions.into());
     }
 
-    unique_frames.extend(pending.push(
-      &frame.image,
-      frame.duration_ms,
-      frame_width,
-      frame_height,
-      options,
-    ));
-  }
+    Ok(frame)
+  });
+  let frames = UniqueFrame::coalesce(first, frames, options);
 
-  unique_frames.push(pending);
-  Ok(unique_frames)
+  #[cfg(not(feature = "rayon"))]
+  {
+    frames
+      .map(|frame| encode_single_frame(&frame?, config))
+      .collect()
+  }
+  #[cfg(feature = "rayon")]
+  {
+    let mut frames = frames;
+    let capacity = frames_per_chunk(width, height);
+    let mut encoded = Vec::new();
+
+    loop {
+      let chunk = frames.by_ref().take(capacity).collect::<Result<Vec<_>>>()?;
+
+      if chunk.is_empty() {
+        return Ok(encoded);
+      }
+
+      let batch = chunk
+        .par_iter()
+        .map(|frame| encode_single_frame(frame, config))
+        .collect::<Result<Vec<_>>>()?;
+
+      encoded.extend(batch);
+    }
+  }
 }
 
-fn encode_frames(
-  unique_frames: &[UniqueFrame<&Bitmap>],
-  config: &WebPConfig,
-) -> Result<Vec<EncodedFrame<WebPMemoryBuffer>>> {
-  #[cfg(feature = "rayon")]
-  const MIN_PARALLEL_FRAMES: usize = 4;
-
-  #[cfg(feature = "rayon")]
-  if unique_frames.len() >= MIN_PARALLEL_FRAMES {
-    return unique_frames
-      .par_iter()
-      .with_min_len(MIN_PARALLEL_FRAMES)
-      .map(|frame| encode_single_frame(frame, config))
-      .collect();
-  }
-
-  unique_frames
-    .iter()
-    .map(|frame| encode_single_frame(frame, config))
-    .collect()
-}
-
-/// [`write_animated_webp`] a bounded chunk at a time, each chunk encoding in parallel.
+/// Encodes frames as they arrive, retaining a bounded batch for parallel encoding.
 pub(crate) fn encode_animated_webp<W, I>(
   mut frames: I,
   destination: &mut W,
@@ -299,39 +292,13 @@ where
   let frame_width = first.image.width();
   let frame_height = first.image.height();
   let config = animation_config(frame_width, frame_height, &options)?;
-  let chunk_capacity = frames_per_chunk(frame_width, frame_height);
-  let mut encoded = Vec::new();
-  let mut chunk = Vec::new();
-  let mut pending = UniqueFrame::first(first.image, first.duration_ms, &options);
-
-  for frame in frames {
-    let frame = frame?;
-    if frame.image.width() != frame_width || frame.image.height() != frame_height {
-      return Err(WebPError::MixedFrameDimensions.into());
-    }
-
-    let Some(finished) = pending.push(
-      frame.image,
-      frame.duration_ms,
-      frame_width,
-      frame_height,
-      &options,
-    ) else {
-      continue;
-    };
-
-    chunk.push(finished);
-    if chunk.len() >= chunk_capacity {
-      encode_frame_chunk(&mut chunk, &config, &mut encoded)?;
-    }
-  }
-  chunk.push(pending);
-  encode_frame_chunk(&mut chunk, &config, &mut encoded)?;
+  let encoded = encode_frames(first, frames, options, &config)?;
 
   write_riff_container(&encoded, frame_width, frame_height, destination, &options)
 }
 
 /// Frames per parallel encode pass, near a fixed pixel budget.
+#[cfg(feature = "rayon")]
 fn frames_per_chunk(width: u32, height: u32) -> usize {
   const CHUNK_MEMORY_BUDGET: usize = 64 * 1024 * 1024;
   let frame_bytes = (width as usize)
@@ -341,57 +308,12 @@ fn frames_per_chunk(width: u32, height: u32) -> usize {
   (CHUNK_MEMORY_BUDGET / frame_bytes).max(1)
 }
 
-/// Encodes a chunk of unique frames (in parallel when `rayon` is enabled), appends
-/// the results in order, and frees the raw frames.
-fn encode_frame_chunk(
-  chunk: &mut Vec<UniqueFrame<Bitmap>>,
-  config: &WebPConfig,
-  encoded: &mut Vec<EncodedFrame<WebPMemoryBuffer>>,
-) -> Result<()> {
-  #[cfg(feature = "rayon")]
-  let frames = chunk.par_iter();
-  #[cfg(not(feature = "rayon"))]
-  let frames = chunk.iter();
-
-  let batch = frames
-    .map(|frame| encode_single_frame(frame, config))
-    .collect::<Result<Vec<_>>>()?;
-
-  encoded.extend(batch);
-  chunk.clear();
-  Ok(())
-}
-
-/// Encodes a sequence of RGBA frames into an animated WebP.
-pub fn write_animated_webp<W: Write>(
-  frames: Cow<'_, [AnimationFrame]>,
-  destination: &mut W,
-  options: AnimatedWebpOptions,
-) -> Result<()> {
-  if frames.is_empty() {
-    return Err(WebPError::EmptyAnimation.into());
-  }
-
-  let frame_width = frames[0].image.width();
-  let frame_height = frames[0].image.height();
-  let config = animation_config(frame_width, frame_height, &options)?;
-  let unique_frames = collect_unique_frames(&frames, frame_width, frame_height, &options)?;
-  let frame_data = encode_frames(&unique_frames, &config)?;
-
-  write_riff_container(
-    &frame_data,
-    frame_width,
-    frame_height,
-    destination,
-    &options,
-  )
-}
-
 #[cfg(test)]
 mod tests {
   use std::ptr::null_mut;
 
   use super::*;
+  use crate::webp::write_animated_webp;
   use crate::write::Bitmap;
 
   fn decode_rgba(encoded: &[u8]) -> Bitmap {
@@ -787,6 +709,7 @@ mod tests {
 
 #[cfg(test)]
 mod bench {
+  use crate::webp::write_animated_webp;
   use std::time::{Duration, Instant};
 
   use super::*;
@@ -872,8 +795,13 @@ mod bench {
 
     let options = AnimatedWebpOptions::default();
     let start = Instant::now();
-    let unique_frames = collect_unique_frames(frames, WIDTH, HEIGHT, &options).unwrap();
-    let encoded = encode_frames(&unique_frames, &config).unwrap();
+    let encoded = encode_frames(
+      frames[0].clone(),
+      frames[1..].iter().cloned().map(Ok),
+      options,
+      &config,
+    )
+    .unwrap();
     let mut out = Vec::new();
     write_riff_container(&encoded, WIDTH, HEIGHT, &mut out, &options).unwrap();
     println!(
