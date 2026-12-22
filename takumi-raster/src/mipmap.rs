@@ -14,7 +14,7 @@ use takumi_core::{
 use crate::{
   int_rect::IntRect,
   pixmap::{Pixmap, PixmapRef},
-  sampler::{Bilerp, BilinearAxis},
+  sampler::{Bilerp, BilinearAxis, BilinearColumns},
 };
 
 /// The pixels cc's `SoftwareImageDecodeCache` hands a draw of an image, after
@@ -169,11 +169,10 @@ fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
     Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32),
     Affine::scale(to_upper_x, to_upper_y),
   );
-  let columns: Vec<BilinearAxis> = (0..size.width)
+  let columns = (0..size.width)
     .map(|x| BilinearAxis::new((x as f32 + 0.5) * to_upper_x, upper.width(), bilerp))
     .collect();
-  let stride = upper.width() as usize;
-  let pixels = upper.pixels();
+  let columns = BilinearColumns::new(upper, columns);
   let mut scaled = Pixmap::new(size)?;
 
   for (y, row) in scaled
@@ -182,22 +181,8 @@ fn scale_pixels(image: PixmapRef<'_>, size: Size<u32>) -> Option<Pixmap> {
     .enumerate()
   {
     let axis = BilinearAxis::new((y as f32 + 0.5) * to_upper_y, upper.height(), bilerp);
-    let (top, bottom) = (
-      &pixels[axis.floor() * stride..][..stride],
-      &pixels[axis.ceil() * stride..][..stride],
-    );
 
-    for (out, column) in row.iter_mut().zip(&columns) {
-      *out = column.mix_taps(
-        axis,
-        [
-          top[column.floor()],
-          top[column.ceil()],
-          bottom[column.floor()],
-          bottom[column.ceil()],
-        ],
-      );
-    }
+    columns.fill(axis, row);
   }
 
   Some(scaled)

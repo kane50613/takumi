@@ -107,7 +107,7 @@ impl GradientTile {
   /// The rows over columns `x_start..x_start + width`, what repeats filled once.
   pub(crate) fn rows<P: ShadedPixel>(&self, x_start: u32, width: u32) -> GradientRows<'_, P> {
     let repeat = match self.shader.constant_axis() {
-      Some((ConstantAxis::Vertical, period)) => {
+      Some((ConstantAxis::Vertical, period)) if self.height() as usize > period => {
         let width = width as usize;
         let mut rows = vec![P::default(); period * width];
 
@@ -122,7 +122,7 @@ impl GradientTile {
         RowRepeat::Rows { period, rows }
       }
       Some((ConstantAxis::Horizontal, period)) => RowRepeat::Pixels { period },
-      None => RowRepeat::None,
+      _ => RowRepeat::None,
     };
 
     GradientRows {
@@ -262,15 +262,16 @@ pub(crate) fn try_overlay_gradient_tile(
 mod tests {
   use super::*;
   use crate::{
-    Fonts,
+    Fonts, PaintSource,
     blend::blend_highp_pixel,
     gradient::{
       GradientShape, GradientStop,
       tests::{BLUE, LIME, RED, row, stop, svg_gradient},
     },
+    int_rect::IntRect,
     pixmap::Pixmap,
     source_over::composite_premultiplied_over,
-    style::{FromCssStr, SizingContext},
+    style::{FromCssStr, ImageScalingAlgorithm, SizingContext},
     viewport::Viewport,
   };
   use takumi_core::paint::SpreadMethod;
@@ -614,6 +615,57 @@ mod tests {
               copied, full,
               "{css} dither {dither} from {x_start} + {offset} row {y}"
             );
+          }
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn clipped_draws_rasterize_only_up_to_their_sample_count() {
+    let size = Size::new(60, 30);
+    let tile = BackgroundTile::Gradient(tile("linear-gradient(red,blue)", size, false));
+    let source = PaintSource::from(&tile);
+
+    for (width, height, algorithm, cached) in [
+      (60, 30, ImageScalingAlgorithm::Pixelated, true),
+      (30, 15, ImageScalingAlgorithm::Pixelated, false),
+      (30, 15, ImageScalingAlgorithm::Auto, true),
+      (30, 14, ImageScalingAlgorithm::Auto, false),
+    ] {
+      let bounds = OverlayBounds::new(Size::new(width, height), Point::default(), size).unwrap();
+      let mut raster = None;
+      let resolved = source.resolve_for_sampling(bounds, algorithm, &mut raster);
+
+      assert_eq!(resolved.get_pixel(31, 4), tile.get_pixel(31, 4));
+      assert_eq!(raster.is_some(), cached);
+    }
+  }
+
+  #[test]
+  fn cropped_gradients_match_sampling_at_the_original_coordinates() {
+    let size = Size::new(117, 36);
+
+    for css in [
+      "linear-gradient(33deg, #b487, #123, transparent)",
+      "linear-gradient(to right, #abc, #0125)",
+      "radial-gradient(circle at 75% 0%, #6d38, #fff)",
+      "conic-gradient(from 20deg, red, blue, #3f37)",
+    ] {
+      for dither in [false, true] {
+        let tile = BackgroundTile::Gradient(placed_tile(css, size, Point::new(-3, 7), dither));
+
+        for rect in [
+          IntRect::from_size(0, 0, 117, 36),
+          IntRect::from_size(9, 3, 101, 19),
+        ] {
+          let cut = tile.cut(rect).unwrap();
+
+          for (i, &pixel) in cut.pixels().iter().enumerate() {
+            let x = rect.left as u32 + i as u32 % rect.width();
+            let y = rect.top as u32 + i as u32 / rect.width();
+
+            assert_eq!(pixel, tile.get_pixel(x, y), "{css} ({x}, {y})");
           }
         }
       }
