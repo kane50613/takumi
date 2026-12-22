@@ -160,6 +160,24 @@ describe("downloads", () => {
     expect(downloads.stats().current).toBe(0);
   });
 
+  test("a size that is no count of bytes changes nothing", () => {
+    downloads.configure({ maxBytes: 1000 });
+
+    for (const maxBytes of [Number.NaN, -1]) {
+      expect(() => downloads.configure({ maxBytes })).toThrow("downloads.maxBytes");
+    }
+
+    const store = defaultStore();
+
+    store.set("kept", download("kept"));
+    store.set("too large", { bytes: new ArrayBuffer(2000), url: "too large" });
+
+    expect(store.get("kept")).toBeDefined();
+    expect(store.get("too large")).toBeUndefined();
+
+    downloads.configure({});
+  });
+
   test("a binding's default leaves a configured size alone", () => {
     const store = defaultStore();
 

@@ -282,6 +282,26 @@ test("a font registerFont fails to load for paint trees stays out of later rende
   expect(load).toHaveBeenCalledTimes(2);
 });
 
+test("a font registerFont fails to load again stays out of later paint trees", async () => {
+  const size = { width: 8, height: 8 };
+  const load = mock(() => Promise.reject<ArrayBuffer>(new Error("gone")));
+  using renderer = new Renderer();
+
+  load.mockResolvedValueOnce(mono);
+  load.mockImplementationOnce(async () => {
+    renderer.cache.configure({ maxBytes: 1024 * 1024 });
+    await renderer.render(<div>a</div>, size);
+
+    return mono;
+  });
+  await renderer.paint(<div>a</div>, size);
+  await expect(renderer.registerFont({ name: "Mono", data: load })).rejects.toThrow("gone");
+
+  renderer.cache.configure({ maxBytes: 1024 * 1024 });
+  await renderer.paint(<div>a</div>, size);
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
 test("registerFont reaches the renderers that start while the font loads", async () => {
   const styled = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
   const size = { width: 120, height: 40 };

@@ -273,7 +273,7 @@ A render, read, or font registration that the engine fails rejects with a `Takum
 | `encode`        | The output that could not be encoded.                                                                                      |
 | `internal`      | Anything takumi does not expect to fail. Please report it.                                                                 |
 
-An aborted render rejects with the platform's `AbortError`, as `fetch` does. A failed download and an argument of the wrong type, such as a PDF page rule that is not an object, throw a plain `Error` or `TypeError`.
+An aborted render rejects with the signal's `reason`, as `fetch` does. That is an `AbortError` unless you pass `abort()` another one. A failed download and an argument of the wrong type, such as a PDF page rule that is not an object, throw a plain `Error` or `TypeError`.
 
 ## Node.js
 
