@@ -590,14 +590,13 @@ pub(crate) fn inflate_to_vec(input: &[u8], max: usize) -> Result<Vec<u8>, Decode
   let mut len = 0;
 
   while !matches!(inflater.block, Block::Done) {
-    if len > max {
-      return Err(TooLarge);
-    }
-
-    let end = (len + WINDOW).next_power_of_two();
+    let end = (len + WINDOW).next_power_of_two().min(max + 1);
 
     output.resize(end + OVERRUN, 0);
     len = inflater.inflate(&mut output, len, end)?;
+    if len > max {
+      return Err(TooLarge);
+    }
   }
   output.truncate(len);
   inflater.verify(&output)?;
@@ -712,9 +711,15 @@ mod tests {
 
   #[test]
   fn data_past_the_limit_is_too_large() {
-    assert_eq!(
-      inflate_to_vec(&deflate(&[0; 1 << 20], 9), 1 << 10),
-      Err(DecodeFailure::TooLarge)
-    );
+    let data = vec![0; 1 << 17];
+
+    for level in [0, 9] {
+      let stream = deflate(&data, level);
+
+      for max in [1 << 10, data.len() - 1] {
+        assert_eq!(inflate_to_vec(&stream, max), Err(DecodeFailure::TooLarge));
+      }
+      assert_eq!(inflate_to_vec(&stream, data.len()), Ok(data.clone()));
+    }
   }
 }
