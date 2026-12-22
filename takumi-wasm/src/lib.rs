@@ -1,5 +1,6 @@
 //! WebAssembly bindings for Takumi: images, PDFs, and paint trees from one renderer.
 
+#![cfg_attr(takumi_wasm_release, feature(abi_unadjusted))]
 #![deny(
   clippy::unwrap_used,
   clippy::expect_used,
@@ -31,6 +32,8 @@ mod paint;
 #[cfg(feature = "pdf")]
 mod pdf;
 mod renderer;
+#[cfg(any(takumi_wasm_release, test))]
+mod runtime;
 
 pub use helper::*;
 pub use model::*;

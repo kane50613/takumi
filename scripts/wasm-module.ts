@@ -442,6 +442,51 @@ export class WasmModule {
     );
   }
 
+  /** The functions that call one with several results and do not take them. */
+  ignoringResults(): number[] {
+    // local.set, local.tee, drop, end and return.
+    const takers = new Set([0x21, 0x22, 0x1a, 0x0b, 0x0f]);
+
+    return this.bodies.flatMap((body, index) => {
+      const rewriter = new Rewriter(new Reader(body));
+      const { reader } = rewriter;
+      let callee: number | undefined;
+
+      declaredLocals(reader);
+
+      while (!reader.done) {
+        const called = callee;
+
+        callee = undefined;
+
+        const opcode = instruction(rewriter, {
+          ...KEEP,
+          function: (target) => (callee = target),
+        });
+
+        if (called !== undefined && this.#resultCount(called) > 1 && !takers.has(opcode)) {
+          return [this.#imported + index];
+        }
+      }
+
+      return [];
+    });
+  }
+
+  #resultCount(index: number): number {
+    const signature = this.#signatures[this.#types[index - this.#imported] ?? -1];
+
+    if (!signature) {
+      return 0;
+    }
+
+    const reader = new Reader(signature);
+
+    reader.blob();
+
+    return reader.blob().length;
+  }
+
   functions(): FunctionCode[] {
     return this.bodies.map((body, index) => {
       const signature = new Reader(this.#signatures[this.#types[index] ?? 0] ?? new Uint8Array());

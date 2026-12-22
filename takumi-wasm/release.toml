@@ -16,8 +16,19 @@ takumi-raster.rustflags = [
 takumi-pdf.opt-level = "z"
 takumi-svg.opt-level = "z"
 takumi-wasm.opt-level = "z"
-# Fat LTO generates every crate's code with the flags of this one. `scripts/wasm-copies.ts` turns
-# the copies this leaves as `memory.copy` into shared functions.
-takumi-wasm.rustflags = ["-Cllvm-args=-max-store-memcpy=1"]
+# The linker generates every crate's code with the flags of this one.
+takumi-wasm.rustflags = [
+  "--cfg=takumi_wasm_release",
+  "-Clinker-plugin-lto",
+  "-Clink-arg=--lto-O1",
+  # Returns a pair as two results instead of through memory. rustc has no option for this ABI, so
+  # the linker sets it. Code built without it cannot return pairs to code built with it, which
+  # `scripts/wasm-split.mts` checks and `src/runtime.rs` works around.
+  "-Clink-arg=-mllvm",
+  "-Clink-arg=-target-abi=experimental-mv",
+  # `scripts/wasm-copies.ts` turns the copies this leaves as `memory.copy` into shared functions.
+  "-Clink-arg=-mllvm",
+  "-Clink-arg=-max-store-memcpy=1",
+]
 harfrust.opt-level = "z"
 skrifa.opt-level = "z"

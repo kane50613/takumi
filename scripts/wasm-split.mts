@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { optimizeWasm } from "./binaryen";
-import { Reader, skipExpression } from "./wasm-module";
+import { Reader, skipExpression, WasmModule } from "./wasm-module";
 
 const [pkgDir, baseName, rulesFile, ...optFlags] = process.argv.slice(2);
 
@@ -202,6 +202,19 @@ function slotNames(bytes: Uint8Array): string[] {
   const names = functionNames(bytes);
 
   return tableSlots(bytes).map((index) => names.get(index) ?? "");
+}
+
+// Code built for the other return ABI either reaches a stub that traps, which `wasm-ld` names, or
+// calls a function that returns a pair and reads it from memory nothing wrote.
+const linked = readFileSync(primary);
+const linkedNames = functionNames(linked);
+const mismatched = [
+  ...[...linkedNames.values()].filter((name) => name.startsWith("signature_mismatch:")),
+  ...new WasmModule(linked).ignoringResults().map((index) => linkedNames.get(index) ?? `${index}`),
+];
+
+if (mismatched.length > 0) {
+  throw new Error(`these functions disagree on the return ABI: ${mismatched.join(", ")}`);
 }
 
 // Rust builds a function per type it monomorphizes, so identical bodies repeat across the outputs.
