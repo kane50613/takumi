@@ -4,15 +4,16 @@ use std::{
   borrow::{Borrow, Cow},
   io::{self, Write},
   iter::once,
+  num::NonZeroU16,
   slice::ChunksExact,
   sync::Arc,
 };
 
 use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
-use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
 use takumi_core::resources::{
   deflate::Deflating,
   image_buffer::rgba_len,
+  jpeg_writer::encode_jpeg,
   png_encoder::{Pixels, PngEncoding, PngFile},
 };
 use typed_builder::TypedBuilder;
@@ -340,8 +341,8 @@ fn duration_ms_to_gif_delay(duration_ms: u32) -> u16 {
   }
 }
 
-/// Most pixels a JPEG gets optimized Huffman tables for. jpeg-encoder keeps every block of the
-/// image to count its symbols first, about 9 bytes a pixel at 4:4:4, where standard tables stream.
+/// Most pixels a JPEG gets optimized Huffman tables for, which keep every block of the image to
+/// count its symbols first, 6 bytes a pixel.
 const OPTIMIZED_JPEG_MAX_PIXELS: u64 = 1 << 22;
 
 /// Clamps a frame duration to the 16-bit APNG delay numerator, in milliseconds.
@@ -370,21 +371,19 @@ pub fn write_image_deflating(
 
   match format {
     OutputFormat::Jpeg { quality } => {
-      let mut encoder = JpegEncoder::new(&mut buffer, quality.get());
+      let side = |side: u32| {
+        u16::try_from(side)
+          .and_then(NonZeroU16::try_from)
+          .map(NonZeroU16::get)
+          .map_err(Error::encode)
+      };
 
-      // 4:2:0 blurs colored text edges.
-      encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
-      encoder.set_optimized_huffman_tables(
+      buffer = encode_jpeg(
+        image.as_raw(),
+        (side(image.width())?, side(image.height())?),
+        quality.get(),
         u64::from(image.width()) * u64::from(image.height()) <= OPTIMIZED_JPEG_MAX_PIXELS,
       );
-      encoder
-        .encode(
-          image.as_raw(),
-          u16::try_from(image.width()).map_err(Error::encode)?,
-          u16::try_from(image.height()).map_err(Error::encode)?,
-          JpegColorType::Rgba,
-        )
-        .map_err(Error::encode)?;
     }
     OutputFormat::Png => return Ok(encode_png(image)?.map(Ok)),
     #[cfg(not(target_arch = "wasm32"))]

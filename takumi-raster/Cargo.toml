@@ -11,7 +11,6 @@ rust-version = "1.91"
 [dependencies]
 color_quant.workspace = true
 gif.workspace = true
-jpeg-encoder.workspace = true
 typed-builder.workspace = true
 smallvec.workspace = true
 skrifa.workspace = true
@@ -55,6 +54,7 @@ rayon = ["dep:rayon", "takumi-core/rayon"]
 pages = ["takumi-core/fragmentation"]
 
 [dev-dependencies]
+jpeg-encoder.workspace = true
 png.workspace = true
 
 [dev-dependencies.takumi-core]

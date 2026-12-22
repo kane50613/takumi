@@ -46,5 +46,3 @@ skrifa.opt-level = "z"
 xxhash-rust.opt-level = 3
 crc32fast.opt-level = 3
 crc32fast.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
-jpeg-encoder.opt-level = 3
-jpeg-encoder.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
