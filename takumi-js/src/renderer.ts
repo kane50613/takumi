@@ -10,15 +10,14 @@ import { type RenderFunctions, renderFunctions } from "./render";
 export type RendererOptions = {
   /** The cache the renderer keeps across renders, as `cache.configure` sets it. */
   cache?: SharedCacheOptions;
-  /** Fonts every render can use, registered on the first render and kept until it is disposed. */
+  /** The first render loads these fonts in parallel and registers them in fallback order. */
   fonts?: FontLoader[];
 };
 
 /**
- * A renderer with its own fonts, cache, and memory, apart from the one `render` shares. The
- * constructor loads nothing: the backend and `fonts` load on the first render, so a renderer can
- * be built where I/O is not allowed, such as a Worker's global scope. Its methods stay bound, so
- * they can be passed on alone.
+ * A renderer with its own fonts, cache, and memory. The backend and `fonts` load on the first
+ * render, so you can create a renderer in a Worker's global scope. Its methods stay bound
+ * when you pass them to another function.
  *
  * @example
  * ```tsx
