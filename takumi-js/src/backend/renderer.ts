@@ -1,4 +1,4 @@
-import { type Cache, createCache } from "@takumi-rs/bindings-js";
+import { type Cache, createCache, resolveFontLoaders } from "@takumi-rs/bindings-js";
 import type { CacheKind, CacheStats, FontLoader, RendererOptions } from "@takumi-rs/core";
 import { SharedLoad } from "./shared-load";
 import type { Backend, BackendRenderer } from "./types";
@@ -155,19 +155,26 @@ export class RendererProvider {
   private async create(): Promise<BackendRenderer> {
     // Read before the backend loads, since a `configure` meanwhile belongs to the next generation.
     const options = this.options;
-    const backend = await this.backend.get(this.load);
+    const [backend, fonts] = await Promise.all([
+      this.backend.get(this.load),
+      // The generation must be visible before a user loader can call back into this provider.
+      this.fonts.length ? Promise.resolve().then(() => resolveFontLoaders(this.fonts)) : this.fonts,
+    ]);
     const renderer = new backend.Renderer(options);
-    const registered = await Promise.allSettled(
-      this.fonts.map((font) => renderer.registerFont(font)),
-    );
-    const failed = registered.find((result) => result.status === "rejected");
 
-    if (failed || this.disposed) {
+    try {
+      for (const font of fonts) {
+        await renderer.registerFont(font);
+      }
+
+      if (this.disposed) {
+        throw new Error("This renderer has been disposed");
+      }
+
+      return renderer;
+    } catch (error) {
       renderer.free?.();
-
-      throw failed ? failed.reason : new Error("This renderer has been disposed");
+      throw error;
     }
-
-    return renderer;
   }
 }

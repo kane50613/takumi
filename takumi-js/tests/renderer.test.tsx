@@ -14,6 +14,60 @@ test("draws with the fonts it was built with", async () => {
   renderer.dispose();
 });
 
+test("keeps constructor font order when the second face loads first", async () => {
+  const alternate = await Bun.file(
+    "../assets/fonts/geist/geist-latin-wght-300-800.ttf",
+  ).arrayBuffer();
+  const started = Promise.withResolvers<void>();
+  const slow = Promise.withResolvers<ArrayBuffer>();
+  using renderer = new Renderer({
+    fonts: [
+      { name: "Mono", key: "first", data: () => slow.promise },
+      {
+        name: "Mono",
+        key: "second",
+        data: () => {
+          started.resolve();
+
+          return alternate;
+        },
+      },
+    ],
+  });
+  const actual = renderer.render(
+    <div style={{ fontFamily: "Mono", fontSize: 24, background: "white" }}>Mono</div>,
+    { ...options, format: "raw" },
+  );
+
+  await started.promise;
+
+  const data = await Bun.file("tests/fixtures/font-order.png").arrayBuffer();
+  const expected = await render(<img src="font-order.png" width={120} height={40} />, {
+    ...options,
+    format: "raw",
+    images: [{ src: "font-order.png", data }],
+  });
+
+  slow.resolve(mono);
+  expect(await actual).toEqual(expected);
+});
+
+test("loads the first face for a repeated constructor key once across concurrent renders", async () => {
+  const first = mock(async () => mono);
+  const second = mock(() => mono);
+  using renderer = new Renderer({
+    fonts: [
+      { name: "Mono", key: "body", data: first },
+      { name: "Mono", key: "body", data: second },
+    ],
+  });
+
+  await Promise.all([renderer.render(text, options), renderer.measure(text, options)]);
+
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(second).not.toHaveBeenCalled();
+});
+
 test("keeps a cache of its own", async () => {
   const renderer = new Renderer();
 

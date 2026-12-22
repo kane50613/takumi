@@ -272,6 +272,44 @@ function faceKey(font: Exclude<FontLoader, string | ByteBuf>): string {
   );
 }
 
+/** Resolves constructor fonts in parallel, preserving fallback order and the first face for each key. */
+export async function resolveFontLoaders(fonts: readonly FontLoader[]): Promise<FontLoader[]> {
+  const seen = new Set<string>();
+  const loaded = await Promise.allSettled(
+    fonts.map(async (font) => {
+      const loader = toLoader(font);
+      const key = createFontKey(loader);
+
+      if (typeof key !== "string") {
+        return loader;
+      }
+
+      if (seen.has(key)) {
+        return;
+      }
+
+      seen.add(key);
+
+      const data = await extractFontBuffer(loader);
+
+      return { ...loader, key, data };
+    }),
+  );
+  const resolved: FontLoader[] = [];
+
+  for (const result of loaded) {
+    if (result.status === "rejected") {
+      throw codedError(result.reason);
+    }
+
+    if (result.value) {
+      resolved.push(result.value);
+    }
+  }
+
+  return resolved;
+}
+
 /**
  * Normalize an {@link ImagesInput} into concrete, deduped {@link ImageSource} entries.
  *
