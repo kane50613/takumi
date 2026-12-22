@@ -56,48 +56,50 @@ impl Suitability {
 /// The string `font` gives for `id`, in English when it has one, else its first that can be read.
 pub fn english_name(font: &FontRef<'_>, id: StringId) -> Option<String> {
   let table = font.name().ok()?;
-  let mut best: Option<(Suitability, &NameRecord)> = None;
+  let mut best = None;
 
   for record in table.name_record() {
-    let encoding = Encoding::new(record.platform_id(), record.encoding_id());
-
-    if record.name_id() != id || encoding == Encoding::Unknown {
+    if record.name_id() != id {
       continue;
     }
 
     let suitability = Suitability::of(&table, record);
 
-    if best.is_none_or(|(best, _)| suitability > best) {
-      best = Some((suitability, record));
+    if best.as_ref().is_none_or(|(best, _)| suitability > *best)
+      && let Some(name) = string(&table, record)
+    {
+      best = Some((suitability, name));
     }
   }
 
-  best.map(|(_, record)| string(&table, record))
+  best.map(|(_, name)| name)
 }
 
 /// Whether `font` gives `name` for `id` in any language, ignoring ASCII case.
 #[cfg(feature = "font-face")]
 pub(crate) fn has_name(font: &FontRef<'_>, id: StringId, name: &str) -> bool {
   font.name().is_ok_and(|table| {
-    table
-      .name_record()
-      .iter()
-      .any(|record| record.name_id() == id && string(&table, record).eq_ignore_ascii_case(name))
+    table.name_record().iter().any(|record| {
+      record.name_id() == id
+        && string(&table, record).is_some_and(|string| string.eq_ignore_ascii_case(name))
+    })
   })
 }
 
-fn string(table: &Name<'_>, record: &NameRecord) -> String {
-  record
-    .string(table.string_data())
-    .map(|string| string.chars().collect())
-    .unwrap_or_default()
+/// The string of a record, `None` when it lies outside the table or in an unknown encoding.
+fn string(table: &Name<'_>, record: &NameRecord) -> Option<String> {
+  if Encoding::new(record.platform_id(), record.encoding_id()) == Encoding::Unknown {
+    return None;
+  }
+
+  Some(record.string(table.string_data()).ok()?.chars().collect())
 }
 
 #[cfg(test)]
 mod tests {
   use skrifa::{FontRef, MetadataProvider, string::StringId};
 
-  use super::{MACINTOSH, WINDOWS, english_name};
+  use super::{MACINTOSH, WINDOWS, WINDOWS_ENGLISH_UNITED_STATES, english_name};
 
   /// A font of only a `name` table, with a family name for each platform, encoding and language.
   fn font_named(names: &[([u16; 3], &[u8])]) -> Vec<u8> {
@@ -133,9 +135,10 @@ mod tests {
   }
 
   #[test]
-  fn a_name_in_an_unreadable_encoding_is_passed_over() {
+  fn a_name_that_cannot_be_read_is_passed_over() {
     const MACINTOSH_CHINESE: [u16; 3] = [MACINTOSH, 2, 19];
     const WINDOWS_JAPANESE: [u16; 3] = [WINDOWS, 1, 0x0411];
+    const WINDOWS_ENGLISH: [u16; 3] = [WINDOWS, 1, WINDOWS_ENGLISH_UNITED_STATES];
 
     let data = font_named(&[
       (MACINTOSH_CHINESE, b"\xa4\xa4"),
@@ -146,6 +149,25 @@ mod tests {
     assert_eq!(
       english_name(&font, StringId::FAMILY_NAME).as_deref(),
       Some("Ab")
+    );
+
+    let mut data = font_named(&[(WINDOWS_JAPANESE, b"\0A"), (WINDOWS_ENGLISH, b"\0E\0n")]);
+    let font = FontRef::new(&data).unwrap();
+
+    assert_eq!(
+      english_name(&font, StringId::FAMILY_NAME).as_deref(),
+      Some("En")
+    );
+
+    // Without its last bytes, the table no longer holds the English string.
+    data[27] -= 4;
+    data.truncate(data.len() - 4);
+
+    let font = FontRef::new(&data).unwrap();
+
+    assert_eq!(
+      english_name(&font, StringId::FAMILY_NAME).as_deref(),
+      Some("A")
     );
 
     let data = font_named(&[(MACINTOSH_CHINESE, b"\xa4\xa4")]);
