@@ -350,10 +350,9 @@ fn blend(pixel: Pixel, below: Pixel) -> Pixel {
     return below;
   }
 
-  let rest = u32::from(below[3]) * (255 - alpha) + 128;
-  let rest = (rest + (rest >> 8)) >> 8;
+  let rest = (u32::from(below[3]) * (256 - alpha)) >> 8;
   let sum = alpha + rest;
-  let scale = (1 << 24) / sum + 1;
+  let scale = (1 << 24) / sum;
   let channel = |index: usize| {
     (((u32::from(pixel[index]) * alpha + u32::from(below[index]) * rest) * scale) >> 24) as u8
   };
@@ -562,6 +561,8 @@ mod tests {
     let holes = pixels(part, |x, y| if (x / 3 + y / 3) % 2 == 0 { 255 } else { 0 });
     let holes = encoded(&holes, part, |config| config.lossless = 1);
     let lossy = encoded(&pixels(part, |_, _| 255), part, |_| {});
+    let glass = pixels(part, |x, y| (x * 12 + y * 3) as u8);
+    let glass = encoded(&glass, part, |config| config.lossless = 1);
     let frame = |picture, (x, y), (width, height), blends, clears| Frame {
       x,
       y,
@@ -576,6 +577,8 @@ mod tests {
       frame(&holes, (4, 6), part, true, true),
       frame(&holes, (24, 20), part, false, false),
       frame(&lossy, (2, 2), part, true, false),
+      frame(&glass, (6, 4), part, true, false),
+      frame(&glass, (12, 10), part, true, false),
     ]);
     let mut expected = Vec::new();
 
@@ -583,7 +586,7 @@ mod tests {
       expected.push(frame.data().to_vec())
     })
     .unwrap();
-    assert_eq!(expected.len(), 4);
+    assert_eq!(expected.len(), 6);
 
     let mut reader = WebpReader::new(&bytes).unwrap();
 

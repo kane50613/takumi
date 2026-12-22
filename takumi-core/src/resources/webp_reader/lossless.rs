@@ -50,15 +50,7 @@ pub(super) fn read(
   if (header.width, header.height) != (width, height) {
     return Err(Malformed);
   }
-
-  let mut pixels = Decoder::new(data).read_image((width, height))?;
-
-  if !header.has_alpha {
-    for pixel in &mut pixels {
-      pixel[3] = 255;
-    }
-  }
-  Ok(pixels)
+  Decoder::new(data).read_image((width, height))
 }
 
 /// Reads an image without a header, as an `ALPH` chunk holds it.
@@ -369,20 +361,33 @@ impl<'a> Decoder<'a> {
         .collect();
     }
 
+    let count = usize::from(group_of_block.iter().copied().max().unwrap_or(0)) + 1;
+    let mut is_used = vec![group_of_block.is_empty(); count];
+
+    for &group in &group_of_block {
+      is_used[usize::from(group)] = true;
+    }
+
     let mut pool = Vec::new();
-    let mut groups: Vec<Group> = Vec::new();
+    let mut groups: Vec<Group> = Vec::with_capacity(count);
 
-    for _ in 0..=group_of_block.iter().copied().max().unwrap_or(0) {
+    for is_used in is_used {
       let mut group = Group::default();
-
-      for (code, symbols) in group.iter_mut().zip([
+      let start = pool.len();
+      let symbols = [
         LEVELS + LENGTHS + cache_size,
         LEVELS,
         LEVELS,
         LEVELS,
         DISTANCES,
-      ]) {
+      ];
+
+      for (code, symbols) in group.iter_mut().zip(symbols) {
         *code = self.read_code(symbols, &mut pool)?;
+      }
+      // A block may skip many groups, whose tables would take memory for nothing.
+      if !is_used {
+        pool.truncate(start);
       }
       groups.push(group);
     }

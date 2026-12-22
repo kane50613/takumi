@@ -964,7 +964,7 @@ impl<'a> Frame<'a> {
     for (index, unit) in self.read_units.iter().enumerate() {
       let (x, y) = (index % across, index / across);
       let segment = &self.segments[usize::from(unit.segment)];
-      let mut level = segment.filter_level.clamp(0, 63) + self.filter_moves[0];
+      let mut level = segment.filter_level + self.filter_moves[0];
 
       if unit.has_small_blocks {
         level += self.filter_moves[1];
