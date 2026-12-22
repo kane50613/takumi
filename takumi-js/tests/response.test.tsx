@@ -37,6 +37,31 @@ describe("ImageResponse", () => {
     expect(await response.arrayBuffer()).toBeDefined();
   });
 
+  test.each([true, false, undefined])(
+    "streams only image bytes with report set to %s",
+    async (report) => {
+      const onWarning = mock(() => {});
+      const html = '<div style="width:1px;height:1px;background:red;unknown:1"></div>';
+      const response = new ImageResponse(html, {
+        width: 1,
+        height: 1,
+        onWarning,
+        ...(report === undefined ? {} : { report }),
+        format: "raw",
+      });
+
+      await response.ready;
+
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+        new Uint8Array([255, 0, 0, 255]),
+      );
+      expect(onWarning).toHaveBeenCalledTimes(1);
+      expect(response.warnings.map((warning) => warning.code)).toEqual(
+        report ? ["unsupported-css"] : [],
+      );
+    },
+  );
+
   test("draws on the renderer passed as renderer", async () => {
     const mono = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
     const node = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
