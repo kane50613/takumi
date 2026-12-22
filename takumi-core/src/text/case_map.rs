@@ -8,6 +8,8 @@ use std::borrow::Cow;
 use icu_casemap::CaseMapper;
 #[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
 use icu_locale_core::{LanguageIdentifier, langid};
+#[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
+use icu_properties::{CodePointSetData, props::ChangesWhenUppercased};
 #[cfg(all(target_arch = "wasm32", feature = "host-text"))]
 use js_sys::JsString;
 
@@ -97,6 +99,24 @@ pub(crate) fn simple_titlecase(character: char) -> char {
   titlecase_from_uppercase(character, |character| {
     String::from(JsString::from(character).to_upper_case())
   })
+}
+
+/// Unicode's `Changes_When_Uppercased` property.
+#[cfg(not(all(target_arch = "wasm32", feature = "host-text")))]
+pub(crate) fn changes_when_uppercased(character: char) -> bool {
+  CodePointSetData::new::<ChangesWhenUppercased>().contains(character)
+}
+
+/// Unicode's `Changes_When_Uppercased` property, by its definition over the host's mappings.
+#[cfg(all(target_arch = "wasm32", feature = "host-text"))]
+pub(crate) fn changes_when_uppercased(character: char) -> bool {
+  if character.is_ascii() {
+    return character.is_ascii_lowercase();
+  }
+
+  let decomposed = JsString::from(character).normalize("NFD");
+
+  decomposed.to_upper_case() != decomposed
 }
 
 /// The simple titlecase mapping of `character` given its full `uppercase` mapping, which agrees

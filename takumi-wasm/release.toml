@@ -1,6 +1,10 @@
 [unstable]
 profile-rustflags = true
 
+# Crates without an entry here or in the workspace's `Cargo.toml` run once per render or less.
+[profile.release]
+opt-level = "z"
+
 [profile.release.package]
 # Run the vectorizers before fat LTO can inline pixel loops into size-optimized callers.
 takumi-core.opt-level = "z"
@@ -11,6 +15,7 @@ takumi-core.rustflags = [
 takumi-raster.opt-level = 2
 takumi-raster.rustflags = [
   "-Cpasses=function(loop-vectorize,slp-vectorizer)",
+  "-Cpasses=function(loop(loop-reduce))",
   "-Cllvm-args=-inline-threshold=50",
 ]
 takumi-pdf.opt-level = "z"
@@ -29,6 +34,26 @@ takumi-wasm.rustflags = [
   # `scripts/wasm-copies.ts` turns the copies this leaves as `memory.copy` into shared functions.
   "-Clink-arg=-mllvm",
   "-Clink-arg=-max-store-memcpy=1",
+  # Strength reduction trades bytes for speed, so only the crates below with per-pixel or per-byte
+  # loops run it, before they link.
+  "-Clink-arg=-mllvm",
+  "-Clink-arg=-disable-lsr",
 ]
 harfrust.opt-level = "z"
 skrifa.opt-level = "z"
+
+# Per-pixel and per-byte loops.
+xxhash-rust.opt-level = 3
+crc32fast.opt-level = 3
+crc32fast.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
+fdeflate.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
+image-webp.opt-level = 3
+image-webp.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
+jpeg-encoder.opt-level = 3
+jpeg-encoder.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
+miniz_oxide.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
+png.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
+simd-adler32.opt-level = 3
+simd-adler32.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
+zune-jpeg.opt-level = 3
+zune-jpeg.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
