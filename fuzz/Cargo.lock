@@ -1010,7 +1010,6 @@ dependencies = [
  "crc32fast",
  "cssparser",
  "data-url",
- "gif",
  "harfrust",
  "icu_casemap",
  "icu_locale_core",

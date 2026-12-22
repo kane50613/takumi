@@ -31,10 +31,6 @@ selectors.workspace = true
 thin-vec.workspace = true
 rustc-hash.workspace = true
 
-[dependencies.gif]
-workspace = true
-optional = true
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.libwebp-sys]
 workspace = true
 optional = true
@@ -104,7 +100,7 @@ jpeg = []
 webp = ["webp-reader", "dep:libwebp-sys"]
 # `resources::webp_reader`, which reads WebP where libwebp is not linked.
 webp-reader = []
-gif = ["dep:gif"]
+gif = []
 # Parsing HTML markup into a node tree, as `html::from_html` does.
 html = []
 svg-sizing = ["html"]
@@ -133,6 +129,7 @@ font-face = []
 fragmentation = []
 
 [dev-dependencies]
+gif.workspace = true
 jpeg-encoder.workspace = true
 png.workspace = true
 flate2.workspace = true

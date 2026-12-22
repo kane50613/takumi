@@ -1,7 +1,12 @@
 mod alpha;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 mod animated;
-#[cfg(any(feature = "png", feature = "woff", feature = "webp-reader"))]
+#[cfg(any(
+  feature = "png",
+  feature = "woff",
+  feature = "webp-reader",
+  feature = "gif"
+))]
 mod bits;
 pub mod cache;
 pub mod color_glyph;
@@ -9,6 +14,8 @@ pub mod color_glyph;
 pub mod deflate;
 /// Font loading and processing functionality
 pub mod font;
+#[cfg(feature = "gif")]
+mod gif_reader;
 /// Glyph rasterization: shaped glyph ids to bitmaps or vector outlines.
 pub mod glyph;
 pub mod glyph_cache;
