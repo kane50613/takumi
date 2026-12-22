@@ -240,13 +240,10 @@ fn accumulate_vertical(row: &[u8], weight: f32, sum: &mut [f32]) {
 fn weighted_sum(row: &[[f32; 4]], left: usize, weights: &[f32]) -> [f32; 4] {
   let mut sum = [0.0; 4];
 
-  for (offset, &weight) in weights.iter().enumerate() {
-    let pixel = row[left + offset];
-
-    sum[0] += pixel[0] * weight;
-    sum[1] += pixel[1] * weight;
-    sum[2] += pixel[2] * weight;
-    sum[3] += pixel[3] * weight;
+  for (pixel, &weight) in row[left..][..weights.len()].iter().zip(weights) {
+    for (sum, &channel) in sum.iter_mut().zip(pixel) {
+      *sum += channel * weight;
+    }
   }
   sum
 }
