@@ -5,7 +5,7 @@ use skrifa::{
   FontRef,
   raw::{
     TableProvider,
-    tables::name::{Name, NameRecord},
+    tables::name::{Encoding, Name, NameRecord},
   },
   string::StringId,
 };
@@ -53,13 +53,15 @@ impl Suitability {
   }
 }
 
-/// The string `font` gives for `id`, in English when it has one, else its first.
+/// The string `font` gives for `id`, in English when it has one, else its first that can be read.
 pub fn english_name(font: &FontRef<'_>, id: StringId) -> Option<String> {
   let table = font.name().ok()?;
   let mut best: Option<(Suitability, &NameRecord)> = None;
 
   for record in table.name_record() {
-    if record.name_id() != id {
+    let encoding = Encoding::new(record.platform_id(), record.encoding_id());
+
+    if record.name_id() != id || encoding == Encoding::Unknown {
       continue;
     }
 
@@ -95,7 +97,62 @@ fn string(table: &Name<'_>, record: &NameRecord) -> String {
 mod tests {
   use skrifa::{FontRef, MetadataProvider, string::StringId};
 
-  use super::english_name;
+  use super::{MACINTOSH, WINDOWS, english_name};
+
+  /// A font of only a `name` table, with a family name for each platform, encoding and language.
+  fn font_named(names: &[([u16; 3], &[u8])]) -> Vec<u8> {
+    let count = u16::try_from(names.len()).unwrap();
+    let mut records = Vec::new();
+    let mut strings = Vec::<u8>::new();
+
+    for (ids, string) in names {
+      let length = u16::try_from(string.len()).unwrap();
+      let offset = u16::try_from(strings.len()).unwrap();
+
+      for field in ids.iter().chain(&[1, length, offset]) {
+        records.extend(field.to_be_bytes());
+      }
+      strings.extend_from_slice(string);
+    }
+
+    let mut table = [0, count, 6 + 12 * count].map(u16::to_be_bytes).concat();
+
+    table.extend(records);
+    table.extend(strings);
+
+    let mut font = vec![0, 1, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0];
+
+    font.extend(b"name");
+    font.extend(
+      [0, 28, u32::try_from(table.len()).unwrap()]
+        .map(u32::to_be_bytes)
+        .concat(),
+    );
+    font.extend(table);
+    font
+  }
+
+  #[test]
+  fn a_name_in_an_unreadable_encoding_is_passed_over() {
+    const MACINTOSH_CHINESE: [u16; 3] = [MACINTOSH, 2, 19];
+    const WINDOWS_JAPANESE: [u16; 3] = [WINDOWS, 1, 0x0411];
+
+    let data = font_named(&[
+      (MACINTOSH_CHINESE, b"\xa4\xa4"),
+      (WINDOWS_JAPANESE, b"\0A\0b"),
+    ]);
+    let font = FontRef::new(&data).unwrap();
+
+    assert_eq!(
+      english_name(&font, StringId::FAMILY_NAME).as_deref(),
+      Some("Ab")
+    );
+
+    let data = font_named(&[(MACINTOSH_CHINESE, b"\xa4\xa4")]);
+    let font = FontRef::new(&data).unwrap();
+
+    assert_eq!(english_name(&font, StringId::FAMILY_NAME), None);
+  }
 
   /// skrifa ranks languages from its own table of every id, which these fonts must agree with.
   #[test]
