@@ -66,23 +66,31 @@ impl Rgba {
   /// Writes the active lanes, quantizing a whole channel at a time.
   #[inline(always)]
   pub(crate) fn store(&self, pixels: &mut [[u8; 4]], quantize: impl Fn(f32) -> u8, premul: bool) {
-    let pixel = |lane: usize| {
-      let pixel = self.lane(lane).map(&quantize);
+    let channel = |values: &F| lanes(|lane| quantize(values[lane]));
+    let (r, g, b, a) = (
+      channel(&self.r),
+      channel(&self.g),
+      channel(&self.b),
+      channel(&self.a),
+    );
+    let mut packed = lanes(|lane| [r[lane], g[lane], b[lane], a[lane]]);
 
-      if premul {
-        premultiply_pixel(pixel)
-      } else {
-        pixel
+    if premul {
+      for pixel in &mut packed {
+        *pixel = premultiply_pixel(*pixel);
       }
-    };
+    }
 
-    // A whole chunk's length is known, so its pixels are written without a copy.
+    // One pixel at a time, which vectorizes for a whole chunk. As two copies the branches would
+    // merge into one of any length, which calls `memcpy`.
     if let Some(pixels) = pixels.first_chunk_mut::<LANES>() {
-      *pixels = lanes(pixel);
+      for (pixel, packed) in pixels.iter_mut().zip(packed) {
+        *pixel = packed;
+      }
     } else {
-      let packed = lanes(pixel);
-
-      pixels.copy_from_slice(&packed[..pixels.len()]);
+      for (pixel, packed) in pixels.iter_mut().zip(packed) {
+        *pixel = packed;
+      }
     }
   }
 
