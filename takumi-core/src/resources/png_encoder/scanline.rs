@@ -117,14 +117,16 @@ impl<'a> Scanlines<'a> {
     self.pixels.row_len() + 1
   }
 
-  /// Appends the scanlines of `rows`. A filtered row reads the one before it, so a range that
-  /// starts mid-image writes what the whole image would there.
-  pub(super) fn append(&self, rows: Range<usize>, out: &mut Vec<u8>) {
+  /// Fills `out` with the scanlines of `rows`. A filtered row reads the one before it, so a range
+  /// that starts mid-image writes what the whole image would there.
+  pub(super) fn write(&self, rows: Range<usize>, out: &mut [u8]) {
+    let above = rows.start.checked_sub(1);
+    let lines = rows.zip(out.chunks_exact_mut(self.len()));
     let choose = match self.filtering {
       Filtering::None => {
-        for row in rows {
-          out.push(0);
-          self.pixels.extend_row(row, out);
+        for (row, line) in lines {
+          line[0] = 0;
+          self.pixels.write_row(row, &mut line[1..]);
         }
         return;
       }
@@ -137,19 +139,17 @@ impl<'a> Scanlines<'a> {
     let bpp = self.pixels.bytes_per_pixel();
     let row_len = self.pixels.row_len();
     let mut previous = vec![0; row_len];
-    let mut current = Vec::with_capacity(row_len);
+    let mut current = vec![0; row_len];
     let mut best = vec![0; row_len];
     let mut trial = vec![0; row_len];
 
-    if let Some(above) = rows.start.checked_sub(1) {
-      previous.clear();
-      self.pixels.extend_row(above, &mut previous);
+    if let Some(above) = above {
+      self.pixels.write_row(above, &mut previous);
     }
-    for row in rows {
-      current.clear();
-      self.pixels.extend_row(row, &mut current);
-      out.push(choose(bpp, &previous, &current, &mut best, &mut trial));
-      out.extend_from_slice(&best);
+    for (row, line) in lines {
+      self.pixels.write_row(row, &mut current);
+      line[0] = choose(bpp, &previous, &current, &mut best, &mut trial);
+      line[1..].copy_from_slice(&best);
       swap(&mut previous, &mut current);
     }
   }
@@ -191,8 +191,8 @@ impl Rows<'_> {
     .unwrap_or(0)
   }
 
-  /// Appends row `row`'s pixels.
-  fn extend_row(self, row: usize, out: &mut Vec<u8>) {
+  /// Fills `out` with row `row`'s pixels.
+  fn write_row(self, row: usize, out: &mut [u8]) {
     match self {
       Self::Rgba {
         rgba,
@@ -202,12 +202,9 @@ impl Rows<'_> {
         let pixels = &rgba[row * width * 4..(row + 1) * width * 4];
 
         if keep_alpha {
-          out.extend_from_slice(pixels);
+          out.copy_from_slice(pixels);
         } else {
-          let start = out.len();
-
-          out.resize(start + pixels.len() / 4 * 3, 0);
-          for (rgb, pixel) in out[start..]
+          for (rgb, pixel) in out
             .as_chunks_mut::<3>()
             .0
             .iter_mut()
@@ -218,7 +215,7 @@ impl Rows<'_> {
         }
       }
       Self::Indexed { indices, width } => {
-        out.extend_from_slice(&indices[row * width..(row + 1) * width]);
+        out.copy_from_slice(&indices[row * width..(row + 1) * width]);
       }
     }
   }
@@ -267,18 +264,14 @@ fn libpng_filter(
   best: &mut Vec<u8>,
   trial: &mut Vec<u8>,
 ) -> u8 {
+  let mut least = score(current);
+  let mut choice = 0;
+
   if previous == current {
     // Up scores zero. Only an all-zero row ties it with an earlier filter.
     best.fill(0);
-    return if current.iter().all(|&byte| byte == 0) {
-      0
-    } else {
-      RowFilter::Up as u8
-    };
+    return if least == 0 { 0 } else { RowFilter::Up as u8 };
   }
-
-  let mut least: u64 = score(current);
-  let mut choice = 0;
 
   best.copy_from_slice(current);
   for filter in [
@@ -391,17 +384,17 @@ mod tests {
     for width in [1, 2, 63, 64, 65, 85, 86, 97] {
       for keep_alpha in [false, true] {
         let rgba = photo(width, 23, keep_alpha);
-        let mut ours = Vec::new();
-
-        Scanlines::new(
+        let scanlines = Scanlines::new(
           Rows::Rgba {
             rgba: &rgba,
             width: width as usize,
             keep_alpha,
           },
           Filtering::Adaptive,
-        )
-        .append(0..23, &mut ours);
+        );
+        let mut ours = vec![0; 23 * scanlines.len()];
+
+        scanlines.write(0..23, &mut ours);
         assert!(ours == png_crate_scanlines(&rgba, width, 23, keep_alpha));
       }
     }
@@ -418,11 +411,11 @@ mod tests {
       },
       Filtering::Libpng,
     );
-    let mut whole = Vec::new();
-    let mut tail = Vec::new();
+    let mut whole = vec![0; 12 * scanlines.len()];
+    let mut tail = vec![0; 7 * scanlines.len()];
 
-    scanlines.append(0..12, &mut whole);
-    scanlines.append(5..12, &mut tail);
+    scanlines.write(0..12, &mut whole);
+    scanlines.write(5..12, &mut tail);
     assert!(tail == whole[5 * scanlines.len()..]);
   }
 
@@ -439,9 +432,9 @@ mod tests {
         keep_alpha,
       };
       let scanlines = Scanlines::new(rows, Filtering::Libpng);
-      let mut data = Vec::new();
+      let mut data = vec![0; 4 * scanlines.len()];
 
-      scanlines.append(0..4, &mut data);
+      scanlines.write(0..4, &mut data);
       for (n, row) in data.chunks_exact(scanlines.len()).enumerate() {
         if n == 2 {
           continue;
@@ -465,14 +458,14 @@ mod tests {
         let scanlines = Scanlines::new(rows, Filtering::Libpng);
         let row_len = scanlines.len() - 1;
         let bpp = if keep_alpha { 4 } else { 3 };
-        let mut ours = Vec::new();
+        let mut ours = vec![0; 9 * scanlines.len()];
         let mut previous = vec![0; row_len];
 
-        scanlines.append(0..9, &mut ours);
+        scanlines.write(0..9, &mut ours);
         for (row, line) in ours.chunks(row_len + 1).enumerate() {
-          let mut current = Vec::new();
+          let mut current = vec![0; row_len];
 
-          rows.extend_row(row, &mut current);
+          rows.write_row(row, &mut current);
 
           let mut filtered = vec![current.clone()];
 

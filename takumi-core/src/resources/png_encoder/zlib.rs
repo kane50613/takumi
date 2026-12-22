@@ -36,11 +36,13 @@ struct Segment {
 
 /// The zlib stream of `data` at `level`, deflated in one segment.
 pub(crate) fn compress(data: &[u8], level: u32) -> Result<Vec<u8>> {
-  compress_segmented(1, data.len().max(1), level, 1, |rows, out| {
-    if !rows.is_empty() {
-      out.extend_from_slice(data);
-    }
-  })
+  compress_segmented(
+    usize::from(!data.is_empty()),
+    data.len().max(1),
+    level,
+    1,
+    |_, out| out.copy_from_slice(data),
+  )
 }
 
 /// Compresses `rows` into one zlib stream of up to `segments` primed DEFLATE segments.
@@ -49,10 +51,10 @@ pub(super) fn compress_segmented(
   row_len: usize,
   level: u32,
   segments: usize,
-  scanlines: impl Fn(Range<usize>, &mut Vec<u8>) + Sync,
+  scanlines: impl Fn(Range<usize>, &mut [u8]) + Sync,
 ) -> Result<Vec<u8>> {
   let per_segment = rows.div_ceil(segments.max(1)).max(1);
-  let starts: Vec<usize> = (0..rows).step_by(per_segment).collect();
+  let starts: Vec<usize> = (0..rows.max(1)).step_by(per_segment).collect();
   let last = starts.len().saturating_sub(1);
   let segment = |(index, &start): (usize, &usize)| {
     let primed = start.saturating_sub(WINDOW.div_ceil(row_len))..start;
@@ -96,7 +98,7 @@ pub(super) fn compress_segmented(
 
 /// Raw DEFLATE of `rows` primed with the rows before, ending on a sync flush unless `last`.
 fn deflate_segment(
-  scanlines: &impl Fn(Range<usize>, &mut Vec<u8>),
+  scanlines: &impl Fn(Range<usize>, &mut [u8]),
   primed: Range<usize>,
   rows: Range<usize>,
   row_len: usize,
@@ -104,20 +106,26 @@ fn deflate_segment(
   last: bool,
 ) -> Result<Segment> {
   let mut deflater = RawDeflate::new(level)?;
-  let mut batch = Vec::new();
   let mut body = Vec::with_capacity(4096);
   let mut adler = 1;
   let batch_rows = (BATCH / row_len).max(1);
 
   if !primed.is_empty() {
-    scanlines(primed, &mut batch);
-    deflater.set_dictionary(&batch[batch.len().saturating_sub(WINDOW)..])?;
+    let mut dictionary = vec![0; primed.len() * row_len];
+
+    scanlines(primed, &mut dictionary);
+    deflater.set_dictionary(&dictionary[dictionary.len().saturating_sub(WINDOW)..])?;
   }
+
+  let mut batch = vec![0; batch_rows.min(rows.len()) * row_len];
+
   for start in rows.clone().step_by(batch_rows) {
-    batch.clear();
-    scanlines(start..(start + batch_rows).min(rows.end), &mut batch);
-    adler = adler32(adler, &batch);
-    deflater.feed(&batch, Z_NO_FLUSH, &mut body)?;
+    let batch_range = start..(start + batch_rows).min(rows.end);
+    let batch = &mut batch[..batch_range.len() * row_len];
+
+    scanlines(batch_range, batch);
+    adler = adler32(adler, batch);
+    deflater.feed(batch, Z_NO_FLUSH, &mut body)?;
   }
 
   deflater.feed(&[], if last { Z_FINISH } else { Z_SYNC_FLUSH }, &mut body)?;
@@ -254,7 +262,7 @@ mod tests {
   fn more_segments_than_rows_still_inflate() {
     let data = [9u8; 30];
     let stream = compress_segmented(3, 10, 7, 8, |rows, out| {
-      out.extend_from_slice(&data[rows.start * 10..rows.end * 10]);
+      out.copy_from_slice(&data[rows.start * 10..rows.end * 10]);
     })
     .unwrap();
     let mut inflated = [0; 30];
