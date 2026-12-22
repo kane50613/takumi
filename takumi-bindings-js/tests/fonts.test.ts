@@ -246,7 +246,11 @@ describe("googleFonts", () => {
     const { fetch } = globalThis;
     const fetchMock = mockInter();
 
-    globalThis.fetch = Object.assign(fetchMock, { preconnect: fetch.preconnect });
+    globalThis.fetch = Object.assign(
+      (input: URL | RequestInfo, init?: RequestInit) =>
+        fetchMock(input instanceof Request ? input.url : String(input), init),
+      { preconnect: fetch.preconnect },
+    );
 
     try {
       const listed = await googleFonts(["Inter"]);
