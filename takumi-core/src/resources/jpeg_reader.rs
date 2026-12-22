@@ -158,7 +158,8 @@ impl<'a> JpegReader<'a> {
 
           self.restart_interval = usize::from(u16::from_be_bytes(interval));
         }
-        0xE0 if data.starts_with(b"JFIF\0") => self.is_jfif = true,
+        // A shorter one is not the marker that JFIF describes, and libjpeg passes over it.
+        0xE0 if data.len() >= 14 && data.starts_with(b"JFIF\0") => self.is_jfif = true,
         0xE2 => {
           if let Some(chunk) = data.strip_prefix(b"ICC_PROFILE\0")
             && chunk.len() >= 2
@@ -1378,6 +1379,11 @@ mod tests {
     assert_eq!(color(&adobe(&bare, 0)), ColorModel::Rgb);
     assert_eq!(color(&rgb), ColorModel::Rgb);
     assert_eq!(color(&adobe(&rgb, 1)), ColorModel::YCbCr);
+
+    let mut cut_short = adobe(&bare, 0);
+
+    cut_short.splice(2..2, *b"\xFF\xE0\0\x07JFIF\0");
+    assert_eq!(color(&cut_short), ColorModel::Rgb);
 
     let inks = without(&encoded(ColorType::Cmyk, 4, |_| {}), 0xEE);
 
