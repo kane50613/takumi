@@ -961,41 +961,46 @@ fn write_block(block: &[[u8; 8]; 8], samples: &mut [u8], stride: usize) {
   }
 }
 
+#[inline(always)]
 fn transposed(rows: &[Lanes; 8]) -> [Lanes; 8] {
   std::array::from_fn(|y| std::array::from_fn(|x| rows[x][y]))
 }
 
 /// The inverse cosine transform of each column, with 12 bits of fraction, as
 /// [stb_image](https://github.com/nothings/stb/blob/master/stb_image.h) computes it.
-#[inline]
+#[inline(always)]
 fn transform_columns<const SHIFT: usize>(rows: &mut [Lanes; 8], bias: i32) {
   let bias = Wrapping(bias);
+  let [r0, r1, r2, r3, r4, r5, r6, r7] = rows;
 
+  // Without a loop inside it, this one vectorizes.
   for x in 0..8 {
-    let [s0, s1, s2, s3, s4, s5, s6, s7]: [Wrapping<i32>; 8] = std::array::from_fn(|y| rows[y][x]);
-    let shared = (s2 + s6) * Wrapping(2217);
-    let low = shared + s6 * Wrapping(-7567);
-    let high = shared + s2 * Wrapping(3135);
-    let sum = ((s0 + s4) << 12) + bias;
-    let difference = ((s0 - s4) << 12) + bias;
-    let even = [sum + high, difference + low, difference - low, sum - high];
+    let shared = (r2[x] + r6[x]) * Wrapping(2217);
+    let low = shared + r6[x] * Wrapping(-7567);
+    let high = shared + r2[x] * Wrapping(3135);
+    let sum = ((r0[x] + r4[x]) << 12) + bias;
+    let difference = ((r0[x] - r4[x]) << 12) + bias;
+    let (e0, e1, e2, e3) = (sum + high, difference + low, difference - low, sum - high);
 
+    let (s1, s3, s5, s7) = (r1[x], r3[x], r5[x], r7[x]);
     let shared = (s7 + s3 + s5 + s1) * Wrapping(4816);
     let outer = shared + (s7 + s1) * Wrapping(-3685);
     let inner = shared + (s5 + s3) * Wrapping(-10497);
     let third = (s7 + s3) * Wrapping(-8034);
     let first = (s5 + s1) * Wrapping(-1597);
-    let odd = [
-      s1 * Wrapping(6149) + outer + first,
-      s3 * Wrapping(12586) + inner + third,
-      s5 * Wrapping(8410) + inner + first,
-      s7 * Wrapping(1223) + outer + third,
-    ];
+    let o0 = s1 * Wrapping(6149) + outer + first;
+    let o1 = s3 * Wrapping(12586) + inner + third;
+    let o2 = s5 * Wrapping(8410) + inner + first;
+    let o3 = s7 * Wrapping(1223) + outer + third;
 
-    for y in 0..4 {
-      rows[y][x] = (even[y] + odd[y]) >> SHIFT;
-      rows[7 - y][x] = (even[y] - odd[y]) >> SHIFT;
-    }
+    r0[x] = (e0 + o0) >> SHIFT;
+    r1[x] = (e1 + o1) >> SHIFT;
+    r2[x] = (e2 + o2) >> SHIFT;
+    r3[x] = (e3 + o3) >> SHIFT;
+    r4[x] = (e3 - o3) >> SHIFT;
+    r5[x] = (e2 - o2) >> SHIFT;
+    r6[x] = (e1 - o1) >> SHIFT;
+    r7[x] = (e0 - o0) >> SHIFT;
   }
 }
 
