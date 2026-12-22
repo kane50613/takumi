@@ -124,3 +124,30 @@ export function rewriteForCompression(bytes: Uint8Array): Uint8Array {
 
   return renamed.write({ order: similarityOrder(renamed.shapes()) });
 }
+
+/**
+ * Renames the functions `core` exports to `chunks` in the order of their indices, so one entry
+ * after another differs in its last bytes alone. `prefix` starts each name that may change.
+ */
+export function nameLinks(
+  core: Uint8Array,
+  chunks: readonly Uint8Array[],
+  prefix: string,
+): Uint8Array[] {
+  const modules = [core, ...chunks].map((bytes) => new WasmModule(bytes));
+  const linked = modules[0]?.exportedFunctions().filter((name) => name.startsWith(prefix)) ?? [];
+
+  // Two characters from `@` on, the last of 32.
+  if (linked.length > 32 * 63) {
+    throw new Error(`${linked.length} links need longer names`);
+  }
+
+  const links = new Map(
+    linked.map((name, index) => [
+      name,
+      prefix + String.fromCharCode(64 + (index >> 5), 64 + (index & 31)),
+    ]),
+  );
+
+  return modules.map((module) => module.write({ links }));
+}
