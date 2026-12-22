@@ -403,7 +403,11 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
         blobs,
       ),
       processAll(needs.decompress ?? [], decompress, blobs),
-      processAll(needs.compress ?? [], compress, blobs),
+      processAll(
+        needs.compress ?? [],
+        (request) => compress(request, needs.compress?.length === 1),
+        blobs,
+      ),
     ]);
 
     signal?.throwIfAborted();

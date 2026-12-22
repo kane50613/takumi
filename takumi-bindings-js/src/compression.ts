@@ -69,10 +69,121 @@ export async function decompress({ data, length }: Compressed): Promise<Uint8Arr
  *
  * @internal
  */
-export async function compress({ data, level }: Uncompressed): Promise<Uint8Array> {
+export async function compress({ data, level }: Uncompressed, single = true): Promise<Uint8Array> {
   const zlib = nodeZlib();
 
-  return zlib ? deflateWithZlib(zlib, data, level) : deflateInBrowser(data);
+  if (!zlib) {
+    return deflateInBrowser(data);
+  }
+
+  // A PDF or animation can already have several streams in flight on the same host.
+  const count = single ? Math.min(Math.floor(data.length / (320 * 1024)), 8) : 1;
+
+  if (count >= 2 && typeof Buffer !== "undefined" && typeof zlib.createDeflate === "function") {
+    const result = await deflateSegments(zlib, data, level, count).catch(() => undefined);
+
+    if (result) {
+      return result;
+    }
+  }
+
+  return deflateWithZlib(zlib, data, level);
+}
+
+type Segment = { body: Uint8Array; a: number; b: number; length: number };
+
+/** Joins byte-aligned DEFLATE blocks and combines their Adler-32 sums as in zlib's adler32_combine. */
+async function deflateSegments(
+  zlib: Zlib,
+  data: Uint8Array,
+  level: number,
+  count: number,
+): Promise<Uint8Array | undefined> {
+  const stride = Math.ceil(data.length / count);
+  const parts = await Promise.all(
+    Array.from({ length: count }, (_, i) => deflateSegment(zlib, data, level, i * stride, stride)),
+  );
+  const bodies: Uint8Array[] = [];
+  const prime = 65521;
+  let a = 1;
+  let b = 0;
+
+  for (const part of parts) {
+    if (!part) {
+      return;
+    }
+
+    bodies.push(part.body);
+    b = (b + part.b + (a + prime - 1) * (part.length % prime)) % prime;
+    a = (a + part.a + prime - 1) % prime;
+  }
+
+  bodies.push(Uint8Array.of(b >>> 8, b, a >>> 8, a));
+
+  return Buffer.concat(bodies);
+}
+
+/** Seeds each part with the previous 32 KiB so distances refer to the same bytes after joining. */
+function deflateSegment(
+  zlib: Zlib,
+  data: Uint8Array,
+  level: number,
+  start: number,
+  stride: number,
+): Promise<Segment | undefined> {
+  const bytes = data.subarray(start, start + stride);
+  const last = start + stride >= data.length;
+
+  return new Promise((resolve, reject) => {
+    const stream = zlib.createDeflate({
+      level,
+      chunkSize: 64 * 1024,
+      dictionary: start ? data.subarray(start - 32 * 1024, start) : undefined,
+      flush: last ? zlib.constants.Z_NO_FLUSH : zlib.constants.Z_SYNC_FLUSH,
+    });
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let flushed = 0;
+
+    stream.on("error", reject);
+    stream.on("data", (chunk: Uint8Array) => {
+      chunks.push(chunk);
+      total += chunk.length;
+    });
+    stream.on("end", () => {
+      const block = Buffer.concat(chunks, total);
+      const header = start ? 6 : 2;
+
+      // RFC 1950 §2.2. Only the first header survives. A nonfinal part must end at the sync flush.
+      if (
+        total < header + 6 ||
+        Boolean(block.readUInt8(1) & 0x20) !== Boolean(start) ||
+        (!last &&
+          (flushed < header + 4 ||
+            flushed > total - 6 ||
+            block.readUInt32BE(flushed - 4) !== 0x0000ffff))
+      ) {
+        resolve(undefined);
+        return;
+      }
+
+      resolve({
+        body: block.subarray(start ? header : 0, last ? total - 4 : flushed),
+        a: block.readUInt16BE(total - 2),
+        b: block.readUInt16BE(total - 4),
+        length: bytes.length,
+      });
+    });
+
+    if (last) {
+      stream.end(bytes);
+    } else {
+      stream.write(bytes, () => {
+        flushed = total;
+        stream.end();
+      });
+    }
+  });
 }
 
 function deflateWithZlib(zlib: Zlib, data: Uint8Array, level: number): Promise<Uint8Array> {
