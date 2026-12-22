@@ -3,6 +3,14 @@ packages:
   "@takumi-rs/wasm": patch
 ---
 
-# Compress large images in parallel
+# Render large PNG images faster with Wasm
 
-Wasm renders can finish sooner when the host provides streaming zlib. A single input of at least 640 KiB can use up to eight compressors. The encoded bytes may change. Decoded pixels stay the same.
+Rendering a large PNG can finish sooner in Node.js and Bun. The PNG bytes can change even when every pixel stays the same.
+
+```ts
+const png = await renderer.render(card, { width: 1200, height: 630, format: "png" });
+
+// Before and after, the PNG decodes to the same pixels.
+// Compare the raw pixels if you need to check the rendered image.
+const pixels = await renderer.render(card, { width: 1200, height: 630, format: "raw" });
+```
