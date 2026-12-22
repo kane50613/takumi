@@ -16,5 +16,8 @@ takumi-raster.rustflags = [
 takumi-pdf.opt-level = "z"
 takumi-svg.opt-level = "z"
 takumi-wasm.opt-level = "z"
+# Fat LTO generates every crate's code with the flags of this one. `scripts/wasm-copies.ts` turns
+# the copies this leaves as `memory.copy` into shared functions.
+takumi-wasm.rustflags = ["-Cllvm-args=-max-store-memcpy=1"]
 harfrust.opt-level = "z"
 skrifa.opt-level = "z"
