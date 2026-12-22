@@ -38,10 +38,10 @@ pub struct PngEncoding {
 }
 
 /// Flat art deflates best unfiltered, where long runs repeat across rows.
-#[cfg(feature = "zlib")]
 const FLAT_PNG: PngEncoding = PngEncoding {
   level: 7,
   filtering: Filtering::None,
+  #[cfg(feature = "zlib")]
   segments: 1,
 };
 
@@ -53,8 +53,7 @@ const PHOTO_PNG: PngEncoding = PngEncoding {
   segments: 1,
 };
 
-/// libpng's defaults for color, which choose without deflating a sample: zlib's default level,
-/// and libpng's filter heuristic.
+/// libpng's defaults for photographs.
 #[cfg(not(feature = "zlib"))]
 const HOST_PNG: PngEncoding = PngEncoding {
   level: 6,
@@ -79,7 +78,6 @@ const SEGMENT_OUTPUT: usize = 2048;
 const MAX_SEGMENTS: usize = 8;
 
 /// Rows between the ones a [`PngEncoding`] samples.
-#[cfg(feature = "zlib")]
 const ROW_STRIDE: usize = 32;
 
 impl PngEncoding {
@@ -93,13 +91,47 @@ impl PngEncoding {
     }
   }
 
-  /// libpng's encoding for `pixels`, which a build without `zlib` takes, since sampling would
-  /// wait on its host.
+  /// Estimates runs of flat color without asking the host to deflate a sample.
   #[cfg(not(feature = "zlib"))]
   pub fn for_pixels(pixels: Pixels<'_>) -> Self {
-    match pixels.rows {
-      Rows::Rgba { .. } => HOST_PNG,
-      Rows::Indexed { .. } => HOST_INDEXED_PNG,
+    let Rows::Rgba { rgba, width, .. } = pixels.rows else {
+      return HOST_INDEXED_PNG;
+    };
+
+    if width < 2 || pixels.rows.rows() <= ROW_STRIDE {
+      return HOST_PNG;
+    }
+
+    let pixels = rgba.as_chunks::<4>().0;
+    let mut changes = 0;
+    let mut pairs = 0;
+
+    for (previous, current) in pixels
+      .chunks_exact(width)
+      .zip(pixels[width..].chunks_exact(width))
+      .step_by(ROW_STRIDE)
+    {
+      let mut detail = 0;
+
+      for ((pixel, left), up) in current[1..].iter().zip(current).zip(&previous[1..]) {
+        if pixel != left || pixel != up {
+          // A photo inside a flat card can dominate the bytes even when it covers little area.
+          changes += 1;
+          detail += 1;
+          if detail == 32 {
+            return HOST_PNG;
+          }
+        } else {
+          detail = 0;
+        }
+      }
+      pairs += width - 1;
+    }
+
+    if changes <= pairs / 5 {
+      FLAT_PNG
+    } else {
+      HOST_PNG
     }
   }
 
@@ -327,9 +359,11 @@ fn sample_rows(data: &[u8], row_bytes: usize) -> Option<Vec<u8>> {
   (band.len() >= 2 * row_bytes).then_some(band)
 }
 
-#[cfg(all(test, feature = "zlib"))]
+#[cfg(test)]
 mod tests {
-  use super::{Filtering, MAX_SEGMENTS, PngEncoding};
+  #[cfg(feature = "zlib")]
+  use super::MAX_SEGMENTS;
+  use super::{Filtering, Pixels, PngEncoding};
 
   fn band(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
     let pixel = &pixel;
@@ -348,9 +382,34 @@ mod tests {
       }
     });
 
-    assert_eq!(PngEncoding::pick(&rgba, 256).filtering, Filtering::None);
+    let encoding = PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap());
+
+    assert_eq!(encoding.filtering, Filtering::None);
+    assert_eq!(encoding.level, 7);
   }
 
+  #[cfg(not(feature = "zlib"))]
+  #[test]
+  fn host_keeps_filters_for_stripes_and_inset_detail() {
+    for rgba in [
+      band(256, 64, |x, _| [x as u8, 0, 0, 255]),
+      band(256, 64, |_, y| [0, y as u8, 0, 255]),
+      band(256, 64, |x, _| [x.min(48) as u8, 0, 0, 255]),
+      band(256, 64, |x, y| {
+        if x < 48 && y < 48 {
+          [x as u8, y as u8, 128, 255]
+        } else {
+          [128, 128, 128, 255]
+        }
+      }),
+    ] {
+      let encoding = PngEncoding::for_pixels(Pixels::rgb(&rgba, 256).unwrap());
+
+      assert_eq!(encoding.filtering, Filtering::Libpng);
+    }
+  }
+
+  #[cfg(feature = "zlib")]
   #[test]
   fn small_flat_art_deflates_in_one_segment() {
     let rgba = band(256, 64, |x, _| {
@@ -364,6 +423,7 @@ mod tests {
     assert_eq!(PngEncoding::pick(&rgba, 256).segments, 1);
   }
 
+  #[cfg(feature = "zlib")]
   #[test]
   fn detailed_flat_art_deflates_in_segments() {
     // Dark marks scattered over white, like a page of text.
@@ -392,6 +452,8 @@ mod tests {
       ]
     });
 
-    assert_eq!(PngEncoding::pick(&rgba, 256).filtering, Filtering::Adaptive);
+    let encoding = PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap());
+
+    assert_ne!(encoding.filtering, Filtering::None);
   }
 }

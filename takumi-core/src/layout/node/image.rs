@@ -170,9 +170,9 @@ mod tests {
 
   use serde_json::from_value;
 
-  #[cfg(any(feature = "svg", feature = "png"))]
+  #[cfg(any(feature = "svg", feature = "zlib"))]
   use super::resolve_image;
-  #[cfg(any(feature = "svg", feature = "png"))]
+  #[cfg(any(feature = "svg", feature = "zlib"))]
   use crate::{
     Fonts, context::RenderContext, resources::cache::Cache, style::SizingContext,
     viewport::Viewport,
@@ -183,7 +183,7 @@ mod tests {
   };
 
   /// A context with an empty cache.
-  #[cfg(any(feature = "svg", feature = "png"))]
+  #[cfg(any(feature = "svg", feature = "zlib"))]
   fn context() -> RenderContext {
     RenderContext::builder()
       .fonts(Fonts::default().snapshot())
