@@ -101,6 +101,10 @@ const IMAGES: &[&str] = &[
   "assets/images/yeecord.png",
   "assets/images/luma.svg",
   "assets/images/luma-cover-0dfbf65d-0f58-4941-947c-d84a5b131dc0.jpeg",
+  "takumi/tests/images/jpeg-plain.jpg",
+  "takumi/tests/images/jpeg-rgb.jpg",
+  "takumi/tests/images/jpeg-separate-scans.jpg",
+  "takumi/tests/images/jpeg-cmyk.jpg",
 ];
 
 const TEST_VIEWPORT: (u32, u32) = (1200, 630);

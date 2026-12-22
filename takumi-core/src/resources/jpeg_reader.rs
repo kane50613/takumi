@@ -201,17 +201,19 @@ impl<'a> JpegReader<'a> {
       return Err(Unsupported);
     }
 
-    self.height = u32::from(u16::from_be_bytes([h0, h1]));
-    self.width = u32::from(u16::from_be_bytes([w0, w1]));
-    self.progressive = progressive;
+    let height = u32::from(u16::from_be_bytes([h0, h1]));
+    let width = u32::from(u16::from_be_bytes([w0, w1]));
 
+    // A second frame changes nothing, as the scans before it still give an image.
     if !self.components.is_empty()
-      || self.width == 0
-      || self.height == 0
+      || width == 0
+      || height == 0
       || components.len() != 3 * usize::from(count)
     {
       return Err(Malformed);
     }
+    (self.width, self.height) = (width, height);
+    self.progressive = progressive;
 
     for &[id, sampling, quantization_index] in components.as_chunks().0 {
       // The samples of a lone component are the image's, whatever share of a unit they claim.
@@ -516,18 +518,22 @@ struct Entropy<'a> {
 }
 
 impl Entropy<'_> {
-  /// Continues after the next restart marker, when that is the marker that comes next.
+  /// Continues after the next restart marker, when that is the marker that comes next. Otherwise
+  /// stays at the marker or the end, so that no later call searches the same bytes.
   fn restart(&mut self) {
     let input = self.bits.input;
 
-    self.is_damaged = true;
-    if let Some(marker) = next_marker(input, self.bits.position)
-      && matches!(input[marker], 0xD0..=0xD7)
-    {
-      self.bits = Bits::new(input, marker + 1);
-      self.is_damaged = false;
-      self.predictions = [0; 4];
-      self.blocks_to_skip = 0;
+    match next_marker(input, self.bits.position) {
+      Some(marker) if matches!(input[marker], 0xD0..=0xD7) => {
+        self.bits = Bits::new(input, marker + 1);
+        self.is_damaged = false;
+        self.predictions = [0; 4];
+        self.blocks_to_skip = 0;
+      }
+      other => {
+        self.bits.position = other.map_or(input.len(), |marker| marker - 1);
+        self.is_damaged = true;
+      }
     }
   }
 
@@ -1062,7 +1068,7 @@ impl Component {
 
     if across == unit_across {
       full.copy_from_slice(narrow);
-    } else if is_blended {
+    } else if is_blended && 2 * across == unit_across {
       double(narrow, full);
     } else {
       for (x, sample) in full.iter_mut().enumerate() {
@@ -1350,6 +1356,71 @@ mod tests {
     assert!(bare.len() < file.len());
     assert_eq!(read(&bare), read(&file));
     assert_eq!(read(&without(&file, 0xC0)), Err(DecodeFailure::Malformed));
+  }
+
+  /// `file` with the sampling factors of its components replaced.
+  fn sampled(file: &[u8], sampling: [u8; 3]) -> Vec<u8> {
+    let mut file = file.to_vec();
+    let frame = file
+      .windows(2)
+      .position(|pair| pair == [0xFF, 0xC0])
+      .unwrap();
+
+    for (index, factors) in sampling.into_iter().enumerate() {
+      file[frame + 11 + 3 * index] = factors;
+    }
+    file
+  }
+
+  #[test]
+  fn factors_that_do_not_divide_read_as_an_image() {
+    let file = encoded(ColorType::Rgb, 3, |encoder| {
+      encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
+    });
+
+    for sampling in [
+      [0x41, 0x31, 0x21],
+      [0x14, 0x13, 0x12],
+      [0x33, 0x22, 0x11],
+      [0x23, 0x32, 0x44],
+    ] {
+      let pixels = read(&sampled(&file, sampling)).unwrap();
+
+      assert_eq!(
+        pixels.len(),
+        usize::from(SIZE.0) * usize::from(SIZE.1) * 4,
+        "{sampling:x?}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_second_frame_changes_nothing() {
+    let file = encoded(ColorType::Rgb, 3, |encoder| encoder.set_progressive(true));
+    let expected = read(&file).unwrap();
+    let mut file = file[..file.len() - 2].to_vec();
+
+    file.extend([
+      0xFF, 0xC2, 0, 17, 8, 1, 0, 1, 0, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0,
+    ]);
+    assert!(read(&file) == Ok(expected));
+  }
+
+  /// Without the restart markers it declares, each unit would search the rest of the file for one.
+  #[test]
+  fn missing_restart_markers_are_searched_for_once() {
+    let mut file = without(&encoded(ColorType::Luma, 1, |_| {}), 0xDD);
+    let frame = file
+      .windows(2)
+      .position(|pair| pair == [0xFF, 0xC0])
+      .unwrap();
+
+    file[frame + 5..frame + 9].copy_from_slice(&[0x10, 0, 0x10, 0]);
+    file.splice(2..2, [0xFF, 0xDD, 0, 4, 0, 1]);
+    file.truncate(file.len() - 2);
+    file.resize(file.len() + (4 << 20), 0);
+
+    assert_eq!(read(&file).unwrap().len(), 0x1000 * 0x1000 * 4);
   }
 
   #[test]
