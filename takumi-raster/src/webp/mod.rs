@@ -12,9 +12,9 @@ mod libwebp;
 mod portable;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use libwebp::{encode_animated_webp, write_webp_lossless, write_webp_lossy};
+pub(crate) use libwebp::{encode_animated_webp, encode_lossless, encode_lossy};
 #[cfg(target_arch = "wasm32")]
-pub(crate) use portable::{encode_animated_webp, write_webp_lossless};
+pub(crate) use portable::{encode_animated_webp, encode_lossless};
 
 pub(super) const U24_MAX: u32 = 0xffffff;
 

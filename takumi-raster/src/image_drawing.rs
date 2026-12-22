@@ -18,7 +18,7 @@ use crate::{
 
 struct PreparedImage {
   image: RenderedImage,
-  logical_to_source: Affine,
+  to_source: Affine,
   offset: Point<f32>,
 }
 
@@ -73,7 +73,7 @@ fn process_image_for_object_fit(
         context,
         &SvgPixmapRasterizer,
       )?),
-      logical_to_source: Affine::IDENTITY,
+      to_source: Affine::IDENTITY,
       offset: crop_origin + clipped.origin,
     }));
   }
@@ -101,7 +101,7 @@ fn process_image_for_object_fit(
   };
   // One division from the drawn buffer's size, so a buffer decoded at the placement's size maps
   // back through exactly the identity.
-  let logical_to_source = match &rendered {
+  let to_source = match &rendered {
     RenderedImage::Sampled { source, .. }
       if placement.size.width != 0.0 && placement.size.height != 0.0 =>
     {
@@ -115,7 +115,7 @@ fn process_image_for_object_fit(
 
   Ok(Some(PreparedImage {
     image: rendered,
-    logical_to_source,
+    to_source,
     offset: crop_origin + clipped.origin,
   }))
 }
@@ -188,9 +188,9 @@ pub(crate) fn draw_image(
         return Ok(());
       };
       // The image's pixels the drawn rect shows, Blink's source rect, as cc rounds it out.
-      let (left, top) = prepared.logical_to_source.transform_point(0.0, 0.0);
+      let (left, top) = prepared.to_source.transform_point(0.0, 0.0);
       let (right, bottom) = prepared
-        .logical_to_source
+        .to_source
         .transform_point(width as f32, height as f32);
       let Some(subset) = IntRect::round_out(Rect {
         left,
@@ -200,7 +200,7 @@ pub(crate) fn draw_image(
       }) else {
         return Ok(());
       };
-      let Some(source_to_logical) = prepared.logical_to_source.skia_invert() else {
+      let Some(source_to_logical) = prepared.to_source.skia_invert() else {
         return Ok(());
       };
       let decoded = DecodedImage::new(
@@ -212,7 +212,7 @@ pub(crate) fn draw_image(
       let Some(pixmap) = decoded.pixmap(image) else {
         return Ok(());
       };
-      let logical_to_source = decoded.image_to_pixmap() * prepared.logical_to_source;
+      let to_source = decoded.image_to_pixmap() * prepared.to_source;
 
       if let Some(clip) = rounded_clip {
         ImageRect::new(offset, width as f32, height as f32).draw_clipped(
@@ -220,7 +220,7 @@ pub(crate) fn draw_image(
           context,
           clip,
           pixmap.into(),
-          logical_to_source,
+          to_source,
           algorithm,
         )?;
         return Ok(());
@@ -232,7 +232,7 @@ pub(crate) fn draw_image(
         BorderProperties::default(),
         context.transform * image_to_box,
         SamplingOptions {
-          logical_to_source,
+          to_source,
           algorithm,
         },
         BlendMode::Normal,
@@ -258,14 +258,14 @@ impl ImageRect {
   }
 
   /// Draws `source` over the rect, clipped to `clip`, finding each drawn pixel's source through
-  /// `logical_to_source` from the image's own coordinates.
+  /// `to_source` from the image's own coordinates.
   fn draw_clipped(
     &self,
     canvas: &mut Canvas,
     context: &RenderContext,
     clip: ClipBox,
     source: PaintSource<'_>,
-    logical_to_source: Affine,
+    to_source: Affine,
     algorithm: ImageScalingAlgorithm,
   ) -> Result<()> {
     let image = FillShape::RoundedRect {
@@ -280,7 +280,7 @@ impl ImageRect {
         &image,
         Affine::IDENTITY,
         source,
-        logical_to_source * Affine::translation(-self.offset.x, -self.offset.y),
+        to_source * Affine::translation(-self.offset.x, -self.offset.y),
         algorithm,
       );
       device.pop_clip();

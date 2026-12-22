@@ -129,8 +129,7 @@ fn read_through(
   let size = layer.size;
   let to_pixels = Affine::translation(-layer.origin.x as f32, -layer.origin.y as f32) * to_upright;
   let source = viewport.clamp_bounds(crop)?;
-  let raw = canvas.read_region(viewport.to_local(source));
-  let source_pixmap = Pixmap::from_vec(raw, Size::new(source.width, source.height))?;
+  let source_pixmap = canvas.copy_region(viewport.to_local(source))?;
   let shader = ImageShader::new(
     source_pixmap.as_ref(),
     to_pixels * Affine::translation(source.left as f32, source.top as f32),

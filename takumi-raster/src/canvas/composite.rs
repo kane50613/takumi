@@ -4,9 +4,8 @@ use crate::pixmap::PixmapMut;
 use takumi_core::geometry::{Point, Rect, Size};
 
 use super::{
-  MASK_RUN, MaskSamplingOptions, MaskView, PaintSource,
+  MASK_RUN, MaskView, PaintSource, SamplingOptions,
   blit::{OverlayBounds, active_span, blend_row_masked},
-  mask::MaskRow,
   paint_source::ResolvedSource,
   whole_pixel_translation,
 };
@@ -70,7 +69,7 @@ impl DestRegion {
 #[derive(Clone, Copy)]
 pub(super) struct Options<'a> {
   pub placement: Placement,
-  pub sampling: MaskSamplingOptions,
+  pub sampling: SamplingOptions,
   pub mode: BlendMode,
   pub combined_mask: Option<MaskView<'a>>,
 }
@@ -87,7 +86,7 @@ impl Options<'_> {
 
     Bilerp::for_draw(
       Rect::from_xywh(left as f32, top as f32, width as f32, height as f32),
-      self.sampling.canvas_to_source,
+      self.sampling.to_source,
     )
   }
 }
@@ -285,12 +284,9 @@ fn try_translation_blit(
   options: &Options<'_>,
   region: DestRegion,
 ) -> bool {
-  let Some(sample_offset) = whole_pixel_translation(options.sampling.canvas_to_source) else {
+  let Some(sample_offset) = whole_pixel_translation(options.sampling.to_source) else {
     return false;
   };
-  if options.sampling.sample_bias != (Point { x: 0.5, y: 0.5 }) {
-    return false;
-  }
   let Some(source_pixmap) = source.as_pixmap_ref() else {
     return false;
   };
@@ -357,17 +353,16 @@ fn source_general(
   region: DestRegion,
 ) {
   let bounds = region.bounds;
-  let bias = options.sampling.sample_bias;
   let mut raster = None;
   let resolved = source.resolve_for_sampling(bounds, options.sampling.algorithm, &mut raster);
   let bilerp = options.bilerp();
 
   if let Some(rows) = ScaledRows::new(
     resolved,
-    options.sampling.canvas_to_source,
+    options.sampling.to_source,
     options.sampling.algorithm,
     bilerp,
-    bounds.x_min as f32 + bias.x,
+    bounds.x_min as f32 + 0.5,
     region.span(),
   ) {
     source_scaled_rows(pixmap, mask, &rows, options, region);
@@ -379,7 +374,7 @@ fn source_general(
 
   PixelSampler {
     resolved,
-    transform: options.sampling.canvas_to_source,
+    transform: options.sampling.to_source,
     algorithm: options.sampling.algorithm,
     bilerp,
     mode: options.mode,
@@ -392,8 +387,8 @@ fn source_general(
     |dest_y| {
       options
         .sampling
-        .canvas_to_source
-        .transform_point(bounds.x_min as f32 + bias.x, dest_y as f32 + bias.y)
+        .to_source
+        .transform_point(bounds.x_min as f32 + 0.5, dest_y as f32 + 0.5)
     },
     |dest_y| Some(&mask[region.mask_row(dest_y)]),
   );
@@ -461,12 +456,11 @@ impl PixelSampler<'_> {
         sample_y += self.transform.b;
 
         if let Some(src) = sampled {
-          blend_sampled(
+          blend_clipped(
             &mut pixels[dst_row + i],
             src,
             mask_alpha,
-            combined_row,
-            i,
+            combined_row.map_or(u8::MAX, |row| row.alpha_at_offset(i)),
             self.mode,
           );
         }
@@ -496,7 +490,7 @@ fn source_scaled_rows(
       continue;
     }
 
-    rows.fill(dest_y as f32 + options.sampling.sample_bias.y, &mut row);
+    rows.fill(dest_y as f32 + 0.5, &mut row);
 
     let mask_row = &mask[region.mask_row(dest_y)];
     let dst_row = &mut pixels[region.dst_row(dest_y)];
@@ -522,24 +516,6 @@ fn source_scaled_rows(
     }
     composite_premultiplied_over_row(dst_row, &row);
   }
-}
-
-#[inline(always)]
-fn blend_sampled(
-  dst: &mut [u8; 4],
-  src: [u8; 4],
-  mask_alpha: u8,
-  combined_row: Option<MaskRow<'_>>,
-  offset: usize,
-  mode: BlendMode,
-) {
-  blend_clipped(
-    dst,
-    src,
-    mask_alpha,
-    combined_row.map_or(u8::MAX, |row| row.alpha_at_offset(offset)),
-    mode,
-  );
 }
 
 /// `src` over `dst` in `mode` under the shape's `coverage` and the clip's `clip`. In `normal` mode
@@ -619,9 +595,8 @@ mod scaled_rows_tests {
 
     let options = Options {
       placement,
-      sampling: MaskSamplingOptions {
-        canvas_to_source: transform,
-        sample_bias: Point { x: 0.5, y: 0.5 },
+      sampling: SamplingOptions {
+        to_source: transform,
         algorithm: ImageScalingAlgorithm::Auto,
       },
       mode,

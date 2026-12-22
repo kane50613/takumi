@@ -373,7 +373,7 @@ pub(crate) fn draw_bitmap_glyph(
   let level = (algorithm != ImageScalingAlgorithm::Pixelated)
     .then(|| mipmap_level(source, transform))
     .flatten();
-  let (pixels, logical_to_source) = level
+  let (pixels, to_source) = level
     .as_ref()
     .map_or((source, Affine::IDENTITY), |(level, image_to_level)| {
       (level.as_ref(), *image_to_level)
@@ -385,7 +385,7 @@ pub(crate) fn draw_bitmap_glyph(
     Default::default(),
     transform,
     SamplingOptions {
-      logical_to_source,
+      to_source,
       algorithm,
     },
     BlendMode::Normal,

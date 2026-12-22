@@ -1,4 +1,4 @@
-use std::{borrow::Cow, io::Write};
+use std::io::Write;
 
 use takumi_core::resources::webp_writer::{MAX_SIDE, encode_webp_lossless};
 
@@ -30,12 +30,8 @@ fn encode(image: &Bitmap, has_alpha: bool) -> Result<Vec<u8>> {
     .ok_or_else(|| WebPError::InvalidEncodedData.into())
 }
 
-pub(crate) fn write_webp_lossless(
-  image: Cow<'_, Bitmap>,
-  destination: &mut impl Write,
-) -> Result<()> {
-  destination.write_all(&encode(&image, has_any_alpha_pixel(&image))?)?;
-  Ok(())
+pub(crate) fn encode_lossless(image: &Bitmap) -> Result<Vec<u8>> {
+  encode(image, has_any_alpha_pixel(image))
 }
 
 fn validate_u24_dimension(name: &'static str, value: u32) -> Result<()> {

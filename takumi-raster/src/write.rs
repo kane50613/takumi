@@ -17,16 +17,16 @@ use takumi_core::resources::{
 };
 use typed_builder::TypedBuilder;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::webp::encode_lossy;
 /// Encode a sequence of RGBA frames into an animated WebP and write to `destination`.
 pub use crate::webp::write_animated_webp;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::webp::write_webp_lossy;
 use crate::{
   Result,
   error::Error,
   palette::Palette,
   render::{SequentialScene, animation_frames},
-  webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
+  webp::{encode_animated_webp, encode_lossless, has_any_alpha_pixel},
 };
 
 /// Lossy-encoding quality, clamped to the `0..=100` range (higher means better
@@ -366,32 +366,26 @@ pub fn write_image_deflating(
   image: &Bitmap,
   format: OutputFormat,
 ) -> Result<Deflating<Result<Vec<u8>>>> {
-  let mut buffer = Vec::new();
-
-  match format {
+  let file = match format {
     OutputFormat::Jpeg { quality } => {
       let side = |side: u32| u16::try_from(side).map_err(Error::encode);
 
-      buffer = encode_jpeg(
+      encode_jpeg(
         image.as_raw(),
         (side(image.width())?, side(image.height())?),
         quality.get(),
         u64::from(image.width()) * u64::from(image.height()) <= OPTIMIZED_JPEG_MAX_PIXELS,
       )
-      .ok_or_else(|| Error::encode(io::Error::from(io::ErrorKind::InvalidInput)))?;
+      .ok_or_else(|| Error::encode(io::Error::from(io::ErrorKind::InvalidInput)))?
     }
     OutputFormat::Png => return Ok(encode_png(image)?.map(Ok)),
     #[cfg(not(target_arch = "wasm32"))]
-    OutputFormat::WebP { quality } => {
-      write_webp_lossy(Cow::Borrowed(image), &mut buffer, quality)?;
-    }
-    OutputFormat::WebPLossless => {
-      write_webp_lossless(Cow::Borrowed(image), &mut buffer)?;
-    }
+    OutputFormat::WebP { quality } => encode_lossy(image, quality)?,
+    OutputFormat::WebPLossless => encode_lossless(image)?,
     OutputFormat::Ico => return encode_ico(image),
-  }
+  };
 
-  Ok(Deflating::ready(Ok(buffer)))
+  Ok(Deflating::ready(Ok(file)))
 }
 
 /// `image` as a PNG of palette indices where it has few enough colors, and otherwise of RGB, or

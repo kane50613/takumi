@@ -260,7 +260,7 @@ impl ColorTile {
     self.height
   }
 
-  pub(crate) fn get_pixel(&self, _x: u32, _y: u32) -> [u8; 4] {
+  pub(crate) fn color(&self) -> [u8; 4] {
     self.premultiplied
   }
 }
@@ -410,7 +410,7 @@ impl BackgroundTile {
       Self::SampledBitmap { .. } => self
         .sampled_bitmap_view()
         .map_or([0; 4], |view| view.sample(x, y)),
-      Self::Color(t) => t.get_pixel(x, y),
+      Self::Color(t) => t.color(),
     }
   }
 
@@ -728,7 +728,7 @@ fn rasterize_pattern(
         continue;
       }
       let color = match (&content, source, source_per_tile) {
-        (BackgroundTile::Color(tile), ..) => tile.get_pixel(0, 0),
+        (BackgroundTile::Color(tile), ..) => tile.color(),
         (_, Some(source), Some(scale)) => interpolate(
           source,
           algorithm,
