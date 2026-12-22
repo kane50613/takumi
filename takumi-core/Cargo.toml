@@ -35,10 +35,6 @@ rustc-hash.workspace = true
 workspace = true
 optional = true
 
-[target.'cfg(target_arch = "wasm32")'.dependencies.image-webp]
-workspace = true
-optional = true
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.libwebp-sys]
 workspace = true
 optional = true
@@ -105,7 +101,9 @@ png = ["dep:crc32fast"]
 # `resources::deflate::Deflating` its caller finishes with the streams its host deflates.
 zlib = ["png", "dep:libz-rs-sys", "dep:zlib-rs"]
 jpeg = []
-webp = ["dep:image-webp", "dep:libwebp-sys"]
+webp = ["webp-reader", "dep:libwebp-sys"]
+# `resources::webp_reader`, which reads WebP where libwebp is not linked.
+webp-reader = []
 gif = ["dep:gif"]
 # Parsing HTML markup into a node tree, as `html::from_html` does.
 html = []
