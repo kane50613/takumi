@@ -8,7 +8,7 @@ import type {
   RenderOptions,
   SvgRenderOptions,
 } from "@takumi-rs/core";
-import type { RenderInput, Reported } from "@takumi-rs/bindings-js";
+import type { RenderInput } from "@takumi-rs/bindings-js";
 import type {
   MeasuredSize,
   MeasureOptions,
@@ -24,24 +24,9 @@ export type RenderedImage = Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>;
  * that the native and the WebAssembly renderer both fit.
  */
 export type BackendRenderer = {
-  render(
-    source: unknown,
-    options: RenderOptions & { report: true },
-  ): Promise<Reported<RenderedImage>>;
   render(source: unknown, options: RenderOptions): Promise<RenderedImage>;
-  renderSvg(
-    source: unknown,
-    options: SvgRenderOptions & { report: true },
-  ): Promise<Reported<string>>;
   renderSvg(source: unknown, options: SvgRenderOptions): Promise<string>;
-  measure(
-    source: unknown,
-    options: RenderOptions & { report: true },
-  ): Promise<Reported<MeasuredNode>>;
   measure(source: unknown, options: RenderOptions): Promise<MeasuredNode>;
-  renderAnimation(
-    options: RenderAnimationOptions & { report: true },
-  ): Promise<Reported<RenderedImage>>;
   renderAnimation(options: RenderAnimationOptions): Promise<RenderedImage>;
   registerFont(font: FontLoader): Promise<unknown>;
   clearCache(kind?: CacheKind): void;
@@ -62,7 +47,7 @@ export type PdfBackend = {
     renderer: BackendRenderer,
     node: RenderInput,
     options?: PdfRenderOptions,
-  ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>>;
+  ): Promise<Uint8Array<ArrayBuffer>>;
   measurePdf(
     renderer: BackendRenderer,
     node: RenderInput,

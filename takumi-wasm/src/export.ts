@@ -24,13 +24,13 @@ import {
   isBytes,
   isText,
   jobFontBackend,
+  observeFonts,
   runJob,
   splitExtras,
   throwingCoded,
   toNativeSource,
 } from "@takumi-rs/bindings-js";
 import type {
-  Reported,
   BackendAnimationOptions,
   BackendRenderOptions,
   BackendSvgOptions,
@@ -85,70 +85,28 @@ export class Renderer {
     bind(this, { inner: this.inner, fonts: this.fonts });
   }
 
-  render(
-    source: Child | JsxChild[],
-    options: RenderOptions & { report: true },
-  ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-  render(source: Child | JsxChild[], options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
   async render(
     source: Child | JsxChild[],
     options: RenderOptions = {},
-  ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
-    const reported = await this.run(source, options, "image", isBytes);
-
-    return options.report ? reported : reported.output;
+  ): Promise<Uint8Array<ArrayBuffer>> {
+    return this.run(source, options, "image", isBytes);
   }
 
-  renderAsDataUrl(
-    source: Child | JsxChild[],
-    options: RenderOptions & { report: true },
-  ): Promise<Reported<string>>;
-  renderAsDataUrl(source: Child | JsxChild[], options?: RenderOptions): Promise<string>;
-  async renderAsDataUrl(
-    source: Child | JsxChild[],
-    options: RenderOptions = {},
-  ): Promise<string | Reported<string>> {
-    const reported = await this.run(source, options, "dataUrl", isText);
-
-    return options.report ? reported : reported.output;
+  async renderAsDataUrl(source: Child | JsxChild[], options: RenderOptions = {}): Promise<string> {
+    return this.run(source, options, "dataUrl", isText);
   }
 
-  renderSvg(
-    source: Child | JsxChild[],
-    options: SvgRenderOptions & { report: true },
-  ): Promise<Reported<string>>;
-  renderSvg(source: Child | JsxChild[], options?: SvgRenderOptions): Promise<string>;
-  async renderSvg(
-    source: Child | JsxChild[],
-    options: SvgRenderOptions = {},
-  ): Promise<string | Reported<string>> {
+  async renderSvg(source: Child | JsxChild[], options: SvgRenderOptions = {}): Promise<string> {
+    observeFonts(options);
     await loadChunk("svg", () => import("@takumi-rs/wasm/chunks/svg"));
-    const reported = await this.run(source, options, "svg", isText);
-
-    return options.report ? reported : reported.output;
+    return this.run(source, options, "svg", isText);
   }
 
-  measure(
-    source: Child | JsxChild[],
-    options: RenderOptions & { report: true },
-  ): Promise<Reported<MeasuredNode>>;
-  measure(source: Child | JsxChild[], options?: RenderOptions): Promise<MeasuredNode>;
-  async measure(
-    source: Child | JsxChild[],
-    options: RenderOptions = {},
-  ): Promise<MeasuredNode | Reported<MeasuredNode>> {
-    const reported = await this.run(source, options, "measure", isMeasured);
-
-    return options.report ? reported : reported.output;
+  async measure(source: Child | JsxChild[], options: RenderOptions = {}): Promise<MeasuredNode> {
+    return this.run(source, options, "measure", isMeasured);
   }
 
-  renderAnimation(
-    options: RenderAnimationOptions & { report: true },
-  ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-  renderAnimation(options: RenderAnimationOptions): Promise<Uint8Array<ArrayBuffer>>;
-  async renderAnimation(
-    options: RenderAnimationOptions,
-  ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
+  async renderAnimation(options: RenderAnimationOptions): Promise<Uint8Array<ArrayBuffer>> {
     const {
       extras,
       layout: { scenes, ...layout },
@@ -157,15 +115,13 @@ export class Renderer {
 
     await loadRaster();
 
-    const reported = await runJob(
+    return runJob(
       this.fonts,
       extras,
       this.inner,
       (plan, images) => this.inner.beginAnimation({ ...layout, scenes: sources, images }, plan),
       isBytes,
     );
-
-    return options.report ? reported : reported.output;
   }
 
   /** Renders `source` under `options` as `output`, fetching what it draws. */
@@ -174,7 +130,7 @@ export class Renderer {
     options: RenderOptions | SvgRenderOptions,
     output: "image" | "dataUrl" | "svg" | "measure",
     isOutput: (output: unknown) => output is T,
-  ): Promise<Reported<T>> {
+  ): Promise<T> {
     const { extras, layout } = splitExtras(options);
     const native = toNativeSource(source);
 

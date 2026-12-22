@@ -99,8 +99,8 @@ export function messageOf(cause: unknown): string {
 }
 
 /**
- * Where a render's warnings go: `onWarning` when the caller gave one, each warning on its own so a
- * handler that throws cannot fail the render or keep the rest from it, else the logger.
+ * Where a render's warnings go: `onWarning` when the caller gave one, whose errors reach the render,
+ * else the logger.
  *
  * @internal
  */
@@ -113,11 +113,7 @@ export function reporter(
 
   return (warnings) => {
     for (const warning of warnings) {
-      try {
-        onWarning(warning);
-      } catch {
-        // A handler that throws must not fail the render that gave the warning.
-      }
+      onWarning(warning);
     }
   };
 }

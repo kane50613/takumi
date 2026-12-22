@@ -28,7 +28,6 @@ import {
   toNativeSource,
 } from "@takumi-rs/bindings-js";
 import type {
-  Reported,
   RenderInput,
   BackendAnimationOptions,
   BackendRenderOptions,
@@ -58,7 +57,6 @@ export type RenderOptions = BackendRenderOptions<RenderOptionsInternal>;
 export type RenderAnimationOptions = BackendAnimationOptions<RenderAnimationOptionsInternal>;
 export type SvgRenderOptions = BackendSvgOptions<SvgRenderOptionsInternal>;
 
-/** Whether `output` is a measured node. */
 /** Whether `output` is a Node.js buffer. */
 function isBuffer(output: unknown): output is Buffer<ArrayBuffer> {
   return isBytes(output) && Buffer.isBuffer(output);
@@ -98,18 +96,8 @@ function bindingOf(renderer: Renderer) {
 export function renderPdf(
   renderer: Renderer,
   node: RenderInput,
-  options: PdfRenderOptions & { report: true },
-): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-export function renderPdf(
-  renderer: Renderer,
-  node: RenderInput,
   options?: PdfRenderOptions,
-): Promise<Uint8Array<ArrayBuffer>>;
-export function renderPdf(
-  renderer: Renderer,
-  node: RenderInput,
-  options?: PdfRenderOptions,
-): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const { inner, fonts } = bindingOf(renderer);
 
   return renderPdfOn(inner, fonts, node, options);
@@ -136,69 +124,34 @@ export class Renderer {
     bindings.set(this, { inner: this.inner, fonts: this.fonts });
   }
 
-  render(
-    source: Child | JsxChild[],
-    options: RenderOptions & { report: true },
-  ): Promise<Reported<Buffer<ArrayBuffer>>>;
-  render(source: Child | JsxChild[], options?: RenderOptions): Promise<Buffer<ArrayBuffer>>;
   async render(
     source: Child | JsxChild[],
     options: RenderOptions = {},
-  ): Promise<Buffer<ArrayBuffer> | Reported<Buffer<ArrayBuffer>>> {
-    const reported = await this.run(source, options, "image", isBuffer);
-
-    return options.report ? reported : reported.output;
+  ): Promise<Buffer<ArrayBuffer>> {
+    return this.run(source, options, "image", isBuffer);
   }
 
-  renderSvg(
-    source: Child | JsxChild[],
-    options: SvgRenderOptions & { report: true },
-  ): Promise<Reported<string>>;
-  renderSvg(source: Child | JsxChild[], options?: SvgRenderOptions): Promise<string>;
-  async renderSvg(
-    source: Child | JsxChild[],
-    options: SvgRenderOptions = {},
-  ): Promise<string | Reported<string>> {
-    const reported = await this.run(source, options, "svg", isText);
-
-    return options.report ? reported : reported.output;
+  async renderSvg(source: Child | JsxChild[], options: SvgRenderOptions = {}): Promise<string> {
+    return this.run(source, options, "svg", isText);
   }
 
-  measure(
-    source: Child | JsxChild[],
-    options: RenderOptions & { report: true },
-  ): Promise<Reported<MeasuredNode>>;
-  measure(source: Child | JsxChild[], options?: RenderOptions): Promise<MeasuredNode>;
-  async measure(
-    source: Child | JsxChild[],
-    options: RenderOptions = {},
-  ): Promise<MeasuredNode | Reported<MeasuredNode>> {
-    const reported = await this.run(source, options, "measure", isMeasured);
-
-    return options.report ? reported : reported.output;
+  async measure(source: Child | JsxChild[], options: RenderOptions = {}): Promise<MeasuredNode> {
+    return this.run(source, options, "measure", isMeasured);
   }
 
-  renderAnimation(
-    options: RenderAnimationOptions & { report: true },
-  ): Promise<Reported<Buffer<ArrayBuffer>>>;
-  renderAnimation(options: RenderAnimationOptions): Promise<Buffer<ArrayBuffer>>;
-  async renderAnimation(
-    options: RenderAnimationOptions,
-  ): Promise<Buffer<ArrayBuffer> | Reported<Buffer<ArrayBuffer>>> {
+  async renderAnimation(options: RenderAnimationOptions): Promise<Buffer<ArrayBuffer>> {
     const {
       extras,
       layout: { scenes, ...layout },
     } = splitExtras(options);
     const sources = scenes.map((scene) => ({ ...scene, node: toNativeSource(scene.node) }));
-    const reported = await runJob(
+    return runJob(
       this.fonts,
       extras,
       this.inner,
       (plan, images) => this.inner.beginAnimation({ ...layout, scenes: sources, images }, plan),
       isBuffer,
     );
-
-    return options.report ? reported : reported.output;
   }
 
   /** Renders `source` under `options` as `output`, fetching what it draws. */
@@ -207,7 +160,7 @@ export class Renderer {
     options: RenderOptions | SvgRenderOptions,
     output: "image" | "svg" | "measure",
     isOutput: (output: unknown) => output is T,
-  ): Promise<Reported<T>> {
+  ): Promise<T> {
     const { extras, layout } = splitExtras(options);
     const native = toNativeSource(source);
 

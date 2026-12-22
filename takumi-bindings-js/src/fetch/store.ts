@@ -193,6 +193,10 @@ export const downloads: {
   clear(): void;
 } = {
   configure({ maxBytes }: DownloadsOptions): void {
+    if (maxBytes !== undefined && !(maxBytes >= 0)) {
+      throw new RangeError(`\`downloads.maxBytes\` must be a number from 0, got ${maxBytes}`);
+    }
+
     const state = downloadsState();
 
     state.configured = maxBytes !== undefined;

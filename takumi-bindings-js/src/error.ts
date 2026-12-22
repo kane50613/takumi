@@ -1,9 +1,5 @@
-import type { TakumiWarning } from "./types";
-
 /** What went wrong, so a caller can branch on it without reading the message. */
 export type TakumiErrorCode =
-  /** A render with `strict` gave a warning it names. */
-  | "warnings"
   /** A node tree, markup, style sheet, or option that cannot be read, or a value out of range. */
   | "invalid-input"
   /** A font that failed to load or decode where the call needed it. */
@@ -15,10 +11,7 @@ export type TakumiErrorCode =
   /** Anything takumi does not expect to fail. */
   | "internal";
 
-/** The codes a binding throws its errors with. */
-type BindingErrorCode = Exclude<TakumiErrorCode, "warnings">;
-
-const bindingErrorCodes: ReadonlySet<string> = new Set<BindingErrorCode>([
+const bindingErrorCodes: ReadonlySet<string> = new Set<TakumiErrorCode>([
   "invalid-input",
   "font",
   "image",
@@ -26,62 +19,28 @@ const bindingErrorCodes: ReadonlySet<string> = new Set<BindingErrorCode>([
   "internal",
 ]);
 
-function isBindingErrorCode(code: unknown): code is BindingErrorCode {
+function isBindingErrorCode(code: unknown): code is TakumiErrorCode {
   return typeof code === "string" && bindingErrorCodes.has(code);
 }
 
-/**
- * Marks a {@link TakumiError} across the copies of this module each takumi package bundles, where
- * `instanceof` would see different classes.
- */
+/** Marks a {@link TakumiError} across the copies of this module each takumi package bundles. */
 const brand = Symbol.for("takumi.error");
 
 /** An error takumi raises on purpose, with a code to branch on. */
 export class TakumiError extends Error {
-  readonly code: TakumiErrorCode;
-  /** The warnings that failed a `strict` render. */
-  readonly warnings?: TakumiWarning[];
+  /** Matches a {@link TakumiError} from any takumi package, since each bundles its own copy of this class. */
+  static override [Symbol.hasInstance](value: unknown): value is TakumiError {
+    return typeof value === "object" && value !== null && Reflect.get(value, brand) === true;
+  }
 
-  constructor(
-    code: TakumiErrorCode,
-    message: string,
-    options: { cause?: unknown; warnings?: TakumiWarning[] } = {},
-  ) {
+  readonly code: TakumiErrorCode;
+
+  constructor(code: TakumiErrorCode, message: string, options: { cause?: unknown } = {}) {
     super(message, { cause: options.cause });
     this.name = "TakumiError";
     this.code = code;
-    this.warnings = options.warnings;
     Object.defineProperty(this, brand, { value: true });
   }
-}
-
-/** Whether `value` is a {@link TakumiError} from any takumi package. */
-export function isTakumiError(value: unknown): value is TakumiError {
-  return typeof value === "object" && value !== null && Reflect.get(value, brand) === true;
-}
-
-/** Which warnings fail a render: any for `true`, or those whose code it lists. */
-export type StrictOption = boolean | string[];
-
-/**
- * Rejects with a `"warnings"` {@link TakumiError} when `strict` names any of `warnings`.
- *
- * @internal
- */
-export function assertStrict(warnings: TakumiWarning[], strict: StrictOption | undefined): void {
-  const failing = warnings.filter(
-    ({ code }) => strict === true || (Array.isArray(strict) && strict.includes(code)),
-  );
-
-  if (failing.length === 0) {
-    return;
-  }
-
-  throw new TakumiError(
-    "warnings",
-    `The render gave ${failing.length === 1 ? "a warning" : `${failing.length} warnings`} that strict fails on: ${failing.map(({ message }) => message).join(" ")}`,
-    { warnings: failing },
-  );
 }
 
 /**
@@ -90,7 +49,7 @@ export function assertStrict(warnings: TakumiWarning[], strict: StrictOption | u
  * @internal
  */
 export function codedError(error: unknown): unknown {
-  if (!(error instanceof Error) || isTakumiError(error)) {
+  if (!(error instanceof Error) || error instanceof TakumiError) {
     return error;
   }
 

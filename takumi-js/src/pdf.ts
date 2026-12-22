@@ -1,4 +1,4 @@
-import type { RenderInput, Reported } from "@takumi-rs/bindings-js";
+import type { RenderInput } from "@takumi-rs/bindings-js";
 import type {
   MeasuredSize,
   MeasureOptions as MeasurePdfOptions,
@@ -12,13 +12,7 @@ export type { MeasurePdfOptions, RenderPdfOptions };
 
 /** The functions that write PDFs, on the shared renderer or one of your own. */
 export type PdfFunctions = {
-  renderPdf: {
-    (
-      input: RenderInput,
-      options: RenderPdfOptions & { report: true },
-    ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-    (input: RenderInput, options?: RenderPdfOptions): Promise<Uint8Array<ArrayBuffer>>;
-  };
+  renderPdf(input: RenderInput, options?: RenderPdfOptions): Promise<Uint8Array<ArrayBuffer>>;
   measurePdf(input: RenderInput, options?: MeasurePdfOptions): Promise<MeasuredSize>;
 };
 
@@ -27,25 +21,17 @@ export type PdfFunctions = {
 
 /** Builds the PDF functions on `provider`'s renderer. */
 export function pdfFunctions(provider: RendererProvider): PdfFunctions {
-  function renderPdf(
-    input: RenderInput,
-    options: RenderPdfOptions & { report: true },
-  ): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-  function renderPdf(
-    input: RenderInput,
-    options?: RenderPdfOptions,
-  ): Promise<Uint8Array<ArrayBuffer>>;
-  function renderPdf(
-    input: RenderInput,
-    options?: RenderPdfOptions,
-  ): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
-    return provider.use(async (renderer) => (await loadPdf()).renderPdf(renderer, input, options));
-  }
-
   return {
-    renderPdf,
+    renderPdf: (input, options) =>
+      provider.use(
+        async (renderer) => (await loadPdf()).renderPdf(renderer, input, options),
+        options,
+      ),
     measurePdf: (input, options) =>
-      provider.use(async (renderer) => (await loadPdf()).measurePdf(renderer, input, options)),
+      provider.use(
+        async (renderer) => (await loadPdf()).measurePdf(renderer, input, options),
+        options,
+      ),
   };
 }
 
@@ -62,16 +48,8 @@ export function pdfFunctions(provider: RendererProvider): PdfFunctions {
  */
 export function renderPdf(
   input: RenderInput,
-  options: RenderPdfOptions & { report: true },
-): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-export function renderPdf(
-  input: RenderInput,
   options?: RenderPdfOptions,
-): Promise<Uint8Array<ArrayBuffer>>;
-export function renderPdf(
-  input: RenderInput,
-  options?: RenderPdfOptions,
-): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
+): Promise<Uint8Array<ArrayBuffer>> {
   return pdfFunctions(shared).renderPdf(input, options);
 }
 

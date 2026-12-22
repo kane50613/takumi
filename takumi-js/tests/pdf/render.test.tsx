@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
-import { isTakumiError, PageNumber, Renderer, TotalPages } from "./backend";
+import { PageNumber, Renderer, TakumiError, TotalPages } from "./backend";
 import { native } from "./backend";
 
 const renderer = new Renderer();
@@ -165,7 +165,7 @@ test.skipIf(native)("pageRanges rejects a range it cannot read as invalid input"
       .renderPdf(rows(60), { size: { width: 400, height: 300 }, margin: 24, pageRanges })
       .catch((caught: unknown) => caught);
 
-    expect(isTakumiError(error) && error.code).toBe("invalid-input");
+    expect(error instanceof TakumiError && error.code).toBe("invalid-input");
   }
 });
 

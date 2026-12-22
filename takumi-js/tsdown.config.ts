@@ -5,7 +5,7 @@ const selectedBackend = fileURLToPath(new URL("src/backend/index.ts", import.met
 const wasmBackend = fileURLToPath(new URL("src/backend/wasm.ts", import.meta.url));
 
 const shared = {
-  entry: { index: "src/index.ts", response: "src/response.ts" },
+  entry: { index: "src/index.ts", helpers: "src/helpers.ts", response: "src/response.ts" },
   format: ["esm", "cjs"],
   // `require("takumi-js/response")` keeps the names it exports beside its default.
   cjsDefault: false,

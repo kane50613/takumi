@@ -1,8 +1,8 @@
 import { type RenderInput, resolveDocument } from "../document";
+import type { FromJsxOptions } from "../jsx";
 import { isBytes, type JobEngine, type JobPlan, runJob, splitExtras } from "../job";
 import { toNativeSource } from "../node-source";
 import type { FontRegistry, RegisteredFamilyLike } from "../renderer";
-import type { Reported } from "../types";
 import { sheetsOf } from "../wasm-renderer";
 import type {
   BandInput,
@@ -51,7 +51,7 @@ function rejectUnknownKeys(object: object, known: readonly string[], what: strin
   }
 }
 
-async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
+async function resolveRules(input: PageRulesInput, jsx: FromJsxOptions): Promise<ResolvedRules> {
   const resolved: ResolvedRules = { pages: {} };
 
   rejectNonObject(input, "pages");
@@ -77,7 +77,7 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
         page[band] = false;
         continue;
       }
-      page[band] = await resolveDocument(value);
+      page[band] = await resolveDocument(value, jsx);
     }
     resolved.pages[rule] = page;
   }
@@ -85,8 +85,8 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
 }
 
 /** What the binding reads a document as: HTML as written, a tree as JSON when it can, or JSX rendered. */
-async function resolveNode(input: RenderInput): Promise<unknown> {
-  return toNativeSource(await resolveDocument(input));
+async function resolveNode(input: RenderInput, jsx: FromJsxOptions): Promise<unknown> {
+  return toNativeSource(await resolveDocument(input, jsx));
 }
 
 /** A document's main tree as the binding reads it, and the layout options that carry its bands and the CSS they bring. */
@@ -103,12 +103,13 @@ async function resolveLayout(
     pages?: PageRulesInput;
     css?: RenderOptions["css"];
   },
+  jsx: FromJsxOptions,
 ) {
   const [main, headerResult, footerResult, pagesResult] = await Promise.all([
-    resolveNode(node),
-    header == null || header === false ? undefined : resolveDocument(header),
-    footer == null || footer === false ? undefined : resolveDocument(footer),
-    pages == null ? undefined : resolveRules(pages),
+    resolveNode(node, jsx),
+    header == null || header === false ? undefined : resolveDocument(header, jsx),
+    footer == null || footer === false ? undefined : resolveDocument(footer, jsx),
+    pages == null ? undefined : resolveRules(pages, jsx),
   ]);
 
   return {
@@ -132,13 +133,19 @@ export async function renderPdfOn<TFamily extends RegisteredFamilyLike, TJob>(
   fonts: FontRegistry<TFamily>,
   node: RenderInput,
   options: RenderOptions = {},
-): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const {
     extras,
     layout: { header, footer, pages, css, ...rest },
   } = splitExtras(options);
-  const document = await resolveLayout(node, { header, footer, pages, css });
-  const reported = await runJob(
+  const document = await resolveLayout(
+    node,
+    { header, footer, pages, css },
+    {
+      onWarning: extras.onWarning,
+    },
+  );
+  const output = await runJob(
     fonts,
     extras,
     engine,
@@ -146,9 +153,7 @@ export async function renderPdfOn<TFamily extends RegisteredFamilyLike, TJob>(
       engine.beginPdf(document.node, { ...rest, ...document.layout, images }, plan, "pdf"),
     isBytes,
   );
-  const output = plainBytes(reported.output);
-
-  return options.report ? { ...reported, output } : output;
+  return plainBytes(output);
 }
 
 /**
@@ -166,17 +171,16 @@ export async function measurePdfOn<TFamily extends RegisteredFamilyLike, TJob>(
     extras,
     layout: { css, ...rest },
   } = splitExtras(options);
-  const main = await resolveNode(node);
+  const main = await resolveNode(node, { onWarning: extras.onWarning });
   const layout = { ...rest, css: sheetsOf(css, []) };
-  const measured = await runJob(
+
+  return runJob(
     fonts,
     extras,
     engine,
     (plan, images) => engine.beginPdf(main, { ...layout, images }, plan, "measure"),
     isMeasuredSize,
   );
-
-  return measured.output;
 }
 
 /** Whether `output` is a measured size. */

@@ -242,6 +242,31 @@ describe("googleFonts", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  test("takes a bare family list", async () => {
+    const { fetch } = globalThis;
+    const fetchMock = mockInter();
+
+    globalThis.fetch = Object.assign(
+      (input: URL | RequestInfo, init?: RequestInit) =>
+        fetchMock(input instanceof Request ? input.url : String(input), init),
+      { preconnect: fetch.preconnect },
+    );
+
+    try {
+      const listed = await googleFonts(["Inter"]);
+      const named = await googleFonts({
+        families: ["Inter"],
+        fetch: mockInter(),
+        cache: new Map(),
+      });
+
+      expect(listed.map(({ key }) => key)).toEqual(named.map(({ key }) => key));
+      expect(cssRequest(fetchMock).url.searchParams.get("family")).toBe("Inter:wght@400");
+    } finally {
+      globalThis.fetch = fetch;
+    }
+  });
+
   test("passes display through to the CSS request", async () => {
     const fetchMock = mockInter();
 

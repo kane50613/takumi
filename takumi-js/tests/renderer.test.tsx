@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { runInNewContext } from "node:vm";
 import { Renderer, render } from "../src";
 
 const mono = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
@@ -137,22 +138,6 @@ test("sends the warnings of JSX conversion to onWarning", async () => {
   expect(codes).toContain("invalid-css");
 });
 
-test("goes on when onWarning throws", async () => {
-  const seen: string[] = [];
-
-  expect(
-    await render(<div>中</div>, {
-      ...options,
-      onWarning: (warning) => {
-        seen.push(warning.code);
-
-        throw new Error("handler failed");
-      },
-    }),
-  ).toBeInstanceOf(Uint8Array);
-  expect(seen).toEqual(["missing-glyph"]);
-});
-
 test("frees a renderer cache.configure replaced once no render uses it", async () => {
   const { Renderer: Native } = await import("@takumi-rs/core");
   let freed = 0;
@@ -253,4 +238,128 @@ test("keeps its methods bound when destructured", async () => {
 
   expect(await renderOwn(text, options)).toBeInstanceOf(Uint8Array);
   expect((await measure(text, options)).width).toBeGreaterThan(0);
+});
+
+test("registerFont keeps a font across cache.configure and for paint trees", async () => {
+  const font = { name: "Mono", data: mono };
+  const styled = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
+  const size = { width: 120, height: 40 };
+  using reference = new Renderer({ fonts: [font] });
+  using renderer = new Renderer();
+
+  await renderer.paint(styled, size);
+  await renderer.registerFont(font);
+
+  const image = await renderer.render(styled, size);
+  const tree = await renderer.paint(styled, size);
+
+  renderer.cache.configure({ maxBytes: 1024 * 1024 });
+
+  expect(image).toEqual(await reference.render(styled, size));
+  expect(await renderer.render(styled, size)).toEqual(image);
+  expect(JSON.stringify(tree)).toBe(JSON.stringify(await reference.paint(styled, size)));
+});
+
+test("a font registerFont fails to load leaves the renderer working", async () => {
+  using renderer = new Renderer();
+  const gone = { name: "Gone", data: () => Promise.reject(new Error("gone")) };
+
+  await expect(renderer.registerFont(gone)).rejects.toThrow("gone");
+  expect(await renderer.render(<div>a</div>, { width: 8, height: 8 })).toBeInstanceOf(Uint8Array);
+});
+
+test("a font registerFont fails to load for paint trees stays out of later renderers", async () => {
+  const size = { width: 8, height: 8 };
+  const load = mock(() => Promise.reject<ArrayBuffer>(new Error("gone")));
+  using renderer = new Renderer();
+
+  load.mockResolvedValueOnce(mono);
+  await renderer.paint(<div>a</div>, size);
+  await expect(renderer.registerFont({ name: "Mono", data: load })).rejects.toThrow("gone");
+
+  renderer.cache.configure({ maxBytes: 1024 * 1024 });
+  expect(await renderer.render(<div>a</div>, size)).toBeInstanceOf(Uint8Array);
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+test("a font registerFont fails to load again stays out of later paint trees", async () => {
+  const size = { width: 8, height: 8 };
+  const load = mock(() => Promise.reject<ArrayBuffer>(new Error("gone")));
+  using renderer = new Renderer();
+
+  load.mockResolvedValueOnce(mono);
+  load.mockImplementationOnce(async () => {
+    renderer.cache.configure({ maxBytes: 1024 * 1024 });
+    await renderer.render(<div>a</div>, size);
+
+    return mono;
+  });
+  await renderer.paint(<div>a</div>, size);
+  await expect(renderer.registerFont({ name: "Mono", data: load })).rejects.toThrow("gone");
+
+  renderer.cache.configure({ maxBytes: 1024 * 1024 });
+  await renderer.paint(<div>a</div>, size);
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
+test("registerFont reaches the renderers that start while the font loads", async () => {
+  const styled = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
+  const size = { width: 120, height: 40 };
+  const started = Promise.withResolvers<void>();
+  const slow = Promise.withResolvers<ArrayBuffer>();
+  using reference = new Renderer({ fonts: [{ name: "Mono", data: mono }] });
+  using renderer = new Renderer();
+
+  const registered = renderer.registerFont({
+    name: "Mono",
+    data: () => {
+      started.resolve();
+
+      return slow.promise;
+    },
+  });
+
+  await started.promise;
+  renderer.cache.configure({ maxBytes: 1024 * 1024 });
+  await renderer.render(styled, size);
+  await renderer.paint(styled, size);
+  slow.resolve(mono);
+  await registered;
+
+  expect(await renderer.render(styled, size)).toEqual(await reference.render(styled, size));
+  expect(JSON.stringify(await renderer.paint(styled, size))).toBe(
+    JSON.stringify(await reference.paint(styled, size)),
+  );
+});
+
+test("fonts that fail while a component is pending reject the call alone", async () => {
+  using renderer = new Renderer();
+  const Slow = async () => {
+    await Bun.sleep(20);
+
+    return <div>a</div>;
+  };
+  const size = { width: 8, height: 8 };
+  const unhandled = mock(() => {});
+
+  process.on("unhandledRejection", unhandled);
+
+  try {
+    for (const call of [
+      (fonts: Promise<never>) => renderer.render(<Slow />, { ...size, fonts }),
+      (fonts: Promise<never>) => renderer.measure(<Slow />, { ...size, fonts }),
+      (fonts: Promise<never>) => renderer.renderPdf(<Slow />, { fonts }),
+      (fonts: Promise<never>) => renderer.measurePdf(<Slow />, { fonts }),
+      (fonts: Promise<never>) => renderer.paint(<Slow />, { ...size, fonts }),
+    ]) {
+      await expect(call(Promise.reject(new Error("gone")))).rejects.toThrow("gone");
+      await expect(call(runInNewContext('Promise.reject(new Error("gone"))'))).rejects.toThrow(
+        "gone",
+      );
+    }
+  } finally {
+    process.off("unhandledRejection", unhandled);
+  }
+
+  expect(unhandled).not.toHaveBeenCalled();
 });

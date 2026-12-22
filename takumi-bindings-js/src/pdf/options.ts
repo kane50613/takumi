@@ -1,9 +1,8 @@
 import type { RenderInput } from "../document";
-import type { StrictOption } from "../error";
 import type { FallbacksLoader } from "../fallbacks";
 import type { RenderImagesInput } from "../job";
 import type { FontLoader } from "../renderer";
-import type { CssInput } from "../types";
+import type { CssInput, TakumiWarning } from "../types";
 
 /** A band on a page: a render input, or `false` for none. */
 export type BandInput = RenderInput | false;
@@ -130,7 +129,7 @@ export type MeasureOptions = (
   | { viewport: ViewportInput; size?: never; landscape?: never }
 ) & {
   /** Fonts to register before layout, deduped across calls. */
-  fonts?: FontLoader[];
+  fonts?: FontLoader[] | Promise<FontLoader[]>;
   /** Images to use as they are, and how to fetch the rest the tree draws. */
   images?: RenderImagesInput;
   /** CSS to apply before layout, one string or a list cascading in order. */
@@ -141,6 +140,8 @@ export type MeasureOptions = (
   lang?: string;
   /** Returns fonts and images for the graphemes no font of the tree draws. */
   loadFallbacks?: FallbacksLoader;
+  /** Receives each warning the layout gives in place of the console. What it throws rejects the layout. */
+  onWarning?: (warning: TakumiWarning) => void;
   /** Stops the layout before it reads the tree. */
   signal?: AbortSignal;
 };
@@ -259,7 +260,7 @@ type ConformanceOptions =
 export type RenderOptions = (PagedOptions | ViewportOptions) &
   ConformanceOptions & {
     /** Fonts to register before rendering, deduped across calls. */
-    fonts?: FontLoader[];
+    fonts?: FontLoader[] | Promise<FontLoader[]>;
     /**
      * Images to use as they are, e.g. `[{ src: "https://…/logo.png", data: bytes }]`, and how to
      * fetch the rest the document draws.
@@ -269,8 +270,6 @@ export type RenderOptions = (PagedOptions | ViewportOptions) &
     css?: CssInput | readonly CssInput[];
     /** Per-render font stack: ordered family names used as the fallback chain. */
     fontFamilies?: string[];
-    /** Resolves to `{ output, warnings }` instead of the PDF bytes alone. */
-    report?: boolean;
     /** Default BCP-47 language tag applied to the root. */
     lang?: string;
     /** Document metadata; `lang` doubles as the metadata language. */
@@ -293,8 +292,8 @@ export type RenderOptions = (PagedOptions | ViewportOptions) &
     uncoveredText?: UncoveredText;
     /** Returns fonts and images for the graphemes no font of the document draws. */
     loadFallbacks?: FallbacksLoader;
-    /** Rejects the render with a `TakumiError` when it gives a warning: any for `true`, or those whose code it lists. */
-    strict?: StrictOption;
+    /** Receives each warning the render gives in place of the console. What it throws rejects the render. */
+    onWarning?: (warning: TakumiWarning) => void;
     /** Stops the render before it reads the document or draws it. */
     signal?: AbortSignal;
   };

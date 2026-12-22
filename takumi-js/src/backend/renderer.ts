@@ -1,4 +1,4 @@
-import { type Cache, createCache, resolveFontLoaders } from "@takumi-rs/bindings-js";
+import { type Cache, createCache, observeFonts, resolveFontLoaders } from "@takumi-rs/bindings-js";
 import type { CacheKind, CacheStats, FontLoader, RendererOptions } from "@takumi-rs/core";
 import { SharedLoad } from "./shared-load";
 import type { Backend, BackendRenderer } from "./types";
@@ -60,7 +60,7 @@ export class RendererProvider {
     loadPainter?: () => Promise<Backend>,
   ) {
     this.load = load;
-    this.fonts = fonts;
+    this.fonts = [...fonts];
     this.loadPainter = loadPainter;
   }
 
@@ -103,8 +103,16 @@ export class RendererProvider {
     return this.generation?.renderer?.cacheStats();
   }
 
-  /** Runs `run` on the renderer, which stays in use until what `run` returns settles. */
-  async use<T>(run: (renderer: BackendRenderer) => Promise<T>): Promise<T> {
+  /**
+   * Runs `run`, a call with `options`, on the renderer, which stays in use until what `run` returns
+   * settles.
+   */
+  async use<T>(
+    run: (renderer: BackendRenderer) => Promise<T>,
+    options?: Parameters<typeof observeFonts>[0],
+  ): Promise<T> {
+    observeFonts(options);
+
     const generation = this.current();
 
     generation.retain();
@@ -114,6 +122,31 @@ export class RendererProvider {
     } finally {
       generation.release();
     }
+  }
+
+  /** Registers `font` on the renderer in use and on each one after it. */
+  async registerFont(font: FontLoader): Promise<void> {
+    const registered = new Set<Generation>();
+    let provider: RendererProvider | undefined = this;
+
+    // A `configure` or a first `paint` meanwhile starts a renderer without the font, which then
+    // needs it too. Renderers after this copy `fonts`, so a font that fails here stays out of it.
+    while (provider) {
+      registered.add(provider.current());
+      await provider.use((renderer) => renderer.registerFont(font));
+      provider = this.providers().find(
+        ({ generation }) => generation && !registered.has(generation),
+      );
+    }
+
+    for (const { fonts } of this.providers()) {
+      fonts.push(font);
+    }
+  }
+
+  /** This provider, and the one paint trees paint on when that is another. */
+  private providers(): RendererProvider[] {
+    return this.paintProvider ? [this, this.paintProvider] : [this];
   }
 
   /** Releases the renderer, after which a render rejects. */

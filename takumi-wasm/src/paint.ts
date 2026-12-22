@@ -4,6 +4,7 @@ import {
   type FontLoader,
   type RenderImagesInput,
   type RenderInput,
+  type TakumiWarning,
   resolveDocument,
   runJob,
   sheetsOf,
@@ -61,7 +62,7 @@ export type PaintOptions = {
   /** Device pixels per CSS px; scales every CSS length. @default 1 */
   devicePixelRatio?: number;
   /** Fonts to register before layout, deduped against earlier registrations. */
-  fonts?: FontLoader[];
+  fonts?: FontLoader[] | Promise<FontLoader[]>;
   /** Images to use as they are, keyed by the `src` nodes reference them with, and how to fetch the rest. */
   images?: RenderImagesInput;
   /** CSS to apply before layout: stylesheet text, or rules written as objects. */
@@ -78,6 +79,8 @@ export type PaintOptions = {
   colorScheme?: "light" | "dark";
   /** Returns fonts and images for the graphemes no font of the document draws. */
   loadFallbacks?: FallbacksLoader;
+  /** Receives each warning the paint gives in place of the console. What it throws rejects the paint. */
+  onWarning?: (warning: TakumiWarning) => void;
   /** Stops the paint before it reads the document. */
   signal?: AbortSignal;
 };
@@ -96,16 +99,17 @@ export async function paint(
   node: RenderInput,
   options: PaintOptions = {},
 ): Promise<PaintTree> {
-  await loadChunk("paint", () => import("@takumi-rs/wasm/chunks/paint"));
-
-  const { inner, fonts } = bindingOf(renderer);
   const {
     extras,
     layout: { css, ...rest },
   } = splitExtras(options);
-  const main = toNativeSource(await resolveDocument(node));
+
+  await loadChunk("paint", () => import("@takumi-rs/wasm/chunks/paint"));
+
+  const { inner, fonts } = bindingOf(renderer);
+  const main = toNativeSource(await resolveDocument(node, { onWarning: extras.onWarning }));
   const layout = { ...rest, css: sheetsOf(css, []) };
-  const { output: painted } = await runJob(
+  const painted = await runJob(
     fonts,
     extras,
     inner,

@@ -2,7 +2,7 @@ export type { Cache, SharedCacheKind, SharedCacheOptions, SharedCacheStats } fro
 export type { EmojiType } from "./emoji";
 export type { RenderInput } from "./document";
 export { type EscapedHtml, type HtmlValue, html } from "./escaped-html";
-export { isTakumiError, type StrictOption, TakumiError, type TakumiErrorCode } from "./error";
+export { TakumiError, type TakumiErrorCode } from "./error";
 export { type LogEntry, type LogLevel, type LoggerOptions, logger } from "./warning";
 export { type DownloadsOptions, downloads } from "./fetch/store";
 export {
@@ -48,7 +48,6 @@ export type {
   NodeMetadata,
   ReactElementLike,
   RendererOptions,
-  Reported,
   RgbaImage,
   StyleRule,
   SupportsRule,

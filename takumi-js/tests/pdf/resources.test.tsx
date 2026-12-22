@@ -85,12 +85,14 @@ test("loads the font subsets only the bands' text uses", async () => {
 });
 
 test("a render reports a band's style warning once", async () => {
-  const rendered = await renderer.renderPdf("<p>Body</p>", {
+  const messages: string[] = [];
+
+  await renderer.renderPdf("<p>Body</p>", {
     header: { tagName: "div", style: "justify-content: star", children: "Header" },
-    report: true,
+    onWarning: ({ message }) => messages.push(message),
   });
 
-  expect(rendered.warnings.map(({ message }) => message)).toEqual([
+  expect(messages).toEqual([
     "ignoring invalid value `justify-content: star` at line 1, column 1 of its `style` attribute",
   ]);
 });

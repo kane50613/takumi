@@ -1,90 +1,48 @@
 import { declarationsText } from "./jsx/attributes";
 import type {
   AttributeValue,
+  Child,
   ContainerNode,
   Declarations,
   Element,
   ImageNode,
   Node,
-  NodeMetadata,
   TextNode,
 } from "./types";
 
-function applyMetadata(node: Node, props: Partial<NodeMetadata>) {
-  if (props.tw) {
-    node.tw = props.tw;
-  }
-
-  if (props.tagName !== undefined) {
-    node.tagName = props.tagName;
-  }
-
-  if (props.className !== undefined) {
-    node.className = props.className;
-  }
-
-  if (props.id !== undefined) {
-    node.id = props.id;
-  }
-
-  if (props.dir !== undefined) {
-    node.dir = props.dir;
-  }
-
-  if (props.lang !== undefined) {
-    node.lang = props.lang;
-  }
-
-  if (props.attributes !== undefined) {
-    node.attributes = props.attributes;
-  }
-
-  if (hasDeclarations(props.preset)) {
-    node.preset = props.preset;
-  }
-
-  if (hasDeclarations(props.style)) {
-    node.style = props.style;
-  }
+/**
+ * An element that holds `children`.
+ *
+ * @deprecated Write an element tree, JSX, or HTML instead. Removed in v4.
+ */
+export function container({
+  children,
+  ...props
+}: Omit<ContainerNode, "type" | "children"> & { children?: Child }): Element {
+  return { ...fromV2Node({ type: "container", ...props }), children };
 }
 
-function hasDeclarations(declarations: Declarations | undefined): declarations is Declarations {
-  return declarations !== undefined && Object.keys(declarations).length > 0;
-}
-
-export function container(props: Omit<ContainerNode, "type">): ContainerNode {
-  const node: ContainerNode = {
-    type: "container",
-    children: props.children,
-  };
-
-  applyMetadata(node, props);
-
-  return node;
-}
-
-export function text(props: Omit<TextNode, "type">): TextNode {
-  const node: TextNode = {
+/**
+ * An element that holds one text.
+ *
+ * @deprecated Write an element tree, JSX, or HTML instead. Removed in v4.
+ */
+export function text(text: string, style?: Declarations): Element;
+export function text(props: Omit<TextNode, "type">): Element;
+export function text(props: Omit<TextNode, "type"> | string, style?: Declarations): Element {
+  return fromV2Node({
     type: "text",
-    text: props.text,
-  };
-
-  applyMetadata(node, props);
-
-  return node;
+    ...(typeof props === "string" ? { text: props, style } : props),
+  });
 }
 
-export function image(props: Omit<ImageNode, "type">): ImageNode {
-  const node: ImageNode = {
-    type: "image",
-    src: props.src,
-    width: props.width,
-    height: props.height,
-  };
-
-  applyMetadata(node, props);
-
-  return node;
+/**
+ * An `img` element.
+ *
+ * @deprecated Write an element tree, JSX, or HTML instead. Removed in v4.
+ */
+export function image(props: Omit<ImageNode, "type">): Element {
+  return fromV2Node({ type: "image", ...props });
 }
 
 /**

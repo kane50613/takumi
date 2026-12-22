@@ -43,7 +43,7 @@ const pdf = await renderPdf(html, {
   footer: `<div style="font-size:10px;width:100%;text-align:center">
     Page <span class="pageNumber"></span> of <span class="totalPages"></span>
   </div>`,
-  fonts: await googleFonts({ families: ["Inter"] }),
+  fonts: await googleFonts(["Inter"]),
 });
 ```
 

@@ -44,7 +44,7 @@ const png = await render(
     alt="Quarterly revenue: 320, 730, 550, and 910"
     style={{ width: 560, height: 360 }}
   />,
-  { width: 560, height: 360, fonts: googleFonts({ families: ["Inter"] }) },
+  { width: 560, height: 360, fonts: googleFonts(["Inter"]) },
 );
 
 await writeFile("revenue.png", png);
@@ -64,7 +64,7 @@ import { render, googleFonts } from "takumi-js";
 declare const chart: string;
 // ---cut---
 const image = await render(<img src={chart} width={600} height={400} />, {
-  fonts: await googleFonts({ families: ["Noto Sans TC"] }),
+  fonts: await googleFonts(["Noto Sans TC"]),
 });
 ```
 

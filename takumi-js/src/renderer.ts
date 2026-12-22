@@ -43,6 +43,12 @@ export class Renderer {
   readonly measurePdf: PdfFunctions["measurePdf"];
   /** Returns a paint tree, as the top-level `paint` does. */
   readonly paint: PaintFunction;
+  /**
+   * Registers a font for every later render.
+   *
+   * @deprecated Pass `fonts` to the constructor or to a render. Removed in v4.
+   */
+  readonly registerFont: (font: FontLoader) => Promise<void>;
   /** Rejects new calls and releases the renderer once its active calls settle. */
   readonly dispose: () => void;
 
@@ -62,6 +68,7 @@ export class Renderer {
     this.renderPdf = pdf.renderPdf;
     this.measurePdf = pdf.measurePdf;
     this.paint = paintFunction(provider);
+    this.registerFont = (font) => provider.registerFont(font);
     this.dispose = () => provider.dispose();
   }
 

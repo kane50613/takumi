@@ -72,17 +72,14 @@ type Passes<Checks> = {
 type Measured = { width: number; height: number };
 
 /**
- * What `render` of `M` returns for image options without `report`, its fourth overload, since
+ * What `render` of `M` returns for image options, its second overload, since
  * inferring from an overloaded function sees only its last signature.
  */
 type ImageRender<M> =
   MemberOf<M, "render"> extends {
     (...args: infer _A1): infer _R1;
-    (...args: infer _A2): infer _R2;
+    (...args: infer _A2): infer ImageResult;
     (...args: infer _A3): infer _R3;
-    (...args: infer _A4): infer ImageResult;
-    (...args: infer _A5): infer _R5;
-    (...args: infer _A6): infer _R6;
   }
     ? ImageResult
     : never;
@@ -129,11 +126,6 @@ type ImageResponseClass<R> = {
   known: Known<R>;
   response: [R] extends [Response] ? true : false;
   ready: ResolvesTo<MemberOf<R, "ready">, void>;
-  warnings: Known<MemberOf<R, "warnings">> extends true
-    ? MemberOf<R, "warnings"> extends readonly js.TakumiWarning[]
-      ? true
-      : false
-    : false;
 };
 
 type RendererClass<R> = RenderFunctions<R> & {
@@ -168,7 +160,7 @@ type NoRendererChoice<Options> = {
 
 export type Checks = [
   Expect<Known<js.ElementTree>>,
-  Expect<Passes<NoRendererChoice<js.ImageRenderOptions>>>,
+  Expect<Passes<NoRendererChoice<js.RenderOptions>>>,
   Expect<Passes<NoRendererChoice<js.RenderPdfOptions>>>,
   Expect<Passes<EntryFunctions<typeof js>>>,
   Expect<Passes<EntryFunctions<typeof jsRequire>>>,
