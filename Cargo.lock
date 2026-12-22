@@ -759,7 +759,7 @@ dependencies = [
 [[package]]
 name = "harfrust"
 version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=441a32e23cec4ad85ebe74b61b3692927e67c912#441a32e23cec4ad85ebe74b61b3692927e67c912"
+source = "git+https://github.com/kane50613/harfrust?rev=4082ca23f8f89152f21dd4fec986a6c0c56ac314#4082ca23f8f89152f21dd4fec986a6c0c56ac314"
 dependencies = [
  "bitflags",
  "bytemuck",

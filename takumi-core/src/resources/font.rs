@@ -323,12 +323,18 @@ pub(crate) struct MatchedFace {
 }
 
 impl MatchedFace {
-  /// The glyph `font`, the face's data, maps `character` to within its `unicode-range`.
-  pub(crate) fn glyph(&self, font: &FontRef, character: char) -> Option<GlyphId> {
+  /// Whether the face's `unicode-range` holds `codepoint`.
+  pub(crate) fn covers(&self, codepoint: u32) -> bool {
     self
       .unicode_range
       .as_ref()
-      .is_none_or(|range| range.contains(u32::from(character)))
+      .is_none_or(|range| range.contains(codepoint))
+  }
+
+  /// The glyph `font`, the face's data, maps `character` to within its `unicode-range`.
+  pub(crate) fn glyph(&self, font: &FontRef, character: char) -> Option<GlyphId> {
+    self
+      .covers(u32::from(character))
       .then(|| font.charmap().map(character))
       .flatten()
   }
