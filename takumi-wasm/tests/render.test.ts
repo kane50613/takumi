@@ -61,20 +61,32 @@ describe("setup", () => {
 });
 
 describe("render", () => {
-  test("reads the same pixels across PNG compression boundaries", async () => {
-    const html =
-      '<div style="width:100%;height:100%;background:#14364b;padding:64px 128px"><div style="width:100%;height:100%;background:#ff9f75"></div></div>';
-    const size = { width: 1024, height: 640 };
-    const expected = await renderer.render(html, { ...size, format: "raw" });
-    const png = await renderer.render(html, { ...size, format: "png" });
-    const golden = await readFile(join(import.meta.dir, "fixtures/segmented.png"));
+  test.each([
+    {
+      file: "segmented.png",
+      html: '<div style="width:100%;height:100%;background:#14364b;padding:64px 128px"><div style="width:100%;height:100%;background:#ff9f75"></div></div>',
+      size: { width: 1024, height: 640 },
+    },
+    {
+      file: "flat-card.png",
+      html: '<div style="width:100%;height:100%;background:#183646;color:white;padding:16px;font:36px sans-serif">Takumi<div style="font-size:20px;color:#ff9f75">Image rendering</div></div>',
+      size: { width: 256, height: 128 },
+    },
+  ])("round-trips every pixel of $file", async ({ file, html, size }) => {
+    using local = new Renderer();
+    const expected = await local.render(html, { ...size, format: "raw" });
+    const png = await local.render(html, { ...size, format: "png" });
+    const golden = await readFile(join(import.meta.dir, "fixtures", file));
 
     for (const data of [golden, png]) {
-      const pixels = await renderer.render('<img src="tile.png" width="1024" height="640">', {
-        ...size,
-        format: "raw",
-        images: [{ src: "tile.png", data, cache: "none" }],
-      });
+      const pixels = await local.render(
+        `<img src="tile.png" width="${size.width}" height="${size.height}">`,
+        {
+          ...size,
+          format: "raw",
+          images: [{ src: "tile.png", data, cache: "none" }],
+        },
+      );
 
       expect(pixels).toEqual(expected);
     }
