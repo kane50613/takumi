@@ -5,7 +5,7 @@ use takumi_core::geometry::{Point, Rect, Size};
 
 use super::{
   MASK_RUN, MaskSamplingOptions, MaskView, PaintSource,
-  blit::{OverlayBounds, blend_row_masked},
+  blit::{OverlayBounds, active_span, blend_row_masked},
   mask::MaskRow,
   paint_source::ResolvedSource,
   whole_pixel_translation,
@@ -395,7 +395,7 @@ fn source_general(
         .canvas_to_source
         .transform_point(bounds.x_min as f32 + bias.x, dest_y as f32 + bias.y)
     },
-    |dest_y, dest_x| mask[region.mask_row(dest_y).start + (dest_x - bounds.x_min) as usize],
+    |dest_y| Some(&mask[region.mask_row(dest_y)]),
   );
 }
 
@@ -410,15 +410,14 @@ pub(super) struct PixelSampler<'a> {
 }
 
 impl PixelSampler<'_> {
-  /// `row_start` gives a destination row's first sample position and
-  /// `mask_alpha` the rectangular mask at a pixel, 255 where there is none.
-  pub(super) fn sample_into(
+  /// Samples each row from its first position, skipping clear mask runs at both ends.
+  pub(super) fn sample_into<'a>(
     &self,
     pixels: &mut [[u8; 4]],
     canvas_width: usize,
     bounds: OverlayBounds,
     row_start: impl Fn(i32) -> (f32, f32),
-    mask_alpha: impl Fn(i32, i32) -> u8,
+    mask_row: impl Fn(i32) -> Option<&'a [u8]>,
   ) {
     for dest_y in bounds.y_min..bounds.y_max {
       let combined_row = self
@@ -428,11 +427,24 @@ impl PixelSampler<'_> {
         continue;
       }
 
-      let dst_row = dest_y as usize * canvas_width;
+      let mask = mask_row(dest_y);
+      let span = mask.map_or(0..bounds.width() as usize, active_span);
+
+      if span.is_empty() {
+        continue;
+      }
+
+      let dst_row = dest_y as usize * canvas_width + bounds.x_min as usize;
       let (mut sample_x, mut sample_y) = row_start(dest_y);
 
-      for (i, dest_x) in (bounds.x_min..bounds.x_max).enumerate() {
-        let mask_alpha = mask_alpha(dest_y, dest_x);
+      // Multiplying by the offset would round differently from the per-pixel increments.
+      for _ in 0..span.start {
+        sample_x += self.transform.a;
+        sample_y += self.transform.b;
+      }
+
+      for i in span {
+        let mask_alpha = mask.map_or(u8::MAX, |row| row[i]);
         let sampled = if mask_alpha == 0 {
           None
         } else {
@@ -450,7 +462,7 @@ impl PixelSampler<'_> {
 
         if let Some(src) = sampled {
           blend_sampled(
-            &mut pixels[dst_row + dest_x as usize],
+            &mut pixels[dst_row + i],
             src,
             mask_alpha,
             combined_row,
@@ -581,7 +593,7 @@ mod scaled_rows_tests {
     source
   }
 
-  fn render(scaled: bool, transform: Affine, mode: BlendMode) -> Vec<u8> {
+  fn render(scaled: bool, transform: Affine, mode: BlendMode, sparse: bool) -> Vec<u8> {
     let source = source();
     let mut canvas = Pixmap::new(Size::new(40, 30)).unwrap();
 
@@ -589,8 +601,9 @@ mod scaled_rows_tests {
       *pixel = [0, (i % 100) as u8, 20, 120];
     }
 
-    let mask: Vec<u8> = (0..36 * 26)
+    let mask: Vec<u8> = (0usize..36 * 26)
       .map(|i| match i % 7 {
+        _ if sparse && (i % 36).abs_diff(i / 36 * 4) > 2 => 0,
         0 => 0,
         1 => 128,
         2 => 17,
@@ -646,7 +659,7 @@ mod scaled_rows_tests {
         region.canvas_width,
         bounds,
         |dest_y| transform.transform_point(bounds.x_min as f32 + 0.5, dest_y as f32 + 0.5),
-        |dest_y, dest_x| mask[region.mask_row(dest_y).start + (dest_x - bounds.x_min) as usize],
+        |dest_y| Some(&mask[region.mask_row(dest_y)]),
       );
     }
 
@@ -674,11 +687,13 @@ mod scaled_rows_tests {
       };
 
       for mode in [BlendMode::Normal, BlendMode::Multiply] {
-        assert_eq!(
-          render(true, transform, mode),
-          render(false, transform, mode),
-          "a={a} d={d} x={x} y={y} mode={mode:?}"
-        );
+        for sparse in [false, true] {
+          assert_eq!(
+            render(true, transform, mode, sparse),
+            render(false, transform, mode, sparse),
+            "a={a} d={d} x={x} y={y} mode={mode:?} sparse={sparse}"
+          );
+        }
       }
     }
   }

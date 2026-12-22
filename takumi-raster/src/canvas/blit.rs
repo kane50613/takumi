@@ -188,7 +188,7 @@ fn blit_sampled_paint_source_translation(
         (dest_y - bounds.offset_y) as f32 + 0.5,
       )
     },
-    |_, _| u8::MAX,
+    |_| None,
   );
 }
 
@@ -247,6 +247,20 @@ impl RowBlend for HighpBlend {
   }
 }
 
+/// Excludes clear runs on either edge without scanning interior pixels.
+pub(super) fn active_span(alphas: &[u8]) -> Range<usize> {
+  let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
+  let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
+  let leading = runs.iter().take_while(is_clear).count();
+  let end = if tail.iter().any(|&alpha| alpha != 0) {
+    alphas.len()
+  } else {
+    (runs.len() - runs[leading..].iter().rev().take_while(is_clear).count()) * MASK_RUN
+  };
+
+  leading * MASK_RUN..end
+}
+
 /// Blends `bounds` row by row. `fill` produces each source-local row, premultiplied: into the
 /// buffer it is handed, over the span the mask covers, or as a row it already holds.
 pub(super) fn blit_rows<'source, B: RowBlend>(
@@ -271,16 +285,9 @@ pub(super) fn blit_rows<'source, B: RowBlend>(
     // fill.
     let span = mask_row.map_or(0..buffer.len(), |mask_row| {
       let (first, alphas) = mask_row.covered(buffer.len());
-      let (runs, tail) = alphas.as_chunks::<MASK_RUN>();
-      let is_clear = |run: &&[u8; MASK_RUN]| u64::from_ne_bytes(**run) == 0;
-      let leading = runs.iter().take_while(is_clear).count();
-      let end = if tail.iter().any(|&alpha| alpha != 0) {
-        alphas.len()
-      } else {
-        (runs.len() - runs[leading..].iter().rev().take_while(is_clear).count()) * MASK_RUN
-      };
+      let span = active_span(alphas);
 
-      first + leading * MASK_RUN..first + end
+      first + span.start..first + span.end
     });
 
     let row = match fill((dest_y - bounds.offset_y) as u32, span, &mut buffer) {
@@ -318,6 +325,7 @@ pub(super) fn blend_row_masked(
   for ((dst, row), alphas) in dst_runs.iter_mut().zip(row_runs).zip(alpha_runs) {
     match u64::from_ne_bytes(*alphas) {
       0 => {}
+      u64::MAX if mode == BlendMode::Normal => blend_run(dst, row),
       u64::MAX => blend_row(dst, row, mode),
       _ => blend_masked(dst, row, alphas, mode),
     }
@@ -357,15 +365,20 @@ fn alpha_bits(row: &[[u8; 4]]) -> (u8, u8) {
   ((all >> 24) as u8, (any >> 24) as u8)
 }
 
+#[inline(always)]
+fn blend_run(dst: &mut [[u8; 4]], row: &[[u8; 4]]) {
+  match alpha_bits(row) {
+    (_, 0) => {}
+    (u8::MAX, _) => dst.copy_from_slice(row),
+    _ => composite_premultiplied_over_row(dst, row),
+  }
+}
+
 /// `row` over `dst` in `mode`, the row compositor's vectorized source-over in normal mode.
 fn blend_row(dst: &mut [[u8; 4]], row: &[[u8; 4]], mode: BlendMode) {
   if mode == BlendMode::Normal {
     for (dst, row) in dst.chunks_mut(64).zip(row.chunks(64)) {
-      match alpha_bits(row) {
-        (_, 0) => {}
-        (u8::MAX, _) => dst.copy_from_slice(row),
-        _ => composite_premultiplied_over_row(dst, row),
-      }
+      blend_run(dst, row);
     }
     return;
   }
