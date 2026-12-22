@@ -9,12 +9,13 @@ use std::{
 };
 
 use skrifa::{
-  FontRef, MetadataProvider, OutlineGlyphCollection,
-  instance::{Location, LocationRef, Size},
+  Axis, FontRef, MetadataProvider, OutlineGlyphCollection,
+  instance::{Location, LocationRef, NormalizedCoord, Size},
   metrics::GlyphMetrics,
-  raw::{ReadError, TableProvider, types::NameId},
+  raw::{ReadError, TableProvider},
+  string::StringId,
 };
-use takumi_core::geometry::Rect;
+use takumi_core::{geometry::Rect, resources::font::english_name};
 use yoke::{Yoke, Yokeable};
 
 use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::Prehashed};
@@ -305,6 +306,11 @@ impl FontInfo {
         .iter()
         .map(|i| (skrifa::Tag::new(i.0.get()), i.1)),
     );
+    let instance = Instance {
+      font: &font_ref,
+      location: &location,
+      coordinates: var_coords,
+    };
     let data_len = data.len();
     let checksum = font_ref.head().ok()?.checksum_adjustment();
     let num_glyphs = font_ref.glyph_names().num_glyphs();
@@ -327,9 +333,17 @@ impl FontInfo {
     let cap_height = metrics.cap_height.and_then(FiniteF32::new);
     // Unlike the optional cap height, the descriptor requires an italic angle, so a damaged one
     // is written as upright.
-    let italic_angle = FiniteF32::new(metrics.italic_angle).or_else(|| FiniteF32::new(0.0))?;
-    let weight = FiniteF32::new(font_ref.attributes().weight.value())?;
-    let stretch = FiniteF32::new(font_ref.attributes().stretch.ratio())?;
+    let italic_angle = FiniteF32::new(instance.coordinate(b"slnt").unwrap_or(metrics.italic_angle))
+      .or_else(|| FiniteF32::new(0.0))?;
+    let weight = FiniteF32::new(
+      instance
+        .coordinate(b"wght")
+        .unwrap_or_else(|| font_ref.attributes().weight.value()),
+    )?;
+    let stretch = FiniteF32::new(instance.coordinate(b"wdth").map_or_else(
+      || font_ref.attributes().stretch.ratio(),
+      |width| width / 100.0,
+    ))?;
     let units_per_em = metrics.units_per_em;
 
     let global_bbox = metrics
@@ -342,22 +356,7 @@ impl FontInfo {
         units_per_em as f32,
       )?);
 
-    let postscript_name = {
-      if let Ok(name) = font_ref.name() {
-        name.name_record().iter().find_map(|n| {
-          if n.name_id.get() == NameId::POSTSCRIPT_NAME {
-            if let Ok(string) = n.string(name.string_data()) {
-              return Some(string.to_string());
-            }
-          }
-
-          None
-        })
-      } else {
-        None
-      }
-    };
-
+    let postscript_name = instance.postscript_name();
     let has_glyf = font_ref.glyf().is_ok();
     let has_cff = font_ref.cff().is_ok();
     let has_cff2 = font_ref.cff2().is_ok();
@@ -390,6 +389,101 @@ impl FontInfo {
 
   pub(crate) fn can_be_cid_font(&self) -> bool {
     self.has_cff || self.has_glyf || self.has_cff2
+  }
+}
+
+/// A font at the variation coordinates it is embedded at.
+struct Instance<'a> {
+  font: &'a FontRef<'a>,
+  location: &'a Location,
+  coordinates: &'a [(Tag, f32)],
+}
+
+impl Instance<'_> {
+  /// The coordinate on the axis of `tag`, `None` for a font without it.
+  fn coordinate(&self, tag: &[u8; 4]) -> Option<f32> {
+    let axis = self.font.axes().get_by_tag(skrifa::Tag::new(tag))?;
+
+    Some(self.coordinate_on(&axis))
+  }
+
+  fn coordinate_on(&self, axis: &Axis) -> f32 {
+    self
+      .coordinates
+      .iter()
+      .rfind(|(tag, _)| skrifa::Tag::new(tag.get()) == axis.tag())
+      .map_or(axis.default_value(), |&(_, value)| {
+        value.clamp(axis.min_value(), axis.max_value())
+      })
+  }
+
+  /// The PostScript name, which a variable font generates away from its default instance.
+  /// <https://adobe-type-tools.github.io/font-tech-notes/pdfs/5902.AdobePSNameGeneration.pdf>
+  fn postscript_name(&self) -> Option<String> {
+    let name = self.name(StringId::POSTSCRIPT_NAME);
+
+    if self
+      .location
+      .coords()
+      .iter()
+      .all(|coord| *coord == NormalizedCoord::ZERO)
+    {
+      return name;
+    }
+
+    // Google Fonts serves files without a prefix or a typographic family, whose family name then
+    // holds the default style, as in "Noto Sans TC Thin". The PostScript name sets it apart.
+    let Some(mut generated) = self
+      .alphanumeric_name(StringId::VARIATIONS_POSTSCRIPT_NAME_PREFIX)
+      .or_else(|| Some(name.as_deref()?.split('-').next()?.to_owned()))
+      .or_else(|| self.alphanumeric_name(StringId::TYPOGRAPHIC_FAMILY_NAME))
+      .or_else(|| self.alphanumeric_name(StringId::FAMILY_NAME))
+    else {
+      return None;
+    };
+    let named = self
+      .font
+      .named_instances()
+      .iter()
+      .find(|named| named.location().coords() == self.location.coords());
+
+    if let Some(named) = named {
+      if let Some(name) = named.postscript_name_id().and_then(|id| self.name(id)) {
+        return Some(name);
+      }
+      if let Some(style) = self.alphanumeric_name(named.subfamily_name_id()) {
+        return Some(format!("{generated}-{style}"));
+      }
+    }
+
+    for axis in self.font.axes().iter() {
+      let coordinate = self.coordinate_on(&axis);
+
+      if coordinate != axis.default_value() {
+        // Coordinates are 16.16 fixed-point numbers, which five decimals tell apart.
+        let rounded = (f64::from(coordinate) * 1e5).round() / 1e5;
+
+        generated.push_str(&format!("_{rounded}{}", axis.tag().to_string().trim_end()));
+      }
+    }
+    Some(generated)
+  }
+
+  fn name(&self, id: StringId) -> Option<String> {
+    english_name(self.font, id).filter(|name| !name.is_empty())
+  }
+
+  /// The name with only the letters and digits a generated PostScript name takes.
+  fn alphanumeric_name(&self, id: StringId) -> Option<String> {
+    self
+      .name(id)
+      .map(|name| {
+        name
+          .chars()
+          .filter(char::is_ascii_alphanumeric)
+          .collect::<String>()
+      })
+      .filter(|name| !name.is_empty())
   }
 }
 
