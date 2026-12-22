@@ -295,30 +295,46 @@ fn read_alpha(
     _ => return Err(Malformed),
   }
 
-  let filter = header >> 2 & 3;
+  let filter = (header >> 2) & 3;
 
-  if filter == 0 {
-    return Ok(());
-  }
-
-  for index in 1..pixels.len() {
-    let is_first = index % width == 0;
-    let left = pixels[index - 1][3];
-    let above = index.checked_sub(width).map(|above| pixels[above][3]);
-    let predicted = match (filter, above) {
-      (_, None) => left,
-      (_, Some(above)) if is_first || filter == 2 => above,
-      (1, _) => left,
-      (_, Some(above)) => {
-        let corner = pixels[index - width - 1][3];
-
-        (i16::from(left) + i16::from(above) - i16::from(corner)).clamp(0, 255) as u8
-      }
-    };
-
-    pixels[index][3] = pixels[index][3].wrapping_add(predicted);
+  if filter > 0 {
+    add_predicted_alpha(pixels, width, filter);
   }
   Ok(())
+}
+
+/// Adds to the alpha of each pixel what `filter` predicts from the one to the left, the one above,
+/// or the gradient of both.
+#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+fn add_predicted_alpha(pixels: &mut [Pixel], width: usize, filter: u8) {
+  let (first, rows) = pixels.split_at_mut(width);
+  let mut left = 0;
+
+  for pixel in &mut *first {
+    left = pixel[3].wrapping_add(left);
+    pixel[3] = left;
+  }
+
+  let mut above = &*first;
+
+  for row in rows.chunks_exact_mut(width) {
+    let mut corner = above[0][3];
+    let mut left = corner;
+
+    for (pixel, above) in row.iter_mut().zip(above) {
+      let above = above[3];
+      let predicted = match filter {
+        1 => left,
+        2 => above,
+        _ => (i16::from(left) + i16::from(above) - i16::from(corner)).clamp(0, 255) as u8,
+      };
+
+      left = pixel[3].wrapping_add(predicted);
+      pixel[3] = left;
+      corner = above;
+    }
+    above = row;
+  }
 }
 
 /// A pixel over the one below, neither multiplied by its alpha, as
