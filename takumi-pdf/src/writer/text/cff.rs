@@ -12,7 +12,7 @@ use skrifa::{
   prelude::Size,
   string::StringId,
 };
-use takumi_core::resources::glyph::draw_outline;
+use takumi_core::resources::{font::english_name, glyph::draw_outline};
 
 use crate::writer::text::{Font, cid::most_common_width, remapper::GlyphRemapper};
 
@@ -99,10 +99,7 @@ pub(crate) fn font_program(
 
   let count = glyphs.num_gids();
   let units_per_em = font.units_per_em();
-  let copyright = font_ref
-    .localized_strings(StringId::COPYRIGHT_NOTICE)
-    .english_or_first()
-    .map(|string| string.to_string());
+  let copyright = english_name(&font_ref, StringId::COPYRIGHT_NOTICE);
   let mut strings = vec![b"Adobe".to_vec(), b"Identity".to_vec()];
 
   strings.extend(copyright.map(String::into_bytes));

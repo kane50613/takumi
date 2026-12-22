@@ -22,9 +22,12 @@ use skrifa::{
   string::StringId,
 };
 
+#[cfg(feature = "font-face")]
+use super::font_names::has_name;
 use super::{
   font_description::FontSelectionDescription,
   font_face::FontMetricsOverride,
+  font_names::english_name,
   font_selection_types::{
     BOLD_THRESHOLD, FontSelectionCapabilities, FontSelectionRange, FontSelectionValue,
     ITALIC_SLOPE_VALUE, NORMAL_SLOPE_VALUE, NORMAL_WEIGHT_VALUE,
@@ -190,8 +193,7 @@ impl FontCustomPlatformData {
 
     [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
       .into_iter()
-      .find_map(|id| font.localized_strings(id).english_or_first())
-      .map(|name| name.chars().collect())
+      .find_map(|id| english_name(&font, id))
   }
 
   /// Whether `name` is the face's full font name or PostScript name, as fontconfig matches
@@ -204,13 +206,7 @@ impl FontCustomPlatformData {
 
     [StringId::FULL_NAME, StringId::POSTSCRIPT_NAME]
       .into_iter()
-      .flat_map(|id| font.localized_strings(id))
-      .any(|unique_name| {
-        unique_name
-          .chars()
-          .collect::<String>()
-          .eq_ignore_ascii_case(name)
-      })
+      .any(|id| has_name(&font, id, name))
   }
 
   /// Skia's `SkTypeface::isBold`.

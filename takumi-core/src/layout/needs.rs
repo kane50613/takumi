@@ -27,7 +27,10 @@ use crate::{
     image::{ImageSource, is_svg_like},
   },
   style::{BackgroundImage, Display, Float, FontVariantCaps, IgnoredDeclaration, find_keyframes},
-  text::character::{treat_as_space, treat_as_zero_width_space},
+  text::{
+    case_map::{lowercase, uppercase},
+    character::{treat_as_space, treat_as_zero_width_space},
+  },
 };
 
 /// The images a render tree looks up by URL and the pending fonts its text loads, each list of URLs
@@ -498,7 +501,7 @@ impl NeedsCollector {
 
         // Synthesized caps shape the other case, which can fall back to another face, so request both.
         if synthesizes_caps {
-          for mapped in character.to_uppercase().chain(character.to_lowercase()) {
+          for mapped in (uppercase(character) + &lowercase(character)).chars() {
             reach(
               &mut self.needs,
               &mut self.reached,

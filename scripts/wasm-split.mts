@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { optimizeWasm } from "./binaryen";
-import { Reader, skipExpression, WasmModule } from "./wasm-module";
+import { Reader, renameImports, skipExpression, WasmModule } from "./wasm-module";
 
 const [pkgDir, baseName, rulesFile, ...optFlags] = process.argv.slice(2);
 
@@ -419,6 +419,27 @@ for (const [from, to] of edits) {
   }
 
   source = source.replaceAll(from, to);
+}
+
+// wasm-bindgen ends each import's name in a 64-bit hash, which no compressor shrinks and both the
+// glue and the binary hold.
+const shortNames = new Map<string, string>();
+
+writeFileSync(
+  primary,
+  renameImports(readFileSync(primary), `./${baseName}_bg.js`, (name) =>
+    shortNames.getOrInsertComputed(name, () => `_${shortNames.size.toString(36)}`),
+  ),
+);
+
+for (const [name, short] of shortNames) {
+  const key = `        ${name}: function(`;
+
+  if (!source.includes(key)) {
+    throw new Error(`${glue} no longer defines ${name}`);
+  }
+
+  source = source.replace(key, `        ${short}: function(`);
 }
 
 // After wasm-bindgen's `@ts-self-types` directive, which has to open the file.

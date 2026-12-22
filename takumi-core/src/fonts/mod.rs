@@ -17,6 +17,7 @@ pub(crate) mod font_fallback_list;
 pub(crate) mod font_fallback_map;
 pub(crate) mod font_fallback_priority;
 pub(crate) mod font_height;
+pub(crate) mod font_names;
 pub(crate) mod font_selection_algorithm;
 pub(crate) mod font_selection_types;
 pub(crate) mod open_type_caps_support;

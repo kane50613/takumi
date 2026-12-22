@@ -11,17 +11,14 @@ use std::{collections::HashMap, mem::take, sync::Arc};
 use takumi_core::{
   Cache, Fonts,
   resources::{
-    font::{FontError, FontSource, LoadedFont, RegisteredFamily, RegisteredSource},
+    font::{
+      FontError, FontSource, LoadedFont, RegisteredFamily, RegisteredSource, fold_family_name,
+    },
     held_fonts::FontLease,
   },
 };
 
 use crate::input::RegisteredFont;
-
-/// A family as the registry matches its name: each character lowercased on its own.
-fn fold(family: &str) -> String {
-  family.chars().flat_map(char::to_lowercase).collect()
-}
 
 /// What one registration added from its source.
 #[derive(Clone)]
@@ -43,7 +40,7 @@ impl Registration {
     self
       .families
       .iter()
-      .any(|family| fold(&family.name) == folded)
+      .any(|family| fold_family_name(&family.name) == folded)
   }
 
   /// Whether it added the faces `other` added to the folded `family`.
@@ -174,7 +171,7 @@ impl FontRegistrations {
   fn release_replaced(&self, fonts: &mut Fonts, cache: &Cache, replaced: &Registration) {
     if replaced.pinned {
       for family in &replaced.families {
-        let folded = fold(&family.name);
+        let folded = fold_family_name(&family.name);
 
         if !self
           .registrations()
@@ -285,7 +282,7 @@ impl FontRegistrations {
   /// registering one of them again reaches the registry. What a pinned one keeps of other families
   /// stays held under no key, and the files no registration holds drop.
   pub fn forget_family(&mut self, cache: &Cache, family: &str) {
-    let folded = fold(family);
+    let folded = fold_family_name(family);
     let keys: Vec<String> = self
       .by_key
       .iter()
@@ -304,7 +301,7 @@ impl FontRegistrations {
 
       registration
         .families
-        .retain(|each| fold(&each.name) != folded);
+        .retain(|each| fold_family_name(&each.name) != folded);
 
       if registration.pinned && !registration.families.is_empty() {
         self.unkeyed.push(registration);

@@ -32,6 +32,7 @@ use xxhash_rust::xxh3::Xxh3Default;
 #[cfg(feature = "svg")]
 use std::iter::once;
 
+pub use crate::fonts::{font_face_cache::fold_family_name, font_names::english_name};
 #[cfg(feature = "svg")]
 use crate::{fonts::font_baseline::FontBaseline, resources::glyph::ResolvedGlyph};
 use crate::{
