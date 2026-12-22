@@ -339,7 +339,7 @@ impl CIDFont {
     let ascender = to_pdf_units(self.font.ascent());
     let descender = to_pdf_units(self.font.descent());
     let cap_height = self.font.cap_height().map(to_pdf_units).unwrap_or(ascender);
-    let stem_v = 10.0 + 0.244 * (self.font.weight() - 50.0);
+    let stem_v = 10.0 + 0.244 * (self.font.weight() - 50.0).max(0.0);
 
     let mut font_descriptor = chunk.font_descriptor(descriptor_ref);
     font_descriptor
