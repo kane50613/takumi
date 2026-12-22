@@ -8,7 +8,7 @@ use crate::resources::image_decoder::DecodeFailure::{
 };
 
 /// The place in a block, by rows, of each coefficient in the order scans give them.
-const ZIGZAG: [u8; 64] = [
+pub(super) const ZIGZAG: [u8; 64] = [
   0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
   13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52,
   45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
@@ -349,7 +349,8 @@ impl<'a> JpegReader<'a> {
         (true, &mut self.ac_codes, component.ac_code),
       ] {
         if codes[index].is_none() {
-          codes[index] = Code::standard(is_ac, index);
+          codes[index] =
+            standard_code(is_ac, index).and_then(|(counts, symbols)| Code::new(&counts, &symbols));
         }
       }
       if component.quantization.is_none() {
@@ -840,41 +841,6 @@ impl Code {
     Some(code)
   }
 
-  /// The code the specification suggests, which frames of Motion JPEG leave out.
-  fn standard(is_ac: bool, index: usize) -> Option<Self> {
-    let (counts, first): ([u8; 16], &[u8]) = match (is_ac, index) {
-      (false, 0) => ([0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0], &[]),
-      (false, 1) => ([0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0], &[]),
-      (true, 0) => (
-        [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125],
-        &[
-          0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61,
-          0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08, 0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52,
-          0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72, 0x82,
-        ],
-      ),
-      (true, 1) => (
-        [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 119],
-        &[
-          0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61,
-          0x71, 0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xA1, 0xB1, 0xC1, 0x09, 0x23, 0x33,
-          0x52, 0xF0, 0x15, 0x62, 0x72, 0xD1, 0x0A, 0x16, 0x24, 0x34, 0xE1, 0x25, 0xF1,
-        ],
-      ),
-      _ => return None,
-    };
-    let mut symbols = first.to_vec();
-
-    if is_ac {
-      symbols.extend(
-        (0..=255).filter(|symbol| matches!(symbol & 15, 1..=10) && !first.contains(symbol)),
-      );
-    } else {
-      symbols.extend(0..12);
-    }
-    Self::new(&counts, &symbols)
-  }
-
   /// The table's entry for the code that starts the 16 bits given, with the value still to read.
   #[inline(never)]
   fn long_entry(&self, bits: u32) -> Option<u32> {
@@ -884,6 +850,40 @@ impl Code {
 
     Some((symbol & 15) << 12 | (symbol >> 4) << 8 | (index as u32 + 1))
   }
+}
+
+/// How many codes of each length the specification suggests, and their symbols.
+pub(super) fn standard_code(is_ac: bool, index: usize) -> Option<([u8; 16], Vec<u8>)> {
+  let (counts, first): ([u8; 16], &[u8]) = match (is_ac, index) {
+    (false, 0) => ([0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0], &[]),
+    (false, 1) => ([0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0], &[]),
+    (true, 0) => (
+      [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125],
+      &[
+        0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61,
+        0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08, 0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52,
+        0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72, 0x82,
+      ],
+    ),
+    (true, 1) => (
+      [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 119],
+      &[
+        0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61,
+        0x71, 0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xA1, 0xB1, 0xC1, 0x09, 0x23, 0x33,
+        0x52, 0xF0, 0x15, 0x62, 0x72, 0xD1, 0x0A, 0x16, 0x24, 0x34, 0xE1, 0x25, 0xF1,
+      ],
+    ),
+    _ => return None,
+  };
+  let mut symbols = first.to_vec();
+
+  if is_ac {
+    symbols
+      .extend((0..=255).filter(|symbol| matches!(symbol & 15, 1..=10) && !first.contains(symbol)));
+  } else {
+    symbols.extend(0..12);
+  }
+  Some((counts, symbols))
 }
 
 impl Component {
