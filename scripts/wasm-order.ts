@@ -1,3 +1,4 @@
+import { nameLocals } from "./wasm-locals";
 import { WasmModule } from "./wasm-module";
 
 /** The bytes per sequence two functions can share. Shorter ones match unrelated code. */
@@ -105,15 +106,17 @@ function similarityOrder(shapes: readonly Uint8Array[]): number[] {
 
 /**
  * Rewrites an optimized module so it compresses better. The code runs the same: an alignment is a
- * hint engines may ignore, and nothing outside the module refers to a function by its index.
+ * hint engines may ignore, and nothing outside a module refers to a function by its index or
+ * outside a function to a local by its own.
  */
-export function orderForCompression(bytes: Uint8Array): Uint8Array {
+export function rewriteForCompression(bytes: Uint8Array): Uint8Array {
   const module = new WasmModule(bytes);
-  const unchanged = module.write([...module.bodies.keys()], (log2) => log2);
 
-  if (Buffer.compare(unchanged, bytes) !== 0) {
+  if (Buffer.compare(module.write({}), bytes) !== 0) {
     throw new Error("the module does not survive being read and written back");
   }
 
-  return module.write(similarityOrder(module.shapes()), () => 0);
+  const renamed = new WasmModule(module.write({ locals: nameLocals(module), alignment: () => 0 }));
+
+  return renamed.write({ order: similarityOrder(renamed.shapes()) });
 }
