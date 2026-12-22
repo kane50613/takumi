@@ -99,13 +99,14 @@ export async function paint(
   node: RenderInput,
   options: PaintOptions = {},
 ): Promise<PaintTree> {
-  await loadChunk("paint", () => import("@takumi-rs/wasm/chunks/paint"));
-
-  const { inner, fonts } = bindingOf(renderer);
   const {
     extras,
     layout: { css, ...rest },
   } = splitExtras(options);
+
+  await loadChunk("paint", () => import("@takumi-rs/wasm/chunks/paint"));
+
+  const { inner, fonts } = bindingOf(renderer);
   const main = toNativeSource(await resolveDocument(node, { onWarning: extras.onWarning }));
   const layout = { ...rest, css: sheetsOf(css, []) };
   const painted = await runJob(

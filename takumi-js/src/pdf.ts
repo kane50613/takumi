@@ -23,9 +23,15 @@ export type PdfFunctions = {
 export function pdfFunctions(provider: RendererProvider): PdfFunctions {
   return {
     renderPdf: (input, options) =>
-      provider.use(async (renderer) => (await loadPdf()).renderPdf(renderer, input, options)),
+      provider.use(
+        async (renderer) => (await loadPdf()).renderPdf(renderer, input, options),
+        options,
+      ),
     measurePdf: (input, options) =>
-      provider.use(async (renderer) => (await loadPdf()).measurePdf(renderer, input, options)),
+      provider.use(
+        async (renderer) => (await loadPdf()).measurePdf(renderer, input, options),
+        options,
+      ),
   };
 }
 

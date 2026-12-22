@@ -13,7 +13,9 @@ export type PaintFunction = (input: RenderInput, options?: PaintOptions) => Prom
 /** Builds `paint` on the renderer `provider` paints trees on. */
 export function paintFunction(provider: RendererProvider): PaintFunction {
   return (input, options) =>
-    provider.painter().use(async (renderer) => (await loadPaint()).paint(renderer, input, options));
+    provider
+      .painter()
+      .use(async (renderer) => (await loadPaint()).paint(renderer, input, options), options);
 }
 
 /**

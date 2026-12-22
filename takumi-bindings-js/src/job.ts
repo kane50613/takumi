@@ -145,6 +145,18 @@ export type JobExtras = {
   graphemeImages?: Record<string, string>;
 };
 
+/**
+ * Keeps promised `fonts` that fail while the call still waits for something else from ending the
+ * process as an unhandled rejection. The call rejects with the failure once it reads them.
+ *
+ * @internal
+ */
+export function observeFonts(options?: Pick<JobExtras, "fonts">): void {
+  if (options?.fonts instanceof Promise) {
+    options.fonts.catch(() => {});
+  }
+}
+
 /** {@link JobExtras} apart from the layout options of `T`. */
 type SplitExtras<T> = { extras: JobExtras; layout: Omit<T, keyof JobExtras> };
 
@@ -167,6 +179,8 @@ export function splitExtras<T extends JobExtras>({
   onWarning,
   ...layout
 }: T): SplitExtras<T> {
+  observeFonts({ fonts });
+
   return {
     extras: {
       fonts,

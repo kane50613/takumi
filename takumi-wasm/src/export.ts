@@ -24,6 +24,7 @@ import {
   isBytes,
   isText,
   jobFontBackend,
+  observeFonts,
   runJob,
   splitExtras,
   throwingCoded,
@@ -96,6 +97,7 @@ export class Renderer {
   }
 
   async renderSvg(source: Child | JsxChild[], options: SvgRenderOptions = {}): Promise<string> {
+    observeFonts(options);
     await loadChunk("svg", () => import("@takumi-rs/wasm/chunks/svg"));
     return this.run(source, options, "svg", isText);
   }

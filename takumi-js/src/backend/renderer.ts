@@ -1,4 +1,4 @@
-import { type Cache, createCache, resolveFontLoaders } from "@takumi-rs/bindings-js";
+import { type Cache, createCache, observeFonts, resolveFontLoaders } from "@takumi-rs/bindings-js";
 import type { CacheKind, CacheStats, FontLoader, RendererOptions } from "@takumi-rs/core";
 import { SharedLoad } from "./shared-load";
 import type { Backend, BackendRenderer } from "./types";
@@ -103,8 +103,16 @@ export class RendererProvider {
     return this.generation?.renderer?.cacheStats();
   }
 
-  /** Runs `run` on the renderer, which stays in use until what `run` returns settles. */
-  async use<T>(run: (renderer: BackendRenderer) => Promise<T>): Promise<T> {
+  /**
+   * Runs `run`, a call with `options`, on the renderer, which stays in use until what `run` returns
+   * settles.
+   */
+  async use<T>(
+    run: (renderer: BackendRenderer) => Promise<T>,
+    options?: Parameters<typeof observeFonts>[0],
+  ): Promise<T> {
+    observeFonts(options);
+
     const generation = this.current();
 
     generation.retain();
@@ -118,11 +126,17 @@ export class RendererProvider {
 
   /** Registers `font` on the renderer in use and on each one after it. */
   async registerFont(font: FontLoader): Promise<void> {
-    await Promise.all([
-      this.use((renderer) => renderer.registerFont(font)),
-      this.paintProvider?.registerFont(font),
-    ]);
+    let generation: Generation | undefined;
+
+    // A `configure` meanwhile starts a renderer without the font, which then needs it too.
+    do {
+      generation = this.current();
+      await this.use((renderer) => renderer.registerFont(font));
+    } while (this.generation && this.generation !== generation);
+
     this.fonts.push(font);
+    // One created from here on copies `fonts`, so only one that already exists lacks the font.
+    await this.paintProvider?.registerFont(font);
   }
 
   /** Releases the renderer, after which a render rejects. */

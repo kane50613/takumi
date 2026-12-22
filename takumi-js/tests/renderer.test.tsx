@@ -266,3 +266,62 @@ test("a font registerFont fails to load leaves the renderer working", async () =
   await expect(renderer.registerFont(gone)).rejects.toThrow("gone");
   expect(await renderer.render(<div>a</div>, { width: 8, height: 8 })).toBeInstanceOf(Uint8Array);
 });
+
+test("registerFont reaches the renderers that start while the font loads", async () => {
+  const styled = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
+  const size = { width: 120, height: 40 };
+  const started = Promise.withResolvers<void>();
+  const slow = Promise.withResolvers<ArrayBuffer>();
+  using reference = new Renderer({ fonts: [{ name: "Mono", data: mono }] });
+  using renderer = new Renderer();
+
+  const registered = renderer.registerFont({
+    name: "Mono",
+    data: () => {
+      started.resolve();
+
+      return slow.promise;
+    },
+  });
+
+  await started.promise;
+  renderer.cache.configure({ maxBytes: 1024 * 1024 });
+  await renderer.render(styled, size);
+  await renderer.paint(styled, size);
+  slow.resolve(mono);
+  await registered;
+
+  expect(await renderer.render(styled, size)).toEqual(await reference.render(styled, size));
+  expect(JSON.stringify(await renderer.paint(styled, size))).toBe(
+    JSON.stringify(await reference.paint(styled, size)),
+  );
+});
+
+test("fonts that fail while a component is pending reject the call alone", async () => {
+  using renderer = new Renderer();
+  const Slow = async () => {
+    await Bun.sleep(20);
+
+    return <div>a</div>;
+  };
+  const size = { width: 8, height: 8 };
+  const unhandled = mock(() => {});
+
+  process.on("unhandledRejection", unhandled);
+
+  try {
+    for (const call of [
+      (fonts: Promise<never>) => renderer.render(<Slow />, { ...size, fonts }),
+      (fonts: Promise<never>) => renderer.measure(<Slow />, { ...size, fonts }),
+      (fonts: Promise<never>) => renderer.renderPdf(<Slow />, { fonts }),
+      (fonts: Promise<never>) => renderer.measurePdf(<Slow />, { fonts }),
+      (fonts: Promise<never>) => renderer.paint(<Slow />, { ...size, fonts }),
+    ]) {
+      await expect(call(Promise.reject(new Error("gone")))).rejects.toThrow("gone");
+    }
+  } finally {
+    process.off("unhandledRejection", unhandled);
+  }
+
+  expect(unhandled).not.toHaveBeenCalled();
+});

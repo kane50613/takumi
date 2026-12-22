@@ -139,7 +139,7 @@ export function renderFunctions(provider: RendererProvider): RenderFunctions {
       }
 
       return renderer.render(node, inner);
-    });
+    }, options);
   }
 
   return {
@@ -151,13 +151,14 @@ export function renderFunctions(provider: RendererProvider): RenderFunctions {
         const { node, inner } = await sceneOf(element, options);
 
         return renderer.measure(node, inner);
-      });
+      }, options);
     },
     async renderAnimation(scenes, options) {
       options.signal?.throwIfAborted();
 
-      return provider.use(async (renderer) =>
-        renderer.renderAnimation(await animationOf(scenes, options)),
+      return provider.use(
+        async (renderer) => renderer.renderAnimation(await animationOf(scenes, options)),
+        options,
       );
     },
   };

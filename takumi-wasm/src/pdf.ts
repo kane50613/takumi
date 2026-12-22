@@ -1,4 +1,4 @@
-import type { RenderInput } from "@takumi-rs/bindings-js";
+import { observeFonts, type RenderInput } from "@takumi-rs/bindings-js";
 import {
   type MeasuredSize,
   type MeasureOptions,
@@ -24,6 +24,7 @@ export async function renderPdf(
   node: RenderInput,
   options?: RenderOptions,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  observeFonts(options);
   await loadPdf();
 
   const { inner, fonts } = bindingOf(renderer);
@@ -37,6 +38,7 @@ export async function measurePdf(
   node: RenderInput,
   options?: MeasureOptions,
 ): Promise<MeasuredSize> {
+  observeFonts(options);
   await loadPdf();
 
   const { inner, fonts } = bindingOf(renderer);
