@@ -20,7 +20,7 @@ Use them to write markup without JSX or to load fonts yourself. For JSX or HTML 
 
 | Helper                       | Use                                                     |
 | :--------------------------- | :------------------------------------------------------ |
-| `googleFonts(options)`       | Load Google Fonts families in one request. <sup>1</sup> |
+| `googleFonts(families)`      | Load Google Fonts families in one request. <sup>1</sup> |
 | `fontFromUrl(url, options?)` | Turn a font URL into a lazy `fonts` entry. <sup>2</sup> |
 
 <sup>1</sup> `render` keeps only the subsets the text uses. See [Fonts &
@@ -44,9 +44,9 @@ An `<img>` takes a URL, or the `src` of an entry in [`images`](/docs/images). An
 
 ## Parsing templates
 
-| Helper             | Import      | Use                                                                                                                                                                  |
-| :----------------- | :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fromV2Node(node)` | `takumi-js` | Convert a Takumi v2 node to an element tree. See [Troubleshooting](/docs/troubleshooting#unknown-field-type-expected-one-of-tagname-attributes-style-children-html). |
+| Helper             | Import              | Use                                                                                                                                                                  |
+| :----------------- | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fromV2Node(node)` | `takumi-js/helpers` | Convert a Takumi v2 node to an element tree. See [Troubleshooting](/docs/troubleshooting#unknown-field-type-expected-one-of-tagname-attributes-style-children-html). |
 
 `render` takes JSX directly. `<style>` elements in it apply their CSS as they do in HTML. A style object becomes CSS text the way React DOM writes it, so numbers get `px` except for unitless properties. A plain object as a JSX child throws, as in React, and `dangerouslySetInnerHTML` renders its markup.
 

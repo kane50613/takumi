@@ -250,6 +250,3 @@ export interface RendererOptions {
 
 /** A warning a render gave, by its code, such as `unsupported-css`, and the text takumi prints for it. */
 export type TakumiWarning = { code: string; message: string };
-
-/** A binding call's output with the warnings it gave. */
-export type Reported<T> = { output: T; warnings: TakumiWarning[] };

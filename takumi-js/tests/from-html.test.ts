@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fromHtml, isTakumiError, render } from "../src";
+import { fromHtml, render, TakumiError } from "../src";
 
 const options = { width: 96, height: 64, format: "raw" } as const;
 
@@ -26,5 +26,5 @@ test("resolves several top-level nodes to a fragment", async () => {
 test("rejects a name an element tree cannot hold as invalid input", async () => {
   const error = await fromHtml('<div a"b="1"></div>').catch((caught: unknown) => caught);
 
-  expect(isTakumiError(error) && error.code).toBe("invalid-input");
+  expect(error instanceof TakumiError && error.code).toBe("invalid-input");
 });

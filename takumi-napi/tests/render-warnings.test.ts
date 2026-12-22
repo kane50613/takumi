@@ -226,20 +226,25 @@ describe("a render with loadFallbacks", () => {
 
 describe("a style attribute's warnings", () => {
   const html = '<div style="width: banana">x</div>';
-  const options: { width: number; height: number; report: true } = {
-    width: 8,
-    height: 8,
-    report: true,
-  };
 
-  test("give each render of the same source the same report, once", async () => {
+  test("give each render of the same source the same warnings, once", async () => {
     const renderer = new Renderer();
-    const first = await renderer.render(html, options);
-    const second = await renderer.render(html, options);
+    const messagesOf = async () => {
+      const messages: string[] = [];
 
-    expect(first.warnings.map(({ message }) => message)).toEqual([
+      await renderer.render(html, {
+        width: 8,
+        height: 8,
+        onWarning: ({ message }) => messages.push(message),
+      });
+
+      return messages;
+    };
+    const first = await messagesOf();
+
+    expect(first).toEqual([
       "ignoring invalid value `width: banana` at line 1, column 1 of its `style` attribute",
     ]);
-    expect(second.warnings).toEqual(first.warnings);
+    expect(await messagesOf()).toEqual(first);
   });
 });

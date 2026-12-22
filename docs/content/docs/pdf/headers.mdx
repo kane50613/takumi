@@ -74,7 +74,7 @@ declare const report: import("react").ReactNode;
 // ---cut---
 import { googleFonts, measurePdf, PageNumber, renderPdf, TotalPages } from "takumi-js";
 
-const fonts = await googleFonts({ families: ["Inter"] });
+const fonts = await googleFonts(["Inter"]);
 const footer = (
   <div style={{ fontFamily: "Inter", fontSize: 10, textAlign: "center" }}>
     Page <PageNumber /> of <TotalPages />

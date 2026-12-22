@@ -23,7 +23,7 @@ const pdf = await renderPdf(
     />
     <figcaption>Revenue by quarter</figcaption>
   </figure>,
-  { size: "a4", fonts: await googleFonts({ families: ["Inter"] }) },
+  { size: "a4", fonts: await googleFonts(["Inter"]) },
 );
 ```
 
@@ -39,7 +39,7 @@ declare const svg: string;
 import { googleFonts, renderPdf } from "takumi-js";
 
 const pdf = await renderPdf(<img src={svg} alt="營收" style={{ width: 560, height: 360 }} />, {
-  fonts: await googleFonts({ families: ["Noto Sans TC"] }), // [!code highlight]
+  fonts: await googleFonts(["Noto Sans TC"]), // [!code highlight]
 });
 ```
 

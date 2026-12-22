@@ -15,8 +15,8 @@ import {
   fontOptionsOf,
   resolveImageLoaders,
 } from "./renderer";
-import { assertStrict, codedError, type StrictOption } from "./error";
-import type { CacheMode, Reported, TakumiWarning } from "./types";
+import { codedError } from "./error";
+import type { CacheMode, TakumiWarning } from "./types";
 import { messageOf, reporter } from "./warning";
 
 type Awaitable<T> = T | Promise<T>;
@@ -139,14 +139,10 @@ export type JobExtras = {
   images?: RenderImagesInput;
   signal?: AbortSignal;
   loadFallbacks?: FallbacksLoader;
-  /** Rejects the render with a `TakumiError` when it gives a warning: any for `true`, or those whose code it lists. */
-  strict?: StrictOption;
-  /** Receives each warning the render gives, which then does not reach the logger. */
+  /** Receives each warning the render gives in place of the logger. What it throws rejects the render. */
   onWarning?: (warning: TakumiWarning) => void;
   fontFamilies?: string[];
   graphemeImages?: Record<string, string>;
-  /** Resolves a render to `{ output, warnings }` instead of its output alone. */
-  report?: boolean;
 };
 
 /** {@link JobExtras} apart from the layout options of `T`. */
@@ -168,9 +164,7 @@ export function splitExtras<T extends JobExtras>({
   fontFamilies,
   loadFallbacks,
   graphemeImages,
-  strict,
   onWarning,
-  report: _report,
   ...layout
 }: T): SplitExtras<T> {
   return {
@@ -181,7 +175,6 @@ export function splitExtras<T extends JobExtras>({
       fontFamilies,
       loadFallbacks,
       graphemeImages,
-      strict,
       onWarning,
     },
     layout,
@@ -251,7 +244,7 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
   engine: JobEngine<TJob>,
   begin: (plan: JobPlan, images: ImageSource[]) => TJob,
   isOutput: (output: unknown) => output is T,
-): Promise<Reported<T>> {
+): Promise<T> {
   const {
     fonts,
     fontFamilies,
@@ -259,7 +252,6 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     signal,
     loadFallbacks,
     graphemeImages,
-    strict,
     onWarning,
   } = extras;
   const report = reporter(onWarning);
@@ -431,7 +423,11 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     const outcome = await settle(engine, job, [{}, []], answer, signal);
 
     if ("error" in outcome) {
-      report(outcome.warnings);
+      try {
+        report(outcome.warnings);
+      } catch {
+        // The render already failed, so its own error is the one to throw.
+      }
 
       throw rejected ? rejected.error : outcome.error;
     }
@@ -441,9 +437,8 @@ export async function runJob<TFamily extends RegisteredFamilyLike, TJob, T>(
     }
 
     report(outcome.warnings);
-    assertStrict(outcome.warnings, strict);
 
-    return { output: outcome.output, warnings: outcome.warnings };
+    return outcome.output;
   } catch (error) {
     throw codedError(error);
   } finally {

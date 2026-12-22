@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isTakumiError, type TakumiErrorCode } from "../../src/error";
+import { TakumiError, type TakumiErrorCode } from "../../src/error";
 import type { BindingRenderer } from "./cache";
 
 /** A binding's `Renderer` with the calls whose errors these tests check. */
@@ -12,7 +12,7 @@ async function codeOf(run: () => unknown): Promise<TakumiErrorCode | "not a Taku
   try {
     await run();
   } catch (error) {
-    return isTakumiError(error) ? error.code : "not a TakumiError";
+    return error instanceof TakumiError ? error.code : "not a TakumiError";
   }
 
   throw new Error("expected the call to throw");
@@ -58,7 +58,7 @@ export function testErrorCodes(Renderer: CodedRenderer): void {
       });
 
       await expect(render).rejects.toMatchObject({ name: "AbortError" });
-      await render.catch((error: unknown) => expect(isTakumiError(error)).toBe(false));
+      await render.catch((error: unknown) => expect(error instanceof TakumiError).toBe(false));
     });
   });
 }

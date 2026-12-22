@@ -180,8 +180,8 @@ These rules cover every public API in `takumi-js`, the bindings, and the `takumi
 
 #### Results and errors
 
-- Resolve to the result most callers need, such as the bytes of a render or the size from a measure. With `report: true`, resolve to `{ output, warnings, timings }` plus the facts of that render, such as a PDF's page count. sharp's [`resolveWithObject`](https://sharp.pixelplumbing.com/api-output) sets this precedent.
-- Change a return type only through an option TypeScript can narrow, such as `format` and `report`. Declare one overload per return type, as `ReadableStream.getReader({ mode: "byob" })` returns a different reader for its `mode`. When the behavior differs beyond the return type, add a separate function instead.
+- Resolve to the result most callers need, such as the bytes of a render or the size from a measure. Do not add an option that wraps the result. A render hands each warning to `onWarning`, and what the handler throws rejects the render.
+- Change a return type only through an option TypeScript can narrow, such as `format`. Declare one overload per return type, as `ReadableStream.getReader({ mode: "byob" })` returns a different reader for its `mode`. When the behavior differs beyond the return type, add a separate function instead.
 - Return a `Promise` from any function that can fetch or render. Add a synchronous variant only for a caller that cannot await.
 - Throw a `TakumiError` whose `code` is a kebab-case string. Give each warning a `code` the same way.
 - Build a resource the caller owns with a constructor, such as `new Renderer(options)`, as the W3C TAG's [Classes should have constructors when possible](https://w3ctag.github.io/design-principles/#constructors) says. The constructor does no I/O and leaves loading to the first call that needs it, so a caller can build the resource where I/O is not allowed, such as a Worker's global scope. Give the class `dispose()` and `Symbol.dispose`, and bind its methods so a caller can pass one on alone.

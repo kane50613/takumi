@@ -137,22 +137,6 @@ test("sends the warnings of JSX conversion to onWarning", async () => {
   expect(codes).toContain("invalid-css");
 });
 
-test("goes on when onWarning throws", async () => {
-  const seen: string[] = [];
-
-  expect(
-    await render(<div>中</div>, {
-      ...options,
-      onWarning: (warning) => {
-        seen.push(warning.code);
-
-        throw new Error("handler failed");
-      },
-    }),
-  ).toBeInstanceOf(Uint8Array);
-  expect(seen).toEqual(["missing-glyph"]);
-});
-
 test("frees a renderer cache.configure replaced once no render uses it", async () => {
   const { Renderer: Native } = await import("@takumi-rs/core");
   let freed = 0;
@@ -253,4 +237,32 @@ test("keeps its methods bound when destructured", async () => {
 
   expect(await renderOwn(text, options)).toBeInstanceOf(Uint8Array);
   expect((await measure(text, options)).width).toBeGreaterThan(0);
+});
+
+test("registerFont keeps a font across cache.configure and for paint trees", async () => {
+  const font = { name: "Mono", data: mono };
+  const styled = <div style={{ fontFamily: "Mono", fontSize: 24 }}>Mono</div>;
+  const size = { width: 120, height: 40 };
+  using reference = new Renderer({ fonts: [font] });
+  using renderer = new Renderer();
+
+  await renderer.paint(styled, size);
+  await renderer.registerFont(font);
+
+  const image = await renderer.render(styled, size);
+  const tree = await renderer.paint(styled, size);
+
+  renderer.cache.configure({ maxBytes: 1024 * 1024 });
+
+  expect(image).toEqual(await reference.render(styled, size));
+  expect(await renderer.render(styled, size)).toEqual(image);
+  expect(JSON.stringify(tree)).toBe(JSON.stringify(await reference.paint(styled, size)));
+});
+
+test("a font registerFont fails to load leaves the renderer working", async () => {
+  using renderer = new Renderer();
+  const gone = { name: "Gone", data: () => Promise.reject(new Error("gone")) };
+
+  await expect(renderer.registerFont(gone)).rejects.toThrow("gone");
+  expect(await renderer.render(<div>a</div>, { width: 8, height: 8 })).toBeInstanceOf(Uint8Array);
 });

@@ -1,7 +1,9 @@
 import { expect, mock, test } from "bun:test";
 import { fromHtml, Renderer } from "@takumi-rs/wasm";
-import { initWasm } from "../src/backend/wasm-init";
+import type * as wasmInit from "../src/backend/wasm-init";
 
+// A copy of its own, since a test that paints initializes the one the package shares.
+const { initWasm }: typeof wasmInit = await import(`../src/backend/wasm-init?copy=${Date.now()}`);
 const binary = new Uint8Array([0, 97, 115, 109]);
 const init = mock(async (_options: { module_or_path: unknown }) => {});
 // Stands in for `init`, so the test checks how often the bindings initialize without compiling them.

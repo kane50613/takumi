@@ -1,4 +1,4 @@
-import type { RenderInput, Reported } from "@takumi-rs/bindings-js";
+import type { RenderInput } from "@takumi-rs/bindings-js";
 import {
   type MeasuredSize,
   type MeasureOptions,
@@ -19,21 +19,11 @@ const loadPdf = () => loadChunk("pdf", () => import("@takumi-rs/wasm/chunks/pdf"
  * Renders a node tree, JSX, or an HTML string to PDF bytes on `renderer`, with the fonts and cache
  * its image renders use.
  */
-export function renderPdf(
-  renderer: Renderer,
-  node: RenderInput,
-  options: RenderOptions & { report: true },
-): Promise<Reported<Uint8Array<ArrayBuffer>>>;
-export function renderPdf(
-  renderer: Renderer,
-  node: RenderInput,
-  options?: RenderOptions,
-): Promise<Uint8Array<ArrayBuffer>>;
 export async function renderPdf(
   renderer: Renderer,
   node: RenderInput,
   options?: RenderOptions,
-): Promise<Uint8Array<ArrayBuffer> | Reported<Uint8Array<ArrayBuffer>>> {
+): Promise<Uint8Array<ArrayBuffer>> {
   await loadPdf();
 
   const { inner, fonts } = bindingOf(renderer);

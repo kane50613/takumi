@@ -60,7 +60,7 @@ export class RendererProvider {
     loadPainter?: () => Promise<Backend>,
   ) {
     this.load = load;
-    this.fonts = fonts;
+    this.fonts = [...fonts];
     this.loadPainter = loadPainter;
   }
 
@@ -114,6 +114,15 @@ export class RendererProvider {
     } finally {
       generation.release();
     }
+  }
+
+  /** Registers `font` on the renderer in use and on each one after it. */
+  async registerFont(font: FontLoader): Promise<void> {
+    await Promise.all([
+      this.use((renderer) => renderer.registerFont(font)),
+      this.paintProvider?.registerFont(font),
+    ]);
+    this.fonts.push(font);
   }
 
   /** Releases the renderer, after which a render rejects. */

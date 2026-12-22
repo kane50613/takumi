@@ -37,30 +37,16 @@ describe("ImageResponse", () => {
     expect(await response.arrayBuffer()).toBeDefined();
   });
 
-  test.each([true, false, undefined])(
-    "streams only image bytes with report set to %s",
-    async (report) => {
-      const onWarning = mock(() => {});
-      const html = '<div style="width:1px;height:1px;background:red;unknown:1"></div>';
-      const response = new ImageResponse(html, {
-        width: 1,
-        height: 1,
-        onWarning,
-        ...(report === undefined ? {} : { report }),
-        format: "raw",
-      });
+  test("streams the image bytes and hands its warnings to onWarning", async () => {
+    const onWarning = mock(() => {});
+    const html = '<div style="width:1px;height:1px;background:red;unknown:1"></div>';
+    const response = new ImageResponse(html, { width: 1, height: 1, onWarning, format: "raw" });
 
-      await response.ready;
+    await response.ready;
 
-      expect(new Uint8Array(await response.arrayBuffer())).toEqual(
-        new Uint8Array([255, 0, 0, 255]),
-      );
-      expect(onWarning).toHaveBeenCalledTimes(1);
-      expect(response.warnings.map((warning) => warning.code)).toEqual(
-        report ? ["unsupported-css"] : [],
-      );
-    },
-  );
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([255, 0, 0, 255]));
+    expect(onWarning).toHaveBeenCalledTimes(1);
+  });
 
   test("draws on the renderer passed as renderer", async () => {
     const mono = await Bun.file("../assets/fonts/geist/GeistMono[wght].woff2").arrayBuffer();
@@ -84,7 +70,6 @@ describe("ImageResponse", () => {
         width: 1,
         height: 1,
         format: "raw",
-        report: true,
         onWarning: (warning) => codes.push(warning.code),
       },
     );
@@ -93,7 +78,6 @@ describe("ImageResponse", () => {
 
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([255, 0, 0, 255]));
     expect(codes).toEqual(["invalid-css", "missing-glyph"]);
-    expect(response.warnings.map(({ code }) => code)).toEqual(codes);
   });
 
   test("prints what the render could not draw, and resolves ready", async () => {

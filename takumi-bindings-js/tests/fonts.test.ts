@@ -242,6 +242,13 @@ describe("googleFonts", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  test("takes a bare family list", async () => {
+    const listed = await googleFonts(["Inter"]);
+    const named = await googleFonts({ families: ["Inter"] });
+
+    expect(listed.map(({ key }) => key)).toEqual(named.map(({ key }) => key));
+  });
+
   test("passes display through to the CSS request", async () => {
     const fetchMock = mockInter();
 

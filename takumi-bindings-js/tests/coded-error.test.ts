@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { codedError, isTakumiError } from "../src/error";
+import { codedError, TakumiError } from "../src/error";
 
 test("a binding error with a takumi code becomes a TakumiError with it as the cause", () => {
   const thrown = Object.assign(new Error('no cache kind is named "x"'), { code: "invalid-input" });
   const error = codedError(thrown);
 
-  expect(isTakumiError(error) && error.code).toBe("invalid-input");
-  expect(isTakumiError(error) && error.cause).toBe(thrown);
+  expect(error instanceof TakumiError && error.code).toBe("invalid-input");
+  expect(error instanceof TakumiError && error.cause).toBe(thrown);
 });
 
 test("an error without a takumi code passes through", () => {

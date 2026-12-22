@@ -6,8 +6,6 @@ import {
   type FetchOptions,
   type FromJsxOptions,
   type RenderInput,
-  type Reported,
-  reporter,
   resolveDocument,
   type TakumiWarning,
   sheetsOf,
@@ -53,13 +51,13 @@ type InnerRenderAnimationOptions = DistributiveOmit<napi.RenderAnimationOptions,
   CssOptions;
 
 /** Options for a render to an image. */
-export type ImageRenderOptions = InnerRenderOptions & SharedRenderExtras;
+export type RenderOptions = InnerRenderOptions & SharedRenderExtras;
 
 /** Options for a render to an SVG document. */
 export type SvgRenderOptions = InnerSvgRenderOptions & { format: "svg" } & SharedRenderExtras;
 
-/** Options for a render: to an image, or with `format: "svg"` to an SVG document. */
-export type RenderOptions = ImageRenderOptions | SvgRenderOptions;
+/** Options for either output of `render`. */
+type AnyRenderOptions = RenderOptions | SvgRenderOptions;
 
 /** A single animation scene whose content is any renderable input. */
 export type AnimationScene = Omit<napi.AnimationScene, "node"> & {
@@ -77,7 +75,6 @@ type PipelineOptions = SharedRenderExtras & {
   height?: number;
   css?: CssInput | readonly CssInput[];
   onWarning?: (warning: TakumiWarning) => void;
-  report?: boolean;
 };
 
 /** A render's options without the ones this pipeline reads itself, with `css` merged. */
@@ -101,170 +98,86 @@ function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInp
 /** The functions that render images and SVG documents, on the shared renderer or one of your own. */
 export type RenderFunctions = {
   render: {
-    (element: RenderInput, options: SvgRenderOptions & { report: true }): Promise<Reported<string>>;
     (element: RenderInput, options: SvgRenderOptions): Promise<string>;
-    (
-      element: RenderInput,
-      options: ImageRenderOptions & { report: true },
-    ): Promise<Reported<RenderedImage>>;
-    (element: RenderInput, options?: ImageRenderOptions): Promise<RenderedImage>;
-    (
-      element: RenderInput,
-      options: RenderOptions & { report: true },
-    ): Promise<Reported<RenderedImage> | Reported<string>>;
-    (element: RenderInput, options?: RenderOptions): Promise<RenderedImage | string>;
+    (element: RenderInput, options?: RenderOptions): Promise<RenderedImage>;
+    (element: RenderInput, options?: AnyRenderOptions): Promise<RenderedImage | string>;
   };
-  measure: {
-    (
-      element: RenderInput,
-      options: ImageRenderOptions & { report: true },
-    ): Promise<Reported<napi.MeasuredNode>>;
-    (element: RenderInput, options?: ImageRenderOptions): Promise<napi.MeasuredNode>;
-  };
-  renderAnimation: {
-    (
-      scenes: AnimationScene[],
-      options: RenderAnimationOptions & { report: true },
-    ): Promise<Reported<RenderedImage>>;
-    (scenes: AnimationScene[], options: RenderAnimationOptions): Promise<RenderedImage>;
-  };
+  measure(element: RenderInput, options?: RenderOptions): Promise<napi.MeasuredNode>;
+  renderAnimation(
+    scenes: AnimationScene[],
+    options: RenderAnimationOptions,
+  ): Promise<RenderedImage>;
 };
 
 /** Whether `options` asks for an SVG document. */
-function isSvg(options: RenderOptions | undefined): options is SvgRenderOptions {
+function isSvg(options: AnyRenderOptions | undefined): options is SvgRenderOptions {
   return options?.format === "svg";
 }
 
 /** Builds the render functions on `provider`'s renderer. */
 export function renderFunctions(provider: RendererProvider): RenderFunctions {
-  function render(
-    element: RenderInput,
-    options: SvgRenderOptions & { report: true },
-  ): Promise<Reported<string>>;
   function render(element: RenderInput, options: SvgRenderOptions): Promise<string>;
+  function render(element: RenderInput, options?: RenderOptions): Promise<RenderedImage>;
   function render(
     element: RenderInput,
-    options: ImageRenderOptions & { report: true },
-  ): Promise<Reported<RenderedImage>>;
-  function render(element: RenderInput, options?: ImageRenderOptions): Promise<RenderedImage>;
-  function render(
-    element: RenderInput,
-    options: RenderOptions & { report: true },
-  ): Promise<Reported<RenderedImage> | Reported<string>>;
-  function render(element: RenderInput, options?: RenderOptions): Promise<RenderedImage | string>;
+    options?: AnyRenderOptions,
+  ): Promise<RenderedImage | string>;
   async function render(
     element: RenderInput,
-    options?: RenderOptions,
-  ): Promise<RenderedImage | string | Reported<RenderedImage> | Reported<string>> {
+    options?: AnyRenderOptions,
+  ): Promise<RenderedImage | string> {
     options?.signal?.throwIfAborted();
 
     // The input converts once the renderer is in use, so a disposed renderer rejects first.
-    return provider.use<RenderedImage | string | Reported<RenderedImage> | Reported<string>>(
-      async (renderer) => {
-        const { node, inner, warnings } = await sceneOf(element, options);
+    return provider.use<RenderedImage | string>(async (renderer) => {
+      const { node, inner } = await sceneOf(element, options);
 
-        if (isSvg(options)) {
-          const { format: _format, ...svg } = inner;
+      if (isSvg(options)) {
+        const { format: _format, ...svg } = inner;
 
-          return options.report
-            ? withWarnings(warnings, await renderer.renderSvg(node, { ...svg, report: true }))
-            : renderer.renderSvg(node, svg);
-        }
+        return renderer.renderSvg(node, svg);
+      }
 
-        return options?.report
-          ? withWarnings(warnings, await renderer.render(node, { ...inner, report: true }))
-          : renderer.render(node, inner);
-      },
-    );
-  }
-
-  function measure(
-    element: RenderInput,
-    options: ImageRenderOptions & { report: true },
-  ): Promise<Reported<napi.MeasuredNode>>;
-  function measure(element: RenderInput, options?: ImageRenderOptions): Promise<napi.MeasuredNode>;
-  async function measure(
-    element: RenderInput,
-    options?: ImageRenderOptions,
-  ): Promise<napi.MeasuredNode | Reported<napi.MeasuredNode>> {
-    options?.signal?.throwIfAborted();
-
-    return provider.use<napi.MeasuredNode | Reported<napi.MeasuredNode>>(async (renderer) => {
-      const { node, inner, warnings } = await sceneOf(element, options);
-
-      return options?.report
-        ? withWarnings(warnings, await renderer.measure(node, { ...inner, report: true }))
-        : renderer.measure(node, inner);
+      return renderer.render(node, inner);
     });
   }
-
-  function renderAnimation(
-    scenes: AnimationScene[],
-    options: RenderAnimationOptions & { report: true },
-  ): Promise<Reported<RenderedImage>>;
-  function renderAnimation(
-    scenes: AnimationScene[],
-    options: RenderAnimationOptions,
-  ): Promise<RenderedImage>;
-  async function renderAnimation(
-    scenes: AnimationScene[],
-    options: RenderAnimationOptions,
-  ): Promise<RenderedImage | Reported<RenderedImage>> {
-    options.signal?.throwIfAborted();
-
-    return provider.use<RenderedImage | Reported<RenderedImage>>(async (renderer) => {
-      const { animation, warnings } = await animationOf(scenes, options);
-
-      return options.report
-        ? withWarnings(warnings, await renderer.renderAnimation({ ...animation, report: true }))
-        : renderer.renderAnimation(animation);
-    });
-  }
-
-  return { render, measure, renderAnimation };
-}
-
-function withWarnings<T>(warnings: TakumiWarning[] | undefined, result: Reported<T>): Reported<T> {
-  return warnings?.length ? { ...result, warnings: warnings.concat(result.warnings) } : result;
-}
-
-function conversion(options?: PipelineOptions): {
-  jsx: FromJsxOptions;
-  warnings?: TakumiWarning[];
-} {
-  const onWarning = options?.onWarning ?? options?.jsx?.onWarning;
-
-  if (!options?.report) {
-    return { jsx: { ...options?.jsx, onWarning } };
-  }
-
-  const warnings: TakumiWarning[] = [];
-  const notify = reporter(onWarning);
 
   return {
-    warnings,
-    jsx: {
-      ...options.jsx,
-      onWarning(warning) {
-        warnings.push(warning);
-        notify([warning]);
-      },
+    render,
+    async measure(element, options) {
+      options?.signal?.throwIfAborted();
+
+      return provider.use(async (renderer) => {
+        const { node, inner } = await sceneOf(element, options);
+
+        return renderer.measure(node, inner);
+      });
+    },
+    async renderAnimation(scenes, options) {
+      options.signal?.throwIfAborted();
+
+      return provider.use(async (renderer) =>
+        renderer.renderAnimation(await animationOf(scenes, options)),
+      );
     },
   };
+}
+
+/** The JSX options of a render, whose warnings go where the render's own go. */
+function jsxOptions(options?: PipelineOptions): FromJsxOptions {
+  return { ...options?.jsx, onWarning: options?.onWarning ?? options?.jsx?.onWarning };
 }
 
 /** A scene's source as the renderer reads it, and the options its render takes. */
 async function sceneOf(
   element: RenderInput,
   options?: PipelineOptions,
-): Promise<{ node: unknown; inner: napi.RenderOptions; warnings?: TakumiWarning[] }> {
-  const { jsx, warnings } = conversion(options);
-  const node = await resolveDocument(element, jsx);
+): Promise<{ node: unknown; inner: napi.RenderOptions }> {
+  const node = await resolveDocument(element, jsxOptions(options));
   const layout = bindingOptions(options, mergeCss(options, []));
 
   return {
     node,
-    warnings,
     inner: {
       ...layout,
       images: options?.images,
@@ -279,22 +192,20 @@ async function sceneOf(
 async function animationOf(
   scenes: AnimationScene[],
   options: RenderAnimationOptions,
-): Promise<{ animation: napi.RenderAnimationOptions; warnings?: TakumiWarning[] }> {
-  const { jsx, warnings } = conversion(options);
+): Promise<napi.RenderAnimationOptions> {
+  const jsx = jsxOptions(options);
   const resolved = await Promise.all(
     scenes.map(async (scene) => ({
       node: await resolveDocument(scene.node, jsx),
       duration: scene.duration,
     })),
   );
-  const { css: _, emoji: _emoji, jsx: _jsx, report: _report, ...forward } = options;
+  const { css: _, emoji: _emoji, jsx: _jsx, ...forward } = options;
 
-  const animation = {
+  return {
     ...forward,
     loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: options.emoji ?? "twemoji" }),
     css: mergeCss(options, []),
     scenes: resolved,
   };
-
-  return { animation, warnings };
 }

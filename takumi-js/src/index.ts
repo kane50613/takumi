@@ -4,10 +4,8 @@ export {
   Bitmap,
   defaultFallbacks,
   fontFromUrl,
-  fromV2Node,
   googleFonts,
   html,
-  isTakumiError,
   TakumiError,
 } from "@takumi-rs/bindings-js/tools";
 export type {
@@ -31,16 +29,14 @@ export type {
   HtmlValue,
   RenderInput,
   RgbaImage,
-  StrictOption,
   TakumiErrorCode,
   TakumiWarning,
 } from "@takumi-rs/bindings-js/tools";
-/** @deprecated A v2 node tree. Convert it with `fromV2Node`, which goes away in v4. */
-export type { ContainerNode, ImageNode, Node, TextNode } from "@takumi-rs/bindings-js/tools";
 export type {
   AnimationOutputFormat,
   CacheMode,
   DitheringAlgorithm,
+  Font,
   FontDetails,
   FontLoader,
   ImageLoader,
@@ -51,14 +47,13 @@ export type {
 } from "@takumi-rs/core";
 export type {
   Cache,
-  SharedCacheKind,
-  SharedCacheOptions,
-  SharedCacheStats,
+  SharedCacheKind as CacheKind,
+  SharedCacheOptions as CacheOptions,
+  SharedCacheStats as CacheStats,
 } from "@takumi-rs/bindings-js";
 export { cache, fromHtml, measure, render, renderAnimation } from "./shared";
 export type {
   AnimationScene,
-  ImageRenderOptions,
   ImagesInput,
   RenderAnimationOptions,
   RenderOptions,
@@ -92,8 +87,8 @@ export type {
 } from "@takumi-rs/bindings-js/pdf";
 
 export { paint } from "./paint";
-// `TextNode` and `ImageNode` already name the deprecated v2 node types, so the paint tree's nodes
-// take a `Paint` prefix here. `takumi-paint` exports them under their old names.
+// `Font` already names a font to load, and `takumi-js/helpers` keeps `TextNode` and `ImageNode` for
+// 2.x node trees, so the paint tree's take a `Paint` prefix here. `takumi-paint` exports them under their old names.
 export type {
   BlendMode,
   BoxNode,
@@ -104,7 +99,7 @@ export type {
   Effects,
   ElementInfo,
   Filter,
-  Font,
+  Font as PaintFont,
   Glyph,
   Gradient,
   IgnoredDeclaration,

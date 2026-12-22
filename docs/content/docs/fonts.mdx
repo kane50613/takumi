@@ -91,7 +91,7 @@ const image = await render(<div style={{ fontFamily: "Inter" }}>Hello 你好 こ
   width: 1200,
   height: 630,
   // [!code ++]
-  fonts: googleFonts({ families: ["Inter", "Noto Sans JP", "Noto Sans TC"] }),
+  fonts: googleFonts(["Inter", "Noto Sans JP", "Noto Sans TC"]),
 });
 ```
 
@@ -394,7 +394,7 @@ An element's own `font-family` comes first. When none of its families covers a c
 import { render, googleFonts } from "takumi-js";
 
 const image = await render(<div>Hello こんにちは</div>, {
-  fonts: googleFonts({ families: ["Inter", "Noto Sans JP"] }),
+  fonts: googleFonts(["Inter", "Noto Sans JP"]),
   fontFamilies: ["Inter", "Noto Sans JP"], // [!code highlight]
 });
 ```

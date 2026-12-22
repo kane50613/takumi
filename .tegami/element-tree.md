@@ -33,7 +33,7 @@ Each element's inline style goes in its `style` key, and an element tree with `s
 ```
 
 ```diff
-+ import { fromV2Node } from "takumi-js";
++ import { fromV2Node } from "takumi-js/helpers";
 
 - await render(storedTree, options);
 + await render(fromV2Node(storedTree), options);

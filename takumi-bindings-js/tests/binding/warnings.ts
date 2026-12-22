@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { isTakumiError } from "../../src/error";
+import type { TakumiWarning } from "../../src/types";
 import {
   cjkData,
   line,
@@ -30,7 +30,7 @@ export function testWarnings(Renderer: ResourceRenderer): void {
 
   testRenderWarnings(Renderer);
   testFallbacks(Renderer);
-  testStrict(Renderer);
+  testThrowingHandlers(Renderer);
 }
 
 function testRenderWarnings(Renderer: ResourceRenderer) {
@@ -113,11 +113,17 @@ function testRenderWarnings(Renderer: ResourceRenderer) {
       ).toHaveLength(1);
     });
 
-    test("print as many as the report holds", async () => {
+    test("reach onWarning as the console would print them", async () => {
       const warnings = printed();
       const html = '<div style="width: banana; width: banana">x</div>';
-      const reported = await new Renderer().render(html, { width: 8, height: 8, report: true });
-      const messages = reportedMessages(reported);
+      const messages: string[] = [];
+
+      await new Renderer().render(html, { width: 8, height: 8 });
+      await new Renderer().render(html, {
+        width: 8,
+        height: 8,
+        onWarning: ({ message }: TakumiWarning) => messages.push(message),
+      });
 
       expect(messages.length).toBeGreaterThan(0);
       expect(warnings()).toEqual(messages.map((message) => `takumi: ${message}`));
@@ -172,25 +178,6 @@ function testRenderWarnings(Renderer: ResourceRenderer) {
       expect(warnings()).toEqual([expect.stringContaining("takumi: Failed to load the font Late")]);
     });
   });
-}
-
-/** The messages of the warnings a `report: true` render gave. */
-function reportedMessages(reported: unknown): string[] {
-  if (typeof reported !== "object" || reported === null || !("warnings" in reported)) {
-    throw new Error("the render did not report its warnings");
-  }
-
-  const { warnings } = reported;
-
-  if (!Array.isArray(warnings)) {
-    throw new Error("the render did not report its warnings");
-  }
-
-  return warnings.flatMap((warning: unknown) =>
-    typeof warning === "object" && warning !== null && "message" in warning
-      ? [String(warning.message)]
-      : [],
-  );
 }
 
 function testFallbacks(Renderer: ResourceRenderer) {
@@ -260,42 +247,49 @@ function testFallbacks(Renderer: ResourceRenderer) {
   });
 }
 
-function testStrict(Renderer: ResourceRenderer) {
-  const codesOf = (error: unknown): string[] =>
-    isTakumiError(error) ? (error.warnings?.map(({ code }) => code) ?? []) : [];
+function testThrowingHandlers(Renderer: ResourceRenderer) {
+  const refused = new Error("refused");
+  const onWarning = ({ code }: TakumiWarning) => {
+    if (code === "missing-glyph") {
+      throw refused;
+    }
+  };
+  const caught = (error: unknown) => error;
 
-  describe("strict", () => {
-    test("rejects with the warnings it names", async () => {
-      printed();
-
+  describe("an onWarning that throws", () => {
+    test("rejects the render with what it throws", async () => {
       const error = await new Renderer()
-        .render(line("中"), { ...lineOptions, strict: ["missing-glyph"] })
-        .catch((caught: unknown) => caught);
+        .render(line("中"), { ...lineOptions, onWarning })
+        .catch(caught);
 
-      expect(isTakumiError(error) && error.code).toBe("warnings");
-      expect(codesOf(error)).toEqual(["missing-glyph"]);
+      expect(error).toBe(refused);
     });
 
-    test("renders when it names none of the warnings", async () => {
-      printed();
-
+    test("leaves a render without that warning alone", async () => {
       expect(
-        (await new Renderer().render(line("中"), { ...lineOptions, strict: ["unsupported-css"] }))
-          .length,
+        (await new Renderer().render(line("a"), { ...lineOptions, onWarning })).length,
       ).toBeGreaterThan(0);
     });
 
-    test("fails on any warning when true and on none when false", async () => {
-      printed();
+    test("does not hide the error of a render that failed", async () => {
+      const flaky = {
+        name: "Flaky",
+        optional: true,
+        data: () => Promise.reject(new Error("gone")),
+      };
+      const error = await new Renderer()
+        .render(line("a"), {
+          ...lineOptions,
+          fonts: [flaky],
+          lang: "not a tag!",
+          onWarning: () => {
+            throw refused;
+          },
+        })
+        .catch(caught);
 
-      const strict = await new Renderer()
-        .render(line("中"), { ...lineOptions, strict: true })
-        .catch((caught: unknown) => caught);
-
-      expect(codesOf(strict)).toEqual(["missing-glyph"]);
-      expect(
-        (await new Renderer().render(line("中"), { ...lineOptions, strict: false })).length,
-      ).toBeGreaterThan(0);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBe(refused);
     });
   });
 }

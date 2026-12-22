@@ -1,23 +1,20 @@
-import type { RenderInput, TakumiWarning } from "@takumi-rs/bindings-js";
-import type { ImageRenderOptions } from "./render";
+import type { RenderInput } from "@takumi-rs/bindings-js";
+import type { RenderOptions } from "./render";
 import type { Renderer } from "./renderer";
 import { render } from "./shared";
 
 export type ImageResponseResult = Response & {
   readonly ready: Promise<void>;
-  readonly warnings?: readonly TakumiWarning[];
 };
 
-export type ImageResponseOptions = ImageRenderOptions &
+export type ImageResponseOptions = RenderOptions &
   ResponseInit & {
-    /** Makes the render's warnings available on the response once `ready` resolves. */
-    report?: boolean;
     /** The renderer to draw on, the one {@link render} shares when omitted. */
     renderer?: Renderer;
     onError?: (error: unknown) => void | Promise<void>;
   };
 
-const contentTypeMap: Record<NonNullable<ImageRenderOptions["format"]>, string> = {
+const contentTypeMap: Record<NonNullable<RenderOptions["format"]>, string> = {
   png: "image/png",
   jpeg: "image/jpeg",
   webp: "image/webp",
@@ -30,12 +27,11 @@ function defaultErrorHandler(error: unknown) {
   console.error(error);
 }
 
-/** Streams the image bytes and keeps the render report on the response. */
+/** Streams the image bytes, settling `ready` with the render. */
 function renderStream(element: RenderInput, options?: ImageResponseOptions) {
   const {
     renderer,
     onError,
-    report,
     headers: _headers,
     status: _status,
     statusText: _statusText,
@@ -51,24 +47,12 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
   // The stream also carries the error, so a caller may never await `ready`.
   ready.catch(() => {});
 
-  const warnings: TakumiWarning[] = [];
   const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
     async start(controller) {
       try {
         const draw = renderer?.render ?? render;
 
-        if (report) {
-          const result = await draw(element, { ...rest, report: true });
-
-          for (const warning of result.warnings) {
-            warnings.push(warning);
-          }
-
-          controller.enqueue(result.output);
-        } else {
-          controller.enqueue(await draw(element, rest));
-        }
-
+        controller.enqueue(await draw(element, rest));
         controller.close();
         resolveReady();
       } catch (error) {
@@ -80,7 +64,7 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
     },
   });
 
-  return { stream, ready, warnings };
+  return { stream, ready };
 }
 
 /**
@@ -104,11 +88,9 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
 export class ImageResponse extends Response {
   /** Settles when the render succeeds or fails. The body streams, so await this to send a fallback on failure. */
   readonly ready: Promise<void>;
-  /** The render's warnings after `ready` resolves with `report: true`, otherwise empty. */
-  readonly warnings: readonly TakumiWarning[];
 
   constructor(component: RenderInput, options?: ImageResponseOptions) {
-    const { stream, ready, warnings } = renderStream(component, options);
+    const { stream, ready } = renderStream(component, options);
     const headers = new Headers(options?.headers);
 
     if (!headers.get("content-type")) {
@@ -117,7 +99,6 @@ export class ImageResponse extends Response {
 
     super(stream, { headers, status: options?.status, statusText: options?.statusText });
     this.ready = ready;
-    this.warnings = warnings;
   }
 }
 
