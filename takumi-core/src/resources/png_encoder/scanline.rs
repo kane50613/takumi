@@ -7,7 +7,7 @@ use png::ColorType;
 
 use super::filter::RowFilter;
 #[cfg(any(test, not(feature = "zlib")))]
-use super::filter::score;
+use super::filter::{same_row, score};
 
 /// The pixels an image's PNG data holds, one or more whole rows of them.
 #[derive(Clone, Copy)]
@@ -267,7 +267,7 @@ fn libpng_filter(
   let mut least = score(current);
   let mut choice = 0;
 
-  if previous == current {
+  if same_row(previous, current) {
     // Up scores zero. Only an all-zero row ties it with an earlier filter.
     best.fill(0);
     return if least == 0 { 0 } else { RowFilter::Up as u8 };

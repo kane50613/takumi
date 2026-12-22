@@ -7,7 +7,7 @@ pub(super) fn score(row: &[u8]) -> u64 {
   let mut total = 0;
 
   for block in row.chunks(SCORE_BLOCK) {
-    let mut sum = 0;
+    let mut sum = 0u16;
 
     for &byte in block {
       sum += magnitude(byte);
@@ -56,8 +56,23 @@ impl RowFilter {
   }
 }
 
-/// Bytes filtered between checks of the running magnitude against the limit.
+/// Bytes filtered between checks of the running magnitude against the limit, few enough for their
+/// magnitudes to sum in 16 bits.
 const SCORE_BLOCK: usize = 256;
+
+/// Whether equal-length rows match, by vectors where WebAssembly's `memcmp` compares single bytes.
+#[cfg(any(test, not(feature = "zlib")))]
+#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+pub(super) fn same_row(a: &[u8], b: &[u8]) -> bool {
+  a.chunks(SCORE_BLOCK)
+    .zip(b.chunks(SCORE_BLOCK))
+    .all(|(a, b)| {
+      a.iter()
+        .zip(b)
+        .fold(0, |difference, (a, b)| difference | (a ^ b))
+        == 0
+    })
+}
 
 #[inline(always)]
 fn filter_row(
@@ -89,7 +104,7 @@ fn filter_row(
     .zip(previous.chunks(SCORE_BLOCK));
 
   for ((((out, value), left), up), upper_left) in blocks {
-    let mut block_cost = 0;
+    let mut block_cost = 0u16;
 
     for ((((out, &value), &left), &up), &upper_left) in
       out.iter_mut().zip(value).zip(left).zip(up).zip(upper_left)
@@ -106,8 +121,8 @@ fn filter_row(
 }
 
 /// A filtered byte's distance from zero, read as signed.
-fn magnitude(byte: u8) -> u32 {
-  u32::from((byte as i8).unsigned_abs())
+fn magnitude(byte: u8) -> u16 {
+  u16::from((byte as i8).unsigned_abs())
 }
 
 /// Returns the neighbor closest to the linear prediction, breaking ties in PNG order.
@@ -130,7 +145,7 @@ fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
 mod tests {
   use std::array;
 
-  use super::{RowFilter, SCORE_BLOCK, paeth, score};
+  use super::{RowFilter, SCORE_BLOCK, paeth, same_row, score};
 
   fn reference(filter: RowFilter, left: u8, up: u8, diagonal: u8) -> u8 {
     match filter {
@@ -151,6 +166,27 @@ mod tests {
           diagonal
         }
       }
+    }
+  }
+
+  #[test]
+  fn a_full_block_of_the_largest_magnitudes_scores_exactly() {
+    assert_eq!(
+      score(&[0x80; SCORE_BLOCK + 1]),
+      (SCORE_BLOCK as u64 + 1) * 128
+    );
+  }
+
+  #[test]
+  fn same_row_sees_a_change_in_any_byte() {
+    let row = [7; SCORE_BLOCK + 20];
+
+    assert!(same_row(&row, &row));
+    for index in 0..row.len() {
+      let mut changed = row;
+
+      changed[index] ^= 1;
+      assert!(!same_row(&row, &changed), "byte {index}");
     }
   }
 
