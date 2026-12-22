@@ -52,14 +52,14 @@ impl Bilerp {
 
 /// One axis of Skia's lowp `bilerp_clamp_8888`, or of the highp `bilerp_clamp_large` under
 /// [`Bilerp::Highp`]: the two texels around a sample point, clamped to the image, and the point's
-/// offset between them in Q15, so every sampler matches byte for byte.
+/// offset between them as a 16-bit fraction.
 /// <https://skia.googlesource.com/skia/+/refs/heads/main/src/opts/SkRasterPipeline_opts.h>
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct BilinearAxis {
   floor: usize,
   ceil: usize,
-  /// The offset from `floor` toward `ceil`, `[0, 1)` mapped onto `[-1, 1)` in Q15.
-  offset: i16,
+  /// The low 16 bits of the quantized coordinate.
+  offset: u16,
   /// The offset in floats, `fract(coordinate + 0.5)`, which `bilerp_clamp_large` weights by.
   fraction: f32,
   /// Whether the draw samples on the lowp pipeline.
@@ -68,7 +68,7 @@ pub(crate) struct BilinearAxis {
 
 /// The two source rows a vertical axis reads.
 #[derive(Clone, Copy)]
-pub(crate) struct BilinearRow<'p> {
+struct BilinearRow<'p> {
   axis: BilinearAxis,
   top: &'p [[u8; 4]],
   bottom: &'p [[u8; 4]],
@@ -155,8 +155,6 @@ impl BilinearAxis {
   /// point half a texel back as `bilerp_clamp_8888_impl` quantizes it, or in floats under
   /// [`Bilerp::Highp`].
   pub(crate) fn new(coordinate: f32, extent: u32, bilerp: Bilerp) -> Self {
-    let fraction = coordinate + 0.5 - (coordinate + 0.5).floor();
-
     if bilerp == Bilerp::Highp {
       // `ix_and_ptr` clamps each of the taps half a texel either side into the image.
       let last = extent.saturating_sub(1) as f32;
@@ -165,7 +163,7 @@ impl BilinearAxis {
         floor: (coordinate - 0.5).clamp(0.0, last) as usize,
         ceil: (coordinate + 0.5).clamp(0.0, last) as usize,
         offset: 0,
-        fraction,
+        fraction: coordinate + 0.5 - (coordinate + 0.5).floor(),
         lowp: false,
       };
     }
@@ -178,38 +176,26 @@ impl BilinearAxis {
     Self {
       floor: start.clamp(0, last) as usize,
       ceil: start.saturating_add(1).clamp(0, last) as usize,
-      offset: (quantized ^ 0x8000) as i16,
-      fraction,
+      offset: quantized as u16,
+      fraction: 0.0,
       lowp: true,
     }
   }
 
-  /// The texel at or before the sample point, clamped into the image.
-  pub(crate) fn floor(self) -> usize {
-    self.floor
-  }
-
-  /// The texel after [`Self::floor`], clamped into the image.
-  pub(crate) fn ceil(self) -> usize {
-    self.ceil
-  }
-
   /// Whether the sample point lands on the `floor` texel, which the lerps then return exactly.
   fn on_texel(self) -> bool {
-    self.lowp && self.offset == i16::MIN
+    self.lowp && self.offset == 0
   }
 
   /// `lerpX`: `left` toward `right` by this axis's offset, on `[0, 255 << 7]`.
   #[inline(always)]
   fn lerp_x(self, left: [u8; 4], right: [u8; 4]) -> [u16; 4] {
     array::from_fn(|channel| {
-      let width = (i16::from(right[channel]) - i16::from(left[channel])) << 7;
-      let middle = (u16::from(right[channel]) + u16::from(left[channel])) << 7;
+      let left = i32::from(left[channel]);
+      let right = i32::from(right[channel]);
 
-      middle
-        .wrapping_add_signed(scaled_mult(self.offset, width))
-        .wrapping_add(1)
-        >> 1
+      // Skia's Q15 multiply rounds before the halving add rounds. Both biases survive the shift.
+      (((left << 16) + i32::from(self.offset) * (right - left) + (1 << 7) + (1 << 8)) >> 9) as u16
     })
   }
 
@@ -217,15 +203,14 @@ impl BilinearAxis {
   /// on `[0, 255]`.
   #[inline(always)]
   fn lerp_y(self, top: u16, bottom: u16) -> u8 {
-    let width = bottom as i16 - top as i16;
+    let top = i32::from(top);
+    let bottom = i32::from(bottom);
 
-    ((bottom + top)
-      .wrapping_add_signed(scaled_mult(self.offset, width))
-      .wrapping_add(0x80)
-      >> 8) as u8
+    // lerp_x tops out at 255 << 7, so the weighted sum and both rounding biases fit in i32.
+    (((top << 16) + i32::from(self.offset) * (bottom - top) + (1 << 14) + (1 << 22)) >> 23) as u8
   }
 
-  pub(crate) fn rows(self, source: PixmapRef<'_>) -> BilinearRow<'_> {
+  fn rows(self, source: PixmapRef<'_>) -> BilinearRow<'_> {
     let stride = source.width() as usize;
     let pixels = source.pixels();
 
@@ -238,7 +223,7 @@ impl BilinearAxis {
 
   /// The four taps around this column and `row`'s axis, lerped across each row and then down.
   #[inline(always)]
-  pub(crate) fn mix(self, row: BilinearRow<'_>) -> [u8; 4] {
+  fn mix(self, row: BilinearRow<'_>) -> [u8; 4] {
     self.mix_taps(
       row.axis,
       [
@@ -252,13 +237,17 @@ impl BilinearAxis {
 
   /// `[top left, top right, bottom left, bottom right]` lerped by this column and `row`.
   #[inline(always)]
-  pub(crate) fn mix_taps(
+  fn mix_taps(
     self,
     row: Self,
     [top_left, top_right, bottom_left, bottom_right]: [[u8; 4]; 4],
   ) -> [u8; 4] {
     if !(self.lowp && row.lowp) {
       return self.mix_taps_highp(row, [top_left, top_right, bottom_left, bottom_right]);
+    }
+
+    if (top_left == top_right) & (top_left == bottom_left) & (top_left == bottom_right) {
+      return top_left;
     }
 
     let top = self.lerp_x(top_left, top_right);
@@ -283,12 +272,6 @@ impl BilinearAxis {
       (value * 255.0).round_ties_even() as u8
     })
   }
-}
-
-/// `scaled_mult`: `a * b` in Q15, rounded, as `_mm_mulhrs_epi16` gives it.
-#[inline(always)]
-fn scaled_mult(a: i16, b: i16) -> i16 {
-  ((i32::from(a) * i32::from(b) + (1 << 14)) >> 15) as i16
 }
 
 /// An axis-aligned scale sampled bilinearly: column taps derived once, row taps once per row.
@@ -401,6 +384,7 @@ impl<'a> ScaledRows<'a> {
 }
 
 /// `image` at the sample point `(x, y)`, nearest when pixelated and bilinear otherwise.
+#[inline(always)]
 pub(crate) fn interpolate(
   image: ResolvedSource<'_>,
   algorithm: ImageScalingAlgorithm,
@@ -435,7 +419,7 @@ fn nearest_texel(coordinate: f32, size: u32) -> usize {
   f32::from_bits(coordinate.max(f32::MIN_POSITIVE).min(limit).to_bits() - 1) as usize
 }
 
-#[inline(always)]
+#[inline]
 fn interpolate_bilinear(
   image: ResolvedSource<'_>,
   bilerp: Bilerp,
@@ -449,9 +433,24 @@ fn interpolate_bilinear(
     return None;
   }
 
+  if let ResolvedSource::Direct(PaintSource::Pixmap(pixmap)) = image {
+    return Some(bilerp.sample(pixmap.pixels(), w, h, x, y));
+  }
+
   Some(bilerp_clamp(x, y, w, h, bilerp, |x, y| {
     image.get_pixel(x as u32, y as u32)
   }))
+}
+
+impl Bilerp {
+  fn sample(self, pixels: &[[u8; 4]], width: u32, height: u32, x: f32, y: f32) -> [u8; 4] {
+    let tap = |x: usize, y: usize| pixels[y * width as usize + x];
+
+    match self {
+      Self::Lowp => bilerp_clamp(x, y, width, height, Self::Lowp, tap),
+      Self::Highp => bilerp_clamp(x, y, width, height, Self::Highp, tap),
+    }
+  }
 }
 
 /// `bilerp_clamp_8888` at `(x, y)` in a `width` by `height` image whose texels `tap` reads.
@@ -619,9 +618,9 @@ impl<'a> ImageShader<'a> {
   /// `bilerp_clamp_8888`, which Skia's lowp pipeline runs for a clamped image: the four texels
   /// around the sample point `(u, v)`.
   fn bilinear_clamped(&self, u: f32, v: f32) -> [u8; 4] {
-    bilerp_clamp(u, v, self.width, self.height, self.bilerp, |x, y| {
-      self.pixels[y * self.width as usize + x]
-    })
+    self
+      .bilerp
+      .sample(self.pixels, self.width, self.height, u, v)
   }
 
   /// The highp `bilinear` sampler Skia runs for a repeated or mirrored image: the four texels
@@ -947,6 +946,37 @@ mod tests {
     assert_eq!(sample(1.5), Some([255, 0, 0, 255]));
     assert_eq!(sample(2.0), Some([255, 0, 0, 255]));
     Ok(())
+  }
+
+  #[test]
+  fn lowp_lerps_match_skias_two_rounding_steps() {
+    for offset in 0..=u16::MAX {
+      let axis = BilinearAxis::new(0.5 + f32::from(offset) / 65536.0, 2, Bilerp::Lowp);
+      let scaled = |width: i32| ((i32::from(offset) - 32768) * width + (1 << 14)) >> 15;
+      let left = [0, 255, 74, offset as u8];
+      let right = [255, 0, 74, (offset >> 8) as u8];
+      let result = axis.lerp_x(left, right);
+
+      for ((x, left), right) in result.into_iter().zip(left).zip(right) {
+        let left = i32::from(left) << 7;
+        let right = i32::from(right) << 7;
+        let expected = (left + right + scaled(right - left) + 1) >> 1;
+
+        assert_eq!(i32::from(x), expected);
+      }
+
+      for (top, bottom) in [
+        (0, 32640),
+        (32640, 0),
+        (result[0], result[3]),
+        (result[2], result[2]),
+      ] {
+        let width = i32::from(bottom) - i32::from(top);
+        let expected = (i32::from(top + bottom) + scaled(width) + 128) >> 8;
+
+        assert_eq!(i32::from(axis.lerp_y(top, bottom)), expected);
+      }
+    }
   }
 
   /// At `-32768.0`, the bottom of the lowp range, the 16.16 quantization wraps as Skia's vector
