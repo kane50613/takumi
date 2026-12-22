@@ -431,6 +431,10 @@ impl<'a> Decoder<'a> {
     (mut at, end, width): (usize, usize, usize),
   ) -> Result<usize, DecodeFailure> {
     let mut bits = self.bits;
+    // Alpha comes as green alone, so its other codes have one symbol, which takes no bits.
+    let fixed = [red, blue, alpha].iter().all(|code| code.mask == 0);
+    let [fixed_red, fixed_blue, fixed_alpha] =
+      [red, blue, alpha].map(|code| pool[code.table] as u8);
 
     while at < end {
       bits.refill();
@@ -438,12 +442,15 @@ impl<'a> Decoder<'a> {
       let symbol = green.read(pool, &mut bits);
 
       if symbol < LEVELS {
-        let red = red.read(pool, &mut bits) as u8;
-        let blue = blue.read(pool, &mut bits) as u8;
+        let pixel = if fixed {
+          [fixed_red, symbol as u8, fixed_blue, fixed_alpha]
+        } else {
+          let red = red.read(pool, &mut bits) as u8;
+          let blue = blue.read(pool, &mut bits) as u8;
 
-        bits.refill();
-
-        let pixel = [red, symbol as u8, blue, alpha.read(pool, &mut bits) as u8];
+          bits.refill();
+          [red, symbol as u8, blue, alpha.read(pool, &mut bits) as u8]
+        };
 
         pixels[at] = pixel;
         cache.insert(pixel);
@@ -603,16 +610,16 @@ fn average(a: Pixel, b: Pixel) -> Pixel {
   ((a & b) + (((a ^ b) & 0xFEFE_FEFE) >> 1)).to_le_bytes()
 }
 
+/// The low bit of each lane of 16 bits, one for each channel.
+const ONES: u64 = 0x0001_0001_0001_0001;
+
+/// A pixel with a lane of 16 bits for each channel.
 #[inline(always)]
-fn by_channel(a: Pixel, b: Pixel, c: Pixel, value: impl Fn(i32, i32, i32) -> i32) -> Pixel {
-  std::array::from_fn(|index| {
-    value(
-      i32::from(a[index]),
-      i32::from(b[index]),
-      i32::from(c[index]),
-    )
-    .clamp(0, 255) as u8
-  })
+fn lanes(pixel: Pixel) -> u64 {
+  let pairs = u64::from(u32::from_le_bytes(pixel));
+  let pairs = (pairs | (pairs << 16)) & 0x0000_FFFF_0000_FFFF;
+
+  (pairs | (pairs << 8)) & (ONES * 0xFF)
 }
 
 /// The pixel, left or above, that is nearer to the gradient of the three around.
@@ -667,7 +674,7 @@ fn predict_run(pixels: &mut [Pixel], run: std::ops::Range<usize>, width: usize, 
     }
   }
 
-  // The first row has none above it.
+  // The first row, which has none above it, has this mode.
   if mode == 1 {
     for index in run {
       pixels[index] = add(pixels[index], pixels[index - 1]);
@@ -676,12 +683,20 @@ fn predict_run(pixels: &mut [Pixel], run: std::ops::Range<usize>, width: usize, 
   }
 
   match mode {
-    2 => each(pixels, run, width, |_, above, _, _| above),
-    3..=10 => {
+    2..=4 => {
+      let (above, run_pixels) = pixels[..run.end].split_at_mut(run.start);
+      let shift = [1, 2, 0][usize::from(mode - 2)];
+
+      for (pixel, &above) in run_pixels
+        .iter_mut()
+        .zip(&above[run.start - width - 1 + shift..])
+      {
+        *pixel = add(*pixel, above);
+      }
+    }
+    5..=10 => {
       // The average of a pixel with itself is that pixel, so one mean of four serves these modes.
       let [a, b, c, d]: [usize; 4] = match mode {
-        3 => [3; 4],
-        4 => [2; 4],
         5 => [0, 3, 1, 1],
         6 => [0, 0, 2, 2],
         7 => [0, 0, 1, 1],
@@ -702,14 +717,33 @@ fn predict_run(pixels: &mut [Pixel], run: std::ops::Range<usize>, width: usize, 
     11 => each(pixels, run, width, |left, above, corner, _| {
       select(left, above, corner)
     }),
-    12 => each(pixels, run, width, |left, above, corner, _| {
-      by_channel(left, above, corner, |left, above, corner| {
-        left + above - corner
-      })
-    }),
+    12 => {
+      let (before, run_pixels) = pixels[..run.end].split_at_mut(run.start);
+      let above = &before[run.start - width - 1..];
+      let mut left = lanes(before[run.start - 1]);
+      let mut corner = lanes(above[0]);
+
+      for (pixel, &above) in run_pixels.iter_mut().zip(&above[1..]) {
+        let above = lanes(above);
+        // The left one and the one above less the corner. Raised by 256, every sum is positive.
+        let sums = left + above + (ONES << 8) - corner;
+        let limited = (sums & (((sums >> 8) & ONES) * 0xFF)) | (((sums >> 9) & ONES) * 0xFF);
+
+        left = (limited + lanes(*pixel)) & (ONES * 0xFF);
+        corner = above;
+
+        let pairs = (left | (left >> 8)) & 0x0000_FFFF_0000_FFFF;
+
+        *pixel = ((pairs | (pairs >> 16)) as u32).to_le_bytes();
+      }
+    }
     13 => each(pixels, run, width, |left, above, corner, _| {
-      by_channel(average(left, above), corner, corner, |mean, corner, _| {
-        mean + (mean - corner) / 2
+      let mean = average(left, above);
+
+      std::array::from_fn(|index| {
+        let (mean, corner) = (i32::from(mean[index]), i32::from(corner[index]));
+
+        (mean + (mean - corner) / 2).clamp(0, 255) as u8
       })
     }),
     _ => {
