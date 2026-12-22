@@ -211,9 +211,15 @@ export function testFontEviction(Renderer: BindingRenderer): void {
       return new Renderer({ cache: { maxBytes: probe.cacheStats().memory.current + 4096 } });
     };
 
-    /** Fills `renderer`'s pool with another font, which evicts the files no render holds. */
-    const crowd = (renderer: InstanceType<BindingRenderer>) =>
-      renderer.render(node("Crowd"), { ...options, fonts: [{ name: "Crowd", data: geist(9) }] });
+    /** Fills `renderer`'s pool with other fonts, which evicts the files no render holds. */
+    const crowd = async (renderer: InstanceType<BindingRenderer>) => {
+      for (const tail of [9, 10]) {
+        await renderer.render(node("Crowd"), {
+          ...options,
+          fonts: [{ name: "Crowd", data: geist(tail) }],
+        });
+      }
+    };
 
     test("a renderer that keeps no fonts draws a file for the render that fetched it", async () => {
       const fetch = mock(async (_url: string) => new Response(geist(7)));

@@ -5,12 +5,12 @@ use std::{mem::replace, sync::Arc};
 use serde::de::IgnoredAny;
 use takumi_core::{
   Result as CoreResult,
-  layout::{needs::RenderNeeds, node::Node},
+  layout::{needs::RenderNeeds, node::Node, tree::RenderNode},
   resources::{deflate::Deflating, image::to_data_url},
   style::StyleSheet,
 };
 use takumi_raster::{
-  MeasuredNode, SequentialScene, measure, needs, render, write_animation_deflating,
+  MeasuredNode, SequentialScene, measure_tree, needs, render_tree, write_animation_deflating,
   write_image_deflating,
 };
 
@@ -89,6 +89,19 @@ impl<S, T: Clone> Lazy<S, T> {
       Self::Ready(parsed) => Ok(parsed.clone()),
       _ => Err(gone()),
     }
+  }
+}
+
+/// The tree the last read built, or `node` styled under `options`.
+fn styled_tree(
+  read: Option<RenderNode>,
+  options: &RenderOptions,
+  node: Node,
+  draw: Draw<'_>,
+) -> CoreResult<RenderNode> {
+  match read {
+    Some(tree) => Ok(tree),
+    None => Ok(options.raster(node, draw)?.into_tree()),
   }
 }
 
@@ -239,7 +252,11 @@ impl<C: Context> Document<C> for ImageDocument<C::Source> {
           images,
         };
 
-        Ok(needs(options.raster(node, draw).map_err(C::fail)?))
+        let tree = options.raster(node, draw).map_err(C::fail)?.into_tree();
+        let needs = tree.needs();
+
+        inputs.keep_tree(tree);
+        Ok(needs)
       }
       (Tree::Scenes(nodes, stylesheet), Kind::Animation { options, .. }) => {
         let draw = Draw {
@@ -296,6 +313,7 @@ impl<S> ImageDocument<S> {
     inputs: Inputs<'_>,
   ) -> Result<Deflating<CoreResult<Rendered>>, C::Error> {
     let tree = self.parsed(context)?;
+    let read = inputs.take_tree();
 
     self.apply(&inputs);
 
@@ -320,7 +338,8 @@ impl<S> ImageDocument<S> {
             .format
             .unwrap_or_default()
             .raster(options.quality, options.lossless);
-          let image = render(options.raster(node, draw).map_err(C::fail)?).map_err(C::fail)?;
+          let tree = styled_tree(read, options, node, draw).map_err(C::fail)?;
+          let image = render_tree(tree, options.viewport()).map_err(C::fail)?;
           let Some(format) = format else {
             return Ok(Deflating::ready(Ok(Rendered::Bytes(image.into_raw()))));
           };
@@ -338,7 +357,8 @@ impl<S> ImageDocument<S> {
               "Raw format is not supported for data URL".to_owned(),
             ));
           };
-          let image = render(options.raster(node, draw).map_err(C::fail)?).map_err(C::fail)?;
+          let tree = styled_tree(read, options, node, draw).map_err(C::fail)?;
+          let image = render_tree(tree, options.viewport()).map_err(C::fail)?;
           let content_type = format.content_type();
 
           Ok(
@@ -357,9 +377,13 @@ impl<S> ImageDocument<S> {
             .map_err(C::fail)?
             .map(|svg| Ok(Rendered::Text(svg))),
         ),
-        Output::Measure => Ok(Deflating::ready(Ok(Rendered::Measured(
-          measure(options.raster(node, draw).map_err(C::fail)?).map_err(C::fail)?,
-        )))),
+        Output::Measure => {
+          let tree = styled_tree(read, options, node, draw).map_err(C::fail)?;
+
+          Ok(Deflating::ready(Ok(Rendered::Measured(
+            measure_tree(&tree, options.viewport()).map_err(C::fail)?,
+          ))))
+        }
       },
       (Tree::Scenes(nodes, _), Kind::Animation { options, .. }) => {
         let format = options
