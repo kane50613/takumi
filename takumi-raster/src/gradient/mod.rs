@@ -78,7 +78,7 @@ pub(crate) struct Gradient {
   /// Whether `clamp_x_1` pins `t` to the gradient under `Pad`, which Skia does for evenly spaced
   /// stops alone, since a clamp would cut a hard stop at either end.
   clamps: bool,
-  fill: Fill,
+  intervals: Intervals,
   interpolation: Interpolation,
   /// The color steps out of `interpolation`'s intermediate space.
   steps_to_srgb: Box<XformSteps>,
@@ -91,20 +91,38 @@ pub(crate) struct Gradient {
   dither: bool,
 }
 
-/// The stage `AppendGradientFillStages` appends for a gradient's stops.
-enum Fill {
-  /// Skia's `evenly_spaced_2_stop_gradient`.
-  TwoStops(Equation),
-  /// Skia's `evenly_spaced_gradient`.
-  EvenlySpaced(Vec<Equation>),
-  /// Skia's `gradient`.
-  Stops(Intervals),
-}
-
-/// Each start separates two equations. The first and last hold the outer colors.
+/// The equations between a gradient's stops, which Skia's `gradient`, `evenly_spaced_gradient` and
+/// `evenly_spaced_2_stop_gradient` stages look up.
 struct Intervals {
+  /// Where each equation after the first starts, rising.
   starts: Vec<f32>,
   equations: Vec<Equation>,
+}
+
+/// One of the [`Intervals`], which a row keeps while its `t` stays inside.
+struct Interval {
+  start: f32,
+  end: f32,
+  equation: Equation,
+}
+
+impl Interval {
+  /// Holds no `t`.
+  const EMPTY: Self = Self {
+    start: 0.0,
+    end: 0.0,
+    equation: Equation {
+      factor: [0.0; 4],
+      bias: [0.0; 4],
+    },
+  };
+
+  #[inline(always)]
+  fn holds(&self, t: &F) -> bool {
+    !t.iter().fold(false, |outside, &t| {
+      outside | !((t >= self.start) & (t < self.end))
+    })
+  }
 }
 
 /// The four channel coefficients for a gradient interval.
@@ -132,21 +150,6 @@ impl Equation {
   #[inline(always)]
   fn colors(&self, t: &F) -> Rgba {
     Rgba::from_channels(|channel| lanes(|lane| t[lane] * self.factor[channel] + self.bias[channel]))
-  }
-
-  #[inline(always)]
-  fn lookup(equations: &[Self], t: &F, index: &[u32; LANES]) -> Rgba {
-    if index.iter().all(|&i| i == index[0]) {
-      return equations[index[0] as usize].colors(t);
-    }
-
-    Rgba::from_channels(|channel| {
-      lanes(|lane| {
-        let equation = &equations[index[lane] as usize];
-
-        t[lane] * equation.factor[channel] + equation.bias[channel]
-      })
-    })
   }
 }
 
@@ -490,7 +493,10 @@ impl Gradient {
       kind,
       spread,
       clamps,
-      fill: Fill::new(positions.as_deref(), &colors),
+      intervals: match positions {
+        Some(positions) => Intervals::new(&positions, &colors),
+        None => Intervals::evenly_spaced(&colors),
+      },
       interpolation,
       steps_to_srgb: Box::new(interpolation.steps_to_srgb()),
       colors_are_opaque,
@@ -543,10 +549,11 @@ impl Gradient {
     }
 
     let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
+    let mut interval = Interval::EMPTY;
 
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
       // Only the `highp` conical stages leave a lane undefined.
-      let (color, _) = self.colors_at(x + (chunk * LANES) as i32, y);
+      let (color, _) = self.colors_at(x + (chunk * LANES) as i32, y, &mut interval);
 
       color.store(pixels, unorm_to_byte, premul);
     }
@@ -558,10 +565,11 @@ impl Gradient {
     const { assert!(LANES.is_multiple_of(DITHER_PERIOD)) }
 
     let offsets = self.dither.then(|| dither_offsets(x, y));
+    let mut interval = Interval::EMPTY;
 
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
       let first = x + (chunk * LANES) as i32;
-      let (mut color, defined) = self.colors_at(first, y);
+      let (mut color, defined) = self.colors_at(first, y, &mut interval);
 
       self.highp_stages(&mut color, &defined, offsets.as_ref());
       P::store_highp(color, pixels);
@@ -584,15 +592,22 @@ impl Gradient {
   }
 
   /// The colors the stages interpolate over the [`LANES`] pixels from device pixel `(x, y)` on,
-  /// and the lanes where a conical gradient is defined.
+  /// and the lanes where a conical gradient is defined. `interval` is the one the row last read.
   #[inline(always)]
-  fn colors_at(&self, x: i32, y: i32) -> (Rgba, [bool; LANES]) {
+  fn colors_at(&self, x: i32, y: i32, interval: &mut Interval) -> (Rgba, [bool; LANES]) {
     let (ux, uy) = seed_and_map(&self.device_to_unit, x, y);
     let mut defined = [true; LANES];
     let mut t = self.t(ux, uy, &mut defined);
 
     self.tile(&mut t);
-    (self.fill.colors(&t), defined)
+
+    let color = if interval.holds(&t) {
+      interval.equation.colors(&t)
+    } else {
+      self.intervals.colors(&t, interval)
+    };
+
+    (color, defined)
   }
 
   /// The gradient's `t` at each lane's `(x, y)` of its unit space, clearing `defined` where a
@@ -606,24 +621,33 @@ impl Gradient {
 
         lanes(|lane| radius[lane] * scale + bias)
       }
-      Kind::Strip { r0_squared } => lanes(|lane| {
-        let t = x[lane] + (r0_squared - y[lane] * y[lane]).sqrt();
-
-        defined[lane] = !t.is_nan();
-        t
-      }),
-      Kind::Focal(focal) => lanes(|lane| {
-        focal.t(x[lane], y[lane]).unwrap_or_else(|| {
-          defined[lane] = false;
-          0.0
-        })
-      }),
+      Kind::Strip { .. } | Kind::Focal(_) => self.conical_t(&x, &y, defined),
       Kind::Sweep { scale, bias } => {
         let angle: F = lanes(|lane| xy_to_unit_angle(x[lane], y[lane]));
 
         lanes(|lane| angle[lane] * scale + bias)
       }
     }
+  }
+
+  /// [`Self::t`] of a two-point conical gradient, apart so its scalar lanes stay out of the loops
+  /// over the others.
+  #[inline(never)]
+  fn conical_t(&self, x: &F, y: &F, defined: &mut [bool; LANES]) -> F {
+    lanes(|lane| {
+      let t = match self.kind {
+        Kind::Strip { r0_squared } => {
+          let t = x[lane] + (r0_squared - y[lane] * y[lane]).sqrt();
+
+          (!t.is_nan()).then_some(t)
+        }
+        Kind::Focal(focal) => focal.t(x[lane], y[lane]),
+        Kind::Linear | Kind::Radial { .. } | Kind::Sweep { .. } => None,
+      };
+
+      defined[lane] = t.is_some();
+      t.unwrap_or(0.0)
+    })
   }
 
   /// `clamp_x_1`, `repeat_x_1` or `mirror_x_1`. `Pad` leaves `t` as it is unless the gradient
@@ -839,26 +863,18 @@ fn map_to_unit_x(start: Point<f32>, end: Point<f32>) -> Result<Affine, Option<[u
     .ok_or(None)
 }
 
-impl Fill {
-  /// The stage for `colors` at `positions`, or evenly spaced at `None`.
-  fn new(positions: Option<&[f32]>, colors: &[[f32; 4]]) -> Self {
-    let Some(positions) = positions else {
-      return Self::evenly_spaced(colors);
-    };
-
-    Self::Stops(Intervals::new(positions, colors))
-  }
-
-  /// `init_stop_evenly` between each pair of `colors`, or the two-stop stage for two.
+impl Intervals {
+  /// `init_stop_evenly` between each pair of `colors`, or the one equation between two.
   fn evenly_spaced(colors: &[[f32; 4]]) -> Self {
     if let [left, right] = colors {
-      return Self::TwoStops(Equation {
-        factor: from_fn(|channel| right[channel] - left[channel]),
-        bias: *left,
-      });
+      return Self {
+        starts: Vec::new(),
+        equations: vec![Equation::between(*left, *right, 0.0, 1.0)],
+      };
     }
 
-    let gaps = (colors.len() - 1) as f32;
+    let last = colors.len() - 1;
+    let gaps = last as f32;
     let mut equations = Vec::with_capacity(colors.len());
 
     for (stop, pair) in colors.windows(2).enumerate() {
@@ -869,28 +885,16 @@ impl Fill {
         gaps,
       ));
     }
-    equations.push(Equation::constant(colors[colors.len() - 1]));
+    equations.push(Equation::constant(colors[last]));
 
-    Self::EvenlySpaced(equations)
-  }
-
-  #[inline(always)]
-  fn colors(&self, t: &F) -> Rgba {
-    match self {
-      Self::TwoStops(equation) => equation.colors(t),
-      Self::EvenlySpaced(equations) => {
-        let last = (equations.len() - 1) as u32;
-        // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
-        let index = lanes(|lane| ((t[lane] * last as f32) as u32).min(last));
-
-        Equation::lookup(equations, t, &index)
-      }
-      Self::Stops(intervals) => intervals.colors(t),
+    Self {
+      starts: (1..=last)
+        .map(|stop| first_reaching(stop as f32, gaps))
+        .collect(),
+      equations,
     }
   }
-}
 
-impl Intervals {
   /// The equations between the stops at `positions` of `colors`.
   fn new(positions: &[f32], colors: &[[f32; 4]]) -> Self {
     let count = colors.len();
@@ -935,19 +939,44 @@ impl Intervals {
     Self { starts, equations }
   }
 
-  #[inline(always)]
-  fn colors(&self, t: &F) -> Rgba {
-    let mut index = [0u32; LANES];
+  /// The colors at `t`, leaving `interval` at the last lane's. Apart from the loops over a row,
+  /// which come here where an interval ends.
+  #[inline(never)]
+  fn colors(&self, t: &F, interval: &mut Interval) -> Rgba {
+    // NaN counts as before the first start.
+    let index = t.map(|t| self.starts.iter().filter(|&&start| t >= start).count());
+    let last = index[LANES - 1];
 
-    // Interval 0 holds the color before the first stop.
-    for &start in &self.starts {
-      for (index, &t) in index.iter_mut().zip(t) {
-        *index += u32::from(t >= start);
-      }
-    }
+    *interval = Interval {
+      start: last
+        .checked_sub(1)
+        .map_or(f32::NEG_INFINITY, |before| self.starts[before]),
+      end: self.starts.get(last).copied().unwrap_or(f32::INFINITY),
+      equation: self.equations[last],
+    };
 
-    Equation::lookup(&self.equations, t, &index)
+    Rgba::from_channels(|channel| {
+      lanes(|lane| {
+        let equation = &self.equations[index[lane]];
+
+        t[lane] * equation.factor[channel] + equation.bias[channel]
+      })
+    })
   }
+}
+
+/// The least `t` whose product with `gaps` rounds to `stop` or more, where `evenly_spaced_gradient`
+/// starts to index it.
+fn first_reaching(stop: f32, gaps: f32) -> f32 {
+  let mut t = stop / gaps;
+
+  while t * gaps < stop {
+    t = t.next_up();
+  }
+  while t.next_down() * gaps >= stop {
+    t = t.next_down();
+  }
+  t
 }
 
 /// The color `MakeDegenerateGradient` paints for `stops`, the last stop under `Pad` and their
