@@ -119,7 +119,8 @@ export function rewriteForCompression(bytes: Uint8Array): Uint8Array {
 
   shareCopies(module);
 
-  const renamed = new WasmModule(module.write({ locals: nameLocals(module), alignment: () => 0 }));
+  const aligned = new WasmModule(module.write({ alignment: () => 0 }));
+  const renamed = new WasmModule(aligned.write({ locals: nameLocals(aligned) }));
 
   return renamed.write({ order: similarityOrder(renamed.shapes()) });
 }
