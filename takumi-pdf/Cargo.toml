@@ -10,7 +10,7 @@ rust-version = "1.91"
 
 [features]
 default = ["images", "svg", "font-face", "woff2", "zlib"]
-images = ["takumi-core/png", "dep:zune-jpeg", "dep:image-webp"]
+images = ["takumi-core/png", "takumi-core/jpeg", "dep:image-webp"]
 svg = ["takumi-core/svg"]
 # `@font-face` rules, whose files `needs` reports and `Fonts::load_font_file` takes.
 font-face = ["takumi-core/font-face"]
@@ -54,10 +54,6 @@ optional = true
 [dependencies.smallvec]
 workspace = true
 features = ["union", "const_new", "write"]
-
-[dependencies.zune-jpeg]
-workspace = true
-optional = true
 
 [dependencies.takumi-core]
 path = "../takumi-core"

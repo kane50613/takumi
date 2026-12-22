@@ -20,6 +20,9 @@ pub(crate) mod image_decoder;
 mod image_resampler;
 #[cfg(any(feature = "png", feature = "woff"))]
 mod inflate;
+#[cfg(feature = "jpeg")]
+#[doc(hidden)]
+pub mod jpeg_reader;
 /// PNG files as takumi writes them, shared by `ImageBuffer::encode_png` and the raster backend.
 #[cfg(feature = "png")]
 pub mod png_encoder;

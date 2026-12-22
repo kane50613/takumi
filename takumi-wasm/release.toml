@@ -50,5 +50,3 @@ image-webp.opt-level = 3
 image-webp.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
 jpeg-encoder.opt-level = 3
 jpeg-encoder.rustflags = ["-Cpasses=function(loop(loop-reduce))"]
-zune-jpeg.opt-level = 3
-zune-jpeg.rustflags = ["-Cpasses=function(loop(loop-reduce))"]

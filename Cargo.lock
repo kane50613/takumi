@@ -1849,6 +1849,7 @@ dependencies = [
  "icu_segmenter",
  "image-webp",
  "imagesize",
+ "jpeg-encoder",
  "js-sys",
  "libwebp-sys",
  "libz-rs-sys",
@@ -1916,7 +1917,6 @@ dependencies = [
  "typed-builder",
  "xmp-writer",
  "yoke",
- "zune-jpeg",
 ]
 
 [[package]]

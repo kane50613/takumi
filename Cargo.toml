@@ -226,17 +226,14 @@ incremental = true
 # Crates that run at most once per image (parse/decode/encode), never per pixel.
 # Size-optimizing them is perf-neutral (verified via the napi JS bench). Hot
 # raster/shaping and image-webp (wasm webp encode) stay at opt-level 3, as do
-# the exceptions below.
+# the exception below.
 [profile.release.package.imagesize]
 opt-level = "z"
 [profile.release.package.cssparser]
 opt-level = "z"
 [profile.release.package.selectors]
 opt-level = "z"
-# zune-jpeg is an exception and has no entry, so it inherits opt-level 3. A
-# 2400x1601 progressive cover decodes in 129ms on wasm and 45ms on napi, 3-7%
-# faster than "z", for 0.5KB brotli.
-# WOFF2 decoding is the other exception: it runs on font registration, a cold
+# WOFF2 decoding is an exception: it runs on font registration, a cold
 # start's critical path. Size-optimizing brotli with the old WOFF2 decoder cost
 # 22-29% there (132ms vs 94ms for a 5.4MB CJK font) and saved 3KB brotli in the
 # wasm bundle.
