@@ -593,48 +593,61 @@ impl Gradient {
 
   /// The colors the stages interpolate over the [`LANES`] pixels from device pixel `(x, y)` on,
   /// and the lanes where a conical gradient is defined. `interval` is the one the row last read.
+  ///
+  /// What few rows need is out of line behind copies, so a loop over the rest stays in registers.
   #[inline(always)]
   fn colors_at(&self, x: i32, y: i32, interval: &mut Interval) -> (Rgba, [bool; LANES]) {
-    let (ux, uy) = seed_and_map(&self.device_to_unit, x, y);
+    let (x, y) = seed_and_map(&self.device_to_unit, x, y);
     let mut defined = [true; LANES];
-    let mut t = self.t(ux, uy, &mut defined);
+    let t = match self.kind {
+      Kind::Linear => lanes(|lane| x[lane]),
+      Kind::Radial { scale, bias } => {
+        lanes(|lane| (x[lane] * x[lane] + y[lane] * y[lane]).sqrt() * scale + bias)
+      }
+      Kind::Strip { .. } | Kind::Focal(_) | Kind::Sweep { .. } => {
+        let (x, y) = (x, y);
+        let (t, inside) = self.far_t(&x, &y);
 
-    self.tile(&mut t);
+        defined = lanes(|lane| inside[lane]);
+        lanes(|lane| t[lane])
+      }
+    };
+    // `Pad` leaves `t` as it is unless the gradient [`clamps`](Self::clamps), since the outer
+    // intervals hold the end colors.
+    let t = match self.spread {
+      SpreadMethod::Pad if !self.clamps => t,
+      SpreadMethod::Pad => lanes(|lane| clamp_unit(t[lane])),
+      SpreadMethod::Repeat | SpreadMethod::Reflect => {
+        let t = t;
+        let t = self.wrap(&t);
 
-    let color = if interval.holds(&t) {
-      interval.equation.colors(&t)
-    } else {
-      self.intervals.colors(&t, interval)
+        lanes(|lane| t[lane])
+      }
     };
 
+    if interval.holds(&t) {
+      return (interval.equation.colors(&t), defined);
+    }
+
+    let t = t;
+    let (color, last) = self.intervals.colors(&t);
+
+    *interval = last;
     (color, defined)
   }
 
-  /// The gradient's `t` at each lane's `(x, y)` of its unit space, clearing `defined` where a
-  /// conical gradient is undefined.
-  #[inline(always)]
-  fn t(&self, x: F, y: F, defined: &mut [bool; LANES]) -> F {
-    match self.kind {
-      Kind::Linear => x,
-      Kind::Radial { scale, bias } => {
-        let radius: F = lanes(|lane| (x[lane] * x[lane] + y[lane] * y[lane]).sqrt());
-
-        lanes(|lane| radius[lane] * scale + bias)
-      }
-      Kind::Strip { .. } | Kind::Focal(_) => self.conical_t(&x, &y, defined),
-      Kind::Sweep { scale, bias } => {
-        let angle: F = lanes(|lane| xy_to_unit_angle(x[lane], y[lane]));
-
-        lanes(|lane| angle[lane] * scale + bias)
-      }
-    }
-  }
-
-  /// [`Self::t`] of a two-point conical gradient, apart so its scalar lanes stay out of the loops
-  /// over the others.
+  /// The gradient's `t` at each lane's `(x, y)` of its unit space, and the lanes where a conical
+  /// gradient is defined.
   #[inline(never)]
-  fn conical_t(&self, x: &F, y: &F, defined: &mut [bool; LANES]) -> F {
-    lanes(|lane| {
+  fn far_t(&self, x: &F, y: &F) -> (F, [bool; LANES]) {
+    if let Kind::Sweep { scale, bias } = self.kind {
+      let angle: F = lanes(|lane| xy_to_unit_angle(x[lane], y[lane]));
+
+      return (lanes(|lane| angle[lane] * scale + bias), [true; LANES]);
+    }
+
+    let mut defined = [true; LANES];
+    let t = lanes(|lane| {
       let t = match self.kind {
         Kind::Strip { r0_squared } => {
           let t = x[lane] + (r0_squared - y[lane] * y[lane]).sqrt();
@@ -647,34 +660,33 @@ impl Gradient {
 
       defined[lane] = t.is_some();
       t.unwrap_or(0.0)
-    })
+    });
+
+    (t, defined)
   }
 
-  /// `clamp_x_1`, `repeat_x_1` or `mirror_x_1`. `Pad` leaves `t` as it is unless the gradient
-  /// [`clamps`](Self::clamps), since the outer intervals hold the end colors.
-  #[inline(always)]
-  fn tile(&self, t: &mut F) {
-    match self.spread {
-      SpreadMethod::Pad if !self.clamps => {}
-      SpreadMethod::Pad => {
-        for t in t {
-          *t = t.clamp(0.0, 1.0);
-        }
-      }
-      SpreadMethod::Repeat => {
-        for t in t {
-          *t = (*t - t.floor()).clamp(0.0, 1.0);
-        }
-      }
-      SpreadMethod::Reflect => {
-        for t in t {
-          *t = (((*t - 1.0) - 2.0 * ((*t - 1.0) * 0.5).floor()) - 1.0)
-            .abs()
-            .clamp(0.0, 1.0);
-        }
-      }
+  /// `repeat_x_1` or `mirror_x_1`.
+  #[inline(never)]
+  fn wrap(&self, t: &F) -> F {
+    if self.spread == SpreadMethod::Repeat {
+      return lanes(|lane| clamp_unit(t[lane] - t[lane].floor()));
     }
+
+    lanes(|lane| {
+      let t = t[lane] - 1.0;
+
+      clamp_unit(((t - 2.0 * (t * 0.5).floor()) - 1.0).abs())
+    })
   }
+}
+
+/// `clamp_x_1`, with the comparisons LLVM vectorizes as min and max. NaN, which no finite gradient
+/// reaches, is 0.
+#[inline(always)]
+fn clamp_unit(t: f32) -> f32 {
+  let t = if t > 0.0 { t } else { 0.0 };
+
+  if t < 1.0 { t } else { 1.0 }
 }
 
 /// Skia's 8×8 ordered pattern starting at device pixel `(x, y)` for an 8-bit destination.
@@ -939,15 +951,14 @@ impl Intervals {
     Self { starts, equations }
   }
 
-  /// The colors at `t`, leaving `interval` at the last lane's. Apart from the loops over a row,
-  /// which come here where an interval ends.
+  /// The colors at `t` and the interval of the last lane, which a row needs where one ends.
   #[inline(never)]
-  fn colors(&self, t: &F, interval: &mut Interval) -> Rgba {
+  fn colors(&self, t: &F) -> (Rgba, Interval) {
     // NaN counts as before the first start.
     let index = t.map(|t| self.starts.iter().filter(|&&start| t >= start).count());
     let last = index[LANES - 1];
 
-    *interval = Interval {
+    let interval = Interval {
       start: last
         .checked_sub(1)
         .map_or(f32::NEG_INFINITY, |before| self.starts[before]),
@@ -955,13 +966,15 @@ impl Intervals {
       equation: self.equations[last],
     };
 
-    Rgba::from_channels(|channel| {
+    let color = Rgba::from_channels(|channel| {
       lanes(|lane| {
         let equation = &self.equations[index[lane]];
 
         t[lane] * equation.factor[channel] + equation.bias[channel]
       })
-    })
+    });
+
+    (color, interval)
   }
 }
 
