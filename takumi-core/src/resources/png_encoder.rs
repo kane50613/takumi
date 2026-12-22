@@ -146,9 +146,9 @@ impl PngEncoding {
   pub fn deflate(self, pixels: Pixels<'_>) -> io::Result<Deflating<Vec<u8>>> {
     let scanlines = Scanlines::new(pixels.rows, self.filtering);
     let rows = pixels.rows.rows();
-    let mut data = Vec::with_capacity(rows * scanlines.len());
+    let mut data = vec![0; rows * scanlines.len()];
 
-    scanlines.append(0..rows, &mut data);
+    scanlines.write(0..rows, &mut data);
     Ok(Deflating::stream(Deflate {
       data,
       level: self.level,
@@ -206,7 +206,7 @@ impl PngEncoding {
       scanlines.len(),
       u32::from(self.level),
       self.segments,
-      |rows, out| scanlines.append(rows, out),
+      |rows, out| scanlines.write(rows, out),
     )
   }
 }
