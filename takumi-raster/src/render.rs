@@ -1,8 +1,10 @@
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
+#[cfg(feature = "rayon")]
+use std::iter::once;
 use std::{collections::HashMap, iter::from_fn, mem, rc::Rc, sync::Arc};
 #[cfg(feature = "rayon")]
-use std::{collections::VecDeque, iter::once};
+use takumi_core::diagnostics;
 
 pub use takumi_core::layout::{
   measure::{MeasuredNode, MeasuredTextRun},
@@ -382,6 +384,13 @@ struct HeldScene {
   sample: Option<(usize, Sample)>,
 }
 
+#[cfg(feature = "rayon")]
+struct PaintedSample {
+  span: FrameSpan,
+  sample: Result<Sample>,
+  warnings: Vec<diagnostics::Warning>,
+}
+
 impl HeldScene {
   fn get(&self, span: FrameSpan) -> Option<AnimationFrame> {
     let (scene, sample) = self.sample.as_ref()?;
@@ -390,13 +399,21 @@ impl HeldScene {
       .then(|| AnimationFrame::new(sample.image.clone(), span.duration_ms))
   }
 
-  fn finish(&mut self, span: FrameSpan, sample: Result<Sample>) -> Result<AnimationFrame> {
-    let sample = sample?;
-
-    #[cfg(feature = "rayon")]
-    if let Some(frame) = self.get(span) {
+  #[cfg(feature = "rayon")]
+  fn receive(&mut self, painted: PaintedSample) -> Result<AnimationFrame> {
+    if let Some(frame) = self.get(painted.span) {
       return Ok(frame);
     }
+
+    // Diagnostics are thread-local. Only a sample the caller consumes can issue warnings.
+    for warning in painted.warnings {
+      diagnostics::warn(warning);
+    }
+    self.finish(painted.span, painted.sample)
+  }
+
+  fn finish(&mut self, span: FrameSpan, sample: Result<Sample>) -> Result<AnimationFrame> {
+    let sample = sample?;
 
     self.sample = (sample.valid_until_ms > 0).then(|| (span.scene, sample.clone()));
 
@@ -412,14 +429,14 @@ pub(crate) fn animation_frames<'a>(
   let mut spans = frame_spans(scenes, fps);
   let mut held = HeldScene::default();
   #[cfg(feature = "rayon")]
-  let mut ready = VecDeque::new();
+  let mut ready = Vec::new().into_iter();
   #[cfg(not(feature = "rayon"))]
   let mut prepared: Option<(usize, PreparedScene<'_, '_>)> = None;
 
   from_fn(move || {
     #[cfg(feature = "rayon")]
-    if let Some(frame) = ready.pop_front() {
-      return Some(frame);
+    if let Some(painted) = ready.next() {
+      return Some(held.receive(painted));
     }
 
     let span = spans.next()?;
@@ -434,16 +451,22 @@ pub(crate) fn animation_frames<'a>(
         .chain(spans.by_ref())
         .take(frame_batch_len())
         .collect();
-      let samples: Vec<_> = batch
-        .par_iter()
-        .map(|span| PreparedScene::new(&scenes[span.scene]).render_at_time(span.local_ms))
-        .collect();
 
-      for (span, sample) in batch.into_iter().zip(samples) {
-        ready.push_back(held.finish(span, sample));
-      }
-
-      ready.pop_front()
+      ready = batch
+        .into_par_iter()
+        .map(|span| {
+          let (sample, warnings) = diagnostics::collect(|| {
+            PreparedScene::new(&scenes[span.scene]).render_at_time(span.local_ms)
+          });
+          PaintedSample {
+            span,
+            sample,
+            warnings,
+          }
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
+      Some(held.receive(ready.next()?))
     }
     #[cfg(not(feature = "rayon"))]
     {
@@ -475,6 +498,10 @@ pub fn render_animation<'g>(
 
 #[cfg(test)]
 mod tests {
+  use takumi_core::{
+    diagnostics::{self, Warning},
+    style::FontFamily,
+  };
 
   use super::{RenderOptions, SceneCursor, SequentialScene, render, render_animation};
   use crate::{
@@ -789,6 +816,29 @@ mod tests {
         "frame {index}"
       );
     }
+  }
+
+  #[test]
+  fn animation_warnings_reach_the_calling_thread() {
+    let fonts = Fonts::default();
+    let scenes = ["First", "Second"].map(|name| {
+      let mut scene = make_scene(&fonts, 200);
+      let family = FontFamily::from_css_str(name).unwrap();
+
+      scene.options.node = Node::container([Node::text("a")])
+        .with_style(Style::default().with(StyleDeclaration::font_family(family)));
+      scene
+    });
+
+    let (result, warnings) = diagnostics::collect(|| render_animation(&scenes, 10));
+
+    assert_eq!(result.unwrap().len(), 4);
+    assert_eq!(
+      warnings,
+      ["First", "Second"].map(|family| Warning::UnresolvedFontFamily {
+        family: family.into()
+      })
+    );
   }
 
   #[test]
