@@ -1,0 +1,419 @@
+/** A cursor over a WebAssembly module's bytes. */
+export class Reader {
+  constructor(
+    readonly bytes: Uint8Array,
+    public offset = 0,
+  ) {}
+
+  get done(): boolean {
+    return this.offset >= this.bytes.length;
+  }
+
+  byte(): number {
+    const byte = this.bytes[this.offset++];
+
+    if (byte === undefined) {
+      throw new Error("unexpected end of WebAssembly module");
+    }
+
+    return byte;
+  }
+
+  skip(count: number): void {
+    this.offset += count;
+  }
+
+  /** An unsigned LEB128 integer. */
+  u32(): number {
+    let value = 0;
+    let shift = 0;
+    let byte: number;
+
+    do {
+      byte = this.byte();
+      value += (byte & 0x7f) * 2 ** shift;
+      shift += 7;
+    } while (byte & 0x80);
+
+    return value;
+  }
+
+  /** The next length-prefixed run of bytes. */
+  blob(): Uint8Array {
+    const length = this.u32();
+    const start = this.offset;
+
+    this.offset += length;
+
+    return this.bytes.subarray(start, this.offset);
+  }
+
+  name(): string {
+    return new TextDecoder().decode(this.blob());
+  }
+
+  /** Each section's id and a reader over its contents. */
+  *sections(): Generator<[number, Reader]> {
+    this.offset = 8;
+
+    while (!this.done) {
+      yield [this.byte(), new Reader(this.blob())];
+    }
+  }
+}
+
+/** Copies what a reader passes over, except for the integers it replaces. */
+class Rewriter {
+  readonly output: number[] = [];
+  #copied: number;
+
+  constructor(readonly reader: Reader) {
+    this.#copied = reader.offset;
+  }
+
+  u32(value: number): void {
+    for (; value >= 0x80; value = Math.floor(value / 0x80)) {
+      this.output.push((value % 0x80) | 0x80);
+    }
+
+    this.output.push(value);
+  }
+
+  blob(bytes: ArrayLike<number>): void {
+    this.u32(bytes.length);
+
+    for (let index = 0; index < bytes.length; index++) {
+      this.output.push(bytes[index] ?? 0);
+    }
+  }
+
+  /** Writes `replace(value)` over the integer under the cursor. */
+  replace(replace: (value: number) => number): void {
+    this.#copy();
+
+    this.u32(replace(this.reader.u32()));
+    this.#copied = this.reader.offset;
+  }
+
+  finish(): number[] {
+    this.#copy();
+
+    return this.output;
+  }
+
+  #copy(): void {
+    const { bytes, offset } = this.reader;
+
+    for (let index = this.#copied; index < offset; index++) {
+      this.output.push(bytes[index] ?? 0);
+    }
+
+    this.#copied = offset;
+  }
+}
+
+/** What to write over the immediates that carry no meaning of their own. */
+type Rewrite = {
+  function: (index: number) => number;
+  alignment: (log2: number) => number;
+};
+
+function memoryArgument(rewriter: Rewriter, rewrite: Rewrite): void {
+  rewriter.replace((log2) => {
+    // A larger value flags a memory index after it.
+    if (log2 > 4) {
+      throw new Error(`unsupported memory argument ${log2}`);
+    }
+
+    return rewrite.alignment(log2);
+  });
+  rewriter.reader.u32();
+}
+
+/** https://webassembly.github.io/spec/core/binary/instructions.html */
+function instruction(rewriter: Rewriter, rewrite: Rewrite): number {
+  const { reader } = rewriter;
+  const opcode = reader.byte();
+
+  if (opcode === 0x10 || opcode === 0x12 || opcode === 0xd2) {
+    rewriter.replace(rewrite.function);
+  } else if (opcode === 0x11 || opcode === 0x13) {
+    reader.u32();
+    reader.u32();
+  } else if (opcode === 0x0e) {
+    for (let labels = reader.u32(); labels >= 0; labels--) {
+      reader.u32();
+    }
+  } else if (opcode === 0x1c) {
+    reader.skip(reader.u32());
+  } else if (opcode >= 0x28 && opcode <= 0x3e) {
+    memoryArgument(rewriter, rewrite);
+  } else if (opcode === 0x43) {
+    reader.skip(4);
+  } else if (opcode === 0x44) {
+    reader.skip(8);
+  } else if (
+    (opcode >= 0x02 && opcode <= 0x04) ||
+    opcode === 0x0c ||
+    opcode === 0x0d ||
+    (opcode >= 0x20 && opcode <= 0x26) ||
+    (opcode >= 0x3f && opcode <= 0x42) ||
+    opcode === 0xd0
+  ) {
+    reader.u32();
+  } else if (opcode === 0xfc) {
+    bulkInstruction(reader);
+  } else if (opcode === 0xfd) {
+    vectorInstruction(rewriter, rewrite);
+  } else if (
+    !(opcode <= 0x01 || opcode === 0x05 || opcode === 0x0b || opcode === 0x0f) &&
+    !(opcode === 0x1a || opcode === 0x1b || opcode === 0xd1) &&
+    !(opcode >= 0x45 && opcode <= 0xc4)
+  ) {
+    throw new Error(`unknown opcode 0x${opcode.toString(16)}`);
+  }
+
+  return opcode;
+}
+
+/** The saturating conversions and the bulk memory and table instructions. */
+function bulkInstruction(reader: Reader): void {
+  const opcode = reader.u32();
+
+  if (opcode > 17) {
+    throw new Error(`unknown opcode 0xfc ${opcode}`);
+  }
+
+  if (opcode >= 8) {
+    reader.u32();
+  }
+
+  if (opcode === 8 || opcode === 10 || opcode === 12 || opcode === 14) {
+    reader.u32();
+  }
+}
+
+function vectorInstruction(rewriter: Rewriter, rewrite: Rewrite): void {
+  const { reader } = rewriter;
+  const opcode = reader.u32();
+
+  // Above the fixed-width set are the relaxed instructions, which take no immediates either.
+  if (opcode > 0x113) {
+    throw new Error(`unknown opcode 0xfd ${opcode}`);
+  }
+
+  const lane = opcode >= 84 && opcode <= 91;
+
+  if (opcode <= 11 || lane || opcode === 92 || opcode === 93) {
+    memoryArgument(rewriter, rewrite);
+  }
+
+  if (opcode === 12 || opcode === 13) {
+    reader.skip(16);
+  } else if (lane || (opcode >= 21 && opcode <= 34)) {
+    reader.skip(1);
+  }
+}
+
+/** Passes a constant expression, such as a segment's offset. */
+function expression(rewriter: Rewriter, rewrite: Rewrite): void {
+  while (instruction(rewriter, rewrite) !== 0x0b) {}
+}
+
+export function skipExpression(reader: Reader): void {
+  expression(new Rewriter(reader), { function: (index) => index, alignment: (log2) => log2 });
+}
+
+function rewriteBody(body: Uint8Array, rewrite: Rewrite): number[] {
+  const rewriter = new Rewriter(new Reader(body));
+  const { reader } = rewriter;
+
+  for (let groups = reader.u32(); groups > 0; groups--) {
+    reader.u32();
+    reader.byte();
+  }
+
+  while (!reader.done) {
+    instruction(rewriter, rewrite);
+  }
+
+  return rewriter.finish();
+}
+
+function rewriteExports(section: Reader, rewrite: Rewrite): number[] {
+  const rewriter = new Rewriter(section);
+
+  for (let count = section.u32(); count > 0; count--) {
+    section.blob();
+
+    if (section.byte() === 0) {
+      rewriter.replace(rewrite.function);
+    } else {
+      section.u32();
+    }
+  }
+
+  return rewriter.finish();
+}
+
+function rewriteGlobals(section: Reader, rewrite: Rewrite): number[] {
+  const rewriter = new Rewriter(section);
+
+  for (let count = section.u32(); count > 0; count--) {
+    section.skip(2);
+    expression(rewriter, rewrite);
+  }
+
+  return rewriter.finish();
+}
+
+function rewriteElements(section: Reader, rewrite: Rewrite): number[] {
+  const rewriter = new Rewriter(section);
+
+  for (let count = section.u32(); count > 0; count--) {
+    const flags = section.u32();
+
+    if (flags === 2 || flags === 6) {
+      section.u32();
+    }
+
+    if (!(flags & 1)) {
+      expression(rewriter, rewrite);
+    }
+
+    if (flags & 3) {
+      section.byte();
+    }
+
+    for (let elements = section.u32(); elements > 0; elements--) {
+      if (flags & 4) {
+        expression(rewriter, rewrite);
+      } else {
+        rewriter.replace(rewrite.function);
+      }
+    }
+  }
+
+  return rewriter.finish();
+}
+
+/** A module's functions and the sections that refer to them, for writing it in another order. */
+export class WasmModule {
+  readonly bodies: Uint8Array[] = [];
+  readonly #bytes: Uint8Array;
+  readonly #types: number[] = [];
+  #imported = 0;
+
+  constructor(bytes: Uint8Array) {
+    this.#bytes = bytes;
+
+    for (const [id, section] of new Reader(bytes).sections()) {
+      if (id === 2) {
+        this.#imported = importedFunctions(section);
+      } else if (id === 3) {
+        for (let count = section.u32(); count > 0; count--) {
+          this.#types.push(section.u32());
+        }
+      } else if (id === 10) {
+        for (let count = section.u32(); count > 0; count--) {
+          this.bodies.push(section.blob());
+        }
+      }
+    }
+  }
+
+  /** Each body without the immediates that depend on where functions are. */
+  shapes(): Uint8Array[] {
+    return this.bodies.map((body) =>
+      Uint8Array.from(rewriteBody(body, { function: () => 0, alignment: () => 0 })),
+    );
+  }
+
+  /** The module with its functions in `order`, given as indices into `bodies`. */
+  write(order: readonly number[], alignment: Rewrite["alignment"]): Uint8Array {
+    const moved = new Map(order.map((from, to) => [from + this.#imported, to + this.#imported]));
+    const rewrite: Rewrite = { function: (index) => moved.get(index) ?? index, alignment };
+    const output = new Rewriter(new Reader(this.#bytes));
+
+    output.reader.skip(8);
+    output.finish();
+
+    for (const [id, section] of new Reader(this.#bytes).sections()) {
+      output.output.push(id);
+      output.blob(this.#section(id, section, order, rewrite));
+    }
+
+    return Uint8Array.from(output.output);
+  }
+
+  #section(
+    id: number,
+    section: Reader,
+    order: readonly number[],
+    rewrite: Rewrite,
+  ): ArrayLike<number> {
+    const list = new Rewriter(new Reader(new Uint8Array()));
+
+    switch (id) {
+      case 0:
+      case 8:
+        throw new Error(`section ${id} can refer to functions by index`);
+      case 3:
+        list.u32(order.length);
+
+        for (const index of order) {
+          list.u32(this.#types[index] ?? 0);
+        }
+
+        return list.output;
+      case 6:
+        return rewriteGlobals(section, rewrite);
+      case 7:
+        return rewriteExports(section, rewrite);
+      case 9:
+        return rewriteElements(section, rewrite);
+      case 10:
+        list.u32(order.length);
+
+        for (const index of order) {
+          list.blob(rewriteBody(this.bodies[index] ?? new Uint8Array(), rewrite));
+        }
+
+        return list.output;
+      default:
+        return section.bytes;
+    }
+  }
+}
+
+function importedFunctions(section: Reader): number {
+  let functions = 0;
+
+  for (let count = section.u32(); count > 0; count--) {
+    section.blob();
+    section.blob();
+
+    const kind = section.byte();
+
+    if (kind === 0) {
+      functions++;
+      section.u32();
+    } else if (kind === 3) {
+      section.skip(2);
+    } else {
+      if (kind === 1) {
+        section.byte();
+      }
+
+      const flags = section.byte();
+
+      section.u32();
+
+      if (flags & 1) {
+        section.u32();
+      }
+    }
+  }
+
+  return functions;
+}

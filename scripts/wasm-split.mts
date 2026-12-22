@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { optimizeWasm } from "./binaryen";
+import { Reader, skipExpression } from "./wasm-module";
 
 const [pkgDir, baseName, rulesFile, ...optFlags] = process.argv.slice(2);
 
@@ -38,62 +39,6 @@ if (!firstChunk) {
   throw new Error(`${rulesFile} must name at least one chunk`);
 }
 
-/** A cursor over a module's bytes. */
-class Reader {
-  constructor(
-    readonly bytes: Uint8Array,
-    public offset = 0,
-  ) {}
-
-  byte(): number {
-    const byte = this.bytes[this.offset++];
-
-    if (byte === undefined) {
-      throw new Error("unexpected end of WebAssembly module");
-    }
-
-    return byte;
-  }
-
-  /** An unsigned LEB128 integer. */
-  u32(): number {
-    let value = 0;
-    let shift = 0;
-    let byte: number;
-
-    do {
-      byte = this.byte();
-      value += (byte & 0x7f) * 2 ** shift;
-      shift += 7;
-    } while (byte & 0x80);
-
-    return value;
-  }
-
-  name(): string {
-    const length = this.u32();
-    const name = new TextDecoder().decode(this.bytes.subarray(this.offset, this.offset + length));
-
-    this.offset += length;
-
-    return name;
-  }
-
-  /** Each section's id and a reader over its contents. */
-  *sections(): Generator<[number, Reader]> {
-    this.offset = 8;
-
-    while (this.offset < this.bytes.length) {
-      const id = this.byte();
-      const size = this.u32();
-      const end = this.offset + size;
-
-      yield [id, new Reader(this.bytes.subarray(this.offset, end))];
-      this.offset = end;
-    }
-  }
-}
-
 /** Each function's name from the module's `name` section, by function index. */
 function functionNames(bytes: Uint8Array): Map<number, string> {
   const names = new Map<number, string>();
@@ -118,19 +63,6 @@ function functionNames(bytes: Uint8Array): Map<number, string> {
   }
 
   return names;
-}
-
-/** Skips a constant expression, such as a segment's offset. */
-function skipExpression(reader: Reader): void {
-  for (let opcode = reader.byte(); opcode !== 0x0b; opcode = reader.byte()) {
-    // `ref.null` takes a type byte. `i32.const`, `i64.const`, `global.get`, and `ref.func` each take
-    // one LEB128 immediate.
-    if (opcode === 0xd0) {
-      reader.byte();
-    } else {
-      reader.u32();
-    }
-  }
 }
 
 /** The function in each slot the module's element segments fill, which code can reach through a table. */
@@ -437,9 +369,7 @@ try {
     try {
       await split(primary, `${named}.wasm`, `${named}_`, "-g");
 
-      for (const { file, output } of copies) {
-        await optimizeWasm(file, optFlags, output);
-      }
+      await Promise.all(copies.map(({ file, output }) => optimizeWasm(file, optFlags, output)));
     } finally {
       for (const { file } of copies) {
         rmSync(file, { force: true });
@@ -454,9 +384,7 @@ try {
 
 const table = placeholderTable(readFileSync(chunkFile(firstChunk)));
 
-for (const file of [primary, ...chunks.map(chunkFile)]) {
-  await optimizeWasm(file, optFlags);
-}
+await Promise.all([primary, ...chunks.map(chunkFile)].map((file) => optimizeWasm(file, optFlags)));
 
 // The glue instantiates the primary module, so it hands over the placeholders the chunks replace
 // and the instance they load into. Each edit must match, or the build fails here.
