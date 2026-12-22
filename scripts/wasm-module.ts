@@ -95,20 +95,26 @@ class Rewriter {
     this.#copied = this.reader.offset;
   }
 
+  /** Writes a call over everything from `start` to the cursor. */
+  call(start: number, index: number): void {
+    this.#copy(start);
+    this.output.push(0x10);
+    this.u32(index);
+    this.#copied = this.reader.offset;
+  }
+
   finish(): number[] {
     this.#copy();
 
     return this.output;
   }
 
-  #copy(): void {
-    const { bytes, offset } = this.reader;
-
-    for (let index = this.#copied; index < offset; index++) {
-      this.output.push(bytes[index] ?? 0);
+  #copy(end = this.reader.offset): void {
+    for (let index = this.#copied; index < end; index++) {
+      this.output.push(this.reader.bytes[index] ?? 0);
     }
 
-    this.#copied = offset;
+    this.#copied = end;
   }
 }
 
@@ -341,8 +347,8 @@ export class WasmModule {
   readonly bodies: Uint8Array[] = [];
   readonly #bytes: Uint8Array;
   readonly #types: number[] = [];
-  /** How many parameters each type takes. */
-  readonly #parameters: number[] = [];
+  /** The encoded parameters and results of each type. */
+  readonly #signatures: Uint8Array[] = [];
   #imported = 0;
 
   constructor(bytes: Uint8Array) {
@@ -355,8 +361,11 @@ export class WasmModule {
             throw new Error("only function types are supported");
           }
 
-          this.#parameters.push(section.blob().length);
+          const start = section.offset;
+
           section.blob();
+          section.blob();
+          this.#signatures.push(section.bytes.subarray(start, section.offset));
         }
       } else if (id === 2) {
         this.#imported = importedFunctions(section);
@@ -369,6 +378,49 @@ export class WasmModule {
           this.bodies.push(section.blob());
         }
       }
+    }
+  }
+
+  /** Adds a function that takes `parameters` and returns nothing, and returns its index. */
+  addProcedure(parameters: readonly number[], body: readonly number[]): number {
+    const signature = Uint8Array.from([parameters.length, ...parameters, 0]);
+    const type = this.#signatures.findIndex((bytes) => Buffer.compare(bytes, signature) === 0);
+
+    if (type < 0) {
+      throw new Error("no function has the signature of the one to add");
+    }
+
+    this.#types.push(type);
+
+    return this.#imported + this.bodies.push(Uint8Array.from(body)) - 1;
+  }
+
+  /** Calls the function `replacement` gives, if any, instead of copying a constant length. */
+  replaceCopies(replacement: (length: number) => number | undefined): void {
+    for (const [index, body] of this.bodies.entries()) {
+      const rewriter = new Rewriter(new Reader(body));
+      const { reader } = rewriter;
+      let constant: { start: number; value: number } | undefined;
+
+      declaredLocals(reader);
+
+      while (!reader.done) {
+        const start = reader.offset;
+        const opcode = instruction(rewriter, KEEP);
+
+        if (opcode === 0xfc && body[start + 1] === 10 && constant) {
+          const target = replacement(constant.value);
+
+          if (target !== undefined) {
+            rewriter.call(constant.start, target);
+          }
+        }
+
+        constant =
+          opcode === 0x41 ? { start, value: new Reader(body, start + 1).u32() } : undefined;
+      }
+
+      this.bodies[index] = Uint8Array.from(rewriter.finish());
     }
   }
 
@@ -399,7 +451,7 @@ export class WasmModule {
 
       return {
         code: Uint8Array.from(rewriter.finish()),
-        parameters: this.#parameters[this.#types[index] ?? 0] ?? 0,
+        parameters: new Reader(this.#signatures[this.#types[index] ?? 0] ?? body).u32(),
         declared,
         uses,
       };

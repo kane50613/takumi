@@ -1,3 +1,4 @@
+import { shareCopies } from "./wasm-copies";
 import { nameLocals } from "./wasm-locals";
 import { WasmModule } from "./wasm-module";
 
@@ -115,6 +116,8 @@ export function rewriteForCompression(bytes: Uint8Array): Uint8Array {
   if (Buffer.compare(module.write({}), bytes) !== 0) {
     throw new Error("the module does not survive being read and written back");
   }
+
+  shareCopies(module);
 
   const renamed = new WasmModule(module.write({ locals: nameLocals(module), alignment: () => 0 }));
 
