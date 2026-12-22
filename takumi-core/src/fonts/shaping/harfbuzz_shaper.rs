@@ -3,8 +3,8 @@
 use std::{borrow::Cow, collections::VecDeque, rc::Rc};
 
 use harfrust::{
-  Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphId, Language, ShapeOptions,
-  ShaperFont, shape,
+  Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphExtents, GlyphId, Language,
+  ShapeOptions, ShaperFont, shape,
 };
 use icu_properties::{PropertyNamesShort, props::Script};
 use skrifa::MetadataProvider;
@@ -25,7 +25,6 @@ use crate::{
     simple_font_data::SimpleFontData,
     small_caps_iterator::{SmallCapsBehavior, SmallCapsIterator},
   },
-  resources::unicode_range::UnicodeRangeSet,
   style::{Direction as TextDirection, FontFeature, FontVariantCaps},
   text::{
     character::{
@@ -196,13 +195,8 @@ fn shape_range(
   direction: HbDirection,
   language: Option<&Language>,
 ) -> Option<()> {
-  let range_funcs = current_font
-    .face
-    .unicode_range
-    .as_ref()
-    .map(UnicodeRangeFuncs);
-  let shaper_font = ShaperFont::new(current_font.shaping_font()?)
-    .with_font_funcs(range_funcs.as_ref().map(|funcs| funcs as &dyn FontFuncs));
+  let shaper_font =
+    ShaperFont::new(current_font.shaping_font()?).with_font_funcs(Some(current_font));
   let script = icu_script_to_hb_script(current_run_script);
   let plan = current_font.shape_plan(direction, script, language, font_features)?;
 
@@ -301,24 +295,35 @@ fn queue_characters(
   ));
 }
 
-/// Blink's `HarfBuzzGetGlyph`, which maps no glyph for a codepoint outside a face's `unicode-range`.
-struct UnicodeRangeFuncs<'a>(&'a UnicodeRangeSet);
-
-impl FontFuncs for UnicodeRangeFuncs<'_> {
+/// Blink's `HarfBuzzFace` callbacks.
+impl FontFuncs for SimpleFontData {
   fn nominal_glyph(&self, font: &ShaperFont, codepoint: u32) -> Option<GlyphId> {
     self
-      .0
-      .contains(codepoint)
+      .face
+      .covers(codepoint)
       .then(|| font.default_nominal_glyph(codepoint))
       .flatten()
   }
 
   fn variation_glyph(&self, font: &ShaperFont, codepoint: u32, selector: u32) -> Option<GlyphId> {
     self
-      .0
-      .contains(codepoint)
+      .face
+      .covers(codepoint)
       .then(|| font.default_variation_glyph(codepoint, selector))
       .flatten()
+  }
+
+  /// Blink's `HarfBuzzGetGlyphExtents`, rounded by HarfBuzz's `round_glyph_extents`.
+  fn glyph_extents(&self, _font: &ShaperFont, glyph: GlyphId) -> Option<GlyphExtents> {
+    let bounds = self.outline_bounds(glyph)?;
+    let (left, top) = (bounds.left.floor(), bounds.bottom.ceil());
+
+    Some(GlyphExtents {
+      x_bearing: left as i32,
+      y_bearing: top as i32,
+      width: (bounds.right.ceil() - left) as i32,
+      height: (bounds.top.floor() - top) as i32,
+    })
   }
 
   /// The font's own advances, batched as they are without callbacks.
@@ -929,13 +934,15 @@ impl<'t> HarfBuzzShaper<'t> {
 
 #[cfg(test)]
 mod tests {
+  use std::fs::read;
+
   use super::*;
   use crate::{
     fonts::shaping::{
       glyph_data::HarfBuzzRunGlyphData,
       testing::{GEIST, NOTO_SANS_DEVANAGARI, NOTO_SANS_TC, TWEMOJI, font, geist, register},
     },
-    resources::font::Fonts,
+    resources::font::{FontResource, Fonts},
     style::{FontSynthesic, FontVariantCaps},
   };
 
@@ -1359,5 +1366,29 @@ mod tests {
     assert_ne!(fonts[1], geist);
     assert_eq!(fonts[2], geist);
     assert_eq!(result.num_characters as usize, "ab\u{203B}cd".len());
+  }
+
+  /// Without `GPOS` anchors, a mark is placed by the boxes of its outline and its base's.
+  #[test]
+  fn a_mark_without_anchors_clears_its_base() {
+    let mut bytes = read("../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf").unwrap();
+    let tag = bytes
+      .windows(4)
+      .position(|window| window == b"GPOS")
+      .unwrap();
+
+    bytes[tag..tag + 4].copy_from_slice(b"GPOX");
+
+    let mut fonts = Fonts::default();
+
+    fonts.register(FontResource::new(bytes)).unwrap();
+
+    let shaped =
+      HarfBuzzShaper::new("X\u{301}").shape_all(&font(&fonts, "Archivo"), TextDirection::Ltr);
+    let offset = shaped.runs[0].glyph_data.offsets()[1];
+
+    // Centered over the base, whose advance the mark starts after.
+    assert!((offset.x + 6.976).abs() < 0.05, "{offset:?}");
+    assert!((offset.y + 0.192).abs() < 0.05, "{offset:?}");
   }
 }
