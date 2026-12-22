@@ -90,7 +90,7 @@ impl<'a> GifReader<'a> {
           };
           let [control, d0, d1, transparent] = control;
 
-          if palette.is_empty() || !(1..MAX_CODE_SIZE).contains(&u32::from(color_bits)) {
+          if palette.is_empty() || !(1..=8).contains(&color_bits) {
             return Err(Malformed);
           }
 
@@ -348,6 +348,18 @@ mod tests {
         "cut at {end}"
       );
     }
+  }
+
+  #[test]
+  fn colors_wider_than_a_byte_are_malformed() {
+    let mut bytes = encoded(&[frame(2, |pixel| pixel / 7)]);
+    let descriptor = bytes.iter().position(|&byte| byte == 0x2C).unwrap();
+
+    bytes[descriptor + 10] = 9;
+    assert_eq!(
+      GifReader::new(&bytes).unwrap().next_frame().err(),
+      Some(DecodeFailure::Malformed)
+    );
   }
 
   #[test]
