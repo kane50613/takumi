@@ -275,9 +275,9 @@ opt-level = "z"
 # `ryu`, whose tables would otherwise be in the binary.
 [patch.crates-io]
 pdf-writer = { git = "https://github.com/kane50613/pdf-writer", rev = "ce64887601172bc5c2fb3aad897e22e3a748635f" }
-skrifa = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
-read-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
-font-types = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+skrifa = { git = "https://github.com/kane50613/fontations", rev = "d09f5d39f0c38b27e1f6410578dd77ebb0d9605f" }
+read-fonts = { git = "https://github.com/kane50613/fontations", rev = "d09f5d39f0c38b27e1f6410578dd77ebb0d9605f" }
+font-types = { git = "https://github.com/kane50613/fontations", rev = "d09f5d39f0c38b27e1f6410578dd77ebb0d9605f" }
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
-harfrust = { git = "https://github.com/kane50613/harfrust", rev = "a15ec8d40e98f74251188a20c606e77588cd51fa" }
+harfrust = { git = "https://github.com/kane50613/harfrust", rev = "b3ed34823ee0b5721e0fb976c55d09a08031b7d2" }

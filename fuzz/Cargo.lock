@@ -305,7 +305,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "font-types"
 version = "0.12.6"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+source = "git+https://github.com/kane50613/fontations?rev=d09f5d39f0c38b27e1f6410578dd77ebb0d9605f#d09f5d39f0c38b27e1f6410578dd77ebb0d9605f"
 dependencies = [
  "bytemuck",
 ]
@@ -340,10 +340,11 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 [[package]]
 name = "harfrust"
 version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=4082ca23f8f89152f21dd4fec986a6c0c56ac314#4082ca23f8f89152f21dd4fec986a6c0c56ac314"
+source = "git+https://github.com/kane50613/harfrust?rev=b3ed34823ee0b5721e0fb976c55d09a08031b7d2#b3ed34823ee0b5721e0fb976c55d09a08031b7d2"
 dependencies = [
  "bitflags",
  "bytemuck",
+ "icu_properties",
  "read-fonts",
  "smallvec",
 ]
@@ -782,7 +783,7 @@ dependencies = [
 [[package]]
 name = "read-fonts"
 version = "0.45.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+source = "git+https://github.com/kane50613/fontations?rev=d09f5d39f0c38b27e1f6410578dd77ebb0d9605f#d09f5d39f0c38b27e1f6410578dd77ebb0d9605f"
 dependencies = [
  "bytemuck",
  "font-types",
@@ -905,7 +906,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 [[package]]
 name = "skrifa"
 version = "0.48.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+source = "git+https://github.com/kane50613/fontations?rev=d09f5d39f0c38b27e1f6410578dd77ebb0d9605f#d09f5d39f0c38b27e1f6410578dd77ebb0d9605f"
 dependencies = [
  "bytemuck",
  "read-fonts",
@@ -1015,6 +1016,7 @@ name = "takumi-fuzz"
 version = "0.0.0"
 dependencies = [
  "arbitrary",
+ "harfrust",
  "libfuzzer-sys",
  "takumi",
  "takumi-core",

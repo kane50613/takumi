@@ -7,6 +7,10 @@ edition = "2024"
 [package.metadata]
 cargo-fuzz = true
 
+# `harfrust` is here only to turn on the features the bindings ship.
+[package.metadata.cargo-machete]
+ignored = ["harfrust"]
+
 [dependencies]
 arbitrary = { version = "1", features = ["derive"] }
 libfuzzer-sys = "0.4"
@@ -16,6 +20,12 @@ tiny-skia = "0.12"
 tiny-skia-path = "0.12"
 takumi = { path = "../takumi", features = ["from-html"] }
 takumi-pdf = { path = "../takumi-pdf" }
+
+# Keep in sync with ../takumi-bindings-common/Cargo.toml.
+[dependencies.harfrust]
+version = "0.14"
+default-features = false
+features = ["caller-extents", "icu_properties", "horizontal-only", "default-options"]
 
 [workspace]
 members = ["."]
@@ -78,9 +88,9 @@ bench = false
 
 # Fuzz what ships: the same forks the root workspace patches in. Keep in sync with ../Cargo.toml.
 [patch.crates-io]
-skrifa = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
-read-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
-font-types = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+skrifa = { git = "https://github.com/kane50613/fontations", rev = "d09f5d39f0c38b27e1f6410578dd77ebb0d9605f" }
+read-fonts = { git = "https://github.com/kane50613/fontations", rev = "d09f5d39f0c38b27e1f6410578dd77ebb0d9605f" }
+font-types = { git = "https://github.com/kane50613/fontations", rev = "d09f5d39f0c38b27e1f6410578dd77ebb0d9605f" }
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
-harfrust = { git = "https://github.com/kane50613/harfrust", rev = "4082ca23f8f89152f21dd4fec986a6c0c56ac314" }
+harfrust = { git = "https://github.com/kane50613/harfrust", rev = "b3ed34823ee0b5721e0fb976c55d09a08031b7d2" }

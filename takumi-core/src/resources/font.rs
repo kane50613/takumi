@@ -1483,7 +1483,7 @@ impl GlyphCache {
     let resolver = || {
       resolver.get_or_init(|| GlyphResolveContext {
         outline_glyphs: font_ref.outline_glyphs(),
-        color_glyphs: font_ref.color_glyphs(),
+        colr: font_ref.colr().ok(),
         bitmap_strikes: font_ref.bitmap_strikes(),
         font_size,
         size: Size::new(font_size),

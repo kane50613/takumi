@@ -56,11 +56,12 @@ optional = true
 
 # The harfrust fork takumi patches in takes script, combining class, and mirroring from the
 # `icu_properties` data takumi-core already ships, and drops what takumi never asks for: vertical
-# shaping, and glyph extents, which takumi-core measures from the outlines skrifa draws. crates.io's
-# harfrust has none of these features, so only this crate, which is never published, turns them on.
+# shaping, buffer flags, font scales, and glyph extents, which takumi-core measures from the outlines
+# skrifa draws. crates.io's harfrust has none of these features, so only this crate, which is never
+# published, turns them on.
 [dependencies.harfrust]
 workspace = true
-features = ["caller-extents", "icu_properties", "horizontal-only"]
+features = ["caller-extents", "icu_properties", "horizontal-only", "default-options"]
 
 [lints]
 workspace = true
