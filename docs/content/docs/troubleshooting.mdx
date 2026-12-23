@@ -162,7 +162,7 @@ const pdf = await render(<p>क</p>, {
 await Bun.write("out.pdf", pdf);
 ```
 
-If you already have one, check its `unicodeRange` and add its family to `font-family`. To draw a blank or placeholder instead, set [`uncoveredText`](/docs/pdf/assets).
+If you already have one, check its `unicodeRange` and add its family to `font-family`. To draw a blank or placeholder instead, set [`uncoveredText`](/docs/pdf/assets#uncovered-text), or pass `--uncovered-text` to `takumi pdf`.
 
 ### A PDF cannot draw filter: blur(2px)
 
