@@ -2,7 +2,7 @@ use takumi_core::geometry::Size;
 
 use super::{blit::OverlayBounds, within_pixmap_pixel_budget};
 use crate::{
-  BackgroundTile, BilinearRows, ColorTile, GradientRows, SampledBitmapView,
+  BackgroundTile, BilinearRows, GradientRows, SampledBitmapView,
   pixmap::{Pixmap, PixmapRef},
   style::ImageScalingAlgorithm,
 };
@@ -11,7 +11,6 @@ use crate::{
 pub(crate) enum PaintSource<'a> {
   Pixmap(PixmapRef<'a>),
   BackgroundTile(&'a BackgroundTile),
-  ColorTile(&'a ColorTile),
 }
 
 impl<'a> PaintSource<'a> {
@@ -53,7 +52,6 @@ impl<'a> PaintSource<'a> {
     match self {
       Self::Pixmap(pixmap) => pixmap.width(),
       Self::BackgroundTile(tile) => tile.width(),
-      Self::ColorTile(tile) => tile.width(),
     }
   }
 
@@ -61,7 +59,6 @@ impl<'a> PaintSource<'a> {
     match self {
       Self::Pixmap(pixmap) => pixmap.height(),
       Self::BackgroundTile(tile) => tile.height(),
-      Self::ColorTile(tile) => tile.height(),
     }
   }
 
@@ -77,7 +74,6 @@ impl<'a> PaintSource<'a> {
         pixmap.pixels()[index]
       }
       Self::BackgroundTile(tile) => tile.get_pixel(x, y),
-      Self::ColorTile(tile) => tile.get_pixel(x, y),
     }
   }
 
@@ -135,8 +131,7 @@ impl<'a> PaintSource<'a> {
 
   pub(crate) fn premultiplied_constant(self) -> Option<[u8; 4]> {
     match self {
-      Self::ColorTile(tile) => Some(tile.get_pixel(0, 0)),
-      Self::BackgroundTile(BackgroundTile::Color(tile)) => Some(tile.get_pixel(0, 0)),
+      Self::BackgroundTile(BackgroundTile::Color(tile)) => Some(tile.color()),
       _ => None,
     }
   }
@@ -290,11 +285,5 @@ impl<'a> From<&'a Pixmap> for PaintSource<'a> {
 impl<'a> From<&'a BackgroundTile> for PaintSource<'a> {
   fn from(value: &'a BackgroundTile) -> Self {
     Self::BackgroundTile(value)
-  }
-}
-
-impl<'a> From<&'a ColorTile> for PaintSource<'a> {
-  fn from(value: &'a ColorTile) -> Self {
-    Self::ColorTile(value)
   }
 }

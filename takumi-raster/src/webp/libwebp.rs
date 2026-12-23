@@ -1,4 +1,4 @@
-use std::{borrow::Cow, io::Write, mem::MaybeUninit, slice};
+use std::{io::Write, mem::MaybeUninit, slice};
 
 use libwebp_sys::*;
 #[cfg(feature = "rayon")]
@@ -193,39 +193,23 @@ fn encode_single_frame(
     .ok_or_else(|| WebPError::InvalidEncodedData.into())
 }
 
-pub(crate) fn write_webp_lossy(
-  image: Cow<'_, Bitmap>,
-  destination: &mut impl Write,
-  quality: Quality,
-) -> Result<()> {
+pub(crate) fn encode_lossy(image: &Bitmap, quality: Quality) -> Result<Vec<u8>> {
   let mut config = webp_config(false, quality.get(), LOSSY_METHOD)?;
 
   // A second thread splits the analysis pass and encodes alpha beside the
   // image. libwebp writes the same bytes either way.
   config.thread_level = 1;
-  write_webp(image, destination, config)
+  encode_whole(image, &config)
 }
 
-pub(crate) fn write_webp_lossless(
-  image: Cow<'_, Bitmap>,
-  destination: &mut impl Write,
-) -> Result<()> {
-  write_webp(image, destination, webp_config(true, 0, 1)?)
+pub(crate) fn encode_lossless(image: &Bitmap) -> Result<Vec<u8>> {
+  encode_whole(image, &webp_config(true, 0, 1)?)
 }
 
-fn write_webp(
-  image: Cow<'_, Bitmap>,
-  destination: &mut impl Write,
-  config: WebPConfig,
-) -> Result<()> {
-  let encoded = encode_picture(
-    &image,
-    &FrameRegion::full(image.width(), image.height()),
-    &config,
-  )?;
+fn encode_whole(image: &Bitmap, config: &WebPConfig) -> Result<Vec<u8>> {
+  let region = FrameRegion::full(image.width(), image.height());
 
-  destination.write_all(encoded.as_ref())?;
-  Ok(())
+  Ok(encode_picture(image, &region, config)?.as_ref().to_vec())
 }
 
 fn encode_frames(
@@ -310,6 +294,8 @@ fn frames_per_chunk(width: u32, height: u32) -> usize {
 
 #[cfg(test)]
 mod tests {
+  use std::borrow::Cow;
+
   use std::ptr::null_mut;
 
   use super::*;
@@ -346,8 +332,7 @@ mod tests {
   #[test]
   fn lossless_round_trip_is_bit_exact() {
     let image = chroma_edges();
-    let mut encoded = Vec::new();
-    write_webp_lossless(Cow::Borrowed(&image), &mut encoded).unwrap();
+    let encoded = encode_lossless(&image).unwrap();
 
     let decoded = decode_rgba(&encoded);
     let differing = decoded
@@ -365,8 +350,7 @@ mod tests {
     let image = Bitmap::from_fn(256, 256, |x, y| {
       [x as u8, y as u8, (x ^ y) as u8, (x + y) as u8]
     });
-    let mut threaded = Vec::new();
-    write_webp_lossy(Cow::Borrowed(&image), &mut threaded, Quality::default()).unwrap();
+    let threaded = encode_lossy(&image, Quality::default()).unwrap();
 
     let single = encode_picture(
       &image,
@@ -381,8 +365,7 @@ mod tests {
   #[test]
   fn lossy_still_encodes() {
     let image = chroma_edges();
-    let mut encoded = Vec::new();
-    write_webp_lossy(Cow::Borrowed(&image), &mut encoded, Quality::default()).unwrap();
+    let encoded = encode_lossy(&image, Quality::default()).unwrap();
 
     let decoded = decode_rgba(&encoded);
     assert_eq!(decoded.dimensions(), image.dimensions());
@@ -817,135 +800,5 @@ mod tests {
       cropped_worst <= full_worst.saturating_add(24),
       "lossy crop deviates by {cropped_worst}, full-frame by {full_worst}"
     );
-  }
-}
-
-#[cfg(test)]
-mod bench {
-  use crate::webp::write_animated_webp;
-  use std::time::{Duration, Instant};
-
-  use super::*;
-  use crate::write::Bitmap;
-
-  const WIDTH: u32 = 544;
-  const HEIGHT: u32 = 216;
-  const FRAMES: usize = 42;
-
-  fn background(x: u32, y: u32) -> [u8; 4] {
-    [
-      ((x * 255) / WIDTH) as u8,
-      ((y * 255) / HEIGHT) as u8,
-      ((x + y) % 256) as u8,
-      255,
-    ]
-  }
-
-  fn sweep_frames() -> Vec<AnimationFrame> {
-    (0..FRAMES)
-      .map(|frame_index| {
-        let band_start = (frame_index as u32) * 12;
-        let image = Bitmap::from_fn(WIDTH, HEIGHT, |x, y| {
-          let mut pixel = background(x, y);
-
-          if x >= band_start && x < band_start + 60 {
-            pixel[0] = pixel[0].saturating_add(80);
-            pixel[1] = pixel[1].saturating_add(80);
-            pixel[2] = pixel[2].saturating_add(80);
-          }
-
-          pixel
-        });
-
-        AnimationFrame::new(image, 33)
-      })
-      .collect()
-  }
-
-  fn full_change_frames() -> Vec<AnimationFrame> {
-    (0..FRAMES)
-      .map(|frame_index| {
-        let phase = frame_index as u32 * 7;
-        let image = Bitmap::from_fn(WIDTH, HEIGHT, |x, y| {
-          [
-            (((x + phase) * 255) / WIDTH) as u8,
-            (((y + phase) * 255) / HEIGHT) as u8,
-            ((x + y + phase) % 256) as u8,
-            255,
-          ]
-        });
-
-        AnimationFrame::new(image, 33)
-      })
-      .collect()
-  }
-
-  fn run(name: &str, frames: &[AnimationFrame], speed: u8, full_frames: bool) {
-    let options = AnimatedWebpOptions::builder()
-      .lossless(true)
-      .speed(Some(speed))
-      .dispose(full_frames)
-      .build();
-
-    let mut out = Vec::new();
-    let mut best = Duration::MAX;
-
-    for _ in 0..3 {
-      out.clear();
-      let start = Instant::now();
-      write_animated_webp(Cow::Borrowed(frames), &mut out, options).unwrap();
-      best = best.min(start.elapsed());
-    }
-
-    let mode = if full_frames { "full" } else { "cropped" };
-    println!("{name} speed={speed} {mode}: {} bytes, {best:?}", out.len());
-  }
-
-  fn run_effort(name: &str, frames: &[AnimationFrame], effort: f32, method: i32) {
-    let mut config = WebPConfig::new_with_preset(WebPPreset::WEBP_PRESET_TEXT, effort).unwrap();
-    config.lossless = 1;
-    config.method = method;
-
-    let options = AnimatedWebpOptions::default();
-    let start = Instant::now();
-    let encoded = encode_frames(
-      frames[0].clone(),
-      frames[1..].iter().cloned().map(Ok),
-      options,
-      &config,
-    )
-    .unwrap();
-    let mut out = Vec::new();
-    write_riff_container(&encoded, WIDTH, HEIGHT, &mut out, &options).unwrap();
-    println!(
-      "{name} effort={effort} method={method}: {} bytes, {:?}",
-      out.len(),
-      start.elapsed()
-    );
-  }
-
-  #[test]
-  #[ignore]
-  fn bench_shapes() {
-    let config = webp_config(true, 0, 1).unwrap();
-    println!("preset exact = {}", config.exact);
-
-    let sweep = sweep_frames();
-    let full = full_change_frames();
-
-    for full_frames in [true, false] {
-      run("sweep", &sweep, 1, full_frames);
-      run("full-change", &full, 1, full_frames);
-    }
-
-    for speed in [3, 4, 6] {
-      run("sweep", &sweep, speed, false);
-      run("full-change", &full, speed, false);
-    }
-
-    for effort in [50.0, 75.0, 100.0] {
-      run_effort("sweep", &sweep, effort, 1);
-      run_effort("full-change", &full, effort, 1);
-    }
   }
 }

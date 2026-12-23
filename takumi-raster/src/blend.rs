@@ -1,7 +1,6 @@
 use std::{array::from_fn, num::Wrapping};
 
 use crate::{
-  div_255, mul_div_255,
   resources::image_buffer::premultiply_pixel,
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::BlendMode,
@@ -13,182 +12,22 @@ pub(crate) fn unorm_to_byte(value: f32) -> u8 {
   to_byte(value * 255.0 + 0.5)
 }
 
-#[inline(always)]
-fn composited_alpha(bottom_alpha: u8, top_alpha: u8) -> u32 {
-  u32::from(top_alpha) + u32::from(bottom_alpha) - u32::from(mul_div_255(bottom_alpha, top_alpha))
-}
-
-#[inline(always)]
-fn blend_plus_lighter(bottom: &mut [u8; 4], top: [u8; 4]) {
-  let result_alpha = top[3].saturating_add(bottom[3]);
-  if result_alpha == 0 {
-    return;
-  }
-
-  for i in 0..3 {
-    let top_premul = mul_div_255(top[i], top[3]);
-    let bottom_premul = mul_div_255(bottom[i], bottom[3]);
-    bottom[i] = top_premul.saturating_add(bottom_premul);
-  }
-
-  bottom[3] = result_alpha;
-}
-
-/// Blends straight-alpha pixels in `normal`, `plus-lighter`, or `plus-darker`.
-fn blend_pixel(bottom: &mut [u8; 4], top: [u8; 4], mode: BlendMode) {
-  if top[3] == 0 {
-    return;
-  }
-
-  let top_alpha = top[3];
-  let bottom_alpha = bottom[3];
-
-  if bottom_alpha == 0 {
-    *bottom = top;
-    return;
-  }
-
-  match mode {
-    BlendMode::Normal => {
-      if top_alpha == 255 {
-        *bottom = top;
-        return;
-      }
-
-      if bottom_alpha == 255 {
-        let inverse_alpha = 255 - top_alpha;
-
-        for i in 0..3 {
-          bottom[i] = div_255(
-            u16::from(top[i]) * u16::from(top_alpha)
-              + u16::from(bottom[i]) * u16::from(inverse_alpha),
-          );
-        }
-      } else {
-        blend_normal_partial_transparency(bottom, top);
-      }
-    }
-    BlendMode::PlusLighter => {
-      blend_plus_lighter(bottom, top);
-    }
-    _ => {
-      blend_with_float(bottom, top, mode);
-    }
-  }
-}
-
-#[inline(always)]
-fn blend_normal_partial_transparency(bottom: &mut [u8; 4], top: [u8; 4]) {
-  let top_alpha = top[3] as u32;
-  let bottom_alpha = bottom[3] as u32;
-
-  let result_alpha = composited_alpha(bottom[3], top[3]);
-
-  if result_alpha == 0 {
-    return;
-  }
-
-  let inverse_top_alpha = 255 - top_alpha;
-
-  for i in 0..3 {
-    let top_premul = top[i] as u32 * top_alpha;
-    let bottom_premul = bottom[i] as u32 * bottom_alpha;
-    let result_premul = top_premul + ((bottom_premul * inverse_top_alpha + 127) / 255);
-
-    bottom[i] = ((result_premul + result_alpha / 2) / result_alpha).min(255) as u8;
-  }
-
-  bottom[3] = result_alpha.min(255) as u8;
-}
-
-#[inline(always)]
-fn blend_with_float(bottom: &mut [u8; 4], top: [u8; 4], mode: BlendMode) {
-  let top_normalized = normalize_rgba(top);
-  let bottom_normalized = normalize_rgba(*bottom);
-
-  let result_alpha = top_normalized.alpha + bottom_normalized.alpha * (1.0 - top_normalized.alpha);
-
-  if result_alpha <= 0.0 {
-    *bottom = [0; 4];
-    return;
-  }
-
-  let blended = compute_blend_float(mode, &bottom_normalized, &top_normalized);
-  let composited = composite_float(&bottom_normalized, &top_normalized, &blended);
-
-  for (pixel, composited_pixel) in bottom.iter_mut().zip(composited.iter()) {
-    *pixel = (composited_pixel / result_alpha * 255.0)
-      .round()
-      .clamp(0.0, 255.0) as u8;
-  }
-
-  bottom[3] = (result_alpha * 255.0).round() as u8;
-}
-
-#[derive(Copy, Clone)]
-struct NormalizedColor {
-  channels: [f32; 3],
-  alpha: f32,
-}
-
-impl NormalizedColor {
-  #[inline(always)]
-  fn red(&self) -> f32 {
-    self.channels[0]
-  }
-
-  #[inline(always)]
-  fn green(&self) -> f32 {
-    self.channels[1]
-  }
-
-  #[inline(always)]
-  fn blue(&self) -> f32 {
-    self.channels[2]
-  }
-}
-
-#[inline(always)]
-fn normalize_rgba(color: [u8; 4]) -> NormalizedColor {
+/// `plus-darker` of straight-alpha pixels, `top` over `bottom`, neither of them transparent.
+fn plus_darker(bottom: [u8; 4], top: [u8; 4]) -> [u8; 4] {
   const INV_255: f32 = 1.0 / 255.0;
-  let [r, g, b, a] = color;
-  NormalizedColor {
-    channels: [r as f32 * INV_255, g as f32 * INV_255, b as f32 * INV_255],
-    alpha: a as f32 * INV_255,
-  }
-}
 
-#[inline(always)]
-fn compute_blend_float(
-  mode: BlendMode,
-  bottom: &NormalizedColor,
-  top: &NormalizedColor,
-) -> [f32; 3] {
-  match mode {
-    BlendMode::PlusDarker => [
-      (bottom.red() + top.red() - 1.0).max(0.0),
-      (bottom.green() + top.green() - 1.0).max(0.0),
-      (bottom.blue() + top.blue() - 1.0).max(0.0),
-    ],
-    _ => top.channels,
-  }
-}
+  let [bottom, top] = [bottom, top].map(|pixel| pixel.map(|channel| channel as f32 * INV_255));
+  let (bottom_alpha, top_alpha) = (bottom[3], top[3]);
+  let alpha = top_alpha + bottom_alpha * (1.0 - top_alpha);
+  let mut result = [(alpha * 255.0).round() as u8; 4];
 
-#[inline(always)]
-fn composite_float(
-  bottom: &NormalizedColor,
-  top: &NormalizedColor,
-  blended: &[f32; 3],
-) -> [f32; 3] {
-  let inv_top_alpha = 1.0 - top.alpha;
-  let inv_bottom_alpha = 1.0 - bottom.alpha;
-  let alpha_product = top.alpha * bottom.alpha;
+  for (result, (bottom, top)) in result.iter_mut().zip(bottom.into_iter().zip(top)).take(3) {
+    let darker = (bottom + top - 1.0).max(0.0);
+    let composited = (1.0 - top_alpha) * bottom_alpha * bottom
+      + (1.0 - bottom_alpha) * top_alpha * top
+      + top_alpha * bottom_alpha * darker;
 
-  let mut result = [0.0; 3];
-  for i in 0..3 {
-    result[i] = inv_top_alpha * bottom.alpha * bottom.channels[i]
-      + inv_bottom_alpha * top.alpha * top.channels[i]
-      + alpha_product * blended[i];
+    *result = (composited / alpha * 255.0).round().clamp(0.0, 255.0) as u8;
   }
   result
 }
@@ -222,12 +61,8 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
 
   *dst = match mode {
     // Chromium has no `plus-darker`, so it keeps the straight-alpha formula.
-    BlendMode::PlusDarker => {
-      let mut current = demultiplied(*dst);
-
-      blend_pixel(&mut current, demultiplied(src), mode);
-      premultiply_pixel(current)
-    }
+    BlendMode::PlusDarker if dst[3] == 0 => premultiply_pixel(demultiplied(src)),
+    BlendMode::PlusDarker => premultiply_pixel(plus_darker(demultiplied(*dst), demultiplied(src))),
     _ => lowp_blend(*dst, src, u8::MAX, mode)
       .unwrap_or_else(|| store_unorm(highp_blend(unit_pixel(*dst), unit_pixel(src), mode))),
   };
@@ -642,8 +477,8 @@ mod tests {
 
   use crate::{
     blend::{
-      blend_highp_pixel, blend_pixel, blend_premultiplied_pixel, blend_premultiplied_pixel_covered,
-      highp_blend, store_unorm, unit_pixel, unorm_to_byte,
+      blend_highp_pixel, blend_premultiplied_pixel, blend_premultiplied_pixel_covered, highp_blend,
+      plus_darker, store_unorm, unit_pixel, unorm_to_byte,
     },
     source_over::{scale_premultiplied_pixel, tests::premultiplied_samples},
     style::BlendMode,
@@ -957,46 +792,30 @@ mod tests {
   }
 
   // https://github.com/kane50613/takumi/issues/447
-  #[test]
-  fn plus_lighter_issue_447() {
-    let mut bottom = [0xF5, 0xB1, 0x2D, 0xFF];
-    let top = [0xFF, 0xFF, 0xFF, 0x7F];
-
-    blend_pixel(&mut bottom, top, BlendMode::PlusLighter);
-
-    assert_eq!(bottom, [0xFF, 0xFF, 0xAC, 0xFF]);
-  }
-
   // https://github.com/kane50613/takumi/issues/501
   #[test]
   fn plus_darker_issue_501() {
-    let mut bottom = [0x96, 0x77, 0x00, 0xFF];
+    let bottom = [0x96, 0x77, 0x00, 0xFF];
     let top = [0xFF, 0xFF, 0xFF, 0xFF];
 
-    blend_pixel(&mut bottom, top, BlendMode::PlusDarker);
-
-    assert_eq!(bottom, [0x96, 0x77, 0x00, 0xFF]);
+    assert_eq!(plus_darker(bottom, top), [0x96, 0x77, 0x00, 0xFF]);
   }
 
   // https://github.com/kane50613/takumi/issues/643
   #[test]
   fn plus_darker_preserves_opaque_backdrop_under_partial_white() {
-    let mut bottom = [0x96, 0x77, 0x00, 0xFF];
+    let bottom = [0x96, 0x77, 0x00, 0xFF];
     let top = [0xFF, 0xFF, 0xFF, 0x7F];
 
-    blend_pixel(&mut bottom, top, BlendMode::PlusDarker);
-
-    assert_eq!(bottom, [0x96, 0x77, 0x00, 0xFF]);
+    assert_eq!(plus_darker(bottom, top), [0x96, 0x77, 0x00, 0xFF]);
   }
 
   // https://github.com/kane50613/takumi/issues/643
   #[test]
   fn plus_darker_with_low_opacity_black_stays_faint() {
-    let mut bottom = [0x96, 0x77, 0x00, 0xFF];
+    let bottom = [0x96, 0x77, 0x00, 0xFF];
     let top = [0x00, 0x00, 0x00, 0x1A];
 
-    blend_pixel(&mut bottom, top, BlendMode::PlusDarker);
-
-    assert_eq!(bottom, [0x87, 0x6B, 0x00, 0xFF]);
+    assert_eq!(plus_darker(bottom, top), [0x87, 0x6B, 0x00, 0xFF]);
   }
 }

@@ -32,13 +32,13 @@ use crate::{
 
 use super::{
   BackgroundTile, BorderProperties, Canvas, CanvasViewport, ColorTile, PaintSource, RenderContext,
-  SizedFontStyle, TileLayer, TileLayers, background_image_layers, collect_background_layers,
-  draw_image, rasterize_layers,
+  SamplingOptions, SizedFontStyle, TileLayer, TileLayers, background_image_layers,
+  collect_background_layers, draw_image, rasterize_layers,
 };
 
 use crate::{
-  BlurType, CanvasSubcanvas, Error, MaskSamplingOptions, PlacedMask, Placement, Result, Style,
-  alpha_mask, attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, checked_area,
+  BlurType, CanvasSubcanvas, Error, PlacedMask, Placement, Result, Style, alpha_mask,
+  attenuate_alpha_by_mask, bitmap_coverage, blur_alpha_region_bytes, checked_area,
   draw_bitmap_glyph, draw_glyph, glyph_mask, intersect_alpha_masks,
   layout::node::ImageData,
   placement_overlap, render_aliased_mask, render_mask, render_rect_mask,
@@ -675,9 +675,8 @@ impl<'c> CanvasDevice<'c> {
       &fill.mask,
       fill.placement,
       source,
-      MaskSamplingOptions {
-        canvas_to_source: box_to_source * fill.canvas_to_box,
-        sample_bias: Point { x: 0.5, y: 0.5 },
+      SamplingOptions {
+        to_source: box_to_source * fill.canvas_to_box,
         algorithm,
       },
       BlendMode::Normal,

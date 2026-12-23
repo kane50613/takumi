@@ -36,6 +36,7 @@ use takumi_core::{
 use crate::{
   BackgroundTile, Bitmap, BorderProperties, Placement, Result,
   error::Error,
+  int_rect::IntRect,
   mul_div_255,
   source_over::{alpha_bits, scale_premultiplied_pixel},
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
@@ -116,14 +117,8 @@ pub(crate) fn fit_to_max_texture_size(wanted: SceneBounds, around: SceneBounds) 
 
 #[derive(Clone, Copy)]
 pub(crate) struct SamplingOptions {
-  pub logical_to_source: Affine,
-  pub algorithm: ImageScalingAlgorithm,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct MaskSamplingOptions {
-  pub canvas_to_source: Affine,
-  pub sample_bias: Point<f32>,
+  /// Maps what is drawn, a mask's canvas or an overlay's own box, onto the source's pixels.
+  pub to_source: Affine,
   pub algorithm: ImageScalingAlgorithm,
 }
 
@@ -412,13 +407,18 @@ impl Canvas {
     Bitmap::from_raw(width, height, data).ok_or_else(dimension_mismatch)
   }
 
-  pub(crate) fn with_pixmap<R>(&mut self, f: impl FnOnce(&mut Pixmap) -> R) -> R {
-    f(&mut self.image)
+  /// A copy of the pixels under `region`.
+  pub(crate) fn copy_region(&self, region: Placement) -> Option<Pixmap> {
+    self.image.clone_rect(IntRect::from_size(
+      region.left,
+      region.top,
+      region.width,
+      region.height,
+    ))
   }
 
-  /// Copies the pixels under `region`, which must lie inside the pixmap.
-  pub(crate) fn read_region(&self, region: Placement) -> Vec<u8> {
-    self.image.read_region(region)
+  pub(crate) fn with_pixmap<R>(&mut self, f: impl FnOnce(&mut Pixmap) -> R) -> R {
+    f(&mut self.image)
   }
 
   pub(crate) fn draw_mask(
@@ -446,7 +446,7 @@ impl Canvas {
     mask: &[u8],
     placement: Placement,
     source: PaintSource<'_>,
-    sampling: MaskSamplingOptions,
+    sampling: SamplingOptions,
     mode: BlendMode,
   ) {
     let placement = self.localize_placement(placement);
@@ -609,9 +609,9 @@ impl Canvas {
     Affine::translation(-(self.origin.x as f32), -(self.origin.y as f32)) * transform
   }
 
-  fn localize_mask_sampling(&self, sampling: MaskSamplingOptions) -> MaskSamplingOptions {
-    MaskSamplingOptions {
-      canvas_to_source: sampling.canvas_to_source
+  fn localize_mask_sampling(&self, sampling: SamplingOptions) -> SamplingOptions {
+    SamplingOptions {
+      to_source: sampling.to_source
         * Affine::translation(self.origin.x as f32, self.origin.y as f32),
       ..sampling
     }

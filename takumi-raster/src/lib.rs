@@ -88,8 +88,4 @@ pub(crate) use takumi_core::geometry::Placement;
 pub(crate) use text_drawing::*;
 pub use write::*;
 
-pub(crate) use crate::{
-  context::RenderContext,
-  font_style::*,
-  style::math::{div_255, mul_div_255},
-};
+pub(crate) use crate::{context::RenderContext, font_style::*, style::math::mul_div_255};

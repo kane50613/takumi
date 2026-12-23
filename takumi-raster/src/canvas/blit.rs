@@ -6,9 +6,8 @@ use std::ops::Range;
 use takumi_core::geometry::{CoverageMask, Point, Rect, Size};
 
 use super::{
-  DrawTarget, MASK_RUN, MaskSamplingOptions, MaskView, OverlayOptions, PaintSource,
-  SamplingOptions, composite, composite::PixelSampler, mask::render_cached_mask,
-  paint_source::RowSource,
+  DrawTarget, MASK_RUN, MaskView, OverlayOptions, PaintSource, SamplingOptions, composite,
+  composite::PixelSampler, mask::render_cached_mask, paint_source::RowSource,
 };
 use crate::{
   Placement,
@@ -125,7 +124,7 @@ fn blit_sampled_paint_source_translation(
   mode: BlendMode,
   combined_mask: Option<MaskView<'_>>,
 ) {
-  if sampling.logical_to_source.is_identity()
+  if sampling.to_source.is_identity()
     && size.width == source.width()
     && size.height == source.height()
   {
@@ -143,12 +142,12 @@ fn blit_sampled_paint_source_translation(
   let resolved = source.resolve_for_sampling(bounds, sampling.algorithm, &mut raster);
   let bilerp = Bilerp::for_draw(
     Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32),
-    sampling.logical_to_source,
+    sampling.to_source,
   );
 
   if let Some(rows) = ScaledRows::new(
     resolved,
-    sampling.logical_to_source,
+    sampling.to_source,
     sampling.algorithm,
     bilerp,
     bounds.source_x() as f32 + 0.5,
@@ -171,7 +170,7 @@ fn blit_sampled_paint_source_translation(
 
   PixelSampler {
     resolved,
-    transform: sampling.logical_to_source,
+    transform: sampling.to_source,
     algorithm: sampling.algorithm,
     bilerp,
     mode,
@@ -182,7 +181,7 @@ fn blit_sampled_paint_source_translation(
     canvas_width as usize,
     bounds,
     |dest_y| {
-      sampling.logical_to_source.transform_point(
+      sampling.to_source.transform_point(
         bounds.source_x() as f32 + 0.5,
         (dest_y - bounds.offset_y) as f32 + 0.5,
       )
@@ -627,7 +626,7 @@ fn composite_bordered_source(
   target: &mut DrawTarget,
   source: PaintSource<'_>,
   size: Size<u32>,
-  logical_to_source: Affine,
+  to_source: Affine,
   algorithm: ImageScalingAlgorithm,
   options: OverlayOptions,
 ) {
@@ -648,12 +647,12 @@ fn composite_bordered_source(
   );
   let canvas_to_source =
     if options.transform.is_identity() && placement.left >= 0 && placement.top >= 0 {
-      Some(logical_to_source)
+      Some(to_source)
     } else {
       options
         .transform
         .skia_invert()
-        .map(|inverse| logical_to_source * inverse)
+        .map(|inverse| to_source * inverse)
     };
 
   if let Some(canvas_to_source) = canvas_to_source {
@@ -663,9 +662,8 @@ fn composite_bordered_source(
       source,
       composite::Options {
         placement,
-        sampling: MaskSamplingOptions {
-          canvas_to_source,
-          sample_bias: Point { x: 0.5, y: 0.5 },
+        sampling: SamplingOptions {
+          to_source: canvas_to_source,
           algorithm,
         },
         mode: options.mode,
@@ -700,7 +698,7 @@ pub(crate) fn overlay_sampled_paint_source(
     target,
     source,
     size,
-    sampling.logical_to_source,
+    sampling.to_source,
     sampling.algorithm,
     options,
   );
@@ -1017,7 +1015,7 @@ mod tests {
       BorderProperties::default(),
       Affine::translation(2.0, 2.0),
       SamplingOptions {
-        logical_to_source: Affine::scale(0.5, 0.5),
+        to_source: Affine::scale(0.5, 0.5),
         algorithm: ImageScalingAlgorithm::Pixelated,
       },
       BlendMode::Normal,
@@ -1042,7 +1040,7 @@ mod tests {
       BorderProperties::default(),
       Affine::translation(2.0, 2.0),
       SamplingOptions {
-        logical_to_source: Affine::scale(0.5, 0.5),
+        to_source: Affine::scale(0.5, 0.5),
         algorithm: ImageScalingAlgorithm::Pixelated,
       },
       BlendMode::Normal,
