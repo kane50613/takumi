@@ -23,7 +23,7 @@ const image = await render(<div className="card">Hello</div>, {
 
 A `<style>` tag in the JSX or HTML works too. See [what the stylesheet supports](/docs/reference/css).
 
-## Tailwind
+## Tailwind [#tailwind-without-a-build-step]
 
 ```tsx
 <div tw="flex p-12 bg-slate-900 text-white">Hello</div>
@@ -33,7 +33,7 @@ A `<style>` tag in the JSX or HTML works too. See [what the stylesheet supports]
 
 ## Which one wins
 
-The `style` prop beats a stylesheet, and a stylesheet beats a Tailwind class.
+The `style` prop beats a stylesheet, and a stylesheet beats a Tailwind class. `!important` and `@layer` [change that](/docs/tailwind#utilities-in-the-cascade).
 
 ## Differences from a browser
 

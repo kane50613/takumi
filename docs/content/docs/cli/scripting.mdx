@@ -9,9 +9,11 @@ bun card.ts | takumi image - -o - --format png > card.png
 
 `-` reads HTML from stdin. `-o -` writes to stdout and needs `--format` for images. Binary output to a terminal is refused.
 
-Stdin gets no readable directory. If the HTML links `assets/logo.png`, pass `--root assets`. The path still resolves from the working directory.
+Stdin gets no readable directory. If the HTML links `assets/logo.png`, pass `--root assets` or `--allow-read assets`. The path still resolves from the working directory.
 
-## Messages
+<span id="exit-codes" />
+
+## Messages [#messages-and-exit-codes]
 
 Warnings and errors go to stderr. A warning means something is missing from the output, such as a file, an unsupported property, or a character in an image. Each prints once. `-q` hides warnings.
 
@@ -51,7 +53,7 @@ takumi image card.html -o card.png --log info
 
 A missing font warns only if it is first in `font-family`. Generic families, `-apple-system`, and `BlinkMacSystemFont` never warn.
 
-## Check files in CI
+## Check files in CI [#check-a-document-in-ci]
 
 This fails if any linked file would not load.
 

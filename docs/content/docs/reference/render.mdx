@@ -71,7 +71,7 @@ The input is JSX, an HTML string, or a node tree. The result is a `Buffer` on th
       type: '"light" | "dark"',
       default: '"light"',
       description:
-        "Matches `prefers-color-scheme`. `light-dark()` also needs `color-scheme: light dark` on the element.",
+        "Matches `prefers-color-scheme`. `light-dark()` follows it under `color-scheme: light dark`.",
       typeDescriptionLink: "/docs/reference/css#media-queries",
     },
     css: {
@@ -136,7 +136,7 @@ The input is JSX, an HTML string, or a node tree. The result is a `Buffer` on th
     module: {
       type: "InitInput | Promise<InitInput>",
       description:
-        "WebAssembly binary to render with. Only the first render that creates the shared renderer reads it. Ignored with `renderer`.",
+        "WebAssembly binary to render with. Only the first call that creates the shared renderer reads it. Ignored with `renderer`.",
       typeDescriptionLink: "/docs/runtimes#use-webassembly-in-nodejs",
     },
     stylesheets: {

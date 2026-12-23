@@ -7,7 +7,7 @@ description: Set the size, density, format, and quality of images.
 takumi image card.html -o card.png --width 1200 --height 630
 ```
 
-## Size
+## Size [#set-the-size]
 
 | Flag       | Default        | Effect                       |
 | ---------- | -------------- | ---------------------------- |
@@ -17,7 +17,10 @@ takumi image card.html -o card.png --width 1200 --height 630
 
 `--dpr 2` writes the same layout at 2400×1260, for sharp screens. An image holds at most 64 megapixels, so a very long page needs `--height`.
 
-## Format and quality
+<span id="set-the-quality" />
+<span id="draw-svg" />
+
+## Format and quality [#choose-the-format]
 
 The output's extension picks `png`, `jpg`/`jpeg`, `webp`, or `svg`. `--format` overrides it, and writing to stdout requires it.
 
@@ -29,7 +32,7 @@ takumi image photo.html -o photo.webp --quality 80
 
 SVG output draws text as shapes, so it can't be selected. Images are embedded. `--dpr` and `--selector` are errors with SVG.
 
-## One element
+## One element [#render-one-element]
 
 ```sh
 takumi image page.html -o pricing.png --selector .pricing-card
@@ -39,16 +42,16 @@ This crops the image to the first match. No match is an error. Selectors take a 
 
 An inline element without a background or border is skipped. Give it `display: inline-block`.
 
-## Transparency
+## Transparency [#keep-a-transparent-background]
 
 A page with no background renders transparent in PNG and WebP. In JPEG it turns black, so set a background.
 
-## Dark mode
+## Dark mode [#render-a-dark-variant]
 
 ```sh
 takumi image email.html -o dark.png --color-scheme dark
 ```
 
-This matches `@media (prefers-color-scheme: dark)`. `light-dark()` also needs `color-scheme: light dark` on the element.
+This matches `@media (prefers-color-scheme: dark)`. `light-dark()` follows it under `color-scheme: light dark`.
 
 For fonts, see [Use your fonts](/docs/cli/fonts). For local images, see [file access](/docs/cli/file-access).

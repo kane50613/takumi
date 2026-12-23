@@ -15,7 +15,6 @@ const shapes: (Size & { file: string })[] = [
   { width: 520, height: 1300, file: "story.webp" },
 ];
 const FIRST = shapes[0] ?? { width: 1200, height: 630, file: "share.png" };
-const types: Record<string, string> = { pdf: "application/pdf", ebp: "image/webp" };
 const HOLD = 1500;
 const MOVE = 900;
 
@@ -38,7 +37,6 @@ export function Stage() {
   const drawing = useRef(false);
   const next = useRef<Size>(undefined);
   const held = useRef(false);
-  const files = useRef(new Map<number, string>());
   const [label, setLabel] = useState({
     width: FIRST.width,
     height: FIRST.height,
@@ -61,24 +59,43 @@ export function Stage() {
     drawing.current = true;
     next.current = undefined;
     worker.current?.postMessage({
-      id: 0,
       width: Math.max(1, Math.round(width * devicePixelRatio)),
       height: Math.max(1, Math.round(height * devicePixelRatio)),
-      as: "pixels",
     } satisfies Request);
   }, []);
+
+  const resize = useCallback(
+    (wanted: Size) => {
+      const most = room();
+
+      held.current = true;
+      size.current = {
+        width: Math.min(most.width, Math.max(72, wanted.width)),
+        height: Math.min(most.height, Math.max(72, wanted.height)),
+      };
+      setLabel({
+        width: Math.round(size.current.width * 2),
+        height: Math.round(size.current.height * 2),
+        file: "takumi.png",
+      });
+      request(size.current);
+    },
+    [request, room],
+  );
 
   useEffect(() => {
     const made = new MarkWorker();
 
     worker.current = made;
     made.addEventListener("message", ({ data }: MessageEvent<Reply>) => {
-      if (data.body instanceof Blob) {
+      if ("file" in data) {
         const link = document.createElement("a");
+        const url = URL.createObjectURL(data.body);
 
-        link.href = URL.createObjectURL(data.body);
-        link.download = files.current.get(data.id) ?? "takumi.png";
+        link.href = url;
+        link.download = data.file;
         link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
         return;
       }
 
@@ -87,7 +104,9 @@ export function Stage() {
 
       drawing.current = false;
 
-      if (target && box) {
+      if ("error" in data) {
+        console.error(data.error);
+      } else if (target && box) {
         // The frame takes the size of the drawing it shows, so the two never disagree.
         box.style.width = `${data.width / devicePixelRatio}px`;
         box.style.height = `${data.height / devicePixelRatio}px`;
@@ -96,7 +115,7 @@ export function Stage() {
         target
           .getContext("2d")
           ?.putImageData(
-            new ImageData(new Uint8ClampedArray(data.body), data.width, data.height),
+            new ImageData(new Uint8ClampedArray(data.pixels), data.width, data.height),
             0,
             0,
           );
@@ -153,30 +172,28 @@ export function Stage() {
 
     tick = requestAnimationFrame(step);
 
+    const resized = new ResizeObserver(() => {
+      if (held.current) {
+        resize(size.current ?? FIRST);
+        return;
+      }
+
+      size.current = fit(shapes[shape] ?? FIRST, room());
+      from = size.current;
+      request(size.current);
+    });
+
+    if (stage.current) {
+      resized.observe(stage.current);
+    }
+
     return () => {
+      resized.disconnect();
       cancelAnimationFrame(tick);
       made.terminate();
+      drawing.current = false;
     };
-  }, [request, room]);
-
-  const resize = useCallback(
-    (wanted: Size) => {
-      const most = room();
-
-      held.current = true;
-      size.current = {
-        width: Math.min(most.width, Math.max(72, wanted.width)),
-        height: Math.min(most.height, Math.max(72, wanted.height)),
-      };
-      setLabel({
-        width: Math.round(size.current.width * 2),
-        height: Math.round(size.current.height * 2),
-        file: "takumi.png",
-      });
-      request(size.current);
-    },
-    [request, room],
-  );
+  }, [request, resize, room]);
 
   const grab = (event: PointerEvent<HTMLButtonElement>) => {
     const start = size.current;
@@ -187,7 +204,7 @@ export function Stage() {
     }
 
     currentTarget.setPointerCapture(pointerId);
-    held.current = true;
+    resize(start);
 
     // The frame stays centered, so it grows by twice what the pointer moves.
     const move = (to: globalThis.PointerEvent) =>
@@ -202,19 +219,6 @@ export function Stage() {
       () => currentTarget.removeEventListener("pointermove", move),
       { once: true },
     );
-  };
-
-  const save = () => {
-    const id = files.current.size + 1;
-
-    files.current.set(id, label.file);
-    worker.current?.postMessage({
-      id,
-      width: label.width,
-      height: label.height,
-      as: "file",
-      type: types[label.file.slice(-3)] ?? "image/png",
-    } satisfies Request);
   };
 
   return (
@@ -270,7 +274,7 @@ export function Stage() {
         <button
           type="button"
           aria-label={`Save ${label.file}`}
-          onClick={save}
+          onClick={() => worker.current?.postMessage(label satisfies Request)}
           className="cursor-pointer font-medium underline underline-offset-4 hover:text-primary"
         >
           {label.file}

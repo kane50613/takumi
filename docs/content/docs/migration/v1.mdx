@@ -24,7 +24,7 @@ It was `flex`. Add `display: flex`, or `tw="flex"`, to every container that need
 />
 ```
 
-## JavaScript and TypeScript
+## JavaScript and TypeScript [#javascript--typescript]
 
 ### Unified runtime detection and fallback
 
@@ -95,7 +95,7 @@ let viewport = Viewport::new((800, 600)); // [!code ++]
 | `parse_svg_str(data)`           | `SvgSource::from_str(data)`                   |
 | `FetchTaskCollection`           | `Node::resource_urls`, `Style::resource_urls` |
 | `SpacePair::from_reversed_pair` | Build `SpacePair` with values in order        |
-| `takumi::TakumiError`           | `takumi::Error`                               |
+| `takumi::TakumiError`           | `takumi::prelude::Error`                      |
 | `detailed_css_error` feature    | None. Detailed CSS errors are always on.      |
 
 ## Full changelog

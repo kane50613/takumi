@@ -14,13 +14,14 @@ Import `takumi-js` everywhere. It picks the build that fits.
 
 If the native addon cannot ship with your server, pass the WebAssembly file as `module`. This works in Bun and Node.js.
 
-Pass it on the first render. The first render picks the build, and later `module` values are ignored.
+Pass it on the first call, `measure` included. That call picks the build, and later `module` values are ignored.
 
 ```ts twoslash
+import { readFile } from "node:fs/promises";
 import { render } from "takumi-js";
 import wasmUrl from "takumi-js/wasm-url";
 
 const image = await render("<h1>Hello</h1>", {
-  module: Bun.file(wasmUrl).arrayBuffer(), // [!code highlight]
+  module: readFile(wasmUrl), // [!code highlight]
 });
 ```

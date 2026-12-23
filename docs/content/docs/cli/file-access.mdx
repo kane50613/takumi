@@ -14,7 +14,7 @@ takumi image site/pages/card.html -o card.png --root site
 | `--root <dir>`       | Replaces the default directory.      |
 | `--allow-read <dir>` | Adds a directory. You can repeat it. |
 
-Relative URLs resolve against the file that writes them, or its `<base href>`. For stdin they resolve against the working directory, and no directory is allowed until you pass `--root`.
+Relative URLs resolve against the file that writes them, or its `<base href>`. For stdin they resolve against the working directory, and no directory is allowed until you pass `--root` or `--allow-read`.
 
 Files you name on the command line are always read, including `--font`, `--header`, and `--footer`. Files they link to still need access.
 
@@ -22,7 +22,7 @@ Files you name on the command line are always read, including `--font`, `--heade
   An allowed file can end up in the output. Don't allow a directory with secrets for untrusted HTML.
 </Callout>
 
-## When a file doesn't load
+## When a file doesn't load [#what-happens-when-a-read-fails]
 
 | Reference                                        | Result                  |
 | ------------------------------------------------ | ----------------------- |
@@ -34,7 +34,7 @@ Files you name on the command line are always read, including `--font`, `--heade
 
 For remote files, download them next to the page or use a `data:` URL.
 
-## Check before rendering
+## Check before rendering [#check-a-document-before-you-render-it]
 
 ```sh
 takumi image card.html --list-resources

@@ -13,6 +13,8 @@ const pdf = await render(<img src="logo" />, {
 });
 ```
 
+<span id="family-names" />
+
 ## Fonts
 
 `fonts` takes URLs, bytes, descriptors, or [`googleFonts()`](/docs/fonts#from-google-fonts) results. Await `googleFonts()`, because the option takes an array.
@@ -34,6 +36,9 @@ System fonts are not read. The only built-in font is Geist, for Western European
   Quote a family name with a word that starts with a digit, such as `'"Source Serif 4"'`. Without
   quotes, CSS drops the declaration.
 </Callout>
+
+<span id="formats" />
+<span id="filters" />
 
 ## Images
 
@@ -69,6 +74,10 @@ const pdf = await render(<p>Launch 🚀</p>, {
 });
 ```
 
+<span id="coverage" />
+<span id="standards-forbid-the-placeholder" />
+<span id="what-copied-text-keeps" />
+
 ## Uncovered text
 
 A character that no font covers fails the render, and the error names it. `uncoveredText` changes that.
@@ -85,6 +94,6 @@ import { render } from "takumi-pdf";
 const pdf = await render(<p>Hello 世界</p>, { uncoveredText: "blank" });
 ```
 
-With either one, copied text loses the character too.
+With either one, copied text usually loses the character too.
 
 PDF/A and PDF/UA forbid glyph 0, so use `"blank"` there. `"placeholder"` fails the render.

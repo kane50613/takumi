@@ -29,7 +29,7 @@ const fonts = googleFonts([
 
 See [every Google Fonts option](/docs/font-loading#google-fonts-options).
 
-## From your own files
+## From your own files [#loading-fonts]
 
 ```tsx twoslash
 import { render } from "takumi-js";
@@ -46,6 +46,8 @@ const image = await render(<h1 style={{ fontFamily: "Brand" }}>Hello</h1>, { fon
 Takumi reads WOFF2, WOFF, TTF, OTF, and TTC. Define the list once, outside your request handler, so renders [reuse the fonts](/docs/font-loading#reusing-fonts-across-renders).
 
 An [`@font-face` rule](/docs/font-loading#from-font-face-rules) works too.
+
+<span id="choosing-a-font" />
 
 ## Fallback chain
 

@@ -13,7 +13,7 @@ npm i takumi-js react
 
 You only need `react` for JSX. HTML strings work without it.
 
-## Draw an image
+## Draw an image [#render-an-image]
 
 ```tsx twoslash title="image.tsx"
 import { render } from "takumi-js";
@@ -32,7 +32,7 @@ Run `bun image.tsx`, and this is `hello.png`:
 
 `tw` takes Tailwind classes, with no build step. [Plain CSS](/docs/styles) works too.
 
-## Serve it from a route
+## Serve it from a route [#serve-it-over-http]
 
 `ImageResponse` is a web `Response`. Return it from any route.
 
@@ -46,11 +46,13 @@ export function GET() {
 
 See the guide for [your framework](/docs/frameworks).
 
+<span id="load-a-font" />
+
 <Callout>
   The built-in font only covers Western European text. [Load a font](/docs/fonts) for the rest.
 </Callout>
 
-## Next
+## Next [#next-steps]
 
 <Cards>
   <Card title="PDFs" href="/docs/pdf" description="Invoices, reports, and tickets." />
@@ -63,9 +65,11 @@ See the guide for [your framework](/docs/frameworks).
   <Card title="Command line" href="/docs/cli" description="Draw an HTML file, no code." />
 </Cards>
 
+<span id="coming-from-satori" />
+
 Coming from Satori or `next/og`? [Move over](/docs/migration/satori).
 
-## With a coding agent
+## With a coding agent [#coding-agents]
 
 ```npm
 npx skills add kane50613/takumi

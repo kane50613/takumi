@@ -58,7 +58,15 @@ For Tailwind classes, import `app.css?inline` and pass it as `css`.
 npm i takumi-pdf
 ```
 
-`Invoice.svelte` needs `css="injected"` too.
+```svelte title="src/lib/components/Invoice.svelte"
+<script lang="ts">
+  let { id } = $props();
+</script>
+
+<svelte:options css="injected" />
+
+<h1>Invoice {id}</h1>
+```
 
 ```ts title="src/routes/invoice.pdf/+server.ts"
 import { render as renderSvelte } from "svelte/server";

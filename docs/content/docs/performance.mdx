@@ -17,6 +17,9 @@ Bun.serve({
 
 Measure the first render apart from later ones, because it loads fonts. Then tune the [cache size](/docs/caching#set-a-renderers-cache-size).
 
+<span id="reuse-the-renderer" />
+<span id="a-panic-ends-the-process" />
+
 ## Share one renderer between requests
 
 Concurrent calls on one `Renderer` are safe. The native build draws them in parallel. WebAssembly runs one at a time.
@@ -58,7 +61,7 @@ apk add mimalloc2-insecure
 LD_PRELOAD=/usr/lib/libmimalloc-insecure.so.2 bun server.tsx
 ```
 
-## Faster first render
+## Faster first render [#measure-cold-and-repeated-renders]
 
 Bundle font files, so no font service is needed. TTF skips the decompression WOFF2 needs, but is larger.
 

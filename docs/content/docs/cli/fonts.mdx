@@ -11,7 +11,7 @@ Then use the name inside the file, such as `font-family: Inter`. Repeat `--font`
 
 `takumi` never reads system fonts. Without your own, text uses the built-in Geist, which covers Western European text only. A missing character draws as an empty box with a warning in images. In PDFs it is an error.
 
-## `@font-face`
+## `@font-face` [#load-a-font-from-the-document]
 
 ```css
 @font-face {
@@ -28,11 +28,11 @@ The path is relative to the stylesheet. `~` doesn't expand. The file must be in 
 
 A missing or broken file moves on to the next `src` with a warning.
 
-## Google Fonts
+## Google Fonts [#use-a-google-font]
 
 A `<link>` to Google Fonts loads nothing, since there is no network. Download the files from [Google Fonts](https://fonts.google.com) and load them as above.
 
-## Emoji
+## Emoji [#draw-color-emoji]
 
 Pass a color emoji font. Your CSS doesn't change.
 

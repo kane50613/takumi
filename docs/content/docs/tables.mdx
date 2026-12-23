@@ -20,7 +20,11 @@ Tables follow Chromium's layout.
 
 In JSX, cells align to the top. Set `verticalAlign: "middle"` to match a browser. HTML strings already do.
 
-## What works
+<span id="columns-and-spans" />
+<span id="borders-and-backgrounds" />
+<span id="alignment" />
+
+## What works [#elements]
 
 | Feature                                  | Behavior                                                            |
 | :--------------------------------------- | :------------------------------------------------------------------ |
@@ -37,7 +41,7 @@ In JSX, cells align to the top. Set `verticalAlign: "middle"` to match a browser
 | `direction: rtl`                         | First column on the right.                                          |
 | `display: inline-table`                  | Sits on a line, aligned by its first row.                           |
 
-## Width
+## Width [#sizing]
 
 - An `auto` table shrinks to its content. In a grid or a column flex container, it stretches.
 - It is never narrower than its content.

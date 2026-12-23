@@ -52,6 +52,10 @@ const config: NextConfig = {
 
 Add the `serverExternalPackages` line above, delete `.next`, and start again.
 
+<span id="keep-the-package-out-of-the-bundle" />
+<span id="hoist-the-native-package" />
+<span id="install-the-package-for-your-deploy-target" />
+
 ### Cannot find native binding
 
 `takumi-js` reports this as `Failed to load the native @takumi-rs/core backend`. The native package for your platform is missing. First, keep `@takumi-rs/core` out of the bundle. In Next.js, use the line above. In Vite:
@@ -164,7 +168,7 @@ If you already have one, check its `unicodeRange` and add its family to `font-fa
 
 PDF has no blur, so `blur()` and `drop-shadow()` fail. Remove the filter, or render that part to an image and use `<img>`.
 
-### Image could not be decoded
+### Image could not be decoded [#an-error-occurred-while-decoding-the-image-data]
 
 The rest of the message names the image. In a PDF, use PNG, JPEG, or WebP. An image under a CSS `filter` must be PNG.
 
@@ -199,6 +203,8 @@ console.warn = (...data: unknown[]) => {
   warn(...data);
 };
 ```
+
+<span id="layout" />
 
 ## The layout is not what I expected
 

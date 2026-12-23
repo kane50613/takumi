@@ -25,7 +25,7 @@ The value is `grow`, `shrink`, or `none`, then an optional target and a percenta
 
 To find the largest font size that fits in several lines, search with [`measure()`](/docs/reference/measure).
 
-## Truncate
+## Truncate [#truncation]
 
 ```tsx
 <div style={{ lineClamp: 3 }}>A long description</div>
@@ -42,7 +42,9 @@ To find the largest font size that fits in several lines, search with [`measure(
 
 `line-clamp` needs a block container, so put it on a block inside flex or grid. `-webkit-line-clamp` needs `display: -webkit-box` and `-webkit-box-orient: vertical`.
 
-## Wrap
+<span id="flowing-text" />
+
+## Wrap [#wrapping]
 
 | CSS                       | Effect                      |
 | :------------------------ | :-------------------------- |
@@ -52,7 +54,12 @@ To find the largest font size that fits in several lines, search with [`measure(
 | `word-break: break-all`   | Splits anywhere             |
 | `overflow-wrap: anywhere` | Splits long words and URLs  |
 
-## Style
+<span id="color-stroke-and-fill" />
+<span id="decoration--transform" />
+<span id="shadow" />
+<span id="spacing--alignment" />
+
+## Style [#styling-text]
 
 | Property                                                       | Notes                                                                 |
 | :------------------------------------------------------------- | :-------------------------------------------------------------------- |
@@ -65,7 +72,7 @@ To find the largest font size that fits in several lines, search with [`measure(
 | `letter-spacing`, `word-spacing`, `line-height`, `text-indent` | As in a browser                                                       |
 | `text-align`                                                   | `justify` included                                                    |
 
-## Right-to-left text
+## Right-to-left text [#rtl--bidirectional-text]
 
 Set `dir="rtl"` or `direction: rtl`. `dir="auto"`, `<bdi>`, `<bdo>`, and `unicode-bidi` work as in a browser.
 
@@ -77,7 +84,7 @@ A hyphenated date after Arabic text reorders. Wrap it in `<bdi>`.
 </p>
 ```
 
-## Language
+## Language [#language-aware-text]
 
 Set `lang` to pick the right Chinese, Japanese, or Korean glyphs. It also drives `text-transform` and `:lang()`.
 

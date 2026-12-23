@@ -53,7 +53,11 @@ const pdf = await render(
 | `minPresenceAhead`                      | `break-after: avoid`, for headings                             |
 | `Font.registerHyphenationCallback`      | Not supported                                                  |
 
-## Layout differences
+<span id="units-are-css-px" />
+<span id="flex-direction-defaults-to-row" />
+<span id="flex-layout-is-opt-in" />
+
+## Layout differences [#preserve-the-layout]
 
 - A bare length is CSS px, not pt. Write `"10pt"` to keep react-pdf's size.
 - A `<div>` is not a flex container. Add `display: flex`.
@@ -64,6 +68,6 @@ const pdf = await render(
   uses.
 </Callout>
 
-## Page headers
+## Page headers [#page-bands]
 
 A `fixed` `<View>` becomes the [`header` or `footer`](/docs/pdf/headers) option, drawn in the margin.

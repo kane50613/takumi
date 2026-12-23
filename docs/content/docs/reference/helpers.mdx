@@ -79,10 +79,10 @@ You only need helpers to build trees or load fonts yourself. `render` and `Image
 
 For your own downloads, `takumi-js/helpers` exports the functions Takumi uses.
 
-| Export                             | Does                                                 |
-| :--------------------------------- | :--------------------------------------------------- |
-| `fetchOk(url, options)`            | Fetches with the fetch limits, and throws on non-2xx |
-| `readBodyLimited(response, bytes)` | Reads a body, and rejects above the limit            |
-| `defaultMaxFetchBytes`             | 32 MiB                                               |
+| Export                             | Does                                                                 |
+| :--------------------------------- | :------------------------------------------------------------------- |
+| `fetchOk(url, options)`            | Fetches with the timeout, retries, and `allowUrl`. Throws on non-2xx |
+| `readBodyLimited(response, bytes)` | Reads the body `fetchOk` returned, and rejects above the limit       |
+| `defaultMaxFetchBytes`             | 32 MiB                                                               |
 
 `isEmojiImageUrl` from `takumi-js/helpers/emoji` tells whether a URL is an emoji image.

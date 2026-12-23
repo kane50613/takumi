@@ -1,9 +1,11 @@
 import { createElement } from "react";
 
-export type Request =
-  | { id: number; width: number; height: number; as: "pixels" }
-  | { id: number; width: number; height: number; as: "file"; type: string };
-export type Reply = { id: number; width: number; height: number; body: ArrayBuffer | Blob };
+/** A drawing for the canvas, or a file to save when `file` names one. */
+export type Request = { width: number; height: number; file?: string };
+export type Reply =
+  | { width: number; height: number; pixels: ArrayBuffer }
+  | { file: string; body: Blob }
+  | { error: unknown };
 
 // Vite's development build reads `window` in every module that holds a component.
 if (import.meta.env.DEV) {
@@ -12,32 +14,38 @@ if (import.meta.env.DEV) {
 
 const mark = import("./mark");
 
-async function file({ width, height, type }: Extract<Request, { as: "file" }>) {
+async function save(file: string, { width, height }: Request): Promise<Blob> {
   const { Mark, css, draw } = await mark;
 
-  if (type === "application/pdf") {
+  if (file.endsWith(".pdf")) {
     const pdf = await import("takumi-pdf");
+    const bytes = await pdf.render(createElement(Mark), { viewport: { width, height }, css });
 
-    return pdf.render(createElement(Mark), { viewport: { width, height }, css });
+    return new Blob([bytes.slice()], { type: "application/pdf" });
   }
 
-  return type === "image/webp"
-    ? draw({ width, height, format: "webp" })
-    : draw({ width, height, format: "png" });
+  if (file.endsWith(".webp")) {
+    const bytes = await draw({ width, height, format: "webp" });
+
+    return new Blob([bytes.slice()], { type: "image/webp" });
+  }
+
+  return new Blob([(await draw({ width, height, format: "png" })).slice()], { type: "image/png" });
 }
 
-self.addEventListener("message", async ({ data }: MessageEvent<Request>) => {
-  const { id, width, height } = data;
+async function answer(request: Request): Promise<Reply> {
+  const { width, height, file } = request;
 
-  if (data.as === "file") {
-    const body = new Blob([(await file(data)).slice()], { type: data.type });
-
-    self.postMessage({ id, width, height, body } satisfies Reply);
-    return;
+  if (file) {
+    return { file, body: await save(file, request) };
   }
 
   const { draw } = await mark;
   const pixels = await draw({ width, height, format: "raw" });
 
-  self.postMessage({ id, width, height, body: pixels.slice().buffer } satisfies Reply);
+  return { width, height, pixels: pixels.slice().buffer };
+}
+
+self.addEventListener("message", async ({ data }: MessageEvent<Request>) => {
+  self.postMessage(await answer(data).catch((error: unknown): Reply => ({ error })));
 });

@@ -5,6 +5,8 @@ description: What Takumi keeps between renders, and how to size, inspect, or ski
 
 Caching works without setup. Create your `fonts` list, and any `Renderer`, once outside the request handler.
 
+<span id="which-renderer-owns-a-cache" />
+
 ## What a renderer keeps
 
 A renderer keeps decoded images, glyphs, fonts, and parsed styles in one 128 MiB pool. When the pool is full, it evicts entries that renders have not reused.
