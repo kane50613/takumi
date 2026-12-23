@@ -13,11 +13,19 @@ Rust callers that render on their own threads can size them with `RENDER_STACK_S
 
 ```rust
 use std::thread::Builder;
-use takumi::prelude::RENDER_STACK_SIZE;
+use takumi::{prelude::*, render};
 
 let image = Builder::new()
   .stack_size(RENDER_STACK_SIZE)
-  .spawn(move || takumi::render(options))?
+  .spawn(move || {
+    let options = RenderOptions::builder()
+      .viewport(viewport)
+      .fonts(&fonts)
+      .node(node)
+      .build();
+
+    render(options)
+  })?
   .join();
 ```
 
